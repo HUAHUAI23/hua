@@ -777,6 +777,7 @@ test('节点工具条与快捷键复制参数、错位粘贴，撤销后可再�
     await expect(nodes).toHaveCount(1)
     await expect(run).toBeEnabled()
     const quality = page.locator('[data-param-key="quality"] select')
+    await page.getByTestId('generation-composer').locator('summary').first().click()
     await quality.selectOption('high')
     const original = (await nodes.boundingBox())!
     await nodes.click({ position: { x: 18, y: 18 } })
@@ -1196,4 +1197,25 @@ test('停靠面板保存提示词与参考图，切换选区后提交视频生�
     ]))
     await expect(node.locator('[data-run-status="succeeded"]').first()).toBeVisible()
   }, { mediaImport: true, asyncProviders: { videoPollsBeforeSuccess: 0 } })
+})
+
+test('多选以批量操作替换编辑器，只运行生成节点', async () => {
+  await withApp(async ({ openCanvas, page, requests }) => {
+    await openCanvas()
+    const add = page.getByRole('button', { name: /New node|新建节点/ })
+    await add.click()
+    await page.locator('[data-node-kind="image_generation"]').click()
+    const dock = page.getByTestId('generation-composer')
+    await dock.getByLabel(/^(Prompt|提示词)$/).fill('画一只猫')
+    await add.click()
+    await page.locator('[data-node-kind="text"]').click()
+    await page.locator('.react-flow__pane').click({ position: { x: 24, y: 100 } })
+    await page.keyboard.press('ControlOrMeta+a')
+    await expect(dock).toHaveCount(0)
+    const actions = page.locator('[data-canvas-selection-bar]')
+    await expect(actions).toHaveAttribute('data-selected-count', '2')
+    await actions.getByRole('button', { name: /Run selected nodes|运行选中节点/ }).click()
+    await expect(page.locator('.react-flow__node-image_generation')).toContainText(/Completed|已完成/)
+    expect(requests).toHaveLength(1)
+  })
 })

@@ -2081,3 +2081,33 @@
   .composeBody textarea { grid-column: 1; }
   .composeToolbar > select { width: 100%; max-width: 100%; }
 }
+
+.selectionBar[data-multi=true] {
+  box-sizing: border-box;
+  width: clamp(400px, 36cqw, 520px);
+  max-width: calc(100% - 24px);
+  min-height: 86px;
+  gap: 4px;
+  padding: 12px;
+  background: var(--node-muted);
+}
+.selectionBar[data-multi=true] .selectionSummary { display: grid; gap: 4px; margin-inline-end: auto; }
+.selectionSummary strong { color: var(--ink); font-size: 14px; }
+.selectionSummary small { font-size: 11px; }
+.surface .selectionBar[data-multi=true] button {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  color: var(--muted-ink);
+  background: var(--dsw-alias-bg-base);
+}
+.surface .selectionBar[data-multi=true] button:hover { color: var(--ink); background: var(--node-fill); }
+.surface .selectionBar[data-multi=true] button[data-destructive] { color: var(--invalid); }
+@container (max-width: 720px) {
+  .selectionBar[data-multi=true] { width: calc(100% - 24px); gap: 6px; }
+  .selectionBar[data-multi=true] .selectionSummary { flex-basis: 100%; }
+}

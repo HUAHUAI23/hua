@@ -1,4 +1,5 @@
-import { IconSpeakerOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { SelectionRun } from './selection-run.tsx'
+import { IconRightUpOutlineRegular, IconTrashOutlineRegular, IconSpeakerOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Images } from './preview-host.ts'
 import { AssetIcon, NodeAssetDialog, nodeMedia, type AssetActions } from './node-asset.tsx'
 import { NodeHistoryRail } from './node-history.tsx'
@@ -1486,8 +1487,16 @@ export function Surface({
     && !contextIncludesSelection
     && isGroupNodeType(contextMenu.node.data.nodeType),
   )
+  const multiple = selectedNodes.length > 1
+  const selectionIds = useMemo(() => selectedNodes.map(card => card.data.nodeId), [selectedNodes])
+  const detachSelection = async () => {
+    for (const node of selectedNodes) {
+      if (activeCanvasRef.current !== canvasId) break
+      if (node.data.parentId && !await edit({ op: 'detach', nodeId: node.data.nodeId })) break
+    }
+  }
   const showSelectionBar = !SelectedComposer && selectedNodes.length > 0 && Boolean(
-    actions.referenceNodes || canGroupFlow || canGroupNode,
+    multiple || actions.referenceNodes || canGroupFlow || canGroupNode,
   )
   useLayoutEffect(() => {
     const surface = area.current
@@ -1931,6 +1940,7 @@ export function Surface({
         role="toolbar"
         aria-label={t('selectionActions')}
         data-canvas-selection-bar="true"
+        data-multi={multiple}
         data-passive={dockPassive}
         data-audio-selected={selectedNode?.data.nodeType === 'local_upload' && selectedNode.data.media?.kind === 'audio'}
         data-selected-count={selectedNodes.length}
@@ -1938,17 +1948,21 @@ export function Surface({
         <span className={css.selectionSummary}>
           {selectedNodes.length === 1
             ? selectedNodes[0]?.data.title
-            : `${selectedNodes.length} ${t('selectedCount')}`}
+            : <><strong>{selectedNodes.length} {t('selectedCount')}</strong><small>{t('batchActions')}</small></>}
         </span>
+        {multiple && effectiveFlows && mirror && <SelectionRun key={selectionIds.join(',')} t={t} selected={selectionIds}
+          nodes={mirror.listNodes()} disabled={disabled || runStateSync !== 'ready'} flows={effectiveFlows}
+          subscribe={effectiveSubscribeRuntime} runtime={effectiveGetRuntime} />}
         {canGroupFlow && (
           <button
             type="button"
             className={css.selectionSecondaryAction}
             data-action="group-flow"
-            disabled={saving}
+            aria-label={t('createFlowGroup')} title={t('createFlowGroup')}
+            disabled={disabled}
             onClick={() => { void handleGroupSelection(selectedNodes, 'flow_group') }}
           >
-            {t('createFlowGroup')}
+            {multiple ? <AddMenuIcon kind="flow_group" /> : t('createFlowGroup')}
           </button>
         )}
         {canGroupNode && (
@@ -1956,22 +1970,32 @@ export function Surface({
             type="button"
             className={css.selectionSecondaryAction}
             data-action="group-node"
-            disabled={saving}
+            aria-label={t('createNodeGroup')} title={t('createNodeGroup')}
+            disabled={disabled}
             onClick={() => { void handleGroupSelection(selectedNodes, 'node_group') }}
           >
-            {t('createNodeGroup')}
+            {multiple ? <AddMenuIcon kind="node_group" /> : t('createNodeGroup')}
           </button>
         )}
+        {multiple && <>
+          <button type="button" title={t('detachNode')} aria-label={t('detachNode')}
+            disabled={disabled || !selectedNodes.some(card => card.data.parentId)}
+            onClick={() => { void detachSelection() }}><IconRightUpOutlineRegular size={17} /></button>
+          <button type="button" title={t('deleteNodes')} aria-label={t('deleteNodes')} data-destructive
+            disabled={disabled || !removableIds(selectedNodes).length}
+            onClick={() => { removeNodes(removableIds(selectedNodes)) }}><IconTrashOutlineRegular size={17} /></button>
+        </>}
         {actions.referenceNodes && (
           <button
             type="button"
             className={css.selectionAction}
             data-action="reference-agent"
+            title={t('sendToAgent')} aria-label={t('sendToAgent')}
             disabled={referencing}
             onClick={() => { void sendNodesToAgent(selectedNodes) }}
           >
             <span className={css.referenceAt} aria-hidden="true">@</span>
-            <span>{t('sendToAgent')}</span>
+            {!multiple && <span>{t('sendToAgent')}</span>}
           </button>
         )}
       </div>

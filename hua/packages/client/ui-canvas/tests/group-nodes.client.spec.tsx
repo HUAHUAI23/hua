@@ -18,6 +18,7 @@ import {
 import type { Card } from '../src/client/mirror.ts'
 import { defaultMediaUrlFor, type CanvasNodeRuntimeState, type CanvasTranslate } from '../src/client/node-registry.ts'
 import { Overview } from '../src/client/overview.tsx'
+import { selectionRunTargets } from '../src/client/selection-run.tsx'
 import { Surface, type CanvasGenerationBridge } from '../src/client/surface.tsx'
 import type { Actions } from '../src/client/sync.ts'
 import type { CanvasFlowActions, CanvasNodeRunStateUpdate } from '../src/types.ts'
@@ -1047,4 +1048,16 @@ describe('Surface group / ungroup / collapse / group run integration', () => {
       Object.defineProperty(globalThis, 'Path2D', { value: originalPath2D, configurable: true, writable: true })
     }
   })
+})
+
+it('expands selected visual groups without submitting a selected flow member twice', () => {
+  const outer = makeCanvasNode(newNodeId(), 'node_group', 'Sequence')
+  const flow = makeCanvasNode(newNodeId(), 'flow_group', 'Shots', outer.id)
+  const shot = makeCanvasNode(newNodeId(), 'video_generation', 'Shot', flow.id)
+  const extra = makeCanvasNode(newNodeId(), 'video_generation', 'Preview', outer.id)
+  const note = makeCanvasNode(newNodeId(), 'text', 'Note')
+  const nodes = [outer, flow, shot, extra, note]
+  expect(selectionRunTargets(nodes, new Set([outer.id, note.id]))).toEqual([shot, extra])
+  expect(selectionRunTargets(nodes, new Set(nodes.map(node => node.id)))).toEqual([flow, extra])
+  expect(selectionRunTargets(nodes, new Set([note.id]))).toEqual([])
 })
