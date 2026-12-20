@@ -1,8 +1,9 @@
 /** 参照 mina revision-sync.integration.test.ts 的上游改稿与原位重做用例。 */
 import { resolve } from 'node:path'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { uuidv7 } from '@hua/ids'
-import type { Position, RequestId } from '@hua/playbooks'
+import { newCanvasId, uuidv7, type CanvasId } from '@hua/ids'
+import type { DocumentScope } from '@hua/documents'
+import type { Position, RequestId, ScriptId } from '@hua/playbooks'
 import { chromium } from 'playwright'
 import { build } from 'vite'
 import paths from 'vite-tsconfig-paths'
@@ -11,7 +12,7 @@ import { host } from '../../../packages/agent/tool-playbooks/tests/fixture.ts'
 import { zh } from '../../../packages/client/ui-playbooks/src/client/locales.ts'
 import { draft, plan, studio } from './host.mts'
 
-async function review(env: ReturnType<typeof studio>, target: object) {
+async function review(env: ReturnType<typeof studio>, target: { canvasId: CanvasId; position: Position; scriptId: ScriptId; scope: DocumentScope }) {
   const { runner, chains, documents } = env
   const root = resolve(import.meta.dirname, '../../../packages/client/ui-playbooks')
   const bundle = await build({
@@ -25,7 +26,7 @@ async function review(env: ReturnType<typeof studio>, target: object) {
     page.setDefaultTimeout(5000)
     page.on('pageerror', error => console.error(error.message))
     const actions = {
-      listCanvases: () => [{ id: Reflect.get(target, 'canvasId'), title: '雾港', sessionId: 'writing' }],
+      listCanvases: () => [{ id: target.canvasId, title: '雾港', sessionId: 'writing' }],
       listScripts: runner.list, readScript: runner.read, decide: runner.decide, reconcile: runner.reconcile,
       estimate: runner.estimate, run: runner.run, handoff: runner.handoff,
       readDraft: (id: Parameters<typeof documents.read>[0], version: number) => documents.read(id, { version }),
@@ -35,7 +36,7 @@ async function review(env: ReturnType<typeof studio>, target: object) {
     }
     for (const [key, action] of Object.entries(actions)) await page.exposeFunction(key, action)
     await page.setContent('<style>body{margin:0}main{height:100vh}</style><main></main>')
-    await page.evaluate(value => Object.assign(window, { target: value }) && true, target)
+    await page.evaluate(value => { Object.assign(window, { target: value }) }, target)
     for (const result of [bundle].flat()) {
       if (!('output' in result)) throw new Error('意外进入监听模式')
       for (const item of result.output) {
@@ -144,8 +145,22 @@ it('首集键盘采纳，Agent 续写，改第二集后按承接关系重做并�
   }
   const script = restored.runner.handoff(scriptId, 2)
   expect(script).toEqual(ref)
+  expect(restored.documents.read(script.documentId, { version: 3 }).content).toBe('林岚在栈桥破译暗号。')
+  expect(restored.documents.read(script.documentId, { version: 4 }).content).toBe('雾港密信 · 第7稿')
   restored.chains.estimate({ scope, chain: 'storyboard', locale: 'zh-Hans', idempotencyKey: 'ep2',
     intent: { script, assets: {}, target: { kind: 'create', title: '第二集分镜' } } })
   expect(restored.execute).not.toHaveBeenCalled()
   expect(execute).toHaveBeenCalledTimes(8)
+})
+
+it('取消运行后重查不生成检查点，作品仍可从原位置继续', async () => {
+  const { create, runner } = studio({ kind: 'canvas', id: newCanvasId() })
+  const work = create()
+  const step = { scriptId: work.id, expectedRevision: work.revision, ...work.focus }
+  const run = runner.run(step, runner.estimate(step).id, brandString<RequestId>(uuidv7()))
+  expect(runner.cancel(run.id).state).toBe('cancelled')
+  await vi.waitFor(() => expect(runner.reconcile(run.id).state).toBe('cancelled'))
+  expect(runner.read(work.id)).toMatchObject({
+    revision: work.revision, focus: work.focus, activeRun: null, checkpoints: [], actions: ['estimate'],
+  })
 })

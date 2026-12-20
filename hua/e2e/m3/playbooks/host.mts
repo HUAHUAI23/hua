@@ -29,7 +29,7 @@ export const method: MethodDefinition = {
 
 function unused(): never { throw new Error('意外调用其他写入目标') }
 
-export function studio(scope: DocumentScope) {
+export function studio(scope: DocumentScope, onCheckpoint = () => {}) {
   const { database, cleanup } = openTestDatabase()
   const ctx = new Context()
   onTestFinished(async () => {
@@ -64,7 +64,7 @@ export function studio(scope: DocumentScope) {
     },
   })
   const runner = createPlaybookRunner({
-    ctx, database, documents, canAccess, chains, playbookChains: playbooks,
+    ctx, database, documents, canAccess, chains, onCheckpoint, playbookChains: playbooks,
     approved: quote => getPlaybookToolAccess()?.approved(quote) ?? true,
     origin: () => getPlaybookToolAccess()?.author ?? { author: 'person' },
   })
