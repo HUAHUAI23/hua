@@ -350,7 +350,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     expect(ctx.flows.nodeState(canvasId, nodeId)?.runId).toBe(run.id)
   })
 
-  it('filters out stale run-state snapshots in followRuns when flows.nodeState points to a newer run', async () => {
+  it('catches up a run settled before subscription and filters out superseded run updates', async () => {
     const ctx = new Context()
     onTestFinished(async () => { await ctx.fiber.dispose() })
 
@@ -364,7 +364,9 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     ctx.provide('remoteAccess', {} as never)
     ctx.provide('typert', {} as never)
     ctx.provide('typertGateway', {} as never)
-    ctx.provide('canvas', {} as never)
+    ctx.provide('canvas', {
+      read: () => ({ nodes: [{ id: nodeId, frame: {}, data: { nodeType: 'image_generation' } }] }),
+    } as never)
     ctx.provide('generation', {} as never)
     ctx.provide('genTasks', {} as never)
     ctx.provide('mediaStore', {} as never)
@@ -375,16 +377,6 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     } as never)
 
     const host = new CanvasImages(ctx)
-    const controller = new AbortController()
-    const stream = host.followRuns({ canvasId }, controller.signal)
-    const received: Array<{ runId: string; status: string }> = []
-    const reader = (async () => {
-      for await (const item of stream) {
-        received.push({ runId: item.runId, status: item.status })
-        if (received.length >= 3) controller.abort()
-      }
-    })()
-
     const emitMember = (runId: typeof runA, status: NodeRunState['status'], isLatest: boolean) => {
       const member: NodeRunState = {
         runId,
@@ -407,7 +399,21 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
       ctx.emit('hua/canvas/run-state', view)
     }
 
-    // Wait a tick for followRuns to attach its listener before emitting events.
+    // A recovered task finishes between the initial RPC and the stream opening.
+    const recovered = newFlowRunId()
+    emitMember(recovered, 'running', true)
+    expect(host.nodeRunStates({ canvasId })).toMatchObject([{ runId: recovered, status: 'running' }])
+    emitMember(recovered, 'succeeded', true)
+
+    const controller = new AbortController()
+    const stream = host.followRuns({ canvasId }, controller.signal)
+    const received: Array<{ runId: string; status: string }> = []
+    const reader = (async () => {
+      for await (const item of stream) {
+        received.push({ runId: item.runId, status: item.status })
+        if (item.runId === runB && item.status === 'succeeded') controller.abort()
+      }
+    })()
     await Promise.resolve()
     emitMember(runA, 'queued', true)
     emitMember(runB, 'running', true)
@@ -417,6 +423,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
 
     await reader
     expect(received).toEqual([
+      { runId: recovered, status: 'succeeded' },
       { runId: runA, status: 'queued' },
       { runId: runB, status: 'running' },
       { runId: runB, status: 'succeeded' },
@@ -524,7 +531,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
           status: item.status,
           ...(item.errorCode !== undefined ? { errorCode: item.errorCode } : {}),
         })
-        if (received.length >= 3) controller.abort()
+        if (received.length >= 5) controller.abort()
       }
     })()
 
@@ -570,6 +577,8 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
 
     await reader
     expect(received).toEqual([
+      { nodeId: nodeA, status: 'submitting' },
+      { nodeId: nodeB, status: 'skipped', errorCode: 'HUA_FLOW_UPSTREAM_FAILED' },
       { nodeId: nodeA, status: 'downloading' },
       { nodeId: nodeA, status: 'failed', errorCode: 'HUA_FLOW_TASK_FAILED' },
       { nodeId: nodeB, status: 'skipped', errorCode: 'HUA_FLOW_UPSTREAM_FAILED' },
@@ -711,7 +720,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
           status: item.status,
           ...(item.errorCode !== undefined ? { errorCode: item.errorCode } : {}),
         })
-        if (streamed.length >= 4) controller.abort()
+        if (streamed.length >= 8) controller.abort()
       }
     })()
 
@@ -728,12 +737,13 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     })
 
     await reader
-    expect(streamed).toEqual([
+    const expected = [
       { nodeId: nodeDownload, status: 'failed', errorCode: 'HUA_TASK_DOWNLOAD_FAILED' },
       { nodeId: nodeExpired, status: 'failed', errorCode: 'HUA_TASK_RESULT_EXPIRED' },
       { nodeId: nodeTimeout, status: 'failed', errorCode: 'HUA_TASK_DEADLINE_EXCEEDED' },
       { nodeId: nodeStorage, status: 'failed', errorCode: 'HUA_FLOW_STORAGE_FAILED' },
-    ])
+    ]
+    expect(streamed).toEqual([...expected, ...expected])
   })
 
   it('resumes download via genTasks.retry without re-billing generation, delivers recovered output to node, and rejects unrecoverable retries', async () => {
@@ -867,7 +877,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
           ...(item.errorCode !== undefined ? { errorCode: item.errorCode } : {}),
           ...(item.updatedAt !== undefined ? { updatedAt: item.updatedAt } : {}),
         })
-        if (received.length >= 2) controller.abort()
+        if (item.status === 'succeeded') controller.abort()
       }
     })()
 
@@ -895,6 +905,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
 
     await reader
     expect(received).toEqual([
+      { status: 'failed', errorCode: 'HUA_TASK_DOWNLOAD_FAILED', updatedAt: 1_250 },
       { status: 'downloading', updatedAt: 2_000 },
       { status: 'succeeded', updatedAt: 2_500 },
     ])
@@ -1253,7 +1264,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
           status: item.status,
           ...(item.errorCode !== undefined ? { errorCode: item.errorCode } : {}),
         })
-        controller.abort()
+        if (item.status === 'succeeded') controller.abort()
       }
     })()
 
@@ -1267,7 +1278,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
       updatedAt: 2_500,
     })
     await reader
-    expect(streamed).toEqual([{ status: 'succeeded' }])
+    expect(streamed).toEqual([{ status: 'failed', errorCode: 'HUA_FLOW_STORAGE_FAILED' }, { status: 'succeeded' }])
     expect(nodeData.mediaView.versions).toEqual([{ taskId, mediaIds: [outputMediaId] }])
     expect(transactSpy).toHaveBeenCalledTimes(2)
     expect(host.nodeRunStates({ canvasId })).toEqual([
@@ -1377,7 +1388,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
           status: item.status,
           ...(item.errorCode !== undefined ? { errorCode: item.errorCode } : {}),
         })
-        expiredController.abort()
+        if (item.status === 'failed') expiredController.abort()
       }
     })()
 
@@ -1387,7 +1398,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     rebuiltExpired.ctx.emit('hua/task/settled', currentTask)
 
     await expiredReader
-    expect(expiredReceived).toEqual([{ status: 'failed', errorCode: 'HUA_TASK_RESULT_EXPIRED' }])
+    expect(expiredReceived).toEqual([{ status: 'downloading' }, { status: 'failed', errorCode: 'HUA_TASK_RESULT_EXPIRED' }])
     expect(rebuiltExpired.host.nodeRunStates({ canvasId })).toEqual([
       { nodeId, runId, status: 'failed', errorCode: 'HUA_TASK_RESULT_EXPIRED', createdAt: 1_000, updatedAt: 2_600 },
     ])
@@ -1407,7 +1418,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     const cancelledReader = (async () => {
       for await (const item of rebuiltCancelled.host.followRuns({ canvasId }, cancelledController.signal)) {
         cancelledReceived.push({ status: item.status })
-        cancelledController.abort()
+        if (item.status === 'cancelled') cancelledController.abort()
       }
     })()
 
@@ -1417,7 +1428,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     rebuiltCancelled.ctx.emit('hua/task/settled', currentTask)
 
     await cancelledReader
-    expect(cancelledReceived).toEqual([{ status: 'cancelled' }])
+    expect(cancelledReceived).toEqual([{ status: 'downloading' }, { status: 'cancelled' }])
     expect(rebuiltCancelled.host.nodeRunStates({ canvasId })).toEqual([
       { nodeId, runId, status: 'cancelled', createdAt: 1_000, updatedAt: 3_500 },
     ])
@@ -1892,7 +1903,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
           ...(update.error ? { error: update.error } : {}),
           ...(update.groupProgress ? { groupProgress: update.groupProgress } : {}),
         })
-        if (received.length >= 3) controller.abort()
+        if (received.length >= snapshot.length + 3) controller.abort()
       }
     })()
 
@@ -1913,6 +1924,9 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     ctx.emit('hua/canvas/run-state', failedView)
     await reader
 
+    expect(received.splice(0, snapshot.length)).toEqual(snapshot.map(({ nodeId, status, groupProgress }) => ({
+      nodeId, status, ...(groupProgress ? { groupProgress } : {}),
+    })))
     expect(received[0]).toEqual({
       nodeId: groupId,
       status: 'failed',
@@ -2105,7 +2119,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     const reader = (async () => {
       for await (const update of host.followRuns({ canvasId }, ac.signal)) {
         streamed.push({ nodeId: update.nodeId, ...(update.stale !== undefined ? { stale: update.stale } : {}) })
-        ac.abort()
+        if (update.stale === false) ac.abort()
       }
     })()
     await Promise.resolve()
@@ -2125,7 +2139,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
       nodes: [updatedState],
     })
     await reader
-    expect(streamed).toEqual([{ nodeId: nodeB, stale: false }])
+    expect(streamed).toEqual([{ nodeId: nodeB, stale: true }, { nodeId: nodeB, stale: false }])
 
     // 3. runDownstream runs A -> B -> C sequentially as each upstream settles as succeeded.
     const firstHandle = host.runDownstream({ canvasId, nodeId: nodeA })
