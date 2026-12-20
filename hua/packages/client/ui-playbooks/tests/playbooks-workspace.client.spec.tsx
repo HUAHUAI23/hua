@@ -134,6 +134,7 @@ function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) {
     createScript: vi.fn(async (scope: DocumentScope, input: CreateScriptInput) => playbooks.create(scope, input)),
     listMethods: vi.fn(async (scope: DocumentScope, page?: Page) => playbooks.listMethods(scope, page)),
     readMethod: vi.fn(async (id: MethodId) => playbooks.method(id)),
+    publishMethod: vi.fn(async (scope: DocumentScope, definition: MethodDefinition) => playbooks.publish(scope, definition)),
     listSourceDocuments: vi.fn(async (scope: DocumentScope) => documents.list(scope)),
     ensureMainSession,
     retainSession,

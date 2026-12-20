@@ -6,6 +6,7 @@ import type { DocumentScope, DocumentView } from '@hua/documents/types'
 import type { CanvasId } from '@hua/ids'
 import type {
   CreateScriptInput,
+  MethodDefinition,
   MethodId,
   MethodSnapshot,
   MethodSummary,
@@ -42,6 +43,7 @@ export interface PlaybooksActions {
   createScript(scope: DocumentScope, input: CreateScriptInput): Promise<ScriptView>
   listMethods(scope: DocumentScope, page?: Page): Promise<PageOf<MethodSummary>>
   readMethod(id: MethodId): Promise<MethodSnapshot>
+  publishMethod(scope: DocumentScope, definition: MethodDefinition): Promise<MethodSnapshot>
   listSourceDocuments(scope: DocumentScope): Promise<readonly DocumentView[]>
   watchScript?(request: PlaybookWatchRequest, signal: AbortSignal): AsyncIterable<PlaybookWatchFrame>
   ensureMainSession?(canvasId: CanvasId): Promise<{ readonly sessionId: SessionId }>
