@@ -20,6 +20,7 @@ import {
 import { newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
 import {
   CanvasEdgeProvider,
+  ConnectionPreview,
   ContinuationCanvasEdge,
   MediaCanvasEdge,
   ReferenceCanvasEdge,
@@ -606,6 +607,42 @@ describe('custom edge components (media / continuation / reference)', () => {
       data: { edge },
     }
   }
+
+  it('keeps the reverse preview on the committed curve and marks invalid targets', () => {
+    const edge: CanvasEdge = { id: newEdgeId(), kind: 'reference', source: newNodeId(), target: newNodeId() }
+    const { container } = render(
+      <ReactFlowProvider>
+        <svg>
+          <ConnectionPreview fromX={100} fromY={120} fromPosition={Position.Right}
+            toX={-100} toY={180} toPosition={Position.Left} connectionStatus="invalid" />
+          <ReferenceCanvasEdge {...baseEdgeProps(edge)} targetX={-100} />
+        </svg>
+      </ReactFlowProvider>,
+    )
+    const path = container.querySelector('[data-invalid="true"]')?.getAttribute('d')
+    expect(path).toBeTruthy()
+    expect(container.querySelector('[data-edge-id] path')?.getAttribute('d')).toBe(path)
+  })
+
+  it('restores muted edges on hover while adjacent edges stay highlighted', () => {
+    const edge: CanvasEdge = { id: newEdgeId(), kind: 'reference', source: newNodeId(), target: newNodeId() }
+    const other: CanvasEdge = { id: newEdgeId(), kind: 'reference', source: newNodeId(), target: newNodeId() }
+    const { container } = render(
+      <ReactFlowProvider>
+        <CanvasEdgeProvider value={{ t: translate, focusedEdges: new Set([edge.id]) }}>
+          <svg>
+            <ReferenceCanvasEdge {...baseEdgeProps(edge)} />
+            <ReferenceCanvasEdge {...baseEdgeProps(other)} />
+          </svg>
+        </CanvasEdgeProvider>
+      </ReactFlowProvider>,
+    )
+    const muted = container.querySelector(`g[data-edge-id="${other.id}"]`)!
+    expect(muted.getAttribute('data-muted')).toBe('true')
+    fireEvent.mouseEnter(muted)
+    expect(muted.getAttribute('data-muted')).toBe('false')
+    expect(container.querySelector(`g[data-edge-id="${edge.id}"]`)?.getAttribute('data-flowing')).toBe('true')
+  })
 
   it('renders distinct visual kinds and triggers onDisconnect for media, continuation, and reference edges', () => {
     const onDisconnect = vi.fn()

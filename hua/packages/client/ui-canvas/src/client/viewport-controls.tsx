@@ -2,6 +2,14 @@ import { useRef, useState } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import css from './surface.module.css'
 
+const icons = {
+  miniMap: 'M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2ZM9 3v16M15 5v16',
+  zoomOut: 'M5 12h14',
+  zoomIn: 'M5 12h14M12 5v14',
+  fit: 'M4 14v6h6M4 20l6-6M14 4h6v6M20 4l-6 6',
+  shortcuts: 'M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2ZM6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8',
+}
+
 interface Controls {
   t: PropsLocale<'huaFlow'>['t']
   zoom: number
@@ -75,11 +83,20 @@ export function ViewportControls({ t, zoom, mapOpen, toggleMap, zoomIn, zoomOut,
     setEditing(false)
     focusPane()
   }
+  function action(key: keyof typeof icons, run: () => void) {
+    return <button type="button" aria-label={t(key)} title={t(key)}
+      aria-pressed={key === 'miniMap' ? mapOpen : undefined}
+      onClick={() => { run(); if (key !== 'shortcuts') focusPane() }}>
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"><path d={icons[key]} /></svg>
+    </button>
+  }
   return <div className={css.controls} onBlur={event => {
     if (!event.currentTarget.contains(event.relatedTarget)) setEditing(false)
   }}>
-    <button type="button" aria-pressed={mapOpen} onClick={() => { toggleMap(); focusPane() }}>{t('miniMap')}</button>
-    <button type="button" aria-label={t('zoomOut')} onClick={() => { zoomOut(); focusPane() }}>−</button>
+    {action('miniMap', toggleMap)}
+    <span className={css.divider} />
+    {action('zoomOut', zoomOut)}
     <button type="button" aria-label={t('zoomPercent')} aria-expanded={editing}
       onClick={() => { setEditing(!editing) }}>{percent}%</button>
     {editing && <div className={css.zoomMenu} onKeyDown={event => {
@@ -91,11 +108,12 @@ export function ViewportControls({ t, zoom, mapOpen, toggleMap, zoomIn, zoomOut,
           if (event.key === 'Enter') apply(event.currentTarget.valueAsNumber)
         }} /> %</label>
       {[10, 25, 50, 100, 200].map(value => <button key={value} type="button"
-        aria-pressed={percent === value} onClick={() => { apply(value) }}>{value}%</button>)}
+        aria-pressed={percent === value} onClick={() => { apply(value) }}>{value}%{percent === value && <span aria-hidden="true">✓</span>}</button>)}
     </div>}
-    <button type="button" aria-label={t('zoomIn')} onClick={() => { zoomIn(); focusPane() }}>+</button>
-    <button type="button" onClick={() => { fit(); focusPane() }}>{t('fit')}</button>
-    <button type="button" onClick={() => guide.current?.showModal()}>{t('shortcuts')}</button>
+    {action('zoomIn', zoomIn)}
+    {action('fit', fit)}
+    <span className={css.divider} />
+    {action('shortcuts', () => guide.current?.showModal())}
     <dialog ref={guide} className={css.guide} aria-label={t('keyboard_guide_title')}
       aria-description={t('keyboard_guide_subtitle')} onClose={focusPane}>
       <header><strong>{t('keyboard_guide_title')}</strong><button type="button" aria-label={t('close')} onClick={() => guide.current?.close()}>×</button></header>
