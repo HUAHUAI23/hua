@@ -102,18 +102,6 @@ it('清理时保留同任务其他代次，拒绝复用已有工作目录', asyn
   expect(finish).toHaveBeenCalledTimes(1)
 })
 
-it('导入写满时停止发布并清理文件', async () => {
-  const { options, execution, edl, home } = await setup()
-  const executor = createPersistentComposeExecutor(options, {
-    async importFile() { throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }) },
-    ref: vi.fn(),
-  })
-  expect(await executor.run(execution, edl)).toEqual({
-    status: 'failed', error: { code: 'HUA_COMPOSE_NO_SPACE', stage: 'import' },
-  })
-  expect(await readdir(home)).toEqual([])
-})
-
 it('导入期间收到取消时不返回可发布的输出并等待临时目录清理', async () => {
   const { options, execution, edl, controller, home } = await setup()
   const executor = createPersistentComposeExecutor(options, {

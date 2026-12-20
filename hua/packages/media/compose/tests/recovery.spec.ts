@@ -1,7 +1,7 @@
 /** 在同一个 HUA_HOME 重开 SQLite、MED、TSK 与 CMP，覆盖终态提交两侧。 */
 import { existsSync } from 'node:fs'
-import { mkdir, readdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import fs, { mkdir, open, readdir, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import * as Compose from '@hua/compose'
@@ -14,6 +14,11 @@ import * as Media from '@hua/media-store'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { project } from './fixture.ts'
 import { sandbox } from './render-fixture.ts'
+
+vi.mock(import('node:fs/promises'), async original => {
+  const actual = await original()
+  return { ...actual, open: vi.fn(actual.open) }
+})
 
 const agent = TaskInitiatorSchema.parse({ author: 'agent', sessionId: 'compose-session', callId: 'call' })
 
@@ -154,15 +159,27 @@ it('恢复已落库的取消请求，只删除对应代次，重复启动不发�
 it.each([
   ['transcode', 'HUA_COMPOSE_NO_SPACE'],
   ['import', 'HUA_COMPOSE_IMPORT_FAILED'],
-])('%s 失败后两次重启均不再渲染或发布结果', async (stage, code) => {
-  const { ctx, tasks, submit, projectId, refs, receipts, boot, settled, imports, root, run } = await setup()
+  ['import', 'HUA_COMPOSE_NO_SPACE'],
+])('%s %s 失败后两次重启均不再渲染或发布结果', async (stage, code) => {
+  const { tasks, submit, projectId, refs, receipts, boot, settled, imports, root, run } = await setup()
   const { taskId } = await submit()
+  const folder = join(dirname(root), 'media-imports')
+  const write = vi.fn<() => Promise<void>>()
   if (stage === 'transcode') {
     run.mockResolvedValueOnce('').mockRejectedValueOnce(Object.assign(new Error('full'), { code: 'ENOSPC' }))
   } else {
-    vi.spyOn(ctx.mediaStore, 'importFile').mockRejectedValueOnce(new Media.MediaError('HUA_MEDIA_IMPORT_FAILED'))
+    const errno = code === 'HUA_COMPOSE_NO_SPACE' ? 'ENOSPC' : 'EIO'
+    write.mockRejectedValue(Object.assign(new Error('write failed'), { code: errno }))
+    vi.mocked(open).mockImplementation(async (path, flags, mode) => {
+      const handle = await fs.open(path, flags, mode)
+      if (typeof path === 'string' && dirname(path) === folder && flags === 'wx') handle.writeFile = write
+      return handle
+    })
+    onTestFinished(() => { vi.mocked(open).mockReset() })
   }
   const result = await tasks.run(projectId, taskId)
+  if (stage === 'import') expect(write).toHaveBeenCalledOnce()
+  expect(await readdir(folder)).toEqual([])
   expect(result).toMatchObject({ status: 'failed', error: { stage, code } })
   run.mockClear()
   for (let i = 0; i < 2; i++) {
