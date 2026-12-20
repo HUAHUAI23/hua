@@ -938,7 +938,7 @@ function register(ctx: Context) {
     }, CanvasNodeReference))
   })
   const generation: CanvasGenerationBridge = {
-    assets: async canvasId => {
+    listAssetImages: async canvasId => {
       const canvas = (await ctx.remote.canvas.list().then(unwrap)).items.find(item => item.id === canvasId)
       if (!canvas) throw new Error('HUA_CANVAS_NOT_FOUND')
       const assets = await ctx.remote.storyAssets.list(canvas.projectId

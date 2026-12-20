@@ -86,7 +86,7 @@ import css from './surface.module.css'
 
 /** Host-backed bridge for loading generation models, editing nodes and running flows from the real canvas slot. */
 export interface CanvasGenerationBridge {
-  assets?(canvasId: CanvasId): Promise<readonly { title: string; id: MediaObjectId }[]>
+  listAssetImages?(canvasId: CanvasId): Promise<readonly { title: string; id: MediaObjectId }[]>
   models(): Promise<readonly GenerationModelOption[]>
   reconcileParams?(
     model: ModelKey,
@@ -840,7 +840,6 @@ export function Surface({
     setSmall(view.zoom < 0.45)
   }, [])
   const [moving, setMoving] = useState(false)
-  const [marquee, setMarquee] = useState(false)
   const stopped = useCallback((_: unknown, view: { zoom: number }) => { setZoom(view.zoom); setMoving(false) }, [])
   const toggleMap = useCallback(() => { setMapOpen(open => !open) }, [])
   const increaseZoom = useCallback(() => { void flow.current?.zoomIn() }, [])
@@ -1569,7 +1568,7 @@ export function Surface({
   }, [overview, selectNodes, focusPane])
   const startMove = useCallback(() => { closeContextMenu(); setMoving(true) }, [closeContextMenu])
   const sendSelection = useCallback(() => { void sendNodesToAgent(selectedNodes) }, [selectedNodes, sendNodesToAgent])
-  const loadAssets = useMemo(() => generation?.assets?.bind(generation, canvasId), [canvasId, generation])
+  const loadAssets = useMemo(() => generation?.listAssetImages?.bind(generation, canvasId), [canvasId, generation])
   const setMediaUploading = useMemo(() => runtimeStore.setMediaUploading.bind(runtimeStore), [runtimeStore])
   const dockPassive = moving || marquee || selectedNodes.some(node => node.dragging)
   const blocked = offline || saving || !projectedGraph
