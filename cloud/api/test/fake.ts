@@ -39,6 +39,9 @@ export function createFakeCloud(now = new Date()) {
   const { app, auth, repository } = createAuthFixture(now)
   const plans = structuredClone(initialPlans)
   const ledger = new FakeLedger(now)
+  for (const { accountId, membershipTier } of repository.profiles.values()) {
+    ledger.entitlements.set(accountId, { version: 1n, tier: membershipTier })
+  }
   const platform = createFakePlatform(now, plans, ledger.pricing)
   app.route('/v1/admin', platform.admin)
   const keys = generateKeyPair('EdDSA')
@@ -80,8 +83,10 @@ export function createFakeCloud(now = new Date()) {
       if (userId || !confirm_registration) return failure(400)
       userId = uuidv7()
       phones.set(challenge.phone, userId)
+      const accountId = uuidv7()
+      ledger.entitlements.set(accountId, { version: 1n, tier: 'free' })
       repository.profiles.set(userId, {
-        userId, accountId: uuidv7(), displayName: 'SMS Test', avatarUrl: null, membershipTier: 'free',
+        userId, accountId, displayName: 'SMS Test', avatarUrl: null, membershipTier: 'free',
       })
     }
     if (!userId) return failure(401, 'HUA_AUTH_SMS_INVALID')
@@ -112,9 +117,6 @@ export function createFakeCloud(now = new Date()) {
     const token = c.req.header('Authorization')?.match(/^Bearer (.+)$/)?.[1]
     if (!token) return failure(401, 'HUA_AUTH_TOKEN_INVALID')
     const profile = await auth.currentAccount(token, c.get('deviceId'))
-    if (!ledger.entitlements.has(profile.accountId)) {
-      ledger.entitlements.set(profile.accountId, { version: 1n, tier: profile.membershipTier })
-    }
     const orders = accounts.get(profile.accountId) ?? new Map<string, Order>()
     accounts.set(profile.accountId, orders)
     c.set('profile', profile)
@@ -157,8 +159,10 @@ export function createFakeCloud(now = new Date()) {
     const { usage, model, task_kind } = parsed.data
     const limits = Object.fromEntries(usage.map(item => [item.metric, BigInt(item.quantity)]))
     if (Object.keys(limits).length !== usage.length) return failure(400)
+    const access = ledger.entitlements.get(c.var.profile.accountId)
+    if (!access) return failure(401, 'HUA_AUTH_TOKEN_INVALID')
     const quote = await ledger.pricing.quote(
-      { model, provider: 'fake', taskKind: task_kind }, c.var.profile.membershipTier, limits,
+      { model, provider: 'fake', taskKind: task_kind }, access.tier, limits,
     ).catch(() => null)
     if (!quote) return failure(409, 'HUA_PRICING_UNAVAILABLE')
     return c.json({

@@ -67,3 +67,25 @@ it('matches active exact rules before default, rounds up milliseconds and reject
   pricing.rules.clear()
   await expect(quote()).rejects.toThrow()
 })
+
+it('scopes monthly grants by period and month and never frees an unresolved expired hold', async () => {
+  const { ledger, now, account } = setup()
+  const source = { kind: 'monthly', periodId: uuidv7(), month: 1 } as const
+  ledger.seedGrant(account, source, 100n)
+  const first = await ledger.grant(undefined, account, source)
+  expect(await ledger.grant(undefined, account, source)).toEqual(first)
+  await expect(ledger.grant(undefined, uuidv7(), source)).rejects.toThrow()
+  const second = { ...source, month: 2 }
+  ledger.seedGrant(account, second, 100n)
+  expect((await ledger.grant(undefined, account, second)).balance).toBe(200n)
+  const ref = media()
+  const hold = await ledger.reserve(undefined, account, ref, 1n, image, { images: 100n })
+  const farFuture = new Date(now.getTime() + 3_600_000)
+  const capped = await ledger.renew(undefined, hold.holdId, farFuture)
+  expect(capped.getTime()).toBeLessThan(farFuture.getTime())
+  now.setTime(farFuture.getTime())
+  expect(ledger.overview(account).available).toBe('100')
+  expect(await ledger.lookup(account, ref)).toMatchObject({ status: 'held', expiresAt: capped })
+  await ledger.release(undefined, hold.holdId, 'failed_unbilled')
+  expect(ledger.overview(account).available).toBe('200')
+})

@@ -15,11 +15,12 @@ export function failure(status: number, code = 'HUA_API_BAD_REQUEST') {
 
 type Payment = z.infer<typeof schemas.PaymentSync>
 type Audit = { actor: string; operation: string; status: number; version?: string; fields?: string[] }
+type AdminEnv = { Variables: { actorId: string } }
 type Role = 'publisher' | 'finance' | 'operator'
 
 export function createFakePlatform(now: Date, plans: Plan[], pricing: FakePricing) {
   const { privateKey, publicKey } = generateKeyPairSync('ed25519')
-  const admin = new Hono()
+  const admin = new Hono<AdminEnv>()
   const audit: Audit[] = []
   const events: DomainEvent[] = []
   const payments = new Map<string, Payment>()
@@ -45,11 +46,13 @@ export function createFakePlatform(now: Date, plans: Plan[], pricing: FakePricin
     const actor = token && operators.get(token)
     if (!actor) return failure(401, 'HUA_AUTH_TOKEN_INVALID')
     const operation = c.req.path
-    const required = operation.endsWith('/releases') ? 'publisher' : 'finance'
+    const publish = operation === '/v1/admin/catalog/releases' || operation === '/v1/admin/client/releases'
+    const required = publish ? 'publisher' : 'finance'
     if (actor.role !== 'operator' && actor.role !== required) {
       audit.push({ actor: actor.id, operation, status: 403 })
       return failure(403, 'HUA_ADMIN_FORBIDDEN')
     }
+    c.set('actorId', actor.id)
     await next()
     const entry: Audit = { actor: actor.id, operation, status: c.res.status }
     if (c.res.ok) {
@@ -75,6 +78,7 @@ export function createFakePlatform(now: Date, plans: Plan[], pricing: FakePricin
       }
       const version = current + 1n
       const result = apply(id, parsed.data, String(version))
+      if (result instanceof Response) return result
       versions.set(key, version)
       return Response.json(result)
     })
@@ -87,6 +91,12 @@ export function createFakePlatform(now: Date, plans: Plan[], pricing: FakePricin
     return { version }
   })
   configure('pricing-rules', schemas.PutPricingRule, (id, { rule }, version) => {
+    const overlap = [...pricing.rules].some(([otherId, other]) =>
+      otherId !== id && other.model === rule.model && other.provider === rule.provider &&
+      other.task_kind === rule.task_kind && other.tier === rule.tier && other.metric === rule.metric &&
+      (!other.ends_at || Date.parse(rule.starts_at) < Date.parse(other.ends_at)) &&
+      (!rule.ends_at || Date.parse(other.starts_at) < Date.parse(rule.ends_at)))
+    if (overlap) return failure(409, 'HUA_PRICING_CONFLICT')
     pricing.rules.set(id, rule)
     pricing.version++
     return { version }
@@ -94,11 +104,10 @@ export function createFakePlatform(now: Date, plans: Plan[], pricing: FakePricin
   configure('payment-methods', schemas.PutPaymentMethod, (_id, { enabled, provider }, version) =>
     ({ version, enabled, provider }))
 
-  function replay(c: Context, operation: string, data: object, execute: () => object | Response) {
+  function replay(c: Context<AdminEnv>, operation: string, data: object, execute: () => object | Response) {
     const key = idempotencyKey.safeParse(c.req.header('Idempotency-Key'))
     if (!key.success) return failure(400)
-    const actor = operators.get(c.req.header('Authorization')!.slice(7))!
-    const scope = JSON.stringify([actor.id, operation, key.data])
+    const scope = JSON.stringify([c.var.actorId, operation, key.data])
     const request = JSON.stringify(data)
     const prior = operations.get(scope)
     if (prior) return prior.request === request ? Response.json(prior.result) : failure(409, 'HUA_ADMIN_KEY_CONFLICT')

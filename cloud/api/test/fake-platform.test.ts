@@ -14,7 +14,7 @@ function setup() {
   cloud.platform.operators.set('publisher', { id: 'publisher-id', role: 'publisher' })
   function admin(path: string, body?: object, key?: string, token = 'test') {
     return cloud.app.request('/v1/admin/' + path, {
-      method: path.endsWith('/releases') || path.endsWith('/sync') ? 'POST' : 'PUT',
+      method: path === 'catalog/releases' || path === 'client/releases' || path.endsWith('/sync') ? 'POST' : 'PUT',
       headers: {
         Authorization: 'Bearer ' + token, 'Content-Type': 'application/json',
         ...(key && { 'Idempotency-Key': key }),
@@ -45,6 +45,7 @@ it('exposes read-only estimates and filters transactions on the authenticated le
   const update = { expected_version: '0', rule: { ...ledger.pricing.rules.get('images'), model: 'sample', unit_price: '3' } }
   expect((await admin('pricing-rules/custom', update)).status).toBe(200)
   expect((await admin('pricing-rules/custom', update)).status).toBe(409)
+  expect((await admin('pricing-rules/duplicate', update)).status).toBe(409)
   expect(billingSchemas.Estimate.parse(await (await estimate()).json()).total).toBe('210')
   await expect(ledger.reserve(undefined, account.id, media(), 1n, image, { images: 1n })).rejects.toThrow()
   await ledger.settle(undefined, holdId, { images: 45n }, 'receipt')
@@ -109,8 +110,9 @@ it('checks roles and configuration versions, redacts key references and replays 
   const result = await admin(path, body)
   expect(await result.json()).toEqual({ enabled: true, provider: 'alipay', version: '1' })
   expect((await admin(path, body)).status).toBe(409)
+  expect((await admin('payment-methods/releases', body, undefined, 'publisher')).status).toBe(403)
   expect(JSON.stringify(platform.audit)).not.toContain('secret-ref')
-  expect(platform.audit.map(entry => entry.status)).toEqual([403, 200, 409])
+  expect(platform.audit.map(entry => entry.status)).toEqual([403, 200, 409, 403])
   const product = { kind: 'credit_top_up', credits: '10', price_minor: '5', currency: 'CNY', method_ids: ['demo'] }
   const put = () => admin('products/demo', { expected_version: '0', product, enabled: true })
   expect((await put()).status).toBe(200)
