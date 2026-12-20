@@ -8,9 +8,11 @@ import { Config, HuaDatabase, openTestDatabase, type HuaDb } from '@hua/db'
 import * as documents from '@hua/documents'
 import { newCanvasId, newProjectId, uuidv7, type MediaObjectId } from '@hua/ids'
 import * as media from '@hua/media-store'
-import type { ReferenceChanged, ReferenceId, RefRunId, Shot } from '@hua/reference-video'
+import type { ReferenceChanged, ReferenceId, RefRunId, Shot, ShotEdit } from '@hua/reference-video'
 import * as local from '@hua/reference-video-local'
+import * as assets from '@hua/story-assets'
 import { expect, it, onTestFinished, vi } from 'vitest'
+import { writeStoryboard } from '../src/storyboard.ts'
 
 const scope = { kind: 'project', id: newProjectId() } as const
 const other = { kind: 'canvas', id: newCanvasId() } as const
@@ -58,7 +60,7 @@ async function host(database: HuaDb, home: string) {
   return { ctx, service, plugin, changed, revoked, video, probe, select: (value: documents.DocumentScope) => { current = value } }
 }
 
-async function setup() {
+async function setup(runShots: readonly Shot[] = candidates) {
   const { database, path, cleanup } = openTestDatabase()
   onTestFinished(cleanup)
   const fixture = await host(database, dirname(path))
@@ -75,7 +77,7 @@ async function setup() {
       (id,scope_kind,scope_id,reference_id,session_id,request_key,input_hash,input_json,state,usage_json,
         seq,done,total,job_id,candidate_json,created_at,updated_at)
       VALUES (?,?,?,?,'session',?,'hash','{}',?,'{}',1,0,1,'job',?,1,1)`, [
-      runId, scope.kind, scope.id, id, key, state, JSON.stringify({ version: 1, shots: candidates, limitations: [] }),
+      runId, scope.kind, scope.id, id, key, state, JSON.stringify({ version: 1, shots: runShots, limitations: [] }),
     ]))
     return runId
   }
@@ -281,4 +283,193 @@ it('拒绝越界、空区间、小数和跨域采样，未通过校验时不启�
   probe.mockRejectedValueOnce(new media.MediaError('HUA_MEDIA_UNAVAILABLE'))
   await expect(service.sample(referenceId, range)).rejects.toMatchObject({ code: 'HUA_REF_SAMPLE_FAILED' })
   expect(run).not.toHaveBeenCalled()
+})
+
+const invalidShot = { code: 'HUA_REF_INVALID_SHOT' }
+const left = ShotIdSchema.parse('sh_0000')
+const second = ShotIdSchema.parse('sh_0001')
+
+it('拆分沿用左镜，移动分界按半开区间分帧，合并保留手改和两侧引用', async () => {
+  const { service, attach, ctx, doc } = await setup()
+  const { referenceId: id } = attach()
+  const edits: ShotEdit[] = [
+    { kind: 'update', shotId: left, fields: { refs: ['红衣人'], videoPrompt: '手改节奏' } },
+    { kind: 'split', shotId: left, atMs: 500 },
+  ]
+  const preview = service.previewSave(id, 1, edits)
+  expect(ctx.documents.history(doc.id)).toHaveLength(1)
+  expect(preview.changes).toMatchObject([
+    { shotId: left, before: shots[0], after: { startMs: 0, endMs: 500, frameMs: [0] } },
+    { after: { startMs: 500, endMs: 1000, frameMs: [], refs: ['红衣人'] } },
+  ])
+  const right = preview.changes[1]?.shotId
+  if (!right || right === left || right === second) throw new Error('右镜须分配新号')
+  expect(service.save(id, 1, edits, 'person').content).toBe(preview.content)
+  service.save(id, 2, [
+    { kind: 'boundary', left: right, right: second, atMs: 1001 },
+    { kind: 'update', shotId: right, fields: { refs: ['白衣人'], transition: '淡出' } },
+  ], 'person')
+  expect(service.read(id, { limit: 3 }).shots).toMatchObject([
+    { shotId: left, frameMs: [0] }, { shotId: right, frameMs: [1000] }, { shotId: second, frameMs: [] },
+  ])
+  const merge = [{ kind: 'merge', left, right }] as const
+  expect(service.previewSave(id, 3, merge).changes[1]).toEqual({ shotId: right, before: service.read(id, { shotId: right }).shots[0] })
+  service.save(id, 3, merge, 'person')
+  expect(service.read(id, { limit: 3 }).shots).toMatchObject([
+    { shotId: left, startMs: 0, endMs: 1001, frameMs: [0, 1000], transition: '淡出', refs: ['红衣人', '白衣人'], videoPrompt: '手改节奏' },
+    { shotId: second, startMs: 1001, endMs: 2000, frameMs: [] },
+  ])
+})
+
+it('只插入本绑定成功候选，重复采纳不能覆盖手改，失败批次不追加版本', async () => {
+  const { ctx, service, attach, run, doc, original } = await setup()
+  const { referenceId: id } = attach()
+  const otherDoc = ctx.documents.create(scope, { ...storyboard, content: '' })
+  const foreign = service.attach(scope, otherDoc.id, original.id)
+  const runId = run(id)
+  const adopt = { kind: 'adopt', runId, shotId: left } as const
+  ctx.documents.save(doc.id, '', { expectedVersion: 1, author: 'person' })
+  expect(() => service.save(id, 2, [{ ...adopt, runId: run(foreign.referenceId) }], 'person'))
+    .toThrow(expect.objectContaining(notFound))
+  expect(() => service.save(id, 2, [{ ...adopt, runId: run(id, 'failed') }], 'agent'))
+    .toThrow(expect.objectContaining(invalidShot))
+  service.save(id, 2, [adopt, { kind: 'update', shotId: left, fields: { videoPrompt: '手动改稿' } }], 'person')
+  const next = { ...adopt, shotId: second }
+  expect(() => service.save(id, 3, [next, adopt], 'agent')).toThrow(expect.objectContaining(invalidShot))
+  expect(ctx.documents.history(doc.id)).toHaveLength(3)
+  service.save(id, 3, [next], 'agent')
+  expect(service.read(id, { limit: 2 }).shots).toEqual([{ ...candidates[0], videoPrompt: '手动改稿' }, candidates[1]])
+  expect(service.read(id, { runId, limit: 2 }).shots).toEqual(candidates)
+})
+
+it('采纳空首帧候选时预览与保存回读均省略首帧，不改原候选', async () => {
+  const { ctx, service, attach, run, doc } = await setup(candidates.map(shot => ({ ...shot, imagePrompt: '' })))
+  const { referenceId: id } = attach()
+  ctx.documents.save(doc.id, '', { expectedVersion: 1, author: 'person' })
+  const runId = run(id)
+  const edits = [{ kind: 'adopt', runId, shotId: left }] as const
+  const preview = service.previewSave(id, 2, edits)
+  expect(preview.changes).toStrictEqual([{ shotId: left, after: candidates[0] }])
+  expect(service.save(id, 2, edits, 'person').content).toBe(preview.content)
+  expect(service.read(id, { shotId: left }).shots).toStrictEqual([candidates[0]])
+  expect(service.read(id, { runId, shotId: left }).shots[0]?.imagePrompt).toBe('')
+})
+
+it.each(['', undefined])('显式传入 %j 清除首帧，省略字段保留原值', async imagePrompt => {
+  const { service, attach } = await setup()
+  const { referenceId: id } = attach()
+  const update = { kind: 'update', shotId: left } as const
+  service.save(id, 1, [{ ...update, fields: { imagePrompt: '旧提示词' } }], 'person')
+  expect(service.previewSave(id, 2, [{ ...update, fields: {} }]).changes).toEqual([])
+  const edits = [{ ...update, fields: { imagePrompt } }]
+  const preview = service.previewSave(id, 2, edits)
+  expect(preview.changes).toStrictEqual([{
+    shotId: left, before: { ...shots[0], imagePrompt: '旧提示词' }, after: shots[0],
+  }])
+  expect(service.save(id, 2, edits, 'person').content).toBe(preview.content)
+  expect(service.read(id, { limit: 2 }).shots).toStrictEqual(shots)
+  expect(service.previewSave(id, 3, edits).changes).toEqual([])
+})
+
+it('同域资产可替换、清除，跨域或已删除的引用在提交时阻止整批保存', async () => {
+  const { ctx, service, attach, doc } = await setup()
+  await ctx.plugin(assets)
+  const { referenceId: id } = attach()
+  const asset = ctx.storyAssets.upsert(scope, { type: 'character', name: 'Lin' }, { author: 'person' })
+  const denied = ctx.storyAssets.upsert(other, { type: 'character', name: 'Yun' }, { author: 'person' })
+  const refs = ['@' + asset.refKey]
+  const update = { kind: 'update', shotId: left, fields: { refs } } as const
+  service.save(id, 1, [update], 'person')
+  expect(service.read(id, { shotId: left }).shots[0]?.refs).toEqual(refs)
+  for (const fields of [{ refs: ['@' + denied.refKey] }, { videoPrompt: '@char_missing 走近' }, { imagePrompt: '@@img_bad' }]) {
+    expect(() => service.save(id, 2, [{ ...update, fields }], 'agent')).toThrow(expect.objectContaining(invalidShot))
+  }
+  const replace = [{ ...update, shotId: second }]
+  service.previewSave(id, 2, replace)
+  ctx.storyAssets.delete(asset.id)
+  expect(() => service.save(id, 2, replace, 'person')).toThrow(expect.objectContaining(invalidShot))
+  expect(ctx.documents.history(doc.id)).toHaveLength(2)
+  service.save(id, 2, [{ ...update, fields: { refs: [] } }], 'person')
+  expect(service.read(id, { shotId: left }).shots[0]?.refs).toEqual([])
+})
+
+it('拒绝越界帧、非递增帧、重叠、非法切点及空提示词，原文无法无损解析时定位行号', async () => {
+  const { ctx, service, attach, doc } = await setup()
+  const { referenceId: id } = attach()
+  const first = shots[0]
+  if (!first) throw new Error('缺少首镜')
+  const blank = ctx.documents.create(scope, { ...storyboard, content: '' })
+  const target = service.attach(scope, blank.id, service.read(id, { limit: 1 }).reference.mediaId)
+  for (const frameMs of [[1000], [1, 1], [2, 1]]) {
+    expect(() => service.save(target.referenceId, 1, [{ kind: 'add', shot: { ...first, frameMs } }], 'agent'))
+      .toThrow(expect.objectContaining(invalidShot))
+  }
+  expect(ctx.documents.history(blank.id)).toHaveLength(1)
+  const invalid: ShotEdit[] = [
+    { kind: 'add', shot: first },
+    { kind: 'split', shotId: left, atMs: 1000 },
+    { kind: 'boundary', left: second, right: left, atMs: 800 },
+    { kind: 'update', shotId: second, fields: { videoPrompt: '  ' } },
+  ]
+  for (const edit of invalid) {
+    expect(() => service.save(id, 1, [{ kind: 'update', shotId: left, fields: { action: '新动作' } }, edit], 'agent'))
+      .toThrow(expect.objectContaining(invalidShot))
+  }
+  expect(ctx.documents.read(doc.id)).toMatchObject({ version: 1, content: storyboard.content })
+  const content = '#shot 1 [sh_0000]\nduration: 错误\n---\n手写旁白'
+  ctx.documents.save(doc.id, content, { expectedVersion: 1, author: 'person' })
+  expect(() => service.save(id, 2, [{ kind: 'split', shotId: left, atMs: 500 }], 'agent'))
+    .toThrow(expect.objectContaining({ ...invalidShot, line: 2 }))
+  expect(ctx.documents.read(doc.id)).toMatchObject({ version: 2, content })
+})
+
+it.each([
+  [14, 'source: {'],
+  [14, 'source: {"startMs":1000}'],
+  [20, '转埸：切'],
+  [21, '引用：['],
+  [21, '引用：[1]'],
+  [22, '视频提示词：'],
+] as const)('第二镜多行动作后定位原文第 %i 行 %s，失败不追加 DOC 版本', async (line, replacement) => {
+  const { ctx, service, doc, attach } = await setup()
+  const { referenceId: id } = attach()
+  const lines = writeStoryboard(shots.map(shot => shot.shotId === second ? { ...shot, action: '挥手\n回头' } : shot)).split('\n')
+  lines[line - 1] = replacement
+  const content = lines.join('\n')
+  ctx.documents.save(doc.id, content, { expectedVersion: 1, author: 'person' })
+  const edits = [{ kind: 'update', shotId: left, fields: { action: '向前' } }] as const
+  const error = { ...invalidShot, line, shotId: second }
+  expect(() => service.previewSave(id, 2, edits)).toThrow(expect.objectContaining(error))
+  expect(() => service.save(id, 2, edits, 'person')).toThrow(expect.objectContaining(error))
+  expect(ctx.documents.history(doc.id)).toHaveLength(2)
+  expect(ctx.documents.read(doc.id)).toMatchObject({ version: 2, content })
+})
+
+it('双端预览后只提交胜出稿，响应丢失且已有后续改稿时按历史核对，不重复保存', async () => {
+  const { ctx, service, attach, doc, select } = await setup()
+  const { referenceId: id } = attach()
+  const edits = [{ kind: 'split', shotId: left, atMs: 700 }] as const
+  const preview = service.previewSave(id, 1, edits)
+  const loser = [{ kind: 'update', shotId: left, fields: { action: '走远' } }] as const
+  const otherPreview = service.previewSave(id, 1, loser)
+  expect(service.findSavedVersion(id, 1, preview.content, 'person')).toBeUndefined()
+  const save = ctx.documents.save.bind(ctx.documents)
+  const lost = vi.spyOn(ctx.documents, 'save').mockImplementationOnce((...args) => {
+    save(...args)
+    throw new Error('响应丢失')
+  })
+  expect(() => service.save(id, 1, edits, 'person')).toThrow('响应丢失')
+  lost.mockRestore()
+  expect(() => service.save(id, 1, loser, 'agent')).toThrow(expect.objectContaining({
+    code: 'HUA_DOC_VERSION_CONFLICT', currentVersion: 2,
+  }))
+  service.save(id, 2, loser, 'agent')
+  expect(service.findSavedVersion(id, 1, preview.content, 'person')).toMatchObject({
+    version: 2, content: preview.content, documentId: doc.id, basisRefs: [],
+  })
+  expect(service.findSavedVersion(id, 1, preview.content, 'agent')).toBeUndefined()
+  expect(service.findSavedVersion(id, 1, otherPreview.content, 'person')).toBeUndefined()
+  expect(ctx.documents.history(doc.id)).toHaveLength(3)
+  select(other)
+  expect(() => service.findSavedVersion(id, 1, preview.content, 'person')).toThrow(expect.objectContaining(notFound))
 })
