@@ -1,6 +1,7 @@
 /** Per-node run-state corner badge, status/progress bar, error retry, and unknown confirmation dialog. */
 
 import { memo, useEffect, useState } from 'react'
+import { IconShieldOutlineRegular, IconWarningOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { createPortal } from 'react-dom'
 import type { CanvasNode } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
@@ -78,6 +79,12 @@ function badgeLabel(status: DisplayNodeRunStatus, t: CanvasTranslate): string {
     case 'succeeded':
       return t('succeeded')
   }
+}
+
+function rejection(code: string | undefined) {
+  if (!code) return
+  if (code === 'PROVIDER_REAL_PERSON_REJECTED' || /^Input\w*SensitiveContentDetected\.PrivacyInformation$/i.test(code)) return 'personRejected'
+  if (/^PROVIDER_(INPUT|OUTPUT|CONTENT)_REJECTED$|SensitiveContent|ContentPolicy|ContentFilter|sensitive_words_detected|content_policy_violation|content_filter|content_blocked|ResponsibleAIPolicyViolation/i.test(code)) return 'contentRejected'
 }
 
 function clampProgress(value: number): number {
@@ -222,7 +229,9 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
     void triggerRetry(true, confirmMode)
   }
 
-  const errorSummary = retryError
+  const media = isVideo || nodeType === 'image_generation'
+  const refused = media && displayStatus === 'failed' ? rejection(runtime.errorCode) : undefined
+  const errorSummary = refused ? t(refused === 'personRejected' ? 'editRejectedPerson' : 'editRejectedPrompt') : retryError
     ?? (runtime.errorCode
       ? localizeGenerationError(runtime.errorCode, t, isVideo)
       : runtime.error || t(isVideo ? 'videoFailed' : 'taskError'))
@@ -318,16 +327,23 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
       </div>
 
       {(showStatusBar || isStale) && (
-        <div className={css.runOverlayStack}>
+        <div className={css.runOverlayStack}
+          data-media-overlay={media && (active || displayStatus === 'failed' || displayStatus === 'cancelled') ? 'true' : undefined}>
           {showStatusBar && (
             <div
               className={css.runStatusBar}
               role={displayStatus === 'failed' || displayStatus === 'unknown' ? 'alert' : 'status'}
+              data-refused={refused}
               data-node-run-bar="true"
               data-testid="node-run-bar"
               data-run-status={displayStatus}
               onClick={event => { event.stopPropagation() }}
             >
+              {media && active && <span aria-hidden="true" className={css.runBadgeSpinner} />}
+              {media && (displayStatus === 'failed' || displayStatus === 'cancelled') && <>
+                {refused ? <IconShieldOutlineRegular size={18} aria-hidden="true" /> : <IconWarningOutlineRegular size={18} aria-hidden="true" />}
+                {displayStatus === 'failed' && <strong>{t(refused ?? 'generationFailed')}</strong>}
+              </>}
               {active && progressValue !== undefined && (
                 <div className={css.runProgressRow}>
                   <div className={css.runProgressMeta}>
@@ -362,7 +378,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
                   <span className={css.runBarText} data-testid="node-run-error-summary" title={errorSummary}>
                     {errorSummary}
                   </span>
-                  {flows && (
+                  {flows && !refused && (
                     <button
                       type="button"
                       className={css.runBarAction}

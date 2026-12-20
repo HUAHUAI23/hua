@@ -1,8 +1,10 @@
-import { createContext, memo, useCallback, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react'
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Handle, Position, useNodeConnections, useUpdateNodeInternals, type NodeProps, type NodeTypes } from '@xyflow/react'
 import type { CanvasEdge, CanvasNode, ModelKey } from '@hua/contracts'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
+import { IconPlayOutlineRegular, IconUploadOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { MediaOutputStrip } from './media-output-strip.tsx'
 import { AgentBadge } from './agent-badge.tsx'
 import { countNodeSlotEffectiveItems, effectiveNodeOutputCount, resolveModelCapabilities, resolveNodeHandles } from './connection-policy.ts'
 import {
@@ -115,33 +117,67 @@ export const textNodeDefinition: NodeUiDefinition = {
   handles: node => resolveNodeHandles(node),
 }
 
+function UploadCard({ node, selected, urlFor, onOpenMedia, t }: CanvasNodeUiProps) {
+  const [failed, setFailed] = useState<MediaObjectId>()
+  if (node.data.nodeType !== 'local_upload') return null
+  const { media, title } = node.data
+
+  const info = media?.width && media.height ? `${media.width} × ${media.height}` : formatVideoDuration({}, media?.durationMs)
+  return <article className={`${css.card} ${css.mediaCard}`} data-node-type="local_upload" data-selected={selected}>
+    {!media ? <div className={css.uploadEmpty}>
+      <IconUploadOutlineRegular size={24} aria-hidden="true" />
+      <strong>{t('addLocalUpload')}</strong>
+      <span>{t('addLocalUploadHint')}</span>
+    </div> : <>
+      <div className={css.uploadPreview} data-media-kind={media.kind}>
+        {failed === media.mediaObjectId ? <span role="status">{t('previewFailed')}</span>
+          : media.kind === 'audio'
+            ? <audio className="nodrag nopan nowheel" aria-label={title} controls preload="metadata" src={urlFor(media.mediaObjectId)}
+                onError={() => setFailed(media.mediaObjectId)} />
+            : <button type="button" aria-label={title} className={css.thumbButton} onClick={event => {
+                event.stopPropagation()
+                onOpenMedia?.({ items: [{ mediaId: media.mediaObjectId, kind: media.kind === 'video' ? 'video' : 'image', title }], index: 0, source: 'canvas' })
+              }}>
+                {media.kind === 'video' ? <>
+                  <video muted playsInline preload="metadata" src={urlFor(media.mediaObjectId)} onError={() => setFailed(media.mediaObjectId)} />
+                  <span className={css.play}><IconPlayOutlineRegular size={18} aria-hidden="true" /></span>
+                </> : <img src={urlFor(media.mediaObjectId, 'thumb')} alt={title} draggable={false} onError={() => setFailed(media.mediaObjectId)} />}
+              </button>}
+      </div>
+      <footer className={css.uploadCaption}>
+        <span title={title}>{title}</span>
+        <span>{info}</span>
+      </footer>
+    </>}
+  </article>
+}
+
 const uploadNodeDefinition: NodeUiDefinition = {
   type: 'local_upload',
   defaultSize: nodeSizes.local_upload,
   handles: node => resolveNodeHandles(node),
-  render({ node, selected, urlFor, onOpenMedia }) {
-    if (node.data.nodeType !== 'local_upload') return null
-    const { media, title } = node.data
-    const kind = media?.kind
-    return <article className={css.card} data-node-type="local_upload" data-selected={selected}>
-      <header className={css.videoHeader}>
-        <strong className={css.uploadTitle} title={title}>{title}</strong>
-        {media?.kind === 'audio' && <span>{formatVideoDuration({}, media.durationMs)}</span>}
-      </header>
-      {media && <div className={css.uploadPreview} data-media-kind={media.kind}>
-        {kind === 'audio'
-          ? <audio className="nodrag nopan nowheel" aria-label={title} controls preload="metadata" src={urlFor(media.mediaObjectId)} />
-          : <button type="button" aria-label={title} className={css.thumbButton} onClick={event => {
-            event.stopPropagation()
-            if (kind) onOpenMedia?.({ items: [{ mediaId: media.mediaObjectId, kind, title }], index: 0, source: 'canvas' })
-          }}>
-            {kind === 'video'
-              ? <video muted playsInline preload="metadata" src={urlFor(media.mediaObjectId)} />
-              : <img src={urlFor(media.mediaObjectId, 'thumb')} alt={title} />}
-          </button>}
-      </div>}
-    </article>
-  },
+  render: UploadCard,
+}
+
+function ImageCard({ node, selected, t, urlFor, onOpenMedia }: CanvasNodeUiProps) {
+  const [failed, setFailed] = useState<MediaObjectId>()
+  const data = node.data
+  if (data.nodeType !== 'image_generation') return null
+  const mediaId = resolveVideoMediaId(data.mediaView)
+  const image = mediaId && <img className={css.videoPoster} src={urlFor(mediaId)} alt={data.title}
+    draggable={false} onError={() => setFailed(mediaId)} />
+  return <article className={`${css.card} ${css.mediaCard}`} data-node-type={data.nodeType} data-selected={selected}>
+    <header className={css.mediaHeader}>
+      <strong title={data.title}>{data.title}</strong>
+      <span title={data.prompt}>{data.prompt}</span>
+    </header>
+    {!mediaId || failed === mediaId
+      ? <div className={css.videoPlaceholder}>{t(mediaId ? 'previewFailed' : 'imageEmpty')}</div>
+      : onOpenMedia ? <button type="button" className={css.thumbButton} onClick={event => {
+          event.stopPropagation()
+          onOpenMedia({ items: [{ mediaId, kind: 'image', title: data.title }], index: 0, source: 'canvas' })
+        }}>{image}</button> : image}
+  </article>
 }
 
 const imageNodeDefinition: NodeUiDefinition = {
@@ -149,21 +185,7 @@ const imageNodeDefinition: NodeUiDefinition = {
   defaultSize: nodeSizes.image_generation,
   handles: (node, capabilities, edges) => resolveNodeHandles(node, capabilities, edges),
   inspector: GenerationNodeInspector,
-  render({ node, selected, runtime, t, urlFor, onOpenMedia }) {
-    const data = node.data
-    if (data.nodeType !== 'image_generation') return null
-    const mediaId = resolveVideoMediaId(data.mediaView)
-    const image = mediaId && <img className={css.thumb} src={urlFor(mediaId)} alt={data.title} />
-    return <article className={css.card} data-node-type={data.nodeType} data-selected={selected}>
-      <strong>{data.title}</strong>
-      {mediaId && onOpenMedia ? <button type="button" className={css.imageOutput} onClick={event => {
-        event.stopPropagation()
-        onOpenMedia({ items: [{ mediaId, kind: 'image', title: data.title }], index: 0, source: 'canvas' })
-      }}>{image}</button> : image}
-      {runtime?.status && <div role="status">{runtime.status === 'failed' ? t('taskError') : t(runtime.status)}</div>}
-      <p>{data.prompt || t('missing')}</p>
-    </article>
-  },
+  render: ImageCard,
 }
 
 /** Create a NodeUiRegistry pre-populated with built-in canvas node definitions. */
@@ -519,6 +541,8 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
           subscribeMemberRuntime: ctx.subscribeRuntime,
         } : {})}
       />
+      {'mediaView' in node.data && <MediaOutputStrip id={node.id} mediaView={node.data.mediaView}
+        video={node.data.nodeType === 'video_generation'} flows={ctx.flows} t={ctx.t} urlFor={ctx.urlFor} />}
       {downloadId && <a className={`nodrag nopan ${css.downloadMedia}`} download={upload?.name ?? node.data.title}
         href={ctx.urlFor(downloadId, 'original')} onClick={event => { event.stopPropagation() }}>
         {ctx.t('downloadMedia')}
