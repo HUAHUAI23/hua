@@ -481,6 +481,53 @@ describe('持久单步写作运行与候选决策', () => {
     })
   })
 
+  it('只取消有权限的活动步骤，迟到的成功不会覆盖取消，另一作品仍能交付候选', async () => {
+    const { runner, work, otherScope, chains, policy, ctx, documents, database, privileged, onRun } = setup()
+    const step = stepOf(work)
+    const first = runner.run(step, runner.estimate(step).id, reqId())
+    const cancel = vi.spyOn(chains, 'cancel')
+    policy.allowed = false
+    expect(() => runner.cancel(first.id)).toThrow(plyError('HUA_PLY_NOT_FOUND'))
+    expect(cancel).not.toHaveBeenCalled()
+    policy.allowed = true
+    const other = createPlaybookRunner({
+      ctx, database, documents, chains, playbookChains: privileged, origin: () => person, approved: () => true,
+      canAccess: scope => scope.kind === otherScope.kind && scope.id === otherScope.id,
+    })
+    expect(() => other.cancel(first.id)).toThrow(plyError('HUA_PLY_NOT_FOUND'))
+    expect(cancel).not.toHaveBeenCalled()
+    const secondWork = runner.create(work.scope, {
+      title: '另一部作品', methodId: work.methodId, source: work.source, episodes: work.episodes,
+    })
+    const secondStep = stepOf(secondWork)
+    const second = runner.run(secondStep, runner.estimate(secondStep).id, reqId())
+    expect(runner.cancel(first.id).state).toBe('cancelled')
+    await vi.waitFor(() => { expect(chains.outcome(second.chainRunId!)?.status).toBe('succeeded') })
+    expect(runner.cancel(first.id).state).toBe('cancelled')
+    expect(runner.cancel(second.id).state).toBe('awaiting_checkpoint')
+    expect(runner.decide(secondStep, second.id, 'adopt').checkpoints).toHaveLength(1)
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(first.chainRunId)
+    expect(onRun.mock.calls.filter(([event]) => event.state === 'cancelled')).toHaveLength(1)
+    expect(runner.read(work.id).activeRun).toBeNull()
+  })
+
+  it('取消响应丢失时冻结运行，核对首个终态后释放名额', () => {
+    const { runner, chains, work, makeRunner } = setup()
+    const step = stepOf(work)
+    const started = runner.run(step, runner.estimate(step).id, reqId())
+    const stop = chains.cancel
+    const cancel = vi.spyOn(chains, 'cancel').mockImplementationOnce(id => {
+      stop(id)
+      throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
+    })
+    expect(runner.cancel(started.id)).toMatchObject({ state: 'unknown', errorCode: 'HUA_PLY_OUTCOME_UNKNOWN' })
+    expect(() => runner.cancel(started.id)).toThrow(plyError('HUA_PLY_BUSY'))
+    expect(() => runner.estimate(step)).toThrow(plyError('HUA_PLY_BUSY'))
+    expect(makeRunner().reconcile(started.id).state).toBe('cancelled')
+    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(runner.read(work.id).activeRun).toBeNull()
+  })
+
   it('按已登记的链运行 ID 核对时记录缺失，持久化 unknown 并保留活动名额', () => {
     const { runner, makeRunner, work, chains, runSpy } = setup()
     const step = stepOf(work)

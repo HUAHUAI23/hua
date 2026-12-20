@@ -9,7 +9,7 @@ import type { PlaybookRunEvent, Playbooks } from './contract.ts'
 import { PlaybookError, type PlaybookErrorCode } from './errors.ts'
 import { sameBasis } from './history.ts'
 import { locate } from './positions.ts'
-import { mapRunError, quoteStep, runIdempotencyKey, samePosition } from './step-request.ts'
+import { isActiveRunState, mapRunError, quoteStep, runIdempotencyKey, samePosition } from './step-request.ts'
 import {
   findActiveRun, findRunById, findRunByRequest, insertQueuedRun, toRunView, updateRunState,
   type RunRuntimeMeta, type StoredScriptRun,
@@ -21,8 +21,8 @@ const MAX_CACHED_META = 1024
 
 /** Host 为单步写作运行服务注入数据库、DOC、CHN、审批与运行通知。 */
 export interface PlaybookRunnerOptions extends PlaybookCatalogOptions {
-  /** CHN 报价与只读运行核对入口。 */
-  readonly chains: Pick<Chains, 'estimate' | 'get' | 'outcome' | 'findByKey'>
+  /** CHN 报价、取消与只读运行核对入口。 */
+  readonly chains: Pick<Chains, 'estimate' | 'get' | 'outcome' | 'findByKey' | 'cancel'>
   /** 绑定 PLY 运行的派发与唯一应用入口。 */
   readonly playbookChains: Pick<PlaybookChains, 'run' | 'apply'>
   /** Host 对当前冻结报价的审批结果。 */
@@ -36,11 +36,7 @@ export interface PlaybookRunnerOptions extends PlaybookCatalogOptions {
 }
 
 /** 持久化的目录、检查点与单步估价/启动服务接口。 */
-export type PlaybookRunner = Pick<
-  Playbooks,
-  'publish' | 'listMethods' | 'method' | 'create' | 'list' | 'read' | 'handoff' | 'amend'
-  | 'estimate' | 'run' | 'reconcile' | 'decide'
->
+export type PlaybookRunner = Playbooks
 
 /**
  * 构建带 SQLite 持久化单步运行能力的工作台服务。
@@ -183,13 +179,16 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     }
   }
 
-  function reconcile(runId: RunId) {
+  function reconcile(runId: RunId, cancel = false): RunView {
     const { run, scope } = authorizedRun(runId)
+    if (!isActiveRunState(run.state)) return runView(run)
+    if (cancel && run.state === 'awaiting_checkpoint') return runView(run)
+    if (cancel && (run.state === 'applying' || run.state === 'unknown' || run.state === 'queued')) {
+      throw new PlaybookError('HUA_PLY_BUSY', { runId })
+    }
     // 同步通知重入时由外层派发或采纳流程推进状态。重启后按幂等键或回执核对。
     if ((run.state === 'queued' && dispatching.has(run.id))
       || (run.state === 'applying' && applying.has(run.id))) return runView(run)
-    if (run.state === 'adopted' || run.state === 'rejected' || run.state === 'failed'
-      || run.state === 'cancelled' || run.state === 'interrupted') return runView(run)
     let chain: ChainRun | undefined
     try {
       chain = run.chainRunId
@@ -206,24 +205,38 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       return runView(uncertain(run))
     }
     if (chain.application !== 'playbook' || chain.chain !== 'screenplay'
+      || (run.chainRunId && chain.id !== run.chainRunId)
       || chain.scope.kind !== scope.kind || chain.scope.id !== scope.id) {
-      return runView(uncertain(run, chain.id))
+      return runView(uncertain(run))
+    }
+    rememberMeta(run.id, { ...runMeta.get(run.id), jobId: chain.jobId })
+    if (cancel && chain.status === 'running') {
+      try {
+        options.chains.cancel(chain.id)
+      } catch (cause) {
+        if (cause instanceof ChainError && cause.code === 'HUA_CHAIN_FORBIDDEN') throw mapRunError(cause)
+        const current = authorizedRun(runId).run
+        return runView(current.state === 'running' ? uncertain(current, chain.id) : current)
+      }
+      // CHN 可能已在同步终态通知中推进了本地运行。
+      return reconcile(runId)
     }
     let outcome: ChainOutcome | undefined
     try {
       outcome = options.chains.outcome(chain.id)
-    } catch {
+    } catch (cause) {
+      if (cause instanceof ChainError && cause.code === 'HUA_CHAIN_FORBIDDEN') throw mapRunError(cause)
       return runView(uncertain(run, chain.id))
     }
     if (!outcome) {
       if (chain.status === 'running' && run.state !== 'applying') {
         const running = run.state === 'running' && run.chainRunId === chain.id
           ? run : updateRun(run, 'running', { chainRunId: chain.id, errorCode: null })
-        rememberMeta(running.id, { ...runMeta.get(running.id), jobId: chain.jobId })
         return runView(running)
       }
-      return runView(run)
+      return runView(uncertain(run, chain.id))
     }
+    if (outcome.runId !== chain.id) return runView(uncertain(run, chain.id))
     const meta = { ...runMeta.get(run.id), jobId: chain.jobId, usage: outcome.usage }
     rememberMeta(run.id, meta)
     // CHN 只列出已应用的回执。生成终态和空回执都不能排除正在进行的 DOC 写入。
@@ -328,7 +341,8 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
 
   return {
     ...catalog,
-    reconcile,
+    reconcile: id => reconcile(id),
+    cancel: id => reconcile(id, true),
     decide,
     estimate(step) {
       const prepared = prepareStep(step)
