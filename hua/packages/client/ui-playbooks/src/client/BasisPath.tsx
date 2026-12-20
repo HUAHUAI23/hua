@@ -1,0 +1,86 @@
+/** Focused checkpoint inputs and transitive differences supplied by the Host. */
+import type { BasisStaleness, DocumentContent } from '@hua/documents/types'
+import type { Position, ScriptView } from '@hua/playbooks/types'
+import { formatMessage, type TranslateFn } from './locales.ts'
+import styles from './playbooks.module.css'
+
+/**
+ * @param view - Method snapshot containing the position.
+ * @param position - Script position, or the source document.
+ * @param t - Workbench translator.
+ * @returns Human-readable location including episode and step.
+ */
+export function locationLabel(view: ScriptView, position: Position | null, t: TranslateFn) {
+  if (!position) return t('basisSource')
+  const stage = view.method.stages.find(item => item.id === position.stageId)
+  const step = stage?.steps.find(item => item.id === position.stepId)
+  return [
+    stage?.title ?? position.stageId,
+    position.episode === null ? t('detailSeriesEpisode') : formatMessage(t('episodeNumberLabel'), { episode: position.episode }),
+    step?.title ?? position.stepId,
+  ].join(' / ')
+}
+
+/**
+ * @param props - Focused view and navigation to its upstream positions or source.
+ * @returns Exact recorded versions and the first changed input in method order.
+ */
+export function BasisPath({ view, pending, navigate, t }: {
+  pending: { current: DocumentContent, basis: BasisStaleness | undefined } | undefined
+  view: ScriptView
+  navigate: (position: Position | null) => void
+  t: TranslateFn
+}) {
+  const stages = view.method.stages
+  const stageIndex = (p: Position) => stages.findIndex(stage => stage.id === p.stageId)
+  const stepIndex = (p: Position) => stages[stageIndex(p)]?.steps.findIndex(step => step.id === p.stepId) ?? -1
+  const saved = view.checkpoints.at(-1)
+  const positionOf = (id: string) => saved?.inputs.find(input => input.documentId === id)?.position ?? null
+  const direct = pending?.basis?.changes.map(change => ({ ...change, position: positionOf(change.documentId) })) ?? []
+  const changes = [...direct, ...view.changes.filter(change => !direct.some(input =>
+    input.documentId === change.documentId && input.version === change.version))].sort(({ position: a }, { position: b }) => {
+    if (!a || !b) return Number(Boolean(a)) - Number(Boolean(b))
+    return stageIndex(a) - stageIndex(b) || (a.episode ?? 0) - (b.episode ?? 0) || stepIndex(a) - stepIndex(b)
+  })
+  return <>
+    {changes.length > 0 && <>
+      <p className={styles.warningBanner} role="status">
+        {formatMessage(t('detailStaleWarning'), { count: changes.length })}
+      </p>
+      {changes.map((change, index) => (
+        <button type="button" key={JSON.stringify([change.documentId, change.version, change.position])}
+          className={styles.detailStepButton} onClick={() => { navigate(change.position) }}>
+          {index === 0 && <strong>{t('firstChanged')} · </strong>}
+          {locationLabel(view, change.position, t)} · v{change.version} → {change.currentVersion === null ? t('unavailable') : `v${change.currentVersion}`}
+        </button>
+      ))}
+    </>}
+    {view.waiting.length > 0 && <>
+      <p className={styles.detailBasisItem}>{formatMessage(t('detailWaitingWarning'), { count: view.waiting.length })}</p>
+      {view.waiting.map(position => (
+        <button type="button" key={JSON.stringify(position)} className={styles.detailStepButton} onClick={() => { navigate(position) }}>
+          {locationLabel(view, position, t)}
+        </button>
+      ))}
+    </>}
+    <button type="button" className={styles.detailStepButton} onClick={() => { navigate(null) }}>
+      {formatMessage(t('detailSourceRef'), { version: view.source.version })}
+    </button>
+    {pending?.basis && <>
+      <strong>{formatMessage(t('pendingBasis'), { version: pending.current.version })}</strong>
+      {pending.current.basisRefs.map(input => (
+        <button type="button" key={input.documentId} className={styles.detailStepButton} onClick={() => { navigate(positionOf(input.documentId)) }}>
+          {locationLabel(view, positionOf(input.documentId), t)} · v{input.version}
+        </button>
+      ))}
+    </>}
+    {saved && saved.inputs.length > 0 && <>
+      <strong>{formatMessage(t('savedBasis'), { version: saved.version })}</strong>
+      {saved.inputs.map(input => (
+        <button type="button" key={input.documentId} className={styles.detailStepButton} onClick={() => { navigate(input.position) }}>
+          {locationLabel(view, input.position, t)} · v{input.version}
+        </button>
+      ))}
+    </>}
+  </>
+}

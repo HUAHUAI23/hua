@@ -35,6 +35,13 @@ export interface ILayout {
    */
   selectPanel(panelId: MainPanelId | null): void
   /**
+   * Defer leaving a mounted panel until its editor allows the transition.
+   * @param id - Panel owning the editor.
+   * @param prompt - Receives a one-shot continuation superseded by later navigation.
+   * @returns Unregisters this prompt.
+   */
+  deferPanelLeave?(id: MainPanelId, prompt: (resume: () => void) => void): () => void
+  /**
    * Start an asynchronous navigation, superseding any earlier pending navigation.
    * @returns a signal aborted by the next navigation or layout disposal; check it before committing UI state.
    */
@@ -62,6 +69,7 @@ export interface ILayout {
 
 /** Cross-plugin panel-action face (ctx.layout). */
 export class LayoutController implements ILayout {
+  private readonly prompts = new Map<MainPanelId, (resume: () => void) => void>()
   private navigation = new AbortController()
 
   /**
@@ -75,10 +83,28 @@ export class LayoutController implements ILayout {
     readonly panelInfo: HostObservable<PanelInfo>,
   ) {}
 
+  deferPanelLeave(id: MainPanelId, prompt: (resume: () => void) => void): () => void {
+    this.prompts.set(id, prompt)
+    return () => {
+      if (this.prompts.get(id) === prompt) this.prompts.delete(id)
+    }
+  }
+
   /** Select a global panel or return to the Conversation. */
   selectPanel(panelId: MainPanelId | null): void {
     if (panelId !== null && !this.hasMainPanel(panelId)) {
       throw new Error(`layout.selectPanel: main panel "${panelId}" is not registered`)
+    }
+    const current = this.panelInfo.getSnapshot().activePanelId
+    const prompt = current !== null && current !== panelId && this.prompts.get(current)
+    if (prompt) {
+      const signal = this.beginNavigation()
+      prompt(() => {
+        if (signal.aborted || this.panelInfo.getSnapshot().activePanelId !== current) return
+        this.navigation.abort()
+        if (panelId === null || this.hasMainPanel(panelId)) this.panels.selectPanel(panelId)
+      })
+      return
     }
     this.navigation.abort()
     this.panels.selectPanel(panelId)
