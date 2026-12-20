@@ -149,13 +149,13 @@ function Review({ meta, session, actions, t }: Props & { meta: Exclude<ChainMeta
       {' · '}{t(isPlanItemBlocked({ report }) ? 'chainBlocked' : 'chainReady')} {report.mode}
       {report.adjustments.map((a, i) => <small key={i}>{a.code} · {String(a.before)} → {String(a.after)}</small>)}
       {report.blockedRefs.map((ref, i) => <p key={i}>{ref.reason} <button type="button" disabled={busy}
-        onClick={() => { void perform(() => actions.locateAsset({ ref: ref.refKey })) }}>{ref.refKey}</button></p>)}
+        onClick={() => { void perform(() => actions.locateAsset({ scope: run.scope, ref: ref.refKey })) }}>{ref.refKey}</button></p>)}
       {Array.from(new Set(report.issues.map(issue => issue.message ?? issue.code)), message => <small key={message}>{message}</small>)}
     </article>)}
     {receipts.map((r, i) => r.kind === 'document' ? <button type="button" key={i} disabled={busy}
       onClick={() => { void perform(() => actions.openDocument(r.documentId, r.version)) }}>{t('openInEditor')} v{r.version}</button>
       : r.kind === 'asset' ? <button type="button" key={i} disabled={busy}
-        onClick={() => { void perform(() => actions.locateAsset({ ref: r.refKey })) }}>{r.refKey}</button>
+        onClick={() => { void perform(() => actions.locateAsset({ scope: run.scope, ref: r.refKey, assetId: r.assetId })) }}>{r.refKey}</button>
         : r.kind === 'plan' ? r.result.items.map(item => item.nodes.map(node => <button type="button" key={node.nodeId} disabled={busy}
           onClick={() => { void perform(() => actions.locate(r.result.canvasId, node.nodeId)) }}>{t('locate')} {item.identity.shotId} {'skipReason' in node && node.skipReason}</button>))
           : <small key={i}>{r.id} v{r.rev}</small>)}

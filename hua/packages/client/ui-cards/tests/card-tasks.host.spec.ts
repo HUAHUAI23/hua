@@ -165,6 +165,31 @@ describe('CardTasksRemote', () => {
     expect(end.done).toBe(true)
   })
 
+  it('keeps same-key lookups in the run scope and rejects replacement assets', () => {
+    const { ctx, remote } = setup()
+    const first = { kind: 'project', id: newProjectId() } as const
+    const second = { kind: 'canvas', id: newCanvasId() } as const
+    const firstId = newAssetId()
+    const secondId = newAssetId()
+    const ref = 'char_lin'
+    let missing = false
+    ctx.provide('canvas', { list: () => [{ id: newCanvasId(), projectId: first.id }, { id: second.id }] })
+    ctx.provide('storyAssets', {
+      resolveRef: (scope: AssetScope) => {
+        if (scope.id === second.id && missing) return undefined
+        return { kind: 'asset', assetId: scope.id === first.id ? firstId : secondId, refKey: ref }
+      },
+      get: (id: string) => ({
+        id, scope: id === firstId ? first : second, refKey: ref, type: 'character', name: 'Lin', images: [],
+      }),
+    })
+    expect(remote.getAsset({ scope: second, ref })?.assetId).toBe(secondId)
+    expect(remote.getAsset({ scope: second, ref, assetId: firstId })).toBeNull()
+    missing = true
+    expect(remote.getAsset({ scope: second, ref })).toBeNull()
+    expect(remote.getAsset({ scope: first, ref })?.assetId).toBe(firstId)
+  })
+
   it('resolves live story assets across canvas and project scopes and returns null when deleted', () => {
     const { ctx, remote, urlFor } = setup()
     const projectId = newProjectId()

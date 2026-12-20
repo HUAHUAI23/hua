@@ -125,7 +125,7 @@ export class CardTasksRemote extends TypertRemoteService {
 
   /**
    * Look up a live story asset by reference key and derive same-origin thumbnail URLs.
-   * @param target - asset reference key and optional attached media ID.
+   * @param target - asset reference with optional scope, expected asset ID and attached media ID.
    * @returns Live asset summary, or null when the asset was deleted or unavailable.
    */
   @Remote('getAsset')
@@ -141,11 +141,12 @@ export class CardTasksRemote extends TypertRemoteService {
       const scope: AssetScope = item.projectId
         ? { kind: 'project', id: item.projectId }
         : { kind: 'canvas', id: item.id }
+      if (target.scope && (scope.kind !== target.scope.kind || scope.id !== target.scope.id)) continue
       const key = `${scope.kind}:${scope.id}`
       if (seen.has(key)) continue
       seen.add(key)
       const resolved = storyAssets.resolveRef(scope, ref)
-      if (!resolved) continue
+      if (!resolved || (target.assetId !== undefined && resolved.assetId !== target.assetId)) continue
       try {
         const detail = storyAssets.get(resolved.assetId)
         const mediaId = pickAssetMediaId(detail, requestedMediaId)

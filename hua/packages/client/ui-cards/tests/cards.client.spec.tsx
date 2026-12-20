@@ -238,9 +238,10 @@ it('reconstructs compact cards from paired Session calls and results without wri
   expect(actions.locate).not.toHaveBeenCalled()
 })
 
-function review(chain: string, application: string, details: object, running = false) {
+function review(chain: string, application: string, details: object, running = false, receipts: object[] = []) {
   const { props } = fixture()
   const runId = newCanvasId()
+  const scope = { kind: 'canvas', id: newCanvasId() } as const
   const meta = {
     schema: 'hua.chain.read.v1', version: 1, runId, chain, application, stage: 'running',
     status: running ? 'running' : 'succeeded', progress: { completed: running ? 0 : 1, total: 1 },
@@ -254,9 +255,9 @@ function review(chain: string, application: string, details: object, running = f
     applyChain, cancelChain, openDocument, locateAsset, onReset: () => vi.fn(),
     async *watchChain(_session: string, _id: string, signal: AbortSignal) {
       yield {
-        run: { ...meta, id: runId, seq: 1 },
+        run: { ...meta, scope, id: runId, seq: 1 },
         outcome: running ? null : {
-          runId, status: 'succeeded', candidate: { chain, ...details }, receipts: [], diagnostics: [],
+          runId, status: 'succeeded', candidate: { chain, ...details }, receipts, diagnostics: [],
           usage: { amount: 3, currency: 'CNY' },
         },
       }
@@ -266,7 +267,7 @@ function review(chain: string, application: string, details: object, running = f
   const input = { ...props, sessionId: 'session', actions, toolName: 'chain_read', block: { meta: { presentationMeta: meta } } }
   const view = render(<Card {...input as ComponentProps<typeof Card>} />)
   fireEvent.click(view.getByText(en.chainLive))
-  return { view, applyChain, cancelChain, openDocument, locateAsset, runId }
+  return { view, applyChain, cancelChain, openDocument, locateAsset, runId, scope }
 }
 
 it.each([
@@ -280,7 +281,7 @@ it.each([
 })
 
 it('disables the entire graph and locates a blocked reference and source document', async () => {
-  const { view, applyChain, locateAsset, openDocument } = review('shots_compile', 'direct', {
+  const { view, applyChain, locateAsset, openDocument, scope } = review('shots_compile', 'direct', {
     graph: { items: [{ identity: { shotId: 's02', documentId: 'doc' }, report: {
       issues: [], blockedRefs: [{ refKey: 'char_lin', reason: 'missing' }],
       adjustments: [{ code: 'duration', before: 7, after: 8 }],
@@ -292,7 +293,7 @@ it('disables the entire graph and locates a blocked reference and source documen
   expect(applyChain).not.toHaveBeenCalled()
   expect(view.getByText(/7 → 8/)).toBeTruthy()
   await act(async () => { fireEvent.click(view.getByText('char_lin')) })
-  expect(locateAsset).toHaveBeenCalledWith({ ref: 'char_lin' })
+  expect(locateAsset).toHaveBeenCalledWith({ scope, ref: 'char_lin' })
   await act(async () => { fireEvent.click(view.getByText('s02')) })
   expect(openDocument).toHaveBeenCalledWith('doc')
 })
@@ -331,4 +332,12 @@ it('shows the insertion action for a graph with no blocking diagnostics', async 
   const insert = await view.findByText(en.chainInsert)
   await act(async () => { fireEvent.click(insert) })
   expect(applyChain).toHaveBeenCalledWith('session', runId, { kind: 'all' })
+})
+
+it('locates an applied asset by scope, reference and receipt identity', async () => {
+  const receipt = { kind: 'asset', refKey: 'char_lin', assetId: 'lin', itemId: 'item' }
+  const { view, locateAsset, scope } = review('assets_extract', 'direct', { items: [] }, false, [receipt])
+  const target = await view.findByText('char_lin')
+  await act(async () => { fireEvent.click(target) })
+  expect(locateAsset).toHaveBeenCalledWith({ scope, ref: 'char_lin', assetId: 'lin' })
 })
