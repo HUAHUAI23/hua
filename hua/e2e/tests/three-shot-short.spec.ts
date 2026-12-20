@@ -210,13 +210,12 @@ test.describe('「三镜头短片」M2 主流程端到端自动化（不登录�
         await shot2Title.click()
         const inspector = pageAfterRestart.getByTestId('generation-node-inspector')
         await expect(inspector).toBeVisible()
-        const originalVersion = inspector.getByTestId(/^version-item-/)
-        await expect(originalVersion).toHaveCount(1)
-        const originalKey = (await originalVersion.getAttribute('data-testid'))!.slice('version-item-'.length)
+        const videoVersions = inspector.getByTestId(/^version-item-/).filter({ has: pageAfterRestart.getByText(/^(Video|视频)$/) })
+        await expect(videoVersions).toHaveCount(1)
+        const originalKey = await videoVersions.getAttribute('data-version-key')
         await pageAfterRestart.locator('[data-node-toolbar]').getByRole('button', { name: /Run node|运行节点/ }).click()
 
-        const versionItems = inspector.getByTestId(/^version-item-/)
-        await expect(versionItems).toHaveCount(2)
+        await expect(videoVersions).toHaveCount(2)
 
         const originalItem = inspector.getByTestId(`version-item-${originalKey}`)
         await expect(originalItem).toHaveAttribute('data-effective', 'false')
