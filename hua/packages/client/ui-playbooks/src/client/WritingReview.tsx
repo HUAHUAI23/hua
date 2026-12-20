@@ -34,8 +34,9 @@ function cost(value: Quote['ceiling']) {
 export function WritingReview({ actions, sessionId, view, disabled, navigate, reload, t }: Props) {
   const { focus, activeRun: run, revision, id } = view
   const saved = view.checkpoints.at(-1)
-  const [offer, setOffer] = useState<{ view: ScriptView; quote: Quote }>()
-  const quote = offer?.view === view ? offer.quote : undefined
+  const [offer, setOffer] = useState<Quote>()
+  const quote = !run && offer?.step.expectedRevision === revision ? offer : undefined
+  useEffect(() => actions.onDocumentUpdate?.(() => setOffer(undefined)), [actions])
   const [receipt, setReceipt] = useState<BasisRef>()
   const [result, setResult] = useState<RunView>()
   const [busy, setBusy] = useState(false)
@@ -44,7 +45,8 @@ export function WritingReview({ actions, sessionId, view, disabled, navigate, re
   const [disconnected, setDisconnected] = useState(false)
   const [attempt, retry] = useState(0)
   const chainId = run?.chainRunId
-  const reviewing = run?.state === 'awaiting_checkpoint'
+  const reviewing = run?.position.stageId === focus.stageId && run.position.stepId === focus.stepId
+    && run.position.episode === focus.episode && run.state === 'awaiting_checkpoint'
   const adopted = useQuery({
     queryKey: ['hua', 'playbooks', 'version', saved?.documentId, saved?.version],
     enabled: reviewing && !!saved,
@@ -58,11 +60,11 @@ export function WritingReview({ actions, sessionId, view, disabled, navigate, re
     setSnapshot(undefined)
     setDisconnected(false)
     if (!chainId || !sessionId) return
+    const stream = actions.watchChain
     const controller = new AbortController()
     const { signal } = controller
-    async function watch() {
-      if (!chainId || !sessionId) return
-      for await (const item of actions.watchChain(sessionId, chainId, signal)) {
+    const watch = async () => {
+      for await (const item of stream(sessionId, chainId, signal)) {
         if (signal.aborted) return
         setSnapshot(item)
         if (item.outcome) return
@@ -76,7 +78,7 @@ export function WritingReview({ actions, sessionId, view, disabled, navigate, re
   const chain = chainId && snapshot?.run.id === chainId ? snapshot : undefined
   const outcome = chain?.outcome
   const candidate = reviewing && chain?.run.status === 'succeeded' && outcome?.status === 'succeeded'
-    && outcome.runId === chainId && outcome.candidate.chain === 'screenplay' && !outcome.receipts.length
+    && chain.run.application === 'playbook' && outcome.runId === chainId && outcome.candidate.chain === 'screenplay' && !outcome.receipts.length
     ? outcome.candidate.content : undefined
   const usage = run ? run.usage ?? outcome?.usage : result?.usage
   const edit = { scriptId: id, expectedRevision: revision }
@@ -95,7 +97,8 @@ export function WritingReview({ actions, sessionId, view, disabled, navigate, re
   }
   function update(request: () => Promise<RunView>) {
     void submit(async () => {
-      setResult(await request())
+      const next = await request()
+      if (['cancelled', 'failed', 'interrupted', 'adopted', 'rejected'].includes(next.state)) setResult(next)
       reload()
     })
   }
@@ -146,7 +149,7 @@ export function WritingReview({ actions, sessionId, view, disabled, navigate, re
             <button type="button" className={styles.primaryButton} disabled={locked}
               onClick={() => update(() => actions.run(quote.step, quote.id, brandString<RequestId>(uuidv7())))}>{t('writingApprove')}</button>
           </> : <button type="button" className={styles.primaryButton} disabled={locked}
-            onClick={() => { void submit(async () => setOffer({ view, quote: await actions.estimate({ ...edit, ...focus }) })) }}>{t('writingEstimate')}</button>)}
+            onClick={() => { void submit(async () => setOffer(await actions.estimate({ ...edit, ...focus }))) }}>{t('writingEstimate')}</button>)}
           {run && allowed('cancel') && <button type="button" className={styles.secondaryButton} disabled={locked}
             onClick={() => update(() => actions.cancel(run.id))}>{t('writingCancel')}</button>}
           {run && allowed('reconcile') && <button type="button" className={styles.secondaryButton} disabled={locked}
