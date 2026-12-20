@@ -740,6 +740,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 declare module '@deepseek-ai/cordis' {
   interface Context {
     canvasNodeUi: CanvasNodeUiService
+    'remote.storyAssets': Context['remote']['storyAssets']
   }
   interface Events {
     /**
@@ -962,16 +963,18 @@ function register(ctx: Context) {
       async create(canvasId, type, name, description) {
         const canvas = (await ctx.remote.canvas.list().then(unwrap)).items.find(item => item.id === canvasId)
         if (!canvas) throw new Error('HUA_CANVAS_NOT_FOUND')
-        if (!ctx.get('remote.storyAssets')) throw new Error('HUA_ASSET_UNAVAILABLE')
-        const asset = await ctx.remote.storyAssets.upsert(
+        const remote = ctx.get('remote.storyAssets')
+        if (!remote) throw new Error('HUA_ASSET_UNAVAILABLE')
+        const asset = await remote.upsert(
           canvas.projectId ? { kind: 'project', id: canvas.projectId } : { kind: 'canvas', id: canvasId },
           { name, type, createOnly: true, ...(description && { description }) },
         ).then(unwrap)
         return asset.defaultVariantId
       },
       async attach(variantId, mediaId) {
-        if (!ctx.get('remote.storyAssets')) throw new Error('HUA_ASSET_UNAVAILABLE')
-        await ctx.remote.storyAssets.addImage(variantId, { mediaId, isPrimary: true }).then(unwrap)
+        const remote = ctx.get('remote.storyAssets')
+        if (!remote) throw new Error('HUA_ASSET_UNAVAILABLE')
+        await remote.addImage(variantId, { mediaId, isPrimary: true }).then(unwrap)
       },
     },
     nodeHistory: (canvasId, nodeId) => ctx.remote.canvasImages.nodeHistory({ canvasId, nodeId }).then(unwrap),
