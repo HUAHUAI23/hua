@@ -2,30 +2,14 @@ import { describe, expect, it } from 'bun:test'
 import type { DeviceInfo } from './contracts.ts'
 import { hashOpaqueToken, pkceS256 } from './crypto.ts'
 import { AuthService } from './service.ts'
-import type {
-  AccountProfile,
-  AuthRepository,
-  AuthorizationCodeRecord,
-  NewAuthorization,
-  NewAuthorizedSession,
-  NewSession,
-  PasswordHasher,
-  RefreshSession,
-  UserCredential,
-} from './repository.ts'
+import type { AccountProfile, PasswordHasher } from './repository.ts'
+import { RouteRepository } from '../../test/auth-fixture.ts'
 
 const startTime = new Date('2026-12-14T00:00:00.000Z')
 const verifier = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'
 const userId = '019b0000-0000-7000-8000-000000000001'
 const accountId = '019b0000-0000-7000-8000-000000000002'
 const deviceId = '019b0000-0000-7000-8000-000000000003'
-const profile: AccountProfile = {
-  userId,
-  displayName: 'Hua Test',
-  avatarUrl: null,
-  accountId,
-  membershipTier: 'free',
-}
 const device: DeviceInfo = {
   device_id: deviceId,
   platform: 'linux',
@@ -35,118 +19,25 @@ const device: DeviceInfo = {
 }
 const client = { deviceId, platform: 'linux' as const, clientVersion: device.client_version }
 
-class MemoryAuthRepository implements AuthRepository {
-  readonly attempts = new Map<string, NewAuthorization & { status: string; userId?: string; codeHash?: string; codeExpiresAt?: Date; usedAt?: Date }>()
-  readonly sessions = new Map<string, { id: string; userId: string; deviceId: string; expiresAt: Date; revokedAt?: Date }>()
-  readonly credentials = new Map<string, UserCredential>()
-  currentTime = new Date(startTime)
+class MemoryAuthRepository extends RouteRepository {
   profileError: Error | null = null
 
-  async createAuthorization(input: NewAuthorization): Promise<boolean> {
-    if ([...this.attempts.values()].some((attempt) => attempt.userCode === input.userCode)) return false
-    this.attempts.set(input.id, { ...input, status: 'pending' })
-    return true
-  }
-
-  async findAuthorizationByUserCode(userCode: string) {
-    const row = [...this.attempts.values()].find((attempt) => attempt.userCode === userCode)
-    return row ? { id: row.id, status: row.status, expiresAt: row.expiresAt } : null
-  }
-
-  async approveAuthorization(userCode: string, approvedUserId: string, codeHash: string, codeExpiresAt: Date, now: Date): Promise<boolean> {
-    const row = [...this.attempts.values()].find((attempt) => attempt.userCode === userCode)
-    if (!row || row.status !== 'pending' || row.expiresAt <= now) return false
-    Object.assign(row, { status: 'approved', userId: approvedUserId, codeHash, codeExpiresAt })
-    return true
-  }
-
-  async findAuthorizationByCodeHash(codeHash: string): Promise<AuthorizationCodeRecord | null> {
-    const row = [...this.attempts.values()].find((attempt) => attempt.codeHash === codeHash)
-    if (!row?.userId || !row.codeExpiresAt) return null
-    return {
-      id: row.id,
-      userId: row.userId,
-      deviceId: row.deviceId,
-      pkceChallenge: row.pkceChallenge,
-      expiresAt: row.expiresAt,
-      authorizationCodeExpiresAt: row.codeExpiresAt,
-      authorizationCodeUsedAt: row.usedAt ?? null,
-    }
-  }
-
-  async consumeAuthorizationCodeAndCreateSession(input: NewAuthorizedSession): Promise<boolean> {
-    const { codeHash, codeNow: now } = input
-    const row = [...this.attempts.values()].find((attempt) => attempt.codeHash === codeHash)
-    if (!row?.userId || !row.codeExpiresAt || row.deviceId !== input.device.device_id || row.status !== 'approved' || row.usedAt || row.codeExpiresAt <= now) return false
-    row.status = 'consumed'
-    row.usedAt = now
-    this.sessions.set(input.refreshTokenHash, {
-      id: input.id,
-      userId: row.userId,
-      deviceId: input.device.device_id,
-      expiresAt: input.expiresAt,
-    })
-    return true
-  }
-
-  async findCredential(username: string): Promise<UserCredential | null> {
-    return this.credentials.get(username) ?? null
-  }
-
-  async createSession(input: NewSession): Promise<void> {
-    this.sessions.set(input.refreshTokenHash, {
-      id: input.id,
-      userId: input.userId,
-      deviceId: input.device.device_id,
-      expiresAt: input.expiresAt,
-    })
-  }
-
-  async rotateRefreshToken(oldHash: string, requestedDeviceId: string, nextHash: string, expiresAt: Date, now: Date): Promise<RefreshSession | null> {
-    const session = this.sessions.get(oldHash)
-    if (!session || session.deviceId !== requestedDeviceId || session.revokedAt || session.expiresAt <= now) return null
-    this.sessions.delete(oldHash)
-    session.expiresAt = expiresAt
-    this.sessions.set(nextHash, session)
-    return { id: session.id, userId: session.userId, deviceId: session.deviceId }
-  }
-
-  async findRefreshSession(refreshTokenHash: string, requestedDeviceId: string, now: Date): Promise<RefreshSession | null> {
-    const session = this.sessions.get(refreshTokenHash)
-    if (!session || session.deviceId !== requestedDeviceId || session.revokedAt || session.expiresAt <= now) return null
-    return { id: session.id, userId: session.userId, deviceId: session.deviceId }
-  }
-
-  async revokeRefreshToken(refreshTokenHash: string, now: Date): Promise<void> {
-    const session = this.sessions.get(refreshTokenHash)
-    if (session) session.revokedAt = now
-  }
-
-  async findProfile(requestedUserId: string): Promise<AccountProfile | null> {
+  override async findProfile(requestedUserId: string): Promise<AccountProfile | null> {
     if (this.profileError) {
       const error = this.profileError
       this.profileError = null
       throw error
     }
-    return requestedUserId === profile.userId ? profile : null
-  }
-
-  async isSessionActive(sessionId: string, requestedUserId: string, requestedDeviceId: string, now: Date): Promise<boolean> {
-    return [...this.sessions.values()].some((session) => session.id === sessionId
-      && session.userId === requestedUserId
-      && session.deviceId === requestedDeviceId
-      && !session.revokedAt
-      && session.expiresAt > now)
+    return super.findProfile(requestedUserId)
   }
 }
 
 const passwordHasher: PasswordHasher = {
-  verify: async (password, hash) => password === 'correct-password' && hash === 'hashed-password',
+  verify: async (password, hash) => password === 'correct-password' && hash === 'test-password-hash',
 }
 
 function createHarness(jwtSecret: Uint8Array = new TextEncoder().encode('an-example-secret-that-is-at-least-32-bytes-long')) {
   const repository = new MemoryAuthRepository()
-  repository.credentials.set('test@example.com', { userId, passwordHash: 'hashed-password' })
   let now = new Date(startTime)
   const auth = new AuthService(repository, passwordHasher, {
     publicBaseUrl: 'https://cloud.example.test',

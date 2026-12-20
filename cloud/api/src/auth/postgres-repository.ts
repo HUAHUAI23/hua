@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull } from 'drizzle-orm'
+import { and, asc, eq, gt, isNull } from 'drizzle-orm'
 import type { CloudDatabase } from '../db/client.ts'
 import { accounts, authSessions, deviceAuthorizations, devices, passwordCredentials, users } from '../db/schema.ts'
 import type { AuthRepository, NewAuthorization, NewAuthorizedSession } from './repository.ts'
@@ -117,39 +117,68 @@ export class PostgresAuthRepository implements AuthRepository {
     })
   }
 
+  async listDevices(userId: string, after: string | undefined, limit: number) {
+    return this.#db.select({
+      deviceId: devices.id,
+      platform: devices.platform,
+      arch: devices.arch,
+      clientVersion: devices.clientVersion,
+      name: devices.name,
+      lastSeenAt: devices.lastSeenAt,
+    }).from(devices).where(and(
+      eq(devices.userId, userId),
+      isNull(devices.revokedAt),
+      after ? gt(devices.id, after) : undefined,
+    )).orderBy(asc(devices.id)).limit(limit)
+  }
+
+  async revokeDevice(userId: string, deviceId: string, now: Date) {
+    return this.#db.transaction(async tx => {
+      const owned = and(eq(devices.id, deviceId), eq(devices.userId, userId))
+      const [device] = await tx.select({ revokedAt: devices.revokedAt }).from(devices).where(owned).for('update')
+      if (!device) return false
+      if (device.revokedAt) return true
+      await tx.update(devices).set({ revokedAt: now }).where(owned)
+      await tx.update(authSessions).set({ revokedAt: now, updatedAt: now }).where(and(
+        eq(authSessions.deviceId, deviceId),
+        eq(authSessions.userId, userId),
+        isNull(authSessions.revokedAt),
+      ))
+      return true
+    })
+  }
+
   async findCredential(username: string) {
     const [row] = await this.#db.select({
       userId: passwordCredentials.userId,
       passwordHash: passwordCredentials.passwordHash,
     }).from(passwordCredentials)
       .innerJoin(users, eq(users.id, passwordCredentials.userId))
-      .where(eq(users.email, username)).limit(1)
+      .innerJoin(accounts, eq(accounts.ownerUserId, users.id))
+      .where(and(eq(users.email, username), eq(users.status, 'active'), eq(accounts.status, 'active'))).limit(1)
     return row ?? null
   }
 
   async rotateRefreshToken(oldHash: string, deviceId: string, nextHash: string, expiresAt: Date, now: Date) {
     return this.#db.transaction(async (tx) => {
-      const [session] = await tx.select({
-        id: authSessions.id,
-        userId: authSessions.userId,
-        deviceId: authSessions.deviceId,
-        expiresAt: authSessions.expiresAt,
-        revokedAt: authSessions.revokedAt,
-      }).from(authSessions).where(eq(authSessions.refreshTokenHash, oldHash)).for('update').limit(1)
-      if (!session || session.deviceId !== deviceId || session.revokedAt || session.expiresAt <= now) return null
-      const rows = await tx.update(authSessions).set({
+      // Login, rotation and revocation all lock the device before its sessions.
+      const [device] = await tx.select({ userId: devices.userId }).from(devices)
+        .where(and(eq(devices.id, deviceId), isNull(devices.revokedAt))).for('update')
+      if (!device) return null
+      const [session] = await tx.update(authSessions).set({
         refreshTokenHash: nextHash,
         expiresAt,
         updatedAt: now,
       }).where(and(
-        eq(authSessions.id, session.id),
+        eq(authSessions.deviceId, deviceId),
+        eq(authSessions.userId, device.userId),
         eq(authSessions.refreshTokenHash, oldHash),
         isNull(authSessions.revokedAt),
         gt(authSessions.expiresAt, now),
-      )).returning({ id: authSessions.id })
-      if (rows.length !== 1) return null
+      )).returning({ id: authSessions.id, userId: authSessions.userId, deviceId: authSessions.deviceId })
+      if (!session) return null
       await tx.update(devices).set({ lastSeenAt: now }).where(eq(devices.id, deviceId))
-      return { id: session.id, userId: session.userId, deviceId: session.deviceId }
+      return session
     })
   }
 
@@ -158,7 +187,9 @@ export class PostgresAuthRepository implements AuthRepository {
       id: authSessions.id,
       userId: authSessions.userId,
       deviceId: authSessions.deviceId,
-    }).from(authSessions).where(and(
+    }).from(authSessions).innerJoin(devices, and(
+      eq(devices.id, authSessions.deviceId), eq(devices.userId, authSessions.userId), isNull(devices.revokedAt),
+    )).where(and(
       eq(authSessions.refreshTokenHash, refreshTokenHash),
       eq(authSessions.deviceId, deviceId),
       isNull(authSessions.revokedAt),
@@ -181,14 +212,15 @@ export class PostgresAuthRepository implements AuthRepository {
       avatarUrl: users.avatarUrl,
       accountId: accounts.id,
       membershipTier: accounts.membershipTier,
-    }).from(users).innerJoin(accounts, eq(accounts.ownerUserId, users.id)).where(eq(users.id, userId)).limit(1)
+    }).from(users).innerJoin(accounts, eq(accounts.ownerUserId, users.id))
+      .where(and(eq(users.id, userId), eq(users.status, 'active'), eq(accounts.status, 'active'))).limit(1)
     return row ?? null
   }
 
   async isSessionActive(sessionId: string, userId: string, deviceId: string, now: Date): Promise<boolean> {
     const [row] = await this.#db.select({ id: authSessions.id }).from(authSessions).innerJoin(
       devices,
-      and(eq(devices.id, authSessions.deviceId), isNull(devices.revokedAt)),
+      and(eq(devices.id, authSessions.deviceId), eq(devices.userId, authSessions.userId), isNull(devices.revokedAt)),
     ).where(and(
       eq(authSessions.id, sessionId),
       eq(authSessions.userId, userId),
