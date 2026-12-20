@@ -57,6 +57,7 @@ it('composes and mounts the generation services from the Hua base profile', asyn
     ['hua-gen-tasks', '@hua/gen-tasks'],
     ['hua-usage', '@hua/usage'],
     ['hua-flows', '@hua/flows'],
+    ['hua-compose-planner', '@hua/compose-planner'],
     ['hua-preset-general', '@hua/preset-general'],
   ])
 
