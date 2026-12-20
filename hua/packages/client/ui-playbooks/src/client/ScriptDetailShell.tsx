@@ -6,6 +6,7 @@ import type { DocumentScope } from '@hua/documents/types'
 import { PlaybookScriptSync } from '@hua/playbooks/sync'
 import type { MethodId, Position, ScriptId, ScriptView } from '@hua/playbooks/types'
 import type { CanvasId } from '@hua/ids'
+import { WritingReview } from './WritingReview.tsx'
 import { ComposeEditor } from './ComposeEditor.tsx'
 import { isSamePlaybookScope, mapPlaybookErrorKey } from './domain.ts'
 import { BasisPath } from './BasisPath.tsx'
@@ -309,11 +310,8 @@ export function ScriptDetailShell({
               {formatMessage(t('detailFocusPosition'), { stage: focusedStage?.title ?? view.focus.stageId, step: focusedStep?.title ?? view.focus.stepId })} · {view.focus.episode === null ? t('detailSeriesEpisode') : formatMessage(t('episodeNumberLabel'), { episode: view.focus.episode })}
               {status && <span className={styles.countChip}>{t(status)}</span>}
             </h4>
-            {view.activeRun ? (
-              <p className={styles.detailStatusBanner} role="status">
-                {formatMessage(t('detailActiveRun'), { state: view.activeRun.state })}
-              </p>
-            ) : null}
+            <WritingReview key={JSON.stringify(view.focus)} view={view} actions={actions} sessionId={sessionId}
+              disabled={focusPending || activeError !== undefined} navigate={navigate} reload={handleReload} t={t} />
             {actions.compose && (
               <details>
                 <summary className={styles.detailStepButton}>{t('composeTitle')}</summary>

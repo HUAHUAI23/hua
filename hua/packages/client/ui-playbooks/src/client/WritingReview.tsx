@@ -1,0 +1,190 @@
+/** 写作审批只使用当前快照的报价，链订阅只读，不派发生成。 */
+import { useEffect, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { ChainSnapshot } from '@hua/chains/types'
+import type { BasisRef } from '@hua/documents/types'
+import { uuidv7 } from '@hua/ids'
+import type { Position, Quote, RequestId, RunView, ScriptView } from '@hua/playbooks/types'
+import { locationLabel } from './BasisPath.tsx'
+import { mapPlaybookErrorKey } from './domain.ts'
+import { formatMessage, type TranslateFn } from './locales.ts'
+import type { PlaybooksActions } from './queries.ts'
+import styles from './playbooks.module.css'
+
+interface Props {
+  actions: PlaybooksActions
+  sessionId: SessionId | undefined
+  view: ScriptView
+  disabled: boolean
+  navigate: (position: Position | null) => void
+  reload: () => void
+  t: TranslateFn
+}
+
+function cost(value: Quote['ceiling']) {
+  return `${value.amount} ${value.currency}`
+}
+
+/**
+ * @param props - 当前步骤及画布主会话。
+ * @returns 报价、运行进度、候选审阅和版本交接操作。
+ */
+export function WritingReview({ actions, sessionId, view, disabled, navigate, reload, t }: Props) {
+  const { focus, activeRun: run, revision, id } = view
+  const saved = view.checkpoints.at(-1)
+  const [offer, setOffer] = useState<Quote>()
+  const quote = !run && offer?.step.expectedRevision === revision ? offer : undefined
+  useEffect(() => actions.onDocumentUpdate?.(() => { setOffer(undefined) }), [actions])
+  const [receipt, setReceipt] = useState<BasisRef>()
+  const [result, setResult] = useState<RunView>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+  const [snapshot, setSnapshot] = useState<ChainSnapshot>()
+  const [disconnected, setDisconnected] = useState(false)
+  const [attempt, retry] = useState(0)
+  // PLY 可能先移除活动运行，保留原链订阅直到 CHN 送达终态。
+  useEffect(() => {
+    if (run) setResult(run)
+  }, [run])
+  const last = result?.scriptId === id ? result : undefined
+  const tracked = run ?? last
+  const chainId = tracked?.chainRunId
+  const reviewing = run?.position.stageId === focus.stageId && run.position.stepId === focus.stepId
+    && run.position.episode === focus.episode && run.state === 'awaiting_checkpoint'
+  const adopted = useQuery({
+    queryKey: ['hua', 'playbooks', 'version', saved?.documentId, saved?.version],
+    enabled: reviewing && !!saved,
+    queryFn: () => saved ? actions.readDraft(saved.documentId, saved.version) : null,
+  })
+  const allowed = (action: ScriptView['actions'][number]) => view.actions.includes(action)
+  const locked = disabled || busy || Boolean(error)
+  const batch = view.stages.find(stage => stage.stageId === focus.stageId)?.batch
+
+  useEffect(() => {
+    setSnapshot(undefined)
+    setDisconnected(false)
+    if (!chainId || !sessionId) return
+    const controller = new AbortController()
+    const { signal } = controller
+    const watch = async () => {
+      for await (const item of actions.watchChain(sessionId, chainId, signal)) {
+        if (signal.aborted) return
+        setSnapshot(item)
+        if (item.outcome) return
+      }
+      if (!signal.aborted) setDisconnected(true)
+    }
+    void watch().catch(() => { if (!signal.aborted) setDisconnected(true) })
+    return () => { controller.abort() }
+  }, [actions, chainId, sessionId, attempt, reviewing])
+
+  const chain = chainId && snapshot?.run.id === chainId ? snapshot : undefined
+  const outcome = chain?.run.application === 'playbook' && chain.outcome?.runId === chainId
+    ? chain.outcome : undefined
+  const failure = (outcome?.status === 'failed' || outcome?.status === 'interrupted')
+    && chain?.run.status === outcome.status ? outcome : undefined
+  const terminal = last && ['cancelled', 'failed', 'interrupted', 'adopted', 'rejected'].includes(last.state)
+    ? last : undefined
+  const candidate = reviewing && chain?.run.status === 'succeeded' && outcome?.status === 'succeeded'
+    && outcome.candidate.chain === 'screenplay' && !outcome.receipts.length
+    ? outcome.candidate.content : undefined
+  const usage = failure?.usage ?? tracked?.usage ?? outcome?.usage
+  const edit = { scriptId: id, expectedRevision: revision }
+  async function submit(operation: () => Promise<void>) {
+    setBusy(true)
+    setOffer(undefined)
+    setReceipt(undefined)
+    setResult(undefined)
+    try {
+      await operation()
+    } catch (cause) {
+      setError(t(mapPlaybookErrorKey(cause)))
+    } finally {
+      setBusy(false)
+    }
+  }
+  function update(request: () => Promise<RunView>) {
+    void submit(async () => {
+      const next = await request()
+      setResult(next)
+      reload()
+    })
+  }
+  function decide(choice: 'adopt' | 'reject') {
+    if (!run) return
+    void submit(async () => {
+      await actions.decide(edit, run.id, choice)
+      reload()
+    })
+  }
+  const handoff = allowed('handoff') && !view.changes.length && !view.waiting.length
+  return <>
+    {error && <div role="alert">{error} <button type="button" className={styles.secondaryButton}
+      onClick={() => { setError(undefined); reload() }}>{t('detailReload')}</button></div>}
+    {batch && <span className={styles.stateDesc}>{formatMessage(t('writingBatch'), { from: batch.from, to: batch.to })}</span>}
+    {failure && <p role="status">{t(failure.status)} · {failure.errorCode}</p>}
+    {run && !failure && <div role="status" className={styles.detailStatusBanner}>
+      {locationLabel(view, run.position, t)} · {t(run.state)}
+      {chain && ` · ${chain.run.progress.completed}/${chain.run.progress.total}`}
+      {run.chainErrorCode && ` · ${run.chainErrorCode}`}
+    </div>}
+    {!run && !failure && terminal && <p role="status">{t(terminal.state)} {terminal.chainErrorCode}</p>}
+    {usage && <span>{t('writingUsage')} · {cost(usage)}</span>}
+    {run && (run.position.stageId !== focus.stageId || run.position.stepId !== focus.stepId || run.position.episode !== focus.episode)
+      ? <button type="button" className={styles.detailStepButton} onClick={() => { navigate(run.position) }}>{t('writingLocate')}</button>
+      : <>
+        {disconnected && <div role="alert">{t('writingDisconnected')} <button className={styles.secondaryButton}
+          type="button" onClick={() => { retry(attempt + 1) }}>{t('detailReload')}</button></div>}
+        {reviewing && <div className={styles.manuscripts}>
+          {saved && <article><strong>{formatMessage(t('adoptedDraft'), { version: saved.version })}</strong>
+            {adopted.isError ? <button type="button" className={styles.secondaryButton} onClick={() => { void adopted.refetch() }}>{t('detailReload')}</button>
+              : <pre>{adopted.data?.content ?? t('detailLoading')}</pre>}
+          </article>}
+          <article><strong>{t('writingCandidate')}</strong>
+            {candidate ? <pre>{candidate}</pre> : <p role="status">{t('writingUnavailable')}</p>}
+          </article>
+        </div>}
+        {quote && <div className={styles.writingOffer}>
+          <strong>{t('writingInputs')} · {view.method.language}</strong>
+          {quote.materials.map(material => <button type="button" key={material.documentId} className={styles.detailStepButton}
+            onClick={() => { navigate(material.position) }}>{locationLabel(view, material.position, t)} · v{material.version}</button>)}
+          <span>{t('writingTarget')} · {quote.target.kind === 'create' ? quote.target.title
+            : `${quote.target.documentId} · v${quote.target.expectedVersion}`}</span>
+          <strong>{t('writingLimit')} · {cost(quote.ceiling)}</strong>
+        </div>}
+        <div className={styles.detailHeaderControls} aria-busy={busy}>
+          {!run && allowed('estimate') && (quote ? <>
+            <button type="button" className={styles.secondaryButton} disabled={busy} onClick={() => { setOffer(undefined) }}>{t('cancel')}</button>
+            <button type="button" className={styles.primaryButton} disabled={locked}
+              onClick={() => { update(() => actions.run(quote.step, quote.id, brandString<RequestId>(uuidv7()))) }}>{t('writingApprove')}</button>
+          </> : <button type="button" className={styles.primaryButton} disabled={locked}
+            onClick={() => { void submit(async () => { setOffer(await actions.estimate({ ...edit, ...focus })) }) }}>{t('writingEstimate')}</button>)}
+          {run && allowed('cancel') && <button type="button" className={styles.secondaryButton} disabled={locked}
+            onClick={() => { update(() => actions.cancel(run.id)) }}>{t('writingCancel')}</button>}
+          {run && allowed('reconcile') && <button type="button" className={styles.secondaryButton} disabled={locked}
+            onClick={() => { update(() => actions.reconcile(run.id)) }}>{t('writingReconcile')}</button>}
+          {reviewing && <>
+            <button type="button" className={styles.secondaryButton} disabled={locked || !allowed('reject')}
+              onClick={() => { decide('reject') }}>{t('writingReject')}</button>
+            <button type="button" className={styles.primaryButton} disabled={locked || !allowed('adopt') || !candidate || !!view.changes.length}
+              onClick={() => { decide('adopt') }}>{t('writingAdopt')}</button>
+          </>}
+        </div>
+      </>}
+    {saved && focus.stepId === view.method.delivery.stepId && <div className={styles.detailHeaderControls}>
+      <button className={styles.secondaryButton} type="button" disabled={locked || !handoff}
+        onClick={() => { void submit(async () => {
+          const ref = await actions.handoff(id, focus.episode)
+          if (ref.documentId !== saved.documentId || ref.version !== saved.version) {
+            setError(t('errorRevisionConflict'))
+            return
+          }
+          setReceipt(ref)
+        }) }}>{t('writingHandoff')}</button>
+      {!handoff ? <span>{t('errorStaleInput')}</span> : receipt?.documentId === saved.documentId && receipt.version === saved.version
+        && <output className={styles.writingOffer}>{receipt.documentId} · v{receipt.version}</output>}
+    </div>}
+  </>
+}

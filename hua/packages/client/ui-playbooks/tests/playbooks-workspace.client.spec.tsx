@@ -22,6 +22,7 @@ import {
   type MethodSummary,
   type Position,
   type RequestId,
+  type RunView,
   type ScriptId,
   type ScriptView,
   type StageId,
@@ -149,6 +150,15 @@ function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) {
     restoreDraft: async (id, version, expectedVersion) => {
       documents.restoreVersion(id, version, { expectedVersion, author: 'person' })
     },
+    estimate: async step => playbooks.estimate(step),
+    run: async (step, id, request) => playbooks.run(step, id, request),
+    cancel: async id => playbooks.cancel(id),
+    reconcile: async id => playbooks.reconcile(id),
+    decide: async (edit, id, action) => playbooks.decide(edit, id, action),
+    handoff: async (id, episode) => playbooks.handoff(id, episode),
+    watchChain: async function* (_, id) {
+      yield { run: chains.get(id), outcome: chains.outcome(id) ?? null }
+    },
     amend: async (step, draft) => playbooks.amend(step, draft),
     ensureMainSession,
     retainSession,
@@ -164,6 +174,7 @@ function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) {
 
   return {
     documents,
+    execute,
     playbooks,
     publishMethod,
     actions,
@@ -289,6 +300,125 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     expect(playbooks.read(work.id).activeRun?.state).toBe('awaiting_checkpoint')
   })
 
+  async function startWriting(pending = false, failure?: 'failed' | 'interrupted') {
+    const scope = { kind: 'canvas', id: newCanvasId() } as const
+    const bench = createFakeWorkbench([{ id: scope.id, title: 'Canvas' }])
+    const { actions, documents, playbooks, execute } = bench
+    const delivery = Promise.withResolvers<boolean>()
+    const settled = Promise.withResolvers<RunView>()
+    if (failure) {
+      actions.watchScript = async function* () {
+        const result = await settled.promise
+        yield { kind: 'run', epoch: 'test', sequence: 1, event: { ...result, runId: result.id } }
+      }
+      execute.mockResolvedValueOnce({
+        status: failure, errorCode: failure === 'failed' ? 'HUA_CHAIN_OUTPUT_INVALID' : 'HUA_CHAIN_INTERRUPTED',
+        usage: { currency: 'CNY', amount: 1, metrics: { calls: 1 } }, diagnostics: [],
+      })
+      const stream = actions.watchChain.bind(actions)
+      actions.watchChain = async function* (session, id, signal) {
+        await delivery.promise
+        yield* stream(session, id, signal)
+      }
+    }
+    if (pending) execute.mockImplementationOnce(() => new Promise<ChainCompletion>(() => {}))
+    const source = documents.create(scope, { title: 'Novel', kind: 'text', content: 'Opening', author: 'person' })
+    const work = playbooks.create(scope, {
+      title: 'Rain', methodId: playbooks.publish(scope, SAMPLE_METHOD_DEF).id,
+      source: { documentId: source.id, version: 1 }, episodes: [{ episode: 1, title: 'First' }],
+    })
+    const run = vi.spyOn(actions, 'run')
+    const open = async () => {
+      const panel = render(<PlaybooksWorkspace actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
+      fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
+      return panel
+    }
+    const panel = await open()
+    fireEvent.click(await screen.findByText(en.writingEstimate))
+    expect(await screen.findByText('Cost limit · 1 CNY')).toBeTruthy()
+    expect(screen.getByText(`${en.basisSource} · v1`)).toBeTruthy()
+    expect(run).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText(en.writingApprove))
+    await screen.findByText(en.writingReconcile)
+    expect(screen.queryByText(en.writingAdopt)).toBeNull()
+    return { ...bench, work, panel, open, run, source, settled, delivery }
+  }
+
+  it.each(['failed', 'interrupted'] as const)('后台 %s 的原因和费用保留到下一次估价，无需手动核对', async status => {
+    const { work, playbooks, run, actions, settled, delivery, execute } = await startWriting(false, status)
+    const check = vi.spyOn(actions, 'reconcile')
+    const active = playbooks.read(work.id).activeRun!
+    const reason = status === 'failed' ? 'HUA_CHAIN_OUTPUT_INVALID' : 'HUA_CHAIN_INTERRUPTED'
+    if (status === 'failed') {
+      delivery.resolve(true)
+      await screen.findByText(new RegExp(reason))
+    }
+    const result = playbooks.reconcile(active.id)
+    expect(result.state).toBe(status)
+    settled.resolve(result)
+    await screen.findByText(en.writingEstimate)
+    delivery.resolve(true)
+    expect(await screen.findByText(new RegExp(reason))).toHaveProperty('textContent', `${en[status]} · ${reason}`)
+    expect(screen.getByText('Spent · 1 CNY')).toBeTruthy()
+    expect(check).not.toHaveBeenCalled()
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(execute).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByText(en.writingEstimate))
+    await screen.findByText(en.writingApprove)
+    expect(screen.queryByText(new RegExp(reason))).toBeNull()
+    expect(screen.queryByText('Spent · 1 CNY')).toBeNull()
+  })
+
+  it('重开核对同一运行，完整候选采纳后按确切版本交接', async () => {
+    const { panel, open, actions, run, work, playbooks } = await startWriting()
+    const active = playbooks.read(work.id).activeRun!
+    const check = vi.spyOn(actions, 'reconcile')
+    panel.unmount()
+    await open()
+    fireEvent.click(await screen.findByText(en.writingReconcile))
+    expect(check).toHaveBeenCalledWith(active.id)
+    expect(await screen.findByText('draft')).toBeTruthy()
+    expect(run).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByText(en.writingAdopt))
+    fireEvent.click(await screen.findByText(en.writingHandoff))
+    const ref = playbooks.handoff(work.id, 1)
+    expect(await screen.findByText(`${ref.documentId} · v1`)).toBeTruthy()
+  })
+
+  it('已进入待审但链订阅只有进度帧时，采纳保持禁用', async () => {
+    const { actions } = await startWriting()
+    const stream = actions.watchChain.bind(actions)
+    vi.spyOn(actions, 'watchChain').mockImplementation(async function* (session, id, signal) {
+      for await (const item of stream(session, id, signal)) {
+        yield { run: { ...item.run, status: 'running' as const }, outcome: null }
+      }
+    })
+    fireEvent.click(screen.getByText(en.writingReconcile))
+    await screen.findByText(en.writingDisconnected)
+    expect(screen.getByText(en.writingAdopt).hasAttribute('disabled')).toBe(true)
+    expect(screen.queryByText('draft')).toBeNull()
+  })
+
+  it('流式运行不能采纳，取消不写入稿件', async () => {
+    const { work, playbooks, actions } = await startWriting(true)
+    const cancel = vi.spyOn(actions, 'cancel')
+    fireEvent.click(screen.getByText(en.writingCancel))
+    await screen.findByText(en.cancelled)
+    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(playbooks.read(work.id).checkpoints).toHaveLength(0)
+  })
+
+  it('待审时上游变化仍可查看与拒绝，禁止采纳', async () => {
+    const { work, playbooks, documents, source } = await startWriting()
+    documents.save(source.id, 'Revised', { expectedVersion: 1, author: 'person' })
+    fireEvent.click(screen.getByText(en.writingReconcile))
+    await screen.findByText('draft')
+    expect(screen.getByText(en.writingAdopt).hasAttribute('disabled')).toBe(true)
+    fireEvent.click(screen.getByText(en.writingReject))
+    await screen.findByText(en.writingEstimate)
+    expect(playbooks.read(work.id).checkpoints).toHaveLength(0)
+  })
+
   it('locates the earliest stale episode, compares unconfirmed edits and explicitly adopts a restored DOC revision', async () => {
     const scope = { kind: 'canvas', id: newCanvasId() } as const
     const bench = createFakeWorkbench([{ id: scope.id, title: 'Canvas' }])
@@ -314,6 +444,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     fireEvent.click(await screen.findByRole('button', { name: /Continue writing: Rain/ }))
     fireEvent.change(await screen.findByLabelText('Episode'), { target: { value: '2' } })
     expect(await screen.findByText('Second edit')).toBeTruthy()
+    expect(screen.getByText(en.writingHandoff).hasAttribute('disabled')).toBe(true)
     const steps = screen.getByRole('button', { name: 'Stages & steps' })
     const currentStep = screen.getByRole('button', { current: 'step' })
     const scrollIntoView = vi.fn()
