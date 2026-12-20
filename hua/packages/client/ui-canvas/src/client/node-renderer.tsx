@@ -1,5 +1,5 @@
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react'
-import { Handle, Position, useUpdateNodeInternals, type NodeProps, type NodeTypes } from '@xyflow/react'
+import { Handle, Position, useNodeConnections, useUpdateNodeInternals, type NodeProps, type NodeTypes } from '@xyflow/react'
 import type { CanvasEdge, CanvasNode, ModelKey } from '@hua/contracts'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
@@ -204,7 +204,22 @@ function resolveHandleTitle(
   return label
 }
 
+function resetOrb(event: React.PointerEvent<HTMLDivElement>) {
+  event.currentTarget.style.removeProperty('--orb-x')
+  event.currentTarget.style.removeProperty('--orb-y')
+}
+
+function moveOrb(event: React.PointerEvent<HTMLDivElement>) {
+  const rect = event.currentTarget.getBoundingClientRect()
+  const x = event.clientX - rect.left - rect.width / 2 - (event.currentTarget.dataset.side === 'source' ? 18 : -18)
+  const y = event.clientY - rect.top - rect.height / 2
+  const scale = 16 / Math.max(32, Math.hypot(x, y))
+  event.currentTarget.style.setProperty('--orb-x', `${x * scale}px`)
+  event.currentTarget.style.setProperty('--orb-y', `${y * scale}px`)
+}
+
 function renderNodeHandles(
+  connections: ReturnType<typeof useNodeConnections>,
   handles: readonly HandleSpec[],
   node: CanvasNode,
   nodes: readonly CanvasNode[],
@@ -217,7 +232,13 @@ function renderNodeHandles(
     const group = spec.position === Position.Left ? leftHandles : spec.position === Position.Right ? rightHandles : [spec]
     const index = group.indexOf(spec)
     const label = resolveHandleTitle(spec, node, nodes, edges, t)
-    const style = handleStyle(index, group.length)
+    const connected = connections.some(link => spec.type === 'source'
+      ? link.source === node.id && link.sourceHandle === spec.id
+      : link.target === node.id && link.targetHandle === spec.id)
+    const style = {
+      ...handleStyle(index, group.length),
+      '--hit-height': `${group.length === 1 ? 72 : Math.min(72, (node.frame.size?.height ?? 132) / (group.length + 1))}px`,
+    }
     return (
       <Handle
         key={`${spec.type}:${spec.id}`}
@@ -229,6 +250,10 @@ function renderNodeHandles(
         className={css.nodeHandle}
         title={label}
         aria-label={label ?? spec.id}
+        data-connected={connected}
+        data-side={spec.type}
+        onPointerMove={moveOrb}
+        onPointerLeave={resetOrb}
         data-handle-id={spec.id}
         data-handle-slot={spec.slot}
         data-edge-kind={spec.edgeKind ?? 'media'}
@@ -236,6 +261,7 @@ function renderNodeHandles(
         data-max-items={spec.maxItems !== undefined ? String(spec.maxItems) : undefined}
         data-unsupported={spec.unsupported ? 'true' : undefined}
       >
+        <span aria-hidden="true" className={css.handleOrb} />
         {label && (
           <span
             className={spec.position === Position.Right ? css.handleTagRight : css.handleTagLeft}
@@ -363,6 +389,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
 
   const definition = ctx && node ? ctx.registry.get(node.data.nodeType) : undefined
   const capabilities = node && ctx ? resolveModelCapabilities(node, ctx.models) : undefined
+  const connections = useNodeConnections({ id })
   const resolvedHandles = useMemo(() => {
     if (!node) return []
     return definition
@@ -434,7 +461,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
         data-run-status={displayRunStatus}
         data-stale={isStale ? 'true' : undefined}
       >
-        {renderNodeHandles(resolvedHandles, node, handleNodes, allEdges, ctx.t)}
+        {renderNodeHandles(connections, resolvedHandles, node, handleNodes, allEdges, ctx.t)}
         {badge}
         {runOverlay}
         <article className={css.card} data-node-type={node.data.nodeType} data-selected={selected ? 'true' : 'false'}>
@@ -458,7 +485,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
       data-run-status={displayRunStatus}
       data-stale={isStale ? 'true' : undefined}
     >
-      {renderNodeHandles(resolvedHandles, node, handleNodes, allEdges, ctx.t)}
+      {renderNodeHandles(connections, resolvedHandles, node, handleNodes, allEdges, ctx.t)}
       {badge}
       {runOverlay}
       <Component

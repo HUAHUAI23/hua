@@ -485,6 +485,7 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  width: max-content;
   max-width: min(520px, calc(100% - 48px));
   flex-wrap: wrap;
   padding: 8px;
@@ -1455,41 +1456,64 @@
 
 /* Connection slot handles */
 .surface .nodeHandle {
+  --offset: 18px;
+  width: 1px;
+  height: 1px;
+  min-width: 1px;
+  min-height: 1px;
+  border: 0;
+  background: transparent;
+  touch-action: none;
+  z-index: 3;
+}
+.nodeHandle[class~="react-flow__handle-left"] { left: 0; --offset: -18px; }
+.nodeHandle[class~="react-flow__handle-right"] { right: 0; }
+/* The hit area belongs to the handle so React Flow can identify the target under the pointer. */
+.nodeHandle::before, .handleOrb {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  border-radius: 50%;
+  translate: calc(-50% + var(--offset)) -50%;
+}
+.nodeHandle::before { content: ""; width: 72px; height: var(--hit-height, 72px); }
+.handleOrb {
   width: 22px;
   height: 22px;
+  box-sizing: border-box;
   display: grid;
   place-items: center;
-  border-radius: 50%;
   color: var(--muted-ink);
   background: var(--dsw-alias-bg-base);
   border: 1.5px solid color-mix(in oklch, var(--muted-ink) 62%, transparent);
   box-shadow: 0 10px 22px -14px color-mix(in oklch, var(--ink) 42%, transparent);
-  transition: box-shadow 140ms ease, border-color 140ms ease;
+  pointer-events: none;
+  transform: translate(var(--orb-x, 0px), var(--orb-y, 0px));
+  transition: opacity 140ms ease, box-shadow 140ms ease, border-color 140ms ease;
 }
-.nodeHandle[class~="react-flow__handle-left"] { left: -18px; }
-.nodeHandle[class~="react-flow__handle-right"] { right: -18px; }
-.nodeHandle::before, .nodeHandle::after {
+.handleOrb::before, .handleOrb::after {
   content: "";
   position: absolute;
   width: 10px;
   height: 1.5px;
   background: currentColor;
-  pointer-events: none;
 }
-.nodeHandle::after { transform: rotate(90deg); }
-.surface:has([class~="connectingfrom"]) .nodeHandle:not([data-unsupported]),
-.surface .nodeHandle:hover {
+.handleOrb::after { transform: rotate(90deg); }
+.nodeHandle[data-connected=true] .handleOrb { opacity: 0; }
+.surface:has([class~="connectingfrom"]) .nodeHandle:not([data-unsupported]) .handleOrb,
+.nodeHandle:hover .handleOrb, .nodeHandle[class~="connectingto"] .handleOrb {
   border-color: var(--ink);
   color: var(--ink);
+  opacity: 1;
   box-shadow: 0 4px 12px -4px color-mix(in oklch, var(--ink) 24%, transparent),
     0 0 0 5px color-mix(in oklch, var(--ink) 8%, transparent);
 }
-.surface .nodeHandle[data-unsupported],
-.surface .nodeHandle[class~="connectingto"]:not([class~="valid"]) {
+.surface .nodeHandle[data-unsupported] .handleOrb,
+.surface .nodeHandle[class~="connectingto"]:not([class~="valid"]) .handleOrb {
   border-color: var(--invalid);
   color: var(--invalid);
 }
-.nodeHandle:not(:hover, [class~="connectingto"], [class~="connectingfrom"]) > span { visibility: hidden; }
+.nodeHandle:not(:hover, [class~="connectingto"], [class~="connectingfrom"]) > span:not(.handleOrb) { visibility: hidden; }
 .handleTagLeft, .handleTagRight {
   position: absolute;
   top: 50%;
@@ -1506,8 +1530,8 @@
   border: 1px solid var(--dsw-alias-border-l3);
   box-shadow: 0 1px 4px #0001;
 }
-.handleTagLeft { right: 26px; }
-.handleTagRight { left: 26px; }
+.handleTagLeft { right: 38px; }
+.handleTagRight { left: 38px; }
 .handleTagLeft[data-unsupported=true], .handleTagRight[data-unsupported=true] { color: var(--invalid); }
 
 .edgeGroup { transition: opacity 200ms ease; }
@@ -1643,12 +1667,12 @@
   border: 1px solid var(--dsw-alias-border-l3);
   background: var(--canvas);
 }
-.surface:has(.selectionBar) .miniMap { bottom: 136px; }
+.surface:has(.selectionBar) .miniMap { bottom: 172px; }
 @container (min-width: 1000px) {
   .selectionBar:not([data-image-selected=true], [data-audio-selected=true]) { bottom: 34px; }
 }
-@container (max-width: 540px) {
-  .surface:has(.selectionBar) .miniMap { bottom: 172px; }
+@container (max-width: 400px) {
+  .surface:has(.selectionBar) .miniMap { bottom: 208px; }
 }
 .surface .controls > button, .surface .controls .zoomMenu button {
   padding: 0;
