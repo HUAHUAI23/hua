@@ -6,6 +6,8 @@
   },
   "include": ["src"],
   "references": [
+    { "path": "../../../../packages/typert/protocol" },
+    { "path": "../../canvas/canvas" },
     { "path": "../../../../vendor/cordis" },
     { "path": "../../../../packages/attachment/attachment" },
     { "path": "../../../../packages/core/session" },

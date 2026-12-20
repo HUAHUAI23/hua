@@ -32,7 +32,12 @@
     "@hua/contracts": "workspace:~",
     "@hua/ids": "workspace:~",
     "@hua/ui-media": "workspace:~",
-    "zod": "4.6.6"
+    "zod": "4.6.6",
+    "@deepseek-ai/dsh-typert-protocol": "workspace:^",
+    "@hua/reference-video-local": "workspace:~",
+    "@hua/canvas-yjs": "workspace:~",
+    "@hua/ui-layout-host": "workspace:~",
+    "@hua/ui-canvas": "workspace:~"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
@@ -46,7 +51,10 @@
     "@deepseek-ai/dsh-api-job-controller": "workspace:~",
     "@deepseek-ai/dsh-client-ui-tool": "workspace:~",
     "@deepseek-ai/dsh-client-ui-session": "workspace:~",
-    "@deepseek-ai/dsh-jobs": "workspace:~"
+    "@deepseek-ai/dsh-jobs": "workspace:~",
+    "@deepseek-ai/dsh-client-ui-layout": "workspace:^",
+    "@deepseek-ai/dsh-client-ui-sidebar": "workspace:^",
+    "@deepseek-ai/dsh-client-ui-primitives": "workspace:^"
   },
   "files": [
     "lib/index.js",

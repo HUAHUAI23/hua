@@ -41,7 +41,7 @@ export function checkTimeline(shots: readonly Shot[], duration: number): void {
   }
 }
 
-function selectRun(db: SqliteSession, ref: Reference, id?: RefRunId) {
+export function selectRun(db: SqliteSession, ref: Reference, id?: RefRunId) {
   const fields = 'id,job_id,seq,state,done,total,error_code'
   const row = id === undefined
     ? db.get(`SELECT ${fields} FROM reference_runs WHERE reference_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1`, [ref.referenceId])
