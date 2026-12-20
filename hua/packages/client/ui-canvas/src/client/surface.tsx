@@ -1,5 +1,5 @@
 import type { Images } from './preview-host.ts'
-import { Preview } from './preview.tsx'
+import { useMediaImport } from './media-import.ts'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import {
   ReactFlow,
@@ -284,7 +284,6 @@ export function Surface({
   canvasId,
   focus,
   actions,
-  images,
   registry: providedRegistry,
   generation,
   documents,
@@ -317,8 +316,6 @@ export function Surface({
   }, [registry, registryVersion])
 
   const [preview, setPreview] = useState(false)
-  const [upload, setUpload] = useState(false)
-  const closeUpload = useCallback(() => { setUpload(false) }, [])
   const pendingSelection = useRef<string | undefined>(undefined)
   const [removalSeq, setRemovalSeq] = useState<number>()
   const [addition, setAddition] = useState<{ nodeId: string; seq: number }>()
@@ -376,7 +373,6 @@ export function Surface({
     setAddition(undefined)
     setAddMenu(undefined)
     setPreview(false)
-    setUpload(false)
     setCollapsedGroupIds(new Set())
     setGroupLayoutMetrics(new Map())
     const nextMirror = new Mirror(type => registry.get(type)?.defaultSize)
@@ -1352,7 +1348,7 @@ export function Surface({
     [projectedGraph],
   )
   const overview = small && (projectedGraph?.nodes.length ?? 0) > 100
-  const disabled = offline || saving || !projectedGraph
+  const blocked = offline || saving || !projectedGraph
   const imageModel = resolvedModels?.find(model => model.kind === 'image' && model.hasConnection !== false)
   const videoModel = resolvedModels?.find(model => model.kind === 'video' && model.hasConnection !== false)
   /** Flow-space point under a client coordinate, or a free spot near the left third of the view for toolbar creation. */
@@ -1372,6 +1368,12 @@ export function Surface({
     }
     return center
   }, [graph, registry])
+  const mediaImport = useMediaImport(canvasId, blocked || preview, flowPoint, async (media, point) => {
+    const { w, h } = registry.get('local_upload')?.defaultSize ?? { w: 280, h: 220 }
+    await edit({ op: 'add_node', node: { nodeType: 'local_upload', title: media.name?.slice(0, 200) || t('addLocalUpload'), media },
+      x: point.x - w / 2, y: point.y - h / 2 })
+  }, focusPane)
+  const disabled = blocked || mediaImport.state === 'uploading'
   const createImage = (point = flowPoint()) => {
     if (!point || disabled) return
     const { w, h } = registry.get('image_generation')?.defaultSize ?? { w: 280, h: 240 }
@@ -1379,16 +1381,16 @@ export function Surface({
     area.current?.focus({ preventScroll: true })
     void edit({ op: 'add_image', title: t('image'), x: point.x - w / 2, y: point.y - h / 2, ...(imageModel && { model: imageModel.key }) })
   }
-  const addLeaf = (kind: CanvasAddLeaf['nodeType']): CanvasAddLeaf => {
+  const addLeaf = (kind: Exclude<CanvasAddLeaf['nodeType'], 'local_upload'>): CanvasAddLeaf => {
     switch (kind) {
       case 'image_generation': return { nodeType: kind, title: t('image'), ...(imageModel && { model: imageModel.key }) }
       case 'video_generation': return { nodeType: kind, title: t('addVideo'), ...(videoModel && { model: videoModel.key }) }
-      case 'local_upload': return { nodeType: kind, title: t('addLocalUpload') }
       case 'text': return { nodeType: kind, title: t('addText') }
     }
   }
   const createFromMenu = (kind: CanvasAddMenuKind, point: { readonly x: number; readonly y: number }) => {
     if (disabled) return
+    if (kind === 'local_upload') return mediaImport.choose(point)
     if (kind === 'image_generation') {
       createImage(point)
       return
@@ -1441,7 +1443,7 @@ export function Surface({
     }),
     [disabled, handleDisconnectEdge, hasDisconnectAction, t],
   )
-  return <div className={css.surface} data-canvas-surface="true" ref={area} tabIndex={-1}
+  return <div className={css.surface} data-canvas-surface="true" ref={area} tabIndex={-1} {...mediaImport.handlers}
     onDoubleClick={disabled || !ready ? undefined : openAddMenuOnPane}
     onKeyDown={event => {
       if (disabled || preview || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey) return
@@ -1471,6 +1473,11 @@ export function Surface({
       void edit(redo ? 'redo' : 'undo')
     }}
     role={preview ? 'dialog' : undefined} aria-label={preview ? t('preview') : undefined}>
+    <input hidden type="file" multiple accept="image/*,video/*,audio/*" ref={mediaImport.picker} onChange={event => {
+      const files = Array.from(event.currentTarget.files ?? [])
+      event.currentTarget.value = ''
+      void mediaImport.ingest(files)
+    }} />
     {projectedGraph && nodeContext && <CanvasNodeProvider value={nodeContext}>
       <CanvasEdgeProvider value={edgeContext}>
         <ReactFlow<Card, CanvasFlowEdge> defaultViewport={initial} nodes={overview ? [] : projectedGraph.nodes} edges={overview ? [] : projectedGraph.edges}
@@ -1709,7 +1716,6 @@ export function Surface({
       {preview ? <>
         <strong>{t('preview')}</strong>
         <button type="button" disabled={disabled} onClick={() => { createImage() }}>{t('image')}</button>
-        <button type="button" onClick={() => { setUpload(true) }}>{t('upload')}</button>
         <button type="button" onClick={() => { setPreview(false) }}>{t('close')}</button>
       </> : <>
         <button type="button" ref={addButton} aria-haspopup="menu" aria-expanded={Boolean(addMenu)}
@@ -1729,9 +1735,10 @@ export function Surface({
       <input aria-label={t('input')} placeholder={t('input')} disabled={saving} value={draft} onChange={event => { setDraft(event.currentTarget.value) }} />
       <button disabled={disabled || !draft.trim()}>{t('add')}</button>
     </form>
-    {upload && <Preview uploadOnly images={images} key={canvasId} canvasId={canvasId} t={t} close={closeUpload} onOpenMedia={actions.openMedia} />}
     {offline ? <div className={css.notice} role="alert">{t('offline')} <button onClick={() => { reconnect.current() }}>{t('retry')}</button></div>
       : runStateSync === 'failed' ? <div className={css.notice} role="alert" data-testid="run-state-sync-error">{t('runStateSyncFailed')} <button type="button" data-testid="run-state-sync-retry" onClick={handleRetryRunStateSync}>{t('retrySync')}</button></div>
+      : mediaImport.state === 'uploading' ? <div className={css.notice} role="status">{t('importingMedia')}</div>
+      : mediaImport.state === 'error' ? <div className={css.notice} role="alert">{t('mediaImportFailed')} <button type="button" onClick={mediaImport.dismiss}>{t('close')}</button></div>
       : failed ? <div className={css.notice} role="alert">{t('failed')}</div>
       : removalSeq !== undefined && mirror?.seq === removalSeq ? <div className={css.notice} role="status">
         {t('nodesRemoved')}

@@ -338,7 +338,8 @@ export type {
 const en = {
   newNode: 'New node', addVideo: 'Generate video', addLocalUpload: 'Local upload', addText: 'Text', addNodeGroup: 'Node group', addFlowGroup: 'Flow group',
   addImageHint: 'Create images from text or media.', addVideoHint: 'Create video from text or media.',
-  addLocalUploadHint: 'Upload an image or video as a reusable source node.', addTextHint: 'Add a note to the canvas.',
+  downloadMedia: 'Download', importingMedia: 'Importing media…', mediaImportFailed: 'Some files could not be imported. Check the format and size and try again.',
+  addLocalUploadHint: 'Upload an image, video or audio file as a reusable source node.', addTextHint: 'Add a note to the canvas.',
   addNodeGroupHint: 'Organize nodes and run only the ones you choose, without automatic follow-up.',
   addFlowGroupHint: 'Run the group from start to finish, following its connections automatically.',
   deleteNodes: 'Delete', nodesRemoved: 'Nodes deleted', undoRemoval: 'Undo',
@@ -468,7 +469,8 @@ const en = {
 const zh: Record<keyof typeof en, string> = {
   newNode: '新建节点', addVideo: '生成视频', addLocalUpload: '本地上传', addText: '文本', addNodeGroup: '节点组', addFlowGroup: '流程组',
   addImageHint: '用提示词或输入媒体生成图像。', addVideoHint: '用提示词或媒体生成视频。',
-  addLocalUploadHint: '上传图片或视频，作为可复用的输入节点。', addTextHint: '在画布上添加备注。',
+  downloadMedia: '下载', importingMedia: '正在导入素材…', mediaImportFailed: '部分文件导入失败，请检查格式和大小后重试。',
+  addLocalUploadHint: '上传图片、视频或音频，作为可复用的输入节点。', addTextHint: '在画布上添加备注。',
   addNodeGroupHint: '整理节点，点击哪个就运行哪个，不自动接续。',
   addFlowGroupHint: '运行整组时，从起点到终点，按连线自动接续。',
   deleteNodes: '删除', nodesRemoved: '已删除节点', undoRemoval: '撤销',

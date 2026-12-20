@@ -363,7 +363,6 @@ it('opens the same six-item add menu from the toolbar, a pane right-click and a 
   await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: /^addText/ })) })
   expect(edit).toHaveBeenLastCalledWith(canvasId, expect.objectContaining({ op: 'add_node', node: { nodeType: 'text', title: 'addText' } }))
   for (const [name, node] of [
-    [/^addLocalUpload/, { nodeType: 'local_upload', title: 'addLocalUpload' }],
     [/^addNodeGroup/, { nodeType: 'node_group', member: { nodeType: 'text', title: 'addText' } }],
     [/^addFlowGroup/, { nodeType: 'flow_group', member: { nodeType: 'image_generation', title: 'image' } }],
   ] as const) {
@@ -373,6 +372,10 @@ it('opens the same six-item add menu from the toolbar, a pane right-click and a 
   }
 
   const toolbarEdits = edit.mock.calls.length
+  fireEvent.click(button)
+  fireEvent.click(screen.getByRole('menuitem', { name: /^addLocalUpload/ }))
+  expect(view.container.querySelector('input[type="file"]')).toBeTruthy()
+  expect(edit).toHaveBeenCalledTimes(toolbarEdits)
   fireEvent.doubleClick(button)
   expect(screen.queryByRole('menu')).toBeNull()
   expect(edit).toHaveBeenCalledTimes(toolbarEdits)
