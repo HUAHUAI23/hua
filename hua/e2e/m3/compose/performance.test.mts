@@ -7,8 +7,8 @@ import { host } from './host.mts'
 const person = { author: 'person' } as const
 
 test('120 镜入队事务及项目最近 20 项查询 p95 均不超过 100 ms', async t => {
-  const { ctx, tasks, projectId, edl } = await host(t, 'queue')
-  const draft = { ...edl, clips: Array.from({ length: 120 }, () => ({ ...edl.clips[0]!, dissolveMs: 0 })) }
+  const { ctx, tasks, projectId, edl, database } = await host(t, 'queue')
+  const draft = { ...edl, tracks: [], captions: [] }
   const writes: number[] = []
   const reads: number[] = []
   const enqueue = tasks.enqueue
@@ -27,6 +27,8 @@ test('120 镜入队事务及项目最近 20 项查询 p95 均不超过 100 ms', 
     assert.equal(recent.length, 20)
     assert.equal(recent[0]?.taskId, task.taskId)
   }
+  const refs = database.read(db => db.get("SELECT COUNT(*) AS n FROM media_runtime_refs WHERE owner_kind='compose_job' AND role='input'"))
+  assert.equal(refs?.n, 60 * 120)
   for (const [label, values] of [['enqueue', writes], ['list', reads]] as const) {
     assert.equal(values.length, label === 'enqueue' ? 60 : 40)
     const p95 = values.sort((a, b) => a - b)[Math.ceil(values.length * 0.95) - 1]!

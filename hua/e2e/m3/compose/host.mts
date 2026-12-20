@@ -1,4 +1,5 @@
 /** 每个场景独占 SQLite、MED 原件与受管 FFmpeg，手动启动 TSK 便于观察排队状态。 */
+import { createHash } from 'node:crypto'
 import { readdirSync, statSync, statfsSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -6,7 +7,7 @@ import type { TestContext } from 'node:test'
 import { createPersistentComposeExecutor, projectComposeMedia, providePersistentCompose } from '@hua/compose'
 import { openTestDatabase } from '@hua/db'
 import { createPersistentLocalTasks, LOCAL_TASK_MIGRATIONS } from '@hua/gen-tasks'
-import { newProjectId } from '@hua/ids'
+import { newMediaObjectId, newProjectId } from '@hua/ids'
 import { Config, MEDIA_MIGRATIONS } from '@hua/media-store'
 import { Store } from '../../../packages/media/media-store/src/store.ts'
 import { buildCanonicalDissolve8sEdl, createManagedFfmpeg, generateHeterogeneousSamples } from '../../compose-fixtures/index.ts'
@@ -66,8 +67,22 @@ export async function host(t: TestContext, mode: 'queue' | 'render' = 'render') 
   const executor = createPersistentComposeExecutor(options, store)
   const stages: Record<string, number> = {}
   let peakBytes = 0
-  // 入队基准预置编码能力，避免每次采样都生成探测视频。
-  providePersistentCompose(ctx, mode === 'queue' ? { media: options.media } : options, {
+  // 入队基准只预置项目可用的 MED 元数据，实际写入 120 条不同的运行态引用。
+  if (mode === 'queue') {
+    edl.clips = Array.from({ length: 120 }, () => ({ ...edl.clips[0]!, mediaId: newMediaObjectId(), dissolveMs: 0 }))
+    database.transaction(db => {
+      for (const { mediaId } of edl.clips) {
+        db.writeSyncable('media_objects', {
+          id: mediaId, mime: 'video/mp4', sha256: createHash('sha256').update(mediaId).digest('hex'),
+          bytes: 100, duration_ms: 5000, purpose: 'upload', source_kind: 'file', status: 'ready',
+        })
+      }
+    })
+  }
+  const cached = new Set(edl.clips.map(clip => clip.mediaId))
+  providePersistentCompose(ctx, mode === 'queue' ? {
+    media: (project, id) => project === projectId && cached.has(id) ? { kind: 'video', durationMs: 5000 } : undefined,
+  } : options, {
     ...executor,
     run(execution, snapshot) {
       const baseline = diskBytes(root)
