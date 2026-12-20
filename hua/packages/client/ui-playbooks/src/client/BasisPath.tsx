@@ -61,7 +61,7 @@ export function BasisPath({ view, navigate, t }: {
     <button type="button" className={styles.detailStepButton} onClick={() => navigate(null)}>
       {formatMessage(t('detailSourceRef'), { version: view.source.version })}
     </button>
-    {saved && <>
+    {saved && saved.inputs.length > 0 && <>
       <strong>{formatMessage(t('savedBasis'), { version: saved.version })}</strong>
       {saved.inputs.map(input => (
         <button type="button" key={input.documentId} className={styles.detailStepButton} onClick={() => navigate(input.position)}>

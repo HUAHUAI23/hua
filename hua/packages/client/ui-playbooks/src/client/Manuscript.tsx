@@ -36,7 +36,8 @@ export function Manuscript({ actions, view, scope, saved, reload, disabled, t }:
   const current = draft.data?.current
   const version = current?.version
   const older = draft.data?.history.filter(item => item.version < (version ?? 0))
-  const base = selected ?? (version !== saved.version ? saved.version : older?.[0]?.version)
+  const base = version === undefined ? undefined
+    : selected ?? (version !== saved.version ? saved.version : older?.[0]?.version)
   const comparison = useQuery({
     queryKey: ['hua', 'playbooks', 'version', documentId, base],
     enabled: base !== undefined,

@@ -1157,3 +1157,20 @@
   font: inherit;
   line-height: 1.65;
 }
+
+.detailHeaderControls .scopeLabel > span {
+  white-space: nowrap;
+}
+
+.detailHeaderControls .scopeSelect {
+  max-width: min(32ch, 65cqi);
+  text-overflow: ellipsis;
+}
+
+.detailFocusSummary,
+.detailColumn > .warningBanner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}

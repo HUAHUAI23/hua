@@ -7,7 +7,7 @@
 - 项目画布在剧本详情的「成片」区载入当前画布选版。打开作品后固定画布，重连时原画布失效或变更项目需重新选择。编辑镜头顺序、裁剪、叠化、原声、配乐（输入项目音频媒体 ID）、字幕或画幅后需重新校验。同一作品切换分集或步骤时保留草稿和提交回执。提交成功后清单只读，编辑副本可另建任务。独立画布没有项目，无法提交。
 
 - 通过 `ctx.slots` 注册 `main` 面板（`PLAYBOOKS_PANEL_ID = 'hua-playbooks'`）与 `sidebar.panellist` 入口，并保留右栏当前画布会话（`hua.playbooks.conversation`）。
-- 提供作品列表（书本封面、搜索、分页、空态/失败态与重试）、方法库浏览（摘要列表、快照详情、直接选用创建）、作品创建向导（标题、方法选择器、DOC 原文版本选择与缺原文跳转、分集目录编辑、防重复提交）以及已打开作品的工作台外壳视图。
+- 提供作品列表（书本封面、搜索、分页、空态/失败态与重试）、方法库浏览（摘要列表、快照详情、直接选用创建）、作品创建向导（标题、方法选择器、DOC 原文版本选择与缺原文跳转、分集目录编辑、防重复提交）以及分集稿件工作台。
 - 画布列表或方法列表刷新失败时，只要当前画布未变，方法编辑弹窗保留草稿并提供重试。重试不会发布方法。
 - 支持与画布面板（`hua-canvas`）往返切换，以及经 `hua/playbooks/navigate` 打开指定视图或作品。按来源画布保留右栏会话，列表和作品订阅使用对应项目或独立画布作用域。作品首次读取使用回执的阶段、步骤和集号。每次打开方法卡片都按回执 ID 显示详情并预选创建方法，即使列表尚未加载到该页，或用户已手动改选其他方法。
 - 复用 `@hua/playbooks` 的 `PlaybooksController`（`@hua/playbooks/remote`）与 `PlaybookScriptSync`，不重复挂载 `canvasRemote` / `documentsRemote` / `layoutRemote`。
@@ -22,3 +22,11 @@
 - `reference/mina/apps/web/src/features/screenwriting/components/ScriptMethodPicker.tsx`：方法选择器的防抖搜索、已选项置顶去重与分页加载更多逻辑。
 - `reference/mina/apps/web/src/features/screenwriting/components/method-editor-ui.tsx`：方法编辑弹窗保留标题和发布操作，正文独立滚动。
 - `reference/mina/apps/web/src/features/screenwriting/components/StepSequenceEditor.tsx`：步骤增删、上下移及首尾禁用。阶段也可拖动标题调序。第一个逐集步骤决定后续批次的起点。删除和调序保留失效引用，发布时聚焦首个问题。通过 Host 发布独立快照，已有作品继续绑定原快照。
+- `reference/mina/apps/web/src/features/screenwriting/components/StepRail.tsx`：当前步骤标记与抽屉展开时滚动定位。
+- `reference/mina/apps/web/src/features/screenwriting/components/ScriptHistoryReader.tsx`：切换版本时重置正文滚动位置、保留换行、读取失败时重试。
+
+## 分集与版本
+
+按阶段、集号和步骤定位。依据栏按方法顺序标出 Host 返回的最早变化，原文变化排在步骤之前。窄窗通过「阶段与步骤」「依据与审阅」展开侧栏，跳转后焦点回到稿件标题。
+
+「在文档中编辑」通过 `hua/documents/navigate` 打开指定 DOC，保存、未保存切换和冲突处理由文档面板负责。工作台可将任一历史版本与当前稿并排对读。恢复按当前版本号调用 `restoreVersion`，追加未确认稿。确认采纳时才以作品修订号和所见稿件版本调用 `amend`。

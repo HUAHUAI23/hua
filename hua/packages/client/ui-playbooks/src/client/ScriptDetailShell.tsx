@@ -73,6 +73,7 @@ export function ScriptDetailShell({
     ...(focus ? { focus } : {}),
     onView: view => {
       setSyncedView(view)
+      setFocus(previous => previous ?? view.focus)
       syncErrorRef.current = undefined
       setSyncError(undefined)
     },
@@ -121,14 +122,20 @@ export function ScriptDetailShell({
   const activeFocus = view?.focus ?? focus
 
   useEffect(() => {
+    if (drawer === 'steps') {
+      current.current?.focus({ preventScroll: true })
+      current.current?.scrollIntoView?.({ block: 'nearest', inline: 'center' })
+    }
+  }, [drawer])
+
+  useEffect(() => {
     if (activeFocus?.episode) setEpisode(activeFocus.episode)
     if (!view) return
-    if (drawer === 'steps') current.current?.scrollIntoView?.({ block: 'nearest', inline: 'center' })
     if (moving.current) {
       moving.current = false
       summary.current?.focus()
     }
-  }, [view, drawer, activeFocus?.episode])
+  }, [view, activeFocus?.episode])
 
   const navigate = useCallback((position: Position | null) => {
     if (!view) return
