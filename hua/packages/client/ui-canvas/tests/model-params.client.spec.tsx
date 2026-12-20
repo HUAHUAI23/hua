@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ModelKeySchema, type CanvasNode, type NodeMediaSlots } from '@hua/contracts'
-import { newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
+import { newEdgeId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
 import type { CanvasFlowActions, CanvasFlowRunHandle, GenerationModelOption, ModelParamsUi } from '../src/types.ts'
 import { GenerationComposer, localizeGenerationError } from '../src/client/generation-composer.tsx'
 import { ModelControls } from '../src/client/model-toolbar.tsx'
@@ -403,6 +403,64 @@ describe('GenerationComposer & video run/cancel', () => {
     return { id: newSlotItemId(), order: 0, required: true,
       source: { type: 'media_object' as const, mediaObjectId: newMediaObjectId() } }
   }
+
+  function expectBlocked(message: string) {
+    expect(screen.getAllByText(message)).toHaveLength(2)
+    for (const id of ['node-run-button', 'video-card-run-button']) {
+      const button = screen.getByTestId<HTMLButtonElement>(id)
+      expect(button.disabled).toBe(true)
+      fireEvent.click(button)
+    }
+  }
+
+  it.each([false, true])('switches with a first frame and blocks a fixed ratio (continuation %s)', async continuation => {
+    const params = { ratio: '16:9', resolution: '720p', durationSeconds: 6 }
+    const node = makeVideoNode({ model: seedance20Model.key, prompt: 'Waves', params })
+    if (node.data.nodeType !== 'video_generation') throw new Error('Expected video fixture')
+    const mediaSlots = continuation ? {} : { firstFrame: [mediaItem()] }
+    const edges = continuation ? [{ kind: 'continuation' as const, id: newEdgeId(), source: newNodeId(), target: node.id }] : []
+    const run = vi.fn()
+    const onChangeNode = vi.fn()
+    const target = { ...seedance25Model, ui: { defaults: params, fields: [
+      { key: 'ratio', kind: 'select' as const, section: 'basic' as const, label: 'Ratio',
+        options: ['adaptive', '16:9'].map(value => ({ value, label: value })) },
+    ] } }
+    const data = { ...node.data, mediaSlots }
+    function view(current: typeof data) {
+      const props = { node: { ...node, data: current }, id: node.id, t: translate, urlFor: defaultMediaUrlFor,
+        edges, models: [seedance20Model, target], flows: { run, cancel: vi.fn() } }
+      return <><GenerationComposer {...props} onChangeNode={onChangeNode}
+        reconcileParams={continuation ? async () => params : undefined} /><VideoGenerationCard {...props} selected /></>
+    }
+    const { rerender } = render(view(data))
+    fireEvent.click(screen.getByText(target.displayName))
+    const switched = { ...data, model: target.key, params: { ...params, ratio: 'adaptive' } }
+    await waitFor(() => { expect(onChangeNode).toHaveBeenCalledWith(switched) })
+    rerender(view(switched))
+    for (const id of ['node-run-button', 'video-card-run-button']) expect(screen.getByTestId<HTMLButtonElement>(id).disabled).toBe(false)
+    fireEvent.change(screen.getByLabelText('ratio'), { target: { value: '16:9' } })
+    const invalid = { ...switched, params }
+    expect(onChangeNode).toHaveBeenLastCalledWith(invalid)
+    rerender(view(invalid))
+    expectBlocked('firstFrameRatio')
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it.each(['mixed', 'lastOnly'])('filters incompatible models, blocks both runs and preserves %s media on fallback', variant => {
+    const node = makeVideoNode({ model: seedance25Model.key, prompt: 'Waves', params: { ratio: 'adaptive' } })
+    const mediaSlots = variant === 'mixed' ? { firstFrame: [mediaItem()], referenceImages: [mediaItem()] } : { lastFrame: [mediaItem()] }
+    const veo = { ...seedance25Model, key: ModelKeySchema.parse('video/google/veo-3.1-generate-preview'), displayName: 'Veo' }
+    const onChangeNode = vi.fn()
+    const run = vi.fn()
+    const props = { node: { ...node, data: { ...node.data, mediaSlots } }, id: node.id, t: translate, urlFor: defaultMediaUrlFor,
+      models: [seedance25Model, veo, seedance20Model], flows: { run, cancel: vi.fn() } }
+    const { container } = render(<><GenerationComposer {...props} onChangeNode={onChangeNode} />
+      <VideoGenerationCard {...props} selected /></>)
+    expectBlocked('connectionSlotUnsupported')
+    expect(run).not.toHaveBeenCalled()
+    expect(Array.from(container.querySelectorAll('[data-model-key]'), el => el.getAttribute('data-model-key'))).toEqual([seedance20Model.key])
+    expect(onChangeNode).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: seedance20Model.key, mediaSlots }))
+  })
 
   it.each([
     ['edit', 'needVideo', 'referenceVideos'],

@@ -115,8 +115,9 @@ export function GenerationComposer(props: CanvasComposerProps) {
   const data: GenerationNodeData | null = node.data.nodeType === 'video_generation' || node.data.nodeType === 'image_generation'
     ? node.data
     : null
-  const dataRef = useRef(data)
-  dataRef.current = data
+  const continuation = props.edges?.some(edge => edge.target === id && edge.kind === 'continuation') ?? false
+  const dataRef = useRef({ data, continuation, nodes: props.nodes })
+  dataRef.current = { data, continuation, nodes: props.nodes }
   const isVideo = data?.nodeType === 'video_generation'
   const expectedKind = isVideo ? 'video' : 'image'
   const paramsSignature = useMemo(() => JSON.stringify(data?.params ?? {}), [data?.params])
@@ -203,7 +204,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
         await flows.selectOutput({ nodeId: id, selected })
         return
       }
-      const current = dataRef.current
+      const current = dataRef.current.data
       if (!current || !onChangeNode) return
       const nextMediaView = selected
         ? { ...current.mediaView, selected }
@@ -248,7 +249,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
       onChangeNode?.({
         ...data,
         model,
-        params: paramsForMedia(data, nextModel, reconciled),
+        params: paramsForMedia(data, nextModel, reconciled, continuation),
       })
       return
     }
@@ -258,12 +259,13 @@ export function GenerationComposer(props: CanvasComposerProps) {
     void Promise.resolve(reconcileParams(model, data.params))
       .then(reconciled => {
         if (activeNodeIdRef.current !== targetId || reconcileSeqRef.current !== requestSeq) return
-        const latestData = dataRef.current
+        const { data: latestData, continuation: continued, nodes } = dataRef.current
         if (!latestData || latestData.model !== data.model || JSON.stringify(latestData.params) !== paramsSignature) return
+        if (!supportsNodeMedia(latestData, nextModel, nodes ?? [], continued)) return
         onChangeNode?.({
           ...latestData,
           model,
-          params: paramsForMedia(latestData, nextModel, reconciled),
+          params: paramsForMedia(latestData, nextModel, reconciled, continued),
         })
       })
       .catch((error: unknown) => {
@@ -275,11 +277,10 @@ export function GenerationComposer(props: CanvasComposerProps) {
           setReconcilingModel(false)
         }
       })
-  }, [data, id, isVideo, onChangeNode, paramsSignature, reconcileParams, t])
+  }, [continuation, data, id, isVideo, onChangeNode, paramsSignature, reconcileParams, t])
 
   const media = useMediaSlots(props, data, selectedModel?.capabilities, busy || reconcilingModel)
   const controlsDisabled = props.disabled || media.uploading || busy || reconcilingModel
-  const continuation = props.edges?.some(edge => edge.target === id && edge.kind === 'continuation') ?? false
   const compatibleModels = useMemo(() => data
     ? availableModels.filter(model => supportsNodeMedia(data, model, props.nodes ?? [], continuation))
     : availableModels, [availableModels, continuation, data, props.nodes])
@@ -291,11 +292,11 @@ export function GenerationComposer(props: CanvasComposerProps) {
       attempted.current = undefined
       return
     }
-    const key = JSON.stringify([id, data?.model, data?.mediaSlots, fallback.key])
+    const key = JSON.stringify([id, data?.model, data?.mediaSlots, continuation, fallback.key])
     if (controlsDisabled || !onChangeNode || attempted.current === key) return
     attempted.current = key
     handleModelChange(fallback)
-  }, [controlsDisabled, data, fallback, handleModelChange, id, onChangeNode])
+  }, [continuation, controlsDisabled, data, fallback, handleModelChange, id, onChangeNode])
 
   if (!data) return null
   const busyStatusLabel = isCancelling

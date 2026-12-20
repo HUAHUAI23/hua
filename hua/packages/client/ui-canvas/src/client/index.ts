@@ -378,6 +378,7 @@ const en = {
   dont_allow: 'None', opaque: 'Opaque', transparent: 'Transparent',
   fast: 'Fast', standard: 'Standard', defaultOption: 'Default',
   flex: 'Flex', oneImage: 'Add exactly one input image.', needVideo: 'Add a reference video.',
+  firstFrameRatio: 'Set the aspect ratio to Auto when using a first frame.',
   referenceImageDuration: 'Set the duration to 8 seconds to use reference images.',
   needReference: 'Add a reference image, video or audio clip.',
 
@@ -542,7 +543,7 @@ const en = {
   connectionGroupUnsupported: 'Group containers cannot be connected directly.',
   connectionSourceNotReady: 'Upload a media file before connecting this node.',
   connectionTypeMismatch: 'Incompatible connection type for this slot.',
-  connectionSlotUnsupported: 'Selected model does not support this input slot.',
+  connectionSlotUnsupported: 'Selected model does not support these media inputs.',
   connectionSlotLimit: 'Slot input limit reached',
   connectionContinuationLimit: 'Target video node already has a continuation input.',
   connectionDuplicate: 'This reference connection already exists.',
@@ -597,6 +598,7 @@ const zh: Record<keyof typeof en, string> = {
   dont_allow: '不允许', opaque: '不透明', transparent: '透明',
   fast: '快速', standard: '标准', defaultOption: '默认',
   flex: '灵活', oneImage: '请添加一张输入图片', needVideo: '请添加参考视频',
+  firstFrameRatio: '使用首帧时，请将画幅比例设为自动',
   referenceImageDuration: '使用参考图时，请将时长设为 8 秒',
   needReference: '请添加参考图、视频或音频',
 
@@ -761,7 +763,7 @@ const zh: Record<keyof typeof en, string> = {
   connectionGroupUnsupported: '分组容器不支持直接连线。',
   connectionSourceNotReady: '请先上传媒体文件后再连线。',
   connectionTypeMismatch: '来源类型与目标槽位不匹配。',
-  connectionSlotUnsupported: '当前模型不支持该输入槽位。',
+  connectionSlotUnsupported: '当前模型不支持此素材组合。',
   connectionSlotLimit: '槽位数量已达上限',
   connectionContinuationLimit: '目标视频节点已存在接续输入。',
   connectionDuplicate: '该引用连线已存在。',

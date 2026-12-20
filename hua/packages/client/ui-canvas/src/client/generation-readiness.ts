@@ -1,7 +1,8 @@
 /** Shared model and media checks for the generation composer and video card. */
 import type { CanvasEdge, CanvasNode } from '@hua/contracts'
-import type { GenerationModelOption, ModelParamValidationResult, ModelParamValue } from '../types.ts'
+import type { GenerationModelOption, ModelParamValidationResult } from '../types.ts'
 import { countNodeSlotEffectiveItems, mediaSlotsForNodeType, remainingMediaInputs } from './connection-policy.ts'
+import { videoMediaRules } from '../model-media.ts'
 import { evaluateGenerationRunReadiness } from './model-params.ts'
 
 type GenerationData = Extract<CanvasNode['data'], { nodeType: 'video_generation' | 'image_generation' }>
@@ -14,6 +15,7 @@ export function supportsNodeMedia(
   continuation: boolean,
 ): boolean {
   if (!continuation && !Object.values(data.mediaSlots).some(items => items.length)) return true
+  if (videoMediaRules(data.mediaSlots, model.key, continuation).incompatible) return false
   const slots = mediaSlotsForNodeType(data.nodeType, model.capabilities)
   if (continuation && (data.mediaSlots.firstFrame?.length || !slots.some(item => item.slot === 'firstFrame'))) return false
   const remaining = remainingMediaInputs(slots, data.mediaSlots, model.capabilities, nodes, continuation)
@@ -21,21 +23,7 @@ export function supportsNodeMedia(
     !data.mediaSlots[slot]?.length || (remaining.get(slot) ?? -1) >= 0)
 }
 
-// Veo's prepareConfig applies this limit to reference images even at 720p, independently of the parameter schema.
-function requiresEightSeconds(data: GenerationData, model: GenerationModelOption) {
-  return !!data.mediaSlots.referenceImages?.length && (
-    model.key === 'video/google/veo-3.1-generate-preview' || model.key === 'video/google/veo-3.1-fast-generate-preview'
-  )
-}
-
-/** Apply media constraints to the latest slots after local or Host model reconciliation. */
-export function paramsForMedia(
-  data: GenerationData,
-  model: GenerationModelOption,
-  params: Record<string, ModelParamValue>,
-) {
-  return requiresEightSeconds(data, model) ? { ...params, durationSeconds: 8 } : params
-}
+export { paramsForMedia } from '../model-media.ts'
 
 function mediaIssue(
   node: CanvasNode,
@@ -47,7 +35,9 @@ function mediaIssue(
   const continuation = edges.some(edge => edge.target === node.id && edge.kind === 'continuation')
   if (!supportsNodeMedia(data, model, nodes, continuation)) return 'connectionSlotUnsupported'
   const { params, mediaSlots } = data
-  if (requiresEightSeconds(data, model) && (params.durationSeconds ?? model.ui.defaults.durationSeconds) !== 8) {
+  const rules = videoMediaRules(mediaSlots, model.key, continuation)
+  if (rules.adaptive && (params.ratio ?? model.ui.defaults.ratio) !== 'adaptive') return 'firstFrameRatio'
+  if (rules.eightSeconds && (params.durationSeconds ?? model.ui.defaults.durationSeconds) !== 8) {
     return 'referenceImageDuration'
   }
   const singleImage = params.layerDecomposition === true
