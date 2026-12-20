@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -32,6 +32,7 @@ interface ReplayOptions {
   beforeImage?: () => Promise<void>
   beforePoll?: () => Promise<void>
   asyncImage?: boolean
+  mediaImport?: boolean
 }
 
 const root = resolve(import.meta.dirname, '../..')
@@ -207,6 +208,18 @@ async function waitForClientActivation(page: Page) {
   }
 }
 
+async function mediaImportEnv() {
+  const root = process.env.HUA_FFMPEG_ROOT || '/usr'
+  const binary = (name: string) => join(root, 'bin', process.platform === 'win32' ? name + '.exe' : name)
+  const digest = async (name: string) => createHash('sha256').update(await readFile(binary(name))).digest('hex')
+  return {
+    HUA_FFMPEG_ROOT: root,
+    HUA_FFMPEG_VERSION: execFileSync(binary('ffmpeg'), ['-version'], { encoding: 'utf8' }).split(/\s+/)[2]!,
+    HUA_FFMPEG_SHA256: await digest('ffmpeg'),
+    HUA_FFPROBE_SHA256: await digest('ffprobe'),
+  }
+}
+
 /** Launch the real built Electron main, Host and renderer with independent profile and browser state. */
 export async function withApp(run: (app: ReturnType<typeof workspace>) => Promise<void>, options: ReplayOptions = {}) {
   const home = await mkdtemp(join(tmpdir(), 'hua-e2e-'))
@@ -223,6 +236,7 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
           cwd: desktop,
           env: {
             ...process.env, ...providers.env,
+            ...(options.mediaImport && await mediaImportEnv()),
             HOME: home,
             HUA_HOME: home,
             DSH_HOME: join(home, 'dsh'),
@@ -239,6 +253,11 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
           await app.evaluate(({ dialog }) => {
             dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false })
           })
+          if (options.mediaImport) {
+            await app.evaluate(({ session }, destination) => {
+              session.defaultSession.once('will-download', (_event, item) => { item.setSavePath(destination) })
+            }, join(home, 'download.png'))
+          }
           await waitForClientActivation(page)
           return { app, page }
         } catch (error) {
