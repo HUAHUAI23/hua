@@ -302,6 +302,30 @@ export interface PendingNodeEditStore {
 }
 
 /**
+ * Wait for every member of the subtrees the Host will capture, including collapsed groups.
+ * @param nodes Complete mirror, independent of the visible cards.
+ * @param selected Explicit copy or duplicate selection.
+ * @param edits Local writes that must succeed before capture.
+ */
+export async function flushClipboardEdits(
+  nodes: readonly CanvasNode[],
+  selected: readonly string[],
+  edits: PendingNodeEditStore,
+): Promise<void> {
+  const ids = new Set(selected)
+  let previousSize: number
+  do {
+    previousSize = ids.size
+    for (const node of nodes) {
+      if (node.frame.parentId && ids.has(node.frame.parentId)) ids.add(node.id)
+    }
+  } while (ids.size !== previousSize)
+  const captured = nodes.filter(node => ids.has(node.id))
+  if (captured.length !== ids.size) throw new Error('HUA_CANVAS_NODE_NOT_FOUND')
+  await Promise.all(captured.map(node => edits.flush(node.id)))
+}
+
+/**
  * Create a per-node pending edit store that keeps uncommitted inspector edits visible
  * until the matching server sequence arrives on the Yjs mirror, while serializing Host writes.
  * @returns PendingNodeEditStore instance.

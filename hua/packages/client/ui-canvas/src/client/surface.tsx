@@ -66,7 +66,7 @@ import {
 } from './node-registry.ts'
 import { buildNodeTypes, CanvasNodeProvider, createDefaultNodeUiRegistry, RegisteredNodeView } from './node-renderer.tsx'
 import { createNodeRuntimeStore, isBusyRuntimeState } from './node-runtime.ts'
-import { createPendingNodeEditStore } from './pending-edits.ts'
+import { createPendingNodeEditStore, flushClipboardEdits } from './pending-edits.ts'
 import { synchronize, type Actions, type ConversationLocateTarget } from './sync.ts'
 import { Overview } from './overview.tsx'
 import { getFlowPerformancePolicy } from './flow-performance-policy.ts'
@@ -735,11 +735,7 @@ export function Surface({
         setCopied(false)
       }
       if (typeof operation !== 'string' && operation.op === 'duplicate_nodes') {
-        await Promise.all(operation.nodeIds.map(id => {
-          const node = mirror?.getNode(id)
-          if (!node) throw new Error('HUA_CANVAS_NODE_NOT_FOUND')
-          return pendingEdits.flush(node.id)
-        }))
+        await flushClipboardEdits(mirror?.listNodes() ?? [], operation.nodeIds, pendingEdits)
         if (activeCanvasRef.current !== canvasId) return false
       }
       const result = await actions.edit(canvasId, operation)
@@ -1364,7 +1360,7 @@ export function Surface({
     setFailed(false)
     clipboard.current = (async () => {
       try {
-        await Promise.all(nodeIds.map(id => pendingEdits.flush(id)))
+        await flushClipboardEdits(mirror?.listNodes() ?? [], nodeIds, pendingEdits)
         if (activeCanvasRef.current !== canvasId) return false
         const result = await actions.edit(canvasId, { op: 'copy_nodes', nodeIds })
         if (!result.ok) throw new Error(result.error.message)
@@ -1375,7 +1371,7 @@ export function Surface({
         return false
       }
     })()
-  }, [actions, canvasId, edit, focusPane, pendingEdits])
+  }, [actions, canvasId, edit, focusPane, mirror, pendingEdits])
 
   function removableIds(cards: readonly Card[]) {
     return cards.filter(card => card.data.nodeType !== 'document_ref').map(card => card.data.nodeId)
@@ -1635,7 +1631,7 @@ export function Surface({
       void edit(redo ? 'redo' : 'undo')
     }}
     role={preview ? 'dialog' : undefined} aria-label={preview ? t('preview') : undefined}>
-    <input hidden type="file" ref={mediaImport.picker} onChange={event => {
+    <input hidden type="file" multiple ref={mediaImport.picker} onChange={event => {
       const files = Array.from(event.currentTarget.files ?? [])
       event.currentTarget.value = ''
       void mediaImport.ingest(files, undefined, !event.currentTarget.multiple)
