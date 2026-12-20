@@ -3,6 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ModuleMigration } from '@hua/db'
 import type { StoryAssetsChange } from './contract.ts'
 import { StoryAssetsController } from './controller.ts'
+import { storyAssetProjectScope } from './scope.ts'
 import { createStoryAssets } from './store.ts'
 
 const uuid = 'xxxxxxxx-xxxx-7xxx-[89ab]xxx-xxxxxxxxxxxx'.replaceAll('x', '[0-9a-f]')
@@ -115,6 +116,11 @@ export function apply(ctx: Context): void {
   }
   ctx.effect(() => ctx.mediaStore.registerOwnerKind('story_asset_image', 'backup'), 'story asset image references')
   ctx.effect(() => ctx.mediaStore.registerOwnerKind('story_asset_voice', 'backup'), 'story asset voice references')
+  ctx.inject(['canvas'], scope => {
+    for (const kind of ['story_asset_image', 'story_asset_voice'] as const) {
+      scope.effect(() => scope.mediaStore.registerOwnerScope(kind, storyAssetProjectScope(scope.huaDb, scope.canvas, kind)), `${kind} project scope`)
+    }
+  })
   function publish(change: StoryAssetsChange): void {
     try {
       ctx.emit('hua/story-assets/changed', change)

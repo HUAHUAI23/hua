@@ -473,3 +473,14 @@ it('双端预览后只提交胜出稿，响应丢失且已有后续改稿时按�
   select(other)
   expect(() => service.findSavedVersion(id, 1, preview.content, 'person')).toThrow(expect.objectContaining(notFound))
 })
+
+it('MED 经绑定作用域判断原片的项目访问权，缺少画布服务时显式失败，解除绑定后失去访问', async () => {
+  const { ctx, attach, original, service } = await setup()
+  const first = attach()
+  expect(() => ctx.mediaStore.projectAccess(scope.id, original.id)).toThrow(expect.objectContaining({ code: 'HUA_MEDIA_OWNER_SCOPE_MISSING' }))
+  ctx.provide('canvas', { get: () => { throw new Error('project scope does not read canvases') } } as never)
+  await vi.waitFor(() => { expect(ctx.mediaStore.projectAccess(scope.id, original.id)).toBe(true) })
+  expect(ctx.mediaStore.projectAccess(newProjectId(), original.id)).toBe(false)
+  service.detach(first.referenceId)
+  expect(ctx.mediaStore.projectAccess(scope.id, original.id)).toBe(false)
+})

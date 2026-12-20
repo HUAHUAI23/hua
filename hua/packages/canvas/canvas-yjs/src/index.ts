@@ -15,7 +15,7 @@ import type { AgentCallId, ApplyResult, CanvasChange, CanvasOp, CanvasOrigin, Ca
 import type { AgentUndoStatus, CanvasMeta } from '@hua/canvas/types'
 import type { InsertPlanInput, InsertPlanResult, PlanOrigin } from '@hua/canvas'
 import type { CanvasTarget, CanvasAddLeaf, CanvasAddNode, CanvasEdit, CanvasDelta, CanvasFrame, CanvasAck, CanvasCreateRequest, CanvasView, CanvasListValue } from './types.ts'
-import { CanvasError } from '@hua/canvas'
+import { CanvasError, canvasProject } from '@hua/canvas'
 import {
   CanvasEdgeSchema, CanvasIdSchema, CanvasNodeSchema, DocumentIdSchema, ModelKeySchema, NodeIdSchema, ProjectIdSchema,
 } from '@hua/contracts'
@@ -185,6 +185,8 @@ export function apply(ctx: Context, config: Config): void {
   })
   ctx.inject(['mediaStore'], scope => {
     scope.effect(() => scope.mediaStore.registerOwnerKind('canvas_node', 'backup'), 'canvas upload references')
+    scope.effect(() => scope.mediaStore.registerOwnerScope('canvas_node', ownerId =>
+      canvasProject(provider, CanvasIdSchema.parse(ownerId.split(':', 1)[0]))), 'canvas upload project scope')
     scope.effect(() => {
       provider.mediaStore = scope.mediaStore
       return () => { provider.mediaStore = undefined }

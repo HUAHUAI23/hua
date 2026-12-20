@@ -20,6 +20,8 @@ Host 在 TSK 和 MED 迁移后以模块名 `compose` 注册 `COMPOSE_MIGRATIONS`
 
 Host 插件在 `huaDb`、`localTasks`、`mediaStore` 就绪后调用 `providePersistentCompose(ctx, options, executor)`。调用方提供项目内素材读取器、预检资源和执行器。提交按对象键名排序，保留数组顺序，先以摘要和发起者查询 TSK，再对新请求预检。TSK 首次入队的写事务同时保存清单，并将视频与音轨按媒体 ID 去重后交给 MED 持有，所有者为 `compose_job`，角色为 `input`。任务查询从 TSK 取得当前版本和顺序，只补读项目内快照的时长。
 
+项目内素材读取器由 `projectComposeMedia(ctx.mediaStore)` 提供：先用 MED 的 `projectAccess` 判断该项目是否引用了素材，再用 `get` 读取 MIME 与时长；无引用、非 ready、原件不可读、非音视频或缺少时长时返回 undefined，预检报告 `HUA_COMPOSE_MEDIA_UNAVAILABLE`。`providePersistentCompose` 同时为 `compose_job` 注册项目解析器，按 `compose_jobs.project_id` 解析。
+
 执行器收到经摘要和 EDL v1 校验的快照。CMP 在入队事务中将去重后的输入 ID 写入本地表 `compose_job_inputs`。TSK 结算时，CMP 按任务 ID 删除这些记录，用返回的媒体 ID 调用 `mediaStore.unref`，清单损坏也可清理。输出导入与结果引用由执行器负责，`onSettled` 与输入释放共用终态事务。结算失败时，输入记录和媒体引用一起回滚。事件只由 TSK 提交后发出。
 
 ## 转码与画面拼接

@@ -6,7 +6,7 @@ import { Store } from '../../../media/media-store/src/store.ts'
 import type { CanvasOp, CanvasSnapshot } from '@hua/canvas'
 import type { PeerId, RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
-import { newCanvasId, newEdgeId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
+import { newCanvasId, newEdgeId, newMediaObjectId, newNodeId, newProjectId, newSlotItemId } from '@hua/ids'
 import { Context } from '@deepseek-ai/cordis'
 import * as Y from 'yjs'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -43,15 +43,20 @@ describe('@hua/canvas-yjs', () => {
     const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
     const { id: mediaObjectId } = await store.importStream(ReadableStream.from([bytes]), { purpose: 'upload' })
     const { canvas } = context
-    const { id } = canvas.create({ title: 'Uploads' })
+    const projectId = newProjectId()
+    const { id } = canvas.create({ title: 'Uploads', projectId })
     const node = { nodeType: 'local_upload', title: 'PNG', media: { mediaObjectId, kind: 'image', mimeType: 'image/png' } } as const
     const add = () => canvas.apply(id, [{ op: 'add_node', node, tempId: 'upload' }], origin).created.upload!
     const refs = () => database.read(db => db.all('SELECT owner_id FROM media_refs WHERE media_id=? AND deleted_at IS NULL', [mediaObjectId]))
     const first = add()
+    expect(store.projectAccess(projectId, mediaObjectId)).toBe(true)
+    expect(store.projectAccess(newProjectId(), mediaObjectId)).toBe(false)
     canvas.undo(id, origin)
     expect(refs()).toHaveLength(0)
+    expect(store.projectAccess(projectId, mediaObjectId)).toBe(false)
     canvas.redo(id, origin)
     expect(refs()).toHaveLength(1)
+    expect(store.projectAccess(projectId, mediaObjectId)).toBe(true)
     const before = canvas.read(id)
     expect(() => canvas.apply(id, [{ op: 'update_node', nodeId: first, patch: {
       nodeType: 'local_upload', media: { ...node.media, mediaObjectId: newMediaObjectId() },
