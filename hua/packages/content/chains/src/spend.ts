@@ -6,7 +6,7 @@ import type {} from '@hua/connections'
 import type {} from '@hua/media-store'
 import { recordUsage } from '@hua/usage'
 import { z } from 'zod'
-import type { Chains } from './contract.ts'
+import type { ChainSpend } from './host.ts'
 import { ChainError } from './errors.ts'
 import { resolveContext, type ChainInputServices } from './input.ts'
 import { localChains } from './local.ts'
@@ -33,7 +33,7 @@ export type Routes = z.infer<typeof routesSchema>['routes']
 export function createSpendHandler(
   ctx: Context, routes: Routes, services: Omit<ChainInputServices, 'readMedia' | 'promptPacks'>,
   compilerVersion: string, authorize: (request: ChainRequest, sessionId: SessionId) => void,
-): NonNullable<Chains['prepareSpend']> {
+): ChainSpend['prepareSpend'] {
   return async (request, owner, toolCall, signal) => {
     const { session } = owner
     authorize(request, session.id)

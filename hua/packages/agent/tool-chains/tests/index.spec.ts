@@ -19,27 +19,26 @@ async function flushMicrotasks(): Promise<void> {
 }
 
 describe('@hua/tool-chains', () => {
-  it('registers all six tools with fixed side effects and stays inactive until ctx.chains is provided', async () => {
+  it('仅装配共享 Chains 时只注册目录、读取、应用与取消工具', async () => {
     const withoutChains = await createChainToolHost({ mountChains: false })
     const dormant = await withoutChains.openAgent('without-chains')
     expect(withoutChains.ctx.tools.getAll(dormant).map(tool => tool.name)).toEqual([])
 
+    withoutChains.ctx.provide('chains', withoutChains.chains)
+    await vi.waitFor(() => {
+      expect(withoutChains.ctx.tools.getAll(dormant).map(tool => tool.name).sort()).toEqual([
+        'chain_apply', 'chain_cancel', 'chain_list', 'chain_read',
+      ])
+    })
+  })
+
+  it('lists unavailable chains and rejects scope overrides', async () => {
     const { ctx, openAgent, invoke } = await createChainToolHost({
       unavailable: { watch: 'HUA_CHAIN_MODEL_UNAVAILABLE' },
     })
     const agent = await openAgent('catalog')
     const canvas = ctx.canvas.create({ title: '目录画布' })
     ctx.canvas.bindSession(canvas.id, agent.session.id)
-
-    expect(ctx.tools.getAll(agent).map(tool => tool.name).sort()).toEqual([
-      'chain_apply', 'chain_cancel', 'chain_compile', 'chain_list', 'chain_read', 'chain_run',
-    ])
-    expect(ctx.huaTools.get('chain_list', agent)).toMatchObject({ kind: 'instant', sideEffect: 'read' })
-    expect(ctx.huaTools.get('chain_run', agent)).toMatchObject({ kind: 'job', sideEffect: 'spend' })
-    expect(ctx.huaTools.get('chain_compile', agent)).toMatchObject({ kind: 'instant', sideEffect: 'draft' })
-    expect(ctx.huaTools.get('chain_read', agent)).toMatchObject({ kind: 'instant', sideEffect: 'read' })
-    expect(ctx.huaTools.get('chain_apply', agent)).toMatchObject({ kind: 'instant', sideEffect: 'draft' })
-    expect(ctx.huaTools.get('chain_cancel', agent)).toMatchObject({ kind: 'instant', sideEffect: 'draft' })
 
     const listed = await invoke(agent, 'chain_list', {})
     expect(listed).toMatchObject({
@@ -71,6 +70,16 @@ describe('@hua/tool-chains', () => {
   it('本地工具只能编译当前画布已存的分镜，读回计划与阻塞项，禁止借草稿补写', async () => {
     const { ctx, documents, openAgent, invoke } = await createChainToolHost({ local: true })
     const agent = await openAgent('local-plan')
+    expect(ctx.tools.getAll(agent).map(tool => tool.name).sort()).toEqual([
+      'chain_apply', 'chain_cancel', 'chain_compile', 'chain_list', 'chain_read', 'chain_run',
+    ])
+    expect(ctx.huaTools.get('chain_list', agent)).toMatchObject({ kind: 'instant', sideEffect: 'read' })
+    expect(ctx.huaTools.get('chain_run', agent)).toMatchObject({ kind: 'job', sideEffect: 'spend' })
+    expect(ctx.huaTools.get('chain_compile', agent)).toMatchObject({ kind: 'instant', sideEffect: 'draft' })
+    expect(ctx.huaTools.get('chain_read', agent)).toMatchObject({ kind: 'instant', sideEffect: 'read' })
+    expect(ctx.huaTools.get('chain_apply', agent)).toMatchObject({ kind: 'instant', sideEffect: 'draft' })
+    expect(ctx.huaTools.get('chain_cancel', agent)).toMatchObject({ kind: 'instant', sideEffect: 'draft' })
+
     const canvas = ctx.canvas.create({ title: '预览' })
     ctx.canvas.bindSession(canvas.id, agent.session.id)
     const doc = documents.create({ kind: 'canvas', id: canvas.id }, {

@@ -49,11 +49,13 @@ async function host() {
 
 it('面板预览与工具按同键取回逐镜计划，零模型、零 job、阻塞图零写入', async () => {
   const { ctx, request, start, sessionId, origin, settled, insertPlan } = await host()
+  expect(ctx.chains).not.toHaveProperty('preview')
+  expect(ctx.chains).not.toHaveProperty('prepareSpend')
   expect(ctx.chains.list()).toEqual(chains.localChains.list())
   expect(ctx.chains.estimate(request, sessionId)).toMatchObject({ amount: 0 })
   const run = ctx.chains.run(request, undefined, sessionId)
   expect(run).toMatchObject({ jobId: null, status: 'succeeded', progress: { completed: 2, total: 2 } })
-  expect(ctx.chains.preview?.(request, origin)).toEqual({ run, planId: ctx.chainStore.planId(run.id) })
+  expect(ctx.chainPreview.preview(request, origin)).toEqual({ run, planId: ctx.chainStore.planId(run.id) })
   expect(ctx.chains.outcome(run.id)).toMatchObject({
     usage: { amount: 0, metrics: { calls: 0 } },
     candidate: { graph: { items: [
@@ -74,7 +76,7 @@ it('校验当前画布、幂等键和输入快照，拒绝沿用旧版本或把�
     .toThrow('HUA_CHAIN_APPROVAL_REQUIRED')
   const one = { ...request, intent: { ...request.intent, shotIds: [ShotIdSchema.parse('sh_aaaa')] } }
   const run = ctx.chains.run(one, undefined, sessionId)
-  expect(() => ctx.chains.preview?.(request, origin)).toThrow('HUA_CHAIN_KEY_CONFLICT')
+  expect(() => ctx.chainPreview.preview(request, origin)).toThrow('HUA_CHAIN_KEY_CONFLICT')
   services.generation.spec.mockImplementation(key => ({
     key, kind: 'video', displayName: '新模型', apiFormats: [], pricing: { currency: 'CNY' },
     capabilities: { outputKind: 'video', maxInputImages: 8 },

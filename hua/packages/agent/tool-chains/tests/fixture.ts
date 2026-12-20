@@ -17,6 +17,7 @@ import {
   chainDefinitions, ChainRegistry, createFakeChains,
   type AssetCandidateId, type ChainCompletion, type ChainExecutor, type ChainKey, type ChainModule, type ChainRequest, type ChainScope,
 } from '@hua/chains'
+import type {} from '@hua/connections'
 import type { InsertPlanResult, ModelKey, PlanGraph, PlanNodeKey, ShotId } from '@hua/contracts'
 import * as db from '@hua/db'
 import { createFakeDocuments, type DocumentId } from '@hua/documents'
@@ -306,7 +307,22 @@ export async function createChainToolHost(options: ChainTestOptions = {}) {
         limits: { maxRepairs: 1, maxInputTokens: 128000, maxTokens: 1000 }, messageOverheadTokens: 10,
       }] : [],
     })
-  } else if (options.mountChains !== false) ctx.provide('chains', chains)
+  } else if (options.mountChains !== false) {
+    ctx.provide('chains', chains)
+    ctx.provide('chainSpend', {
+      async prepareSpend(request, owner) {
+        const estimate = chains.estimate(request, owner.session.id)
+        const digest = JSON.stringify({ request, estimate })
+        return {
+          estimate, digest, source: sourceFor(), model: `${route.provider}/${route.model}`,
+          dispatch(approvedDigest) {
+            if (approvedDigest !== digest) throw new chainHost.ChainError('HUA_CHAIN_APPROVAL_REQUIRED')
+            return chains.run(request, owner, owner.session.id)
+          },
+        }
+      },
+    } satisfies chainHost.ChainSpend)
+  }
   await mountAgentLoopTestHarness(ctx)
 
   const openAgent = async (id: string) => {

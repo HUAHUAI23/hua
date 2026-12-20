@@ -1,7 +1,6 @@
 /** Host 绑定访问域和授权后向工具、面板与工作台提供的单链服务。 */
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Branded } from '@deepseek-ai/dsh-brand'
-import type { JobToolCall } from '@deepseek-ai/dsh-jobs'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { TaskInitiator } from '@hua/contracts'
 import type { CostEstimate } from '@hua/generation'
@@ -26,19 +25,6 @@ export type ChainDescriptor = ChainDefinition & (
 
 /** 所有查询均复核当前访问权。只读查询不启动 job。 */
 export interface Chains {
-  /** 仅供 Host 的 spend 工具。审批绑定报价摘要，派发前重新报价核对。 */
-  prepareSpend?(input: ChainRequest, owner: Agent, toolCall: JobToolCall, signal: AbortSignal): Promise<{
-    readonly digest: string
-    readonly estimate: CostEstimate
-    readonly model: string
-    readonly source: 'byok' | 'cloud'
-    dispatch(approvedDigest: string): ChainRun
-  }>
-  /** 仅供本地草稿工具。没有该能力的服务不能通过 run 代替。 */
-  preview?(input: ChainRequest<'shots_compile'>, origin: Extract<TaskInitiator, { author: 'agent' }>): {
-    readonly run: ChainRun
-    readonly planId: Branded<'HuaPlanId'>
-  }
   /** @returns 按注册顺序排列的七链目录。 */
   list(): readonly ChainDescriptor[]
   /**

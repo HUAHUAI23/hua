@@ -7,7 +7,6 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import { CanvasError } from '@hua/canvas'
 import type { ChainKey, ChainRequest, ChainRun, ChainRunId, ChainScope, WatchSegment } from '@hua/chains'
-import type {} from '@hua/connections'
 import {
   CanvasIdSchema, DocumentIdSchema, MediaObjectIdSchema, ModelKeySchema, ModelParamsSchema, ShotIdSchema,
 } from '@hua/contracts'
@@ -31,10 +30,10 @@ export interface ChainRunQuote {
   readonly canvasId: CanvasId
   readonly scope: ChainScope
   readonly request: ChainRequest
-  readonly digest?: string
+  readonly digest: string
   readonly estimate: CostEstimate
   readonly quotaSource: 'byok' | 'cloud'
-  readonly model?: string
+  readonly model: string
   readonly target: string
   readonly watchSegments?: readonly WatchSegment[]
 }
@@ -296,23 +295,6 @@ export function approvalTarget(request: ChainRequest): string {
   }
 }
 
-function resolveModelLabel(request: ChainRequest, exec: ToolExecution): string | undefined {
-  if (request.chain === 'shots_compile') {
-    const models = [request.intent.video.model, request.intent.firstFrame?.model].filter((value): value is NonNullable<typeof value> => Boolean(value))
-    return [...new Set(models)].join('、')
-  }
-  const route = exec.agent?.session.requestHeader()?.config ?? exec.agent?.model.current()
-  return route ? `${route.provider}/${route.model}` : undefined
-}
-
-function resolveQuotaSource(ctx: Context): 'byok' | 'cloud' {
-  const connections = ctx.get('connections')
-  if (connections && typeof connections.sourceFor === 'function') {
-    return connections.sourceFor('llm')
-  }
-  return 'byok'
-}
-
 /**
  * 校验输入并核对 Host 的模型报价，返回可供审批比较的快照。
  * @param ctx - Host 上下文。
@@ -329,30 +311,28 @@ export async function prepareChainRun(ctx: Context, args: object, exec: ToolExec
   const bound = resolveBinding(ctx, exec, true)
   const request = parseChainRunRequest(args, bound)
   let prepared
-  let estimate: CostEstimate
   try {
-    prepared = await ctx.chains.prepareSpend?.(request, bound.agent, {
+    prepared = await ctx.chainSpend.prepareSpend(request, bound.agent, {
       callId: exec.callId, rootCallId: exec.rootCallId,
     }, exec.signal)
-    estimate = prepared?.estimate ?? ctx.chains.estimate(request, bound.sessionId)
   } catch (error) {
     throw toChainToolError(error, true)
   }
+  const { estimate, model, source, digest, dispatch } = prepared
   if (!Number.isFinite(estimate.amount) || estimate.amount < 0 || !estimate.currency.trim()) {
     throw new ChainToolInputError('HUA_CHAIN_ESTIMATE_UNAVAILABLE', '无法确认本次运行费用，请检查模型计价配置，禁止按零元放行。')
   }
-  const model = prepared?.model ?? resolveModelLabel(request, exec)
   const snapshot: ChainRunQuote = structuredClone({
     sessionId: bound.sessionId,
     canvasId: bound.canvasId,
     scope: bound.scope,
     request,
     estimate,
-    quotaSource: prepared?.source ?? resolveQuotaSource(ctx),
-    ...(prepared && { digest: prepared.digest }),
-    ...(model ? { model } : {}),
+    quotaSource: source,
+    digest,
+    model,
     target: approvalTarget(request),
     ...(request.chain === 'watch' ? { watchSegments: request.intent.segments } : {}),
   })
-  return { snapshot, dispatch: prepared?.dispatch }
+  return { snapshot, dispatch }
 }

@@ -18,7 +18,7 @@ export type { BoundScope, ChainRunQuote } from './request.ts'
 
 /** Cordis 插件名。 */
 export const name = 'hua-tool-chains'
-/** 工具注册依赖 Host 工具表与画布绑定；ctx.chains 装配后自动注册链工具。 */
+/** 工具注册依赖 Host 工具表与画布绑定；按工具所需的链服务分别挂载。 */
 export const inject = ['huaTools', 'canvas']
 
 const requiredString = { type: 'string', required: true } as const
@@ -80,11 +80,12 @@ function renderApplySummary(runId: string, receipt: ApplyReceipt, skipped?: Plan
   }
 }
 
-function registerChainTools(ctx: Context): void {
-  const register = (tool: Parameters<typeof ctx.huaTools.register>[0]) =>
-    ctx.effect(() => ctx.huaTools.register(tool), tool.name)
+function register(ctx: Context, tool: Parameters<typeof ctx.huaTools.register>[0]): void {
+  ctx.effect(() => ctx.huaTools.register(tool), tool.name)
+}
 
-  register(defineHuaTool({
+function registerCatalog(ctx: Context): void {
+  register(ctx, defineHuaTool({
     name: 'chain_list',
     description: '列出当前可用的单链目录、所需输入和结果类别。只读免费。',
     parameters: {},
@@ -135,8 +136,10 @@ function registerChainTools(ctx: Context): void {
       }
     },
   }))
+}
 
-  register(defineHuaTool({
+function registerCompile(ctx: Context): void {
+  register(ctx, defineHuaTool({
     name: 'chain_compile',
     description: '按已存分镜直接编译本地计划预览，免费，不写画布。需要模型补写时单独请求 chain_run 的 shots_compile 审批。',
     parameters: {
@@ -146,7 +149,7 @@ function registerChainTools(ctx: Context): void {
         description: '提供 storyboard {documentId, version}、shotIds、assets、video {model, params}，可选 firstFrame、style、uploads。',
       },
     },
-    hua: { sideEffect: 'draft', kind: 'instant', requires: ['canvas', 'chains'], produces: ['chain-run'] },
+    hua: { sideEffect: 'draft', kind: 'instant', requires: ['canvas', 'chains', 'chainPreview'], produces: ['chain-run'] },
     output: {
       schema: {
         type: 'object', additionalProperties: false,
@@ -165,12 +168,12 @@ function registerChainTools(ctx: Context): void {
       const request = parseChainRunRequest({
         ...args, chain: 'shots_compile', idempotencyKey: `${bound.sessionId}:${exec.callId}`,
       }, bound)
-      if (request.chain !== 'shots_compile' || !ctx.chains.preview) {
-        throw new HarnessError('当前 Host 未提供本地编译。', 'HUA_CHAIN_MODEL_UNAVAILABLE')
+      if (request.chain !== 'shots_compile') {
+        throw new HarnessError('本地预览只支持分镜编译。', 'HUA_CHAIN_INVALID_INPUT')
       }
       exec.signal.throwIfAborted()
       try {
-        const { run, planId } = ctx.chains.preview(request, {
+        const { run, planId } = ctx.chainPreview.preview(request, {
           author: 'agent', sessionId: bound.sessionId, callId: exec.callId,
         })
         const outcome = ctx.chains.outcome(run.id)
@@ -187,11 +190,13 @@ function registerChainTools(ctx: Context): void {
       }
     },
   }))
+}
 
+function registerRun(ctx: Context): void {
   const quotes = new WeakMap<ToolExecution, { initial: ChainRunQuote; latest: ChainRunQuote }>()
   const runCards = new WeakMap<object, { watchSegments?: { mediaId: string; fromMs: number; toMs: number }[] }>()
 
-  register(defineHuaTool({
+  register(ctx, defineHuaTool({
     name: 'chain_run',
     description: '纯本地预览用 chain_compile。估算并经审批后在后台运行模型链（剧本、风格、资产抽取、分镜、编译计划、审阅或看片）。可能产生模型费用，仅在用户明确要求推进该阶段时调用；通过后返回 runId 供 chain_read 查询，勿自动重试。',
     parameters: {
@@ -213,7 +218,7 @@ function registerChainTools(ctx: Context): void {
     hua: {
       sideEffect: 'spend',
       kind: 'job',
-      requires: ['canvas', 'chains'],
+      requires: ['canvas', 'chains', 'chainSpend'],
       produces: ['chain-run'],
       async estimate(args, exec) {
         exec.signal.throwIfAborted()
@@ -227,14 +232,14 @@ function registerChainTools(ctx: Context): void {
         if (!current) throw spendDenied()
         return Promise.resolve({
           target: current.target,
-          ...(current.model ? { model: current.model } : {}),
+          model: current.model,
           quotaSource: current.quotaSource,
           snapshot: {
             sessionId: current.sessionId,
             canvasId: current.canvasId,
             request: current.request,
             estimate: current.estimate,
-            ...(current.digest && { digest: current.digest }),
+            digest: current.digest,
           },
         })
       },
@@ -284,12 +289,7 @@ function registerChainTools(ctx: Context): void {
       exec.signal.throwIfAborted()
       let run: ChainRun
       try {
-        if (dispatch) {
-          if (!saved.initial.digest) throw spendDenied()
-          run = dispatch(saved.initial.digest)
-        } else {
-          run = ctx.chains.run(current.request, exec.agent, current.sessionId)
-        }
+        run = dispatch(saved.initial.digest)
       } catch (error) {
         throw toChainToolError(error)
       }
@@ -312,10 +312,12 @@ function registerChainTools(ctx: Context): void {
       })
     },
   }))
+}
 
+function registerRunActions(ctx: Context): void {
   const readCards = new WeakMap<object, ChainReadMeta>()
 
-  register(defineHuaTool({
+  register(ctx, defineHuaTool({
     name: 'chain_read',
     description: '查询当前作用域内链运行的状态、紧凑结果摘要、用量和诊断；传 itemKey、offset、limit 或 view="detail" 可分页读取长正文、资产列表、逐镜编译与审阅报告或看片观察。只读免费。',
     parameters: {
@@ -430,7 +432,7 @@ function registerChainTools(ctx: Context): void {
     },
   }))
 
-  register(defineHuaTool({
+  register(ctx, defineHuaTool({
     name: 'chain_apply',
     description: '将已成功链运行的候选结果应用到本地文档、风格档案、故事资产或当前画布。报告类链和工作台候选不可直接应用。本地写入免费草稿，不重新调用模型。',
     parameters: {
@@ -528,7 +530,7 @@ function registerChainTools(ctx: Context): void {
     },
   }))
 
-  register(defineHuaTool({
+  register(ctx, defineHuaTool({
     name: 'chain_cancel',
     description: '显式请求停止当前作用域内尚未完成的链运行。终态运行保持不变，已发生的用量仍计入。免费本地控制操作。',
     parameters: {
@@ -589,6 +591,9 @@ function registerChainTools(ctx: Context): void {
  */
 export function apply(ctx: Context): void {
   ctx.inject(['chains'], scoped => {
-    registerChainTools(scoped)
+    registerCatalog(scoped)
+    registerRunActions(scoped)
+    scoped.inject(['chainPreview'], registerCompile)
+    scoped.inject(['chainSpend'], registerRun)
   })
 }

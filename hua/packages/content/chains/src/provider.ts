@@ -6,6 +6,7 @@ import { applyStoredCandidate, recoverStoredApplications, type ChainApplicationH
 import { compileDraft } from './chains/shots-compile/chain.ts'
 import type { Chains } from './contract.ts'
 import { ChainError } from './errors.ts'
+import type { ChainPreview, ChainSpend } from './host.ts'
 import { resolveContext, type ChainInputServices } from './input.ts'
 import { localChains } from './local.ts'
 import type { ChainRequest, ChainRunId } from './requests.ts'
@@ -41,7 +42,11 @@ function resources(ctx: Context): NonNullable<ChainInputServices['shotResources'
 }
 
 /** 在 Cordis 注入域内捕获持久服务，运行和应用均复核画布归属。 */
-export function createChains(ctx: Context, routes: Routes): Chains {
+export function createChains(ctx: Context, routes: Routes): {
+  chains: Chains
+  chainPreview: ChainPreview
+  chainSpend: ChainSpend
+} {
   const store = ctx.chainStore
   const jobs = ctx.chainJobs
   const readers = {
@@ -92,9 +97,6 @@ export function createChains(ctx: Context, routes: Routes): Chains {
   }
 
   const chains: Chains = {
-    prepareSpend: createSpendHandler(ctx, routes, {
-      ...readers, chains: { get: id => access(id).run, outcome: id => chains.outcome(id) },
-    }, compilerVersion, (request, sessionId) => authorize(ctx, request, sessionId)),
     list: () => localChains.list(),
     estimate(request, sessionId) {
       authorize(ctx, request, sessionId)
@@ -104,10 +106,6 @@ export function createChains(ctx: Context, routes: Routes): Chains {
     run(request, owner, sessionId) {
       if (owner || !sessionId || request.chain !== 'shots_compile') throw new ChainError('HUA_CHAIN_APPROVAL_REQUIRED')
       return preview(request, sessionId, { author: 'person' })
-    },
-    preview(request, origin) {
-      const run = preview(request, origin.sessionId, origin)
-      return { run, planId: store.planId(run.id) }
     },
     get: id => access(id).run,
     findByKey(scope, key) {
@@ -153,5 +151,16 @@ export function createChains(ctx: Context, routes: Routes): Chains {
       return applyStoredCandidate(store, host, id, selection, origin)
     },
   }
-  return chains
+  const chainPreview: ChainPreview = {
+    preview(request, origin) {
+      const run = preview(request, origin.sessionId, origin)
+      return { run, planId: store.planId(run.id) }
+    },
+  }
+  const chainSpend: ChainSpend = {
+    prepareSpend: createSpendHandler(ctx, routes, {
+      ...readers, chains,
+    }, compilerVersion, (request, sessionId) => authorize(ctx, request, sessionId)),
+  }
+  return { chains, chainPreview, chainSpend }
 }
