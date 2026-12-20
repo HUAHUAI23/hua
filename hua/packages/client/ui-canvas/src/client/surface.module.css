@@ -1,5 +1,7 @@
 .surface {
   --viewport-right: 18px;
+  --controls-bottom: 18px;
+  --selection-bottom: calc(var(--controls-bottom) + var(--controls-height, 36px) + 12px);
   --inspector-width: min(320px, 42%);
   --ink: var(--dsw-alias-label-primary);
   --muted-ink: var(--dsw-alias-label-secondary);
@@ -428,7 +430,7 @@
   color: var(--dsw-alias-label-primary);
 }
 .controls {
-  bottom: 18px;
+  bottom: var(--controls-bottom);
   right: var(--viewport-right);
   max-width: calc(100% - var(--viewport-right) - 18px);
   flex-wrap: wrap;
@@ -481,7 +483,7 @@
 .notice[role=status] button { pointer-events: auto; }
 .selectionBar {
   position: absolute;
-  bottom: 68px;
+  bottom: var(--selection-bottom);
   left: 50%;
   transform: translateX(-50%);
   z-index: 7;
@@ -1661,19 +1663,16 @@
 
 .surface .miniMap {
   position: absolute;
-  --map-bottom: 66px;
+  --map-bottom: var(--selection-bottom);
   max-width: calc(100% - var(--viewport-right) - 18px);
   overflow: hidden;
   border-radius: 6px;
   border: 1px solid var(--dsw-alias-border-l3);
   background: var(--canvas);
 }
-.surface:has(.selectionBar) .miniMap { --map-bottom: 172px; }
+.surface:has(.selectionBar) .miniMap { --map-bottom: calc(var(--selection-bottom) + var(--selection-height, 0px) + 12px); }
 @container (min-width: 1000px) {
   .surface:not(:has(.surfaceInspector)) .selectionBar:not([data-audio-selected=true]) { bottom: 34px; }
-}
-@container (max-width: 400px) {
-  .surface:has(.selectionBar) .miniMap { --map-bottom: 208px; }
 }
 .surface .controls > button, .surface .controls .zoomMenu button {
   padding: 0;
@@ -1768,4 +1767,3 @@
 .surface .nodeToolbar button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border-radius: 6px; }
 .surface .nodeToolbar button:hover { color: var(--dsw-alias-label-primary); }
 .uploadTitle + span { flex-shrink: 0; white-space: nowrap; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-secondary); }
-.selectionBar[data-audio-selected=true] { bottom: 68px; }

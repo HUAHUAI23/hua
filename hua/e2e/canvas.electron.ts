@@ -540,9 +540,20 @@ test('生视频选区工具条避开检查器和视口控件，按钮下沿可�
     await page.locator('[data-node-kind="video_generation"]').click()
     const bar = page.locator('[data-canvas-selection-bar]')
     const inspector = page.locator('[data-canvas-inspector]')
-    const controls = page.getByRole('button', { name: /Minimap|小地图/ }).locator('..')
-    for (const [width, height, collapse] of [[1600, 900, false], [1050, 600, false], [1440, 900, true]] as const) {
+    const toggle = page.getByRole('button', { name: /Minimap|小地图/ })
+    const controls = toggle.locator('..')
+    for (const [width, height, collapse] of [[1600, 900, false], [1050, 600, false], [810, 720, false], [1440, 900, true]] as const) {
       await resizeWindow(width, height)
+      if (width === 810) {
+        const handle = page.getByRole('button', { name: /^(Resize conversation|调整对话宽度)$/ })
+        await handle.hover()
+        await page.mouse.down()
+        const box = await handle.boundingBox()
+        if (!box) throw new Error('Missing conversation divider')
+        await page.mouse.move(width - 10, box.y + box.height / 2, { steps: 6 })
+        await page.mouse.up()
+        await expect.poll(async () => (await controls.boundingBox())?.height).toBeGreaterThan(50)
+      }
       if (collapse) await page.getByRole('button', { name: /^(Hide conversation|收起对话)$/ }).click()
       await expect(inspector).toBeVisible()
       const actions = await bar.boundingBox()
@@ -557,7 +568,15 @@ test('生视频选区工具条避开检查器和视口控件，按钮下沿可�
           return element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.bottom - 4))
         })).toBe(true)
       }
+      await toggle.click()
+      const map = page.locator('.react-flow__minimap')
+      await expect(map).toBeVisible()
+      const bounds = await map.boundingBox()
+      if (!bounds) throw new Error('Missing minimap')
+      expect(bounds.y + bounds.height).toBeLessThan(actions.y)
+      await map.click({ trial: true })
       await page.screenshot({ path: test.info().outputPath(`video-selection-${width}.png`) })
+      await toggle.click()
     }
   })
 })

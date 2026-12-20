@@ -1,7 +1,7 @@
 import { IconSpeakerOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Images } from './preview-host.ts'
 import { useMediaImport } from './media-import.ts'
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import {
   ReactFlow,
   MiniMap,
@@ -1435,6 +1435,28 @@ export function Surface({
   const showSelectionBar = selectedNodes.length > 0 && Boolean(
     actions.referenceNodes || canGroupFlow || canGroupNode || singleSelectedGroup,
   )
+  useLayoutEffect(() => {
+    const surface = area.current
+    if (!surface || typeof ResizeObserver === 'undefined') return
+    const controls = surface.querySelector(`.${css.controls}`)
+    const selection = surface.querySelector(`.${css.selectionBar}`)
+    const observer = new ResizeObserver(entries => {
+      for (const entry of entries) {
+        const height = entry.borderBoxSize[0]?.blockSize
+        if (height !== undefined) {
+          surface.style.setProperty(entry.target === controls ? '--controls-height' : '--selection-height', `${height}px`)
+        }
+      }
+    })
+    if (controls) observer.observe(controls, { box: 'border-box' })
+    if (selection) observer.observe(selection, { box: 'border-box' })
+    return () => {
+      observer.disconnect()
+      surface.style.removeProperty('--controls-height')
+      surface.style.removeProperty('--selection-height')
+    }
+  }, [showSelectionBar])
+
 
   const visibleProjectedNodes = useMemo(
     () => (projectedGraph ? projectedGraph.nodes.filter(node => !node.hidden) : []),
