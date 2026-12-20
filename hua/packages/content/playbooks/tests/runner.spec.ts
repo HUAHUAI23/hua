@@ -558,6 +558,54 @@ describe('持久单步写作运行与候选决策', () => {
     expect(runner.handoff(work.id, 1)).toEqual({ documentId: parent.documentId, version: 2 })
   })
 
+  it('采纳精修稿的通知中原文变版，即使直接引用的初稿未变也恢复待审供拒绝', async () => {
+    const method: MethodDefinition = {
+      ...simpleMethod,
+      delivery: { stageId: simpleStage, stepId: polishStep },
+      stages: [{
+        ...simpleMethod.stages[0]!,
+        steps: [...simpleMethod.stages[0]!.steps, {
+          id: polishStep, title: '精修', instruction: '精修初稿', scope: 'episode',
+          context: [{ kind: 'step', stageId: simpleStage, stepId: simpleStep }],
+        }],
+      }],
+    }
+    const { runner, work, sourceDoc, seedCheckpoint, chains, documents, onRun, applySpy } = setup({ method })
+    const draft = seedCheckpoint(work.id, work.focus, [{ ...work.source, position: null }], '初稿', '雨夜')
+    const step = stepOf(runner.read(work.id, { ...work.focus, stepId: polishStep }))
+    const quote = runner.estimate(step)
+    expect(quote.materials).toMatchObject([{ documentId: draft.documentId, version: 1 }])
+    const started = runner.run(step, quote.id, reqId())
+    if (!started.chainRunId) throw new Error('缺少链运行标识')
+    await vi.waitFor(() => { expect(chains.outcome(started.chainRunId!)).toMatchObject({ status: 'succeeded' }) })
+    runner.reconcile(started.id)
+    onRun.mockImplementationOnce(({ state }) => {
+      if (state === 'applying') documents.save(sourceDoc.id, '改写原文', { ...person, expectedVersion: 1 })
+    })
+    expect(() => runner.decide(step, started.id, 'adopt')).toThrow(plyError('HUA_PLY_STALE_INPUT'))
+    expect(applySpy).not.toHaveBeenCalled()
+    expect(chains.outcome(started.chainRunId)).toMatchObject({ receipts: [] })
+    expect(runner.read(work.id)).toMatchObject({
+      activeRun: { state: 'awaiting_checkpoint' }, actions: ['reject'], checkpoints: [], revision: step.expectedRevision,
+    })
+    expect(runner.decide(step, started.id, 'reject').activeRun).toBeNull()
+  })
+
+  it('采纳通知中撤权时不调用 CHN，恢复权限后仍可拒绝', async () => {
+    const { runner, work, chains, policy, onRun, applySpy } = setup()
+    const step = stepOf(work)
+    const started = runner.run(step, runner.estimate(step).id, reqId())
+    await vi.waitFor(() => { expect(chains.outcome(started.chainRunId!)).toMatchObject({ status: 'succeeded' }) })
+    runner.reconcile(started.id)
+    onRun.mockImplementationOnce(({ state }) => {
+      if (state === 'applying') policy.allowed = false
+    })
+    expect(() => runner.decide(step, started.id, 'adopt')).toThrow(plyError('HUA_PLY_NOT_FOUND'))
+    expect(applySpy).not.toHaveBeenCalled()
+    policy.allowed = true
+    expect(runner.decide(step, started.id, 'reject').activeRun).toBeNull()
+  })
+
   it('applying 通知中同步对账和拒绝不能撤销采纳，文档回执与检查点各登记一次', async () => {
     const { runner, work, chains, onRun, applySpy } = setup()
     const step = stepOf(work)

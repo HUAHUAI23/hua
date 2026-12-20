@@ -239,6 +239,18 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     return toRunView(awaiting, meta)
   }
 
+  function checkCandidate(run: StoredScriptRun, expectedRevision: number, adopt: boolean): void {
+    const work = storage(() => database.read(db => script(db, run.scriptId)))
+    if (work.revision !== expectedRevision || run.expectedRevision !== expectedRevision) {
+      throw new PlaybookError('HUA_PLY_REVISION_CONFLICT', { scriptId: work.id, revision: work.revision })
+    }
+    const active = work.active?.view
+    if (active?.id !== run.id || active.state !== run.state || active.chainRunId !== run.chainRunId) {
+      throw new PlaybookError('HUA_PLY_BUSY', { scriptId: work.id, runId: active?.id ?? run.id })
+    }
+    if (adopt) work.checkQuote(locate(work.slots, run.position), run)
+  }
+
   function decide(edit: Parameters<Playbooks['decide']>[0], runId: RunId, action: 'adopt' | 'reject') {
     const { run } = authorizedRun(runId)
     if (run.scriptId !== edit.scriptId) throw new PlaybookError('HUA_PLY_NOT_FOUND')
@@ -251,23 +263,17 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     if (run.state !== 'awaiting_checkpoint' || !run.chainRunId) {
       throw new PlaybookError('HUA_PLY_BUSY', { runId })
     }
-    const work = storage(() => database.read(db => script(db, run.scriptId)))
-    if (work.revision !== edit.expectedRevision || run.expectedRevision !== edit.expectedRevision) {
-      throw new PlaybookError('HUA_PLY_REVISION_CONFLICT', { scriptId: work.id, revision: work.revision })
-    }
-    if (work.active?.view.id !== runId || work.active.view.state !== 'awaiting_checkpoint') {
-      throw new PlaybookError('HUA_PLY_BUSY', { scriptId: work.id, runId: work.active?.view.id ?? runId })
-    }
+    checkCandidate(run, edit.expectedRevision, action === 'adopt')
     if (action === 'reject') {
       updateRun(run, 'rejected')
       return catalog.read(run.scriptId, run.position)
     }
-    const slot = locate(work.slots, run.position)
-    work.checkQuote(slot, { materials: run.materials, target: run.target })
     const origin = options.origin()
     const applying = updateRun(run, 'applying', { errorCode: null })
     let receipt: DocumentReceipt
     try {
+      // 同步通知可能改变访问权限或 CHN 看不到的间接依据。
+      checkCandidate(applying, edit.expectedRevision, true)
       receipt = options.playbookChains.apply(run.id, run.chainRunId, origin)
     } catch (cause) {
       const error = mapRunError(cause)
