@@ -1,69 +1,100 @@
 /** 注册本地成片合成、状态查询与取消工具。 */
 import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-error'
-import type { JobId } from '@deepseek-ai/dsh-jobs'
 import { ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import { defineHuaTool, huaToolText } from '@hua/agent-kit'
-import { ComposeTaskIdSchema, type ComposeView } from '@hua/compose'
+import { ComposeError, ComposeTaskIdSchema, EditListSchema, type ComposeView, type EditList } from '@hua/compose'
 import { ComposePlannerError } from '@hua/compose-planner'
-import { LocalTaskError, type LocalTask } from '@hua/gen-tasks'
-import { ProjectIdSchema, ShotIdSchema } from '@hua/contracts'
+import { ShotIdSchema } from '@hua/contracts'
+import { LocalTaskError } from '@hua/gen-tasks'
 
 export const name = 'hua-tool-compose'
-export const inject = ['huaTools', 'canvas', 'composePlanner', 'compose', 'localTasks']
+export const inject = ['huaTools', 'canvas']
 
-const requiredString = { type: 'string', minLength: 1 } as const
-const terminal = (status: LocalTask['status']) => status === 'succeeded' || status === 'failed' || status === 'cancelled'
+const requiredString = { type: 'string', required: true } as const
+const integer = { type: 'integer', required: true } as const
+const source = { mediaId: requiredString, inMs: integer, outMs: integer }
+const edl = {
+  type: 'object', additionalProperties: false,
+  description: '可选 EDL v1，时间单位为毫秒。视频片段必须按目标镜头顺序使用当前选版，省略时由分镜生成。',
+  properties: {
+    version: { ...integer, const: 1 },
+    clips: { type: 'array', required: true, items: {
+      type: 'object', additionalProperties: false,
+      properties: { ...source, audio: { ...requiredString, enum: ['keep', 'mute'] }, dissolveMs: integer },
+    } },
+    tracks: { type: 'array', required: true, items: {
+      type: 'object', additionalProperties: false,
+      properties: { ...source, atMs: integer, gain: { type: 'number', required: true } },
+    } },
+    captions: { type: 'array', required: true, items: {
+      type: 'object', additionalProperties: false,
+      properties: { startMs: integer, endMs: integer, text: requiredString },
+    } },
+    output: { type: 'object', required: true, additionalProperties: false, properties: {
+      size: { ...requiredString, enum: ['1920x1080', '1080x1920'] },
+      fps: { ...integer, const: 30 }, format: { ...requiredString, const: 'mp4' },
+    } },
+  },
+} as const
 
-function taskForSession(ctx: Context, rawId: string, exec: ToolExecution): LocalTask {
-  const parsed = ComposeTaskIdSchema.safeParse(rawId)
-  if (!parsed.success) throw new ToolArgsError(['请传入合成任务 ID。'])
+const snapshot = {
+  taskId: requiredString, status: requiredString, statusVersion: integer, durationMs: integer,
+  stage: requiredString, completed: integer, total: integer, summary: requiredString,
+  outputMediaId: { type: 'string' },
+  error: { type: 'object', additionalProperties: false, properties: {
+    code: requiredString, stage: requiredString, itemIndex: { type: 'integer' },
+  } },
+} as const
+
+function binding(ctx: Context, exec: ToolExecution) {
   const session = exec.agent?.session
-  if (!session) throw new ToolArgsError(['请在 Agent 会话中调用。'])
+  if (!session) throw new ToolArgsError(['请在绑定项目画布的 Agent 会话中调用。'])
   const canvasId = ctx.canvas.canvasForSession(session.id)
-  const canvas = canvasId ? ctx.canvas.get(canvasId) : undefined
-  const projectId = canvas?.projectId
-  if (!projectId) throw new HarnessError('当前会话没有可访问的成片项目。', 'HUA_COMPOSE_NOT_FOUND')
-  const task = ctx.localTasks.get(projectId, parsed.data)
-  if (task.initiator.author !== 'agent' || task.initiator.sessionId !== session.id) {
-    throw new HarnessError('找不到当前会话发起的合成任务。', 'HUA_COMPOSE_NOT_FOUND')
-  }
-  return task
+  const projectId = canvasId && ctx.canvas.get(canvasId).projectId
+  if (!canvasId || !projectId) throw new HarnessError('请先打开项目画布。', 'HUA_COMPOSE_NOT_FOUND')
+  return { sessionId: session.id, canvasId, projectId }
 }
 
-function outputSummary(task: ComposeView): string {
+function taskForSession(ctx: Context, args: { taskId: string }, exec: ToolExecution) {
+  if (Object.keys(args).some(key => key !== 'taskId')) throw new ToolArgsError(['仅支持任务 ID。'])
+  const parsed = ComposeTaskIdSchema.safeParse(args.taskId)
+  if (!parsed.success) throw new ToolArgsError(['请传入合成任务 ID。'])
+  const { projectId, sessionId } = binding(ctx, exec)
+  const { initiator } = ctx.localTasks.get(projectId, parsed.data)
+  if (initiator.author !== 'agent' || initiator.sessionId !== sessionId) {
+    throw new HarnessError('找不到当前会话发起的合成任务。', 'HUA_COMPOSE_NOT_FOUND')
+  }
+  return { projectId, taskId: parsed.data }
+}
+
+function failure(code: string, stage: string, itemIndex?: number) {
+  const location = itemIndex === undefined ? '' : `，条目 ${itemIndex}（从 0 开始）`
+  const hint = code === 'HUA_COMPOSE_NO_SPACE' ? '请释放磁盘空间后重试。' : '请核对该阶段的素材、选版和裁剪范围。'
+  return `合成失败（${code}），阶段 ${stage}${location}。${hint}`
+}
+
+function summary(task: ComposeView) {
   switch (task.status) {
-    case 'succeeded': return `合成完成，媒体 ${task.outputMediaId ?? '已导入'}。`
-    case 'failed': return `合成失败（${task.error?.code ?? 'HUA_COMPOSE_RENDER_FAILED'}），请按阶段和条目位置修正后重新提交。`
+    case 'succeeded': return `合成完成，可用 media_view 查看媒体 ${task.outputMediaId}。`
+    case 'failed': return failure(task.error?.code ?? 'HUA_COMPOSE_RENDER_FAILED', task.error?.stage ?? task.progress.stage, task.error?.itemIndex)
     case 'cancelled': return '合成已取消。'
     case 'queued': return '合成任务已排队。'
     case 'running': return '合成正在本地运行。'
-    default: return '合成状态待确认，请用 compose_status 查询。'
   }
 }
 
-function taskSummary(task: LocalTask) {
-  const progress = task.progress
-  const status = task.status
+function result(task: ComposeView) {
+  const { taskId, status, statusVersion, durationMs, progress, outputMediaId, error } = task
   return {
-    taskId: task.taskId,
-    status,
-    stage: progress.stage,
-    completed: progress.completed,
-    total: progress.total,
-    ...(status === 'succeeded' ? { outputMediaId: task.outputMediaId } : {}),
-    ...(status === 'failed' ? { error: task.error } : {}),
+    taskId, status, statusVersion, durationMs, ...progress, summary: summary(task),
+    ...(outputMediaId ? { outputMediaId } : {}), ...(error ? { error: { ...error } } : {}),
   }
 }
 
-function composePresentation(task: ComposeView, jobId: JobId, summary: string) {
-  return {
-    schema: 'hua.compose.final-cut.v1', version: 1,
-    taskId: task.taskId, jobId, status: task.status, statusVersion: task.statusVersion,
-    durationMs: task.durationMs, progress: task.progress,
-    ...(task.outputMediaId ? { outputMediaId: task.outputMediaId } : {}),
-    ...(task.error ? { error: task.error } : {}), summary,
-  }
+function presentation<T extends { stage: string; completed: number; total: number }>(schema: string, value: T) {
+  const { stage, completed, total, ...fields } = value
+  return { schema, version: 1, ...fields, progress: { stage, completed, total } }
 }
 
 /**
@@ -71,65 +102,74 @@ function composePresentation(task: ComposeView, jobId: JobId, summary: string) {
  * @param ctx - 提供项目画布、合成规划、本地任务和任务服务的 Host 上下文。
  */
 export function apply(ctx: Context): void {
-  const cards = new WeakMap<object, ReturnType<typeof composePresentation>>()
+  ctx.inject(['composePlanner', 'compose', 'localTasks'], registerComposeTools)
+}
+
+function registerComposeTools(ctx: Context): void {
   ctx.huaTools.register(defineHuaTool({
     name: 'compose_final_cut',
-    description: '仅在用户明确要求合成成片时调用。按当前项目分镜和已选镜头版本校验并固定 EDL，然后提交本地免费合成任务。不会导出或覆盖外部文件。',
+    description: '仅在用户明确要求合成成片时调用。固定当前项目分镜的已选版本，提交本地免费任务。不能导出或覆盖外部文件。',
     parameters: {
-      shotIds: { type: 'array', items: requiredString, description: '可选镜头 ID 顺序，省略时采用分镜顺序。' },
+      edl,
+      shotIds: { type: 'array', items: { type: 'string' }, description: '可选镜头 ID 顺序，省略时采用分镜顺序。' },
       requireConfirmedSeams: { type: 'boolean', description: '是否要求接续镜头的尾帧对齐已确认。' },
     },
     hua: { sideEffect: 'draft', kind: 'job', requires: ['compose-planner', 'compose'], produces: ['compose-task', 'video'] },
     output: {
       schema: { type: 'object', additionalProperties: false, properties: {
-        taskId: requiredString, jobId: requiredString, status: requiredString, durationMs: { type: 'integer' }, summary: requiredString,
+        ...snapshot, jobId: requiredString, shotCount: integer, outputSize: requiredString,
       } },
-      render: (_, value) => huaToolText(`${value.taskId} [${value.status}] ${value.summary}`),
-      presentationMeta(args) { return cards.get(args) ?? null },
+      render: (_, v) => huaToolText(`${v.taskId} [${v.status}] job ${v.jobId}，预计 ${v.durationMs} ms。${v.summary}`),
+      presentationMeta: (_, value) => presentation('hua.compose.final-cut.v1', value),
     },
     async execute(args, exec) {
-      if (Object.keys(args).some(key => key !== 'shotIds' && key !== 'requireConfirmedSeams')) {
-        throw new ToolArgsError(['仅支持镜头顺序和接缝确认选项，不支持导出路径。'])
+      if (Object.keys(args).some(key => !['edl', 'shotIds', 'requireConfirmedSeams'].includes(key))) {
+        throw new ToolArgsError(['仅支持 EDL、镜头顺序和接缝确认选项，不支持导出路径。'])
       }
-      const session = exec.agent?.session
-      if (!session) throw new ToolArgsError(['请在绑定项目画布的 Agent 会话中调用。'])
-      const canvasId = ctx.canvas.canvasForSession(session.id)
-      const canvas = canvasId ? ctx.canvas.get(canvasId) : undefined
-      const projectId = ProjectIdSchema.safeParse(canvas?.projectId)
-      if (!projectId.success) throw new HarnessError('请先打开项目画布，再提交成片合成。', 'HUA_COMPOSE_NOT_FOUND')
+      const { sessionId, canvasId, projectId } = binding(ctx, exec)
       const shotIds = args.shotIds?.map(id => {
         const parsed = ShotIdSchema.safeParse(id)
         if (!parsed.success) throw new ToolArgsError(['镜头 ID 无效，请从当前分镜重新选择。'])
         return parsed.data
       })
-      const plan = ctx.composePlanner.plan({
-        scope: { kind: 'project', id: projectId.data },
-        ...(canvasId ? { canvasId } : {}),
-        ...(shotIds ? { shotIds } : {}),
-        ...(args.requireConfirmedSeams === undefined ? {} : { requireConfirmedSeams: args.requireConfirmedSeams }),
-      })
-      exec.signal.throwIfAborted()
+      const parsed = EditListSchema.optional().safeParse(args.edl)
+      if (!parsed.success) {
+        const issue = parsed.error.issues[0]
+        throw new ToolArgsError([`请修正 EDL 的 ${issue?.path.join('.')}（索引从 0 开始）：${issue?.message}`])
+      }
+      const submitted = parsed.data
       let task: ComposeView
+      let list: EditList
       try {
-        task = await ctx.compose.create(projectId.data, plan.edl, {
-          author: 'agent', sessionId: session.id, callId: exec.callId,
-        }, `${session.id}:${exec.callId}`)
+        const plan = ctx.composePlanner.plan({
+          scope: { kind: 'project', id: projectId }, canvasId,
+          ...(shotIds && { shotIds }),
+          ...(args.requireConfirmedSeams === undefined ? {} : { requireConfirmedSeams: args.requireConfirmedSeams }),
+        })
+        list = submitted ?? plan.edl
+        const mismatch = list.clips.findIndex((clip, i) => clip.mediaId !== plan.edl.clips[i]?.mediaId)
+        if (mismatch >= 0 || list.clips.length !== plan.edl.clips.length) {
+          throw new ToolArgsError([`条目 ${mismatch >= 0 ? mismatch : list.clips.length}（从 0 开始）与当前选版不符，请重新核对镜头顺序和媒体 ID。`])
+        }
+        exec.signal.throwIfAborted()
+        task = await ctx.compose.create(projectId, list, { author: 'agent', sessionId, callId: exec.callId }, `${sessionId}:${exec.callId}`)
       } catch (error) {
-        if (error instanceof ComposePlannerError) throw error
+        if (error instanceof ComposePlannerError || error instanceof ComposeError) {
+          const stage = error instanceof ComposeError ? error.stage ?? 'check' : 'plan'
+          throw new HarnessError(failure(error.code, stage, error.itemIndex), error.code)
+        }
         throw error
       }
 
-      let jobId: JobId
+      let jobId
       try {
-        jobId = ctx.localTasks.attachJob(projectId.data, task.taskId, session.id)
+        jobId = ctx.localTasks.attachJob(projectId, task.taskId, sessionId)
       } catch (error) {
-        const code = error instanceof LocalTaskError ? error.code : 'HUA_TASK_OWNER_MISMATCH'
+        const code = error instanceof LocalTaskError ? error.code : 'HUA_COMPOSE_JOB_BIND_FAILED'
         throw new HarnessError(`合成任务 ${task.taskId} 已创建，但未关联后台作业。请用 compose_status 查询，切勿重新提交。`, code)
       }
-      const summary = outputSummary(task)
-      cards.set(args, composePresentation(task, jobId, summary))
       exec.concludeTurn()
-      return { taskId: task.taskId, jobId, status: task.status, durationMs: task.durationMs, summary }
+      return { ...result(task), jobId, shotCount: list.clips.length, outputSize: list.output.size }
     },
   }))
 
@@ -138,32 +178,33 @@ export function apply(ctx: Context): void {
     description: '查询当前 Agent 会话发起的本地成片任务阶段、进度和结果媒体 ID。只读免费。',
     parameters: { taskId: requiredString },
     hua: { sideEffect: 'read', kind: 'instant', requires: ['compose-task'] },
-    output: { schema: { type: 'object', additionalProperties: false, properties: {
-      taskId: requiredString, status: requiredString, stage: requiredString,
-      completed: { type: 'integer' }, total: { type: 'integer' }, outputMediaId: { type: 'string' },
-      error: { type: 'object', additionalProperties: false, properties: {
-        code: requiredString, stage: requiredString, itemIndex: { type: 'integer' },
-      } },
-    } }, render: (_, value) => huaToolText(`${value.taskId} [${value.status}] ${value.stage} ${value.completed}/${value.total}`) },
-    execute(args, exec) {
-      if (typeof args.taskId !== 'string') throw new ToolArgsError(['请传入合成任务 ID。'])
-      return Promise.resolve(taskSummary(taskForSession(ctx, args.taskId, exec)))
+    output: {
+      schema: { type: 'object', additionalProperties: false, properties: snapshot },
+      render: (_, v) => huaToolText(`${v.taskId} [${v.status}] ${v.stage} ${v.completed}/${v.total}，${v.durationMs} ms。${v.summary}`),
+      presentationMeta: (_, value) => presentation('hua.compose.status.v1', value),
+    },
+    async execute(args, exec) {
+      const { projectId, taskId } = taskForSession(ctx, args, exec)
+      return result(ctx.compose.get(projectId, taskId))
     },
   }))
 
   ctx.huaTools.register(defineHuaTool({
     name: 'compose_cancel',
-    description: '请求取消当前 Agent 会话发起且仍可取消的本地成片任务。已结束任务保持原状态。',
+    description: '请求取消当前 Agent 会话发起的本地成片任务。已结束任务保持原状态。',
     parameters: { taskId: requiredString },
     hua: { sideEffect: 'draft', kind: 'instant', requires: ['compose-task'] },
-    output: { schema: { type: 'object', additionalProperties: false, properties: { taskId: requiredString, status: requiredString, summary: requiredString } },
-      render: (_, value) => huaToolText(`${value.taskId} [${value.status}] ${value.summary}`) },
+    output: {
+      schema: { type: 'object', additionalProperties: false, properties: snapshot },
+      render: (_, v) => huaToolText(`${v.taskId} [${v.status}] ${v.summary}`),
+      presentationMeta: (_, value) => presentation('hua.compose.cancel.v1', value),
+    },
     async execute(args, exec) {
-      if (typeof args.taskId !== 'string') throw new ToolArgsError(['请传入合成任务 ID。'])
-      const task = taskForSession(ctx, args.taskId, exec)
-      if (terminal(task.status)) return { taskId: task.taskId, status: task.status, summary: '任务已结束，状态保持不变。' }
-      const cancelled = await ctx.localTasks.cancel(task.projectId, task.taskId)
-      return { taskId: cancelled.taskId, status: cancelled.status, summary: cancelled.status === 'cancelled' ? '已请求取消合成。' : '任务仍在运行，请稍后查询状态。' }
+      const { projectId, taskId } = taskForSession(ctx, args, exec)
+      const task = await ctx.compose.cancel(projectId, taskId)
+      const value = result(task)
+      if (task.status === 'running' || task.status === 'queued') value.summary = '已请求取消合成，请稍后查询状态。'
+      return value
     },
   }))
 }

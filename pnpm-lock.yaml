@@ -1450,6 +1450,9 @@ importers:
       '@hua/canvas-yjs':
         specifier: workspace:^
         version: link:../../packages/canvas/canvas-yjs
+      '@hua/compose-planner':
+        specifier: workspace:~
+        version: link:../../packages/content/compose-planner
       '@hua/connections':
         specifier: workspace:~
         version: link:../../packages/connections/connections
@@ -2000,6 +2003,9 @@ importers:
       '@hua/tool-chains':
         specifier: workspace:~
         version: link:../tool-chains
+      '@hua/tool-compose':
+        specifier: workspace:~
+        version: link:../tool-compose
       '@hua/tool-documents':
         specifier: workspace:~
         version: link:../tool-documents
@@ -2263,6 +2269,9 @@ importers:
       '@hua/agent-kit':
         specifier: workspace:~
         version: link:../agent-kit
+      '@hua/canvas':
+        specifier: workspace:~
+        version: link:../../canvas/canvas
       '@hua/compose':
         specifier: workspace:~
         version: link:../../media/compose
@@ -2282,9 +2291,24 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-agent-loop-testkit':
+        specifier: workspace:~
+        version: link:../../../../packages/test-support/agent-loop-testkit
+      '@deepseek-ai/dsh-jobs':
+        specifier: workspace:~
+        version: link:../../../../packages/jobs/jobs
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:~
+        version: link:../../../../packages/llm/llm
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:~
+        version: link:../../../../packages/core/session
       '@deepseek-ai/dsh-tool-testkit':
         specifier: workspace:~
         version: link:../../../../packages/test-support/tool-testkit
+      '@hua/documents':
+        specifier: workspace:~
+        version: link:../../content/documents
 
   hua/packages/agent/tool-documents:
     dependencies:

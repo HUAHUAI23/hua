@@ -11,6 +11,7 @@
     { "path": "../../generation/gen-tasks" },
     { "path": "../../foundation/contracts" },
     { "path": "../../foundation/ids" },
+    { "path": "../../canvas/canvas" },
     { "path": "../agent-kit" }
   ]
 }

@@ -10,12 +10,18 @@
   "peerDependencies": { "@deepseek-ai/cordis": "workspace:~" },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
-    "@deepseek-ai/dsh-tool-testkit": "workspace:~"
+    "@deepseek-ai/dsh-agent-loop-testkit": "workspace:~",
+    "@deepseek-ai/dsh-jobs": "workspace:~",
+    "@deepseek-ai/dsh-llm": "workspace:~",
+    "@deepseek-ai/dsh-session": "workspace:~",
+    "@deepseek-ai/dsh-tool-testkit": "workspace:~",
+    "@hua/documents": "workspace:~"
   },
   "dependencies": {
     "@deepseek-ai/dsh-error": "workspace:~",
     "@deepseek-ai/dsh-tools": "workspace:~",
     "@hua/agent-kit": "workspace:~",
+    "@hua/canvas": "workspace:~",
     "@hua/compose": "workspace:~",
     "@hua/compose-planner": "workspace:~",
     "@hua/contracts": "workspace:~",

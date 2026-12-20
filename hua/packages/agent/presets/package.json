@@ -53,6 +53,7 @@
     "@hua/tool-assets": "workspace:~",
     "@hua/tool-canvas": "workspace:~",
     "@hua/tool-chains": "workspace:~",
+    "@hua/tool-compose": "workspace:~",
     "@hua/tool-documents": "workspace:~",
     "@hua/tool-flows": "workspace:~",
     "@hua/tool-generate": "workspace:~",

@@ -1,5 +1,7 @@
 # @hua/tool-compose
 
-Host 插件注册 `compose_final_cut`、`compose_status` 和 `compose_cancel`。提交从当前 Agent 会话绑定画布取得项目范围，先由 `composePlanner.plan` 固定已选镜头版本，再以 `ctx.compose` 创建本地免费任务，并由 `localTasks` 关联会话 Job。工具不接受导出路径。
+Host 提供 `composePlanner`、`compose` 和 `localTasks` 后，插件在当前 Agent 作用域注册三个本地免费工具。提交和取消标为 `draft`，查询标为 `read`。项目来自当前 Agent 会话绑定的画布，查询和取消仅限该会话发起的合成任务。
 
-模型只收到任务 ID、状态和固定摘要。状态与取消操作只允许访问当前 Agent 会话发起的任务。工具结果卡片只依赖 Session 已记录的 `tool/result` 元数据，历史回放不会查询任务服务或重启合成。
+`compose_final_cut` 用 `composePlanner.plan` 读取当前选版，默认按分镜顺序合成，也可指定 `shotIds` 和 `requireConfirmedSeams`。提供 `edl` 时，逐段核对媒体 ID 和顺序，保留裁剪、原声、转场、配乐、字幕与输出画幅。工具不接受导出路径。由 `ctx.compose.create` 按 `sessionId:callId` 幂等提交，再由 `localTasks.attachJob` 关联会话 Job。关联失败时用返回的任务 ID 调用 `compose_status`，切勿重新提交。
+
+`compose_status` 返回当前阶段、计数、时长和结果媒体 ID 或错误位置。`compose_cancel` 返回取消请求后的状态，已结束任务保持原状态。卡片只读 Session 的 `tool/result` 元数据，历史回放不查询任务服务或重启合成。

@@ -35,6 +35,7 @@ import * as assets from '@hua/story-assets'
 import * as toolAssets from '@hua/tool-assets'
 import * as toolCanvas from '@hua/tool-canvas'
 import * as toolChains from '@hua/tool-chains'
+import * as toolCompose from '@hua/tool-compose'
 import * as toolDocuments from '@hua/tool-documents'
 import * as toolFlows from '@hua/tool-flows'
 import * as toolGenerate from '@hua/tool-generate'
@@ -51,6 +52,7 @@ const modules = new Map<string, unknown>([
   ['@deepseek-ai/dsh-tool-skill', toolSkill], ['@hua/skills', skills],
   ['@hua/agent-kit', kit], ['@hua/facts', facts],
   ['@hua/agent-wake', wake], ['@hua/tool-assets', toolAssets], ['@hua/tool-canvas', toolCanvas],
+  ['@hua/tool-compose', toolCompose],
   ['@hua/tool-chains', toolChains], ['@hua/tool-documents', toolDocuments], ['@hua/tool-flows', toolFlows], ['@hua/tool-generate', toolGenerate], ['@hua/tool-media', toolMedia],
 ])
 
