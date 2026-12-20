@@ -101,7 +101,7 @@ function runtime(ctx: Context, config: ReturnType<typeof Config>) {
     return { ...analysis.estimate(input), quotaSource, range: sample.range }
   }
 
-  return { invoke, quote, previewSave: storage.previewSave, getRun: analysis.getRun }
+  return { invoke, quote, currentSample: storage.currentSample, previewSave: storage.previewSave, getRun: analysis.getRun }
 }
 
 /**

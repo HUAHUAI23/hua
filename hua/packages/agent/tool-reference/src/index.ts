@@ -105,13 +105,14 @@ export function apply(ctx: Context): void {
     name: 'reference_sample', description: '只在本地对原片的毫秒区间 [startMs, endMs) 采样，返回采样 ID、帧时间与局限。',
     parameters: sample, hua: { kind: 'job', sideEffect: 'draft' },
     output: output('reference_sample', {
-      referenceId: required, sampleId: required, frameCount: numberField, limitations: { ...strings, required: true },
+      referenceId: required, mediaId: required, sampleId: required, frameCount: numberField, limitations: { ...strings, required: true },
       timesMs: { type: 'array', items: integer, required: true },
     }, value => `本地采样 ${value.sampleId}，${value.frameCount} 帧。${value.limitations.join('。')}`),
     execute: (args, exec) => invoke(exec, sample, args, async () => {
       const { referenceId, startMs, endMs } = args
       const result = await service.sample(brandString<ReferenceId>(referenceId), { startMs, endMs })
-      return { referenceId, sampleId: result.sampleId, frameCount: result.frames.length,
+      const { mediaId } = tools.currentSample(result.referenceId, result.sampleId).reference
+      return { referenceId, mediaId, sampleId: result.sampleId, frameCount: result.frames.length,
         limitations: [...result.limitations], timesMs: result.frames.map(frame => frame.timeMs) }
     }),
   }))

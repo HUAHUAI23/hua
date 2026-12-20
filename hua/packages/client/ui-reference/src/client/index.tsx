@@ -1,0 +1,127 @@
+/** 参考片卡片从已记录的结果重建。仅在用户操作时打开原片或请求停止作业。 */
+import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-api-job-controller/client'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type {} from '@deepseek-ai/dsh-client-locale/client'
+import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
+import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
+import type { JobId } from '@deepseek-ai/dsh-jobs/types'
+import type { MediaObjectId } from '@hua/ids'
+import { mediaOriginalUrl } from '@hua/ui-media/client'
+import { useState } from 'react'
+import { en, zh } from './locales.ts'
+import { card, names, type CardData } from './meta.ts'
+import css from './card.module.css'
+
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
+  interface LocaleNamespaceMap { huaReference: keyof typeof zh }
+}
+
+type Actions = { cancel: (jobId: string) => Promise<boolean> }
+type Props = ToolCallViewProps & PropsLocale<'huaReference'> & InjectFace<Actions>
+type Copy = Pick<Props, 't'>
+
+// 移植 mina ReferencePanel 的分秒显示，先按十分之一秒取整，避免进位后显示 0:60。
+function timecode(ms: number) {
+  const tenths = Math.round(ms / 100)
+  return `${Math.floor(tenths / 600)}:${((tenths % 600) / 10).toFixed(1).padStart(4, '0')}`
+}
+
+function Preview({ mediaId, at, t }: Copy & { mediaId: MediaObjectId; at: number }) {
+  const [failed, setFailed] = useState(false)
+  return failed ? <p role="alert">{t('unavailable')}</p>
+    : <video controls preload="metadata" aria-label={t('preview')} src={mediaOriginalUrl(mediaId)}
+        onLoadedMetadata={event => { event.currentTarget.currentTime = at / 1000 }} onError={() => setFailed(true)} />
+}
+
+function Stop({ jobId, cancel, t }: Copy & Actions & { jobId: string }) {
+  const [stage, set] = useState<'idle' | 'confirm' | 'pending' | 'sent' | 'failed'>('idle')
+  const submit = async () => {
+    set('pending')
+    try { set(await cancel(jobId) ? 'sent' : 'failed') } catch { set('failed') }
+  }
+  if (stage === 'sent') return <small role="status">{t('sent')}</small>
+  if (stage === 'failed') return <small role="alert">{t('cancelFailed')}</small>
+  return stage === 'idle' ? <button type="button" onClick={() => set('confirm')}>{t('cancel')}</button>
+    : <div className={css.row}>
+      <button type="button" disabled={stage === 'pending'} onClick={() => void submit()}>{t(stage === 'pending' ? 'cancelling' : 'confirm')}</button>
+      <button type="button" disabled={stage === 'pending'} onClick={() => set('idle')}>{t('keep')}</button>
+    </div>
+}
+
+function Body({ data, cancel, t }: Copy & Actions & { data: CardData }) {
+  const [selected, select] = useState<{ mediaId: MediaObjectId; at: number }>()
+  const jump = (mediaId: MediaObjectId, at: number, label: string) => {
+    const expanded = selected?.mediaId === mediaId && selected.at === at
+    return <button type="button" key={mediaId + at} aria-expanded={expanded}
+      onClick={() => select(expanded ? undefined : { mediaId, at })}>{label}</button>
+  }
+  const run = 'state' in data ? data : 'run' in data ? data.run : undefined
+  return <section className={css.card}>
+    <header className={css.row}>
+      <strong>{t(data.tool)}</strong>
+      {'version' in data && <small>{t('version', { n: data.version })}</small>}
+      {run && <span>{t(run.state)} · {t('batches', run)}</span>}
+    </header>
+    {run?.errorCode && <p>{run.errorCode === 'HUA_REF_INVALID_OUTPUT' ? t('badBatch', { batch: run.done + 1 }) : run.errorCode}</p>}
+    {selected && <Preview key={selected.mediaId + selected.at} {...selected} t={t} />}
+    {data.tool === 'reference_attach' && jump(data.mediaId, 0, `${t('preview')} · ${timecode(data.durationMs)}`)}
+    {data.tool === 'reference_sample' && <>
+      <small>{t('frames', { n: data.timesMs.length })} · {data.limitations.join(' · ')}</small>
+      <div className={css.row}>{data.timesMs.map(ms => jump(data.mediaId, ms, timecode(ms)))}</div>
+    </>}
+    {data.tool === 'reference_analyze' && <>
+      <div>{data.model} · {timecode(data.startMs)}–{timecode(data.endMs)}</div>
+      <p>{data.summary}</p>
+      <div className={css.row}>
+        <strong>{t('limit')} {data.amount} {data.currency}</strong>
+        {(data.state === 'queued' || data.state === 'running') && <Stop jobId={data.jobId} cancel={cancel} t={t} />}
+      </div>
+    </>}
+    {data.tool === 'reference_cancel' && <>
+      <div>{t('spent')} {data.amount} {data.currency}</div>
+      {data.unknownSpend && <small>{t('unknown')}</small>}
+    </>}
+    {'bindings' in data && (data.bindings.length ? data.bindings.map(item =>
+      <div key={item.referenceId}>{jump(item.mediaId, 0, `${item.referenceId} · ${timecode(item.durationMs)}`)}</div>) : t('noSources'))}
+    {'shots' in data && (data.shots.length ? data.shots.map(shot =>
+      <div key={shot.shotId} className={css.shot}>
+        {jump(data.mediaId, shot.startMs, `${shot.shotId} · ${timecode(shot.startMs)}–${timecode(shot.endMs)}`)}
+        <div>{[shot.framing, shot.camera, shot.action].filter(Boolean).join(' · ')}
+          {shot.truncated && <small>{t('truncated')}</small>}
+          {!!shot.limitations?.length && <small>{shot.limitations.join(' · ')}</small>}
+        </div>
+      </div>) : <small>{t('empty')}</small>)}
+    {data.tool === 'reference_save' && <details>
+      <summary>{t('changes')} · {data.changes.length}</summary>
+      {data.changes.map(change => <div key={change.shotId}>{change.shotId} · {change.fields.map(field =>
+        Object.hasOwn(zh, field) ? t(field as keyof typeof zh) : field).join(' · ')}</div>)}
+    </details>}
+    {data.tool === 'reference_detach' && <div>{t('retained')} {data.retainedDocumentId}</div>}
+  </section>
+}
+
+/** @param props - 当前工具结果和所属会话的作业操作。
+ * @returns 未识别或失败时保留通用工具行。
+ */
+export function Card(props: Props) {
+  if (props.phase !== 'result' || props.block.isError) return props.fallback
+  const result = card.safeParse(props.block.meta)
+  if (!result.success || result.data.tool !== props.toolName) return props.fallback
+  return <Body key={props.callId} data={result.data} t={props.t} cancel={props.cancel} />
+}
+
+export const inject = ['locale', 'slots', 'jobs']
+
+/** @param ctx - 对话工具视图、语言和当前会话的作业控制。 */
+export function apply(ctx: Context): void {
+  ctx.effect(() => ctx.locale.register('huaReference', { en, zh }), 'reference video cards')
+  for (const key of names) {
+    ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
+      name: 'tool.call.toolview', key, locale: 'huaReference',
+      inject: sessionId => ({ cancel: async (jobId: string) => (await ctx.jobs.kill(sessionId, brandString<JobId>(jobId))).ok }),
+    }, Card))
+  }
+}

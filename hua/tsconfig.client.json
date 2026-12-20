@@ -5,6 +5,7 @@
     { "path": "packages/client/ui-canvas/tsconfig.client.json" },
     { "path": "packages/client/ui-cards/tsconfig.client.json" },
     { "path": "packages/client/ui-media" },
+    { "path": "packages/client/ui-reference" },
     { "path": "packages/client/ui-assets/tsconfig.client.json" },
     { "path": "packages/client/ui-documents" },
     { "path": "packages/client/ui-playbooks" },
