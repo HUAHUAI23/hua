@@ -8,7 +8,7 @@ Host 插件在同一个 hua.db 上登记迁移 `reference_video`、备份实体 
 
 同文档同源重试不重复引用。换源前先解除，排队、运行中或正在取消时拒绝解除。解除仅写绑定和媒体引用的墓碑并清空本机候选，保留请求记录及 DOC 历史。只有提交成功且绑定发生变化时才发出 `hua/reference/changed`。
 
-`read` 读取 DOC 当前版本和最近运行摘要。当前支持空正文与 REF-1 的镜头 JSON 数组，无法无损解析的正文报 `HUA_REF_INVALID_SHOT`，不改写原文。指定 `runId` 时只读该绑定下对应的候选，`candidate_json` 格式为 `{ version: 1, shots: Shot[], limitations: string[] }`。尚未分配 job ID 的运行暂不返回摘要，指定读取时报 `HUA_REF_BUSY`。
+`read` 读取 DOC 当前版本和最近运行摘要。支持空正文、REF-1 镜头 JSON 数组及带 REF 来源的 CHN 分镜。CHN 的 `source` 行保存原片毫秒区间、帧和局限，生成时长按最近整秒且至少一秒写入。正文按景别、运镜、动作、转场、引用、视频提示词排列，图片提示词写入首帧段。无法无损重建的正文报 `HUA_REF_INVALID_SHOT`，`StoryboardReadError.line` 从 1 开始计数。来源和引用解析失败时保留镜号，行号指向原文中的对应字段，计入多行正文和镜间空行。指定 `runId` 时只读该绑定下对应的候选，`candidate_json` 格式为 `{ version: 1, shots: Shot[], limitations: string[] }`。尚未分配 job ID 的运行暂不返回摘要，指定读取时报 `HUA_REF_BUSY`。
 
 按镜号读取只返回一镜。翻页游标分别绑定 DOC 版本或运行 ID 和进度序号，跨绑定、跨来源或过期游标报 `HUA_REF_INVALID_RANGE`，从首页重读。
 
@@ -43,3 +43,13 @@ Host 通过 `currentSample(id, sampleId)` 鉴权并读取当前绑定和采样�
 `analyze(input, key, approval)` 在当前可信作用域内按 `(scope_kind, scope_id, request_key)` 去重：等价侧重且审批与原会话一致时返回原运行，异参报 `HUA_REF_KEY_CONFLICT`（优先于 `HUA_REF_BUSY`）。新请求先完成审批与预算校验，再于 SQLite 登记 `queued`，随后通过 `ctx.jobs.start`（`kind: 'hua-reference'`）登记并异步串行派发各批。
 
 每批在派发模型流前于 SQLite 记下 `pending_batch`，流结束后按 `parseVisionBatchReply` 解析并校验本批切点，再调用 `mergeVisionBatches` 合并为半开分镜并写入 `candidate_json`，通过 `hua/reference/progress` 按单调 `seq` 发布进度与终态。坏批次保留已成功批次的预览缺口并将运行标为 `failed`（`HUA_REF_INVALID_OUTPUT`），流中断或无确认回执标为 `HUA_REF_OUTCOME_UNKNOWN` 并立即停止后续批次。`cancel(runId)` 幂等标记 `cancelling`、通知 job 并阻止后续批次；迟到响应不得发布为成功或写入候选，但仍核对并记录已用额度。
+
+## 逐镜改稿与提交
+
+Host 先调用 `previewSave(id, expectedVersion, edits)`，按镜号展示 `changes` 中的 `before` 和 `after`。只有本绑定的成功运行可按镜采纳。采纳与手动添加都只插入，遇到重复镜号或区间重叠时整批停止。调整分界与合并要求前后两镜首尾相接。按半开区间重分帧，拆分保留左镜号，合并沿用首镜描述与提示词、末镜转场，并合并引用和局限。可在同批用 `update` 明确修改首镜字段。
+
+`update` 省略 `imagePrompt` 时沿用原首帧提示词，显式传入空字符串或 `undefined` 时清除。预览差异和保存正文都省略空首帧，非空提示词必须能原样回读。
+
+`refs` 可以保留角色文字、替换成带 @ 的规范资产键，或用空数组清除。描述和提示词内的资产引用也要通过 `ctx.storyAssets.resolveRef` 在当前项目或画布内解析。保存时重新校验整稿，失效引用须先修正。
+
+确认后用同一批操作调用 `save(id, expectedVersion, edits, author)`。只向 DOC 追加一次版本，沿用原有文档依据。原版本过期时返回 `HUA_DOC_VERSION_CONFLICT`，重新读取并核对差异。若响应丢失，用 `findSavedVersion(id, expectedVersion, preview.content, author)` 对照 DOC 历史中紧随预期版本的作者和全文，即使已有人继续修改也能读取匹配稿。未匹配时返回 `undefined`，不自动重提。

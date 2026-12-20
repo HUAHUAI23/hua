@@ -1,4 +1,5 @@
 /** 分镜正文和候选独立翻页。读取正文不依赖本机候选是否完好。 */
+import { readStoryboard } from './storyboard.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { JobId } from '@deepseek-ai/dsh-jobs'
 import type { SqliteSession } from '@hua/db'
@@ -14,17 +15,21 @@ const candidate = z.strictObject({
 })
 const errors = z.enum(HUA_REF_ERROR_CODES)
 
-function decode(content: string | null, fromRun: boolean): Shot[] {
-  if (content === null || (!fromRun && content === '')) return []
+function decodeCandidate(content: string | null): Shot[] {
+  if (content === null) return []
   try {
     const data: unknown = JSON.parse(content)
-    return fromRun ? candidate.parse(data).shots : ShotSchema.array().parse(data)
+    return candidate.parse(data).shots
   } catch (cause) {
-    throw new ReferenceVideoError(fromRun ? 'HUA_REF_STORAGE_FAILED' : 'HUA_REF_INVALID_SHOT', { cause })
+    throw new ReferenceVideoError('HUA_REF_STORAGE_FAILED', { cause })
   }
 }
 
-function checkTimeline(shots: readonly Shot[], duration: number): void {
+/**
+ * @param shots - 依时间排列的完整镜头集。
+ * @param duration - 原片时长（毫秒）。
+ */
+export function checkTimeline(shots: readonly Shot[], duration: number): void {
   const ids = new Set<string>()
   let end = 0
   for (const { shotId, startMs, endMs } of shots) {
@@ -87,7 +92,7 @@ function slice(shots: readonly Shot[], query: ShotQuery, source: readonly (strin
 export function readPage(db: SqliteSession, reference: LocalReference, doc: { version: number; content: string }, query: ShotQuery): RefPage & { reference: LocalReference } {
   const selected = selectRun(db, reference, query.runId)
   const fromRun = query.runId !== undefined
-  const shots = fromRun ? decode(selected?.content ?? null, true) : decode(doc.content, false)
+  const shots = fromRun ? decodeCandidate(selected?.content ?? null) : readStoryboard(doc.content)
   checkTimeline(shots, reference.durationMs)
   const source = fromRun && selected
     ? [reference.referenceId, 'run', selected.run.runId, selected.run.seq]

@@ -8,6 +8,7 @@ import type { TokenUsage } from '@deepseek-ai/dsh-llm/types'
 import { SessionId, type Session } from '@deepseek-ai/dsh-session'
 import type { HuaDb, SqliteRow } from '@hua/db'
 import type { DocumentScope } from '@hua/documents'
+import { createStoryboardShotId } from '@hua/chains'
 import { uuidv7 } from '@hua/ids'
 import {
   HUA_REF_ERROR_CODES, ReferenceVideoError,
@@ -132,10 +133,6 @@ interface ActiveRun {
   readonly handle: JobHandle
   readonly finish: (outcome: JobOutcome) => void
   stopping: 'cancel' | 'teardown' | undefined
-}
-
-function defaultShotId(): Shot['shotId'] {
-  return brandString<Shot['shotId']>('sh_' + uuidv7().replaceAll('-', '').slice(-12))
 }
 
 function sameScope(a: DocumentScope, b: DocumentScope): boolean {
@@ -359,7 +356,7 @@ export function createReferenceAnalysis(
   options: ReferenceAnalysisOptions = {},
 ) {
   const vision = createReferenceVision(host, storage, resolve)
-  const newShotId = options.newShotId ?? defaultShotId
+  const newShotId = options.newShotId ?? createStoryboardShotId
   const activeRuns = new Map<RefRunId, ActiveRun>()
   let disposed = false
 

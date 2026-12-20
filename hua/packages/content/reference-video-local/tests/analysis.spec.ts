@@ -17,9 +17,8 @@ import { newCanvasId, newProjectId, uuidv7, type MediaObjectId } from '@hua/ids'
 import * as media from '@hua/media-store'
 import { z } from 'zod'
 import {
-  ReferenceVideoError, type AnalysisInput, type Approval, type ReferenceVideo, type RefProgress, type RefRunId, type RequestId,
+  type AnalysisInput, type Approval, type ReferenceVideo, type RefProgress, type RefRunId, type RequestId,
 } from '@hua/reference-video'
-import { editShots, readShots, validateShots } from '../../reference-video/src/fake-shots.ts'
 import { referenceVideoContract } from '../../reference-video/tests/contract.ts'
 import * as local from '@hua/reference-video-local'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -852,24 +851,7 @@ describe('referenceVideoContract（本地存储 + 分析编排）', () => {
       },
       cancel: runId => scopedAnalysis.cancel(runId),
       detach: id => { scopedStorage.detach(id) },
-      // REF-7 负责完整 save 实现；此处仅用于驱动共用契约测试验证候选采纳与版本检查。
-      save: (id, expectedVersion, edits, author) => {
-        const page = scopedStorage.read(id, { limit: 1 })
-        const doc = host.ctx.documents.read(page.reference.documentId)
-        if (expectedVersion !== doc.version) {
-          throw new documents.DocumentError('HUA_DOC_VERSION_CONFLICT', doc.version)
-        }
-        const shots = editShots(readShots(doc.content), edits, (runId, shotId) => {
-          const candidate = scopedStorage.read(id, { runId, shotId })
-          const shot = candidate.shots[0]
-          if (candidate.run?.state !== 'succeeded' || !shot) {
-            throw new ReferenceVideoError('HUA_REF_INVALID_SHOT', { shotId })
-          }
-          return shot
-        })
-        validateShots(shots, page.reference.durationMs)
-        return host.ctx.documents.save(doc.documentId, JSON.stringify(shots), { expectedVersion, author })
-      },
+      save: scopedStorage.save,
     }
 
     // 预建 'other' 会话供契约测试切换
