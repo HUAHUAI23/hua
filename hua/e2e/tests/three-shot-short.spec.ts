@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, type Locator, type Page } from 'playwright/test'
+import { expectedVersionReply } from '../helpers/three-shot.ts'
 import { withApp } from '../fixtures.ts'
 import {
   THREE_SHOT_PROMPTS,
@@ -224,7 +225,10 @@ test.describe('「三镜头短片」M2 主流程端到端自动化（不登录�
         await expect(originalItem).toHaveAttribute('data-effective', 'true')
         await expect(originalItem).toHaveAttribute('data-selection-mode', 'manual')
         await sendFollowUp(pageAfterRestart, THREE_SHOT_PROMPTS.verifyShot2Version)
-        await expect(pageAfterRestart.getByText(new RegExp(`已感知到第 2 镜（${videoChain.shot2VideoId}）`))).toBeVisible()
+        await expect(pageAfterRestart.getByText(
+          expectedVersionReply(videoChain.shot2VideoId, originalKey),
+          { exact: true },
+        )).toBeVisible()
         await pageAfterRestart.screenshot({ path: test.info().outputPath('three-shot-step8-version-awareness.png') })
 
         // 终态再次确认未读写 ~/.dsh

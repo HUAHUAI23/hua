@@ -1,3 +1,4 @@
+import { expectedVersionReply } from '../helpers/three-shot.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { describe, it } from 'node:test'
@@ -795,21 +796,22 @@ describe('M2 scripted three-shot LLM server', () => {
     assert.equal(titleChangeReply, '尚未收到第 2 镜的版本切换事实记录。')
 
     // Positive case: independent hua-facts mediaView change on Shot 2 returns target node and concrete version.
-    const validReply = resolveThreeShotReply([
+    const replyFor = (summary: string) => resolveThreeShotReply([
       ...withCanvasNodes,
       {
         type: 'text',
         text: [
           'Canvas changes since the last facts update:',
-          `- Changed node ${shot2NodeId} field mediaView to Task ${selectedTaskId}, output 1.`,
+          `- Changed node ${shot2NodeId} field mediaView to ${summary}.`,
           'Use canvas_read to inspect node details.',
         ].join('\n'),
       },
       { type: 'text', text: THREE_SHOT_PROMPTS.verifyShot2Version },
     ])
-    assert.equal(
-      validReply,
-      `已感知到第 2 镜（${shot2NodeId}）的当前生效版本已切换为：Task ${selectedTaskId}, output 1。`,
-    )
+    const expected = expectedVersionReply(shot2NodeId, `task:${selectedTaskId}:0`)
+    assert.equal(replyFor(`Task ${selectedTaskId}, output 1`), expected)
+    assert.notEqual(replyFor(`Task ${newGenTaskId()}, output 1`), expected)
+    assert.notEqual(replyFor(`Task ${selectedTaskId}, output 2`), expected)
+    assert.notEqual(replyFor('Follow latest successful output'), expected)
   })
 })
