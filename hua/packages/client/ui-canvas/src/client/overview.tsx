@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef } from 'react'
 import { useStoreApi, type Node, type Edge } from '@xyflow/react'
 
 /** Small-scale graph view. The full graph stays in the caller's mirror. */
-export function Overview({ nodes, edges, onSelect }: { onSelect(ids: ReadonlySet<string>): void; nodes: readonly Node[]; edges: readonly Edge[] }) {
+export function Overview({ nodes, edges, onSelect }: { onSelect: (ids: ReadonlySet<string>) => void; nodes: readonly Node[]; edges: readonly Edge[] }) {
   const surface = useRef<HTMLCanvasElement>(null)
   const store = useStoreApi()
   useLayoutEffect(() => {

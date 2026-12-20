@@ -6,12 +6,12 @@ interface Controls {
   t: PropsLocale<'huaFlow'>['t']
   zoom: number
   mapOpen: boolean
-  toggleMap(): void
-  zoomIn(): void
-  zoomOut(): void
-  zoomTo(value: number): void
-  fit(): void
-  focusPane(): void
+  toggleMap: () => void
+  zoomIn: () => void
+  zoomOut: () => void
+  zoomTo: (value: number) => void
+  fit: () => void
+  focusPane: () => void
 }
 
 /** Viewport actions return keyboard focus to the canvas after use. */
@@ -36,17 +36,17 @@ export function ViewportControls({ t, zoom, mapOpen, toggleMap, zoomIn, zoomOut,
     <button type="button" aria-pressed={mapOpen} onClick={() => { toggleMap(); focusPane() }}>{t('miniMap')}</button>
     <button type="button" aria-label={t('zoomOut')} onClick={() => { zoomOut(); focusPane() }}>−</button>
     <button type="button" aria-label={t('zoomPercent')} aria-expanded={editing}
-      onClick={() => setEditing(!editing)}>{percent}%</button>
+      onClick={() => { setEditing(!editing) }}>{percent}%</button>
     {editing && <div className={css.zoomMenu} onKeyDown={event => {
       if (event.key === 'Escape') { setEditing(false); focusPane() }
     }}>
       <label><input autoFocus type="number" min={10} max={300} defaultValue={percent}
-        aria-label={t('zoomPercent')} onFocus={event => event.currentTarget.select()}
+        aria-label={t('zoomPercent')} onFocus={event => { event.currentTarget.select() }}
         onKeyDown={event => {
           if (event.key === 'Enter') apply(event.currentTarget.valueAsNumber)
         }} /> %</label>
       {[10, 25, 50, 100, 200].map(value => <button key={value} type="button"
-        aria-pressed={percent === value} onClick={() => apply(value)}>{value}%</button>)}
+        aria-pressed={percent === value} onClick={() => { apply(value) }}>{value}%</button>)}
     </div>}
     <button type="button" aria-label={t('zoomIn')} onClick={() => { zoomIn(); focusPane() }}>+</button>
     <button type="button" onClick={() => { fit(); focusPane() }}>{t('fit')}</button>

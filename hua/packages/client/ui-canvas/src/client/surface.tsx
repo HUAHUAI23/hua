@@ -747,7 +747,7 @@ export function Surface({
     setSmall(view.zoom < 0.45)
   }, [])
   const stopped = useCallback((_: unknown, view: { zoom: number }) => { setZoom(view.zoom) }, [])
-  const toggleMap = useCallback(() => setMapOpen(open => !open), [])
+  const toggleMap = useCallback(() => { setMapOpen(open => !open) }, [])
   const increaseZoom = useCallback(() => { void flow.current?.zoomIn() }, [])
   const decreaseZoom = useCallback(() => { void flow.current?.zoomOut() }, [])
   const setScale = useCallback((value: number) => { void flow.current?.zoomTo(value) }, [])
@@ -1546,9 +1546,9 @@ export function Surface({
         target.closest('input, textarea, select, button, [contenteditable], [role="textbox"], [role="dialog"], .react-flow__handle, .react-flow__panel')) return
       event.preventDefault()
       event.stopPropagation()
-      if (fitView) return fit()
-      if (zoomIn) return increaseZoom()
-      if (zoomOut) return decreaseZoom()
+      if (fitView) { fit(); return }
+      if (zoomIn) { increaseZoom(); return }
+      if (zoomOut) { decreaseZoom(); return }
       if (remove) {
         if (!event.repeat) removeNodes(removableIds(selectedNodes))
         return
