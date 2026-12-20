@@ -1549,6 +1549,9 @@ importers:
       '@hua/tool-media':
         specifier: workspace:~
         version: link:../../packages/agent/tool-media
+      '@hua/tool-reference':
+        specifier: workspace:~
+        version: link:../../packages/agent/tool-reference
       '@hua/ui-account':
         specifier: workspace:^
         version: link:../../packages/client/ui-account
@@ -1585,6 +1588,9 @@ importers:
       '@hua/ui-playbooks':
         specifier: workspace:~
         version: link:../../packages/client/ui-playbooks
+      '@hua/ui-reference':
+        specifier: workspace:~
+        version: link:../../packages/client/ui-reference
       '@hua/ui-settings-models':
         specifier: workspace:~
         version: link:../../packages/client/ui-settings-models
@@ -2018,6 +2024,9 @@ importers:
       '@hua/tool-media':
         specifier: workspace:~
         version: link:../tool-media
+      '@hua/tool-reference':
+        specifier: workspace:~
+        version: link:../tool-reference
 
   hua/packages/agent/prompt-presets:
     dependencies:
@@ -2523,6 +2532,91 @@ importers:
       sharp:
         specifier: 0.35.5
         version: 0.35.5(@types/node@22.20.1)
+
+  hua/packages/agent/tool-reference:
+    dependencies:
+      '@deepseek-ai/dsh-brand':
+        specifier: workspace:~
+        version: link:../../../../packages/util/brand
+      '@deepseek-ai/dsh-error':
+        specifier: workspace:~
+        version: link:../../../../packages/util/error
+      '@deepseek-ai/dsh-tools':
+        specifier: workspace:~
+        version: link:../../../../packages/core/tools
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../../vendor/schemastery
+        version: link:../../../../vendor/schemastery
+      '@hua/agent-kit':
+        specifier: workspace:~
+        version: link:../agent-kit
+      '@hua/canvas':
+        specifier: workspace:~
+        version: link:../../canvas/canvas
+      '@hua/connections':
+        specifier: workspace:~
+        version: link:../../connections/connections
+      '@hua/contracts':
+        specifier: workspace:~
+        version: link:../../foundation/contracts
+      '@hua/documents':
+        specifier: workspace:~
+        version: link:../../content/documents
+      '@hua/ids':
+        specifier: workspace:~
+        version: link:../../foundation/ids
+      '@hua/reference-video':
+        specifier: workspace:~
+        version: link:../../content/reference-video
+      '@hua/reference-video-local':
+        specifier: workspace:~
+        version: link:../../content/reference-video-local
+      '@hua/usage':
+        specifier: workspace:~
+        version: link:../../generation/usage
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-agent-loop-testkit':
+        specifier: workspace:~
+        version: link:../../../../packages/test-support/agent-loop-testkit
+      '@deepseek-ai/dsh-attachment':
+        specifier: workspace:~
+        version: link:../../../../packages/attachment/attachment
+      '@deepseek-ai/dsh-jobs':
+        specifier: workspace:~
+        version: link:../../../../packages/jobs/jobs
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:~
+        version: link:../../../../packages/llm/llm
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:~
+        version: link:../../../../packages/core/session
+      '@deepseek-ai/dsh-session-persistence-jsonl':
+        specifier: workspace:~
+        version: link:../../../../packages/session/session-persistence-jsonl
+      '@deepseek-ai/dsh-tool-testkit':
+        specifier: workspace:~
+        version: link:../../../../packages/test-support/tool-testkit
+      '@deepseek-ai/dsh-user-approval':
+        specifier: workspace:~
+        version: link:../../../../packages/interaction/user-approval
+      '@hua/canvas-yjs':
+        specifier: workspace:~
+        version: link:../../canvas/canvas-yjs
+      '@hua/db':
+        specifier: workspace:~
+        version: link:../../foundation/db
+      '@hua/media-store':
+        specifier: workspace:~
+        version: link:../../media/media-store
+      '@hua/policy':
+        specifier: workspace:~
+        version: link:../policy
 
   hua/packages/canvas/canvas:
     dependencies:
@@ -3273,6 +3367,61 @@ importers:
       '@hua/ui-layout':
         specifier: workspace:~
         version: link:../ui-layout
+      '@testing-library/react':
+        specifier: ^16.3.3
+        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.2))(@types/react@19.3.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.3.1
+        version: 19.3.1(react@19.3.1)
+
+  hua/packages/client/ui-reference:
+    dependencies:
+      '@deepseek-ai/dsh-brand':
+        specifier: workspace:~
+        version: link:../../../../packages/util/brand
+      '@hua/contracts':
+        specifier: workspace:~
+        version: link:../../foundation/contracts
+      '@hua/ids':
+        specifier: workspace:~
+        version: link:../../foundation/ids
+      '@hua/ui-media':
+        specifier: workspace:~
+        version: link:../ui-media
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-api-job-controller':
+        specifier: workspace:~
+        version: link:../../../../packages/api/job-controller
+      '@deepseek-ai/dsh-client-locale':
+        specifier: workspace:^
+        version: link:../../../../packages/client/locale
+      '@deepseek-ai/dsh-client-test-runtime':
+        specifier: workspace:^
+        version: link:../../../../packages/test-support/client-runtime
+      '@deepseek-ai/dsh-client-ui-renderer':
+        specifier: workspace:^
+        version: link:../../../../packages/client/ui-renderer
+      '@deepseek-ai/dsh-client-ui-session':
+        specifier: workspace:~
+        version: link:../../../../packages/client/ui-session
+      '@deepseek-ai/dsh-client-ui-slots':
+        specifier: workspace:^
+        version: link:../../../../packages/client/ui-slots
+      '@deepseek-ai/dsh-client-ui-tool':
+        specifier: workspace:~
+        version: link:../../../../packages/client/ui-tool
+      '@deepseek-ai/dsh-jobs':
+        specifier: workspace:~
+        version: link:../../../../packages/jobs/jobs
       '@testing-library/react':
         specifier: ^16.3.3
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.2))(@types/react@19.3.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)

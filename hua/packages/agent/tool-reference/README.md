@@ -1,0 +1,11 @@
+# @hua/tool-reference
+
+Host 只装配一次 `@hua/tool-reference/host`。它登记本地存储，启动时对账未结束的运行，在异步作业中保留发起会话和调用 ID。每次访问重新核对会话画布及项目。原片必须是同域画布中已上传的视频或视频生成结果。不能靠传入媒体 ID 扩大访问范围。
+
+Host 的 `routes` 数组逐项设置 `provider`、`model`、`maxFrames`、`maxOutputTokens`、`tokensPerFrame`、`messageOverheadTokens`、`currency`（CNY 或 USD）、`inputPerMillion` 和 `outputPerMillion`。模型键为 `provider/model`。未配置时可用本地功能，拒绝外发。视觉能力与上下文上限由 LLM 适配器解析。
+
+在通用 Agent 中注册 `@hua/tool-reference`。先 `reference_attach` 绑定分镜，`reference_sample` 本地采样。只有 `reference_analyze` 需要花费审批。Host 用 Session ID 和调用 ID 生成请求键，核对采样、报价、外发内容和额度来源后提交。用 `reference_cancel` 取消，按已确认金额显示用量。
+
+`reference_read` 无参数列出绑定，传绑定 ID 读取分镜，另传运行 ID 查看候选。每页最多五镜，长字段用 `truncated` 标记，按 `shotId` 读取完整一镜。`reference_save` 校验版本并一次写入编辑，`reference_detach` 解除绑定并保留分镜。
+
+Host 登记运行时保存发起会话、模型和额度来源。每批外发前仍核对原片权限。运行结束或启动对账时，按运行 ID 将已确认用量一次计入原会话预算，包含撤权或作业中断前已完成的批次，以及已发送但输出无法解析的批次。失败批次的缺口以 Host 保存的时间和批号为准。

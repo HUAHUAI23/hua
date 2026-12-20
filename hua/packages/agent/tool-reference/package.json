@@ -1,0 +1,57 @@
+{
+  "name": "@hua/tool-reference",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json",
+    "./host": {
+      "types": "./lib/types/host.d.ts",
+      "default": "./lib/types/host.js"
+    }
+  },
+  "files": [
+    "lib/**/*.js",
+    "lib/**/*.d.ts",
+    "lib/**/*.d.ts.map",
+    "src"
+  ],
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-agent-loop-testkit": "workspace:~",
+    "@deepseek-ai/dsh-jobs": "workspace:~",
+    "@deepseek-ai/dsh-llm": "workspace:~",
+    "@deepseek-ai/dsh-session": "workspace:~",
+    "@deepseek-ai/dsh-session-persistence-jsonl": "workspace:~",
+    "@deepseek-ai/dsh-tool-testkit": "workspace:~",
+    "@hua/db": "workspace:~",
+    "@hua/media-store": "workspace:~",
+    "@hua/canvas-yjs": "workspace:~",
+    "@hua/policy": "workspace:~",
+    "@deepseek-ai/dsh-attachment": "workspace:~",
+    "@deepseek-ai/dsh-user-approval": "workspace:~"
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh-brand": "workspace:~",
+    "@deepseek-ai/dsh-error": "workspace:~",
+    "@deepseek-ai/dsh-tools": "workspace:~",
+    "@deepseek-ai/schemastery": "workspace:~",
+    "@hua/agent-kit": "workspace:~",
+    "@hua/canvas": "workspace:~",
+    "@hua/connections": "workspace:~",
+    "@hua/contracts": "workspace:~",
+    "@hua/documents": "workspace:~",
+    "@hua/ids": "workspace:~",
+    "@hua/reference-video": "workspace:~",
+    "@hua/reference-video-local": "workspace:~",
+    "zod": "4.6.6",
+    "@hua/usage": "workspace:~"
+  }
+}

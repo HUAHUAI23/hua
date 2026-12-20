@@ -1,0 +1,21 @@
+{
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": { "rootDir": "src", "outDir": "lib/types" },
+  "include": ["src"],
+  "references": [
+    { "path": "../../../../vendor/cordis" },
+    { "path": "../../../../vendor/schemastery" },
+    { "path": "../../../../packages/util/brand" },
+    { "path": "../../../../packages/util/error" },
+    { "path": "../../../../packages/core/tools" },
+    { "path": "../agent-kit" },
+    { "path": "../../generation/usage" },
+    { "path": "../../canvas/canvas" },
+    { "path": "../../connections/connections" },
+    { "path": "../../foundation/contracts" },
+    { "path": "../../foundation/ids" },
+    { "path": "../../content/documents" },
+    { "path": "../../content/reference-video" },
+    { "path": "../../content/reference-video-local" }
+  ]
+}

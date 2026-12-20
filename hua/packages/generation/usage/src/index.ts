@@ -5,7 +5,7 @@ import { lastAssistantStreamChunk } from '@deepseek-ai/dsh-llm/assistant-stream'
 import type { Session, SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { ConnectionId, GenTaskId } from '@hua/ids'
-import type {} from '@hua/db'
+import type { SqliteSession } from '@hua/db'
 import type {} from '@hua/gen-tasks'
 import { uuidv7 } from '@hua/ids'
 import { z } from 'zod'
@@ -162,15 +162,20 @@ function recordLlmUsage(ctx: Context, session: Session, event: SessionEvent): vo
 
 /** Persist an event idempotently so retried listeners do not double count. */
 export function recordUsage(ctx: Context, input: UsageRecordInput): void {
+  ctx.huaDb.transaction(db => { recordUsageInTransaction(db, input) })
+}
+
+/** 在调用方的写事务中按 callRef 去重，使运行终态和用量一起提交。 */
+export function recordUsageInTransaction(db: SqliteSession, input: UsageRecordInput): void {
   const createdAt = input.createdAt ?? Date.now()
-  ctx.huaDb.transaction(db => db.run(`
+  db.run(`
     INSERT INTO usage_records (id, call_ref, operation, session_id, task_id, connection_id, source, model_key, currency, metric, quantity, cost_ref, latency_ms, outcome, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(call_ref) DO NOTHING`, [
     uuidv7(), input.callRef, input.operation ?? null, input.sessionId ?? null, input.taskId ?? null,
     input.connectionId ?? null, input.source, input.modelKey, input.currency ?? null,
     input.metric, input.quantity, input.costRef ?? null, input.latencyMs, input.outcome, createdAt,
-  ]))
+  ])
 }
 
 /** Typert endpoints for usage summaries. */
