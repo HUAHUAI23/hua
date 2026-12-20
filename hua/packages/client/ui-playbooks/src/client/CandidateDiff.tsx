@@ -43,7 +43,7 @@ export function CandidateDiff({ session, id, saved, actions, t }: {
     },
   })
   const data = query.data
-  return <details onToggle={event => expand(event.currentTarget.open)}>
+  return <details onToggle={event => { expand(event.currentTarget.open) }}>
     <summary className={styles.detailStepButton}>{t('chainDiff')}</summary>
     {query.isFetching ? <p role="status">{t('detailLoading')}</p> : query.isError
       ? <p role="alert">{t('draftError')} <button type="button" className={styles.secondaryButton}

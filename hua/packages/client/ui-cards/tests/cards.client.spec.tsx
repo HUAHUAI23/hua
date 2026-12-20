@@ -260,7 +260,7 @@ function review(chain: string, application: string, details: object, running = f
           usage: { amount: 3, currency: 'CNY' },
         },
       }
-      if (!signal.aborted) await new Promise(resolve => signal.addEventListener('abort', resolve))
+      if (!signal.aborted) await new Promise(resolve => { signal.addEventListener('abort', resolve) })
     },
   }
   const input = { ...props, sessionId: 'session', actions, toolName: 'chain_read', block: { meta: { presentationMeta: meta } } }

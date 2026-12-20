@@ -42,8 +42,8 @@ export function ChainCard({ meta, session, actions, t }: Props) {
   return <section className={css.card} data-card-kind="chain">
     <header><strong>{meta.chain}</strong>{'status' in meta ? t(status[meta.status]) : t('chainApplied')}</header>
     {'progress' in meta && <small>{meta.status === 'running' && meta.stage !== 'running' && t(meta.stage === 'repair' ? 'chainRepair' : 'statusQueued') + ' · '}{meta.progress.completed}/{meta.progress.total}</small>}
-    {estimate && <small>{t('estimateLabel', { amount: estimate.amount + ' ' + estimate.currency })}</small>}
-    {usage && <small>{t('plyUsed', { amount: usage.amount + ' ' + usage.currency })}</small>}
+    {estimate && <small>{t('estimateLabel', { amount: `${estimate.amount} ${estimate.currency}` })}</small>}
+    {usage && <small>{t('plyUsed', { amount: `${usage.amount} ${usage.currency}` })}</small>}
     {'application' in meta && meta.application !== 'direct' && <p>{t(meta.application === 'playbook' ? 'chainPly' : 'chainReport')}</p>}
     {meta.schema === 'hua.chain.run.v1' && meta.watchSegments?.map((s, i) => <small key={i}>{s.mediaId} · {s.fromMs}–{s.toMs} ms</small>)}
     {meta.schema === 'hua.chain.read.v1' && <>
@@ -51,7 +51,7 @@ export function ChainCard({ meta, session, actions, t }: Props) {
       {meta.blockedShotIds.map(id => <p key={id}>{id} · {t('chainBlocked')}</p>)}
     </>}
     {meta.schema === 'hua.chain.apply.v1' && <p>{meta.receipt.kind} · {
-      meta.receipt.kind === 'document' ? meta.receipt.documentId + ' v' + meta.receipt.version
+      meta.receipt.kind === 'document' ? `${meta.receipt.documentId} v${meta.receipt.version}`
         : meta.receipt.kind === 'asset' ? meta.receipt.refKey
           : meta.receipt.kind === 'style' ? meta.receipt.id : meta.receipt.result.canvasId
     }</p>}
@@ -111,7 +111,7 @@ function Review({ meta, session, actions, t }: Props & { meta: Exclude<ChainMeta
     void perform(task)
   }
   const locations = candidate?.chain === 'review' ? candidate.shots.map(s => s.shotId)
-    : candidate?.chain === 'watch' ? candidate.observations.map(s => s.mediaId + ' · ' + s.fromMs + '–' + s.toMs + ' ms') : []
+    : candidate?.chain === 'watch' ? candidate.observations.map(s => `${s.mediaId} · ${s.fromMs}–${s.toMs} ms`) : []
   const receipts = outcome?.receipts ?? []
   return <article>
     <strong>{t(status[run.status])} · {run.progress.completed}/{run.progress.total}</strong>
@@ -120,7 +120,7 @@ function Review({ meta, session, actions, t }: Props & { meta: Exclude<ChainMeta
       {run.application !== 'playbook' && <button type="button" disabled={pending}
         onClick={() => { submit(() => actions.cancelChain(session, id)) }}>{t('cancelTask')}</button>}
     </>}
-    {outcome && <small>{t('plyUsed', { amount: outcome.usage.amount + ' ' + outcome.usage.currency })}</small>}
+    {outcome && <small>{t('plyUsed', { amount: `${outcome.usage.amount} ${outcome.usage.currency}` })}</small>}
     {outcome && 'errorCode' in outcome && <p role="alert">{outcome.errorCode}</p>}
     {outcome?.diagnostics.map((d, i) => <p key={i}>{d.shotId} {d.code} · {d.message}</p>)}
     {candidate && 'content' in candidate && <>
@@ -131,7 +131,7 @@ function Review({ meta, session, actions, t }: Props & { meta: Exclude<ChainMeta
     {candidate?.chain === 'storyboard' && candidate.shots.map(shot =>
       <small key={shot.shotId}>{shot.shotId} · {shot.durationSeconds} s · {shot.body}</small>)}
     {candidate?.chain === 'style' && <p>{candidate.profile.summary}</p>}
-    {locations.length > 1 && <label>{t('locate')} <select value={position} onChange={event => select(event.target.value)}>
+    {locations.length > 1 && <label>{t('locate')} <select value={position} onChange={event => { select(event.target.value) }}>
       <option value="">{t('chainAll')}</option>
       {locations.map((location, i) => <option key={i} value={i}>{location}</option>)}
     </select></label>}
