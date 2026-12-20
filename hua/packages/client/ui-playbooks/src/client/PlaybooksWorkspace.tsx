@@ -395,6 +395,7 @@ function PlaybooksWorkspaceInner({
             <ScriptDetailShell
               key={JSON.stringify([activeScope.kind, activeScope.id, activeCanvas?.id, openedScript.id])}
               canvasId={activeCanvas?.id}
+              sessionId={activeSession?.sessionId}
               actions={actions}
               initialFocus={openedScript.position}
               initialTitle={openedScript.title}
