@@ -36,7 +36,7 @@ export function useMediaImport(
     }
   }, [canvasId])
 
-  async function ingest(files: File[], point = anchor.current ?? pointAt(), audioOnly = false) {
+  async function ingest(files: File[], point = anchor.current ?? pointAt(), audioOnly = false, replace?: (media: LocalUploadMedia) => Promise<void>) {
     if (disabled || active.current || !point || !files.length) return
     focus()
     const controller = new AbortController()
@@ -66,11 +66,16 @@ export function useMediaImport(
           continue
         }
         controller.signal.throwIfAborted()
+        const named = { ...media, name: file.name.trim() || media.mediaObjectId }
+        if (replace) {
+          await replace(named)
+          break
+        }
         const { w, h } = nodeSize({ nodeType: 'local_upload', media }, defaultSize)
         // Only the first successful upload is centered on the drop point.
         const x = row?.x ?? point.x - w / 2
         const y = row?.top ?? point.y - h / 2
-        const created = await create({ ...media, name: file.name.trim() || media.mediaObjectId }, { x, y })
+        const created = await create(named, { x, y })
         if (!created) {
           failure ??= 'mediaWriteFailed'
           continue

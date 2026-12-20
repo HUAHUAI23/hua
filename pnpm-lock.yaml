@@ -2953,6 +2953,9 @@ importers:
       '@hua/media-store':
         specifier: workspace:~
         version: link:../../media/media-store
+      '@hua/story-assets':
+        specifier: workspace:~
+        version: link:../../content/story-assets
       '@xyflow/react':
         specifier: 12.10.0
         version: 12.10.0(@types/react@19.3.2)(immer@10.2.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)

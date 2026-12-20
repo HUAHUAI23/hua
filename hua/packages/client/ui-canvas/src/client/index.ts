@@ -6,6 +6,7 @@ import type {} from '@hua/ui-layout/client'
 import type {} from '@hua/ui-media/client'
 import type {} from '@hua/canvas-yjs/remote'
 import type {} from '@hua/documents/remote'
+import type {} from '@hua/story-assets/remote'
 import type { DocumentId, DocumentScope } from '@hua/documents/types'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import imageRemote from '@hua/ui-canvas/remote'
@@ -346,6 +347,19 @@ const en = {
   addLocalUploadHint: 'Upload an image, video or audio file as a reusable source node.', addTextHint: 'Add a note to the canvas.',
   addNodeGroupHint: 'Organize nodes and run only the ones you choose, without automatic follow-up.',
   addFlowGroupHint: 'Run the group from start to finish, following its connections automatically.',
+  viewHistory: 'View task history', closeHistory: 'Close history', historyTitle: 'Task history', historyMore: 'Load more',
+  historyHint: 'Show the latest successful output automatically.', historyFailed: 'Could not load task history.',
+  fullscreen: 'View fullscreen', noPreview: 'No media to preview', replaceMedia: 'Replace media',
+  saveAsset: 'Save to story assets', savedAsset: 'Saved to story assets', assetHint: 'Save this image for reuse in this canvas or project.',
+  imageOnly: 'Story assets support images only.', assetName: 'Name', assetType: 'Category', assetDescription: 'Description',
+  assetCharacter: 'Character', assetScene: 'Scene', assetProp: 'Prop', saveImage: 'Save', savingImage: 'Saving…',
+  assetFailed: 'Could not save the image. Check the name and try again.', assetPartial: 'Asset created. Retry to attach the image.',
+  fitContents: 'Fit to contents', runMode: 'Run mode', flowMode: 'Follow connections', manualMode: 'Run individually',
+  flowHint: 'Run only the nodes in this group, following connections and completing dependencies first.',
+  manualHint: 'Only the node you start will run. Prepare its references first.',
+  nestedMode: 'Move this group out of its parent or remove nested groups before switching modes.',
+  groupRebuilt: 'Group rebuilt. References in drafts and sent messages have expired. Remove the old reference and use “Send to Agent” again.',
+  busyMode: 'Wait for the group to finish before switching modes.',
   nodeActions: 'Node actions', copyNodes: 'Copy', duplicateNodes: 'Duplicate', downloadNode: 'Download original', detachNode: 'Remove from group', runNodeAction: 'Run node', copiedNodes: 'Nodes copied',
   deleteNodes: 'Delete', nodesRemoved: 'Nodes deleted', undoRemoval: 'Undo',
   undoImage: 'Undo creation', preview: 'Node preview', temporary: 'Preview drafts are temporary', noModel: 'No image model available.', close: 'Close', image: 'Generate image', upload: 'Upload',
@@ -532,6 +546,19 @@ const zh: Record<keyof typeof en, string> = {
   addLocalUploadHint: '上传图片、视频或音频，作为可复用的输入节点。', addTextHint: '在画布上添加备注。',
   addNodeGroupHint: '整理节点，点击哪个就运行哪个，不自动接续。',
   addFlowGroupHint: '运行整组时，从起点到终点，按连线自动接续。',
+  viewHistory: '查看任务历史', closeHistory: '关闭历史', historyTitle: '任务历史', historyMore: '加载更多',
+  historyHint: '自动显示最近一次成功生成的结果', historyFailed: '无法读取任务历史',
+  fullscreen: '全屏查看', noPreview: '暂无可预览的媒体', replaceMedia: '替换媒体',
+  saveAsset: '保存到故事资产', savedAsset: '已保存到故事资产', assetHint: '保存当前图片，供本画布或所属项目复用',
+  imageOnly: '故事资产仅支持保存图片', assetName: '名称', assetType: '类别', assetDescription: '描述',
+  assetCharacter: '角色', assetScene: '场景', assetProp: '道具', saveImage: '保存', savingImage: '保存中…',
+  assetFailed: '无法保存图片，请检查名称后重试', assetPartial: '已创建资产，请重试以添加图片',
+  fitContents: '适应内容', runMode: '运行方式', flowMode: '按连线运行', manualMode: '单独运行',
+  flowHint: '只运行本组内的节点，按连线从起点执行到终点，先完成组内依赖的步骤。',
+  manualHint: '点击哪个节点就运行哪个，其他节点不会自动跟着运行。请先准备好参考图。',
+  nestedMode: '请先移出外层分组或解散内部子分组，再切换运行方式',
+  groupRebuilt: '组已重建，草稿和已发消息中的旧引用已失效。请删除草稿中的旧引用，再用「交给 Agent」重新引用',
+  busyMode: '本组正在运行，完成后可以切换运行方式',
   nodeActions: '节点操作', copyNodes: '复制', duplicateNodes: '创建副本', downloadNode: '下载原文件', detachNode: '移出组', runNodeAction: '运行节点', copiedNodes: '已复制节点',
   deleteNodes: '删除', nodesRemoved: '已删除节点', undoRemoval: '撤销',
   undoImage: '撤销新建', preview: '节点预览', temporary: '预览草稿仅本次有效', noModel: '暂无可用的图片模型。', close: '关闭', image: '生成图片', upload: '上传',
@@ -715,6 +742,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 declare module '@deepseek-ai/cordis' {
   interface Context {
     canvasNodeUi: CanvasNodeUiService
+    'remote.storyAssets': Context['remote']['storyAssets']
   }
   interface Events {
     /**
@@ -933,6 +961,27 @@ function register(ctx: Context) {
           : {}),
       }).then(unwrap)
     },
+    assets: {
+      async create(canvasId, type, name, description) {
+        const canvas = (await ctx.remote.canvas.list().then(unwrap)).items.find(item => item.id === canvasId)
+        if (!canvas) throw new Error('HUA_CANVAS_NOT_FOUND')
+        const remote = ctx.get('remote.storyAssets')
+        if (!remote) throw new Error('HUA_ASSET_UNAVAILABLE')
+        const asset = await remote.upsert(
+          canvas.projectId ? { kind: 'project', id: canvas.projectId } : { kind: 'canvas', id: canvasId },
+          { name, type, createOnly: true, ...(description && { description }) },
+        ).then(unwrap)
+        return asset.defaultVariantId
+      },
+      async attach(variantId, mediaId) {
+        const remote = ctx.get('remote.storyAssets')
+        if (!remote) throw new Error('HUA_ASSET_UNAVAILABLE')
+        await remote.addImage(variantId, { mediaId, isPrimary: true }).then(unwrap)
+      },
+    },
+    nodeHistory: (canvasId, nodeId) => ctx.remote.canvasImages.nodeHistory({ canvasId, nodeId }).then(unwrap),
+    changeGroupMode: (canvasId, groupId, kind) => ctx.remote.canvasImages.changeGroupMode({ canvasId, groupId, kind }).then(unwrap),
+    replaceUpload: (canvasId, nodeId, media) => ctx.remote.canvasImages.replaceUpload({ canvasId, nodeId, media }).then(unwrap),
     groupNodes: (canvasId, nodeIds, kind) => ctx.remote.canvasImages.groupNodes({ canvasId, nodeIds, kind }).then(unwrap),
     ungroupNode: (canvasId, groupId) => ctx.remote.canvasImages.ungroupNode({ canvasId, groupId }).then(unwrap),
     connectEdge: (canvasId, edge) => ctx.remote.canvasImages.connectEdge({ canvasId, edge }).then(unwrap),

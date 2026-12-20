@@ -48,6 +48,7 @@
     "@hua/flows": "workspace:~",
     "@hua/gen-tasks": "workspace:~",
     "@hua/generation": "workspace:~",
+    "@hua/story-assets": "workspace:~",
     "@hua/media-store": "workspace:~",
     "zod": "4.6.6"
   },

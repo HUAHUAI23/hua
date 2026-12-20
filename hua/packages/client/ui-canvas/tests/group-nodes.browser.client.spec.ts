@@ -72,7 +72,8 @@ import { Surface } from ${JSON.stringify(surfacePath)}
 const h = React.createElement
 
 const dict = {
-  preview: '节点预览', add: '添加文本', title: '文本', fit: '适应视图',
+  preview: '节点预览', add: '添加文本', title: '文本', fit: '适应视图', newNode: '新建节点', synced: '已同步',
+  nodeActions: '节点操作', fitContents: '适应内容', runMode: '运行方式', flowMode: '按连线运行', manualMode: '单独运行',
   loading: '正在打开画布…', empty: '添加文本节点以开始创作。',
   offline: '画布连接已断开。', retry: '重新连接', failed: '无法保存更改。',
   input: '新节点文本', zoomIn: '放大', zoomOut: '缩小',
@@ -499,7 +500,7 @@ describe('canvas flow_group and node_group browser flow', () => {
         }
         bridge.setNextRunGroupError({ code: 'HUA_FLOW_CYCLE_DETECTED', message: 'HUA_FLOW_CYCLE_DETECTED' })
       })
-      await page.click(`[data-group-id="${ids.flowGroupId}"] [data-action="run-group"]`)
+      await page.click(`[data-node-toolbar="${ids.flowGroupId}"] button[aria-label="运行整组"]`)
       await page.waitForSelector(`[data-group-id="${ids.flowGroupId}"] [data-group-error="true"]`, { timeout: 5000 })
       await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => { resolve() }))))
 
@@ -639,9 +640,9 @@ describe('canvas flow_group and node_group browser flow', () => {
       expect(expandedFlow?.wrapperHeight ?? 0).toBeGreaterThan(300)
       expect(expandedNode?.wrapperHeight ?? 0).toBeGreaterThan(300)
 
-      // Directly collapse both flow_group and node_group.
-      await page.click(`[data-group-id="${ids.flowGroupId}"] [data-action="toggle-collapse"]`)
+      // Compare the same selected flow group before and after its warning clears.
       await page.click(`[data-group-id="${ids.nodeGroupId}"] [data-action="toggle-collapse"]`)
+      await page.click(`[data-group-id="${ids.flowGroupId}"] [data-action="toggle-collapse"]`)
       await page.waitForSelector(`[data-group-id="${ids.flowGroupId}"][data-group-collapsed="true"]`, { timeout: 5000 })
       await page.waitForSelector(`[data-group-id="${ids.nodeGroupId}"][data-group-collapsed="true"]`, { timeout: 5000 })
       await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => { resolve() }))))

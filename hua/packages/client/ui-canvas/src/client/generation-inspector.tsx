@@ -1,4 +1,4 @@
-import { ToolbarRun } from './node-toolbar.tsx'
+import { IconChevronDownOutlineRegular, IconLoadingOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 /** Dynamic ModelSpec inspector panel with Run and Cancel actions for video and image generation nodes. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -82,6 +82,7 @@ export function GenerationNodeInspector({
   flows,
   onChangeNode,
   onOpenMedia,
+  hasDownstream,
 }: CanvasInspectorProps) {
   const [submitting, setSubmitting] = useState(false)
   const [cancelling, setCancelling] = useState(false)
@@ -314,7 +315,7 @@ export function GenerationNodeInspector({
     })
   }
 
-  const handleRun = async () => {
+  const handleRun = async (downstream = false) => {
     if (!canRun || !flows) return
     const targetId = id
     const runtimeBeforeSubmit = runtimeRef.current
@@ -333,7 +334,9 @@ export function GenerationNodeInspector({
           return
         }
       }
-      const runHandle = await flows.run({ nodeId: targetId })
+      const runHandle = downstream && flows.runDownstream
+        ? await flows.runDownstream({ nodeId: targetId })
+        : await flows.run({ nodeId: targetId })
       if (activeNodeIdRef.current === targetId) {
         const latest = runtimeRef.current
         const supersededByLatest = Boolean(
@@ -387,7 +390,6 @@ export function GenerationNodeInspector({
 
   return (
     <aside className={css.inspector} data-testid="generation-node-inspector" data-node-type={data.nodeType}>
-      <ToolbarRun id={id} label={t('runNodeAction')} disabled={!canRun} form={`run-${id}`} />
       <header className={css.inspectorHeader}>
         <strong>{data.title}</strong>
       </header>
@@ -520,6 +522,9 @@ export function GenerationNodeInspector({
         )}
 
         <div className={css.inspectorActions}>
+          {busy && <button type="button" disabled className={css.run} aria-label={t('running')}>
+            <IconLoadingOutlineRegular size={18} />
+          </button>}
           {busy ? (
             <button
               type="button"
@@ -547,11 +552,25 @@ export function GenerationNodeInspector({
               <button
                 type="submit"
                 className={css.run}
+                aria-label={t('run')}
+                title={t('runNodeAction')}
                 data-testid="node-run-button"
                 disabled={!canRun}
               >
-                {t('run')}
+                <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 19V5M5 12l7-7 7 7" />
+                </svg>
               </button>
+              {hasDownstream && flows?.runDownstream && <>
+                <button type="button" aria-label={t('rerunDownstream')} className={css.runOptions}
+                  disabled={!canRun} popoverTarget={`run-options-${id}`}><IconChevronDownOutlineRegular size={14} /></button>
+                <div id={`run-options-${id}`} popover="auto" className={css.runMenu}>
+                  <button type="button" disabled={!canRun} onClick={event => {
+                    event.currentTarget.parentElement?.hidePopover()
+                    void handleRun(true)
+                  }}>{t('rerunDownstream')}</button>
+                </div>
+              </>}
             </>
           )}
         </div>

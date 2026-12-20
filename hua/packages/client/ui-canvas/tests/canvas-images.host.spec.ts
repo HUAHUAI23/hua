@@ -2188,3 +2188,27 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     expect(() => host.runDownstream({ canvasId, nodeId: nodeA })).toThrow(/HUA_FLOW_CYCLE_DETECTED/)
   })
 })
+
+it('regroups members atomically and refuses nested conversions', async () => {
+  const ctx = new Context()
+  const { database, cleanup } = openTestDatabase()
+  onTestFinished(cleanup)
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  ctx.provide('huaDb', database)
+  await ctx.plugin(canvasYjs)
+  const host = new CanvasImages(ctx)
+  const canvasId = ctx.canvas.create({ title: 'Group mode' }).id
+  const origin = { author: 'person', clientId: 'local' } as const
+  const { created } = ctx.canvas.apply(canvasId, [
+    { op: 'add_node', tempId: 'member', node: { nodeType: 'text', title: 'A' } },
+    { op: 'group', tempId: 'group', kind: 'node_group', title: 'B', nodeIds: [], memberTempIds: ['member'] },
+  ], origin)
+  const { nodeId: groupId } = host.changeGroupMode({ canvasId, groupId: created.group!, kind: 'flow_group' })
+  expect(groupId).not.toBe(created.group)
+  const { nodes } = ctx.canvas.read(canvasId)
+  expect(nodes.find(node => node.id === groupId)?.data).toEqual({ nodeType: 'flow_group', title: 'B' })
+  expect(nodes.find(node => node.id === created.member)?.frame.parentId).toBe(groupId)
+  const outer = ctx.canvas.apply(canvasId, [{ op: 'group', tempId: 'outer', kind: 'node_group', nodeIds: [groupId] }], origin)
+  expect(() => host.changeGroupMode({ canvasId, groupId, kind: 'node_group' })).toThrow('Cannot change group mode')
+  expect(() => host.changeGroupMode({ canvasId, groupId: outer.created.outer!, kind: 'flow_group' })).toThrow('Cannot change group mode')
+})

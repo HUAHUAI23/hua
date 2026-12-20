@@ -1,5 +1,6 @@
-import { ToolbarRun } from './node-toolbar.tsx'
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { isBusyRuntimeState } from './node-runtime.ts'
+import { GroupActions, RunSlot } from './node-toolbar.tsx'
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CanvasNode, GenTaskStatus } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
 import { localizeGenerationError } from './generation-inspector.tsx'
@@ -182,10 +183,11 @@ const GroupContainerCard = memo(function GroupContainerCard({
   const chromeRef = useRef<HTMLDivElement>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [confirmedUnknownSignature, setConfirmedUnknownSignature] = useState<string | undefined>(undefined)
+  const hasToolbar = useContext(RunSlot)?.id === id
   const isFlowGroup = node.data.nodeType === 'flow_group'
   const runnableIds = useMemo(
-    () => (isFlowGroup ? groupMembers.filter(isRunnableGroupMember).map(member => member.id) : []),
-    [groupMembers, isFlowGroup],
+    () => groupMembers.filter(isRunnableGroupMember).map(member => member.id),
+    [groupMembers],
   )
   const memberRuntimes = useMemberRuntimes(runnableIds, getMemberRuntime, subscribeMemberRuntime)
   const summary = useMemo(
@@ -331,7 +333,9 @@ const GroupContainerCard = memo(function GroupContainerCard({
       data-group-status={summary.status}
       data-selected={selected ? 'true' : 'false'}
     >
-      {isFlowGroup && selected && <ToolbarRun id={id} label={t('runGroup')} disabled={!canRunGroup} run={handleRunGroup} />}
+      {selected && <GroupActions id={id} flow={isFlowGroup} canRun={canRunGroup} t={t}
+        busy={isBusy || memberRuntimes.some(isBusyRuntimeState)} run={handleRunGroup} ungroup={onUngroup}
+        nested={Boolean(node.frame.parentId) || groupMembers.some(member => member.data.nodeType === 'flow_group')} />}
       <div ref={chromeRef} className={css.groupChrome} data-group-chrome="true">
         <header className={css.groupHeader} data-group-header="true">
         <button
@@ -392,7 +396,7 @@ const GroupContainerCard = memo(function GroupContainerCard({
                     {t('confirmUnknownRetry')}
                   </button>
                 )}
-                <button
+                {!hasToolbar && <button
                   type="button"
                   className={`${css.groupActionButton} ${css.groupRunButton}`}
                   data-action="run-group"
@@ -405,11 +409,11 @@ const GroupContainerCard = memo(function GroupContainerCard({
                   onClick={() => { void handleRunGroup() }}
                 >
                   {t('runGroup')}
-                </button>
+                </button>}
               </>
             )
           )}
-          {onUngroup && (
+          {onUngroup && !hasToolbar && (
             <button
               type="button"
               className={css.groupActionButton}

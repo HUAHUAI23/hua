@@ -28,6 +28,9 @@
       "path": "../../canvas/canvas-yjs"
     },
     {
+      "path": "../../content/story-assets"
+    },
+    {
       "path": "../../content/documents"
     },
     {
