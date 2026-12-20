@@ -4,7 +4,7 @@ import { IconCloseOutlineRegular, IconFolderOpenOutlineRegular, IconPlusOutlineR
 import { LocalUploadMediaSchema, type CanvasNode, type MediaSlotItem, type MediaSlotName } from '@hua/contracts'
 import { newSlotItemId, type MediaObjectId } from '@hua/ids'
 import { CANVAS_UPLOAD_PATH, type ModelMediaCapabilities } from '../types.ts'
-import { mediaSlotsForNodeType, sourceMediaKindOf } from './connection-policy.ts'
+import { mediaSlotsForNodeType, remainingMediaInputs, sourceMediaKindOf } from './connection-policy.ts'
 import type { CanvasComposerProps } from './node-registry.ts'
 import { resolveEffectiveMediaId } from './version-gallery-model.ts'
 import css from './surface.module.css'
@@ -34,31 +34,27 @@ export function useMediaSlots(
   const picker = useRef<HTMLInputElement>(null)
   const dialog = useRef<HTMLDialogElement>(null)
   const active = useRef<AbortController | undefined>(undefined)
-  const current = useRef(data)
-  current.current = data
   useEffect(() => () => { active.current?.abort() }, [])
 
   const slots = data?.mediaSlots ?? {}
   const type = props.node.data.nodeType
   const continuation = edges.some(edge => edge.target === props.id && edge.kind === 'continuation')
   const allowed = mediaSlotsForNodeType(type, capabilities).filter(item => !continuation || item.slot !== 'firstFrame')
-  const visible = mediaSlotsForNodeType(type).filter(item =>
-    allowed.some(option => item.slot === option.slot) || slots[item.slot]?.length)
-  const invalid = visible.some(item => {
-    const option = allowed.find(candidate => candidate.slot === item.slot)
-    return !option || (slots[item.slot]?.length ?? 0) > (option.maxItems ?? Infinity)
-  })
+  const remaining = remainingMediaInputs(allowed, slots, capabilities, nodes, continuation)
+  const current = useRef({ data, remaining })
+  current.current = { data, remaining }
+  const visible = mediaSlotsForNodeType(type).filter(item => remaining.has(item.slot) || slots[item.slot]?.length)
+  const invalid = visible.some(item => (remaining.get(item.slot) ?? -1) < 0)
   const descriptor = visible.find(item => item.slot === selected) ?? visible.find(item => slots[item.slot]?.length) ?? visible[0]
   if (!descriptor || !data) return { invalid, uploading, content: null, handlers: {} }
 
   const { slot, kind } = descriptor
-  const option = allowed.find(item => item.slot === slot)
   const items = ordered(slots[slot])
-  const full = !option || items.length >= (option.maxItems ?? Infinity)
+  const full = (remaining.get(slot) ?? 0) <= 0
   const disabled = busy || props.disabled || uploading || !onChangeNode
   const label = t(descriptor.labelKey)
   function save(next: MediaSlotItem[]) {
-    const latest = current.current
+    const latest = current.current.data
     if (!latest) return
     const { [slot]: _previous, ...rest } = latest.mediaSlots
     const mediaSlots: MediaData['mediaSlots'] = rest
@@ -68,9 +64,9 @@ export function useMediaSlots(
   }
   function add(mediaObjectId: MediaObjectId) {
     if (disabled || full) return
-    const latest = current.current
+    const latest = current.current.data
     const existing = ordered(latest?.mediaSlots[slot])
-    if (!latest || latest.model !== data?.model || existing.length >= (option?.maxItems ?? Infinity)) {
+    if (!latest || latest.model !== data?.model || (current.current.remaining.get(slot) ?? 0) <= 0) {
       setError(t('connectionSlotLimit'))
       return
     }
@@ -184,12 +180,12 @@ export function useMediaSlots(
             if (file) void upload(file)
           }} />
         <div className={css.slotButtons}>
-        <button className={css.addSlot} type="button" disabled={disabled || full} onClick={() => picker.current?.click()}>
-          <IconPlusOutlineRegular size={18} />{t('upload')}
-        </button>
-        <button className={css.addSlot} type="button" disabled={disabled || full || loading} onClick={() => { void pick() }}>
-          <IconFolderOpenOutlineRegular size={18} />{t('assetPicker')}
-        </button>
+          <button className={css.addSlot} type="button" disabled={disabled || full} onClick={() => picker.current?.click()}>
+            <IconPlusOutlineRegular size={18} />{t('upload')}
+          </button>
+          <button className={css.addSlot} type="button" disabled={disabled || full || loading} onClick={() => { void pick() }}>
+            <IconFolderOpenOutlineRegular size={18} />{t('assetPicker')}
+          </button>
         </div>
       </>}
     </div>
