@@ -40,3 +40,25 @@ export type ComposeReply =
   | { kind: 'validated'; durationMs: number; requiredBytes: number }
   | { kind: 'submitted'; taskId: string }
   | { kind: 'invalid'; issues: readonly ComposeIssue[] }
+
+/** 项目内的最近任务，成功时仅公开 MED 播放地址。 */
+export interface ComposeProgress {
+  taskId: string
+  statusVersion: number
+  status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
+  stage: 'check' | 'transcode' | 'join' | 'mix' | 'subtitle' | 'mux' | 'import'
+  completed: number
+  total: number
+  errorCode?: string
+  itemIndex?: number
+  previewUrl?: string
+}
+
+/** 仅在当前项目内订阅任务。 */
+export interface ComposeProject { projectId: ProjectId }
+
+/** 客户端不能指定输出路径或媒体。 */
+export interface ComposeTarget extends ComposeProject { taskId: string }
+
+/** 系统保存对话框的结果。 */
+export type ComposeSaveResult = 'saved' | 'cancelled'

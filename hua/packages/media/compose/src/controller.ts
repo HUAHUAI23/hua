@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { exportMovie } from './export.ts'
 import { ComposeError, ComposeTaskIdSchema } from './contract.ts'
 import { EditListSchema, type EditList } from './edl.ts'
-import type { ComposeDraft, ComposeScope, ComposeInput, ComposeIssue, ComposeReply } from './types.ts'
+import type { ComposeTarget, ComposeProject, ComposeSaveResult, ComposeProgress, ComposeDraft, ComposeScope, ComposeInput, ComposeIssue, ComposeReply } from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -81,13 +81,66 @@ export class ComposeController extends TypertRemoteService {
   }
 
   /**
-   * @param projectId - 任务所属项目。
-   * @param taskId - 已成功的任务。
+   * @param target - 当前项目。
+   * @returns 请求后的状态，运行中需等待终态事件。
+   */
+  @Remote
+  async cancel(target: ComposeTarget): Promise<string> {
+    const { projectId, taskId } = target
+    return (await this.ctx.compose.cancel(this.project(projectId), ComposeTaskIdSchema.parse(taskId))).status
+  }
+
+  /**
+   * @param target - 当前项目。
+   * @param signal - 取消订阅或断开连接时释放监听。
+   * @returns 每次订阅先补读，再按已提交事件合并刷新最近任务。
+   */
+  @Remote({ mode: 'stream' })
+  async *watch(target: ComposeProject, signal: AbortSignal): AsyncIterable<readonly ComposeProgress[]> {
+    const { projectId } = target
+    const id = this.project(projectId)
+    let dirty = true
+    let wake: (() => void) | undefined
+    const notify = () => { wake?.() }
+    const refresh = (event: { projectId: ProjectId; kind: string }) => {
+      if (event.projectId !== id || event.kind !== 'compose') return
+      dirty = true
+      notify()
+    }
+    const updated = this.ctx.on('hua/task/local-updated', refresh)
+    const settled = this.ctx.on('hua/task/local-settled', refresh)
+    const recovered = this.ctx.on('hua/task/local-recovered', refresh)
+    signal.addEventListener('abort', notify, { once: true })
+    try {
+      while (!signal.aborted) {
+        if (!dirty) {
+          await new Promise<void>(resolve => { wake = resolve })
+          wake = undefined
+          continue
+        }
+        dirty = false
+        yield this.ctx.compose.list(id, 20).map(({ taskId, statusVersion, status, progress, error, outputMediaId }) => ({
+          taskId, statusVersion, status, ...progress,
+          ...(error && { stage: error.stage, errorCode: error.code, itemIndex: error.itemIndex }),
+          ...(outputMediaId && { previewUrl: this.ctx.mediaStore.urlFor(outputMediaId) }),
+        }))
+      }
+    } finally {
+      signal.removeEventListener('abort', notify)
+      updated()
+      settled()
+      recovered()
+    }
+  }
+
+  /**
+   * @param target - 已成功的项目任务。
    * @param signal - 断开时取消未完成的复制。
    * @returns 用户确认后的保存结果。
    */
   @Remote
-  async save(projectId: ProjectId, taskId: string, signal: AbortSignal): Promise<'saved' | 'cancelled'> {
+  async save(target: ComposeTarget, signal: AbortSignal): Promise<ComposeSaveResult> {
+    const { projectId, taskId } = target
     const task = this.ctx.compose.get(this.project(projectId), ComposeTaskIdSchema.parse(taskId))
     if (task.status !== 'succeeded' || !task.outputMediaId) throw new ComposeError('HUA_COMPOSE_NOT_FOUND')
     const store = this.ctx.mediaStore
