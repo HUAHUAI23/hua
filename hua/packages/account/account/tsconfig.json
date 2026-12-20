@@ -11,6 +11,7 @@
     {
       "path": "../../../../vendor/cordis"
     },
+    { "path": "../../../../packages/util/brand" },
     {
       "path": "../../../../packages/util/error"
     },

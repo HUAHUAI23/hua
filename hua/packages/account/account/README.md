@@ -7,3 +7,7 @@ Host account service for Hua Desktop. It performs browser authorization with PKC
 The Host keeps access tokens in memory. Refresh tokens are passed only to the Desktop Main secure-storage provider and are never included in remote snapshots or logs. The generated `./remote` subpath is consumed by `@hua/ui-account`; `./types` exposes the token-free Client snapshot types.
 
 Session restoration checks for the encrypted refresh-token file before querying system secure storage. With no saved token, startup settles to `signed-out` without opening or probing the OS keychain; unavailable storage while reading or writing a saved token is reported in the account snapshot.
+
+Host 通过 `ctx.huaAccount.current()` 取得由 `/me` 确认的只读绑定。将原对象传给 `request(binding, operation, signal)` 读取账号、签名权益或余额，调用方负责解析响应。离线时绑定只供本地校验，退出、重新绑定或卸载会取消旧请求。两个方法均不发布为 RPC。CLD-0 的读取端点仍为 `state`。
+
+测试可用 `createFakeCloudAccess(respond)` 注入内存响应，通过 `bind`、`goOffline`、`clear` 切换身份和在线状态。fake 不读取凭据。
