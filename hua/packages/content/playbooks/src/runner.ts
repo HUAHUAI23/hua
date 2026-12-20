@@ -1,7 +1,9 @@
 /** 持久化的单步写作报价冻结与幂等启动服务：先在 SQLite 占位再派发 screenplay 链。 */
 import { isDeepStrictEqual } from 'node:util'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { ChainError, type ChainOutcome, type ChainRun, type Chains, type DocumentReceipt, type PlaybookChains } from '@hua/chains'
+import {
+  ChainError, type ChainOutcome, type ChainRun, type Chains, type ChainSettledEvent, type DocumentReceipt, type PlaybookChains,
+} from '@hua/chains'
 import type { TaskInitiator } from '@hua/contracts'
 import { uuidv7 } from '@hua/ids'
 import { createPlaybookCatalogCore, type PlaybookCatalogOptions } from './catalog.ts'
@@ -9,9 +11,9 @@ import type { PlaybookRunEvent, Playbooks } from './contract.ts'
 import { PlaybookError, type PlaybookErrorCode } from './errors.ts'
 import { sameBasis } from './history.ts'
 import { locate } from './positions.ts'
-import { mapRunError, quoteStep, runIdempotencyKey, samePosition } from './step-request.ts'
+import { isActiveRunState, mapRunError, quoteStep, runIdempotencyKey, samePosition } from './step-request.ts'
 import {
-  findActiveRun, findRunById, findRunByRequest, insertQueuedRun, toRunView, updateRunState,
+  findActiveRun, findRunById, findRunByRequest, insertQueuedRun, recoveryIds, toRunView, updateRunState,
   type RunRuntimeMeta, type StoredScriptRun,
 } from './stored-runs.ts'
 import type { Quote, QuoteId, RunId, RunState, RunView, Step } from './types.ts'
@@ -21,8 +23,8 @@ const MAX_CACHED_META = 1024
 
 /** Host 为单步写作运行服务注入数据库、DOC、CHN、审批与运行通知。 */
 export interface PlaybookRunnerOptions extends PlaybookCatalogOptions {
-  /** CHN 报价与只读运行核对入口。 */
-  readonly chains: Pick<Chains, 'estimate' | 'get' | 'outcome' | 'findByKey'>
+  /** CHN 报价、取消与只读运行核对入口。 */
+  readonly chains: Pick<Chains, 'estimate' | 'get' | 'outcome' | 'findByKey' | 'cancel'>
   /** 绑定 PLY 运行的派发与唯一应用入口。 */
   readonly playbookChains: Pick<PlaybookChains, 'run' | 'apply'>
   /** Host 对当前冻结报价的审批结果。 */
@@ -31,16 +33,14 @@ export interface PlaybookRunnerOptions extends PlaybookCatalogOptions {
   readonly origin: () => TaskInitiator
   /** CHN job 的 Host 所有者。 */
   readonly owner?: Parameters<PlaybookChains['run']>[2]
+  /** 仅由独占冷启动的 Host 在 CHN 完成恢复后启用，普通连接不抢占正在派发的运行。 */
+  readonly recoverOnStart?: boolean
   /** 已提交运行状态变更后的观察器。 */
   readonly onRun?: (event: PlaybookRunEvent) => void
 }
 
 /** 持久化的目录、检查点与单步估价/启动服务接口。 */
-export type PlaybookRunner = Pick<
-  Playbooks,
-  'publish' | 'listMethods' | 'method' | 'create' | 'list' | 'read' | 'handoff' | 'amend'
-  | 'estimate' | 'run' | 'reconcile' | 'decide'
->
+export type PlaybookRunner = Playbooks
 
 /**
  * 构建带 SQLite 持久化单步运行能力的工作台服务。
@@ -183,13 +183,35 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     }
   }
 
-  function reconcile(runId: RunId) {
+  function matchesDocument(chain: ChainRun, receipt: DocumentReceipt, run: StoredScriptRun, content: string): boolean {
+    if (receipt.runId !== chain.id) return false
+    const { target } = run
+    if (target.kind === 'create' ? receipt.version !== 1
+      : receipt.documentId !== target.documentId || receipt.version !== target.expectedVersion + 1) return false
+    try {
+      const drafts = options.documents.list(chain.scope, { kind: 'script' })
+      if (!drafts.some(doc => doc.id === receipt.documentId)) return false
+      const draft = options.documents.read(receipt.documentId, { version: receipt.version })
+      return draft.content === content && sameBasis(draft.basisRefs, run.materials)
+    } catch (cause) {
+      options.logger?.warn('Playbook receipt lookup failed', { runId: run.id, code: mapRunError(cause).code })
+      return false
+    }
+  }
+
+  type Trigger = 'manual' | 'cancel' | 'startup' | Pick<ChainSettledEvent, 'scope' | 'runId'>
+
+  function reconcile(runId: RunId, trigger: Trigger = 'manual'): RunView {
+    const cancel = trigger === 'cancel'
     const { run, scope } = authorizedRun(runId)
+    if (!isActiveRunState(run.state)) return runView(run)
+    if (cancel && run.state === 'awaiting_checkpoint') return runView(run)
+    if (cancel && (run.state === 'applying' || run.state === 'unknown' || run.state === 'queued')) {
+      throw new PlaybookError('HUA_PLY_BUSY', { runId })
+    }
     // 同步通知重入时由外层派发或采纳流程推进状态。重启后按幂等键或回执核对。
     if ((run.state === 'queued' && dispatching.has(run.id))
       || (run.state === 'applying' && applying.has(run.id))) return runView(run)
-    if (run.state === 'adopted' || run.state === 'rejected' || run.state === 'failed'
-      || run.state === 'cancelled' || run.state === 'interrupted') return runView(run)
     let chain: ChainRun | undefined
     try {
       chain = run.chainRunId
@@ -199,32 +221,56 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       const missingChain = run.chainRunId && cause instanceof ChainError && cause.code === 'HUA_CHAIN_RUN_NOT_FOUND'
       const error = mapRunError(cause)
       if (error.code === 'HUA_PLY_NOT_FOUND' && !missingChain) throw error
+      if (run.state === 'queued' && trigger !== 'startup') return runView(run)
+      return runView(uncertain(run))
     }
+    if (typeof trigger === 'object' && chain?.id !== trigger.runId) return runView(run)
     if (!chain) {
-      // 另一连接可能刚提交占位，还未派发。按键未找到链时不能抢先改写占位。
-      if (run.state === 'queued' && !run.chainRunId) return runView(run)
+      if (run.state === 'queued' && !run.chainRunId) {
+        if (trigger !== 'startup') return runView(run)
+        if (!run.dispatchStarted) return runView(updateRun(run, 'interrupted', { errorCode: 'HUA_PLY_CHAIN_FAILED' }))
+      }
       return runView(uncertain(run))
     }
     if (chain.application !== 'playbook' || chain.chain !== 'screenplay'
+      || (run.chainRunId && chain.id !== run.chainRunId)
       || chain.scope.kind !== scope.kind || chain.scope.id !== scope.id) {
-      return runView(uncertain(run, chain.id))
+      return runView(uncertain(run))
+    }
+    rememberMeta(run.id, { ...runMeta.get(run.id), jobId: chain.jobId })
+    if (cancel && chain.status === 'running') {
+      try {
+        options.chains.cancel(chain.id)
+      } catch (cause) {
+        if (cause instanceof ChainError && cause.code === 'HUA_CHAIN_FORBIDDEN') throw mapRunError(cause)
+        const current = authorizedRun(runId).run
+        return runView(current.state === 'running' ? uncertain(current, chain.id) : current)
+      }
+      // CHN 可能已在同步终态通知中推进了本地运行。
+      return reconcile(runId)
     }
     let outcome: ChainOutcome | undefined
     try {
       outcome = options.chains.outcome(chain.id)
-    } catch {
+    } catch (cause) {
+      if (cause instanceof ChainError && cause.code === 'HUA_CHAIN_FORBIDDEN') throw mapRunError(cause)
       return runView(uncertain(run, chain.id))
     }
     if (!outcome) {
       if (chain.status === 'running' && run.state !== 'applying') {
         const running = run.state === 'running' && run.chainRunId === chain.id
           ? run : updateRun(run, 'running', { chainRunId: chain.id, errorCode: null })
-        rememberMeta(running.id, { ...runMeta.get(running.id), jobId: chain.jobId })
         return runView(running)
       }
-      return runView(run)
+      return runView(uncertain(run, chain.id))
     }
-    const meta = { ...runMeta.get(run.id), jobId: chain.jobId, usage: outcome.usage }
+    if (outcome.runId !== chain.id || (chain.status !== 'running' && outcome.status !== chain.status)
+      || (outcome.status !== 'succeeded' && outcome.receipts.length)) return runView(uncertain(run, chain.id))
+    const step = runMeta.get(run.id)?.step
+    const meta = {
+      ...(step && { step }), jobId: chain.jobId, usage: outcome.usage,
+      ...('errorCode' in outcome ? { chainErrorCode: outcome.errorCode } : {}),
+    }
     rememberMeta(run.id, meta)
     // CHN 只列出已应用的回执。生成终态和空回执都不能排除正在进行的 DOC 写入。
     if (run.state === 'applying' && (outcome.status !== 'succeeded' || outcome.receipts.length === 0)) {
@@ -237,25 +283,25 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       case 'interrupted':
         return runView(updateRun(run, outcome.status, {
           chainRunId: chain.id, errorCode: 'HUA_PLY_CHAIN_FAILED',
-        }), { ...meta, chainErrorCode: outcome.errorCode })
+        }), meta)
       case 'unknown':
         return runView(uncertain(run, chain.id), meta)
       case 'succeeded':
         break
     }
-    const expectedBasis = run.materials.map(({ documentId, version }) => ({ documentId, version }))
-    if (outcome.candidate.chain !== 'screenplay' || !sameBasis(outcome.candidate.basisRefs, expectedBasis)) {
-      if (run.state === 'applying') return runView(run, meta)
+    if (outcome.candidate.chain !== 'screenplay' || !outcome.candidate.content.trim()
+      || !sameBasis(outcome.candidate.basisRefs, run.materials)) {
+      if (outcome.receipts.length) return runView(uncertain(run, chain.id), meta)
       return runView(updateRun(run, 'failed', { chainRunId: chain.id, errorCode: 'HUA_PLY_CHAIN_FAILED' }), {
         ...meta, chainErrorCode: 'HUA_CHAIN_OUTPUT_INVALID',
       })
     }
-    const receipts = outcome.receipts.filter((receipt): receipt is DocumentReceipt => receipt.kind === 'document')
-    if (outcome.receipts.length !== receipts.length || receipts.length > 1) {
-      return runView(uncertain(run, chain.id), meta)
-    }
-    const [receipt] = receipts
+    const [receipt] = outcome.receipts
     if (receipt) {
+      if (outcome.receipts.length !== 1 || receipt.kind !== 'document'
+        || !matchesDocument(chain, receipt, run, outcome.candidate.content)) {
+        return runView(uncertain(run, chain.id), meta)
+      }
       try {
         commitReceipt({ ...run, chainRunId: chain.id }, () => receipt)
       } catch (cause) {
@@ -326,9 +372,35 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     return catalog.read(run.scriptId, run.position)
   }
 
+  function recover(event?: Pick<ChainSettledEvent, 'scope' | 'runId'>): void {
+    let ids: RunId[]
+    try {
+      ids = storage(() => database.read(db => recoveryIds(db, event)))
+    } catch (cause) {
+      if (!event) throw cause
+      options.logger?.warn('Playbook notification lookup failed', { code: mapRunError(cause).code })
+      return
+    }
+    for (const id of ids) {
+      try {
+        reconcile(id, event ?? 'startup')
+      } catch (cause) {
+        const error = mapRunError(cause)
+        if (error.code !== 'HUA_PLY_NOT_FOUND') {
+          options.logger?.warn('Playbook reconciliation failed', { runId: id, code: error.code })
+        }
+      }
+    }
+  }
+
+  options.ctx.on('hua/chains/settled', recover)
+  options.ctx.on('hua/chains/applied', recover)
+  if (options.recoverOnStart) recover()
+
   return {
     ...catalog,
-    reconcile,
+    reconcile: id => reconcile(id),
+    cancel: id => reconcile(id, 'cancel'),
     decide,
     estimate(step) {
       const prepared = prepareStep(step)
@@ -422,11 +494,18 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       dispatching.add(queued.id)
       try {
         emitRun(queued)
-        const work = storage(() => database.read(db => script(db, step.scriptId)))
-        if (work.active?.view.id !== queued.id || work.active.view.state !== 'queued') {
-          throw new PlaybookError('HUA_PLY_BUSY', { scriptId: step.scriptId, runId: queued.id })
-        }
-        work.checkQuote(locate(work.slots, step), quote)
+        storage(() => {
+          database.transaction(db => {
+            const work = script(db, step.scriptId)
+            if (work.active?.view.id !== queued.id || work.active.view.state !== 'queued') {
+              throw new PlaybookError('HUA_PLY_BUSY', { scriptId: step.scriptId, runId: queued.id })
+            }
+            work.checkQuote(locate(work.slots, step), quote)
+            const result = db.run(`UPDATE script_runs SET dispatch_started=1
+              WHERE id=? AND state='queued' AND dispatch_started=0`, [queued.id])
+            if (result.changes !== 1) throw new PlaybookError('HUA_PLY_BUSY', { runId: queued.id })
+          })
+        })
         chain = options.playbookChains.run(
           queued.id,
           { ...request, idempotencyKey: runIdempotencyKey(queued.id) },
@@ -503,7 +582,8 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       }
       rememberMeta(queued.id, { step: quote.step, jobId: chain.jobId })
       emitRun(persisted)
-      return runView(persisted)
+      // 快速完成时终态通知可能早于链 ID 的登记。
+      return chain.status === 'succeeded' ? reconcile(queued.id) : runView(persisted)
     },
   }
 }
