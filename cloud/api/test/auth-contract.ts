@@ -90,6 +90,8 @@ export function authContract(name: string, setup: () => Pick<Hono, 'request'>) {
       expect(afterLogout.status).toBe(401)
     })
 
+    it('pages devices and revokes only the chosen binding', () => deviceContract(setup()))
+
     it('rejects unrecognized request fields and malformed device ids', async () => {
       const app = setup()
       const response = await app.request('/v1/auth/device', {
@@ -125,10 +127,11 @@ export function authContract(name: string, setup: () => Pick<Hono, 'request'>) {
   })
 }
 
-export async function signIn(app: Pick<Hono, 'request'>) {
+export async function signIn(app: Pick<Hono, 'request'>, target = device) {
+  const headers = { ...clientHeaders, 'X-Hua-Device-Id': target.device_id, 'Content-Type': 'application/json' }
   const deviceResponse = await app.request('/v1/auth/device', {
     method: 'POST',
-    headers: { ...clientHeaders, 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({ pkce_challenge: pkceS256(verifier) }),
   })
   expect(deviceResponse.status).toBe(201)
@@ -177,11 +180,58 @@ export async function signIn(app: Pick<Hono, 'request'>) {
 
   const exchange = () => app.request('/v1/auth/token', {
     method: 'POST',
-    headers: { ...clientHeaders, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ code, pkce_verifier: verifier, device_info: device }),
+    headers,
+    body: JSON.stringify({ code, pkce_verifier: verifier, device_info: target }),
   })
   const tokenResponse = await exchange()
   expect(tokenResponse.status).toBe(200)
   expect((await exchange()).status).toBe(401)
   return accountSchemas.TokenSet.parse(await tokenResponse.json())
+}
+
+export async function deviceContract(app: Pick<Hono, 'request'>) {
+  const laptop = { ...device, device_id: '019b0000-0000-7000-8000-000000000004', name: 'Laptop' }
+  const first = await signIn(app)
+  const second = await signIn(app, laptop)
+  const headers = { ...clientHeaders, Authorization: 'Bearer ' + first.access_token }
+  const laptopHeaders = { ...clientHeaders, 'X-Hua-Device-Id': laptop.device_id }
+  const list = async (query = '') => {
+    const response = await app.request('/v1/devices' + query, { headers })
+    expect(response.status).toBe(200)
+    return accountSchemas.Devices.parse(await response.json())
+  }
+  const revoke = (id: string) => app.request('/v1/devices/' + id + '/revoke', { method: 'POST', headers })
+  const page = await list('?limit=1')
+  expect(page.items).toMatchObject([device])
+  if (!page.next_cursor) throw new Error('Expected a second page')
+  const next = await list('?cursor=' + encodeURIComponent(page.next_cursor))
+  expect(next.items).toMatchObject([laptop])
+  expect(next.next_cursor).toBeNull()
+  for (const query of ['?limit=0', '?cursor=invalid', '?account_id=other']) {
+    expect((await app.request('/v1/devices' + query, { headers })).status).toBe(400)
+  }
+  expect((await revoke('invalid')).status).toBe(400)
+  expect((await revoke('019b0000-0000-7000-8000-000000000005')).status).toBe(404)
+  const path = '/v1/devices/' + laptop.device_id + '/revoke'
+  for (const url of ['/v1/me', '/v1/devices', path]) {
+    const method = url === path ? 'POST' : 'GET'
+    expect((await app.request(url, { method, headers: clientHeaders })).status).toBe(401)
+    const mismatched = { ...laptopHeaders, Authorization: headers.Authorization }
+    expect((await app.request(url, { method, headers: mismatched })).status).toBe(401)
+  }
+  const me = () => app.request('/v1/me', { headers: { ...laptopHeaders, Authorization: 'Bearer ' + second.access_token } })
+  expect((await me()).status).toBe(200)
+  expect((await revoke(laptop.device_id)).status).toBe(204)
+  expect((await revoke(laptop.device_id)).status).toBe(204)
+  expect((await me()).status).toBe(401)
+  const refresh = await app.request('/v1/auth/refresh', {
+    method: 'POST',
+    headers: { ...laptopHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ refresh_token: second.refresh_token }),
+  })
+  expect(refresh.status).toBe(401)
+  expect((await list()).items).toMatchObject([device])
+  await signIn(app, laptop)
+  expect((await me()).status).toBe(401)
+  expect((await list()).items).toMatchObject([device, laptop])
 }

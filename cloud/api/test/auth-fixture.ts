@@ -134,6 +134,10 @@ export class RouteRepository implements AuthRepository {
 
 export function createAuthFixture(now = new Date('2026-12-14T00:00:00.000Z')) {
   const repository = new RouteRepository()
+  return { ...createAuthApp(repository, now), repository }
+}
+
+export function createAuthApp(repository: AuthRepository, now: Date) {
   const auth = new AuthService(repository, {
     verify: async (password, hash) => password === 'correct-password' && hash === 'test-password-hash',
   }, {
@@ -146,7 +150,7 @@ export function createAuthFixture(now = new Date('2026-12-14T00:00:00.000Z')) {
     consume: async () => ({ allowed: true, retryAfterSeconds: 60 }),
   }
   return {
-    auth, repository,
+    auth,
     app: createApiApp({ auth, rateLimiter, publicBaseUrl: 'https://cloud.example.test', secureCookies: true }),
   }
 }

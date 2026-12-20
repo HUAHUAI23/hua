@@ -1,7 +1,7 @@
 import { uuidv7 } from '@hua/ids'
 import { Hono } from 'hono'
 import { setCookie } from 'hono/cookie'
-import { decodeJwt, generateKeyPair, SignJWT } from 'jose'
+import { generateKeyPair, SignJWT } from 'jose'
 import { AuthError } from '../src/auth/errors.ts'
 import { accountSchemas, clientHeaders, pagination } from '../src/contracts/account.ts'
 import { commerceSchemas, idempotencyKey, orderQuery, type Order, type Plan } from '../src/contracts/commerce.ts'
@@ -102,8 +102,7 @@ export function createFakeCloud(now = new Date()) {
     if (!headers.success) return failure(400)
     const token = c.req.header('Authorization')?.match(/^Bearer (.+)$/)?.[1]
     if (!token) return failure(401, 'HUA_AUTH_TOKEN_INVALID')
-    const profile = await auth.currentAccount(token)
-    if (decodeJwt(token).device_id !== headers.data['X-Hua-Device-Id']) return failure(401, 'HUA_AUTH_DEVICE_INVALID')
+    const profile = await auth.currentAccount(token, headers.data['X-Hua-Device-Id'])
     const orders = accounts.get(profile.accountId) ?? new Map<string, Order>()
     accounts.set(profile.accountId, orders)
     c.set('profile', profile)
@@ -111,20 +110,6 @@ export function createFakeCloud(now = new Date()) {
     await next()
   })
 
-  api.get('/devices', c => {
-    const query = pagination.safeParse(c.req.query())
-    if (!query.success) return failure(400)
-    const devices = [...repository.devices.values()].filter(row => row.userId === c.var.profile.userId)
-    return list(devices.map(row => ({ ...row.device, last_active_at: row.now.toISOString() })), query.data)
-  })
-  api.post('/devices/:id/revoke', c => {
-    const id = c.req.param('id')
-    if (!repository.devices.has(c.var.profile.userId + id)) return failure(404, 'HUA_AUTH_DEVICE_INVALID')
-    for (const session of repository.sessions.values()) {
-      if (session.userId === c.var.profile.userId && session.deviceId === id) session.revokedAt = now
-    }
-    return c.body(null, 204)
-  })
   api.get('/membership', c => c.json({
     tier: c.var.profile.membershipTier, starts_at: null, ends_at: null, next_grant_at: null, addons: [],
   }))

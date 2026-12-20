@@ -2,7 +2,9 @@ import { expect, it } from 'bun:test'
 import { uuidv7 } from '@hua/ids'
 import { eq } from 'drizzle-orm'
 import { PostgresAuthRepository } from '../src/auth/postgres-repository.ts'
-import { accounts, authSessions, devices, users } from '../src/db/schema.ts'
+import { accounts, authSessions, devices, passwordCredentials, users } from '../src/db/schema.ts'
+import { deviceContract } from './auth-contract.ts'
+import { createAuthApp } from './auth-fixture.ts'
 import { hasPostgres, upgrade, withDatabase } from './postgres.ts'
 
 it.skipIf(!hasPostgres)('scopes devices to the owner and invalidates every session despite a concurrent refresh', () => withDatabase(async db => {
@@ -59,4 +61,14 @@ it.skipIf(!hasPostgres)('scopes devices to the owner and invalidates every sessi
   await db.update(users).set({ status: 'disabled' }).where(eq(users.id, other))
   expect(await repo.findProfile(owner)).toBeNull()
   expect(await repo.findProfile(other)).toBeNull()
+}))
+
+it.skipIf(!hasPostgres)('runs the device HTTP contract with PostgreSQL persistence', () => withDatabase(async db => {
+  await upgrade(db)
+  const userId = uuidv7()
+  await db.insert(users).values({ id: userId, displayName: 'User', email: 'test@example.com' })
+  await db.insert(accounts).values({ id: uuidv7(), ownerUserId: userId })
+  await db.insert(passwordCredentials).values({ userId, passwordHash: 'test-password-hash' })
+  const { app } = createAuthApp(new PostgresAuthRepository(db), new Date())
+  await deviceContract(app)
 }))
