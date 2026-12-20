@@ -642,7 +642,7 @@ it.each(['修改', '删除'])('选中资产被%s后拒绝更新，释放占位�
 })
 
 function compiledShot(ratio?: string) {
-  const { store } = setup()
+  const { store, database, path } = setup()
   const host = applicationHost()
   const doc = host.targets.documents.create(scope, { kind: 'storyboard', title: '湖', content: '小船', author: 'person' })
   const mediaId = newMediaObjectId()
@@ -677,7 +677,10 @@ function compiledShot(ratio?: string) {
   const { run } = store.reserve({ ...input, request: value }, sessionId, 'CNY')
   const candidate = { chain: 'shots_compile', graph: result.graph } as const
   const apply = () => applyStoredCandidate(store, frozen, run.id, all, input.initiator)
-  return { store, run, candidate, apply, insertPlan, resolveBinding, generation: host.targets.generation }
+  return {
+    store, database, path, host: frozen, run, candidate, apply, insertPlan, resolveBinding,
+    documents: host.targets.documents, generation: host.targets.generation,
+  }
 }
 
 it.each([undefined, '9:16'])('真实编译图按镜头画幅、请求画幅 %s 和回退时长插入，逐节点核实绑定', ratio => {
@@ -715,4 +718,43 @@ it.each(['能力变化', '模型下架', '绑定变化', '时长不符', '画幅
   expect(insertPlan).not.toHaveBeenCalled()
   expect(store.pendingApplications(run.id)).toEqual([])
   expect(store.outcome(run.id)).toMatchObject({ candidate, receipts: [] })
+})
+
+it('分镜文档变版后拒绝插入并保留候选', () => {
+  const { store, run, candidate, apply, insertPlan, documents } = compiledShot()
+  const source = documents.list(scope)[0]
+  if (!source) throw new Error('缺少分镜文档')
+  documents.save(source.id, '人工修改的分镜', { expectedVersion: 1, author: 'person' })
+  store.settle(run.id, { ...compiled, candidate }, 'v1')
+
+  expect(apply).toThrow('HUA_CHAIN_STALE_INPUT')
+  expect(insertPlan).not.toHaveBeenCalled()
+  expect(store.pendingApplications(run.id)).toEqual([])
+  expect(store.outcome(run.id)).toMatchObject({ candidate, receipts: [] })
+  expect(documents.read(source.id).content).toBe('人工修改的分镜')
+})
+
+it('画布插入后回执落库中断时仅凭唯一镜头映射补记，未知映射保持待核对', () => {
+  const { store, database, path, host, run, candidate, apply, insertPlan } = compiledShot()
+  store.settle(run.id, { ...compiled, candidate }, 'v1')
+  database.transaction(db => { db.exec(`CREATE TRIGGER refuse_plan_evidence BEFORE UPDATE OF target_json ON chain_applications
+    BEGIN SELECT RAISE(ABORT, 'evidence'); END`) })
+
+  expect(apply).toThrow('HUA_CHAIN_OUTCOME_UNKNOWN')
+  expect(insertPlan).toHaveBeenCalledOnce()
+  const inserted = insertPlan.mock.results[0]
+  if (!inserted || inserted.type !== 'return') throw new Error('计划未插入画布')
+  const receipt: ApplyReceipt = { kind: 'plan', runId: run.id, result: inserted.value }
+  const restored = reopen(database, path).store
+  const verify = vi.fn<ChainApplicationHost['verify']>(() => undefined)
+  const recoveryHost = { ...host, verify }
+
+  expect(recoverStoredApplications(restored, recoveryHost, run.id)).toEqual([])
+  expect(restored.pendingApplications(run.id)).toHaveLength(1)
+  verify.mockReturnValueOnce(receipt)
+  expect(recoverStoredApplications(restored, recoveryHost, run.id)).toEqual([receipt])
+  expect(applyStoredCandidate(restored, recoveryHost, run.id, all, input.initiator)).toEqual(receipt)
+  expect(restored.pendingApplications(run.id)).toEqual([])
+  expect(restored.outcome(run.id)).toMatchObject({ candidate, receipts: [receipt] })
+  expect(insertPlan).toHaveBeenCalledOnce()
 })
