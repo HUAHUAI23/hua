@@ -114,3 +114,11 @@ Host 提供 `canvas` 和 `chains` 后，插件挂载 `chains` 命名空间。仅
 `parseStoryboardDocument` 与 `formatStoryboardDocument` 负责分镜文档的解析与规范化写回，保留镜号、时长、接续、来源与提示词，输出可被 `@hua/compiler` 的 `parseShotText` 直接消费。手改稿往返通过 `repairStoryboardShotIds`、`ensureStoryboardShotIds`、`renumberStoryboardShots`、`replaceStoryboardShot`、`insertStoryboardShot`、`removeStoryboardShots` 和 `mergeStoryboardByShotId` 维护稳定镜号与位置顺序。
 
 执行期 `parseStoryboardOutput` 严格拒绝空正文、非协议包装、重复显示镜号、重复稳定镜号、缺失或非正整数秒时长、缺失/后向/成环接续及资产清单外的 `@ref`，可纠正问题交由 `runChainOutput` 有限修复循环处理。成功候选携带规范化文本、结构化镜头列表与按请求顺序冻结的 `basisRefs`（剧本及可选草稿），应用前复核上游版本、资产清单、风格修订号与目标文档预期版本，确认后写入 DOC 的 `storyboard` 文档版本。
+
+## watch 链
+
+`watchChain` / `createWatchChain`（位于 `src/production/watch/`，内置协议见 `watchProtocols`）移植 mina `production.watch` 的直接视觉观察与有序并发逻辑，可经 `ChainRegistry` 与 `@hua/prompt-packs` 的 `production.watch` 模块完成三层提示词组装。
+
+预检在派发前执行：`prepareChainInput`、`prepareChainQuote` 与 `createWatchMediaReader` 按顺序校验模型视觉模态（缺 `image` 模态报 `HUA_CHAIN_MODEL_UNAVAILABLE`，禁止按对照文本臆测画面）、区间语法与时长预算、作用域媒体授权（先于读取媒体库，未授权报 `HUA_CHAIN_FORBIDDEN` 不泄露跨作用域存在性）、媒体就绪状态及实际时长边界（越界报 `HUA_CHAIN_INVALID_INPUT`，不静默截断到末帧），并将采样帧持久化为可经 Session 冷恢复的图片附件块；若 `readMedia` 未返回任何图片块则报 `HUA_CHAIN_MEDIA_UNAVAILABLE`。
+
+执行器通过 `inOrder` 按 Host 配置的分段并发度（默认 `WATCH_CONCURRENCY = 3`）并发执行各区间的 `runChainOutput` 校验与修复，始终按输入区间顺序产出 `WatchObservation`（携带媒体 ID、毫秒区间、观察、匹配、差异与未知项）；识别 `NO_MEDIA_RECEIVED` / `NO_VIDEO_RECEIVED` 为不可修复的 `HUA_CHAIN_MEDIA_UNAVAILABLE` 并停止派发后续分段，取消信号同样中止在途分段并阻止新段派发。看片报告只读（`application: 'none'`），`apply` 与 `beginApplication` 均拒绝写入。
