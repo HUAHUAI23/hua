@@ -294,6 +294,7 @@ describe('style chain replay & revision conflict protection', () => {
       chain: 'style',
       intent: { description: 'Hand-painted muted gouache' },
     })
+    expect(env.store.get(firstId).run.styleBaseRev).toBeUndefined()
     const firstReceipt = env.apply(firstId)
     if (firstReceipt.kind !== 'style') throw new Error('missing style receipt')
     expect(firstReceipt.rev).toBe(1)
@@ -316,6 +317,7 @@ describe('style chain replay & revision conflict protection', () => {
       },
     })
 
+    expect(env.store.get(secondId).run.styleBaseRev).toBe(1)
     const secondReceipt = env.apply(secondId)
     expect(secondReceipt).toEqual({ kind: 'style', runId: secondId, id: firstReceipt.id, rev: 2 })
     expect(env.styleProfiles.read(env.scope)).toMatchObject({
