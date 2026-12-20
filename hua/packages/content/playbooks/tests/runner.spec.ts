@@ -6,7 +6,7 @@ import {
   chainDefinitions, ChainError, ChainRegistry, createFakeChains, newChainRunId, screenplayChain,
   screenplayProtocols, type ChainCompletion, type ChainRequest, type ChainRun,
 } from '@hua/chains'
-import { openTestDatabase } from '@hua/db'
+import { Config, HuaDatabase, openTestDatabase } from '@hua/db'
 import { createDocumentsService, DOCUMENT_MIGRATIONS, DocumentError, type DocumentScope } from '@hua/documents'
 import type { CostEstimate } from '@hua/generation'
 import { newCanvasId, newProjectId, uuidv7 } from '@hua/ids'
@@ -181,9 +181,9 @@ function setup(options: { method?: MethodDefinition; episodes?: readonly { episo
   const approvedSpy = vi.fn<(quote: Quote) => boolean>(() => policy.approved)
   const onRun = vi.fn<(event: PlaybookRunEvent) => void>()
 
-  const makeRunner = () => createPlaybookRunner({
+  const makeRunner = (connection = database) => createPlaybookRunner({
     ctx,
-    database,
+    database: connection,
     documents,
     canAccess,
     chains,
@@ -829,24 +829,33 @@ describe('持久单步写作运行与候选决策', () => {
     expect(() => runner.run(step, quote.id, brandString<RequestId>('  '))).toThrow(plyError('HUA_PLY_REQUEST_CONFLICT'))
   })
 
-  it('queued 通知中同步对账保留启动占位，派发一次后候选可正常拒绝', async () => {
-    const { runner, work, chains, onRun, runSpy } = setup()
+  it.each(['启动方', '另一连接'])('%s 在 queued 通知中对账保留占位，派发一次后候选可正常拒绝', async source => {
+    const { path, runner, makeRunner, work, chains, onRun, runSpy } = setup()
+    let observer = runner
+    if (source === '另一连接') {
+      const connection = HuaDatabase.open({ ...Config({}), path, backupDirectory: `${path}.backups` })
+      onTestFinished(() => { connection.close() })
+      observer = makeRunner(connection)
+    }
     const step = stepOf(work)
     const quote = runner.estimate(step)
     const id = reqId()
     const find = vi.spyOn(chains, 'findByKey')
-    const reconcile = vi.fn(runner.reconcile)
+    const reconcile = vi.fn(observer.reconcile)
     onRun.mockImplementationOnce(({ state, runId }) => {
       if (state === 'queued') reconcile(runId)
     })
+
     const started = runner.run(step, quote.id, id)
+    if (source === '另一连接') expect(find).toHaveBeenCalledExactlyOnceWith(work.scope, `ply:${started.id}`)
+    else expect(find).not.toHaveBeenCalled()
     expect(reconcile).toHaveReturnedWith(expect.objectContaining({ id: started.id, state: 'queued' }))
-    expect(find).not.toHaveBeenCalled()
     expect(onRun.mock.calls.map(([event]) => event.state)).toEqual(['queued', 'running'])
     expect(runner.run(step, quote.id, id)).toEqual(started)
+    expect(observer.run(step, quote.id, id)).toMatchObject({ id: started.id, chainRunId: started.chainRunId })
     expect(runSpy).toHaveBeenCalledTimes(1)
     await vi.waitFor(() => { expect(chains.outcome(started.chainRunId!)).toMatchObject({ status: 'succeeded' }) })
-    expect(runner.reconcile(started.id).state).toBe('awaiting_checkpoint')
+    expect(observer.reconcile(started.id).state).toBe('awaiting_checkpoint')
     expect(runner.decide(step, started.id, 'reject').activeRun).toBeNull()
     expect(runner.estimate(step).id).toBe(quote.id)
   })

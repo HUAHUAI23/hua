@@ -200,7 +200,11 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       const error = mapRunError(cause)
       if (error.code === 'HUA_PLY_NOT_FOUND' && !missingChain) throw error
     }
-    if (!chain) return runView(uncertain(run))
+    if (!chain) {
+      // 另一连接可能刚提交占位，还未派发。按键未找到链时不能抢先改写占位。
+      if (run.state === 'queued' && !run.chainRunId) return runView(run)
+      return runView(uncertain(run))
+    }
     if (chain.application !== 'playbook' || chain.chain !== 'screenplay'
       || chain.scope.kind !== scope.kind || chain.scope.id !== scope.id) {
       return runView(uncertain(run, chain.id))
