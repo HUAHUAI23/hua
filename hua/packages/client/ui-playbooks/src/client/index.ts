@@ -220,6 +220,7 @@ function registerPlaybooks(ctx: Context): void {
     publishMethod: (scope, definition) => ctx.remote.playbooks.publish(scope, definition).then(unwrap),
     listSourceDocuments: (scope) => ctx.remote.documents.list(scope).then(unwrap),
     readDraft: (id, version) => ctx.remote.documents.read(id, version === undefined ? undefined : { version }).then(unwrap),
+    draftStaleness: id => ctx.remote.documents.staleness(id).then(unwrap),
     draftHistory: id => ctx.remote.documents.history(id).then(unwrap),
     restoreDraft: async (id, version, expectedVersion) => {
       const restored = unwrap(await ctx.remote.documents.restoreVersion(id, version, { expectedVersion, author: 'person' }))

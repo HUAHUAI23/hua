@@ -9,13 +9,34 @@ import type { PlaybooksActions } from './queries.ts'
 import styles from './playbooks.module.css'
 
 /**
+ * @param actions - DOC readers.
+ * @param view - Focused PLY snapshot.
+ * @returns Current manuscript and its own direct basis check for both columns.
+ */
+export function useManuscript(actions: PlaybooksActions, view?: ScriptView) {
+  const saved = view?.checkpoints.at(-1)
+  return useQuery({
+    queryKey: ['hua', 'playbooks', 'draft', saved?.documentId, view?.revision, view?.changes],
+    enabled: Boolean(saved),
+    queryFn: async () => {
+      if (!saved) throw new Error('Missing checkpoint')
+      const { documentId } = saved
+      const [current, history] = await Promise.all([actions.readDraft(documentId), actions.draftHistory(documentId)])
+      const basis = current.version === saved.version ? undefined : await actions.draftStaleness(documentId)
+      return { current, history, basis }
+    },
+  })
+}
+
+/**
  * @param props - Current checkpoint and the Host operations for this position.
  * @returns Draft reader with version selection, restore and confirmation controls.
  */
-export function Manuscript({ actions, view, scope, saved, reload, disabled, t }: {
+export function Manuscript({ actions, view, scope, saved, draft, reload, disabled, t }: {
   actions: PlaybooksActions
   view: ScriptView
   scope: DocumentScope
+  draft: ReturnType<typeof useManuscript>
   saved: Checkpoint
   reload: () => void
   disabled: boolean
@@ -26,13 +47,6 @@ export function Manuscript({ actions, view, scope, saved, reload, disabled, t }:
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<string>()
   const change = view.changes.find(item => item.documentId === documentId)
-  const draft = useQuery({
-    queryKey: ['hua', 'playbooks', 'draft', documentId, view.revision, change?.currentVersion],
-    queryFn: async () => {
-      const [current, history] = await Promise.all([actions.readDraft(documentId), actions.draftHistory(documentId)])
-      return { current, history }
-    },
-  })
   const current = draft.data?.current
   const version = current?.version
   const older = draft.data?.history.filter(item => item.version < (version ?? 0))
@@ -76,12 +90,12 @@ export function Manuscript({ actions, view, scope, saved, reload, disabled, t }:
       <div className={styles.detailHeaderControls}>
         <strong>{formatMessage(t('adoptedDraft'), { version: saved.version })}</strong>
         <button type="button" className={styles.secondaryButton} disabled={busy}
-          onClick={() => actions.openDocuments?.(scope, documentId)}>{t('editDraft')}</button>
+          onClick={() => actions.openDocuments?.(scope, documentId)}>{t(draft.data?.basis?.stale ? 'syncDraft' : 'editDraft')}</button>
       </div>
       {version !== saved.version && <div className={styles.warningBanner}>
         {formatMessage(t('pendingDraft'), { version })}
         <button type="button" className={styles.primaryButton}
-          disabled={locked || !view.actions.includes('amend') || change?.currentVersion !== version}
+          disabled={locked || draft.data?.basis?.stale !== false || !view.actions.includes('amend') || change?.currentVersion !== version}
           onClick={() => { void write('amend') }}>{formatMessage(t('confirmDraft'), { version })}</button>
       </div>}
       {base !== undefined && <div className={styles.detailHeaderControls}>

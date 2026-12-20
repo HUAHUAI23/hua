@@ -1,4 +1,5 @@
 /** Focused checkpoint inputs and transitive differences supplied by the Host. */
+import type { BasisStaleness, DocumentContent } from '@hua/documents/types'
 import type { Position, ScriptView } from '@hua/playbooks/types'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import styles from './playbooks.module.css'
@@ -24,7 +25,8 @@ export function locationLabel(view: ScriptView, position: Position | null, t: Tr
  * @param props - Focused view and navigation to its upstream positions or source.
  * @returns Exact recorded versions and the first changed input in method order.
  */
-export function BasisPath({ view, navigate, t }: {
+export function BasisPath({ view, pending, navigate, t }: {
+  pending: { current: DocumentContent, basis: BasisStaleness | undefined } | undefined
   view: ScriptView
   navigate: (position: Position | null) => void
   t: TranslateFn
@@ -32,11 +34,14 @@ export function BasisPath({ view, navigate, t }: {
   const stages = view.method.stages
   const stageIndex = (p: Position) => stages.findIndex(stage => stage.id === p.stageId)
   const stepIndex = (p: Position) => stages[stageIndex(p)]?.steps.findIndex(step => step.id === p.stepId) ?? -1
-  const changes = [...view.changes].sort(({ position: a }, { position: b }) => {
+  const saved = view.checkpoints.at(-1)
+  const positionOf = (id: string) => saved?.inputs.find(input => input.documentId === id)?.position ?? null
+  const direct = pending?.basis?.changes.map(change => ({ ...change, position: positionOf(change.documentId) })) ?? []
+  const changes = [...direct, ...view.changes.filter(change => !direct.some(input =>
+    input.documentId === change.documentId && input.version === change.version))].sort(({ position: a }, { position: b }) => {
     if (!a || !b) return Number(Boolean(a)) - Number(Boolean(b))
     return stageIndex(a) - stageIndex(b) || (a.episode ?? 0) - (b.episode ?? 0) || stepIndex(a) - stepIndex(b)
   })
-  const saved = view.checkpoints.at(-1)
   return <>
     {changes.length > 0 && <>
       <p className={styles.warningBanner} role="status">
@@ -61,6 +66,14 @@ export function BasisPath({ view, navigate, t }: {
     <button type="button" className={styles.detailStepButton} onClick={() => navigate(null)}>
       {formatMessage(t('detailSourceRef'), { version: view.source.version })}
     </button>
+    {pending?.basis && <>
+      <strong>{formatMessage(t('pendingBasis'), { version: pending.current.version })}</strong>
+      {pending.current.basisRefs.map(input => (
+        <button type="button" key={input.documentId} className={styles.detailStepButton} onClick={() => navigate(positionOf(input.documentId))}>
+          {locationLabel(view, positionOf(input.documentId), t)} · v{input.version}
+        </button>
+      ))}
+    </>}
     {saved && saved.inputs.length > 0 && <>
       <strong>{formatMessage(t('savedBasis'), { version: saved.version })}</strong>
       {saved.inputs.map(input => (

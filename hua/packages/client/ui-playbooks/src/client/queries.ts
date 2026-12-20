@@ -3,7 +3,7 @@ import { QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } 
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ComposeInput, ComposeReply, ComposeScope } from '@hua/compose/types'
-import type { BasisRef, DocumentContent, DocumentId, DocumentVersionMeta, DocumentScope, DocumentView } from '@hua/documents/types'
+import type { BasisStaleness, BasisRef, DocumentContent, DocumentId, DocumentVersionMeta, DocumentScope, DocumentView } from '@hua/documents/types'
 import type { CanvasId, ProjectId } from '@hua/ids'
 import type {
   CreateScriptInput,
@@ -59,6 +59,7 @@ export interface PlaybooksActions {
   publishMethod(scope: DocumentScope, definition: MethodDefinition): Promise<MethodSnapshot>
   listSourceDocuments(scope: DocumentScope): Promise<readonly DocumentView[]>
   readDraft(id: DocumentId, version?: number): Promise<DocumentContent>
+  draftStaleness(id: DocumentId): Promise<BasisStaleness>
   draftHistory(id: DocumentId): Promise<readonly DocumentVersionMeta[]>
   restoreDraft(id: DocumentId, version: number, expectedVersion: number): Promise<void>
   amend(step: Step, draft: BasisRef): Promise<ScriptView>

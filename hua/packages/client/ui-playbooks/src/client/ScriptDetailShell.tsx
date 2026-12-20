@@ -7,7 +7,7 @@ import type { CanvasId } from '@hua/ids'
 import { ComposeEditor } from './ComposeEditor.tsx'
 import { isSamePlaybookScope, mapPlaybookErrorKey } from './domain.ts'
 import { BasisPath, locationLabel } from './BasisPath.tsx'
-import { Manuscript } from './Manuscript.tsx'
+import { Manuscript, useManuscript } from './Manuscript.tsx'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import type { PlaybooksActions } from './queries.ts'
 import styles from './playbooks.module.css'
@@ -169,6 +169,7 @@ export function ScriptDetailShell({
 
   const saved = view?.checkpoints.at(-1)
   const hasError = focusPending && syncError !== undefined
+  const draft = useManuscript(actions, view)
   const activeError = syncError
 
   if (view && !isSamePlaybookScope(view.scope, scope)) {
@@ -327,14 +328,14 @@ export function ScriptDetailShell({
               <button className={styles.secondaryButton} type="button" onClick={handleReload}>{t('detailReload')}</button>
             </div>}
             {saved ? (
-              <Manuscript key={saved.id} saved={saved} actions={actions} view={view} scope={scope}
+              <Manuscript draft={draft} key={saved.id} saved={saved} actions={actions} view={view} scope={scope}
                 reload={handleReload} disabled={activeError !== undefined} t={t} />
             ) : <p className={styles.stateDesc}>{t('detailNoCheckpoints')}</p>}
           </section>
 
           <aside data-open={drawer === 'basis'} aria-label={t('detailBasisHeading')} className={styles.detailColumn}>
             <h3 className={styles.detailColumnTitle}>{t('detailBasisHeading')}</h3>
-            <BasisPath view={view} navigate={navigate} t={t} />
+            <BasisPath pending={draft.data} view={view} navigate={navigate} t={t} />
           </aside>
         </div>
       )}
