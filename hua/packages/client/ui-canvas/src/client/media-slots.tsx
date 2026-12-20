@@ -12,6 +12,10 @@ import css from './surface.module.css'
 type MediaData = Extract<CanvasNode['data'], { nodeType: 'image_generation' | 'video_generation' }>
 type Choice = { id: MediaObjectId; title: string }
 
+function ordered(items: readonly MediaSlotItem[] = []) {
+  return [...items].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
+}
+
 function output(node?: CanvasNode) {
   if (node?.data.nodeType === 'local_upload') return node.data.media?.mediaObjectId
   if (node && 'mediaView' in node.data) return resolveEffectiveMediaId(node.data.mediaView)
@@ -49,14 +53,15 @@ export function useMediaSlots(
 
   const { slot, kind } = descriptor
   const option = allowed.find(item => item.slot === slot)
-  const items = [...(slots[slot] ?? [])].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
+  const items = ordered(slots[slot])
   const full = !option || items.length >= (option.maxItems ?? Infinity)
   const disabled = busy || props.disabled || uploading || !onChangeNode
   const label = t(descriptor.labelKey)
   function save(next: MediaSlotItem[]) {
     const latest = current.current
     if (!latest) return
-    const { [slot]: _previous, ...mediaSlots } = latest.mediaSlots
+    const { [slot]: _previous, ...rest } = latest.mediaSlots
+    const mediaSlots: MediaData['mediaSlots'] = rest
     if (next.length) mediaSlots[slot] = next.map((item, order) => ({ ...item, order }))
     setError(undefined)
     onChangeNode?.({ ...latest, mediaSlots })
@@ -64,7 +69,7 @@ export function useMediaSlots(
   function add(mediaObjectId: MediaObjectId) {
     if (disabled || full) return
     const latest = current.current
-    const existing = [...(latest?.mediaSlots[slot] ?? [])].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
+    const existing = ordered(latest?.mediaSlots[slot])
     if (!latest || latest.model !== data?.model || existing.length >= (option?.maxItems ?? Infinity)) {
       setError(t('connectionSlotLimit'))
       return
