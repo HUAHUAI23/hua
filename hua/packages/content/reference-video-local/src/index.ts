@@ -31,3 +31,4 @@ export {
   createReferenceAnalysis, type LocalRefRun, type ReferenceAnalysisAccess,
   type ReferenceAnalysisHost, type ReferenceAnalysisOptions, type RunUsage,
 } from './analysis.ts'
+export { ReferenceController } from './controller.ts'

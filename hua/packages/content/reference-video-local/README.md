@@ -55,3 +55,7 @@ Host 先调用 `previewSave(id, expectedVersion, edits)`，按镜号展示 `chan
 `refs` 可以保留角色文字、替换成带 @ 的规范资产键，或用空数组清除。描述和提示词内的资产引用也要通过 `ctx.storyAssets.resolveRef` 在当前项目或画布内解析。保存时重新校验整稿，失效引用须先修正。
 
 确认后用同一批操作调用 `save(id, expectedVersion, edits, author)`。只向 DOC 追加一次版本，沿用原有文档依据。原版本过期时返回 `HUA_DOC_VERSION_CONFLICT`，重新读取并核对差异。若响应丢失，用 `findSavedVersion(id, expectedVersion, preview.content, author)` 对照 DOC 历史中紧随预期版本的作者和全文，即使已有人继续修改也能读取匹配稿。未匹配时返回 `undefined`，不自动重提。
+
+## 参考片面板
+
+`reference` Controller 仅接受本机所有者请求。工具 Host 用同一主会话解析当前画布、项目和可见媒体，面板和工具共用采样缓存、作业与用量。面板确认时重新估价，核对外发摘要、帧指纹、额度来源和上限。未配置计价路由时仍可绑定与采样。界面读取最近一次运行和候选镜头摘要，断开连接不会触发取消。

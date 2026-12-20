@@ -281,3 +281,20 @@ it('获批前换帧后停止，重新审批的运行可取消且不会再请求�
   expect(z.object({ state: z.string() }).parse(cancelled.meta).state).toMatch(/^cancell(ing|ed)$/)
   expect(approval).toHaveBeenCalledTimes(2)
 })
+
+it('面板仅允许本机所有者复用工具采样，拒绝变价且不伪造工具调用', async () => {
+  const { ctx, input, jobs, start } = await setup()
+  const panel = ctx.referenceRemote
+  expect(() => panel.list(sessionId)).toThrow('HUA_REF_NOT_FOUND')
+  Object.defineProperty(Reflect.get(panel, 'ctx'), 'invocation', {
+    value: { peer: { principal: { kind: 'owner' }, signal: new AbortController().signal } }, configurable: true,
+  })
+  expect(panel.list(sessionId).bindings[0]?.id).toBe(input.referenceId)
+  const offer = await panel.estimate(sessionId, input)
+  await expect(panel.analyze(sessionId, input, { ...offer, amount: offer.amount + 1 }, 'key')).rejects.toThrow('HUA_REF_APPROVAL_REQUIRED')
+  expect(start).not.toHaveBeenCalled()
+  await panel.analyze(sessionId, input, offer, 'key')
+  expect(start.mock.calls[0]?.[0].toolCall).toBeUndefined()
+  await jobs[0]!.done
+  expect(panel.read(sessionId, input.referenceId).run).toMatchObject({ state: 'succeeded' })
+})

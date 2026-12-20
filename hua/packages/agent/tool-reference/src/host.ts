@@ -27,7 +27,7 @@ export const Config = Schema.object({
   })).default([]),
 })
 
-type Invocation = Pick<ToolExecution, 'callId' | 'rootCallId'> & {
+type Invocation = Partial<Pick<ToolExecution, 'callId' | 'rootCallId'>> & {
   session: NonNullable<ToolExecution['agent']>['session']
   route?: local.VisionRoute
   quotaSource?: 'byok' | 'cloud'
@@ -75,7 +75,10 @@ function runtime(ctx: Context, config: ReturnType<typeof Config>) {
     sessions: ctx.sessions, huaPolicy: ctx.huaPolicy, logger: ctx.logger(name),
   }, storage, {
     current, session: () => call().session,
-    toolCall: () => ({ callId: call().callId, rootCallId: call().rootCallId }),
+    toolCall: () => {
+      const { callId, rootCallId } = call()
+      return callId && rootCallId ? { callId, rootCallId } : undefined
+    },
   }, key => {
     const { route, quotaSource } = call()
     if (route && key === `${route.model.provider}/${route.model.id}` && quotaSource === ctx.connections.sourceFor('llm')) return route
@@ -118,6 +121,11 @@ function runtime(ctx: Context, config: ReturnType<typeof Config>) {
     return { ...analysis.estimate(input), quotaSource, range: sample.range }
   }
 
+  new local.ReferenceController(ctx, {
+    models: config.routes.map(row => row.provider + '/' + row.model),
+    invoke: (session, run) => calls.run({ session }, () => run(current())),
+    quote, getRun: analysis.getRun,
+  })
   return { invoke, quote, currentSample: storage.currentSample, previewSave: storage.previewSave, getRun: analysis.getRun }
 }
 
