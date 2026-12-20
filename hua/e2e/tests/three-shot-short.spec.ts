@@ -89,6 +89,7 @@ test.describe('「三镜头短片」M2 主流程端到端自动化（不登录�
         await sendFollowUp(app.page, THREE_SHOT_PROMPTS.writeStoryboard)
         await expect(app.page.getByText(/已创建分镜文档「雨夜老港口三镜头分镜」/)).toBeVisible()
 
+        await expect(app.page.getByRole('button', { name: /^(Stop generating|停止生成)$/ })).toHaveCount(0)
         await app.openDocumentsPanel()
         await app.selectDocument(/雨夜老港口三镜头分镜/)
         await expect(app.page.getByTestId('document-version-badge')).toContainText(/v1/i)
@@ -220,12 +221,18 @@ test.describe('「三镜头短片」M2 主流程端到端自动化（不登录�
 
         // 第三镜基于新版重跑后应恢复为最新，才能区分手动切换与自动选新造成的过期。
         const stale = recoveredShot3VideoNode.getByTestId('node-stale-badge')
-        await recoveredShot3VideoNode.getByText('镜头三视频', { exact: true }).click()
+        // 检查器会遮住相邻镜头，先在适应视图的留白处取消选中。
+        const switchInspector = async (title: Locator) => {
+          await pageAfterRestart.locator('.react-flow__pane').click({ position: { x: 10, y: 100 } })
+          await expect(inspector).toBeHidden()
+          await title.click()
+        }
+        await switchInspector(recoveredShot3VideoNode.getByText('镜头三视频', { exact: true }))
         await expect(videoVersions).toHaveCount(1)
         await inspector.getByTestId('node-run-button').click()
         await expect(videoVersions).toHaveCount(2)
         await expect(stale).toHaveCount(0)
-        await shot2Title.click()
+        await switchInspector(shot2Title)
         const originalItem = inspector.getByTestId(`version-item-${originalKey}`)
         await expect(originalItem).toHaveAttribute('data-effective', 'false')
         await originalItem.getByTestId(`version-select-${originalKey}`).click()
