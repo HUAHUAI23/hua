@@ -443,6 +443,7 @@ export function Surface({
   const [collapsedGroupIds, setCollapsedGroupIds] = useState<ReadonlySet<string>>(() => new Set())
   const [groupLayoutMetrics, setGroupLayoutMetrics] = useState<ReadonlyMap<string, GroupLayoutMetrics>>(() => new Map())
   const [referencing, setReferencing] = useState(false)
+  const [rebuiltGroupId, setRebuiltGroupId] = useState<NodeId>()
   const [referenceFailed, setReferenceFailed] = useState(false)
   const [connectionHint, setConnectionHint] = useState<{
     readonly reason: ConnectionRejectionReason
@@ -462,6 +463,7 @@ export function Surface({
     activeCanvasRef.current = canvasId
     setCopied(false)
     setPendingSelection(undefined)
+    setRebuiltGroupId(undefined)
     setRemovalSeq(undefined)
     setAddition(undefined)
     setAddMenu(undefined)
@@ -1465,6 +1467,7 @@ export function Surface({
     setAssetTarget(undefined)
     focusPane()
   }, [assetTarget, focusPane])
+  const rebuiltGroup = rebuiltGroupId && mirror?.getNode(rebuiltGroupId)
   const contextNode = contextMenu && !contextIncludesSelection ? effectiveGetNode(contextMenu.node.id) : undefined
   const media = contextNode && nodeMedia(contextNode)
   const saved = Boolean(media?.mediaId && savedMedia.has(media.mediaId))
@@ -1621,7 +1624,9 @@ export function Surface({
       setSaving(true)
       setFailed(false)
       void generation.changeGroupMode(canvasId, selectedId, kind).then(result => {
-        if (activeCanvasRef.current === canvasId) setPendingSelection(result)
+        if (activeCanvasRef.current !== canvasId) return
+        setPendingSelection(result)
+        setRebuiltGroupId(result.nodeId)
       }, () => { setFailed(true) }).finally(() => { setSaving(false) })
     },
   }
@@ -2074,6 +2079,15 @@ export function Surface({
       >
         <span>{connectionHint.message}</span>
         <button type="button" onClick={() => { setConnectionHint(null) }}>{t('close')}</button>
+      </div>
+    )}
+    {rebuiltGroup && !referenceFailed && (
+      <div className={css.referenceAlert} role="status">
+        <div>
+          <strong title={rebuiltGroup.data.title}>{rebuiltGroup.data.title}</strong>
+          {t('groupRebuilt')}
+        </div>
+        <button type="button" onClick={() => { setRebuiltGroupId(undefined) }}>{t('close')}</button>
       </div>
     )}
     {referenceFailed && (

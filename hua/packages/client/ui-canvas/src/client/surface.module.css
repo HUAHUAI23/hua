@@ -666,6 +666,15 @@
   box-shadow: 0 6px 18px #0002;
   font-size: 12px;
 }
+.referenceAlert[role=status] {
+  box-sizing: border-box;
+  width: min(460px, 100% - 24px);
+  border-color: var(--dsw-alias-border-l3);
+  line-height: 1.5;
+}
+.referenceAlert > div { min-width: 0; }
+.referenceAlert strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.referenceAlert button { flex-shrink: 0; }
 .nodeRefChip {
   display: inline-flex;
   align-items: center;
