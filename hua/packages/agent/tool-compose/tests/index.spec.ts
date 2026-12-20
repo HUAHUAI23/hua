@@ -11,7 +11,7 @@ import { ComposePlannerError, type ComposePlanner } from '@hua/compose-planner'
 import { LocalTaskError, type LocalTask, type LocalTasks } from '@hua/gen-tasks'
 import { ProjectIdSchema, ShotIdSchema } from '@hua/contracts'
 import { newDocumentId } from '@hua/documents'
-import { newCanvasId, newMediaObjectId, newNodeId } from '@hua/ids'
+import { newCanvasId, newMediaObjectId, newNodeId, uuidv7 } from '@hua/ids'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as plugin from '../src/index.ts'
 
@@ -35,7 +35,7 @@ function localTask(taskId: LocalTask['taskId'], owner = sessionId): LocalTask {
   }
 }
 
-async function setup(options: { attachFails?: boolean; owner?: SessionId } = {}) {
+async function setup(options: { attachFails?: boolean } = {}) {
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose() })
   await mountAgentLoopTestDependencies(ctx)
@@ -55,12 +55,19 @@ async function setup(options: { attachFails?: boolean; owner?: SessionId } = {})
   }))
   const compose = createFakeCompose({ media: () => ({ kind: 'video', durationMs: 8_000 }) })
   const create = vi.spyOn(compose, 'create')
+  const query = vi.spyOn(compose, 'get')
   const cancel = vi.spyOn(compose, 'cancel')
-  const attachJob = vi.fn<LocalTasks['attachJob']>(() => {
+  const tasks = new Map<LocalTask['taskId'], LocalTask>()
+  const attachJob = vi.fn<LocalTasks['attachJob']>((_, id) => {
+    tasks.set(id, localTask(id))
     if (options.attachFails) throw new LocalTaskError('HUA_TASK_OWNER_MISMATCH')
     return jobId
   })
-  const get = vi.fn<LocalTasks['get']>((_, id) => localTask(id, options.owner))
+  const get = vi.fn<LocalTasks['get']>((project, id) => {
+    const task = tasks.get(id)
+    if (task?.projectId !== project) throw new LocalTaskError('HUA_TASK_NOT_FOUND')
+    return task
+  })
   ctx.provide('canvas', canvas)
   ctx.provide('composePlanner', { plan })
   ctx.provide('compose', compose)
@@ -78,7 +85,7 @@ async function setup(options: { attachFails?: boolean; owner?: SessionId } = {})
     if (!task) throw new Error('Expected a submitted composition')
     return task.taskId
   }
-  return { ctx, agent, plan, compose, create, attachJob, cancel, invoke, taskId }
+  return { ctx, agent, plan, compose, create, attachJob, tasks, get, query, cancel, invoke, taskId }
 }
 
 describe('compose tools', () => {
@@ -127,7 +134,7 @@ describe('compose tools', () => {
     expect(tools.create).toHaveBeenCalledOnce()
   })
 
-  it('limits status and cancellation to the current session and preserves terminal states', async () => {
+  it('reports cancellation of a queued task in the current session', async () => {
     const own = await setup()
     await own.invoke('compose_final_cut', { edl })
     const taskId = own.taskId()
@@ -136,12 +143,35 @@ describe('compose tools', () => {
     })
     expect(own.cancel).toHaveBeenCalledExactlyOnceWith(projectId, taskId)
     expect(await own.invoke('compose_status', { taskId })).toMatchObject({ value: { status: 'cancelled' } })
+  })
 
-    const other = await setup({ owner: SessionId('other-session') })
-    for (const tool of ['compose_status', 'compose_cancel']) {
-      expect(await other.invoke(tool, { taskId })).toMatchObject({ isError: true })
-    }
-    expect(other.cancel).not.toHaveBeenCalled()
+  it.each(['compose_status', 'compose_cancel'])('%s hides whether another session owns the task', async tool => {
+    const { compose, tasks, invoke, query, cancel } = await setup()
+    const owner = SessionId('other-session')
+    const { taskId } = await compose.create(projectId, edl, { author: 'agent', sessionId: owner, callId }, `${owner}:${callId}`)
+    tasks.set(taskId, localTask(taskId, owner))
+
+    const missing = await invoke(tool, { taskId: uuidv7() })
+    const foreign = await invoke(tool, { taskId })
+    expect(missing).toMatchObject({
+      isError: true,
+      error: { message: '找不到当前会话发起的合成任务。', info: { name: 'HarnessError', code: 'HUA_COMPOSE_NOT_FOUND' } },
+    })
+    expect(foreign).toEqual(missing)
+    expect(query).not.toHaveBeenCalled()
+    expect(cancel).not.toHaveBeenCalled()
+    expect(compose.list(projectId, 1)).toMatchObject([{ taskId, status: 'queued' }])
+  })
+
+  it.each(['compose_status', 'compose_cancel'])('%s preserves other local task errors', async tool => {
+    const { get, invoke, query, cancel } = await setup()
+    get.mockImplementationOnce(() => { throw new LocalTaskError('HUA_TASK_STATE_CONFLICT') })
+    expect(await invoke(tool, { taskId: uuidv7() })).toMatchObject({
+      isError: true,
+      error: { message: 'HUA_TASK_STATE_CONFLICT', info: { name: 'LocalTaskError', code: 'HUA_TASK_STATE_CONFLICT' } },
+    })
+    expect(query).not.toHaveBeenCalled()
+    expect(cancel).not.toHaveBeenCalled()
   })
 
   it.each(['succeeded', 'failed'] as const)('records the %s result without changing it on cancellation', async status => {

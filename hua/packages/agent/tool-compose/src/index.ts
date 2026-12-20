@@ -61,11 +61,15 @@ function taskForSession(ctx: Context, args: { taskId: string }, exec: ToolExecut
   const parsed = ComposeTaskIdSchema.safeParse(args.taskId)
   if (!parsed.success) throw new ToolArgsError(['请传入合成任务 ID。'])
   const { projectId, sessionId } = binding(ctx, exec)
-  const { initiator } = ctx.localTasks.get(projectId, parsed.data)
-  if (initiator.author !== 'agent' || initiator.sessionId !== sessionId) {
-    throw new HarnessError('找不到当前会话发起的合成任务。', 'HUA_COMPOSE_NOT_FOUND')
+  try {
+    const { initiator } = ctx.localTasks.get(projectId, parsed.data)
+    if (initiator.author === 'agent' && initiator.sessionId === sessionId) {
+      return { projectId, taskId: parsed.data }
+    }
+  } catch (error) {
+    if (!(error instanceof LocalTaskError && error.code === 'HUA_TASK_NOT_FOUND')) throw error
   }
-  return { projectId, taskId: parsed.data }
+  throw new HarnessError('找不到当前会话发起的合成任务。', 'HUA_COMPOSE_NOT_FOUND')
 }
 
 function failure(code: string, stage: string, itemIndex?: number) {
