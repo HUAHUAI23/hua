@@ -47,7 +47,8 @@ export type Config = ReturnType<typeof Config>
 
 /** 单张与批量保存共享同一套限制。规范化可能直接复用输入，排队前须保留字节快照。 */
 export function imageAdmission(config: Config, runtime?: ImageRuntime) {
-  const decode = attachmentDecoder(runtime, config.imageTimeoutMs)
+  const lifetime = new AbortController()
+  const decode = attachmentDecoder(runtime, config.imageTimeoutMs, lifetime.signal)
   const limits: ImageAttachmentLimits = Object.freeze({
     maxImageBytes: config.maxImageBytes,
     maxImagesPerMessage: config.maxImagesPerMessage,
@@ -61,10 +62,29 @@ export function imageAdmission(config: Config, runtime?: ImageRuntime) {
     maxDimension: config.normalizedImageMaxDimension,
     maxBytes: config.normalizedImageMaxBytes,
   }
-  const run = pLimit(config.imageCompressionConcurrency)
+  const limitImage = pLimit({ concurrency: config.imageCompressionConcurrency, rejectOnClear: true })
+  const pending = new Set<Promise<unknown>>()
+  async function run<T>(task: () => Promise<T>): Promise<T> {
+    lifetime.signal.throwIfAborted()
+    const result = limitImage(() => {
+      lifetime.signal.throwIfAborted()
+      return task()
+    })
+    pending.add(result)
+    try {
+      return await result
+    } finally {
+      pending.delete(result)
+    }
+  }
   return {
     limits,
     run,
+    async dispose() {
+      lifetime.abort()
+      limitImage.clearQueue()
+      await Promise.allSettled(pending)
+    },
     decode,
     async prepare(input: SaveImageAttachment) {
       if (input.data.byteLength > limits.maxImageBytes) {

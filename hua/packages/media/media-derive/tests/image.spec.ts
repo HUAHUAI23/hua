@@ -3,7 +3,7 @@ import { Context } from '@deepseek-ai/cordis'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import sharp from 'sharp'
 import { expect, it, onTestFinished } from 'vitest'
-import { processImage, type ImageRuntime } from '../src/image.ts'
+import { processImage, ImageRuntime } from '../src/image.ts'
 
 it('isolates image decoding and accepts new jobs after a failed child', { timeout: 20_000 }, async () => {
   const ctx = new Context()
@@ -11,18 +11,19 @@ it('isolates image decoding and accepts new jobs after a failed child', { timeou
   await ctx.plugin(LocalSubprocessRuntime).await()
   const signal = AbortSignal.timeout(15_000)
   const png = await sharp({ create: { width: 64, height: 32, channels: 3, background: 'green' } }).png().toBuffer()
-  await expect(processImage(ctx.subprocess, Buffer.from('invalid'), 'metadata', signal)).rejects.toThrow()
-  const thumb = await processImage({
+  const runtime = new ImageRuntime({
     spawn(spec) {
       expect(spec.cwd).toBe(dirname(process.execPath))
       return ctx.subprocess.spawn(spec)
     },
-  }, png, { edge: 32, quality: 80, seconds: 5 }, signal)
-  await expect(processImage(ctx.subprocess, thumb, 'metadata', signal)).resolves.toMatchObject({
+  })
+  await expect(processImage(runtime, Buffer.from('invalid'), 'metadata', signal)).rejects.toThrow()
+  const thumb = await processImage(runtime, png, { edge: 32, quality: 80, seconds: 5 }, signal)
+  await expect(processImage(runtime, thumb, 'metadata', signal)).resolves.toMatchObject({
     format: 'webp', width: 32, height: 16,
   })
-  await expect(processImage(ctx.subprocess, png, 'frame', signal)).resolves.toMatchObject({ format: 'png' })
-  await expect(processImage(ctx.subprocess, png, 'metadata', AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' })
+  await expect(processImage(runtime, png, 'frame', signal)).resolves.toMatchObject({ format: 'png' })
+  await expect(processImage(runtime, png, 'metadata', AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' })
 })
 
 it('serializes decoders, drops cancelled waiters and releases the next job after failure', { timeout: 20_000 }, async () => {
@@ -33,7 +34,7 @@ it('serializes decoders, drops cancelled waiters and releases the next job after
   const png = await sharp({ create: { width: 8, height: 8, channels: 3, background: 'green' } }).png().toBuffer()
   let active = 0
   let starts = 0
-  const runtime: ImageRuntime = {
+  const runtime = new ImageRuntime({
     spawn(spec) {
       expect(active).toBe(0)
       active++
@@ -42,7 +43,7 @@ it('serializes decoders, drops cancelled waiters and releases the next job after
       void child.done.then(() => { active-- })
       return child
     },
-  }
+  })
   const controller = new AbortController()
   const failed = expect(processImage(runtime, Buffer.from('invalid'), 'metadata', signal)).rejects.toThrow('Image subprocess failed')
   const cancelled = processImage(runtime, png, 'frame', controller.signal)

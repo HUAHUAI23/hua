@@ -1,5 +1,5 @@
-import type { ImageRuntime } from '@hua/media-derive'
-import { Context } from '@deepseek-ai/cordis'
+import { ImageRuntime } from '@hua/media-derive'
+import type { Context } from '@deepseek-ai/cordis'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { MediaObjectId } from '@hua/ids'
@@ -65,13 +65,6 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-/** Cordis 为各插件代理 subprocess，只有根上下文能稳定标识同一 Host。 */
-export function desktopImageRuntime(ctx: Context): ImageRuntime | undefined {
-  if (!process.versions.electron) return undefined
-  const runtime = ctx.subprocess
-  return { host: ctx[Context.root], spawn: spec => runtime.spawn(spec) }
-}
-
 /** Register migrations before exposing the verified local store. */
 export async function apply(ctx: Context, config: Config) {
   const home = resolve(process.env.HUA_HOME ?? join(homedir(), '.hua'))
@@ -82,8 +75,11 @@ export async function apply(ctx: Context, config: Config) {
   const store = new Store(ctx.huaDb, home, config, undefined, ({ id, sha256, bytes, mime, purpose }) => {
     ctx.emit('hua/media/imported', { id, sha256, bytes, mime, purpose })
   }, id => { ctx.emit('hua/media/restored', id) })
-  const runtime = desktopImageRuntime(ctx)
-  if (runtime) store.imageRuntime = runtime
+  if (process.versions.electron) {
+    const runtime = new ImageRuntime(ctx.subprocess)
+    store.imageRuntime = runtime
+    ctx.effect(() => () => runtime.dispose(), 'desktop image decoders')
+  }
   ctx.effect(() => () => { store.stopNotifications() }, 'media store notifications')
   const logger = ctx.logger(name)
   const gc = new MediaGc(store, {

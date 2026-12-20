@@ -17,7 +17,7 @@ import { dshCachePath, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { results } from './decoder.ts'
 import { Config, imageAdmission } from './admission.ts'
 import { publish, read, registerImages } from './images.ts'
-import { desktopImageRuntime, MediaError } from '@hua/media-store'
+import { MediaError } from '@hua/media-store'
 import { MEDIA_TYPES, saveMedia, toModelInput, type MediaAttachmentRef, type SaveMediaAttachment } from './media.ts'
 
 export { Config }
@@ -31,7 +31,7 @@ declare module '@deepseek-ai/cordis' {
 
 /** 挂载到 ctx.attachments，所有批次共享当前实例的解码并发额度。 */
 export class MediaAttachmentStore extends AttachmentStore {
-  static inject = ['huaDb', 'mediaStore', 'mediaDerive', ...(process.versions.electron ? ['subprocess'] : [])]
+  static inject = ['huaDb', 'mediaStore', 'mediaDerive']
   static Config = Config
 
   private readonly config: Config
@@ -48,7 +48,8 @@ export class MediaAttachmentStore extends AttachmentStore {
     this.legacyRoot = join(dshHome, 'attachments', 'v1')
     this.requestCacheRoot = dshCachePath({ dshHome }, 'attachments')
     registerImages(ctx)
-    this.admission = imageAdmission(config, desktopImageRuntime(ctx))
+    this.admission = imageAdmission(config, ctx.mediaStore.imageRuntime)
+    ctx.effect(() => () => this.admission.dispose(), 'attachment image admission')
     this.imageLimits = this.admission.limits
     ctx.provide('mediaAttachments', this)
     this.promptMedia = {

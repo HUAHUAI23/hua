@@ -1,3 +1,4 @@
+import type { ImageRuntime } from '@hua/media-derive'
 import type { ReadableStream } from 'node:stream/web'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { MediaObjectIdSchema } from '@hua/contracts'
@@ -73,7 +74,10 @@ export interface MediaStore {
   urlFor(id: MediaObjectId, variant?: MediaVariant): string
   registerOwnerKind(kind: string, persistence: 'backup' | 'local'): () => void
 }
-export interface MediaStoreHost extends MediaStore { pathFor(id: MediaObjectId): string }
+export interface MediaStoreHost extends MediaStore {
+  readonly imageRuntime?: ImageRuntime
+  pathFor(id: MediaObjectId): string
+}
 
 export type MediaErrorCode = 'HUA_MEDIA_NOT_FOUND' | 'HUA_MEDIA_UNAVAILABLE' | 'HUA_MEDIA_FILE_MISSING'
   | 'HUA_MEDIA_UNSUPPORTED_TYPE' | 'HUA_MEDIA_TOO_LARGE' | 'HUA_MEDIA_IMPORT_FAILED'

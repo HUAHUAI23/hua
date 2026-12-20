@@ -2,7 +2,7 @@
 import { createRequire } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { AttachmentError, AttachmentId, ImageVariantId, isAttachmentError } from '@deepseek-ai/dsh-attachment'
-import { runImageWorker, type ImageRuntime } from '@hua/media-derive'
+import type { ImageRuntime } from '@hua/media-derive'
 import { z } from 'zod'
 
 const worker = `
@@ -53,7 +53,7 @@ export interface Job {
 }
 
 /** 只在普通 Node 中允许直接调用本机 provider。 */
-export function attachmentDecoder(runtime: ImageRuntime | undefined, timeoutMs: number) {
+export function attachmentDecoder(runtime: ImageRuntime | undefined, timeoutMs: number, lifetime: AbortSignal) {
   if (!runtime) {
     if (process.versions.electron) throw new AttachmentError('图片子进程不可用。', 'ATTACHMENT_READ_FAILED')
     return undefined
@@ -69,9 +69,9 @@ export function attachmentDecoder(runtime: ImageRuntime | undefined, timeoutMs: 
     : '@deepseek-ai/dsh-attachment-local')).href
   return async function decode<T>(job: Job, schema: z.ZodType<T>): Promise<T> {
     const deadline = AbortSignal.timeout(timeoutMs)
-    const signal = job.signal ? AbortSignal.any([job.signal, deadline]) : deadline
+    const signal = AbortSignal.any(job.signal ? [job.signal, deadline, lifetime] : [deadline, lifetime])
     try {
-      const output = await runImageWorker(runtime, {
+      const output = await runtime.run({
         worker, moduleUrl,
         input: { source, method: job.method, args: job.args, bytes: job.data && Buffer.from(job.data).toString('base64') },
         maxBytes: 4 * Math.ceil(job.maxBytes / 3) + 65536,

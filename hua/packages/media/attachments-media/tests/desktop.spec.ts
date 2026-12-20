@@ -1,5 +1,6 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { ReadableStream } from 'node:stream/web'
+import { setImmediate } from 'node:timers/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -33,10 +34,34 @@ async function desktop() {
   await ctx.plugin(LocalSubprocessRuntime).await()
   await ctx.plugin(Database, {}).await()
   await ctx.plugin(Media, {}).await()
-  await ctx.plugin(Attachments, { dshHome: home, normalizedImageMaxDimension: 8 }).await()
+  await ctx.plugin(Attachments, { dshHome: home, normalizedImageMaxDimension: 8, imageCompressionConcurrency: 2 }).await()
   const input = { data: png, mediaType: 'image/png' as const }
   return { ctx, home, loads, input }
 }
+
+it('stops active, queued and admission-limited decodes before Host disposal returns', { timeout: 15_000 }, async () => {
+  const { ctx, input } = await desktop()
+  const attachments = ctx.attachments
+  const started = Promise.withResolvers<undefined>()
+  const original = LocalSubprocessRuntime.prototype.spawn.bind(ctx.subprocess)
+  let active = 0
+  const spawn = vi.spyOn(LocalSubprocessRuntime.prototype, 'spawn').mockImplementation(spec => {
+    const child = original(spec)
+    active++
+    void child.done.then(() => { active-- })
+    started.resolve(undefined)
+    return child
+  })
+  const jobs = Promise.allSettled(Array.from({ length: 3 }, () => attachments.validateImage(input)))
+  await started.promise
+  await setImmediate()
+  expect(active).toBe(1)
+  await ctx.fiber.dispose()
+  expect(active).toBe(0)
+  expect((await jobs).map(job => job.status)).toEqual(['rejected', 'rejected', 'rejected'])
+  await expect(attachments.validateImage(input)).rejects.toThrow()
+  expect(spawn).toHaveBeenCalledOnce()
+})
 
 it('queues media imports behind attachment decoding and skips cancelled imports', { timeout: 30_000 }, async () => {
   const { ctx, input } = await desktop()

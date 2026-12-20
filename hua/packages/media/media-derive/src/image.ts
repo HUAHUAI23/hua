@@ -3,7 +3,7 @@ import { dirname } from 'node:path'
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import { z } from 'zod'
 
-export type ImageRuntime = Pick<SubprocessRuntime, 'spawn'> & { readonly host?: object }
+type Launcher = Pick<SubprocessRuntime, 'spawn'>
 interface ThumbnailOptions { edge: number; quality: number; seconds: number }
 type Operation = 'metadata' | 'frame' | ThumbnailOptions
 const metadata = z.object({
@@ -32,39 +32,6 @@ const worker = `
   process.stdout.write(Buffer.isBuffer(result) ? result.toString('base64') : JSON.stringify(result))
 `
 
-// Keep one native decoder active per Host runtime, including while a cancelled child exits.
-const queues = new WeakMap<object, Set<() => void>>()
-
-async function acquireDecoder(host: object, signal: AbortSignal) {
-  const queue = queues.get(host)
-  if (!queue) {
-    queues.set(host, new Set())
-    return
-  }
-  const ready = Promise.withResolvers<void>()
-  const cancel = () => {
-    if (queue.delete(ready.resolve)) ready.reject(signal.reason)
-  }
-  queue.add(ready.resolve)
-  signal.addEventListener('abort', cancel, { once: true })
-  try {
-    await ready.promise
-  } finally {
-    signal.removeEventListener('abort', cancel)
-  }
-}
-
-function releaseDecoder(host: object) {
-  const queue = queues.get(host)
-  const next = queue?.values().next().value
-  if (queue && next) {
-    queue.delete(next)
-    next()
-  } else {
-    queues.delete(host)
-  }
-}
-
 /** Caller supplies the import or derivation deadline. Never load libvips in the Electron Host. */
 export function processImage(runtime: ImageRuntime | undefined, input: string | Uint8Array,
   operation: ThumbnailOptions, signal: AbortSignal): Promise<Buffer>
@@ -78,7 +45,7 @@ export async function processImage(runtime: ImageRuntime | undefined, input: str
     return decodeImage(input, operation)
   }
   const source = typeof input === 'string' ? { path: input } : { bytes: Buffer.from(input).toString('base64') }
-  const output = await runImageWorker(runtime, {
+  const output = await runtime.run({
     worker, moduleUrl: import.meta.url, input: { ...source, operation }, maxBytes: 2 * 1024 * 1024,
   }, signal)
   return typeof operation === 'object' ? Buffer.from(output, 'base64') : metadata.parse(JSON.parse(output))
@@ -91,20 +58,67 @@ interface ImageJob {
   maxBytes: number
 }
 
-/** Serialize native image jobs through child exit, including cancellation and failure. */
-export async function runImageWorker(runtime: ImageRuntime, job: ImageJob, signal: AbortSignal): Promise<string> {
-  signal.throwIfAborted()
-  const host = runtime.host ?? runtime
-  await acquireDecoder(host, signal)
-  try {
+/** One queue per media store. A cancelled child keeps its slot until it exits. */
+export class ImageRuntime {
+  private readonly lifetime = new AbortController()
+  private readonly queue = new Set<() => void>()
+  private readonly pending = new Set<Promise<string>>()
+  private busy = false
+
+  private readonly launcher: Launcher
+
+  constructor(launcher: Launcher) {
+    this.launcher = launcher
+  }
+
+  async dispose() {
+    this.lifetime.abort()
+    await Promise.allSettled(this.pending)
+  }
+
+  async run(job: ImageJob, caller: AbortSignal): Promise<string> {
+    const signal = AbortSignal.any([caller, this.lifetime.signal])
     signal.throwIfAborted()
-    return await runDecoder(runtime, job, signal)
-  } finally {
-    releaseDecoder(host)
+    const task = this.execute(job, signal)
+    this.pending.add(task)
+    try {
+      return await task
+    } finally {
+      this.pending.delete(task)
+    }
+  }
+
+  private async execute(job: ImageJob, signal: AbortSignal) {
+    if (this.busy) {
+      const ready = Promise.withResolvers<void>()
+      const cancel = () => {
+        if (this.queue.delete(ready.resolve)) ready.reject(signal.reason)
+      }
+      this.queue.add(ready.resolve)
+      signal.addEventListener('abort', cancel, { once: true })
+      try {
+        await ready.promise
+      } finally {
+        signal.removeEventListener('abort', cancel)
+      }
+    }
+    this.busy = true
+    try {
+      signal.throwIfAborted()
+      return await runDecoder(this.launcher, job, signal)
+    } finally {
+      const next = this.queue.values().next().value
+      if (next) {
+        this.queue.delete(next)
+        next()
+      } else {
+        this.busy = false
+      }
+    }
   }
 }
 
-async function runDecoder(runtime: ImageRuntime, job: ImageJob, signal: AbortSignal) {
+async function runDecoder(runtime: Launcher, job: ImageJob, signal: AbortSignal) {
   // Development launchers supply plain Node. Packaged macOS/Windows ship only Electron's Node mode.
   const node = process.env.HUA_IMAGE_NODE
   const bundled = !node && process.platform !== 'linux' && !!process.versions.electron
