@@ -1,5 +1,6 @@
 import { IconSpeakerOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Images } from './preview-host.ts'
+import { AssetIcon, NodeAssetDialog, nodeMedia, type AssetActions } from './node-asset.tsx'
 import { useMediaImport } from './media-import.ts'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import {
@@ -95,6 +96,7 @@ export interface CanvasGenerationBridge {
     data: CanvasNode['data'],
     previousData?: CanvasNode['data'],
   ): Promise<number>
+  assets?: AssetActions
   nodeHistory?(canvasId: CanvasId, nodeId: NodeId): Promise<NodeHistoryItem[]>
   replaceUpload?(canvasId: CanvasId, nodeId: NodeId, media: LocalUploadMedia): Promise<number>
   changeGroupMode?(canvasId: CanvasId, groupId: NodeId, kind: CanvasGroupKind): Promise<GroupModeResult>
@@ -407,6 +409,8 @@ export function Surface({
   const [small, setSmall] = useState(false)
   const [mapOpen, setMapOpen] = useState(false)
   const [zoom, setZoom] = useState(1)
+  const [assetTarget, setAssetTarget] = useState<{ mediaId: MediaObjectId; title: string }>()
+  const [savedMedia, setSavedMedia] = useState<ReadonlySet<MediaObjectId>>(new Set())
   const [contextMenu, setContextMenu] = useState<{ readonly node: Card; readonly x: number; readonly y: number } | null>(null)
   const [collapsedGroupIds, setCollapsedGroupIds] = useState<ReadonlySet<string>>(() => new Set())
   const [groupLayoutMetrics, setGroupLayoutMetrics] = useState<ReadonlyMap<string, GroupLayoutMetrics>>(() => new Map())
@@ -434,6 +438,8 @@ export function Surface({
     setAddition(undefined)
     setAddMenu(undefined)
     setPreview(false)
+    setAssetTarget(undefined)
+    setSavedMedia(new Set())
     setCollapsedGroupIds(new Set())
     setGroupLayoutMetrics(new Map())
     const nextMirror = new Mirror(type => registry.get(type)?.defaultSize)
@@ -1361,8 +1367,8 @@ export function Surface({
     const rect = area.current?.getBoundingClientRect()
     const rawX = rect ? event.clientX - rect.left : event.clientX
     const rawY = rect ? event.clientY - rect.top : event.clientY
-    const maxX = rect ? Math.max(8, rect.width - 236) : rawX
-    const maxY = rect ? Math.max(8, rect.height - 252) : rawY
+    const maxX = rect ? Math.max(8, rect.width - 264) : rawX
+    const maxY = rect ? Math.max(8, rect.height - 380) : rawY
     setContextMenu({
       node,
       x: Math.max(8, Math.min(rawX, maxX)),
@@ -1426,6 +1432,14 @@ export function Surface({
   const contextIncludesSelection = Boolean(
     contextMenu && selectedNodes.length > 1 && selectedNodes.some(node => node.id === contextMenu.node.id),
   )
+  const closeAsset = useCallback((success: boolean) => {
+    if (success && assetTarget) setSavedMedia(current => new Set(current).add(assetTarget.mediaId))
+    setAssetTarget(undefined)
+    focusPane()
+  }, [assetTarget, focusPane])
+  const contextNode = contextMenu && !contextIncludesSelection ? effectiveGetNode(contextMenu.node.id) : undefined
+  const media = contextNode && nodeMedia(contextNode)
+  const saved = Boolean(media?.mediaId && savedMedia.has(media.mediaId))
   const contextTargetCards = contextMenu
     ? (contextIncludesSelection ? selectedNodes : [contextMenu.node])
     : []
@@ -1844,10 +1858,12 @@ export function Surface({
         )}
       </div>
     )}
+    {assetTarget && generation?.assets && <NodeAssetDialog {...assetTarget} canvasId={canvasId} actions={generation.assets}
+      t={t} urlFor={urlFor} close={closeAsset} />}
     {contextMenu && (
       <div
         ref={menuRef}
-        className={css.contextMenu}
+        className={`${css.contextMenu} ${css.nodeMenu}`}
         role="menu"
         aria-label={t('nodeContextMenu')}
         data-canvas-node-menu="true"
@@ -1855,6 +1871,17 @@ export function Surface({
         style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
       >
         <div className={css.contextMenuHeader}>{contextMenu.node.data.title}</div>
+        {media && generation?.assets && <>
+          <button type="button" role="menuitem" className={css.contextMenuItem} data-action="save-asset"
+            disabled={disabled || !media.mediaId || media.kind !== 'image' || saved}
+            onClick={() => {
+              if (media.mediaId) setAssetTarget({ mediaId: media.mediaId, title: media.title })
+              setContextMenu(null)
+            }}>
+            <AssetIcon saved={saved} />{t(saved ? 'savedAsset' : 'saveAsset')}
+          </button>
+          <small>{t(!media.mediaId ? 'noPreview' : media.kind === 'image' ? 'assetHint' : 'imageOnly')}</small>
+        </>}
         {contextCanGroupFlow && (
           <button
             type="button"

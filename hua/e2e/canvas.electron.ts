@@ -946,3 +946,35 @@ test('提交图片期间 Host 意外退出后显示重启提示并结束提交�
     }
   }, { expectHostExit: true, beforeImage: () => pending.promise })
 })
+
+test('节点右键保存当前图片到故事资产，避免重复保存', async () => {
+  await withApp(async ({ openCanvas, page, home, resizeWindow }) => {
+    await resizeWindow(1440, 900)
+    await openCanvas()
+    await page.getByRole('button', { name: /New node|新建节点/ }).click()
+    const picker = page.waitForEvent('filechooser')
+    await page.locator('[data-node-kind="local_upload"]').click()
+    await (await picker).setFiles({ name: 'scene.png', mimeType: 'image/png', buffer: Buffer.from(MOCK_PNG_BASE64.scene, 'base64') })
+    const node = page.locator('.react-flow__node-local_upload')
+    await node.click({ button: 'right' })
+    const save = page.locator('[data-action="save-asset"]')
+    await expect(save).toBeEnabled()
+    await page.screenshot({ path: test.info().outputPath('asset-menu.png') })
+    await save.click()
+    const dialog = page.getByRole('dialog', { name: /Save to story assets|保存到故事资产/ })
+    await dialog.locator('input').fill('星空')
+    await dialog.locator('select').selectOption('scene')
+    await page.screenshot({ path: test.info().outputPath('asset-dialog.png') })
+    await dialog.locator('[type="submit"]').click()
+    await expect(dialog).toHaveCount(0)
+    await node.click({ button: 'right' })
+    await expect(save).toBeDisabled()
+    const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
+    try {
+      expect(db.prepare('SELECT a.name, a.asset_type, i.media_id FROM story_assets a JOIN story_asset_images i ON i.asset_id = a.id').all())
+        .toEqual([{ name: '星空', asset_type: 'scene', media_id: (await node.locator('img').getAttribute('src'))?.split('?')[0]?.split('/').at(-1) }])
+    } finally {
+      db.close()
+    }
+  }, { mediaImport: true })
+})

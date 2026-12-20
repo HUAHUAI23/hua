@@ -1904,3 +1904,20 @@
   line-height: 1.625;
   color: var(--node-caption);
 }
+
+.contextMenu.nodeMenu { box-sizing: border-box; min-width: 0; width: min(256px, 100% - 16px); max-height: min(372px, 100% - 16px); overflow: auto; border-radius: 6px; }
+.nodeMenu > small { padding: 4px 8px 6px; font-size: 12px; line-height: 20px; color: var(--muted-ink); border-bottom: 1px solid var(--node-border); }
+.nodeMenu > * { flex-shrink: 0; }
+.assetDialog { width: min(512px, 100vw - 32px); max-height: 90dvh; box-sizing: border-box; border: 1px solid var(--node-border); border-radius: 12px; padding: 24px; color: var(--ink); background: var(--dsw-alias-bg-base); }
+.assetDialog::backdrop { background: #0007; }
+.assetDialog form, .assetDialog fieldset, .assetDialog label { display: grid; gap: 16px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.assetDialog label { gap: 8px; }
+.assetDialog strong { font-size: 16px; font-weight: 500; }
+.assetDialog small { font-size: 12px; color: var(--muted-ink); }
+.assetDialog img { width: 100%; height: 176px; object-fit: contain; background: var(--node-muted); border-radius: 6px; }
+.assetDialog :is(input, select, textarea) { min-width: 0; padding: 8px; background: var(--dsw-alias-bg-base); border: 1px solid var(--node-hover); border-radius: 6px; color: inherit; }
+.assetDialog textarea { height: 80px; resize: none; }
+.assetDialog footer { display: flex; justify-content: flex-end; gap: 8px; padding-top: 16px; border-top: 1px solid var(--node-border); }
+.assetDialog [role="alert"] { color: var(--invalid); }
+.surface .assetDialog button { height: 36px; padding: 0 16px; border-radius: 6px; }
+.surface .assetDialog button[type="submit"] { background: var(--ink); color: var(--dsw-alias-bg-base); }
