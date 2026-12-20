@@ -3,8 +3,8 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ChainRunId } from '@hua/chains/types'
 import { Context } from '@deepseek-ai/cordis'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
-import { DocumentIdSchema, ShotIdSchema } from '@hua/contracts'
-import { newCanvasId, newMediaObjectId } from '@hua/ids'
+import { DocumentIdSchema, PlanNodeKeySchema, ModelKeySchema, ShotIdSchema } from '@hua/contracts'
+import { newCanvasId, newMediaObjectId, newNodeId } from '@hua/ids'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import type { Connection, PanelActions } from '../src/client/actions.ts'
@@ -28,7 +28,7 @@ function fixture(models: string[] = []) {
       yield 'catalog' as const
       if (!signal.aborted) await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
     },
-    insert: vi.fn<Connection["insert"]>(), preview: vi.fn<Connection["preview"]>(),
+    insert: vi.fn<Connection['insert']>(), preview: vi.fn<Connection['preview']>(),
     canvasId: id, quoteCompile: vi.fn<Connection['quoteCompile']>(), compile: vi.fn<Connection['compile']>(),
     release: vi.fn(), upload: async () => mediaId, attach: async () => 'ref',
     list: async () => ({ videos: [{ id: mediaId, title: '视频' }], documents: [{ id: 'd', title: '分镜' }], bindings: [binding], models }),
@@ -201,6 +201,7 @@ it('只编译选中的已存手改，另行授权，报价与运行均不携带�
   fireEvent.click(view.getByText(zh.quoteCompile))
   fireEvent.click(await view.findByText(zh.authorize))
   await view.findByText(/需调整时长/)
+  expect(view.getByText(zh.insert).matches(':disabled')).toBe(true)
   const request = api.quoteCompile.mock.calls[1]![0]
   expect(request.intent).toEqual({
     canvasId: api.canvasId, storyboard: { documentId: base.documentId, version: 3 }, shotIds: ['R2'],
@@ -327,4 +328,55 @@ it.each(['保存', '拆分'])('刷新同一绑定后旧%s返回，离开仍提�
   expect(reopened.getAllByLabelText(zh.videoPrompt)).toHaveLength(1)
   confirm.mockReturnValue(true)
   reopened.unmount()
+})
+
+it.each(['group', 'node', 'stale'])('确认后只按回执定位，重试不重复编译，过期需重编 %s', async mode => {
+  const { panel, api } = fixture()
+  const base = await api.readEditor('ref')
+  const runId = brandString<ChainRunId>('run')
+  const usage = { amount: 2, currency: 'CNY', metrics: {} }
+  const identity = { kind: 'shot' as const, documentId: base.documentId, shotId: base.shots[0]!.shotId }
+  const inputFingerprint = 'a'.repeat(64)
+  const key = PlanNodeKeySchema.parse('R2-video')
+  const nodeId = newNodeId()
+  const groupId = newNodeId()
+  api.quoteCompile.mockResolvedValue(usage)
+  api.compile.mockResolvedValue({
+    status: 'succeeded', runId, receipts: [], diagnostics: [], usage,
+    candidate: { chain: 'shots_compile', graph: { items: [{
+      identity, inputFingerprint, edges: [], report: { adjustments: [], blockedRefs: [], issues: [] },
+      nodes: [{ key, nodeType: 'video_generation', title: '镜二', prompt: '雨夜推近', model: ModelKeySchema.parse('video'), params: {}, bindings: [] }],
+    }] } },
+  })
+  api.insert.mockRejectedValueOnce(new Error(mode === 'stale' ? 'HUA_CHAIN_STALE_INPUT' : 'offline')).mockResolvedValue({
+    canvasId: api.canvasId, orphanNodeIds: [], seq: 5, items: [{
+      identity, inputFingerprint, ...(mode === 'group' && { groupId }),
+      nodes: [{ key, nodeId, action: 'skipped', skipReason: 'prompt_edited', staleOutput: true }],
+    }],
+  })
+  const view = render(panel)
+  fireEvent.click(await view.findByText('R2'))
+  fireEvent.change(view.getByLabelText(zh.videoModel), { target: { value: 'video' } })
+  fireEvent.click(view.getByText(zh.quoteCompile))
+  fireEvent.click(await view.findByText(zh.authorize))
+  await view.findByText('雨夜推近')
+  expect(api.insert).not.toHaveBeenCalled()
+  fireEvent.click(view.getByText(zh.insert))
+  expect(api.insert).toHaveBeenCalledWith(runId)
+  if (mode === 'stale') {
+    await view.findByText(zh.stalePlan)
+    expect(view.getByText(zh.insert).matches(':disabled')).toBe(true)
+    return
+  }
+  await view.findByText(zh.insertError)
+  fireEvent.click(view.getByText(zh.insert))
+  await view.findByText(zh.inserted)
+  expect(api.insert.mock.calls).toEqual([[runId], [runId]])
+  expect(api.compile).toHaveBeenCalledOnce()
+  expect(view.queryByText(zh.insert)).toBeNull()
+  expect(view.getByText(zh.preserved)).toBeTruthy()
+  expect(view.getByText(zh.staleOutput)).toBeTruthy()
+  expect(api.preview).not.toHaveBeenCalled()
+  fireEvent.click(view.getByText('R2 · ' + zh.goCanvas))
+  expect(api.preview).toHaveBeenCalledWith(mode === 'group' ? groupId : nodeId)
 })
