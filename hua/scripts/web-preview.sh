@@ -24,11 +24,11 @@ await build({
 })
 JS
 
-unset HUA_PREVIEW_OPENAI_KEY
+# CLI 会从项目和用户的 .env 补齐未定义的变量，空值可阻止回填。
+export HUA_PREVIEW_OPENAI_KEY=''
 key_file="$HOME/pro/hua-mina/.hua-env/${HUA_ROLE}.preview-key"
 if [[ -f "$key_file" ]]; then
   HUA_PREVIEW_OPENAI_KEY=$(<"$key_file")
-  export HUA_PREVIEW_OPENAI_KEY
 fi
 exec pnpm dsh hua --patch hua/scripts/web-preview.patch.yml \
   --patch apps/web/tests/pin-browse-picker.overlay.yml --host 127.0.0.1 --port "$HUA_WEB_PORT" --no-open
