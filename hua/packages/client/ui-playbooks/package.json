@@ -25,6 +25,8 @@
   "dependencies": {
     "@deepseek-ai/dsh-typert-protocol": "workspace:^",
     "@hua/canvas-yjs": "workspace:~",
+    "@hua/compose": "workspace:~",
+    "@hua/compose-planner": "workspace:~",
     "@hua/documents": "workspace:~",
     "@hua/ids": "workspace:~",
     "@hua/playbooks": "workspace:~",

@@ -3379,6 +3379,12 @@ importers:
       '@hua/canvas-yjs':
         specifier: workspace:~
         version: link:../../canvas/canvas-yjs
+      '@hua/compose':
+        specifier: workspace:~
+        version: link:../../media/compose
+      '@hua/compose-planner':
+        specifier: workspace:~
+        version: link:../../content/compose-planner
       '@hua/documents':
         specifier: workspace:~
         version: link:../../content/documents
@@ -4488,6 +4494,9 @@ importers:
       '@deepseek-ai/dsh-error':
         specifier: workspace:^
         version: link:../../../../packages/util/error
+      '@deepseek-ai/dsh-typert-protocol':
+        specifier: workspace:^
+        version: link:../../../../packages/typert/protocol
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts

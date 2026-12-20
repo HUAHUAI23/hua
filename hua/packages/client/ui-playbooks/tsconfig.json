@@ -8,6 +8,8 @@
   },
   "include": ["src"],
   "references": [
+    { "path": "../../media/compose" },
+    { "path": "../../content/compose-planner" },
     { "path": "../../../../packages/client/ui-primitives" },
     { "path": "../../../../packages/api/session-controller/tsconfig.client.json" },
     { "path": "../../../../packages/client/locale/tsconfig.client.json" },

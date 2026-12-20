@@ -1,0 +1,42 @@
+import type { CanvasId, ProjectId } from '@hua/ids'
+
+/** 当前工作台选择的项目与画布。 */
+export interface ComposeScope { projectId: ProjectId; canvasId: CanvasId }
+
+/** 已固定媒体版本的项目清单。 */
+export interface ComposeInput { projectId: ProjectId; draft: ComposeDraft }
+
+/** 工作台可编辑的 EDL 输入，媒体 ID 在 Host 解析后取得品牌。 */
+export interface ComposeDraft {
+  version: 1
+  clips: readonly {
+    mediaId: string
+    inMs: number
+    outMs: number
+    audio: 'keep' | 'mute'
+    dissolveMs: number
+  }[]
+  tracks: readonly {
+    mediaId: string
+    inMs: number
+    outMs: number
+    atMs: number
+    gain: number
+  }[]
+  captions: readonly { startMs: number; endMs: number; text: string }[]
+  output: { size: '1920x1080' | '1080x1920'; fps: 30; format: 'mp4' }
+}
+
+/** 规划或预检诊断，行号从零开始。 */
+export interface ComposeIssue {
+  section: 'clips' | 'tracks' | 'captions' | 'general'
+  index?: number
+  code: string
+}
+
+/** 工作台按操作读取规划清单、预检估算或入队回执。 */
+export type ComposeReply =
+  | { kind: 'planned'; draft: ComposeDraft }
+  | { kind: 'validated'; durationMs: number; requiredBytes: number }
+  | { kind: 'submitted'; taskId: string }
+  | { kind: 'invalid'; issues: readonly ComposeIssue[] }
