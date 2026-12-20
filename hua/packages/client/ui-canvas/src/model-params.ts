@@ -164,8 +164,14 @@ export function isFieldValueCompatible(
 export function resolveEffectiveParamFields(ui: ModelParamsUi): readonly ModelParamField[] {
   const frame = ui.frame
   if (!frame) return ui.fields
+  // Seedream lists ordinary sizes in the picker. Its schema also allows auto in layer mode.
+  const fields = frame.sizes && ui.fields.some(field => field.key === 'layerDecomposition')
+    ? ui.fields.map(field => field.key === frame.resolutionKey && field.options && !field.options.some(option => option.value === 'auto')
+      ? { ...field, options: [...field.options, { value: 'auto', label: 'auto' }] }
+      : field)
+    : ui.fields
 
-  const existingKeys = new Set(ui.fields.map(field => field.key))
+  const existingKeys = new Set(fields.map(field => field.key))
   const frameFields: ModelParamField[] = []
 
   if (frame.ratioKey && !existingKeys.has(frame.ratioKey) && frame.ratios.length > 0) {
@@ -210,7 +216,7 @@ export function resolveEffectiveParamFields(ui: ModelParamsUi): readonly ModelPa
     }
   }
 
-  return frameFields.length > 0 ? [...frameFields, ...ui.fields] : ui.fields
+  return frameFields.length > 0 ? [...frameFields, ...fields] : fields
 }
 
 function resolveDefaultForKey(
@@ -408,7 +414,9 @@ export function evaluateGenerationRunReadiness(input: {
   const hasPrompt = Boolean(input.prompt.trim())
   const hasConnection = selectedModel?.hasConnection !== false
   const paramsValid = validation?.valid ?? false
-  const canRun = Boolean(selectedModel) && hasPrompt && paramsValid && hasConnection
+  const promptOptional = input.kind === 'image' && input.params.layerDecomposition === true
+    && selectedModel?.ui.fields.some(field => field.key === 'layerDecomposition')
+  const canRun = Boolean(selectedModel) && (hasPrompt || !!promptOptional) && paramsValid && hasConnection
   return {
     availableModels,
     selectedModel,

@@ -637,14 +637,14 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
 
     // Inspector opens for the focused video node and loads video models from the generation bridge.
     const inspector = await screen.findByTestId('generation-composer')
-    const modelSelect = await waitFor(() => {
-      const select = within(inspector).getByLabelText<HTMLSelectElement>('model')
-      expect([...select.options].map(option => option.text)).toEqual(['Seedance 2.0 mini', 'Seedance 2.5'])
-      return select
+    const choices = await waitFor(() => {
+      const buttons = inspector.querySelectorAll<HTMLButtonElement>('[data-model-key]')
+      expect(Array.from(buttons, button => button.dataset.modelKey)).toEqual([seedance20MiniModel.key, seedance25NoConnectionModel.key])
+      return buttons
     })
 
     // Switching to Seedance 2.5 (no enabled connection) shows noConnection and blocks BOTH inspector AND card.
-    fireEvent.change(modelSelect, { target: { value: seedance25NoConnectionModel.key } })
+    fireEvent.click(choices[1]!)
     await waitFor(() => {
       expect(within(inspector).getByTestId('inspector-no-connection').textContent).toBe('noConnection')
       expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(true)
@@ -658,7 +658,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
     expect(runNodeSpy).not.toHaveBeenCalled()
 
     // Switch back to Seedance 2.0 mini (hasConnection: true), edit prompt and select numeric 6s duration.
-    fireEvent.change(modelSelect, { target: { value: seedance20MiniModel.key } })
+    fireEvent.click(choices[0]!)
     await waitFor(() => {
       expect(within(inspector).queryByTestId('inspector-no-connection')).toBeNull()
       expect(screen.queryByTestId('video-card-no-connection')).toBeNull()
@@ -669,7 +669,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
     await waitFor(() => {
       expect(within(inspector).getByLabelText<HTMLTextAreaElement>('prompt').value).toBe('Rainy street in Tokyo at midnight')
     })
-    const durationSelect = within(inspector).getByLabelText<HTMLSelectElement>('Duration')
+    const durationSelect = within(inspector).getByLabelText<HTMLSelectElement>('durationSeconds')
     fireEvent.change(durationSelect, { target: { value: '6' } })
 
     await waitFor(() => {
@@ -2391,18 +2391,15 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         )
 
         const inspector = await screen.findByTestId('generation-composer')
-        const modelSelect = await waitFor(() => {
-          const select = within(inspector).getByLabelText<HTMLSelectElement>('model')
-          expect(select.value).toBe(seedance20Model.key)
-          return select
-        })
+        const modelSelect = await within(inspector).findByLabelText('model')
+        expect(modelSelect.textContent).toBe(seedance20Model.displayName)
 
         // 1. Switch from Seedance 2.0 (1080p, 6s) to Veo 3.1 / Veo 3.1 Fast:
         // Remote reconciliation preserves 1080p and resets durationSeconds to 8.
-        fireEvent.change(modelSelect, { target: { value: targetModel.key } })
+        fireEvent.click(inspector.querySelector(`[data-model-key="${targetModel.key}"]`)!)
 
         await waitFor(() => {
-          expect(modelSelect.value).toBe(targetModel.key)
+          expect(modelSelect.textContent).toBe(targetModel.displayName)
           const saved = readNodeFromDoc()
           expect(saved.model).toBe(targetModel.key)
           expect(saved.params.resolution).toBe('1080p')
@@ -2416,7 +2413,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         })
 
         // 2. User manually changes durationSeconds back to 6 while resolution is 1080p (illegal combo).
-        const durationInput = inspector.querySelector<HTMLInputElement>('[data-param-key="durationSeconds"] input')
+        const durationInput = inspector.querySelector<HTMLSelectElement>('[data-param-key="durationSeconds"] select')
         expect(durationInput).toBeTruthy()
         fireEvent.change(durationInput!, { target: { value: '6' } })
 
@@ -2560,7 +2557,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         })
 
         // Change duration to 6s (invalid at 1080p) and click Run immediately before the 20ms validateParams settles.
-        const durationInput = inspector.querySelector<HTMLInputElement>('[data-param-key="durationSeconds"] input')
+        const durationInput = inspector.querySelector<HTMLSelectElement>('[data-param-key="durationSeconds"] select')
         expect(durationInput).toBeTruthy()
         fireEvent.change(durationInput!, { target: { value: '6' } })
         fireEvent.click(

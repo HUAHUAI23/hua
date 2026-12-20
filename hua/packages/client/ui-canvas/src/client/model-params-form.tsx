@@ -30,13 +30,15 @@ function updateParam(
   return { ...values, [key]: nextValue }
 }
 
-function renderField(
+/** Render a typed field for the preview or the generation toolbar. */
+export function renderField(
   field: ModelParamField,
   values: Readonly<GenerationNodeParams>,
   defaults: Readonly<Record<string, ModelParamValue>>,
   disabled: boolean,
   label: string,
   onChange: (nextValues: GenerationNodeParams) => void,
+  selection?: { allowed: string; automatic: string },
 ) {
   const resolved = resolveFieldValue(field, values, defaults)
 
@@ -60,9 +62,9 @@ function renderField(
               onChange(updateParam(values, field.key, parseSelectOptionValue(field, raw, defaults)))
             }}
           >
-            {current === '' && <option value="" />}
+            {(current === '' || selection) && <option value="">{selection?.automatic}</option>}
             {options.map(option => (
-              <option key={option.value} value={option.value}>
+              <option key={option.value} value={option.value} disabled={selection && selection.allowed !== option.value}>
                 {option.label}
               </option>
             ))}

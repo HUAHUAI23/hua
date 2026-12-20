@@ -4,7 +4,8 @@ import type { MediaObjectId } from '@hua/ids'
 import { IconPlayOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { resolveNodeHandles } from './connection-policy.ts'
 import { GenerationComposer, localizeGenerationError } from './generation-composer.tsx'
-import { evaluateGenerationRunReadiness, type ModelParamValidationResult } from './model-params.ts'
+import { generationReadiness } from './generation-readiness.ts'
+import { type ModelParamValidationResult } from './model-params.ts'
 import type { CanvasNodeUiProps, NodeUiDefinition } from './node-registry.ts'
 import { isSettledNodeRunStatus } from './node-runtime.ts'
 import { nodeSizes } from './node-size.ts'
@@ -77,6 +78,8 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
   onOpenMedia,
   flows,
   continuationPreview,
+  nodes,
+  edges,
 }: CanvasNodeUiProps) {
   const [posterFailed, setPosterFailed] = useState(false)
   const [tailFrameFailed, setTailFrameFailed] = useState(false)
@@ -169,17 +172,8 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
   }, [localCancellingRunId, localRunId, runtime?.runId, runtime?.status])
 
   const readiness = useMemo(
-    () => (data
-      ? evaluateGenerationRunReadiness({
-        kind: 'video',
-        model: data.model,
-        prompt: data.prompt,
-        params: data.params,
-        models,
-        schemaValidation: activeSchemaValidation,
-      })
-      : null),
-    [activeSchemaValidation, data, models],
+    () => generationReadiness(node, models, activeSchemaValidation, nodes, edges),
+    [activeSchemaValidation, node, models, nodes, edges],
   )
 
   if (!data || !readiness) return null
@@ -227,7 +221,7 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
   )
   const canQuickRun = Boolean(flows) && !runtime?.uploadingMedia && runStateReady && !busyStatus && !isUnknownUnconfirmed && readiness.canRun
   const missingConnection = Boolean(flows) && Boolean(readiness.selectedModel) && !readiness.hasConnection
-  const invalidParams = Boolean(flows) && Boolean(readiness.selectedModel) && readiness.hasConnection && !readiness.paramsValid
+  const invalidParams = Boolean(flows) && Boolean(readiness.selectedModel) && readiness.hasConnection && (!readiness.paramsValid || readiness.mediaIssue)
 
   const errorMessage = actionError
     ?? (runtime?.errorCode ? localizeGenerationError(runtime.errorCode, t, true) : runtime?.error)
@@ -518,7 +512,7 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
       )}
       {!isError && !busyStatus && invalidParams && (
         <div className={css.videoError} role="alert" data-testid="video-card-invalid-params">
-          {t('invalidParams')}
+          {t(readiness.mediaIssue ?? 'invalidParams')}
         </div>
       )}
       {!isError && busyStatus && (

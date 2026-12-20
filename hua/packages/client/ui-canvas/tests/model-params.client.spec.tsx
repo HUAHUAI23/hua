@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ModelKeySchema, type CanvasNode } from '@hua/contracts'
-import { newMediaObjectId, newNodeId } from '@hua/ids'
+import { ModelKeySchema, type CanvasNode, type NodeMediaSlots } from '@hua/contracts'
+import { newEdgeId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
 import type { CanvasFlowActions, CanvasFlowRunHandle, GenerationModelOption, ModelParamsUi } from '../src/types.ts'
 import { GenerationComposer, localizeGenerationError } from '../src/client/generation-composer.tsx'
+import { ModelControls } from '../src/client/model-toolbar.tsx'
 import { ModelParamsForm } from '../src/client/model-params-form.tsx'
 import {
   collectValidatedModelParams,
@@ -387,6 +388,254 @@ describe('ModelParamsForm', () => {
 })
 
 describe('GenerationComposer & video run/cancel', () => {
+  const seedance25Model: GenerationModelOption = {
+    ...seedance20Model,
+    key: ModelKeySchema.parse('video/volcengine/doubao-seedance-2-5-260628'),
+    displayName: 'Seedance 2.5',
+    ui: {
+      defaults: { omniReferenceTaskType: 'auto' },
+      fields: [{ key: 'omniReferenceTaskType', label: 'Mode', kind: 'select', section: 'basic',
+        options: ['auto', 'reference', 'edit', 'extend'].map(value => ({ value, label: value })) }],
+    },
+  }
+
+  function mediaItem() {
+    return { id: newSlotItemId(), order: 0, required: true,
+      source: { type: 'media_object' as const, mediaObjectId: newMediaObjectId() } }
+  }
+
+  function expectBlocked(message: string) {
+    expect(screen.getAllByText(message)).toHaveLength(2)
+    for (const id of ['node-run-button', 'video-card-run-button']) {
+      const button = screen.getByTestId<HTMLButtonElement>(id)
+      expect(button.disabled).toBe(true)
+      fireEvent.click(button)
+    }
+  }
+
+  it.each([false, true])('switches with a first frame and blocks a fixed ratio (continuation %s)', async continuation => {
+    const params = { ratio: '16:9', resolution: '720p', durationSeconds: 6 }
+    const node = makeVideoNode({ model: seedance20Model.key, prompt: 'Waves', params })
+    if (node.data.nodeType !== 'video_generation') throw new Error('Expected video fixture')
+    const mediaSlots = continuation ? {} : { firstFrame: [mediaItem()] }
+    const edges = continuation ? [{ kind: 'continuation' as const, id: newEdgeId(), source: newNodeId(), target: node.id }] : []
+    const run = vi.fn()
+    const onChangeNode = vi.fn()
+    const target = { ...seedance25Model, ui: { defaults: params, fields: [
+      { key: 'ratio', kind: 'select' as const, section: 'basic' as const, label: 'Ratio',
+        options: ['adaptive', '16:9'].map(value => ({ value, label: value })) },
+    ] } }
+    const data = { ...node.data, mediaSlots }
+    function view(current: typeof data) {
+      const props = { node: { ...node, data: current }, id: node.id, t: translate, urlFor: defaultMediaUrlFor,
+        edges, models: [seedance20Model, target], flows: { run, cancel: vi.fn() } }
+      return <><GenerationComposer {...props} onChangeNode={onChangeNode}
+        reconcileParams={continuation ? async () => params : undefined} /><VideoGenerationCard {...props} selected /></>
+    }
+    const { rerender } = render(view(data))
+    fireEvent.click(screen.getByText(target.displayName))
+    const switched = { ...data, model: target.key, params: { ...params, ratio: 'adaptive' } }
+    await waitFor(() => { expect(onChangeNode).toHaveBeenCalledWith(switched) })
+    rerender(view(switched))
+    for (const id of ['node-run-button', 'video-card-run-button']) expect(screen.getByTestId<HTMLButtonElement>(id).disabled).toBe(false)
+    fireEvent.change(screen.getByLabelText('ratio'), { target: { value: '16:9' } })
+    const invalid = { ...switched, params }
+    expect(onChangeNode).toHaveBeenLastCalledWith(invalid)
+    rerender(view(invalid))
+    expectBlocked('firstFrameRatio')
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it.each(['mixed', 'lastOnly'])('filters incompatible models, blocks both runs and preserves %s media on fallback', variant => {
+    const node = makeVideoNode({ model: seedance25Model.key, prompt: 'Waves', params: { ratio: 'adaptive' } })
+    const mediaSlots = variant === 'mixed' ? { firstFrame: [mediaItem()], referenceImages: [mediaItem()] } : { lastFrame: [mediaItem()] }
+    const veo = { ...seedance25Model, key: ModelKeySchema.parse('video/google/veo-3.1-generate-preview'), displayName: 'Veo' }
+    const onChangeNode = vi.fn()
+    const run = vi.fn()
+    const props = { node: { ...node, data: { ...node.data, mediaSlots } }, id: node.id, t: translate, urlFor: defaultMediaUrlFor,
+      models: [seedance25Model, veo, seedance20Model], flows: { run, cancel: vi.fn() } }
+    const { container } = render(<><GenerationComposer {...props} onChangeNode={onChangeNode} />
+      <VideoGenerationCard {...props} selected /></>)
+    expectBlocked('connectionSlotUnsupported')
+    expect(run).not.toHaveBeenCalled()
+    expect(Array.from(container.querySelectorAll('[data-model-key]'), el => el.getAttribute('data-model-key'))).toEqual([seedance20Model.key])
+    expect(onChangeNode).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: seedance20Model.key, mediaSlots }))
+  })
+
+  it('keeps audio while filtering mini and restores both run buttons with a reference image or video', () => {
+    const mini = { ...seedance20Model, key: ModelKeySchema.parse('video/volcengine/doubao-seedance-2-0-mini-260615'),
+      displayName: 'Seedance 2.0 mini' }
+    const node = makeVideoNode({ model: mini.key, prompt: 'Waves', params: { durationSeconds: 6 } })
+    const audio = { referenceAudios: [mediaItem()] }
+    const onChangeNode = vi.fn()
+    const run = vi.fn()
+    function view(mediaSlots: NodeMediaSlots, models = [mini]) {
+      const props = { node: { ...node, data: { ...node.data, mediaSlots } }, id: node.id, t: translate,
+        models, urlFor: defaultMediaUrlFor, flows: { run, cancel: vi.fn() } }
+      return <><GenerationComposer {...props} onChangeNode={onChangeNode} /><VideoGenerationCard {...props} selected /></>
+    }
+    const { container, rerender } = render(view(audio))
+    expectBlocked('audioNeedsVisualReference')
+    expect(run).not.toHaveBeenCalled()
+    expect(onChangeNode).not.toHaveBeenCalled()
+    for (const slot of ['referenceImages', 'referenceVideos']) {
+      rerender(view({ ...audio, [slot]: [mediaItem()] }))
+      expect(screen.queryByText('audioNeedsVisualReference')).toBeNull()
+      for (const id of ['node-run-button', 'video-card-run-button']) expect(screen.getByTestId<HTMLButtonElement>(id).disabled).toBe(false)
+    }
+    rerender(view(audio, [mini, seedance20Model]))
+    expect(Array.from(container.querySelectorAll('[data-model-key]'), el => el.getAttribute('data-model-key'))).toEqual([seedance20Model.key])
+    expect(onChangeNode).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: seedance20Model.key, mediaSlots: audio }))
+  })
+
+  it.each([
+    ['edit', 'needVideo', 'referenceVideos'],
+    ['extend', 'needVideo', 'referenceVideos'],
+    ['reference', 'needReference', 'referenceImages'],
+  ] as const)('checks %s media on the toolbar and video card before running', (mode, message, slot) => {
+    const node = makeVideoNode({ model: seedance25Model.key, prompt: 'Lighthouse',
+      params: { omniReferenceTaskType: mode, ratio: 'adaptive', durationSeconds: -1 } })
+    if (node.data.nodeType !== 'video_generation') throw new Error('Expected video fixture')
+    const data = node.data
+    const run = vi.fn(async () => ({ id: 'run' }))
+    function view(mediaSlots: NodeMediaSlots) {
+      const props = { node: { ...node, data: { ...data, mediaSlots } }, id: node.id, t: translate,
+        models: [seedance25Model], urlFor: defaultMediaUrlFor, flows: { run, cancel: vi.fn() } }
+      return <><GenerationComposer {...props} /><VideoGenerationCard {...props} selected /></>
+    }
+    const { rerender } = render(view({}))
+    expect(screen.getAllByText(message)).toHaveLength(2)
+    const buttons = ['node-run-button', 'video-card-run-button'].map(id => screen.getByTestId<HTMLButtonElement>(id))
+    for (const button of buttons) {
+      expect(button.disabled).toBe(true)
+      fireEvent.click(button)
+    }
+    expect(run).not.toHaveBeenCalled()
+    rerender(view({ firstFrame: [mediaItem()] }))
+    expect(screen.getAllByText(message)).toHaveLength(2)
+    rerender(view({ [slot]: [mediaItem()] }))
+    expect(screen.queryByText(message)).toBeNull()
+    for (const button of buttons) expect(button.disabled).toBe(false)
+  })
+
+  it.each(['veo-3.1-generate-preview', 'veo-3.1-fast-generate-preview'])('rechecks %s person generation when media changes', model => {
+    const veo: GenerationModelOption = {
+      key: ModelKeySchema.parse('video/google/' + model), kind: 'video', displayName: 'Veo', hasConnection: true,
+      ui: { defaults: { durationSeconds: 8 }, fields: [
+        { key: 'personGeneration', label: 'People', kind: 'select', section: 'advanced',
+          options: ['allow_adult', 'allow_all'].map(value => ({ value, label: value })) },
+      ] },
+    }
+    const node = makeVideoNode({ model: veo.key, prompt: 'Waves' })
+    if (node.data.nodeType !== 'video_generation') throw new Error('Expected video fixture')
+    const data = node.data
+    const refs = { referenceImages: [mediaItem()] }
+    const run = vi.fn()
+    const onChangeNode = vi.fn()
+    function view(mediaSlots: NodeMediaSlots, params: typeof data.params) {
+      const props = { node: { ...node, data: { ...data, mediaSlots, params } }, id: node.id, t: translate,
+        models: [veo], urlFor: defaultMediaUrlFor, flows: { run, cancel: vi.fn() } }
+      return <><GenerationComposer {...props} onChangeNode={onChangeNode} /><VideoGenerationCard {...props} selected /></>
+    }
+    const { rerender } = render(view({}, { personGeneration: 'allow_all' }))
+    const select = screen.getByLabelText<HTMLSelectElement>('personGeneration')
+    const choices = () => Array.from(select.options).filter(option => !option.disabled).map(option => option.value)
+    expect(choices()).toEqual(['', 'allow_all'])
+    rerender(view(refs, { personGeneration: 'allow_all' }))
+    expect(choices()).toEqual(['', 'allow_adult'])
+    expectBlocked('veoPersonGeneration')
+    fireEvent.change(select, { target: { value: '' } })
+    expect(onChangeNode).toHaveBeenCalledWith({ ...data, mediaSlots: refs, params: {} })
+    rerender(view(refs, {}))
+    for (const id of ['node-run-button', 'video-card-run-button']) expect(screen.getByTestId<HTMLButtonElement>(id).disabled).toBe(false)
+    rerender(view({}, { personGeneration: 'allow_adult' }))
+    expectBlocked('veoPersonGeneration')
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['video/google/veo-3.1-generate-preview', true],
+    ['video/google/veo-3.1-fast-generate-preview', false],
+  ] as const)('reconciles 720p references for %s and blocks manual changes to six seconds', async (key, remote) => {
+    const veo: GenerationModelOption = {
+      key: ModelKeySchema.parse(key), kind: 'video', displayName: 'Veo', hasConnection: true,
+      ui: {
+        defaults: { durationSeconds: 8, resolution: '720p' },
+        fields: [{ key: 'durationSeconds', label: 'Duration', kind: 'integer', section: 'basic', min: 4, max: 8, step: 2 }],
+      },
+    }
+    const node = makeVideoNode({ model: seedance20Model.key, prompt: 'Waves',
+      params: { durationSeconds: 6, resolution: '720p' } })
+    if (node.data.nodeType !== 'video_generation') throw new Error('Expected video fixture')
+    const data = node.data
+    const mediaSlots = { referenceImages: [mediaItem()] }
+    const run = vi.fn(async () => ({ id: 'run' }))
+    const onChangeNode = vi.fn()
+    const reconcileParams = remote ? async () => ({ durationSeconds: 6, resolution: '720p' }) : undefined
+    function view(current: typeof data) {
+      const props = { node: { ...node, data: current }, id: node.id, t: translate, urlFor: defaultMediaUrlFor,
+        models: [seedance20Model, veo], flows: { run, cancel: vi.fn() } }
+      return <><GenerationComposer {...props} onChangeNode={onChangeNode} reconcileParams={reconcileParams} />
+        <VideoGenerationCard {...props} selected /></>
+    }
+    const { rerender } = render(view({ ...data, mediaSlots }))
+    const switched = { ...data, mediaSlots, model: veo.key, params: { durationSeconds: 8, resolution: '720p' } }
+    fireEvent.click(screen.getByText('Veo'))
+    await waitFor(() => { expect(onChangeNode).toHaveBeenCalledWith(switched) })
+    rerender(view(switched))
+    const buttons = ['node-run-button', 'video-card-run-button'].map(id => screen.getByTestId<HTMLButtonElement>(id))
+    for (const button of buttons) expect(button.disabled).toBe(false)
+    fireEvent.change(screen.getByLabelText('durationSeconds'), { target: { value: '6' } })
+    const manual = { ...switched, params: data.params }
+    expect(onChangeNode).toHaveBeenLastCalledWith(manual)
+    rerender(view(manual))
+    expect(screen.getAllByText('referenceImageDuration')).toHaveLength(2)
+    for (const button of buttons) {
+      expect(button.disabled).toBe(true)
+      fireEvent.click(button)
+    }
+    expect(run).not.toHaveBeenCalled()
+    rerender(view({ ...manual, mediaSlots: { firstFrame: [mediaItem()] } }))
+    expect(screen.queryByText('referenceImageDuration')).toBeNull()
+    for (const button of buttons) expect(button.disabled).toBe(false)
+  })
+
+  it('switches to a compatible connected model without removing a first frame or losing the prompt', () => {
+    const node = makeVideoNode({ model: seedance20Model.key, prompt: 'Lighthouse', params: { durationSeconds: 15 } })
+    if (node.data.nodeType !== 'video_generation') throw new Error('Expected video fixture')
+    const mediaSlots = { firstFrame: [mediaItem()] }
+    const onChangeNode = vi.fn()
+    const current = { ...seedance20Model, capabilities: { outputKind: 'video' as const } }
+    const target = { ...seedance15ProModel, capabilities: { outputKind: 'video' as const, supportsFirstFrame: true } }
+    const withMedia = { ...node, data: { ...node.data, mediaSlots } }
+    const composer = (models: GenerationModelOption[]) => <GenerationComposer id={node.id}
+      node={withMedia} t={translate} urlFor={defaultMediaUrlFor}
+      models={models} onChangeNode={onChangeNode} />
+    const { rerender } = render(composer([current]))
+    expect(onChangeNode).not.toHaveBeenCalled()
+    expect(screen.getByText('noCompatible')).toBeTruthy()
+    rerender(composer([current, target]))
+    expect(onChangeNode).toHaveBeenCalledTimes(1)
+    expect(onChangeNode.mock.calls[0]?.[0]).toMatchObject({
+      model: target.key, mediaSlots, prompt: 'Lighthouse', params: { durationSeconds: 5 },
+    })
+  })
+
+  it('applies edit and layer mode dependencies in one change', () => {
+    const onChange = vi.fn()
+    const { rerender } = render(<ModelControls t={translate} onChange={onChange} ui={seedance25Model.ui}
+      values={{ ratio: '16:9', durationSeconds: 8 }} />)
+    fireEvent.change(screen.getByLabelText('omniReferenceTaskType'), { target: { value: 'edit' } })
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({ omniReferenceTaskType: 'edit', ratio: 'adaptive', durationSeconds: -1 })
+    rerender(<ModelControls t={translate} onChange={onChange} ui={{
+      defaults: { maxImages: 4, layerDecomposition: false },
+      fields: [{ key: 'layerDecomposition', label: 'Layers', kind: 'boolean', section: 'basic' }],
+    }}
+      values={{ size: '2368x1776', background: 'opaque' }} />)
+    fireEvent.click(screen.getByLabelText('layerDecomposition'))
+    expect(onChange).toHaveBeenLastCalledWith({ layerDecomposition: true, size: 'auto', background: 'auto' })
+  })
+
   it('counts a picked first frame against the shared image limit and releases it on removal', async () => {
     const node = makeVideoNode({ model: seedance20Model.key, prompt: 'Lighthouse' })
     const id = newMediaObjectId()
@@ -457,10 +706,9 @@ describe('GenerationComposer & video run/cancel', () => {
       />,
     )
 
-    const modelSelect = screen.getByLabelText('model') as HTMLSelectElement
-    expect([...modelSelect.options].map(option => option.text)).toEqual(['Seedance 2.0', 'Seedance 1.5 Pro'])
-
-    fireEvent.change(modelSelect, { target: { value: seedance15ProModel.key } })
+    const choices = document.querySelectorAll<HTMLButtonElement>('[data-model-key]')
+    expect(Array.from(choices, button => button.dataset.modelKey)).toEqual([seedance20Model.key, seedance15ProModel.key])
+    fireEvent.click(choices[1]!)
     expect(onChangeNode).toHaveBeenCalledWith(expect.objectContaining({
       nodeType: 'video_generation',
       model: seedance15ProModel.key,
@@ -488,9 +736,9 @@ describe('GenerationComposer & video run/cancel', () => {
       />,
     )
 
-    const imageModelSelect = screen.getByLabelText('model') as HTMLSelectElement
-    expect([...imageModelSelect.options].map(option => option.text)).toEqual(['Seedream 5.0 Pro'])
-    expect(screen.getByLabelText('Size')).toBeTruthy()
+    expect(document.querySelectorAll('[data-model-key]')).toHaveLength(1)
+    expect(screen.getByLabelText('model').textContent).toBe(seedreamImageModel.displayName)
+    expect(screen.getByLabelText('size')).toBeTruthy()
     expect(screen.getByTestId('param-slider-value-guidanceScale').textContent).toBe('7.5')
   })
 
