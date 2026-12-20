@@ -11,7 +11,7 @@ import type { PlaybookChanged, PlaybookCheckpointEvent, Playbooks } from './cont
 import { PlaybookError } from './errors.ts'
 import { expand, validateMethod } from './positions.ts'
 import { basis, ScriptState, validateCreation, validateEpisodes } from './script.ts'
-import { loadCheckpoints, saveCheckpoint } from './stored-checkpoints.ts'
+import { CheckpointReader, saveCheckpoint } from './stored-checkpoints.ts'
 import { fingerprint, storedDefinition, storedMethod, storedScope } from './stored-method.ts'
 import type {
   CreateScriptInput, Edit, RunId, MethodId, MethodSnapshot, MethodSummary, Page, PageOf, ScriptId, ScriptSummary,
@@ -111,6 +111,7 @@ export function createPlaybookCatalogCore(
   hydrateActive?: (db: SqliteSession, work: ScriptState) => void,
 ) {
   const { database, ctx } = options
+  const checkpoints = new CheckpointReader()
 
   function authorize(scope: DocumentScope): void {
     if (!options.canAccess(scope)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
@@ -156,7 +157,7 @@ export function createPlaybookCatalogCore(
     }
     const work = new ScriptState(snapshot, input, options.documents, brandString<ScriptId>(text(row.id)),
       number(row.revision), number(row.updated_at))
-    loadCheckpoints(db, work)
+    checkpoints.load(db, work)
     if (includeActive) hydrateActive?.(db, work)
     return work
   }

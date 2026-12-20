@@ -1,7 +1,7 @@
 /** 从备份表恢复检查点，运行回执只补充本机可用的运行 ID。 */
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { DocumentIdSchema } from '@hua/contracts'
-import type { SqliteSession } from '@hua/db'
+import type { SqliteRow, SqliteSession } from '@hua/db'
 import { UUID_V7_PATTERN } from '@hua/ids'
 import { z } from 'zod'
 import { PlaybookError } from './errors.ts'
@@ -24,25 +24,57 @@ const record = z.strictObject({
   inputs_json: z.string(), author: z.enum(['person', 'agent']), run_id: z.string().regex(UUID_V7_PATTERN).nullable(),
 })
 
-/**
- * @param db - 已授权作品所在的数据库会话。
- * @param work - 仅含方法和分集目录的作品。
- */
-export function loadCheckpoints(db: SqliteSession, work: ScriptState): void {
-  const rows = db.all(`SELECT c.id, c.stage_id, c.step_id, c.episode_no, c.seq, c.parent_id,
-    c.document_id, c.version, c.inputs_json, c.author, r.id AS run_id
-    FROM script_checkpoints c LEFT JOIN script_runs r ON r.script_id=c.script_id AND r.checkpoint_id=c.id AND r.state='adopted'
-    WHERE c.script_id=? AND c.deleted_at IS NULL ORDER BY c.seq`, [work.id]).map(row => record.parse(row))
-  const sequences = new Map(rows.map(row => [row.id, row.seq]))
+const fields = Object.keys(record.shape)
+
+function unchanged(row: SqliteRow, raw: SqliteRow): boolean {
+  return fields.every(field => row[field] === raw[field])
+}
+
+function decode(raw: SqliteRow) {
+  const row = record.parse(raw)
+  return { row, materials: inputs.parse(JSON.parse(row.inputs_json)) }
+}
+
+type Stored = ReturnType<typeof decode>
+
+/** 每个目录只保留上次加载的记录。逐列比较也能发现未递增作品修订的恢复和回执变动。 */
+export class CheckpointReader {
+  private previous = new Map<string, Stored>()
+
+  /**
+   * @param db - 已授权作品所在的数据库会话。
+   * @param work - 仅含方法和分集目录的作品。
+   */
+  load(db: SqliteSession, work: ScriptState): void {
+    // 先取本作回执，避免为每个检查点扫描同一批运行。
+    const records = db.all(`WITH adopted AS MATERIALIZED (
+      SELECT id, checkpoint_id FROM script_runs WHERE script_id=? AND state='adopted'
+    )
+    SELECT c.id, c.stage_id, c.step_id, c.episode_no, c.seq, c.parent_id,
+      c.document_id, c.version, c.inputs_json, c.author, r.id AS run_id
+      FROM script_checkpoints c LEFT JOIN adopted r ON r.checkpoint_id=c.id
+      WHERE c.script_id=? AND c.deleted_at IS NULL ORDER BY c.seq`, [work.id, work.id])
+    const rows = records.map(raw => {
+      const cached = typeof raw.id === 'string' && this.previous.get(raw.id)
+      if (cached && unchanged(cached.row, raw)) return cached
+      return decode(raw)
+    })
+    restore(work, rows)
+    this.previous = new Map(rows.map(item => [item.row.id, item]))
+  }
+}
+
+function restore(work: ScriptState, rows: readonly Stored[]): void {
+  const sequences = new Map(rows.map(({ row }) => [row.id, row.seq]))
   const slots = new Map(work.slots.map(slot => [JSON.stringify([slot.position.stepId, slot.position.episode]), slot]))
-  for (const row of rows) {
+  for (const { row, materials } of rows) {
     const slot = slots.get(JSON.stringify([row.step_id, row.episode_no || null]))
     const parent = slot?.history.at(-1)
     if (!slot || slot.position.stageId !== row.stage_id || (parent?.id ?? null) !== row.parent_id
       || (parent && (parent.documentId !== row.document_id || parent.seq >= row.seq))) {
       throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
     }
-    const materials = inputs.parse(JSON.parse(row.inputs_json)).map((input): Material => {
+    const refs = materials.map((input): Material => {
       if (input.position === null) return input
       const { sourceSeq, ...material } = input
       const seq = sequences.get(input.checkpointId)
@@ -52,7 +84,7 @@ export function loadCheckpoints(db: SqliteSession, work: ScriptState): void {
     const run = row.run_id ? { runId: brandString<RunId>(row.run_id) } : {}
     slot.history.push({
       id: row.id, position: slot.position, seq: row.seq, parentId: row.parent_id,
-      documentId: row.document_id, version: row.version, inputs: materials,
+      documentId: row.document_id, version: row.version, inputs: refs,
       ...(row.author === 'person' ? { kind: 'amend' } as const : { kind: 'adopt', ...run } as const),
     })
   }
