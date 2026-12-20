@@ -343,7 +343,6 @@ def paused(pool):
 def cycle(only=None):
     now = int(time.time())
     config = limits((STATE / "pools.conf").read_text())
-    limits_conf = dict(config)
     health = read(HEALTH, {pool: {} for pool in POOLS})
     for pool in POOLS:
         reset = STATE / f"reset-{pool}"
@@ -388,9 +387,6 @@ def cycle(only=None):
 
     def choose(preference, review=False, exclude=None):
         order = ("agy", "codex", "aiproxy") if review else POOLS
-        # 只配置了一个池时无法跨池审查，降级为同池另一槽位审查（审查人仍不是作者）。
-        if exclude and not any(limits_conf.get(p, 0) > 0 for p in POOLS if p != exclude):
-            exclude = None
         for pool in order:
             h = health[pool]
             if (pool == exclude or preference not in (pool, "any", None) or config[pool] <= 0
@@ -419,6 +415,10 @@ def cycle(only=None):
             print(f"{slot} 已被占用，推迟 #{job['number']}")
             return
         review = job["kind"] == "review"
+        if review and pool == job["original"]:
+            note = f"同池审查（降级）：跨池不可用超过 30 分钟，使用 {pool} 池的 {slot} 槽位。"
+            run("gh", "pr", "comment", str(job["pr"]), "--body", note)
+            print(f"#{job['number']} {note}", flush=True)
         # 旧任务没有记录来源，手动改派后无法从当前池推断。
         if job["slot"] != slot or job.get("sid_cli") != session_cli(pool):
             job.update(sid=None, sid_cli=None)
@@ -452,7 +452,23 @@ def cycle(only=None):
             if len(roster) < 2:
                 continue
             job["reviewer"] = next(name for s, name in roster.items() if s != slot)
-        pool = choose(job["pool"], review, job["original"] if review else None)
+        if review:
+            pool = choose(None, True, job["original"])
+            if pool:
+                job.pop("cross_unavailable", None)
+            else:
+                if "cross_unavailable" not in job:
+                    job["cross_unavailable"] = now
+                    store(job)
+                if now - job["cross_unavailable"] <= 1800:
+                    continue
+                if slot == job["author"]:
+                    slot = next((s for s in free if s != job["author"]), None)
+                if not slot or job["reviewer"].startswith(job["author"] + "-"):
+                    continue
+                pool = choose(job["original"], True)
+        else:
+            pool = choose(job["pool"])
         if pool:
             launch(job, pool, slot)
     known = {j["number"] for j in tasks if j["state"] not in ("done", "blocked")}

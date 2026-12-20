@@ -64,6 +64,7 @@ def new_task(issue, slot, pool, reviewer):
 
 
 def next_stage(job, kind, slot, *, rebase_head=None):
+    job.pop("cross_unavailable", None)
     review = kind == "review"
     effort = "high" if review else job["level"]
     job.update(kind=kind, state="queued", sid=None, sid_cli=None, reason="", after=0, slot=slot,

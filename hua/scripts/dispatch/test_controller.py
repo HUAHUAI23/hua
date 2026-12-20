@@ -65,6 +65,36 @@ class Dispatch(unittest.TestCase):
                 self.assertEqual((job["kind"], job["slot"], job["review_note"]), ("fix", "E2", note))
                 self.assertIn(note, command(dict(job, directory="checkout", id="E2-test"))[-1])
 
+    @patch("controller.time.time")
+    def test_same_pool_waits_and_requires_another_slot(self, clock):
+        self.queue_reviews(1)
+        (self.root / "pools.conf").write_text("codex 2\n")
+        clock.side_effect = [100, 1900, 1901, 1902]
+        cycle()
+        cycle()
+        self.idle.side_effect = lambda slot, alert: slot == "E2"
+        cycle()
+        self.start.assert_not_called()
+        self.idle.side_effect = None
+        with patch("controller.run") as run, patch("builtins.print") as log:
+            cycle()
+        job, reviewer = self.start.call_args.args
+        self.assertEqual((job["pool"], job["slot"], reviewer), ("codex", "E1", "E1-test"))
+        self.assertIn("同池审查（降级）", str(run.call_args_list))
+        self.assertIn("同池审查（降级）", str(log.call_args_list))
+
+    @patch("controller.time.time")
+    def test_cross_pool_recovery_takes_priority_after_cooldown(self, clock):
+        self.queue_reviews(1)
+        save(self.root / "health.json", dict(codex={}, agy={}, aiproxy=dict(until=2000)))
+        clock.side_effect = [100, 2001]
+        cycle()
+        self.start.assert_not_called()
+        cycle()
+        job = self.start.call_args.args[0]
+        self.assertEqual(job["pool"], "aiproxy")
+        self.assertNotIn("cross_unavailable", job)
+
     def test_worker_distinguishes_resume_failure_from_quoted_error(self):
         job = dict(number=42, slot="E1", pool="agy", effort="high", kind="work",
                    directory="checkout", attempt=2, sid="old", reason="续做")
