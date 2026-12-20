@@ -30,6 +30,7 @@ import {
   REFERENCE_HANDLE_ID,
   collectCanvasGraphViolations,
   countNodeSlotEffectiveItems,
+  downstreamEdge,
   effectiveNodeOutputCount,
   isCanvasEdgeIncompatible,
   mediaSlotFromHandleId,
@@ -280,6 +281,24 @@ describe('media slot policy & capability-filtered handles', () => {
 
     mirror.dispose()
     doc.destroy()
+  })
+})
+
+describe('downstreamEdge', () => {
+  it('uses the first compatible slot and preserves the dragged output', () => {
+    const image = makeImageNode()
+    const video = makeVideoNode()
+    const target = makeVideoNode({ model: 'video/ref' })
+    const input = { nodes: [image, video], edges: [], sourceId: image.id, sourceHandle: OUTPUT_HANDLE_ID }
+    expect(downstreamEdge(input, target)).toMatchObject({ kind: 'media', targetSlot: 'firstFrame' })
+    const models = [makeModelOption('video/ref', 'video', { outputKind: 'video', supportsReferenceImages: true })]
+    expect(downstreamEdge({ ...input, models }, target)).toMatchObject({ targetSlot: 'referenceImages' })
+    expect(downstreamEdge({ ...input, sourceId: video.id }, image)).toBeUndefined()
+    expect(downstreamEdge({ ...input, sourceId: video.id }, target)).toMatchObject({ targetSlot: 'referenceVideos' })
+    const tail = { ...input, sourceId: video.id, sourceHandle: CONTINUATION_HANDLE_ID }
+    expect(downstreamEdge(tail, target)).toMatchObject({ kind: 'continuation' })
+    expect(downstreamEdge({ ...tail, models }, target)).toBeUndefined()
+    expect(downstreamEdge({ ...input, nodes: [] }, target)).toBeUndefined()
   })
 })
 

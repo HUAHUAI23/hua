@@ -11,16 +11,19 @@ import {
   type EdgeChange,
   type IsValidConnection,
   type NodeChange,
+  type OnConnectEnd,
   type ReactFlowInstance,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { CanvasAddLeaf, CanvasAddNode } from '@hua/canvas-yjs/types'
 import type { CanvasNode, EdgeInit, MediaSlotName, ModelKey, SelectedOutput } from '@hua/contracts'
+import { newNodeId } from '@hua/ids'
 import type { CanvasId, EdgeId, MediaObjectId, NodeId } from '@hua/ids'
 import { AGENT_HIGHLIGHT_DURATION_MS, isAgentOrigin } from './agent-badge.tsx'
 import { CanvasEdgeProvider, canvasEdgeTypes } from './canvas-edges.tsx'
 import {
+  downstreamEdge,
   isCanvasEdgeIncompatible,
   validateConnectionAttempt,
   type CanvasFlowEdge,
@@ -180,6 +183,12 @@ export const CANVAS_ADD_MENU_KINDS = ['image_generation', 'video_generation', 'l
 /** One entry of the canvas add menu. */
 export type CanvasAddMenuKind = (typeof CANVAS_ADD_MENU_KINDS)[number]
 
+interface ConnectionDrop {
+  sourceId: string
+  sourceHandle: string | null
+  previewId: NodeId
+}
+
 const ADD_MENU_WIDTH = 304
 const ADD_MENU_MIN_WIDTH = 248
 const ADD_MENU_MAX_HEIGHT = 384
@@ -319,7 +328,7 @@ export function Surface({
   const pendingSelection = useRef<string | undefined>(undefined)
   const [removalSeq, setRemovalSeq] = useState<number>()
   const [addition, setAddition] = useState<{ nodeId: string; seq: number }>()
-  const [addMenu, setAddMenu] = useState<{ left: number; top: number; width: number; maxHeight: number; x: number; y: number; toolbar: boolean }>()
+  const [addMenu, setAddMenu] = useState<{ left: number; top: number; width: number; maxHeight: number; x: number; y: number; toolbar: boolean; above?: boolean; drop?: ConnectionDrop }>()
   const addButton = useRef<HTMLButtonElement>(null)
   const [mirror, setMirror] = useState<Mirror>()
   const [graph, setGraph] = useState<Graph>()
@@ -1383,30 +1392,81 @@ export function Surface({
     area.current?.focus({ preventScroll: true })
     void edit({ op: 'add_image', title: t('image'), x: point.x - w / 2, y: point.y - h / 2, ...(imageModel && { model: imageModel.key }) })
   }
-  const addLeaf = (kind: Exclude<CanvasAddLeaf['nodeType'], 'local_upload'>): CanvasAddLeaf => {
+  const addLeaf = useCallback((kind: Exclude<CanvasAddLeaf['nodeType'], 'local_upload'>): CanvasAddLeaf => {
     switch (kind) {
       case 'image_generation': return { nodeType: kind, title: t('image'), ...(imageModel && { model: imageModel.key }) }
       case 'video_generation': return { nodeType: kind, title: t('addVideo'), ...(videoModel && { model: videoModel.key }) }
       case 'text': return { nodeType: kind, title: t('addText') }
     }
-  }
-  const createFromMenu = (kind: CanvasAddMenuKind, point: { readonly x: number; readonly y: number }) => {
+  }, [imageModel, t, videoModel])
+  const edgeForDrop = useCallback((drop: ConnectionDrop, kind: CanvasAddMenuKind) => {
+    if (!mirror || (kind !== 'image_generation' && kind !== 'video_generation')) return
+    const model = kind === 'image_generation' ? imageModel : videoModel
+    return downstreamEdge({
+      sourceId: drop.sourceId, sourceHandle: drop.sourceHandle,
+      nodes: mirror.listNodes().map(node => pendingEdits.mergeNode(node) ?? node),
+      edges: mirror.listEdges(), models: resolvedModels,
+    }, {
+      id: drop.previewId, createdBy: 'person', frame: { position: { x: 0, y: 0 } },
+      data: {
+        nodeType: kind, title: addLeaf(kind).title, prompt: '', params: {}, mediaSlots: {}, mediaView: { versions: [] },
+        ...(model && { model: model.key }),
+      },
+    })
+  }, [addLeaf, imageModel, mirror, pendingEdits, resolvedModels, videoModel])
+  const dropTimer = useRef<number | undefined>(undefined)
+  useEffect(() => () => {
+    window.clearTimeout(dropTimer.current)
+  }, [canvasId])
+  const handleConnectEnd = useCallback<OnConnectEnd>((event, state) => {
+    if (disabled || !state.fromNode || state.fromHandle?.type !== 'source' || state.toNode || state.isValid) return
+    const client = 'changedTouches' in event ? event.changedTouches[0] : event
+    const rect = area.current?.getBoundingClientRect()
+    if (!client || !rect) return
+    const { clientX, clientY } = client
+    const hit = document.elementFromPoint(clientX, clientY)
+    if (!area.current?.contains(hit) || !isEmptyPaneTarget(hit)) return
+    const point = flowPoint(clientX, clientY)
+    if (!point) return
+    const drop = { sourceId: state.fromNode.id, sourceHandle: state.fromHandle.id ?? null, previewId: newNodeId() }
+    if (!CANVAS_ADD_MENU_KINDS.some(kind => edgeForDrop(drop, kind))) return
+    const layout = addMenuLayout({ x: clientX - rect.left, y: clientY - rect.top }, rect)
+    const anchorY = clientY - rect.top
+    const above = anchorY > rect.height / 2
+    const available = above ? anchorY : rect.height - anchorY
+    // Let React Flow finish the release gesture before the menu takes focus.
+    window.clearTimeout(dropTimer.current)
+    dropTimer.current = window.setTimeout(() => {
+      setContextMenu(null)
+      setConnectionHint(null)
+      setAddMenu({
+        ...point, ...layout, top: anchorY, above, maxHeight: Math.min(layout.maxHeight, available - ADD_MENU_MARGIN),
+        toolbar: false, drop,
+      })
+    }, 0)
+  }, [disabled, edgeForDrop, flowPoint])
+  const createFromMenu = (kind: CanvasAddMenuKind, point: NonNullable<typeof addMenu>) => {
     if (disabled) return
     if (kind === 'local_upload') {
       mediaImport.choose(point)
       return
     }
-    if (kind === 'image_generation') {
+    if (kind === 'image_generation' && !point.drop) {
       createImage(point)
       return
     }
+    const edge = point.drop && edgeForDrop(point.drop, kind)
+    setAddMenu(undefined)
+    area.current?.focus({ preventScroll: true })
+    if (point.drop && !edge) return
+    const incoming = edge && (edge.kind === 'media'
+      ? { kind: edge.kind, source: edge.source, targetSlot: edge.targetSlot }
+      : { kind: edge.kind, source: edge.source })
     const node: CanvasAddNode = kind === 'flow_group' ? { nodeType: kind, member: addLeaf('image_generation') }
       : kind === 'node_group' ? { nodeType: kind, member: addLeaf('text') }
       : addLeaf(kind)
     const { w, h } = registry.get('member' in node ? node.member.nodeType : node.nodeType)?.defaultSize ?? { w: 280, h: 240 }
-    setAddMenu(undefined)
-    area.current?.focus({ preventScroll: true })
-    void edit({ op: 'add_node', node, x: point.x - w / 2, y: point.y - h / 2 })
+    void edit({ op: 'add_node', node, x: point.x - w / 2, y: point.y - h / 2, ...(incoming && { incoming }) })
   }
   const openAddMenu = useCallback((event: ReactMouseEvent | MouseEvent) => {
     const toolbar = event.currentTarget === addButton.current
@@ -1490,7 +1550,7 @@ export function Surface({
           nodesConnectable={!disabled && hasConnectAction}
           elevateNodesOnSelect={false}
           deleteKeyCode={null} multiSelectionKeyCode={['Meta', 'Control', 'Shift']} selectionKeyCode="Shift" nodesDraggable={!disabled}
-          isValidConnection={isValidConnection} onConnect={handleConnect} onConnectStart={handleConnectStart}
+          isValidConnection={isValidConnection} onConnect={handleConnect} onConnectStart={handleConnectStart} onConnectEnd={handleConnectEnd}
           onNodesChange={changes} onEdgesChange={handleEdgesChange} onInit={init} onMove={moved} onMoveEnd={stopped}
           zoomOnDoubleClick={false}
           onPaneContextMenu={openAddMenu} onNodeContextMenu={openNodeContextMenu}
@@ -1502,9 +1562,9 @@ export function Surface({
     </CanvasNodeProvider>}
     {addMenu && <div ref={menuRef} className={`${css.contextMenu} ${css.addMenu}`} role="menu" aria-label={t('newNode')}
       data-canvas-add-menu="true" onKeyDown={moveAddMenuFocus}
-      style={{ left: addMenu.left, top: addMenu.top, width: addMenu.width, maxHeight: addMenu.maxHeight }}>
+      style={{ left: addMenu.left, top: addMenu.top, transform: addMenu.above ? 'translateY(-100%)' : undefined, width: addMenu.width, maxHeight: addMenu.maxHeight }}>
       <div className={css.contextMenuHeader}>{t('newNode')}</div>
-      {CANVAS_ADD_MENU_KINDS.map((kind, index) => {
+      {CANVAS_ADD_MENU_KINDS.filter(kind => !addMenu.drop || edgeForDrop(addMenu.drop, kind)).map((kind, index) => {
         const copy = addMenuCopy(kind, t)
         return <button key={kind} type="button" role="menuitem" autoFocus={index === 0} className={`${css.contextMenuItem} ${css.addMenuItem}`}
           disabled={disabled} data-node-kind={kind} ref={element => { addMenuItems.current[index] = element }}
