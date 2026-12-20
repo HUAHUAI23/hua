@@ -426,7 +426,7 @@ export function createNodeRuntimeStore(): NodeRuntimeStore {
 
         ...(flows.runGroup ? {
           runGroup(target) {
-            const memberIds = options?.getGroupRunnableMemberIds?.(target.groupId)
+            const memberIds = target.memberIds ?? options?.getGroupRunnableMemberIds?.(target.groupId)
             return runTarget(target.groupId, () => {
               if (!flows.runGroup) throw new Error('HUA_FLOW_UNAVAILABLE')
               return flows.runGroup(target)

@@ -112,7 +112,7 @@ export interface CanvasGenerationBridge {
   disconnectEdge?(canvasId: CanvasId, edgeId: EdgeId): Promise<number>
   runNode(canvasId: CanvasId, nodeId: NodeId): Promise<CanvasFlowRunHandle>
   runDownstream?(canvasId: CanvasId, nodeId: NodeId): Promise<CanvasFlowRunHandle>
-  runGroup?(canvasId: CanvasId, groupId: NodeId): Promise<CanvasFlowRunHandle>
+  runGroup?(canvasId: CanvasId, groupId: NodeId, memberIds?: readonly NodeId[]): Promise<CanvasFlowRunHandle>
   retryNodeDownload?(canvasId: CanvasId, nodeId: NodeId, runId?: string): Promise<CanvasFlowRunHandle>
   retryNodeSave?(canvasId: CanvasId, nodeId: NodeId, runId?: string): Promise<CanvasNodeRunStateUpdate>
   cancelRun(runId: string): Promise<void>
@@ -949,7 +949,8 @@ export function Surface({
         },
       } : {}),
       ...(generation.runGroup ? {
-        runGroup: async ({ groupId }) => {
+        runGroup: async ({ groupId, memberIds }) => {
+          const members = () => memberIds ?? getRunnableGroupMemberIds(groupId)
           if (!generation.runGroup) throw new Error('HUA_FLOW_UNAVAILABLE')
           const checkGroupSubmitGate = (): CanvasFlowRunHandle | undefined => {
             if (activeCanvasRef.current !== canvasId) {
@@ -980,7 +981,7 @@ export function Surface({
             if (latestGroupRemote?.status === 'unknown' && !latestGroupRemote.unknownConfirmed) {
               throw new Error('HUA_FLOW_UNKNOWN_CONFIRMATION_REQUIRED')
             }
-            for (const memberId of getRunnableGroupMemberIds(groupId)) {
+            for (const memberId of members()) {
               const memberRemote = runtimeStore.getRemote(memberId)
               if (memberRemote?.status === 'unknown' && !memberRemote.unknownConfirmed) {
                 throw new Error('HUA_FLOW_UNKNOWN_CONFIRMATION_REQUIRED')
@@ -992,14 +993,16 @@ export function Surface({
           if (preFlushHandle) return preFlushHandle
           const flushed = new Set<NodeId>()
           while (true) {
-            const toFlush = getRunnableGroupMemberIds(groupId).filter(memberId => !flushed.has(memberId))
+            const toFlush = members().filter(memberId => !flushed.has(memberId))
             if (toFlush.length === 0) break
             for (const memberId of toFlush) flushed.add(memberId)
             await Promise.all(toFlush.map(memberId => pendingEdits.flush(memberId)))
           }
           const postFlushHandle = checkGroupSubmitGate()
           if (postFlushHandle) return postFlushHandle
-          return generation.runGroup(canvasId, groupId)
+          return memberIds
+            ? generation.runGroup(canvasId, groupId, memberIds)
+            : generation.runGroup(canvasId, groupId)
         },
       } : {}),
       retryDownload: async ({ nodeId, runId }) => {
@@ -1963,7 +1966,7 @@ export function Surface({
             : <><strong>{selectedNodes.length} {t('selectedCount')}</strong><small>{t('batchActions')}</small></>}
         </span>
         {multiple && effectiveFlows && mirror && <SelectionRun key={selectionIds.join(',')} t={t} selected={selectionIds}
-          nodes={mirror.listNodes()} disabled={disabled || runStateSync !== 'ready'} flows={effectiveFlows}
+          nodes={mirror.listNodes()} edges={mirror.listEdges()} disabled={disabled || runStateSync !== 'ready'} flows={effectiveFlows}
           subscribe={effectiveSubscribeRuntime} runtime={effectiveGetRuntime} />}
         {canGroupFlow && (
           <button

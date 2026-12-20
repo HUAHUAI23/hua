@@ -1006,7 +1006,7 @@ function register(ctx: Context) {
     disconnectEdge: (canvasId, edgeId) => ctx.remote.canvasImages.disconnectEdge({ canvasId, edgeId }).then(unwrap),
     runNode: (canvasId, nodeId) => ctx.remote.canvasImages.runNode({ canvasId, nodeId }).then(unwrap),
     runDownstream: (canvasId, nodeId) => ctx.remote.canvasImages.runDownstream({ canvasId, nodeId }).then(unwrap),
-    runGroup: (canvasId, groupId) => ctx.remote.canvasImages.runGroup({ canvasId, groupId }).then(unwrap),
+    runGroup: (canvasId, groupId, memberIds) => ctx.remote.canvasImages.runGroup({ canvasId, groupId, ...(memberIds ? { memberIds } : {}) }).then(unwrap),
     retryNodeDownload: (canvasId, nodeId, runId) => ctx.remote.canvasImages.retryDownload({
       canvasId,
       nodeId,

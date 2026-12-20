@@ -1956,6 +1956,12 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
 
     await host.cancelRun({ runId: handle.id })
     expect(cancelSpy).toHaveBeenCalledWith(handle.id)
+
+    const subset = host.runGroup({ canvasId, groupId, memberIds: [memberA] })
+    expect(fakeFlows.nodeState(canvasId, memberA)?.runId).toBe(subset.id)
+    expect(fakeFlows.nodeState(canvasId, memberB)?.runId).toBe(handle.id)
+    expect(() => host.runGroup({ canvasId, groupId, memberIds: [] })).toThrow()
+    expect(() => host.runGroup({ canvasId, groupId, memberIds: [newNodeId()] })).toThrow(/HUA_FLOW_TARGET_INVALID/)
   })
 
   it('exposes ModelSpec.capabilities in generationModels and persists connectEdge/disconnectEdge ops for media, continuation, and reference edges', async () => {
