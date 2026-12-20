@@ -8,6 +8,7 @@ import type { CostEstimate } from '@hua/generation'
 import { ChainError } from './errors.ts'
 import { classifyChainFailure, classifyLlmFailure } from './failure.ts'
 import { prepareChainRepair, type ChainContext } from './input.ts'
+import { reviewSources } from './production/review/evidence.ts'
 import { checkChainApproval, checkChainTokens, type ChainLimits, type ChainQuote, type ChainSpendPolicy } from './quote.ts'
 import { callLoggedChainModel, type ChainInputSnapshot, type ChainModelRequest } from './replay.ts'
 import type { ChainRunId } from './requests.ts'
@@ -101,7 +102,10 @@ export class ChainModelStream {
   /** 成功结算前关闭调用入口，拒绝把尚未结束的流作为候选。 */
   complete(): void {
     if (this.#blocked) throw this.#blocked
-    if (this.binding.quote.units.some((_, unit) => !this.#responses.get(unit))) {
+    for (const [unit, { chain, context }] of this.binding.quote.units.entries()) {
+      if (this.#responses.get(unit)) continue
+      // 仅没有可对照材料且从未派发的审阅项允许由 Host 直接报告未知。
+      if (chain === 'review' && context.review && !reviewSources(context.review).length && !this.#responses.has(unit)) continue
       throw new ChainError('HUA_CHAIN_OUTPUT_INVALID')
     }
     this.#blocked = new ChainError('HUA_CHAIN_INTERRUPTED')
