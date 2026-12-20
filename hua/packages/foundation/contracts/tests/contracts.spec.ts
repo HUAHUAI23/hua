@@ -55,6 +55,8 @@ describe('canvas nodes', () => {
     expect(CanvasNodeSchema.parse(imageNode).data.nodeType).toBe('image_generation')
     expect(CanvasNodeSchema.parse({ ...imageNode, data: { nodeType: 'text', title: 'Notes', text: '' } }).data.nodeType).toBe('text')
     expect(CanvasNodeSchema.parse({ ...imageNode, data: { nodeType: 'local_upload', title: 'Upload' } }).data.nodeType).toBe('local_upload')
+    const media = { mediaObjectId: mediaId, kind: 'audio', mimeType: 'audio/wav' }
+    expect(CanvasNodeSchema.parse({ ...imageNode, data: { nodeType: 'local_upload', title: 'Sound', media } }).data).toMatchObject({ media })
   })
 
   it.each(['video_generation', 'flow_group', 'node_group', 'document_ref'])('rejects image slots or fields on %s', (nodeType) => {

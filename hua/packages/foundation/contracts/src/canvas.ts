@@ -84,7 +84,7 @@ export const ModelParamsSchema = z.record(z.string(), z.json())
 /** 本地上传节点引用的媒体。 */
 export const LocalUploadMediaSchema = z.strictObject({
   mediaObjectId: MediaObjectIdSchema,
-  kind: z.enum(['image', 'video']),
+  kind: z.enum(['image', 'video', 'audio']),
   mimeType: z.string().min(1),
   name: z.string().trim().min(1).max(500).optional(),
   width: z.number().int().positive().optional(),

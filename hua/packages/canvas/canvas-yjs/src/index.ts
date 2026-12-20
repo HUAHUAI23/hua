@@ -203,7 +203,7 @@ function addLeafInit(leaf: CanvasAddLeaf): NodeInit {
     case 'text':
       return { nodeType: 'text', title: leaf.title, text: '' }
     case 'local_upload':
-      return { nodeType: 'local_upload', title: leaf.title }
+      return { nodeType: 'local_upload', title: leaf.title, ...(leaf.media && { media: leaf.media }) }
   }
 }
 
