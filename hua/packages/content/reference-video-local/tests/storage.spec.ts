@@ -331,9 +331,13 @@ it('只插入本绑定成功候选，重复采纳不能覆盖手改，失败批�
   ctx.documents.save(doc.id, '', { expectedVersion: 1, author: 'person' })
   expect(() => service.save(id, 2, [{ ...adopt, runId: run(foreign.referenceId) }], 'person'))
     .toThrow(expect.objectContaining(notFound))
+  expect(service.readEditor(id)).toMatchObject({ source: 'candidate', runId, version: 2, shots: candidates })
   expect(() => service.save(id, 2, [{ ...adopt, runId: run(id, 'failed') }], 'agent'))
     .toThrow(expect.objectContaining(invalidShot))
   service.save(id, 2, [adopt, { kind: 'update', shotId: left, fields: { videoPrompt: '手动改稿' } }], 'person')
+  expect(service.readEditor(id)).toMatchObject({
+    source: 'document', version: 3, shots: [{ ...candidates[0], videoPrompt: '手动改稿' }],
+  })
   const next = { ...adopt, shotId: second }
   expect(() => service.save(id, 3, [next, adopt], 'agent')).toThrow(expect.objectContaining(invalidShot))
   expect(ctx.documents.history(doc.id)).toHaveLength(3)

@@ -1,5 +1,10 @@
 /** 参考片回放和交互文案。 */
 export const zh = {
+  replace: '替换本镜引用', compile: '编译所选镜头', quoteCompile: '估算编译费用', authorize: '确认费用并编译', report: '编译报告',
+  videoModel: '视频模型 ID', imageModel: '首帧模型 ID', compileError: '请核对已存版本、模型与授权，再重新估价。',
+  textOnly: '仅按已存提示词和资产引用编译，不使用原片或抽帧。', discard: '分镜尚未保存。要放弃本地改动吗？', candidate: '分析候选 · 尚未保存', split: '拆分', merge: '合并下一镜',
+  cut: '拆分点 (ms)', save: '确认保存', local: '本地修改', latest: '已存版本', reload: '放弃修改并读取新版',
+  conflict: '分镜版本已变化，请对照新版后再编辑。', editError: '请核对分界、引用和视频提示词，再试一次。', retry: '重试',
   noModel: '未配置可计价的视觉模型，仍可本地预览。',
   approve: '确认外发并分析',
   purpose: '用途为分析镜头结构与运镜',
@@ -34,6 +39,11 @@ export const zh = {
 }
 
 export const en: Record<keyof typeof zh, string> = {
+  replace: 'Replace in this shot', compile: 'Compile selected shots', quoteCompile: 'Estimate compilation', authorize: 'Approve cost and compile', report: 'Compilation report',
+  videoModel: 'Video model ID', imageModel: 'First frame model ID', compileError: 'Check the saved version, models and permissions before estimating again.',
+  textOnly: 'Use saved prompts and asset references only. Exclude the video and sampled frames.', discard: 'Discard unsaved storyboard edits?', candidate: 'Unsaved analysis', split: 'Split', merge: 'Merge with next',
+  cut: 'Cut (ms)', save: 'Confirm save', local: 'Local edits', latest: 'Saved version', reload: 'Discard edits and load latest',
+  conflict: 'The storyboard changed. Compare versions before editing.', editError: 'Check cuts, references and video prompts, then retry.', retry: 'Retry',
   noModel: 'No priced vision model. Local preview is available.',
   approve: 'Send frames and analyze',
   purpose: 'Analyze shot structure and camera movement',

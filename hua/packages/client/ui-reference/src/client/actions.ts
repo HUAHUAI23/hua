@@ -1,10 +1,13 @@
 /** 画布拥有上传节点，主会话拥有分析。释放面板只释放会话引用。 */
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+import type {} from '@deepseek-ai/dsh-api-job-controller/client'
+import type { RemoteChainRequest } from '@hua/chains/types'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@hua/canvas-yjs/remote'
 import type {} from '@hua/ui-layout-host/remote'
 import type {} from '@hua/reference-video-local/remote'
-import type { Offer, Proposal } from '@hua/reference-video-local/types'
+import type { PanelEdit, Offer, Proposal } from '@hua/reference-video-local/types'
 import { LocalUploadMediaSchema } from '@hua/contracts'
 import { uuidv7, type CanvasId } from '@hua/ids'
 import { CANVAS_UPLOAD_PATH } from '@hua/ui-canvas/types'
@@ -29,6 +32,16 @@ export function createPanelActions(ctx: Context) {
         throw error
       }
       return {
+        canvasId,
+        quoteCompile: (input: CompileRequest) => ctx.remote.chains.estimate(sessionId, input).then(unwrap),
+        async compile(input: CompileRequest, signal: AbortSignal) {
+          const chain = ctx.remote.chains
+          const run = await chain.run(sessionId, input).then(unwrap)
+          for await (const snapshot of chain.watch(sessionId, run.id, signal)) {
+            if (snapshot.outcome) return snapshot.outcome
+          }
+          throw new Error('HUA_CHAIN_INTERRUPTED')
+        },
         release: () => { ref.release() },
         watch: (signal: AbortSignal): AsyncIterable<'catalog' | 'progress'> => remote.watch(sessionId, signal),
         list: () => remote.list(sessionId).then(unwrap),
@@ -45,6 +58,9 @@ export function createPanelActions(ctx: Context) {
         },
         attach: (media: string, doc: string, title: string) => remote.attach(sessionId, media, doc, title).then(unwrap),
         read: (id: string) => remote.read(sessionId, id).then(unwrap),
+        readEditor: (id: string) => remote.readEditor(sessionId, id).then(unwrap),
+        compare: (id: string, version: number, edits: PanelEdit[]) => remote.previewSave(sessionId, id, version, edits).then(unwrap),
+        save: (id: string, version: number, edits: PanelEdit[]) => remote.save(sessionId, id, version, edits).then(unwrap),
         sample: (id: string, start: number, end: number) => remote.sample(sessionId, id, start, end).then(unwrap),
         estimate: (input: Proposal) => remote.estimate(sessionId, input).then(unwrap),
         analyze: (input: Proposal, offer: Offer) => remote.analyze(sessionId, input, offer, uuidv7()).then(unwrap),
@@ -54,5 +70,6 @@ export function createPanelActions(ctx: Context) {
   }
 }
 
+export type CompileRequest = Extract<RemoteChainRequest, { chain: 'shots_compile' }>
 export type PanelActions = ReturnType<typeof createPanelActions>
 export type Connection = Awaited<ReturnType<PanelActions['connect']>>

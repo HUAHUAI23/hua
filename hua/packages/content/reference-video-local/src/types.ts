@@ -43,3 +43,44 @@ export interface Offer {
   amount: number
   currency: string
 }
+
+import type { Branded } from '@deepseek-ai/dsh-brand'
+import type { ShotId } from '@hua/contracts'
+
+type DocumentId = Branded<'HuaDocumentId'>
+type RefRunId = Branded<'HuaRefRunId'>
+interface Fields {
+  framing: string
+  camera: string
+  action: string
+  transition: string
+  refs: readonly string[]
+  imagePrompt?: string | undefined
+  videoPrompt: string
+}
+interface Shot extends Fields {
+  shotId: ShotId
+  startMs: number
+  endMs: number
+  frameMs: readonly number[]
+  limitations: readonly string[]
+}
+
+/** 只有空文档才用成功的分析候选初始化编辑器。 */
+export interface EditorDraft {
+  documentId: DocumentId
+  version: number
+  shots: readonly Shot[]
+  source: 'document' | 'candidate'
+  runId?: RefRunId
+}
+
+export type PanelEdit =
+  | { kind: 'adopt'; runId: RefRunId; shotId: ShotId }
+  | { kind: 'update'; shotId: ShotId; fields: Partial<Fields> }
+  | { kind: 'split'; shotId: ShotId; atMs: number }
+  | { kind: 'merge'; left: ShotId; right: ShotId }
+export interface Comparison {
+  changes: readonly { shotId: ShotId; before?: Shot; after?: Shot }[]
+  shots: readonly Shot[]
+}

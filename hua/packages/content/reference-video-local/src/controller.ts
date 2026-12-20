@@ -11,10 +11,11 @@ import {
   ReferenceVideoError, type AnalysisInput, type Quote, type ReferenceId, type RefRunId, type RequestId, type SampleId,
 } from '@hua/reference-video'
 import type { LocalRefRun } from './analysis.ts'
-import type { Catalog, Offer, Proposal, Selection, Snapshot } from './types.ts'
+import { readStoryboard } from './storyboard.ts'
+import type { Comparison, EditorDraft, PanelEdit, Catalog, Offer, Proposal, Selection, Snapshot } from './types.ts'
 import type { createReferenceStorage } from './storage.ts'
 
-interface PanelHost {
+interface PanelHost extends Pick<ReturnType<typeof createReferenceStorage>, 'readEditor' | 'previewSave'> {
   readPanel: ReturnType<typeof createReferenceStorage>['readPanel']
   models: string[]
   invoke<T>(session: Session, run: (scope: DocumentScope) => T): T
@@ -138,6 +139,25 @@ export class ReferenceController extends TypertRemoteService {
         } }),
       }
     })
+  }
+
+  @Remote
+  readEditor(sessionId: SessionId, referenceId: string): EditorDraft {
+    return this.invoke(sessionId, () => this.host.readEditor(brandString<ReferenceId>(referenceId)))
+  }
+
+  @Remote
+  previewSave(sessionId: SessionId, referenceId: string, version: number, edits: PanelEdit[]): Comparison {
+    return this.invoke(sessionId, () => {
+      const { changes, content } = this.host.previewSave(brandString<ReferenceId>(referenceId), version, edits)
+      return { changes, shots: readStoryboard(content) }
+    })
+  }
+
+  @Remote
+  save(sessionId: SessionId, referenceId: string, version: number, edits: PanelEdit[]): number {
+    return this.invoke(sessionId, () =>
+      this.ctx.referenceVideo.save(brandString<ReferenceId>(referenceId), version, edits, 'person').version)
   }
 
   @Remote

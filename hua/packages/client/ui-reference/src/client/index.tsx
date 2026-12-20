@@ -10,6 +10,7 @@ import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import type { JobId } from '@deepseek-ai/dsh-jobs/types'
 import type { MediaObjectId } from '@hua/ids'
 import { mediaOriginalUrl } from '@hua/ui-media/client'
+import chains from '@hua/chains/remote'
 import remote from '@hua/reference-video-local/remote'
 import { IconBrowseOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
@@ -126,6 +127,9 @@ export const inject = ['locale', 'slots', 'jobs', 'layout', 'sessions', 'remote'
 /** @param ctx - 对话工具视图、语言和当前会话的作业控制。 */
 export async function apply(ctx: Context) {
   const dispose = await ctx.remote.$mount(remote)
+  let release
+  try { release = await ctx.remote.$mount(chains) }
+  catch (error) { await dispose(); throw error }
   const panel = 'hua-reference' as MainPanelId
   const target = {}
   ctx.inject(['remote.reference'], scope => {
@@ -155,5 +159,5 @@ export async function apply(ctx: Context) {
       }),
     }, Card))
   }
-  return dispose
+  return async () => { await Promise.all([dispose(), release()]) }
 }
