@@ -3,6 +3,8 @@ import { useMediaImport } from './media-import.ts'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import {
   ReactFlow,
+  MiniMap,
+  SelectionMode,
   applyEdgeChanges,
   applyNodeChanges,
   getNodesBounds,
@@ -66,6 +68,7 @@ import { createPendingNodeEditStore } from './pending-edits.ts'
 import { synchronize, type Actions, type ConversationLocateTarget } from './sync.ts'
 import { Overview } from './overview.tsx'
 import { getFlowPerformancePolicy } from './flow-performance-policy.ts'
+import { ViewportControls } from './viewport-controls.tsx'
 import css from './surface.module.css'
 
 /** Host-backed bridge for loading generation models, editing nodes and running flows from the real canvas slot. */
@@ -98,6 +101,12 @@ export interface CanvasGenerationBridge {
   selectOutput?(canvasId: CanvasId, nodeId: NodeId, selected: SelectedOutput | null): Promise<void>
   nodeRunStates?(canvasId: CanvasId): Promise<readonly CanvasNodeRunStateUpdate[]>
   followRuns?(canvasId: CanvasId, signal: AbortSignal): AsyncIterable<CanvasNodeRunStateUpdate>
+}
+
+const mapStyle = { width: 260, height: 160, bottom: 120, left: 12, margin: 0 }
+
+function miniMapColor(node: { selected?: boolean }) {
+  return node.selected ? '#3779eb' : '#8497b6'
 }
 
 type Props = Pick<PropsRuntime<'hua.canvas.surface'>, 'canvasId' | 'focus'> & PropsLocale<'huaFlow'> & {
@@ -356,6 +365,7 @@ export function Surface({
   const [saving, setSaving] = useState(false)
   const [initial, setInitial] = useState({ x: 24, y: 80, zoom: 1 })
   const [small, setSmall] = useState(false)
+  const [mapOpen, setMapOpen] = useState(false)
   const [zoom, setZoom] = useState(1)
   const [contextMenu, setContextMenu] = useState<{ readonly node: Card; readonly x: number; readonly y: number } | null>(null)
   const [collapsedGroupIds, setCollapsedGroupIds] = useState<ReadonlySet<string>>(() => new Set())
@@ -737,11 +747,15 @@ export function Surface({
     setSmall(view.zoom < 0.45)
   }, [])
   const stopped = useCallback((_: unknown, view: { zoom: number }) => { setZoom(view.zoom) }, [])
-  const fit = () => {
+  const toggleMap = useCallback(() => { setMapOpen(open => !open) }, [])
+  const increaseZoom = useCallback(() => { void flow.current?.zoomIn() }, [])
+  const decreaseZoom = useCallback(() => { void flow.current?.zoomOut() }, [])
+  const setScale = useCallback((value: number) => { void flow.current?.zoomTo(value) }, [])
+  const fit = useCallback(() => {
     if (!graph?.nodes.length || !area.current) return
     const { clientWidth, clientHeight } = area.current
     void flow.current?.setViewport(getViewportForBounds(getNodesBounds(graph.nodes), clientWidth, clientHeight, 0.01, 1, 0.15))
-  }
+  }, [graph])
   const getRunnableGroupMemberIds = useCallback(
     (groupId: NodeId): NodeId[] => {
       if (!mirror) return []
@@ -1358,7 +1372,16 @@ export function Surface({
     () => (projectedGraph ? getFlowPerformancePolicy(projectedGraph) : { onlyRenderVisibleElements: true }),
     [projectedGraph],
   )
+  const selectNodes = useCallback((ids: ReadonlySet<string>) => {
+    setGraph(current => current && {
+      ...current, nodes: current.nodes.map(node => ({ ...node, selected: ids.has(node.id) })),
+    })
+  }, [])
   const overview = small && (projectedGraph?.nodes.length ?? 0) > 100
+  const onPaneClick = useCallback(() => {
+    if (overview) selectNodes(new Set())
+    focusPane()
+  }, [overview, selectNodes, focusPane])
   const blocked = offline || saving || !projectedGraph
   const imageModel = resolvedModels?.find(model => model.kind === 'image' && model.hasConnection !== false)
   const videoModel = resolvedModels?.find(model => model.kind === 'video' && model.hasConnection !== false)
@@ -1508,6 +1531,7 @@ export function Surface({
     }),
     [disabled, handleDisconnectEdge, hasDisconnectAction, t],
   )
+  const mapBounds = mapOpen && overview ? getNodesBounds(visibleProjectedNodes) : undefined
   return <div className={css.surface} data-canvas-surface="true" ref={area} tabIndex={-1} {...mediaImport.handlers}
     onDoubleClick={disabled || !ready ? undefined : openAddMenuOnPane}
     onKeyDown={event => {
@@ -1517,22 +1541,25 @@ export function Surface({
       const remove = !modifier && (key === 'backspace' || key === 'delete')
       const selectAll = modifier && key === 'a'
       const redo = (modifier && event.shiftKey && key === 'z') || (event.ctrlKey && key === 'y')
-      if (!remove && !selectAll && !redo && !(modifier && key === 'z')) return
+      const fitView = !modifier && event.shiftKey && key === 'f'
+      const zoomIn = modifier && (key === '+' || key === '=')
+      const zoomOut = modifier && (key === '-' || key === '_')
+      if (!fitView && !zoomIn && !zoomOut && !remove && !selectAll && !redo && !(modifier && key === 'z')) return
       const target = event.target
       if (!(target instanceof Element) || !event.currentTarget.contains(target) ||
         target.closest('input, textarea, select, button, [contenteditable], [role="textbox"], [role="dialog"], .react-flow__handle, .react-flow__panel')) return
       event.preventDefault()
       event.stopPropagation()
+      if (fitView) { fit(); return }
+      if (zoomIn) { increaseZoom(); return }
+      if (zoomOut) { decreaseZoom(); return }
       if (remove) {
         if (!event.repeat) removeNodes(removableIds(selectedNodes))
         return
       }
       focusPane()
       if (selectAll) {
-        const ids = new Set(visibleProjectedNodes.map(node => node.id))
-        setGraph(current => current && {
-          ...current, nodes: current.nodes.map(node => ({ ...node, selected: ids.has(node.id) })),
-        })
+        selectNodes(new Set(visibleProjectedNodes.map(node => node.id)))
         return
       }
       void edit(redo ? 'redo' : 'undo')
@@ -1546,17 +1573,23 @@ export function Surface({
     {projectedGraph && nodeContext && <CanvasNodeProvider value={nodeContext}>
       <CanvasEdgeProvider value={edgeContext}>
         <ReactFlow<Card, CanvasFlowEdge> defaultViewport={initial} nodes={overview ? [] : projectedGraph.nodes} edges={overview ? [] : projectedGraph.edges}
-          nodeTypes={nodeTypes} edgeTypes={canvasEdgeTypes} minZoom={0.01} maxZoom={2} onlyRenderVisibleElements={performancePolicy.onlyRenderVisibleElements}
+          nodeTypes={nodeTypes} edgeTypes={canvasEdgeTypes} minZoom={0.01} maxZoom={3} onlyRenderVisibleElements={performancePolicy.onlyRenderVisibleElements}
           nodesConnectable={!disabled && hasConnectAction}
           elevateNodesOnSelect={false}
-          deleteKeyCode={null} multiSelectionKeyCode={['Meta', 'Control', 'Shift']} selectionKeyCode="Shift" nodesDraggable={!disabled}
+          deleteKeyCode={null} multiSelectionKeyCode={['Meta', 'Control', 'Shift']} selectionKeyCode={null}
+          selectionOnDrag selectionMode={SelectionMode.Partial} onSelectionEnd={focusPane}
+          panOnDrag={[1, 2]} panActivationKeyCode="Space" nodesDraggable={!disabled}
           isValidConnection={isValidConnection} onConnect={handleConnect} onConnectStart={handleConnectStart} onConnectEnd={handleConnectEnd}
           onNodesChange={changes} onEdgesChange={handleEdgesChange} onInit={init} onMove={moved} onMoveEnd={stopped}
           zoomOnDoubleClick={false}
           onPaneContextMenu={openAddMenu} onNodeContextMenu={openNodeContextMenu}
           onSelectionContextMenu={openSelectionMenu}
-          onNodeDragStop={focusPane} onPaneClick={focusPane} onMoveStart={closeContextMenu}>
-          {overview && <Overview nodes={visibleProjectedNodes} edges={visibleProjectedEdges} />}
+          onNodeDragStop={focusPane} onMoveStart={closeContextMenu}
+          onPaneClick={onPaneClick}>
+          {mapOpen && !overview && <MiniMap style={mapStyle} position="bottom-left" pannable zoomable ariaLabel={t('miniMap')}
+            className={css.miniMap} nodeColor={miniMapColor}
+            maskColor="color-mix(in srgb, var(--dsw-alias-bg-l2) 65%, transparent)" />}
+          {overview && <Overview onSelect={selectNodes} nodes={visibleProjectedNodes} edges={visibleProjectedEdges} />}
         </ReactFlow>
       </CanvasEdgeProvider>
     </CanvasNodeProvider>}
@@ -1765,12 +1798,13 @@ export function Surface({
         {...(actions.openMedia ? { onOpenMedia: actions.openMedia } : {})}
       />
     </div>}
-    <div className={css.controls}>
-      <button aria-label={t('zoomOut')} onClick={() => { void flow.current?.zoomOut() }}>−</button>
-      <output>{Math.round(zoom * 100)}%</output>
-      <button aria-label={t('zoomIn')} onClick={() => { void flow.current?.zoomIn() }}>+</button>
-      <button onClick={fit}>{t('fit')}</button>
-    </div>
+    {mapBounds && <svg style={mapStyle} className={css.miniMap} aria-label={t('miniMap')} role="img"
+      viewBox={[mapBounds.x, mapBounds.y, mapBounds.width, mapBounds.height].join(' ')}>
+      {visibleProjectedNodes.map(node => <rect key={node.id} x={node.position.x} y={node.position.y}
+        width={node.width} height={node.height} fill={miniMapColor(node)} />)}
+    </svg>}
+    <ViewportControls t={t} zoom={zoom} mapOpen={mapOpen} toggleMap={toggleMap}
+      zoomIn={increaseZoom} zoomOut={decreaseZoom} zoomTo={setScale} fit={fit} focusPane={focusPane} />
     <form className={css.entry} onSubmit={event => {
       event.preventDefault()
       if (!disabled && draft.trim()) void edit({ op: 'add', text: draft, title: t('title') })

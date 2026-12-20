@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { recording } from '../packages/generation/generation-openai-images/tests/fixtures/images.ts'
 import { expect, test } from 'playwright/test'
 import { withApp } from './fixtures.ts'
+import { createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
 
 test('启动桌面应用并新建画布', async () => {
   await withApp(async ({ openCanvas, page }) => {
@@ -131,8 +132,7 @@ test('右键、双击空白处与「新建节点」按钮打开同一新建菜�
     await menu.getByRole('menuitem', { name: /Node group|节点组/ }).click()
     await expect(page.locator('.react-flow__node-node_group')).toHaveCount(1)
     await expect(page.locator('.react-flow__node-text')).toHaveCount(2)
-    // The selection bar covers the zoom controls, so the click is dispatched to the button directly.
-    await page.getByRole('button', { name: /^(Fit view|适应视图)$/ }).dispatchEvent('click')
+    await page.getByRole('button', { name: /^(Fit view|适应视图)$/ }).click()
     await page.waitForTimeout(400)
     await page.screenshot({ path: test.info().outputPath('add-menu-created.png') })
 
@@ -455,5 +455,103 @@ test('从生图输出拖到空白处新建生视频，首帧连线与节点一�
     await expect(video).toHaveCount(0)
     await expect(edge).toHaveCount(0)
     await expect(source).toBeVisible()
+  })
+})
+
+test('视口导航支持框选、空格平移、小地图和键盘缩放', async () => {
+  await withApp(async ({ openCanvas, page }) => {
+    await openCanvas()
+    const pane = page.locator('.react-flow__pane')
+    const nodes = page.locator('.react-flow__node-text')
+    const box = await pane.boundingBox()
+    if (!box) throw new Error('Missing canvas')
+    for (const [index, fraction] of [0.24, 0.72].entries()) {
+      await page.mouse.dblclick(box.x + box.width * fraction, box.y + box.height * 0.4)
+      await page.getByRole('menuitem', { name: /^(Text|文本)/ }).click()
+      await expect(nodes).toHaveCount(index + 1)
+      await expect(page.getByRole('button', { name: /New node|新建节点/ })).toBeEnabled()
+    }
+    const drag = async (dx: number, dy: number) => {
+      await page.mouse.move(box.x + 24, box.y + 100)
+      await page.mouse.down()
+      await page.mouse.move(box.x + 24 + dx, box.y + 100 + dy, { steps: 12 })
+      await page.mouse.up()
+    }
+    await pane.click({ position: { x: 24, y: 100 } })
+    const x = async () => (await nodes.first().boundingBox())?.x ?? 0
+    const before = await x()
+    await page.keyboard.down('Space')
+    await drag(42, 12)
+    await page.keyboard.up('Space')
+    await expect.poll(x).toBeGreaterThan(before + 30)
+    await drag(box.width - 60, box.height * 0.5)
+    await expect(page.locator('.react-flow__node.selected')).toHaveCount(2)
+    const map = page.getByRole('button', { name: /Minimap|小地图/ })
+    await map.click()
+    const dots = page.locator('.react-flow__minimap-node')
+    await expect(dots).toHaveCount(2)
+    const mapBox = await page.locator('.react-flow__minimap').boundingBox()
+    const actions = await page.locator('[data-canvas-selection-bar]').boundingBox()
+    expect(mapBox && actions && mapBox.y + mapBox.height < actions.y).toBe(true)
+    await page.screenshot({ path: test.info().outputPath('map.png') })
+    await map.click()
+    await expect(dots).toHaveCount(0)
+    const percent = page.getByRole('button', { name: /Zoom percentage|缩放百分比/ })
+    await percent.click()
+    const input = page.getByRole('spinbutton', { name: /Zoom percentage|缩放百分比/ })
+    await input.fill('150')
+    await input.press('Enter')
+    await expect(percent).toHaveText('150%')
+    await page.keyboard.press('ControlOrMeta+=')
+    await expect(percent).toHaveText('180%')
+    await page.keyboard.press('ControlOrMeta+-')
+    await expect(percent).toHaveText('150%')
+    await page.keyboard.press('Shift+f')
+    await expect(percent).toHaveText(/^([1-9]?[0-9]|100)%$/)
+    await page.getByRole('button', { name: /Keyboard shortcuts|快捷键说明/ }).click()
+    const guide = page.getByRole('dialog', { name: /Keyboard shortcuts|快捷键说明/ })
+    await expect(guide).toContainText('Shift + F')
+    await page.screenshot({ path: test.info().outputPath('guide.png') })
+    await page.keyboard.press('Escape')
+    await expect(guide).toBeHidden()
+  })
+})
+
+test('大图概览框选松手保留选区，单击空白处后 Delete 不删除节点', async () => {
+  const prompt = '添加 101 个文本节点'
+  const nodes = Array.from({ length: 101 }, (_, index) => ({ title: String(index), text: String(index) }))
+  await withApp(async ({ openCanvas, page, chat }) => {
+    await openCanvas()
+    await chat(prompt)
+    await expect(page.getByText('已添加全部节点', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: /Zoom percentage|缩放百分比/ }).click()
+    await page.getByRole('button', { name: '10%', exact: true }).click()
+    await page.getByRole('button', { name: /Minimap|小地图/ }).click()
+    const dots = page.getByRole('img', { name: /Minimap|小地图/ }).locator('rect')
+    await expect(dots).toHaveCount(nodes.length)
+    const pane = page.locator('.react-flow__pane')
+    const box = await pane.boundingBox()
+    if (!box) throw new Error('Missing canvas')
+    await page.mouse.move(box.x + 24, box.y + 100)
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width - 60, box.y + box.height * 0.75, { steps: 12 })
+    await page.mouse.up()
+    const selection = page.locator('[data-canvas-selection-bar]')
+    await expect(selection).toBeVisible()
+    expect(Number(await selection.getAttribute('data-selected-count'))).toBeLessThan(nodes.length)
+    await page.screenshot({ path: test.info().outputPath('overview-selected.png') })
+    await pane.click({ position: { x: 32, y: 72 } })
+    await expect(selection).toHaveCount(0)
+    await page.keyboard.press('Delete')
+    await page.screenshot({ path: test.info().outputPath('overview-cleared.png') })
+    await page.keyboard.press('ControlOrMeta+a')
+    await expect(selection).toHaveAttribute('data-selected-count', String(nodes.length))
+    await expect(dots).toHaveCount(nodes.length)
+  }, {
+    llm: options => createScriptedLlmServer({ apiKey: options.apiKey ?? '' }, blocks => {
+      if (blocks.some(block => block.type === 'tool_result')) return '已添加全部节点'
+      if (blocks.some(block => block.text?.includes(prompt))) return { name: 'canvas_add_nodes', input: { nodes } }
+      return options.defaultReply
+    }),
   })
 })

@@ -395,13 +395,13 @@
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-primary);
 }
-.controls { bottom: 12px; left: 12px; }
+.controls { bottom: 12px; left: 12px; max-width: calc(100% - 24px); flex-wrap: wrap; gap: 2px; }
 .entry { top: 12px; right: 12px; max-width: calc(100% - 40px); }
 .notice { top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 14px; }
 .notice[role=status] { pointer-events: none; }
 .selectionBar {
   position: absolute;
-  bottom: 16px;
+  bottom: 68px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 7;
@@ -1598,3 +1598,28 @@
 .uploadPreview audio { width: 100%; min-width: 0; }
 .downloadMedia { position: absolute; inset-inline-end: 10px; bottom: 6px; padding: 4px 8px; border-radius: 6px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font-size: 13px; }
 .downloadMedia:hover { text-decoration: underline; }
+
+.surface .miniMap {
+  position: absolute;
+  max-width: calc(100% - 24px);
+  overflow: hidden;
+  border-radius: 10px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-base);
+}
+.controls button { padding: 5px 7px; border-radius: 6px; font-size: 12px; }
+.controls button:hover, .controls button[aria-pressed=true], .controls button[aria-expanded=true] { background: var(--dsw-alias-interactive-bg-hover); }
+.guide, .zoomMenu {
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: 12px;
+  box-shadow: 0 6px 24px #0002;
+}
+.zoomMenu { position: absolute; bottom: calc(100% + 6px); left: 52px; display: grid; gap: 3px; padding: 8px; z-index: 8; }
+.zoomMenu input { width: 66px; font-variant-numeric: tabular-nums; }
+.guide { width: min(340px, 80vw); padding: 18px; margin: auto; }
+.guide::backdrop { background: #0004; }
+.guide header, .guide > div { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.guide > div { margin-top: 12px; font-size: 13px; }
+.guide kbd { background: var(--dsw-alias-bg-l2); border-radius: 5px; padding: 3px 7px; }
