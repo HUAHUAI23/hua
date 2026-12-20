@@ -462,7 +462,7 @@ describe('GenerationComposer & video run/cancel', () => {
     const { rerender } = render(view({ ...data, mediaSlots }))
     const switched = { ...data, mediaSlots, model: veo.key, params: { durationSeconds: 8, resolution: '720p' } }
     fireEvent.click(screen.getByText('Veo'))
-    await waitFor(() => expect(onChangeNode).toHaveBeenCalledWith(switched))
+    await waitFor(() => { expect(onChangeNode).toHaveBeenCalledWith(switched) })
     rerender(view(switched))
     const buttons = ['node-run-button', 'video-card-run-button'].map(id => screen.getByTestId<HTMLButtonElement>(id))
     for (const button of buttons) expect(button.disabled).toBe(false)
@@ -496,9 +496,10 @@ describe('GenerationComposer & video run/cancel', () => {
     expect(onChangeNode).not.toHaveBeenCalled()
     expect(screen.getByText('noCompatible')).toBeTruthy()
     rerender(composer([current, target]))
-    expect(onChangeNode).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      model: target.key, mediaSlots, prompt: 'Lighthouse', params: expect.objectContaining({ durationSeconds: 5 }),
-    }))
+    expect(onChangeNode).toHaveBeenCalledTimes(1)
+    expect(onChangeNode.mock.calls[0]?.[0]).toMatchObject({
+      model: target.key, mediaSlots, prompt: 'Lighthouse', params: { durationSeconds: 5 },
+    })
   })
 
   it('applies edit and layer mode dependencies in one change', () => {

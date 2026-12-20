@@ -13,7 +13,7 @@ export function supportsNodeMedia(
   nodes: readonly CanvasNode[],
   continuation: boolean,
 ): boolean {
-  if (!continuation && !Object.values(data.mediaSlots).some(items => items?.length)) return true
+  if (!continuation && !Object.values(data.mediaSlots).some(items => items.length)) return true
   const slots = mediaSlotsForNodeType(data.nodeType, model.capabilities)
   if (continuation && (data.mediaSlots.firstFrame?.length || !slots.some(item => item.slot === 'firstFrame'))) return false
   const remaining = remainingMediaInputs(slots, data.mediaSlots, model.capabilities, nodes, continuation)

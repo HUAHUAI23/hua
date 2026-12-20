@@ -278,7 +278,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
   }, [data, id, isVideo, onChangeNode, paramsSignature, reconcileParams, t])
 
   const media = useMediaSlots(props, data, selectedModel?.capabilities, busy || reconcilingModel)
-  const controlsDisabled = Boolean(props.disabled || media.uploading || busy || reconcilingModel)
+  const controlsDisabled = props.disabled || media.uploading || busy || reconcilingModel
   const continuation = props.edges?.some(edge => edge.target === id && edge.kind === 'continuation') ?? false
   const compatibleModels = useMemo(() => data
     ? availableModels.filter(model => supportsNodeMedia(data, model, props.nodes ?? [], continuation))

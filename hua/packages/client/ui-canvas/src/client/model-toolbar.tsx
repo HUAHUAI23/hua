@@ -33,7 +33,8 @@ function Popup({ label, trigger, children, disabled, variant }: {
 }
 
 function closePicker(element: HTMLElement) {
-  element.closest<HTMLElement>('[popover]')?.hidePopover?.()
+  const panel = element.closest<HTMLElement>('[popover]')
+  if (panel && typeof panel.hidePopover === 'function') panel.hidePopover()
 }
 
 /** Show provider and name for every media-compatible model of this node kind. */
@@ -75,7 +76,7 @@ function FramePicker({ frame, ui, values, onChange, disabled = false, t }: Contr
     <div className={css.grid} data-four={frame.resolutions.length % 4 === 0}>
       {frame.resolutions.map(option => <button type="button" key={option.value}
         disabled={disabled} aria-pressed={!selection.custom && selection.resolution === option.value}
-        onClick={() => choose({ ...selection, resolution: option.value })}>{label(option)}</button>)}
+        onClick={() => { choose({ ...selection, resolution: option.value }) }}>{label(option)}</button>)}
     </div>
     {frame.ratios.length > 0 && <>
       <div className={css.heading}>{t('ratio')}</div>
@@ -84,7 +85,7 @@ function FramePicker({ frame, ui, values, onChange, disabled = false, t }: Contr
           const [width, height] = option.value.split(':').map(Number)
           return <button type="button" key={option.value} aria-pressed={selection.ratio === option.value}
             disabled={disabled || (!frame.ratioKey && !frame.sizes?.[selection.resolution]?.[option.value])}
-            onClick={() => choose({ resolution: selection.resolution, ratio: option.value })}>
+            onClick={() => { choose({ resolution: selection.resolution, ratio: option.value }) }}>
             {width && height
               ? <span aria-hidden style={{ width: width >= height ? 16 : 10, height: width <= height ? 16 : 10 }} />
               : <IconWindowOutlineRegular size={16} />}
@@ -111,8 +112,8 @@ function CountPicker({ field, ui, values, disabled = false, t, onChange }: Contr
   return <Popup variant="count" label={t('count')} disabled={disabled} trigger={value}>
     <div>
       <input type="number" aria-label={t('count')} min={1} max={max} step={1} disabled={disabled}
-        key={value} defaultValue={custom} onFocus={event => event.currentTarget.select()}
-        onBlur={event => commit(event.currentTarget)}
+        key={value} defaultValue={custom} onFocus={event => { event.currentTarget.select() }}
+        onBlur={event => { commit(event.currentTarget) }}
         onKeyDown={event => {
           event.stopPropagation()
           if (event.key === 'Enter' || event.key === 'Escape') {
@@ -125,7 +126,7 @@ function CountPicker({ field, ui, values, disabled = false, t, onChange }: Contr
       {!presets.includes(value) && <IconCheckOutlineRegular size={12} />}
     </div>
     {presets.map(count => <button type="button" key={count} disabled={disabled}
-      onMouseDown={event => event.preventDefault()}
+      onMouseDown={event => { event.preventDefault() }}
       onClick={event => {
         onChange({ ...values, count })
         closePicker(event.currentTarget)
