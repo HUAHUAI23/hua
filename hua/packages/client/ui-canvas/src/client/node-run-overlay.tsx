@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom'
 import type { CanvasNode } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
 import type { CanvasFlowActions, CanvasNodeRunStatus } from '../types.ts'
-import { localizeGenerationError } from './generation-inspector.tsx'
+import { localizeGenerationError } from './generation-composer.tsx'
 import type { CanvasNodeRuntimeState, CanvasTranslate, RunStateSyncStatus } from './node-registry.ts'
 import { isSettledNodeRunStatus } from './node-runtime.ts'
 import css from './surface.module.css'
@@ -135,7 +135,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
 
   if ((!displayStatus && !isStale) || !runtime) return null
 
-  const canRetry = Boolean(flows) && runStateSync === 'ready' && !retrying
+  const canRetry = Boolean(flows) && !runtime.uploadingMedia && runStateSync === 'ready' && !retrying
   const progressValue = active
     ? (runtime.progress !== undefined ? clampProgress(runtime.progress) : DEFAULT_STAGE_PROGRESS[displayStatus])
     : undefined

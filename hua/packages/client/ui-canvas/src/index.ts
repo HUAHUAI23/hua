@@ -133,6 +133,7 @@ function toNodePatch(request: UpdateCanvasNodeRequest): NodePatch {
     ...(request.prompt !== undefined ? { prompt: request.prompt } : {}),
     ...(request.model !== undefined ? { model: request.model } : {}),
     ...(request.params !== undefined ? { params: request.params } : {}),
+    ...(request.mediaSlots !== undefined ? { mediaSlots: request.mediaSlots } : {}),
     ...(request.selectedOutput !== undefined ? { selectedOutput: request.selectedOutput } : {}),
   })
 }
@@ -666,7 +667,7 @@ export class CanvasImages extends TypertRemoteService {
     return { id: firstRun.id, createdAt: firstRun.createdAt }
   }
 
-  /** Start a flow_group DAG run under the authenticated person origin. */
+  /** Schedule a whole flow group or its selected members in one dependency plan. */
   @Remote('runGroup')
   runGroup(request: RunCanvasGroupRequest): CanvasFlowRunHandle {
     const canvasId = CanvasIdSchema.parse(request.canvasId)
@@ -675,7 +676,8 @@ export class CanvasImages extends TypertRemoteService {
     const flows = this.ctx.get('flows')
     if (!flows) throw new CanvasError('Canvas flows service is unavailable', 'HUA_CANVAS_OP_INVALID')
     const origin: CanvasOrigin = { author: 'person', clientId: this.ctx.invocation?.peer.id ?? 'local' }
-    const run = flows.run(canvasId, { groupId }, origin)
+    const memberIds = z.array(NodeIdSchema).min(1).optional().parse(request.memberIds)
+    const run = flows.run(canvasId, memberIds ? { groupId, memberIds } : { groupId }, origin)
     return { id: run.id, createdAt: run.createdAt }
   }
 

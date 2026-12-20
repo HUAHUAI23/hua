@@ -278,8 +278,8 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
         return status(id)
       }
       if (approval) throw new FlowError('HUA_FLOW_TARGET_INVALID')
-      const plan = planGroup(snapshot, target.groupId)
-      const id = store.start(canvasId, origin, { ...target, plan })
+      const plan = planGroup(snapshot, target.groupId, target.memberIds)
+      const id = store.start(canvasId, origin, { groupId: target.groupId, plan })
       publish(id)
       pump(id)
       return status(id)

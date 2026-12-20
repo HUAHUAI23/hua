@@ -1,4 +1,5 @@
 /** 路线 C 的 Host 验收，使用实际 CHN 执行器、Yjs 画布与 FLW，仅模拟模型和任务结算。 */
+import { ReadableStream } from 'node:stream/web'
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { executeShotsCompileChain, newChainRunId, shotsCompileProtocols } from '@hua/chains'
@@ -20,7 +21,8 @@ const usage = { amount: 0, currency: 'CNY', metrics: {} }
 export async function verifyHandoff(ctx: Context, canvasId: CanvasId, draft: EditorDraft) {
   const { documentId, version, shots } = draft
   const variantId = brandString<VariantId>('default')
-  const mediaId = newMediaObjectId()
+  const portrait = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+  const { id: mediaId } = await ctx.mediaStore.importStream(ReadableStream.from([portrait]), { purpose: 'upload' })
   const scope = { kind: 'canvas', id: canvasId } as const
   const video = ModelKeySchema.parse('video')
   const still = ModelKeySchema.parse('still')

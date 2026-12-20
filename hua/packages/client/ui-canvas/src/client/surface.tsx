@@ -1,8 +1,10 @@
-import { IconSpeakerOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { SelectionRun } from './selection-run.tsx'
+import { IconRightUpOutlineRegular, IconTrashOutlineRegular, IconSpeakerOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Images } from './preview-host.ts'
 import { AssetIcon, NodeAssetDialog, nodeMedia, type AssetActions } from './node-asset.tsx'
 import { NodeHistoryRail } from './node-history.tsx'
 import { hasDownstreamRunnableNodes } from './continuation.ts'
+import { SLOT_DRAG_TYPE } from './media-slots.tsx'
 import { useMediaImport } from './media-import.ts'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import {
@@ -84,6 +86,7 @@ import css from './surface.module.css'
 
 /** Host-backed bridge for loading generation models, editing nodes and running flows from the real canvas slot. */
 export interface CanvasGenerationBridge {
+  listAssetImages?(canvasId: CanvasId): Promise<readonly { title: string; id: MediaObjectId }[]>
   models(): Promise<readonly GenerationModelOption[]>
   reconcileParams?(
     model: ModelKey,
@@ -109,7 +112,7 @@ export interface CanvasGenerationBridge {
   disconnectEdge?(canvasId: CanvasId, edgeId: EdgeId): Promise<number>
   runNode(canvasId: CanvasId, nodeId: NodeId): Promise<CanvasFlowRunHandle>
   runDownstream?(canvasId: CanvasId, nodeId: NodeId): Promise<CanvasFlowRunHandle>
-  runGroup?(canvasId: CanvasId, groupId: NodeId): Promise<CanvasFlowRunHandle>
+  runGroup?(canvasId: CanvasId, groupId: NodeId, memberIds?: readonly NodeId[]): Promise<CanvasFlowRunHandle>
   retryNodeDownload?(canvasId: CanvasId, nodeId: NodeId, runId?: string): Promise<CanvasFlowRunHandle>
   retryNodeSave?(canvasId: CanvasId, nodeId: NodeId, runId?: string): Promise<CanvasNodeRunStateUpdate>
   cancelRun(runId: string): Promise<void>
@@ -836,7 +839,8 @@ export function Surface({
   const moved = useCallback((_: unknown, view: { zoom: number }) => {
     setSmall(view.zoom < 0.45)
   }, [])
-  const stopped = useCallback((_: unknown, view: { zoom: number }) => { setZoom(view.zoom) }, [])
+  const [moving, setMoving] = useState(false)
+  const stopped = useCallback((_: unknown, view: { zoom: number }) => { setZoom(view.zoom); setMoving(false) }, [])
   const toggleMap = useCallback(() => { setMapOpen(open => !open) }, [])
   const increaseZoom = useCallback(() => { void flow.current?.zoomIn() }, [])
   const decreaseZoom = useCallback(() => { void flow.current?.zoomOut() }, [])
@@ -944,7 +948,8 @@ export function Surface({
         },
       } : {}),
       ...(generation.runGroup ? {
-        runGroup: async ({ groupId }) => {
+        runGroup: async ({ groupId, memberIds }) => {
+          const members = () => memberIds ?? getRunnableGroupMemberIds(groupId)
           if (!generation.runGroup) throw new Error('HUA_FLOW_UNAVAILABLE')
           const checkGroupSubmitGate = (): CanvasFlowRunHandle | undefined => {
             if (activeCanvasRef.current !== canvasId) {
@@ -975,7 +980,7 @@ export function Surface({
             if (latestGroupRemote?.status === 'unknown' && !latestGroupRemote.unknownConfirmed) {
               throw new Error('HUA_FLOW_UNKNOWN_CONFIRMATION_REQUIRED')
             }
-            for (const memberId of getRunnableGroupMemberIds(groupId)) {
+            for (const memberId of members()) {
               const memberRemote = runtimeStore.getRemote(memberId)
               if (memberRemote?.status === 'unknown' && !memberRemote.unknownConfirmed) {
                 throw new Error('HUA_FLOW_UNKNOWN_CONFIRMATION_REQUIRED')
@@ -987,14 +992,16 @@ export function Surface({
           if (preFlushHandle) return preFlushHandle
           const flushed = new Set<NodeId>()
           while (true) {
-            const toFlush = getRunnableGroupMemberIds(groupId).filter(memberId => !flushed.has(memberId))
+            const toFlush = members().filter(memberId => !flushed.has(memberId))
             if (toFlush.length === 0) break
             for (const memberId of toFlush) flushed.add(memberId)
             await Promise.all(toFlush.map(memberId => pendingEdits.flush(memberId)))
           }
           const postFlushHandle = checkGroupSubmitGate()
           if (postFlushHandle) return postFlushHandle
-          return generation.runGroup(canvasId, groupId)
+          return memberIds
+            ? generation.runGroup(canvasId, groupId, memberIds)
+            : generation.runGroup(canvasId, groupId)
         },
       } : {}),
       retryDownload: async ({ nodeId, runId }) => {
@@ -1314,7 +1321,7 @@ export function Surface({
     [effectiveGetNode, selectedId],
   )
   const selectedNode = useSyncExternalStore(subscribeSelectedNode, getSelectedNode, getSelectedNode)
-  const SelectedInspector = selectedNode ? registry.get(selectedNode.data.nodeType)?.inspector : undefined
+  const SelectedComposer = selectedNode ? registry.get(selectedNode.data.nodeType)?.composer : undefined
   const selectedNodeId = selectedNode?.id
   const subscribeSelectedRuntime = useCallback(
     (listener: () => void) => (selectedNodeId ? effectiveSubscribeRuntime(selectedNodeId, listener) : noopSubscribe()),
@@ -1325,7 +1332,7 @@ export function Surface({
     [effectiveGetRuntime, selectedNodeId],
   )
   const selectedRuntime = useSyncExternalStore(subscribeSelectedRuntime, getSelectedRuntime, getSelectedRuntime)
-  const handleInspectorNodeChange = useCallback(
+  const handleComposerNodeChange = useCallback(
     (nextData: CanvasNode['data']) => {
       if (selectedNode && resolvedOnChangeNode) resolvedOnChangeNode(selectedNode.id, nextData)
     },
@@ -1483,14 +1490,22 @@ export function Surface({
     && !contextIncludesSelection
     && isGroupNodeType(contextMenu.node.data.nodeType),
   )
-  const showSelectionBar = selectedNodes.length > 0 && Boolean(
-    actions.referenceNodes || canGroupFlow || canGroupNode,
+  const multiple = selectedNodes.length > 1
+  const selectionIds = useMemo(() => selectedNodes.map(card => card.data.nodeId), [selectedNodes])
+  const detachSelection = async () => {
+    for (const node of selectedNodes) {
+      if (activeCanvasRef.current !== canvasId) break
+      if (node.data.parentId && !await edit({ op: 'detach', nodeId: node.data.nodeId })) break
+    }
+  }
+  const showSelectionBar = !SelectedComposer && selectedNodes.length > 0 && Boolean(
+    multiple || actions.referenceNodes || canGroupFlow || canGroupNode,
   )
   useLayoutEffect(() => {
     const surface = area.current
     if (!surface || typeof ResizeObserver === 'undefined') return
     const controls = surface.querySelector(`.${css.controls}`)
-    const selection = surface.querySelector(`.${css.selectionBar}`)
+    const selection = surface.querySelector('[data-canvas-dock], [data-canvas-selection-bar]')
     const observer = new ResizeObserver(entries => {
       for (const entry of entries) {
         const height = entry.borderBoxSize[0]?.blockSize
@@ -1506,7 +1521,7 @@ export function Surface({
       surface.style.removeProperty('--controls-height')
       surface.style.removeProperty('--selection-height')
     }
-  }, [showSelectionBar])
+  }, [showSelectionBar, SelectedComposer, selectedNodeId])
 
 
   const visibleProjectedNodes = useMemo(
@@ -1551,6 +1566,11 @@ export function Surface({
     if (overview) selectNodes(new Set())
     focusPane()
   }, [overview, selectNodes, focusPane])
+  const startMove = useCallback(() => { closeContextMenu(); setMoving(true) }, [closeContextMenu])
+  const sendSelection = useCallback(() => { void sendNodesToAgent(selectedNodes) }, [selectedNodes, sendNodesToAgent])
+  const loadAssets = useMemo(() => generation?.listAssetImages?.bind(generation, canvasId), [canvasId, generation])
+  const setMediaUploading = useMemo(() => runtimeStore.setMediaUploading.bind(runtimeStore), [runtimeStore])
+  const dockPassive = moving || marquee || selectedNodes.some(node => node.dragging)
   const blocked = offline || saving || !projectedGraph
   const imageModel = resolvedModels?.find(model => model.kind === 'image' && model.hasConnection !== false)
   const videoModel = resolvedModels?.find(model => model.kind === 'video' && model.hasConnection !== false)
@@ -1703,7 +1723,7 @@ export function Surface({
       return
     }
     if (kind === 'image_generation' && !point.drop) {
-      createImage(point)
+      createImage(point.toolbar ? { ...point, y: point.y - 80 / zoom } : point)
       return
     }
     const edge = point.drop && edgeForDrop(point.drop, kind)
@@ -1717,7 +1737,8 @@ export function Surface({
       : kind === 'node_group' ? { nodeType: kind, member: addLeaf('text') }
       : addLeaf(kind)
     const { w, h } = registry.get('member' in node ? node.member.nodeType : node.nodeType)?.defaultSize ?? nodeSizes.image_generation
-    void edit({ op: 'add_node', node, x: point.x - w / 2, y: point.y - h / 2, ...(incoming && { incoming }) })
+    const centerY = point.toolbar && kind === 'video_generation' ? point.y - 80 / zoom : point.y
+    void edit({ op: 'add_node', node, x: point.x - w / 2, y: centerY - h / 2, ...(incoming && { incoming }) })
   }
   const openAddMenu = useCallback((event: ReactMouseEvent | MouseEvent) => {
     const toolbar = event.currentTarget === addButton.current
@@ -1769,7 +1790,7 @@ export function Surface({
   const mapBounds = mapOpen && overview ? getNodesBounds(visibleProjectedNodes) : undefined
   function ownsShortcut(target: EventTarget | null) {
     return target instanceof Element && area.current?.contains(target) &&
-      !target.closest('input, textarea, select, button, [contenteditable], [role="textbox"], [role="dialog"], .react-flow__handle, .react-flow__panel')
+      !target.closest('input, textarea, select, button, [contenteditable], [role="textbox"], [role="dialog"], [data-canvas-dock], .react-flow__handle, .react-flow__panel')
   }
   return <div className={css.surface} data-canvas-surface="true" ref={area} tabIndex={-1} {...mediaImport.handlers}
     onFocusCapture={event => {
@@ -1782,6 +1803,15 @@ export function Surface({
     onBlurCapture={event => {
       if (event.target.closest('.react-flow__node-local_upload')) leaveUpload()
     }}
+    onDragOver={event => {
+      if (!event.dataTransfer.types.includes(SLOT_DRAG_TYPE)) return mediaImport.handlers.onDragOver?.(event)
+      event.preventDefault()
+      event.dataTransfer.dropEffect = 'move'
+    }}
+    onDrop={event => {
+      if (!event.dataTransfer.types.includes(SLOT_DRAG_TYPE)) return mediaImport.handlers.onDrop?.(event)
+      event.preventDefault()
+    }}
     onDoubleClick={disabled || !ready ? undefined : openAddMenuOnPane}
     onPaste={event => {
       if (event.clipboardData.files.length || event.clipboardData.types.includes('Files')) {
@@ -1789,7 +1819,9 @@ export function Surface({
         return
       }
       if (event.clipboardData.types.length && !event.clipboardData.types.includes(NODE_CLIPBOARD_TYPE)) return
-      if (disabled || preview || event.defaultPrevented || !clipboard.current || !ownsShortcut(event.target)) return
+      // Chromium can dispatch paste to the last text caret after focus has returned to the canvas.
+      const focusTarget = area.current?.contains(document.activeElement) ? document.activeElement : event.target
+      if (disabled || preview || event.defaultPrevented || !clipboard.current || !ownsShortcut(focusTarget)) return
       event.preventDefault()
       event.stopPropagation()
       void edit({ op: 'paste_nodes' })
@@ -1879,7 +1911,7 @@ export function Surface({
           onPaneContextMenu={openAddMenu} onNodeContextMenu={openNodeContextMenu}
           onSelectionContextMenu={openSelectionMenu}
           onNodeMouseEnter={hoverNode} onNodeMouseLeave={leaveUpload}
-          onNodeDragStop={focusPane} onMoveStart={closeContextMenu}
+          onNodeDragStop={focusPane} onMoveStart={startMove}
           onPaneClick={onPaneClick}>
           {addMenu?.drop && <ViewportPortal>
             <svg aria-hidden="true" className={css.floatingLine}>
@@ -1920,23 +1952,29 @@ export function Surface({
         role="toolbar"
         aria-label={t('selectionActions')}
         data-canvas-selection-bar="true"
+        data-multi={multiple}
+        data-passive={dockPassive}
         data-audio-selected={selectedNode?.data.nodeType === 'local_upload' && selectedNode.data.media?.kind === 'audio'}
         data-selected-count={selectedNodes.length}
       >
         <span className={css.selectionSummary}>
           {selectedNodes.length === 1
             ? selectedNodes[0]?.data.title
-            : `${selectedNodes.length} ${t('selectedCount')}`}
+            : <><strong>{selectedNodes.length} {t('selectedCount')}</strong><small>{t('batchActions')}</small></>}
         </span>
+        {multiple && effectiveFlows && mirror && <SelectionRun key={selectionIds.join(',')} t={t} selected={selectionIds}
+          nodes={mirror.listNodes()} edges={mirror.listEdges()} disabled={disabled || runStateSync !== 'ready'} flows={effectiveFlows}
+          subscribe={effectiveSubscribeRuntime} runtime={effectiveGetRuntime} />}
         {canGroupFlow && (
           <button
             type="button"
             className={css.selectionSecondaryAction}
             data-action="group-flow"
-            disabled={saving}
+            aria-label={t('createFlowGroup')} title={t('createFlowGroup')}
+            disabled={disabled}
             onClick={() => { void handleGroupSelection(selectedNodes, 'flow_group') }}
           >
-            {t('createFlowGroup')}
+            {multiple ? <AddMenuIcon kind="flow_group" /> : t('createFlowGroup')}
           </button>
         )}
         {canGroupNode && (
@@ -1944,22 +1982,32 @@ export function Surface({
             type="button"
             className={css.selectionSecondaryAction}
             data-action="group-node"
-            disabled={saving}
+            aria-label={t('createNodeGroup')} title={t('createNodeGroup')}
+            disabled={disabled}
             onClick={() => { void handleGroupSelection(selectedNodes, 'node_group') }}
           >
-            {t('createNodeGroup')}
+            {multiple ? <AddMenuIcon kind="node_group" /> : t('createNodeGroup')}
           </button>
         )}
+        {multiple && <>
+          <button type="button" title={t('detachNode')} aria-label={t('detachNode')}
+            disabled={disabled || !selectedNodes.some(card => card.data.parentId)}
+            onClick={() => { void detachSelection() }}><IconRightUpOutlineRegular size={17} /></button>
+          <button type="button" title={t('deleteNodes')} aria-label={t('deleteNodes')} data-destructive
+            disabled={disabled || !removableIds(selectedNodes).length}
+            onClick={() => { removeNodes(removableIds(selectedNodes)) }}><IconTrashOutlineRegular size={17} /></button>
+        </>}
         {actions.referenceNodes && (
           <button
             type="button"
             className={css.selectionAction}
             data-action="reference-agent"
+            title={t('sendToAgent')} aria-label={t('sendToAgent')}
             disabled={referencing}
             onClick={() => { void sendNodesToAgent(selectedNodes) }}
           >
             <span className={css.referenceAt} aria-hidden="true">@</span>
-            <span>{t('sendToAgent')}</span>
+            {!multiple && <span>{t('sendToAgent')}</span>}
           </button>
         )}
       </div>
@@ -2107,23 +2155,30 @@ export function Surface({
     {historyOpen && selectedNode && <NodeHistoryRail key={selectedNode.id} node={selectedNode} canvasId={canvasId}
       runtime={selectedRuntime} load={generation?.nodeHistory} select={selectHistory} close={closeHistory}
       disabled={disabled} t={t} urlFor={urlFor} />}
-    {SelectedInspector && selectedNode && <div style={historyOpen ? { display: 'none' } : undefined} className={css.surfaceInspector} data-canvas-inspector>
-      <SelectedInspector
+    {SelectedComposer && selectedNode && <div style={historyOpen ? { display: 'none' } : undefined} className={css.canvasDock} data-canvas-dock data-passive={dockPassive}>
+      <SelectedComposer
         key={selectedNode.id}
         hasDownstream={Boolean(mirror && hasDownstreamRunnableNodes(selectedNode.id, effectiveGetNode, mirror.listEdges()))}
         id={selectedNode.id}
         node={selectedNode}
+        nodes={mirror?.listNodes()}
+        edges={mirror?.listEdges()}
+        assets={loadAssets}
+        disconnect={hasDisconnectAction ? handleDisconnectEdge : undefined}
+        disabled={disabled}
+        sendToAgent={actions.referenceNodes && !referencing ? sendSelection : undefined}
         urlFor={urlFor}
         t={t}
         models={resolvedModels}
         runtime={selectedRuntime}
+        setMediaUploading={setMediaUploading}
         runStateSync={runStateSync}
         onRetryRunStateSync={generation?.nodeRunStates ? handleRetryRunStateSync : undefined}
         onRefreshModels={generation && !models ? handleRefreshModels : undefined}
         reconcileParams={bridgeReconcileParams}
         validateParams={bridgeValidateParams}
         flows={effectiveFlows}
-        onChangeNode={resolvedOnChangeNode ? handleInspectorNodeChange : undefined}
+        onChangeNode={resolvedOnChangeNode ? handleComposerNodeChange : undefined}
         {...(actions.openMedia ? { onOpenMedia: actions.openMedia } : {})}
       />
     </div>}

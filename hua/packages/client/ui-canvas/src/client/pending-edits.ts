@@ -18,6 +18,7 @@ interface GenerationNodeDataPatch {
   readonly title?: string
   readonly prompt?: string
   readonly model?: { readonly value: NodeModel }
+  readonly mediaSlots?: GenerationNodeData['mediaSlots']
   readonly params?: ParamsPatch
   readonly selectedOutput?: { readonly value: SelectedOutput }
 }
@@ -188,6 +189,7 @@ function diffNodeData(
     ...(prevData.title !== nextData.title ? { title: nextData.title } : {}),
     ...(prevData.prompt !== nextData.prompt ? { prompt: nextData.prompt } : {}),
     ...(modelChanged ? { model: { value: nextData.model } } : {}),
+    ...(!sameJsonValue(prevData.mediaSlots, nextData.mediaSlots) ? { mediaSlots: nextData.mediaSlots } : {}),
     ...(paramsPatch ? { params: paramsPatch } : {}),
     ...(!sameSelectedOutput(prevData.mediaView.selected, nextData.mediaView.selected)
       ? { selectedOutput: { value: nextData.mediaView.selected } }
@@ -206,6 +208,7 @@ function mergeNodeDataPatches(
     return { kind: 'replace', data: applyNodeDataPatch(earlier.data, later, earlier.data) }
   }
   if (earlier.nodeType !== later.nodeType) return later
+  const mediaSlots = later.mediaSlots ?? earlier.mediaSlots
   const params = mergeParamsPatches(earlier.params, later.params)
   return {
     kind: 'generation',
@@ -225,6 +228,7 @@ function mergeNodeDataPatches(
       : earlier.model !== undefined
         ? { model: earlier.model }
         : {}),
+    ...(mediaSlots ? { mediaSlots } : {}),
     ...(params ? { params } : {}),
     ...(later.selectedOutput !== undefined
       ? { selectedOutput: later.selectedOutput }
@@ -246,6 +250,7 @@ function applyNodeDataPatch(
     patch.title === undefined
     && patch.prompt === undefined
     && patch.model === undefined
+    && patch.mediaSlots === undefined
     && patch.params === undefined
     && patch.selectedOutput === undefined
   ) {
@@ -268,6 +273,7 @@ function applyNodeDataPatch(
     ...baseRest,
     title: nextTitle,
     prompt: nextPrompt,
+    mediaSlots: patch.mediaSlots ?? baseData.mediaSlots,
     params: nextParams,
     mediaView: nextMediaView,
     ...(hasModel && nextModel !== undefined ? { model: nextModel } : {}),

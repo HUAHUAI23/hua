@@ -509,6 +509,25 @@ function totalInputLimitForKind(
   return capabilities.maxInputAudio
 }
 
+/** Remaining direct attachments per slot after counting connected outputs and the model-wide input limit. Negative values indicate overflow. */
+export function remainingMediaInputs(
+  options: readonly MediaSlotDescriptor[],
+  slots: NodeMediaSlots,
+  capabilities: ModelMediaCapabilities | undefined,
+  nodes: readonly CanvasNode[],
+  continuation: boolean,
+): ReadonlyMap<MediaSlotName, number> {
+  const byId = new Map(nodes.map(node => [node.id, node]))
+  const remaining = new Map<MediaSlotName, number>()
+  for (const { slot, kind, maxItems } of options) {
+    const slotCount = countSlotMediaItems(slots[slot], byId)
+    const total = countItemsByMediaKind(slots, kind, continuation, byId)
+    const limit = totalInputLimitForKind(capabilities, kind)
+    remaining.set(slot, Math.min((maxItems ?? Infinity) - slotCount, (limit ?? Infinity) - total))
+  }
+  return remaining
+}
+
 /**
  * Validate a proposed drag connection against node types, ModelSpec.capabilities,
  * slot item limits, continuation rules, and self-loop prevention.

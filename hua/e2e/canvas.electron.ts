@@ -97,7 +97,7 @@ test('手动运行生图节点后显示已入库的图片', async () => {
     const image = card.getByRole('img')
     await expect.poll(() => image.evaluate(element => (element as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
     await generatedThumbnail(image)
-    const bar = await page.locator('[data-canvas-selection-bar]').boundingBox()
+    const bar = await page.locator('[data-canvas-dock]').boundingBox()
     const zoom = await page.getByRole('button', { name: /Zoom out|缩小/ }).boundingBox()
     expect(bar && zoom && bar.y + bar.height <= zoom.y).toBe(true)
     await page.screenshot({ path: test.info().outputPath('result.png') })
@@ -147,7 +147,6 @@ test('右键、双击空白处与「新建节点」按钮打开同一新建菜�
     await expectCenteredAt('.react-flow__node-video_generation', video)
     await expect(page.locator('.react-flow__node-video_generation.selected')).toHaveCount(1)
 
-    // Selecting the new node opens its inspector on the right; clear the selection before using that side of the pane.
     await page.mouse.click(box.x + box.width * 0.04, box.y + box.height * 0.6)
     await expect(page.locator('.react-flow__node.selected')).toHaveCount(0)
     const text = point(0.7, 0.35)
@@ -535,13 +534,12 @@ test('从生图输出拖到空白处新建生视频，首帧连线与节点一�
   })
 })
 
-test('生视频选区工具条避开检查器和视口控件，按钮下沿可命中', async () => {
+test('生视频停靠面板避开对话和视口控件，按钮下沿可命中', async () => {
   await withApp(async ({ openCanvas, page, resizeWindow }) => {
     await openCanvas()
     await page.getByRole('button', { name: /New node|新建节点/ }).click()
     await page.locator('[data-node-kind="video_generation"]').click()
-    const bar = page.locator('[data-canvas-selection-bar]')
-    const inspector = page.locator('[data-canvas-inspector]')
+    const dock = page.locator('[data-canvas-dock]')
     const toggle = page.getByRole('button', { name: /Minimap|小地图/ })
     const controls = toggle.locator('..')
     for (const [width, height, collapse] of [[1600, 900, false], [1050, 600, false], [810, 720, false], [1440, 900, true]] as const) {
@@ -554,17 +552,18 @@ test('生视频选区工具条避开检查器和视口控件，按钮下沿可�
         if (!box) throw new Error('Missing conversation divider')
         await page.mouse.move(width - 10, box.y + box.height / 2, { steps: 6 })
         await page.mouse.up()
-        await expect.poll(async () => (await controls.boundingBox())?.height).toBeGreaterThan(50)
+        await expect.poll(async () => (await dock.boundingBox())?.width).toBeLessThan(430)
       }
       if (collapse) await page.getByRole('button', { name: /^(Hide conversation|收起对话)$/ }).click()
-      await expect(inspector).toBeVisible()
-      const actions = await bar.boundingBox()
-      const panel = await inspector.boundingBox()
+      await expect(dock).toBeVisible()
+      const canvas = await page.locator('[data-canvas-surface]').boundingBox()
+      const panel = await dock.boundingBox()
       const viewport = await controls.boundingBox()
-      if (!actions || !panel || !viewport) throw new Error('Missing canvas controls')
-      expect(actions.y + actions.height).toBeLessThan(viewport.y)
-      expect(Math.max(actions.x + actions.width, viewport.x + viewport.width)).toBeLessThan(panel.x)
-      for (const button of [...await bar.getByRole('button').all(), ...await page.locator('[data-node-toolbar] button').all(), inspector.getByTestId('node-run-button')]) {
+      if (!canvas || !panel || !viewport) throw new Error('Missing canvas controls')
+      expect(panel.y + panel.height).toBeLessThan(viewport.y)
+      expect(panel.x).toBeGreaterThan(canvas.x)
+      expect(panel.x + panel.width).toBeLessThan(canvas.x + canvas.width)
+      for (const button of [dock.getByTestId('node-run-button'), dock.locator('[data-action="reference-agent"]')]) {
         expect(await button.evaluate(element => {
           const rect = element.getBoundingClientRect()
           return element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.bottom - 4))
@@ -575,7 +574,7 @@ test('生视频选区工具条避开检查器和视口控件，按钮下沿可�
       await expect(map).toBeVisible()
       const bounds = await map.boundingBox()
       if (!bounds) throw new Error('Missing minimap')
-      expect(bounds.y + bounds.height).toBeLessThan(actions.y)
+      expect(bounds.y + bounds.height).toBeLessThan(panel.y)
       await map.click({ trial: true })
       await page.screenshot({ path: test.info().outputPath(`video-selection-${width}.png`) })
       await toggle.click()
@@ -590,10 +589,10 @@ test('生图选中和取消选中时小地图与视口控件均可点击', async
     await page.locator('[data-node-kind="image_generation"]').click()
     const toggle = page.getByRole('button', { name: /Minimap|小地图/ })
     const map = page.locator('.react-flow__minimap')
-    const inspector = page.locator('[data-canvas-inspector]')
+    const dock = page.locator('[data-canvas-dock]')
     for (const selected of [true, false]) {
       if (!selected) await page.locator('.react-flow__pane').click({ position: { x: 24, y: 100 } })
-      await expect(inspector).toHaveCount(selected ? 1 : 0)
+      await expect(dock).toHaveCount(selected ? 1 : 0)
       for (const [width, height] of [[1440, 900], [1050, 720]] as const) {
         await resizeWindow(width, height)
         await toggle.click()
@@ -603,9 +602,9 @@ test('生图选中和取消选中时小地图与视口控件均可点击', async
         if (!bounds || !controls) throw new Error('Missing viewport controls')
         expect(bounds.y + bounds.height).toBeLessThan(controls.y)
         if (selected) {
-          const panel = await inspector.boundingBox()
-          if (!panel) throw new Error('Missing inspector')
-          expect(Math.max(bounds.x + bounds.width, controls.x + controls.width)).toBeLessThan(panel.x)
+          const panel = await dock.boundingBox()
+          if (!panel) throw new Error('Missing dock')
+          expect(bounds.y + bounds.height).toBeLessThan(panel.y)
         }
         await map.click({ trial: true })
         await page.screenshot({ path: test.info().outputPath(`map-${width}-${selected}.png`) })
@@ -768,7 +767,7 @@ test('节点工具条与快捷键复制参数、错位粘贴，撤销后可再�
     await page.getByRole('menuitem', { name: /Generate image|生成图片/ }).click()
     const nodes = page.locator('.react-flow__node-image_generation')
     const toolbar = page.locator('[data-node-toolbar]')
-    const prompt = page.getByTestId('generation-node-inspector').locator('textarea').first()
+    const prompt = page.getByTestId('generation-composer').locator('textarea').first()
     const run = page.getByTestId('node-run-button')
     await expect(run).toBeDisabled()
     await prompt.fill('雨后街道，远处有一盏暖黄色的路灯')
@@ -778,6 +777,7 @@ test('节点工具条与快捷键复制参数、错位粘贴，撤销后可再�
     await expect(nodes).toHaveCount(1)
     await expect(run).toBeEnabled()
     const quality = page.locator('[data-param-key="quality"] select')
+    await page.getByTestId('generation-composer').locator('summary').first().click()
     await quality.selectOption('high')
     const original = (await nodes.boundingBox())!
     await nodes.click({ position: { x: 18, y: 18 } })
@@ -1010,7 +1010,7 @@ test('生成工具条打开全屏与任务历史，切换版本恢复提示词�
     await page.getByRole('button', { name: /New node|新建节点/ }).click()
     await page.locator('[data-node-kind="image_generation"]').click()
     const toolbar = page.locator('[data-node-toolbar]')
-    const prompt = page.getByTestId('generation-node-inspector').locator('textarea').first()
+    const prompt = page.getByTestId('generation-composer').locator('textarea').first()
     const history = page.locator('[data-node-history]')
     await expect(toolbar.getByRole('button')).toHaveCount(3)
     await expect(toolbar.getByRole('button').nth(1)).toBeDisabled()
@@ -1149,5 +1149,78 @@ test('右键移出嵌套流程组，保留外层组和其他成员并支持撤�
     await expect(count).toHaveAttribute('data-group-member-count', '2')
     await title.click({ button: 'right' })
     await expect(detach).toBeEnabled()
+  })
+})
+
+test('停靠面板保存提示词与参考图，切换选区后提交视频生成', async () => {
+  await withApp(async ({ openCanvas, page, resizeWindow, providerReplay }) => {
+    await resizeWindow(1440, 900)
+    await openCanvas()
+    const pane = page.locator('.react-flow__pane')
+    const node = page.locator('.react-flow__node-video_generation')
+    const dock = page.getByTestId('generation-composer')
+    await page.getByRole('button', { name: /New node|新建节点/ }).click()
+    await page.locator('[data-node-kind="video_generation"]').click()
+    const prompt = '海风吹过礁石，镜头缓慢推近灯塔，海面浮现第一缕晨光。'
+    await dock.getByLabel(/^(Prompt|提示词)$/).fill(prompt)
+    const references = dock.locator('[data-slot="referenceImages"]')
+    await references.click()
+    const slot = dock.locator('[data-media-slot="referenceImages"]')
+    const image = slot.locator('img')
+    await slot.locator('input[type=file]').setInputFiles({
+      name: 'sea.png', mimeType: 'image/png', buffer: Buffer.from(MOCK_PNG_BASE64.scene, 'base64'),
+    })
+    await expect(image).toBeVisible()
+    await image.locator('..').dragTo(pane, { targetPosition: { x: 24, y: 100 } })
+    await expect(image).toHaveCount(0)
+    await slot.locator('input[type=file]').setInputFiles({
+      name: 'sea.png', mimeType: 'image/png', buffer: Buffer.from(MOCK_PNG_BASE64.scene, 'base64'),
+    })
+    await image.hover()
+    await slot.getByRole('button', { name: /Remove|移除/ }).click()
+    await expect(image).toHaveCount(0)
+    await slot.evaluate((element, bytes) => {
+      const dataTransfer = new DataTransfer()
+      dataTransfer.items.add(new File([Uint8Array.from(atob(bytes), c => c.charCodeAt(0))], 'sunrise.png', { type: 'image/png' }))
+      element.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }))
+    }, MOCK_PNG_BASE64.shot1)
+    await expect(image).toBeVisible()
+    await pane.click({ position: { x: 24, y: 100 } })
+    await expect(dock).toHaveCount(0)
+    await node.click({ position: { x: 32, y: 24 } })
+    await expect(dock.getByLabel(/^(Prompt|提示词)$/)).toHaveValue(prompt)
+    await expect.poll(() => image.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme })
+      await page.screenshot({ path: test.info().outputPath('composer-' + colorScheme + '.png') })
+    }
+    await dock.getByTestId('node-run-button').click()
+    await expect.poll(() => providerReplay?.videoRequests.length).toBe(1)
+    expect(providerReplay?.videoRequests[0]?.body.content).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: 'text', text: expect.stringContaining(prompt) }),
+      expect.objectContaining({ type: 'image_url', role: 'reference_image' }),
+    ]))
+    await expect(node.locator('[data-run-status="succeeded"]').first()).toBeVisible()
+  }, { mediaImport: true, asyncProviders: { videoPollsBeforeSuccess: 0 } })
+})
+
+test('多选以批量操作替换编辑器，只运行生成节点', async () => {
+  await withApp(async ({ openCanvas, page, requests }) => {
+    await openCanvas()
+    const add = page.getByRole('button', { name: /New node|新建节点/ })
+    await add.click()
+    await page.locator('[data-node-kind="image_generation"]').click()
+    const dock = page.getByTestId('generation-composer')
+    await dock.getByLabel(/^(Prompt|提示词)$/).fill('画一只猫')
+    await add.click()
+    await page.locator('[data-node-kind="text"]').click()
+    await page.locator('.react-flow__pane').click({ position: { x: 24, y: 100 } })
+    await page.keyboard.press('ControlOrMeta+a')
+    await expect(dock).toHaveCount(0)
+    const actions = page.locator('[data-canvas-selection-bar]')
+    await expect(actions).toHaveAttribute('data-selected-count', '2')
+    await actions.getByRole('button', { name: /Run selected nodes|运行选中节点/ }).click()
+    await expect(page.locator('.react-flow__node-image_generation')).toContainText(/Completed|已完成/)
+    expect(requests).toHaveLength(1)
   })
 })

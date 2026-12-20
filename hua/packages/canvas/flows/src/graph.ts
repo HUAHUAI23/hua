@@ -16,23 +16,32 @@ interface Vertex {
   pending: number
 }
 
+/** A stale or malformed selection must never expand to a whole-group run. */
+export function selectGroupMembers(available: readonly NodeId[], requested?: readonly NodeId[]): readonly NodeId[] {
+  const selected = new Set(requested ?? available)
+  const members = available.filter(id => selected.has(id))
+  if (!members.length || members.length !== selected.size || (requested && requested.length !== selected.size)) {
+    throw new FlowError('HUA_FLOW_TARGET_INVALID')
+  }
+  return members
+}
+
 /**
  * @param snapshot - Canvas at the time of invocation.
  * @param groupId - Flow group containing image or video generators.
+ * @param memberIds - Explicit subset, or all generators when omitted.
  * @returns Members in topological order, with canvas order breaking ties among roots.
  * @throws FlowError before submission if the target is invalid or any component contains a cycle.
  */
-export function planGroup(snapshot: CanvasSnapshot, groupId: NodeId): FlowMember[] {
+export function planGroup(snapshot: CanvasSnapshot, groupId: NodeId, memberIds?: readonly NodeId[]): FlowMember[] {
   if (!snapshot.nodes.some(node => node.id === groupId && node.data.nodeType === 'flow_group')) {
     throw new FlowError('HUA_FLOW_TARGET_INVALID')
   }
+  const available = snapshot.nodes.filter(node => node.frame.parentId === groupId && 'mediaView' in node.data)
   const members = new Map<NodeId, Vertex>()
-  for (const { id, frame, data } of snapshot.nodes) {
-    if (frame.parentId === groupId && 'mediaView' in data) {
-      members.set(id, { nodeId: id, predecessors: new Set(), successors: [], pending: 0 })
-    }
+  for (const id of selectGroupMembers(available.map(node => node.id), memberIds)) {
+    members.set(id, { nodeId: id, predecessors: new Set(), successors: [], pending: 0 })
   }
-  if (!members.size) throw new FlowError('HUA_FLOW_TARGET_INVALID')
 
   for (const { kind, source, target } of snapshot.edges) {
     if (kind === 'reference') continue
