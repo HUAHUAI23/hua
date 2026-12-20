@@ -210,7 +210,8 @@ test.describe('「三镜头短片」M2 主流程端到端自动化（不登录�
         await shot2Title.click()
         const inspector = pageAfterRestart.getByTestId('generation-node-inspector')
         await expect(inspector).toBeVisible()
-        const videoVersions = inspector.getByTestId(/^version-item-/).filter({ has: pageAfterRestart.getByText(/^(Video|视频)$/) })
+        // Seedance 的第 0 个输出是视频，同批的尾帧图也出现在版本画廊。
+        const videoVersions = inspector.getByTestId(/^version-item-task:.*:0$/)
         await expect(videoVersions).toHaveCount(1)
         const originalKey = await videoVersions.getAttribute('data-version-key')
         await pageAfterRestart.locator('[data-node-toolbar]').getByRole('button', { name: /Run node|运行节点/ }).click()
@@ -228,6 +229,9 @@ test.describe('「三镜头短片」M2 主流程端到端自动化（不登录�
 
         // 终态再次确认未读写 ~/.dsh
         expect(existsSync(join(home, '.dsh'))).toBe(false)
+      } catch (error) {
+        if (!app.page.isClosed()) await app.page.screenshot({ path: test.info().outputPath('three-shot-failure.png') })
+        throw error
       } finally {
         shot3Polling.resolve()
         shot3Gate.resolve()
