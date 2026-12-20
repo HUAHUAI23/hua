@@ -6,6 +6,7 @@ import {
 } from '@hua/contracts'
 import { newEdgeId, newNodeId, newSlotItemId, type CanvasId, type NodeId } from '@hua/ids'
 import { CanvasError, type CanvasChange, type CanvasSnapshot, type InsertPlanInput, type PlanOrigin } from '@hua/canvas'
+import { rowLayout } from './operations.ts'
 
 export interface PlanProjectionRecord {
   readonly key: string
@@ -183,13 +184,14 @@ export function projectPlan(graph: PlanGraph, previousNodes: readonly CanvasNode
     return id
   }
   const { edges, slots, changedTargets } = mapInputs(graph, resolveId, nodesById, new Map(previousEdges.map(edge => [edgeKey(edge), edge])))
+  const layout = rowLayout(previousNodes)
   const items = graph.items.map(item => {
     const groupKey = projectionKey(item)
     const oldGroup = recordsByKey.get(groupKey)
     const groupId = item.group ? oldGroup?.nodeId ?? newNodeId() : undefined
     if (item.group && groupId) {
       const old = nodesById.get(groupId)
-      const group: CanvasNode = { id: groupId, createdBy: 'plan', data: { nodeType: item.group.containerType, title: item.group.title }, frame: old?.frame ?? { position: { x: rows.size * 320, y: 0 } } }
+      const group: CanvasNode = { id: groupId, createdBy: 'plan', data: { nodeType: item.group.containerType, title: item.group.title }, frame: old?.frame ?? layout.nextFrame(item.group.containerType, 0) }
       rows.set(groupKey, group)
       nextRecords.set(groupKey, { key: groupKey, nodeId: groupId, documentId: item.identity.documentId, inputFingerprint: item.inputFingerprint })
       orphans.delete(groupId)
@@ -200,7 +202,7 @@ export function projectPlan(graph: PlanGraph, previousNodes: readonly CanvasNode
       const old = oldRecord ? nodesById.get(oldRecord.nodeId) : undefined
       const id = oldRecord?.nodeId ?? resolveId(draft.key)
       const merged = mergeData(draft, oldRecord, old, slots.get(id) ?? {})
-      const frame = old?.frame ?? { position: { x: rows.size * 320, y: groupId ? 80 : 0 }, ...(groupId ? { parentId: groupId } : {}) }
+      const frame = old?.frame ?? layout.nextFrame(draft.nodeType, groupId ? 80 : 0)
       const nextFrame = groupId ? { ...frame, parentId: groupId } : frame
       const node: CanvasNode = { id, createdBy: 'plan', data: merged.data, frame: nextFrame }
       rows.set(key, node)

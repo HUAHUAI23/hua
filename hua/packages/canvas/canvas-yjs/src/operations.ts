@@ -17,7 +17,11 @@ export function invalidOperation(message: string, cause?: unknown): CanvasError 
   return new CanvasError(message, 'HUA_CANVAS_OP_INVALID', cause === undefined ? {} : { cause })
 }
 
-function defaultFrame(nodes: Iterable<CanvasNode>): NodeFrame {
+/**
+ * @param nodes - Existing frames, including manually moved and resized nodes.
+ * @returns A row that reserves space for each new node in insertion order.
+ */
+export function rowLayout(nodes: Iterable<CanvasNode>) {
   const gap = 240
   let right = -Infinity
   let top = Infinity
@@ -25,10 +29,14 @@ function defaultFrame(nodes: Iterable<CanvasNode>): NodeFrame {
     right = Math.max(right, frame.position.x + (frame.size?.width ?? canvasNodeSizes[data.nodeType].w))
     top = Math.min(top, frame.position.y)
   }
-  if (right === -Infinity) return { position: { x: 0, y: 0 } }
-  const x = right + gap
-  if (!Number.isFinite(x) || x <= right) throw invalidOperation('Canvas layout exceeds the coordinate range')
-  return { position: { x, y: top } }
+  return {
+    nextFrame(type: NodeData['nodeType'], y = top === Infinity ? 0 : top): NodeFrame {
+      const x = right === -Infinity ? 0 : right + gap
+      if (!Number.isFinite(x) || x <= right) throw invalidOperation('Canvas layout exceeds the coordinate range')
+      right = x + canvasNodeSizes[type].w
+      return { position: { x, y } }
+    },
+  }
 }
 
 function initialize(node: NodeInit): NodeData {
@@ -124,8 +132,8 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
     switch (op.op) {
       case 'add_node': {
         const init = NodeInitSchema.safeParse(op.node)
-        const frame = NodeFrameSchema.safeParse(op.frame === undefined ? defaultFrame(nodes.values()) : op.frame)
         if (!init.success) throw invalidOperation('Canvas node initialization is invalid', init.error)
+        const frame = NodeFrameSchema.safeParse(op.frame === undefined ? rowLayout(nodes.values()).nextFrame(init.data.nodeType) : op.frame)
         if (!frame.success) throw invalidOperation('Canvas node frame is invalid', frame.error)
         if (frame.data.parentId) throw invalidOperation('Use group to set a node parent')
         const id = newNodeId()
