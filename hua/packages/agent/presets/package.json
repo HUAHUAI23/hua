@@ -9,6 +9,10 @@
       "default": "./lib/index.js"
     },
     "./package.json": "./package.json",
+    "./director": {
+      "types": "./lib/types/director.d.ts",
+      "default": "./lib/types/director.js"
+    },
     "./spend": {
       "types": "./lib/types/spend.d.ts",
       "default": "./lib/types/spend.js"

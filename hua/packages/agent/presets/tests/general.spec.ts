@@ -59,7 +59,7 @@ it('declares a separate director identity and rejects missing domain plugins', (
 })
 
 it('keeps hua-general as default while selecting and locking the director', async () => {
-  const { ctx, open } = await host()
+  const { ctx, open } = await host({ director: true })
   expect(registryConfig.default).toBe(presetId)
   expect((await ctx.agentPresets.list()).map(row => row.id)).toEqual(['hua-general', 'hua-director', 'standard'])
   const agent = await open('director-flow')
@@ -90,7 +90,7 @@ it('keeps hua-general as default while selecting and locking the director', asyn
 })
 
 it('loads only versioned director guides and stops when the skill tool is restricted', async () => {
-  const { ctx, open } = await host()
+  const { ctx, open } = await host({ director: true })
   const director = await open('director-guide')
   await ctx.agentPresets.select(director, directorId)
   const general = await open('general-guide')
@@ -126,7 +126,7 @@ it('loads only versioned director guides and stops when the skill tool is restri
 })
 
 it('records director guide gates and downstream reachability in mock model rounds', async () => {
-  const successHost = await host()
+  const successHost = await host({ director: true })
   const successful = await successHost.open('director-round-success')
   await successHost.ctx.agentPresets.select(successful, directorId)
   const { id: canvasId } = successHost.ctx.canvas.create({ title: '分镜' })
@@ -152,7 +152,7 @@ it('records director guide gates and downstream reachability in mock model round
   expect(JSON.stringify(instructions?.content)).toContain('只要分镜时交付并停止，不编译或生成')
   expect(success.events.some(event => event.type === 'tool/call' && event.data.name === 'canvas_read')).toBe(true)
 
-  const restrictedHost = await host()
+  const restrictedHost = await host({ director: true })
   const restricted = await restrictedHost.open('director-round-restricted')
   await restrictedHost.ctx.agentPresets.select(restricted, directorId)
   restricted.ctx.tools.restrict({ deny: ['skill'] })
@@ -176,7 +176,7 @@ it('records director guide gates and downstream reachability in mock model round
 })
 
 it.each(['director-board', 'director-finish'])('rebuilds recorded %s history without loading a replacement body', async name => {
-  const { ctx, open } = await host()
+  const { ctx, open } = await host({ director: true })
   const director = await open('director-history')
   await ctx.agentPresets.select(director, directorId)
   director.session.append('turn/start', { turn: 1 })
@@ -240,15 +240,13 @@ it('fails binding when storyAssets is absent', async () => {
   await expect(open('broken')).rejects.toThrow('storyAssets')
 })
 
-it('exposes local composition tools only in the general preset when the Host provides composition', async () => {
-  const { ctx, open } = await host()
-  ctx.provide('composePlanner', { plan: vi.fn() })
-  ctx.provide('compose', { validate: vi.fn(), create: vi.fn(), get: vi.fn(), list: vi.fn(), cancel: vi.fn() })
+it('exposes local composition tools in both Hua presets when the Host provides composition', async () => {
+  const { ctx, open } = await host({ director: true })
   const general = await open('general-compose')
   const director = await open('director-compose', directorId)
   for (const name of ['compose_final_cut', 'compose_status', 'compose_cancel']) {
     expect(ctx.huaTools.get(name, general)).toBeDefined()
-    expect(ctx.huaTools.get(name, director)).toBeUndefined()
+    expect(ctx.huaTools.get(name, director)).toBeDefined()
   }
 })
 
