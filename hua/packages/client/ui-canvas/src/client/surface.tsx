@@ -1587,8 +1587,22 @@ export function Surface({
     [disabled, handleDisconnectEdge, hasDisconnectAction, t],
   )
   const mapBounds = mapOpen && overview ? getNodesBounds(visibleProjectedNodes) : undefined
+  function ownsShortcut(target: EventTarget | null) {
+    return target instanceof Element && area.current?.contains(target) &&
+      !target.closest('input, textarea, select, button, [contenteditable], [role="textbox"], [role="dialog"], .react-flow__handle, .react-flow__panel')
+  }
   return <div className={css.surface} data-canvas-surface="true" ref={area} tabIndex={-1} {...mediaImport.handlers}
     onDoubleClick={disabled || !ready ? undefined : openAddMenuOnPane}
+    onPaste={event => {
+      if (event.clipboardData.files.length || event.clipboardData.types.includes('Files')) {
+        mediaImport.handlers.onPaste?.(event)
+        return
+      }
+      if (disabled || preview || event.defaultPrevented || !clipboard.current || !ownsShortcut(event.target)) return
+      event.preventDefault()
+      event.stopPropagation()
+      void edit({ op: 'paste_nodes' })
+    }}
     onKeyDown={event => {
       if (disabled || preview || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey) return
       const key = event.key.toLowerCase()
@@ -1600,21 +1614,16 @@ export function Surface({
       const zoomIn = modifier && (key === '+' || key === '=')
       const zoomOut = modifier && (key === '-' || key === '_')
       const copy = modifier && !event.shiftKey && (key === 'c' || key === 'd') && selectedNodes.length > 0
-      const paste = modifier && !event.shiftKey && key === 'v' && clipboard.current
       if (copy && key === 'c' && window.getSelection()?.type === 'Range') return
-      if (!fitView && !zoomIn && !zoomOut && !copy && !paste && !remove && !selectAll && !redo && !(modifier && key === 'z')) return
-      const target = event.target
-      if (!(target instanceof Element) || !event.currentTarget.contains(target) ||
-        target.closest('input, textarea, select, button, [contenteditable], [role="textbox"], [role="dialog"], .react-flow__handle, .react-flow__panel')) return
+      if (!fitView && !zoomIn && !zoomOut && !copy && !remove && !selectAll && !redo && !(modifier && key === 'z')) return
+      if (!ownsShortcut(event.target)) return
       event.preventDefault()
       event.stopPropagation()
       if (fitView) { fit(); return }
       if (zoomIn) { increaseZoom(); return }
       if (zoomOut) { decreaseZoom(); return }
-      if (copy || paste) {
-        if (event.repeat) return
-        if (copy) copyNodes(selectedNodes, key === 'd')
-        else void edit({ op: 'paste_nodes' })
+      if (copy) {
+        if (!event.repeat) copyNodes(selectedNodes, key === 'd')
         return
       }
       if (remove) {

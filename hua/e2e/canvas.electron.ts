@@ -605,6 +605,30 @@ test('节点工具条与快捷键复制参数、错位粘贴，撤销后可再�
   })
 })
 
+test('复制节点后从系统剪贴板粘贴图片只导入一次，不粘贴旧节点', async () => {
+  await withApp(async ({ openCanvas, page }) => {
+    await openCanvas()
+    await page.getByRole('button', { name: /New node|新建节点/ }).click()
+    await page.locator('[data-node-kind="text"]').click()
+    const text = page.locator('.react-flow__node-text')
+    await expect(text).toHaveCount(1)
+    await text.click({ position: { x: 16, y: 14 } })
+    await page.keyboard.press('ControlOrMeta+c')
+    await expect(page.getByText(/Nodes copied|已复制节点/)).toBeVisible()
+    await page.evaluate(async png => {
+      const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0))
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': new Blob([bytes], { type: 'image/png' }) })])
+    }, MOCK_PNG_BASE64.scene)
+    await page.keyboard.press('ControlOrMeta+v')
+    const images = page.locator('.react-flow__node-local_upload img')
+    await expect(images).toHaveCount(1)
+    await expect(text).toHaveCount(1)
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect(images).toHaveCount(0)
+    await expect(page.locator('.react-flow__node')).toHaveCount(1)
+  })
+})
+
 test('手动新建音频节点，播放原件并随撤销重做恢复媒体引用', async () => {
   const root = process.env.HUA_FFMPEG_ROOT || '/usr'
   const ffmpeg = join(root, 'bin', 'ffmpeg')
