@@ -17,7 +17,7 @@ import { dshCachePath, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { results } from './decoder.ts'
 import { Config, imageAdmission } from './admission.ts'
 import { publish, read, registerImages } from './images.ts'
-import { MediaError } from '@hua/media-store'
+import { desktopImageRuntime, MediaError } from '@hua/media-store'
 import { MEDIA_TYPES, saveMedia, toModelInput, type MediaAttachmentRef, type SaveMediaAttachment } from './media.ts'
 
 export { Config }
@@ -48,7 +48,7 @@ export class MediaAttachmentStore extends AttachmentStore {
     this.legacyRoot = join(dshHome, 'attachments', 'v1')
     this.requestCacheRoot = dshCachePath({ dshHome }, 'attachments')
     registerImages(ctx)
-    this.admission = imageAdmission(config, process.versions.electron ? ctx.subprocess : undefined)
+    this.admission = imageAdmission(config, desktopImageRuntime(ctx))
     this.imageLimits = this.admission.limits
     ctx.provide('mediaAttachments', this)
     this.promptMedia = {

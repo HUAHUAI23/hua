@@ -3,7 +3,7 @@ import { dirname } from 'node:path'
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import { z } from 'zod'
 
-export type ImageRuntime = Pick<SubprocessRuntime, 'spawn'>
+export type ImageRuntime = Pick<SubprocessRuntime, 'spawn'> & { readonly host?: object }
 interface ThumbnailOptions { edge: number; quality: number; seconds: number }
 type Operation = 'metadata' | 'frame' | ThumbnailOptions
 const metadata = z.object({
@@ -33,12 +33,12 @@ const worker = `
 `
 
 // Keep one native decoder active per Host runtime, including while a cancelled child exits.
-const queues = new WeakMap<ImageRuntime, Set<() => void>>()
+const queues = new WeakMap<object, Set<() => void>>()
 
-async function acquireDecoder(runtime: ImageRuntime, signal: AbortSignal) {
-  const queue = queues.get(runtime)
+async function acquireDecoder(host: object, signal: AbortSignal) {
+  const queue = queues.get(host)
   if (!queue) {
-    queues.set(runtime, new Set())
+    queues.set(host, new Set())
     return
   }
   const ready = Promise.withResolvers<void>()
@@ -54,14 +54,14 @@ async function acquireDecoder(runtime: ImageRuntime, signal: AbortSignal) {
   }
 }
 
-function releaseDecoder(runtime: ImageRuntime) {
-  const queue = queues.get(runtime)
+function releaseDecoder(host: object) {
+  const queue = queues.get(host)
   const next = queue?.values().next().value
   if (queue && next) {
     queue.delete(next)
     next()
   } else {
-    queues.delete(runtime)
+    queues.delete(host)
   }
 }
 
@@ -94,12 +94,13 @@ interface ImageJob {
 /** Serialize native image jobs through child exit, including cancellation and failure. */
 export async function runImageWorker(runtime: ImageRuntime, job: ImageJob, signal: AbortSignal): Promise<string> {
   signal.throwIfAborted()
-  await acquireDecoder(runtime, signal)
+  const host = runtime.host ?? runtime
+  await acquireDecoder(host, signal)
   try {
     signal.throwIfAborted()
     return await runDecoder(runtime, job, signal)
   } finally {
-    releaseDecoder(runtime)
+    releaseDecoder(host)
   }
 }
 

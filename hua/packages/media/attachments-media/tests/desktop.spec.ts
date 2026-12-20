@@ -1,4 +1,5 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { ReadableStream } from 'node:stream/web'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -10,7 +11,7 @@ import { assert, expect, it, onTestFinished, vi } from 'vitest'
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABAAAAAICAIAAAB/FOjAAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAFUlEQVQYlWP4z8BAEmIY1cBAg1ACACTGf4Hai205AAAAAElFTkSuQmCC', 'base64')
 
-it('uploads, normalizes and projects desktop and legacy images without loading sharp in the Host', { timeout: 30_000 }, async () => {
+async function desktop() {
   const home = await mkdtemp(join(tmpdir(), 'hua-desktop-images-'))
   const ctx = new Context()
   onTestFinished(async () => {
@@ -34,6 +35,43 @@ it('uploads, normalizes and projects desktop and legacy images without loading s
   await ctx.plugin(Media, {}).await()
   await ctx.plugin(Attachments, { dshHome: home, normalizedImageMaxDimension: 8 }).await()
   const input = { data: png, mediaType: 'image/png' as const }
+  return { ctx, home, loads, input }
+}
+
+it('queues media imports behind attachment decoding and skips cancelled imports', { timeout: 30_000 }, async () => {
+  const { ctx, input } = await desktop()
+  const probe = vi.spyOn(await import('@hua/media-derive'), 'processImage')
+  const release = Promise.withResolvers<undefined>()
+  const original = LocalSubprocessRuntime.prototype.spawn
+  const spawn = vi.spyOn(LocalSubprocessRuntime.prototype, 'spawn').mockImplementationOnce(function (this: LocalSubprocessRuntime, spec) {
+    const child = original.call(this, spec)
+    return { ...child, done: Promise.all([child.done, release.promise]).then(([result]) => result) }
+  })
+  const upload = ctx.attachments.validateImage(input)
+  const ingest = (signal = AbortSignal.timeout(25_000)) => ctx.mediaStore.importStream(new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(png)
+      controller.close()
+    },
+  }), { purpose: 'generation_output', signal })
+  await vi.waitFor(() => expect(spawn).toHaveBeenCalledOnce())
+  const controller = new AbortController()
+  const cancelled = ingest(controller.signal)
+  const pending = ingest()
+  try {
+    await vi.waitFor(() => expect(probe).toHaveBeenCalledTimes(2), { timeout: 5000 })
+    controller.abort()
+    await expect(cancelled).rejects.toMatchObject({ code: 'HUA_MEDIA_DERIVE_FAILED' })
+    expect(spawn).toHaveBeenCalledOnce()
+  } finally {
+    release.resolve(undefined)
+    await Promise.all([upload, pending])
+  }
+  expect(spawn).toHaveBeenCalledTimes(2)
+})
+
+it('uploads, normalizes and projects desktop and legacy images without loading sharp in the Host', { timeout: 30_000 }, async () => {
+  const { ctx, home, loads, input } = await desktop()
   await expect(ctx.attachments.validateImage({ ...input, data: Buffer.from('invalid') }))
     .rejects.toMatchObject({ code: 'INVALID_IMAGE' })
   const [ref] = await ctx.attachments.saveImages([input])
