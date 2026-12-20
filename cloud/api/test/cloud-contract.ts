@@ -85,7 +85,8 @@ export function cloudContract(name: string, setup: () => Provider) {
       const body = { product_id: plan.product_id, product_version: plan.version, method_id: plan.method_ids[0] }
       const stale = { ...body, product_version: plan.version === '1' ? '2' : '1' }
       await error(await user.post('/orders', undefined, body), 400)
-      await error(await user.post('/orders', 'other', stale), 409)
+      const repriced = await error(await user.post('/orders', 'other', stale), 409)
+      expect(repriced.code).toBe('HUA_PRICING_CHANGED')
       const rejected = await user.post('/orders', 'key', { ...body, amount_minor: '1', account_id: 'sensitive' })
       expect(JSON.stringify(await error(rejected, 400))).not.toContain('sensitive')
       const created = await user.post('/orders', 'key', body)
@@ -95,7 +96,8 @@ export function cloudContract(name: string, setup: () => Provider) {
       expect(order.currency).toBe(plan.currency)
       const retry = await user.post('/orders', 'key', body)
       expect(commerce.Order.parse(await retry.json())).toEqual(order)
-      await error(await user.post('/orders', 'key', stale), 409)
+      const conflict = await error(await user.post('/orders', 'key', stale), 409)
+      expect(conflict.code).toBe('HUA_ORDER_KEY_CONFLICT')
       const orders = commerce.Orders.parse(await (await user.get('/orders?status=' + order.status)).json())
       expect(orders.items).toEqual([order])
       const detail = '/orders/' + order.order_id

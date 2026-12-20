@@ -156,7 +156,7 @@ export function createFakeCloud(now = new Date()) {
     const { product_id, product_version, method_id } = parsed.data
     const plan = plans.find(row => row.product_id === product_id)
     if (!plan || !plan.method_ids.includes(method_id)) return failure(400)
-    if (plan.version !== product_version) return failure(409, 'HUA_ORDER_VERSION_CONFLICT')
+    if (plan.version !== product_version) return failure(409, 'HUA_PRICING_CHANGED')
     if (plan.kind === 'membership' && [...c.var.orders.values()].some(row => row.product_id === product_id)) {
       return failure(409, 'HUA_ORDER_PENDING')
     }
