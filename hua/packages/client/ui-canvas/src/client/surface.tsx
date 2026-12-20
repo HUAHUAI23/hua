@@ -53,6 +53,7 @@ import {
   type GroupLayoutMetrics,
 } from './group-layout.ts'
 import { isRunnableGroupMember } from './group-node.tsx'
+import { CanvasNodeToolbar, RunSlot } from './node-toolbar.tsx'
 import { Mirror, type Card, type Graph } from './mirror.ts'
 import { toCanvasNodeReferenceInsert } from './node-reference.tsx'
 import {
@@ -334,7 +335,15 @@ export function Surface({
   }, [registry, registryVersion])
 
   const [preview, setPreview] = useState(false)
-  const pendingSelection = useRef<string | undefined>(undefined)
+  const [pendingSelection, setPendingSelection] = useState<{ nodeId: string; seq: number }>()
+  const [runSlot, setRunSlot] = useState<HTMLSpanElement | null>(null)
+  const clipboard = useRef<Promise<boolean> | undefined>(undefined)
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => { setCopied(false) }, 1600)
+    return () => { clearTimeout(timer) }
+  }, [copied])
   const [removalSeq, setRemovalSeq] = useState<number>()
   const [addition, setAddition] = useState<{ nodeId: string; seq: number }>()
   const [addMenu, setAddMenu] = useState<{ left: number; top: number; width: number; maxHeight: number; x: number; y: number; toolbar: boolean; above?: boolean; drop?: ConnectionDrop }>()
@@ -388,6 +397,9 @@ export function Surface({
   const reconnect = useRef<() => void>(() => {})
   useEffect(() => {
     activeCanvasRef.current = canvasId
+    clipboard.current = undefined
+    setCopied(false)
+    setPendingSelection(undefined)
     setRemovalSeq(undefined)
     setAddition(undefined)
     setAddMenu(undefined)
@@ -634,18 +646,15 @@ export function Surface({
   }, [graph, ready, reveal])
 
   useEffect(() => {
-    if (!addition || !mirror || mirror.seq < addition.seq) return
-    if (mirror.seq > addition.seq) {
-      setAddition(undefined)
-      return
-    }
-    const target = graph?.nodes.find(node => node.id === addition.nodeId)
-    if (!target || pendingSelection.current !== target.id) return
-    pendingSelection.current = undefined
+    if (addition && mirror && mirror.seq > addition.seq) setAddition(undefined)
+    if (!pendingSelection || !mirror || mirror.seq < pendingSelection.seq) return
+    setPendingSelection(undefined)
+    const target = graph?.nodes.find(node => node.id === pendingSelection.nodeId)
+    if (!target) return
     setGraph(current => current && {
       ...current, nodes: current.nodes.map(item => ({ ...item, selected: item.id === target.id })),
     })
-  }, [addition, graph, mirror])
+  }, [addition, graph, mirror, pendingSelection])
 
   useEffect(() => {
     if (removalSeq === undefined) return
@@ -716,14 +725,26 @@ export function Surface({
     setSaving(true)
     setFailed(false)
     try {
+      if (typeof operation !== 'string' && operation.op === 'paste_nodes') {
+        if (!await clipboard.current || activeCanvasRef.current !== canvasId) return false
+        setCopied(false)
+      }
+      if (typeof operation !== 'string' && operation.op === 'duplicate_nodes') {
+        await Promise.all(operation.nodeIds.map(id => {
+          const node = mirror?.getNode(id)
+          if (!node) throw new Error('HUA_CANVAS_NODE_NOT_FOUND')
+          return pendingEdits.flush(node.id)
+        }))
+        if (activeCanvasRef.current !== canvasId) return false
+      }
       const result = await actions.edit(canvasId, operation)
       if (!result.ok) throw new Error(result.error.message)
       if (activeCanvasRef.current !== canvasId || typeof operation === 'string') return true
       if (operation.op === 'remove_nodes' && typeof result.value === 'number') setRemovalSeq(result.value)
       if (operation.op === 'add') setDraft('')
-      if ((operation.op === 'add_image' || operation.op === 'add_node') && typeof result.value === 'object') {
-        pendingSelection.current = result.value.nodeId
-        setAddition(result.value)
+      if (typeof result.value === 'object') {
+        setPendingSelection(result.value)
+        if (operation.op === 'add_image' || operation.op === 'add_node') setAddition(result.value)
       }
       if (operation.op === 'undo_add_image') setAddition(undefined)
       return true
@@ -734,7 +755,7 @@ export function Surface({
     } finally {
       setSaving(false)
     }
-  }, [actions, canvasId])
+  }, [actions, canvasId, mirror, pendingEdits])
   const changes = useCallback((items: NodeChange<Card>[]) => {
     const prevNodes = projectedNodesRef.current
     const applied = applyNodeChanges(items, [...prevNodes])
@@ -1327,15 +1348,50 @@ export function Surface({
     area.current?.focus({ preventScroll: true })
   }, [closeContextMenu])
 
+  const copyNodes = useCallback((cards: readonly Card[], duplicate: boolean) => {
+    focusPane()
+    const nodeIds = cards.map(card => card.data.nodeId)
+    if (duplicate) {
+      void edit({ op: 'duplicate_nodes', nodeIds })
+      return
+    }
+    // An immediate paste must wait for the Host snapshot, even on a slow connection.
+    setFailed(false)
+    clipboard.current = (async () => {
+      try {
+        await Promise.all(nodeIds.map(id => pendingEdits.flush(id)))
+        if (activeCanvasRef.current !== canvasId) return false
+        const result = await actions.edit(canvasId, { op: 'copy_nodes', nodeIds })
+        if (!result.ok) throw new Error(result.error.message)
+        if (activeCanvasRef.current === canvasId) setCopied(true)
+        return true
+      } catch {
+        if (activeCanvasRef.current === canvasId) setFailed(true)
+        return false
+      }
+    })()
+  }, [actions, canvasId, edit, focusPane, pendingEdits])
+
   function removableIds(cards: readonly Card[]) {
     return cards.filter(card => card.data.nodeType !== 'document_ref').map(card => card.data.nodeId)
   }
 
-  function removeNodes(nodeIds: readonly string[]) {
+  const removeNodes = useCallback((nodeIds: readonly string[]) => {
     if (!nodeIds.length) return
     focusPane()
     void edit({ op: 'remove_nodes', nodeIds })
-  }
+  }, [focusPane, edit])
+
+  const toolbarActions = useMemo(() => ({
+    copy: () => { copyNodes(selectedNodes, false) },
+    duplicate: () => { copyNodes(selectedNodes, true) },
+    remove: () => { removeNodes(removableIds(selectedNodes)) },
+    detach: () => {
+      if (!selectedId) return
+      focusPane()
+      void edit({ op: 'detach', nodeId: selectedId })
+    },
+  }), [copyNodes, edit, focusPane, removeNodes, selectedId, selectedNodes])
 
   const contextIncludesSelection = Boolean(
     contextMenu && selectedNodes.length > 1 && selectedNodes.some(node => node.id === contextMenu.node.id),
@@ -1544,7 +1600,10 @@ export function Surface({
       const fitView = !modifier && event.shiftKey && key === 'f'
       const zoomIn = modifier && (key === '+' || key === '=')
       const zoomOut = modifier && (key === '-' || key === '_')
-      if (!fitView && !zoomIn && !zoomOut && !remove && !selectAll && !redo && !(modifier && key === 'z')) return
+      const copy = modifier && !event.shiftKey && (key === 'c' || key === 'd') && selectedNodes.length > 0
+      const paste = modifier && !event.shiftKey && key === 'v' && clipboard.current
+      if (copy && key === 'c' && window.getSelection()?.type === 'Range') return
+      if (!fitView && !zoomIn && !zoomOut && !copy && !paste && !remove && !selectAll && !redo && !(modifier && key === 'z')) return
       const target = event.target
       if (!(target instanceof Element) || !event.currentTarget.contains(target) ||
         target.closest('input, textarea, select, button, [contenteditable], [role="textbox"], [role="dialog"], .react-flow__handle, .react-flow__panel')) return
@@ -1553,6 +1612,12 @@ export function Surface({
       if (fitView) { fit(); return }
       if (zoomIn) { increaseZoom(); return }
       if (zoomOut) { decreaseZoom(); return }
+      if (copy || paste) {
+        if (event.repeat) return
+        if (copy) copyNodes(selectedNodes, key === 'd')
+        else void edit({ op: 'paste_nodes' })
+        return
+      }
       if (remove) {
         if (!event.repeat) removeNodes(removableIds(selectedNodes))
         return
@@ -1570,6 +1635,7 @@ export function Surface({
       event.currentTarget.value = ''
       void mediaImport.ingest(files)
     }} />
+    <RunSlot.Provider value={selectedNode && runSlot ? { id: selectedNode.id, element: runSlot, disabled } : null}>
     {projectedGraph && nodeContext && <CanvasNodeProvider value={nodeContext}>
       <CanvasEdgeProvider value={edgeContext}>
         <ReactFlow<Card, CanvasFlowEdge> defaultViewport={initial} nodes={overview ? [] : projectedGraph.nodes} edges={overview ? [] : projectedGraph.edges}
@@ -1590,6 +1656,9 @@ export function Surface({
             className={css.miniMap} nodeColor={miniMapColor}
             maskColor="color-mix(in srgb, var(--dsw-alias-bg-l2) 65%, transparent)" />}
           {overview && <Overview onSelect={selectNodes} nodes={visibleProjectedNodes} edges={visibleProjectedEdges} />}
+          {!overview && !preview && !contextMenu && !addMenu && selectedNode && selectedNodes.length === 1 &&
+            <CanvasNodeToolbar node={selectedNode} t={t} urlFor={urlFor} disabled={disabled} runSlot={setRunSlot}
+              {...toolbarActions} />}
         </ReactFlow>
       </CanvasEdgeProvider>
     </CanvasNodeProvider>}
@@ -1755,6 +1824,10 @@ export function Surface({
             <span>{t('sendToAgent')}</span>
           </button>
         ))}
+        <button type="button" role="menuitem" className={css.contextMenuItem} disabled={disabled}
+          onClick={() => { copyNodes(contextTargetCards, false) }}>{t('copyNodes')}</button>
+        <button type="button" role="menuitem" className={css.contextMenuItem} disabled={disabled}
+          onClick={() => { copyNodes(contextTargetCards, true) }}>{t('duplicateNodes')}</button>
         <button type="button" role="menuitem" className={css.contextMenuItem} data-action="delete-nodes"
           disabled={disabled || !contextRemoval.length}
           onClick={() => { removeNodes(contextRemoval) }}>
@@ -1798,6 +1871,7 @@ export function Surface({
         {...(actions.openMedia ? { onOpenMedia: actions.openMedia } : {})}
       />
     </div>}
+    </RunSlot.Provider>
     {mapBounds && <svg style={mapStyle} className={css.miniMap} aria-label={t('miniMap')} role="img"
       viewBox={[mapBounds.x, mapBounds.y, mapBounds.width, mapBounds.height].join(' ')}>
       {visibleProjectedNodes.map(node => <rect key={node.id} x={node.position.x} y={node.position.y}
@@ -1839,6 +1913,7 @@ export function Surface({
       : mediaImport.state === 'uploading' ? <div className={css.notice} role="status">{t('importingMedia')}</div>
       : mediaImport.state !== 'idle' ? <div className={css.notice} role="alert">{t(mediaImport.state)} <button type="button" onClick={mediaImport.dismiss}>{t('close')}</button></div>
       : failed ? <div className={css.notice} role="alert">{t('failed')}</div>
+      : copied ? <div className={css.notice} role="status">{t('copiedNodes')}</div>
       : removalSeq !== undefined && mirror?.seq === removalSeq ? <div className={css.notice} role="status">
         {t('nodesRemoved')}
         <button type="button" disabled={disabled} onClick={() => { focusPane(); void edit('undo') }}>{t('undoRemoval')}</button>

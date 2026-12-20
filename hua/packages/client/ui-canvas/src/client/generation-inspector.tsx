@@ -1,3 +1,4 @@
+import { ToolbarRun } from './node-toolbar.tsx'
 /** Dynamic ModelSpec inspector panel with Run and Cancel actions for video and image generation nodes. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -386,6 +387,7 @@ export function GenerationNodeInspector({
 
   return (
     <aside className={css.inspector} data-testid="generation-node-inspector" data-node-type={data.nodeType}>
+      <ToolbarRun id={id} label={t('runNodeAction')} disabled={!canRun} form={`run-${id}`} />
       <header className={css.inspectorHeader}>
         <strong>{data.title}</strong>
       </header>
@@ -396,7 +398,7 @@ export function GenerationNodeInspector({
         </p>
       )}
 
-      <form
+      <form id={`run-${id}`}
         onSubmit={event => {
           event.preventDefault()
           void handleRun()

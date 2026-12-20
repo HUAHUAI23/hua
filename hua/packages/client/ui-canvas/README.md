@@ -29,3 +29,5 @@ Agent 新建或修改的节点高亮显示；这些节点不在视野内时，�
 动态参数表单 `ModelParamsForm` 按 `ModelSpec` 的 `ModelParamsUi` 描述自动渲染 `select`、`number`、`integer`、`slider`、`boolean`、`text` 控件与 `basic`/`advanced` 分组，供 `video_generation` 与 `image_generation` 节点复用；切换模型时通过 `reconcileModelParams` 保留兼容字段并重置不兼容或已移除字段。`GenerationNodeInspector` 与 `VideoGenerationCard` 接入 `flows.run({ nodeId })` 与 `flows.cancel(runId)`，并在参数缺失、校验不通过或无可用连接时展示本地化提示。
 
 内置分组容器节点 `flow_group`（可执行流程组）与 `node_group`（视觉分组）支持框选/多选后通过 Remote `groupNodes`/`ungroupNode`（底层调用 `canvas.apply` 的 `group`/`ungroup` op）成组与解组、拖拽组容器联动子节点移动、拖拽组内子节点自适应容器边界，以及本地折叠/展开视图。`flow_group` 头部提供「运行整组」与「取消运行」按钮，经 `canvasImages.runGroup`/`cancelRun` 调用 `ctx.flows.run({ groupId })` 与 `ctx.flows.cancel`，并汇总展示组级与成员级运行状态。
+
+单选节点时，顶部工具条按节点类型提供运行、复制、创建副本、下载原文件、移出组和删除。运行沿用检查器或流程组的校验和确认。画布内用 Cmd/Ctrl+C、V 复制和粘贴，Cmd/Ctrl+D 直接创建副本；编辑框保留原生快捷键。剪贴板仅在当前画布连接内有效。
