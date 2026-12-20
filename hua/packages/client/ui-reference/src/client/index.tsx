@@ -10,6 +10,12 @@ import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import type { JobId } from '@deepseek-ai/dsh-jobs/types'
 import type { MediaObjectId } from '@hua/ids'
 import { mediaOriginalUrl } from '@hua/ui-media/client'
+import remote from '@hua/reference-video-local/remote'
+import { IconBrowseOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
+import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
+import { createPanelActions } from './actions.ts'
+import { ReferencePanel } from './panel.tsx'
 import { useState } from 'react'
 import { en, zh } from './locales.ts'
 import { card, names, type CardData } from './meta.ts'
@@ -19,7 +25,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { huaReference: keyof typeof zh }
 }
 
-type Actions = { cancel: (jobId: string) => Promise<'requested' | 'already-finished'> }
+type Actions = { open?: (id: string) => void; cancel: (jobId: string) => Promise<'requested' | 'already-finished'> }
 type Props = ToolCallViewProps & PropsLocale<'huaReference'> & InjectFace<Actions>
 type Copy = Pick<Props, 't'>
 
@@ -51,7 +57,7 @@ function Stop({ jobId, cancel, t }: Copy & Actions & { jobId: string }) {
     </div>
 }
 
-function Body({ data, cancel, t }: Copy & Actions & { data: CardData }) {
+function Body({ data, cancel, open, t }: Copy & Actions & { data: CardData }) {
   const [selected, select] = useState<{ mediaId: MediaObjectId; at: number }>()
   const jump = (mediaId: MediaObjectId, at: number, label: string) => {
     const expanded = selected?.mediaId === mediaId && selected.at === at
@@ -64,6 +70,7 @@ function Body({ data, cancel, t }: Copy & Actions & { data: CardData }) {
       <strong>{t(data.tool)}</strong>
       {'version' in data && <small>{t('version', { n: data.version })}</small>}
       {run && <span>{t(run.state)} · {t('batches', run)}</span>}
+      {open && 'referenceId' in data && <button type="button" onClick={() => { open(data.referenceId) }}>{t('panel')}</button>}
     </header>
     {run?.errorCode && <p>{run.errorCode === 'HUA_REF_INVALID_OUTPUT' ? t('badBatch') : run.errorCode}</p>}
     {run?.limitations?.map(note => <small key={note}>{note}</small>)}
@@ -111,18 +118,35 @@ export function Card(props: Props) {
   if (props.phase !== 'result' || props.block.isError) return props.fallback
   const result = card.safeParse(props.block.meta)
   if (!result.success || result.data.tool !== props.toolName) return props.fallback
-  return <Body key={props.callId} data={result.data} t={props.t} cancel={props.cancel} />
+  return <Body key={props.callId} data={result.data} t={props.t} cancel={props.cancel} {...props.open && { open: props.open }} />
 }
 
-export const inject = ['locale', 'slots', 'jobs']
+export const inject = ['locale', 'slots', 'jobs', 'layout', 'sessions', 'remote', 'remote.canvas', 'remote.canvasLayout']
 
 /** @param ctx - 对话工具视图、语言和当前会话的作业控制。 */
-export function apply(ctx: Context): void {
+export async function apply(ctx: Context) {
+  const dispose = await ctx.remote.$mount(remote)
+  const panel = 'hua-reference' as MainPanelId
+  const target = {}
+  ctx.inject(['remote.reference'], scope => {
+    const actions = createPanelActions(scope)
+    scope.slots.inject('main', () => scope.slots.register({
+      name: 'main', key: panel, locale: 'huaReference', inject: () => ({ actions, target }),
+    }, ReferencePanel))
+    scope.slots.inject('sidebar.panellist', () => scope.slots.register({
+      name: 'sidebar.panellist', id: panel, order: 8, locale: 'huaReference',
+      label: () => scope.locale.bind('huaReference')('reference_read'),
+    }, IconBrowseOutlineRegular))
+  })
   ctx.effect(() => ctx.locale.register('huaReference', { en, zh }), 'reference video cards')
   for (const key of names) {
     ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
       name: 'tool.call.toolview', key, locale: 'huaReference',
       inject: sessionId => ({
+        open(id: string) {
+          Object.assign(target, { session: sessionId, id })
+          ctx.layout.selectPanel(panel)
+        },
         async cancel(jobId: string) {
           const result = await ctx.jobs.kill(sessionId, brandString<JobId>(jobId))
           if (!result.ok) throw new Error(result.error.message)
@@ -131,4 +155,5 @@ export function apply(ctx: Context): void {
       }),
     }, Card))
   }
+  return dispose
 }

@@ -1,0 +1,57 @@
+/** 画布拥有上传节点，主会话拥有分析。释放面板只释放会话引用。 */
+import type { Context } from '@deepseek-ai/cordis'
+import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
+import type {} from '@hua/canvas-yjs/remote'
+import type {} from '@hua/ui-layout-host/remote'
+import type {} from '@hua/reference-video-local/remote'
+import type { Offer, Proposal } from '@hua/reference-video-local/types'
+import { LocalUploadMediaSchema } from '@hua/contracts'
+import { uuidv7, type CanvasId } from '@hua/ids'
+import { CANVAS_UPLOAD_PATH } from '@hua/ui-canvas/types'
+
+function unwrap<T>(result: RemoteResult<T>): T {
+  if (!result.ok) throw new Error(result.error.code)
+  return result.value
+}
+
+export function createPanelActions(ctx: Context) {
+  const remote = ctx.remote.reference
+  return {
+    canvases: async () => (await ctx.remote.canvas.list().then(unwrap)).items,
+    reset: (listener: () => void) => ctx.on('connection/reset', listener),
+    async connect(canvasId: CanvasId) {
+      const { sessionId } = await ctx.remote.canvasLayout.ensureMainSession({ canvasId }).then(unwrap)
+      const ref = ctx.sessions.retain(sessionId, { source: 'mainView', facets: { conversation: true } })
+      try {
+        await ref.ready
+      } catch (error) {
+        ref.release()
+        throw error
+      }
+      return {
+        release: () => { ref.release() },
+        list: () => remote.list(sessionId).then(unwrap),
+        async upload(file: File) {
+          const response = await fetch(CANVAS_UPLOAD_PATH, { method: 'POST', body: file })
+          if (!response.ok) throw new Error('HUA_REF_INVALID_SOURCE')
+          const media = LocalUploadMediaSchema.parse(await response.json())
+          if (media.kind !== 'video') throw new Error('HUA_REF_INVALID_SOURCE')
+          const title = file.name.trim().slice(0, 200) || media.mediaObjectId
+          await ctx.remote.canvas.edit({ canvasId }, {
+            op: 'add_node', node: { nodeType: 'local_upload', title, media: { ...media, name: title } }, x: 0, y: 0,
+          }).then(unwrap)
+          return media.mediaObjectId
+        },
+        attach: (media: string, doc: string, title: string) => remote.attach(sessionId, media, doc, title).then(unwrap),
+        read: (id: string) => remote.read(sessionId, id).then(unwrap),
+        sample: (id: string, start: number, end: number) => remote.sample(sessionId, id, start, end).then(unwrap),
+        estimate: (input: Proposal) => remote.estimate(sessionId, input).then(unwrap),
+        analyze: (input: Proposal, offer: Offer) => remote.analyze(sessionId, input, offer, uuidv7()).then(unwrap),
+        cancel: (runId: string) => remote.cancel(sessionId, runId).then(unwrap),
+      }
+    },
+  }
+}
+
+export type PanelActions = ReturnType<typeof createPanelActions>
+export type Connection = Awaited<ReturnType<PanelActions['connect']>>
