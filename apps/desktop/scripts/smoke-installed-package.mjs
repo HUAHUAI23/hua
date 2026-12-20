@@ -332,6 +332,7 @@ try {
   mkdirSync(freshHome)
   const fresh = await smokeRenderer(application.executable, {
     home: freshHome,
+    brandScreenshotDirectory: screenshotRoot,
     screenshotPath: join(screenshotRoot, 'canvas-home.png'),
     editorScreenshotPath: join(screenshotRoot, 'canvas-editor.png'),
     diagnosticDirectory: join(screenshotRoot, 'diagnostics', 'fresh-home'),

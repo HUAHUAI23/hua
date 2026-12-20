@@ -1867,6 +1867,15 @@ it.each([false, true])('rechecks installed bundle peers before accepting a disab
   expect(readProfileManifest('test', dir).dsh?.profile?.bundles).toEqual(['core', 'extra'])
 })
 
+it('lets a profile suppress official offers without removing inventory or changing user bundles', async () => {
+  const { manager } = await fixture(undefined, false, undefined, { listOfficialBundlesByDefault: false })
+  const bundles = await manager.listBundles()
+  for (const entry of OFFICIAL_ON_DEMAND_CATALOG) {
+    expect(bundles.find(bundle => bundle.name === entry.packageName)).toMatchObject({ listedByDefault: false })
+  }
+  expect(bundles.find(bundle => bundle.name === 'extra')?.listedByDefault).toBeUndefined()
+})
+
 it('lists absent Official entries offline without resolving their packages or consulting registries', async () => {
   const { manager } = await fixture()
   const resolve = vi.spyOn(operations, 'bundleManifest')

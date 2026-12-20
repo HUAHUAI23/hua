@@ -3,8 +3,12 @@ export function smokeRenderer(executablePath: string, options?: {
   home?: string
   screenshotPath?: string
   editorScreenshotPath?: string
+  brandScreenshotDirectory?: string
   diagnosticDirectory?: string
   timeoutMs?: number
   /** Receives the main workspace's Playwright page after the canvas editor opens and its navigation rail settles with Settings visible; its rejection fails the scenario. */
   workspaceAction?: (page: unknown) => Promise<void>
 }): Promise<{ hostOutput: string }>
+
+/** Verify and capture the installed product's sidebar, plugin list and settings before opening a canvas. */
+export function captureBrandPages(app: unknown, page: unknown, directory: string): Promise<void>

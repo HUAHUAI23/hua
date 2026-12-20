@@ -305,6 +305,10 @@ export class CanvasRemoteController extends TypertRemoteService {
           { op: 'group', kind: node.nodeType, nodeIds: [], memberTempIds: ['member'] },
         ]
         : [{ op: 'add_node', tempId: 'node', node: addLeafInit(node), frame }]
+      if (edit.op === 'add_node' && edit.incoming) {
+        if ('member' in node) throw invalidOperation('Cannot connect to a group')
+        ops.push({ op: 'connect', incoming: edit.incoming, targetTempId: 'node' })
+      }
       const result = this.ctx.canvas.apply(id, ops, origin)
       const member = result.created.member ? NodeIdSchema.parse(result.created.member) : undefined
       const nodeId = member

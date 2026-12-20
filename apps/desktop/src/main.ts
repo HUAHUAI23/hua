@@ -344,6 +344,7 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
     } : {}),
     webPreferences: {
       preload,
+      additionalArguments: [`--hua-version=${app.getVersion()}`],
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,

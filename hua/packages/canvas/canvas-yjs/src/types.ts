@@ -1,5 +1,5 @@
 /** Client-safe request and result values for the Canvas Remote namespace. */
-import type { CanvasMeta, CanvasOrigin } from '@hua/canvas/types'
+import type { CanvasIncomingEdge, CanvasMeta, CanvasOrigin } from '@hua/canvas/types'
 import type { LocalUploadMedia } from '@hua/contracts'
 import type { CanvasId } from '@hua/ids'
 
@@ -35,8 +35,8 @@ export type CanvasEdit =
   | { readonly op: 'add'; readonly title: string; readonly text: string }
   | { readonly op: 'undo_add_image'; readonly seq: number }
   | { readonly op: 'add_image'; readonly title: string; readonly model?: string; readonly x: number; readonly y: number }
-  | { readonly op: 'add_node'; readonly node: CanvasAddNode; readonly x: number; readonly y: number }
   | { readonly op: 'remove_nodes'; readonly nodeIds: readonly string[] }
+  | { readonly op: 'add_node'; readonly node: CanvasAddNode; readonly incoming?: CanvasIncomingEdge; readonly x: number; readonly y: number }
   | { readonly op: 'move'; readonly positions: readonly { readonly id: string; readonly x: number; readonly y: number }[] }
 
 /** A Host-confirmed delta for the renderer mirror. */
