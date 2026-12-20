@@ -203,6 +203,19 @@ export function createReferenceStorage(ctx: Context, access: ReferenceAccess, op
     })
   }
 
+  function readEditor(id: ReferenceId) {
+    return withReference(id, (db, ref, doc) => {
+      const all = { limit: Number.MAX_SAFE_INTEGER }
+      const { shots, run, version } = readPage(db, ref, doc, all)
+      const documentId = ref.documentId
+      if (!shots.length && run?.state === 'succeeded') {
+        const candidate = readPage(db, ref, doc, { ...all, runId: run.runId })
+        return { documentId, version, source: 'candidate' as const, runId: run.runId, shots: candidate.shots }
+      }
+      return { documentId, version, source: 'document' as const, shots }
+    })
+  }
+
   function previewSave(id: ReferenceId, expectedVersion: number, edits: readonly ShotEdit[]) {
     return withReference(id, (db, ref, doc) => {
       if (expectedVersion !== doc.version) throw new DocumentError('HUA_DOC_VERSION_CONFLICT', doc.version)
@@ -270,5 +283,5 @@ export function createReferenceStorage(ctx: Context, access: ReferenceAccess, op
   const service = { attach, list, read, save, detach, sample: sampling.sample } satisfies
     Pick<ReferenceVideo, 'attach' | 'list' | 'read' | 'save' | 'detach' | 'sample'>
   const verify = (id: ReferenceId): LocalReference => withReference(id, (_, ref) => ref)
-  return { ...service, readPanel, previewSave, findSavedVersion, preview: sampling.preview, currentSample: sampling.currentSample, verify }
+  return { ...service, readEditor, readPanel, previewSave, findSavedVersion, preview: sampling.preview, currentSample: sampling.currentSample, verify }
 }

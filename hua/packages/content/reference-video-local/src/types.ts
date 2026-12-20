@@ -43,3 +43,22 @@ export interface Offer {
   amount: number
   currency: string
 }
+
+import type { DocumentId } from '@hua/documents'
+import type { RefRunId, Shot, ShotEdit } from '@hua/reference-video'
+import type { ShotChange } from './edit.ts'
+
+/** 只有空文档才用成功的分析候选初始化编辑器。 */
+export interface EditorDraft {
+  documentId: DocumentId
+  version: number
+  shots: readonly Shot[]
+  source: 'document' | 'candidate'
+  runId?: RefRunId
+}
+
+export type PanelEdit = Exclude<ShotEdit, { kind: 'add' | 'boundary' }>
+export interface Comparison {
+  changes: readonly ShotChange[]
+  shots: readonly Shot[]
+}
