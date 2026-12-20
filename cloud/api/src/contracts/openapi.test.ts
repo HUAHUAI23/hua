@@ -5,6 +5,11 @@ it('keeps the published OpenAPI in sync and resolves every local reference', asy
   const text = await generateOpenApi()
   expect(await Bun.file(output).text()).toBe(text)
   const document = JSON.parse(text)
+  for (const path of Object.keys(document.paths)) {
+    for (const operation of Object.values(document.paths[path])) {
+      expect(operation).toMatchObject({ summary: expect.stringMatching(/\S/) })
+    }
+  }
   for (const [, ref] of text.matchAll(/"\$ref": "#\/([^"]+)"/g)) {
     expect(document).toHaveProperty(ref!.split('/').join('.'))
   }

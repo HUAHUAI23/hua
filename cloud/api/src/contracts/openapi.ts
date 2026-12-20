@@ -37,9 +37,9 @@ const errors = {
 }
 const orderResponses = { 202: response('ProcessingOrder'), 409: response('ApiError') }
 
-function desktop(operationId: string, result: Name | null, parameters: ReturnType<typeof parameter>[] = []) {
+function desktop(operationId: string, summary: string, result: Name | null, parameters: ReturnType<typeof parameter>[] = []) {
   return {
-    operationId, parameters: [...client, ...parameters], security: [{ bearerAuth: [] }],
+    operationId, summary, parameters: [...client, ...parameters], security: [{ bearerAuth: [] }],
     responses: { ...errors, ...(result ? { 200: response(result) } : { 204: { description: 'Revoked' } }) },
   }
 }
@@ -48,7 +48,7 @@ function html(description: string) {
   return { description, content: { 'text/html': { schema: { type: 'string' } } } }
 }
 
-function browserPost(operationId: string, body: Name, result?: Name) {
+function browserPost(operationId: string, summary: string, body: Name, result?: Name) {
   const type = result ? 'application/json' : 'application/x-www-form-urlencoded'
   const cookie = { 'Set-Cookie': { description: 'HttpOnly hua_browser_auth session', schema: { type: 'string' } } }
   const redirect = {
@@ -56,7 +56,7 @@ function browserPost(operationId: string, body: Name, result?: Name) {
     headers: { Location: { schema: { type: 'string' } }, ...(body === 'LoginForm' && cookie) },
   }
   return {
-    operationId,
+    operationId, summary,
     parameters: [parameter('Origin', 'header', z.url())],
     requestBody: { required: true, content: content(body, type) },
     responses: {
@@ -72,39 +72,39 @@ function browserPost(operationId: string, body: Name, result?: Name) {
 }
 
 const routes = {
-  '/auth/login': { post: browserPost('login', 'LoginForm') },
+  '/auth/login': { post: browserPost('login', 'Sign in with a password', 'LoginForm') },
   '/auth/authorize': {
     get: {
-      operationId: 'authorizePage',
+      operationId: 'authorizePage', summary: 'Show the login or device confirmation page',
       parameters: [parameter('user_code', 'query', accountSchemas.AuthorizeForm.shape.user_code)],
       responses: { 200: html('Login or device confirmation page'), 410: html('Expired device') },
     },
-    post: { ...browserPost('approveDevice', 'AuthorizeForm'), security: [{ browserSession: [] }] },
+    post: { ...browserPost('approveDevice', 'Approve desktop access', 'AuthorizeForm'), security: [{ browserSession: [] }] },
   },
-  '/auth/sms/code': { post: browserPost('sendSmsCode', 'SendSmsCode', 'SmsChallenge') },
-  '/auth/sms/verify': { post: browserPost('verifySms', 'VerifySms', 'BrowserIdentity') },
-  '/v1/devices': { get: desktop('listDevices', 'Devices', pages) },
-  '/v1/devices/{id}/revoke': { post: desktop('revokeDevice', null, [parameter('id', 'path', deviceIdSchema)]) },
-  '/v1/membership': { get: desktop('getMembership', 'Membership') },
-  '/v1/membership/plans': { get: desktop('listPlans', 'Plans', pages) },
+  '/auth/sms/code': { post: browserPost('sendSmsCode', 'Request an SMS code', 'SendSmsCode', 'SmsChallenge') },
+  '/auth/sms/verify': { post: browserPost('verifySms', 'Verify an SMS code and establish a browser session', 'VerifySms', 'BrowserIdentity') },
+  '/v1/devices': { get: desktop('listDevices', 'List devices for the current account', 'Devices', pages) },
+  '/v1/devices/{id}/revoke': { post: desktop('revokeDevice', 'Revoke sessions for a device', null, [parameter('id', 'path', deviceIdSchema)]) },
+  '/v1/membership': { get: desktop('getMembership', 'Get current membership and add-ons', 'Membership') },
+  '/v1/membership/plans': { get: desktop('listPlans', 'List available products and prices', 'Plans', pages) },
   '/v1/orders': {
-    get: desktop('listOrders', 'Orders', [...pages, parameter('status', 'query', orderQuery.shape.status, false)]),
+    get: desktop('listOrders', 'List orders for the current account', 'Orders', [...pages, parameter('status', 'query', orderQuery.shape.status, false)]),
     post: {
-      ...desktop('createOrder', null, [key]),
+      ...desktop('createOrder', 'Create an order at the confirmed product version', null, [key]),
       description: 'Retry with the same key and parameters. A stale product version requires reconfirmation.',
       requestBody: { required: true, content: content('CreateOrder') },
       responses: { ...errors, 201: response('Order'), ...orderResponses },
     },
   },
-  '/v1/orders/{id}': { get: desktop('getOrder', 'Order', [orderId]) },
+  '/v1/orders/{id}': { get: desktop('getOrder', 'Get an order and its payment and grant status', 'Order', [orderId]) },
   '/v1/orders/{id}/cancel': {
     post: {
-      ...desktop('cancelOrder', 'Order', [orderId, key]),
+      ...desktop('cancelOrder', 'Request cancellation of an unpaid order', 'Order', [orderId, key]),
       description: 'Request closure of an unpaid order. Cancellation does not refund a payment.',
       responses: { ...errors, 200: response('Order'), ...orderResponses },
     },
   },
-  '/v1/entitlements': { get: desktop('getEntitlements', 'Entitlements') },
+  '/v1/entitlements': { get: desktop('getEntitlements', 'Get signed account entitlements', 'Entitlements') },
 }
 
 /** Preserve the original operation IDs, status codes, headers and security for all M0 paths. */

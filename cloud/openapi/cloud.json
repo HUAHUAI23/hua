@@ -214,6 +214,7 @@
     "/auth/login": {
       "post": {
         "operationId": "login",
+        "summary": "Sign in with a password",
         "parameters": [
           {
             "name": "Origin",
@@ -294,6 +295,7 @@
     "/auth/authorize": {
       "get": {
         "operationId": "authorizePage",
+        "summary": "Show the login or device confirmation page",
         "parameters": [
           {
             "name": "user_code",
@@ -330,6 +332,7 @@
       },
       "post": {
         "operationId": "approveDevice",
+        "summary": "Approve desktop access",
         "parameters": [
           {
             "name": "Origin",
@@ -412,6 +415,7 @@
     "/auth/sms/code": {
       "post": {
         "operationId": "sendSmsCode",
+        "summary": "Request an SMS code",
         "parameters": [
           {
             "name": "Origin",
@@ -479,6 +483,7 @@
     "/auth/sms/verify": {
       "post": {
         "operationId": "verifySms",
+        "summary": "Verify an SMS code and establish a browser session",
         "parameters": [
           {
             "name": "Origin",
@@ -554,6 +559,7 @@
     "/v1/devices": {
       "get": {
         "operationId": "listDevices",
+        "summary": "List devices for the current account",
         "parameters": [
           {
             "$ref": "#/components/parameters/ClientPlatform"
@@ -621,6 +627,7 @@
     "/v1/devices/{id}/revoke": {
       "post": {
         "operationId": "revokeDevice",
+        "summary": "Revoke sessions for a device",
         "parameters": [
           {
             "$ref": "#/components/parameters/ClientPlatform"
@@ -672,6 +679,7 @@
     "/v1/membership": {
       "get": {
         "operationId": "getMembership",
+        "summary": "Get current membership and add-ons",
         "parameters": [
           {
             "$ref": "#/components/parameters/ClientPlatform"
@@ -721,6 +729,7 @@
     "/v1/membership/plans": {
       "get": {
         "operationId": "listPlans",
+        "summary": "List available products and prices",
         "parameters": [
           {
             "$ref": "#/components/parameters/ClientPlatform"
@@ -788,6 +797,7 @@
     "/v1/orders": {
       "get": {
         "operationId": "listOrders",
+        "summary": "List orders for the current account",
         "parameters": [
           {
             "$ref": "#/components/parameters/ClientPlatform"
@@ -868,6 +878,7 @@
       },
       "post": {
         "operationId": "createOrder",
+        "summary": "Create an order at the confirmed product version",
         "parameters": [
           {
             "$ref": "#/components/parameters/ClientPlatform"
@@ -957,6 +968,7 @@
     "/v1/orders/{id}": {
       "get": {
         "operationId": "getOrder",
+        "summary": "Get an order and its payment and grant status",
         "parameters": [
           {
             "$ref": "#/components/parameters/ClientPlatform"
@@ -1016,6 +1028,7 @@
     "/v1/orders/{id}/cancel": {
       "post": {
         "operationId": "cancelOrder",
+        "summary": "Request cancellation of an unpaid order",
         "parameters": [
           {
             "$ref": "#/components/parameters/ClientPlatform"
@@ -1105,6 +1118,7 @@
     "/v1/entitlements": {
       "get": {
         "operationId": "getEntitlements",
+        "summary": "Get signed account entitlements",
         "parameters": [
           {
             "$ref": "#/components/parameters/ClientPlatform"
