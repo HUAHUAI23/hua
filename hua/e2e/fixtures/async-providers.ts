@@ -169,7 +169,7 @@ export async function startAsyncProviderReplay(
   options: AsyncProviderReplayOptions = {},
 ): Promise<AsyncProviderReplayServer> {
   const logicalOrigin = normalizeLogicalOrigin(options.logicalOrigin ?? ASYNC_PROVIDER_LOGICAL_ORIGIN)
-  const sampleMp4 = await loadSampleShotMp4()
+  const [sampleMp4, secondMp4] = await Promise.all([loadSampleShotMp4(), loadSampleShotMp4(2)])
   const lastFramePng = getMockPngBuffer('lastFrame')
   const imageRequests: RecordedImageRequest[] = []
   const videoRequests: RecordedVideoRequest[] = []
@@ -189,7 +189,7 @@ export async function startAsyncProviderReplay(
       if (method === 'GET' && url.pathname.startsWith(OUTPUTS_PREFIX)) {
         const fileName = url.pathname.slice(OUTPUTS_PREFIX.length)
         if (fileName.endsWith('.mp4')) {
-          serveMp4(request, response, sampleMp4)
+          serveMp4(request, response, fileName === 'cgt-e2e-002.mp4' ? secondMp4 : sampleMp4)
           return
         }
         if (fileName.endsWith('-last-frame.png')) {

@@ -3,12 +3,11 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, type Locator, type Page } from 'playwright/test'
-import { expectedVersionReply } from '../helpers/three-shot.ts'
+import { assertShotContinuity, expectedVersionReply } from '../helpers/three-shot.ts'
 import { withApp } from '../fixtures.ts'
 import {
   THREE_SHOT_PROMPTS,
   createThreeShotLlmServer,
-  type RecordedVideoRequest,
 } from '../fixtures/index.ts'
 
 test.describe('「三镜头短片」M2 主流程端到端自动化（不登录、纯 BYOK）', () => {
@@ -179,21 +178,12 @@ test.describe('「三镜头短片」M2 主流程端到端自动化（不登录�
         expect(providerReplay!.videoRequests).toHaveLength(3)
 
         // 断言：第 2、3 镜视频请求分别消费了第 1、2 镜视频的尾帧媒体对象（非第 1 镜首帧图）
-        const derivedTailFrames = readTailFrameDerivations(home)
-        expect(derivedTailFrames.length).toBeGreaterThanOrEqual(1)
-
-        const nonDuplicateVideoRequests = providerReplay!.videoRequests.filter(req => !req.duplicate)
-        const shot1FirstFrameMediaId = extractFirstFrameMediaId(nonDuplicateVideoRequests[0]!)
-        const shot2FirstFrameMediaId = extractFirstFrameMediaId(nonDuplicateVideoRequests[1]!)
-        const shot3FirstFrameMediaId = extractFirstFrameMediaId(nonDuplicateVideoRequests[2]!)
-        expect(shot1FirstFrameMediaId).toBeTruthy()
-        expect(shot2FirstFrameMediaId).toBeTruthy()
-        expect(shot3FirstFrameMediaId).toBeTruthy()
-        const tailFrameMediaIds = derivedTailFrames.map(row => row.derivedMediaId)
-        expect(tailFrameMediaIds).toContain(shot2FirstFrameMediaId)
-        expect(tailFrameMediaIds).toContain(shot3FirstFrameMediaId)
-        expect(shot2FirstFrameMediaId).not.toBe(shot1FirstFrameMediaId)
-        expect(shot3FirstFrameMediaId).not.toBe(shot1FirstFrameMediaId)
+        const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
+        try {
+          assertShotContinuity(db, providerReplay!.videoRequests)
+        } finally {
+          db.close()
+        }
 
         // 断言：数据库任务与投递状态完整，资产与文档 v2 均保留
         expect(countSucceededTasks(home)).toBe(8)
@@ -362,33 +352,4 @@ function readLatestDocumentVersion(home: string): { version: number; containsEdi
   } finally {
     db.close()
   }
-}
-
-function readTailFrameDerivations(home: string): Array<{ sourceMediaId: string; derivedMediaId: string }> {
-  const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
-  try {
-    const rows = db.prepare(
-      `SELECT d.media_id AS sourceMediaId, m.id AS derivedMediaId
-       FROM media_derivations d
-       JOIN media_objects m ON m.sha256 = d.output_sha256
-       WHERE d.kind = 'tail_frame' AND d.status = 'ready'`,
-    ).all() as Array<{ sourceMediaId: string; derivedMediaId: string }>
-    return rows
-  } finally {
-    db.close()
-  }
-}
-
-function extractFirstFrameMediaId(request: RecordedVideoRequest): string | undefined {
-  const content = request.body.content
-  if (!Array.isArray(content)) return undefined
-  for (const item of content) {
-    if (typeof item !== 'object' || item === null) continue
-    const entry = item as { type?: unknown; role?: unknown; image_url?: { url?: unknown } }
-    if (entry.type === 'image_url' && entry.role === 'first_frame' && typeof entry.image_url?.url === 'string') {
-      const match = /\/inputs\/([^/?#]+)$/.exec(entry.image_url.url)
-      if (match?.[1]) return decodeURIComponent(match[1])
-    }
-  }
-  return undefined
 }
