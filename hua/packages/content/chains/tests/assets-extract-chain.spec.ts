@@ -4,17 +4,18 @@ import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { JobId, JobSpec } from '@deepseek-ai/dsh-jobs'
-import type { LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
+import { ToolCallId, type LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm/types'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import * as Jsonl from '@deepseek-ai/dsh-session-persistence-jsonl'
 import * as chains from '@hua/chains'
 import { Config, HuaDatabase, openTestDatabase } from '@hua/db'
 import { createFakeDocuments } from '@hua/documents'
-import { newProjectId } from '@hua/ids'
+import { newCanvasId, newProjectId } from '@hua/ids'
 import { createPromptPacksService, PROMPT_PACK_MIGRATIONS } from '@hua/prompt-packs'
 import { createStoryAssets, STORY_ASSET_MIGRATIONS } from '@hua/story-assets'
 import { createFakeStyleProfiles } from '@hua/style-profiles'
+import * as usage from '@hua/usage'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
 const scope = { kind: 'project', id: newProjectId() } as const
@@ -119,7 +120,6 @@ async function setupHost(options: {
   })
   ctx.provide('jobs', { start })
   ctx.provide('huaDb', database)
-  await ctx.plugin(chains)
 
   const registry = makeRegistry()
   const services: chains.ChainInputServices = {
@@ -140,6 +140,23 @@ async function setupHost(options: {
     chains: { get: vi.fn(), outcome: vi.fn() },
     readMedia: vi.fn(async () => []),
   }
+
+  const canvasId = newCanvasId()
+  ctx.provide('canvas', {
+    canvasForSession: () => canvasId,
+    get: () => ({ id: canvasId, sessionId, projectId: scope.id }),
+  })
+  ctx.provide('documents', documents)
+  ctx.provide('styleProfiles', styleProfiles)
+  ctx.provide('storyAssets', storyAssets)
+  ctx.provide('generation', services.generation)
+  ctx.provide('promptPacks', promptPacks)
+  ctx.provide('connections', { sourceFor: () => 'byok' })
+  await ctx.plugin(usage)
+  await ctx.plugin(chains, { routes: [{
+    provider: modelInfo.provider, model: modelInfo.id, price: rates, messageOverheadTokens: 10,
+    limits: { maxRepairs, maxInputTokens: 128000, maxTokens: 4000 },
+  }] })
 
   const targets: chains.ChainTargets = {
     documents,
@@ -225,10 +242,62 @@ async function setupHost(options: {
     appliedEvents,
     recordUsage,
     runExtraction,
+    async runProviderExtraction(output: string) {
+      const callId = ToolCallId('extract')
+      vi.spyOn(ctx.llm, 'resolveModelInfo').mockResolvedValue(modelInfo)
+      vi.spyOn(ctx.llm, 'stream').mockImplementation(() => textStream(output))
+      const spend = await ctx.chainSpend.prepareSpend(request, handle.agent, { callId, rootCallId: callId }, new AbortController().signal)
+      const run = spend.dispatch(spend.digest)
+      await doneResolver.promise
+      const result = ctx.chains.outcome(run.id)
+      if (result?.status !== 'succeeded' || result.candidate.chain !== 'assets_extract') throw new Error('提取未成功')
+      const { items } = result.candidate
+      return (name: string) => {
+        const item = items.find(entry => entry.input.name === name)
+        if (!item) throw new Error('缺少候选 ' + name)
+        return ctx.chains.apply(run.id, { kind: 'asset', itemId: item.itemId }, initiator)
+      }
+    },
   }
 }
 
 describe('assets_extract 链运行与逐项确认回放', () => {
+  it('正式 provider 从空清单依次确认两个新增项，重放第一项只返回原回执', async () => {
+    const { ctx, storyAssets, runProviderExtraction } = await setupHost({ seedAssets: false, scriptContent: '小船靠近房子。' })
+    const apply = await runProviderExtraction(JSON.stringify({ assets: [
+      { ref: 'boat', assetType: 'prop', name: '小船', description: '木船', evidence: '小船' },
+      { ref: 'house', assetType: 'scene', name: '房子', description: '木屋', evidence: '房子' },
+    ] }))
+    const writes = vi.spyOn(storyAssets, 'upsert')
+    const boat = apply('小船')
+    const house = apply('房子')
+    expect(apply('小船')).toEqual(boat)
+    expect(writes).toHaveBeenCalledTimes(2)
+    expect(ctx.chains.outcome(boat.runId)?.receipts).toEqual([boat, house])
+  })
+
+  it.each(['资产', '剧本', '风格'])('正式 provider 确认首项后，第二项的%s变更仍阻止写入', async change => {
+    const { ctx, existing, documents, scriptDoc, styleProfiles, storyAssets, runProviderExtraction } = await setupHost()
+    const ferry = existing!.ferry
+    const apply = await runProviderExtraction(JSON.stringify({ assets: [
+      { ref: 'key', assetType: 'prop', name: '铜钥匙', description: '旧钥匙', evidence: '铜钥匙' },
+      { ref: ferry.refKey, assetType: 'scene', name: '渡口', description: '积水淹没石阶', evidence: '夜雨渡口。' },
+    ] }))
+    const first = apply('铜钥匙')
+    if (change === '资产') {
+      storyAssets.upsert(scope, { id: ferry.id, name: '渡口', type: 'scene', description: '人工修改' }, initiator)
+    } else if (change === '剧本') {
+      documents.save(scriptDoc.id, '新剧本', { expectedVersion: 1, author: 'person', basisRefs: [] })
+    } else {
+      styleProfiles.save(scope, { summary: '日出', image: { prompt: '暖色' }, video: { prompt: '远景' } }, 1)
+    }
+    const writes = vi.spyOn(storyAssets, 'upsert')
+    expect(() => apply('渡口')).toThrow('HUA_CHAIN_STALE_INPUT')
+    expect(apply('铜钥匙')).toEqual(first)
+    expect(writes).not.toHaveBeenCalled()
+    expect(ctx.chains.outcome(first.runId)?.receipts).toEqual([first])
+  })
+
   it('返回角色、场景、道具差异及依据，仅确认项写入真实引用键且同项重放不重复创建', async () => {
     const { session, store, storyAssets, existing, appHost, appliedEvents, runExtraction } = await setupHost()
     const lin = existing!.lin

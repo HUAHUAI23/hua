@@ -11,13 +11,24 @@ import type { PlaybookRunId } from './contract.ts'
 import { ChainError } from './errors.ts'
 import type { ChainRequest, ChainRunId } from './requests.ts'
 
+/** 各资产项共用的剧本与风格摘要，以及各自的原始指纹。 */
+export interface ExtractionBasis {
+  readonly sourceHash: string
+  readonly fingerprints: Readonly<Record<string, string>>
+}
+
 /** Host 在审批时锁定的业务请求与归属。 */
 export interface ChainInput {
   readonly request: ChainRequest
   readonly initiator: TaskInitiator
   readonly playbookRunId?: PlaybookRunId
   /** Host 保存输入摘要，应用时对照当前快照。旧记录没有摘要时禁止首次应用。 */
-  readonly basis?: { readonly contextHash: string; readonly canvasFingerprint?: string; readonly draft?: true }
+  readonly basis?: {
+    readonly contextHash: string
+    readonly canvasFingerprint?: string
+    readonly draft?: true
+    readonly extraction?: ExtractionBasis
+  }
   readonly packDigest: string
 }
 
@@ -78,6 +89,7 @@ const intents = {
   watch: z.strictObject({ segments: z.array(segment).min(1), referenceText: z.string().optional() }),
 } satisfies Record<ChainRequest['chain'], z.ZodType>
 
+const digest = z.string().regex(/^[a-f0-9]{64}$/)
 const inputSchema = z.strictObject({
   request: z.strictObject({
     chain: z.enum(Object.keys(intents) as (keyof typeof intents)[]),
@@ -88,7 +100,8 @@ const inputSchema = z.strictObject({
     locale: z.enum(['zh-Hans', 'en']), idempotencyKey: z.string().min(1), intent: z.unknown(),
   }),
   basis: z.strictObject({
-    contextHash: z.string().regex(/^[a-f0-9]{64}$/), canvasFingerprint: z.string().optional(), draft: z.literal(true).optional(),
+    contextHash: digest, canvasFingerprint: z.string().optional(), draft: z.literal(true).optional(),
+    extraction: z.strictObject({ sourceHash: digest, fingerprints: z.record(uuid, digest) }).optional(),
   }).optional(),
   initiator: TaskInitiatorSchema, playbookRunId: z.string().min(1).optional(), packDigest: z.string().min(1),
 })

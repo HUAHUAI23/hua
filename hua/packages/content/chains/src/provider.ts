@@ -7,7 +7,7 @@ import { compileDraft } from './chains/shots-compile/chain.ts'
 import type { Chains } from './contract.ts'
 import { ChainError } from './errors.ts'
 import type { ChainPreview, ChainSpend } from './host.ts'
-import { resolveContext, type ChainInputServices } from './input.ts'
+import { extractionContext, resolveContext, type ChainInputServices } from './input.ts'
 import { localChains } from './local.ts'
 import type { ChainRequest, ChainRunId } from './requests.ts'
 import { createSpendHandler, type Routes } from './spend.ts'
@@ -128,6 +128,9 @@ export function createChains(ctx: Context, routes: Routes): {
         },
         verify: () => undefined,
         context() {
+          if (request.chain === 'assets_extract' && basis?.extraction) {
+            return extractionContext(request, { ...readers, chains }, basis.extraction)
+          }
           const { context } = resolveContext(request, { ...readers, chains })
           if (request.chain === 'shots_compile' && basis?.canvasFingerprint !== ctx.canvas.fingerprint(request.intent.canvasId)) {
             throw new ChainError('HUA_CHAIN_STALE_INPUT')

@@ -8,7 +8,7 @@ import { recordUsage } from '@hua/usage'
 import { z } from 'zod'
 import type { ChainSpend } from './host.ts'
 import { ChainError } from './errors.ts'
-import { resolveContext, type ChainInputServices } from './input.ts'
+import { extractionSourceHash, resolveContext, type ChainInputServices } from './input.ts'
 import { localChains } from './local.ts'
 import { createWatchMediaReader } from './production/watch/preflight.ts'
 import { prepareChainQuote, type ChainPricing } from './quote.ts'
@@ -68,8 +68,12 @@ export function createSpendHandler(
       })(scope, media, modalities, stop)
     }
     const initiator = { author: 'agent', sessionId: session.id, callId: toolCall.callId } as const
+    const { context } = resolveContext(request, services)
     const basis = {
-      contextHash: fingerprint(resolveContext(request, services).context),
+      contextHash: fingerprint(context),
+      ...(context.assetFingerprints && {
+        extraction: { sourceHash: extractionSourceHash(context), fingerprints: context.assetFingerprints },
+      }),
       ...(request.chain === 'shots_compile' && { canvasFingerprint: ctx.canvas.fingerprint(request.intent.canvasId) }),
     }
     const quote = await prepareChainQuote({ request, initiator, basis }, {
