@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { scopeOf } from '@deepseek-ai/dsh-scope'
 import Schema from '@deepseek-ai/schemastery'
 import type { HuaToolDefinition, HuaToolMetadata } from '@hua/agent-kit'
-import type {} from '@deepseek-ai/dsh-user-approval'
+import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 
 export const name = 'hua-director-tools'
 export const inject = ['tools', 'huaTools']
@@ -112,8 +112,11 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
       const result = await answer()
       if (request.agent !== exec.agent || request.callId !== exec.callId
         || request.toolName !== exec.name || request.signal !== exec.signal) return result
-      if (result === 'allowed-once') confirmed.add(exec)
-      return result
+      // POL 的网关还可返回同类授权。限制为当前调用后再交给 POL，防止写入会话授权。
+      const raw = result as ApprovalOutcome | 'allowed-session'
+      if (raw !== 'allowed-once' && raw !== 'allowed-session') return raw
+      confirmed.add(exec)
+      return 'allowed-once'
     }, { prepend: true })
     try {
       return await next()

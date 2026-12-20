@@ -1,5 +1,6 @@
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import { openAIImageSpec } from '@hua/generation-openai-images'
 import { assert, expect, it, vi } from 'vitest'
 import { Playback, replay } from '../../../../evals/run.ts'
@@ -170,4 +171,20 @@ it('stops over-budget director calls without opening an approval or a job', asyn
   expect((await agent.session.readEvents()).some(event => event.type === 'approval/asked')).toBe(false)
   expect(create).not.toHaveBeenCalled()
   expect(start).not.toHaveBeenCalled()
+})
+
+it('limits a gateway session approval to the current quoted action', async () => {
+  const { agent, invoke, a, b, create } = await setup()
+  agent.session.append('turn/start', { turn: 1 })
+  // 与 POL 的网关协议一致，扩展值在进入 Harness 的审批结果前归一。
+  const answer = vi.fn<() => Promise<ApprovalOutcome>>().mockResolvedValueOnce('allowed-session' as ApprovalOutcome)
+    .mockResolvedValueOnce('rejected')
+  agent.ctx.on('approval/request', answer)
+  expect((await invoke('generate_image', { nodeId: a }, 'first')).isError).toBe(false)
+  expect((await invoke('generate_image', { nodeId: b }, 'second')).isError).toBe(true)
+  expect(answer).toHaveBeenCalledTimes(2)
+  expect(create).toHaveBeenCalledOnce()
+  const events = await agent.session.readEvents()
+  expect(events.flatMap(event => event.type === 'hua/approval' && event.data.stage === 'result'
+    ? [event.data.userConclusion] : [])).toEqual(['allowed-once', 'rejected'])
 })
