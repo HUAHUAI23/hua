@@ -34,6 +34,7 @@ export type CanvasEdit =
   | { readonly op: 'undo_add_image'; readonly seq: number }
   | { readonly op: 'add_image'; readonly title: string; readonly model?: string; readonly x: number; readonly y: number }
   | { readonly op: 'add_node'; readonly node: CanvasAddNode; readonly x: number; readonly y: number }
+  | { readonly op: 'remove_nodes'; readonly nodeIds: readonly string[] }
   | { readonly op: 'move'; readonly positions: readonly { readonly id: string; readonly x: number; readonly y: number }[] }
 
 /** A Host-confirmed delta for the renderer mirror. */

@@ -67,7 +67,7 @@ describe('@hua/canvas-yjs', () => {
     expect(context.canvas.read(id).nodes).toHaveLength(2)
   })
 
-  it('creates every add-menu node kind at the requested point as one person undo step', () => {
+  function menuCanvas() {
     const database = openTestDatabase()
     databases.push(database)
     const context = Object.assign(new Context(), { huaDb: database.database })
@@ -82,6 +82,37 @@ describe('@hua/canvas-yjs', () => {
       uplink: () => (async function* () {})(),
     }
     const remote = new CanvasRemoteController(context.extend({ invocation }), config)
+    return { context, id, remote }
+  }
+
+  it('removes connected nodes in one gesture and restores edges and positions across undo and redo', () => {
+    const { context, id, remote } = menuCanvas()
+    const target = { canvasId: id }
+    remote.edit(target, { op: 'add_image', title: 'A', x: 10, y: 20 })
+    remote.edit(target, { op: 'add_image', title: 'B', x: 30, y: 40 })
+    const [a, b] = context.canvas.read(id).nodes
+    context.canvas.apply(id, [{ op: 'connect', edge: { kind: 'reference', source: a!.id, target: b!.id } }],
+      { author: 'person', clientId: 'peer' })
+    const before = context.canvas.read(id)
+    remote.edit(target, { op: 'move', positions: [{ id: a!.id, x: 50, y: 60 }] })
+    const moved = context.canvas.read(id)
+    const remove = { op: 'remove_nodes', nodeIds: [a!.id, b!.id] } as const
+    expect(remote.edit(target, remove)).toBe(5)
+    expect(context.canvas.describeChanges(id, 4).map(change => change.kind).sort())
+      .toEqual(['edge_changed', 'node_removed', 'node_removed'])
+    expect(context.canvas.read(id)).toMatchObject({ nodes: [], edges: [] })
+    remote.undo(target)
+    expect(context.canvas.read(id)).toMatchObject({ nodes: moved.nodes, edges: moved.edges })
+    remote.undo(target)
+    expect(context.canvas.read(id).nodes).toEqual(before.nodes)
+    remote.redo(target)
+    expect(context.canvas.read(id).nodes).toEqual(moved.nodes)
+    remote.redo(target)
+    expect(context.canvas.read(id)).toMatchObject({ nodes: [], edges: [] })
+  })
+
+  it('creates every add-menu node kind at the requested point as one person undo step', () => {
+    const { context, id, remote } = menuCanvas()
     const target = { canvasId: id }
     const video = remote.edit(target, { op: 'add_node', node: { nodeType: 'video_generation', title: 'Video', model: 'vid' }, x: 10, y: 20 })
     remote.edit(target, { op: 'add_node', node: { nodeType: 'text', title: 'Text' }, x: 30, y: 40 })
@@ -107,6 +138,13 @@ describe('@hua/canvas-yjs', () => {
     const node = remote.edit(target, { op: 'add_node', node: { nodeType: 'node_group', member: { nodeType: 'text', title: 'Note' } }, x: 0, y: 0 })
     expect(typeof node === 'object' && remote.edit(target, { op: 'undo_add_image', seq: node.seq })).toBe(8)
     expect(context.canvas.read(id).nodes).toHaveLength(5)
+    const member = nodes.find(item => item.frame.parentId === group!.id)!
+    for (const nodeId of [member.id, group!.id]) {
+      remote.edit(target, { op: 'remove_nodes', nodeIds: [nodeId] })
+      expect(context.canvas.read(id).nodes).toHaveLength(3)
+      remote.undo(target)
+      expect(context.canvas.read(id).nodes).toHaveLength(5)
+    }
   })
 
   it('registers the module migration and internal service through the plugin entry', () => {
