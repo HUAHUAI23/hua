@@ -4300,12 +4300,18 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/media-derive':
+        specifier: workspace:~
+        version: link:../media-derive
       '@hua/media-store':
         specifier: workspace:~
         version: link:../media-store
       p-limit:
         specifier: 7.3.3
         version: 7.3.3
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
@@ -4343,6 +4349,9 @@ importers:
       '@deepseek-ai/dsh-session-store':
         specifier: workspace:~
         version: link:../../../../packages/core/session-store
+      '@deepseek-ai/dsh-subprocess-local':
+        specifier: workspace:^
+        version: link:../../../../packages/subprocess/subprocess-local
       '@hua/agent-kit':
         specifier: workspace:~
         version: link:../../agent/agent-kit

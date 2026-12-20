@@ -13,6 +13,7 @@
     { "path": "../../foundation/contracts" },
     { "path": "../../foundation/ids" },
     { "path": "../../foundation/db" },
+    { "path": "../media-derive" },
     { "path": "../media-store" }
   ]
 }

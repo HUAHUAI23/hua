@@ -77,32 +77,48 @@ export async function processImage(runtime: ImageRuntime | undefined, input: str
     if (process.versions.electron) throw new Error('Image subprocess unavailable')
     return decodeImage(input, operation)
   }
+  const source = typeof input === 'string' ? { path: input } : { bytes: Buffer.from(input).toString('base64') }
+  const output = await runImageWorker(runtime, {
+    worker, moduleUrl: import.meta.url, input: { ...source, operation }, maxBytes: 2 * 1024 * 1024,
+  }, signal)
+  return typeof operation === 'object' ? Buffer.from(output, 'base64') : metadata.parse(JSON.parse(output))
+}
+
+interface ImageJob {
+  worker: string
+  moduleUrl: string
+  input: object
+  maxBytes: number
+}
+
+/** Serialize native image jobs through child exit, including cancellation and failure. */
+export async function runImageWorker(runtime: ImageRuntime, job: ImageJob, signal: AbortSignal): Promise<string> {
+  signal.throwIfAborted()
   await acquireDecoder(runtime, signal)
   try {
     signal.throwIfAborted()
-    return await runDecoder(runtime, input, operation, signal)
+    return await runDecoder(runtime, job, signal)
   } finally {
     releaseDecoder(runtime)
   }
 }
 
-async function runDecoder(runtime: ImageRuntime, input: string | Uint8Array, operation: Operation, signal: AbortSignal) {
+async function runDecoder(runtime: ImageRuntime, job: ImageJob, signal: AbortSignal) {
   // Development launchers supply plain Node. Packaged macOS/Windows ship only Electron's Node mode.
   const node = process.env.HUA_IMAGE_NODE
   const bundled = !node && process.platform !== 'linux' && !!process.versions.electron
-  const source = typeof input === 'string' ? { path: input } : { bytes: Buffer.from(input).toString('base64') }
   const child = runtime.spawn({
     argv: [node || (bundled || !process.versions.electron ? process.execPath : 'node'),
-      '--input-type=module', '-e', worker, import.meta.url],
+      '--input-type=module', '-e', job.worker, job.moduleUrl],
     // The module URL can point inside app.asar, but the OS needs a real directory.
     cwd: dirname(process.execPath), signal, graceMs: 1000,
     env: { ELECTRON_RUN_AS_NODE: bundled ? '1' : undefined, NODE_OPTIONS: undefined },
-    stdio: { stdin: { data: JSON.stringify({ ...source, operation }) },
-      stdout: { maxBytes: 2 * 1024 * 1024 }, stderr: { maxBytes: 4096 } },
+    stdio: { stdin: { data: JSON.stringify(job.input) },
+      stdout: { maxBytes: job.maxBytes }, stderr: { maxBytes: 4096 } },
   })
   const result = await child.done
   signal.throwIfAborted()
   const output = child.collected.stdout?.readFrom(0)
   if (result.exitCode !== 0 || !output || output.lossy) throw new Error('Image subprocess failed')
-  return typeof operation === 'object' ? Buffer.from(output.text, 'base64') : metadata.parse(JSON.parse(output.text))
+  return output.text
 }

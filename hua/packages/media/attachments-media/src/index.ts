@@ -14,6 +14,7 @@ import {
 } from '@deepseek-ai/dsh-attachment'
 import { readRequestImageFile } from '@deepseek-ai/dsh-attachment-local'
 import { dshCachePath, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+import { results } from './decoder.ts'
 import { Config, imageAdmission } from './admission.ts'
 import { publish, read, registerImages } from './images.ts'
 import { MediaError } from '@hua/media-store'
@@ -30,7 +31,7 @@ declare module '@deepseek-ai/cordis' {
 
 /** 挂载到 ctx.attachments，所有批次共享当前实例的解码并发额度。 */
 export class MediaAttachmentStore extends AttachmentStore {
-  static inject = ['huaDb', 'mediaStore', 'mediaDerive']
+  static inject = ['huaDb', 'mediaStore', 'mediaDerive', ...(process.versions.electron ? ['subprocess'] : [])]
   static Config = Config
 
   private readonly config: Config
@@ -47,7 +48,7 @@ export class MediaAttachmentStore extends AttachmentStore {
     this.legacyRoot = join(dshHome, 'attachments', 'v1')
     this.requestCacheRoot = dshCachePath({ dshHome }, 'attachments')
     registerImages(ctx)
-    this.admission = imageAdmission(config)
+    this.admission = imageAdmission(config, process.versions.electron ? ctx.subprocess : undefined)
     this.imageLimits = this.admission.limits
     ctx.provide('mediaAttachments', this)
     this.promptMedia = {
@@ -90,7 +91,7 @@ export class MediaAttachmentStore extends AttachmentStore {
   }
 
   readImage(ref: ImageAttachmentRef, signal?: AbortSignal): Promise<StoredImageAttachment> {
-    return read(this.ctx, ref, this.legacyRoot, signal)
+    return read(this.ctx, ref, this.legacyRoot, this.admission.decode, signal)
   }
 
   override async readImageRequest(
@@ -101,10 +102,15 @@ export class MediaAttachmentStore extends AttachmentStore {
     signal?.throwIfAborted()
     return this.admission.run(async () => {
       const image = await this.readImage(ref, signal)
-      return readRequestImageFile(this.requestCacheRoot, image, target, {
+      const policy = {
         minShrinkFactor: this.config.requestImageMinShrinkFactor,
         byteHeadroom: this.config.requestImageByteHeadroom,
-      }, signal)
+      }
+      if (this.admission.decode) return this.admission.decode({
+        method: 'readRequestImageFile', args: [this.requestCacheRoot, { ref: image.ref }, target, policy],
+        data: image.data, maxBytes: target.maxImageBytes, signal,
+      }, results.request)
+      return readRequestImageFile(this.requestCacheRoot, image, target, policy, signal)
     })
   }
 
