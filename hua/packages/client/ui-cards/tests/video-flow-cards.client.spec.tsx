@@ -183,6 +183,37 @@ function flowFixture(language: 'en' | 'zh' = 'en', overrides: Record<string, unk
   }
 }
 
+describe('Composition cards', () => {
+  it('renders a recorded compose result without reading task services', () => {
+    const { props, actions, taskId } = videoFixture()
+    const meta = {
+      schema: 'hua.compose.final-cut.v1', version: 1,
+      taskId, outputMediaId: newMediaObjectId(), jobId: 'recorded-job', status: 'succeeded', statusVersion: 3,
+      durationMs: 8_000, shotCount: 2, outputSize: '1920x1080',
+      progress: { stage: 'import', completed: 2, total: 2 }, summary: '合成完成。',
+    }
+    const cardProps = { ...props, toolName: 'compose_final_cut', block: { meta } }
+    const view = render(<Card {...cardProps as ComponentProps<typeof Card>} />)
+    expect(view.container.textContent).toContain(en.composeFinalCut)
+    expect(view.container.textContent).toContain('2 shots')
+    expect(actions.getTask).not.toHaveBeenCalled()
+    expect(actions.watchTask).not.toHaveBeenCalled()
+  })
+
+  it('distinguishes a cancellation request from a settled cancellation', () => {
+    const { props, actions, taskId } = videoFixture('zh')
+    const meta = {
+      schema: 'hua.compose.cancel.v1', version: 1, taskId, status: 'running', statusVersion: 2,
+      durationMs: 8_000, progress: { stage: 'join', completed: 1, total: 2 }, summary: '已请求取消合成。',
+    }
+    const cardProps = { ...props, toolName: 'compose_cancel', block: { meta } }
+    const view = render(<Card {...cardProps as ComponentProps<typeof Card>} />)
+    expect(view.container.textContent).toContain(zh.composeCancelling)
+    expect(view.container.textContent).toContain('拼接 · 1/2 · 8.0 秒')
+    expect(actions.cancelTask).not.toHaveBeenCalled()
+  })
+})
+
 describe('GenerateVideoCard', () => {
   it.each([
     ['queued', en.statusQueued, zh.statusQueued],

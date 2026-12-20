@@ -6,7 +6,8 @@ import {
 import type { BasisRef, DocumentId, DocumentKind } from '@hua/documents'
 import type { FlowRunId, FlowRunStatus } from '@hua/flows'
 import { isUuidV7, type CanvasId, type GenTaskId, type MediaObjectId, type NodeId } from '@hua/ids'
-import { ComposeTaskIdSchema, type ComposeTaskId } from '@hua/compose'
+import type { ComposeTaskId } from '@hua/compose'
+import { z } from 'zod'
 import type { JobId } from '@deepseek-ai/dsh-jobs'
 import type { AssetType } from '@hua/story-assets/types'
 import {
@@ -14,55 +15,37 @@ import {
 } from '@hua/tool-canvas/types'
 import type { CardTaskSource } from '../types.ts'
 
-/** Versioned, Session-recorded metadata for a local composition task. */
-export interface ComposePresentation {
-  readonly schema: 'hua.compose.final-cut.v1'
-  readonly version: 1
-  readonly taskId: ComposeTaskId
-  readonly jobId: JobId
-  readonly status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
-  readonly statusVersion: number
-  readonly durationMs: number
-  readonly progress: { readonly stage: string; readonly completed: number; readonly total: number }
-  readonly outputMediaId?: MediaObjectId
-  readonly error?: { readonly code: string; readonly stage: string; readonly itemIndex?: number }
-  readonly summary: string
+const stage = z.enum(['check', 'transcode', 'join', 'mix', 'subtitle', 'mux', 'import'])
+const count = z.int().nonnegative()
+const recordedCompose = {
+  version: z.literal(1),
+  taskId: z.string().refine(isUuidV7).transform(id => brandString<ComposeTaskId>(id)),
+  status: z.enum(['queued', 'running', 'succeeded', 'failed', 'cancelled']),
+  statusVersion: z.int().positive(),
+  durationMs: z.int().positive(),
+  progress: z.object({ stage, completed: count, total: count }),
+  outputMediaId: MediaObjectIdSchema.optional(),
+  error: z.object({ code: z.string().startsWith('HUA_COMPOSE_'), stage, itemIndex: count.optional() }).optional(),
+  summary: z.string().trim().min(1),
+}
+const composeCards = {
+  compose_final_cut: z.object({
+    ...recordedCompose, schema: z.literal('hua.compose.final-cut.v1'),
+    jobId: z.string().trim().min(1).transform(id => brandString<JobId>(id)),
+    shotCount: z.int().positive().max(120),
+    outputSize: z.enum(['1920x1080', '1080x1920']),
+  }),
+  compose_status: z.object({ ...recordedCompose, schema: z.literal('hua.compose.status.v1') }),
+  compose_cancel: z.object({ ...recordedCompose, schema: z.literal('hua.compose.cancel.v1') }),
 }
 
-/**
- * Read a local composition card from its recorded tool result metadata.
- * @param value - Raw result metadata or the persisted result envelope.
- * @returns Valid version-one metadata or null when it is missing or invalid.
- */
-export function readComposePresentation(value: unknown): ComposePresentation | null {
-  if (!isRecord(value)) return null
-  const raw = 'presentationMeta' in value ? value.presentationMeta : value
-  if (!isRecord(raw) || raw.schema !== 'hua.compose.final-cut.v1' || raw.version !== 1) return null
-  const taskId = ComposeTaskIdSchema.safeParse(raw.taskId)
-  if (!taskId.success || !isNonEmptyString(raw.jobId) || !isNonEmptyString(raw.summary)) return null
-  if (!['queued', 'running', 'succeeded', 'failed', 'cancelled'].includes(String(raw.status))) return null
-  if (!isNonnegativeInteger(raw.statusVersion) || !isNonnegativeInteger(raw.durationMs)) return null
-  if (!isRecord(raw.progress) || !isNonEmptyString(raw.progress.stage)
-    || !isNonnegativeInteger(raw.progress.completed) || !isNonnegativeInteger(raw.progress.total)) return null
-  if (raw.outputMediaId !== undefined && !MediaObjectIdSchema.safeParse(raw.outputMediaId).success) return null
-  let error: ComposePresentation['error']
-  if (raw.error !== undefined) {
-    if (!isRecord(raw.error) || !isNonEmptyString(raw.error.code) || !isNonEmptyString(raw.error.stage)
-      || raw.error.itemIndex !== undefined && !isNonnegativeInteger(raw.error.itemIndex)) return null
-    error = {
-      code: raw.error.code, stage: raw.error.stage,
-      ...(raw.error.itemIndex === undefined ? {} : { itemIndex: raw.error.itemIndex }),
-    }
-  }
-  return {
-    schema: 'hua.compose.final-cut.v1', version: 1,
-    taskId: taskId.data, jobId: raw.jobId as JobId, status: raw.status as ComposePresentation['status'],
-    statusVersion: raw.statusVersion, durationMs: raw.durationMs,
-    progress: { stage: raw.progress.stage, completed: raw.progress.completed, total: raw.progress.total },
-    ...(raw.outputMediaId === undefined ? {} : { outputMediaId: raw.outputMediaId as MediaObjectId }),
-    ...(error ? { error } : {}),
-    summary: raw.summary,
-  }
+function readComposePresentation(tool: keyof typeof composeCards, value: unknown) {
+  const raw = isRecord(value) && 'presentationMeta' in value ? value.presentationMeta : value
+  const parsed = composeCards[tool].safeParse(raw)
+  if (!parsed.success) return null
+  const card = parsed.data
+  if ((card.status === 'succeeded') !== !!card.outputMediaId || (card.status === 'failed') !== !!card.error) return null
+  return card
 }
 
 /** Approved cost estimate recorded in a generation or flow presentation payload. */
@@ -350,7 +333,9 @@ export function routeCanvasCard(tool: string, value: unknown) {
     case 'canvas_read': return readCanvasReadPresentation(value)
     case 'generate_image': return readGenerateImagePresentation(value)
     case 'generate_video': return readGenerateVideoPresentation(value)
-    case 'compose_final_cut': return readComposePresentation(value)
+    case 'compose_final_cut':
+    case 'compose_status':
+    case 'compose_cancel': return readComposePresentation(tool, value)
     case 'flow_run': return readFlowRunPresentation(value)
     case 'asset_upsert': {
       const parsed = readAssetChangedPresentation(value)

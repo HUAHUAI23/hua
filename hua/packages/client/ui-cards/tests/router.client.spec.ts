@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { newDocumentId } from '@hua/documents'
-import { ComposeTaskIdSchema } from '@hua/compose'
 import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
 import { routeCanvasCard } from '../src/client/router.ts'
 
@@ -16,11 +15,13 @@ describe('routeCanvasCard', () => {
     const meta = {
       schema: 'hua.compose.final-cut.v1' as const,
       version: 1 as const,
-      taskId: ComposeTaskIdSchema.parse(newCanvasId()),
+      taskId: newCanvasId(),
       jobId: 'job-compose-1',
       status: 'succeeded' as const,
       statusVersion: 4,
       durationMs: 8_000,
+      shotCount: 2,
+      outputSize: '1920x1080' as const,
       progress: { stage: 'import', completed: 2, total: 2 },
       outputMediaId: mediaId,
       summary: '合成完成。',
@@ -32,6 +33,10 @@ describe('routeCanvasCard', () => {
     expect(routeCanvasCard('compose_final_cut', { ...meta, progress: { ...meta.progress, completed: -1 } })).toBeNull()
     expect(routeCanvasCard('compose_final_cut', { ...meta, outputMediaId: 'invalid' })).toBeNull()
     expect(routeCanvasCard('compose_status', meta)).toBeNull()
+    expect(routeCanvasCard('compose_final_cut', { ...meta, version: 2 })).toBeNull()
+    expect(routeCanvasCard('compose_final_cut', { ...meta, outputMediaId: undefined })).toBeNull()
+    expect(routeCanvasCard('compose_final_cut', { ...meta, status: 'queued' })).toBeNull()
+    expect(routeCanvasCard('compose_final_cut', { ...meta, status: ['running'], outputMediaId: undefined })).toBeNull()
   })
 
   it.each([

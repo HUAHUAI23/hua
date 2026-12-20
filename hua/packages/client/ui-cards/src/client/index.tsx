@@ -86,7 +86,11 @@ const COMPOSE_STATUS_KEYS = {
   queued: 'composeStatusQueued', running: 'composeStatusRunning', succeeded: 'composeStatusSucceeded',
   failed: 'composeStatusFailed', cancelled: 'composeStatusCancelled',
 } as const
-type CanvasOnlyMeta = Exclude<CanvasCardMeta, { schema: 'hua.generate-image.v1' | 'hua.generate-video.v1' | 'hua.compose.final-cut.v1' | 'hua.flow.run.v1' | 'hua.asset.changed.v1' | 'hua.document.changed.v1' }>
+type CanvasOnlyMeta = Exclude<CanvasCardMeta, {
+  schema: 'hua.generate-image.v1' | 'hua.generate-video.v1' | 'hua.flow.run.v1'
+    | 'hua.compose.final-cut.v1' | 'hua.compose.status.v1' | 'hua.compose.cancel.v1'
+    | 'hua.asset.changed.v1' | 'hua.document.changed.v1'
+}>
 type CardProps = Pick<Props, 't' | 'actions' | 'callId'> & { meta: CanvasOnlyMeta; title: string }
 
 function readDocumentArgString(args: { value(key: string): unknown } | undefined, key: string): string | undefined {
@@ -111,35 +115,53 @@ function readDocumentArgExpectedVersion(args: { value(key: string): unknown } | 
  */
 export function Card(props: Props) {
   if (props.phase !== 'result' || props.block.isError) return props.fallback
-  const cardMeta = routeCanvasCard(props.toolName, props.block.meta)
-  if (!cardMeta) return props.fallback
-  if (cardMeta.schema === 'hua.generate-image.v1') {
-    return <GenerateImageCard key={props.callId} meta={cardMeta} callId={props.callId} t={props.t} actions={props.actions} />
+  const meta = routeCanvasCard(props.toolName, props.block.meta)
+  if (!meta) return props.fallback
+  if (meta.schema === 'hua.generate-image.v1') {
+    return <GenerateImageCard key={props.callId} meta={meta} callId={props.callId} t={props.t} actions={props.actions} />
   }
-  if (cardMeta.schema === 'hua.generate-video.v1') {
-    return <GenerateVideoCard key={props.callId} meta={cardMeta} callId={props.callId} t={props.t} actions={props.actions} />
+  if (meta.schema === 'hua.generate-video.v1') {
+    return <GenerateVideoCard key={props.callId} meta={meta} callId={props.callId} t={props.t} actions={props.actions} />
   }
-  if (cardMeta.schema === 'hua.compose.final-cut.v1') {
-    return <section className={css.card} data-task-id={cardMeta.taskId} data-task-status={cardMeta.status} data-card-kind="compose">
-      <header><strong>{props.t('composeFinalCut')} · {props.t(COMPOSE_STATUS_KEYS[cardMeta.status])}</strong>
-        <small title={props.callId}>{props.t('agent')}</small></header>
-      <p>{cardMeta.summary}</p>
-      <small>{props.t('composeProgress', { stage: cardMeta.progress.stage, completed: String(cardMeta.progress.completed), total: String(cardMeta.progress.total) })}</small>
-      {cardMeta.outputMediaId && <code className={css.mediaId}>{cardMeta.outputMediaId}</code>}
-      {cardMeta.error && <p role="alert">{cardMeta.error.code}{cardMeta.error.itemIndex === undefined ? '' : ` · ${cardMeta.error.itemIndex}`}</p>}
-    </section>
+  if (meta.schema === 'hua.compose.final-cut.v1' || meta.schema === 'hua.compose.status.v1' || meta.schema === 'hua.compose.cancel.v1') {
+    const { t } = props
+    const { stage, completed, total } = meta.progress
+    const cancelling = meta.schema === 'hua.compose.cancel.v1' && (meta.status === 'queued' || meta.status === 'running')
+    return (
+      <section className={css.card} data-task-id={meta.taskId} data-task-status={meta.status} data-card-kind="compose">
+        <header>
+          <strong>{t('composeFinalCut')} · {t(cancelling ? 'composeCancelling' : COMPOSE_STATUS_KEYS[meta.status])}</strong>
+          <small title={props.callId}>{t('agent')}</small>
+        </header>
+        {meta.schema === 'hua.compose.final-cut.v1' && (
+          <small>{t('composeDetails', { shots: String(meta.shotCount), size: meta.outputSize })}</small>
+        )}
+        <small>{t('composeProgress', {
+          stage: t(`composeStage_${stage}`), completed: String(completed), total: String(total),
+          seconds: (meta.durationMs / 1000).toFixed(1),
+        })}</small>
+        {meta.error && <p>{meta.error.code} · {t(`composeStage_${meta.error.stage}`)}
+          {meta.error.itemIndex !== undefined && t('composeItem', { index: String(meta.error.itemIndex) })}</p>}
+        {meta.outputMediaId && <small>{t('composeMedia')} <code className={css.mediaId}>{meta.outputMediaId}</code></small>}
+        <details>
+          <summary>{t('composeTask')}</summary>
+          <code className={css.mediaId}>compose_status · {meta.taskId}</code>
+          {meta.schema === 'hua.compose.final-cut.v1' && <small>{t('composeJob')} · {meta.jobId}</small>}
+        </details>
+      </section>
+    )
   }
-  if (cardMeta.schema === 'hua.flow.run.v1') {
-    return <FlowRunCard key={props.callId} meta={cardMeta} callId={props.callId} t={props.t} actions={props.actions} />
+  if (meta.schema === 'hua.flow.run.v1') {
+    return <FlowRunCard key={props.callId} meta={meta} callId={props.callId} t={props.t} actions={props.actions} />
   }
-  if (cardMeta.schema === 'hua.asset.changed.v1') {
-    return <AssetChangedCard key={props.callId} meta={cardMeta} callId={props.callId} t={props.t} actions={props.actions} />
+  if (meta.schema === 'hua.asset.changed.v1') {
+    return <AssetChangedCard key={props.callId} meta={meta} callId={props.callId} t={props.t} actions={props.actions} />
   }
-  if (cardMeta.schema === 'hua.document.changed.v1') {
+  if (meta.schema === 'hua.document.changed.v1') {
     return (
       <DocumentChangedCard
         key={props.callId}
-        meta={cardMeta}
+        meta={meta}
         initialTitle={readDocumentArgString(props.block.args, 'title')}
         initialKind={readDocumentArgKind(props.block.args)}
         previousVersion={readDocumentArgExpectedVersion(props.block.args)}
@@ -149,7 +171,6 @@ export function Card(props: Props) {
       />
     )
   }
-  const meta = cardMeta
   let title = ''
   if (meta.schema === 'hua.canvas.node-updated.v1' && meta.fields.includes('title')) {
     const patch = props.block.args.value('patch')
@@ -381,6 +402,8 @@ function registerCards(ctx: Context): void {
     'generate_image',
     'generate_video',
     'compose_final_cut',
+    'compose_status',
+    'compose_cancel',
     'flow_run',
     'asset_upsert',
     'asset_attach_image',

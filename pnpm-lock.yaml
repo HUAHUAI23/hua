@@ -2886,6 +2886,9 @@ importers:
       '@hua/ui-layout':
         specifier: workspace:~
         version: link:../ui-layout
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~

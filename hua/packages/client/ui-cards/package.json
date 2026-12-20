@@ -56,7 +56,8 @@
     "@hua/policy": "workspace:~",
     "@hua/story-assets": "workspace:~",
     "@hua/tool-canvas": "workspace:~",
-    "@hua/ui-layout": "workspace:~"
+    "@hua/ui-layout": "workspace:~",
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
