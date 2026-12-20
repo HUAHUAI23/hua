@@ -656,3 +656,32 @@ it('cold-recovers video generation and flow run cards from Session events and ct
   expect(getFlowRun).toHaveBeenCalledTimes(4)
   expect(write).not.toHaveBeenCalled()
 })
+
+it('replays writing approval, candidate, stale inputs and rejection without resolving the latest draft', async () => {
+  stubDomApis()
+  const read = vi.fn(() => { throw new Error('Current manuscript unavailable') })
+  const write = vi.fn()
+  const { runtime, view } = await mountReplay('playbook.session.v4.jsonl', 'writing-cards', {
+    canvas: {}, playbooks: { read, decide: write, run: write, reconcile: write }, cardTasks: { getDocument: read },
+  })
+  onTestFinished(() => runtime.dispose())
+  const navigate = vi.fn()
+  runtime.ctx.on('hua/playbooks/navigate', navigate)
+  expect(await view.findByText('Run writing step')).toBeTruthy()
+  expect(view.container.querySelector('[data-approval-status="approved-once"]')?.textContent).toContain('CNY 2.00')
+  expect((await view.findByText('Writing · In progress')).closest('section')?.textContent).toContain('Est. 2 CNY')
+  const candidate = (await view.findByText('Writing · Candidate ready')).closest('section')!
+  expect(candidate.textContent).toContain('Episode 1 · drafts / write')
+  expect(candidate.textContent).toContain('Used 2 CNY')
+  const stale = (await view.findByText('Writing · Outdated inputs')).closest('section')!
+  expect(stale.textContent).toContain('v1 → v2')
+  expect((await view.findByText('Writing · Candidate rejected')).closest('section')?.textContent).toContain('Revision 1')
+  expect((await view.findByText('Writing · Missing draft')).closest('section')?.textContent).toContain('HUA_PLY_MISSING_INPUT')
+  expect(navigate).not.toHaveBeenCalled()
+  fireEvent.click(candidate.querySelector('summary')!)
+  expect(candidate.querySelector('details')?.open).toBe(true)
+  fireEvent.click(candidate.querySelector('button')!)
+  expect(navigate).toHaveBeenCalledWith({ scriptId: '018f2f4e-7a50-7cc0-8a12-0d8d4ef0b101' })
+  expect(read).not.toHaveBeenCalled()
+  expect(write).not.toHaveBeenCalled()
+})

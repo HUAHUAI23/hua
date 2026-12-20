@@ -69,6 +69,7 @@ const ACTION_LABEL_KEYS: Readonly<Record<string, CanvasCardsLocaleKey>> = {
   flow_run: 'approvalActionFlowRun',
   flow_run_group: 'approvalActionFlowRunGroup',
   chain_run: 'approvalActionChainRun',
+  playbook_run: 'approvalActionPlaybookRun',
 }
 
 const HISTORY_STATUS_KEYS: Readonly<Record<HuaApprovalStatus, CanvasCardsLocaleKey>> = {

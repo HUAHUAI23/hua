@@ -470,3 +470,25 @@ describe('DocumentChangedCard', () => {
     expect(selectPanel).toHaveBeenCalledExactlyOnceWith('hua-documents')
   })
 })
+
+it('opens only the recorded playbook handoff version on click and retains it if unavailable', async () => {
+  const { actions, t } = createBaseFixture('zh')
+  const documentId = newDocumentId()
+  const props = {
+    actions, callId: 'handoff', toolName: 'playbook_handoff', phase: 'result', t,
+    block: { meta: {
+      schema: 'hua.playbook.v1', version: 1, tool: 'playbook_handoff', status: 'handoff', scriptId: newCanvasId(),
+      position: { stageId: 'all', stepId: 'delivery', episode: null }, document: { documentId, version: 3 },
+    } },
+    fallback: <span>Generic result</span>,
+  }
+  actions.openDocument.mockResolvedValue(false)
+  const view = render(<Card {...props as ComponentProps<typeof Card>} />)
+  expect(view.getByText('第 3 版 · ' + documentId)).toBeTruthy()
+  expect(actions.getDocument).not.toHaveBeenCalled()
+  expect(actions.openDocument).not.toHaveBeenCalled()
+  fireEvent.click(view.getByRole('button', { name: zh.openInEditor }))
+  expect(await view.findByText(zh.documentUnavailable)).toBeTruthy()
+  expect(actions.openDocument).toHaveBeenCalledWith(documentId, 3)
+  expect(view.getByText('第 3 版 · ' + documentId)).toBeTruthy()
+})
