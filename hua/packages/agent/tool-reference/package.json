@@ -29,6 +29,7 @@
     "@deepseek-ai/dsh-jobs": "workspace:~",
     "@deepseek-ai/dsh-llm": "workspace:~",
     "@deepseek-ai/dsh-session": "workspace:~",
+    "@deepseek-ai/dsh-session-persistence-jsonl": "workspace:~",
     "@deepseek-ai/dsh-tool-testkit": "workspace:~",
     "@hua/db": "workspace:~",
     "@hua/media-store": "workspace:~",
