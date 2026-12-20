@@ -330,7 +330,7 @@ it.each(['保存', '拆分'])('刷新同一绑定后旧%s返回，离开仍提�
   reopened.unmount()
 })
 
-it.each(['group', 'node', 'stale'])('确认后只按回执定位，重试不重复编译，过期需重编 %s', async mode => {
+it.each(['group', 'node', 'stale', 'fingerprint', 'pending'])('确认后只按回执定位，重试不重复编译，过期需重编 %s', async mode => {
   const { panel, api } = fixture()
   const base = await api.readEditor('ref')
   const runId = brandString<ChainRunId>('run')
@@ -348,7 +348,11 @@ it.each(['group', 'node', 'stale'])('确认后只按回执定位，重试不重�
       nodes: [{ key, nodeType: 'video_generation', title: '镜二', prompt: '雨夜推近', model: ModelKeySchema.parse('video'), params: {}, bindings: [] }],
     }] } },
   })
-  api.insert.mockRejectedValueOnce(new Error(mode === 'stale' ? 'HUA_CHAIN_STALE_INPUT' : 'offline')).mockResolvedValue({
+  const staleCode = mode === 'stale' ? 'HUA_CHAIN_STALE_INPUT'
+    : mode === 'fingerprint' ? 'HUA_CANVAS_FINGERPRINT_CONFLICT' : undefined
+  api.insert.mockRejectedValueOnce(new Error(staleCode ?? 'offline'))
+  if (mode === 'pending') api.insert.mockRejectedValueOnce(new Error('HUA_CHAIN_WRITE_CONFLICT'))
+  api.insert.mockResolvedValue({
     canvasId: api.canvasId, orphanNodeIds: [], seq: 5, items: [{
       identity, inputFingerprint, ...(mode === 'group' && { groupId }),
       nodes: [{ key, nodeId, action: 'skipped', skipReason: 'prompt_edited', staleOutput: true }],
@@ -363,15 +367,20 @@ it.each(['group', 'node', 'stale'])('确认后只按回执定位，重试不重�
   expect(api.insert).not.toHaveBeenCalled()
   fireEvent.click(view.getByText(zh.insert))
   expect(api.insert).toHaveBeenCalledWith(runId)
-  if (mode === 'stale') {
+  if (staleCode) {
     await view.findByText(zh.stalePlan)
     expect(view.getByText(zh.insert).matches(':disabled')).toBe(true)
     return
   }
   await view.findByText(zh.insertError)
   fireEvent.click(view.getByText(zh.insert))
+  if (mode === 'pending') {
+    await view.findByText(zh.pendingReceipt)
+    expect(view.getByText(zh.insert).matches(':disabled')).toBe(false)
+    fireEvent.click(view.getByText(zh.insert))
+  }
   await view.findByText(zh.inserted)
-  expect(api.insert.mock.calls).toEqual([[runId], [runId]])
+  expect(api.insert.mock.calls).toEqual(mode === 'pending' ? [[runId], [runId], [runId]] : [[runId], [runId]])
   expect(api.compile).toHaveBeenCalledOnce()
   expect(view.queryByText(zh.insert)).toBeNull()
   expect(view.getByText(zh.preserved)).toBeTruthy()

@@ -17,7 +17,7 @@ export function Compile({ api, base, t, disabled }: Props) {
   const [offer, quote] = useState<Quote>()
   const [outcome, finish] = useState<Awaited<ReturnType<Connection['compile']>>>()
   const [receipt, applied] = useState<InsertPlanResult>()
-  const [insertError, warn] = useState<'stalePlan' | 'insertError'>()
+  const [insertError, warn] = useState<'stalePlan' | 'pendingReceipt' | 'insertError'>()
   const [busy, pending] = useState(false)
   const [error, fail] = useState(false)
   const watcher = useRef<AbortController | null>(null)
@@ -32,8 +32,10 @@ export function Compile({ api, base, t, disabled }: Props) {
     try {
       applied(await api.insert(outcome.runId))
     } catch (error) {
-      warn(error instanceof Error && ['HUA_CHAIN_STALE_INPUT', 'HUA_CHAIN_WRITE_CONFLICT'].includes(error.message)
-        ? 'stalePlan' : 'insertError')
+      const code = error instanceof Error ? error.message : undefined
+      if (code === 'HUA_CHAIN_STALE_INPUT' || code === 'HUA_CANVAS_FINGERPRINT_CONFLICT') warn('stalePlan')
+      else if (code === 'HUA_CHAIN_WRITE_CONFLICT') warn('pendingReceipt')
+      else warn('insertError')
     } finally { pending(false) }
   }
   async function execute() {
