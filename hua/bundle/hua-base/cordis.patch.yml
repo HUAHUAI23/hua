@@ -233,6 +233,7 @@
       name: '@hua/preset-general'
       config:
         locale: zh
+        directorAutonomy: ask_every_time
         directorPlugins:
           - id: hua-facts
             name: '@hua/facts'
@@ -242,6 +243,22 @@
             name: '@hua/skills'
           - id: hua-tool-canvas
             name: '@hua/tool-canvas'
+          - id: hua-tool-media
+            name: '@hua/tool-media'
+          - id: hua-tool-assets
+            name: '@hua/tool-assets'
+          - id: hua-tool-documents
+            name: '@hua/tool-documents'
+          - id: hua-tool-chains
+            name: '@hua/tool-chains'
+          - id: hua-tool-generate
+            name: '@hua/tool-generate'
+          - id: hua-tool-flows
+            name: '@hua/tool-flows'
+          - id: hua-tool-compose
+            name: '@hua/tool-compose'
+          - id: hua-tool-playbooks
+            name: '@hua/tool-playbooks'
           - id: tool-skill
             name: '@deepseek-ai/dsh-tool-skill'
         plugins:

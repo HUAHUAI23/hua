@@ -19,12 +19,14 @@ type PluginRow = Plugins[number]
 interface Options {
   locale: keyof typeof copy
   plugins: Plugins
+  directorAutonomy: 'read_only' | 'ask_every_time'
   directorPlugins: Plugins
 }
 
 export const Config = Schema.object({
   locale: Schema.union(['zh', 'en']).default('zh'),
   plugins: Schema.array(Schema.any()).required(),
+  directorAutonomy: Schema.union(['read_only', 'ask_every_time']).default('ask_every_time'),
   directorPlugins: Schema.array(Schema.any()).required(),
 })
 
@@ -88,20 +90,27 @@ export const directorId = 'hua-director'
 export const directorPersonaVersion = 'hua-director/v2'
 export const directorPersona = '你是 hua 的 AIGC 导演。先确认用户要交付到哪一步，检查当前作品和依据，再说明下一步。沿用已有版本和稳定的 @ref，从第一个缺失或过期的产物开始，到用户要求的阶段就停止。每个阶段开始前，按当前目录用 skill 读取对应的导演指南。指南缺失、受限或加载失败时，停止该阶段并说明原因，不凭摘要或旧版正文继续。缺少关键素材、目标有歧义或用户改过依据时，先澄清。花费前等待策略放行。只依据工具回执报告已提交、已完成或失败，指出用户可以查看和修改的位置。'
 
+const directorModules = [
+  ...required, '@hua/skills', '@deepseek-ai/dsh-tool-skill',
+  '@hua/tool-chains', '@hua/tool-compose', '@hua/tool-playbooks',
+]
+
 /** Compose the isolated director preset from its profile plugins.
  * @param plugins - Director-only composition from the Hua profile.
+ * @param autonomy - Host limit on director actions.
  * @returns A declaration owned by the Harness preset registry.
  * @throws If a director dependency is missing, disabled or duplicated.
  */
-export function directorDefinition(plugins: Plugins): PresetDefinition {
+export function directorDefinition(plugins: Plugins, autonomy: Options['directorAutonomy'] = 'ask_every_time'): PresetDefinition {
   const problem = entryListProblem(plugins)
   if (problem) throw new Error(`${directorId}: ${problem}`)
-  for (const module of ['@hua/facts', '@hua/agent-wake', '@hua/skills', '@deepseek-ai/dsh-tool-skill']) {
+  for (const module of directorModules) {
     const rows = plugins.filter(row => row.name === module)
     if (rows.length !== 1 || rows[0]?.disabled) throw new Error(`${directorId} requires one enabled ${module}`)
   }
-  const ids = new Set(['persona', 'hua-domain'])
+  const ids = new Set(['persona', 'hua-domain', 'director-tools'])
   for (const row of plugins) {
+    if (!directorModules.includes(row.name) || row.group) throw new Error(`${directorId}: unexpected plugin ${row.name}`)
     if (!row.id || ids.has(row.id)) throw new Error(`${directorId}: missing or conflicting plugin id ${row.id}`)
     ids.add(row.id)
   }
@@ -109,7 +118,14 @@ export function directorDefinition(plugins: Plugins): PresetDefinition {
     id: directorId, name: 'AIGC 导演', description: '按阶段规划并推进可编辑的 AI 创作流程。', order: 1,
     plugins: [
       { id: 'persona', name: '@deepseek-ai/dsh-persona', config: { prefix: directorPersona } },
-      { id: 'hua-domain', name: 'cordis:group', group: true, isolate: { huaFacts: true }, config: plugins },
+      {
+        id: 'hua-domain', name: 'cordis:group', group: true,
+        isolate: { huaFacts: true, huaDirectorTools: true },
+        config: [
+          { id: 'director-tools', name: '@hua/preset-general/director', config: { autonomy } },
+          ...plugins.map(row => row.name === '@hua/skills' ? { ...row, inject: ['huaDirectorTools'] } : row),
+        ],
+      },
     ],
   }
 }
@@ -122,5 +138,5 @@ export async function apply(ctx: Context, config: Options): Promise<void> {
   const standard = [...ctx.loader.entries()].find(entry => entry.options.id === 'preset-standard' && !entry.disabled)
   const plugins = standard ? AgentPreset.Config(standard.options.config as PresetDefinition).plugins : []
   await ctx.plugin(AgentPreset, definition(config, plugins))
-  await ctx.plugin(DirectorPreset, directorDefinition(config.directorPlugins))
+  await ctx.plugin(DirectorPreset, directorDefinition(config.directorPlugins, config.directorAutonomy))
 }

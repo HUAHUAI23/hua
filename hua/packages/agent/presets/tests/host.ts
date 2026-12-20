@@ -46,10 +46,11 @@ import * as toolPlaybooks from '@hua/tool-playbooks'
 import * as usage from '@hua/usage'
 import * as policy from '../../policy/src/index.ts'
 import { onTestFinished, vi } from 'vitest'
+import * as directorTools from '../src/director.ts'
 import * as preset from '../src/index.ts'
 
 const modules = new Map<string, unknown>([
-  ['cordis:group', Group],
+  ['cordis:group', Group], ['@hua/preset-general/director', directorTools],
   ['@deepseek-ai/dsh-agent-preset', AgentPreset], ['@deepseek-ai/dsh-persona', persona],
   ['@deepseek-ai/dsh-tool-todo', todo], ['@hua/preset-general', preset],
   ['@deepseek-ai/dsh-tool-skill', toolSkill], ['@hua/skills', skills],
@@ -81,7 +82,9 @@ export const registry = entries.find(row => row.id === 'agent-preset-registry')!
 export const registryConfig = registry.config as { default: string }
 export const route = { provider: 'mock', model: 'recorded' }
 
-export async function host({ missing, sessionBudget }: {
+export async function host({ missing, sessionBudget, director, autonomy }: {
+  director?: boolean
+  autonomy?: 'read_only' | 'ask_every_time'
   missing?: 'approval' | 'policy' | 'storyAssets'
   sessionBudget?: { USD: number; CNY: number }
 } = {}) {
@@ -162,12 +165,19 @@ export async function host({ missing, sessionBudget }: {
     ctx.provide('ffmpeg', { resolve: vi.fn(), run: vi.fn(), probe: vi.fn() })
     await ctx.plugin(referenceHost)
   }
+  if (director) {
+    ctx.provide('chains', { list: vi.fn() })
+    ctx.provide('chainPreview', { compile: vi.fn() })
+    ctx.provide('chainSpend', { prepareSpend: vi.fn() })
+    ctx.provide('composePlanner', { plan: vi.fn() })
+    ctx.provide('compose', { validate: vi.fn(), create: vi.fn(), get: vi.fn(), list: vi.fn(), cancel: vi.fn() })
+  }
   await ctx.plugin(Registry, registryConfig)
   // Use one real general tool without pulling in shell, networking or the Web UI.
   const plugins = standardConfig.plugins.filter(row => row.id === 'tool-todo' || row.id === 'tool-skill' || row.id === 'persona')
   await ctx.loader.root.update(structuredClone([
     { ...standard, config: { id: 'standard', plugins } },
-    general,
+    autonomy ? { ...general, config: { ...generalConfig, directorAutonomy: autonomy } } : general,
   ]))
   await ctx.loader.await()
   for (const entry of ctx.loader.entries()) await entry.fiber?.await()

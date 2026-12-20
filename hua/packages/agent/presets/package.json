@@ -9,6 +9,10 @@
       "default": "./lib/index.js"
     },
     "./package.json": "./package.json",
+    "./director": {
+      "types": "./lib/types/director.d.ts",
+      "default": "./lib/types/director.js"
+    },
     "./spend": {
       "types": "./lib/types/spend.d.ts",
       "default": "./lib/types/spend.js"
@@ -38,6 +42,7 @@
     "@deepseek-ai/dsh-token-meter": "workspace:~",
     "@deepseek-ai/dsh-tool-todo": "workspace:~",
     "@hua/agent-wake": "workspace:~",
+    "@hua/canvas": "workspace:~",
     "@hua/canvas-yjs": "workspace:~",
     "@hua/db": "workspace:~",
     "@hua/documents": "workspace:~",
@@ -71,6 +76,7 @@
     "@deepseek-ai/dsh-user-approval": "workspace:~",
     "@deepseek-ai/schemastery": "workspace:~",
     "@hua/agent-kit": "workspace:~",
+    "@hua/contracts": "workspace:~",
     "zod": "4.6.6"
   }
 }
