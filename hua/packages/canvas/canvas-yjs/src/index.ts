@@ -1643,7 +1643,7 @@ function deriveChanges(before: CanvasSnapshot, writes: readonly CanvasWrite[], s
           add({ kind: 'field_changed', nodeId: write.node.id, field, ...(summary === undefined ? {} : { summary }) })
         }
         if (!jsonEqual(prior.frame, write.node.frame)) {
-          add({ kind: 'field_changed', nodeId: write.node.id, field: 'frame', summary: summarizeFrame(write.node) })
+          add({ kind: 'field_changed', nodeId: write.node.id, field: 'frame', summary: summarizeFrame(write.node, prior.frame.parentId) })
         }
       }
       nodes.set(write.node.id, write.node)
@@ -1697,9 +1697,11 @@ function readDataField(data: CanvasNode['data'], field: string): string | number
   }
 }
 
-function summarizeFrame(node: CanvasNode): string {
+function summarizeFrame(node: CanvasNode, previousParent: NodeId | undefined): string {
   const { x, y } = node.frame.position
-  return `position (${x}, ${y})`
+  const position = `position (${x}, ${y})`
+  if (node.frame.parentId === previousParent) return position
+  return node.frame.parentId ? `${position}, group ${node.frame.parentId}` : `${position}, ungrouped`
 }
 
 function boundSummary(value: string): string {

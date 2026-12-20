@@ -183,7 +183,11 @@ describe('@hua/canvas-yjs', () => {
     remote.undo(target)
     const before = context.canvas.read(id).nodes
     expect(before).toHaveLength(4)
+    const since = context.canvas.read(id).seq
     remote.edit(target, { op: 'detach', nodeId: created.a! })
+    expect(context.canvas.describeChanges(id, since)).toMatchObject([{
+      kind: 'field_changed', nodeId: created.a, field: 'frame', summary: `position (0, 0), group ${created.outer}`,
+    }])
     const member = () => context.canvas.read(id).nodes.find(item => item.id === created.a)!
     expect(member().frame).toEqual({ position: { x: 0, y: 0 }, parentId: created.outer })
     expect(context.canvas.read(id).nodes.find(item => item.id === created.b)?.frame.parentId).toBe(created.inner)
