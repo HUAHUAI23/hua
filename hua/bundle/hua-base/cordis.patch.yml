@@ -207,6 +207,9 @@
     - id: hua-flows
       name: '@hua/flows'
 
+    - id: hua-compose-planner
+      name: '@hua/compose-planner'
+
     - id: hua-preset-general
       name: '@hua/preset-general'
       config:
@@ -235,6 +238,8 @@
             name: '@hua/tool-flows'
           - id: hua-tool-generate
             name: '@hua/tool-generate'
+          - id: hua-tool-compose
+            name: '@hua/tool-compose'
           - id: hua-tool-assets
             name: '@hua/tool-assets'
           - id: hua-tool-chains

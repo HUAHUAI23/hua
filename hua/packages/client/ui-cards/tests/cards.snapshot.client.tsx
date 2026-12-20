@@ -125,6 +125,36 @@ it('replays recorded canvas calls through chat and keyed tool views without edit
   expect(write).not.toHaveBeenCalled()
 })
 
+it('replays a recorded composition result without task or model services', async () => {
+  stubDomApis()
+  const write = vi.fn()
+  const getTask = vi.fn()
+  const watchTask = vi.fn()
+  const { runtime, view } = await mountReplay('compose.session.v4.jsonl', 'compose-card', {
+    canvas: { canUndoAgentCall: write, undoAgentCall: write, redoAgentCall: write, apply: write },
+    cardTasks: { get: getTask, retry: write, cancel: write, watch: watchTask },
+    genTasks: { create: write },
+    mediaDerive: write,
+  })
+  onTestFinished(() => runtime.dispose())
+  const card = await view.findByText('Final cut · Ready')
+  const submitted = (await view.findByText('Final cut · Queued')).closest('section')
+  expect(submitted?.textContent).toContain('2 shots · 1920x1080')
+  expect(submitted?.textContent).toContain('Checking · 0/1 · 8.0s')
+  const details = submitted?.querySelector('summary')
+  if (!details) throw new Error('Missing task details')
+  fireEvent.click(details)
+  expect(details.parentElement?.hasAttribute('open')).toBe(true)
+  expect(submitted?.textContent).toContain('compose_status · 018f2f4e-7a50-7cc0-8a12-0d8d4ef0b102')
+  const failure = (await view.findByText('Final cut · Failed')).closest('section')
+  expect(failure?.textContent).toContain('HUA_COMPOSE_RENDER_FAILED · Transcoding · Item 0')
+  expect(await view.findByText('Final cut · Cancelled')).toBeTruthy()
+  expect(card.closest('section')?.textContent).toContain('018f2f4e-7a50-7cc0-8a12-0d8d4ef0b103')
+  expect(getTask).not.toHaveBeenCalled()
+  expect(watchTask).not.toHaveBeenCalled()
+  expect(write).not.toHaveBeenCalled()
+})
+
 it('cold-recovers generate_image cards from Session events and ctx.remote without writes', async () => {
   stubDomApis()
   const mediaId = '01a28100-0000-7000-8000-000000000099'

@@ -6,11 +6,47 @@ import {
 import type { BasisRef, DocumentId, DocumentKind } from '@hua/documents'
 import type { FlowRunId, FlowRunStatus } from '@hua/flows'
 import { isUuidV7, type CanvasId, type GenTaskId, type MediaObjectId, type NodeId } from '@hua/ids'
+import type { ComposeTaskId } from '@hua/compose'
+import { z } from 'zod'
+import type { JobId } from '@deepseek-ai/dsh-jobs'
 import type { AssetType } from '@hua/story-assets/types'
 import {
   readCanvasNodesAddedPresentation, readCanvasReadPresentation, readCanvasUpdateNodePresentation,
 } from '@hua/tool-canvas/types'
 import type { CardTaskSource } from '../types.ts'
+
+const stage = z.enum(['check', 'transcode', 'join', 'mix', 'subtitle', 'mux', 'import'])
+const count = z.int().nonnegative()
+const recordedCompose = {
+  version: z.literal(1),
+  taskId: z.string().refine(isUuidV7).transform(id => brandString<ComposeTaskId>(id)),
+  status: z.enum(['queued', 'running', 'succeeded', 'failed', 'cancelled']),
+  statusVersion: z.int().positive(),
+  durationMs: z.int().positive(),
+  progress: z.object({ stage, completed: count, total: count }),
+  outputMediaId: MediaObjectIdSchema.optional(),
+  error: z.object({ code: z.string().startsWith('HUA_COMPOSE_'), stage, itemIndex: count.optional() }).optional(),
+  summary: z.string().trim().min(1),
+}
+const composeCards = {
+  compose_final_cut: z.object({
+    ...recordedCompose, schema: z.literal('hua.compose.final-cut.v1'),
+    jobId: z.string().trim().min(1).transform(id => brandString<JobId>(id)),
+    shotCount: z.int().positive().max(120),
+    outputSize: z.enum(['1920x1080', '1080x1920']),
+  }),
+  compose_status: z.object({ ...recordedCompose, schema: z.literal('hua.compose.status.v1') }),
+  compose_cancel: z.object({ ...recordedCompose, schema: z.literal('hua.compose.cancel.v1') }),
+}
+
+function readComposePresentation(tool: keyof typeof composeCards, value: unknown) {
+  const raw = isRecord(value) && 'presentationMeta' in value ? value.presentationMeta : value
+  const parsed = composeCards[tool].safeParse(raw)
+  if (!parsed.success) return null
+  const card = parsed.data
+  if ((card.status === 'succeeded') !== !!card.outputMediaId || (card.status === 'failed') !== !!card.error) return null
+  return card
+}
 
 /** Approved cost estimate recorded in a generation or flow presentation payload. */
 export interface GenerateImageEstimate {
@@ -297,6 +333,9 @@ export function routeCanvasCard(tool: string, value: unknown) {
     case 'canvas_read': return readCanvasReadPresentation(value)
     case 'generate_image': return readGenerateImagePresentation(value)
     case 'generate_video': return readGenerateVideoPresentation(value)
+    case 'compose_final_cut':
+    case 'compose_status':
+    case 'compose_cancel': return readComposePresentation(tool, value)
     case 'flow_run': return readFlowRunPresentation(value)
     case 'asset_upsert': {
       const parsed = readAssetChangedPresentation(value)

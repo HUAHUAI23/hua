@@ -1,0 +1,191 @@
+import { Context } from '@deepseek-ai/cordis'
+import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { JobId } from '@deepseek-ai/dsh-jobs'
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import * as agentKit from '@hua/agent-kit'
+import type { CanvasService } from '@hua/canvas'
+import { createFakeCompose, type EditList } from '@hua/compose'
+import { ComposePlannerError, type ComposePlanner } from '@hua/compose-planner'
+import { LocalTaskError, type LocalTask, type LocalTasks } from '@hua/gen-tasks'
+import { ProjectIdSchema, ShotIdSchema } from '@hua/contracts'
+import { newDocumentId } from '@hua/documents'
+import { newCanvasId, newMediaObjectId, newNodeId, uuidv7 } from '@hua/ids'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import * as plugin from '../src/index.ts'
+
+const sessionId = SessionId('compose-session')
+const callId = ToolCallId('compose-call')
+const canvasId = newCanvasId()
+const projectId = ProjectIdSchema.parse('018f2f4e-7a50-7cc0-8a12-0d8d4ef0b101')
+const jobId = JobId('hua-compose-job')
+const shotId = ShotIdSchema.parse('A1')
+const clip = { mediaId: newMediaObjectId(), inMs: 0, outMs: 8_000, audio: 'keep', dissolveMs: 0 } as const
+const edl: EditList = {
+  version: 1, output: { size: '1920x1080', fps: 30, format: 'mp4' }, clips: [clip], tracks: [], captions: [],
+}
+
+function localTask(taskId: LocalTask['taskId'], owner = sessionId): LocalTask {
+  return {
+    kind: 'compose', projectId, initiator: { author: 'agent', sessionId: owner, callId },
+    idempotencyKey: `${owner}:${callId}`, inputDigest: 'digest', taskId,
+    statusVersion: 1, generation: 1, cancelRequested: false,
+    progress: { stage: 'check', completed: 0, total: 2 }, status: 'queued',
+  }
+}
+
+async function setup(options: { attachFails?: boolean } = {}) {
+  const ctx = new Context()
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  await mountAgentLoopTestDependencies(ctx)
+  await ctx.plugin(agentKit)
+  const canvas: CanvasService = {
+    canvasForSession: vi.fn(() => canvasId),
+    get: vi.fn<CanvasService['get']>(id => ({ id, title: 'Project canvas', projectId, createdAt: 1, updatedAt: 1 })),
+    read: vi.fn(), create: vi.fn(), list: vi.fn(), bindSession: vi.fn(), apply: vi.fn(),
+    undo: vi.fn(), redo: vi.fn(), canUndoAgentCall: vi.fn(), undoAgentCall: vi.fn(), redoAgentCall: vi.fn(),
+    fingerprint: vi.fn(), describeChanges: vi.fn(),
+  }
+  const plan = vi.fn<ComposePlanner['plan']>(() => ({
+    documentId: newDocumentId(), documentVersion: 1, canvasId, canvasSeq: 3,
+    edl, durationMs: 8_000, seams: [],
+    shots: [{ itemIndex: 0, shotIndex: 1, shotId, nodeId: newNodeId(), mediaId: clip.mediaId,
+      selected: true, sourceDurationMs: 8_000, sourceFps: 30, cut: clip }],
+  }))
+  const compose = createFakeCompose({ media: () => ({ kind: 'video', durationMs: 8_000 }) })
+  const create = vi.spyOn(compose, 'create')
+  const query = vi.spyOn(compose, 'get')
+  const cancel = vi.spyOn(compose, 'cancel')
+  const tasks = new Map<LocalTask['taskId'], LocalTask>()
+  const attachJob = vi.fn<LocalTasks['attachJob']>((_, id) => {
+    tasks.set(id, localTask(id))
+    if (options.attachFails) throw new LocalTaskError('HUA_TASK_OWNER_MISMATCH')
+    return jobId
+  })
+  const get = vi.fn<LocalTasks['get']>((project, id) => {
+    const task = tasks.get(id)
+    if (task?.projectId !== project) throw new LocalTaskError('HUA_TASK_NOT_FOUND')
+    return task
+  })
+  ctx.provide('canvas', canvas)
+  ctx.provide('composePlanner', { plan })
+  ctx.provide('compose', compose)
+  ctx.provide('localTasks', {
+    registerExecutor: vi.fn(), findByKey: vi.fn(), enqueue: vi.fn(), get, list: vi.fn(), cancel: vi.fn(), attachJob,
+  })
+  await ctx.plugin(plugin)
+  const harness = await mountAgentLoopTestHarness(ctx)
+  const agent = await harness.create(sessionId)
+  const invoke = (name: string, args: unknown = {}) => executeModelToolFixture(ctx, {
+    name, agent, callId, arguments: args, signal: new AbortController().signal,
+  })
+  function taskId() {
+    const task = compose.list(projectId, 1)[0]
+    if (!task) throw new Error('Expected a submitted composition')
+    return task.taskId
+  }
+  return { ctx, agent, plan, compose, create, attachJob, tasks, get, query, cancel, invoke, taskId }
+}
+
+describe('compose tools', () => {
+  it('submits a fixed planner snapshot for free and registers the returned task with a session job', async () => {
+    const tools = await setup()
+    const { ctx, agent, plan, create, attachJob, invoke } = tools
+    expect(ctx.huaTools.get('compose_final_cut', agent)).toMatchObject({ sideEffect: 'draft', kind: 'job' })
+    expect(ctx.huaTools.get('compose_status', agent)).toMatchObject({ sideEffect: 'read', kind: 'instant' })
+    expect(ctx.huaTools.get('compose_cancel', agent)).toMatchObject({ sideEffect: 'draft', kind: 'instant' })
+    const result = await invoke('compose_final_cut', { shotIds: [shotId], requireConfirmedSeams: true })
+    const taskId = tools.taskId()
+    expect(plan).toHaveBeenCalledWith({ scope: { kind: 'project', id: projectId }, canvasId, shotIds: [shotId], requireConfirmedSeams: true })
+    expect(create).toHaveBeenCalledWith(projectId, edl, { author: 'agent', sessionId, callId }, `${sessionId}:${callId}`)
+    expect(attachJob).toHaveBeenCalledExactlyOnceWith(projectId, taskId, sessionId)
+    expect(result).toMatchObject({
+      isError: false, concludesTurn: true, value: { taskId, jobId, status: 'queued' },
+      meta: { schema: 'hua.compose.final-cut.v1', jobId, taskId, durationMs: 8000, shotCount: 1, outputSize: '1920x1080' },
+    })
+    expect(JSON.stringify(result)).not.toContain(clip.mediaId)
+  })
+
+  it('rejects export paths, stale media and unresolved planner selections before creating a task', async () => {
+    const { plan, invoke, create } = await setup()
+    for (const args of [
+      { outputPath: '/tmp/final.mp4' },
+      { edl: { ...edl, output: { ...edl.output, path: '/tmp/final.mp4' } } },
+      { edl: { ...edl, clips: [{ ...clip, mediaId: newMediaObjectId() }] } },
+    ]) expect(await invoke('compose_final_cut', args)).toMatchObject({ isError: true })
+    plan.mockImplementationOnce(() => { throw new ComposePlannerError('HUA_COMPOSE_PLANNER_AMBIGUOUS', { itemIndex: 0 }) })
+    const failed = await invoke('compose_final_cut')
+    expect(failed.isError).toBe(true)
+    expect(JSON.stringify(failed)).toContain('条目 0')
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('retains a queryable task ID when job binding fails', async () => {
+    const tools = await setup({ attachFails: true })
+    const result = await tools.invoke('compose_final_cut')
+    const taskId = tools.taskId()
+    expect(result.isError).toBe(true)
+    expect(JSON.stringify(result)).toContain(taskId)
+    expect(JSON.stringify(result)).toContain('切勿重新提交')
+    expect(await tools.invoke('compose_status', { taskId })).toMatchObject({
+      isError: false, value: { taskId, status: 'queued', durationMs: 8000 }, meta: { schema: 'hua.compose.status.v1' },
+    })
+    expect(tools.create).toHaveBeenCalledOnce()
+  })
+
+  it('reports cancellation of a queued task in the current session', async () => {
+    const own = await setup()
+    await own.invoke('compose_final_cut', { edl })
+    const taskId = own.taskId()
+    expect(await own.invoke('compose_cancel', { taskId })).toMatchObject({
+      isError: false, value: { taskId, status: 'cancelled' }, meta: { schema: 'hua.compose.cancel.v1' },
+    })
+    expect(own.cancel).toHaveBeenCalledExactlyOnceWith(projectId, taskId)
+    expect(await own.invoke('compose_status', { taskId })).toMatchObject({ value: { status: 'cancelled' } })
+  })
+
+  it.each(['compose_status', 'compose_cancel'])('%s hides whether another session owns the task', async tool => {
+    const { compose, tasks, invoke, query, cancel } = await setup()
+    const owner = SessionId('other-session')
+    const { taskId } = await compose.create(projectId, edl, { author: 'agent', sessionId: owner, callId }, `${owner}:${callId}`)
+    tasks.set(taskId, localTask(taskId, owner))
+
+    const missing = await invoke(tool, { taskId: uuidv7() })
+    const foreign = await invoke(tool, { taskId })
+    expect(missing).toMatchObject({
+      isError: true,
+      error: { message: '找不到当前会话发起的合成任务。', info: { name: 'HarnessError', code: 'HUA_COMPOSE_NOT_FOUND' } },
+    })
+    expect(foreign).toEqual(missing)
+    expect(query).not.toHaveBeenCalled()
+    expect(cancel).not.toHaveBeenCalled()
+    expect(compose.list(projectId, 1)).toMatchObject([{ taskId, status: 'queued' }])
+  })
+
+  it.each(['compose_status', 'compose_cancel'])('%s preserves other local task errors', async tool => {
+    const { get, invoke, query, cancel } = await setup()
+    get.mockImplementationOnce(() => { throw new LocalTaskError('HUA_TASK_STATE_CONFLICT') })
+    expect(await invoke(tool, { taskId: uuidv7() })).toMatchObject({
+      isError: true,
+      error: { message: 'HUA_TASK_STATE_CONFLICT', info: { name: 'LocalTaskError', code: 'HUA_TASK_STATE_CONFLICT' } },
+    })
+    expect(query).not.toHaveBeenCalled()
+    expect(cancel).not.toHaveBeenCalled()
+  })
+
+  it.each(['succeeded', 'failed'] as const)('records the %s result without changing it on cancellation', async status => {
+    const tools = await setup()
+    await tools.invoke('compose_final_cut', { edl })
+    const taskId = tools.taskId()
+    await tools.compose.start(projectId, taskId)
+    const outcome = status === 'succeeded' ? { status, outputMediaId: newMediaObjectId() }
+      : { status, error: { code: 'HUA_COMPOSE_RENDER_FAILED', stage: 'transcode', itemIndex: 0 } } as const
+    tools.compose.settle(projectId, taskId, outcome)
+    for (const tool of ['compose_status', 'compose_cancel']) {
+      const response = await tools.invoke(tool, { taskId })
+      expect(response).toMatchObject({ isError: false, value: outcome, meta: outcome })
+      expect(JSON.stringify(response.content)).toContain(outcome.status === 'succeeded' ? outcome.outputMediaId : '条目 0')
+    }
+  })
+})

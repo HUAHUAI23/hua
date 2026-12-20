@@ -235,6 +235,18 @@ it('fails binding when storyAssets is absent', async () => {
   await expect(open('broken')).rejects.toThrow('storyAssets')
 })
 
+it('exposes local composition tools only in the general preset when the Host provides composition', async () => {
+  const { ctx, open } = await host()
+  ctx.provide('composePlanner', { plan: vi.fn() })
+  ctx.provide('compose', { validate: vi.fn(), create: vi.fn(), get: vi.fn(), list: vi.fn(), cancel: vi.fn() })
+  const general = await open('general-compose')
+  const director = await open('director-compose', directorId)
+  for (const name of ['compose_final_cut', 'compose_status', 'compose_cancel']) {
+    expect(ctx.huaTools.get(name, general)).toBeDefined()
+    expect(ctx.huaTools.get(name, director)).toBeUndefined()
+  }
+})
+
 it('isolates tools and services across switches and intersects Agent restrictions', async () => {
   const { ctx, open } = await host()
   expect(await ctx.agentPresets.resolve()).toEqual({ id: presetId })

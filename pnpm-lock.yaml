@@ -1450,6 +1450,9 @@ importers:
       '@hua/canvas-yjs':
         specifier: workspace:^
         version: link:../../packages/canvas/canvas-yjs
+      '@hua/compose-planner':
+        specifier: workspace:~
+        version: link:../../packages/content/compose-planner
       '@hua/connections':
         specifier: workspace:~
         version: link:../../packages/connections/connections
@@ -1531,6 +1534,9 @@ importers:
       '@hua/tool-chains':
         specifier: workspace:~
         version: link:../../packages/agent/tool-chains
+      '@hua/tool-compose':
+        specifier: workspace:~
+        version: link:../../packages/agent/tool-compose
       '@hua/tool-documents':
         specifier: workspace:~
         version: link:../../packages/agent/tool-documents
@@ -1997,6 +2003,9 @@ importers:
       '@hua/tool-chains':
         specifier: workspace:~
         version: link:../tool-chains
+      '@hua/tool-compose':
+        specifier: workspace:~
+        version: link:../tool-compose
       '@hua/tool-documents':
         specifier: workspace:~
         version: link:../tool-documents
@@ -2248,6 +2257,58 @@ importers:
       '@hua/usage':
         specifier: workspace:~
         version: link:../../generation/usage
+
+  hua/packages/agent/tool-compose:
+    dependencies:
+      '@deepseek-ai/dsh-error':
+        specifier: workspace:~
+        version: link:../../../../packages/util/error
+      '@deepseek-ai/dsh-tools':
+        specifier: workspace:~
+        version: link:../../../../packages/core/tools
+      '@hua/agent-kit':
+        specifier: workspace:~
+        version: link:../agent-kit
+      '@hua/canvas':
+        specifier: workspace:~
+        version: link:../../canvas/canvas
+      '@hua/compose':
+        specifier: workspace:~
+        version: link:../../media/compose
+      '@hua/compose-planner':
+        specifier: workspace:~
+        version: link:../../content/compose-planner
+      '@hua/contracts':
+        specifier: workspace:~
+        version: link:../../foundation/contracts
+      '@hua/gen-tasks':
+        specifier: workspace:~
+        version: link:../../generation/gen-tasks
+      '@hua/ids':
+        specifier: workspace:~
+        version: link:../../foundation/ids
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-agent-loop-testkit':
+        specifier: workspace:~
+        version: link:../../../../packages/test-support/agent-loop-testkit
+      '@deepseek-ai/dsh-jobs':
+        specifier: workspace:~
+        version: link:../../../../packages/jobs/jobs
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:~
+        version: link:../../../../packages/llm/llm
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:~
+        version: link:../../../../packages/core/session
+      '@deepseek-ai/dsh-tool-testkit':
+        specifier: workspace:~
+        version: link:../../../../packages/test-support/tool-testkit
+      '@hua/documents':
+        specifier: workspace:~
+        version: link:../../content/documents
 
   hua/packages/agent/tool-documents:
     dependencies:
@@ -2777,6 +2838,9 @@ importers:
       '@deepseek-ai/dsh-brand':
         specifier: workspace:*
         version: link:../../../../packages/util/brand
+      '@deepseek-ai/dsh-jobs':
+        specifier: workspace:~
+        version: link:../../../../packages/jobs/jobs
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../../../packages/core/session
@@ -2789,6 +2853,9 @@ importers:
       '@hua/canvas-yjs':
         specifier: workspace:~
         version: link:../../canvas/canvas-yjs
+      '@hua/compose':
+        specifier: workspace:~
+        version: link:../../media/compose
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
@@ -2819,6 +2886,9 @@ importers:
       '@hua/ui-layout':
         specifier: workspace:~
         version: link:../ui-layout
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~

@@ -1,0 +1,17 @@
+{
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": { "rootDir": "src", "outDir": "lib/types" },
+  "include": ["src"],
+  "references": [
+    { "path": "../../../../vendor/cordis" },
+    { "path": "../../../../packages/core/tools" },
+    { "path": "../../../../packages/util/error" },
+    { "path": "../../content/compose-planner" },
+    { "path": "../../media/compose" },
+    { "path": "../../generation/gen-tasks" },
+    { "path": "../../foundation/contracts" },
+    { "path": "../../foundation/ids" },
+    { "path": "../../canvas/canvas" },
+    { "path": "../agent-kit" }
+  ]
+}

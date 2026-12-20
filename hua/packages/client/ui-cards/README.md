@@ -1,10 +1,12 @@
 # @hua/ui-cards
 
-Web 插件在 `tool.call.toolview` 注册 `canvas_add_nodes`、`canvas_update_node`、`canvas_read`、`generate_image`、`generate_video`、`flow_run`、`asset_upsert`、`asset_attach_image`、`doc_create` 和 `doc_save`。路由按工具名调用对应的 v1 解析器，支持直接元数据和 `presentationMeta` 封装。未完成、报错、被拒绝、缺字段、错误版本和无法识别的 JSON 均显示 Harness 通用工具行。
+Web 插件在 `tool.call.toolview` 注册 `canvas_add_nodes`、`canvas_update_node`、`canvas_read`、`generate_image`、`generate_video`、`compose_final_cut`、`compose_status`、`compose_cancel`、`flow_run`、`asset_upsert`、`asset_attach_image`、`doc_create` 和 `doc_save`。路由按工具名调用对应的 v1 解析器，支持直接元数据和 `presentationMeta` 封装。未完成、报错、被拒绝、缺字段、错误版本和无法识别的 JSON 均显示 Harness 通用工具行。
 
 画布节点卡片只用记录中的数据重建内容。读取卡默认折叠，展开后按当前语言显示节点类型，包括视频生成、流程组、节点组和文档引用。新增和修改卡向 Host 查询撤销状态，在连接重置或收到 `hua/canvas/changed` 后刷新。撤销后显示“已撤销”和“重做”，恢复后可再次撤销。只有点击按钮才向 Host 提交画布 ID 和调用 ID。
 
 生图任务卡（`hua.generate-image.v1`）与视频生成卡（`hua.generate-video.v1`）通过 Host 端 `CardTasksRemote`（`cardTasks.get` / `cardTasks.watch` / `cardTasks.retry` / `cardTasks.cancel`）按持久任务状态派生展示 `queued`、`submitting`、`running`、`downloading`、`succeeded`、`failed`、`cancelled` 与 `unknown`。同一 `taskId` 仅渲染一张卡，并按服务端单调递增的 `statusVersion` 合并乱序和重复事件。视频卡额外展示异步生成各阶段进度条与进行中任务的取消入口；成功态通过 Host 侧 `mediaStore.urlFor(mediaId, 'thumb')` 同源路由加载封面/缩略图，点击打开 `@hua/ui-media` 播放器或图片查看器，支持定位到原画布节点且不显示画布撤销按钮；`failed` 态提供稳定 i18n 错误摘要与重试入口；`unknown` 态需用户核实任务记录并勾选确认后才允许重试；事件流或缩略图暂不可用时保留当前状态和媒体 ID，并提供重试入口。
+
+成片卡按提交、查询、取消分别读取 `hua.compose.final-cut.v1`、`hua.compose.status.v1`、`hua.compose.cancel.v1`，展示记录时的阶段进度、时长、结果媒体 ID 或错误位置。提交卡还显示镜头数和输出规格。展开任务详情可查看任务 ID 与提交时的 Job ID。渲染和冷恢复不访问任务、模型或媒体服务。
 
 流程运行进度卡（`hua.flow.run.v1`，对应 `flow_run`）通过 `CardTasksRemote` 的 `getFlowRun` / `watchFlowRun` / `cancelFlowRun` 读取并订阅持久流程运行快照。同一 `runId` 仅渲染一张卡，按时间戳与状态单调推进合并乱序和重复事件；展示完成/失败/跳过计数、各节点状态与错误摘要，提供定位到画布节点（或流程组）与运行中取消入口。
 
@@ -16,4 +18,4 @@ Web 插件在 `tool.call.toolview` 注册 `canvas_add_nodes`、`canvas_update_no
 
 ## Session 回放测试
 
-在仓库根目录运行 `pnpm run test:snapshot hua/packages/client/ui-cards/tests/cards.snapshot.client.tsx`。用例读取 `tests/session.v4.jsonl`、`tests/generate-image.session.v4.jsonl`、`tests/asset-document.session.v4.jsonl`、`tests/approval.session.v4.jsonl` 和 `tests/video-flow.session.v4.jsonl`，通过 Harness 的 `parseSessionLog` 恢复事件，再由 Conversation、Chat 和 Tool 插件配对调用与结果并选择卡片。冷恢复回放仅通过 `ctx.remote` 读取撤销状态、持久任务/流程快照以及资产/文档只读摘要，不触发画布写入、资产或文档写入、任务创建、流程启动、取消、重试、审批授权或媒体派生。
+在仓库根目录运行 `pnpm run test:snapshot hua/packages/client/ui-cards/tests/cards.snapshot.client.tsx`。用例读取 `tests/session.v4.jsonl`、`tests/generate-image.session.v4.jsonl`、`tests/asset-document.session.v4.jsonl`、`tests/approval.session.v4.jsonl`、`tests/video-flow.session.v4.jsonl` 和 `tests/compose.session.v4.jsonl`，通过 Harness 的 `parseSessionLog` 恢复事件，再由 Conversation、Chat 和 Tool 插件配对调用与结果并选择卡片。冷恢复回放仅通过 `ctx.remote` 读取撤销状态、持久任务/流程快照以及资产/文档只读摘要，不触发画布写入、资产或文档写入、任务创建、流程启动、取消、重试、审批授权或媒体派生。成片卡仅使用记录的结果元数据，不需要外部服务。
