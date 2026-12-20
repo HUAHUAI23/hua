@@ -22,6 +22,7 @@ import {
   type MethodSummary,
   type Position,
   type RequestId,
+  type RunView,
   type ScriptId,
   type ScriptView,
   type StageId,
@@ -299,10 +300,27 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     expect(playbooks.read(work.id).activeRun?.state).toBe('awaiting_checkpoint')
   })
 
-  async function startWriting(pending = false) {
+  async function startWriting(pending = false, failure?: 'failed' | 'interrupted') {
     const scope = { kind: 'canvas', id: newCanvasId() } as const
     const bench = createFakeWorkbench([{ id: scope.id, title: 'Canvas' }])
     const { actions, documents, playbooks, execute } = bench
+    const delivery = Promise.withResolvers<boolean>()
+    const settled = Promise.withResolvers<RunView>()
+    if (failure) {
+      actions.watchScript = async function* () {
+        const result = await settled.promise
+        yield { kind: 'run', epoch: 'test', sequence: 1, event: { ...result, runId: result.id } }
+      }
+      execute.mockResolvedValueOnce({
+        status: failure, errorCode: failure === 'failed' ? 'HUA_CHAIN_OUTPUT_INVALID' : 'HUA_CHAIN_INTERRUPTED',
+        usage: { currency: 'CNY', amount: 1, metrics: { calls: 1 } }, diagnostics: [],
+      })
+      const stream = actions.watchChain.bind(actions)
+      actions.watchChain = async function* (session, id, signal) {
+        await delivery.promise
+        yield* stream(session, id, signal)
+      }
+    }
     if (pending) execute.mockImplementationOnce(() => new Promise<ChainCompletion>(() => {}))
     const source = documents.create(scope, { title: 'Novel', kind: 'text', content: 'Opening', author: 'person' })
     const work = playbooks.create(scope, {
@@ -323,8 +341,33 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     fireEvent.click(screen.getByText(en.writingApprove))
     await screen.findByText(en.writingReconcile)
     expect(screen.queryByText(en.writingAdopt)).toBeNull()
-    return { ...bench, work, panel, open, run, source }
+    return { ...bench, work, panel, open, run, source, settled, delivery }
   }
+
+  it.each(['failed', 'interrupted'] as const)('后台 %s 的原因和费用保留到下一次估价，无需手动核对', async status => {
+    const { work, playbooks, run, actions, settled, delivery, execute } = await startWriting(false, status)
+    const check = vi.spyOn(actions, 'reconcile')
+    const active = playbooks.read(work.id).activeRun!
+    const reason = status === 'failed' ? 'HUA_CHAIN_OUTPUT_INVALID' : 'HUA_CHAIN_INTERRUPTED'
+    if (status === 'failed') {
+      delivery.resolve(true)
+      await screen.findByText(new RegExp(reason))
+    }
+    const result = playbooks.reconcile(active.id)
+    expect(result.state).toBe(status)
+    settled.resolve(result)
+    await screen.findByText(en.writingEstimate)
+    delivery.resolve(true)
+    expect(await screen.findByText(new RegExp(reason))).toHaveProperty('textContent', `${en[status]} · ${reason}`)
+    expect(screen.getByText('Spent · 1 CNY')).toBeTruthy()
+    expect(check).not.toHaveBeenCalled()
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(execute).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByText(en.writingEstimate))
+    await screen.findByText(en.writingApprove)
+    expect(screen.queryByText(new RegExp(reason))).toBeNull()
+    expect(screen.queryByText('Spent · 1 CNY')).toBeNull()
+  })
 
   it('重开核对同一运行，完整候选采纳后按确切版本交接', async () => {
     const { panel, open, actions, run, work, playbooks } = await startWriting()
@@ -344,7 +387,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
 
   it('已进入待审但链订阅只有进度帧时，采纳保持禁用', async () => {
     const { actions } = await startWriting()
-    const stream = actions.watchChain
+    const stream = actions.watchChain.bind(actions)
     vi.spyOn(actions, 'watchChain').mockImplementation(async function* (session, id, signal) {
       for await (const item of stream(session, id, signal)) {
         yield { run: { ...item.run, status: 'running' as const }, outcome: null }

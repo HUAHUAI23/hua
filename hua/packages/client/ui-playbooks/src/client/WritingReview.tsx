@@ -36,7 +36,7 @@ export function WritingReview({ actions, sessionId, view, disabled, navigate, re
   const saved = view.checkpoints.at(-1)
   const [offer, setOffer] = useState<Quote>()
   const quote = !run && offer?.step.expectedRevision === revision ? offer : undefined
-  useEffect(() => actions.onDocumentUpdate?.(() => setOffer(undefined)), [actions])
+  useEffect(() => actions.onDocumentUpdate?.(() => { setOffer(undefined) }), [actions])
   const [receipt, setReceipt] = useState<BasisRef>()
   const [result, setResult] = useState<RunView>()
   const [busy, setBusy] = useState(false)
@@ -44,7 +44,13 @@ export function WritingReview({ actions, sessionId, view, disabled, navigate, re
   const [snapshot, setSnapshot] = useState<ChainSnapshot>()
   const [disconnected, setDisconnected] = useState(false)
   const [attempt, retry] = useState(0)
-  const chainId = run?.chainRunId
+  // PLY 可能先移除活动运行，保留原链订阅直到 CHN 送达终态。
+  useEffect(() => {
+    if (run) setResult(run)
+  }, [run])
+  const last = result?.scriptId === id ? result : undefined
+  const tracked = run ?? last
+  const chainId = tracked?.chainRunId
   const reviewing = run?.position.stageId === focus.stageId && run.position.stepId === focus.stepId
     && run.position.episode === focus.episode && run.state === 'awaiting_checkpoint'
   const adopted = useQuery({
@@ -60,11 +66,10 @@ export function WritingReview({ actions, sessionId, view, disabled, navigate, re
     setSnapshot(undefined)
     setDisconnected(false)
     if (!chainId || !sessionId) return
-    const stream = actions.watchChain
     const controller = new AbortController()
     const { signal } = controller
     const watch = async () => {
-      for await (const item of stream(sessionId, chainId, signal)) {
+      for await (const item of actions.watchChain(sessionId, chainId, signal)) {
         if (signal.aborted) return
         setSnapshot(item)
         if (item.outcome) return
@@ -72,15 +77,20 @@ export function WritingReview({ actions, sessionId, view, disabled, navigate, re
       if (!signal.aborted) setDisconnected(true)
     }
     void watch().catch(() => { if (!signal.aborted) setDisconnected(true) })
-    return () => controller.abort()
+    return () => { controller.abort() }
   }, [actions, chainId, sessionId, attempt, reviewing])
 
   const chain = chainId && snapshot?.run.id === chainId ? snapshot : undefined
-  const outcome = chain?.outcome
+  const outcome = chain?.run.application === 'playbook' && chain.outcome?.runId === chainId
+    ? chain.outcome : undefined
+  const failure = (outcome?.status === 'failed' || outcome?.status === 'interrupted')
+    && chain?.run.status === outcome.status ? outcome : undefined
+  const terminal = last && ['cancelled', 'failed', 'interrupted', 'adopted', 'rejected'].includes(last.state)
+    ? last : undefined
   const candidate = reviewing && chain?.run.status === 'succeeded' && outcome?.status === 'succeeded'
-    && chain.run.application === 'playbook' && outcome.runId === chainId && outcome.candidate.chain === 'screenplay' && !outcome.receipts.length
+    && outcome.candidate.chain === 'screenplay' && !outcome.receipts.length
     ? outcome.candidate.content : undefined
-  const usage = run ? run.usage ?? outcome?.usage : result?.usage
+  const usage = failure?.usage ?? tracked?.usage ?? outcome?.usage
   const edit = { scriptId: id, expectedRevision: revision }
   async function submit(operation: () => Promise<void>) {
     setBusy(true)
@@ -98,7 +108,7 @@ export function WritingReview({ actions, sessionId, view, disabled, navigate, re
   function update(request: () => Promise<RunView>) {
     void submit(async () => {
       const next = await request()
-      if (['cancelled', 'failed', 'interrupted', 'adopted', 'rejected'].includes(next.state)) setResult(next)
+      setResult(next)
       reload()
     })
   }
@@ -114,18 +124,19 @@ export function WritingReview({ actions, sessionId, view, disabled, navigate, re
     {error && <div role="alert">{error} <button type="button" className={styles.secondaryButton}
       onClick={() => { setError(undefined); reload() }}>{t('detailReload')}</button></div>}
     {batch && <span className={styles.stateDesc}>{formatMessage(t('writingBatch'), { from: batch.from, to: batch.to })}</span>}
-    {run && <div role="status" className={styles.detailStatusBanner}>
+    {failure && <p role="status">{t(failure.status)} · {failure.errorCode}</p>}
+    {run && !failure && <div role="status" className={styles.detailStatusBanner}>
       {locationLabel(view, run.position, t)} · {t(run.state)}
       {chain && ` · ${chain.run.progress.completed}/${chain.run.progress.total}`}
       {run.chainErrorCode && ` · ${run.chainErrorCode}`}
     </div>}
-    {!run && result && <p role="status">{t(result.state)} {result.chainErrorCode}</p>}
+    {!run && !failure && terminal && <p role="status">{t(terminal.state)} {terminal.chainErrorCode}</p>}
     {usage && <span>{t('writingUsage')} · {cost(usage)}</span>}
     {run && (run.position.stageId !== focus.stageId || run.position.stepId !== focus.stepId || run.position.episode !== focus.episode)
-      ? <button type="button" className={styles.detailStepButton} onClick={() => navigate(run.position)}>{t('writingLocate')}</button>
+      ? <button type="button" className={styles.detailStepButton} onClick={() => { navigate(run.position) }}>{t('writingLocate')}</button>
       : <>
         {disconnected && <div role="alert">{t('writingDisconnected')} <button className={styles.secondaryButton}
-          type="button" onClick={() => retry(attempt + 1)}>{t('detailReload')}</button></div>}
+          type="button" onClick={() => { retry(attempt + 1) }}>{t('detailReload')}</button></div>}
         {reviewing && <div className={styles.manuscripts}>
           {saved && <article><strong>{formatMessage(t('adoptedDraft'), { version: saved.version })}</strong>
             {adopted.isError ? <button type="button" className={styles.secondaryButton} onClick={() => { void adopted.refetch() }}>{t('detailReload')}</button>
@@ -138,27 +149,27 @@ export function WritingReview({ actions, sessionId, view, disabled, navigate, re
         {quote && <div className={styles.writingOffer}>
           <strong>{t('writingInputs')} · {view.method.language}</strong>
           {quote.materials.map(material => <button type="button" key={material.documentId} className={styles.detailStepButton}
-            onClick={() => navigate(material.position)}>{locationLabel(view, material.position, t)} · v{material.version}</button>)}
+            onClick={() => { navigate(material.position) }}>{locationLabel(view, material.position, t)} · v{material.version}</button>)}
           <span>{t('writingTarget')} · {quote.target.kind === 'create' ? quote.target.title
             : `${quote.target.documentId} · v${quote.target.expectedVersion}`}</span>
           <strong>{t('writingLimit')} · {cost(quote.ceiling)}</strong>
         </div>}
         <div className={styles.detailHeaderControls} aria-busy={busy}>
           {!run && allowed('estimate') && (quote ? <>
-            <button type="button" className={styles.secondaryButton} disabled={busy} onClick={() => setOffer(undefined)}>{t('cancel')}</button>
+            <button type="button" className={styles.secondaryButton} disabled={busy} onClick={() => { setOffer(undefined) }}>{t('cancel')}</button>
             <button type="button" className={styles.primaryButton} disabled={locked}
-              onClick={() => update(() => actions.run(quote.step, quote.id, brandString<RequestId>(uuidv7())))}>{t('writingApprove')}</button>
+              onClick={() => { update(() => actions.run(quote.step, quote.id, brandString<RequestId>(uuidv7()))) }}>{t('writingApprove')}</button>
           </> : <button type="button" className={styles.primaryButton} disabled={locked}
-            onClick={() => { void submit(async () => setOffer(await actions.estimate({ ...edit, ...focus }))) }}>{t('writingEstimate')}</button>)}
+            onClick={() => { void submit(async () => { setOffer(await actions.estimate({ ...edit, ...focus })) }) }}>{t('writingEstimate')}</button>)}
           {run && allowed('cancel') && <button type="button" className={styles.secondaryButton} disabled={locked}
-            onClick={() => update(() => actions.cancel(run.id))}>{t('writingCancel')}</button>}
+            onClick={() => { update(() => actions.cancel(run.id)) }}>{t('writingCancel')}</button>}
           {run && allowed('reconcile') && <button type="button" className={styles.secondaryButton} disabled={locked}
-            onClick={() => update(() => actions.reconcile(run.id))}>{t('writingReconcile')}</button>}
+            onClick={() => { update(() => actions.reconcile(run.id)) }}>{t('writingReconcile')}</button>}
           {reviewing && <>
             <button type="button" className={styles.secondaryButton} disabled={locked || !allowed('reject')}
-              onClick={() => decide('reject')}>{t('writingReject')}</button>
+              onClick={() => { decide('reject') }}>{t('writingReject')}</button>
             <button type="button" className={styles.primaryButton} disabled={locked || !allowed('adopt') || !candidate || !!view.changes.length}
-              onClick={() => decide('adopt')}>{t('writingAdopt')}</button>
+              onClick={() => { decide('adopt') }}>{t('writingAdopt')}</button>
           </>}
         </div>
       </>}
