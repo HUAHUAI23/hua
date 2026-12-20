@@ -168,6 +168,8 @@ function Analysis({ target, revision, disconnected, api, binding, models, t }: A
     return () => { closed = true }
   }, [api, id, epoch, revision])
   const run = snapshot?.run
+  const showPreview = Boolean(snapshot?.shots.length && (snapshot.unreadableDraft ||
+    (run && run.state !== 'succeeded' && run.done > 0)))
   const active = run && ['queued', 'running', 'cancelling'].includes(run.state)
   const valid = Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 0 && end > start && end <= durationMs
   function seek(ms: number) {
@@ -247,12 +249,9 @@ function Analysis({ target, revision, disconnected, api, binding, models, t }: A
     {snapshot?.limitations.map(note => <small key={note}>{note}</small>)}
     {snapshot && !snapshot.unreadableDraft && <Editor api={api} id={id} t={t} target={target}
       run={run?.state === 'succeeded' ? run.id : ''} disabled={offline || disconnected}
-      seek={locate} />}
-    {snapshot?.unreadableDraft && snapshot.shots.map(shot => <div key={shot.id} className={css.shot}>
-      <button type="button" onClick={() => {
-        video.current?.pause()
-        seek(shot.startMs)
-      }}>{shot.id} · {shot.startMs / 1000}–{shot.endMs / 1000}s</button>
+      hasPreviewShots={showPreview} seek={locate} />}
+    {showPreview && snapshot?.shots.map(shot => <div key={shot.id} className={css.shot}>
+      <button type="button" onClick={() => { locate(shot.startMs) }}>{shot.id} · {shot.startMs / 1000}–{shot.endMs / 1000}s</button>
       <div>{shot.action}</div>
     </div>)}
   </section>

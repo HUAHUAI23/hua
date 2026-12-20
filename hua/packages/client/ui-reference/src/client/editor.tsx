@@ -15,6 +15,7 @@ type Props = Pick<PropsLocale<'huaReference'>, 't'> & {
   api: Connection
   id: string
   disabled: boolean
+  hasPreviewShots: boolean
   run: string
   seek: (ms: number) => void
 }
@@ -43,7 +44,7 @@ function replaceToken(shot: Shot, from: string, to: string): Patch {
   }
 }
 
-export function Editor({ api, id, run, t, target, seek, disabled }: Props) {
+export function Editor({ api, id, run, hasPreviewShots, t, target, seek, disabled }: Props) {
   const [draft, setDraft] = useState(() => target.drafts?.get(id))
   const generation = useRef(0)
   const [compared, compare] = useState<{ draft: Draft; result: Comparison }>()
@@ -129,7 +130,7 @@ export function Editor({ api, id, run, t, target, seek, disabled }: Props) {
     return <div key={shot.shotId}><strong>{shot.shotId} · {shot.startMs}–{shot.endMs} ms</strong>
       {fields.map(key => <p key={key}>{t(key)} · {key === 'refs' ? shot.refs.join(', ') : shot[key]}</p>)}</div>
   }
-  if (!shots.length && !error) return <small>{t('empty')}</small>
+  if (!shots.length && !error) return hasPreviewShots ? null : <small>{t('empty')}</small>
   return <>
     <strong>{base.source === 'candidate' ? t('candidate') : t('version', { n: base.version })}</strong>
     <fieldset className={css.editor} disabled={busy}>

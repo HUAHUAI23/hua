@@ -268,3 +268,23 @@ it('新运行清除旧差异并忽略迟到的比较，只采纳和编译重新�
     storyboard: { version: 4 }, shotIds: ['R3'], edits: [{ shotId: 'R3', body: '新候选' }],
   })
 })
+
+it('空分镜在第二批失败后仍可只读定位首批镜头，不能采纳', async () => {
+  const { panel, api } = fixture()
+  const base = await api.readEditor('ref')
+  api.readEditor.mockResolvedValue({ ...base, shots: [] })
+  api.read.mockResolvedValue({
+    run: { id: 'partial', state: 'failed', done: 1, total: 2, seq: 3, unknownSpend: false },
+    shots: [{ id: 'R2', startMs: 4250, endMs: 5300, action: '推近' }], limitations: [], unreadableDraft: false,
+  })
+  const view = render(panel)
+  await view.findByText(/1\/2 批/)
+  const video = view.getByLabelText(zh.preview) as HTMLVideoElement
+  const pause = vi.spyOn(video, 'pause').mockImplementation(() => {})
+  fireEvent.click(view.getByText('R2 · 4.25–5.3s'))
+  expect(pause).toHaveBeenCalledOnce()
+  expect(video.currentTime).toBe(4.25)
+  expect(view.getByText('推近')).toBeTruthy()
+  for (const text of [zh.empty, zh.candidate, zh.changes, zh.save]) expect(view.queryByText(text)).toBeNull()
+  expect(view.queryByLabelText(zh.videoPrompt)).toBeNull()
+})
