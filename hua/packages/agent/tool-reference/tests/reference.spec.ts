@@ -41,11 +41,13 @@ function cut(timeMs: number) {
 class Vision extends LlmAdapter {
   calls = 0
   bad = false
+  beforeReply?: () => Promise<void>
   override async resolveModel() {
     return { provider: route.provider, id: route.model, name: 'Vision', inputModalities: ['image'] as const, context: { contextWindow: 8192 } }
   }
 
   async * stream(): AsyncIterable<StreamChunk> {
+    await this.beforeReply?.()
     const cuts = this.calls++ === 0 ? [cut(0), cut(1000)] : [cut(this.bad ? 2500 : 2000)]
     yield { type: 'text-delta', index: 0, text: JSON.stringify({ cuts }) }
     yield { type: 'usage', usage: { inputTokens: 100, outputTokens: 25 } }
@@ -86,7 +88,8 @@ async function setup(content = '') {
   })
   await ctx.plugin(media)
   const cache = new Map<number, Buffer>()
-  vi.spyOn(ctx.mediaDerive, 'probe').mockResolvedValue({ mime: 'video/mp4', durationMs: 6000, fps: null, width: 64, height: 32, hasAudio: false })
+  const metadata = { mime: 'video/mp4', durationMs: 6000, fps: null, width: 64, height: 32, hasAudio: false } as const
+  const probe = vi.spyOn(ctx.mediaDerive, 'probe').mockResolvedValue(metadata)
   function derive<R extends media.DeriveRequest>(id: MediaObjectId, request: R): Promise<Extract<media.MediaDerivative, { kind: R['kind'] }>>
   async function derive(id: MediaObjectId, request: media.DeriveRequest): Promise<media.MediaDerivative> {
     if (request.kind !== 'frames' || !('timesMs' in request)) throw new Error('unexpected derive')
@@ -164,7 +167,7 @@ async function setup(content = '') {
     expect(cache.size).toBe(0)
     return { results, requests }
   }
-  return { ctx, agent, invoke, input, referenceId, doc, jobs, start, vision, approval, replay, readCanvas }
+  return { ctx, agent, invoke, input, referenceId, probe, metadata, doc, jobs, start, vision, approval, replay, readCanvas }
 }
 
 it('拒绝越权媒体、模型注入的审批与拒批，清缓存后保留拒绝摘要', async () => {
@@ -339,4 +342,37 @@ it('面板仅允许本机所有者复用工具采样，拒绝变价且不伪造�
   expect(start.mock.calls[0]?.[0].toolCall).toBeUndefined()
   await jobs[0]!.done
   expect(panel.read(sessionId, input.referenceId).run).toMatchObject({ state: 'succeeded' })
+})
+
+it('工具分析期间拒绝面板换区间和较早发起的采样写回，两批仍使用已审批采样', async () => {
+  const { ctx, input, invoke, jobs, vision, probe, metadata } = await setup()
+  const panel = ownerPanel(ctx)
+  const probing = Promise.withResolvers<undefined>()
+  const resume = Promise.withResolvers<undefined>()
+  probe.mockImplementationOnce(async () => {
+    probing.resolve(undefined)
+    await resume.promise
+    return metadata
+  })
+  const pending = panel.sample(sessionId, input.referenceId, 1000, 6000)
+  await probing.promise
+  const sending = Promise.withResolvers<undefined>()
+  const reply = Promise.withResolvers<undefined>()
+  vision.beforeReply = () => { sending.resolve(undefined); return reply.promise }
+  try {
+    expect((await invoke('analyze', input)).isError).toBe(false)
+    await sending.promise
+    resume.resolve(undefined)
+    await expect(pending).rejects.toThrow('HUA_REF_BUSY')
+    const calls = probe.mock.calls.length
+    await expect(panel.sample(sessionId, input.referenceId, 1000, 6000)).rejects.toThrow('HUA_REF_BUSY')
+    expect(probe).toHaveBeenCalledTimes(calls)
+  } finally {
+    resume.resolve(undefined)
+    reply.resolve(undefined)
+    await jobs[0]?.done
+  }
+  expect(vision.calls).toBe(2)
+  expect(panel.read(sessionId, input.referenceId).run).toMatchObject({ state: 'succeeded', done: 2 })
+  expect((await panel.sample(sessionId, input.referenceId, 1000, 6000)).sampleId).not.toBe(input.sampleId)
 })

@@ -143,6 +143,7 @@ function Analysis({ revision, disconnected, api, binding, models, t }: AnalysisP
   const [sample, setSample] = useState<Selection>()
   const [model, setModel] = useState(models[0] ?? '')
   const [offer, setOffer] = useState<Offer>()
+  const [cancelling, setCancelling] = useState(false)
   const [snapshot, setSnapshot] = useState<Snapshot>()
   const [offline, setOffline] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -167,13 +168,13 @@ function Analysis({ revision, disconnected, api, binding, models, t }: AnalysisP
   function seek(ms: number) {
     if (video.current) video.current.currentTime = ms / 1000
   }
-  async function perform(action: () => Promise<void>) {
-    setBusy(true)
+  async function perform(action: () => Promise<void>, pending = setBusy) {
+    pending(true)
     setError('')
     try { await action() } catch (cause) {
       setError(t('operationError') + (cause instanceof Error && /^HUA_REF_\w+$/.test(cause.message) ? ' ' + cause.message : ''))
     } finally {
-      setBusy(false)
+      pending(false)
       refresh(n => n + 1)
     }
   }
@@ -189,7 +190,7 @@ function Analysis({ revision, disconnected, api, binding, models, t }: AnalysisP
         const player = event.currentTarget
         if (!player.paused && valid && player.currentTime * 1000 >= end) { player.pause(); seek(start) }
       }} />
-    <fieldset disabled={busy} className={css.row}>
+    <fieldset disabled={busy || active} className={css.row}>
       {(['startMs', 'endMs'] as const).map(key => <label key={key}>{t(key)} (ms)
         <input type="number" min={0} max={durationMs} value={Number.isNaN(key === 'startMs' ? start : end) ? '' : key === 'startMs' ? start : end} onChange={event => {
           const value = event.target.valueAsNumber
@@ -233,8 +234,8 @@ function Analysis({ revision, disconnected, api, binding, models, t }: AnalysisP
     </>}
     {run && <div className={css.row} role="status">
       <strong>{t(run.state)} · {t('batches', { done: run.done, total: run.total })}</strong>
-      {active && <button type="button" disabled={busy || run.state === 'cancelling'}
-        onClick={() => void perform(() => api.cancel(run.id))}>{t('cancel')}</button>}
+      {active && <button type="button" disabled={cancelling || run.state === 'cancelling'}
+        onClick={() => void perform(() => api.cancel(run.id), setCancelling)}>{t('cancel')}</button>}
       {run.error && <p>{run.error} · {t('operationError')}</p>}
       {run.unknownSpend && <p>{t('unknown')}</p>}
     </div>}

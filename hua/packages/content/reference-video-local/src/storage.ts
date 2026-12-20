@@ -239,7 +239,14 @@ export function createReferenceStorage(ctx: Context, access: ReferenceAccess, op
     })
   }
 
-  const sampling = createSampling(ctx, id => withReference(id, (_, ref) => ref), options)
+  function requireIdle(db: SqliteSession, id: ReferenceId) {
+    if (db.get(`SELECT 1 FROM reference_runs WHERE reference_id=? AND ${activeRun}`, [id])) {
+      throw new ReferenceVideoError('HUA_REF_BUSY')
+    }
+  }
+
+  const sampling = createSampling(ctx, id => withReference(id, (_, ref) => ref), options,
+    id => { withReference(id, db => { requireIdle(db, id) }) })
 
   function detach(id: ReferenceId): void {
     const scope = access.current()
@@ -249,9 +256,7 @@ export function createReferenceStorage(ctx: Context, access: ReferenceAccess, op
       if (row.deleted_at !== null) return
       const ref = binding(scope, row)
       document(scope, ref.documentId)
-      if (db.get(`SELECT 1 FROM reference_runs WHERE reference_id=? AND ${activeRun}`, [id])) {
-        throw new ReferenceVideoError('HUA_REF_BUSY')
-      }
+      requireIdle(db, id)
       db.run(`UPDATE reference_runs SET candidate_json=NULL, updated_at=?
         WHERE reference_id=? AND candidate_json IS NOT NULL`, [Date.now(), id])
       db.writeSyncable('reference_videos', { id, deleted: true })

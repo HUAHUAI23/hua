@@ -49,6 +49,8 @@ it('关闭只释放主会话引用，重连后重读同一绑定，明确取消�
   api.read.mockResolvedValue({ run, limitations: [], shots: [] })
   const first = render(panel)
   await first.findByText(/1\/3 批/)
+  expect(first.getByText(zh.reference_sample).matches(':disabled')).toBe(true)
+  expect(first.getByLabelText(/起点/).matches(':disabled')).toBe(true)
   first.unmount()
   expect(api.release).toHaveBeenCalledOnce()
   const next = render(panel)
@@ -99,4 +101,22 @@ it('估价不外发，改选区后丢弃报价，重新确认才送出', async (
   await quote()
   fireEvent.click(view.getByText(zh.approve))
   await waitFor(() => { expect(api.analyze).toHaveBeenCalledOnce() })
+})
+
+it('本地采样尚未返回时仍可取消另一客户端启动的作业', async () => {
+  const { panel, api } = fixture()
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof api.sample>>>()
+  api.sample.mockReturnValueOnce(pending.promise)
+  const initial = Promise.withResolvers<Awaited<ReturnType<typeof api.read>>>()
+  api.read.mockReturnValueOnce(initial.promise)
+  const view = render(panel)
+  fireEvent.click(await view.findByText(zh.reference_sample))
+  expect(api.sample).toHaveBeenCalledOnce()
+  initial.resolve({
+    run: { id: 'other', state: 'running', done: 1, total: 2, seq: 2, unknownSpend: false },
+    shots: [], limitations: [],
+  })
+  fireEvent.click(await view.findByText(zh.cancel))
+  expect(api.cancel).toHaveBeenCalledWith('other')
+  await act(async () => { pending.reject(new Error('HUA_REF_BUSY')) })
 })
