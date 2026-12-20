@@ -40,9 +40,6 @@ async function setup(shotResources?: chains.ChainInputServices['shotResources'])
   })
   ctx.provide('huaDb', database)
   await ctx.plugin(chains)
-  const registry = new chains.ChainRegistry(chains.chainDefinitions.map(({ key }) => ({
-    ...chains.shotsCompileChain, key,
-  })))
   const stream = vi.spyOn(ctx.llm, 'stream')
   const insertPlan = vi.fn<chains.ChainTargets['insertPlan']>()
   const preview = vi.fn<NonNullable<chains.ChainModelBinding['preview']>>()
@@ -70,7 +67,7 @@ async function setup(shotResources?: chains.ChainInputServices['shotResources'])
     for (const text of replies) stream.mockImplementationOnce(() => reply(text))
     const approval = () => ({ digest: quote.digest, ...quote.estimate })
     const { id } = ctx.chainJobs.run(quote.input, {
-      registry, sessionId: session.id, currency: 'CNY', compilerVersion,
+      registry: chains.localChains, sessionId: session.id, currency: 'CNY', compilerVersion,
       model: { ctx, session, quote, policy: { approval, price, inputTokens }, preview, recordUsage: vi.fn() },
     })
     await done

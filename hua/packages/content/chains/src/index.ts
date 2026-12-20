@@ -104,3 +104,4 @@ export {
   inOrder, parseWatchObservation, createWatchExecutor, executeWatchChain, createWatchChain, watchChain,
   type InOrderOptions, type WatchChainOptions,
 } from './production/watch/chain.ts'
+export { localChains } from './local.ts'

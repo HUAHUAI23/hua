@@ -1,5 +1,8 @@
 /** Host 注册表供 fake 和后续 provider 共用。 */
-import { chainDefinitions, ChainRegistry, type ChainModule } from '@hua/chains'
+import {
+  assetsExtractChain, chainDefinitions, ChainRegistry, localChains, reviewChain, screenplayChain,
+  shotsCompileChain, storyboardChain, styleChain, watchChain, type ChainModule,
+} from '@hua/chains'
 import { promptChainKeys } from '@hua/prompt-packs'
 import { expect, it } from 'vitest'
 
@@ -57,4 +60,14 @@ it('目录保留不可用的链，派发报告同一原因', () => {
   const registry = new ChainRegistry(entries)
   expect(registry.list().at(-1)).toMatchObject({ key: 'watch', available: false, reason: 'HUA_CHAIN_MEDIA_UNAVAILABLE' })
   expect(() => registry.resolve('watch', 'en')).toThrow('HUA_CHAIN_MEDIA_UNAVAILABLE')
+})
+
+it('真实目录按七链顺序绑定两种语言与对应的本地实现', () => {
+  const entries = [screenplayChain, styleChain, assetsExtractChain, storyboardChain, shotsCompileChain, reviewChain, watchChain]
+  expect(localChains.list()).toEqual(chainDefinitions.map(definition => ({ ...definition, available: true })))
+  for (const entry of entries) {
+    for (const locale of ['zh-Hans', 'en'] as const) {
+      expect(localChains.resolve(entry.key, locale)).toEqual({ execute: entry.execute, protocols: entry.protocols[locale] })
+    }
+  }
 })

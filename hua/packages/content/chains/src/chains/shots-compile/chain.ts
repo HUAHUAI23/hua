@@ -1,6 +1,7 @@
 /** 按稳定镜号生成制作描述，在分镜原序中编译预览。 */
 import { compilePlanGraph, parseShotEnvelope, type PlanShot } from '@hua/compiler'
 import { extractReferences, type ShotId } from '@hua/contracts'
+import type { ChainContext } from '../../input.ts'
 import { ChainError, type ChainDiagnostic } from '../../errors.ts'
 import type { ChainOutputParseResult } from '../../json-output.ts'
 import type { ChainExecution, ChainModule } from '../../registry.ts'
@@ -106,13 +107,36 @@ export async function executeShotsCompileChain(input: ChainRequest, execution: C
     execution.progress(unit + 1, model.usage)
   }
   signal.throwIfAborted()
+  return compileShots(input, context, compilerVersion, sources, model.usage, diagnostics, generated)
+}
+
+/** 仅使用已保存的分镜和显式修改。没有模型流、提示词包或修复入口。 */
+export function compileDraft(
+  input: ChainRequest<'shots_compile'>, context: ChainContext, compilerVersion: string,
+): ChainCompletion {
+  workUnits(input)
+  const storyboard = context.documents[0]
+  if (!storyboard) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
+  return compileShots(input, context, compilerVersion, selectedShots(storyboard.content, input.intent.shotIds),
+    { amount: 0, currency: 'CNY', metrics: { calls: 0 } }, [])
+}
+
+function compileShots(
+  input: ChainRequest<'shots_compile'>, context: ChainContext, compilerVersion: string,
+  sources: ReturnType<typeof selectedShots>, usage: ChainCompletion['usage'], diagnostics: ChainDiagnostic[],
+  generated?: ReadonlyMap<ShotId, Production>,
+): ChainCompletion {
+  const { intent, locale } = input
+  if (!context.shotReferences || !compilerVersion.trim()) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
   const shots: PlanShot[] = Array.from(sources, ([shotId, source]) => {
-    const value = generated.get(shotId)
-    if (!value) throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
+    const value = generated?.get(shotId)
+    if (generated && !value) throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
+    const edit = intent.edits?.find(item => item.shotId === shotId)
+    const firstFrame = value ? value.firstFrame : edit?.firstFrame === null ? undefined : edit?.firstFrame ?? source.firstFrame
     return {
-      shotId, ordinal: source.index, title: source.title ?? shotId, body: value.body, sourceShotBody: source.body,
-      ...(value.firstFrame && { keyframe: { prompt: value.firstFrame } }),
-      ...(source.duration ? { sourceDuration: source.duration } : { duration: { kind: 'seconds', seconds: value.duration } }),
+      shotId, ordinal: source.index, title: source.title ?? shotId, body: value?.body ?? edit?.body ?? source.body, sourceShotBody: source.body,
+      ...(firstFrame && { keyframe: { prompt: firstFrame } }),
+      ...(source.duration ? { sourceDuration: source.duration } : value && { duration: { kind: 'seconds', seconds: value.duration } }),
       ...(source.continues && { continuesFromShotId: source.continues.shotId }),
     }
   })
@@ -124,9 +148,9 @@ export async function executeShotsCompileChain(input: ChainRequest, execution: C
   })
   if (!result.ok) {
     diagnostics.push({ code: result.code, message: '分镜顺序无法编译。' })
-    return { status: 'failed', errorCode: 'HUA_CHAIN_OUTPUT_INVALID', diagnostics, usage: model.usage }
+    return { status: 'failed', errorCode: 'HUA_CHAIN_OUTPUT_INVALID', diagnostics, usage }
   }
-  return { status: 'succeeded', candidate: { chain: 'shots_compile', graph: result.graph }, diagnostics, usage: model.usage }
+  return { status: 'succeeded', candidate: { chain: 'shots_compile', graph: result.graph }, diagnostics, usage }
 }
 
 /** 由 Host 注册并执行的逐镜预览模块。 */
