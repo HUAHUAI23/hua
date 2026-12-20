@@ -69,7 +69,10 @@ export async function verifyHandoff(ctx: Context, canvasId: CanvasId, draft: Edi
     })
     if (result.status !== 'succeeded' || result.candidate.chain !== 'shots_compile') throw new Error(JSON.stringify(result))
     const graph = result.candidate.graph
-    expect(graph.items[1]?.nodes).toMatchObject([{ bindings: [{ mediaObjectId: mediaId }] }, { prompt: expect.stringMatching(/雨夜推近$/) }])
+    const nodes = graph.items[1]?.nodes
+    expect(nodes).toHaveLength(2)
+    expect(nodes?.[0]).toMatchObject({ bindings: [{ mediaObjectId: mediaId }] })
+    expect(nodes?.[1]).toHaveProperty('prompt', expect.stringMatching(/雨夜推近$/))
     expect(ctx.canvas.fingerprint(canvasId)).toBe(expectedFingerprint)
     return () => ctx.canvasYjs.insertPlan(canvasId, { scope, canvasId, expectedFingerprint, graph }, { author: 'plan', planRunId: runId })
   }
@@ -82,14 +85,18 @@ export async function verifyHandoff(ctx: Context, canvasId: CanvasId, draft: Edi
     if (!groupId) throw new Error('缺少镜头分组')
     const run = ctx.flows.run(canvasId, { groupId }, origin)
     for (const model of [still, video]) {
-      await vi.waitFor(() => expect([...tasks.values()].filter(task => task.status === 'queued').map(task => task.model)).toEqual([model]))
+      await vi.waitFor(() => {
+        expect([...tasks.values()].filter(task => task.status === 'queued').map(task => task.model)).toEqual([model])
+      })
       const task = [...tasks.values()].find(item => item.status === 'queued')
       if (!task) throw new Error('缺少生成任务')
       const done: GenTask = { ...task, status: 'succeeded', resources: [{ ordinal: 0, mediaId: newMediaObjectId(), role: 'output', slot: 'main' }] }
       tasks.set(task.id, done)
       ctx.emit('hua/task/settled', done)
     }
-    await vi.waitFor(() => expect(ctx.flows.status(run.id).status).toBe('succeeded'))
+    await vi.waitFor(() => {
+      expect(ctx.flows.status(run.id).status).toBe('succeeded')
+    })
   }
   const nodeId = receipt.items[1]?.nodes[1]?.nodeId
   if (!nodeId) throw new Error('缺少第二镜视频')
