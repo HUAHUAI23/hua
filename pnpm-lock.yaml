@@ -2524,6 +2524,88 @@ importers:
         specifier: 0.35.5
         version: 0.35.5(@types/node@22.20.1)
 
+  hua/packages/agent/tool-reference:
+    dependencies:
+      '@deepseek-ai/dsh-brand':
+        specifier: workspace:~
+        version: link:../../../../packages/util/brand
+      '@deepseek-ai/dsh-error':
+        specifier: workspace:~
+        version: link:../../../../packages/util/error
+      '@deepseek-ai/dsh-tools':
+        specifier: workspace:~
+        version: link:../../../../packages/core/tools
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../../vendor/schemastery
+        version: link:../../../../vendor/schemastery
+      '@hua/agent-kit':
+        specifier: workspace:~
+        version: link:../agent-kit
+      '@hua/canvas':
+        specifier: workspace:~
+        version: link:../../canvas/canvas
+      '@hua/connections':
+        specifier: workspace:~
+        version: link:../../connections/connections
+      '@hua/contracts':
+        specifier: workspace:~
+        version: link:../../foundation/contracts
+      '@hua/documents':
+        specifier: workspace:~
+        version: link:../../content/documents
+      '@hua/ids':
+        specifier: workspace:~
+        version: link:../../foundation/ids
+      '@hua/reference-video':
+        specifier: workspace:~
+        version: link:../../content/reference-video
+      '@hua/reference-video-local':
+        specifier: workspace:~
+        version: link:../../content/reference-video-local
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-agent-loop-testkit':
+        specifier: workspace:~
+        version: link:../../../../packages/test-support/agent-loop-testkit
+      '@deepseek-ai/dsh-attachment':
+        specifier: workspace:~
+        version: link:../../../../packages/attachment/attachment
+      '@deepseek-ai/dsh-jobs':
+        specifier: workspace:~
+        version: link:../../../../packages/jobs/jobs
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:~
+        version: link:../../../../packages/llm/llm
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:~
+        version: link:../../../../packages/core/session
+      '@deepseek-ai/dsh-tool-testkit':
+        specifier: workspace:~
+        version: link:../../../../packages/test-support/tool-testkit
+      '@deepseek-ai/dsh-user-approval':
+        specifier: workspace:~
+        version: link:../../../../packages/interaction/user-approval
+      '@hua/canvas-yjs':
+        specifier: workspace:~
+        version: link:../../canvas/canvas-yjs
+      '@hua/db':
+        specifier: workspace:~
+        version: link:../../foundation/db
+      '@hua/media-store':
+        specifier: workspace:~
+        version: link:../../media/media-store
+      '@hua/policy':
+        specifier: workspace:~
+        version: link:../policy
+      '@hua/usage':
+        specifier: workspace:~
+        version: link:../../generation/usage
+
   hua/packages/canvas/canvas:
     dependencies:
       '@deepseek-ai/cordis':
