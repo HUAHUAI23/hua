@@ -44,7 +44,7 @@
   left: clamp(12px, anchor(left), 100vw - var(--panel-width) - 12px);
   box-sizing: border-box;
   width: var(--panel-width);
-  max-height: min(65dvh, 480px);
+  max-height: min(65dvh, 480px, max(120px, 100dvh - 260px));
   overflow: auto;
   overscroll-behavior: contain;
   margin: 0;
@@ -57,8 +57,8 @@
 }
 .panel p { padding: 8px 0; color: var(--muted-ink); font-size: 14px; margin: 0; }
 [data-picker=models] .panel button { padding: 12px; gap: 12px; width: 100%; text-align: start; margin-bottom: 2px; }
-[data-picker=models] .panel button span:first-child { background: var(--node-fill); border-radius: 6px; display: grid; place-items: center; width: 32px; height: 32px; flex: none; }
-[data-picker=models] .panel button span:nth-child(2) { flex: 1; white-space: normal; overflow-wrap: anywhere; }
+[data-picker=models] .panel button > span:first-child { background: var(--node-fill); border-radius: 6px; display: grid; place-items: center; width: 32px; height: 32px; flex: none; }
+[data-picker=models] .panel button > span:nth-child(2) { flex: 1; white-space: normal; overflow-wrap: anywhere; }
 .panel small { display: block; text-transform: uppercase; letter-spacing: .05em; color: var(--muted-ink); font-size: 10px; line-height: 14px; margin-top: 2px; }
 [data-picker=frame] .panel { --width: 340px; padding: 16px; }
 .heading { color: var(--muted-ink); font-size: 12px; font-weight: 500; margin-bottom: 8px; }
@@ -67,7 +67,7 @@
 .grid[data-four=true] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .popup .panel .grid button { border: 1px solid var(--node-border); padding: 6px 0; justify-content: center; flex-direction: column; font-size: 12px; line-height: 16px; font-weight: 400; }
 .popup .panel .grid button[aria-pressed=true] { background: var(--dsw-alias-interactive-bg-hover); border-color: color-mix(in srgb, var(--ink) 20%, transparent); }
-.panel .grid:last-child:not(:nth-child(2)) button { font-size: 10px; padding: 8px 0; display: grid; grid-template-rows: 16px auto; place-items: center; }
+.panel .grid + .heading + .grid button { font-size: 10px; padding: 8px 0; display: grid; grid-template-rows: 16px auto; place-items: center; }
 .grid button span { border-radius: 2px; border: 1.5px solid currentColor; box-sizing: border-box; }
 [data-picker=count] .panel { --width: 80px; left: clamp(12px, anchor(center) - 40px, 100vw - 92px); }
 [data-picker=count] .panel > * { display: flex; align-items: center; justify-content: center; position: relative; width: 100%; padding: 10px; font-size: 12px; box-sizing: border-box; }

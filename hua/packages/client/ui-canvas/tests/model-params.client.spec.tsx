@@ -2,9 +2,11 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ModelKeySchema, type CanvasNode } from '@hua/contracts'
-import { newMediaObjectId, newNodeId } from '@hua/ids'
+import { newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
 import type { CanvasFlowActions, CanvasFlowRunHandle, GenerationModelOption, ModelParamsUi } from '../src/types.ts'
 import { GenerationComposer, localizeGenerationError } from '../src/client/generation-composer.tsx'
+import { volcengineSeedance25Spec, volcengineSeedream55Spec } from '@hua/model-catalog'
+import { ModelControls } from '../src/client/model-toolbar.tsx'
 import { ModelParamsForm } from '../src/client/model-params-form.tsx'
 import {
   collectValidatedModelParams,
@@ -387,6 +389,39 @@ describe('ModelParamsForm', () => {
 })
 
 describe('GenerationComposer & video run/cancel', () => {
+  it('switches to a compatible connected model without removing a first frame or losing the prompt', () => {
+    const node = makeVideoNode({ model: seedance20Model.key, prompt: 'Lighthouse', params: { durationSeconds: 15 } })
+    if (node.data.nodeType !== 'video_generation') throw new Error('Expected video fixture')
+    const mediaSlots = { firstFrame: [{ id: newSlotItemId(), order: 0,
+      source: { type: 'media_object' as const, mediaObjectId: newMediaObjectId() } }] }
+    const onChangeNode = vi.fn()
+    const current = { ...seedance20Model, capabilities: { outputKind: 'video' as const } }
+    const target = { ...seedance15ProModel, capabilities: { outputKind: 'video' as const, supportsFirstFrame: true } }
+    const withMedia = { ...node, data: { ...node.data, mediaSlots } }
+    const composer = (models: GenerationModelOption[]) => <GenerationComposer id={node.id}
+      node={withMedia} t={translate} urlFor={defaultMediaUrlFor}
+      models={models} onChangeNode={onChangeNode} />
+    const { rerender } = render(composer([current]))
+    expect(onChangeNode).not.toHaveBeenCalled()
+    expect(screen.getByText('noCompatible')).toBeTruthy()
+    rerender(composer([current, target]))
+    expect(onChangeNode).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      model: target.key, mediaSlots, prompt: 'Lighthouse', params: expect.objectContaining({ durationSeconds: 5 }),
+    }))
+  })
+
+  it('applies edit and layer mode dependencies in one change', () => {
+    const onChange = vi.fn()
+    const { rerender } = render(<ModelControls t={translate} onChange={onChange} ui={volcengineSeedance25Spec.ui!}
+      values={{ ratio: '16:9', durationSeconds: 8 }} />)
+    fireEvent.change(screen.getByLabelText('omniReferenceTaskType'), { target: { value: 'edit' } })
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({ omniReferenceTaskType: 'edit', ratio: 'adaptive', durationSeconds: -1 })
+    rerender(<ModelControls t={translate} onChange={onChange} ui={volcengineSeedream55Spec.ui!}
+      values={{ size: '2368x1776', background: 'opaque' }} />)
+    fireEvent.click(screen.getByLabelText('layerDecomposition'))
+    expect(onChange).toHaveBeenLastCalledWith({ layerDecomposition: true, size: 'auto', background: 'auto' })
+  })
+
   it('counts a picked first frame against the shared image limit and releases it on removal', async () => {
     const node = makeVideoNode({ model: seedance20Model.key, prompt: 'Lighthouse' })
     const id = newMediaObjectId()

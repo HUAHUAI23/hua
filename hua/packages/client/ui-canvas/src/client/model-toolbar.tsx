@@ -54,7 +54,7 @@ export function ModelPicker({ models, selected, disabled, t, onSelect }: {
         if (model.key !== selected?.key) onSelect(model)
       }}>
       <span><IconLayersOutlineRegular size={16} /></span>
-      <span>{model.displayName}<small>{model.key.split('/')[1]}</small></span>
+      <span><span>{model.displayName}</span><small>{model.key.split('/')[1]}</small></span>
       {model.key === selected?.key && <IconCheckOutlineRegular size={14} />}
     </button>)}
   </Popup>
@@ -125,6 +125,7 @@ function CountPicker({ field, ui, values, disabled = false, t, onChange }: Contr
       {!presets.includes(value) && <IconCheckOutlineRegular size={12} />}
     </div>
     {presets.map(count => <button type="button" key={count} disabled={disabled}
+      onMouseDown={event => event.preventDefault()}
       onClick={event => {
         onChange({ ...values, count })
         closePicker(event.currentTarget)
