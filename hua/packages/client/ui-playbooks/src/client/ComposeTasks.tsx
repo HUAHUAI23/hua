@@ -1,0 +1,117 @@
+/** 任务订阅与清单编辑独立，卸载时只关闭订阅。 */
+import { useEffect, useState } from 'react'
+import type { ComposeProgress } from '@hua/compose/types'
+import type { ProjectId } from '@hua/ids'
+import type { ComposeActions } from './queries.ts'
+import type { TranslateFn } from './locales.ts'
+import styles from './playbooks.module.css'
+
+interface Props {
+  actions: ComposeActions
+  projectId: ProjectId
+  t: TranslateFn
+}
+
+const stages = {
+  check: 'composeChecking', transcode: 'composeTranscode', join: 'composeJoin', mix: 'composeMix',
+  subtitle: 'composeSubtitle', mux: 'composeMux', import: 'composeImport',
+} as const
+const statuses = {
+  queued: 'composeQueued', running: 'composeRunning', failed: 'composeFailedTask',
+  cancelled: 'composeCancelled', succeeded: 'composeSucceeded',
+} as const
+
+function TaskRow({ task, actions, projectId, t }: Props & { task: ComposeProgress }) {
+  const [pending, setPending] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const active = task.status === 'running' || task.status === 'queued'
+  async function cancel() {
+    setPending(true)
+    setFailed(false)
+    try {
+      await actions.cancel({ projectId, taskId: task.taskId })
+    } catch {
+      setPending(false)
+      setFailed(true)
+    }
+  }
+  return <div className={styles.composeButtons}>
+    <span>{task.taskId.slice(-8)} · {t(statuses[task.status])}</span>
+    {(active || task.errorCode) && <span>{t(stages[task.stage])} {task.completed}/{task.total}</span>}
+    {task.errorCode && <span role="alert">{task.errorCode} {task.itemIndex !== undefined && `#${task.itemIndex + 1}`}</span>}
+    {active && <button type="button" disabled={pending} className={styles.secondaryButton}
+      onClick={() => { void cancel() }}>{pending ? t('composeCancelling') : t('cancel')}</button>}
+    {active && failed && <span role="alert">{t('composeFailed')}</span>}
+  </div>
+}
+
+function Preview({ task, actions, projectId, t }: Props & { task: ComposeProgress }) {
+  const [missing, setMissing] = useState(false)
+  const [saveState, setSaveState] = useState<'saving' | 'saved' | 'failed' | 'cancelled'>('cancelled')
+  async function save() {
+    setSaveState('saving')
+    try {
+      setSaveState(await actions.save({ projectId, taskId: task.taskId }))
+    } catch {
+      setSaveState('failed')
+    }
+  }
+  return <fieldset>
+    <legend>{t('composePreview')}</legend>
+    <video controls playsInline preload="metadata" src={task.previewUrl} aria-label={t('composePreview')}
+      onError={() => { setMissing(true) }} onCanPlay={() => { setMissing(false) }} />
+    {missing && <span role="alert">{t('composeMissing')}</span>}
+    <button type="button" className={styles.secondaryButton} disabled={saveState === 'saving'}
+      onClick={() => { void save() }}>{t(saveState === 'saving' ? 'composeSaving' : 'composeSave')}</button>
+    {saveState === 'failed' && <span role="alert">{t('composeSaveFailed')}</span>}
+    {saveState === 'saved' && <span role="status">{t('composeSaved')}</span>}
+  </fieldset>
+}
+
+/**
+ * @param props - 项目范围、远程操作与词典。
+ * @returns 最近任务与最近成功的 MED 原件。
+ */
+export function ComposeTasks(props: Props) {
+  const { actions, projectId, t } = props
+  const [tasks, setTasks] = useState<readonly ComposeProgress[]>([])
+  const [disconnected, setDisconnected] = useState(false)
+  const [generation, setGeneration] = useState(0)
+  const retry = () => { setGeneration(value => value + 1) }
+
+  useEffect(() => actions.onReset(retry), [actions])
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    async function watch() {
+      try {
+        for await (const batch of actions.watch(projectId, signal)) {
+          if (signal.aborted) return
+          setDisconnected(false)
+          setTasks(previous => batch.map(task => {
+            const old = previous.find(item => item.taskId === task.taskId)
+            return old && old.statusVersion >= task.statusVersion ? old : task
+          }))
+        }
+      } catch {
+        // Both transport failure and unexpected stream completion require a fresh snapshot.
+      }
+      if (!signal.aborted) setDisconnected(true)
+    }
+    void watch()
+    return () => { controller.abort() }
+  }, [actions, projectId, generation])
+
+  const preview = tasks.find(task => task.previewUrl)
+  return <>
+    {disconnected && <div role="alert">{t('composeSyncFailed')}
+      <button type="button" className={styles.secondaryButton} onClick={retry}>{t('retry')}</button>
+    </div>}
+    {tasks.length > 0 && <fieldset>
+      <legend>{t('composeRecent')}</legend>
+      {tasks.filter((task, i) => i === 0 || task.status === 'queued' || task.status === 'running')
+        .map(task => <TaskRow key={task.taskId} task={task} {...props} />)}
+    </fieldset>}
+    {preview && <Preview key={preview.taskId} task={preview} {...props} />}
+  </>
+}
