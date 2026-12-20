@@ -293,3 +293,9 @@ export interface NodeHistoryItem {
   readonly prompt?: string
   readonly error?: string
 }
+
+/** Select the new group only after the mirror reaches this sequence. */
+export interface GroupModeResult {
+  readonly nodeId: NodeId
+  readonly seq: number
+}

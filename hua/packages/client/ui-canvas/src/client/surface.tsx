@@ -22,7 +22,7 @@ import {
 import '@xyflow/react/dist/style.css'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { CanvasAddLeaf, CanvasAddNode } from '@hua/canvas-yjs/types'
-import type { CanvasNode, EdgeInit, MediaSlotName, ModelKey, SelectedOutput } from '@hua/contracts'
+import type { CanvasNode, EdgeInit, LocalUploadMedia, MediaSlotName, ModelKey, SelectedOutput } from '@hua/contracts'
 import { newNodeId } from '@hua/ids'
 import type { CanvasId, EdgeId, MediaObjectId, NodeId } from '@hua/ids'
 import { AGENT_HIGHLIGHT_DURATION_MS, isAgentOrigin } from './agent-badge.tsx'
@@ -41,6 +41,8 @@ import type {
   CanvasFlowActions,
   CanvasFlowRunHandle,
   CanvasGroupKind,
+  GroupModeResult,
+  NodeHistoryItem,
   CanvasNodeRunStateUpdate,
   GenerationModelOption,
   ModelParamJsonValue,
@@ -93,6 +95,9 @@ export interface CanvasGenerationBridge {
     data: CanvasNode['data'],
     previousData?: CanvasNode['data'],
   ): Promise<number>
+  nodeHistory?(canvasId: CanvasId, nodeId: NodeId): Promise<NodeHistoryItem[]>
+  replaceUpload?(canvasId: CanvasId, nodeId: NodeId, media: LocalUploadMedia): Promise<number>
+  changeGroupMode?(canvasId: CanvasId, groupId: NodeId, kind: CanvasGroupKind): Promise<GroupModeResult>
   groupNodes?(canvasId: CanvasId, nodeIds: readonly NodeId[], kind: CanvasGroupKind): Promise<number>
   ungroupNode?(canvasId: CanvasId, groupId: NodeId): Promise<number>
   connectEdge?(canvasId: CanvasId, edge: EdgeInit): Promise<number>

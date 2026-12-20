@@ -29,6 +29,7 @@ import { reconcileModelParams, validateModelParams } from './model-params.ts'
 import type {
   ReplaceUploadRequest,
   ChangeGroupModeRequest,
+  GroupModeResult,
   NodeHistoryItem,
   CancelCanvasRunRequest,
   CanvasFlowRunHandle,
@@ -424,7 +425,7 @@ export class CanvasImages extends TypertRemoteService {
 
   /** Regroup atomically because the canvas treats a node's type as immutable. */
   @Remote('changeGroupMode')
-  changeGroupMode(request: ChangeGroupModeRequest): { nodeId: NodeId; seq: number } {
+  changeGroupMode(request: ChangeGroupModeRequest): GroupModeResult {
     const canvasId = CanvasIdSchema.parse(request.canvasId)
     const groupId = NodeIdSchema.parse(request.groupId)
     const nodeType = GroupKindSchema.parse(request.kind)
