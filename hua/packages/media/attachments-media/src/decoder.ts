@@ -1,12 +1,18 @@
 /** 桌面附件与媒体库共享解码队列，图片字节只通过子进程管道传递。 */
+import { createRequire } from 'node:module'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { AttachmentError, AttachmentId, ImageVariantId, isAttachmentError } from '@deepseek-ai/dsh-attachment'
 import { runImageWorker, type ImageRuntime } from '@hua/media-derive'
 import { z } from 'zod'
 
 const worker = `
   import { readFileSync } from 'node:fs'
+  const { method, args, bytes, source } = JSON.parse(readFileSync(0, 'utf8'))
+  if (source) {
+    process.env.TSX_TSCONFIG_PATH = source.config
+    await import(source.loader)
+  }
   const local = await import(process.argv[1])
-  const { method, args, bytes } = JSON.parse(readFileSync(0, 'utf8'))
   if (bytes !== undefined) args[method === 'prepareImageFile' ? 0 : 1].data = Buffer.from(bytes, 'base64')
   try {
     const result = await local[method](...args)
@@ -52,13 +58,22 @@ export function attachmentDecoder(runtime: ImageRuntime | undefined, timeoutMs: 
     if (process.versions.electron) throw new AttachmentError('图片子进程不可用。', 'ATTACHMENT_READ_FAILED')
     return undefined
   }
+  // 源码启动时子进程没有继承 Host 的 tsx 钩子，安装包直接加载编译后的入口。
+  const resolve = createRequire(import.meta.url).resolve
+  const source = import.meta.url.endsWith('.ts') ? {
+    config: fileURLToPath(new URL('../../../../../tsconfig.json', import.meta.url)),
+    loader: pathToFileURL(resolve('tsx/esm')).href,
+  } : undefined
+  const moduleUrl = pathToFileURL(resolve(source
+    ? '@deepseek-ai/dsh-attachment-local/src/index.ts'
+    : '@deepseek-ai/dsh-attachment-local')).href
   return async function decode<T>(job: Job, schema: z.ZodType<T>): Promise<T> {
     const deadline = AbortSignal.timeout(timeoutMs)
     const signal = job.signal ? AbortSignal.any([job.signal, deadline]) : deadline
     try {
       const output = await runImageWorker(runtime, {
-        worker, moduleUrl: import.meta.resolve('@deepseek-ai/dsh-attachment-local'),
-        input: { method: job.method, args: job.args, bytes: job.data && Buffer.from(job.data).toString('base64') },
+        worker, moduleUrl,
+        input: { source, method: job.method, args: job.args, bytes: job.data && Buffer.from(job.data).toString('base64') },
         maxBytes: 4 * Math.ceil(job.maxBytes / 3) + 65536,
       }, signal)
       const result: unknown = JSON.parse(output)
