@@ -219,6 +219,14 @@ function registerPlaybooks(ctx: Context): void {
     readMethod: (id) => ctx.remote.playbooks.method(id).then(unwrap),
     publishMethod: (scope, definition) => ctx.remote.playbooks.publish(scope, definition).then(unwrap),
     listSourceDocuments: (scope) => ctx.remote.documents.list(scope).then(unwrap),
+    readDraft: (id, version) => ctx.remote.documents.read(id, version === undefined ? undefined : { version }).then(unwrap),
+    draftHistory: id => ctx.remote.documents.history(id).then(unwrap),
+    restoreDraft: async (id, version, expectedVersion) => {
+      const restored = unwrap(await ctx.remote.documents.restoreVersion(id, version, { expectedVersion, author: 'person' }))
+      ctx.emit('hua/documents/client-updated', { documentId: id, version: restored.version })
+    },
+    amend: (step, draft) => ctx.remote.playbooks.amend(step, draft).then(unwrap),
+    onDocumentUpdate: listener => ctx.on('hua/documents/client-updated', event => listener(event.documentId)),
     watchScript: (request, signal) => ctx.remote.playbooks.watch(request, signal),
     ensureMainSession: (canvasId) => ctx.remote.canvasLayout.ensureMainSession({ canvasId }).then(unwrap),
     retainSession: (sessionId: SessionId) => {

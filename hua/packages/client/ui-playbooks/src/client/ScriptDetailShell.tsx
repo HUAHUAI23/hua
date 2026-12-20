@@ -7,6 +7,7 @@ import type { CanvasId } from '@hua/ids'
 import { ComposeEditor } from './ComposeEditor.tsx'
 import { isSamePlaybookScope, mapPlaybookErrorKey } from './domain.ts'
 import { BasisPath, locationLabel } from './BasisPath.tsx'
+import { Manuscript } from './Manuscript.tsx'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import type { PlaybooksActions } from './queries.ts'
 import styles from './playbooks.module.css'
@@ -151,12 +152,15 @@ export function ScriptDetailShell({
     : view?.activeRun?.state === 'awaiting_checkpoint' && sameFocus(view.activeRun.position, activeFocus) ? 'reviewing'
     : view?.waiting.length ? 'waiting' : view?.checkpoints.length ? 'complete' : undefined
 
-  const handleReload = () => {
+  const handleReload = useCallback(() => {
     syncErrorRef.current = undefined
     setSyncError(undefined)
     void sync.refresh().catch(setSyncError)
-  }
+  }, [sync])
 
+  useEffect(() => actions.onDocumentUpdate?.(handleReload), [actions, handleReload])
+
+  const saved = view?.checkpoints.at(-1)
   const hasError = focusPending && syncError !== undefined
   const activeError = syncError
 
@@ -290,7 +294,7 @@ export function ScriptDetailShell({
           <section aria-label={t('detailWorkspaceHeading')} className={styles.detailColumn}>
             <h3 className={styles.detailColumnTitle}>{t('detailWorkspaceHeading')}</h3>
             <h4 className={styles.detailFocusSummary} ref={summary} tabIndex={-1}>
-              {locationLabel(view, view.focus, t)}
+              {formatMessage(t('detailFocusPosition'), { stage: focusedStage?.title ?? view.focus.stageId, step: focusedStep?.title ?? view.focus.stepId })} · {view.focus.episode === null ? t('detailSeriesEpisode') : formatMessage(t('episodeNumberLabel'), { episode: view.focus.episode })}
               {status && <span className={styles.countChip}>{t(status)}</span>}
             </h4>
             {view.activeRun ? (
@@ -298,11 +302,6 @@ export function ScriptDetailShell({
                 {formatMessage(t('detailActiveRun'), { state: view.activeRun.state })}
               </p>
             ) : null}
-            <p className={styles.stateDesc}>
-              {view.checkpoints.length > 0
-                ? formatMessage(t('detailCheckpointsCount'), { count: view.checkpoints.length })
-                : t('detailNoCheckpoints')}
-            </p>
             {actions.compose && (
               <details>
                 <summary className={styles.detailStepButton}>{t('composeTitle')}</summary>
@@ -316,6 +315,14 @@ export function ScriptDetailShell({
                 ) : <p className={styles.stateDesc}>{t('composeProject')}</p>}
               </details>
             )}
+            {activeError !== undefined && <div role="alert">
+              {t(mapPlaybookErrorKey(activeError))}
+              <button className={styles.secondaryButton} type="button" onClick={handleReload}>{t('detailReload')}</button>
+            </div>}
+            {saved ? (
+              <Manuscript key={saved.id} saved={saved} actions={actions} view={view} scope={scope}
+                reload={handleReload} disabled={activeError !== undefined} t={t} />
+            ) : <p className={styles.stateDesc}>{t('detailNoCheckpoints')}</p>}
           </section>
 
           <aside data-open={drawer === 'basis'} aria-label={t('detailBasisHeading')} className={styles.detailColumn}>

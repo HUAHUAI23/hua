@@ -137,6 +137,12 @@ function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) {
     readMethod: vi.fn(async (id: MethodId) => playbooks.method(id)),
     publishMethod,
     listSourceDocuments: vi.fn(async (scope: DocumentScope) => documents.list(scope)),
+    readDraft: async (id, version) => documents.read(id, version === undefined ? undefined : { version }),
+    draftHistory: async id => documents.history(id),
+    restoreDraft: async (id, version, expectedVersion) => {
+      documents.restoreVersion(id, version, { expectedVersion, author: 'person' })
+    },
+    amend: async (step, draft) => playbooks.amend(step, draft),
     ensureMainSession,
     retainSession,
     openCanvas,
