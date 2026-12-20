@@ -63,6 +63,17 @@ describe('@hua/canvas-yjs', () => {
     } }], origin)).toThrow()
     expect(canvas.read(id)).toEqual(before)
     expect(refs()).toHaveLength(1)
+    const slot = { id: newSlotItemId(), order: 0, required: true, source: { type: 'media_object', mediaObjectId } } as const
+    const draft = canvas.apply(id, [{ op: 'add_node', tempId: 'draft', node: {
+      nodeType: 'video_generation', title: 'Draft', mediaSlots: { firstFrame: [slot] },
+    } }], origin).created.draft!
+    expect(refs()).toHaveLength(2)
+    canvas.apply(id, [{ op: 'update_node', nodeId: draft, patch: { nodeType: 'video_generation', mediaSlots: {} } }], origin)
+    expect(refs()).toHaveLength(1)
+    canvas.undo(id, origin)
+    expect(refs()).toHaveLength(2)
+    canvas.apply(id, [{ op: 'remove_node', nodeId: draft }], origin)
+    expect(refs()).toHaveLength(1)
     const second = add()
     expect(refs()).toHaveLength(2)
     canvas.apply(id, [{ op: 'remove_node', nodeId: first }], origin)
