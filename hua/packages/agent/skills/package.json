@@ -17,6 +17,7 @@
     "director-brief/SKILL.md",
     "director-look/SKILL.md",
     "director-board/SKILL.md",
+    "director-finish/SKILL.md",
     "src"
   ],
   "peerDependencies": {
