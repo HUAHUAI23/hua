@@ -1,4 +1,5 @@
-import { ToolbarRun } from './node-toolbar.tsx'
+import { isBusyRuntimeState } from './node-runtime.ts'
+import { GroupActions } from './node-toolbar.tsx'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CanvasNode, GenTaskStatus } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
@@ -184,8 +185,8 @@ const GroupContainerCard = memo(function GroupContainerCard({
   const [confirmedUnknownSignature, setConfirmedUnknownSignature] = useState<string | undefined>(undefined)
   const isFlowGroup = node.data.nodeType === 'flow_group'
   const runnableIds = useMemo(
-    () => (isFlowGroup ? groupMembers.filter(isRunnableGroupMember).map(member => member.id) : []),
-    [groupMembers, isFlowGroup],
+    () => groupMembers.filter(isRunnableGroupMember).map(member => member.id),
+    [groupMembers],
   )
   const memberRuntimes = useMemberRuntimes(runnableIds, getMemberRuntime, subscribeMemberRuntime)
   const summary = useMemo(
@@ -331,7 +332,9 @@ const GroupContainerCard = memo(function GroupContainerCard({
       data-group-status={summary.status}
       data-selected={selected ? 'true' : 'false'}
     >
-      {isFlowGroup && selected && <ToolbarRun id={id} label={t('runGroup')} disabled={!canRunGroup} run={handleRunGroup} />}
+      {selected && <GroupActions id={id} flow={isFlowGroup} canRun={canRunGroup} t={t}
+        busy={isBusy || memberRuntimes.some(isBusyRuntimeState)} run={handleRunGroup} ungroup={onUngroup}
+        nested={Boolean(node.frame.parentId) || groupMembers.some(member => member.data.nodeType === 'flow_group')} />}
       <div ref={chromeRef} className={css.groupChrome} data-group-chrome="true">
         <header className={css.groupHeader} data-group-header="true">
         <button

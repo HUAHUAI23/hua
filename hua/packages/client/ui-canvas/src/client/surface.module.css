@@ -23,20 +23,13 @@
   --xy-background-color: var(--canvas);
   --xy-background-pattern-color: transparent;
 }
-.surface [class~="react-flow__selection"] {
-  background: color-mix(in oklch, var(--ink) 4%, transparent);
-  border: 1px solid color-mix(in oklch, var(--ink) 18%, transparent);
-  border-radius: 6px;
-  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--dsw-alias-bg-base) 58%, transparent),
-    0 12px 28px -24px color-mix(in oklch, var(--ink) 18%, transparent);
-}
-.surface [class~="react-flow__nodesselection-rect"] {
+.surface [class~="react-flow__selection"], .selectionBounds {
   background: color-mix(in oklch, var(--ink) 5%, transparent);
-  border: 1px solid light-dark(#9b9a97, #78736f);
+  border: 1px solid var(--node-caption);
   border-radius: 6px;
-  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--ink) 20%, transparent),
-    0 14px 30px -26px color-mix(in oklch, var(--ink) 18%, transparent);
 }
+.selectionBounds { position: absolute; box-sizing: border-box; pointer-events: none; z-index: 4; }
+.surface [class~="react-flow__nodesselection-rect"] { opacity: 0; }
 .entry, .notice { background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 12px; box-shadow: 0 3px 14px #0001; }
 .card { background: var(--dsw-alias-bg-base); border: 1px solid var(--node-border); border-radius: 6px; position: relative; box-sizing: border-box; width: 100%; height: 100%; padding: 12px; overflow: hidden; text-align: start; white-space: pre-wrap; overflow-wrap: anywhere; transition: border-color 180ms ease, box-shadow 260ms ease; }
 .card:hover { border-color: var(--node-hover); }
@@ -272,7 +265,7 @@
 .inspectorHint { display: block; font-size: 12px; color: var(--dsw-alias-label-caption); margin-top: 4px; }
 .inspectorAlert { margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; font-size: 12px; line-height: 1.4; color: var(--dsw-alias-state-error-primary); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent); }
 .inspectorStatus { margin: 8px 0 0; padding: 6px 10px; border-radius: 8px; font-size: 12px; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-l2); }
-.inspectorActions { display: flex; gap: 8px; margin-top: 12px; }
+.inspectorActions { display: flex; align-items: center; justify-content: flex-end; gap: 2px; margin-top: 12px; }
 .inspector .cancelButton { padding: 10px; width: 100%; border-radius: 8px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-l2); border: 1px solid var(--dsw-alias-border-l3); font-weight: 600; cursor: pointer; }
 .versionGallery {
   display: flex;
@@ -704,7 +697,13 @@
 .inspector img, .thumb { display: block; width: 100%; max-height: 160px; object-fit: contain; border-radius: 8px; }
 .thumb { max-height: 85px; margin-block: 6px; }
 .thumbButton { display: block; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; background: transparent; cursor: zoom-in; }
-.inspector .run { padding: 10px; width: 100%; color: var(--dsw-alias-label-primary-foreground); background: var(--dsw-alias-button-primary-fill); }
+.inspector .run, .inspector .runOptions { display: grid; place-items: center; padding: 0; flex: none; width: 32px; height: 32px; border-radius: 6px; }
+.inspector .run { color: var(--dsw-alias-bg-base); background: var(--ink); }
+.inspector .run:hover { background: color-mix(in srgb, var(--ink) 90%, transparent); }
+.inspector .run:disabled { opacity: 1; background: var(--node-fill); color: var(--node-caption); cursor: not-allowed; }
+.inspector .run:disabled[aria-label]:not([data-testid]) svg { animation: spin 1s linear infinite; }
+.inspector .runOptions { width: 20px; color: var(--muted-ink); anchor-name: --run-options; }
+.runMenu { position: fixed; position-anchor: --run-options; margin: 0; inset: auto anchor(right) calc(100% - anchor(top) + 8px) auto; border-radius: 6px; background: var(--dsw-alias-bg-base); color: var(--ink); padding: 4px; border: 1px solid var(--node-border); box-shadow: 0 4px 14px #0002; }
 .viewer { position: fixed; inset: 0; display: grid; place-items: center; box-sizing: border-box; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 24px; border: 0; background: var(--dsw-alias-bg-mask-photo); z-index: 12; }
 .viewer::backdrop { background: transparent; }
 .viewer .viewerClose { position: absolute; inset-block-start: 16px; inset-inline-end: 16px; padding: 8px 12px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); cursor: pointer; }
@@ -1826,7 +1825,7 @@
   box-shadow: 0 3px 14px #0002;
 }
 .nodeToolbar > span { display: contents; }
-.surface .nodeToolbar button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border-radius: 6px; }
+.surface .nodeToolbar > button, .surface .nodeToolbar > span > button { display: flex; align-items: center; justify-content: center; gap: 6px; transition: color 150ms, background 150ms; width: 28px; height: 28px; padding: 0; border-radius: 6px; }
 .surface .nodeToolbar button:hover { color: var(--dsw-alias-label-primary); }
 
 .outputStrip {
@@ -1921,3 +1920,17 @@
 .assetDialog [role="alert"] { color: var(--invalid); }
 .surface .assetDialog button { height: 36px; padding: 0 16px; border-radius: 6px; }
 .surface .assetDialog button[type="submit"] { background: var(--ink); color: var(--dsw-alias-bg-base); }
+
+.surface .nodeToolbar button[data-labeled=true] { width: auto; max-width: 176px; padding-inline: 12px; font-size: 12px; font-weight: 500; }
+.nodeToolbar button[data-labeled=true] span { overflow: hidden; text-overflow: ellipsis; }
+.surface .nodeToolbar button[data-mode] { width: auto; padding-inline: 8px; font-size: 12px; font-weight: 500; }
+.groupModes { margin: 0; inset: auto; width: min(320px, 100vw - 24px); max-height: calc(100dvh - 24px); padding: 4px; box-sizing: border-box; border-radius: 6px; border: 1px solid var(--node-border); color: var(--ink); background: var(--dsw-alias-bg-base); box-shadow: 0 6px 24px #0002; }
+.groupModes strong, .groupModes > small { display: block; padding: 8px; font-weight: 500; }
+.surface .groupModes button { display: grid; grid-template-columns: 16px 1fr 16px; align-items: start; gap: 8px; padding: 12px 8px; width: 100%; white-space: normal; text-align: start; font-size: 14px; }
+.groupModes small { display: block; margin-top: 4px; color: var(--muted-ink); font-size: 12px; line-height: 20px; }
+.groupModes > small { border-top: 1px solid var(--node-border); }
+.audioViewer { position: fixed; inset: 0; max-width: none; max-height: none; width: 100vw; height: 100dvh; box-sizing: border-box; border: 0; color: white; background: #000e; }
+.audioViewer[open] { display: grid; place-items: center; }
+.audioViewer button { position: absolute; top: 24px; right: 24px; }
+.audioViewer audio { width: min(512px, 90vw); }
+@keyframes spin { to { transform: rotate(360deg); } }

@@ -90,6 +90,7 @@ export interface CanvasNodeUiProps {
 
 /** Props passed to an optional node inspector panel when the node is selected. */
 export interface CanvasInspectorProps {
+  hasDownstream?: boolean
   id: NodeId
   node: CanvasNode
   urlFor: (id: MediaObjectId, variant?: CanvasMediaVariant) => string

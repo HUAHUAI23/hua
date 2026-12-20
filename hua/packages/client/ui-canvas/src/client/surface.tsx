@@ -1,6 +1,8 @@
 import { IconSpeakerOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Images } from './preview-host.ts'
 import { AssetIcon, NodeAssetDialog, nodeMedia, type AssetActions } from './node-asset.tsx'
+import { NodeHistoryRail } from './node-history.tsx'
+import { hasDownstreamRunnableNodes } from './continuation.ts'
 import { useMediaImport } from './media-import.ts'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import {
@@ -12,6 +14,7 @@ import {
   getNodesBounds,
   Position,
   ViewportPortal,
+  useViewport,
   getViewportForBounds,
   type Connection,
   type EdgeChange,
@@ -113,6 +116,17 @@ export interface CanvasGenerationBridge {
   selectOutput?(canvasId: CanvasId, nodeId: NodeId, selected: SelectedOutput | null): Promise<void>
   nodeRunStates?(canvasId: CanvasId): Promise<readonly CanvasNodeRunStateUpdate[]>
   followRuns?(canvasId: CanvasId, signal: AbortSignal): AsyncIterable<CanvasNodeRunStateUpdate>
+}
+
+function SelectionBounds({ nodes }: { nodes: Card[] }) {
+  const viewport = useViewport()
+  const bounds = getNodesBounds(nodes)
+  return <div className={css.selectionBounds} data-selection-bounds aria-hidden="true" style={{
+    left: bounds.x * viewport.zoom + viewport.x - 18,
+    top: bounds.y * viewport.zoom + viewport.y - 18,
+    width: bounds.width * viewport.zoom + 36,
+    height: bounds.height * viewport.zoom + 36,
+  }} />
 }
 
 const mapStyle = { width: 260, height: 160, right: 'var(--viewport-right)', bottom: 'var(--map-bottom)', margin: 0 }
@@ -368,6 +382,20 @@ export function Surface({
 
   const [preview, setPreview] = useState(false)
   const [pendingSelection, setPendingSelection] = useState<{ nodeId: string; seq: number }>()
+  const [historyId, setHistoryId] = useState<NodeId>()
+  const [marquee, setMarquee] = useState(false)
+  const [hoveredUpload, setHoveredUpload] = useState<NodeId>()
+  const [audio, setAudio] = useState<{ title: string; mediaId: MediaObjectId }>()
+  const audioDialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => { if (audio) audioDialog.current?.showModal() }, [audio])
+  const hoverTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const enterUpload = useCallback(() => { clearTimeout(hoverTimer.current) }, [])
+  const leaveUpload = useCallback(() => {
+    clearTimeout(hoverTimer.current)
+    hoverTimer.current = setTimeout(() => setHoveredUpload(undefined), 180)
+  }, [])
+  useEffect(() => () => clearTimeout(hoverTimer.current), [])
+  const replacement = useRef<HTMLInputElement>(null)
   const [runSlot, setRunSlot] = useState<HTMLSpanElement | null>(null)
   const [clipboard] = useState(createNodeClipboard)
   const [copied, setCopied] = useState(false)
@@ -439,6 +467,9 @@ export function Surface({
     setAddMenu(undefined)
     setPreview(false)
     setAssetTarget(undefined)
+    setHoveredUpload(undefined)
+    setAudio(undefined)
+    setHistoryId(undefined)
     setSavedMedia(new Set())
     setCollapsedGroupIds(new Set())
     setGroupLayoutMetrics(new Map())
@@ -1418,16 +1449,20 @@ export function Surface({
     void edit({ op: 'remove_nodes', nodeIds })
   }, [focusPane, edit])
 
-  const toolbarActions = useMemo(() => ({
-    copy: () => { copyNodes(selectedNodes, false) },
-    duplicate: () => { copyNodes(selectedNodes, true) },
-    remove: () => { removeNodes(removableIds(selectedNodes)) },
-    detach: () => {
-      if (!selectedId) return
-      focusPane()
-      void edit({ op: 'detach', nodeId: selectedId })
-    },
-  }), [copyNodes, edit, focusPane, removeNodes, selectedId, selectedNodes])
+  const historyOpen = Boolean(historyId && historyId === selectedId && !preview)
+  useEffect(() => { setHistoryId(undefined) }, [selectedId, preview])
+  const closeHistory = useCallback(() => setHistoryId(undefined), [])
+  const selectHistory = useCallback(async (selected: SelectedOutput | null, prompt?: string) => {
+    if (!selectedNode || !('mediaView' in selectedNode.data)) return
+    const { data, id } = selectedNode
+    if (selected && prompt !== undefined && resolvedOnChangeNode) {
+      resolvedOnChangeNode(id, { ...data, prompt, mediaView: { ...data.mediaView, selected } })
+      await pendingEdits.flush(id)
+    } else {
+      await pendingEdits.flush(id)
+      await effectiveFlows?.selectOutput?.({ nodeId: id, selected })
+    }
+  }, [selectedNode, effectiveFlows, pendingEdits, resolvedOnChangeNode])
 
   const contextIncludesSelection = Boolean(
     contextMenu && selectedNodes.length > 1 && selectedNodes.some(node => node.id === contextMenu.node.id),
@@ -1502,10 +1537,12 @@ export function Surface({
   // React Flow clears selection before the first marquee update. Keep the original ids until release.
   const marqueeBase = useRef<ReadonlySet<string> | null>(null)
   const startMarquee = useCallback((event: ReactMouseEvent) => {
+    setMarquee(true)
     marqueeBase.current = event.metaKey || event.ctrlKey || event.shiftKey
       ? new Set(selectedNodes.map(node => node.id)) : null
   }, [selectedNodes])
   const finishMarquee = useCallback(() => {
+    setMarquee(false)
     const base = marqueeBase.current
     marqueeBase.current = null
     if (base?.size) setGraph(current => current && {
@@ -1545,6 +1582,56 @@ export function Surface({
     edit({ op: 'add_node', node: { nodeType: 'local_upload', title: media.name?.slice(0, 200) || t('addLocalUpload'), media }, x, y }),
   focusPane, registry.get('local_upload')?.defaultSize)
   const disabled = blocked || mediaImport.state === 'uploading'
+  const hoverNode = useCallback((_: ReactMouseEvent, card: Card) => {
+    if (card.data.nodeType !== 'local_upload') return
+    enterUpload()
+    setHoveredUpload(card.data.nodeId)
+  }, [enterUpload])
+  const toolbarNode = hoveredUpload ? effectiveGetNode(hoveredUpload) ?? selectedNode : selectedNode
+  const toolbarMedia = toolbarNode && nodeMedia(toolbarNode)
+  const toolbarActions = {
+    enter: enterUpload, leave: leaveUpload, historyOpen,
+    history: () => setHistoryId(historyOpen ? undefined : selectedId),
+    detach: () => {
+      if (!toolbarNode) return
+      focusPane()
+      void edit({ op: 'detach', nodeId: toolbarNode.id })
+    },
+    fullscreen: () => {
+      if (!toolbarMedia?.mediaId || !toolbarMedia.kind) return
+      const { mediaId, kind, title } = toolbarMedia
+      if (kind === 'audio') setAudio({ title, mediaId })
+      else actions.openMedia?.({ source: 'canvas', items: [{ mediaId, title, kind,
+        ...(kind === 'video' && { posterSrc: urlFor(mediaId, 'poster') }) }], index: 0 })
+    },
+    replace: () => {
+      if (!toolbarNode || !replacement.current) return
+      replacement.current.dataset.node = toolbarNode.id
+      const connected = mirror?.listEdges().some(edge => edge.source === toolbarNode.id)
+      replacement.current.accept = connected && toolbarMedia?.kind ? toolbarMedia.kind + '/*' : 'image/*,video/*,audio/*'
+      replacement.current.click()
+    },
+    save: () => {
+      if (toolbarMedia?.mediaId) setAssetTarget({ mediaId: toolbarMedia.mediaId, title: toolbarMedia.title })
+    },
+    saved: Boolean(toolbarMedia?.mediaId && savedMedia.has(toolbarMedia.mediaId)),
+    canSave: Boolean(generation?.assets && toolbarMedia?.mediaId && toolbarMedia.kind === 'image'),
+  }
+  const groupActions = {
+    fit: () => {
+      if (!selectedId) return
+      if (collapsedGroupIds.has(selectedId)) toggleGroupCollapse(selectedId)
+      requestAnimationFrame(() => { void flow.current?.fitView({ nodes: [{ id: selectedId }], padding: 0.2, maxZoom: 1 }) })
+    },
+    changeMode: (kind: CanvasGroupKind) => {
+      if (!selectedId || disabled || !generation?.changeGroupMode) return
+      setSaving(true)
+      setFailed(false)
+      void generation.changeGroupMode(canvasId, selectedId, kind).then(result => {
+        if (activeCanvasRef.current === canvasId) setPendingSelection(result)
+      }, () => { setFailed(true) }).finally(() => setSaving(false))
+    },
+  }
   const createImage = (point = flowPoint()) => {
     if (!point || disabled) return
     const { w, h } = registry.get('image_generation')?.defaultSize ?? nodeSizes.image_generation
@@ -1701,6 +1788,11 @@ export function Surface({
       if (disabled || preview || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey) return
       const key = event.key.toLowerCase()
       const modifier = event.ctrlKey || event.metaKey
+      if (key === 'escape' && historyOpen && !contextMenu && !addMenu) {
+        event.preventDefault()
+        closeHistory()
+        return
+      }
       if (key === 'escape' && !contextMenu && !addMenu && ownsShortcut(event.target) && selectedNodes.length) {
         event.preventDefault()
         event.stopPropagation()
@@ -1744,7 +1836,20 @@ export function Surface({
       event.currentTarget.value = ''
       void mediaImport.ingest(files, undefined, !event.currentTarget.multiple)
     }} />
-    <RunSlot.Provider value={selectedNode && runSlot ? { id: selectedNode.id, element: runSlot, disabled } : null}>
+    <input hidden type="file" ref={replacement} onChange={event => {
+      const file = event.currentTarget.files?.[0]
+      const target = effectiveGetNode(event.currentTarget.dataset.node ?? '')
+      event.currentTarget.value = ''
+      const replace = generation?.replaceUpload
+      if (file && target && replace) void mediaImport.ingest([file], undefined, false, async media => {
+        await replace(canvasId, target.id, media)
+      })
+    }} />
+    {audio && <dialog ref={audioDialog} className={css.audioViewer} aria-label={audio.title} onClose={() => setAudio(undefined)}>
+      <button type="button" onClick={() => audioDialog.current?.close()}>{t('close')}</button>
+      <audio aria-label={audio.title} src={urlFor(audio.mediaId)} controls autoPlay />
+    </dialog>}
+    <RunSlot.Provider value={selectedNode && runSlot ? { id: selectedNode.id, element: runSlot, disabled, ...groupActions } : null}>
     {projectedGraph && nodeContext && <CanvasNodeProvider value={nodeContext}>
       <CanvasEdgeProvider value={edgeContext}>
         <ReactFlow<Card, CanvasFlowEdge> defaultViewport={initial} nodes={overview ? [] : projectedGraph.nodes} edges={overview ? [] : projectedGraph.edges}
@@ -1763,6 +1868,7 @@ export function Surface({
           zoomOnDoubleClick={false}
           onPaneContextMenu={openAddMenu} onNodeContextMenu={openNodeContextMenu}
           onSelectionContextMenu={openSelectionMenu}
+          onNodeMouseEnter={hoverNode} onNodeMouseLeave={leaveUpload}
           onNodeDragStop={focusPane} onMoveStart={closeContextMenu}
           onPaneClick={onPaneClick}>
           {addMenu?.drop && <ViewportPortal>
@@ -1774,8 +1880,9 @@ export function Surface({
             className={css.miniMap} nodeColor={miniMapColor}
             maskColor="color-mix(in srgb, var(--dsw-alias-bg-l2) 65%, transparent)" />}
           {overview && <Overview onSelect={selectNodes} nodes={visibleProjectedNodes} edges={visibleProjectedEdges} />}
-          {!overview && !preview && !contextMenu && !addMenu && selectedNode && selectedNodes.length === 1 &&
-            <CanvasNodeToolbar node={selectedNode} t={t} urlFor={urlFor} disabled={disabled} runSlot={setRunSlot}
+          {!marquee && selectedNodes.length > 1 && <SelectionBounds nodes={selectedNodes} />}
+          {!overview && !preview && !contextMenu && !addMenu && toolbarNode && selectedNodes.length <= 1 &&
+            <CanvasNodeToolbar node={toolbarNode} t={t} disabled={disabled} runSlot={setRunSlot}
               {...toolbarActions} />}
         </ReactFlow>
       </CanvasEdgeProvider>
@@ -1983,9 +2090,13 @@ export function Surface({
         <button type="button" onClick={() => { setReferenceFailed(false) }}>{t('close')}</button>
       </div>
     )}
-    {SelectedInspector && selectedNode && <div className={css.surfaceInspector} data-canvas-inspector>
+    {historyOpen && selectedNode && <NodeHistoryRail key={selectedNode.id} node={selectedNode} canvasId={canvasId}
+      runtime={selectedRuntime} load={generation?.nodeHistory} select={selectHistory} close={closeHistory}
+      disabled={disabled} t={t} urlFor={urlFor} />}
+    {SelectedInspector && selectedNode && <div style={historyOpen ? { display: 'none' } : undefined} className={css.surfaceInspector} data-canvas-inspector>
       <SelectedInspector
         key={selectedNode.id}
+        hasDownstream={Boolean(mirror && hasDownstreamRunnableNodes(selectedNode.id, effectiveGetNode, mirror.listEdges()))}
         id={selectedNode.id}
         node={selectedNode}
         urlFor={urlFor}
