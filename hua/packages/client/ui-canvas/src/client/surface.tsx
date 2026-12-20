@@ -73,7 +73,7 @@ import { synchronize, type Actions, type ConversationLocateTarget } from './sync
 import { Overview } from './overview.tsx'
 import { getFlowPerformancePolicy } from './flow-performance-policy.ts'
 import { ViewportControls } from './viewport-controls.tsx'
-import { nodeSize, nodeSizes } from './node-size.ts'
+import { nodeSizes } from './node-size.ts'
 import css from './surface.module.css'
 
 /** Host-backed bridge for loading generation models, editing nodes and running flows from the real canvas slot. */
@@ -1522,11 +1522,9 @@ export function Surface({
     }
     return center
   }, [graph, registry])
-  const mediaImport = useMediaImport(canvasId, blocked || preview, flowPoint, async (media, point) => {
-    const { w, h } = nodeSize({ nodeType: 'local_upload', media }, registry.get('local_upload')?.defaultSize)
-    return edit({ op: 'add_node', node: { nodeType: 'local_upload', title: media.name?.slice(0, 200) || t('addLocalUpload'), media },
-      x: point.x - w / 2, y: point.y - h / 2 })
-  }, focusPane)
+  const mediaImport = useMediaImport(canvasId, blocked || preview, flowPoint, (media, { x, y }) =>
+    edit({ op: 'add_node', node: { nodeType: 'local_upload', title: media.name?.slice(0, 200) || t('addLocalUpload'), media }, x, y }),
+  focusPane, registry.get('local_upload')?.defaultSize)
   const disabled = blocked || mediaImport.state === 'uploading'
   const createImage = (point = flowPoint()) => {
     if (!point || disabled) return
