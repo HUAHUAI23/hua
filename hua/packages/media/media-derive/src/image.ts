@@ -32,6 +32,39 @@ const worker = `
   process.stdout.write(Buffer.isBuffer(result) ? result.toString('base64') : JSON.stringify(result))
 `
 
+// Keep one native decoder active per Host runtime, including while a cancelled child exits.
+const queues = new WeakMap<ImageRuntime, Set<() => void>>()
+
+async function acquireDecoder(runtime: ImageRuntime, signal: AbortSignal) {
+  const queue = queues.get(runtime)
+  if (!queue) {
+    queues.set(runtime, new Set())
+    return
+  }
+  const ready = Promise.withResolvers<void>()
+  const cancel = () => {
+    if (queue.delete(ready.resolve)) ready.reject(signal.reason)
+  }
+  queue.add(ready.resolve)
+  signal.addEventListener('abort', cancel, { once: true })
+  try {
+    await ready.promise
+  } finally {
+    signal.removeEventListener('abort', cancel)
+  }
+}
+
+function releaseDecoder(runtime: ImageRuntime) {
+  const queue = queues.get(runtime)
+  const next = queue?.values().next().value
+  if (queue && next) {
+    queue.delete(next)
+    next()
+  } else {
+    queues.delete(runtime)
+  }
+}
+
 /** Caller supplies the import or derivation deadline. Never load libvips in the Electron Host. */
 export function processImage(runtime: ImageRuntime | undefined, input: string | Uint8Array,
   operation: ThumbnailOptions, signal: AbortSignal): Promise<Buffer>
@@ -44,6 +77,16 @@ export async function processImage(runtime: ImageRuntime | undefined, input: str
     if (process.versions.electron) throw new Error('Image subprocess unavailable')
     return decodeImage(input, operation)
   }
+  await acquireDecoder(runtime, signal)
+  try {
+    signal.throwIfAborted()
+    return await runDecoder(runtime, input, operation, signal)
+  } finally {
+    releaseDecoder(runtime)
+  }
+}
+
+async function runDecoder(runtime: ImageRuntime, input: string | Uint8Array, operation: Operation, signal: AbortSignal) {
   // Development launchers supply plain Node. Packaged macOS/Windows ship only Electron's Node mode.
   const node = process.env.HUA_IMAGE_NODE
   const bundled = !node && process.platform !== 'linux' && !!process.versions.electron
