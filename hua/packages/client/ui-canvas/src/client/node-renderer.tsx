@@ -133,15 +133,15 @@ function UploadCard({ node, selected, urlFor, onOpenMedia, t }: CanvasNodeUiProp
         {failed === media.mediaObjectId ? <span role="status">{t('previewFailed')}</span>
           : media.kind === 'audio'
             ? <audio className="nodrag nopan nowheel" aria-label={title} controls preload="metadata" src={urlFor(media.mediaObjectId)}
-                onError={() => setFailed(media.mediaObjectId)} />
+                onError={() => { setFailed(media.mediaObjectId) }} />
             : <button type="button" aria-label={title} className={css.thumbButton} onClick={event => {
                 event.stopPropagation()
                 onOpenMedia?.({ items: [{ mediaId: media.mediaObjectId, kind: media.kind === 'video' ? 'video' : 'image', title }], index: 0, source: 'canvas' })
               }}>
                 {media.kind === 'video' ? <>
-                  <video muted playsInline preload="metadata" src={urlFor(media.mediaObjectId)} onError={() => setFailed(media.mediaObjectId)} />
+                  <video muted playsInline preload="metadata" src={urlFor(media.mediaObjectId)} onError={() => { setFailed(media.mediaObjectId) }} />
                   <span className={css.play}><IconPlayOutlineRegular size={18} aria-hidden="true" /></span>
-                </> : <img src={urlFor(media.mediaObjectId, 'thumb')} alt={title} draggable={false} onError={() => setFailed(media.mediaObjectId)} />}
+                </> : <img src={urlFor(media.mediaObjectId, 'thumb')} alt={title} draggable={false} onError={() => { setFailed(media.mediaObjectId) }} />}
               </button>}
       </div>
       <footer className={css.uploadCaption}>
@@ -165,7 +165,7 @@ function ImageCard({ node, selected, t, urlFor, onOpenMedia }: CanvasNodeUiProps
   if (data.nodeType !== 'image_generation') return null
   const mediaId = resolveVideoMediaId(data.mediaView)
   const image = mediaId && <img className={css.videoPoster} src={urlFor(mediaId)} alt={data.title}
-    draggable={false} onError={() => setFailed(mediaId)} />
+    draggable={false} onError={() => { setFailed(mediaId) }} />
   return <article className={`${css.card} ${css.mediaCard}`} data-node-type={data.nodeType} data-selected={selected}>
     <header className={css.mediaHeader}>
       <strong title={data.title}>{data.title}</strong>

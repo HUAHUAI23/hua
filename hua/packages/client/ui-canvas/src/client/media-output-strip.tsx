@@ -12,13 +12,12 @@ export function MediaOutputStrip({ id, mediaView, video, flows, t, urlFor }: Pic
   const [state, setState] = useState<'idle' | 'pending' | 'failed'>('idle')
   const { versions, selected } = mediaView
   const version = selected ? versions.find(item => item.taskId === selected.taskId) : versions.at(-1)
-  const selectOutput = flows?.selectOutput
-  if (!version || version.mediaIds.length < 2 || !selectOutput) return null
+  if (!version || version.mediaIds.length < 2 || !flows?.selectOutput) return null
   const { taskId } = version
   async function select(index: number) {
     setState('pending')
     try {
-      await selectOutput?.({ nodeId: id, selected: { taskId, index } })
+      await flows?.selectOutput?.({ nodeId: id, selected: { taskId, index } })
       setState('idle')
     } catch {
       setState('failed')
