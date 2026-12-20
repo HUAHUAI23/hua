@@ -223,3 +223,48 @@ it('按完整引用替换本镜的清单和提示词，保留相似名称', asyn
   view.unmount()
   confirm.mockRestore()
 })
+
+it('新运行清除旧差异并忽略迟到的比较，只采纳和编译重新确认的镜头', async () => {
+  const { panel, api } = fixture()
+  const base = await api.readEditor('ref')
+  const run = { id: 'A', state: 'succeeded' as const, done: 1, total: 1, seq: 2, unknownSpend: false }
+  const a = base.shots[0]!
+  const b = { ...a, shotId: ShotIdSchema.parse('R3'), videoPrompt: '新候选' }
+  type Run = NonNullable<typeof base.runId>
+  api.read.mockResolvedValue({ run, shots: [], limitations: [] })
+  api.readEditor.mockResolvedValue({ ...base, source: 'candidate', runId: brandString<Run>('A') })
+  const old = { shots: [a], changes: [{ shotId: a.shotId, after: a }] }
+  const late = Promise.withResolvers<typeof old>()
+  api.compare.mockResolvedValueOnce(old).mockReturnValueOnce(late.promise)
+  const view = render(panel)
+  fireEvent.click(await view.findByText(zh.changes))
+  await view.findByText(zh.save)
+  fireEvent.click(view.getByText(zh.changes))
+  api.read.mockResolvedValue({ run: { ...run, id: 'B', state: 'running', seq: 1, done: 0 }, shots: [], limitations: [] })
+  api.readEditor.mockResolvedValue({ ...base, shots: [] })
+  fireEvent.click(view.getByText(zh.reference_sample))
+  await view.findByText(zh.empty)
+  api.read.mockResolvedValue({ run: { ...run, id: 'B' }, shots: [], limitations: [] })
+  api.readEditor.mockResolvedValue({ ...base, source: 'candidate', runId: brandString<Run>('B'), shots: [b] })
+  fireEvent.click(view.getByText(zh.cancel))
+  await view.findByDisplayValue('新候选')
+  await act(async () => { late.resolve(old) })
+  expect(view.queryByText(zh.save)).toBeNull()
+  expect(view.queryByText(/手动改稿/)).toBeNull()
+  api.compare.mockResolvedValue({ shots: [b], changes: [{ shotId: b.shotId, after: b }] })
+  api.save.mockResolvedValue(4)
+  fireEvent.click(view.getByText(zh.changes))
+  await view.findByText(/视频提示词 · 新候选/)
+  fireEvent.click(view.getByText(zh.save))
+  fireEvent.click(await view.findByText('R3'))
+  const edits = [{ kind: 'adopt', runId: 'B', shotId: 'R3' }]
+  expect(api.compare).toHaveBeenLastCalledWith('ref', 3, edits)
+  expect(api.save).toHaveBeenCalledWith('ref', 3, edits)
+  api.quoteCompile.mockResolvedValue({ amount: 2, currency: 'CNY', metrics: {} })
+  fireEvent.change(view.getByLabelText(zh.videoModel), { target: { value: 'video' } })
+  fireEvent.click(view.getByText(zh.quoteCompile))
+  await view.findByText(zh.authorize)
+  expect(api.quoteCompile.mock.calls[0]![0].intent).toMatchObject({
+    storyboard: { version: 4 }, shotIds: ['R3'], edits: [{ shotId: 'R3', body: '新候选' }],
+  })
+})

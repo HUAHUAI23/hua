@@ -2,7 +2,7 @@
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { extractReferences, ReferenceTokenSchema } from '@hua/contracts'
 import type { Comparison, EditorDraft, PanelEdit } from '@hua/reference-video-local/types'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Connection } from './actions.ts'
 import { Compile } from './compile.tsx'
 import css from './card.module.css'
@@ -45,7 +45,9 @@ function replaceToken(shot: Shot, from: string, to: string): Patch {
 
 export function Editor({ api, id, run, t, target, seek, disabled }: Props) {
   const [draft, setDraft] = useState(() => target.drafts?.get(id))
-  const [preview, compare] = useState<Comparison>()
+  const generation = useRef(0)
+  const [compared, compare] = useState<{ draft: Draft; result: Comparison }>()
+  const preview = compared && compared.draft === draft ? compared.result : undefined
   const [latest, conflict] = useState<EditorDraft>()
   const [busy, pending] = useState(false)
   const [error, fail] = useState(false)
@@ -55,6 +57,12 @@ export function Editor({ api, id, run, t, target, seek, disabled }: Props) {
   useEffect(() => {
     let active = true
     if (!target.drafts?.has(id)) {
+      generation.current++
+      setDraft(undefined)
+      compare(undefined)
+      conflict(undefined)
+      pending(false)
+      fail(false)
       void api.readEditor(id).then(value => {
         if (active && !target.drafts?.has(id)) { setDraft(initial(value)); fail(false) }
       }, () => { if (active) fail(true) })
@@ -88,27 +96,34 @@ export function Editor({ api, id, run, t, target, seek, disabled }: Props) {
     fail(false)
   }
   async function submit(op?: PanelEdit | 'save') {
+    if (!draft || (op === 'save' && !preview)) return
+    const request = generation.current
     pending(true)
     fail(false)
     try {
       if (op === 'save' && preview) {
         const version = await api.save(id, base.version, edits)
+        if (request !== generation.current) return
         target.drafts?.delete(id)
         setDraft(initial({ source: 'document', version, documentId: base.documentId, shots: preview.shots }))
         compare(undefined)
       } else {
         const next = op && op !== 'save' ? [...edits, op] : edits
         const result = await api.compare(id, base.version, next)
-        if (op) change({ base, shots: result.shots, edits: next })
-        compare(result)
+        if (request !== generation.current) return
+        const checked = op ? { base, shots: result.shots, edits: next } : draft
+        if (op) change(checked)
+        compare({ draft: checked, result })
       }
     } catch {
+      if (request !== generation.current) return
       try {
         const current = await api.readEditor(id)
+        if (request !== generation.current) return
         if (current.version !== base.version) conflict(current)
         else fail(true)
-      } catch { fail(true) }
-    } finally { pending(false) }
+      } catch { if (request === generation.current) fail(true) }
+    } finally { if (request === generation.current) pending(false) }
   }
   function summary(shot: Shot) {
     return <div key={shot.shotId}><strong>{shot.shotId} · {shot.startMs}–{shot.endMs} ms</strong>
