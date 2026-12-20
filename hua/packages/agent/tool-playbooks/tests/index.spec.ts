@@ -14,7 +14,7 @@ it('项目画布回执保留核验过的来源，模型摘要不含导航字段'
 })
 
 it('分页返回方法、集与位置，缺稿时交接只报告阻塞位置', async () => {
-  const { invoke, create } = await host()
+  const { invoke, create, service, scope } = await host()
   const { result, methodId, scriptId, step } = await create()
   expect(result).toMatchObject({ isError: false, meta: { schema: 'hua.playbook.v1', tool: 'playbook_create', scriptId, revision: 1 } })
   const detail = await invoke('read', { view: 'method', id: methodId })
@@ -22,8 +22,10 @@ it('分页返回方法、集与位置，缺稿时交接只报告阻塞位置', a
   expect(JSON.stringify(detail)).not.toContain('PRIVATE')
   await invoke('publish', method)
   const list = await invoke('read', { view: 'methods', limit: 1 })
-  const { next } = JSON.parse(list.content[0]?.type === 'text' ? list.content[0].text : '{}')
-  expect(next).toMatchObject({ limit: 1, before: { id: expect.any(String) } })
+  const { next } = service.listMethods(scope, { limit: 1 })
+  expect(next?.before?.id).toBeTypeOf('string')
+  const page: unknown = JSON.parse(list.content[0]?.type === 'text' ? list.content[0].text : '{}')
+  expect(page).toHaveProperty('next', next)
   expect(await invoke('read', { view: 'methods', ...next })).toMatchObject({ value: { items: [{ id: methodId }] } })
   expect(await invoke('read', { view: 'episodes', id: scriptId, offset: 1 })).toMatchObject({ value: { items: [{ episode: 2 }] } })
   expect(await invoke('read', { view: 'script', id: scriptId })).toMatchObject({ value: { position: step.position, actions: ['estimate'] } })
@@ -74,12 +76,14 @@ it('采纳与手改分别确认，重读和交接不能把历史摘要替换成�
   const { scriptId, step } = await create()
   const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
   const started = await invoke('run', { ...step, requestId: 'first' })
+  const { id: runId, jobId, chainRunId } = service.read(scriptId).activeRun!
+  expect(jobId).toBeTypeOf('string')
+  expect(chainRunId).toBeTypeOf('string')
   expect(started).toMatchObject({ isError: false, meta: {
     scope: { kind: 'canvas', id: canvasId }, canvasId,
-    status: 'running', estimate: { amount: 2, currency: 'CNY' }, jobId: expect.any(String), chainRunId: expect.any(String),
+    status: 'running', estimate: { amount: 2, currency: 'CNY' }, jobId, chainRunId,
   } })
   expect(getPlaybookToolAccess()).toBeUndefined()
-  const runId = service.read(scriptId).activeRun!.id
   await vi.waitFor(async () => {
     expect(await invoke('reconcile', { runId })).toMatchObject({ meta: { status: 'awaiting_checkpoint' } })
   })

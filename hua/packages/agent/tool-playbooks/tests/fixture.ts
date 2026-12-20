@@ -96,7 +96,7 @@ export async function host(projectId?: ProjectId) {
   let seq = 0
   const invoke = (name: string, args: object) => executeModelToolFixture(ctx, {
     agent, name: 'playbook_' + name, arguments: args,
-    callId: ToolCallId('call-' + ++seq), signal: new AbortController().signal,
+    callId: ToolCallId(`call-${++seq}`), signal: new AbortController().signal,
   })
   const create = async () => {
     await invoke('publish', method)

@@ -291,7 +291,7 @@ function registerCards(ctx: Context): void {
     for (const refresh of resetListeners) refresh()
   })
   const actions: Actions = {
-    openPlaybook: target => ctx.emit('hua/playbooks/navigate', target),
+    openPlaybook: target => { ctx.emit('hua/playbooks/navigate', target) },
     tasks,
     flows,
     canUndo: (canvasId, callId) => ctx.remote.canvas.canUndoAgentCall({ canvasId }, callId),

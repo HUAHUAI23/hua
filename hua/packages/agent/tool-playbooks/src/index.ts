@@ -130,22 +130,22 @@ function register(ctx: Context): void {
     parameters: runInput, output: output('playbook_run'),
     hua: {
       kind: 'job', sideEffect: 'spend', requires: ['canvas', 'playbooks'],
-      async estimate(args, exec) {
+      estimate(args, exec) {
         const snapshot = estimate(ctx, args, exec)
         const prior = quotes.get(exec)
         if (prior && !isDeepStrictEqual(prior, snapshot)) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
         quotes.set(exec, snapshot)
-        return structuredClone(snapshot.quote.ceiling)
+        return Promise.resolve(structuredClone(snapshot.quote.ceiling))
       },
-      async approvalDetails(_args, exec) {
+      approvalDetails(_args, exec) {
         const snapshot = quotes.get(exec)
         if (!snapshot) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
         const { scriptId, expectedRevision, stageId, stepId, episode } = snapshot.quote.step
-        const target = `作品 ${scriptId} r${expectedRevision} · ${stageId}/${stepId} · ${episode === null ? '全剧' : '第' + episode + '集'}`
-        return { target, quotaSource: snapshot.quotaSource, snapshot }
+        const target = `作品 ${scriptId} r${expectedRevision} · ${stageId}/${stepId} · ${episode === null ? '全剧' : `第${episode}集`}`
+        return Promise.resolve({ target, quotaSource: snapshot.quotaSource, snapshot })
       },
     },
-    async execute(args, exec) {
+    execute(args, exec) {
       const granted = quotes.get(exec)
       quotes.delete(exec)
       try {
@@ -154,7 +154,10 @@ function register(ctx: Context): void {
         exec.signal.throwIfAborted()
         const result = withAccess(access, () => ctx.playbooks.run(quote.step, quote.id, requestId), quote)
         if (result.state === 'running' || result.state === 'queued') exec.concludeTurn()
-        return { ...running(result), scope: access.scope, canvasId: access.canvasId, estimate: { amount: quote.ceiling.amount, currency: quote.ceiling.currency } }
+        return Promise.resolve({
+          ...running(result), scope: access.scope, canvasId: access.canvasId,
+          estimate: { amount: quote.ceiling.amount, currency: quote.ceiling.currency },
+        })
       } catch (error) {
         if (exec.signal.aborted) throw error
         failure(error)

@@ -722,7 +722,7 @@ it.each(['Outdated inputs', 'Checkpoints', 'Input changes'])('opens the recorded
   const second = { id: canvasId, title: 'Canvas B', projectId: scope.id, sessionId: SessionId('canvas-b') }
   const list = vi.fn(async () => ({ ok: true, value: { items: [] } }))
   const watch = vi.fn(async function* () {})
-  const read = vi.fn(async (id: string, focus = { ...position, episode: 2 }) => ({
+  const read = vi.fn(async (id: string, focus: typeof position = { ...position, episode: 2 }) => ({
     ok: true,
     value: {
       id, scope, focus, title: 'Two episodes', revision: 2, source: { version: 1 },
@@ -741,7 +741,7 @@ it.each(['Outdated inputs', 'Checkpoints', 'Input changes'])('opens the recorded
   const workspace = await view.findByTestId('playbooks-scope-select')
   expect(workspace).toHaveProperty('value', first.id)
   const refs = (id: SessionId) => runtime.sessions.retainInfo(id).getSnapshot().referenceCount
-  await waitFor(() => expect(refs(first.sessionId)).toBeGreaterThan(0))
+  await waitFor(() => { expect(refs(first.sessionId)).toBeGreaterThan(0) })
   const before = refs(second.sessionId)
   const card = (await view.findByText(`Writing · ${title}`)).closest('section')!
   expect(read).not.toHaveBeenCalled()
@@ -754,13 +754,13 @@ it.each(['Outdated inputs', 'Checkpoints', 'Input changes'])('opens the recorded
   expect(read).toHaveBeenNthCalledWith(1, scriptId, position)
   expect(episode).toHaveProperty('value', '1')
   expect(view.getByRole('button', { name: 'Write' }).getAttribute('aria-current')).toBe('step')
-  await waitFor(() => expect(refs(second.sessionId)).toBe(before + 1))
+  await waitFor(() => { expect(refs(second.sessionId)).toBe(before + 1) })
   expect(refs(first.sessionId)).toBe(0)
 
   fireEvent.change(episode, { target: { value: '2' } })
-  await waitFor(() => expect(view.getByLabelText('Episode')).toHaveProperty('value', '2'))
+  await waitFor(() => { expect(view.getByLabelText('Episode')).toHaveProperty('value', '2') })
   fireEvent.click(card.querySelector('button')!)
-  await waitFor(() => expect(view.getByLabelText('Episode')).toHaveProperty('value', '1'))
+  await waitFor(() => { expect(view.getByLabelText('Episode')).toHaveProperty('value', '1') })
   expect(watch).toHaveBeenCalledTimes(1)
 })
 

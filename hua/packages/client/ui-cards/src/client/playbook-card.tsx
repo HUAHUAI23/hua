@@ -83,7 +83,7 @@ export function PlaybookCard({ meta, t, callId, actions }: Props) {
       </details>}
       <footer className={css.playbookActions}>
         {document && <button type="button" disabled={opening} onClick={() => { void open() }}>{t(opening ? 'locating' : 'openInEditor')}</button>}
-        {target && <button type="button" onClick={() => actions.openPlaybook(target)}>{t('plyOpen')}</button>}
+        {target && <button type="button" onClick={() => { actions.openPlaybook(target) }}>{t('plyOpen')}</button>}
       </footer>
       {failed && <p role="status">{t('documentUnavailable')}</p>}
     </section>
