@@ -472,7 +472,9 @@ test('从生图输出拖到空白处新建生视频，首帧连线与节点一�
 })
 
 test('视口导航支持框选、空格平移、小地图和键盘缩放', async () => {
-  await withApp(async ({ openCanvas, page }) => {
+  await withApp(async ({ openCanvas, page, resizeWindow }) => {
+    await resizeWindow(1440, 900)
+    const modifier = process.platform === 'darwin' ? '⌘' : 'Ctrl'
     await openCanvas()
     const pane = page.locator('.react-flow__pane')
     const nodes = page.locator('.react-flow__node-text')
@@ -521,9 +523,19 @@ test('视口导航支持框选、空格平移、小地图和键盘缩放', async
     await expect(percent).toHaveText('150%')
     await page.keyboard.press('Shift+f')
     await expect(percent).toHaveText(/^([1-9]?[0-9]|100)%$/)
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme })
+      await page.screenshot({ path: test.info().outputPath(colorScheme + '.png') })
+    }
     await page.getByRole('button', { name: /Keyboard shortcuts|快捷键说明/ }).click()
-    const guide = page.getByRole('dialog', { name: /Keyboard shortcuts|快捷键说明/ })
-    await expect(guide).toContainText('Shift + F')
+    const guide = page.getByRole('dialog', { name: /Shortcuts and canvas gestures|快捷键与画布操作/ })
+    await expect(guide.locator('h3')).toHaveCount(4)
+    await expect(guide.locator('dt')).toHaveCount(23)
+    await expect(guide.locator('kbd')).toHaveText([
+      'Space', modifier, modifier, '+', modifier, '−', '⇧', 'F',
+      modifier, '⇧', modifier, '⇧', modifier, 'Z', modifier, '⇧', 'Z',
+      'Backspace', 'Delete', 'Enter', '⇧', 'Enter', '/', 'Esc',
+    ])
     await page.screenshot({ path: test.info().outputPath('guide.png') })
     await page.keyboard.press('Escape')
     await expect(guide).toBeHidden()

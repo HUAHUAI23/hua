@@ -20,11 +20,56 @@ export function ViewportControls({ t, zoom, mapOpen, toggleMap, zoomIn, zoomOut,
   const [editing, setEditing] = useState(false)
   const percent = Math.round(zoom * 100)
   const cmd = navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl'
-  const shortcuts = [
-    [t('zoomIn'), cmd + ' +'], [t('zoomOut'), cmd + ' −'], [t('fit'), 'Shift + F'],
-    [t('pan'), 'Space + ' + t('drag')], [t('boxSelect'), t('dragBlank')],
-    [t('selectAllNodes'), cmd + ' A'], [t('deleteNodes'), 'Delete / Backspace'], [t('undoRemoval'), cmd + ' Z'],
+  const columns: Array<Array<{ title: string; rows: Array<{ action: string; keys?: string[]; text?: string }> }>> = [
+    [
+      {
+        rows: [
+          { action: t('keyboard_guide_move_pan_scroll'), text: t('keyboard_guide_move_pan_scroll_how') },
+          { action: t('keyboard_guide_move_pan_drag'), text: t('keyboard_guide_move_pan_drag_how') },
+          { action: t('keyboard_guide_move_pan_space'), keys: ['Space'], text: t('keyboard_guide_move_pan_space_how') },
+          { action: t('keyboard_guide_move_zoom_scroll'), keys: [cmd], text: t('keyboard_guide_move_zoom_scroll_how') },
+          { action: t('keyboard_guide_move_zoom_in'), keys: [cmd, '+'] },
+          { action: t('keyboard_guide_move_zoom_out'), keys: [cmd, '−'] },
+          { action: t('keyboard_guide_move_fit'), keys: ['⇧', 'F'] },
+          { action: t('keyboard_guide_move_zoom_exact'), text: t('keyboard_guide_move_zoom_exact_how') },
+        ],
+        title: t('keyboard_guide_group_move'),
+      },
+      {
+        rows: [
+          { action: t('keyboard_guide_select_open'), text: t('keyboard_guide_select_open_how') },
+          { action: t('keyboard_guide_select_box'), text: t('keyboard_guide_select_box_how') },
+          { action: t('keyboard_guide_select_add_box'), keys: [cmd, '|', '⇧'], text: t('keyboard_guide_select_add_box_how') },
+          { action: t('keyboard_guide_select_add_click'), keys: [cmd, '|', '⇧'], text: t('keyboard_guide_select_add_click_how') },
+          { action: t('keyboard_guide_select_clear'), text: t('keyboard_guide_select_clear_how') },
+        ],
+        title: t('keyboard_guide_group_select'),
+      },
+    ],
+    [
+      {
+        rows: [
+          { action: t('keyboard_guide_edit_undo'), keys: [cmd, 'Z'] },
+          { action: t('keyboard_guide_edit_redo'), keys: [cmd, '⇧', 'Z'] },
+          { action: t('keyboard_guide_edit_delete'), keys: ['Backspace', '|', 'Delete'] },
+          { action: t('keyboard_guide_edit_move'), text: t('keyboard_guide_edit_move_how') },
+          { action: t('keyboard_guide_edit_connect'), text: t('keyboard_guide_edit_connect_how') },
+          { action: t('keyboard_guide_edit_add'), text: t('keyboard_guide_edit_add_how') },
+        ],
+        title: t('keyboard_guide_group_edit'),
+      },
+      {
+        rows: [
+          { action: t('keyboard_guide_chat_send'), keys: ['Enter'] },
+          { action: t('keyboard_guide_chat_newline'), keys: ['⇧', 'Enter'] },
+          { action: t('keyboard_guide_chat_command'), keys: ['/'] },
+          { action: t('keyboard_guide_chat_escape'), keys: ['Esc'] },
+        ],
+        title: t('keyboard_guide_group_chat'),
+      },
+    ],
   ]
+
   function apply(value: number) {
     if (Number.isFinite(value)) zoomTo(Math.max(10, Math.min(300, value)) / 100)
     setEditing(false)
@@ -51,9 +96,23 @@ export function ViewportControls({ t, zoom, mapOpen, toggleMap, zoomIn, zoomOut,
     <button type="button" aria-label={t('zoomIn')} onClick={() => { zoomIn(); focusPane() }}>+</button>
     <button type="button" onClick={() => { fit(); focusPane() }}>{t('fit')}</button>
     <button type="button" onClick={() => guide.current?.showModal()}>{t('shortcuts')}</button>
-    <dialog ref={guide} className={css.guide} aria-label={t('shortcuts')} onClose={focusPane}>
-      <header><strong>{t('shortcuts')}</strong><button type="button" aria-label={t('close')} onClick={() => guide.current?.close()}>×</button></header>
-      {shortcuts.map(([action, keys]) => <div key={action}><span>{action}</span><kbd>{keys}</kbd></div>)}
+    <dialog ref={guide} className={css.guide} aria-label={t('keyboard_guide_title')}
+      aria-description={t('keyboard_guide_subtitle')} onClose={focusPane}>
+      <header><strong>{t('keyboard_guide_title')}</strong><button type="button" aria-label={t('close')} onClick={() => guide.current?.close()}>×</button></header>
+      <div className={css.guideBody}>
+        <div className={css.columns}>
+          {columns.map(column => <div key={column[0]?.title}>
+            {column.map(group => <section key={group.title}>
+              <h3>{group.title}</h3>
+              <dl>{group.rows.map(row => <div key={row.action}>
+                <dt>{row.action}</dt>
+                <dd>{row.keys?.map(key => key === '|' ? <span key={key}>/</span> : <kbd key={key}>{key}</kbd>)}{row.text}</dd>
+              </div>)}</dl>
+            </section>)}
+          </div>)}
+        </div>
+        <p>{t('keyboard_guide_note')}</p>
+      </div>
     </dialog>
   </div>
 }
