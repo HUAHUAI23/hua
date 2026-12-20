@@ -84,6 +84,38 @@ async function setup(runShots: readonly Shot[] = candidates) {
   return { ...fixture, database, doc, original: video, attach, outbox, refs, run }
 }
 
+it('修改返回页不影响后续读取，DOC 更新后按新版本读取', async () => {
+  const { ctx, service, doc, attach } = await setup()
+  const { referenceId } = attach()
+  const page = service.read(referenceId, { limit: 1 })
+  Object.assign(page.shots[0]!.frameMs, { 0: 99 })
+  expect(service.read(referenceId, { shotId: shots[0]!.shotId }).shots).toEqual([shots[0]])
+  ctx.documents.save(doc.id, writeStoryboard(candidates), { expectedVersion: 1, author: 'person' })
+  expect(service.read(referenceId, { limit: 1 })).toMatchObject({ version: 2, shots: [candidates[0]] })
+})
+
+it.runIf(process.env.HUA_REF_BENCH === '1')('500 镜 DOC 热缓存首屏 5 镜 Host P95 ≤ 100 ms', async () => {
+  const { ctx, service, doc, attach } = await setup()
+  const { referenceId } = attach()
+  const draft = Array.from({ length: 500 }, (_, i) => ({
+    ...shots[0]!, shotId: ShotIdSchema.parse('sh_' + String(i).padStart(4, '0')),
+    startMs: i * 4, endMs: i * 4 + 4, frameMs: [i * 4],
+  }))
+  ctx.documents.save(doc.id, writeStoryboard(draft), { expectedVersion: 1, author: 'person' })
+  const read = () => service.read(referenceId, { limit: 5 })
+  expect(read().nextCursor).toBeDefined()
+  const samples = Array.from({ length: 20 }, () => {
+    const start = performance.now()
+    const page = read()
+    const elapsed = performance.now() - start
+    expect(page.shots).toEqual(draft.slice(0, 5))
+    return elapsed
+  })
+  const readMs = samples.sort((a, b) => a - b)[18]!
+  console.info({ readMs })
+  expect(readMs).toBeLessThanOrEqual(100)
+})
+
 it('重复加载只迁移一次，同源复用，换源先解除，提交后通知并保留文档', async () => {
   const { ctx, database, service, doc, attach, original, changed, outbox, refs, plugin, video } = await setup()
   await plugin.dispose()
