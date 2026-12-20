@@ -184,8 +184,8 @@ it('rejects canvas home when the Host canvas list fails to load', async () => {
   expect(close).toHaveBeenCalledOnce()
 })
 
-it('rejects baseline DSH Local Build regardless of letter case', async () => {
-  const { close } = windowFixture([], { bodyText: 'DSH Local Build 0.2.3-alpha.4 Your canvases New canvas' })
+it.each(['DSH Local Build', 'DSH 本地构建', '登录 DeepSeek 账号', 'dSh'])('rejects upstream branding %s', async (copy) => {
+  const { close } = windowFixture([], { bodyText: `${copy} Your canvases New canvas` })
   await expect(smokeRenderer('Hua')).rejects.toThrow('baseline DSH page appeared instead of Hua')
   expect(close).toHaveBeenCalledOnce()
 })

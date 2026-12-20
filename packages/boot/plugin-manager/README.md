@@ -96,6 +96,7 @@ The CLI exposes `dsh plugin --profile <profile> version-exemptions`, `allow-vers
 | `fallbackRegistries` | `['https://registry.npmmirror.com/']` | Registries asked in turn, as http(s) URLs, while the one before is unreachable or holds no copy of the package; pnpm's own registry joins the order only while it names npm's own registry or one of these. |
 | `outputBytes` | `16384` | Maximum pnpm diagnostic bytes returned per operation; the full output remains in the returned log path. |
 | `lockWaitMs` | `120000` | Maximum time in milliseconds to acquire the profile write lock. |
+| `listOfficialBundlesByDefault` | `true` | Set to false to hide official offers in the GUI. Installed, enabled and running bundles remain manageable. |
 | `versionListLimit` | `20` | How many of the newest versions above the installed one a version listing reads and returns. |
 | `versionLookupConcurrency` | `4` | How many single-version registry lookups a version listing runs at once. |
 | `idleTimeoutMs` | `600000` | Maximum time in milliseconds a service package run may capture no output before the manager terminates it; a run with inherited descriptors (`dsh plugin`) is never bound. |

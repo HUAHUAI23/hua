@@ -35,7 +35,8 @@ export function CurrentVersionRow({ t, useChannel, unlock }: CurrentVersionRowPr
     if (unlock === undefined) return
     void unlock()
   }, [unlock])
-  const version = process.env.DSH_CLIENT_VERSION
+  const desktop = (globalThis as { dshDesktop?: { productVersion?: string } }).dshDesktop
+  const version = desktop?.productVersion ?? process.env.DSH_CLIENT_VERSION
   if (version === undefined) return null
   const state = snapshot.state
   const canUnlock = unlock !== undefined

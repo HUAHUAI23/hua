@@ -56,6 +56,8 @@ export { InvalidInstallSpecError, parseInstallSpec, pinnedGitOrigin, type Parsed
 
 /** The pnpm executable, registries, and limits for diagnostics, lookups and connection checks. */
 export interface Config {
+  /** Whether the GUI offers official bundles before the profile installs or enables them. */
+  listOfficialBundlesByDefault?: boolean
   /** The pnpm executable name or path; resolved through `PATH` like the `dsh plugin` command. */
   pnpmCommand?: string
   /** Maximum retained package-operation diagnostic bytes. */
@@ -327,6 +329,7 @@ declare module '@deepseek-ai/cordis' {
 export class PluginManager extends TypertRemoteService {
   static inject = ['loader', 'profileContext']
   static Config: z<Config> = z.object({
+    listOfficialBundlesByDefault: z.boolean().default(true),
     pnpmCommand: z.string().default('pnpm'),
     outputBytes: z.number().step(1).min(1).default(16384),
     lockWaitMs: z.number().step(1).min(0).default(120000),
@@ -353,6 +356,7 @@ export class PluginManager extends TypertRemoteService {
   private readonly ownerEntryId: string | undefined
   private readonly packageOperations = new Set<Promise<unknown>>()
   private readonly profile: ProfileContext
+  private readonly listOfficialBundlesByDefault: boolean
   private readonly outputBytes: number
   private readonly lockWaitMs: number
   private readonly inspectTimeoutMs: number
@@ -382,6 +386,7 @@ export class PluginManager extends TypertRemoteService {
     this.ownerContext = ctx
     this.profile = ctx.profileContext
     for (const name of this.profile.startedBundles) this.protectsManager(name)
+    this.listOfficialBundlesByDefault = (config as Required<Config>).listOfficialBundlesByDefault
     this.outputBytes = (config as Required<Config>).outputBytes
     this.lockWaitMs = (config as Required<Config>).lockWaitMs
     this.inspectTimeoutMs = (config as Required<Config>).inspectTimeoutMs
@@ -529,6 +534,7 @@ export class PluginManager extends TypertRemoteService {
   /** The `listBundles()` records, limited to `only` when given; each named record equals its full-listing record. */
   private listing(only?: ReadonlySet<string>): BundleInfo[] {
     return this.readBundles(only).map((bundle) => {
+      if (bundle.official && !this.listOfficialBundlesByDefault) bundle.listedByDefault = false
       const target = updateRefusal(bundle, bundle.name)
       return typeof target === 'string' ? bundle : { ...bundle, update: target.kind }
     })
