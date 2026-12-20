@@ -51,3 +51,4 @@
 .draft .preset { flex-basis: 100%; padding: 0; }
 .preset select { padding: 5px 8px; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l3); background: var(--dsw-alias-bg-base); color: inherit; }
 .preset small { color: var(--dsw-alias-label-secondary); }
+.draft textarea::placeholder { color: var(--dsw-alias-label-secondary); opacity: 1; }
