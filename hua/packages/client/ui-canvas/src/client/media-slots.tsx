@@ -58,9 +58,8 @@ export function useMediaSlots(
   const current = useRef({ data, remaining })
   current.current = { data, remaining }
   const visible = mediaSlotsForNodeType(type).filter(item => remaining.has(item.slot) || slots[item.slot]?.length)
-  const invalid = visible.some(item => (remaining.get(item.slot) ?? -1) < 0)
   const descriptor = visible.find(item => item.slot === selected) ?? visible.find(item => slots[item.slot]?.length) ?? visible[0]
-  if (!descriptor || !data) return { invalid, uploading, content: null, handlers: {} }
+  if (!descriptor || !data) return { uploading, content: null, handlers: {} }
 
   const { slot, kind } = descriptor
   const items = ordered(slots[slot])
@@ -232,5 +231,5 @@ export function useMediaSlots(
       </button>)}</div>
     </dialog>
   </div>
-  return { invalid, uploading, content, handlers, error }
+  return { uploading, content, handlers, error }
 }

@@ -3,11 +3,15 @@
 import { IconChevronDownOutlineRegular, IconLoadingOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ModelKeySchema, type CanvasNode, type SelectedOutput } from '@hua/contracts'
+import type { GenerationModelOption } from '../types.ts'
+import type { CanvasNode, SelectedOutput } from '@hua/contracts'
 import type { CanvasComposerProps, CanvasTranslate } from './node-registry.ts'
 import { isSettledNodeRunStatus } from './node-runtime.ts'
-import { ModelParamsForm, type GenerationNodeParams } from './model-params-form.tsx'
-import { evaluateGenerationRunReadiness, reconcileModelParams, type ModelParamValidationResult } from './model-params.ts'
+import { videoMediaRules } from '../model-media.ts'
+import { ModelControls, ModelPicker } from './model-toolbar.tsx'
+import type { GenerationNodeParams } from './model-params-form.tsx'
+import { generationReadiness, paramsForMedia, supportsNodeMedia } from './generation-readiness.ts'
+import { reconcileModelParams, type ModelParamValidationResult } from './model-params.ts'
 import { VersionGallery } from './version-gallery.tsx'
 import { useMediaSlots } from './media-slots.tsx'
 import css from './surface.module.css'
@@ -112,8 +116,9 @@ export function GenerationComposer(props: CanvasComposerProps) {
   const data: GenerationNodeData | null = node.data.nodeType === 'video_generation' || node.data.nodeType === 'image_generation'
     ? node.data
     : null
-  const dataRef = useRef(data)
-  dataRef.current = data
+  const continuation = props.edges?.some(edge => edge.target === id && edge.kind === 'continuation') ?? false
+  const dataRef = useRef({ data, continuation, nodes: props.nodes })
+  dataRef.current = { data, continuation, nodes: props.nodes }
   const isVideo = data?.nodeType === 'video_generation'
   const expectedKind = isVideo ? 'video' : 'image'
   const paramsSignature = useMemo(() => JSON.stringify(data?.params ?? {}), [data?.params])
@@ -150,17 +155,8 @@ export function GenerationComposer(props: CanvasComposerProps) {
     : null
 
   const readiness = useMemo(
-    () => (data
-      ? evaluateGenerationRunReadiness({
-        kind: expectedKind,
-        model: data.model,
-        prompt: data.prompt,
-        params: data.params,
-        models,
-        schemaValidation: activeSchemaValidation,
-      })
-      : null),
-    [activeSchemaValidation, data, expectedKind, models],
+    () => generationReadiness(node, models, activeSchemaValidation, props.nodes, props.edges),
+    [activeSchemaValidation, node, models, props.nodes, props.edges],
   )
   const availableModels = readiness?.availableModels ?? []
   const selectedModel = readiness?.selectedModel
@@ -209,7 +205,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
         await flows.selectOutput({ nodeId: id, selected })
         return
       }
-      const current = dataRef.current
+      const current = dataRef.current.data
       if (!current || !onChangeNode) return
       const nextMediaView = selected
         ? { ...current.mediaView, selected }
@@ -245,7 +241,64 @@ export function GenerationComposer(props: CanvasComposerProps) {
     || runtimeCancelling
     || (runtime?.status !== undefined && !isSettledNodeRunStatus(runtime.status))
   const busy = submitting || runtimeBusy || localRunActive || localCancelling
+  const handleModelChange = useCallback((nextModel: GenerationModelOption) => {
+    if (!data) return
+    setActionError(undefined)
+    const model = nextModel.key
+    if (!reconcileParams) {
+      const reconciled = reconcileModelParams(data.params, nextModel.ui)
+      onChangeNode?.({
+        ...data,
+        model,
+        params: paramsForMedia(data, nextModel, reconciled, continuation),
+      })
+      return
+    }
+    const targetId = id
+    const requestSeq = ++reconcileSeqRef.current
+    setReconcilingModel(true)
+    void Promise.resolve(reconcileParams(model, data.params))
+      .then(reconciled => {
+        if (activeNodeIdRef.current !== targetId || reconcileSeqRef.current !== requestSeq) return
+        const { data: latestData, continuation: continued, nodes } = dataRef.current
+        if (!latestData || latestData.model !== data.model || JSON.stringify(latestData.params) !== paramsSignature) return
+        if (!supportsNodeMedia(latestData, nextModel, nodes ?? [], continued)) return
+        onChangeNode?.({
+          ...latestData,
+          model,
+          params: paramsForMedia(latestData, nextModel, reconciled, continued),
+        })
+      })
+      .catch((error: unknown) => {
+        if (activeNodeIdRef.current !== targetId || reconcileSeqRef.current !== requestSeq) return
+        setActionError(localizeGenerationError(error, t, isVideo))
+      })
+      .finally(() => {
+        if (activeNodeIdRef.current === targetId && reconcileSeqRef.current === requestSeq) {
+          setReconcilingModel(false)
+        }
+      })
+  }, [continuation, data, id, isVideo, onChangeNode, paramsSignature, reconcileParams, t])
+
   const media = useMediaSlots(props, data, selectedModel?.capabilities, busy || reconcilingModel)
+  const controlsDisabled = props.disabled || media.uploading || busy || reconcilingModel
+  const compatibleModels = useMemo(() => data
+    ? availableModels.filter(model => supportsNodeMedia(data, model, props.nodes ?? [], continuation))
+    : availableModels, [availableModels, continuation, data, props.nodes])
+  const incompatible = selectedModel && !compatibleModels.includes(selectedModel)
+  const fallback = incompatible ? compatibleModels.find(model => model.hasConnection !== false) : undefined
+  const attempted = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (!fallback) {
+      attempted.current = undefined
+      return
+    }
+    const key = JSON.stringify([id, data?.model, data?.mediaSlots, continuation, fallback.key])
+    if (controlsDisabled || !onChangeNode || attempted.current === key) return
+    attempted.current = key
+    handleModelChange(fallback)
+  }, [continuation, controlsDisabled, data, fallback, handleModelChange, id, onChangeNode])
+
   if (!data) return null
   const busyStatusLabel = isCancelling
     ? 'cancelling'
@@ -261,52 +314,15 @@ export function GenerationComposer(props: CanvasComposerProps) {
   const isUnknownUnconfirmed = Boolean(
     !busy && unknownRunKey && !runtime?.unknownConfirmed && confirmedUnknownKey !== unknownRunKey,
   )
-  const canRun = !props.disabled && !media.uploading && !media.invalid && !busy && !reconcilingModel && runStateReady && !isUnknownUnconfirmed && Boolean(flows) && (readiness?.canRun ?? false)
+  const mediaError = media.error ?? (readiness?.mediaIssue && t(readiness.mediaIssue))
+  const canRun = !controlsDisabled
+    && runStateReady && !isUnknownUnconfirmed && Boolean(flows) && (readiness?.canRun ?? false)
 
   const runtimeErrorMessage = runtime?.status === 'failed' || runtime?.error || runtime?.errorCode
     ? (runtime.errorCode
       ? localizeGenerationError(runtime.errorCode, t, isVideo)
       : runtime.error || t(isVideo ? 'videoFailed' : 'taskError'))
     : undefined
-
-  const handleModelChange = (nextModelKey: string) => {
-    setActionError(undefined)
-    const nextModel = availableModels.find(item => item.key === nextModelKey)
-    if (!nextModel) return
-    const parsedModelKey = ModelKeySchema.parse(nextModel.key)
-    if (!reconcileParams) {
-      const reconciled = reconcileModelParams(data.params, nextModel.ui)
-      onChangeNode?.({
-        ...data,
-        model: parsedModelKey,
-        params: reconciled,
-      })
-      return
-    }
-    const targetId = id
-    const requestSeq = ++reconcileSeqRef.current
-    setReconcilingModel(true)
-    void Promise.resolve(reconcileParams(parsedModelKey, data.params))
-      .then(reconciled => {
-        if (activeNodeIdRef.current !== targetId || reconcileSeqRef.current !== requestSeq) return
-        const latestData = dataRef.current
-        if (!latestData) return
-        onChangeNode?.({
-          ...latestData,
-          model: parsedModelKey,
-          params: reconciled,
-        })
-      })
-      .catch((error: unknown) => {
-        if (activeNodeIdRef.current !== targetId || reconcileSeqRef.current !== requestSeq) return
-        setActionError(localizeGenerationError(error, t, isVideo))
-      })
-      .finally(() => {
-        if (activeNodeIdRef.current === targetId && reconcileSeqRef.current === requestSeq) {
-          setReconcilingModel(false)
-        }
-      })
-  }
 
   const handleConfirmUnknown = () => {
     if (!unknownRunKey) return
@@ -422,7 +438,9 @@ export function GenerationComposer(props: CanvasComposerProps) {
             }} />
         </div>
         {media.uploading && <p className={css.inspectorStatus} role="status">{t('importingMedia')}</p>}
-        {(media.error || media.invalid) && <p className={css.inspectorAlert} role="alert">{media.error ?? t('connectionSlotUnsupported')}</p>}
+        {mediaError && (
+          <p className={css.inspectorAlert} role="alert">{mediaError}</p>
+        )}
         {availableModels.length > 0 && !selectedModel && (
           <small className={css.inspectorHint} data-testid="inspector-missing-model">{t('missingModel')}</small>
         )}
@@ -490,20 +508,11 @@ export function GenerationComposer(props: CanvasComposerProps) {
         )}
 
         <div className={css.composeToolbar}>
-          {availableModels.length > 0 && (
-            <select aria-label={t('model')} disabled={busy || props.disabled || media.uploading}
-              value={selectedModel?.key ?? ''} onChange={event => { handleModelChange(event.target.value) }}>
-              {!selectedModel && <option value="">{t('selectModel')}</option>}
-              {availableModels.map(model => <option key={model.key} value={model.key}>{model.displayName}</option>)}
-            </select>
-          )}
-          {selectedModel && (selectedModel.ui.fields.length > 0 || selectedModel.ui.frame) && (
-            <details className={css.modelSettings}>
-              <summary>{t('modelSettings')}</summary>
-              <ModelParamsForm ui={selectedModel.ui} values={data.params} disabled={busy || props.disabled || reconcilingModel}
-                t={t} onChange={handleParamsChange} />
-            </details>
-          )}
+          <ModelPicker models={compatibleModels} selected={selectedModel} disabled={controlsDisabled}
+            t={t} onSelect={handleModelChange} />
+          {selectedModel && <ModelControls key={selectedModel.key} ui={selectedModel.ui} values={data.params}
+            personGeneration={videoMediaRules(data.mediaSlots, selectedModel.key, continuation).personGeneration}
+            disabled={controlsDisabled} t={t} onChange={handleParamsChange} />}
           {props.sendToAgent && <button type="button" aria-label={t('sendToAgent')} title={t('sendToAgent')}
             data-action="reference-agent" onClick={props.sendToAgent}>@</button>}
           <div className={css.inspectorActions}>

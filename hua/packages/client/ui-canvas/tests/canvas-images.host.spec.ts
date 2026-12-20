@@ -21,6 +21,7 @@ import {
   volcengineSeedream55Spec,
 } from '@hua/model-catalog'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { paramsForMedia, videoMediaRules } from '../src/model-media.ts'
 import { CanvasImages } from '../src/index.ts'
 import {
   collectValidatedModelParams,
@@ -34,6 +35,94 @@ const veo31Spec = GOOGLE_GENAI_MODEL_SPECS.find(spec => spec.key === 'video/goog
 const veo31FastSpec = GOOGLE_GENAI_MODEL_SPECS.find(spec => spec.key === 'video/google/veo-3.1-fast-generate-preview')
 
 describe('ModelSpec parameter validation & reconciliation against real catalog specs', () => {
+  const frameModels = [volcengineSeedance20MiniSpec, volcengineSeedance25Spec, volcengineSeedance25FlashSpec]
+  const first = { kind: 'image', role: 'first_frame', mediaObjectId: newMediaObjectId() } as const
+  const last = { ...first, role: 'last_frame', mediaObjectId: newMediaObjectId() } as const
+  const reference = { ...first, role: 'reference', mediaObjectId: newMediaObjectId() } as const
+  const item = { id: newSlotItemId(), order: 0, required: true,
+    source: { type: 'media_object', mediaObjectId: first.mediaObjectId } } as const
+  const prompt = 'Waves'
+  const previous = { durationSeconds: 6, resolution: '720p', ratio: '16:9' }
+
+  it.each(frameModels)('applies the first-frame ratio required by $displayName', target => {
+    const media = [first]
+    expect(() => volcengineSeedance20Spec.prepareConfig({ params: { prompt, ...previous }, media })).not.toThrow()
+    const ui = target.ui!
+    const reconciled = reconcileModelParams(previous, ui, target.paramsSchema)
+    const params = paramsForMedia({ mediaSlots: { firstFrame: [item] } }, target, reconciled)
+    expect(params).toMatchObject({ ...previous, ratio: 'adaptive' })
+    expect(validateModelParams(params, ui, target.paramsSchema).valid).toBe(true)
+    expect(() => target.prepareConfig({ params: { prompt, ...params }, media })).not.toThrow()
+    expect(() => target.prepareConfig({ params: { prompt, ...params, ratio: '16:9' }, media })).toThrow()
+    expect(paramsForMedia({ mediaSlots: {} }, target, reconciled, true)).toEqual(params)
+  })
+
+  it.each([...frameModels, veo31Spec!, veo31FastSpec!])('matches $displayName frame combinations', target => {
+    const params = { prompt, ...paramsForMedia({ mediaSlots: { firstFrame: [item] } }, target, { ...target.ui!.defaults }) }
+    for (const { slots, media } of [
+      { slots: { firstFrame: [item], referenceImages: [item] }, media: [first, reference] },
+      { slots: { lastFrame: [item] }, media: [last] },
+    ]) {
+      expect(() => volcengineSeedance20Spec.prepareConfig({ params: { prompt, ...previous }, media })).not.toThrow()
+      expect(() => target.prepareConfig({ params, media })).toThrow()
+      expect(videoMediaRules(slots, target.key, false).incompatible).toBe(true)
+      expect(videoMediaRules(slots, volcengineSeedance20Spec.key, false).incompatible).toBe(false)
+    }
+    expect(videoMediaRules({ referenceImages: [item] }, target.key, true).incompatible).toBe(true)
+    expect(videoMediaRules({ lastFrame: [item] }, target.key, true).incompatible).toBe(false)
+    expect(() => target.prepareConfig({ params, media: [first, last] })).not.toThrow()
+  })
+
+  it.each([volcengineSeedance20Spec, ...frameModels])('matches $displayName audio pairing rules', target => {
+    const audio = { ...reference, kind: 'audio', mediaObjectId: newMediaObjectId(), metadata: { durationSeconds: 6 } } as const
+    const video = { ...audio, kind: 'video', mediaObjectId: newMediaObjectId() } as const
+    const audioSlot = { ...item, source: { ...item.source, mediaObjectId: audio.mediaObjectId } }
+    const slots = { referenceAudios: [audioSlot] }
+    const params = { prompt, ...previous }
+    const prepareAudio = () => target.prepareConfig({ params, media: [audio] })
+    const mini = target === volcengineSeedance20MiniSpec
+    if (mini) expect(prepareAudio).toThrow(/require an image or video reference/)
+    else expect(prepareAudio).not.toThrow()
+    expect(videoMediaRules(slots, target.key, false).incompatible).toBe(mini)
+    for (const [slot, visual] of [['referenceImages', reference], ['referenceVideos', video]] as const) {
+      expect(() => target.prepareConfig({ params, media: [audio, visual] })).not.toThrow()
+      expect(videoMediaRules({ ...slots, [slot]: [item] }, target.key, false).incompatible).toBe(false)
+    }
+  })
+
+  it.each([veo31Spec!, veo31FastSpec!])('defers incompatible person generation to $displayName on switch', target => {
+    for (const { mediaSlots, media, allowed, rejected } of [
+      { mediaSlots: {}, media: [], allowed: 'allow_all', rejected: 'allow_adult' },
+      { mediaSlots: { referenceImages: [item] }, media: [reference], allowed: 'allow_adult', rejected: 'allow_all' },
+    ]) {
+      const reconciled = reconcileModelParams({ ...previous, personGeneration: rejected }, target.ui!, target.paramsSchema)
+      const params = paramsForMedia({ mediaSlots }, target, reconciled)
+      expect(params).not.toHaveProperty('personGeneration')
+      expect(videoMediaRules(mediaSlots, target.key, false).personGeneration).toBe(allowed)
+      expect(target.prepareConfig({ params: { prompt, ...params }, media })).toMatchObject({ params: { personGeneration: allowed } })
+      expect(() => target.prepareConfig({ params: { prompt, ...params, personGeneration: rejected }, media })).toThrow()
+    }
+    expect(videoMediaRules({}, target.key, true).personGeneration).toBe('allow_adult')
+  })
+
+  it('keeps shared Gemini fields and resets incompatible count, size and ratio on switching to Imagen', () => {
+    const imagen = GOOGLE_GENAI_MODEL_SPECS.find(model => model.displayName === 'Imagen 4')!
+    const previous = { count: 10, aspectRatio: '21:9', imageSize: '4K', webSearch: true }
+    expect(reconcileModelParams(previous, imagen.ui!, imagen.paramsSchema)).toEqual({
+      count: 1, aspectRatio: '1:1', imageSize: '1K', personGeneration: 'allow_adult',
+    })
+    expect(reconcileModelParams({ ...previous, count: 3, aspectRatio: '9:16' }, imagen.ui!, imagen.paramsSchema))
+      .toMatchObject({ count: 3, aspectRatio: '9:16' })
+  })
+
+  it('permits automatic size only for layer decomposition when reconciling and validating', () => {
+    const { ui, paramsSchema } = volcengineSeedream55Spec
+    const params = { size: 'auto', layerDecomposition: true }
+    expect(validateModelParams(params, ui!, paramsSchema).valid).toBe(true)
+    expect(validateModelParams({ size: 'auto' }, ui!, paramsSchema).valid).toBe(false)
+    expect(reconcileModelParams(params, ui!, paramsSchema).size).toBe('auto')
+  })
+
   it('validates defaults and converts numeric select options for Seedance 2.0 mini, 2.5 and 2.5 Flash', () => {
     const specs = [
       volcengineSeedance20MiniSpec,
