@@ -87,18 +87,17 @@ beforeAll(async () => {
     expect(view.revision).toBe(++expectedRevision)
   }
   adoption = p95(commits.slice(1))
-  console.info('PLY p95 (ms)', { library, episode, adoption })
+  process.stdout.write(`PLY p95 (ms) ${JSON.stringify({ library, episode, adoption })}\n`)
 }, 240_000)
 
-// PLY-PERF-1 #602 跟踪三项超限。每项达标后移除对应的 .fails。
-it.fails('首屏 20 条 p95 ≤ 50 ms', () => {
+it('首屏 20 条 p95 ≤ 50 ms', () => {
   expect(library).toBeLessThanOrEqual(50)
 })
 
-it.fails('单集阶段摘要 p95 ≤ 100 ms', () => {
+it('单集阶段摘要 p95 ≤ 100 ms', () => {
   expect(episode).toBeLessThanOrEqual(100)
 })
 
-it.fails('采纳事务 p95 ≤ 50 ms', () => {
+it('采纳事务 p95 ≤ 50 ms', () => {
   expect(adoption).toBeLessThanOrEqual(50)
 })
