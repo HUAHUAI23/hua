@@ -54,10 +54,14 @@ jobs:
         run: source hua/scripts/engineer-env.sh CI >/dev/null && xvfb-run -a bash hua/scripts/ci-smoke-desktop.sh
       - name: Prepare pinned FFmpeg for media import
         run: bash hua/scripts/prepare-e2e-ffmpeg.sh "$RUNNER_TEMP/hua-ffmpeg"
-      - name: Run M1 desktop E2E tests
+      - name: Run desktop E2E tests except the M2 demo
         env:
           HUA_FFMPEG_ROOT: ${{ runner.temp }}/hua-ffmpeg
-        run: source hua/scripts/engineer-env.sh CI >/dev/null && xvfb-run -a pnpm --filter @hua/e2e test
+        run: source hua/scripts/engineer-env.sh CI >/dev/null && xvfb-run -a pnpm --filter @hua/e2e test --grep-invert 'three-shot-short[.]spec[.]ts'
+      - name: Run M2 three-shot restart and version switch
+        env:
+          HUA_FFMPEG_ROOT: ${{ runner.temp }}/hua-ffmpeg
+        run: source hua/scripts/engineer-env.sh CI >/dev/null && xvfb-run -a pnpm --filter @hua/e2e test 'tests/three-shot-short[.]spec[.]ts' --output .results/m2
       - name: Upload E2E failure artifacts
         if: failure()
         uses: actions/upload-artifact@v4
