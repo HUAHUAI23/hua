@@ -132,7 +132,7 @@ it('records director guide gates and downstream reachability in mock model round
   const { id: canvasId } = successHost.ctx.canvas.create({ title: '分镜' })
   successHost.ctx.canvas.bindSession(canvasId, successful.session.id)
   const successPlayback = new Playback({
-    prompt: '制作分镜',
+    prompt: '只要分镜，不编译或生成。',
     replies: [
       { name: 'skill', args: { name: 'director-board' } },
       { name: 'canvas_read', args: {} },
@@ -146,7 +146,10 @@ it('records director guide gates and downstream reachability in mock model round
   expect(success.tools).toEqual(['skill', 'canvas_read'])
   expect(success.errors).toEqual([])
   expect(JSON.stringify(successPlayback.requests[0]?.messages)).toContain('指南缺失、受限或加载失败时，停止该阶段并说明原因')
-  expect(JSON.stringify(success.results[0]?.content)).toContain('# director-board/v2')
+  const instructions = successPlayback.requests[1]?.messages.find(message => message.role === 'tool')
+  expect(instructions?.content).toEqual(success.results[0]?.content)
+  expect(JSON.stringify(instructions?.content)).toContain('# director-board/v2')
+  expect(JSON.stringify(instructions?.content)).toContain('只要分镜时交付并停止，不编译或生成')
   expect(success.events.some(event => event.type === 'tool/call' && event.data.name === 'canvas_read')).toBe(true)
 
   const restrictedHost = await host()
