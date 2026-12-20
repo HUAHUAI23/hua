@@ -1,5 +1,5 @@
 /** TanStack Query keys, hooks, and Host action contract for `@hua/ui-playbooks`. */
-import type { ChainRunId, RemoteChainOutcome } from '@hua/chains/types'
+import type { ChainRunId, ChainSnapshot, RemoteChainOutcome } from '@hua/chains/types'
 import { QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -8,6 +8,11 @@ import type { ComposeProgress, ComposeTarget, ComposeSaveResult, ComposeInput, C
 import type { CanvasId, ProjectId } from '@hua/ids'
 import type {
   CreateScriptInput,
+  Edit,
+  Quote,
+  RequestId,
+  RunId,
+  RunView,
   MethodDefinition,
   MethodId,
   MethodSnapshot,
@@ -68,6 +73,13 @@ export interface PlaybooksActions {
   draftStaleness(id: DocumentId): Promise<BasisStaleness>
   draftHistory(id: DocumentId): Promise<readonly DocumentVersionMeta[]>
   restoreDraft(id: DocumentId, version: number, expectedVersion: number): Promise<void>
+  estimate(step: Step): Promise<Quote>
+  run(step: Step, quoteId: Quote['id'], requestId: RequestId): Promise<RunView>
+  cancel(runId: RunId): Promise<RunView>
+  reconcile(runId: RunId): Promise<RunView>
+  decide(edit: Edit, runId: RunId, action: 'adopt' | 'reject'): Promise<ScriptView>
+  handoff(id: ScriptId, episode: number | null): Promise<BasisRef>
+  watchChain(sessionId: SessionId, id: ChainRunId, signal: AbortSignal): AsyncIterable<ChainSnapshot>
   amend(step: Step, draft: BasisRef): Promise<ScriptView>
   onDocumentUpdate?(listener: (id: DocumentId) => void): () => void
   watchScript?(request: PlaybookWatchRequest, signal: AbortSignal): AsyncIterable<PlaybookWatchFrame>
