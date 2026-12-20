@@ -17,9 +17,20 @@ test('启动桌面应用并新建画布', async () => {
 })
 
 test('画布首条消息由本地模型回放', async () => {
-  await withApp(async ({ openCanvas, chat, page }) => {
+  await withApp(async ({ openCanvas, page }) => {
     await openCanvas()
-    await chat('你好')
+    const draft = page.getByPlaceholder(/Describe what you want to create|描述你想创作的内容/)
+    await draft.fill('你')
+    await draft.press('/')
+    const commands = page.getByRole('group', { name: /Command menu|命令菜单/ })
+    await expect(commands).toBeVisible()
+    await draft.press('Escape')
+    await expect(commands).toBeHidden()
+    await expect(draft).toHaveValue('你')
+    await draft.press('Shift+Enter')
+    await expect(draft).toHaveValue('你\n')
+    await draft.fill('你好')
+    await draft.press('Enter')
     await expect(page.getByText(/已在画布上添加文本节点「(Untitled canvas 1|未命名画布 1)」。/)).toBeVisible()
   })
 })
