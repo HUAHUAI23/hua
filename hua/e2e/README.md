@@ -34,3 +34,5 @@ Playwright 辅助函数按领域拆分在 `hua/e2e/helpers/`（`approval.ts`、`
 `configureByok(home)` 在启动前写入仅本次生效的 mock profile，使用随机测试密钥、单次运行固定的测试连接 ID、临时工作区和两个回环监听端口。对话复用桌面开发服务器的 Anthropic Messages 流。图片夹具使用 B3 的 OpenAI Images 录制响应和已编译的 caller，向路由解析器注入测试凭据与本地传输，并通过 `x-hua-submission-token` 与回执查询端点支持重启对账。画布、任务表、媒体库和图片 HTTP 路由都使用应用实现。录制的成功响应是一张单像素 PNG，测试核对图片能解码、任务归属、投递状态和媒体 ID。
 
 Host 退出用例让回放服务暂缓返回图片，确认节点处于提交状态后向本次启动的 Host 发送 SIGKILL。测试保留原生恢复对话框的待响应状态，检查渲染窗口在五秒内提示重启且不再显示提交状态。截图保存在测试输出目录的 `host-stopped.png`。正常应用通过原生对话框提供重启、退出及诊断操作。
+
+桌面安装包验收在独立目录中回放一次本地生图请求，使用安装包自带的运行时处理图片。验收会解码画布原图和对应的 WebP 缩略图，在各平台截图产物中保存 `generated-image.png` 和 `generated-thumbnail.webp`。

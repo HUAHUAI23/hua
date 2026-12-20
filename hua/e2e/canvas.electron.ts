@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { recording } from '../packages/generation/generation-openai-images/tests/fixtures/images.ts'
 import { expect, test } from 'playwright/test'
-import { withApp } from './fixtures.ts'
+import { generatedThumbnail, withApp } from './fixtures.ts'
 import { createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
 
 test('启动桌面应用并新建画布', async () => {
@@ -60,6 +60,7 @@ test('手动运行生图节点后显示已入库的图片', async () => {
     await expect(page.getByRole('button', { name: /Download original|下载原文件/ })).toBeEnabled()
     const image = card.getByRole('img')
     await expect.poll(() => image.evaluate(element => (element as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+    await generatedThumbnail(image)
     const bar = await page.locator('[data-canvas-selection-bar]').boundingBox()
     const zoom = await page.getByRole('button', { name: /Zoom out|缩小/ }).boundingBox()
     expect(bar && zoom && bar.y + bar.height <= zoom.y).toBe(true)

@@ -61,6 +61,27 @@ function project(home: string, electron: string) {
   })
 }
 
+/**
+ * Fetch and decode the generated media's WebP preview in the renderer.
+ * @param image - Canvas node image showing the stored original.
+ * @returns Thumbnail bytes for the acceptance artifact.
+ */
+export async function generatedThumbnail(image: Locator) {
+  return image.evaluate(async element => {
+    if (!(element instanceof HTMLImageElement)) throw new Error('Expected a generated image')
+    await element.decode()
+    const url = new URL(element.src)
+    if (!url.pathname.startsWith('/hua/media/')) throw new Error('Expected a stored media URL')
+    url.search = '?v=thumb&rev=1'
+    const response = await fetch(url)
+    const blob = await response.blob()
+    if (!response.ok || blob.type !== 'image/webp') throw new Error('Expected a WebP thumbnail')
+    const bitmap = await createImageBitmap(blob)
+    bitmap.close()
+    return Array.from(new Uint8Array(await blob.arrayBuffer()))
+  })
+}
+
 /** Only loopback providers and per-run dummy keys are available to the test profile. */
 export async function configureByok(home: string, options: ReplayOptions = {}) {
   const patch = join(home, 'providers.yml')

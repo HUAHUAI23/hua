@@ -1,6 +1,7 @@
 /** Check the installed application's Hua canvas home, canvas creation, and client activation. */
 export function smokeRenderer(executablePath: string, options?: {
   home?: string
+  imageReplayEnv?: Record<string, string>
   screenshotPath?: string
   editorScreenshotPath?: string
   brandScreenshotDirectory?: string
