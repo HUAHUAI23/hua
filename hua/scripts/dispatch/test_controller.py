@@ -95,6 +95,23 @@ class Dispatch(unittest.TestCase):
         self.assertEqual(job["pool"], "aiproxy")
         self.assertNotIn("cross_unavailable", job)
 
+    @patch("controller.time.time")
+    def test_recovery_while_slots_busy_restarts_wait(self, clock):
+        self.queue_reviews(1)
+        clock.side_effect = [100, 1500, 2001]
+        pause = self.root / "pause-aiproxy"
+        self.idle.return_value = False
+        pause.touch()
+        cycle()
+        self.assertEqual(self.jobs.return_value[0]["cross_unavailable"], 100)
+        pause.unlink()
+        cycle()
+        pause.touch()
+        self.idle.return_value = True
+        cycle()
+        self.start.assert_not_called()
+        self.assertEqual(self.jobs.return_value[0]["cross_unavailable"], 2001)
+
     def test_worker_distinguishes_resume_failure_from_quoted_error(self):
         job = dict(number=42, slot="E1", pool="agy", effort="high", kind="work",
                    directory="checkout", attempt=2, sid="old", reason="续做")

@@ -403,7 +403,7 @@ def cycle(only=None):
                     save(HEALTH, health)
                     continue
                 h.pop("probe", None)
-            if h.get("probe"):
+            if free and h.get("probe"):
                 # 恢复期仅放行一个探测任务。
                 h.update(until=now + 1800)
                 save(HEALTH, health)
@@ -442,32 +442,31 @@ def cycle(only=None):
         review = job["kind"] == "review"
         slot = job["slot"]
         if review:
-            if not free:
-                continue
-            if not job.get("sid") or slot not in free:
-                slot = next((s for s in free if s != job["author"]), free[0])
-        elif slot not in free:
-            continue
-        elif job["reviewer"].startswith(slot + "-"):
-            if len(roster) < 2:
-                continue
-            job["reviewer"] = next(name for s, name in roster.items() if s != slot)
-        if review:
             pool = choose(None, True, job["original"])
             if pool:
-                job.pop("cross_unavailable", None)
+                if job.pop("cross_unavailable", None) is not None:
+                    store(job)
+                candidates = free
             else:
                 if "cross_unavailable" not in job:
                     job["cross_unavailable"] = now
                     store(job)
-                if now - job["cross_unavailable"] <= 1800:
+                if now - job["cross_unavailable"] <= 1800 or job["reviewer"].startswith(job["author"] + "-"):
                     continue
-                if slot == job["author"]:
-                    slot = next((s for s in free if s != job["author"]), None)
-                if not slot or job["reviewer"].startswith(job["author"] + "-"):
-                    continue
+                candidates = [s for s in free if s != job["author"]]
+            if not candidates:
+                continue
+            if not job.get("sid") or slot not in candidates:
+                slot = next((s for s in candidates if s != job["author"]), candidates[0])
+            if not pool:
                 pool = choose(job["original"], True)
         else:
+            if slot not in free:
+                continue
+            if job["reviewer"].startswith(slot + "-"):
+                if len(roster) < 2:
+                    continue
+                job["reviewer"] = next(name for s, name in roster.items() if s != slot)
             pool = choose(job["pool"])
         if pool:
             launch(job, pool, slot)
