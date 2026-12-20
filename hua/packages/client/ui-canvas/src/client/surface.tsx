@@ -253,6 +253,25 @@ export function addMenuLayout(
   }
 }
 
+const NODE_CLIPBOARD_TYPE = 'application/x-hua-canvas-nodes'
+
+// Replace any previous file synchronously during the copy gesture. The snapshot stays on the Host.
+function markNodeClipboard() {
+  const mark = (event: ClipboardEvent) => {
+    event.preventDefault()
+    event.stopPropagation()
+    event.clipboardData?.setData(NODE_CLIPBOARD_TYPE, '1')
+  }
+  document.addEventListener('copy', mark, true)
+  try {
+    // The async clipboard API can finish after an immediate paste or a later external copy.
+    /* oxlint-disable-next-line typescript/no-deprecated */
+    if (typeof document.execCommand === 'function') document.execCommand('copy')
+  } finally {
+    document.removeEventListener('copy', mark, true)
+  }
+}
+
 /** Whether a pointer event hit the empty pane rather than a node, edge, handle or overlay control. */
 function isEmptyPaneTarget(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest('.react-flow__pane') !== null
@@ -1356,6 +1375,7 @@ export function Surface({
       void edit({ op: 'duplicate_nodes', nodeIds })
       return
     }
+    markNodeClipboard()
     // An immediate paste must wait for the Host snapshot, even on a slow connection.
     setFailed(false)
     setCopied(false)
@@ -1598,6 +1618,7 @@ export function Surface({
         mediaImport.handlers.onPaste?.(event)
         return
       }
+      if (event.clipboardData.types.length && !event.clipboardData.types.includes(NODE_CLIPBOARD_TYPE)) return
       if (disabled || preview || event.defaultPrevented || !clipboard.current || !ownsShortcut(event.target)) return
       event.preventDefault()
       event.stopPropagation()

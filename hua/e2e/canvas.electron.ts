@@ -626,6 +626,11 @@ test('复制节点后从系统剪贴板粘贴图片只导入一次，不粘贴�
     await page.keyboard.press('ControlOrMeta+z')
     await expect(images).toHaveCount(0)
     await expect(page.locator('.react-flow__node')).toHaveCount(1)
+    await text.click({ position: { x: 16, y: 14 } })
+    await page.keyboard.press('ControlOrMeta+c')
+    await page.keyboard.press('ControlOrMeta+v')
+    await expect(text).toHaveCount(2)
+    await expect(images).toHaveCount(0)
   })
 })
 
