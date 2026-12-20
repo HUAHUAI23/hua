@@ -237,3 +237,78 @@ it('reconstructs compact cards from paired Session calls and results without wri
   expect(actions.undo).not.toHaveBeenCalled()
   expect(actions.locate).not.toHaveBeenCalled()
 })
+
+function review(chain: string, application: string, details: object, running = false) {
+  const { props } = fixture()
+  const runId = newCanvasId()
+  const meta = {
+    schema: 'hua.chain.read.v1', version: 1, runId, chain, application, stage: 'running',
+    status: running ? 'running' : 'succeeded', progress: { completed: running ? 0 : 1, total: 1 },
+    attempt: 1, blockedShotIds: [], diagnosticCount: 0, receiptCount: 0,
+  }
+  const applyChain = vi.fn()
+  const cancelChain = vi.fn()
+  const openDocument = vi.fn()
+  const locateAsset = vi.fn()
+  const actions = {
+    applyChain, cancelChain, openDocument, locateAsset, onReset: () => vi.fn(),
+    async *watchChain(_session: string, _id: string, signal: AbortSignal) {
+      yield {
+        run: { ...meta, id: runId, seq: 1 },
+        outcome: running ? null : {
+          runId, status: 'succeeded', candidate: { chain, ...details }, receipts: [], diagnostics: [],
+          usage: { amount: 3, currency: 'CNY' },
+        },
+      }
+      if (!signal.aborted) await new Promise(resolve => signal.addEventListener('abort', resolve))
+    },
+  }
+  const input = { ...props, sessionId: 'session', actions, toolName: 'chain_read', block: { meta: { presentationMeta: meta } } }
+  const view = render(<Card {...input as ComponentProps<typeof Card>} />)
+  fireEvent.click(view.getByText(en.chainLive))
+  return { view, applyChain, cancelChain, openDocument, locateAsset, runId }
+}
+
+it.each([
+  ['review', 'none', { shots: [{ shotId: 's01', evidence: 'rain', deviations: ['sun'], suggestions: [], unknowns: [] }] }],
+  ['screenplay', 'playbook', { content: 'rain', basisRefs: [] }],
+] as const)('keeps %s outside direct confirmation', async (chain, mode, details) => {
+  const { view, applyChain } = review(chain, mode, details)
+  expect(await view.findByText(/rain/)).toBeTruthy()
+  expect(view.queryByRole('button')).toBeNull()
+  expect(applyChain).not.toHaveBeenCalled()
+})
+
+it('disables the entire graph and locates a blocked reference and source document', async () => {
+  const { view, applyChain, locateAsset, openDocument } = review('shots_compile', 'direct', {
+    graph: { items: [{ identity: { shotId: 's02', documentId: 'doc' }, report: {
+      issues: [], blockedRefs: [{ refKey: 'char_lin', reason: 'missing' }],
+      adjustments: [{ code: 'duration', before: 7, after: 8 }],
+    } }] },
+  })
+  const insert = await view.findByText(en.chainInsert)
+  expect(insert.hasAttribute('disabled')).toBe(true)
+  fireEvent.click(insert)
+  expect(applyChain).not.toHaveBeenCalled()
+  expect(view.getByText(/7 → 8/)).toBeTruthy()
+  await act(async () => { fireEvent.click(view.getByText('char_lin')) })
+  expect(locateAsset).toHaveBeenCalledWith({ ref: 'char_lin' })
+  await act(async () => { fireEvent.click(view.getByText('s02')) })
+  expect(openDocument).toHaveBeenCalledWith('doc')
+})
+
+it('requires a separate click to confirm a direct candidate', async () => {
+  const { view, applyChain, runId } = review('screenplay', 'direct', { content: 'rain', basisRefs: [] })
+  const button = await view.findByText(en.chainApply)
+  expect(applyChain).not.toHaveBeenCalled()
+  await act(async () => { fireEvent.click(button) })
+  expect(applyChain).toHaveBeenCalledWith('session', runId, { kind: 'all' })
+})
+
+it('allows explicit cancellation but no confirmation during generation', async () => {
+  const { view, cancelChain, runId } = review('screenplay', 'direct', {}, true)
+  const button = await view.findByText(en.cancelTask)
+  expect(view.queryByText(en.chainApply)).toBeNull()
+  await act(async () => { fireEvent.click(button) })
+  expect(cancelChain).toHaveBeenCalledWith('session', runId)
+})

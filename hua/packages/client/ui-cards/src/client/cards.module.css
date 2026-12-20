@@ -267,3 +267,4 @@
 .card[data-card-kind="compose"] details { margin-top: 6px; font-size: 13px; }
 .card[data-card-kind="compose"] details code { display: block; margin-top: 4px; }
 .card[data-card-kind="compose"] p { text-wrap: balance; }
+.chainText { white-space: pre-wrap; }

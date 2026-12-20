@@ -803,3 +803,16 @@ it('opens and reopens the 21st method from its recorded preview after a manual s
   await view.findByRole('heading', { name: 'Method 1' })
   await openPreviewAndCreate()
 })
+
+it('replays the recorded chain cost and blockers without a live chain service', async () => {
+  stubDomApis()
+  const remote = vi.fn()
+  const { runtime, view } = await mountReplay('chain.session.v4.jsonl', 'chain-card', {
+    canvas: {}, cardTasks: {}, chains: { watch: remote, apply: remote, cancel: remote },
+  })
+  onTestFinished(() => runtime.dispose())
+  expect(await view.findByText('s02 · Blocked')).toBeTruthy()
+  expect(view.getByText('Used 2 CNY')).toBeTruthy()
+  expect(view.getByText(/3\/3/)).toBeTruthy()
+  expect(remote).not.toHaveBeenCalled()
+})
