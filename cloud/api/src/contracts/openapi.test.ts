@@ -13,3 +13,17 @@ it('keeps the published OpenAPI in sync and resolves every local reference', asy
   expect(schemas.ExchangeAuthorizationCodeRequest.properties.device_info.additionalProperties).toBe(false)
   expect(schemas.CurrentAccount.additionalProperties).toBeUndefined()
 })
+
+it('retains M0 operation definitions, required fields and optional response properties', async () => {
+  const original = Bun.YAML.parse(await Bun.file(new URL('auth.yaml', output)).text()) as {
+    paths: object
+    components: { schemas: Record<string, { required: string[]; properties: object }> }
+  }
+  const generated = JSON.parse(await generateOpenApi())
+  expect(generated.paths).toMatchObject(original.paths)
+  for (const [name, schema] of Object.entries(original.components.schemas)) {
+    const current = generated.components.schemas[name]
+    expect([...current.required].sort()).toEqual([...schema.required].sort())
+    for (const key of Object.keys(schema.properties)) expect(current.properties).toHaveProperty(key)
+  }
+})

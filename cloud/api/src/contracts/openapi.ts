@@ -44,15 +44,28 @@ function desktop(operationId: string, result: Name | null, parameters: ReturnTyp
   }
 }
 
+function html(description: string) {
+  return { description, content: { 'text/html': { schema: { type: 'string' } } } }
+}
+
 function browserPost(operationId: string, body: Name, result?: Name) {
   const type = result ? 'application/json' : 'application/x-www-form-urlencoded'
+  const cookie = { 'Set-Cookie': { description: 'HttpOnly hua_browser_auth session', schema: { type: 'string' } } }
+  const redirect = {
+    description: body === 'LoginForm' ? 'Continue to device confirmation' : 'Return to hua://auth/callback',
+    headers: { Location: { schema: { type: 'string' } }, ...(body === 'LoginForm' && cookie) },
+  }
   return {
     operationId,
     parameters: [parameter('Origin', 'header', z.url())],
     requestBody: { required: true, content: content(body, type) },
     responses: {
-      ...(result ? { 200: response(result) } : { 303: { description: 'Redirect to confirmation or hua://auth/callback' } }),
-      400: errors[400], 401: errors[401], 403: response('ApiError'), 410: response('ApiError'),
+      ...(result ? { 200: { ...response(result), ...(result === 'BrowserIdentity' && { headers: cookie }) } } : { 303: redirect }),
+      400: errors[400],
+      401: body === 'LoginForm' ? html('Login failed') : errors[401],
+      403: response('ApiError'),
+      410: response('ApiError'),
+      ...(body === 'AuthorizeForm' && { 409: response('ApiError') }),
       429: { $ref: '#/components/responses/RateLimited' },
     },
   }
@@ -64,7 +77,7 @@ const routes = {
     get: {
       operationId: 'authorizePage',
       parameters: [parameter('user_code', 'query', accountSchemas.AuthorizeForm.shape.user_code)],
-      responses: { 200: { description: 'Login or device confirmation page' }, 410: { description: 'Expired device' } },
+      responses: { 200: html('Login or device confirmation page'), 410: html('Expired device') },
     },
     post: { ...browserPost('approveDevice', 'AuthorizeForm'), security: [{ browserSession: [] }] },
   },

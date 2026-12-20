@@ -237,13 +237,33 @@
         },
         "responses": {
           "303": {
-            "description": "Redirect to confirmation or hua://auth/callback"
+            "description": "Continue to device confirmation",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Set-Cookie": {
+                "description": "HttpOnly hua_browser_auth session",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
           "401": {
-            "$ref": "#/components/responses/Unauthorized"
+            "description": "Login failed",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "403": {
             "description": "ApiError",
@@ -287,10 +307,24 @@
         ],
         "responses": {
           "200": {
-            "description": "Login or device confirmation page"
+            "description": "Login or device confirmation page",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "410": {
-            "description": "Expired device"
+            "description": "Expired device",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       },
@@ -319,7 +353,14 @@
         },
         "responses": {
           "303": {
-            "description": "Redirect to confirmation or hua://auth/callback"
+            "description": "Return to hua://auth/callback",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
@@ -328,6 +369,16 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
             "description": "ApiError",
             "content": {
               "application/json": {
@@ -456,6 +507,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BrowserIdentity"
+                }
+              }
+            },
+            "headers": {
+              "Set-Cookie": {
+                "description": "HttpOnly hua_browser_auth session",
+                "schema": {
+                  "type": "string"
                 }
               }
             }

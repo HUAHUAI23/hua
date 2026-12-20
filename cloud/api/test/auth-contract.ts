@@ -43,6 +43,14 @@ export function authContract(name: string, setup: () => Pick<Hono, 'request'>) {
       })
       expect(refreshResponse.status).toBe(200)
       const rotatedTokens = accountSchemas.TokenSet.parse(await refreshResponse.json())
+      expect(rotatedTokens.refresh_token).not.toBe(tokens.refresh_token)
+      const oldRefresh = await app.request('/v1/auth/refresh', {
+        method: 'POST',
+        headers: { ...clientHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: tokens.refresh_token }),
+      })
+      expect(oldRefresh.status).toBe(401)
+      expect(accountSchemas.ApiError.parse(await oldRefresh.json()).code).toBe('HUA_AUTH_REFRESH_INVALID')
 
       const logoutResponse = await app.request('/v1/auth/logout', {
         method: 'POST',
@@ -167,12 +175,13 @@ export async function signIn(app: Pick<Hono, 'request'>) {
   const code = callback.searchParams.get('code')
   if (!code) throw new Error('Expected callback code')
 
-  const tokenResponse = await app.request('/v1/auth/token', {
+  const exchange = () => app.request('/v1/auth/token', {
     method: 'POST',
     headers: { ...clientHeaders, 'Content-Type': 'application/json' },
     body: JSON.stringify({ code, pkce_verifier: verifier, device_info: device }),
   })
+  const tokenResponse = await exchange()
   expect(tokenResponse.status).toBe(200)
-  const tokens = accountSchemas.TokenSet.parse(await tokenResponse.json())
-  return tokens
+  expect((await exchange()).status).toBe(401)
+  return accountSchemas.TokenSet.parse(await tokenResponse.json())
 }

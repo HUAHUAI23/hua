@@ -11,3 +11,9 @@
 
 - 商品的 `version` 在下单时传为 `product_version`。金额（人民币分）、商品版本、额度和字节数均用十进制字符串。订单的创建和取消必须带 `Idempotency-Key`，重试沿用原键。收到 202 时按 `order_id` 查询。
 - `GET /v1/entitlements` 的 `token` 使用 Ed25519 签名，载荷见 `EntitlementClaims`。读取时先按 `kid` 验签、核对账号，再按 UTC 秒判断有效期和本地宽限期。额度余额另查账本。
+
+## 使用 fake 和复用断言
+
+`cloud/api/test/fake.ts` 导出 `createFakeCloud()`。每次调用建立独立的 Hono 应用和临时签名密钥，返回的 `app.request` 可直接收发 HTTP 请求，`await publicKey` 用于验证权益。fake 复用 M0 登录和授权路由，仅在内存中保存会话和订单。短信验证码固定为 `123456`，注册需传 `confirm_registration: true`，登录后还需确认设备。订单只模拟待支付和请求关单，不联系支付渠道或发放权益。
+
+在 `cloud/api` 目录执行 `bun test src/app.test.ts test/fake.test.ts src/contracts`。真实 M0 路由和 fake 都执行 `test/auth-contract.ts`。后续 provider 可参照 `test/fake.test.ts` 注册 `cloudContract`，每个用例提供独立的应用与验签公钥，按 `test/auth-fixture.ts` 预置免费账号，并准备可接收测试验证码的未注册号码、至少两件可售商品和模拟支付渠道。
