@@ -1,4 +1,4 @@
-import type { LocalUploadMedia, EdgeInit, GenTaskStatus, ModelKey, SelectedOutput } from '@hua/contracts'
+import type { EdgeInit, GenTaskStatus, LocalUploadMedia, ModelKey, NodeMediaSlots, SelectedOutput } from '@hua/contracts'
 import type { CanvasId, EdgeId, GenTaskId, MediaObjectId, NodeId } from '@hua/ids'
 
 /** Primitive value accepted by dynamic ModelSpec parameter fields. */
@@ -107,7 +107,7 @@ export interface CanvasFlowRunHandle {
 export interface CanvasFlowActions {
   run(target: { readonly nodeId: NodeId }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
   runDownstream?(target: { readonly nodeId: NodeId }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
-  runGroup?(target: { readonly groupId: NodeId }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
+  runGroup?(target: CanvasGroupRunTarget): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
   retryDownload?(target: { readonly nodeId: NodeId; readonly runId?: string }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
   retrySave?(target: { readonly nodeId: NodeId; readonly runId?: string }): Promise<CanvasNodeRunStateUpdate> | CanvasNodeRunStateUpdate
   cancel(runId: string): Promise<void> | void
@@ -150,10 +150,15 @@ export interface DisconnectCanvasEdgeRequest {
   readonly edgeId: EdgeId
 }
 
-/** Request payload for triggering a Host flow run for an entire flow_group. */
-export interface RunCanvasGroupRequest {
-  readonly canvasId: CanvasId
+/** Omitting memberIds runs the entire flow group. */
+export interface CanvasGroupRunTarget {
   readonly groupId: NodeId
+  readonly memberIds?: readonly NodeId[]
+}
+
+/** Host request to run a group or its selected generators. */
+export interface RunCanvasGroupRequest extends CanvasGroupRunTarget {
+  readonly canvasId: CanvasId
 }
 
 /** Target canvas for node run-state queries and live subscriptions. */
@@ -170,6 +175,7 @@ export interface UpdateCanvasNodeRequest {
   readonly prompt?: string
   readonly model?: ModelKey | null
   readonly params?: Readonly<Record<string, ModelParamJsonValue>>
+  readonly mediaSlots?: NodeMediaSlots
   readonly selectedOutput?: { readonly taskId: GenTaskId; readonly index: number } | null
 }
 

@@ -32,7 +32,7 @@ import {
   type NodeUiDefinition,
   type RunStateSyncStatus,
 } from './node-registry.ts'
-import { GenerationNodeInspector } from './generation-inspector.tsx'
+import { GenerationComposer } from './generation-composer.tsx'
 import { formatVideoDuration, resolveVideoMediaId, videoNodeDefinition } from './video-node.tsx'
 import { flowGroupNodeDefinition, nodeGroupNodeDefinition } from './group-node.tsx'
 import { isGroupNodeType } from './group-layout.ts'
@@ -184,7 +184,7 @@ const imageNodeDefinition: NodeUiDefinition = {
   type: 'image_generation',
   defaultSize: nodeSizes.image_generation,
   handles: (node, capabilities, edges) => resolveNodeHandles(node, capabilities, edges),
-  inspector: GenerationNodeInspector,
+  composer: GenerationComposer,
   render: ImageCard,
 }
 

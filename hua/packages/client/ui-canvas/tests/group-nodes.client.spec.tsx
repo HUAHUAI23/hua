@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { ReactFlow, type Edge } from '@xyflow/react'
 import type { CanvasNode } from '@hua/contracts'
-import { newCanvasId, newNodeId, type CanvasId, type NodeId } from '@hua/ids'
+import { newCanvasId, newEdgeId, newNodeId, newSlotItemId, type CanvasId, type NodeId } from '@hua/ids'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
 import {
@@ -18,6 +18,7 @@ import {
 import type { Card } from '../src/client/mirror.ts'
 import { defaultMediaUrlFor, type CanvasNodeRuntimeState, type CanvasTranslate } from '../src/client/node-registry.ts'
 import { Overview } from '../src/client/overview.tsx'
+import { selectionRunTargets } from '../src/client/selection-run.tsx'
 import { Surface, type CanvasGenerationBridge } from '../src/client/surface.tsx'
 import type { Actions } from '../src/client/sync.ts'
 import type { CanvasFlowActions, CanvasNodeRunStateUpdate } from '../src/types.ts'
@@ -699,7 +700,7 @@ describe('Surface group / ungroup / collapse / group run integration', () => {
     })
   })
 
-  it('flushes queued member edits before invoking runGroup, aborts on save failure, and keeps selected group below children', async () => {
+  it.each(['group', 'members'])('flushes queued edits before running the selected %s once', async selection => {
     const canvasId = newCanvasId()
     const groupId = newNodeId()
     const nodeA = newNodeId()
@@ -708,7 +709,16 @@ describe('Surface group / ungroup / collapse / group run integration', () => {
     const doc = new Y.Doc()
     writeYjsNode(doc, makeCanvasNode(groupId, 'flow_group', '待保存流程组'), { x: 20, y: 40 })
     writeYjsNode(doc, makeCanvasNode(nodeA, 'video_generation', '镜头 A', groupId), { x: 40, y: 110 })
-    writeYjsNode(doc, makeCanvasNode(nodeB, 'video_generation', '镜头 B', groupId), { x: 380, y: 110 })
+    const consumer = makeCanvasNode(nodeB, 'video_generation', '镜头 B', groupId)
+    const slotId = newSlotItemId()
+    if (consumer.data.nodeType !== 'video_generation') throw new Error('Missing video fixture')
+    consumer.data.mediaSlots.firstFrame = [{ id: slotId, order: 0, required: true, source: { type: 'node_output', nodeId: nodeA } }]
+    writeYjsNode(doc, consumer, { x: 380, y: 110 })
+    writeYjsNode(doc, makeCanvasNode(newNodeId(), 'video_generation', 'Unselected', groupId), { x: 720, y: 110 })
+    const edgeId = newEdgeId()
+    doc.getMap('edges').set(edgeId, new Y.Map<unknown>(Object.entries({
+      id: edgeId, kind: 'media', source: nodeA, target: nodeB, targetSlot: 'firstFrame', targetSlotItemId: slotId,
+    })))
 
     let seq = 1
     const actions: Actions = {
@@ -738,11 +748,12 @@ describe('Surface group / ungroup / collapse / group run integration', () => {
       return seq
     })
     const runGroupSpy = vi.fn(async () => ({ id: 'flow-run-flushed', createdAt: 2000 }))
+    const runNode = vi.fn(async () => ({ id: 'solo-unused' }))
 
     const generation: CanvasGenerationBridge = {
       models: async () => [],
       updateNode: updateNodeSpy,
-      runNode: async () => ({ id: 'solo-unused' }),
+      runNode,
       runGroup: runGroupSpy,
       cancelRun: async () => {},
       nodeRunStates: async () => [],
@@ -787,9 +798,15 @@ describe('Surface group / ungroup / collapse / group run integration', () => {
     fireEvent.change(promptInput, { target: { value: 'Prompt A' } })
     fireEvent.change(promptInput, { target: { value: 'Prompt B' } })
 
-    // Trigger runGroup immediately while updateNode('Prompt A') is still blocked and 'Prompt B' is queued.
-    const runGroupBtn = container.querySelector(`[data-group-id="${groupId}"] [data-action="run-group"]`) as HTMLButtonElement
-    fireEvent.click(runGroupBtn)
+    if (selection === 'members') {
+      const childB = container.querySelector(`.react-flow__node[data-id="${nodeB}"]`)!
+      fireEvent.keyDown(window, { key: 'Shift' })
+      fireEvent.click(childB, { shiftKey: true })
+      fireEvent.keyUp(window, { key: 'Shift' })
+      fireEvent.click(await screen.findByRole('button', { name: 'runSelected' }))
+    } else {
+      fireEvent.click(container.querySelector(`[data-group-id="${groupId}"] [data-action="run-group"]`)!)
+    }
 
     // runGroup must NOT fire before both queued edits finish persisting.
     await act(async () => { await Promise.resolve() })
@@ -798,8 +815,11 @@ describe('Surface group / ungroup / collapse / group run integration', () => {
     releaseFirstUpdate?.()
     await waitFor(() => {
       expect(persistedPrompts).toEqual(['Prompt A', 'Prompt B'])
-      expect(runGroupSpy).toHaveBeenCalledWith(canvasId, groupId)
+      expect(runGroupSpy).toHaveBeenCalledTimes(1)
     })
+    expect(runNode).not.toHaveBeenCalled()
+    if (selection === 'members') expect(runGroupSpy).toHaveBeenCalledWith(canvasId, groupId, [nodeA, nodeB])
+    else expect(runGroupSpy).toHaveBeenCalledWith(canvasId, groupId)
   })
 
   it('aborts runGroup when flushing a member edit fails', async () => {
@@ -1047,4 +1067,33 @@ describe('Surface group / ungroup / collapse / group run integration', () => {
       Object.defineProperty(globalThis, 'Path2D', { value: originalPath2D, configurable: true, writable: true })
     }
   })
+})
+
+it('expands selected visual groups without submitting a selected flow member twice', () => {
+  const outer = makeCanvasNode(newNodeId(), 'node_group', 'Sequence')
+  const flow = makeCanvasNode(newNodeId(), 'flow_group', 'Shots', outer.id)
+  const shot = makeCanvasNode(newNodeId(), 'video_generation', 'Shot', flow.id)
+  const extra = makeCanvasNode(newNodeId(), 'video_generation', 'Preview', outer.id)
+  const note = makeCanvasNode(newNodeId(), 'text', 'Note')
+  const nodes = [outer, flow, shot, extra, note]
+  expect(selectionRunTargets(nodes, new Set([outer.id, note.id]))).toEqual([{ nodeId: shot.id }, { nodeId: extra.id }])
+  expect(selectionRunTargets(nodes, new Set(nodes.map(node => node.id)))).toEqual([{ groupId: flow.id }, { nodeId: extra.id }])
+  expect(selectionRunTargets(nodes, new Set([note.id]))).toEqual([])
+})
+
+it('keeps intermediate dependencies between selected members without running a sibling branch', () => {
+  const group = makeCanvasNode(newNodeId(), 'flow_group', 'Shots')
+  const a = makeCanvasNode(newNodeId(), 'video_generation', 'A', group.id)
+  const b = makeCanvasNode(newNodeId(), 'video_generation', 'B', group.id)
+  const c = makeCanvasNode(newNodeId(), 'video_generation', 'C', group.id)
+  const other = makeCanvasNode(newNodeId(), 'video_generation', 'Other', group.id)
+  const edges = [
+    { id: newEdgeId(), kind: 'continuation' as const, source: a.id, target: b.id },
+    { id: newEdgeId(), kind: 'continuation' as const, source: b.id, target: c.id },
+    { id: newEdgeId(), kind: 'continuation' as const, source: a.id, target: other.id },
+    { id: newEdgeId(), kind: 'reference' as const, source: other.id, target: c.id },
+  ]
+  expect(selectionRunTargets([group, c, b, a, other], new Set([a.id, c.id]), edges)).toEqual([
+    { groupId: group.id, memberIds: [c.id, a.id, b.id] },
+  ])
 })

@@ -9,7 +9,7 @@ import { createFakeFlows, newFlowRunId, type FlowRunView, type NodeRunState } fr
 import { GenTaskError, type GenTask, type GenTasks } from '@hua/gen-tasks'
 
 type GenTaskCreateInput = Parameters<GenTasks['create']>[0]
-import { newCanvasId, newConnectionId, newEdgeId, newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
+import { newCanvasId, newConnectionId, newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
 import type { ModelKey } from '@hua/contracts'
 import { z } from 'zod'
 import {
@@ -273,7 +273,12 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
       { key: volcengineSeedance25Spec.key, hasConnection: false },
     ])
 
+    const frame = {
+      id: newSlotItemId(), order: 0, required: true,
+      source: { type: 'media_object' as const, mediaObjectId: newMediaObjectId() },
+    }
     const seq = host.updateNode({
+      mediaSlots: { firstFrame: [frame] },
       canvasId,
       nodeId,
       nodeType: 'video_generation',
@@ -281,6 +286,11 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
       params: { durationSeconds: 6 },
     })
     expect(seq).toBe(2)
+    expect(appliedOps[0]?.ops).toMatchObject([{ op: 'update_node', patch: { mediaSlots: { firstFrame: [frame] } } }])
+    expect(() => host.updateNode({
+      canvasId, nodeId, nodeType: 'video_generation', mediaSlots: { lastFrame: [frame, { ...frame, id: newSlotItemId() }] },
+    })).toThrow()
+    expect(appliedOps).toHaveLength(1)
     expect(appliedOps[0]?.origin.author).toBe('person')
 
     const handle = host.runNode({ canvasId, nodeId })
@@ -1946,6 +1956,12 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
 
     await host.cancelRun({ runId: handle.id })
     expect(cancelSpy).toHaveBeenCalledWith(handle.id)
+
+    const subset = host.runGroup({ canvasId, groupId, memberIds: [memberA] })
+    expect(fakeFlows.nodeState(canvasId, memberA)?.runId).toBe(subset.id)
+    expect(fakeFlows.nodeState(canvasId, memberB)?.runId).toBe(handle.id)
+    expect(() => host.runGroup({ canvasId, groupId, memberIds: [] })).toThrow()
+    expect(() => host.runGroup({ canvasId, groupId, memberIds: [newNodeId()] })).toThrow(/HUA_FLOW_TARGET_INVALID/)
   })
 
   it('exposes ModelSpec.capabilities in generationModels and persists connectEdge/disconnectEdge ops for media, continuation, and reference edges', async () => {

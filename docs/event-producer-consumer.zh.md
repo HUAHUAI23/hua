@@ -59,7 +59,7 @@
 | `goal/changed` | `emit` | [`packages/goal/goal/src/domain.ts:115`](../packages/goal/goal/src/domain.ts) | [`goal`](../packages/goal/goal) (`emit`) | [`goal-round-driver`](../packages/goal/goal-round-driver) |
 | `hmr/change` | `emit` | [`packages/boot/hmr/src/index.ts:35`](../packages/boot/hmr/src/index.ts) | [`hmr`](../packages/boot/hmr) (`emit`) | - |
 | `hmr/reload` | `emit` | [`packages/boot/hmr/src/index.ts:40`](../packages/boot/hmr/src/index.ts) | [`hmr`](../packages/boot/hmr) (`emit`) | - |
-| `hua/canvas/run-state` | `emit` | [`hua/packages/canvas/flows/src/contract.ts:172`](../hua/packages/canvas/flows/src/contract.ts) | `flows` (`emit`) | `flows`, `tool-flows`, `ui-canvas`, `ui-cards` |
+| `hua/canvas/run-state` | `emit` | [`hua/packages/canvas/flows/src/contract.ts:175`](../hua/packages/canvas/flows/src/contract.ts) | `flows` (`emit`) | `flows`, `tool-flows`, `ui-canvas`, `ui-cards` |
 | `hua/chains/applied` | `emit` | [`hua/packages/content/chains/src/applications.ts:188`](../hua/packages/content/chains/src/applications.ts) | `chains` (`emit`) | `chains`, `playbooks` |
 | `hua/chains/progress` | `emit` | [`hua/packages/content/chains/src/jobs.ts:65`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains` |
 | `hua/chains/settled` | `emit` | [`hua/packages/content/chains/src/jobs.ts:71`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains`, `playbooks` |
@@ -78,9 +78,9 @@
 | `hua/reference/changed` | `emit` | [`hua/packages/content/reference-video/src/contract.ts:204`](../hua/packages/content/reference-video/src/contract.ts) | `reference-video-local` (`emit`) | `reference-video-local` |
 | `hua/reference/progress` | `emit` | [`hua/packages/content/reference-video/src/contract.ts:209`](../hua/packages/content/reference-video/src/contract.ts) | `reference-video-local` (`emit`) | `reference-video-local` |
 | `hua/story-assets/changed` | `emit` | [`hua/packages/content/story-assets/src/contract.ts:248`](../hua/packages/content/story-assets/src/contract.ts) | `story-assets` (`emit`) | `story-assets` |
-| `hua/task/local-recovered` | `emit` | [`hua/packages/generation/gen-tasks/src/local.ts:172`](../hua/packages/generation/gen-tasks/src/local.ts) | `gen-tasks` (`emit`) | - |
-| `hua/task/local-settled` | `emit` | [`hua/packages/generation/gen-tasks/src/local.ts:166`](../hua/packages/generation/gen-tasks/src/local.ts) | `gen-tasks` (`emit`) | `agent-wake` |
-| `hua/task/local-updated` | `emit` | [`hua/packages/generation/gen-tasks/src/local.ts:160`](../hua/packages/generation/gen-tasks/src/local.ts) | `gen-tasks` (`emit`) | - |
+| `hua/task/local-recovered` | `emit` | [`hua/packages/generation/gen-tasks/src/local.ts:172`](../hua/packages/generation/gen-tasks/src/local.ts) | `gen-tasks` (`emit`) | `compose` |
+| `hua/task/local-settled` | `emit` | [`hua/packages/generation/gen-tasks/src/local.ts:166`](../hua/packages/generation/gen-tasks/src/local.ts) | `gen-tasks` (`emit`) | `agent-wake`, `compose` |
+| `hua/task/local-updated` | `emit` | [`hua/packages/generation/gen-tasks/src/local.ts:160`](../hua/packages/generation/gen-tasks/src/local.ts) | `gen-tasks` (`emit`) | `compose` |
 | `hua/task/recovered` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1116`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | - |
 | `hua/task/settled` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1130`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `agent-wake`, `flows`, `ui-canvas`, `ui-cards`, `ui-tasks` |
 | `hua/task/updated` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1123`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `flows`, `ui-canvas`, `ui-cards`, `ui-tasks` |

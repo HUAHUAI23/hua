@@ -1120,14 +1120,14 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
         ])
       }
       persistPlanChanges(session, id, planChanges)
-      const prior = uploadMedia(before)
-      const next = uploadMedia(after)
-      for (const nodeId of new Set([...prior.keys(), ...next.keys()])) {
-        const oldId = prior.get(nodeId)
-        const newId = next.get(nodeId)
+      const prior = nodeMedia(before, !!this.mediaStore)
+      const next = nodeMedia(after, !!this.mediaStore)
+      for (const key of new Set([...prior.keys(), ...next.keys()])) {
+        const oldId = prior.get(key)
+        const newId = next.get(key)
         if (oldId === newId) continue
         if (!this.mediaStore) throw invalidOperation('Canvas upload requires the media store')
-        const owner = { kind: 'canvas_node', id: `${id}:${nodeId}`, role: 'source' }
+        const owner = { kind: 'canvas_node', id: `${id}:${key}`, role: 'source' }
         if (oldId) this.mediaStore.unref(oldId, owner, session)
         if (newId) this.mediaStore.restore(newId, owner, session)
       }
@@ -1471,10 +1471,18 @@ function getStoredNodeType(node: Y.Map<unknown>): unknown {
   return isYMap(data) ? data.get('nodeType') : undefined
 }
 
-function uploadMedia(nodes: readonly CanvasNode[]) {
-  const uploads = new Map<NodeId, MediaObjectId>()
+// A direct attachment can outlive its original asset or upload node. Graph inputs follow their source node.
+function nodeMedia(nodes: readonly CanvasNode[], includeSlots: boolean) {
+  const uploads = new Map<string, MediaObjectId>()
   for (const { id, data } of nodes) {
     if (data.nodeType === 'local_upload' && data.media) uploads.set(id, data.media.mediaObjectId)
+    if (includeSlots && 'mediaSlots' in data) {
+      for (const items of Object.values(data.mediaSlots)) {
+        for (const item of items) {
+          if (item.source.type === 'media_object') uploads.set(`${id}:${item.id}`, item.source.mediaObjectId)
+        }
+      }
+    }
   }
   return uploads
 }

@@ -59,7 +59,7 @@ import {
 import {
   NodeUiRegistry,
   defaultMediaUrlFor,
-  type CanvasInspectorProps,
+  type CanvasComposerProps,
   type CanvasMediaVariant,
   type CanvasNodeRuntimeState,
   type CanvasNodeUiProps,
@@ -136,7 +136,7 @@ import {
   type ModelParamValidationResult,
 } from './model-params.ts'
 import { ModelParamsForm, type ModelParamsFormProps } from './model-params-form.tsx'
-import { GenerationNodeInspector, localizeGenerationError } from './generation-inspector.tsx'
+import { GenerationComposer, localizeGenerationError } from './generation-composer.tsx'
 import {
   VersionGallery,
   type VersionGalleryProps,
@@ -255,7 +255,7 @@ export {
   isGroupNodeType,
   projectGroupedGraph,
   ModelParamsForm,
-  GenerationNodeInspector,
+  GenerationComposer,
   localizeGenerationError,
   VersionGallery,
   buildNodeVersionGallery,
@@ -287,7 +287,7 @@ export type {
   CanvasGroupKind,
   CanvasGroupRunProgress,
   CanvasGenerationBridge,
-  CanvasInspectorProps,
+  CanvasComposerProps,
   CanvasMediaVariant,
   CanvasNodeContextValue,
   CanvasNodeMentionMatch,
@@ -363,6 +363,9 @@ const en = {
   nodeActions: 'Node actions', copyNodes: 'Copy', duplicateNodes: 'Duplicate', downloadNode: 'Download original', detachNode: 'Remove from group', runNodeAction: 'Run node', copiedNodes: 'Nodes copied',
   deleteNodes: 'Delete', nodesRemoved: 'Nodes deleted', undoRemoval: 'Undo',
   undoImage: 'Undo creation', preview: 'Node preview', temporary: 'Preview drafts are temporary', noModel: 'No image model available.', close: 'Close', image: 'Generate image', upload: 'Upload',
+  composeImage: 'Describe the image you want to create…', composeVideo: 'Describe the scene, movement and camera…',
+  modelSettings: 'Parameters', assetPicker: 'Assets', noAssets: 'No matching media yet.', assetsFailed: 'Could not load assets. Try again.',
+  batchActions: 'Batch actions', runSelected: 'Run selected nodes', reorderMedia: 'Drag to reorder or drag away to remove',
   prompt: 'Prompt', model: 'Model', run: 'Run', remove: 'Remove', cancel: 'Cancel',
   invalid: 'Choose a valid PNG, JPEG or WebP image.', submitting: 'Submitting…', cancelling: 'Cancelling…', running: 'Generating…', queued: 'Queued', downloading: 'Preparing result…', cancelled: 'Cancelled', unknown: 'Needs confirmation',
   taskError: 'Generation failed. Check your connection and try again.', succeeded: 'Completed', versions: 'Versions', body: 'Text content',
@@ -496,7 +499,7 @@ const en = {
   upstreamFailed: 'Skipped because an upstream node failed.',
   taskDeadlineExceeded: 'Generation timed out. Try again.',
   taskDownloadFailed: 'Failed to download the generated result. Try again.',
-  taskDownloadRecoveryFailed: 'Could not resume downloading the original result. Generate again from the inspector if needed.',
+  taskDownloadRecoveryFailed: 'Could not resume downloading the original result. Generate again from the dock if needed.',
   taskResultExpired: 'The generated result expired before download. Retry to generate again.',
   flowCycleError: 'Canvas contains a dependency cycle.',
   flowNoOutput: 'Generation completed without any output.',
@@ -562,6 +565,9 @@ const zh: Record<keyof typeof en, string> = {
   nodeActions: '节点操作', copyNodes: '复制', duplicateNodes: '创建副本', downloadNode: '下载原文件', detachNode: '移出组', runNodeAction: '运行节点', copiedNodes: '已复制节点',
   deleteNodes: '删除', nodesRemoved: '已删除节点', undoRemoval: '撤销',
   undoImage: '撤销新建', preview: '节点预览', temporary: '预览草稿仅本次有效', noModel: '暂无可用的图片模型。', close: '关闭', image: '生成图片', upload: '上传',
+  composeImage: '描述你想生成的画面…', composeVideo: '描述画面内容、动作与镜头运动…',
+  modelSettings: '参数', assetPicker: '资产', noAssets: '暂无可用素材', assetsFailed: '加载资产失败，请重试',
+  batchActions: '批量操作', runSelected: '运行选中节点', reorderMedia: '拖动排序，拖远移除',
   prompt: '提示词', model: '模型', run: '运行', remove: '移除', cancel: '取消',
   invalid: '请选择有效的 PNG、JPEG 或 WebP 图片。', submitting: '正在提交…', cancelling: '正在取消…', running: '生成中…', queued: '排队中', downloading: '正在准备结果…', cancelled: '已取消', unknown: '等待确认',
   taskError: '生成失败，请检查模型连接后重试。', succeeded: '已完成', versions: '版本', body: '正文',
@@ -932,6 +938,17 @@ function register(ctx: Context) {
     }, CanvasNodeReference))
   })
   const generation: CanvasGenerationBridge = {
+    listAssetImages: async canvasId => {
+      const canvas = (await ctx.remote.canvas.list().then(unwrap)).items.find(item => item.id === canvasId)
+      if (!canvas) throw new Error('HUA_CANVAS_NOT_FOUND')
+      const assets = await ctx.remote.storyAssets.list(canvas.projectId
+        ? { kind: 'project', id: canvas.projectId }
+        : { kind: 'canvas', id: canvasId }).then(unwrap)
+      const details = await Promise.all(assets.map(asset => ctx.remote.storyAssets.get(asset.id).then(unwrap)))
+      return details.flatMap(asset => asset.images.map(image => ({
+        title: image.caption || asset.name, id: image.mediaId,
+      })))
+    },
     models: () => ctx.remote.canvasImages.generationModels().then(unwrap),
     reconcileParams: (model, params) => ctx.remote.canvasImages.reconcileParams({
       model,
@@ -956,6 +973,7 @@ function register(ctx: Context) {
         ...(!prev || (data.params !== prev.params && !sameJsonValue(data.params, prev.params))
           ? { params: cloneJsonParams(data.params) }
           : {}),
+        ...(!prev || !sameJsonValue(data.mediaSlots, prev.mediaSlots) ? { mediaSlots: data.mediaSlots } : {}),
         ...(!prev || !sameSelectedOutput(data.mediaView.selected, prev.mediaView.selected)
           ? { selectedOutput: data.mediaView.selected ?? null }
           : {}),
@@ -988,7 +1006,7 @@ function register(ctx: Context) {
     disconnectEdge: (canvasId, edgeId) => ctx.remote.canvasImages.disconnectEdge({ canvasId, edgeId }).then(unwrap),
     runNode: (canvasId, nodeId) => ctx.remote.canvasImages.runNode({ canvasId, nodeId }).then(unwrap),
     runDownstream: (canvasId, nodeId) => ctx.remote.canvasImages.runDownstream({ canvasId, nodeId }).then(unwrap),
-    runGroup: (canvasId, groupId) => ctx.remote.canvasImages.runGroup({ canvasId, groupId }).then(unwrap),
+    runGroup: (canvasId, groupId, memberIds) => ctx.remote.canvasImages.runGroup({ canvasId, groupId, ...(memberIds ? { memberIds } : {}) }).then(unwrap),
     retryNodeDownload: (canvasId, nodeId, runId) => ctx.remote.canvasImages.retryDownload({
       canvasId,
       nodeId,

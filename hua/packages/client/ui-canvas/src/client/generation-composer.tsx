@@ -1,13 +1,15 @@
+/** Dynamic ModelSpec composer panel with Run and Cancel actions for video and image generation nodes. */
+
 import { IconChevronDownOutlineRegular, IconLoadingOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
-/** Dynamic ModelSpec inspector panel with Run and Cancel actions for video and image generation nodes. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ModelKeySchema, type CanvasNode, type SelectedOutput } from '@hua/contracts'
-import type { CanvasInspectorProps, CanvasTranslate } from './node-registry.ts'
+import type { CanvasComposerProps, CanvasTranslate } from './node-registry.ts'
 import { isSettledNodeRunStatus } from './node-runtime.ts'
 import { ModelParamsForm, type GenerationNodeParams } from './model-params-form.tsx'
 import { evaluateGenerationRunReadiness, reconcileModelParams, type ModelParamValidationResult } from './model-params.ts'
 import { VersionGallery } from './version-gallery.tsx'
+import { useMediaSlots } from './media-slots.tsx'
 import css from './surface.module.css'
 
 type GenerationNodeData = Extract<CanvasNode['data'], { nodeType: 'video_generation' | 'image_generation' }>
@@ -32,6 +34,7 @@ function extractErrorCode(error: unknown): string | undefined {
  */
 export function localizeGenerationError(error: unknown, t: CanvasTranslate, isVideo: boolean): string {
   const code = typeof error === 'string' ? error : extractErrorCode(error)
+  if (code === 'HUA_CANVAS_MEDIA_UPLOADING') return t('importingMedia')
   if (code === 'HUA_CANVAS_SAVE_FAILED') return t('failed')
   if (code === 'HUA_FLOW_STATE_SYNC_PENDING') return t('syncingRunState')
   if (code === 'HUA_FLOW_STATE_SYNC_FAILED') return t('runStateSyncFailed')
@@ -62,28 +65,29 @@ export function localizeGenerationError(error: unknown, t: CanvasTranslate, isVi
 }
 
 /**
- * Inspector panel for video_generation and image_generation nodes driven by ModelSpec UI metadata
+ * Composer panel for video_generation and image_generation nodes driven by ModelSpec UI metadata
  * and wired to ctx.flows.run({ nodeId }) and cancel(runId).
- * @param props - CanvasInspectorProps.
- * @returns Inspector aside element, or null when the node is not a generation node.
+ * @param props - CanvasComposerProps.
+ * @returns Composer section, or null when the node is not a generation node.
  */
-export function GenerationNodeInspector({
-  id,
-  node,
-  urlFor,
-  t,
-  models = [],
-  runtime,
-  runStateSync = 'ready',
-  onRetryRunStateSync,
-  onRefreshModels,
-  reconcileParams,
-  validateParams,
-  flows,
-  onChangeNode,
-  onOpenMedia,
-  hasDownstream,
-}: CanvasInspectorProps) {
+export function GenerationComposer(props: CanvasComposerProps) {
+  const {
+    id,
+    node,
+    urlFor,
+    t,
+    models = [],
+    runtime,
+    runStateSync = 'ready',
+    onRetryRunStateSync,
+    onRefreshModels,
+    reconcileParams,
+    validateParams,
+    flows,
+    onChangeNode,
+    onOpenMedia,
+    hasDownstream,
+  } = props
   const [submitting, setSubmitting] = useState(false)
   const [cancelling, setCancelling] = useState(false)
   const [reconcilingModel, setReconcilingModel] = useState(false)
@@ -216,8 +220,6 @@ export function GenerationNodeInspector({
   )
   const canSelectOutput = flows?.selectOutput !== undefined || onChangeNode !== undefined
 
-  if (!data) return null
-
   const runtimeSettled = runtime?.status !== undefined && isSettledNodeRunStatus(runtime.status)
   const runtimeSupersededLocal = Boolean(
     localRunId !== undefined
@@ -243,6 +245,8 @@ export function GenerationNodeInspector({
     || runtimeCancelling
     || (runtime?.status !== undefined && !isSettledNodeRunStatus(runtime.status))
   const busy = submitting || runtimeBusy || localRunActive || localCancelling
+  const media = useMediaSlots(props, data, selectedModel?.capabilities, busy || reconcilingModel)
+  if (!data) return null
   const busyStatusLabel = isCancelling
     ? 'cancelling'
     : submitting || runtime?.submitting
@@ -250,7 +254,6 @@ export function GenerationNodeInspector({
       : (runtime?.status !== undefined && !isSettledNodeRunStatus(runtime.status) && (!localRunActive || runtime.runId === localRunId))
         ? runtime.status
         : 'running'
-  const hasPrompt = readiness?.hasPrompt ?? false
   const hasConnection = readiness?.hasConnection ?? true
   const paramsValid = readiness?.paramsValid ?? false
   const runStateReady = runStateSync === 'ready'
@@ -258,7 +261,7 @@ export function GenerationNodeInspector({
   const isUnknownUnconfirmed = Boolean(
     !busy && unknownRunKey && !runtime?.unknownConfirmed && confirmedUnknownKey !== unknownRunKey,
   )
-  const canRun = !busy && !reconcilingModel && runStateReady && !isUnknownUnconfirmed && Boolean(flows) && (readiness?.canRun ?? false)
+  const canRun = !props.disabled && !media.uploading && !media.invalid && !busy && !reconcilingModel && runStateReady && !isUnknownUnconfirmed && Boolean(flows) && (readiness?.canRun ?? false)
 
   const runtimeErrorMessage = runtime?.status === 'failed' || runtime?.error || runtime?.errorCode
     ? (runtime.errorCode
@@ -389,10 +392,7 @@ export function GenerationNodeInspector({
   }
 
   return (
-    <aside className={css.inspector} data-testid="generation-node-inspector" data-node-type={data.nodeType}>
-      <header className={css.inspectorHeader}>
-        <strong>{data.title}</strong>
-      </header>
+    <section className={css.composer} aria-label={data.title} data-testid="generation-composer" data-node-type={data.nodeType}>
 
       {availableModels.length === 0 && (
         <p className={css.inspectorAlert} role="alert" data-testid="inspector-no-model-alert">
@@ -400,64 +400,32 @@ export function GenerationNodeInspector({
         </p>
       )}
 
-      <form id={`run-${id}`}
+      <form
         onSubmit={event => {
           event.preventDefault()
           void handleRun()
         }}
       >
-        <fieldset disabled={busy}>
-          <label className={css.paramField}>
-            <span>{t('prompt')}</span>
-            <textarea
-              value={data.prompt}
-              onChange={event => {
-                setActionError(undefined)
-                onChangeNode?.({ ...data, prompt: event.target.value })
-              }}
-            />
-          </label>
-          {!hasPrompt && (
-            <small className={css.inspectorHint} data-testid="inspector-missing-prompt">
-              {t('missing')}
-            </small>
-          )}
-
-          {availableModels.length > 0 && (
-            <label className={css.paramField}>
-              <span>{t('model')}</span>
-              <select
-                value={selectedModel?.key ?? ''}
-                onChange={event => {
-                  handleModelChange(event.target.value)
-                }}
-              >
-                {!selectedModel && <option value="">{t('selectModel')}</option>}
-                {availableModels.map(model => (
-                  <option key={model.key} value={model.key}>
-                    {model.displayName}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {availableModels.length > 0 && !selectedModel && (
-            <small className={css.inspectorHint} data-testid="inspector-missing-model">
-              {t('missingModel')}
-            </small>
-          )}
-
-          {selectedModel && (
-            <ModelParamsForm
-              ui={selectedModel.ui}
-              values={data.params}
-              disabled={busy}
-              t={t}
-              onChange={handleParamsChange}
-            />
-          )}
-        </fieldset>
-
+        <div className={css.composeBody} {...media.handlers}>
+          {media.content}
+          <textarea aria-label={t('prompt')} placeholder={t(isVideo ? 'composeVideo' : 'composeImage')}
+            disabled={busy || props.disabled} value={data.prompt}
+            onKeyDown={event => {
+              if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
+                event.preventDefault()
+                event.currentTarget.form?.requestSubmit()
+              }
+            }}
+            onChange={event => {
+              setActionError(undefined)
+              onChangeNode?.({ ...data, prompt: event.target.value })
+            }} />
+        </div>
+        {media.uploading && <p className={css.inspectorStatus} role="status">{t('importingMedia')}</p>}
+        {(media.error || media.invalid) && <p className={css.inspectorAlert} role="alert">{media.error ?? t('connectionSlotUnsupported')}</p>}
+        {availableModels.length > 0 && !selectedModel && (
+          <small className={css.inspectorHint} data-testid="inspector-missing-model">{t('missingModel')}</small>
+        )}
         {selectedModel && !paramsValid && (
           <p className={css.inspectorAlert} role="alert" data-testid="inspector-invalid-params">
             {t('invalidParams')}
@@ -521,58 +489,76 @@ export function GenerationNodeInspector({
           </p>
         )}
 
-        <div className={css.inspectorActions}>
-          {busy && <button type="button" disabled className={css.run} aria-label={t('running')}>
-            <IconLoadingOutlineRegular size={18} />
-          </button>}
-          {busy ? (
-            <button
-              type="button"
-              className={css.cancelButton}
-              data-testid="node-cancel-button"
-              disabled={!activeRunId || !flows || isCancelling}
-              onClick={() => {
-                void handleCancel()
-              }}
-            >
-              {t('cancel')}
-            </button>
-          ) : (
-            <>
-              {isUnknownUnconfirmed && (
-                <button
-                  type="button"
-                  className={css.cancelButton}
-                  data-testid="node-confirm-unknown-button"
-                  onClick={handleConfirmUnknown}
-                >
-                  {t('confirmUnknownRetry')}
-                </button>
-              )}
-              <button
-                type="submit"
-                className={css.run}
-                aria-label={t('run')}
-                title={t('runNodeAction')}
-                data-testid="node-run-button"
-                disabled={!canRun}
-              >
-                <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M12 19V5M5 12l7-7 7 7" />
-                </svg>
-              </button>
-              {hasDownstream && flows?.runDownstream && <>
-                <button type="button" aria-label={t('rerunDownstream')} className={css.runOptions}
-                  disabled={!canRun} popoverTarget={`run-options-${id}`}><IconChevronDownOutlineRegular size={14} /></button>
-                <div id={`run-options-${id}`} popover="auto" className={css.runMenu}>
-                  <button type="button" disabled={!canRun} onClick={event => {
-                    event.currentTarget.parentElement?.hidePopover()
-                    void handleRun(true)
-                  }}>{t('rerunDownstream')}</button>
-                </div>
-              </>}
-            </>
+        <div className={css.composeToolbar}>
+          {availableModels.length > 0 && (
+            <select aria-label={t('model')} disabled={busy || props.disabled || media.uploading}
+              value={selectedModel?.key ?? ''} onChange={event => { handleModelChange(event.target.value) }}>
+              {!selectedModel && <option value="">{t('selectModel')}</option>}
+              {availableModels.map(model => <option key={model.key} value={model.key}>{model.displayName}</option>)}
+            </select>
           )}
+          {selectedModel && (selectedModel.ui.fields.length > 0 || selectedModel.ui.frame) && (
+            <details className={css.modelSettings}>
+              <summary>{t('modelSettings')}</summary>
+              <ModelParamsForm ui={selectedModel.ui} values={data.params} disabled={busy || props.disabled || reconcilingModel}
+                t={t} onChange={handleParamsChange} />
+            </details>
+          )}
+          {props.sendToAgent && <button type="button" aria-label={t('sendToAgent')} title={t('sendToAgent')}
+            data-action="reference-agent" onClick={props.sendToAgent}>@</button>}
+          <div className={css.inspectorActions}>
+            {busy && <button type="button" disabled className={css.run} aria-label={t('running')}>
+              <IconLoadingOutlineRegular size={18} />
+            </button>}
+            {busy ? (
+              <button
+                type="button"
+                className={css.cancelButton}
+                data-testid="node-cancel-button"
+                disabled={!activeRunId || !flows || isCancelling}
+                onClick={() => {
+                  void handleCancel()
+                }}
+              >
+                {t('cancel')}
+              </button>
+            ) : (
+              <>
+                {isUnknownUnconfirmed && (
+                  <button
+                    type="button"
+                    className={css.cancelButton}
+                    data-testid="node-confirm-unknown-button"
+                    onClick={handleConfirmUnknown}
+                  >
+                    {t('confirmUnknownRetry')}
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  className={css.run}
+                  aria-label={t('run')}
+                  title={t('runNodeAction')}
+                  data-testid="node-run-button"
+                  disabled={!canRun}
+                >
+                  <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M12 19V5M5 12l7-7 7 7" />
+                  </svg>
+                </button>
+                {hasDownstream && flows?.runDownstream && <>
+                  <button type="button" aria-label={t('rerunDownstream')} className={css.runOptions}
+                    disabled={!canRun} popoverTarget={`run-options-${id}`}><IconChevronDownOutlineRegular size={14} /></button>
+                  <div id={`run-options-${id}`} popover="auto" className={css.runMenu}>
+                    <button type="button" disabled={!canRun} onClick={event => {
+                      event.currentTarget.parentElement?.hidePopover()
+                      void handleRun(true)
+                    }}>{t('rerunDownstream')}</button>
+                  </div>
+                </>}
+              </>
+            )}
+          </div>
         </div>
       </form>
 
@@ -586,6 +572,6 @@ export function GenerationNodeInspector({
         onSelectOutput={canSelectOutput ? handleSelectOutput : undefined}
         onOpenMedia={onOpenMedia}
       />
-    </aside>
+    </section>
   )
 }

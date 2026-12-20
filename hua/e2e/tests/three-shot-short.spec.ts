@@ -209,7 +209,7 @@ test.describe('「三镜头短片」M2 主流程端到端自动化（不登录�
         const recoveredShot2VideoNode = await app.waitForNode('镜头二视频')
         const shot2Title = recoveredShot2VideoNode.getByText('镜头二视频', { exact: true })
         await shot2Title.click()
-        const inspector = pageAfterRestart.getByTestId('generation-node-inspector')
+        const inspector = pageAfterRestart.getByTestId('generation-composer')
         await expect(inspector).toBeVisible()
         // Seedance 的第 0 个输出是视频，同批的尾帧图也出现在版本画廊。
         const videoVersions = inspector.getByTestId(/^version-item-task:.*:0$/)

@@ -2,9 +2,9 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ModelKeySchema, type CanvasNode } from '@hua/contracts'
-import { newNodeId } from '@hua/ids'
+import { newMediaObjectId, newNodeId } from '@hua/ids'
 import type { CanvasFlowActions, CanvasFlowRunHandle, GenerationModelOption, ModelParamsUi } from '../src/types.ts'
-import { GenerationNodeInspector, localizeGenerationError } from '../src/client/generation-inspector.tsx'
+import { GenerationComposer, localizeGenerationError } from '../src/client/generation-composer.tsx'
 import { ModelParamsForm } from '../src/client/model-params-form.tsx'
 import {
   collectValidatedModelParams,
@@ -386,9 +386,58 @@ describe('ModelParamsForm', () => {
   })
 })
 
-describe('GenerationNodeInspector & video run/cancel', () => {
-  it('wires videoNodeDefinition.inspector, switches models with param reconciliation, and reuses for image_generation', () => {
-    expect(videoNodeDefinition.inspector).toBe(GenerationNodeInspector)
+describe('GenerationComposer & video run/cancel', () => {
+  it('counts a picked first frame against the shared image limit and releases it on removal', async () => {
+    const node = makeVideoNode({ model: seedance20Model.key, prompt: 'Lighthouse' })
+    const id = newMediaObjectId()
+    const onChangeNode = vi.fn<(data: CanvasNode['data']) => void>()
+    const models: GenerationModelOption[] = [{
+      ...seedance20Model,
+      capabilities: { outputKind: 'video', supportsFirstFrame: true, supportsReferenceImages: true, maxInputImages: 1 },
+    }]
+    const composer = (data: CanvasNode['data']) => <GenerationComposer id={node.id} node={{ ...node, data }}
+      t={translate} urlFor={defaultMediaUrlFor} models={models} onChangeNode={onChangeNode}
+      assets={async () => [{ title: 'Coast', id }]} />
+    const { container, rerender } = render(composer(node.data))
+    const dialog = container.querySelector('dialog')!
+    dialog.showModal = () => { dialog.open = true }
+    dialog.close = () => { dialog.open = false }
+    fireEvent.click(screen.getByRole('button', { name: 'assetPicker' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Coast' }))
+    const withFrame = onChangeNode.mock.calls[0]![0]
+    expect(withFrame).toMatchObject({
+      mediaSlots: { firstFrame: [{ order: 0, source: { type: 'media_object', mediaObjectId: id } }] },
+    })
+    rerender(composer(withFrame))
+    fireEvent.click(screen.getByRole('button', { name: /slotReferenceImages/ }))
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'upload' }).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: /slotFirstFrame/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'remove' }))
+    rerender(composer(onChangeNode.mock.calls[1]![0]))
+    fireEvent.click(screen.getByRole('button', { name: /slotReferenceImages/ }))
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'upload' }).disabled).toBe(false)
+  })
+
+  it('blocks submission while pasting and leaves the draft intact after an upload failure', async () => {
+    const node = makeVideoNode({ model: seedance20Model.key, prompt: 'Lighthouse' })
+    const onChangeNode = vi.fn()
+    const flows = { run: vi.fn(), cancel: vi.fn() }
+    vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new Error('offline'))
+    render(<GenerationComposer id={node.id} node={node} t={translate} urlFor={defaultMediaUrlFor}
+      models={[seedance20Model]} flows={flows} onChangeNode={onChangeNode} />)
+    const run = screen.getByTestId<HTMLButtonElement>('node-run-button')
+    const prompt = screen.getByLabelText<HTMLTextAreaElement>('prompt')
+    expect(run.disabled).toBe(false)
+    fireEvent.paste(prompt, { clipboardData: { files: [new File(['test'], 'frame.png', { type: 'image/png' })] } })
+    expect(run.disabled).toBe(true)
+    expect(await screen.findByText('mediaImportFailed', { selector: 'form > p' })).toBeTruthy()
+    expect(run.disabled).toBe(false)
+    expect(prompt.value).toBe('Lighthouse')
+    expect(onChangeNode).not.toHaveBeenCalled()
+  })
+
+  it('wires videoNodeDefinition.composer, switches models with param reconciliation, and reuses for image_generation', () => {
+    expect(videoNodeDefinition.composer).toBe(GenerationComposer)
 
     const onChangeNode = vi.fn()
     const videoNode = makeVideoNode({
@@ -398,7 +447,7 @@ describe('GenerationNodeInspector & video run/cancel', () => {
     })
 
     render(
-      <GenerationNodeInspector
+      <GenerationComposer
         id={videoNode.id}
         node={videoNode}
         urlFor={defaultMediaUrlFor}
@@ -429,7 +478,7 @@ describe('GenerationNodeInspector & video run/cancel', () => {
 
     const imageNode = makeImageNode({ model: seedreamImageModel.key })
     render(
-      <GenerationNodeInspector
+      <GenerationComposer
         id={imageNode.id}
         node={imageNode}
         urlFor={defaultMediaUrlFor}
@@ -452,7 +501,7 @@ describe('GenerationNodeInspector & video run/cancel', () => {
 
     const emptyPromptNode = makeVideoNode({ model: seedance20Model.key, prompt: '' })
     const { rerender } = render(
-      <GenerationNodeInspector
+      <GenerationComposer
         id={emptyPromptNode.id}
         node={emptyPromptNode}
         urlFor={defaultMediaUrlFor}
@@ -461,7 +510,7 @@ describe('GenerationNodeInspector & video run/cancel', () => {
         flows={flows}
       />,
     )
-    expect(screen.getByTestId('inspector-missing-prompt').textContent).toBe('missing')
+    expect(screen.getByPlaceholderText('composeVideo')).toBeTruthy()
     expect(screen.getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(true)
 
     const noConnModel: GenerationModelOption = { ...seedance20Model, hasConnection: false }
@@ -471,7 +520,7 @@ describe('GenerationNodeInspector & video run/cancel', () => {
       params: { durationSeconds: 6, ratio: '16:9', resolution: '720p' },
     })
     rerender(
-      <GenerationNodeInspector
+      <GenerationComposer
         id={readyNode.id}
         node={readyNode}
         urlFor={defaultMediaUrlFor}
@@ -484,7 +533,7 @@ describe('GenerationNodeInspector & video run/cancel', () => {
     expect(screen.getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(true)
 
     rerender(
-      <GenerationNodeInspector
+      <GenerationComposer
         id={readyNode.id}
         node={readyNode}
         urlFor={defaultMediaUrlFor}
@@ -518,7 +567,7 @@ describe('GenerationNodeInspector & video run/cancel', () => {
     })
 
     rerender(
-      <GenerationNodeInspector
+      <GenerationComposer
         id={readyNode.id}
         node={readyNode}
         urlFor={defaultMediaUrlFor}
@@ -541,7 +590,7 @@ describe('GenerationNodeInspector & video run/cancel', () => {
       cancel: vi.fn(async () => {}),
     }
     rerender(
-      <GenerationNodeInspector
+      <GenerationComposer
         id={readyNode.id}
         node={readyNode}
         urlFor={defaultMediaUrlFor}

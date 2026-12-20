@@ -3,7 +3,7 @@ import { type CanvasNode, type NodeMediaView } from '@hua/contracts'
 import type { MediaObjectId } from '@hua/ids'
 import { IconPlayOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { resolveNodeHandles } from './connection-policy.ts'
-import { GenerationNodeInspector, localizeGenerationError } from './generation-inspector.tsx'
+import { GenerationComposer, localizeGenerationError } from './generation-composer.tsx'
 import { evaluateGenerationRunReadiness, type ModelParamValidationResult } from './model-params.ts'
 import type { CanvasNodeUiProps, NodeUiDefinition } from './node-registry.ts'
 import { isSettledNodeRunStatus } from './node-runtime.ts'
@@ -225,7 +225,7 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
   const isUnknownUnconfirmed = Boolean(
     !busyStatus && unknownRunKey && !runtime?.unknownConfirmed && confirmedUnknownKey !== unknownRunKey,
   )
-  const canQuickRun = Boolean(flows) && runStateReady && !busyStatus && !isUnknownUnconfirmed && readiness.canRun
+  const canQuickRun = Boolean(flows) && !runtime?.uploadingMedia && runStateReady && !busyStatus && !isUnknownUnconfirmed && readiness.canRun
   const missingConnection = Boolean(flows) && Boolean(readiness.selectedModel) && !readiness.hasConnection
   const invalidParams = Boolean(flows) && Boolean(readiness.selectedModel) && readiness.hasConnection && !readiness.paramsValid
 
@@ -581,7 +581,7 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
 export const videoNodeDefinition: NodeUiDefinition = {
   type: 'video_generation',
   render: VideoGenerationCard,
-  inspector: GenerationNodeInspector,
+  composer: GenerationComposer,
   defaultSize: nodeSizes.video_generation,
   handles: (node, capabilities, edges) => resolveNodeHandles(node, capabilities, edges),
 }

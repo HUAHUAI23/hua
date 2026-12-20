@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CanvasNode, NodeMediaView, SelectedOutput } from '@hua/contracts'
 import { newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
-import { GenerationNodeInspector } from '../src/client/generation-inspector.tsx'
+import { GenerationComposer } from '../src/client/generation-composer.tsx'
 import { MediaOutputStrip } from '../src/client/media-output-strip.tsx'
 import { Mirror } from '../src/client/mirror.ts'
 import { defaultMediaUrlFor, type CanvasTranslate } from '../src/client/node-registry.ts'
@@ -182,11 +182,11 @@ describe('version-gallery-model', () => {
   })
 })
 
-describe('VersionGallery & GenerationNodeInspector', () => {
+describe('VersionGallery & GenerationComposer', () => {
   it('renders empty version state when no outputs exist', () => {
     const node = makeGenerationNode('image_generation', { versions: [] })
     render(
-      <GenerationNodeInspector
+      <GenerationComposer
         id={node.id}
         node={node}
         urlFor={defaultMediaUrlFor}
@@ -321,7 +321,7 @@ describe('VersionGallery & GenerationNodeInspector', () => {
       )
       if (!node) return null
       return (
-        <GenerationNodeInspector
+        <GenerationComposer
           id={node.id}
           node={node}
           urlFor={defaultMediaUrlFor}
