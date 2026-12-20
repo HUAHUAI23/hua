@@ -385,6 +385,7 @@ function PlaybooksWorkspaceInner({
             </div>
           ) : view === 'script' && openedScript ? (
             <ScriptDetailShell
+              canvasId={activeCanvas?.id}
               actions={actions}
               key={openedScript.id}
               initialFocus={openedScript.position}

@@ -1038,3 +1038,61 @@
 .editor [data-checked="true"] :is(input:invalid, textarea:invalid, [aria-invalid="true"]) {
   border-color: var(--dsw-alias-label-danger, #c44536);
 }
+
+.compose {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin-top: 10px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.compose fieldset,
+.composeButtons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  min-width: 0;
+  margin: 0;
+  gap: 8px;
+  padding: 0;
+  border: none;
+}
+
+.compose fieldset fieldset {
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: 8px;
+  box-sizing: border-box;
+}
+
+.compose legend {
+  max-width: 100%;
+}
+
+.compose label {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  max-width: 100%;
+}
+
+.compose input,
+.compose textarea,
+.compose select {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.compose input[type="number"] {
+  width: 7em;
+}
+
+.compose textarea {
+  min-height: 56px;
+  resize: vertical;
+}

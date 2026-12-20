@@ -543,6 +543,7 @@ describe('ui-playbooks Cordis client plugin registration', () => {
 
     const mountRemote = vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
     runtime.remote.provideNamespaces({
+      compose: { plan: vi.fn(), validate: vi.fn(), create: vi.fn() },
       playbooks: {
         list: vi.fn(async (s?: DocumentScope, page?: Page) => ({ ok: true as const, value: bench.playbooks.list(s ?? scope, page) })),
         read: vi.fn(async (id: ScriptId, focus?: Position) => ({ ok: true as const, value: bench.playbooks.read(id, focus) })),
@@ -576,8 +577,8 @@ describe('ui-playbooks Cordis client plugin registration', () => {
 
     await runtime.mount(uiPlaybooks)
 
-    // Only playbooksRemote is mounted (never re-mounting canvasRemote or documentsRemote)
-    expect(mountRemote).toHaveBeenCalledTimes(1)
+    // Mount playbooks and compose (never re-mounting canvasRemote or documentsRemote)
+    expect(mountRemote).toHaveBeenCalledTimes(2)
 
     // Emit hua/playbooks/navigate -> selects PLAYBOOKS_PANEL_ID
     ctx.emit('hua/playbooks/navigate', { view: 'scripts' })

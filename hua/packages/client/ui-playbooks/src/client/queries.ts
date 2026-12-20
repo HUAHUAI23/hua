@@ -3,6 +3,7 @@ import { QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } 
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { DocumentScope, DocumentView } from '@hua/documents/types'
+import type { ComposeInput, ComposeReply, ComposeScope } from '@hua/compose/types'
 import type { CanvasId, ProjectId } from '@hua/ids'
 import type {
   CreateScriptInput,
@@ -38,8 +39,16 @@ export interface PlaybookNavigateTarget {
   readonly scope?: DocumentScope
 }
 
+/** 成片工作台按当前项目执行的 Host 操作。 */
+export interface ComposeActions {
+  plan(scope: ComposeScope): Promise<ComposeReply>
+  validate(input: ComposeInput): Promise<ComposeReply>
+  create(input: ComposeInput, key: string): Promise<ComposeReply>
+}
+
 /** Host remote and client navigation operations consumed by `PlaybooksWorkspace`. */
 export interface PlaybooksActions {
+  readonly compose?: ComposeActions
   listCanvases(): Promise<readonly PlaybookCanvasSummary[]>
   listScripts(scope: DocumentScope, page?: Page): Promise<PageOf<ScriptSummary>>
   readScript(id: ScriptId, focus?: Position): Promise<ScriptView>

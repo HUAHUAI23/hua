@@ -3,6 +3,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { DocumentScope } from '@hua/documents/types'
 import { PlaybookScriptSync } from '@hua/playbooks/sync'
 import type { MethodId, Position, ScriptId, ScriptView } from '@hua/playbooks/types'
+import type { CanvasId } from '@hua/ids'
+import { ComposeEditor } from './ComposeEditor.tsx'
 import { mapPlaybookErrorKey } from './domain.ts'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import type { PlaybooksActions } from './queries.ts'
@@ -16,6 +18,7 @@ function sameFocus(left: Position | undefined, right: Position | undefined): boo
 
 /** Props for `ScriptDetailShell`. */
 export interface ScriptDetailShellProps {
+  readonly canvasId?: CanvasId | undefined
   readonly actions: PlaybooksActions
   readonly scope: DocumentScope
   readonly scriptId: ScriptId
@@ -35,6 +38,7 @@ export interface ScriptDetailShellProps {
  */
 export function ScriptDetailShell({
   actions,
+  canvasId,
   scope,
   scriptId,
   initialFocus,
@@ -269,6 +273,19 @@ export function ScriptDetailShell({
                 ? formatMessage(t('detailCheckpointsCount'), { count: view.checkpoints.length })
                 : t('detailNoCheckpoints')}
             </p>
+            {actions.compose && (
+              <details>
+                <summary className={styles.detailStepButton}>{t('composeTitle')}</summary>
+                {scope.kind === 'project' && canvasId ? (
+                  <ComposeEditor
+                    key={`${scope.id}:${canvasId}:${scriptId}`}
+                    actions={actions.compose}
+                    scope={{ projectId: scope.id, canvasId }}
+                    t={t}
+                  />
+                ) : <p className={styles.stateDesc}>{t('composeProject')}</p>}
+              </details>
+            )}
           </section>
 
           <aside aria-label={t('detailBasisHeading')} className={styles.detailColumn}>
