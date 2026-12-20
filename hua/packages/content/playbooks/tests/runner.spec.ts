@@ -795,6 +795,51 @@ describe('持久单步写作运行与候选决策', () => {
     expect(runSpy).toHaveBeenCalledTimes(1)
   })
 
+  it('核对时只接受同一链的唯一 DOC 回执和对应历史版本，后续手改不改变采纳版本', async () => {
+    const { runner, work, chains, privileged, applySpy, documents, ctx, makeRunner, database } = setup()
+    const step = stepOf(work)
+    const started = runner.run(step, runner.estimate(step).id, reqId())
+    const id = started.chainRunId!
+    await vi.waitFor(() => { expect(chains.outcome(id)?.status).toBe('succeeded') })
+    runner.reconcile(started.id)
+    applySpy.mockImplementationOnce((...args) => {
+      privileged.apply(...args)
+      throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
+    })
+    expect(() => runner.decide(step, started.id, 'adopt')).toThrow(plyError('HUA_PLY_OUTCOME_UNKNOWN'))
+    const outcome = chains.outcome(id)
+    const receipt = outcome?.receipts[0]
+    if (outcome?.status !== 'succeeded' || receipt?.kind !== 'document') throw new Error('缺少文档回执')
+    const lookup = vi.spyOn(chains, 'outcome')
+    const checkpoint = vi.fn()
+    ctx.on('hua/playbooks/checkpoint', checkpoint)
+    const resumed = makeRunner(database)
+    for (const receipts of [
+      [receipt, receipt], [{ ...receipt, runId: newChainRunId() }], [{ ...receipt, version: 2 }],
+      [{ ...receipt, documentId: work.source.documentId }],
+    ]) {
+      lookup.mockReturnValueOnce({ ...outcome, receipts })
+      expect(resumed.reconcile(started.id).state).toBe('unknown')
+    }
+    const candidate = outcome.candidate
+    if (candidate.chain !== 'screenplay') throw new Error('缺少剧本候选')
+    lookup.mockReturnValueOnce({ ...outcome, candidate: { ...candidate, content: '另一份正文' } })
+    expect(resumed.reconcile(started.id).state).toBe('unknown')
+    vi.spyOn(documents, 'read').mockImplementationOnce(() => { throw new DocumentError('HUA_DOC_STORAGE_FAILED') })
+    expect(resumed.reconcile(started.id).state).toBe('unknown')
+    expect(checkpoint).not.toHaveBeenCalled()
+    expect(resumed.read(work.id)).toMatchObject({ revision: 1, actions: ['reconcile'] })
+    documents.save(receipt.documentId, '作者手改', { ...person, expectedVersion: 1 })
+    const event = { runId: id, scope: work.scope, seq: 4, itemKey: 'all', targetIds: [receipt.documentId], warnings: [] }
+    ctx.emit('hua/chains/applied', event)
+    ctx.emit('hua/chains/applied', event)
+    expect(resumed.read(work.id, step)).toMatchObject({
+      revision: 2, checkpoints: [{ documentId: receipt.documentId, version: 1 }], activeRun: null,
+    })
+    expect(checkpoint).toHaveBeenCalledTimes(1)
+    expect(applySpy).toHaveBeenCalledTimes(1)
+  })
+
   it('应用结果不明时重启和反复对账保持冻结，收到 CHN 回执后补记检查点且不重复应用', async () => {
     const { runner, makeRunner, work, chains, privileged, applySpy } = setup()
     const step = stepOf(work)

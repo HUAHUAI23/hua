@@ -1,7 +1,9 @@
 /** 持久化的单步写作报价冻结与幂等启动服务：先在 SQLite 占位再派发 screenplay 链。 */
 import { isDeepStrictEqual } from 'node:util'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { ChainError, type ChainOutcome, type ChainRun, type Chains, type ChainSettledEvent, type DocumentReceipt, type PlaybookChains } from '@hua/chains'
+import {
+  ChainError, type ChainOutcome, type ChainRun, type Chains, type ChainSettledEvent, type DocumentReceipt, type PlaybookChains,
+} from '@hua/chains'
 import type { TaskInitiator } from '@hua/contracts'
 import { uuidv7 } from '@hua/ids'
 import { createPlaybookCatalogCore, type PlaybookCatalogOptions } from './catalog.ts'
@@ -181,6 +183,22 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     }
   }
 
+  function matchesDocument(chain: ChainRun, receipt: DocumentReceipt, run: StoredScriptRun, content: string): boolean {
+    if (receipt.runId !== chain.id) return false
+    const { target } = run
+    if (target.kind === 'create' ? receipt.version !== 1
+      : receipt.documentId !== target.documentId || receipt.version !== target.expectedVersion + 1) return false
+    try {
+      const drafts = options.documents.list(chain.scope, { kind: 'script' })
+      if (!drafts.some(doc => doc.id === receipt.documentId)) return false
+      const draft = options.documents.read(receipt.documentId, { version: receipt.version })
+      return draft.content === content && sameBasis(draft.basisRefs, run.materials)
+    } catch (cause) {
+      options.logger?.warn('Playbook receipt lookup failed', { runId: run.id, code: mapRunError(cause).code })
+      return false
+    }
+  }
+
   type Trigger = 'manual' | 'cancel' | 'startup' | Pick<ChainSettledEvent, 'scope' | 'runId'>
 
   function reconcile(runId: RunId, trigger: Trigger = 'manual'): RunView {
@@ -246,8 +264,13 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       }
       return runView(uncertain(run, chain.id))
     }
-    if (outcome.runId !== chain.id) return runView(uncertain(run, chain.id))
-    const meta = { ...runMeta.get(run.id), jobId: chain.jobId, usage: outcome.usage }
+    if (outcome.runId !== chain.id || (chain.status !== 'running' && outcome.status !== chain.status)
+      || (outcome.status !== 'succeeded' && outcome.receipts.length)) return runView(uncertain(run, chain.id))
+    const step = runMeta.get(run.id)?.step
+    const meta = {
+      ...(step && { step }), jobId: chain.jobId, usage: outcome.usage,
+      ...('errorCode' in outcome ? { chainErrorCode: outcome.errorCode } : {}),
+    }
     rememberMeta(run.id, meta)
     // CHN 只列出已应用的回执。生成终态和空回执都不能排除正在进行的 DOC 写入。
     if (run.state === 'applying' && (outcome.status !== 'succeeded' || outcome.receipts.length === 0)) {
@@ -260,25 +283,25 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       case 'interrupted':
         return runView(updateRun(run, outcome.status, {
           chainRunId: chain.id, errorCode: 'HUA_PLY_CHAIN_FAILED',
-        }), { ...meta, chainErrorCode: outcome.errorCode })
+        }), meta)
       case 'unknown':
         return runView(uncertain(run, chain.id), meta)
       case 'succeeded':
         break
     }
-    const expectedBasis = run.materials.map(({ documentId, version }) => ({ documentId, version }))
-    if (outcome.candidate.chain !== 'screenplay' || !sameBasis(outcome.candidate.basisRefs, expectedBasis)) {
-      if (run.state === 'applying') return runView(run, meta)
+    if (outcome.candidate.chain !== 'screenplay' || !outcome.candidate.content.trim()
+      || !sameBasis(outcome.candidate.basisRefs, run.materials)) {
+      if (outcome.receipts.length) return runView(uncertain(run, chain.id), meta)
       return runView(updateRun(run, 'failed', { chainRunId: chain.id, errorCode: 'HUA_PLY_CHAIN_FAILED' }), {
         ...meta, chainErrorCode: 'HUA_CHAIN_OUTPUT_INVALID',
       })
     }
-    const receipts = outcome.receipts.filter((receipt): receipt is DocumentReceipt => receipt.kind === 'document')
-    if (outcome.receipts.length !== receipts.length || receipts.length > 1) {
-      return runView(uncertain(run, chain.id), meta)
-    }
-    const [receipt] = receipts
+    const [receipt] = outcome.receipts
     if (receipt) {
+      if (outcome.receipts.length !== 1 || receipt.kind !== 'document'
+        || !matchesDocument(chain, receipt, run, outcome.candidate.content)) {
+        return runView(uncertain(run, chain.id), meta)
+      }
       try {
         commitReceipt({ ...run, chainRunId: chain.id }, () => receipt)
       } catch (cause) {
