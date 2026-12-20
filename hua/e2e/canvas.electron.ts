@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { recording } from '../packages/generation/generation-openai-images/tests/fixtures/images.ts'
 import { expect, test } from 'playwright/test'
 import { withApp } from './fixtures.ts'
+import { createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
 
 test('启动桌面应用并新建画布', async () => {
   await withApp(async ({ openCanvas, page }) => {
@@ -513,5 +514,44 @@ test('视口导航支持框选、空格平移、小地图和键盘缩放', async
     await page.screenshot({ path: test.info().outputPath('guide.png') })
     await page.keyboard.press('Escape')
     await expect(guide).toBeHidden()
+  })
+})
+
+test('大图概览框选松手保留选区，单击空白处后 Delete 不删除节点', async () => {
+  const prompt = '添加 101 个文本节点'
+  const nodes = Array.from({ length: 101 }, (_, index) => ({ title: String(index), text: String(index) }))
+  await withApp(async ({ openCanvas, page, chat }) => {
+    await openCanvas()
+    await chat(prompt)
+    await expect(page.getByText('已添加全部节点', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: /Zoom percentage|缩放百分比/ }).click()
+    await page.getByRole('button', { name: '10%', exact: true }).click()
+    await page.getByRole('button', { name: /Minimap|小地图/ }).click()
+    const dots = page.getByRole('img', { name: /Minimap|小地图/ }).locator('rect')
+    await expect(dots).toHaveCount(nodes.length)
+    const pane = page.locator('.react-flow__pane')
+    const box = await pane.boundingBox()
+    if (!box) throw new Error('Missing canvas')
+    await page.mouse.move(box.x + 24, box.y + 100)
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width - 60, box.y + box.height * 0.75, { steps: 12 })
+    await page.mouse.up()
+    const selection = page.locator('[data-canvas-selection-bar]')
+    await expect(selection).toBeVisible()
+    expect(Number(await selection.getAttribute('data-selected-count'))).toBeLessThan(nodes.length)
+    await page.screenshot({ path: test.info().outputPath('overview-selected.png') })
+    await pane.click({ position: { x: 32, y: 72 } })
+    await expect(selection).toHaveCount(0)
+    await page.keyboard.press('Delete')
+    await page.screenshot({ path: test.info().outputPath('overview-cleared.png') })
+    await page.keyboard.press('ControlOrMeta+a')
+    await expect(selection).toHaveAttribute('data-selected-count', String(nodes.length))
+    await expect(dots).toHaveCount(nodes.length)
+  }, {
+    llm: options => createScriptedLlmServer({ apiKey: options.apiKey ?? '' }, blocks => {
+      if (blocks.some(block => block.type === 'tool_result')) return '已添加全部节点'
+      if (blocks.some(block => block.text?.includes(prompt))) return { name: 'canvas_add_nodes', input: { nodes } }
+      return options.defaultReply
+    }),
   })
 })

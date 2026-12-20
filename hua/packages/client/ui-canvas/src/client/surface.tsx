@@ -1378,6 +1378,10 @@ export function Surface({
     })
   }, [])
   const overview = small && (projectedGraph?.nodes.length ?? 0) > 100
+  const onPaneClick = useCallback(() => {
+    if (overview) selectNodes(new Set())
+    focusPane()
+  }, [overview, selectNodes, focusPane])
   const blocked = offline || saving || !projectedGraph
   const imageModel = resolvedModels?.find(model => model.kind === 'image' && model.hasConnection !== false)
   const videoModel = resolvedModels?.find(model => model.kind === 'video' && model.hasConnection !== false)
@@ -1580,7 +1584,8 @@ export function Surface({
           zoomOnDoubleClick={false}
           onPaneContextMenu={openAddMenu} onNodeContextMenu={openNodeContextMenu}
           onSelectionContextMenu={openSelectionMenu}
-          onNodeDragStop={focusPane} onPaneClick={focusPane} onMoveStart={closeContextMenu}>
+          onNodeDragStop={focusPane} onMoveStart={closeContextMenu}
+          onPaneClick={onPaneClick}>
           {mapOpen && !overview && <MiniMap style={mapStyle} position="bottom-left" pannable zoomable ariaLabel={t('miniMap')}
             className={css.miniMap} nodeColor={miniMapColor}
             maskColor="color-mix(in srgb, var(--dsw-alias-bg-l2) 65%, transparent)" />}
