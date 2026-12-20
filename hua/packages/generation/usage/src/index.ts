@@ -162,7 +162,7 @@ function recordLlmUsage(ctx: Context, session: Session, event: SessionEvent): vo
 
 /** Persist an event idempotently so retried listeners do not double count. */
 export function recordUsage(ctx: Context, input: UsageRecordInput): void {
-  ctx.huaDb.transaction(db => recordUsageInTransaction(db, input))
+  ctx.huaDb.transaction(db => { recordUsageInTransaction(db, input) })
 }
 
 /** 在调用方的写事务中按 callRef 去重，使运行终态和用量一起提交。 */

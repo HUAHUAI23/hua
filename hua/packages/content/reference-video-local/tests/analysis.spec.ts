@@ -653,7 +653,7 @@ it('启动对账覆盖入队、请求发出、响应落库与终态四种中断�
   first.analysis.dispose()
   await first.close()
 
-  const record = vi.fn()
+  const record = vi.fn<NonNullable<local.ReferenceAnalysisOptions['accounting']>['record']>()
   const second = await createHostFixture({ database: reopened, home, restore: true, accounting: { quotaSource: () => 'byok', record } })
   second.selectScope(first.scope)
 
@@ -661,10 +661,12 @@ it('启动对账覆盖入队、请求发出、响应落库与终态四种中断�
   expect(second.adapter.calls).toHaveLength(0)
   expect(second.analysis.reconcile()).toEqual([])
   expect(record).toHaveBeenCalledTimes(2)
-  expect(record).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+  const partial = record.mock.calls.find(([, entry]) => entry.runId === partialRun.runId)
+  expect(partial?.[0]).toEqual(expect.anything())
+  expect(partial?.[1]).toMatchObject({
     runId: partialRun.runId, sessionId: pPartial.approval.sessionId, model: pPartial.input.model,
-    state: 'interrupted', source: 'cloud', usage: expect.objectContaining({ inputTokens: 90, outputTokens: 30 }),
-  }))
+    state: 'interrupted', source: 'cloud', usage: { inputTokens: 90, outputTokens: 30 },
+  })
 
   // 1) 终态运行保持原样
   expect(second.analysis.getRun(doneRun.runId)).toMatchObject({ state: 'succeeded', seq: 4, done: 2, total: 2, unknownSpend: false })

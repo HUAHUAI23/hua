@@ -129,12 +129,14 @@ export function apply(ctx: Context): void {
         quotes.set(exec, quote)
         return { ...quote.cost, metrics: { frames: quote.frameCount } }
       },
-      async approvalDetails(args, exec) {
+      approvalDetails(args, exec) {
         const quote = quotes.get(exec)
-        if (!quote) throw denied()
+        if (!quote) return Promise.reject(denied())
         const { startMs, endMs } = quote.range
-        return { target: `参考片分析 ${args.referenceId}（${startMs}–${endMs} 毫秒）。${quote.summary}`,
-          model: args.model, quotaSource: quote.quotaSource, snapshot: quote.fingerprint }
+        return Promise.resolve({
+          target: `参考片分析 ${args.referenceId}（${startMs}–${endMs} 毫秒）。${quote.summary}`,
+          model: args.model, quotaSource: quote.quotaSource, snapshot: quote.fingerprint,
+        })
       },
     },
     output: output('reference_analyze', {

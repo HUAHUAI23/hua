@@ -96,7 +96,7 @@ function runtime(ctx: Context, config: ReturnType<typeof Config>) {
       },
     },
   })
-  ctx.effect(() => () => analysis.dispose(), 'reference analysis jobs')
+  ctx.effect(() => () => { analysis.dispose() }, 'reference analysis jobs')
   ctx.provide('referenceVideo', { ...storage, ...analysis })
 
   async function invoke<T>(exec: ToolExecution, run: (scope: DocumentScope) => T): Promise<Awaited<T>> {

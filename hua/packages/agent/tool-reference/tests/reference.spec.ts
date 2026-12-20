@@ -118,7 +118,7 @@ async function setup() {
   ctx.provide('jobs', { start, kill: vi.fn() })
   await ctx.plugin(host, { routes: [route] })
   await ctx.plugin(tools)
-  const approval = vi.fn(async () => 'allowed-once' as 'allowed-once' | 'rejected')
+  const approval = vi.fn<() => Promise<'allowed-once' | 'rejected'>>().mockResolvedValue('allowed-once')
   ctx.on('approval/request', approval)
   agent.session.append('turn/start', { turn: 1 })
   const { id } = ctx.canvas.create({ title: '分镜' })
@@ -128,7 +128,7 @@ async function setup() {
   const video = await ctx.mediaStore.importFile(file, { purpose: 'upload' })
   const doc = ctx.documents.create({ kind: 'canvas', id }, { kind: 'storyboard', title: '分镜', content: '', author: 'person' })
   const mediaId = video.id
-  vi.spyOn(ctx.canvas, 'read').mockReturnValue({ id, seq: 1, edges: [], nodes: [{
+  const readCanvas = vi.spyOn(ctx.canvas, 'read').mockReturnValue({ id, seq: 1, edges: [], nodes: [{
     id: newNodeId(), createdBy: 'person', frame: { position: { x: 0, y: 0 } },
     data: { nodeType: 'local_upload', title: '原片', media: { kind: 'video', mimeType: 'video/mp4', mediaObjectId: mediaId } },
   }] })
@@ -164,7 +164,7 @@ async function setup() {
     expect(cache.size).toBe(0)
     return { results, requests }
   }
-  return { ctx, agent, invoke, input, referenceId, doc, jobs, start, vision, approval, replay }
+  return { ctx, agent, invoke, input, referenceId, doc, jobs, start, vision, approval, replay, readCanvas }
 }
 
 it('拒绝越权媒体、模型注入的审批与拒批，清缓存后保留拒绝摘要', async () => {
@@ -189,14 +189,20 @@ it.each([false, true])('三镜录制回复，坏批=%s，清缓存后保留审�
   vision.bad = bad
   const submitted = await invoke('analyze', input)
   expect(submitted.isError, JSON.stringify(submitted)).toBe(false)
-  expect(submitted.meta).toMatchObject({ frameCount: 5, currency: 'CNY', amount: expect.any(Number), summary: expect.stringContaining('不发送原片或音轨') })
+  expect(submitted.meta).toMatchObject({ frameCount: 5, currency: 'CNY' })
+  const { runId, summary } = z.object({ runId: z.string(), amount: z.number(), summary: z.string() }).parse(submitted.meta)
+  expect(summary).toContain('不发送原片或音轨')
   const approval = (await agent.session.readEvents()).find(event => event.type === 'hua/approval')
-  expect(approval?.data).toMatchObject({ target: expect.stringContaining('5 张静帧'), estimate: { currency: 'CNY' } })
-  const { runId } = z.object({ runId: z.string() }).parse(submitted.meta)
+  expect(approval?.data.target).toContain('5 张静帧')
+  expect(approval?.data.estimate).toMatchObject({ currency: 'CNY' })
   await jobs[0]!.done
   expect(ctx.huaUsage.summary({ sessionId }).groups).toMatchObject([{ currency: 'CNY', costRef: 0.0003, quantity: 250 }])
   const page = await invoke('read', { referenceId, runId })
-  expect(page.meta).toMatchObject({ run: bad ? { state: 'failed', done: 1, errorCode: 'HUA_REF_INVALID_OUTPUT', limitations: expect.arrayContaining([expect.stringContaining('第 2 批分析失败')]) } : { state: 'succeeded', done: 2 } })
+  expect(page.meta).toMatchObject({ run: bad ? { state: 'failed', done: 1, errorCode: 'HUA_REF_INVALID_OUTPUT' } : { state: 'succeeded', done: 2 } })
+  if (bad) {
+    const { run } = z.object({ run: z.object({ limitations: z.array(z.string()) }) }).parse(page.meta)
+    expect(run.limitations).toContainEqual(expect.stringContaining('第 2 批分析失败'))
+  }
   expect(z.object({ shots: z.array(z.object({})) }).parse(page.meta).shots).toHaveLength(bad ? 2 : 3)
   const { results, requests } = await replay()
   expect(requests).toHaveLength(2)
@@ -206,14 +212,14 @@ it.each([false, true])('三镜录制回复，坏批=%s，清缓存后保留审�
 })
 
 it.each(['failed', 'interrupted'] as const)('首批后撤权或在调用外释放作业，%s 仍只结算原会话首批', async terminal => {
-  const { ctx, invoke, input, jobs, vision } = await setup()
-  const disposeOwner = AsyncLocalStorage.bind(() => jobs[0]!.cancel('owner disposed'))
+  const { ctx, invoke, input, jobs, vision, readCanvas } = await setup()
+  const disposeOwner = AsyncLocalStorage.bind(() => { jobs[0]!.cancel('owner disposed') })
   const states: string[] = []
   ctx.on('hua/reference/progress', ({ state, done }) => {
     states.push(state)
     if (state !== 'running' || done !== 1) return
     if (terminal === 'failed') {
-      vi.mocked(ctx.canvas.read).mockImplementation(id => ({ id, seq: 2, edges: [], nodes: [] }))
+      readCanvas.mockImplementation(id => ({ id, seq: 2, edges: [], nodes: [] }))
     } else {
       vi.spyOn(ctx.connections, 'sourceFor').mockReturnValue('cloud')
       disposeOwner()
@@ -271,6 +277,7 @@ it('获批前换帧后停止，重新审批的运行可取消且不会再请求�
   const approved = await invoke('analyze', { ...input, sampleId: replacement })
   const { runId } = z.object({ runId: z.string() }).parse(approved.meta)
   const cancelled = await invoke('cancel', { runId })
-  expect(cancelled.meta).toMatchObject({ runId, state: expect.stringMatching(/^cancell/), currency: 'CNY' })
+  expect(cancelled.meta).toMatchObject({ runId, currency: 'CNY' })
+  expect(z.object({ state: z.string() }).parse(cancelled.meta).state).toMatch(/^cancell(ing|ed)$/)
   expect(approval).toHaveBeenCalledTimes(2)
 })

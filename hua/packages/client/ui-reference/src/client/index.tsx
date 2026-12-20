@@ -33,7 +33,7 @@ function Preview({ mediaId, at, t }: Copy & { mediaId: MediaObjectId; at: number
   const [failed, setFailed] = useState(false)
   return failed ? <p role="alert">{t('unavailable')}</p>
     : <video controls preload="metadata" aria-label={t('preview')} src={mediaOriginalUrl(mediaId)}
-        onLoadedMetadata={event => { event.currentTarget.currentTime = at / 1000 }} onError={() => setFailed(true)} />
+        onLoadedMetadata={event => { event.currentTarget.currentTime = at / 1000 }} onError={() => { setFailed(true) }} />
 }
 
 function Stop({ jobId, cancel, t }: Copy & Actions & { jobId: string }) {
@@ -44,10 +44,10 @@ function Stop({ jobId, cancel, t }: Copy & Actions & { jobId: string }) {
   }
   if (stage === 'sent' || stage === 'finished') return <small role="status">{t(stage)}</small>
   if (stage === 'failed') return <small role="alert">{t('cancelFailed')}</small>
-  return stage === 'idle' ? <button type="button" onClick={() => set('confirm')}>{t('cancel')}</button>
+  return stage === 'idle' ? <button type="button" onClick={() => { set('confirm') }}>{t('cancel')}</button>
     : <div className={css.row}>
       <button type="button" disabled={stage === 'pending'} onClick={() => void submit()}>{t(stage === 'pending' ? 'cancelling' : 'confirm')}</button>
-      <button type="button" disabled={stage === 'pending'} onClick={() => set('idle')}>{t('keep')}</button>
+      <button type="button" disabled={stage === 'pending'} onClick={() => { set('idle') }}>{t('keep')}</button>
     </div>
 }
 
@@ -56,7 +56,7 @@ function Body({ data, cancel, t }: Copy & Actions & { data: CardData }) {
   const jump = (mediaId: MediaObjectId, at: number, label: string) => {
     const expanded = selected?.mediaId === mediaId && selected.at === at
     return <button type="button" key={mediaId + at} aria-expanded={expanded}
-      onClick={() => select(expanded ? undefined : { mediaId, at })}>{label}</button>
+      onClick={() => { select(expanded ? undefined : { mediaId, at }) }}>{label}</button>
   }
   const run = 'state' in data ? data : 'run' in data ? data.run : undefined
   return <section className={css.card}>
