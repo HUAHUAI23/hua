@@ -53,7 +53,7 @@ class Vision extends LlmAdapter {
   }
 }
 
-async function setup() {
+async function setup(content = '') {
   const ctx = new Context()
   const { database, cleanup } = openTestDatabase()
   const home = await mkdtemp(join(tmpdir(), 'hua-419-'))
@@ -126,7 +126,7 @@ async function setup() {
   const file = join(home, 'reference.mp4')
   await writeFile(file, '0000ftypmp42video')
   const video = await ctx.mediaStore.importFile(file, { purpose: 'upload' })
-  const doc = ctx.documents.create({ kind: 'canvas', id }, { kind: 'storyboard', title: '分镜', content: '', author: 'person' })
+  const doc = ctx.documents.create({ kind: 'canvas', id }, { kind: 'storyboard', title: '分镜', content, author: 'person' })
   const mediaId = video.id
   const readCanvas = vi.spyOn(ctx.canvas, 'read').mockReturnValue({ id, seq: 1, edges: [], nodes: [{
     id: newNodeId(), createdBy: 'person', frame: { position: { x: 0, y: 0 } },
@@ -282,13 +282,49 @@ it('获批前换帧后停止，重新审批的运行可取消且不会再请求�
   expect(approval).toHaveBeenCalledTimes(2)
 })
 
+function ownerPanel(ctx: Context) {
+  const panel = ctx.referenceRemote
+  Object.defineProperty(Reflect.get(panel, 'ctx'), 'invocation', {
+    value: { peer: { principal: { kind: 'owner' }, signal: new AbortController().signal } }, configurable: true,
+  })
+  return panel
+}
+
+it('普通 CHN 分镜可估价并读取候选，原稿不变', async () => {
+  const content = '#shot 1 [sh_a1b2] - 渡口清晨\nduration: 6s\nsource: 剧本第1场\n---\n渡船靠岸\n--- keyframe ---\n渡口'
+  const { ctx, input, doc, jobs } = await setup(content)
+  const panel = ownerPanel(ctx)
+  expect(panel.read(sessionId, input.referenceId)).toMatchObject({ unreadableDraft: true, shots: [] })
+  await panel.analyze(sessionId, input, await panel.estimate(sessionId, input), 'chn')
+  await jobs[0]!.done
+  const snapshot = panel.read(sessionId, input.referenceId)
+  expect(snapshot.run?.state).toBe('succeeded')
+  expect(snapshot.shots.length).toBeGreaterThan(0)
+  expect(ctx.documents.read(doc.id)).toMatchObject({ version: 1, content })
+})
+
+it('运行中修改正文后重新读取进度并取消，保留修改', async () => {
+  const { ctx, input, doc, jobs, vision } = await setup()
+  const panel = ownerPanel(ctx)
+  const content = '未完成的分镜'
+  ctx.on('hua/reference/progress', ({ state, done }) => {
+    if (state !== 'running' || done !== 1) return
+    ctx.documents.save(doc.id, content, { expectedVersion: 1, author: 'person' })
+    const snapshot = panel.read(sessionId, input.referenceId)
+    if (snapshot.unreadableDraft && snapshot.run?.done === 1) panel.cancel(sessionId, snapshot.run.id)
+  })
+  await panel.analyze(sessionId, input, await panel.estimate(sessionId, input), 'edit')
+  await jobs[0]!.done
+  expect(panel.read(sessionId, input.referenceId).run?.state).toBe('cancelled')
+  expect(vision.calls).toBe(1)
+  expect(ctx.documents.read(doc.id)).toMatchObject({ version: 2, content })
+})
+
 it('面板仅允许本机所有者复用工具采样，拒绝变价且不伪造工具调用', async () => {
   const { ctx, input, jobs, start } = await setup()
   const panel = ctx.referenceRemote
   expect(() => panel.list(sessionId)).toThrow('HUA_REF_NOT_FOUND')
-  Object.defineProperty(Reflect.get(panel, 'ctx'), 'invocation', {
-    value: { peer: { principal: { kind: 'owner' }, signal: new AbortController().signal } }, configurable: true,
-  })
+  ownerPanel(ctx)
   expect(panel.list(sessionId).bindings[0]?.id).toBe(input.referenceId)
   const stop = new AbortController()
   const stream = panel.watch(sessionId, stop.signal)[Symbol.asyncIterator]()

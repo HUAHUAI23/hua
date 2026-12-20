@@ -124,7 +124,7 @@ function runtime(ctx: Context, config: ReturnType<typeof Config>) {
   new local.ReferenceController(ctx, {
     models: config.routes.map(row => row.provider + '/' + row.model),
     invoke: (session, run) => calls.run({ session }, () => run(current())),
-    quote, getRun: analysis.getRun,
+    quote, readPanel: storage.readPanel, getRun: analysis.getRun,
   })
   return { invoke, quote, currentSample: storage.currentSample, previewSave: storage.previewSave, getRun: analysis.getRun }
 }

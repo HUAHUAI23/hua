@@ -11,7 +11,8 @@ import {
 import type {} from '@hua/story-assets'
 import { createSampling, type SamplingOptions } from './sampling.ts'
 import { prepareSave } from './edit.ts'
-import { readPage } from './page.ts'
+import { checkTimeline, readPage, selectRun } from './page.ts'
+import { readStoryboard } from './storyboard.ts'
 import { activeRun } from './migrations.ts'
 
 /** 媒体库按 ID 读原件，Host 另行核对其在当前项目或画布中的可见性。 */
@@ -184,6 +185,24 @@ export function createReferenceStorage(ctx: Context, access: ReferenceAccess, op
     return withReference(id, (db, ref, doc) => readPage(db, ref, doc, query))
   }
 
+  function readPanel(id: ReferenceId) {
+    return withReference(id, (db, ref, doc) => {
+      const run = selectRun(db, ref)?.run
+      const candidate = run && readPage(db, ref, doc, { runId: run.runId, limit: 100 })
+      let draft: readonly Shot[] = []
+      let unreadableDraft = false
+      try {
+        const shots = readStoryboard(doc.content)
+        checkTimeline(shots, ref.durationMs)
+        draft = shots.slice(0, 100)
+      } catch (error) {
+        if (!(error instanceof ReferenceVideoError && error.code === 'HUA_REF_INVALID_SHOT')) throw error
+        unreadableDraft = true
+      }
+      return { run, unreadableDraft, shots: candidate?.shots.length ? candidate.shots : draft }
+    })
+  }
+
   function previewSave(id: ReferenceId, expectedVersion: number, edits: readonly ShotEdit[]) {
     return withReference(id, (db, ref, doc) => {
       if (expectedVersion !== doc.version) throw new DocumentError('HUA_DOC_VERSION_CONFLICT', doc.version)
@@ -246,5 +265,5 @@ export function createReferenceStorage(ctx: Context, access: ReferenceAccess, op
   const service = { attach, list, read, save, detach, sample: sampling.sample } satisfies
     Pick<ReferenceVideo, 'attach' | 'list' | 'read' | 'save' | 'detach' | 'sample'>
   const verify = (id: ReferenceId): LocalReference => withReference(id, (_, ref) => ref)
-  return { ...service, previewSave, findSavedVersion, preview: sampling.preview, currentSample: sampling.currentSample, verify }
+  return { ...service, readPanel, previewSave, findSavedVersion, preview: sampling.preview, currentSample: sampling.currentSample, verify }
 }

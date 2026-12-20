@@ -207,6 +207,7 @@ function Analysis({ revision, disconnected, api, binding, models, t }: AnalysisP
     {!valid && <p role="alert">{t('rangeError')}</p>}
     {busy && <progress aria-label={t('loading')} />}
     {error && <p role="alert">{error}</p>}
+    {snapshot?.unreadableDraft && <p role="alert">{t('unreadableDraft')}</p>}
     {offline && <p role="alert">{t('offline')}</p>}
     {sample && proposal && <>
       <div className={css.row}>{sample.times.map(ms =>

@@ -12,8 +12,10 @@ import {
 } from '@hua/reference-video'
 import type { LocalRefRun } from './analysis.ts'
 import type { Catalog, Offer, Proposal, Selection, Snapshot } from './types.ts'
+import type { createReferenceStorage } from './storage.ts'
 
 interface PanelHost {
+  readPanel: ReturnType<typeof createReferenceStorage>['readPanel']
   models: string[]
   invoke<T>(session: Session, run: (scope: DocumentScope) => T): T
   quote(input: AnalysisInput, signal: AbortSignal): Promise<Quote & { quotaSource: string }>
@@ -124,14 +126,10 @@ export class ReferenceController extends TypertRemoteService {
   @Remote
   read(sessionId: SessionId, referenceId: string): Snapshot {
     return this.invoke(sessionId, () => {
-      const service = this.ctx.referenceVideo
-      const id = brandString<ReferenceId>(referenceId)
-      const page = service.read(id, { limit: 100 })
-      const { run } = page
+      const { run, shots, unreadableDraft } = this.host.readPanel(brandString<ReferenceId>(referenceId))
       const detail = run && this.host.getRun(run.runId)
-      const candidate = run && service.read(id, { runId: run.runId, limit: 100 })
-      const shots = candidate?.shots.length ? candidate.shots : page.shots
       return {
+        unreadableDraft,
         shots: shots.map(({ shotId, startMs, endMs, action }) => ({ id: shotId, startMs, endMs, action })),
         limitations: detail?.limitations ?? [],
         ...(run && detail && { run: {

@@ -9,6 +9,7 @@ export interface Catalog {
 }
 
 export interface Snapshot {
+  unreadableDraft?: boolean
   shots: { id: string; startMs: number; endMs: number; action: string }[]
   limitations: readonly string[]
   run?: {
