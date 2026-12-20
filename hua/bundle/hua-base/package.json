@@ -61,6 +61,7 @@
     "@hua/tool-documents": "workspace:~",
     "@hua/tool-reference": "workspace:~",
     "@hua/tool-media": "workspace:~",
+    "@hua/tool-playbooks": "workspace:~",
     "@hua/compose-planner": "workspace:~",
     "@hua/tool-compose": "workspace:~",
     "@hua/flows": "workspace:~",

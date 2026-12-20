@@ -26,6 +26,9 @@ import type {
   CardTaskTarget,
   DocumentNavigateTarget,
 } from '../types.ts'
+import type { PlaybookNavigateTarget } from '@hua/ui-playbooks/client'
+import { PlaybookCard } from './playbook-card.tsx'
+import { playbookTools } from './playbook.ts'
 import { huaApprovalDefinition } from './approval-definition.ts'
 import { en, zh, type CanvasCardsLocaleKey } from './locales.ts'
 import { routeCanvasCard, type CanvasCardMeta } from './router.ts'
@@ -75,6 +78,7 @@ const DOCUMENTS_PANEL_ID = 'hua-documents' as MainPanelId
 export const inject = ['slots', 'locale', 'remote', 'remote.canvas']
 
 interface Actions extends TaskCardActions, FlowRunCardActions, AssetCardActions, DocumentCardActions {
+  openPlaybook(target: PlaybookNavigateTarget): void
   canUndo(canvasId: CanvasId, callId: string): Promise<RemoteResult<AgentUndoStatus>>
   undo(canvasId: CanvasId, callId: string): Promise<RemoteResult<AgentUndoStatus>>
   redo(canvasId: CanvasId, callId: string): Promise<RemoteResult<AgentUndoStatus>>
@@ -89,7 +93,7 @@ const COMPOSE_STATUS_KEYS = {
 type CanvasOnlyMeta = Exclude<CanvasCardMeta, {
   schema: 'hua.generate-image.v1' | 'hua.generate-video.v1' | 'hua.flow.run.v1'
     | 'hua.compose.final-cut.v1' | 'hua.compose.status.v1' | 'hua.compose.cancel.v1'
-    | 'hua.asset.changed.v1' | 'hua.document.changed.v1'
+    | 'hua.playbook.v1' | 'hua.asset.changed.v1' | 'hua.document.changed.v1'
 }>
 type CardProps = Pick<Props, 't' | 'actions' | 'callId'> & { meta: CanvasOnlyMeta; title: string }
 
@@ -117,6 +121,9 @@ export function Card(props: Props) {
   if (props.phase !== 'result' || props.block.isError) return props.fallback
   const meta = routeCanvasCard(props.toolName, props.block.meta)
   if (!meta) return props.fallback
+  if (meta.schema === 'hua.playbook.v1') {
+    return <PlaybookCard key={props.callId} meta={meta} callId={props.callId} t={props.t} actions={props.actions} />
+  }
   if (meta.schema === 'hua.generate-image.v1') {
     return <GenerateImageCard key={props.callId} meta={meta} callId={props.callId} t={props.t} actions={props.actions} />
   }
@@ -284,6 +291,7 @@ function registerCards(ctx: Context): void {
     for (const refresh of resetListeners) refresh()
   })
   const actions: Actions = {
+    openPlaybook: target => { ctx.emit('hua/playbooks/navigate', target) },
     tasks,
     flows,
     canUndo: (canvasId, callId) => ctx.remote.canvas.canUndoAgentCall({ canvasId }, callId),
@@ -401,6 +409,7 @@ function registerCards(ctx: Context): void {
     'canvas_read',
     'generate_image',
     'generate_video',
+    ...playbookTools,
     'compose_final_cut',
     'compose_status',
     'compose_cancel',
