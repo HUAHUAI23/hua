@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ModelKeySchema, type CanvasNode } from '@hua/contracts'
+import { ModelKeySchema, type CanvasNode, type NodeMediaSlots } from '@hua/contracts'
 import { newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
 import type { CanvasFlowActions, CanvasFlowRunHandle, GenerationModelOption, ModelParamsUi } from '../src/types.ts'
 import { GenerationComposer, localizeGenerationError } from '../src/client/generation-composer.tsx'
@@ -388,11 +388,56 @@ describe('ModelParamsForm', () => {
 })
 
 describe('GenerationComposer & video run/cancel', () => {
+  const seedance25Model: GenerationModelOption = {
+    ...seedance20Model,
+    key: ModelKeySchema.parse('video/volcengine/doubao-seedance-2-5-260628'),
+    displayName: 'Seedance 2.5',
+    ui: {
+      defaults: { omniReferenceTaskType: 'auto' },
+      fields: [{ key: 'omniReferenceTaskType', label: 'Mode', kind: 'select', section: 'basic',
+        options: ['auto', 'reference', 'edit', 'extend'].map(value => ({ value, label: value })) }],
+    },
+  }
+
+  function mediaItem() {
+    return { id: newSlotItemId(), order: 0, required: true,
+      source: { type: 'media_object' as const, mediaObjectId: newMediaObjectId() } }
+  }
+
+  it.each([
+    ['edit', 'needVideo', 'referenceVideos'],
+    ['extend', 'needVideo', 'referenceVideos'],
+    ['reference', 'needReference', 'referenceImages'],
+  ] as const)('checks %s media on the toolbar and video card before running', (mode, message, slot) => {
+    const node = makeVideoNode({ model: seedance25Model.key, prompt: 'Lighthouse',
+      params: { omniReferenceTaskType: mode, ratio: 'adaptive', durationSeconds: -1 } })
+    if (node.data.nodeType !== 'video_generation') throw new Error('Expected video fixture')
+    const data = node.data
+    const run = vi.fn(async () => ({ id: 'run' }))
+    function view(mediaSlots: NodeMediaSlots) {
+      const props = { node: { ...node, data: { ...data, mediaSlots } }, id: node.id, t: translate,
+        models: [seedance25Model], urlFor: defaultMediaUrlFor, flows: { run, cancel: vi.fn() } }
+      return <><GenerationComposer {...props} /><VideoGenerationCard {...props} selected /></>
+    }
+    const { rerender } = render(view({}))
+    expect(screen.getAllByText(message)).toHaveLength(2)
+    const buttons = ['node-run-button', 'video-card-run-button'].map(id => screen.getByTestId<HTMLButtonElement>(id))
+    for (const button of buttons) {
+      expect(button.disabled).toBe(true)
+      fireEvent.click(button)
+    }
+    expect(run).not.toHaveBeenCalled()
+    rerender(view({ firstFrame: [mediaItem()] }))
+    expect(screen.getAllByText(message)).toHaveLength(2)
+    rerender(view({ [slot]: [mediaItem()] }))
+    expect(screen.queryByText(message)).toBeNull()
+    for (const button of buttons) expect(button.disabled).toBe(false)
+  })
+
   it('switches to a compatible connected model without removing a first frame or losing the prompt', () => {
     const node = makeVideoNode({ model: seedance20Model.key, prompt: 'Lighthouse', params: { durationSeconds: 15 } })
     if (node.data.nodeType !== 'video_generation') throw new Error('Expected video fixture')
-    const mediaSlots = { firstFrame: [{ id: newSlotItemId(), order: 0, required: true,
-      source: { type: 'media_object' as const, mediaObjectId: newMediaObjectId() } }] }
+    const mediaSlots = { firstFrame: [mediaItem()] }
     const onChangeNode = vi.fn()
     const current = { ...seedance20Model, capabilities: { outputKind: 'video' as const } }
     const target = { ...seedance15ProModel, capabilities: { outputKind: 'video' as const, supportsFirstFrame: true } }
@@ -411,11 +456,7 @@ describe('GenerationComposer & video run/cancel', () => {
 
   it('applies edit and layer mode dependencies in one change', () => {
     const onChange = vi.fn()
-    const { rerender } = render(<ModelControls t={translate} onChange={onChange} ui={{
-      defaults: { omniReferenceTaskType: 'auto' },
-      fields: [{ key: 'omniReferenceTaskType', label: 'Mode', kind: 'select', section: 'basic',
-        options: ['auto', 'edit'].map(value => ({ value, label: value })) }],
-    }}
+    const { rerender } = render(<ModelControls t={translate} onChange={onChange} ui={seedance25Model.ui}
       values={{ ratio: '16:9', durationSeconds: 8 }} />)
     fireEvent.change(screen.getByLabelText('omniReferenceTaskType'), { target: { value: 'edit' } })
     expect(onChange).toHaveBeenCalledExactlyOnceWith({ omniReferenceTaskType: 'edit', ratio: 'adaptive', durationSeconds: -1 })

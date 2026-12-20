@@ -378,6 +378,7 @@ const en = {
   dont_allow: 'None', opaque: 'Opaque', transparent: 'Transparent',
   fast: 'Fast', standard: 'Standard', defaultOption: 'Default',
   flex: 'Flex', oneImage: 'Add exactly one input image.', needVideo: 'Add a reference video.',
+  needReference: 'Add a reference image, video or audio clip.',
 
   assetPicker: 'Assets', noAssets: 'No matching media yet.', assetsFailed: 'Could not load assets. Try again.',
   batchActions: 'Batch actions', runSelected: 'Run selected nodes', reorderMedia: 'Drag to reorder or drag away to remove',
@@ -595,6 +596,7 @@ const zh: Record<keyof typeof en, string> = {
   dont_allow: '不允许', opaque: '不透明', transparent: '透明',
   fast: '快速', standard: '标准', defaultOption: '默认',
   flex: '灵活', oneImage: '请添加一张输入图片', needVideo: '请添加参考视频',
+  needReference: '请添加参考图、视频或音频',
 
   assetPicker: '资产', noAssets: '暂无可用素材', assetsFailed: '加载资产失败，请重试',
   batchActions: '批量操作', runSelected: '运行选中节点', reorderMedia: '拖动排序，拖远移除',

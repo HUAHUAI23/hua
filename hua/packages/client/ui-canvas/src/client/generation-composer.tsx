@@ -8,9 +8,9 @@ import type { CanvasNode, SelectedOutput } from '@hua/contracts'
 import type { CanvasComposerProps, CanvasTranslate } from './node-registry.ts'
 import { isSettledNodeRunStatus } from './node-runtime.ts'
 import { ModelControls, ModelPicker } from './model-toolbar.tsx'
-import { countNodeSlotEffectiveItems, mediaSlotsForNodeType, remainingMediaInputs } from './connection-policy.ts'
 import type { GenerationNodeParams } from './model-params-form.tsx'
-import { evaluateGenerationRunReadiness, reconcileModelParams, type ModelParamValidationResult } from './model-params.ts'
+import { generationReadiness, supportsNodeMedia } from './generation-readiness.ts'
+import { reconcileModelParams, type ModelParamValidationResult } from './model-params.ts'
 import { VersionGallery } from './version-gallery.tsx'
 import { useMediaSlots } from './media-slots.tsx'
 import css from './surface.module.css'
@@ -153,17 +153,8 @@ export function GenerationComposer(props: CanvasComposerProps) {
     : null
 
   const readiness = useMemo(
-    () => (data
-      ? evaluateGenerationRunReadiness({
-        kind: expectedKind,
-        model: data.model,
-        prompt: data.prompt,
-        params: data.params,
-        models,
-        schemaValidation: activeSchemaValidation,
-      })
-      : null),
-    [activeSchemaValidation, data, expectedKind, models],
+    () => generationReadiness(node, models, activeSchemaValidation, props.nodes, props.edges),
+    [activeSchemaValidation, node, models, props.nodes, props.edges],
   )
   const availableModels = readiness?.availableModels ?? []
   const selectedModel = readiness?.selectedModel
@@ -289,17 +280,10 @@ export function GenerationComposer(props: CanvasComposerProps) {
   const media = useMediaSlots(props, data, selectedModel?.capabilities, busy || reconcilingModel)
   const controlsDisabled = Boolean(props.disabled || media.uploading || busy || reconcilingModel)
   const continuation = props.edges?.some(edge => edge.target === id && edge.kind === 'continuation') ?? false
-  const compatibleModels = useMemo(() => {
-    if (!data || (!continuation && !Object.values(data.mediaSlots).some(items => items?.length))) return availableModels
-    const occupied = mediaSlotsForNodeType(data.nodeType).filter(({ slot }) => data.mediaSlots[slot]?.length)
-    return availableModels.filter(({ capabilities }) => {
-      const slots = mediaSlotsForNodeType(data.nodeType, capabilities)
-      if (continuation && !slots.some(item => item.slot === 'firstFrame')) return false
-      const remaining = remainingMediaInputs(slots, data.mediaSlots, capabilities, props.nodes ?? [], continuation)
-      return occupied.every(({ slot }) => (remaining.get(slot) ?? -1) >= 0)
-    })
-  }, [availableModels, continuation, data, props.nodes])
-  const incompatible = !!selectedModel && !compatibleModels.includes(selectedModel)
+  const compatibleModels = useMemo(() => data
+    ? availableModels.filter(model => supportsNodeMedia(data, model, props.nodes ?? [], continuation))
+    : availableModels, [availableModels, continuation, data, props.nodes])
+  const incompatible = readiness?.mediaIssue === 'connectionSlotUnsupported'
   const fallback = incompatible ? compatibleModels.find(model => model.hasConnection !== false) : undefined
   const attempted = useRef<string | undefined>(undefined)
   useEffect(() => {
@@ -328,12 +312,8 @@ export function GenerationComposer(props: CanvasComposerProps) {
   const isUnknownUnconfirmed = Boolean(
     !busy && unknownRunKey && !runtime?.unknownConfirmed && confirmedUnknownKey !== unknownRunKey,
   )
-  const mode = data.params.omniReferenceTaskType
-  const singleImage = data.params.layerDecomposition === true
-    || (data.params.background === 'transparent' && selectedModel?.ui.defaults.background === 'opaque')
-  const needImage = singleImage && countNodeSlotEffectiveItems(node, 'inputImages', props.nodes ?? [], props.edges ?? []) !== 1
-  const needVideo = (mode === 'edit' || mode === 'extend') && !data.mediaSlots.referenceVideos?.length
-  const canRun = !controlsDisabled && !media.invalid && !needImage && !needVideo && !incompatible
+  const mediaError = media.error ?? (readiness?.mediaIssue && t(readiness.mediaIssue))
+  const canRun = !controlsDisabled
     && runStateReady && !isUnknownUnconfirmed && Boolean(flows) && (readiness?.canRun ?? false)
 
   const runtimeErrorMessage = runtime?.status === 'failed' || runtime?.error || runtime?.errorCode
@@ -456,8 +436,9 @@ export function GenerationComposer(props: CanvasComposerProps) {
             }} />
         </div>
         {media.uploading && <p className={css.inspectorStatus} role="status">{t('importingMedia')}</p>}
-        {(media.error || media.invalid || incompatible) && <p className={css.inspectorAlert} role="alert">{media.error ?? t('connectionSlotUnsupported')}</p>}
-        {(needImage || needVideo) && <p className={css.inspectorAlert} role="alert">{t(needImage ? 'oneImage' : 'needVideo')}</p>}
+        {mediaError && (
+          <p className={css.inspectorAlert} role="alert">{mediaError}</p>
+        )}
         {availableModels.length > 0 && !selectedModel && (
           <small className={css.inspectorHint} data-testid="inspector-missing-model">{t('missingModel')}</small>
         )}

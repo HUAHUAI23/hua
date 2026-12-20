@@ -60,6 +60,8 @@ export interface CanvasNodeRuntimeState {
 
 /** Props passed to a registered canvas node card renderer. */
 export interface CanvasNodeUiProps {
+  nodes?: readonly CanvasNode[] | undefined
+  edges?: readonly CanvasEdge[] | undefined
   id: NodeId
   node: CanvasNode
   selected: boolean
