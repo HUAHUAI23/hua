@@ -82,8 +82,9 @@ export const registry = entries.find(row => row.id === 'agent-preset-registry')!
 export const registryConfig = registry.config as { default: string }
 export const route = { provider: 'mock', model: 'recorded' }
 
-export async function host({ missing, sessionBudget, director, autonomy }: {
+export async function host({ missing, sessionBudget, director, autonomy, autoThreshold }: {
   director?: boolean
+  autoThreshold?: number
   autonomy?: 'read_only' | 'ask_every_time'
   missing?: 'approval' | 'policy' | 'storyAssets'
   sessionBudget?: { USD: number; CNY: number }
@@ -114,9 +115,11 @@ export async function host({ missing, sessionBudget, director, autonomy }: {
   await ctx.plugin(kit)
   await ctx.plugin(usage)
   if (missing !== 'approval' && missing !== 'policy') {
-    await ctx.plugin(policy, sessionBudget
-      ? { ...policyConfig, sessionBudget }
-      : policyConfig)
+    await ctx.plugin(policy, {
+      ...policyConfig,
+      ...sessionBudget && { sessionBudget },
+      ...autoThreshold !== undefined && { autonomy: 'auto_within_budget', singleCallThreshold: autoThreshold },
+    })
   }
   await ctx.plugin(documents)
   await ctx.plugin(canvas)

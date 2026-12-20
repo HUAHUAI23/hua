@@ -4,6 +4,7 @@ import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import { openAIImageSpec } from '@hua/generation-openai-images'
+import { recordUsage } from '@hua/usage'
 import { newProjectId } from '@hua/ids'
 import { assert, expect, it, vi } from 'vitest'
 import { Playback, replay } from '../../../../evals/run.ts'
@@ -261,4 +262,95 @@ it('limits a gateway session approval to the current quoted action', async () =>
   const events = await agent.session.readEvents()
   expect(events.flatMap(event => event.type === 'hua/approval' && event.data.stage === 'result'
     ? [event.data.userConclusion] : [])).toEqual(['allowed-once', 'rejected'])
+})
+
+it.each([
+  [0.043, 'allow'],
+  [0.042, 'require_approval'],
+  [0.041, 'require_approval'],
+] as const)('checks the 0.042 USD quote against a %s USD automatic threshold', async (autoThreshold, decision) => {
+  const { agent, a, invoke, create } = await setup({ autoThreshold, sessionBudget: { USD: 1, CNY: 0 } })
+  agent.session.append('turn/start', { turn: 1 })
+  const answer = Promise.withResolvers<'allowed-once'>()
+  const ask = vi.fn(() => answer.promise)
+  agent.ctx.on('approval/request', ask)
+  const pending = invoke('generate_image', { nodeId: a })
+  if (decision === 'require_approval') {
+    await vi.waitFor(() => expect(ask).toHaveBeenCalledOnce())
+    expect(create).not.toHaveBeenCalled()
+    answer.resolve('allowed-once')
+    expect((await pending).isError).toBe(false)
+    expect(create).toHaveBeenCalledOnce()
+  } else {
+    // 当前导演只开放逐次确认。即便通用 POL 自动放行，也不能跳过本次确认。
+    expect(await pending).toMatchObject({ isError: true, error: { info: { code: 'HUA_SPEND_NOT_APPROVED' } } })
+    expect(ask).not.toHaveBeenCalled()
+    expect(create).not.toHaveBeenCalled()
+  }
+  expect((await agent.session.readEvents()).flatMap(event => event.type === 'hua/approval' ? [event.data] : []))
+    .toMatchObject(['request', 'result'].map(stage => ({
+      stage, budgetDecision: decision, estimate: { currency: 'USD', amount: 0.042 }, sessionSpent: { amount: 0 },
+    })))
+})
+
+it('requires a new decision after a price change with unchanged node input', async () => {
+  const { ctx, agent, a, invoke, create } = await setup()
+  agent.session.append('turn/start', { turn: 1 })
+  const estimate = ctx.generation.estimate.bind(ctx.generation)
+  const answer = vi.fn<() => Promise<ApprovalOutcome>>().mockImplementationOnce(async () => {
+    vi.spyOn(ctx.generation, 'estimate').mockImplementation(input => ({ ...estimate(input), amount: 0.06 }))
+    return 'allowed-once'
+  }).mockResolvedValueOnce('rejected').mockResolvedValueOnce('allowed-once')
+  agent.ctx.on('approval/request', answer)
+  const generate = (call: string) => invoke('generate_image', { nodeId: a }, call)
+  expect(await generate('old')).toMatchObject({ isError: true, error: { info: { code: 'HUA_SPEND_NOT_APPROVED' } } })
+  expect(create).not.toHaveBeenCalled()
+  expect(await generate('declined')).toMatchObject({ isError: true, error: { info: { code: 'HUA_POLICY_APPROVAL_DENIED' } } })
+  expect(create).not.toHaveBeenCalled()
+  expect((await generate('new')).isError).toBe(false)
+  expect(answer).toHaveBeenCalledTimes(3)
+  expect(create).toHaveBeenCalledOnce()
+  expect(create.mock.results[0]?.value).toMatchObject({ estimate: { amount: 0.06 }, origin: { initiator: { callId: 'new' } } })
+  expect((await agent.session.readEvents()).flatMap(event => event.type === 'hua/approval' && event.data.stage === 'request'
+    ? [[event.data.callId, event.data.target, event.data.estimate.amount]] : []))
+    .toEqual([['old', a, 0.042], ['declined', a, 0.06], ['new', a, 0.06]])
+})
+
+it.each(['reserved', 'settled'])('limits concurrent approvals to one task with the first charge %s', async state => {
+  const budget = 0.042
+  const { ctx, agent, a, b, invoke, create } = await setup({ sessionBudget: { USD: budget, CNY: 0 } })
+  agent.session.append('turn/start', { turn: 1 })
+  const first = Promise.withResolvers<'allowed-once'>()
+  const second = Promise.withResolvers<'allowed-once'>()
+  const ask = vi.fn(({ callId }: { callId?: string }) => callId === 'a' ? first.promise : second.promise)
+  agent.ctx.on('approval/request', ask)
+  if (state === 'reserved') {
+    // POL 目前只核对已入账用量。用 fake 补上同一会话、同一币种的在途预留。
+    let available = budget
+    const approve = ctx.huaSpendPolicy.approve.bind(ctx.huaSpendPolicy)
+    vi.spyOn(ctx.huaSpendPolicy, 'approve').mockImplementation(async (exec, quote) => {
+      const decision = await approve(exec, quote)
+      if (decision !== true) return decision
+      if (quote.amount > available) return 'budget-exceeded'
+      available -= quote.amount
+      return true
+    })
+  }
+  const pending = [invoke('generate_image', { nodeId: a }, 'a'), invoke('generate_image', { nodeId: b }, 'b')] as const
+  await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(2))
+  expect(create).not.toHaveBeenCalled()
+  first.resolve('allowed-once')
+  if (state === 'settled') {
+    expect((await pending[0]).isError).toBe(false)
+    recordUsage(ctx, {
+      sessionId: agent.session.id, callRef: 'a', source: 'byok', modelKey: String(openAIImageSpec.key),
+      metric: 'image', quantity: 1, currency: 'USD', costRef: budget, latencyMs: 1, outcome: 'succeeded',
+    })
+  }
+  second.resolve('allowed-once')
+  const results = await Promise.all(pending)
+  expect(results.filter(result => !result.isError)).toHaveLength(1)
+  expect(results.find(result => result.isError)).toMatchObject({ error: { info: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } } })
+  expect(create).toHaveBeenCalledOnce()
+  expect(create.mock.results[0]?.value).toMatchObject({ estimate: { currency: 'USD', amount: budget } })
 })
