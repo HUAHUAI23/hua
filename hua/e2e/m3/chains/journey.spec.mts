@@ -1,0 +1,129 @@
+/** 同一项目中以工具生成，工作台复核并应用，模型只见已授权的成片帧。 */
+import { createHash } from 'node:crypto'
+import { AttachmentId } from '@deepseek-ai/dsh-attachment'
+import * as chains from '@hua/chains'
+import * as packs from '@hua/prompt-packs'
+import { expect, it, vi } from 'vitest'
+import { createChainToolHost, route } from '../../../packages/agent/tool-chains/tests/fixture.ts'
+import { movieHost } from './movie.mts'
+import { board, drafts, instruction, observations, reply, reviews, scriptText, shotIds, video } from './samples.mts'
+
+it('一句话到三镜，改稿阻止旧计划，重编出片并逐镜审阅', async () => {
+  const { ctx, home, documents, storyAssets, styleProfiles, startJob, openAgent, invoke } =
+    await createChainToolHost({ mountChains: false })
+  ctx.provide('jobs', { start: startJob })
+  ctx.provide('documents', documents)
+  ctx.provide('storyAssets', storyAssets)
+  ctx.provide('styleProfiles', styleProfiles)
+  ctx.provide('generation', { spec: () => ({
+    key: video.model, kind: 'video', displayName: '视频', apiFormats: [], capabilities: { outputKind: 'video' },
+    pricing: { currency: 'CNY' },
+  }) })
+  const { canvasId, render } = await movieHost(ctx, home)
+  ctx.provide('attachments', {
+    saveImages: async inputs => inputs.map(({ data }) => ({
+      attachmentId: AttachmentId('sha256:' + createHash('sha256').update(data).digest('hex')),
+      mediaType: 'image/png', bytes: data.length, width: 1920, height: 1080,
+    })),
+  } satisfies chains.WatchImageAttachmentStore)
+  await ctx.plugin(packs)
+  await ctx.plugin(chains, { routes: [{
+    ...route, price: { currency: 'CNY', input: 2, cacheRead: 1, cacheWrite: 2, output: 8 },
+    limits: { maxRepairs: 1, maxInputTokens: 128000, maxTokens: 1000 }, messageOverheadTokens: 10,
+    vision: { tokensPerImage: 100, maxFramesPerSegment: 1, frameIntervalMs: 4000 },
+  }] })
+  const agent = await openAgent('homecoming')
+  const sessionId = agent.session.id
+  ctx.canvas.bindSession(canvasId, sessionId)
+  const peer = { principal: { kind: 'owner' }, signal: new AbortController().signal }
+  Object.defineProperty(ctx, 'invocation', { value: { peer } })
+  const panel = ctx.chainsRemote
+  vi.spyOn(ctx.llm, 'resolveModelInfo').mockResolvedValue({
+    provider: route.provider, id: route.model, name: '录制', inputModalities: ['image', 'text'],
+  })
+  vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  vi.spyOn(ctx.sessions, 'flush').mockResolvedValue(true)
+  const stream = vi.spyOn(ctx.llm, 'stream').mockImplementation(() => { throw new Error('没有录制') })
+  const locale = 'zh-Hans'
+  const all = { kind: 'all' } as const
+  async function run<K extends chains.ChainKey>(chain: K, intent: chains.ChainIntents[K], texts: string[]) {
+    for (const text of texts) stream.mockImplementationOnce(() => reply(text))
+    const input = { chain, intent, locale, idempotencyKey: chain }
+    const response = await invoke(agent, 'chain_run', input)
+    expect(response, JSON.stringify(response)).toMatchObject({ isError: false })
+    const runId = panel.findByKey(sessionId, chain)!.id
+    expect(response.value).toMatchObject({ runId })
+    await vi.waitFor(() => expect(panel.outcome(sessionId, runId)).toMatchObject({
+      status: 'succeeded', candidate: { chain },
+    }), { timeout: 10000 })
+    return runId
+  }
+
+  async function apply(runId: chains.ChainRunId) {
+    const receipt = panel.apply(sessionId, runId, all)
+    expect(await invoke(agent, 'chain_apply', { runId })).toMatchObject({ isError: false, value: { receipt } })
+    expect(panel.outcome(sessionId, runId)?.receipts).toEqual([receipt])
+    return receipt
+  }
+
+  const target = { kind: 'create', title: '回家' } as const
+  const script = await apply(await run('screenplay', { instruction, target }, [scriptText]))
+  if (script.kind !== 'document') throw new Error('缺少剧本')
+  const source = { documentId: script.documentId, version: script.version }
+  const storyboard = await apply(await run('storyboard', {
+    script: source, target: { ...target, title: '回家分镜' }, assets: {},
+  }, [board]))
+  if (storyboard.kind !== 'document') throw new Error('缺少分镜')
+  const selection = { storyboard: { documentId: storyboard.documentId, version: storyboard.version }, shotIds }
+  const intent = { ...selection, canvasId, script: source, assets: {}, video }
+  const old = await run('shots_compile', intent, drafts)
+  const snapshots = (await chains.readChainInputSnapshots(agent.session)).filter(item => item.runId === old)
+  expect(snapshots).toHaveLength(3)
+  for (const [index, snapshot] of snapshots.entries()) {
+    const block = snapshot.request.messages[0]!.content[0]!
+    if (block.type !== 'text') throw new Error('缺少上下文')
+    expect(JSON.parse(block.text)).toMatchObject({ script: scriptText, storyboard: board, shotIds: [shotIds[index]] })
+  }
+  documents.save(script.documentId, scriptText.replace('张望', '焦急张望'), { author: 'person', expectedVersion: 1 })
+  expect(() => panel.apply(sessionId, old, all)).toThrow('HUA_CHAIN_STALE_INPUT')
+  expect(await invoke(agent, 'chain_apply', { runId: old })).toMatchObject({
+    isError: true, error: { info: { code: 'HUA_CHAIN_STALE_INPUT' } },
+  })
+  expect(ctx.canvas.read(canvasId).nodes).toHaveLength(0)
+  const updated = { ...intent, script: { ...source, version: 2 } }
+  const person = panel.run(sessionId, { chain: 'shots_compile', intent: updated, locale, idempotencyKey: 'preview' })
+  const tool = await invoke(agent, 'chain_compile', { locale, intent: updated })
+  expect(tool).toMatchObject({ isError: false, value: { shotCount: 3, blockedShotIds: [] } })
+  const toolId = (tool.value as { runId: chains.ChainRunId }).runId
+  for (const id of [toolId, person.id]) {
+    expect(ctx.chainStore.get(id).request).toMatchObject({ intent: updated })
+  }
+  const outcome = panel.outcome(sessionId, person.id)
+  if (outcome?.status !== 'succeeded' || outcome.candidate.chain !== 'shots_compile') throw new Error('缺少计划')
+  expect(panel.outcome(sessionId, toolId)).toMatchObject({ candidate: outcome.candidate })
+  const { items } = outcome.candidate.graph
+  expect(items.map(item => item.identity.shotId)).toEqual(shotIds)
+  expect(await invoke(agent, 'chain_read', { runId: person.id, view: 'detail' })).toMatchObject({
+    value: { page: { items: items.map(({ identity, inputFingerprint, report }) => ({
+      documentId: identity.documentId, shotId: identity.shotId, inputFingerprint, report,
+    })) } },
+  })
+  const receipt = await apply(person.id)
+  if (receipt.kind !== 'plan') throw new Error('缺少插入回执')
+  const nodes = receipt.result.items.flatMap(item => item.nodes.map(node => node.nodeId))
+  expect(nodes).toHaveLength(3)
+  expect(ctx.genTasks.list()).toHaveLength(0)
+  const mediaId = await render(nodes)
+  const segments = shotIds.map((_, i) => ({ mediaId, fromMs: i * 4000, toMs: (i + 1) * 4000 }))
+  const watch = await run('watch', { segments }, observations)
+  const frames = (await chains.readChainInputSnapshots(agent.session))
+    .filter(item => item.runId === watch)
+    .flatMap(item => item.request.messages[0]!.content)
+    .flatMap(block => block.type === 'image' ? [block.attachment.attachmentId] : [])
+  expect(new Set(frames).size).toBe(3)
+  expect(panel.outcome(sessionId, watch)).toMatchObject({ candidate: { observations: segments } })
+  const review = await run('review', { ...selection, subject: { kind: 'watch', runId: watch } }, reviews)
+  expect(panel.outcome(sessionId, review)).toMatchObject({
+    candidate: { shots: reviews.map((text, i) => ({ ...JSON.parse(text), unknowns: [`${shotIds[i]} 声音不明`] })) },
+  })
+})
