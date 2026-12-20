@@ -1452,6 +1452,20 @@ export function Surface({
       ...current, nodes: current.nodes.map(node => ({ ...node, selected: ids.has(node.id) })),
     })
   }, [])
+  // React Flow clears selection before the first marquee update. Keep the original ids until release.
+  const marqueeBase = useRef<ReadonlySet<string> | null>(null)
+  const startMarquee = useCallback((event: ReactMouseEvent) => {
+    marqueeBase.current = event.metaKey || event.ctrlKey || event.shiftKey
+      ? new Set(selectedNodes.map(node => node.id)) : null
+  }, [selectedNodes])
+  const finishMarquee = useCallback(() => {
+    const base = marqueeBase.current
+    marqueeBase.current = null
+    if (base?.size) setGraph(current => current && {
+      ...current, nodes: current.nodes.map(node => base.has(node.id) ? { ...node, selected: true } : node),
+    })
+    focusPane()
+  }, [focusPane])
   const overview = small && (projectedGraph?.nodes.length ?? 0) > 100
   const onPaneClick = useCallback(() => {
     if (overview) selectNodes(new Set())
@@ -1628,6 +1642,13 @@ export function Surface({
       if (disabled || preview || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey) return
       const key = event.key.toLowerCase()
       const modifier = event.ctrlKey || event.metaKey
+      if (key === 'escape' && !contextMenu && !addMenu && ownsShortcut(event.target) && selectedNodes.length) {
+        event.preventDefault()
+        event.stopPropagation()
+        selectNodes(new Set())
+        focusPane()
+        return
+      }
       const remove = !modifier && (key === 'backspace' || key === 'delete')
       const selectAll = modifier && key === 'a'
       const redo = (modifier && event.shiftKey && key === 'z') || (event.ctrlKey && key === 'y')
@@ -1672,7 +1693,9 @@ export function Surface({
           nodesConnectable={!disabled && hasConnectAction}
           elevateNodesOnSelect={false}
           deleteKeyCode={null} multiSelectionKeyCode={['Meta', 'Control', 'Shift']} selectionKeyCode={null}
-          selectionOnDrag selectionMode={SelectionMode.Partial} onSelectionEnd={focusPane}
+          selectionOnDrag selectionMode={SelectionMode.Partial}
+          onSelectionStart={startMarquee} onSelectionEnd={finishMarquee}
+          panOnScroll panOnScrollSpeed={0.8} zoomActivationKeyCode={['Control', 'Meta']}
           panOnDrag={[1, 2]} panActivationKeyCode="Space" nodesDraggable={!disabled}
           isValidConnection={isValidConnection} onConnect={handleConnect} onConnectStart={handleConnectStart} onConnectEnd={handleConnectEnd}
           onNodesChange={changes} onEdgesChange={handleEdgesChange} onInit={init} onMove={moved} onMoveEnd={stopped}

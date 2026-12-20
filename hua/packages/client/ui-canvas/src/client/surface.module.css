@@ -1619,11 +1619,21 @@
 }
 .zoomMenu { position: absolute; bottom: calc(100% + 6px); left: 52px; display: grid; gap: 3px; padding: 8px; z-index: 8; }
 .zoomMenu input { width: 66px; font-variant-numeric: tabular-nums; }
-.guide { width: min(340px, 80vw); padding: 18px; margin: auto; }
-.guide::backdrop { background: #0004; }
-.guide header, .guide > div { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-.guide > div { margin-top: 12px; font-size: 13px; }
-.guide kbd { background: var(--dsw-alias-bg-l2); border-radius: 5px; padding: 3px 7px; }
+.guide { width: min(52rem, 94vw); max-width: none; max-height: min(40rem, 90dvh); padding: 0; margin: auto; overflow: hidden; font-size: 14px; }
+.guide[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.guide::backdrop { background: #0006; }
+.guide header { display: flex; align-items: center; justify-content: space-between; height: 48px; padding: 0 16px; border-bottom: 1px solid var(--dsw-alias-border-l3); }
+.guide header button { width: 28px; height: 28px; padding: 0; font-size: 16px; }
+.guideBody { overflow-y: auto; padding: 24px; }
+.columns { display: grid; gap: 32px 48px; }
+@media (min-width: 640px) { .columns { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.columns section + section { margin-top: 32px; }
+.guide h3 { margin: 0 0 8px; font: 600 11px monospace; text-transform: uppercase; letter-spacing: 0.14em; color: var(--dsw-alias-label-caption); }
+.guide dl { margin: 0; }
+.guide dl > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; padding: 6px 0; line-height: 20px; }
+.guide dd { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin: 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.guide kbd { background: var(--dsw-alias-interactive-bg-hover); border-radius: 4px; padding: 0 5px; font-size: 11px; }
+.guide p { margin: 32px 0 0; padding-top: 16px; border-top: 1px solid var(--dsw-alias-border-l3); color: var(--dsw-alias-label-caption); font-size: 12px; line-height: 1.625; }
 .nodeToolbar {
   display: flex;
   align-items: center;
