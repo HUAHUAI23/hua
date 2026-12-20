@@ -16,8 +16,8 @@ import css from './surface.module.css'
 /** Group cards own their live run validation. The surface owns positioning and edits. */
 export const RunSlot = createContext<{
   id: NodeId; element: HTMLSpanElement; disabled: boolean
-  changeMode(kind: CanvasGroupKind): void
-  fit(): void
+  changeMode: (kind: CanvasGroupKind) => void
+  fit: () => void
 } | null>(null)
 
 function Glyph({ path }: { path: string }) {
@@ -26,7 +26,7 @@ function Glyph({ path }: { path: string }) {
 }
 
 function Action({ label, disabled, click, children, showLabel }: {
-  label: string; disabled?: boolean; click(): void; children: ReactNode; showLabel?: boolean
+  label: string; disabled?: boolean; click: () => void; children: ReactNode; showLabel?: boolean
 }) {
   return <Tooltip label={label} side="top" portal disabled={Boolean(showLabel)}>
     <button type="button" aria-label={label} disabled={disabled} data-labeled={showLabel}
@@ -36,7 +36,7 @@ function Action({ label, disabled, click, children, showLabel }: {
 }
 
 function GroupModeMenu({ flow, reason, t, change }: {
-  flow: boolean; reason: string | undefined; t: CanvasTranslate; change(kind: CanvasGroupKind): void
+  flow: boolean; reason: string | undefined; t: CanvasTranslate; change: (kind: CanvasGroupKind) => void
 }) {
   const menu = useRef<HTMLDivElement>(null)
   const label = t(flow ? 'flowMode' : 'manualMode')
@@ -45,21 +45,21 @@ function GroupModeMenu({ flow, reason, t, change }: {
     : <IconCursorOutlineRegular size={15} />
   return <>
     <button type="button" aria-label={t('runMode') + ' · ' + label} aria-haspopup="menu" data-mode="true"
-      onPointerDown={event => event.stopPropagation()} onClick={event => {
+      onPointerDown={event => { event.stopPropagation() }} onClick={event => {
         event.stopPropagation()
         const panel = menu.current
         if (!panel) return
         const box = event.currentTarget.getBoundingClientRect()
         panel.showPopover()
-        panel.style.left = Math.max(12, Math.min(box.left + (box.width - panel.offsetWidth) / 2, window.innerWidth - panel.offsetWidth - 12)) + 'px'
+        panel.style.left = `${Math.max(12, Math.min(box.left + (box.width - panel.offsetWidth) / 2, window.innerWidth - panel.offsetWidth - 12))}px`
         const top = box.top - panel.offsetHeight - 10
-        panel.style.top = Math.max(12, top >= 12 ? top : Math.min(box.bottom + 10, window.innerHeight - panel.offsetHeight - 12)) + 'px'
+        panel.style.top = `${Math.max(12, top >= 12 ? top : Math.min(box.bottom + 10, window.innerHeight - panel.offsetHeight - 12))}px`
         panel.querySelector<HTMLButtonElement>('button[aria-checked=true]')?.focus()
       }}>
       {icon(flow)}{label}<IconChevronDownOutlineRegular size={13} />
     </button>
     <div popover="auto" ref={menu} className={css.groupModes} role="menu" aria-label={t('runMode')}
-      onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}
+      onPointerDown={event => { event.stopPropagation() }} onClick={event => { event.stopPropagation() }}
       onKeyDown={event => {
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
           event.preventDefault()
@@ -84,15 +84,16 @@ function GroupModeMenu({ flow, reason, t, change }: {
 }
 
 export function GroupActions({ id, flow, canRun, busy, nested, run, ungroup, t }: {
-  id: NodeId; flow: boolean; canRun: boolean; busy: boolean; nested: boolean; run(): Promise<void>
+  id: NodeId; flow: boolean; canRun: boolean; busy: boolean; nested: boolean; run: () => Promise<void>
   ungroup: CanvasNodeUiProps['onUngroup']; t: CanvasTranslate
 }) {
   const slot = useContext(RunSlot)
+  const startRun = useCallback(() => { void run() }, [run])
   const dissolve = useCallback(() => ungroup?.(id), [id, ungroup])
   if (!slot || slot.id !== id) return null
   const reason = busy || slot.disabled ? t('busyMode') : nested ? t('nestedMode') : undefined
   return createPortal(<>
-    {flow && <Action label={t('runGroup')} showLabel disabled={!canRun || slot.disabled} click={run}>
+    {flow && <Action label={t('runGroup')} showLabel disabled={!canRun || slot.disabled} click={startRun}>
       <IconPlayOutlineRegular size={15} />
     </Action>}
     <Action label={t('fitContents')} click={slot.fit}><IconFullscreenOutlineRegular size={15} /></Action>
@@ -109,17 +110,17 @@ const toolbarStyle = { zIndex: 5 }
 interface ToolbarProps extends Pick<CanvasNodeUiProps, 't'> {
   node: CanvasNode
   disabled: boolean
-  runSlot(element: HTMLSpanElement | null): void
-  detach(): void
-  fullscreen(): void
+  runSlot: (element: HTMLSpanElement | null) => void
+  detach: () => void
+  fullscreen: () => void
   historyOpen: boolean
-  history(): void
-  replace(): void
-  save(): void
+  history: () => void
+  replace: () => void
+  save: () => void
   saved: boolean
   canSave: boolean
-  enter(): void
-  leave(): void
+  enter: () => void
+  leave: () => void
 }
 
 // The inspector covers part of React Flow without changing the viewport transform.
@@ -138,7 +139,7 @@ function useToolbarPosition(id: NodeId, historyOpen: boolean) {
       const panel = inspector?.getBoundingClientRect()
       const right = panel?.width ? panel.left : bounds.right
       const dx = Math.max(bounds.left + 8 - anchor.left, Math.min(0, right - 8 - anchor.right))
-      bar.style.translate = dx + 'px'
+      bar.style.translate = `${dx}px`
     }
     place()
     if (typeof ResizeObserver === 'undefined') return
@@ -146,7 +147,7 @@ function useToolbarPosition(id: NodeId, historyOpen: boolean) {
     observer.observe(surface)
     observer.observe(bar)
     if (inspector) observer.observe(inspector)
-    return () => observer.disconnect()
+    return () => { observer.disconnect() }
   }, [id, x, y, zoom, historyOpen])
   return { toolbar, zoom }
 }

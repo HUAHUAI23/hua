@@ -100,8 +100,8 @@ export interface CanvasGenerationBridge {
     previousData?: CanvasNode['data'],
   ): Promise<number>
   assets?: AssetActions
-  nodeHistory?(canvasId: CanvasId, nodeId: NodeId): Promise<NodeHistoryItem[]>
-  replaceUpload?(canvasId: CanvasId, nodeId: NodeId, media: LocalUploadMedia): Promise<number>
+  nodeHistory?: (canvasId: CanvasId, nodeId: NodeId) => Promise<NodeHistoryItem[]>
+  replaceUpload?: (canvasId: CanvasId, nodeId: NodeId, media: LocalUploadMedia) => Promise<number>
   changeGroupMode?(canvasId: CanvasId, groupId: NodeId, kind: CanvasGroupKind): Promise<GroupModeResult>
   groupNodes?(canvasId: CanvasId, nodeIds: readonly NodeId[], kind: CanvasGroupKind): Promise<number>
   ungroupNode?(canvasId: CanvasId, groupId: NodeId): Promise<number>
@@ -392,9 +392,9 @@ export function Surface({
   const enterUpload = useCallback(() => { clearTimeout(hoverTimer.current) }, [])
   const leaveUpload = useCallback(() => {
     clearTimeout(hoverTimer.current)
-    hoverTimer.current = setTimeout(() => setHoveredUpload(undefined), 180)
+    hoverTimer.current = setTimeout(() => { setHoveredUpload(undefined) }, 180)
   }, [])
-  useEffect(() => () => clearTimeout(hoverTimer.current), [])
+  useEffect(() => () => { clearTimeout(hoverTimer.current) }, [])
   const replacement = useRef<HTMLInputElement>(null)
   const [runSlot, setRunSlot] = useState<HTMLSpanElement | null>(null)
   const [clipboard] = useState(createNodeClipboard)
@@ -1444,7 +1444,7 @@ export function Surface({
 
   const historyOpen = Boolean(historyId && historyId === selectedId && !preview)
   useEffect(() => { setHistoryId(undefined) }, [selectedId, preview])
-  const closeHistory = useCallback(() => setHistoryId(undefined), [])
+  const closeHistory = useCallback(() => { setHistoryId(undefined) }, [])
   const selectHistory = useCallback(async (selected: SelectedOutput | null, prompt?: string) => {
     if (!selectedNode || !('mediaView' in selectedNode.data)) return
     const { data, id } = selectedNode
@@ -1584,7 +1584,7 @@ export function Surface({
   const toolbarMedia = toolbarNode && nodeMedia(toolbarNode)
   const toolbarActions = {
     enter: enterUpload, leave: leaveUpload, historyOpen,
-    history: () => setHistoryId(historyOpen ? undefined : selectedId),
+    history: () => { setHistoryId(historyOpen ? undefined : selectedId) },
     detach: () => {
       if (!toolbarNode) return
       focusPane()
@@ -1622,7 +1622,7 @@ export function Surface({
       setFailed(false)
       void generation.changeGroupMode(canvasId, selectedId, kind).then(result => {
         if (activeCanvasRef.current === canvasId) setPendingSelection(result)
-      }, () => { setFailed(true) }).finally(() => setSaving(false))
+      }, () => { setFailed(true) }).finally(() => { setSaving(false) })
     },
   }
   const createImage = (point = flowPoint()) => {
@@ -1848,7 +1848,7 @@ export function Surface({
         await replace(canvasId, target.id, media)
       })
     }} />
-    {audio && <dialog ref={audioDialog} className={css.audioViewer} aria-label={audio.title} onClose={() => setAudio(undefined)}>
+    {audio && <dialog ref={audioDialog} className={css.audioViewer} aria-label={audio.title} onClose={() => { setAudio(undefined) }}>
       <button type="button" onClick={() => audioDialog.current?.close()}>{t('close')}</button>
       <audio aria-label={audio.title} src={urlFor(audio.mediaId)} controls autoPlay />
     </dialog>}

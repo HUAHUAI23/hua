@@ -12,8 +12,8 @@ import css from './node-history.module.css'
 type HistoryProps = Pick<CanvasNodeUiProps, 'node' | 't' | 'urlFor' | 'runtime'> & {
   canvasId: CanvasId
   load: CanvasGenerationBridge['nodeHistory']
-  select(selected: SelectedOutput | null, prompt?: string): Promise<void>
-  close(): void
+  select: (selected: SelectedOutput | null, prompt?: string) => Promise<void>
+  close: () => void
   disabled: boolean
 }
 
@@ -28,7 +28,7 @@ function Thumbnail({ mediaId, video, urlFor, t }: Pick<CanvasNodeUiProps, 'urlFo
 }) {
   const [failed, setFailed] = useState<MediaObjectId>()
   return failed === mediaId ? t('thumbUnavailable') :
-    <img loading="lazy" alt="" src={urlFor(mediaId, video ? 'poster' : 'thumb')} onError={() => setFailed(mediaId)} />
+    <img loading="lazy" alt="" src={urlFor(mediaId, video ? 'poster' : 'thumb')} onError={() => { setFailed(mediaId) }} />
 }
 
 export function NodeHistoryRail({ node, canvasId, t, urlFor, load, runtime, select, close, disabled }: HistoryProps) {
@@ -77,7 +77,7 @@ export function NodeHistoryRail({ node, canvasId, t, urlFor, load, runtime, sele
     </button>
     <div className={css.historyList}>
       {selectionFailed && <div role="alert">{t('versionSelectFailed')}</div>}
-      {failed && <div role="alert">{t('historyFailed')} <button type="button" onClick={() => setRetry(retry + 1)}>{t('retrySync')}</button></div>}
+      {failed && <div role="alert">{t('historyFailed')} <button type="button" onClick={() => { setRetry(retry + 1) }}>{t('retrySync')}</button></div>}
       {!rows.length && !failed && <p>{t(loading ? 'loading' : 'versionEmpty')}</p>}
       {rows.slice(0, limit).map(task => {
         const mediaIds = view.versions.find(version => version.taskId === task.taskId)?.mediaIds ?? []
@@ -87,7 +87,7 @@ export function NodeHistoryRail({ node, canvasId, t, urlFor, load, runtime, sele
         const output = (index: number) => {
           const mediaId = mediaIds[index]
           return mediaId && <button key={index} type="button" aria-pressed={index === pinned} disabled={disabled || pending}
-            aria-label={t('selectVersion') + ' ' + (index + 1)} onClick={() => { void choose({ taskId: task.taskId, index }, task.prompt) }}>
+            aria-label={`${t('selectVersion')} ${index + 1}`} onClick={() => { void choose({ taskId: task.taskId, index }, task.prompt) }}>
             <Thumbnail mediaId={mediaId} video={video} urlFor={urlFor} t={t} />
           </button>
         }
@@ -101,7 +101,7 @@ export function NodeHistoryRail({ node, canvasId, t, urlFor, load, runtime, sele
           {mediaIds.length > 1 && <div className={css.historyStrip}>{mediaIds.map((_, index) => output(index))}</div>}
         </article>
       })}
-      {rows.length > limit && <button type="button" onClick={() => setLimit(limit + 10)}>{t('historyMore')}</button>}
+      {rows.length > limit && <button type="button" onClick={() => { setLimit(limit + 10) }}>{t('historyMore')}</button>}
     </div>
   </section>
 }

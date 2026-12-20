@@ -34,7 +34,7 @@ export function AssetIcon({ saved }: { saved: boolean }) {
 }
 
 export function NodeAssetDialog({ canvasId, mediaId, title, urlFor, t, actions, close }: Pick<CanvasNodeUiProps, 'urlFor' | 't'> & {
-  canvasId: CanvasId; mediaId: MediaObjectId; title: string; actions: AssetActions; close(saved: boolean): void
+  canvasId: CanvasId; mediaId: MediaObjectId; title: string; actions: AssetActions; close: (saved: boolean) => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [name, setName] = useState(title.slice(0, 160))
@@ -70,7 +70,7 @@ export function NodeAssetDialog({ canvasId, mediaId, title, urlFor, t, actions, 
       <small>{t('assetHint')}</small>
       <img src={urlFor(mediaId, 'thumb')} alt={title} />
       <fieldset disabled={busy || Boolean(created)}>
-        <label>{t('assetName')}<input required maxLength={160} value={name} onChange={event => setName(event.target.value)} /></label>
+        <label>{t('assetName')}<input required maxLength={160} value={name} onChange={event => { setName(event.target.value) }} /></label>
         <label>{t('assetType')}<select value={type} onChange={event => {
           const value = event.target.value
           if (value === 'character' || value === 'scene' || value === 'prop') setType(value)
@@ -79,11 +79,11 @@ export function NodeAssetDialog({ canvasId, mediaId, title, urlFor, t, actions, 
           <option value="scene">{t('assetScene')}</option>
           <option value="prop">{t('assetProp')}</option>
         </select></label>
-        <label>{t('assetDescription')}<textarea maxLength={1000} value={description} onChange={event => setDescription(event.target.value)} /></label>
+        <label>{t('assetDescription')}<textarea maxLength={1000} value={description} onChange={event => { setDescription(event.target.value) }} /></label>
       </fieldset>
       {failed && <div role="alert">{t(created ? 'assetPartial' : 'assetFailed')}</div>}
       <footer>
-        <button type="button" disabled={busy} onClick={() => close(false)}>{t('cancel')}</button>
+        <button type="button" disabled={busy} onClick={() => { close(false) }}>{t('cancel')}</button>
         <button type="submit" disabled={busy || !name.trim()}>{t(busy ? 'savingImage' : 'saveImage')}</button>
       </footer>
     </form>

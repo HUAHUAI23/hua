@@ -334,7 +334,9 @@ export function GenerationNodeInspector({
           return
         }
       }
-      const runHandle = await (downstream && flows.runDownstream ? flows.runDownstream : flows.run)({ nodeId: targetId })
+      const runHandle = downstream && flows.runDownstream
+        ? await flows.runDownstream({ nodeId: targetId })
+        : await flows.run({ nodeId: targetId })
       if (activeNodeIdRef.current === targetId) {
         const latest = runtimeRef.current
         const supersededByLatest = Boolean(

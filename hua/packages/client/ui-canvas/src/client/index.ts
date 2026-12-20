@@ -962,18 +962,16 @@ function register(ctx: Context) {
       async create(canvasId, type, name, description) {
         const canvas = (await ctx.remote.canvas.list().then(unwrap)).items.find(item => item.id === canvasId)
         if (!canvas) throw new Error('HUA_CANVAS_NOT_FOUND')
-        const remote = ctx.get('remote.storyAssets')
-        if (!remote) throw new Error('HUA_ASSET_UNAVAILABLE')
-        const asset = await remote.upsert(
+        if (!ctx.get('remote.storyAssets')) throw new Error('HUA_ASSET_UNAVAILABLE')
+        const asset = await ctx.remote.storyAssets.upsert(
           canvas.projectId ? { kind: 'project', id: canvas.projectId } : { kind: 'canvas', id: canvasId },
           { name, type, createOnly: true, ...(description && { description }) },
         ).then(unwrap)
         return asset.defaultVariantId
       },
       async attach(variantId, mediaId) {
-        const remote = ctx.get('remote.storyAssets')
-        if (!remote) throw new Error('HUA_ASSET_UNAVAILABLE')
-        await remote.addImage(variantId, { mediaId, isPrimary: true }).then(unwrap)
+        if (!ctx.get('remote.storyAssets')) throw new Error('HUA_ASSET_UNAVAILABLE')
+        await ctx.remote.storyAssets.addImage(variantId, { mediaId, isPrimary: true }).then(unwrap)
       },
     },
     nodeHistory: (canvasId, nodeId) => ctx.remote.canvasImages.nodeHistory({ canvasId, nodeId }).then(unwrap),

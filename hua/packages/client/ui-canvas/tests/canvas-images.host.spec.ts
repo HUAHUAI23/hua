@@ -2205,10 +2205,9 @@ it('regroups members atomically and refuses nested conversions', async () => {
   ], origin)
   const { nodeId: groupId } = host.changeGroupMode({ canvasId, groupId: created.group!, kind: 'flow_group' })
   expect(groupId).not.toBe(created.group)
-  expect(ctx.canvas.read(canvasId).nodes).toEqual(expect.arrayContaining([
-    expect.objectContaining({ id: groupId, data: { nodeType: 'flow_group', title: 'B' } }),
-    expect.objectContaining({ id: created.member, frame: expect.objectContaining({ parentId: groupId }) }),
-  ]))
+  const { nodes } = ctx.canvas.read(canvasId)
+  expect(nodes.find(node => node.id === groupId)?.data).toEqual({ nodeType: 'flow_group', title: 'B' })
+  expect(nodes.find(node => node.id === created.member)?.frame.parentId).toBe(groupId)
   const outer = ctx.canvas.apply(canvasId, [{ op: 'group', tempId: 'outer', kind: 'node_group', nodeIds: [groupId] }], origin)
   expect(() => host.changeGroupMode({ canvasId, groupId, kind: 'node_group' })).toThrow('Cannot change group mode')
   expect(() => host.changeGroupMode({ canvasId, groupId: outer.created.outer!, kind: 'flow_group' })).toThrow('Cannot change group mode')
