@@ -1,0 +1,56 @@
+import { z } from 'zod'
+import { page, pagination } from './account.ts'
+
+const key = z.string().min(1)
+const fitsInt64 = (value: string) => value.length < 19 || value <= '9223372036854775807'
+const amount = z.string().regex(/^(0|[1-9][0-9]*)$/).max(19).refine(fitsInt64).describe('Decimal integer up to 9223372036854775807')
+const positive = z.string().regex(/^[1-9][0-9]*$/).max(19).refine(fitsInt64).describe('Decimal integer up to 9223372036854775807')
+const utc = z.iso.datetime()
+const quotas = z.object({
+  monthly_credits: amount,
+  concurrency: z.int().nonnegative(),
+  space_quota_bytes: amount,
+})
+const features = z.array(key)
+const product = z.object({
+  product_id: key, version: positive, price_minor: positive, currency: z.literal('CNY'),
+  method_ids: z.array(key).min(1),
+})
+const months = z.int().positive()
+const plan = z.discriminatedUnion('kind', [
+  product.extend({ kind: z.literal('membership'), period_months: months, tier: key, features, quotas }),
+  product.extend({ kind: z.literal('space_addon'), period_months: months, space_quota_bytes: positive }),
+  product.extend({ kind: z.literal('credit_top_up'), credits: positive }),
+])
+
+const order = z.object({
+  order_id: z.uuid(), product_id: key, product_version: positive, method_id: key,
+  amount_minor: positive, currency: z.literal('CNY'),
+  status: key, payment_status: key, grant_status: key,
+  expires_at: utc, checkout: z.object({ url: z.httpUrl() }).optional(),
+})
+
+export const orderQuery = pagination.extend({ status: key.optional() })
+export const idempotencyKey = z.string().trim().min(1)
+
+export const commerceSchemas = {
+  Membership: z.object({
+    tier: key, starts_at: utc.nullable(), ends_at: utc.nullable(), next_grant_at: utc.nullable(),
+    addons: z.array(z.object({
+      product_id: key, starts_at: utc, ends_at: utc, space_quota_bytes: positive,
+    })),
+  }),
+  Plans: page(plan),
+  CreateOrder: z.strictObject({ product_id: key, product_version: positive, method_id: key }),
+  Order: order,
+  Orders: page(order),
+  ProcessingOrder: z.object({ order_id: z.uuid() }),
+  Entitlements: z.object({ token: z.jwt().describe('Ed25519 signed JWT with EntitlementClaims payload') }),
+  EntitlementClaims: z.object({
+    sub: z.uuid(), account_id: z.uuid(), plan: key, features, quotas,
+    iat: z.int(), exp: z.int(), grace_until: z.int(), kid: key,
+  }).describe('UTC epoch seconds. Valid for 24 hours, followed by seven days of local-only grace.'),
+}
+
+export type Plan = z.infer<typeof plan>
+export type Order = z.infer<typeof order>
