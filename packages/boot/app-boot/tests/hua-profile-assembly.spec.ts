@@ -60,6 +60,8 @@ it('composes and mounts the generation services from the Hua base profile', asyn
     ['hua-flows', '@hua/flows'],
     ['hua-compose', '@hua/compose'],
     ['hua-compose-planner', '@hua/compose-planner'],
+    ['hua-style-profiles', '@hua/style-profiles'],
+    ['hua-chains', '@hua/chains'],
     ['hua-reference-host', '@hua/tool-reference/host'],
     ['hua-preset-general', '@hua/preset-general'],
   ])
