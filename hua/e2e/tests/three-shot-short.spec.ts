@@ -14,7 +14,7 @@ test.describe('「三镜头短片」M2 主流程端到端自动化（不登录�
   test('完整闭环：文案→资产抽取→审批拒绝与同意→分镜编辑→三镜头首帧→三段视频尾帧接续→重启恢复→版本替换感知', async () => {
     test.setTimeout(240_000)
 
-    const shot3Polling = Promise.withResolvers<void>()
+    let shot3Polling = false
     const shot3Gate = Promise.withResolvers<void>()
     let shot3GateArmed = false
 
@@ -157,11 +157,13 @@ test.describe('「三镜头短片」M2 主流程端到端自动化（不登录�
         // 镜头 3 视频审批，并通过 beforeVideoPoll 门控停在 running 状态以测试重启恢复
         shot3GateArmed = true
         await app.approveSpend()
-        await shot3Polling.promise
+        await expect.poll(() => shot3Polling).toBe(true)
         await expect(shot3VideoNode.locator('[data-run-status="running"]').first()).toBeVisible()
         await expect(app.page.getByText(/三段视频均已完成生成/)).toHaveCount(0)
 
         expect(readRunningTaskCount(home)).toBe(1)
+        const pending = readThirdShot(home)
+        expect(pending).toMatchObject({ status: 'running', sessionId: expect.any(String), mediaId: null, delivery: null })
         await app.page.screenshot({ path: test.info().outputPath('three-shot-step7-before-restart.png') })
 
         // ── 步骤 7：视频任务运行中关闭应用并重启，自动恢复且不重复提交 ──
@@ -187,7 +189,14 @@ test.describe('「三镜头短片」M2 主流程端到端自动化（不登录�
 
         // 断言：数据库任务与投递状态完整，资产与文档 v2 均保留
         expect(countSucceededTasks(home)).toBe(8)
-        expect(readPendingDeliveries(home)).toBe(0)
+        await expect.poll(() => readPendingDeliveries(home)).toBe(0)
+        await expect.poll(() => readThirdShot(home)).toEqual({
+          ...pending,
+          status: 'succeeded',
+          mediaId: expect.any(String),
+          delivery: 'delivered',
+          recipient: pending.sessionId,
+        })
         expect(readLatestDocumentVersion(home)).toMatchObject({
           version: 2,
           containsEdit: true,
@@ -209,11 +218,21 @@ test.describe('「三镜头短片」M2 主流程端到端自动化（不登录�
 
         await expect(videoVersions).toHaveCount(2)
 
+        // 第三镜基于新版重跑后应恢复为最新，才能区分手动切换与自动选新造成的过期。
+        const stale = recoveredShot3VideoNode.getByTestId('node-stale-badge')
+        await recoveredShot3VideoNode.getByText('镜头三视频', { exact: true }).click()
+        await expect(videoVersions).toHaveCount(1)
+        await inspector.getByTestId('node-run-button').click()
+        await expect(videoVersions).toHaveCount(2)
+        await expect(stale).toHaveCount(0)
+        await shot2Title.click()
         const originalItem = inspector.getByTestId(`version-item-${originalKey}`)
         await expect(originalItem).toHaveAttribute('data-effective', 'false')
         await originalItem.getByTestId(`version-select-${originalKey}`).click()
         await expect(originalItem).toHaveAttribute('data-effective', 'true')
         await expect(originalItem).toHaveAttribute('data-selection-mode', 'manual')
+        await expect(stale).toBeVisible()
+        await expect(stale).toHaveAttribute('title', /Upstream version updated|上游版本已更新/)
         await sendFollowUp(pageAfterRestart, THREE_SHOT_PROMPTS.verifyShot2Version)
         await expect(pageAfterRestart.getByText(
           expectedVersionReply(videoChain.shot2VideoId, originalKey),
@@ -227,7 +246,6 @@ test.describe('「三镜头短片」M2 主流程端到端自动化（不登录�
         if (!app.page.isClosed()) await app.page.screenshot({ path: test.info().outputPath('three-shot-failure.png') })
         throw error
       } finally {
-        shot3Polling.resolve()
         shot3Gate.resolve()
       }
     }, {
@@ -237,7 +255,7 @@ test.describe('「三镜头短片」M2 主流程端到端自动化（不登录�
         videoPollsBeforeSuccess: 1,
         beforeVideoPoll: async (taskId, pollAttempt) => {
           if (shot3GateArmed && taskId === 'cgt-e2e-003' && pollAttempt === 0) {
-            shot3Polling.resolve()
+            shot3Polling = true
             await shot3Gate.promise
           }
         },
@@ -322,6 +340,24 @@ function readPendingDeliveries(home: string): number {
   try {
     const row = db.prepare("SELECT COUNT(*) AS count FROM gen_task_deliveries WHERE state != 'delivered'").get() as { count: number }
     return Number(row.count)
+  } finally {
+    db.close()
+  }
+}
+
+function readThirdShot(home: string) {
+  const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
+  try {
+    const task = db.prepare(`
+      SELECT t.id, t.status, json_extract(t.origin_json, '$.initiator.sessionId') AS sessionId,
+             r.media_id AS mediaId, d.state AS delivery, d.session_id AS recipient
+      FROM gen_tasks t
+      LEFT JOIN gen_task_resources r ON r.task_id = t.id AND r.role = 'output' AND r.slot = 'default' AND r.ordinal = 0
+      LEFT JOIN gen_task_deliveries d ON d.task_id = t.id AND d.status_version = t.status_version
+      WHERE t.provider_task_id = 'cgt-e2e-003'
+    `).get()
+    if (!task) throw new Error('未找到镜头三视频任务')
+    return task
   } finally {
     db.close()
   }
