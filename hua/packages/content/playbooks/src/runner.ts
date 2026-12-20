@@ -494,16 +494,18 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       dispatching.add(queued.id)
       try {
         emitRun(queued)
-        storage(() => database.transaction(db => {
-          const work = script(db, step.scriptId)
-          if (work.active?.view.id !== queued.id || work.active.view.state !== 'queued') {
-            throw new PlaybookError('HUA_PLY_BUSY', { scriptId: step.scriptId, runId: queued.id })
-          }
-          work.checkQuote(locate(work.slots, step), quote)
-          const result = db.run(`UPDATE script_runs SET dispatch_started=1
-            WHERE id=? AND state='queued' AND dispatch_started=0`, [queued.id])
-          if (result.changes !== 1) throw new PlaybookError('HUA_PLY_BUSY', { runId: queued.id })
-        }))
+        storage(() => {
+          database.transaction(db => {
+            const work = script(db, step.scriptId)
+            if (work.active?.view.id !== queued.id || work.active.view.state !== 'queued') {
+              throw new PlaybookError('HUA_PLY_BUSY', { scriptId: step.scriptId, runId: queued.id })
+            }
+            work.checkQuote(locate(work.slots, step), quote)
+            const result = db.run(`UPDATE script_runs SET dispatch_started=1
+              WHERE id=? AND state='queued' AND dispatch_started=0`, [queued.id])
+            if (result.changes !== 1) throw new PlaybookError('HUA_PLY_BUSY', { runId: queued.id })
+          })
+        })
         chain = options.playbookChains.run(
           queued.id,
           { ...request, idempotencyKey: runIdempotencyKey(queued.id) },

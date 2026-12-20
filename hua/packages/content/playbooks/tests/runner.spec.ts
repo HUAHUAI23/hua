@@ -516,7 +516,7 @@ describe('持久单步写作运行与候选决策', () => {
     const { runner, chains, work, makeRunner } = setup()
     const step = stepOf(work)
     const started = runner.run(step, runner.estimate(step).id, reqId())
-    const stop = chains.cancel
+    const stop = chains.cancel.bind(chains)
     const cancel = vi.spyOn(chains, 'cancel').mockImplementationOnce(id => {
       stop(id)
       throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
@@ -583,7 +583,7 @@ describe('持久单步写作运行与候选决策', () => {
     const { ctx, runner, work, chains, onRun } = setup()
     const step = stepOf(work)
     const started = runner.run(step, runner.estimate(step).id, reqId())
-    const cancel = chains.cancel
+    const cancel = chains.cancel.bind(chains)
     vi.spyOn(chains, 'cancel').mockImplementationOnce(id => {
       const stopped = cancel(id)
       ctx.emit('hua/chains/settled', { runId: id, scope: work.scope, seq: stopped.seq, state: 'cancelled' })
@@ -998,7 +998,7 @@ describe('持久单步写作运行与候选决策', () => {
     const quote = runner.estimate(step)
     const id = reqId()
     const find = vi.spyOn(chains, 'findByKey')
-    const reconcile = vi.fn(observer.reconcile)
+    const reconcile = vi.fn(observer.reconcile.bind(observer))
     onRun.mockImplementationOnce(({ state, runId }) => {
       if (state === 'queued') reconcile(runId)
     })
