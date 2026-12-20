@@ -28,8 +28,8 @@ export const MOCK_PNG_BASE64 = {
 export type MockPngSlot = keyof typeof MOCK_PNG_BASE64
 
 /** Read the synthetic MP4 sample from disk for offline video replay and tail-frame tests. */
-export async function loadSampleShotMp4(): Promise<Buffer> {
-  return readFile(SAMPLE_SHOT_MP4_PATH)
+export async function loadSampleShotMp4(shot: 1 | 2 = 1): Promise<Buffer> {
+  return readFile(shot === 1 ? SAMPLE_SHOT_MP4_PATH : join(import.meta.dirname, 'sample-shot-2.mp4'))
 }
 
 /** Decode a named deterministic PNG fixture into raw bytes. */

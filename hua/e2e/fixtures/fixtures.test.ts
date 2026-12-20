@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { DatabaseSync } from 'node:sqlite'
 import { describe, it } from 'node:test'
+import { assertShotContinuity, expectedVersionReply } from '../helpers/three-shot.ts'
 import type { CanvasOp, CanvasOrigin, CanvasSnapshot } from '../../packages/canvas/canvas/src/index.ts'
 import { FlowError } from '../../packages/canvas/flows/src/contract.ts'
 import { resolveNodeMediaInputs } from '../../packages/canvas/flows/src/media.ts'
@@ -49,7 +51,7 @@ import {
 } from './index.ts'
 
 describe('M2 three-shot offline media fixtures', () => {
-  it('provides a valid H.264 MP4 sample whose tail frame is non-blank for media-derive', async () => {
+  it('provides H.264 clips with distinct non-blank tail frames for media-derive', async () => {
     const mp4 = await loadSampleShotMp4()
     assert.ok(mp4.byteLength > 1000)
 
@@ -72,17 +74,41 @@ describe('M2 three-shot offline media fixtures', () => {
     const startMs = tailStartMs(probe, Math.round(Number(probe.format.duration) * 1000))
     assert.equal(startMs, 1000)
 
-    const samples = execFileSync('ffmpeg', [
-      '-v', 'error',
-      '-ss', (startMs / 1000).toFixed(3),
-      '-i', SAMPLE_SHOT_MP4_PATH,
-      '-vf', `scale=${edge}:${edge},format=gray`,
-      '-f', 'rawvideo',
-      'pipe:1',
-    ])
-    const selected = selectTail(samples)
-    assert.equal(selected.tailEndsFlat, false)
-    assert.ok(selected.index >= 0)
+    function tailPixels(input: Buffer) {
+      const samples = execFileSync('ffmpeg', [
+        '-v', 'error', '-i', 'pipe:0', '-ss', (startMs / 1000).toFixed(3),
+        '-vf', `scale=${edge}:${edge},format=gray`, '-f', 'rawvideo', 'pipe:1',
+      ], { input })
+      const selected = selectTail(samples)
+      assert.equal(selected.tailEndsFlat, false)
+      const offset = selected.index * edge * edge
+      return samples.subarray(offset, offset + edge * edge)
+    }
+    assert.notDeepEqual(tailPixels(mp4), tailPixels(await loadSampleShotMp4(2)))
+  })
+
+  it('rejects Shot 3 reusing Shot 1’s tail even when both tails are ready', () => {
+    const db = new DatabaseSync(':memory:')
+    try {
+      db.exec(`
+        CREATE TABLE gen_tasks AS SELECT 't1' id, 'p1' provider_task_id, 'succeeded' status
+          UNION ALL SELECT 't2', 'p2', 'succeeded';
+        CREATE TABLE gen_task_resources AS SELECT 't1' task_id, 'output' role, 'default' slot, 0 ordinal, 'v1' media_id
+          UNION ALL SELECT 't2', 'output', 'default', 0, 'v2';
+        CREATE TABLE media_derivations AS SELECT 'v2' media_id, 'tail_frame' kind, 'ready' status, 'hash2' output_sha256
+          UNION ALL SELECT 'v1', 'tail_frame', 'ready', 'hash1';
+        CREATE TABLE media_objects AS SELECT 'tail1' id, 'hash1' sha256 UNION ALL SELECT 'tail2', 'hash2';
+      `)
+      const request = (taskId: string, frame: string) => ({
+        taskId, duplicate: false, returnLastFrame: true,
+        body: { content: [{ type: 'image_url', role: 'first_frame', image_url: { url: `https://mock.test/inputs/${frame}` } }] },
+      })
+      const firstTwo = [request('p1', 'image'), request('p2', 'tail1')]
+      assertShotContinuity(db, [...firstTwo, request('p3', 'tail2')])
+      assert.throws(() => assertShotContinuity(db, [...firstTwo, request('p3', 'tail1')]), /Shot 3 must continue p2/)
+    } finally {
+      db.close()
+    }
   })
 
   it('provides distinct valid PNG buffers for each fixture slot', () => {
@@ -252,6 +278,8 @@ describe('M2 offline BYOK async provider replay', () => {
       assert.equal(server.videoRequests.length, 3)
       assert.equal(server.videoRequests[2]?.duplicate, false)
       assert.deepEqual(server.videoTaskIds, ['cgt-e2e-001', 'cgt-e2e-002'])
+      const secondVideo = await server.transport.request(`${server.logicalOrigin}/outputs/${started2.providerTaskId}.mp4`)
+      assert.deepEqual(Buffer.from(await secondVideo.arrayBuffer()), await loadSampleShotMp4(2))
       await caller.cancel(cancelTask, { ...cancelContext, providerTaskId: started2.providerTaskId })
       const afterCancel = await caller.poll(cancelTask, { ...cancelContext, providerTaskId: started2.providerTaskId })
       assert.equal(afterCancel.status, 'failed')
@@ -795,21 +823,22 @@ describe('M2 scripted three-shot LLM server', () => {
     assert.equal(titleChangeReply, '尚未收到第 2 镜的版本切换事实记录。')
 
     // Positive case: independent hua-facts mediaView change on Shot 2 returns target node and concrete version.
-    const validReply = resolveThreeShotReply([
+    const replyFor = (summary: string) => resolveThreeShotReply([
       ...withCanvasNodes,
       {
         type: 'text',
         text: [
           'Canvas changes since the last facts update:',
-          `- Changed node ${shot2NodeId} field mediaView to Task ${selectedTaskId}, output 1.`,
+          `- Changed node ${shot2NodeId} field mediaView to ${summary}.`,
           'Use canvas_read to inspect node details.',
         ].join('\n'),
       },
       { type: 'text', text: THREE_SHOT_PROMPTS.verifyShot2Version },
     ])
-    assert.equal(
-      validReply,
-      `已感知到第 2 镜（${shot2NodeId}）的当前生效版本已切换为：Task ${selectedTaskId}, output 1。`,
-    )
+    const expected = expectedVersionReply(shot2NodeId, `task:${selectedTaskId}:0`)
+    assert.equal(replyFor(`Task ${selectedTaskId}, output 1`), expected)
+    assert.notEqual(replyFor(`Task ${newGenTaskId()}, output 1`), expected)
+    assert.notEqual(replyFor(`Task ${selectedTaskId}, output 2`), expected)
+    assert.notEqual(replyFor('Follow latest successful output'), expected)
   })
 })
