@@ -38,7 +38,10 @@ async function scripts() {
     await writeFile(files[tool], `#!/bin/sh
 if [ "$1" = "-version" ]; then echo "${tool} version 7.1 test"; exit; fi
 case "$*" in
+  *ready*) for arg do last="$arg"; done; echo ready > "$last"; exec /bin/sleep 30 ;;
   *wait*) exec /bin/sleep 30 ;;
+  *sample.mp4*) echo 'Error writing trailer of private.mp4: No space left on device' >&2; exit 1 ;;
+  *metadata*) echo '    title: No space left on device' >&2; exit 228 ;;
   *fail*) exit 1 ;;
   *) echo "$PATH $LD_LIBRARY_PATH $*" ;;
 esac
@@ -92,6 +95,40 @@ describe.skipIf(process.platform === 'win32')('managed media commands', { timeou
     await expect(service.run([], { timeoutMs: 2147483648 })).rejects.toThrow(RangeError)
     await expect(service.run([], { niceness: -1 })).rejects.toThrow(RangeError)
     await expect(service.run(['fail'])).rejects.toMatchObject({ code: 'HUA_FFMPEG_FAILED' })
+  })
+
+  it.each(['pipe', 'lease'])('stops a running command on loss of its %s', async loss => {
+    const { ctx, root, mount } = await scripts()
+    const service = await mount('7.1')
+    const path = join(root, 'lease')
+    await writeFile(path, '', { flag: 'wx' })
+    const ready = join(root, 'ready')
+    const spawn = vi.spyOn(ctx.subprocess, 'spawn')
+    const run = FFmpeg.withFfmpegLease(path, () => service.run([ready])).catch((error: unknown) => error)
+    const child = spawn.mock.results[0]
+    if (child?.type !== 'return') throw new Error('Expected a managed child process')
+    try {
+      await vi.waitFor(() => { expect(existsSync(ready)).toBe(true) }, { timeout: 5000 })
+      if (loss === 'pipe') child.value.stdin!.end()
+      else await rm(path)
+      expect(await child.value.waitForExit(AbortSignal.timeout(5000))).toBe(true)
+      expect(await run).toMatchObject({ code: 'HUA_FFMPEG_FAILED' })
+    } finally {
+      child.value.terminate()
+      await run
+    }
+  })
+
+  it('distinguishes a full sample output from an exit code or input metadata', async () => {
+    const { mount } = await scripts()
+    const service = await mount('7.1')
+    await expect(service.run(['metadata'])).rejects.toMatchObject({ code: 'HUA_FFMPEG_FAILED' })
+    const check = FFmpeg.checkComposeCapabilities(service, { dissolve: false, captions: false }, new AbortController().signal)
+    await expect(check).rejects.toMatchObject({
+      code: 'HUA_COMPOSE_NO_SPACE',
+      cause: { code: 'HUA_FFMPEG_NO_SPACE' },
+    })
+    await expect(check).rejects.toHaveProperty('cause.message', expect.not.stringContaining('private.mp4'))
   })
 
   it('rejects truncated output instead of returning a partial result', async () => {

@@ -1,8 +1,8 @@
 /** CMP 的本地任务执行器。MED 规范化文件与拼接画面仅在本次执行期间有效。 */
-import { mkdtemp, rm } from 'node:fs/promises'
-import { isAbsolute, join } from 'node:path'
+import { isAbsolute } from 'node:path'
 import type { Ffmpeg } from '@hua/ffmpeg'
-import { LocalTaskError, type LocalTaskExecution, type LocalTaskOutcome } from '@hua/gen-tasks'
+import { LocalTaskError, type LocalTask, type LocalTaskExecution, type LocalTaskOutcome } from '@hua/gen-tasks'
+import type { SqliteSession } from '@hua/db'
 import { NormalizedVideoFiles, normalizeRecipe } from '@hua/media-derive'
 import { MediaError, type MediaStoreHost } from '@hua/media-store'
 import { ComposeError, type ComposeErrorCode, type Stage } from './contract.ts'
@@ -12,6 +12,7 @@ import { mixAudio } from './mix.ts'
 import { muxOutput, type ComposeOutputProbe } from './mux.ts'
 import type { ComposeExecutor } from './persistent.ts'
 import { preflightCompose, resolveComposeConfig, type ComposePreflightOptions } from './preflight.ts'
+import { createWorkspace, removeWorkspace, runInWorkspace } from './workspace.ts'
 import { burnSubtitles } from './subtitle.ts'
 
 /** Host 为执行器提供项目预检、原件定位和私有临时目录所在卷的实时空间。 */
@@ -19,6 +20,8 @@ export interface ComposeRenderOptions extends Omit<ComposePreflightOptions, 'sig
   readonly ffmpeg: Ffmpeg
   readonly mediaStore: Pick<MediaStoreHost, 'get' | 'pathFor'>
   readonly workRoot: string
+  /** Host 监听 TSK 提交事件时，成功导入的文件由该监听器释放。 */
+  readonly retainUntilSettled?: (attempt: Pick<LocalTaskExecution, 'taskId' | 'generation'>) => void
   readonly availableBytes: () => number | Promise<number>
 }
 
@@ -52,11 +55,13 @@ function audioSourceFor(store: ComposeRenderOptions['mediaStore'], mediaId: Edit
   return store.pathFor(mediaId)
 }
 
-function failureCode(cause: unknown): ComposeErrorCode {
+function failureCode(cause: unknown, stage: Stage): ComposeErrorCode {
   if (cause instanceof ComposeError) return cause.code
+  if (cause instanceof Error && 'code' in cause && (cause.code === 'ENOSPC' || cause.code === 'HUA_FFMPEG_NO_SPACE')) return 'HUA_COMPOSE_NO_SPACE'
+  if (cause instanceof MediaError && cause.reason === 'ENOSPC') return 'HUA_COMPOSE_NO_SPACE'
+  if (stage === 'import') return 'HUA_COMPOSE_IMPORT_FAILED'
   if (cause instanceof MediaError) return 'HUA_COMPOSE_MEDIA_UNAVAILABLE'
   if (cause instanceof DOMException && cause.name === 'TimeoutError') return 'HUA_COMPOSE_TIMEOUT'
-  if (cause instanceof Error && 'code' in cause && cause.code === 'ENOSPC') return 'HUA_COMPOSE_NO_SPACE'
   return 'HUA_COMPOSE_RENDER_FAILED'
 }
 
@@ -78,11 +83,23 @@ export function createComposeExecutor(options: ComposeRenderOptions,
       let itemIndex: number | undefined
       try {
         signal.throwIfAborted()
-        await preflightCompose({ ...options, config, signal }, projectId, edl)
-        signal.throwIfAborted()
-        execution.reportProgress({ stage, completed: 1, total: 1 })
-        const directory = await mkdtemp(join(workRoot, 'compose-'))
+        const directory = await createWorkspace(workRoot, execution)
+        let retained = false
         try {
+          const outcome = await runInWorkspace(directory, render)
+          if (outcome.status === 'succeeded' && options.retainUntilSettled) {
+            options.retainUntilSettled(execution)
+            retained = true
+          }
+          return outcome
+        } finally {
+          if (!retained) await removeWorkspace(workRoot, execution)
+        }
+
+        async function render(): Promise<LocalTaskOutcome> {
+          await preflightCompose({ ...options, config, signal }, projectId, edl)
+          signal.throwIfAborted()
+          execution.reportProgress({ stage, completed: 1, total: 1 })
           stage = 'transcode'
           const total = edl.clips.length
           execution.reportProgress({ stage, completed: 0, total })
@@ -122,11 +139,15 @@ export function createComposeExecutor(options: ComposeRenderOptions,
           stage = 'mux'
           const muxed = await muxOutput({ ffmpeg, execution, edl, video, audio, directory })
           signal.throwIfAborted()
-          return await finish(execution, edl, {
+          stage = 'import'
+          execution.reportProgress({ stage, completed: 0, total: 1 })
+          const outcome = await finish(execution, edl, {
             directory, video, audio, output: muxed.path, probe: muxed.probe, normalized,
           })
-        } finally {
-          await rm(directory, { recursive: true, force: true })
+          if (outcome.status === 'succeeded') {
+            execution.reportProgress({ stage, completed: 1, total: 1 })
+          }
+          return outcome
         }
       } catch (cause) {
         if (cause instanceof LocalTaskError) throw cause
@@ -135,8 +156,30 @@ export function createComposeExecutor(options: ComposeRenderOptions,
           stage = cause.stage ?? stage
           itemIndex = cause.itemIndex ?? itemIndex
         }
-        return { status: 'failed', error: { code: failureCode(cause), stage, ...(itemIndex === undefined ? {} : { itemIndex }) } }
+        return { status: 'failed', error: { code: failureCode(cause, stage), stage, ...(itemIndex === undefined ? {} : { itemIndex }) } }
       }
     },
+  }
+}
+
+/** 将已核验的成片导入 MED，并在 TSK 成功终态事务中写入输出引用。 */
+export function createPersistentComposeExecutor(options: ComposeRenderOptions, mediaStore: Pick<MediaStoreHost, 'importFile' | 'ref'>): ComposeExecutor {
+  const render = createComposeExecutor(options, async (execution, _edl, pictures) => {
+    execution.signal.throwIfAborted()
+    const output = await mediaStore.importFile(pictures.output, { purpose: 'compose_output', signal: execution.signal })
+    execution.signal.throwIfAborted()
+    return { status: 'succeeded', outputMediaId: output.id }
+  })
+  return { ...render, onSettled: createComposeResultSettlement(mediaStore) }
+}
+
+/** 在 TSK 成功终态事务中持久化输出 ID，并登记 MED 结果引用。 */
+export function createComposeResultSettlement(mediaStore: Pick<MediaStoreHost, 'ref'>): NonNullable<ComposeExecutor['onSettled']> {
+  return (db: SqliteSession, task: LocalTask) => {
+    if (task.status !== 'succeeded') return
+    const result = db.run(`UPDATE compose_jobs SET output_media_id=?, updated_at=?
+      WHERE task_id=? AND output_media_id IS NULL`, [task.outputMediaId, Date.now(), task.taskId])
+    if (Number(result.changes) !== 1) throw new ComposeError('HUA_COMPOSE_PERSISTENCE_FAILED')
+    mediaStore.ref(task.outputMediaId, { kind: 'compose_job', id: task.taskId, role: 'output' }, db)
   }
 }

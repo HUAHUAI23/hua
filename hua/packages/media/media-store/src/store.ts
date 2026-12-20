@@ -14,6 +14,7 @@ import { MediaError, THUMB_REV, type ByteRange, type Config, type ImportOptions,
 
 function failure(error: unknown, remote = false): never {
   if (error instanceof MediaError) throw error
+  if (!remote && errno(error, 'ENOSPC')) throw new MediaError('HUA_MEDIA_IMPORT_FAILED', 'ENOSPC')
   throw new MediaError(remote ? 'HUA_MEDIA_REMOTE_FETCH_FAILED' : 'HUA_MEDIA_IMPORT_FAILED')
 }
 

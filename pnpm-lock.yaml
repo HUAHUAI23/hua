@@ -1450,6 +1450,9 @@ importers:
       '@hua/canvas-yjs':
         specifier: workspace:^
         version: link:../../packages/canvas/canvas-yjs
+      '@hua/compose':
+        specifier: workspace:~
+        version: link:../../packages/media/compose
       '@hua/compose-planner':
         specifier: workspace:~
         version: link:../../packages/content/compose-planner

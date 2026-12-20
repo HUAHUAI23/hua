@@ -18,7 +18,7 @@
 
 Host 在 TSK 和 MED 迁移后以模块名 `compose` 注册 `COMPOSE_MIGRATIONS`。v1 的 `compose_jobs` 以本地任务 ID 为主键，保存项目、EDL v1 快照、规范化 JSON 的 SHA-256、成片时长、可空的输出媒体 ID 和毫秒时间戳。任务状态和进度由 TSK 管理。合成记录与运行态媒体引用均不参与云空间备份。
 
-Host 插件在 `huaDb`、`localTasks`、`mediaStore` 就绪后调用 `providePersistentCompose(ctx, options, executor)`。调用方提供项目内素材读取器、预检资源和执行器。提交按对象键名排序，保留数组顺序，先以摘要和发起者查询 TSK，再对新请求预检。TSK 首次入队的写事务同时保存清单，并将视频与音轨按媒体 ID 去重后交给 MED 持有，所有者为 `compose_job`，角色为 `input`。任务查询从 TSK 取得当前版本和顺序，只补读项目内快照的时长。
+`hua-base` 在 `huaDb`、`localTasks`、`mediaStore` 和 `ffmpeg` 就绪后加载 `hua-compose`。插件在 `HUA_HOME/tmp/compose` 下工作，按所在卷的可用空间预检。启动时先应用 CMP 迁移，按 `compose_jobs` 的项目与任务 ID 向 `localTasks.get` 查询状态和代次。确认旧进程退出后，按 `compose_job_inputs` 补齐未结任务的 MED 引用，再注册执行器。TSK 将已请求取消的运行任务结算为取消，其他运行任务结算为中断失败，排队任务继续执行。提交按对象键名排序，保留数组顺序，先以摘要和发起者查询 TSK，再对新请求预检。TSK 首次入队的写事务同时保存清单，并将视频与音轨按媒体 ID 去重后交给 MED 持有，所有者为 `compose_job`，角色为 `input`。任务查询从 TSK 取得当前版本和顺序，只补读项目内快照的时长。
 
 项目内素材读取器由 `projectComposeMedia(ctx.mediaStore)` 提供：先用 MED 的 `projectAccess` 判断该项目是否引用了素材，再用 `get` 读取 MIME 与时长；无引用、非 ready、原件不可读、非音视频或缺少时长时返回 undefined，预检报告 `HUA_COMPOSE_MEDIA_UNAVAILABLE`。`providePersistentCompose` 同时为 `compose_job` 注册项目解析器，按 `compose_jobs.project_id` 解析。
 
@@ -30,6 +30,12 @@ Host 将同一份 `ComposeRenderOptions` 传给 `providePersistentCompose` 和 `
 
 拼接按累计帧位置硬切或叠化。每批至多 12 段，较长清单再拼接各批，跨批叠化保留全片时间位置。每次拼接进程结束上报一步。转码、探测和拼接共用 TSK 的取消信号和 Host 的 FFmpeg 进程限制。
 
-`finish(execution, edl, pictures)` 在 Host 内接收无声画面 `video`、含双声道原声或静音的 `normalized` 片段路径、按 EDL 时间线混合并裁齐画面的 AAC `audio` 文件，以及已完成 H.264/AAC 封装并通过流、尺寸与单帧时长偏差核验的成片 `output` 与 `probe`。字幕非空时由 Host 生成转义后的 ASS 文档，搭配隔离的 `fonts.conf` 与随包中文字体烧录；空字幕轨跳过烧录直接封装。回调负责导入与终态结算，所有临时文件仅在回调期间有效，任务结束时清理私有目录。画面、音频与输出时长核验的纯逻辑移植自 `reference/mina/apps/api/src/modules/media-compose/compose-engine.ts` 的 `timelineArguments` 与 `composeClips`，叠化按 hua 清单中前一段的设置计算。
+`finish(execution, edl, pictures)` 在 Host 内接收无声画面 `video`、含双声道原声或静音的 `normalized` 片段路径、按 EDL 时间线混合并裁齐画面的 AAC `audio` 文件，以及已完成 H.264/AAC 封装并通过流、尺寸与单帧时长偏差核验的成片 `output` 与 `probe`。字幕非空时由 Host 生成转义后的 ASS 文档，搭配隔离的 `fonts.conf` 与随包中文字体烧录；空字幕轨跳过烧录直接封装。正式执行器使用 `createPersistentComposeExecutor`，在私有目录仍有效时以 `compose_output` 导入成片。受管 FFmpeg 报告写满时，任务记录当前阶段、适用的片段序号和 `HUA_COMPOSE_NO_SPACE`。MED 写满磁盘时报告 `import` 阶段的 `HUA_COMPOSE_NO_SPACE`，其他导入错误报告 `HUA_COMPOSE_IMPORT_FAILED`。TSK 在成功终态事务中写入输出媒体 ID 并登记 `compose_job` 的 `output` 引用。取消、渲染或导入失败不会登记结果引用，MED 按未引用原件保留策略回收已导入但未提交的原件。每次执行独占 `<任务 ID>/<代次>`。取消或失败时执行器等受管进程退出后清理临时文件。导入成功后 Host 保留目录，收到 TSK 终态提交事件后删除。
+
+单独卸载 CMP 时先注销执行器，停止接单并中止预检和在途命令。TSK 将中断任务结算为 `HUA_COMPOSE_INTERRUPTED`，已持久化的取消请求优先。结算期间保留 MED 注册和终态监听，卸载等待受管命令退出与目录清理完成。未认领的排队任务由重载后的执行器继续处理。
+
+启动时只处理 TSK 已认领的对应代次。Windows 依赖受管 Job 在断连时终止进程。POSIX 上，执行预检、渲染和导入探测共用该代次目录内独占的 `.ffmpeg` 文件。Host 断连或恢复时删除该文件会让监护进程终止并等待自己的子进程。恢复时用受管 `pgrep` 确认退出，命令行匹配只用于等待。无法确认退出时，插件在注册执行器前报错，保留临时文件和未结输入引用，下次启动重试。
+
+画面、音频与输出时长核验的纯逻辑移植自 `reference/mina/apps/api/src/modules/media-compose/compose-engine.ts` 的 `timelineArguments` 与 `composeClips`，叠化按 hua 清单中前一段的设置计算。
 
 工作台的 `ComposeController` 只接受桌面 owner 的请求。按项目和画布调用规划器取得固定选版，校验与入队均重新解析 EDL，返回分轨行号（从零开始）。人工提交使用客户端生成的 UUID。

@@ -210,6 +210,9 @@
     - id: hua-flows
       name: '@hua/flows'
 
+    - id: hua-compose
+      name: '@hua/compose'
+
     - id: hua-compose-planner
       name: '@hua/compose-planner'
 
