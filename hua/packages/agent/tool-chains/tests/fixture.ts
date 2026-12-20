@@ -12,6 +12,7 @@ import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import Approval from '@deepseek-ai/dsh-user-approval'
 import * as kit from '@hua/agent-kit'
 import * as canvas from '@hua/canvas-yjs'
+import * as chainHost from '@hua/chains'
 import {
   chainDefinitions, ChainRegistry, createFakeChains,
   type AssetCandidateId, type ChainCompletion, type ChainExecutor, type ChainKey, type ChainModule, type ChainRequest, type ChainScope,
@@ -56,6 +57,7 @@ export function modelKey(value: string): ModelKey {
 export interface ChainTestOptions {
   readonly sessionBudget?: { USD: number; CNY: number }
   readonly missingApproval?: boolean
+  readonly local?: boolean
   readonly mountChains?: boolean
   readonly unavailable?: Partial<Record<ChainKey, 'HUA_CHAIN_MODEL_UNAVAILABLE' | 'HUA_CHAIN_PACK_INVALID'>>
   readonly quote?: (request: ChainRequest) => CostEstimate | undefined
@@ -281,7 +283,19 @@ export async function createChainToolHost(options: ChainTestOptions = {}) {
     approved: () => true,
   })
 
-  if (options.mountChains !== false) ctx.provide('chains', chains)
+  if (options.local) {
+    ctx.provide('documents', documents)
+    ctx.provide('storyAssets', storyAssets)
+    ctx.provide('styleProfiles', styleProfiles)
+    ctx.provide('generation', {
+      spec: (key: ModelKey) => ({
+        key, kind: 'video', displayName: '视频', apiFormats: [],
+        capabilities: { outputKind: 'video' }, pricing: { currency: 'CNY' },
+      }),
+    })
+    ctx.provide('jobs', { start: vi.fn() })
+    await ctx.plugin(chainHost)
+  } else if (options.mountChains !== false) ctx.provide('chains', chains)
   await mountAgentLoopTestHarness(ctx)
 
   const openAgent = async (id: string) => {

@@ -1,4 +1,4 @@
-/** 注册单链目录、审批运行、分页读取、本地应用与取消五类 Agent 工具。 */
+/** 注册单链目录、草稿预览、审批运行、分页读取、本地应用与取消工具。 */
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -6,9 +6,10 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import { defineHuaTool, huaToolText } from '@hua/agent-kit'
 import type { ApplyReceipt, AssetCandidateId, ChainRun, Selection } from '@hua/chains'
+import { isPlanItemBlocked } from '@hua/contracts'
 import { assertNever, rejectExtraKeys, spendDenied, toChainToolError } from './errors.ts'
 import { buildChainReadView, extractPlanSkipped, receiptToJson, type ChainReadMeta, type PlanSkippedSummary } from './read.ts'
-import { quoteChainRun, requireScopedRun, resolveBinding, type ChainRunQuote } from './request.ts'
+import { parseChainRunRequest, quoteChainRun, requireScopedRun, resolveBinding, type ChainRunQuote } from './request.ts'
 
 export { buildChainReadView, DEFAULT_ITEM_LIMIT, DEFAULT_TEXT_LIMIT, MAX_ITEM_LIMIT, MAX_TEXT_LIMIT } from './read.ts'
 export type { ChainReadMeta, ChainReadOptions, ChainReadPage, ChainReadView, PlanSkippedSummary, ReceiptSummary } from './read.ts'
@@ -17,7 +18,7 @@ export type { BoundScope, ChainRunQuote } from './request.ts'
 
 /** Cordis 插件名。 */
 export const name = 'hua-tool-chains'
-/** 工具注册依赖 Host 工具表与画布绑定；ctx.chains 装配后自动注册五类链工具。 */
+/** 工具注册依赖 Host 工具表与画布绑定；ctx.chains 装配后自动注册链工具。 */
 export const inject = ['huaTools', 'canvas']
 
 const requiredString = { type: 'string', required: true } as const
@@ -135,12 +136,64 @@ function registerChainTools(ctx: Context): void {
     },
   }))
 
+  register(defineHuaTool({
+    name: 'chain_compile',
+    description: '按已存分镜直接编译本地计划预览，免费，不写画布。需要模型补写时单独请求 chain_run 的 shots_compile 审批。',
+    parameters: {
+      locale: { type: 'string', required: true, enum: ['zh-Hans', 'en'] },
+      intent: {
+        type: 'object', required: true, additionalProperties: true,
+        description: '提供 storyboard {documentId, version}、shotIds、assets、video {model, params}，可选 firstFrame、style、uploads。',
+      },
+    },
+    hua: { sideEffect: 'draft', kind: 'instant', requires: ['canvas', 'chains'], produces: ['chain-run'] },
+    output: {
+      schema: {
+        type: 'object', additionalProperties: false,
+        properties: {
+          runId: requiredString, planId: requiredString, shotCount: requiredInt,
+          blockedShotIds: { type: 'array', required: true, items: { type: 'string' } },
+        },
+      },
+      render: (_args, value) => huaToolText(
+        `计划 ${value.planId} 共 ${value.shotCount} 镜，阻塞镜号 ${value.blockedShotIds.join('、') || '无'}。用 chain_read 查询运行 ${value.runId} 的逐镜报告。`,
+      ),
+    },
+    execute(args, exec) {
+      rejectExtraKeys(args, ['locale', 'intent'])
+      const bound = resolveBinding(ctx, exec)
+      const request = parseChainRunRequest({
+        ...args, chain: 'shots_compile', idempotencyKey: `${bound.sessionId}:${exec.callId}`,
+      }, bound)
+      if (request.chain !== 'shots_compile' || !ctx.chains.preview) {
+        throw new HarnessError('当前 Host 未提供本地编译。', 'HUA_CHAIN_MODEL_UNAVAILABLE')
+      }
+      exec.signal.throwIfAborted()
+      try {
+        const { run, planId } = ctx.chains.preview(request, {
+          author: 'agent', sessionId: bound.sessionId, callId: exec.callId,
+        })
+        const outcome = ctx.chains.outcome(run.id)
+        if (outcome?.status !== 'succeeded' || outcome.candidate.chain !== 'shots_compile') {
+          throw new HarnessError('请核对预览运行结果。', 'HUA_CHAIN_OUTCOME_UNKNOWN')
+        }
+        const { items } = outcome.candidate.graph
+        return Promise.resolve({
+          runId: run.id, planId, shotCount: items.length,
+          blockedShotIds: items.filter(isPlanItemBlocked).map(item => item.identity.shotId),
+        })
+      } catch (error) {
+        throw toChainToolError(error)
+      }
+    },
+  }))
+
   const quotes = new WeakMap<ToolExecution, { initial: ChainRunQuote; latest: ChainRunQuote }>()
   const runCards = new WeakMap<object, { watchSegments?: { mediaId: string; fromMs: number; toMs: number }[] }>()
 
   register(defineHuaTool({
     name: 'chain_run',
-    description: '估算并经审批后在后台运行单链（剧本、风格、资产抽取、分镜、编译计划、审阅或看片）。可能产生模型费用，仅在用户明确要求推进该阶段时调用；通过后返回 runId 供 chain_read 查询，勿自动重试。',
+    description: '纯本地预览用 chain_compile。估算并经审批后在后台运行模型链（剧本、风格、资产抽取、分镜、编译计划、审阅或看片）。可能产生模型费用，仅在用户明确要求推进该阶段时调用；通过后返回 runId 供 chain_read 查询，勿自动重试。',
     parameters: {
       chain: {
         type: 'string',

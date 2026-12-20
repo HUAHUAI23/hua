@@ -19,7 +19,7 @@ async function flushMicrotasks(): Promise<void> {
 }
 
 describe('@hua/tool-chains', () => {
-  it('registers all five tools with fixed side effects and stays inactive until ctx.chains is provided', async () => {
+  it('registers all six tools with fixed side effects and stays inactive until ctx.chains is provided', async () => {
     const withoutChains = await createChainToolHost({ mountChains: false })
     const dormant = await withoutChains.openAgent('without-chains')
     expect(withoutChains.ctx.tools.getAll(dormant).map(tool => tool.name)).toEqual([])
@@ -32,10 +32,11 @@ describe('@hua/tool-chains', () => {
     ctx.canvas.bindSession(canvas.id, agent.session.id)
 
     expect(ctx.tools.getAll(agent).map(tool => tool.name).sort()).toEqual([
-      'chain_apply', 'chain_cancel', 'chain_list', 'chain_read', 'chain_run',
+      'chain_apply', 'chain_cancel', 'chain_compile', 'chain_list', 'chain_read', 'chain_run',
     ])
     expect(ctx.huaTools.get('chain_list', agent)).toMatchObject({ kind: 'instant', sideEffect: 'read' })
     expect(ctx.huaTools.get('chain_run', agent)).toMatchObject({ kind: 'job', sideEffect: 'spend' })
+    expect(ctx.huaTools.get('chain_compile', agent)).toMatchObject({ kind: 'instant', sideEffect: 'draft' })
     expect(ctx.huaTools.get('chain_read', agent)).toMatchObject({ kind: 'instant', sideEffect: 'read' })
     expect(ctx.huaTools.get('chain_apply', agent)).toMatchObject({ kind: 'instant', sideEffect: 'draft' })
     expect(ctx.huaTools.get('chain_cancel', agent)).toMatchObject({ kind: 'instant', sideEffect: 'draft' })
@@ -65,6 +66,36 @@ describe('@hua/tool-chains', () => {
 
     const extra = await invoke(agent, 'chain_list', { scope: { kind: 'canvas', id: canvas.id } })
     expect(extra).toMatchObject({ isError: true, error: { info: { code: 'HUA_CHAIN_INVALID_INPUT' } } })
+  })
+
+  it('本地工具只能编译当前画布已存的分镜，读回计划与阻塞项，禁止借草稿补写', async () => {
+    const { ctx, documents, openAgent, invoke } = await createChainToolHost({ local: true })
+    const agent = await openAgent('local-plan')
+    const canvas = ctx.canvas.create({ title: '预览' })
+    ctx.canvas.bindSession(canvas.id, agent.session.id)
+    const doc = documents.create({ kind: 'canvas', id: canvas.id }, {
+      title: '渡口', kind: 'storyboard', author: 'person',
+      content: '#shot 1 [sh_aaaa]\nduration: 4s\n---\n@char_lin 走向岸边',
+    })
+    const input = {
+      locale: 'zh-Hans',
+      intent: {
+        storyboard: { documentId: doc.id, version: 1 }, shotIds: ['sh_aaaa'],
+        assets: { includeImages: true }, video: { model: 'video', params: {} },
+      },
+    }
+    const preview = await invoke(agent, 'chain_compile', input)
+    const run = ctx.chains.findByKey({ kind: 'canvas', id: canvas.id }, 'local-plan:chain_compile-1')
+    if (!run) throw new Error('未登记预览')
+    expect(preview).toMatchObject({
+      isError: false, value: { runId: run.id, planId: ctx.chainStore.planId(run.id), shotCount: 1, blockedShotIds: ['sh_aaaa'] },
+    })
+    expect(await invoke(agent, 'chain_read', { runId: run.id })).toMatchObject({
+      isError: false, value: { usage: { amount: 0 } },
+    })
+    expect(await invoke(agent, 'chain_compile', { ...input, chain: 'screenplay' })).toMatchObject({ isError: true })
+    expect(await invoke(agent, 'chain_compile', { ...input, intent: { ...input.intent, rewrite: true } })).toMatchObject({ isError: true })
+    expect(ctx.jobs.start).not.toHaveBeenCalled()
   })
 
   it('blocks chain_run with zero service calls on rejection, budget exceeded, missing approval, missing quote, and drift', async () => {
