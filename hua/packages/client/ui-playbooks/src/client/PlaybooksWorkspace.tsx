@@ -401,10 +401,11 @@ function PlaybooksWorkspaceInner({
               scopeError={scopeError}
               key={activeCanvas?.id}
               actions={actions}
-              initialMethodId={focusedMethodId}
+              onSelectMethod={setFocusedMethodId}
               onUseMethod={handleUseMethod}
               scope={activeScope}
               searchQuery={searchQuery}
+              selectedMethodId={focusedMethodId}
               t={t}
             />
           ) : scriptsQuery.isLoading ? (

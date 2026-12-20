@@ -764,7 +764,7 @@ it.each(['Outdated inputs', 'Checkpoints', 'Input changes'])('opens the recorded
   expect(watch).toHaveBeenCalledTimes(1)
 })
 
-it('opens and preselects the 21st method from its recorded preview before loading page two', async () => {
+it('opens and reopens the 21st method from its recorded preview after a manual selection', async () => {
   stubDomApis()
   const { canvasId, scope } = writingTarget
   const canvas = { id: canvasId, title: 'Canvas B', projectId: scope.id, sessionId: SessionId('canvas-b') }
@@ -788,11 +788,18 @@ it('opens and preselects the 21st method from its recorded preview before loadin
   }, true)
   onTestFinished(() => runtime.dispose())
   const card = (await view.findByText('Writing · Method preview')).closest('section')!
+  const openPreviewAndCreate = async () => {
+    fireEvent.click(card.querySelector('button')!)
+    await view.findByRole('heading', { name: target.name })
+    fireEvent.click(view.getByTestId('method-use-to-create'))
+    expect((await view.findByTestId('playbook-method-picker-trigger')).textContent).toContain(target.name)
+  }
   expect(method).not.toHaveBeenCalled()
-  fireEvent.click(card.querySelector('button')!)
-  await view.findByText('Method 20')
-  expect((await view.findByTestId('method-snapshot-detail')).textContent).toContain(target.name)
-  fireEvent.click(view.getByTestId('method-use-to-create'))
-  expect((await view.findByTestId('playbook-method-picker-trigger')).textContent).toContain(target.name)
+  await openPreviewAndCreate()
   expect(method.mock.calls).toEqual([[target.id]])
+  fireEvent.click(view.getByRole('button', { name: 'Cancel' }))
+  await view.findByText('Method 20')
+  fireEvent.click(view.getByText('Method 1'))
+  await view.findByRole('heading', { name: 'Method 1' })
+  await openPreviewAndCreate()
 })
