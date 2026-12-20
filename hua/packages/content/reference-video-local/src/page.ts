@@ -82,23 +82,37 @@ function slice(shots: readonly Shot[], query: ShotQuery, source: readonly (strin
   return { shots: shots.slice(start, end), ...(end < shots.length ? { nextCursor: token(end) } : {}) }
 }
 
-/**
- * @param db - 当前读取使用的数据库会话。
- * @param reference - 已校验权限的有效绑定。
- * @param doc - 同域分镜当前版本。
- * @param query - 已存分镜或指定运行的定位条件。
- * @returns 当前稿版本、运行摘要和指定页。
- */
-export function readPage(db: SqliteSession, reference: LocalReference, doc: { version: number; content: string }, query: ShotQuery): RefPage & { reference: LocalReference } {
-  const selected = selectRun(db, reference, query.runId)
-  const fromRun = query.runId !== undefined
-  const shots = fromRun ? decodeCandidate(selected?.content ?? null) : readStoryboard(doc.content)
-  checkTimeline(shots, reference.durationMs)
-  const source = fromRun && selected
-    ? [reference.referenceId, 'run', selected.run.runId, selected.run.seq]
-    : [reference.referenceId, 'doc', doc.version]
-  return {
-    reference, version: doc.version, ...(selected && { run: selected.run }),
-    ...slice(shots, query, source),
+/** @returns 仅保留此存储实例最近一次正文解析结果的分页读取器。 */
+export function createPageReader() {
+  type Draft = { version: number; content: string }
+  let cached: (Draft & { documentId: Reference['documentId']; shots: Shot[] }) | undefined
+
+  function draft({ documentId }: Reference, { version, content }: Draft) {
+    if (cached?.documentId !== documentId || cached.version !== version || cached.content !== content) {
+      cached = { documentId, version, content, shots: readStoryboard(content) }
+    }
+    return cached.shots
+  }
+
+  /**
+   * @param db - 当前读取使用的数据库会话。
+   * @param reference - 已校验权限的有效绑定。
+   * @param doc - 同域分镜当前版本。
+   * @param query - 已存分镜或指定运行的定位条件。
+   * @returns 当前稿版本、运行摘要和指定页。
+   */
+  return function readPage(db: SqliteSession, reference: LocalReference, doc: Draft, query: ShotQuery): RefPage & { reference: LocalReference } {
+    const selected = selectRun(db, reference, query.runId)
+    const fromRun = query.runId !== undefined
+    const shots = fromRun ? decodeCandidate(selected?.content ?? null) : draft(reference, doc)
+    checkTimeline(shots, reference.durationMs)
+    const source = fromRun && selected
+      ? [reference.referenceId, 'run', selected.run.runId, selected.run.seq]
+      : [reference.referenceId, 'doc', doc.version]
+    const page = slice(shots, query, source)
+    return {
+      reference, version: doc.version, ...(selected && { run: selected.run }),
+      ...(fromRun ? page : structuredClone(page)),
+    }
   }
 }

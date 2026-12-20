@@ -11,7 +11,7 @@ import {
 import type {} from '@hua/story-assets'
 import { createSampling, type SamplingOptions } from './sampling.ts'
 import { prepareSave } from './edit.ts'
-import { checkTimeline, readPage, selectRun } from './page.ts'
+import { checkTimeline, createPageReader, selectRun } from './page.ts'
 import { readStoryboard } from './storyboard.ts'
 import { activeRun } from './migrations.ts'
 
@@ -180,6 +180,8 @@ export function createReferenceStorage(ctx: Context, access: ReferenceAccess, op
       return use(db, ref, document(scope, ref.documentId))
     }))
   }
+
+  const readPage = createPageReader()
 
   function read(id: ReferenceId, query: ShotQuery) {
     return withReference(id, (db, ref, doc) => readPage(db, ref, doc, query))
