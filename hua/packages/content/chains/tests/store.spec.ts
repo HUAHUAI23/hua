@@ -737,8 +737,8 @@ it('分镜文档变版后拒绝插入并保留候选', () => {
 it('画布插入后回执落库中断时仅凭唯一镜头映射补记，未知映射保持待核对', () => {
   const { store, database, path, host, run, candidate, apply, insertPlan } = compiledShot()
   store.settle(run.id, { ...compiled, candidate }, 'v1')
-  database.transaction(db => db.exec(`CREATE TRIGGER refuse_plan_evidence BEFORE UPDATE OF target_json ON chain_applications
-    BEGIN SELECT RAISE(ABORT, 'evidence'); END`))
+  database.transaction(db => { db.exec(`CREATE TRIGGER refuse_plan_evidence BEFORE UPDATE OF target_json ON chain_applications
+    BEGIN SELECT RAISE(ABORT, 'evidence'); END`) })
 
   expect(apply).toThrow('HUA_CHAIN_OUTCOME_UNKNOWN')
   expect(insertPlan).toHaveBeenCalledOnce()
