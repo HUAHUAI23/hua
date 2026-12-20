@@ -2,14 +2,15 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-api-job-controller/client'
-import type { RemoteChainRequest } from '@hua/chains/types'
+import type { ChainRunId, RemoteChainRequest } from '@hua/chains/types'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@hua/canvas-yjs/remote'
+import type {} from '@hua/ui-layout/client'
 import type {} from '@hua/ui-layout-host/remote'
 import type {} from '@hua/reference-video-local/remote'
 import type { PanelEdit, Offer, Proposal } from '@hua/reference-video-local/types'
 import { LocalUploadMediaSchema } from '@hua/contracts'
-import { uuidv7, type CanvasId } from '@hua/ids'
+import { uuidv7, type CanvasId, type NodeId } from '@hua/ids'
 import { CANVAS_UPLOAD_PATH } from '@hua/ui-canvas/types'
 
 function unwrap<T>(result: RemoteResult<T>): T {
@@ -33,6 +34,14 @@ export function createPanelActions(ctx: Context) {
       }
       return {
         canvasId,
+        async insert(runId: ChainRunId) {
+          const receipt = await ctx.remote.chains.apply(sessionId, runId, { kind: 'all' }).then(unwrap)
+          if (receipt.kind !== 'plan' || receipt.result.canvasId !== canvasId || receipt.runId !== runId) {
+            throw new Error('HUA_CHAIN_OUTCOME_UNKNOWN')
+          }
+          return receipt.result
+        },
+        preview(nodeId: NodeId) { ctx.emit('hua/canvas/navigate', { canvasId, nodeId }) },
         quoteCompile: (input: CompileRequest) => ctx.remote.chains.estimate(sessionId, input).then(unwrap),
         async compile(input: CompileRequest, signal: AbortSignal) {
           const chain = ctx.remote.chains

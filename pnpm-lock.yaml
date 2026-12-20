@@ -3491,6 +3491,9 @@ importers:
       '@hua/ui-canvas':
         specifier: workspace:~
         version: link:../ui-canvas
+      '@hua/ui-layout':
+        specifier: workspace:~
+        version: link:../ui-layout
       '@hua/ui-layout-host':
         specifier: workspace:~
         version: link:../ui-layout-host

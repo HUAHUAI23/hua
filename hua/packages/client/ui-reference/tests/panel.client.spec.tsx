@@ -28,6 +28,7 @@ function fixture(models: string[] = []) {
       yield 'catalog' as const
       if (!signal.aborted) await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
     },
+    insert: vi.fn<Connection["insert"]>(), preview: vi.fn<Connection["preview"]>(),
     canvasId: id, quoteCompile: vi.fn<Connection['quoteCompile']>(), compile: vi.fn<Connection['compile']>(),
     release: vi.fn(), upload: async () => mediaId, attach: async () => 'ref',
     list: async () => ({ videos: [{ id: mediaId, title: '视频' }], documents: [{ id: 'd', title: '分镜' }], bindings: [binding], models }),

@@ -1,6 +1,6 @@
 /** 报价只绑定一份已存分镜的选镜和模型，用户另行确认后才能运行。 */
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { ModelKeySchema, type ShotId } from '@hua/contracts'
+import { isPlanItemBlocked, ModelKeySchema, type InsertPlanResult, type ShotId } from '@hua/contracts'
 import { uuidv7 } from '@hua/ids'
 import type { EditorDraft } from '@hua/reference-video-local/types'
 import { useEffect, useRef, useState } from 'react'
@@ -16,13 +16,26 @@ export function Compile({ api, base, t, disabled }: Props) {
   const [image, setImage] = useState('')
   const [offer, quote] = useState<Quote>()
   const [outcome, finish] = useState<Awaited<ReturnType<Connection['compile']>>>()
+  const [receipt, applied] = useState<InsertPlanResult>()
+  const [insertError, warn] = useState<'stalePlan' | 'insertError'>()
   const [busy, pending] = useState(false)
   const [error, fail] = useState(false)
   const watcher = useRef<AbortController | null>(null)
   useEffect(() => () => watcher.current?.abort(), [])
   const shots = base.shots.filter(shot => selected.includes(shot.shotId))
   const needsImage = shots.some(shot => shot.imagePrompt)
-  function reset() { quote(undefined); finish(undefined); fail(false) }
+  function reset() { applied(undefined); warn(undefined); quote(undefined); finish(undefined); fail(false) }
+  async function insert() {
+    if (!outcome) return
+    pending(true)
+    warn(undefined)
+    try {
+      applied(await api.insert(outcome.runId))
+    } catch (error) {
+      warn(error instanceof Error && ['HUA_CHAIN_STALE_INPUT', 'HUA_CHAIN_WRITE_CONFLICT'].includes(error.message)
+        ? 'stalePlan' : 'insertError')
+    } finally { pending(false) }
+  }
   async function execute() {
     pending(true)
     reset()
@@ -75,6 +88,17 @@ export function Compile({ api, base, t, disabled }: Props) {
         {report.blockedRefs.map((item, i) => <p key={i}>{item.refKey} · {item.reason}</p>)}
         {report.issues.map((item, i) => <p key={i}>{item.severity} · {item.code} {item.message}</p>)}
       </article>)}
+      {insertError && <p role="alert">{t(insertError)}</p>}
+      {!receipt && <button type="button" disabled={candidate.graph.items.some(isPlanItemBlocked) || insertError === 'stalePlan'}
+        onClick={() => void insert()}>{t(busy ? 'loading' : 'insert')}</button>}
+      {receipt && <>
+        <p role="status">{t('inserted')}</p>
+        {receipt.items.map(({ identity, groupId, nodes }) => <div className={css.row} key={identity.shotId}>
+          <button type="button" onClick={() => { const target = groupId ?? nodes[0]?.nodeId; if (target) api.preview(target) }}>{identity.shotId} · {t('goCanvas')}</button>
+          {nodes.some(node => node.action !== 'created' && node.skipReason === 'prompt_edited') && <small>{t('preserved')}</small>}
+          {nodes.some(node => node.action !== 'created' && node.staleOutput) && <small>{t('staleOutput')}</small>}
+        </div>)}
+      </>}
     </>}
   </fieldset>
 }
