@@ -235,6 +235,13 @@ function registerPlaybooks(ctx: Context): void {
       const restored = unwrap(await ctx.remote.documents.restoreVersion(id, version, { expectedVersion, author: 'person' }))
       ctx.emit('hua/documents/client-updated', { documentId: id, version: restored.version })
     },
+    estimate: step => ctx.remote.playbooks.estimate(step).then(unwrap),
+    run: (step, quoteId, requestId) => ctx.remote.playbooks.run(step, quoteId, requestId).then(unwrap),
+    cancel: id => ctx.remote.playbooks.cancel(id).then(unwrap),
+    reconcile: id => ctx.remote.playbooks.reconcile(id).then(unwrap),
+    decide: (edit, id, action) => ctx.remote.playbooks.decide(edit, id, action).then(unwrap),
+    handoff: (id, episode) => ctx.remote.playbooks.handoff(id, episode).then(unwrap),
+    watchChain: (session, id, signal) => ctx.remote.chains.watch(session, id, signal),
     amend: (step, draft) => ctx.remote.playbooks.amend(step, draft).then(unwrap),
     onDocumentUpdate: listener => ctx.on('hua/documents/client-updated', event => { listener(event.documentId) }),
     watchScript: (request, signal) => ctx.remote.playbooks.watch(request, signal),

@@ -149,6 +149,15 @@ function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) {
     restoreDraft: async (id, version, expectedVersion) => {
       documents.restoreVersion(id, version, { expectedVersion, author: 'person' })
     },
+    estimate: async step => playbooks.estimate(step),
+    run: async (step, id, request) => playbooks.run(step, id, request),
+    cancel: async id => playbooks.cancel(id),
+    reconcile: async id => playbooks.reconcile(id),
+    decide: async (edit, id, action) => playbooks.decide(edit, id, action),
+    handoff: async (id, episode) => playbooks.handoff(id, episode),
+    watchChain: async function* (_, id) {
+      yield { run: chains.get(id), outcome: chains.outcome(id) ?? null }
+    },
     amend: async (step, draft) => playbooks.amend(step, draft),
     ensureMainSession,
     retainSession,
