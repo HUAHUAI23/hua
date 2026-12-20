@@ -1,5 +1,5 @@
 import * as Y from 'yjs'
-import { Position, type Node } from '@xyflow/react'
+import type { Node } from '@xyflow/react'
 import type { CanvasOrigin } from '@hua/canvas/types'
 import type { CanvasDelta } from '@hua/canvas-yjs/types'
 import { CanvasEdgeSchema, CanvasNodeSchema, type CanvasEdge, type CanvasNode } from '@hua/contracts'
@@ -233,12 +233,8 @@ export class Mirror {
         position: frame.position,
         width,
         height,
-        handles: isGroup
-          ? []
-          : [
-              { type: 'target', position: Position.Left, x: 0, y: Math.round(height / 2) },
-              { type: 'source', position: Position.Right, x: width, y: Math.round(height / 2) },
-            ],
+        // Preserve the renderer's measured, named ports across Host updates and selection changes.
+        ...(isGroup ? { handles: [] } : { measured: { width, height } }),
         data: cardData,
       })
     }
