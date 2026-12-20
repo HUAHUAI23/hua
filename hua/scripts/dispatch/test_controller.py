@@ -65,10 +65,21 @@ class Dispatch(unittest.TestCase):
                 self.assertEqual((job["kind"], job["slot"], job["review_note"]), ("fix", "E2", note))
                 self.assertIn(note, command(dict(job, directory="checkout", id="E2-test"))[-1])
 
+    def test_only_author_pool_dispatches_immediately_to_another_slot(self):
+        self.queue_reviews(1)
+        (self.root / "pools.conf").write_text("codex 3\naiproxy 0\nagy 0\n")
+        self.jobs.return_value[0]["slot"] = "E2"
+        with patch("controller.run") as run:
+            cycle()
+        self.start.assert_called_once()
+        job = self.start.call_args.args[0]
+        self.assertEqual((job["pool"], job["slot"]), ("codex", "E1"))
+        self.assertIn("仅启用作者池", str(run.call_args_list))
+
     @patch("controller.time.time")
     def test_same_pool_waits_and_requires_another_slot(self, clock):
         self.queue_reviews(1)
-        (self.root / "pools.conf").write_text("codex 2\n")
+        save(self.root / "health.json", dict(codex={}, agy={}, aiproxy=dict(until=2000)))
         clock.side_effect = [100, 1900, 1901, 1902]
         cycle()
         cycle()
