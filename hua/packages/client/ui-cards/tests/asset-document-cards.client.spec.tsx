@@ -351,6 +351,10 @@ describe('DocumentChangedCard', () => {
     fireEvent.click(savedView.getByRole('button', { name: en.openInEditor }))
     await act(async () => {})
     expect(actions.openDocument).toHaveBeenCalledWith(documentId, 3)
+    fireEvent.click(savedView.getByText(en.inspectBasis))
+    fireEvent.click(savedView.getByText(upstreamId, { exact: false }))
+    await act(async () => {})
+    expect(actions.openDocument).toHaveBeenLastCalledWith(upstreamId, 1)
   })
 
   it('shows unavailable notice for deleted documents and falls back on unknown version', async () => {

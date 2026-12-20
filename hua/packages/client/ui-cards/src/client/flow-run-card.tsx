@@ -89,6 +89,7 @@ export function FlowRunCard({ meta, callId, t, actions }: FlowRunCardProps) {
   )
   const isOwner = useSyncExternalStore(subscribeOwner, getIsOwner, getIsOwner)
   const [run, setRun] = useState<ProjectedFlowRun>(() => actions.flows.get(meta.runId) ?? initialFlowRunProjection(meta))
+  const [failedOnly, setFailedOnly] = useState(false)
   const [syncError, setSyncError] = useState(false)
   const [refreshTick, setRefreshTick] = useState(0)
   const [locatingNode, setLocatingNode] = useState<NodeId | null>(null)
@@ -272,9 +273,13 @@ export function FlowRunCard({ meta, callId, t, actions }: FlowRunCardProps) {
         </button>
       )}
     </div>
+    {counts.failed > 0 && <label>
+      <input type="checkbox" checked={failedOnly} onChange={event => setFailedOnly(event.target.checked)} />
+      {t('failedOnly')}
+    </label>}
     {run.nodes.length > 0 && (
       <div className={css.flowNodeList}>
-        {run.nodes.map(node => {
+        {run.nodes.filter(node => !failedOnly || !counts.failed || node.status === 'failed').map(node => {
           const errorKey = node.errorCode ? (FLOW_ERROR_KEYS[node.errorCode] ?? 'flowErrorGeneric') : undefined
           const statusLabel = node.stale
             ? `${t(NODE_STATUS_KEYS[node.status])} · ${t('flowNodeStale')}`
