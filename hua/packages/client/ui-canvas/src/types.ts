@@ -1,4 +1,4 @@
-import type { EdgeInit, GenTaskStatus, ModelKey, SelectedOutput } from '@hua/contracts'
+import type { LocalUploadMedia, EdgeInit, GenTaskStatus, ModelKey, SelectedOutput } from '@hua/contracts'
 import type { CanvasId, EdgeId, GenTaskId, MediaObjectId, NodeId } from '@hua/ids'
 
 /** Primitive value accepted by dynamic ModelSpec parameter fields. */
@@ -274,3 +274,22 @@ export interface ImageTarget {
 
 /** Authenticated endpoint accepting a single raw media file. */
 export const CANVAS_UPLOAD_PATH = '/api/hua.canvas.upload'
+
+/** Local media chosen to replace the current upload in place. */
+export interface ReplaceUploadRequest extends RunCanvasNodeRequest {
+  readonly media: LocalUploadMedia
+}
+
+/** Regroup the members under a different execution mode. */
+export interface ChangeGroupModeRequest extends UngroupCanvasNodeRequest {
+  readonly kind: CanvasGroupKind
+}
+
+/** Display metadata for a node task. Output references come from the canvas mirror. */
+export interface NodeHistoryItem {
+  readonly taskId: GenTaskId
+  readonly status: GenTaskStatus
+  readonly createdAt: number
+  readonly prompt?: string
+  readonly error?: string
+}

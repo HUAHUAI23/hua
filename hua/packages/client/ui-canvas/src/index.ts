@@ -11,6 +11,7 @@ import {
   CanvasIdSchema,
   EdgeIdSchema,
   EdgeInitSchema,
+  LocalUploadMediaSchema,
   ModelKeySchema,
   NodeIdSchema,
   NodePatchSchema,
@@ -26,6 +27,9 @@ import { z } from 'zod'
 import { collectDownstreamRunnablePlan } from './continuation.ts'
 import { reconcileModelParams, validateModelParams } from './model-params.ts'
 import type {
+  ReplaceUploadRequest,
+  ChangeGroupModeRequest,
+  NodeHistoryItem,
   CancelCanvasRunRequest,
   CanvasFlowRunHandle,
   CanvasNodeRunStateUpdate,
@@ -397,6 +401,73 @@ export class CanvasImages extends TypertRemoteService {
     const patch = toNodePatch(request)
     const origin: CanvasOrigin = { author: 'person', clientId: this.ctx.invocation?.peer.id ?? 'local' }
     return this.ctx.canvas.apply(canvasId, [{ op: 'update_node', nodeId, patch }], origin).seq
+  }
+
+  /** Replace one upload under the current peer's undo origin. */
+  @Remote('replaceUpload')
+  replaceUpload(request: ReplaceUploadRequest): number {
+    const canvasId = CanvasIdSchema.parse(request.canvasId)
+    const nodeId = NodeIdSchema.parse(request.nodeId)
+    const media = LocalUploadMediaSchema.parse(request.media)
+    const snapshot = this.ctx.canvas.read(canvasId)
+    const current = snapshot.nodes.find(node => node.id === nodeId)?.data
+    if (current?.nodeType !== 'local_upload'
+      || (snapshot.edges.some(edge => edge.source === nodeId) && current.media && current.media.kind !== media.kind)
+      || !this.ctx.mediaStore.get(media.mediaObjectId)?.mime.startsWith(media.kind + '/')) {
+      throw new CanvasError('Invalid replacement media', 'HUA_CANVAS_OP_INVALID')
+    }
+    const origin: CanvasOrigin = { author: 'person', clientId: this.ctx.invocation?.peer.id ?? 'local' }
+    return this.ctx.canvas.apply(canvasId, [{ op: 'update_node', nodeId, patch: {
+      nodeType: 'local_upload', media, ...(media.name && { title: media.name.slice(0, 200) }),
+    } }], origin).seq
+  }
+
+  /** Regroup atomically because the canvas treats a node's type as immutable. */
+  @Remote('changeGroupMode')
+  changeGroupMode(request: ChangeGroupModeRequest): { nodeId: NodeId; seq: number } {
+    const canvasId = CanvasIdSchema.parse(request.canvasId)
+    const groupId = NodeIdSchema.parse(request.groupId)
+    const nodeType = GroupKindSchema.parse(request.kind)
+    const { nodes } = this.ctx.canvas.read(canvasId)
+    const group = nodes.find(node => node.id === groupId)
+    const flows = this.ctx.get('flows')
+    const members = nodes.filter(node => node.frame.parentId === groupId)
+    if (!group || (group.data.nodeType !== 'node_group' && group.data.nodeType !== 'flow_group')
+      || group.data.nodeType === nodeType || group.frame.parentId || members.some(member => member.data.nodeType === 'flow_group')
+      || members.some(member => {
+        const state = flows?.nodeState(canvasId, member.id)
+        return state && state.status !== 'skipped' && isActiveTaskStage(state.status)
+      })) throw new CanvasError('Cannot change group mode', 'HUA_CANVAS_OP_INVALID')
+    const origin: CanvasOrigin = { author: 'person', clientId: this.ctx.invocation?.peer.id ?? 'local' }
+    const result = this.ctx.canvas.apply(canvasId, [
+      { op: 'ungroup', groupId },
+      { op: 'group', kind: nodeType, title: group.data.title, tempId: 'group', nodeIds: members.map(member => member.id) },
+    ], origin)
+    const nodeId = result.created.group
+    if (!nodeId) throw new CanvasError('Missing regrouped node', 'HUA_CANVAS_OP_INVALID')
+    return { nodeId, seq: result.seq }
+  }
+
+  /** Include recent manual attempts and committed outputs from any initiator on this node. */
+  @Remote('nodeHistory')
+  nodeHistory(request: RunCanvasNodeRequest): NodeHistoryItem[] {
+    const canvasId = CanvasIdSchema.parse(request.canvasId)
+    const nodeId = NodeIdSchema.parse(request.nodeId)
+    const data = this.ctx.canvas.read(canvasId).nodes.find(node => node.id === nodeId)?.data
+    if (!data || !('mediaView' in data)) throw new FlowError('HUA_FLOW_TARGET_INVALID')
+    const tasks = new Map(this.ctx.genTasks.list({
+      origin: { kind: 'canvas_node', canvasId, nodeId, initiator: { author: 'person' } },
+    }).map(task => [task.id, task]))
+    for (const { taskId } of data.mediaView.versions) {
+      if (tasks.has(taskId)) continue
+      const task = this.ctx.genTasks.get(taskId)
+      if (task?.origin.canvasId === canvasId && task.origin.nodeId === nodeId) tasks.set(taskId, task)
+    }
+    return [...tasks.values()].sort((a, b) => b.createdAt - a.createdAt).map(task => ({
+      taskId: task.id, status: task.status, createdAt: task.createdAt,
+      ...(typeof task.draft.params?.prompt === 'string' && { prompt: task.draft.params.prompt }),
+      ...(task.errorDetail && { error: task.errorDetail }),
+    }))
   }
 
   /** Group selected canvas nodes into a flow_group or node_group under the person origin. */
