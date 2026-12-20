@@ -1,7 +1,7 @@
 /** Method library browser showing published method summaries and snapshot details. */
-import { useEffect, useMemo, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react'
 import type { DocumentScope } from '@hua/documents/types'
-import type { MethodId, MethodSummary } from '@hua/playbooks/types'
+import type { MethodId, MethodSnapshot, MethodSummary } from '@hua/playbooks/types'
 import { filterMethods, mapPlaybookErrorKey } from './domain.ts'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import {
@@ -9,12 +9,14 @@ import {
   useMethodsPagesQuery,
   type PlaybooksActions,
 } from './queries.ts'
+import { MethodEditor } from './MethodEditor.tsx'
 import styles from './playbooks.module.css'
 
 /** Props for `MethodLibraryView`. */
 export interface MethodLibraryViewProps {
   readonly actions: PlaybooksActions
   readonly scope: DocumentScope
+  readonly scopeError: ReactNode
   readonly searchQuery: string
   readonly initialMethodId?: MethodId | undefined
   readonly onUseMethod: (method: MethodSummary) => void
@@ -29,12 +31,20 @@ export interface MethodLibraryViewProps {
 export function MethodLibraryView({
   actions,
   scope,
+  scopeError,
   searchQuery,
   initialMethodId,
   onUseMethod,
   t,
 }: MethodLibraryViewProps) {
   const [selectedId, setSelectedId] = useState<MethodId | undefined>(initialMethodId)
+  const [editing, setEditing] = useState<MethodSnapshot | 'new'>()
+  const closeEditor = useCallback(() => { setEditing(undefined) }, [])
+  const selectPublished = useCallback((result: MethodSnapshot) => {
+    setSelectedId(result.id)
+    setEditing(undefined)
+  }, [])
+  const create = <button type="button" className={styles.secondaryButton} onClick={() => { setEditing('new') }}>{t('newMethod')}</button>
   const methodsQuery = useMethodsPagesQuery(actions, scope, true)
 
   useEffect(() => {
@@ -67,36 +77,50 @@ export function MethodLibraryView({
     )
   }
 
-  if (methodsQuery.isError) {
-    return (
-      <div className={styles.stateBox} data-testid="methods-error" role="alert">
-        <p className={styles.stateTitle}>{t('methodsError')}</p>
-        <p className={styles.stateDesc}>{t(mapPlaybookErrorKey(methodsQuery.error))}</p>
-        <button
-          className={styles.secondaryButton}
-          onClick={() => { void methodsQuery.refetch() }}
-          type="button"
-        >
-          {t('retry')}
-        </button>
-      </div>
-    )
-  }
+  const methodsError = methodsQuery.isError ? (
+    <div className={styles.stateBox} data-testid="methods-error" role="alert">
+      <p className={styles.stateTitle}>{t('methodsError')}</p>
+      <p className={styles.stateDesc}>{t(mapPlaybookErrorKey(methodsQuery.error))}</p>
+      <button
+        className={styles.secondaryButton}
+        onClick={() => { void methodsQuery.refetch() }}
+        type="button"
+      >
+        {t('retry')}
+      </button>
+    </div>
+  ) : null
+  const refreshError = scopeError ?? methodsError
+  if (refreshError && !editing) return refreshError
+
+  const editor = editing && <MethodEditor
+    actions={actions}
+    scope={scope}
+    snapshot={editing === 'new' ? undefined : editing}
+    t={t}
+    onClose={closeEditor}
+    onPublished={selectPublished}
+    refreshError={refreshError}
+  />
 
   if (allMethods.length === 0) {
     return (
       <div className={styles.stateBox} data-testid="methods-empty">
+        {editor}
         <p className={styles.stateTitle}>{t('methodsEmptyTitle')}</p>
         <p className={styles.stateDesc}>{t('methodsEmptyDescription')}</p>
+        {create}
       </div>
     )
   }
 
   return (
     <div className={styles.methodLibraryLayout} data-testid="method-library-view">
+      {editor}
       <div className={styles.methodListPane}>
         <div className={styles.sectionHeader}>
           <h2 className={styles.sectionTitle}>{t('methodsSectionTitle')}</h2>
+          {create}
           <span className={styles.countChip}>{visibleMethods.length}</span>
         </div>
         {visibleMethods.length === 0 ? (
@@ -161,6 +185,7 @@ export function MethodLibraryView({
                   {t('methodLanguage')}: {detailQuery.data.language} · {t('methodDelivery')}: {detailQuery.data.delivery.stageId} / {detailQuery.data.delivery.stepId}
                 </p>
               </div>
+              <button type="button" className={styles.secondaryButton} onClick={() => { setEditing(detailQuery.data) }}>{t('editCopy')}</button>
               <button
                 className={styles.primaryButton}
                 data-testid="method-use-to-create"

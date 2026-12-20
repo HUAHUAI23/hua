@@ -967,3 +967,74 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.editor {
+  width: min(720px, 94vw);
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+}
+
+.editor::backdrop { background: rgb(0 0 0 / 45%); }
+.editor .modalPanel { margin: 0; width: 100%; box-sizing: border-box; }
+.editor .modalForm { border: 0; overscroll-behavior: contain; }
+.editor .modalFooter, .methodSnapshotHeader { flex-wrap: wrap; }
+
+.editor fieldset {
+  margin: 0;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.editor fieldset fieldset {
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: 10px;
+}
+
+.editor legend {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.editor legend[draggable] { cursor: grab; }
+
+.editRow {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.editor label {
+  display: grid;
+  flex: 1 1 144px;
+  gap: 4px;
+  min-width: 0;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.editor :is(input, select, textarea, fieldset button) {
+  font: inherit;
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 8px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: 7px;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-l2);
+}
+
+.editor textarea { resize: vertical; }
+.editor fieldset button { cursor: pointer; }
+.editor button:disabled { opacity: 0.5; cursor: default; }
+.editor fieldset button:enabled:hover { border-color: currentColor; }
+.editor [data-checked="true"] :is(input:invalid, textarea:invalid, [aria-invalid="true"]) {
+  border-color: var(--dsw-alias-label-danger, #c44536);
+}
