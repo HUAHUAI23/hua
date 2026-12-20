@@ -185,13 +185,14 @@ export function createPlaybookCatalogCore(
 
   // HuaDb 的读连接独立于所有写连接。只在此连接上比较 data_version，事务和派发复核另行加载。
   let preview: { version: number; work: Pick<ScriptState, 'id' | 'listItem' | 'view'> } | undefined
-  function previewScript(db: SqliteSession, id: ScriptId) {
+  function previewScript(db: SqliteSession, id: ScriptId): Pick<ScriptState, 'listItem' | 'view'> {
     const version = number(db.get('PRAGMA data_version')?.data_version)
     const row = scriptRow(db, id)
     if (preview?.version === version && preview.work.id === id) return preview.work
     const work = load(db, row, new Map())
-    preview = { version, work }
-    return preview.work
+    // 采纳调用返回后，运行可能从 applying 转为 unknown 而没有新的 SQLite 提交。
+    if (!work.active) preview = { version, work }
+    return work
   }
 
   const catalog: Pick<Playbooks,
