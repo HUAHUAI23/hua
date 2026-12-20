@@ -44,4 +44,23 @@ it('仅本人可按当前项目选版，逐行报告问题并以人工身份入�
   const reply = await controller.create(input, key)
   const task = await fake.create(projectId, edl, { author: 'person' }, key)
   expect(reply).toEqual({ kind: 'submitted', taskId: task.taskId })
+
+  const abort = new AbortController()
+  const stream = controller.watch({ projectId }, abort.signal)[Symbol.asyncIterator]()
+  expect((await stream.next()).value).toMatchObject([{ status: 'queued' }])
+  const list = vi.spyOn(fake, 'list')
+  const next = stream.next()
+  ctx.emit('hua/task/local-updated', { kind: 'compose', projectId: newProjectId(), ...task, status: 'queued' })
+  await Promise.resolve()
+  expect(list).not.toHaveBeenCalled()
+  await expect(controller.cancel({ projectId: newProjectId(), taskId: task.taskId })).rejects.toThrow('HUA_COMPOSE_NOT_FOUND')
+  await expect(controller.save({ projectId, taskId: task.taskId }, abort.signal)).rejects.toThrow('HUA_COMPOSE_NOT_FOUND')
+  expect(await controller.cancel({ projectId, taskId: task.taskId })).toBe('cancelled')
+  ctx.emit('hua/task/local-settled', {
+    kind: 'compose', projectId, ...fake.get(projectId, task.taskId), status: 'cancelled', initiator: { author: 'person' },
+  })
+  expect((await next).value).toMatchObject([{ status: 'cancelled' }])
+  const end = stream.next()
+  abort.abort()
+  expect((await end).done).toBe(true)
 })

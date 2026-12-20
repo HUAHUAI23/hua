@@ -39,3 +39,7 @@ Host 将同一份 `ComposeRenderOptions` 传给 `providePersistentCompose` 和 `
 画面、音频与输出时长核验的纯逻辑移植自 `reference/mina/apps/api/src/modules/media-compose/compose-engine.ts` 的 `timelineArguments` 与 `composeClips`，叠化按 hua 清单中前一段的设置计算。
 
 工作台的 `ComposeController` 只接受桌面 owner 的请求。按项目和画布调用规划器取得固定选版，校验与入队均重新解析 EDL，返回分轨行号（从零开始）。人工提交使用客户端生成的 UUID。
+
+工作台的 save 只接收项目和成功任务 ID，由 Host 打开系统保存对话框（Windows PowerShell、macOS AppleScript、Linux Zenity）。用户确认后流式复制 MED 原件到目标同目录，核对长度后原子替换。
+
+ComposeController.watch 在订阅时读取项目最近 20 条任务，按 TSK 已提交的更新、结算与恢复事件刷新。取消请求交给 TSK，断开订阅仅释放监听。

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { newCanvasId, newMediaObjectId, newProjectId } from '@hua/ids'
-import type { ComposeDraft, ComposeReply } from '@hua/compose/types'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import type { ComposeProgress, ComposeDraft, ComposeReply } from '@hua/compose/types'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ComposeEditor } from '../src/client/ComposeEditor.tsx'
 import { zh } from '../src/client/locales.ts'
@@ -9,6 +9,13 @@ import type { ComposeActions } from '../src/client/queries.ts'
 
 afterEach(cleanup)
 
+const idleTasks = {
+  async *watch(_id: string, signal: AbortSignal) {
+    yield []
+    await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+  },
+  onReset: vi.fn(), cancel: vi.fn(), save: vi.fn(),
+}
 const scope = { projectId: newProjectId(), canvasId: newCanvasId() }
 const draft: ComposeDraft = {
   version: 1,
@@ -23,6 +30,7 @@ it('从空态载入项目选版并在对应镜头下展示预检错误', async (
     .mockResolvedValueOnce({ kind: 'invalid', issues: [{ section: 'clips', index: 1, code: 'missing_output' }] })
     .mockResolvedValue({ kind: 'planned', draft })
   const actions: ComposeActions = {
+    ...idleTasks,
     plan, create: vi.fn(),
     validate: async () => ({ kind: 'invalid', issues: [
       { section: 'clips', index: 0, code: 'outMs' }, { section: 'clips', index: 1, code: 'mediaId' },
@@ -46,6 +54,7 @@ it('编辑使估算失效，校验中禁止提交，已提交快照只能复制�
   const pending = Promise.withResolvers<ComposeReply>()
   const create = vi.fn<ComposeActions['create']>().mockResolvedValue({ kind: 'submitted', taskId: 'receipt' })
   const actions: ComposeActions = {
+    ...idleTasks,
     plan: async () => ({ kind: 'planned', draft }), create,
     validate: vi.fn(() => pending.promise),
   }
@@ -88,4 +97,69 @@ it('编辑使估算失效，校验中禁止提交，已提交快照只能复制�
       output: { ...draft.output, size: '1080x1920' },
     },
   }, expect.stringMatching(/^[\da-f-]{36}$/))
+})
+
+it('重连补读并忽略旧进度，失败保留上次预览，卸载只断开订阅', async () => {
+  const running: ComposeProgress = {
+    taskId: 'current', statusVersion: 3, status: 'running', stage: 'transcode', completed: 1, total: 2,
+  }
+  const success: ComposeProgress = {
+    ...running, taskId: 'previous', status: 'succeeded', previewUrl: '/hua/media/result',
+  }
+  let reset = () => {}
+  const signals: AbortSignal[] = []
+  const cancel = vi.fn<ComposeActions['cancel']>().mockResolvedValue('running')
+  const save = vi.fn<ComposeActions['save']>().mockRejectedValueOnce(new Error()).mockResolvedValue('saved')
+  const actions: ComposeActions = {
+    plan: vi.fn(), create: vi.fn(), validate: vi.fn(), cancel, save,
+    onReset(listener) { reset = listener; return () => { reset = () => {} } },
+    async *watch(id, signal) {
+      expect(id).toBe(scope.projectId)
+      signals.push(signal)
+      if (signals.length === 1) {
+        yield [running, success]
+        yield [{ ...running, statusVersion: 2, completed: 0 }, success]
+      } else {
+        yield [{ ...running, statusVersion: 4, status: 'failed', errorCode: 'HUA_COMPOSE_TIMEOUT' }]
+      }
+      await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+    },
+  }
+  const view = render(<ComposeEditor actions={actions} scope={scope} t={key => zh[key]} />)
+  await screen.findByText('转码 1/2')
+  const player = screen.getByLabelText(zh.composePreview, { selector: 'video' })
+  expect(player.getAttribute('src')).toBe(success.previewUrl)
+  click(zh.cancel)
+  expect(cancel).toHaveBeenCalledWith({ projectId: scope.projectId, taskId: running.taskId })
+  expect(button(zh.composeCancelling).disabled).toBe(true)
+  act(() => { reset() })
+  await screen.findByText(/HUA_COMPOSE_TIMEOUT/)
+  expect(signals[0]?.aborted).toBe(true)
+  expect(screen.getByLabelText(zh.composePreview, { selector: 'video' })).toBe(player)
+  click(zh.composeSave)
+  await screen.findByText(zh.composeSaveFailed)
+  click(zh.composeSave)
+  await screen.findByText(zh.composeSaved)
+  expect(save).toHaveBeenCalledWith({ projectId: scope.projectId, taskId: success.taskId })
+  view.unmount()
+  expect(signals[1]?.aborted).toBe(true)
+  expect(cancel).toHaveBeenCalledTimes(1)
+})
+
+it('运行中关闭面板只释放订阅，不请求取消', async () => {
+  const cancel = vi.fn()
+  const closed = vi.fn()
+  const actions: ComposeActions = {
+    ...idleTasks, plan: vi.fn(), create: vi.fn(), validate: vi.fn(), cancel,
+    async *watch(_id, signal) {
+      signal.addEventListener('abort', closed, { once: true })
+      yield [{ taskId: 'running', statusVersion: 1, status: 'running', stage: 'mix', completed: 0, total: 1 }]
+      await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+    },
+  }
+  const view = render(<ComposeEditor actions={actions} scope={scope} t={key => zh[key]} />)
+  await screen.findByText('混音 0/1')
+  view.unmount()
+  expect(closed).toHaveBeenCalledOnce()
+  expect(cancel).not.toHaveBeenCalled()
 })

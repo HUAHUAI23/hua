@@ -1,4 +1,5 @@
 /** 工作台成片清单。每次编辑使预检失效，提交后只允许另建副本。 */
+import { ComposeTasks } from './ComposeTasks.tsx'
 import { useState } from 'react'
 import { uuidv7 } from '@hua/ids'
 import type { ComposeDraft, ComposeIssue, ComposeReply, ComposeScope } from '@hua/compose/types'
@@ -72,6 +73,7 @@ export function ComposeEditor({ scope, actions, t }: Props) {
       event.preventDefault()
       if (draft && !busy && !submitted) void request(() => actions.validate({ projectId, draft }))
     }}>
+      <ComposeTasks actions={actions} projectId={projectId} t={t} />
       {busy && <span role="status">{t('composeBusy')}</span>}
       {failed && <p role="alert">{t('composeFailed')}</p>}
       {issues.map(({ section, index, code }, i) => {
