@@ -7,7 +7,7 @@ import { LocalTaskError, type LocalTask, type LocalTaskExecution, type LocalTask
 import type { ProjectId } from '@hua/ids'
 import { MediaError } from '@hua/media-store'
 import { z } from 'zod'
-import { ComposeError, HUA_COMPOSE_ERROR_CODES, type Compose, type ComposeTaskId, type ComposeView } from './contract.ts'
+import { ComposeError, ComposeTaskIdSchema, HUA_COMPOSE_ERROR_CODES, type Compose, type ComposeTaskId, type ComposeView } from './contract.ts'
 import { EditListSchema, type EditList } from './edl.ts'
 import { preflightCompose, type ComposePreflightOptions } from './preflight.ts'
 import { COMPOSE_MIGRATIONS } from './schema.ts'
@@ -83,6 +83,15 @@ export function providePersistentCompose(ctx: Context, options: ComposePreflight
     const row = huaDb.read(db => db.get('SELECT project_id FROM compose_jobs WHERE task_id=?', [id]))
     return row && ProjectIdSchema.parse(row.project_id)
   }), 'compose media project scope')
+  // TSK 注册执行器时同步结算中断任务，随后调度排队任务。
+  huaDb.transaction(db => {
+    const pending = db.all(`SELECT i.task_id, i.media_id FROM compose_job_inputs i
+      JOIN local_tasks t ON t.task_id=i.task_id WHERE t.status IN ('queued','running')`)
+    for (const row of pending) {
+      const owner = { kind: ownerKind, id: ComposeTaskIdSchema.parse(row.task_id), role: 'input' }
+      mediaStore.ref(MediaObjectIdSchema.parse(row.media_id), owner, db)
+    }
+  })
   ctx.effect(() => localTasks.registerExecutor('compose', {
     async run(execution) {
       const { projectId, taskId } = execution

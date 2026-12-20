@@ -18,7 +18,7 @@
 
 Host 在 TSK 和 MED 迁移后以模块名 `compose` 注册 `COMPOSE_MIGRATIONS`。v1 的 `compose_jobs` 以本地任务 ID 为主键，保存项目、EDL v1 快照、规范化 JSON 的 SHA-256、成片时长、可空的输出媒体 ID 和毫秒时间戳。任务状态和进度由 TSK 管理。合成记录与运行态媒体引用均不参与云空间备份。
 
-Host 插件在 `huaDb`、`localTasks`、`mediaStore` 就绪后调用 `providePersistentCompose(ctx, options, executor)`。调用方提供项目内素材读取器、预检资源和执行器。提交按对象键名排序，保留数组顺序，先以摘要和发起者查询 TSK，再对新请求预检。TSK 首次入队的写事务同时保存清单，并将视频与音轨按媒体 ID 去重后交给 MED 持有，所有者为 `compose_job`，角色为 `input`。任务查询从 TSK 取得当前版本和顺序，只补读项目内快照的时长。
+`hua-base` 在 `huaDb`、`localTasks`、`mediaStore` 和 `ffmpeg` 就绪后加载 `hua-compose`。插件在 `HUA_HOME/tmp/compose` 下工作，按所在卷的可用空间预检。启动时先按 `compose_job_inputs` 补齐未结任务的 MED 引用，再注册执行器。TSK 将已请求取消的运行任务结算为取消，其他运行任务结算为中断失败，排队任务继续执行。提交按对象键名排序，保留数组顺序，先以摘要和发起者查询 TSK，再对新请求预检。TSK 首次入队的写事务同时保存清单，并将视频与音轨按媒体 ID 去重后交给 MED 持有，所有者为 `compose_job`，角色为 `input`。任务查询从 TSK 取得当前版本和顺序，只补读项目内快照的时长。
 
 项目内素材读取器由 `projectComposeMedia(ctx.mediaStore)` 提供：先用 MED 的 `projectAccess` 判断该项目是否引用了素材，再用 `get` 读取 MIME 与时长；无引用、非 ready、原件不可读、非音视频或缺少时长时返回 undefined，预检报告 `HUA_COMPOSE_MEDIA_UNAVAILABLE`。`providePersistentCompose` 同时为 `compose_job` 注册项目解析器，按 `compose_jobs.project_id` 解析。
 
