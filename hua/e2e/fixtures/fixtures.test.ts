@@ -292,7 +292,7 @@ describe('M2 three-shot video continuation chain fixture', () => {
           })
           if (op.tempId) created[op.tempId] = id
         } else if (op.op === 'connect') {
-          const parsed = EdgeInitSchema.parse(op.edge)
+          const parsed = EdgeInitSchema.parse('incoming' in op ? { ...op.incoming, target: created[op.targetTempId] } : op.edge)
           assert.ok(nodes.has(parsed.source) && nodes.has(parsed.target))
           const id = newEdgeId()
           if (parsed.kind === 'media') {
