@@ -13,6 +13,8 @@ import {
   MAX_IMAGE_COMPRESSION_CONCURRENCY,
   prepareImageFile,
 } from '@deepseek-ai/dsh-attachment-local'
+import type { ImageRuntime } from '@hua/media-derive'
+import { attachmentDecoder, results } from './decoder.ts'
 import Schema from '@deepseek-ai/schemastery'
 import pLimit from 'p-limit'
 
@@ -20,6 +22,7 @@ const limit = (value: number) => Schema.natural().min(1).max(Number.MAX_SAFE_INT
 
 /** 来源限制、规范化目标与每个服务实例的解码并发上限。 */
 export const Config = Schema.object({
+  imageTimeoutMs: Schema.natural().min(1).max(2147483647).default(30_000),
   dshHome: Schema.string(),
   maxImageBytes: limit(DEFAULT_MAX_IMAGE_BYTES),
   maxImagesPerMessage: limit(DEFAULT_MAX_IMAGES_PER_MESSAGE),
@@ -43,7 +46,9 @@ export const Config = Schema.object({
 export type Config = ReturnType<typeof Config>
 
 /** 单张与批量保存共享同一套限制。规范化可能直接复用输入，排队前须保留字节快照。 */
-export function imageAdmission(config: Config) {
+export function imageAdmission(config: Config, runtime?: ImageRuntime) {
+  const lifetime = new AbortController()
+  const decode = attachmentDecoder(runtime, config.imageTimeoutMs, lifetime.signal)
   const limits: ImageAttachmentLimits = Object.freeze({
     maxImageBytes: config.maxImageBytes,
     maxImagesPerMessage: config.maxImagesPerMessage,
@@ -57,16 +62,39 @@ export function imageAdmission(config: Config) {
     maxDimension: config.normalizedImageMaxDimension,
     maxBytes: config.normalizedImageMaxBytes,
   }
-  const run = pLimit(config.imageCompressionConcurrency)
+  const limitImage = pLimit({ concurrency: config.imageCompressionConcurrency, rejectOnClear: true })
+  const pending = new Set<Promise<unknown>>()
+  async function run<T>(task: () => Promise<T>): Promise<T> {
+    lifetime.signal.throwIfAborted()
+    const result = limitImage(() => {
+      lifetime.signal.throwIfAborted()
+      return task()
+    })
+    pending.add(result)
+    try {
+      return await result
+    } finally {
+      pending.delete(result)
+    }
+  }
   return {
     limits,
     run,
+    async dispose() {
+      lifetime.abort()
+      limitImage.clearQueue()
+      await Promise.allSettled(pending)
+    },
+    decode,
     async prepare(input: SaveImageAttachment) {
       if (input.data.byteLength > limits.maxImageBytes) {
         throw new AttachmentError('图片超过单张字节上限。', 'IMAGE_TOO_LARGE')
       }
       const snapshot = { ...input, data: new Uint8Array(input.data) }
-      return run(() => prepareImageFile(snapshot, limits, policy))
+      return run(() => decode ? decode({
+        method: 'prepareImageFile', args: [{ mediaType: snapshot.mediaType, name: snapshot.name }, limits, policy],
+        data: snapshot.data, maxBytes: Math.max(limits.maxImageBytes, policy.maxBytes, policy.maxPixels * 4),
+      }, results.stored) : prepareImageFile(snapshot, limits, policy))
     },
   }
 }

@@ -2,6 +2,7 @@ import type { ReadableStream } from 'node:stream/web'
 import { createReadStream, lstatSync } from 'node:fs'
 import { unlink, lstat, open } from 'node:fs/promises'
 import { resolve } from 'node:path'
+import type { ImageRuntime } from '@hua/media-derive'
 import type { HuaDb, SqliteSession } from '@hua/db'
 import { newMediaObjectId, type MediaObjectId } from '@hua/ids'
 import { transfer } from './transfer.ts'
@@ -18,6 +19,7 @@ function failure(error: unknown, remote = false): never {
 
 /** Each caller commits its own owner even when a concurrent import publishes the same digest. */
 export class Store extends References implements MediaStoreHost {
+  imageRuntime?: ImageRuntime
   #imports = 0
   readonly #pending = new Map<string, Promise<void>>()
   constructor(database: HuaDb, readonly home: string, readonly config: Config,
@@ -87,7 +89,7 @@ export class Store extends References implements MediaStoreHost {
   private async commit(path: string, sha256: string, bytes: number, options: ImportOptions,
     source: MediaObject['sourceKind'], signal: AbortSignal, hint?: string) {
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(this.config.deriveTimeoutMs)])
-    const meta = await probe(path, hint, this.ffmpeg, deadline)
+    const meta = await probe(path, hint, this.ffmpeg, deadline, this.imageRuntime)
     if (options.purpose === 'generation_output'
       && (meta.mime === 'text/plain' || meta.mime === 'text/markdown' || meta.mime === 'application/pdf')) {
       throw new MediaError('HUA_MEDIA_UNSUPPORTED_TYPE')

@@ -13,3 +13,5 @@
 模型请求按路由指定的尺寸和硬字节上限生成图片版本，沿用 Harness 的编码策略和 `DSH_HOME/cache/attachments` 缓存。请求转换和上传规范化共享 `imageCompressionConcurrency`。可配置 `requestImageMinShrinkFactor`（默认 1.1）和 `requestImageByteHeadroom`（默认 0.95）。
 
 Session 恢复和事件读取保留原有图片引用。显式读取时先查媒体索引，索引中缺少引用时才在 `DSH_HOME/attachments/v1` 校验并读取旧 provider 保存的原件。旧原件留在原目录，读取不会将其导入媒体库。若原 provider 配置了自定义 `dshHome`，切换时应沿用该配置。
+
+桌面端对话图片的上传校验、规范化、旧版原件校验和模型请求图片处理都使用[媒体库的受管解码队列](../media-store/README.md)。每次调用的排队与执行共用 `imageTimeoutMs`（默认 30 秒）。失败时保留附件错误码，不在 Host 内重试。

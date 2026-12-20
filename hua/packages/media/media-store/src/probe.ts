@@ -2,7 +2,7 @@ import { createReadStream } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { Ffmpeg } from '@hua/ffmpeg'
-import sharp from 'sharp'
+import { processImage, type ImageRuntime } from '@hua/media-derive'
 import { z } from 'zod'
 import { byteStream } from './files.ts'
 import { MediaError, type MediaMetadata } from './types.ts'
@@ -29,7 +29,7 @@ const details = z.object({
   })),
 })
 
-async function inspect(path: string, hint: string | undefined, ffmpeg: FfmpegProbe | undefined, signal: AbortSignal): Promise<MediaMetadata> {
+async function inspect(path: string, hint: string | undefined, ffmpeg: FfmpegProbe | undefined, signal: AbortSignal, runtime?: ImageRuntime): Promise<MediaMetadata> {
   const file = await open(path, 'r')
   const header = Buffer.alloc(16)
   try {
@@ -65,7 +65,7 @@ async function inspect(path: string, hint: string | undefined, ffmpeg: FfmpegPro
     return { mime: 'application/pdf', width: null, height: null, durationMs: null, fps: null, hasAudio: false }
   }
   if (raster) {
-    const image = await sharp(path).metadata()
+    const image = await processImage(runtime, path, 'metadata', signal)
     const format = image.format
     if (format === 'png' || format === 'jpeg' || format === 'webp' || format === 'gif') {
       return { mime: `image/${format}`, width: image.width, height: image.pageHeight ?? image.height,
@@ -91,9 +91,9 @@ async function inspect(path: string, hint: string | undefined, ffmpeg: FfmpegPro
 }
 
 /** Probe only the staged file, comparing any declared type with its actual content. */
-export async function probe(path: string, hint: string | undefined, ffmpeg: FfmpegProbe | undefined, signal: AbortSignal): Promise<MediaMetadata> {
+export async function probe(path: string, hint: string | undefined, ffmpeg: FfmpegProbe | undefined, signal: AbortSignal, runtime?: ImageRuntime): Promise<MediaMetadata> {
   signal.throwIfAborted()
-  const meta = await inspect(path, hint?.split(';')[0]?.trim().toLowerCase() ?? undefined, ffmpeg, signal).catch((error: unknown) => {
+  const meta = await inspect(path, hint?.split(';')[0]?.trim().toLowerCase() ?? undefined, ffmpeg, signal, runtime).catch((error: unknown) => {
     if (error instanceof MediaError) throw error
     if (error instanceof HarnessError && error.code === 'HUA_FFMPEG_UNAVAILABLE') {
       throw new MediaError('HUA_MEDIA_UNAVAILABLE')

@@ -297,7 +297,7 @@ export async function captureBrandPages(app, page, directory) {
 
 /**
  * @param {string} executablePath Installed Electron executable.
- * @param {{ home?: string, screenshotPath?: string, editorScreenshotPath?: string, brandScreenshotDirectory?: string, diagnosticDirectory?: string, timeoutMs?: number, workspaceAction?: (page: any) => Promise<void> }} [options] Isolated application data, screenshot destinations, diagnostics directory, and an action run in the workspace after the canvas editor opens.
+ * @param {{ home?: string, imageReplayEnv?: Record<string, string>, screenshotPath?: string, editorScreenshotPath?: string, brandScreenshotDirectory?: string, diagnosticDirectory?: string, timeoutMs?: number, workspaceAction?: (page: any) => Promise<void> }} [options] Isolated application data, screenshot destinations, diagnostics directory, and an action run in the workspace after the canvas editor opens.
  * @returns {Promise<{ hostOutput: string }>} Main and Host output after canvas home loads, a new canvas opens in the editor with a settled navigation rail showing Settings, `workspaceAction` completes, and all client plugins activate; rejects if startup failure replaces it.
  */
 export async function smokeRenderer(executablePath, options = {}) {
@@ -321,6 +321,7 @@ export async function smokeRenderer(executablePath, options = {}) {
     const env = scrubWindowsSigningEnvironment(process.env)
     delete env.ELECTRON_RUN_AS_NODE
     delete env.HUA_MODEL_MODE
+    delete env.HUA_IMAGE_NODE
     // pnpm exec points NODE_PATH at the repository's packages, which would let the installed Host resolve
     // profile bundles from outside the application (Windows keeps the caller's environment for the Host).
     for (const name of Object.keys(env)) if (name.toUpperCase() === 'NODE_PATH') delete env[name]
@@ -330,6 +331,7 @@ export async function smokeRenderer(executablePath, options = {}) {
       args: ['--disable-gpu', '--disable-background-networking', '--user-data-dir=' + userData],
       env: {
         ...env,
+        ...options.imageReplayEnv,
         NODE_OPTIONS: '',
         HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home,
         HUA_HOME: home, DSH_HOME: join(home, 'dsh'), NARB_NATIVE_CACHE_DIR: join(home, 'native'),

@@ -7,6 +7,7 @@ import {
 } from '@deepseek-ai/dsh-attachment'
 import type { PreparedImageFile } from '@deepseek-ai/dsh-attachment-local'
 import { readImageFile } from '@deepseek-ai/dsh-attachment-local'
+import { type attachmentDecoder, results } from './decoder.ts'
 import { MediaObjectIdSchema } from '@hua/contracts'
 import type { ModuleMigration } from '@hua/db'
 import { MediaError, type MediaObject } from '@hua/media-store'
@@ -86,17 +87,22 @@ export async function publish(ctx: Context, { data, ref }: PreparedImageFile): P
  * @param ctx - 已挂载媒体库与附件索引的 Host。
  * @param ref - 会话中持久化的图片引用。
  * @param legacyRoot - 旧本机 provider 的版本化附件目录。
+ * @param decode - 桌面图片解码子进程。
  * @param signal - 可取消本机或媒体库读取。
  * @returns 校验后的原件字节与原引用。
  */
-export async function read(ctx: Context, ref: ImageAttachmentRef, legacyRoot: string, signal?: AbortSignal): Promise<StoredImageAttachment> {
+export async function read(ctx: Context, ref: ImageAttachmentRef, legacyRoot: string,
+  decode: ReturnType<typeof attachmentDecoder>, signal?: AbortSignal): Promise<StoredImageAttachment> {
   signal?.throwIfAborted()
   if (!/^sha256:[a-f0-9]{64}$/.test(ref.attachmentId)) {
     throw new AttachmentError('图片附件引用无效。', 'INVALID_ATTACHMENT_REF')
   }
   try {
     const row = ctx.huaDb.read(db => db.get('SELECT media_id FROM attachment_images WHERE attachment_id=?', [ref.attachmentId]))
-    if (!row) return await readImageFile(legacyRoot, ref, signal)
+    if (!row) {
+      if (!decode) return await readImageFile(legacyRoot, ref, signal)
+      return await decode({ method: 'readImageFile', args: [legacyRoot, ref], maxBytes: ref.bytes, signal }, results.stored)
+    }
     const id = MediaObjectIdSchema.parse(row.media_id)
     const { object, stream } = await ctx.mediaStore.open(id, undefined, signal)
     if (!matches(object, ref)) {

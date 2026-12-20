@@ -34,6 +34,7 @@ interface ReplayOptions {
   asyncImage?: boolean
   mediaImport?: boolean
   downloadFile?: string
+  expectHostExit?: boolean
 }
 
 const root = resolve(import.meta.dirname, '../..')
@@ -57,6 +58,27 @@ function project(home: string, electron: string) {
         encoding: 'utf8', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
       }).trim(),
     },
+  })
+}
+
+/**
+ * Fetch and decode the generated media's WebP preview in the renderer.
+ * @param image - Canvas node image showing the stored original.
+ * @returns Thumbnail bytes for the acceptance artifact.
+ */
+export async function generatedThumbnail(image: Locator) {
+  return image.evaluate(async element => {
+    if (!(element instanceof HTMLImageElement)) throw new Error('Expected a generated image')
+    await element.decode()
+    const url = new URL(element.src)
+    if (!url.pathname.startsWith('/hua/media/')) throw new Error('Expected a stored media URL')
+    url.search = '?v=thumb&rev=1'
+    const response = await fetch(url)
+    const blob = await response.blob()
+    if (!response.ok || blob.type !== 'image/webp') throw new Error('Expected a WebP thumbnail')
+    const bitmap = await createImageBitmap(blob)
+    bitmap.close()
+    return Array.from(new Uint8Array(await blob.arrayBuffer()))
   })
 }
 
@@ -91,6 +113,7 @@ export async function configureByok(home: string, options: ReplayOptions = {}) {
     requests: image.requests,
     env: {
       HUA_MODEL_MODE: 'mock',
+      ...(options.expectHostExit ? { HUA_TEST_HOST_PID_FILE: join(home, 'host.pid') } : {}),
       HUA_MOCK_LLM_URL: llm.baseURL,
       HUA_MOCK_API_KEY: apiKey,
       HUA_MOCK_CONNECTION_ID: connectionId,
@@ -239,6 +262,7 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
             ...process.env, ...providers.env,
             ...(options.mediaImport && mediaImportEnv()),
             HOME: home,
+            HUA_IMAGE_NODE: process.execPath,
             HUA_HOME: home,
             DSH_HOME: join(home, 'dsh'),
             DSH_DESKTOP_USER_DATA_DIR: userData,
@@ -251,9 +275,15 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
         try {
           const page = await app.firstWindow()
           page.setDefaultTimeout(30_000)
-          await app.evaluate(({ dialog }) => {
-            dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false })
-          })
+          await app.evaluate(({ dialog }, expectHostExit) => {
+            dialog.showMessageBox = async (first: unknown) => {
+              if (expectHostExit && typeof first === 'object' && first !== null && 'type' in first && first.type === 'error') {
+                // Keep the native recovery prompt open while Playwright inspects the renderer.
+                return new Promise<never>(() => {})
+              }
+              return { response: 0, checkboxChecked: false }
+            }
+          }, options.expectHostExit === true)
           if (options.mediaImport) {
             await app.evaluate(({ session }, destination) => {
               session.defaultSession.once('will-download', (_event, item) => { item.setSavePath(destination) })

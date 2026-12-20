@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import sharp from 'sharp'
+import { processImage } from '@hua/media-derive'
 import { checkLocation, errno } from './files.ts'
 import type { Store } from './store.ts'
 import { MediaError, type MediaObject, THUMB_REV } from './types.ts'
@@ -19,8 +19,9 @@ export interface Thumbnail {
   height: number
 }
 
-async function inspect(bytes: Buffer, sha256: string): Promise<Thumbnail> {
-  const { format, width, height } = await sharp(bytes).metadata()
+async function inspect(store: Store, bytes: Buffer, sha256: string, signal: AbortSignal): Promise<Thumbnail> {
+  const info = await processImage(store.imageRuntime, bytes, 'metadata', signal)
+  const { format, width, height } = info
   if (format !== 'webp' || width < 1 || height < 1 || Math.max(width, height) > edge) {
     throw new MediaError('HUA_MEDIA_DERIVE_FAILED')
   }
@@ -41,7 +42,7 @@ export async function cached(store: Store, object: MediaObject, hash: string, si
     const stat = await lstat(path)
     if (!stat.isFile() || stat.size > edge * edge * 4 + 65536) return
     const data = await readFile(path, { signal })
-    if (digest(data) === hash) return await inspect(data, hash)
+    if (digest(data) === hash) return await inspect(store, data, hash, signal)
   } catch (error) {
     if (!errno(error, 'ENOENT')) throw error
   }
@@ -57,10 +58,8 @@ export async function generate(store: Store, object: MediaObject, signal: AbortS
     throw new MediaError('HUA_MEDIA_UNSUPPORTED_TYPE')
   }
   signal.throwIfAborted()
-  const bytes = await sharp(input).autoOrient()
-    .resize(edge, edge, { fit: 'inside', withoutEnlargement: true })
-    .webp({ quality }).timeout({ seconds: Math.ceil(store.config.deriveTimeoutMs / 1000) }).toBuffer()
-  const result = await inspect(bytes, digest(bytes))
+  const bytes = await processImage(store.imageRuntime, input, { edge, quality, seconds: Math.ceil(store.config.deriveTimeoutMs / 1000) }, signal)
+  const result = await inspect(store, bytes, digest(bytes), signal)
   signal.throwIfAborted()
   const folder = directory(store, object)
   await mkdir(folder, { recursive: true })

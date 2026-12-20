@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { recording } from '../packages/generation/generation-openai-images/tests/fixtures/images.ts'
 import { expect, test } from 'playwright/test'
-import { withApp } from './fixtures.ts'
+import { generatedThumbnail, withApp } from './fixtures.ts'
 import { createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
 
 test('启动桌面应用并新建画布', async () => {
@@ -60,6 +60,7 @@ test('手动运行生图节点后显示已入库的图片', async () => {
     await expect(page.getByRole('button', { name: /Download original|下载原文件/ })).toBeEnabled()
     const image = card.getByRole('img')
     await expect.poll(() => image.evaluate(element => (element as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+    await generatedThumbnail(image)
     const bar = await page.locator('[data-canvas-selection-bar]').boundingBox()
     const zoom = await page.getByRole('button', { name: /Zoom out|缩小/ }).boundingBox()
     expect(bar && zoom && bar.y + bar.height <= zoom.y).toBe(true)
@@ -723,4 +724,27 @@ test('从工具条移出最后一个成员会解组，撤销恢复原组', async
     await page.keyboard.press('ControlOrMeta+z')
     await expect(group).toHaveCount(1)
   })
+})
+
+test('提交图片期间 Host 意外退出后显示重启提示并结束提交状态', async () => {
+  const pending = Promise.withResolvers<void>()
+  await withApp(async ({ openCanvas, page, home, waitForNode, requests }) => {
+    try {
+      await openCanvas()
+      await page.getByRole('button', { name: /Node preview|节点预览/ }).click()
+      await page.getByLabel(/^(Prompt|提示词)$/).fill('画一只猫')
+      const card = await waitForNode('画一只猫')
+      await page.getByRole('button', { name: /^(Run|运行)$/ }).click()
+      await expect.poll(() => requests.length).toBe(1)
+      await expect(card).toContainText(/Submitting…|正在提交…/)
+      const pid = Number(await readFile(join(home, 'host.pid'), 'utf8'))
+      expect(pid).toBeGreaterThan(1)
+      process.kill(pid, 'SIGKILL')
+      await expect(page.getByRole('alert')).toContainText(/background service stopped.*Restart|后台服务已停止.*重启/, { timeout: 5000 })
+      await expect(page.getByText(/Submitting…|正在提交…/)).toHaveCount(0)
+      await page.screenshot({ path: test.info().outputPath('host-stopped.png') })
+    } finally {
+      pending.resolve()
+    }
+  }, { expectHostExit: true, beforeImage: () => pending.promise })
 })

@@ -14,6 +14,7 @@ import {
 } from '@deepseek-ai/dsh-attachment'
 import { readRequestImageFile } from '@deepseek-ai/dsh-attachment-local'
 import { dshCachePath, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+import { results } from './decoder.ts'
 import { Config, imageAdmission } from './admission.ts'
 import { publish, read, registerImages } from './images.ts'
 import { MediaError } from '@hua/media-store'
@@ -47,7 +48,8 @@ export class MediaAttachmentStore extends AttachmentStore {
     this.legacyRoot = join(dshHome, 'attachments', 'v1')
     this.requestCacheRoot = dshCachePath({ dshHome }, 'attachments')
     registerImages(ctx)
-    this.admission = imageAdmission(config)
+    this.admission = imageAdmission(config, ctx.mediaStore.imageRuntime)
+    ctx.effect(() => () => this.admission.dispose(), 'attachment image admission')
     this.imageLimits = this.admission.limits
     ctx.provide('mediaAttachments', this)
     this.promptMedia = {
@@ -90,7 +92,7 @@ export class MediaAttachmentStore extends AttachmentStore {
   }
 
   readImage(ref: ImageAttachmentRef, signal?: AbortSignal): Promise<StoredImageAttachment> {
-    return read(this.ctx, ref, this.legacyRoot, signal)
+    return read(this.ctx, ref, this.legacyRoot, this.admission.decode, signal)
   }
 
   override async readImageRequest(
@@ -101,10 +103,15 @@ export class MediaAttachmentStore extends AttachmentStore {
     signal?.throwIfAborted()
     return this.admission.run(async () => {
       const image = await this.readImage(ref, signal)
-      return readRequestImageFile(this.requestCacheRoot, image, target, {
+      const policy = {
         minShrinkFactor: this.config.requestImageMinShrinkFactor,
         byteHeadroom: this.config.requestImageByteHeadroom,
-      }, signal)
+      }
+      if (this.admission.decode) return this.admission.decode({
+        method: 'readRequestImageFile', args: [this.requestCacheRoot, { ref: image.ref }, target, policy],
+        data: image.data, maxBytes: target.maxImageBytes, signal,
+      }, results.request)
+      return readRequestImageFile(this.requestCacheRoot, image, target, policy, signal)
     })
   }
 

@@ -1,4 +1,5 @@
 /** Test profile only. Route the built OpenAI Images caller to the loopback recording. */
+import { writeFileSync } from 'node:fs'
 import { newConnectionId } from '../packages/foundation/ids/lib/index.js'
 import { createGenerationRouteResolver } from '../packages/generation/generation-route/lib/index.js'
 import { createCaller } from '../packages/generation/generation-openai-images/lib/types/caller.js'
@@ -11,6 +12,7 @@ export function apply(ctx) {
   if (process.env.HUA_MODEL_MODE !== 'mock' || !value || !/^http:\/\/127\.0\.0\.1:\d+$/.test(endpoint)) {
     throw new Error('Expected local image replay server')
   }
+  if (process.env.HUA_TEST_HOST_PID_FILE) writeFileSync(process.env.HUA_TEST_HOST_PID_FILE, String(process.pid))
   const baseUrl = 'https://images.example.test/v1'
   const url = new URL(baseUrl + '/images/generations')
   const receiptPrefix = url.href + '/receipt/'

@@ -337,14 +337,14 @@ export class DesktopHostProcess {
       }
     })
     child.once('error', (error) => { this.fail(error) })
-    this.exitPromise = new Promise<void>((resolve) => {
-      child.once('close', (code) => {
-        const suffix = this.stderr.trim() === '' ? '' : `: ${this.stderr.trim()}`
-        if (code !== 0 && code !== null) this.fail(new Error(`dsh desktop host exited with ${String(code)}${suffix}`))
-        else this.fail(new Error(`dsh desktop host stopped${suffix}`))
-        resolve()
-      })
+    // Descendants can keep stdout or stderr open after the Host has died.
+    child.once('exit', (code, signal) => {
+      const suffix = this.stderr.trim() === '' ? '' : `: ${this.stderr.trim()}`
+      if (signal !== null) this.fail(new Error(`dsh desktop host stopped by ${signal}${suffix}`))
+      else if (code !== 0) this.fail(new Error(`dsh desktop host exited with ${String(code)}${suffix}`))
+      else this.fail(new Error(`dsh desktop host stopped${suffix}`))
     })
+    this.exitPromise = new Promise<void>((resolve) => { child.once('close', () => { resolve() }) })
     return this.readyPromise
   }
 

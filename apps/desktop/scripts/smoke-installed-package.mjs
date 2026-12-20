@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { configureByok, generatedThumbnail } from '../../../hua/e2e/fixtures.ts'
 import { brand } from '../src/brand.ts'
 import { removePackageFromAsar } from './asar-bundle-utils.mjs'
 import { requiredRuntimePackageFiles } from './pack-hua-runtime.ts'
@@ -323,6 +324,39 @@ function seedPreviousProfile(home) {
   writeFileSync(join(profile, 'cordis.patch.yml'), '[]\n')
 }
 
+/** Verify the installed Host can ingest a replayed image and derive its thumbnail without a system Node override.
+ * @param {string} executable Installed Electron executable.
+ */
+async function verifyGeneratedImage(executable) {
+  const home = join(temporary, 'image-home')
+  mkdirSync(home)
+  const replay = await configureByok(home)
+  try {
+    await smokeRenderer(executable, {
+      home,
+      imageReplayEnv: replay.env,
+      diagnosticDirectory: join(screenshotRoot, 'diagnostics', 'generated-image'),
+      timeoutMs: SCENARIO_TIMEOUT_MS,
+      workspaceAction: async page => {
+        await page.getByRole('button', { name: /Node preview|节点预览/ }).click()
+        await page.getByLabel(/^(Prompt|提示词)$/).fill('画一只猫')
+        const node = page.locator('.react-flow__node').filter({ hasText: '画一只猫' })
+        await node.waitFor({ state: 'visible' })
+        await page.getByRole('button', { name: /^(Run|运行)$/ }).click()
+        const image = node.getByRole('img')
+        await image.waitFor({ state: 'visible', timeout: 60_000 })
+        const bytes = await generatedThumbnail(image)
+        writeFileSync(join(screenshotRoot, 'generated-thumbnail.webp'), Buffer.from(bytes))
+        await page.screenshot({ path: join(screenshotRoot, 'generated-image.png') })
+      },
+    })
+    if (replay.requests.length !== 1) throw new Error('Expected one image generation request')
+    console.log(`desktop acceptance: ${values.target} decoded the generated image and its WebP thumbnail`)
+  } finally {
+    await replay.close()
+  }
+}
+
 try {
   const application = installedApplication()
   await verifyHuaBundle(application.archive)
@@ -349,6 +383,8 @@ try {
     shareUserKeychains(keyHome)
     await verifyFirstSavedKey(application.executable, keyHome)
   }
+
+  await verifyGeneratedImage(application.executable)
 
   const previousHome = join(temporary, 'previous-profile-home')
   mkdirSync(previousHome)

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { lstat, mkdtemp, readFile, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Ffmpeg } from '@hua/ffmpeg'
-import sharp from 'sharp'
+import { processImage, type ImageRuntime } from './image.ts'
 import type { VideoRecipe, VideoSource } from './recipe.ts'
 import { render } from './render.ts'
 
@@ -26,7 +26,7 @@ export class VideoFiles {
   private readonly destination: string
 
   constructor(directory: string, private readonly source: VideoSource,
-    private readonly recipe: VideoRecipe, private readonly maxBytes: number) {
+    private readonly recipe: VideoRecipe, private readonly maxBytes: number, private readonly runtime?: ImageRuntime) {
     this.destination = join(directory, recipe.kind + '-' + recipe.paramsHash + '-v' + recipe.generatorVersion)
   }
 
@@ -68,11 +68,11 @@ export class VideoFiles {
       await render(ffmpeg, path, this.source, this.recipe, staging, signal, async name => {
         const image = await this.read(join(staging, name), images, signal)
         if (!image) throw new Error('Invalid frame size')
-        const { format, width, height } = await sharp(image.bytes).metadata()
+        const info = await processImage(this.runtime, image.bytes, 'frame', signal)
+        const { format, width, height } = info
         if (format !== 'png' || width !== this.source.width || height !== this.source.height) {
           throw new Error('Unexpected frame metadata')
         }
-        await sharp(image.bytes, { failOn: 'warning' }).stats()
         images.push(image)
         flat = name === 'flat.png'
       })
