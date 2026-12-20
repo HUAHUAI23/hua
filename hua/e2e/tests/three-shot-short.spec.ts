@@ -204,6 +204,7 @@ test.describe('「三镜头短片」M2 主流程端到端自动化（不登录�
         await pageAfterRestart.screenshot({ path: test.info().outputPath('three-shot-step7-restarted-complete.png') })
 
         // ── 步骤 8：人在画布上替换第 2 镜生效版本，Agent 通过事实注入感知 ──
+        await pageAfterRestart.getByRole('button', { name: /^(Fit view|适应视图)$/ }).click()
         const recoveredShot2VideoNode = await app.waitForNode('镜头二视频')
         const shot2Title = recoveredShot2VideoNode.getByText('镜头二视频', { exact: true })
         await shot2Title.click()
@@ -217,7 +218,11 @@ test.describe('「三镜头短片」M2 主流程端到端自动化（不登录�
         const versionItems = inspector.getByTestId(/^version-item-/)
         await expect(versionItems).toHaveCount(2)
 
-        await app.selectNodeVersion(shot2Title, { versionKey: originalKey })
+        const originalItem = inspector.getByTestId(`version-item-${originalKey}`)
+        await expect(originalItem).toHaveAttribute('data-effective', 'false')
+        await originalItem.getByTestId(`version-select-${originalKey}`).click()
+        await expect(originalItem).toHaveAttribute('data-effective', 'true')
+        await expect(originalItem).toHaveAttribute('data-selection-mode', 'manual')
         await sendFollowUp(pageAfterRestart, THREE_SHOT_PROMPTS.verifyShot2Version)
         await expect(pageAfterRestart.getByText(new RegExp(`已感知到第 2 镜（${videoChain.shot2VideoId}）`))).toBeVisible()
         await pageAfterRestart.screenshot({ path: test.info().outputPath('three-shot-step8-version-awareness.png') })
