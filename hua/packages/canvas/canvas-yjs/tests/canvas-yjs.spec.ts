@@ -146,6 +146,54 @@ describe('@hua/canvas-yjs', () => {
     return { context, id, remote }
   }
 
+  it('pastes the original inputs at successive offsets and keeps the clipboard local to the canvas', () => {
+    const { context, id, remote } = menuCanvas()
+    const target = { canvasId: id }
+    const node = { nodeType: 'video_generation', title: 'Night', prompt: 'rain', params: { seconds: 4 } } as const
+    context.canvas.apply(id, [{ op: 'add_node', node, frame: { position: { x: 10, y: 20 } } }], origin)
+    const source = context.canvas.read(id).nodes[0]!
+    expect(remote.edit(target, { op: 'copy_nodes', nodeIds: [source.id] })).toBe(1)
+    context.canvas.apply(id, [{ op: 'update_node', nodeId: source.id, patch: { nodeType: 'video_generation', prompt: 'sun' } }], origin)
+    const other = context.canvas.create({ title: 'Other' })
+    expect(() => remote.edit({ canvasId: other.id }, { op: 'paste_nodes' })).toThrow()
+    const receipt = remote.edit(target, { op: 'paste_nodes' })
+    expect(context.canvas.describeChanges(id, 2)).toMatchObject([{ kind: 'node_added' }])
+    const copy = context.canvas.read(id).nodes.find(item => item.id !== source.id)!
+    expect(receipt).toEqual({ seq: 3, nodeId: copy.id })
+    expect(copy).toMatchObject({ data: node, frame: { position: { x: 42, y: 52 } }, createdBy: 'person' })
+    remote.edit(target, { op: 'paste_nodes' })
+    expect(context.canvas.read(id).nodes.map(item => item.frame.position)).toContainEqual({ x: 74, y: 84 })
+    remote.undo(target)
+    expect(context.canvas.read(id).nodes).toHaveLength(2)
+    remote.redo(target)
+    expect(context.canvas.read(id).nodes).toHaveLength(3)
+  })
+
+  it('duplicates groups atomically and detaches members without moving siblings or retaining empty groups', () => {
+    const { context, id, remote } = menuCanvas()
+    const target = { canvasId: id }
+    const { created } = context.canvas.apply(id, [
+      { op: 'add_node', tempId: 'a', node: { nodeType: 'text', title: 'A' } },
+      { op: 'add_node', tempId: 'b', node: { nodeType: 'text', title: 'B' } },
+      { op: 'group', kind: 'flow_group', tempId: 'inner', memberTempIds: ['a', 'b'], nodeIds: [] },
+      { op: 'group', kind: 'node_group', tempId: 'outer', memberTempIds: ['inner'], nodeIds: [] },
+    ], origin)
+    remote.edit(target, { op: 'duplicate_nodes', nodeIds: [created.outer!, created.a!] })
+    expect(context.canvas.read(id).nodes).toHaveLength(8)
+    remote.undo(target)
+    const before = context.canvas.read(id).nodes
+    expect(before).toHaveLength(4)
+    remote.edit(target, { op: 'detach', nodeId: created.a! })
+    const member = () => context.canvas.read(id).nodes.find(item => item.id === created.a)!
+    expect(member().frame).toEqual({ position: { x: 0, y: 0 }, parentId: created.outer })
+    expect(context.canvas.read(id).nodes.find(item => item.id === created.b)?.frame.parentId).toBe(created.inner)
+    remote.edit(target, { op: 'detach', nodeId: created.b! })
+    expect(context.canvas.read(id).nodes).toHaveLength(3)
+    remote.undo(target)
+    remote.undo(target)
+    expect(context.canvas.read(id).nodes).toEqual(before)
+  })
+
   it('removes connected nodes in one gesture and restores edges and positions across undo and redo', () => {
     const { context, id, remote } = menuCanvas()
     const target = { canvasId: id }
