@@ -37,6 +37,9 @@ function mediaIssue(
   const { params, mediaSlots } = data
   const rules = videoMediaRules(mediaSlots, model.key, continuation)
   if (rules.adaptive && (params.ratio ?? model.ui.defaults.ratio) !== 'adaptive') return 'firstFrameRatio'
+  if (rules.personGeneration && params.personGeneration !== undefined && params.personGeneration !== rules.personGeneration) {
+    return 'veoPersonGeneration'
+  }
   if (rules.eightSeconds && (params.durationSeconds ?? model.ui.defaults.durationSeconds) !== 8) {
     return 'referenceImageDuration'
   }

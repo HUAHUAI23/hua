@@ -168,7 +168,7 @@ function durationField(field: ModelParamField, fixed: boolean, fallback: unknown
 }
 
 /** Present each model's declared parameters once, with dependent options updated in the same edit. */
-export function ModelControls(props: Controls) {
+export function ModelControls(props: Controls & { personGeneration?: string | undefined }) {
   const { ui, values, onChange, disabled = false, t } = props
   const mode = values.omniReferenceTaskType
   const layers = values.layerDecomposition === true
@@ -208,7 +208,9 @@ export function ModelControls(props: Controls) {
       }
       if (key === 'background' && next[key] === 'transparent') next.outputFormat = 'png'
       onChange(next)
-    })
+    }, key === 'personGeneration' && props.personGeneration
+      ? { allowed: props.personGeneration, automatic: t('automatic') }
+      : undefined)
     if (current.section !== 'basic' || current.kind !== 'select') return input
     return <div key={key} className={css.choice}>
       {key === 'durationSeconds' ? <IconClockOutlineRegular size={16} /> : <IconLayersOutlineRegular size={16} />}

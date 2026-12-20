@@ -30,7 +30,7 @@ Agent 新建或修改的节点高亮显示；这些节点不在视野内时，�
 
 生成节点的媒体槽位和提示词共用节点编辑队列。只在槽位变化时向 `canvasImages.updateNode` 传 `mediaSlots`，Host 校验后按人员来源写入画布。运行前等待队列保存。
 
-画布底部的 `GenerationComposer` 通过 `canvasImages.generationModels` 读取模型目录。工具条按输入槽筛选模型，按 `ModelParamsUi` 展示画幅、数量、时长等基本字段。高级参数从滑杆按钮展开。画幅可以写入比例与分辨率两个字段，也可以按尺寸矩阵写入单个像素尺寸。节点预览的 `ModelParamsForm` 与工具条复用字段控件和校验。切换模型时通过 `reconcileModelParams` 保留兼容字段并重置不兼容或已移除字段。`GenerationComposer` 与 `VideoGenerationCard` 接入 `flows.run({ nodeId })` 与 `flows.cancel(runId)`，并共用参数、素材和连接校验。Seedance 2.5 的编辑和延长模式要求参考视频，参考模式要求至少一项参考素材，首尾帧不计入参考素材。Seedance 2.5、2.5 Flash、2.0 mini 和 Veo 3.1 两款模型要求尾帧配合首帧使用，首尾帧不能与参考素材混用。续接同样提供首帧。切换到这三款 Seedance 并使用首帧时，画幅比例自动改为自适应。带参考图切换到 Veo 3.1 或 Fast 时，时长自动调整为 8 秒。手动改成其他时长时，两处运行按钮均禁用并提示所需时长。
+画布底部的 `GenerationComposer` 通过 `canvasImages.generationModels` 读取模型目录。工具条按输入槽筛选模型，按 `ModelParamsUi` 展示画幅、数量、时长等基本字段。高级参数从滑杆按钮展开。画幅可以写入比例与分辨率两个字段，也可以按尺寸矩阵写入单个像素尺寸。节点预览的 `ModelParamsForm` 与工具条复用字段控件和校验。切换模型时通过 `reconcileModelParams` 保留兼容字段并重置不兼容或已移除字段。`GenerationComposer` 与 `VideoGenerationCard` 接入 `flows.run({ nodeId })` 与 `flows.cancel(runId)`，并共用参数、素材和连接校验。Seedance 2.5 的编辑和延长模式要求参考视频，参考模式要求至少一项参考素材，首尾帧不计入参考素材。Seedance 2.5、2.5 Flash、2.0 mini 和 Veo 3.1 两款模型要求尾帧配合首帧使用，首尾帧不能与参考素材混用。续接同样提供首帧。切换到这三款 Seedance 并使用首帧时，画幅比例自动改为自适应。带参考图切换到 Veo 3.1 或 Fast 时，时长自动调整为 8 秒。手动改成其他时长时，两处运行按钮均禁用并提示所需时长。Veo 的人物生成可设为自动，纯文本只允许显式选择 `allow_all`，有素材时只允许 `allow_adult`。素材改变后，若已选值不再适用，两处运行按钮均禁用并提示恢复自动。
 
 内置分组容器节点 `flow_group`（可执行流程组）与 `node_group`（视觉分组）支持框选/多选后通过 Remote `groupNodes`/`ungroupNode`（底层调用 `canvas.apply` 的 `group`/`ungroup` op）成组与解组、拖拽组容器联动子节点移动、拖拽组内子节点自适应容器边界，以及本地折叠/展开视图。`flow_group` 头部提供「运行整组」与「取消运行」按钮，经 `canvasImages.runGroup`/`cancelRun` 调用 `ctx.flows.run({ groupId })` 与 `ctx.flows.cancel`，并汇总展示组级与成员级运行状态。
 

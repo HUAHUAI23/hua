@@ -38,6 +38,7 @@ export function renderField(
   disabled: boolean,
   label: string,
   onChange: (nextValues: GenerationNodeParams) => void,
+  selection?: { allowed: string; automatic: string },
 ) {
   const resolved = resolveFieldValue(field, values, defaults)
 
@@ -61,9 +62,9 @@ export function renderField(
               onChange(updateParam(values, field.key, parseSelectOptionValue(field, raw, defaults)))
             }}
           >
-            {current === '' && <option value="" />}
+            {(current === '' || selection) && <option value="">{selection?.automatic}</option>}
             {options.map(option => (
-              <option key={option.value} value={option.value}>
+              <option key={option.value} value={option.value} disabled={selection && selection.allowed !== option.value}>
                 {option.label}
               </option>
             ))}

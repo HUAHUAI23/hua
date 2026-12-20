@@ -492,6 +492,41 @@ describe('GenerationComposer & video run/cancel', () => {
     for (const button of buttons) expect(button.disabled).toBe(false)
   })
 
+  it.each(['veo-3.1-generate-preview', 'veo-3.1-fast-generate-preview'])('rechecks %s person generation when media changes', model => {
+    const veo: GenerationModelOption = {
+      key: ModelKeySchema.parse('video/google/' + model), kind: 'video', displayName: 'Veo', hasConnection: true,
+      ui: { defaults: { durationSeconds: 8 }, fields: [
+        { key: 'personGeneration', label: 'People', kind: 'select', section: 'advanced',
+          options: ['allow_adult', 'allow_all'].map(value => ({ value, label: value })) },
+      ] },
+    }
+    const node = makeVideoNode({ model: veo.key, prompt: 'Waves' })
+    if (node.data.nodeType !== 'video_generation') throw new Error('Expected video fixture')
+    const data = node.data
+    const refs = { referenceImages: [mediaItem()] }
+    const run = vi.fn()
+    const onChangeNode = vi.fn()
+    function view(mediaSlots: NodeMediaSlots, params: typeof data.params) {
+      const props = { node: { ...node, data: { ...data, mediaSlots, params } }, id: node.id, t: translate,
+        models: [veo], urlFor: defaultMediaUrlFor, flows: { run, cancel: vi.fn() } }
+      return <><GenerationComposer {...props} onChangeNode={onChangeNode} /><VideoGenerationCard {...props} selected /></>
+    }
+    const { rerender } = render(view({}, { personGeneration: 'allow_all' }))
+    const select = screen.getByLabelText<HTMLSelectElement>('personGeneration')
+    const choices = () => Array.from(select.options).filter(option => !option.disabled).map(option => option.value)
+    expect(choices()).toEqual(['', 'allow_all'])
+    rerender(view(refs, { personGeneration: 'allow_all' }))
+    expect(choices()).toEqual(['', 'allow_adult'])
+    expectBlocked('veoPersonGeneration')
+    fireEvent.change(select, { target: { value: '' } })
+    expect(onChangeNode).toHaveBeenCalledWith({ ...data, mediaSlots: refs, params: {} })
+    rerender(view(refs, {}))
+    for (const id of ['node-run-button', 'video-card-run-button']) expect(screen.getByTestId<HTMLButtonElement>(id).disabled).toBe(false)
+    rerender(view({}, { personGeneration: 'allow_adult' }))
+    expectBlocked('veoPersonGeneration')
+    expect(run).not.toHaveBeenCalled()
+  })
+
   it.each([
     ['video/google/veo-3.1-generate-preview', true],
     ['video/google/veo-3.1-fast-generate-preview', false],

@@ -10,7 +10,9 @@ export function videoMediaRules(slots: NodeMediaSlots, key: GenerationModelOptio
   const veo = key === 'video/google/veo-3.1-generate-preview' || key === 'video/google/veo-3.1-fast-generate-preview'
   const first = continuation || !!slots.firstFrame?.length
   const references = !!(slots.referenceImages?.length || slots.referenceVideos?.length || slots.referenceAudios?.length)
+  const personGeneration = first || references || slots.lastFrame?.length ? 'allow_adult' : 'allow_all'
   return {
+    personGeneration: veo ? personGeneration : undefined,
     incompatible: (seedance || veo) && (first ? references : !!slots.lastFrame?.length),
     adaptive: seedance && first,
     eightSeconds: veo && !!slots.referenceImages?.length,
@@ -26,6 +28,9 @@ export function paramsForMedia(
 ): Record<string, ModelParamValue> {
   const rules = videoMediaRules(data.mediaSlots, model.key, continuation)
   if (rules.adaptive) return { ...params, ratio: 'adaptive' }
-  if (rules.eightSeconds) return { ...params, durationSeconds: 8 }
-  return params
+  if (!rules.personGeneration) return params
+  const next = { ...params }
+  if (rules.eightSeconds) next.durationSeconds = 8
+  if (next.personGeneration !== rules.personGeneration) delete next.personGeneration
+  return next
 }

@@ -7,6 +7,7 @@ import type { GenerationModelOption } from '../types.ts'
 import type { CanvasNode, SelectedOutput } from '@hua/contracts'
 import type { CanvasComposerProps, CanvasTranslate } from './node-registry.ts'
 import { isSettledNodeRunStatus } from './node-runtime.ts'
+import { videoMediaRules } from '../model-media.ts'
 import { ModelControls, ModelPicker } from './model-toolbar.tsx'
 import type { GenerationNodeParams } from './model-params-form.tsx'
 import { generationReadiness, paramsForMedia, supportsNodeMedia } from './generation-readiness.ts'
@@ -510,6 +511,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
           <ModelPicker models={compatibleModels} selected={selectedModel} disabled={controlsDisabled}
             t={t} onSelect={handleModelChange} />
           {selectedModel && <ModelControls key={selectedModel.key} ui={selectedModel.ui} values={data.params}
+            personGeneration={videoMediaRules(data.mediaSlots, selectedModel.key, continuation).personGeneration}
             disabled={controlsDisabled} t={t} onChange={handleParamsChange} />}
           {props.sendToAgent && <button type="button" aria-label={t('sendToAgent')} title={t('sendToAgent')}
             data-action="reference-agent" onClick={props.sendToAgent}>@</button>}

@@ -73,6 +73,21 @@ describe('ModelSpec parameter validation & reconciliation against real catalog s
     expect(() => target.prepareConfig({ params, media: [first, last] })).not.toThrow()
   })
 
+  it.each([veo31Spec!, veo31FastSpec!])('defers incompatible person generation to $displayName on switch', target => {
+    for (const { mediaSlots, media, allowed, rejected } of [
+      { mediaSlots: {}, media: [], allowed: 'allow_all', rejected: 'allow_adult' },
+      { mediaSlots: { referenceImages: [item] }, media: [reference], allowed: 'allow_adult', rejected: 'allow_all' },
+    ]) {
+      const reconciled = reconcileModelParams({ ...previous, personGeneration: rejected }, target.ui!, target.paramsSchema)
+      const params = paramsForMedia({ mediaSlots }, target, reconciled)
+      expect(params).not.toHaveProperty('personGeneration')
+      expect(videoMediaRules(mediaSlots, target.key, false).personGeneration).toBe(allowed)
+      expect(target.prepareConfig({ params: { prompt, ...params }, media })).toMatchObject({ params: { personGeneration: allowed } })
+      expect(() => target.prepareConfig({ params: { prompt, ...params, personGeneration: rejected }, media })).toThrow()
+    }
+    expect(videoMediaRules({}, target.key, true).personGeneration).toBe('allow_adult')
+  })
+
   it('keeps shared Gemini fields and resets incompatible count, size and ratio on switching to Imagen', () => {
     const imagen = GOOGLE_GENAI_MODEL_SPECS.find(model => model.displayName === 'Imagen 4')!
     const previous = { count: 10, aspectRatio: '21:9', imageSize: '4K', webSearch: true }
