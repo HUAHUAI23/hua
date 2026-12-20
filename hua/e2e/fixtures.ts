@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -208,15 +208,15 @@ async function waitForClientActivation(page: Page) {
   }
 }
 
-async function mediaImportEnv() {
-  const root = process.env.HUA_FFMPEG_ROOT || '/usr'
-  const binary = (name: string) => join(root, 'bin', process.platform === 'win32' ? name + '.exe' : name)
-  const digest = async (name: string) => createHash('sha256').update(await readFile(binary(name))).digest('hex')
+function mediaImportEnv() {
+  const root = process.env.HUA_FFMPEG_ROOT
+  if (!root) throw new Error('Set HUA_FFMPEG_ROOT to the managed E2E bundle (see hua/e2e/README.md)')
+  // Linux x64 manifest for prepare-e2e-ffmpeg.sh. The Host verifies both files before use.
   return {
     HUA_FFMPEG_ROOT: root,
-    HUA_FFMPEG_VERSION: execFileSync(binary('ffmpeg'), ['-version'], { encoding: 'utf8' }).split(/\s+/)[2]!,
-    HUA_FFMPEG_SHA256: await digest('ffmpeg'),
-    HUA_FFPROBE_SHA256: await digest('ffprobe'),
+    HUA_FFMPEG_VERSION: process.env.HUA_FFMPEG_VERSION ?? 'n8.1.3-27-g8dca1586f4-20261031',
+    HUA_FFMPEG_SHA256: process.env.HUA_FFMPEG_SHA256 ?? '202dbe9d291bc4f49367f6fb8d2b15984e818cecc458b2c3ffa9501dfe6d8abc',
+    HUA_FFPROBE_SHA256: process.env.HUA_FFPROBE_SHA256 ?? '55e61c69649e72d1d5e97b960a29e9bb597f272e9cdc743f3ea2195d12cbf570',
   }
 }
 
@@ -236,7 +236,7 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
           cwd: desktop,
           env: {
             ...process.env, ...providers.env,
-            ...(options.mediaImport && await mediaImportEnv()),
+            ...(options.mediaImport && mediaImportEnv()),
             HOME: home,
             HUA_HOME: home,
             DSH_HOME: join(home, 'dsh'),
