@@ -11,7 +11,7 @@ export const board = shots.map((text, i) =>
 export const video = { model: ModelKeySchema.parse('video'), params: {} }
 export const drafts = shots.map(text => `duration: 4s\n---\n${text}。`)
 export const observations = shots.map((text, i) => JSON.stringify({
-  observation: `${shotIds[i]} ${text}`, matches: [], differences: [], unknowns: ['声音不明'],
+  observation: `${shotIds[i]} ${text}`, matches: [], differences: [], unknowns: [`${shotIds[i]} 声音不明`],
 }))
 export const reviews = shotIds.map((shotId, i) => JSON.stringify({
   shotId, evidence: `${4 * i}s–${4 * i + 4}s ${shotId} ${shots[i]}`, deviations: [], suggestions: [], unknowns: [],
