@@ -38,6 +38,7 @@ async function scripts() {
     await writeFile(files[tool], `#!/bin/sh
 if [ "$1" = "-version" ]; then echo "${tool} version 7.1 test"; exit; fi
 case "$*" in
+  *ready*) for arg do last="$arg"; done; echo ready > "$last"; exec /bin/sleep 30 ;;
   *wait*) exec /bin/sleep 30 ;;
   *fail*) exit 1 ;;
   *) echo "$PATH $LD_LIBRARY_PATH $*" ;;
@@ -92,6 +93,28 @@ describe.skipIf(process.platform === 'win32')('managed media commands', { timeou
     await expect(service.run([], { timeoutMs: 2147483648 })).rejects.toThrow(RangeError)
     await expect(service.run([], { niceness: -1 })).rejects.toThrow(RangeError)
     await expect(service.run(['fail'])).rejects.toMatchObject({ code: 'HUA_FFMPEG_FAILED' })
+  })
+
+  it.each(['pipe', 'lease'])('stops a running command on loss of its %s', async loss => {
+    const { ctx, root, mount } = await scripts()
+    const service = await mount('7.1')
+    const path = join(root, 'lease')
+    await writeFile(path, '', { flag: 'wx' })
+    const ready = join(root, 'ready')
+    const spawn = vi.spyOn(ctx.subprocess, 'spawn')
+    const run = FFmpeg.withFfmpegLease(path, () => service.run([ready])).catch((error: unknown) => error)
+    const child = spawn.mock.results[0]
+    if (child?.type !== 'return') throw new Error('Expected a managed child process')
+    try {
+      await vi.waitFor(() => expect(existsSync(ready)).toBe(true), { timeout: 5000 })
+      if (loss === 'pipe') child.value.stdin!.end()
+      else await rm(path)
+      expect(await child.value.waitForExit(AbortSignal.timeout(5000))).toBe(true)
+      expect(await run).toMatchObject({ code: 'HUA_FFMPEG_FAILED' })
+    } finally {
+      child.value.terminate()
+      await run
+    }
   })
 
   it('rejects truncated output instead of returning a partial result', async () => {

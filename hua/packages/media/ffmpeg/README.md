@@ -17,6 +17,8 @@ Host 通过 `ctx.ffmpeg.resolve()` 读取校验后的绝对路径和版本。按
 
 默认 `timeoutMs` 为 30000，`graceMs` 为 1000。取消和超时交给 `ctx.subprocess` 终止进程，调用方收到 AbortSignal 的原因。非零退出或标准输出超过 `maxOutputBytes`（默认 1 MiB）时报 `HUA_FFMPEG_FAILED`。
 
+Host 用 `withFfmpegLease(path, work)` 将一次执行中的编码和探测绑定到独占文件，包括导入时经 MED 发起的探测。调用方在执行前创建文件，回收时删除。POSIX 上，受管监护进程在启动命令前监听文件，文件变化或 Host 管道断开时终止自己的直接子进程，等待退出后结束。Windows 由受管 Job 处理断连。
+
 ## 成片预检
 
 Host 在入队前调用 `checkComposeCapabilities(ctx.ffmpeg, { dissolve, captions }, signal)`。预检用受控程序生成临时 MP4，再用 `probe` 的 `codec_name` 核对 H.264、AAC。编码参数为 `-c:v h264 -c:a aac`，由发行包选择 H.264 实现。需要叠化时才运行 `xfade` 和 `acrossfade`。缺少程序、编码器、滤镜或输出流时抛出 `HUA_COMPOSE_UNSUPPORTED`，保留调用方取消与子进程超时原因。

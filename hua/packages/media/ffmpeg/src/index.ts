@@ -7,6 +7,7 @@ import Schema from '@deepseek-ai/schemastery'
 import { execute, limitedArgs } from './process.ts'
 import { verifyResource } from './resource.ts'
 
+export { withFfmpegLease } from './process.ts'
 export { checkComposeCapabilities } from './compose.ts'
 
 export const name = 'hua-ffmpeg'
