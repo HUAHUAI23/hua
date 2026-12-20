@@ -32,7 +32,9 @@ export function desktopStartupFailureScript(copy: DesktopStartupFailureCopy): st
     const next = document.createElement('p')
     next.textContent = copy.nextStep
     next.style.margin = '0'
-    page.append(heading, summary, detail, next)
+    page.append(heading, summary)
+    if (copy.detail) page.append(detail)
+    if (copy.nextStep) page.append(next)
     root.replaceChildren(page)
     page.focus()
   })()`

@@ -724,3 +724,26 @@ test('从工具条移出最后一个成员会解组，撤销恢复原组', async
     await expect(group).toHaveCount(1)
   })
 })
+
+test('提交图片期间 Host 意外退出后显示重启提示并结束提交状态', async () => {
+  const pending = Promise.withResolvers<void>()
+  await withApp(async ({ openCanvas, page, home, waitForNode, requests }) => {
+    try {
+      await openCanvas()
+      await page.getByRole('button', { name: /Node preview|节点预览/ }).click()
+      await page.getByLabel(/^(Prompt|提示词)$/).fill('画一只猫')
+      const card = await waitForNode('画一只猫')
+      await page.getByRole('button', { name: /^(Run|运行)$/ }).click()
+      await expect.poll(() => requests.length).toBe(1)
+      await expect(card).toContainText(/Submitting…|正在提交…/)
+      const pid = Number(await readFile(join(home, 'host.pid'), 'utf8'))
+      expect(pid).toBeGreaterThan(1)
+      process.kill(pid, 'SIGKILL')
+      await expect(page.getByRole('alert')).toContainText(/background service stopped.*Restart|后台服务已停止.*重启/, { timeout: 5000 })
+      await expect(page.getByText(/Submitting…|正在提交…/)).toHaveCount(0)
+      await page.screenshot({ path: test.info().outputPath('host-stopped.png') })
+    } finally {
+      pending.resolve()
+    }
+  }, { expectHostExit: true, beforeImage: () => pending.promise })
+})

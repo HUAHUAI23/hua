@@ -34,6 +34,7 @@ interface ReplayOptions {
   asyncImage?: boolean
   mediaImport?: boolean
   downloadFile?: string
+  expectHostExit?: boolean
 }
 
 const root = resolve(import.meta.dirname, '../..')
@@ -91,6 +92,7 @@ export async function configureByok(home: string, options: ReplayOptions = {}) {
     requests: image.requests,
     env: {
       HUA_MODEL_MODE: 'mock',
+      ...(options.expectHostExit ? { HUA_TEST_HOST_PID_FILE: join(home, 'host.pid') } : {}),
       HUA_MOCK_LLM_URL: llm.baseURL,
       HUA_MOCK_API_KEY: apiKey,
       HUA_MOCK_CONNECTION_ID: connectionId,
@@ -252,9 +254,15 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
         try {
           const page = await app.firstWindow()
           page.setDefaultTimeout(30_000)
-          await app.evaluate(({ dialog }) => {
-            dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false })
-          })
+          await app.evaluate(({ dialog }, expectHostExit) => {
+            dialog.showMessageBox = async (first: unknown) => {
+              if (expectHostExit && typeof first === 'object' && first !== null && 'type' in first && first.type === 'error') {
+                // Keep the native recovery prompt open while Playwright inspects the renderer.
+                return new Promise<never>(() => {})
+              }
+              return { response: 0, checkboxChecked: false }
+            }
+          }, options.expectHostExit === true)
           if (options.mediaImport) {
             await app.evaluate(({ session }, destination) => {
               session.defaultSession.once('will-download', (_event, item) => { item.setSavePath(destination) })

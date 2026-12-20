@@ -577,6 +577,7 @@ async function main(): Promise<void> {
     }
     return applicationWindowShown
   }
+  let hostLifetime: AbortSignal | undefined
   let hostUrl: string | undefined
   let hostCookie: string | undefined
   const browserGuests = new DesktopBrowserGuests(() => hostUrl)
@@ -630,6 +631,7 @@ async function main(): Promise<void> {
     owner => isMandatory() || updateOverlays.input(owner).blocked)
   const accountChannel = accountPlatformChannel
   const backend = new DesktopBackendController((onFailure) => {
+    const lifetime = new AbortController()
     const host = new DesktopHostProcess(resources.node, resources.dsh, activeProject, {
       inspectPort: developmentHostInspectPort(development),
       environment: { ...hostEnvironment, DSH_CLIENT_VERSION: desktopClientVersion() },
@@ -639,6 +641,7 @@ async function main(): Promise<void> {
       channels: [textures.channel, accountChannel,
         createSafeStorageChannel(safeStorage, process.platform, showWindowForSecureStorage)],
       onFailure(error) {
+        lifetime.abort()
         void textures.dispose().catch((closeError: unknown) => { console.error('Shared texture cleanup failed', closeError) })
         onFailure(error)
       },
@@ -654,6 +657,7 @@ async function main(): Promise<void> {
       start: async () => {
         const ready = await host.start()
         const cookie = ready.authenticationCookie
+        hostLifetime = lifetime.signal
         hostCookie = cookie
         hostUrl = ready.url
         void removeLegacyHostCookies(session.defaultSession.cookies, ready.url)
@@ -730,7 +734,18 @@ async function main(): Promise<void> {
     if (state.phase === 'error') {
       if (!backendReady && state.failure instanceof DesktopHostFatalError && state.failure.failureKind === 'hua-profile') {
         presentStartupFailure(state.failure, 'host', mainWindow ?? null)
-      } else reportFatal(state.failure, 'host')
+      } else {
+        if (backendReady && !shuttingDown && mainWindow && !mainWindow.isDestroyed()) {
+          const messages = currentDesktopLocale().messages
+          const script = desktopStartupFailureScript({
+            title: messages.startupFailed, summary: messages.hostStopped, detail: '', nextStep: '',
+          })
+          void mainWindow.webContents.executeJavaScript(script).catch((error: unknown) => {
+            console.error('desktop: could not display Host failure', error)
+          })
+        }
+        reportFatal(state.failure, 'host')
+      }
     }
     else if (!shuttingDown) backendReady = state.phase === 'ready'
   })
@@ -939,7 +954,7 @@ async function main(): Promise<void> {
       if (backend.host === undefined || hostUrl === undefined || hostCookie === undefined) {
         return Promise.resolve(new Response(null, { status: 503 }))
       }
-      return forwardWebRequest(request, hostUrl, hostCookie)
+      return forwardWebRequest(request, hostUrl, hostCookie, hostLifetime)
     }
     return Promise.resolve(new Response(null, { status: 404 }))
   })

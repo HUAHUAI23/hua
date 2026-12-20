@@ -92,3 +92,15 @@ it('removes only legacy Host authentication cookies for the Host hostname', asyn
   expect(cookies.get).toHaveBeenCalledExactlyOnceWith({ url: 'http://127.0.0.1:1234' })
   expect(removed).toEqual([['http://127.0.0.1:1234', 'dsh-auth-old'], ['http://127.0.0.1:1234', 'dsh-auth-older']])
 })
+
+it('fails an outstanding forwarded request when the Host dies', async () => {
+  const lifetime = new AbortController()
+  vi.stubGlobal('fetch', (_url: URL, init: RequestInit) => new Promise((_resolve, reject) => {
+    init.signal?.addEventListener('abort', () => { reject(init.signal?.reason) }, { once: true })
+  }))
+  const request = new Request('dsh-app://app/api/read')
+  const pending = forwardWebRequest(request, 'http://127.0.0.1:1234/', 'session=owned', lifetime.signal)
+  lifetime.abort()
+  await expect(pending).rejects.toBe(lifetime.signal.reason)
+  expect(request.signal.aborted).toBe(false)
+})
