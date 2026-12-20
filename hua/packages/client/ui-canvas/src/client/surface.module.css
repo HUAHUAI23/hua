@@ -1860,6 +1860,7 @@
 .outputStrip button[aria-pressed=true] { border-color: var(--ink); outline: 2px solid var(--ink); }
 .outputStrip [role=alert] { font-size: 11px; color: var(--invalid); }
 .nodeShell:has(.outputStrip) .runOverlayStack:not([data-media-overlay]) { top: calc(100% + 72px); }
+.groupNodeShell:has(.groupStatusBadge) .runBadgeAnchor:not([data-stale]),
 .nodeShell:has([data-media-overlay]) .runBadgeAnchor:not([data-stale]),
 .nodeShell:has([data-media-overlay]) .videoActions > [data-runtime-error=true],
 .nodeShell:has([data-media-overlay]) .videoActions > .videoStatus { display: none; }

@@ -1506,12 +1506,15 @@ export function Surface({
   const flowPoint = useCallback((clientX?: number, clientY?: number) => {
     const rect = area.current?.getBoundingClientRect()
     if (!rect || !flow.current) return
+    const { w, h } = registry.get('image_generation')?.defaultSize ?? nodeSizes.image_generation
+    // Keep the whole input hit area outside React Flow's 40px auto-pan zone when space allows.
+    const clearance = (w / 2 + 18 + 36) * flow.current.getZoom() + 40
+    const toolbarX = Math.min(rect.width / 2, Math.max(rect.width * 0.3, clearance))
     const center = flow.current.screenToFlowPosition({
-      x: clientX ?? rect.left + rect.width * 0.3,
+      x: clientX ?? rect.left + toolbarX,
       y: clientY ?? rect.top + rect.height / 2,
     })
     if (clientX === undefined) {
-      const { w, h } = registry.get('image_generation')?.defaultSize ?? nodeSizes.image_generation
       while (graph?.nodes.some(node => Math.abs(node.position.x - (center.x - w / 2)) < 20 && Math.abs(node.position.y - (center.y - h / 2)) < 20)) {
         center.x += 32
         center.y += 32
