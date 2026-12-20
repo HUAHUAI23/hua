@@ -42,7 +42,7 @@ it('routes seven chains to versioned instructions and stops at the requested del
   const get = await directorGuides()
   for (const [name, revision, trigger, chains, evidence] of [
     ['director-brief', 2, '剧本', ['screenplay'], '剧本版本'],
-    ['director-look', 1, '风格', ['style', 'assets_extract'], '@ref'],
+    ['director-look', 2, '风格', ['style', 'assets_extract'], '@ref'],
     ['director-board', 1, '分镜', ['storyboard', 'shots_compile'], 'PlanGraph'],
     ['director-finish', 1, '看片', ['watch', 'review'], '成片媒体引用'],
   ] as const) {
@@ -60,15 +60,46 @@ it('routes seven chains to versioned instructions and stops at the requested del
   }
 })
 
+it.each(['director-brief', 'director-look'])('publishes the packaged %s body with its catalog description', async (name) => {
+  const get = await directorGuides()
+  const guide = await get(name)
+  const file = await readFile(new URL(`../${name}/SKILL.md`, import.meta.url), 'utf8')
+  const [header, ...body] = file.replaceAll('\r\n', '\n').trim().split('\n\n')
+  expect(header).toBe(`---\nname: ${name}\ndescription: ${guide?.description}\n---`)
+  expect(guide?.content).toBe(`# ${name}/v2\n\n${body.join('\n\n')}`)
+  expect(guide?.content).not.toMatch(/输出协议|systemProtocol|outputProtocol|```json/)
+})
+
 it('hands an existing final script to look without a new screenplay run', async () => {
   const get = await directorGuides()
   const guide = await get('director-brief')
-  const file = await readFile(new URL('../director-brief/SKILL.md', import.meta.url), 'utf8')
-  expect(file.replaceAll('\r\n', '\n')).toBe(
-    `---\nname: director-brief\ndescription: ${guide?.description}\n---\n\n${guide?.content.split('\n\n').slice(1).join('\n\n')}\n`,
-  )
   const example = guide?.content.split('## 交接示例')[1]
   expect(example).toContain('只要剧本时，给出文档位置和版本后停止')
   expect(example).toContain('跳过 `screenplay`，交给 `director-look`')
   expect(example).toContain('《夜渡》（文档 D7，第 3 版），15 秒')
+})
+
+it('pauses on conflicting styles and ambiguous identities before applying candidates', async () => {
+  const get = await directorGuides()
+  const guide = await get('director-look')
+  const paragraphs = guide?.content.split('\n')
+  const conflict = paragraphs?.find(line => line.includes('写实参考'))
+  expect(conflict).toContain('等用户选择')
+  const ambiguous = paragraphs?.find(line => line.includes('同名待确认'))
+  expect(ambiguous).toContain('送信人 @char_lin 和船夫 @char_boat')
+  expect(ambiguous).toContain('等待用户确认，不按名称合并或写入')
+})
+
+it('withholds compilation until the selected candidate has a verified binding', async () => {
+  const get = await directorGuides()
+  const guide = await get('director-look')
+  const unbound = guide?.content.split('\n').find(line => line.includes('渡口只有候选编号'))
+  expect(unbound).toContain('逐项确认')
+  expect(unbound).toContain('核对回执与 `asset_read`')
+  expect(unbound).toContain('不得交给 `shots_compile` 编译')
+  const handoff = guide?.content.split('## 交接示例')[1]
+  expect(handoff).toContain('D7 第 3 版')
+  expect(handoff).toContain('S4 修订 2')
+  expect(handoff).toContain('已确认并绑定送信人 @char_lin、渡口 @scene_ferry、信件 @prop_letter')
+  expect(handoff).toContain('到分镜为止')
 })
