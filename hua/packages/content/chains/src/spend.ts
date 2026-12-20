@@ -93,7 +93,10 @@ export function createSpendHandler(
         return ctx.chainJobs.run(quote.input, {
           sessionId: session.id, owner, toolCall, registry: localChains, currency: price.currency, compilerVersion,
           model: {
-            ctx, session, quote, recordUsage: usage => recordUsage(ctx, { ...usage, source }),
+            ctx, session, quote,
+            recordUsage: usage => {
+              recordUsage(ctx, { ...usage, source })
+            },
             policy: {
               ...pricing,
               approval() {

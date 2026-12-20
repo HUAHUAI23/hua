@@ -242,7 +242,7 @@ async function setupHost(options: {
     appliedEvents,
     recordUsage,
     runExtraction,
-    async runProviderExtraction(output: string) {
+    runProviderExtraction: async (output: string) => {
       const callId = ToolCallId('extract')
       vi.spyOn(ctx.llm, 'resolveModelInfo').mockResolvedValue(modelInfo)
       vi.spyOn(ctx.llm, 'stream').mockImplementation(() => textStream(output))

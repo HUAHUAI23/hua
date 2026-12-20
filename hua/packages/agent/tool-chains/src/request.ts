@@ -318,7 +318,7 @@ export async function prepareChainRun(ctx: Context, args: object, exec: ToolExec
   } catch (error) {
     throw toChainToolError(error, true)
   }
-  const { estimate, model, source, digest, dispatch } = prepared
+  const { estimate, model, source, digest } = prepared
   if (!Number.isFinite(estimate.amount) || estimate.amount < 0 || !estimate.currency.trim()) {
     throw new ChainToolInputError('HUA_CHAIN_ESTIMATE_UNAVAILABLE', '无法确认本次运行费用，请检查模型计价配置，禁止按零元放行。')
   }
@@ -334,5 +334,5 @@ export async function prepareChainRun(ctx: Context, args: object, exec: ToolExec
     target: approvalTarget(request),
     ...(request.chain === 'watch' ? { watchSegments: request.intent.segments } : {}),
   })
-  return { snapshot, dispatch }
+  return { snapshot, dispatch: prepared.dispatch.bind(prepared) }
 }

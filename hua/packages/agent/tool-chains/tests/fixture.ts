@@ -285,6 +285,11 @@ export async function createChainToolHost(options: ChainTestOptions = {}) {
     approved: () => true,
   })
 
+  const startJob = vi.fn<Context['jobs']['start']>(spec => {
+    const id = brandString<ReturnType<Context['jobs']['start']>>('job-paid')
+    spec.run({ id, append() {}, updateProgress() {} })
+    return id
+  })
   if (options.local) {
     ctx.provide('documents', documents)
     ctx.provide('storyAssets', storyAssets)
@@ -295,11 +300,7 @@ export async function createChainToolHost(options: ChainTestOptions = {}) {
         capabilities: { outputKind: 'video' }, pricing: { currency: 'CNY' },
       }),
     })
-    ctx.provide('jobs', { start: vi.fn<Context['jobs']['start']>(spec => {
-      const id = brandString<ReturnType<Context['jobs']['start']>>('job-paid')
-      spec.run({ id, append() {}, updateProgress() {} })
-      return id
-    }) })
+    ctx.provide('jobs', { start: startJob })
     await ctx.plugin(packs)
     await ctx.plugin(chainHost, {
       routes: options.local === 'priced' ? [{
@@ -346,5 +347,5 @@ export async function createChainToolHost(options: ChainTestOptions = {}) {
       signal: new AbortController().signal,
     })
 
-  return { ctx, home, chains, playbooks, documents, storyAssets, styleProfiles, insertPlan, sourceFor, mediaIds, openAgent, invoke }
+  return { ctx, home, chains, playbooks, documents, storyAssets, styleProfiles, insertPlan, sourceFor, mediaIds, openAgent, invoke, startJob }
 }

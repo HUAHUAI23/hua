@@ -68,7 +68,7 @@ describe('@hua/tool-chains', () => {
   })
 
   it('本地工具只能编译当前画布已存的分镜，读回计划与阻塞项，禁止借草稿补写', async () => {
-    const { ctx, documents, openAgent, invoke } = await createChainToolHost({ local: true })
+    const { ctx, documents, openAgent, invoke, startJob } = await createChainToolHost({ local: true })
     const agent = await openAgent('local-plan')
     expect(ctx.tools.getAll(agent).map(tool => tool.name).sort()).toEqual([
       'chain_apply', 'chain_cancel', 'chain_compile', 'chain_list', 'chain_read', 'chain_run',
@@ -108,11 +108,11 @@ describe('@hua/tool-chains', () => {
     expect(await invoke(agent, 'chain_run', { ...input, chain: 'shots_compile', idempotencyKey: 'unpriced' }))
       .toMatchObject({ isError: true, error: { info: { code: 'HUA_CHAIN_ESTIMATE_UNAVAILABLE' } } })
     expect(approve).not.toHaveBeenCalled()
-    expect(ctx.jobs.start).not.toHaveBeenCalled()
+    expect(startJob).not.toHaveBeenCalled()
   })
 
   it('同一份分镜的模型补写单独报价，拒批零派发，批准后走已绑定的七链 job', async () => {
-    const { ctx, documents, openAgent, invoke } = await createChainToolHost({ local: 'priced' })
+    const { ctx, documents, openAgent, invoke, startJob } = await createChainToolHost({ local: 'priced' })
     const agent = await openAgent('paid-plan')
     const canvas = ctx.canvas.create({ title: '补写' })
     ctx.canvas.bindSession(canvas.id, agent.session.id)
@@ -145,7 +145,7 @@ describe('@hua/tool-chains', () => {
     })
     expect(approve).toHaveBeenCalledTimes(2)
     expect(run).toHaveBeenCalledOnce()
-    expect(ctx.jobs.start).toHaveBeenCalledOnce()
+    expect(startJob).toHaveBeenCalledOnce()
     await vi.waitFor(() => {
       const paid = ctx.chains.findByKey({ kind: 'canvas', id: canvas.id }, 'paid')
       expect(paid && ctx.chains.outcome(paid.id)).toMatchObject({
