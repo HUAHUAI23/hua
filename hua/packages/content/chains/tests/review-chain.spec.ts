@@ -35,7 +35,7 @@ async function setup(
     start(spec: JobSpec) {
       const id = brandString<JobId>('job-review')
       const handle = spec.run({ id, append() {}, updateProgress() {} })
-      void handle.done.then(() => done.resolve(undefined))
+      void handle.done.then(() => { done.resolve(undefined) })
       return id
     },
   })
@@ -213,8 +213,8 @@ it('无依据却给出偏差和建议，修复耗尽后不发布前一镜的报�
   const { outcome } = await host.run(host.plan, [a, b], [first, unsupported, unsupported])
   expect(outcome).toMatchObject({
     status: 'failed', errorCode: 'HUA_CHAIN_OUTPUT_INVALID', usage: { metrics: { calls: 3 } },
-    diagnostics: expect.arrayContaining([expect.objectContaining({ code: 'REVIEW_EVIDENCE_MISMATCH', shotId: b })]),
   })
+  expect(outcome?.diagnostics).toContainEqual(expect.objectContaining({ code: 'REVIEW_EVIDENCE_MISMATCH', shotId: b }))
   expect(outcome).not.toHaveProperty('candidate')
 })
 
