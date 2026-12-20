@@ -9,6 +9,7 @@ import {
   applyEdgeChanges,
   applyNodeChanges,
   getNodesBounds,
+  Position,
   getViewportForBounds,
   type Connection,
   type EdgeChange,
@@ -24,7 +25,7 @@ import type { CanvasNode, EdgeInit, MediaSlotName, ModelKey, SelectedOutput } fr
 import { newNodeId } from '@hua/ids'
 import type { CanvasId, EdgeId, MediaObjectId, NodeId } from '@hua/ids'
 import { AGENT_HIGHLIGHT_DURATION_MS, isAgentOrigin } from './agent-badge.tsx'
-import { CanvasEdgeProvider, canvasEdgeTypes } from './canvas-edges.tsx'
+import { CanvasEdgeProvider, ConnectionPreview, canvasEdgeTypes } from './canvas-edges.tsx'
 import {
   downstreamEdge,
   isCanvasEdgeIncompatible,
@@ -195,6 +196,7 @@ export const CANVAS_ADD_MENU_KINDS = ['image_generation', 'video_generation', 'l
 export type CanvasAddMenuKind = (typeof CANVAS_ADD_MENU_KINDS)[number]
 
 interface ConnectionDrop {
+  line: Pick<React.ComponentProps<typeof ConnectionPreview>, 'fromX' | 'fromY' | 'fromPosition' | 'toX' | 'toY'>
   sourceId: string
   sourceHandle: string | null
   previewId: NodeId
@@ -1531,7 +1533,7 @@ export function Surface({
     window.clearTimeout(dropTimer.current)
   }, [canvasId])
   const handleConnectEnd = useCallback<OnConnectEnd>((event, state) => {
-    if (disabled || !state.fromNode || state.fromHandle?.type !== 'source' || state.toNode || state.isValid) return
+    if (disabled || !state.from || !state.fromPosition || !state.fromNode || state.fromHandle?.type !== 'source' || state.toNode || state.isValid) return
     const client = 'changedTouches' in event ? event.changedTouches[0] : event
     const rect = area.current?.getBoundingClientRect()
     if (!client || !rect) return
@@ -1540,7 +1542,11 @@ export function Surface({
     if (!area.current?.contains(hit) || !isEmptyPaneTarget(hit)) return
     const point = flowPoint(clientX, clientY)
     if (!point) return
-    const drop = { sourceId: state.fromNode.id, sourceHandle: state.fromHandle.id ?? null, previewId: newNodeId() }
+    const line = {
+      fromX: state.from.x, fromY: state.from.y, fromPosition: state.fromPosition,
+      toX: clientX - rect.left, toY: clientY - rect.top,
+    }
+    const drop = { line, sourceId: state.fromNode.id, sourceHandle: state.fromHandle.id ?? null, previewId: newNodeId() }
     if (!CANVAS_ADD_MENU_KINDS.some(kind => edgeForDrop(drop, kind))) return
     const layout = addMenuLayout({ x: clientX - rect.left, y: clientY - rect.top }, rect)
     const anchorY = clientY - rect.top
@@ -1612,13 +1618,18 @@ export function Surface({
     event.preventDefault()
     items[next]?.focus()
   }
+  const focusedEdges = useMemo(() => {
+    const ids = new Set<string>(selectedNodes.map(node => node.id))
+    return new Set(projectedGraph?.edges.filter(edge => edge.selected || ids.has(edge.source) || ids.has(edge.target)).map(edge => edge.id))
+  }, [projectedGraph, selectedNodes])
   const edgeContext = useMemo(
     () => ({
       t,
       disabled,
+      focusedEdges,
       ...(hasDisconnectAction ? { onDisconnect: (edgeId: EdgeId) => { void handleDisconnectEdge(edgeId) } } : {}),
     }),
-    [disabled, handleDisconnectEdge, hasDisconnectAction, t],
+    [disabled, focusedEdges, handleDisconnectEdge, hasDisconnectAction, t],
   )
   const mapBounds = mapOpen && overview ? getNodesBounds(visibleProjectedNodes) : undefined
   function ownsShortcut(target: EventTarget | null) {
@@ -1689,6 +1700,7 @@ export function Surface({
     {projectedGraph && nodeContext && <CanvasNodeProvider value={nodeContext}>
       <CanvasEdgeProvider value={edgeContext}>
         <ReactFlow<Card, CanvasFlowEdge> defaultViewport={initial} nodes={overview ? [] : projectedGraph.nodes} edges={overview ? [] : projectedGraph.edges}
+          connectionLineComponent={ConnectionPreview}
           nodeTypes={nodeTypes} edgeTypes={canvasEdgeTypes} minZoom={0.01} maxZoom={3} onlyRenderVisibleElements={performancePolicy.onlyRenderVisibleElements}
           nodesConnectable={!disabled && hasConnectAction}
           elevateNodesOnSelect={false}
@@ -1714,6 +1726,9 @@ export function Surface({
         </ReactFlow>
       </CanvasEdgeProvider>
     </CanvasNodeProvider>}
+    {addMenu?.drop && <svg aria-hidden="true" className={css.floatingLine}>
+      <ConnectionPreview {...addMenu.drop.line} toPosition={Position.Left} connectionStatus={null} />
+    </svg>}
     {addMenu && <div ref={menuRef} className={`${css.contextMenu} ${css.addMenu}`} role="menu" aria-label={t('newNode')}
       data-canvas-add-menu="true" onKeyDown={moveAddMenuFocus}
       style={{ left: addMenu.left, top: addMenu.top, transform: addMenu.above ? 'translateY(-100%)' : undefined, width: addMenu.width, maxHeight: addMenu.maxHeight }}>

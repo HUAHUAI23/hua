@@ -1,7 +1,35 @@
-.surface { position: absolute; inset: 0; color: var(--dsw-alias-label-primary); overflow: hidden; }
+.surface {
+  --ink: var(--dsw-alias-label-primary);
+  --muted-ink: var(--dsw-alias-label-secondary);
+  --canvas: light-dark(#f7f6f3, #121211);
+  --invalid: color-mix(in oklch, var(--dsw-alias-state-error-primary, #dc2626) 86%, var(--ink));
+  position: absolute;
+  inset: 0;
+  color: var(--ink);
+  background: var(--canvas);
+  overflow: hidden;
+}
+.surface [class~="react-flow"] {
+  --xy-background-color: var(--canvas);
+  --xy-background-pattern-color: transparent;
+}
+.surface [class~="react-flow__selection"] {
+  background: color-mix(in oklch, var(--ink) 4%, transparent);
+  border: 1px solid color-mix(in oklch, var(--ink) 18%, transparent);
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--dsw-alias-bg-base) 58%, transparent),
+    0 12px 28px -24px color-mix(in oklch, var(--ink) 18%, transparent);
+}
+.surface [class~="react-flow__nodesselection-rect"] {
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--ink) 20%, transparent),
+    0 14px 30px -26px color-mix(in oklch, var(--ink) 18%, transparent);
+}
 .card, .controls, .entry, .notice { background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 12px; box-shadow: 0 3px 14px #0001; }
 .card { position: relative; box-sizing: border-box; width: 100%; height: 100%; padding: 16px; overflow: hidden; text-align: start; white-space: pre-wrap; overflow-wrap: anywhere; transition: border-color 180ms ease, box-shadow 260ms ease; }
-.card[data-selected=true] { outline: 2px solid var(--dsw-alias-border-selected, #6686bd); }
+.card[data-selected=true] { outline: 1px solid var(--ink); box-shadow: none; }
 .nodeShell[data-agent-highlighted=true] .card,
 .card[data-agent-highlighted=true] {
   border-color: var(--dsw-alias-brand-primary, var(--dsw-alias-button-primary-fill));
@@ -1377,33 +1405,42 @@
 .selectionBar[data-image-selected=true] .selectionSummary { display: none; }
 
 /* Connection slot handles */
-.surface .nodeHandle, .nodeHandle {
-  width: 10px;
-  height: 10px;
-  border-radius: 999px;
+.surface .nodeHandle {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--muted-ink);
   background: var(--dsw-alias-bg-base);
-  border: 2px solid var(--dsw-alias-border-l3);
-  transition: transform 140ms ease, border-color 140ms ease, background-color 140ms ease;
+  border: 1.5px solid color-mix(in oklch, var(--muted-ink) 62%, transparent);
+  box-shadow: 0 10px 22px -14px color-mix(in oklch, var(--ink) 42%, transparent);
+  transition: box-shadow 140ms ease, border-color 140ms ease;
 }
-.surface .nodeHandleMedia, .nodeHandleMedia {
-  border-color: var(--dsw-alias-brand-primary, #3b82f6);
+.nodeHandle[class~="react-flow__handle-left"] { left: -18px; }
+.nodeHandle[class~="react-flow__handle-right"] { right: -18px; }
+.nodeHandle::before, .nodeHandle::after {
+  content: "";
+  position: absolute;
+  width: 10px;
+  height: 1.5px;
+  background: currentColor;
+  pointer-events: none;
 }
-.surface .nodeHandleContinuation, .nodeHandleContinuation {
-  border-color: var(--dsw-alias-state-warning-primary, #d97706);
-  background: color-mix(in srgb, var(--dsw-alias-state-warning-primary, #d97706) 18%, var(--dsw-alias-bg-base));
+.nodeHandle::after { transform: rotate(90deg); }
+.surface:has([class~="connectingfrom"]) .nodeHandle:not([data-unsupported]),
+.surface .nodeHandle:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+  box-shadow: 0 4px 12px -4px color-mix(in oklch, var(--ink) 24%, transparent),
+    0 0 0 5px color-mix(in oklch, var(--ink) 8%, transparent);
 }
-.surface .nodeHandleReference, .nodeHandleReference {
-  border-color: var(--dsw-alias-label-caption, #64748b);
-  border-style: dashed;
+.surface .nodeHandle[data-unsupported],
+.surface .nodeHandle[class~="connectingto"]:not([class~="valid"]) {
+  border-color: var(--invalid);
+  color: var(--invalid);
 }
-.nodeHandleUnsupported {
-  border-color: var(--dsw-alias-state-error-primary, #dc2626);
-  border-style: dashed;
-  background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 14%, var(--dsw-alias-bg-base));
-}
-.surface .nodeHandle:hover, .nodeHandle:hover {
-  transform: scale(1.2);
-}
+.nodeHandle:not(:hover, [class~="connectingto"], [class~="connectingfrom"]) > span { visibility: hidden; }
 .handleTagLeft, .handleTagRight {
   position: absolute;
   top: 50%;
@@ -1420,74 +1457,34 @@
   border: 1px solid var(--dsw-alias-border-l3);
   box-shadow: 0 1px 4px #0001;
 }
-.handleTagLeft {
-  right: 14px;
-}
-.handleTagRight {
-  left: 14px;
-}
-.handleTagLeft[data-edge-kind=media], .handleTagRight[data-edge-kind=media] {
-  border-color: color-mix(in srgb, var(--dsw-alias-brand-primary, #3b82f6) 45%, var(--dsw-alias-border-l3));
-  color: var(--dsw-alias-brand-text, #2563eb);
-}
-.handleTagLeft[data-edge-kind=continuation], .handleTagRight[data-edge-kind=continuation] {
-  border-color: color-mix(in srgb, var(--dsw-alias-state-warning-primary, #d97706) 55%, var(--dsw-alias-border-l3));
-  color: var(--dsw-alias-state-warning-primary, #b45309);
-}
-.handleTagLeft[data-edge-kind=reference], .handleTagRight[data-edge-kind=reference] {
-  border-style: dashed;
-  color: var(--dsw-alias-label-caption, #64748b);
-}
-.handleTagLeft[data-unsupported=true], .handleTagRight[data-unsupported=true] {
-  border-style: dashed;
-  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 60%, var(--dsw-alias-border-l3));
-  background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 10%, var(--dsw-alias-bg-base));
-  color: var(--dsw-alias-state-error-primary, #b91c1c);
-}
+.handleTagLeft { right: 26px; }
+.handleTagRight { left: 26px; }
+.handleTagLeft[data-unsupported=true], .handleTagRight[data-unsupported=true] { color: var(--invalid); }
 
-/* Canvas edges: media (solid primary), continuation (dashed amber), reference (dotted muted) */
-.edgeGroup {
-  cursor: pointer;
+.edgeGroup { transition: opacity 200ms ease; }
+.edgeGroup[data-muted=true] { opacity: .14; }
+.edgeHitArea { cursor: pointer; pointer-events: stroke; }
+.surface .edgeGroup .edgePath {
+  stroke: light-dark(#c7c5c1, #615d59);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  transition: stroke 200ms ease, stroke-width 200ms ease;
 }
-.edgeHitArea {
-  pointer-events: stroke;
+.surface .edgeGroup[data-edge-kind=media] .edgePath { stroke: light-dark(#9b9a97, #78736f); }
+.edgeGroup[data-edge-kind=continuation] .edgePath { stroke-dasharray: 6 4; }
+.surface .edgeGroup[data-active=true] .edgePath { stroke: var(--ink); stroke-width: 2.8; }
+.surface .edgeGroup[data-incompatible=true] .edgePath { stroke: var(--invalid); stroke-dasharray: 4 4; }
+.edgeFlow {
+  pointer-events: none;
+  stroke: var(--dsw-alias-bg-base);
+  stroke-dasharray: 6 18;
+  stroke-linecap: round;
+  stroke-width: 3.2;
 }
-.surface .edgeGroup .edgePathMedia, .edgePathMedia {
-  stroke: var(--dsw-alias-brand-primary, #3b82f6);
-  stroke-width: 2.25px;
-  transition: stroke-width 140ms ease, stroke 140ms ease;
-}
-.surface .edgeGroup[data-active=true] .edgePathMedia, .edgeGroup[data-active=true] .edgePathMedia {
-  stroke-width: 3.25px;
-}
-.surface .edgeGroup .edgePathContinuation, .edgePathContinuation {
-  stroke: var(--dsw-alias-state-warning-primary, #d97706);
-  stroke-width: 2.5px;
-  stroke-dasharray: 8 4;
-  transition: stroke-width 140ms ease, stroke 140ms ease;
-}
-.surface .edgeGroup[data-active=true] .edgePathContinuation, .edgeGroup[data-active=true] .edgePathContinuation {
-  stroke-width: 3.5px;
-}
-.surface .edgeGroup .edgePathReference, .edgePathReference {
-  stroke: var(--dsw-alias-label-caption, #64748b);
-  stroke-width: 1.75px;
-  stroke-dasharray: 3 4;
-  transition: stroke-width 140ms ease, stroke 140ms ease;
-}
-.surface .edgeGroup[data-active=true] .edgePathReference, .edgeGroup[data-active=true] .edgePathReference {
-  stroke: var(--dsw-alias-label-secondary, #475569);
-  stroke-width: 2.5px;
-}
-.edgePathIncompatible {
-  stroke: var(--dsw-alias-state-error-primary, #dc2626);
-  stroke-width: 2px;
-  stroke-dasharray: 5 4;
-  transition: stroke-width 140ms ease, stroke 140ms ease;
-}
-.edgeGroup[data-active=true] .edgePathIncompatible {
-  stroke-width: 3px;
-}
+.floatingLine { position: absolute; inset: 0; pointer-events: none; overflow: visible; z-index: 5; }
+.connectionShadow { stroke: color-mix(in oklch, var(--ink) 10%, transparent); stroke-width: 8; }
+.connectionCore { stroke: var(--ink); stroke-width: 2.4; stroke-dasharray: 6 6; }
+.connectionCore[data-invalid=true] { stroke: var(--invalid); }
 .edgeLabel {
   position: absolute;
   pointer-events: all;
@@ -1496,26 +1493,14 @@
   align-items: center;
   gap: 4px;
   padding: 2px 7px;
-  border-radius: 999px;
+  border-radius: 6px;
   font-size: 11px;
   line-height: 1.3;
-  font-weight: 600;
+  color: var(--muted-ink);
+  font-weight: 500;
   background: var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-base));
   border: 1px solid var(--dsw-alias-border-l3);
   box-shadow: 0 2px 8px #0002;
-}
-.edgeBadgeMedia {
-  border-color: color-mix(in srgb, var(--dsw-alias-brand-primary, #3b82f6) 55%, var(--dsw-alias-border-l3));
-  color: var(--dsw-alias-brand-text, #2563eb);
-}
-.edgeBadgeContinuation {
-  border-color: color-mix(in srgb, var(--dsw-alias-state-warning-primary, #d97706) 65%, var(--dsw-alias-border-l3));
-  background: color-mix(in srgb, var(--dsw-alias-state-warning-primary, #d97706) 12%, var(--dsw-alias-bg-base));
-  color: var(--dsw-alias-state-warning-primary, #b45309);
-}
-.edgeBadgeReference {
-  border-style: dashed;
-  color: var(--dsw-alias-label-secondary, #475569);
 }
 .edgeBadgeIncompatible {
   border-style: dashed;
@@ -1526,23 +1511,23 @@
 .edgeLabelText {
   white-space: nowrap;
 }
-.edgeDisconnectButton {
+.surface .edgeDisconnectButton {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 0;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 14%, transparent);
+  border-radius: 6px;
+  background: transparent;
   color: var(--dsw-alias-state-error-primary, #dc2626);
   font-size: 12px;
   line-height: 1;
   font-weight: 700;
   cursor: pointer;
 }
-.edgeDisconnectButton:hover {
+.surface .edgeDisconnectButton:hover {
   background: var(--dsw-alias-state-error-primary, #dc2626);
   color: var(--dsw-alias-label-primary-inverted, #fff);
 }

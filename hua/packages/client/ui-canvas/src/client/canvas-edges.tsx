@@ -3,16 +3,37 @@
  * Interaction details (hover/selected disconnect button and continuation badge) follow mina MediaEdge.
  */
 
-import { createContext, memo, useCallback, useContext, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
-import { BaseEdge, EdgeLabelRenderer, getBezierPath, type EdgeProps, type EdgeTypes } from '@xyflow/react'
+import { createContext, memo, useCallback, useContext, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
+import { BaseEdge, EdgeLabelRenderer, getBezierPath, type ConnectionLineComponentProps, type EdgeProps, type EdgeTypes } from '@xyflow/react'
 import type { MediaSlotName } from '@hua/contracts'
 import type { EdgeId } from '@hua/ids'
 import type { CanvasEdgeKind, CanvasFlowEdge } from './connection-policy.ts'
 import type { CanvasTranslate } from './node-registry.ts'
 import css from './surface.module.css'
 
+function route(input: Parameters<typeof getBezierPath>[0]) {
+  const dx = input.targetX - input.sourceX
+  const vertical = Math.abs(input.targetY - input.sourceY) > Math.abs(dx) * 1.45
+  return getBezierPath({ ...input, curvature: vertical ? 0.24 : dx < 130 ? 0.2 : 0.32 })
+}
+
+/** Keep the same path when the pointer is released over blank canvas. */
+export function ConnectionPreview({
+  fromX, fromY, fromPosition, toX, toY, toPosition, connectionStatus,
+}: Pick<ConnectionLineComponentProps, 'fromX' | 'fromY' | 'fromPosition' | 'toX' | 'toY' | 'toPosition' | 'connectionStatus'>) {
+  const [path] = route({
+    sourceX: fromX, sourceY: fromY, sourcePosition: fromPosition,
+    targetX: toX, targetY: toY, targetPosition: toPosition,
+  })
+  return <g fill="none" strokeLinecap="round" strokeLinejoin="round">
+    <path d={path} className={css.connectionShadow} />
+    <path d={path} className={css.connectionCore} data-invalid={connectionStatus === 'invalid'} />
+  </g>
+}
+
 /** Shared edge interaction context provided by Surface to custom React Flow edges. */
 export interface CanvasEdgeContextValue {
+  readonly focusedEdges?: ReadonlySet<string>
   readonly t: CanvasTranslate
   readonly onDisconnect?: ((edgeId: EdgeId) => void) | undefined
   readonly disabled?: boolean | undefined
@@ -55,7 +76,16 @@ const SharedCanvasEdge = memo(function SharedCanvasEdge({
 }: SharedEdgeRenderProps) {
   const ctx = useContext(CanvasEdgeContext)
   const [hovered, setHovered] = useState(false)
-  const [edgePath, labelX, labelY] = getBezierPath({
+  const hideTimer = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(hideTimer.current), [])
+  function enter() {
+    window.clearTimeout(hideTimer.current)
+    setHovered(true)
+  }
+  function leave() {
+    hideTimer.current = window.setTimeout(() => setHovered(false), 70)
+  }
+  const [edgePath, labelX, labelY] = route({
     sourceX,
     sourceY,
     sourcePosition,
@@ -66,7 +96,8 @@ const SharedCanvasEdge = memo(function SharedCanvasEdge({
 
   const edge = data?.edge
   const incompatible = data?.incompatible === true
-  const active = (selected ?? false) || hovered
+  const flowing = Boolean(selected || ctx?.focusedEdges?.has(id))
+  const active = flowing || hovered
   const showLabel = kind === 'continuation' || incompatible || active
 
   const labelText = (() => {
@@ -89,22 +120,6 @@ const SharedCanvasEdge = memo(function SharedCanvasEdge({
     if (edgeId) ctx.onDisconnect(edgeId)
   }, [ctx, edge?.id])
 
-  const pathClass = incompatible
-    ? css.edgePathIncompatible
-    : kind === 'continuation'
-      ? css.edgePathContinuation
-      : kind === 'reference'
-        ? css.edgePathReference
-        : css.edgePathMedia
-
-  const badgeClass = incompatible
-    ? css.edgeBadgeIncompatible
-    : kind === 'continuation'
-      ? css.edgeBadgeContinuation
-      : kind === 'reference'
-        ? css.edgeBadgeReference
-        : css.edgeBadgeMedia
-
   return (
     <>
       <g
@@ -113,37 +128,40 @@ const SharedCanvasEdge = memo(function SharedCanvasEdge({
         data-edge-kind={kind}
         data-edge-slot={edge?.kind === 'media' ? edge.targetSlot : undefined}
         data-incompatible={incompatible ? 'true' : undefined}
+        data-flowing={flowing}
+        data-muted={Boolean(ctx?.focusedEdges?.size && !active)}
         data-active={active ? 'true' : 'false'}
-        onMouseEnter={() => { setHovered(true) }}
-        onMouseLeave={() => { setHovered(false) }}
+        onMouseEnter={enter}
+        onMouseLeave={leave}
       >
         <BaseEdge
           id={id}
           path={edgePath}
-          interactionWidth={20}
-          className={pathClass}
+          interactionWidth={26}
+          className={css.edgePath}
           {...(markerEnd ? { markerEnd } : {})}
         />
+        {flowing && <path d={edgePath} fill="none" className={css.edgeFlow} />}
         <path
           d={edgePath}
           fill="none"
           stroke="transparent"
-          strokeWidth={20}
+          strokeWidth={28}
           className={css.edgeHitArea}
         />
       </g>
       {showLabel && (
         <EdgeLabelRenderer>
           <div
-            className={`${css.edgeLabel} ${badgeClass} nodrag nopan`}
+            className={`${css.edgeLabel} ${incompatible ? css.edgeBadgeIncompatible : ''} nodrag nopan`}
             data-edge-label-id={id}
             data-edge-kind={kind}
             data-incompatible={incompatible ? 'true' : undefined}
             style={{
               transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
             }}
-            onMouseEnter={() => { setHovered(true) }}
-            onMouseLeave={() => { setHovered(false) }}
+            onMouseEnter={enter}
+            onMouseLeave={leave}
           >
             <span className={css.edgeLabelText}>{labelText}</span>
             {(active || incompatible) && ctx?.onDisconnect && !ctx.disabled && (

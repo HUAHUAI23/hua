@@ -204,13 +204,6 @@ function resolveHandleTitle(
   return label
 }
 
-function handleClassName(spec: HandleSpec): string {
-  if (spec.unsupported) return `${css.nodeHandle} ${css.nodeHandleUnsupported}`
-  if (spec.edgeKind === 'continuation') return `${css.nodeHandle} ${css.nodeHandleContinuation}`
-  if (spec.edgeKind === 'reference') return `${css.nodeHandle} ${css.nodeHandleReference}`
-  return `${css.nodeHandle} ${css.nodeHandleMedia}`
-}
-
 function renderNodeHandles(
   handles: readonly HandleSpec[],
   node: CanvasNode,
@@ -233,7 +226,7 @@ function renderNodeHandles(
         position={spec.position}
         isConnectable={!spec.unsupported}
         style={style}
-        className={handleClassName(spec)}
+        className={css.nodeHandle}
         title={label}
         aria-label={label ?? spec.id}
         data-handle-id={spec.id}
