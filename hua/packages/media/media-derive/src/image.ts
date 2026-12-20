@@ -71,7 +71,8 @@ export class ImageRuntime {
     this.launcher = launcher
   }
 
-  async dispose() {
+  /** Resolves after all queued and running image jobs have settled. */
+  async dispose(): Promise<void> {
     this.lifetime.abort()
     await Promise.allSettled(this.pending)
   }
