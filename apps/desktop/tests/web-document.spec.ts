@@ -96,7 +96,10 @@ it('removes only legacy Host authentication cookies for the Host hostname', asyn
 it('fails an outstanding forwarded request when the Host dies', async () => {
   const lifetime = new AbortController()
   vi.stubGlobal('fetch', (_url: URL, init: RequestInit) => new Promise((_resolve, reject) => {
-    init.signal?.addEventListener('abort', () => { reject(init.signal?.reason) }, { once: true })
+    init.signal?.addEventListener('abort', () => {
+      const reason: unknown = init.signal?.reason
+      reject(reason instanceof Error ? reason : new Error('Unexpected abort reason', { cause: reason }))
+    }, { once: true })
   }))
   const request = new Request('dsh-app://app/api/read')
   const pending = forwardWebRequest(request, 'http://127.0.0.1:1234/', 'session=owned', lifetime.signal)
