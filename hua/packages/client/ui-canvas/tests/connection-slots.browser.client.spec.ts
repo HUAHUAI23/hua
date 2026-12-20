@@ -421,8 +421,7 @@ createRoot(document.getElementById('root')).render(
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         if (req.url === '/' || req.url === '/index.html') {
-          res.setHeader('Content-Type', 'text/html; charset=utf-8')
-          res.end(`<!doctype html>
+          const rawHtml = `<!doctype html>
 <html>
   <head>
     <meta charset="utf-8" />
@@ -450,7 +449,11 @@ createRoot(document.getElementById('root')).render(
     <div id="root"></div>
     <script type="module" src="${VIRTUAL_ENTRY_ID}"></script>
   </body>
-</html>`)
+</html>`
+          void server.transformIndexHtml(req.url, rawHtml).then(html => {
+            res.setHeader('Content-Type', 'text/html; charset=utf-8')
+            res.end(html)
+          }, next)
           return
         }
         next()
@@ -524,7 +527,7 @@ describe('UI-CANVAS-3d browser interaction & screenshot verification', () => {
         `[data-node-id="${ids.uploadId}"] [data-handle-id="output"]`,
         `[data-node-id="${ids.shot1Id}"] [data-handle-id="firstFrame"]`,
       )
-      await page.waitForSelector('[data-edge-kind="media"]', { timeout: 5_000 })
+      await page.waitForSelector('g[data-edge-id][data-edge-kind="media"]', { timeout: 5_000 })
 
       // 2. Create reference edge: text[output] -> shot1[reference]
       await dragHandleToHandle(
@@ -532,7 +535,7 @@ describe('UI-CANVAS-3d browser interaction & screenshot verification', () => {
         `[data-node-id="${ids.textId}"] [data-handle-id="output"]`,
         `[data-node-id="${ids.shot1Id}"] [data-handle-id="reference"]`,
       )
-      await page.waitForSelector('[data-edge-kind="reference"]', { timeout: 5_000 })
+      await page.waitForSelector('g[data-edge-id][data-edge-kind="reference"]', { timeout: 5_000 })
 
       // 3. Create continuation edge: shot1[continuation] -> shot2[firstFrame]
       await dragHandleToHandle(
@@ -540,7 +543,7 @@ describe('UI-CANVAS-3d browser interaction & screenshot verification', () => {
         `[data-node-id="${ids.shot1Id}"] [data-handle-id="continuation"]`,
         `[data-node-id="${ids.shot2Id}"] [data-handle-id="firstFrame"]`,
       )
-      await page.waitForSelector('[data-edge-kind="continuation"]', { timeout: 5_000 })
+      await page.waitForSelector('g[data-edge-id][data-edge-kind="continuation"]', { timeout: 5_000 })
 
       // Verify shot2's firstFrame handle reflects continuation occupancy (1/1)
       const shot2FirstFrameLabel = await page.evaluate((shot2Id: string) => {
@@ -589,7 +592,7 @@ describe('UI-CANVAS-3d browser interaction & screenshot verification', () => {
       await page.evaluate(() => new Promise<void>(resolveCheck => {
         const start = Date.now()
         const poll = () => {
-          if (!document.querySelector('[data-edge-kind="continuation"]') || Date.now() - start > 3_000) {
+          if (!document.querySelector('g[data-edge-id][data-edge-kind="continuation"]') || Date.now() - start > 3_000) {
             resolveCheck()
             return
           }
@@ -699,7 +702,7 @@ describe('UI-CANVAS-3d browser interaction & screenshot verification', () => {
         `[data-node-id="${ids.uploadId}"] [data-handle-id="output"]`,
         `[data-node-id="${ids.shot1Id}"] [data-handle-id="referenceImages"]`,
       )
-      await page.waitForSelector('[data-edge-kind="media"][data-edge-slot="referenceImages"]', { timeout: 5_000 })
+      await page.waitForSelector('g[data-edge-id][data-edge-kind="media"][data-edge-slot="referenceImages"]', { timeout: 5_000 })
 
       await page.evaluate((shot1Id: string) => {
         (window as unknown as {
@@ -707,7 +710,7 @@ describe('UI-CANVAS-3d browser interaction & screenshot verification', () => {
         }).__huaConnectionFixture.switchNodeModel(shot1Id, 'video/frames-only')
       }, ids.shot1Id)
 
-      await page.waitForSelector('[data-edge-kind="media"][data-edge-slot="referenceImages"][data-incompatible="true"]', { timeout: 5_000 })
+      await page.waitForSelector('g[data-edge-id][data-edge-kind="media"][data-edge-slot="referenceImages"][data-incompatible="true"]', { timeout: 5_000 })
       const unsupportedHandlePresent = await page.evaluate((shot1Id: string) => {
         const handle = document.querySelector(`[data-node-id="${shot1Id}"] [data-handle-id="referenceImages"]`)
         return handle?.getAttribute('data-unsupported') === 'true'
@@ -735,7 +738,7 @@ describe('UI-CANVAS-3d browser interaction & screenshot verification', () => {
       await page.evaluate((shot1Id: string) => new Promise<void>(resolveCheck => {
         const start = Date.now()
         const poll = () => {
-          const edgeGone = !document.querySelector('[data-edge-kind="media"][data-edge-slot="referenceImages"]')
+          const edgeGone = !document.querySelector('g[data-edge-id][data-edge-kind="media"][data-edge-slot="referenceImages"]')
           const handleGone = !document.querySelector(`[data-node-id="${shot1Id}"] [data-handle-id="referenceImages"]`)
           if ((edgeGone && handleGone) || Date.now() - start > 3_000) {
             resolveCheck()
@@ -756,7 +759,7 @@ describe('UI-CANVAS-3d browser interaction & screenshot verification', () => {
         return {
           disconnectCount: fixture.disconnectCalls.length,
           refSlot: fixture.getNodeMediaSlots(shot1Id).referenceImages,
-          edgeExists: Boolean(document.querySelector('[data-edge-kind="media"][data-edge-slot="referenceImages"]')),
+          edgeExists: Boolean(document.querySelector('g[data-edge-id][data-edge-kind="media"][data-edge-slot="referenceImages"]')),
           handleExists: Boolean(document.querySelector(`[data-node-id="${shot1Id}"] [data-handle-id="referenceImages"]`)),
         }
       }, ids.shot1Id)
