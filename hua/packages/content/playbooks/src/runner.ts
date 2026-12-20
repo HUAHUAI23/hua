@@ -1,7 +1,7 @@
 /** 持久化的单步写作报价冻结与幂等启动服务：先在 SQLite 占位再派发 screenplay 链。 */
 import { isDeepStrictEqual } from 'node:util'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { ChainError, type ChainOutcome, type ChainRun, type Chains, type DocumentReceipt, type PlaybookChains } from '@hua/chains'
+import { ChainError, type ChainOutcome, type ChainRun, type Chains, type ChainSettledEvent, type DocumentReceipt, type PlaybookChains } from '@hua/chains'
 import type { TaskInitiator } from '@hua/contracts'
 import { uuidv7 } from '@hua/ids'
 import { createPlaybookCatalogCore, type PlaybookCatalogOptions } from './catalog.ts'
@@ -11,7 +11,7 @@ import { sameBasis } from './history.ts'
 import { locate } from './positions.ts'
 import { isActiveRunState, mapRunError, quoteStep, runIdempotencyKey, samePosition } from './step-request.ts'
 import {
-  findActiveRun, findRunById, findRunByRequest, insertQueuedRun, toRunView, updateRunState,
+  findActiveRun, findRunById, findRunByRequest, insertQueuedRun, recoveryIds, toRunView, updateRunState,
   type RunRuntimeMeta, type StoredScriptRun,
 } from './stored-runs.ts'
 import type { Quote, QuoteId, RunId, RunState, RunView, Step } from './types.ts'
@@ -31,6 +31,8 @@ export interface PlaybookRunnerOptions extends PlaybookCatalogOptions {
   readonly origin: () => TaskInitiator
   /** CHN job 的 Host 所有者。 */
   readonly owner?: Parameters<PlaybookChains['run']>[2]
+  /** 仅由独占冷启动的 Host 在 CHN 完成恢复后启用，普通连接不抢占正在派发的运行。 */
+  readonly recoverOnStart?: boolean
   /** 已提交运行状态变更后的观察器。 */
   readonly onRun?: (event: PlaybookRunEvent) => void
 }
@@ -179,7 +181,10 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     }
   }
 
-  function reconcile(runId: RunId, cancel = false): RunView {
+  type Trigger = 'manual' | 'cancel' | 'startup' | Pick<ChainSettledEvent, 'scope' | 'runId'>
+
+  function reconcile(runId: RunId, trigger: Trigger = 'manual'): RunView {
+    const cancel = trigger === 'cancel'
     const { run, scope } = authorizedRun(runId)
     if (!isActiveRunState(run.state)) return runView(run)
     if (cancel && run.state === 'awaiting_checkpoint') return runView(run)
@@ -198,10 +203,15 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       const missingChain = run.chainRunId && cause instanceof ChainError && cause.code === 'HUA_CHAIN_RUN_NOT_FOUND'
       const error = mapRunError(cause)
       if (error.code === 'HUA_PLY_NOT_FOUND' && !missingChain) throw error
+      if (run.state === 'queued' && trigger !== 'startup') return runView(run)
+      return runView(uncertain(run))
     }
+    if (typeof trigger === 'object' && chain?.id !== trigger.runId) return runView(run)
     if (!chain) {
-      // 另一连接可能刚提交占位，还未派发。按键未找到链时不能抢先改写占位。
-      if (run.state === 'queued' && !run.chainRunId) return runView(run)
+      if (run.state === 'queued' && !run.chainRunId) {
+        if (trigger !== 'startup') return runView(run)
+        if (!run.dispatchStarted) return runView(updateRun(run, 'interrupted', { errorCode: 'HUA_PLY_CHAIN_FAILED' }))
+      }
       return runView(uncertain(run))
     }
     if (chain.application !== 'playbook' || chain.chain !== 'screenplay'
@@ -339,10 +349,35 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     return catalog.read(run.scriptId, run.position)
   }
 
+  function recover(event?: Pick<ChainSettledEvent, 'scope' | 'runId'>): void {
+    let ids: RunId[]
+    try {
+      ids = storage(() => database.read(db => recoveryIds(db, event)))
+    } catch (cause) {
+      if (!event) throw cause
+      options.logger?.warn('Playbook notification lookup failed', { code: mapRunError(cause).code })
+      return
+    }
+    for (const id of ids) {
+      try {
+        reconcile(id, event ?? 'startup')
+      } catch (cause) {
+        const error = mapRunError(cause)
+        if (error.code !== 'HUA_PLY_NOT_FOUND') {
+          options.logger?.warn('Playbook reconciliation failed', { runId: id, code: error.code })
+        }
+      }
+    }
+  }
+
+  options.ctx.on('hua/chains/settled', recover)
+  options.ctx.on('hua/chains/applied', recover)
+  if (options.recoverOnStart) recover()
+
   return {
     ...catalog,
     reconcile: id => reconcile(id),
-    cancel: id => reconcile(id, true),
+    cancel: id => reconcile(id, 'cancel'),
     decide,
     estimate(step) {
       const prepared = prepareStep(step)
@@ -436,11 +471,16 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       dispatching.add(queued.id)
       try {
         emitRun(queued)
-        const work = storage(() => database.read(db => script(db, step.scriptId)))
-        if (work.active?.view.id !== queued.id || work.active.view.state !== 'queued') {
-          throw new PlaybookError('HUA_PLY_BUSY', { scriptId: step.scriptId, runId: queued.id })
-        }
-        work.checkQuote(locate(work.slots, step), quote)
+        storage(() => database.transaction(db => {
+          const work = script(db, step.scriptId)
+          if (work.active?.view.id !== queued.id || work.active.view.state !== 'queued') {
+            throw new PlaybookError('HUA_PLY_BUSY', { scriptId: step.scriptId, runId: queued.id })
+          }
+          work.checkQuote(locate(work.slots, step), quote)
+          const result = db.run(`UPDATE script_runs SET dispatch_started=1
+            WHERE id=? AND state='queued' AND dispatch_started=0`, [queued.id])
+          if (result.changes !== 1) throw new PlaybookError('HUA_PLY_BUSY', { runId: queued.id })
+        }))
         chain = options.playbookChains.run(
           queued.id,
           { ...request, idempotencyKey: runIdempotencyKey(queued.id) },
@@ -517,7 +557,8 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       }
       rememberMeta(queued.id, { step: quote.step, jobId: chain.jobId })
       emitRun(persisted)
-      return runView(persisted)
+      // 快速完成时终态通知可能早于链 ID 的登记。
+      return chain.status === 'succeeded' ? reconcile(queued.id) : runView(persisted)
     },
   }
 }

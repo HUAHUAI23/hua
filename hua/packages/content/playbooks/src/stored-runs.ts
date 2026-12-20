@@ -1,6 +1,6 @@
 /** 读写本机 script_runs 表，确保同作品同请求 ID 幂等且至多存在一个活动运行。 */
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { ChainErrorCode, ChainRun, ChainRunId, DocumentTarget } from '@hua/chains'
+import type { ChainSettledEvent, ChainErrorCode, ChainRun, ChainRunId, DocumentTarget } from '@hua/chains'
 import { DocumentIdSchema } from '@hua/contracts'
 import type { SqliteRow, SqliteSession } from '@hua/db'
 import type { CostEstimate } from '@hua/generation'
@@ -49,6 +49,7 @@ const rowSchema = z.strictObject({
   inputs_json: z.string(),
   target_json: z.string(),
   state: stateSchema,
+  dispatch_started: z.literal([0, 1]),
   chain_run_id: chainRunIdSchema.nullable(),
   checkpoint_id: checkpointIdSchema.nullable(),
   error_code: errorCodeSchema.nullable(),
@@ -65,6 +66,7 @@ export interface StoredScriptRun {
   readonly materials: readonly Material[]
   readonly target: DocumentTarget
   readonly state: RunState
+  readonly dispatchStarted: boolean
   readonly chainRunId: ChainRunId | null
   readonly checkpointId: CheckpointId | null
   readonly errorCode: PlaybookErrorCode | null
@@ -100,6 +102,7 @@ export function parseStoredRun(raw: SqliteRow): StoredScriptRun {
     materials,
     target,
     state: row.state,
+    dispatchStarted: row.dispatch_started === 1,
     chainRunId: row.chain_run_id,
     checkpointId: row.checkpoint_id,
     errorCode: row.error_code,
@@ -166,6 +169,18 @@ export function findActiveRun(db: SqliteSession, scriptId: ScriptId): StoredScri
 }
 
 /**
+ * @param db - Host 的读取会话。
+ * @param event - 有通知时仅查询同域对应的链及尚未登记链 ID 的运行。
+ * @returns 需要逐条授权、核对的工作台运行标识。
+ */
+export function recoveryIds(db: SqliteSession, event?: Pick<ChainSettledEvent, 'scope' | 'runId'>): RunId[] {
+  const filter = event ? 'AND s.scope_kind=? AND s.scope_id=? AND (r.chain_run_id=? OR r.chain_run_id IS NULL)' : ''
+  return db.all(`SELECT r.id FROM script_runs r JOIN scripts s ON s.id=r.script_id
+    WHERE s.deleted_at IS NULL AND r.state IN ('queued','running','awaiting_checkpoint','applying','unknown') ${filter}`,
+  event ? [event.scope.kind, event.scope.id, event.runId] : []).map(row => runIdSchema.parse(row.id))
+}
+
+/**
  * 在事务内以 `queued` 状态登记一条新运行记录，锁定输入材料、目标和请求摘要。
  * @param db - 已持有写锁的 SQLite 事务会话。
  * @param entry - 待落库的新运行标识、作品、请求键、冻结报价与时间戳。
@@ -192,8 +207,8 @@ export function insertQueuedRun(
   const targetJson = JSON.stringify(targetSchema.parse(quote.target))
   db.run(`INSERT INTO script_runs (
     id, created_at, updated_at, script_id, request_id, request_hash, expected_revision,
-    position_json, inputs_json, target_json, state
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued')`, [
+    position_json, inputs_json, target_json, state, dispatch_started
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0)`, [
     id, now, now, scriptId, requestId, quote.requestDigest, expectedRevision,
     positionJson, inputsJson, targetJson,
   ])
@@ -240,6 +255,7 @@ export function updateRunState(db: SqliteSession, id: RunId, patch: RunStatePatc
     where.push(`state IN (${patch.fromStates.map(() => '?').join(', ')})`)
     params.push(...patch.fromStates)
   }
+  if (patch.state === 'interrupted' && !patch.chainRunId) where.push('dispatch_started=0')
   const result = db.run(`UPDATE script_runs SET ${sets.join(', ')} WHERE ${where.join(' AND ')}`, params)
   if (Number(result.changes) !== 1) throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
   const updated = findRunById(db, id)

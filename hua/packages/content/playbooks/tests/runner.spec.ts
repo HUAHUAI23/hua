@@ -181,7 +181,8 @@ function setup(options: { method?: MethodDefinition; episodes?: readonly { episo
   const approvedSpy = vi.fn<(quote: Quote) => boolean>(() => policy.approved)
   const onRun = vi.fn<(event: PlaybookRunEvent) => void>()
 
-  const makeRunner = (connection = database) => createPlaybookRunner({
+  const makeRunner = (connection = database, recoverOnStart = false) => createPlaybookRunner({
+    recoverOnStart,
     ctx,
     database: connection,
     documents,
@@ -526,6 +527,70 @@ describe('持久单步写作运行与候选决策', () => {
     expect(makeRunner().reconcile(started.id).state).toBe('cancelled')
     expect(cancel).toHaveBeenCalledTimes(1)
     expect(runner.read(work.id).activeRun).toBeNull()
+  })
+
+  it('冷启动只释放确认未派发的占位，已跨过派发标记但查不到链时冻结', () => {
+    const { database, runner, work, runSpy, execute, makeRunner } = setup()
+    const step = stepOf(work)
+    const quote = runner.estimate(step)
+    const first = reqId()
+    database.transaction(db => {
+      db.exec("CREATE TRIGGER stop_dispatch BEFORE UPDATE ON script_runs BEGIN SELECT RAISE(ABORT, 'offline'); END")
+    })
+    expect(() => runner.run(step, quote.id, first)).toThrow(plyError('HUA_PLY_STORAGE_FAILED'))
+    expect(runSpy).not.toHaveBeenCalled()
+    database.transaction(db => { db.exec('DROP TRIGGER stop_dispatch') })
+    const resumed = makeRunner(database, true)
+    expect(resumed.read(work.id).activeRun).toBeNull()
+    expect(resumed.run(step, quote.id, first).state).toBe('interrupted')
+
+    const second = reqId()
+    const secondQuote = resumed.estimate(step)
+    database.transaction(db => {
+      db.exec("CREATE TRIGGER stop_state BEFORE UPDATE OF state ON script_runs BEGIN SELECT RAISE(ABORT, 'offline'); END")
+    })
+    runSpy.mockImplementationOnce(() => { throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN') })
+    expect(() => resumed.run(step, secondQuote.id, second)).toThrow(plyError('HUA_PLY_OUTCOME_UNKNOWN'))
+    database.transaction(db => { db.exec('DROP TRIGGER stop_state') })
+    const recovered = makeRunner(database, true)
+    expect(recovered.run(step, secondQuote.id, second)).toMatchObject({ state: 'unknown', errorCode: 'HUA_PLY_OUTCOME_UNKNOWN' })
+    expect(() => recovered.estimate(step)).toThrow(plyError('HUA_PLY_BUSY'))
+    expect(runSpy).toHaveBeenCalledTimes(1)
+    expect(execute).not.toHaveBeenCalled()
+  })
+
+  it('终态通知按域回查，忽略载荷中的状态，重复或迟到通知不推进第二次', async () => {
+    const { ctx, runner, work, chains, otherScope, onRun, applySpy, runSpy } = setup()
+    const step = stepOf(work)
+    const started = runner.run(step, runner.estimate(step).id, reqId())
+    const runId = started.chainRunId!
+    await vi.waitFor(() => { expect(chains.outcome(runId)?.status).toBe('succeeded') })
+    const event = { runId, seq: 3, state: 'cancelled', scope: work.scope } as const
+    const get = vi.spyOn(chains, 'get')
+    ctx.emit('hua/chains/settled', { ...event, scope: otherScope })
+    expect(get).not.toHaveBeenCalled()
+    ctx.emit('hua/chains/settled', event)
+    ctx.emit('hua/chains/settled', event)
+    expect(runner.read(work.id).activeRun?.state).toBe('awaiting_checkpoint')
+    runner.decide(step, started.id, 'reject')
+    ctx.emit('hua/chains/settled', event)
+    expect(onRun.mock.calls.map(([e]) => e.state)).toEqual(['queued', 'running', 'awaiting_checkpoint', 'rejected'])
+    expect(applySpy).not.toHaveBeenCalled()
+    expect(runSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('CHN 取消同步通知重入时仅提交一次取消终态', () => {
+    const { ctx, runner, work, chains, onRun } = setup()
+    const step = stepOf(work)
+    const started = runner.run(step, runner.estimate(step).id, reqId())
+    const cancel = chains.cancel
+    vi.spyOn(chains, 'cancel').mockImplementationOnce(id => {
+      const stopped = cancel(id)
+      ctx.emit('hua/chains/settled', { runId: id, scope: work.scope, seq: stopped.seq, state: 'cancelled' })
+      return stopped
+    })
+    expect(runner.cancel(started.id).state).toBe('cancelled')
+    expect(onRun.mock.calls.map(([e]) => e.state)).toEqual(['queued', 'running', 'cancelled'])
   })
 
   it('按已登记的链运行 ID 核对时记录缺失，持久化 unknown 并保留活动名额', () => {
@@ -1025,7 +1090,7 @@ describe('持久单步写作运行与候选决策', () => {
     database.transaction(db => { db.run("UPDATE script_runs SET state='failed' WHERE id=?", [chainLost.id]) })
     const quote5 = runner.estimate(step)
     database.transaction(db => {
-      db.exec("CREATE TRIGGER fail_run_update BEFORE UPDATE ON script_runs BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+      db.exec("CREATE TRIGGER fail_run_update BEFORE UPDATE OF state ON script_runs BEGIN SELECT RAISE(ABORT, 'disk full'); END")
     })
     expect(() => runner.run(step, quote5.id, reqId())).toThrow(plyError('HUA_PLY_OUTCOME_UNKNOWN'))
     const queued = runner.read(work.id).activeRun
@@ -1034,7 +1099,7 @@ describe('持久单步写作运行与候选决策', () => {
     database.transaction(db => { db.exec('DROP TRIGGER fail_run_update') })
 
     const find = vi.spyOn(chains, 'findByKey')
-    const resumed = makeRunner().reconcile(queued!.id)
+    const resumed = makeRunner(database, true).read(work.id).activeRun!
     expect(find).toHaveBeenCalledExactlyOnceWith(work.scope, `ply:${queued!.id}`)
     expect(resumed).toMatchObject({ id: queued!.id, state: 'running' })
     expect(resumed.chainRunId).toBeDefined()

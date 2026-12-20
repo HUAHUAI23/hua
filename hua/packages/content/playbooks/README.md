@@ -26,9 +26,15 @@ fake 在追加检查点时增加作品修订。请求重放与决定重放先核
 
 ## 本机存储
 
-Host 加载 `@hua/playbooks` 插件后通过 `ctx.huaDb` 登记 `playbooks` 迁移 1 和迁移 2。方法快照、作品、检查点分别通过 `writeSyncable` 写入 `script_methods`、`scripts`、`script_checkpoints`，对应的 outbox 实体为 `script_method`、`script`、`script_checkpoint`。作品只能引用同域方法。全剧位置的 `episode_no` 为 0，检查点只引用 DOC 版本，父记录必须在同作品同位置。墓碑仍保留序号。
+Host 加载 `@hua/playbooks` 插件后通过 `ctx.huaDb` 登记 `playbooks` 迁移 1–3。方法快照、作品、检查点分别通过 `writeSyncable` 写入 `script_methods`、`scripts`、`script_checkpoints`，对应的 outbox 实体为 `script_method`、`script`、`script_checkpoint`。作品只能引用同域方法。全剧位置的 `episode_no` 为 0，检查点只引用 DOC 版本，父记录必须在同作品同位置。墓碑仍保留序号。
 
-`script_runs` 仅存本机。每部作品仅允许一条处于 `queued`、`running`、`awaiting_checkpoint`、`applying` 或 `unknown` 的记录，运行记录在迁移 2 中持久化原始 `expectedRevision`。采纳时在同一事务中写入检查点、递增作品 `revision` 并更新运行回执，备份修订 `rev` 由数据库独立维护。Host 使用 `createPlaybookCatalog` 实现方法发布、详情与分页查询，作品创建、读取和列表，以及手改确认与交接；使用 `createPlaybookRunner` 接入单步 `estimate`、`run`、`cancel`、`reconcile` 与 `decide`，并在 `read` 中恢复本机活动运行。估价将方法指令、按全剧优先再按集号升序排列的承接材料（移植自 `reference/mina/apps/api/src/modules/screenwriting/engine/step-runner.ts` 的 `stableReferenceOrder`）、写入目标与 `chains.estimate` 费用上限冻结为规范摘要；启动先核对作用域、同键幂等记录、未漂移报价与 Host 审批，在 SQLite `BEGIN IMMEDIATE` 事务中登记 `queued` 占位并发出通知复核后再调用 `PlaybookChains.run`，同键并发只派发一次，异参、旧报价、输入漂移与未授权零调用。启动时同一实例同步对账只返回当前占位。其他连接或重启后按幂等键核对未登记链运行 ID 的占位，查不到链时保留 `queued`，以便启动方继续派发。已登记链运行 ID 的记录缺失时仍冻结为 `unknown`。`cancel`、`reconcile` 与 `decide` 在判断运行状态前均复核所属作品的访问权限，撤权后统一返回 `HUA_PLY_NOT_FOUND`。`reconcile` 只读 CHN 运行与回执，成功候选经依据复核后进入待审。采纳执行期间显示 `applying`。返回结果不明或重启后，SQLite 保留 `applying`，作品视图、同请求重放和未能确认回执的对账均返回 `unknown` 与 `HUA_PLY_OUTCOME_UNKNOWN`。工作台提供 `reconcile`，直到核实唯一文档回执并补记检查点。采纳先原子登记 `applying`，通知返回后再次核对权限、作品修订、当前运行、目标与直接和间接依据。写前复核失败时恢复待审并返回原错误，读取恢复后可重新采纳或拒绝。复核通过后由 `PlaybookChains.apply` 写入 DOC 并在 SQLite 同步记录检查点与运行回执；拒绝只结束运行而保留既有稿件。结果不明或落库失败时保持活动名额冻结等待核对，后续决定可幂等重放。
+`script_runs` 仅存本机。每部作品仅允许一条处于 `queued`、`running`、`awaiting_checkpoint`、`applying` 或 `unknown` 的记录，运行记录在迁移 2 中持久化原始 `expectedRevision`。采纳时在同一事务中写入检查点、递增作品 `revision` 并更新运行回执，备份修订 `rev` 由数据库独立维护。Host 使用 `createPlaybookCatalog` 实现方法发布、详情与分页查询，作品创建、读取和列表，以及手改确认与交接；使用 `createPlaybookRunner` 接入单步 `estimate`、`run`、`cancel`、`reconcile` 与 `decide`，并在 `read` 中恢复本机活动运行。估价将方法指令、按全剧优先再按集号升序排列的承接材料（移植自 `reference/mina/apps/api/src/modules/screenwriting/engine/step-runner.ts` 的 `stableReferenceOrder`）、写入目标与 `chains.estimate` 费用上限冻结为规范摘要；启动先核对作用域、同键幂等记录、未漂移报价与 Host 审批，在 SQLite `BEGIN IMMEDIATE` 事务中登记 `queued` 占位并发出通知复核后再调用 `PlaybookChains.run`，同键并发只派发一次，异参、旧报价、输入漂移与未授权零调用。普通连接核对其他连接刚登记的占位时，按键查不到链就保留 `queued`，以便启动方继续派发。已登记链运行 ID 的记录缺失时仍冻结为 `unknown`。`cancel`、`reconcile` 与 `decide` 在判断运行状态前均复核所属作品的访问权限，撤权后统一返回 `HUA_PLY_NOT_FOUND`。`reconcile` 只读 CHN 运行与回执，成功候选经依据复核后进入待审。采纳执行期间显示 `applying`。返回结果不明或重启后，SQLite 保留 `applying`，作品视图、同请求重放和未能确认回执的对账均返回 `unknown` 与 `HUA_PLY_OUTCOME_UNKNOWN`。工作台提供 `reconcile`，直到核实唯一文档回执并补记检查点。采纳先原子登记 `applying`，通知返回后再次核对权限、作品修订、当前运行、目标与直接和间接依据。写前复核失败时恢复待审并返回原错误，读取恢复后可重新采纳或拒绝。复核通过后由 `PlaybookChains.apply` 写入 DOC 并在 SQLite 同步记录检查点与运行回执；拒绝只结束运行而保留既有稿件。结果不明或落库失败时保持活动名额冻结等待核对，后续决定可幂等重放。
+
+### 取消和重启
+
+Host 在 CHN 恢复运行和应用回执后，以 `recoverOnStart: true` 创建独占冷启动的 `createPlaybookRunner` 实例。它订阅 `hua/chains/settled` 和 `hua/chains/applied`，并对有权访问的活动运行逐一执行与手动核对相同的只读查询。普通连接默认只订阅通知。通知只按域和链 ID 触发回查，状态以 CHN 持久记录为准。
+
+迁移 3 给本机 `script_runs` 增加 `dispatch_started`。新占位为 0，派发前复核通过的事务将它置为 1。冷启动时仅在按域和原键确认无链、占位仍为 0 时记为中断。旧记录默认为 1，查不到链时冻结为未知。核对期间不调用 `run` 或 `apply`。
 
 取消只转交给同域仍在运行的工作台剧本链。CHN 首个持久终态决定结果，成功的候选保留待审。排队、采纳中和未知状态拒绝取消。取消响应丢失时冻结名额，核对不重发取消。
 

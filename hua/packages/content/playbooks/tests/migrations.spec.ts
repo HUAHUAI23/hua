@@ -78,12 +78,12 @@ it('reopens the migrated database with the accepted version, local receipt and o
   onTestFinished(() => { reopened.close() })
   reopened.registerMigrations('playbooks', playbooks.PLAYBOOK_MIGRATIONS)
   reopened.read(db => {
-    expect(db.all("SELECT version FROM hua_migrations WHERE module = 'playbooks'")).toEqual([{ version: 1 }, { version: 2 }])
+    expect(db.all("SELECT version FROM hua_migrations WHERE module = 'playbooks'")).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }])
     const common = { deleted_at: null, origin_device_id: reopened.deviceId }
     expect(db.get('SELECT * FROM script_methods')).toMatchObject({ ...method, ...common, rev: 1 })
     expect(db.get('SELECT * FROM scripts')).toMatchObject({ ...script, ...common, revision: 2, rev: 2 })
     expect(db.get('SELECT * FROM script_checkpoints')).toMatchObject({ ...checkpoint, ...common, rev: 1 })
-    expect(db.get('SELECT * FROM script_runs')).toMatchObject({ id: runId, state: 'adopted', checkpoint_id: checkpoint.id })
+    expect(db.get('SELECT * FROM script_runs')).toMatchObject({ id: runId, state: 'adopted', checkpoint_id: checkpoint.id, dispatch_started: 1 })
   })
   expect(outbox(reopened)).toEqual([
     { entity_type: 'script_method', entity_id: method.id, rev: 1, op: 'upsert' },
