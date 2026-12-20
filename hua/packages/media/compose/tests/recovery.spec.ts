@@ -25,7 +25,7 @@ vi.mock(import('node:fs/promises'), async original => {
 
 const agent = TaskInitiatorSchema.parse({ author: 'agent', sessionId: 'compose-session', callId: 'call' })
 
-async function setup(service?: Ffmpeg) {
+async function setup(service?: Ffmpeg, orphan?: string) {
   const home = await sandbox()
   vi.stubEnv('HUA_HOME', home)
   const root = join(home, 'tmp', 'compose')
@@ -72,10 +72,11 @@ async function setup(service?: Ffmpeg) {
     })
     ctx.effect(() => () => { tasks.dispose() })
     ctx.provide('localTasks', tasks)
-    await ctx.plugin(Compose, {}).await()
-    return { ctx, tasks, compose: ctx.compose }
+    const composePlugin = await ctx.plugin(Compose, {}).await()
+    return { ctx, tasks, composePlugin, compose: ctx.compose }
   }
 
+  if (orphan) await mkdir(join(root, orphan, '1'), { recursive: true })
   const host = await boot()
   const source = join(home, 'source.mp4')
   if (service) await service.run(['-f', 'lavfi', '-i', 'color=s=320x180:d=4', '-c:v', 'h264', source])
@@ -89,6 +90,13 @@ async function setup(service?: Ffmpeg) {
   const receipts = () => current!.huaDb.read(db => db.all('SELECT task_id,state FROM local_task_deliveries'))
   return { ...host, boot, submit, refs, receipts, root, settled, imports, projectId, owner, video, edl, key, run }
 }
+
+it('首次启动先迁移 CMP，跳过没有合成记录的工作目录', async () => {
+  const orphan = uuidv7()
+  const { root, ctx } = await setup(undefined, orphan)
+  expect(existsSync(join(root, orphan, '1'))).toBe(true)
+  expect(ctx.huaDb.read(db => db.all('SELECT * FROM compose_jobs'))).toEqual([])
+})
 
 it('排队重启在调度前恢复输入权限，成功后再次启动不重复发布', async () => {
   const { ctx, submit, projectId, video, owner, refs, receipts, boot, settled, imports, root, edl, key } = await setup()
@@ -259,7 +267,7 @@ it.skipIf(process.platform === 'win32')('恢复时终止本代次的常驻命令
 })
 
 it.skipIf(process.platform === 'win32')('仅命令行匹配时不杀进程，不清理或结算未确认退出的任务', async () => {
-  const { ctx, tasks, submit, projectId, refs, receipts, settled, root, video } = await setup()
+  const { ctx, tasks, composePlugin, submit, projectId, refs, receipts, settled, root, video } = await setup()
   const { taskId } = await submit()
   tasks.claim(projectId, taskId)
   const directory = await createWorkspace(root, { taskId, generation: 1 })
@@ -270,6 +278,7 @@ it.skipIf(process.platform === 'win32')('仅命令行匹配时不杀进程，不
   })
   try {
     await vi.waitFor(() => { expect(existsSync(part)).toBe(true) }, { timeout: 5000 })
+    await composePlugin.dispose()
     await expect(Compose.apply(ctx, { recoveryProbeTimeoutMs: 1000 })).rejects.toMatchObject({
       code: 'HUA_COMPOSE_PERSISTENCE_FAILED',
     })

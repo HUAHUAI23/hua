@@ -76,8 +76,18 @@ function view(task: LocalTask, duration: unknown): ComposeView {
  * @param executor - 负责执行清单与结算输出的 Host 实现。
  */
 export function providePersistentCompose(ctx: Context, options: ComposePreflightOptions, executor: ComposeExecutor): void {
-  const { huaDb, localTasks, mediaStore } = ctx
+  preparePersistentCompose(ctx)(options, executor)
+}
+
+/** 先应用迁移，返回的启动函数须等旧工作目录恢复完毕后再调用。 */
+export function preparePersistentCompose(ctx: Context) {
+  const { huaDb } = ctx
   ctx.effect(() => huaDb.registerMigrations('compose', COMPOSE_MIGRATIONS), 'compose migrations')
+  return (options: ComposePreflightOptions, executor: ComposeExecutor) => activateCompose(ctx, options, executor)
+}
+
+function activateCompose(ctx: Context, options: ComposePreflightOptions, executor: ComposeExecutor) {
+  const { huaDb, localTasks, mediaStore } = ctx
   ctx.effect(() => mediaStore.registerOwnerKind(ownerKind, 'local'), 'compose media owner')
   ctx.effect(() => mediaStore.registerOwnerScope(ownerKind, id => {
     const row = huaDb.read(db => db.get('SELECT project_id FROM compose_jobs WHERE task_id=?', [id]))
@@ -85,11 +95,16 @@ export function providePersistentCompose(ctx: Context, options: ComposePreflight
   }), 'compose media project scope')
   // TSK 注册执行器时同步结算中断任务，随后调度排队任务。
   huaDb.transaction(db => {
-    const pending = db.all(`SELECT i.task_id, i.media_id FROM compose_job_inputs i
-      JOIN local_tasks t ON t.task_id=i.task_id WHERE t.status IN ('queued','running')`)
-    for (const row of pending) {
-      const owner = { kind: ownerKind, id: ComposeTaskIdSchema.parse(row.task_id), role: 'input' }
-      mediaStore.ref(MediaObjectIdSchema.parse(row.media_id), owner, db)
+    const jobs = db.all(`SELECT task_id, project_id FROM compose_jobs
+      WHERE task_id IN (SELECT task_id FROM compose_job_inputs)`)
+    for (const row of jobs) {
+      const id = ComposeTaskIdSchema.parse(row.task_id)
+      const task = localTasks.get(ProjectIdSchema.parse(row.project_id), id)
+      if (task.status !== 'queued' && task.status !== 'running') continue
+      const owner = { kind: ownerKind, id, role: 'input' }
+      for (const input of db.all('SELECT media_id FROM compose_job_inputs WHERE task_id=?', [id])) {
+        mediaStore.ref(MediaObjectIdSchema.parse(input.media_id), owner, db)
+      }
     }
   })
   ctx.effect(() => localTasks.registerExecutor('compose', {

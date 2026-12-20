@@ -6,7 +6,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { ComposeError, type ComposeTaskId } from './contract.ts'
 import { createPersistentComposeExecutor, type ComposeRenderOptions } from './execute.ts'
 import { projectComposeMedia } from './media.ts'
-import { providePersistentCompose } from './persistent.ts'
+import { preparePersistentCompose } from './persistent.ts'
 import { resolveComposeConfig, type ComposeConfig } from './preflight.ts'
 import { recoverWorkspaces, removeWorkspace } from './workspace.ts'
 
@@ -36,6 +36,7 @@ export async function apply(ctx: Context, config: Partial<ComposeConfig> = {}): 
       return bavail * bsize
     },
   }
+  const start = preparePersistentCompose(ctx)
   await recoverWorkspaces(ctx, workRoot, resolved)
   const pending = new Set<Promise<void>>()
   ctx.effect(() => async () => { await Promise.all(pending) }, 'compose workspace cleanup')
@@ -48,5 +49,5 @@ export async function apply(ctx: Context, config: Partial<ComposeConfig> = {}): 
     }).finally(() => { pending.delete(cleanup) })
     pending.add(cleanup)
   })
-  providePersistentCompose(ctx, options, createPersistentComposeExecutor(options, mediaStore))
+  start(options, createPersistentComposeExecutor(options, mediaStore))
 }
