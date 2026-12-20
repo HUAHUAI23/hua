@@ -175,6 +175,7 @@ function registerCanvas(ctx: Context): void {
     createCanvas: (title) => ctx.remote.canvas.create({ title }).then(unwrap),
     ensureMainSession: (canvasId) => ctx.remote.canvasLayout.ensureMainSession({ canvasId }).then(unwrap),
     sessions: ctx.sessions.list,
+    get blocks() { return ctx.get('conversation')?.blocks },
     selectPreset: async (sessionId, preset) => {
       const result = await ctx.remote.agentPresets.select(sessionId, preset)
       if (!result.ok) return result.error.code === 'agent-preset/locked' ? 'locked' : 'presetError'

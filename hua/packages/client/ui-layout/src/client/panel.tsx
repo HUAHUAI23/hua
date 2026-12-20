@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import type { SubmitEvent } from 'react'
 import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionReference, ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { ReferenceInsert } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { ComposerBlocks, ReferenceInsert } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { CanvasMeta } from '@hua/canvas/types'
 import type { CanvasId, NodeId } from '@hua/ids'
@@ -56,6 +56,7 @@ export type CanvasNodeReferenceResult =
 
 /** Client actions that coordinate the Canvas service and Session Controller. */
 export interface CanvasPanelInjected {
+  readonly blocks?: ComposerBlocks | undefined
   readonly sessions?: ISessions['list']
   readonly selectPreset?: (id: SessionId, preset: string) => Promise<'locked' | 'presetError' | undefined>
   readonly onNavigate: (listener: (focus: CanvasFocus) => void) => () => void
@@ -763,9 +764,20 @@ function BoundPreset({ sessions, id, actions, t }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<'locked' | 'presetError'>()
   const change = useCallback((next: string) => {
+    const blocks = actions.blocks
+    if (!blocks || blocks.storeFor(id).getSnapshot()) {
+      setError('presetError')
+      return
+    }
+    const block = { reason: t('loading') }
+    blocks.set(id, block)
     setBusy(true)
-    void select(actions, id, next).then(setError).finally(() => setBusy(false))
-  }, [actions, id])
+    setError(undefined)
+    void select(actions, id, next).then(setError).finally(() => {
+      if (blocks.storeFor(id).getSnapshot() === block) blocks.set(id, undefined)
+      setBusy(false)
+    })
+  }, [actions, id, t])
   if (!summary || (value !== 'hua-general' && value !== 'hua-director')) return null
   return <div className={css.preset}>
     <Picker t={t} value={value} disabled={busy || !summary.blank} change={change} />

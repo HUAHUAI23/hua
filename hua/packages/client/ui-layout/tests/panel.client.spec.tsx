@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { act, fireEvent } from '@testing-library/react'
-import { SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
+import { apply, inject } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import { SlotTestRuntime, stubConfigForm, syncedConfig } from '@deepseek-ai/dsh-client-test-runtime'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { newCanvasId, newNodeId } from '@hua/ids'
@@ -9,6 +10,80 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import type {} from '../src/client/index.ts'
 import { CanvasHome, type CanvasPanelInjected } from '../src/client/panel.tsx'
 import { en, zh } from '../src/client/locales.ts'
+
+it.each(['Enter', 'Send'])('keeps the draft through a failed switch and allows %s only after confirmation', async trigger => {
+  Range.prototype.getBoundingClientRect = () => new DOMRect()
+  onTestFinished(() => { Reflect.deleteProperty(Range.prototype, 'getBoundingClientRect') })
+  Object.defineProperty(document, 'fonts', { configurable: true, value: new EventTarget() })
+  onTestFinished(() => { Reflect.deleteProperty(document, 'fonts') })
+  const runtime = await SlotTestRuntime.create()
+  onTestFinished(() => runtime.dispose())
+  const sessionId = SessionId('blank-canvas')
+  const prompt = vi.fn<import('@deepseek-ai/dsh-api-session-controller/client').ISession['prompt']>(async () => ({ ok: true, value: { accepted: true } } as const))
+  await runtime.sessions.add({ id: sessionId, summary: { blank: true, projectionValues: { agentPreset: 'hua-general' } }, session: { prompt } })
+  const locale = new LocaleRuntime(runtime.ctx)
+  runtime.ctx.provide('locale', locale)
+  runtime.slots.installLocale(locale)
+  runtime.ctx.effect(() => locale.register('huaCanvas', { en, zh }), 'canvas test locale')
+  runtime.ctx.provide('configForms', {
+    developerTools: { enabled: { getSnapshot: () => false, subscribe: () => vi.fn() } },
+    get: () => stubConfigForm().scope,
+  } as never)
+  runtime.ctx.provide('uiWorkspace', { openSession: vi.fn() } as never)
+  const id = newCanvasId()
+  const first = Promise.withResolvers<'presetError'>()
+  const retry = Promise.withResolvers<undefined>()
+  const selectPreset = vi.fn<NonNullable<CanvasPanelInjected['selectPreset']>>()
+    .mockReturnValueOnce(first.promise).mockReturnValueOnce(retry.promise)
+  await runtime.root.declare({ main: { kind: 'keyed', scope: 'root' } }, ({ renderSlot }) =>
+    renderSlot('main', {}, { entryKey: 'hua-canvas' }))
+  await runtime.mount({ inject: [...inject], apply }, syncedConfig({ busyEnter: 'queue', maxConcurrentFileUploads: 2 }))
+  const actions: CanvasPanelInjected = {
+    onNavigate: () => vi.fn(), onReset: () => vi.fn(),
+    sessions: runtime.sessions.list, selectPreset, blocks: runtime.ctx.conversation.blocks,
+    saveView: async () => {},
+    listCanvases: async () => ({ views: [], items: [{ id, title: 'Bound', createdAt: 0, updatedAt: 0, sessionId }] }),
+    createCanvas: async () => ({ id }),
+    ensureMainSession: async () => ({ sessionId }),
+    retain: target => runtime.sessions.retain(target, { source: 'huaCanvas', facets: { conversation: true } }),
+    openConversation: vi.fn(), collapseNavigation: () => vi.fn(),
+  }
+  runtime.slots.register({
+    name: 'main', key: 'hua-canvas', locale: 'huaCanvas',
+    children: { 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
+    inject: (): { actions: CanvasPanelInjected } => ({ actions }),
+  }, CanvasHome)
+  runtime.slots.register({ name: 'hua.canvas.surface' }, () => null)
+  runtime.slots.register({ name: 'hua.canvas.conversation' }, ({ renderFactorySlot }) => renderFactorySlot('conversation.content', {
+    variant: 'embedded', phase: 'active', hero: false, onWorkspaceSelected: async () => {},
+  }))
+  const view = runtime.renderRoot()
+  fireEvent.click(await view.findByText('Bound'))
+  const picker = await view.findByRole('combobox')
+  const input = runtime.ctx.conversation.input.for(runtime.sessions.scope(sessionId)!)
+  await act(async () => { input.setDraft('Keep this draft') })
+  const editor = view.container.querySelector('[data-composer-input]')!
+  const send = view.getByRole('button', { name: /Send message|发送消息/ })
+  expect(send).toHaveProperty('disabled', false)
+  const choose = () => fireEvent.change(picker, { target: { value: 'hua-director' } })
+  choose()
+  expect(send).toHaveProperty('disabled', true)
+  fireEvent.click(send)
+  fireEvent.keyDown(editor, { key: 'Enter', code: 'Enter' })
+  await act(async () => { first.resolve('presetError') })
+  await view.findByText(/Check the assistant installation|无法切换助手/)
+  expect(prompt).not.toHaveBeenCalled()
+  expect(input.state.getSnapshot().draft).toBe('Keep this draft')
+  expect(editor.textContent).toContain('Keep this draft')
+  choose()
+  expect(send).toHaveProperty('disabled', true)
+  await act(async () => { retry.resolve(undefined) })
+  expect(send).toHaveProperty('disabled', false)
+  if (trigger === 'Enter') fireEvent.keyDown(editor, { key: 'Enter', code: 'Enter' })
+  else fireEvent.click(send)
+  await vi.waitFor(() => expect(prompt).toHaveBeenCalledOnce())
+  expect(prompt.mock.calls[0]?.[0]).toEqual([{ type: 'text', text: 'Keep this draft' }])
+})
 
 it.each(['hua-general', 'hua-director'])('retains the first draft on failure and restores the locked %s session', async preset => {
   const runtime = await SlotTestRuntime.create()
