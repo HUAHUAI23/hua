@@ -1208,7 +1208,12 @@ it('SQLite 采纳提交后订阅收到作品、检查点和运行，回滚与重
   for (const table of ['script_methods', 'scripts', 'script_checkpoints']) {
     database.registerBackupTable({ table, entityType: table.slice(0, -1) })
   }
-  const catalog = createPlaybookCatalog({ ctx, database, documents, canAccess: item => item.id === scope.id })
+  const changed = vi.fn()
+  const checkpoint = vi.fn()
+  const catalog = createPlaybookCatalog({
+    ctx, database, documents, canAccess: item => item.id === scope.id,
+    onChanged: changed, onCheckpoint: checkpoint,
+  })
   Object.assign(harness.service, catalog)
   const abort = new AbortController()
   onTestFinished(() => { abort.abort() })
@@ -1217,6 +1222,8 @@ it('SQLite 采纳提交后订阅收到作品、检查点和运行，回滚与重
   expect(await readNextFrame(iterator)).toMatchObject({ kind: 'reset' })
   const { work, method } = harness.createScriptInScope(scope)
   const scriptId = work.id
+  changed.mockClear()
+  checkpoint.mockClear()
   expect(await readNextFrame(iterator)).toMatchObject({ kind: 'changed', event: { methodId: method.id } })
   expect(await readNextFrame(iterator)).toMatchObject({ kind: 'changed', event: { scriptId, revision: 1 } })
   const runId = brandString<RunView['id']>(uuidv7())
@@ -1240,6 +1247,12 @@ it('SQLite 采纳提交后订阅收到作品、检查点和运行，回滚与重
       kind: 'document', runId: chainRunId, documentId: draft.id, version: 1,
     })
   }
+  expect(() => {
+    catalog.commitAdoption({ scriptId, expectedRevision: 0 }, runId, {
+      kind: 'document', runId: chainRunId, documentId: draft.id, version: 1,
+    })
+  }).toThrow(expect.objectContaining({ code: 'HUA_PLY_REVISION_CONFLICT' }))
+  expect(catalog.read(scriptId)).toMatchObject({ revision: 1, checkpoints: [] })
   expect(commit).toThrow(expect.objectContaining({ code: 'HUA_PLY_STORAGE_FAILED' }))
   expect(catalog.read(scriptId)).toMatchObject({ revision: 1, checkpoints: [] })
   database.transaction(db => {
@@ -1250,7 +1263,16 @@ it('SQLite 采纳提交后订阅收到作品、检查点和运行，回滚与重
     revision: 2, checkpoints: [{ kind: 'adopt', runId, documentId: draft.id }],
   })
   expect(catalog.list(scope).items[0]?.progress.completed).toBe(1)
-  expect(commit).toThrow(expect.objectContaining({ code: 'HUA_PLY_REVISION_CONFLICT' }))
+  const outboxCount = database.read(db => db.all('SELECT entity_type FROM cloud_outbox').length)
+  expect(commit).not.toThrow()
+  expect(database.read(db => db.all('SELECT entity_type FROM cloud_outbox'))).toHaveLength(outboxCount)
+  expect(() => {
+    catalog.commitAdoption({ scriptId, expectedRevision: 1 }, runId, {
+      kind: 'document', runId: chainRunId, documentId: draft.id, version: 2,
+    })
+  }).toThrow(expect.objectContaining({ code: 'HUA_PLY_REQUEST_CONFLICT' }))
+  expect(changed).toHaveBeenCalledTimes(1)
+  expect(checkpoint).toHaveBeenCalledTimes(1)
   const after = catalog.publish(scope, METHOD_DEF)
   expect(await readNextFrame(iterator)).toMatchObject({ kind: 'changed', event: { scriptId, revision: 2 } })
   expect(await readNextFrame(iterator)).toMatchObject({

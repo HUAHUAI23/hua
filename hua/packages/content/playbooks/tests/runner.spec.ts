@@ -2,13 +2,12 @@
 import { Worker } from 'node:worker_threads'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { JobId } from '@deepseek-ai/dsh-jobs'
 import {
   chainDefinitions, ChainError, ChainRegistry, createFakeChains, newChainRunId, screenplayChain,
   screenplayProtocols, type ChainCompletion, type ChainRequest, type ChainRun,
 } from '@hua/chains'
-import { openTestDatabase } from '@hua/db'
-import { createDocumentsService, DOCUMENT_MIGRATIONS, type DocumentScope } from '@hua/documents'
+import { Config, HuaDatabase, openTestDatabase } from '@hua/db'
+import { createDocumentsService, DOCUMENT_MIGRATIONS, DocumentError, type DocumentScope } from '@hua/documents'
 import type { CostEstimate } from '@hua/generation'
 import { newCanvasId, newProjectId, uuidv7 } from '@hua/ids'
 import {
@@ -178,17 +177,19 @@ function setup(options: { method?: MethodDefinition; episodes?: readonly { episo
 
   const estimateSpy = vi.spyOn(chains, 'estimate')
   const runSpy = vi.fn(privileged.run.bind(privileged))
+  const applySpy = vi.fn(privileged.apply.bind(privileged))
   const approvedSpy = vi.fn<(quote: Quote) => boolean>(() => policy.approved)
   const onRun = vi.fn<(event: PlaybookRunEvent) => void>()
 
-  const makeRunner = () => createPlaybookRunner({
+  const makeRunner = (connection = database) => createPlaybookRunner({
     ctx,
-    database,
+    database: connection,
     documents,
     canAccess,
     chains,
-    playbookChains: { run: runSpy },
+    playbookChains: { run: runSpy, apply: applySpy },
     approved: approvedSpy,
+    origin: () => person,
     onRun,
   })
 
@@ -243,11 +244,11 @@ function setup(options: { method?: MethodDefinition; episodes?: readonly { episo
 
   return {
     database, path, ctx, documents, scope, otherScope, policy, chains, privileged,
-    estimateSpy, runSpy, approvedSpy, execute, onRun, makeRunner, runner, method, sourceDoc, work, seedCheckpoint,
+    estimateSpy, runSpy, applySpy, approvedSpy, execute, onRun, makeRunner, runner, method, sourceDoc, work, seedCheckpoint,
   }
 }
 
-describe('持久单步写作报价冻结与幂等启动（PLY-3a）', () => {
+describe('持久单步写作运行与候选决策', () => {
   it('把方法指令、全剧准备、跨阶段 follows 与承接窗口映射为稳定有序的 screenplay 请求并持久化运行', () => {
     const {
       database, documents, scope, runner, makeRunner, work, sourceDoc,
@@ -462,8 +463,10 @@ describe('持久单步写作报价冻结与幂等启动（PLY-3a）', () => {
           void dispatched(request)
           return realPlaybookChains.run(plyRunId, request)
         },
+        apply: (plyRunId, chainRunId, origin) => realPlaybookChains.apply(plyRunId, chainRunId, origin),
       },
       approved: () => true,
+      origin: () => person,
     })
     const realQuote = realRunner.estimate(rewriteStep)
     const started = realRunner.run(rewriteStep, realQuote.id, reqId())
@@ -476,6 +479,267 @@ describe('持久单步写作报价冻结与幂等启动（PLY-3a）', () => {
         basisRefs: [{ documentId: sourceDoc.id, version: 1 }],
       },
     })
+  })
+
+  it('按已登记的链运行 ID 核对时记录缺失，持久化 unknown 并保留活动名额', () => {
+    const { runner, makeRunner, work, chains, runSpy } = setup()
+    const step = stepOf(work)
+    const started = runner.run(step, runner.estimate(step).id, reqId())
+    if (!started.chainRunId) throw new Error('缺少链运行标识')
+    const get = vi.spyOn(chains, 'get').mockImplementation(() => { throw new ChainError('HUA_CHAIN_RUN_NOT_FOUND') })
+
+    const resumed = makeRunner()
+    const result = resumed.reconcile(started.id)
+    expect(get).toHaveBeenCalledExactlyOnceWith(started.chainRunId)
+    expect(result).toMatchObject({
+      id: started.id, chainRunId: started.chainRunId, state: 'unknown', errorCode: 'HUA_PLY_OUTCOME_UNKNOWN',
+    })
+    const reopened = makeRunner()
+    expect(reopened.read(work.id).activeRun).toEqual(result)
+    expect(reopened.reconcile(started.id)).toEqual(result)
+    expect(() => reopened.estimate(step)).toThrow(plyError('HUA_PLY_BUSY'))
+    expect(runSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('撤销作品权限后，对账和决定均隐藏已采纳的运行与反向决定冲突', async () => {
+    const { runner, work, chains, policy, applySpy } = setup()
+    const step = stepOf(work)
+    const started = runner.run(step, runner.estimate(step).id, reqId())
+    if (!started.chainRunId) throw new Error('缺少链运行标识')
+    await vi.waitFor(() => { expect(chains.outcome(started.chainRunId!)).toMatchObject({ status: 'succeeded' }) })
+    runner.reconcile(started.id)
+    runner.decide(step, started.id, 'adopt')
+
+    policy.allowed = false
+    expect(() => runner.read(work.id)).toThrow(plyError('HUA_PLY_NOT_FOUND'))
+    expect(() => runner.reconcile(started.id)).toThrow(plyError('HUA_PLY_NOT_FOUND'))
+    expect(() => runner.decide(step, started.id, 'reject')).toThrow(plyError('HUA_PLY_NOT_FOUND'))
+    expect(() => runner.decide(step, started.id, 'adopt')).toThrow(plyError('HUA_PLY_NOT_FOUND'))
+    expect(applySpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('撤销作品权限后，决定隐藏运行忙碌状态，对账不查询链', () => {
+    const { runner, work, chains, policy } = setup()
+    const step = stepOf(work)
+    const started = runner.run(step, runner.estimate(step).id, reqId())
+    const get = vi.spyOn(chains, 'get')
+    policy.allowed = false
+    expect(() => runner.decide(step, started.id, 'reject')).toThrow(plyError('HUA_PLY_NOT_FOUND'))
+    expect(() => runner.reconcile(started.id)).toThrow(plyError('HUA_PLY_NOT_FOUND'))
+    expect(get).not.toHaveBeenCalled()
+  })
+
+  it('持久运行核对候选后采纳一次并登记父检查点，相同决定重放且反向决定冲突', async () => {
+    const { runner, work, sourceDoc, chains, applySpy, seedCheckpoint } = setup()
+    const parent = seedCheckpoint(work.id, work.focus, [
+      { documentId: sourceDoc.id, version: 1, position: null },
+    ], '原稿', '作者原稿')
+    const step = stepOf(runner.read(work.id, work.focus))
+    const quote = runner.estimate(step)
+    const started = runner.run(step, quote.id, reqId())
+    if (!started.chainRunId) throw new Error('缺少链运行标识')
+    await vi.waitFor(() => { expect(chains.outcome(started.chainRunId!)).toMatchObject({ status: 'succeeded' }) })
+
+    expect(runner.reconcile(started.id)).toMatchObject({ id: started.id, state: 'awaiting_checkpoint' })
+    const adopted = runner.decide({ scriptId: work.id, expectedRevision: step.expectedRevision }, started.id, 'adopt')
+    expect(adopted).toMatchObject({
+      revision: 3,
+      checkpoints: [
+        { kind: 'adopt', parentId: null, documentId: parent.documentId, version: 1 },
+        { kind: 'adopt', runId: started.id, parentId: parent.id, documentId: parent.documentId, version: 2 },
+      ],
+      activeRun: null,
+    })
+    expect(runner.decide({ scriptId: work.id, expectedRevision: step.expectedRevision }, started.id, 'adopt')).toEqual(adopted)
+    expect(() => runner.decide({ scriptId: work.id, expectedRevision: 3 }, started.id, 'reject'))
+      .toThrow(plyError('HUA_PLY_REQUEST_CONFLICT'))
+    expect(applySpy).toHaveBeenCalledExactlyOnceWith(started.id, started.chainRunId, person)
+    expect(runner.handoff(work.id, 1)).toEqual({ documentId: parent.documentId, version: 2 })
+  })
+
+  it('采纳精修稿的通知中原文变版，即使直接引用的初稿未变也恢复待审供拒绝', async () => {
+    const method: MethodDefinition = {
+      ...simpleMethod,
+      delivery: { stageId: simpleStage, stepId: polishStep },
+      stages: [{
+        ...simpleMethod.stages[0]!,
+        steps: [...simpleMethod.stages[0]!.steps, {
+          id: polishStep, title: '精修', instruction: '精修初稿', scope: 'episode',
+          context: [{ kind: 'step', stageId: simpleStage, stepId: simpleStep }],
+        }],
+      }],
+    }
+    const { runner, work, sourceDoc, seedCheckpoint, chains, documents, onRun, applySpy } = setup({ method })
+    const draft = seedCheckpoint(work.id, work.focus, [{ ...work.source, position: null }], '初稿', '雨夜')
+    const step = stepOf(runner.read(work.id, { ...work.focus, stepId: polishStep }))
+    const quote = runner.estimate(step)
+    expect(quote.materials).toMatchObject([{ documentId: draft.documentId, version: 1 }])
+    const started = runner.run(step, quote.id, reqId())
+    if (!started.chainRunId) throw new Error('缺少链运行标识')
+    await vi.waitFor(() => { expect(chains.outcome(started.chainRunId!)).toMatchObject({ status: 'succeeded' }) })
+    runner.reconcile(started.id)
+    onRun.mockImplementationOnce(({ state }) => {
+      if (state === 'applying') documents.save(sourceDoc.id, '改写原文', { ...person, expectedVersion: 1 })
+    })
+    expect(() => runner.decide(step, started.id, 'adopt')).toThrow(plyError('HUA_PLY_STALE_INPUT'))
+    expect(applySpy).not.toHaveBeenCalled()
+    expect(chains.outcome(started.chainRunId)).toMatchObject({ receipts: [] })
+    expect(runner.read(work.id)).toMatchObject({
+      activeRun: { state: 'awaiting_checkpoint' }, actions: ['reject'], checkpoints: [], revision: step.expectedRevision,
+    })
+    expect(runner.decide(step, started.id, 'reject').activeRun).toBeNull()
+  })
+
+  it('采纳通知中撤权时不调用 CHN，恢复权限后仍可拒绝', async () => {
+    const { runner, work, chains, policy, onRun, applySpy } = setup()
+    const step = stepOf(work)
+    const started = runner.run(step, runner.estimate(step).id, reqId())
+    await vi.waitFor(() => { expect(chains.outcome(started.chainRunId!)).toMatchObject({ status: 'succeeded' }) })
+    runner.reconcile(started.id)
+    onRun.mockImplementationOnce(({ state }) => {
+      if (state === 'applying') policy.allowed = false
+    })
+    expect(() => runner.decide(step, started.id, 'adopt')).toThrow(plyError('HUA_PLY_NOT_FOUND'))
+    expect(applySpy).not.toHaveBeenCalled()
+    policy.allowed = true
+    expect(runner.decide(step, started.id, 'reject').activeRun).toBeNull()
+  })
+
+  it.each(['reject', 'adopt'] as const)('写前复核暂时读不到 DOC 时恢复待审，重启后可决定 %s', async action => {
+    const { runner, makeRunner, work, chains, documents, onRun, applySpy } = setup()
+    const step = stepOf(work)
+    const started = runner.run(step, runner.estimate(step).id, reqId())
+    await vi.waitFor(() => { expect(chains.outcome(started.chainRunId!)).toMatchObject({ status: 'succeeded' }) })
+    runner.reconcile(started.id)
+    onRun.mockImplementationOnce(({ state }) => {
+      if (state === 'applying') {
+        vi.spyOn(documents, 'list').mockImplementationOnce(() => { throw new DocumentError('HUA_DOC_STORAGE_FAILED') })
+      }
+    })
+    expect(() => runner.decide(step, started.id, 'adopt')).toThrow(expect.objectContaining({
+      code: 'HUA_PLY_STORAGE_FAILED', details: { causeCode: 'HUA_DOC_STORAGE_FAILED' },
+    }))
+    expect(applySpy).not.toHaveBeenCalled()
+    expect(chains.outcome(started.chainRunId!)).toMatchObject({ receipts: [] })
+    const resumed = makeRunner()
+    expect(resumed.read(work.id).activeRun).toMatchObject({
+      id: started.id, state: 'awaiting_checkpoint', errorCode: 'HUA_PLY_STORAGE_FAILED',
+    })
+    expect(resumed.decide(step, started.id, action).activeRun).toBeNull()
+    expect(applySpy).toHaveBeenCalledTimes(action === 'adopt' ? 1 : 0)
+  })
+
+  it('applying 通知中同步对账和拒绝不能撤销采纳，文档回执与检查点各登记一次', async () => {
+    const { runner, work, chains, onRun, applySpy } = setup()
+    const step = stepOf(work)
+    const started = runner.run(step, runner.estimate(step).id, reqId())
+    if (!started.chainRunId) throw new Error('缺少链运行标识')
+    await vi.waitFor(() => { expect(chains.outcome(started.chainRunId!)).toMatchObject({ status: 'succeeded' }) })
+    runner.reconcile(started.id)
+
+    const reconcile = vi.fn(() => runner.reconcile(started.id))
+    const reject = vi.fn(() => runner.decide(step, started.id, 'reject'))
+    onRun.mockImplementationOnce(({ state }) => {
+      if (state !== 'applying') return
+      reconcile()
+      reject()
+    })
+    const adopted = runner.decide(step, started.id, 'adopt')
+    expect(reconcile).toHaveReturnedWith(expect.objectContaining({ state: 'applying' }))
+    expect(reject.mock.results).toEqual([{ type: 'throw', value: plyError('HUA_PLY_BUSY') }])
+    expect(applySpy).toHaveBeenCalledTimes(1)
+    expect(chains.outcome(started.chainRunId)).toMatchObject({ receipts: [{ kind: 'document' }] })
+    expect(adopted).toMatchObject({ activeRun: null, checkpoints: [{ runId: started.id }] })
+    expect(runner.reconcile(started.id).state).toBe('adopted')
+  })
+
+  it('DOC 写入后丢失响应时显示核对入口，重启后只补记一次检查点', async () => {
+    const { runner, makeRunner, work, chains, privileged, applySpy, runSpy, documents, onRun } = setup()
+    const step = stepOf(work)
+    const quote = runner.estimate(step)
+    const id = reqId()
+    const started = runner.run(step, quote.id, id)
+    await vi.waitFor(() => { expect(chains.outcome(started.chainRunId!)).toMatchObject({ status: 'succeeded' }) })
+    runner.reconcile(started.id)
+    applySpy.mockImplementationOnce((...args) => {
+      privileged.apply(...args)
+      throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
+    })
+    expect(() => runner.decide(step, started.id, 'adopt')).toThrow(plyError('HUA_PLY_OUTCOME_UNKNOWN'))
+    expect(chains.outcome(started.chainRunId!)).toMatchObject({ receipts: [{ kind: 'document' }] })
+    const unknown = { id: started.id, state: 'unknown', errorCode: 'HUA_PLY_OUTCOME_UNKNOWN' }
+    expect(onRun).toHaveBeenLastCalledWith(expect.objectContaining({ state: 'unknown', errorCode: unknown.errorCode }))
+    expect(runner.read(work.id)).toMatchObject({ activeRun: unknown, actions: ['reconcile'], checkpoints: [] })
+    const resumed = makeRunner()
+    expect(resumed.read(work.id)).toMatchObject({ activeRun: unknown, actions: ['reconcile'], checkpoints: [] })
+    expect(resumed.run(step, quote.id, id)).toMatchObject(unknown)
+    expect(resumed.reconcile(started.id).state).toBe('adopted')
+    expect(resumed.reconcile(started.id).state).toBe('adopted')
+    expect(resumed.read(work.id, work.focus)).toMatchObject({
+      revision: 2, activeRun: null, checkpoints: [{ runId: started.id, version: 1 }],
+    })
+    expect(documents.list(work.scope, { kind: 'script' })).toHaveLength(1)
+    expect(applySpy).toHaveBeenCalledTimes(1)
+    expect(runSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('应用结果不明时重启和反复对账保持冻结，收到 CHN 回执后补记检查点且不重复应用', async () => {
+    const { runner, makeRunner, work, chains, privileged, applySpy } = setup()
+    const step = stepOf(work)
+    const quote = runner.estimate(step)
+    const started = runner.run(step, quote.id, reqId())
+    if (!started.chainRunId) throw new Error('缺少链运行标识')
+    await vi.waitFor(() => { expect(chains.outcome(started.chainRunId!)).toMatchObject({ status: 'succeeded' }) })
+    runner.reconcile(started.id)
+
+    applySpy.mockImplementationOnce(() => { throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN') })
+    expect(() => runner.decide(step, started.id, 'adopt')).toThrow(plyError('HUA_PLY_OUTCOME_UNKNOWN'))
+    const resumed = makeRunner()
+    vi.spyOn(chains, 'get').mockImplementationOnce(() => { throw new ChainError('HUA_CHAIN_RUN_NOT_FOUND') })
+    const unknown = { state: 'unknown', errorCode: 'HUA_PLY_OUTCOME_UNKNOWN' }
+    expect(resumed.reconcile(started.id)).toMatchObject(unknown)
+    expect(resumed.reconcile(started.id)).toMatchObject(unknown)
+    expect(resumed.read(work.id)).toMatchObject({ activeRun: unknown, actions: ['reconcile'], checkpoints: [] })
+    expect(() => resumed.estimate(step)).toThrow(plyError('HUA_PLY_BUSY'))
+    expect(() => resumed.decide(step, started.id, 'reject')).toThrow(plyError('HUA_PLY_BUSY'))
+    expect(() => resumed.decide(step, started.id, 'adopt')).toThrow(plyError('HUA_PLY_BUSY'))
+
+    const receipt = privileged.apply(started.id, started.chainRunId, person)
+    expect(resumed.reconcile(started.id)).toMatchObject({ state: 'adopted' })
+    expect(applySpy).toHaveBeenCalledTimes(1)
+    expect(resumed.read(work.id, work.focus)).toMatchObject({
+      revision: 2,
+      checkpoints: [{ kind: 'adopt', runId: started.id, parentId: null, documentId: receipt.documentId, version: 1 }],
+      activeRun: null,
+    })
+  })
+
+  it('持久拒绝保留原采纳稿，并阻止上游并发改稿被候选覆盖', async () => {
+    const { runner, documents, work, sourceDoc, chains, applySpy, seedCheckpoint } = setup()
+    const original = seedCheckpoint(work.id, work.focus, [
+      { documentId: sourceDoc.id, version: 1, position: null },
+    ], '原稿', '作者原稿')
+    const step = stepOf(runner.read(work.id, work.focus))
+    const quote = runner.estimate(step)
+    const started = runner.run(step, quote.id, reqId())
+    if (!started.chainRunId) throw new Error('缺少链运行标识')
+    await vi.waitFor(() => { expect(chains.outcome(started.chainRunId!)).toMatchObject({ status: 'succeeded' }) })
+    runner.reconcile(started.id)
+
+    documents.save(original.documentId, '并发手改内容', { ...person, expectedVersion: 1 })
+    expect(() => runner.decide({ scriptId: work.id, expectedRevision: step.expectedRevision }, started.id, 'adopt'))
+      .toThrow(plyError('HUA_PLY_STALE_INPUT'))
+    expect(documents.read(original.documentId).content).toBe('并发手改内容')
+    expect(runner.read(work.id, work.focus)).toMatchObject({ revision: 2, checkpoints: [{ version: 1 }] })
+    expect(applySpy).not.toHaveBeenCalled()
+
+    const rejected = runner.decide({ scriptId: work.id, expectedRevision: step.expectedRevision }, started.id, 'reject')
+    expect(rejected).toMatchObject({ revision: 2, checkpoints: [original], activeRun: null })
+    expect(runner.decide({ scriptId: work.id, expectedRevision: step.expectedRevision }, started.id, 'reject')).toEqual(rejected)
+    expect(() => runner.decide({ scriptId: work.id, expectedRevision: step.expectedRevision }, started.id, 'adopt'))
+      .toThrow(plyError('HUA_PLY_REQUEST_CONFLICT'))
+    expect(() => runner.handoff(work.id, 1)).toThrow(plyError('HUA_PLY_STALE_INPUT'))
+    expect(documents.read(original.documentId).content).toBe('并发手改内容')
   })
 
   it('未授权、缺价、旧报价、价格漂移、输入变版与拒批均零派发且不写 script_runs', () => {
@@ -565,6 +829,37 @@ describe('持久单步写作报价冻结与幂等启动（PLY-3a）', () => {
     expect(() => runner.run(step, quote.id, brandString<RequestId>('  '))).toThrow(plyError('HUA_PLY_REQUEST_CONFLICT'))
   })
 
+  it.each(['启动方', '另一连接'])('%s 在 queued 通知中对账保留占位，派发一次后候选可正常拒绝', async source => {
+    const { path, runner, makeRunner, work, chains, onRun, runSpy } = setup()
+    let observer = runner
+    if (source === '另一连接') {
+      const connection = HuaDatabase.open({ ...Config({}), path, backupDirectory: `${path}.backups` })
+      onTestFinished(() => { connection.close() })
+      observer = makeRunner(connection)
+    }
+    const step = stepOf(work)
+    const quote = runner.estimate(step)
+    const id = reqId()
+    const find = vi.spyOn(chains, 'findByKey')
+    const reconcile = vi.fn(observer.reconcile)
+    onRun.mockImplementationOnce(({ state, runId }) => {
+      if (state === 'queued') reconcile(runId)
+    })
+
+    const started = runner.run(step, quote.id, id)
+    if (source === '另一连接') expect(find).toHaveBeenCalledExactlyOnceWith(work.scope, `ply:${started.id}`)
+    else expect(find).not.toHaveBeenCalled()
+    expect(reconcile).toHaveReturnedWith(expect.objectContaining({ id: started.id, state: 'queued' }))
+    expect(onRun.mock.calls.map(([event]) => event.state)).toEqual(['queued', 'running'])
+    expect(runner.run(step, quote.id, id)).toEqual(started)
+    expect(observer.run(step, quote.id, id)).toMatchObject({ id: started.id, chainRunId: started.chainRunId })
+    expect(runSpy).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => { expect(chains.outcome(started.chainRunId!)).toMatchObject({ status: 'succeeded' }) })
+    expect(observer.reconcile(started.id).state).toBe('awaiting_checkpoint')
+    expect(runner.decide(step, started.id, 'reject').activeRun).toBeNull()
+    expect(runner.estimate(step).id).toBe(quote.id)
+  })
+
   it('同键同步重入仅派发一次，异参冲突、已有活动运行阻断新键且跨作品同键互不干扰', () => {
     const { runner, method, scope, sourceDoc, work, runSpy, execute } = setup()
     const step = stepOf(work)
@@ -611,7 +906,7 @@ describe('持久单步写作报价冻结与幂等启动（PLY-3a）', () => {
   })
 
   it('queued 通知后若原文变版或权限撤销则中止派发；派发结果不明或落库失败时冻结名额防重复派发', () => {
-    const { database, documents, policy, runner, work, sourceDoc, runSpy, onRun } = setup()
+    const { database, documents, policy, runner, work, sourceDoc, runSpy, onRun, chains, makeRunner } = setup()
     const step = stepOf(work)
 
     // 1. queued 同步监听器改动原文 -> 复核拦截，零派发，释放名额。
@@ -682,27 +977,21 @@ describe('持久单步写作报价冻结与幂等启动（PLY-3a）', () => {
     // 5. 派发成功但 UPDATE script_runs 失败 -> 仍占 queued 活动名额并报 OUTCOME_UNKNOWN。
     database.transaction(db => { db.run("UPDATE script_runs SET state='failed' WHERE id=?", [chainLost.id]) })
     const quote5 = runner.estimate(step)
-    runSpy.mockImplementationOnce((): ChainRun => {
-      database.transaction(db => {
-        db.exec("CREATE TRIGGER fail_run_update BEFORE UPDATE ON script_runs BEGIN SELECT RAISE(ABORT, 'disk full'); END")
-      })
-      return {
-        id: newChainRunId(),
-        jobId: brandString<JobId>('job-lost-save'),
-        chain: 'screenplay',
-        scope: work.scope,
-        application: 'playbook',
-        status: 'running',
-        seq: 2,
-        stage: 'running',
-        attempt: 1,
-        progress: { completed: 0, total: 1 },
-      }
+    database.transaction(db => {
+      db.exec("CREATE TRIGGER fail_run_update BEFORE UPDATE ON script_runs BEGIN SELECT RAISE(ABORT, 'disk full'); END")
     })
     expect(() => runner.run(step, quote5.id, reqId())).toThrow(plyError('HUA_PLY_OUTCOME_UNKNOWN'))
-    expect(runner.read(work.id).activeRun?.state).toBe('queued')
+    const queued = runner.read(work.id).activeRun
+    expect(queued?.state).toBe('queued')
     expect(() => runner.estimate(step)).toThrow(plyError('HUA_PLY_BUSY'))
     database.transaction(db => { db.exec('DROP TRIGGER fail_run_update') })
+
+    const find = vi.spyOn(chains, 'findByKey')
+    const resumed = makeRunner().reconcile(queued!.id)
+    expect(find).toHaveBeenCalledExactlyOnceWith(work.scope, `ply:${queued!.id}`)
+    expect(resumed).toMatchObject({ id: queued!.id, state: 'running' })
+    expect(resumed.chainRunId).toBeDefined()
+    expect(runSpy).toHaveBeenCalledTimes(4)
   })
 
   it('多线程并发连接同键竞争只派发一次，异键竞争只允许一方占用活动名额', async () => {
