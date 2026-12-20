@@ -492,7 +492,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
         <div className={css.composeToolbar}>
           {availableModels.length > 0 && (
             <select aria-label={t('model')} disabled={busy || props.disabled || media.uploading}
-              value={selectedModel?.key ?? ''} onChange={event => handleModelChange(event.target.value)}>
+              value={selectedModel?.key ?? ''} onChange={event => { handleModelChange(event.target.value) }}>
               {!selectedModel && <option value="">{t('selectModel')}</option>}
               {availableModels.map(model => <option key={model.key} value={model.key}>{model.displayName}</option>)}
             </select>

@@ -1569,10 +1569,8 @@ export function Surface({
   }, [overview, selectNodes, focusPane])
   const startMove = useCallback(() => { closeContextMenu(); setMoving(true) }, [closeContextMenu])
   const sendSelection = useCallback(() => { void sendNodesToAgent(selectedNodes) }, [selectedNodes, sendNodesToAgent])
-  const loadAssets = useMemo(() => {
-    const assets = generation?.assets
-    return assets && (() => assets(canvasId))
-  }, [canvasId, generation])
+  const loadAssets = useMemo(() => generation?.assets?.bind(generation, canvasId), [canvasId, generation])
+  const setMediaUploading = useMemo(() => runtimeStore.setMediaUploading.bind(runtimeStore), [runtimeStore])
   const dockPassive = moving || marquee || selectedNodes.some(node => node.dragging)
   const blocked = offline || saving || !projectedGraph
   const imageModel = resolvedModels?.find(model => model.kind === 'image' && model.hasConnection !== false)
@@ -2174,7 +2172,7 @@ export function Surface({
         t={t}
         models={resolvedModels}
         runtime={selectedRuntime}
-        setMediaUploading={runtimeStore.setMediaUploading}
+        setMediaUploading={setMediaUploading}
         runStateSync={runStateSync}
         onRetryRunStateSync={generation?.nodeRunStates ? handleRetryRunStateSync : undefined}
         onRefreshModels={generation && !models ? handleRefreshModels : undefined}
