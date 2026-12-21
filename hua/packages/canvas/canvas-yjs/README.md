@@ -18,6 +18,8 @@ Host 在重放前核对受影响的节点、字段和连线的值与写入序号
 
 迁移 v4 把日志中可恢复的 Agent 调用索引到 `canvas_agent_calls`。索引与后续更新同事务写入，在压缩后保留。Host 重启只恢复索引，已知调用返回 `history-cleared`。升级前已压缩且没有日志的调用无法识别。
 
+画布模块 v7 支持托管分区。升级时保留 v6 及以前的 Yjs 快照和增量，普通组缺省分区配置。旧程序打开 v7 数据库时会在读取房间之前报版本过高。
+
 画布模块 v5 在打开房间前登记 M2 格式版本。M1 记录不需要重写，旧程序按模块版本拒绝打开新版数据库。节点、布局和边的读取均拒绝未知字段。
 
 Recovery fails closed on a corrupt snapshot, update, origin, sequence, or node projection. The update log remains available for explicit repair.

@@ -2,7 +2,7 @@
 
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import { z } from 'zod'
-import { DocumentIdSchema, EdgeIdSchema, GenTaskIdSchema, MediaObjectIdSchema, NodeIdSchema, SlotItemIdSchema } from './ids.ts'
+import { DocumentIdSchema, EdgeIdSchema, GenTaskIdSchema, MediaObjectIdSchema, NodeIdSchema, ScriptIdSchema, SlotItemIdSchema } from './ids.ts'
 
 /** GEN 模型目录中的模型 key，由 GEN 校验是否存在。 */
 export type ModelKey = Branded<'HuaModelKey'>
@@ -107,7 +107,17 @@ const uploadNode = z.strictObject({
   nodeType: z.literal('local_upload'), title: NodeTitleSchema, media: LocalUploadMediaSchema.optional(),
 })
 const flowGroup = z.strictObject({ nodeType: z.literal('flow_group'), title: NodeTitleSchema })
+/** PLY 以作品和从 1 开始的集号定位分集。全剧稿没有托管分区。 */
+export const CanvasSectionSchema = z.strictObject({
+  kind: z.enum(['episode_assets', 'episode_shots']),
+  episodeId: z.strictObject({ scriptId: ScriptIdSchema, episode: z.int().positive() }),
+})
+
+/** 同一画布内按分区种类和分集定位托管组。 */
+export type CanvasSection = z.infer<typeof CanvasSectionSchema>
+
 const nodeGroup = z.strictObject({ nodeType: z.literal('node_group'), title: NodeTitleSchema })
+const storedGroup = nodeGroup.extend({ config: z.strictObject({ section: CanvasSectionSchema }).optional() })
 const documentRef = z.strictObject({
   nodeType: z.literal('document_ref'),
   title: NodeTitleSchema,
@@ -118,7 +128,7 @@ const documentRef = z.strictObject({
 export const NodeDataSchema = z.discriminatedUnion('nodeType', [
   z.strictObject({ nodeType: z.literal('image_generation'), ...generation, mediaSlots: imageSlots }),
   z.strictObject({ nodeType: z.literal('video_generation'), ...generation, mediaSlots: videoSlots }),
-  textNode, uploadNode, flowGroup, nodeGroup, documentRef,
+  textNode, uploadNode, flowGroup, storedGroup, documentRef,
 ])
 
 /** 节点在画布上的位置与尺寸（单位：画布坐标）。 */

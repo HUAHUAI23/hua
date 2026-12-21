@@ -116,6 +116,11 @@ export const CANVAS_MIGRATIONS: readonly ModuleMigration[] = [{
       PRIMARY KEY (canvas_id, projection_key)
     ); CREATE INDEX canvas_plan_projections_node ON canvas_plan_projections(canvas_id, node_id)`)
   },
+}, {
+  version: 7,
+  up() {
+    // Pre-section groups need no rewrite. Older readers reject the new group config.
+  },
 }]
 
 /** Internal methods shared by the Canvas service and sync implementation. */
