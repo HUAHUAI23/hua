@@ -903,22 +903,23 @@ it.each([3570, 3600, 7200])('shares a rotation after %s seconds and waits for th
   onTestFinished(() => { clock.mockRestore() })
   const { account, binding, signal, platform, events } = await onlineAccount()
   const gate = Promise.withResolvers<undefined>()
-  const rotated = Promise.withResolvers<undefined>()
-  const fetchMock = vi.mocked(fetch)
-  fetchMock.mockImplementationOnce(async () => {
+  const saving = Promise.withResolvers<undefined>()
+  const write = platform.writeRefreshToken.bind(platform)
+  vi.spyOn(platform, 'writeRefreshToken').mockImplementationOnce(write).mockImplementationOnce(async record => {
     platform.writeGate = gate.promise
-    return Response.json(nextTokens)
-  }).mockImplementationOnce(async () => {
-    rotated.resolve(undefined)
-    return Response.json(profile)
-  }).mockResolvedValueOnce(Response.json({})).mockResolvedValueOnce(Response.json({}))
+    saving.resolve(undefined)
+    await write(record)
+  })
+  const fetchMock = vi.mocked(fetch)
+  fetchMock.mockResolvedValueOnce(Response.json(nextTokens)).mockResolvedValueOnce(Response.json(profile))
+    .mockResolvedValueOnce(Response.json({})).mockResolvedValueOnce(Response.json({}))
   clock.mockReturnValue(100_000 + elapsed * 1000)
   const first = account.request(binding, read, signal)
   const controller = new AbortController()
   const cancelled = account.request(binding, read, controller.signal)
   const retry = account.retry()
   try {
-    await rotated.promise
+    await saving.promise
     controller.abort()
     await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' })
     expect(fetchMock).toHaveBeenCalledTimes(2)
@@ -943,7 +944,7 @@ it('does not rotate credentials for a different saved account during an online r
   const retry = account.retry()
   const pending = account.request(binding, read, signal)
   await expect(retry).resolves.toMatchObject({ phase: 'error', error: 'protocol' })
-  await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+  await expect(pending).rejects.toMatchObject({ code: 'HUA_ACCOUNT_PROTOCOL_ERROR' })
   expect(fetch).not.toHaveBeenCalled()
   expect(account.current()).toBeNull()
 })
@@ -1049,4 +1050,24 @@ it('ignores an old login’s 401 after signing back in as the same user', async 
   await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
   expect(calls).toHaveBeenCalledTimes(before)
   expect(account.state().phase).toBe('signed-in')
+})
+
+it('reports failed rotation storage to all readers and never dispatches a replay', async () => {
+  const { account, binding, signal, platform } = await onlineAccount()
+  const fetchMock = vi.mocked(fetch)
+  fetchMock.mockResolvedValueOnce(unauthorized()).mockResolvedValueOnce(unauthorized())
+    .mockResolvedValueOnce(Response.json(nextTokens)).mockImplementationOnce(async () => {
+      platform.failWrite = true
+      return Response.json(profile)
+    })
+  const pending = [account.request(binding, read, signal), account.request(binding, read, signal)]
+  await Promise.all(pending.map(async request => {
+    await expect(request).rejects.toMatchObject({ code: 'HUA_ACCOUNT_KEYCHAIN_ERROR' })
+  }))
+  expect(account.current()).toBeNull()
+  expect(account.state()).toMatchObject({ phase: 'error', error: 'keychain' })
+  expect(platform.stored).toBeNull()
+  expect(fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
+    '/v1/entitlements', '/v1/entitlements', '/v1/auth/refresh', '/v1/me', '/v1/auth/logout',
+  ])
 })

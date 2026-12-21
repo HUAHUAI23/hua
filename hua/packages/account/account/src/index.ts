@@ -258,10 +258,10 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
     } finally { signal.removeEventListener('abort', abort); this.listeners.delete(listener) }
   }
 
-  private publish(snapshot: AccountSnapshot): void {
+  private publish(snapshot: AccountSnapshot, reason?: AccountError): void {
     if (snapshot.phase !== 'signed-in') this.accessToken = null
     if (snapshot.phase === 'offline') this.cloud.goOffline()
-    else if (snapshot.phase !== 'signed-in') this.cloud.clear()
+    else if (snapshot.phase !== 'signed-in') this.cloud.clear(reason)
     this.snapshot = snapshot
     this.revision += 1
     for (const listener of this.listeners) listener(snapshot)
@@ -369,13 +369,13 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
       diagnostic(`account restore failed (${isKeychainError(error) ? 'keychain' : 'request'})`)
       if (this.cancelled(signal)) return unsavedToken
       if (isExpiredToken(error)) {
-        this.cloud.clear(error)
+        this.cloud.clear(new AccountError(error.code, error.message))
         try { await this.deleteRefreshToken() } catch (_deleteFailed) {
           if (!this.cancelled(signal)) this.publish({ ...signedOut(), phase: 'error', error: 'keychain' })
           return
         }
         if (!this.cancelled(signal)) {
-          const restart = error instanceof AccountError && error.code === 'HUA_ACCOUNT_LOGIN_EXPIRED'
+          const restart = error.code === 'HUA_ACCOUNT_LOGIN_EXPIRED'
           this.publish(restart ? { ...signedOut(), error: 'expired' } : signedOut())
         }
         return
@@ -388,7 +388,11 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
         this.publish({ ...(matches ? this.snapshot : signedOut()), phase: 'offline', error: 'network' })
         return
       }
-      this.publish({ ...signedOut(), phase: 'error', error: isProtocolError(error) ? 'protocol' : 'keychain' })
+      const protocol = isProtocolError(error)
+      const reason = protocol
+        ? new AccountError('HUA_ACCOUNT_PROTOCOL_ERROR', 'Invalid account refresh response')
+        : new AccountError('HUA_ACCOUNT_KEYCHAIN_ERROR', 'The account credential store is unavailable')
+      this.publish({ ...signedOut(), phase: 'error', error: protocol ? 'protocol' : 'keychain' }, reason)
     }
   }
 
@@ -427,9 +431,10 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
     if (this.cancelled(signal)) return
     const identity = { userId: me.user.id, accountId: me.account.id }
     if (saved && !sameIdentity(saved, identity)) {
-      this.cloud.clear()
+      const mismatch = new AccountError('HUA_ACCOUNT_PROTOCOL_ERROR', 'Account identity changed during refresh')
+      this.cloud.clear(mismatch)
       await this.deleteRefreshToken()
-      throw new AccountError('HUA_ACCOUNT_PROTOCOL_ERROR', 'Account identity changed during refresh')
+      throw mismatch
     }
     if (saved) await this.saveRotation(tokens.refresh_token, saved, signal)
     else await this.saveRecord(tokens.refresh_token, identity)
