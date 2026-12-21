@@ -4,7 +4,7 @@ import { eq, sql } from 'drizzle-orm'
 import { expect, it } from 'bun:test'
 import { PostgresAuthRepository } from '../src/auth/postgres-repository.ts'
 import { accountSchemas } from '../src/contracts/account.ts'
-import { clientHeaders, device } from './auth-contract.ts'
+import { clientHeaders, confirmAndExchange, device, startBrowserLogin } from './auth-contract.ts'
 import { createAuthApp, createAuthFixture, RouteRepository } from './auth-fixture.ts'
 import { registerBySms } from './cloud-contract.ts'
 import { SmsService, type SmsProvider } from '../src/auth/sms.ts'
@@ -163,6 +163,28 @@ it.skipIf(!hasPostgres)('runs the registration, browser consent and PKCE contrac
   const profile = accountSchemas.CurrentAccount.parse(await response.json())
   expect(profile.membership.tier).toBe('free')
   expect(await db.select().from(accounts)).toMatchObject([{ id: profile.account.id, ownerUserId: profile.user.id }])
+}))
+
+it.skipIf(!hasPostgres)('signs the registered account back in through the browser SMS form and explicit device consent', () => withDatabase(async db => {
+  await upgrade(db)
+  const f = fixture(db)
+  const registered = await f.sms.verify(await issue(f), ip)
+  const { app } = createAuthApp(new PostgresAuthRepository(db), f.now, f.sms)
+  const { post, user_code } = await startBrowserLogin(app)
+  const sent = await post('/auth/sms/code', { ...request, purpose: 'login' })
+  expect(sent.status).toBe(200)
+  const html = await sent.text()
+  const challenge_id = accountSchemas.VerifySms.shape.challenge_id.parse(html.match(/name="challenge_id" value="([^"]+)"/)?.[1])
+  const delivery = f.deliveries[1]
+  assert(delivery)
+  const fields = { challenge_id, purpose: 'login', code: delivery.code }
+  const login = await post('/auth/sms/verify', fields)
+  expect((await post('/auth/sms/verify', fields)).status).toBe(401)
+  const tokens = await confirmAndExchange(app, user_code, login)
+  const me = await app.request('/v1/me', { headers: { ...clientHeaders, Authorization: 'Bearer ' + tokens.access_token } })
+  const profile = accountSchemas.CurrentAccount.parse(await me.json())
+  expect(profile.user.id).toBe(registered.userId)
+  expect(await db.select().from(accounts)).toEqual([expect.objectContaining({ id: profile.account.id, ownerUserId: registered.userId })])
 }))
 
 it.skipIf(!hasPostgres)('checks origin, pending device and request fields and redacts provider errors', () => withDatabase(async db => {
