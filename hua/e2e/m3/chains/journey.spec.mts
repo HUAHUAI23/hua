@@ -1,5 +1,5 @@
 /** 同一项目中以工具生成，工作台复核并应用，模型只见已授权的成片帧。 */
-import { copyFile } from 'node:fs/promises'
+import { constants, copyFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { AttachmentId } from '@deepseek-ai/dsh-attachment'
 import * as chains from '@hua/chains'
@@ -42,7 +42,7 @@ it('一句话到三镜，改稿阻止旧计划，重编出片并逐镜审阅', a
   vi.spyOn(ctx.llm, 'resolveModelInfo').mockResolvedValue({
     provider: route.provider, id: route.model, name: '录制', inputModalities: ['image', 'text'],
   })
-  vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
   vi.spyOn(ctx.sessions, 'flush').mockResolvedValue(true)
   const stream = vi.spyOn(ctx.llm, 'stream').mockImplementation(() => { throw new Error('没有录制') })
   const locale = 'zh-Hans'
@@ -76,6 +76,14 @@ it('一句话到三镜，改稿阻止旧计划，重编出片并逐镜审阅', a
   }
 
   const target = { kind: 'create', title: '回家' } as const
+  approval.mockResolvedValueOnce('rejected')
+  expect(await invoke(agent, 'chain_run', {
+    chain: 'screenplay', intent: { instruction, target }, locale, idempotencyKey: 'screenplay',
+  })).toMatchObject({ isError: true, error: { info: { code: 'HUA_POLICY_APPROVAL_DENIED' } } })
+  expect(panel.findByKey(sessionId, 'screenplay')).toBeFalsy()
+  expect(stream).not.toHaveBeenCalled()
+  expect(ctx.genTasks.list()).toHaveLength(0)
+
   const script = await apply(await run('screenplay', { instruction, target }, [scriptText]))
   if (script.kind !== 'document') throw new Error('缺少剧本')
   const source = { documentId: script.documentId, version: script.version }
@@ -94,7 +102,7 @@ it('一句话到三镜，改稿阻止旧计划，重编出片并逐镜审阅', a
   if (extracted?.status !== 'succeeded' || extracted.candidate.chain !== 'assets_extract') throw new Error('缺少资产')
   expect(extracted.candidate.items).toHaveLength(1)
   const asset = await apply(extraction, { kind: 'asset', itemId: extracted.candidate.items[0]!.itemId })
-  expect(asset.kind).toBe('asset')
+  if (asset.kind !== 'asset') throw new Error('缺少角色回执')
   const storyboard = await apply(await run('storyboard', {
     script: source, target: { ...target, title: '回家分镜' }, ...context,
   }, [board]))
@@ -107,7 +115,10 @@ it('一句话到三镜，改稿阻止旧计划，重编出片并逐镜审阅', a
   for (const [index, snapshot] of snapshots.entries()) {
     const block = snapshot.request.messages[0]!.content[0]!
     if (block.type !== 'text') throw new Error('缺少上下文')
-    expect(JSON.parse(block.text)).toMatchObject({ script: scriptText, storyboard: board, shotIds: [shotIds[index]] })
+    expect(JSON.parse(block.text)).toMatchObject({
+      script: scriptText, storyboard: board, shotIds: [shotIds[index]],
+      style: { summary: '暖色写实' }, assets: expect.stringContaining(asset.refKey),
+    })
   }
   documents.save(script.documentId, scriptText.replace('张望', '焦急张望'), { author: 'person', expectedVersion: 1 })
   expect(() => panel.apply(sessionId, old, all)).toThrow('HUA_CHAIN_STALE_INPUT')
@@ -154,5 +165,5 @@ it('一句话到三镜，改稿阻止旧计划，重编出片并逐镜审阅', a
   expect(stream).toHaveBeenCalledTimes(13)
   expect(ctx.genTasks.list()).toHaveLength(3)
   const output = process.env.HUA_M3_MOVIE
-  if (output) await copyFile(ctx.mediaStore.pathFor(mediaId), output)
+  if (output) await copyFile(ctx.mediaStore.pathFor(mediaId), output, constants.COPYFILE_EXCL)
 })
