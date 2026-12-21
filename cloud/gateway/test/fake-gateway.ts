@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { deviceInfoSchema } from '../../api/src/auth/contracts.ts'
 import type { GatewayKind, Reservation, Usage } from '../src/contracts/cloud-api.ts'
-import { errors, gatewaySchemas, uuid, type ErrorCode, type MediaTask } from '../src/contracts/http.ts'
+import { errors, gatewaySchemas, uuid, type ChatCall, type ErrorCode, type MediaTask } from '../src/contracts/http.ts'
 import { FakeCloudApi } from './fake-cloud-api.ts'
 
 type Upload = z.infer<typeof gatewaySchemas.MediaInputRequest>
@@ -35,6 +35,8 @@ function held(reservation: Reservation) {
 
 /** In-memory HTTP peer. Reads never simulate provider progress or issue a new submission. */
 export class FakeGateway {
+  chatOutcome: 'succeeded' | 'interrupted' | 'reconciling' = 'succeeded'
+  private readonly calls = new Map<string, { hash: string; snapshot: ChatCall }>()
   private readonly tasks = new Map<string, Task>()
   private readonly inputs = new Map<string, Input>()
   private writes = Promise.resolve()
@@ -67,6 +69,17 @@ export class FakeGateway {
     const path = new URL(request.url).pathname
     const key = headers.get('Idempotency-Key')
     const body = method === 'POST' ? await request.json().catch(() => null) : null
+    if (method === 'POST' && path === '/v1/chat/completions') {
+      const chat = gatewaySchemas.ChatRequest.safeParse(body)
+      if (!chat.success || !key || !uuid.safeParse(key).success) return failure('HUA_GW_INVALID_REQUEST')
+      return this.stream(accountId, key, chat.data)
+    }
+    const call = /^\/v1\/chat\/calls\/([^/]+)$/.exec(path)
+    if (method === 'GET' && call) {
+      if (!uuid.safeParse(call[1]).success) return failure('HUA_GW_INVALID_REQUEST')
+      const entry = this.calls.get(accountId + '/' + call[1])
+      return entry ? Response.json(entry.snapshot) : failure('HUA_GW_NOT_FOUND')
+    }
     if (method === 'POST' && path === '/v1/media/inputs') {
       const upload = gatewaySchemas.MediaInputRequest.safeParse(body)
       if (!upload.success) return failure('HUA_GW_INVALID_REQUEST')
@@ -88,6 +101,48 @@ export class FakeGateway {
       return this.read(task, 202)
     }
     return this.read(task)
+  }
+
+  private async stream(accountId: string, key: string, request: z.infer<typeof gatewaySchemas.ChatRequest>) {
+    const index = accountId + '/' + key
+    const hash = digest(request)
+    const previous = this.calls.get(index)
+    if (previous) {
+      if (previous.hash !== hash) return failure('HUA_GW_KEY_CONFLICT')
+      const { id, status } = previous.snapshot
+      return failure('HUA_GW_STREAM_NOT_REPLAYABLE', { id, status })
+    }
+    const id = Bun.randomUUIDv7('hex', this.now)
+    const limits = { input_tokens: 3n, output_tokens: BigInt(request.max_tokens) }
+    const hold = await this.reserve(accountId, id, 'llm', request.model, limits)
+    if (hold instanceof Response) return hold
+    this.submissions.push(id)
+    const status = this.chatOutcome
+    const snapshot: ChatCall = { id, status, billing: held(hold) }
+    this.calls.set(index, { hash, snapshot })
+    if (status === 'reconciling') {
+      snapshot.error_code = 'HUA_GW_OUTCOME_UNKNOWN'
+    } else {
+      const usage = { input_tokens: 3n, cached_tokens: 1n, output_tokens: 1n }
+      const result = await this.api.transact(tx => this.api.settle(tx, hold.holdId, usage, 'fake'))
+      snapshot.billing = { ...snapshot.billing, state: 'settled', charged_amount: String(result.C),
+        usage: { input_tokens: '3', cached_tokens: '1', output_tokens: '1' } }
+    }
+    const base = { id, object: 'chat.completion.chunk', created: Math.floor(this.now / 1000), model: request.model } as const
+    const frames: z.infer<typeof gatewaySchemas.ChatChunk>[] = [
+      { ...base,
+        choices: [{ index: 0, delta: { role: 'assistant', content: '[redacted]' }, finish_reason: null }] },
+    ]
+    if (status === 'succeeded') {
+      frames.push({ ...base, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })
+      if (request.stream_options?.include_usage) {
+        frames.push({ ...base, choices: [],
+          usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 } })
+      }
+    }
+    const events = frames.map(frame => 'data: ' + JSON.stringify(frame) + '\n\n')
+    if (status === 'succeeded') events.push('data: [DONE]\n\n')
+    return new Response(events.join(''), { headers: { 'Content-Type': 'text/event-stream', 'X-Hua-Call-Id': id } })
   }
 
   private byKey(accountId: string, key: string) {
