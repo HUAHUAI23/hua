@@ -82,13 +82,16 @@ export const registry = entries.find(row => row.id === 'agent-preset-registry')!
 export const registryConfig = registry.config as { default: string }
 export const route = { provider: 'mock', model: 'recorded' }
 
-export async function host({ missing, sessionBudget, director, autonomy }: {
+export async function host({ missing, sessionBudget, director, autonomy, autoThreshold, mountTasks, existingHome }: {
+  existingHome?: string
+  mountTasks?: (ctx: Context, home: string) => Promise<void>
   director?: boolean
+  autoThreshold?: number
   autonomy?: 'read_only' | 'ask_every_time'
   missing?: 'approval' | 'policy' | 'storyAssets'
   sessionBudget?: { USD: number; CNY: number }
 } = {}) {
-  const home = await mkdtemp(join(tmpdir(), 'hua-pre-'))
+  const home = existingHome ?? await mkdtemp(join(tmpdir(), 'hua-pre-'))
   const ctx = new Context()
   vi.stubEnv('HUA_HOME', home)
   const imports = vi.spyOn(EntryTree.prototype, 'import').mockImplementation(async name => {
@@ -99,7 +102,7 @@ export async function host({ missing, sessionBudget, director, autonomy }: {
     try { await ctx.fiber.dispose() } finally {
       imports.mockRestore()
       vi.unstubAllEnvs()
-      await rm(home, { recursive: true, force: true })
+      if (!existingHome) await rm(home, { recursive: true, force: true })
     }
   })
   ctx.baseUrl = import.meta.url
@@ -114,9 +117,11 @@ export async function host({ missing, sessionBudget, director, autonomy }: {
   await ctx.plugin(kit)
   await ctx.plugin(usage)
   if (missing !== 'approval' && missing !== 'policy') {
-    await ctx.plugin(policy, sessionBudget
-      ? { ...policyConfig, sessionBudget }
-      : policyConfig)
+    await ctx.plugin(policy, {
+      ...policyConfig,
+      ...sessionBudget && { sessionBudget },
+      ...autoThreshold !== undefined && { autonomy: 'auto_within_budget', singleCallThreshold: autoThreshold },
+    })
   }
   await ctx.plugin(documents)
   await ctx.plugin(canvas)
@@ -124,9 +129,6 @@ export async function host({ missing, sessionBudget, director, autonomy }: {
   if (missing !== 'storyAssets') await ctx.plugin(assets)
   await ctx.plugin(generation)
   ctx.generation.models.register(openAIImageSpec)
-  ctx.provide('connections', {
-    resolveSource: () => 'byok',
-  } satisfies Pick<Context['connections'], 'resolveSource'>)
   const create = vi.fn<GenTasks['create']>(input => {
     const task = ctx.generation.validate(input.draft)
     return {
@@ -136,26 +138,33 @@ export async function host({ missing, sessionBudget, director, autonomy }: {
     }
   })
   const attachJob = vi.fn(() => JobId('cat'))
-  ctx.provide('genTasks', {
-    create, attachJob, list: () => [],
-    get(id: string) {
-      for (const row of create.mock.results) {
-        if (row.type === 'return' && row.value.id === id) return row.value
-      }
-      return undefined
-    },
-    deliveryReceipts: () => ({ scan: () => ({ sessions: [], next: Infinity }) }),
-  })
-  await ctx.plugin(flows)
-  ctx.provide('sessionController', { resolveAgent: vi.fn() })
   const jobs: JobHooks[] = []
   const start = vi.fn((spec: JobSpec) => {
     const id = JobId(`${spec.kind}-${jobs.length}`)
     jobs.push(spec.run({ id, append: vi.fn(), updateProgress: vi.fn() }))
     return id
   })
-  ctx.provide('jobs', { start, events: { subscribe: vi.fn() } })
-  ctx.provide('localTasks', createFakeLocalTasks({ database: ctx.huaDb, events: ctx, startJob: start }))
+  ctx.provide('jobs', { start, list: () => [], events: { subscribe: vi.fn() } })
+  if (mountTasks) {
+    await mountTasks(ctx, home)
+  } else {
+    ctx.provide('connections', {
+      resolveSource: () => 'byok',
+    } satisfies Pick<Context['connections'], 'resolveSource'>)
+    ctx.provide('genTasks', {
+      create, attachJob, list: () => [],
+      get(id: string) {
+        for (const row of create.mock.results) {
+          if (row.type === 'return' && row.value.id === id) return row.value
+        }
+        return undefined
+      },
+      deliveryReceipts: () => ({ scan: () => ({ sessions: [], next: Infinity }) }),
+    })
+    ctx.provide('localTasks', createFakeLocalTasks({ database: ctx.huaDb, events: ctx, startJob: start }))
+    ctx.provide('sessionController', { resolveAgent: vi.fn() })
+  }
+  await ctx.plugin(flows)
   await mountAgentLoopTestHarness(ctx)
   if (missing) {
     // 这些场景只检查其他依赖缺失时的 preset 绑定和花费门控。
