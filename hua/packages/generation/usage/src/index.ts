@@ -165,8 +165,18 @@ export function recordUsage(ctx: Context, input: UsageRecordInput): void {
   ctx.huaDb.transaction(db => { recordUsageInTransaction(db, input) })
 }
 
+// 旧版成功费用使用 generation:<任务 ID>:<attempt>:start|poll:<UUID>。
+function hasGenerationCharge(db: SqliteSession, chargeRef: string): boolean {
+  const prefix = /^(generation:[0-9a-f-]+:\d+:)charge$/i.exec(chargeRef)?.[1]
+  return !!prefix && !!db.get(
+    'SELECT 1 FROM usage_records WHERE call_ref GLOB ? AND cost_ref IS NOT NULL',
+    [prefix + '*'],
+  )
+}
+
 /** 在调用方的写事务中按 callRef 去重，使运行终态和用量一起提交。 */
 export function recordUsageInTransaction(db: SqliteSession, input: UsageRecordInput): void {
+  if (input.taskId && input.costRef !== undefined && hasGenerationCharge(db, input.callRef)) return
   const createdAt = input.createdAt ?? Date.now()
   db.run(`
     INSERT INTO usage_records (id, call_ref, operation, session_id, task_id, connection_id, source, model_key, currency, metric, quantity, cost_ref, latency_ms, outcome, created_at)
@@ -185,11 +195,7 @@ export function recordUsageInTransaction(db: SqliteSession, input: UsageRecordIn
  */
 export function pendingTaskCosts(ctx: Context, sessionId: SessionId) {
   return ctx.huaDb.read(db => {
-    const holds = readTaskReservations(db, sessionId)
-    return holds.filter(hold => !db.get(
-      'SELECT 1 FROM usage_records WHERE call_ref=? AND session_id=? AND cost_ref IS NOT NULL',
-      [hold.chargeRef, sessionId],
-    ))
+    return readTaskReservations(db, sessionId).filter(hold => !hasGenerationCharge(db, hold.chargeRef))
   })
 }
 

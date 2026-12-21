@@ -10,6 +10,7 @@ import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import * as tasks from '@hua/gen-tasks'
 import { GenerationError } from '@hua/generation'
+import { recordUsage } from '@hua/usage'
 import { openAIImageSpec } from '@hua/generation-openai-images'
 import { assert, expect, it, onTestFinished, vi } from 'vitest'
 import { Playback } from '../../../../evals/run.ts'
@@ -178,6 +179,16 @@ it('looks up an unconfirmed submission without sending the provider request agai
   expect(after.ask).not.toHaveBeenCalled()
   expect(fake.submit).toHaveBeenCalledOnce()
   expect(after.usage()).toEqual([])
+
+  const charge = {
+    sessionId, taskId, callRef: `generation:${taskId}:1:charge`, source: task.source, modelKey: task.model,
+    metric: 'image', quantity: 1, currency: 'USD', costRef: 0.031, latencyMs: 1, outcome: 'succeeded',
+  } as const
+  recordUsage(after.ctx, charge)
+  recordUsage(after.ctx, charge)
+  after.expectRemaining(0.969)
+  expect(after.usage()).toMatchObject([{ costRef: 0.031, calls: 1 }])
+  expect(fake.submit).toHaveBeenCalledOnce()
 })
 
 it('counts the actual charge once while the task downloads and after restart', async () => {
@@ -190,10 +201,20 @@ it('counts the actual charge once while the task downloads and after restart', a
   await vi.waitFor(() => { expect(before.ctx.genTasks.list()).toMatchObject([{ status: 'downloading' }]) })
   expect(before.usage()).toMatchObject([{ costRef: 0.025 }])
   before.expectRemaining(0.975)
+  const [task] = before.ctx.genTasks.list()
+  assert.isDefined(task)
+  const key = `generation:${task.id}:1`
+  before.ctx.huaDb.transaction(db => db.run('UPDATE usage_records SET call_ref=? WHERE call_ref=?',
+    [`${key}:start:legacy`, `${key}:charge`]))
   const saved = await before.snapshot()
   await before.ctx.fiber.dispose()
   const after = await boot(fake, saved)
+  recordUsage(after.ctx, {
+    sessionId, taskId: task.id, callRef: `${key}:charge`, source: task.source, modelKey: task.model,
+    metric: 'image', quantity: 1, currency: 'USD', costRef: 0.025, latencyMs: 1, outcome: 'succeeded',
+  })
   after.expectRemaining(0.975)
+  expect(after.usage()).toMatchObject([{ costRef: 0.025, calls: 1 }])
   expect(fake.submit).toHaveBeenCalledOnce()
 })
 
