@@ -1,0 +1,20 @@
+{
+  "name": "@hua/cloud-gateway",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "db:migrate": "bun src/db/migrate.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@hua/ids": "workspace:^",
+    "drizzle-orm": "0.45.4",
+    "postgres": "3.4.11"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "typescript": "6.0.3"
+  }
+}

@@ -1424,6 +1424,25 @@ importers:
         specifier: 6.0.3
         version: 6.0.3
 
+  cloud/gateway:
+    dependencies:
+      '@hua/ids':
+        specifier: workspace:^
+        version: link:../../hua/packages/foundation/ids
+      drizzle-orm:
+        specifier: 0.45.4
+        version: 0.45.4(@opentelemetry/api@1.9.1)(bun-types@1.4.5)(kysely@0.29.9)(postgres@3.4.11)
+      postgres:
+        specifier: 3.4.11
+        version: 3.4.11
+    devDependencies:
+      '@types/bun':
+        specifier: 1.4.5
+        version: 1.4.5
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+
   hua/bundle/hua-base:
     dependencies:
       '@deepseek-ai/dsh-agent-preset':
