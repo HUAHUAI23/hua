@@ -1624,6 +1624,9 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-brand':
+        specifier: workspace:*
+        version: link:../../../../packages/util/brand
       '@deepseek-ai/dsh-error':
         specifier: workspace:^
         version: link:../../../../packages/util/error
@@ -1646,6 +1649,22 @@ importers:
       '@deepseek-ai/dsh-typert-protocol':
         specifier: workspace:^
         version: link:../../../../packages/typert/protocol
+
+  hua/packages/account/entitlement:
+    dependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+    devDependencies:
+      '@hua/connections':
+        specifier: workspace:~
+        version: link:../../connections/connections
+      '@hua/db':
+        specifier: workspace:~
+        version: link:../../foundation/db
+      '@hua/ids':
+        specifier: workspace:~
+        version: link:../../foundation/ids
 
   hua/packages/agent/agent-kit:
     devDependencies:

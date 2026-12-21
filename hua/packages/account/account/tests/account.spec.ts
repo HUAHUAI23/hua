@@ -1,6 +1,7 @@
+import { remoteMethods } from '@deepseek-ai/dsh-typert-protocol'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
-import { HuaAccountService, type AccountPlatform } from '../src/index.ts'
+import { createFakeCloudAccess, HuaAccountService, type AccountPlatform, type CloudAccess } from '../src/index.ts'
 
 const deviceId = '019b0000-0000-7000-8000-000000000003'
 const tokenSet = {
@@ -258,4 +259,137 @@ it.each([
   const account = createAccount(new FakePlatform(events))
   await expect(account.startSignIn()).rejects.toMatchObject({ code: 'HUA_ACCOUNT_PROTOCOL_ERROR' })
   expect(account.state()).toMatchObject({ phase: 'error', error: 'protocol' })
+})
+
+it('keeps the six CLD-0 endpoints and exposes no authorized requests over RPC', async () => {
+  const account = createAccount(new FakePlatform([]))
+  expect(remoteMethods(account).map(marker => [marker.exportName ?? marker.method, marker.mode])).toEqual([
+    ['state', undefined], ['startSignIn', undefined], ['cancelSignIn', undefined],
+    ['retry', undefined], ['signOut', undefined], ['watch', 'stream'],
+  ])
+  expect(account.current()).toBeNull()
+  const controller = new AbortController()
+  const stream = account.watch(controller.signal)[Symbol.asyncIterator]()
+  const initial = account.state()
+  expect((await stream.next()).value).toEqual(initial)
+  expect((await stream.next()).value).toMatchObject({ phase: 'signed-out' })
+  controller.abort()
+  expect((await stream.next()).done).toBe(true)
+})
+
+const identity = { userId: profile.user.id, accountId: profile.account.id, environment: 'https://cloud.example.test' }
+const read = { name: 'getEntitlements' } as const
+
+it.each(['before device response', 'while awaiting callback'])('isolates a new login from a late profile when retry runs %s', async timing => {
+  const platform = new FakePlatform([])
+  platform.stored = tokenSet.refresh_token
+  mockCloud([])
+  const account = createAccount(platform)
+  await vi.waitFor(() => { expect(account.current()?.accountId).toBe(profile.account.id) })
+  const first = account.current()
+  if (!first) throw new Error('Expected the restored account')
+
+  const secondTokens = { ...tokenSet, access_token: 'b'.repeat(48), refresh_token: 's'.repeat(48) }
+  const secondProfile = { ...profile, user: { ...profile.user, id: 'user-2' }, account: { id: 'account-2' } }
+  const started = Promise.withResolvers<undefined>()
+  const lateProfile = Promise.withResolvers<Response>()
+  const cloud = fetch
+  const reads: string[] = []
+  vi.stubGlobal('fetch', async (input: URL | RequestInfo, init?: RequestInit) => {
+    const path = new URL(input instanceof Request ? input.url : input).pathname
+    const bearer = new Headers(init?.headers).get('Authorization')
+    if (path === '/v1/auth/token') return Response.json(secondTokens)
+    if (path === '/v1/me') {
+      if (bearer === 'Bearer ' + secondTokens.access_token) return Response.json(secondProfile)
+      started.resolve(undefined)
+      return lateProfile.promise
+    }
+    if (path === '/v1/entitlements') {
+      const owner = bearer === 'Bearer ' + secondTokens.access_token ? secondProfile.account.id : profile.account.id
+      reads.push(owner)
+      return Response.json({ owner })
+    }
+    return cloud(input, init)
+  })
+
+  const login = account.startSignIn()
+  if (timing === 'while awaiting callback') await login
+  const retry = account.retry()
+  await login
+  await Promise.race([retry, started.promise])
+  try {
+    platform.callback?.('single-use-code-with-at-least-32-bytes')
+    await vi.waitFor(() => { expect(account.current()?.accountId).toBe(secondProfile.account.id) })
+  } finally {
+    lateProfile.resolve(Response.json(profile))
+  }
+  await retry
+  const second = account.current()
+  if (!second) throw new Error('Expected the new account')
+  expect(second).toMatchObject({ userId: 'user-2', accountId: 'account-2', generation: first.generation + 1 })
+  expect(account.state().accountId).toBe(second.accountId)
+  expect(platform.stored).toBe(secondTokens.refresh_token)
+  const signal = new AbortController().signal
+  await expect(account.request(first, read, signal)).rejects.toMatchObject({ code: 'HUA_ACCOUNT_NOT_SIGNED_IN' })
+  expect(reads).toEqual([])
+  const response = await account.request(second, read, signal)
+  expect(await response.json()).toEqual({ owner: second.accountId })
+})
+
+it.each(['fake', 'host'])('limits %s reads to the online login that started them', async provider => {
+  const reply = Promise.withResolvers<Response>()
+  const respond = vi.fn(async () => reply.promise)
+  const fake = createFakeCloudAccess(respond)
+  const platform = new FakePlatform([])
+  platform.stored = tokenSet.refresh_token
+  mockCloud([])
+  const account = provider === 'host' ? createAccount(platform) : null
+  const access: CloudAccess = account ?? fake
+  if (account) {
+    await vi.waitFor(() => { expect(account.current()).not.toBeNull() })
+    vi.mocked(fetch).mockImplementationOnce(respond)
+  } else fake.bind(identity)
+  const binding = access.current()
+  if (!binding) throw new Error('Expected a confirmed account')
+  expect(binding).toEqual({ ...identity, generation: 1 })
+  expect(Object.isFrozen(binding)).toBe(true)
+  const controller = new AbortController()
+  controller.abort()
+  await expect(access.request(binding, read, controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+  const signal = new AbortController().signal
+  expect(respond).not.toHaveBeenCalled()
+  const pending = access.request(binding, read, signal)
+  expect(respond).toHaveBeenCalledOnce()
+  if (account) {
+    const [input, init] = vi.mocked(fetch).mock.calls.at(-1)!
+    const url = new URL(input instanceof Request ? input.url : input)
+    expect(url.href).toBe(identity.environment + '/v1/entitlements')
+    expect(init).toMatchObject({ method: 'GET', redirect: 'error' })
+    const headers = new Headers(init?.headers)
+    expect(headers.get('Authorization')).toBe('Bearer ' + tokenSet.access_token)
+    expect(headers.get('X-Hua-Device-Id')).toBe(deviceId)
+    expect(headers.get('X-Client-Platform')).toBeTruthy()
+    expect(headers.get('X-Client-Version')).toBeTruthy()
+    mockCloud([], { offlineRefresh: true })
+    await account.retry()
+  } else fake.goOffline()
+  reply.resolve(Response.json({}))
+  await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+  expect(access.current()).toBe(binding)
+  await expect(access.request(binding, read, signal)).rejects.toMatchObject({ code: 'HUA_ACCOUNT_UNAVAILABLE' })
+  if (account) {
+    mockCloud([])
+    await account.retry()
+  } else fake.bind(identity)
+  expect(access.current()?.generation).toBeGreaterThan(binding.generation)
+  await expect(access.request(binding, read, signal)).rejects.toMatchObject({ code: 'HUA_ACCOUNT_NOT_SIGNED_IN' })
+  const current = access.current()
+  if (!current) throw new Error('Expected a new binding')
+  if (account) vi.mocked(fetch).mockImplementationOnce(respond)
+  expect(await access.request(current, read, signal)).toBe(await reply.promise)
+  const logout = account?.signOut()
+  if (!account) fake.clear()
+  expect(access.current()).toBeNull()
+  await logout
+  expect(respond).toHaveBeenCalledTimes(2)
 })

@@ -76,6 +76,9 @@
       "path": "packages/account/account"
     },
     {
+      "path": "packages/account/entitlement"
+    },
+    {
       "path": "packages/account/account-platform"
     },
     {
