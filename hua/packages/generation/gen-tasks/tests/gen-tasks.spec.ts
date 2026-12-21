@@ -1046,6 +1046,30 @@ describe('@hua/gen-tasks', () => {
     expect(submit).not.toHaveBeenCalled()
   })
 
+  it('retains the late charge on the original attempt without interrupting an explicit retry', async () => {
+    const first = Promise.withResolvers<ProviderStart>()
+    const second = Promise.withResolvers<ProviderStart>()
+    const submit = vi.fn<GenTaskDependencies['submit']>().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const { service, id, env } = await remote({}, { submit })
+    await vi.advanceTimersByTimeAsync(100)
+    service.retry(id, { confirmUnknown: true })
+    await vi.advanceTimersByTimeAsync(0)
+    env.database.transaction(db => {
+      db.exec(`CREATE TRIGGER fail_receipt BEFORE INSERT ON gen_task_pending_charges
+        BEGIN SELECT RAISE(ABORT, 'unavailable'); END`)
+    })
+    first.resolve({ status: 'succeeded', usage: { actualAmount: 2 } })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(env.database.read(db => genTasksPlugin.readPendingCharges(db))).toMatchObject([{
+      callRef: `generation:${id}:1:charge`, costRef: 2,
+    }])
+    expect(service.get(id)).toMatchObject({ status: 'submitting', attempt: 2 })
+    second.resolve({ status: 'running', providerTaskId: 'second' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(service.get(id)).toMatchObject({ status: 'running', attempt: 2, providerTaskId: 'second' })
+    service.dispose()
+  })
+
   it('requires confirmation to retry a timed-out submission', async () => {
     const { service, id } = await remote({}, { submit: () => new Promise<never>(() => {}) })
     await expect(service.cancel(id)).rejects.toThrow('HUA_TASK_STATE_CONFLICT')

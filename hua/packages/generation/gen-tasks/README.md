@@ -8,6 +8,8 @@ TSK 在发布计费事件前把成功回执按提交尝试写入 `gen_task_pendi
 
 待结算回执写入失败时，TSK 在任务行保存用量和 `HUA_TASK_PERSISTENCE_FAILED`，暂停下载。直接提交或按 token 查询成功的任务保留 submitting 状态和输出信息，轮询成功的任务保留 running 状态和厂商任务 ID。Host 重启时先按原 attempt 补记费用，成功后前者直接恢复下载，后者检查期限并按原 ID 恢复轮询。补记仍失败时继续保留预留，等待下次重启。
 
+提交或轮询结束后才收到成功回执时，若待结算表写入失败，TSK 将实收单独保存在原提交尝试的 `late_charge` 字段。预算复核和 Host 重启时按原结算键补账，不改变当前任务状态或中断重试。
+
 状态提交后，`hua/task/updated` 发送当前任务 `GenTask` 和可选的前一状态 `GenTaskStatus`。任务进入 succeeded、failed、cancelled 或 unknown 时，随后以相同参数发送 `hua/task/settled`。
 
 轮询成功后，任务先保存下载信息。内联图片先经 MED 暂存和导入，SQLite 只记录媒体 ID。下载中断按轮询间隔退避，`downloadRetryLimit` 默认允许重试 3 次。重试耗尽后，显式 retry 复用已保存的结果。地址过期会停止下载，再次生成可能收费。内联结果若未能暂存，retry 会拒绝重提，以免重复收费。下载期间取消会中止导入，迟到的结果不会登记为任务资源。

@@ -91,6 +91,14 @@ export const GEN_TASK_MIGRATIONS: readonly ModuleMigration[] = [{
       ) STRICT
     `)
   },
+}, {
+  version: 5,
+  up(db) {
+    db.exec(`
+      ALTER TABLE gen_task_attempts ADD COLUMN late_charge TEXT CHECK(late_charge IS NULL OR json_valid(late_charge));
+      CREATE INDEX gen_task_late_charges ON gen_task_attempts(task_id, attempt) WHERE late_charge IS NOT NULL;
+    `)
+  },
 }]
 
 /** SQLite schema for the TSK-owned local execution queue. */

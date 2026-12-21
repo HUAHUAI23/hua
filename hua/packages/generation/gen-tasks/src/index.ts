@@ -624,7 +624,7 @@ export class GenTasksService implements GenTasks {
       }
       return
     }
-    if (attempt.controller.signal.aborted) return
+    if (attempt.controller.signal.aborted && receipt?.status !== 'succeeded') return
     if (!receipt) {
       this.#transition(task, 'unknown', { errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' })
       return
@@ -806,7 +806,8 @@ export class GenTasksService implements GenTasks {
       try {
         this.#recordCall(task, 'start', startedAt ?? this.#now(), 'succeeded', start.usage, true)
       } catch (error) {
-        if (this.#active.get(task.id) === attempt) await this.#deferStartCharge(task, start)
+        if (this.#active.get(task.id) !== attempt) return this.#saveLateCharge(task, 'start', startedAt, start.usage)
+        await this.#deferStartCharge(task, start)
         throw error
       }
     } else if (startedAt !== undefined) {
@@ -943,7 +944,8 @@ export class GenTasksService implements GenTasks {
           this.#recordCall(task, 'poll', startedAt, poll.status === 'failed' ? 'failed' : 'succeeded', poll.usage, poll.status === 'succeeded')
         } catch (error) {
           // 回执表不可写时保留原尝试，禁止下载或释放预留。整个数据库不可写时仍可按远端 ID 重新轮询。
-          if (poll.status === 'succeeded' && this.#active.get(id) === attempt) {
+          if (poll.status === 'succeeded') {
+            if (this.#active.get(id) !== attempt) return this.#saveLateCharge(task, 'poll', startedAt, poll.usage)
             this.#transition(task, 'running', {
               errorCode: 'HUA_TASK_PERSISTENCE_FAILED', usageJson: JSON.stringify(validMetrics(poll.usage)),
             })
@@ -1076,6 +1078,23 @@ export class GenTasksService implements GenTasks {
         clearTimeout(timer)
       }
       await wait(Math.min(this.#delay(retry), expiresAt - this.#now()), signal)
+    }
+  }
+
+  // 迟到回执只能更新原尝试。按任务 ID 处理后台错误会中止已经开始的重试。
+  #saveLateCharge(task: GenTask, operation: 'start' | 'poll', startedAt?: number, usage?: Readonly<Record<string, number>>): void {
+    const now = this.#now()
+    const receipt = {
+      operation, currency: task.estimate.currency, costRef: chargeAmount(task.estimate.amount, usage),
+      ...providerMeasurement(usage), latencyMs: Math.max(0, now - (startedAt ?? now)), createdAt: now,
+    }
+    try {
+      this.dependencies.database.transaction(db => {
+        db.run('UPDATE gen_task_attempts SET late_charge=? WHERE task_id=? AND attempt=? AND late_charge IS NULL',
+          [JSON.stringify(receipt), task.id, task.attempt])
+      })
+    } catch (error) {
+      process.emitWarning(safeError(error), { code: 'HUA_TASK_PERSISTENCE_FAILED' })
     }
   }
 
@@ -1314,15 +1333,32 @@ function hasPendingChargesTable(db: SqliteSession): boolean {
   return !!db.get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gen_task_pending_charges'")
 }
 
+function hasLateCharges(db: SqliteSession): boolean {
+  return !!db.get("SELECT 1 FROM pragma_table_info('gen_task_attempts') WHERE name='late_charge'")
+}
+
 /** 用量服务可先于 TSK 加载。按原提交尝试恢复回执，不读取当前重试的连接。 */
 export function readPendingCharges(db: SqliteSession, sessionId?: SessionId) {
   if (!hasPendingChargesTable(db)) return []
-  return db.all(`
+  const filter = [sessionId ?? null, sessionId ?? null]
+  const rows = db.all(`
     SELECT p.*, t.origin_json, t.model_key, t.connection_source, a.connection_id
     FROM gen_task_pending_charges p JOIN gen_tasks t ON t.id=p.task_id
     JOIN gen_task_attempts a ON a.task_id=p.task_id AND a.attempt=p.attempt
     WHERE ? IS NULL OR json_extract(t.origin_json,'$.initiator.sessionId')=?`,
-  [sessionId ?? null, sessionId ?? null]).map(row => {
+  filter)
+  if (hasLateCharges(db)) {
+    rows.push(...db.all(`
+      SELECT a.task_id, a.attempt, 'generation:' || a.task_id || ':' || a.attempt || ':charge' AS call_ref,
+        t.origin_json, t.model_key, t.connection_source, a.connection_id,
+        json_extract(late_charge,'$.operation') AS operation, json_extract(late_charge,'$.currency') AS currency,
+        json_extract(late_charge,'$.costRef') AS cost_ref, json_extract(late_charge,'$.metric') AS metric,
+        json_extract(late_charge,'$.quantity') AS quantity, json_extract(late_charge,'$.latencyMs') AS latency_ms,
+        json_extract(late_charge,'$.createdAt') AS created_at
+      FROM gen_task_attempts a JOIN gen_tasks t ON t.id=a.task_id
+      WHERE a.late_charge IS NOT NULL AND (? IS NULL OR json_extract(t.origin_json,'$.initiator.sessionId')=?)`, filter))
+  }
+  return rows.map(row => {
     const taskId = GenTaskIdSchema.parse(row.task_id)
     const { initiator } = parseOrigin(row.origin_json)
     const { operation, connection_source: source, cost_ref: costRef, quantity } = row
@@ -1341,6 +1377,10 @@ export function readPendingCharges(db: SqliteSession, sessionId?: SessionId) {
 
 /** 只在确认同一尝试已入账的用量写事务内清除待结算记录。 */
 export function acknowledgeCharge(db: SqliteSession, callRef: string): void {
+  if (hasLateCharges(db)) {
+    db.run(`UPDATE gen_task_attempts SET late_charge=NULL WHERE late_charge IS NOT NULL
+      AND 'generation:' || task_id || ':' || attempt || ':charge'=?`, [callRef])
+  }
   if (hasPendingChargesTable(db)) db.run('DELETE FROM gen_task_pending_charges WHERE call_ref=?', [callRef])
 }
 

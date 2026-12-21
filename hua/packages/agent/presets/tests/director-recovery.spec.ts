@@ -37,7 +37,7 @@ interface Snapshot {
   sessions: string
 }
 
-async function boot(fake: ReturnType<typeof provider>, saved?: Snapshot, budget = 1, preset = directorId) {
+async function boot(fake: ReturnType<typeof provider>, saved?: Snapshot, budget = 1, preset = directorId, defaultDeadlineMs?: number) {
   const ready = Promise.withResolvers<Agent | undefined>()
   if (saved) await copyFile(saved.database, join(saved.home, 'hua.db'))
   const { ctx, home } = await host({
@@ -64,7 +64,7 @@ async function boot(fake: ReturnType<typeof provider>, saved?: Snapshot, budget 
         queryByToken: fake.queryByToken,
       }
       ctx.generation.callers.register(binding.format, openAIImageSpec.key, caller)
-      await ctx.plugin(tasks, { pollBackoffMs: [10] })
+      await ctx.plugin(tasks, { pollBackoffMs: [10], ...defaultDeadlineMs && { defaultDeadlineMs } })
     },
   })
   onTestFinished(() => { ready.resolve(undefined) })
@@ -119,8 +119,8 @@ async function boot(fake: ReturnType<typeof provider>, saved?: Snapshot, budget 
   return { ctx, agent, ask, requests, invoke, generate, snapshot, notices, receipts, usage, expectRemaining }
 }
 
-async function scene(fake: ReturnType<typeof provider>, budget = 1) {
-  const env = await boot(fake, undefined, budget)
+async function scene(fake: ReturnType<typeof provider>, budget = 1, deadline?: number) {
+  const env = await boot(fake, undefined, budget, directorId, deadline)
   const { canvas } = env.ctx
   const { id } = canvas.create({ title: '恢复分镜' })
   canvas.bindSession(id, sessionId)
@@ -294,6 +294,46 @@ it('keeps the successful attempt reserved across usage failures and settles it o
   recordUsage(after.ctx, charge)
   expect(after.usage()).toMatchObject([{ costRef: 0.042, calls: 1 }])
   expect(fake.submit).toHaveBeenCalledOnce()
+})
+
+it('keeps a late charge after timeout through ledger failure and restart without another submission', async () => {
+  const fake = provider()
+  const budget = 0.084
+  const before = await scene(fake, budget, 250)
+  const gate = Promise.withResolvers<Awaited<ReturnType<tasks.GenTaskDependencies['submit']>>>()
+  fake.submit.mockReturnValueOnce(gate.promise)
+  before.ctx.huaDb.transaction(db => {
+    db.exec(`
+      CREATE TRIGGER fail_receipt BEFORE INSERT ON gen_task_pending_charges
+      BEGIN SELECT RAISE(ABORT, 'unavailable'); END;
+      CREATE TRIGGER fail_charge BEFORE INSERT ON usage_records WHEN NEW.cost_ref IS NOT NULL
+      BEGIN SELECT RAISE(ABORT, 'unavailable'); END`)
+  })
+  expect((await before.generate(before.a)).message.isError).toBe(false)
+  await vi.waitFor(() => { expect(before.ctx.genTasks.list()).toMatchObject([{ attempt: 1, status: 'unknown' }]) })
+  await before.agent.whenIdle()
+  const [task] = before.ctx.genTasks.list()
+  assert.isDefined(task)
+  gate.resolve({ status: 'succeeded', outputs: [{ url: 'https://fake.invalid/late.png' }], usage: { actualAmount: 0.060 } })
+  const pending = () => before.ctx.huaDb.read(db => tasks.readPendingCharges(db, sessionId))
+  const callRef = `generation:${task.id}:1:charge`
+  await vi.waitFor(() => { expect(pending()).toMatchObject([{ callRef, costRef: 0.060 }]) })
+  before.ctx.huaDb.transaction(db => { db.exec('DROP TRIGGER fail_receipt') })
+  const denied = { error: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } }
+  expect(await before.generate(before.b)).toMatchObject(denied)
+  before.expectRemaining(0.024)
+  expect(before.usage()).toEqual([])
+  before.ctx.huaDb.transaction(db => { db.exec('DROP TRIGGER fail_charge') })
+  const saved = await before.snapshot()
+  await before.ctx.fiber.dispose()
+  const after = await boot(fake, saved, budget)
+  expect(await after.generate(before.b)).toMatchObject(denied)
+  after.expectRemaining(0.024)
+  expect(after.ctx.huaDb.read(db => tasks.readPendingCharges(db))).toEqual([])
+  expect(after.usage()).toMatchObject([{ calls: 1, costRef: 0.060 }])
+  expect(after.ctx.genTasks.list()).toMatchObject([{ id: task.id, attempt: 1, status: 'unknown' }])
+  expect(fake.submit).toHaveBeenCalledOnce()
+  expect(fake.queryByToken).not.toHaveBeenCalled()
 })
 
 it.each(['poll', 'start', 'token', 'inline'] as const)('reserves the higher actual cost when a %s receipt cannot be saved', async path => {
