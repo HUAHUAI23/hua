@@ -1,0 +1,104 @@
+import { expect, it } from 'bun:test'
+import { uuidv7 } from '@hua/ids'
+import { sql } from 'drizzle-orm'
+import { createEventWorker } from '../../worker/src/domain-events.ts'
+import { putSetting } from '../src/ops/commands.ts'
+import { claimEvent, deliverEvent, enqueueEvent, failEvent } from '../src/ops/events.ts'
+import { hasPostgres, upgrade, withDatabase } from './postgres.ts'
+
+function change() {
+  return {
+    event_id: uuidv7(), account_id: uuidv7(), version: '9007199254740993', occurred_at: new Date().toISOString(),
+    type: 'billing.changed', ref_id: uuidv7(), change: 'grant',
+  } as const
+}
+
+const config = { leaseMs: 30000, retryMs: 60000, maxAttempts: 2, async alert() { throw new Error('Unexpected alert') } }
+
+it.skipIf(!hasPostgres)('rolls back unpublished changes and lets two workers deliver one committed event once', () => withDatabase(async db => {
+  await upgrade(db)
+  const event = change()
+  const received: string[] = []
+  const start = () => createEventWorker(db, {
+    ...config,
+    async consume(tx, input) {
+      received.push(input.event_id)
+      await putSetting(tx, 'effect', '0', input)
+    },
+  })
+  const first = start()
+  const second = start()
+  await expect(db.transaction(async tx => {
+    await enqueueEvent(tx, event)
+    expect(await first()).toBe('idle')
+    throw new Error('abort')
+  })).rejects.toThrow('abort')
+  expect(await second()).toBe('idle')
+  await db.transaction(tx => enqueueEvent(tx, event))
+  expect((await Promise.all([first(), second()])).sort()).toEqual(['delivered', 'idle'])
+  await db.transaction(tx => enqueueEvent(tx, event))
+  await expect(db.transaction(tx => enqueueEvent(tx, { ...event, change: 'settle' }))).rejects.toThrow('Conflicting')
+  expect(await start()()).toBe('idle')
+  expect(received).toEqual([event.event_id])
+  const [row] = await db.execute(sql`SELECT * FROM ops.domain_events`)
+  expect(row).toMatchObject({ account_id: event.account_id, version: event.version, status: 'delivered', attempts: 1 })
+  expect((await db.execute(sql`SELECT value FROM ops.platform_settings`))[0]?.value).toEqual(event)
+}))
+
+it.skipIf(!hasPostgres)('reclaims an abandoned event and rejects both old-token completion and retry', () => withDatabase(async db => {
+  await upgrade(db)
+  await db.transaction(tx => enqueueEvent(tx, change()))
+  const old = await claimEvent(db, config.leaseMs)
+  if (!old) throw new Error('Missing initial lease')
+  expect(await claimEvent(db, config.leaseMs)).toBeUndefined()
+  await db.execute(sql`UPDATE ops.domain_events SET lease_until = now()`)
+  const next = await claimEvent(db, config.leaseMs)
+  if (!next) throw new Error('Missing replacement lease')
+  expect(next.lease_token).not.toBe(old.lease_token)
+  let calls = 0
+  async function consume() { calls++ }
+  expect(await deliverEvent(db, old, consume)).toBe(false)
+  expect(await failEvent(db, old, config.retryMs, true)).toBe(false)
+  expect(await deliverEvent(db, next, consume)).toBe(true)
+  expect(calls).toBe(1)
+}))
+
+it.skipIf(!hasPostgres)('rolls back consumer changes on lease loss before acknowledgement', () => withDatabase(async db => {
+  await upgrade(db)
+  await db.transaction(tx => enqueueEvent(tx, change()))
+  const worker = createEventWorker(db, {
+    ...config,
+    async consume(tx) {
+      await putSetting(tx, 'effect', '0', {})
+      await tx.execute(sql`UPDATE ops.domain_events SET lease_until = now()`)
+    },
+  })
+  expect(await worker()).toBe('retry')
+  expect(await db.execute(sql`SELECT * FROM ops.platform_settings`)).toHaveLength(0)
+}))
+
+it.skipIf(!hasPostgres)('delays failed delivery, rolls back partial effects and alerts once at the limit', () => withDatabase(async db => {
+  await upgrade(db)
+  const event = change()
+  await db.transaction(tx => enqueueEvent(tx, event))
+  const alerts: string[] = []
+  const start = () => createEventWorker(db, {
+    ...config,
+    async consume(tx) {
+      await putSetting(tx, 'partial', '0', {})
+      throw new Error('sensitive details')
+    },
+    async alert(id) { alerts.push(id) },
+  })
+  const worker = start()
+  expect(await worker()).toBe('retry')
+  expect(await worker()).toBe('idle')
+  expect(alerts).toEqual([])
+  await db.execute(sql`UPDATE ops.domain_events SET retry_at = now()`)
+  expect(await start()()).toBe('failed')
+  expect(await worker()).toBe('idle')
+  expect(alerts).toEqual([event.event_id])
+  const [row] = await db.execute(sql`SELECT * FROM ops.domain_events`)
+  expect(row).toMatchObject({ status: 'failed', last_error_code: 'HUA_EVENT_DELIVERY_FAILED', attempts: 2, lease_token: null })
+  expect(await db.execute(sql`SELECT * FROM ops.platform_settings`)).toHaveLength(0)
+}))
