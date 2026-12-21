@@ -55,3 +55,17 @@ source hua/scripts/engineer-env.sh E2 >/dev/null && node_modules/.bin/tsx --tsco
 source hua/scripts/engineer-env.sh E2 >/dev/null && node_modules/.bin/tsx --tsconfig tsconfig.json --test hua/e2e/m3/compose/offline.test.mts
 )
 ```
+
+## #434 第二镜换版与回执恢复
+
+2026-12-21，E2。沿用上面的七链主流程，桌面交接文件仍取首版。首版审阅后，在画布手改第二镜提示词，再将分镜文档里的「关掉灶火」改成「盖上锅盖」，从 v1 保存到 v2。v1 单镜计划因依据过期被拒绝，三个输出仍可查。v2 按原文档 ID 和 sh_bbbb 定位原节点，回执标明提示词已手改、旧输出已过期。确认后仅生成第二镜，首尾镜沿用原媒体。取消一次排队合成后用新键重提，得到第二份 12 秒成片。
+
+在第二镜再次提交计划、写入目标证据后，让回执提交抛错。复制 SQLite 备份和媒体目录到独立位置，用新 Cordis 上下文加载画布和链服务。两次应用同一运行只补一份回执，不调用插入或启动任务。逐项比较画布、媒体引用、链用量和历史结果、费用记录、生成尝试、合成状态及两版 MP4 的 SHA-256。13 次录制模型调用按样本单价合计 0.00364 元，4 次离线视频生成估价为零。金额用于核对本地账本，未发起真实扣费。
+
+文档、资产和风格继续使用测试服务。原会话重读首版编译请求，独立的 replay 用例从 JSONL 冷启动核对七链请求。中断通过提交点注入，未终止桌面进程。
+
+```sh
+source hua/scripts/engineer-env.sh E2 >/dev/null && node_modules/.bin/tsc -p hua/e2e/m3/chains --noEmit
+source hua/scripts/engineer-env.sh E2 >/dev/null && node_modules/.bin/vitest run --config hua/e2e/m3/chains/vitest.config.mjs journey --maxWorkers=1
+source hua/scripts/engineer-env.sh E2 >/dev/null && node_modules/.bin/vitest run --config hua/e2e/m3/chains/vitest.config.mjs replay --maxWorkers=1
+```
