@@ -1,4 +1,5 @@
 /** 同一项目中以工具生成，工作台复核并应用，模型只见已授权的成片帧。 */
+import { copyFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { AttachmentId } from '@deepseek-ai/dsh-attachment'
 import * as chains from '@hua/chains'
@@ -56,12 +57,20 @@ it('一句话到三镜，改稿阻止旧计划，重编出片并逐镜审阅', a
     await vi.waitFor(() => expect(panel.outcome(sessionId, runId)).toMatchObject({
       status: 'succeeded', candidate: { chain },
     }), { timeout: 10000 })
+    const usage = panel.outcome(sessionId, runId)!.usage
+    expect(usage.metrics).toMatchObject({
+      calls: texts.length, inputTokens: 60 * texts.length, outputTokens: 20 * texts.length,
+    })
+    expect(await invoke(agent, 'chain_read', { runId })).toMatchObject({
+      isError: false, value: { runId, chain, usage },
+    })
     return runId
   }
 
-  async function apply(runId: chains.ChainRunId) {
-    const receipt = panel.apply(sessionId, runId, all)
-    expect(await invoke(agent, 'chain_apply', { runId })).toMatchObject({ isError: false, value: { receipt } })
+  async function apply(runId: chains.ChainRunId, selection: chains.Selection = all) {
+    const receipt = panel.apply(sessionId, runId, selection)
+    const item = selection.kind === 'asset' ? { itemId: selection.itemId } : {}
+    expect(await invoke(agent, 'chain_apply', { runId, ...item })).toMatchObject({ isError: false, value: { receipt } })
     expect(panel.outcome(sessionId, runId)?.receipts).toEqual([receipt])
     return receipt
   }
@@ -70,12 +79,28 @@ it('一句话到三镜，改稿阻止旧计划，重编出片并逐镜审阅', a
   const script = await apply(await run('screenplay', { instruction, target }, [scriptText]))
   if (script.kind !== 'document') throw new Error('缺少剧本')
   const source = { documentId: script.documentId, version: script.version }
+  const profile = await apply(await run('style', { script: source }, [
+    JSON.stringify({ summary: '暖色写实', image: { prompt: '暖光' }, video: { prompt: '慢推' } }),
+  ]))
+  if (profile.kind !== 'style') throw new Error('缺少风格')
+  expect(profile.rev).toBe(1)
+  const context = { style: { id: profile.id, rev: profile.rev }, assets: {} }
+  const extraction = await run('assets_extract', { script: source, ...context }, [
+    JSON.stringify({ assets: [{
+      ref: 'char_mother', assetType: 'character', name: '母亲', description: '等儿子回家的母亲', evidence: '母亲在门口张望',
+    }] }),
+  ])
+  const extracted = panel.outcome(sessionId, extraction)
+  if (extracted?.status !== 'succeeded' || extracted.candidate.chain !== 'assets_extract') throw new Error('缺少资产')
+  expect(extracted.candidate.items).toHaveLength(1)
+  const asset = await apply(extraction, { kind: 'asset', itemId: extracted.candidate.items[0]!.itemId })
+  expect(asset.kind).toBe('asset')
   const storyboard = await apply(await run('storyboard', {
-    script: source, target: { ...target, title: '回家分镜' }, assets: {},
+    script: source, target: { ...target, title: '回家分镜' }, ...context,
   }, [board]))
   if (storyboard.kind !== 'document') throw new Error('缺少分镜')
   const selection = { storyboard: { documentId: storyboard.documentId, version: storyboard.version }, shotIds }
-  const intent = { ...selection, canvasId, script: source, assets: {}, video }
+  const intent = { ...selection, canvasId, script: source, ...context, video }
   const old = await run('shots_compile', intent, drafts)
   const snapshots = (await chains.readChainInputSnapshots(agent.session)).filter(item => item.runId === old)
   expect(snapshots).toHaveLength(3)
@@ -126,4 +151,8 @@ it('一句话到三镜，改稿阻止旧计划，重编出片并逐镜审阅', a
   expect(panel.outcome(sessionId, review)).toMatchObject({
     candidate: { shots: reviews.map((text, i) => ({ ...JSON.parse(text), unknowns: [`${shotIds[i]} 声音不明`] })) },
   })
+  expect(stream).toHaveBeenCalledTimes(13)
+  expect(ctx.genTasks.list()).toHaveLength(3)
+  const output = process.env.HUA_M3_MOVIE
+  if (output) await copyFile(ctx.mediaStore.pathFor(mediaId), output)
 })
