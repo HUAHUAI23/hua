@@ -33,12 +33,12 @@ function channel(row: Row): PlatformChannel {
   }
 }
 
-async function disable(db: Connection, expected: Revision) {
-  const rows = await db.execute(sql`
+async function retire(db: Connection, expected: Revision) {
+  const [row] = await db.execute<{ channel_id: string }>(sql`
     UPDATE gateway.platform_ai_channels SET enabled = false, updated_at = clock_timestamp()
     WHERE channel_id = ${expected.channelId} AND revision = ${expected.revision} AND enabled
-    RETURNING id`)
-  return rows.length === 1
+    RETURNING channel_id`)
+  return row?.channel_id
 }
 
 /** The gateway owns the keyring. Workers can request work by lease but cannot load credentials. */
@@ -70,16 +70,18 @@ export class PlatformChannels {
 
   /** Only one rotation or disable can win. An insert failure rolls back the retirement. */
   rotate(expected: Revision, config: Config, credential: Uint8Array) {
-    const next = { channelId: expected.channelId, revision: expected.revision + 1n }
+    const revision = expected.revision + 1n
     return this.#db.transaction(async tx => {
-      if (!await disable(tx, expected)) return null
-      return this.#insert(tx, next, config, credential)
+      // Bind the envelope to PostgreSQL's canonical UUID spelling, as read back on recovery.
+      const channelId = await retire(tx, expected)
+      if (!channelId) return null
+      return this.#insert(tx, { channelId, revision }, config, credential)
     })
   }
 
   /** Stop new submissions without removing the revision referenced by existing calls. */
-  disable(expected: Revision) {
-    return disable(this.#db, expected)
+  async disable(expected: Revision) {
+    return await retire(this.#db, expected) !== undefined
   }
 
   /** Candidates only. beginSubmission rechecks eligibility under a shared row lock. */

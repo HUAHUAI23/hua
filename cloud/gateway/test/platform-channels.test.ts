@@ -34,7 +34,8 @@ postgres('only new submissions follow rotations, pinned media and LLM work survi
 
   const restarted = new PlatformChannels(db, new ChannelKeyring('second', keys))
   const second = { ...first, revision: 2n }
-  expect(await restarted.rotate(first, replacement, rotated)).toEqual(second)
+  const alternateId = { ...first, channelId: `{${first.channelId.toUpperCase()}}` }
+  expect(await restarted.rotate(alternateId, replacement, rotated)).toEqual(second)
   expect(await restarted.list()).toEqual([{ ...replacement, ...second }])
   expect(await restarted.disable(first)).toBe(false)
   expect(await beginSubmission(db, llm, route, ttl)).toBeNull()
