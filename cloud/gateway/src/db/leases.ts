@@ -46,7 +46,12 @@ export function beginSubmission(db: Connection, ref: CallRef, route: Dispatch, t
   return claim(db, ref, ttlMs, sql`
     status = 'submitting', channel_id = ${route.channelId}, channel_revision = ${route.revision},
     submission_id = ${route.submissionId}, next_check_at = clock_timestamp(),`,
-  sql`status = 'held' AND lease_version = 0 ${uncancelled}`)
+  sql`status = 'held' AND lease_version = 0 ${uncancelled}
+    AND EXISTS (
+      SELECT FROM gateway.platform_ai_channels
+      WHERE channel_id = ${route.channelId} AND revision = ${route.revision} AND enabled
+      FOR SHARE
+    )`)
 }
 
 /** Claim a scheduled check by id. An expired submission lease never grants permission to resend. */

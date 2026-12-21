@@ -5,7 +5,7 @@ import { hasPostgres } from '../../api/test/postgres.ts'
 import {
   beginSubmission, claimDue, claimProvider, finishWork, releaseProvider, renewLease, reschedule,
 } from '../src/db/leases.ts'
-import { insertCall, insertChannel, insertTask, record, withGateway } from './gateway-db.ts'
+import { insertCall, insertChannel, insertTask, record, waitForBlockedClaim, withGateway } from './gateway-db.ts'
 
 const postgres = it.skipIf(!hasPostgres)
 const ttl = 60_000
@@ -31,14 +31,7 @@ for (const action of ['beginSubmission', 'claimDue'] as const) {
         ? beginSubmission(db, ref, route, duration)
         : claimDue(db, ref, duration)
       // Start the delay only once the other connection is blocked by this transaction.
-      const timeout = performance.now() + 2000
-      while (true) {
-        const blocked = await tx.execute(sql`
-          SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`)
-        if (blocked.length) break
-        if (performance.now() >= timeout) throw new Error('Claim did not wait for the task row lock')
-        await Bun.sleep(10)
-      }
+      await waitForBlockedClaim(tx)
       await tx.execute(sql`SELECT pg_sleep(${duration / 1000 + 0.1})`)
       return { pending }
     })
