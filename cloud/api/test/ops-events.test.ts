@@ -134,3 +134,74 @@ it.skipIf(!hasPostgres)('delays failed delivery, rolls back partial effects and 
   expect(row).toMatchObject({ status: 'failed', last_error_code: 'HUA_EVENT_DELIVERY_FAILED', attempts: 2, lease_token: null })
   expect(await db.execute(sql`SELECT * FROM ops.platform_settings`)).toHaveLength(0)
 }))
+
+it.skipIf(!hasPostgres)('retries only the alert after restart and acknowledges it once across workers', () => withDatabase(async db => {
+  await upgrade(db)
+  const event = change()
+  await db.transaction(tx => enqueueEvent(tx, event))
+  let calls = 0
+  const alerts: string[] = []
+  const start = () => createEventWorker(db, {
+    ...config,
+    maxAttempts: 1,
+    async consume() {
+      calls++
+      throw new Error('Delivery failed')
+    },
+    async alert(id) {
+      alerts.push(id)
+      if (alerts.length === 1) throw new Error('Alert unavailable')
+    },
+  })
+  expect(await start()()).toBe('retry')
+  expect(await start()()).toBe('idle')
+  await db.execute(sql`UPDATE ops.domain_events SET retry_at = now()`)
+  expect((await Promise.all([start()(), start()()])).sort()).toEqual(['failed', 'idle'])
+  expect(await start()()).toBe('idle')
+  expect(calls).toBe(1)
+  expect(alerts).toEqual([event.event_id, event.event_id])
+  const [row] = await db.execute(sql`SELECT * FROM ops.domain_events`)
+  expect(row).toMatchObject({ status: 'failed', attempts: 1, lease_token: null })
+}))
+
+it.skipIf(!hasPostgres)('recovers a crash between terminal failure and alert without resuming consumption', () => withDatabase(async db => {
+  await upgrade(db)
+  const event = change()
+  await db.transaction(tx => enqueueEvent(tx, event))
+  const lease = await claimEvent(db, config.leaseMs)
+  if (!lease) throw new Error('Missing lease')
+  expect(await failEvent(db, lease, config.retryMs, true)).toBe(true)
+  const alerts: string[] = []
+  let calls = 0
+  const poll = createEventWorker(db, {
+    ...config,
+    async consume() { calls++ },
+    async alert(id) { alerts.push(id) },
+  })
+  expect(await poll()).toBe('idle')
+  await db.execute(sql`UPDATE ops.domain_events SET lease_until = now()`)
+  expect(await poll()).toBe('failed')
+  expect(await poll()).toBe('idle')
+  expect(alerts).toEqual([event.event_id])
+  expect(calls).toBe(0)
+}))
+
+it.skipIf(!hasPostgres)('reuses the alert key when the lease expires after sending but before acknowledgement', () => withDatabase(async db => {
+  await upgrade(db)
+  const event = change()
+  await db.transaction(tx => enqueueEvent(tx, event))
+  const sent: string[] = []
+  const start = () => createEventWorker(db, {
+    ...config,
+    maxAttempts: 1,
+    async consume() { throw new Error('Delivery failed') },
+    async alert(id) {
+      sent.push(id)
+      if (sent.length === 1) await db.execute(sql`UPDATE ops.domain_events SET lease_until = now()`)
+    },
+  })
+  expect(await start()()).toBe('stale')
+  expect(await start()()).toBe('failed')
+  expect(await start()()).toBe('idle')
+  expect(sent).toEqual([event.event_id, event.event_id])
+}))

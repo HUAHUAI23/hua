@@ -44,9 +44,9 @@ CREATE TABLE ops.domain_events (
   lease_token uuid,
   lease_until timestamptz,
   last_error_code text,
-  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'delivered', 'failed')),
+  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'delivered', 'alert_pending', 'failed')),
   CHECK ((lease_token IS NULL) = (lease_until IS NULL)),
-  CHECK (status = 'pending' OR lease_token IS NULL)
+  CHECK (status IN ('pending', 'alert_pending') OR lease_token IS NULL)
 );
 --> statement-breakpoint
-CREATE INDEX domain_events_pending ON ops.domain_events (retry_at, event_id) WHERE status = 'pending';
+CREATE INDEX domain_events_pending ON ops.domain_events (retry_at, event_id) WHERE status IN ('pending', 'alert_pending');
