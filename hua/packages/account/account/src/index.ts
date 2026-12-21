@@ -12,7 +12,8 @@ import type { AccountSnapshot } from './types.ts'
 import { AccountError, CloudSession, cloudPaths, type AccountBinding, type CloudAccess, type CloudOperation } from './access.ts'
 export { AccountError, createFakeCloudAccess, type AccountBinding, type CloudAccess, type CloudOperation } from './access.ts'
 
-interface AccountTokens { readonly access_token: string; readonly expires_in: number; readonly refresh_token: string; readonly refresh_expires_in: number }
+interface AccessToken { readonly value: string; readonly refreshAt: number; readonly expiresAt: number }
+interface AccountTokens { readonly access: AccessToken; readonly refresh_token: string }
 interface MeResponse { readonly user: { readonly id: string; readonly display_name: string }; readonly account: { readonly id: string }; readonly membership: { readonly tier: string } }
 
 const rotationPending = JSON.stringify({ version: 1, state: 'rotation-pending' })
@@ -54,11 +55,8 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
   private readonly requestTimeoutMs: number
   private readonly deviceId: string
   private snapshot: AccountSnapshot = { phase: 'loading', user: null, accountId: null, tier: null, login: null, error: null }
-  private readonly cloud = new CloudSession((operation, signal) => {
-    if (!this.accessToken) throw new AccountError('HUA_ACCOUNT_NOT_SIGNED_IN', 'Sign in to access the cloud')
-    return this.send(cloudPaths[operation.name], { method: 'GET', headers: { Authorization: `Bearer ${this.accessToken}` } }, signal)
-  })
-  private accessToken: string | null = null
+  private readonly cloud = new CloudSession((operation, signal) => this.authorizedRead(cloudPaths[operation.name], signal))
+  private accessToken: AccessToken | null = null
   private attempt: { id: string; verifier: string; controller: AbortController; expiresAt: number; completion: Promise<string | undefined> } | null = null
   private readonly listeners = new Set<(snapshot: AccountSnapshot) => void>()
   private closed = false
@@ -97,6 +95,31 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
   /** Host only. Returns the raw response for the operation owner to parse. */
   request(binding: AccountBinding, operation: CloudOperation, signal: AbortSignal): Promise<Response> {
     return this.cloud.request(binding, operation, signal)
+  }
+
+  private async authorizedRead(path: string, signal: AbortSignal): Promise<Response> {
+    if (!this.accessToken) throw new AccountError('HUA_ACCOUNT_NOT_SIGNED_IN', 'Sign in to access the cloud')
+    if (this.restoring || Date.now() >= this.accessToken.refreshAt) {
+      await this.refreshForRead(signal)
+      signal.throwIfAborted()
+    }
+    return this.sendRead(path, this.accessToken, signal)
+  }
+
+  private sendRead(path: string, token: AccessToken, signal: AbortSignal): Promise<Response> {
+    if (Date.now() >= token.expiresAt) throw new AccountError('HUA_ACCOUNT_LOGIN_EXPIRED', 'The access token has expired')
+    return this.send(path, { method: 'GET', headers: { Authorization: `Bearer ${token.value}` } }, signal)
+  }
+
+  /** Only the login lifecycle can cancel a rotation shared by multiple readers. */
+  private async refreshForRead(signal: AbortSignal): Promise<void> {
+    if (this.attempt) throw new AccountError('HUA_ACCOUNT_UNAVAILABLE', 'Browser authorization in progress')
+    const completion = this.restore()
+    const cancelled = Promise.withResolvers<never>()
+    const abort = (): void => { cancelled.reject(signal.reason) }
+    signal.addEventListener('abort', abort, { once: true })
+    try { await Promise.race([completion, cancelled.promise]) }
+    finally { signal.removeEventListener('abort', abort) }
   }
 
   /** Current account state without performing I/O. */
@@ -234,7 +257,7 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
     const discard = async (tokens: AccountTokens): Promise<void> => {
       let cleanupFailed = false
       let cleanupError: unknown
-      if (this.accessToken === tokens.access_token) this.accessToken = null
+      if (this.accessToken === tokens.access) this.accessToken = null
       try {
         if ((await this.readRecord())?.refreshToken === tokens.refresh_token) await this.platform.deleteRefreshToken()
       } catch (error) {
@@ -252,9 +275,10 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
         throw error
       })
       if (cancelled()) return
+      const startedAt = Date.now()
       const tokens = parseTokenSet(await this.requestJson('/v1/auth/token', {
         method: 'POST', body: JSON.stringify({ code, pkce_verifier: attempt.verifier, device_info: deviceInfo(this.deviceId) }),
-      }, attempt.controller.signal))
+      }, attempt.controller.signal), startedAt)
       if (cancelled()) {
         if (this.signingOut) return tokens.refresh_token
         await this.revoke(tokens.refresh_token)
@@ -307,10 +331,13 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
         return
       }
       identity = record.identity
+      const binding = this.current()
+      if (binding && (!identity || !sameIdentity(binding, identity))) {
+        throw new AccountError('HUA_ACCOUNT_PROTOCOL_ERROR', 'Saved credentials do not match the current account')
+      }
       const tokens = await this.rotate(record, signal)
       if (!tokens) return record.refreshToken
       if (this.cancelled(signal)) return tokens.refresh_token
-      this.cloud.goOffline()
       unsavedToken = tokens.refresh_token
       // Keep the token-free marker until /me confirms the saved identity or goes offline.
       if (!identity) {
@@ -353,9 +380,10 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
     await this.writeRecord(rotationPending)
     if (this.cancelled(signal)) return
     try {
+      const startedAt = Date.now()
       return parseTokenSet(await this.requestJson('/v1/auth/refresh', {
         method: 'POST', body: JSON.stringify({ refresh_token: record.refreshToken }),
-      }, signal))
+      }, signal), startedAt)
     } catch (error) {
       if (this.cancelled(signal)) return
       if (error instanceof AccountError && error.code === 'HUA_ACCOUNT_UNAVAILABLE') {
@@ -371,8 +399,8 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
   private async loadMe(tokens: AccountTokens, saved: SavedIdentity | null, signal: AbortSignal): Promise<void> {
     let me: MeResponse
     try {
-      const response = await this.requestJson('/v1/me', { method: 'GET', headers: { Authorization: `Bearer ${tokens.access_token}` } }, signal)
-      me = parseMe(response)
+      const response = await this.sendRead(cloudPaths.getCurrentAccount, tokens.access, signal)
+      me = parseMe(await this.readJson(response))
     } catch (error) {
       if (saved && isNetworkError(error) && !this.cancelled(signal)) {
         await this.saveRotation(tokens.refresh_token, saved, signal)
@@ -389,8 +417,9 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
     if (saved) await this.saveRotation(tokens.refresh_token, saved, signal)
     else await this.saveRecord(tokens.refresh_token, identity)
     if (this.cancelled(signal)) return
-    this.accessToken = tokens.access_token
-    this.cloud.bind({ ...identity, environment: this.environment })
+    if (Date.now() >= tokens.access.expiresAt) throw new AccountError('HUA_ACCOUNT_LOGIN_EXPIRED', 'The access token has expired')
+    if (!this.accessToken) this.cloud.bind({ ...identity, environment: this.environment })
+    this.accessToken = tokens.access
     this.publish({ phase: 'signed-in', user: { id: me.user.id, displayName: me.user.display_name }, accountId: me.account.id,
       tier: me.membership.tier, login: null, error: null })
   }
@@ -431,7 +460,10 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
   }
 
   private async requestJson(path: string, init: RequestInit, signal?: AbortSignal, jsonResponse = true): Promise<unknown> {
-    const response = await this.send(path, init, signal)
+    return this.readJson(await this.send(path, init, signal), jsonResponse)
+  }
+
+  private async readJson(response: Response, jsonResponse = true): Promise<unknown> {
     if (!response.ok) {
       if (response.status === 401) throw new AccountError('HUA_ACCOUNT_NOT_SIGNED_IN', 'The account session has expired')
       throw new AccountError('HUA_ACCOUNT_UNAVAILABLE', `Account service returned ${response.status}`)
@@ -496,18 +528,18 @@ function parseDeviceAuthorization(value: unknown, apiBaseUrl: string): { device_
   }
   return value as { device_code: string; user_code: string; verify_url: string; expires_in: number }
 }
-function parseTokenSet(value: unknown): AccountTokens {
+function parseTokenSet(value: unknown, startedAt: number): AccountTokens {
   if (!isRecord(value) || value.token_type !== 'Bearer' || typeof value.access_token !== 'string' || value.access_token.length < 32
-    || !Number.isSafeInteger(value.expires_in) || typeof value.refresh_token !== 'string' || value.refresh_token.length < 32 || value.refresh_token.length > 256
-    || !Number.isSafeInteger(value.refresh_expires_in)) {
+    || typeof value.expires_in !== 'number' || !Number.isSafeInteger(value.expires_in) || value.expires_in < 1
+    || typeof value.refresh_token !== 'string' || value.refresh_token.length < 32 || value.refresh_token.length > 256
+    || typeof value.refresh_expires_in !== 'number' || !Number.isSafeInteger(value.refresh_expires_in) || value.refresh_expires_in < 1) {
     throw new AccountError('HUA_ACCOUNT_PROTOCOL_ERROR', 'Invalid account token response')
   }
-  return {
-    access_token: value.access_token,
-    expires_in: value.expires_in as number,
-    refresh_token: value.refresh_token,
-    refresh_expires_in: value.refresh_expires_in as number,
-  }
+  const lifetime = value.expires_in * 1000
+  const expiresAt = startedAt + lifetime
+  if (!Number.isSafeInteger(expiresAt)) throw new AccountError('HUA_ACCOUNT_PROTOCOL_ERROR', 'Invalid access token lifetime')
+  const refreshAt = expiresAt - Math.min(30_000, lifetime / 10)
+  return { access: { value: value.access_token, refreshAt, expiresAt }, refresh_token: value.refresh_token }
 }
 function parseMe(value: unknown): MeResponse {
   if (!isRecord(value) || !isRecord(value.user) || !validId(value.user.id) || typeof value.user.display_name !== 'string'

@@ -884,3 +884,66 @@ it('does not dispatch a refresh when secure storage cannot replace the old recor
   platform.failWrite = false
   await expect(account.retry()).resolves.toMatchObject({ phase: 'signed-in' })
 })
+
+const nextTokens = { ...tokenSet, access_token: 'b'.repeat(48), refresh_token: 's'.repeat(48) }
+
+it.each([0, -1, 0.5, Number.MAX_SAFE_INTEGER])('rejects invalid access lifetimes (%s seconds) before /me', async expires_in => {
+  const platform = new FakePlatform([])
+  platform.stored = savedRecord()
+  mockCloud([])
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...tokenSet, expires_in }))
+  const account = createAccount(platform)
+  await expect(account.retry()).resolves.toMatchObject({ phase: 'error', error: 'protocol' })
+  expect(account.current()).toBeNull()
+  expect(fetch).toHaveBeenCalledOnce()
+})
+
+it.each([3570, 3600, 7200])('shares a rotation after %s seconds and waits for the secure write before sending reads', async elapsed => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(100_000)
+  onTestFinished(() => { clock.mockRestore() })
+  const { account, binding, signal, platform, events } = await onlineAccount()
+  const gate = Promise.withResolvers<undefined>()
+  const rotated = Promise.withResolvers<undefined>()
+  const fetchMock = vi.mocked(fetch)
+  fetchMock.mockImplementationOnce(async () => {
+    platform.writeGate = gate.promise
+    return Response.json(nextTokens)
+  }).mockImplementationOnce(async () => {
+    rotated.resolve(undefined)
+    return Response.json(profile)
+  }).mockResolvedValueOnce(Response.json({})).mockResolvedValueOnce(Response.json({}))
+  clock.mockReturnValue(100_000 + elapsed * 1000)
+  const first = account.request(binding, read, signal)
+  const controller = new AbortController()
+  const cancelled = account.request(binding, read, controller.signal)
+  const retry = account.retry()
+  try {
+    await rotated.promise
+    controller.abort()
+    await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(platform.stored).not.toContain(nextTokens.refresh_token)
+    expect(account.current()).toBe(binding)
+  } finally { gate.resolve(undefined) }
+  await Promise.all([first, retry, account.request(binding, { name: 'getBillingOverview' }, signal)])
+  expect(events).toEqual(['platform:read', 'platform:write', 'platform:write'])
+  expect(platform.stored).toBe(savedRecord(undefined, nextTokens.refresh_token))
+  expect(account.current()).toBe(binding)
+  expect(fetchMock.mock.calls.map(([target]) => new URL(String(target)).pathname)).toEqual([
+    '/v1/auth/refresh', '/v1/me', '/v1/entitlements', '/v1/billing/overview',
+  ])
+  for (const [, init] of fetchMock.mock.calls.slice(1)) {
+    expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer ' + nextTokens.access_token)
+  }
+})
+
+it('does not rotate credentials for a different saved account during an online refresh', async () => {
+  const { account, binding, signal, platform } = await onlineAccount()
+  platform.stored = savedRecord({ userId: identity.userId, accountId: 'other' })
+  const retry = account.retry()
+  const pending = account.request(binding, read, signal)
+  await expect(retry).resolves.toMatchObject({ phase: 'error', error: 'protocol' })
+  await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+  expect(fetch).not.toHaveBeenCalled()
+  expect(account.current()).toBeNull()
+})
