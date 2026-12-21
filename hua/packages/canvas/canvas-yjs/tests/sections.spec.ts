@@ -117,6 +117,33 @@ it('wraps direct children after the tallest item and restores all frames on undo
   expect(read().nodes).toEqual(after.nodes)
 })
 
+it('preserves the reflowed row when appending also shifts the section past its neighbour', () => {
+  const { canvas, id, read } = setup()
+  const { created } = canvas.apply(id, [
+    { op: 'ensure_section', section, title: 'Assets', tempId: 'assets' },
+    { op: 'ensure_section', section: { ...section, kind: 'episode_shots' }, title: 'Shots', tempId: 'shots' },
+    { op: 'add_node', tempId: 'old', node: { nodeType: 'text', title: 'T' } },
+    { op: 'insert_section_nodes', sectionTempId: 'shots', nodeIds: [], memberTempIds: ['old'] },
+  ], origin)
+  canvas.apply(id, [{ op: 'move', frames: {
+    [created.assets!]: { position: { x: 500, y: 240 } },
+    [created.old!]: { position: { x: 1376, y: 304 } },
+  } }], origin)
+  const before = read()
+  const appended = canvas.apply(id, [
+    { op: 'add_node', tempId: 'new', node: { nodeType: 'text', title: 'X' } },
+    { op: 'insert_section_nodes', sectionId: created.shots!, nodeIds: [], memberTempIds: ['new'] },
+  ], origin)
+  const after = read()
+  const positions = [created.shots, created.old, appended.created.new].map(nodeId =>
+    after.nodes.find(node => node.id === nodeId)!.frame.position)
+  expect(positions).toEqual([{ x: 1260, y: 240 }, { x: 1292, y: 304 }, { x: 1756, y: 304 }])
+  canvas.undo(id, origin)
+  expect(read().nodes).toEqual(before.nodes)
+  canvas.redo(id, origin)
+  expect(read().nodes).toEqual(after.nodes)
+})
+
 it('creates a section and lays out nested groups in one Agent call without flattening the flow', () => {
   const { canvas, id, read } = setup()
   const agent = { author: 'agent', sessionId: SessionId('session'), callId: 'insert' } as const

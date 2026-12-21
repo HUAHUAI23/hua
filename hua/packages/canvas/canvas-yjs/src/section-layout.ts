@@ -48,8 +48,9 @@ export function layoutSectionRows(nodes: ReadonlyMap<NodeId, CanvasNode>, sectio
 
   function translate(node: CanvasNode, dx: number, dy: number): void {
     if (!dx && !dy) return
-    const { x, y } = node.frame.position
-    edit(node.id).frame.position = { x: x + dx, y: y + dy }
+    const { frame } = edit(node.id)
+    const { x, y } = frame.position
+    frame.position = { x: x + dx, y: y + dy }
     for (const child of children.get(node.id) ?? []) translate(child, dx, dy)
   }
 
