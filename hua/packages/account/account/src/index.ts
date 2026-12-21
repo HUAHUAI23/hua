@@ -286,41 +286,45 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
     return completion
   }
 
+  private cancelled(signal: AbortSignal): boolean {
+    return signal.aborted || this.closed || this.signingOut !== null
+  }
+
   /** A rotation received after sign-out is for revocation only. Never save it. */
   private async restoreSession(signal: AbortSignal): Promise<string | undefined> {
     diagnostic('account restore started')
     let identity: SavedIdentity | null = null
     try {
       const record = await this.readRecord()
-      if (signal.aborted) return
+      if (this.cancelled(signal)) return
       if (record === null || record.environment !== this.environment) {
         diagnostic('account restore found no saved token')
-        if (!this.closed) this.publish(signedOut())
+        this.publish(signedOut())
         return
       }
       identity = record.identity
       const tokens = await this.rotate(record.refreshToken, signal)
-      if (signal.aborted) return tokens.refresh_token
+      if (this.cancelled(signal)) return tokens.refresh_token
       this.cloud.goOffline()
       try { await this.saveRecord(tokens.refresh_token, identity) } catch (error) {
-        if (signal.aborted) return tokens.refresh_token
+        if (this.cancelled(signal)) return tokens.refresh_token
         await this.deleteRefreshToken()
-        if (signal.aborted) return tokens.refresh_token
+        if (this.cancelled(signal)) return tokens.refresh_token
         await this.revoke(tokens.refresh_token)
         throw error
       }
-      if (signal.aborted) return
+      if (this.cancelled(signal)) return
       await this.loadMe(tokens, identity, signal)
-      if (!signal.aborted) diagnostic('account restore completed')
+      if (!this.cancelled(signal)) diagnostic('account restore completed')
     } catch (error) {
       diagnostic(`account restore failed (${isKeychainError(error) ? 'keychain' : 'request'})`)
-      if (signal.aborted) return
+      if (this.cancelled(signal)) return
       if (isExpiredToken(error)) {
         try { await this.deleteRefreshToken() } catch (_deleteFailed) {
-          if (!signal.aborted) this.publish({ ...signedOut(), phase: 'error', error: 'keychain' })
+          if (!this.cancelled(signal)) this.publish({ ...signedOut(), phase: 'error', error: 'keychain' })
           return
         }
-        if (!signal.aborted) this.publish(signedOut())
+        if (!this.cancelled(signal)) this.publish(signedOut())
         return
       }
       if (isNetworkError(error)) {
@@ -342,7 +346,7 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
       }, signal))
     } catch (error) {
       // A successful HTTP response can consume the old token even if its body is unusable.
-      if (!signal.aborted && isProtocolError(error)) await this.deleteRefreshToken()
+      if (!this.cancelled(signal) && isProtocolError(error)) await this.deleteRefreshToken()
       throw error
     }
   }
@@ -350,14 +354,14 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
   private async loadMe(tokens: AccountTokens, saved: SavedIdentity | null, signal: AbortSignal): Promise<void> {
     const response = await this.requestJson('/v1/me', { method: 'GET', headers: { Authorization: `Bearer ${tokens.access_token}` } }, signal)
     const me = parseMe(response)
-    if (signal.aborted || this.closed || this.signingOut) return
+    if (this.cancelled(signal)) return
     const identity = { userId: me.user.id, accountId: me.account.id }
     if (saved && !sameIdentity(saved, identity)) {
       await this.deleteRefreshToken()
       throw new AccountError('HUA_ACCOUNT_PROTOCOL_ERROR', 'Account identity changed during refresh')
     }
     if (!saved) await this.saveRecord(tokens.refresh_token, identity)
-    if (signal.aborted || this.closed || this.signingOut) return
+    if (this.cancelled(signal)) return
     this.accessToken = tokens.access_token
     this.cloud.bind({ ...identity, environment: this.environment })
     this.publish({ phase: 'signed-in', user: { id: me.user.id, displayName: me.user.display_name }, accountId: me.account.id,
