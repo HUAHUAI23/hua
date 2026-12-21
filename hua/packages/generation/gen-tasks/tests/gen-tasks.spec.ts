@@ -418,6 +418,26 @@ describe('@hua/gen-tasks', () => {
     restart.dispose()
   })
 
+  it.each([0, 0.25])('settles a recovered success at the reported amount %s without resubmitting', async actualAmount => {
+    const { id, deps, media } = await interruptedSubmission()
+    const submit = vi.fn(deps.submit)
+    const callFinished = vi.fn<NonNullable<GenTaskDependencies['callFinished']>>()
+    const service = new GenTasksService({
+      ...deps, submit, callFinished,
+      resolveCaller: (format, key) => ({
+        ...deps.resolveCaller(format, key),
+        queryByToken: async () => ({ status: 'succeeded', outputs: [{ mediaObjectId: media.id }], usage: { actualAmount } }),
+      }),
+    })
+    onTestFinished(() => { service.dispose() })
+    await vi.waitFor(() => { expect(service.get(id)?.status).toBe('succeeded') })
+    expect(submit).not.toHaveBeenCalled()
+    expect(callFinished).toHaveBeenCalledOnce()
+    expect(callFinished.mock.calls[0]?.[0]).toMatchObject({
+      callRef: `generation:${id}:1:charge`, taskId: id, sessionId: 'owner', currency: 'USD', costRef: actualAmount,
+    })
+  })
+
   it('can restart a token lookup, then poll the recovered receipt without sending a new request', async () => {
     const { id, deps, media } = await interruptedSubmission()
     const pending = Promise.withResolvers<ProviderStart>()

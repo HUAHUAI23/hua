@@ -620,6 +620,9 @@ export class GenTasksService implements GenTasks {
       this.#transition(task, 'unknown', { errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' })
       return
     }
+    if (receipt.status === 'succeeded') {
+      this.#recordCall(task, attempt, 'start', this.#now(), 'succeeded', receipt.usage, true)
+    }
     await this.#acceptReceipt(task, attempt, receipt)
   }
 
@@ -815,13 +818,16 @@ export class GenTasksService implements GenTasks {
 
   #recordCall(task: GenTask, attempt: Attempt, operation: 'start' | 'poll' | 'cancel', startedAt: number, outcome: GenerationCallFinishedEvent['outcome'], usage?: Readonly<Record<string, number>>, billable = false): void {
     const measured = providerMeasurement(usage)
-    const costRef = billable ? task.estimate.amount : undefined
+    const actual = usage?.actualAmount ?? usage?.costRef
+    const costRef = actual !== undefined && Number.isFinite(actual) && actual >= 0 ? actual : task.estimate.amount
     const initiator = task.origin.initiator
     const event: GenerationCallFinishedEvent = {
-      callRef: `generation:${task.id}:${task.attempt}:${operation}:${randomUUID()}`, operation,
+      // 进程可能在费用入账后、保存结果前退出。恢复同一回执只能结算一次。
+      callRef: billable ? chargeRef(task.id, task.attempt) : `generation:${task.id}:${task.attempt}:${operation}:${randomUUID()}`,
+      operation,
       ...(initiator.author === 'agent' ? { sessionId: initiator.sessionId } : {}),
       taskId: task.id, connectionId: attempt.connection.id, source: task.source, modelKey: task.model,
-      ...(billable && costRef !== undefined ? { currency: task.estimate.currency, costRef } : {}),
+      ...(billable ? { currency: task.estimate.currency, costRef } : {}),
       metric: measured.metric, quantity: measured.quantity, latencyMs: Math.max(0, this.#now() - startedAt), outcome, createdAt: this.#now(),
     }
     try { this.dependencies.callFinished?.(event) } catch (error) {
@@ -1186,6 +1192,10 @@ export function taskProjectScope(database: HuaDb, canvas: Pick<CanvasService, 'g
     const row = database.read(db => db.get('SELECT origin_json FROM gen_tasks WHERE id=?', [id]))
     return row && canvasProject(canvas, parseOrigin(row.origin_json).canvasId)
   }
+}
+
+function chargeRef(id: GenTaskId, attempt: number): string {
+  return `generation:${id}:${attempt}:charge`
 }
 
 function providerMeasurement(usage?: Readonly<Record<string, number>>): { metric: string; quantity: number } {

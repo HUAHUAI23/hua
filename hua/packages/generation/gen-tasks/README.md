@@ -23,7 +23,7 @@ Host 通过 ctx.generationRouteResolver 解析每次操作的凭据，任务库�
 `ctx.genTasks.deliveryReceipts(leaseMs)` 合并生成和本地任务，提供通知收据的扫描、按会话领取、续租和确认操作。每批收据使用独立的租约令牌，过期接管后旧令牌不能写回。只有投递方确认 Session 刷盘成功后才写入送达时间。
 
 
-每次实际调用提供方的 start、poll 和远程 cancel 都会发出 hua/generation/call-finished，事件包含操作类型、任务、连接、来源、会话、指标、耗时与结果。未到达调用方的请求不会产生记录。已确认的拒绝和永久错误记为 `failed`，因中止而拒绝的调用记为 `cancelled`，结果无法确认的调用记为 `unknown`。轮询返回的任务 ID 必须与请求一致。错配时仅记录一次失败调用，不采用响应中的用量。成功返回生成结果的那次调用至多附带一次参考费用。
+每次实际调用提供方的 start、poll 和远程 cancel 都会发出 hua/generation/call-finished，事件包含操作类型、任务、连接、来源、会话、指标、耗时与结果。未到达调用方的请求不会产生记录。已确认的拒绝和永久错误记为 `failed`，因中止而拒绝的调用记为 `cancelled`，结果无法确认的调用记为 `unknown`。轮询返回的任务 ID 必须与请求一致。错配时仅记录一次失败调用，不采用响应中的用量。成功回执优先按估价币种的 `usage.actualAmount` 或 `usage.costRef` 入账，缺少有效非负金额时沿用估价。成功提交、轮询或重启后按 token 查到同一成功回执，都使用 `generation:<任务 ID>:<attempt>:charge` 作为用量去重键。
 
 ## 本地任务接口
 
