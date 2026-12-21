@@ -3,7 +3,7 @@ import { uuidv7 } from '@hua/ids'
 import { sql } from 'drizzle-orm'
 import { hashOpaqueToken } from '../src/auth/crypto.ts'
 import { createAdminApp, type AdminOperations } from '../src/ops/admin.ts'
-import { putSetting } from '../src/ops/commands.ts'
+import { OpsError, putSetting } from '../src/ops/commands.ts'
 import type { CloudDatabase } from '../src/db/client.ts'
 import { hasPostgres, upgrade, withDatabase } from './postgres.ts'
 
@@ -84,4 +84,34 @@ it.skipIf(!hasPostgres)('replays the same release and rejects mismatched keys an
   const audit = await db.execute(sql`SELECT * FROM ops.admin_audit_events WHERE status = 200`)
   expect(audit.map(r => r.client_version)).toEqual(['1.0', '1.0'])
   expect(JSON.stringify(audit)).not.toContain('private-')
+}))
+
+it.skipIf(!hasPostgres)('replays the original payment check by reference and includes the payment ID in the digest', () => withDatabase(async db => {
+  await upgrade(db)
+  const payment = { payment_id: uuidv7(), order_id: uuidv7(), status: 'unpaid' as 'unpaid' | 'paid' }
+  const snapshots = new Map<string, typeof payment>()
+  const { request } = setup(db, {
+    syncPayment: {
+      async execute(_tx, { id }) {
+        if (payment.payment_id !== id) throw new OpsError('HUA_PAYMENT_NOT_FOUND')
+        const ref = uuidv7()
+        snapshots.set(ref, { ...payment })
+        return ref
+      },
+      async read(_tx, ref) {
+        const snapshot = snapshots.get(ref)
+        if (!snapshot) throw new Error('Missing snapshot')
+        return snapshot
+      },
+    },
+  })
+  const sync = (id: string) => request('payments/' + id + '/sync', 'finance', true, undefined, 'recheck')
+  expect((await sync('invalid')).status).toBe(400)
+  expect((await sync(uuidv7())).status).toBe(404)
+  const first = await sync(payment.payment_id)
+  expect(first.status).toBe(200)
+  payment.status = 'paid'
+  expect(await (await sync(payment.payment_id)).json()).toEqual({ ...payment, status: 'unpaid' })
+  expect((await sync(uuidv7())).status).toBe(409)
+  expect(snapshots.size).toBe(1)
 }))

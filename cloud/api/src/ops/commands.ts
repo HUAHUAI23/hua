@@ -9,7 +9,7 @@ export type OpsTransaction = Parameters<Parameters<CloudDatabase['transaction']>
 type Conflict = 'HUA_ORDER_KEY_CONFLICT' | 'HUA_ADMIN_KEY_CONFLICT' | 'HUA_ADMIN_VERSION_CONFLICT'
 
 export class OpsError extends Error {
-  constructor(readonly code: Conflict | 'HUA_API_BAD_REQUEST') {
+  constructor(readonly code: Conflict | 'HUA_API_BAD_REQUEST' | 'HUA_PAYMENT_NOT_FOUND') {
     super(code)
   }
 }
