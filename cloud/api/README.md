@@ -22,3 +22,7 @@ The role file at `~/.config/hua/E1.env` supplies `HUA_CLOUD_ENV=development`, `H
 Apply the forward-only Drizzle migration before starting the API. Auth codes and refresh tokens are stored as SHA-256 digests. Device codes expire after ten minutes, callback codes expire after two minutes and can be consumed once, access tokens last one hour, and refresh tokens rotate with a 90-day lifetime.
 
 `POST /v1/auth/logout` revokes the session identified by a refresh token. It returns `204` when the session was revoked or is already absent. Desktop clients delete local tokens before making this best-effort request.
+
+## 运营持久化
+
+从 0003 起，业务事务通过 `src/ops/commands.ts` 的 `putSetting` 以预期版本追加配置（初版传 "0"）。`executeOnce` 接受已认证主体、操作、键和已校验的完整 JSON 参数，包含路径参数。两类订单共用 createOrder，在回调内核价、写单并返回订单 ID。按返回的引用加载原对象，处理中返回 202 和查询 ID。异常必须传出事务。渠道调用放在提交之后。

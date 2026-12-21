@@ -15,6 +15,13 @@
       "when": 1797700000000,
       "tag": "0002_identity_devices",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797800000000,
+      "tag": "0003_ops",
+      "breakpoints": true
     }
   ]
 }
