@@ -6,9 +6,12 @@
     "incremental": false
   },
   "include": ["./**/*.ts"],
+  "exclude": ["./desktop"],
   "references": [
     { "path": "../../../vendor/cordis" },
     { "path": "../../../vendor/cosmokit" },
-    { "path": "../../../vendor/schemastery" }
+    { "path": "../../../vendor/schemastery" },
+    { "path": "../../../vendor/include" },
+    { "path": "../../../vendor/loader" }
   ]
 }
