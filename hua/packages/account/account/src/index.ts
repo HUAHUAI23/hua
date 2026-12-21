@@ -7,6 +7,7 @@ import Schema from '@deepseek-ai/schemastery'
 import type {} from '@hua/db'
 
 export type { AccountErrorCode, AccountPhase, AccountSnapshot } from './types.ts'
+import { decodeRecord, sameIdentity, validId, type RefreshRecord, type SavedIdentity } from './record.ts'
 import type { AccountSnapshot } from './types.ts'
 import { AccountError, CloudSession, cloudPaths, type AccountBinding, type CloudAccess, type CloudOperation } from './access.ts'
 export { AccountError, createFakeCloudAccess, type AccountBinding, type CloudAccess, type CloudOperation } from './access.ts'
@@ -46,6 +47,7 @@ declare module '@deepseek-ai/cordis' {
 export class HuaAccountService extends TypertRemoteService implements CloudAccess {
   private readonly platform: AccountPlatform
   private readonly apiBaseUrl: string
+  private readonly environment: string
   private readonly requestTimeoutMs: number
   private readonly deviceId: string
   private snapshot: AccountSnapshot = { phase: 'loading', user: null, accountId: null, tier: null, login: null, error: null }
@@ -67,6 +69,7 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
     this.platform = platform
     this.deviceId = deviceId
     this.apiBaseUrl = validateApiBaseUrl(config.apiBaseUrl)
+    this.environment = new URL(this.apiBaseUrl).origin
     this.requestTimeoutMs = config.requestTimeoutMs
     ctx.effect(() => {
       this.closed = false
@@ -167,20 +170,19 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
     attempt?.controller.abort()
     await attempt?.completion
     this.accessToken = null
-    let refreshToken: string | null
-    try { refreshToken = await this.platform.readRefreshToken() } catch (error) {
-      const failure = keychainError(error)
+    let record: RefreshRecord | null
+    try { record = await this.readRecord() } catch (error) {
       this.publish({ ...signedOut(), phase: 'error', error: 'keychain' })
-      throw failure
+      throw error
     }
     try { await this.platform.deleteRefreshToken() } catch (error) {
       this.publish({ ...signedOut(), phase: 'error', error: 'keychain' })
       throw keychainError(error)
     }
     this.publish(signedOut())
-    if (refreshToken !== null) {
+    if (record?.environment === this.environment) {
       await this.requestJson('/v1/auth/logout', {
-        method: 'POST', body: JSON.stringify({ refresh_token: refreshToken }),
+        method: 'POST', body: JSON.stringify({ refresh_token: record.refreshToken }),
       }, this.lifecycleAbort.signal, false).catch((_logoutFailed: unknown) => {
         // Local sign-out is complete; the server expires a session that could not be revoked.
       })
@@ -206,6 +208,7 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
   }
 
   private publish(snapshot: AccountSnapshot): void {
+    if (snapshot.phase !== 'signed-in') this.accessToken = null
     if (snapshot.phase === 'offline') this.cloud.goOffline()
     else if (snapshot.phase !== 'signed-in') this.cloud.clear()
     this.snapshot = snapshot
@@ -229,7 +232,7 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
       let cleanupError: unknown
       if (this.accessToken === tokens.access_token) this.accessToken = null
       try {
-        if (await this.platform.readRefreshToken() === tokens.refresh_token) await this.platform.deleteRefreshToken()
+        if ((await this.readRecord())?.refreshToken === tokens.refresh_token) await this.platform.deleteRefreshToken()
       } catch (error) {
         cleanupFailed = true
         cleanupError = error
@@ -249,14 +252,13 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
         method: 'POST', body: JSON.stringify({ code, pkce_verifier: attempt.verifier, device_info: deviceInfo(this.deviceId) }),
       }, attempt.controller.signal))
       if (cancelled()) { await revoke(tokens.refresh_token); return }
-      try { await this.platform.writeRefreshToken(tokens.refresh_token) } catch (error) {
+      try { await this.saveRecord(tokens.refresh_token, null) } catch (error) {
         await discard(tokens)
-        throw keychainError(error)
+        throw error
       }
       if (cancelled()) { await discard(tokens); if (this.attempt === attempt) this.publish(signedOut()); return }
       this.cloud.goOffline()
-      this.accessToken = tokens.access_token
-      try { await this.loadMe(attempt.controller.signal) } catch (error) {
+      try { await this.loadMe(tokens, null, attempt.controller.signal) } catch (error) {
         if (cancelled()) { await discard(tokens); if (this.attempt === attempt) this.publish(signedOut()); return }
         throw error
       }
@@ -265,7 +267,7 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
       if (this.attempt === attempt) {
         if (attempt.controller.signal.aborted) {
           if (isKeychainError(error)) this.publish({ ...signedOut(), phase: 'error', error: 'keychain' })
-        } else this.publish({ ...this.snapshot,
+        } else this.publish({ ...signedOut(),
           phase: isNetworkError(error) ? 'offline' : 'error',
           error: isProtocolError(error) ? 'protocol' : isKeychainError(error) ? 'keychain' : isExpiredToken(error) ? 'expired' : 'network' })
       }
@@ -282,55 +284,82 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
 
   private async restoreSession(signal: AbortSignal): Promise<void> {
     diagnostic('account restore started')
+    let identity: SavedIdentity | null = null
     try {
-      const refresh = await this.readRefreshToken()
-      if (refresh === null) {
+      const record = await this.readRecord()
+      if (record === null || record.environment !== this.environment) {
         diagnostic('account restore found no saved token')
         if (!this.closed) this.publish(signedOut())
         return
       }
-      let tokens: AccountTokens
-      try { tokens = parseTokenSet(await this.requestJson('/v1/auth/refresh', { method: 'POST', body: JSON.stringify({ refresh_token: refresh }) }, signal)) }
-      catch (error) {
-        if (isExpiredToken(error)) { await this.deleteRefreshToken(); this.accessToken = null; if (!this.closed) this.publish(signedOut()); return }
-        throw error
-      }
-      try { await this.writeRefreshToken(tokens.refresh_token) } catch (error) {
+      identity = record.identity
+      const tokens = parseTokenSet(await this.requestJson('/v1/auth/refresh', {
+        method: 'POST', body: JSON.stringify({ refresh_token: record.refreshToken }),
+      }, signal))
+      try { await this.saveRecord(tokens.refresh_token, identity) } catch (error) {
         await this.requestJson('/v1/auth/logout', {
           method: 'POST', body: JSON.stringify({ refresh_token: tokens.refresh_token }),
         }, signal, false).catch((_logoutFailed: unknown) => {
           // The rotated refresh token cannot be recovered after the keychain write failed.
         })
-        throw keychainError(error)
+        throw error
       }
       this.cloud.goOffline()
-      this.accessToken = tokens.access_token
-      await this.loadMe(signal)
+      await this.loadMe(tokens, identity, signal)
       diagnostic('account restore completed')
     } catch (error) {
       diagnostic(`account restore failed (${isKeychainError(error) ? 'keychain' : 'request'})`)
       if (this.closed) return
-      this.publish({ ...this.snapshot, phase: isNetworkError(error) ? 'offline' : 'error',
-        error: isProtocolError(error) ? 'protocol' : isKeychainError(error) ? 'keychain' : 'network' })
+      if (isExpiredToken(error)) {
+        try { await this.deleteRefreshToken() } catch (_deleteFailed) {
+          this.publish({ ...signedOut(), phase: 'error', error: 'keychain' })
+          return
+        }
+        this.publish(signedOut())
+        return
+      }
+      if (isNetworkError(error)) {
+        const previous = this.current()
+        const matches = previous && identity && sameIdentity(previous, identity)
+        if (!identity) this.cloud.clear()
+        else if (!matches) this.cloud.bind({ ...identity, environment: this.environment })
+        this.publish({ ...(matches ? this.snapshot : signedOut()), phase: 'offline', error: 'network' })
+        return
+      }
+      this.publish({ ...signedOut(), phase: 'error', error: isProtocolError(error) ? 'protocol' : 'keychain' })
     }
   }
 
-  private async loadMe(signal?: AbortSignal): Promise<void> {
-    const response = await this.requestJson('/v1/me', { method: 'GET', headers: { Authorization: `Bearer ${this.accessToken}` } }, signal)
+  private async loadMe(tokens: AccountTokens, saved: SavedIdentity | null, signal: AbortSignal): Promise<void> {
+    const response = await this.requestJson('/v1/me', { method: 'GET', headers: { Authorization: `Bearer ${tokens.access_token}` } }, signal)
     const me = parseMe(response)
-    // A transport can resolve its response after cancellation, so check before publishing success.
-    if (signal?.aborted || this.closed || this.signingOut) return
-    this.cloud.bind({ userId: me.user.id, accountId: me.account.id, environment: new URL(this.apiBaseUrl).origin })
+    if (signal.aborted || this.closed || this.signingOut) return
+    const identity = { userId: me.user.id, accountId: me.account.id }
+    if (saved && !sameIdentity(saved, identity)) {
+      await this.deleteRefreshToken()
+      throw new AccountError('HUA_ACCOUNT_PROTOCOL_ERROR', 'Account identity changed during refresh')
+    }
+    if (!saved) await this.saveRecord(tokens.refresh_token, identity)
+    if (signal.aborted || this.closed || this.signingOut) return
+    this.accessToken = tokens.access_token
+    this.cloud.bind({ ...identity, environment: this.environment })
     this.publish({ phase: 'signed-in', user: { id: me.user.id, displayName: me.user.display_name }, accountId: me.account.id,
       tier: me.membership.tier, login: null, error: null })
   }
 
-  private async readRefreshToken(): Promise<string | null> {
-    try { return await this.platform.readRefreshToken() } catch (error) { throw keychainError(error) }
+  private async readRecord(): Promise<RefreshRecord | null> {
+    let value: string | null
+    try { value = await this.platform.readRefreshToken() } catch (error) { throw keychainError(error) }
+    if (value === null) return null
+    // JSON syntax errors may include part of the decrypted record.
+    try { return decodeRecord(value, this.environment) } catch (_invalidRecord) {
+      throw new AccountError('HUA_ACCOUNT_KEYCHAIN_ERROR', 'Invalid account secure record')
+    }
   }
 
-  private async writeRefreshToken(token: string): Promise<void> {
-    try { await this.platform.writeRefreshToken(token) } catch (error) { throw keychainError(error) }
+  private async saveRecord(refreshToken: string, identity: SavedIdentity | null): Promise<void> {
+    const record: RefreshRecord = { version: 1, environment: this.environment, refreshToken, identity }
+    try { await this.platform.writeRefreshToken(JSON.stringify(record)) } catch (error) { throw keychainError(error) }
   }
 
   private async deleteRefreshToken(): Promise<void> {
@@ -387,7 +416,7 @@ function parseDeviceAuthorization(value: unknown, apiBaseUrl: string): { device_
 }
 function parseTokenSet(value: unknown): AccountTokens {
   if (!isRecord(value) || value.token_type !== 'Bearer' || typeof value.access_token !== 'string' || value.access_token.length < 32
-    || !Number.isSafeInteger(value.expires_in) || typeof value.refresh_token !== 'string' || value.refresh_token.length < 32
+    || !Number.isSafeInteger(value.expires_in) || typeof value.refresh_token !== 'string' || value.refresh_token.length < 32 || value.refresh_token.length > 256
     || !Number.isSafeInteger(value.refresh_expires_in)) {
     throw new AccountError('HUA_ACCOUNT_PROTOCOL_ERROR', 'Invalid account token response')
   }
@@ -399,8 +428,8 @@ function parseTokenSet(value: unknown): AccountTokens {
   }
 }
 function parseMe(value: unknown): MeResponse {
-  if (!isRecord(value) || !isRecord(value.user) || typeof value.user.id !== 'string' || typeof value.user.display_name !== 'string'
-    || !isRecord(value.account) || typeof value.account.id !== 'string' || !isRecord(value.membership) || typeof value.membership.tier !== 'string') throw new AccountError('HUA_ACCOUNT_PROTOCOL_ERROR', 'Invalid account profile response')
+  if (!isRecord(value) || !isRecord(value.user) || !validId(value.user.id) || typeof value.user.display_name !== 'string'
+    || !isRecord(value.account) || !validId(value.account.id) || !isRecord(value.membership) || typeof value.membership.tier !== 'string') throw new AccountError('HUA_ACCOUNT_PROTOCOL_ERROR', 'Invalid account profile response')
   const user = value.user
   const account = value.account
   const membership = value.membership
