@@ -27,7 +27,7 @@ export class EntitlementCache {
   private binding: AccountBinding | null = null
   private value: VerifiedEntitlement | null = null
   private error: string | null = null
-  private revision = 0
+  private readonly revisions = { load: 0, refresh: 0 }
   private pendingDeletion: AccountBinding | null = null
   private unsaved = false
   private readonly now: () => number
@@ -61,7 +61,7 @@ export class EntitlementCache {
   async load(): Promise<void> {
     const binding = this.current()
     if (!binding || this.unsaved) return
-    const revision = ++this.revision
+    const revision = ++this.revisions.load
     let row
     try {
       row = this.options.db.read(tx => tx.get(
@@ -70,21 +70,22 @@ export class EntitlementCache {
       this.error = unavailable
       return
     }
-    if (row) await this.accept(binding, revision, String(row.payload), false)
+    if (row) await this.accept(binding, 'load', revision, String(row.payload))
   }
 
   /** 发请求前取得绑定与一次性回调。新请求、换号或清理都会使旧回调失效。 */
   beginRefresh(): { binding: AccountBinding; accept: (token: string) => Promise<void> } | null {
     const binding = this.current()
     if (!binding) return null
-    const revision = ++this.revision
-    return { binding, accept: token => this.accept(binding, revision, token, true) }
+    const revision = ++this.revisions.refresh
+    return { binding, accept: token => this.accept(binding, 'refresh', revision, token) }
   }
 
   /** 先使旧请求和内存失效，再删除该绑定的权益与余额。清理失败由调用方处理。 */
   clear(): void {
     const previous = this.pendingDeletion ?? this.binding
-    this.revision++
+    this.revisions.load++
+    this.revisions.refresh++
     this.binding = null
     this.value = null
     this.unsaved = false
@@ -106,19 +107,21 @@ export class EntitlementCache {
     return binding
   }
 
-  private async accept(binding: AccountBinding, revision: number, token: string, persist: boolean): Promise<void> {
-    const active = () => revision === this.revision && binding === this.options.account.current()
+  private async accept(binding: AccountBinding, source: 'load' | 'refresh', revision: number, token: string): Promise<void> {
+    const active = () => revision === this.revisions[source] && binding === this.options.account.current()
     if (!active()) return
     const value = await verifyEntitlement(token, binding, this.options.keysFor(binding.environment), this.now)
     if (!active()) return
-    this.revision++
+    this.revisions[source]++
     if (!value) {
       this.error = this.unsaved ? unavailable : invalid
       return
     }
     this.value = value
     this.error = null
-    if (!persist) return
+    if (source === 'load') return
+    // 即使写盘失败，仍在验签的磁盘旧值也不能覆盖已确认的降档。
+    this.revisions.load++
     const now = this.now()
     try {
       this.options.db.transaction(tx => tx.run(`

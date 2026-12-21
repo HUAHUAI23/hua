@@ -89,6 +89,53 @@ it('retains a trusted copy on failed verification and replaces it on a signed do
   expect(rows()).toEqual([{ ...original, payload: free, updated_at: iat * 1000 + 1 }])
 })
 
+it('applies a signed downgrade even when disk recovery starts after the request', async () => {
+  const { account, cache, database, instance, rows, setTime } = await setup()
+  account.bind(identity)
+  await cache.beginRefresh()?.accept(await sign())
+  const restored = instance(database)
+  const refresh = restored.beginRefresh()
+  await restored.load()
+  expect(restored.allowsLocal('preview')).toBe(true)
+
+  setTime((iat + 1) * 1000)
+  const free = await sign({ iat: iat + 1, plan: 'free', features: [] })
+  await refresh?.accept(free)
+  expect(restored.getState()).toMatchObject({ state: 'valid', plan: 'free', error: null })
+  expect(restored.allowsLocal('preview')).toBe(false)
+  expect(rows()[0]?.payload).toBe(free)
+})
+
+it('restores trusted disk data when a refresh starts during verification and goes offline', async () => {
+  const { account, cache, database, instance, rows } = await setup()
+  account.bind(identity)
+  const studio = await sign()
+  await cache.beginRefresh()?.accept(studio)
+  const restored = instance(database)
+  const loading = restored.load()
+  expect(restored.beginRefresh()).not.toBeNull()
+  account.goOffline()
+  await loading
+  expect(restored.getState(true)).toMatchObject({ state: 'valid', plan: 'studio', offline: true })
+  expect(restored.allowsLocal('preview')).toBe(true)
+  expect(rows()[0]?.payload).toBe(studio)
+})
+
+it('discards both pending recovery and refresh on clear even before the binding changes', async () => {
+  const { account, cache, database, instance, rows } = await setup()
+  account.bind(identity)
+  const studio = await sign()
+  await cache.beginRefresh()?.accept(studio)
+  const restored = instance(database)
+  const loading = restored.load()
+  const refresh = restored.beginRefresh()
+  restored.clear()
+  await loading
+  await refresh?.accept(studio)
+  expect(restored.getState()).toEqual(entitlement.emptyEntitlements)
+  expect(rows()).toEqual([])
+})
+
 it.each([{ userId: uuidv7() }, { accountId: uuidv7() }, { environment: 'other' }, {}])(
   'isolates a new login %j and removes only the previous private rows', async change => {
     const { account, cache, rows, database } = await setup()
