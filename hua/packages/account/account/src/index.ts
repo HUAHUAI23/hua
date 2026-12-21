@@ -230,16 +230,24 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
     if (this.attempt === attempt) this.attempt = null
     let token = rotated
     try {
+      let readError: unknown
       if (!token) {
-        const record = await this.readRecord()
-        if (record?.environment === this.environment) token = record.refreshToken
+        try {
+          const record = await this.readRecord()
+          if (record?.environment === this.environment) token = record.refreshToken
+        } catch (error) {
+          if (reason === 'manual') throw error
+          // A rejected session must be removed even when its token cannot be decrypted.
+          readError = error
+        }
       }
-      if (reason === 'rejected' && token) {
+      if (reason === 'rejected') {
         await this.writeRecord(rotationPending).catch((_markerWriteFailed: unknown) => {
           // Direct deletion can still remove the rejected identity if replacement fails.
         })
       }
       await this.deleteRefreshToken()
+      if (readError !== undefined) throw readError
     } catch (error) {
       this.publish({ ...signedOut(), phase: 'error', error: 'keychain' })
       throw error

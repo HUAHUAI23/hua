@@ -423,12 +423,12 @@ it.each(['before device response', 'while awaiting callback'])('isolates a new l
   expect(await response.json()).toEqual({ owner: second.accountId })
 })
 
-async function onlineAccount() {
+async function onlineAccount(context = new Context()) {
   const events: string[] = []
   const platform = new FakePlatform(events)
   platform.stored = savedRecord()
   mockCloud(events)
-  const account = createAccount(platform)
+  const account = createAccount(platform, identity.environment, context)
   await account.retry()
   const binding = account.current()
   if (!binding) throw new Error('Expected a restored account')
@@ -1053,6 +1053,38 @@ it.each(['rotation', 'profile', 'replay', 'unknown outcome'])('stops after a rej
   const paths = fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname)
   expect(paths.filter(path => path === '/v1/auth/refresh')).toHaveLength(1)
   expect(paths.filter(path => path === '/v1/entitlements')).toHaveLength(stage === 'replay' ? 2 : 1)
+})
+
+it.each(['retry', 'cold start'])('keeps a rejected session cleared on offline %s after a single revocation read failure', async recovery => {
+  const context = new Context()
+  const { account, binding, signal, platform, events } = await onlineAccount(context)
+  const writes = vi.spyOn(platform, 'writeRefreshToken')
+  vi.mocked(fetch).mockResolvedValueOnce(unauthorized()).mockResolvedValueOnce(Response.json(nextTokens))
+    .mockResolvedValueOnce(Response.json(profile)).mockImplementationOnce(async () => {
+      vi.spyOn(platform, 'readRefreshToken').mockRejectedValueOnce(new Error('safeStorage unavailable'))
+      writes.mockClear()
+      events.length = 0
+      return unauthorized()
+    })
+  await expect(account.request(binding, { name: 'getCurrentAccount' }, signal))
+    .rejects.toMatchObject({ code: 'HUA_ACCOUNT_KEYCHAIN_ERROR' })
+  expect(account.state()).toMatchObject({ phase: 'error', error: 'keychain' })
+  expect(account.current()).toBeNull()
+  expect(fetch).toHaveBeenCalledTimes(4)
+  expect(writes).toHaveBeenCalledWith(JSON.stringify({ version: 1, state: 'rotation-pending' }))
+  expect(events).toEqual(['platform:write', 'platform:delete'])
+  expect(platform.stored).toBeNull()
+
+  mockCloud([], { offlineRefresh: true })
+  let recovered = account
+  if (recovery === 'cold start') {
+    await context.fiber.dispose()
+    recovered = createAccount(platform)
+    await vi.waitFor(() => { expect(recovered.state().phase).not.toBe('loading') })
+  } else await account.retry()
+  expect(recovered.current()).toBeNull()
+  expect(recovered.state().phase).toBe('signed-out')
+  expect(fetch).not.toHaveBeenCalled()
 })
 
 it('still deletes a rejected session before revocation if the marker write fails', async () => {
