@@ -26,7 +26,7 @@ async function setup() {
   }
   const cache = await create(database)
   const rows = () => database.read(tx => tx.all('SELECT * FROM cloud_cache'))
-  return { database, path, account, cache, rows, create, instance, setTime(ms: number) { now = ms } }
+  return { database, path, account, cache, rows, create, instance, setTime: (ms: number) => { now = ms } }
 }
 
 it('reopens the database offline and checks time and local permissions without exposing the JWT', async () => {
@@ -43,7 +43,7 @@ it('reopens the database offline and checks time and local permissions without e
     path, backupDirectory: join(dirname(path), 'backups'), backupRetention: 1,
     busyTimeoutMs: 5000, backupCheckIntervalMs: 60000,
   })
-  onTestFinished(() => reopened.close())
+  onTestFinished(() => { reopened.close() })
   account.clear()
   const restored = await create(reopened)
   await restored.load()
@@ -123,9 +123,9 @@ it('rejects late responses after revocation and keeps verified memory on a faile
   expect(rows()).toEqual([])
   account.bind(identity)
   await cache.beginRefresh()?.accept(token)
-  database.transaction(tx => tx.exec(`
+  database.transaction(tx => { tx.exec(`
     CREATE TRIGGER fail_write BEFORE INSERT ON cloud_cache BEGIN SELECT RAISE(ABORT, 'write failed'); END
-  `))
+  `) })
   await cache.beginRefresh()?.accept(await sign({ plan: 'free', features: [] }))
   await cache.load()
   expect(cache.allowsLocal('preview')).toBe(false)
@@ -137,15 +137,15 @@ it('retries failed cleanup before allowing the same account to restore a new log
   const { account, cache, database, rows } = await setup()
   account.bind(identity)
   await cache.beginRefresh()?.accept(await sign())
-  database.transaction(tx => tx.exec(`
+  database.transaction(tx => { tx.exec(`
     CREATE TRIGGER fail_delete BEFORE DELETE ON cloud_cache BEGIN SELECT RAISE(ABORT, 'delete failed'); END
-  `))
+  `) })
   account.clear()
-  expect(() => cache.clear()).toThrow(/delete failed/)
+  expect(() => { cache.clear() }).toThrow(/delete failed/)
   expect(cache.getState()).toEqual(entitlement.emptyEntitlements)
   account.bind(identity)
   await expect(cache.load()).rejects.toThrow(/delete failed/)
-  database.transaction(tx => tx.exec('DROP TRIGGER fail_delete'))
+  database.transaction(tx => { tx.exec('DROP TRIGGER fail_delete') })
   await cache.load()
   expect(rows()).toEqual([])
   expect(cache.getState()).toEqual(entitlement.emptyEntitlements)
@@ -170,16 +170,16 @@ it('keeps a downgrade in memory if neither updating nor deleting the old row suc
   account.bind(identity)
   await cache.beginRefresh()?.accept(await sign())
   const old = rows()
-  database.transaction(tx => tx.exec(`
+  database.transaction(tx => { tx.exec(`
     CREATE TRIGGER fail_update BEFORE UPDATE ON cloud_cache BEGIN SELECT RAISE(ABORT, 'update failed'); END;
     CREATE TRIGGER fail_delete BEFORE DELETE ON cloud_cache BEGIN SELECT RAISE(ABORT, 'delete failed'); END;
-  `))
+  `) })
   const free = await sign({ plan: 'free', features: [] })
   await cache.beginRefresh()?.accept(free)
   expect(rows()).toEqual(old)
   await cache.load()
   expect(cache.getState()).toMatchObject({ plan: 'free', error: 'HUA_ENTITLEMENT_CACHE_UNAVAILABLE' })
-  database.transaction(tx => tx.exec('DROP TRIGGER fail_update; DROP TRIGGER fail_delete'))
+  database.transaction(tx => { tx.exec('DROP TRIGGER fail_update; DROP TRIGGER fail_delete') })
   await cache.beginRefresh()?.accept(free)
   expect(cache.getState().error).toBeNull()
   expect(rows()[0]?.payload).toBe(free)
