@@ -71,7 +71,7 @@ export function cloudContract(name: string, setup: () => Provider) {
       const user = client(app, access_token)
       const devices = account.Devices.parse(await (await user.get('/devices')).json())
       expect(devices.items.map(item => item.device_id)).toContain(device.device_id)
-      for (const path of ['/devices', '/membership', '/membership/plans', '/orders', '/entitlements']) {
+      for (const path of ['/devices', '/membership', '/orders', '/entitlements']) {
         await error(await app.request('/v1' + path, { headers: clientHeaders }), 401)
       }
       await error(await app.request('/v1/membership', {
@@ -81,6 +81,47 @@ export function cloudContract(name: string, setup: () => Provider) {
       await error(await user.get('/entitlements'), 401)
       await error(await user.post('/auth/refresh', undefined, { refresh_token }), 401)
     })
+
+    it('exposes sale prices without account data and personalizes only for a valid session', async () => {
+      const { app } = setup()
+      const path = '/membership/plans'
+      const response = await app.request('/v1' + path, { headers: clientHeaders })
+      expect(response.status).toBe(200)
+      const raw = await response.json()
+      const page = commerce.Plans.parse(raw)
+      expect(page.items.length).toBeGreaterThan(0)
+      expect(raw).toEqual({ items: page.items, next_cursor: page.next_cursor })
+      const invalid = await client(app, 'invalid').get(path)
+      expect(invalid.status).toBe(200)
+      expect(await invalid.json()).toEqual(raw)
+      const user = client(app, (await signIn(app)).access_token)
+      const personalized = await user.get(path)
+      expect(personalized.headers.get('Cache-Control')).toBe('no-store')
+      expect(await personalized.json()).toEqual({ ...page, current_tier: 'free', renewable_product_ids: [] })
+      await user.post('/devices/' + device.device_id + '/revoke')
+      expect(await (await user.get(path)).json()).toEqual(raw)
+    })
+
+    for (const method_id of ['alipay', 'wechat'] as const) {
+      it('returns an expiring QR checkout for ' + method_id, async () => {
+        const { app } = setup()
+        const user = client(app, (await signIn(app)).access_token)
+        const page = commerce.Plans.parse(await (await user.get('/membership/plans')).json())
+        const plan = page.items.find(item => item.kind === 'membership' && item.method_ids.includes(method_id))
+        if (!plan) throw new Error('Expected a membership supporting ' + method_id)
+        const request = { product_id: plan.product_id, product_version: plan.version, method_id }
+        const response = await user.post('/orders', 'qr', request)
+        expect(response.status).toBe(201)
+        const order = commerce.Order.parse(await response.json())
+        expect(order.method_id).toBe(method_id)
+        if (!order.checkout) throw new Error('Expected QR checkout')
+        expect(order.checkout.kind).toBe('qr')
+        expect(order.checkout.content).toMatch(method_id === 'wechat' ? /^weixin:\/\/wxpay\// : /^https:\/\//)
+        expect(Date.parse(order.checkout.expires_at)).toBeLessThanOrEqual(Date.parse(order.expires_at))
+        const retry = await user.post('/orders', 'qr', request)
+        expect(commerce.Order.parse(await retry.json())).toEqual(order)
+      })
+    }
 
     it('quotes server prices, scopes idempotency, and isolates orders across accounts', async () => {
       const { app } = setup()
@@ -121,6 +162,7 @@ export function cloudContract(name: string, setup: () => Provider) {
       const cancel = () => user.post(detail + '/cancel', 'key')
       const result = commerce.Order.parse(await (await cancel()).json())
       expect(result.status).toBe('cancel_requested')
+      expect(result.checkout).toBeUndefined()
       expect(commerce.Order.parse(await (await cancel()).json())).toEqual(result)
       expect(commerce.Order.parse(await (await user.post('/orders', 'key', body)).json())).toEqual(result)
     })
