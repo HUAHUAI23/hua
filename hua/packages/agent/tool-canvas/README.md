@@ -6,7 +6,9 @@
 
 `canvas_update_node` updates the explicitly provided text fields and/or frame of one existing text node. It resolves the Agent Session, validates the patch with the shared contracts, and makes one `canvas.apply` transaction. The origin uses the root tool call so the Host can group the change for undo. The tool never fills omitted fields or accepts identity, runtime, or output-version fields.
 
-画布结构工具共用当前会话绑定的画布，每次调用提交一个可撤销的草稿事务。用 `canvas_connect` 指定 source、target 和 kind，媒体边另传 targetSlot，视频接续使用 continuation。用 `canvas_group` 将同一父级下的节点编组，默认返回可交给 `flow_run` 的流程组 ID。用 `canvas_remove_nodes` 一次删除多个普通节点和关联边。传入组 ID 会解组，保留未列出的成员。三者均不提交生成任务。
+画布结构工具共用当前会话绑定的画布，每次调用提交一个可撤销的草稿事务。用 `canvas_connect` 指定 source、target 和 kind，媒体边另传 targetSlot，视频接续使用 continuation。用 `canvas_group` 将同一父级下的节点编组，默认返回可交给 `flow_run` 的流程组 ID。用 `canvas_remove_nodes` 一次删除多个普通节点和关联边。托管分区不能解组。传入普通组或流程组 ID 会解组，保留未列出的成员。三者均不提交生成任务。
+
+读取托管分区时，`canvas_read` 的 `full` 结果在 `data.config.section` 中保留种类和分集。模型看到的完整 JSON 由 Session 的 `tool/result` 消息记录，回放无需再查询画布。摘要和卡片只显示节点基本信息。
 
 All writes record the Agent Session and root call in the Host origin. Successful results contain stable IDs, sequence numbers, and concise summaries. Versioned `presentationMeta` stores only display data for Client cards. Session replay renders the recorded metadata without repeating tool execution.
 
