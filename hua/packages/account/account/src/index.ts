@@ -28,11 +28,17 @@ export interface AccountPlatform {
   waitForAuthorization(attemptId: string, expiresAt: number, signal: AbortSignal): Promise<string>
 }
 
-/** Validated Cloud API location. */
-export interface Config { readonly apiBaseUrl: string; readonly requestTimeoutMs: number }
+/** Cloud API location and Host request timing. */
+export interface Config {
+  readonly apiBaseUrl: string
+  readonly requestTimeoutMs: number
+  /** Refresh at most this many milliseconds early, capped at 10% of the token lifetime. */
+  readonly refreshLeadMs: number
+}
 export const Config = Schema.object({
   apiBaseUrl: Schema.string().default('http://127.0.0.1:3110'),
   requestTimeoutMs: Schema.natural().min(1).max(2_147_483_647).default(10_000),
+  refreshLeadMs: Schema.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(30_000),
 })
 export const name = 'hua-account'
 /** Account plugin requires the Desktop platform provider and persistent device identity. */
@@ -53,6 +59,7 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
   private readonly apiBaseUrl: string
   private readonly environment: string
   private readonly requestTimeoutMs: number
+  private readonly refreshLeadMs: number
   private readonly deviceId: string
   private snapshot: AccountSnapshot = { phase: 'loading', user: null, accountId: null, tier: null, login: null, error: null }
   private readonly cloud = new CloudSession((operation, signal) => this.authorizedRead(cloudPaths[operation.name], signal))
@@ -72,6 +79,7 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
     this.apiBaseUrl = validateApiBaseUrl(config.apiBaseUrl)
     this.environment = new URL(this.apiBaseUrl).origin
     this.requestTimeoutMs = config.requestTimeoutMs
+    this.refreshLeadMs = config.refreshLeadMs
     ctx.effect(() => {
       this.closed = false
       this.lifecycleAbort = new AbortController()
@@ -304,7 +312,7 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
       const startedAt = Date.now()
       const tokens = parseTokenSet(await this.requestJson('/v1/auth/token', {
         method: 'POST', body: JSON.stringify({ code, pkce_verifier: attempt.verifier, device_info: deviceInfo(this.deviceId) }),
-      }, attempt.controller.signal), startedAt)
+      }, attempt.controller.signal), startedAt, this.refreshLeadMs)
       if (cancelled()) {
         if (this.signingOut) return tokens.refresh_token
         await this.revoke(tokens.refresh_token)
@@ -413,7 +421,7 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
       const startedAt = Date.now()
       return parseTokenSet(await this.requestJson('/v1/auth/refresh', {
         method: 'POST', body: JSON.stringify({ refresh_token: record.refreshToken }),
-      }, signal), startedAt)
+      }, signal), startedAt, this.refreshLeadMs)
     } catch (error) {
       if (this.cancelled(signal)) return
       if (error instanceof AccountError && error.code === 'HUA_ACCOUNT_UNAVAILABLE') {
@@ -565,7 +573,7 @@ function parseDeviceAuthorization(value: unknown, apiBaseUrl: string): { device_
   }
   return value as { device_code: string; user_code: string; verify_url: string; expires_in: number }
 }
-function parseTokenSet(value: unknown, startedAt: number): AccountTokens {
+function parseTokenSet(value: unknown, startedAt: number, refreshLeadMs: number): AccountTokens {
   if (!isRecord(value) || value.token_type !== 'Bearer' || typeof value.access_token !== 'string' || value.access_token.length < 32
     || typeof value.expires_in !== 'number' || !Number.isSafeInteger(value.expires_in) || value.expires_in < 1
     || typeof value.refresh_token !== 'string' || value.refresh_token.length < 32 || value.refresh_token.length > 256
@@ -575,7 +583,7 @@ function parseTokenSet(value: unknown, startedAt: number): AccountTokens {
   const lifetime = value.expires_in * 1000
   const expiresAt = startedAt + lifetime
   if (!Number.isSafeInteger(expiresAt)) throw new AccountError('HUA_ACCOUNT_PROTOCOL_ERROR', 'Invalid access token lifetime')
-  const refreshAt = expiresAt - Math.min(30_000, lifetime / 10)
+  const refreshAt = expiresAt - Math.min(refreshLeadMs, lifetime / 10)
   return { access: { value: value.access_token, refreshAt, expiresAt }, refresh_token: value.refresh_token }
 }
 function parseMe(value: unknown): MeResponse {

@@ -1,7 +1,7 @@
 import { remoteMethods } from '@deepseek-ai/dsh-typert-protocol'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
-import { createFakeCloudAccess, HuaAccountService, type AccountPlatform, type CloudAccess } from '../src/index.ts'
+import { Config, createFakeCloudAccess, HuaAccountService, type AccountPlatform, type CloudAccess } from '../src/index.ts'
 
 const deviceId = '019b0000-0000-7000-8000-000000000003'
 const tokenSet = {
@@ -42,8 +42,9 @@ class FakePlatform implements AccountPlatform {
   }
 }
 
-function createAccount(platform: FakePlatform, apiBaseUrl = 'https://cloud.example.test', context = new Context(), requestTimeoutMs = 1000) {
-  const account = new HuaAccountService(context, { apiBaseUrl, requestTimeoutMs }, platform, deviceId)
+function createAccount(platform: FakePlatform, apiBaseUrl = 'https://cloud.example.test', context = new Context(),
+  timing: Partial<Pick<Config, 'requestTimeoutMs' | 'refreshLeadMs'>> = {}) {
+  const account = new HuaAccountService(context, Config({ apiBaseUrl, requestTimeoutMs: 1000, ...timing }), platform, deviceId)
   onTestFinished(async () => { await context.fiber.dispose() })
   return account
 }
@@ -729,7 +730,7 @@ it.each(['before headers', 'body disconnect', 'body timeout'])('retains the conf
     return interruptedBody(init.signal)
   })
   const context = new Context()
-  const account = createAccount(platform, identity.environment, context, 25)
+  const account = createAccount(platform, identity.environment, context, { requestTimeoutMs: 25 })
   const offline = { phase: 'offline', error: 'network' }
   await vi.waitFor(() => { expect(account.state().phase).not.toBe('loading') })
   expect(account.state()).toMatchObject(offline)
@@ -842,7 +843,7 @@ it.each(['timeout', 'connection reset', 'read failure', 'body disconnect', 'gate
     return Response.json(tokenSet)
   })
   const context = new Context()
-  const account = createAccount(platform, identity.environment, context, 25)
+  const account = createAccount(platform, identity.environment, context, { requestTimeoutMs: 25 })
   const storageFailure = failure === 'write and delete failure'
   const keychain = { phase: 'error', error: 'keychain' }
   await vi.waitFor(() => {
@@ -909,6 +910,39 @@ it.each([0, -1, 0.5, Number.MAX_SAFE_INTEGER])('rejects invalid access lifetimes
   await expect(account.retry()).resolves.toMatchObject({ phase: 'error', error: 'protocol' })
   expect(account.current()).toBeNull()
   expect(fetch).toHaveBeenCalledOnce()
+})
+
+it('defaults the refresh lead to 30 seconds and requires positive safe integer milliseconds', () => {
+  expect(Config({}).refreshLeadMs).toBe(30_000)
+  for (const refreshLeadMs of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    expect(() => Config({ refreshLeadMs })).toThrow()
+  }
+})
+
+it.each([
+  { expires_in: 3600, refreshAtMs: 3_595_000 },
+  { expires_in: 10, refreshAtMs: 9_000 },
+])('applies the configured refresh lead at the exact boundary for a $expires_in second token', async ({ expires_in, refreshAtMs }) => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(100_000)
+  onTestFinished(() => { clock.mockRestore() })
+  const platform = new FakePlatform([])
+  platform.stored = savedRecord()
+  mockCloud([])
+  const fetchMock = vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...tokenSet, expires_in }))
+  const account = createAccount(platform, identity.environment, new Context(), { refreshLeadMs: 5_000 })
+  await account.retry()
+  const binding = account.current()
+  if (!binding) throw new Error('Expected a restored account')
+  fetchMock.mockClear()
+  const signal = new AbortController().signal
+  clock.mockReturnValue(100_000 + refreshAtMs - 1)
+  await account.request(binding, { name: 'getCurrentAccount' }, signal)
+  expect(fetchMock).toHaveBeenCalledOnce()
+  clock.mockReturnValue(100_000 + refreshAtMs)
+  await account.request(binding, { name: 'getCurrentAccount' }, signal)
+  expect(fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
+    '/v1/me', '/v1/auth/refresh', '/v1/me', '/v1/me',
+  ])
 })
 
 it.each([3570, 3600, 7200])('shares a rotation after %s seconds and waits for the secure write before sending reads', async elapsed => {
