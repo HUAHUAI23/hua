@@ -25,10 +25,17 @@ function deadline(ttlMs: number) {
 }
 
 async function claim(db: Connection, ref: CallRef, ttlMs: number, changes: SQL, condition: SQL): Promise<WorkLease | null> {
+  // Lock the eligible row before evaluating SET so lock waits cannot consume the new lease.
+  const target = table(ref.kind)
   const [row] = await db.execute<{ version: string }>(sql`
-    UPDATE ${table(ref.kind)}
+    WITH locked AS MATERIALIZED (
+      SELECT id FROM ${target}
+      WHERE id = ${ref.id} AND (lease_until IS NULL OR lease_until <= clock_timestamp()) AND ${condition}
+      FOR UPDATE
+    )
+    UPDATE ${target}
     SET ${changes} lease_version = lease_version + 1, lease_until = ${deadline(ttlMs)}, updated_at = clock_timestamp()
-    WHERE id = ${ref.id} AND (lease_until IS NULL OR lease_until <= clock_timestamp()) AND ${condition}
+    WHERE id IN (SELECT id FROM locked)
     RETURNING lease_version::text AS version`)
   return row ? { ...ref, version: BigInt(row.version) } : null
 }

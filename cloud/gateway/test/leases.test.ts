@@ -16,6 +16,41 @@ function winner<T>(results: (T | null)[]) {
   return winners[0]!
 }
 
+for (const action of ['beginSubmission', 'claimDue'] as const) {
+  postgres(`${action} grants a live lease after waiting longer than its duration for a row lock`, () => withGateway(async db => {
+    const task = record()
+    const ref = { kind: 'media', id: task.id } as const
+    const route = { channelId: uuidv7(), revision: 1n, submissionId: uuidv7() }
+    const duration = 400
+    await db.execute(insertChannel(route.channelId))
+    await db.execute(insertTask(task))
+
+    const { pending } = await db.transaction(async tx => {
+      await tx.execute(sql`SELECT id FROM gateway.gateway_tasks WHERE id = ${task.id} FOR UPDATE`)
+      const pending = action === 'beginSubmission'
+        ? beginSubmission(db, ref, route, duration)
+        : claimDue(db, ref, duration)
+      // Start the delay only once the other connection is blocked by this transaction.
+      const timeout = performance.now() + 2000
+      while (true) {
+        const blocked = await tx.execute(sql`
+          SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`)
+        if (blocked.length) break
+        if (performance.now() >= timeout) throw new Error('Claim did not wait for the task row lock')
+        await Bun.sleep(10)
+      }
+      await tx.execute(sql`SELECT pg_sleep(${duration / 1000 + 0.1})`)
+      return { pending }
+    })
+
+    expect(await pending).toEqual({ ...ref, version: 1n })
+    expect(await db.execute(sql`
+      SELECT lease_until > clock_timestamp() AS live FROM gateway.gateway_tasks WHERE id = ${task.id}`))
+      .toMatchObject([{ live: true }])
+    expect(await claimDue(db, ref, ttl)).toBeNull()
+  }))
+}
+
 postgres('100 concurrent submissions bind one route, recovery cannot resend or accept the old sender', () => withGateway(async db => {
   const call = record()
   const admit = async () => {
