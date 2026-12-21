@@ -102,7 +102,7 @@ export class FakeEntitlements implements Entitlements {
         if (controller.signal.aborted) return this.getState()
         try {
           const view = await read(controller.signal)
-          if (!controller.signal.aborted) {
+          if (this.pending?.controller === controller) {
             this.pending = null
             this.publish({ ...view, refreshing: false })
           }

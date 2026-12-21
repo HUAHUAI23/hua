@@ -362,7 +362,8 @@ it.each(['fake', 'host'])('limits %s reads to the online login that started them
   expect(respond).toHaveBeenCalledOnce()
   if (account) {
     const [input, init] = vi.mocked(fetch).mock.calls.at(-1)!
-    expect(String(input)).toBe(identity.environment + '/v1/entitlements')
+    const url = new URL(input instanceof Request ? input.url : input)
+    expect(url.href).toBe(identity.environment + '/v1/entitlements')
     expect(init).toMatchObject({ method: 'GET', redirect: 'error' })
     const headers = new Headers(init?.headers)
     expect(headers.get('Authorization')).toBe('Bearer ' + tokenSet.access_token)
@@ -386,7 +387,8 @@ it.each(['fake', 'host'])('limits %s reads to the online login that started them
   if (!current) throw new Error('Expected a new binding')
   if (account) vi.mocked(fetch).mockImplementationOnce(respond)
   expect(await access.request(current, read, signal)).toBe(await reply.promise)
-  const logout = account ? account.signOut() : fake.clear()
+  const logout = account?.signOut()
+  if (!account) fake.clear()
   expect(access.current()).toBeNull()
   await logout
   expect(respond).toHaveBeenCalledTimes(2)

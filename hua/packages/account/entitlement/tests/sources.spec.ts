@@ -15,7 +15,9 @@ it('keeps each paid source explicit even when only the other source supports the
     const service = ctx.connections
     const kinds = ['llm', 'image', 'video', 'audio'] as const
     const sources = () => kinds.map(kind => service.sourceFor(kind))
-    const missing = expect.objectContaining({ code: 'HUA_GEN_CONNECTION_MISSING' })
+    const expectMissing = (select: () => void): void => {
+      expect(select).toThrow(expect.objectContaining({ code: 'HUA_GEN_CONNECTION_MISSING' }))
+    }
     expect(sources()).toEqual(['byok', 'byok', 'byok', 'byok'])
     for (const kind of kinds) {
       const model = kind + '-model'
@@ -29,16 +31,16 @@ it('keeps each paid source explicit even when only the other source supports the
       service.setSourceFor(kind, 'cloud')
       service.setSourceFor(kind, 'cloud')
       expect(sources()).toEqual(kinds.map(other => other === kind ? 'cloud' : 'byok'))
-      expect(() => service.resolveSource(kind, model)).toThrow(missing)
-      expect(() => service.select({ kind, model, source: 'cloud' })).toThrow(missing)
+      expectMissing(() => service.resolveSource(kind, model))
+      expectMissing(() => service.select({ kind, model, source: 'cloud' }))
       expect(service.sourceFor(kind)).toBe('cloud')
       remove()
       service.setSourceFor(kind, 'byok')
       if (kind !== 'audio') {
         service.selector.register({ ...connection, source: 'cloud' })
         expect(service.select({ kind, model, source: 'cloud' }).id).toBe(connection.id)
-        expect(() => service.resolveSource(kind, model)).toThrow(missing)
-        expect(() => service.select({ kind, model, source: 'byok' })).toThrow(missing)
+        expectMissing(() => service.resolveSource(kind, model))
+        expectMissing(() => service.select({ kind, model, source: 'byok' }))
         expect(service.sourceFor(kind)).toBe('byok')
       }
     }
