@@ -659,22 +659,35 @@ it('does not publish or recover a revoked identity when /me rejects a rotated se
 it.each([
   ['401', 'retry'], ['401', 'cold start'],
   ['account change', 'retry'], ['account change', 'cold start'],
+  ['replay 401', 'retry'], ['replay 401', 'cold start'],
 ])('never restores a binding rejected by /me (%s) on offline %s after failed deletion', async (rejection, recovery) => {
   const platform = new FakePlatform([])
   platform.stored = savedRecord(undefined, 'o'.repeat(48))
   platform.failDelete = true
   mockCloud([])
-  const response = rejection === '401'
-    ? new Response(null, { status: 401 })
-    : Response.json({ ...profile, account: { id: 'account-2' } })
-  vi.mocked(fetch).mockResolvedValueOnce(Response.json(tokenSet)).mockResolvedValueOnce(response)
+  if (rejection !== 'replay 401') {
+    const response = rejection === '401'
+      ? unauthorized()
+      : Response.json({ ...profile, account: { id: 'account-2' } })
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json(tokenSet)).mockResolvedValueOnce(response)
+  }
   const context = new Context()
   const account = createAccount(platform, identity.environment, context)
+  if (rejection === 'replay 401') {
+    await account.retry()
+    const binding = account.current()
+    if (!binding) throw new Error('Expected a restored account')
+    vi.mocked(fetch).mockClear().mockResolvedValueOnce(unauthorized())
+      .mockResolvedValueOnce(Response.json(nextTokens)).mockResolvedValueOnce(Response.json(profile))
+      .mockResolvedValueOnce(unauthorized())
+    await expect(account.request(binding, { name: 'getCurrentAccount' }, new AbortController().signal))
+      .rejects.toMatchObject({ code: 'HUA_ACCOUNT_KEYCHAIN_ERROR' })
+    expect(fetch).toHaveBeenCalledTimes(4)
+  }
   const keychain = { phase: 'error', error: 'keychain' }
   await vi.waitFor(() => { expect(account.state()).toMatchObject(keychain) })
   expect(account.current()).toBeNull()
-  expect(platform.stored).not.toContain(identity.accountId)
-  expect(platform.stored).not.toContain(tokenSet.refresh_token)
+  expect(platform.stored).toBe(JSON.stringify({ version: 1, state: 'rotation-pending' }))
 
   mockCloud([], { offlineRefresh: true })
   let recovered = account
@@ -1006,6 +1019,19 @@ it.each(['rotation', 'profile', 'replay', 'unknown outcome'])('stops after a rej
   const paths = fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname)
   expect(paths.filter(path => path === '/v1/auth/refresh')).toHaveLength(1)
   expect(paths.filter(path => path === '/v1/entitlements')).toHaveLength(stage === 'replay' ? 2 : 1)
+})
+
+it('still deletes a rejected session before revocation if the marker write fails', async () => {
+  const { account, binding, signal, platform, events } = await onlineAccount()
+  vi.mocked(fetch).mockResolvedValueOnce(unauthorized()).mockResolvedValueOnce(Response.json(nextTokens))
+    .mockResolvedValueOnce(Response.json(profile)).mockImplementationOnce(async () => {
+      platform.failWrite = true
+      return unauthorized()
+    })
+  await expect(account.request(binding, read, signal)).rejects.toMatchObject({ code: 'HUA_ACCOUNT_NOT_SIGNED_IN' })
+  expect(events.slice(-3)).toEqual(['platform:write', 'platform:delete', 'fetch:/v1/auth/logout'])
+  expect(platform.stored).toBeNull()
+  expect(account.current()).toBeNull()
 })
 
 it('cancels readers on sign-out and only revokes a late 401 rotation after local deletion', async () => {

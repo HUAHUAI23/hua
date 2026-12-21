@@ -119,7 +119,7 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
     if (replay.status !== 401) return replay
     discardUnauthorized(replay)
     signal.throwIfAborted()
-    if (this.accessToken === replacement && !this.restoring && !this.attempt) await this.signOut()
+    if (this.accessToken === replacement && !this.restoring && !this.attempt) await this.beginSignOut('rejected')
     throw new AccountError('HUA_ACCOUNT_NOT_SIGNED_IN', 'The refreshed account session was rejected')
   }
 
@@ -202,16 +202,20 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
 
   /** Delete local credentials first, then best-effort revoke the server session. */
   @Remote
-  async signOut(): Promise<AccountSnapshot> {
+  signOut(): Promise<AccountSnapshot> {
+    return this.beginSignOut('manual')
+  }
+
+  private async beginSignOut(reason: 'manual' | 'rejected'): Promise<AccountSnapshot> {
     if (this.signingOut) return this.signingOut
-    this.signingOut = this.endSession()
+    this.signingOut = this.endSession(reason)
     this.publish({ ...signedOut(), phase: 'loading' })
     this.restoring?.controller.abort()
     this.attempt?.controller.abort()
     try { return await this.signingOut } finally { this.signingOut = null }
   }
 
-  private async endSession(): Promise<AccountSnapshot> {
+  private async endSession(reason: 'manual' | 'rejected'): Promise<AccountSnapshot> {
     const attempt = this.attempt
     const rotated = await this.restoring?.completion
     const exchanged = await attempt?.completion
@@ -221,6 +225,11 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
       if (!token) {
         const record = await this.readRecord()
         if (record?.environment === this.environment) token = record.refreshToken
+      }
+      if (reason === 'rejected' && token) {
+        await this.writeRecord(rotationPending).catch((_markerWriteFailed: unknown) => {
+          // Direct deletion can still remove the rejected identity if replacement fails.
+        })
       }
       await this.deleteRefreshToken()
     } catch (error) {
