@@ -1677,16 +1677,25 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../../vendor/cordis
-    devDependencies:
-      '@hua/connections':
+      '@hua/account':
         specifier: workspace:~
-        version: link:../../connections/connections
+        version: link:../account
       '@hua/db':
         specifier: workspace:~
         version: link:../../foundation/db
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      jose:
+        specifier: 6.2.3
+        version: 6.2.3
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
+    devDependencies:
+      '@hua/connections':
+        specifier: workspace:~
+        version: link:../../connections/connections
 
   hua/packages/agent/agent-kit:
     devDependencies:
