@@ -3,8 +3,8 @@ import { page, pagination } from './account.ts'
 
 const key = z.string().min(1)
 const fitsInt64 = (value: string) => value.length < 19 || value <= '9223372036854775807'
-const amount = z.string().regex(/^(0|[1-9][0-9]*)$/).max(19).refine(fitsInt64).describe('Decimal integer up to 9223372036854775807')
-const positive = z.string().regex(/^[1-9][0-9]*$/).max(19).refine(fitsInt64).describe('Decimal integer up to 9223372036854775807')
+export const amount = z.string().regex(/^(0|[1-9][0-9]*)$/).max(19).refine(fitsInt64).describe('Decimal integer up to 9223372036854775807')
+export const positive = z.string().regex(/^[1-9][0-9]*$/).max(19).refine(fitsInt64).describe('Decimal integer up to 9223372036854775807')
 const utc = z.iso.datetime()
 const quotas = z.object({
   monthly_credits: amount,
@@ -17,13 +17,13 @@ const product = z.object({
   method_ids: z.array(key).min(1),
 })
 const months = z.int().positive()
-const plan = z.discriminatedUnion('kind', [
+export const plan = z.discriminatedUnion('kind', [
   product.extend({ kind: z.literal('membership'), period_months: months, tier: key, features, quotas }),
   product.extend({ kind: z.literal('space_addon'), period_months: months, space_quota_bytes: positive }),
   product.extend({ kind: z.literal('credit_top_up'), credits: positive }),
 ])
 
-const order = z.object({
+export const order = z.object({
   order_id: z.uuid(), product_id: key, product_version: positive, method_id: key,
   amount_minor: positive, currency: z.literal('CNY'),
   status: z.enum(['pending', 'cancel_requested', 'paid', 'cancelled', 'closed']),

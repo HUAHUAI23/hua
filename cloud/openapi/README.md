@@ -17,3 +17,24 @@
 `cloud/api/test/fake.ts` 导出 `createFakeCloud()`。每次调用建立独立的 Hono 应用和临时签名密钥，返回的 `app.request` 可直接收发 HTTP 请求，`await publicKey` 用于验证权益。fake 复用 M0 登录和授权路由，仅在内存中保存会话和订单。同一手机号同一用途的发码冷却为 60 秒，测试可推进传入 `createFakeCloud(now)` 的 Date 来模拟时间流逝。短信验证码固定为 `123456`，注册需传 `confirm_registration: true`，登录后还需确认设备。订单只模拟待支付和请求关单，不联系支付渠道或发放权益。
 
 在 `cloud/api` 目录执行 `bun test src/app.test.ts test/fake.test.ts src/contracts`。真实 M0 路由和 fake 都执行 `test/auth-contract.ts`。后续 provider 可参照 `test/fake.test.ts` 注册 `cloudContract`，每个用例提供独立的应用与验签公钥，按 `test/auth-fixture.ts` 预置免费账号，并准备可接收测试验证码的未注册号码、至少两件可售商品和模拟支付渠道。
+
+## CLD-API-02
+
+桌面端按 [cloud.json](cloud.json) 访问 `/v1/pricing/estimate` 和 `/v1/billing/*`。估价只读，账号与档位来自在线会话。流水按时间倒序返回，`from` 包含起点，`to` 排除终点。额度、用量、流水变动和目录发布号都用十进制字符串，只有流水变动允许负值。
+
+### 网关接入和账本测试
+
+fake 报价最长有效 60 秒，任一计量项切换命中规则时提前截止。预设的精确模型规则生效或到期回退到 `default` 时，报价版本随之更新。新调用携带旧版本会被拒绝，需重新估价。已冻结调用同参重放返回原回执，结算沿用冻结时的规则。
+
+[ledger.ts](../api/src/contracts/ledger.ts) 定义进程内的 `Pricing` 和 `Ledger<Tx>`。网关传入共享事务、已认证账号、调用引用、权益版本、模型和用量上限。重新确认报价时用 `model.priceVersion` 指定预期版本。金额以 bigint 计算。LLM 上限传 `input_tokens` 与代表 max_tokens 的 `output_tokens`，结算时再传已计入输入的 `cached_tokens`。视频用整数毫秒。fake 按 CLD-API §3.2 合计后向上取整。报价明细先取各项整数部分，再按余数从大到小分配剩余额度，余数相同时按规则顺序分配。
+
+`createFakeCloud(now).ledger` 使用内存状态，事务参数传 `undefined`。预置免费账号使用权益版本 1，测试渠道为 `fake`。先调用 `seedGrant(accountId, source, credits)` 准备已核实的商品快照，再按同一来源调用 `grant`。相同账号与调用引用只能冻结一次，重试必须复用原参数。超时先 `lookup`，仍在运行且有进展时 `renew`。失败或取消且确认未计费时调用 `release`。计量待核查时保留冻结。到冻结截止仍无可靠凭证时，由对账方以 `expired_unverified` 显式释放，迟到凭证不追扣。真实账本可复用 [ledgerContract](../api/test/ledger-contract.ts)，每个用例提供独立账号、已核实的订单、可推进的时钟和事务执行器。
+
+### 目录、运营与事件
+
+- `/v1/catalog/latest?kinds=models,pricing,prompts,templates&since=0` 与 `/v1/client/latest` 保留三个桌面请求头，免 Bearer 令牌。固定 kinds 集合的全部制品校验成功后才推进游标。
+- `createFakeCloud().platform` 提供运营测试数据。在 `operators` 按测试令牌设置角色，`publisher` 发布制品，`finance` 维护配置和补查支付，`operator` 具备两类权限。首次写配置传 `expected_version: "0"`，更新传上次版本。发布和补查必须带 `Idempotency-Key`。补查从 `payments` 读取模拟回执。
+- `artifacts` 只登记已通过校验的公开制品。fake 用临时 Ed25519 密钥签署清单，验签用 `platform.publicKey`，样例见 [fake-platform.test.ts](../api/test/fake-platform.test.ts)。高级提示词单独放入 `prompts`，仅通过 `resolver.resolvePrompt` 检查当次权益后在进程内读取。
+- [platform.ts](../api/src/contracts/platform.ts) 的 `domainEvent` 定义五种云端事件。消费者按 event_id 去重，状态版本有缺口时重新读取权威数据。fake 的 `ledger.events` 与 `platform.events` 分别记录账本变更和目录发布，未模拟持久化投递、数据库回滚或外部渠道。
+
+加载工程师环境后在 `cloud/api` 执行 `bun test src/contracts test/fake.test.ts test/fake-ledger.test.ts test/fake-platform.test.ts` 和 `bun run typecheck`。

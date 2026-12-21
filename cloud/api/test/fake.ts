@@ -6,8 +6,11 @@ import { AuthError } from '../src/auth/errors.ts'
 import { accountSchemas, clientHeaders, pagination } from '../src/contracts/account.ts'
 import { commerceSchemas, idempotencyKey, orderQuery, type Order, type Plan } from '../src/contracts/commerce.ts'
 import { createAuthFixture } from './auth-fixture.ts'
+import { billingSchemas, transactionQuery } from '../src/contracts/billing.ts'
+import { createFakePlatform, failure } from './fake-platform.ts'
+import { FakeLedger } from './fake-ledger.ts'
 
-const plans: Plan[] = [
+const initialPlans: Plan[] = [
   {
     product_id: 'studio', kind: 'membership', version: '9007199254740993', tier: 'studio',
     period_months: 12, features: ['video'], price_minor: '9900', currency: 'CNY', method_ids: ['alipay'],
@@ -23,10 +26,6 @@ const plans: Plan[] = [
   },
 ]
 
-function failure(status: number, code = 'HUA_API_BAD_REQUEST') {
-  return Response.json({ code, message: 'Request rejected', retryable: false }, { status })
-}
-
 function list<T>(rows: T[], query: ReturnType<typeof pagination.parse>) {
   const offset = query.cursor ? Number(query.cursor) : 0
   if (!Number.isSafeInteger(offset) || offset < 0 || offset > rows.length) return failure(400)
@@ -38,6 +37,13 @@ function list<T>(rows: T[], query: ReturnType<typeof pagination.parse>) {
 /** In-process test provider. Reuses M0 consent and session validation, never contacts SMS or payment services. */
 export function createFakeCloud(now = new Date()) {
   const { app, auth, repository } = createAuthFixture(now)
+  const plans = structuredClone(initialPlans)
+  const ledger = new FakeLedger(now)
+  for (const { accountId, membershipTier } of repository.profiles.values()) {
+    ledger.entitlements.set(accountId, { version: 1n, tier: membershipTier })
+  }
+  const platform = createFakePlatform(now, plans, ledger.pricing)
+  app.route('/v1/admin', platform.admin)
   const keys = generateKeyPair('EdDSA')
   const phones = new Map<string, string>()
   const nextSmsAt = new Map<string, number>()
@@ -77,8 +83,10 @@ export function createFakeCloud(now = new Date()) {
       if (userId || !confirm_registration) return failure(400)
       userId = uuidv7()
       phones.set(challenge.phone, userId)
+      const accountId = uuidv7()
+      ledger.entitlements.set(accountId, { version: 1n, tier: 'free' })
       repository.profiles.set(userId, {
-        userId, accountId: uuidv7(), displayName: 'SMS Test', avatarUrl: null, membershipTier: 'free',
+        userId, accountId, displayName: 'SMS Test', avatarUrl: null, membershipTier: 'free',
       })
     }
     if (!userId) return failure(401, 'HUA_AUTH_SMS_INVALID')
@@ -90,6 +98,7 @@ export function createFakeCloud(now = new Date()) {
   })
 
   const api = new Hono<{ Variables: {
+    deviceId: string
     profile: Awaited<ReturnType<typeof auth.currentAccount>>
     orders: Map<string, Order>
   } }>()
@@ -100,9 +109,14 @@ export function createFakeCloud(now = new Date()) {
       'X-Hua-Device-Id': c.req.header('X-Hua-Device-Id'),
     })
     if (!headers.success) return failure(400)
+    c.set('deviceId', headers.data['X-Hua-Device-Id'])
+    await next()
+  })
+  api.route('/', platform.catalog)
+  api.use('*', async (c, next) => {
     const token = c.req.header('Authorization')?.match(/^Bearer (.+)$/)?.[1]
     if (!token) return failure(401, 'HUA_AUTH_TOKEN_INVALID')
-    const profile = await auth.currentAccount(token, headers.data['X-Hua-Device-Id'])
+    const profile = await auth.currentAccount(token, c.get('deviceId'))
     const orders = accounts.get(profile.accountId) ?? new Map<string, Order>()
     accounts.set(profile.accountId, orders)
     c.set('profile', profile)
@@ -127,6 +141,34 @@ export function createFakeCloud(now = new Date()) {
       iat, exp: iat + 86400, grace_until: iat + 8 * 86400,
     }).setProtectedHeader({ alg: 'EdDSA', kid }).sign((await keys).privateKey)
     return c.json({ token })
+  })
+
+  api.get('/billing/overview', c => c.json(ledger.overview(c.var.profile.accountId)))
+  api.get('/billing/transactions', c => {
+    const parsed = transactionQuery.safeParse(c.req.query())
+    if (!parsed.success) return failure(400)
+    const { from, to, type, model } = parsed.data
+    const rows = ledger.transactions(c.var.profile.accountId).reverse().filter(row =>
+      (!from || Date.parse(row.occurred_at) >= Date.parse(from)) && (!to || Date.parse(row.occurred_at) < Date.parse(to)) &&
+      (!type || row.type === type) && (!model || row.model === model))
+    return list(rows, parsed.data)
+  })
+  api.post('/pricing/estimate', async c => {
+    const parsed = billingSchemas.EstimateRequest.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return failure(400)
+    const { usage, model, task_kind } = parsed.data
+    const limits = Object.fromEntries(usage.map(item => [item.metric, BigInt(item.quantity)]))
+    if (Object.keys(limits).length !== usage.length) return failure(400)
+    const access = ledger.entitlements.get(c.var.profile.accountId)
+    if (!access) return failure(401, 'HUA_AUTH_TOKEN_INVALID')
+    const quote = await ledger.pricing.quote(
+      { model, provider: 'fake', taskKind: task_kind }, access.tier, limits,
+    ).catch(() => null)
+    if (!quote) return failure(409, 'HUA_PRICING_UNAVAILABLE')
+    return c.json({
+      items: quote.items.map(({ metric, quantity, amount }) => ({ metric, quantity: String(quantity), amount: String(amount) })),
+      total: String(quote.H), price_version: String(quote.priceVersion), expires_at: quote.expiresAt.toISOString(),
+    })
   })
 
   api.get('/orders', c => {
@@ -179,5 +221,5 @@ export function createFakeCloud(now = new Date()) {
     return c.json(order)
   })
   app.route('/v1', api)
-  return { app, publicKey: keys.then(pair => pair.publicKey) }
+  return { app, ledger, platform, publicKey: keys.then(pair => pair.publicKey) }
 }
