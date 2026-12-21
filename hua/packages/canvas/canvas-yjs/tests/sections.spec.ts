@@ -161,3 +161,22 @@ it('rejects nested sections and a foreign group member without a partial insert'
     expect(read()).toEqual(before)
   }
 })
+
+it('keeps a flow before its sibling when appending to a mixed row', () => {
+  const { canvas, id, ensure, read } = setup()
+  const sectionId = ensure()
+  const { created } = canvas.apply(id, [
+    { op: 'add_node', tempId: 'note', node: { nodeType: 'text', title: 'Sibling' } },
+    { op: 'add_node', tempId: 'image', node: { nodeType: 'image_generation', title: 'Image' } },
+    { op: 'group', nodeIds: [], memberTempIds: ['image'], kind: 'flow_group', tempId: 'flow' },
+    { op: 'insert_section_nodes', sectionId, nodeIds: [], memberTempIds: ['flow', 'note'] },
+  ], origin)
+  const positions = () => [created.image, created.note].map(member => read().nodes.find(node => node.id === member)!.frame.position.x)
+  const before = positions()
+  expect(before[0]).toBeLessThan(before[1]!)
+  canvas.apply(id, [
+    { op: 'add_node', tempId: 'new', node: { nodeType: 'text', title: 'New' } },
+    { op: 'insert_section_nodes', sectionId, nodeIds: [], memberTempIds: ['new'] },
+  ], origin)
+  expect(positions()).toEqual(before)
+})

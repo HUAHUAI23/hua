@@ -61,10 +61,10 @@ export function layoutSectionRows(nodes: ReadonlyMap<NodeId, CanvasNode>, sectio
   let right = left
   // Y.Map 回放顺序可能变化。已排布成员按行读取，新成员按命令给出的次序追加。
   const added = new Set(additions.map(node => node.id))
-  const existing = (children.get(section.id) ?? []).filter(node => !added.has(node.id))
-    .sort((a, b) => a.frame.position.y - b.frame.position.y || a.frame.position.x - b.frame.position.x)
-  for (const item of [...existing, ...additions]) {
-    const rect = measure(item)
+  const measured = (item: CanvasNode) => ({ item, rect: measure(item) })
+  const existing = (children.get(section.id) ?? []).filter(node => !added.has(node.id)).map(measured)
+    .sort((a, b) => a.rect.y - b.rect.y || a.rect.x - b.rect.x)
+  for (const { item, rect } of [...existing, ...additions.map(measured)]) {
     if (x > left && x + rect.width > left + rowMaxWidth) {
       x = left
       y += rowHeight + gap
