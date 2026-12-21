@@ -9,3 +9,5 @@ Host 通过 `ctx.entitlements` 读取权益、订阅变化、请求刷新和判�
 在 Host 加载插件时，`ctx.huaDb` 注册 `entitlement` v1 迁移。严格表 `cloud_cache` 按环境、用户、账号和类型唯一。权益和余额必须绑定用户与账号，公共目录两项均为空。缓存不写入云空间 outbox。
 
 Host 只按当前环境的公钥表选择 Ed25519 公钥，验签后核对声明和账号。JWT 使用 UTC 秒，视图使用毫秒。有效期最长 24 小时，之后最多宽限 7 天，截止时刻立即切换状态。权益声明、签名和缓存读取错误均不包含在界面数据中，界面只接收脱敏快照和错误码。
+
+`EntitlementCache` 是 Host 内部的缓存，构造时传入 `db`、`account`、按环境返回公钥表的 `keysFor` 和本地功能白名单 `localFeatures`。身份恢复、换号后调用 `await cache.load()`，每次都重新验签。发请求前用 `cache.beginRefresh()` 取得本次绑定，收到权益后调用同一次返回的 `accept(token)`。新请求或换号会使旧结果失效。退出或撤销时调用 `cache.clear()` 清理该绑定的权益和余额，清理失败向调用方抛出。读取用 `getState(offline)` 和 `allowsLocal(feature)`，不触发网络。验签失败保留已有可信值并标记 `HUA_ENTITLEMENT_INVALID`，缓存读写失败标记 `HUA_ENTITLEMENT_CACHE_UNAVAILABLE`，已验证的内存值仍可用。

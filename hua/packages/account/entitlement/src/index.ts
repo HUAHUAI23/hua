@@ -1,9 +1,11 @@
 /** Host 权益服务定义与可控的内存实现。 */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@hua/db'
-import type { EntitlementView } from './types.ts'
+import { emptyEntitlements, type EntitlementView } from './types.ts'
 
-export type { EntitlementView } from './types.ts'
+export { emptyEntitlements, type EntitlementView } from './types.ts'
+export { EntitlementCache, type EntitlementCacheOptions } from './cache.ts'
+export type { EntitlementKeys } from './token.ts'
 
 /** 由 Host 白名单指定的本地订阅功能名。基础能力不需要查询权限。 */
 export type LocalFeature = string
@@ -23,12 +25,6 @@ export interface Entitlements {
 declare module '@deepseek-ai/cordis' {
   interface Context { entitlements: Entitlements }
 }
-
-/** 未绑定或尚无可信缓存。 */
-export const emptyEntitlements: EntitlementView = Object.freeze({
-  state: 'empty', refreshing: false, offline: false, plan: null, features: Object.freeze([]),
-  quotas: null, expiresAt: null, graceUntil: null, balance: null, balanceStale: true, error: null,
-})
 
 /** 仅接受已脱敏的测试数据，不读取凭据、磁盘或网络。 */
 export interface FakeEntitlementOptions {

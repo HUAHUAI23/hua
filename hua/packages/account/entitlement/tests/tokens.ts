@@ -3,7 +3,7 @@ import { uuidv7 } from '@hua/ids'
 import { generateKeyPair, SignJWT } from 'jose'
 
 export const identity = { userId: uuidv7(), accountId: uuidv7(), environment: 'prod' }
-export const access = () => createFakeCloudAccess(async () => { throw new Error('Unexpected network request') })
+export const access = (): ReturnType<typeof createFakeCloudAccess> => createFakeCloudAccess(async () => { throw new Error('Unexpected network request') })
 export const iat = 1800000000
 export const exp = iat + 86400
 export const grace = exp + 7 * 86400
