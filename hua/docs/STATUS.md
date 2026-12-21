@@ -344,6 +344,7 @@
 - **01:15 巡检**：#627 CLD-API-02 和 #630 E2E-M3b 已合并。M3 只剩 #434 E2E-M3c（进行中）和 #624 POL-FIX-1（PR #629 在审查）。ready 队列降到 0，按规则拆出 M4 第二批：#632 CLD-API-04、#633 CLD-API-06、#634 CLD-API-10、#635 CLD-GW-03、#636 CLD-GW-02、#637 CLD-CLIENT-03、#638 CLD-CLIENT-05。#631 CLD-GW-01 已出 PR。
 - **01:45 巡检**：#639 E2E-M3c 已合并，M3 只剩 #624 POL-FIX-1（PR #629 在修），完成 102/103。#631 CLD-GW-01 已合并。M4 第二批已出 PR：#640～#643，没有改动 cloud/openapi，不需要 B0 审查。ready 队列为 2，补拆第三批：#644 CLD-API-05、#645 CLD-API-07、#646 CLD-API-11、#647 CLD-CLIENT-04、#648 CLD-GW-07。M4 进度 8/15。
 - **02:00**：B0 /approve #650 CLD-GW-02 网关 HTTP 契约：全局 bearer 认证，创建操作强制带幂等键，丢失 202 后只读取回，跨账号统一返回 404，对话重放不重发内容。
+- **02:15 巡检**：#640 CLD-API-04 和 #641 CLD-API-06 已合并。#629 POL-FIX-1 还在修，这是 M3 最后一项。#642 与 main 冲突，等作者变基。codex 3/3，ready 6。
 
 ## 3.5 B0 会话交接要点（2026-12-12，B0 会话从 ~/pro/hua 迁到 ~/pro/hua-mina/hua）
 
