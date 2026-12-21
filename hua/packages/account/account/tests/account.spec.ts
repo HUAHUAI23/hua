@@ -478,3 +478,117 @@ it.each(['fake', 'host'])('limits %s reads to the online login that started them
   await logout
   expect(respond).toHaveBeenCalledTimes(2)
 })
+
+it.each(['rotated', 'offline'])('aborts a retry on sign-out and ignores its late %s response', async result => {
+  const events: string[] = []
+  mockCloud(events)
+  const platform = new FakePlatform(events)
+  platform.stored = savedRecord()
+  const account = createAccount(platform)
+  await vi.waitFor(() => { expect(account.state().phase).toBe('signed-in') })
+  const old = account.current()
+  if (!old) throw new Error('Expected a restored session')
+  events.length = 0
+  const started = Promise.withResolvers<AbortSignal>()
+  const reply = Promise.withResolvers<Response>()
+  const rotated = 'n'.repeat(48)
+  vi.mocked(fetch).mockImplementationOnce(async (_input, init) => {
+    if (!init?.signal) throw new Error('Expected cancellable refresh')
+    started.resolve(init.signal)
+    return reply.promise
+  })
+  const retry = account.retry()
+  const signal = await started.promise
+  const logout = account.signOut()
+  const concurrent = account.signOut()
+  try {
+    expect(signal.aborted).toBe(true)
+    expect(account.current()).toBeNull()
+    expect(account.state()).toMatchObject({ user: null, accountId: null, tier: null })
+    await expect(account.request(old, read, new AbortController().signal)).rejects.toMatchObject({ code: 'HUA_ACCOUNT_NOT_SIGNED_IN' })
+  } finally {
+    if (result === 'rotated') reply.resolve(Response.json({ ...tokenSet, refresh_token: rotated }))
+    else reply.reject(new TypeError('offline'))
+  }
+  await Promise.all([retry, logout, concurrent])
+  expect(events).not.toContain('platform:write')
+  expect(events).not.toContain('fetch:/v1/me')
+  expect(events.filter(event => event === 'platform:delete')).toHaveLength(1)
+  expect(events.at(-1)).toBe('fetch:/v1/auth/logout')
+  expect(vi.mocked(fetch).mock.calls.at(-1)?.[1]?.body).toBe(JSON.stringify({
+    refresh_token: result === 'rotated' ? rotated : tokenSet.refresh_token,
+  }))
+  expect(platform.stored).toBeNull()
+  expect(account.state().phase).toBe('signed-out')
+  expect(account.current()).toBeNull()
+})
+
+it.each(['rotation', 'binding', 'browser'])('serializes sign-out after an unfinished %s write', async stage => {
+  const events: string[] = []
+  const platform = new FakePlatform(events)
+  if (stage !== 'browser') platform.stored = 'o'.repeat(48)
+  const write = Promise.withResolvers<undefined>()
+  const profileGate = Promise.withResolvers<undefined>()
+  mockCloud(events, stage === 'rotation' ? {} : { profileGate: profileGate.promise })
+  if (stage === 'rotation') platform.writeGate = write.promise
+  const account = createAccount(platform)
+  try {
+    if (stage === 'browser') {
+      await account.startSignIn()
+      platform.callback?.('single-use-code-with-at-least-32-bytes')
+    }
+    if (stage !== 'rotation') {
+      await vi.waitFor(() => { expect(events).toContain('fetch:/v1/me') })
+      events.length = 0
+      platform.writeGate = write.promise
+      profileGate.resolve(undefined)
+    }
+    await vi.waitFor(() => { expect(events).toContain('platform:write') })
+    expect(account.current()).toBeNull()
+    const logout = account.signOut()
+    const retry = account.retry()
+    await Promise.resolve()
+    expect(events).not.toContain('platform:delete')
+    write.resolve(undefined)
+    await Promise.all([logout, retry])
+    expect(events.slice(events.indexOf('platform:write'))).toEqual([
+      'platform:write', 'platform:read', 'platform:delete', 'fetch:/v1/auth/logout',
+    ])
+    expect(platform.stored).toBeNull()
+    expect(account.state().phase).toBe('signed-out')
+    expect(account.current()).toBeNull()
+  } finally {
+    profileGate.resolve(undefined)
+    write.resolve(undefined)
+  }
+})
+
+it('does not reopen the browser when a device authorization arrives after logout', async () => {
+  const events: string[] = []
+  const platform = new FakePlatform(events)
+  mockCloud(events)
+  const account = createAccount(platform)
+  await vi.waitFor(() => { expect(account.state().phase).toBe('signed-out') })
+  const device = Promise.withResolvers<Response>()
+  vi.mocked(fetch).mockImplementationOnce(async () => device.promise)
+  const start = account.startSignIn()
+  await account.signOut()
+  device.resolve(Response.json({
+    device_code: 'd'.repeat(48), user_code: 'ABCD-EFGH',
+    verify_url: 'https://cloud.example.test/auth/authorize', expires_in: 600,
+  }))
+  await expect(start).resolves.toMatchObject({ phase: 'signed-out' })
+  expect(platform.callback).toBeNull()
+  expect(events).not.toContain('platform:open:cloud.example.test')
+})
+
+it('does not publish or recover a revoked identity when /me rejects a rotated session', async () => {
+  const platform = new FakePlatform([])
+  platform.stored = savedRecord()
+  mockCloud([])
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json(tokenSet)).mockResolvedValueOnce(new Response(null, { status: 401 }))
+  const account = createAccount(platform)
+  await vi.waitFor(() => { expect(account.state().phase).toBe('signed-out') })
+  expect(account.current()).toBeNull()
+  expect(platform.stored).toBeNull()
+})
