@@ -45,6 +45,38 @@ it.skipIf(!hasPostgres)('rolls back unpublished changes and lets two workers del
   expect((await db.execute(sql`SELECT value FROM ops.platform_settings`))[0]?.value).toEqual(event)
 }))
 
+it.skipIf(!hasPostgres)('delivers one canonical ID across mixed-case enqueues and legacy payloads', () => withDatabase(async db => {
+  await upgrade(db)
+  const event = {
+    event_id: '019abcde-1234-7000-8000-abcdef123456', occurred_at: new Date().toISOString(),
+    type: 'catalog.published', kind: 'models', version: '1',
+  } as const
+  const upper = { ...event, event_id: event.event_id.toUpperCase() }
+  await db.transaction(tx => enqueueEvent(tx, upper))
+  await db.transaction(tx => enqueueEvent(tx, event))
+  expect((await db.execute(sql`SELECT payload FROM ops.domain_events`))[0]?.payload).toEqual(event)
+
+  await db.execute(sql`UPDATE ops.domain_events SET payload = ${JSON.stringify(upper)}::jsonb`)
+  await db.transaction(tx => enqueueEvent(tx, event))
+  const received: string[] = []
+  const poll = createEventWorker(db, { ...config, async consume(_, input) { received.push(input.event_id) } })
+  expect(await poll()).toBe('delivered')
+  expect(await poll()).toBe('idle')
+  expect(received).toEqual([event.event_id])
+}))
+
+it.skipIf(!hasPostgres)('rejects a different payload ID before consumption', () => withDatabase(async db => {
+  await upgrade(db)
+  const event = change()
+  await db.transaction(tx => enqueueEvent(tx, event))
+  await db.execute(sql`UPDATE ops.domain_events SET event_id = ${uuidv7()}`)
+  const lease = await claimEvent(db, config.leaseMs)
+  if (!lease) throw new Error('Missing lease')
+  let calls = 0
+  await expect(deliverEvent(db, lease, async () => { calls++ })).rejects.toThrow('Domain event ID mismatch')
+  expect(calls).toBe(0)
+}))
+
 it.skipIf(!hasPostgres)('reclaims an abandoned event and rejects both old-token completion and retry', () => withDatabase(async db => {
   await upgrade(db)
   await db.transaction(tx => enqueueEvent(tx, change()))

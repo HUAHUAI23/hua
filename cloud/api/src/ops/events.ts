@@ -4,9 +4,15 @@ import { domainEvent, type DomainEvent } from '../contracts/platform.ts'
 import type { CloudDatabase } from '../db/client.ts'
 import type { OpsTransaction } from './commands.ts'
 
+function parseEvent(input: unknown) {
+  const event = domainEvent.parse(input)
+  event.event_id = event.event_id.toLowerCase()
+  return event
+}
+
 /** Insert in the source transaction. A reused ID must describe the same event. */
 export async function enqueueEvent(tx: OpsTransaction, input: DomainEvent) {
-  const event = domainEvent.parse(input)
+  const event = parseEvent(input)
   const payload = JSON.stringify(event)
   const account = 'account_id' in event ? event.account_id : null
   const version = 'version' in event ? event.version : null
@@ -16,7 +22,9 @@ export async function enqueueEvent(tx: OpsTransaction, input: DomainEvent) {
     ON CONFLICT (event_id) DO NOTHING RETURNING event_id`)
   if (inserted.length) return
   const prior = await tx.execute(sql`
-    SELECT event_id FROM ops.domain_events WHERE event_id = ${event.event_id} AND payload = ${payload}::jsonb`)
+    SELECT event_id FROM ops.domain_events
+    WHERE event_id = ${event.event_id} AND lower(payload->>'event_id') = event_id::text
+      AND payload - 'event_id' = ${payload}::jsonb - 'event_id'`)
   if (!prior.length) throw new Error('Conflicting domain event')
 }
 
@@ -51,7 +59,7 @@ export async function deliverEvent(db: CloudDatabase, lease: Lease, consume: Con
     const [row] = await tx.execute<{ payload: unknown }>(sql`
       SELECT payload FROM ops.domain_events WHERE ${current(lease)} FOR UPDATE`)
     if (!row) return false
-    const event = domainEvent.parse(row.payload)
+    const event = parseEvent(row.payload)
     if (event.event_id !== lease.event_id) throw new Error('Domain event ID mismatch')
     await consume(tx, event)
     const ack = await tx.execute(sql`
