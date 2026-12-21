@@ -70,6 +70,7 @@ function runtime(ctx: Context, config: ReturnType<typeof Config>) {
         || (data.nodeType === 'video_generation' && data.mediaView.versions.some(version => version.mediaIds.includes(id)))))
     },
   })
+  ctx.effect(() => ctx.huaUsage.registerReservations(local.readReferenceReservations), 'reference reservations')
   const analysis = local.createReferenceAnalysis(ctx, {
     huaDb: ctx.huaDb, jobs: ctx.jobs, attachments: ctx.attachments, llm: ctx.llm,
     sessions: ctx.sessions, huaPolicy: ctx.huaPolicy, logger: ctx.logger(name),

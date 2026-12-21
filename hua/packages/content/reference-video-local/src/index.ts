@@ -32,7 +32,7 @@ export {
 } from './vision-merge.ts'
 export { parseVisionBatchReply } from './parse-reply.ts'
 export {
-  createReferenceAnalysis, type LocalRefRun, type ReferenceAnalysisAccess,
+  createReferenceAnalysis, readReferenceReservations, type LocalRefRun, type ReferenceAnalysisAccess,
   type ReferenceAnalysisHost, type ReferenceAnalysisOptions, type RunUsage,
 } from './analysis.ts'
 export { ReferenceController } from './controller.ts'
