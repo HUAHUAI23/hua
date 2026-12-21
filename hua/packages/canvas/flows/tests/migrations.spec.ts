@@ -43,7 +43,7 @@ it('installs both local tables on an empty Host and releases the registration on
   await plugin.dispose()
   database.registerMigrations('flows', flows.FLOW_MIGRATIONS)()
   expect(database.read(db => db.all("SELECT version FROM hua_migrations WHERE module = 'flows' ORDER BY version")))
-    .toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }])
+    .toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }])
   expect(database.read(db => db.get('SELECT run_id FROM flow_node_states'))).toEqual({ run_id: runId })
 })
 
@@ -62,7 +62,7 @@ it('adds lookup indexes after restart without losing a running member or its tas
       origin_json: origin, created_at: 10, updated_at: 11, settled_at: null, plan_json: null, cancel_requested: 0,
     })
     expect(db.get('SELECT * FROM flow_node_states WHERE gen_task_id = ?', [taskId])).toEqual({
-      run_id: runId, node_id: nodeId, inputs_json: null, status: 'running', gen_task_id: taskId, error_code: null,
+      run_id: runId, node_id: nodeId, inputs_json: null, estimate_json: null, status: 'running', gen_task_id: taskId, error_code: null,
       error_detail: null, created_at: 10, updated_at: 11, started_at: 11, settled_at: null,
     })
     expect(db.all("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'flow_%' ORDER BY name"))

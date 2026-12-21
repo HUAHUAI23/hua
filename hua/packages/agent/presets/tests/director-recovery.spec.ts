@@ -15,7 +15,7 @@ import { openAIImageSpec } from '@hua/generation-openai-images'
 import { assert, expect, it, onTestFinished, vi } from 'vitest'
 import { Playback } from '../../../../evals/run.ts'
 import { binding, routeResolver } from '../../../generation/gen-tasks/tests/fixture.ts'
-import { directorId } from '../src/index.ts'
+import { directorId, presetId } from '../src/index.ts'
 import { host, route } from './host.ts'
 
 const sessionId = SessionId('director-recovery')
@@ -35,7 +35,7 @@ interface Snapshot {
   sessions: string
 }
 
-async function boot(fake: ReturnType<typeof provider>, saved?: Snapshot, budget = 1) {
+async function boot(fake: ReturnType<typeof provider>, saved?: Snapshot, budget = 1, preset = directorId) {
   const ready = Promise.withResolvers<Agent | undefined>()
   if (saved) await copyFile(saved.database, join(saved.home, 'hua.db'))
   const { ctx, home } = await host({
@@ -77,11 +77,11 @@ async function boot(fake: ReturnType<typeof provider>, saved?: Snapshot, budget 
         setup: async (scope, current) => { await ctx.agentPresets.mount(scope, ctx.agentPresets.presetForSession(current.session) ?? undefined) },
       })
     : await ctx.agents.create({
-        sessionId, meta: { agentPreset: directorId }, agentOptions: route,
-        setup: async scope => { await ctx.agentPresets.mount(scope, directorId) },
+        sessionId, meta: { agentPreset: preset }, agentOptions: route,
+        setup: async scope => { await ctx.agentPresets.mount(scope, preset) },
       })
   ready.resolve(agent)
-  expect(ctx.agentPresets.composedPreset(agent.ctx)).toBe(directorId)
+  expect(ctx.agentPresets.composedPreset(agent.ctx)).toBe(preset)
   const invoke = (name: string, args: object, call: string) => executeModelToolFixture(ctx, {
     agent, name, arguments: args, callId: ToolCallId(call), signal: new AbortController().signal,
   })
@@ -129,6 +129,68 @@ async function scene(fake: ReturnType<typeof provider>, budget = 1) {
   assert.isDefined(b)
   return { ...env, a, b }
 }
+
+async function groupScene(fake: ReturnType<typeof provider>) {
+  const env = await boot(fake, undefined, 0.21, presetId)
+  const { ctx, invoke } = env
+  const person = { author: 'person', clientId: 'general' } as const
+  const { id } = ctx.canvas.create({ title: '并发预算' })
+  ctx.canvas.bindSession(id, sessionId)
+  const { created } = ctx.canvas.apply(id, Array.from({ length: 6 }, (_, i) => ({
+    op: 'add_node' as const, tempId: 'n' + i, node: {
+      nodeType: 'image_generation' as const, title: '镜头' + i, prompt: '雨', model: openAIImageSpec.key,
+    },
+  })), person)
+  const extra = created.n5
+  assert.isDefined(extra)
+  const nodeIds = Object.values(created).filter(nodeId => nodeId !== extra)
+  ctx.canvas.apply(id, [{ op: 'group', kind: 'flow_group', nodeIds }], person)
+  const groupId = ctx.canvas.read(id).nodes.find(node => node.data.nodeType === 'flow_group')?.id
+  assert.isDefined(groupId)
+  env.agent.session.append('turn/start', { turn: 1 })
+  const result = await invoke('flow_run', { groupId }, 'group')
+  expect(result).toMatchObject({ isError: false, meta: { estimate: { amount: 0.21, currency: 'USD' } } })
+  await vi.waitFor(() => { expect(fake.submit).toHaveBeenCalledTimes(4) })
+  const runId = ctx.flows.nodeState(id, nodeIds[0]!)!.runId
+  expect(ctx.flows.status(runId).nodes.map(node => node.status)).toEqual(['running', 'running', 'running', 'running', 'queued'])
+  return { ...env, runId, extra }
+}
+
+const budgetDenied = { isError: true, error: { info: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } } }
+
+it('reserves the fifth group member after flow_run returns and transfers it when the first image settles', async () => {
+  const fake = provider()
+  const first = Promise.withResolvers<Awaited<ReturnType<typeof fake.submit>>>()
+  fake.submit.mockReturnValueOnce(first.promise).mockReturnValue(new Promise<never>(() => {}))
+  const { ctx, invoke, extra, runId, ask } = await groupScene(fake)
+  expect(await invoke('generate_image', { nodeId: extra }, 'extra')).toMatchObject(budgetDenied)
+  expect(ask).toHaveBeenCalledOnce()
+  const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+  const { id: mediaObjectId } = await ctx.mediaStore.importStream(ReadableStream.from([bytes]), { purpose: 'generation_output' })
+  first.resolve({ status: 'succeeded', outputs: [{ mediaObjectId }], usage: { images: 1 } })
+  await vi.waitFor(() => { expect(fake.submit).toHaveBeenCalledTimes(5) })
+  expect(ctx.flows.status(runId).nodes.at(-1)).toMatchObject({ status: 'running', genTaskId: expect.any(String) })
+  expect(await invoke('generate_image', { nodeId: extra }, 'again')).toMatchObject(budgetDenied)
+  expect(fake.submit).toHaveBeenCalledTimes(5)
+})
+
+it('restores the queued group reservation with four running tasks and releases it on cancellation', async () => {
+  const fake = provider()
+  fake.submit.mockImplementation(async () => ({
+    status: 'running' as const, providerTaskId: 'remote-' + fake.submit.mock.calls.length, retryAfterMs: 60_000,
+  }))
+  const before = await groupScene(fake)
+  await vi.waitFor(() => { expect(before.ctx.genTasks.list({ statuses: ['running'] })).toHaveLength(4) })
+  const saved = await before.snapshot()
+  await before.ctx.fiber.dispose()
+  const after = await boot(fake, saved, 0.21, presetId)
+  expect(await after.invoke('generate_image', { nodeId: before.extra }, 'extra')).toMatchObject(budgetDenied)
+  expect(fake.submit).toHaveBeenCalledTimes(4)
+  await after.ctx.flows.cancel(before.runId)
+  expect(after.ctx.flows.status(before.runId).nodes.map(node => node.status)).toEqual(Array(5).fill('cancelled'))
+  after.expectRemaining(0.21)
+  expect(fake.submit).toHaveBeenCalledTimes(4)
+})
 
 it('restores an unanswered approval without submitting or granting the next call', async () => {
   const fake = provider()

@@ -21,7 +21,9 @@ export function start(ctx: Context, approved: Quote, exec: ToolExecution) {
     const jobId = ctx.jobs.start({
       owner: sessionId, kind: 'hua-flow', label: `画布流程 ${id}`, toolCall: { callId, rootCallId },
       run(handle) {
-        const run = ctx.flows.run(canvasId, target, { author: 'agent', sessionId, callId })
+        const run = ctx.flows.run(canvasId, target, { author: 'agent', sessionId, callId }, {
+          estimates: new Map(approved.items.map(item => [item.id, item.estimate])),
+        })
         accepted = run
         const { promise: done, resolve } = Promise.withResolvers<JobOutcome>()
         let closed = false

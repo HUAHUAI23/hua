@@ -1888,6 +1888,9 @@ importers:
       '@hua/agent-kit':
         specifier: workspace:~
         version: link:../agent-kit
+      '@hua/flows':
+        specifier: workspace:~
+        version: link:../../canvas/flows
       '@hua/generation':
         specifier: workspace:~
         version: link:../../generation/generation

@@ -8,6 +8,7 @@ import { ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
 import type { ApprovalOutcome, ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
 import type { HuaSpendPolicy } from '@hua/agent-kit'
+import { readFlowReservations } from '@hua/flows'
 import type { CostEstimate } from '@hua/generation'
 import { pendingTaskCosts, type UsageSummary } from '@hua/usage'
 import { Big } from 'big.js'
@@ -183,6 +184,15 @@ export function apply(ctx: Context, config: Config): void {
   // 审批到任务入库之间没有持久记录。由同一 Host 的同步检查和写入保护这段时间。
   const dispatching = new Map<Readonly<ToolExecution>, { currency: string; remaining: Big }>()
   ctx.on('tools/result', exec => { dispatching.delete(exec) })
+  ctx.on('hua/canvas/run-state', ({ origin }) => {
+    if (origin.author !== 'agent') return
+    // flow_run 接受时已将每个成员的报价与运行一起提交，后续逐项交给 TSK。
+    for (const exec of dispatching.keys()) {
+      if (exec.name === 'flow_run' && exec.agent?.session.id === origin.sessionId && exec.callId === origin.callId) {
+        dispatching.delete(exec)
+      }
+    }
+  })
   ctx.on('hua/task/updated', task => {
     const { initiator } = task.origin
     if (task.statusVersion !== 1 || initiator.author !== 'agent') return
@@ -201,6 +211,9 @@ export function apply(ctx: Context, config: Config): void {
     try {
       const currency = estimate.currency.trim()
       for (const hold of pendingTaskCosts(ctx, session.id)) {
+        if (hold.currency === currency) reserved = reserved.plus(hold.amount)
+      }
+      for (const hold of ctx.huaDb.read(db => readFlowReservations(db, session.id))) {
         if (hold.currency === currency) reserved = reserved.plus(hold.amount)
       }
       // 预留查询会尝试补账，必须在它之后读取最新汇总。

@@ -1,5 +1,6 @@
 /** Canvas flow execution, local migrations and an in-memory test implementation. */
 export * from './contract.ts'
+export { readFlowReservations } from './store.ts'
 export * from './fake.ts'
 export { apply, Config, FLOW_MIGRATIONS, inject, name } from './migrations.ts'
 export { resolveNodeTaskInput } from './provider.ts'

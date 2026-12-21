@@ -1238,6 +1238,12 @@ export function readTaskReservations(db: SqliteSession, sessionId: SessionId) {
   })
 }
 
+/** 流程在任务提交后、绑定任务 ID 前也可按幂等键确认移交。 */
+export function hasGenerationTask(db: SqliteSession, key: string): boolean {
+  return !!db.get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gen_tasks'")
+    && !!db.get('SELECT 1 FROM gen_tasks WHERE idempotency_key=?', [key])
+}
+
 function hasPendingChargesTable(db: SqliteSession): boolean {
   return !!db.get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gen_task_pending_charges'")
 }
