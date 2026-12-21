@@ -126,10 +126,11 @@ export interface HuaPolicy {
    * @param session - 发起调用的会话。
    * @param tool - 本次调用的工具名。
    * @param estimate - agent-kit 已校验参数后取得的本次估价。
+   * @param requestKey - 后台工具复核自身批次时传入已批准的请求键。省略时按新花费评估。
    * @returns 结合当前设置、会话授权、已入账用量和在途预留的决策。
    * @throws PolicyError 估价或用量不可用时，调用方必须停止派发。
    */
-  evaluate(session: Session, tool: string, estimate: CostEstimate): SpendDecision
+  evaluate(session: Session, tool: string, estimate: CostEstimate, requestKey?: string): SpendDecision
   /**
    * @param session - 用户明确同意同类操作的会话实例。
    * @param tool - 此后在本会话内免于重复询问的工具名。
@@ -205,7 +206,7 @@ export function apply(ctx: Context, config: Config): void {
       break
     }
   })
-  const evaluateWithUsage = (session: Session, tool: string, estimate: CostEstimate): SpendEvaluation => {
+  const evaluateWithUsage = (session: Session, tool: string, estimate: CostEstimate, requestKey?: string): SpendEvaluation => {
     let usage: UsageSummary
     let reserved = new Big(0)
     try {
@@ -216,10 +217,25 @@ export function apply(ctx: Context, config: Config): void {
       for (const hold of ctx.huaDb.read(db => readFlowReservations(db, session.id))) {
         if (hold.currency === currency) reserved = reserved.plus(hold.amount)
       }
+      for (const hold of ctx.huaUsage.runReservations(session.id)) {
+        if (hold.currency !== currency) continue
+        // 运行登记后即接管同一工具调用，不能等到工具返回才扣掉临时预留。
+        for (const exec of dispatching.keys()) {
+          if (exec.agent?.session.id === session.id && exec.name === hold.tool && hold.requestKey === `${session.id}:${exec.callId}`) {
+            dispatching.delete(exec)
+          }
+        }
+        let remaining = new Big(hold.amount)
+        for (const cost of hold.recorded) remaining = remaining.minus(cost)
+        if (requestKey && hold.tool === tool && hold.requestKey === requestKey) remaining = remaining.minus(estimate.amount)
+        if (remaining.gt(0)) reserved = reserved.plus(remaining)
+      }
       // 预留查询会尝试补账，必须在它之后读取最新汇总。
       usage = ctx.huaUsage.summary({ sessionId: session.id })
       for (const [exec, hold] of dispatching) {
-        if (exec.agent?.session.id === session.id && hold.currency === currency) reserved = reserved.plus(hold.remaining)
+        if (exec.agent?.session.id !== session.id || hold.currency !== currency) continue
+        if (exec.name === tool && requestKey === `${session.id}:${exec.callId}`) continue
+        reserved = reserved.plus(hold.remaining)
       }
     } catch (cause) {
       throw new PolicyError('HUA_POLICY_USAGE_UNAVAILABLE', { cause })
@@ -237,8 +253,8 @@ export function apply(ctx: Context, config: Config): void {
     }
   }
   ctx.provide('huaPolicy', {
-    evaluate(session, tool, estimate) {
-      return evaluateWithUsage(session, tool, estimate).decision
+    evaluate(session, tool, estimate, requestKey) {
+      return evaluateWithUsage(session, tool, estimate, requestKey).decision
     },
     grant(session, tool) {
       const tools = grants.get(session) ?? new Set<string>()

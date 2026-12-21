@@ -75,16 +75,32 @@ function stopped({ run, usage }: StoredChainRun, status: 'cancelled' | 'interrup
   }
 }
 
+/** 已确认的调用逐笔入账，运行中或仍有未知调用时继续占用剩余报价。 */
+export function readChainReservations(db: SqliteSession, sessionId: SessionId) {
+  return db.all(`SELECT id, json_extract(input_json,'$.initiator.callId') AS call_id,
+      usage_json, reserved_amount FROM chain_runs
+    WHERE session_id=? AND reserved_amount IS NOT NULL AND
+      (state IN ('running','unknown') OR (state='interrupted' AND json_extract(usage_json,'$.metrics.unknownCalls')>0))`,
+  [sessionId]).map(row => {
+    const usage = usageSchema.parse(JSON.parse(z.string().parse(row.usage_json)))
+    return {
+      tool: 'chain_run', callPrefix: `chain:${runId.parse(row.id)}:`,
+      ...(row.call_id !== null && { requestKey: `${sessionId}:${z.string().min(1).parse(row.call_id)}` }),
+      currency: usage.currency, amount: Math.max(usage.amount, z.number().nonnegative().parse(row.reserved_amount)),
+    }
+  })
+}
+
 /** 在已登记 chains 迁移的本机库中持久化运行。 */
 export class ChainStore {
   constructor(private readonly database: HuaDb, private readonly onApplied?: (event: ChainAppliedEvent) => void) {}
 
   /** 同域同键重放返回首个快照，只有 created 为 true 时可以派发。 */
-  reserve(input: ChainInput, sessionId: SessionId, currency: string): StoredChainRun & { created: boolean } {
-    return storage(() => this.database.transaction(db => this.#reserve(db, input, sessionId, currency)))
+  reserve(input: ChainInput, sessionId: SessionId, currency: string, reservedAmount?: number): StoredChainRun & { created: boolean } {
+    return storage(() => this.database.transaction(db => this.#reserve(db, input, sessionId, currency, reservedAmount)))
   }
 
-  #reserve(db: SqliteSession, input: ChainInput, sessionId: SessionId, currency: string) {
+  #reserve(db: SqliteSession, input: ChainInput, sessionId: SessionId, currency: string, reservedAmount?: number) {
     const { scope, chain, idempotencyKey } = input.request
     const hash = requestHash(input)
     const existing = byKey(db, scope, idempotencyKey)
@@ -97,10 +113,10 @@ export class ChainStore {
     const total = workUnits(input.request)
     db.run(`INSERT INTO chain_runs
       (id, created_at, updated_at, scope_kind, scope_id, chain_key, idempotency_key, request_hash,
-       session_id, input_json, state, seq, completed, total, usage_json)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', 1, 0, ?, ?)`, [
+       session_id, input_json, state, seq, completed, total, usage_json, reserved_amount)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', 1, 0, ?, ?, ?)`, [
       id, now, now, scope.kind, scope.id, chain, idempotencyKey, hash, sessionId,
-      JSON.stringify(input), total, JSON.stringify({ currency, amount: 0, metrics: {} }),
+      JSON.stringify(input), total, JSON.stringify({ currency, amount: 0, metrics: {} }), reservedAmount ?? null,
     ])
     return { created: true, ...lookup(db, id) }
   }

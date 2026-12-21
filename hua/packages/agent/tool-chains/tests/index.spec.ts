@@ -5,6 +5,7 @@ import { estimateMessage } from '@deepseek-ai/dsh-token-meter/estimate'
 import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import type { ChainRunId, PlaybookRunId } from '@hua/chains'
 import { newMediaObjectId, newProjectId } from '@hua/ids'
+import { recordUsage } from '@hua/usage'
 import { assert, describe, expect, it, vi } from 'vitest'
 import { Playback, replay } from '../../../../evals/run.ts'
 import * as toolChains from '../src/index.ts'
@@ -112,7 +113,7 @@ describe('@hua/tool-chains', () => {
   })
 
   it('同一份分镜的模型补写单独报价，拒批零派发，批准后走已绑定的七链 job', async () => {
-    const { ctx, documents, openAgent, invoke, startJob } = await createChainToolHost({ local: 'priced' })
+    const { ctx, documents, openAgent, invoke, startJob } = await createChainToolHost({ local: 'priced', sessionBudget: { USD: 0, CNY: 0.528 } })
     const agent = await openAgent('paid-plan')
     const canvas = ctx.canvas.create({ title: '补写' })
     ctx.canvas.bindSession(canvas.id, agent.session.id)
@@ -129,7 +130,9 @@ describe('@hua/tool-chains', () => {
     vi.spyOn(ctx.llm, 'resolveModelInfo').mockResolvedValue({ provider: route.provider, id: route.model, name: '录制' })
     const approve = vi.spyOn(ctx.approval, 'request').mockResolvedValueOnce('rejected').mockResolvedValue('allowed-once')
     vi.spyOn(ctx.sessions, 'flush').mockResolvedValue(true)
+    const reply = Promise.withResolvers<undefined>()
     const stream = vi.spyOn(ctx.llm, 'stream').mockImplementation(async function* () {
+      await reply.promise
       const text = 'duration: 4s\n---\n晨雾中的渡口'
       yield { type: 'text-delta', index: 0, text }
       yield { type: 'block-end', index: 0, block: { type: 'text', text } }
@@ -143,7 +146,14 @@ describe('@hua/tool-chains', () => {
     expect(await invoke(agent, 'chain_run', request)).toMatchObject({
       isError: false, value: { chain: 'shots_compile', estimate: { amount: 0.528, currency: 'CNY' } },
     })
+    await vi.waitFor(() => { expect(stream).toHaveBeenCalledOnce() })
+    expect(ctx.huaUsage.summary({ sessionId: agent.session.id }).groups).toEqual([])
+    expect(await invoke(agent, 'chain_run', { ...request, idempotencyKey: 'next' })).toMatchObject({
+      isError: true, error: { info: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } },
+    })
     expect(approve).toHaveBeenCalledTimes(2)
+    expect(stream).toHaveBeenCalledOnce()
+    reply.resolve(undefined)
     expect(run).toHaveBeenCalledOnce()
     expect(startJob).toHaveBeenCalledOnce()
     await vi.waitFor(() => {
@@ -153,6 +163,38 @@ describe('@hua/tool-chains', () => {
       })
     })
     expect(stream).toHaveBeenCalledOnce()
+    expect(ctx.huaUsage.summary({ sessionId: agent.session.id }).groups).toMatchObject([{ costRef: 0.00028, calls: 1 }])
+    const evaluate = (amount: number) => ctx.huaPolicy.evaluate(agent.session, 'chain_run', { amount, currency: 'CNY', metrics: {} })
+    expect(evaluate(0.52772).kind).toBe('require_approval')
+    expect(evaluate(0.527721).kind).toBe('deny_budget')
+  })
+
+  it('运行中已入账的分笔费用只计一次，取消释放余款，未决调用保留余款', async () => {
+    const { ctx, openAgent } = await createChainToolHost({ local: 'priced', sessionBudget: { USD: 0, CNY: 1 } })
+    const { session } = await openAgent('partial')
+    const { id } = ctx.canvas.create({ title: '在途链' })
+    const reserve = (key: string) => ctx.chainStore.reserve({
+      request: {
+        chain: 'screenplay', locale: 'zh-Hans', scope: { kind: 'canvas', id }, idempotencyKey: key,
+        intent: { instruction: '开场', target: { kind: 'create', title: '湖' } },
+      },
+      initiator: { author: 'person' }, packDigest: 'digest',
+    }, session.id, 'CNY', 0.6).run
+    const evaluate = (amount: number) => ctx.huaPolicy.evaluate(session, 'chain_run', { amount, currency: 'CNY', metrics: {} }).kind
+    const first = reserve('first')
+    recordUsage(ctx, {
+      callRef: `chain:${first.id}:0:1`, operation: 'llm', sessionId: session.id, costRef: 0.2,
+      currency: 'CNY', source: 'byok', modelKey: 'mock', metric: 'token', quantity: 10, latencyMs: 1, outcome: 'succeeded',
+    })
+    expect(evaluate(0.4)).toBe('require_approval')
+    expect(evaluate(0.400001)).toBe('deny_budget')
+    ctx.chainJobs.cancel(first.id)
+    expect(evaluate(0.8)).toBe('require_approval')
+    const second = reserve('second')
+    ctx.chainStore.progress(second.id, 0, { amount: 0, currency: 'CNY', metrics: { unknownCalls: 1 } })
+    ctx.chainStore.trySettle(second.id, 'interrupted')
+    expect(evaluate(0.2)).toBe('require_approval')
+    expect(evaluate(0.200001)).toBe('deny_budget')
   })
 
   it('blocks chain_run with zero service calls on rejection, budget exceeded, missing approval, missing quote, and drift', async () => {

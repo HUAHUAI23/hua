@@ -5,7 +5,7 @@ import { ChainsController } from './controller.ts'
 import { ChainJobs } from './jobs.ts'
 import { createChains } from './provider.ts'
 import { routesSchema } from './spend.ts'
-import { ChainStore } from './store.ts'
+import { ChainStore, readChainReservations } from './store.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -90,6 +90,14 @@ export const CHAIN_MIGRATIONS: readonly ModuleMigration[] = [{
       UPDATE chain_runs SET stage='running', attempt=1 WHERE job_id IS NOT NULL OR completed>0;
     `)
   },
+}, {
+  version: 3,
+  up(db) {
+    db.exec(`
+      ALTER TABLE chain_runs ADD COLUMN reserved_amount REAL CHECK(reserved_amount >= 0);
+      CREATE INDEX chain_runs_budget ON chain_runs(session_id, state) WHERE reserved_amount IS NOT NULL;
+    `)
+  },
 }]
 
 /** Host 通过 Cordis 管理迁移登记的生命周期。 */
@@ -101,6 +109,9 @@ export const inject = ['huaDb']
 export function apply(ctx: Context, config: object = {}): void {
   const { routes } = routesSchema.parse(config)
   ctx.effect(() => ctx.huaDb.registerMigrations('chains', CHAIN_MIGRATIONS), 'chain migrations')
+  ctx.inject(['huaUsage'], scope => {
+    scope.effect(() => scope.huaUsage.registerReservations(readChainReservations), 'chain reservations')
+  })
   ctx.provide('chainStore', new ChainStore(ctx.huaDb, event => { ctx.emit('hua/chains/applied', event) }))
   const dependencies = ['canvas', 'chainJobs', 'documents', 'storyAssets', 'styleProfiles', 'generation']
   if (routes.length) dependencies.push('llm', 'sessions', 'connections', 'promptPacks', 'huaUsage')

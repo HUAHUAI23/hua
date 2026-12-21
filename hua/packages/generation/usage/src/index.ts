@@ -229,12 +229,41 @@ export function pendingTaskCosts(ctx: Context, sessionId: SessionId): ReturnType
   })
 }
 
+interface RunReservation {
+  readonly tool: string
+  readonly requestKey?: string
+  readonly amount: number
+  readonly currency: string
+  /** 同一运行逐次入账时，用此前缀查回本会话已经结算的调用。 */
+  readonly callPrefix?: string
+}
+
+type ReservationReader = (db: SqliteSession, sessionId: SessionId) => readonly RunReservation[]
+
 /** Typert endpoints for usage summaries. */
 export class UsageController extends TypertRemoteService {
   static inject = ['remoteAccess', 'typert', 'typertGateway', 'huaDb']
 
   constructor(ctx: Context) {
     super(ctx, 'huaUsage', { namespace: 'huaUsage' })
+  }
+
+  private readonly reservationReaders = new Set<ReservationReader>()
+
+  /** 注册后台运行所属模块的持久预留查询，返回卸载函数。 */
+  registerReservations(read: ReservationReader): () => void {
+    this.reservationReaders.add(read)
+    return () => { this.reservationReaders.delete(read) }
+  }
+
+  /** 同步读取运行预留和同一运行已入账的分笔费用。 */
+  runReservations(sessionId: SessionId): readonly (RunReservation & { readonly recorded: readonly number[] })[] {
+    return this.ctx.huaDb.read(db => [...this.reservationReaders].flatMap(read => read(db, sessionId).map(hold => {
+      const recorded = hold.callPrefix ? db.all(`
+        SELECT cost_ref FROM usage_records WHERE session_id=? AND currency=? AND call_ref GLOB ?
+          AND cost_ref IS NOT NULL`, [sessionId, hold.currency, hold.callPrefix + '*']) : []
+      return { ...hold, recorded: recorded.map(row => z.number().nonnegative().parse(row.cost_ref)) }
+    })))
   }
 
   /** Summarize matching calls, optionally grouped by model. */

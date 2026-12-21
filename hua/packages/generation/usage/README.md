@@ -1,5 +1,7 @@
 # @hua/usage
 
+后台模块通过 `ctx.huaUsage.registerReservations` 登记按会话读取预留的函数。Host 的 `runReservations` 同时返回对应调用已入账的分笔金额，策略按同一币种扣除这部分。
+
 客户端可从 `@hua/usage/types` 导入 `huaUsage.summary` 和 `huaUsage.breakdown` 的查询与返回类型（`UsageQuery`、`UsageSummary`、`UsageBreakdownQuery`、`UsageBreakdown` 等）。
 
 Host service that stores external-call usage records in the local SQLite database and exposes session and time-range summaries over Typert Remote. Usage rows are local runtime data and are not registered for cloud backup.

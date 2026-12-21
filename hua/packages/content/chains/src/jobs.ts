@@ -161,7 +161,7 @@ export class ChainJobs {
       checkChainApproval(quote, policy)
     }
     const dispatch = { ...binding, ...(approved && { model: approved }) }
-    const entry = this.#store.reserve(approved?.quote.input ?? input, sessionId, currency)
+    const entry = this.#store.reserve(approved?.quote.input ?? input, sessionId, currency, approved?.quote.estimate.amount)
     if (!entry.created) return entry.run
     this.#notifyProgress(entry.run)
     return this.#dispatch(entry.run.id, module, dispatch)
