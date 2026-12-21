@@ -137,7 +137,7 @@ export function createAuthFixture(now = new Date('2026-12-14T00:00:00.000Z')) {
   return { ...createAuthApp(repository, now), repository }
 }
 
-export function createAuthApp(repository: AuthRepository, now: Date, sms?: ApiDependencies['sms']) {
+export function createAuthApp(repository: AuthRepository, now: Date, sms?: ApiDependencies['sms'], smsCaptchaPng?: ApiDependencies['smsCaptchaPng']) {
   const auth = new AuthService(repository, {
     verify: async (password, hash) => password === 'correct-password' && hash === 'test-password-hash',
   }, {
@@ -153,6 +153,7 @@ export function createAuthApp(repository: AuthRepository, now: Date, sms?: ApiDe
     auth, rateLimiter,
     app: createApiApp({
       auth, rateLimiter, publicBaseUrl: 'https://cloud.example.test', secureCookies: true,
+      ...(smsCaptchaPng && { smsCaptchaPng }),
       ...(sms && { sms, clientIp: () => '192.0.2.1' }),
     }),
   }

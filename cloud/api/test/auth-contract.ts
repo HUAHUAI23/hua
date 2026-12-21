@@ -153,8 +153,14 @@ export async function signIn(app: Pick<Hono, 'request'>, target = device) {
     },
     body: new URLSearchParams({ username: 'test@example.com', password: 'correct-password', user_code: authorization.user_code }),
   })
+  return confirmAndExchange(app, authorization.user_code, loginResponse, target)
+}
+
+/** Both browser login methods must require a separate confirmation before a single PKCE exchange. */
+export async function confirmAndExchange(app: Pick<Hono, 'request'>, userCode: string, loginResponse: Response, target = device) {
+  const headers = { ...clientHeaders, 'X-Hua-Device-Id': target.device_id, 'Content-Type': 'application/json' }
   expect(loginResponse.status).toBe(303)
-  expect(loginResponse.headers.get('location')).toContain('/auth/authorize?user_code=')
+  expect(loginResponse.headers.get('location')).toBe(`/auth/authorize?user_code=${userCode}`)
   const cookieHeader = loginResponse.headers.get('set-cookie')
   if (!cookieHeader) throw new Error('Expected browser login session cookie')
   expect(cookieHeader).toContain('HttpOnly')
@@ -163,10 +169,13 @@ export async function signIn(app: Pick<Hono, 'request'>, target = device) {
   const cookie = cookieHeader.split(';', 1)[0]
   if (!cookie) throw new Error('Expected browser login session cookie value')
 
-  const consentPage = await app.request(`/auth/authorize?user_code=${authorization.user_code}`, { headers: { Cookie: cookie } })
+  const consentPage = await app.request(`/auth/authorize?user_code=${userCode}`, { headers: { Cookie: cookie } })
   expect(consentPage.headers.get('Referrer-Policy')).toBe('same-origin')
   expect(consentPage.headers.get('Content-Security-Policy')).toContain("form-action 'self' hua:")
-  expect(await consentPage.text()).toContain('Authorize this device?')
+  const consent = await consentPage.text()
+  expect(consent).toContain('Authorize this device?')
+  expect(consent).toContain(`name="user_code" value="${userCode}"`)
+  expect(consent).not.toContain('hua://')
   const consentResponse = await app.request('/auth/authorize', {
     method: 'POST',
     headers: {
@@ -174,7 +183,7 @@ export async function signIn(app: Pick<Hono, 'request'>, target = device) {
       Cookie: cookie,
       'Content-Type': 'application/x-www-form-urlencoded',
     },
-    body: new URLSearchParams({ user_code: authorization.user_code }),
+    body: new URLSearchParams({ user_code: userCode }),
   })
   expect(consentResponse.status).toBe(303)
   const callback = new URL(consentResponse.headers.get('location') ?? '')
