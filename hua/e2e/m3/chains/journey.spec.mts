@@ -7,6 +7,7 @@ import * as packs from '@hua/prompt-packs'
 import { expect, it, vi } from 'vitest'
 import { createChainToolHost, route } from '../../../packages/agent/tool-chains/tests/fixture.ts'
 import { movieHost, origin } from './movie.mts'
+import { verifyRecovery } from './recovery.mts'
 import { board, drafts, instruction, observations, reply, reviews, scriptText, shotIds, video } from './samples.mts'
 
 it('一句话到三镜，改稿阻止旧计划，重编出片并逐镜审阅', async () => {
@@ -201,4 +202,11 @@ it('一句话到三镜，改稿阻止旧计划，重编出片并逐镜审阅', a
   expect(ctx.genTasks.list()).toHaveLength(4)
   expect(stream).toHaveBeenCalledTimes(13)
   expect((await chains.readChainInputSnapshots(agent.session)).filter(item => item.runId === old)).toEqual(snapshots)
+  const checkpoint = panel.run(sessionId, {
+    chain: 'shots_compile', locale, idempotencyKey: 'checkpoint',
+    intent: { ...updated, storyboard: { ...selection.storyboard, version: 2 }, shotIds: [shotIds[1]!] },
+  })
+  vi.spyOn(ctx.chainStore, 'commitApplication').mockImplementationOnce(() => { throw new Error('模拟中断') })
+  expect(() => panel.apply(sessionId, checkpoint.id, all)).toThrow('模拟中断')
+  await verifyRecovery(ctx, home, canvasId, checkpoint.id, [mediaId, revised])
 }, 240_000)
