@@ -98,7 +98,11 @@ export class FakeCloudApi implements GatewayCloudApi<symbol> {
     return this.decision(accountId, kind, model)
   }
 
-  overview(accountId: string, period = month(this.now), holds = this.committed) {
+  overview(accountId: string, period = month(this.now)) {
+    return this.summary(this.committed, accountId, period)
+  }
+
+  private summary(holds: Map<string, Entry>, accountId: string, period: string) {
     let balance = this.credits.get(accountId) ?? 0n
     let held = 0n
     let usage = 0n
@@ -125,8 +129,8 @@ export class FakeCloudApi implements GatewayCloudApi<symbol> {
     if (access.entitlementVersion !== entitlementVersion) throw new Error('Reauthorize')
     const { H, rules, priceVersion } = this.pricing.snapshot(model, access.tier, limits)
     const period = month(this.now)
-    if (this.overview(accountId, period, holds).available < H) throw new Error('Insufficient credits')
-    const holdId = crypto.randomUUID()
+    if (this.summary(holds, accountId, period).available < H) throw new Error('Insufficient credits')
+    const holdId = Bun.randomUUIDv7('hex', this.now.getTime())
     const expiresAt = new Date(this.now.getTime() + 60_000)
     const reservation = { holdId, H, priceVersion, expiresAt }
     holds.set(holdId, structuredClone({
@@ -162,7 +166,7 @@ export class FakeCloudApi implements GatewayCloudApi<symbol> {
     const { H: C } = measure(entry.rules, actual)
     if (C > entry.reservation.H) throw new Error('Excess charge')
     const receipt: Settlement = {
-      status: 'settled', transactionId: crypto.randomUUID(), C, releasedAmount: entry.reservation.H - C,
+      status: 'settled', transactionId: Bun.randomUUIDv7('hex', this.now.getTime()), C, releasedAmount: entry.reservation.H - C,
     }
     entry.final = structuredClone({ usage, provider, receipt })
     return receipt

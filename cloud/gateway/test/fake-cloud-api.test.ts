@@ -43,7 +43,7 @@ billingContract<void>('CLD-API ledger fake', async () => {
   const api = new FakeLedger(now)
   schedule(api.pricing)
   api.entitlements.set(account, { version: 1n, tier: 'free' })
-  const source = { kind: 'top_up', orderId: crypto.randomUUID() } as const
+  const source = { kind: 'top_up', orderId: Bun.randomUUIDv7() } as const
   api.seedGrant(account, source, 100n)
   await api.grant(undefined, account, source)
   return {
@@ -60,7 +60,7 @@ it('uses integer aggregate rounding, splits cached input once and rejects unreli
   rules.get('input_tokens')!.unit = '5'
   rules.get('cached_tokens')!.unit = '5'
   rules.get('output_tokens')!.unit = '3'
-  const ref = { id: crypto.randomUUID(), kind: 'llm' } as const
+  const ref = { id: Bun.randomUUIDv7(), kind: 'llm' } as const
   const model = { model: 'chat', provider: 'fake', taskKind: 'llm' }
   const hold = await api.transact(tx =>
     api.reserve(tx, account, ref, 1n, model, { input_tokens: 2n, output_tokens: 3n }))
@@ -78,7 +78,7 @@ it('uses integer aggregate rounding, splits cached input once and rejects unreli
 it('prices integer milliseconds and rejects use of a closed transaction', async () => {
   const api = fixture()
   const model = { model: 'movie', provider: 'fake', taskKind: 'video' }
-  const ref = { id: crypto.randomUUID(), kind: 'media' } as const
+  const ref = { id: Bun.randomUUIDv7(), kind: 'media' } as const
   const { holdId, H, tx } = await api.transact(async tx => ({
     ...await api.reserve(tx, account, ref, 1n, model, { milliseconds: 1001n }), tx,
   }))

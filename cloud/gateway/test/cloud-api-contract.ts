@@ -26,6 +26,17 @@ type Fixture<Tx> = Billing<Tx> & {
 /** Fresh 100 credits, version 1 access. Images cost one credit until rollover, then three. */
 export function billingContract<Tx>(name: string, setup: () => Promise<Billing<Tx>>) {
   describe(name, () => {
+    it('freezes once for concurrent replays and isolates the stored receipt from callers', async () => {
+      const { api, transact, available } = await setup()
+      const reserve = () => transact(tx => api.reserve(tx, account, ref, 1n, image, { images: 60n }))
+      const [first, second] = await Promise.all([reserve(), reserve()])
+      expect(first).toEqual(second)
+      expect(first.holdId[14]).toBe('7')
+      first.expiresAt.setTime(0)
+      expect(await api.lookup(account, ref)).toEqual({ ...second, status: 'held' })
+      expect(await available()).toBe(40n)
+    })
+
     it('pins the original quote across rollover and returns the same receipt for retries', async () => {
       const { api, transact, advanceTo, available } = await setup()
       const reserve = (images = 100n) => transact(tx => api.reserve(tx, account, ref, 1n, image, { images }))
