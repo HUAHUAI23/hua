@@ -45,4 +45,6 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 
 内网通过 `createAdminApp(db, lookup, { putProduct })` 挂载 `PUT /v1/admin/products/{id}`。三类商品共用 `ops.platform_settings` 的 `products/{id}` 版本序列。每版记录上下架状态及会员或容量包版本的 UUID 引用，额度包直接保存商品配置。配置、版本和成功审计在同一事务内追加。预期版本过旧、超前或并发竞争失败时返回 409 `HUA_ADMIN_VERSION_CONFLICT`。
 
-桌面端登录后通过 `GET /v1/membership/plans` 按商品键分页，只返回最新版本仍上架的商品。下单事务在幂等重放检查之后调用 `productForOrder(tx, id, version)` 读取商品快照。版本不符时返回 `HUA_PRICING_CHANGED`，需要用户重新确认。
+桌面端无需登录即可通过 `GET /v1/membership/plans` 按商品键分页，只返回最新版本仍上架的商品。按连接 IP 每 60 秒最多读取 60 次，匿名与登录请求共用计数，超过后返回 429 和 `Retry-After`。会话有效时附带当前档位和本页可续费商品，响应禁止缓存。详见 [公开价格契约](../openapi/README.md#cld-api-07b)。
+
+下单事务在幂等重放检查之后调用 `productForOrder(tx, id, version)` 读取商品快照。版本不符时返回 `HUA_PRICING_CHANGED`，需要用户重新确认。

@@ -82,7 +82,8 @@ export function createFakeCloud(now = new Date()) {
       challenges.delete(challenge_id)
       return { userId }
     },
-  })
+  }, undefined, async (after, limit) => plans.filter(plan => plan.product_id > after)
+    .sort((a, b) => a.product_id < b.product_id ? -1 : 1).slice(0, limit))
   app.route('/v1/admin', platform.admin)
 
   const api = new Hono<{ Variables: {
@@ -115,10 +116,6 @@ export function createFakeCloud(now = new Date()) {
   api.get('/membership', c => c.json({
     tier: c.var.profile.membershipTier, starts_at: null, ends_at: null, next_grant_at: null, addons: [],
   }))
-  api.get('/membership/plans', c => {
-    const query = pagination.safeParse(c.req.query())
-    return query.success ? list(plans, query.data) : failure(400)
-  })
   api.get('/entitlements', async c => {
     const { accountId, userId, membershipTier } = c.var.profile
     const iat = Math.floor(now.getTime() / 1000)

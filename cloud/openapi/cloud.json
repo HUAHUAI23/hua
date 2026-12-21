@@ -729,7 +729,9 @@
     "/v1/membership/plans": {
       "get": {
         "operationId": "listPlans",
-        "summary": "List available products and prices",
+        "summary": "List public products and prices",
+        "security": [],
+        "description": "A valid bearer token adds the current tier and renewal options. Missing or invalid tokens are ignored. Limited by IP.",
         "parameters": [
           {
             "$ref": "#/components/parameters/ClientPlatform"
@@ -759,11 +761,6 @@
             }
           }
         ],
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
         "responses": {
           "200": {
             "description": "Plans",
@@ -778,10 +775,10 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
-          "404": {
+          "503": {
             "description": "ApiError",
             "content": {
               "application/json": {
@@ -2914,6 +2911,18 @@
                 "type": "null"
               }
             ]
+          },
+          "current_tier": {
+            "type": "string",
+            "minLength": 1
+          },
+          "renewable_product_ids": {
+            "description": "Membership products on this page matching the current tier",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         },
         "required": [

@@ -71,7 +71,7 @@ export function cloudContract(name: string, setup: () => Provider) {
       const user = client(app, access_token)
       const devices = account.Devices.parse(await (await user.get('/devices')).json())
       expect(devices.items.map(item => item.device_id)).toContain(device.device_id)
-      for (const path of ['/devices', '/membership', '/membership/plans', '/orders', '/entitlements']) {
+      for (const path of ['/devices', '/membership', '/orders', '/entitlements']) {
         await error(await app.request('/v1' + path, { headers: clientHeaders }), 401)
       }
       await error(await app.request('/v1/membership', {
@@ -80,6 +80,26 @@ export function cloudContract(name: string, setup: () => Provider) {
       expect((await user.post('/devices/' + device.device_id + '/revoke')).status).toBe(204)
       await error(await user.get('/entitlements'), 401)
       await error(await user.post('/auth/refresh', undefined, { refresh_token }), 401)
+    })
+
+    it('exposes sale prices without account data and personalizes only for a valid session', async () => {
+      const { app } = setup()
+      const path = '/membership/plans'
+      const response = await app.request('/v1' + path, { headers: clientHeaders })
+      expect(response.status).toBe(200)
+      const raw = await response.json()
+      const page = commerce.Plans.parse(raw)
+      expect(page.items.length).toBeGreaterThan(0)
+      expect(raw).toEqual({ items: page.items, next_cursor: page.next_cursor })
+      const invalid = await client(app, 'invalid').get(path)
+      expect(invalid.status).toBe(200)
+      expect(await invalid.json()).toEqual(raw)
+      const user = client(app, (await signIn(app)).access_token)
+      const personalized = await user.get(path)
+      expect(personalized.headers.get('Cache-Control')).toBe('no-store')
+      expect(await personalized.json()).toEqual({ ...page, current_tier: 'free', renewable_product_ids: [] })
+      await user.post('/devices/' + device.device_id + '/revoke')
+      expect(await (await user.get(path)).json()).toEqual(raw)
     })
 
     it('quotes server prices, scopes idempotency, and isolates orders across accounts', async () => {

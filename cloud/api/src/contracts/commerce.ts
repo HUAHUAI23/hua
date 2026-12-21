@@ -42,7 +42,10 @@ export const commerceSchemas = {
       product_id: key, starts_at: utc, ends_at: utc, space_quota_bytes: positive,
     })),
   }),
-  Plans: page(plan),
+  Plans: page(plan).extend({
+    current_tier: key.optional(),
+    renewable_product_ids: z.array(key).optional().describe('Membership products on this page matching the current tier'),
+  }),
   CreateOrder: z.strictObject({ product_id: key, product_version: positive, method_id: key }),
   Order: order,
   Orders: page(order),
