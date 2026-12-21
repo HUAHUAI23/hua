@@ -137,8 +137,8 @@ async function groupScene(fake: ReturnType<typeof provider>) {
   const { id } = ctx.canvas.create({ title: '并发预算' })
   ctx.canvas.bindSession(id, sessionId)
   const { created } = ctx.canvas.apply(id, Array.from({ length: 6 }, (_, i) => ({
-    op: 'add_node' as const, tempId: 'n' + i, node: {
-      nodeType: 'image_generation' as const, title: '镜头' + i, prompt: '雨', model: openAIImageSpec.key,
+    op: 'add_node' as const, tempId: `n${i}`, node: {
+      nodeType: 'image_generation' as const, title: `镜头${i}`, prompt: '雨', model: openAIImageSpec.key,
     },
   })), person)
   const extra = created.n5
@@ -169,7 +169,9 @@ it('reserves the fifth group member after flow_run returns and transfers it when
   const { id: mediaObjectId } = await ctx.mediaStore.importStream(ReadableStream.from([bytes]), { purpose: 'generation_output' })
   first.resolve({ status: 'succeeded', outputs: [{ mediaObjectId }], usage: { images: 1 } })
   await vi.waitFor(() => { expect(fake.submit).toHaveBeenCalledTimes(5) })
-  expect(ctx.flows.status(runId).nodes.at(-1)).toMatchObject({ status: 'running', genTaskId: expect.any(String) })
+  const fifth = ctx.flows.status(runId).nodes.at(-1)
+  expect(fifth?.status).toBe('running')
+  expect(fifth?.genTaskId).toBeTypeOf('string')
   expect(await invoke('generate_image', { nodeId: extra }, 'again')).toMatchObject(budgetDenied)
   expect(fake.submit).toHaveBeenCalledTimes(5)
 })
@@ -177,7 +179,7 @@ it('reserves the fifth group member after flow_run returns and transfers it when
 it('restores the queued group reservation with four running tasks and releases it on cancellation', async () => {
   const fake = provider()
   fake.submit.mockImplementation(async () => ({
-    status: 'running' as const, providerTaskId: 'remote-' + fake.submit.mock.calls.length, retryAfterMs: 60_000,
+    status: 'running' as const, providerTaskId: `remote-${fake.submit.mock.calls.length}`, retryAfterMs: 60_000,
   }))
   const before = await groupScene(fake)
   await vi.waitFor(() => { expect(before.ctx.genTasks.list({ statuses: ['running'] })).toHaveLength(4) })
@@ -261,9 +263,11 @@ it('keeps the successful attempt reserved across usage failures and settles it o
   fake.submit.mockResolvedValue({
     status: 'succeeded', outputs: [{ mediaObjectId }], usage: { images: 1, actualAmount: 0.042 },
   })
-  before.ctx.huaDb.transaction(db => db.exec(`
-    CREATE TRIGGER fail_charge BEFORE INSERT ON usage_records WHEN NEW.cost_ref IS NOT NULL
-    BEGIN SELECT RAISE(ABORT, 'usage unavailable'); END`))
+  before.ctx.huaDb.transaction(db => {
+    db.exec(`
+      CREATE TRIGGER fail_charge BEFORE INSERT ON usage_records WHEN NEW.cost_ref IS NOT NULL
+      BEGIN SELECT RAISE(ABORT, 'usage unavailable'); END`)
+  })
   expect((await before.generate(before.a)).message.isError).toBe(false)
   await vi.waitFor(() => { expect(before.receipts()).toEqual(['delivered']) })
   await before.agent.whenIdle()
@@ -279,7 +283,7 @@ it('keeps the successful attempt reserved across usage failures and settles it o
   const after = await boot(fake, saved, 0.042)
   expect(await after.generate(before.b)).toMatchObject(denied)
   expect(after.usage()).toEqual([])
-  after.ctx.huaDb.transaction(db => db.exec('DROP TRIGGER fail_charge'))
+  after.ctx.huaDb.transaction(db => { db.exec('DROP TRIGGER fail_charge') })
   expect(await after.generate(before.b)).toMatchObject(denied)
   expect(after.ctx.huaDb.read(db => tasks.readPendingCharges(db))).toEqual([])
   expect(after.usage()).toMatchObject([{ costRef: 0.042, calls: 1 }])

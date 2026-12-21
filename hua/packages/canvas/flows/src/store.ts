@@ -24,7 +24,7 @@ export function readFlowReservations(db: SqliteSession, sessionId: string) {
     WHERE r.status='running' AND json_extract(r.origin_json,'$.sessionId')=?
       AND n.status IN ('queued','running') AND n.gen_task_id IS NULL AND n.estimate_json IS NOT NULL`, [sessionId])
   return rows.flatMap(row => {
-    if (row.status === 'running' && hasGenerationTask(db, `${row.run_id}:${row.node_id}`)) return []
+    if (row.status === 'running' && hasGenerationTask(db, `${runIdSchema.parse(row.run_id)}:${NodeIdSchema.parse(row.node_id)}`)) return []
     return [estimateSchema.parse(JSON.parse(z.string().parse(row.estimate_json)))]
   })
 }
