@@ -44,34 +44,40 @@ export class PostgresPricing implements Pricing {
 
   private async read(target: Omit<Model, 'provider'> & { provider?: string }, tier: string, limits: Usage) {
     // Read the book revision and matching windows in the same statement snapshot.
-    const rows = await this.db.execute<PricingRule & { revision: string }>(sql`
-      SELECT (SELECT max(revision)::text FROM billing.pricing_rules) AS revision,
-             model_key AS model, provider, task_kind, tier, metric, unit::text, unit_price::text,
-             starts_at, ends_at
-      FROM billing.pricing_rules
-      WHERE NOT superseded AND model_key IN (${target.model}, 'default') AND task_kind = ${target.taskKind}
-        AND tier = ${tier}
-      ORDER BY billing.pricing_rules.revision`)
-    const rules = rows.map(({ revision, starts_at, ends_at, ...rule }) => pricingRule.parse({
+    type Row = Omit<PricingRule, 'starts_at' | 'ends_at'> & {
+      starts_at: Date
+      ends_at: Date | null
+      revision: string
+      slot: string
+      width: string
+    }
+    const rows = await this.db.execute<Row>(sql`
+      WITH candidates AS (
+        SELECT model_key AS model, provider, task_kind, tier, metric, unit::text, unit_price::text,
+               starts_at, ends_at, dense_rank() OVER (ORDER BY tier, provider) AS slot
+        FROM billing.pricing_rules
+        WHERE NOT superseded AND model_key IN (${target.model}, 'default') AND task_kind = ${target.taskKind}
+      )
+      SELECT *, (SELECT max(revision)::text FROM billing.pricing_rules) AS revision,
+             (SELECT max(slot)::text FROM candidates) AS width
+      FROM candidates WHERE tier = ${tier}`)
+    const rules = rows.map(({ revision, slot, width, starts_at, ends_at, ...rule }) => pricingRule.parse({
       ...rule, starts_at: new Date(starts_at).toISOString(), ends_at: ends_at && new Date(ends_at).toISOString(),
     }))
     const now = this.clock()
     const provider = target.provider ?? resolveProvider(rules, target.model, now)
-    const revision = BigInt(rows[0]?.revision ?? '0')
-    // Every window contributes at most two scheduled changes. Rank simultaneous
-    // changes by provider so an estimate cannot authorize another channel's rate.
-    const events = rules.flatMap(rule => [rule.starts_at, rule.ends_at]
-      .filter((date): date is string => date !== null)
-      .map(date => ({ at: Date.parse(date), provider: rule.provider })))
-    const versionAt = (time: number) => revision + BigInt(events.filter(event =>
-      event.at < time || (event.at === time && event.provider <= provider)).length)
-    const quote = quoteAt(rules, { ...target, provider }, tier, limits, now, -Infinity, versionAt)
-    if (!target.provider) {
-      for (const event of events) {
-        if (event.provider !== provider && event.at > now && event.at < quote.expiresAt.getTime()) {
-          quote.expiresAt = new Date(event.at)
-        }
-      }
+    const scope = rows.find(row => row.provider === provider)
+    if (!scope) throw new PricingError('HUA_PRICING_MISSING', 'Missing provider')
+
+    // A different channel can supersede a default, even while its own window stays open.
+    // Reserve a distinct slot per tier/channel for each successive price change.
+    const edges = rules.flatMap(rule => rule.ends_at
+      ? [Date.parse(rule.starts_at), Date.parse(rule.ends_at)] : [Date.parse(rule.starts_at)])
+    const passed = edges.filter(at => at <= now).length
+    const version = BigInt(scope.revision) + BigInt(passed - 1) * BigInt(scope.width) + BigInt(scope.slot)
+    const quote = quoteAt(rules, { ...target, provider }, tier, limits, now, -Infinity, () => version)
+    for (const at of edges) {
+      if (at > now && at < quote.expiresAt.getTime()) quote.expiresAt = new Date(at)
     }
     return quote
   }
