@@ -19,10 +19,11 @@ import { host, route } from './host.ts'
 
 const sessionId = SessionId('director-recovery')
 
-function provider() {
+function provider(download?: Promise<never>) {
   return {
     adapter: new Playback({ prompt: '', replies: [], tools: [], errors: [] }),
     submit: vi.fn<tasks.GenTaskDependencies['submit']>(),
+    download,
     cancel: vi.fn<NonNullable<tasks.TaskCaller['cancel']>>().mockResolvedValue(undefined),
   }
 }
@@ -37,9 +38,10 @@ async function boot(fake: ReturnType<typeof provider>, saved?: Snapshot) {
   const ready = Promise.withResolvers<Agent | undefined>()
   if (saved) await copyFile(saved.database, join(saved.home, 'hua.db'))
   const { ctx, home } = await host({
-    director: true,
+    director: true, sessionBudget: { USD: 1, CNY: 0 },
     ...saved && { existingHome: saved.home },
     async mountTasks(ctx, home) {
+      if (fake.download) vi.spyOn(ctx.mediaStore, 'importUrl').mockReturnValue(fake.download)
       await ctx.plugin(jsonl, { root: saved?.sessions ?? join(home, 'sessions'), compression: 'none' })
       ctx.provide('sessionController', {
         async resolveAgent() {
@@ -102,7 +104,14 @@ async function boot(fake: ReturnType<typeof provider>, saved?: Snapshot) {
     event.type === 'user/message' && event.data.source.kind === 'hua-task-notice' ? event.data.source.notices : [])
   const receipts = () => ctx.huaDb.read(db => db.all('SELECT state FROM gen_task_deliveries').map(row => row.state))
   const usage = () => ctx.huaUsage.summary({ sessionId }).groups
-  return { ctx, agent, ask, requests, invoke, generate, snapshot, notices, receipts, usage }
+  function expectRemaining(usd: number) {
+    const decision = (amount: number) => ctx.huaPolicy.evaluate(agent.session, 'generate_image', {
+      amount, currency: 'USD', metrics: {},
+    }).kind
+    expect(decision(usd)).toBe('require_approval')
+    expect(decision(Number((usd + 0.000001).toFixed(6)))).toBe('deny_budget')
+  }
+  return { ctx, agent, ask, requests, invoke, generate, snapshot, notices, receipts, usage, expectRemaining }
 }
 
 async function scene(fake: ReturnType<typeof provider>) {
@@ -153,6 +162,7 @@ it('looks up an unconfirmed submission without sending the provider request agai
   const [task] = before.ctx.genTasks.list()
   assert.isDefined(task)
   expect(task.status).toBe('submitting')
+  before.expectRemaining(0.958)
   const saved = await before.snapshot()
   await before.ctx.fiber.dispose()
   const after = await boot(fake, saved)
@@ -160,6 +170,7 @@ it('looks up an unconfirmed submission without sending the provider request agai
   await after.agent.whenIdle()
   const { id: taskId } = task
   expect(after.ctx.genTasks.list()).toMatchObject([{ id: taskId, status: 'unknown', attempt: 1, estimate: task.estimate }])
+  after.expectRemaining(0.958)
   expect(await after.invoke('task_status', { taskId }, 'check')).toMatchObject({ value: { taskId, status: 'unknown' } })
   expect(await after.notices()).toEqual([{ taskId, statusVersion: task.statusVersion + 1 }])
   expect(after.requests()).toHaveLength(1)
@@ -167,6 +178,23 @@ it('looks up an unconfirmed submission without sending the provider request agai
   expect(after.ask).not.toHaveBeenCalled()
   expect(fake.submit).toHaveBeenCalledOnce()
   expect(after.usage()).toEqual([])
+})
+
+it('counts the actual charge once while the task downloads and after restart', async () => {
+  const fake = provider(new Promise<never>(() => {}))
+  const before = await scene(fake)
+  fake.submit.mockResolvedValueOnce({
+    status: 'succeeded', outputs: [{ url: 'https://fake.invalid/result.png' }], usage: { images: 1, actualAmount: 0.025 },
+  })
+  expect((await before.generate(before.a)).message.isError).toBe(false)
+  await vi.waitFor(() => { expect(before.ctx.genTasks.list()).toMatchObject([{ status: 'downloading' }]) })
+  expect(before.usage()).toMatchObject([{ costRef: 0.025 }])
+  before.expectRemaining(0.975)
+  const saved = await before.snapshot()
+  await before.ctx.fiber.dispose()
+  const after = await boot(fake, saved)
+  after.expectRemaining(0.975)
+  expect(fake.submit).toHaveBeenCalledOnce()
 })
 
 it('deduplicates unconfirmed notices and re-quotes only the failed shot on explicit continuation', async () => {
@@ -183,6 +211,8 @@ it('deduplicates unconfirmed notices and re-quotes only the failed shot on expli
   expect((await before.generate(before.a)).message.isError).toBe(false)
   expect((await before.generate(before.b)).message.isError).toBe(false)
   await vi.waitFor(() => { expect(fake.submit).toHaveBeenCalledTimes(2) })
+
+  before.expectRemaining(0.916)
 
   // Session 已刷盘，收据写入方没有收到确认。重启时应只补收据。
   const flush = before.ctx.sessions.flush.bind(before.ctx.sessions)
@@ -204,6 +234,7 @@ it('deduplicates unconfirmed notices and re-quotes only the failed shot on expli
   const seen = await before.notices()
   expect(seen).toHaveLength(2)
   expect(seen).toEqual(expect.arrayContaining([done, failed].map(task => ({ taskId: task.id, statusVersion: task.statusVersion }))))
+  before.expectRemaining(0.958)
   const charged = before.usage()
   expect(charged).toContainEqual(expect.objectContaining({ currency: 'USD', costRef: 0.042 }))
   const saved = await before.snapshot()
@@ -215,6 +246,7 @@ it('deduplicates unconfirmed notices and re-quotes only the failed shot on expli
   expect(after.requests()).toHaveLength(0)
   expect(await after.notices()).toEqual(seen)
   expect(after.usage()).toEqual(charged)
+  after.expectRemaining(0.958)
   expect(after.ctx.genTasks.list()).toHaveLength(2)
   expect(after.ask).not.toHaveBeenCalled()
   expect(fake.submit).toHaveBeenCalledTimes(2)
@@ -255,6 +287,7 @@ it('restores the original running task until cancellation is confirmed and notif
   const pending = before.invoke('task_cancel', { taskId }, 'cancel')
   await vi.waitFor(() => { expect(fake.cancel).toHaveBeenCalledOnce() })
   expect(before.receipts()).toEqual([])
+  before.expectRemaining(0.958)
   const saved = await before.snapshot()
   const charged = before.usage()
   confirmation.resolve(undefined)
@@ -265,6 +298,7 @@ it('restores the original running task until cancellation is confirmed and notif
 
   const after = await boot(fake, saved)
   expect(await after.invoke('task_status', { taskId }, 'read')).toMatchObject({ value: { taskId, status: 'running' } })
+  after.expectRemaining(0.958)
   expect(fake.cancel).toHaveBeenCalledOnce()
   expect(after.usage()).toEqual(charged)
   expect(await after.notices()).toEqual([])
@@ -281,4 +315,5 @@ it('restores the original running task until cancellation is confirmed and notif
   expect(after.requests()).toHaveLength(1)
   expect(await after.notices()).toEqual([{ taskId, statusVersion: after.ctx.genTasks.get(taskId)!.statusVersion }])
   expect(after.usage()).toMatchObject([{ calls: 2, costRef: 0 }])
+  after.expectRemaining(1)
 })
