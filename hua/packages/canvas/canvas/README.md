@@ -4,7 +4,11 @@ Host Canvas Service Definition shared by the Client Remote Controller, Agent too
 
 `connect` 可用 `incoming` 和 `targetTempId` 引用同批次前面新建的目标节点。临时 ID 仅在本批次有效，引用失败时整批回滚。
 
-Host 支持文本、上传、图像、视频、文档引用节点与两类分组。通过 `group` 组合非空、无重复且同父级的节点（`memberTempIds` 可引用同一批次中 `add_node` 或 `group` 以 `tempId` 新建的节点），`ungroup` 将成员还给原父级。普通组可包含流程组，其他组嵌套均拒绝。分组保留绝对画布坐标，普通移动不能更改归属。显式 `move.detach` 将成员移出一层，最后一个成员改用 `ungroup`。
+Host 支持文本、上传、图像、视频、文档引用节点与两类分组。通过 `group` 组合非空、无重复且同父级的节点（`memberTempIds` 可引用同一批次中 `add_node` 或 `group` 以 `tempId` 新建的节点），`ungroup` 将成员还给原父级。普通组可包含流程组，托管分区可包含普通组和流程组。其他组嵌套均拒绝。分组保留绝对画布坐标，普通移动不能更改归属。显式 `move.detach` 将成员移出一层，普通组和流程组移出最后一个成员改用 `ungroup`。
+
+## 托管分区
+
+`ensureSection(canvas, id, section, title, origin)` 按画布、作品、集号和种类返回分区 ID。批量操作可直接提交 `ensure_section`，返回的 `created[tempId]` 也可指向已有分区。标题只在新建时使用。传入 `collectSectionMemberIds(snapshot.nodes, sectionNodeId)` 可按快照顺序取得分区自身和全部后代。
 
 Host callers resolve the active canvas with `canvasForSession`. A binding can precede Session creation. Text nodes without a frame start to the right of existing content. The `created` result maps only caller-supplied temporary IDs to new node IDs.
 

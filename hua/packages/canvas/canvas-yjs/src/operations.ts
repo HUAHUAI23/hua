@@ -1,7 +1,7 @@
 /** Host operation staging. Only the final projection reaches the Yjs writer. */
-import { CanvasError, type CanvasOp, type CanvasOrigin, type CanvasSnapshot } from '@hua/canvas'
+import { CanvasError, collectSectionMemberIds, type CanvasOp, type CanvasOrigin, type CanvasSnapshot } from '@hua/canvas'
 import {
-  EdgeInitSchema, NodeFrameSchema, NodeIdSchema, NodeInitSchema, NodePatchSchema, NodeTitleSchema,
+  CanvasSectionSchema, EdgeInitSchema, NodeFrameSchema, NodeIdSchema, NodeInitSchema, NodePatchSchema, NodeTitleSchema,
   type CanvasEdge, type CanvasNode, type NodeData, type NodeFrame, type NodeInit, type NodePatch,
 } from '@hua/contracts'
 import { newEdgeId, newNodeId, newSlotItemId, type NodeId } from '@hua/ids'
@@ -204,6 +204,39 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
         remove(op.nodeId)
         break
       }
+      case 'ensure_section': {
+        const parsed = CanvasSectionSchema.safeParse(op.section)
+        if (!parsed.success) throw invalidOperation('Canvas section is invalid', parsed.error)
+        const section = parsed.data
+        const current = [...nodes.values()]
+        const matches = current.filter(({ data }) => {
+          const stored = data.nodeType === 'node_group' && data.config?.section
+          return stored && stored.kind === section.kind && stored.episodeId.scriptId === section.episodeId.scriptId
+            && stored.episodeId.episode === section.episodeId.episode
+        })
+        if (matches.length === 1 && matches[0]) {
+          register(op.tempId, matches[0].id)
+          break
+        }
+        if (matches.length) {
+          const linked = new Set([...edges.values()].flatMap(edge => [edge.source, edge.target]))
+          const candidates = matches.map(({ id }) => ({ id, count: collectSectionMemberIds(current, id).length }))
+          const keep = candidates.reduce((best, item) => item.count > best.count ? item : best)
+          for (const { id, count } of candidates) {
+            if (id !== keep.id && count === 1 && !linked.has(id)) remove(id)
+          }
+          register(op.tempId, keep.id)
+          break
+        }
+        const title = NodeTitleSchema.safeParse(op.title)
+        if (!title.success) throw invalidOperation('Canvas section title is invalid', title.error)
+        const id = newNodeId()
+        const frame = nodes.size ? rowLayout(nodes.values()).nextFrame('node_group') : { position: { x: 120, y: 240 } }
+        nodes.set(id, { id, createdBy: origin.author, data: { nodeType: 'node_group', title: title.data, config: { section } }, frame })
+        changed.add(id)
+        register(op.tempId, id)
+        break
+      }
       case 'group': {
         const memberIds = [...op.nodeIds, ...(op.memberTempIds ?? []).map(tempId => {
           const id = created.get(tempId)
@@ -238,6 +271,7 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
         if (group.data.nodeType !== 'node_group' && group.data.nodeType !== 'flow_group') {
           throw invalidOperation('Ungroup requires a group node')
         }
+        if (group.data.nodeType === 'node_group' && group.data.config) throw invalidOperation('Cannot dissolve a managed section')
         for (const node of nodes.values()) {
           if (node.frame.parentId !== group.id) continue
           const { frame } = edit(node.id)

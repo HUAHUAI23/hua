@@ -40,7 +40,7 @@ export type CanvasAddLeaf =
   | { readonly nodeType: 'text'; readonly title: string }
   | { readonly nodeType: 'local_upload'; readonly title: string; readonly media?: LocalUploadMedia }
 
-/** A node or group created from the canvas add menu. A group always starts with one `member`, because a canvas group cannot be empty. */
+/** A node or group created from the canvas add menu. A group always starts with one `member`, because ordinary groups cannot be empty. */
 export type CanvasAddNode = CanvasAddLeaf | { readonly nodeType: 'node_group' | 'flow_group'; readonly member: CanvasAddLeaf }
 
 /** M0 mutations omit caller identity and preserve stored node sizes. */
