@@ -74,6 +74,7 @@ const record = { id: uuid, billing, error_code: code.optional() }
 export const gatewaySchemas = {
   ChatRequest: chat,
   ChatChunk: chunk,
+  ChatEvent: z.union([chunk, z.strictObject({ code, retryable: z.boolean(), call_id: uuid })]),
   ChatCall: z.object({ ...record, status: callStatus }),
   MediaInputRequest: upload,
   MediaInput: z.object({ input_id: uuid, put_url: url, expires_at: expiry }),

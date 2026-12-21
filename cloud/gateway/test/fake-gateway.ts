@@ -35,7 +35,7 @@ function held(reservation: Reservation) {
 
 /** In-memory HTTP peer. Reads never simulate provider progress or issue a new submission. */
 export class FakeGateway {
-  chatOutcome: 'succeeded' | 'interrupted' | 'reconciling' = 'succeeded'
+  chatOutcome: 'succeeded' | 'interrupted' | 'reconciling' | 'upstreamError' = 'succeeded'
   private readonly calls = new Map<string, { hash: string; snapshot: ChatCall }>()
   private readonly tasks = new Map<string, Task>()
   private readonly inputs = new Map<string, Input>()
@@ -126,7 +126,8 @@ export class FakeGateway {
     const hold = await this.reserve(accountId, id, 'llm', request.model, limits)
     if (hold instanceof Response) return hold
     this.submissions.push(id)
-    const status = this.chatOutcome
+    const outcome = this.chatOutcome
+    const status = outcome === 'upstreamError' ? 'reconciling' : outcome
     const snapshot: ChatCall = { id, status, billing: held(hold) }
     this.calls.set(index, { hash, snapshot })
     if (status === 'reconciling') {
@@ -138,7 +139,7 @@ export class FakeGateway {
         usage: { input_tokens: '3', cached_tokens: '1', output_tokens: '1' } }
     }
     const base = { id, object: 'chat.completion.chunk', created: Math.floor(this.now / 1000), model: request.model } as const
-    const frames: z.infer<typeof gatewaySchemas.ChatChunk>[] = [
+    const frames: z.infer<typeof gatewaySchemas.ChatEvent>[] = [
       { ...base,
         choices: [{ index: 0, delta: { role: 'assistant', content: '[redacted]' }, finish_reason: null }] },
     ]
@@ -148,6 +149,8 @@ export class FakeGateway {
         frames.push({ ...base, choices: [],
           usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 } })
       }
+    } else if (outcome === 'upstreamError') {
+      frames.push({ code: 'HUA_GW_OUTCOME_UNKNOWN', retryable: false, call_id: id })
     }
     const events = frames.map(frame => 'data: ' + JSON.stringify(frame) + '\n\n')
     if (status === 'succeeded') events.push('data: [DONE]\n\n')

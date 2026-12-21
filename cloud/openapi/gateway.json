@@ -47,7 +47,7 @@
         },
         "responses": {
           "200": {
-            "description": "Each data event contains one ChatChunk. Success ends with data: [DONE]. On early EOF query by key, never resend.",
+            "description": "Stream ChatChunk events until [DONE]. On a terminal error event or early EOF query by key, never resend.",
             "headers": {
               "X-Hua-Call-Id": {
                 "required": true,
@@ -63,7 +63,7 @@
                   "type": "string"
                 },
                 "x-event-schema": {
-                  "$ref": "#/components/schemas/ChatChunk"
+                  "$ref": "#/components/schemas/ChatEvent"
                 }
               }
             }
@@ -1030,6 +1030,164 @@
           "created",
           "model",
           "choices"
+        ]
+      },
+      "ChatEvent": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "object": {
+                "type": "string",
+                "const": "chat.completion.chunk"
+              },
+              "created": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "model": {
+                "type": "string",
+                "minLength": 1
+              },
+              "choices": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "index": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "finish_reason": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "delta": {
+                      "type": "object",
+                      "properties": {
+                        "role": {
+                          "type": "string",
+                          "const": "assistant"
+                        },
+                        "content": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "tool_calls": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string"
+                            },
+                            "additionalProperties": {}
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "index",
+                    "finish_reason",
+                    "delta"
+                  ]
+                }
+              },
+              "usage": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "prompt_tokens": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "completion_tokens": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "total_tokens": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": [
+                      "prompt_tokens",
+                      "completion_tokens",
+                      "total_tokens"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "object",
+              "created",
+              "model",
+              "choices"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "HUA_GW_INVALID_REQUEST",
+                  "HUA_GW_AUTH_REQUIRED",
+                  "HUA_GW_INSUFFICIENT_CREDITS",
+                  "HUA_GW_NOT_ENTITLED",
+                  "HUA_GW_NOT_FOUND",
+                  "HUA_GW_KEY_CONFLICT",
+                  "HUA_GW_STREAM_NOT_REPLAYABLE",
+                  "HUA_GW_EXPIRED",
+                  "HUA_GW_INPUT_TOO_LARGE",
+                  "HUA_GW_RATE_LIMITED",
+                  "HUA_GW_UPSTREAM_REJECTED",
+                  "HUA_GW_DELIVERY_FAILED",
+                  "HUA_GW_ADMISSION_UNAVAILABLE",
+                  "HUA_GW_PRICE_UNAVAILABLE",
+                  "HUA_GW_NO_CHANNEL",
+                  "HUA_GW_OUTCOME_UNKNOWN"
+                ]
+              },
+              "retryable": {
+                "type": "boolean"
+              },
+              "call_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              }
+            },
+            "required": [
+              "code",
+              "retryable",
+              "call_id"
+            ],
+            "additionalProperties": false
+          }
         ]
       },
       "ChatCall": {

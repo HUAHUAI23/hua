@@ -65,9 +65,9 @@ const paths = {
   '/v1/chat/completions': {
     post: operation('streamChat', 'Stream once per account and key. Replay returns 409 with the original call status.', [key], {
       200: {
-        description: 'Each data event contains one ChatChunk. Success ends with data: [DONE]. On early EOF query by key, never resend.',
+        description: 'Stream ChatChunk events until [DONE]. On a terminal error event or early EOF query by key, never resend.',
         headers: { 'X-Hua-Call-Id': { required: true, schema: jsonSchema(uuid) } },
-        content: { 'text/event-stream': { schema: { type: 'string' }, 'x-event-schema': ref('ChatChunk') } },
+        content: { 'text/event-stream': { schema: { type: 'string' }, 'x-event-schema': ref('ChatEvent') } },
       },
     }, [...charged, 'HUA_GW_STREAM_NOT_REPLAYABLE'], 'ChatRequest'),
   },
