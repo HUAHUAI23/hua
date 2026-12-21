@@ -18,10 +18,16 @@ function winner<T>(results: (T | null)[]) {
 
 postgres('100 concurrent submissions bind one route, recovery cannot resend or accept the old sender', () => withGateway(async db => {
   const call = record()
-  const ref = { kind: 'llm', id: call.id } as const
+  const admit = async () => {
+    const attempt = { ...record(), account: call.account, client: call.client }
+    const [row] = await db.execute<{ id: string }>(sql`
+      ${insertCall(attempt)} ON CONFLICT (account_id, client_call_id) DO NOTHING RETURNING id`)
+    return row ?? null
+  }
+  const admitted = winner(await Promise.all(Array.from({ length: 100 }, admit)))
+  const ref = { kind: 'llm', id: admitted.id } as const
   const channelId = uuidv7()
   await db.execute(insertChannel(channelId))
-  await db.execute(insertCall(call))
   const send = () => beginSubmission(db, ref, { channelId, revision: 1n, submissionId: uuidv7() }, ttl)
   const sender = winner(await Promise.all(Array.from({ length: 100 }, send)))
   expect(sender.version).toBe(1n)
