@@ -28,6 +28,7 @@ export class PostgresAuthRepository implements AuthRepository {
   async findAuthorizationByUserCode(userCode: string) {
     const [row] = await this.#db.select({
       id: deviceAuthorizations.id,
+      deviceId: deviceAuthorizations.deviceId,
       status: deviceAuthorizations.status,
       expiresAt: deviceAuthorizations.expiresAt,
     }).from(deviceAuthorizations).where(eq(deviceAuthorizations.userCode, userCode)).limit(1)

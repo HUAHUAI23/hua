@@ -2,6 +2,8 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status'
 
 export type AuthErrorCode =
   | 'HUA_AUTH_BAD_REQUEST'
+  | 'HUA_AUTH_SMS_UNAVAILABLE'
+  | 'HUA_AUTH_SMS_INVALID'
   | 'HUA_AUTH_DEVICE_EXPIRED'
   | 'HUA_AUTH_DEVICE_INVALID'
   | 'HUA_AUTH_CODE_INVALID'

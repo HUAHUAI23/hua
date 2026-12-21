@@ -142,12 +142,13 @@ export class AuthService {
     return callbackCode
   }
 
-  /** Validates the entered code before showing the browser login or confirmation form. */
-  async assertPendingDevice(userCode: string): Promise<void> {
+  /** Returns the device bound to a pending browser authorization for per-device limits. */
+  async assertPendingDevice(userCode: string): Promise<string> {
     const attempt = await this.#repository.findAuthorizationByUserCode(userCode)
     if (!attempt || attempt.status !== 'pending' || attempt.expiresAt <= this.#now()) {
       throw new AuthError('HUA_AUTH_DEVICE_EXPIRED', 410, 'This device authorization has expired')
     }
+    return attempt.deviceId
   }
 
   /** Exchanges a single-use browser code after checking the verifier and initiating device id. */

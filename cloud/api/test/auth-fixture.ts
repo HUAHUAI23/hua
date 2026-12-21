@@ -1,6 +1,6 @@
 import type { AccountProfile, AuthRepository, NewAuthorization, NewAuthorizedSession, NewSession } from '../src/auth/repository.ts'
 import { AuthService } from '../src/auth/service.ts'
-import { createApiApp } from '../src/app.ts'
+import { createApiApp, type ApiDependencies } from '../src/app.ts'
 import type { RateLimiter } from '../src/rate-limit.ts'
 
 const userId = '019b0000-0000-7000-8000-000000000001'
@@ -26,7 +26,7 @@ export class RouteRepository implements AuthRepository {
 
   async findAuthorizationByUserCode(userCode: string) {
     const row = [...this.attempts.values()].find((attempt) => attempt.userCode === userCode)
-    return row ? { id: row.id, status: row.status, expiresAt: row.expiresAt } : null
+    return row ? { id: row.id, deviceId: row.deviceId, status: row.status, expiresAt: row.expiresAt } : null
   }
 
   async approveAuthorization(userCode: string, authorizedUserId: string, codeHash: string, codeExpiresAt: Date, now: Date): Promise<boolean> {
@@ -137,7 +137,7 @@ export function createAuthFixture(now = new Date('2026-12-14T00:00:00.000Z')) {
   return { ...createAuthApp(repository, now), repository }
 }
 
-export function createAuthApp(repository: AuthRepository, now: Date) {
+export function createAuthApp(repository: AuthRepository, now: Date, sms?: ApiDependencies['sms']) {
   const auth = new AuthService(repository, {
     verify: async (password, hash) => password === 'correct-password' && hash === 'test-password-hash',
   }, {
@@ -150,7 +150,10 @@ export function createAuthApp(repository: AuthRepository, now: Date) {
     consume: async () => ({ allowed: true, retryAfterSeconds: 60 }),
   }
   return {
-    auth,
-    app: createApiApp({ auth, rateLimiter, publicBaseUrl: 'https://cloud.example.test', secureCookies: true }),
+    auth, rateLimiter,
+    app: createApiApp({
+      auth, rateLimiter, publicBaseUrl: 'https://cloud.example.test', secureCookies: true,
+      ...(sms && { sms, clientIp: () => '192.0.2.1' }),
+    }),
   }
 }
