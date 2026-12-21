@@ -48,3 +48,7 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 桌面端无需登录即可通过 `GET /v1/membership/plans` 按商品键分页，只返回最新版本仍上架的商品。按连接 IP 每 60 秒最多读取 60 次，匿名与登录请求共用计数，超过后返回 429 和 `Retry-After`。会话有效时附带当前档位和本页可续费商品，响应禁止缓存。详见 [公开价格契约](../openapi/README.md#cld-api-07b)。
 
 下单事务在幂等重放检查之后调用 `productForOrder(tx, id, version)` 读取商品快照。版本不符时返回 `HUA_PRICING_CHANGED`，需要用户重新确认。
+
+## 价格规则
+
+迁移 0006 需要 PostgreSQL 的 `btree_gist` 扩展。内网监听器把 `src/pricing/admin.ts` 的 `putPricingRule` 传给 `createAdminApp`。每个规则键从 `expected_version: "0"` 开始，改价时传上次返回的版本。写入会保留旧版，当前版按模型、渠道、任务、档位、计量项限制窗口不重叠。窗口含起点、不含终点，`ends_at` 为 null 表示长期生效。排期切换请用不同规则键和首尾相接的窗口，更新同一键会立即替换整条配置。
