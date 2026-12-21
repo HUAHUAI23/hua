@@ -4,9 +4,15 @@ import type { AdminOperations } from '../ops/admin.ts'
 import { OpsError } from '../ops/commands.ts'
 import { supportsMetric } from './quote.ts'
 
+// Quotes use Date. Only trailing zeros may follow the millisecond digits in a UTC timestamp.
+const subMillisecond = /\.\d{3}0*[1-9]/
+
 /** Called inside the private admin transaction. A failed replacement must roll back the supersession. */
 export const putPricingRule: AdminOperations['putPricingRule'] = async (tx, id, { expected_version, rule }) => {
   if (!supportsMetric(rule.task_kind, rule.metric)) throw new OpsError('HUA_API_BAD_REQUEST')
+  if (subMillisecond.test(rule.starts_at) || (rule.ends_at && subMillisecond.test(rule.ends_at))) {
+    throw new OpsError('HUA_API_BAD_REQUEST')
+  }
 
   // Serialize configuration writes without blocking readers. Reserve one number
   // per tier/channel at every possible window edge (two per current rule).
