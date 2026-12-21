@@ -6,7 +6,7 @@ import type { Session, SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { ConnectionId, GenTaskId } from '@hua/ids'
 import type { SqliteSession } from '@hua/db'
-import type {} from '@hua/gen-tasks'
+import { readTaskReservations } from '@hua/gen-tasks'
 import { uuidv7 } from '@hua/ids'
 import { z } from 'zod'
 import { USAGE_MIGRATIONS } from './schema.ts'
@@ -176,6 +176,21 @@ export function recordUsageInTransaction(db: SqliteSession, input: UsageRecordIn
     input.connectionId ?? null, input.source, input.modelKey, input.currency ?? null,
     input.metric, input.quantity, input.costRef ?? null, input.latencyMs, input.outcome, createdAt,
   ])
+}
+
+/**
+ * @param ctx - 安装了用量服务的 Host。
+ * @param sessionId - 发起调用的会话。
+ * @returns 尚未入账的任务预留。成功回执可先于下载和任务终态入账。
+ */
+export function pendingTaskCosts(ctx: Context, sessionId: SessionId) {
+  return ctx.huaDb.read(db => {
+    const holds = readTaskReservations(db, sessionId)
+    return holds.filter(hold => !db.get(
+      'SELECT 1 FROM usage_records WHERE call_ref=? AND session_id=? AND cost_ref IS NOT NULL',
+      [hold.chargeRef, sessionId],
+    ))
+  })
 }
 
 /** Typert endpoints for usage summaries. */

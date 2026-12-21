@@ -1194,6 +1194,40 @@ export function taskProjectScope(database: HuaDb, canvas: Pick<CanvasService, 'g
   }
 }
 
+/**
+ * 按会话读取待结算的生成估价，不受任务列表分页限制。显式重试也不能抹掉旧的未决提交。
+ * @param db - Host 本地只读连接。
+ * @param sessionId - 发起调用的会话。
+ * @returns 每次提交对应的工具调用、估价与用量去重键。
+ */
+export function readTaskReservations(db: SqliteSession, sessionId: SessionId) {
+  // 只有文本工具的 Host 可以不安装 TSK。
+  if (!db.get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gen_tasks'")) return []
+  const rows = db.all(`
+    SELECT id, origin_json, cost_estimate_json, attempt + (status='queued') AS attempt
+    FROM gen_tasks
+    WHERE status IN ('queued','submitting','running','downloading','unknown')
+      AND json_extract(origin_json,'$.initiator.sessionId')=?
+    UNION ALL
+    SELECT t.id, t.origin_json, t.cost_estimate_json, a.attempt
+    FROM gen_task_attempts a JOIN gen_tasks t ON a.task_id=t.id
+    WHERE a.state='unknown' AND (a.attempt<t.attempt OR t.status<>'unknown')
+      AND json_extract(t.origin_json,'$.initiator.sessionId')=?`, [sessionId, sessionId])
+  return rows.map(row => {
+    const { initiator } = parseOrigin(row.origin_json)
+    const estimate = parseJson(row.cost_estimate_json)
+    if (initiator.author !== 'agent' || !estimate || typeof estimate !== 'object'
+      || !('amount' in estimate) || typeof estimate.amount !== 'number' || !Number.isFinite(estimate.amount) || estimate.amount < 0
+      || !('currency' in estimate) || typeof estimate.currency !== 'string' || !estimate.currency.trim()) {
+      throw new GenTaskError('HUA_TASK_INVALID_INPUT')
+    }
+    return {
+      callId: initiator.callId, currency: estimate.currency.trim(), amount: estimate.amount,
+      chargeRef: chargeRef(GenTaskIdSchema.parse(row.id), integer(row.attempt)),
+    }
+  })
+}
+
 function chargeRef(id: GenTaskId, attempt: number): string {
   return `generation:${id}:${attempt}:charge`
 }

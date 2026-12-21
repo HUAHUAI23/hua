@@ -389,6 +389,23 @@ describe('@hua/gen-tasks', () => {
     return { id, deps, env, media }
   }
 
+  it('keeps an unresolved attempt separate from an explicit retry and its cancellation', async () => {
+    const { deps, env, id } = await interruptedSubmission()
+    const sessionId = agentInput('owner').origin.initiator.sessionId
+    const holds = () => env.database.read(db => genTasksPlugin.readTaskReservations(db, sessionId))
+    const original = { callId: 'call', amount: 1, currency: 'USD', chargeRef: `generation:${id}:1:charge` }
+    expect(holds()).toEqual([original])
+    const service = new GenTasksService(deps)
+    onTestFinished(() => { service.dispose() })
+    await vi.waitFor(() => { expect(service.get(id)?.status).toBe('unknown') })
+    expect(holds()).toEqual([original])
+    expect(env.database.read(db => genTasksPlugin.readTaskReservations(db, agentInput('other').origin.initiator.sessionId))).toEqual([])
+    service.retry(id, { confirmUnknown: true })
+    expect(holds()).toEqual([{ ...original, chargeRef: `generation:${id}:2:charge` }, original])
+    await service.cancel(id)
+    expect(holds()).toEqual([original])
+  })
+
   it.each(['unsupported', 'no match', 'offline'])('records one unknown outcome when token lookup is %s', async mode => {
     const { deps, env, id } = await interruptedSubmission()
     const submit = vi.fn(deps.submit)
