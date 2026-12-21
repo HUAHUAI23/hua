@@ -297,6 +297,7 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
   private async restoreSession(signal: AbortSignal): Promise<string | undefined> {
     diagnostic('account restore started')
     let identity: SavedIdentity | null = null
+    let unsavedToken: string | undefined
     try {
       const record = await this.readRecord()
       if (this.cancelled(signal)) return
@@ -310,20 +311,21 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
       if (!tokens) return record.refreshToken
       if (this.cancelled(signal)) return tokens.refresh_token
       this.cloud.goOffline()
-      try { await this.saveRecord(tokens.refresh_token, identity) } catch (error) {
-        if (this.cancelled(signal)) return tokens.refresh_token
-        await this.deleteRefreshToken()
-        if (this.cancelled(signal)) return tokens.refresh_token
-        await this.revoke(tokens.refresh_token)
-        throw error
+      unsavedToken = tokens.refresh_token
+      // Keep the token-free marker until /me confirms the saved identity or goes offline.
+      if (!identity) {
+        await this.saveRotation(unsavedToken, null, signal)
+        unsavedToken = undefined
+        if (this.cancelled(signal)) return
       }
-      if (this.cancelled(signal)) return
       await this.loadMe(tokens, identity, signal)
-      if (!this.cancelled(signal)) diagnostic('account restore completed')
+      if (this.cancelled(signal)) return unsavedToken
+      diagnostic('account restore completed')
     } catch (error) {
       diagnostic(`account restore failed (${isKeychainError(error) ? 'keychain' : 'request'})`)
-      if (this.cancelled(signal)) return
+      if (this.cancelled(signal)) return unsavedToken
       if (isExpiredToken(error)) {
+        this.cloud.clear()
         try { await this.deleteRefreshToken() } catch (_deleteFailed) {
           if (!this.cancelled(signal)) this.publish({ ...signedOut(), phase: 'error', error: 'keychain' })
           return
@@ -367,20 +369,38 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
   }
 
   private async loadMe(tokens: AccountTokens, saved: SavedIdentity | null, signal: AbortSignal): Promise<void> {
-    const response = await this.requestJson('/v1/me', { method: 'GET', headers: { Authorization: `Bearer ${tokens.access_token}` } }, signal)
-    const me = parseMe(response)
+    let me: MeResponse
+    try {
+      const response = await this.requestJson('/v1/me', { method: 'GET', headers: { Authorization: `Bearer ${tokens.access_token}` } }, signal)
+      me = parseMe(response)
+    } catch (error) {
+      if (saved && isNetworkError(error) && !this.cancelled(signal)) {
+        await this.saveRotation(tokens.refresh_token, saved, signal)
+      }
+      throw error
+    }
     if (this.cancelled(signal)) return
     const identity = { userId: me.user.id, accountId: me.account.id }
     if (saved && !sameIdentity(saved, identity)) {
+      this.cloud.clear()
       await this.deleteRefreshToken()
       throw new AccountError('HUA_ACCOUNT_PROTOCOL_ERROR', 'Account identity changed during refresh')
     }
-    if (!saved) await this.saveRecord(tokens.refresh_token, identity)
+    if (saved) await this.saveRotation(tokens.refresh_token, saved, signal)
+    else await this.saveRecord(tokens.refresh_token, identity)
     if (this.cancelled(signal)) return
     this.accessToken = tokens.access_token
     this.cloud.bind({ ...identity, environment: this.environment })
     this.publish({ phase: 'signed-in', user: { id: me.user.id, displayName: me.user.display_name }, accountId: me.account.id,
       tier: me.membership.tier, login: null, error: null })
+  }
+
+  private async saveRotation(refreshToken: string, identity: SavedIdentity | null, signal: AbortSignal): Promise<void> {
+    try { await this.saveRecord(refreshToken, identity) } catch (error) {
+      if (!this.cancelled(signal)) await this.deleteRefreshToken()
+      if (!this.cancelled(signal)) await this.revoke(refreshToken)
+      throw error
+    }
   }
 
   private async readRecord(): Promise<StoredRecord | null> {
