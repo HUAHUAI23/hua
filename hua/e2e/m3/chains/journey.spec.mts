@@ -6,7 +6,7 @@ import * as chains from '@hua/chains'
 import * as packs from '@hua/prompt-packs'
 import { expect, it, vi } from 'vitest'
 import { createChainToolHost, route } from '../../../packages/agent/tool-chains/tests/fixture.ts'
-import { movieHost } from './movie.mts'
+import { movieHost, origin } from './movie.mts'
 import { board, drafts, instruction, observations, reply, reviews, scriptText, shotIds, video } from './samples.mts'
 
 it('一句话到三镜，改稿阻止旧计划，重编出片并逐镜审阅', async () => {
@@ -166,4 +166,39 @@ it('一句话到三镜，改稿阻止旧计划，重编出片并逐镜审阅', a
   expect(ctx.genTasks.list()).toHaveLength(3)
   const output = process.env.HUA_M3_MOVIE
   if (output) await copyFile(ctx.mediaStore.pathFor(mediaId), output, constants.COPYFILE_EXCL)
-})
+
+  const middle = nodes[1]!
+  const outputs = () => nodes.map(id => ctx.flows.effectiveOutput(canvasId, id)?.[0])
+  const before = outputs()
+  const prompt = '手改：母亲缓缓盖上锅盖。'
+  ctx.canvas.apply(canvasId, [{ op: 'update_node', nodeId: middle, patch: {
+    nodeType: 'video_generation', prompt,
+  } }], origin)
+  const preview = (version: number) => panel.run(sessionId, {
+    chain: 'shots_compile', locale, idempotencyKey: `middle-${version}`,
+    intent: { ...updated, storyboard: { ...selection.storyboard, version }, shotIds: [shotIds[1]!] },
+  })
+  const prior = preview(1)
+  const revision = documents.save(storyboard.documentId, board.replaceAll('关掉灶火', '盖上锅盖'), {
+    author: 'person', expectedVersion: 1,
+  })
+  expect(revision.version).toBe(2)
+  expect(() => panel.apply(sessionId, prior.id, all)).toThrow('HUA_CHAIN_STALE_INPUT')
+  expect(outputs()).toEqual(before)
+  const redo = preview(revision.version)
+  const reapplied = await apply(redo.id)
+  if (reapplied.kind !== 'plan') throw new Error('缺少换版回执')
+  expect(reapplied.result.items).toMatchObject([{
+    identity: { documentId: storyboard.documentId, shotId: shotIds[1] },
+    nodes: [{ nodeId: middle, skipReason: 'prompt_edited', staleOutput: true }],
+  }])
+  expect(ctx.canvas.read(canvasId).nodes.find(node => node.id === middle)?.data).toMatchObject({ prompt })
+  expect(ctx.genTasks.list()).toHaveLength(3)
+  const revised = await render(nodes, middle)
+  expect(revised).not.toEqual(mediaId)
+  expect(outputs()).toEqual([before[0], expect.any(String), before[2]])
+  expect(outputs()[1]).not.toBe(before[1])
+  expect(ctx.genTasks.list()).toHaveLength(4)
+  expect(stream).toHaveBeenCalledTimes(13)
+  expect((await chains.readChainInputSnapshots(agent.session)).filter(item => item.runId === old)).toEqual(snapshots)
+}, 240_000)
