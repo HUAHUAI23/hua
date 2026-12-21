@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
+import { uuidv7 } from '@hua/ids'
+import { eq, sql } from 'drizzle-orm'
 import { expect, it } from 'bun:test'
 import { SmsService, type SmsProvider } from '../src/auth/sms.ts'
 import type { CloudDatabase } from '../src/db/client.ts'
-import { authEvents, authRateLimits, smsChallenges } from '../src/db/schema.ts'
+import { accounts, authEvents, authRateLimits, registrationIpBlocks, smsChallenges, users } from '../src/db/schema.ts'
 import { hasPostgres, upgrade, withDatabase } from './postgres.ts'
 
 const request = { phone: '+12025550123', purpose: 'register', captcha: 'valid' } as const
@@ -56,4 +58,75 @@ it.skipIf(!hasPostgres)('rejects invalid inputs and keeps failed deliveries unus
   await expect(sms.send(request, ip)).rejects.toMatchObject({ status: 503, code: 'HUA_AUTH_SMS_UNAVAILABLE' })
   expect(await db.select().from(smsChallenges)).toHaveLength(0)
   await expect(sms.send(request, ip)).rejects.toMatchObject({ status: 429 })
+}))
+
+async function issue(f: ReturnType<typeof fixture>, purpose: 'login' | 'register' = 'register') {
+  const { challenge_id } = await f.sms.send({ ...request, purpose }, ip)
+  const delivery = f.deliveries.at(-1)
+  assert(delivery)
+  return { challenge_id, code: delivery.code, confirm_registration: true }
+}
+
+it.skipIf(!hasPostgres)('requires consent and consumes registration once under concurrent verification', () => withDatabase(async db => {
+  await upgrade(db)
+  const f = fixture(db)
+  const input = await issue(f)
+  const verify = () => f.sms.verify(input, ip)
+  await expect(f.sms.verify({ ...input, confirm_registration: false }, ip)).rejects.toMatchObject({ status: 400 })
+  expect(await db.select().from(users)).toHaveLength(0)
+  const results = await Promise.allSettled([verify(), verify()])
+  expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1)
+  await expect(verify()).rejects.toMatchObject({ status: 401 })
+  const registered = await db.select().from(users)
+  expect(registered).toHaveLength(1)
+  const [user] = registered
+  assert(user)
+  expect(user.email).toBeNull()
+  expect(user.phoneEncrypted).toStartWith('v1.')
+  expect(await db.select().from(accounts)).toMatchObject([{ ownerUserId: user.id, kind: 'personal', membershipTier: 'free' }])
+  const login = await issue(f, 'login')
+  expect(await f.sms.verify(login, ip)).toEqual({ userId: user.id })
+  await expect(f.sms.verify(login, ip)).rejects.toMatchObject({ status: 401 })
+  f.now.setTime(f.now.getTime() + 60_000)
+  await expect(f.sms.verify(await issue(f), ip)).rejects.toMatchObject({ status: 400 })
+  expect(await db.select().from(accounts)).toHaveLength(1)
+  await db.update(accounts).set({ status: 'disabled' }).where(eq(accounts.ownerUserId, user.id))
+  await expect(f.sms.verify(await issue(f, 'login'), ip)).rejects.toMatchObject({ status: 401 })
+}))
+
+it.skipIf(!hasPostgres)('locks after five failures and rejects expired challenges and login-only registration', () => withDatabase(async db => {
+  await upgrade(db)
+  const f = fixture(db)
+  const input = await issue(f)
+  const wrong = { ...input, code: input.code === '000000' ? '000001' : '000000' }
+  const failures = await Promise.allSettled(Array.from({ length: 5 }, () => f.sms.verify(wrong, ip)))
+  expect(failures.filter(r => r.status === 'rejected' && r.reason.status === 401)).toHaveLength(4)
+  await expect(f.sms.verify(input, ip)).rejects.toMatchObject({ status: 429, retryAfterSeconds: 300 })
+  expect(await db.select().from(smsChallenges)).toMatchObject([{ attempts: 5 }])
+  await expect(f.sms.verify(await issue(f, 'login'), ip)).rejects.toMatchObject({ status: 401 })
+  f.now.setTime(f.now.getTime() + 60_000)
+  const fresh = await issue(f)
+  f.now.setTime(f.now.getTime() + 300_000)
+  await expect(f.sms.verify(fresh, ip)).rejects.toMatchObject({ status: 401 })
+  expect(await db.select().from(users)).toHaveLength(0)
+}))
+
+it.skipIf(!hasPostgres)('rechecks registration blocks and rolls back consumption if account creation fails', () => withDatabase(async db => {
+  await upgrade(db)
+  const f = fixture(db)
+  const input = await issue(f)
+  const [limit] = await db.select().from(authRateLimits).where(eq(authRateLimits.purpose, 'sms:request'))
+  assert(limit)
+  await db.insert(registrationIpBlocks).values({
+    id: uuidv7(), ipHash: limit.subjectHash, expiresAt: new Date(f.now.getTime() + 1000),
+  })
+  await expect(f.sms.send(request, ip)).rejects.toMatchObject({ status: 429, retryAfterSeconds: 1 })
+  await expect(f.sms.verify(input, ip)).rejects.toMatchObject({ status: 429, retryAfterSeconds: 1 })
+  f.now.setTime(f.now.getTime() + 1000)
+  await db.execute(sql`alter table identity.accounts add constraint simulate_failure check (false)`)
+  await expect(f.sms.verify(input, ip)).rejects.toThrow()
+  expect(await db.select().from(users)).toHaveLength(0)
+  expect(await db.select().from(smsChallenges)).toMatchObject([{ consumedAt: null }])
+  await db.execute(sql`alter table identity.accounts drop constraint simulate_failure`)
+  expect(await f.sms.verify(input, ip)).toHaveProperty('userId')
 }))
