@@ -455,6 +455,30 @@ function ok<T>(value: T): Promise<{ ok: true; value: T }> {
 }
 
 describe('hua.canvas.surface slot integration with generation bridge', () => {
+  it('ignores a pending zoom end after the canvas and its window are gone', async () => {
+    const harness = await mountRegisteredSlot({ doc: new Y.Doc() })
+    try {
+      const rendered = render(
+        <harness.SlotComponent {...harness.injectedProps} canvasId={newCanvasId()} t={translate} />,
+      )
+      await screen.findByText('synced')
+      fireEvent.click(screen.getByTitle('zoomIn'))
+      await screen.findByText('120%')
+      vi.useFakeTimers()
+      fireEvent.click(screen.getByTitle('zoomOut'))
+      rendered.unmount()
+      // Flush the focus change while the document still has its window.
+      vi.advanceTimersByTime(0)
+      expect(vi.getTimerCount()).toBeGreaterThan(0)
+      vi.stubGlobal('window', undefined)
+      vi.runOnlyPendingTimers()
+    } finally {
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+      await harness.dispose()
+    }
+  })
+
   it('blocks both card and inspector when connection is missing, persists edits, shares run state across acceptance gap, and runs/cancels via bridge', async () => {
     stubCanvasDom()
 
