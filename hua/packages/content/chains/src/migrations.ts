@@ -5,7 +5,7 @@ import { ChainsController } from './controller.ts'
 import { ChainJobs } from './jobs.ts'
 import { createChains } from './provider.ts'
 import { routesSchema } from './spend.ts'
-import { ChainStore, readChainReservations } from './store.ts'
+import { ChainStore, readChainReservations, recoverChainUsage } from './store.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -111,6 +111,14 @@ export function apply(ctx: Context, config: object = {}): void {
   ctx.effect(() => ctx.huaDb.registerMigrations('chains', CHAIN_MIGRATIONS), 'chain migrations')
   ctx.inject(['huaUsage'], scope => {
     scope.effect(() => scope.huaUsage.registerReservations(readChainReservations), 'chain reservations')
+  })
+  ctx.inject(['chainJobs', 'huaUsage'], scope => {
+    try {
+      scope.huaDb.transaction(recoverChainUsage)
+    } catch (cause) {
+      // 整批回滚后仍按运行预留差额，下次启动用相同调用键重试。
+      scope.logger(name).warn('链用量补账失败，已保留待结算费用', { cause })
+    }
   })
   ctx.provide('chainStore', new ChainStore(ctx.huaDb, event => { ctx.emit('hua/chains/applied', event) }))
   const dependencies = ['canvas', 'chainJobs', 'documents', 'storyAssets', 'styleProfiles', 'generation']

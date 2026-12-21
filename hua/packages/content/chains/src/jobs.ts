@@ -219,7 +219,7 @@ export class ChainJobs {
     )
     const progress: ChainExecution['progress'] = (completed, usage, attempt = current.run.attempt) => {
       if (!this.#active.has(id) || completed < current.run.progress.completed || attempt < current.run.attempt) return
-      const next = this.#store.progress(id, completed, model?.usage ?? usage, attempt)
+      const next = this.#store.progress(id, completed, model?.usage ?? usage, attempt, model?.pending)
       if (next.run.status !== 'running') {
         this.#release(id, jobOutcome(next.run))
         return

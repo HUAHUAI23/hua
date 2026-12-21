@@ -53,7 +53,16 @@ export const basis = z.strictObject({ documentId: DocumentIdSchema, version: z.i
 export const style = z.strictObject({ id: uuid, rev: z.int().positive() })
 export const segment = z.strictObject({ mediaId: MediaObjectIdSchema, fromMs: z.int().nonnegative(), toMs: z.int().positive() })
 export const assetType = z.enum(['character', 'scene', 'prop'])
+const pendingCall = z.strictObject({
+  unit: z.int().nonnegative(), attempt: z.int().positive(), modelKey: z.string().min(1),
+  source: z.enum(['byok', 'cloud']), quantity: z.int().nonnegative(), costRef: z.number().nonnegative(),
+  latencyMs: z.int().nonnegative(), createdAt: z.int().nonnegative(),
+})
+
+export type PendingCall = z.infer<typeof pendingCall>
+
 export const usageSchema = z.strictObject({
+  pending: z.array(pendingCall).optional(),
   currency: z.string().min(1), amount: z.number().nonnegative(), metrics: z.record(z.string(), z.number()),
 })
 
