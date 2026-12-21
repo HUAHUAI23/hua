@@ -1,33 +1,17 @@
 import { expect, it } from 'bun:test'
-import type { Hono } from 'hono'
-import { pkceS256 } from '../src/auth/crypto.ts'
 import { accountSchemas } from '../src/contracts/account.ts'
-import { clientHeaders, confirmAndExchange, verifier } from './auth-contract.ts'
+import { confirmAndExchange, startBrowserLogin } from './auth-contract.ts'
 import { createAuthApp, createAuthFixture, RouteRepository } from './auth-fixture.ts'
 import { createFakeCloud } from './fake.ts'
 
-const origin = 'https://cloud.example.test'
 const sendPath = '/auth/sms/code'
 const verifyPath = '/auth/sms/verify'
 const phone = '+12025550123'
 
-async function start(app: Pick<Hono, 'request'>) {
-  const attempt = await app.request('/v1/auth/device', {
-    method: 'POST', headers: { ...clientHeaders, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ pkce_challenge: pkceS256(verifier) }),
-  })
-  const { user_code } = accountSchemas.CreateDeviceAuthorizationResponse.parse(await attempt.json())
-  const post = (path: string, fields: Record<string, string>, Origin = origin) => app.request(path, {
-    method: 'POST', headers: { Origin, 'Accept-Language': 'zh-CN' }, body: new URLSearchParams({ user_code, ...fields }),
-  })
-  const page = () => app.request('/auth/authorize?user_code=' + user_code)
-  return { user_code, post, page }
-}
-
 it('requires registration consent, keeps a failed challenge retryable and separates device approval from login', async () => {
   const { app } = createFakeCloud()
   for (const purpose of ['register', 'login']) {
-    const { user_code, post, page } = await start(app)
+    const { user_code, post, page } = await startBrowserLogin(app)
     const login = await (await page()).text()
     expect(login).toContain(`action="${sendPath}"`)
     expect(login).toContain('action="/auth/login"')
@@ -68,7 +52,7 @@ it('requires registration consent, keeps a failed challenge retryable and separa
 it('rejects cross-origin forms and expired devices before sending or consuming a code', async () => {
   const now = new Date()
   const { app } = createFakeCloud(now)
-  const { post } = await start(app)
+  const { post } = await startBrowserLogin(app)
   const send = { phone, purpose: 'login', captcha: 'test' }
   const verify = { purpose: 'login', challenge_id: crypto.randomUUID(), code: '123456' }
   for (const path of [sendPath, verifyPath]) {
@@ -85,7 +69,7 @@ it('rejects cross-origin forms and expired devices before sending or consuming a
 })
 
 it('retains password retry and login when SMS is absent or captcha delivery fails', async () => {
-  const withoutSms = await start(createAuthFixture().app)
+  const withoutSms = await startBrowserLogin(createAuthFixture().app)
   expect(await (await withoutSms.page()).text()).not.toContain(sendPath)
   let available = true
   const { app } = createAuthApp(new RouteRepository(), new Date(), {
@@ -96,7 +80,7 @@ it('retains password retry and login when SMS is absent or captcha delivery fail
     expect(ip).toBe('192.0.2.1')
     return new Uint8Array([1, 2, 3])
   })
-  const { post, page, user_code } = await start(app)
+  const { post, page, user_code } = await startBrowserLogin(app)
   const image = await page()
   expect(image.headers.get('Content-Security-Policy')).toContain('img-src data:')
   expect(await image.text()).toContain('data:image/png;base64,AQID')

@@ -127,6 +127,19 @@ export function authContract(name: string, setup: () => Pick<Hono, 'request'>) {
   })
 }
 
+export async function startBrowserLogin(app: Pick<Hono, 'request'>) {
+  const attempt = await app.request('/v1/auth/device', {
+    method: 'POST', headers: { ...clientHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pkce_challenge: pkceS256(verifier) }),
+  })
+  const { user_code } = accountSchemas.CreateDeviceAuthorizationResponse.parse(await attempt.json())
+  const post = (path: string, fields: Record<string, string>, Origin = 'https://cloud.example.test') => app.request(path, {
+    method: 'POST', headers: { Origin, 'Accept-Language': 'zh-CN' }, body: new URLSearchParams({ user_code, ...fields }),
+  })
+  const page = () => app.request('/auth/authorize?user_code=' + user_code)
+  return { user_code, post, page }
+}
+
 export async function signIn(app: Pick<Hono, 'request'>, target = device) {
   const headers = { ...clientHeaders, 'X-Hua-Device-Id': target.device_id, 'Content-Type': 'application/json' }
   const deviceResponse = await app.request('/v1/auth/device', {
