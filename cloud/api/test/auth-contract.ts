@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { describe, expect, it } from 'bun:test'
 import type { DeviceInfo } from '../src/auth/contracts.ts'
 import { pkceS256 } from '../src/auth/crypto.ts'
@@ -138,6 +139,30 @@ export async function startBrowserLogin(app: Pick<Hono, 'request'>) {
   })
   const page = () => app.request('/auth/authorize?user_code=' + user_code)
   return { user_code, post, page }
+}
+
+export async function declineDevice(app: Pick<Hono, 'request'>) {
+  const { user_code, post, page } = await startBrowserLogin(app)
+  const path = '/auth/deny'
+  expect((await post(path, {}, 'https://other.example.test')).status).toBe(403)
+  expect((await post(path, {})).status).toBe(401)
+  const login = await post('/auth/login', { username: 'test@example.com', password: 'correct-password' })
+  const cookie = login.headers.get('set-cookie')?.split(';')[0]
+  assert(cookie)
+  const headers = { Cookie: cookie, Origin: 'https://cloud.example.test', 'Accept-Language': 'zh-CN' }
+  const confirm = await app.request('/auth/authorize?user_code=' + user_code, { headers })
+  expect(await confirm.text()).toContain('formaction="/auth/deny">拒绝授权')
+  const submit = (url: string) => app.request(url, { method: 'POST', headers, body: new URLSearchParams({ user_code }) })
+  const denied = await submit(path)
+  expect(denied.status).toBe(200)
+  expect(denied.headers.has('location')).toBe(false)
+  expect(denied.headers.get('Content-Security-Policy')).not.toContain('hua:')
+  const html = await denied.text()
+  expect(html).toContain('请返回 Hua 桌面端')
+  expect(html).not.toContain('hua://')
+  expect((await submit(path)).status).toBe(410)
+  expect((await submit('/auth/authorize')).status).toBe(410)
+  expect((await page()).status).toBe(410)
 }
 
 export async function signIn(app: Pick<Hono, 'request'>, target = device) {

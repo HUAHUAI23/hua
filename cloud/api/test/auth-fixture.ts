@@ -29,6 +29,14 @@ export class RouteRepository implements AuthRepository {
     return row ? { id: row.id, deviceId: row.deviceId, status: row.status, expiresAt: row.expiresAt } : null
   }
 
+  async expireAuthorization(userCode: string, now: Date): Promise<boolean> {
+    const row = [...this.attempts.values()].find(attempt => attempt.userCode === userCode)
+    if (!row || row.status !== 'pending' || row.expiresAt <= now) return false
+    row.status = 'expired'
+    row.expiresAt = now
+    return true
+  }
+
   async approveAuthorization(userCode: string, authorizedUserId: string, codeHash: string, codeExpiresAt: Date, now: Date): Promise<boolean> {
     const row = [...this.attempts.values()].find((attempt) => attempt.userCode === userCode)
     if (!row || row.status !== 'pending' || row.expiresAt <= now) return false

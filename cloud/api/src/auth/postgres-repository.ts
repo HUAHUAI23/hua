@@ -3,6 +3,14 @@ import type { CloudDatabase } from '../db/client.ts'
 import { accounts, authSessions, deviceAuthorizations, devices, passwordCredentials, users } from '../db/schema.ts'
 import type { AuthRepository, NewAuthorization, NewAuthorizedSession } from './repository.ts'
 
+function pendingAuthorization(userCode: string, now: Date) {
+  return and(
+    eq(deviceAuthorizations.userCode, userCode),
+    eq(deviceAuthorizations.status, 'pending'),
+    gt(deviceAuthorizations.expiresAt, now),
+  )
+}
+
 /** PostgreSQL implementation with row-locked, single-use auth-code and token updates. */
 export class PostgresAuthRepository implements AuthRepository {
   readonly #db: CloudDatabase
@@ -35,17 +43,20 @@ export class PostgresAuthRepository implements AuthRepository {
     return row ?? null
   }
 
+  async expireAuthorization(userCode: string, now: Date): Promise<boolean> {
+    const rows = await this.#db.update(deviceAuthorizations).set({
+      status: 'expired', expiresAt: now,
+    }).where(pendingAuthorization(userCode, now)).returning({ id: deviceAuthorizations.id })
+    return rows.length === 1
+  }
+
   async approveAuthorization(userCode: string, userId: string, codeHash: string, codeExpiresAt: Date, now: Date): Promise<boolean> {
     const rows = await this.#db.update(deviceAuthorizations).set({
       status: 'approved',
       userId,
       authorizationCodeHash: codeHash,
       authorizationCodeExpiresAt: codeExpiresAt,
-    }).where(and(
-      eq(deviceAuthorizations.userCode, userCode),
-      eq(deviceAuthorizations.status, 'pending'),
-      gt(deviceAuthorizations.expiresAt, now),
-    )).returning({ id: deviceAuthorizations.id })
+    }).where(pendingAuthorization(userCode, now)).returning({ id: deviceAuthorizations.id })
     return rows.length === 1
   }
 

@@ -15,7 +15,7 @@ import {
   deviceIdSchema,
 } from './auth/contracts.ts'
 import { hashOpaqueToken } from './auth/crypto.ts'
-import { confirmationPage, invalidDevicePage, loginPage, sendScriptPolicy, smsPage } from './auth/html.ts'
+import { confirmationPage, deniedDevicePage, invalidDevicePage, loginPage, sendScriptPolicy, smsPage } from './auth/html.ts'
 import type { AuthService } from './auth/service.ts'
 import type { RateLimiter } from './rate-limit.ts'
 
@@ -283,7 +283,7 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     }
   })
 
-  app.post('/auth/authorize', async (context) => {
+  async function deviceConsent(context: Context) {
     assertSameOrigin(context.req.header('Origin'), expectedOrigin)
     const parsed = authorizeFormSchema.safeParse(await context.req.parseBody())
     if (!parsed.success) throw badRequest()
@@ -291,8 +291,19 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     if (!sessionToken) throw new AuthError('HUA_AUTH_CREDENTIALS_INVALID', 401, 'Sign in before authorizing a device')
     const session = await dependencies.auth.readBrowserSession(sessionToken)
     if (!session) throw new AuthError('HUA_AUTH_CREDENTIALS_INVALID', 401, 'Sign in before authorizing a device')
-    const userCode = normalizeUserCode(parsed.data.user_code)
-    const callbackCode = await dependencies.auth.approveDevice(userCode, session.userId)
+    return { userCode: normalizeUserCode(parsed.data.user_code), userId: session.userId }
+  }
+
+  app.post('/auth/deny', async context => {
+    const { userCode } = await deviceConsent(context)
+    const language = context.req.header('Accept-Language')
+    if (!await dependencies.auth.denyDevice(userCode)) return context.html(invalidDevicePage(language), 410)
+    return context.html(deniedDevicePage(language))
+  })
+
+  app.post('/auth/authorize', async (context) => {
+    const { userCode, userId } = await deviceConsent(context)
+    const callbackCode = await dependencies.auth.approveDevice(userCode, userId)
     const callbackUrl = new URL('hua://auth/callback')
     callbackUrl.searchParams.set('code', callbackCode)
     return context.redirect(callbackUrl.toString(), 303)

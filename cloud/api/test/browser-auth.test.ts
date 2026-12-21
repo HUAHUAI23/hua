@@ -1,12 +1,21 @@
 import { expect, it } from 'bun:test'
 import { accountSchemas } from '../src/contracts/account.ts'
-import { confirmAndExchange, startBrowserLogin } from './auth-contract.ts'
+import { confirmAndExchange, declineDevice, startBrowserLogin } from './auth-contract.ts'
 import { createAuthApp, createAuthFixture, RouteRepository } from './auth-fixture.ts'
 import { createFakeCloud } from './fake.ts'
 
 const sendPath = '/auth/sms/code'
 const verifyPath = '/auth/sms/verify'
 const phone = '+12025550123'
+
+it('declines a device without issuing a callback code or allowing approval in another tab', async () => {
+  const { app, repository } = createAuthFixture()
+  await declineDevice(app)
+  const attempts = [...repository.attempts.values()]
+  expect(attempts).toMatchObject([{ status: 'expired' }])
+  expect(attempts[0]?.codeHash).toBeUndefined()
+  expect(repository.devices.size).toBe(0)
+})
 
 it('requires registration consent, keeps a failed challenge retryable and separates device approval from login', async () => {
   const { app } = createFakeCloud()

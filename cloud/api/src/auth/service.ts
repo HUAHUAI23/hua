@@ -123,6 +123,11 @@ export class AuthService {
     }
   }
 
+  /** A refusal ends the pending attempt even if another tab still shows the consent form. */
+  denyDevice(userCode: string): Promise<boolean> {
+    return this.#repository.expireAuthorization(userCode, this.#now())
+  }
+
   /** Creates a one-time callback code after the browser user confirms the device. */
   async approveDevice(userCode: string, userId: string): Promise<string> {
     const attempt = await this.#repository.findAuthorizationByUserCode(userCode)

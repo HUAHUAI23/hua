@@ -27,6 +27,9 @@ const copy = {
     signIn: 'Continue',
     confirm: 'Authorize this device?',
     approve: 'Authorize device',
+    deny: 'Decline',
+    denied: 'Device access declined',
+    afterDenial: 'Return to Hua on your desktop. To sign in, start again with a new device code.',
     return: 'Only authorize if this code matches the one shown on your desktop.',
     invalid: 'This device code is invalid or has expired. Return to Hua and start again.',
     failed: 'The email address or password is incorrect.',
@@ -57,6 +60,9 @@ const copy = {
     signIn: '继续',
     confirm: '授权这台设备？',
     approve: '授权设备',
+    deny: '拒绝授权',
+    denied: '已拒绝设备授权',
+    afterDenial: '请返回 Hua 桌面端。如需登录，请重新获取设备代码。',
     return: '请核对桌面端显示的设备代码，确认一致后再授权。',
     invalid: '设备代码无效或已过期。请返回 Hua 重新开始。',
     failed: '邮箱或密码不正确。',
@@ -149,10 +155,17 @@ export function smsPage(userCode: string, acceptLanguage: string | undefined, ch
 export function confirmationPage(userCode: string, acceptLanguage: string | undefined): string {
   const locale = language(acceptLanguage)
   return document(locale, locale.confirm, `<p>${locale.return}</p>${deviceCode(locale, userCode)}
-    <form method="post" action="/auth/authorize">
+    <form class="actions" method="post" action="/auth/authorize">
       <input type="hidden" name="user_code" value="${userCode}">
       <button type="submit">${locale.approve}</button>
+      <button type="submit" formaction="/auth/deny">${locale.deny}</button>
     </form>`)
+}
+
+/** Ends the browser flow without a desktop callback. */
+export function deniedDevicePage(acceptLanguage: string | undefined): string {
+  const locale = language(acceptLanguage)
+  return document(locale, locale.denied, `<p>${locale.afterDenial}</p>`)
 }
 
 /** Renders a localized invalid-or-expired device-code page. */
@@ -174,6 +187,8 @@ function document(locale: Locale, title: string, content: string): string {
     input:not([type=radio],[type=checkbox],[type=hidden]){box-sizing:border-box;display:block;width:100%;padding:11px;margin-top:6px;border:1px solid #aaa;border-radius:8px;font:inherit}
     button{padding:11px 18px;border:0;border-radius:8px;background:#a74929;color:white;font:inherit;cursor:pointer}
     button:disabled{background:#665e5b;cursor:wait}
+    .actions{display:flex;flex-wrap:wrap;gap:12px}
+    .actions button[formaction]{background:#f4f5f7;color:#17191f}
     img{display:block;max-width:100%}details{border-top:1px solid #ddd;margin-top:24px;padding-top:18px}
     .choice{display:inline-block;margin:6px 12px 0 0}input{margin-left:0;accent-color:#a74929}
     summary,.choice{cursor:pointer}a,summary{color:#873a20}.error{color:#a21d2f}code{font-size:1.05em}
