@@ -6,7 +6,7 @@ import type { Session, SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { ConnectionId, GenTaskId } from '@hua/ids'
 import type { SqliteSession } from '@hua/db'
-import { readTaskReservations } from '@hua/gen-tasks'
+import { acknowledgeCharge, GenTaskError, readPendingCharges, readTaskReservations } from '@hua/gen-tasks'
 import { uuidv7 } from '@hua/ids'
 import { z } from 'zod'
 import { USAGE_MIGRATIONS } from './schema.ts'
@@ -116,6 +116,7 @@ export const inject = ['huaDb']
 /** Install usage persistence, event listeners, and its Typert controller. */
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.huaDb.registerMigrations('usage', USAGE_MIGRATIONS), 'usage migrations')
+  retryPendingCharges(ctx)
   new UsageController(ctx)
   ctx.on('hua/generation/call-finished', event => {
     recordUsage(ctx, event)
@@ -176,7 +177,11 @@ function hasGenerationCharge(db: SqliteSession, chargeRef: string): boolean {
 
 /** 在调用方的写事务中按 callRef 去重，使运行终态和用量一起提交。 */
 export function recordUsageInTransaction(db: SqliteSession, input: UsageRecordInput): void {
-  if (input.taskId && input.costRef !== undefined && hasGenerationCharge(db, input.callRef)) return
+  const charge = input.taskId && input.costRef !== undefined
+  if (charge && hasGenerationCharge(db, input.callRef)) {
+    acknowledgeCharge(db, input.callRef)
+    return
+  }
   const createdAt = input.createdAt ?? Date.now()
   db.run(`
     INSERT INTO usage_records (id, call_ref, operation, session_id, task_id, connection_id, source, model_key, currency, metric, quantity, cost_ref, latency_ms, outcome, created_at)
@@ -186,16 +191,41 @@ export function recordUsageInTransaction(db: SqliteSession, input: UsageRecordIn
     input.connectionId ?? null, input.source, input.modelKey, input.currency ?? null,
     input.metric, input.quantity, input.costRef ?? null, input.latencyMs, input.outcome, createdAt,
   ])
+  if (charge && hasGenerationCharge(db, input.callRef)) acknowledgeCharge(db, input.callRef)
+}
+
+function retryPendingCharges(ctx: Context, sessionId?: SessionId) {
+  const pending = ctx.huaDb.read(db => readPendingCharges(db, sessionId))
+  for (const event of pending) {
+    try {
+      recordUsage(ctx, event)
+    } catch {
+      // 单条写入仍失败时保留回执和预留，其他任务可以独立结算。
+      ctx.logger(name).warn('HUA_TASK_USAGE_RECORD_FAILED', { taskId: event.taskId })
+    }
+  }
+  return pending
 }
 
 /**
+ * 补账后再读取用量汇总，避免遗漏这次恢复的费用。
  * @param ctx - 安装了用量服务的 Host。
  * @param sessionId - 发起调用的会话。
  * @returns 尚未入账的任务预留。成功回执可先于下载和任务终态入账。
  */
 export function pendingTaskCosts(ctx: Context, sessionId: SessionId): ReturnType<typeof readTaskReservations> {
+  const pending = retryPendingCharges(ctx, sessionId)
   return ctx.huaDb.read(db => {
-    return readTaskReservations(db, sessionId).filter(hold => !hasGenerationCharge(db, hold.chargeRef))
+    const holds = new Map(readTaskReservations(db, sessionId).map(hold => [hold.chargeRef, hold]))
+    for (const event of pending) {
+      if (!event.callId) throw new GenTaskError('HUA_TASK_INVALID_INPUT')
+      const hold = holds.get(event.callRef)
+      holds.set(event.callRef, {
+        chargeRef: event.callRef, callId: event.callId, currency: event.currency.trim(),
+        amount: Math.max(hold?.amount ?? 0, event.costRef),
+      })
+    }
+    return [...holds.values()].filter(hold => !hasGenerationCharge(db, hold.chargeRef))
   })
 }
 

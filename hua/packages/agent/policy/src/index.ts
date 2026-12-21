@@ -199,11 +199,12 @@ export function apply(ctx: Context, config: Config): void {
     let usage: UsageSummary
     let reserved = new Big(0)
     try {
-      usage = ctx.huaUsage.summary({ sessionId: session.id })
       const currency = estimate.currency.trim()
       for (const hold of pendingTaskCosts(ctx, session.id)) {
         if (hold.currency === currency) reserved = reserved.plus(hold.amount)
       }
+      // 预留查询会尝试补账，必须在它之后读取最新汇总。
+      usage = ctx.huaUsage.summary({ sessionId: session.id })
       for (const [exec, hold] of dispatching) {
         if (exec.agent?.session.id === session.id && hold.currency === currency) reserved = reserved.plus(hold.remaining)
       }

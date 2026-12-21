@@ -72,6 +72,25 @@ export const GEN_TASK_MIGRATIONS: readonly ModuleMigration[] = [{
   up(db) {
     db.exec('ALTER TABLE gen_tasks ADD COLUMN approval_digest TEXT')
   },
+}, {
+  version: 4,
+  up(db) {
+    db.exec(`
+      CREATE TABLE gen_task_pending_charges (
+        call_ref TEXT PRIMARY KEY NOT NULL,
+        task_id TEXT NOT NULL,
+        attempt INTEGER NOT NULL,
+        operation TEXT NOT NULL CHECK(operation IN ('start','poll')),
+        currency TEXT NOT NULL,
+        cost_ref REAL NOT NULL CHECK(cost_ref >= 0),
+        metric TEXT NOT NULL,
+        quantity REAL NOT NULL CHECK(quantity >= 0),
+        latency_ms INTEGER NOT NULL CHECK(latency_ms >= 0),
+        created_at INTEGER NOT NULL,
+        FOREIGN KEY(task_id, attempt) REFERENCES gen_task_attempts(task_id, attempt)
+      ) STRICT
+    `)
+  },
 }]
 
 /** SQLite schema for the TSK-owned local execution queue. */

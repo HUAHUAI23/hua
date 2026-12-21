@@ -10,7 +10,7 @@ import { GenerationTaskDraftSchema, GenerationError, RetryableSubmissionRejectio
 import type { GenerationRouteResolver } from '@hua/generation-route'
 import type { ConnectionRecord } from '@hua/connections'
 import { type ConnectionId, type GenTaskId, newGenTaskId } from '@hua/ids'
-import { GenTaskIdSchema, MediaObjectIdSchema, TaskOriginSchema, GenTaskStatusSchema, type TaskOrigin, type GenTaskStatus } from '@hua/contracts'
+import { ConnectionIdSchema, GenTaskIdSchema, MediaObjectIdSchema, TaskOriginSchema, GenTaskStatusSchema, type TaskOrigin, type GenTaskStatus } from '@hua/contracts'
 import type { MediaObjectId } from '@hua/ids'
 import {
   ProviderCallerError,
@@ -830,6 +830,16 @@ export class GenTasksService implements GenTasks {
       ...(billable ? { currency: task.estimate.currency, costRef } : {}),
       metric: measured.metric, quantity: measured.quantity, latencyMs: Math.max(0, this.#now() - startedAt), outcome, createdAt: this.#now(),
     }
+    // 先保存实收回执。下载、取消和显式重试都不能覆盖尚未入账的费用。
+    if (billable) {
+      this.dependencies.database.transaction(db => db.run(`
+        INSERT INTO gen_task_pending_charges
+          (call_ref,task_id,attempt,operation,currency,cost_ref,metric,quantity,latency_ms,created_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(call_ref) DO NOTHING`, [
+        event.callRef, task.id, task.attempt, operation, task.estimate.currency, costRef,
+        event.metric, event.quantity, event.latencyMs, event.createdAt,
+      ]))
+    }
     try { this.dependencies.callFinished?.(event) } catch (error) {
       process.emitWarning(safeError(error), { code: 'HUA_TASK_USAGE_RECORD_FAILED' })
     }
@@ -1226,6 +1236,40 @@ export function readTaskReservations(db: SqliteSession, sessionId: SessionId) {
       chargeRef: chargeRef(GenTaskIdSchema.parse(row.id), integer(row.attempt)),
     }
   })
+}
+
+function hasPendingChargesTable(db: SqliteSession): boolean {
+  return !!db.get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gen_task_pending_charges'")
+}
+
+/** 用量服务可先于 TSK 加载。按原提交尝试恢复回执，不读取当前重试的连接。 */
+export function readPendingCharges(db: SqliteSession, sessionId?: SessionId) {
+  if (!hasPendingChargesTable(db)) return []
+  return db.all(`
+    SELECT p.*, t.origin_json, t.model_key, t.connection_source, a.connection_id
+    FROM gen_task_pending_charges p JOIN gen_tasks t ON t.id=p.task_id
+    JOIN gen_task_attempts a ON a.task_id=p.task_id AND a.attempt=p.attempt
+    WHERE ? IS NULL OR json_extract(t.origin_json,'$.initiator.sessionId')=?`,
+  [sessionId ?? null, sessionId ?? null]).map(row => {
+    const taskId = GenTaskIdSchema.parse(row.task_id)
+    const { initiator } = parseOrigin(row.origin_json)
+    const { operation, connection_source: source, cost_ref: costRef, quantity } = row
+    if (row.call_ref !== chargeRef(taskId, integer(row.attempt)) || (operation !== 'start' && operation !== 'poll')
+      || (source !== 'byok' && source !== 'cloud') || typeof costRef !== 'number' || !Number.isFinite(costRef)
+      || typeof quantity !== 'number' || !Number.isFinite(quantity)) throw new GenTaskError('HUA_TASK_INVALID_INPUT')
+    return {
+      taskId, callRef: text(row.call_ref), operation, source, outcome: 'succeeded',
+      ...(initiator.author === 'agent' && { sessionId: initiator.sessionId, callId: initiator.callId }),
+      connectionId: ConnectionIdSchema.parse(row.connection_id), modelKey: text(row.model_key),
+      currency: text(row.currency), costRef, metric: text(row.metric), quantity,
+      latencyMs: integer(row.latency_ms), createdAt: integer(row.created_at),
+    } satisfies GenerationCallFinishedEvent
+  })
+}
+
+/** 只在确认同一尝试已入账的用量写事务内清除待结算记录。 */
+export function acknowledgeCharge(db: SqliteSession, callRef: string): void {
+  if (hasPendingChargesTable(db)) db.run('DELETE FROM gen_task_pending_charges WHERE call_ref=?', [callRef])
 }
 
 function chargeRef(id: GenTaskId, attempt: number): string {

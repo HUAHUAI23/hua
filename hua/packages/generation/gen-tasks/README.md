@@ -4,6 +4,8 @@ Host 通过 ctx.genTasks 创建和查询本机生成任务。SQLite 记录提交
 
 `readTaskReservations(db, sessionId)` 从持久任务读取 queued、submitting、running、downloading 和 unknown 的估价及结算键。旧的 unknown 尝试在用户显式重试后仍占用额度，直到对应费用入账。
 
+TSK 在发布计费事件前把成功回执按提交尝试写入 `gen_task_pending_charges`。任务完成、下载失败或重试均不清除这条记录。用量服务确认入账后，在同一事务内清除它。
+
 状态提交后，`hua/task/updated` 发送当前任务 `GenTask` 和可选的前一状态 `GenTaskStatus`。任务进入 succeeded、failed、cancelled 或 unknown 时，随后以相同参数发送 `hua/task/settled`。
 
 轮询成功后，任务先保存下载信息。内联图片先经 MED 暂存和导入，SQLite 只记录媒体 ID。下载中断按轮询间隔退避，`downloadRetryLimit` 默认允许重试 3 次。重试耗尽后，显式 retry 复用已保存的结果。地址过期会停止下载，再次生成可能收费。内联结果若未能暂存，retry 会拒绝重提，以免重复收费。下载期间取消会中止导入，迟到的结果不会登记为任务资源。

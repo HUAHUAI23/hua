@@ -35,11 +35,11 @@ interface Snapshot {
   sessions: string
 }
 
-async function boot(fake: ReturnType<typeof provider>, saved?: Snapshot) {
+async function boot(fake: ReturnType<typeof provider>, saved?: Snapshot, budget = 1) {
   const ready = Promise.withResolvers<Agent | undefined>()
   if (saved) await copyFile(saved.database, join(saved.home, 'hua.db'))
   const { ctx, home } = await host({
-    director: true, sessionBudget: { USD: 1, CNY: 0 },
+    director: true, sessionBudget: { USD: budget, CNY: 0 },
     ...saved && { existingHome: saved.home },
     async mountTasks(ctx, home) {
       if (fake.download) vi.spyOn(ctx.mediaStore, 'importUrl').mockReturnValue(fake.download)
@@ -115,8 +115,8 @@ async function boot(fake: ReturnType<typeof provider>, saved?: Snapshot) {
   return { ctx, agent, ask, requests, invoke, generate, snapshot, notices, receipts, usage, expectRemaining }
 }
 
-async function scene(fake: ReturnType<typeof provider>) {
-  const env = await boot(fake)
+async function scene(fake: ReturnType<typeof provider>, budget = 1) {
+  const env = await boot(fake, undefined, budget)
   const { canvas } = env.ctx
   const { id } = canvas.create({ title: '恢复分镜' })
   canvas.bindSession(id, sessionId)
@@ -188,6 +188,41 @@ it('looks up an unconfirmed submission without sending the provider request agai
   recordUsage(after.ctx, charge)
   after.expectRemaining(0.969)
   expect(after.usage()).toMatchObject([{ costRef: 0.031, calls: 1 }])
+  expect(fake.submit).toHaveBeenCalledOnce()
+})
+
+it('keeps the successful attempt reserved across usage failures and settles it once after restart', async () => {
+  const fake = provider()
+  const before = await scene(fake, 0.042)
+  const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+  const { id: mediaObjectId } = await before.ctx.mediaStore.importStream(ReadableStream.from([bytes]), { purpose: 'generation_output' })
+  fake.submit.mockResolvedValue({
+    status: 'succeeded', outputs: [{ mediaObjectId }], usage: { images: 1, actualAmount: 0.042 },
+  })
+  before.ctx.huaDb.transaction(db => db.exec(`
+    CREATE TRIGGER fail_charge BEFORE INSERT ON usage_records WHEN NEW.cost_ref IS NOT NULL
+    BEGIN SELECT RAISE(ABORT, 'usage unavailable'); END`))
+  expect((await before.generate(before.a)).message.isError).toBe(false)
+  await vi.waitFor(() => { expect(before.receipts()).toEqual(['delivered']) })
+  await before.agent.whenIdle()
+  expect(before.ctx.genTasks.list()).toMatchObject([{ status: 'succeeded' }])
+  const [charge] = before.ctx.huaDb.read(db => tasks.readPendingCharges(db, sessionId))
+  assert.isDefined(charge)
+  expect(charge).toMatchObject({ costRef: 0.042, callRef: `generation:${charge.taskId}:1:charge` })
+  const denied = { error: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } }
+  expect(await before.generate(before.b)).toMatchObject(denied)
+  expect(before.usage()).toEqual([])
+  const saved = await before.snapshot()
+  await before.ctx.fiber.dispose()
+  const after = await boot(fake, saved, 0.042)
+  expect(await after.generate(before.b)).toMatchObject(denied)
+  expect(after.usage()).toEqual([])
+  after.ctx.huaDb.transaction(db => db.exec('DROP TRIGGER fail_charge'))
+  expect(await after.generate(before.b)).toMatchObject(denied)
+  expect(after.ctx.huaDb.read(db => tasks.readPendingCharges(db))).toEqual([])
+  expect(after.usage()).toMatchObject([{ costRef: 0.042, calls: 1 }])
+  recordUsage(after.ctx, charge)
+  expect(after.usage()).toMatchObject([{ costRef: 0.042, calls: 1 }])
   expect(fake.submit).toHaveBeenCalledOnce()
 })
 
