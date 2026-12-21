@@ -28,6 +28,8 @@ export class EntitlementCache {
   private value: VerifiedEntitlement | null = null
   private error: string | null = null
   private revision = 0
+  private pendingDeletion: AccountBinding | null = null
+  private unsaved = false
   private readonly now: () => number
   private readonly local: ReadonlySet<string>
 
@@ -58,7 +60,7 @@ export class EntitlementCache {
   /** 从当前绑定的磁盘记录恢复。没有已确认身份时不查询。 */
   async load(): Promise<void> {
     const binding = this.current()
-    if (!binding) return
+    if (!binding || this.unsaved) return
     const revision = ++this.revision
     let row
     try {
@@ -81,20 +83,23 @@ export class EntitlementCache {
 
   /** 先使旧请求和内存失效，再删除该绑定的权益与余额。清理失败由调用方处理。 */
   clear(): void {
-    const previous = this.binding
+    const previous = this.pendingDeletion ?? this.binding
     this.revision++
     this.binding = null
     this.value = null
+    this.unsaved = false
     this.error = null
     if (previous) {
+      this.pendingDeletion = previous
       this.options.db.transaction(tx => tx.run(
         `DELETE FROM cloud_cache WHERE ${scope} AND kind IN ('entitlement', 'balance')`, identity(previous)))
+      this.pendingDeletion = null
     }
   }
 
   private current(): AccountBinding | null {
     const binding = this.options.account.current()
-    if (binding !== this.binding) {
+    if (this.pendingDeletion || binding !== this.binding) {
       this.clear()
       this.binding = binding
     }
@@ -108,7 +113,7 @@ export class EntitlementCache {
     if (!active()) return
     this.revision++
     if (!value) {
-      this.error = invalid
+      this.error = this.unsaved ? unavailable : invalid
       return
     }
     this.value = value
@@ -122,8 +127,18 @@ export class EntitlementCache {
         ON CONFLICT(environment, subject, account_id, kind)
         DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at
       `, [uuidv7(), ...identity(binding), token, now, now]))
+      this.unsaved = false
     } catch {
+      this.unsaved = true
       this.error = unavailable
+      // 降档写入失败时，尽量避免下次启动恢复旧套餐。
+      try {
+        this.options.db.transaction(tx => tx.run(
+          `DELETE FROM cloud_cache WHERE ${scope} AND kind = 'entitlement'`, identity(binding)))
+      } catch {
+        // 磁盘仍不可写时仅使用本次内存值，保留缓存不可用错误。
+        return
+      }
     }
   }
 }
