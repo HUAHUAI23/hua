@@ -8,6 +8,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { CanvasId, EdgeId, NodeId, ProjectId } from '@hua/ids'
 import type {
   CanvasEdge,
+  CanvasSection,
   CanvasNode,
   EdgeInit,
   MediaSlotName,
@@ -21,6 +22,7 @@ import type {
 export type { InsertPlanResult } from '@hua/contracts'
 
 export * from './error.ts'
+export { collectSectionMemberIds, ensureSection } from './sections.ts'
 export { createFakePlanCanvas, type FakePlanCanvas } from './fake.ts'
 export { canvasProject, scopeProject } from './project.ts'
 
@@ -86,6 +88,13 @@ export type CanvasOp =
     readonly tempId?: string
     readonly title?: string
   }
+  | { readonly op: 'ensure_section'; readonly section: CanvasSection; readonly title: string; readonly tempId: string }
+  | ({
+    readonly op: 'insert_section_nodes'
+    /** Root nodes and groups, including those created earlier in this batch. */
+    readonly nodeIds: readonly NodeId[]
+    readonly memberTempIds?: readonly string[]
+  } & ({ readonly sectionId: NodeId } | { readonly sectionTempId: string }))
   | { readonly op: 'ungroup'; readonly groupId: NodeId }
   | { readonly op: 'move'; readonly detach?: boolean; readonly frames: Readonly<Record<string, NodeFrame>> }
   | { readonly op: 'replace_text_range'; readonly range: ReplaceTextRange }
@@ -116,7 +125,7 @@ export interface CanvasFilter {
 /** Successful atomic application of a batch of Canvas Operations. */
 export interface ApplyResult {
   readonly seq: number
-  /** Only caller-supplied temporary IDs are included. */
+  /** Caller-supplied temporary IDs, including existing groups resolved by ensure_section. */
   readonly created: Readonly<Record<string, NodeId>>
 }
 

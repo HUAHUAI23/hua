@@ -840,7 +840,12 @@ export function Surface({
     setSmall(view.zoom < 0.45)
   }, [])
   const [moving, setMoving] = useState(false)
-  const stopped = useCallback((_: unknown, view: { zoom: number }) => { setZoom(view.zoom); setMoving(false) }, [])
+  const stopped = useCallback((_: unknown, view: { zoom: number }) => {
+    // React Flow can deliver a deferred pan or zoom end after unmount.
+    if (activeCanvasRef.current !== canvasId) return
+    setZoom(view.zoom)
+    setMoving(false)
+  }, [canvasId])
   const toggleMap = useCallback(() => { setMapOpen(open => !open) }, [])
   const increaseZoom = useCallback(() => { void flow.current?.zoomIn() }, [])
   const decreaseZoom = useCallback(() => { void flow.current?.zoomOut() }, [])
