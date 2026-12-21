@@ -1,5 +1,6 @@
 /** Host 权益服务定义与可控的内存实现。 */
-import type {} from '@deepseek-ai/cordis'
+import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@hua/db'
 import type { EntitlementView } from './types.ts'
 
 export type { EntitlementView } from './types.ts'
@@ -144,4 +145,35 @@ export class FakeEntitlements implements Entitlements {
 
   /** 模拟退出或撤销。 */
   clear(): void { this.publish(emptyEntitlements) }
+}
+
+/** Host 权益插件，仅持有本机缓存。 */
+export const name = 'hua-entitlement'
+export const inject = ['huaDb']
+
+/** 权益模块的最高 SQLite 迁移版本。 */
+export const SCHEMA_VERSION = 1
+
+/** 注册本机缓存迁移，卸载插件时释放注册。 */
+export function apply(ctx: Context): void {
+  ctx.effect(() => ctx.huaDb.registerMigrations('entitlement', [{
+    version: SCHEMA_VERSION,
+    up: session => session.exec(`
+      CREATE TABLE cloud_cache (
+        id TEXT PRIMARY KEY NOT NULL,
+        environment TEXT NOT NULL CHECK (environment <> ''),
+        subject TEXT NOT NULL,
+        account_id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('entitlement', 'balance', 'catalog')),
+        payload TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        CHECK (
+          (kind = 'catalog' AND subject = '' AND account_id = '') OR
+          (kind <> 'catalog' AND subject <> '' AND account_id <> '')
+        ),
+        UNIQUE (environment, subject, account_id, kind)
+      ) STRICT
+    `),
+  }]), 'entitlement migrations')
 }
