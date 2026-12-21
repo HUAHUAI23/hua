@@ -5,7 +5,8 @@ import type {
   CallRef, Grant, GrantSource, Hold, Ledger, Model, Release, ReleaseReason, Reservation, Settlement, Usage,
 } from '../src/contracts/ledger.ts'
 import type { DomainEvent } from '../src/contracts/platform.ts'
-import { checked, FakePricing, measure } from './fake-pricing.ts'
+import { charge, checked } from '../src/pricing/quote.ts'
+import { FakePricing } from './fake-pricing.ts'
 
 type Account = { balance: bigint; version: bigint; transactions: Transaction[] }
 type Entry = {
@@ -155,11 +156,7 @@ export class FakeLedger implements Ledger<void> {
       const quantity = usage[metric as keyof Usage]
       if (quantity === undefined || checked(quantity) > limit) throw new Error('Usage outside reservation')
     }
-    const actual = { ...usage }
-    if (actual.input_tokens !== undefined && actual.cached_tokens !== undefined) {
-      actual.input_tokens -= checked(actual.cached_tokens)
-    }
-    const { H: C, items } = measure(entry.rules, actual)
+    const { H: C, items } = charge(entry.rules, usage)
     if (C > reservation.H) throw new Error('Excess charge')
     const account = this.account(accountId)
     const receipt: Settlement = { status: 'settled', transactionId: uuidv7(), C, releasedAmount: reservation.H - C }
