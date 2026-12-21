@@ -15,7 +15,7 @@ import {
   deviceIdSchema,
 } from './auth/contracts.ts'
 import { hashOpaqueToken } from './auth/crypto.ts'
-import { confirmationPage, invalidDevicePage, loginPage, smsPage } from './auth/html.ts'
+import { confirmationPage, invalidDevicePage, loginPage, sendScriptPolicy, smsPage } from './auth/html.ts'
 import type { AuthService } from './auth/service.ts'
 import type { RateLimiter } from './rate-limit.ts'
 
@@ -154,8 +154,11 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
 
   async function renderLogin(context: Context, userCode: string, failure?: 'password' | AuthError) {
     const language = context.req.header('Accept-Language')
-    if (!dependencies.sms || !dependencies.smsCaptchaPng) {
-      return loginPage(userCode, language, { sms: Boolean(dependencies.sms), failure })
+    if (!dependencies.sms) return loginPage(userCode, language, { sms: false, failure })
+    const loginPolicy = policy + '; ' + sendScriptPolicy
+    if (!dependencies.smsCaptchaPng) {
+      context.header('Content-Security-Policy', loginPolicy)
+      return loginPage(userCode, language, { sms: true, failure })
     }
     let image: Uint8Array
     try {
@@ -164,7 +167,7 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
       if (!(error instanceof Error)) throw error
       return loginPage(userCode, language, { sms: false, failure: failure ?? 'unavailable' })
     }
-    context.header('Content-Security-Policy', policy + '; img-src data:')
+    context.header('Content-Security-Policy', loginPolicy + '; img-src data:')
     return loginPage(userCode, language, { sms: true, failure, captchaPng: Buffer.from(image).toString('base64') })
   }
 

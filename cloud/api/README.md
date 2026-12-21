@@ -17,6 +17,10 @@ The role file at `~/.config/hua/E1.env` supplies `HUA_CLOUD_ENV=development`, `H
 
 `HUA_CLOUD_PUBLIC_URL` must use HTTPS, except for a loopback address during local development. The browser login accepts the test account created by the seeder and returns to the app through `hua://auth/callback`.
 
+## 浏览器授权
+
+启用短信后，发送表单通过浏览器校验才会锁定提交。失败页可重新发送，返回登录页也可重试。登录页的 CSP 仅允许与发送脚本摘要匹配的脚本。安装 Playwright 对应的 Chromium 后，`bun test test/sms-submit.test.ts` 验证慢发送期间重复点击和回车只产生一次请求，并检查验证码可输入。
+
 ## Database
 
 Apply the forward-only Drizzle migration before starting the API. Auth codes and refresh tokens are stored as SHA-256 digests. Device codes expire after ten minutes, callback codes expire after two minutes and can be consumed once, access tokens last one hour, and refresh tokens rotate with a 90-day lifetime.

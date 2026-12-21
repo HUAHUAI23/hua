@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { AuthError } from './errors.ts'
 
 const copy = {
@@ -14,6 +15,7 @@ const copy = {
     login: 'Sign in by SMS',
     register: 'Create an account',
     send: 'Send SMS code',
+    sending: 'Sending…',
     smsCode: 'Six-digit SMS code',
     registration: 'I confirm that I want to create a personal account.',
     restart: 'Request a new code or change sign-in method',
@@ -43,6 +45,7 @@ const copy = {
     login: '短信登录',
     register: '注册账号',
     send: '发送短信验证码',
+    sending: '发送中…',
     smsCode: '六位短信验证码',
     registration: '我确认要创建个人账号。',
     restart: '重新获取验证码或更换登录方式',
@@ -81,6 +84,23 @@ interface LoginOptions {
   captchaPng?: string
 }
 
+const sendScript = `const form = document.getElementById('send-sms')
+const send = form.querySelector('button')
+const label = send.textContent
+form.addEventListener('submit', event => {
+  if (send.disabled) return event.preventDefault()
+  send.disabled = true
+  send.textContent = send.dataset.sending
+})
+window.addEventListener('pageshow', event => {
+  if (!event.persisted) return
+  send.disabled = false
+  send.textContent = label
+})`
+
+/** Allow only the static submit handler on pages with the SMS form. */
+export const sendScriptPolicy = `script-src 'sha256-${createHash('sha256').update(sendScript).digest('base64')}'`
+
 /** Offer SMS only when a provider is configured. Keep the password form usable after either method fails. */
 export function loginPage(userCode: string, acceptLanguage: string | undefined, { sms, failure, captchaPng }: LoginOptions): string {
   const locale = language(acceptLanguage)
@@ -92,15 +112,16 @@ export function loginPage(userCode: string, acceptLanguage: string | undefined, 
     </form>`
   const message = typeof failure === 'string' ? `<p class="error" role="alert">${failure === 'password' ? locale.failed : locale.unavailable}</p>`
     : failure ? smsError(locale, failure, false) : ''
-  const methods = sms ? `<form method="post" action="/auth/sms/code">
+  const methods = sms ? `<form id="send-sms" method="post" action="/auth/sms/code">
       <input type="hidden" name="user_code" value="${userCode}">
       <label class="choice"><input type="radio" name="purpose" value="login" checked> ${locale.login}</label>
       <label class="choice"><input type="radio" name="purpose" value="register"> ${locale.register}</label>
       <label>${locale.phone}<input name="phone" type="tel" autocomplete="tel" placeholder="+86…" pattern="[+][1-9][0-9]{7,14}" required></label>
       ${captchaPng ? `<img alt="${locale.captcha}" src="data:image/png;base64,${captchaPng}">` : ''}
       <label>${locale.captcha}<input name="captcha" autocomplete="off" required></label>
-      <button type="submit">${locale.send}</button>
+      <button type="submit" data-sending="${locale.sending}">${locale.send}</button>
     </form>
+    <script>${sendScript}</script>
     <details${failure === 'password' ? ' open' : ''}><summary>${locale.passwordLogin}</summary>${password}</details>` : password
   return document(locale, locale.title, `<p>${locale.lead}</p>${deviceCode(locale, userCode)}${message}${methods}`)
 }
@@ -152,6 +173,7 @@ function document(locale: Locale, title: string, content: string): string {
     h1{font-size:24px;margin-top:0}label{display:block;margin:18px 0}
     input:not([type=radio],[type=checkbox],[type=hidden]){box-sizing:border-box;display:block;width:100%;padding:11px;margin-top:6px;border:1px solid #aaa;border-radius:8px;font:inherit}
     button{padding:11px 18px;border:0;border-radius:8px;background:#a74929;color:white;font:inherit;cursor:pointer}
+    button:disabled{background:#665e5b;cursor:wait}
     img{display:block;max-width:100%}details{border-top:1px solid #ddd;margin-top:24px;padding-top:18px}
     .choice{display:inline-block;margin:6px 12px 0 0}input{margin-left:0;accent-color:#a74929}
     summary,.choice{cursor:pointer}a,summary{color:#873a20}.error{color:#a21d2f}code{font-size:1.05em}
