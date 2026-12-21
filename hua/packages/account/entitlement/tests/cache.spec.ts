@@ -121,6 +121,32 @@ it('restores trusted disk data when a refresh starts during verification and goe
   expect(rows()[0]?.payload).toBe(studio)
 })
 
+it('keeps a failed refresh visible when trusted disk verification finishes later', async () => {
+  const { account, cache, database, instance, rows } = await setup()
+  account.bind(identity)
+  const studio = await sign()
+  await cache.beginRefresh()?.accept(studio)
+  const original = rows()
+  const restored = instance(database)
+  const unknown = await sign({}, 'unrecognized')
+
+  const loading = restored.load()
+  await restored.beginRefresh()?.accept(unknown)
+  expect(restored.getState()).toMatchObject({ plan: null, error: 'HUA_ENTITLEMENT_INVALID' })
+  await loading
+  expect(restored.getState()).toMatchObject({ state: 'valid', plan: 'studio', error: 'HUA_ENTITLEMENT_INVALID' })
+  expect(restored.allowsLocal('preview')).toBe(true)
+  expect(rows()).toEqual(original)
+
+  await restored.beginRefresh()?.accept(studio)
+  expect(restored.getState()).toMatchObject({ state: 'valid', plan: 'studio', error: null })
+
+  await restored.beginRefresh()?.accept(unknown)
+  restored.clear()
+  await restored.load()
+  expect(restored.getState()).toEqual(entitlement.emptyEntitlements)
+})
+
 it('discards both pending recovery and refresh on clear even before the binding changes', async () => {
   const { account, cache, database, instance, rows } = await setup()
   account.bind(identity)

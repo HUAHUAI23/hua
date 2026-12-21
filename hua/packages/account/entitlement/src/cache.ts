@@ -8,6 +8,7 @@ import { emptyEntitlements, type EntitlementView } from './types.ts'
 const invalid = 'HUA_ENTITLEMENT_INVALID'
 const unavailable = 'HUA_ENTITLEMENT_CACHE_UNAVAILABLE'
 const scope = 'environment = ? AND subject = ? AND account_id = ?'
+type Source = 'load' | 'refresh'
 
 function identity(binding: AccountBinding): string[] {
   return [binding.environment, binding.userId, binding.accountId]
@@ -26,10 +27,9 @@ export interface EntitlementCacheOptions {
 export class EntitlementCache {
   private binding: AccountBinding | null = null
   private value: VerifiedEntitlement | null = null
-  private error: string | null = null
+  private readonly errors: Record<Source, typeof invalid | typeof unavailable | null> = { load: null, refresh: null }
   private readonly revisions = { load: 0, refresh: 0 }
   private pendingDeletion: AccountBinding | null = null
-  private unsaved = false
   private readonly now: () => number
   private readonly local: ReadonlySet<string>
 
@@ -43,7 +43,7 @@ export class EntitlementCache {
     const base = { ...emptyEntitlements, offline }
     if (this.options.account.current() !== this.binding) return Object.freeze(base)
     const value = this.value
-    const error = this.error
+    const error = this.errors.refresh ?? this.errors.load
     if (!value) return Object.freeze({ ...base, state: error === invalid ? 'invalid' : 'empty', error })
     const state = entitlementState(value, this.now())
     if (state === 'invalid') return Object.freeze({ ...base, state, error: invalid })
@@ -57,7 +57,7 @@ export class EntitlementCache {
     return (view.state === 'valid' || view.state === 'grace') && this.local.has(feature) && view.features.includes(feature)
   }
 
-  /** 从当前绑定的磁盘记录恢复。没有已确认身份时不查询。 */
+  /** 从当前绑定的磁盘记录恢复，保留联网验签错误。没有已确认身份时不查询。 */
   async load(): Promise<void> {
     const binding = this.current()
     if (!binding || this.unsaved) return
@@ -67,7 +67,7 @@ export class EntitlementCache {
       row = this.options.db.read(tx => tx.get(
         `SELECT payload FROM cloud_cache WHERE ${scope} AND kind = 'entitlement'`, identity(binding)))
     } catch {
-      this.error = unavailable
+      this.errors.load = unavailable
       return
     }
     if (row) await this.accept(binding, 'load', revision, String(row.payload))
@@ -88,14 +88,18 @@ export class EntitlementCache {
     this.revisions.refresh++
     this.binding = null
     this.value = null
-    this.unsaved = false
-    this.error = null
+    this.errors.load = null
+    this.errors.refresh = null
     if (previous) {
       this.pendingDeletion = previous
       this.options.db.transaction(tx => tx.run(
         `DELETE FROM cloud_cache WHERE ${scope} AND kind IN ('entitlement', 'balance')`, identity(previous)))
       this.pendingDeletion = null
     }
+  }
+
+  private get unsaved(): boolean {
+    return this.errors.refresh === unavailable
   }
 
   private current(): AccountBinding | null {
@@ -107,18 +111,18 @@ export class EntitlementCache {
     return binding
   }
 
-  private async accept(binding: AccountBinding, source: 'load' | 'refresh', revision: number, token: string): Promise<void> {
+  private async accept(binding: AccountBinding, source: Source, revision: number, token: string): Promise<void> {
     const active = () => revision === this.revisions[source] && binding === this.options.account.current()
     if (!active()) return
     const value = await verifyEntitlement(token, binding, this.options.keysFor(binding.environment), this.now)
     if (!active()) return
     this.revisions[source]++
     if (!value) {
-      this.error = this.unsaved ? unavailable : invalid
+      if (!this.unsaved) this.errors[source] = invalid
       return
     }
     this.value = value
-    this.error = null
+    this.errors.load = null
     if (source === 'load') return
     // 即使写盘失败，仍在验签的磁盘旧值也不能覆盖已确认的降档。
     this.revisions.load++
@@ -130,10 +134,9 @@ export class EntitlementCache {
         ON CONFLICT(environment, subject, account_id, kind)
         DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at
       `, [uuidv7(), ...identity(binding), token, now, now]))
-      this.unsaved = false
+      this.errors.refresh = null
     } catch {
-      this.unsaved = true
-      this.error = unavailable
+      this.errors.refresh = unavailable
       // 降档写入失败时，尽量避免下次启动恢复旧套餐。
       try {
         this.options.db.transaction(tx => tx.run(
