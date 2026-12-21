@@ -592,3 +592,45 @@ it('does not publish or recover a revoked identity when /me rejects a rotated se
   expect(account.current()).toBeNull()
   expect(platform.stored).toBeNull()
 })
+
+it.each([true, false])('revokes a late browser exchange only after successful deletion (delete fails: %s)', async failDelete => {
+  const events: string[] = []
+  const platform = new FakePlatform(events)
+  platform.failDelete = failDelete
+  mockCloud(events)
+  const account = createAccount(platform)
+  await account.startSignIn()
+  const reply = Promise.withResolvers<Response>()
+  const exchange = vi.fn(async () => reply.promise)
+  vi.mocked(fetch).mockImplementationOnce(exchange)
+  platform.callback?.('single-use-code-with-at-least-32-bytes')
+  await vi.waitFor(() => { expect(exchange).toHaveBeenCalledOnce() })
+  const logout = account.signOut()
+  reply.resolve(Response.json(tokenSet))
+  if (failDelete) {
+    await expect(logout).rejects.toMatchObject({ code: 'HUA_ACCOUNT_KEYCHAIN_ERROR' })
+    expect(events).not.toContain('fetch:/v1/auth/logout')
+  } else {
+    await expect(logout).resolves.toMatchObject({ phase: 'signed-out' })
+    expect(events.slice(-2)).toEqual(['platform:delete', 'fetch:/v1/auth/logout'])
+  }
+  expect(events).not.toContain('platform:write')
+  expect(account.current()).toBeNull()
+})
+
+it.each(['keychain', 'protocol'])('does not replay a consumed refresh token after a %s failure', async failure => {
+  const events: string[] = []
+  const platform = new FakePlatform(events)
+  platform.stored = savedRecord(undefined, 'o'.repeat(48))
+  platform.failWrite = failure === 'keychain'
+  mockCloud(events)
+  if (failure === 'protocol') vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...tokenSet, refresh_token: null }))
+  const account = createAccount(platform)
+  await vi.waitFor(() => { expect(account.state()).toMatchObject({ phase: 'error', error: failure }) })
+  expect(account.current()).toBeNull()
+  expect(platform.stored).toBeNull()
+  if (failure === 'keychain') expect(events.slice(-2)).toEqual(['platform:delete', 'fetch:/v1/auth/logout'])
+  vi.mocked(fetch).mockClear()
+  await expect(account.retry()).resolves.toMatchObject({ phase: 'signed-out' })
+  expect(fetch).not.toHaveBeenCalled()
+})

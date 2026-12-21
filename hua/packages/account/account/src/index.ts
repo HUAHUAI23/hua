@@ -56,7 +56,7 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
     return this.send(cloudPaths[operation.name], { method: 'GET', headers: { Authorization: `Bearer ${this.accessToken}` } }, signal)
   })
   private accessToken: string | null = null
-  private attempt: { id: string; verifier: string; controller: AbortController; expiresAt: number; completion: Promise<void> } | null = null
+  private attempt: { id: string; verifier: string; controller: AbortController; expiresAt: number; completion: Promise<string | undefined> } | null = null
   private readonly listeners = new Set<(snapshot: AccountSnapshot) => void>()
   private closed = false
   private signingOut: Promise<AccountSnapshot> | null = null
@@ -113,7 +113,7 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
     const id = randomBytes(16).toString('hex')
     const controller = new AbortController()
     const signal = AbortSignal.any([controller.signal, this.lifecycleAbort.signal])
-    const attempt = { id, verifier, controller, expiresAt: Date.now() + 600_000, completion: Promise.resolve() }
+    const attempt = { id, verifier, controller, expiresAt: Date.now() + 600_000, completion: Promise.resolve<string | undefined>(undefined) }
     this.attempt = attempt
     try {
       const response = await this.requestJson('/v1/auth/device', {
@@ -171,7 +171,7 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
   private async endSession(): Promise<AccountSnapshot> {
     const attempt = this.attempt
     const rotated = await this.restoring?.completion
-    await attempt?.completion
+    const exchanged = await attempt?.completion
     if (this.attempt === attempt) this.attempt = null
     let token = rotated
     try {
@@ -186,6 +186,7 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
     }
     this.publish(signedOut())
     if (token) await this.revoke(token)
+    if (exchanged && exchanged !== token) await this.revoke(exchanged)
     return this.snapshot
   }
 
@@ -223,7 +224,7 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
     for (const listener of this.listeners) listener(snapshot)
   }
 
-  private async finishAuthorization(id: string, callback: Promise<string>): Promise<void> {
+  private async finishAuthorization(id: string, callback: Promise<string>): Promise<string | undefined> {
     const attempt = this.attempt
     if (attempt?.id !== id) return
     const cancelled = (): boolean => attempt.controller.signal.aborted || this.attempt !== attempt
@@ -251,12 +252,17 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
       const tokens = parseTokenSet(await this.requestJson('/v1/auth/token', {
         method: 'POST', body: JSON.stringify({ code, pkce_verifier: attempt.verifier, device_info: deviceInfo(this.deviceId) }),
       }, attempt.controller.signal))
-      if (cancelled()) { await this.revoke(tokens.refresh_token); return }
+      if (cancelled()) {
+        if (this.signingOut) return tokens.refresh_token
+        await this.revoke(tokens.refresh_token)
+        return
+      }
       try {
         await this.saveRecord(tokens.refresh_token, null)
         if (!cancelled()) await this.loadMe(tokens, null, attempt.controller.signal)
       } catch (error) {
-        if (!this.signingOut && (cancelled() || isKeychainError(error) || isExpiredToken(error))) await discard(tokens)
+        if (this.signingOut) return tokens.refresh_token
+        if (cancelled() || isKeychainError(error) || isExpiredToken(error)) await discard(tokens)
         throw error
       }
       if (cancelled() && !this.signingOut) await discard(tokens)
@@ -293,17 +299,17 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
         return
       }
       identity = record.identity
-      const tokens = parseTokenSet(await this.requestJson('/v1/auth/refresh', {
-        method: 'POST', body: JSON.stringify({ refresh_token: record.refreshToken }),
-      }, signal))
+      const tokens = await this.rotate(record.refreshToken, signal)
       if (signal.aborted) return tokens.refresh_token
+      this.cloud.goOffline()
       try { await this.saveRecord(tokens.refresh_token, identity) } catch (error) {
+        if (signal.aborted) return tokens.refresh_token
+        await this.deleteRefreshToken()
         if (signal.aborted) return tokens.refresh_token
         await this.revoke(tokens.refresh_token)
         throw error
       }
       if (signal.aborted) return
-      this.cloud.goOffline()
       await this.loadMe(tokens, identity, signal)
       if (!signal.aborted) diagnostic('account restore completed')
     } catch (error) {
@@ -326,6 +332,18 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
         return
       }
       this.publish({ ...signedOut(), phase: 'error', error: isProtocolError(error) ? 'protocol' : 'keychain' })
+    }
+  }
+
+  private async rotate(refreshToken: string, signal: AbortSignal): Promise<AccountTokens> {
+    try {
+      return parseTokenSet(await this.requestJson('/v1/auth/refresh', {
+        method: 'POST', body: JSON.stringify({ refresh_token: refreshToken }),
+      }, signal))
+    } catch (error) {
+      // A successful HTTP response can consume the old token even if its body is unusable.
+      if (!signal.aborted && isProtocolError(error)) await this.deleteRefreshToken()
+      throw error
     }
   }
 
