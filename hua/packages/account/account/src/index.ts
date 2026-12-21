@@ -15,6 +15,9 @@ export { AccountError, createFakeCloudAccess, type AccountBinding, type CloudAcc
 interface AccountTokens { readonly access_token: string; readonly expires_in: number; readonly refresh_token: string; readonly refresh_expires_in: number }
 interface MeResponse { readonly user: { readonly id: string; readonly display_name: string }; readonly account: { readonly id: string }; readonly membership: { readonly tier: string } }
 
+const rotationPending = JSON.stringify({ version: 1, state: 'rotation-pending' })
+type StoredRecord = RefreshRecord & { readonly encoded: string }
+
 /** Only the Desktop Main process can read or write the encrypted refresh-token record. */
 export interface AccountPlatform {
   readRefreshToken(): Promise<string | null>
@@ -303,7 +306,8 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
         return
       }
       identity = record.identity
-      const tokens = await this.rotate(record.refreshToken, signal)
+      const tokens = await this.rotate(record, signal)
+      if (!tokens) return record.refreshToken
       if (this.cancelled(signal)) return tokens.refresh_token
       this.cloud.goOffline()
       try { await this.saveRecord(tokens.refresh_token, identity) } catch (error) {
@@ -324,7 +328,10 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
           if (!this.cancelled(signal)) this.publish({ ...signedOut(), phase: 'error', error: 'keychain' })
           return
         }
-        if (!this.cancelled(signal)) this.publish(signedOut())
+        if (!this.cancelled(signal)) {
+          const restart = error instanceof AccountError && error.code === 'HUA_ACCOUNT_LOGIN_EXPIRED'
+          this.publish(restart ? { ...signedOut(), error: 'expired' } : signedOut())
+        }
         return
       }
       if (isNetworkError(error)) {
@@ -339,14 +346,22 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
     }
   }
 
-  private async rotate(refreshToken: string, signal: AbortSignal): Promise<AccountTokens> {
+  private async rotate(record: StoredRecord, signal: AbortSignal): Promise<AccountTokens | undefined> {
+    // A crash or a second storage failure after dispatch must leave no reusable old token.
+    await this.writeRecord(rotationPending)
+    if (this.cancelled(signal)) return
     try {
       return parseTokenSet(await this.requestJson('/v1/auth/refresh', {
-        method: 'POST', body: JSON.stringify({ refresh_token: refreshToken }),
+        method: 'POST', body: JSON.stringify({ refresh_token: record.refreshToken }),
       }, signal))
     } catch (error) {
-      // A successful HTTP response can consume the old token even if its body is unusable.
-      if (!this.cancelled(signal) && isProtocolError(error)) await this.deleteRefreshToken()
+      if (this.cancelled(signal)) return
+      if (error instanceof AccountError && error.code === 'HUA_ACCOUNT_UNAVAILABLE') {
+        if (!failedBeforeDelivery(error.cause)) {
+          throw new AccountError('HUA_ACCOUNT_LOGIN_EXPIRED', 'Refresh outcome unknown. Sign in again.', { cause: error })
+        }
+        await this.writeRecord(record.encoded)
+      } else if (isProtocolError(error)) await this.deleteRefreshToken()
       throw error
     }
   }
@@ -368,19 +383,27 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
       tier: me.membership.tier, login: null, error: null })
   }
 
-  private async readRecord(): Promise<RefreshRecord | null> {
+  private async readRecord(): Promise<StoredRecord | null> {
     let value: string | null
     try { value = await this.platform.readRefreshToken() } catch (error) { throw keychainError(error) }
     if (value === null) return null
+    if (value === rotationPending) {
+      await this.deleteRefreshToken()
+      return null
+    }
     // JSON syntax errors may include part of the decrypted record.
-    try { return decodeRecord(value, this.environment) } catch (_invalidRecord) {
+    try { return { ...decodeRecord(value, this.environment), encoded: value } } catch (_invalidRecord) {
       throw new AccountError('HUA_ACCOUNT_KEYCHAIN_ERROR', 'Invalid account secure record')
     }
   }
 
   private async saveRecord(refreshToken: string, identity: SavedIdentity | null): Promise<void> {
     const record: RefreshRecord = { version: 1, environment: this.environment, refreshToken, identity }
-    try { await this.platform.writeRefreshToken(JSON.stringify(record)) } catch (error) { throw keychainError(error) }
+    await this.writeRecord(JSON.stringify(record))
+  }
+
+  private async writeRecord(encoded: string): Promise<void> {
+    try { await this.platform.writeRefreshToken(encoded) } catch (error) { throw keychainError(error) }
   }
 
   private async deleteRefreshToken(): Promise<void> {
@@ -406,8 +429,17 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
     const timeout = AbortSignal.timeout(this.requestTimeoutMs)
     const requestSignal = signal === undefined ? timeout : AbortSignal.any([signal, timeout])
     try { return await fetch(new URL(path, this.apiBaseUrl), { ...init, headers, signal: requestSignal, redirect: 'error' }) }
-    catch (error) { throw new AccountError('HUA_ACCOUNT_UNAVAILABLE', 'Account service unavailable', { cause: error }) }
+    catch (error) { throw new AccountError('HUA_ACCOUNT_UNAVAILABLE', 'Account service unavailable', { cause: timeout.aborted ? timeout.reason : error }) }
   }
+}
+
+/** Only DNS and connection establishment failures rule out a committed rotation. */
+function failedBeforeDelivery(error: unknown): boolean {
+  if (error instanceof TypeError) return failedBeforeDelivery(error.cause)
+  if (error instanceof AggregateError) return error.errors.length > 0 && error.errors.every(failedBeforeDelivery)
+  if (!isRecord(error) || typeof error.code !== 'string') return false
+  return ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT'].includes(error.code)
+    || (error.syscall === 'connect' && ['ENETUNREACH', 'EHOSTUNREACH', 'ENETDOWN', 'ETIMEDOUT'].includes(error.code))
 }
 
 function diagnostic(message: string): void {

@@ -42,9 +42,8 @@ class FakePlatform implements AccountPlatform {
   }
 }
 
-function createAccount(platform: FakePlatform, apiBaseUrl = 'https://cloud.example.test') {
-  const context = new Context()
-  const account = new HuaAccountService(context, { apiBaseUrl, requestTimeoutMs: 1000 }, platform, deviceId)
+function createAccount(platform: FakePlatform, apiBaseUrl = 'https://cloud.example.test', context = new Context(), requestTimeoutMs = 1000) {
+  const account = new HuaAccountService(context, { apiBaseUrl, requestTimeoutMs }, platform, deviceId)
   onTestFinished(async () => { await context.fiber.dispose() })
   return account
 }
@@ -57,7 +56,9 @@ function mockCloud(events: string[], overrides: { offlineRefresh?: boolean; prof
       verify_url: 'https://cloud.example.test/auth/authorize', expires_in: 600,
     }, { status: 201 })
     if (url.pathname === '/v1/auth/token' || url.pathname === '/v1/auth/refresh') {
-      if (overrides.offlineRefresh && url.pathname.endsWith('/refresh')) throw new TypeError('offline')
+      if (overrides.offlineRefresh && url.pathname.endsWith('/refresh')) {
+        throw new TypeError('fetch failed', { cause: Object.assign(new Error('connect failed'), { code: 'ENETUNREACH', syscall: 'connect' }) })
+      }
       if (url.pathname.endsWith('/refresh')) {
         expect(new Headers(init?.headers).get('X-Hua-Device-Id')).toBe(deviceId)
       }
@@ -499,6 +500,8 @@ it.each(['rotated', 'offline'])('aborts a retry on sign-out and ignores its late
   })
   const retry = account.retry()
   const signal = await started.promise
+  expect(platform.stored).not.toContain(tokenSet.refresh_token)
+  events.length = 0
   const logout = account.signOut()
   const concurrent = account.signOut()
   try {
@@ -530,7 +533,11 @@ it.each(['rotation', 'binding', 'browser'])('serializes sign-out after an unfini
   const write = Promise.withResolvers<undefined>()
   const profileGate = Promise.withResolvers<undefined>()
   mockCloud(events, stage === 'rotation' ? {} : { profileGate: profileGate.promise })
-  if (stage === 'rotation') platform.writeGate = write.promise
+  if (stage === 'rotation') vi.mocked(fetch).mockImplementationOnce(async () => {
+    events.length = 0
+    platform.writeGate = write.promise
+    return Response.json(tokenSet)
+  })
   const account = createAccount(platform)
   try {
     if (stage === 'browser') {
@@ -622,9 +629,11 @@ it.each(['keychain', 'protocol'])('does not replay a consumed refresh token afte
   const events: string[] = []
   const platform = new FakePlatform(events)
   platform.stored = savedRecord(undefined, 'o'.repeat(48))
-  platform.failWrite = failure === 'keychain'
   mockCloud(events)
-  if (failure === 'protocol') vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...tokenSet, refresh_token: null }))
+  vi.mocked(fetch).mockImplementationOnce(async () => {
+    platform.failWrite = failure === 'keychain'
+    return Response.json(failure === 'protocol' ? { ...tokenSet, refresh_token: null } : tokenSet)
+  })
   const account = createAccount(platform)
   await vi.waitFor(() => { expect(account.state()).toMatchObject({ phase: 'error', error: failure }) })
   expect(account.current()).toBeNull()
@@ -633,4 +642,81 @@ it.each(['keychain', 'protocol'])('does not replay a consumed refresh token afte
   vi.mocked(fetch).mockClear()
   await expect(account.retry()).resolves.toMatchObject({ phase: 'signed-out' })
   expect(fetch).not.toHaveBeenCalled()
+})
+
+it.each(['timeout', 'connection reset', 'read failure', 'gateway error', 'write and delete failure'])('never replays a refresh after %s on retry or restart', async failure => {
+  const events: string[] = []
+  const platform = new FakePlatform(events)
+  const old = 'o'.repeat(48)
+  platform.stored = savedRecord(undefined, old)
+  mockCloud(events)
+  vi.mocked(fetch).mockImplementationOnce(async (_input, init) => {
+    if (failure === 'timeout') {
+      const signal = init?.signal
+      if (!signal) throw new Error('Expected a request deadline')
+      return new Promise<Response>((_resolve, reject) => {
+        signal.addEventListener('abort', () => { reject(new Error('response headers timed out')) }, { once: true })
+      })
+    }
+    if (failure === 'connection reset') throw new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } })
+    if (failure === 'read failure') throw new TypeError('fetch failed', { cause: { code: 'ENETUNREACH', syscall: 'read' } })
+    if (failure === 'gateway error') return new Response(null, { status: 504 })
+    platform.failWrite = true
+    platform.failDelete = true
+    return Response.json(tokenSet)
+  })
+  const context = new Context()
+  const account = createAccount(platform, identity.environment, context, 25)
+  const storageFailure = failure === 'write and delete failure'
+  const keychain = { phase: 'error', error: 'keychain' }
+  await vi.waitFor(() => {
+    expect(account.state()).toMatchObject(storageFailure ? keychain : { phase: 'signed-out', error: 'expired' })
+  })
+  expect(account.current()).toBeNull()
+  expect(vi.mocked(fetch).mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ refresh_token: old }))
+  if (failure === 'timeout') expect(vi.mocked(fetch).mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
+  if (storageFailure) {
+    expect(events.slice(-2)).toEqual(['platform:write', 'platform:delete'])
+    expect(platform.stored).not.toContain(old)
+    expect(platform.stored).not.toContain(tokenSet.refresh_token)
+  } else expect(platform.stored).toBeNull()
+
+  const expected = storageFailure ? keychain : { phase: 'signed-out' }
+  await expect(account.retry()).resolves.toMatchObject(expected)
+  await context.fiber.dispose()
+  const cold = createAccount(platform)
+  await vi.waitFor(() => { expect(cold.state()).toMatchObject(expected) })
+  expect(cold.current()).toBeNull()
+  platform.failWrite = false
+  platform.failDelete = false
+  await expect(cold.retry()).resolves.toMatchObject({ phase: 'signed-out' })
+  expect(platform.stored).toBeNull()
+  expect(fetch).toHaveBeenCalledOnce()
+})
+
+it('restores the saved binding when every connection attempt failed before delivery', async () => {
+  const platform = new FakePlatform([])
+  platform.stored = savedRecord()
+  mockCloud([])
+  vi.mocked(fetch).mockRejectedValueOnce(new TypeError('fetch failed', { cause: new AggregateError([
+    { code: 'ENOTFOUND' }, { code: 'ECONNREFUSED' }, { code: 'ETIMEDOUT', syscall: 'connect' },
+  ]) }))
+  const account = createAccount(platform)
+  await vi.waitFor(() => { expect(account.state().phase).toBe('offline') })
+  expect(account.current()).toMatchObject(identity)
+  expect(platform.stored).toBe(savedRecord())
+  await expect(account.retry()).resolves.toMatchObject({ phase: 'signed-in' })
+})
+
+it('does not dispatch a refresh when secure storage cannot replace the old record', async () => {
+  mockCloud([])
+  const platform = new FakePlatform([])
+  platform.stored = savedRecord()
+  platform.failWrite = true
+  const account = createAccount(platform)
+  await vi.waitFor(() => { expect(account.state()).toMatchObject({ phase: 'error', error: 'keychain' }) })
+  expect(fetch).not.toHaveBeenCalled()
+  expect(platform.stored).toBe(savedRecord())
+  platform.failWrite = false
+  await expect(account.retry()).resolves.toMatchObject({ phase: 'signed-in' })
 })
