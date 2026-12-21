@@ -69,6 +69,8 @@ export interface AuthRepository {
   createAuthorization(input: NewAuthorization): Promise<boolean>
   /** Finds a browser-entered code while keeping expired attempts available for typed errors. */
   findAuthorizationByUserCode(userCode: string): Promise<{ id: string; deviceId: string; status: string; expiresAt: Date } | null>
+  /** Expires a pending attempt on refusal. Returns false if the code is no longer pending or valid. */
+  expireAuthorization(userCode: string, now: Date): Promise<boolean>
   /** Atomically assigns the user and one-time callback-code digest to a pending attempt. */
   approveAuthorization(userCode: string, userId: string, codeHash: string, codeExpiresAt: Date, now: Date): Promise<boolean>
   /** Looks up the code and its PKCE challenge before the atomic consume step. */

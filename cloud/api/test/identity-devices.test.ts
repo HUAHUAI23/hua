@@ -2,8 +2,8 @@ import { expect, it } from 'bun:test'
 import { uuidv7 } from '@hua/ids'
 import { eq } from 'drizzle-orm'
 import { PostgresAuthRepository } from '../src/auth/postgres-repository.ts'
-import { accounts, authSessions, devices, passwordCredentials, users } from '../src/db/schema.ts'
-import { deviceContract } from './auth-contract.ts'
+import { accounts, authSessions, deviceAuthorizations, devices, passwordCredentials, users } from '../src/db/schema.ts'
+import { declineDevice, deviceContract } from './auth-contract.ts'
 import { createAuthApp } from './auth-fixture.ts'
 import { hasPostgres, upgrade, withDatabase } from './postgres.ts'
 
@@ -70,5 +70,7 @@ it.skipIf(!hasPostgres)('runs the device HTTP contract with PostgreSQL persisten
   await db.insert(accounts).values({ id: uuidv7(), ownerUserId: userId })
   await db.insert(passwordCredentials).values({ userId, passwordHash: 'test-password-hash' })
   const { app } = createAuthApp(new PostgresAuthRepository(db), new Date())
+  await declineDevice(app)
+  expect(await db.select().from(deviceAuthorizations)).toMatchObject([{ status: 'expired', userId: null, authorizationCodeHash: null }])
   await deviceContract(app)
 }))

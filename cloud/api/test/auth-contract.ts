@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { describe, expect, it } from 'bun:test'
 import type { DeviceInfo } from '../src/auth/contracts.ts'
 import { pkceS256 } from '../src/auth/crypto.ts'
@@ -127,6 +128,43 @@ export function authContract(name: string, setup: () => Pick<Hono, 'request'>) {
   })
 }
 
+export async function startBrowserLogin(app: Pick<Hono, 'request'>) {
+  const attempt = await app.request('/v1/auth/device', {
+    method: 'POST', headers: { ...clientHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pkce_challenge: pkceS256(verifier) }),
+  })
+  const { user_code } = accountSchemas.CreateDeviceAuthorizationResponse.parse(await attempt.json())
+  const post = (path: string, fields: Record<string, string>, Origin = 'https://cloud.example.test') => app.request(path, {
+    method: 'POST', headers: { Origin, 'Accept-Language': 'zh-CN' }, body: new URLSearchParams({ user_code, ...fields }),
+  })
+  const page = () => app.request('/auth/authorize?user_code=' + user_code)
+  return { user_code, post, page }
+}
+
+export async function declineDevice(app: Pick<Hono, 'request'>) {
+  const { user_code, post, page } = await startBrowserLogin(app)
+  const path = '/auth/deny'
+  expect((await post(path, {}, 'https://other.example.test')).status).toBe(403)
+  expect((await post(path, {})).status).toBe(401)
+  const login = await post('/auth/login', { username: 'test@example.com', password: 'correct-password' })
+  const cookie = login.headers.get('set-cookie')?.split(';')[0]
+  assert(cookie)
+  const headers = { Cookie: cookie, Origin: 'https://cloud.example.test', 'Accept-Language': 'zh-CN' }
+  const confirm = await app.request('/auth/authorize?user_code=' + user_code, { headers })
+  expect(await confirm.text()).toContain('formaction="/auth/deny">拒绝授权')
+  const submit = (url: string) => app.request(url, { method: 'POST', headers, body: new URLSearchParams({ user_code }) })
+  const denied = await submit(path)
+  expect(denied.status).toBe(200)
+  expect(denied.headers.has('location')).toBe(false)
+  expect(denied.headers.get('Content-Security-Policy')).not.toContain('hua:')
+  const html = await denied.text()
+  expect(html).toContain('请返回 Hua 桌面端')
+  expect(html).not.toContain('hua://')
+  expect((await submit(path)).status).toBe(410)
+  expect((await submit('/auth/authorize')).status).toBe(410)
+  expect((await page()).status).toBe(410)
+}
+
 export async function signIn(app: Pick<Hono, 'request'>, target = device) {
   const headers = { ...clientHeaders, 'X-Hua-Device-Id': target.device_id, 'Content-Type': 'application/json' }
   const deviceResponse = await app.request('/v1/auth/device', {
@@ -140,6 +178,9 @@ export async function signIn(app: Pick<Hono, 'request'>, target = device) {
 
   const loginPage = await app.request(`/auth/authorize?user_code=${authorization.user_code}`)
   expect(loginPage.status).toBe(200)
+  expect(loginPage.headers.get('Referrer-Policy')).toBe('same-origin')
+  expect(loginPage.headers.get('Cache-Control')).toBe('no-store')
+  expect(loginPage.headers.get('Content-Security-Policy')).not.toContain('hua:')
   expect(await loginPage.text()).toContain('Sign in to your Hua account')
 
   const loginResponse = await app.request('/auth/login', {
@@ -150,8 +191,14 @@ export async function signIn(app: Pick<Hono, 'request'>, target = device) {
     },
     body: new URLSearchParams({ username: 'test@example.com', password: 'correct-password', user_code: authorization.user_code }),
   })
+  return confirmAndExchange(app, authorization.user_code, loginResponse, target)
+}
+
+/** Both browser login methods must require a separate confirmation before a single PKCE exchange. */
+export async function confirmAndExchange(app: Pick<Hono, 'request'>, userCode: string, loginResponse: Response, target = device) {
+  const headers = { ...clientHeaders, 'X-Hua-Device-Id': target.device_id, 'Content-Type': 'application/json' }
   expect(loginResponse.status).toBe(303)
-  expect(loginResponse.headers.get('location')).toContain('/auth/authorize?user_code=')
+  expect(loginResponse.headers.get('location')).toBe(`/auth/authorize?user_code=${userCode}`)
   const cookieHeader = loginResponse.headers.get('set-cookie')
   if (!cookieHeader) throw new Error('Expected browser login session cookie')
   expect(cookieHeader).toContain('HttpOnly')
@@ -160,8 +207,13 @@ export async function signIn(app: Pick<Hono, 'request'>, target = device) {
   const cookie = cookieHeader.split(';', 1)[0]
   if (!cookie) throw new Error('Expected browser login session cookie value')
 
-  const consentPage = await app.request(`/auth/authorize?user_code=${authorization.user_code}`, { headers: { Cookie: cookie } })
-  expect(await consentPage.text()).toContain('Authorize this device?')
+  const consentPage = await app.request(`/auth/authorize?user_code=${userCode}`, { headers: { Cookie: cookie } })
+  expect(consentPage.headers.get('Referrer-Policy')).toBe('same-origin')
+  expect(consentPage.headers.get('Content-Security-Policy')).toContain("form-action 'self' hua:")
+  const consent = await consentPage.text()
+  expect(consent).toContain('Authorize this device?')
+  expect(consent).toContain(`name="user_code" value="${userCode}"`)
+  expect(consent).not.toContain('hua://')
   const consentResponse = await app.request('/auth/authorize', {
     method: 'POST',
     headers: {
@@ -169,7 +221,7 @@ export async function signIn(app: Pick<Hono, 'request'>, target = device) {
       Cookie: cookie,
       'Content-Type': 'application/x-www-form-urlencoded',
     },
-    body: new URLSearchParams({ user_code: authorization.user_code }),
+    body: new URLSearchParams({ user_code: userCode }),
   })
   expect(consentResponse.status).toBe(303)
   const callback = new URL(consentResponse.headers.get('location') ?? '')
