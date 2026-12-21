@@ -49,7 +49,7 @@ it('两个线程同时登记只有一个可派发，另一个取回同一运行'
   expect(database.read(db => db.all('SELECT id FROM chain_runs'))).toEqual([{ id: first.run.id }])
   expect(() => database.transaction(db => db.run(`INSERT INTO chain_runs
     SELECT ?, created_at, updated_at, scope_kind, scope_id, chain_key, idempotency_key, request_hash,
-      session_id, job_id, input_json, state, seq, total, completed, usage_json, outcome_json, error_code, stage, attempt
+      session_id, job_id, input_json, state, seq, total, completed, usage_json, outcome_json, error_code, stage, attempt, reserved_amount
     FROM chain_runs`, [uuidv7()]))).toThrow(/UNIQUE/)
 })
 

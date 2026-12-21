@@ -179,9 +179,16 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
   }
 
   function createTask(run: FlowRunView, nodeId: NodeId, input: NodeTaskInput, immediate: boolean): void {
-    store.recordInputs(run.id, nodeId, input.dependencies)
+    const reserved = store.recordInputs(run.id, nodeId, input.dependencies)
     let task: GenTask
     try {
+      if (reserved) {
+        const estimate = ctx.generation.estimate(ctx.generation.validate(input.request.draft))
+        if (estimate.currency.trim() !== reserved.currency || estimate.amount > reserved.amount) {
+          finish(run, nodeId, 'failed', 'HUA_FLOW_INPUT_CHANGED')
+          return
+        }
+      }
       const owner = taskOrigin(run.canvasId, nodeId, run.origin)
       task = ctx.genTasks.create({ ...input.request, origin: owner, idempotencyKey: `${run.id}:${nodeId}` })
     } catch (cause) {
@@ -261,9 +268,10 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
     run(canvasId, target, origin, approval) {
       const snapshot = ctx.canvas.read(canvasId)
       if (origin.author === 'plan') throw new FlowError('HUA_FLOW_TARGET_INVALID')
+      const flow = approval && typeof approval !== 'function' && 'estimates' in approval ? approval : undefined
       if ('nodeId' in target) {
         const { nodeId } = target
-        const prepared = typeof approval === 'function' ? undefined : approval
+        const prepared = approval && typeof approval !== 'function' && 'input' in approval ? approval : undefined
         let input = prepared ? approvedInput(ctx, snapshot, nodeId, prepared) : resolveNodeTaskInput(ctx, snapshot, nodeId)
         if (typeof approval === 'function') {
           if (typeof input === 'function') throw new FlowError('HUA_FLOW_TARGET_INVALID')
@@ -272,14 +280,14 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
           input = { ...input, request: { ...input.request, approvalDigest } }
         }
         prepared?.signal.throwIfAborted()
-        const id = store.start(canvasId, origin, target)
+        const id = store.start(canvasId, origin, target, flow)
         submit(store.status(id), nodeId, input)
         if (typeof input === 'function') publish(id)
         return status(id)
       }
-      if (approval) throw new FlowError('HUA_FLOW_TARGET_INVALID')
+      if (approval && !flow) throw new FlowError('HUA_FLOW_TARGET_INVALID')
       const plan = planGroup(snapshot, target.groupId, target.memberIds)
-      const id = store.start(canvasId, origin, { groupId: target.groupId, plan })
+      const id = store.start(canvasId, origin, { groupId: target.groupId, plan }, flow)
       publish(id)
       pump(id)
       return status(id)

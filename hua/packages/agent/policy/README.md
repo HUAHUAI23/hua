@@ -1,10 +1,14 @@
 # @hua/policy
 
-Host 加载 `@hua/policy` 时需要 `huaUsage`、`huaTools` 和 `approval`。插件提供 `huaSpendPolicy`，由 `@hua/agent-kit` 在调用工具前使用。spend 工具按经过 schema 校验的参数估价，再按实时设置和已入账用量决定放行、拒绝或通过 `ctx.approval.request()` 请求用户确认。agent-kit 会拒绝没有策略放行结论的 spend 调用。
+后台工具登记运行后，按会话、工具和原请求键接管派发中的预留。付费链按运行 ID 扣除已经入账的调用金额，终态释放剩余额度。未决的调用继续预留。
+
+Host 加载 `@hua/policy` 时需要 `huaDb`、`huaUsage`、`huaTools` 和 `approval`。插件提供 `huaSpendPolicy`，由 `@hua/agent-kit` 在调用工具前使用。spend 工具按经过 schema 校验的参数估价，再按实时设置、已入账用量和在途预留决定放行、拒绝或通过 `ctx.approval.request()` 请求用户确认。agent-kit 会拒绝没有策略放行结论的 spend 调用。
 
 审批请求的说明包括动作、目标、模型、估算金额、当前币种本会话已用金额和额度来源，供 interaction answerer 展示。每次策略请求和结果都会写入 `hua/approval` Session 事件，包含相同的调用 ID、估价、当前币种本会话已用金额（`sessionSpent`）和额度来源，以及预算决策与可用的用户结论。用户明确拒绝时返回 `HUA_POLICY_APPROVAL_DENIED` 并提示模型不要自动重试。用户批准后会重新读取完整的工具输入快照、估价、额度来源和会话用量。报价、输入或来源变化时拒绝派发，等待期间新增费用超预算时以 `HUA_POLICY_BUDGET_EXCEEDED` 拒绝，并在结果事件记录最终已用金额与预算决策。该事件用于恢复后的审计，不包含工具参数或凭据。
 
-`ctx.huaPolicy.evaluate(session, tool, estimate)` 按 `session.id` 查询最新用量，并读取 Host 设置中的三个实时字段。用量只包括已入账的费用，决策本身不预占或扣减额度。
+`ctx.huaPolicy.evaluate(session, tool, estimate)` 按 `session.id` 查询最新用量，并读取 Host 设置中的三个实时字段。查询本身不占用额度。自动放行与人工批准后的复核均在 Host 同一同步调用中检查已入账费用、在途预留和本次估价，并在放行前预留。审批事件的 `sessionSpent` 仍只表示已入账金额。
+
+派发中的估价按工具执行实例保留。TSK 创建任务的事务提交后，按会话、币种和调用 ID 逐项将预留交给持久任务。`flow_run` 接受时，Flows 随运行持久化逐节点预留，排队和等待派生的成员在工具返回及重启后仍占用预算。写审批记录失败或收到 `tools/result` 时只释放尚未交给流程或任务的临时预留。每次决策都从 SQLite 读取未入账的任务估价，重启后同样生效。未计费的失败、取消或跳过释放预留，成功回执入账前保留待结算金额，入账后只算实收，结果未知时继续预留。
 
 用户选择「本会话内同意同类操作」后，客户端通过同一条 `approval/request` 瀑布流通道（经 Gateway `$events/result`）返回 `'allowed-session'`。策略前置监听器仅对当前待审批的 spend 请求识别该结果并转换为 `'allowed-once'` 交回 `ApprovalService`，已转交或断开的投递会被 Gateway 忽略且无法结算审批；只有在该请求通过审批后复核且 `hua/approval` 结果事件成功写入后才调用 `ctx.huaPolicy.grant(session, tool)`。非 spend 审批收到 `'allowed-session'` 会由 `ApprovalService` 归并为 `'unavailable'`（默认拒绝）。取消、转交、断开、提交失败或超时不会留下授权。调用 `revoke(session, tool)` 撤销。恢复或派生的会话不继承授权。单次批准只对当次已估价的调用有效，不能写入同类授权。每次调用仍需重新估价，确认后再次核对报价和额度来源。
 
@@ -16,6 +20,6 @@ Host 加载 `@hua/policy` 时需要 `huaUsage`、`huaTools` 和 `approval`。插
 | --- | --- | --- |
 | `autonomy` | `ask_every_time` | 每次询问。`auto_within_budget` 在单次费用严格低于阈值时自动放行，`full_auto` 只受预算限制。 |
 | `singleCallThreshold` | 1 | 单次费用等于或高于阈值时，预算内自动档仍需审批。 |
-| `sessionBudget` | 10（也可按币种设置） | 会话预算按币种独立累加：仅累加与本次估价同币种的已入账费用并与该币种上限比较，其他币种费用不影响本次决策且不做汇率换算。已用尽或本次估价超过剩余额度时返回 `deny_budget` 和 `HUA_POLICY_BUDGET_EXCEEDED`。按币种配置时使用 `USD`、`CNY` 两个上限，未配置上限的币种按缺少配置拒绝放行。 |
+| `sessionBudget` | 10（也可按币种设置） | 会话预算按币种独立累加：仅累加与本次估价同币种的已入账费用、在途预留并与该币种上限比较，其他币种费用不影响本次决策且不做汇率换算。已用尽或本次估价超过剩余额度时返回 `deny_budget` 和 `HUA_POLICY_BUDGET_EXCEEDED`。按币种配置时使用 `USD`、`CNY` 两个上限，未配置上限的币种按缺少配置拒绝放行。 |
 
 单次阈值和预算使用估价币种，支持非负金额和最多六位小数。所有自主度和同类授权都遵守对应币种的预算上限。合计同币种各计量项的 `costRef`，同一组的 `byModel` 明细不重复计费。未计价的零费用行不影响预算。非零费用缺少币种或金额异常时抛出 `PolicyError`，未配置该币种预算上限时同样抛出 `PolicyError`，调用方须停止派发。

@@ -10,6 +10,7 @@
     { "path": "../../../../packages/interaction/user-approval" },
     { "path": "../../../../packages/util/error" },
     { "path": "../agent-kit" },
+    { "path": "../../canvas/flows" },
     { "path": "../../generation/generation" },
     { "path": "../../generation/usage" }
   ]

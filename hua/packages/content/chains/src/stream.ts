@@ -11,6 +11,7 @@ import { prepareChainRepair, type ChainContext } from './input.ts'
 import { reviewSources } from './production/review/evidence.ts'
 import { checkChainApproval, checkChainTokens, type ChainLimits, type ChainQuote, type ChainSpendPolicy } from './quote.ts'
 import { callLoggedChainModel, type ChainInputSnapshot, type ChainModelRequest } from './replay.ts'
+import type { PendingCall } from './stored-input.ts'
 import type { ChainRunId } from './requests.ts'
 
 /** 单次实际派发，供 Host 传给 @hua/usage 的 recordUsage。 */
@@ -34,6 +35,7 @@ export interface ChainModelBinding {
   readonly quote: ChainQuote
   readonly session: Session
   readonly policy: ChainSpendPolicy
+  readonly source?: ChainCallUsage['source']
   readonly recordUsage: (usage: ChainCallUsage) => void
   readonly preview?: (event: {
     readonly runId: ChainRunId
@@ -67,6 +69,7 @@ function amount(quote: ChainQuote, usage: ReturnType<typeof counters>): number {
 /** 同一工作项只有上次正常结束后才能发起修复，失败或未知结果不自动重发。 */
 export class ChainModelStream {
   readonly #responses = new Map<number, Response | undefined>()
+  readonly #pending = new Map<number, PendingCall>()
   readonly #metrics = { calls: 0, unknownCalls: 0, ...counters({ inputTokens: 0, outputTokens: 0 }) }
   #attempt = 1
   #blocked?: ChainError
@@ -97,6 +100,11 @@ export class ChainModelStream {
   get usage(): CostEstimate {
     const { quote } = this.binding
     return { currency: quote.price.currency, amount: amount(quote, this.#metrics), metrics: { ...this.#metrics } }
+  }
+
+  /** @returns 已收到用量但还未确认写账的各工作项最新快照。 */
+  get pending(): readonly PendingCall[] {
+    return [...this.#pending.values()]
   }
 
   /** 成功结算前关闭调用入口，拒绝把尚未结束的流作为候选。 */
@@ -147,6 +155,8 @@ export class ChainModelStream {
     this.#check()
     const assembler = new BlockAssembler()
     const started = Date.now()
+    const source = this.binding.source ?? (request.provider.startsWith('cloud/') ? 'cloud' : 'byok')
+    const modelKey = `${request.provider}/${request.model}`
     this.#attempt = Math.max(this.#attempt, attempt)
     this.#metrics.calls++
     this.#metrics.unknownCalls++
@@ -173,6 +183,12 @@ export class ChainModelStream {
             this.#metrics[key] += next[key] - (known?.[key] ?? 0)
           }
           known = next
+          const createdAt = Date.now()
+          this.#pending.set(unit, {
+            unit, attempt, source, modelKey, createdAt, latencyMs: createdAt - started,
+            quantity: next.inputTokens + next.outputTokens + next.cacheReadTokens + next.cacheWriteTokens,
+            costRef: amount(quote, next),
+          })
           if (next.inputTokens + next.cacheReadTokens + next.cacheWriteTokens > quote.limits.maxInputTokens
             || next.outputTokens > quote.limits.maxTokens) this.#blocked = new ChainError('HUA_CHAIN_BUDGET_EXCEEDED')
           this.progress(this.usage, this.#attempt)
@@ -240,14 +256,14 @@ export class ChainModelStream {
       })
     } finally {
       if (!known) this.#blocked = new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
+      const pending = this.#pending.get(unit)
       this.binding.recordUsage({
         callRef: `chain:${this.runId}:${unit}:${attempt}`, operation: 'llm', sessionId: session.id,
-        source: request.provider.startsWith('cloud/') ? 'cloud' : 'byok',
-        modelKey: `${request.provider}/${request.model}`, metric: 'token', currency: quote.price.currency,
-        quantity: known ? known.inputTokens + known.outputTokens + known.cacheReadTokens + known.cacheWriteTokens : 0,
-        ...(known && { costRef: amount(quote, known) }),
+        source, modelKey, metric: 'token', currency: quote.price.currency,
+        quantity: pending?.quantity ?? 0, ...(pending && { costRef: pending.costRef }),
         latencyMs: Date.now() - started, outcome: signal.aborted ? 'cancelled' : outcome,
       })
+      this.#pending.delete(unit)
     }
   }
 

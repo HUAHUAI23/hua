@@ -35,7 +35,7 @@ it('重启重放迁移，重置覆盖保留墓碑，备份只包含提示词和�
   expect(restored.promptPacks.list('writing.screenplay', 'en').find(m => m.key === 'continuity'))
     .toMatchObject({ source: 'default', rev: 2 })
   reopened.read(db => {
-    expect(db.all("SELECT version FROM hua_migrations WHERE module = 'chains' ORDER BY version")).toEqual([{ version: 1 }, { version: 2 }])
+    expect(db.all("SELECT version FROM hua_migrations WHERE module = 'chains' ORDER BY version")).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }])
     const deleted = db.get('SELECT id, deleted_at FROM prompt_modules')!
     expect(deleted.deleted_at).toEqual(expect.any(Number))
     expect(db.all('SELECT entity_type, entity_id, rev, op FROM cloud_outbox ORDER BY rowid')).toEqual([

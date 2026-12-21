@@ -131,7 +131,7 @@ export function createReferenceVision(
       try {
         const decision = host.huaPolicy.evaluate(session, 'reference_analyze', {
           amount, currency: budget.currency, metrics: { frames },
-        })
+        }, key)
         if (decision.kind === 'deny_budget') throw new Error('会话剩余额度不足')
       } catch (cause) {
         throw new ReferenceVideoError('HUA_REF_APPROVAL_REQUIRED', { cause })
