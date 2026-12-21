@@ -1,0 +1,1711 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Hua AI gateway",
+    "version": "1.0.0"
+  },
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "paths": {
+    "/v1/chat/completions": {
+      "post": {
+        "operationId": "streamChat",
+        "summary": "Stream once per account and key. Replay returns 409 with the original call status.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientPlatform"
+          },
+          {
+            "$ref": "#/components/parameters/ClientVersion"
+          },
+          {
+            "$ref": "#/components/parameters/ClientDeviceId"
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Each data event contains one ChatChunk. Success ends with data: [DONE]. On early EOF query by key, never resend.",
+            "headers": {
+              "X-Hua-Call-Id": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                }
+              }
+            },
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "x-event-schema": {
+                  "$ref": "#/components/schemas/ChatChunk"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "HUA_GW_INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "HUA_GW_AUTH_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "HUA_GW_INSUFFICIENT_CREDITS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "HUA_GW_NOT_ENTITLED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "HUA_GW_KEY_CONFLICT | HUA_GW_STREAM_NOT_REPLAYABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "HUA_GW_RATE_LIMITED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying with the original key.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "HUA_GW_UPSTREAM_REJECTED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "HUA_GW_ADMISSION_UNAVAILABLE | HUA_GW_PRICE_UNAVAILABLE | HUA_GW_NO_CHANNEL | HUA_GW_OUTCOME_UNKNOWN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying with the original key.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/chat/calls/{key}": {
+      "get": {
+        "operationId": "getChatCall",
+        "summary": "Read the original call and billing without replaying content.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientPlatform"
+          },
+          {
+            "$ref": "#/components/parameters/ClientVersion"
+          },
+          {
+            "$ref": "#/components/parameters/ClientDeviceId"
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ChatCall",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatCall"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "HUA_GW_INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "HUA_GW_AUTH_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "HUA_GW_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/media/inputs": {
+      "post": {
+        "operationId": "prepareMediaInput",
+        "summary": "Sign or renew an unchanged upload slot without reserving credits.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientPlatform"
+          },
+          {
+            "$ref": "#/components/parameters/ClientVersion"
+          },
+          {
+            "$ref": "#/components/parameters/ClientDeviceId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaInputRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "MediaInput",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaInput"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "HUA_GW_INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "HUA_GW_AUTH_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "HUA_GW_NOT_ENTITLED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "HUA_GW_KEY_CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "HUA_GW_INPUT_TOO_LARGE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "HUA_GW_RATE_LIMITED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying with the original key.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "HUA_GW_ADMISSION_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying with the original key.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/media/tasks": {
+      "post": {
+        "operationId": "submitMediaTask",
+        "summary": "Idempotency-Key must equal client_task_id. Identical retries return the latest snapshot.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientPlatform"
+          },
+          {
+            "$ref": "#/components/parameters/ClientVersion"
+          },
+          {
+            "$ref": "#/components/parameters/ClientDeviceId"
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaTaskRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "MediaTask",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaTask"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "HUA_GW_INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "HUA_GW_AUTH_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "HUA_GW_INSUFFICIENT_CREDITS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "HUA_GW_NOT_ENTITLED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "HUA_GW_KEY_CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "HUA_GW_EXPIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "HUA_GW_INPUT_TOO_LARGE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "HUA_GW_RATE_LIMITED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying with the original key.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "HUA_GW_UPSTREAM_REJECTED | HUA_GW_DELIVERY_FAILED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "HUA_GW_ADMISSION_UNAVAILABLE | HUA_GW_PRICE_UNAVAILABLE | HUA_GW_NO_CHANNEL | HUA_GW_OUTCOME_UNKNOWN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying with the original key.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/media/tasks/by-key/{client_task_id}": {
+      "get": {
+        "operationId": "getMediaTaskByKey",
+        "summary": "Recover a lost 202 without reserving or submitting. Missing and other-account keys both return 404.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientPlatform"
+          },
+          {
+            "$ref": "#/components/parameters/ClientVersion"
+          },
+          {
+            "$ref": "#/components/parameters/ClientDeviceId"
+          },
+          {
+            "name": "client_task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "MediaTask",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaTask"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "HUA_GW_INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "HUA_GW_AUTH_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "HUA_GW_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/media/tasks/{id}": {
+      "get": {
+        "operationId": "getMediaTask",
+        "summary": "Poll by recovered ID. Expired outputs retain metadata without download URLs.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientPlatform"
+          },
+          {
+            "$ref": "#/components/parameters/ClientVersion"
+          },
+          {
+            "$ref": "#/components/parameters/ClientDeviceId"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "MediaTask",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaTask"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "HUA_GW_INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "HUA_GW_AUTH_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "HUA_GW_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/media/tasks/{id}/cancel": {
+      "post": {
+        "operationId": "cancelMediaTask",
+        "summary": "Request cancellation once (202) or return the existing terminal snapshot (200).",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientPlatform"
+          },
+          {
+            "$ref": "#/components/parameters/ClientVersion"
+          },
+          {
+            "$ref": "#/components/parameters/ClientDeviceId"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "MediaTask",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaTask"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "MediaTask",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaTask"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "HUA_GW_INVALID_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "HUA_GW_AUTH_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "HUA_GW_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "ClientPlatform": {
+        "name": "X-Client-Platform",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "enum": [
+            "macos",
+            "windows",
+            "linux"
+          ]
+        }
+      },
+      "ClientVersion": {
+        "name": "X-Client-Version",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "ClientDeviceId": {
+        "name": "X-Hua-Device-Id",
+        "in": "header",
+        "required": true,
+        "description": "Stable local UUIDv7 from the desktop database, retained before and after account authorization.",
+        "schema": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        }
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
+    "schemas": {
+      "ChatRequest": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "minLength": 1
+          },
+          "messages": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "system",
+                    "developer",
+                    "user",
+                    "assistant",
+                    "tool"
+                  ]
+                },
+                "content": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "additionalProperties": {}
+                      }
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "tool_call_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "tool_calls": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {}
+                  }
+                }
+              },
+              "required": [
+                "role",
+                "content"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "stream": {
+            "type": "boolean",
+            "const": true
+          },
+          "max_tokens": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "temperature": {
+            "type": "number"
+          },
+          "top_p": {
+            "type": "number"
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {}
+            }
+          },
+          "tool_choice": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              }
+            ]
+          },
+          "stream_options": {
+            "type": "object",
+            "properties": {
+              "include_usage": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "include_usage"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "model",
+          "messages",
+          "stream",
+          "max_tokens"
+        ],
+        "additionalProperties": false
+      },
+      "ChatChunk": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "object": {
+            "type": "string",
+            "const": "chat.completion.chunk"
+          },
+          "created": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1
+          },
+          "choices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "index": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "finish_reason": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "delta": {
+                  "type": "object",
+                  "properties": {
+                    "role": {
+                      "type": "string",
+                      "const": "assistant"
+                    },
+                    "content": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "tool_calls": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "additionalProperties": {}
+                      }
+                    }
+                  }
+                }
+              },
+              "required": [
+                "index",
+                "finish_reason",
+                "delta"
+              ]
+            }
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "prompt_tokens": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "completion_tokens": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "total_tokens": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "prompt_tokens",
+                  "completion_tokens",
+                  "total_tokens"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "object",
+          "created",
+          "model",
+          "choices"
+        ]
+      },
+      "ChatCall": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "billing": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "held_amount": {
+                    "type": "string",
+                    "maxLength": 19,
+                    "pattern": "^(0|[1-9][0-9]*)$",
+                    "description": "Decimal integer up to 9223372036854775807"
+                  },
+                  "price_version": {
+                    "type": "string",
+                    "maxLength": 19,
+                    "pattern": "^[1-9][0-9]*$",
+                    "description": "Decimal integer up to 9223372036854775807"
+                  },
+                  "state": {
+                    "type": "string",
+                    "const": "held"
+                  },
+                  "charged_amount": {
+                    "type": "null"
+                  },
+                  "usage": {
+                    "type": "null"
+                  }
+                },
+                "required": [
+                  "held_amount",
+                  "price_version",
+                  "state",
+                  "charged_amount",
+                  "usage"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "held_amount": {
+                    "type": "string",
+                    "maxLength": 19,
+                    "pattern": "^(0|[1-9][0-9]*)$",
+                    "description": "Decimal integer up to 9223372036854775807"
+                  },
+                  "price_version": {
+                    "type": "string",
+                    "maxLength": 19,
+                    "pattern": "^[1-9][0-9]*$",
+                    "description": "Decimal integer up to 9223372036854775807"
+                  },
+                  "state": {
+                    "type": "string",
+                    "const": "settled"
+                  },
+                  "charged_amount": {
+                    "type": "string",
+                    "maxLength": 19,
+                    "pattern": "^(0|[1-9][0-9]*)$",
+                    "description": "Decimal integer up to 9223372036854775807"
+                  },
+                  "usage": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "input_tokens": {
+                            "type": "string",
+                            "maxLength": 19,
+                            "pattern": "^(0|[1-9][0-9]*)$",
+                            "description": "Decimal integer up to 9223372036854775807"
+                          },
+                          "cached_tokens": {
+                            "type": "string",
+                            "maxLength": 19,
+                            "pattern": "^(0|[1-9][0-9]*)$",
+                            "description": "Decimal integer up to 9223372036854775807"
+                          },
+                          "output_tokens": {
+                            "type": "string",
+                            "maxLength": 19,
+                            "pattern": "^(0|[1-9][0-9]*)$",
+                            "description": "Decimal integer up to 9223372036854775807"
+                          }
+                        },
+                        "required": [
+                          "input_tokens",
+                          "cached_tokens",
+                          "output_tokens"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "images": {
+                            "type": "string",
+                            "maxLength": 19,
+                            "pattern": "^(0|[1-9][0-9]*)$",
+                            "description": "Decimal integer up to 9223372036854775807"
+                          }
+                        },
+                        "required": [
+                          "images"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "milliseconds": {
+                            "type": "string",
+                            "maxLength": 19,
+                            "pattern": "^(0|[1-9][0-9]*)$",
+                            "description": "Decimal integer up to 9223372036854775807"
+                          }
+                        },
+                        "required": [
+                          "milliseconds"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "held_amount",
+                  "price_version",
+                  "state",
+                  "charged_amount",
+                  "usage"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "held_amount": {
+                    "type": "string",
+                    "maxLength": 19,
+                    "pattern": "^(0|[1-9][0-9]*)$",
+                    "description": "Decimal integer up to 9223372036854775807"
+                  },
+                  "price_version": {
+                    "type": "string",
+                    "maxLength": 19,
+                    "pattern": "^[1-9][0-9]*$",
+                    "description": "Decimal integer up to 9223372036854775807"
+                  },
+                  "state": {
+                    "type": "string",
+                    "const": "released"
+                  },
+                  "charged_amount": {
+                    "type": "string",
+                    "const": "0"
+                  },
+                  "usage": {
+                    "type": "null"
+                  }
+                },
+                "required": [
+                  "held_amount",
+                  "price_version",
+                  "state",
+                  "charged_amount",
+                  "usage"
+                ]
+              }
+            ]
+          },
+          "error_code": {
+            "type": "string",
+            "enum": [
+              "HUA_GW_INVALID_REQUEST",
+              "HUA_GW_AUTH_REQUIRED",
+              "HUA_GW_INSUFFICIENT_CREDITS",
+              "HUA_GW_NOT_ENTITLED",
+              "HUA_GW_NOT_FOUND",
+              "HUA_GW_KEY_CONFLICT",
+              "HUA_GW_STREAM_NOT_REPLAYABLE",
+              "HUA_GW_EXPIRED",
+              "HUA_GW_INPUT_TOO_LARGE",
+              "HUA_GW_RATE_LIMITED",
+              "HUA_GW_UPSTREAM_REJECTED",
+              "HUA_GW_DELIVERY_FAILED",
+              "HUA_GW_ADMISSION_UNAVAILABLE",
+              "HUA_GW_PRICE_UNAVAILABLE",
+              "HUA_GW_NO_CHANNEL",
+              "HUA_GW_OUTCOME_UNKNOWN"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "held",
+              "submitting",
+              "reconciling",
+              "succeeded",
+              "failed",
+              "streaming",
+              "interrupted"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "billing",
+          "status"
+        ]
+      },
+      "MediaInputRequest": {
+        "type": "object",
+        "properties": {
+          "client_task_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video"
+            ]
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1
+          },
+          "slot": {
+            "type": "string",
+            "minLength": 1
+          },
+          "mime": {
+            "type": "string",
+            "minLength": 1
+          },
+          "bytes": {
+            "type": "string",
+            "maxLength": 19,
+            "pattern": "^[1-9][0-9]*$",
+            "description": "Decimal integer up to 9223372036854775807"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "client_task_id",
+          "kind",
+          "model",
+          "slot",
+          "mime",
+          "bytes",
+          "sha256"
+        ],
+        "additionalProperties": false
+      },
+      "MediaInput": {
+        "type": "object",
+        "properties": {
+          "input_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "put_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          }
+        },
+        "required": [
+          "input_id",
+          "put_url",
+          "expires_at"
+        ]
+      },
+      "MediaTaskRequest": {
+        "type": "object",
+        "properties": {
+          "client_task_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video"
+            ]
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1
+          },
+          "params": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {},
+            "description": "Model-specific generation parameters. No external input URLs."
+          },
+          "inputs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            "description": "Ordered, verified input IDs for this account and client_task_id."
+          }
+        },
+        "required": [
+          "client_task_id",
+          "kind",
+          "model",
+          "params",
+          "inputs"
+        ],
+        "additionalProperties": false
+      },
+      "MediaTask": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "billing": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "held_amount": {
+                    "type": "string",
+                    "maxLength": 19,
+                    "pattern": "^(0|[1-9][0-9]*)$",
+                    "description": "Decimal integer up to 9223372036854775807"
+                  },
+                  "price_version": {
+                    "type": "string",
+                    "maxLength": 19,
+                    "pattern": "^[1-9][0-9]*$",
+                    "description": "Decimal integer up to 9223372036854775807"
+                  },
+                  "state": {
+                    "type": "string",
+                    "const": "held"
+                  },
+                  "charged_amount": {
+                    "type": "null"
+                  },
+                  "usage": {
+                    "type": "null"
+                  }
+                },
+                "required": [
+                  "held_amount",
+                  "price_version",
+                  "state",
+                  "charged_amount",
+                  "usage"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "held_amount": {
+                    "type": "string",
+                    "maxLength": 19,
+                    "pattern": "^(0|[1-9][0-9]*)$",
+                    "description": "Decimal integer up to 9223372036854775807"
+                  },
+                  "price_version": {
+                    "type": "string",
+                    "maxLength": 19,
+                    "pattern": "^[1-9][0-9]*$",
+                    "description": "Decimal integer up to 9223372036854775807"
+                  },
+                  "state": {
+                    "type": "string",
+                    "const": "settled"
+                  },
+                  "charged_amount": {
+                    "type": "string",
+                    "maxLength": 19,
+                    "pattern": "^(0|[1-9][0-9]*)$",
+                    "description": "Decimal integer up to 9223372036854775807"
+                  },
+                  "usage": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "input_tokens": {
+                            "type": "string",
+                            "maxLength": 19,
+                            "pattern": "^(0|[1-9][0-9]*)$",
+                            "description": "Decimal integer up to 9223372036854775807"
+                          },
+                          "cached_tokens": {
+                            "type": "string",
+                            "maxLength": 19,
+                            "pattern": "^(0|[1-9][0-9]*)$",
+                            "description": "Decimal integer up to 9223372036854775807"
+                          },
+                          "output_tokens": {
+                            "type": "string",
+                            "maxLength": 19,
+                            "pattern": "^(0|[1-9][0-9]*)$",
+                            "description": "Decimal integer up to 9223372036854775807"
+                          }
+                        },
+                        "required": [
+                          "input_tokens",
+                          "cached_tokens",
+                          "output_tokens"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "images": {
+                            "type": "string",
+                            "maxLength": 19,
+                            "pattern": "^(0|[1-9][0-9]*)$",
+                            "description": "Decimal integer up to 9223372036854775807"
+                          }
+                        },
+                        "required": [
+                          "images"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "milliseconds": {
+                            "type": "string",
+                            "maxLength": 19,
+                            "pattern": "^(0|[1-9][0-9]*)$",
+                            "description": "Decimal integer up to 9223372036854775807"
+                          }
+                        },
+                        "required": [
+                          "milliseconds"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "held_amount",
+                  "price_version",
+                  "state",
+                  "charged_amount",
+                  "usage"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "held_amount": {
+                    "type": "string",
+                    "maxLength": 19,
+                    "pattern": "^(0|[1-9][0-9]*)$",
+                    "description": "Decimal integer up to 9223372036854775807"
+                  },
+                  "price_version": {
+                    "type": "string",
+                    "maxLength": 19,
+                    "pattern": "^[1-9][0-9]*$",
+                    "description": "Decimal integer up to 9223372036854775807"
+                  },
+                  "state": {
+                    "type": "string",
+                    "const": "released"
+                  },
+                  "charged_amount": {
+                    "type": "string",
+                    "const": "0"
+                  },
+                  "usage": {
+                    "type": "null"
+                  }
+                },
+                "required": [
+                  "held_amount",
+                  "price_version",
+                  "state",
+                  "charged_amount",
+                  "usage"
+                ]
+              }
+            ]
+          },
+          "error_code": {
+            "type": "string",
+            "enum": [
+              "HUA_GW_INVALID_REQUEST",
+              "HUA_GW_AUTH_REQUIRED",
+              "HUA_GW_INSUFFICIENT_CREDITS",
+              "HUA_GW_NOT_ENTITLED",
+              "HUA_GW_NOT_FOUND",
+              "HUA_GW_KEY_CONFLICT",
+              "HUA_GW_STREAM_NOT_REPLAYABLE",
+              "HUA_GW_EXPIRED",
+              "HUA_GW_INPUT_TOO_LARGE",
+              "HUA_GW_RATE_LIMITED",
+              "HUA_GW_UPSTREAM_REJECTED",
+              "HUA_GW_DELIVERY_FAILED",
+              "HUA_GW_ADMISSION_UNAVAILABLE",
+              "HUA_GW_PRICE_UNAVAILABLE",
+              "HUA_GW_NO_CHANNEL",
+              "HUA_GW_OUTCOME_UNKNOWN"
+            ]
+          },
+          "client_task_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video"
+            ]
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "held",
+              "submitting",
+              "reconciling",
+              "succeeded",
+              "failed",
+              "running",
+              "transferring",
+              "cancelled"
+            ]
+          },
+          "outputs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "mime": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "bytes": {
+                  "type": "string",
+                  "maxLength": 19,
+                  "pattern": "^[1-9][0-9]*$",
+                  "description": "Decimal integer up to 9223372036854775807"
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "expires_at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                },
+                "download_url": {
+                  "type": "string",
+                  "format": "uri"
+                }
+              },
+              "required": [
+                "mime",
+                "bytes",
+                "sha256",
+                "expires_at"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "billing",
+          "client_task_id",
+          "kind",
+          "model",
+          "status",
+          "outputs"
+        ]
+      },
+      "GatewayError": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "HUA_GW_INVALID_REQUEST",
+              "HUA_GW_AUTH_REQUIRED",
+              "HUA_GW_INSUFFICIENT_CREDITS",
+              "HUA_GW_NOT_ENTITLED",
+              "HUA_GW_NOT_FOUND",
+              "HUA_GW_KEY_CONFLICT",
+              "HUA_GW_STREAM_NOT_REPLAYABLE",
+              "HUA_GW_EXPIRED",
+              "HUA_GW_INPUT_TOO_LARGE",
+              "HUA_GW_RATE_LIMITED",
+              "HUA_GW_UPSTREAM_REJECTED",
+              "HUA_GW_DELIVERY_FAILED",
+              "HUA_GW_ADMISSION_UNAVAILABLE",
+              "HUA_GW_PRICE_UNAVAILABLE",
+              "HUA_GW_NO_CHANNEL",
+              "HUA_GW_OUTCOME_UNKNOWN"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1
+          },
+          "retryable": {
+            "type": "boolean"
+          },
+          "details": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "status": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "held",
+                      "submitting",
+                      "reconciling",
+                      "succeeded",
+                      "failed",
+                      "streaming",
+                      "interrupted"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "held",
+                      "submitting",
+                      "reconciling",
+                      "succeeded",
+                      "failed",
+                      "running",
+                      "transferring",
+                      "cancelled"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "retryable"
+        ]
+      }
+    }
+  }
+}
