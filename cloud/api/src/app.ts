@@ -32,6 +32,8 @@ function isForm(context: Context) {
 export interface ApiDependencies {
   readonly auth: AuthService
   readonly sms?: Pick<SmsService, 'send' | 'verify'>
+  /** Optional image issued by the same provider that verifies the answer for this IP. */
+  readonly smsCaptchaPng?: (ip: string) => Promise<Uint8Array>
   readonly clientIp?: (context: Context) => string | undefined
   readonly rateLimiter: RateLimiter
   readonly publicBaseUrl: string
@@ -144,6 +146,28 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     })
   })
 
+  function smsClientIp(context: Context) {
+    const ip = dependencies.clientIp ? dependencies.clientIp(context) : getConnInfo(context).remote.address
+    if (!ip) throw new AuthError('HUA_AUTH_RATE_LIMIT_UNAVAILABLE', 503, 'Authentication is temporarily unavailable', true)
+    return ip
+  }
+
+  async function renderLogin(context: Context, userCode: string, failure?: 'password' | AuthError) {
+    const language = context.req.header('Accept-Language')
+    if (!dependencies.sms || !dependencies.smsCaptchaPng) {
+      return loginPage(userCode, language, { sms: Boolean(dependencies.sms), failure })
+    }
+    let image: Uint8Array
+    try {
+      image = await dependencies.smsCaptchaPng(smsClientIp(context))
+    } catch (error) {
+      if (!(error instanceof Error)) throw error
+      return loginPage(userCode, language, { sms: false, failure: failure ?? 'unavailable' })
+    }
+    context.header('Content-Security-Policy', policy + '; img-src data:')
+    return loginPage(userCode, language, { sms: true, failure, captchaPng: Buffer.from(image).toString('base64') })
+  }
+
   app.get('/auth/authorize', async (context) => {
     const rawCode = context.req.query('user_code') ?? ''
     const userCode = normalizeUserCode(rawCode)
@@ -159,7 +183,7 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     if (session) context.header('Content-Security-Policy', policy + ' hua:')
     return context.html(session
       ? confirmationPage(userCode, context.req.header('Accept-Language'))
-      : loginPage(userCode, context.req.header('Accept-Language'), Boolean(dependencies.sms)))
+      : await renderLogin(context, userCode))
   })
 
   async function setBrowserSession(context: Context, session: { userId: string }) {
@@ -171,19 +195,17 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
 
   function smsRequest(context: Context) {
     assertSameOrigin(context.req.header('Origin'), expectedOrigin)
-    const { sms, clientIp } = dependencies
+    const { sms } = dependencies
     if (!sms) throw new AuthError('HUA_AUTH_SMS_UNAVAILABLE', 503, 'SMS verification is not configured')
-    const ip = clientIp ? clientIp(context) : getConnInfo(context).remote.address
-    if (!ip) throw new AuthError('HUA_AUTH_RATE_LIMIT_UNAVAILABLE', 503, 'Authentication is temporarily unavailable', true)
-    return { sms, ip }
+    return { sms, ip: smsClientIp(context) }
   }
 
-  function formFailure(context: Context, error: unknown, render: (error: AuthError) => string) {
+  async function formFailure(context: Context, error: unknown, render: (error: AuthError) => string | Promise<string>) {
     if (!(error instanceof AuthError)) throw error
     if (error.retryAfterSeconds) context.header('Retry-After', String(error.retryAfterSeconds))
     const page = error.code === 'HUA_AUTH_DEVICE_EXPIRED'
       ? invalidDevicePage(context.req.header('Accept-Language'))
-      : render(error)
+      : await render(error)
     return context.html(page, error.status)
   }
 
@@ -199,7 +221,7 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
         const challenge = await sms.send(request, ip)
         return context.html(smsPage(user_code, language, challenge.challenge_id, request.purpose))
       } catch (error) {
-        return formFailure(context, error, failure => loginPage(user_code, language, true, failure))
+        return formFailure(context, error, failure => renderLogin(context, user_code, failure))
       }
     }
     const input = accountSchemas.SendSmsCode.safeParse(await jsonBody(context))
@@ -252,7 +274,7 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
       return confirmDevice(context, userCode)
     } catch (error) {
       if (error instanceof AuthError && error.code === 'HUA_AUTH_CREDENTIALS_INVALID') {
-        return context.html(loginPage(userCode, context.req.header('Accept-Language'), Boolean(dependencies.sms), 'password'), 401)
+        return context.html(await renderLogin(context, userCode, 'password'), 401)
       }
       throw error
     }

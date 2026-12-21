@@ -10,7 +10,7 @@ const copy = {
     password: 'Password',
     passwordLogin: 'Sign in with a password',
     phone: 'Phone number with country code',
-    captcha: 'Verification code from the image',
+    captcha: 'Security verification code',
     login: 'Sign in by SMS',
     register: 'Create an account',
     send: 'Send SMS code',
@@ -75,8 +75,14 @@ function smsError(locale: Locale, error: AuthError, verifying: boolean) {
   return `<p class="error" role="alert">${message}</p>`
 }
 
+interface LoginOptions {
+  sms: boolean
+  failure?: 'password' | 'unavailable' | AuthError | undefined
+  captchaPng?: string
+}
+
 /** Offer SMS only when a provider is configured. Keep the password form usable after either method fails. */
-export function loginPage(userCode: string, acceptLanguage: string | undefined, sms: boolean, failure?: 'password' | AuthError): string {
+export function loginPage(userCode: string, acceptLanguage: string | undefined, { sms, failure, captchaPng }: LoginOptions): string {
   const locale = language(acceptLanguage)
   const password = `<form method="post" action="/auth/login">
       <input type="hidden" name="user_code" value="${userCode}">
@@ -84,13 +90,14 @@ export function loginPage(userCode: string, acceptLanguage: string | undefined, 
       <label>${locale.password}<input name="password" type="password" autocomplete="current-password" required maxlength="1024"></label>
       <button type="submit">${failure === 'password' ? locale.retry : locale.signIn}</button>
     </form>`
-  const message = failure === 'password' ? `<p class="error" role="alert">${locale.failed}</p>`
+  const message = typeof failure === 'string' ? `<p class="error" role="alert">${failure === 'password' ? locale.failed : locale.unavailable}</p>`
     : failure ? smsError(locale, failure, false) : ''
   const methods = sms ? `<form method="post" action="/auth/sms/code">
       <input type="hidden" name="user_code" value="${userCode}">
       <label class="choice"><input type="radio" name="purpose" value="login" checked> ${locale.login}</label>
       <label class="choice"><input type="radio" name="purpose" value="register"> ${locale.register}</label>
       <label>${locale.phone}<input name="phone" type="tel" autocomplete="tel" placeholder="+86…" pattern="[+][1-9][0-9]{7,14}" required></label>
+      ${captchaPng ? `<img alt="${locale.captcha}" src="data:image/png;base64,${captchaPng}">` : ''}
       <label>${locale.captcha}<input name="captcha" autocomplete="off" required></label>
       <button type="submit">${locale.send}</button>
     </form>
@@ -145,7 +152,7 @@ function document(locale: Locale, title: string, content: string): string {
     h1{font-size:24px;margin-top:0}label{display:block;margin:18px 0}
     input:not([type=radio],[type=checkbox],[type=hidden]){box-sizing:border-box;display:block;width:100%;padding:11px;margin-top:6px;border:1px solid #aaa;border-radius:8px;font:inherit}
     button{padding:11px 18px;border:0;border-radius:8px;background:#a74929;color:white;font:inherit;cursor:pointer}
-    details{border-top:1px solid #ddd;margin-top:24px;padding-top:18px}
+    img{display:block;max-width:100%}details{border-top:1px solid #ddd;margin-top:24px;padding-top:18px}
     .choice{display:inline-block;margin:6px 12px 0 0}input{margin-left:0;accent-color:#a74929}
     summary,.choice{cursor:pointer}a,summary{color:#873a20}.error{color:#a21d2f}code{font-size:1.05em}
     </style></head><body><main><h1>${title}</h1>${content}</main></body></html>`
