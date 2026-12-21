@@ -9,11 +9,11 @@
     "test": "bun test"
   },
   "dependencies": {
+    "@hua/ids": "workspace:^",
     "drizzle-orm": "0.45.4",
     "postgres": "3.4.11"
   },
   "devDependencies": {
-    "@hua/ids": "workspace:^",
     "@types/bun": "1.4.5",
     "typescript": "6.0.3"
   }
