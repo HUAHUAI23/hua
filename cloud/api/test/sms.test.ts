@@ -4,8 +4,8 @@ import { eq, sql } from 'drizzle-orm'
 import { expect, it } from 'bun:test'
 import { PostgresAuthRepository } from '../src/auth/postgres-repository.ts'
 import { accountSchemas } from '../src/contracts/account.ts'
-import { clientHeaders } from './auth-contract.ts'
-import { createAuthApp, createAuthFixture } from './auth-fixture.ts'
+import { clientHeaders, device } from './auth-contract.ts'
+import { createAuthApp, createAuthFixture, RouteRepository } from './auth-fixture.ts'
 import { registerBySms } from './cloud-contract.ts'
 import { SmsService, type SmsProvider } from '../src/auth/sms.ts'
 import type { CloudDatabase } from '../src/db/client.ts'
@@ -184,4 +184,59 @@ it.skipIf(!hasPostgres)('checks origin, pending device and request fields and re
   expect(await failed.json()).toEqual({
     code: 'HUA_AUTH_SMS_UNAVAILABLE', message: 'SMS verification is temporarily unavailable', retryable: true,
   })
+}))
+
+it('uses the pending device for rate limits across distinct authorization attempts', async () => {
+  const { app, auth, rateLimiter } = createAuthApp(new RouteRepository(), new Date(), {
+    async send() { throw new Error('Unexpected delivery') },
+    async verify() { throw new Error('Unexpected verification') },
+  })
+  const keys: string[] = []
+  rateLimiter.consume = async key => {
+    keys.push(key)
+    return { allowed: false, retryAfterSeconds: 35 }
+  }
+  for (let i = 0; i < 2; i++) {
+    const { user_code } = await auth.createDeviceAuthorization({
+      pkceChallenge: 'a'.repeat(43),
+      client: { deviceId: device.device_id, platform: device.platform, clientVersion: device.client_version },
+    })
+    const response = await app.request('/auth/sms/verify', post({ user_code, challenge_id: uuidv7(), code: '000000' }))
+    expect(response.status).toBe(429)
+    expect(response.headers.get('Retry-After')).toBe('35')
+    expect(accountSchemas.ApiError.parse(await response.json()).code).toBe('HUA_AUTH_RATE_LIMITED')
+  }
+  expect(keys).toEqual(Array(2).fill('sms:device:' + device.device_id))
+})
+
+it.skipIf(!hasPostgres)('a delayed delivery cannot invalidate the newer challenge', () => withDatabase(async db => {
+  await upgrade(db)
+  const f = fixture(db)
+  const deliver = f.provider.send
+  let latest: Awaited<ReturnType<typeof issue>> | undefined
+  f.provider.send = async () => {
+    f.provider.send = deliver
+    f.now.setTime(f.now.getTime() + 60_000)
+    latest = await issue(f)
+  }
+  await expect(f.sms.send(request, ip)).rejects.toMatchObject({ status: 503 })
+  assert(latest)
+  expect(await f.sms.verify(latest, ip)).toHaveProperty('userId')
+  expect(await db.select().from(smsChallenges)).toHaveLength(1)
+}))
+
+it.skipIf(!hasPostgres)('limits requests per IP before captcha and shares hourly quotas across purposes', () => withDatabase(async db => {
+  await upgrade(db)
+  const { sms, deliveries, now } = fixture(db)
+  for (let i = 0; i < 20; i++) {
+    await expect(sms.send({ ...request, captcha: 'wrong' }, ip)).rejects.toMatchObject({ status: 400 })
+  }
+  await expect(sms.send(request, ip)).rejects.toMatchObject({ status: 429, retryAfterSeconds: 600 })
+  for (let i = 0; i < 5; i++) {
+    await sms.send(request, '192.0.2.2')
+    await sms.send({ ...request, purpose: 'login' }, '192.0.2.2')
+    now.setTime(now.getTime() + 60_000)
+  }
+  await expect(sms.send(request, '192.0.2.3')).rejects.toMatchObject({ status: 429, retryAfterSeconds: 3300 })
+  expect(deliveries).toHaveLength(10)
 }))

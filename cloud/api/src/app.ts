@@ -172,8 +172,8 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     const input = accountSchemas.VerifySms.safeParse(await jsonBody(context))
     if (!input.success) throw badRequest()
     const { user_code, ...verification } = input.data
-    await dependencies.auth.assertPendingDevice(user_code)
-    await takeRateLimit(dependencies.rateLimiter, 'sms:device:' + hashOpaqueToken(user_code), 20, 600)
+    const deviceId = await dependencies.auth.assertPendingDevice(user_code)
+    await takeRateLimit(dependencies.rateLimiter, 'sms:device:' + deviceId, 20, 600)
     const session = await sms.verify(verification, ip)
     await setBrowserSession(context, session)
     return context.json({ user_id: session.userId })

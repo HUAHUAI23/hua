@@ -26,7 +26,7 @@ export class RouteRepository implements AuthRepository {
 
   async findAuthorizationByUserCode(userCode: string) {
     const row = [...this.attempts.values()].find((attempt) => attempt.userCode === userCode)
-    return row ? { id: row.id, status: row.status, expiresAt: row.expiresAt } : null
+    return row ? { id: row.id, deviceId: row.deviceId, status: row.status, expiresAt: row.expiresAt } : null
   }
 
   async approveAuthorization(userCode: string, authorizedUserId: string, codeHash: string, codeExpiresAt: Date, now: Date): Promise<boolean> {
@@ -150,7 +150,7 @@ export function createAuthApp(repository: AuthRepository, now: Date, sms?: ApiDe
     consume: async () => ({ allowed: true, retryAfterSeconds: 60 }),
   }
   return {
-    auth,
+    auth, rateLimiter,
     app: createApiApp({
       auth, rateLimiter, publicBaseUrl: 'https://cloud.example.test', secureCookies: true,
       ...(sms && { sms, clientIp: () => '192.0.2.1' }),
