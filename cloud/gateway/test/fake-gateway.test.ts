@@ -64,3 +64,33 @@ it('requires a live session bound to the device even on free reads', async () =>
   await readJson(await owner('/v1/media/tasks/by-key/' + key), 401, 'GatewayError')
   expect(counts()).toEqual({ reservations: 0, submissions: 0 })
 })
+
+it('checks the key timestamp only on first admission, never on recovery or replay', async () => {
+  const { key, api, counts, owner } = fixture()
+  const tasks = '/v1/media/tasks'
+  const chat = { model: 'chat', stream: true, max_tokens: 2, messages: [{ role: 'user', content: 'sample' }] }
+  for (const offset of [-60_000, 1]) {
+    const invalid = Bun.randomUUIDv7('hex', api.now.getTime() + offset)
+    await readJson(await owner(tasks, video(invalid), invalid), 400, 'GatewayError')
+    await readJson(await owner('/v1/chat/completions', chat, invalid), 400, 'GatewayError')
+  }
+  expect(counts()).toEqual({ reservations: 0, submissions: 0 })
+  const original = await readJson(await owner(tasks, video(key), key), 202, 'MediaTask')
+  api.now.setTime(api.now.getTime() + 60_001)
+  expect(await readJson(await owner(tasks + '/by-key/' + key), 200, 'MediaTask')).toEqual(original)
+  expect(await readJson(await owner(tasks, video(key), key), 202, 'MediaTask')).toEqual(original)
+  expect(counts()).toEqual({ reservations: 1, submissions: 1 })
+})
+
+it('isolates two accepted tasks even when different accounts use the same key', async () => {
+  const { key, counts, owner, other, deliver } = fixture()
+  const path = '/v1/media/tasks'
+  const first = await readJson(await owner(path, video(key), key), 202, 'MediaTask')
+  const second = await readJson(await other(path, video(key), key), 202, 'MediaTask')
+  expect(second.id).not.toBe(first.id)
+  await deliver(second.id)
+  const byKey = path + '/by-key/' + key
+  expect(await readJson(await owner(byKey), 200, 'MediaTask')).toEqual(first)
+  expect(await readJson(await other(byKey), 200, 'MediaTask')).toMatchObject({ id: second.id, status: 'succeeded' })
+  expect(counts()).toEqual({ reservations: 2, submissions: 2 })
+})

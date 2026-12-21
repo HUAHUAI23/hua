@@ -31,7 +31,8 @@
             "schema": {
               "type": "string",
               "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
-            }
+            },
+            "description": "Generate UUIDv7 before sending. First admission rejects future or stale keys. Recover accepted requests by the original key."
           }
         ],
         "requestBody": {
@@ -384,7 +385,8 @@
             "schema": {
               "type": "string",
               "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
-            }
+            },
+            "description": "Generate UUIDv7 before sending. First admission rejects future or stale keys. Recover accepted requests by the original key."
           }
         ],
         "requestBody": {

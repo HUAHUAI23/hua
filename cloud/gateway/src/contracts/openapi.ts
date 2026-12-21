@@ -26,7 +26,10 @@ function parameter(name: string, location = 'path') {
   return { name, in: location, required: true, schema: jsonSchema(uuid) }
 }
 
-const key = parameter('Idempotency-Key', 'header')
+const key = {
+  ...parameter('Idempotency-Key', 'header'),
+  description: 'Generate UUIDv7 before sending. First admission rejects future or stale keys. Recover accepted requests by the original key.',
+}
 const id = parameter('id')
 const desktop = ['ClientPlatform', 'ClientVersion', 'ClientDeviceId'].map(name => ({
   $ref: '#/components/parameters/' + name,

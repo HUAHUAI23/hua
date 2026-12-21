@@ -38,3 +38,15 @@ fake 报价最长有效 60 秒，任一计量项切换命中规则时提前截�
 - [platform.ts](../api/src/contracts/platform.ts) 的 `domainEvent` 定义五种云端事件。消费者按 event_id 去重，状态版本有缺口时重新读取权威数据。fake 的 `ledger.events` 与 `platform.events` 分别记录账本变更和目录发布，未模拟持久化投递、数据库回滚或外部渠道。
 
 加载工程师环境后在 `cloud/api` 执行 `bun test src/contracts test/fake.test.ts test/fake-ledger.test.ts test/fake-platform.test.ts` 和 `bun run typecheck`。
+
+## CLD-GW-02
+
+[gateway.json](gateway.json) 独立发布网关的七个操作。沿用 M0 的 Bearer 认证、设备、平台和版本头。额度、用量、字节数与价格版本均为十进制字符串。模型参数由所选模型校验。媒体输入只传按顺序排列的已验证上传 ID。HTTP 错误码和恢复规则见 [CLD-GW §8](../../hua/docs/modules/CLD-GW.md#8-失败与恢复)。
+
+- 对话和媒体提交前生成 UUIDv7 作为 `Idempotency-Key`。首次受理检查时间窗口。媒体上传和提交共用同一 `client_task_id`，值等于该键。已受理请求的同键异参重放返回 409。
+- 丢失 202 后，用原账号调用 `GET /v1/media/tasks/by-key/{client_task_id}`，保存返回的 `id` 并按 ID 轮询。未受理与跨账号查询都返回相同的 404。查不到或无法确认原账号时，本地标为 `unknown`，禁止用 POST 探测。交付 72 小时后快照仍保留产物摘要，省略下载链接。
+- 对话成功时 `X-Hua-Call-Id` 标记调用。每个 SSE 的 `data` 为 `ChatChunk`，成功以 `[DONE]` 结束。首帧或末帧丢失时用原键调用 `GET /v1/chat/calls/{key}`。已核实用量的中断可结算，缺少可靠用量时等待核账。摘要不含正文。
+
+仓库根目录加载工程师环境后运行 `bun cloud/gateway/src/contracts/openapi.ts` 重新生成，运行 `bun test cloud/gateway/test` 校验发布文件、模拟响应与[脱敏流帧快照](../gateway/test/__snapshots__/chat.test.ts.snap)。
+
+[fixture()](../gateway/test/http-fixture.ts) 提供隔离的两个账号、固定时钟与原键。用 `owner(path)` 发 GET，`owner(path, body, key)` 发 POST。测试夹具设首次受理窗口和上传有效期各 60 秒，固定交付一张图片或五秒视频。用 `gateway.verifyInput(id)` 模拟上传校验，`gateway.finish(id, outcome)` 模拟交付或确认取消。GET 不推进任务。设置 `gateway.chatOutcome` 可模拟正常结束、中断或核账。真实实现可向 [recoveryContract](../gateway/test/http-contract.ts) 提供独立场景，复用丢失回执与账号隔离断言。

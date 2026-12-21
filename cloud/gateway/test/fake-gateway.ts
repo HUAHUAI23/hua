@@ -42,7 +42,12 @@ export class FakeGateway {
   private writes = Promise.resolve()
   readonly submissions: string[] = []
 
-  constructor(readonly api: FakeCloudApi) {}
+  constructor(readonly api: FakeCloudApi, private readonly retryWindowMs: number) {}
+
+  private fresh(key: string) {
+    const issued = Number.parseInt(key.slice(0, 13).replace('-', ''), 16)
+    return issued <= this.now && this.now - issued < this.retryWindowMs
+  }
 
   private get now() { return this.api.now.getTime() }
 
@@ -90,13 +95,16 @@ export class FakeGateway {
       if (!task.success || task.data.client_task_id !== key) return failure('HUA_GW_INVALID_REQUEST')
       return this.submit(accountId, task.data)
     }
-    const match = /^\/v1\/media\/tasks\/(by-key\/)?([^/]+)(\/cancel)?$/.exec(path)
-    if (!match || (match[3] ? method !== 'POST' || match[1] : method !== 'GET')) return failure('HUA_GW_NOT_FOUND')
-    const id = uuid.safeParse(match[2])
+    const lookup = method === 'GET' && /^\/v1\/media\/tasks\/by-key\/([^/]+)$/.exec(path)
+    const cancel = method === 'POST' && /^\/v1\/media\/tasks\/([^/]+)\/cancel$/.exec(path)
+    const poll = method === 'GET' && /^\/v1\/media\/tasks\/([^/]+)$/.exec(path)
+    const match = lookup || cancel || poll
+    if (!match) return failure('HUA_GW_NOT_FOUND')
+    const id = uuid.safeParse(match[1])
     if (!id.success) return failure('HUA_GW_INVALID_REQUEST')
-    const task = match[1] ? this.byKey(accountId, id.data) : this.tasks.get(id.data)
+    const task = lookup ? this.byKey(accountId, id.data) : this.tasks.get(id.data)
     if (!task || task.accountId !== accountId) return failure('HUA_GW_NOT_FOUND')
-    if (match[3] && task.snapshot.billing.state === 'held') {
+    if (cancel && task.snapshot.billing.state === 'held') {
       task.cancelRequested = true
       return this.read(task, 202)
     }
@@ -112,6 +120,7 @@ export class FakeGateway {
       const { id, status } = previous.snapshot
       return failure('HUA_GW_STREAM_NOT_REPLAYABLE', { id, status })
     }
+    if (!this.fresh(key)) return failure('HUA_GW_INVALID_REQUEST')
     const id = Bun.randomUUIDv7('hex', this.now)
     const limits = { input_tokens: 3n, output_tokens: BigInt(request.max_tokens) }
     const hold = await this.reserve(accountId, id, 'llm', request.model, limits)
@@ -193,6 +202,7 @@ export class FakeGateway {
     const hash = digest(request)
     const previous = this.byKey(accountId, client_task_id)
     if (previous) return previous.hash === hash ? this.read(previous, 202) : failure('HUA_GW_KEY_CONFLICT')
+    if (!this.fresh(client_task_id)) return failure('HUA_GW_INVALID_REQUEST')
     for (const id of request.inputs) {
       const input = this.inputs.get(id)
       if (!input?.verified || input.accountId !== accountId || input.key !== client_task_id ||

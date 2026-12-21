@@ -6,7 +6,7 @@ import type { Client } from './http-contract.ts'
 
 export function fixture() {
   const api = new FakeCloudApi(new Date(start))
-  const gateway = new FakeGateway(api)
+  const gateway = new FakeGateway(api, 60_000)
   const reserve = spyOn(api, 'reserve')
   const key = Bun.randomUUIDv7('hex', api.now.getTime())
   function client(accountId: string): Client {
