@@ -97,8 +97,7 @@ export function createFakePlatform(now: Date, plans: Plan[], pricing: FakePricin
       (!other.ends_at || Date.parse(rule.starts_at) < Date.parse(other.ends_at)) &&
       (!rule.ends_at || Date.parse(other.starts_at) < Date.parse(rule.ends_at)))
     if (overlap) return failure(409, 'HUA_PRICING_CONFLICT')
-    pricing.rules.set(id, rule)
-    pricing.version++
+    pricing.setRule(id, rule)
     return { version }
   })
   configure('payment-methods', schemas.PutPaymentMethod, (_id, { enabled, provider }, version) =>

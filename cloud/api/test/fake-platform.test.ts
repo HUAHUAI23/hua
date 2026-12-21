@@ -8,8 +8,8 @@ import { clientHeaders, signIn } from './auth-contract.ts'
 import { createFakeCloud } from './fake.ts'
 import { image, media } from './ledger-contract.ts'
 
-function setup() {
-  const cloud = createFakeCloud()
+function setup(now?: Date) {
+  const cloud = createFakeCloud(now)
   cloud.platform.operators.set('test', { id: 'operator-id', role: 'operator' })
   cloud.platform.operators.set('publisher', { id: 'publisher-id', role: 'publisher' })
   function admin(path: string, body?: object, key?: string, token = 'test') {
@@ -25,20 +25,28 @@ function setup() {
   return { ...cloud, admin }
 }
 
-it('exposes read-only estimates and filters transactions on the authenticated ledger', async () => {
-  const { app, ledger, admin } = setup()
+async function fundedAccount(now?: Date) {
+  const { app, ledger, admin } = setup(now)
   const headers = { ...clientHeaders, Authorization: 'Bearer ' + (await signIn(app)).access_token }
   const get = async (path: string) => (await app.request('/v1/' + path, { headers })).json()
   const { account } = accountSchemas.CurrentAccount.parse(await get('me'))
   const source = { kind: 'top_up', orderId: uuidv7() } as const
   ledger.seedGrant(account.id, source, 100n)
   await ledger.grant(undefined, account.id, source)
-  const estimate = () => app.request('/v1/pricing/estimate', {
-    method: 'POST', headers, body: JSON.stringify({
-      model: 'sample', task_kind: 'image', usage: [{ metric: 'images', quantity: '70' }],
-    }),
-  })
-  const first = billingSchemas.Estimate.parse(await (await estimate()).json())
+  async function estimate(quantity: string) {
+    const response = await app.request('/v1/pricing/estimate', {
+      method: 'POST', headers, body: JSON.stringify({
+        model: 'sample', task_kind: 'image', usage: [{ metric: 'images', quantity }],
+      }),
+    })
+    return billingSchemas.Estimate.parse(await response.json())
+  }
+  return { app, ledger, admin, account, get, estimate }
+}
+
+it('exposes read-only estimates and filters transactions on the authenticated ledger', async () => {
+  const { app, ledger, admin, account, get, estimate } = await fundedAccount()
+  const first = await estimate('70')
   expect(first.total).toBe('70')
   expect(await get('billing/overview')).toMatchObject({ balance: '100', held: '0' })
   const { holdId } = await ledger.reserve(undefined, account.id, media(), 1n, image, { images: 70n })
@@ -46,7 +54,7 @@ it('exposes read-only estimates and filters transactions on the authenticated le
   expect((await admin('pricing-rules/custom', update)).status).toBe(200)
   expect((await admin('pricing-rules/custom', update)).status).toBe(409)
   expect((await admin('pricing-rules/duplicate', update)).status).toBe(409)
-  expect(billingSchemas.Estimate.parse(await (await estimate()).json()).total).toBe('210')
+  expect((await estimate('70')).total).toBe('210')
   await expect(ledger.reserve(undefined, account.id, media(), 1n, image, { images: 1n })).rejects.toThrow()
   await ledger.settle(undefined, holdId, { images: 45n }, 'receipt')
   expect(billingSchemas.BillingOverview.parse(await get('billing/overview')).available).toBe('55')
@@ -54,6 +62,46 @@ it('exposes read-only estimates and filters transactions on the authenticated le
   expect(rows.items).toHaveLength(1)
   expect(rows.items[0]?.delta).toBe('-45')
   expect((await app.request('/v1/billing/overview', { headers: clientHeaders })).status).toBe(401)
+})
+
+it('requires a fresh estimate at scheduled price changes and preserves existing holds', async () => {
+  const now = new Date('2026-12-20T00:00:00.000Z')
+  const { ledger, admin, account, estimate } = await fundedAccount(now)
+  const starts_at = '2026-12-20T00:00:10.000Z'
+  const ends_at = '2026-12-20T00:00:20.000Z'
+  const rule = { ...ledger.pricing.rules.get('images'), model: 'sample', unit_price: '3', starts_at, ends_at }
+  expect((await admin('pricing-rules/scheduled', { expected_version: '0', rule })).status).toBe(200)
+  const reserve = (ref: ReturnType<typeof media>, version: string) =>
+    ledger.reserve(undefined, account.id, ref, 1n, { ...image, priceVersion: BigInt(version) }, { images: 10n })
+  const first = await estimate('10')
+  expect(first.total).toBe('10')
+  const original = media()
+  const hold = await reserve(original, first.price_version)
+  expect(hold.H).toBe(10n)
+  const before = ledger.overview(account.id)
+  const events = structuredClone(ledger.events)
+
+  now.setTime(Date.parse(starts_at))
+  const next = media()
+  await expect(reserve(next, first.price_version)).rejects.toThrow('Stale price')
+  expect(first.expires_at).toBe(starts_at)
+  expect(await ledger.lookup(account.id, next)).toBeNull()
+  expect(await reserve(original, first.price_version)).toEqual(hold)
+  expect(ledger.overview(account.id)).toEqual(before)
+  expect(ledger.events).toEqual(events)
+
+  const updated = await estimate('10')
+  expect(updated).toMatchObject({ total: '30', expires_at: ends_at })
+  expect(updated.price_version).not.toBe(first.price_version)
+  expect((await reserve(next, updated.price_version)).H).toBe(30n)
+  expect(await ledger.settle(undefined, hold.holdId, { images: 10n }, 'receipt')).toMatchObject({ C: 10n })
+  expect(ledger.overview(account.id)).toMatchObject({ balance: '90', held: '30', available: '60' })
+
+  now.setTime(Date.parse(ends_at))
+  await expect(reserve(media(), updated.price_version)).rejects.toThrow('Stale price')
+  const fallback = await estimate('10')
+  expect(fallback.total).toBe('10')
+  expect(fallback.price_version).not.toBe(first.price_version)
 })
 
 it('scopes retries by operation and actor, publishes signed latest versions and excludes private prompts', async () => {

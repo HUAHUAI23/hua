@@ -34,7 +34,7 @@ it('replays before eligibility checks and uses the original rates and validated 
   const reserve = () => ledger.reserve(undefined, account, ref, 1n, model, { input_tokens: 10n, output_tokens: 5n })
   const hold = await reserve()
   expect(hold.H).toBe(25n)
-  ledger.pricing.version++
+  ledger.pricing.setRule('input_tokens', { ...ledger.pricing.rules.get('input_tokens')!, unit_price: '4' })
   ledger.pricing.rules.clear()
   ledger.entitlements.delete(account)
   expect(await reserve()).toEqual(hold)
@@ -74,7 +74,7 @@ it('rounds the exact sum once for both the reservation and the final charge', as
 it('matches active exact rules before default, rounds up milliseconds and rejects ambiguity', async () => {
   const { ledger, now } = setup()
   const pricing = ledger.pricing
-  const model = { ...image, taskKind: 'video' }
+  const model = { model: image.model, provider: image.provider, taskKind: 'video' }
   const quote = () => pricing.quote(model, 'free', { milliseconds: 1001n })
   expect((await quote()).H).toBe(2n)
   const rule = { ...pricing.rules.get('milliseconds')!, model: image.model, unit_price: '3',
@@ -87,6 +87,29 @@ it('matches active exact rules before default, rounds up milliseconds and reject
   expect((await quote()).H).toBe(2n)
   pricing.rules.clear()
   await expect(quote()).rejects.toThrow()
+})
+
+it('tracks the earliest metric switch without invalidating other models or reusing a scheduled version', async () => {
+  const { ledger: { pricing }, now } = setup()
+  const model = { model: image.model, provider: image.provider, taskKind: 'llm' }
+  const limits = { input_tokens: 1n, output_tokens: 1n }
+  const start = now.getTime()
+  const output = { ...pricing.rules.get('output_tokens')!, model: model.model, unit_price: '5' }
+  pricing.setRule('output', { ...output, starts_at: new Date(start + 20_000).toISOString() })
+  pricing.setRule('input', {
+    ...pricing.rules.get('input_tokens')!, model: model.model, unit_price: '3',
+    starts_at: new Date(start + 10_000).toISOString(),
+  })
+  const other = { ...model, model: 'other' }
+  const unaffected = await pricing.quote(other, 'free', limits)
+  expect(unaffected.expiresAt.getTime()).toBe(start + 60_000)
+  expect((await pricing.quote(model, 'free', limits)).expiresAt.getTime()).toBe(start + 10_000)
+  now.setTime(start + 10_000)
+  const current = await pricing.quote(model, 'free', limits)
+  expect(current.expiresAt.getTime()).toBe(start + 20_000)
+  expect((await pricing.quote(other, 'free', limits)).priceVersion).toBe(unaffected.priceVersion)
+  pricing.setRule('output', output)
+  await expect(pricing.quote({ ...model, priceVersion: current.priceVersion }, 'free', limits)).rejects.toThrow('Stale price')
 })
 
 it('scopes monthly grants by period and month and never frees an unresolved expired hold', async () => {
