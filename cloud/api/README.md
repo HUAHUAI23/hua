@@ -26,3 +26,5 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 ## 运营持久化
 
 从 0003 起，业务事务通过 `src/ops/commands.ts` 的 `putSetting` 以预期版本追加配置（初版传 "0"）。`executeOnce` 接受已认证主体、操作、键和已校验的完整 JSON 参数，包含路径参数。两类订单共用 createOrder，在回调内核价、写单并返回订单 ID。按返回的引用加载原对象，处理中返回 202 和查询 ID。异常必须传出事务。渠道调用放在提交之后。
+
+`createAdminApp` 仅供内网或 VPN 监听器挂载。调用方根据可信连接设置 `internal`，提供按 Bearer 摘要查询的运营身份目录和已就绪的领域处理器。公网入口不挂载。finance 可配置和补查，publisher 可发布，operator 可执行两者。PUT 的领域处理器负责校验预期版本，POST 的处理器按引用读取原结果。成功与审计同事务提交，拒绝及回滚后另记审计。审计仅保留操作者、操作、目标摘要、结果状态、版本及配置字段名。
