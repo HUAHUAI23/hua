@@ -1,6 +1,7 @@
 import { getCookie, setCookie } from 'hono/cookie'
 import { Hono, type Context } from 'hono'
 import { getConnInfo } from 'hono/bun'
+import { z } from 'zod'
 import type { SmsService } from './auth/sms.ts'
 import { accountSchemas, clientHeaders, pagination } from './contracts/account.ts'
 import { AuthError } from './auth/errors.ts'
@@ -14,9 +15,19 @@ import {
   deviceIdSchema,
 } from './auth/contracts.ts'
 import { hashOpaqueToken } from './auth/crypto.ts'
-import { confirmationPage, invalidDevicePage, loginPage } from './auth/html.ts'
+import { confirmationPage, invalidDevicePage, loginPage, smsPage } from './auth/html.ts'
 import type { AuthService } from './auth/service.ts'
 import type { RateLimiter } from './rate-limit.ts'
+
+const sendForm = accountSchemas.SendSmsCode.extend(authorizeFormSchema.shape)
+const verifyForm = accountSchemas.VerifySms.extend({
+  purpose: accountSchemas.SendSmsCode.shape.purpose,
+  confirm_registration: z.literal('true').optional(),
+})
+
+function isForm(context: Context) {
+  return context.req.header('Content-Type')?.split(';')[0]?.trim().toLowerCase() === 'application/x-www-form-urlencoded'
+}
 
 export interface ApiDependencies {
   readonly auth: AuthService
@@ -148,7 +159,7 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     if (session) context.header('Content-Security-Policy', policy + ' hua:')
     return context.html(session
       ? confirmationPage(userCode, context.req.header('Accept-Language'))
-      : loginPage(userCode, context.req.header('Accept-Language')))
+      : loginPage(userCode, context.req.header('Accept-Language'), Boolean(dependencies.sms)))
   })
 
   async function setBrowserSession(context: Context, session: { userId: string }) {
@@ -167,22 +178,63 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     return { sms, ip }
   }
 
+  function formFailure(context: Context, error: unknown, render: (error: AuthError) => string) {
+    if (!(error instanceof AuthError)) throw error
+    if (error.retryAfterSeconds) context.header('Retry-After', String(error.retryAfterSeconds))
+    const page = error.code === 'HUA_AUTH_DEVICE_EXPIRED'
+      ? invalidDevicePage(context.req.header('Accept-Language'))
+      : render(error)
+    return context.html(page, error.status)
+  }
+
   app.post('/auth/sms/code', async context => {
     const { sms, ip } = smsRequest(context)
+    if (isForm(context)) {
+      const form = sendForm.safeParse(await context.req.parseBody())
+      if (!form.success) throw badRequest()
+      const { user_code, ...request } = form.data
+      const language = context.req.header('Accept-Language')
+      try {
+        await dependencies.auth.assertPendingDevice(user_code)
+        const challenge = await sms.send(request, ip)
+        return context.html(smsPage(user_code, language, challenge.challenge_id, request.purpose))
+      } catch (error) {
+        return formFailure(context, error, failure => loginPage(user_code, language, true, failure))
+      }
+    }
     const input = accountSchemas.SendSmsCode.safeParse(await jsonBody(context))
     if (!input.success) throw badRequest()
     return context.json(await sms.send(input.data, ip))
   })
 
+  function confirmDevice(context: Context, userCode: string) {
+    return context.redirect(`/auth/authorize?user_code=${encodeURIComponent(userCode)}`, 303)
+  }
+
   app.post('/auth/sms/verify', async context => {
     const { sms, ip } = smsRequest(context)
+    const verify = async (input: z.infer<typeof accountSchemas.VerifySms>) => {
+      const { user_code, ...verification } = input
+      const deviceId = await dependencies.auth.assertPendingDevice(user_code)
+      await takeRateLimit(dependencies.rateLimiter, 'sms:device:' + deviceId, 20, 600)
+      const session = await sms.verify(verification, ip)
+      await setBrowserSession(context, session)
+      return session
+    }
+    if (isForm(context)) {
+      const form = verifyForm.safeParse(await context.req.parseBody())
+      if (!form.success) throw badRequest()
+      const { user_code, purpose, challenge_id, code, confirm_registration } = form.data
+      try {
+        await verify({ user_code, challenge_id, code, confirm_registration: purpose === 'register' && confirm_registration === 'true' })
+        return confirmDevice(context, user_code)
+      } catch (error) {
+        return formFailure(context, error, failure => smsPage(user_code, context.req.header('Accept-Language'), challenge_id, purpose, failure))
+      }
+    }
     const input = accountSchemas.VerifySms.safeParse(await jsonBody(context))
     if (!input.success) throw badRequest()
-    const { user_code, ...verification } = input.data
-    const deviceId = await dependencies.auth.assertPendingDevice(user_code)
-    await takeRateLimit(dependencies.rateLimiter, 'sms:device:' + deviceId, 20, 600)
-    const session = await sms.verify(verification, ip)
-    await setBrowserSession(context, session)
+    const session = await verify(input.data)
     return context.json({ user_id: session.userId })
   })
 
@@ -197,10 +249,10 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     try {
       const browserSession = await dependencies.auth.authenticateUser(parsed.data.username, parsed.data.password)
       await setBrowserSession(context, browserSession)
-      return context.redirect(`/auth/authorize?user_code=${encodeURIComponent(userCode)}`, 303)
+      return confirmDevice(context, userCode)
     } catch (error) {
       if (error instanceof AuthError && error.code === 'HUA_AUTH_CREDENTIALS_INVALID') {
-        return context.html(loginPage(userCode, context.req.header('Accept-Language'), true), 401)
+        return context.html(loginPage(userCode, context.req.header('Accept-Language'), Boolean(dependencies.sms), 'password'), 401)
       }
       throw error
     }
