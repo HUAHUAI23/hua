@@ -16,11 +16,13 @@
 
 `GET /v1/membership/plans` 保留三个桌面请求头，无需登录。未传令牌、令牌失效或设备不匹配时只返回已上架商品的 `items` 和 `next_cursor`。有效会话另有 `current_tier` 和 `renewable_product_ids`，后者只列出本页与当前档位相同的会员商品 ID。响应不含账号标识。按 IP 限流，收到 429 时等待 `Retry-After` 指定的秒数。
 
+商品的 `method_ids`、建单请求和订单的 `method_id` 使用 `alipay`（支付宝当面付）或 `wechat`（微信 Native）。下单时从商品支持的渠道中选择。可扫码的待付订单返回 `checkout: { kind: "qr", content, expires_at }`，取代原来的 `checkout.url`。客户端在应用内将 `content` 编成二维码，仅保存在内存中，不写日志或 Session。到达 UTC 时间 `expires_at` 后停止展示并重查原单。付款与发放状态以查单为准。
+
 ## 使用 fake 和复用断言
 
-`cloud/api/test/fake.ts` 导出 `createFakeCloud()`。每次调用建立独立的 Hono 应用和临时签名密钥，返回的 `app.request` 可直接收发 HTTP 请求，`await publicKey` 用于验证权益。fake 复用 M0 登录和授权路由，仅在内存中保存会话和订单。同一手机号同一用途的发码冷却为 60 秒，测试可推进传入 `createFakeCloud(now)` 的 Date 来模拟时间流逝。短信验证码固定为 `123456`，注册需传 `confirm_registration: true`，登录后还需确认设备。订单只模拟待支付和请求关单，不联系支付渠道或发放权益。
+`cloud/api/test/fake.ts` 导出 `createFakeCloud()`。每次调用建立独立的 Hono 应用和临时签名密钥，返回的 `app.request` 可直接收发 HTTP 请求，`await publicKey` 用于验证权益。fake 复用 M0 登录和授权路由，仅在内存中保存会话和订单。同一手机号同一用途的发码冷却为 60 秒，测试可推进传入 `createFakeCloud(now)` 的 Date 来模拟时间流逝。短信验证码固定为 `123456`，注册需传 `confirm_registration: true`，登录后还需确认设备。订单只模拟待支付和请求关单。两种渠道的模拟二维码随订单在 15 分钟后过期，请求关单后不再返回。fake 不联系支付渠道或发放权益。
 
-在 `cloud/api` 目录执行 `bun test src/app.test.ts test/fake.test.ts src/contracts`。真实 M0 路由和 fake 都执行 `test/auth-contract.ts`。后续 provider 可参照 `test/fake.test.ts` 注册 `cloudContract`，每个用例提供独立的应用与验签公钥，按 `test/auth-fixture.ts` 预置免费账号，并准备可接收测试验证码的未注册号码、至少两件可售商品和模拟支付渠道。
+在 `cloud/api` 目录执行 `bun test src/app.test.ts test/fake.test.ts src/contracts`。真实 M0 路由和 fake 都执行 `test/auth-contract.ts`。后续 provider 可参照 `test/fake.test.ts` 注册 `cloudContract`，每个用例提供独立的应用与验签公钥，按 `test/auth-fixture.ts` 预置免费账号，并准备可接收测试验证码的未注册号码、至少两件可售商品和模拟支付渠道。商品第一页需包含支持两种扫码渠道的会员商品。
 
 ## CLD-API-02
 

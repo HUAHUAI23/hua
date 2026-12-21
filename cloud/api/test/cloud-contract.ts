@@ -102,6 +102,27 @@ export function cloudContract(name: string, setup: () => Provider) {
       expect(await (await user.get(path)).json()).toEqual(raw)
     })
 
+    for (const method_id of ['alipay', 'wechat'] as const) {
+      it('returns an expiring QR checkout for ' + method_id, async () => {
+        const { app } = setup()
+        const user = client(app, (await signIn(app)).access_token)
+        const page = commerce.Plans.parse(await (await user.get('/membership/plans')).json())
+        const plan = page.items.find(item => item.kind === 'membership' && item.method_ids.includes(method_id))
+        if (!plan) throw new Error('Expected a membership supporting ' + method_id)
+        const request = { product_id: plan.product_id, product_version: plan.version, method_id }
+        const response = await user.post('/orders', 'qr', request)
+        expect(response.status).toBe(201)
+        const order = commerce.Order.parse(await response.json())
+        expect(order.method_id).toBe(method_id)
+        if (!order.checkout) throw new Error('Expected QR checkout')
+        expect(order.checkout.kind).toBe('qr')
+        expect(order.checkout.content).toMatch(method_id === 'wechat' ? /^weixin:\/\/wxpay\// : /^https:\/\//)
+        expect(Date.parse(order.checkout.expires_at)).toBeLessThanOrEqual(Date.parse(order.expires_at))
+        const retry = await user.post('/orders', 'qr', request)
+        expect(commerce.Order.parse(await retry.json())).toEqual(order)
+      })
+    }
+
     it('quotes server prices, scopes idempotency, and isolates orders across accounts', async () => {
       const { app } = setup()
       const user = client(app, (await signIn(app)).access_token)
@@ -141,6 +162,7 @@ export function cloudContract(name: string, setup: () => Provider) {
       const cancel = () => user.post(detail + '/cancel', 'key')
       const result = commerce.Order.parse(await (await cancel()).json())
       expect(result.status).toBe('cancel_requested')
+      expect(result.checkout).toBeUndefined()
       expect(commerce.Order.parse(await (await cancel()).json())).toEqual(result)
       expect(commerce.Order.parse(await (await user.post('/orders', 'key', body)).json())).toEqual(result)
     })

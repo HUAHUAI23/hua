@@ -19,6 +19,10 @@ it('keeps the published OpenAPI in sync and resolves every local reference', asy
   expect(plans.responses['429']).toEqual({ $ref: '#/components/responses/RateLimited' })
   const schemas = document.components.schemas
   const order = schemas.Order.properties
+  expect(order.method_id.enum).toEqual(['alipay', 'wechat'])
+  expect(schemas.CreateOrder.properties.method_id).toEqual(order.method_id)
+  expect(order.checkout.required).toEqual(['kind', 'content', 'expires_at'])
+  expect(order.checkout.properties.kind.const).toBe('qr')
   expect(order.status.enum).toEqual(['pending', 'cancel_requested', 'paid', 'cancelled', 'closed'])
   expect(order.payment_status.enum).toEqual(['unpaid', 'paid', 'closed'])
   expect(order.grant_status.enum).toEqual(['pending', 'granted', 'failed'])

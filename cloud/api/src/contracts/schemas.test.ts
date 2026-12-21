@@ -41,3 +41,14 @@ it('reads a new membership tier and ignores additional response fields', () => {
   }
   expect(accountSchemas.CurrentAccount.parse({ ...account, extra: true })).toEqual(account)
 })
+
+it('requires QR content and expiry and rejects unsupported payment methods', () => {
+  const { checkout } = commerceSchemas.Order.shape
+  const qr = { kind: 'qr' as const, content: 'weixin://wxpay/bizpayurl?pr=test', expires_at: '2026-12-21T04:00:00Z' }
+  expect(checkout.parse(qr)).toEqual(qr)
+  for (const invalid of [
+    { url: 'https://example.test' }, { ...qr, kind: 'redirect' }, { ...qr, content: ' ' },
+    { ...qr, expires_at: undefined }, { ...qr, expires_at: 'invalid' },
+  ]) expect(checkout.safeParse(invalid).success).toBe(false)
+  expect(commerceSchemas.CreateOrder.shape.method_id.safeParse('other').success).toBe(false)
+})

@@ -12,9 +12,10 @@ const quotas = z.object({
   space_quota_bytes: amount,
 })
 const features = z.array(key)
+const paymentMethod = z.enum(['alipay', 'wechat'])
 const product = z.object({
   product_id: key, version: positive, price_minor: positive, currency: z.literal('CNY'),
-  method_ids: z.array(key).min(1),
+  method_ids: z.array(paymentMethod).min(1),
 })
 const months = z.int().positive()
 export const plan = z.discriminatedUnion('kind', [
@@ -24,12 +25,17 @@ export const plan = z.discriminatedUnion('kind', [
 ])
 
 export const order = z.object({
-  order_id: z.uuid(), product_id: key, product_version: positive, method_id: key,
+  order_id: z.uuid(), product_id: key, product_version: positive, method_id: paymentMethod,
   amount_minor: positive, currency: z.literal('CNY'),
   status: z.enum(['pending', 'cancel_requested', 'paid', 'cancelled', 'closed']),
   payment_status: z.enum(['unpaid', 'paid', 'closed']),
   grant_status: z.enum(['pending', 'granted', 'failed']),
-  expires_at: utc, checkout: z.object({ url: z.httpUrl() }).optional(),
+  expires_at: utc,
+  checkout: z.object({
+    kind: z.literal('qr'),
+    content: z.string().regex(/\S/).describe('Encode as a QR code in memory. Do not log or persist.'),
+    expires_at: utc,
+  }).optional(),
 })
 
 export const orderQuery = pagination.extend({ status: order.shape.status.optional() })
@@ -46,7 +52,7 @@ export const commerceSchemas = {
     current_tier: key.optional(),
     renewable_product_ids: z.array(key).optional().describe('Membership products on this page matching the current tier'),
   }),
-  CreateOrder: z.strictObject({ product_id: key, product_version: positive, method_id: key }),
+  CreateOrder: z.strictObject({ product_id: key, product_version: positive, method_id: paymentMethod }),
   Order: order,
   Orders: page(order),
   ProcessingOrder: z.object({ order_id: z.uuid() }),

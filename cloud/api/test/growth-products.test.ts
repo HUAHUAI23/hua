@@ -10,7 +10,7 @@ import { productForOrder, putProduct, saleProducts } from '../src/growth/product
 import { createAdminApp } from '../src/ops/admin.ts'
 import { hasPostgres, upgrade, withDatabase } from './postgres.ts'
 
-const base = { currency: 'CNY' as const, method_ids: ['alipay'], price_minor: '9007199254740993' }
+const base = { currency: 'CNY' as const, method_ids: ['alipay' as const], price_minor: '9007199254740993' }
 const membership = {
   ...base, kind: 'membership' as const, tier: 'studio', period_months: 12, features: ['video'],
   quotas: { monthly_credits: '9223372036854775807', concurrency: 3, space_quota_bytes: '0' },
