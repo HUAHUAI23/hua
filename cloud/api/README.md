@@ -42,3 +42,5 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 ## 商品与周期
 
 0005 需要 PostgreSQL 的 `btree_gist` 扩展，迁移角色需能创建它或由管理员预装。会员商品每个版本独立保存档位权益。会员周期引用档位版本，容量包引用加购商品版本，两者保留发放快照并按来源防重。订单来源用 `source = 'order'`，`source_id` 与 `order_id` 相同。会员周期按账号互斥，前一周期结束时可立即续期，容量包允许重叠。
+
+内网通过 `createAdminApp(db, lookup, { putProduct })` 挂载 `PUT /v1/admin/products/{id}`。三类商品共用 `ops.platform_settings` 的 `products/{id}` 版本序列。每版记录上下架状态及会员或容量包版本的 UUID 引用，额度包直接保存商品配置。配置、版本和成功审计在同一事务内追加。预期版本过旧、超前或并发竞争失败时返回 409 `HUA_ADMIN_VERSION_CONFLICT`。
