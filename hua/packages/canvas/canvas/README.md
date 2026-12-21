@@ -10,7 +10,11 @@ Host 支持文本、上传、图像、视频、文档引用节点与两类分组
 
 `ensureSection(canvas, id, section, title, origin)` 按画布、作品、集号和种类返回分区 ID。批量操作可直接提交 `ensure_section`，返回的 `created[tempId]` 也可指向已有分区。标题只在新建时使用。传入 `collectSectionMemberIds(snapshot.nodes, sectionNodeId)` 可按快照顺序取得分区自身和全部后代。
 
-Host callers resolve the active canvas with `canvasForSession`. A binding can precede Session creation. Text nodes without a frame start to the right of existing content. The `created` result maps only caller-supplied temporary IDs to new node IDs.
+用 `insert_section_nodes` 将根层节点或组加入 `sectionId` 指定的分区。也可用 `sectionTempId` 引用本批次 `ensure_section` 解析的分区。`nodeIds` 之后可用 `memberTempIds` 追加本批新建的节点或组。已有成员可再次排布，其他组的成员须先移出。整批写入、撤销和重做各占一个序号。
+
+## 会话与撤销
+
+Host callers resolve the active canvas with `canvasForSession`. A binding can precede Session creation. Text nodes without a frame start to the right of existing content. The `created` result maps only caller-supplied temporary IDs to resolved node IDs.
 
 `fingerprint` hashes the canonical node and edge projection. `describeChanges` returns bounded per-sequence changes and can exclude a trusted origin author. Cursors invalidated by compaction or rows created before change details were recorded return stable Canvas errors so callers can rebuild their watermark.
 

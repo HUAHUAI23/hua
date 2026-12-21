@@ -89,6 +89,12 @@ export type CanvasOp =
     readonly title?: string
   }
   | { readonly op: 'ensure_section'; readonly section: CanvasSection; readonly title: string; readonly tempId: string }
+  | ({
+    readonly op: 'insert_section_nodes'
+    /** Root nodes and groups, including those created earlier in this batch. */
+    readonly nodeIds: readonly NodeId[]
+    readonly memberTempIds?: readonly string[]
+  } & ({ readonly sectionId: NodeId } | { readonly sectionTempId: string }))
   | { readonly op: 'ungroup'; readonly groupId: NodeId }
   | { readonly op: 'move'; readonly detach?: boolean; readonly frames: Readonly<Record<string, NodeFrame>> }
   | { readonly op: 'replace_text_range'; readonly range: ReplaceTextRange }

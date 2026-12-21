@@ -5,6 +5,7 @@ import {
   type CanvasEdge, type CanvasNode, type NodeData, type NodeFrame, type NodeInit, type NodePatch,
 } from '@hua/contracts'
 import { newEdgeId, newNodeId, newSlotItemId, type NodeId } from '@hua/ids'
+import { layoutSectionRows } from './section-layout.ts'
 import { canvasNodeSizes } from './types.ts'
 import type { CanvasWrite } from './index.ts'
 
@@ -237,6 +238,7 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
         register(op.tempId, id)
         break
       }
+      case 'insert_section_nodes':
       case 'group': {
         const memberIds = [...op.nodeIds, ...(op.memberTempIds ?? []).map(tempId => {
           const id = created.get(tempId)
@@ -249,6 +251,21 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
         const members = memberIds.map(edit)
         const first = members[0]
         if (!first) throw invalidOperation('Group requires members')
+        if (op.op === 'insert_section_nodes') {
+          const sectionId = 'sectionId' in op ? op.sectionId : created.get(op.sectionTempId)
+          if (!sectionId) throw invalidOperation('Missing section temporary id')
+          const section = edit(sectionId)
+          if (section.frame.parentId || section.data.nodeType !== 'node_group' || !section.data.config) throw invalidOperation('Expected a managed section')
+          const additions = members.filter(node => !node.frame.parentId)
+          for (const { frame, data } of members) {
+            if ((frame.parentId && frame.parentId !== sectionId) || (data.nodeType === 'node_group' && data.config)) {
+              throw invalidOperation('Cannot insert a section or take members from another group')
+            }
+            frame.parentId = sectionId
+          }
+          layoutSectionRows(nodes, section, additions, edit)
+          break
+        }
         const parentId = first.frame.parentId
         const id = newNodeId()
         register(op.tempId, id)

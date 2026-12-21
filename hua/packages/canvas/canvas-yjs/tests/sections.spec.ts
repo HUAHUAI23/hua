@@ -1,3 +1,4 @@
+import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { Context } from '@deepseek-ai/cordis'
 import { collectSectionMemberIds, ensureSection, type CanvasOrigin } from '@hua/canvas'
 import { CanvasSectionSchema, type CanvasNode } from '@hua/contracts'
@@ -90,4 +91,73 @@ it('keeps populated concurrent sections and references, removing only empty dupl
   expect(read().nodes).toEqual(before.nodes)
   canvas.redo(id, origin)
   expect(read().nodes).toEqual(before.nodes.filter(node => node.id !== empty))
+})
+
+it('wraps direct children after the tallest item and restores all frames on undo', () => {
+  const { id, canvas, ensure, read } = setup()
+  const sectionId = ensure()
+  const neighbour = ensureSection(canvas, id, { ...section, kind: 'episode_shots' }, 'Shots', other)
+  const { created } = canvas.apply(id, [876, 390, 876].map((width, index) => ({
+    op: 'add_node', tempId: String(index), node: { nodeType: 'image_generation', title: String(index) },
+    frame: { position: { x: 0, y: 0 }, size: { width, height: index === 1 ? 292 : 388 } },
+  })), other)
+  const before = read()
+  const nodeIds = Object.values(created)
+  const insert = () => canvas.apply(id, [{ op: 'insert_section_nodes', sectionId, nodeIds }], origin)
+  insert()
+  const after = read()
+  const frame = (nodeId: string) => after.nodes.find(n => n.id === nodeId)!.frame
+  expect(nodeIds.map(nodeId => frame(nodeId).position)).toEqual([{ x: 152, y: 304 }, { x: 1268, y: 304 }, { x: 152, y: 932 }])
+  expect(frame(sectionId).size).toEqual({ width: 1570, height: 1112 })
+  expect(frame(neighbour).position.x).toBe(1930)
+  expect(insert().seq).toBe(after.seq)
+  canvas.undo(id, origin)
+  expect(read().nodes).toEqual(before.nodes)
+  canvas.redo(id, origin)
+  expect(read().nodes).toEqual(after.nodes)
+})
+
+it('creates a section and lays out nested groups in one Agent call without flattening the flow', () => {
+  const { canvas, id, read } = setup()
+  const agent = { author: 'agent', sessionId: SessionId('session'), callId: 'insert' } as const
+  canvas.bindSession(id, agent.sessionId)
+  const result = canvas.apply(id, [
+    { op: 'ensure_section', section, title: 'Section', tempId: 'section' },
+    { op: 'add_node', tempId: 'a', node: { nodeType: 'image_generation', title: 'A' } },
+    { op: 'add_node', tempId: 'b', node: { nodeType: 'video_generation', title: 'B' } },
+    { op: 'group', nodeIds: [], memberTempIds: ['a', 'b'], kind: 'flow_group', tempId: 'flow' },
+    { op: 'group', nodeIds: [], memberTempIds: ['flow'], kind: 'node_group', tempId: 'visual' },
+    { op: 'insert_section_nodes', sectionTempId: 'section', nodeIds: [], memberTempIds: ['visual'] },
+  ], agent)
+  const { created } = result
+  expect(result.seq).toBe(1)
+  const after = read()
+  const frame = (key: string) => after.nodes.find(n => n.id === created[key])!.frame
+  expect(frame('visual').parentId).toBe(created.section)
+  expect(frame('flow').parentId).toBe(created.visual)
+  expect(frame('a').parentId).toBe(created.flow)
+  expect(frame('b').position.x - frame('a').position.x).toBe(630)
+  expect(collectSectionMemberIds(after.nodes, created.section!)).toHaveLength(5)
+  expect(canvas.undoAgentCall(id, agent.callId)).toBe('undone')
+  expect(read().nodes).toEqual([])
+  expect(canvas.redoAgentCall(id, agent.callId)).toBe('available')
+  expect(read().nodes).toEqual(after.nodes)
+})
+
+it('rejects nested sections and a foreign group member without a partial insert', () => {
+  const { canvas, id, ensure, read } = setup()
+  const sectionId = ensure()
+  const otherId = ensureSection(canvas, id, { ...section, kind: 'episode_shots' }, 'Shots', other)
+  const { created } = canvas.apply(id, [
+    { op: 'add_node', node: { nodeType: 'text', title: 'Note' }, tempId: 'note' },
+    { op: 'insert_section_nodes', sectionId, nodeIds: [], memberTempIds: ['note'] },
+  ], origin)
+  const before = read()
+  for (const nodeId of [sectionId, otherId, created.note!]) {
+    expect(() => canvas.apply(id, [
+      { op: 'add_node', node: { nodeType: 'text', title: 'New' }, tempId: 'new' },
+      { op: 'insert_section_nodes', sectionId: otherId, nodeIds: [nodeId], memberTempIds: ['new'] },
+    ], origin)).toThrow()
+    expect(read()).toEqual(before)
+  }
 })
