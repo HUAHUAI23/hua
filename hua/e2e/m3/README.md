@@ -1,5 +1,7 @@
 # E2E-M3a 一句话成片离线验收脚本与数据
 
+[E2E-M3b 双入口实测与桌面复现](ACCEPTANCE.md)
+
 对应任务：[Issue #356](https://github.com/HUAHUAI23/hua/issues/356)（`E2E-M3a`），依据以下模块规格的 §1、§10 编排：
 - `hua/docs/modules/CHN.md`
 - `hua/docs/modules/DIRECTOR.md`
