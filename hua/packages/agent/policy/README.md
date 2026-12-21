@@ -6,7 +6,7 @@ Host 加载 `@hua/policy` 时需要 `huaDb`、`huaUsage`、`huaTools` 和 `appro
 
 `ctx.huaPolicy.evaluate(session, tool, estimate)` 按 `session.id` 查询最新用量，并读取 Host 设置中的三个实时字段。查询本身不占用额度。自动放行与人工批准后的复核均在 Host 同一同步调用中检查已入账费用、在途预留和本次估价，并在放行前预留。审批事件的 `sessionSpent` 仍只表示已入账金额。
 
-派发中的估价按工具执行实例保留至 `tools/result`，写审批记录失败时立即撤销。TSK 入库后，按会话、币种和调用 ID 将预留交给持久任务。每次决策都从 SQLite 读取未入账的任务估价，重启后同样生效。失败、取消释放预留，成功回执入账后只算实收，结果未知时继续预留。
+派发中的估价按工具执行实例保留。TSK 创建任务的事务提交后，按会话、币种和调用 ID 逐项将预留交给持久任务。写审批记录失败或收到 `tools/result` 时释放尚未交给任务的部分。每次决策都从 SQLite 读取未入账的任务估价，重启后同样生效。失败、取消释放预留，成功回执入账后只算实收，结果未知时继续预留。
 
 用户选择「本会话内同意同类操作」后，客户端通过同一条 `approval/request` 瀑布流通道（经 Gateway `$events/result`）返回 `'allowed-session'`。策略前置监听器仅对当前待审批的 spend 请求识别该结果并转换为 `'allowed-once'` 交回 `ApprovalService`，已转交或断开的投递会被 Gateway 忽略且无法结算审批；只有在该请求通过审批后复核且 `hua/approval` 结果事件成功写入后才调用 `ctx.huaPolicy.grant(session, tool)`。非 spend 审批收到 `'allowed-session'` 会由 `ApprovalService` 归并为 `'unavailable'`（默认拒绝）。取消、转交、断开、提交失败或超时不会留下授权。调用 `revoke(session, tool)` 撤销。恢复或派生的会话不继承授权。单次批准只对当次已估价的调用有效，不能写入同类授权。每次调用仍需重新估价，确认后再次核对报价和额度来源。
 

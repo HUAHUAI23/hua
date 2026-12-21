@@ -193,7 +193,7 @@ export function recordUsageInTransaction(db: SqliteSession, input: UsageRecordIn
  * @param sessionId - 发起调用的会话。
  * @returns 尚未入账的任务预留。成功回执可先于下载和任务终态入账。
  */
-export function pendingTaskCosts(ctx: Context, sessionId: SessionId) {
+export function pendingTaskCosts(ctx: Context, sessionId: SessionId): ReturnType<typeof readTaskReservations> {
   return ctx.huaDb.read(db => {
     return readTaskReservations(db, sessionId).filter(hold => !hasGenerationCharge(db, hold.chargeRef))
   })

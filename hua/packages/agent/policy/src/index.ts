@@ -181,23 +181,31 @@ export const inject = ['huaDb', 'huaUsage', 'huaTools', 'approval']
 export function apply(ctx: Context, config: Config): void {
   const grants = new WeakMap<Session, Set<string>>()
   // 审批到任务入库之间没有持久记录。由同一 Host 的同步检查和写入保护这段时间。
-  const dispatching = new Map<Readonly<ToolExecution>, CostEstimate>()
+  const dispatching = new Map<Readonly<ToolExecution>, { currency: string; remaining: Big }>()
   ctx.on('tools/result', exec => { dispatching.delete(exec) })
+  ctx.on('hua/task/updated', task => {
+    const { initiator } = task.origin
+    if (task.statusVersion !== 1 || initiator.author !== 'agent') return
+    // TSK 已提交 queued 记录。批量工具每落库一个任务，只移交该任务的估价。
+    for (const [exec, hold] of dispatching) {
+      if (exec.agent?.session.id !== initiator.sessionId || exec.callId !== initiator.callId
+        || hold.currency !== task.estimate.currency.trim()) continue
+      hold.remaining = hold.remaining.minus(task.estimate.amount)
+      if (hold.remaining.lte(0)) dispatching.delete(exec)
+      break
+    }
+  })
   const evaluateWithUsage = (session: Session, tool: string, estimate: CostEstimate): SpendEvaluation => {
     let usage: UsageSummary
     let reserved = new Big(0)
     try {
       usage = ctx.huaUsage.summary({ sessionId: session.id })
       const currency = estimate.currency.trim()
-      const persisted = new Set<string>()
       for (const hold of pendingTaskCosts(ctx, session.id)) {
-        if (hold.currency !== currency) continue
-        persisted.add(hold.callId)
-        reserved = reserved.plus(hold.amount)
+        if (hold.currency === currency) reserved = reserved.plus(hold.amount)
       }
-      for (const [exec, quote] of dispatching) {
-        if (exec.agent?.session.id !== session.id || quote.currency.trim() !== currency || persisted.has(exec.callId)) continue
-        reserved = reserved.plus(quote.amount)
+      for (const [exec, hold] of dispatching) {
+        if (exec.agent?.session.id === session.id && hold.currency === currency) reserved = reserved.plus(hold.remaining)
       }
     } catch (cause) {
       throw new PolicyError('HUA_POLICY_USAGE_UNAVAILABLE', { cause })
@@ -205,7 +213,7 @@ export function apply(ctx: Context, config: Config): void {
     return evaluateSpend(config, estimate, usage, grants.get(session)?.has(tool) === true, reserved)
   }
   function withReservation(exec: ToolExecution, estimate: CostEstimate, record: () => void): true {
-    dispatching.set(exec, estimate)
+    dispatching.set(exec, { currency: estimate.currency.trim(), remaining: new Big(estimate.amount) })
     try {
       record()
       return true

@@ -197,9 +197,20 @@ it('counts the actual charge once while the task downloads and after restart', a
   fake.submit.mockResolvedValueOnce({
     status: 'succeeded', outputs: [{ url: 'https://fake.invalid/result.png' }], usage: { images: 1, actualAmount: 0.025 },
   })
-  expect((await before.generate(before.a)).message.isError).toBe(false)
-  await vi.waitFor(() => { expect(before.ctx.genTasks.list()).toMatchObject([{ status: 'downloading' }]) })
-  expect(before.usage()).toMatchObject([{ costRef: 0.025 }])
+  const finish = Promise.withResolvers<undefined>()
+  before.agent.ctx.on('tools/post-execute', async (exec, _result, next) => {
+    if (exec.name === 'generate_image') await finish.promise
+    return next()
+  })
+  const pending = before.generate(before.a)
+  try {
+    await vi.waitFor(() => { expect(before.ctx.genTasks.list()).toMatchObject([{ status: 'downloading' }]) })
+    expect(before.usage()).toMatchObject([{ costRef: 0.025 }])
+    before.expectRemaining(0.975)
+  } finally {
+    finish.resolve(undefined)
+    await pending
+  }
   before.expectRemaining(0.975)
   const [task] = before.ctx.genTasks.list()
   assert.isDefined(task)
