@@ -145,10 +145,8 @@ export class FakeGateway {
     ]
     if (status === 'succeeded') {
       frames.push({ ...base, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })
-      if (request.stream_options?.include_usage) {
-        frames.push({ ...base, choices: [],
-          usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 } })
-      }
+      frames.push({ ...base, choices: [],
+        usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 } })
     } else if (outcome === 'upstreamError') {
       frames.push({ code: 'HUA_GW_OUTCOME_UNKNOWN', retryable: false, call_id: id })
     }

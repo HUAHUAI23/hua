@@ -47,7 +47,7 @@
         },
         "responses": {
           "200": {
-            "description": "Stream ChatChunk events until [DONE]. On a terminal error event or early EOF query by key, never resend.",
+            "description": "Stream ChatChunk events. Success always ends with final usage followed by [DONE]. On a terminal error event or early EOF query by key, never resend.",
             "headers": {
               "X-Hua-Call-Id": {
                 "required": true,

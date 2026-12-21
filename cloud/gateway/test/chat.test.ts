@@ -61,6 +61,19 @@ for (const outcome of ['succeeded', 'interrupted', 'reconciling', 'upstreamError
   })
 }
 
+it('sends final usage before [DONE] without requiring stream_options', async () => {
+  const { owner, key } = fixture()
+  const { model, messages, max_tokens, stream } = request
+  const result = await owner(path, { model, messages, max_tokens, stream }, key)
+  expect(result.status).toBe(200)
+  const events = (await result.text()).trimEnd().split('\n\n')
+  expect(events.at(-1)).toBe('data: [DONE]')
+  const finalChunk = chatEvent.parse(JSON.parse(events.at(-2)!.slice(6)))
+  expect(finalChunk).toMatchObject({
+    choices: [], usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 },
+  })
+})
+
 it('rejects private error details in SSE frames', () => {
   const frame = { code: 'HUA_GW_OUTCOME_UNKNOWN', retryable: false, call_id: Bun.randomUUIDv7(), message: 'private message' }
   for (const schema of [gatewaySchemas.ChatEvent, chatEvent]) {

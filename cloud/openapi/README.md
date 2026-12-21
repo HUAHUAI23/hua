@@ -45,7 +45,7 @@ fake 报价最长有效 60 秒，任一计量项切换命中规则时提前截�
 
 - 对话和媒体提交前生成 UUIDv7 作为 `Idempotency-Key`。首次受理检查时间窗口。媒体上传和提交共用同一 `client_task_id`，值等于该键。已受理请求的同键异参重放返回 409。
 - 丢失 202 后，用原账号调用 `GET /v1/media/tasks/by-key/{client_task_id}`，保存返回的 `id` 并按 ID 轮询。未受理与跨账号查询都返回相同的 404。查不到或无法确认原账号时，本地标为 `unknown`，禁止用 POST 探测。交付 72 小时后快照仍保留产物摘要，省略下载链接。
-- 对话开流时 `X-Hua-Call-Id` 标记调用。SSE 的 JSON 帧遵循 `ChatEvent`，包含 `ChatChunk` 或仅含 `code, retryable, call_id` 的脱敏错误帧。成功以 `[DONE]` 结束。收到错误帧或提前断线时用原键调用 `GET /v1/chat/calls/{key}`，禁止重发消息。已核实用量的中断可结算，缺少可靠用量时等待核账。摘要不含正文。
+- 对话开流时 `X-Hua-Call-Id` 标记调用。SSE 的 JSON 帧遵循 `ChatEvent`，包含 `ChatChunk` 或仅含 `code, retryable, call_id` 的脱敏错误帧。成功结算后总会先发最终 `usage`，再发 `[DONE]`，无需指定 `stream_options.include_usage`。收到错误帧或提前断线时用原键调用 `GET /v1/chat/calls/{key}`，禁止重发消息。已核实用量的中断可结算，缺少可靠用量时等待核账。摘要不含正文。
 
 仓库根目录加载工程师环境后运行 `bun cloud/gateway/src/contracts/openapi.ts` 重新生成，运行 `bun test cloud/gateway/test` 校验发布文件、模拟响应与[脱敏流帧快照](../gateway/test/__snapshots__/chat.test.ts.snap)。
 
