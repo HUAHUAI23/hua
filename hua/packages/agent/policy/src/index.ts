@@ -1,15 +1,15 @@
-/** Host 花费策略。每次按当前设置、已入账费用和本次估价重新决策。 */
+/** Host 花费策略。每次按当前设置、已入账费用、在途预留和本次估价重新决策。 */
 
 import type { Context } from '@deepseek-ai/cordis'
 import { isDeepStrictEqual } from 'node:util'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { Session } from '@deepseek-ai/dsh-session'
-import { ToolArgsError } from '@deepseek-ai/dsh-tools'
+import { ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
 import type { ApprovalOutcome, ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
 import type { HuaSpendPolicy } from '@hua/agent-kit'
 import type { CostEstimate } from '@hua/generation'
-import type { UsageSummary } from '@hua/usage'
+import { pendingTaskCosts, type UsageSummary } from '@hua/usage'
 import { Big } from 'big.js'
 
 /** Host 设置页可实时调整自主度与金额。金额以估价币种为单位，支持六位小数。 */
@@ -71,7 +71,7 @@ function resolveCurrencyBudget(config: Config, currency: string): number {
   return budget
 }
 
-function evaluateSpend(config: Config, estimate: CostEstimate, usage: UsageSummary, granted: boolean): SpendEvaluation {
+function evaluateSpend(config: Config, estimate: CostEstimate, usage: UsageSummary, granted: boolean, reserved = new Big(0)): SpendEvaluation {
   const currency = estimate.currency.trim()
   if (!Number.isFinite(estimate.amount) || estimate.amount < 0 || !currency) {
     throw new PolicyError('HUA_POLICY_ESTIMATE_UNAVAILABLE')
@@ -91,7 +91,8 @@ function evaluateSpend(config: Config, estimate: CostEstimate, usage: UsageSumma
 
   const budget = resolveCurrencyBudget(config, currency)
   const sessionSpent: HuaApprovalSessionSpent = { amount: spent.toNumber(), currency }
-  if (spent.gte(budget) || spent.plus(estimate.amount).gt(budget)) {
+  const committed = spent.plus(reserved)
+  if (committed.gte(budget) || committed.plus(estimate.amount).gt(budget)) {
     return {
       decision: { kind: 'deny_budget', code: 'HUA_POLICY_BUDGET_EXCEEDED' },
       sessionSpent,
@@ -124,7 +125,7 @@ export interface HuaPolicy {
    * @param session - 发起调用的会话。
    * @param tool - 本次调用的工具名。
    * @param estimate - agent-kit 已校验参数后取得的本次估价。
-   * @returns 结合当前设置、会话授权与最新已入账用量的决策。
+   * @returns 结合当前设置、会话授权、已入账用量和在途预留的决策。
    * @throws PolicyError 估价或用量不可用时，调用方必须停止派发。
    */
   evaluate(session: Session, tool: string, estimate: CostEstimate): SpendDecision
@@ -171,7 +172,7 @@ declare module '@deepseek-ai/dsh-session/types' {
 /** Host 策略服务插件。 */
 export const name = 'hua-policy'
 /** 用量服务不可用时不提供决策。 */
-export const inject = ['huaUsage', 'huaTools', 'approval']
+export const inject = ['huaDb', 'huaUsage', 'huaTools', 'approval']
 
 /**
  * @param ctx - 提供会话用量的 Host 上下文。
@@ -179,14 +180,39 @@ export const inject = ['huaUsage', 'huaTools', 'approval']
  */
 export function apply(ctx: Context, config: Config): void {
   const grants = new WeakMap<Session, Set<string>>()
+  // 审批到任务入库之间没有持久记录。由同一 Host 的同步检查和写入保护这段时间。
+  const dispatching = new Map<Readonly<ToolExecution>, CostEstimate>()
+  ctx.on('tools/result', exec => { dispatching.delete(exec) })
   const evaluateWithUsage = (session: Session, tool: string, estimate: CostEstimate): SpendEvaluation => {
     let usage: UsageSummary
+    let reserved = new Big(0)
     try {
       usage = ctx.huaUsage.summary({ sessionId: session.id })
+      const currency = estimate.currency.trim()
+      const persisted = new Set<string>()
+      for (const hold of pendingTaskCosts(ctx, session.id)) {
+        if (hold.currency !== currency) continue
+        persisted.add(hold.callId)
+        reserved = reserved.plus(hold.amount)
+      }
+      for (const [exec, quote] of dispatching) {
+        if (exec.agent?.session.id !== session.id || quote.currency.trim() !== currency || persisted.has(exec.callId)) continue
+        reserved = reserved.plus(quote.amount)
+      }
     } catch (cause) {
       throw new PolicyError('HUA_POLICY_USAGE_UNAVAILABLE', { cause })
     }
-    return evaluateSpend(config, estimate, usage, grants.get(session)?.has(tool) === true)
+    return evaluateSpend(config, estimate, usage, grants.get(session)?.has(tool) === true, reserved)
+  }
+  function withReservation(exec: ToolExecution, estimate: CostEstimate, record: () => void): true {
+    dispatching.set(exec, estimate)
+    try {
+      record()
+      return true
+    } catch (error) {
+      dispatching.delete(exec)
+      throw error
+    }
   }
   ctx.provide('huaPolicy', {
     evaluate(session, tool, estimate) {
@@ -249,9 +275,10 @@ export function apply(ctx: Context, config: Config): void {
         return 'budget-exceeded'
       }
       if (decision.kind === 'allow') {
-        agent.session.append('hua/approval', { ...fields, stage: 'request' }, { ignorable: true })
-        agent.session.append('hua/approval', { ...fields, stage: 'result' }, { ignorable: true })
-        return true
+        return withReservation(exec, estimate, () => {
+          agent.session.append('hua/approval', { ...fields, stage: 'request' }, { ignorable: true })
+          agent.session.append('hua/approval', { ...fields, stage: 'result' }, { ignorable: true })
+        })
       }
 
       agent.session.append('hua/approval', { ...fields, stage: 'request' }, { ignorable: true })
@@ -335,17 +362,21 @@ export function apply(ctx: Context, config: Config): void {
       const { decision: finalDecision, sessionSpent: finalSessionSpent } = finalEvaluation
       const sessionGranted = acceptedScope.value === 'session' && finalDecision.kind !== 'deny_budget'
       const finalConclusion: HuaApprovalConclusion = sessionGranted ? 'allowed-session' : outcome
-      agent.session.append('hua/approval', {
-        ...fields,
-        stage: 'result',
-        sessionSpent: finalSessionSpent,
-        budgetDecision: finalDecision.kind,
-        userConclusion: finalConclusion,
-      }, { ignorable: true })
-      if (sessionGranted) {
-        ctx.huaPolicy.grant(agent.session, exec.name)
+      const record = () => {
+        agent.session.append('hua/approval', {
+          ...fields,
+          stage: 'result',
+          sessionSpent: finalSessionSpent,
+          budgetDecision: finalDecision.kind,
+          userConclusion: finalConclusion,
+        }, { ignorable: true })
+        if (sessionGranted) ctx.huaPolicy.grant(agent.session, exec.name)
       }
-      return finalDecision.kind === 'deny_budget' ? 'budget-exceeded' : true
+      if (finalDecision.kind === 'deny_budget') {
+        record()
+        return 'budget-exceeded'
+      }
+      return withReservation(exec, estimate, record)
     },
   }
   ctx.provide('huaSpendPolicy', spendPolicy)
