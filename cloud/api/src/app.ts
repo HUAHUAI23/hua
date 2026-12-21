@@ -2,6 +2,7 @@ import { getCookie, setCookie } from 'hono/cookie'
 import { Hono, type Context } from 'hono'
 import { getConnInfo } from 'hono/bun'
 import { z } from 'zod'
+import type { Plan } from './contracts/commerce.ts'
 import type { SmsService } from './auth/sms.ts'
 import { accountSchemas, clientHeaders, pagination } from './contracts/account.ts'
 import { AuthError } from './auth/errors.ts'
@@ -31,6 +32,7 @@ function isForm(context: Context) {
 
 export interface ApiDependencies {
   readonly auth: AuthService
+  readonly listPlans?: (after: string, limit: number) => Promise<Plan[]>
   readonly sms?: Pick<SmsService, 'send' | 'verify'>
   /** Optional image issued by the same provider that verifies the answer for this IP. */
   readonly smsCaptchaPng?: (ip: string) => Promise<Uint8Array>
@@ -121,6 +123,26 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     if (!authorization?.startsWith('Bearer ')) throw new AuthError('HUA_AUTH_TOKEN_INVALID', 401, 'A bearer access token is required')
     return dependencies.auth.currentAccount(authorization.slice('Bearer '.length), deviceId)
   }
+
+  const { listPlans } = dependencies
+  if (listPlans) app.get('/v1/membership/plans', async context => {
+    context.header('Cache-Control', 'no-store')
+    await currentAccount(context)
+    const query = pagination.safeParse(context.req.query())
+    if (!query.success) return context.json({ code: 'HUA_API_BAD_REQUEST', message: 'Invalid pagination', retryable: false }, 400)
+    const { cursor, limit } = query.data
+    const after = cursor ? Buffer.from(cursor, 'base64url').toString() : ''
+    if (cursor && (!after || after.includes('\0') || Buffer.from(after).toString('base64url') !== cursor)) {
+      return context.json({ code: 'HUA_API_BAD_REQUEST', message: 'Invalid cursor', retryable: false }, 400)
+    }
+    const size = Math.min(Number(limit ?? 20), 100)
+    const rows = await listPlans(after, size + 1)
+    const items = rows.slice(0, size)
+    const last = items.at(-1)
+    return context.json({
+      items, next_cursor: rows.length > size && last ? Buffer.from(last.product_id).toString('base64url') : null,
+    })
+  })
 
   app.get('/v1/devices', async context => {
     const profile = await currentAccount(context)

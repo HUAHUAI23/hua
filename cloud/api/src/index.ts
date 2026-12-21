@@ -5,6 +5,7 @@ import { bunPasswordHasher } from './auth/passwords.ts'
 import { PostgresAuthRepository } from './auth/postgres-repository.ts'
 import { loadConfig } from './config.ts'
 import { createDatabase } from './db/client.ts'
+import { saleProducts } from './growth/products.ts'
 import { RedisRateLimiter } from './rate-limit.ts'
 
 const config = loadConfig()
@@ -32,6 +33,7 @@ try {
   )
   const app = createApiApp({
     auth,
+    listPlans: (after, limit) => saleProducts(database.db, { after, limit }),
     rateLimiter: new RedisRateLimiter(redis),
     publicBaseUrl: config.publicBaseUrl,
     secureCookies: config.cookieSecure,
