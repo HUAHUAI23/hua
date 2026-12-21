@@ -32,11 +32,16 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
   const app = new Hono()
   const expectedOrigin = new URL(dependencies.publicBaseUrl).origin
 
+  const policy = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+
   app.use('*', async (context, next) => {
     context.header('X-Content-Type-Options', 'nosniff')
     context.header('X-Frame-Options', 'DENY')
-    context.header('Referrer-Policy', 'no-referrer')
-    context.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+    // Native form posts need a same-origin Origin header. A no-referrer page sends "null".
+    const browser = context.req.path.startsWith('/auth/')
+    context.header('Referrer-Policy', browser ? 'same-origin' : 'no-referrer')
+    if (browser) context.header('Cache-Control', 'no-store')
+    context.header('Content-Security-Policy', policy)
     await next()
   })
 
@@ -139,6 +144,8 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     }
     const sessionToken = getCookie(context, 'hua_browser_auth')
     const session = sessionToken ? await dependencies.auth.readBrowserSession(sessionToken) : null
+    // Browsers also check form-action on the redirect to the desktop app.
+    if (session) context.header('Content-Security-Policy', policy + ' hua:')
     return context.html(session
       ? confirmationPage(userCode, context.req.header('Accept-Language'))
       : loginPage(userCode, context.req.header('Accept-Language')))

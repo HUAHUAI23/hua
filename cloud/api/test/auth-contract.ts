@@ -140,6 +140,9 @@ export async function signIn(app: Pick<Hono, 'request'>, target = device) {
 
   const loginPage = await app.request(`/auth/authorize?user_code=${authorization.user_code}`)
   expect(loginPage.status).toBe(200)
+  expect(loginPage.headers.get('Referrer-Policy')).toBe('same-origin')
+  expect(loginPage.headers.get('Cache-Control')).toBe('no-store')
+  expect(loginPage.headers.get('Content-Security-Policy')).not.toContain('hua:')
   expect(await loginPage.text()).toContain('Sign in to your Hua account')
 
   const loginResponse = await app.request('/auth/login', {
@@ -161,6 +164,8 @@ export async function signIn(app: Pick<Hono, 'request'>, target = device) {
   if (!cookie) throw new Error('Expected browser login session cookie value')
 
   const consentPage = await app.request(`/auth/authorize?user_code=${authorization.user_code}`, { headers: { Cookie: cookie } })
+  expect(consentPage.headers.get('Referrer-Policy')).toBe('same-origin')
+  expect(consentPage.headers.get('Content-Security-Policy')).toContain("form-action 'self' hua:")
   expect(await consentPage.text()).toContain('Authorize this device?')
   const consentResponse = await app.request('/auth/authorize', {
     method: 'POST',
