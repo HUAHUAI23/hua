@@ -12,6 +12,8 @@ Session restoration checks for the encrypted refresh-token file before querying 
 
 Host 通过 `ctx.huaAccount.current()` 取得由 `/me` 确认的只读绑定。将原对象传给 `request(binding, operation, signal)` 读取账号、签名权益或余额，调用方负责解析响应。离线时绑定只供本地校验，退出、重新绑定或卸载会取消旧请求。两个方法均不发布为 RPC。CLD-0 的读取端点仍为 `state`。
 
+Host 只按操作名选择固定 GET 路径，忽略调用方附带的地址、请求头与请求体。请求携带平台、版本、设备 ID 及内存中的 Bearer 令牌，禁止跟随重定向。
+
 测试可用 `createFakeCloudAccess(respond)` 注入内存响应，通过 `bind`、`goOffline`、`clear` 切换身份和在线状态。fake 不读取凭据。
 
 主进程沿用 `account-refresh-token.enc` 的加密与原子替换。Host 写入的 v1 记录只含刷新令牌、API 源和最近一次 `/me` 确认的用户与账号 ID。首次确认前身份为空，旧版裸令牌也按未绑定处理。绑定持久化成功后才发布登录状态。登录代次只在进程内生成。

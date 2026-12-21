@@ -455,7 +455,10 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
     const timeout = AbortSignal.timeout(this.requestTimeoutMs)
     const requestSignal = signal === undefined ? timeout : AbortSignal.any([signal, timeout])
     try { return await fetch(new URL(path, this.apiBaseUrl), { ...init, headers, signal: requestSignal, redirect: 'error' }) }
-    catch (error) { throw new AccountError('HUA_ACCOUNT_UNAVAILABLE', 'Account service unavailable', { cause: timeout.aborted ? timeout.reason : error }) }
+    catch (error) {
+      signal?.throwIfAborted()
+      throw new AccountError('HUA_ACCOUNT_UNAVAILABLE', 'Account service unavailable', { cause: timeout.aborted ? timeout.reason : error })
+    }
   }
 }
 

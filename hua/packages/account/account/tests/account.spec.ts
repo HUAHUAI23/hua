@@ -422,6 +422,62 @@ it.each(['before device response', 'while awaiting callback'])('isolates a new l
   expect(await response.json()).toEqual({ owner: second.accountId })
 })
 
+async function onlineAccount() {
+  const events: string[] = []
+  const platform = new FakePlatform(events)
+  platform.stored = savedRecord()
+  mockCloud(events)
+  const account = createAccount(platform)
+  await account.retry()
+  const binding = account.current()
+  if (!binding) throw new Error('Expected a restored account')
+  events.length = 0
+  vi.mocked(fetch).mockClear()
+  return { account, binding, platform, events, signal: new AbortController().signal }
+}
+
+it.each(['fake', 'host'])('restricts %s dispatch to named reads and refuses cross-origin redirects', async provider => {
+  const redirect = () => Response.redirect('https://other.example.test/', 307)
+  const respond = vi.fn(async () => redirect())
+  const fake = createFakeCloudAccess(respond)
+  const { account, binding, signal } = provider === 'host'
+    ? await onlineAccount()
+    : { account: fake, binding: fake.bind(identity), signal: new AbortController().signal }
+  if (provider === 'host') vi.mocked(fetch).mockImplementationOnce(respond)
+  await expect(account.request({ ...binding }, read, signal)).rejects.toMatchObject({ code: 'HUA_ACCOUNT_NOT_SIGNED_IN' })
+  for (const name of ['https://other.example.test/', 'toString', '__proto__']) {
+    // @ts-expect-error Unknown operations are not part of CloudOperation.
+    await expect(account.request(binding, { name }, signal)).rejects.toMatchObject({ code: 'HUA_ACCOUNT_PROTOCOL_ERROR' })
+  }
+  expect(respond).not.toHaveBeenCalled()
+  await expect(account.request(binding, read, signal)).rejects.toMatchObject({ code: 'HUA_ACCOUNT_PROTOCOL_ERROR' })
+  expect(respond).toHaveBeenCalledOnce()
+  if (provider === 'host') expect(fetch).toHaveBeenCalledExactlyOnceWith(expect.any(URL), expect.objectContaining({ redirect: 'error' }))
+})
+
+it('builds each API read from the configured origin and Host credentials alone', async () => {
+  const { account, binding, signal } = await onlineAccount()
+  const paths = [
+    ['getCurrentAccount', '/v1/me'], ['getEntitlements', '/v1/entitlements'], ['getBillingOverview', '/v1/billing/overview'],
+  ] as const
+  for (const [name, path] of paths) {
+    const operation = { name, url: 'https://other.example.test', headers: { Authorization: 'overridden' }, method: 'POST', body: 'override' }
+    const response = new Response(null, { status: 429 })
+    vi.mocked(fetch).mockResolvedValueOnce(response)
+    expect(await account.request(binding, operation, signal)).toBe(response)
+    const [target, init] = vi.mocked(fetch).mock.calls.at(-1)!
+    expect(String(target)).toBe(identity.environment + path)
+    expect(init).toMatchObject({ method: 'GET', redirect: 'error' })
+    expect(init?.body).toBeUndefined()
+    const headers = new Headers(init?.headers)
+    expect(headers.get('Authorization')).toBe('Bearer ' + tokenSet.access_token)
+    expect(headers.get('X-Hua-Device-Id')).toBe(deviceId)
+    expect(headers.get('X-Client-Platform')).toMatch(/^(linux|macos|windows)$/u)
+    expect(headers.get('X-Client-Version')).toMatch(/^.{1,64}$/u)
+  }
+  expect(fetch).toHaveBeenCalledTimes(paths.length)
+})
+
 it.each(['fake', 'host'])('limits %s reads to the online login that started them', async provider => {
   const reply = Promise.withResolvers<Response>()
   const respond = vi.fn(async () => reply.promise)
