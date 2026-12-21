@@ -35,7 +35,7 @@ export async function movieHost(ctx: Context, home: string) {
   ctx.provide('mediaStore', store)
   ctx.provide('mediaDerive', derive)
   const connection = { ...binding, kind: 'video' as const, models: [video.model] }
-  const colors = ['red', 'green', 'blue']
+  const colors = ['red', 'green', 'blue', 'yellow']
   const tasks = new GenTasksService({
     database, mediaStore: store,
     validate: draft => ({ ...validate(draft), kind: 'video', params: draft.params ?? {} }),
@@ -77,21 +77,29 @@ export async function movieHost(ctx: Context, home: string) {
   providePersistentCompose(ctx, options, createPersistentComposeExecutor(options, store))
   const projectId = newProjectId()
   const { id: canvasId } = ctx.canvas.create({ title: '回家', projectId })
-  async function render(nodes: NodeId[]) {
+  async function render(nodes: NodeId[], redo?: NodeId) {
     const clips = []
     for (const nodeId of nodes) {
-      const run = ctx.flows.run(canvasId, { nodeId }, origin)
-      await vi.waitFor(() => expect(ctx.flows.status(run.id).status).toBe('succeeded'), { timeout: 10000 })
-      const taskId = ctx.flows.status(run.id).nodes[0]!.genTaskId!
+      if (!redo || redo === nodeId) {
+        const run = ctx.flows.run(canvasId, { nodeId }, origin)
+        await vi.waitFor(() => expect(ctx.flows.status(run.id).status).toBe('succeeded'), { timeout: 10000 })
+        const taskId = ctx.flows.status(run.id).nodes[0]!.genTaskId!
+        expect(tasks.get(taskId)).toMatchObject({ status: 'succeeded', resources: [{ mediaId: ctx.flows.effectiveOutput(canvasId, nodeId)?.[0] }] })
+      }
       const mediaId = ctx.flows.effectiveOutput(canvasId, nodeId)?.[0]
-      expect(tasks.get(taskId)).toMatchObject({ status: 'succeeded', resources: [{ mediaId }] })
       if (!mediaId) throw new Error('缺少视频')
       clips.push({ mediaId, inMs: 0, outMs: 4000, audio: 'mute' as const, dissolveMs: 0 })
     }
     expect(new Set(clips.map(clip => clip.mediaId)).size).toBe(3)
-    const { taskId } = await ctx.compose.create(projectId, {
+    const edl = {
       version: 1, clips, captions: [], tracks: [], output: { size: '1920x1080', fps: 30, format: 'mp4' },
-    }, { author: 'person' }, uuidv7())
+    } as const
+    const submit = () => ctx.compose.create(projectId, edl, { author: 'person' }, uuidv7())
+    if (redo) {
+      const cancelled = await submit()
+      expect(await ctx.compose.cancel(projectId, cancelled.taskId)).toMatchObject({ status: 'cancelled' })
+    }
+    const { taskId } = await submit()
     await local.run(projectId, taskId)
     const result = ctx.compose.get(projectId, taskId)
     expect(result).toMatchObject({ status: 'succeeded' })
