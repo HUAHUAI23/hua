@@ -341,6 +341,7 @@
 - **00:15 巡检**：#623 DIR-8 和 #625 CLD-API-03 已合并。#624 POL-FIX-1（并发超预算修复）和 #432 DIR-9 开工。#627 在按 B0 意见修改。面板里有两次 GitHub 网络错误的 Traceback（fetch 和 GraphQL 的 EOF），属于偶发，循环仍在继续派活。codex 2 到 3 个在跑。
 - **00:45 巡检**：#626 CLD-CLIENT-01 已合并。B0 复审 #627 CLD-API-02 后 /approve：已改为合计后取整，CLD-API.md 已同步，ReleaseReason 已补上 expired_unverified。新 PR：#628 DIR-9、#629 POL-FIX-1。
 - **01:10**：**修复 STATUS.md 膨胀**：从 12-17 起，B0 每次巡检用 sed 以「时刻 + 巡检」为锚点追加日志行，锚点与其他日期的同一时刻重复匹配，每追加一次行数就翻倍，文件涨到 87 MB（GitHub 已警告超过 50 MB）。已按 git 历史中每行首次出现的顺序去重并重排，按 UTC 日期分节，现在约 118 KB，内容没有丢失。以后改用只追加一次、写到当天日期节末尾的脚本。历史里的大 blob 保留，不改写 main。
+- **01:15 巡检**：#627 CLD-API-02 和 #630 E2E-M3b 已合并。M3 只剩 #434 E2E-M3c（进行中）和 #624 POL-FIX-1（PR #629 在审查）。ready 队列降到 0，按规则拆出 M4 第二批：#632 CLD-API-04、#633 CLD-API-06、#634 CLD-API-10、#635 CLD-GW-03、#636 CLD-GW-02、#637 CLD-CLIENT-03、#638 CLD-CLIENT-05。#631 CLD-GW-01 已出 PR。
 
 ## 3.5 B0 会话交接要点（2026-12-12，B0 会话从 ~/pro/hua 迁到 ~/pro/hua-mina/hua）
 
