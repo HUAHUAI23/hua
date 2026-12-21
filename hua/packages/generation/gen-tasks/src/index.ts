@@ -575,9 +575,13 @@ export class GenTasksService implements GenTasks {
     if (status === 'queued') return this.#submit(id, true)
     if (status === 'downloading') return this.#download(id)
     // 先补记已确认的费用，即使重启时任务已过期或原连接不再可用。
-    if (status === 'running' && task.errorCode === 'HUA_TASK_PERSISTENCE_FAILED') {
+    if ((status === 'running' || status === 'submitting') && task.errorCode === 'HUA_TASK_PERSISTENCE_FAILED') {
       const row = this.dependencies.database.read(db => db.get('SELECT usage_json FROM gen_tasks WHERE id=?', [id]))
-      this.#recordCall(task, 'poll', this.#now(), 'succeeded', readPollUsage(row?.usage_json), true)
+      this.#recordCall(task, status === 'running' ? 'poll' : 'start', this.#now(), 'succeeded', readReceiptUsage(row?.usage_json), true)
+      if (status === 'submitting') {
+        this.#transition(task, 'downloading', { errorCode: null })
+        return this.#download(id)
+      }
     }
     if (status === 'running' && task.deadlineAt <= this.#now()) {
       this.#transition(task, 'failed', { errorCode: 'HUA_TASK_DEADLINE_EXCEEDED' })
@@ -624,9 +628,6 @@ export class GenTasksService implements GenTasks {
     if (!receipt) {
       this.#transition(task, 'unknown', { errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' })
       return
-    }
-    if (receipt.status === 'succeeded') {
-      this.#recordCall(task, 'start', this.#now(), 'succeeded', receipt.usage, true)
     }
     await this.#acceptReceipt(task, attempt, receipt)
   }
@@ -689,6 +690,7 @@ export class GenTasksService implements GenTasks {
       const { signal } = attempt.controller
       if (signal.aborted) return
       let start: ProviderStart
+      let startedAt: number
       try {
         const route = await this.#route(id, attempt)
         signal.throwIfAborted()
@@ -701,10 +703,9 @@ export class GenTasksService implements GenTasks {
           return
         }
         attempt.submission = 'sent'
-        const startedAt = this.#now()
+        startedAt = this.#now()
         try {
           start = await this.dependencies.submit(validated, route)
-          this.#recordCall(submitting, 'start', startedAt, 'succeeded', start.usage, start.status === 'succeeded')
         } catch (error) {
           this.#recordCall(submitting, 'start', startedAt, providerCallFailureOutcome(error, signal))
           throw error
@@ -765,7 +766,7 @@ export class GenTasksService implements GenTasks {
         return
       }
       if (attempt.selection) this.dependencies.reportConnectionSuccess(attempt.selection)
-      await this.#acceptReceipt(submitting, attempt, start)
+      await this.#acceptReceipt(submitting, attempt, start, startedAt)
       return
     }
   }
@@ -799,7 +800,18 @@ export class GenTasksService implements GenTasks {
     return attempt
   }
 
-  async #acceptReceipt(task: GenTask, attempt: Attempt, start: ProviderStart): Promise<void> {
+  async #acceptReceipt(task: GenTask, attempt: Attempt, start: ProviderStart, startedAt?: number): Promise<void> {
+    // 查询 token 只补记已确认的实收，不增加一次提交调用。
+    if (start.status === 'succeeded') {
+      try {
+        this.#recordCall(task, 'start', startedAt ?? this.#now(), 'succeeded', start.usage, true)
+      } catch (error) {
+        if (this.#active.get(task.id) === attempt) await this.#deferStartCharge(task, start)
+        throw error
+      }
+    } else if (startedAt !== undefined) {
+      this.#recordCall(task, 'start', startedAt, 'succeeded', start.usage)
+    }
     const { signal } = attempt.controller
     if (signal.aborted) return
     if (this.#now() >= task.deadlineAt && start.status === 'running' && start.providerTaskId) {
@@ -823,8 +835,7 @@ export class GenTasksService implements GenTasks {
 
   #recordCall(task: GenTask, operation: 'start' | 'poll' | 'cancel', startedAt: number, outcome: GenerationCallFinishedEvent['outcome'], usage?: Readonly<Record<string, number>>, billable = false): void {
     const measured = providerMeasurement(usage)
-    const actual = usage?.actualAmount ?? usage?.costRef
-    const costRef = actual !== undefined && Number.isFinite(actual) && actual >= 0 ? actual : task.estimate.amount
+    const costRef = chargeAmount(task.estimate.amount, usage)
     const initiator = task.origin.initiator
     const event: GenerationCallFinishedEvent = {
       // 进程可能在费用入账后、保存结果前退出。恢复同一回执只能结算一次。
@@ -845,7 +856,7 @@ export class GenTasksService implements GenTasks {
           event.callRef, task.id, task.attempt, operation, task.estimate.currency, costRef,
           event.metric, event.quantity, event.latencyMs, event.createdAt,
         ])
-        if (task.errorCode === 'HUA_TASK_PERSISTENCE_FAILED') {
+        if (task.status === 'running' && task.errorCode === 'HUA_TASK_PERSISTENCE_FAILED') {
           db.run("UPDATE gen_tasks SET error_code=NULL WHERE id=? AND status='running' AND status_version=?", [task.id, task.statusVersion])
         }
       })
@@ -1068,30 +1079,59 @@ export class GenTasksService implements GenTasks {
     }
   }
 
-  async #saveProviderResult(task: GenTask, result: ProviderStart | ProviderPoll): Promise<void> {
+  async #deferStartCharge(task: GenTask, start: ProviderStart): Promise<void> {
+    const outputs = start.outputs ?? []
+    const inline = outputs.some(isInlineOutput)
+    // 先保存实收并停止提交计时器。内联输出暂存中断时，重启仍先补账再报告下载失败。
+    const pending = this.#transition(task, 'submitting', {
+      errorCode: 'HUA_TASK_PERSISTENCE_FAILED', usageJson: JSON.stringify(validMetrics(start.usage)),
+      providerResultJson: JSON.stringify(inline ? [] : outputs),
+    })
+    if (!inline) return
+    const controller = new AbortController()
+    this.#downloads.set(task.id, controller)
+    try {
+      const staged = await this.#stageOutputs(outputs, controller.signal)
+      controller.signal.throwIfAborted()
+      this.#transition(pending, 'submitting', {
+        errorCode: 'HUA_TASK_PERSISTENCE_FAILED', providerResultJson: JSON.stringify(staged),
+      })
+    } finally {
+      this.#downloads.delete(task.id)
+    }
+  }
+
+  async #stageOutputs(results: readonly ProviderOutput[], signal: AbortSignal): Promise<ProviderOutput[]> {
     const outputs: ProviderOutput[] = []
-    const attempt = this.#active.get(task.id)
-    if (!attempt) return
-    const { signal } = attempt.controller
     // Inline output must pass through MED staging before the result can be persisted.
-    for (const output of result.outputs ?? []) {
-      const url = output.url?.trimStart()
-      if (!url || !/^data:/i.test(url)) {
+    for (const output of results) {
+      if (!isInlineOutput(output)) {
         outputs.push(output)
         continue
       }
-      try {
-        const header = /^data:([\w.+-]+\/[\w.+-]+);base64,/i.exec(url)
-        if (!header?.[1]) throw new GenTaskError('HUA_TASK_DOWNLOAD_FAILED')
-        const bytes = Buffer.from(url.slice(header[0].length), 'base64')
-        const stream = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(bytes); controller.close() } })
-        const media = await this.dependencies.mediaStore.importStream(stream, { purpose: 'generation_output', signal, mimeHint: header[1] })
-        signal.throwIfAborted()
-        outputs.push({ mediaObjectId: media.id, bytes: media.bytes, mimeType: media.mime })
-      } catch (error) {
-        if (!signal.aborted) this.#transition(task, 'failed', { errorCode: 'HUA_TASK_DOWNLOAD_FAILED', errorDetail: safeError(error) })
-        return
-      }
+      const url = output.url.trimStart()
+      const header = /^data:([\w.+-]+\/[\w.+-]+);base64,/i.exec(url)
+      if (!header?.[1]) throw new GenTaskError('HUA_TASK_DOWNLOAD_FAILED')
+      const bytes = Buffer.from(url.slice(header[0].length), 'base64')
+      const stream = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(bytes); controller.close() } })
+      const media = await this.dependencies.mediaStore.importStream(stream, { purpose: 'generation_output', signal, mimeHint: header[1] })
+      signal.throwIfAborted()
+      outputs.push({ mediaObjectId: media.id, bytes: media.bytes, mimeType: media.mime })
+    }
+    return outputs
+  }
+
+  async #saveProviderResult(task: GenTask, result: ProviderStart | ProviderPoll): Promise<void> {
+    const attempt = this.#active.get(task.id)
+    if (!attempt) return
+    const { signal } = attempt.controller
+    let outputs: ProviderOutput[]
+    try {
+      outputs = await this.#stageOutputs(result.outputs ?? [], signal)
+      signal.throwIfAborted()
+    } catch (error) {
+      if (!signal.aborted) this.#transition(task, 'failed', { errorCode: 'HUA_TASK_DOWNLOAD_FAILED', errorDetail: safeError(error) })
+      return
     }
     this.#transition(task, 'downloading', {
       providerResultJson: JSON.stringify(outputs),
@@ -1101,7 +1141,7 @@ export class GenTasksService implements GenTasks {
   }
 
   #transition(task: GenTask, to: GenTaskStatus, fields: {
-    readonly errorCode?: string; readonly errorDetail?: string; readonly providerTaskId?: string;
+    readonly errorCode?: string | null; readonly errorDetail?: string; readonly providerTaskId?: string;
     readonly usageJson?: string; readonly nextPollAt?: number; readonly providerResultJson?: string | null;
   }): GenTask {
     const { id, status, attempt } = task
@@ -1229,21 +1269,22 @@ export function taskProjectScope(database: HuaDb, canvas: Pick<CanvasService, 'g
 }
 
 /**
- * 按会话读取待结算的生成估价，不受任务列表分页限制。显式重试也不能抹掉旧的未决提交。
+ * 按会话读取待结算的生成预留，不受任务列表分页限制。显式重试也不能抹掉旧的未决提交。
  * @param db - Host 本地只读连接。
  * @param sessionId - 发起调用的会话。
- * @returns 每次提交对应的工具调用、估价与用量去重键。
+ * @returns 每次提交对应的工具调用、预留金额与用量去重键。
  */
 export function readTaskReservations(db: SqliteSession, sessionId: SessionId) {
   // 只有文本工具的 Host 可以不安装 TSK。
   if (!db.get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gen_tasks'")) return []
   const rows = db.all(`
-    SELECT id, origin_json, cost_estimate_json, attempt + (status='queued') AS attempt
+    SELECT id, origin_json, cost_estimate_json, attempt + (status='queued') AS attempt,
+      CASE WHEN status IN ('running','submitting') AND error_code='HUA_TASK_PERSISTENCE_FAILED' THEN usage_json END AS receipt
     FROM gen_tasks
     WHERE status IN ('queued','submitting','running','downloading','unknown')
       AND json_extract(origin_json,'$.initiator.sessionId')=?
     UNION ALL
-    SELECT t.id, t.origin_json, t.cost_estimate_json, a.attempt
+    SELECT t.id, t.origin_json, t.cost_estimate_json, a.attempt, NULL
     FROM gen_task_attempts a JOIN gen_tasks t ON a.task_id=t.id
     WHERE a.state='unknown' AND (a.attempt<t.attempt OR t.status<>'unknown')
       AND json_extract(t.origin_json,'$.initiator.sessionId')=?`, [sessionId, sessionId])
@@ -1255,8 +1296,9 @@ export function readTaskReservations(db: SqliteSession, sessionId: SessionId) {
       || !('currency' in estimate) || typeof estimate.currency !== 'string' || !estimate.currency.trim()) {
       throw new GenTaskError('HUA_TASK_INVALID_INPUT')
     }
+    const usage = row.receipt === null ? undefined : readReceiptUsage(row.receipt)
     return {
-      callId: initiator.callId, currency: estimate.currency.trim(), amount: estimate.amount,
+      callId: initiator.callId, currency: estimate.currency.trim(), amount: Math.max(estimate.amount, chargeAmount(estimate.amount, usage)),
       chargeRef: chargeRef(GenTaskIdSchema.parse(row.id), integer(row.attempt)),
     }
   })
@@ -1306,7 +1348,12 @@ function chargeRef(id: GenTaskId, attempt: number): string {
   return `generation:${id}:${attempt}:charge`
 }
 
-function readPollUsage(value: unknown): Record<string, number> {
+function chargeAmount(estimate: number, usage?: Readonly<Record<string, number>>): number {
+  const actual = usage?.actualAmount ?? usage?.costRef
+  return actual !== undefined && Number.isFinite(actual) && actual >= 0 ? actual : estimate
+}
+
+function readReceiptUsage(value: unknown): Record<string, number> {
   const usage = parseJson(value)
   if (!usage || typeof usage !== 'object' || Array.isArray(usage)) throw new GenTaskError('HUA_TASK_INVALID_INPUT')
   const metrics: Record<string, number> = {}
@@ -1396,6 +1443,9 @@ function parseOrigin(value: unknown): TaskOrigin {
 function parseJson(value: unknown): unknown {
   if (typeof value !== 'string') throw new GenTaskError('HUA_TASK_INVALID_INPUT')
   try { return JSON.parse(value) } catch (error) { throw new GenTaskError('HUA_TASK_INVALID_INPUT', { cause: error }) }
+}
+function isInlineOutput(output: ProviderOutput): output is ProviderOutput & { url: string } {
+  return typeof output.url === 'string' && /^data:/i.test(output.url.trimStart())
 }
 function readOutputs(value: unknown): readonly ProviderOutput[] {
   const parsed = parseJson(value)

@@ -2,11 +2,11 @@
 
 Host 通过 ctx.genTasks 创建和查询本机生成任务。SQLite 记录提交尝试、媒体资源和待投递终态，ctx.jobs 仅提供进程内进度。任务提交结果不明时，重试需明确确认。
 
-`readTaskReservations(db, sessionId)` 从持久任务读取 queued、submitting、running、downloading 和 unknown 的估价及结算键。旧的 unknown 尝试在用户显式重试后仍占用额度，直到对应费用入账。
+`readTaskReservations(db, sessionId)` 从持久任务读取 queued、submitting、running、downloading 和 unknown 的预留金额及结算键。回执未入账时按估价与已知实收的较大值预留。旧的 unknown 尝试在用户显式重试后仍占用额度，直到对应费用入账。
 
 TSK 在发布计费事件前把成功回执按提交尝试写入 `gen_task_pending_charges`。任务完成、下载失败或重试均不清除这条记录。用量服务确认入账后，在同一事务内清除它。
 
-轮询成功但待结算回执写入失败时，任务保留 running 状态和预算预留，暂停下载。TSK 在任务行保存用量和 `HUA_TASK_PERSISTENCE_FAILED`。Host 重启时先按原 attempt 补记费用，再检查期限并按原厂商任务 ID 恢复轮询。补记仍失败时继续保留预留，等待下次重启。
+待结算回执写入失败时，TSK 在任务行保存用量和 `HUA_TASK_PERSISTENCE_FAILED`，暂停下载。直接提交或按 token 查询成功的任务保留 submitting 状态和输出信息，轮询成功的任务保留 running 状态和厂商任务 ID。Host 重启时先按原 attempt 补记费用，成功后前者直接恢复下载，后者检查期限并按原 ID 恢复轮询。补记仍失败时继续保留预留，等待下次重启。
 
 状态提交后，`hua/task/updated` 发送当前任务 `GenTask` 和可选的前一状态 `GenTaskStatus`。任务进入 succeeded、failed、cancelled 或 unknown 时，随后以相同参数发送 `hua/task/settled`。
 

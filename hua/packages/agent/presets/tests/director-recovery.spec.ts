@@ -25,6 +25,7 @@ function provider(download?: Promise<never>) {
     adapter: new Playback({ prompt: '', replies: [], tools: [], errors: [] }),
     submit: vi.fn<tasks.GenTaskDependencies['submit']>(),
     poll: vi.fn<NonNullable<tasks.TaskCaller['poll']>>(),
+    queryByToken: vi.fn<NonNullable<tasks.TaskCaller['queryByToken']>>(),
     download,
     cancel: vi.fn<NonNullable<tasks.TaskCaller['cancel']>>().mockResolvedValue(undefined),
   }
@@ -58,9 +59,11 @@ async function boot(fake: ReturnType<typeof provider>, saved?: Snapshot, budget 
       })
       ctx.provide('generationRouteResolver', routeResolver)
       vi.spyOn(ctx.generation, 'submit').mockImplementation(fake.submit)
-      ctx.generation.callers.register(binding.format, openAIImageSpec.key, {
+      const caller: tasks.TaskCaller = {
         format: binding.format, key: openAIImageSpec.key, start: vi.fn(), poll: fake.poll, cancel: fake.cancel,
-      })
+        queryByToken: fake.queryByToken,
+      }
+      ctx.generation.callers.register(binding.format, openAIImageSpec.key, caller)
       await ctx.plugin(tasks, { pollBackoffMs: [10] })
     },
   })
@@ -98,8 +101,8 @@ async function boot(fake: ReturnType<typeof provider>, saved?: Snapshot, budget 
   }
   async function snapshot(): Promise<Snapshot> {
     expect(await ctx.sessions.flush(agent.session)).toBe(true)
-    const sessions = join(home, 'snapshot')
-    await cp(join(home, 'sessions'), sessions, { recursive: true })
+    const sessions = join(home, saved ? 'next-snapshot' : 'snapshot')
+    await cp(saved?.sessions ?? join(home, 'sessions'), sessions, { recursive: true })
     return { home, sessions, database: ctx.huaDb.backup() }
   }
   const notices = async () => (await agent.session.readEvents()).flatMap(event =>
@@ -293,42 +296,68 @@ it('keeps the successful attempt reserved across usage failures and settles it o
   expect(fake.submit).toHaveBeenCalledOnce()
 })
 
-it('keeps the original attempt reserved when a successful poll cannot persist its charge', async () => {
+it.each(['poll', 'start', 'token', 'inline'] as const)('reserves the higher actual cost when a %s receipt cannot be saved', async path => {
   const fake = provider()
-  const before = await scene(fake, 0.042)
+  const budget = 0.084
+  const initial = await scene(fake, budget)
   const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
-  const { id: mediaObjectId } = await before.ctx.mediaStore.importStream(ReadableStream.from([bytes]), { purpose: 'generation_output' })
-  fake.submit.mockResolvedValue({ status: 'running', providerTaskId: 'remote' })
-  fake.poll.mockResolvedValue({
-    status: 'succeeded', providerTaskId: 'remote', outputs: [{ mediaObjectId }], usage: { images: 1, actualAmount: 0.042 },
-  })
-  before.ctx.huaDb.transaction(db => {
+  const { id: mediaObjectId } = await initial.ctx.mediaStore.importStream(ReadableStream.from([bytes]), { purpose: 'generation_output' })
+  const success = { status: 'succeeded', outputs: [{ mediaObjectId }], usage: { images: 1, actualAmount: 0.060 } } as const
+  if (path === 'poll') {
+    fake.submit.mockResolvedValueOnce({ status: 'running', providerTaskId: 'remote' })
+    fake.poll.mockResolvedValue({ ...success, providerTaskId: 'remote' })
+  } else if (path === 'token') {
+    fake.submit.mockReturnValueOnce(new Promise<never>(() => {}))
+    fake.queryByToken.mockResolvedValueOnce(success)
+  } else if (path === 'inline') {
+    fake.submit.mockResolvedValueOnce({ ...success, outputs: [{ url: 'data:image/png;base64,' + bytes.toString('base64') }] })
+  } else fake.submit.mockResolvedValueOnce(success)
+  initial.ctx.huaDb.transaction(db => {
     db.exec(`
       CREATE TRIGGER fail_receipt BEFORE INSERT ON gen_task_pending_charges
       BEGIN SELECT RAISE(ABORT, 'unavailable'); END`)
   })
-  expect((await before.generate(before.a)).message.isError).toBe(false)
-  await vi.waitFor(() => { expect(fake.poll).toHaveBeenCalledOnce() })
+  expect((await initial.generate(initial.a)).message.isError).toBe(false)
+  await vi.waitFor(() => { expect(fake.submit).toHaveBeenCalledOnce() })
+  let before: Awaited<ReturnType<typeof boot>> = initial
+  if (path === 'token') {
+    const interrupted = await initial.snapshot()
+    await initial.ctx.fiber.dispose()
+    before = await boot(fake, interrupted, budget)
+    await vi.waitFor(() => { expect(fake.queryByToken).toHaveBeenCalledOnce() })
+  }
+  await vi.waitFor(() => {
+    expect(before.ctx.genTasks.list()).toMatchObject([{
+      attempt: 1, errorCode: 'HUA_TASK_PERSISTENCE_FAILED',
+      ...path === 'poll' ? { status: 'running', providerTaskId: 'remote' } : { status: 'submitting' },
+    }])
+    if (path === 'inline') {
+      const result = before.ctx.huaDb.read(db => db.get('SELECT provider_result_json FROM gen_tasks'))
+      expect(result?.provider_result_json).toContain(mediaObjectId)
+    }
+  })
   const [task] = before.ctx.genTasks.list()
   assert.isDefined(task)
-  expect(task).toMatchObject({ status: 'running', attempt: 1, providerTaskId: 'remote' })
   expect(before.ctx.huaDb.read(db => tasks.readPendingCharges(db))).toEqual([])
-  expect(before.ctx.huaDb.read(db => db.all('SELECT operation FROM usage_records'))).toEqual([{ operation: 'start' }])
-  const denied = { error: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } }
-  expect(await before.generate(before.b)).toMatchObject(denied)
+  expect(before.ctx.huaDb.read(db => db.all('SELECT operation FROM usage_records'))).toEqual(path === 'poll' ? [{ operation: 'start' }] : [])
   before.ctx.huaDb.transaction(db => { db.exec('DROP TRIGGER fail_receipt') })
+  const denied = { error: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } }
+  expect(await before.generate(initial.b)).toMatchObject(denied)
+  before.expectRemaining(0.024)
   const saved = await before.snapshot()
   await before.ctx.fiber.dispose()
 
-  const after = await boot(fake, saved, 0.042)
+  const after = await boot(fake, saved, budget)
   await vi.waitFor(() => { expect(after.receipts()).toEqual(['delivered']) })
   await after.agent.whenIdle()
   expect(after.ctx.genTasks.list()).toMatchObject([{ id: task.id, status: 'succeeded', attempt: 1 }])
-  expect(await after.generate(before.b)).toMatchObject(denied)
+  expect(await after.generate(initial.b)).toMatchObject(denied)
+  after.expectRemaining(0.024)
   expect(after.ctx.huaDb.read(db => tasks.readPendingCharges(db))).toEqual([])
-  expect(after.ctx.huaDb.read(db => db.all("SELECT call_ref, cost_ref FROM usage_records WHERE operation='poll'")))
-    .toEqual([{ call_ref: `generation:${task.id}:1:charge`, cost_ref: 0.042 }])
-  expect(fake.poll.mock.calls.map(([, context]) => context.providerTaskId)).toEqual(['remote', 'remote'])
+  expect(after.ctx.huaDb.read(db => db.all('SELECT call_ref, operation, cost_ref FROM usage_records WHERE cost_ref IS NOT NULL')))
+    .toEqual([{ call_ref: `generation:${task.id}:1:charge`, operation: path === 'poll' ? 'poll' : 'start', cost_ref: 0.060 }])
+  expect(fake.poll.mock.calls.map(([, context]) => context.providerTaskId)).toEqual(path === 'poll' ? ['remote', 'remote'] : [])
+  expect(fake.queryByToken).toHaveBeenCalledTimes(path === 'token' ? 1 : 0)
   expect(fake.submit).toHaveBeenCalledOnce()
 })
 
