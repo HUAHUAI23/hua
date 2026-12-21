@@ -637,22 +637,54 @@ it.each([
   expect(fetch).not.toHaveBeenCalled()
 })
 
-it('retains the confirmed binding and rotated token when /me goes offline', async () => {
+function interruptedBody(signal?: AbortSignal): Response {
+  return new Response(new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('{"user":'))
+      signal?.addEventListener('abort', () => { controller.error(signal.reason) }, { once: true })
+    },
+    pull(controller) {
+      if (!signal) controller.error(new TypeError('terminated', { cause: { code: 'ECONNRESET' } }))
+    },
+  }))
+}
+
+it.each(['before headers', 'body disconnect', 'body timeout'])('retains the confirmed binding and rotated token when /me goes offline (%s)', async failure => {
   const platform = new FakePlatform([])
   platform.stored = savedRecord(undefined, 'o'.repeat(48))
   mockCloud([])
-  vi.mocked(fetch).mockResolvedValueOnce(Response.json(tokenSet)).mockRejectedValueOnce(new TypeError('offline'))
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json(tokenSet)).mockImplementationOnce(async (_input, init) => {
+    if (failure === 'before headers') throw new TypeError('offline')
+    if (failure === 'body disconnect') return interruptedBody()
+    if (!init?.signal) throw new Error('Expected a request deadline')
+    return interruptedBody(init.signal)
+  })
   const context = new Context()
-  const account = createAccount(platform, identity.environment, context)
-  await vi.waitFor(() => { expect(account.state().phase).toBe('offline') })
+  const account = createAccount(platform, identity.environment, context, 25)
+  const offline = { phase: 'offline', error: 'network' }
+  await vi.waitFor(() => { expect(account.state().phase).not.toBe('loading') })
+  expect(account.state()).toMatchObject(offline)
+  if (failure === 'body timeout') expect(vi.mocked(fetch).mock.calls[1]?.[1]?.signal?.aborted).toBe(true)
   expect(account.current()).toMatchObject(identity)
   expect(platform.stored).toBe(savedRecord())
   await context.fiber.dispose()
   mockCloud([], { offlineRefresh: true })
   const cold = createAccount(platform)
-  await vi.waitFor(() => { expect(cold.state().phase).toBe('offline') })
+  await vi.waitFor(() => { expect(cold.state()).toMatchObject(offline) })
+  expect(vi.mocked(fetch).mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ refresh_token: tokenSet.refresh_token }))
   expect(cold.current()).toMatchObject(identity)
   expect(platform.stored).toBe(savedRecord())
+})
+
+it.each(['{"user":', '{"user":{}}'])('reports a protocol error for a complete invalid /me body %s', async body => {
+  const platform = new FakePlatform([])
+  platform.stored = savedRecord(undefined, 'o'.repeat(48))
+  mockCloud([])
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json(tokenSet)).mockResolvedValueOnce(new Response(body))
+  const account = createAccount(platform)
+  await vi.waitFor(() => { expect(account.state()).toMatchObject({ phase: 'error', error: 'protocol' }) })
+  expect(account.current()).toBeNull()
+  expect(platform.stored).not.toContain(tokenSet.refresh_token)
 })
 
 it('revokes the in-memory rotation after sign-out interrupts identity verification', async () => {
@@ -718,7 +750,7 @@ it.each(['keychain', 'protocol'])('does not replay a consumed refresh token afte
   expect(fetch).not.toHaveBeenCalled()
 })
 
-it.each(['timeout', 'connection reset', 'read failure', 'gateway error', 'write and delete failure'])('never replays a refresh after %s on retry or restart', async failure => {
+it.each(['timeout', 'connection reset', 'read failure', 'body disconnect', 'gateway error', 'write and delete failure'])('never replays a refresh after %s on retry or restart', async failure => {
   const events: string[] = []
   const platform = new FakePlatform(events)
   const old = 'o'.repeat(48)
@@ -734,6 +766,7 @@ it.each(['timeout', 'connection reset', 'read failure', 'gateway error', 'write 
     }
     if (failure === 'connection reset') throw new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } })
     if (failure === 'read failure') throw new TypeError('fetch failed', { cause: { code: 'ENETUNREACH', syscall: 'read' } })
+    if (failure === 'body disconnect') return interruptedBody()
     if (failure === 'gateway error') return new Response(null, { status: 504 })
     platform.failWrite = true
     platform.failDelete = true

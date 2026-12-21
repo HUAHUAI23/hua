@@ -437,7 +437,13 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
       throw new AccountError('HUA_ACCOUNT_UNAVAILABLE', `Account service returned ${response.status}`)
     }
     if (!jsonResponse && response.status === 204) return null
-    try { return await response.json() } catch (error) { throw new AccountError('HUA_ACCOUNT_PROTOCOL_ERROR', 'Invalid account response', { cause: error }) }
+    let body: string
+    try { body = await response.text() } catch (error) {
+      throw new AccountError('HUA_ACCOUNT_UNAVAILABLE', 'Account response interrupted', { cause: error })
+    }
+    try { return JSON.parse(body) } catch (error) {
+      throw new AccountError('HUA_ACCOUNT_PROTOCOL_ERROR', 'Invalid account response', { cause: error })
+    }
   }
 
   private async send(path: string, init: RequestInit, signal?: AbortSignal): Promise<Response> {
