@@ -34,6 +34,15 @@ export interface AccountProfile {
   membershipTier: string
 }
 
+export interface DeviceSummary {
+  deviceId: string
+  platform: string
+  arch: string
+  clientVersion: string
+  name: string | null
+  lastSeenAt: Date
+}
+
 export interface NewSession {
   id: string
   userId: string
@@ -66,6 +75,10 @@ export interface AuthRepository {
   findAuthorizationByCodeHash(codeHash: string): Promise<AuthorizationCodeRecord | null>
   /** Consumes an approved code and creates its session atomically. */
   consumeAuthorizationCodeAndCreateSession(input: NewAuthorizedSession): Promise<boolean>
+  /** Reads unrevoked devices in ascending ID order, strictly after the supplied ID. */
+  listDevices(userId: string, after: string | undefined, limit: number): Promise<DeviceSummary[]>
+  /** Revokes all sessions for an owned device atomically. Only unknown or foreign IDs return false. */
+  revokeDevice(userId: string, deviceId: string, now: Date): Promise<boolean>
   /** Finds a user password digest by normalized login name. */
   findCredential(username: string): Promise<UserCredential | null>
   /** Rotates an unexpired refresh token only when it belongs to the requested device. */

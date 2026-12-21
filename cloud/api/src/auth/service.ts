@@ -2,7 +2,7 @@ import { SignJWT, jwtVerify } from 'jose'
 import { uuidv7 } from '@hua/ids'
 import { AuthError } from './errors.ts'
 import { createOpaqueToken, createUserCode, hashOpaqueToken, matchesPkceChallenge } from './crypto.ts'
-import type { ClientPlatform, DeviceInfo } from './contracts.ts'
+import { deviceIdSchema, type ClientPlatform, type DeviceInfo } from './contracts.ts'
 import type { AccountProfile, AuthRepository, PasswordHasher } from './repository.ts'
 
 const AUTHORIZATION_LIFETIME_MS = 600_000
@@ -218,30 +218,56 @@ export class AuthService {
     await this.#repository.revokeRefreshToken(hashOpaqueToken(refreshToken), this.#now())
   }
 
-  /** Returns the account profile associated with a verified access token. */
-  async currentAccount(accessToken: string): Promise<Pick<AccountProfile, 'userId' | 'displayName' | 'avatarUrl' | 'accountId' | 'membershipTier'>> {
-    let claims: { userId: string; sessionId: string; deviceId: string }
+  /** Verifies the bearer token against the requesting device and the live account. */
+  async currentAccount(accessToken: string, deviceId: string): Promise<AccountProfile> {
+    let claims: { userId: string; accountId: string; sessionId: string; deviceId: string }
     try {
       const { payload } = await jwtVerify(accessToken, this.#config.jwtSecret, {
         issuer: this.#config.issuer,
         audience: this.#config.audience,
         currentDate: this.#now(),
       })
-      if (typeof payload.sub !== 'string' || typeof payload.session_id !== 'string' || typeof payload.device_id !== 'string') {
+      if (typeof payload.sub !== 'string' || typeof payload.account_id !== 'string'
+        || typeof payload.session_id !== 'string' || typeof payload.device_id !== 'string') {
         throw new Error('Required access token claims are missing')
       }
-      claims = { userId: payload.sub, sessionId: payload.session_id, deviceId: payload.device_id }
-    } catch (error) {
-      if (error instanceof Error) {
-        throw new AuthError('HUA_AUTH_TOKEN_INVALID', 401, 'The access token is invalid or expired')
-      }
+      claims = { userId: payload.sub, accountId: payload.account_id, sessionId: payload.session_id, deviceId: payload.device_id }
+    } catch {
       throw new AuthError('HUA_AUTH_TOKEN_INVALID', 401, 'The access token is invalid or expired')
     }
+    if (claims.deviceId !== deviceId) throw new AuthError('HUA_AUTH_DEVICE_INVALID', 401, 'The requesting device does not match the session')
     const active = await this.#repository.isSessionActive(claims.sessionId, claims.userId, claims.deviceId, this.#now())
     if (!active) throw new AuthError('HUA_AUTH_TOKEN_INVALID', 401, 'The access token is invalid or expired')
     const profile = await this.#repository.findProfile(claims.userId)
-    if (!profile) throw new AuthError('HUA_AUTH_TOKEN_INVALID', 401, 'The account is no longer available')
+    if (profile?.accountId !== claims.accountId) throw new AuthError('HUA_AUTH_TOKEN_INVALID', 401, 'The account is no longer available')
     return profile
+  }
+
+  /** Lists active device bindings using a stable cursor even if the previous device is revoked. */
+  async listDevices(profile: AccountProfile, query: { cursor?: string | undefined; limit?: string | undefined }) {
+    const limit = Math.min(Number(query.limit ?? 20), 100)
+    const after = query.cursor && Buffer.from(query.cursor, 'base64url').toString()
+    if (query.cursor && (!after || !deviceIdSchema.safeParse(after).success || Buffer.from(after).toString('base64url') !== query.cursor)) {
+      throw new AuthError('HUA_AUTH_BAD_REQUEST', 400, 'The device cursor is invalid')
+    }
+    const rows = await this.#repository.listDevices(profile.userId, after, limit + 1)
+    const items = rows.slice(0, limit).map(row => ({
+      device_id: row.deviceId,
+      platform: row.platform,
+      arch: row.arch,
+      name: row.name,
+      client_version: row.clientVersion,
+      last_active_at: row.lastSeenAt.toISOString(),
+    }))
+    const last = items.at(-1)
+    return { items, next_cursor: rows.length > limit && last ? Buffer.from(last.device_id).toString('base64url') : null }
+  }
+
+  /** Unknown and foreign devices are indistinguishable to the caller. */
+  async revokeDevice(profile: AccountProfile, deviceId: string): Promise<void> {
+    if (!await this.#repository.revokeDevice(profile.userId, deviceId, this.#now())) {
+      throw new AuthError('HUA_AUTH_DEVICE_INVALID', 404, 'The device was not found')
+    }
   }
 
   async #tokenSet(profile: AccountProfile, deviceId: string, sessionId: string, refreshToken: string, now: Date): Promise<TokenSet> {

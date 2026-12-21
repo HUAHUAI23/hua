@@ -1,6 +1,6 @@
 import { getCookie, setCookie } from 'hono/cookie'
 import { Hono, type Context } from 'hono'
-import { z } from 'zod'
+import { clientHeaders, pagination } from './contracts/account.ts'
 import { AuthError } from './auth/errors.ts'
 import {
   authorizeFormSchema,
@@ -9,18 +9,12 @@ import {
   loginFormSchema,
   normalizeUserCode,
   refreshTokenSchema,
-  UUID_V7_PATTERN,
+  deviceIdSchema,
 } from './auth/contracts.ts'
 import { hashOpaqueToken } from './auth/crypto.ts'
 import { confirmationPage, invalidDevicePage, loginPage } from './auth/html.ts'
 import type { AuthService } from './auth/service.ts'
 import type { RateLimiter } from './rate-limit.ts'
-
-const clientHeadersSchema = z.object({
-  deviceId: z.string().regex(UUID_V7_PATTERN),
-  platform: z.enum(['macos', 'windows', 'linux']),
-  version: z.string().min(1).max(64),
-})
 
 export interface ApiDependencies {
   readonly auth: AuthService
@@ -99,11 +93,30 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     return context.body(null, 204)
   })
 
-  app.get('/v1/me', async (context) => {
-    getClientMetadata(context)
+  function currentAccount(context: Context) {
+    const { deviceId } = getClientMetadata(context)
     const authorization = context.req.header('Authorization')
     if (!authorization?.startsWith('Bearer ')) throw new AuthError('HUA_AUTH_TOKEN_INVALID', 401, 'A bearer access token is required')
-    const profile = await dependencies.auth.currentAccount(authorization.slice('Bearer '.length))
+    return dependencies.auth.currentAccount(authorization.slice('Bearer '.length), deviceId)
+  }
+
+  app.get('/v1/devices', async context => {
+    const profile = await currentAccount(context)
+    const query = pagination.safeParse(context.req.query())
+    if (!query.success) throw badRequest()
+    return context.json(await dependencies.auth.listDevices(profile, query.data))
+  })
+
+  app.post('/v1/devices/:id/revoke', async context => {
+    const profile = await currentAccount(context)
+    const id = deviceIdSchema.safeParse(context.req.param('id'))
+    if (!id.success) throw badRequest()
+    await dependencies.auth.revokeDevice(profile, id.data)
+    return context.body(null, 204)
+  })
+
+  app.get('/v1/me', async (context) => {
+    const profile = await currentAccount(context)
     return context.json({
       user: { id: profile.userId, display_name: profile.displayName, avatar_url: profile.avatarUrl },
       account: { id: profile.accountId },
@@ -173,13 +186,17 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
 }
 
 function getClientMetadata(context: Context) {
-  const parsed = clientHeadersSchema.safeParse({
-    deviceId: context.req.header('X-Hua-Device-Id'),
-    platform: context.req.header('X-Client-Platform'),
-    version: context.req.header('X-Client-Version'),
+  const parsed = clientHeaders.safeParse({
+    'X-Hua-Device-Id': context.req.header('X-Hua-Device-Id'),
+    'X-Client-Platform': context.req.header('X-Client-Platform'),
+    'X-Client-Version': context.req.header('X-Client-Version'),
   })
   if (!parsed.success) throw badRequest()
-  return { deviceId: parsed.data.deviceId, platform: parsed.data.platform, clientVersion: parsed.data.version }
+  return {
+    deviceId: parsed.data['X-Hua-Device-Id'],
+    platform: parsed.data['X-Client-Platform'],
+    clientVersion: parsed.data['X-Client-Version'],
+  }
 }
 
 async function jsonBody(context: Context): Promise<unknown> {

@@ -5,11 +5,11 @@ import type { RateLimiter } from '../src/rate-limit.ts'
 
 const userId = '019b0000-0000-7000-8000-000000000001'
 const accountId = '019b0000-0000-7000-8000-000000000002'
-class RouteRepository implements AuthRepository {
+export class RouteRepository implements AuthRepository {
   readonly profiles = new Map<string, AccountProfile>([[userId, {
     userId, accountId, displayName: 'Hua Test', avatarUrl: null, membershipTier: 'free',
   }]])
-  readonly devices = new Map<string, NewSession>()
+  readonly devices = new Map<string, NewSession & { revokedAt?: Date }>()
   readonly attempts = new Map<string, NewAuthorization & {
     status: string
     userId?: string
@@ -64,7 +64,29 @@ class RouteRepository implements AuthRepository {
     return username === 'test@example.com' ? { userId, passwordHash: 'test-password-hash' } : null
   }
 
+  async listDevices(owner: string, after: string | undefined, limit: number) {
+    return [...this.devices.values()]
+      .filter(row => row.userId === owner && !row.revokedAt && (!after || row.device.device_id > after))
+      .sort((a, b) => a.device.device_id.localeCompare(b.device.device_id))
+      .slice(0, limit)
+      .map(({ device, now }) => ({
+        deviceId: device.device_id, platform: device.platform, arch: device.arch,
+        clientVersion: device.client_version, name: device.name ?? null, lastSeenAt: now,
+      }))
+  }
+
+  async revokeDevice(owner: string, id: string, now: Date) {
+    const device = this.devices.get(owner + id)
+    if (!device) return false
+    device.revokedAt ??= now
+    for (const session of this.sessions.values()) {
+      if (session.userId === owner && session.deviceId === id) session.revokedAt ??= now
+    }
+    return true
+  }
+
   async createSession(input: NewSession): Promise<void> {
+    await this.revokeDevice(input.userId, input.device.device_id, input.now)
     this.devices.set(input.userId + input.device.device_id, input)
     this.sessions.set(input.refreshTokenHash, {
       id: input.id,
@@ -77,6 +99,9 @@ class RouteRepository implements AuthRepository {
   async rotateRefreshToken(oldHash: string, requestedDeviceId: string, nextHash: string, expiresAt: Date, now: Date) {
     const session = this.sessions.get(oldHash)
     if (!session || session.deviceId !== requestedDeviceId || session.revokedAt || session.expiresAt <= now) return null
+    const device = this.devices.get(session.userId + requestedDeviceId)
+    if (!device || device.revokedAt) return null
+    device.now = now
     this.sessions.delete(oldHash)
     session.expiresAt = expiresAt
     this.sessions.set(nextHash, session)
@@ -109,6 +134,10 @@ class RouteRepository implements AuthRepository {
 
 export function createAuthFixture(now = new Date('2026-12-14T00:00:00.000Z')) {
   const repository = new RouteRepository()
+  return { ...createAuthApp(repository, now), repository }
+}
+
+export function createAuthApp(repository: AuthRepository, now: Date) {
   const auth = new AuthService(repository, {
     verify: async (password, hash) => password === 'correct-password' && hash === 'test-password-hash',
   }, {
@@ -121,7 +150,7 @@ export function createAuthFixture(now = new Date('2026-12-14T00:00:00.000Z')) {
     consume: async () => ({ allowed: true, retryAfterSeconds: 60 }),
   }
   return {
-    auth, repository,
+    auth,
     app: createApiApp({ auth, rateLimiter, publicBaseUrl: 'https://cloud.example.test', secureCookies: true }),
   }
 }
