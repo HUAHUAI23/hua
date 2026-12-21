@@ -484,6 +484,35 @@ describe('@hua/gen-tasks', () => {
     second.dispose()
   })
 
+  it('recovers the original poll charge before expiring a task even if the receipt table was still unavailable on restart', async () => {
+    const poll = vi.fn<NonNullable<ModelCaller['poll']>>().mockResolvedValue({
+      status: 'succeeded', providerTaskId: 'remote', usage: { durationSeconds: 3, actualAmount: 0.6 },
+    })
+    const { service, id, env, submit } = await remote({ poll })
+    env.database.transaction(db => {
+      db.exec(`
+        CREATE TRIGGER fail_receipt BEFORE INSERT ON gen_task_pending_charges
+        BEGIN SELECT RAISE(ABORT, 'unavailable'); END`)
+    })
+    await vi.advanceTimersByTimeAsync(10)
+    service.dispose()
+    await vi.advanceTimersByTimeAsync(100)
+    const interrupted = new GenTasksService(service.dependencies)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(interrupted.get(id)).toMatchObject({ status: 'running', attempt: 1, errorCode: 'HUA_TASK_PERSISTENCE_FAILED' })
+    interrupted.dispose()
+    env.database.transaction(db => { db.exec('DROP TRIGGER fail_receipt') })
+    const restored = new GenTasksService(service.dependencies)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(restored.get(id)).toMatchObject({ status: 'failed', errorCode: 'HUA_TASK_DEADLINE_EXCEEDED' })
+    expect(env.database.read(db => genTasksPlugin.readPendingCharges(db))).toMatchObject([{
+      callRef: `generation:${id}:1:charge`, operation: 'poll', costRef: 0.6, metric: 'duration_second', quantity: 3,
+    }])
+    expect(poll).toHaveBeenCalledOnce()
+    expect(submit).toHaveBeenCalledOnce()
+    restored.dispose()
+  })
+
   it('preserves the persisted poll time and expires running tasks at their original deadline', async () => {
     const poll = vi.fn<NonNullable<ModelCaller['poll']>>().mockReturnValue(new Promise<never>(() => {}))
     const { service, id, submit } = await remote({ poll })

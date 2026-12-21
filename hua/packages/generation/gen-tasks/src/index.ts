@@ -430,9 +430,9 @@ export class GenTasksService implements GenTasks {
         const startedAt = this.#now()
         try {
           await Promise.race([caller.cancel(providerTask(attempt), { ...route, providerTaskId }), interrupted.promise])
-          this.#recordCall(task, attempt, 'cancel', startedAt, 'succeeded')
+          this.#recordCall(task, 'cancel', startedAt, 'succeeded')
         } catch (error) {
-          this.#recordCall(task, attempt, 'cancel', startedAt, signal.aborted ? 'cancelled' : 'failed')
+          this.#recordCall(task, 'cancel', startedAt, signal.aborted ? 'cancelled' : 'failed')
           throw error
         }
         signal.throwIfAborted()
@@ -574,6 +574,11 @@ export class GenTasksService implements GenTasks {
     if (this.#disposed) return
     if (status === 'queued') return this.#submit(id, true)
     if (status === 'downloading') return this.#download(id)
+    // 先补记已确认的费用，即使重启时任务已过期或原连接不再可用。
+    if (status === 'running' && task.errorCode === 'HUA_TASK_PERSISTENCE_FAILED') {
+      const row = this.dependencies.database.read(db => db.get('SELECT usage_json FROM gen_tasks WHERE id=?', [id]))
+      this.#recordCall(task, 'poll', this.#now(), 'succeeded', readPollUsage(row?.usage_json), true)
+    }
     if (status === 'running' && task.deadlineAt <= this.#now()) {
       this.#transition(task, 'failed', { errorCode: 'HUA_TASK_DEADLINE_EXCEEDED' })
       return
@@ -621,7 +626,7 @@ export class GenTasksService implements GenTasks {
       return
     }
     if (receipt.status === 'succeeded') {
-      this.#recordCall(task, attempt, 'start', this.#now(), 'succeeded', receipt.usage, true)
+      this.#recordCall(task, 'start', this.#now(), 'succeeded', receipt.usage, true)
     }
     await this.#acceptReceipt(task, attempt, receipt)
   }
@@ -699,9 +704,9 @@ export class GenTasksService implements GenTasks {
         const startedAt = this.#now()
         try {
           start = await this.dependencies.submit(validated, route)
-          this.#recordCall(submitting, attempt, 'start', startedAt, 'succeeded', start.usage, start.status === 'succeeded')
+          this.#recordCall(submitting, 'start', startedAt, 'succeeded', start.usage, start.status === 'succeeded')
         } catch (error) {
-          this.#recordCall(submitting, attempt, 'start', startedAt, providerCallFailureOutcome(error, signal))
+          this.#recordCall(submitting, 'start', startedAt, providerCallFailureOutcome(error, signal))
           throw error
         }
       } catch (error) {
@@ -816,7 +821,7 @@ export class GenTasksService implements GenTasks {
     await this.#poll(running, attempt, start.providerTaskId, nextPollAt)
   }
 
-  #recordCall(task: GenTask, attempt: Attempt, operation: 'start' | 'poll' | 'cancel', startedAt: number, outcome: GenerationCallFinishedEvent['outcome'], usage?: Readonly<Record<string, number>>, billable = false): void {
+  #recordCall(task: GenTask, operation: 'start' | 'poll' | 'cancel', startedAt: number, outcome: GenerationCallFinishedEvent['outcome'], usage?: Readonly<Record<string, number>>, billable = false): void {
     const measured = providerMeasurement(usage)
     const actual = usage?.actualAmount ?? usage?.costRef
     const costRef = actual !== undefined && Number.isFinite(actual) && actual >= 0 ? actual : task.estimate.amount
@@ -826,19 +831,24 @@ export class GenTasksService implements GenTasks {
       callRef: billable ? chargeRef(task.id, task.attempt) : `generation:${task.id}:${task.attempt}:${operation}:${randomUUID()}`,
       operation,
       ...(initiator.author === 'agent' ? { sessionId: initiator.sessionId } : {}),
-      taskId: task.id, connectionId: attempt.connection.id, source: task.source, modelKey: task.model,
+      taskId: task.id, connectionId: ConnectionIdSchema.parse(task.connectionId), source: task.source, modelKey: task.model,
       ...(billable ? { currency: task.estimate.currency, costRef } : {}),
       metric: measured.metric, quantity: measured.quantity, latencyMs: Math.max(0, this.#now() - startedAt), outcome, createdAt: this.#now(),
     }
     // 先保存实收回执。下载、取消和显式重试都不能覆盖尚未入账的费用。
     if (billable) {
-      this.dependencies.database.transaction(db => db.run(`
-        INSERT INTO gen_task_pending_charges
-          (call_ref,task_id,attempt,operation,currency,cost_ref,metric,quantity,latency_ms,created_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(call_ref) DO NOTHING`, [
-        event.callRef, task.id, task.attempt, operation, task.estimate.currency, costRef,
-        event.metric, event.quantity, event.latencyMs, event.createdAt,
-      ]))
+      this.dependencies.database.transaction(db => {
+        db.run(`
+          INSERT INTO gen_task_pending_charges
+            (call_ref,task_id,attempt,operation,currency,cost_ref,metric,quantity,latency_ms,created_at)
+          VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(call_ref) DO NOTHING`, [
+          event.callRef, task.id, task.attempt, operation, task.estimate.currency, costRef,
+          event.metric, event.quantity, event.latencyMs, event.createdAt,
+        ])
+        if (task.errorCode === 'HUA_TASK_PERSISTENCE_FAILED') {
+          db.run("UPDATE gen_tasks SET error_code=NULL WHERE id=? AND status='running' AND status_version=?", [task.id, task.statusVersion])
+        }
+      })
     }
     try { this.dependencies.callFinished?.(event) } catch (error) {
       process.emitWarning(safeError(error), { code: 'HUA_TASK_USAGE_RECORD_FAILED' })
@@ -877,7 +887,7 @@ export class GenTasksService implements GenTasks {
       if (signal.aborted) return
       const release = await this.#pollSlots.acquire(attempt.connection.id, signal)
       if (!release) return
-      let poll: ProviderPoll | undefined
+      let completed: { poll: ProviderPoll; startedAt: number } | undefined
       try {
         signal.throwIfAborted()
         if (this.#now() >= task.deadlineAt) {
@@ -898,10 +908,9 @@ export class GenTasksService implements GenTasks {
           if (response.providerTaskId !== providerTaskId) {
             throw new GenerationError('Poll response returned a different provider task ID', 'HUA_GEN_PROVIDER_FAILED')
           }
-          poll = response
-          this.#recordCall(task, attempt, 'poll', startedAt, poll.status === 'failed' ? 'failed' : 'succeeded', poll.usage, poll.status === 'succeeded')
+          completed = { poll: response, startedAt }
         } catch (error) {
-          this.#recordCall(task, attempt, 'poll', startedAt, providerCallFailureOutcome(error, signal))
+          this.#recordCall(task, 'poll', startedAt, providerCallFailureOutcome(error, signal))
           throw error
         }
       } catch (error) {
@@ -917,11 +926,26 @@ export class GenTasksService implements GenTasks {
       } finally {
         release()
       }
+      if (completed) {
+        const { poll, startedAt } = completed
+        try {
+          this.#recordCall(task, 'poll', startedAt, poll.status === 'failed' ? 'failed' : 'succeeded', poll.usage, poll.status === 'succeeded')
+        } catch (error) {
+          // 回执表不可写时保留原尝试，禁止下载或释放预留。整个数据库不可写时仍可按远端 ID 重新轮询。
+          if (poll.status === 'succeeded' && this.#active.get(id) === attempt) {
+            this.#transition(task, 'running', {
+              errorCode: 'HUA_TASK_PERSISTENCE_FAILED', usageJson: JSON.stringify(validMetrics(poll.usage)),
+            })
+          }
+          throw error
+        }
+      }
       if (this.#active.get(id) !== attempt) return
       if (this.#now() >= task.deadlineAt) {
         this.#expire(id)
         return
       }
+      const poll = completed?.poll
       if (poll?.status === 'succeeded') {
         await this.#saveProviderResult(task, poll)
         return
@@ -1282,8 +1306,23 @@ function chargeRef(id: GenTaskId, attempt: number): string {
   return `generation:${id}:${attempt}:charge`
 }
 
+function readPollUsage(value: unknown): Record<string, number> {
+  const usage = parseJson(value)
+  if (!usage || typeof usage !== 'object' || Array.isArray(usage)) throw new GenTaskError('HUA_TASK_INVALID_INPUT')
+  const metrics: Record<string, number> = {}
+  for (const [key, amount] of Object.entries(usage)) {
+    if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) throw new GenTaskError('HUA_TASK_INVALID_INPUT')
+    metrics[key] = amount
+  }
+  return metrics
+}
+
+function validMetrics(usage?: Readonly<Record<string, number>>) {
+  return Object.fromEntries(Object.entries(usage ?? {}).filter((entry): entry is [string, number] => Number.isFinite(entry[1]) && entry[1] >= 0))
+}
+
 function providerMeasurement(usage?: Readonly<Record<string, number>>): { metric: string; quantity: number } {
-  const safe = Object.fromEntries(Object.entries(usage ?? {}).filter((entry): entry is [string, number] => Number.isFinite(entry[1]) && entry[1] >= 0))
+  const safe = validMetrics(usage)
   const images = safe.images ?? safe.generated_images
   if (images !== undefined) return { metric: 'image', quantity: images }
   const duration = safe.durationSeconds ?? safe.duration_seconds
