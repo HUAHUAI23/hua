@@ -947,3 +947,106 @@ it('does not rotate credentials for a different saved account during an online r
   expect(fetch).not.toHaveBeenCalled()
   expect(account.current()).toBeNull()
 })
+
+function unauthorized(): Response {
+  return Response.json({ code: 'HUA_AUTH_TOKEN_INVALID', retryable: false }, { status: 401 })
+}
+
+it('joins concurrent 401s and reuses the replacement for a late 401 in the same login', async () => {
+  const { account, binding, signal, platform } = await onlineAccount()
+  const late = Promise.withResolvers<Response>()
+  const rejected = unauthorized()
+  const fetchMock = vi.mocked(fetch)
+  fetchMock.mockResolvedValueOnce(rejected).mockResolvedValueOnce(unauthorized()).mockReturnValueOnce(late.promise)
+    .mockResolvedValueOnce(Response.json(nextTokens)).mockResolvedValueOnce(Response.json(profile))
+    .mockResolvedValueOnce(Response.json({})).mockResolvedValueOnce(Response.json({})).mockResolvedValueOnce(Response.json({}))
+  const first = account.request(binding, read, signal)
+  const second = account.request(binding, { name: 'getBillingOverview' }, signal)
+  const third = account.request(binding, read, signal)
+  await Promise.all([first, second])
+  expect(rejected.bodyUsed).toBe(true)
+  expect(account.current()).toBe(binding)
+  expect(platform.stored).toBe(savedRecord(undefined, nextTokens.refresh_token))
+  late.resolve(unauthorized())
+  await expect(third).resolves.toMatchObject({ status: 200 })
+  expect(fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
+    '/v1/entitlements', '/v1/billing/overview', '/v1/entitlements', '/v1/auth/refresh', '/v1/me',
+    '/v1/entitlements', '/v1/billing/overview', '/v1/entitlements',
+  ])
+  for (const [index, [, init]] of fetchMock.mock.calls.entries()) {
+    const headers = new Headers(init?.headers)
+    if (index === 3) {
+      expect(headers.has('Authorization')).toBe(false)
+      expect(init?.body).toBe(JSON.stringify({ refresh_token: tokenSet.refresh_token }))
+    } else {
+      const expected = index < 3 ? tokenSet : nextTokens
+      expect(headers.get('Authorization')).toBe('Bearer ' + expected.access_token)
+    }
+  }
+})
+
+it.each(['rotation', 'profile', 'replay', 'unknown outcome'])('stops after a rejected or interrupted %s without another rotation', async stage => {
+  const { account, binding, signal, platform } = await onlineAccount()
+  const fetchMock = vi.mocked(fetch)
+  fetchMock.mockResolvedValueOnce(unauthorized())
+  if (stage === 'unknown outcome') fetchMock.mockRejectedValueOnce(new TypeError('connection interrupted'))
+  else {
+    if (stage !== 'rotation') fetchMock.mockResolvedValueOnce(Response.json(nextTokens))
+    if (stage === 'replay') fetchMock.mockResolvedValueOnce(Response.json(profile))
+    fetchMock.mockResolvedValueOnce(unauthorized())
+  }
+  await expect(account.request(binding, read, signal)).rejects.toMatchObject({
+    code: stage === 'unknown outcome' ? 'HUA_ACCOUNT_LOGIN_EXPIRED' : 'HUA_ACCOUNT_NOT_SIGNED_IN',
+  })
+  expect(account.current()).toBeNull()
+  expect(account.state().phase).toBe('signed-out')
+  expect(platform.stored).toBeNull()
+  await account.retry()
+  const paths = fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname)
+  expect(paths.filter(path => path === '/v1/auth/refresh')).toHaveLength(1)
+  expect(paths.filter(path => path === '/v1/entitlements')).toHaveLength(stage === 'replay' ? 2 : 1)
+})
+
+it('cancels readers on sign-out and only revokes a late 401 rotation after local deletion', async () => {
+  const { account, binding, signal, platform, events } = await onlineAccount()
+  const started = Promise.withResolvers<AbortSignal>()
+  const reply = Promise.withResolvers<Response>()
+  vi.mocked(fetch).mockResolvedValueOnce(unauthorized()).mockImplementationOnce(async (_url, init) => {
+    if (!init?.signal) throw new Error('Expected a refresh signal')
+    started.resolve(init.signal)
+    return reply.promise
+  })
+  const first = account.request(binding, read, signal)
+  const refreshSignal = await started.promise
+  const second = account.request(binding, read, signal)
+  const logout = account.signOut()
+  try {
+    expect(refreshSignal.aborted).toBe(true)
+    expect(account.current()).toBeNull()
+    await Promise.all([first, second].map(async pending => {
+      await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    }))
+  } finally { reply.resolve(Response.json(nextTokens)) }
+  await logout
+  expect(events).toEqual(['platform:read', 'platform:write', 'platform:delete', 'fetch:/v1/auth/logout'])
+  expect(vi.mocked(fetch).mock.calls.at(-1)?.[1]?.body).toBe(JSON.stringify({ refresh_token: nextTokens.refresh_token }))
+  expect(platform.stored).toBeNull()
+  expect(account.current()).toBeNull()
+})
+
+it('ignores an old login’s 401 after signing back in as the same user', async () => {
+  const { account, binding, signal, platform } = await onlineAccount()
+  const late = Promise.withResolvers<Response>()
+  vi.mocked(fetch).mockReturnValueOnce(late.promise)
+  const pending = account.request(binding, read, signal)
+  await account.signOut()
+  await account.startSignIn()
+  platform.callback?.('single-use-code-with-at-least-32-bytes')
+  await vi.waitFor(() => { expect(account.current()?.generation).toBe(binding.generation + 1) })
+  const calls = vi.mocked(fetch)
+  const before = calls.mock.calls.length
+  late.resolve(unauthorized())
+  await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+  expect(calls).toHaveBeenCalledTimes(before)
+  expect(account.state().phase).toBe('signed-in')
+})

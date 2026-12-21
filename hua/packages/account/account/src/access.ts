@@ -65,15 +65,15 @@ export class CloudSession implements CloudAccess {
     return this.binding
   }
 
-  goOffline(): void {
+  goOffline(reason?: AccountError): void {
     const previous = this.online
     this.online = null
-    previous?.abort()
+    previous?.abort(reason)
   }
 
-  clear(): void {
+  clear(reason?: AccountError): void {
     this.binding = null
-    this.goOffline()
+    this.goOffline(reason)
   }
 
   async request(binding: AccountBinding, operation: CloudOperation, signal: AbortSignal): Promise<Response> {

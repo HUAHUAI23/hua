@@ -103,7 +103,24 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
       await this.refreshForRead(signal)
       signal.throwIfAborted()
     }
-    return this.sendRead(path, this.accessToken, signal)
+    const sent = this.accessToken
+    const response = await this.sendRead(path, sent, signal)
+    if (response.status !== 401) return response
+    discardUnauthorized(response)
+    signal.throwIfAborted()
+
+    // A late 401 for an older token can reuse the completed rotation.
+    if (this.restoring || this.accessToken === sent) {
+      await this.refreshForRead(signal)
+      signal.throwIfAborted()
+    }
+    const replacement = this.accessToken
+    const replay = await this.sendRead(path, replacement, signal)
+    if (replay.status !== 401) return replay
+    discardUnauthorized(replay)
+    signal.throwIfAborted()
+    if (this.accessToken === replacement && !this.restoring && !this.attempt) await this.signOut()
+    throw new AccountError('HUA_ACCOUNT_NOT_SIGNED_IN', 'The refreshed account session was rejected')
   }
 
   private sendRead(path: string, token: AccessToken, signal: AbortSignal): Promise<Response> {
@@ -352,7 +369,7 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
       diagnostic(`account restore failed (${isKeychainError(error) ? 'keychain' : 'request'})`)
       if (this.cancelled(signal)) return unsavedToken
       if (isExpiredToken(error)) {
-        this.cloud.clear()
+        this.cloud.clear(error)
         try { await this.deleteRefreshToken() } catch (_deleteFailed) {
           if (!this.cancelled(signal)) this.publish({ ...signedOut(), phase: 'error', error: 'keychain' })
           return
@@ -494,6 +511,12 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
   }
 }
 
+function discardUnauthorized(response: Response): void {
+  void response.body?.cancel().catch((_interrupted: unknown) => {
+    // An interrupted error body cannot change the 401 status.
+  })
+}
+
 /** Only DNS and connection establishment failures rule out a committed rotation. */
 function failedBeforeDelivery(error: unknown): boolean {
   if (error instanceof TypeError) return failedBeforeDelivery(error.cause)
@@ -560,6 +583,6 @@ function keychainError(error: unknown): AccountError { return new AccountError('
 function isNetworkError(error: unknown): boolean { return error instanceof AccountError && error.code === 'HUA_ACCOUNT_UNAVAILABLE' }
 function isProtocolError(error: unknown): boolean { return error instanceof AccountError && error.code === 'HUA_ACCOUNT_PROTOCOL_ERROR' }
 function isKeychainError(error: unknown): boolean { return error instanceof AccountError && error.code === 'HUA_ACCOUNT_KEYCHAIN_ERROR' }
-function isExpiredToken(error: unknown): boolean { return error instanceof AccountError && (error.code === 'HUA_ACCOUNT_NOT_SIGNED_IN' || error.code === 'HUA_ACCOUNT_LOGIN_EXPIRED') }
+function isExpiredToken(error: unknown): error is AccountError & { code: 'HUA_ACCOUNT_NOT_SIGNED_IN' | 'HUA_ACCOUNT_LOGIN_EXPIRED' } { return error instanceof AccountError && (error.code === 'HUA_ACCOUNT_NOT_SIGNED_IN' || error.code === 'HUA_ACCOUNT_LOGIN_EXPIRED') }
 function platformName(): 'macos' | 'windows' | 'linux' { return process.platform === 'darwin' ? 'macos' : process.platform === 'win32' ? 'windows' : 'linux' }
 function deviceInfo(deviceId: string) { return { device_id: deviceId, platform: platformName(), arch: process.arch === 'arm64' ? 'arm64' : 'x64', client_version: '0.2.3-alpha.4', name: 'Hua desktop' } }
