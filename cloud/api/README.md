@@ -38,3 +38,7 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 领域变更在来源事务内调用 `enqueueEvent`。入队与消费统一使用小写 event_id，同一 UUID 的大小写差异不影响重放，其他载荷字段必须一致。`cloud/worker/src/domain-events.ts` 的 `createEventWorker` 按配置的租期、重试间隔（毫秒）和尝试上限生成单次轮询函数。每次领取待消费事件计一次尝试，包括实例中断。消费者用传入事务写入，确认事件时一并提交。外部系统按 event_id 去重，版本跳跃时重读账号状态。
 
 业务尝试耗尽后，worker 先提交 `alert_pending`，再在事务外调用 `alert(eventId)`。告警失败按重试间隔补发，进程中断后由其他实例在租约过期后接管。补发不再调用业务消费者，也不增加业务尝试次数。告警成功并以当前租约确认后，事件转为 `failed`，运营按事件 ID 排查。发送成功到确认之间可能中断，告警接收方必须按 event_id 去重。
+
+## 商品与周期
+
+0005 需要 PostgreSQL 的 `btree_gist` 扩展，迁移角色需能创建它或由管理员预装。会员商品每个版本独立保存档位权益。会员周期引用档位版本，容量包引用加购商品版本，两者保留发放快照并按来源防重。订单来源用 `source = 'order'`，`source_id` 与 `order_id` 相同。会员周期按账号互斥，前一周期结束时可立即续期，容量包允许重叠。
