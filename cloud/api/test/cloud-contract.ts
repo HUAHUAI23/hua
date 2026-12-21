@@ -26,7 +26,7 @@ async function error(response: Response, status: number) {
   return account.ApiError.parse(await response.json())
 }
 
-async function registerBySms(app: App) {
+export async function registerBySms(app: App, readCode = () => '123456') {
   const Origin = 'https://cloud.example.test'
   const post = (path: string, body: object) => app.request(path, {
     method: 'POST', headers: { ...clientHeaders, Origin, 'Content-Type': 'application/json' },
@@ -41,13 +41,16 @@ async function registerBySms(app: App) {
   const repeated = await send()
   expect((await error(repeated, 429)).code).toBe('HUA_AUTH_RATE_LIMITED')
   expect(repeated.headers.get('Retry-After')).toMatch(/^[1-9][0-9]*$/)
-  const verification = { challenge_id, code: '123456', user_code }
+  const verification = { challenge_id, code: readCode(), user_code }
   await error(await post('/auth/sms/verify', verification), 400)
   const confirmed = { ...verification, confirm_registration: true }
   const verified = await post('/auth/sms/verify', confirmed)
   expect(verified.status).toBe(200)
   account.BrowserIdentity.parse(await verified.json())
   await error(await post('/auth/sms/verify', confirmed), 401)
+  expect(verified.headers.get('set-cookie')).toContain('HttpOnly')
+  expect(verified.headers.get('set-cookie')).toContain('Secure')
+  expect(verified.headers.get('set-cookie')).toContain('SameSite=Lax')
   const Cookie = verified.headers.get('set-cookie')?.split(';')[0]
   if (!Cookie) throw new Error('Expected browser session')
   const consent = await app.request('/auth/authorize', {

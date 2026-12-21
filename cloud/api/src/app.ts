@@ -1,6 +1,8 @@
 import { getCookie, setCookie } from 'hono/cookie'
 import { Hono, type Context } from 'hono'
-import { clientHeaders, pagination } from './contracts/account.ts'
+import { getConnInfo } from 'hono/bun'
+import type { SmsService } from './auth/sms.ts'
+import { accountSchemas, clientHeaders, pagination } from './contracts/account.ts'
 import { AuthError } from './auth/errors.ts'
 import {
   authorizeFormSchema,
@@ -18,6 +20,8 @@ import type { RateLimiter } from './rate-limit.ts'
 
 export interface ApiDependencies {
   readonly auth: AuthService
+  readonly sms?: Pick<SmsService, 'send' | 'verify'>
+  readonly clientIp?: (context: Context) => string | undefined
   readonly rateLimiter: RateLimiter
   readonly publicBaseUrl: string
   readonly secureCookies: boolean
@@ -140,6 +144,41 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
       : loginPage(userCode, context.req.header('Accept-Language')))
   })
 
+  async function setBrowserSession(context: Context, session: { userId: string }) {
+    const token = await dependencies.auth.createBrowserSession(session)
+    setCookie(context, 'hua_browser_auth', token, {
+      httpOnly: true, sameSite: 'Lax', secure: dependencies.secureCookies, path: '/auth', maxAge: 900,
+    })
+  }
+
+  function smsRequest(context: Context) {
+    assertSameOrigin(context.req.header('Origin'), expectedOrigin)
+    const { sms, clientIp } = dependencies
+    if (!sms) throw new AuthError('HUA_AUTH_SMS_UNAVAILABLE', 503, 'SMS verification is not configured')
+    const ip = clientIp ? clientIp(context) : getConnInfo(context).remote.address
+    if (!ip) throw new AuthError('HUA_AUTH_RATE_LIMIT_UNAVAILABLE', 503, 'Authentication is temporarily unavailable', true)
+    return { sms, ip }
+  }
+
+  app.post('/auth/sms/code', async context => {
+    const { sms, ip } = smsRequest(context)
+    const input = accountSchemas.SendSmsCode.safeParse(await jsonBody(context))
+    if (!input.success) throw badRequest()
+    return context.json(await sms.send(input.data, ip))
+  })
+
+  app.post('/auth/sms/verify', async context => {
+    const { sms, ip } = smsRequest(context)
+    const input = accountSchemas.VerifySms.safeParse(await jsonBody(context))
+    if (!input.success) throw badRequest()
+    const { user_code, ...verification } = input.data
+    await dependencies.auth.assertPendingDevice(user_code)
+    await takeRateLimit(dependencies.rateLimiter, 'sms:device:' + hashOpaqueToken(user_code), 20, 600)
+    const session = await sms.verify(verification, ip)
+    await setBrowserSession(context, session)
+    return context.json({ user_id: session.userId })
+  })
+
   app.post('/auth/login', async (context) => {
     assertSameOrigin(context.req.header('Origin'), expectedOrigin)
     const parsed = loginFormSchema.safeParse(await context.req.parseBody())
@@ -150,14 +189,7 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     await takeRateLimit(dependencies.rateLimiter, `login:${usernameKey}`, 5, 900)
     try {
       const browserSession = await dependencies.auth.authenticateUser(parsed.data.username, parsed.data.password)
-      const token = await dependencies.auth.createBrowserSession(browserSession)
-      setCookie(context, 'hua_browser_auth', token, {
-        httpOnly: true,
-        sameSite: 'Lax',
-        secure: dependencies.secureCookies,
-        path: '/auth',
-        maxAge: 900,
-      })
+      await setBrowserSession(context, browserSession)
       return context.redirect(`/auth/authorize?user_code=${encodeURIComponent(userCode)}`, 303)
     } catch (error) {
       if (error instanceof AuthError && error.code === 'HUA_AUTH_CREDENTIALS_INVALID') {

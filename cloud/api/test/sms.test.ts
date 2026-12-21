@@ -2,19 +2,24 @@ import assert from 'node:assert/strict'
 import { uuidv7 } from '@hua/ids'
 import { eq, sql } from 'drizzle-orm'
 import { expect, it } from 'bun:test'
+import { PostgresAuthRepository } from '../src/auth/postgres-repository.ts'
+import { accountSchemas } from '../src/contracts/account.ts'
+import { clientHeaders } from './auth-contract.ts'
+import { createAuthApp, createAuthFixture } from './auth-fixture.ts'
+import { registerBySms } from './cloud-contract.ts'
 import { SmsService, type SmsProvider } from '../src/auth/sms.ts'
 import type { CloudDatabase } from '../src/db/client.ts'
 import { accounts, authEvents, authRateLimits, registrationIpBlocks, smsChallenges, users } from '../src/db/schema.ts'
 import { hasPostgres, upgrade, withDatabase } from './postgres.ts'
 
-const request = { phone: '+12025550123', purpose: 'register', captcha: 'valid' } as const
+const request = { phone: '+12025550123', purpose: 'register', captcha: 'test' } as const
 const ip = '192.0.2.1'
 
 function fixture(db: CloudDatabase) {
   const now = new Date('2026-12-14T00:00:00Z')
   const deliveries: { phone: string; code: string }[] = []
   const provider: SmsProvider = {
-    verifyCaptcha: async token => token === 'valid',
+    verifyCaptcha: async token => token === 'test',
     async send(phone, code) { deliveries.push({ phone, code }) },
   }
   const sms = new SmsService(db, provider, crypto.getRandomValues(new Uint8Array(32)), () => new Date(now))
@@ -129,4 +134,54 @@ it.skipIf(!hasPostgres)('rechecks registration blocks and rolls back consumption
   expect(await db.select().from(smsChallenges)).toMatchObject([{ consumedAt: null }])
   await db.execute(sql`alter table identity.accounts drop constraint simulate_failure`)
   expect(await f.sms.verify(input, ip)).toHaveProperty('userId')
+}))
+
+const Origin = 'https://cloud.example.test'
+const post = (body: object, origin = Origin) => ({
+  method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+})
+
+it('does not enable a test code when SMS delivery is unconfigured', async () => {
+  const { app } = createAuthFixture()
+  const response = await app.request('/auth/sms/code', post(request))
+  expect(response.status).toBe(503)
+  expect(accountSchemas.ApiError.parse(await response.json()).code).toBe('HUA_AUTH_SMS_UNAVAILABLE')
+})
+
+it.skipIf(!hasPostgres)('runs the registration, browser consent and PKCE contract with simulated delivery', () => withDatabase(async db => {
+  await upgrade(db)
+  const { sms, deliveries, now } = fixture(db)
+  const { app } = createAuthApp(new PostgresAuthRepository(db), now, sms)
+  const tokens = await registerBySms(app, () => {
+    assert(deliveries[0])
+    return deliveries[0].code
+  })
+  expect(deliveries).toHaveLength(1)
+  const response = await app.request('/v1/me', {
+    headers: { ...clientHeaders, Authorization: 'Bearer ' + tokens.access_token },
+  })
+  const profile = accountSchemas.CurrentAccount.parse(await response.json())
+  expect(profile.membership.tier).toBe('free')
+  expect(await db.select().from(accounts)).toMatchObject([{ id: profile.account.id, ownerUserId: profile.user.id }])
+}))
+
+it.skipIf(!hasPostgres)('checks origin, pending device and request fields and redacts provider errors', () => withDatabase(async db => {
+  await upgrade(db)
+  const { sms, provider, now } = fixture(db)
+  const { app } = createAuthApp(new PostgresAuthRepository(db), now, sms)
+  for (const path of ['/auth/sms/code', '/auth/sms/verify']) {
+    expect((await app.request(path, post({}, 'https://other.example.test'))).status).toBe(403)
+    expect((await app.request(path, post({}))).status).toBe(400)
+  }
+  const invalidDevice = await app.request('/auth/sms/verify', post({
+    challenge_id: uuidv7(), user_code: 'ABCD-EFGH', code: '000000', confirm_registration: true,
+  }))
+  expect(invalidDevice.status).toBe(410)
+  expect(invalidDevice.headers.has('set-cookie')).toBe(false)
+  provider.send = async (phone, code) => { throw new Error(phone + code) }
+  const failed = await app.request('/auth/sms/code', post(request))
+  expect(failed.status).toBe(503)
+  expect(await failed.json()).toEqual({
+    code: 'HUA_AUTH_SMS_UNAVAILABLE', message: 'SMS verification is temporarily unavailable', retryable: true,
+  })
 }))

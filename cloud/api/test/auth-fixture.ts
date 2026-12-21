@@ -1,6 +1,6 @@
 import type { AccountProfile, AuthRepository, NewAuthorization, NewAuthorizedSession, NewSession } from '../src/auth/repository.ts'
 import { AuthService } from '../src/auth/service.ts'
-import { createApiApp } from '../src/app.ts'
+import { createApiApp, type ApiDependencies } from '../src/app.ts'
 import type { RateLimiter } from '../src/rate-limit.ts'
 
 const userId = '019b0000-0000-7000-8000-000000000001'
@@ -137,7 +137,7 @@ export function createAuthFixture(now = new Date('2026-12-14T00:00:00.000Z')) {
   return { ...createAuthApp(repository, now), repository }
 }
 
-export function createAuthApp(repository: AuthRepository, now: Date) {
+export function createAuthApp(repository: AuthRepository, now: Date, sms?: ApiDependencies['sms']) {
   const auth = new AuthService(repository, {
     verify: async (password, hash) => password === 'correct-password' && hash === 'test-password-hash',
   }, {
@@ -151,6 +151,9 @@ export function createAuthApp(repository: AuthRepository, now: Date) {
   }
   return {
     auth,
-    app: createApiApp({ auth, rateLimiter, publicBaseUrl: 'https://cloud.example.test', secureCookies: true }),
+    app: createApiApp({
+      auth, rateLimiter, publicBaseUrl: 'https://cloud.example.test', secureCookies: true,
+      ...(sms && { sms, clientIp: () => '192.0.2.1' }),
+    }),
   }
 }

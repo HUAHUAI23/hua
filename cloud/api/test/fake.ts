@@ -1,11 +1,10 @@
 import { uuidv7 } from '@hua/ids'
 import { Hono } from 'hono'
-import { setCookie } from 'hono/cookie'
 import { generateKeyPair, SignJWT } from 'jose'
 import { AuthError } from '../src/auth/errors.ts'
-import { accountSchemas, clientHeaders, pagination } from '../src/contracts/account.ts'
+import { clientHeaders, pagination } from '../src/contracts/account.ts'
 import { commerceSchemas, idempotencyKey, orderQuery, type Order, type Plan } from '../src/contracts/commerce.ts'
-import { createAuthFixture } from './auth-fixture.ts'
+import { createAuthApp, RouteRepository } from './auth-fixture.ts'
 import { billingSchemas, transactionQuery } from '../src/contracts/billing.ts'
 import { createFakePlatform, failure } from './fake-platform.ts'
 import { FakeLedger } from './fake-ledger.ts'
@@ -36,14 +35,13 @@ function list<T>(rows: T[], query: ReturnType<typeof pagination.parse>) {
 
 /** In-process test provider. Reuses M0 consent and session validation, never contacts SMS or payment services. */
 export function createFakeCloud(now = new Date()) {
-  const { app, auth, repository } = createAuthFixture(now)
+  const repository = new RouteRepository()
   const plans = structuredClone(initialPlans)
   const ledger = new FakeLedger(now)
   for (const { accountId, membershipTier } of repository.profiles.values()) {
     ledger.entitlements.set(accountId, { version: 1n, tier: membershipTier })
   }
   const platform = createFakePlatform(now, plans, ledger.pricing)
-  app.route('/v1/admin', platform.admin)
   const keys = generateKeyPair('EdDSA')
   const phones = new Map<string, string>()
   const nextSmsAt = new Map<string, number>()
@@ -51,51 +49,41 @@ export function createFakeCloud(now = new Date()) {
   const accounts = new Map<string, Map<string, Order>>()
   const operations = new Map<string, { request: string; order: Order }>()
 
-  app.use('/auth/sms/*', async (c, next) => {
-    if (c.req.header('Origin') !== 'https://cloud.example.test') return failure(403)
-    await next()
+  const { app, auth } = createAuthApp(repository, now, {
+    async send({ phone, purpose }) {
+      const key = purpose + ':' + phone
+      const retryAt = nextSmsAt.get(key)
+      if (retryAt !== undefined && retryAt > now.getTime()) {
+        const seconds = Math.ceil((retryAt - now.getTime()) / 1000)
+        throw new AuthError('HUA_AUTH_RATE_LIMITED', 429, 'Wait before requesting another code', true, seconds)
+      }
+      nextSmsAt.set(key, now.getTime() + 60_000)
+      const challenge_id = uuidv7()
+      const expires = now.getTime() + 300_000
+      challenges.set(challenge_id, { phone, purpose, expires })
+      return { challenge_id, expires_at: new Date(expires).toISOString() }
+    },
+    async verify({ challenge_id, code, confirm_registration }) {
+      const challenge = challenges.get(challenge_id)
+      const invalid = new AuthError('HUA_AUTH_SMS_INVALID', 401, 'The SMS code is invalid or expired')
+      if (!challenge || challenge.expires <= now.getTime() || code !== '123456') throw invalid
+      let userId = phones.get(challenge.phone)
+      if (challenge.purpose === 'register') {
+        if (userId || !confirm_registration) throw new AuthError('HUA_AUTH_BAD_REQUEST', 400, 'Invalid registration')
+        userId = uuidv7()
+        phones.set(challenge.phone, userId)
+        const accountId = uuidv7()
+        ledger.entitlements.set(accountId, { version: 1n, tier: 'free' })
+        repository.profiles.set(userId, {
+          userId, accountId, displayName: 'SMS Test', avatarUrl: null, membershipTier: 'free',
+        })
+      }
+      if (!userId) throw invalid
+      challenges.delete(challenge_id)
+      return { userId }
+    },
   })
-  app.post('/auth/sms/code', async c => {
-    const parsed = accountSchemas.SendSmsCode.safeParse(await c.req.json().catch(() => null))
-    if (!parsed.success) return failure(400)
-    const { phone, purpose } = parsed.data
-    const key = purpose + ':' + phone
-    const retryAt = nextSmsAt.get(key)
-    if (retryAt !== undefined && retryAt > now.getTime()) {
-      const seconds = Math.ceil((retryAt - now.getTime()) / 1000)
-      throw new AuthError('HUA_AUTH_RATE_LIMITED', 429, 'Wait before requesting another code', true, seconds)
-    }
-    nextSmsAt.set(key, now.getTime() + 60_000)
-    const challenge_id = uuidv7()
-    const expires = now.getTime() + 300_000
-    challenges.set(challenge_id, { phone, purpose, expires })
-    return c.json({ challenge_id, expires_at: new Date(expires).toISOString() })
-  })
-  app.post('/auth/sms/verify', async c => {
-    const parsed = accountSchemas.VerifySms.safeParse(await c.req.json().catch(() => null))
-    if (!parsed.success) return failure(400)
-    const { challenge_id, code, user_code, confirm_registration } = parsed.data
-    await auth.assertPendingDevice(user_code)
-    const challenge = challenges.get(challenge_id)
-    if (!challenge || challenge.expires <= now.getTime() || code !== '123456') return failure(401, 'HUA_AUTH_SMS_INVALID')
-    let userId = phones.get(challenge.phone)
-    if (challenge.purpose === 'register') {
-      if (userId || !confirm_registration) return failure(400)
-      userId = uuidv7()
-      phones.set(challenge.phone, userId)
-      const accountId = uuidv7()
-      ledger.entitlements.set(accountId, { version: 1n, tier: 'free' })
-      repository.profiles.set(userId, {
-        userId, accountId, displayName: 'SMS Test', avatarUrl: null, membershipTier: 'free',
-      })
-    }
-    if (!userId) return failure(401, 'HUA_AUTH_SMS_INVALID')
-    challenges.delete(challenge_id)
-    setCookie(c, 'hua_browser_auth', await auth.createBrowserSession({ userId }), {
-      httpOnly: true, secure: true, sameSite: 'Lax', path: '/auth', maxAge: 900,
-    })
-    return c.json({ user_id: userId })
-  })
+  app.route('/v1/admin', platform.admin)
 
   const api = new Hono<{ Variables: {
     deviceId: string
