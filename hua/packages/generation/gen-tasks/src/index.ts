@@ -806,7 +806,10 @@ export class GenTasksService implements GenTasks {
       try {
         this.#recordCall(task, 'start', startedAt ?? this.#now(), 'succeeded', start.usage, true)
       } catch (error) {
-        if (this.#active.get(task.id) !== attempt) return this.#saveLateCharge(task, 'start', startedAt, start.usage)
+        if (this.#active.get(task.id) !== attempt) {
+          this.#saveLateCharge(task, 'start', startedAt, start.usage)
+          return
+        }
         await this.#deferStartCharge(task, start)
         throw error
       }
@@ -945,7 +948,10 @@ export class GenTasksService implements GenTasks {
         } catch (error) {
           // 回执表不可写时保留原尝试，禁止下载或释放预留。整个数据库不可写时仍可按远端 ID 重新轮询。
           if (poll.status === 'succeeded') {
-            if (this.#active.get(id) !== attempt) return this.#saveLateCharge(task, 'poll', startedAt, poll.usage)
+            if (this.#active.get(id) !== attempt) {
+              this.#saveLateCharge(task, 'poll', startedAt, poll.usage)
+              return
+            }
             this.#transition(task, 'running', {
               errorCode: 'HUA_TASK_PERSISTENCE_FAILED', usageJson: JSON.stringify(validMetrics(poll.usage)),
             })

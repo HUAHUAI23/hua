@@ -94,7 +94,7 @@ export function createSpendHandler(
           sessionId: session.id, owner, toolCall, registry: localChains, currency: price.currency, compilerVersion,
           model: {
             ctx, session, quote, source,
-            recordUsage: usage => recordUsage(ctx, usage),
+            recordUsage: usage => { recordUsage(ctx, usage) },
             policy: {
               ...pricing,
               approval() {
