@@ -1,4 +1,4 @@
-import { newCanvasId, newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
+import { newCanvasId, newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId, uuidv7 } from '@hua/ids'
 import { describe, expect, it } from 'vitest'
 import {
   CanvasEdgeSchema,
@@ -73,6 +73,21 @@ describe('canvas nodes', () => {
     expect(NodeInitSchema.safeParse({ ...document, documentId: 'bad' }).success).toBe(false)
     expect(NodePatchSchema.safeParse({ nodeType: 'video_generation', mediaView: video.mediaView }).success).toBe(false)
     expect(NodeMediaSlotsSchema.safeParse({ lastFrame: [mediaSlotItem, { ...mediaSlotItem, id: newSlotItemId() }] }).success).toBe(false)
+  })
+
+  it.each(['episode_assets', 'episode_shots'])('reads %s only on managed groups', kind => {
+    const episodeId = { scriptId: uuidv7(), episode: 1 }
+    const config = { section: { kind, episodeId } }
+    const data = { nodeType: 'node_group', title: 'Section', config }
+    expect(CanvasNodeSchema.parse({ ...imageNode, data }).data).toEqual(data)
+    expect(NodePatchSchema.safeParse(data).success).toBe(false)
+    expect(CanvasNodeSchema.safeParse({ ...imageNode, data: { ...data, nodeType: 'flow_group' } }).success).toBe(false)
+    for (const section of [
+      { kind: 'other', episodeId }, { kind, episodeId: 'ep' }, { kind, episodeId: { ...episodeId, scriptId: 'work' } },
+      { kind, episodeId: { ...episodeId, episode: 0 } }, { kind, episodeId: { ...episodeId, episode: 1.5 } },
+    ]) {
+      expect(CanvasNodeSchema.safeParse({ ...imageNode, data: { ...data, config: { section } } }).success).toBe(false)
+    }
   })
 
   it('rejects blank titles and non-finite positions', () => {

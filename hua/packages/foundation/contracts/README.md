@@ -18,6 +18,7 @@ Hua 跨模块共享的 zod schema 与推导类型（任务 F7a）。外部输入
 
 - 这里描述读写时的普通 JSON 值。Y.Doc 的存储方式（嵌套 `Y.Map`、`prompt`/`text` 使用 `Y.Text`、位置单独存放）由 CNV 负责。
 - `NodePatch` 至少包含一个可编辑字段，每个字段整体替换，`null` 表示清除；`nodeType` 必须与目标节点一致。Agent 工具可修改的字段由 TOOL-CNV 收窄。
+- 画布模块 v7 支持 `node_group.data` 中的 `config.section`（`CanvasSection`）。`kind` 为 `episode_assets` 或 `episode_shots`，`episodeId` 由 PLY 的 `scriptId`（品牌 `ScriptId`）和正整数 `episode` 组成。旧组没有 `config`。普通建组、节点补丁和流程组都不能写分区配置。
 - `mediaView.versions` 只由 CNV 在任务成功后追加；`selected` 必须指向已有的版本与下标。每个任务只对应一个版本，未选择时使用最新成功版本。
 - 节点参数 `params` 在这里只要求是 JSON 对象，具体字段由 GEN 的 `ModelSpec.paramsSchema` 校验。
 - 正文写 `@<前缀>_<键名>`，清单裸键去掉 `@`。前缀为 `img`、`voice`、`upload`、`char`、`scene`、`prop`、`var`。键名由小写字母和数字组成，可用单个连字符分段。仅正文提取兼容 `@char_char_lin` 等同类双前缀，保留原拼写和位置。编译器另行核对清单与媒体授权。

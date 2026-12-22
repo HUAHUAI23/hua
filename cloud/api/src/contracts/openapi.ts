@@ -107,7 +107,16 @@ const routes = {
   '/v1/devices': { get: desktop('listDevices', 'List devices for the current account', 'Devices', pages) },
   '/v1/devices/{id}/revoke': { post: desktop('revokeDevice', 'Revoke sessions for a device', null, [parameter('id', 'path', deviceIdSchema)]) },
   '/v1/membership': { get: desktop('getMembership', 'Get current membership and add-ons', 'Membership') },
-  '/v1/membership/plans': { get: desktop('listPlans', 'List available products and prices', 'Plans', pages) },
+  '/v1/membership/plans': {
+    get: {
+      operationId: 'listPlans', summary: 'List public products and prices', security: [],
+      description: 'A valid bearer token adds the current tier and renewal options. Missing or invalid tokens are ignored. Limited by IP.',
+      parameters: [...client, ...pages],
+      responses: {
+        200: response('Plans'), 400: errors[400], 429: { $ref: '#/components/responses/RateLimited' }, 503: response('ApiError'),
+      },
+    },
+  },
   '/v1/orders': {
     get: desktop('listOrders', 'List orders for the current account', 'Orders', [...pages, parameter('status', 'query', orderQuery.shape.status, false)]),
     post: {

@@ -1,5 +1,5 @@
 /** 链工具测试底座：装配真实 agent-kit、policy、approval、canvas-yjs 与内存 ctx.chains。 */
-import { mkdtemp, rm } from 'node:fs/promises'
+import { copyFile, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -58,6 +58,7 @@ export function modelKey(value: string): ModelKey {
 
 export interface ChainTestOptions {
   readonly sessionBudget?: { USD: number; CNY: number }
+  readonly restore?: { database: string; documents: ReturnType<typeof createFakeDocuments> }
   readonly missingApproval?: boolean
   readonly local?: boolean | 'priced'
   readonly mountChains?: boolean
@@ -136,6 +137,7 @@ export async function createChainToolHost(options: ChainTestOptions = {}) {
   provideWorkingDirectoryFixture(ctx, home)
   await ctx.plugin(TokenMeter)
   if (!options.missingApproval) await ctx.plugin(Approval)
+  if (options.restore) await copyFile(options.restore.database, join(home, 'hua.db'))
   await ctx.plugin(db)
   await ctx.plugin(kit)
   await ctx.plugin(usage)
@@ -150,7 +152,7 @@ export async function createChainToolHost(options: ChainTestOptions = {}) {
   const sourceFor = vi.fn(() => options.quotaSource?.() ?? 'byok')
   ctx.provide('connections', { sourceFor } satisfies Pick<Context['connections'], 'sourceFor'>)
 
-  const documents = createFakeDocuments()
+  const documents = options.restore?.documents ?? createFakeDocuments()
   const storyAssets = createFakeStoryAssets()
   const styleProfiles = createFakeStyleProfiles()
   const insertPlan = vi.fn((canvasId: CanvasId, graph: PlanGraph) =>
@@ -343,7 +345,7 @@ export async function createChainToolHost(options: ChainTestOptions = {}) {
       agent,
       name,
       arguments: args,
-      callId: ToolCallId(`${name}-${++seq}`),
+      callId: ToolCallId(`${options.restore ? 'restored-' : ''}${name}-${++seq}`),
       signal: new AbortController().signal,
     })
 

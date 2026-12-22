@@ -9,7 +9,7 @@ import type { CloudDatabase } from '../src/db/client.ts'
 import { createAccount } from './billing-fixture.ts'
 import { hasPostgres, upgrade, withDatabase } from './postgres.ts'
 
-const product = { product_id: 'pack', version: '1', price_minor: '50', currency: 'CNY', method_ids: ['test'] } as const
+const product = { product_id: 'pack', version: '1', price_minor: '50', currency: 'CNY', method_ids: ['alipay'] } as const
 
 async function setup(db: CloudDatabase) {
   await upgrade(db)
@@ -20,7 +20,7 @@ async function setup(db: CloudDatabase) {
     async dueMembership(_tx, id, source) {
       if (id !== account || source.periodId !== periodId || source.month > 2) return null
       return {
-        ...product, kind: 'membership', method_ids: ['test'], tier: 'studio', features: [], period_months: 12,
+        ...product, kind: 'membership', method_ids: ['alipay'], tier: 'studio', features: [], period_months: 12,
         quotas: { monthly_credits: '30', concurrency: 1, space_quota_bytes: '0' },
       }
     },

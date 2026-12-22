@@ -63,10 +63,11 @@ export function settleRun(db: SqliteSession, entry: StoredChainRun, result: Chai
     || !outcomeSchema.safeParse(outcome).success) {
     throw new ChainError('HUA_CHAIN_OUTPUT_INVALID')
   }
+  const storedUsage = status !== 'succeeded' && entry.pending ? { ...usage, pending: entry.pending } : usage
   const now = Date.now()
   const { changes } = db.run(`UPDATE chain_runs SET state=?, seq=seq+1, updated_at=?, usage_json=?,
     outcome_json=?, error_code=?, completed=? WHERE id=? AND state='running'`, [
-    status, now, JSON.stringify(usage), JSON.stringify(outcome), 'errorCode' in result ? result.errorCode : null,
+    status, now, JSON.stringify(storedUsage), JSON.stringify(outcome), 'errorCode' in result ? result.errorCode : null,
     candidate ? entry.run.progress.total : entry.run.progress.completed, entry.run.id,
   ])
   if (changes && candidate?.chain === 'shots_compile') {

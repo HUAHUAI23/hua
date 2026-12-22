@@ -116,6 +116,11 @@ export const CANVAS_MIGRATIONS: readonly ModuleMigration[] = [{
       PRIMARY KEY (canvas_id, projection_key)
     ); CREATE INDEX canvas_plan_projections_node ON canvas_plan_projections(canvas_id, node_id)`)
   },
+}, {
+  version: 7,
+  up() {
+    // Pre-section groups need no rewrite. Older readers reject the new group config.
+  },
 }]
 
 /** Internal methods shared by the Canvas service and sync implementation. */
@@ -248,6 +253,11 @@ function removalOps(nodes: readonly CanvasNode[], ids: readonly string[]): Canva
   function visit(node: CanvasNode, inherited: boolean): boolean {
     const remove = selected.delete(node.id) || inherited
     if (node.data.nodeType === 'document_ref') return false
+    if (node.data.nodeType === 'node_group' && node.data.config) {
+      if (remove) throw invalidOperation('Cannot delete a managed section')
+      for (const member of children.get(node.id) ?? []) visit(member, false)
+      return false
+    }
     const members = children.get(node.id)
     if (members) {
       const empty = members.map(member => visit(member, remove)).every(Boolean)
@@ -352,7 +362,8 @@ export class CanvasRemoteController extends TypertRemoteService {
       if (!member?.frame.parentId) throw invalidOperation('Select a grouped node')
       const { parentId, ...frame } = member.frame
       const hasSibling = nodes.some(node => node.id !== member.id && node.frame.parentId === parentId)
-      const op: CanvasOp = hasSibling
+      const parent = nodes.find(node => node.id === parentId)?.data
+      const op: CanvasOp = hasSibling || (parent?.nodeType === 'node_group' && parent.config)
         ? { op: 'move', detach: true, frames: { [member.id]: frame } }
         : { op: 'ungroup', groupId: parentId }
       return this.ctx.canvas.apply(id, [op], origin).seq

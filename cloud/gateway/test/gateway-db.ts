@@ -29,6 +29,18 @@ export function insertCall({ id, account, client, hold }: ReturnType<typeof reco
 
 export function insertChannel(channel: string, revision = 1) {
   return sql`INSERT INTO gateway.platform_ai_channels
-    (id, channel_id, revision, upstream, format, key_ciphertext, key_version, weight)
-    VALUES (${uuidv7()}, ${channel}, ${revision}, 'sample', 'chat', 'sealed', 'v1', 1)`
+    (id, channel_id, revision, upstream, format, key_ciphertext, key_version, weight, enabled)
+    VALUES (${uuidv7()}, ${channel}, ${revision}, 'sample', 'chat', 'sealed', 'v1', 1, true)`
+}
+
+/** Wait until another connection is blocked on a row held by this transaction. */
+export async function waitForBlockedClaim(tx: Pick<CloudDatabase, 'execute'>) {
+  const timeout = performance.now() + 2000
+  while (true) {
+    const blocked = await tx.execute(sql`
+      SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`)
+    if (blocked.length) break
+    if (performance.now() >= timeout) throw new Error('Claim did not wait for the row lock')
+    await Bun.sleep(10)
+  }
 }

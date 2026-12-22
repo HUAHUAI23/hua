@@ -76,6 +76,13 @@ export const FLOW_MIGRATIONS: readonly ModuleMigration[] = [
       `)
     },
   },
+  {
+    version: 6,
+    up(db) {
+      db.exec(`ALTER TABLE flow_node_states ADD COLUMN estimate_json TEXT
+        CHECK (estimate_json IS NULL OR json_valid(estimate_json))`)
+    },
+  },
 ]
 
 /** Host migration plugin for the flows module. */

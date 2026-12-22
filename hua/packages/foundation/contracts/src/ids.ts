@@ -21,6 +21,8 @@ const uuidv7 = z.string().regex(UUID_V7_PATTERN, 'Expected a lowercase UUIDv7')
 export const CanvasIdSchema = uuidv7.transform(value => brandString<CanvasId>(value))
 /** DOC 的文档 id，供文档引用和镜头身份共用。 */
 export const DocumentIdSchema = uuidv7.transform(value => brandString<Branded<'HuaDocumentId'>>(value))
+/** PLY 的作品标识与分集编号共同定位一集。 */
+export const ScriptIdSchema = uuidv7.transform(value => brandString<Branded<'HuaScriptId'>>(value))
 /** 节点 id。 */
 export const NodeIdSchema = uuidv7.transform(value => brandString<NodeId>(value))
 /** 边 id。 */

@@ -127,7 +127,8 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
   const { listPlans } = dependencies
   if (listPlans) app.get('/v1/membership/plans', async context => {
     context.header('Cache-Control', 'no-store')
-    await currentAccount(context)
+    await takeRateLimit(dependencies.rateLimiter, 'plans:' + clientIp(context), 60, 60)
+    const { deviceId } = getClientMetadata(context)
     const query = pagination.safeParse(context.req.query())
     if (!query.success) return context.json({ code: 'HUA_API_BAD_REQUEST', message: 'Invalid pagination', retryable: false }, 400)
     const { cursor, limit } = query.data
@@ -136,10 +137,24 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
       return context.json({ code: 'HUA_API_BAD_REQUEST', message: 'Invalid cursor', retryable: false }, 400)
     }
     const size = Math.min(Number(limit ?? 20), 100)
+    const token = context.req.header('Authorization')?.match(/^Bearer (.+)$/)?.[1]
+    let tier: string | undefined
+    if (token) {
+      try {
+        tier = (await dependencies.auth.currentAccount(token, deviceId)).membershipTier
+      } catch (error) {
+        if (!(error instanceof AuthError && error.status === 401)) throw error
+      }
+    }
     const rows = await listPlans(after, size + 1)
     const items = rows.slice(0, size)
     const last = items.at(-1)
     return context.json({
+      ...(tier !== undefined && {
+        current_tier: tier,
+        renewable_product_ids: items.filter(item => item.kind === 'membership' && item.tier === tier)
+          .map(item => item.product_id),
+      }),
       items, next_cursor: rows.length > size && last ? Buffer.from(last.product_id).toString('base64url') : null,
     })
   })
@@ -168,7 +183,7 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     })
   })
 
-  function smsClientIp(context: Context) {
+  function clientIp(context: Context) {
     const ip = dependencies.clientIp ? dependencies.clientIp(context) : getConnInfo(context).remote.address
     if (!ip) throw new AuthError('HUA_AUTH_RATE_LIMIT_UNAVAILABLE', 503, 'Authentication is temporarily unavailable', true)
     return ip
@@ -184,7 +199,7 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     }
     let image: Uint8Array
     try {
-      image = await dependencies.smsCaptchaPng(smsClientIp(context))
+      image = await dependencies.smsCaptchaPng(clientIp(context))
     } catch (error) {
       if (!(error instanceof Error)) throw error
       return loginPage(userCode, language, { sms: false, failure: failure ?? 'unavailable' })
@@ -222,7 +237,7 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     assertSameOrigin(context.req.header('Origin'), expectedOrigin)
     const { sms } = dependencies
     if (!sms) throw new AuthError('HUA_AUTH_SMS_UNAVAILABLE', 503, 'SMS verification is not configured')
-    return { sms, ip: smsClientIp(context) }
+    return { sms, ip: clientIp(context) }
   }
 
   async function formFailure(context: Context, error: unknown, render: (error: AuthError) => string | Promise<string>) {
@@ -360,7 +375,7 @@ async function jsonBody(context: Context): Promise<unknown> {
 async function takeRateLimit(rateLimiter: RateLimiter, key: string, limit: number, windowSeconds: number): Promise<void> {
   const result = await rateLimiter.consume(key, limit, windowSeconds)
   if (!result.allowed) {
-    throw new AuthError('HUA_AUTH_RATE_LIMITED', 429, 'Too many authentication attempts', true, result.retryAfterSeconds)
+    throw new AuthError('HUA_AUTH_RATE_LIMITED', 429, 'Too many requests', true, result.retryAfterSeconds)
   }
 }
 

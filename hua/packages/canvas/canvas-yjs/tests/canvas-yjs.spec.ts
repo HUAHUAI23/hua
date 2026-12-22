@@ -764,6 +764,29 @@ describe('@hua/canvas-yjs', () => {
     expect(byId(createProvider(database, providers).read(id))).toEqual({ ...byId(original), seq: snapshot.seq + 1 })
   })
 
+  it('opens a v6 group without section metadata and fences pre-section readers', () => {
+    const database = openTestDatabase()
+    databases.push(database)
+    const old = CANVAS_MIGRATIONS.slice(0, 6)
+    const release = database.database.registerMigrations('canvas', old)
+    const provider = createProvider(database, providers)
+    const { id } = provider.create({ title: 'v6' })
+    const groupId = newNodeId()
+    const node = createTextNodeProjection()
+    provider.transact(id, origin, [
+      { kind: 'write_node', node: { ...node, frame: { ...node.frame, parentId: groupId } } },
+      { kind: 'write_node', node: { ...node, id: groupId, data: { nodeType: 'node_group', title: 'Legacy' } } },
+    ])
+    const before = provider.read(id)
+    provider.compact(id)
+    provider.dispose()
+    release()
+    database.database.registerMigrations('canvas', CANVAS_MIGRATIONS)()
+    expect(createProvider(database, providers).read(id)).toEqual(before)
+    expect(() => database.database.registerMigrations('canvas', old))
+      .toThrow(expect.objectContaining({ code: 'HUA_DB_MODULE_TOO_NEW' }))
+  })
+
   it('reads pre-M2 data after upgrade and rejects an older reader before opening rooms', () => {
     const database = openTestDatabase()
     databases.push(database)

@@ -10,7 +10,7 @@ import { productForOrder, putProduct, saleProducts } from '../src/growth/product
 import { createAdminApp } from '../src/ops/admin.ts'
 import { hasPostgres, upgrade, withDatabase } from './postgres.ts'
 
-const base = { currency: 'CNY' as const, method_ids: ['alipay'], price_minor: '9007199254740993' }
+const base = { currency: 'CNY' as const, method_ids: ['alipay' as const], price_minor: '9007199254740993' }
 const membership = {
   ...base, kind: 'membership' as const, tier: 'studio', period_months: 12, features: ['video'],
   quotas: { monthly_credits: '9223372036854775807', concurrency: 3, space_quota_bytes: '0' },
@@ -58,18 +58,17 @@ it.skipIf(!hasPostgres)('rolls back the reserved version and tier when the plan 
   expect(await (await put('annual', membership)).json()).toEqual({ version: '1' })
 }))
 
-it.skipIf(!hasPostgres)('paginates only current sale versions for signed-in devices and rechecks order prices', () => withDatabase(async db => {
+it.skipIf(!hasPostgres)('paginates only current sale versions for anonymous devices and rechecks order prices', () => withDatabase(async db => {
   await upgrade(db)
   const put = admin(db)
   const { auth, rateLimiter } = createAuthFixture()
   const app = createApiApp({
     auth, rateLimiter, publicBaseUrl: 'https://cloud.example.test', secureCookies: true,
+    clientIp: () => '192.0.2.1',
     listPlans: (after, limit) => saleProducts(db, { after, limit }),
   })
   const path = '/v1/membership/plans'
-  expect((await app.request(path, { headers: clientHeaders })).status).toBe(401)
-  const { access_token } = await signIn(app)
-  const headers = { ...clientHeaders, Authorization: 'Bearer ' + access_token }
+  const headers = clientHeaders
   const list = async (query = '') => {
     const response = await app.request(path + query, { headers })
     expect(response.status).toBe(200)
@@ -102,3 +101,31 @@ it.skipIf(!hasPostgres)('paginates only current sale versions for signed-in devi
   await expect(lookup('c-space', '2')).rejects.toThrow('HUA_API_BAD_REQUEST')
   expect(await lookup('a-annual', '2')).toEqual(current)
 }))
+
+it('marks only same-tier memberships on this page and counts requests per IP across sessions', async () => {
+  const { auth, rateLimiter, repository } = createAuthFixture()
+  for (const profile of repository.profiles.values()) profile.membershipTier = 'studio'
+  let ip = '192.0.2.1'
+  const app = createApiApp({
+    auth, rateLimiter, publicBaseUrl: 'https://cloud.example.test', secureCookies: true,
+    clientIp: () => ip,
+    listPlans: async () => [
+      { ...membership, product_id: 'annual', version: '1' },
+      { ...membership, product_id: 'other', version: '1', tier: 'pro' },
+      { ...credits, product_id: 'credits', version: '1' },
+    ],
+  })
+  const path = '/v1/membership/plans'
+  const { access_token } = await signIn(app)
+  const headers = { ...clientHeaders, Authorization: 'Bearer ' + access_token }
+  const page = await app.request(path, { headers })
+  expect(await page.json()).toMatchObject({ current_tier: 'studio', renewable_product_ids: ['annual'] })
+  for (let i = 1; i < 60; i++) {
+    expect((await app.request(path, { headers: clientHeaders })).status).toBe(200)
+  }
+  const limited = await app.request(path, { headers })
+  expect(limited.status).toBe(429)
+  expect(limited.headers.get('Retry-After')).toBe('60')
+  ip = '192.0.2.2'
+  expect((await app.request(path, { headers })).status).toBe(200)
+})

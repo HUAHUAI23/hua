@@ -56,7 +56,7 @@ class Vision extends LlmAdapter {
   }
 }
 
-async function setup(content = '', sampleFromPanel = false) {
+async function setup(content = '', sampleFromPanel = false, sessionBudget = 10) {
   const ctx = new Context()
   const { database, cleanup } = openTestDatabase()
   const home = await mkdtemp(join(tmpdir(), 'hua-419-'))
@@ -77,7 +77,7 @@ async function setup(content = '', sampleFromPanel = false) {
   await ctx.plugin(usage)
   await ctx.plugin(kit)
   await ctx.plugin(Approval)
-  await ctx.plugin(policy)
+  await ctx.plugin(policy, { sessionBudget })
   await ctx.plugin(documents)
   await ctx.plugin(canvas)
   ctx.provide('storyAssets', { resolveRef: vi.fn((_scope, token) => token === '@char_lin') })
@@ -188,6 +188,32 @@ it('拒绝越权媒体、模型注入的审批与拒批，清缓存后保留拒�
   expect(JSON.stringify(denied.content)).toContain('拒绝')
   expect(requests).toHaveLength(0)
   expect(vision.calls).toBe(0)
+})
+
+it('参考片工具返回后首批仍在等待，第二次超预算分析不审批、不派发', async () => {
+  const budget = 0.004068
+  const { ctx, agent, invoke, input, jobs, vision, approval, start } = await setup('', false, budget)
+  const reply = Promise.withResolvers<undefined>()
+  const waiting = vi.fn(() => reply.promise)
+  vision.beforeReply = waiting
+  const submitted = await invoke('analyze', input)
+  expect(submitted.meta).toMatchObject({ amount: budget, currency: 'CNY' })
+  await vi.waitFor(() => { expect(waiting).toHaveBeenCalledOnce() })
+  const evaluate = (amount: number) => ctx.huaPolicy.evaluate(agent.session, 'chain_run', { amount, currency: 'CNY', metrics: {} }).kind
+  expect(evaluate(budget)).toBe('deny_budget')
+  expect(ctx.huaUsage.summary({ sessionId }).groups).toEqual([])
+  expect(await invoke('analyze', input)).toMatchObject({
+    isError: true, error: { info: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } },
+  })
+  expect(approval).toHaveBeenCalledOnce()
+  expect(start).toHaveBeenCalledOnce()
+  expect(waiting).toHaveBeenCalledOnce()
+  reply.resolve(undefined)
+  await jobs[0]!.done
+  expect(vision.calls).toBe(2)
+  expect(ctx.huaUsage.summary({ sessionId }).groups).toMatchObject([{ calls: 1, costRef: 0.0003 }])
+  expect(evaluate(0.003768)).toBe('require_approval')
+  expect(evaluate(0.003769)).toBe('deny_budget')
 })
 
 it.each([false, true])('三镜录制回复，坏批=%s，清缓存后保留审批、请求和工具卡片', async bad => {

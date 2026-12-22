@@ -10,7 +10,7 @@ import { GenerationTaskDraftSchema, GenerationError, RetryableSubmissionRejectio
 import type { GenerationRouteResolver } from '@hua/generation-route'
 import type { ConnectionRecord } from '@hua/connections'
 import { type ConnectionId, type GenTaskId, newGenTaskId } from '@hua/ids'
-import { GenTaskIdSchema, MediaObjectIdSchema, TaskOriginSchema, GenTaskStatusSchema, type TaskOrigin, type GenTaskStatus } from '@hua/contracts'
+import { ConnectionIdSchema, GenTaskIdSchema, MediaObjectIdSchema, TaskOriginSchema, GenTaskStatusSchema, type TaskOrigin, type GenTaskStatus } from '@hua/contracts'
 import type { MediaObjectId } from '@hua/ids'
 import {
   ProviderCallerError,
@@ -430,9 +430,9 @@ export class GenTasksService implements GenTasks {
         const startedAt = this.#now()
         try {
           await Promise.race([caller.cancel(providerTask(attempt), { ...route, providerTaskId }), interrupted.promise])
-          this.#recordCall(task, attempt, 'cancel', startedAt, 'succeeded')
+          this.#recordCall(task, 'cancel', startedAt, 'succeeded')
         } catch (error) {
-          this.#recordCall(task, attempt, 'cancel', startedAt, signal.aborted ? 'cancelled' : 'failed')
+          this.#recordCall(task, 'cancel', startedAt, signal.aborted ? 'cancelled' : 'failed')
           throw error
         }
         signal.throwIfAborted()
@@ -574,6 +574,15 @@ export class GenTasksService implements GenTasks {
     if (this.#disposed) return
     if (status === 'queued') return this.#submit(id, true)
     if (status === 'downloading') return this.#download(id)
+    // 先补记已确认的费用，即使重启时任务已过期或原连接不再可用。
+    if ((status === 'running' || status === 'submitting') && task.errorCode === 'HUA_TASK_PERSISTENCE_FAILED') {
+      const row = this.dependencies.database.read(db => db.get('SELECT usage_json FROM gen_tasks WHERE id=?', [id]))
+      this.#recordCall(task, status === 'running' ? 'poll' : 'start', this.#now(), 'succeeded', readReceiptUsage(row?.usage_json), true)
+      if (status === 'submitting') {
+        this.#transition(task, 'downloading', { errorCode: null })
+        return this.#download(id)
+      }
+    }
     if (status === 'running' && task.deadlineAt <= this.#now()) {
       this.#transition(task, 'failed', { errorCode: 'HUA_TASK_DEADLINE_EXCEEDED' })
       return
@@ -615,7 +624,7 @@ export class GenTasksService implements GenTasks {
       }
       return
     }
-    if (attempt.controller.signal.aborted) return
+    if (attempt.controller.signal.aborted && receipt?.status !== 'succeeded') return
     if (!receipt) {
       this.#transition(task, 'unknown', { errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' })
       return
@@ -681,6 +690,7 @@ export class GenTasksService implements GenTasks {
       const { signal } = attempt.controller
       if (signal.aborted) return
       let start: ProviderStart
+      let startedAt: number
       try {
         const route = await this.#route(id, attempt)
         signal.throwIfAborted()
@@ -693,12 +703,11 @@ export class GenTasksService implements GenTasks {
           return
         }
         attempt.submission = 'sent'
-        const startedAt = this.#now()
+        startedAt = this.#now()
         try {
           start = await this.dependencies.submit(validated, route)
-          this.#recordCall(submitting, attempt, 'start', startedAt, 'succeeded', start.usage, start.status === 'succeeded')
         } catch (error) {
-          this.#recordCall(submitting, attempt, 'start', startedAt, providerCallFailureOutcome(error, signal))
+          this.#recordCall(submitting, 'start', startedAt, providerCallFailureOutcome(error, signal))
           throw error
         }
       } catch (error) {
@@ -757,7 +766,7 @@ export class GenTasksService implements GenTasks {
         return
       }
       if (attempt.selection) this.dependencies.reportConnectionSuccess(attempt.selection)
-      await this.#acceptReceipt(submitting, attempt, start)
+      await this.#acceptReceipt(submitting, attempt, start, startedAt)
       return
     }
   }
@@ -791,7 +800,22 @@ export class GenTasksService implements GenTasks {
     return attempt
   }
 
-  async #acceptReceipt(task: GenTask, attempt: Attempt, start: ProviderStart): Promise<void> {
+  async #acceptReceipt(task: GenTask, attempt: Attempt, start: ProviderStart, startedAt?: number): Promise<void> {
+    // 查询 token 只补记已确认的实收，不增加一次提交调用。
+    if (start.status === 'succeeded') {
+      try {
+        this.#recordCall(task, 'start', startedAt ?? this.#now(), 'succeeded', start.usage, true)
+      } catch (error) {
+        if (this.#active.get(task.id) !== attempt) {
+          this.#saveLateCharge(task, 'start', startedAt, start.usage)
+          return
+        }
+        await this.#deferStartCharge(task, start)
+        throw error
+      }
+    } else if (startedAt !== undefined) {
+      this.#recordCall(task, 'start', startedAt, 'succeeded', start.usage)
+    }
     const { signal } = attempt.controller
     if (signal.aborted) return
     if (this.#now() >= task.deadlineAt && start.status === 'running' && start.providerTaskId) {
@@ -813,16 +837,33 @@ export class GenTasksService implements GenTasks {
     await this.#poll(running, attempt, start.providerTaskId, nextPollAt)
   }
 
-  #recordCall(task: GenTask, attempt: Attempt, operation: 'start' | 'poll' | 'cancel', startedAt: number, outcome: GenerationCallFinishedEvent['outcome'], usage?: Readonly<Record<string, number>>, billable = false): void {
+  #recordCall(task: GenTask, operation: 'start' | 'poll' | 'cancel', startedAt: number, outcome: GenerationCallFinishedEvent['outcome'], usage?: Readonly<Record<string, number>>, billable = false): void {
     const measured = providerMeasurement(usage)
-    const costRef = billable ? task.estimate.amount : undefined
+    const costRef = chargeAmount(task.estimate.amount, usage)
     const initiator = task.origin.initiator
     const event: GenerationCallFinishedEvent = {
-      callRef: `generation:${task.id}:${task.attempt}:${operation}:${randomUUID()}`, operation,
+      // 进程可能在费用入账后、保存结果前退出。恢复同一回执只能结算一次。
+      callRef: billable ? chargeRef(task.id, task.attempt) : `generation:${task.id}:${task.attempt}:${operation}:${randomUUID()}`,
+      operation,
       ...(initiator.author === 'agent' ? { sessionId: initiator.sessionId } : {}),
-      taskId: task.id, connectionId: attempt.connection.id, source: task.source, modelKey: task.model,
-      ...(billable && costRef !== undefined ? { currency: task.estimate.currency, costRef } : {}),
+      taskId: task.id, connectionId: ConnectionIdSchema.parse(task.connectionId), source: task.source, modelKey: task.model,
+      ...(billable ? { currency: task.estimate.currency, costRef } : {}),
       metric: measured.metric, quantity: measured.quantity, latencyMs: Math.max(0, this.#now() - startedAt), outcome, createdAt: this.#now(),
+    }
+    // 先保存实收回执。下载、取消和显式重试都不能覆盖尚未入账的费用。
+    if (billable) {
+      this.dependencies.database.transaction(db => {
+        db.run(`
+          INSERT INTO gen_task_pending_charges
+            (call_ref,task_id,attempt,operation,currency,cost_ref,metric,quantity,latency_ms,created_at)
+          VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(call_ref) DO NOTHING`, [
+          event.callRef, task.id, task.attempt, operation, task.estimate.currency, costRef,
+          event.metric, event.quantity, event.latencyMs, event.createdAt,
+        ])
+        if (task.status === 'running' && task.errorCode === 'HUA_TASK_PERSISTENCE_FAILED') {
+          db.run("UPDATE gen_tasks SET error_code=NULL WHERE id=? AND status='running' AND status_version=?", [task.id, task.statusVersion])
+        }
+      })
     }
     try { this.dependencies.callFinished?.(event) } catch (error) {
       process.emitWarning(safeError(error), { code: 'HUA_TASK_USAGE_RECORD_FAILED' })
@@ -861,7 +902,7 @@ export class GenTasksService implements GenTasks {
       if (signal.aborted) return
       const release = await this.#pollSlots.acquire(attempt.connection.id, signal)
       if (!release) return
-      let poll: ProviderPoll | undefined
+      let completed: { poll: ProviderPoll; startedAt: number } | undefined
       try {
         signal.throwIfAborted()
         if (this.#now() >= task.deadlineAt) {
@@ -882,10 +923,9 @@ export class GenTasksService implements GenTasks {
           if (response.providerTaskId !== providerTaskId) {
             throw new GenerationError('Poll response returned a different provider task ID', 'HUA_GEN_PROVIDER_FAILED')
           }
-          poll = response
-          this.#recordCall(task, attempt, 'poll', startedAt, poll.status === 'failed' ? 'failed' : 'succeeded', poll.usage, poll.status === 'succeeded')
+          completed = { poll: response, startedAt }
         } catch (error) {
-          this.#recordCall(task, attempt, 'poll', startedAt, providerCallFailureOutcome(error, signal))
+          this.#recordCall(task, 'poll', startedAt, providerCallFailureOutcome(error, signal))
           throw error
         }
       } catch (error) {
@@ -901,11 +941,30 @@ export class GenTasksService implements GenTasks {
       } finally {
         release()
       }
+      if (completed) {
+        const { poll, startedAt } = completed
+        try {
+          this.#recordCall(task, 'poll', startedAt, poll.status === 'failed' ? 'failed' : 'succeeded', poll.usage, poll.status === 'succeeded')
+        } catch (error) {
+          // 回执表不可写时保留原尝试，禁止下载或释放预留。整个数据库不可写时仍可按远端 ID 重新轮询。
+          if (poll.status === 'succeeded') {
+            if (this.#active.get(id) !== attempt) {
+              this.#saveLateCharge(task, 'poll', startedAt, poll.usage)
+              return
+            }
+            this.#transition(task, 'running', {
+              errorCode: 'HUA_TASK_PERSISTENCE_FAILED', usageJson: JSON.stringify(validMetrics(poll.usage)),
+            })
+          }
+          throw error
+        }
+      }
       if (this.#active.get(id) !== attempt) return
       if (this.#now() >= task.deadlineAt) {
         this.#expire(id)
         return
       }
+      const poll = completed?.poll
       if (poll?.status === 'succeeded') {
         await this.#saveProviderResult(task, poll)
         return
@@ -1028,30 +1087,76 @@ export class GenTasksService implements GenTasks {
     }
   }
 
-  async #saveProviderResult(task: GenTask, result: ProviderStart | ProviderPoll): Promise<void> {
+  // 迟到回执只能更新原尝试。按任务 ID 处理后台错误会中止已经开始的重试。
+  #saveLateCharge(task: GenTask, operation: 'start' | 'poll', startedAt?: number, usage?: Readonly<Record<string, number>>): void {
+    const now = this.#now()
+    const receipt = {
+      operation, currency: task.estimate.currency, costRef: chargeAmount(task.estimate.amount, usage),
+      ...providerMeasurement(usage), latencyMs: Math.max(0, now - (startedAt ?? now)), createdAt: now,
+    }
+    try {
+      this.dependencies.database.transaction(db => {
+        db.run('UPDATE gen_task_attempts SET late_charge=? WHERE task_id=? AND attempt=? AND late_charge IS NULL',
+          [JSON.stringify(receipt), task.id, task.attempt])
+      })
+    } catch (error) {
+      process.emitWarning(safeError(error), { code: 'HUA_TASK_PERSISTENCE_FAILED' })
+    }
+  }
+
+  async #deferStartCharge(task: GenTask, start: ProviderStart): Promise<void> {
+    const outputs = start.outputs ?? []
+    const inline = outputs.some(isInlineOutput)
+    // 先保存实收并停止提交计时器。内联输出暂存中断时，重启仍先补账再报告下载失败。
+    const pending = this.#transition(task, 'submitting', {
+      errorCode: 'HUA_TASK_PERSISTENCE_FAILED', usageJson: JSON.stringify(validMetrics(start.usage)),
+      providerResultJson: JSON.stringify(inline ? [] : outputs),
+    })
+    if (!inline) return
+    const controller = new AbortController()
+    this.#downloads.set(task.id, controller)
+    try {
+      const staged = await this.#stageOutputs(outputs, controller.signal)
+      controller.signal.throwIfAborted()
+      this.#transition(pending, 'submitting', {
+        errorCode: 'HUA_TASK_PERSISTENCE_FAILED', providerResultJson: JSON.stringify(staged),
+      })
+    } finally {
+      this.#downloads.delete(task.id)
+    }
+  }
+
+  async #stageOutputs(results: readonly ProviderOutput[], signal: AbortSignal): Promise<ProviderOutput[]> {
     const outputs: ProviderOutput[] = []
-    const attempt = this.#active.get(task.id)
-    if (!attempt) return
-    const { signal } = attempt.controller
     // Inline output must pass through MED staging before the result can be persisted.
-    for (const output of result.outputs ?? []) {
-      const url = output.url?.trimStart()
-      if (!url || !/^data:/i.test(url)) {
+    for (const output of results) {
+      if (!isInlineOutput(output)) {
         outputs.push(output)
         continue
       }
-      try {
-        const header = /^data:([\w.+-]+\/[\w.+-]+);base64,/i.exec(url)
-        if (!header?.[1]) throw new GenTaskError('HUA_TASK_DOWNLOAD_FAILED')
-        const bytes = Buffer.from(url.slice(header[0].length), 'base64')
-        const stream = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(bytes); controller.close() } })
-        const media = await this.dependencies.mediaStore.importStream(stream, { purpose: 'generation_output', signal, mimeHint: header[1] })
-        signal.throwIfAborted()
-        outputs.push({ mediaObjectId: media.id, bytes: media.bytes, mimeType: media.mime })
-      } catch (error) {
-        if (!signal.aborted) this.#transition(task, 'failed', { errorCode: 'HUA_TASK_DOWNLOAD_FAILED', errorDetail: safeError(error) })
-        return
-      }
+      const url = output.url.trimStart()
+      const header = /^data:([\w.+-]+\/[\w.+-]+);base64,/i.exec(url)
+      if (!header?.[1]) throw new GenTaskError('HUA_TASK_DOWNLOAD_FAILED')
+      const bytes = Buffer.from(url.slice(header[0].length), 'base64')
+      const stream = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(bytes); controller.close() } })
+      const media = await this.dependencies.mediaStore.importStream(stream, { purpose: 'generation_output', signal, mimeHint: header[1] })
+      signal.throwIfAborted()
+      outputs.push({ mediaObjectId: media.id, bytes: media.bytes, mimeType: media.mime })
+    }
+    return outputs
+  }
+
+  async #saveProviderResult(task: GenTask, result: ProviderStart | ProviderPoll): Promise<void> {
+    const attempt = this.#active.get(task.id)
+    if (!attempt) return
+    const { signal } = attempt.controller
+    let outputs: ProviderOutput[]
+    try {
+      outputs = await this.#stageOutputs(result.outputs ?? [], signal)
+      signal.throwIfAborted()
+    } catch (error) {
+      if (!signal.aborted) this.#transition(task, 'failed', { errorCode: 'HUA_TASK_DOWNLOAD_FAILED', errorDetail: safeError(error) })
+      return
     }
     this.#transition(task, 'downloading', {
       providerResultJson: JSON.stringify(outputs),
@@ -1061,7 +1166,7 @@ export class GenTasksService implements GenTasks {
   }
 
   #transition(task: GenTask, to: GenTaskStatus, fields: {
-    readonly errorCode?: string; readonly errorDetail?: string; readonly providerTaskId?: string;
+    readonly errorCode?: string | null; readonly errorDetail?: string; readonly providerTaskId?: string;
     readonly usageJson?: string; readonly nextPollAt?: number; readonly providerResultJson?: string | null;
   }): GenTask {
     const { id, status, attempt } = task
@@ -1188,8 +1293,129 @@ export function taskProjectScope(database: HuaDb, canvas: Pick<CanvasService, 'g
   }
 }
 
+/**
+ * 按会话读取待结算的生成预留，不受任务列表分页限制。显式重试也不能抹掉旧的未决提交。
+ * @param db - Host 本地只读连接。
+ * @param sessionId - 发起调用的会话。
+ * @returns 每次提交对应的工具调用、预留金额与用量去重键。
+ */
+export function readTaskReservations(db: SqliteSession, sessionId: SessionId) {
+  // 只有文本工具的 Host 可以不安装 TSK。
+  if (!db.get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gen_tasks'")) return []
+  const rows = db.all(`
+    SELECT id, origin_json, cost_estimate_json, attempt + (status='queued') AS attempt,
+      CASE WHEN status IN ('running','submitting') AND error_code='HUA_TASK_PERSISTENCE_FAILED' THEN usage_json END AS receipt
+    FROM gen_tasks
+    WHERE status IN ('queued','submitting','running','downloading','unknown')
+      AND json_extract(origin_json,'$.initiator.sessionId')=?
+    UNION ALL
+    SELECT t.id, t.origin_json, t.cost_estimate_json, a.attempt, NULL
+    FROM gen_task_attempts a JOIN gen_tasks t ON a.task_id=t.id
+    WHERE a.state='unknown' AND (a.attempt<t.attempt OR t.status<>'unknown')
+      AND json_extract(t.origin_json,'$.initiator.sessionId')=?`, [sessionId, sessionId])
+  return rows.map(row => {
+    const { initiator } = parseOrigin(row.origin_json)
+    const estimate = parseJson(row.cost_estimate_json)
+    if (initiator.author !== 'agent' || !estimate || typeof estimate !== 'object'
+      || !('amount' in estimate) || typeof estimate.amount !== 'number' || !Number.isFinite(estimate.amount) || estimate.amount < 0
+      || !('currency' in estimate) || typeof estimate.currency !== 'string' || !estimate.currency.trim()) {
+      throw new GenTaskError('HUA_TASK_INVALID_INPUT')
+    }
+    const usage = row.receipt === null ? undefined : readReceiptUsage(row.receipt)
+    return {
+      callId: initiator.callId, currency: estimate.currency.trim(), amount: Math.max(estimate.amount, chargeAmount(estimate.amount, usage)),
+      chargeRef: chargeRef(GenTaskIdSchema.parse(row.id), integer(row.attempt)),
+    }
+  })
+}
+
+/** 流程在任务提交后、绑定任务 ID 前也可按幂等键确认移交。 */
+export function hasGenerationTask(db: SqliteSession, key: string): boolean {
+  return !!db.get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gen_tasks'")
+    && !!db.get('SELECT 1 FROM gen_tasks WHERE idempotency_key=?', [key])
+}
+
+function hasPendingChargesTable(db: SqliteSession): boolean {
+  return !!db.get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gen_task_pending_charges'")
+}
+
+function hasLateCharges(db: SqliteSession): boolean {
+  return !!db.get("SELECT 1 FROM pragma_table_info('gen_task_attempts') WHERE name='late_charge'")
+}
+
+/** 用量服务可先于 TSK 加载。按原提交尝试恢复回执，不读取当前重试的连接。 */
+export function readPendingCharges(db: SqliteSession, sessionId?: SessionId) {
+  if (!hasPendingChargesTable(db)) return []
+  const filter = [sessionId ?? null, sessionId ?? null]
+  const rows = db.all(`
+    SELECT p.*, t.origin_json, t.model_key, t.connection_source, a.connection_id
+    FROM gen_task_pending_charges p JOIN gen_tasks t ON t.id=p.task_id
+    JOIN gen_task_attempts a ON a.task_id=p.task_id AND a.attempt=p.attempt
+    WHERE ? IS NULL OR json_extract(t.origin_json,'$.initiator.sessionId')=?`,
+  filter)
+  if (hasLateCharges(db)) {
+    rows.push(...db.all(`
+      SELECT a.task_id, a.attempt, 'generation:' || a.task_id || ':' || a.attempt || ':charge' AS call_ref,
+        t.origin_json, t.model_key, t.connection_source, a.connection_id,
+        json_extract(late_charge,'$.operation') AS operation, json_extract(late_charge,'$.currency') AS currency,
+        json_extract(late_charge,'$.costRef') AS cost_ref, json_extract(late_charge,'$.metric') AS metric,
+        json_extract(late_charge,'$.quantity') AS quantity, json_extract(late_charge,'$.latencyMs') AS latency_ms,
+        json_extract(late_charge,'$.createdAt') AS created_at
+      FROM gen_task_attempts a JOIN gen_tasks t ON t.id=a.task_id
+      WHERE a.late_charge IS NOT NULL AND (? IS NULL OR json_extract(t.origin_json,'$.initiator.sessionId')=?)`, filter))
+  }
+  return rows.map(row => {
+    const taskId = GenTaskIdSchema.parse(row.task_id)
+    const { initiator } = parseOrigin(row.origin_json)
+    const { operation, connection_source: source, cost_ref: costRef, quantity } = row
+    if (row.call_ref !== chargeRef(taskId, integer(row.attempt)) || (operation !== 'start' && operation !== 'poll')
+      || (source !== 'byok' && source !== 'cloud') || typeof costRef !== 'number' || !Number.isFinite(costRef)
+      || typeof quantity !== 'number' || !Number.isFinite(quantity)) throw new GenTaskError('HUA_TASK_INVALID_INPUT')
+    return {
+      taskId, callRef: text(row.call_ref), operation, source, outcome: 'succeeded',
+      ...(initiator.author === 'agent' && { sessionId: initiator.sessionId, callId: initiator.callId }),
+      connectionId: ConnectionIdSchema.parse(row.connection_id), modelKey: text(row.model_key),
+      currency: text(row.currency), costRef, metric: text(row.metric), quantity,
+      latencyMs: integer(row.latency_ms), createdAt: integer(row.created_at),
+    } satisfies GenerationCallFinishedEvent
+  })
+}
+
+/** 只在确认同一尝试已入账的用量写事务内清除待结算记录。 */
+export function acknowledgeCharge(db: SqliteSession, callRef: string): void {
+  if (hasLateCharges(db)) {
+    db.run(`UPDATE gen_task_attempts SET late_charge=NULL WHERE late_charge IS NOT NULL
+      AND 'generation:' || task_id || ':' || attempt || ':charge'=?`, [callRef])
+  }
+  if (hasPendingChargesTable(db)) db.run('DELETE FROM gen_task_pending_charges WHERE call_ref=?', [callRef])
+}
+
+function chargeRef(id: GenTaskId, attempt: number): string {
+  return `generation:${id}:${attempt}:charge`
+}
+
+function chargeAmount(estimate: number, usage?: Readonly<Record<string, number>>): number {
+  const actual = usage?.actualAmount ?? usage?.costRef
+  return actual !== undefined && Number.isFinite(actual) && actual >= 0 ? actual : estimate
+}
+
+function readReceiptUsage(value: unknown): Record<string, number> {
+  const usage = parseJson(value)
+  if (!usage || typeof usage !== 'object' || Array.isArray(usage)) throw new GenTaskError('HUA_TASK_INVALID_INPUT')
+  const metrics: Record<string, number> = {}
+  for (const [key, amount] of Object.entries(usage)) {
+    if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) throw new GenTaskError('HUA_TASK_INVALID_INPUT')
+    metrics[key] = amount
+  }
+  return metrics
+}
+
+function validMetrics(usage?: Readonly<Record<string, number>>) {
+  return Object.fromEntries(Object.entries(usage ?? {}).filter((entry): entry is [string, number] => Number.isFinite(entry[1]) && entry[1] >= 0))
+}
+
 function providerMeasurement(usage?: Readonly<Record<string, number>>): { metric: string; quantity: number } {
-  const safe = Object.fromEntries(Object.entries(usage ?? {}).filter((entry): entry is [string, number] => Number.isFinite(entry[1]) && entry[1] >= 0))
+  const safe = validMetrics(usage)
   const images = safe.images ?? safe.generated_images
   if (images !== undefined) return { metric: 'image', quantity: images }
   const duration = safe.durationSeconds ?? safe.duration_seconds
@@ -1263,6 +1489,9 @@ function parseOrigin(value: unknown): TaskOrigin {
 function parseJson(value: unknown): unknown {
   if (typeof value !== 'string') throw new GenTaskError('HUA_TASK_INVALID_INPUT')
   try { return JSON.parse(value) } catch (error) { throw new GenTaskError('HUA_TASK_INVALID_INPUT', { cause: error }) }
+}
+function isInlineOutput(output: ProviderOutput): output is ProviderOutput & { url: string } {
+  return typeof output.url === 'string' && /^data:/i.test(output.url.trimStart())
 }
 function readOutputs(value: unknown): readonly ProviderOutput[] {
   const parsed = parseJson(value)

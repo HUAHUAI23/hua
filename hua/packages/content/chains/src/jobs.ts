@@ -161,7 +161,7 @@ export class ChainJobs {
       checkChainApproval(quote, policy)
     }
     const dispatch = { ...binding, ...(approved && { model: approved }) }
-    const entry = this.#store.reserve(approved?.quote.input ?? input, sessionId, currency)
+    const entry = this.#store.reserve(approved?.quote.input ?? input, sessionId, currency, approved?.quote.estimate.amount)
     if (!entry.created) return entry.run
     this.#notifyProgress(entry.run)
     return this.#dispatch(entry.run.id, module, dispatch)
@@ -219,7 +219,7 @@ export class ChainJobs {
     )
     const progress: ChainExecution['progress'] = (completed, usage, attempt = current.run.attempt) => {
       if (!this.#active.has(id) || completed < current.run.progress.completed || attempt < current.run.attempt) return
-      const next = this.#store.progress(id, completed, model?.usage ?? usage, attempt)
+      const next = this.#store.progress(id, completed, model?.usage ?? usage, attempt, model?.pending)
       if (next.run.status !== 'running') {
         this.#release(id, jobOutcome(next.run))
         return
