@@ -51,3 +51,39 @@ it.skipIf(!hasPostgres)('estimates on the authenticated tier, rejects ambiguous 
   expect(await db.execute(sql`SELECT id FROM billing.billing_holds`)).toHaveLength(0)
   expect(await db.execute(sql`SELECT id FROM billing.billing_transactions`)).toHaveLength(0)
 }))
+
+it.skipIf(!hasPostgres)('uses live membership tier instead of stale auth profile tier when estimating', () => withDatabase(async db => {
+  await upgrade(db)
+  const now = new Date('2026-12-20T00:00:00Z')
+  const { auth, rateLimiter } = createAuthFixture(now)
+  const pricing = new PostgresPricing(db, () => now.getTime())
+  const app = createApiApp({
+    auth,
+    rateLimiter,
+    pricing,
+    membership: async () => ({
+      tier: 'pro',
+      starts_at: now.toISOString(),
+      ends_at: '2027-01-20T00:00:00.000Z',
+      next_grant_at: null,
+      addons: [],
+    }),
+    publicBaseUrl: 'https://cloud.example.test',
+    secureCookies: true,
+  })
+  const { access_token } = await signIn(app)
+  await db.transaction(tx => putPricingRule(tx, 'pro-only', {
+    expected_version: '0',
+    rule: {
+      model: 'art', provider: 'vendor', task_kind: 'image', metric: 'images', tier: 'pro',
+      unit: '1', unit_price: '3', starts_at: now.toISOString(), ends_at: null,
+    },
+  }))
+  const res = await app.request('/v1/pricing/estimate', {
+    method: 'POST',
+    body: JSON.stringify({ model: 'art', task_kind: 'image', usage: [{ metric: 'images', quantity: '2' }] }),
+    headers: { ...clientHeaders, 'Content-Type': 'application/json', Authorization: `Bearer ${access_token}` },
+  })
+  expect(res.status).toBe(200)
+  expect(await res.json()).toMatchObject({ total: '6' })
+}))
