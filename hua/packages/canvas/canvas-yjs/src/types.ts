@@ -45,15 +45,15 @@ export type CanvasAddNode = CanvasAddLeaf | { readonly nodeType: 'node_group' | 
 
 /** M0 mutations omit caller identity and preserve stored node sizes. */
 export type CanvasEdit =
-  | { readonly op: 'add'; readonly title: string; readonly text: string }
+  | { readonly op: 'add'; readonly title: string; readonly text: string; readonly sectionId?: string }
   | { readonly op: 'undo_add_image'; readonly seq: number }
-  | { readonly op: 'add_image'; readonly title: string; readonly model?: string; readonly x: number; readonly y: number }
+  | { readonly op: 'add_image'; readonly title: string; readonly model?: string; readonly x: number; readonly y: number; readonly sectionId?: string }
   | { readonly op: 'copy_nodes'; readonly nodeIds: readonly string[] }
-  | { readonly op: 'duplicate_nodes'; readonly nodeIds: readonly string[] }
-  | { readonly op: 'paste_nodes' }
+  | { readonly op: 'duplicate_nodes'; readonly nodeIds: readonly string[]; readonly sectionId?: string }
+  | { readonly op: 'paste_nodes'; readonly sectionId?: string }
   | { readonly op: 'detach'; readonly nodeId: string }
   | { readonly op: 'remove_nodes'; readonly nodeIds: readonly string[] }
-  | { readonly op: 'add_node'; readonly node: CanvasAddNode; readonly incoming?: CanvasIncomingEdge; readonly x: number; readonly y: number }
+  | { readonly op: 'add_node'; readonly node: CanvasAddNode; readonly incoming?: CanvasIncomingEdge; readonly x: number; readonly y: number; readonly sectionId?: string }
   | { readonly op: 'move'; readonly positions: readonly { readonly id: string; readonly x: number; readonly y: number }[] }
 
 /** A Host-confirmed delta for the renderer mirror. */

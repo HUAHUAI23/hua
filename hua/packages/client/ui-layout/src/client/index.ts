@@ -69,7 +69,15 @@ declare module '@deepseek-ai/cordis' {
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { huaCanvas: CanvasLocaleKey }
   interface SlotMap {
-    'hua.canvas.surface': { kind: 'single'; scope: 'root'; owner: { canvasId: CanvasId; focus?: CanvasFocus } }
+    'hua.canvas.surface': {
+      kind: 'single'
+      scope: 'root'
+      owner: {
+        canvasId: CanvasId
+        focus?: CanvasFocus
+        sectionFocus?: { readonly sectionNodeId: import('@hua/ids').NodeId; readonly pinned?: boolean | undefined }
+      }
+    }
     'hua.canvas.conversation': { kind: 'single'; scope: 'session-maybe' }
   }
 }

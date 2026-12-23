@@ -150,7 +150,7 @@ export interface DisconnectCanvasEdgeRequest {
   readonly edgeId: EdgeId
 }
 
-/** Omitting memberIds runs the entire flow group. */
+/** Omitting memberIds runs the entire flow group or managed section. */
 export interface CanvasGroupRunTarget {
   readonly groupId: NodeId
   readonly memberIds?: readonly NodeId[]

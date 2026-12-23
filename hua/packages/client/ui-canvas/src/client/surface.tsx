@@ -24,9 +24,11 @@ import {
   type NodeChange,
   type OnConnectEnd,
   type ReactFlowInstance,
+  type Viewport,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { collectSectionRunIds } from '@hua/canvas'
 import type { CanvasAddLeaf, CanvasAddNode } from '@hua/canvas-yjs/types'
 import type { CanvasNode, EdgeInit, LocalUploadMedia, MediaSlotName, ModelKey, SelectedOutput } from '@hua/contracts'
 import { newNodeId } from '@hua/ids'
@@ -58,12 +60,22 @@ import type {
 import {
   applyGroupDragChanges,
   canGroupSelection,
+  getGroupDescendantIds,
   GROUP_PADDING_TOP,
   isGroupNodeType,
+  isSectionCard,
   projectGroupedGraph,
   type GroupLayoutMetrics,
 } from './group-layout.ts'
 import { isRunnableGroupMember } from './group-node.tsx'
+import { isSectionNode } from '../sections.ts'
+import {
+  CanvasFocusBreadcrumb,
+  createCanvasSectionFocusStore,
+  fitViewportToFocusedSection,
+  restoreSectionFocusViewport,
+  type EnterCanvasSectionFocusOptions,
+} from './section-focus.tsx'
 import { CanvasNodeToolbar, RunSlot } from './node-toolbar.tsx'
 import { Mirror, type Card, type Graph } from './mirror.ts'
 import { toCanvasNodeReferenceInsert } from './node-reference.tsx'
@@ -138,7 +150,7 @@ function miniMapColor(node: { selected?: boolean }) {
   return node.selected ? '#3779eb' : '#8497b6'
 }
 
-type Props = Pick<PropsRuntime<'hua.canvas.surface'>, 'canvasId' | 'focus'> & PropsLocale<'huaFlow'> & {
+type Props = Pick<PropsRuntime<'hua.canvas.surface'>, 'canvasId' | 'focus' | 'sectionFocus'> & PropsLocale<'huaFlow'> & {
   actions: Actions
   images: Images
   registry?: NodeUiRegistry
@@ -352,6 +364,7 @@ function formatConnectionRejection(
 export function Surface({
   canvasId,
   focus,
+  sectionFocus,
   actions,
   registry: providedRegistry,
   generation,
@@ -445,6 +458,16 @@ export function Surface({
   const [contextMenu, setContextMenu] = useState<{ readonly node: Card; readonly x: number; readonly y: number } | null>(null)
   const [collapsedGroupIds, setCollapsedGroupIds] = useState<ReadonlySet<string>>(() => new Set())
   const [groupLayoutMetrics, setGroupLayoutMetrics] = useState<ReadonlyMap<string, GroupLayoutMetrics>>(() => new Map())
+  const [sectionFocusStore] = useState(() => createCanvasSectionFocusStore(sectionFocus))
+  const sectionFocusState = useSyncExternalStore(
+    sectionFocusStore.subscribe,
+    sectionFocusStore.getSnapshot,
+    sectionFocusStore.getSnapshot,
+  )
+  const savedSectionViewportRef = useRef<Viewport | undefined>(undefined)
+  const fittedSectionKeyRef = useRef<string | undefined>(undefined)
+  const prevCanvasIdRef = useRef<CanvasId>(canvasId)
+  const prevSectionFocusPropRef = useRef<Props['sectionFocus']>(sectionFocus)
   const [referencing, setReferencing] = useState(false)
   const [rebuiltGroupId, setRebuiltGroupId] = useState<NodeId>()
   const [referenceFailed, setReferenceFailed] = useState(false)
@@ -678,17 +701,40 @@ export function Surface({
   }, [actions.locateConversation, canvasId])
 
   useEffect(() => {
-    if (!ready || !focus || handled.current === focus || !flow.current) return
-    const node = graph?.nodes.find(item => item.id === focus.nodeId)
-    if (!node) return
-    handled.current = focus
-    void flow.current.setCenter(node.position.x + (node.width ?? 0) / 2, node.position.y + (node.height ?? 0) / 2, { zoom: 1 })
-    setZoom(1)
-    setSmall(false)
-    setGraph(current => current && {
-      ...current, nodes: current.nodes.map(item => ({ ...item, selected: item.id === focus.nodeId })),
-    })
-  }, [focus, graph, ready])
+    const canvasChanged = prevCanvasIdRef.current !== canvasId
+    const propChanged = prevSectionFocusPropRef.current?.sectionNodeId !== sectionFocus?.sectionNodeId
+      || prevSectionFocusPropRef.current?.pinned !== sectionFocus?.pinned
+    prevCanvasIdRef.current = canvasId
+    prevSectionFocusPropRef.current = sectionFocus
+    if (canvasChanged) {
+      savedSectionViewportRef.current = undefined
+      fittedSectionKeyRef.current = undefined
+      if (sectionFocus) {
+        sectionFocusStore.enterSectionFocus(sectionFocus.sectionNodeId, { pinned: sectionFocus.pinned })
+      } else {
+        sectionFocusStore.reset()
+      }
+      return
+    }
+    if (!propChanged) return
+    if (sectionFocus) {
+      if (!sectionFocusStore.getSnapshot().focusedSectionNodeId && flow.current) {
+        savedSectionViewportRef.current = flow.current.getViewport()
+      }
+      fittedSectionKeyRef.current = undefined
+      sectionFocusStore.enterSectionFocus(sectionFocus.sectionNodeId, { pinned: sectionFocus.pinned })
+    } else {
+      const savedViewport = savedSectionViewportRef.current
+      savedSectionViewportRef.current = undefined
+      fittedSectionKeyRef.current = undefined
+      sectionFocusStore.exitSectionFocus()
+      if (savedViewport) {
+        restoreSectionFocusViewport(flow.current, savedViewport)
+        setZoom(savedViewport.zoom)
+        setSmall(savedViewport.zoom < 0.45)
+      }
+    }
+  }, [canvasId, sectionFocus, sectionFocusStore])
 
   // Bring Agent-written nodes into view once React Flow has measured them, keeping the zoom unless they cannot fit.
   useEffect(() => {
@@ -740,7 +786,13 @@ export function Surface({
 
   const projectedGraph = useMemo(() => {
     if (!graph) return undefined
-    const grouped = projectGroupedGraph(graph.nodes, graph.edges, collapsedGroupIds, groupLayoutMetrics)
+    const grouped = projectGroupedGraph(
+      graph.nodes,
+      graph.edges,
+      collapsedGroupIds,
+      groupLayoutMetrics,
+      sectionFocusState.focusedSectionNodeId,
+    )
     if (!mirror) return grouped
     const currentNodes = mirror.listNodes().map(node => pendingEdits.mergeNode(node) ?? node)
     const activeModels = models ?? (generation ? loadedModels : undefined)
@@ -757,9 +809,146 @@ export function Surface({
         }
       }),
     }
-  }, [collapsedGroupIds, generation, graph, groupLayoutMetrics, loadedModels, mirror, models, pendingEdits])
+  }, [collapsedGroupIds, generation, graph, groupLayoutMetrics, loadedModels, mirror, models, pendingEdits, sectionFocusState.focusedSectionNodeId])
   const projectedNodesRef = useRef<readonly Card[]>([])
   projectedNodesRef.current = projectedGraph?.nodes ?? []
+
+  const activeFocusedSectionNode = useMemo(
+    () => (sectionFocusState.focusedSectionNodeId && projectedGraph
+      ? projectedGraph.nodes.find(card => card.id === sectionFocusState.focusedSectionNodeId && isSectionCard(card))
+      : undefined),
+    [projectedGraph, sectionFocusState.focusedSectionNodeId],
+  )
+  const activeFocusedSectionId = activeFocusedSectionNode?.data.nodeId
+
+  const selectNodes = useCallback((ids: ReadonlySet<string>) => {
+    setGraph(current => current && {
+      ...current, nodes: current.nodes.map(node => ({ ...node, selected: ids.has(node.id) })),
+    })
+  }, [])
+  const closeContextMenu = useCallback(() => { setContextMenu(null); setAddMenu(undefined) }, [])
+  const focusPane = useCallback(() => {
+    closeContextMenu()
+    area.current?.focus({ preventScroll: true })
+  }, [closeContextMenu])
+
+  const handleEnterSectionFocus = useCallback((
+    sectionNodeId: NodeId,
+    options?: EnterCanvasSectionFocusOptions,
+  ) => {
+    const alreadyFocused = Boolean(sectionFocusStore.getSnapshot().focusedSectionNodeId)
+    const visibleTarget = projectedNodesRef.current.some(card => card.id === sectionNodeId && !card.hidden)
+    if (flow.current && visibleTarget) {
+      const previous = fitViewportToFocusedSection(flow.current, sectionNodeId)
+      if (!alreadyFocused && previous) {
+        savedSectionViewportRef.current = previous
+      }
+      fittedSectionKeyRef.current = `${canvasId}:${sectionNodeId}`
+      const nextView = flow.current.getViewport()
+      setZoom(nextView.zoom)
+      setSmall(nextView.zoom < 0.45)
+    } else {
+      if (!alreadyFocused && flow.current) {
+        savedSectionViewportRef.current = flow.current.getViewport()
+      }
+      fittedSectionKeyRef.current = undefined
+    }
+    selectNodes(new Set())
+    sectionFocusStore.enterSectionFocus(sectionNodeId, options)
+    focusPane()
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        if (activeCanvasRef.current === canvasId) {
+          area.current?.focus({ preventScroll: true })
+        }
+      })
+    }
+  }, [canvasId, focusPane, sectionFocusStore, selectNodes])
+
+  const handleExitSectionFocus = useCallback(() => {
+    const savedViewport = savedSectionViewportRef.current
+    savedSectionViewportRef.current = undefined
+    fittedSectionKeyRef.current = undefined
+    sectionFocusStore.exitSectionFocus()
+    selectNodes(new Set())
+    if (savedViewport) {
+      restoreSectionFocusViewport(flow.current, savedViewport)
+      setZoom(savedViewport.zoom)
+      setSmall(savedViewport.zoom < 0.45)
+    }
+    focusPane()
+  }, [focusPane, sectionFocusStore, selectNodes])
+
+  useEffect(() => {
+    if (!graph || !sectionFocusState.focusedSectionNodeId || sectionFocusState.sectionFocusPinned) return
+    if (!activeFocusedSectionId) {
+      savedSectionViewportRef.current = undefined
+      fittedSectionKeyRef.current = undefined
+      sectionFocusStore.exitSectionFocus()
+    }
+  }, [activeFocusedSectionId, graph, sectionFocusState.focusedSectionNodeId, sectionFocusState.sectionFocusPinned, sectionFocusStore])
+
+  useEffect(() => {
+    if (!ready || !flow.current || !activeFocusedSectionId) return
+    const key = `${canvasId}:${activeFocusedSectionId}`
+    if (fittedSectionKeyRef.current === key) return
+    const apply = () => {
+      const instance = flow.current
+      if (!instance || activeCanvasRef.current !== canvasId) return
+      if (savedSectionViewportRef.current === undefined) {
+        savedSectionViewportRef.current = instance.getViewport()
+      }
+      fitViewportToFocusedSection(instance, activeFocusedSectionId)
+      fittedSectionKeyRef.current = key
+      const nextView = instance.getViewport()
+      setZoom(nextView.zoom)
+      setSmall(nextView.zoom < 0.45)
+    }
+    if (typeof requestAnimationFrame === 'function') {
+      const frame = requestAnimationFrame(apply)
+      return () => { cancelAnimationFrame(frame) }
+    }
+    apply()
+    return undefined
+  }, [activeFocusedSectionId, canvasId, projectedGraph, ready])
+
+  useEffect(() => {
+    if (!actions.onSectionFocus) return
+    return actions.onSectionFocus(request => {
+      if (request.canvasId !== canvasId) return
+      if (request.sectionNodeId) {
+        handleEnterSectionFocus(request.sectionNodeId, { pinned: request.pinned })
+      } else {
+        handleExitSectionFocus()
+      }
+    })
+  }, [actions, canvasId, handleEnterSectionFocus, handleExitSectionFocus])
+
+  useEffect(() => {
+    if (!ready || !focus || handled.current === focus || !flow.current) return
+    const node = graph?.nodes.find(item => item.id === focus.nodeId)
+    if (!node) return
+    handled.current = focus
+    if (isSectionCard(node)) {
+      handleEnterSectionFocus(node.data.nodeId, { pinned: focus.pinned })
+      return
+    }
+    if (
+      activeFocusedSectionId
+      && !sectionFocusState.sectionFocusPinned
+      && projectedNodesRef.current.some(item => item.id === focus.nodeId && item.hidden)
+    ) {
+      savedSectionViewportRef.current = undefined
+      fittedSectionKeyRef.current = undefined
+      sectionFocusStore.exitSectionFocus()
+    }
+    void flow.current.setCenter(node.position.x + (node.width ?? 0) / 2, node.position.y + (node.height ?? 0) / 2, { zoom: 1 })
+    setZoom(1)
+    setSmall(false)
+    setGraph(current => current && {
+      ...current, nodes: current.nodes.map(item => ({ ...item, selected: item.id === focus.nodeId })),
+    })
+  }, [activeFocusedSectionId, focus, graph, handleEnterSectionFocus, ready, sectionFocusState.sectionFocusPinned, sectionFocusStore])
 
   const handleGroupLayoutChange = useCallback((groupId: NodeId, metrics: GroupLayoutMetrics) => {
     const topInset = metrics.topInset !== undefined && metrics.topInset > GROUP_PADDING_TOP
@@ -851,13 +1040,25 @@ export function Surface({
   const decreaseZoom = useCallback(() => { void flow.current?.zoomOut() }, [])
   const setScale = useCallback((value: number) => { void flow.current?.zoomTo(value) }, [])
   const fit = useCallback(() => {
-    if (!graph?.nodes.length || !area.current) return
+    if (activeFocusedSectionId && flow.current) {
+      fitViewportToFocusedSection(flow.current, activeFocusedSectionId)
+      const view = flow.current.getViewport()
+      setZoom(view.zoom)
+      setSmall(view.zoom < 0.45)
+      return
+    }
+    const targets = projectedNodesRef.current.filter(node => !node.hidden)
+    if (!targets.length || !area.current) return
     const { clientWidth, clientHeight } = area.current
-    void flow.current?.setViewport(getViewportForBounds(getNodesBounds(graph.nodes), clientWidth, clientHeight, 0.01, 1, 0.15))
-  }, [graph])
+    const view = getViewportForBounds(getNodesBounds(targets), clientWidth, clientHeight, 0.01, 1, 0.15)
+    void flow.current?.setViewport(view)
+    setZoom(view.zoom)
+    setSmall(view.zoom < 0.45)
+  }, [activeFocusedSectionId])
   const getRunnableGroupMemberIds = useCallback(
     (groupId: NodeId): NodeId[] => {
       if (!mirror) return []
+      if (isSectionNode(mirror.getNode(groupId))) return collectSectionRunIds(mirror.listNodes(), groupId)
       return mirror.listNodes()
         .filter(node => node.frame.parentId === groupId && isRunnableGroupMember(node))
         .map(node => node.id)
@@ -968,7 +1169,7 @@ export function Surface({
             }
             if (mirror) {
               const groupNode = mirror.getNode(groupId)
-              if (!groupNode || groupNode.data.nodeType !== 'flow_group') {
+              if (!groupNode || (groupNode.data.nodeType !== 'flow_group' && !isSectionNode(groupNode))) {
                 throw new Error('HUA_CANVAS_NODE_NOT_FOUND')
               }
             }
@@ -982,7 +1183,7 @@ export function Surface({
               }
               throw new Error('HUA_FLOW_ALREADY_RUNNING')
             }
-            if (latestGroupRemote?.status === 'unknown' && !latestGroupRemote.unknownConfirmed) {
+            if (latestGroupRemote?.status === 'unknown' && !latestGroupRemote.unknownConfirmed && !isSectionNode(mirror?.getNode(groupId))) {
               throw new Error('HUA_FLOW_UNKNOWN_CONFIRMATION_REQUIRED')
             }
             for (const memberId of members()) {
@@ -1060,10 +1261,11 @@ export function Surface({
     () => (resolvedFlows
       ? runtimeStore.wrapFlows(resolvedFlows, {
         getGroupRunnableMemberIds: getRunnableGroupMemberIds,
+        confirmsThroughMembers: groupId => isSectionNode(mirror?.getNode(groupId)),
         ...(getRuntime ? { getExternalRuntime: getRuntime } : {}),
       })
       : undefined),
-    [getRunnableGroupMemberIds, getRuntime, resolvedFlows, runtimeStore],
+    [getRunnableGroupMemberIds, getRuntime, mirror, resolvedFlows, runtimeStore],
   )
   const resolvedModels = models ?? (generation ? loadedModels : undefined)
   const effectiveGetNode = useCallback(
@@ -1307,16 +1509,21 @@ export function Surface({
       collapsedGroupIds,
       onToggleGroupCollapse: toggleGroupCollapse,
       onGroupLayoutChange: handleGroupLayoutChange,
+      focusedSectionNodeId: activeFocusedSectionId,
+      onEnterSectionFocus: (sectionId: NodeId) => { handleEnterSectionFocus(sectionId) },
       ...(hasUngroupAction ? { onUngroup: (groupId: NodeId) => { void handleUngroup(groupId) } } : {}),
       ...(locateConversation ? { onLocateConversation: locateConversation } : {}),
       ...(actions.openMedia ? { onOpenMedia: actions.openMedia } : {}),
       ...(documents ? { documents } : {}),
       canvasId,
     } : null),
-    [mirror, registry, urlFor, t, resolvedModels, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, bridgeValidateParams, highlightStore, collapsedGroupIds, toggleGroupCollapse, handleGroupLayoutChange, hasUngroupAction, handleUngroup, locateConversation, actions.openMedia, documents, canvasId],
+    [mirror, registry, urlFor, t, resolvedModels, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, bridgeValidateParams, highlightStore, collapsedGroupIds, toggleGroupCollapse, handleGroupLayoutChange, activeFocusedSectionId, handleEnterSectionFocus, hasUngroupAction, handleUngroup, locateConversation, actions.openMedia, documents, canvasId],
   )
-  const selectedCards = graph ? graph.nodes.filter(item => item.selected) : []
-  const selectedId = selectedCards.length === 1 ? selectedCards[0]?.data.nodeId : undefined
+  const selectedNodes = useMemo(
+    () => (projectedGraph?.nodes ?? []).filter(node => node.selected && !node.hidden),
+    [projectedGraph],
+  )
+  const selectedId = selectedNodes.length === 1 ? selectedNodes[0]?.data.nodeId : undefined
   const subscribeSelectedNode = useCallback(
     (listener: () => void) => (selectedId ? effectiveSubscribeNode(selectedId, listener) : noopSubscribe()),
     [effectiveSubscribeNode, selectedId],
@@ -1343,10 +1550,6 @@ export function Surface({
     },
     [resolvedOnChangeNode, selectedNode],
   )
-  const selectedNodes = useMemo(
-    () => (projectedGraph?.nodes ?? []).filter(node => node.selected && !node.hidden),
-    [projectedGraph],
-  )
   const canGroupFlow = hasGroupAction && canGroupSelection(selectedNodes, 'flow_group', effectiveGetNode)
   const canGroupNode = hasGroupAction && canGroupSelection(selectedNodes, 'node_group', effectiveGetNode)
   useEffect(() => {
@@ -1357,6 +1560,7 @@ export function Surface({
     if (!contextMenu && !addMenu) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        event.preventDefault()
         if (addMenu?.toolbar) addButton.current?.focus()
         setAddMenu(undefined)
         setContextMenu(null)
@@ -1417,17 +1621,22 @@ export function Surface({
   const openSelectionMenu = useCallback((event: ReactMouseEvent, cards: Card[]) => {
     if (cards[0]) openNodeContextMenu(event, cards[0])
   }, [openNodeContextMenu])
-  const closeContextMenu = useCallback(() => { setContextMenu(null); setAddMenu(undefined) }, [])
-  const focusPane = useCallback(() => {
-    closeContextMenu()
-    area.current?.focus({ preventScroll: true })
-  }, [closeContextMenu])
+
+  function hasCopyableContent(cards: readonly Card[]) {
+    const allCards = projectedNodesRef.current
+    return cards.some(card => !isSectionCard(card) || getGroupDescendantIds(allCards, card.id).length > 0)
+  }
 
   const copyNodes = useCallback((cards: readonly Card[], duplicate: boolean) => {
+    if (!hasCopyableContent(cards)) return
     focusPane()
     const nodeIds = cards.map(card => card.data.nodeId)
     if (duplicate) {
-      void edit({ op: 'duplicate_nodes', nodeIds })
+      void edit({
+        op: 'duplicate_nodes',
+        nodeIds,
+        ...(activeFocusedSectionId ? { sectionId: activeFocusedSectionId } : {}),
+      })
       return
     }
     markNodeClipboard()
@@ -1444,10 +1653,12 @@ export function Surface({
       if (ok) setCopied(true)
       else setFailed(true)
     })
-  }, [actions, canvasId, clipboard, edit, focusPane, mirror, pendingEdits])
+  }, [actions, activeFocusedSectionId, canvasId, clipboard, edit, focusPane, mirror, pendingEdits])
 
   function removableIds(cards: readonly Card[]) {
-    return cards.filter(card => card.data.nodeType !== 'document_ref').map(card => card.data.nodeId)
+    return cards
+      .filter(card => card.data.nodeType !== 'document_ref' && !isSectionCard(card))
+      .map(card => card.data.nodeId)
   }
 
   const removeNodes = useCallback((nodeIds: readonly string[]) => {
@@ -1487,13 +1698,15 @@ export function Surface({
     ? (contextIncludesSelection ? selectedNodes : [contextMenu.node])
     : []
   const contextRemoval = removableIds(contextTargetCards)
+  const contextCopyable = hasCopyableContent(contextTargetCards)
   const contextCanGroupFlow = hasGroupAction && canGroupSelection(contextTargetCards, 'flow_group', effectiveGetNode)
   const contextCanGroupNode = hasGroupAction && canGroupSelection(contextTargetCards, 'node_group', effectiveGetNode)
   const contextCanUngroup = Boolean(
     hasUngroupAction
     && contextMenu
     && !contextIncludesSelection
-    && isGroupNodeType(contextMenu.node.data.nodeType),
+    && isGroupNodeType(contextMenu.node.data.nodeType)
+    && !isSectionCard(contextMenu.node),
   )
   const multiple = selectedNodes.length > 1
   const selectionIds = useMemo(() => selectedNodes.map(card => card.data.nodeId), [selectedNodes])
@@ -1545,11 +1758,6 @@ export function Surface({
     () => (projectedGraph ? getFlowPerformancePolicy(projectedGraph) : { onlyRenderVisibleElements: true }),
     [projectedGraph],
   )
-  const selectNodes = useCallback((ids: ReadonlySet<string>) => {
-    setGraph(current => current && {
-      ...current, nodes: current.nodes.map(node => ({ ...node, selected: ids.has(node.id) })),
-    })
-  }, [])
   // React Flow clears selection before the first marquee update. Keep the original ids until release.
   const marqueeBase = useRef<ReadonlySet<string> | null>(null)
   const startMarquee = useCallback((event: ReactMouseEvent) => {
@@ -1566,7 +1774,7 @@ export function Surface({
     })
     focusPane()
   }, [focusPane])
-  const overview = small && (projectedGraph?.nodes.length ?? 0) > 100
+  const overview = !activeFocusedSectionId && small && visibleProjectedNodes.length > 100
   const onPaneClick = useCallback(() => {
     if (overview) selectNodes(new Set())
     focusPane()
@@ -1600,9 +1808,65 @@ export function Surface({
     return center
   }, [graph, registry])
   const mediaImport = useMediaImport(canvasId, blocked || preview, flowPoint, (media, { x, y }) =>
-    edit({ op: 'add_node', node: { nodeType: 'local_upload', title: media.name?.slice(0, 200) || t('addLocalUpload'), media }, x, y }),
+    edit({
+      op: 'add_node',
+      node: { nodeType: 'local_upload', title: media.name?.slice(0, 200) || t('addLocalUpload'), media },
+      x,
+      y,
+      ...(activeFocusedSectionId ? { sectionId: activeFocusedSectionId } : {}),
+    }),
   focusPane, registry.get('local_upload')?.defaultSize)
   const disabled = blocked || mediaImport.state === 'uploading'
+
+  useEffect(() => {
+    if (!activeFocusedSectionId || sectionFocusState.sectionFocusPinned || typeof window === 'undefined') return
+    const onWindowKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key !== 'Escape'
+        || event.defaultPrevented
+        || event.isComposing
+        || event.altKey
+        || event.ctrlKey
+        || event.metaKey
+        || disabled
+        || preview
+        || historyOpen
+        || Boolean(contextMenu)
+        || Boolean(addMenu)
+      ) {
+        return
+      }
+      if (typeof document !== 'undefined' && document.querySelector(':popover-open, dialog[open]') !== null) {
+        return
+      }
+      const target = event.target
+      if (
+        target instanceof Element
+        && target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="textbox"], [role="menu"], [role="listbox"], [role="dialog"], dialog, [data-canvas-dock]') !== null
+      ) {
+        return
+      }
+      if (
+        target instanceof Element
+        && target !== document.body
+        && target !== document.documentElement
+        && !area.current?.contains(target)
+      ) {
+        return
+      }
+      event.preventDefault()
+      if (selectedNodes.length > 0) {
+        selectNodes(new Set())
+        focusPane()
+        return
+      }
+      handleExitSectionFocus()
+    }
+    window.addEventListener('keydown', onWindowKeyDown)
+    return () => {
+      window.removeEventListener('keydown', onWindowKeyDown)
+    }
+  }, [activeFocusedSectionId, addMenu, contextMenu, disabled, focusPane, handleExitSectionFocus, historyOpen, preview, sectionFocusState.sectionFocusPinned, selectNodes, selectedNodes.length])
   const hoverNode = useCallback((_: ReactMouseEvent, card: Card) => {
     if (card.data.nodeType !== 'local_upload') return
     enterUpload()
@@ -1662,7 +1926,14 @@ export function Surface({
     const { w, h } = registry.get('image_generation')?.defaultSize ?? nodeSizes.image_generation
     setAddMenu(undefined)
     area.current?.focus({ preventScroll: true })
-    void edit({ op: 'add_image', title: t('image'), x: point.x - w / 2, y: point.y - h / 2, ...(imageModel && { model: imageModel.key }) })
+    void edit({
+      op: 'add_image',
+      title: t('image'),
+      x: point.x - w / 2,
+      y: point.y - h / 2,
+      ...(imageModel && { model: imageModel.key }),
+      ...(activeFocusedSectionId ? { sectionId: activeFocusedSectionId } : {}),
+    })
   }
   const addLeaf = useCallback((kind: Exclude<CanvasAddLeaf['nodeType'], 'local_upload'>): CanvasAddLeaf => {
     switch (kind) {
@@ -1743,7 +2014,14 @@ export function Surface({
       : addLeaf(kind)
     const { w, h } = registry.get('member' in node ? node.member.nodeType : node.nodeType)?.defaultSize ?? nodeSizes.image_generation
     const centerY = point.toolbar && kind === 'video_generation' ? point.y - 80 / zoom : point.y
-    void edit({ op: 'add_node', node, x: point.x - w / 2, y: centerY - h / 2, ...(incoming && { incoming }) })
+    void edit({
+      op: 'add_node',
+      node,
+      x: point.x - w / 2,
+      y: centerY - h / 2,
+      ...(incoming && { incoming }),
+      ...(activeFocusedSectionId ? { sectionId: activeFocusedSectionId } : {}),
+    })
   }
   const openAddMenu = useCallback((event: ReactMouseEvent | MouseEvent) => {
     const toolbar = event.currentTarget === addButton.current
@@ -1829,7 +2107,7 @@ export function Surface({
       if (disabled || preview || event.defaultPrevented || !clipboard.current || !ownsShortcut(focusTarget)) return
       event.preventDefault()
       event.stopPropagation()
-      void edit({ op: 'paste_nodes' })
+      void edit({ op: 'paste_nodes', ...(activeFocusedSectionId ? { sectionId: activeFocusedSectionId } : {}) })
     }}
     onKeyDown={event => {
       if (disabled || preview || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey) return
@@ -1845,6 +2123,21 @@ export function Surface({
         event.stopPropagation()
         selectNodes(new Set())
         focusPane()
+        return
+      }
+      if (
+        key === 'escape'
+        && !modifier
+        && !contextMenu
+        && !addMenu
+        && activeFocusedSectionId
+        && !sectionFocusState.sectionFocusPinned
+        && ownsShortcut(event.target)
+        && (typeof document === 'undefined' || document.querySelector(':popover-open, dialog[open]') === null)
+      ) {
+        event.preventDefault()
+        event.stopPropagation()
+        handleExitSectionFocus()
         return
       }
       const remove = !modifier && (key === 'backspace' || key === 'delete')
@@ -2120,9 +2413,9 @@ export function Surface({
             <span>{t('sendToAgent')}</span>
           </button>
         ))}
-        <button type="button" role="menuitem" className={css.contextMenuItem} disabled={disabled}
+        <button type="button" role="menuitem" className={css.contextMenuItem} disabled={disabled || !contextCopyable}
           onClick={() => { copyNodes(contextTargetCards, false) }}>{t('copyNodes')}</button>
-        <button type="button" role="menuitem" className={css.contextMenuItem} disabled={disabled}
+        <button type="button" role="menuitem" className={css.contextMenuItem} disabled={disabled || !contextCopyable}
           onClick={() => { copyNodes(contextTargetCards, true) }}>{t('duplicateNodes')}</button>
         <button type="button" role="menuitem" className={css.contextMenuItem} data-action="delete-nodes"
           disabled={disabled || !contextRemoval.length}
@@ -2195,14 +2488,30 @@ export function Surface({
     </svg>}
     <ViewportControls t={t} zoom={zoom} mapOpen={mapOpen} toggleMap={toggleMap}
       zoomIn={increaseZoom} zoomOut={decreaseZoom} zoomTo={setScale} fit={fit} focusPane={focusPane} />
-    {focused && <div className={css.breadcrumb}>
-      <button type="button" aria-label={t('exitFocus')} title={t('exitFocus')}
+    <CanvasFocusBreadcrumb
+      focusedSectionNodeId={activeFocusedSectionId}
+      pinned={sectionFocusState.sectionFocusPinned}
+      title={activeFocusedSectionNode?.data.title}
+      t={t}
+      onExit={handleExitSectionFocus}
+    />
+    {!activeFocusedSectionId && focused && <div className={css.breadcrumb}>
+      <button type="button" className={css.breadcrumbExit} aria-label={t('exitFocus')} title={t('exitFocus')}
         onClick={() => { selectNodes(new Set()); fit(); focusPane() }}>←</button>
-      <span>{t('focusRoot')}</span><span aria-hidden="true">›</span><strong>{focused.data.title}</strong>
+      <span className={css.breadcrumbRoot}>{t('focusRoot')}</span>
+      <span aria-hidden="true" className={css.breadcrumbChevron}>›</span>
+      <strong className={css.breadcrumbCurrent}>{focused.data.title}</strong>
     </div>}
     <form className={css.entry} onSubmit={event => {
       event.preventDefault()
-      if (!disabled && draft.trim()) void edit({ op: 'add', text: draft, title: t('title') })
+      if (!disabled && draft.trim()) {
+        void edit({
+          op: 'add',
+          text: draft,
+          title: t('title'),
+          ...(activeFocusedSectionId ? { sectionId: activeFocusedSectionId } : {}),
+        })
+      }
     }}>
       <span className={css.saveStatus} data-sync={syncStatus}>{t(syncStatus)}</span>
       {addition && <button type="button" disabled={disabled} onClick={() => {

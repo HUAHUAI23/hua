@@ -83,11 +83,13 @@ function latest(operationId: string, summary: string, result: Name, query: z.Zod
   }
 }
 
-function admin(operationId: string, summary: string, result: Name, parameters: ReturnType<typeof parameter>[], body?: Name) {
+function admin(
+  operationId: string, summary: string, result: Name, parameters: ReturnType<typeof parameter>[], body?: Name, extra: object = {},
+) {
   return {
     operationId, summary, parameters, security: [{ adminAuth: [] }],
     ...(body && { requestBody: { required: true, content: content(body) } }),
-    responses: { ...errors, 200: response(result), 403: response('ApiError'), 409: response('ApiError') },
+    responses: { ...errors, 200: response(result), 403: response('ApiError'), 409: response('ApiError'), ...extra },
   }
 }
 
@@ -156,7 +158,8 @@ const routes = {
     put: admin('putPricingRule', 'Update a pricing rule at the expected version', 'ConfigurationVersion', [configId], 'PutPricingRule'),
   },
   '/v1/admin/payment-methods/{id}': {
-    put: admin('putPaymentMethod', 'Update payment configuration by key reference', 'PaymentMethodStatus', [configId], 'PutPaymentMethod'),
+    put: admin('putPaymentMethod', 'Update payment configuration by key reference', 'PaymentMethodStatus', [configId], 'PutPaymentMethod',
+      { 503: response('ApiError') }),
   },
   '/v1/admin/payments/{id}/sync': {
     post: admin('syncPayment', 'Recheck a payment without initiating a charge', 'PaymentSync', [parameter('id', 'path', z.uuid()), key]),

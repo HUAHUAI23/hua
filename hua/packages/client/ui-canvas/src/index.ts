@@ -26,6 +26,7 @@ import { MediaError } from '@hua/media-store'
 import { z } from 'zod'
 import { collectDownstreamRunnablePlan } from './continuation.ts'
 import { reconcileModelParams, validateModelParams } from './model-params.ts'
+import { canConvertCanvasGroupMode, isSectionNode } from './sections.ts'
 import type {
   ReplaceUploadRequest,
   ChangeGroupModeRequest,
@@ -434,12 +435,14 @@ export class CanvasImages extends TypertRemoteService {
     const group = nodes.find(node => node.id === groupId)
     const flows = this.ctx.get('flows')
     const members = nodes.filter(node => node.frame.parentId === groupId)
-    if (!group || (group.data.nodeType !== 'node_group' && group.data.nodeType !== 'flow_group')
-      || group.data.nodeType === nodeType || group.frame.parentId || members.some(member => member.data.nodeType === 'flow_group')
-      || members.some(member => {
-        const state = flows?.nodeState(canvasId, member.id)
-        return state && state.status !== 'skipped' && isActiveTaskStage(state.status)
-      })) throw new CanvasError('Cannot change group mode', 'HUA_CANVAS_OP_INVALID')
+    const isActive = (targetId: NodeId): boolean => {
+      const state = flows?.nodeState(canvasId, targetId)
+      return Boolean(state && state.status !== 'skipped' && isActiveTaskStage(state.status))
+    }
+    if (!group || !canConvertCanvasGroupMode(nodes, groupId, nodeType)
+      || isActive(groupId) || members.some(member => isActive(member.id))) {
+      throw new CanvasError('Cannot change group mode', 'HUA_CANVAS_OP_INVALID')
+    }
     const origin: CanvasOrigin = { author: 'person', clientId: this.ctx.invocation?.peer.id ?? 'local' }
     const result = this.ctx.canvas.apply(canvasId, [
       { op: 'ungroup', groupId },
@@ -667,7 +670,7 @@ export class CanvasImages extends TypertRemoteService {
     return { id: firstRun.id, createdAt: firstRun.createdAt }
   }
 
-  /** Schedule a whole flow group or its selected members in one dependency plan. */
+  /** Schedule a flow group, its selected members, or a managed section in one dependency plan. */
   @Remote('runGroup')
   runGroup(request: RunCanvasGroupRequest): CanvasFlowRunHandle {
     const canvasId = CanvasIdSchema.parse(request.canvasId)
@@ -897,7 +900,7 @@ export class CanvasImages extends TypertRemoteService {
     return genTasks.get(state.genTaskId)
   }
 
-  /** Return the latest flow run state for each node and flow_group currently in the canvas. */
+  /** Return the latest flow run state for each node, flow_group and managed section currently in the canvas. */
   @Remote('nodeRunStates')
   nodeRunStates(target: CanvasRunTarget): CanvasNodeRunStateUpdate[] {
     return this.currentRunStates(CanvasIdSchema.parse(target.canvasId), 'snapshot')
@@ -908,7 +911,8 @@ export class CanvasImages extends TypertRemoteService {
     if (!flows) return []
     const updates: CanvasNodeRunStateUpdate[] = []
     const nodes = this.ctx.canvas.read(canvasId).nodes
-    const flowGroupIds = new Set(nodes.filter(node => node.data.nodeType === 'flow_group').map(node => node.id))
+    const runGroupIds = new Set(nodes.filter(node => node.data.nodeType === 'flow_group' || isSectionNode(node)).map(node => node.id))
+    const parentOf = new Map(nodes.map(node => [node.id, node.frame.parentId]))
     const latestGroupRuns = new Map<string, FlowRunView>()
     for (const node of nodes) {
       const state = flows.nodeState(canvasId, node.id)
@@ -936,11 +940,11 @@ export class CanvasImages extends TypertRemoteService {
         }
       }
       updates.push(projectNodeRunState(state, task, recoveryError, recoveredOutputPersisted))
-      const parentId = node.frame.parentId
-      if (parentId && flowGroupIds.has(parentId)) {
-        let view: FlowRunView | undefined
+      let view: FlowRunView | undefined
+      for (let parentId = node.frame.parentId; parentId; parentId = parentOf.get(parentId)) {
+        if (!runGroupIds.has(parentId)) continue
         try {
-          view = flows.status(state.runId)
+          view ??= flows.status(state.runId)
         } catch (_missingRun) {
           // Skip historical run IDs that are no longer indexed in flows.status.
         }

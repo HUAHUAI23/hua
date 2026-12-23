@@ -75,6 +75,10 @@ export class PlatformChannels {
       // Bind the envelope to PostgreSQL's canonical UUID spelling, as read back on recovery.
       const channelId = await retire(tx, expected)
       if (!channelId) return null
+      // The replacement may fix the fault. Later reports about the retired revision cannot cool it again.
+      await tx.execute(sql`
+        UPDATE gateway.ai_route_protocol_stats SET cooldown_until = NULL, updated_at = clock_timestamp()
+        WHERE channel_id = ${channelId} AND cooldown_until IS NOT NULL`)
       return this.#insert(tx, { channelId, revision }, config, credential)
     })
   }

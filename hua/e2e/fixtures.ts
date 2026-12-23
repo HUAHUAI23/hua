@@ -33,6 +33,19 @@ import { resolveDesktopDevelopmentTarget } from '../../apps/desktop/scripts/desk
 import { DESKTOP_HOST_PROTOCOL_VERSION } from '../../apps/desktop/src/host-protocol.ts'
 import { startHuaMockLlmServer } from '../../apps/desktop/scripts/hua-mock-llm.ts'
 
+export interface PreparedEpisodeSections {
+  readonly canvasId: string
+  readonly assetsSectionId: string
+  readonly shotsSectionId: string
+  readonly leadAssetId: string
+  readonly sceneFlowId: string
+  readonly sceneFrontId: string
+  readonly sceneSideId: string
+  readonly shot1Id: string
+  readonly freeNoteId: string
+  readonly seq: number
+}
+
 interface ReplayLlmServer {
   readonly baseURL: string
   readonly close: () => Promise<void>
@@ -211,6 +224,19 @@ function workspace(
         throw new Error(`prepareVideoChain failed with HTTP ${String(response.status)}: ${await response.text()}`)
       }
       return await response.json() as PreparedThreeShotVideoChain
+    },
+    async prepareSections(canvasId?: string): Promise<PreparedEpisodeSections> {
+      const raw = await readFile(join(home, 'e2e-control.json'), 'utf8')
+      const { port, token } = JSON.parse(raw) as { port: number; token: string }
+      const response = await fetch(`http://127.0.0.1:${String(port)}/prepare-sections`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify(canvasId ? { canvasId } : {}),
+      })
+      if (!response.ok) {
+        throw new Error(`prepareSections failed with HTTP ${String(response.status)}: ${await response.text()}`)
+      }
+      return await response.json() as PreparedEpisodeSections
     },
     async openCanvas() {
       await handle.page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ }).getByRole('button', { name: /^(Canvas|画布)$/ }).click()

@@ -18,6 +18,7 @@
   background: var(--canvas);
   overflow: hidden;
 }
+.surface:focus { outline: none; }
 .surface [class~="react-flow"] {
   --xy-background-color: var(--canvas);
   --xy-background-pattern-color: transparent;
@@ -540,16 +541,82 @@
   position: absolute;
   top: 64px;
   left: 12px;
+  z-index: 8;
+  pointer-events: auto;
+  box-sizing: border-box;
   height: 36px;
-  max-width: min(416px, calc(100% - 36px));
+  max-width: min(416px, calc(100% - 24px));
+  gap: 4px;
   padding-inline: 6px;
   border: 1px solid var(--dsw-alias-border-l3);
   border-radius: 6px;
   background: var(--dsw-alias-bg-base);
   box-shadow: 0 3px 14px #0001;
 }
-.breadcrumb strong { color: var(--ink); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
-.breadcrumb button + span { padding-inline-start: 8px; border-inline-start: 1px solid var(--dsw-alias-border-l3); }
+.surface .breadcrumbExit {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted-ink);
+}
+.surface .breadcrumbExit:hover {
+  color: var(--ink);
+  background: var(--node-fill);
+}
+.breadcrumbDivider {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  margin-inline: 2px;
+  background: var(--dsw-alias-border-l3);
+}
+.surface .breadcrumbRoot {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  box-shadow: none;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted-ink);
+}
+.surface .breadcrumbRoot:hover {
+  color: var(--ink);
+  background: var(--node-fill);
+}
+.surface .breadcrumbExit:focus-visible,
+.surface .breadcrumbRoot:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+.breadcrumbChevron {
+  flex: none;
+  color: var(--node-caption);
+  font-size: 13px;
+  line-height: 1;
+}
+.breadcrumb strong,
+.breadcrumbCurrent {
+  min-width: 0;
+  padding-inline-end: 4px;
+  color: var(--ink);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.breadcrumb button + span:not(.breadcrumbDivider, .breadcrumbChevron) { padding-inline-start: 8px; border-inline-start: 1px solid var(--dsw-alias-border-l3); }
 .entry { top: 12px; right: 12px; max-width: calc(100% - 40px); }
 .notice { top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 14px; }
 .notice[role=status] { pointer-events: none; }
@@ -1174,6 +1241,20 @@
 .groupCollapsed .groupHeader { margin-top: 4px; }
 .groupHeader:active {
   cursor: grabbing;
+}
+.sectionGroupContainer {
+  min-width: 256px;
+  min-height: 160px;
+}
+.sectionGroupHeader {
+  flex-wrap: nowrap;
+  gap: 10px;
+  height: 36px;
+  padding: 0 12px;
+}
+.sectionGripIcon {
+  flex: none;
+  color: var(--node-caption);
 }
 .surface .groupIconButton, .groupIconButton {
   display: inline-flex;

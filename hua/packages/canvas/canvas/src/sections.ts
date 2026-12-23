@@ -34,3 +34,18 @@ export function collectSectionMemberIds(nodes: readonly CanvasNode[], sectionNod
   }
   return nodes.filter(node => ids.has(node.id)).map(node => node.id)
 }
+
+/**
+ * 资产分区只生成图片，误放进来的视频不参与运行，也不计费。
+ * @param nodes - 画布快照中的节点。
+ * @param sectionNodeId - 分区根节点。
+ * @returns 「运行本组」提交的生成节点，含子组成员，按快照顺序排列。目标不是托管分区时返回空数组。
+ */
+export function collectSectionRunIds(nodes: readonly CanvasNode[], sectionNodeId: NodeId): NodeId[] {
+  const root = nodes.find(node => node.id === sectionNodeId)?.data
+  const section = root?.nodeType === 'node_group' ? root.config?.section : undefined
+  if (!section) return []
+  const members = new Set(collectSectionMemberIds(nodes, sectionNodeId))
+  return nodes.filter(({ id, data }) => members.has(id) && (data.nodeType === 'image_generation'
+    || (data.nodeType === 'video_generation' && section.kind !== 'episode_assets'))).map(node => node.id)
+}

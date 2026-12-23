@@ -58,3 +58,19 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 `POST /v1/pricing/estimate` 使用认证资料的当前档位。按任务和档位优先选择生效的精确模型渠道，其次选择显式 `default`，同级渠道不唯一或缺计量项时返回 422。LLM 上限传含缓存的输入量和最大输出量，按较高输入费率预估。实际结算用 `charge` 从总输入中扣除缓存命中，再按冻结快照分别计费。明细按最大余数分配合计向上取整后的额度。
 
 网关在账号锁内使用 `new PostgresPricing(tx).quote(...)` 复核 `priceVersion`，保存返回的规则快照。报价版本覆盖整套配置和已生效的窗口切换，与单条规则的运营版本分开。报价最长有效 60 秒，期间改价仍需重新确认。估价不创建冻结或流水。
+
+## 支付渠道
+
+0007 建立 `payments` schema。`payment_methods` 每次改配置追加一版，商户与密钥以 AES-256-GCM 密文保存，密文绑定所在行、渠道和商户号。`payments` 的商户单号、业务单、渠道交易号各自唯一，标记成功时必须有渠道交易号、付款时间和与应付相同的实付额。`payment_events` 只追加，按渠道、事件 ID 和类型去重。
+
+内网通过 `createAdminApp(db, lookup, { putPaymentMethod: methods.put })` 挂载 `PUT /v1/admin/payment-methods/{id}`，`methods` 是 `new PaymentMethods({ gateways, credentials, secrets, publicBaseUrl })`。
+
+- `gateways` 只登记已实现的渠道，目前为 `{ alipay: new AlipayGateway() }`。未登记的渠道返回 503 `HUA_PAYMENT_UNAVAILABLE`，源码中没有模拟渠道可回退。
+- `credentials` 是启动时从部署密钥库读入的凭据，按 `key_ref` 取用。支付宝凭据含 `app_id`、`environment`（`production` 或 `sandbox`）、`private_key`、`alipay_public_key`，密钥可用 PEM 或裸 Base64。`merchant_id` 填 2088 开头的商户号。
+- `secrets` 是 `new SecretBox(当前版本, 各版本的 32 字节密钥)`。轮换时保留旧版本，直到没有未决支付使用它。
+
+启用时校验凭据并复制进新版本。找不到 `key_ref` 返回 503，密钥或商户号不合格返回 400，`details.field` 只给出字段名。停用不需要凭据。每个渠道同时只能启用一份配置，再启用另一份会返回 409 `HUA_PAYMENT_METHOD_CONFLICT`，需先停用原配置。
+
+建单时用 `methods.current(db, provider)` 取配置版本，写入支付的 `method_id`。之后的下单、查单、关单和验签都用 `methods.open(db, method_id)` 打开该版本，换密钥或停用渠道不影响未决支付。渠道调用放在事务提交之后。`PaymentGatewayError.retryable` 为真时按原商户单号查单，为假时交运营处理。
+
+`GatewaySession` 返回应用内扫码内容。支付宝未扫码的单查询为 `waiting` 且 `exists: false`，关单时改用撤销，若撤销时用户已付款，支付宝会退款并返回 `refunded`。`recheck` 表示单据状态已变，需重新查单。通知先验签，再核对应用和商户。金额与订单的核对由支付事务负责。通知地址为 `{publicBaseUrl}/v1/payments/notify/{provider}`，路由随 CLD-API-17 提供。微信支付在 CLD-API-15b 实现同一个 `PaymentGateway` 接口。

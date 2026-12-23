@@ -107,8 +107,33 @@ import {
   canGroupSelection,
   getGroupDescendantIds,
   isGroupNodeType,
+  isSectionCard,
   projectGroupedGraph,
 } from './group-layout.ts'
+import {
+  canConvertCanvasGroupMode,
+  canParentCanvasGroup,
+  formatRunSectionLabel,
+  isSectionNode,
+  resolveSectionTitle,
+} from '../sections.ts'
+import {
+  CanvasFocusBreadcrumb,
+  SECTION_FOCUS_EXIT_DURATION_MS,
+  SECTION_FOCUS_MAX_ZOOM,
+  SECTION_FOCUS_MIN_ZOOM,
+  SECTION_FOCUS_PADDING,
+  createCanvasSectionFocusStore,
+  fitViewportToFocusedSection,
+  nodeFocusCenter,
+  restoreSectionFocusViewport,
+  type CanvasSectionFocusRequest,
+  type CanvasSectionFocusState,
+  type CanvasSectionFocusStore,
+  type EnterCanvasSectionFocusOptions,
+  type FocusTargetGeometry,
+  type SectionFocusViewportAdapter,
+} from './section-focus.tsx'
 import {
   CANVAS_NODE_REFERENCE_SOURCE,
   CANVAS_NODE_USER_TEXT_RULE_ID,
@@ -186,7 +211,7 @@ import type {
 import type { Images } from './preview-host.ts'
 import { Surface, type CanvasGenerationBridge } from './surface.tsx'
 import { sameJsonValue, sameSelectedOutput } from './pending-edits.ts'
-import type { Actions } from './sync.ts'
+import type { Actions, CanvasSectionFocusChange } from './sync.ts'
 
 export {
   CONTINUATION_HANDLE_ID,
@@ -253,7 +278,22 @@ export {
   canGroupSelection,
   getGroupDescendantIds,
   isGroupNodeType,
+  isSectionCard,
   projectGroupedGraph,
+  canConvertCanvasGroupMode,
+  canParentCanvasGroup,
+  formatRunSectionLabel,
+  isSectionNode,
+  resolveSectionTitle,
+  CanvasFocusBreadcrumb,
+  SECTION_FOCUS_EXIT_DURATION_MS,
+  SECTION_FOCUS_MAX_ZOOM,
+  SECTION_FOCUS_MIN_ZOOM,
+  SECTION_FOCUS_PADDING,
+  createCanvasSectionFocusStore,
+  fitViewportToFocusedSection,
+  nodeFocusCenter,
+  restoreSectionFocusViewport,
   ModelParamsForm,
   GenerationComposer,
   localizeGenerationError,
@@ -298,6 +338,10 @@ export type {
   CanvasNodeRuntimeState,
   CanvasNodeTriggerSourceOptions,
   CanvasNodeUiProps,
+  CanvasSectionFocusChange,
+  CanvasSectionFocusRequest,
+  CanvasSectionFocusState,
+  CanvasSectionFocusStore,
   CanvasTranslate,
   ConnectCanvasEdgeRequest,
   ConnectionAttemptInput,
@@ -309,6 +353,8 @@ export type {
   DocumentRefLoadResult,
   DocumentRefSummary,
   DownstreamRunnablePlan,
+  EnterCanvasSectionFocusOptions,
+  FocusTargetGeometry,
   GenerationModelOption,
   GroupRunSummary,
   HandleSpec,
@@ -330,6 +376,7 @@ export type {
   EffectiveOutputMode,
   RunCanvasDownstreamRequest,
   RunStateSyncStatus,
+  SectionFocusViewportAdapter,
   SlotLabelKey,
   SlotMediaKind,
   VersionGalleryProps,
@@ -357,7 +404,15 @@ const en = {
   fitContents: 'Fit to contents', runMode: 'Run mode', flowMode: 'Follow connections', manualMode: 'Run individually',
   flowHint: 'Run only the nodes in this group, following connections and completing dependencies first.',
   manualHint: 'Only the node you start will run. Prepare its references first.',
-  nestedMode: 'Move this group out of its parent or remove nested groups before switching modes.',
+  nestedMode: 'You can run this group now without running other nodes in its parent group. To switch to individual execution, move it out of the enclosing ordinary group. It can stay inside the assets or shots section.',
+  hasGroupsMode: 'Move out or ungroup the nested groups before switching to connected execution.',
+  enterSection: 'Enter section',
+  exitSection: 'Exit section',
+  sectionFocusRoot: 'Episode canvas',
+  sectionFocusFallback: 'Section',
+  sectionEpisodeAssets: 'Episode assets',
+  sectionEpisodeShots: 'Episode shots',
+  runSection: 'Run section ({count})',
   groupRebuilt: 'Group rebuilt. References in drafts and sent messages have expired. Remove the old reference and use “Send to Agent” again.',
   busyMode: 'Wait for the group to finish before switching modes.',
   nodeActions: 'Node actions', copyNodes: 'Copy', duplicateNodes: 'Duplicate', downloadNode: 'Download original', detachNode: 'Remove from group', runNodeAction: 'Run node', copiedNodes: 'Nodes copied',
@@ -579,7 +634,15 @@ const zh: Record<keyof typeof en, string> = {
   fitContents: '适应内容', runMode: '运行方式', flowMode: '按连线运行', manualMode: '单独运行',
   flowHint: '只运行本组内的节点，按连线从起点执行到终点，先完成组内依赖的步骤。',
   manualHint: '点击哪个节点就运行哪个，其他节点不会自动跟着运行。请先准备好参考图。',
-  nestedMode: '请先移出外层分组或解散内部子分组，再切换运行方式',
+  nestedMode: '当前可直接运行本组，不会运行外层分组里的其他节点。切换为「单独运行」前，请将本组移出外层普通分组；本组可以保留在资产或分镜分区内。',
+  hasGroupsMode: '请先移出或解散内部的子分组，再切换为按连线运行。',
+  enterSection: '进入分区',
+  exitSection: '退出分区',
+  sectionFocusRoot: '本集画布',
+  sectionFocusFallback: '分区',
+  sectionEpisodeAssets: '本集资产',
+  sectionEpisodeShots: '本集分镜视频',
+  runSection: '运行本组（{count}）',
   groupRebuilt: '组已重建，草稿和已发消息中的旧引用已失效。请删除草稿中的旧引用，再用「交给 Agent」重新引用',
   busyMode: '本组正在运行，完成后可以切换运行方式',
   nodeActions: '节点操作', copyNodes: '复制', duplicateNodes: '创建副本', downloadNode: '下载原文件', detachNode: '移出组', runNodeAction: '运行节点', copiedNodes: '已复制节点',
@@ -803,6 +866,12 @@ declare module '@deepseek-ai/cordis' {
      * @param payload - Updated document id and new version number.
      */
     'hua/documents/client-updated'(payload: { readonly documentId: DocumentId; readonly version: number }): void
+    /**
+     * Isolate or exit a managed section on an active canvas surface.
+     * @mode emit
+     * @param request - Target canvas, section node ID (omit to exit), and optional pin flag.
+     */
+    'hua/canvas/section-focus'(request: CanvasSectionFocusChange): void
   }
 }
 
@@ -887,12 +956,16 @@ function register(ctx: Context) {
   ctx.effect(() => ctx.locale.register('huaFlow', { en, zh }), 'canvas dictionaries')
   const reset = new Set<() => void>()
   const docUpdatedListeners = new Set<(documentId?: DocumentId) => void>()
+  const sectionFocusListeners = new Set<(request: CanvasSectionFocusChange) => void>()
   ctx.on('connection/reset', () => {
     for (const listener of reset) listener()
     for (const listener of docUpdatedListeners) listener(undefined)
   })
   ctx.on('hua/documents/client-updated', ({ documentId }) => {
     for (const listener of docUpdatedListeners) listener(documentId)
+  })
+  ctx.on('hua/canvas/section-focus', request => {
+    for (const listener of sectionFocusListeners) listener(request)
   })
   const actions: Actions = {
     changed: id => { ctx.emit('hua/canvas/changed', id) },
@@ -904,6 +977,10 @@ function register(ctx: Context) {
     onReset: listener => {
       reset.add(listener)
       return () => { reset.delete(listener) }
+    },
+    onSectionFocus: listener => {
+      sectionFocusListeners.add(listener)
+      return () => { sectionFocusListeners.delete(listener) }
     },
     locateConversation: async target => {
       const handled = ctx.bail('hua/canvas/locate-conversation', target)

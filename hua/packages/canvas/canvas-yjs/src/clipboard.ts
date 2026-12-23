@@ -13,12 +13,15 @@ export function captureNodes(nodes: readonly CanvasNode[], ids: readonly string[
   const selected = new Set(ids.map(id => NodeIdSchema.parse(id)))
   const byId = new Map(nodes.map(node => [node.id, node]))
   if (!selected.size || [...selected].some(id => !byId.has(id))) throw invalidOperation('Select existing canvas nodes')
-  return nodes.filter(node => {
+  const captured = nodes.filter(node => {
+    if (node.data.nodeType === 'node_group' && node.data.config?.section) return false
     for (let current: CanvasNode | undefined = node; current; current = current.frame.parentId && byId.get(current.frame.parentId)) {
       if (selected.has(current.id)) return true
     }
     return false
   })
+  if (!captured.length) throw invalidOperation('Select copyable canvas nodes')
+  return captured
 }
 
 function inputs(data: CanvasNode['data']): NodeInit {
@@ -36,7 +39,7 @@ function inputs(data: CanvasNode['data']): NodeInit {
  * @param current - Live nodes whose positions should be avoided.
  * @returns One batch and the temporary ID of its first top-level node.
  */
-export function pasteNodes(copied: readonly CanvasNode[], current: readonly CanvasNode[]) {
+export function pasteNodes(copied: readonly CanvasNode[], current: readonly CanvasNode[], sectionId?: NodeId) {
   const occupied = new Set(current.map(({ frame }) => `${frame.position.x},${frame.position.y}`))
   let offset = 32
   while (copied.some(({ frame }) => occupied.has(`${frame.position.x + offset},${frame.position.y + offset}`))) {
@@ -45,6 +48,7 @@ export function pasteNodes(copied: readonly CanvasNode[], current: readonly Canv
   }
   const children = new Map<NodeId, NodeId[]>()
   const included = new Set(copied.map(node => node.id))
+  const topLevelTempIds: string[] = []
   const ops: CanvasOp[] = []
   let first: NodeId | undefined
   for (const { id, data, frame } of copied) {
@@ -52,7 +56,10 @@ export function pasteNodes(copied: readonly CanvasNode[], current: readonly Canv
       const members = children.get(frame.parentId) ?? []
       members.push(id)
       children.set(frame.parentId, members)
-    } else first ??= id
+    } else {
+      first ??= id
+      topLevelTempIds.push(id)
+    }
     if (data.nodeType === 'node_group' || data.nodeType === 'flow_group') continue
     const position = { x: frame.position.x + offset, y: frame.position.y + offset }
     ops.push({ op: 'add_node', tempId: id, node: inputs(data), frame: { position, ...(frame.size && { size: frame.size }) } })
@@ -64,5 +71,8 @@ export function pasteNodes(copied: readonly CanvasNode[], current: readonly Canv
     }
   }
   if (!first) throw invalidOperation('Clipboard is empty')
+  if (sectionId !== undefined) {
+    ops.push({ op: 'insert_section_nodes', sectionId, nodeIds: [], memberTempIds: topLevelTempIds })
+  }
   return { ops, first }
 }
