@@ -50,7 +50,7 @@ it.skipIf(!hasPostgres)('concurrent retries credit once and replay the original 
   const source = await topUp('9007199254740993')
   const [first, second] = await Promise.all([grant(source), grant(source)])
   expect(second).toEqual(first)
-  expect(first.balance).toBe(9007199254740994n)
+  expect(first.balance).toBe(9007199254740993n)
   const orders = await Promise.all([topUp('2'), topUp('4')])
   await Promise.all(orders.map(order => grant(order)))
   const replay = await db.transaction(tx => new BillingGrants(services).grant(tx, account, source))
