@@ -118,6 +118,23 @@ import {
   resolveSectionTitle,
 } from '../sections.ts'
 import {
+  CanvasFocusBreadcrumb,
+  SECTION_FOCUS_EXIT_DURATION_MS,
+  SECTION_FOCUS_MAX_ZOOM,
+  SECTION_FOCUS_MIN_ZOOM,
+  SECTION_FOCUS_PADDING,
+  createCanvasSectionFocusStore,
+  fitViewportToFocusedSection,
+  nodeFocusCenter,
+  restoreSectionFocusViewport,
+  type CanvasSectionFocusRequest,
+  type CanvasSectionFocusState,
+  type CanvasSectionFocusStore,
+  type EnterCanvasSectionFocusOptions,
+  type FocusTargetGeometry,
+  type SectionFocusViewportAdapter,
+} from './section-focus.tsx'
+import {
   CANVAS_NODE_REFERENCE_SOURCE,
   CANVAS_NODE_USER_TEXT_RULE_ID,
   CanvasNodeReference,
@@ -194,7 +211,7 @@ import type {
 import type { Images } from './preview-host.ts'
 import { Surface, type CanvasGenerationBridge } from './surface.tsx'
 import { sameJsonValue, sameSelectedOutput } from './pending-edits.ts'
-import type { Actions } from './sync.ts'
+import type { Actions, CanvasSectionFocusChange } from './sync.ts'
 
 export {
   CONTINUATION_HANDLE_ID,
@@ -268,6 +285,15 @@ export {
   formatRunSectionLabel,
   isSectionNode,
   resolveSectionTitle,
+  CanvasFocusBreadcrumb,
+  SECTION_FOCUS_EXIT_DURATION_MS,
+  SECTION_FOCUS_MAX_ZOOM,
+  SECTION_FOCUS_MIN_ZOOM,
+  SECTION_FOCUS_PADDING,
+  createCanvasSectionFocusStore,
+  fitViewportToFocusedSection,
+  nodeFocusCenter,
+  restoreSectionFocusViewport,
   ModelParamsForm,
   GenerationComposer,
   localizeGenerationError,
@@ -312,6 +338,10 @@ export type {
   CanvasNodeRuntimeState,
   CanvasNodeTriggerSourceOptions,
   CanvasNodeUiProps,
+  CanvasSectionFocusChange,
+  CanvasSectionFocusRequest,
+  CanvasSectionFocusState,
+  CanvasSectionFocusStore,
   CanvasTranslate,
   ConnectCanvasEdgeRequest,
   ConnectionAttemptInput,
@@ -323,6 +353,8 @@ export type {
   DocumentRefLoadResult,
   DocumentRefSummary,
   DownstreamRunnablePlan,
+  EnterCanvasSectionFocusOptions,
+  FocusTargetGeometry,
   GenerationModelOption,
   GroupRunSummary,
   HandleSpec,
@@ -344,6 +376,7 @@ export type {
   EffectiveOutputMode,
   RunCanvasDownstreamRequest,
   RunStateSyncStatus,
+  SectionFocusViewportAdapter,
   SlotLabelKey,
   SlotMediaKind,
   VersionGalleryProps,
@@ -833,6 +866,12 @@ declare module '@deepseek-ai/cordis' {
      * @param payload - Updated document id and new version number.
      */
     'hua/documents/client-updated'(payload: { readonly documentId: DocumentId; readonly version: number }): void
+    /**
+     * Isolate or exit a managed section on an active canvas surface.
+     * @mode emit
+     * @param request - Target canvas, section node ID (omit to exit), and optional pin flag.
+     */
+    'hua/canvas/section-focus'(request: CanvasSectionFocusChange): void
   }
 }
 
@@ -917,12 +956,16 @@ function register(ctx: Context) {
   ctx.effect(() => ctx.locale.register('huaFlow', { en, zh }), 'canvas dictionaries')
   const reset = new Set<() => void>()
   const docUpdatedListeners = new Set<(documentId?: DocumentId) => void>()
+  const sectionFocusListeners = new Set<(request: CanvasSectionFocusChange) => void>()
   ctx.on('connection/reset', () => {
     for (const listener of reset) listener()
     for (const listener of docUpdatedListeners) listener(undefined)
   })
   ctx.on('hua/documents/client-updated', ({ documentId }) => {
     for (const listener of docUpdatedListeners) listener(documentId)
+  })
+  ctx.on('hua/canvas/section-focus', request => {
+    for (const listener of sectionFocusListeners) listener(request)
   })
   const actions: Actions = {
     changed: id => { ctx.emit('hua/canvas/changed', id) },
@@ -934,6 +977,10 @@ function register(ctx: Context) {
     onReset: listener => {
       reset.add(listener)
       return () => { reset.delete(listener) }
+    },
+    onSectionFocus: listener => {
+      sectionFocusListeners.add(listener)
+      return () => { sectionFocusListeners.delete(listener) }
     },
     locateConversation: async target => {
       const handled = ctx.bail('hua/canvas/locate-conversation', target)
