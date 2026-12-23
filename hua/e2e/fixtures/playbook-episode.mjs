@@ -1,34 +1,4 @@
-/**
- * Test profile only. The product Host does not mount the script workbench service, so this plugin
- * mounts the real `PlaybooksController` and SQLite-backed runner. Step writing is not part of the
- * episode-stage case, therefore the workbench chain dispatcher rejects every call.
- */
-import { PlaybooksController, apply as applyStorage, createPlaybookRunner } from '../packages/content/playbooks/lib/index.js'
-import { TYPERT } from '../packages/content/playbooks/lib/typert.host.js'
-
-export const inject = ['huaDb', 'documents', 'chains', 'typert']
-
-function rejectWriting() {
-  throw new Error('The episode-stage profile does not run writing steps')
-}
-
-export function apply(ctx) {
-  applyStorage(ctx)
-  const service = createPlaybookRunner({
-    ctx,
-    database: ctx.huaDb,
-    documents: ctx.documents,
-    chains: ctx.chains,
-    playbookChains: { run: rejectWriting, apply: rejectWriting },
-    canAccess: () => true,
-    approved: () => false,
-    origin: () => ({ author: 'person' }),
-  })
-  ctx.provide('playbooks', service)
-  ctx.effect(() => ctx.typert.register(TYPERT), 'e2e playbook remote types')
-  new PlaybooksController(ctx, { service })
-}
-
+/** Data for the episode-stage case, written through the services the product profile mounts. */
 const outline = 'outline'
 const beat = 'beat'
 
