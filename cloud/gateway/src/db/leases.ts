@@ -40,18 +40,47 @@ async function claim(db: Connection, ref: CallRef, ttlMs: number, changes: SQL, 
   return row ? { ...ref, version: BigInt(row.version) } : null
 }
 
+function uncancelled(ref: CallRef) {
+  return ref.kind === 'media' ? sql`AND cancel_requested_at IS NULL` : sql.empty()
+}
+
+/** Holds a share lock so a concurrent rotation or disable cannot slip past the binding. */
+function routeEnabled({ channelId, revision }: Dispatch) {
+  return sql`EXISTS (
+    SELECT FROM gateway.platform_ai_channels
+    WHERE channel_id = ${channelId} AND revision = ${revision} AND enabled
+    FOR SHARE
+  )`
+}
+
 /** Only the first sender can bind the route. Recovery must inspect the existing receipt. */
 export function beginSubmission(db: Connection, ref: CallRef, route: Dispatch, ttlMs: number) {
-  const uncancelled = ref.kind === 'media' ? sql`AND cancel_requested_at IS NULL` : sql.empty()
   return claim(db, ref, ttlMs, sql`
     status = 'submitting', channel_id = ${route.channelId}, channel_revision = ${route.revision},
     submission_id = ${route.submissionId}, next_check_at = clock_timestamp(),`,
-  sql`status = 'held' AND lease_version = 0 ${uncancelled}
-    AND EXISTS (
-      SELECT FROM gateway.platform_ai_channels
-      WHERE channel_id = ${route.channelId} AND revision = ${route.revision} AND enabled
-      FOR SHARE
-    )`)
+  sql`status = 'held' AND lease_version = 0 ${uncancelled(ref)} AND ${routeEnabled(route)}`)
+}
+
+/** True while no sender has bound the record. */
+export async function isUnsent(db: Connection, ref: CallRef) {
+  const rows = await db.execute(sql`
+    SELECT id FROM ${table(ref.kind)} WHERE id = ${ref.id} AND status = 'held' AND lease_version = 0`)
+  return rows.length === 1
+}
+
+/**
+ * Move a live submission to another route under the same hold. The caller must have confirmed that
+ * the provider did not accept `previousId`. A recovered lease or a stored receipt never matches.
+ */
+export async function rebindSubmission(db: Connection, lease: WorkLease, previousId: string, route: Dispatch,
+  ttlMs: number): Promise<WorkLease | null> {
+  const receipt = lease.kind === 'llm' ? sql`provider_request_id` : sql`provider_task_id`
+  const moved = await updateLive(db, lease, sql`
+    channel_id = ${route.channelId}, channel_revision = ${route.revision}, submission_id = ${route.submissionId},
+    lease_until = greatest(lease_until, ${deadline(ttlMs)})`,
+  sql`status = 'submitting' AND submission_id = ${previousId} AND ${receipt} IS NULL
+    ${uncancelled(lease)} AND ${routeEnabled(route)}`)
+  return moved ? lease : null
 }
 
 /** Claim a scheduled check by id. An expired submission lease never grants permission to resend. */
@@ -74,6 +103,22 @@ export async function claimProvider(db: Connection, channelId: string, slot: big
     WHERE current.lease_until <= clock_timestamp()
     RETURNING id, lease_version::text AS version`)
   return row ? { kind: 'provider', id: row.id, holderId, version: BigInt(row.version) } : null
+}
+
+/** Take any free slot below the capacity, or null when the channel is full. */
+export async function claimFreeProvider(db: Connection, channelId: string, capacity: number, holderId: string, ttlMs: number) {
+  // Random order keeps concurrent claimers from racing for the same slot.
+  const free = await db.execute<{ slot: string }>(sql`
+    SELECT s.slot::text FROM generate_series(0, ${capacity}::bigint - 1) AS s (slot)
+    WHERE NOT EXISTS (
+      SELECT FROM gateway.model_provider_leases l
+      WHERE l.channel_id = ${channelId} AND l.slot = s.slot AND l.lease_until > clock_timestamp()
+    ) ORDER BY random()`)
+  for (const { slot } of free) {
+    const lease = await claimProvider(db, channelId, BigInt(slot), holderId, ttlMs)
+    if (lease) return lease
+  }
+  return null
 }
 
 // Check wall time after taking the row lock, even when a transaction started before expiry.
