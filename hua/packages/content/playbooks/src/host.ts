@@ -7,7 +7,7 @@ import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import type { CanvasMeta } from '@hua/canvas'
 import type {} from '@hua/chains'
-import type {} from '@hua/connections'
+import { resolveLiveChatModelPrice } from '@hua/connections'
 import type { TaskInitiator } from '@hua/contracts'
 import type { DocumentScope } from '@hua/documents'
 import type { Playbooks } from './contract.ts'
@@ -29,6 +29,7 @@ interface RouteStamp {
   readonly provider: string
   readonly model: string
   readonly quotaSource: 'byok' | 'cloud'
+  readonly priceStamp: string
 }
 
 interface RecordedPeerQuote extends RouteStamp {
@@ -164,11 +165,13 @@ export function mountPlaybooksHost(ctx: Context): void {
       const selected = binding.owner?.model.current() ?? binding.session.requestHeader()?.config
       if (!selected?.provider || !selected.model) return undefined
       const quotaSource = host.get('connections')?.sourceFor('llm') ?? 'byok'
+      const livePrice = resolveLiveChatModelPrice(host, selected.provider, selected.model)
       return {
         sessionId: binding.session.id,
         provider: selected.provider,
         model: selected.model,
         quotaSource,
+        priceStamp: JSON.stringify(livePrice ?? null),
       }
     }
 
@@ -219,7 +222,8 @@ export function mountPlaybooksHost(ctx: Context): void {
         || stamp.sessionId !== recorded.sessionId
         || stamp.provider !== recorded.provider
         || stamp.model !== recorded.model
-        || stamp.quotaSource !== recorded.quotaSource) {
+        || stamp.quotaSource !== recorded.quotaSource
+        || stamp.priceStamp !== recorded.priceStamp) {
         return false
       }
       ledger?.quotes.delete(quote.id)

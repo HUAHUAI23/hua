@@ -117,7 +117,14 @@ export function mapRunError(cause: unknown): PlaybookError {
     default:
       code = 'HUA_PLY_CHAIN_FAILED'
   }
-  return new PlaybookError(code, { causeCode: cause.code }, { cause })
+  return new PlaybookError(
+    code,
+    {
+      causeCode: cause.code,
+      ...(cause.model ? { model: cause.model } : {}),
+    },
+    { cause },
+  )
 }
 
 function validateCeiling(ceiling: CostEstimate | undefined): CostEstimate {

@@ -58,7 +58,7 @@ interface Chains {
 | 方法 | 条件与结果 | 重复调用与费用 |
 |---|---|---|
 | `list` | 按注册顺序返回键、输入需求、结果类别、可用性及原因 | 只读、免费 |
-| `estimate` | 校验输入与模型能力，按镜头或媒体分段数、上下文和修复上限给出币种、金额与用量指标。缺少价格时返回 `HUA_CHAIN_ESTIMATE_UNAVAILABLE`，禁止按零元放行 | 同一快照同一估算，免费 |
+| `estimate` | 校验输入与模型能力，按用户保存价格 → 内置模型目录非零价格的顺序解析单价，结合 `ctx.llm.resolveModelInfo` 上限、镜头或媒体分段数、上下文和修复上限给出币种、金额与用量指标。缺少价格或上限时返回带模型标识的 `HUA_CHAIN_ESTIMATE_UNAVAILABLE`（内置零价格视为未知，仅用户显式保存 `0` 才按免费计价），禁止按零元放行 | 同一快照同一估算，免费 |
 | `run` | 通过审批且输入仍与估算一致，先登记再派发 job。返回运行 ID、job ID、链键、状态和进度 | 同作用域同键同请求返回原运行，异参冲突。仅新运行的模型调用可能计费 |
 | `get`、`outcome` | 前者取当前快照，后者在终态返回带状态的产物、诊断、用量及已应用回执，运行中为 `undefined`。找不到时报错 | 只读、免费 |
 | `cancel` | 请求停止未完成的 job，返回当前快照。终态保持不变 | 幂等、免费，已发生的用量仍计入 |
@@ -141,7 +141,7 @@ s03  可插入    时长 7 秒 → 8 秒
 | 错误码（统一前缀 `HUA_CHAIN_`） | 处理与用户操作 |
 |---|---|
 | `INVALID_INPUT`、`FORBIDDEN`、`KEY_CONFLICT` | 拒绝派发，提示校正输入、检查归属或为新请求换键。不得泄露其他作用域内容 |
-| `PACK_INVALID`、`MODEL_UNAVAILABLE`、`MEDIA_UNAVAILABLE`、`ESTIMATE_UNAVAILABLE` | 定位缺失的模块、能力、媒体或价格。看片缺少必要模态时停止，不能从脚本臆测画面 |
+| `PACK_INVALID`、`MODEL_UNAVAILABLE`、`MEDIA_UNAVAILABLE`、`ESTIMATE_UNAVAILABLE` | 定位缺失的模块、能力、媒体或价格/上限。`ESTIMATE_UNAVAILABLE` 与 `MODEL_UNAVAILABLE` 携带 `details.model`（`provider/model`）供设置界面引导填写价格。看片缺少必要模态时停止，不能从脚本臆测画面 |
 | `APPROVAL_REQUIRED`、`BUDGET_EXCEEDED` | 展示已用与剩余预算，重新确认后以新请求运行 |
 | `OUTPUT_INVALID`、`PLAN_BLOCKED` | 修复耗尽则运行失败，保留定位和次数。有效图含阻塞项则仅拒绝应用，列出镜号和引用 |
 | `STALE_INPUT`、`WRITE_CONFLICT` | 展示候选所用版本和当前版本，保留人工修改。资产按所选项核对目标，已确认项不重复写入 |

@@ -34,15 +34,37 @@ export const HUA_REF_ERROR_CODES = [
 /** 服务异常与运行进度共用的分类。 */
 export type ReferenceErrorCode = typeof HUA_REF_ERROR_CODES[number]
 
-/** 按镜号或批次定位失败。底层原因仅供 Host 诊断。 */
+/** 可跨进程安全透传的参考片错误定位信息。 */
+export interface ReferenceErrorDetails {
+  readonly model?: string
+  readonly shotId?: ShotId
+  readonly batch?: number
+}
+
+/** 按镜号、批次或模型标识定位失败。底层原因仅供 Host 诊断。 */
 export class ReferenceVideoError extends HarnessError {
+  /** 允许 Typert Gateway 跨进程透传 code 和 details，不暴露 cause 或堆栈。 */
+  readonly isDSHRemoteError: true = true
+  readonly model: string | undefined
   readonly shotId: ShotId | undefined
   readonly batch: number | undefined
+  readonly details: ReferenceErrorDetails
 
-  constructor(override readonly code: ReferenceErrorCode, options?: ErrorOptions & { shotId?: ShotId; batch?: number }) {
+  constructor(
+    override readonly code: ReferenceErrorCode,
+    options?: ErrorOptions & { model?: string; shotId?: ShotId; batch?: number },
+  ) {
     super(code, code, options)
+    this.name = 'ReferenceVideoError'
+    const model = options?.model?.trim() || undefined
+    this.model = model
     this.shotId = options?.shotId
     this.batch = options?.batch
+    this.details = {
+      ...(model !== undefined ? { model } : {}),
+      ...(options?.shotId !== undefined ? { shotId: options.shotId } : {}),
+      ...(options?.batch !== undefined ? { batch: options.batch } : {}),
+    }
   }
 }
 

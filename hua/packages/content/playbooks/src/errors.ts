@@ -23,6 +23,7 @@ export interface PlaybookErrorDetails {
   readonly positions?: readonly Position[]
   readonly changes?: readonly BasisChange[]
   readonly causeCode?: ChainErrorCode | DocumentErrorCode
+  readonly model?: string
 }
 
 /** 仅 Host 保留原始异常，跨进程只传 code 和 details。 */

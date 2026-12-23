@@ -27,20 +27,29 @@ const MESSAGES: Readonly<Record<ChainErrorCode, string>> = {
  * 可穿透 agent-kit 审批门控的参数或前置校验错误，保持精确 HUA_CHAIN_* 错误码且不触发审批。
  */
 export class ChainToolInputError extends ToolArgsError {
-  constructor(override readonly code: ChainErrorCode, guidance: string, options?: ErrorOptions) {
+  readonly model: string | undefined
+
+  constructor(
+    override readonly code: ChainErrorCode,
+    guidance: string,
+    options?: ErrorOptions & { readonly model?: string },
+  ) {
     super([guidance])
     this.name = 'ChainToolInputError'
+    this.model = options?.model?.trim() || undefined
     if (options?.cause !== undefined) this.cause = options.cause
   }
 }
 
 /**
- * 按错误码返回可操作的受控文案。
+ * 按错误码返回可操作的受控文案，可选附带需要配置价格或检查能力的模型标识。
  * @param code - 链服务错误码。
+ * @param model - 可选模型标识（如 `provider/model`）。
  * @returns 面向模型与用户的安全提示。
  */
-export function chainErrorMessage(code: ChainErrorCode): string {
-  return MESSAGES[code]
+export function chainErrorMessage(code: ChainErrorCode, model?: string): string {
+  const trimmed = model?.trim()
+  return trimmed ? `${MESSAGES[code]}（模型：${trimmed}）` : MESSAGES[code]
 }
 
 /**
@@ -61,9 +70,12 @@ export function toChainToolError(error: unknown, passthroughInput = false): Harn
   if (error instanceof ChainToolInputError) return error
   if (error instanceof ToolArgsError) return error
   if (error instanceof ChainError) {
-    const message = chainErrorMessage(error.code)
+    const message = chainErrorMessage(error.code, error.model)
     return passthroughInput
-      ? new ChainToolInputError(error.code, message, { cause: error })
+      ? new ChainToolInputError(error.code, message, {
+        cause: error,
+        ...(error.model !== undefined ? { model: error.model } : {}),
+      })
       : new HarnessError(message, error.code, { cause: error })
   }
   if (error instanceof HarnessError) return error

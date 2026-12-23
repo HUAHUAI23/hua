@@ -1,10 +1,17 @@
 /** 整个 Host 共用一次分析对账、采样缓存与活动作业表。 */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
 import type {} from '@hua/canvas'
-import type {} from '@hua/connections'
+import {
+  listVisionChatModels,
+  LlmModelPricingError,
+  parseChatModelKey,
+  resolveChatModelRoute,
+} from '@hua/connections'
 import type { DocumentScope } from '@hua/documents'
 import { ReferenceVideoError, type AnalysisInput } from '@hua/reference-video'
 import * as local from '@hua/reference-video-local'
@@ -17,7 +24,7 @@ export const inject = [
 ]
 
 const count = () => Schema.number().min(1).step(1).required()
-/** 每条可外发的路由都必须有明确的计价上界。 */
+/** 每条可外发的路由都必须有明确的计价上界。显式 routes 优先覆盖，未配置时按统一模型价格与上限加默认采样预算解析。 */
 export const Config = Schema.object({
   routes: Schema.array(Schema.object({
     provider: Schema.string().required(), model: Schema.string().required(),
@@ -25,6 +32,10 @@ export const Config = Schema.object({
     currency: Schema.union(['CNY', 'USD']).required(),
     inputPerMillion: Schema.number().min(0).required(), outputPerMillion: Schema.number().min(0).required(),
   })).default([]),
+  maxFrames: Schema.number().min(2).step(1).default(8),
+  maxOutputTokens: Schema.number().min(1).step(1).default(4_096),
+  tokensPerFrame: Schema.number().min(1).step(1).default(1_024),
+  messageOverheadTokens: Schema.number().min(1).step(1).default(32),
 })
 
 type Invocation = Partial<Pick<ToolExecution, 'callId' | 'rootCallId'>> & {
@@ -110,20 +121,77 @@ function runtime(ctx: Context, config: ReturnType<typeof Config>) {
   }
 
   async function quote(input: AnalysisInput, signal: AbortSignal) {
-    const limits = config.routes.find(row => `${row.provider}/${row.model}` === input.model)
-    if (!limits) throw new ToolArgsError(['该视觉模型缺少 Host 计价配置，不能外发。'])
     const quotaSource = ctx.connections.sourceFor('llm')
-    const model = await ctx.llm.resolveModelInfo(limits.provider, limits.model, signal)
-    signal.throwIfAborted()
+    const explicit = config.routes.find(row => `${row.provider}/${row.model}` === input.model)
+    let route: local.VisionRoute
+    if (explicit) {
+      const model = await ctx.llm.resolveModelInfo(explicit.provider, explicit.model, signal)
+      signal.throwIfAborted()
+      route = { ...explicit, model }
+    } else {
+      const registeredProviders = ctx.llm.listProviders().map(item => item.id)
+      const parsed = parseChatModelKey(input.model, registeredProviders)
+      if (!parsed) {
+        throw new ReferenceVideoError('HUA_REF_INPUT_LIMIT', { model: input.model })
+      }
+      let resolved
+      try {
+        resolved = await resolveChatModelRoute(
+          ctx,
+          parsed,
+          { maxOutputTokens: config.maxOutputTokens },
+          signal,
+        )
+      } catch (error) {
+        signal.throwIfAborted()
+        if (error instanceof LlmModelPricingError) {
+          const code = error.code === 'HUA_LLM_PRICE_UNAVAILABLE'
+            ? 'HUA_REF_APPROVAL_REQUIRED'
+            : 'HUA_REF_INPUT_LIMIT'
+          throw new ReferenceVideoError(code, {
+            model: error.modelKey || input.model,
+            cause: error,
+          })
+        }
+        throw new ReferenceVideoError('HUA_REF_INPUT_LIMIT', {
+          model: input.model,
+          cause: error,
+        })
+      }
+      signal.throwIfAborted()
+      if (!resolved.vision) {
+        throw new ReferenceVideoError('HUA_REF_INPUT_LIMIT', { model: resolved.modelKey })
+      }
+      route = {
+        model: resolved.info,
+        maxFrames: config.maxFrames,
+        maxOutputTokens: resolved.limits.maxOutputTokens,
+        tokensPerFrame: config.tokensPerFrame,
+        messageOverheadTokens: config.messageOverheadTokens,
+        currency: resolved.price.currency,
+        inputPerMillion: Math.max(resolved.price.input, resolved.price.cacheRead, resolved.price.cacheWrite),
+        outputPerMillion: resolved.price.output,
+      }
+    }
     const invocation = call()
-    invocation.route = { ...limits, model }
+    invocation.route = route
     invocation.quotaSource = quotaSource
     const { sample } = storage.currentSample(input.referenceId, input.sampleId)
     return { ...analysis.estimate(input), quotaSource, range: sample.range }
   }
 
+  function listPanelModels(session: Session): string[] {
+    const agents = ctx.get('agents') as { get?: (id: SessionId) => Agent | undefined } | undefined
+    const selected = agents?.get?.(session.id)?.model.current() ?? session.requestHeader()?.config
+    const merged = new Set(config.routes.map(row => `${row.provider}/${row.model}`))
+    for (const key of listVisionChatModels(ctx, selected)) {
+      merged.add(key)
+    }
+    return [...merged]
+  }
+
   new local.ReferenceController(ctx, {
-    models: config.routes.map(row => row.provider + '/' + row.model),
+    models: listPanelModels,
     invoke: (session, run) => calls.run({ session }, () => run(current())),
     readEditor: storage.readEditor, previewSave: storage.previewSave,
     quote, readPanel: storage.readPanel, getRun: analysis.getRun,
