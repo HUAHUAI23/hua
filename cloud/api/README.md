@@ -49,13 +49,15 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 
 下单事务在幂等重放检查之后调用 `productForOrder(tx, id, version)` 读取商品快照。版本不符时返回 `HUA_PRICING_CHANGED`，需要用户重新确认。
 
+会员周期、加购叠加与到期按服务端 UTC 时间和半开区间 `[starts_at, ends_at)` 计算（`src/growth/entitlement.ts`、`src/growth/periods.ts`）。`GET /v1/membership`、`GET /v1/me` 和登录态 `GET /v1/membership/plans` 均从 `growth` 读取当前有效档位，不跨 schema 联表读取 `identity.accounts.membership_tier`。无有效周期时为 `free`；首次购买立即生效，同档续期从当前连续周期末尾衔接且未生效前不预发月度额度，跨档购买在账号锁内以 409 `HUA_ORDER_TIER_CONFLICT` 拒绝。容量包独立从发放时刻计时，生效期间与当前档位容量叠加，不改变会员档位。年付及多月周期按购买锚点逐自然月校验发放（短月取月末，后续月份恢复原锚点），`dueMembership` 供账本 `BillingGrants` 校验首月入账与停机补齐。
+
 ## 价格规则
 
 迁移 0006 需要 PostgreSQL 的 `btree_gist` 扩展。内网监听器把 `src/pricing/admin.ts` 的 `putPricingRule` 传给 `createAdminApp`。每个规则键从 `expected_version: "0"` 开始，改价时传上次返回的版本。写入会保留旧版，当前版按模型、渠道、任务、档位、计量项限制窗口不重叠。
 
 窗口含起点、不含终点，`ends_at` 为 null 表示长期生效。起止时间必须能用整毫秒表示。例如，`.001000Z` 有效，`.000500Z` 会使接口返回 400 并保留原规则。排期切换请用不同规则键和首尾相接的窗口，更新同一键会立即替换整条配置。
 
-`POST /v1/pricing/estimate` 使用认证资料的当前档位。按任务和档位优先选择生效的精确模型渠道，其次选择显式 `default`，同级渠道不唯一或缺计量项时返回 422。LLM 上限传含缓存的输入量和最大输出量，按较高输入费率预估。实际结算用 `charge` 从总输入中扣除缓存命中，再按冻结快照分别计费。明细按最大余数分配合计向上取整后的额度。
+`POST /v1/pricing/estimate` 在挂载 `membership` 时使用 `growth` 的当前有效档位，否则回退到认证资料的当前档位。按任务和档位优先选择生效的精确模型渠道，其次选择显式 `default`，同级渠道不唯一或缺计量项时返回 422。LLM 上限传含缓存的输入量和最大输出量，按较高输入费率预估。实际结算用 `charge` 从总输入中扣除缓存命中，再按冻结快照分别计费。明细按最大余数分配合计向上取整后的额度。
 
 网关在账号锁内使用 `new PostgresPricing(tx).quote(...)` 复核 `priceVersion`，保存返回的规则快照。报价版本覆盖整套配置和已生效的窗口切换，与单条规则的运营版本分开。报价最长有效 60 秒，期间改价仍需重新确认。估价不创建冻结或流水。
 

@@ -5,6 +5,7 @@ import { bunPasswordHasher } from './auth/passwords.ts'
 import { PostgresAuthRepository } from './auth/postgres-repository.ts'
 import { loadConfig } from './config.ts'
 import { createDatabase } from './db/client.ts'
+import { readMembership } from './growth/periods.ts'
 import { saleProducts } from './growth/products.ts'
 import { PostgresPricing } from './pricing/postgres.ts'
 import { RedisRateLimiter } from './rate-limit.ts'
@@ -36,6 +37,7 @@ try {
     auth,
     listPlans: (after, limit) => saleProducts(database.db, { after, limit }),
     pricing: new PostgresPricing(database.db),
+    membership: accountId => readMembership(database.db, accountId),
     rateLimiter: new RedisRateLimiter(redis),
     publicBaseUrl: config.publicBaseUrl,
     secureCookies: config.cookieSecure,
