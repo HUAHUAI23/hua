@@ -53,7 +53,7 @@ interface Chains {
 }
 ```
 
-`ChainRequest` 按 `chain` 区分 §1 的 `intent`，另含 `scope`、`locale`、`idempotencyKey`。文档输入为 `{ documentId, version, range? }`，范围沿用 DOC 的 UTF-16 半开区间。目标为新建标题或已有 ID 与 `expectedVersion`。Host 从会话绑定或已认证的 UI 上下文确定画布、项目归属和发起人，对每次调用校验作用域及资源访问权。项目和独立画布按种类与 ID 隔离，插入时还须绑定目标画布。调用方不能自报审批、作者或任意文件路径。
+`ChainRequest` 按 `chain` 区分 §1 的 `intent`，另含 `scope`、`locale`、`idempotencyKey`。文档输入为 `{ documentId, version, range? }`，范围沿用 DOC 的 UTF-16 半开区间。目标为新建标题或已有 ID 与 `expectedVersion`。`shots_compile` 可带 `episodeId`（PLY 的 `scriptId` 与集号），应用时 CNV 在同一次写入中找到或创建该集的分镜视频分区，只收纳本次新建的节点，并在回执返回 `sectionNodeId`。Host 从会话绑定或已认证的 UI 上下文确定画布、项目归属和发起人，对每次调用校验作用域及资源访问权。项目和独立画布按种类与 ID 隔离，插入时还须绑定目标画布。调用方不能自报审批、作者或任意文件路径。
 
 | 方法 | 条件与结果 | 重复调用与费用 |
 |---|---|---|

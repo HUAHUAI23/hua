@@ -8,7 +8,7 @@ import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import { CanvasError } from '@hua/canvas'
 import type { ChainKey, ChainRequest, ChainRun, ChainRunId, ChainScope, WatchSegment } from '@hua/chains'
 import {
-  CanvasIdSchema, DocumentIdSchema, MediaObjectIdSchema, ModelKeySchema, ModelParamsSchema, ShotIdSchema,
+  CanvasIdSchema, DocumentIdSchema, EpisodeIdSchema, MediaObjectIdSchema, ModelKeySchema, ModelParamsSchema, ShotIdSchema,
 } from '@hua/contracts'
 import type { CostEstimate } from '@hua/generation'
 import { isUuidV7, UUID_V7_PATTERN, type CanvasId } from '@hua/ids'
@@ -106,6 +106,7 @@ const intentSchemas = {
     firstFrame: modelSchema.optional(),
     script: sourceSchema.optional(),
     uploads: z.array(MediaObjectIdSchema).optional(),
+    episodeId: EpisodeIdSchema.optional(),
   }),
   review: z.strictObject({
     ...shotSelectionFields,
@@ -280,8 +281,11 @@ export function approvalTarget(request: ChainRequest): string {
         : `style（${request.scope.kind}:${request.scope.id}）`
     case 'assets_extract':
       return `assets_extract（剧本 ${request.intent.script.documentId}@v${request.intent.script.version}）`
-    case 'shots_compile':
-      return `shots_compile（画布 ${request.intent.canvasId}，${request.intent.shotIds.join(', ')}）`
+    case 'shots_compile': {
+      const { canvasId, episodeId, shotIds } = request.intent
+      const section = episodeId ? `第 ${episodeId.episode} 集分镜视频分区，` : ''
+      return `shots_compile（画布 ${canvasId}，${section}${shotIds.join(', ')}）`
+    }
     case 'review':
       return `review（${request.intent.subject.kind}:${request.intent.subject.runId}，${request.intent.shotIds.join(', ')}）`
     case 'watch': {

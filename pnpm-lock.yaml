@@ -3471,6 +3471,9 @@ importers:
       '@hua/compose-planner':
         specifier: workspace:~
         version: link:../../content/compose-planner
+      '@hua/contracts':
+        specifier: workspace:~
+        version: link:../../foundation/contracts
       '@hua/documents':
         specifier: workspace:~
         version: link:../../content/documents
@@ -3532,9 +3535,6 @@ importers:
       '@hua/chains':
         specifier: workspace:~
         version: link:../../content/chains
-      '@hua/contracts':
-        specifier: workspace:~
-        version: link:../../foundation/contracts
       '@hua/ui-documents':
         specifier: workspace:~
         version: link:../ui-documents

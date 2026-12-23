@@ -1193,6 +1193,8 @@ function register(ctx: Context) {
   }
   const registry = ctx.canvasNodeUi.registry
   ctx.slots.inject('hua.canvas.surface', () => ctx.slots.register({
-    name: 'hua.canvas.surface', locale: 'huaFlow', inject: () => ({ actions, images, registry, generation, documents }),
+    name: 'hua.canvas.surface', locale: 'huaFlow',
+    children: { 'hua.canvas.stage': { kind: 'single', scope: 'root' } },
+    inject: () => ({ actions, images, registry, generation, documents }),
   }, Surface))
 }

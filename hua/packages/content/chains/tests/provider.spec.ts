@@ -2,9 +2,10 @@
 import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import type { InsertPlanInput } from '@hua/canvas'
 import * as chains from '@hua/chains'
-import { ModelKeySchema, ShotIdSchema } from '@hua/contracts'
-import { newCanvasId } from '@hua/ids'
+import { ModelKeySchema, ScriptIdSchema, ShotIdSchema } from '@hua/contracts'
+import { newCanvasId, newNodeId, uuidv7, type CanvasId } from '@hua/ids'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { base, fixture, scope } from './model-fixture.ts'
 
@@ -83,4 +84,34 @@ it('校验当前画布、幂等键和输入快照，拒绝沿用旧版本或把�
   }))
   expect(() => ctx.chains.apply(run.id, { kind: 'all' }, origin)).toThrow('HUA_CHAIN_STALE_INPUT')
   expect(start).not.toHaveBeenCalled()
+})
+
+it('应用计划时按请求中的分集归属交给画布，没有归属则不建分区', async () => {
+  const { ctx, request, origin, sessionId, insertPlan } = await host()
+  const intent = { ...request.intent, shotIds: [ShotIdSchema.parse('sh_aaaa')] }
+  const episodeId = { scriptId: ScriptIdSchema.parse(uuidv7()), episode: 3 }
+  const sectionNodeId = newNodeId()
+  insertPlan.mockImplementation((canvasId: CanvasId, input: InsertPlanInput) => ({
+    canvasId, seq: 1, orphanNodeIds: [],
+    ...(input.section && { sectionNodeId }),
+    items: input.graph.items.map(item => ({
+      identity: item.identity, inputFingerprint: item.inputFingerprint,
+      nodes: item.nodes.map(node => ({ key: node.key, nodeId: newNodeId(), action: 'created' as const })),
+    })),
+  }))
+  const apply = (key: string, value: typeof intent & { episodeId?: typeof episodeId }) => {
+    const run = ctx.chains.run({ ...request, idempotencyKey: key, intent: value }, undefined, sessionId)
+    return ctx.chains.apply(run.id, { kind: 'all' }, origin)
+  }
+
+  expect(apply('episode', { ...intent, episodeId })).toMatchObject({ kind: 'plan', result: { sectionNodeId } })
+  expect(insertPlan).toHaveBeenLastCalledWith(intent.canvasId, expect.objectContaining({
+    section: { target: { kind: 'episode_shots', episodeId }, title: '第 3 集 · 本集分镜视频' },
+  }), expect.objectContaining({ author: 'plan' }))
+
+  apply('plain', intent)
+  expect(insertPlan.mock.lastCall?.[1]).not.toHaveProperty('section')
+  expect(() => ctx.chains.run({
+    ...request, idempotencyKey: 'invalid', intent: { ...intent, episodeId: { ...episodeId, episode: 0 } },
+  }, undefined, sessionId)).toThrow('HUA_CHAIN')
 })

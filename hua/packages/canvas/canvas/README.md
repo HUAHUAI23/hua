@@ -26,7 +26,7 @@ Host callers resolve the active canvas with `canvasForSession`. A binding can pr
 
 CHN 应用计划依赖 `PlanCanvasService`。在 Host 接入插入能力之前，`CanvasService.insertPlan` 可缺省，调用方须禁用应用或明确报错。插入只写画布，不启动流程、模型或生成任务。
 
-调用 `insertPlan(id, input, origin)` 时，Host 从会话或已认证的 UI 上下文取得目标 `id`，指定 `{ author: 'plan', planRunId }`，并复核上游版本和资源绑定。CHN 保存审阅时的 `input`，其中 `canvasId` 固定目标，`scope` 是项目或独立画布，`expectedFingerprint` 是当时的 `fingerprint(id)`，`graph` 是完整的 `PlanGraph`。
+调用 `insertPlan(id, input, origin)` 时，Host 从会话或已认证的 UI 上下文取得目标 `id`，指定 `{ author: 'plan', planRunId }`，并复核上游版本和资源绑定。CHN 保存审阅时的 `input`，其中 `canvasId` 固定目标，`scope` 是项目或独立画布，`expectedFingerprint` 是当时的 `fingerprint(id)`，`graph` 是完整的 `PlanGraph`。镜头属于剧本某一集时，`section` 给出目标分区和新建时使用的标题。`episodeSectionTitle(section, locale)` 生成带集号的标题，`findSection(nodes, section)` 查询已有分区。
 
 | 拒绝原因 | CanvasError 代码 |
 | --- | --- |

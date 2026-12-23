@@ -1,7 +1,7 @@
 /** fake 和 Host 可共用的计划插入行为。 */
 import type { InsertPlanInput, PlanCanvasService, PlanOrigin } from '@hua/canvas'
 import {
-  CanvasEdgeSchema, CanvasNodeSchema, InsertPlanResultSchema, PlanGraphSchema,
+  CanvasEdgeSchema, CanvasNodeSchema, InsertPlanResultSchema, PlanGraphSchema, ScriptIdSchema,
   type InsertPlanResult, type NodeFrame, type NodeMediaView,
 } from '@hua/contracts'
 import {
@@ -215,6 +215,47 @@ export function insertPlanContract(setup: (projectId?: ProjectId) => Fixture | P
     expect(canvas.read(id).nodes.find(n => n.id === nodeId)).toMatchObject({
       frame, data: { prompt: '人工修改', params: { duration: 6 }, mediaView },
     })
+  })
+
+  it('collects an episode plan in one managed section and reuses it for later plans', async () => {
+    const f = await setup()
+    const { canvas, id } = f
+    const episodeId = { scriptId: ScriptIdSchema.parse(uuidv7()), episode: 2 }
+    const target = { kind: 'episode_shots', episodeId } as const
+    const insert = (items: object[], section = { target, title: '第 2 集' }) =>
+      canvas.insertPlan(id, { ...review(f, items), section }, origin)
+    const parent = (nodeId: NodeId | undefined) => canvas.read(id).nodes.find(node => node.id === nodeId)?.frame.parentId
+
+    const initial = InsertPlanResultSchema.parse(insert([first, second]))
+    const { sectionNodeId } = initial
+    expect(canvas.read(id).nodes.find(node => node.id === sectionNodeId)?.data)
+      .toEqual({ nodeType: 'node_group', title: '第 2 集', config: { section: target } })
+    expect(parent(initial.items[0]?.groupId)).toBe(sectionNodeId)
+    expect(parent(mapped(initial, 'video').nodeId)).toBe(initial.items[0]?.groupId)
+    expect(parent(mapped(initial, 'next').nodeId)).toBe(sectionNodeId)
+
+    const before = canvas.read(id)
+    expect(insert([first, second])).toMatchObject({ seq: before.seq, sectionNodeId })
+    expect(canvas.read(id)).toEqual(before)
+    const added = insert([{ ...second, identity: { ...second.identity, shotId: 's03' }, edges: [] }])
+    expect(added.sectionNodeId).toBe(sectionNodeId)
+    expect(parent(mapped(added, 'next').nodeId)).toBe(sectionNodeId)
+    const other = insert([{ ...first, identity: { ...first.identity, documentId: uuidv7() } }], {
+      target: { ...target, episodeId: { ...episodeId, episode: 3 } }, title: '第 3 集',
+    })
+    expect(other.sectionNodeId).not.toBe(sectionNodeId)
+    expect(canvas.read(id).nodes.filter(node => node.data.nodeType === 'node_group')).toHaveLength(2)
+  })
+
+  it('leaves nodes projected before the plan had an episode where the author put them', async () => {
+    const f = await setup()
+    const initial = f.canvas.insertPlan(f.id, review(f), origin)
+    const before = f.canvas.read(f.id)
+    const target = { kind: 'episode_shots', episodeId: { scriptId: ScriptIdSchema.parse(uuidv7()), episode: 1 } } as const
+    const replay = f.canvas.insertPlan(f.id, { ...review(f), section: { target, title: '第 1 集' } }, origin)
+    expect(replay.seq).toBe(initial.seq)
+    expect(replay.sectionNodeId).toBeUndefined()
+    expect(f.canvas.read(f.id)).toEqual(before)
   })
 
   it('reports missing shots only within projected documents and reuses retained orphans', async () => {

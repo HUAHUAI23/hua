@@ -79,6 +79,12 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
       }
     }
     'hua.canvas.conversation': { kind: 'single'; scope: 'session-maybe' }
+    /** 固定分区由打开它的宿主负责退出，宿主在此提供阶段切换与返回入口。 */
+    'hua.canvas.stage': {
+      kind: 'single'
+      scope: 'root'
+      owner: { canvasId: CanvasId; sectionNodeId: import('@hua/ids').NodeId }
+    }
   }
 }
 

@@ -135,7 +135,7 @@ it('replays recorded canvas calls through chat and keyed tool views without edit
   await view.findByText('Redo', { selector: 'button' })
   expect(rows.map(row => row.closest('section, details')?.textContent)).toMatchInlineSnapshot(`
     [
-      "Nodes added · 2AgentSunriseTextLocateCatImage generationLocateUndo history was cleared on restart.Undo",
+      "Nodes added · 2AgentSunriseTextLocateCatImage generationLocateEpisode sectionNew nodes were placed hereLocateUndo history was cleared on restart.Undo",
       "Node updatedAgentDaybreakTitleLocateAlready undone.Redo",
       "AgentCanvas read · 2 nodesDaybreakTextLocate",
     ]

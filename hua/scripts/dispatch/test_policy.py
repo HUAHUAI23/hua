@@ -1,5 +1,6 @@
 """不访问真实账号、目录或 tmux 的调度规则回归测试。"""
 
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
@@ -11,6 +12,8 @@ from worker import command, error_kind, may_report_error, progress, unpack, usag
 
 class Policy(unittest.TestCase):
     def setUp(self):
+        # 不读取本机正在使用的 models.conf。
+        self.enterContext(patch("common.MODELS", Path("/nonexistent/models.conf")))
         self.issue = dict(number=42, labels={"ready", "pool/codex", "effort/low"},
                           body="Depends on #4, #5\n估时 0.5 人日")
         self.job = new_task(self.issue, "E1", "codex", "E3-id")
@@ -65,10 +68,10 @@ class Policy(unittest.TestCase):
                          "ACTIVE run_command git diff")
 
     def test_model_config(self):
-        models, reserve = model_config("agy high gemini-4-carbon-high\nclaude low claude-sonnet-5-6 medium # x\nreserve agy 40")
+        models, reserve = model_config("agy high gemini-4-carbon-high\nclaude low claude-sonnet-5-6 medium # x\nreserve agy 55 45")
         self.assertEqual(models["claude", "low"], ("claude-sonnet-5-6", "medium"))
-        self.assertEqual(reserve, {"agy": 40})
-        for line in ("claude high claude-opus-5-6", "codex high x", "agy huge x", "reserve agy 4x"):
+        self.assertEqual(reserve, {"agy": (55, 45)})
+        for line in ("claude high claude-opus-5-6", "codex high x", "agy huge x", "reserve agy 40", "reserve agy 40 4x"):
             with self.assertRaises(ValueError):
                 model_config(line)
 
@@ -84,12 +87,15 @@ class Policy(unittest.TestCase):
         self.assertEqual(error_kind("No conversation found with session ID: x", resuming=True), "missing_session")
 
     def test_streams(self):
-        quota = "Gemini Models 41%\nGemini Models 95%\nClaude and GPT models 99%"
-        self.assertEqual(remaining_quota("agy", quota, {"gemini-helium-high"}), 41)
-        self.assertEqual(remaining_quota("agy", quota, {"claude-opus-5-5"}), 99)
+        quota = ("Gemini Models Weekly Limit Remaining 41%\nGemini Models Five Hour Limit Remaining 95%\n"
+                 "Claude and GPT models Weekly Limit Remaining 99%\n"
+                 "Claude and GPT models Five Hour Limit Remaining 98%")
+        self.assertEqual(remaining_quota("agy", quota, {"gemini-helium-high"}), (95, 41))
+        self.assertEqual(remaining_quota("agy", quota, {"claude-opus-5-5"}), (98, 99))
+        self.assertIsNone(remaining_quota("agy", quota.splitlines()[0], {"gemini-helium-high"}))
         self.assertIsNone(remaining_quota("agy", "", {"gemini-helium-high"}))
         quota = "Current session: 8% used · resets\nCurrent week (all models): 81% used\n  98%  Start fresh"
-        self.assertEqual(remaining_quota("claude", quota), 19)
+        self.assertEqual(remaining_quota("claude", quota), (92, 19))
         self.assertIsNone(remaining_quota("claude", "Not logged in"))
         self.assertEqual(error_kind("failed to spawn code-mode host"), "host")
         self.assertEqual(usage({"usage": {"input_tokens": 7, "output_tokens": 2}}), 9)

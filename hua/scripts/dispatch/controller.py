@@ -405,8 +405,9 @@ def cycle(only=None):
                     left = None
                 if left is None:
                     alert(f"{pool}@{now // 1800}", f"读不到 {pool} 剩余额度，暂停派发，请检查登录与 CLI")
-                if left is None or left <= reserve.get(pool, 0):
-                    print(f"{pool} 剩余额度 {left}%，保留 {reserve.get(pool, 0)}%，30 分钟后再查", flush=True)
+                keep = reserve.get(pool, (0, 0))
+                if left is None or any(have <= floor for have, floor in zip(left, keep)):
+                    print(f"{pool} 剩余额度（5 小时, 每周）{left}，停派线 {keep}，30 分钟后再查", flush=True)
                     h.update(probe=True, until=now + 1800)
                     save(HEALTH, health)
                     continue
