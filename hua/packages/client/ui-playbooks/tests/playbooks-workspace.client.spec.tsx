@@ -919,6 +919,7 @@ describe('ui-playbooks Cordis client plugin registration', () => {
       ({ ok: true as const, value: { seq: 1, nodeId: sections[kind] } }))
     const mountRemote = vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
     runtime.remote.provideNamespaces({
+      chains: { watch: vi.fn(), outcome: vi.fn() },
       compose: { plan: vi.fn(), validate: vi.fn(), create: vi.fn() },
       playbooks: {
         list: vi.fn(async (s?: DocumentScope, page?: Page) => ({ ok: true as const, value: bench.playbooks.list(s ?? scope, page) })),
@@ -936,7 +937,11 @@ describe('ui-playbooks Cordis client plugin registration', () => {
         edit,
       },
       documents: {
-        list: vi.fn(async (s: DocumentScope) => ({ ok: true as const, value: bench.documents.list(s) })),
+        // 与 Remote 客户端一致，实参个数须等于声明的参数个数。
+        list: vi.fn(async (...args: [DocumentScope, undefined]) => {
+          if (args.length !== 2) throw new Error(`documents/list expected 2 argument(s), got ${String(args.length)}`)
+          return { ok: true as const, value: bench.documents.list(args[0]) }
+        }),
       },
       canvasLayout: {
         ensureMainSession: vi.fn(async () => ({ ok: true as const, value: { sessionId } })),
@@ -977,6 +982,12 @@ describe('ui-playbooks Cordis client plugin registration', () => {
       expect(view.getByText('Plugin Seeded Script')).toBeTruthy()
       expect(runtime.sessions.retainInfo(sessionId).getSnapshot().referenceCount).toBeGreaterThan(0)
     })
+
+    // 新建作品的原文来自 DOC Remote。
+    fireEvent.click(view.getByTestId('playbooks-new-script-button'))
+    const form = within(await view.findByTestId('create-script-modal'))
+    expect(await form.findByRole('option', { name: /Plugin Source/ })).toBeTruthy()
+    fireEvent.click(form.getByRole('button', { name: 'Cancel' }))
 
     // Round-trip back to canvas selects hua-canvas
     fireEvent.click(view.getByTestId('playbooks-back-to-canvas'))
