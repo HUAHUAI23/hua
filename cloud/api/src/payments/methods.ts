@@ -88,15 +88,16 @@ export class PaymentMethods {
       SELECT id, provider, merchant_id, key_version, config_ciphertext FROM payments.payment_methods WHERE id = ${id}`)
     const gateway = row && this.#options.gateways[row.provider]
     if (!gateway || !row.key_version || !row.config_ciphertext) throw unavailable()
-    let config: string
+    let parsed: unknown
     try {
-      config = this.#options.secrets.open(
+      const config = this.#options.secrets.open(
         { keyVersion: row.key_version, ciphertext: row.config_ciphertext }, context(row.id, row.provider, row.merchant_id))
+      parsed = gateway.configSchema.parse(JSON.parse(config))
     } catch {
-      // The encryption key version is not deployed or the row was altered.
+      // The encryption key version is not deployed, a stored platform certificate expired, or the row was altered.
       throw unavailable()
     }
     const notifyUrl = `${this.#options.publicBaseUrl}/v1/payments/notify/${row.provider}`
-    return gateway.open(gateway.configSchema.parse(JSON.parse(config)), notifyUrl)
+    return gateway.open(parsed, notifyUrl)
   }
 }
