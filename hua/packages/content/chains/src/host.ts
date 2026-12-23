@@ -2,10 +2,12 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Branded } from '@deepseek-ai/dsh-brand'
 import type { JobToolCall } from '@deepseek-ai/dsh-jobs'
+import type { Session } from '@deepseek-ai/dsh-session'
 import type { TaskInitiator } from '@hua/contracts'
 import type { CostEstimate } from '@hua/generation'
-import type { ChainRequest } from './requests.ts'
-import type { ChainRun } from './results.ts'
+import type { PlaybookRunId } from './contract.ts'
+import type { ChainRequest, ChainRunId } from './requests.ts'
+import type { ChainRun, DocumentReceipt } from './results.ts'
 
 /** 模型报价与审批后派发共用同一份输入。 */
 export interface ChainSpend {
@@ -28,9 +30,28 @@ export interface ChainPreview {
   }
 }
 
+/** 工作台派发剧本链时的会话与发起人绑定。 */
+export interface PlaybookChainBinding {
+  readonly session: Session
+  readonly initiator: TaskInitiator
+  readonly owner?: Agent
+  readonly toolCall?: JobToolCall
+}
+
+/** 仅供 Host 的 PLY provider 调用，不注册 Remote 方法。 */
+export interface PlaybookChainHost {
+  /** 按绑定会话与当前模型路由同步估算 `screenplay` 请求的费用上限。 */
+  estimate(input: ChainRequest<'screenplay'>, session: Session, owner?: Agent): CostEstimate
+  /** 以工作台运行标识登记并派发 `screenplay` 单链 job。 */
+  run(playbookRunId: PlaybookRunId, input: ChainRequest<'screenplay'>, binding: PlaybookChainBinding): ChainRun
+  /** 仅允许原工作台运行确认其剧本候选，返回唯一文档版本回执。 */
+  apply(playbookRunId: PlaybookRunId, runId: ChainRunId, origin: TaskInitiator): DocumentReceipt
+}
+
 declare module '@deepseek-ai/cordis' {
   interface Context {
     chainSpend: ChainSpend
     chainPreview: ChainPreview
+    playbookChains: PlaybookChainHost
   }
 }

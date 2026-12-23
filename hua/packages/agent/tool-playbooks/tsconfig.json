@@ -4,8 +4,10 @@
   "include": ["src"],
   "references": [
     { "path": "../../../../vendor/cordis" },
-    { "path": "../../../../packages/interaction/user-approval" },
+    { "path": "../../../../packages/core/agent" },
     { "path": "../../../../packages/core/tools" },
+    { "path": "../../../../packages/interaction/user-approval" },
+    { "path": "../../../../packages/jobs/jobs" },
     { "path": "../../../../packages/util/brand" },
     { "path": "../../../../packages/util/error" },
     { "path": "../../../../packages/util/values" },

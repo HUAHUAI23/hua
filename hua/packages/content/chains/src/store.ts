@@ -100,6 +100,7 @@ export function recoverChainUsage(db: SqliteSession): void {
 /** 已确认的调用逐笔入账，运行中或仍有未知调用时继续占用剩余报价。 */
 export function readChainReservations(db: SqliteSession, sessionId: SessionId) {
   return db.all(`SELECT id, json_extract(input_json,'$.initiator.callId') AS call_id,
+      json_extract(input_json,'$.playbookRunId') AS playbook_run_id,
       state, usage_json, reserved_amount FROM chain_runs
     WHERE session_id=? AND reserved_amount IS NOT NULL AND
       (state IN ('running','unknown','interrupted') OR json_array_length(usage_json,'$.pending')>0)`,
@@ -108,7 +109,8 @@ export function readChainReservations(db: SqliteSession, sessionId: SessionId) {
     const holdQuote = row.state === 'running' || row.state === 'unknown'
       || (row.state === 'interrupted' && (usage.metrics.unknownCalls ?? 0) > 0)
     return {
-      tool: 'chain_run', callPrefix: `chain:${runId.parse(row.id)}:`,
+      tool: row.playbook_run_id !== null ? 'playbook_run' : 'chain_run',
+      callPrefix: `chain:${runId.parse(row.id)}:`,
       ...(row.call_id !== null && { requestKey: `${sessionId}:${z.string().min(1).parse(row.call_id)}` }),
       currency: usage.currency,
       amount: holdQuote ? Math.max(usage.amount, z.number().nonnegative().parse(row.reserved_amount)) : usage.amount,
@@ -282,5 +284,12 @@ export class ChainStore {
       lookup(db, id)
       return pending(db, id)
     }))
+  }
+
+  /** 重启后列出仍有待核对目标写入的运行标识。 */
+  pendingApplicationRuns(): readonly ChainRunId[] {
+    return storage(() => this.database.read(db =>
+      db.all("SELECT DISTINCT run_id FROM chain_applications WHERE state='pending' ORDER BY rowid")
+        .map(row => runId.parse(row.run_id))))
   }
 }
