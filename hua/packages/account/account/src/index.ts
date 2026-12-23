@@ -230,7 +230,7 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
     if (this.attempt === attempt) this.attempt = null
     let token = rotated
     try {
-      let readError: unknown
+      let readError: AccountError | undefined
       if (!token) {
         try {
           const record = await this.readRecord()
@@ -238,7 +238,7 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
         } catch (error) {
           if (reason === 'manual') throw error
           // A rejected session must be removed even when its token cannot be decrypted.
-          readError = error
+          readError = error instanceof AccountError ? error : keychainError(error)
         }
       }
       if (reason === 'rejected') {

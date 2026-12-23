@@ -467,7 +467,7 @@ it('builds each API read from the configured origin and Host credentials alone',
     vi.mocked(fetch).mockResolvedValueOnce(response)
     expect(await account.request(binding, operation, signal)).toBe(response)
     const [target, init] = vi.mocked(fetch).mock.calls.at(-1)!
-    expect(String(target)).toBe(identity.environment + path)
+    expect(target instanceof Request ? target.url : target instanceof URL ? target.href : target).toBe(identity.environment + path)
     expect(init).toMatchObject({ method: 'GET', redirect: 'error' })
     expect(init?.body).toBeUndefined()
     const headers = new Headers(init?.headers)
@@ -940,7 +940,7 @@ it.each([
   expect(fetchMock).toHaveBeenCalledOnce()
   clock.mockReturnValue(100_000 + refreshAtMs)
   await account.request(binding, { name: 'getCurrentAccount' }, signal)
-  expect(fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
+  expect(fetchMock.mock.calls.map(([url]) => new URL(url instanceof Request ? url.url : url).pathname)).toEqual([
     '/v1/me', '/v1/auth/refresh', '/v1/me', '/v1/me',
   ])
 })
@@ -977,7 +977,7 @@ it.each([3570, 3600, 7200])('shares a rotation after %s seconds and waits for th
   expect(events).toEqual(['platform:read', 'platform:write', 'platform:write'])
   expect(platform.stored).toBe(savedRecord(undefined, nextTokens.refresh_token))
   expect(account.current()).toBe(binding)
-  expect(fetchMock.mock.calls.map(([target]) => new URL(String(target)).pathname)).toEqual([
+  expect(fetchMock.mock.calls.map(([target]) => new URL(target instanceof Request ? target.url : target).pathname)).toEqual([
     '/v1/auth/refresh', '/v1/me', '/v1/entitlements', '/v1/billing/overview',
   ])
   for (const [, init] of fetchMock.mock.calls.slice(1)) {
@@ -1017,7 +1017,7 @@ it('joins concurrent 401s and reuses the replacement for a late 401 in the same 
   expect(platform.stored).toBe(savedRecord(undefined, nextTokens.refresh_token))
   late.resolve(unauthorized())
   await expect(third).resolves.toMatchObject({ status: 200 })
-  expect(fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
+  expect(fetchMock.mock.calls.map(([url]) => new URL(url instanceof Request ? url.url : url).pathname)).toEqual([
     '/v1/entitlements', '/v1/billing/overview', '/v1/entitlements', '/v1/auth/refresh', '/v1/me',
     '/v1/entitlements', '/v1/billing/overview', '/v1/entitlements',
   ])
@@ -1050,7 +1050,7 @@ it.each(['rotation', 'profile', 'replay', 'unknown outcome'])('stops after a rej
   expect(account.state().phase).toBe('signed-out')
   expect(platform.stored).toBeNull()
   await account.retry()
-  const paths = fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname)
+  const paths = fetchMock.mock.calls.map(([url]) => new URL(url instanceof Request ? url.url : url).pathname)
   expect(paths.filter(path => path === '/v1/auth/refresh')).toHaveLength(1)
   expect(paths.filter(path => path === '/v1/entitlements')).toHaveLength(stage === 'replay' ? 2 : 1)
 })
@@ -1159,7 +1159,7 @@ it('reports failed rotation storage to all readers and never dispatches a replay
   expect(account.current()).toBeNull()
   expect(account.state()).toMatchObject({ phase: 'error', error: 'keychain' })
   expect(platform.stored).toBeNull()
-  expect(fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
+  expect(fetchMock.mock.calls.map(([url]) => new URL(url instanceof Request ? url.url : url).pathname)).toEqual([
     '/v1/entitlements', '/v1/entitlements', '/v1/auth/refresh', '/v1/me', '/v1/auth/logout',
   ])
 })
