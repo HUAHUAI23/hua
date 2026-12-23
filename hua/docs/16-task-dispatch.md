@@ -19,13 +19,14 @@
 |---|---|---|
 | `codex` | `codex exec --yolo -c model_reasoning_effort=<强度> "<提示词>"` | GPT-6.3-Astra |
 | `aiproxy` | `cxp aiproxy exec --yolo -c model_reasoning_effort=<强度> "<提示词>"` | GPT-6.3-Astra（独立 API 额度） |
-| `agy` | `agy -p "<提示词>" --model gemini-4-neon-<强度> --dangerously-skip-permissions --output-format stream-json` | Gemini 4 Neon（默认 High） |
+| `agy` | `agy -p "<提示词>" --model <模型> --dangerously-skip-permissions --output-format stream-json` | Gemini Helium（low、medium 任务）、Gemini 4 Carbon（high、xhigh 任务） |
+| `claude` | `claude -p "<提示词>" --model <模型> --effort <思考强度> --dangerously-skip-permissions --output-format stream-json --verbose` | Sonnet 5.6（low、medium 任务）、Opus 5.6（high、xhigh 任务） |
 
 `--yolo` 与 `--dangerously-skip-permissions` 让工程师不经确认执行命令；隔离靠槽位目录与 15 §2 的规则。
 
 **槽位**：一个槽位是一个工作目录 `~/pro/hua-mina/E<n>/hua`，带自己的签名密钥、git 身份、`engineer-env.sh E<n>` 环境与数据库权限（例如 E1 不拿管理员连接串）。**实现和修复的工程师 ID 跟着槽位走**（E1…E7 沿用 `.github/engineers.yml` 与 `allowed_signers`），提交与 PR 另写 `Agent: <池>`。一个槽位同时只跑一个任务；接手前确认旧进程已退出、工作树干净。
 
-**并发**：每个池同时运行的任务数，配置在 `~/pro/hua-mina/.hua-dispatch/pools.conf`（不进仓库），派活脚本每轮重新读取，改完即生效。产品负责人随时可以让 B0 调整。当前：codex 2、aiproxy 3、agy 2（共 7，需要槽位 E1–E7）。槽位不够时脚本按 15 §1 新建槽位。
+**并发**：每个池同时运行的任务数，配置在 `~/pro/hua-mina/.hua-dispatch/pools.conf`（不进仓库），派活脚本每轮重新读取，改完即生效。产品负责人随时可以让 B0 调整。2026-12-23 起：agy 2、claude 1，codex 与 aiproxy 为 0。槽位不够时脚本按 15 §1 新建槽位。
 
 **分支归属**：PR 的后续提交（修复审查意见、rebase）一律在拥有该分支的槽位中进行（分支前缀 `e1/` → 槽位 E1），不论派给哪个池；commit-check 要求作者、Engineer trailer、签名人与分支角色一致。续做（含 B0 解除阻塞后重新就绪）按 Issue 最新评论中与任务 ID 匹配的分支派发，评论无记录时查正文。所属槽位忙时，续做和修复任务排队等待。无法识别分支前缀时，调度器暂停任务并通知 B0。
 
@@ -54,9 +55,9 @@
 | 改哪些 | 包与文件 |
 | 依赖 | `Depends on #N`；依赖全部合并后才会被派发 |
 | 估时 | 人日；超过 1 天的拆开 |
-| 标签 | 状态 `ready` / `in-progress` / `in-review` / `blocked`；强度 `effort/low|medium|high|xhigh`；池 `pool/codex|aiproxy|agy|any`；里程碑用 GitHub Milestone |
+| 标签 | 状态 `ready` / `in-progress` / `in-review` / `blocked`；强度 `effort/low|medium|high|xhigh`；池 `pool/codex|aiproxy|agy|claude|any`；里程碑用 GitHub Milestone |
 
-**强度**由 B0 拆任务时按任务定，派活脚本按 `effort/` 标签传给 CLI（codex 与 aiproxy 用 `model_reasoning_effort`，agy 的强度写在模型标识里：`gemini-4-neon-low|medium|high|xhigh`，与 `--effort` 同时指定会报错）。agy 实测（2026-12-15）：非交互模式能执行命令与提交；`stream-json` 依次输出 `init`（含 `conversation_id` 与模型）、`step_update`（含工具名与命令，可转成可读进度）、`result`（含 `status` 与 token 用量）；出错时退出码非 0；`agy usage` 可查剩余额度。并发运行时续接必须用 `--conversation <conversation_id>`，不能用 `-c`（`-c` 续接的是最近一次会话）。分配：ADR、核心层、共享契约、跨包设计用 xhigh（少用）；一般功能用 high；界面、补测试、文档用 medium；修 CI、rebase、小修用 low；审查用 high。agy 优先派界面类任务与审查，核心层先派 GPT-6.3-Astra，按实际表现调整。
+**强度**由 B0 拆任务时按任务定，派活脚本按 `effort/` 标签传给 CLI（codex 与 aiproxy 用 `model_reasoning_effort`，agy 的强度写在模型标识里：例如 `gemini-helium-high`，与 `--effort` 同时指定会报错）。agy 实测（2026-12-15）：非交互模式能执行命令与提交；`stream-json` 依次输出 `init`（含 `conversation_id` 与模型）、`step_update`（含工具名与命令，可转成可读进度）、`result`（含 `status` 与 token 用量）；出错时退出码非 0；`agy usage` 可查剩余额度。并发运行时续接必须用 `--conversation <conversation_id>`，不能用 `-c`（`-c` 续接的是最近一次会话）。分配：ADR、核心层、共享契约、跨包设计用 xhigh（少用）；一般功能用 high；界面、补测试、文档用 medium；修 CI、rebase、小修用 low；审查用 high。agy 优先派界面类任务与审查，核心层先派 GPT-6.3-Astra，按实际表现调整。
 
 B0 只拆到下一个里程碑；进入下一阶段前再拆。就绪队列（`ready` 且依赖已满足）保持不少于总并发数的两倍。
 
@@ -67,9 +68,21 @@ B0 只拆到下一个里程碑；进入下一阶段前再拆。就绪队列（`r
 创建 `~/pro/hua-mina/.hua-dispatch/pools.conf`。每行一个池和非负整数上限，空行和 `#` 后的注释会被忽略。缺省池和上限为 0 的池不派新任务，降低上限不会中断已启动的进程。当前配置如下。
 
 ```text
-codex 2
-aiproxy 3
+codex 0
+aiproxy 0
 agy 2
+claude 1
+```
+
+agy 与 claude 按任务强度选模型，并保留一部分额度，配置在同目录的 `models.conf`，同样每轮重新读取。模型行为「池 任务强度 模型 [思考强度]」，思考强度只有 claude 填写；未配置的强度使用 `common.py` 中的 `DEFAULT_MODELS`。`reserve 池 百分比` 是保留额度：派发前用 `agy usage` 或 `claude -p /usage` 查询，任一时间窗口的剩余额度不高于该值，或读不到额度时，该池暂停派发 30 分钟后再查。已在运行的会话不中断，所以保留值要比产品负责人要求的下限略高。claude 池与 B0 会话共用同一账号的额度。
+
+```text
+agy medium gemini-helium-high
+agy high gemini-4-carbon-high
+claude medium claude-sonnet-5-6 high
+claude high claude-opus-5-6 high
+reserve agy 45
+reserve claude 25
 ```
 
 每轮结束 60 秒后开始下一轮。配置错误时停止派新任务并在窗口报错。任务和池状态保存在配置目录，文件锁保证只有一个调度进程。

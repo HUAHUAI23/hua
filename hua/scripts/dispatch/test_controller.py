@@ -16,7 +16,7 @@ class Dispatch(unittest.TestCase):
         state = Path(self.enterContext(tempfile.TemporaryDirectory(dir=Path.cwd())))
         (state / "pools.conf").write_text("codex 2\naiproxy 2\n")
         self.enterContext(patch("controller.STATE", state))
-        self.enterContext(patch("common.AGY_MODEL", state / "agy-model"))
+        self.enterContext(patch("common.MODELS", state / "models.conf"))
         self.enterContext(patch("controller.HEALTH", state / "health.json"))
         self.enterContext(patch("controller.slots", return_value={
             f"E{i}": f"E{i}-test" for i in range(1, 5)}))
@@ -182,6 +182,21 @@ class Dispatch(unittest.TestCase):
         for text in ("Issue #169", "PR #308", "/changes E2-test 修复超时"):
             self.assertIn(text, args[2])
         self.assertNotIn("/changes E2-test old", args[2])
+
+    def test_metered_pools_keep_reserve_and_pick_model_by_effort(self):
+        (self.root / "pools.conf").write_text("agy 1\nclaude 1\n")
+        (self.root / "models.conf").write_text("reserve agy 40\nreserve claude 20\n")
+        for claude_used, launched in ((80, False), (79, True)):
+            self.issues.return_value = [dict(number=7, labels=[dict(name="ready"), dict(name="effort/medium")], body="")]
+            output = dict(agy="Gemini Models 40%", claude=f"Current session: {claude_used}% used")
+            with patch("controller.run", side_effect=lambda *args, **kw: output.get(args[0], "")):
+                (self.root / "health.json").unlink(missing_ok=True)
+                cycle()
+            self.assertEqual(self.start.called, launched)
+        job, name = self.start.call_args.args
+        args = command(dict(job, id=name, lower="e1", directory="checkout"))
+        self.assertEqual((job["pool"], args[0]), ("claude", "claude"))
+        self.assertEqual(args[3:7], ["--model", "claude-sonnet-5-6", "--effort", "high"])
 
     def test_quota_switch_from_aiproxy_to_codex_keeps_session(self):
         self.issues.return_value = [dict(number=42, labels=[], body="")]
