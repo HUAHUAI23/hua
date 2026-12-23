@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { Edge, Viewport } from '@xyflow/react'
-import type { CanvasEdge, CanvasNode, CanvasSection } from '@hua/contracts'
+import { ScriptIdSchema, type CanvasEdge, type CanvasNode, type CanvasSection } from '@hua/contracts'
+import { collectSectionRunIds } from '@hua/canvas'
 import { newCanvasId, newEdgeId, newNodeId, newSlotItemId, uuidv7, type NodeId } from '@hua/ids'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
@@ -12,6 +13,7 @@ import {
 } from '../src/client/group-layout.ts'
 import type { Card } from '../src/client/mirror.ts'
 import type { CanvasTranslate } from '../src/client/node-registry.ts'
+import { createNodeRuntimeStore } from '../src/client/node-runtime.ts'
 import {
   SECTION_FOCUS_EXIT_DURATION_MS,
   SECTION_FOCUS_MAX_ZOOM,
@@ -83,7 +85,7 @@ const zhCopy: Partial<Record<Parameters<CanvasTranslate>[0], string>> = {
 
 const t: CanvasTranslate = key => zhCopy[key] ?? key
 
-const EPISODE_ID = { scriptId: uuidv7(), episode: 1 } as const
+const EPISODE_ID = { scriptId: ScriptIdSchema.parse(uuidv7()), episode: 1 }
 const ASSETS_SECTION: CanvasSection = { kind: 'episode_assets', episodeId: EPISODE_ID }
 const SHOTS_SECTION: CanvasSection = { kind: 'episode_shots', episodeId: EPISODE_ID }
 
@@ -294,37 +296,36 @@ describe('managed section domain rules & viewport focus helpers', () => {
     expect(canConvertCanvasGroupMode(all, flowInOrdinary.id, 'node_group')).toBe(false)
   })
 
-  it('orders section run targets topologically across cross-group media and continuation edges', () => {
-    const section = makeSectionNode(newNodeId(), '本集分镜视频', SHOTS_SECTION)
-    const downstreamFlow = makeNode(newNodeId(), 'flow_group', '下游流程组', section.id)
-    const downstreamShotA = makeNode(newNodeId(), 'video_generation', '下游镜 A', downstreamFlow.id)
-    const downstreamShotB = makeNode(newNodeId(), 'video_generation', '下游镜 B', downstreamFlow.id)
-    const upstreamAsset = makeNode(newNodeId(), 'image_generation', '上游首帧图', section.id)
-    const note = makeNode(newNodeId(), 'text', '分镜备注', section.id)
+  it('compiles a selected section into one target covering every nested generator', () => {
+    const section = makeSectionNode(newNodeId(), '本集资产', ASSETS_SECTION)
+    const flow = makeNode(newNodeId(), 'flow_group', '场景组', section.id)
+    const scene = makeNode(newNodeId(), 'image_generation', '场景图', flow.id)
+    const lead = makeNode(newNodeId(), 'image_generation', '主角图', section.id)
+    const clip = makeNode(newNodeId(), 'video_generation', '误放的视频', section.id)
+    const free = makeNode(newNodeId(), 'image_generation', '分区外的图')
+    const empty = makeSectionNode(newNodeId(), '空分区', SHOTS_SECTION)
+    const nodes = [section, flow, scene, lead, clip, free, empty]
 
-    const nodes = [section, downstreamFlow, downstreamShotA, downstreamShotB, upstreamAsset, note]
-    const edges: CanvasEdge[] = [
-      {
-        id: newEdgeId(),
-        kind: 'media',
-        source: upstreamAsset.id,
-        target: downstreamShotA.id,
-        targetSlot: 'firstFrame',
-        targetSlotItemId: newSlotItemId(),
-      },
-      {
-        id: newEdgeId(),
-        kind: 'continuation',
-        source: downstreamShotA.id,
-        target: downstreamShotB.id,
-      },
-    ]
+    expect(collectSectionRunIds(nodes, section.id)).toEqual([scene.id, lead.id])
+    expect(collectSectionRunIds(nodes, flow.id)).toEqual([])
+    // Members selected together with their section are not submitted a second time.
+    expect(selectionRunTargets(nodes, new Set([section.id, flow.id, lead.id, free.id, empty.id])))
+      .toEqual([{ groupId: section.id }, { nodeId: free.id }])
+  })
 
-    // Even though downstreamFlow appears before upstreamAsset in node order, upstreamAsset runs first.
-    expect(selectionRunTargets(nodes, new Set([section.id]), edges)).toEqual([
-      { nodeId: upstreamAsset.id },
-      { groupId: downstreamFlow.id, memberIds: [downstreamShotA.id, downstreamShotB.id] },
-    ])
+  it('lets a section rerun after its members are confirmed, although the container has no confirmation of its own', async () => {
+    const sectionId = newNodeId()
+    const memberId = newNodeId()
+    const runtime = createNodeRuntimeStore()
+    const runGroup = vi.fn(async () => ({ id: 'next' }))
+    const actions = runtime.wrapFlows({ run: vi.fn(), cancel: vi.fn(), runGroup }, {
+      getGroupRunnableMemberIds: () => [memberId], confirmsThroughMembers: id => id === sectionId,
+    })
+    for (const id of [sectionId, memberId]) runtime.setRemote(id, { runId: 'previous', status: 'unknown' })
+    await expect(actions.runGroup?.({ groupId: sectionId })).rejects.toThrow('HUA_FLOW_UNKNOWN_CONFIRMATION_REQUIRED')
+    actions.confirmUnknown?.({ nodeId: memberId, runId: 'previous' })
+    await actions.runGroup?.({ groupId: sectionId })
+    expect(runGroup).toHaveBeenCalledExactlyOnceWith({ groupId: sectionId })
   })
 
   it('isolates the focused section and descendants in projectGroupedGraph and layers sections behind inner groups', () => {
@@ -542,7 +543,7 @@ describe('Surface managed section UI, breadcrumb, Escape, pinned mode & run-sect
     expect(container.querySelector(`[data-node-id="${shotsId}"]`)).toBeTruthy()
     expect(container.querySelector(`[data-node-id="${outsideTextId}"]`)).toBeTruthy()
 
-    // 2. Select the section node -> toolbar renders「运行本组（2）」「进入分区」「适应内容」, without「运行方式」or「解组」.
+    // 2. Select the section node -> toolbar renders「运行本组（3）」「进入分区」「适应内容」, without「运行方式」or「解组」.
     const assetsRfNode = container.querySelector(`.react-flow__node[data-id="${assetsId}"]`) as HTMLElement
     fireEvent.click(assetsRfNode)
     const sectionToolbar = await waitFor(() => {
@@ -550,7 +551,7 @@ describe('Surface managed section UI, breadcrumb, Escape, pinned mode & run-sect
       expect(bar).toBeTruthy()
       return bar as HTMLElement
     })
-    expect(await within(sectionToolbar).findByRole('button', { name: '运行本组（2）' })).toBeTruthy()
+    expect(await within(sectionToolbar).findByRole('button', { name: '运行本组（3）' })).toBeTruthy()
     const enterSectionBtn = await within(sectionToolbar).findByRole('button', { name: '进入分区' })
     expect(within(sectionToolbar).getByRole('button', { name: '适应内容' })).toBeTruthy()
     expect(within(sectionToolbar).queryByRole('button', { name: '解组' })).toBeNull()
@@ -584,13 +585,13 @@ describe('Surface managed section UI, breadcrumb, Escape, pinned mode & run-sect
       expect(changeGroupModeSpy).toHaveBeenCalledWith(canvasId, flowInAssetsId, 'node_group')
     })
 
-    // Selecting the already-focused section hides「进入分区」from its toolbar, and clicking「运行本组（2）」dispatches targets in topological order.
+    // Selecting the already-focused section hides「进入分区」from its toolbar, and clicking「运行本组（3）」submits the whole section as one Host plan.
     fireEvent.click(container.querySelector(`.react-flow__node[data-id="${assetsId}"]`) as HTMLElement)
-    const focusedRunBtn = await screen.findByRole('button', { name: '运行本组（2）' })
+    const focusedRunBtn = await screen.findByRole('button', { name: '运行本组（3）' })
     expect(screen.queryByRole('button', { name: '进入分区' })).toBeNull()
     fireEvent.click(focusedRunBtn)
     await waitFor(() => {
-      expect(callOrder).toEqual([`node:${standaloneAssetId}`, `group:${flowInAssetsId}`])
+      expect(callOrder).toEqual([`group:${assetsId}`])
     })
 
     // Creating a text note while focused attaches sectionId to the edit.

@@ -83,7 +83,7 @@ export function resolveSectionTitle(
 /**
  * Format a localized `runSection` template containing `{count}`.
  * @param template - Localized template string such as `运行本组（{count}）`.
- * @param count - Number of compiled run targets in the section.
+ * @param count - Number of generators the section run submits.
  * @returns Formatted button label.
  */
 export function formatRunSectionLabel(template: string, count: number): string {

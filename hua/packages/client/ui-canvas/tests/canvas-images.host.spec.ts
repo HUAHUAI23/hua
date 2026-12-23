@@ -10,7 +10,7 @@ import { GenTaskError, type GenTask, type GenTasks } from '@hua/gen-tasks'
 
 type GenTaskCreateInput = Parameters<GenTasks['create']>[0]
 import { newCanvasId, newConnectionId, newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
-import type { ModelKey } from '@hua/contracts'
+import { ModelKeySchema, ScriptIdSchema, type ModelKey } from '@hua/contracts'
 import { z } from 'zod'
 import {
   GOOGLE_GENAI_MODEL_SPECS,
@@ -2372,4 +2372,48 @@ it('allows switching sub-group run modes inside managed sections while keeping s
     ctx.canvas.redo(canvasId, origin)
     expect(ctx.canvas.read(canvasId).nodes.find(node => node.id === toFlow.nodeId)?.data.nodeType).toBe('flow_group')
   }
+})
+
+it('restores section progress and nested member states from the single run accepted by runGroup', async () => {
+  const ctx = new Context()
+  const { database, cleanup } = openTestDatabase()
+  onTestFinished(cleanup)
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  ctx.provide('huaDb', database)
+  await ctx.plugin(canvasYjs)
+  const model = ModelKeySchema.parse('mock')
+  ctx.provide('connections', { resolveSource: () => 'byok' })
+  ctx.provide('generation', { spec: () => ({ kind: 'image', capabilities: { outputKind: 'image', maxInputImages: 1 } }) })
+  const create = vi.fn((request: GenTaskCreateInput): GenTask => ({
+    ...request, id: newGenTaskId(), model, status: 'queued', statusVersion: 1, attempt: 0, config: {},
+    createdAt: 0, updatedAt: 0, deadlineAt: 1, resources: [], estimate: { amount: 0, currency: 'USD', metrics: {} },
+  }))
+  ctx.provide('genTasks', { create, get: () => undefined, list: () => [] })
+  ctx.provide('mediaDerive', { derive: vi.fn() })
+  ctx.provide('mediaStore', { importStream: vi.fn() })
+  await ctx.plugin(flows)
+  const host = new CanvasImages(ctx)
+  const canvasId = ctx.canvas.create({ title: 'Section run' }).id
+  const origin = { author: 'person', clientId: 'local' } as const
+  const image = (tempId: string): CanvasOp => ({ op: 'add_node', tempId, node: { nodeType: 'image_generation', title: tempId, prompt: tempId, model } })
+  const { created } = ctx.canvas.apply(canvasId, [
+    { op: 'ensure_section', tempId: 'section', title: '本集资产',
+      section: { kind: 'episode_assets', episodeId: { scriptId: ScriptIdSchema.parse('01950000-0000-7000-8000-000000000001'), episode: 1 } } },
+    image('scene'), image('lead'),
+    { op: 'group', tempId: 'flow', kind: 'flow_group', title: '场景组', nodeIds: [], memberTempIds: ['scene'] },
+    { op: 'insert_section_nodes', sectionTempId: 'section', nodeIds: [], memberTempIds: ['flow', 'lead'] },
+  ], origin)
+  const section = created.section!
+  const scene = created.scene!
+  const lead = created.lead!
+  ctx.canvas.apply(canvasId, [{ op: 'connect', edge: { kind: 'media', source: lead, target: scene, targetSlot: 'inputImages' } }], origin)
+
+  const run = host.runGroup({ canvasId, groupId: section })
+  expect(create.mock.calls.map(([request]) => request.origin.nodeId)).toEqual([lead])
+  const states = host.nodeRunStates({ canvasId })
+  expect(states).toHaveLength(3)
+  const state = (nodeId: string) => states.find(item => item.nodeId === nodeId)
+  expect(state(section)).toMatchObject({ runId: run.id, status: 'running', groupProgress: { total: 2, running: 1, queued: 1 } })
+  expect(state(lead)).toMatchObject({ runId: run.id, status: 'running' })
+  expect(state(scene)).toMatchObject({ runId: run.id, status: 'queued' })
 })

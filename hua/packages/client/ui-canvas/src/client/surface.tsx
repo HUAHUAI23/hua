@@ -28,6 +28,7 @@ import {
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { collectSectionRunIds } from '@hua/canvas'
 import type { CanvasAddLeaf, CanvasAddNode } from '@hua/canvas-yjs/types'
 import type { CanvasNode, EdgeInit, LocalUploadMedia, MediaSlotName, ModelKey, SelectedOutput } from '@hua/contracts'
 import { newNodeId } from '@hua/ids'
@@ -67,6 +68,7 @@ import {
   type GroupLayoutMetrics,
 } from './group-layout.ts'
 import { isRunnableGroupMember } from './group-node.tsx'
+import { isSectionNode } from '../sections.ts'
 import {
   CanvasFocusBreadcrumb,
   createCanvasSectionFocusStore,
@@ -1056,6 +1058,7 @@ export function Surface({
   const getRunnableGroupMemberIds = useCallback(
     (groupId: NodeId): NodeId[] => {
       if (!mirror) return []
+      if (isSectionNode(mirror.getNode(groupId))) return collectSectionRunIds(mirror.listNodes(), groupId)
       return mirror.listNodes()
         .filter(node => node.frame.parentId === groupId && isRunnableGroupMember(node))
         .map(node => node.id)
@@ -1166,7 +1169,7 @@ export function Surface({
             }
             if (mirror) {
               const groupNode = mirror.getNode(groupId)
-              if (!groupNode || groupNode.data.nodeType !== 'flow_group') {
+              if (!groupNode || (groupNode.data.nodeType !== 'flow_group' && !isSectionNode(groupNode))) {
                 throw new Error('HUA_CANVAS_NODE_NOT_FOUND')
               }
             }
@@ -1180,7 +1183,7 @@ export function Surface({
               }
               throw new Error('HUA_FLOW_ALREADY_RUNNING')
             }
-            if (latestGroupRemote?.status === 'unknown' && !latestGroupRemote.unknownConfirmed) {
+            if (latestGroupRemote?.status === 'unknown' && !latestGroupRemote.unknownConfirmed && !isSectionNode(mirror?.getNode(groupId))) {
               throw new Error('HUA_FLOW_UNKNOWN_CONFIRMATION_REQUIRED')
             }
             for (const memberId of members()) {
@@ -1258,10 +1261,11 @@ export function Surface({
     () => (resolvedFlows
       ? runtimeStore.wrapFlows(resolvedFlows, {
         getGroupRunnableMemberIds: getRunnableGroupMemberIds,
+        confirmsThroughMembers: groupId => isSectionNode(mirror?.getNode(groupId)),
         ...(getRuntime ? { getExternalRuntime: getRuntime } : {}),
       })
       : undefined),
-    [getRunnableGroupMemberIds, getRuntime, resolvedFlows, runtimeStore],
+    [getRunnableGroupMemberIds, getRuntime, mirror, resolvedFlows, runtimeStore],
   )
   const resolvedModels = models ?? (generation ? loadedModels : undefined)
   const effectiveGetNode = useCallback(

@@ -340,7 +340,6 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
   const updateNodeInternals = useUpdateNodeInternals()
   const nodeId = node?.id
   const isGroup = Boolean(node && isGroupNodeType(node.data.nodeType))
-  const isSection = Boolean(node?.data.nodeType === 'node_group' && node.data.config?.section)
   const isGeneration = node?.data.nodeType === 'video_generation' || node?.data.nodeType === 'image_generation'
   const subscribeStructure = useCallback(
     (listener: () => void) => (ctx && isGroup ? ctx.mirror.subscribeStructure(listener) : noopSubscribe()),
@@ -351,14 +350,13 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
     [ctx, isGroup],
   )
   const allNodes = useSyncExternalStore(subscribeStructure, getAllNodes, getAllNodes)
-  const needsAllEdges = isGeneration || isSection
   const subscribeEdges = useCallback(
-    (listener: () => void) => (ctx && needsAllEdges ? ctx.mirror.subscribeEdges(listener) : noopSubscribe()),
-    [ctx, needsAllEdges],
+    (listener: () => void) => (ctx && isGeneration ? ctx.mirror.subscribeEdges(listener) : noopSubscribe()),
+    [ctx, isGeneration],
   )
   const getAllEdges = useCallback(
-    () => (ctx && needsAllEdges ? ctx.mirror.listEdges() : EMPTY_EDGES),
-    [ctx, needsAllEdges],
+    () => (ctx && isGeneration ? ctx.mirror.listEdges() : EMPTY_EDGES),
+    [ctx, isGeneration],
   )
   const allEdges = useSyncExternalStore(subscribeEdges, getAllEdges, getAllEdges)
   const continuationSourceId = useMemo(

@@ -1,4 +1,4 @@
-import { collectSectionMemberIds } from '@hua/canvas'
+import { collectSectionRunIds } from '@hua/canvas'
 import { isBusyRuntimeState } from './node-runtime.ts'
 import { GroupActions, MoveGlyph, RunSlot } from './node-toolbar.tsx'
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -9,7 +9,6 @@ import { localizeGenerationError } from './generation-composer.tsx'
 import { GROUP_PADDING_TOP } from './group-layout.ts'
 import type { CanvasNodeRuntimeState, CanvasNodeUiProps, HandleSpec, NodeUiDefinition } from './node-registry.ts'
 import { nodeSizes } from './node-size.ts'
-import { selectionRunTargets } from './selection-run.tsx'
 import css from './surface.module.css'
 
 const GROUP_CHROME_GAP = 16
@@ -170,7 +169,6 @@ const GroupContainerCard = memo(function GroupContainerCard({
   id,
   node,
   nodes,
-  edges,
   selected,
   t,
   runtime,
@@ -200,20 +198,13 @@ const GroupContainerCard = memo(function GroupContainerCard({
     () => (nodes && nodes.some(item => item.id === id) ? nodes : [node, ...groupMembers]),
     [groupMembers, id, node, nodes],
   )
-  const sectionTargets = useMemo(
-    () => (isSection ? selectionRunTargets(graphNodes, new Set([id]), edges ?? []) : []),
-    [edges, graphNodes, id, isSection],
+  const sectionRunIds = useMemo(
+    () => (isSection ? collectSectionRunIds(graphNodes, id) : []),
+    [graphNodes, id, isSection],
   )
-  const sectionWatchedIds = useMemo(() => {
-    if (!isSection) return []
-    const memberSet = new Set(collectSectionMemberIds(graphNodes, id))
-    return graphNodes
-      .filter(item => item.id !== id && memberSet.has(item.id) && (isRunnableGroupMember(item) || item.data.nodeType === 'flow_group'))
-      .map(item => item.id)
-  }, [graphNodes, id, isSection])
   const runnableIds = useMemo(
-    () => (isSection ? sectionWatchedIds : groupMembers.filter(isRunnableGroupMember).map(member => member.id)),
-    [groupMembers, isSection, sectionWatchedIds],
+    () => (isSection ? sectionRunIds : groupMembers.filter(isRunnableGroupMember).map(member => member.id)),
+    [groupMembers, isSection, sectionRunIds],
   )
   const memberRuntimes = useMemberRuntimes(runnableIds, getMemberRuntime, subscribeMemberRuntime)
   const summary = useMemo(
@@ -269,6 +260,8 @@ const GroupContainerCard = memo(function GroupContainerCard({
     && runnableIds.length > 0
     && (runStateSync === undefined || runStateSync === 'ready')
     && !isBusy
+    // A section run owns this group's members without giving the group a run of its own.
+    && !memberRuntimes.some(isBusyRuntimeState)
     && !needsUnknownConfirmation,
   )
   const canCancelGroup = Boolean(
@@ -314,28 +307,24 @@ const GroupContainerCard = memo(function GroupContainerCard({
     }
   }, [canCancelGroup, flows, summary.runId, t])
 
-  const sectionBusy = isSection && (sectionSubmitting || memberRuntimes.some(isBusyRuntimeState))
+  const sectionBusy = isSection && (sectionSubmitting || isBusyRuntimeState(runtime) || memberRuntimes.some(isBusyRuntimeState))
   const sectionHasUnconfirmedUnknown = isSection && memberRuntimes.some(
     state => state?.status === 'unknown' && !state.unknownConfirmed,
   )
   const canRunSection = Boolean(
     isSection
-    && flows
-    && sectionTargets.length > 0
-    && (flows.runGroup || !sectionTargets.some(target => 'groupId' in target))
+    && flows?.runGroup
+    && sectionRunIds.length > 0
     && (runStateSync === undefined || runStateSync === 'ready')
     && !sectionBusy
     && !sectionHasUnconfirmedUnknown,
   )
   const handleRunSection = useCallback(async () => {
-    if (!flows || !canRunSection) return
+    if (!flows?.runGroup || !canRunSection) return
     setActionError(null)
     setSectionSubmitting(true)
     try {
-      for (const target of sectionTargets) {
-        if ('groupId' in target) await flows.runGroup?.(target)
-        else await flows.run(target)
-      }
+      await flows.runGroup({ groupId: id })
     } catch (error) {
       const hasKnownCode = (typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string')
         || (error instanceof Error && /\bHUA_(?:GEN|FLOW|CANVAS)_[A-Z0-9_]+\b/.test(error.message))
@@ -347,7 +336,7 @@ const GroupContainerCard = memo(function GroupContainerCard({
     } finally {
       setSectionSubmitting(false)
     }
-  }, [canRunSection, flows, sectionTargets, t])
+  }, [canRunSection, flows, id, t])
   const handleEnterSection = useCallback(() => {
     onEnterSectionFocus?.(id)
   }, [id, onEnterSectionFocus])
@@ -397,7 +386,7 @@ const GroupContainerCard = memo(function GroupContainerCard({
   }, [id, onGroupLayoutChange])
 
   if (isSection) {
-    const runSectionLabel = formatRunSectionLabel(t('runSection'), sectionTargets.length)
+    const runSectionLabel = formatRunSectionLabel(t('runSection'), sectionRunIds.length)
     return (
       <section
         ref={containerRef}

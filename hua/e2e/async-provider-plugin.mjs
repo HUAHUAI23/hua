@@ -361,6 +361,10 @@ export function apply(ctx) {
               frame: { position: { x: 120, y: 920 } },
             },
           ], origin)
+          const { seq } = ctx.canvas.apply(canvasId, [{
+            op: 'connect',
+            edge: { kind: 'media', source: applied.created.leadAsset, target: applied.created.sceneFront, targetSlot: 'inputImages' },
+          }], origin)
           response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
             canvasId,
             assetsSectionId: applied.created.assetsSection,
@@ -371,7 +375,7 @@ export function apply(ctx) {
             sceneSideId: applied.created.sceneSide,
             shot1Id: applied.created.shot1,
             freeNoteId: applied.created.freeNote,
-            seq: applied.seq,
+            seq,
           }))
           return
         }

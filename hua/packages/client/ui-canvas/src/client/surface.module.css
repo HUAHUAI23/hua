@@ -616,7 +616,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.breadcrumb button + span:not(.breadcrumbDivider) { padding-inline-start: 8px; border-inline-start: 1px solid var(--dsw-alias-border-l3); }
+.breadcrumb button + span:not(.breadcrumbDivider, .breadcrumbChevron) { padding-inline-start: 8px; border-inline-start: 1px solid var(--dsw-alias-border-l3); }
 .entry { top: 12px; right: 12px; max-width: calc(100% - 40px); }
 .notice { top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 14px; }
 .notice[role=status] { pointer-events: none; }

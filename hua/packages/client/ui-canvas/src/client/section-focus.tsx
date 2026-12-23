@@ -39,8 +39,8 @@ export interface CanvasSectionFocusState {
 
 /** Scoped reactive store tracking the currently isolated section and whether it is pinned. */
 export interface CanvasSectionFocusStore {
-  getSnapshot(): CanvasSectionFocusState
-  subscribe(listener: () => void): () => void
+  readonly getSnapshot: () => CanvasSectionFocusState
+  readonly subscribe: (listener: () => void) => () => void
   enterSectionFocus(nodeId: NodeId, options?: EnterCanvasSectionFocusOptions): void
   exitSectionFocus(): void
   reset(): void

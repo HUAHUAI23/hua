@@ -1419,10 +1419,10 @@ test('托管分区支持进入与退出隔离视图、左上角面包屑与 Esc 
     await page.getByRole('button', { name: /^(Fit view|适应视图)$/ }).click()
     await page.waitForTimeout(300)
 
-    // Select「本集资产」to reveal its section toolbar (`运行本组（2）`, `进入分区`, `适应内容`) and capture 1440px before-enter screenshots.
+    // Select「本集资产」to reveal its section toolbar (`运行本组（3）`, `进入分区`, `适应内容`) and capture 1440px before-enter screenshots.
     await assetsHeader.click()
     const sectionToolbar = page.locator(`[data-node-toolbar="${sections.assetsSectionId}"]`)
-    await expect(sectionToolbar.getByRole('button', { name: /Run section \(2\)|运行本组（2）/ })).toBeVisible()
+    await expect(sectionToolbar.getByRole('button', { name: /Run section \(3\)|运行本组（3）/ })).toBeVisible()
     const enterBtn = sectionToolbar.getByRole('button', { name: /^(Enter section|进入分区)$/ })
     await expect(enterBtn).toBeVisible()
     await expect(sectionToolbar.getByRole('button', { name: /^(Fit to contents|适应内容)$/ })).toBeVisible()
@@ -1447,10 +1447,10 @@ test('托管分区支持进入与退出隔离视图、左上角面包屑与 Esc 
     await expect(leadAssetNode).toBeVisible()
     await expect(sceneFlowNode).toBeVisible()
 
-    // Select the focused section and run all targets via「运行本组（2）」.
+    // Select the focused section and run its three images in one plan. sceneFront starts only after leadAsset has produced its input.
     await assetsHeader.click()
     await expect(sectionToolbar.getByRole('button', { name: /^(Enter section|进入分区)$/ })).toHaveCount(0)
-    await sectionToolbar.getByRole('button', { name: /Run section \(2\)|运行本组（2）/ }).click()
+    await sectionToolbar.getByRole('button', { name: /Run section \(3\)|运行本组（3）/ }).click()
 
     for (const card of [leadAssetNode, sceneFrontNode, sceneSideNode]) {
       await expect(card).toContainText(/Completed|已完成/)
