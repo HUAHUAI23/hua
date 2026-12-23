@@ -83,6 +83,19 @@ it('lays an episode plan out inside its section and undoes both in one step', ()
   expect(provider.read(id).nodes).toEqual(after.nodes)
 })
 
+it('keeps references to the section and its shots resolvable when the episode is compiled again', () => {
+  const { provider, id, insert } = setupPlan()
+  const target = CanvasSectionSchema.parse({ kind: 'episode_shots', episodeId: { scriptId: uuidv7(), episode: 1 } })
+  const section = { target, title: 'Shots' }
+  const first = insert('run-1', { shotIds: ['shot-1', 'shot-2'], section })
+  // 会话中的 @ref 只保存节点 ID。
+  const referenced = [first.sectionNodeId, ...first.items.flatMap(item => item.nodes.map(node => node.nodeId))]
+  const again = insert('run-2', { shotIds: ['shot-1', 'shot-2', 'shot-3'], section, fingerprint: 'b', prompt: 'P2' })
+  expect([again.sectionNodeId, ...again.items.slice(0, 2).flatMap(item => item.nodes.map(node => node.nodeId))]).toEqual(referenced)
+  const ids = new Set(provider.read(id).nodes.map(node => node.id))
+  expect(referenced.every(nodeId => nodeId && ids.has(nodeId))).toBe(true)
+})
+
 it('keeps a shot outside the section after the author detaches it and the plan is repeated', () => {
   const { provider, id, insert } = setupPlan()
   const target = CanvasSectionSchema.parse({ kind: 'episode_shots', episodeId: { scriptId: uuidv7(), episode: 1 } })

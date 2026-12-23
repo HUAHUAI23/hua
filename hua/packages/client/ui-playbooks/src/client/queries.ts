@@ -27,6 +27,7 @@ import type {
   ScriptView,
   Step,
 } from '@hua/playbooks/types'
+import type { EpisodeStageTarget } from './EpisodeStage.tsx'
 
 /** Minimal canvas metadata needed for workspace scope selection and conversation retention. */
 export interface PlaybookCanvasSummary {
@@ -86,6 +87,8 @@ export interface PlaybooksActions {
   ensureMainSession?(canvasId: CanvasId): Promise<{ readonly sessionId: SessionId }>
   retainSession?(sessionId: SessionId): SessionReference
   openCanvas(canvasId?: CanvasId): void
+  /** 找到或创建本集分区，再切到画布并固定进入。 */
+  openEpisodeStage(target: EpisodeStageTarget): Promise<void>
   openDocuments?(scope?: DocumentScope, documentId?: DocumentId): void
   onNavigate?(listener: (target: PlaybookNavigateTarget) => void): () => void
   onReset?(listener: () => void): () => void

@@ -17,7 +17,7 @@ import type { InsertPlanInput, InsertPlanResult, PlanOrigin } from '@hua/canvas'
 import type { CanvasTarget, CanvasAddLeaf, CanvasAddNode, CanvasEdit, CanvasDelta, CanvasFrame, CanvasAck, CanvasCreateRequest, CanvasView, CanvasListValue } from './types.ts'
 import { CanvasError, canvasProject } from '@hua/canvas'
 import {
-  CanvasEdgeSchema, CanvasIdSchema, CanvasNodeSchema, DocumentIdSchema, ModelKeySchema, NodeIdSchema, ProjectIdSchema,
+  CanvasEdgeSchema, CanvasIdSchema, CanvasNodeSchema, CanvasSectionSchema, DocumentIdSchema, ModelKeySchema, NodeIdSchema, ProjectIdSchema,
 } from '@hua/contracts'
 import type { CanvasEdge, CanvasNode, NodeFrame, NodeInit } from '@hua/contracts'
 import type { MediaStore } from '@hua/media-store'
@@ -354,6 +354,13 @@ export class CanvasRemoteController extends TypertRemoteService {
         ]
         : [{ op: 'add_node', node: { nodeType: 'text', title: edit.title, text: edit.text } }]
       return this.ctx.canvas.apply(id, ops, origin).seq
+    }
+    if (edit.op === 'ensure_section') {
+      const { kind, scriptId, episode, title } = edit
+      const section = CanvasSectionSchema.safeParse({ kind, episodeId: { scriptId, episode } })
+      if (!section.success) throw invalidOperation('Canvas section is invalid', section.error)
+      const { seq, created } = this.ctx.canvas.apply(id, [{ op: 'ensure_section', section: section.data, title, tempId: 'section' }], origin)
+      return { seq, nodeId: NodeIdSchema.parse(created.section) }
     }
     if (edit.op === 'copy_nodes' || edit.op === 'duplicate_nodes' || edit.op === 'paste_nodes') {
       const snapshot = this.ctx.canvas.read(id)

@@ -9,6 +9,7 @@ import type { CanvasId } from '@hua/ids'
 import { WritingReview } from './WritingReview.tsx'
 import { ComposeEditor } from './ComposeEditor.tsx'
 import { isSamePlaybookScope, mapPlaybookErrorKey } from './domain.ts'
+import { EpisodeStageButtons } from './EpisodeStage.tsx'
 import { BasisPath } from './BasisPath.tsx'
 import { Manuscript, useManuscript } from './Manuscript.tsx'
 import { formatMessage, type TranslateFn } from './locales.ts'
@@ -228,6 +229,13 @@ export function ScriptDetailShell({
                 ))}
               </select>
             </label>
+            {canvasId && view.focus.episode !== null && (
+              <EpisodeStageButtons
+                open={actions.openEpisodeStage}
+                t={t}
+                target={{ canvasId, scope, scriptId, scriptTitle: view.title, position: { ...view.focus, episode: view.focus.episode } }}
+              />
+            )}
           </div>
         ) : null}
       </header>
