@@ -634,9 +634,10 @@ export class RedisAdmission {
           settled = true
           clearInterval(timer)
           signal?.removeEventListener('abort', onAbort)
+          const releaseTask = lease.release()
           await Promise.allSettled([
-            ...(cancelUpstream ? [reader.cancel(reason)] : []),
-            lease.release(),
+            releaseTask,
+            ...(cancelUpstream ? [Promise.try(() => reader.cancel(reason))] : []),
           ])
         }
 
