@@ -18,6 +18,9 @@ import {
 import { hashOpaqueToken } from './auth/crypto.ts'
 import { confirmationPage, deniedDevicePage, invalidDevicePage, loginPage, sendScriptPolicy, smsPage } from './auth/html.ts'
 import type { AuthService } from './auth/service.ts'
+import { billingSchemas } from './contracts/billing.ts'
+import type { PostgresPricing } from './pricing/postgres.ts'
+import { PricingError } from './pricing/quote.ts'
 import type { RateLimiter } from './rate-limit.ts'
 
 const sendForm = accountSchemas.SendSmsCode.extend(authorizeFormSchema.shape)
@@ -33,6 +36,7 @@ function isForm(context: Context) {
 export interface ApiDependencies {
   readonly auth: AuthService
   readonly listPlans?: (after: string, limit: number) => Promise<Plan[]>
+  readonly pricing?: Pick<PostgresPricing, 'estimate'>
   readonly sms?: Pick<SmsService, 'send' | 'verify'>
   /** Optional image issued by the same provider that verifies the answer for this IP. */
   readonly smsCaptchaPng?: (ip: string) => Promise<Uint8Array>
@@ -61,6 +65,10 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
   })
 
   app.onError((error, context) => {
+    if (error instanceof PricingError) {
+      const status = error.code === 'HUA_PRICING_MISSING' ? 422 : error.code === 'HUA_PRICING_CHANGED' ? 409 : 400
+      return context.json({ code: error.code, message: error.message, retryable: false }, status)
+    }
     if (error instanceof AuthError) {
       if (error.retryAfterSeconds) context.header('Retry-After', String(error.retryAfterSeconds))
       return context.json({
@@ -158,6 +166,17 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
       items, next_cursor: rows.length > size && last ? Buffer.from(last.product_id).toString('base64url') : null,
     })
   })
+
+  const pricing = dependencies.pricing
+  if (pricing) {
+    app.post('/v1/pricing/estimate', async context => {
+      const profile = await currentAccount(context)
+      await takeRateLimit(dependencies.rateLimiter, `estimate:${profile.accountId}`, 60, 60)
+      const input = billingSchemas.EstimateRequest.safeParse(await context.req.json().catch(() => null))
+      if (!input.success) throw new PricingError('HUA_API_BAD_REQUEST', 'Invalid estimate request')
+      return context.json(await pricing.estimate(input.data, profile.membershipTier))
+    })
+  }
 
   app.get('/v1/devices', async context => {
     const profile = await currentAccount(context)

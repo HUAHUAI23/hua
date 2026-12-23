@@ -6,7 +6,7 @@ import type { CloudDatabase } from '../db/client.ts'
 
 export type OpsTransaction = Parameters<Parameters<CloudDatabase['transaction']>[0]>[0]
 
-type Conflict = 'HUA_ORDER_KEY_CONFLICT' | 'HUA_ADMIN_KEY_CONFLICT' | 'HUA_ADMIN_VERSION_CONFLICT' | 'HUA_PRICING_CHANGED'
+type Conflict = 'HUA_ORDER_KEY_CONFLICT' | 'HUA_ADMIN_KEY_CONFLICT' | 'HUA_ADMIN_VERSION_CONFLICT' | 'HUA_PRICING_CHANGED' | 'HUA_PRICING_CONFLICT'
 
 export class OpsError extends Error {
   constructor(readonly code: Conflict | 'HUA_API_BAD_REQUEST' | 'HUA_PAYMENT_NOT_FOUND') {

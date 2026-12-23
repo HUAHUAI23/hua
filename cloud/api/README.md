@@ -48,3 +48,13 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 桌面端无需登录即可通过 `GET /v1/membership/plans` 按商品键分页，只返回最新版本仍上架的商品。按连接 IP 每 60 秒最多读取 60 次，匿名与登录请求共用计数，超过后返回 429 和 `Retry-After`。会话有效时附带当前档位和本页可续费商品，响应禁止缓存。详见 [公开价格契约](../openapi/README.md#cld-api-07b)。
 
 下单事务在幂等重放检查之后调用 `productForOrder(tx, id, version)` 读取商品快照。版本不符时返回 `HUA_PRICING_CHANGED`，需要用户重新确认。
+
+## 价格规则
+
+迁移 0006 需要 PostgreSQL 的 `btree_gist` 扩展。内网监听器把 `src/pricing/admin.ts` 的 `putPricingRule` 传给 `createAdminApp`。每个规则键从 `expected_version: "0"` 开始，改价时传上次返回的版本。写入会保留旧版，当前版按模型、渠道、任务、档位、计量项限制窗口不重叠。
+
+窗口含起点、不含终点，`ends_at` 为 null 表示长期生效。起止时间必须能用整毫秒表示。例如，`.001000Z` 有效，`.000500Z` 会使接口返回 400 并保留原规则。排期切换请用不同规则键和首尾相接的窗口，更新同一键会立即替换整条配置。
+
+`POST /v1/pricing/estimate` 使用认证资料的当前档位。按任务和档位优先选择生效的精确模型渠道，其次选择显式 `default`，同级渠道不唯一或缺计量项时返回 422。LLM 上限传含缓存的输入量和最大输出量，按较高输入费率预估。实际结算用 `charge` 从总输入中扣除缓存命中，再按冻结快照分别计费。明细按最大余数分配合计向上取整后的额度。
+
+网关在账号锁内使用 `new PostgresPricing(tx).quote(...)` 复核 `priceVersion`，保存返回的规则快照。报价版本覆盖整套配置和已生效的窗口切换，与单条规则的运营版本分开。报价最长有效 60 秒，期间改价仍需重新确认。估价不创建冻结或流水。
