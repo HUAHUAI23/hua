@@ -74,15 +74,15 @@ agy 2
 claude 1
 ```
 
-agy 与 claude 按任务强度选模型，并保留一部分额度，配置在同目录的 `models.conf`，同样每轮重新读取。模型行为「池 任务强度 模型 [思考强度]」，思考强度只有 claude 填写；未配置的强度使用 `common.py` 中的 `DEFAULT_MODELS`。`reserve 池 百分比` 是保留额度：派发前用 `agy usage` 或 `claude -p /usage` 查询，任一时间窗口的剩余额度不高于该值，或读不到额度时，该池暂停派发 30 分钟后再查。已在运行的会话不中断，所以保留值要比产品负责人要求的下限略高。claude 池与 B0 会话共用同一账号的额度。
+agy 与 claude 按任务强度选模型，并保留一部分额度，配置在同目录的 `models.conf`，同样每轮重新读取。模型行为「池 任务强度 模型 [思考强度]」，思考强度只有 claude 填写；未配置的强度使用 `common.py` 中的 `DEFAULT_MODELS`。`reserve 池 5小时窗口百分比 每周百分比` 是停派线：派发前用 `agy usage` 或 `claude -p /usage` 查询，任一窗口的剩余额度不高于对应的值，或读不到额度时，该池暂停派发 30 分钟后再查。已在运行的会话不中断，所以停派线要高于产品负责人要求的下限。一次会话消耗的 5 小时额度远多于每周额度，两个值分开设。claude 池与 B0 会话共用同一账号的额度。
 
 ```text
 agy medium gemini-helium-high
 agy high gemini-4-carbon-high
 claude medium claude-sonnet-5-6 high
 claude high claude-opus-5-6 high
-reserve agy 45
-reserve claude 25
+reserve agy 55 45
+reserve claude 40 25
 ```
 
 每轮结束 60 秒后开始下一轮。配置错误时停止派新任务并在窗口报错。任务和池状态保存在配置目录，文件锁保证只有一个调度进程。

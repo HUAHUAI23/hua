@@ -143,11 +143,16 @@ def retry(job, health, error, now, reason):
 
 
 def remaining_quota(pool, output, models=()):
-    """从 usage 输出取各时间窗口剩余百分比的最小值。读不到时返回 None。"""
-    if pool == "claude":
-        values = [100 - float(p) for p in re.findall(r"(?m)^Current [^:\n]+:\s*(\d+(?:\.\d+)?)% used", output)]
-    else:
-        groups = {"gemini" if model.startswith("gemini") else "claude" for model in models}
-        values = [float(p) for line in output.splitlines() if any(g in line.lower() for g in groups)
-                  for p in re.findall(r"(\d+(?:\.\d+)?)%", line)]
-    return min(values) if values else None
+    """从 usage 输出取 (5 小时窗口, 每周) 剩余百分比，同类有多行时取最小值。任一读不到时返回 None。"""
+    windows = ([], [])
+    groups = {"gemini" if model.startswith("gemini") else "claude" for model in models}
+    for line in output.splitlines():
+        if pool == "claude":
+            match = re.match(r"Current [^:]+:\s*(\d+(?:\.\d+)?)% used", line)
+            value = 100 - float(match[1]) if match else None
+        else:
+            match = re.search(r"(\d+(?:\.\d+)?)%", line)
+            value = float(match[1]) if match and any(g in line.lower() for g in groups) else None
+        if value is not None:
+            windows["week" in line.lower()].append(value)
+    return (min(windows[0]), min(windows[1])) if all(windows) else None
