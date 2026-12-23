@@ -845,7 +845,7 @@ export function validateHuaProfileServiceProviders(repoRoot: string = root): str
       for (const stmt of sf.statements) {
         if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue
         const clause = stmt.importClause
-        if (clause?.isTypeOnly) continue
+        if (clause?.phaseModifier === ts.SyntaxKind.TypeKeyword) continue
         if (clause?.namedBindings && ts.isNamedImports(clause.namedBindings) && !clause.name) {
           const hasValueImport = clause.namedBindings.elements.some(el => !el.isTypeOnly)
           if (!hasValueImport) continue
@@ -933,7 +933,7 @@ export function validateHuaProfileServiceProviders(repoRoot: string = root): str
       for (const stmt of sf.statements) {
         if (ts.isImportDeclaration(stmt)
           && ts.isStringLiteral(stmt.moduleSpecifier)
-          && !stmt.importClause?.isTypeOnly) {
+          && stmt.importClause?.phaseModifier !== ts.SyntaxKind.TypeKeyword) {
           const pkgName = packageNameFromSpecifier(stmt.moduleSpecifier.text)
           if (pkgName !== undefined) importedPackages.add(pkgName)
         }

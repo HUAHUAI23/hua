@@ -11,7 +11,7 @@ import type {} from '@hua/connections'
 import type { TaskInitiator } from '@hua/contracts'
 import type { DocumentScope } from '@hua/documents'
 import type { Playbooks } from './contract.ts'
-import { PlaybooksController } from './controller.ts'
+import { isOwnerPrincipal, PlaybooksController } from './controller.ts'
 import { PlaybookError } from './errors.ts'
 import {
   exitPlaybookRemoteContext,
@@ -58,7 +58,7 @@ function scopeMatchesCanvas(canvas: CanvasMeta, scope: DocumentScope): boolean {
 }
 
 function isLiveOwnerPeer(peer: PeerScope): boolean {
-  return peer.principal.kind === 'owner' && !peer.signal.aborted
+  return isOwnerPrincipal(peer.principal) && !peer.signal.aborted
 }
 
 /**
