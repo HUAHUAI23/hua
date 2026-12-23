@@ -1,7 +1,7 @@
 /** 可序列化的单链意图。资源仅用 Host 能复核的标识与版本引用。 */
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
-import type { ModelKey, ShotId } from '@hua/contracts'
+import type { EpisodeId, ModelKey, ShotId } from '@hua/contracts'
 import type { BasisRef, DocumentId, DocumentScope, ReadDocumentOptions } from '@hua/documents'
 import { uuidv7, type CanvasId, type MediaObjectId } from '@hua/ids'
 import type { PromptLocale } from '@hua/prompt-packs'
@@ -81,6 +81,8 @@ export interface ChainIntents {
     /** 按稳定镜号锁定人工描述。首帧为 null 时明确移除首帧。 */
     readonly edits?: readonly { readonly shotId: ShotId; readonly body?: string; readonly firstFrame?: string | null }[]
     readonly uploads?: readonly MediaObjectId[]
+    /** 剧本分集归属。插入画布时，新建节点落入该集的分镜视频分区。 */
+    readonly episodeId?: EpisodeId
   }
   readonly review: ShotSelection & {
     readonly subject: { readonly kind: 'plan' | 'watch'; readonly runId: ChainRunId }

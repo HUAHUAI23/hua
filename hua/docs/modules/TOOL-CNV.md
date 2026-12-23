@@ -55,6 +55,8 @@ M1 暴露 `canvas_read`、`canvas_add_nodes`、`canvas_update_node`。实现依�
 
 工具将节点和边转换成同一个 `ctx.canvas.apply(canvasId, ops, origin)` 调用。所有节点和边完成 B4 校验后整体提交；任一引用、节点字段或连线无效时不产生部分画布修改。成功结果正文包含新节点的稳定 ID、节点类型与一行摘要。服务返回的 temp ID 映射用于把边关联到已分配 ID，不由工具自行计算。
 
+节点属于剧本某一集时传 `section: { kind, scriptId, episode }`。工具在同一次 `apply` 中找到或创建该集分区并放入全部新节点，结果和 `presentationMeta` 返回 `sectionNodeId`。`kind` 为 `episode_assets` 或 `episode_shots`，`scriptId` 取自 `playbook_handoff`。画布只校验格式，不核对作品是否存在。
+
 `presentationMeta` 使用 `hua.canvas.nodes-added.v1`，保存 `canvasId`、新增的 Node ID、类型、标题和服务返回的变化 seq，供 UI 卡片展示数量并定位画布。节点完整数据只在模型之后调用 `canvas_read` 时返回。重复的 temp ID 或重复 temp ID 引用在执行服务前返回参数错误。
 
 ## 6. `canvas_update_node`

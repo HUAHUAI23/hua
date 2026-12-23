@@ -171,6 +171,27 @@ describe('canvas_add_nodes', () => {
     })
   })
 
+  it('把节点和所属分集分区放进同一次写入，并在回执与卡片元数据中记录分区', async () => {
+    const { ctx, agent } = await createTestAgent()
+    const canvasId = newCanvasId()
+    const [nodeId, sectionNodeId, scriptId] = [newNodeId(), newNodeId(), uuidv7()]
+    const apply = vi.fn(() => ({ seq: 4, created: { 0: nodeId, section: sectionNodeId } }))
+    const tool = createCanvasAddNodesTool({ canvasForSession: () => canvasId, apply })
+    const node = { nodeType: 'image_generation', title: '渡口', prompt: '雾中渡口' }
+    const result = await invoke(ctx, tool, { nodes: [node], section: { kind: 'episode_assets', scriptId, episode: 2 } }, agent)
+    if (result.isError) throw new Error(result.error.message)
+    expect(apply).toHaveBeenCalledExactlyOnceWith(canvasId, [
+      { op: 'ensure_section', tempId: 'section', title: '第 2 集 · 本集资产', section: { kind: 'episode_assets', episodeId: { scriptId, episode: 2 } } },
+      { op: 'add_node', tempId: '0', node },
+      { op: 'insert_section_nodes', sectionTempId: 'section', nodeIds: [], memberTempIds: ['0'] },
+    ], { author: 'agent', sessionId: agent.session.id, callId: 'root-call' })
+    expect(result.content).toEqual([{
+      type: 'text',
+      text: `Added 1 node to section ${sectionNodeId} on the canvas at sequence 4.\n${nodeId} [image_generation] 渡口: 雾中渡口`,
+    }])
+    expect(readCanvasNodesAddedPresentation(result.meta)).toMatchObject({ canvasId, sectionNodeId, nodes: [{ id: nodeId }] })
+  })
+
   it('returns a corrective error for empty or incomplete text and rejects caller identity fields', async () => {
     const { ctx, agent } = await createTestAgent()
     const apply = vi.fn((_id: CanvasId, _ops: readonly CanvasOp[], _origin: Parameters<CanvasService['apply']>[2]): ApplyResult => {
@@ -188,6 +209,8 @@ describe('canvas_add_nodes', () => {
       { nodes: [{ title: 'Note', text: 'ok', prompt: 'Cat' }] },
       { nodes: [{ title: ' ', text: 'Text' }] },
       { nodes: [{ title: 'Title', text: '\n ' }] },
+      { nodes: [{ title: 'Title', text: 'Text' }], section: { kind: 'episode_assets', scriptId: 'script', episode: 1 } },
+      { nodes: [{ title: 'Title', text: 'Text' }], section: { kind: 'episode_assets', scriptId: uuidv7(), episode: 0 } },
       { nodes: [{ title: 'Title', text: 'Text' }], author: 'person', sessionId: 'other', callId: 'other' },
     ]) {
       const result = await invoke(ctx, tool, args, agent)

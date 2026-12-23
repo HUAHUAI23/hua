@@ -107,7 +107,7 @@ it('loads only versioned director guides and stops when the skill tool is restri
     arguments: { name: 'director-board' }, signal: new AbortController().signal,
   })
   expect(loaded.isError).toBe(false)
-  expect(JSON.stringify(loaded.content)).toContain('# director-board/v2')
+  expect(JSON.stringify(loaded.content)).toContain('# director-board/v3')
   director.ctx.tools.restrict({ deny: ['skill'] })
   const restricted = await executeModelToolFixture(ctx, {
     agent: director, name: 'skill', callId: ToolCallId('restricted-guide'),
@@ -121,7 +121,7 @@ it('loads only versioned director guides and stops when the skill tool is restri
   if (!restricted.isError) await downstream()
   expect(downstream).not.toHaveBeenCalled()
   await expect(ctx.skills.get('director-board', { scope: director })).resolves.toMatchObject({
-    metadata: { version: 'director-board/v2' },
+    metadata: { version: 'director-board/v3' },
   })
 })
 
@@ -148,7 +148,7 @@ it('records director guide gates and downstream reachability in mock model round
   expect(JSON.stringify(successPlayback.requests[0]?.messages)).toContain('指南缺失、受限或加载失败时，停止该阶段并说明原因')
   const instructions = successPlayback.requests[1]?.messages.find(message => message.role === 'tool')
   expect(instructions?.content).toEqual(success.results[0]?.content)
-  expect(JSON.stringify(instructions?.content)).toContain('# director-board/v2')
+  expect(JSON.stringify(instructions?.content)).toContain('# director-board/v3')
   expect(JSON.stringify(instructions?.content)).toContain('只要分镜时交付并停止，不编译或生成')
   expect(success.events.some(event => event.type === 'tool/call' && event.data.name === 'canvas_read')).toBe(true)
 
@@ -175,7 +175,7 @@ it('records director guide gates and downstream reachability in mock model round
   expect(restrictedFailure?.content).toEqual([{ type: 'text', text: 'Error: unknown tool "skill"' }])
 })
 
-it.each(['director-board', 'director-finish'])('rebuilds recorded %s history without loading a replacement body', async name => {
+it.each([['director-board', 3], ['director-finish', 2]])('rebuilds recorded %s history without loading a replacement body', async (name, revision) => {
   const { ctx, open } = await host({ director: true })
   const director = await open('director-history')
   await ctx.agentPresets.select(director, directorId)
@@ -200,13 +200,13 @@ it.each(['director-board', 'director-finish'])('rebuilds recorded %s history wit
   const events = await director.session.readEvents()
   expect(events.some(event => event.type === 'user/message' && event.data.source.kind === 'skill-catalog')).toBe(true)
   expect(events.some(event => event.type === 'tool/result')).toBe(true)
-  expect(JSON.stringify(events)).toContain(`# ${name}/v2`)
+  expect(JSON.stringify(events)).toContain(`# ${name}/v${revision}`)
 
   const replacement = vi.spyOn(ctx.skills, 'get').mockImplementation(async () => ({
     name, description: 'replacement', invocation: { modelInvocable: true, userInvocable: false },
-    source: 'bundled', provider: 'replacement', content: `# ${name}/v3`, metadata: { version: `${name}/v3` },
+    source: 'bundled', provider: 'replacement', content: `# ${name}/v9`, metadata: { version: `${name}/v9` },
   }))
-  await expect(ctx.skills.get(name, { scope: director })).resolves.toMatchObject({ metadata: { version: `${name}/v3` } })
+  await expect(ctx.skills.get(name, { scope: director })).resolves.toMatchObject({ metadata: { version: `${name}/v9` } })
   replacement.mockClear()
   const seed = structuredClone(events)
   const data = await ctx.sessionData.create(SessionId('director-history-restored'), { agentPreset: directorId }, { seed })
@@ -218,8 +218,8 @@ it.each(['director-board', 'director-finish'])('rebuilds recorded %s history wit
   })
   const result = restored.agent.session.deriveMessages().find(message => message.role === 'tool')
   expect(result?.content).toEqual(loaded.content)
-  expect(JSON.stringify(result?.content)).toContain(`# ${name}/v2`)
-  expect(JSON.stringify(restored.agent.session.deriveMessages())).not.toContain(`# ${name}/v3`)
+  expect(JSON.stringify(result?.content)).toContain(`# ${name}/v${revision}`)
+  expect(JSON.stringify(restored.agent.session.deriveMessages())).not.toContain(`# ${name}/v9`)
   expect(replacement).not.toHaveBeenCalled()
 })
 

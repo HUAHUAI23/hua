@@ -42,8 +42,8 @@ it('routes seven chains to versioned instructions and stops at the requested del
   const get = await directorGuides()
   for (const [name, revision, trigger, chains, evidence] of [
     ['director-brief', 2, '剧本', ['screenplay'], '剧本版本'],
-    ['director-look', 2, '风格', ['style', 'assets_extract'], '@ref'],
-    ['director-board', 2, '分镜', ['storyboard', 'shots_compile'], 'PlanGraph'],
+    ['director-look', 3, '风格', ['style', 'assets_extract'], '@ref'],
+    ['director-board', 3, '分镜', ['storyboard', 'shots_compile'], 'PlanGraph'],
     ['director-finish', 2, '看片', ['watch', 'review'], '成片媒体引用'],
   ] as const) {
     const guide = await get(name)
@@ -62,7 +62,7 @@ it.each(['director-brief', 'director-look', 'director-board', 'director-finish']
   const file = await readFile(new URL(`../${name}/SKILL.md`, import.meta.url), 'utf8')
   const [header, ...body] = file.replaceAll('\r\n', '\n').trim().split('\n\n')
   expect(header).toBe(`---\nname: ${name}\ndescription: ${guide?.description}\n---`)
-  expect(guide?.content).toBe(`# ${name}/v2\n\n${body.join('\n\n')}`)
+  expect(guide?.content).toBe(`# ${String(guide?.metadata?.version)}\n\n${body.join('\n\n')}`)
   expect(guide?.content).not.toMatch(/输出协议|systemProtocol|outputProtocol|```json/)
 })
 
@@ -98,6 +98,16 @@ it('withholds compilation until the selected candidate has a verified binding', 
   expect(handoff).toContain('S4 修订 2')
   expect(handoff).toContain('已确认并绑定送信人 @char_lin、渡口 @scene_ferry、信件 @prop_letter')
   expect(handoff).toContain('到分镜为止')
+})
+
+it('routes episode output into its managed section without guessing the attribution', async () => {
+  const get = await directorGuides()
+  const look = (await get('director-look'))?.content.split('\n').find(line => line.includes('分集素材'))
+  expect(look).toContain('`canvas_add_nodes` 的 `section` 传 `episode_assets`')
+  expect(look).toContain('不猜集号')
+  const preview = (await get('director-board'))?.content.split('## 选镜与预览')[1]
+  expect(preview).toContain('用 `playbook_handoff` 返回的 `scriptId` 和集号填写 `episodeId`')
+  expect(preview).toContain('不属于分集就省略，不猜集号')
 })
 
 it('hands off a versioned storyboard with unique shots and a checked duration before compilation', async () => {
