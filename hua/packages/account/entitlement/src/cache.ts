@@ -23,6 +23,11 @@ function identity(binding: AccountBinding): string[] {
   return [binding.environment, binding.userId, binding.accountId]
 }
 
+/** 两次登录绑定是否属于同一环境、用户与账号。断网重连只更换登录代次。 */
+export function sameAccount(a: AccountBinding, b: AccountBinding): boolean {
+  return a.environment === b.environment && a.userId === b.userId && a.accountId === b.accountId
+}
+
 function freezeBalance(value: EntitlementBalance): EntitlementBalance {
   return Object.freeze({
     total: value.total,
@@ -68,7 +73,7 @@ export interface BalanceRefreshTicket {
   fail(code: string): void
 }
 
-/** 每个 Host 持有一个实例。绑定变化时调用 load，退出或撤销时调用 clear。 */
+/** 每个 Host 持有一个实例。绑定变化时调用 load，退出或撤销时调用 clear。同一账号换绑保留缓存。 */
 export class EntitlementCache {
   private binding: AccountBinding | null = null
   private value: VerifiedEntitlement | null = null
@@ -86,13 +91,16 @@ export class EntitlementCache {
     this.local = new Set(options.localFeatures)
   }
 
-  /** 只读内存，绑定失效后立即隐藏旧值。 */
+  /** 只读内存，绑定失效或换号后立即隐藏旧值。同一账号换绑后余额在下次读取成功前标记过期。 */
   getState(offline = false, refreshing = false): EntitlementView {
     const base = { ...emptyEntitlements, offline, refreshing }
-    if (this.options.account.current() !== this.binding) return Object.freeze(base)
+    const binding = this.options.account.current()
+    if (binding !== this.binding && (!binding || !this.binding || !sameAccount(binding, this.binding))) {
+      return Object.freeze(base)
+    }
     const value = this.value
     const balance = this.balance
-    const balanceStale = this.balanceStale
+    const balanceStale = binding !== this.binding || this.balanceStale
     const entitlementError = this.errors.refresh ?? this.errors.load
     const balanceError = this.balanceErrors.refresh ?? this.balanceErrors.load
     const error = entitlementError ?? balanceError
@@ -257,10 +265,24 @@ export class EntitlementCache {
   private current(): AccountBinding | null {
     const binding = this.options.account.current()
     if (this.pendingDeletion || binding !== this.binding) {
-      this.clear()
-      this.binding = binding
+      if (!this.pendingDeletion && binding && this.binding && sameAccount(binding, this.binding)) {
+        this.rebind(binding)
+      } else {
+        this.clear()
+        this.binding = binding
+      }
     }
     return binding
+  }
+
+  /** 同一账号的新登录代次：作废旧请求，保留内存值、错误与磁盘记录。 */
+  private rebind(binding: AccountBinding): void {
+    this.revisions.load++
+    this.revisions.refresh++
+    this.revisions.balanceLoad++
+    this.revisions.balanceRefresh++
+    this.binding = binding
+    this.balanceStale = true
   }
 
   private async acceptEntitlement(binding: AccountBinding, source: Source, revision: number, token: string): Promise<boolean> {

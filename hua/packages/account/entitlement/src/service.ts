@@ -3,7 +3,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import { AccountError, type AccountBinding, type AccountSnapshot, type CloudAccess } from '@hua/account'
 import type { HuaDb } from '@hua/db'
 import { z } from 'zod'
-import { EntitlementCache } from './cache.ts'
+import { EntitlementCache, sameAccount } from './cache.ts'
+import type { Entitlements } from './index.ts'
 import { decimalAmount, type EntitlementKeys } from './token.ts'
 import type { CloudBillingChangedEvent, EntitlementView } from './types.ts'
 
@@ -44,7 +45,7 @@ export interface CloudEntitlementsOptions {
   readonly refreshLeadMs?: number
   /** 瞬时失败的初始退避时间（毫秒）。 */
   readonly retryBackoffMs?: number
-  /** 退避与 Retry-After 的上限（毫秒）。 */
+  /** 自行计算退避的上限，也是到点后仍未换到新权益时的复查间隔（毫秒）。不限制 Retry-After。 */
   readonly maxRetryBackoffMs?: number
   /** 账务变化事件去重窗口容量。 */
   readonly billingDedupeLimit?: number
@@ -53,8 +54,24 @@ export interface CloudEntitlementsOptions {
 interface PendingTask {
   readonly binding: AccountBinding
   readonly controller: AbortController
-  promise: Promise<number | null>
+  promise: Promise<void>
   dirty: boolean
+}
+
+type Operation = 'entitlement' | 'balance'
+
+/** 单个只读查询的重试状态。 */
+interface RetrySlot {
+  timer: ReturnType<typeof setTimeout> | null
+  /** 等待截止时间（Unix 毫秒），0 表示无等待。 */
+  dueAt: number
+  /** 等待来自服务端 Retry-After，手动刷新和重连也需遵守。 */
+  serverDirected: boolean
+  attempt: number
+}
+
+function idleRetry(): RetrySlot {
+  return { timer: null, dueAt: 0, serverDirected: false, attempt: 0 }
 }
 
 function validatePositiveInt(value: number, name: string): number {
@@ -99,44 +116,37 @@ function sameView(a: EntitlementView, b: EntitlementView): boolean {
     && sameBalance(a.balance, b.balance)
 }
 
-function parseRetryAfter(header: string | null, now: number, maxMs: number): number | null {
+function parseRetryAfter(header: string | null, now: number): number | null {
   if (!header) return null
   const trimmed = header.trim()
-  if (/^[0-9]+$/.test(trimmed)) {
-    const seconds = Number(trimmed)
-    if (!Number.isFinite(seconds)) return maxMs
-    return Math.min(maxMs, Math.max(0, seconds * 1000))
-  }
+  if (/^[0-9]+$/.test(trimmed)) return Math.min(Number.MAX_SAFE_INTEGER, Number(trimmed) * 1000)
   const dateMs = Date.parse(trimmed)
-  if (!Number.isNaN(dateMs)) {
-    return Math.min(maxMs, Math.max(0, dateMs - now))
-  }
-  return null
+  return Number.isNaN(dateMs) ? null : Math.max(0, dateMs - now)
 }
 
-async function readJsonSafe(response: Response): Promise<{ ok: true; value: unknown } | { ok: false }> {
+async function readJsonSafe(response: Response): Promise<{ ok: true; value: unknown } | { ok: false; interrupted: boolean }> {
   let body: string
   try {
     body = await response.text()
   } catch {
     // 响应读取中断不暴露底层异常详情。
-    return { ok: false }
+    return { ok: false, interrupted: true }
   }
   try {
     return { ok: true, value: JSON.parse(body) }
   } catch {
     // 非法 JSON 不向上传递响应片段。
-    return { ok: false }
+    return { ok: false, interrupted: false }
   }
 }
 
-async function readErrorResponse(
-  response: Response,
-  now: number,
-  retryBackoffMs: number,
-  maxRetryBackoffMs: number,
-  retryAttempt: number,
-): Promise<{ code: string; retryDelayMs: number | null }> {
+interface ReadFailure {
+  readonly code: string
+  readonly transient: boolean
+  readonly serverDelayMs: number | null
+}
+
+async function readErrorResponse(response: Response, now: number): Promise<ReadFailure> {
   const parsed = await readJsonSafe(response)
   const bodyCode = parsed.ok ? apiErrorSchema.safeParse(parsed.value) : null
   let code: string
@@ -149,11 +159,9 @@ async function readErrorResponse(
   } else {
     code = ERROR_INVALID
   }
-  const retryable = response.status === 429 || response.status === 503
-  if (!retryable) return { code, retryDelayMs: null }
-  const headerDelay = parseRetryAfter(response.headers.get('retry-after'), now, maxRetryBackoffMs)
-  const backoff = Math.min(maxRetryBackoffMs, retryBackoffMs * (2 ** Math.min(retryAttempt, 20)))
-  return { code, retryDelayMs: headerDelay ?? backoff }
+  const transient = response.status === 408 || response.status === 429 || response.status >= 500
+  const serverDelayMs = transient ? parseRetryAfter(response.headers.get('retry-after'), now) : null
+  return { code, transient, serverDelayMs }
 }
 
 function errorCodeFromThrown(error: unknown): string {
@@ -162,7 +170,7 @@ function errorCodeFromThrown(error: unknown): string {
 }
 
 /** 真实的 Host 权益服务实现，随 Cordis 生命周期管理订阅、请求与定时器。 */
-export class CloudEntitlements {
+export class CloudEntitlements implements Pick<Entitlements, 'getState' | 'watch' | 'refresh' | 'allowsLocal'> {
   private readonly cache: EntitlementCache
   private readonly account: EntitlementAccount
   private readonly now: () => number
@@ -182,12 +190,8 @@ export class CloudEntitlements {
   private balancePending: PendingTask | null = null
   private stateTimer: ReturnType<typeof setTimeout> | null = null
   private refreshTimer: ReturnType<typeof setTimeout> | null = null
-  private retryTimer: ReturnType<typeof setTimeout> | null = null
-  private retryDueAt = 0
-  private retryAttempt = 0
-  private retryEntitlement = false
-  private retryBalance = false
-  private proactiveKey: string | null = null
+  private readonly retries: Record<Operation, RetrySlot> = { entitlement: idleRetry(), balance: idleRetry() }
+  private lastEntitlementAttemptAt: number | null = null
   private lastPublished: EntitlementView
 
   constructor(private readonly ctx: Context, options: CloudEntitlementsOptions) {
@@ -273,9 +277,7 @@ export class CloudEntitlements {
     if (this.disposed) return this.getState()
     const binding = this.account.current()
     if (!binding || this.offline) return this.getState()
-    const entitlement = this.ensureEntitlementRefresh(binding)
-    const balance = this.ensureBalanceRefresh(binding)
-    const combined = Promise.all([entitlement.promise, balance.promise]).then(() => this.getState())
+    const combined = this.triggerBoth(binding).then(() => this.getState())
     const cancelled = Promise.withResolvers<never>()
     const abort = (): void => { cancelled.reject(signal.reason) }
     signal.addEventListener('abort', abort, { once: true })
@@ -309,9 +311,7 @@ export class CloudEntitlements {
       const hadBinding = this.activeBinding !== null
       this.cancelRequests()
       this.clearTimers()
-      this.billingSeen.clear()
-      this.retryAttempt = 0
-      this.proactiveKey = null
+      this.forgetRefreshHistory()
       this.offline = false
       this.activeBinding = null
       if (hadBinding) this.clearCacheSafely()
@@ -320,17 +320,16 @@ export class CloudEntitlements {
       return
     }
 
+    // 断网重连时账号服务会为同一账号生成新绑定。
+    const rebound = binding !== this.activeBinding
+
     if (snapshot.phase === 'offline') {
-      const switched = binding !== this.activeBinding
       this.cancelRequests()
-      this.clearRefreshAndRetryTimers()
+      this.pauseRefreshes()
       this.offline = true
       this.accountPhase = 'offline'
-      if (switched) {
-        this.billingSeen.clear()
-        this.retryAttempt = 0
-        this.proactiveKey = null
-        this.activeBinding = binding
+      if (rebound) {
+        this.adoptBinding(binding)
         void this.loadCache(binding)
       } else {
         this.cache.markBalanceStale()
@@ -340,30 +339,37 @@ export class CloudEntitlements {
     }
 
     if (snapshot.phase === 'signed-in') {
-      const switched = binding !== this.activeBinding
-      const reconnected = this.accountPhase === 'offline' && !switched
+      const reconnected = this.accountPhase === 'offline'
       this.offline = false
       this.accountPhase = 'signed-in'
-      if (switched) {
+      if (rebound) {
         this.cancelRequests()
-        this.clearRefreshAndRetryTimers()
-        this.billingSeen.clear()
-        this.retryAttempt = 0
-        this.proactiveKey = null
-        this.activeBinding = binding
-        this.clearFailed = false
+        this.pauseRefreshes()
+        this.adoptBinding(binding)
         void this.loadCache(binding)
-        void this.triggerBoth(binding)
-      } else if (reconnected) {
-        this.retryAttempt = 0
-        this.clearRefreshAndRetryTimers()
-        void this.triggerBoth(binding)
       }
+      if (rebound || reconnected) void this.triggerBoth(binding)
       this.emitChanged()
       return
     }
 
     this.accountPhase = snapshot.phase
+  }
+
+  /** 换用新绑定。身份不同才丢弃去重窗口和等待状态。 */
+  private adoptBinding(binding: AccountBinding): void {
+    if (!this.activeBinding || !sameAccount(this.activeBinding, binding)) {
+      this.forgetRefreshHistory()
+      this.clearFailed = false
+    }
+    this.activeBinding = binding
+  }
+
+  private forgetRefreshHistory(): void {
+    this.billingSeen.clear()
+    this.lastEntitlementAttemptAt = null
+    this.resetRetry('entitlement')
+    this.resetRetry('balance')
   }
 
   private async loadCache(binding: AccountBinding): Promise<void> {
@@ -391,14 +397,11 @@ export class CloudEntitlements {
   private handleBillingChanged(event: CloudBillingChangedEvent): void {
     if (this.disposed || this.offline) return
     const binding = this.account.current()
-    if (!binding) return
+    // 尚未处理到新绑定的账号快照时忽略，随后的快照会同时刷新两项。
+    if (!binding || binding !== this.activeBinding) return
     if (typeof event.operation !== 'string' || !event.operation
       || typeof event.reference !== 'string' || !event.reference
       || typeof event.status !== 'string' || !event.status) return
-    if (binding !== this.activeBinding) {
-      this.billingSeen.clear()
-      this.activeBinding = binding
-    }
     const key = `${event.operation}\0${event.reference}\0${event.status}`
     if (this.billingSeen.has(key)) return
     this.billingSeen.add(key)
@@ -410,14 +413,35 @@ export class CloudEntitlements {
       this.balancePending.dirty = true
       return
     }
-    void this.ensureBalanceRefresh(binding).promise
+    this.refreshUnlessWaiting('balance', binding, false)
   }
 
   private async triggerBoth(binding: AccountBinding): Promise<void> {
     if (this.disposed || this.offline || this.account.current() !== binding) return
-    const entitlement = this.ensureEntitlementRefresh(binding)
-    const balance = this.ensureBalanceRefresh(binding)
-    await Promise.all([entitlement.promise, balance.promise])
+    const entitlement = this.refreshUnlessWaiting('entitlement', binding, true)
+    const balance = this.refreshUnlessWaiting('balance', binding, true)
+    await Promise.all([entitlement?.promise, balance?.promise])
+  }
+
+  /**
+   * 服务端 Retry-After 约束所有触发，自行计算的退避只合并自动触发。
+   * 返回 null 表示已并入待发重试。
+   */
+  private refreshUnlessWaiting(operation: Operation, binding: AccountBinding, skipBackoff: boolean): PendingTask | null {
+    const pending = operation === 'entitlement' ? this.entitlementPending : this.balancePending
+    if (pending?.binding === binding) return pending
+    const slot = this.retries[operation]
+    const remaining = slot.dueAt - this.now()
+    if (remaining > 0 && (slot.serverDirected || (!skipBackoff && slot.timer !== null))) {
+      if (slot.timer === null) this.armRetry(operation, remaining)
+      return null
+    }
+    this.disarmRetry(operation)
+    return this.ensureRefresh(operation, binding)
+  }
+
+  private ensureRefresh(operation: Operation, binding: AccountBinding): PendingTask {
+    return operation === 'entitlement' ? this.ensureEntitlementRefresh(binding) : this.ensureBalanceRefresh(binding)
   }
 
   private ensureEntitlementRefresh(binding: AccountBinding): PendingTask {
@@ -429,9 +453,10 @@ export class CloudEntitlements {
       binding,
       controller,
       dirty: false,
-      promise: Promise.resolve(null),
+      promise: Promise.resolve(),
     }
     this.entitlementPending = task
+    this.lastEntitlementAttemptAt = this.now()
     task.promise = this.runEntitlementRefresh(binding, signal).finally(() => {
       if (this.entitlementPending === task) this.entitlementPending = null
       if (!this.disposed && this.account.current() === binding) this.emitChanged()
@@ -449,7 +474,7 @@ export class CloudEntitlements {
       binding,
       controller,
       dirty: false,
-      promise: Promise.resolve(null),
+      promise: Promise.resolve(),
     }
     this.balancePending = task
     task.promise = this.runBalanceRefresh(binding, signal).finally(() => {
@@ -457,15 +482,11 @@ export class CloudEntitlements {
       if (this.balancePending === task) this.balancePending = null
       if (!this.disposed && this.account.current() === binding) {
         this.emitChanged()
-        if (shouldRerun && !this.offline) void this.ensureBalanceRefresh(binding).promise
+        if (shouldRerun && !this.offline) this.refreshUnlessWaiting('balance', binding, false)
       }
     })
     this.emitChanged()
     return task
-  }
-
-  private isDisposed(): boolean {
-    return this.disposed
   }
 
   private isInactive(signal: AbortSignal): boolean {
@@ -476,119 +497,143 @@ export class CloudEntitlements {
     return signal.aborted || this.disposed || this.account.current() !== binding
   }
 
-  private async runEntitlementRefresh(binding: AccountBinding, signal: AbortSignal): Promise<number | null> {
+  private async runEntitlementRefresh(binding: AccountBinding, signal: AbortSignal): Promise<void> {
     let ticket
     try {
       ticket = this.cache.beginRefresh()
     } catch {
       this.clearFailed = true
-      return null
+      return
     }
-    if (!ticket || ticket.binding !== binding) return null
+    if (!ticket || ticket.binding !== binding) return
     let response: Response
     try {
       response = await this.account.request(binding, { name: 'getEntitlements' }, signal)
     } catch (error) {
-      if (this.isStale(binding, signal)) return null
-      ticket.fail(errorCodeFromThrown(error))
-      return null
-    }
-    if (this.isStale(binding, signal)) return null
-    if (!response.ok) {
-      const { code, retryDelayMs } = await readErrorResponse(
-        response, this.now(), this.retryBackoffMs, this.maxRetryBackoffMs, this.retryAttempt,
-      )
-      if (this.isStale(binding, signal)) return null
+      if (this.isStale(binding, signal)) return
+      const code = errorCodeFromThrown(error)
       ticket.fail(code)
-      if (retryDelayMs !== null) this.scheduleRetry(retryDelayMs, true, false)
-      return retryDelayMs
+      this.settleFailure('entitlement', { code, transient: code === ERROR_ACCOUNT_UNAVAILABLE, serverDelayMs: null })
+      return
+    }
+    if (this.isStale(binding, signal)) return
+    if (!response.ok) {
+      const failure = await readErrorResponse(response, this.now())
+      if (this.isStale(binding, signal)) return
+      ticket.fail(failure.code)
+      this.settleFailure('entitlement', failure)
+      return
     }
     const parsed = await readJsonSafe(response)
-    if (this.isStale(binding, signal)) return null
+    if (this.isStale(binding, signal)) return
+    if (!parsed.ok && parsed.interrupted) {
+      ticket.fail(ERROR_ACCOUNT_UNAVAILABLE)
+      this.settleFailure('entitlement', { code: ERROR_ACCOUNT_UNAVAILABLE, transient: true, serverDelayMs: null })
+      return
+    }
+    this.resetRetry('entitlement')
     const result = parsed.ok ? entitlementResponseSchema.safeParse(parsed.value) : null
     if (!result?.success) {
       ticket.fail(ERROR_INVALID)
-      return null
+      return
     }
-    const accepted = await ticket.accept(result.data.token)
-    if (accepted && !this.isDisposed() && this.account.current() === binding) {
-      this.retryEntitlement = false
-      if (!this.retryBalance) this.retryAttempt = 0
-    }
-    return null
+    await ticket.accept(result.data.token)
   }
 
-  private async runBalanceRefresh(binding: AccountBinding, signal: AbortSignal): Promise<number | null> {
+  private async runBalanceRefresh(binding: AccountBinding, signal: AbortSignal): Promise<void> {
     let ticket
     try {
       ticket = this.cache.beginBalanceRefresh()
     } catch {
       this.clearFailed = true
-      return null
+      return
     }
-    if (!ticket || ticket.binding !== binding) return null
+    if (!ticket || ticket.binding !== binding) return
     let response: Response
     try {
       response = await this.account.request(binding, { name: 'getBillingOverview' }, signal)
     } catch (error) {
-      if (this.isStale(binding, signal)) return null
-      ticket.fail(errorCodeFromThrown(error))
-      return null
-    }
-    if (this.isStale(binding, signal)) return null
-    if (!response.ok) {
-      const { code, retryDelayMs } = await readErrorResponse(
-        response, this.now(), this.retryBackoffMs, this.maxRetryBackoffMs, this.retryAttempt,
-      )
-      if (this.isStale(binding, signal)) return null
+      if (this.isStale(binding, signal)) return
+      const code = errorCodeFromThrown(error)
       ticket.fail(code)
-      if (retryDelayMs !== null) this.scheduleRetry(retryDelayMs, false, true)
-      return retryDelayMs
+      this.settleFailure('balance', { code, transient: code === ERROR_ACCOUNT_UNAVAILABLE, serverDelayMs: null })
+      return
+    }
+    if (this.isStale(binding, signal)) return
+    if (!response.ok) {
+      const failure = await readErrorResponse(response, this.now())
+      if (this.isStale(binding, signal)) return
+      ticket.fail(failure.code)
+      this.settleFailure('balance', failure)
+      return
     }
     const parsed = await readJsonSafe(response)
-    if (this.isStale(binding, signal)) return null
+    if (this.isStale(binding, signal)) return
+    if (!parsed.ok && parsed.interrupted) {
+      ticket.fail(ERROR_ACCOUNT_UNAVAILABLE)
+      this.settleFailure('balance', { code: ERROR_ACCOUNT_UNAVAILABLE, transient: true, serverDelayMs: null })
+      return
+    }
+    this.resetRetry('balance')
     const result = parsed.ok ? billingResponseSchema.safeParse(parsed.value) : null
     if (!result?.success) {
       ticket.fail(ERROR_INVALID)
-      return null
+      return
     }
-    const accepted = ticket.accept({
+    ticket.accept({
       total: result.data.balance,
       held: result.data.held,
       available: result.data.available,
       usedThisMonth: result.data.monthly_usage,
       asOf: this.now(),
     })
-    if (accepted && !this.isDisposed() && this.account.current() === binding) {
-      this.retryBalance = false
-      if (!this.retryEntitlement) this.retryAttempt = 0
-    }
-    return null
   }
 
-  private scheduleRetry(delayMs: number, entitlement: boolean, balance: boolean): void {
-    if (this.disposed || this.offline || !this.account.current()) return
-    this.retryEntitlement = this.retryEntitlement || entitlement
-    this.retryBalance = this.retryBalance || balance
-    this.retryAttempt += 1
-    const wait = Math.min(MAX_TIMEOUT_MS, Math.max(0, delayMs))
-    const dueAt = this.now() + wait
-    if (this.retryTimer !== null && dueAt <= this.retryDueAt) return
-    if (this.retryTimer !== null) clearTimeout(this.retryTimer)
-    this.retryDueAt = dueAt
-    this.retryTimer = setTimeout(() => {
-      this.retryTimer = null
-      this.retryDueAt = 0
-      if (this.disposed || this.offline) return
+  private settleFailure(operation: Operation, failure: ReadFailure): void {
+    if (!failure.transient) {
+      this.resetRetry(operation)
+      return
+    }
+    if (this.disposed || this.offline) return
+    const slot = this.retries[operation]
+    const backoff = Math.min(this.maxRetryBackoffMs, this.retryBackoffMs * (2 ** Math.min(slot.attempt, 20)))
+    const delay = Math.max(backoff, failure.serverDelayMs ?? 0)
+    this.disarmRetry(operation)
+    slot.attempt += 1
+    slot.serverDirected = failure.serverDelayMs !== null
+    slot.dueAt = this.now() + delay
+    this.armRetry(operation, delay)
+  }
+
+  private armRetry(operation: Operation, delayMs: number): void {
+    const slot = this.retries[operation]
+    const step = Math.min(MAX_TIMEOUT_MS, delayMs)
+    slot.timer = setTimeout(() => {
+      slot.timer = null
+      if (step < delayMs) {
+        this.armRetry(operation, delayMs - step)
+        return
+      }
+      slot.dueAt = 0
+      slot.serverDirected = false
       const binding = this.account.current()
-      if (!binding) return
-      const wantEntitlement = this.retryEntitlement
-      const wantBalance = this.retryBalance
-      this.retryEntitlement = false
-      this.retryBalance = false
-      if (wantEntitlement) void this.ensureEntitlementRefresh(binding).promise
-      if (wantBalance) void this.ensureBalanceRefresh(binding).promise
-    }, wait)
+      if (this.disposed || this.offline || !binding) return
+      this.ensureRefresh(operation, binding)
+    }, step)
+  }
+
+  /** 取消待发重试和等待期限，保留退避次数。 */
+  private disarmRetry(operation: Operation): void {
+    const slot = this.retries[operation]
+    if (slot.timer !== null) clearTimeout(slot.timer)
+    slot.timer = null
+    slot.dueAt = 0
+    slot.serverDirected = false
+  }
+
+  private resetRetry(operation: Operation): void {
+    this.disarmRetry(operation)
+    this.retries[operation].attempt = 0
   }
 
   private cancelRequests(): void {
@@ -600,18 +645,18 @@ export class CloudEntitlements {
     balance?.controller.abort()
   }
 
-  private clearRefreshAndRetryTimers(): void {
+  /** 断网或换绑时停止定时请求。服务端给出的等待期限在重连后仍有效。 */
+  private pauseRefreshes(): void {
     if (this.refreshTimer !== null) {
       clearTimeout(this.refreshTimer)
       this.refreshTimer = null
     }
-    if (this.retryTimer !== null) {
-      clearTimeout(this.retryTimer)
-      this.retryTimer = null
+    for (const slot of Object.values(this.retries)) {
+      if (slot.timer !== null) clearTimeout(slot.timer)
+      slot.timer = null
+      slot.attempt = 0
+      if (!slot.serverDirected) slot.dueAt = 0
     }
-    this.retryDueAt = 0
-    this.retryEntitlement = false
-    this.retryBalance = false
   }
 
   private clearTimers(): void {
@@ -619,7 +664,7 @@ export class CloudEntitlements {
       clearTimeout(this.stateTimer)
       this.stateTimer = null
     }
-    this.clearRefreshAndRetryTimers()
+    this.pauseRefreshes()
   }
 
   private scheduleTimers(view: EntitlementView): void {
@@ -643,23 +688,22 @@ export class CloudEntitlements {
     }
     const binding = this.account.current()
     const expiresAt = view.expiresAt
-    if (!binding || this.offline || view.state !== 'valid' || expiresAt === null) return
-    const proactiveKey = `${binding.generation}:${expiresAt}`
-    if (this.proactiveKey === proactiveKey) return
+    // 只有带到期时间的状态（valid、grace、expired）需要自动换新。
+    if (!binding || binding !== this.activeBinding || this.offline || expiresAt === null) return
+    if (this.entitlementPending || this.retries.entitlement.timer !== null) return
     const target = expiresAt - this.refreshLeadMs
-    const delay = Math.min(MAX_TIMEOUT_MS, Math.max(0, target - now))
+    const last = this.lastEntitlementAttemptAt
+    // 到点后请求过仍未换到更新的权益时按固定间隔复查，避免连续请求。
+    const due = last !== null && last >= target ? last + this.maxRetryBackoffMs : target
     this.refreshTimer = setTimeout(() => {
       this.refreshTimer = null
-      if (this.disposed || this.offline) return
-      const current = this.account.current()
-      if (current !== binding) return
-      if (this.now() < target) {
+      if (this.disposed || this.offline || this.account.current() !== binding) return
+      if (this.now() < due) {
         this.scheduleTimers(this.getState())
         return
       }
-      this.proactiveKey = proactiveKey
-      void this.ensureEntitlementRefresh(binding).promise
-    }, delay)
+      this.refreshUnlessWaiting('entitlement', binding, false)
+    }, Math.min(MAX_TIMEOUT_MS, Math.max(0, due - now)))
   }
 
   private emitChanged(): void {

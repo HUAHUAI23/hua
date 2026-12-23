@@ -95,6 +95,12 @@ async function flushMicrotasks(count = 8): Promise<void> {
   for (let i = 0; i < count; i++) await Promise.resolve()
 }
 
+/** 假时钟下分步推进，使请求与响应处理能在定时器之间完成。 */
+async function advanceUntil(done: () => boolean, stepMs = 100): Promise<void> {
+  for (let i = 0; i < 1_000 && !done(); i++) await vi.advanceTimersByTimeAsync(stepMs)
+  expect(done()).toBe(true)
+}
+
 async function setupService(options: {
   respond?: (op: CloudOperation, signal: AbortSignal) => Promise<Response>
   localFeatures?: readonly string[]
@@ -367,6 +373,207 @@ describe('CloudEntitlements', () => {
       } finally {
         await coldCtx.fiber.dispose()
       }
+    } finally {
+      await env.dispose()
+    }
+  })
+
+  it.each([
+    ['online before the outage', false],
+    ['restored from disk while offline', true],
+  ])('keeps the trusted entitlement when the same account reconnects and the refresh fails (%s)', async (_name, coldStart) => {
+    let failing = false
+    const respond = async (op: CloudOperation): Promise<Response> => {
+      if (failing) return new Response('busy', { status: 503 })
+      if (op.name === 'getEntitlements') return jsonResponse({ token: await sign() })
+      return jsonResponse(sampleOverview)
+    }
+    const env = await setupService({ now: () => iat * 1000, respond })
+    const coldCtx = new Context()
+    try {
+      env.fake.signIn()
+      await vi.waitFor(() => {
+        expect(env.service.getState()).toMatchObject({ state: 'valid', refreshing: false })
+      })
+      let { fake, service } = env
+      if (coldStart) {
+        fake = createFakeAccount(respond)
+        service = new entitlement.CloudEntitlements(coldCtx, {
+          db: env.database, account: fake.account, keysFor: () => keys, now: () => iat * 1000,
+        })
+      }
+      fake.goOffline(identity)
+      await vi.waitFor(() => {
+        expect(service.getState()).toMatchObject({ state: 'valid', offline: true })
+      })
+
+      failing = true
+      fake.signIn()
+      await vi.waitFor(() => {
+        expect(service.getState()).toMatchObject({ offline: false, refreshing: false, error: 'HUA_ACCOUNT_UNAVAILABLE' })
+      })
+      expect(service.getState()).toMatchObject({
+        state: 'valid', plan: 'studio', balanceStale: true, balance: { total: sampleOverview.balance },
+      })
+      expect(env.database.read(tx => tx.all('SELECT kind FROM cloud_cache'))).toHaveLength(2)
+    } finally {
+      await coldCtx.fiber.dispose()
+      await env.dispose()
+    }
+  })
+
+  it.each([
+    ['a network error', () => Promise.reject(new TypeError('fetch failed'))],
+    ['HTTP 500', () => Promise.resolve(new Response('boom', { status: 500 }))],
+  ])('retries with capped backoff after the proactive refresh hits %s', async (_name, fail) => {
+    vi.useFakeTimers()
+    vi.setSystemTime(iat * 1000)
+    let failing = false
+    const calledAt: number[] = []
+    const env = await setupService({
+      now: () => Date.now(),
+      refreshLeadMs: 60_000,
+      retryBackoffMs: 1_000,
+      maxRetryBackoffMs: 4_000,
+      respond: async op => {
+        if (op.name !== 'getEntitlements') return jsonResponse(sampleOverview)
+        calledAt.push(Date.now())
+        if (failing) return fail()
+        const issued = Math.floor(Date.now() / 1000)
+        return jsonResponse({ token: await sign({ iat: issued, exp: issued + 86_400, grace_until: issued + 86_400 }) })
+      },
+    })
+    try {
+      env.fake.signIn()
+      await vi.waitFor(() => {
+        expect(env.service.getState().expiresAt).toBe(exp * 1000)
+      })
+
+      failing = true
+      await vi.advanceTimersByTimeAsync((exp - iat) * 1000 - 61_000)
+      await advanceUntil(() => calledAt.length === 6)
+      // Delays double from 1 s and stop growing at 4 s.
+      for (const [index, delay] of [1_000, 2_000, 4_000, 4_000].entries()) {
+        const gap = (calledAt[index + 2] ?? 0) - (calledAt[index + 1] ?? 0)
+        expect(gap).toBeGreaterThanOrEqual(delay)
+        expect(gap).toBeLessThan(delay + 300)
+      }
+
+      failing = false
+      await advanceUntil(() => (env.service.getState().expiresAt ?? 0) > exp * 1000)
+      expect(env.service.getState()).toMatchObject({ state: 'valid', error: null })
+    } finally {
+      await env.dispose()
+    }
+  })
+
+  it('refreshes an expired entitlement when a billing change is the first event after sleep', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(iat * 1000)
+    let entitlementCalls = 0
+    const env = await setupService({
+      now: () => Date.now(),
+      refreshLeadMs: 60_000,
+      respond: async op => {
+        if (op.name !== 'getEntitlements') return jsonResponse(sampleOverview)
+        entitlementCalls += 1
+        const issued = Math.floor(Date.now() / 1000)
+        return jsonResponse({ token: await sign({ iat: issued, exp: issued + 86_400, grace_until: issued + 86_400 }) })
+      },
+    })
+    try {
+      env.fake.signIn()
+      await vi.waitFor(() => {
+        expect(env.service.getState()).toMatchObject({ state: 'valid', refreshing: false })
+      })
+
+      // Wall clock jumps past grace_until while the timers stay frozen.
+      vi.setSystemTime((exp + 3_600) * 1000)
+      expect(env.service.getState().state).toBe('expired')
+      env.ctx.emit('hua/cloud/billing-changed', { operation: 'media', reference: 'task-1', status: 'settled' })
+      await vi.advanceTimersByTimeAsync(1)
+      await vi.waitFor(() => {
+        expect(env.service.getState().state).toBe('valid')
+      })
+      expect(entitlementCalls).toBe(2)
+    } finally {
+      await env.dispose()
+    }
+  })
+
+  it('rechecks at a fixed interval while the server keeps returning an expired entitlement', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(exp * 1000)
+    const calledAt: number[] = []
+    const env = await setupService({
+      now: () => Date.now(),
+      maxRetryBackoffMs: 10_000,
+      respond: async op => {
+        if (op.name !== 'getEntitlements') return jsonResponse(sampleOverview)
+        calledAt.push(Date.now())
+        return jsonResponse({ token: await sign() })
+      },
+    })
+    try {
+      env.fake.signIn()
+      await vi.waitFor(() => {
+        expect(env.service.getState()).toMatchObject({ state: 'grace', refreshing: false })
+      })
+      await advanceUntil(() => calledAt.length === 3, 500)
+      for (const index of [1, 2]) {
+        const gap = (calledAt[index] ?? 0) - (calledAt[index - 1] ?? 0)
+        expect(gap).toBeGreaterThanOrEqual(10_000)
+        expect(gap).toBeLessThan(11_000)
+      }
+    } finally {
+      await env.dispose()
+    }
+  })
+
+  it('waits the full Retry-After for timers, billing changes, reconnects and manual refresh', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(iat * 1000)
+    let balanceCalls = 0
+    const limited = Promise.withResolvers<Response>()
+    const env = await setupService({
+      now: () => Date.now(),
+      maxRetryBackoffMs: 60_000,
+      respond: async op => {
+        if (op.name === 'getEntitlements') return jsonResponse({ token: await sign() })
+        balanceCalls += 1
+        return balanceCalls === 1 ? limited.promise : jsonResponse(sampleOverview)
+      },
+    })
+    try {
+      env.fake.signIn()
+      await vi.waitFor(() => {
+        expect(env.service.getState().state).toBe('valid')
+      })
+      // Queued while the request is in flight, so it becomes the trailing refresh.
+      env.ctx.emit('hua/cloud/billing-changed', { operation: 'media', reference: 'task-1', status: 'held' })
+      const limitedAt = Date.now()
+      limited.resolve(new Response('slow down', { status: 429, headers: { 'Retry-After': '300' } }))
+      await vi.waitFor(() => {
+        expect(env.service.getState()).toMatchObject({ refreshing: false, error: 'HUA_ACCOUNT_UNAVAILABLE' })
+      })
+      expect(balanceCalls).toBe(1)
+
+      env.ctx.emit('hua/cloud/billing-changed', { operation: 'media', reference: 'task-1', status: 'settled' })
+      await env.service.refresh(new AbortController().signal)
+      env.fake.goOffline()
+      await flushMicrotasks()
+      await vi.advanceTimersByTimeAsync(100_000)
+      env.fake.signIn()
+      await flushMicrotasks()
+      await vi.advanceTimersByTimeAsync(limitedAt + 299_000 - Date.now())
+      expect(balanceCalls).toBe(1)
+
+      await advanceUntil(() => balanceCalls === 2)
+      expect(Date.now()).toBeGreaterThanOrEqual(limitedAt + 300_000)
+      await vi.waitFor(() => {
+        expect(env.service.getState()).toMatchObject({ balanceStale: false, error: null })
+      })
+      expect(balanceCalls).toBe(2)
     } finally {
       await env.dispose()
     }

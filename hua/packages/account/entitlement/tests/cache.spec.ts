@@ -162,8 +162,26 @@ it('discards both pending recovery and refresh on clear even before the binding 
   expect(rows()).toEqual([])
 })
 
-it.each([{ userId: uuidv7() }, { accountId: uuidv7() }, { environment: 'other' }, {}])(
-  'isolates a new login %j and removes only the previous private rows', async change => {
+it('keeps trusted values when the same account rebinds and ignores requests of the old binding', async () => {
+  const { account, cache, rows } = await setup()
+  account.bind(identity)
+  await cache.beginRefresh()?.accept(await sign())
+  cache.beginBalanceRefresh()?.accept({ total: '5', held: '0', available: '5', usedThisMonth: '0', asOf: 1 })
+  const oldEntitlement = cache.beginRefresh()
+  const oldBalance = cache.beginBalanceRefresh()
+
+  account.bind(identity)
+  expect(cache.getState()).toMatchObject({ state: 'valid', plan: 'studio', balanceStale: true, balance: { total: '5' } })
+
+  cache.beginRefresh()?.fail('HUA_ACCOUNT_UNAVAILABLE')
+  await oldEntitlement?.accept(await sign({ plan: 'free' }))
+  oldBalance?.accept({ total: '1', held: '0', available: '1', usedThisMonth: '0', asOf: 2 })
+  expect(cache.getState()).toMatchObject({ state: 'valid', plan: 'studio', balanceStale: true, balance: { total: '5' } })
+  expect(rows().map(row => row.kind).sort()).toEqual(['balance', 'entitlement'])
+})
+
+it.each([{ userId: uuidv7() }, { accountId: uuidv7() }, { environment: 'other' }])(
+  'isolates a new identity %j and removes only the previous private rows', async change => {
     const { account, cache, rows, database } = await setup()
     account.bind(identity)
     const token = await sign()
