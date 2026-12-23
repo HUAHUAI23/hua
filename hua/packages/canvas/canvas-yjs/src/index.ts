@@ -29,7 +29,7 @@ import { captureNodes, pasteNodes } from './clipboard.ts'
 import { invalidOperation, stageOperations } from './operations.ts'
 import { captureStep, previewHistory, previewPlanHistory, recordWrites, type HistoryStep } from './history.ts'
 import { validateCanvas } from './validate.ts'
-import { planChangesForWrites, planResult, projectPlan, validatePlanInput, type PlanChange, type PlanProjectionRecord } from './plan.ts'
+import { placePlan, planChangesForWrites, planResult, projectPlan, validatePlanInput, type PlanChange, type PlanProjectionRecord } from './plan.ts'
 
 /** Provider settings for update-log compaction. */
 export interface Config {
@@ -815,7 +815,9 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     const currentNodes = new Map(before.nodes.map(node => [node.id, node]))
     const currentEdges = new Map(before.edges.map(edge => [edge.id, edge]))
     const writes: CanvasWrite[] = []
-    for (const node of projected.nodes) {
+    const placement = placePlan(before, projected, input.section, origin)
+    for (const nodeId of placement.removed) writes.push({ kind: 'remove_node', nodeId })
+    for (const node of placement.nodes.values()) {
       if (!isDeepStrictEqual(currentNodes.get(node.id), node)) writes.push({ kind: 'write_node', node })
     }
     for (const edge of projected.edges) {
@@ -832,7 +834,7 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
       }
       applyPlanChanges(room, projected.changes)
     }
-    return planResult(id, seq, projected)
+    return planResult(id, seq, projected, placement.sectionNodeId)
   }
 
   /** Returns persisted changes after a sequence, excluding an optional origin. */

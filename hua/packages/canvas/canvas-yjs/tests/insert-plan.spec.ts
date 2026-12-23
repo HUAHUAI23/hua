@@ -1,5 +1,5 @@
-import { CanvasError, type PlanOrigin } from '@hua/canvas'
-import { PlanGraphSchema, type NodeMediaView } from '@hua/contracts'
+import { CanvasError, type InsertPlanInput, type PlanOrigin } from '@hua/canvas'
+import { CanvasSectionSchema, PlanGraphSchema, type NodeMediaView } from '@hua/contracts'
 import { newGenTaskId, newMediaObjectId, newNodeId, uuidv7 } from '@hua/ids'
 import { afterEach, describe, expect, it } from 'vitest'
 import { insertPlanContract } from '../../canvas/tests/insert-plan-contract.ts'
@@ -37,7 +37,9 @@ function setupPlan() {
   const provider = open()
   const id = provider.create({ title: 'Plan' }).id
   const documentId = uuidv7()
-  function insert(planRunId: string, { prompt = 'P1', fingerprint = 'a', shotIds = ['shot-1'], host = provider } = {}) {
+  function insert(planRunId: string, { prompt = 'P1', fingerprint = 'a', shotIds = ['shot-1'], host = provider, section }: {
+    prompt?: string; fingerprint?: string; shotIds?: string[]; host?: typeof provider; section?: InsertPlanInput['section']
+  } = {}) {
     const graph = PlanGraphSchema.parse({
       items: shotIds.map(shotId => ({
         identity: { kind: 'shot', documentId, shotId }, inputFingerprint: fingerprint.repeat(64),
@@ -46,7 +48,7 @@ function setupPlan() {
       })),
     })
     return host.insertPlan(id, {
-      scope: { kind: 'canvas', id }, canvasId: id, expectedFingerprint: host.fingerprint(id), graph,
+      scope: { kind: 'canvas', id }, canvasId: id, expectedFingerprint: host.fingerprint(id), graph, ...(section && { section }),
     }, { author: 'plan', planRunId })
   }
   function edit(patch: { prompt?: string; mediaView?: NodeMediaView }) {
@@ -56,6 +58,46 @@ function setupPlan() {
   }
   return { open, provider, id, insert, edit }
 }
+
+it('lays an episode plan out inside its section and undoes both in one step', () => {
+  const { provider, id, insert } = setupPlan()
+  provider.transact(id, person, [{ kind: 'write_node', node: {
+    id: newNodeId(), createdBy: 'person', data: { nodeType: 'text', title: 'Note', text: '' }, frame: { position: { x: 0, y: 0 } },
+  } }])
+  const before = provider.read(id)
+  const target = CanvasSectionSchema.parse({ kind: 'episode_shots', episodeId: { scriptId: uuidv7(), episode: 1 } })
+  const section = { target, title: 'Shots' }
+  const plan = { author: 'plan', planRunId: 'run-1' } as const
+  const result = insert('run-1', { shotIds: ['shot-1', 'shot-2'], section })
+  const after = provider.read(id)
+  expect(after.seq).toBe(before.seq + 1)
+  const root = after.nodes.find(node => node.id === result.sectionNodeId)
+  // The section starts one gap after the note, as if the unplaced shots had never occupied the canvas.
+  expect(root?.frame).toEqual({ position: { x: 464, y: 0 }, size: { width: 1084, height: 388 } })
+  expect(result.items.map(({ nodes: [shot] }) => after.nodes.find(node => node.id === shot?.nodeId)?.frame)).toEqual([
+    { position: { x: 496, y: 64 }, parentId: root?.id }, { position: { x: 1126, y: 64 }, parentId: root?.id },
+  ])
+  provider.undo(id, plan)
+  expect(provider.read(id).nodes).toEqual(before.nodes)
+  provider.redo(id, plan)
+  expect(provider.read(id).nodes).toEqual(after.nodes)
+})
+
+it('keeps a shot outside the section after the author detaches it and the plan is repeated', () => {
+  const { provider, id, insert } = setupPlan()
+  const target = CanvasSectionSchema.parse({ kind: 'episode_shots', episodeId: { scriptId: uuidv7(), episode: 1 } })
+  const section = { target, title: 'Shots' }
+  const shotIds = ['shot-1', 'shot-2']
+  const nodeId = insert('run-1', { shotIds, section }).items[0]?.nodes[0]?.nodeId
+  const shot = provider.read(id).nodes.find(node => node.id === nodeId)
+  if (!shot) throw new Error('Missing shot')
+  const { parentId: _, ...frame } = shot.frame
+  provider.transact(id, person, [{ kind: 'write_node', node: { ...shot, frame } }])
+  insert('run-2', { shotIds, section, fingerprint: 'b', prompt: 'P2' })
+  const nodes = provider.read(id).nodes
+  expect(nodes.find(node => node.id === nodeId)).toMatchObject({ frame, data: { prompt: 'P2' } })
+  expect(nodes.filter(node => node.data.nodeType === 'node_group')).toHaveLength(1)
+})
 
 describe('CanvasService.insertPlan (Yjs Host)', () => {
   insertPlanContract(projectId => {
