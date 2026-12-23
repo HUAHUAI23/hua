@@ -16,4 +16,10 @@ Host 只按当前环境的公钥表选择 Ed25519 公钥，验签后核对声明
 
 降档后若写入失败，Host 尝试删除磁盘旧权益，本次运行只使用已验证的内存值，直到成功写入。若删除也失败，磁盘旧记录可能保留到下次启动。退出清理失败时，后续加载或刷新会先重试清理，成功后才能读取下一次登录的缓存。
 
+`CloudEntitlements` 实现真实的 Host 权益与余额同步服务。构造时传入 Cordis `ctx` 以及 `db`、`account`（提供 `current`、`request`、`watch`）、`keysFor`，可选 `localFeatures`、`now`、`refreshLeadMs`、`retryBackoffMs`、`maxRetryBackoffMs`、`billingDedupeLimit`。它会：
+
+- 订阅 `account.watch`：登录、换号或重连时并行恢复磁盘缓存并触发 `GET /v1/entitlements` 与 `GET /v1/billing/overview`；断网时中止在途请求并保留已验证缓存（余额标记为过期）；退出或绑定失效时中止请求、清理私有缓存并清空内存视图。
+- 独立更新与合并刷新：同一在线绑定的并发 `refresh()` 共享在途请求，单个调用方取消不会中止其他调用方；任一项失败时保留对应可用旧值并仅上报脱敏错误码。
+- 账务通知与定时器：监听 `hua/cloud/billing-changed` 按 `(operation, reference, status)` 去重并合并刷新余额（在途时标记一次尾随刷新）；在状态变更时触发 `watch` 与 `hua/entitlement/changed`；按当前时钟调度到期前主动刷新以及 `exp`/`grace_until` 边界切换，并对 429/503 遵守 `Retry-After` 与有上限退避。
+
 `CatalogCache` 负责同步签名公共目录（`models`、`pricing`、`prompts`、`templates`），与账号权益隔离，写入 `cloud_cache` 中 `subject = ''`、`account_id = ''`、`kind = 'catalog'` 的单条记录。启动调用 `start()` 会先从磁盘加载并重新验签与核对字节长度和 SHA-256，再请求免令牌的 `GET /v1/catalog/latest?kinds=...&since=...`（仅带 `X-Hua-Device-Id`、`X-Client-Platform`、`X-Client-Version`，拒绝重定向），并按 `pollIntervalMs`（默认 6 小时）周期刷新。批次中所有清单都通过 Ed25519 验签、受信来源 URL、版本递增、流式字节长度、SHA-256 与 UTF-8 JSON 校验后才在同一 SQLite 事务中原子替换并推进游标；任何旧版本、重复/非预期类型、损坏制品、重定向、网络或写盘失败都会保留上一可信版本和游标，并发 `sync` 合并为单次在途请求。

@@ -1,17 +1,48 @@
-/** Host 的权益缓存。网络请求由调用方持有，SQLite 只保存签名原文。 */
+/** Host 的权益与余额缓存。网络请求由调用方持有，SQLite 保存签名原文与已校验余额 JSON。 */
 import type { AccountBinding, CloudAccess } from '@hua/account'
 import type { HuaDb } from '@hua/db'
 import { uuidv7 } from '@hua/ids'
-import { entitlementState, verifyEntitlement, type EntitlementKeys, type VerifiedEntitlement } from './token.ts'
-import { emptyEntitlements, type EntitlementView } from './types.ts'
+import { z } from 'zod'
+import { decimalAmount, entitlementState, verifyEntitlement, type EntitlementKeys, type VerifiedEntitlement } from './token.ts'
+import { emptyEntitlements, type EntitlementBalance, type EntitlementView } from './types.ts'
 
 const invalid = 'HUA_ENTITLEMENT_INVALID'
 const unavailable = 'HUA_ENTITLEMENT_CACHE_UNAVAILABLE'
 const scope = 'environment = ? AND subject = ? AND account_id = ?'
 type Source = 'load' | 'refresh'
 
+const storedBalanceSchema = z.object({
+  total: decimalAmount,
+  held: decimalAmount,
+  available: decimalAmount,
+  usedThisMonth: decimalAmount,
+  asOf: z.int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+})
+
 function identity(binding: AccountBinding): string[] {
   return [binding.environment, binding.userId, binding.accountId]
+}
+
+function freezeBalance(value: EntitlementBalance): EntitlementBalance {
+  return Object.freeze({
+    total: value.total,
+    held: value.held,
+    available: value.available,
+    usedThisMonth: value.usedThisMonth,
+    asOf: value.asOf,
+  })
+}
+
+function parseStoredBalance(raw: string): EntitlementBalance | null {
+  let decoded: unknown
+  try {
+    decoded = JSON.parse(raw)
+  } catch {
+    // 损坏的缓存 JSON 不向日志或调用方透出原始内容。
+    return null
+  }
+  const result = storedBalanceSchema.safeParse(decoded)
+  return result.success ? freezeBalance(result.data) : null
 }
 
 /** 公钥由 Host 根据受信环境选择。时钟返回 Unix 毫秒。 */
@@ -23,12 +54,29 @@ export interface EntitlementCacheOptions {
   readonly localFeatures?: readonly string[]
 }
 
+/** 单次联网权益刷新句柄。 */
+export interface EntitlementRefreshTicket {
+  readonly binding: AccountBinding
+  accept(token: string): Promise<boolean>
+  fail(code: string): void
+}
+
+/** 单次联网余额刷新句柄。 */
+export interface BalanceRefreshTicket {
+  readonly binding: AccountBinding
+  accept(balance: EntitlementBalance): boolean
+  fail(code: string): void
+}
+
 /** 每个 Host 持有一个实例。绑定变化时调用 load，退出或撤销时调用 clear。 */
 export class EntitlementCache {
   private binding: AccountBinding | null = null
   private value: VerifiedEntitlement | null = null
-  private readonly errors: Record<Source, typeof invalid | typeof unavailable | null> = { load: null, refresh: null }
-  private readonly revisions = { load: 0, refresh: 0 }
+  private balance: EntitlementBalance | null = null
+  private balanceStale = true
+  private readonly errors: Record<Source, string | null> = { load: null, refresh: null }
+  private readonly balanceErrors: Record<Source, string | null> = { load: null, refresh: null }
+  private readonly revisions = { load: 0, refresh: 0, balanceLoad: 0, balanceRefresh: 0 }
   private pendingDeletion: AccountBinding | null = null
   private readonly now: () => number
   private readonly local: ReadonlySet<string>
@@ -39,16 +87,41 @@ export class EntitlementCache {
   }
 
   /** 只读内存，绑定失效后立即隐藏旧值。 */
-  getState(offline = false): EntitlementView {
-    const base = { ...emptyEntitlements, offline }
+  getState(offline = false, refreshing = false): EntitlementView {
+    const base = { ...emptyEntitlements, offline, refreshing }
     if (this.options.account.current() !== this.binding) return Object.freeze(base)
     const value = this.value
-    const error = this.errors.refresh ?? this.errors.load
-    if (!value) return Object.freeze({ ...base, state: error === invalid ? 'invalid' : 'empty', error })
+    const balance = this.balance
+    const balanceStale = this.balanceStale
+    const entitlementError = this.errors.refresh ?? this.errors.load
+    const balanceError = this.balanceErrors.refresh ?? this.balanceErrors.load
+    const error = entitlementError ?? balanceError
+    if (!value) {
+      return Object.freeze({
+        ...base,
+        state: entitlementError === invalid ? 'invalid' : 'empty',
+        balance,
+        balanceStale,
+        error,
+      })
+    }
     const state = entitlementState(value, this.now())
-    if (state === 'invalid') return Object.freeze({ ...base, state, error: invalid })
+    if (state === 'invalid') {
+      return Object.freeze({ ...base, state, balance, balanceStale, error: invalid })
+    }
     const { expiresAt, graceUntil, plan, features, quotas } = value
-    return Object.freeze({ ...base, state, expiresAt, graceUntil, plan, features, quotas, error })
+    return Object.freeze({
+      ...base,
+      state,
+      expiresAt,
+      graceUntil,
+      plan,
+      features,
+      quotas,
+      balance,
+      balanceStale,
+      error,
+    })
   }
 
   /** 仅供本地订阅功能判断。 */
@@ -57,28 +130,97 @@ export class EntitlementCache {
     return (view.state === 'valid' || view.state === 'grace') && this.local.has(feature) && view.features.includes(feature)
   }
 
-  /** 从当前绑定的磁盘记录恢复，保留联网验签错误。没有已确认身份时不查询。 */
+  /** 从当前绑定的磁盘记录独立恢复权益与余额，保留联网错误。没有已确认身份时不查询。 */
   async load(): Promise<void> {
     const binding = this.current()
-    if (!binding || this.unsaved) return
+    if (!binding) return
+    const loadEntitlement = !this.unsaved
+    const loadBalance = !this.balanceUnsaved
+    if (!loadEntitlement && !loadBalance) return
     const revision = ++this.revisions.load
-    let row
+    const balanceRevision = ++this.revisions.balanceLoad
+    let entitlementRow: Record<string, unknown> | undefined
+    let balanceRow: Record<string, unknown> | undefined
+    let readFailed = false
     try {
-      row = this.options.db.read(tx => tx.get(
-        `SELECT payload FROM cloud_cache WHERE ${scope} AND kind = 'entitlement'`, identity(binding)))
+      this.options.db.read(tx => {
+        if (loadEntitlement) {
+          entitlementRow = tx.get(
+            `SELECT payload FROM cloud_cache WHERE ${scope} AND kind = 'entitlement'`, identity(binding))
+        }
+        if (loadBalance) {
+          balanceRow = tx.get(
+            `SELECT payload FROM cloud_cache WHERE ${scope} AND kind = 'balance'`, identity(binding))
+        }
+      })
     } catch {
-      this.errors.load = unavailable
+      readFailed = true
+    }
+    if (readFailed) {
+      if (loadEntitlement && revision === this.revisions.load && binding === this.options.account.current()) {
+        this.errors.load = unavailable
+      }
+      if (loadBalance && balanceRevision === this.revisions.balanceLoad && binding === this.options.account.current()) {
+        this.balanceErrors.load = unavailable
+        this.balanceStale = true
+      }
       return
     }
-    if (row) await this.accept(binding, 'load', revision, String(row.payload))
+    if (loadBalance && balanceRevision === this.revisions.balanceLoad && binding === this.options.account.current()) {
+      if (balanceRow !== undefined) {
+        const parsed = parseStoredBalance(String(balanceRow.payload))
+        if (!parsed) {
+          this.balanceErrors.load = invalid
+          this.balanceStale = true
+        } else {
+          this.balance = parsed
+          this.balanceErrors.load = null
+          this.balanceStale = true
+        }
+      }
+    }
+    if (loadEntitlement && entitlementRow !== undefined) {
+      await this.acceptEntitlement(binding, 'load', revision, String(entitlementRow.payload))
+    }
   }
 
-  /** 发请求前取得绑定与一次性回调。新请求、换号或清理都会使旧回调失效。 */
-  beginRefresh(): { binding: AccountBinding; accept: (token: string) => Promise<void> } | null {
+  /** 发权益请求前取得绑定与一次性回调。新请求、换号或清理都会使旧回调失效。 */
+  beginRefresh(): EntitlementRefreshTicket | null {
     const binding = this.current()
     if (!binding) return null
     const revision = ++this.revisions.refresh
-    return { binding, accept: token => this.accept(binding, 'refresh', revision, token) }
+    return {
+      binding,
+      accept: token => this.acceptEntitlement(binding, 'refresh', revision, token),
+      fail: code => {
+        if (revision !== this.revisions.refresh || binding !== this.options.account.current()) return
+        this.revisions.refresh++
+        if (!this.unsaved) this.errors.refresh = code
+      },
+    }
+  }
+
+  /** 发余额请求前取得绑定与一次性回调。新请求、换号或清理都会使旧回调失效。 */
+  beginBalanceRefresh(): BalanceRefreshTicket | null {
+    const binding = this.current()
+    if (!binding) return null
+    const revision = ++this.revisions.balanceRefresh
+    return {
+      binding,
+      accept: balance => this.acceptBalance(binding, revision, balance),
+      fail: code => {
+        if (revision !== this.revisions.balanceRefresh || binding !== this.options.account.current()) return
+        this.revisions.balanceRefresh++
+        this.balanceStale = true
+        if (!this.balanceUnsaved) this.balanceErrors.refresh = code
+      },
+    }
+  }
+
+  /** 离线或暂停时将当前余额标记为过期。 */
+  markBalanceStale(): void {
+    if (this.options.account.current() !== this.binding) return
+    this.balanceStale = true
   }
 
   /** 先使旧请求和内存失效，再删除该绑定的权益与余额。清理失败由调用方处理。 */
@@ -86,10 +228,16 @@ export class EntitlementCache {
     const previous = this.pendingDeletion ?? this.binding
     this.revisions.load++
     this.revisions.refresh++
+    this.revisions.balanceLoad++
+    this.revisions.balanceRefresh++
     this.binding = null
     this.value = null
+    this.balance = null
+    this.balanceStale = true
     this.errors.load = null
     this.errors.refresh = null
+    this.balanceErrors.load = null
+    this.balanceErrors.refresh = null
     if (previous) {
       this.pendingDeletion = previous
       this.options.db.transaction(tx => tx.run(
@@ -102,6 +250,10 @@ export class EntitlementCache {
     return this.errors.refresh === unavailable
   }
 
+  private get balanceUnsaved(): boolean {
+    return this.balanceErrors.refresh === unavailable
+  }
+
   private current(): AccountBinding | null {
     const binding = this.options.account.current()
     if (this.pendingDeletion || binding !== this.binding) {
@@ -111,36 +263,71 @@ export class EntitlementCache {
     return binding
   }
 
-  private async accept(binding: AccountBinding, source: Source, revision: number, token: string): Promise<void> {
+  private async acceptEntitlement(binding: AccountBinding, source: Source, revision: number, token: string): Promise<boolean> {
     const active = () => revision === this.revisions[source] && binding === this.options.account.current()
-    if (!active()) return
+    if (!active()) return false
     const value = await verifyEntitlement(token, binding, this.options.keysFor(binding.environment), this.now)
-    if (!active()) return
+    if (!active()) return false
     this.revisions[source]++
     if (!value) {
       if (!this.unsaved) this.errors[source] = invalid
-      return
+      return false
     }
     this.value = value
     this.errors.load = null
-    if (source === 'load') return
+    if (source === 'load') return true
     // 即使写盘失败，仍在验签的磁盘旧值也不能覆盖已确认的降档。
     this.revisions.load++
+    this.persistPrivateRow(binding, 'entitlement', token, () => { this.errors.refresh = null }, () => { this.errors.refresh = unavailable })
+    return true
+  }
+
+  private acceptBalance(binding: AccountBinding, revision: number, next: EntitlementBalance): boolean {
+    if (revision !== this.revisions.balanceRefresh || binding !== this.options.account.current()) return false
+    this.revisions.balanceRefresh++
+    const result = storedBalanceSchema.safeParse(next)
+    if (!result.success) {
+      this.balanceStale = true
+      if (!this.balanceUnsaved) this.balanceErrors.refresh = invalid
+      return false
+    }
+    const frozen = freezeBalance(result.data)
+    this.balance = frozen
+    this.balanceStale = false
+    this.balanceErrors.load = null
+    this.revisions.balanceLoad++
+    this.persistPrivateRow(
+      binding,
+      'balance',
+      JSON.stringify(frozen),
+      () => { this.balanceErrors.refresh = null },
+      () => { this.balanceErrors.refresh = unavailable },
+    )
+    return true
+  }
+
+  private persistPrivateRow(
+    binding: AccountBinding,
+    kind: 'entitlement' | 'balance',
+    payload: string,
+    onSaved: () => void,
+    onFailed: () => void,
+  ): void {
     const now = this.now()
     try {
       this.options.db.transaction(tx => tx.run(`
         INSERT INTO cloud_cache (id, environment, subject, account_id, kind, payload, created_at, updated_at)
-        VALUES (?, ?, ?, ?, 'entitlement', ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(environment, subject, account_id, kind)
         DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at
-      `, [uuidv7(), ...identity(binding), token, now, now]))
-      this.errors.refresh = null
+      `, [uuidv7(), ...identity(binding), kind, payload, now, now]))
+      onSaved()
     } catch {
-      this.errors.refresh = unavailable
-      // 降档写入失败时，尽量避免下次启动恢复旧套餐。
+      onFailed()
+      // 写入失败时尽量删除旧记录，避免下次启动恢复过期状态。
       try {
         this.options.db.transaction(tx => tx.run(
-          `DELETE FROM cloud_cache WHERE ${scope} AND kind = 'entitlement'`, identity(binding)))
+          `DELETE FROM cloud_cache WHERE ${scope} AND kind = ?`, [...identity(binding), kind]))
       } catch {
         // 磁盘仍不可写时仅使用本次内存值，保留缓存不可用错误。
         return
