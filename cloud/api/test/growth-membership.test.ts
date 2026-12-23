@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { uuidv7 } from '@hua/ids'
+import { sql } from 'drizzle-orm'
 import { createApiApp } from '../src/app.ts'
 import { bunPasswordHasher, hashPassword } from '../src/auth/passwords.ts'
 import { PostgresAuthRepository } from '../src/auth/postgres-repository.ts'
@@ -10,11 +11,12 @@ import { commerceSchemas, type Plan } from '../src/contracts/commerce.ts'
 import { domainEvent } from '../src/contracts/platform.ts'
 import type { CloudDatabase } from '../src/db/client.ts'
 import { accounts, passwordCredentials, users } from '../src/db/schema.ts'
-import { GrowthError, type MembershipView } from '../src/growth/entitlement.ts'
+import { addCalendarMonths, GrowthError, type MembershipView } from '../src/growth/entitlement.ts'
 import {
   dueMembership,
   grantAccountAddon,
   grantMembershipPeriod,
+  lockGrowthAccount,
   planAccountMembership,
   readAccountEntitlements,
   readMembership,
@@ -488,4 +490,182 @@ it.skipIf(!hasPostgres)('integrates dueMembership with BillingGrants across mont
   expect((await grantMonth(annualPeriod.periodId, 12)).balance).toBe(4800n)
   await expect(grantMonth(annualPeriod.periodId, 13)).rejects.toThrow(UnverifiedGrant)
   expect((await grantMonth(queuedRenewal.periodId, 1)).balance).toBe(5800n)
+}))
+
+async function waitForAdvisoryWaiters(db: CloudDatabase, expected: number): Promise<void> {
+  const deadline = Date.now() + 5000
+  while (Date.now() < deadline) {
+    const [row] = await db.execute<{ waiting: number }>(sql`
+      SELECT count(*)::int AS waiting
+      FROM pg_locks
+      WHERE locktype = 'advisory'
+        AND NOT granted
+        AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`)
+    if ((row?.waiting ?? 0) >= expected) return
+    await Bun.sleep(5)
+  }
+  throw new Error(`Timed out waiting for ${expected} blocked advisory lock waiter(s)`)
+}
+
+it.skipIf(!hasPostgres)('resolves post-lock clock_timestamp() so blocked default-clock renewals chain contiguously without tier conflict', () => withDatabase(async db => {
+  await upgrade(db)
+  const put = adminPut(db)
+  await put('studio-monthly', studioMonthly)
+
+  const monthlySnap = await db.transaction(tx => productForOrder(tx, 'studio-monthly', '1'))
+  if (monthlySnap.kind !== 'membership') throw new Error('Expected membership snapshot')
+
+  const accountId = await createAccount(db)
+  let notifyHolderLocked!: () => void
+  const holderLocked = new Promise<void>(resolve => {
+    notifyHolderLocked = resolve
+  })
+  let releaseHolder!: () => void
+  const holderGate = new Promise<void>(resolve => {
+    releaseHolder = resolve
+  })
+
+  // Hold the account lock first so the second grant and checkout plan both enter before `now` is resolved and block on pg_advisory_xact_lock.
+  const holderPromise = db.transaction(async tx => {
+    await lockGrowthAccount(tx, accountId)
+    notifyHolderLocked()
+    await holderGate
+    await Bun.sleep(25)
+    return grantMembershipPeriod(tx, {
+      accountId,
+      product: monthlySnap,
+      source: { kind: 'order', orderId: uuidv7() },
+    })
+  })
+
+  await holderLocked
+
+  const waiterGrantPromise = db.transaction(tx => grantMembershipPeriod(tx, {
+    accountId,
+    product: monthlySnap,
+    source: { kind: 'gift', sourceId: uuidv7() },
+  }))
+  const waiterPlanPromise = db.transaction(tx => planAccountMembership(tx, accountId, monthlySnap))
+
+  await waitForAdvisoryWaiters(db, 2)
+  releaseHolder()
+
+  const [holderGrant, waiterGrant, waiterPlan] = await Promise.all([
+    holderPromise,
+    waiterGrantPromise,
+    waiterPlanPromise,
+  ])
+
+  expect(holderGrant.kind).toBe('start')
+  expect(holderGrant.immediateGrant).toBe(true)
+  expect(holderGrant.created).toBe(true)
+  expect(holderGrant.endsAt).toEqual(addCalendarMonths(holderGrant.startsAt, 1))
+
+  expect(waiterGrant.kind).toBe('renew')
+  expect(waiterGrant.immediateGrant).toBe(false)
+  expect(waiterGrant.created).toBe(true)
+  expect(waiterGrant.startsAt).toEqual(holderGrant.endsAt)
+  expect(waiterGrant.endsAt).toEqual(addCalendarMonths(waiterGrant.startsAt, 1))
+
+  expect(waiterPlan.kind).toBe('renew')
+  expect(waiterPlan.immediateGrant).toBe(false)
+  expect([holderGrant.endsAt.getTime(), waiterGrant.endsAt.getTime()]).toContain(waiterPlan.startsAt.getTime())
+
+  // Default-clock reads and BillingGrants verification stay aligned with PostgreSQL clock_timestamp().
+  const liveView = await readMembership(db, accountId)
+  expect(liveView).toEqual({
+    tier: 'studio',
+    starts_at: holderGrant.startsAt.toISOString(),
+    ends_at: waiterGrant.endsAt.toISOString(),
+    next_grant_at: waiterGrant.startsAt.toISOString(),
+    addons: [],
+  })
+
+  const ledger = new BillingGrants({
+    dueMembership: (tx, owner, source) => dueMembership(tx, owner, source),
+    async enqueueEvent(_tx, event) {
+      domainEvent.parse(event)
+    },
+  })
+  expect((await db.transaction(tx => ledger.grant(tx, accountId, {
+    kind: 'monthly',
+    periodId: holderGrant.periodId,
+    month: 1,
+  }))).balance).toBe(1000n)
+  await expect(db.transaction(tx => ledger.grant(tx, accountId, {
+    kind: 'monthly',
+    periodId: waiterGrant.periodId,
+    month: 1,
+  }))).rejects.toThrow(UnverifiedGrant)
+
+  // Uncoordinated default-clock burst across 20 new accounts x 3 concurrent same-tier grants (60 grants) must all chain cleanly.
+  const burstAccounts = Array.from({ length: 20 }, () => uuidv7())
+  await Promise.all(burstAccounts.map(async owner => {
+    const grants = await Promise.all(Array.from({ length: 3 }, () =>
+      db.transaction(tx => grantMembershipPeriod(tx, {
+        accountId: owner,
+        product: monthlySnap,
+        source: { kind: 'order', orderId: uuidv7() },
+      })),
+    ))
+    const ordered = [...grants].sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime())
+    expect(ordered.map(item => item.kind)).toEqual(['start', 'renew', 'renew'])
+    expect(ordered[1]!.startsAt).toEqual(ordered[0]!.endsAt)
+    expect(ordered[2]!.startsAt).toEqual(ordered[1]!.endsAt)
+  }))
+}))
+
+it.skipIf(!hasPostgres)('rejects tampered snapshot pricing fields and fails uniformly on corrupted persisted snapshots', () => withDatabase(async db => {
+  await upgrade(db)
+  const put = adminPut(db)
+  await put('studio-monthly', studioMonthly)
+  await put('extra-space', largeAddon)
+
+  const monthlySnap = await db.transaction(tx => productForOrder(tx, 'studio-monthly', '1'))
+  const addonSnap = await db.transaction(tx => productForOrder(tx, 'extra-space', '1'))
+  if (monthlySnap.kind !== 'membership' || addonSnap.kind !== 'space_addon') {
+    throw new Error('Unexpected product snapshot kinds')
+  }
+
+  const accountId = uuidv7()
+  await expect(db.transaction(tx => grantMembershipPeriod(tx, {
+    accountId,
+    product: { ...monthlySnap, price_minor: '1' },
+    source: { kind: 'order', orderId: uuidv7() },
+  }))).rejects.toMatchObject({ code: 'HUA_PAYMENT_MISMATCH', status: 409 })
+  await expect(db.transaction(tx => grantMembershipPeriod(tx, {
+    accountId,
+    product: { ...monthlySnap, method_ids: ['alipay'] },
+    source: { kind: 'order', orderId: uuidv7() },
+  }))).rejects.toMatchObject({ code: 'HUA_PAYMENT_MISMATCH', status: 409 })
+  await expect(db.transaction(tx => grantAccountAddon(tx, {
+    accountId,
+    product: { ...addonSnap, price_minor: '1' },
+    source: { kind: 'order', orderId: uuidv7() },
+  }))).rejects.toMatchObject({ code: 'HUA_PAYMENT_MISMATCH', status: 409 })
+
+  // Corrupt persisted period or add-on snapshots throw in both entitlement reads and dueMembership instead of silently diverging.
+  const [tierRow] = await db.execute<{ id: string }>(sql`SELECT id FROM growth.membership_tiers WHERE product_key = 'studio-monthly' AND version = 1`)
+  const [addonRow] = await db.execute<{ id: string }>(sql`SELECT id FROM growth.addon_products WHERE product_key = 'extra-space' AND version = 1`)
+  const corruptPeriodId = uuidv7()
+  await db.execute(sql`
+    INSERT INTO growth.membership_periods
+      (id, account_id, tier_id, source, source_id, starts_at, ends_at, snapshot)
+    VALUES (${corruptPeriodId}, ${accountId}, ${tierRow!.id}, 'gift', ${uuidv7()},
+            '2027-01-01T00:00:00.000Z', '2027-02-01T00:00:00.000Z', '{}'::jsonb)`)
+
+  await expect(readAccountEntitlements(db, accountId, utc('2027-01-15T00:00:00.000Z')))
+    .rejects.toThrow(`Invalid persisted membership period snapshot: ${corruptPeriodId}`)
+  await expect(dueMembership(db, accountId, { kind: 'monthly', periodId: corruptPeriodId, month: 1 }, utc('2027-01-15T00:00:00.000Z')))
+    .rejects.toThrow(`Invalid persisted membership period snapshot: ${corruptPeriodId}`)
+
+  const addonAccountId = uuidv7()
+  const corruptAddonId = uuidv7()
+  await db.execute(sql`
+    INSERT INTO growth.account_addons
+      (id, account_id, product_id, source, source_id, starts_at, ends_at, snapshot)
+    VALUES (${corruptAddonId}, ${addonAccountId}, ${addonRow!.id}, 'gift', ${uuidv7()},
+            '2027-01-01T00:00:00.000Z', '2027-02-01T00:00:00.000Z', '{}'::jsonb)`)
+  await expect(readAccountEntitlements(db, addonAccountId, utc('2027-01-15T00:00:00.000Z')))
+    .rejects.toThrow(`Invalid persisted space add-on snapshot: ${corruptAddonId}`)
 }))

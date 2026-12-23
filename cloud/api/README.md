@@ -49,7 +49,7 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 
 下单事务在幂等重放检查之后调用 `productForOrder(tx, id, version)` 读取商品快照。版本不符时返回 `HUA_PRICING_CHANGED`，需要用户重新确认。
 
-会员周期、加购叠加与到期按服务端 UTC 时间和半开区间 `[starts_at, ends_at)` 计算（`src/growth/entitlement.ts`、`src/growth/periods.ts`）。`GET /v1/membership`、`GET /v1/me` 和登录态 `GET /v1/membership/plans` 均从 `growth` 读取当前有效档位，不跨 schema 联表读取 `identity.accounts.membership_tier`。无有效周期时为 `free`；首次购买立即生效，同档续期从当前连续周期末尾衔接且未生效前不预发月度额度，跨档购买在账号锁内以 409 `HUA_ORDER_TIER_CONFLICT` 拒绝。容量包独立从发放时刻计时，生效期间与当前档位容量叠加，不改变会员档位。年付及多月周期按购买锚点逐自然月校验发放（短月取月末，后续月份恢复原锚点），`dueMembership` 供账本 `BillingGrants` 校验首月入账与停机补齐。
+会员周期、加购叠加与到期按数据库 UTC 时间（默认在取得账号事务锁后读取 PostgreSQL `clock_timestamp()`）和半开区间 `[starts_at, ends_at)` 计算（`src/growth/entitlement.ts`、`src/growth/periods.ts`）。`GET /v1/membership`、`GET /v1/me` 和登录态 `GET /v1/membership/plans` 均从 `growth` 读取当前有效档位，不跨 schema 联表读取 `identity.accounts.membership_tier`。无有效周期时为 `free`；首次购买立即生效，同档续期从当前连续周期末尾衔接且未生效前不预发月度额度，跨档购买在账号锁内以 409 `HUA_ORDER_TIER_CONFLICT` 拒绝。容量包独立从发放时刻计时，生效期间与当前档位容量叠加，不改变会员档位。年付及多月周期按购买锚点逐自然月校验发放（短月取月末，后续月份恢复原锚点），`dueMembership` 供账本 `BillingGrants` 校验首月入账与停机补齐。
 
 ## 价格规则
 

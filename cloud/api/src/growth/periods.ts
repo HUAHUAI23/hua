@@ -5,7 +5,6 @@
  */
 import { uuidv7 } from '@hua/ids'
 import { sql } from 'drizzle-orm'
-import { z } from 'zod'
 import { plan, type Plan } from '../contracts/commerce.ts'
 import type { GrantSource } from '../contracts/ledger.ts'
 import type { CloudDatabase } from '../db/client.ts'
@@ -34,7 +33,6 @@ export type MembershipPlan = Extract<Plan, { kind: 'membership' }>
 export type SpaceAddonPlan = Extract<Plan, { kind: 'space_addon' }>
 
 const [membershipPlanSchema, spaceAddonPlanSchema] = plan.options
-const featureListSchema = z.array(z.string().min(1))
 
 /** Provenance key enforcing one grant per order, redemption, invitation, or batch gift. */
 export type PeriodSource =
@@ -46,6 +44,10 @@ export interface GrantMembershipInput {
   readonly accountId: string
   readonly product: MembershipPlan
   readonly source: PeriodSource
+  /**
+   * Post-lock reference timestamp. When omitted, PostgreSQL `clock_timestamp()` is read after
+   * `lockGrowthAccount`; callers passing `now` must obtain it after acquiring that account lock.
+   */
   readonly now?: Date
 }
 
@@ -60,6 +62,10 @@ export interface GrantAddonInput {
   readonly accountId: string
   readonly product: SpaceAddonPlan
   readonly source: PeriodSource
+  /**
+   * Post-lock reference timestamp. When omitted, PostgreSQL `clock_timestamp()` is read after
+   * `lockGrowthAccount`; callers passing `now` must obtain it after acquiring that account lock.
+   */
   readonly now?: Date
 }
 
@@ -76,6 +82,28 @@ function toDate(value: Date | string): Date {
   const parsed = value instanceof Date ? new Date(value.getTime()) : new Date(value)
   if (Number.isNaN(parsed.getTime())) throw new Error('Invalid database timestamp')
   return parsed
+}
+
+async function readClockTimestamp(db: GrowthReader): Promise<Date> {
+  const [row] = await db.execute<{ now: Date | string }>(sql`SELECT clock_timestamp() AS now`)
+  if (!row) throw new Error('Failed to read database clock_timestamp()')
+  return toDate(row.now)
+}
+
+function parseMembershipSnapshot(periodId: string, snapshot: unknown): MembershipPlan {
+  const parsed = membershipPlanSchema.safeParse(snapshot)
+  if (!parsed.success) {
+    throw new Error(`Invalid persisted membership period snapshot: ${periodId}`)
+  }
+  return parsed.data
+}
+
+function parseAddonSnapshot(addonId: string, snapshot: unknown): SpaceAddonPlan {
+  const parsed = spaceAddonPlanSchema.safeParse(snapshot)
+  if (!parsed.success) {
+    throw new Error(`Invalid persisted space add-on snapshot: ${addonId}`)
+  }
+  return parsed.data
 }
 
 function normalizeSource(source: PeriodSource): { source: string; sourceId: string; orderId: string | null } {
@@ -102,47 +130,22 @@ async function loadAccountPeriods(db: GrowthReader, accountId: string, now: Date
     starts_at: Date | string
     ends_at: Date | string
     snapshot: unknown
-    tier_key: string
-    features_json: unknown
-    monthly_credits: string
-    concurrency: number | string
-    space_quota_bytes: string
-    period_months: number | string | null
   }>(sql`
-    SELECT p.id, p.starts_at, p.ends_at, p.snapshot,
-           t.tier_key, t.features_json, t.monthly_credits::text AS monthly_credits,
-           t.concurrency, t.bytes::text AS space_quota_bytes,
-           mp.period_months
-    FROM growth.membership_periods p
-    JOIN growth.membership_tiers t ON t.id = p.tier_id
-    LEFT JOIN growth.membership_plans mp
-      ON mp.product_key = t.product_key AND mp.version = t.version
-    WHERE p.account_id = ${accountId} AND p.ends_at > ${now.toISOString()}
-    ORDER BY p.starts_at ASC, p.id ASC`)
+    SELECT id, starts_at, ends_at, snapshot
+    FROM growth.membership_periods
+    WHERE account_id = ${accountId} AND ends_at > ${now.toISOString()}
+    ORDER BY starts_at ASC, id ASC`)
 
   return rows.map(row => {
-    const parsed = membershipPlanSchema.safeParse(row.snapshot)
-    if (parsed.success) {
-      return {
-        id: row.id,
-        tier: parsed.data.tier,
-        features: parsed.data.features,
-        periodMonths: parsed.data.period_months,
-        monthlyCredits: BigInt(parsed.data.quotas.monthly_credits),
-        concurrency: parsed.data.quotas.concurrency,
-        spaceQuotaBytes: BigInt(parsed.data.quotas.space_quota_bytes),
-        startsAt: toDate(row.starts_at),
-        endsAt: toDate(row.ends_at),
-      }
-    }
+    const snapshot = parseMembershipSnapshot(row.id, row.snapshot)
     return {
       id: row.id,
-      tier: row.tier_key,
-      features: featureListSchema.parse(row.features_json),
-      periodMonths: row.period_months !== null ? Number(row.period_months) : 1,
-      monthlyCredits: BigInt(row.monthly_credits),
-      concurrency: Number(row.concurrency),
-      spaceQuotaBytes: BigInt(row.space_quota_bytes),
+      tier: snapshot.tier,
+      features: snapshot.features,
+      periodMonths: snapshot.period_months,
+      monthlyCredits: BigInt(snapshot.quotas.monthly_credits),
+      concurrency: snapshot.quotas.concurrency,
+      spaceQuotaBytes: BigInt(snapshot.quotas.space_quota_bytes),
       startsAt: toDate(row.starts_at),
       endsAt: toDate(row.ends_at),
     }
@@ -155,22 +158,18 @@ async function loadAccountAddons(db: GrowthReader, accountId: string, now: Date)
     starts_at: Date | string
     ends_at: Date | string
     snapshot: unknown
-    product_key: string
-    space_quota_bytes: string
   }>(sql`
-    SELECT a.id, a.starts_at, a.ends_at, a.snapshot,
-           ap.product_key, ap.bytes::text AS space_quota_bytes
-    FROM growth.account_addons a
-    JOIN growth.addon_products ap ON ap.id = a.product_id
-    WHERE a.account_id = ${accountId} AND a.ends_at > ${now.toISOString()}
-    ORDER BY a.starts_at ASC, a.ends_at ASC, a.id ASC`)
+    SELECT id, starts_at, ends_at, snapshot
+    FROM growth.account_addons
+    WHERE account_id = ${accountId} AND ends_at > ${now.toISOString()}
+    ORDER BY starts_at ASC, ends_at ASC, id ASC`)
 
   return rows.map(row => {
-    const parsed = spaceAddonPlanSchema.safeParse(row.snapshot)
+    const snapshot = parseAddonSnapshot(row.id, row.snapshot)
     return {
       id: row.id,
-      productId: parsed.success ? parsed.data.product_id : row.product_key,
-      spaceQuotaBytes: BigInt(parsed.success ? parsed.data.space_quota_bytes : row.space_quota_bytes),
+      productId: snapshot.product_id,
+      spaceQuotaBytes: BigInt(snapshot.space_quota_bytes),
       startsAt: toDate(row.starts_at),
       endsAt: toDate(row.ends_at),
     }
@@ -183,17 +182,18 @@ async function loadAccountAddons(db: GrowthReader, accountId: string, now: Date)
  *
  * @param db Database client or active transaction.
  * @param accountId Target account UUID.
- * @param now Reference server timestamp (defaults to current time).
+ * @param now Reference server timestamp (defaults to PostgreSQL `clock_timestamp()`).
  * @returns Effective entitlements and `/v1/membership` view.
  */
 export async function readAccountEntitlements(
   db: GrowthReader,
   accountId: string,
-  now = new Date(),
+  now?: Date,
 ): Promise<ResolvedAccountEntitlements> {
-  const periods = await loadAccountPeriods(db, accountId, now)
-  const addons = await loadAccountAddons(db, accountId, now)
-  return resolveAccountEntitlements(now, periods, addons)
+  const resolvedNow = now ?? await readClockTimestamp(db)
+  const periods = await loadAccountPeriods(db, accountId, resolvedNow)
+  const addons = await loadAccountAddons(db, accountId, resolvedNow)
+  return resolveAccountEntitlements(resolvedNow, periods, addons)
 }
 
 /**
@@ -201,13 +201,13 @@ export async function readAccountEntitlements(
  *
  * @param db Database client or active transaction.
  * @param accountId Target account UUID.
- * @param now Reference server timestamp (defaults to current time).
+ * @param now Reference server timestamp (defaults to PostgreSQL `clock_timestamp()`).
  * @returns Validated `/v1/membership` view.
  */
 export async function readMembership(
   db: GrowthReader,
   accountId: string,
-  now = new Date(),
+  now?: Date,
 ): Promise<MembershipView> {
   return (await readAccountEntitlements(db, accountId, now)).membership
 }
@@ -215,41 +215,46 @@ export async function readMembership(
 /**
  * Locks `accountId` and checks whether purchasing `product` is valid at `now`,
  * rejecting cross-tier purchases with `409 HUA_ORDER_TIER_CONFLICT` before payment creation.
+ * Reads PostgreSQL `clock_timestamp()` after acquiring `lockGrowthAccount` when `now` is omitted;
+ * callers supplying `now` must obtain it after `lockGrowthAccount(tx, accountId)`.
  *
  * @param tx Active PostgreSQL transaction.
  * @param accountId Target account UUID.
  * @param product Target membership tier and duration.
- * @param now Reference server timestamp (defaults to current time).
+ * @param now Post-lock reference server timestamp (defaults to post-lock PostgreSQL `clock_timestamp()`).
  * @returns Planned period window.
  */
 export async function planAccountMembership(
   tx: GrowthTransaction,
   accountId: string,
   product: Pick<MembershipPlan, 'tier' | 'period_months'>,
-  now = new Date(),
+  now?: Date,
 ): Promise<PlannedMembershipPeriod> {
   await lockGrowthAccount(tx, accountId)
-  const periods = await loadAccountPeriods(tx, accountId, now)
-  return planMembershipPeriod(now, periods, product.tier, product.period_months)
+  const resolvedNow = now ?? await readClockTimestamp(tx)
+  const periods = await loadAccountPeriods(tx, accountId, resolvedNow)
+  return planMembershipPeriod(resolvedNow, periods, product.tier, product.period_months)
 }
 
 /**
  * Locks `accountId` and idempotently records a membership period for `input.source`.
+ * Reads PostgreSQL `clock_timestamp()` after acquiring `lockGrowthAccount` when `input.now` is omitted;
+ * callers supplying `input.now` must obtain it after `lockGrowthAccount(tx, input.accountId)`.
  * Replays return the original period window; foreign or altered product snapshots throw `HUA_PAYMENT_MISMATCH`.
  *
  * @param tx Active PostgreSQL transaction.
- * @param input Account, verified membership snapshot, provenance source, and optional clock.
+ * @param input Account, verified membership snapshot, provenance source, and optional post-lock clock.
  * @returns Created or replayed membership period record.
  */
 export async function grantMembershipPeriod(
   tx: GrowthTransaction,
   input: GrantMembershipInput,
 ): Promise<GrantedMembershipPeriod> {
-  const now = input.now ?? new Date()
   const product = membershipPlanSchema.parse(input.product)
   const { source, sourceId, orderId } = normalizeSource(input.source)
 
   await lockGrowthAccount(tx, input.accountId)
+  const now = input.now ?? await readClockTimestamp(tx)
 
   const [prior] = await tx.execute<{
     id: string
@@ -264,10 +269,11 @@ export async function grantMembershipPeriod(
     FOR UPDATE`)
 
   if (prior) {
-    const priorPlan = membershipPlanSchema.safeParse(prior.snapshot)
-    if (prior.account_id !== input.accountId
-      || !priorPlan.success
-      || JSON.stringify(priorPlan.data) !== JSON.stringify(product)) {
+    if (prior.account_id !== input.accountId) {
+      throw new GrowthError('HUA_PAYMENT_MISMATCH', 'Membership grant source does not match account or product snapshot')
+    }
+    const priorPlan = parseMembershipSnapshot(prior.id, prior.snapshot)
+    if (JSON.stringify(priorPlan) !== JSON.stringify(product)) {
       throw new GrowthError('HUA_PAYMENT_MISMATCH', 'Membership grant source does not match account or product snapshot')
     }
     const startsAt = toDate(prior.starts_at)
@@ -285,26 +291,27 @@ export async function grantMembershipPeriod(
 
   const [tierRow] = await tx.execute<{
     id: string
-    tier_key: string
-    features_json: unknown
-    monthly_credits: string
-    concurrency: number | string
-    space_quota_bytes: string
-    period_months: number | string
+    product: unknown
   }>(sql`
-    SELECT t.id, t.tier_key, t.features_json, t.monthly_credits::text AS monthly_credits,
-           t.concurrency, t.bytes::text AS space_quota_bytes, mp.period_months
+    SELECT t.id, jsonb_build_object(
+      'kind', 'membership', 'product_id', mp.product_key, 'version', mp.version::text,
+      'price_minor', mp.price_minor::text, 'currency', mp.currency, 'method_ids', mp.method_ids,
+      'period_months', mp.period_months, 'tier', t.tier_key, 'features', t.features_json,
+      'quotas', jsonb_build_object(
+        'monthly_credits', t.monthly_credits::text,
+        'concurrency', t.concurrency,
+        'space_quota_bytes', t.bytes::text
+      )
+    ) AS product
     FROM growth.membership_tiers t
     JOIN growth.membership_plans mp USING (product_key, version)
     WHERE t.product_key = ${product.product_id} AND t.version = ${product.version}`)
 
-  if (!tierRow
-    || tierRow.tier_key !== product.tier
-    || Number(tierRow.period_months) !== product.period_months
-    || tierRow.monthly_credits !== product.quotas.monthly_credits
-    || Number(tierRow.concurrency) !== product.quotas.concurrency
-    || tierRow.space_quota_bytes !== product.quotas.space_quota_bytes
-    || JSON.stringify(featureListSchema.parse(tierRow.features_json)) !== JSON.stringify(product.features)) {
+  if (!tierRow) {
+    throw new GrowthError('HUA_PAYMENT_MISMATCH', 'Membership product snapshot does not match configured version')
+  }
+  const configured = membershipPlanSchema.parse(tierRow.product)
+  if (JSON.stringify(configured) !== JSON.stringify(product)) {
     throw new GrowthError('HUA_PAYMENT_MISMATCH', 'Membership product snapshot does not match configured version')
   }
 
@@ -323,21 +330,23 @@ export async function grantMembershipPeriod(
 
 /**
  * Locks `accountId` and idempotently records an overlapping space add-on grant starting at `now`.
+ * Reads PostgreSQL `clock_timestamp()` after acquiring `lockGrowthAccount` when `input.now` is omitted;
+ * callers supplying `input.now` must obtain it after `lockGrowthAccount(tx, input.accountId)`.
  * Replays return the original add-on window; foreign or altered snapshots throw `HUA_PAYMENT_MISMATCH`.
  *
  * @param tx Active PostgreSQL transaction.
- * @param input Account, verified add-on snapshot, provenance source, and optional clock.
+ * @param input Account, verified add-on snapshot, provenance source, and optional post-lock clock.
  * @returns Created or replayed add-on grant record.
  */
 export async function grantAccountAddon(
   tx: GrowthTransaction,
   input: GrantAddonInput,
 ): Promise<GrantedAccountAddon> {
-  const now = input.now ?? new Date()
   const product = spaceAddonPlanSchema.parse(input.product)
   const { source, sourceId, orderId } = normalizeSource(input.source)
 
   await lockGrowthAccount(tx, input.accountId)
+  const now = input.now ?? await readClockTimestamp(tx)
 
   const [prior] = await tx.execute<{
     id: string
@@ -352,10 +361,11 @@ export async function grantAccountAddon(
     FOR UPDATE`)
 
   if (prior) {
-    const priorAddon = spaceAddonPlanSchema.safeParse(prior.snapshot)
-    if (prior.account_id !== input.accountId
-      || !priorAddon.success
-      || JSON.stringify(priorAddon.data) !== JSON.stringify(product)) {
+    if (prior.account_id !== input.accountId) {
+      throw new GrowthError('HUA_PAYMENT_MISMATCH', 'Add-on grant source does not match account or product snapshot')
+    }
+    const priorAddon = parseAddonSnapshot(prior.id, prior.snapshot)
+    if (JSON.stringify(priorAddon) !== JSON.stringify(product)) {
       throw new GrowthError('HUA_PAYMENT_MISMATCH', 'Add-on grant source does not match account or product snapshot')
     }
     return {
@@ -369,16 +379,21 @@ export async function grantAccountAddon(
 
   const [addonRow] = await tx.execute<{
     id: string
-    period_months: number | string
-    space_quota_bytes: string
+    product: unknown
   }>(sql`
-    SELECT id, period_months, bytes::text AS space_quota_bytes
+    SELECT id, jsonb_build_object(
+      'kind', 'space_addon', 'product_id', product_key, 'version', version::text,
+      'price_minor', price_minor::text, 'currency', currency, 'method_ids', method_ids,
+      'period_months', period_months, 'space_quota_bytes', bytes::text
+    ) AS product
     FROM growth.addon_products
     WHERE product_key = ${product.product_id} AND version = ${product.version}`)
 
-  if (!addonRow
-    || Number(addonRow.period_months) !== product.period_months
-    || addonRow.space_quota_bytes !== product.space_quota_bytes) {
+  if (!addonRow) {
+    throw new GrowthError('HUA_PAYMENT_MISMATCH', 'Add-on product snapshot does not match configured version')
+  }
+  const configured = spaceAddonPlanSchema.parse(addonRow.product)
+  if (JSON.stringify(configured) !== JSON.stringify(product)) {
     throw new GrowthError('HUA_PAYMENT_MISMATCH', 'Add-on product snapshot does not match configured version')
   }
 
@@ -408,32 +423,32 @@ export async function grantAccountAddon(
  * @param db Database client or active billing/growth transaction.
  * @param accountId Target account UUID.
  * @param source Monthly grant reference (`periodId` and 1-based `month`).
- * @param now Reference server timestamp (defaults to current time).
+ * @param now Reference server timestamp (defaults to PostgreSQL `clock_timestamp()`).
  * @returns Verified membership snapshot when due, or `null` otherwise.
  */
 export async function dueMembership(
   db: GrowthReader,
   accountId: string,
   source: Extract<GrantSource, { kind: 'monthly' }>,
-  now = new Date(),
+  now?: Date,
 ): Promise<MembershipPlan | null> {
   if (!Number.isSafeInteger(source.month) || source.month < 1) return null
   const [row] = await db.execute<{
     starts_at: Date | string
     ends_at: Date | string
     snapshot: unknown
+    db_now: Date | string
   }>(sql`
-    SELECT starts_at, ends_at, snapshot
+    SELECT starts_at, ends_at, snapshot, clock_timestamp() AS db_now
     FROM growth.membership_periods
     WHERE id = ${source.periodId} AND account_id = ${accountId}`)
   if (!row) return null
 
-  const parsed = membershipPlanSchema.safeParse(row.snapshot)
-  if (!parsed.success) return null
-
+  const snapshot = parseMembershipSnapshot(source.periodId, row.snapshot)
+  const resolvedNow = now ?? toDate(row.db_now)
   const startsAt = toDate(row.starts_at)
   const endsAt = toDate(row.ends_at)
-  const dueAt = periodGrantAt(startsAt, parsed.data.period_months, source.month)
-  if (!dueAt || dueAt.getTime() > now.getTime() || dueAt.getTime() >= endsAt.getTime()) return null
-  return parsed.data
+  const dueAt = periodGrantAt(startsAt, snapshot.period_months, source.month)
+  if (!dueAt || dueAt.getTime() > resolvedNow.getTime() || dueAt.getTime() >= endsAt.getTime()) return null
+  return snapshot
 }
