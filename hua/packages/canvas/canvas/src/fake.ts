@@ -10,6 +10,7 @@ import { newNodeId, type CanvasId, type NodeId } from '@hua/ids'
 import { CanvasError } from './error.ts'
 import type { CanvasMeta, CanvasOrigin, InsertPlanInput, PlanCanvasService, PlanOrigin } from './index.ts'
 import { mapPlanInputs } from './plan-inputs.ts'
+import { findSection } from './sections.ts'
 
 /** 在计划调用之间模拟用户操作和已经成功的输出。 */
 export interface FakePlanCanvas extends PlanCanvasService {
@@ -120,8 +121,9 @@ function project(graph: PlanGraph, previous: Map<string, Projection>, previousEd
     const groupId = group ? previous.get(groupKey)?.node.id ?? newNodeId() : undefined
 
     function put(key: string, id: NodeId, data: NodeData, parentId?: NodeId): Projection {
-      const { position = { x: rows.size * 320, y: 0 }, size } = previous.get(key)?.node.frame ?? {}
-      const frame = { position, ...(size && { size }), ...(parentId && { parentId }) }
+      const { position = { x: rows.size * 320, y: 0 }, size, parentId: kept } = previous.get(key)?.node.frame ?? {}
+      const parent = parentId ?? kept
+      const frame = { position, ...(size && { size }), ...(parent && { parentId: parent }) }
       const row: Projection = {
         node: { id, frame, data, createdBy: 'plan' }, documentId: identity.documentId, inputFingerprint,
       }
@@ -161,12 +163,13 @@ function nodesChanged(previous: ReadonlyMap<string, Projection>, next: ReadonlyM
 export function createFakePlanCanvas(owner: Owner): FakePlanCanvas {
   let rows = new Map<string, Projection>()
   let edges = new Map<string, CanvasEdge>()
+  const sections: CanvasNode[] = []
   let seq = 0
   const origins: PlanOrigin[] = []
 
   function read(id: CanvasId) {
     if (id !== owner.id) throw new CanvasError('Canvas not found', 'HUA_CANVAS_NOT_FOUND')
-    return structuredClone({ id, seq, nodes: [...rows.values()].map(row => row.node), edges: [...edges.values()] })
+    return structuredClone({ id, seq, nodes: [...[...rows.values()].map(row => row.node), ...sections], edges: [...edges.values()] })
   }
 
   function fingerprint(id: CanvasId): string {
@@ -181,13 +184,29 @@ export function createFakePlanCanvas(owner: Owner): FakePlanCanvas {
     insertPlan(id, input, origin) {
       const graph = checkPlan(owner, id, input, origin, () => fingerprint(id))
       const next = project(graph, rows, edges)
+      let holder = input.section && findSection(sections, input.section.target)[0]
+      const roots = [...next.rows].filter(([key, { node }]) => !rows.has(key) && !node.frame.parentId)
+      if (input.section && roots.length) {
+        const { target: section, title } = input.section
+        if (!holder) {
+          holder = {
+            id: newNodeId(), createdBy: 'plan', frame: { position: { x: 0, y: 0 } },
+            data: { nodeType: 'node_group', title, config: { section } },
+          }
+          sections.push(holder)
+        }
+        for (const [, { node }] of roots) node.frame.parentId = holder.id
+      }
       if (nodesChanged(rows, next.rows) || !isDeepStrictEqual(edges, next.edges)) {
         rows = next.rows
         edges = next.edges
         seq++
         origins.push({ ...origin })
       }
-      return { canvasId: id, seq, items: next.items, orphanNodeIds: next.orphanNodeIds }
+      return {
+        canvasId: id, seq, items: next.items, orphanNodeIds: next.orphanNodeIds,
+        ...(holder && { sectionNodeId: holder.id }),
+      }
     },
     editNode(id, edit) {
       const row = [...rows.values()].find(entry => entry.node.id === id)

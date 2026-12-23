@@ -73,7 +73,8 @@ function renderApplySummary(runId: string, receipt: ApplyReceipt, skipped?: Plan
         }
       }
       const orphans = skipped?.orphanNodeIds.length ?? receipt.result.orphanNodeIds.length
-      return `已插入计划到画布 ${receipt.result.canvasId}（seq ${receipt.result.seq}）：${receipt.result.items.length} 镜，新建 ${created}、更新 ${updated}、跳过 ${skippedCount}，孤儿节点 ${orphans}。`
+      const section = receipt.result.sectionNodeId ? `，分镜视频分区 ${receipt.result.sectionNodeId}` : ''
+      return `已插入计划到画布 ${receipt.result.canvasId}（seq ${receipt.result.seq}${section}）：${receipt.result.items.length} 镜，新建 ${created}、更新 ${updated}、跳过 ${skippedCount}，孤儿节点 ${orphans}。`
     }
     default:
       return assertNever(receipt)
@@ -146,7 +147,7 @@ function registerCompile(ctx: Context): void {
       locale: { type: 'string', required: true, enum: ['zh-Hans', 'en'] },
       intent: {
         type: 'object', required: true, additionalProperties: true,
-        description: '提供 storyboard {documentId, version}、shotIds、assets、video {model, params}，可选 firstFrame、style、uploads。',
+        description: '提供 storyboard {documentId, version}、shotIds、assets、video {model, params}，可选 firstFrame、style、uploads、episodeId {scriptId, episode}。剧本分集的镜头须带 episodeId（取自 playbook_handoff），插入时新节点会落入该集的分镜视频分区。',
       },
     },
     hua: { sideEffect: 'draft', kind: 'instant', requires: ['canvas', 'chains', 'chainPreview'], produces: ['chain-run'] },
@@ -212,7 +213,7 @@ function registerRun(ctx: Context): void {
         type: 'object',
         required: true,
         additionalProperties: true,
-        description: '该链所需的业务输入（不含作用域、审批或发起人）。',
+        description: '该链所需的业务输入（不含作用域、审批或发起人）。shots_compile 可带 episodeId {scriptId, episode}，插入时新节点落入该集的分镜视频分区。',
       },
     },
     hua: {

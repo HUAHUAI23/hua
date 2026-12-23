@@ -23,6 +23,8 @@ Linux 使用工作区的 Electron 二进制和已构建的主进程、Host、Web
 
 新用例使用 `*.electron.ts` 文件。用 `withApp(async ({ openCanvas, reopenCanvas, chat, waitForNode, approveSpend, rejectSpend, openAssetsBoard, openDocumentsPanel, editDocument, selectNodeVersion, restart }) => { ... })` 启动独立应用。`openCanvas()` 从侧栏进入并新建画布，`reopenCanvas()` 重启后从画布列表重新打开已有画布，`chat(text)` 发送画布首条消息，`waitForNode(text)` 返回包含指定文字的可见节点，`approveSpend()` / `rejectSpend()` 处理费用审批条，`openAssetsBoard()` 打开故事资产板，`openDocumentsPanel()` / `selectDocument()` / `editDocument()` 打开并编辑保存文档，`listNodeVersions()` / `selectNodeVersion()` 切换生成节点的生效版本，`restart()` 关闭当前 Electron 实例并用同一 `home` 与本地回环 mock 服务重新启动应用。回调还可读取 `page`、临时目录 `home` 和图片请求数组 `requests`。退出时关闭应用与服务器并清理目录。
 
+`withApp(..., { asyncProviders: {}, playbooks: true })` 额外挂载 `playbook-plugin.mjs`。产品 Host 尚未提供剧本工作台服务，该插件挂载 `@hua/playbooks` 的控制器与 SQLite 服务，步骤写作一律拒绝。`prepareEpisode()` 在当前画布作用域创建两集作品和第 1 集分镜，返回对应 ID。
+
 M2 无外网回放夹具位于 `hua/e2e/fixtures/`：
 - `three-shot-llm.ts`：「三镜头短片」全流程脚本化 Anthropic Messages SSE 回放服务（`createThreeShotLlmServer`、`createScriptedLlmServer`）；
 - `three-shot-video-chain.ts`：通过 `CanvasService.apply` 准备三镜头 `video_generation` 节点与 `firstFrame` / `continuation` 连线的夹具（`prepareThreeShotVideoChain`）；

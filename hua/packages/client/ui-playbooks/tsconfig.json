@@ -24,8 +24,10 @@
     { "path": "../../content/chains" },
     { "path": "../../content/documents" },
     { "path": "../../content/playbooks" },
+    { "path": "../../foundation/contracts" },
     { "path": "../../foundation/ids" },
     { "path": "../ui-documents" },
+    { "path": "../ui-layout" },
     { "path": "../ui-layout-host" }
   ]
 }

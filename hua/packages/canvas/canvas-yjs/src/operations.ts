@@ -1,5 +1,5 @@
 /** Host operation staging. Only the final projection reaches the Yjs writer. */
-import { CanvasError, collectSectionMemberIds, type CanvasOp, type CanvasOrigin, type CanvasSnapshot } from '@hua/canvas'
+import { CanvasError, collectSectionMemberIds, findSection, type CanvasOp, type CanvasOrigin, type CanvasSnapshot } from '@hua/canvas'
 import {
   CanvasSectionSchema, EdgeInitSchema, NodeFrameSchema, NodeIdSchema, NodeInitSchema, NodePatchSchema, NodeTitleSchema,
   type CanvasEdge, type CanvasNode, type NodeData, type NodeFrame, type NodeInit, type NodePatch,
@@ -210,11 +210,7 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
         if (!parsed.success) throw invalidOperation('Canvas section is invalid', parsed.error)
         const section = parsed.data
         const current = [...nodes.values()]
-        const matches = current.filter(({ data }) => {
-          const stored = data.nodeType === 'node_group' && data.config?.section
-          return stored && stored.kind === section.kind && stored.episodeId.scriptId === section.episodeId.scriptId
-            && stored.episodeId.episode === section.episodeId.episode
-        })
+        const matches = findSection(current, section)
         if (matches.length === 1 && matches[0]) {
           register(op.tempId, matches[0].id)
           break

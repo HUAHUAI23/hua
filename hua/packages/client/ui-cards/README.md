@@ -10,7 +10,7 @@ Web 插件在 `tool.call.toolview` 注册 `canvas_add_nodes`、`canvas_update_no
 
 流程运行进度卡（`hua.flow.run.v1`，对应 `flow_run`）通过 `CardTasksRemote` 的 `getFlowRun` / `watchFlowRun` / `cancelFlowRun` 读取并订阅持久流程运行快照。同一 `runId` 仅渲染一张卡，按时间戳与状态单调推进合并乱序和重复事件；展示完成/失败/跳过计数、各节点状态与错误摘要，提供定位到画布节点（或流程组）与运行中取消入口。
 
-点击定位时先用 `hasNode` 验证目标，失败时留在当前对话并提示。成功后通过 Cordis 事件 `hua/canvas/navigate` 传递 `canvasId` 与 `nodeId`，由布局打开画布并让 React Flow 居中选中节点。
+点击定位时先用 `hasNode` 验证目标，失败时留在当前对话并提示。成功后通过 Cordis 事件 `hua/canvas/navigate` 传递 `canvasId` 与 `nodeId`，由布局打开画布并让 React Flow 居中选中节点。`canvas_add_nodes` 结果和计划回执带 `sectionNodeId` 时，卡片先列出「本集分区」的定位入口，再列各节点。旧记录没有此字段时不显示。
 
 故事资产变更卡（`hua.asset.changed.v1`，对应 `asset_upsert`、`asset_attach_image`）与文档变更卡（`hua.document.changed.v1`，对应 `doc_create`、`doc_save`）通过 `CardTasksRemote` 的 `getAsset` / `getDocument` 只读查询最新元信息与同源缩略图 URL。故事资产卡展示名称、类型、`@ref`、缩略图摘要及「打开资产板定位」动作，点击前先向 Host 校验资产是否存在，成功后发出 `hua/assets/navigate` 并切换至 `hua-assets` 面板；文档卡展示标题、类型、版本号变更摘要、上游依据数量及「在编辑器打开」动作，校验通过后发出 `hua/documents/navigate` 并切换至 `hua-documents` 面板。目标已删除时留在当前对话并优雅显示不可定位提示，未知版本或非法元数据回退通用工具结果。
 
