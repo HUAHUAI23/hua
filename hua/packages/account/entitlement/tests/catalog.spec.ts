@@ -37,8 +37,8 @@ function signManifest(
   content: string,
   signer: { kid: string; privateKey: ReturnType<typeof generateKeyPairSync>['privateKey'] },
   overrides: Record<string, unknown> = {},
-): { manifest: Record<string, unknown>; bytes: Uint8Array } {
-  const bytes = Buffer.from(content, 'utf8')
+): { manifest: Record<string, unknown>; bytes: Uint8Array<ArrayBuffer> } {
+  const bytes = new TextEncoder().encode(content)
   const unsigned: Record<string, unknown> = {
     kind,
     version,
@@ -76,7 +76,11 @@ async function setup(options: {
   const calls: Array<{ url: string; headers: Headers; redirect?: RequestRedirect }> = []
   const fetchImpl: typeof fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-    calls.push({ url, headers: new Headers(init?.headers), redirect: init?.redirect })
+    calls.push({
+      url,
+      headers: new Headers(init?.headers),
+      ...(init?.redirect !== undefined ? { redirect: init.redirect } : {}),
+    })
     if (options.fetchHandler) return options.fetchHandler(url, init)
     return Response.json({ items: [] })
   })
@@ -93,9 +97,9 @@ async function setup(options: {
       keysFor: env => env === API_BASE_URL ? keys : new Map(),
       fetchImpl,
       now: () => now,
-      maxArtifactBytes: options.maxArtifactBytes,
-      pollIntervalMs: options.pollIntervalMs,
-      validateArtifact: options.validateArtifact,
+      ...(options.maxArtifactBytes !== undefined ? { maxArtifactBytes: options.maxArtifactBytes } : {}),
+      ...(options.pollIntervalMs !== undefined ? { pollIntervalMs: options.pollIntervalMs } : {}),
+      ...(options.validateArtifact !== undefined ? { validateArtifact: options.validateArtifact } : {}),
     })
   }
 
@@ -140,7 +144,7 @@ it('verifies manifests using the Cloud API Ed25519 signing format and rejects ta
 })
 
 it('syncs models and pricing incrementally, omits Bearer auth, persists in cloud_cache, and reloads offline', async () => {
-  const artifacts = new Map<string, Uint8Array>()
+  const artifacts = new Map<string, Uint8Array<ArrayBuffer>>()
   let nextItems: Record<string, unknown>[] = []
   const env = await setup({
     fetchHandler: async url => {
@@ -171,6 +175,14 @@ it('syncs models and pricing incrementally, omits Bearer auth, persists in cloud
   expect(latestCall?.headers.get('X-Client-Platform')).toBe('linux')
   expect(latestCall?.headers.get('X-Client-Version')).toBe(CLIENT_VERSION)
   expect(latestCall?.redirect).toBe('error')
+
+  // Public artifact CDN downloads omit desktop identity headers and Bearer auth.
+  const artifactCall = env.calls.find(call => call.url.startsWith(CDN_ORIGIN))
+  expect(artifactCall?.headers.get('Authorization')).toBeNull()
+  expect(artifactCall?.headers.get('X-Hua-Device-Id')).toBeNull()
+  expect(artifactCall?.headers.get('X-Client-Platform')).toBeNull()
+  expect(artifactCall?.headers.get('X-Client-Version')).toBeNull()
+  expect(artifactCall?.redirect).toBe('error')
 
   // Stored as a single public catalog row with empty subject/account_id and nothing in cloud_outbox.
   const storedRows = env.rows()
@@ -221,7 +233,7 @@ it('syncs models and pricing incrementally, omits Bearer auth, persists in cloud
 })
 
 it('preserves previous trusted cache and cursor on older versions, duplicate kinds, bad signatures, bad digests, redirects, or partial batch failures', async () => {
-  const artifacts = new Map<string, Uint8Array | Response>()
+  const artifacts = new Map<string, Uint8Array<ArrayBuffer> | Response>()
   let nextItems: Record<string, unknown>[] = []
   const env = await setup({
     maxArtifactBytes: 64,
@@ -269,7 +281,7 @@ it('preserves previous trusted cache and cursor on older versions, duplicate kin
 
   // Partial batch: models v12 is valid, pricing v13 has a corrupted SHA-256 -> neither is committed!
   const p13BadHash = signManifest('pricing', '13', '{"v":13}', env.primary)
-  artifacts.set(String(p13BadHash.manifest.url), Buffer.from('{"v":99}', 'utf8'))
+  artifacts.set(String(p13BadHash.manifest.url), new TextEncoder().encode('{"v":99}'))
   await assertRejectedUnchanged([m12.manifest, p13BadHash.manifest])
 
   // Invalid signature.
@@ -279,7 +291,7 @@ it('preserves previous trusted cache and cursor on older versions, duplicate kin
 
   // Length mismatch (oversized body streamed past declared length).
   const m14Short = signManifest('models', '14', '{"v":14}', env.primary)
-  artifacts.set(String(m14Short.manifest.url), Buffer.from('{"v":14}EXTRA', 'utf8'))
+  artifacts.set(String(m14Short.manifest.url), new TextEncoder().encode('{"v":14}EXTRA'))
   await assertRejectedUnchanged([m14Short.manifest])
 
   // Artifact exceeding maxArtifactBytes.
@@ -292,14 +304,23 @@ it('preserves previous trusted cache and cursor on older versions, duplicate kin
   artifacts.set(String(m16BadJson.manifest.url), m16BadJson.bytes)
   await assertRejectedUnchanged([m16BadJson.manifest])
 
+  // Signed artifact with leading UTF-8 BOM must be rejected before commit so reload stays valid.
+  const m17Bom = signManifest('models', '17', '\uFEFF{"v":17}', env.primary)
+  artifacts.set(String(m17Bom.manifest.url), m17Bom.bytes)
+  await assertRejectedUnchanged([m17Bom.manifest])
+  const reloadedAfterBom = await env.createCache().load()
+  expect(reloadedAfterBom.error).toBeNull()
+  expect(reloadedAfterBom.entries.models?.data).toEqual({ v: 10 })
+  expect(reloadedAfterBom.entries.pricing?.data).toEqual({ v: 11 })
+
   // Redirect on artifact download.
-  const m17Redirect = signManifest('models', '17', '{"v":17}', env.primary)
-  artifacts.set(String(m17Redirect.manifest.url), new Response(null, { status: 302, headers: { Location: 'https://evil.example.test/x' } }))
-  await assertRejectedUnchanged([m17Redirect.manifest])
+  const m18Redirect = signManifest('models', '18', '{"v":18}', env.primary)
+  artifacts.set(String(m18Redirect.manifest.url), new Response(null, { status: 302, headers: { Location: 'https://evil.example.test/x' } }))
+  await assertRejectedUnchanged([m18Redirect.manifest])
 })
 
 it('keeps previous trusted cache when SQLite persistence fails and handles large int64 versions', async () => {
-  const artifacts = new Map<string, Uint8Array>()
+  const artifacts = new Map<string, Uint8Array<ArrayBuffer>>()
   let nextItems: Record<string, unknown>[] = []
   const env = await setup({
     fetchHandler: async url => {
@@ -327,7 +348,7 @@ it('keeps previous trusted cache when SQLite persistence fails and handles large
 })
 
 it('resets cursor to 0 when configured kinds expand without losing already verified entries', async () => {
-  const artifacts = new Map<string, Uint8Array>()
+  const artifacts = new Map<string, Uint8Array<ArrayBuffer>>()
   let nextItems: Record<string, unknown>[] = []
   const env = await setup({
     kinds: ['models'],
@@ -363,6 +384,99 @@ it('resets cursor to 0 when configured kinds expand without losing already verif
   expect(done.cursor).toBe('4')
   expect(done.entries.models?.data).toEqual({ m: 3 })
   expect(done.entries.pricing?.data).toEqual({ p: 4 })
+
+  // Switching kinds drops removed entries on commit so restart load remains valid.
+  const m10 = signManifest('models', '10', '{"m":10}', env.primary)
+  artifacts.set(String(m10.manifest.url), m10.bytes)
+  nextItems = [m10.manifest]
+  const modelsOnly = env.createCache(env.database, ['models'])
+  expect((await modelsOnly.load()).cursor).toBe('0')
+  expect((await modelsOnly.sync(new AbortController().signal)).cursor).toBe('10')
+
+  const pricingOnly = env.createCache(env.database, ['pricing'])
+  expect((await pricingOnly.load()).cursor).toBe('0')
+  const p4New = signManifest('pricing', '4', '{"p":4}', env.primary)
+  artifacts.set(String(p4New.manifest.url), p4New.bytes)
+  nextItems = [p4New.manifest]
+  const switched = await pricingOnly.sync(new AbortController().signal)
+  expect(switched.error).toBeNull()
+  expect(switched.cursor).toBe('4')
+  expect(switched.entries.models).toBeUndefined()
+  expect(switched.entries.pricing?.data).toEqual({ p: 4 })
+
+  const reloaded = await env.createCache(env.database, ['pricing']).load()
+  expect(reloaded.error).toBeNull()
+  expect(reloaded.cursor).toBe('4')
+  expect(reloaded.entries.models).toBeUndefined()
+  expect(reloaded.entries.pricing?.data).toEqual({ p: 4 })
+})
+
+it('does not let older signed versions overwrite disk when syncing before load or after a failed read', async () => {
+  const artifacts = new Map<string, Uint8Array<ArrayBuffer>>()
+  let nextItems: Record<string, unknown>[] = []
+  const env = await setup({
+    kinds: ['models'],
+    fetchHandler: async url => {
+      if (url.includes('/v1/catalog/latest')) return Response.json({ items: nextItems })
+      return new Response(artifacts.get(url) ?? '')
+    },
+  })
+
+  // Seed models v10 on disk.
+  const m10 = signManifest('models', '10', '{"v":10}', env.primary)
+  const m9 = signManifest('models', '9', '{"v":9}', env.primary)
+  artifacts.set(String(m10.manifest.url), m10.bytes)
+  artifacts.set(String(m9.manifest.url), m9.bytes)
+  nextItems = [m10.manifest]
+  expect((await env.cache.sync(new AbortController().signal)).cursor).toBe('10')
+  const baselineRows = env.rows()
+
+  // Case 1: New instance calls sync() without calling load() first.
+  nextItems = [m9.manifest]
+  const unloaded = env.createCache(env.database, ['models'])
+  const rejectedUnloaded = await unloaded.sync(new AbortController().signal)
+  expect(rejectedUnloaded.error).toBe('HUA_CATALOG_INVALID')
+  expect(rejectedUnloaded.cursor).toBe('10')
+  expect(rejectedUnloaded.entries.models?.data).toEqual({ v: 10 })
+  expect(env.rows()).toEqual(baselineRows)
+
+  // Case 2: start() encounters a transient disk read failure (e.g. SQLITE_BUSY).
+  const originalRead = env.database.read.bind(env.database)
+  let failOnce = true
+  const readSpy = vi.spyOn(env.database, 'read').mockImplementation((...args) => {
+    if (failOnce) {
+      failOnce = false
+      throw new Error('SQLITE_BUSY')
+    }
+    return originalRead(...args)
+  })
+  const callsBeforeStart = env.calls.length
+  vi.useFakeTimers()
+  try {
+    const busyCache = env.createCache(env.database, ['models'])
+    const dispose = busyCache.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(busyCache.getState().error).toBe('HUA_CATALOG_CACHE_UNAVAILABLE')
+    expect(env.calls.length).toBe(callsBeforeStart)
+    expect(env.rows()).toEqual(baselineRows)
+    dispose()
+  } finally {
+    vi.useRealTimers()
+    readSpy.mockRestore()
+  }
+
+  // Subsequent sync after the transient failure clears reloads v10 and rejects v9.
+  const recovered = env.createCache(env.database, ['models'])
+  const recoveredResult = await recovered.sync(new AbortController().signal)
+  expect(recoveredResult.error).toBe('HUA_CATALOG_INVALID')
+  expect(recoveredResult.cursor).toBe('10')
+  expect(env.rows()).toEqual(baselineRows)
+
+  // Case 3: Persistent manifest response over size limit is rejected before JSON parse.
+  nextItems = [{ kind: 'models', padding: 'x'.repeat(1024 * 1024 + 10) }]
+  const oversizedManifest = await env.createCache(env.database, ['models']).sync(new AbortController().signal)
+  expect(oversizedManifest.error).toBe('HUA_CATALOG_INVALID')
+  expect(env.rows()).toEqual(baselineRows)
 })
 
 it('coalesces concurrent syncs, isolates caller cancellation, validates custom artifact schemas, and polls periodically', async () => {
@@ -395,7 +509,7 @@ it('coalesces concurrent syncs, isolates caller cancellation, validates custom a
   expect(latestCalls).toBe(1)
 
   // Invalid model artifact schema is rejected during sync without advancing cursor.
-  const artifacts = new Map<string, Uint8Array>()
+  const artifacts = new Map<string, Uint8Array<ArrayBuffer>>()
   let latestItems: Record<string, unknown>[] = []
   const schemaEnv = await setup({
     validateArtifact: (kind, data) => kind !== 'models' || (typeof data === 'object' && data !== null && 'models' in data),

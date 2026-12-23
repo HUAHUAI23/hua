@@ -20,6 +20,7 @@ const UNAVAILABLE: CatalogErrorCode = 'HUA_CATALOG_UNAVAILABLE'
 const CACHE_UNAVAILABLE: CatalogErrorCode = 'HUA_CATALOG_CACHE_UNAVAILABLE'
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 const DEFAULT_MAX_ARTIFACT_BYTES = 10 * 1024 * 1024
+const MAX_MANIFEST_RESPONSE_BYTES = 1 * 1024 * 1024
 const DEFAULT_REQUEST_TIMEOUT_MS = 10_000
 const DEFAULT_POLL_INTERVAL_MS = 6 * 60 * 60 * 1000
 const MAX_TIMER_MS = 2_147_483_647
@@ -214,12 +215,13 @@ export class CatalogCache {
   private entries: Partial<Record<CatalogKind, VerifiedCatalogEntry>> = {}
   private storedEntries: Partial<Record<CatalogKind, StoredCatalogEntry>> = {}
   private error: CatalogErrorCode | null = null
+  private diskLoaded = false
+  private diskPayload: string | null = null
   private loadRevision = 0
   private loading: Promise<CatalogSnapshot> | null = null
   private pending: {
     promise: Promise<CatalogSnapshot>
     controller: AbortController
-    readers: number
   } | null = null
   private readonly listeners = new Set<() => void>()
   private lifecycle = new AbortController()
@@ -317,24 +319,14 @@ export class CatalogCache {
   async sync(signal: AbortSignal): Promise<CatalogSnapshot> {
     signal.throwIfAborted()
     if (this.disposed) return this.getState()
-    if (this.loading) {
-      await waitWithSignal(this.loading, signal)
-      signal.throwIfAborted()
-    }
     if (!this.pending) {
       const controller = new AbortController()
       const combined = AbortSignal.any([controller.signal, this.lifecycle.signal])
       const promise = this.runSync(combined, controller)
-      this.pending = { promise, controller, readers: 0 }
+      this.pending = { promise, controller }
       this.notify()
     }
-    const pending = this.pending
-    pending.readers++
-    try {
-      return await waitWithSignal(pending.promise, signal)
-    } finally {
-      pending.readers--
-    }
+    return waitWithSignal(this.pending.promise, signal)
   }
 
   /**
@@ -351,7 +343,9 @@ export class CatalogCache {
         // Sync records non-abort failures in snapshot state; lifecycle abort stops polling cleanly.
       })
     }
-    void this.load().then(run)
+    void this.load().then(() => {
+      if (this.diskLoaded) run()
+    })
     if (this.timer === null) {
       this.timer = setInterval(run, this.pollIntervalMs)
       this.timer.unref()
@@ -378,15 +372,27 @@ export class CatalogCache {
         [this.environment],
       ))
     } catch (_readError) {
-      if (revision === this.loadRevision && !this.disposed) {
+      if (!this.isInactiveLoad(revision)) {
         this.error = CACHE_UNAVAILABLE
         this.notify()
       }
       return this.getState()
     }
-    if (!row || revision !== this.loadRevision || this.disposed) return this.getState()
+    if (this.isInactiveLoad(revision)) return this.getState()
+    if (!row) {
+      this.diskLoaded = true
+      this.diskPayload = null
+      if (this.error === CACHE_UNAVAILABLE) {
+        this.error = null
+        this.notify()
+      }
+      return this.getState()
+    }
+    const rawPayload = typeof row.payload === 'string' ? row.payload : null
     const parsed = parseStoredPayload(row.payload)
     if (!parsed) {
+      this.diskLoaded = true
+      this.diskPayload = rawPayload
       this.error = INVALID
       this.notify()
       return this.getState()
@@ -419,12 +425,16 @@ export class CatalogCache {
     }
     if (this.isInactiveLoad(revision)) return this.getState()
     if (corrupted) {
+      this.diskLoaded = true
+      this.diskPayload = rawPayload
       this.error = INVALID
       this.notify()
       return this.getState()
     }
     const storedKindsKey = [...new Set(parsed.kinds)].sort().join(',')
     const kindsMatch = storedKindsKey === this.kindsKey
+    this.diskLoaded = true
+    this.diskPayload = rawPayload
     this.entries = verified
     this.storedEntries = stored
     this.cursor = kindsMatch ? parsed.cursor : '0'
@@ -447,19 +457,26 @@ export class CatalogCache {
   }
 
   private async runSync(signal: AbortSignal, controller: AbortController): Promise<CatalogSnapshot> {
-    const startCursor = this.cursor
-    const startMatchesKinds = this.cursorMatchesKinds
-    const startEntries = { ...this.entries }
-    const startStored = { ...this.storedEntries }
     const finish = (): CatalogSnapshot => {
       this.finishPending(controller)
       return this.getState()
     }
     try {
+      if (!this.diskLoaded || this.loading) {
+        await waitWithSignal(this.load(), signal)
+        signal.throwIfAborted()
+        if (!this.diskLoaded) return finish()
+      }
+      if (this.disposed) return finish()
+      const startCursor = this.cursor
+      const startMatchesKinds = this.cursorMatchesKinds
+      const startPayload = this.diskPayload
+      const startEntries = { ...this.entries }
+      const startStored = { ...this.storedEntries }
       const url = new URL('/v1/catalog/latest', this.apiBaseUrl)
       url.searchParams.set('kinds', this.kindsKey)
       url.searchParams.set('since', startCursor)
-      const response = await this.fetchWithTimeout(url.toString(), signal)
+      const response = await this.fetchWithTimeout(url.toString(), signal, true)
       if (isRedirect(response)) {
         discardBody(response)
         throw new CatalogFailure(INVALID, 'Unexpected catalog redirect')
@@ -468,12 +485,12 @@ export class CatalogCache {
         discardBody(response)
         throw new CatalogFailure(UNAVAILABLE, `Catalog service returned ${response.status}`)
       }
-      const rawBody = await readJsonResponse(response, UNAVAILABLE, INVALID)
+      const rawBody = await readJsonResponse(response, signal, MAX_MANIFEST_RESPONSE_BYTES, UNAVAILABLE, INVALID)
       if (!isRecord(rawBody) || !Array.isArray(rawBody.items)) {
         throw new CatalogFailure(INVALID, 'Invalid catalog response payload')
       }
       if (rawBody.items.length === 0) {
-        if (!this.disposed && !signal.aborted && this.pending?.controller === controller) {
+        if (!signal.aborted && this.pending?.controller === controller) {
           this.error = null
         }
         return finish()
@@ -514,8 +531,16 @@ export class CatalogCache {
       }
 
       signal.throwIfAborted()
-      const nextEntries: Partial<Record<CatalogKind, VerifiedCatalogEntry>> = { ...startEntries }
-      const nextStored: Partial<Record<CatalogKind, StoredCatalogEntry>> = { ...startStored }
+      const nextEntries: Partial<Record<CatalogKind, VerifiedCatalogEntry>> = {}
+      const nextStored: Partial<Record<CatalogKind, StoredCatalogEntry>> = {}
+      for (const [kindKey, entry] of Object.entries(startEntries)) {
+        if (!isCatalogKind(kindKey) || !this.kindSet.has(kindKey)) continue
+        const storedEntry = startStored[kindKey]
+        if (!storedEntry) continue
+        if (!startMatchesKinds && BigInt(entry.manifest.version) > maxVersion) continue
+        nextEntries[kindKey] = entry
+        nextStored[kindKey] = storedEntry
+      }
       for (const { kind, entry, rawManifest } of stagedVerified) {
         nextEntries[kind] = entry
         nextStored[kind] = { manifest: rawManifest, content: entry.content }
@@ -527,19 +552,34 @@ export class CatalogCache {
         cursor: nextCursor,
         items: nextStored,
       }
+      const nextPayloadJson = JSON.stringify(payload)
       const now = this.now()
       try {
-        this.options.db.transaction(tx => tx.run(`
-          INSERT INTO cloud_cache (id, environment, subject, account_id, kind, payload, created_at, updated_at)
-          VALUES (?, ?, '', '', 'catalog', ?, ?, ?)
-          ON CONFLICT(environment, subject, account_id, kind)
-          DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at
-        `, [uuidv7(), this.environment, JSON.stringify(payload), now, now]))
+        this.options.db.transaction(tx => {
+          const current = tx.get(
+            `SELECT payload FROM cloud_cache WHERE environment = ? AND subject = '' AND account_id = '' AND kind = 'catalog'`,
+            [this.environment],
+          )
+          const currentPayload = typeof current?.payload === 'string' ? current.payload : null
+          if (currentPayload !== startPayload) {
+            this.diskLoaded = false
+            throw new CatalogFailure(CACHE_UNAVAILABLE, 'Catalog cache changed during sync')
+          }
+          tx.run(`
+            INSERT INTO cloud_cache (id, environment, subject, account_id, kind, payload, created_at, updated_at)
+            VALUES (?, ?, '', '', 'catalog', ?, ?, ?)
+            ON CONFLICT(environment, subject, account_id, kind)
+            DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at
+          `, [uuidv7(), this.environment, nextPayloadJson, now, now])
+        })
       } catch (error) {
+        if (error instanceof CatalogFailure) throw error
         throw new CatalogFailure(CACHE_UNAVAILABLE, 'Failed to persist catalog cache', { cause: error })
       }
       // Prevent any in-flight disk load started before this commit from overwriting fresher state.
       this.loadRevision++
+      this.diskLoaded = true
+      this.diskPayload = nextPayloadJson
       this.entries = nextEntries
       this.storedEntries = nextStored
       this.cursor = nextCursor
@@ -563,7 +603,7 @@ export class CatalogCache {
   private async downloadArtifact(manifest: CatalogManifest, signal: AbortSignal): Promise<VerifiedCatalogEntry> {
     const expectedLength = parseBoundedLength(manifest.length, this.maxArtifactBytes)
     if (expectedLength === null) throw new CatalogFailure(INVALID, 'Catalog artifact exceeds size limit')
-    const response = await this.fetchWithTimeout(manifest.url, signal)
+    const response = await this.fetchWithTimeout(manifest.url, signal, false)
     if (isRedirect(response)) {
       discardBody(response)
       throw new CatalogFailure(INVALID, 'Unexpected catalog artifact redirect')
@@ -572,35 +612,28 @@ export class CatalogCache {
       discardBody(response)
       throw new CatalogFailure(UNAVAILABLE, `Catalog artifact returned ${response.status}`)
     }
-    const bytes = await readBoundedBytes(response, expectedLength, signal)
-    const hash = createHash('sha256').update(bytes).digest('hex')
-    if (hash !== manifest.sha256) throw new CatalogFailure(INVALID, 'Catalog artifact digest mismatch')
+    const bytes = await readResponseBytes(response, expectedLength, true, signal, UNAVAILABLE)
     let content: string
     try {
-      content = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+      content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
     } catch (error) {
       throw new CatalogFailure(INVALID, 'Catalog artifact is not valid UTF-8', { cause: error })
     }
-    let data: unknown
-    try {
-      data = JSON.parse(content)
-    } catch (error) {
-      throw new CatalogFailure(INVALID, 'Catalog artifact is not valid JSON', { cause: error })
-    }
-    if (this.options.validateArtifact && !this.options.validateArtifact(manifest.kind, data)) {
-      throw new CatalogFailure(INVALID, 'Catalog artifact failed schema validation')
-    }
-    return Object.freeze({ manifest, content, data })
+    const entry = verifyCatalogArtifactText(content, manifest, this.maxArtifactBytes, this.options.validateArtifact)
+    if (!entry) throw new CatalogFailure(INVALID, 'Catalog artifact failed verification')
+    return entry
   }
 
-  private async fetchWithTimeout(url: string, signal: AbortSignal): Promise<Response> {
+  private async fetchWithTimeout(url: string, signal: AbortSignal, includeClientHeaders: boolean): Promise<Response> {
     const timeout = AbortSignal.timeout(this.requestTimeoutMs)
     const requestSignal = AbortSignal.any([signal, timeout])
-    const headers = new Headers({
-      'X-Hua-Device-Id': this.options.deviceId,
-      'X-Client-Platform': this.clientPlatform,
-      'X-Client-Version': this.options.clientVersion,
-    })
+    const headers = includeClientHeaders
+      ? new Headers({
+        'X-Hua-Device-Id': this.options.deviceId,
+        'X-Client-Platform': this.clientPlatform,
+        'X-Client-Version': this.options.clientVersion,
+      })
+      : new Headers()
     try {
       return await this.fetchImpl(url, { method: 'GET', headers, signal: requestSignal, redirect: 'error' })
     } catch (error) {
@@ -614,8 +647,14 @@ export class CatalogCache {
   }
 }
 
-async function readBoundedBytes(response: Response, expectedLength: number, signal: AbortSignal): Promise<Uint8Array> {
-  if (!response.body) throw new CatalogFailure(INVALID, 'Catalog artifact body is missing')
+async function readResponseBytes(
+  response: Response,
+  limitBytes: number,
+  exactLength: boolean,
+  signal: AbortSignal,
+  readError: CatalogErrorCode,
+): Promise<Uint8Array> {
+  if (!response.body) throw new CatalogFailure(INVALID, 'Catalog response body is missing')
   const reader = response.body.getReader()
   const chunks: Uint8Array[] = []
   let received = 0
@@ -625,20 +664,20 @@ async function readBoundedBytes(response: Response, expectedLength: number, sign
       const { done, value } = await reader.read()
       if (done) break
       received += value.byteLength
-      if (received > expectedLength) {
+      if (received > limitBytes) {
         await reader.cancel().catch((_cancelError: unknown) => {
           // Cancelling an oversized stream must preserve the size-mismatch failure.
         })
-        throw new CatalogFailure(INVALID, 'Catalog artifact exceeded declared length')
+        throw new CatalogFailure(INVALID, 'Catalog response exceeded byte limit')
       }
       chunks.push(value)
     }
   } catch (error) {
     if (error instanceof CatalogFailure) throw error
     signal.throwIfAborted()
-    throw new CatalogFailure(UNAVAILABLE, 'Catalog artifact download interrupted', { cause: error })
+    throw new CatalogFailure(readError, 'Catalog response download interrupted', { cause: error })
   }
-  if (received !== expectedLength) throw new CatalogFailure(INVALID, 'Catalog artifact length mismatch')
+  if (exactLength && received !== limitBytes) throw new CatalogFailure(INVALID, 'Catalog artifact length mismatch')
   const combined = new Uint8Array(received)
   let offset = 0
   for (const chunk of chunks) {
@@ -650,14 +689,17 @@ async function readBoundedBytes(response: Response, expectedLength: number, sign
 
 async function readJsonResponse(
   response: Response,
+  signal: AbortSignal,
+  maxBytes: number,
   readError: CatalogErrorCode,
   parseError: CatalogErrorCode,
 ): Promise<unknown> {
+  const bytes = await readResponseBytes(response, maxBytes, false, signal, readError)
   let body: string
   try {
-    body = await response.text()
+    body = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
   } catch (error) {
-    throw new CatalogFailure(readError, 'Catalog response interrupted', { cause: error })
+    throw new CatalogFailure(parseError, 'Invalid catalog UTF-8 response', { cause: error })
   }
   try {
     return JSON.parse(body)
