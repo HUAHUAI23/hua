@@ -1,7 +1,7 @@
 import { remoteMethods } from '@deepseek-ai/dsh-typert-protocol'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
-import { createFakeCloudAccess, HuaAccountService, type AccountPlatform, type CloudAccess } from '../src/index.ts'
+import { Config, createFakeCloudAccess, HuaAccountService, type AccountPlatform, type CloudAccess } from '../src/index.ts'
 
 const deviceId = '019b0000-0000-7000-8000-000000000003'
 const tokenSet = {
@@ -42,8 +42,9 @@ class FakePlatform implements AccountPlatform {
   }
 }
 
-function createAccount(platform: FakePlatform, apiBaseUrl = 'https://cloud.example.test', context = new Context(), requestTimeoutMs = 1000) {
-  const account = new HuaAccountService(context, { apiBaseUrl, requestTimeoutMs }, platform, deviceId)
+function createAccount(platform: FakePlatform, apiBaseUrl = 'https://cloud.example.test', context = new Context(),
+  timing: Partial<Pick<Config, 'requestTimeoutMs' | 'refreshLeadMs'>> = {}) {
+  const account = new HuaAccountService(context, Config({ apiBaseUrl, requestTimeoutMs: 1000, ...timing }), platform, deviceId)
   onTestFinished(async () => { await context.fiber.dispose() })
   return account
 }
@@ -422,6 +423,62 @@ it.each(['before device response', 'while awaiting callback'])('isolates a new l
   expect(await response.json()).toEqual({ owner: second.accountId })
 })
 
+async function onlineAccount(context = new Context()) {
+  const events: string[] = []
+  const platform = new FakePlatform(events)
+  platform.stored = savedRecord()
+  mockCloud(events)
+  const account = createAccount(platform, identity.environment, context)
+  await account.retry()
+  const binding = account.current()
+  if (!binding) throw new Error('Expected a restored account')
+  events.length = 0
+  vi.mocked(fetch).mockClear()
+  return { account, binding, platform, events, signal: new AbortController().signal }
+}
+
+it.each(['fake', 'host'])('restricts %s dispatch to named reads and refuses cross-origin redirects', async provider => {
+  const redirect = () => Response.redirect('https://other.example.test/', 307)
+  const respond = vi.fn(async () => redirect())
+  const fake = createFakeCloudAccess(respond)
+  const { account, binding, signal } = provider === 'host'
+    ? await onlineAccount()
+    : { account: fake, binding: fake.bind(identity), signal: new AbortController().signal }
+  if (provider === 'host') vi.mocked(fetch).mockImplementationOnce(respond)
+  await expect(account.request({ ...binding }, read, signal)).rejects.toMatchObject({ code: 'HUA_ACCOUNT_NOT_SIGNED_IN' })
+  for (const name of ['https://other.example.test/', 'toString', '__proto__']) {
+    // @ts-expect-error Unknown operations are not part of CloudOperation.
+    await expect(account.request(binding, { name }, signal)).rejects.toMatchObject({ code: 'HUA_ACCOUNT_PROTOCOL_ERROR' })
+  }
+  expect(respond).not.toHaveBeenCalled()
+  await expect(account.request(binding, read, signal)).rejects.toMatchObject({ code: 'HUA_ACCOUNT_PROTOCOL_ERROR' })
+  expect(respond).toHaveBeenCalledOnce()
+  if (provider === 'host') expect(fetch).toHaveBeenCalledExactlyOnceWith(expect.any(URL), expect.objectContaining({ redirect: 'error' }))
+})
+
+it('builds each API read from the configured origin and Host credentials alone', async () => {
+  const { account, binding, signal } = await onlineAccount()
+  const paths = [
+    ['getCurrentAccount', '/v1/me'], ['getEntitlements', '/v1/entitlements'], ['getBillingOverview', '/v1/billing/overview'],
+  ] as const
+  for (const [name, path] of paths) {
+    const operation = { name, url: 'https://other.example.test', headers: { Authorization: 'overridden' }, method: 'POST', body: 'override' }
+    const response = new Response(null, { status: 429 })
+    vi.mocked(fetch).mockResolvedValueOnce(response)
+    expect(await account.request(binding, operation, signal)).toBe(response)
+    const [target, init] = vi.mocked(fetch).mock.calls.at(-1)!
+    expect(target instanceof Request ? target.url : target instanceof URL ? target.href : target).toBe(identity.environment + path)
+    expect(init).toMatchObject({ method: 'GET', redirect: 'error' })
+    expect(init?.body).toBeUndefined()
+    const headers = new Headers(init?.headers)
+    expect(headers.get('Authorization')).toBe('Bearer ' + tokenSet.access_token)
+    expect(headers.get('X-Hua-Device-Id')).toBe(deviceId)
+    expect(headers.get('X-Client-Platform')).toMatch(/^(linux|macos|windows)$/u)
+    expect(headers.get('X-Client-Version')).toMatch(/^.{1,64}$/u)
+  }
+  expect(fetch).toHaveBeenCalledTimes(paths.length)
+})
+
 it.each(['fake', 'host'])('limits %s reads to the online login that started them', async provider => {
   const reply = Promise.withResolvers<Response>()
   const respond = vi.fn(async () => reply.promise)
@@ -603,22 +660,35 @@ it('does not publish or recover a revoked identity when /me rejects a rotated se
 it.each([
   ['401', 'retry'], ['401', 'cold start'],
   ['account change', 'retry'], ['account change', 'cold start'],
+  ['replay 401', 'retry'], ['replay 401', 'cold start'],
 ])('never restores a binding rejected by /me (%s) on offline %s after failed deletion', async (rejection, recovery) => {
   const platform = new FakePlatform([])
   platform.stored = savedRecord(undefined, 'o'.repeat(48))
   platform.failDelete = true
   mockCloud([])
-  const response = rejection === '401'
-    ? new Response(null, { status: 401 })
-    : Response.json({ ...profile, account: { id: 'account-2' } })
-  vi.mocked(fetch).mockResolvedValueOnce(Response.json(tokenSet)).mockResolvedValueOnce(response)
+  if (rejection !== 'replay 401') {
+    const response = rejection === '401'
+      ? unauthorized()
+      : Response.json({ ...profile, account: { id: 'account-2' } })
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json(tokenSet)).mockResolvedValueOnce(response)
+  }
   const context = new Context()
   const account = createAccount(platform, identity.environment, context)
+  if (rejection === 'replay 401') {
+    await account.retry()
+    const binding = account.current()
+    if (!binding) throw new Error('Expected a restored account')
+    vi.mocked(fetch).mockClear().mockResolvedValueOnce(unauthorized())
+      .mockResolvedValueOnce(Response.json(nextTokens)).mockResolvedValueOnce(Response.json(profile))
+      .mockResolvedValueOnce(unauthorized())
+    await expect(account.request(binding, { name: 'getCurrentAccount' }, new AbortController().signal))
+      .rejects.toMatchObject({ code: 'HUA_ACCOUNT_KEYCHAIN_ERROR' })
+    expect(fetch).toHaveBeenCalledTimes(4)
+  }
   const keychain = { phase: 'error', error: 'keychain' }
   await vi.waitFor(() => { expect(account.state()).toMatchObject(keychain) })
   expect(account.current()).toBeNull()
-  expect(platform.stored).not.toContain(identity.accountId)
-  expect(platform.stored).not.toContain(tokenSet.refresh_token)
+  expect(platform.stored).toBe(JSON.stringify({ version: 1, state: 'rotation-pending' }))
 
   mockCloud([], { offlineRefresh: true })
   let recovered = account
@@ -660,7 +730,7 @@ it.each(['before headers', 'body disconnect', 'body timeout'])('retains the conf
     return interruptedBody(init.signal)
   })
   const context = new Context()
-  const account = createAccount(platform, identity.environment, context, 25)
+  const account = createAccount(platform, identity.environment, context, { requestTimeoutMs: 25 })
   const offline = { phase: 'offline', error: 'network' }
   await vi.waitFor(() => { expect(account.state().phase).not.toBe('loading') })
   expect(account.state()).toMatchObject(offline)
@@ -773,7 +843,7 @@ it.each(['timeout', 'connection reset', 'read failure', 'body disconnect', 'gate
     return Response.json(tokenSet)
   })
   const context = new Context()
-  const account = createAccount(platform, identity.environment, context, 25)
+  const account = createAccount(platform, identity.environment, context, { requestTimeoutMs: 25 })
   const storageFailure = failure === 'write and delete failure'
   const keychain = { phase: 'error', error: 'keychain' }
   await vi.waitFor(() => {
@@ -827,4 +897,269 @@ it('does not dispatch a refresh when secure storage cannot replace the old recor
   expect(platform.stored).toBe(savedRecord())
   platform.failWrite = false
   await expect(account.retry()).resolves.toMatchObject({ phase: 'signed-in' })
+})
+
+const nextTokens = { ...tokenSet, access_token: 'b'.repeat(48), refresh_token: 's'.repeat(48) }
+
+it.each([0, -1, 0.5, Number.MAX_SAFE_INTEGER])('rejects invalid access lifetimes (%s seconds) before /me', async expires_in => {
+  const platform = new FakePlatform([])
+  platform.stored = savedRecord()
+  mockCloud([])
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...tokenSet, expires_in }))
+  const account = createAccount(platform)
+  await expect(account.retry()).resolves.toMatchObject({ phase: 'error', error: 'protocol' })
+  expect(account.current()).toBeNull()
+  expect(fetch).toHaveBeenCalledOnce()
+})
+
+it('defaults the refresh lead to 30 seconds and requires positive safe integer milliseconds', () => {
+  expect(Config({}).refreshLeadMs).toBe(30_000)
+  for (const refreshLeadMs of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    expect(() => Config({ refreshLeadMs })).toThrow()
+  }
+})
+
+it.each([
+  { expires_in: 3600, refreshAtMs: 3_595_000 },
+  { expires_in: 10, refreshAtMs: 9_000 },
+])('applies the configured refresh lead at the exact boundary for a $expires_in second token', async ({ expires_in, refreshAtMs }) => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(100_000)
+  onTestFinished(() => { clock.mockRestore() })
+  const platform = new FakePlatform([])
+  platform.stored = savedRecord()
+  mockCloud([])
+  const fetchMock = vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...tokenSet, expires_in }))
+  const account = createAccount(platform, identity.environment, new Context(), { refreshLeadMs: 5_000 })
+  await account.retry()
+  const binding = account.current()
+  if (!binding) throw new Error('Expected a restored account')
+  fetchMock.mockClear()
+  const signal = new AbortController().signal
+  clock.mockReturnValue(100_000 + refreshAtMs - 1)
+  await account.request(binding, { name: 'getCurrentAccount' }, signal)
+  expect(fetchMock).toHaveBeenCalledOnce()
+  clock.mockReturnValue(100_000 + refreshAtMs)
+  await account.request(binding, { name: 'getCurrentAccount' }, signal)
+  expect(fetchMock.mock.calls.map(([url]) => new URL(url instanceof Request ? url.url : url).pathname)).toEqual([
+    '/v1/me', '/v1/auth/refresh', '/v1/me', '/v1/me',
+  ])
+})
+
+it.each([3570, 3600, 7200])('shares a rotation after %s seconds and waits for the secure write before sending reads', async elapsed => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(100_000)
+  onTestFinished(() => { clock.mockRestore() })
+  const { account, binding, signal, platform, events } = await onlineAccount()
+  const gate = Promise.withResolvers<undefined>()
+  const saving = Promise.withResolvers<undefined>()
+  const write = platform.writeRefreshToken.bind(platform)
+  vi.spyOn(platform, 'writeRefreshToken').mockImplementationOnce(write).mockImplementationOnce(async record => {
+    platform.writeGate = gate.promise
+    saving.resolve(undefined)
+    await write(record)
+  })
+  const fetchMock = vi.mocked(fetch)
+  fetchMock.mockResolvedValueOnce(Response.json(nextTokens)).mockResolvedValueOnce(Response.json(profile))
+    .mockResolvedValueOnce(Response.json({})).mockResolvedValueOnce(Response.json({}))
+  clock.mockReturnValue(100_000 + elapsed * 1000)
+  const first = account.request(binding, read, signal)
+  const controller = new AbortController()
+  const cancelled = account.request(binding, read, controller.signal)
+  const retry = account.retry()
+  try {
+    await saving.promise
+    controller.abort()
+    await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(platform.stored).not.toContain(nextTokens.refresh_token)
+    expect(account.current()).toBe(binding)
+  } finally { gate.resolve(undefined) }
+  await Promise.all([first, retry, account.request(binding, { name: 'getBillingOverview' }, signal)])
+  expect(events).toEqual(['platform:read', 'platform:write', 'platform:write'])
+  expect(platform.stored).toBe(savedRecord(undefined, nextTokens.refresh_token))
+  expect(account.current()).toBe(binding)
+  expect(fetchMock.mock.calls.map(([target]) => new URL(target instanceof Request ? target.url : target).pathname)).toEqual([
+    '/v1/auth/refresh', '/v1/me', '/v1/entitlements', '/v1/billing/overview',
+  ])
+  for (const [, init] of fetchMock.mock.calls.slice(1)) {
+    expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer ' + nextTokens.access_token)
+  }
+})
+
+it('does not rotate credentials for a different saved account during an online refresh', async () => {
+  const { account, binding, signal, platform } = await onlineAccount()
+  platform.stored = savedRecord({ userId: identity.userId, accountId: 'other' })
+  const retry = account.retry()
+  const pending = account.request(binding, read, signal)
+  await expect(retry).resolves.toMatchObject({ phase: 'error', error: 'protocol' })
+  await expect(pending).rejects.toMatchObject({ code: 'HUA_ACCOUNT_PROTOCOL_ERROR' })
+  expect(fetch).not.toHaveBeenCalled()
+  expect(account.current()).toBeNull()
+})
+
+function unauthorized(): Response {
+  return Response.json({ code: 'HUA_AUTH_TOKEN_INVALID', retryable: false }, { status: 401 })
+}
+
+it('joins concurrent 401s and reuses the replacement for a late 401 in the same login', async () => {
+  const { account, binding, signal, platform } = await onlineAccount()
+  const late = Promise.withResolvers<Response>()
+  const rejected = unauthorized()
+  const fetchMock = vi.mocked(fetch)
+  fetchMock.mockResolvedValueOnce(rejected).mockResolvedValueOnce(unauthorized()).mockReturnValueOnce(late.promise)
+    .mockResolvedValueOnce(Response.json(nextTokens)).mockResolvedValueOnce(Response.json(profile))
+    .mockResolvedValueOnce(Response.json({})).mockResolvedValueOnce(Response.json({})).mockResolvedValueOnce(Response.json({}))
+  const first = account.request(binding, read, signal)
+  const second = account.request(binding, { name: 'getBillingOverview' }, signal)
+  const third = account.request(binding, read, signal)
+  await Promise.all([first, second])
+  expect(rejected.bodyUsed).toBe(true)
+  expect(account.current()).toBe(binding)
+  expect(platform.stored).toBe(savedRecord(undefined, nextTokens.refresh_token))
+  late.resolve(unauthorized())
+  await expect(third).resolves.toMatchObject({ status: 200 })
+  expect(fetchMock.mock.calls.map(([url]) => new URL(url instanceof Request ? url.url : url).pathname)).toEqual([
+    '/v1/entitlements', '/v1/billing/overview', '/v1/entitlements', '/v1/auth/refresh', '/v1/me',
+    '/v1/entitlements', '/v1/billing/overview', '/v1/entitlements',
+  ])
+  for (const [index, [, init]] of fetchMock.mock.calls.entries()) {
+    const headers = new Headers(init?.headers)
+    if (index === 3) {
+      expect(headers.has('Authorization')).toBe(false)
+      expect(init?.body).toBe(JSON.stringify({ refresh_token: tokenSet.refresh_token }))
+    } else {
+      const expected = index < 3 ? tokenSet : nextTokens
+      expect(headers.get('Authorization')).toBe('Bearer ' + expected.access_token)
+    }
+  }
+})
+
+it.each(['rotation', 'profile', 'replay', 'unknown outcome'])('stops after a rejected or interrupted %s without another rotation', async stage => {
+  const { account, binding, signal, platform } = await onlineAccount()
+  const fetchMock = vi.mocked(fetch)
+  fetchMock.mockResolvedValueOnce(unauthorized())
+  if (stage === 'unknown outcome') fetchMock.mockRejectedValueOnce(new TypeError('connection interrupted'))
+  else {
+    if (stage !== 'rotation') fetchMock.mockResolvedValueOnce(Response.json(nextTokens))
+    if (stage === 'replay') fetchMock.mockResolvedValueOnce(Response.json(profile))
+    fetchMock.mockResolvedValueOnce(unauthorized())
+  }
+  await expect(account.request(binding, read, signal)).rejects.toMatchObject({
+    code: stage === 'unknown outcome' ? 'HUA_ACCOUNT_LOGIN_EXPIRED' : 'HUA_ACCOUNT_NOT_SIGNED_IN',
+  })
+  expect(account.current()).toBeNull()
+  expect(account.state().phase).toBe('signed-out')
+  expect(platform.stored).toBeNull()
+  await account.retry()
+  const paths = fetchMock.mock.calls.map(([url]) => new URL(url instanceof Request ? url.url : url).pathname)
+  expect(paths.filter(path => path === '/v1/auth/refresh')).toHaveLength(1)
+  expect(paths.filter(path => path === '/v1/entitlements')).toHaveLength(stage === 'replay' ? 2 : 1)
+})
+
+it.each(['retry', 'cold start'])('keeps a rejected session cleared on offline %s after a single revocation read failure', async recovery => {
+  const context = new Context()
+  const { account, binding, signal, platform, events } = await onlineAccount(context)
+  const writes = vi.spyOn(platform, 'writeRefreshToken')
+  vi.mocked(fetch).mockResolvedValueOnce(unauthorized()).mockResolvedValueOnce(Response.json(nextTokens))
+    .mockResolvedValueOnce(Response.json(profile)).mockImplementationOnce(async () => {
+      vi.spyOn(platform, 'readRefreshToken').mockRejectedValueOnce(new Error('safeStorage unavailable'))
+      writes.mockClear()
+      events.length = 0
+      return unauthorized()
+    })
+  await expect(account.request(binding, { name: 'getCurrentAccount' }, signal))
+    .rejects.toMatchObject({ code: 'HUA_ACCOUNT_KEYCHAIN_ERROR' })
+  expect(account.state()).toMatchObject({ phase: 'error', error: 'keychain' })
+  expect(account.current()).toBeNull()
+  expect(fetch).toHaveBeenCalledTimes(4)
+  expect(writes).toHaveBeenCalledWith(JSON.stringify({ version: 1, state: 'rotation-pending' }))
+  expect(events).toEqual(['platform:write', 'platform:delete'])
+  expect(platform.stored).toBeNull()
+
+  mockCloud([], { offlineRefresh: true })
+  let recovered = account
+  if (recovery === 'cold start') {
+    await context.fiber.dispose()
+    recovered = createAccount(platform)
+    await vi.waitFor(() => { expect(recovered.state().phase).not.toBe('loading') })
+  } else await account.retry()
+  expect(recovered.current()).toBeNull()
+  expect(recovered.state().phase).toBe('signed-out')
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it('still deletes a rejected session before revocation if the marker write fails', async () => {
+  const { account, binding, signal, platform, events } = await onlineAccount()
+  vi.mocked(fetch).mockResolvedValueOnce(unauthorized()).mockResolvedValueOnce(Response.json(nextTokens))
+    .mockResolvedValueOnce(Response.json(profile)).mockImplementationOnce(async () => {
+      platform.failWrite = true
+      return unauthorized()
+    })
+  await expect(account.request(binding, read, signal)).rejects.toMatchObject({ code: 'HUA_ACCOUNT_NOT_SIGNED_IN' })
+  expect(events.slice(-3)).toEqual(['platform:write', 'platform:delete', 'fetch:/v1/auth/logout'])
+  expect(platform.stored).toBeNull()
+  expect(account.current()).toBeNull()
+})
+
+it('cancels readers on sign-out and only revokes a late 401 rotation after local deletion', async () => {
+  const { account, binding, signal, platform, events } = await onlineAccount()
+  const started = Promise.withResolvers<AbortSignal>()
+  const reply = Promise.withResolvers<Response>()
+  vi.mocked(fetch).mockResolvedValueOnce(unauthorized()).mockImplementationOnce(async (_url, init) => {
+    if (!init?.signal) throw new Error('Expected a refresh signal')
+    started.resolve(init.signal)
+    return reply.promise
+  })
+  const first = account.request(binding, read, signal)
+  const refreshSignal = await started.promise
+  const second = account.request(binding, read, signal)
+  const logout = account.signOut()
+  try {
+    expect(refreshSignal.aborted).toBe(true)
+    expect(account.current()).toBeNull()
+    await Promise.all([first, second].map(async pending => {
+      await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    }))
+  } finally { reply.resolve(Response.json(nextTokens)) }
+  await logout
+  expect(events).toEqual(['platform:read', 'platform:write', 'platform:delete', 'fetch:/v1/auth/logout'])
+  expect(vi.mocked(fetch).mock.calls.at(-1)?.[1]?.body).toBe(JSON.stringify({ refresh_token: nextTokens.refresh_token }))
+  expect(platform.stored).toBeNull()
+  expect(account.current()).toBeNull()
+})
+
+it('ignores an old login’s 401 after signing back in as the same user', async () => {
+  const { account, binding, signal, platform } = await onlineAccount()
+  const late = Promise.withResolvers<Response>()
+  vi.mocked(fetch).mockReturnValueOnce(late.promise)
+  const pending = account.request(binding, read, signal)
+  await account.signOut()
+  await account.startSignIn()
+  platform.callback?.('single-use-code-with-at-least-32-bytes')
+  await vi.waitFor(() => { expect(account.current()?.generation).toBe(binding.generation + 1) })
+  const calls = vi.mocked(fetch)
+  const before = calls.mock.calls.length
+  late.resolve(unauthorized())
+  await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+  expect(calls).toHaveBeenCalledTimes(before)
+  expect(account.state().phase).toBe('signed-in')
+})
+
+it('reports failed rotation storage to all readers and never dispatches a replay', async () => {
+  const { account, binding, signal, platform } = await onlineAccount()
+  const fetchMock = vi.mocked(fetch)
+  fetchMock.mockResolvedValueOnce(unauthorized()).mockResolvedValueOnce(unauthorized())
+    .mockResolvedValueOnce(Response.json(nextTokens)).mockImplementationOnce(async () => {
+      platform.failWrite = true
+      return Response.json(profile)
+    })
+  const pending = [account.request(binding, read, signal), account.request(binding, read, signal)]
+  await Promise.all(pending.map(async request => {
+    await expect(request).rejects.toMatchObject({ code: 'HUA_ACCOUNT_KEYCHAIN_ERROR' })
+  }))
+  expect(account.current()).toBeNull()
+  expect(account.state()).toMatchObject({ phase: 'error', error: 'keychain' })
+  expect(platform.stored).toBeNull()
+  expect(fetchMock.mock.calls.map(([url]) => new URL(url instanceof Request ? url.url : url).pathname)).toEqual([
+    '/v1/entitlements', '/v1/entitlements', '/v1/auth/refresh', '/v1/me', '/v1/auth/logout',
+  ])
 })
