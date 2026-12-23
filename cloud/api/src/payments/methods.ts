@@ -1,13 +1,14 @@
 import { uuidv7 } from '@hua/ids'
-import { sql } from 'drizzle-orm'
+import { sql, type SQL } from 'drizzle-orm'
 import { order } from '../contracts/commerce.ts'
-import type { CloudDatabase } from '../db/client.ts'
 import type { AdminOperations } from '../ops/admin.ts'
 import { OpsError, putSetting } from '../ops/commands.ts'
 import type { GatewaySession, PaymentGateway, PaymentProvider } from './gateway.ts'
 import type { SecretBox } from './secret-box.ts'
 
-type Reader = Pick<CloudDatabase, 'execute'>
+export interface PaymentMethodReader {
+  execute(query: SQL): PromiseLike<readonly Record<string, unknown>[]>
+}
 
 interface Options {
   /** Implemented providers only. A missing one is rejected, never replaced by a simulation. */
@@ -70,10 +71,10 @@ export class PaymentMethods {
   }
 
   /** The channel version a new payment must record as its `method_id`. */
-  async current(db: Reader, provider: PaymentProvider) {
-    const [row] = await db.execute<{ id: string }>(sql`
+  async current(db: PaymentMethodReader, provider: PaymentProvider) {
+    const [row] = await db.execute(sql`
       SELECT id FROM payments.payment_methods WHERE provider = ${provider} AND enabled`)
-    if (!row) throw unavailable()
+    if (typeof row?.id !== 'string') throw unavailable()
     return row.id
   }
 
@@ -81,23 +82,34 @@ export class PaymentMethods {
    * Open the exact version recorded by a payment, even after it was replaced or disabled.
    * Read before the provider call, outside any transaction that holds locks.
    */
-  async open(db: Reader, id: string): Promise<GatewaySession> {
-    const [row] = await db.execute<{
-      id: string; provider: PaymentProvider; merchant_id: string; key_version: string | null; config_ciphertext: Buffer | null
-    }>(sql`
+  async open(db: PaymentMethodReader, id: string): Promise<GatewaySession> {
+    const [row] = await db.execute(sql`
       SELECT id, provider, merchant_id, key_version, config_ciphertext FROM payments.payment_methods WHERE id = ${id}`)
-    const gateway = row && this.#options.gateways[row.provider]
-    if (!gateway || !row.key_version || !row.config_ciphertext) throw unavailable()
+    const provider = order.shape.method_id.safeParse(row?.provider)
+    const gateway = provider.success ? this.#options.gateways[provider.data] : undefined
+    if (
+      !provider.success
+      || !gateway
+      || typeof row?.id !== 'string'
+      || typeof row.merchant_id !== 'string'
+      || typeof row.key_version !== 'string'
+      || !(row.config_ciphertext instanceof Uint8Array)
+    ) {
+      throw unavailable()
+    }
     let parsed: unknown
     try {
+      const ciphertext = Buffer.isBuffer(row.config_ciphertext) ? row.config_ciphertext : Buffer.from(row.config_ciphertext)
       const config = this.#options.secrets.open(
-        { keyVersion: row.key_version, ciphertext: row.config_ciphertext }, context(row.id, row.provider, row.merchant_id))
+        { keyVersion: row.key_version, ciphertext },
+        context(row.id, provider.data, row.merchant_id),
+      )
       parsed = gateway.configSchema.parse(JSON.parse(config))
     } catch {
       // The encryption key version is not deployed, a stored platform certificate expired, or the row was altered.
       throw unavailable()
     }
-    const notifyUrl = `${this.#options.publicBaseUrl}/v1/payments/notify/${row.provider}`
+    const notifyUrl = `${this.#options.publicBaseUrl}/v1/payments/notify/${provider.data}`
     return gateway.open(parsed, notifyUrl)
   }
 }
