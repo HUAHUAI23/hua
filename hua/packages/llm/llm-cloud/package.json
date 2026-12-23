@@ -1,0 +1,32 @@
+{
+  "name": "@hua/llm-cloud",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/**/*.js",
+    "lib/**/*.d.ts",
+    "lib/**/*.d.ts.map",
+    "src"
+  ],
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "workspace:~"
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh-brand": "workspace:*",
+    "@deepseek-ai/dsh-llm": "workspace:*",
+    "@hua/account": "workspace:~",
+    "@hua/connections": "workspace:~",
+    "@hua/contracts": "workspace:~",
+    "@hua/entitlement": "workspace:~",
+    "@hua/ids": "workspace:~",
+    "zod": "4.6.6"
+  }
+}

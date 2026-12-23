@@ -64,14 +64,10 @@ describe('cloud connection routing and source-changed contract', () => {
   it('rejects user creation, modification or removal of cloud connections over Remote RPC', async () => {
     const ctx = new Context()
     onTestFinished(async () => { await ctx.fiber.dispose() })
-    const trusted = createCloudConnectionInput({
-      kind: 'image',
-      gatewayBaseUrl: 'https://gw.hua.example.test',
-      models: ['image/openai/gpt-image-1'],
-    })
+    const trustedId = newConnectionId()
     const fake = new FakeConnectionsService()
     fake.registerCloudConnection({
-      id: trusted.id,
+      id: trustedId,
       kind: 'image',
       gatewayBaseUrl: 'https://gw.hua.example.test',
       models: ['image/openai/gpt-image-1'],
@@ -94,7 +90,7 @@ describe('cloud connection routing and source-changed contract', () => {
     })).rejects.toMatchObject({ code: 'HUA_GEN_INVALID_CONFIG' })
 
     await expect(controller.upsert({
-      id: trusted.id,
+      id: trustedId,
       kind: 'image',
       source: 'byok',
       upstream: 'openai',
@@ -104,7 +100,7 @@ describe('cloud connection routing and source-changed contract', () => {
       secret: 'sk-test',
     })).rejects.toMatchObject({ code: 'HUA_GEN_INVALID_CONFIG' })
 
-    await expect(controller.removeConnection(trusted.id))
+    await expect(controller.removeConnection(trustedId))
       .rejects.toMatchObject({ code: 'HUA_GEN_INVALID_CONFIG' })
   })
 

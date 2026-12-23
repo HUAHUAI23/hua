@@ -106,6 +106,12 @@
       "path": "packages/generation/generation-route"
     },
     {
+      "path": "packages/generation/generation-cloud"
+    },
+    {
+      "path": "packages/llm/llm-cloud"
+    },
+    {
       "path": "packages/model-catalog/model-catalog"
     },
     {

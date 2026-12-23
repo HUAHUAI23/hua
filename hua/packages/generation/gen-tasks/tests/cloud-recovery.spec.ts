@@ -187,14 +187,20 @@ describe('cloud task cancellation, SHA-256 verification and restart recovery con
       },
       async queryByToken(_task, context) {
         const found = gatewayTasks.get(context.submissionToken)
-        return found ? { status: found.status, providerTaskId: found.id, reconciling: found.reconciling } : undefined
+        return found
+          ? {
+              status: found.status,
+              providerTaskId: found.id,
+              ...(found.reconciling === undefined ? {} : { reconciling: found.reconciling }),
+            }
+          : undefined
       },
       async poll(_task, context) {
         const found = [...gatewayTasks.values()].find(entry => entry.id === context.providerTaskId)!
         return {
           status: found.status,
           providerTaskId: found.id,
-          reconciling: found.reconciling,
+          ...(found.reconciling === undefined ? {} : { reconciling: found.reconciling }),
           ...(found.status === 'succeeded' ? { outputs: [{ url: 'https://download.hua.example.test/1.png' }] } : {}),
         }
       },
