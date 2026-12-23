@@ -3,9 +3,10 @@
 import unittest
 from unittest.mock import patch
 
-from policy import (agy_available, decision, limits, new_task, next_stage, priority,
-                    ready, retry, timeout_reason)
-from worker import command, error_kind, progress, unpack, usage
+from common import model_config
+from policy import (decision, limits, new_task, next_stage, priority,
+                    ready, remaining_quota, retry, timeout_reason)
+from worker import command, error_kind, may_report_error, progress, unpack, usage
 
 
 class Policy(unittest.TestCase):
@@ -63,17 +64,38 @@ class Policy(unittest.TestCase):
         self.assertEqual(progress(unpack(dict(event="step_update", step_update=step))),
                          "ACTIVE run_command git diff")
 
+    def test_model_config(self):
+        models, reserve = model_config("agy high gemini-4-carbon-high\nclaude low claude-sonnet-5-6 medium # x\nreserve agy 40")
+        self.assertEqual(models["claude", "low"], ("claude-sonnet-5-6", "medium"))
+        self.assertEqual(reserve, {"agy": 40})
+        for line in ("claude high claude-opus-5-6", "codex high x", "agy huge x", "reserve agy 4x"):
+            with self.assertRaises(ValueError):
+                model_config(line)
+
+    def test_claude_stream(self):
+        text = dict(type="assistant", message=dict(content=[
+            dict(type="text", text="检查"), dict(type="tool_use", name="Bash", input=dict(command="git diff"))]))
+        self.assertEqual(progress(text), "检查 Bash {'command': 'git diff'}")
+        self.assertFalse(may_report_error(text))
+        self.assertFalse(may_report_error(dict(type="result", is_error=False, result="已修复 429")))
+        self.assertTrue(may_report_error(dict(type="result", is_error=True)))
+        self.assertTrue(may_report_error(dict(message="You've hit your weekly limit")))
+        self.assertEqual(error_kind("You've hit your weekly limit · resets 4pm"), "quota")
+        self.assertEqual(error_kind("No conversation found with session ID: x", resuming=True), "missing_session")
+
     def test_streams(self):
-        self.assertFalse(agy_available("Gemini Models 0%\nGemini Models 95%"))
-        self.assertTrue(agy_available("Gemini Models 93%"))
-        quota = "Gemini Models 0%\nClaude and GPT models 99%\nClaude and GPT models 100%"
-        self.assertTrue(agy_available(quota, "claude-opus-5-5"))
-        self.assertFalse(agy_available(quota, "gemini-4-neon"))
+        quota = "Gemini Models 41%\nGemini Models 95%\nClaude and GPT models 99%"
+        self.assertEqual(remaining_quota("agy", quota, {"gemini-helium-high"}), 41)
+        self.assertEqual(remaining_quota("agy", quota, {"claude-opus-5-5"}), 99)
+        self.assertIsNone(remaining_quota("agy", "", {"gemini-helium-high"}))
+        quota = "Current session: 8% used · resets\nCurrent week (all models): 81% used\n  98%  Start fresh"
+        self.assertEqual(remaining_quota("claude", quota), 19)
+        self.assertIsNone(remaining_quota("claude", "Not logged in"))
         self.assertEqual(error_kind("failed to spawn code-mode host"), "host")
         self.assertEqual(usage({"usage": {"input_tokens": 7, "output_tokens": 2}}), 9)
         self.job.update(sid="abc", reason="429")
-        for pool in ("agy", "aiproxy", "codex"):
+        for pool in ("agy", "aiproxy", "codex", "claude"):
             args = command(dict(self.job, pool=pool))
             self.assertIn("abc", args)
-            self.assertIn("--conversation" if pool == "agy" else "resume", args)
-            self.assertNotIn("--effort", args)
+            self.assertIn({"agy": "--conversation", "claude": "--resume"}.get(pool, "resume"), args)
+            self.assertEqual("--effort" in args, pool == "claude")

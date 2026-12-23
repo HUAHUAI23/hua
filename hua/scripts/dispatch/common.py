@@ -11,26 +11,53 @@ ROOT = Path.home() / "pro/hua-mina"
 STATE = ROOT / ".hua-dispatch"
 LOGS = ROOT / ".hua-logs"
 TASKS = LOGS / "tasks"
-POOLS = ("codex", "aiproxy", "agy")
-AGY_MODEL = STATE / "agy-model"
+POOLS = ("codex", "aiproxy", "agy", "claude")
+# 可在派发前查询剩余额度、并按任务强度选择模型的池。
+METERED = ("agy", "claude")
+EFFORTS = ("low", "medium", "high", "xhigh")
+MODELS = STATE / "models.conf"
+DEFAULT_MODELS = {
+    ("agy", "low"): ("gemini-helium-medium", None),
+    ("agy", "medium"): ("gemini-helium-high", None),
+    ("agy", "high"): ("gemini-4-carbon-high", None),
+    ("agy", "xhigh"): ("gemini-4-carbon-high", None),
+    ("claude", "low"): ("claude-sonnet-5-6", "medium"),
+    ("claude", "medium"): ("claude-sonnet-5-6", "high"),
+    ("claude", "high"): ("claude-opus-5-6", "high"),
+    ("claude", "xhigh"): ("claude-opus-5-6", "xhigh"),
+}
 
 
-def agy_family():
-    """agy 使用的模型族，由产品负责人在 .hua-dispatch/agy-model 中指定；缺省为 Gemini Neon。"""
-    family = AGY_MODEL.read_text().strip() if AGY_MODEL.exists() else ""
-    return family or "gemini-4-neon"
+def model_config(text=None):
+    """解析 models.conf，返回各池按强度选用的 (模型, 思考强度) 与保留额度百分比。
+
+    每行为「池 任务强度 模型 [思考强度]」或「reserve 池 百分比」。agy 的思考强度写在模型标识里，不填第四列。
+    """
+    if text is None:
+        text = MODELS.read_text() if MODELS.exists() else ""
+    models, reserve = {}, {}
+    for line in text.splitlines():
+        parts = line.partition("#")[0].split()
+        if not parts:
+            continue
+        if parts[0] == "reserve" and len(parts) == 3 and parts[1] in METERED and parts[2].isdigit():
+            reserve[parts[1]] = int(parts[2])
+        elif (parts[0] in METERED and len(parts) == (4 if parts[0] == "claude" else 3)
+              and parts[1] in EFFORTS):
+            models[parts[0], parts[1]] = (parts[2], parts[3] if len(parts) == 4 else None)
+        else:
+            raise ValueError(f"models.conf 无效行 {line}")
+    return models, reserve
 
 
-def agy_model(effort):
-    family = agy_family()
-    # Claude 系列只提供 low、medium、high 三档。
-    if family.startswith("claude-") and effort == "xhigh":
-        effort = "high"
-    return f"{family}-{effort}"
+def pool_model(pool, effort):
+    """返回 (模型, 思考强度)，未配置时使用 DEFAULT_MODELS。"""
+    models, _ = model_config()
+    return models.get((pool, effort)) or DEFAULT_MODELS[pool, effort]
 
 
 def session_cli(pool):
-    return "agy" if pool == "agy" else "codex"
+    return pool if pool in METERED else "codex"
 
 
 def run(*args, cwd=None, timeout=90):

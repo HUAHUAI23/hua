@@ -2,11 +2,10 @@
 
 import re
 
-from common import POOLS, estimate
+from common import EFFORTS, POOLS, estimate
 from rebase import by_author, review_since
 
 LABELS = ("ready", "in-progress", "in-review", "blocked")
-EFFORTS = ("low", "medium", "high", "xhigh")
 
 
 def limits(text):
@@ -143,8 +142,12 @@ def retry(job, health, error, now, reason):
                retries=job["retries"] + 1)
 
 
-def agy_available(output, family="gemini-4-neon"):
-    quota = "gemini" if family.startswith("gemini") else "claude"
-    remaining = [float(p) for line in output.splitlines() if quota in line.lower()
-                 for p in re.findall(r"(\d+(?:\.\d+)?)%", line)]
-    return bool(remaining) and min(remaining) > 0
+def remaining_quota(pool, output, models=()):
+    """从 usage 输出取各时间窗口剩余百分比的最小值。读不到时返回 None。"""
+    if pool == "claude":
+        values = [100 - float(p) for p in re.findall(r"(?m)^Current [^:\n]+:\s*(\d+(?:\.\d+)?)% used", output)]
+    else:
+        groups = {"gemini" if model.startswith("gemini") else "claude" for model in models}
+        values = [float(p) for line in output.splitlines() if any(g in line.lower() for g in groups)
+                  for p in re.findall(r"(\d+(?:\.\d+)?)%", line)]
+    return min(values) if values else None
