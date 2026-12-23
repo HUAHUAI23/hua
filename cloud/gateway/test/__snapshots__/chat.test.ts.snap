@@ -1,0 +1,115 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`streams and recovers a call with status succeeded without replaying text 1`] = `
+{
+  "call": {
+    "billing": {
+      "charged_amount": "6",
+      "held_amount": "14",
+      "price_version": "1",
+      "state": "settled",
+      "usage": {
+        "cached_tokens": "1",
+        "input_tokens": "3",
+        "output_tokens": "1",
+      },
+    },
+    "id": "<call>",
+    "status": "succeeded",
+  },
+  "missing": {
+    "code": "HUA_GW_NOT_FOUND",
+    "message": "HUA_GW_NOT_FOUND",
+    "retryable": false,
+  },
+  "stream": [
+    "data: {"id":"<call>","object":"chat.completion.chunk","created":1798761585,"model":"chat","choices":[{"index":0,"delta":{"role":"assistant","content":"[redacted]"},"finish_reason":null}]}",
+    "data: {"id":"<call>","object":"chat.completion.chunk","created":1798761585,"model":"chat","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}",
+    "data: {"id":"<call>","object":"chat.completion.chunk","created":1798761585,"model":"chat","choices":[],"usage":{"prompt_tokens":3,"completion_tokens":1,"total_tokens":4}}",
+    "data: [DONE]",
+    "",
+  ],
+}
+`;
+
+exports[`streams and recovers a call with status interrupted without replaying text 1`] = `
+{
+  "call": {
+    "billing": {
+      "charged_amount": "6",
+      "held_amount": "14",
+      "price_version": "1",
+      "state": "settled",
+      "usage": {
+        "cached_tokens": "1",
+        "input_tokens": "3",
+        "output_tokens": "1",
+      },
+    },
+    "id": "<call>",
+    "status": "interrupted",
+  },
+  "missing": {
+    "code": "HUA_GW_NOT_FOUND",
+    "message": "HUA_GW_NOT_FOUND",
+    "retryable": false,
+  },
+  "stream": [
+    "data: {"id":"<call>","object":"chat.completion.chunk","created":1798761585,"model":"chat","choices":[{"index":0,"delta":{"role":"assistant","content":"[redacted]"},"finish_reason":null}]}",
+    "",
+  ],
+}
+`;
+
+exports[`streams and recovers a call with status reconciling without replaying text 1`] = `
+{
+  "call": {
+    "billing": {
+      "charged_amount": null,
+      "held_amount": "14",
+      "price_version": "1",
+      "state": "held",
+      "usage": null,
+    },
+    "error_code": "HUA_GW_OUTCOME_UNKNOWN",
+    "id": "<call>",
+    "status": "reconciling",
+  },
+  "missing": {
+    "code": "HUA_GW_NOT_FOUND",
+    "message": "HUA_GW_NOT_FOUND",
+    "retryable": false,
+  },
+  "stream": [
+    "data: {"id":"<call>","object":"chat.completion.chunk","created":1798761585,"model":"chat","choices":[{"index":0,"delta":{"role":"assistant","content":"[redacted]"},"finish_reason":null}]}",
+    "",
+  ],
+}
+`;
+
+exports[`streams and recovers a call with a terminal error frame without replaying text 1`] = `
+{
+  "call": {
+    "billing": {
+      "charged_amount": null,
+      "held_amount": "14",
+      "price_version": "1",
+      "state": "held",
+      "usage": null,
+    },
+    "error_code": "HUA_GW_OUTCOME_UNKNOWN",
+    "id": "<call>",
+    "status": "reconciling",
+  },
+  "missing": {
+    "code": "HUA_GW_NOT_FOUND",
+    "message": "HUA_GW_NOT_FOUND",
+    "retryable": false,
+  },
+  "stream": [
+    "data: {"id":"<call>","object":"chat.completion.chunk","created":1798761585,"model":"chat","choices":[{"index":0,"delta":{"role":"assistant","content":"[redacted]"},"finish_reason":null}]}",
+    "data: {"code":"HUA_GW_OUTCOME_UNKNOWN","retryable":false,"call_id":"<call>"}",
+    "",
+  ],
+}
+`;
