@@ -2317,3 +2317,59 @@ it('regroups members atomically and refuses nested conversions', async () => {
   expect(() => host.changeGroupMode({ canvasId, groupId, kind: 'node_group' })).toThrow('Cannot change group mode')
   expect(() => host.changeGroupMode({ canvasId, groupId: outer.created.outer!, kind: 'flow_group' })).toThrow('Cannot change group mode')
 })
+
+it('allows switching sub-group run modes inside managed sections while keeping section parentId and undo/redo', async () => {
+  const ctx = new Context()
+  const { database, cleanup } = openTestDatabase()
+  onTestFinished(cleanup)
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  ctx.provide('huaDb', database)
+  await ctx.plugin(canvasYjs)
+  const host = new CanvasImages(ctx)
+  const canvasId = ctx.canvas.create({ title: 'Section group modes' }).id
+  const origin = { author: 'person', clientId: 'local' } as const
+  const scriptId = '01950000-0000-7000-8000-000000000001'
+
+  for (const kind of ['episode_assets', 'episode_shots'] as const) {
+    const { created } = ctx.canvas.apply(canvasId, [
+      {
+        op: 'ensure_section',
+        tempId: 'section',
+        title: kind === 'episode_assets' ? '本集资产' : '本集分镜视频',
+        section: { kind, episodeId: { scriptId: scriptId as never, episode: 1 } },
+      },
+      { op: 'add_node', tempId: 'shotA', node: { nodeType: 'image_generation', title: 'Shot A' } },
+      { op: 'add_node', tempId: 'shotB', node: { nodeType: 'video_generation', title: 'Shot B' } },
+      { op: 'group', tempId: 'subGroup', kind: 'flow_group', title: '镜头组', nodeIds: [], memberTempIds: ['shotA', 'shotB'] },
+      { op: 'insert_section_nodes', sectionTempId: 'section', nodeIds: [], memberTempIds: ['subGroup'] },
+    ], origin)
+
+    const sectionId = created.section!
+    const flowGroupId = created.subGroup!
+
+    // Managed sections themselves cannot switch run mode.
+    expect(() => host.changeGroupMode({ canvasId, groupId: sectionId, kind: 'flow_group' })).toThrow('Cannot change group mode')
+
+    // Sub-group inside section can convert flow_group -> node_group while staying inside the section.
+    const toManual = host.changeGroupMode({ canvasId, groupId: flowGroupId, kind: 'node_group' })
+    const manualNodes = ctx.canvas.read(canvasId).nodes
+    const manualGroup = manualNodes.find(node => node.id === toManual.nodeId)
+    expect(manualGroup?.data).toEqual({ nodeType: 'node_group', title: '镜头组' })
+    expect(manualGroup?.frame.parentId).toBe(sectionId)
+    expect(manualNodes.find(node => node.id === created.shotA)?.frame.parentId).toBe(toManual.nodeId)
+    expect(manualNodes.find(node => node.id === created.shotB)?.frame.parentId).toBe(toManual.nodeId)
+
+    // Sub-group inside section can convert back node_group -> flow_group.
+    const toFlow = host.changeGroupMode({ canvasId, groupId: toManual.nodeId, kind: 'flow_group' })
+    const flowNodes = ctx.canvas.read(canvasId).nodes
+    const flowGroup = flowNodes.find(node => node.id === toFlow.nodeId)
+    expect(flowGroup?.data).toEqual({ nodeType: 'flow_group', title: '镜头组' })
+    expect(flowGroup?.frame.parentId).toBe(sectionId)
+
+    // Single undo reverts back to node_group; redo restores flow_group.
+    ctx.canvas.undo(canvasId, origin)
+    expect(ctx.canvas.read(canvasId).nodes.find(node => node.id === toManual.nodeId)?.data.nodeType).toBe('node_group')
+    ctx.canvas.redo(canvasId, origin)
+    expect(ctx.canvas.read(canvasId).nodes.find(node => node.id === toFlow.nodeId)?.data.nodeType).toBe('flow_group')
+  }
+})

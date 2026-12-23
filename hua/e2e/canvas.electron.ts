@@ -1391,3 +1391,108 @@ test('模型工具条切换生图和视频模型时保留兼容字段并修正�
     await expect(dock.getByTestId('node-run-button')).toBeInViewport()
   }, { mediaImport: true, asyncProviders: {} })
 })
+
+test('托管分区支持进入与退出隔离视图、左上角面包屑与 Esc 返回、分区内子组切换及运行本组', async () => {
+  await withApp(async ({ openCanvas, page, prepareSections, resizeWindow }) => {
+    await resizeWindow(1440, 900)
+    await openCanvas()
+
+    const sections = await prepareSections()
+    const assetsNode = page.locator(`.react-flow__node[data-id="${sections.assetsSectionId}"]`)
+    const shotsNode = page.locator(`.react-flow__node[data-id="${sections.shotsSectionId}"]`)
+    const freeNoteNode = page.locator(`.react-flow__node[data-id="${sections.freeNoteId}"]`)
+    const leadAssetNode = page.locator(`.react-flow__node[data-id="${sections.leadAssetId}"]`)
+    const sceneFlowNode = page.locator(`.react-flow__node[data-id="${sections.sceneFlowId}"]`)
+    const sceneFrontNode = page.locator(`.react-flow__node[data-id="${sections.sceneFrontId}"]`)
+    const sceneSideNode = page.locator(`.react-flow__node[data-id="${sections.sceneSideId}"]`)
+
+    await expect(assetsNode).toBeVisible()
+    await expect(shotsNode).toBeVisible()
+    await expect(freeNoteNode).toBeVisible()
+
+    // Structural section shell: Move grip + title, no collapse toggle, no ungroup button.
+    const assetsHeader = assetsNode.locator('[data-group-header="true"]')
+    await expect(assetsHeader).toContainText('本集资产')
+    await expect(assetsNode.locator('[data-action="toggle-collapse"]')).toHaveCount(0)
+    await expect(assetsNode.locator('[data-action="ungroup"]')).toHaveCount(0)
+
+    await page.getByRole('button', { name: /^(Fit view|适应视图)$/ }).click()
+    await page.waitForTimeout(300)
+
+    // Select「本集资产」to reveal its section toolbar (`运行本组（2）`, `进入分区`, `适应内容`) and capture 1440px before-enter screenshots.
+    await assetsHeader.click()
+    const sectionToolbar = page.locator(`[data-node-toolbar="${sections.assetsSectionId}"]`)
+    await expect(sectionToolbar.getByRole('button', { name: /Run section \(2\)|运行本组（2）/ })).toBeVisible()
+    const enterBtn = sectionToolbar.getByRole('button', { name: /^(Enter section|进入分区)$/ })
+    await expect(enterBtn).toBeVisible()
+    await expect(sectionToolbar.getByRole('button', { name: /^(Fit to contents|适应内容)$/ })).toBeVisible()
+    await expect(sectionToolbar.getByRole('button', { name: /^(Ungroup|解组)$/ })).toHaveCount(0)
+
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme })
+      await page.waitForTimeout(150)
+      await page.screenshot({ path: test.info().outputPath(`section-before-${colorScheme}.png`) })
+    }
+    await page.emulateMedia({ colorScheme: 'light' })
+
+    // Enter section: outside section & outside note hide, breadcrumb appears at top-left.
+    await enterBtn.click()
+    const breadcrumb = page.locator('[data-canvas-section-breadcrumb="true"]')
+    await expect(breadcrumb).toBeVisible()
+    await expect(breadcrumb).toContainText(/Episode canvas|本集画布/)
+    await expect(breadcrumb).toContainText('本集资产')
+    await expect(shotsNode).toHaveCount(0)
+    await expect(freeNoteNode).toHaveCount(0)
+    await expect(assetsNode).toBeVisible()
+    await expect(leadAssetNode).toBeVisible()
+    await expect(sceneFlowNode).toBeVisible()
+
+    // Select the focused section and run all targets via「运行本组（2）」.
+    await assetsHeader.click()
+    await expect(sectionToolbar.getByRole('button', { name: /^(Enter section|进入分区)$/ })).toHaveCount(0)
+    await sectionToolbar.getByRole('button', { name: /Run section \(2\)|运行本组（2）/ }).click()
+
+    for (const card of [leadAssetNode, sceneFrontNode, sceneSideNode]) {
+      await expect(card).toContainText(/Completed|已完成/)
+      const img = card.locator('img').first()
+      await expect.poll(() => img.evaluate(el => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+    }
+
+    // Clear selection so the isolated section & breadcrumb are unobstructed for 1440px after-enter screenshots.
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.react-flow__node.selected')).toHaveCount(0)
+    await expect(breadcrumb).toBeVisible()
+
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme })
+      await page.waitForTimeout(150)
+      await page.screenshot({ path: test.info().outputPath(`section-after-${colorScheme}.png`) })
+    }
+    await page.emulateMedia({ colorScheme: 'light' })
+
+    // Sub-group inside section can switch execution mode (`按连线运行` -> `单独运行`).
+    await sceneFlowNode.locator('[data-group-header="true"]').click()
+    const subGroupToolbar = page.locator(`[data-node-toolbar="${sections.sceneFlowId}"]`)
+    await subGroupToolbar.locator('button[data-mode="true"]').click()
+    const manualOption = page.getByRole('menuitemradio', { name: /Run individually|单独运行/ })
+    await expect(manualOption).toBeEnabled()
+    await manualOption.click()
+    await expect(page.locator('[data-group-kind="node_group"]').filter({ hasText: '场景三视图组' })).toBeVisible()
+
+    // Return via breadcrumb root button -> full canvas reappears.
+    await breadcrumb.getByRole('button', { name: /^(Episode canvas|本集画布)$/ }).click()
+    await expect(breadcrumb).toHaveCount(0)
+    await expect(shotsNode).toBeVisible()
+    await expect(freeNoteNode).toBeVisible()
+
+    // Re-enter section and press Escape to return to full canvas.
+    await assetsHeader.click()
+    await page.locator(`[data-node-toolbar="${sections.assetsSectionId}"]`).getByRole('button', { name: /^(Enter section|进入分区)$/ }).click()
+    await expect(breadcrumb).toBeVisible()
+    await expect(shotsNode).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(breadcrumb).toHaveCount(0)
+    await expect(shotsNode).toBeVisible()
+    await expect(freeNoteNode).toBeVisible()
+  }, { asyncProviders: {} })
+})

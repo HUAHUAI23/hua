@@ -265,6 +265,116 @@ export function apply(ctx) {
           response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(chain))
           return
         }
+        if (request.headers.authorization === `Bearer ${value}` && request.method === 'POST' && request.url === '/prepare-sections') {
+          const body = await readJsonBody(request)
+          const canvasId = typeof body.canvasId === 'string' && body.canvasId
+            ? body.canvasId
+            : ctx.canvas.list()[0]?.id
+          if (typeof canvasId !== 'string' || !canvasId) {
+            response.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Missing canvasId' }))
+            return
+          }
+          const origin = { author: 'person', clientId: 'e2e-fixture' }
+          const scriptId = '01950000-0000-7000-8000-000000000001'
+          const applied = ctx.canvas.apply(canvasId, [
+            {
+              op: 'ensure_section',
+              tempId: 'assetsSection',
+              title: '本集资产',
+              section: { kind: 'episode_assets', episodeId: { scriptId, episode: 1 } },
+            },
+            {
+              op: 'add_node',
+              tempId: 'leadAsset',
+              node: {
+                nodeType: 'image_generation',
+                title: '主角定妆图',
+                prompt: '江南古镇少女提灯立于雨巷石桥',
+                model: openAIImageSpec.key,
+              },
+            },
+            {
+              op: 'add_node',
+              tempId: 'sceneFront',
+              node: {
+                nodeType: 'image_generation',
+                title: '雨巷场景正视',
+                prompt: '青石板雨巷正面远景，灯笼微光',
+                model: openAIImageSpec.key,
+              },
+            },
+            {
+              op: 'add_node',
+              tempId: 'sceneSide',
+              node: {
+                nodeType: 'image_generation',
+                title: '雨巷场景侧视',
+                prompt: '青石板雨巷侧面近景，屋檐滴雨',
+                model: openAIImageSpec.key,
+              },
+            },
+            {
+              op: 'group',
+              tempId: 'sceneFlow',
+              kind: 'flow_group',
+              title: '场景三视图组',
+              nodeIds: [],
+              memberTempIds: ['sceneFront', 'sceneSide'],
+            },
+            {
+              op: 'insert_section_nodes',
+              sectionTempId: 'assetsSection',
+              nodeIds: [],
+              memberTempIds: ['leadAsset', 'sceneFlow'],
+            },
+            {
+              op: 'ensure_section',
+              tempId: 'shotsSection',
+              title: '本集分镜视频',
+              section: { kind: 'episode_shots', episodeId: { scriptId, episode: 1 } },
+            },
+            {
+              op: 'add_node',
+              tempId: 'shot1',
+              node: {
+                nodeType: 'video_generation',
+                title: '第一镜雨夜出场',
+                prompt: '少女提灯缓步走过石桥',
+                model: VIDEO_MODEL_KEY,
+                params: { durationSeconds: 5, ratio: 'adaptive', returnLastFrame: true },
+              },
+            },
+            {
+              op: 'insert_section_nodes',
+              sectionTempId: 'shotsSection',
+              nodeIds: [],
+              memberTempIds: ['shot1'],
+            },
+            {
+              op: 'add_node',
+              tempId: 'freeNote',
+              node: {
+                nodeType: 'text',
+                title: '自由画布备注',
+                text: '第一集导演调度草稿与气氛说明',
+              },
+              frame: { position: { x: 120, y: 920 } },
+            },
+          ], origin)
+          response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
+            canvasId,
+            assetsSectionId: applied.created.assetsSection,
+            shotsSectionId: applied.created.shotsSection,
+            leadAssetId: applied.created.leadAsset,
+            sceneFlowId: applied.created.sceneFlow,
+            sceneFrontId: applied.created.sceneFront,
+            sceneSideId: applied.created.sceneSide,
+            shot1Id: applied.created.shot1,
+            freeNoteId: applied.created.freeNote,
+            seq: applied.seq,
+          }))
+          return
+        }
         response.writeHead(404).end()
       })().catch(error => {
         if (!response.destroyed && !response.writableEnded) {
