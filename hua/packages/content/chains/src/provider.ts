@@ -1,17 +1,23 @@
 /** 本机单链服务。预览只有同步编译路径，模型派发必须另行绑定审批。 */
 import type { Context } from '@deepseek-ai/cordis'
-import type { SessionId } from '@deepseek-ai/dsh-session'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
+import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { episodeSectionTitle } from '@hua/canvas'
+import type {} from '@hua/connections'
 import type { TaskInitiator } from '@hua/contracts'
+import { recordUsage } from '@hua/usage'
 import { applyStoredCandidate, recoverStoredApplications, type ChainApplicationHost } from './apply.ts'
 import { compileDraft } from './chains/shots-compile/chain.ts'
-import type { Chains } from './contract.ts'
+import type { Chains, PlaybookRunId } from './contract.ts'
 import { ChainError } from './errors.ts'
-import type { ChainPreview, ChainSpend } from './host.ts'
+import type { ChainPreview, ChainSpend, PlaybookChainHost } from './host.ts'
 import { extractionContext, resolveContext, type ChainInputServices } from './input.ts'
 import { localChains } from './local.ts'
+import { prepareScreenplayQuote, type ChainPricing } from './quote.ts'
 import type { ChainRequest, ChainRunId } from './requests.ts'
 import { createSpendHandler, type Routes } from './spend.ts'
+import type { StoredChainRun } from './store.ts'
 import { fingerprint, requestHash } from './stored-input.ts'
 import { workUnits } from './work-units.ts'
 
@@ -47,6 +53,7 @@ export function createChains(ctx: Context, routes: Routes): {
   chains: Chains
   chainPreview: ChainPreview
   chainSpend: ChainSpend
+  playbookChains: PlaybookChainHost
 } {
   const store = ctx.chainStore
   const jobs = ctx.chainJobs
@@ -59,6 +66,46 @@ export function createChains(ctx: Context, routes: Routes): {
     const entry = store.get(id)
     authorize(ctx, entry.request, entry.sessionId)
     return entry
+  }
+
+  function applicationHost(
+    request: ChainRequest,
+    basis: StoredChainRun['basis'],
+    sessionId: SessionId,
+    expectedOwner?: PlaybookRunId,
+  ): ChainApplicationHost {
+    return {
+      authorize(input, caller, owner) {
+        if (owner !== expectedOwner) throw new ChainError('HUA_CHAIN_FORBIDDEN')
+        authorize(ctx, input, caller.author === 'agent' ? caller.sessionId : sessionId)
+      },
+      verify: () => undefined,
+      context() {
+        if (request.chain === 'assets_extract' && basis?.extraction) {
+          return extractionContext(request, { ...readers, chains }, basis.extraction)
+        }
+        const { context } = resolveContext(request, { ...readers, chains })
+        if (request.chain === 'shots_compile' && basis?.canvasFingerprint !== ctx.canvas.fingerprint(request.intent.canvasId)) {
+          throw new ChainError('HUA_CHAIN_STALE_INPUT')
+        }
+        if (basis?.contextHash !== fingerprint(context)) throw new ChainError('HUA_CHAIN_STALE_INPUT')
+        return context
+      },
+      targets: {
+        ...readers,
+        // 整份引用快照和原文已经通过摘要复核，沿用该节点按文本状态解析的绑定。
+        resolveBinding: (_request, _item, key, node) => node.bindings.find(b => b.refKeys.includes(key))?.mediaObjectId,
+        insertPlan(canvasId, graph, planRunId) {
+          if (!ctx.canvas.insertPlan || !basis?.canvasFingerprint) throw new ChainError('HUA_CHAIN_PLAN_BLOCKED')
+          const episodeId = request.chain === 'shots_compile' ? request.intent.episodeId : undefined
+          const target = episodeId && { kind: 'episode_shots' as const, episodeId }
+          return ctx.canvas.insertPlan(canvasId, {
+            canvasId, scope: request.scope, graph, expectedFingerprint: basis.canvasFingerprint,
+            ...(target && { section: { target, title: episodeSectionTitle(target, request.locale) } }),
+          }, { author: 'plan', planRunId })
+        },
+      },
+    }
   }
 
   function draft(request: ChainRequest<'shots_compile'>) {
@@ -123,39 +170,111 @@ export function createChains(ctx: Context, routes: Routes): {
     },
     apply(id, selection, origin) {
       const { request, basis, sessionId } = access(id)
-      const host: ChainApplicationHost = {
-        authorize(input, caller) {
-          authorize(ctx, input, caller.author === 'agent' ? caller.sessionId : sessionId)
-        },
-        verify: () => undefined,
-        context() {
-          if (request.chain === 'assets_extract' && basis?.extraction) {
-            return extractionContext(request, { ...readers, chains }, basis.extraction)
-          }
-          const { context } = resolveContext(request, { ...readers, chains })
-          if (request.chain === 'shots_compile' && basis?.canvasFingerprint !== ctx.canvas.fingerprint(request.intent.canvasId)) {
-            throw new ChainError('HUA_CHAIN_STALE_INPUT')
-          }
-          if (basis?.contextHash !== fingerprint(context)) throw new ChainError('HUA_CHAIN_STALE_INPUT')
-          return context
-        },
-        targets: {
-          ...readers,
-          // 整份引用快照和原文已经通过摘要复核，沿用该节点按文本状态解析的绑定。
-          resolveBinding: (_request, _item, key, node) => node.bindings.find(b => b.refKeys.includes(key))?.mediaObjectId,
-          insertPlan(canvasId, graph, planRunId) {
-            if (!ctx.canvas.insertPlan || !basis?.canvasFingerprint) throw new ChainError('HUA_CHAIN_PLAN_BLOCKED')
-            const episodeId = request.chain === 'shots_compile' ? request.intent.episodeId : undefined
-            const target = episodeId && { kind: 'episode_shots' as const, episodeId }
-            return ctx.canvas.insertPlan(canvasId, {
-              canvasId, scope: request.scope, graph, expectedFingerprint: basis.canvasFingerprint,
-              ...(target && { section: { target, title: episodeSectionTitle(target, request.locale) } }),
-            }, { author: 'plan', planRunId })
-          },
-        },
-      }
+      const host = applicationHost(request, basis, sessionId)
       recoverStoredApplications(store, host, id)
       return applyStoredCandidate(store, host, id, selection, origin)
+    },
+  }
+  for (const pendingId of store.pendingApplicationRuns()) {
+    try {
+      const { request, basis, sessionId, playbookRunId } = store.get(pendingId)
+      recoverStoredApplications(store, applicationHost(request, basis, sessionId, playbookRunId), pendingId)
+    } catch (cause) {
+      ctx.logger('hua-chains').warn('冷启动补记待确认链应用回执失败', { runId: pendingId, cause })
+    }
+  }
+  function selectScreenplayRoute(session: Session, owner?: Agent) {
+    const current = () => (owner ?? ctx.get('agents')?.get(session.id))?.model.current()
+      ?? session.requestHeader()?.config
+    const selected = current()
+    const route = routes.find(row => row.provider === selected?.provider && row.model === selected.model)
+    const promptPacks = ctx.get('promptPacks')
+    if (!route || !promptPacks) throw new ChainError('HUA_CHAIN_ESTIMATE_UNAVAILABLE')
+    const pricing: ChainPricing = {
+      price: item => item.provider === route.provider && item.id === route.model ? route.price : undefined,
+      inputTokens(input) {
+        return Buffer.byteLength(JSON.stringify(input)) + (input.messages.length + 1) * route.messageOverheadTokens
+      },
+    }
+    const model: LlmResolvedModelInfo = {
+      provider: route.provider,
+      id: route.model,
+      name: route.model,
+      inputModalities: ['text'],
+    }
+    return { route, pricing, model, promptPacks, current }
+  }
+  const playbookChains: PlaybookChainHost = {
+    estimate(request, session, owner) {
+      authorize(ctx, request, session.id)
+      const { route, pricing, model, promptPacks } = selectScreenplayRoute(session, owner)
+      return prepareScreenplayQuote({ request, initiator: { author: 'person' } }, {
+        ...pricing,
+        session,
+        ...(owner && { owner }),
+        limits: route.limits,
+        model,
+        protocols: localChains.resolve('screenplay', request.locale).protocols,
+        services: { ...readers, promptPacks, chains },
+      }).estimate
+    },
+    run(playbookRunId, request, { session, initiator, owner, toolCall }) {
+      authorize(ctx, request, session.id)
+      const prior = store.findByKey(request.scope, request.idempotencyKey)
+      if (prior) {
+        if (prior.playbookRunId !== playbookRunId || requestHash(prior) !== requestHash({ ...prior, request, playbookRunId })) {
+          throw new ChainError('HUA_CHAIN_KEY_CONFLICT')
+        }
+        return prior.run
+      }
+      if (!ctx.get('llm') || !ctx.get('sessions') || !ctx.get('connections') || !ctx.get('huaUsage')) {
+        throw new ChainError('HUA_CHAIN_MODEL_UNAVAILABLE')
+      }
+      const { route, pricing, model, promptPacks, current } = selectScreenplayRoute(session, owner)
+      const source = ctx.connections.sourceFor('llm')
+      const { context } = resolveContext(request, { ...readers, chains })
+      const basis = { contextHash: fingerprint(context) }
+      const quote = prepareScreenplayQuote({ request, initiator, playbookRunId, basis }, {
+        ...pricing,
+        session,
+        ...(owner && { owner }),
+        limits: route.limits,
+        model,
+        protocols: localChains.resolve('screenplay', request.locale).protocols,
+        services: { ...readers, promptPacks, chains },
+      })
+      return jobs.run(quote.input, {
+        sessionId: session.id,
+        ...(owner && { owner }),
+        ...(toolCall && { toolCall }),
+        registry: localChains,
+        currency: route.price.currency,
+        model: {
+          ctx: { llm: ctx.llm, sessions: ctx.sessions },
+          session,
+          quote,
+          source,
+          recordUsage: usage => { recordUsage(ctx, usage) },
+          policy: {
+            ...pricing,
+            approval() {
+              const active = current()
+              if (active?.provider !== route.provider || active.model !== route.model || ctx.connections.sourceFor('llm') !== source) {
+                return undefined
+              }
+              return { digest: quote.digest, ...quote.estimate }
+            },
+          },
+        },
+      })
+    },
+    apply(playbookRunId, id, origin) {
+      const { request, basis, sessionId } = access(id)
+      const host = applicationHost(request, basis, sessionId, playbookRunId)
+      recoverStoredApplications(store, host, id)
+      const receipt = applyStoredCandidate(store, host, id, { kind: 'all' }, origin, playbookRunId)
+      if (receipt.kind !== 'document') throw new ChainError('HUA_CHAIN_OUTPUT_INVALID')
+      return receipt
     },
   }
   const chainPreview: ChainPreview = {
@@ -169,5 +288,5 @@ export function createChains(ctx: Context, routes: Routes): {
       ...readers, chains,
     }, compilerVersion, (request, sessionId) => authorize(ctx, request, sessionId)),
   }
-  return { chains, chainPreview, chainSpend }
+  return { chains, chainPreview, chainSpend, playbookChains }
 }

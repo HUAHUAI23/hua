@@ -1612,7 +1612,6 @@ test('从分集推进本集资产与分镜视频，产出落入两个分区且�
     await shot('episode-canvas')
   }, {
     asyncProviders: {},
-    playbooks: true,
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey ?? '' }, blocks => {
       const start = blocks.findLastIndex(block => block.type === 'text' && (block.text?.includes(addAssets) || block.text?.includes(addShots)))
       if (start < 0 || !episode) return options.defaultReply

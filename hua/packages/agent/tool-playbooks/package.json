@@ -24,11 +24,16 @@
     "@hua/chains": "workspace:~",
     "@hua/db": "workspace:~",
     "@hua/policy": "workspace:~",
+    "@hua/prompt-packs": "workspace:~",
+    "@hua/story-assets": "workspace:~",
+    "@hua/style-profiles": "workspace:~",
     "@hua/usage": "workspace:~"
   },
   "dependencies": {
+    "@deepseek-ai/dsh-agent": "workspace:~",
     "@deepseek-ai/dsh-brand": "workspace:~",
     "@deepseek-ai/dsh-error": "workspace:~",
+    "@deepseek-ai/dsh-jobs": "workspace:~",
     "@deepseek-ai/dsh-tools": "workspace:~",
     "@deepseek-ai/dsh-user-approval": "workspace:~",
     "@deepseek-ai/dsh-util-values": "workspace:~",

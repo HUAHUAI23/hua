@@ -14,3 +14,20 @@
           x-api-key: !!js process.env.HUA_MOCK_API_KEY
         models:
           - id: mock-model
+
+- id: hua-chains
+  config:
+    routes:
+      - provider: hua-mock
+        model: mock-model
+        price:
+          currency: CNY
+          input: 1
+          output: 2
+          cacheRead: 1
+          cacheWrite: 1
+        limits:
+          maxRepairs: 1
+          maxInputTokens: 128000
+          maxTokens: 4096
+        messageOverheadTokens: 16
