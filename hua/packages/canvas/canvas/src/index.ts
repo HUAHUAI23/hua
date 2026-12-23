@@ -22,7 +22,7 @@ import type {
 export type { InsertPlanResult } from '@hua/contracts'
 
 export * from './error.ts'
-export { collectSectionMemberIds, ensureSection } from './sections.ts'
+export { collectSectionMemberIds, collectSectionRunIds, ensureSection } from './sections.ts'
 export { createFakePlanCanvas, type FakePlanCanvas } from './fake.ts'
 export { canvasProject, scopeProject } from './project.ts'
 

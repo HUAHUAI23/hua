@@ -1,5 +1,5 @@
 /** Execution dependencies are fixed when the group is accepted. */
-import type { CanvasSnapshot } from '@hua/canvas'
+import { collectSectionRunIds, type CanvasSnapshot } from '@hua/canvas'
 import type { NodeId } from '@hua/ids'
 import { FlowError } from './contract.ts'
 
@@ -28,18 +28,19 @@ export function selectGroupMembers(available: readonly NodeId[], requested?: rea
 
 /**
  * @param snapshot - Canvas at the time of invocation.
- * @param groupId - Flow group containing image or video generators.
+ * @param groupId - Flow group containing generators, or a managed section whose nested groups share one plan.
  * @param memberIds - Explicit subset, or all generators when omitted.
  * @returns Members in topological order, with canvas order breaking ties among roots.
  * @throws FlowError before submission if the target is invalid or any component contains a cycle.
  */
 export function planGroup(snapshot: CanvasSnapshot, groupId: NodeId, memberIds?: readonly NodeId[]): FlowMember[] {
-  if (!snapshot.nodes.some(node => node.id === groupId && node.data.nodeType === 'flow_group')) {
-    throw new FlowError('HUA_FLOW_TARGET_INVALID')
-  }
-  const available = snapshot.nodes.filter(node => node.frame.parentId === groupId && 'mediaView' in node.data)
+  const isFlow = snapshot.nodes.some(node => node.id === groupId && node.data.nodeType === 'flow_group')
+  // Ordinary node groups yield no section members and are rejected by selectGroupMembers.
+  const available = isFlow
+    ? snapshot.nodes.filter(node => node.frame.parentId === groupId && 'mediaView' in node.data).map(node => node.id)
+    : collectSectionRunIds(snapshot.nodes, groupId)
   const members = new Map<NodeId, Vertex>()
-  for (const id of selectGroupMembers(available.map(node => node.id), memberIds)) {
+  for (const id of selectGroupMembers(available, memberIds)) {
     members.set(id, { nodeId: id, predecessors: new Set(), successors: [], pending: 0 })
   }
 
