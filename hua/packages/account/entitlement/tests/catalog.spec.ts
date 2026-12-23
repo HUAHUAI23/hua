@@ -1,0 +1,442 @@
+import { createHash, generateKeyPairSync, sign } from 'node:crypto'
+import { dirname, join } from 'node:path'
+import { Context } from '@deepseek-ai/cordis'
+import { HuaDatabase, openTestDatabase, type HuaDb } from '@hua/db'
+import { uuidv7 } from '@hua/ids'
+import { expect, it, onTestFinished, vi } from 'vitest'
+import * as entitlement from '../src/index.ts'
+import type { CatalogKind } from '../src/catalog.ts'
+
+const API_BASE_URL = 'https://api.example.test'
+const CDN_ORIGIN = 'https://cdn.example.test'
+const DEVICE_ID = uuidv7()
+const CLIENT_VERSION = '0.2.3-alpha.4'
+const PUBLISHED_AT = '2026-12-20T00:00:00.000Z'
+
+async function makeKeyPair(kid = 'catalog-k1') {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519')
+  const cryptoKey = await globalThis.crypto.subtle.importKey(
+    'spki',
+    publicKey.export({ type: 'spki', format: 'der' }),
+    'Ed25519',
+    false,
+    ['verify'],
+  )
+  return {
+    kid,
+    privateKey,
+    publicKey: cryptoKey,
+    keys: new Map<string, CryptoKey>([[kid, cryptoKey]]),
+  }
+}
+
+/** Matches the manifest signing format in cloud/api/test/fake-platform.ts. */
+function signManifest(
+  kind: CatalogKind,
+  version: string,
+  content: string,
+  signer: { kid: string; privateKey: ReturnType<typeof generateKeyPairSync>['privateKey'] },
+  overrides: Record<string, unknown> = {},
+): { manifest: Record<string, unknown>; bytes: Uint8Array } {
+  const bytes = Buffer.from(content, 'utf8')
+  const unsigned: Record<string, unknown> = {
+    kind,
+    version,
+    url: `${CDN_ORIGIN}/catalog/${kind}-${version}.json`,
+    length: String(bytes.byteLength),
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+    published_at: PUBLISHED_AT,
+    kid: signer.kid,
+    ...overrides,
+  }
+  const signature = sign(null, Buffer.from(JSON.stringify(unsigned), 'utf8'), signer.privateKey).toString('base64url')
+  return { manifest: { ...unsigned, signature }, bytes }
+}
+
+async function setup(options: {
+  kinds?: readonly CatalogKind[]
+  maxArtifactBytes?: number
+  pollIntervalMs?: number
+  validateArtifact?: (kind: CatalogKind, data: unknown) => boolean
+  fetchHandler?: (url: string, init?: RequestInit) => Promise<Response>
+} = {}) {
+  const primary = await makeKeyPair('k1')
+  const rotated = await makeKeyPair('k2')
+  const keys = new Map<string, CryptoKey>([
+    [primary.kid, primary.publicKey],
+    [rotated.kid, rotated.publicKey],
+  ])
+  const { database, path, cleanup } = openTestDatabase()
+  onTestFinished(cleanup)
+  const ctx = new Context()
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  ctx.provide('huaDb', database)
+  await ctx.plugin(entitlement)
+  let now = 1_800_000_000_000
+  const calls: Array<{ url: string; headers: Headers; redirect?: RequestRedirect }> = []
+  const fetchImpl: typeof fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+    calls.push({ url, headers: new Headers(init?.headers), redirect: init?.redirect })
+    if (options.fetchHandler) return options.fetchHandler(url, init)
+    return Response.json({ items: [] })
+  })
+
+  function createCache(db: HuaDb = database, kinds: readonly CatalogKind[] = options.kinds ?? ['models', 'pricing']) {
+    return new entitlement.CatalogCache({
+      db,
+      apiBaseUrl: API_BASE_URL,
+      allowedArtifactOrigins: [CDN_ORIGIN],
+      kinds,
+      deviceId: DEVICE_ID,
+      clientVersion: CLIENT_VERSION,
+      clientPlatform: 'linux',
+      keysFor: env => env === API_BASE_URL ? keys : new Map(),
+      fetchImpl,
+      now: () => now,
+      maxArtifactBytes: options.maxArtifactBytes,
+      pollIntervalMs: options.pollIntervalMs,
+      validateArtifact: options.validateArtifact,
+    })
+  }
+
+  const rows = () => database.read(tx => tx.all('SELECT * FROM cloud_cache'))
+  const cache = createCache()
+  return {
+    database,
+    path,
+    primary,
+    rotated,
+    keys,
+    calls,
+    fetchImpl,
+    cache,
+    createCache,
+    rows,
+    setTime: (ms: number) => { now = ms },
+  }
+}
+
+it('verifies manifests using the Cloud API Ed25519 signing format and rejects tampered fields or untrusted origins', async () => {
+  const primary = await makeKeyPair('k1')
+  const other = await makeKeyPair('k2')
+  const origins = new Set([CDN_ORIGIN])
+  const signed = signManifest('models', '1', '{"models":["m1"]}', primary)
+  const verified = await entitlement.verifyCatalogManifest(signed.manifest, primary.keys, origins)
+  expect(verified).toMatchObject({ kind: 'models', version: '1', kid: 'k1' })
+
+  // Extra signed optional field still passes verification.
+  const withExtra = signManifest('models', '2', '{"models":[]}', primary, { format_version: 2 })
+  expect(await entitlement.verifyCatalogManifest(withExtra.manifest, primary.keys, origins)).not.toBeNull()
+
+  // Tampered field, unknown kid, wrong signer, untrusted origin, http non-loopback, unsigned extra field all fail.
+  expect(await entitlement.verifyCatalogManifest({ ...signed.manifest, version: '99' }, primary.keys, origins)).toBeNull()
+  expect(await entitlement.verifyCatalogManifest({ ...signed.manifest, extra: true }, primary.keys, origins)).toBeNull()
+  expect(await entitlement.verifyCatalogManifest(signed.manifest, other.keys, origins)).toBeNull()
+  expect(await entitlement.verifyCatalogManifest(signed.manifest, primary.keys, new Set(['https://other.example.test']))).toBeNull()
+  const insecure = signManifest('models', '3', '{}', primary, { url: 'http://cdn.example.test/m.json' })
+  expect(await entitlement.verifyCatalogManifest(insecure.manifest, primary.keys, new Set(['http://cdn.example.test']))).toBeNull()
+  const badKey = signManifest('models', '4', '{}', primary, { sha256: 'not-a-hash' })
+  expect(await entitlement.verifyCatalogManifest(badKey.manifest, primary.keys, origins)).toBeNull()
+})
+
+it('syncs models and pricing incrementally, omits Bearer auth, persists in cloud_cache, and reloads offline', async () => {
+  const artifacts = new Map<string, Uint8Array>()
+  let nextItems: Record<string, unknown>[] = []
+  const env = await setup({
+    fetchHandler: async url => {
+      if (url.includes('/v1/catalog/latest')) return Response.json({ items: nextItems })
+      const bytes = artifacts.get(url)
+      return bytes ? new Response(bytes) : new Response('not found', { status: 404 })
+    },
+  })
+
+  const modelsV1 = signManifest('models', '1', '{"models":["gpt"]}', env.primary, { format_version: 1 })
+  const pricingV2 = signManifest('pricing', '2', '{"rules":[{"id":"r1"}]}', env.rotated)
+  artifacts.set(String(modelsV1.manifest.url), modelsV1.bytes)
+  artifacts.set(String(pricingV2.manifest.url), pricingV2.bytes)
+  nextItems = [modelsV1.manifest, pricingV2.manifest]
+
+  const first = await env.cache.sync(new AbortController().signal)
+  expect(first.error).toBeNull()
+  expect(first.cursor).toBe('2')
+  expect(first.entries.models?.data).toEqual({ models: ['gpt'] })
+  expect(first.entries.pricing?.data).toEqual({ rules: [{ id: 'r1' }] })
+  expect(first.updatedAt).toBe(1_800_000_000_000)
+
+  // Request carries the three desktop headers, no Bearer token, and redirect: 'error'.
+  const latestCall = env.calls[0]
+  expect(latestCall?.url).toBe(`${API_BASE_URL}/v1/catalog/latest?kinds=models%2Cpricing&since=0`)
+  expect(latestCall?.headers.get('Authorization')).toBeNull()
+  expect(latestCall?.headers.get('X-Hua-Device-Id')).toBe(DEVICE_ID)
+  expect(latestCall?.headers.get('X-Client-Platform')).toBe('linux')
+  expect(latestCall?.headers.get('X-Client-Version')).toBe(CLIENT_VERSION)
+  expect(latestCall?.redirect).toBe('error')
+
+  // Stored as a single public catalog row with empty subject/account_id and nothing in cloud_outbox.
+  const storedRows = env.rows()
+  expect(storedRows).toHaveLength(1)
+  expect(storedRows[0]).toMatchObject({ environment: API_BASE_URL, subject: '', account_id: '', kind: 'catalog' })
+  expect(env.database.read(tx => tx.all('SELECT * FROM cloud_outbox'))).toEqual([])
+
+  // Incremental update: only models v5 changes; pricing v2 is retained.
+  env.setTime(1_800_000_005_000)
+  const modelsV5 = signManifest('models', '5', '{"models":["gpt","seedream"]}', env.rotated)
+  artifacts.set(String(modelsV5.manifest.url), modelsV5.bytes)
+  nextItems = [modelsV5.manifest]
+  const second = await env.cache.sync(new AbortController().signal)
+  expect(second.cursor).toBe('5')
+  expect(second.entries.models?.data).toEqual({ models: ['gpt', 'seedream'] })
+  expect(second.entries.pricing?.data).toEqual({ rules: [{ id: 'r1' }] })
+  expect(env.calls.find(c => c.url.includes('since=2'))).toBeDefined()
+
+  // Empty response keeps trusted cache intact.
+  nextItems = []
+  const unchanged = await env.cache.sync(new AbortController().signal)
+  expect(unchanged.cursor).toBe('5')
+  expect(unchanged.error).toBeNull()
+
+  // Reopen SQLite and re-verify stored manifests (including signed extra field on models if present).
+  env.database.close()
+  const reopened = HuaDatabase.open({
+    path: env.path, backupDirectory: join(dirname(env.path), 'backups'), backupRetention: 1,
+    busyTimeoutMs: 5000, backupCheckIntervalMs: 60_000,
+  })
+  onTestFinished(() => { reopened.close() })
+  const restored = env.createCache(reopened)
+  const loaded = await restored.load()
+  expect(loaded.error).toBeNull()
+  expect(loaded.cursor).toBe('5')
+  expect(loaded.entries.models?.data).toEqual({ models: ['gpt', 'seedream'] })
+  expect(loaded.entries.pricing?.data).toEqual({ rules: [{ id: 'r1' }] })
+
+  // Tampering with persisted content on disk is detected on reload.
+  reopened.transaction(tx => tx.run(
+    `UPDATE cloud_cache SET payload = replace(payload, 'seedream', 'tampered') WHERE kind = 'catalog'`,
+  ))
+  const corrupted = env.createCache(reopened)
+  const failedLoad = await corrupted.load()
+  expect(failedLoad.error).toBe('HUA_CATALOG_INVALID')
+  expect(failedLoad.cursor).toBe('0')
+  expect(failedLoad.entries).toEqual({})
+})
+
+it('preserves previous trusted cache and cursor on older versions, duplicate kinds, bad signatures, bad digests, redirects, or partial batch failures', async () => {
+  const artifacts = new Map<string, Uint8Array | Response>()
+  let nextItems: Record<string, unknown>[] = []
+  const env = await setup({
+    maxArtifactBytes: 64,
+    fetchHandler: async url => {
+      if (url.includes('/v1/catalog/latest')) return Response.json({ items: nextItems })
+      const value = artifacts.get(url)
+      if (!value) return new Response('missing', { status: 404 })
+      return value instanceof Response ? value : new Response(value)
+    },
+  })
+
+  // Seed trusted v10 (models) and v11 (pricing).
+  const m10 = signManifest('models', '10', '{"v":10}', env.primary)
+  const p11 = signManifest('pricing', '11', '{"v":11}', env.primary)
+  artifacts.set(String(m10.manifest.url), m10.bytes)
+  artifacts.set(String(p11.manifest.url), p11.bytes)
+  nextItems = [m10.manifest, p11.manifest]
+  const baseline = await env.cache.sync(new AbortController().signal)
+  expect(baseline.cursor).toBe('11')
+  const baselineRows = env.rows()
+
+  const assertRejectedUnchanged = async (items: Record<string, unknown>[]) => {
+    nextItems = items
+    const result = await env.cache.sync(new AbortController().signal)
+    expect(result.error).toBe('HUA_CATALOG_INVALID')
+    expect(result.cursor).toBe('11')
+    expect(result.entries.models?.data).toEqual({ v: 10 })
+    expect(result.entries.pricing?.data).toEqual({ v: 11 })
+    expect(env.rows()).toEqual(baselineRows)
+  }
+
+  // Older version and equal version.
+  const m9 = signManifest('models', '9', '{"v":9}', env.primary)
+  artifacts.set(String(m9.manifest.url), m9.bytes)
+  await assertRejectedUnchanged([m9.manifest])
+  await assertRejectedUnchanged([m10.manifest])
+
+  // Unexpected kind and duplicate kind.
+  const pr12 = signManifest('prompts', '12', '{"v":12}', env.primary)
+  artifacts.set(String(pr12.manifest.url), pr12.bytes)
+  await assertRejectedUnchanged([pr12.manifest])
+  const m12 = signManifest('models', '12', '{"v":12}', env.primary)
+  artifacts.set(String(m12.manifest.url), m12.bytes)
+  await assertRejectedUnchanged([m12.manifest, m12.manifest])
+
+  // Partial batch: models v12 is valid, pricing v13 has a corrupted SHA-256 -> neither is committed!
+  const p13BadHash = signManifest('pricing', '13', '{"v":13}', env.primary)
+  artifacts.set(String(p13BadHash.manifest.url), Buffer.from('{"v":99}', 'utf8'))
+  await assertRejectedUnchanged([m12.manifest, p13BadHash.manifest])
+
+  // Invalid signature.
+  const m13BadSig = signManifest('models', '13', '{"v":13}', env.primary)
+  artifacts.set(String(m13BadSig.manifest.url), m13BadSig.bytes)
+  await assertRejectedUnchanged([{ ...m13BadSig.manifest, signature: 'A'.repeat(86) }])
+
+  // Length mismatch (oversized body streamed past declared length).
+  const m14Short = signManifest('models', '14', '{"v":14}', env.primary)
+  artifacts.set(String(m14Short.manifest.url), Buffer.from('{"v":14}EXTRA', 'utf8'))
+  await assertRejectedUnchanged([m14Short.manifest])
+
+  // Artifact exceeding maxArtifactBytes.
+  const m15Big = signManifest('models', '15', JSON.stringify({ data: 'x'.repeat(80) }), env.primary)
+  artifacts.set(String(m15Big.manifest.url), m15Big.bytes)
+  await assertRejectedUnchanged([m15Big.manifest])
+
+  // Corrupt JSON with valid signature and matching hash.
+  const m16BadJson = signManifest('models', '16', '{not-json', env.primary)
+  artifacts.set(String(m16BadJson.manifest.url), m16BadJson.bytes)
+  await assertRejectedUnchanged([m16BadJson.manifest])
+
+  // Redirect on artifact download.
+  const m17Redirect = signManifest('models', '17', '{"v":17}', env.primary)
+  artifacts.set(String(m17Redirect.manifest.url), new Response(null, { status: 302, headers: { Location: 'https://evil.example.test/x' } }))
+  await assertRejectedUnchanged([m17Redirect.manifest])
+})
+
+it('keeps previous trusted cache when SQLite persistence fails and handles large int64 versions', async () => {
+  const artifacts = new Map<string, Uint8Array>()
+  let nextItems: Record<string, unknown>[] = []
+  const env = await setup({
+    fetchHandler: async url => {
+      if (url.includes('/v1/catalog/latest')) return Response.json({ items: nextItems })
+      return new Response(artifacts.get(url) ?? '')
+    },
+  })
+
+  const v1 = signManifest('models', '9007199254740993', '{"ok":1}', env.primary)
+  artifacts.set(String(v1.manifest.url), v1.bytes)
+  nextItems = [v1.manifest]
+  const synced = await env.cache.sync(new AbortController().signal)
+  expect(synced.cursor).toBe('9007199254740993')
+
+  env.database.transaction(tx => {
+    tx.exec(`CREATE TRIGGER fail_catalog_update BEFORE UPDATE ON cloud_cache BEGIN SELECT RAISE(ABORT, 'disk full'); END`)
+  })
+  const v2 = signManifest('models', '9007199254740994', '{"ok":2}', env.primary)
+  artifacts.set(String(v2.manifest.url), v2.bytes)
+  nextItems = [v2.manifest]
+  const failed = await env.cache.sync(new AbortController().signal)
+  expect(failed.error).toBe('HUA_CATALOG_CACHE_UNAVAILABLE')
+  expect(failed.cursor).toBe('9007199254740993')
+  expect(failed.entries.models?.data).toEqual({ ok: 1 })
+})
+
+it('resets cursor to 0 when configured kinds expand without losing already verified entries', async () => {
+  const artifacts = new Map<string, Uint8Array>()
+  let nextItems: Record<string, unknown>[] = []
+  const env = await setup({
+    kinds: ['models'],
+    fetchHandler: async url => {
+      if (url.includes('/v1/catalog/latest')) return Response.json({ items: nextItems })
+      return new Response(artifacts.get(url) ?? '')
+    },
+  })
+
+  const m3 = signManifest('models', '3', '{"m":3}', env.primary)
+  artifacts.set(String(m3.manifest.url), m3.bytes)
+  nextItems = [m3.manifest]
+  expect((await env.cache.sync(new AbortController().signal)).cursor).toBe('3')
+
+  const expanded = env.createCache(env.database, ['models', 'pricing'])
+  const loaded = await expanded.load()
+  expect(loaded.cursor).toBe('0')
+  expect(loaded.entries.models?.data).toEqual({ m: 3 })
+
+  // Same version with different content is rejected.
+  const m3Evil = signManifest('models', '3', '{"m":999}', env.primary)
+  artifacts.set(String(m3Evil.manifest.url), m3Evil.bytes)
+  nextItems = [m3Evil.manifest]
+  expect((await expanded.sync(new AbortController().signal)).error).toBe('HUA_CATALOG_INVALID')
+
+  // Same version with identical content plus new pricing v4 commits cleanly.
+  const p4 = signManifest('pricing', '4', '{"p":4}', env.primary)
+  artifacts.set(String(m3.manifest.url), m3.bytes)
+  artifacts.set(String(p4.manifest.url), p4.bytes)
+  nextItems = [m3.manifest, p4.manifest]
+  const done = await expanded.sync(new AbortController().signal)
+  expect(done.error).toBeNull()
+  expect(done.cursor).toBe('4')
+  expect(done.entries.models?.data).toEqual({ m: 3 })
+  expect(done.entries.pricing?.data).toEqual({ p: 4 })
+})
+
+it('coalesces concurrent syncs, isolates caller cancellation, validates custom artifact schemas, and polls periodically', async () => {
+  const responseGate = Promise.withResolvers<Response>()
+  let latestCalls = 0
+  const env = await setup({
+    pollIntervalMs: 1000,
+    validateArtifact: (kind, data) => kind !== 'models' || (typeof data === 'object' && data !== null && 'models' in data),
+    fetchHandler: async url => {
+      if (url.includes('/v1/catalog/latest')) {
+        latestCalls++
+        if (latestCalls === 1) return responseGate.promise
+        return Response.json({ items: [] })
+      }
+      return new Response('missing', { status: 404 })
+    },
+  })
+
+  const c1 = new AbortController()
+  const c2 = new AbortController()
+  const p1 = env.cache.sync(c1.signal)
+  const p2 = env.cache.sync(c2.signal)
+  expect(env.cache.getState().syncing).toBe(true)
+  c1.abort()
+  await expect(p1).rejects.toMatchObject({ name: 'AbortError' })
+  responseGate.resolve(Response.json({ items: [] }))
+  const s2 = await p2
+  expect(s2.syncing).toBe(false)
+  expect(s2.error).toBeNull()
+  expect(latestCalls).toBe(1)
+
+  // Invalid model artifact schema is rejected during sync without advancing cursor.
+  const artifacts = new Map<string, Uint8Array>()
+  let latestItems: Record<string, unknown>[] = []
+  const schemaEnv = await setup({
+    validateArtifact: (kind, data) => kind !== 'models' || (typeof data === 'object' && data !== null && 'models' in data),
+    fetchHandler: async url => {
+      if (url.includes('/v1/catalog/latest')) return Response.json({ items: latestItems })
+      return new Response(artifacts.get(url) ?? '')
+    },
+  })
+  const invalidSchema = signManifest('models', '1', '{"wrong":true}', schemaEnv.primary)
+  artifacts.set(String(invalidSchema.manifest.url), invalidSchema.bytes)
+  latestItems = [invalidSchema.manifest]
+  const rejected = await schemaEnv.cache.sync(new AbortController().signal)
+  expect(rejected.error).toBe('HUA_CATALOG_INVALID')
+  expect(rejected.cursor).toBe('0')
+  expect(schemaEnv.cache.getEntry('models')).toBeNull()
+
+  // Periodic polling triggers on start and on interval, and stops on dispose.
+  vi.useFakeTimers()
+  try {
+    const dispose = env.cache.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(latestCalls).toBe(2)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(latestCalls).toBe(3)
+    dispose()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(latestCalls).toBe(3)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('rejects a corrupt catalog artifact even when custom schema validation fails and keeps verifyCatalogArtifactText accurate', async () => {
+  const primary = await makeKeyPair('k1')
+  const content = '{"rules":[]}'
+  const { manifest } = signManifest('pricing', '1', content, primary)
+  const verified = await entitlement.verifyCatalogManifest(manifest, primary.keys, new Set([CDN_ORIGIN]))
+  expect(verified).not.toBeNull()
+  if (!verified) return
+  expect(entitlement.verifyCatalogArtifactText(content, verified, 1024)?.data).toEqual({ rules: [] })
+  expect(entitlement.verifyCatalogArtifactText(content, verified, 1024, () => false)).toBeNull()
+  expect(entitlement.verifyCatalogArtifactText('{"rules":[1]}', verified, 1024)).toBeNull()
+  expect(entitlement.verifyCatalogArtifactText(content, verified, 2)).toBeNull()
+})
