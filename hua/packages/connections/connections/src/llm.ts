@@ -5,6 +5,7 @@ import { isCredentialRefName } from '@deepseek-ai/dsh-credentials'
 import { GenerationError } from '@hua/generation'
 import type { ConnectionId } from '@hua/ids'
 import type { ConnectionRecord } from './index.ts'
+import { findBuiltInChatModelForConnection } from './llm-pricing.ts'
 
 /** Resolve a connection format to a protocol supported by pi-ai. */
 export function protocol(format: string) {
@@ -51,7 +52,16 @@ export class LlmRoutes {
       apiKeyEnv: record.secretRef,
       baseURL: endpoint(record.baseUrl, api),
       displayName: record.upstream,
-      models: [...new Set(record.models)].map(model => ({ id: model })),
+      models: [...new Set(record.models)].map(model => {
+        const catalog = findBuiltInChatModelForConnection(record, model)
+        if (!catalog) return { id: model }
+        return {
+          id: model,
+          name: catalog.name,
+          contextWindow: catalog.contextWindow,
+          input: [...catalog.input],
+        }
+      }),
     }
   }
 

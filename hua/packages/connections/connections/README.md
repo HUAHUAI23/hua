@@ -62,3 +62,11 @@ Host 提供 `piAiProviders` 和 `credentials` 且 LLM 来源选定为 BYOK 时�
 `connections` Typert namespace 暴露模型目录查询、掩码连接列表、增删改、连通性测试和各能力的 BYOK/cloud 来源选择。BYOK 密钥只由 Host controller 接收并写入 `ctx.credentials`。响应使用 provider 生成的掩码预览，不返回密钥值或 `secretRef`。连接配置与来源选择保存在本地 SQLite，密钥值单独保存在钥匙串。
 
 连接地址禁止携带凭据、查询串或片段，Remote 只显示协议和掩码。编辑 BYOK 连接时，同源地址可沿用已保存的密钥。协议、主机或端口变更导致来源改变时，须重新提供密钥。更换密钥时先校验配置，再写入独立的钥匙串项，保存失败时撤销新项。卸载插件只释放运行中的路由和探测，显式删除才移除保存的记录。画布与 Agent 创建任务前通过 `resolveSource` 检查所选来源，缺少可用连接时报 `HUA_GEN_CONNECTION_MISSING`，已有任务沿用保存的来源。
+
+## 对话模型计价与上限解析
+
+`resolveChatModelRoute`（异步，直接调用 `ctx.llm.resolveModelInfo`）与 `resolveChatModelRouteSync`（同步，使用由 `llm/adapters-updated` 与 `llm/models-updated` 预热的模型能力快照）为链服务和参考视频服务统一解析当前对话模型的价格、视觉模态与上下文/输出 token 上限。
+
+- **价格优先级**：用户在本机 `hua_llm_model_prices` 表保存的价格优先于内置模型目录价格；内置目录中的零价格（如 `NO_COST`）视为未知，只有用户显式保存 `0` 才按免费计价。两处均无价格时抛出携带 `provider`、`model` 与 `modelKey` 的 `LlmModelPricingError('HUA_LLM_PRICE_UNAVAILABLE')`。
+- **上限解析**：输入上下文上限取 `LlmResolvedModelInfo.context.contextWindow`，输出上限取 `defaultMaxTokens` 或目录 `maxTokens`，再与调用方经校验的 `Config` 预算上限取较小值；缺少有效上限或上下文窗口不大于单次输出上限时抛出 `LlmModelPricingError('HUA_LLM_LIMITS_UNAVAILABLE')`。
+- **设置 Remote**：`connections` 命名空间同时提供 `listModelPrices`、`getModelPrice(provider, model)`、`saveModelPrice(input)` 与 `removeModelPrice(provider, model)`，支持 `CNY` 与 `USD` 币种读写及恢复内置价格。
