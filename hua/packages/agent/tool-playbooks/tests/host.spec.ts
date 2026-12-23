@@ -149,7 +149,11 @@ it('真实 Host 装配下 Agent 工具完成发布、建剧、紧预算单次计
   const step = {
     scriptId,
     expectedRevision: 1,
-    position: { stageId: 'drafts', stepId: 'write', episode: 1 },
+    position: {
+      stageId: brandString<playbooks.StageId>('drafts'),
+      stepId: brandString<playbooks.StepId>('write'),
+      episode: 1,
+    },
   }
 
   // 另一画布会话不得读取或启动该作品。
