@@ -36,6 +36,13 @@
       "when": 1798000000000,
       "tag": "0005_growth",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798100000000,
+      "tag": "0006_pricing",
+      "breakpoints": true
     }
   ]
 }
