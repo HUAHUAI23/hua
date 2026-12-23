@@ -9,7 +9,8 @@ import type { CanvasNodeRuntimeState, CanvasTranslate } from './node-registry.ts
 import { isBusyRuntimeState } from './node-runtime.ts'
 import css from './surface.module.css'
 
-type Target = CanvasGroupRunTarget | { nodeId: NodeId }
+/** Single-node or flow-group run target compiled from a canvas selection or managed section. */
+export type SelectionRunTarget = CanvasGroupRunTarget | { readonly nodeId: NodeId }
 
 function reachable(ids: readonly NodeId[], adjacency: ReadonlyMap<NodeId, NodeId[]>) {
   const result = new Set(ids)
@@ -19,12 +20,73 @@ function reachable(ids: readonly NodeId[], adjacency: ReadonlyMap<NodeId, NodeId
   return result
 }
 
+function orderTargetsByDependencies(
+  list: readonly SelectionRunTarget[],
+  nodes: readonly CanvasNode[],
+  edges: readonly CanvasEdge[],
+): SelectionRunTarget[] {
+  if (list.length <= 1 || edges.length === 0) return [...list]
+  const ownerByNode = new Map<NodeId, number>()
+  list.forEach((target, index) => {
+    if ('nodeId' in target) {
+      ownerByNode.set(target.nodeId, index)
+      return
+    }
+    const members = target.memberIds
+      ?? nodes.filter(node => node.frame.parentId === target.groupId && 'mediaView' in node.data).map(node => node.id)
+    for (const memberId of members) ownerByNode.set(memberId, index)
+  })
+  const dependents = new Map<number, Set<number>>()
+  const inDegree = new Array<number>(list.length).fill(0)
+  for (const edge of edges) {
+    if (edge.kind === 'reference') continue
+    const from = ownerByNode.get(edge.source)
+    const to = ownerByNode.get(edge.target)
+    if (from === undefined || to === undefined || from === to) continue
+    let set = dependents.get(from)
+    if (!set) {
+      set = new Set<number>()
+      dependents.set(from, set)
+    }
+    if (!set.has(to)) {
+      set.add(to)
+      inDegree[to] = (inDegree[to] ?? 0) + 1
+    }
+  }
+  const ready: number[] = []
+  for (let i = 0; i < list.length; i += 1) {
+    if (inDegree[i] === 0) ready.push(i)
+  }
+  const ordered: SelectionRunTarget[] = []
+  const placed = new Set<number>()
+  while (ready.length > 0) {
+    ready.sort((a, b) => a - b)
+    const current = ready.shift()
+    if (current === undefined || placed.has(current)) continue
+    placed.add(current)
+    const item = list[current]
+    if (item) ordered.push(item)
+    for (const dep of dependents.get(current) ?? []) {
+      const nextDegree = (inDegree[dep] ?? 0) - 1
+      inDegree[dep] = nextDegree
+      if (nextDegree === 0) ready.push(dep)
+    }
+  }
+  for (let i = 0; i < list.length; i += 1) {
+    if (!placed.has(i)) {
+      const item = list[i]
+      if (item) ordered.push(item)
+    }
+  }
+  return ordered
+}
+
 /** Keep selected generators and intermediates on paths between them, excluding unrelated branches. */
 export function selectionRunTargets(
   nodes: readonly CanvasNode[], selected: ReadonlySet<NodeId>, edges: readonly CanvasEdge[] = [],
-): Target[] {
+): SelectionRunTarget[] {
   const byId = new Map(nodes.map(node => [node.id, node]))
-  const targets = new Map<NodeId, Target>()
+  const targets = new Map<NodeId, SelectionRunTarget>()
   const grouped = new Map<NodeId, NodeId[]>()
   for (const node of nodes) {
     if (node.data.nodeType === 'flow_group' && selected.has(node.id)) {
@@ -66,7 +128,7 @@ export function selectionRunTargets(
     const memberIds = [...reachable(ids, outgoing)].filter(id => upstream.has(id))
     targets.set(groupId, { groupId, memberIds })
   }
-  return [...targets.values()]
+  return orderTargetsByDependencies([...targets.values()], nodes, edges)
 }
 
 /** Use the same runtime subscriptions and submission checks as the selected node. */

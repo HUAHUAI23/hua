@@ -66,6 +66,8 @@ export interface CanvasNodeContextValue {
   onToggleGroupCollapse?: ((groupId: NodeId) => void) | undefined
   onUngroup?: ((groupId: NodeId) => void) | undefined
   onGroupLayoutChange?: ((groupId: NodeId, metrics: { readonly topInset?: number; readonly collapsedHeight?: number }) => void) | undefined
+  focusedSectionNodeId?: NodeId | undefined
+  onEnterSectionFocus?: ((sectionNodeId: NodeId) => void) | undefined
   documents?: CanvasDocumentBridge | undefined
   canvasId?: CanvasId | undefined
 }
@@ -338,6 +340,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
   const updateNodeInternals = useUpdateNodeInternals()
   const nodeId = node?.id
   const isGroup = Boolean(node && isGroupNodeType(node.data.nodeType))
+  const isSection = Boolean(node?.data.nodeType === 'node_group' && node.data.config?.section)
   const isGeneration = node?.data.nodeType === 'video_generation' || node?.data.nodeType === 'image_generation'
   const subscribeStructure = useCallback(
     (listener: () => void) => (ctx && isGroup ? ctx.mirror.subscribeStructure(listener) : noopSubscribe()),
@@ -348,13 +351,14 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
     [ctx, isGroup],
   )
   const allNodes = useSyncExternalStore(subscribeStructure, getAllNodes, getAllNodes)
+  const needsAllEdges = isGeneration || isSection
   const subscribeEdges = useCallback(
-    (listener: () => void) => (ctx && isGeneration ? ctx.mirror.subscribeEdges(listener) : noopSubscribe()),
-    [ctx, isGeneration],
+    (listener: () => void) => (ctx && needsAllEdges ? ctx.mirror.subscribeEdges(listener) : noopSubscribe()),
+    [ctx, needsAllEdges],
   )
   const getAllEdges = useCallback(
-    () => (ctx && isGeneration ? ctx.mirror.listEdges() : EMPTY_EDGES),
-    [ctx, isGeneration],
+    () => (ctx && needsAllEdges ? ctx.mirror.listEdges() : EMPTY_EDGES),
+    [ctx, needsAllEdges],
   )
   const allEdges = useSyncExternalStore(subscribeEdges, getAllEdges, getAllEdges)
   const continuationSourceId = useMemo(
@@ -520,7 +524,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
         urlFor={ctx.urlFor}
         t={ctx.t}
         models={ctx.models}
-        nodes={handleNodes}
+        nodes={isGroup ? allNodes : handleNodes}
         edges={allEdges}
         runtime={runtime}
         runStateSync={ctx.runStateSync}
@@ -539,6 +543,8 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
           onToggleGroupCollapse: ctx.onToggleGroupCollapse,
           onUngroup: ctx.onUngroup,
           onGroupLayoutChange: ctx.onGroupLayoutChange,
+          focusedSectionNodeId: ctx.focusedSectionNodeId,
+          onEnterSectionFocus: ctx.onEnterSectionFocus,
           getMemberRuntime: ctx.getRuntime,
           subscribeMemberRuntime: ctx.subscribeRuntime,
         } : {})}

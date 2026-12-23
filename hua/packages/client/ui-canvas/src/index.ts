@@ -26,6 +26,7 @@ import { MediaError } from '@hua/media-store'
 import { z } from 'zod'
 import { collectDownstreamRunnablePlan } from './continuation.ts'
 import { reconcileModelParams, validateModelParams } from './model-params.ts'
+import { canConvertCanvasGroupMode } from './sections.ts'
 import type {
   ReplaceUploadRequest,
   ChangeGroupModeRequest,
@@ -434,12 +435,14 @@ export class CanvasImages extends TypertRemoteService {
     const group = nodes.find(node => node.id === groupId)
     const flows = this.ctx.get('flows')
     const members = nodes.filter(node => node.frame.parentId === groupId)
-    if (!group || (group.data.nodeType !== 'node_group' && group.data.nodeType !== 'flow_group')
-      || group.data.nodeType === nodeType || group.frame.parentId || members.some(member => member.data.nodeType === 'flow_group')
-      || members.some(member => {
-        const state = flows?.nodeState(canvasId, member.id)
-        return state && state.status !== 'skipped' && isActiveTaskStage(state.status)
-      })) throw new CanvasError('Cannot change group mode', 'HUA_CANVAS_OP_INVALID')
+    const isActive = (targetId: NodeId): boolean => {
+      const state = flows?.nodeState(canvasId, targetId)
+      return Boolean(state && state.status !== 'skipped' && isActiveTaskStage(state.status))
+    }
+    if (!group || !canConvertCanvasGroupMode(nodes, groupId, nodeType)
+      || isActive(groupId) || members.some(member => isActive(member.id))) {
+      throw new CanvasError('Cannot change group mode', 'HUA_CANVAS_OP_INVALID')
+    }
     const origin: CanvasOrigin = { author: 'person', clientId: this.ctx.invocation?.peer.id ?? 'local' }
     const result = this.ctx.canvas.apply(canvasId, [
       { op: 'ungroup', groupId },

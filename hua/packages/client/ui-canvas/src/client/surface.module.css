@@ -1175,6 +1175,20 @@
 .groupHeader:active {
   cursor: grabbing;
 }
+.sectionGroupContainer {
+  min-width: 256px;
+  min-height: 160px;
+}
+.sectionGroupHeader {
+  flex-wrap: nowrap;
+  gap: 10px;
+  height: 36px;
+  padding: 0 12px;
+}
+.sectionGripIcon {
+  flex: none;
+  color: var(--node-caption);
+}
 .surface .groupIconButton, .groupIconButton {
   display: inline-flex;
   align-items: center;

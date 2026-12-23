@@ -1,12 +1,15 @@
+import { collectSectionMemberIds } from '@hua/canvas'
 import { isBusyRuntimeState } from './node-runtime.ts'
-import { GroupActions, RunSlot } from './node-toolbar.tsx'
+import { GroupActions, MoveGlyph, RunSlot } from './node-toolbar.tsx'
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CanvasNode, GenTaskStatus } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
+import { canConvertCanvasGroupMode, formatRunSectionLabel, isSectionNode } from '../sections.ts'
 import { localizeGenerationError } from './generation-composer.tsx'
 import { GROUP_PADDING_TOP } from './group-layout.ts'
 import type { CanvasNodeRuntimeState, CanvasNodeUiProps, HandleSpec, NodeUiDefinition } from './node-registry.ts'
 import { nodeSizes } from './node-size.ts'
+import { selectionRunTargets } from './selection-run.tsx'
 import css from './surface.module.css'
 
 const GROUP_CHROME_GAP = 16
@@ -166,6 +169,8 @@ function renderStatusLabel(
 const GroupContainerCard = memo(function GroupContainerCard({
   id,
   node,
+  nodes,
+  edges,
   selected,
   t,
   runtime,
@@ -176,18 +181,39 @@ const GroupContainerCard = memo(function GroupContainerCard({
   onToggleGroupCollapse,
   onUngroup,
   onGroupLayoutChange,
+  focusedSectionNodeId,
+  onEnterSectionFocus,
   getMemberRuntime,
   subscribeMemberRuntime,
 }: CanvasNodeUiProps) {
   const containerRef = useRef<HTMLElement>(null)
   const chromeRef = useRef<HTMLDivElement>(null)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [sectionSubmitting, setSectionSubmitting] = useState(false)
   const [confirmedUnknownSignature, setConfirmedUnknownSignature] = useState<string | undefined>(undefined)
   const hasToolbar = useContext(RunSlot)?.id === id
   const isFlowGroup = node.data.nodeType === 'flow_group'
+  const isSection = isSectionNode(node)
+  const sectionConfig = isSection ? node.data.config.section : undefined
+  const isFocusedSection = isSection && focusedSectionNodeId === id
+  const graphNodes = useMemo(
+    () => (nodes && nodes.some(item => item.id === id) ? nodes : [node, ...groupMembers]),
+    [groupMembers, id, node, nodes],
+  )
+  const sectionTargets = useMemo(
+    () => (isSection ? selectionRunTargets(graphNodes, new Set([id]), edges ?? []) : []),
+    [edges, graphNodes, id, isSection],
+  )
+  const sectionWatchedIds = useMemo(() => {
+    if (!isSection) return []
+    const memberSet = new Set(collectSectionMemberIds(graphNodes, id))
+    return graphNodes
+      .filter(item => item.id !== id && memberSet.has(item.id) && (isRunnableGroupMember(item) || item.data.nodeType === 'flow_group'))
+      .map(item => item.id)
+  }, [graphNodes, id, isSection])
   const runnableIds = useMemo(
-    () => groupMembers.filter(isRunnableGroupMember).map(member => member.id),
-    [groupMembers],
+    () => (isSection ? sectionWatchedIds : groupMembers.filter(isRunnableGroupMember).map(member => member.id)),
+    [groupMembers, isSection, sectionWatchedIds],
   )
   const memberRuntimes = useMemberRuntimes(runnableIds, getMemberRuntime, subscribeMemberRuntime)
   const summary = useMemo(
@@ -288,13 +314,60 @@ const GroupContainerCard = memo(function GroupContainerCard({
     }
   }, [canCancelGroup, flows, summary.runId, t])
 
+  const sectionBusy = isSection && (sectionSubmitting || memberRuntimes.some(isBusyRuntimeState))
+  const sectionHasUnconfirmedUnknown = isSection && memberRuntimes.some(
+    state => state?.status === 'unknown' && !state.unknownConfirmed,
+  )
+  const canRunSection = Boolean(
+    isSection
+    && flows
+    && sectionTargets.length > 0
+    && (flows.runGroup || !sectionTargets.some(target => 'groupId' in target))
+    && (runStateSync === undefined || runStateSync === 'ready')
+    && !sectionBusy
+    && !sectionHasUnconfirmedUnknown,
+  )
+  const handleRunSection = useCallback(async () => {
+    if (!flows || !canRunSection) return
+    setActionError(null)
+    setSectionSubmitting(true)
+    try {
+      for (const target of sectionTargets) {
+        if ('groupId' in target) await flows.runGroup?.(target)
+        else await flows.run(target)
+      }
+    } catch (error) {
+      const hasKnownCode = (typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string')
+        || (error instanceof Error && /\bHUA_(?:GEN|FLOW|CANVAS)_[A-Z0-9_]+\b/.test(error.message))
+      setActionError(
+        hasKnownCode
+          ? localizeGenerationError(error, t, false)
+          : (error instanceof Error ? error.message : t('groupRunError')),
+      )
+    } finally {
+      setSectionSubmitting(false)
+    }
+  }, [canRunSection, flows, sectionTargets, t])
+  const handleEnterSection = useCallback(() => {
+    onEnterSectionFocus?.(id)
+  }, [id, onEnterSectionFocus])
+
+  const modeDisabledReason = useMemo(() => {
+    if (isSection) return undefined
+    const targetKind = isFlowGroup ? 'node_group' : 'flow_group'
+    const conversionAllowed = canConvertCanvasGroupMode(graphNodes, id, targetKind)
+    if (conversionAllowed) return undefined
+    return isFlowGroup ? t('nestedMode') : t('hasGroupsMode')
+  }, [graphNodes, id, isFlowGroup, isSection, t])
+
   const errorMessage = actionError ?? summary.error ?? null
   const warningMessage = needsUnknownConfirmation ? t('unknownRetryWarning') : null
+  const effectiveCollapsed = !isSection && groupCollapsed
 
   useLayoutEffect(() => {
     if (!onGroupLayoutChange) return
     const report = () => {
-      if (groupCollapsed) {
+      if (effectiveCollapsed) {
         const measured = containerRef.current?.offsetHeight ?? 0
         onGroupLayoutChange(id, measured > 0 ? { collapsedHeight: Math.ceil(measured) } : {})
         return
@@ -310,18 +383,67 @@ const GroupContainerCard = memo(function GroupContainerCard({
       onGroupLayoutChange(id, topInset > GROUP_PADDING_TOP ? { topInset } : {})
     }
     report()
-    const target = groupCollapsed ? containerRef.current : chromeRef.current
+    const target = effectiveCollapsed ? containerRef.current : chromeRef.current
     if (!target || typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(report)
     observer.observe(target)
     return () => {
       observer.disconnect()
     }
-  }, [errorMessage, groupCollapsed, id, onGroupLayoutChange, warningMessage])
+  }, [effectiveCollapsed, errorMessage, id, onGroupLayoutChange, warningMessage])
 
   useEffect(() => () => {
     onGroupLayoutChange?.(id, {})
   }, [id, onGroupLayoutChange])
+
+  if (isSection) {
+    const runSectionLabel = formatRunSectionLabel(t('runSection'), sectionTargets.length)
+    return (
+      <section
+        ref={containerRef}
+        className={`${css.groupContainer} ${css.sectionGroupContainer}`}
+        data-group-kind={node.data.nodeType}
+        data-section-kind={sectionConfig?.kind}
+        data-group-id={id}
+        data-group-collapsed="false"
+        data-group-status={sectionBusy ? 'running' : 'idle'}
+        data-selected={selected ? 'true' : 'false'}
+      >
+        {selected && (
+          <GroupActions
+            id={id}
+            flow={false}
+            canRun={false}
+            busy={sectionBusy}
+            run={handleRunSection}
+            ungroup={undefined}
+            t={t}
+            section={{
+              runLabel: runSectionLabel,
+              canRun: canRunSection,
+              isFocused: isFocusedSection,
+              onRun: handleRunSection,
+              ...(onEnterSectionFocus ? { onEnter: handleEnterSection } : {}),
+            }}
+          />
+        )}
+        <div ref={chromeRef} className={css.groupChrome} data-group-chrome="true">
+          <header className={`${css.groupHeader} ${css.sectionGroupHeader}`} data-group-header="true">
+            <MoveGlyph size={14} strokeWidth={1.9} className={css.sectionGripIcon} />
+            <strong className={css.groupTitle} title={node.data.title}>{node.data.title}</strong>
+          </header>
+          {errorMessage && (
+            <div className={`${css.groupNoticeStack} nodrag nopan`} data-group-notice-stack="true">
+              <div className={`${css.groupNoticeBanner} ${css.groupErrorBanner}`} role="alert" data-group-error="true">
+                {errorMessage}
+              </div>
+            </div>
+          )}
+        </div>
+        <div className={css.groupBody} />
+      </section>
+    )
+  }
 
   return (
     <section
@@ -335,7 +457,7 @@ const GroupContainerCard = memo(function GroupContainerCard({
     >
       {selected && <GroupActions id={id} flow={isFlowGroup} canRun={canRunGroup} t={t}
         busy={isBusy || memberRuntimes.some(isBusyRuntimeState)} run={handleRunGroup} ungroup={onUngroup}
-        nested={Boolean(node.frame.parentId) || groupMembers.some(member => member.data.nodeType === 'flow_group')} />}
+        modeDisabledReason={modeDisabledReason} />}
       <div ref={chromeRef} className={css.groupChrome} data-group-chrome="true">
         <header className={css.groupHeader} data-group-header="true">
         <button

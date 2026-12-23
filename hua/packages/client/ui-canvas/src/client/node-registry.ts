@@ -84,6 +84,8 @@ export interface CanvasNodeUiProps {
   onToggleGroupCollapse?: ((groupId: NodeId) => void) | undefined
   onUngroup?: ((groupId: NodeId) => void) | undefined
   onGroupLayoutChange?: ((groupId: NodeId, metrics: { readonly topInset?: number; readonly collapsedHeight?: number }) => void) | undefined
+  focusedSectionNodeId?: NodeId | undefined
+  onEnterSectionFocus?: ((sectionNodeId: NodeId) => void) | undefined
   getMemberRuntime?: ((id: NodeId) => CanvasNodeRuntimeState | undefined) | undefined
   subscribeMemberRuntime?: ((id: NodeId, listener: () => void) => () => void) | undefined
   documents?: CanvasDocumentBridge | undefined
