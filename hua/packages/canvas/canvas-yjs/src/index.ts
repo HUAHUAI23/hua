@@ -17,7 +17,7 @@ import type { InsertPlanInput, InsertPlanResult, PlanOrigin } from '@hua/canvas'
 import type { CanvasTarget, CanvasAddLeaf, CanvasAddNode, CanvasEdit, CanvasDelta, CanvasFrame, CanvasAck, CanvasCreateRequest, CanvasView, CanvasListValue } from './types.ts'
 import { CanvasError, canvasProject } from '@hua/canvas'
 import {
-  CanvasEdgeSchema, CanvasIdSchema, CanvasNodeSchema, DocumentIdSchema, ModelKeySchema, NodeIdSchema, ProjectIdSchema,
+  CanvasEdgeSchema, CanvasIdSchema, CanvasNodeSchema, CanvasSectionSchema, DocumentIdSchema, ModelKeySchema, NodeIdSchema, ProjectIdSchema,
 } from '@hua/contracts'
 import type { CanvasEdge, CanvasNode, NodeFrame, NodeInit } from '@hua/contracts'
 import type { MediaStore } from '@hua/media-store'
@@ -29,7 +29,7 @@ import { captureNodes, pasteNodes } from './clipboard.ts'
 import { invalidOperation, stageOperations } from './operations.ts'
 import { captureStep, previewHistory, previewPlanHistory, recordWrites, type HistoryStep } from './history.ts'
 import { validateCanvas } from './validate.ts'
-import { planChangesForWrites, planResult, projectPlan, validatePlanInput, type PlanChange, type PlanProjectionRecord } from './plan.ts'
+import { placePlan, planChangesForWrites, planResult, projectPlan, validatePlanInput, type PlanChange, type PlanProjectionRecord } from './plan.ts'
 
 /** Provider settings for update-log compaction. */
 export interface Config {
@@ -354,6 +354,13 @@ export class CanvasRemoteController extends TypertRemoteService {
         ]
         : [{ op: 'add_node', node: { nodeType: 'text', title: edit.title, text: edit.text } }]
       return this.ctx.canvas.apply(id, ops, origin).seq
+    }
+    if (edit.op === 'ensure_section') {
+      const { kind, scriptId, episode, title } = edit
+      const section = CanvasSectionSchema.safeParse({ kind, episodeId: { scriptId, episode } })
+      if (!section.success) throw invalidOperation('Canvas section is invalid', section.error)
+      const { seq, created } = this.ctx.canvas.apply(id, [{ op: 'ensure_section', section: section.data, title, tempId: 'section' }], origin)
+      return { seq, nodeId: NodeIdSchema.parse(created.section) }
     }
     if (edit.op === 'copy_nodes' || edit.op === 'duplicate_nodes' || edit.op === 'paste_nodes') {
       const snapshot = this.ctx.canvas.read(id)
@@ -815,7 +822,9 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
     const currentNodes = new Map(before.nodes.map(node => [node.id, node]))
     const currentEdges = new Map(before.edges.map(edge => [edge.id, edge]))
     const writes: CanvasWrite[] = []
-    for (const node of projected.nodes) {
+    const placement = placePlan(before, projected, input.section, origin)
+    for (const nodeId of placement.removed) writes.push({ kind: 'remove_node', nodeId })
+    for (const node of placement.nodes.values()) {
       if (!isDeepStrictEqual(currentNodes.get(node.id), node)) writes.push({ kind: 'write_node', node })
     }
     for (const edge of projected.edges) {
@@ -832,7 +841,7 @@ export class CanvasYjsProviderService implements CanvasYjsProvider {
       }
       applyPlanChanges(room, projected.changes)
     }
-    return planResult(id, seq, projected)
+    return planResult(id, seq, projected, placement.sectionNodeId)
   }
 
   /** Returns persisted changes after a sequence, excluding an optional origin. */

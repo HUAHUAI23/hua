@@ -22,7 +22,7 @@ import type {
 export type { InsertPlanResult } from '@hua/contracts'
 
 export * from './error.ts'
-export { collectSectionMemberIds, collectSectionRunIds, ensureSection } from './sections.ts'
+export { collectSectionMemberIds, collectSectionRunIds, ensureSection, episodeSectionTitle, findSection } from './sections.ts'
 export { createFakePlanCanvas, type FakePlanCanvas } from './fake.ts'
 export { canvasProject, scopeProject } from './project.ts'
 
@@ -47,6 +47,8 @@ export interface InsertPlanInput {
   /** 审阅时的 CanvasService.fingerprint，与逐镜 inputFingerprint 无关。 */
   readonly expectedFingerprint: string
   readonly graph: PlanGraph
+  /** 计划的分集归属。新建的顶层节点和组在同一事务中放入该分区，标题只在新建分区时使用。 */
+  readonly section?: { readonly target: CanvasSection; readonly title: string }
 }
 
 /** Call identity carried by a trusted Agent transaction origin. */
@@ -190,6 +192,7 @@ export interface CanvasService {
   apply(id: CanvasId, ops: readonly CanvasOp[], origin: CanvasOrigin): ApplyResult
   /**
    * 原子插入整图，按文档、镜号和节点键重用映射。保留布局、成功输出及手改提示词，不启动流程或生成。
+   * 指定 section 时找到或新建托管分区，只收纳本次新建的顶层节点和组，已有节点留在用户放置的位置。
    * @param id - Host 从会话或已认证的 UI 上下文确认的目标画布。
    * @param input - 已审阅计划。归属或目标不符、画布指纹过期、图无效或含阻塞项时拒绝整图，零写入。
    * @param origin - Host 指定的计划运行来源。

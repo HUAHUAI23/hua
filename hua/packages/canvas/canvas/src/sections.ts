@@ -3,6 +3,34 @@ import { NodeIdSchema, type CanvasNode, type CanvasSection } from '@hua/contract
 import type { CanvasId, NodeId } from '@hua/ids'
 import type { CanvasOrigin, CanvasService } from './index.ts'
 
+const titles = {
+  'zh-Hans': { episode_assets: '本集资产', episode_shots: '本集分镜视频' },
+  en: { episode_assets: 'Episode assets', episode_shots: 'Episode shots' },
+} as const
+
+/**
+ * 一张画布可容纳多集，标题带集号以便区分。界面新建分区时改用自己的字典。
+ * @param section - 分区种类和 PLY 分集。
+ * @param locale - 请求使用的语言。
+ * @returns Host 新建分区时使用的标题。
+ */
+export function episodeSectionTitle({ kind, episodeId: { episode } }: CanvasSection, locale: keyof typeof titles): string {
+  return locale === 'en' ? `Ep. ${episode} · ${titles.en[kind]}` : `第 ${episode} 集 · ${titles['zh-Hans'][kind]}`
+}
+
+/**
+ * @param nodes - 画布快照中的节点。
+ * @param section - 分区种类和 PLY 分集。
+ * @returns 按快照顺序返回匹配的分区。并发创建可能留下多个。
+ */
+export function findSection(nodes: readonly CanvasNode[], section: CanvasSection): CanvasNode[] {
+  return nodes.filter(({ data }) => {
+    const stored = data.nodeType === 'node_group' && data.config?.section
+    return stored && stored.kind === section.kind && stored.episodeId.scriptId === section.episodeId.scriptId
+      && stored.episodeId.episode === section.episodeId.episode
+  })
+}
+
 /**
  * @param canvas - Host 画布服务。
  * @param id - 目标画布。

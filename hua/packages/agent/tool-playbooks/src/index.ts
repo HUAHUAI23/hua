@@ -106,7 +106,7 @@ function register(ctx: Context): void {
       return { status: 'created', scriptId: work.id, revision: work.revision, position: { ...work.focus } }
     })
 
-  instant('playbook_handoff', '交接指定集或全剧的确切采纳版本。缺稿或过期时返回阻塞路径，不得用最新稿替代。', 'read',
+  instant('playbook_handoff', '交接指定集或全剧的确切采纳版本。缺稿或过期时返回阻塞路径，不得用最新稿替代。scriptId 与 position.episode 组成分集归属，把该集素材或镜头放上画布时须带上。', 'read',
     { scriptId: text, episode }, (args, scope) => {
       const scriptId = brandString<ScriptId>(args.scriptId)
       const work = scoped(scope, ctx.playbooks.read(scriptId))
