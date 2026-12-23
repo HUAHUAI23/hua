@@ -1,11 +1,12 @@
 import { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { PeerId, RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import { Context } from '@deepseek-ai/cordis'
 import { collectSectionMemberIds, ensureSection, type CanvasOrigin } from '@hua/canvas'
 import { CanvasSectionSchema, type CanvasNode } from '@hua/contracts'
 import { newEdgeId, newNodeId, uuidv7 } from '@hua/ids'
 import { expect, it, onTestFinished } from 'vitest'
 import { openTestDatabase } from '../../../foundation/db/src/index.ts'
-import { CANVAS_MIGRATIONS, CanvasServiceController, CanvasYjsProviderService } from '../src/index.ts'
+import { CANVAS_MIGRATIONS, CanvasRemoteController, CanvasServiceController, CanvasYjsProviderService } from '../src/index.ts'
 
 const origin = { author: 'person', clientId: 'person' } as const
 const other = { author: 'person', clientId: 'other' } as const
@@ -206,4 +207,86 @@ it('keeps a flow before its sibling when appending to a mixed row', () => {
     { op: 'insert_section_nodes', sectionId, nodeIds: [], memberTempIds: ['new'] },
   ], origin)
   expect(positions()).toEqual(before)
+})
+
+it('places remote person creations, duplicates, and pastes inside the focused section without copying section shells', () => {
+  const { canvas, id, ensure, read } = setup()
+  const context = new Context()
+  const controller = new AbortController()
+  onTestFinished(async () => {
+    controller.abort()
+    await context.fiber.dispose()
+  })
+  context.provide('canvas', canvas)
+  context.provide('canvasYjs', {} as never)
+  context.provide('huaDb', {} as never)
+  context.provide('remoteAccess', {} as never)
+  context.provide('typert', {} as never)
+  context.provide('typertGateway', {} as never)
+  const invocation: RemoteInvocation = {
+    request: { namespace: 'canvas', method: 'edit', args: {} },
+    service: 'canvasRemote',
+    signal: controller.signal,
+    peer: {
+      id: 'person' as PeerId,
+      ctx: context,
+      principal: { kind: 'owner' },
+      interactions: 'answer',
+      signal: controller.signal,
+      dispose: async () => {},
+    },
+    uplinkWindow: { maxBytes: 256, frameOverheadBytes: 54 },
+    uplink: () => (async function* () {})(),
+  }
+  const remote = new CanvasRemoteController(context.extend({ invocation }), {
+    maxFrameBytes: 1_048_576,
+    ackTimeoutMs: 30_000,
+  })
+  const target = { canvasId: id }
+  const sectionId = ensure()
+
+  // Empty section cannot be copied on its own.
+  expect(() => remote.edit(target, { op: 'copy_nodes', nodeIds: [sectionId] })).toThrow()
+  // 工作台打开阶段时按分集定位，不看标题。
+  const { scriptId, episode } = section.episodeId
+  const locate = { op: 'ensure_section', kind: section.kind, scriptId, episode, title: '第 1 集' } as const
+  expect(remote.edit(target, locate)).toEqual({ seq: read().seq, nodeId: sectionId })
+  expect(() => remote.edit(target, { ...locate, scriptId: 'script' })).toThrow('Canvas section is invalid')
+  expect(() => remote.edit(target, { ...locate, episode: 0 })).toThrow('Canvas section is invalid')
+
+  // Creating text, image, and flow_group while focused attaches top-level items to the section.
+  remote.edit(target, { op: 'add', title: 'Note', text: 'Inside section', sectionId })
+  const imgReceipt = remote.edit(target, { op: 'add_image', title: 'Asset 1', x: 40, y: 80, sectionId })
+  const flowReceipt = remote.edit(target, {
+    op: 'add_node',
+    node: { nodeType: 'flow_group', member: { nodeType: 'image_generation', title: 'Flow shot' } },
+    x: 420,
+    y: 80,
+    sectionId,
+  })
+
+  expect(typeof imgReceipt).toBe('object')
+  expect(typeof flowReceipt).toBe('object')
+  const createdImageId = typeof imgReceipt === 'object' ? imgReceipt.nodeId : ''
+  const createdFlowId = typeof flowReceipt === 'object' ? flowReceipt.nodeId : ''
+
+  const afterCreate = read().nodes
+  const noteNode = afterCreate.find(node => node.data.nodeType === 'text')!
+  const imageNode = afterCreate.find(node => node.id === createdImageId)!
+  const flowNode = afterCreate.find(node => node.id === createdFlowId)!
+  expect(noteNode.frame.parentId).toBe(sectionId)
+  expect(imageNode.frame.parentId).toBe(sectionId)
+  expect(flowNode.frame.parentId).toBe(sectionId)
+
+  // Copying/duplicating the populated section copies its members into the target section without duplicating the section shell.
+  const otherSectionId = ensureSection(canvas, id, { ...section, kind: 'episode_shots' }, 'Shots', other)
+  remote.edit(target, { op: 'copy_nodes', nodeIds: [sectionId] })
+  remote.edit(target, { op: 'paste_nodes', sectionId: otherSectionId })
+  remote.edit(target, { op: 'duplicate_nodes', nodeIds: [createdImageId], sectionId: otherSectionId })
+
+  const finalNodes = read().nodes
+  expect(finalNodes.filter(node => node.data.nodeType === 'node_group' && Boolean(node.data.config?.section))).toHaveLength(2)
+  const otherMembers = collectSectionMemberIds(finalNodes, otherSectionId)
+  // Shots section (1) + pasted (note + image + flow_group + flow member = 4) + duplicated image (1) = 6 IDs total.
+  expect(otherMembers).toHaveLength(6)
 })

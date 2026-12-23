@@ -1,8 +1,10 @@
 /** Batch submission from the canvas dock. A selected flow group owns the runs of its members. */
 import { useCallback, useMemo, useState, useSyncExternalStore } from 'react'
 import { IconPlayOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { collectSectionMemberIds, collectSectionRunIds } from '@hua/canvas'
 import type { CanvasEdge, CanvasNode } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
+import { isSectionNode } from '../sections.ts'
 import type { CanvasFlowActions, CanvasGroupRunTarget } from '../types.ts'
 import { localizeGenerationError } from './generation-composer.tsx'
 import type { CanvasNodeRuntimeState, CanvasTranslate } from './node-registry.ts'
@@ -19,14 +21,24 @@ function reachable(ids: readonly NodeId[], adjacency: ReadonlyMap<NodeId, NodeId
   return result
 }
 
-/** Keep selected generators and intermediates on paths between them, excluding unrelated branches. */
+/**
+ * Keep selected generators and intermediates on paths between them, excluding unrelated branches.
+ * A selected managed section is one Host plan that owns every generator inside it.
+ */
 export function selectionRunTargets(
   nodes: readonly CanvasNode[], selected: ReadonlySet<NodeId>, edges: readonly CanvasEdge[] = [],
 ): Target[] {
   const byId = new Map(nodes.map(node => [node.id, node]))
   const targets = new Map<NodeId, Target>()
   const grouped = new Map<NodeId, NodeId[]>()
+  const covered = new Set<NodeId>()
   for (const node of nodes) {
+    if (!selected.has(node.id) || !isSectionNode(node)) continue
+    for (const id of collectSectionMemberIds(nodes, node.id)) covered.add(id)
+    if (collectSectionRunIds(nodes, node.id).length) targets.set(node.id, { groupId: node.id })
+  }
+  for (const node of nodes) {
+    if (covered.has(node.id)) continue
     if (node.data.nodeType === 'flow_group' && selected.has(node.id)) {
       targets.set(node.id, { groupId: node.id })
       continue
@@ -83,7 +95,7 @@ export function SelectionRun({ t, nodes, edges, selected, flows, disabled, subsc
   const targets = useMemo(() => selectionRunTargets(nodes, new Set(selected), edges), [nodes, selected, edges])
   const watched = useMemo(() => targets.flatMap(target => 'nodeId' in target
     ? [target.nodeId]
-    : [target.groupId, ...(target.memberIds ?? [])]), [targets])
+    : [target.groupId, ...(target.memberIds ?? collectSectionRunIds(nodes, target.groupId))]), [nodes, targets])
   const [error, setError] = useState<string>()
   const [submitting, setSubmitting] = useState(false)
   const watch = useCallback((listener: () => void) => {

@@ -1,6 +1,6 @@
 import type { RemoteResult, RemoteStreamHandle } from '@deepseek-ai/dsh-typert-protocol'
 import type { CanvasAck, CanvasDelta, CanvasEdit, CanvasFrame } from '@hua/canvas-yjs/types'
-import type { CanvasId } from '@hua/ids'
+import type { CanvasId, NodeId } from '@hua/ids'
 import type {
   CanvasNodeReferenceItem,
   CanvasNodeReferenceRequest,
@@ -19,12 +19,20 @@ export type {
   ConversationLocateTarget,
 }
 
+/** Imperative request to isolate or exit a managed section on a mounted canvas surface. */
+export interface CanvasSectionFocusChange {
+  readonly canvasId: CanvasId
+  readonly sectionNodeId?: NodeId | undefined
+  readonly pinned?: boolean | undefined
+}
+
 export interface Actions {
   changed(id: CanvasId): void
   snapshot(id: CanvasId, vector: string): Promise<RemoteResult<CanvasDelta>>
   follow(id: CanvasId, seq: number, signal: AbortSignal): RemoteStreamHandle<CanvasFrame, CanvasAck>
   edit(id: CanvasId, edit: CanvasEdit | 'undo' | 'redo'): Promise<RemoteResult<void | number | { seq: number; nodeId: string }>>
   onReset(listener: () => void): () => void
+  readonly onSectionFocus?: (listener: (request: CanvasSectionFocusChange) => void) => () => void
   readonly locateConversation?: (target: ConversationLocateTarget) => Promise<ConversationLocateResult>
   readonly openMedia?: (request: MediaViewerOpenRequest) => boolean
   readonly referenceNodes?: (request: CanvasNodeReferenceRequest) => Promise<CanvasNodeReferenceResult>

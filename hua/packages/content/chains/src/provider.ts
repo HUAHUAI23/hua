@@ -1,6 +1,7 @@
 /** 本机单链服务。预览只有同步编译路径，模型派发必须另行绑定审批。 */
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session'
+import { episodeSectionTitle } from '@hua/canvas'
 import type { TaskInitiator } from '@hua/contracts'
 import { applyStoredCandidate, recoverStoredApplications, type ChainApplicationHost } from './apply.ts'
 import { compileDraft } from './chains/shots-compile/chain.ts'
@@ -144,8 +145,11 @@ export function createChains(ctx: Context, routes: Routes): {
           resolveBinding: (_request, _item, key, node) => node.bindings.find(b => b.refKeys.includes(key))?.mediaObjectId,
           insertPlan(canvasId, graph, planRunId) {
             if (!ctx.canvas.insertPlan || !basis?.canvasFingerprint) throw new ChainError('HUA_CHAIN_PLAN_BLOCKED')
+            const episodeId = request.chain === 'shots_compile' ? request.intent.episodeId : undefined
+            const target = episodeId && { kind: 'episode_shots' as const, episodeId }
             return ctx.canvas.insertPlan(canvasId, {
               canvasId, scope: request.scope, graph, expectedFingerprint: basis.canvasFingerprint,
+              ...(target && { section: { target, title: episodeSectionTitle(target, request.locale) } }),
             }, { author: 'plan', planRunId })
           },
         },

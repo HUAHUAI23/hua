@@ -25,13 +25,14 @@ export const PlanItemReceiptSchema = z.strictObject({
   nodes: z.array(PlanNodeReceiptSchema).min(1),
 })
 
-/** 整图插入回执。seq 是画布序号，孤儿仅报告，不自动清理。 */
+/** 整图插入回执。seq 是画布序号，孤儿仅报告，不自动清理。sectionNodeId 是计划所属分集的托管分区；计划没有分集归属，或分区已不存在且本次没有新建节点时缺省。 */
 export const InsertPlanResultSchema = z.strictObject({
   canvasId: CanvasIdSchema,
   seq: z.number().int().nonnegative(),
   items: z.array(PlanItemReceiptSchema).min(1),
   orphanNodeIds: z.array(NodeIdSchema),
-}).superRefine(({ items, orphanNodeIds }, ctx) => {
+  sectionNodeId: NodeIdSchema.optional(),
+}).superRefine(({ items, orphanNodeIds, sectionNodeId }, ctx) => {
   const identities = items.map(item => planItemIdentityKey(item.identity))
   if (new Set(identities).size !== items.length) {
     ctx.addIssue({ code: 'custom', path: ['items'], message: 'Duplicate shot receipt.' })
@@ -44,9 +45,10 @@ export const InsertPlanResultSchema = z.strictObject({
     ...items.flatMap(item => item.groupId ? [item.groupId] : []),
     ...nodes.map(node => node.nodeId),
     ...orphanNodeIds,
+    ...(sectionNodeId ? [sectionNodeId] : []),
   ]
   if (new Set(ids).size !== ids.length) {
-    ctx.addIssue({ code: 'custom', message: 'Groups, projected nodes and orphans require distinct canvas node IDs.' })
+    ctx.addIssue({ code: 'custom', message: 'Sections, groups, projected nodes and orphans require distinct canvas node IDs.' })
   }
 })
 

@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import {
-  CanvasIdSchema, DocumentIdSchema, MediaObjectIdSchema, ModelKeySchema, ModelParamsSchema,
+  CanvasIdSchema, DocumentIdSchema, EpisodeIdSchema, MediaObjectIdSchema, ModelKeySchema, ModelParamsSchema,
   ProjectIdSchema, ShotIdSchema, TaskInitiatorSchema, type TaskInitiator,
 } from '@hua/contracts'
 import { UUID_V7_PATTERN } from '@hua/ids'
@@ -90,7 +90,7 @@ const intents = {
     edits: z.array(z.strictObject({
       shotId: ShotIdSchema, body: z.string().optional(), firstFrame: z.string().nullable().optional(),
     })).optional(),
-    script: source.optional(), uploads: z.array(MediaObjectIdSchema).optional(),
+    script: source.optional(), uploads: z.array(MediaObjectIdSchema).optional(), episodeId: EpisodeIdSchema.optional(),
   }),
   review: z.strictObject({
     ...shots, subject: z.strictObject({ kind: z.enum(['plan', 'watch']), runId }), requirements: z.string().optional(),

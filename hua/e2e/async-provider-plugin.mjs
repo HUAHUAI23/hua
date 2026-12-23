@@ -198,20 +198,54 @@ export function apply(ctx) {
   ctx.effect(() => ctx.generation.registerCaller(openAIFormat, imageCaller.key, imageCaller), 'replay image caller')
   ctx.effect(() => ctx.generation.registerCaller(VOLCENGINE_ARK_FORMAT, videoCaller.key, videoCaller), 'replay video caller')
 
-  ctx.effect(() => ctx.connections.selector.register({
-    id: process.env.HUA_MOCK_CONNECTION_ID || newConnectionId(),
+  const imageConnection = {
     source: 'byok',
     kind: 'image',
     upstream: 'openai',
     format: openAIFormat,
     baseUrl: imageBaseUrl,
-    models: [imageCaller.key],
     secretRef: 'HUA_IMAGE_FIXTURE',
     weight: 1,
     enabled: true,
     health: 'healthy',
     healthScore: 1,
+  }
+  ctx.effect(() => ctx.connections.selector.register({
+    ...imageConnection,
+    id: process.env.HUA_MOCK_CONNECTION_ID || newConnectionId(),
+    models: [imageCaller.key],
   }), 'replay BYOK image connection')
+
+  // The built-in image spec is text-only. Section runs need one that reads an upstream image, and
+  // registering it on demand keeps the model list of the other cases unchanged.
+  const referenceImageSpec = {
+    ...openAIImageSpec,
+    key: 'image/replay/reference-image',
+    displayName: 'Replay reference image',
+    capabilities: { ...openAIImageSpec.capabilities, maxInputImages: 1, supportsReferenceImages: true },
+    prepareConfig: ({ params, media }) => ({ ...params, media }),
+    parseConfig: ({ media, ...config }) => ({ ...openAIImageSpec.parseConfig(config), media }),
+    collectInputResources: ({ media }) => media,
+  }
+  let referenceImageReady = false
+  function registerReferenceImage() {
+    if (referenceImageReady) return
+    referenceImageReady = true
+    const caller = {
+      ...imageCaller,
+      key: referenceImageSpec.key,
+      start(task, context) {
+        if (task.media.length !== 1) throw new Error('Expected one upstream reference image')
+        const { media: _media, ...config } = task.config
+        return imageCaller.start({ ...task, config, model: openAIImageSpec.key, media: [] }, context)
+      },
+    }
+    ctx.effect(() => ctx.generation.models.register(referenceImageSpec), 'replay reference image spec')
+    ctx.effect(() => ctx.generation.registerCaller(openAIFormat, caller.key, caller), 'replay reference image caller')
+    ctx.effect(() => ctx.connections.selector.register({
+      ...imageConnection, id: newConnectionId(), models: [caller.key],
+    }), 'replay reference image connection')
+  }
 
   ctx.effect(() => ctx.connections.selector.register({
     id: process.env.HUA_MOCK_VIDEO_CONNECTION_ID || newConnectionId(),
@@ -263,6 +297,128 @@ export function apply(ctx) {
           const origin = { author: 'person', clientId: 'e2e-fixture' }
           const chain = prepareThreeShotVideoChain(ctx.canvas, canvasId, origin, { shot1ImageNodeId })
           response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(chain))
+          return
+        }
+        if (request.headers.authorization === `Bearer ${value}` && request.method === 'POST' && request.url === '/prepare-sections') {
+          const body = await readJsonBody(request)
+          const canvasId = typeof body.canvasId === 'string' && body.canvasId
+            ? body.canvasId
+            : ctx.canvas.list()[0]?.id
+          if (typeof canvasId !== 'string' || !canvasId) {
+            response.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Missing canvasId' }))
+            return
+          }
+          const origin = { author: 'person', clientId: 'e2e-fixture' }
+          const scriptId = '01950000-0000-7000-8000-000000000001'
+          registerReferenceImage()
+          const applied = ctx.canvas.apply(canvasId, [
+            {
+              op: 'ensure_section',
+              tempId: 'assetsSection',
+              title: '本集资产',
+              section: { kind: 'episode_assets', episodeId: { scriptId, episode: 1 } },
+            },
+            {
+              op: 'add_node',
+              tempId: 'leadAsset',
+              node: {
+                nodeType: 'image_generation',
+                title: '主角定妆图',
+                prompt: '江南古镇少女提灯立于雨巷石桥',
+                model: openAIImageSpec.key,
+              },
+            },
+            {
+              op: 'add_node',
+              tempId: 'sceneFront',
+              node: {
+                nodeType: 'image_generation',
+                title: '雨巷场景正视',
+                prompt: '青石板雨巷正面远景，灯笼微光',
+                model: referenceImageSpec.key,
+              },
+            },
+            {
+              op: 'add_node',
+              tempId: 'sceneSide',
+              node: {
+                nodeType: 'image_generation',
+                title: '雨巷场景侧视',
+                prompt: '青石板雨巷侧面近景，屋檐滴雨',
+                model: openAIImageSpec.key,
+              },
+            },
+            {
+              op: 'group',
+              tempId: 'sceneFlow',
+              kind: 'flow_group',
+              title: '场景三视图组',
+              nodeIds: [],
+              memberTempIds: ['sceneFront', 'sceneSide'],
+            },
+            {
+              op: 'insert_section_nodes',
+              sectionTempId: 'assetsSection',
+              nodeIds: [],
+              memberTempIds: ['leadAsset', 'sceneFlow'],
+            },
+            {
+              op: 'ensure_section',
+              tempId: 'shotsSection',
+              title: '本集分镜视频',
+              section: { kind: 'episode_shots', episodeId: { scriptId, episode: 1 } },
+            },
+            {
+              op: 'add_node',
+              tempId: 'shot1',
+              node: {
+                nodeType: 'video_generation',
+                title: '第一镜雨夜出场',
+                prompt: '少女提灯缓步走过石桥',
+                model: VIDEO_MODEL_KEY,
+                params: { durationSeconds: 5, ratio: 'adaptive', returnLastFrame: true },
+              },
+            },
+            {
+              op: 'insert_section_nodes',
+              sectionTempId: 'shotsSection',
+              nodeIds: [],
+              memberTempIds: ['shot1'],
+            },
+            {
+              op: 'add_node',
+              tempId: 'freeNote',
+              node: {
+                nodeType: 'text',
+                title: '自由画布备注',
+                text: '第一集导演调度草稿与气氛说明',
+              },
+              frame: { position: { x: 120, y: 920 } },
+            },
+          ], origin)
+          const { seq } = ctx.canvas.apply(canvasId, [{
+            op: 'connect',
+            edge: { kind: 'media', source: applied.created.leadAsset, target: applied.created.sceneFront, targetSlot: 'inputImages' },
+          }], origin)
+          response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
+            canvasId,
+            assetsSectionId: applied.created.assetsSection,
+            shotsSectionId: applied.created.shotsSection,
+            leadAssetId: applied.created.leadAsset,
+            sceneFlowId: applied.created.sceneFlow,
+            sceneFrontId: applied.created.sceneFront,
+            sceneSideId: applied.created.sceneSide,
+            shot1Id: applied.created.shot1,
+            freeNoteId: applied.created.freeNote,
+            seq,
+          }))
+          return
+        }
+        if (request.headers.authorization === `Bearer ${value}` && request.method === 'POST' && request.url === '/prepare-episode') {
+          const { prepareEpisode } = await import('./playbook-plugin.mjs')
+          const { canvasId = ctx.canvas.list()[0]?.id } = await readJsonBody(request)
+          const episode = prepareEpisode(ctx, canvasId)
+          response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(episode))
           return
         }
         response.writeHead(404).end()

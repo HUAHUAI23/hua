@@ -4,13 +4,13 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { estimateMessage } from '@deepseek-ai/dsh-token-meter/estimate'
 import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import type { ChainRunId, PlaybookRunId } from '@hua/chains'
-import { newMediaObjectId, newProjectId } from '@hua/ids'
+import { newMediaObjectId, newNodeId, newProjectId, uuidv7 } from '@hua/ids'
 import { recordUsage } from '@hua/usage'
 import { assert, describe, expect, it, vi } from 'vitest'
 import { Playback, replay } from '../../../../evals/run.ts'
 import * as toolChains from '../src/index.ts'
 import {
-  assetCandidateId, createChainToolHost, makePlanGraph, modelKey, route, shotId,
+  assetCandidateId, createChainToolHost, makeInsertResult, makePlanGraph, modelKey, route, shotId,
 } from './fixture.ts'
 
 async function flushMicrotasks(): Promise<void> {
@@ -485,6 +485,27 @@ describe('@hua/tool-chains', () => {
     expect((appliedPlan.value as { skipped: { orphanNodeIds: string[] } }).skipped.orphanNodeIds).toHaveLength(1)
     expect(insertPlan).toHaveBeenCalledOnce()
     expect(approveSpy).not.toHaveBeenCalled()
+
+    // 带分集归属的计划：审批目标写明分区，应用摘要与回执给出分区节点
+    const episodeId = { scriptId: uuidv7(), episode: 2 }
+    const sectionNodeId = newNodeId()
+    insertPlan.mockImplementation((canvasId, graph) => ({ ...makeInsertResult(canvasId, graph), sectionNodeId }))
+    const episodeIntent = {
+      storyboard: { documentId: board.id, version: 1 }, shotIds: [shotId('s01'), shotId('s02')], assets: {},
+      video: { model: modelKey('volcengine/seedance-2.0'), params: {} }, episodeId,
+    }
+    const header = { chain: 'shots_compile', locale: 'zh-Hans' }
+    askedReasons.length = 0
+    const episodeRun = await invoke(agent, 'chain_run', { ...header, idempotencyKey: 'plan-episode', intent: episodeIntent })
+    expect(episodeRun.isError).toBe(false)
+    expect(askedReasons.join()).toContain('第 2 集分镜视频分区')
+    await flushMicrotasks()
+    const applied = await invoke(agent, 'chain_apply', { runId: (episodeRun.value as { runId: string }).runId })
+    expect(applied).toMatchObject({ isError: false, value: { receipt: { result: { sectionNodeId } } } })
+    expect(JSON.stringify(applied.content)).toContain(`分镜视频分区 ${sectionNodeId}`)
+    expect(await invoke(agent, 'chain_run', {
+      ...header, idempotencyKey: 'plan-invalid', intent: { ...episodeIntent, episodeId: { ...episodeId, episode: 0 } },
+    })).toMatchObject({ isError: true, error: { info: { code: 'HUA_CHAIN_INVALID_INPUT' } } })
   })
 
   it('enforces cross-scope, cross-canvas, unbound-session, and playbook-run boundaries', async () => {

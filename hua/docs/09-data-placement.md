@@ -138,7 +138,8 @@ M1 的 `canvases.session_id` 是可空的单个主会话引用，首次发送消
 | 用户、账号、登录凭据、设备、登录会话 | 身份 |
 | 订阅、会员周期、试用、兑换码、邀请 | 权益来源；客户端拿到的是签名的权益 JWT |
 | 额度余额、冻结、不可变流水、价格规则 | 钱；客户端只缓存余额用于展示 |
-| 订单、支付记录 | 钱 |
+| 订单、支付记录与支付事件（`payments`、`payment_events`） | 钱 |
+| 支付渠道配置版本（`payment_methods`） | CLD-API 管理的商户号与密钥密文，未决支付固定引用建单时的版本 |
 | 网关调用与媒体任务（`gateway_llm_calls`、`gateway_tasks`） | 仅保存调用元数据与计量，不含提示词与回复正文。冻结与流水归 CLD-API |
 | 网关临时对象（`gateway_temp_objects`） | 私有桶输入与产物的归属、校验和、到期和删除记录，保留期见 §6 |
 | 平台渠道版本与路由（`platform_ai_channels`、`platform_ai_model_routes`） | 网关管理密钥密文、模型别名与权重 |

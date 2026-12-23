@@ -18,6 +18,8 @@ export interface CanvasNodesAddedPresentation {
   readonly canvasId: CanvasId
   readonly seq: number
   readonly nodes: readonly AddedCanvasNode[]
+  /** Managed episode section that received every node. */
+  readonly sectionNodeId?: NodeId
 }
 
 /** A compact node row returned by a summary canvas read. */
@@ -150,7 +152,12 @@ export function readCanvasNodesAddedPresentation(value: unknown): CanvasNodesAdd
       || typeof entry.title !== 'string' || typeof entry.summary !== 'string') return null
     nodes.push({ id: NodeIdSchema.parse(entry.id), type: entry.type, title: entry.title, summary: entry.summary })
   }
-  return { schema: raw.schema, version: 1, canvasId: CanvasIdSchema.parse(raw.canvasId), seq: raw.seq, nodes }
+  const section = NodeIdSchema.optional().safeParse(raw.sectionNodeId)
+  if (!section.success) return null
+  return {
+    schema: raw.schema, version: 1, canvasId: CanvasIdSchema.parse(raw.canvasId), seq: raw.seq, nodes,
+    ...(section.data === undefined ? {} : { sectionNodeId: section.data }),
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

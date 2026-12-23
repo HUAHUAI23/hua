@@ -33,6 +33,26 @@ import { resolveDesktopDevelopmentTarget } from '../../apps/desktop/scripts/desk
 import { DESKTOP_HOST_PROTOCOL_VERSION } from '../../apps/desktop/src/host-protocol.ts'
 import { startHuaMockLlmServer } from '../../apps/desktop/scripts/hua-mock-llm.ts'
 
+export interface PreparedEpisodeSections {
+  readonly canvasId: string
+  readonly assetsSectionId: string
+  readonly shotsSectionId: string
+  readonly leadAssetId: string
+  readonly sceneFlowId: string
+  readonly sceneFrontId: string
+  readonly sceneSideId: string
+  readonly shot1Id: string
+  readonly freeNoteId: string
+  readonly seq: number
+}
+
+/** Script and storyboard IDs created by `prepareEpisode`. */
+export interface PreparedEpisode {
+  readonly canvasId: string
+  readonly scriptId: string
+  readonly storyboardId: string
+}
+
 interface ReplayLlmServer {
   readonly baseURL: string
   readonly close: () => Promise<void>
@@ -48,6 +68,8 @@ interface ReplayOptions {
   expectHostExit?: boolean
   /** Enable full M2 image + async video provider replay (`startAsyncProviderReplay`). */
   asyncProviders?: AsyncProviderReplayOptions
+  /** Mount the script workbench Host service, which the product profile does not provide yet. Needs `asyncProviders`. */
+  playbooks?: boolean
 }
 
 const root = resolve(import.meta.dirname, '../..')
@@ -113,7 +135,9 @@ ${useAsyncProviders ? `- id: hua-generation-volcengine-ark
 - insert:
     - id: hua-async-provider-replay
       name: ${JSON.stringify(join(import.meta.dirname, 'async-provider-plugin.mjs'))}
-` : `- insert:
+${options.playbooks ? `    - id: hua-e2e-playbooks
+      name: ${JSON.stringify(join(import.meta.dirname, 'playbook-plugin.mjs'))}
+` : ''}` : `- insert:
     - id: hua-image-replay
       name: ${JSON.stringify(join(import.meta.dirname, 'image-provider.mjs'))}
 `}`)
@@ -211,6 +235,30 @@ function workspace(
         throw new Error(`prepareVideoChain failed with HTTP ${String(response.status)}: ${await response.text()}`)
       }
       return await response.json() as PreparedThreeShotVideoChain
+    },
+    async prepareSections(canvasId?: string): Promise<PreparedEpisodeSections> {
+      const raw = await readFile(join(home, 'e2e-control.json'), 'utf8')
+      const { port, token } = JSON.parse(raw) as { port: number; token: string }
+      const response = await fetch(`http://127.0.0.1:${String(port)}/prepare-sections`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify(canvasId ? { canvasId } : {}),
+      })
+      if (!response.ok) {
+        throw new Error(`prepareSections failed with HTTP ${String(response.status)}: ${await response.text()}`)
+      }
+      return await response.json() as PreparedEpisodeSections
+    },
+    /** Create a two-episode script plus the storyboard of episode 1 on a canvas. Needs `playbooks`. */
+    async prepareEpisode(canvasId?: string): Promise<PreparedEpisode> {
+      const { port, token } = JSON.parse(await readFile(join(home, 'e2e-control.json'), 'utf8')) as { port: number; token: string }
+      const response = await fetch(`http://127.0.0.1:${String(port)}/prepare-episode`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify(canvasId ? { canvasId } : {}),
+      })
+      if (!response.ok) throw new Error(`prepareEpisode failed with HTTP ${String(response.status)}: ${await response.text()}`)
+      return await response.json() as PreparedEpisode
     },
     async openCanvas() {
       await handle.page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ }).getByRole('button', { name: /^(Canvas|画布)$/ }).click()

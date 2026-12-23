@@ -5,6 +5,7 @@ import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@hua/canvas-yjs/remote'
 import type {} from '@hua/documents/remote'
 import type {} from '@hua/ui-documents/client'
+import type {} from '@hua/ui-layout/client'
 import type {} from '@hua/ui-layout-host/remote'
 import composeRemote from '@hua/compose/remote'
 import playbooksRemote from '@hua/playbooks/remote'
@@ -18,6 +19,9 @@ import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { NodeIdSchema } from '@hua/contracts'
+import type { NodeId } from '@hua/ids'
+import { createElement } from 'react'
 import { CreateScriptModal, type CreateScriptModalProps } from './CreateScriptModal.tsx'
 import {
   buildInitialEpisodes,
@@ -38,6 +42,7 @@ import {
   type CreateScriptDraft,
   type CreateScriptValidationResult,
 } from './domain.ts'
+import { EpisodeStageBar, stageSectionTitle, type EpisodeStageTarget } from './EpisodeStage.tsx'
 import { en, formatMessage, zh, type PlaybooksLocaleKey, type TranslateFn } from './locales.ts'
 import { MethodLibraryView, type MethodLibraryViewProps } from './MethodLibraryView.tsx'
 import { MethodPicker, type MethodPickerProps } from './MethodPicker.tsx'
@@ -206,6 +211,9 @@ function registerPlaybooks(ctx: Context): void {
     ctx.layout.selectPanel(PLAYBOOKS_PANEL_ID)
   })
 
+  // 画布只交回固定分区的节点 ID，据此判断分区是否由工作台打开。
+  let opened: { readonly sectionNodeId: NodeId; readonly target: EpisodeStageTarget } | undefined
+
   const actions: PlaybooksActions = {
     compose: {
       watch: (projectId, signal) => ctx.remote.compose.watch({ projectId }, signal),
@@ -259,6 +267,16 @@ function registerPlaybooks(ctx: Context): void {
     openCanvas: () => {
       ctx.layout.selectPanel(CANVAS_PANEL_ID)
     },
+    openEpisodeStage: async target => {
+      const { canvasId, kind, scriptId, position: { episode } } = target
+      const result = unwrap(await ctx.remote.canvas.edit({ canvasId }, {
+        op: 'ensure_section', kind, scriptId, episode, title: stageSectionTitle(target, ctx.locale.bind(NS)),
+      }))
+      if (typeof result === 'number') throw new Error('HUA_CANVAS_RESULT_INCOMPLETE')
+      const sectionNodeId = NodeIdSchema.parse(result.nodeId)
+      opened = { sectionNodeId, target }
+      ctx.emit('hua/canvas/navigate', { canvasId, nodeId: sectionNodeId, pinned: true })
+    },
     openDocuments: (scope, documentId) => {
       if (scope && documentId) ctx.emit('hua/documents/navigate', { scope, documentId })
       ctx.layout.selectPanel(DOCUMENTS_PANEL_ID)
@@ -298,6 +316,16 @@ function registerPlaybooks(ctx: Context): void {
     hero: false,
     onWorkspaceSelected: async () => {},
   })))
+
+  ctx.slots.inject('hua.canvas.stage', () => ctx.slots.register({
+    name: 'hua.canvas.stage',
+    locale: NS,
+  }, ({ sectionNodeId, t }) => opened?.sectionNodeId === sectionNodeId
+    ? createElement(EpisodeStageBar, {
+      stage: opened.target, t, open: actions.openEpisodeStage,
+      back: ({ canvasId, scope, scriptId, position }) => { ctx.emit('hua/playbooks/navigate', { canvasId, scope, scriptId, position }) },
+    })
+    : null))
 
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
     name: 'sidebar.panellist',

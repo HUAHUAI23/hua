@@ -31,14 +31,17 @@ export interface AdminOperations {
 
 type Operation = keyof AdminOperations
 
-function failure(status: number, code: string) {
-  return Response.json({ code, message: 'Request rejected', retryable: status >= 500 }, { status })
+function failure(status: number, code: string, field?: string) {
+  return Response.json({
+    code, message: 'Request rejected', retryable: status >= 500, ...(field && { details: { field } }),
+  }, { status })
 }
 
 function reject(error: unknown) {
   if (error instanceof OpsError) {
     if (error.code === 'HUA_PAYMENT_NOT_FOUND') return failure(404, error.code)
-    return failure(error.code === 'HUA_API_BAD_REQUEST' ? 400 : 409, error.code)
+    if (error.code === 'HUA_PAYMENT_UNAVAILABLE') return failure(503, error.code, error.field)
+    return failure(error.code === 'HUA_API_BAD_REQUEST' ? 400 : 409, error.code, error.field)
   }
   return failure(500, 'HUA_API_INTERNAL')
 }

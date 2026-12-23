@@ -22,8 +22,8 @@ function markdownGuide(guideName: string, description: string, revision: number)
 
 const guides = [
   markdownGuide('director-brief', '需要澄清创作目标、编写或修订剧本时使用。', 2),
-  markdownGuide('director-look', '需要确定视觉风格、提取或绑定角色、场景和道具时使用。', 2),
-  markdownGuide('director-board', '需要制作、修改分镜或从现有分镜编译生成计划时使用。', 2),
+  markdownGuide('director-look', '需要确定视觉风格、提取或绑定角色、场景和道具时使用。', 3),
+  markdownGuide('director-board', '需要制作、修改分镜或从现有分镜编译生成计划时使用。', 3),
   markdownGuide('director-finish', '需要按分镜生成或重做镜头、跟踪任务、看片审阅、选版或合成成片时使用。', 2),
 ]
 

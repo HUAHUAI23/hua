@@ -3,7 +3,7 @@ import * as Y from 'yjs'
 import type { Node } from '@xyflow/react'
 import type { CanvasOrigin } from '@hua/canvas/types'
 import type { CanvasDelta } from '@hua/canvas-yjs/types'
-import { CanvasEdgeSchema, CanvasNodeSchema, type CanvasEdge, type CanvasNode } from '@hua/contracts'
+import { CanvasEdgeSchema, CanvasNodeSchema, type CanvasEdge, type CanvasNode, type CanvasSection } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
 import { projectCanvasEdgeToFlowEdge, type CanvasFlowEdge } from './connection-policy.ts'
 
@@ -23,6 +23,7 @@ export interface CardData extends Record<string, unknown> {
   nodeType: CanvasNode['data']['nodeType']
   title: string
   text?: string
+  readonly section?: CanvasSection
   readonly parentId?: NodeId
   readonly createdBy?: 'person' | 'agent' | 'plan'
   readonly attribution?: AgentAttribution
@@ -195,7 +196,16 @@ export class Mirror {
       const parsed = CanvasNodeSchema.parse({ ...node.toJSON(), frame: this.#frames.get(id)?.toJSON() })
       const { frame, data } = parsed
       if (id !== parsed.id) throw new Error('Mismatched canvas node id')
-      if (!prevSnapshot || prevSnapshot.frame.parentId !== frame.parentId || prevSnapshot.data.nodeType !== data.nodeType) {
+      const prevSection = prevSnapshot?.data.nodeType === 'node_group' ? prevSnapshot.data.config?.section : undefined
+      const nextSection = data.nodeType === 'node_group' ? data.config?.section : undefined
+      if (
+        !prevSnapshot
+        || prevSnapshot.frame.parentId !== frame.parentId
+        || prevSnapshot.data.nodeType !== data.nodeType
+        || prevSection?.kind !== nextSection?.kind
+        || prevSection?.episodeId.scriptId !== nextSection?.episodeId.scriptId
+        || prevSection?.episodeId.episode !== nextSection?.episodeId.episode
+      ) {
         structureChanged = true
       }
       this.#snapshots.set(id, parsed)
@@ -210,6 +220,7 @@ export class Mirror {
         nodeType: data.nodeType,
         title: data.title,
         ...(data.nodeType === 'text' ? { text: data.text } : {}),
+        ...(nextSection ? { section: nextSection } : {}),
         ...(frame.parentId ? { parentId: frame.parentId } : {}),
         createdBy: parsed.createdBy,
         ...(attribution ? { attribution } : {}),

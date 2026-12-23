@@ -5,8 +5,8 @@ import {
   type PlanGraph, type PlanItem, type PlanNode, type PlanNodeKey, type PlanNodeReceipt,
 } from '@hua/contracts'
 import { newEdgeId, newNodeId, newSlotItemId, type CanvasId, type NodeId } from '@hua/ids'
-import { CanvasError, type CanvasChange, type CanvasSnapshot, type InsertPlanInput, type PlanOrigin } from '@hua/canvas'
-import { rowLayout } from './operations.ts'
+import { CanvasError, findSection, type CanvasChange, type CanvasSnapshot, type InsertPlanInput, type PlanOrigin } from '@hua/canvas'
+import { rowLayout, stageOperations } from './operations.ts'
 
 export interface PlanProjectionRecord {
   readonly key: string
@@ -221,6 +221,48 @@ export function projectPlan(graph: PlanGraph, previousNodes: readonly CanvasNode
   return { nodes: [...rows.values()], edges: [...edges.values()], changes, items, orphanNodeIds: [...orphans] }
 }
 
-export function planResult(canvasId: CanvasId, seq: number, projected: PlanProjectionResult): import('@hua/contracts').InsertPlanResult {
-  return { canvasId: CanvasIdSchema.parse(canvasId), seq, items: [...projected.items], orphanNodeIds: [...projected.orphanNodeIds] }
+/** Canvas nodes after a plan and its episode section are staged together. */
+export interface PlanPlacement {
+  readonly nodes: ReadonlyMap<NodeId, CanvasNode>
+  readonly removed: readonly NodeId[]
+  readonly sectionNodeId?: NodeId
+}
+
+/**
+ * Places only the roots created by this plan. Nodes projected earlier keep the parent and position chosen on the canvas.
+ * @param before - Confirmed snapshot.
+ * @param projected - Plan projection against that snapshot.
+ * @param section - Episode attribution, when the plan has one.
+ * @param origin - Plan transaction origin.
+ * @returns Final nodes, removed empty duplicates, and the section that holds the plan.
+ */
+export function placePlan(before: CanvasSnapshot, projected: PlanProjectionResult, section: InsertPlanInput['section'], origin: PlanOrigin): PlanPlacement {
+  const nodes = new Map(before.nodes.map(node => [node.id, node]))
+  const roots = projected.nodes.filter(node => !nodes.has(node.id) && !node.frame.parentId).map(node => node.id)
+  const removed: NodeId[] = []
+  function stage(ops: Parameters<typeof stageOperations>[1]): NodeId | undefined {
+    const { writes, created } = stageOperations({ ...before, nodes: [...nodes.values()] }, ops, origin)
+    for (const write of writes) {
+      if (write.kind === 'write_node') nodes.set(write.node.id, write.node)
+      else if (write.kind === 'remove_node') {
+        nodes.delete(write.nodeId)
+        removed.push(write.nodeId)
+      }
+    }
+    return created.section
+  }
+  // Resolve the section first so that a new one sits beside existing content, not beyond the unplaced plan nodes.
+  const sectionNodeId = section && (roots.length
+    ? stage([{ op: 'ensure_section', section: section.target, title: section.title, tempId: 'section' }])
+    : findSection(before.nodes, section.target)[0]?.id)
+  for (const node of projected.nodes) nodes.set(node.id, node)
+  if (sectionNodeId && roots.length) stage([{ op: 'insert_section_nodes', sectionId: sectionNodeId, nodeIds: roots }])
+  return { nodes, removed, ...(sectionNodeId ? { sectionNodeId } : {}) }
+}
+
+export function planResult(canvasId: CanvasId, seq: number, projected: PlanProjectionResult, sectionNodeId?: NodeId): import('@hua/contracts').InsertPlanResult {
+  return {
+    canvasId: CanvasIdSchema.parse(canvasId), seq, items: [...projected.items], orphanNodeIds: [...projected.orphanNodeIds],
+    ...(sectionNodeId ? { sectionNodeId } : {}),
+  }
 }
