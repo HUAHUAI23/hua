@@ -9,7 +9,11 @@ export type OpsTransaction = Parameters<Parameters<CloudDatabase['transaction']>
 type Conflict = 'HUA_ORDER_KEY_CONFLICT' | 'HUA_ADMIN_KEY_CONFLICT' | 'HUA_ADMIN_VERSION_CONFLICT' | 'HUA_PRICING_CHANGED' | 'HUA_PRICING_CONFLICT'
 
 export class OpsError extends Error {
-  constructor(readonly code: Conflict | 'HUA_API_BAD_REQUEST' | 'HUA_PAYMENT_NOT_FOUND') {
+  /** `field` names the rejected input. It reaches the response, so never put a value in it. */
+  constructor(
+    readonly code: Conflict | 'HUA_API_BAD_REQUEST' | 'HUA_PAYMENT_NOT_FOUND' | 'HUA_PAYMENT_METHOD_CONFLICT' | 'HUA_PAYMENT_UNAVAILABLE',
+    readonly field?: string,
+  ) {
     super(code)
   }
 }
