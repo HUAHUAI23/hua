@@ -270,6 +270,51 @@ it.each(['rejected', 'unavailable', 'cancelled'] as const)('fails closed on appr
   expect(execute).not.toHaveBeenCalled()
 })
 
+it.each(['ask_every_time', 'auto_within_budget', 'full_auto'] as const)(
+  'reserves only the remaining budget across concurrent calls under %s', async autonomy => {
+    const { ctx, agent, harness, session } = await setup()
+    const other = await harness.create(SessionId('other'))
+    session.append('turn/start', { turn: 1 })
+    await ctx.plugin(policy, { autonomy, sessionBudget: { USD: 1.25, CNY: 1 } })
+    usage.recordUsage(ctx, {
+      sessionId: session.id, callRef: 'prior', source: 'byok', modelKey: 'model', metric: 'image',
+      quantity: 1, currency: 'USD', costRef: 0.25, latencyMs: 1, outcome: 'succeeded',
+    })
+    const answer = Promise.withResolvers<'allowed-once'>()
+    const ask = vi.fn(() => answer.promise)
+    agent.ctx.on('approval/request', ask)
+    const finish = Promise.withResolvers<string>()
+    const execute = vi.fn(() => finish.promise)
+    ctx.huaTools.register(kit.defineHuaTool({
+      name: image, description: 'Test image', parameters: {},
+      hua: {
+        kind: 'job', sideEffect: 'spend', estimate: async () => quote,
+        approvalDetails: async () => ({ quotaSource: 'byok' }),
+      },
+      output: { schema: { type: 'string' }, render: (_args, value) => kit.huaToolText(value) },
+      execute,
+    }))
+    const calls = Array.from({ length: 8 }, (_, i) => executeModelToolFixture(ctx, {
+      agent, name: image, callId: ToolCallId(`parallel-${i}`), arguments: {}, signal: new AbortController().signal,
+    }))
+    if (autonomy === 'ask_every_time') {
+      await vi.waitFor(() => { expect(ask).toHaveBeenCalledTimes(8) })
+      expect(execute).not.toHaveBeenCalled()
+      answer.resolve('allowed-once')
+    }
+    await vi.waitFor(() => { expect(execute).toHaveBeenCalledTimes(2) })
+    expect(ctx.huaPolicy.evaluate(session, image, quote).kind).toBe('deny_budget')
+    expect(ctx.huaPolicy.evaluate(other.session, image, quote).kind).not.toBe('deny_budget')
+    expect(ctx.huaPolicy.evaluate(session, image, { ...quote, currency: 'CNY' }).kind).not.toBe('deny_budget')
+    finish.resolve('done')
+    const results = await Promise.all(calls)
+    expect(results.filter(result => !result.isError)).toHaveLength(2)
+    expect(results.filter(result => result.isError).map(result => result.error?.info?.code))
+      .toEqual(Array(6).fill('HUA_POLICY_BUDGET_EXCEEDED'))
+    expect(ctx.huaPolicy.evaluate(session, image, quote).kind).not.toBe('deny_budget')
+  },
+)
+
 it('rechecks current session usage after approval and audits the final budget denial', async () => {
   const { ctx, agent } = await setup()
   await ctx.plugin(policy, { sessionBudget: 1 })
@@ -497,7 +542,7 @@ it('atomically settles session grants and keeps once-only scope on delegation, f
   } as never, quote)).rejects.toThrow('simulated session append failure')
   disposeAppendFailListener()
   appendSpy.mockRestore()
-  expect(ctx.huaPolicy.evaluate(agent.session, image, quote).kind).toBe('require_approval')
+  expect(ctx.huaPolicy.evaluate(agent.session, image, { ...quote, amount: 10 }).kind).toBe('require_approval')
 
   // Case 4: non-spend approval returning 'allowed-session' fails closed as 'unavailable' in ApprovalService.
   const disposeNonSpendListener = ctx.on('approval/request', async () => 'allowed-session' as never)

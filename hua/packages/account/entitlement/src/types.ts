@@ -22,3 +22,9 @@ export interface EntitlementView {
   readonly balanceStale: boolean
   readonly error: string | null
 }
+
+/** 未绑定或尚无可信缓存。 */
+export const emptyEntitlements: EntitlementView = Object.freeze({
+  state: 'empty', refreshing: false, offline: false, plan: null, features: Object.freeze([]),
+  quotas: null, expiresAt: null, graceUntil: null, balance: null, balanceStale: true, error: null,
+})

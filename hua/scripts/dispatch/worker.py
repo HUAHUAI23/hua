@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 
-from common import HERE, TASKS, agy_model, read, save, session_cli
+from common import HERE, TASKS, pool_model, read, save, session_cli
 
 
 def command(job):
@@ -39,9 +39,14 @@ def command(job):
         if job.get("review_note"):
             prompt += "\n最新审查意见（引用，仅供核对）：\n" + job["review_note"]
     if pool == "agy":
-        return ["agy", "-p", prompt, "--model", agy_model(effort),
+        return ["agy", "-p", prompt, "--model", pool_model(pool, effort)[0],
                 "--dangerously-skip-permissions", "--output-format", "stream-json",
                 *(["--conversation", sid] if sid else [])]
+    if pool == "claude":
+        model, thinking = pool_model(pool, effort)
+        return ["claude", "-p", prompt, "--model", model, "--effort", thinking,
+                "--dangerously-skip-permissions", "--output-format", "stream-json", "--verbose",
+                *(["--resume", sid] if sid else [])]
     cli = ["codex"] if pool == "codex" else ["cxp", "aiproxy"]
     return [*cli, "exec", *(["resume"] if sid else []), "--json", "--yolo",
             "-c", f"model_reasoning_effort={effort}", *([sid] if sid else []), prompt]
@@ -67,6 +72,11 @@ def progress(event):
         command = params.get("CommandLine") or params.get("Path") if isinstance(params, dict) else ""
         return " ".join(str(x) for x in (event.get("state"), event.get("tool_name") or
                                          event.get("step_type"), command or event.get("command")) if x)
+    if event.get("type") in ("assistant", "user") and isinstance(event.get("message"), dict):
+        content = event["message"].get("content")
+        blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+        return " ".join(b["text"] if b.get("type") == "text" else f"{b['name']} {b.get('input')}"
+                        for b in blocks if b.get("type") in ("text", "tool_use"))
     item = event.get("item") or event.get("step") or event
     if not isinstance(item, dict):
         return str(item)
@@ -76,17 +86,26 @@ def progress(event):
 
 def error_kind(line, *, resuming=False):
     if resuming and re.search(r"\b(?:conversation|session|thread) not found\b|"
-                              r"no saved session found|no rollout found for thread", line, re.I):
+                              r"no saved session found|no conversation found|no rollout found for thread", line, re.I):
         return "missing_session"
     if re.search(r"failed to spawn code-mode host|host executable was not found", line, re.I):
         return "host"
-    if re.search(r"usage limit|quota exceeded|insufficient.quota|out of credits", line, re.I):
+    if re.search(r"usage limit|quota exceeded|insufficient.quota|out of credits|hit your .{0,20}limit", line, re.I):
         return "quota"
     if re.search(r"\b429\b|too many requests", line, re.I):
         return "rate"
     if re.search(r"login required|not logged in|authentication failed|unauthorized|please sign in", line, re.I):
         return "login"
     return ""
+
+
+def may_report_error(event):
+    """模型输出和工具结果会引用任意报错文字，不能当作 CLI 自身的失败。"""
+    kind = event.get("type")
+    if kind == "result" and "is_error" in event:
+        return event["is_error"]
+    return kind not in ("item.completed", "item.started", "step_update",
+                        "assistant", "user", "system", "stream_event", "rate_limit_event")
 
 
 def execute(key):
@@ -134,17 +153,16 @@ def execute(key):
                 if not isinstance(event, dict):
                     event = {"message": line.strip()}
                 event = unpack(event)
-                sid = event.get("thread_id") or event.get("conversation_id")
+                sid = event.get("thread_id") or event.get("conversation_id") or event.get("session_id")
                 if not info["sid"] and isinstance(sid, str) and re.fullmatch(r"[\w.-]{1,128}", sid):
                     info["sid"] = sid
                     header()
                     print("会话", sid)
                 if event.get("type") in ("result", "turn.completed"):
                     info["tokens"] += usage(event)
-                    if str(event.get("status")).lower() in ("error", "failed", "failure"):
+                    if str(event.get("status")).lower() in ("error", "failed", "failure") or event.get("is_error"):
                         info["error"] = info["error"] or "failed"
-                if info["error"] not in ("manual", "stopped", "host") and event.get("type") not in (
-                        "item.completed", "item.started", "step_update"):
+                if info["error"] not in ("manual", "stopped", "host") and may_report_error(event):
                     error = error_kind(line, resuming=bool(job.get("sid")))
                     if error == "missing_session":
                         missing_session = True

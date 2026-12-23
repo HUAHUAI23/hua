@@ -2,6 +2,14 @@
 
 Host 通过 ctx.genTasks 创建和查询本机生成任务。SQLite 记录提交尝试、媒体资源和待投递终态，ctx.jobs 仅提供进程内进度。任务提交结果不明时，重试需明确确认。
 
+`readTaskReservations(db, sessionId)` 从持久任务读取 queued、submitting、running、downloading 和 unknown 的预留金额及结算键。回执未入账时按估价与已知实收的较大值预留。旧的 unknown 尝试在用户显式重试后仍占用额度，直到对应费用入账。
+
+TSK 在发布计费事件前把成功回执按提交尝试写入 `gen_task_pending_charges`。任务完成、下载失败或重试均不清除这条记录。用量服务确认入账后，在同一事务内清除它。
+
+待结算回执写入失败时，TSK 在任务行保存用量和 `HUA_TASK_PERSISTENCE_FAILED`，暂停下载。直接提交或按 token 查询成功的任务保留 submitting 状态和输出信息，轮询成功的任务保留 running 状态和厂商任务 ID。Host 重启时先按原 attempt 补记费用，成功后前者直接恢复下载，后者检查期限并按原 ID 恢复轮询。补记仍失败时继续保留预留，等待下次重启。
+
+提交或轮询结束后才收到成功回执时，若待结算表写入失败，TSK 将实收单独保存在原提交尝试的 `late_charge` 字段。预算复核和 Host 重启时按原结算键补账，不改变当前任务状态或中断重试。
+
 状态提交后，`hua/task/updated` 发送当前任务 `GenTask` 和可选的前一状态 `GenTaskStatus`。任务进入 succeeded、failed、cancelled 或 unknown 时，随后以相同参数发送 `hua/task/settled`。
 
 轮询成功后，任务先保存下载信息。内联图片先经 MED 暂存和导入，SQLite 只记录媒体 ID。下载中断按轮询间隔退避，`downloadRetryLimit` 默认允许重试 3 次。重试耗尽后，显式 retry 复用已保存的结果。地址过期会停止下载，再次生成可能收费。内联结果若未能暂存，retry 会拒绝重提，以免重复收费。下载期间取消会中止导入，迟到的结果不会登记为任务资源。
@@ -23,7 +31,7 @@ Host 通过 ctx.generationRouteResolver 解析每次操作的凭据，任务库�
 `ctx.genTasks.deliveryReceipts(leaseMs)` 合并生成和本地任务，提供通知收据的扫描、按会话领取、续租和确认操作。每批收据使用独立的租约令牌，过期接管后旧令牌不能写回。只有投递方确认 Session 刷盘成功后才写入送达时间。
 
 
-每次实际调用提供方的 start、poll 和远程 cancel 都会发出 hua/generation/call-finished，事件包含操作类型、任务、连接、来源、会话、指标、耗时与结果。未到达调用方的请求不会产生记录。已确认的拒绝和永久错误记为 `failed`，因中止而拒绝的调用记为 `cancelled`，结果无法确认的调用记为 `unknown`。轮询返回的任务 ID 必须与请求一致。错配时仅记录一次失败调用，不采用响应中的用量。成功返回生成结果的那次调用至多附带一次参考费用。
+每次实际调用提供方的 start、poll 和远程 cancel 都会发出 hua/generation/call-finished，事件包含操作类型、任务、连接、来源、会话、指标、耗时与结果。未到达调用方的请求不会产生记录。已确认的拒绝和永久错误记为 `failed`，因中止而拒绝的调用记为 `cancelled`，结果无法确认的调用记为 `unknown`。轮询返回的任务 ID 必须与请求一致。错配时仅记录一次失败调用，不采用响应中的用量。成功回执优先按估价币种的 `usage.actualAmount` 或 `usage.costRef` 入账，缺少有效非负金额时沿用估价。成功提交、轮询或重启后按 token 查到同一成功回执，都使用 `generation:<任务 ID>:<attempt>:charge` 作为用量去重键。
 
 ## 本地任务接口
 

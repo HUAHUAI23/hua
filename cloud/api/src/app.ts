@@ -1,6 +1,8 @@
 import { getCookie, setCookie } from 'hono/cookie'
 import { Hono, type Context } from 'hono'
 import { getConnInfo } from 'hono/bun'
+import { z } from 'zod'
+import type { Plan } from './contracts/commerce.ts'
 import type { SmsService } from './auth/sms.ts'
 import { accountSchemas, clientHeaders, pagination } from './contracts/account.ts'
 import { AuthError } from './auth/errors.ts'
@@ -14,13 +16,26 @@ import {
   deviceIdSchema,
 } from './auth/contracts.ts'
 import { hashOpaqueToken } from './auth/crypto.ts'
-import { confirmationPage, invalidDevicePage, loginPage } from './auth/html.ts'
+import { confirmationPage, deniedDevicePage, invalidDevicePage, loginPage, sendScriptPolicy, smsPage } from './auth/html.ts'
 import type { AuthService } from './auth/service.ts'
 import type { RateLimiter } from './rate-limit.ts'
 
+const sendForm = accountSchemas.SendSmsCode.extend(authorizeFormSchema.shape)
+const verifyForm = accountSchemas.VerifySms.extend({
+  purpose: accountSchemas.SendSmsCode.shape.purpose,
+  confirm_registration: z.literal('true').optional(),
+})
+
+function isForm(context: Context) {
+  return context.req.header('Content-Type')?.split(';')[0]?.trim().toLowerCase() === 'application/x-www-form-urlencoded'
+}
+
 export interface ApiDependencies {
   readonly auth: AuthService
+  readonly listPlans?: (after: string, limit: number) => Promise<Plan[]>
   readonly sms?: Pick<SmsService, 'send' | 'verify'>
+  /** Optional image issued by the same provider that verifies the answer for this IP. */
+  readonly smsCaptchaPng?: (ip: string) => Promise<Uint8Array>
   readonly clientIp?: (context: Context) => string | undefined
   readonly rateLimiter: RateLimiter
   readonly publicBaseUrl: string
@@ -32,11 +47,16 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
   const app = new Hono()
   const expectedOrigin = new URL(dependencies.publicBaseUrl).origin
 
+  const policy = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+
   app.use('*', async (context, next) => {
     context.header('X-Content-Type-Options', 'nosniff')
     context.header('X-Frame-Options', 'DENY')
-    context.header('Referrer-Policy', 'no-referrer')
-    context.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+    // Native form posts need a same-origin Origin header. A no-referrer page sends "null".
+    const browser = context.req.path.startsWith('/auth/')
+    context.header('Referrer-Policy', browser ? 'same-origin' : 'no-referrer')
+    if (browser) context.header('Cache-Control', 'no-store')
+    context.header('Content-Security-Policy', policy)
     await next()
   })
 
@@ -104,6 +124,41 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     return dependencies.auth.currentAccount(authorization.slice('Bearer '.length), deviceId)
   }
 
+  const { listPlans } = dependencies
+  if (listPlans) app.get('/v1/membership/plans', async context => {
+    context.header('Cache-Control', 'no-store')
+    await takeRateLimit(dependencies.rateLimiter, 'plans:' + clientIp(context), 60, 60)
+    const { deviceId } = getClientMetadata(context)
+    const query = pagination.safeParse(context.req.query())
+    if (!query.success) return context.json({ code: 'HUA_API_BAD_REQUEST', message: 'Invalid pagination', retryable: false }, 400)
+    const { cursor, limit } = query.data
+    const after = cursor ? Buffer.from(cursor, 'base64url').toString() : ''
+    if (cursor && (!after || after.includes('\0') || Buffer.from(after).toString('base64url') !== cursor)) {
+      return context.json({ code: 'HUA_API_BAD_REQUEST', message: 'Invalid cursor', retryable: false }, 400)
+    }
+    const size = Math.min(Number(limit ?? 20), 100)
+    const token = context.req.header('Authorization')?.match(/^Bearer (.+)$/)?.[1]
+    let tier: string | undefined
+    if (token) {
+      try {
+        tier = (await dependencies.auth.currentAccount(token, deviceId)).membershipTier
+      } catch (error) {
+        if (!(error instanceof AuthError && error.status === 401)) throw error
+      }
+    }
+    const rows = await listPlans(after, size + 1)
+    const items = rows.slice(0, size)
+    const last = items.at(-1)
+    return context.json({
+      ...(tier !== undefined && {
+        current_tier: tier,
+        renewable_product_ids: items.filter(item => item.kind === 'membership' && item.tier === tier)
+          .map(item => item.product_id),
+      }),
+      items, next_cursor: rows.length > size && last ? Buffer.from(last.product_id).toString('base64url') : null,
+    })
+  })
+
   app.get('/v1/devices', async context => {
     const profile = await currentAccount(context)
     const query = pagination.safeParse(context.req.query())
@@ -128,6 +183,31 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     })
   })
 
+  function clientIp(context: Context) {
+    const ip = dependencies.clientIp ? dependencies.clientIp(context) : getConnInfo(context).remote.address
+    if (!ip) throw new AuthError('HUA_AUTH_RATE_LIMIT_UNAVAILABLE', 503, 'Authentication is temporarily unavailable', true)
+    return ip
+  }
+
+  async function renderLogin(context: Context, userCode: string, failure?: 'password' | AuthError) {
+    const language = context.req.header('Accept-Language')
+    if (!dependencies.sms) return loginPage(userCode, language, { sms: false, failure })
+    const loginPolicy = policy + '; ' + sendScriptPolicy
+    if (!dependencies.smsCaptchaPng) {
+      context.header('Content-Security-Policy', loginPolicy)
+      return loginPage(userCode, language, { sms: true, failure })
+    }
+    let image: Uint8Array
+    try {
+      image = await dependencies.smsCaptchaPng(clientIp(context))
+    } catch (error) {
+      if (!(error instanceof Error)) throw error
+      return loginPage(userCode, language, { sms: false, failure: failure ?? 'unavailable' })
+    }
+    context.header('Content-Security-Policy', loginPolicy + '; img-src data:')
+    return loginPage(userCode, language, { sms: true, failure, captchaPng: Buffer.from(image).toString('base64') })
+  }
+
   app.get('/auth/authorize', async (context) => {
     const rawCode = context.req.query('user_code') ?? ''
     const userCode = normalizeUserCode(rawCode)
@@ -139,9 +219,11 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     }
     const sessionToken = getCookie(context, 'hua_browser_auth')
     const session = sessionToken ? await dependencies.auth.readBrowserSession(sessionToken) : null
+    // Browsers also check form-action on the redirect to the desktop app.
+    if (session) context.header('Content-Security-Policy', policy + ' hua:')
     return context.html(session
       ? confirmationPage(userCode, context.req.header('Accept-Language'))
-      : loginPage(userCode, context.req.header('Accept-Language')))
+      : await renderLogin(context, userCode))
   })
 
   async function setBrowserSession(context: Context, session: { userId: string }) {
@@ -153,29 +235,68 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
 
   function smsRequest(context: Context) {
     assertSameOrigin(context.req.header('Origin'), expectedOrigin)
-    const { sms, clientIp } = dependencies
+    const { sms } = dependencies
     if (!sms) throw new AuthError('HUA_AUTH_SMS_UNAVAILABLE', 503, 'SMS verification is not configured')
-    const ip = clientIp ? clientIp(context) : getConnInfo(context).remote.address
-    if (!ip) throw new AuthError('HUA_AUTH_RATE_LIMIT_UNAVAILABLE', 503, 'Authentication is temporarily unavailable', true)
-    return { sms, ip }
+    return { sms, ip: clientIp(context) }
+  }
+
+  async function formFailure(context: Context, error: unknown, render: (error: AuthError) => string | Promise<string>) {
+    if (!(error instanceof AuthError)) throw error
+    if (error.retryAfterSeconds) context.header('Retry-After', String(error.retryAfterSeconds))
+    const page = error.code === 'HUA_AUTH_DEVICE_EXPIRED'
+      ? invalidDevicePage(context.req.header('Accept-Language'))
+      : await render(error)
+    return context.html(page, error.status)
   }
 
   app.post('/auth/sms/code', async context => {
     const { sms, ip } = smsRequest(context)
+    if (isForm(context)) {
+      const form = sendForm.safeParse(await context.req.parseBody())
+      if (!form.success) throw badRequest()
+      const { user_code, ...request } = form.data
+      const language = context.req.header('Accept-Language')
+      try {
+        await dependencies.auth.assertPendingDevice(user_code)
+        const challenge = await sms.send(request, ip)
+        return context.html(smsPage(user_code, language, challenge.challenge_id, request.purpose))
+      } catch (error) {
+        return formFailure(context, error, failure => renderLogin(context, user_code, failure))
+      }
+    }
     const input = accountSchemas.SendSmsCode.safeParse(await jsonBody(context))
     if (!input.success) throw badRequest()
     return context.json(await sms.send(input.data, ip))
   })
 
+  function confirmDevice(context: Context, userCode: string) {
+    return context.redirect(`/auth/authorize?user_code=${encodeURIComponent(userCode)}`, 303)
+  }
+
   app.post('/auth/sms/verify', async context => {
     const { sms, ip } = smsRequest(context)
+    const verify = async (input: z.infer<typeof accountSchemas.VerifySms>) => {
+      const { user_code, ...verification } = input
+      const deviceId = await dependencies.auth.assertPendingDevice(user_code)
+      await takeRateLimit(dependencies.rateLimiter, 'sms:device:' + deviceId, 20, 600)
+      const session = await sms.verify(verification, ip)
+      await setBrowserSession(context, session)
+      return session
+    }
+    if (isForm(context)) {
+      const form = verifyForm.safeParse(await context.req.parseBody())
+      if (!form.success) throw badRequest()
+      const { user_code, purpose, challenge_id, code, confirm_registration } = form.data
+      try {
+        await verify({ user_code, challenge_id, code, confirm_registration: purpose === 'register' && confirm_registration === 'true' })
+        return confirmDevice(context, user_code)
+      } catch (error) {
+        return formFailure(context, error, failure => smsPage(user_code, context.req.header('Accept-Language'), challenge_id, purpose, failure))
+      }
+    }
     const input = accountSchemas.VerifySms.safeParse(await jsonBody(context))
     if (!input.success) throw badRequest()
-    const { user_code, ...verification } = input.data
-    const deviceId = await dependencies.auth.assertPendingDevice(user_code)
-    await takeRateLimit(dependencies.rateLimiter, 'sms:device:' + deviceId, 20, 600)
-    const session = await sms.verify(verification, ip)
-    await setBrowserSession(context, session)
+    const session = await verify(input.data)
     return context.json({ user_id: session.userId })
   })
 
@@ -190,16 +311,16 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     try {
       const browserSession = await dependencies.auth.authenticateUser(parsed.data.username, parsed.data.password)
       await setBrowserSession(context, browserSession)
-      return context.redirect(`/auth/authorize?user_code=${encodeURIComponent(userCode)}`, 303)
+      return confirmDevice(context, userCode)
     } catch (error) {
       if (error instanceof AuthError && error.code === 'HUA_AUTH_CREDENTIALS_INVALID') {
-        return context.html(loginPage(userCode, context.req.header('Accept-Language'), true), 401)
+        return context.html(await renderLogin(context, userCode, 'password'), 401)
       }
       throw error
     }
   })
 
-  app.post('/auth/authorize', async (context) => {
+  async function deviceConsent(context: Context) {
     assertSameOrigin(context.req.header('Origin'), expectedOrigin)
     const parsed = authorizeFormSchema.safeParse(await context.req.parseBody())
     if (!parsed.success) throw badRequest()
@@ -207,8 +328,19 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     if (!sessionToken) throw new AuthError('HUA_AUTH_CREDENTIALS_INVALID', 401, 'Sign in before authorizing a device')
     const session = await dependencies.auth.readBrowserSession(sessionToken)
     if (!session) throw new AuthError('HUA_AUTH_CREDENTIALS_INVALID', 401, 'Sign in before authorizing a device')
-    const userCode = normalizeUserCode(parsed.data.user_code)
-    const callbackCode = await dependencies.auth.approveDevice(userCode, session.userId)
+    return { userCode: normalizeUserCode(parsed.data.user_code), userId: session.userId }
+  }
+
+  app.post('/auth/deny', async context => {
+    const { userCode } = await deviceConsent(context)
+    const language = context.req.header('Accept-Language')
+    if (!await dependencies.auth.denyDevice(userCode)) return context.html(invalidDevicePage(language), 410)
+    return context.html(deniedDevicePage(language))
+  })
+
+  app.post('/auth/authorize', async (context) => {
+    const { userCode, userId } = await deviceConsent(context)
+    const callbackCode = await dependencies.auth.approveDevice(userCode, userId)
     const callbackUrl = new URL('hua://auth/callback')
     callbackUrl.searchParams.set('code', callbackCode)
     return context.redirect(callbackUrl.toString(), 303)
@@ -243,7 +375,7 @@ async function jsonBody(context: Context): Promise<unknown> {
 async function takeRateLimit(rateLimiter: RateLimiter, key: string, limit: number, windowSeconds: number): Promise<void> {
   const result = await rateLimiter.consume(key, limit, windowSeconds)
   if (!result.allowed) {
-    throw new AuthError('HUA_AUTH_RATE_LIMITED', 429, 'Too many authentication attempts', true, result.retryAfterSeconds)
+    throw new AuthError('HUA_AUTH_RATE_LIMITED', 429, 'Too many requests', true, result.retryAfterSeconds)
   }
 }
 

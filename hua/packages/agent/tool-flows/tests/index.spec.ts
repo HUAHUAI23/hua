@@ -56,7 +56,7 @@ it('approves one group quote, runs the same DAG as the canvas and reports each m
   expect(approve).toHaveBeenCalledBefore(start)
   expect(run).toHaveBeenCalledExactlyOnceWith(id, { groupId }, {
     author: 'agent', sessionId: agent.session.id, callId: 'flow_run',
-  })
+  }, { estimates: new Map([[a, expect.objectContaining({ currency: 'CNY' })], [b, expect.objectContaining({ currency: 'CNY' })]]) })
   const runId = ctx.flows.nodeState(id, a)!.runId
   expect(result).toMatchObject({ value: { runId }, meta: { runId } })
   const { nodes } = ctx.flows.status(runId)
@@ -64,6 +64,12 @@ it('approves one group quote, runs the same DAG as the canvas and reports each m
   expect(await invoke({ runId }, 'flow_status')).toMatchObject({
     isError: false, value: { runId, groupId, status: 'running', nodeCount: 2, nodes: nodes.map(({ nodeId, status }) => ({ nodeId, status })) },
   })
+  // 夹具的已绑定任务没有 SQLite 记录，只剩等待上游的第二个成员占用 2.5 CNY。
+  const decision = (amount: number) => ctx.huaPolicy.evaluate(agent.session, 'flow_run', {
+    amount, currency: 'CNY', metrics: {},
+  }).kind
+  expect(decision(2.5)).toBe('require_approval')
+  expect(decision(2.51)).toBe('deny_budget')
   expect(create).toHaveBeenCalledOnce()
   const submission = create.mock.results[0]
   const task = submission?.type === 'return' ? submission.value : undefined
@@ -74,6 +80,7 @@ it('approves one group quote, runs the same DAG as the canvas and reports each m
   expect(failed).toMatchObject({ value: { status: 'failed', nodes: [
     { nodeId: a, status: 'failed', genTaskId: task.id }, { nodeId: b, status: 'skipped', errorCode: 'HUA_FLOW_UPSTREAM_FAILED' },
   ] } })
+  expect(decision(5)).toBe('require_approval')
   expect(JSON.stringify(failed)).not.toContain('private-')
   expect(approve).toHaveBeenCalledOnce()
   expect((await invoke({ groupId })).isError).toBe(true)
@@ -99,7 +106,9 @@ it('submits only the chosen node and restricts run reads to the bound canvas', a
   expect(events.find(event => event.type === 'tool/result')?.data.meta).toMatchObject({
     schema: 'hua.flow.run.v1', nodeId: a, nodeCount: 1, estimate: { amount: 0.042 },
   })
-  expect(run).toHaveBeenCalledExactlyOnceWith(id, { nodeId: a }, expect.objectContaining({ author: 'agent' }))
+  expect(run).toHaveBeenCalledExactlyOnceWith(id, { nodeId: a }, expect.objectContaining({ author: 'agent' }), {
+    estimates: new Map([[a, expect.objectContaining({ amount: 0.042, currency: 'USD' })]]),
+  })
   const runId = ctx.flows.nodeState(id, a)!.runId
   const other = await open('other')
   ctx.canvas.bindSession(ctx.canvas.create({ title: '另一个画布' }).id, other.session.id)

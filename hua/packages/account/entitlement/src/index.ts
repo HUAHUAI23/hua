@@ -1,8 +1,11 @@
 /** Host 权益服务定义与可控的内存实现。 */
-import type {} from '@deepseek-ai/cordis'
-import type { EntitlementView } from './types.ts'
+import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@hua/db'
+import { emptyEntitlements, type EntitlementView } from './types.ts'
 
-export type { EntitlementView } from './types.ts'
+export { emptyEntitlements, type EntitlementView } from './types.ts'
+export { EntitlementCache, type EntitlementCacheOptions } from './cache.ts'
+export type { EntitlementKeys } from './token.ts'
 
 /** 由 Host 白名单指定的本地订阅功能名。基础能力不需要查询权限。 */
 export type LocalFeature = string
@@ -22,12 +25,6 @@ export interface Entitlements {
 declare module '@deepseek-ai/cordis' {
   interface Context { entitlements: Entitlements }
 }
-
-/** 未绑定或尚无可信缓存。 */
-export const emptyEntitlements: EntitlementView = Object.freeze({
-  state: 'empty', refreshing: false, offline: false, plan: null, features: Object.freeze([]),
-  quotas: null, expiresAt: null, graceUntil: null, balance: null, balanceStale: true, error: null,
-})
 
 /** 仅接受已脱敏的测试数据，不读取凭据、磁盘或网络。 */
 export interface FakeEntitlementOptions {
@@ -144,4 +141,37 @@ export class FakeEntitlements implements Entitlements {
 
   /** 模拟退出或撤销。 */
   clear(): void { this.publish(emptyEntitlements) }
+}
+
+/** Host 权益插件，仅持有本机缓存。 */
+export const name = 'hua-entitlement'
+export const inject = ['huaDb']
+
+/** 权益模块的最高 SQLite 迁移版本。 */
+export const SCHEMA_VERSION = 1
+
+/** 注册本机缓存迁移，卸载插件时释放注册。 */
+export function apply(ctx: Context): void {
+  ctx.effect(() => ctx.huaDb.registerMigrations('entitlement', [{
+    version: SCHEMA_VERSION,
+    up(session) {
+      session.exec(`
+        CREATE TABLE cloud_cache (
+          id TEXT PRIMARY KEY NOT NULL,
+          environment TEXT NOT NULL CHECK (environment <> ''),
+          subject TEXT NOT NULL,
+          account_id TEXT NOT NULL,
+          kind TEXT NOT NULL CHECK (kind IN ('entitlement', 'balance', 'catalog')),
+          payload TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          CHECK (
+            (kind = 'catalog' AND subject = '' AND account_id = '') OR
+            (kind <> 'catalog' AND subject <> '' AND account_id <> '')
+          ),
+          UNIQUE (environment, subject, account_id, kind)
+        ) STRICT
+      `)
+    },
+  }]), 'entitlement migrations')
 }

@@ -101,6 +101,11 @@ export interface NodeTaskInput {
   readonly continuation?: { readonly source: NodeId; readonly videoId: MediaObjectId }
 }
 
+/** flow_run 的逐成员预算，包含尚在排队或等待派生输入的节点。 */
+export interface FlowApproval {
+  readonly estimates: ReadonlyMap<NodeId, Pick<GenTask['estimate'], 'amount' | 'currency'>>
+}
+
 /** A single-node quote that must still match before a run is reserved. */
 export interface NodeApproval {
   readonly input: NodeTaskInput
@@ -121,10 +126,10 @@ export interface Flows {
    * @param canvasId - canvas containing the target.
    * @param target - runnable node or group, optionally restricted to an explicit nonempty member list.
    * @param origin - initiator assigned by the Host.
-   * @param approval - Return the approved digest for a final image request or supply a prepared video quote.
-   * @returns The newly accepted run. With approval, the task is bound before returning.
+   * @param approval - Return the approved digest for a final image request or supply a prepared video quote or per-member flow estimates.
+   * @returns The newly accepted run. Flow estimates are reserved even for deferred members.
    */
-  run(canvasId: CanvasId, target: FlowRunRequest, origin: CanvasOrigin, approval?: NodeApproval | ((request: NodeTaskRequest) => string | undefined)): FlowRun
+  run(canvasId: CanvasId, target: FlowRunRequest, origin: CanvasOrigin, approval?: FlowApproval | NodeApproval | ((request: NodeTaskRequest) => string | undefined)): FlowRun
   /**
    * Requests cancellation of unfinished members. Repeated cancellation is safe.
    * @param runId - existing invocation.

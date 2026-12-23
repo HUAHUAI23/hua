@@ -26,6 +26,7 @@
     "@deepseek-ai/dsh-user-approval": "workspace:~",
     "@deepseek-ai/schemastery": "workspace:~",
     "@hua/agent-kit": "workspace:~",
+    "@hua/flows": "workspace:~",
     "@hua/generation": "workspace:~",
     "@hua/usage": "workspace:~",
     "big.js": "^7.0.1"

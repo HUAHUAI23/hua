@@ -2,6 +2,8 @@
 
 Host 插件在同一个 hua.db 上登记迁移 `reference_video`、备份实体 `reference_videos` 和 MED 的可备份 owner `reference_video`。数据库模块名只允许小写字母、数字与下划线。
 
+排队、运行中和正在取消的分析从 `reference_runs` 读取报价。每批发送前用原请求键复核，自己的预留只计一次。终态与实收同时提交，费用未知时继续保留尚未入账的差额。
+
 绑定保存原片 ID、SHA-256 和时长，原件由 MED 管理。已采纳分镜随 DOC 版本备份。运行、请求键与候选仅在本机的 `reference_runs` 中保存。
 
 `createReferenceStorage(ctx, access)` 供 Host 组合服务使用。每次调用从 `access.current()` 取得可信作用域，`canReadMedia` 判定媒体授权，与原件是否已下载分开。原件暂缺时绑定标记 `previewAvailable: false`。新绑定只接受 MED 已探测出视频画面和正时长的可读文件。

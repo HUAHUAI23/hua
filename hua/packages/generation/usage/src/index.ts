@@ -6,7 +6,7 @@ import type { Session, SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { ConnectionId, GenTaskId } from '@hua/ids'
 import type { SqliteSession } from '@hua/db'
-import type {} from '@hua/gen-tasks'
+import { acknowledgeCharge, GenTaskError, readPendingCharges, readTaskReservations } from '@hua/gen-tasks'
 import { uuidv7 } from '@hua/ids'
 import { z } from 'zod'
 import { USAGE_MIGRATIONS } from './schema.ts'
@@ -116,6 +116,7 @@ export const inject = ['huaDb']
 /** Install usage persistence, event listeners, and its Typert controller. */
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.huaDb.registerMigrations('usage', USAGE_MIGRATIONS), 'usage migrations')
+  retryPendingCharges(ctx)
   new UsageController(ctx)
   ctx.on('hua/generation/call-finished', event => {
     recordUsage(ctx, event)
@@ -165,8 +166,22 @@ export function recordUsage(ctx: Context, input: UsageRecordInput): void {
   ctx.huaDb.transaction(db => { recordUsageInTransaction(db, input) })
 }
 
+// 旧版成功费用使用 generation:<任务 ID>:<attempt>:start|poll:<UUID>。
+function hasGenerationCharge(db: SqliteSession, chargeRef: string): boolean {
+  const prefix = /^(generation:[0-9a-f-]+:\d+:)charge$/i.exec(chargeRef)?.[1]
+  return !!prefix && !!db.get(
+    'SELECT 1 FROM usage_records WHERE call_ref GLOB ? AND cost_ref IS NOT NULL',
+    [prefix + '*'],
+  )
+}
+
 /** 在调用方的写事务中按 callRef 去重，使运行终态和用量一起提交。 */
 export function recordUsageInTransaction(db: SqliteSession, input: UsageRecordInput): void {
+  const charge = input.taskId && input.costRef !== undefined
+  if (charge && hasGenerationCharge(db, input.callRef)) {
+    acknowledgeCharge(db, input.callRef)
+    return
+  }
   const createdAt = input.createdAt ?? Date.now()
   db.run(`
     INSERT INTO usage_records (id, call_ref, operation, session_id, task_id, connection_id, source, model_key, currency, metric, quantity, cost_ref, latency_ms, outcome, created_at)
@@ -176,7 +191,54 @@ export function recordUsageInTransaction(db: SqliteSession, input: UsageRecordIn
     input.connectionId ?? null, input.source, input.modelKey, input.currency ?? null,
     input.metric, input.quantity, input.costRef ?? null, input.latencyMs, input.outcome, createdAt,
   ])
+  if (charge && hasGenerationCharge(db, input.callRef)) acknowledgeCharge(db, input.callRef)
 }
+
+function retryPendingCharges(ctx: Context, sessionId?: SessionId) {
+  const pending = ctx.huaDb.read(db => readPendingCharges(db, sessionId))
+  for (const event of pending) {
+    try {
+      recordUsage(ctx, event)
+    } catch {
+      // 单条写入仍失败时保留回执和预留，其他任务可以独立结算。
+      ctx.logger(name).warn('HUA_TASK_USAGE_RECORD_FAILED', { taskId: event.taskId })
+    }
+  }
+  return pending
+}
+
+/**
+ * 补账后再读取用量汇总，避免遗漏这次恢复的费用。
+ * @param ctx - 安装了用量服务的 Host。
+ * @param sessionId - 发起调用的会话。
+ * @returns 尚未入账的任务预留。成功回执可先于下载和任务终态入账。
+ */
+export function pendingTaskCosts(ctx: Context, sessionId: SessionId): ReturnType<typeof readTaskReservations> {
+  const pending = retryPendingCharges(ctx, sessionId)
+  return ctx.huaDb.read(db => {
+    const holds = new Map(readTaskReservations(db, sessionId).map(hold => [hold.chargeRef, hold]))
+    for (const event of pending) {
+      if (!event.callId) throw new GenTaskError('HUA_TASK_INVALID_INPUT')
+      const hold = holds.get(event.callRef)
+      holds.set(event.callRef, {
+        chargeRef: event.callRef, callId: event.callId, currency: event.currency.trim(),
+        amount: Math.max(hold?.amount ?? 0, event.costRef),
+      })
+    }
+    return [...holds.values()].filter(hold => !hasGenerationCharge(db, hold.chargeRef))
+  })
+}
+
+interface RunReservation {
+  readonly tool: string
+  readonly requestKey?: string
+  readonly amount: number
+  readonly currency: string
+  /** 同一运行逐次入账时，用此前缀查回本会话已经结算的调用。 */
+  readonly callPrefix?: string
+}
+
+type ReservationReader = (db: SqliteSession, sessionId: SessionId) => readonly RunReservation[]
 
 /** Typert endpoints for usage summaries. */
 export class UsageController extends TypertRemoteService {
@@ -184,6 +246,24 @@ export class UsageController extends TypertRemoteService {
 
   constructor(ctx: Context) {
     super(ctx, 'huaUsage', { namespace: 'huaUsage' })
+  }
+
+  private readonly reservationReaders = new Set<ReservationReader>()
+
+  /** 注册后台运行所属模块的持久预留查询，返回卸载函数。 */
+  registerReservations(read: ReservationReader): () => void {
+    this.reservationReaders.add(read)
+    return () => { this.reservationReaders.delete(read) }
+  }
+
+  /** 同步读取运行预留和同一运行已入账的分笔费用。 */
+  runReservations(sessionId: SessionId): readonly (RunReservation & { readonly recorded: readonly number[] })[] {
+    return this.ctx.huaDb.read(db => [...this.reservationReaders].flatMap(read => read(db, sessionId).map(hold => {
+      const recorded = hold.callPrefix ? db.all(`
+        SELECT cost_ref FROM usage_records WHERE session_id=? AND currency=? AND call_ref GLOB ?
+          AND cost_ref IS NOT NULL`, [sessionId, hold.currency, hold.callPrefix + '*']) : []
+      return { ...hold, recorded: recorded.map(row => z.number().nonnegative().parse(row.cost_ref)) }
+    })))
   }
 
   /** Summarize matching calls, optionally grouped by model. */

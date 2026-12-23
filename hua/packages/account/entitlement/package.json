@@ -10,7 +10,12 @@
   },
   "peerDependencies": { "@deepseek-ai/cordis": "workspace:~" },
   "devDependencies": {
-    "@hua/connections": "workspace:~",
+    "@hua/connections": "workspace:~"
+  },
+  "dependencies": {
+    "@hua/account": "workspace:~",
+    "jose": "6.2.3",
+    "zod": "4.6.6",
     "@hua/db": "workspace:~",
     "@hua/ids": "workspace:~"
   },

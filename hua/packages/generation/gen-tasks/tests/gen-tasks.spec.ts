@@ -389,6 +389,23 @@ describe('@hua/gen-tasks', () => {
     return { id, deps, env, media }
   }
 
+  it('keeps an unresolved attempt separate from an explicit retry and its cancellation', async () => {
+    const { deps, env, id } = await interruptedSubmission()
+    const sessionId = agentInput('owner').origin.initiator.sessionId
+    const holds = () => env.database.read(db => genTasksPlugin.readTaskReservations(db, sessionId))
+    const original = { callId: 'call', amount: 1, currency: 'USD', chargeRef: `generation:${id}:1:charge` }
+    expect(holds()).toEqual([original])
+    const service = new GenTasksService(deps)
+    onTestFinished(() => { service.dispose() })
+    await vi.waitFor(() => { expect(service.get(id)?.status).toBe('unknown') })
+    expect(holds()).toEqual([original])
+    expect(env.database.read(db => genTasksPlugin.readTaskReservations(db, agentInput('other').origin.initiator.sessionId))).toEqual([])
+    service.retry(id, { confirmUnknown: true })
+    expect(holds()).toEqual([{ ...original, chargeRef: `generation:${id}:2:charge` }, original])
+    await service.cancel(id)
+    expect(holds()).toEqual([original])
+  })
+
   it.each(['unsupported', 'no match', 'offline'])('records one unknown outcome when token lookup is %s', async mode => {
     const { deps, env, id } = await interruptedSubmission()
     const submit = vi.fn(deps.submit)
@@ -418,6 +435,26 @@ describe('@hua/gen-tasks', () => {
     restart.dispose()
   })
 
+  it.each([0, 0.25])('settles a recovered success at the reported amount %s without resubmitting', async actualAmount => {
+    const { id, deps, media } = await interruptedSubmission()
+    const submit = vi.fn(deps.submit)
+    const callFinished = vi.fn<NonNullable<GenTaskDependencies['callFinished']>>()
+    const service = new GenTasksService({
+      ...deps, submit, callFinished,
+      resolveCaller: (format, key) => ({
+        ...deps.resolveCaller(format, key),
+        queryByToken: async () => ({ status: 'succeeded', outputs: [{ mediaObjectId: media.id }], usage: { actualAmount } }),
+      }),
+    })
+    onTestFinished(() => { service.dispose() })
+    await vi.waitFor(() => { expect(service.get(id)?.status).toBe('succeeded') })
+    expect(submit).not.toHaveBeenCalled()
+    expect(callFinished).toHaveBeenCalledOnce()
+    expect(callFinished.mock.calls[0]?.[0]).toMatchObject({
+      callRef: `generation:${id}:1:charge`, taskId: id, sessionId: 'owner', currency: 'USD', costRef: actualAmount,
+    })
+  })
+
   it('can restart a token lookup, then poll the recovered receipt without sending a new request', async () => {
     const { id, deps, media } = await interruptedSubmission()
     const pending = Promise.withResolvers<ProviderStart>()
@@ -445,6 +482,35 @@ describe('@hua/gen-tasks', () => {
     expect(poll).toHaveBeenCalledOnce()
     expect(submit).not.toHaveBeenCalled()
     second.dispose()
+  })
+
+  it('recovers the original poll charge before expiring a task even if the receipt table was still unavailable on restart', async () => {
+    const poll = vi.fn<NonNullable<ModelCaller['poll']>>().mockResolvedValue({
+      status: 'succeeded', providerTaskId: 'remote', usage: { durationSeconds: 3, actualAmount: 0.6 },
+    })
+    const { service, id, env, submit } = await remote({ poll })
+    env.database.transaction(db => {
+      db.exec(`
+        CREATE TRIGGER fail_receipt BEFORE INSERT ON gen_task_pending_charges
+        BEGIN SELECT RAISE(ABORT, 'unavailable'); END`)
+    })
+    await vi.advanceTimersByTimeAsync(10)
+    service.dispose()
+    await vi.advanceTimersByTimeAsync(100)
+    const interrupted = new GenTasksService(service.dependencies)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(interrupted.get(id)).toMatchObject({ status: 'running', attempt: 1, errorCode: 'HUA_TASK_PERSISTENCE_FAILED' })
+    interrupted.dispose()
+    env.database.transaction(db => { db.exec('DROP TRIGGER fail_receipt') })
+    const restored = new GenTasksService(service.dependencies)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(restored.get(id)).toMatchObject({ status: 'failed', errorCode: 'HUA_TASK_DEADLINE_EXCEEDED' })
+    expect(env.database.read(db => genTasksPlugin.readPendingCharges(db))).toMatchObject([{
+      callRef: `generation:${id}:1:charge`, operation: 'poll', costRef: 0.6, metric: 'duration_second', quantity: 3,
+    }])
+    expect(poll).toHaveBeenCalledOnce()
+    expect(submit).toHaveBeenCalledOnce()
+    restored.dispose()
   })
 
   it('preserves the persisted poll time and expires running tasks at their original deadline', async () => {
@@ -980,6 +1046,30 @@ describe('@hua/gen-tasks', () => {
     expect(submit).not.toHaveBeenCalled()
   })
 
+  it('retains the late charge on the original attempt without interrupting an explicit retry', async () => {
+    const first = Promise.withResolvers<ProviderStart>()
+    const second = Promise.withResolvers<ProviderStart>()
+    const submit = vi.fn<GenTaskDependencies['submit']>().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const { service, id, env } = await remote({}, { submit })
+    await vi.advanceTimersByTimeAsync(100)
+    service.retry(id, { confirmUnknown: true })
+    await vi.advanceTimersByTimeAsync(0)
+    env.database.transaction(db => {
+      db.exec(`CREATE TRIGGER fail_receipt BEFORE INSERT ON gen_task_pending_charges
+        BEGIN SELECT RAISE(ABORT, 'unavailable'); END`)
+    })
+    first.resolve({ status: 'succeeded', usage: { actualAmount: 2 } })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(env.database.read(db => genTasksPlugin.readPendingCharges(db))).toMatchObject([{
+      callRef: `generation:${id}:1:charge`, costRef: 2,
+    }])
+    expect(service.get(id)).toMatchObject({ status: 'submitting', attempt: 2 })
+    second.resolve({ status: 'running', providerTaskId: 'second' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(service.get(id)).toMatchObject({ status: 'running', attempt: 2, providerTaskId: 'second' })
+    service.dispose()
+  })
+
   it('requires confirmation to retry a timed-out submission', async () => {
     const { service, id } = await remote({}, { submit: () => new Promise<never>(() => {}) })
     await expect(service.cancel(id)).rejects.toThrow('HUA_TASK_STATE_CONFLICT')
@@ -1137,7 +1227,7 @@ describe('@hua/gen-tasks', () => {
       expect(submit.mock.calls[0]?.[1]).toMatchObject({
         connectionId, taskId: id, baseUrl: binding.baseUrl, source: 'byok',
       })
-      expect(env.database.read(db => db.get("SELECT MAX(version) AS version FROM hua_migrations WHERE module='gen_tasks'")?.version)).toBe(3)
+      expect(env.database.read(db => db.get("SELECT MAX(version) AS version FROM hua_migrations WHERE module='gen_tasks'")?.version)).toBe(GEN_TASK_MIGRATIONS.at(-1)?.version)
       await context.fiber.dispose()
       expect(env.database.read(db => db.get("SELECT name FROM sqlite_master WHERE type='table' AND name='gen_tasks'")?.name)).toBe('gen_tasks')
       env.database.registerMigrations('gen_tasks', GEN_TASK_MIGRATIONS)()

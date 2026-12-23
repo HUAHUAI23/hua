@@ -205,7 +205,11 @@ it('keeps BYOK and rotated desktop tokens out of files, SQLite, Session events, 
   await vi.waitFor(() => { expect(ctx.huaAccount.state().phase).toBe('signed-in') })
   expect(await requests[0]?.json()).toEqual({ refresh_token: oldRefresh })
   expect(requests[1]?.headers.get('authorization')).toBe(`Bearer ${access}`)
-  expect(await platform.readRefreshToken()).toBe(refresh)
+  const saved = await platform.readRefreshToken()
+  if (!saved) throw new Error('Expected an encrypted account record')
+  expect(JSON.parse(saved)).toEqual({
+    version: 1, environment: 'https://account.test', refreshToken: refresh, identity: { userId: 'user', accountId: 'account' },
+  })
   replies.push(ctx.huaAccount.state())
   const generation = await runGeneration(ctx, home, ref, key)
   assertRedacted('Generation', generation, secrets)

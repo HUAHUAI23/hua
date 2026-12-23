@@ -10,19 +10,23 @@ import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import * as tasks from '@hua/gen-tasks'
 import { GenerationError } from '@hua/generation'
+import { recordUsage } from '@hua/usage'
 import { openAIImageSpec } from '@hua/generation-openai-images'
 import { assert, expect, it, onTestFinished, vi } from 'vitest'
 import { Playback } from '../../../../evals/run.ts'
 import { binding, routeResolver } from '../../../generation/gen-tasks/tests/fixture.ts'
-import { directorId } from '../src/index.ts'
+import { directorId, presetId } from '../src/index.ts'
 import { host, route } from './host.ts'
 
 const sessionId = SessionId('director-recovery')
 
-function provider() {
+function provider(download?: Promise<never>) {
   return {
     adapter: new Playback({ prompt: '', replies: [], tools: [], errors: [] }),
     submit: vi.fn<tasks.GenTaskDependencies['submit']>(),
+    poll: vi.fn<NonNullable<tasks.TaskCaller['poll']>>(),
+    queryByToken: vi.fn<NonNullable<tasks.TaskCaller['queryByToken']>>(),
+    download,
     cancel: vi.fn<NonNullable<tasks.TaskCaller['cancel']>>().mockResolvedValue(undefined),
   }
 }
@@ -33,13 +37,14 @@ interface Snapshot {
   sessions: string
 }
 
-async function boot(fake: ReturnType<typeof provider>, saved?: Snapshot) {
+async function boot(fake: ReturnType<typeof provider>, saved?: Snapshot, budget = 1, preset = directorId, defaultDeadlineMs?: number) {
   const ready = Promise.withResolvers<Agent | undefined>()
   if (saved) await copyFile(saved.database, join(saved.home, 'hua.db'))
   const { ctx, home } = await host({
-    director: true,
+    director: true, sessionBudget: { USD: budget, CNY: 0 },
     ...saved && { existingHome: saved.home },
     async mountTasks(ctx, home) {
+      if (fake.download) vi.spyOn(ctx.mediaStore, 'importUrl').mockReturnValue(fake.download)
       await ctx.plugin(jsonl, { root: saved?.sessions ?? join(home, 'sessions'), compression: 'none' })
       ctx.provide('sessionController', {
         async resolveAgent() {
@@ -54,10 +59,12 @@ async function boot(fake: ReturnType<typeof provider>, saved?: Snapshot) {
       })
       ctx.provide('generationRouteResolver', routeResolver)
       vi.spyOn(ctx.generation, 'submit').mockImplementation(fake.submit)
-      ctx.generation.callers.register(binding.format, openAIImageSpec.key, {
-        format: binding.format, key: openAIImageSpec.key, start: vi.fn(), cancel: fake.cancel,
-      })
-      await ctx.plugin(tasks)
+      const caller: tasks.TaskCaller = {
+        format: binding.format, key: openAIImageSpec.key, start: vi.fn(), poll: fake.poll, cancel: fake.cancel,
+        queryByToken: fake.queryByToken,
+      }
+      ctx.generation.callers.register(binding.format, openAIImageSpec.key, caller)
+      await ctx.plugin(tasks, { pollBackoffMs: [10], ...defaultDeadlineMs && { defaultDeadlineMs } })
     },
   })
   onTestFinished(() => { ready.resolve(undefined) })
@@ -74,11 +81,11 @@ async function boot(fake: ReturnType<typeof provider>, saved?: Snapshot) {
         setup: async (scope, current) => { await ctx.agentPresets.mount(scope, ctx.agentPresets.presetForSession(current.session) ?? undefined) },
       })
     : await ctx.agents.create({
-        sessionId, meta: { agentPreset: directorId }, agentOptions: route,
-        setup: async scope => { await ctx.agentPresets.mount(scope, directorId) },
+        sessionId, meta: { agentPreset: preset }, agentOptions: route,
+        setup: async scope => { await ctx.agentPresets.mount(scope, preset) },
       })
   ready.resolve(agent)
-  expect(ctx.agentPresets.composedPreset(agent.ctx)).toBe(directorId)
+  expect(ctx.agentPresets.composedPreset(agent.ctx)).toBe(preset)
   const invoke = (name: string, args: object, call: string) => executeModelToolFixture(ctx, {
     agent, name, arguments: args, callId: ToolCallId(call), signal: new AbortController().signal,
   })
@@ -94,19 +101,26 @@ async function boot(fake: ReturnType<typeof provider>, saved?: Snapshot) {
   }
   async function snapshot(): Promise<Snapshot> {
     expect(await ctx.sessions.flush(agent.session)).toBe(true)
-    const sessions = join(home, 'snapshot')
-    await cp(join(home, 'sessions'), sessions, { recursive: true })
+    const sessions = join(home, saved ? 'next-snapshot' : 'snapshot')
+    await cp(saved?.sessions ?? join(home, 'sessions'), sessions, { recursive: true })
     return { home, sessions, database: ctx.huaDb.backup() }
   }
   const notices = async () => (await agent.session.readEvents()).flatMap(event =>
     event.type === 'user/message' && event.data.source.kind === 'hua-task-notice' ? event.data.source.notices : [])
   const receipts = () => ctx.huaDb.read(db => db.all('SELECT state FROM gen_task_deliveries').map(row => row.state))
   const usage = () => ctx.huaUsage.summary({ sessionId }).groups
-  return { ctx, agent, ask, requests, invoke, generate, snapshot, notices, receipts, usage }
+  function expectRemaining(usd: number) {
+    const decision = (amount: number) => ctx.huaPolicy.evaluate(agent.session, 'generate_image', {
+      amount, currency: 'USD', metrics: {},
+    }).kind
+    expect(decision(usd)).toBe('require_approval')
+    expect(decision(Number((usd + 0.000001).toFixed(6)))).toBe('deny_budget')
+  }
+  return { ctx, agent, ask, requests, invoke, generate, snapshot, notices, receipts, usage, expectRemaining }
 }
 
-async function scene(fake: ReturnType<typeof provider>) {
-  const env = await boot(fake)
+async function scene(fake: ReturnType<typeof provider>, budget = 1, deadline?: number) {
+  const env = await boot(fake, undefined, budget, directorId, deadline)
   const { canvas } = env.ctx
   const { id } = canvas.create({ title: '恢复分镜' })
   canvas.bindSession(id, sessionId)
@@ -119,6 +133,70 @@ async function scene(fake: ReturnType<typeof provider>) {
   assert.isDefined(b)
   return { ...env, a, b }
 }
+
+async function groupScene(fake: ReturnType<typeof provider>) {
+  const env = await boot(fake, undefined, 0.21, presetId)
+  const { ctx, invoke } = env
+  const person = { author: 'person', clientId: 'general' } as const
+  const { id } = ctx.canvas.create({ title: '并发预算' })
+  ctx.canvas.bindSession(id, sessionId)
+  const { created } = ctx.canvas.apply(id, Array.from({ length: 6 }, (_, i) => ({
+    op: 'add_node' as const, tempId: `n${i}`, node: {
+      nodeType: 'image_generation' as const, title: `镜头${i}`, prompt: '雨', model: openAIImageSpec.key,
+    },
+  })), person)
+  const extra = created.n5
+  assert.isDefined(extra)
+  const nodeIds = Object.values(created).filter(nodeId => nodeId !== extra)
+  ctx.canvas.apply(id, [{ op: 'group', kind: 'flow_group', nodeIds }], person)
+  const groupId = ctx.canvas.read(id).nodes.find(node => node.data.nodeType === 'flow_group')?.id
+  assert.isDefined(groupId)
+  env.agent.session.append('turn/start', { turn: 1 })
+  const result = await invoke('flow_run', { groupId }, 'group')
+  expect(result).toMatchObject({ isError: false, meta: { estimate: { amount: 0.21, currency: 'USD' } } })
+  await vi.waitFor(() => { expect(fake.submit).toHaveBeenCalledTimes(4) })
+  const runId = ctx.flows.nodeState(id, nodeIds[0]!)!.runId
+  expect(ctx.flows.status(runId).nodes.map(node => node.status)).toEqual(['running', 'running', 'running', 'running', 'queued'])
+  return { ...env, runId, extra }
+}
+
+const budgetDenied = { isError: true, error: { info: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } } }
+
+it('reserves the fifth group member after flow_run returns and transfers it when the first image settles', async () => {
+  const fake = provider()
+  const first = Promise.withResolvers<Awaited<ReturnType<typeof fake.submit>>>()
+  fake.submit.mockReturnValueOnce(first.promise).mockReturnValue(new Promise<never>(() => {}))
+  const { ctx, invoke, extra, runId, ask } = await groupScene(fake)
+  expect(await invoke('generate_image', { nodeId: extra }, 'extra')).toMatchObject(budgetDenied)
+  expect(ask).toHaveBeenCalledOnce()
+  const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+  const { id: mediaObjectId } = await ctx.mediaStore.importStream(ReadableStream.from([bytes]), { purpose: 'generation_output' })
+  first.resolve({ status: 'succeeded', outputs: [{ mediaObjectId }], usage: { images: 1 } })
+  await vi.waitFor(() => { expect(fake.submit).toHaveBeenCalledTimes(5) })
+  const fifth = ctx.flows.status(runId).nodes.at(-1)
+  expect(fifth?.status).toBe('running')
+  expect(fifth?.genTaskId).toBeTypeOf('string')
+  expect(await invoke('generate_image', { nodeId: extra }, 'again')).toMatchObject(budgetDenied)
+  expect(fake.submit).toHaveBeenCalledTimes(5)
+})
+
+it('restores the queued group reservation with four running tasks and releases it on cancellation', async () => {
+  const fake = provider()
+  fake.submit.mockImplementation(async () => ({
+    status: 'running' as const, providerTaskId: `remote-${fake.submit.mock.calls.length}`, retryAfterMs: 60_000,
+  }))
+  const before = await groupScene(fake)
+  await vi.waitFor(() => { expect(before.ctx.genTasks.list({ statuses: ['running'] })).toHaveLength(4) })
+  const saved = await before.snapshot()
+  await before.ctx.fiber.dispose()
+  const after = await boot(fake, saved, 0.21, presetId)
+  expect(await after.invoke('generate_image', { nodeId: before.extra }, 'extra')).toMatchObject(budgetDenied)
+  expect(fake.submit).toHaveBeenCalledTimes(4)
+  await after.ctx.flows.cancel(before.runId)
+  expect(after.ctx.flows.status(before.runId).nodes.map(node => node.status)).toEqual(Array(5).fill('cancelled'))
+  after.expectRemaining(0.21)
+  expect(fake.submit).toHaveBeenCalledTimes(4)
+})
 
 it('restores an unanswered approval without submitting or granting the next call', async () => {
   const fake = provider()
@@ -153,6 +231,7 @@ it('looks up an unconfirmed submission without sending the provider request agai
   const [task] = before.ctx.genTasks.list()
   assert.isDefined(task)
   expect(task.status).toBe('submitting')
+  before.expectRemaining(0.958)
   const saved = await before.snapshot()
   await before.ctx.fiber.dispose()
   const after = await boot(fake, saved)
@@ -160,6 +239,7 @@ it('looks up an unconfirmed submission without sending the provider request agai
   await after.agent.whenIdle()
   const { id: taskId } = task
   expect(after.ctx.genTasks.list()).toMatchObject([{ id: taskId, status: 'unknown', attempt: 1, estimate: task.estimate }])
+  after.expectRemaining(0.958)
   expect(await after.invoke('task_status', { taskId }, 'check')).toMatchObject({ value: { taskId, status: 'unknown' } })
   expect(await after.notices()).toEqual([{ taskId, statusVersion: task.statusVersion + 1 }])
   expect(after.requests()).toHaveLength(1)
@@ -167,6 +247,196 @@ it('looks up an unconfirmed submission without sending the provider request agai
   expect(after.ask).not.toHaveBeenCalled()
   expect(fake.submit).toHaveBeenCalledOnce()
   expect(after.usage()).toEqual([])
+
+  const charge = {
+    sessionId, taskId, callRef: `generation:${taskId}:1:charge`, source: task.source, modelKey: task.model,
+    metric: 'image', quantity: 1, currency: 'USD', costRef: 0.031, latencyMs: 1, outcome: 'succeeded',
+  } as const
+  recordUsage(after.ctx, charge)
+  recordUsage(after.ctx, charge)
+  after.expectRemaining(0.969)
+  expect(after.usage()).toMatchObject([{ costRef: 0.031, calls: 1 }])
+  expect(fake.submit).toHaveBeenCalledOnce()
+})
+
+it('keeps the successful attempt reserved across usage failures and settles it once after restart', async () => {
+  const fake = provider()
+  const before = await scene(fake, 0.042)
+  const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+  const { id: mediaObjectId } = await before.ctx.mediaStore.importStream(ReadableStream.from([bytes]), { purpose: 'generation_output' })
+  fake.submit.mockResolvedValue({
+    status: 'succeeded', outputs: [{ mediaObjectId }], usage: { images: 1, actualAmount: 0.042 },
+  })
+  before.ctx.huaDb.transaction(db => {
+    db.exec(`
+      CREATE TRIGGER fail_charge BEFORE INSERT ON usage_records WHEN NEW.cost_ref IS NOT NULL
+      BEGIN SELECT RAISE(ABORT, 'usage unavailable'); END`)
+  })
+  expect((await before.generate(before.a)).message.isError).toBe(false)
+  await vi.waitFor(() => { expect(before.receipts()).toEqual(['delivered']) })
+  await before.agent.whenIdle()
+  expect(before.ctx.genTasks.list()).toMatchObject([{ status: 'succeeded' }])
+  const [charge] = before.ctx.huaDb.read(db => tasks.readPendingCharges(db, sessionId))
+  assert.isDefined(charge)
+  expect(charge).toMatchObject({ costRef: 0.042, callRef: `generation:${charge.taskId}:1:charge` })
+  const denied = { error: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } }
+  expect(await before.generate(before.b)).toMatchObject(denied)
+  expect(before.usage()).toEqual([])
+  const saved = await before.snapshot()
+  await before.ctx.fiber.dispose()
+  const after = await boot(fake, saved, 0.042)
+  expect(await after.generate(before.b)).toMatchObject(denied)
+  expect(after.usage()).toEqual([])
+  after.ctx.huaDb.transaction(db => { db.exec('DROP TRIGGER fail_charge') })
+  expect(await after.generate(before.b)).toMatchObject(denied)
+  expect(after.ctx.huaDb.read(db => tasks.readPendingCharges(db))).toEqual([])
+  expect(after.usage()).toMatchObject([{ costRef: 0.042, calls: 1 }])
+  recordUsage(after.ctx, charge)
+  expect(after.usage()).toMatchObject([{ costRef: 0.042, calls: 1 }])
+  expect(fake.submit).toHaveBeenCalledOnce()
+})
+
+it('keeps a late charge after timeout through ledger failure and restart without another submission', async () => {
+  const fake = provider()
+  const budget = 0.084
+  const before = await scene(fake, budget, 250)
+  const gate = Promise.withResolvers<Awaited<ReturnType<tasks.GenTaskDependencies['submit']>>>()
+  fake.submit.mockReturnValueOnce(gate.promise)
+  before.ctx.huaDb.transaction(db => {
+    db.exec(`
+      CREATE TRIGGER fail_receipt BEFORE INSERT ON gen_task_pending_charges
+      BEGIN SELECT RAISE(ABORT, 'unavailable'); END;
+      CREATE TRIGGER fail_charge BEFORE INSERT ON usage_records WHEN NEW.cost_ref IS NOT NULL
+      BEGIN SELECT RAISE(ABORT, 'unavailable'); END`)
+  })
+  expect((await before.generate(before.a)).message.isError).toBe(false)
+  await vi.waitFor(() => { expect(before.ctx.genTasks.list()).toMatchObject([{ attempt: 1, status: 'unknown' }]) })
+  await before.agent.whenIdle()
+  const [task] = before.ctx.genTasks.list()
+  assert.isDefined(task)
+  gate.resolve({ status: 'succeeded', outputs: [{ url: 'https://fake.invalid/late.png' }], usage: { actualAmount: 0.060 } })
+  const pending = () => before.ctx.huaDb.read(db => tasks.readPendingCharges(db, sessionId))
+  const callRef = `generation:${task.id}:1:charge`
+  await vi.waitFor(() => { expect(pending()).toMatchObject([{ callRef, costRef: 0.060 }]) })
+  before.ctx.huaDb.transaction(db => { db.exec('DROP TRIGGER fail_receipt') })
+  const denied = { error: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } }
+  expect(await before.generate(before.b)).toMatchObject(denied)
+  before.expectRemaining(0.024)
+  expect(before.usage()).toEqual([])
+  before.ctx.huaDb.transaction(db => { db.exec('DROP TRIGGER fail_charge') })
+  const saved = await before.snapshot()
+  await before.ctx.fiber.dispose()
+  const after = await boot(fake, saved, budget)
+  expect(await after.generate(before.b)).toMatchObject(denied)
+  after.expectRemaining(0.024)
+  expect(after.ctx.huaDb.read(db => tasks.readPendingCharges(db))).toEqual([])
+  expect(after.usage()).toMatchObject([{ calls: 1, costRef: 0.060 }])
+  expect(after.ctx.genTasks.list()).toMatchObject([{ id: task.id, attempt: 1, status: 'unknown' }])
+  expect(fake.submit).toHaveBeenCalledOnce()
+  expect(fake.queryByToken).not.toHaveBeenCalled()
+})
+
+it.each(['poll', 'start', 'token', 'inline'] as const)('reserves the higher actual cost when a %s receipt cannot be saved', async path => {
+  const fake = provider()
+  const budget = 0.084
+  const initial = await scene(fake, budget)
+  const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+  const { id: mediaObjectId } = await initial.ctx.mediaStore.importStream(ReadableStream.from([bytes]), { purpose: 'generation_output' })
+  const success = { status: 'succeeded', outputs: [{ mediaObjectId }], usage: { images: 1, actualAmount: 0.060 } } as const
+  if (path === 'poll') {
+    fake.submit.mockResolvedValueOnce({ status: 'running', providerTaskId: 'remote' })
+    fake.poll.mockResolvedValue({ ...success, providerTaskId: 'remote' })
+  } else if (path === 'token') {
+    fake.submit.mockReturnValueOnce(new Promise<never>(() => {}))
+    fake.queryByToken.mockResolvedValueOnce(success)
+  } else if (path === 'inline') {
+    fake.submit.mockResolvedValueOnce({ ...success, outputs: [{ url: 'data:image/png;base64,' + bytes.toString('base64') }] })
+  } else fake.submit.mockResolvedValueOnce(success)
+  initial.ctx.huaDb.transaction(db => {
+    db.exec(`
+      CREATE TRIGGER fail_receipt BEFORE INSERT ON gen_task_pending_charges
+      BEGIN SELECT RAISE(ABORT, 'unavailable'); END`)
+  })
+  expect((await initial.generate(initial.a)).message.isError).toBe(false)
+  await vi.waitFor(() => { expect(fake.submit).toHaveBeenCalledOnce() })
+  let before: Awaited<ReturnType<typeof boot>> = initial
+  if (path === 'token') {
+    const interrupted = await initial.snapshot()
+    await initial.ctx.fiber.dispose()
+    before = await boot(fake, interrupted, budget)
+    await vi.waitFor(() => { expect(fake.queryByToken).toHaveBeenCalledOnce() })
+  }
+  await vi.waitFor(() => {
+    expect(before.ctx.genTasks.list()).toMatchObject([{
+      attempt: 1, errorCode: 'HUA_TASK_PERSISTENCE_FAILED',
+      ...path === 'poll' ? { status: 'running', providerTaskId: 'remote' } : { status: 'submitting' },
+    }])
+    if (path === 'inline') {
+      const result = before.ctx.huaDb.read(db => db.get('SELECT provider_result_json FROM gen_tasks'))
+      expect(result?.provider_result_json).toContain(mediaObjectId)
+    }
+  })
+  const [task] = before.ctx.genTasks.list()
+  assert.isDefined(task)
+  expect(before.ctx.huaDb.read(db => tasks.readPendingCharges(db))).toEqual([])
+  expect(before.ctx.huaDb.read(db => db.all('SELECT operation FROM usage_records'))).toEqual(path === 'poll' ? [{ operation: 'start' }] : [])
+  before.ctx.huaDb.transaction(db => { db.exec('DROP TRIGGER fail_receipt') })
+  const denied = { error: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } }
+  expect(await before.generate(initial.b)).toMatchObject(denied)
+  before.expectRemaining(0.024)
+  const saved = await before.snapshot()
+  await before.ctx.fiber.dispose()
+
+  const after = await boot(fake, saved, budget)
+  await vi.waitFor(() => { expect(after.receipts()).toEqual(['delivered']) })
+  await after.agent.whenIdle()
+  expect(after.ctx.genTasks.list()).toMatchObject([{ id: task.id, status: 'succeeded', attempt: 1 }])
+  expect(await after.generate(initial.b)).toMatchObject(denied)
+  after.expectRemaining(0.024)
+  expect(after.ctx.huaDb.read(db => tasks.readPendingCharges(db))).toEqual([])
+  expect(after.ctx.huaDb.read(db => db.all('SELECT call_ref, operation, cost_ref FROM usage_records WHERE cost_ref IS NOT NULL')))
+    .toEqual([{ call_ref: `generation:${task.id}:1:charge`, operation: path === 'poll' ? 'poll' : 'start', cost_ref: 0.060 }])
+  expect(fake.poll.mock.calls.map(([, context]) => context.providerTaskId)).toEqual(path === 'poll' ? ['remote', 'remote'] : [])
+  expect(fake.queryByToken).toHaveBeenCalledTimes(path === 'token' ? 1 : 0)
+  expect(fake.submit).toHaveBeenCalledOnce()
+})
+
+it('counts the actual charge once while the task downloads and after restart', async () => {
+  const fake = provider(new Promise<never>(() => {}))
+  const before = await scene(fake)
+  fake.submit.mockResolvedValueOnce({
+    status: 'succeeded', outputs: [{ url: 'https://fake.invalid/result.png' }], usage: { images: 1, actualAmount: 0.025 },
+  })
+  const finish = Promise.withResolvers<undefined>()
+  before.agent.ctx.on('tools/post-execute', async (exec, _result, next) => {
+    if (exec.name === 'generate_image') await finish.promise
+    return next()
+  })
+  const pending = before.generate(before.a)
+  try {
+    await vi.waitFor(() => { expect(before.ctx.genTasks.list()).toMatchObject([{ status: 'downloading' }]) })
+    expect(before.usage()).toMatchObject([{ costRef: 0.025 }])
+    before.expectRemaining(0.975)
+  } finally {
+    finish.resolve(undefined)
+    await pending
+  }
+  before.expectRemaining(0.975)
+  const [task] = before.ctx.genTasks.list()
+  assert.isDefined(task)
+  const key = `generation:${task.id}:1`
+  before.ctx.huaDb.transaction(db => db.run('UPDATE usage_records SET call_ref=? WHERE call_ref=?',
+    [`${key}:start:legacy`, `${key}:charge`]))
+  const saved = await before.snapshot()
+  await before.ctx.fiber.dispose()
+  const after = await boot(fake, saved)
+  recordUsage(after.ctx, {
+    sessionId, taskId: task.id, callRef: `${key}:charge`, source: task.source, modelKey: task.model,
+    metric: 'image', quantity: 1, currency: 'USD', costRef: 0.025, latencyMs: 1, outcome: 'succeeded',
+  })
+  after.expectRemaining(0.975)
+  expect(after.usage()).toMatchObject([{ costRef: 0.025, calls: 1 }])
+  expect(fake.submit).toHaveBeenCalledOnce()
 })
 
 it('deduplicates unconfirmed notices and re-quotes only the failed shot on explicit continuation', async () => {
@@ -183,6 +453,8 @@ it('deduplicates unconfirmed notices and re-quotes only the failed shot on expli
   expect((await before.generate(before.a)).message.isError).toBe(false)
   expect((await before.generate(before.b)).message.isError).toBe(false)
   await vi.waitFor(() => { expect(fake.submit).toHaveBeenCalledTimes(2) })
+
+  before.expectRemaining(0.916)
 
   // Session 已刷盘，收据写入方没有收到确认。重启时应只补收据。
   const flush = before.ctx.sessions.flush.bind(before.ctx.sessions)
@@ -204,6 +476,7 @@ it('deduplicates unconfirmed notices and re-quotes only the failed shot on expli
   const seen = await before.notices()
   expect(seen).toHaveLength(2)
   expect(seen).toEqual(expect.arrayContaining([done, failed].map(task => ({ taskId: task.id, statusVersion: task.statusVersion }))))
+  before.expectRemaining(0.958)
   const charged = before.usage()
   expect(charged).toContainEqual(expect.objectContaining({ currency: 'USD', costRef: 0.042 }))
   const saved = await before.snapshot()
@@ -215,6 +488,7 @@ it('deduplicates unconfirmed notices and re-quotes only the failed shot on expli
   expect(after.requests()).toHaveLength(0)
   expect(await after.notices()).toEqual(seen)
   expect(after.usage()).toEqual(charged)
+  after.expectRemaining(0.958)
   expect(after.ctx.genTasks.list()).toHaveLength(2)
   expect(after.ask).not.toHaveBeenCalled()
   expect(fake.submit).toHaveBeenCalledTimes(2)
@@ -255,6 +529,7 @@ it('restores the original running task until cancellation is confirmed and notif
   const pending = before.invoke('task_cancel', { taskId }, 'cancel')
   await vi.waitFor(() => { expect(fake.cancel).toHaveBeenCalledOnce() })
   expect(before.receipts()).toEqual([])
+  before.expectRemaining(0.958)
   const saved = await before.snapshot()
   const charged = before.usage()
   confirmation.resolve(undefined)
@@ -265,6 +540,7 @@ it('restores the original running task until cancellation is confirmed and notif
 
   const after = await boot(fake, saved)
   expect(await after.invoke('task_status', { taskId }, 'read')).toMatchObject({ value: { taskId, status: 'running' } })
+  after.expectRemaining(0.958)
   expect(fake.cancel).toHaveBeenCalledOnce()
   expect(after.usage()).toEqual(charged)
   expect(await after.notices()).toEqual([])
@@ -281,4 +557,5 @@ it('restores the original running task until cancellation is confirmed and notif
   expect(after.requests()).toHaveLength(1)
   expect(await after.notices()).toEqual([{ taskId, statusVersion: after.ctx.genTasks.get(taskId)!.statusVersion }])
   expect(after.usage()).toMatchObject([{ calls: 2, costRef: 0 }])
+  after.expectRemaining(1)
 })

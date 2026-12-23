@@ -4,11 +4,11 @@ import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deep
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { SessionId, SessionSeq, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { executeDefinitionFixture } from '@deepseek-ai/dsh-tool-testkit'
-import { newCanvasId, newNodeId } from '@hua/ids'
+import { newCanvasId, newNodeId, uuidv7 } from '@hua/ids'
 import { CanvasError } from '@hua/canvas'
 import type { CanvasId, NodeId } from '@hua/ids'
 import type { ApplyResult, CanvasOp, CanvasService } from '@hua/canvas'
-import type { CanvasNode } from '@hua/contracts'
+import { CanvasSectionSchema, type CanvasNode } from '@hua/contracts'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { canvasToolMetadata, createCanvasAddNodesTool, createCanvasReadTool, createCanvasUpdateNodeTool } from '../src/index.ts'
 import { readCanvasNodesAddedPresentation, readCanvasReadPresentation, readCanvasUpdateNodePresentation } from '../src/types.ts'
@@ -256,6 +256,30 @@ function textNode(id: NodeId, title: string, text: string, x: number): CanvasNod
 }
 
 describe('canvas_read', () => {
+  it('reconstructs the full managed section from the logged tool message alone', async () => {
+    const { ctx, agent } = await createTestAgent()
+    const id = newCanvasId()
+    const section = CanvasSectionSchema.parse({ kind: 'episode_shots', episodeId: { scriptId: uuidv7(), episode: 2 } })
+    const node: CanvasNode = {
+      id: newNodeId(), createdBy: 'person', frame: { position: { x: 120, y: 240 } },
+      data: { nodeType: 'node_group', title: 'Shots', config: { section } },
+    }
+    const read = vi.fn(() => ({ id, seq: 1, nodes: [node], edges: [] }))
+    const tool = createCanvasReadTool({ canvasForSession: () => id, read })
+    const result = await invoke(ctx, tool, { nodeIds: [node.id], depth: 'full' }, agent)
+    if (result.isError) throw new Error(result.error.message)
+    agent.session.append('tool/result', {
+      turn: 0, step: 0,
+      message: createToolResultMessage({ callId: ToolCallId('call-add'), content: result.content, isError: false }),
+    }, { surfaceOp: 'append' })
+    const event = (await agent.session.readEvents()).find(entry => entry.type === 'tool/result')
+    if (event?.type !== 'tool/result') throw new Error('Missing canvas read result')
+    const block = event.data.message.content[0]
+    if (block?.type !== 'text') throw new Error('Missing canvas read text')
+    expect(JSON.parse(block.text)).toMatchObject({ canvasId: id, seq: 1, nodes: [node] })
+    expect(read).toHaveBeenCalledOnce()
+  })
+
   it('counts M2 types present in the snapshot', async () => {
     const { ctx, agent } = await createTestAgent()
     const id = newCanvasId()

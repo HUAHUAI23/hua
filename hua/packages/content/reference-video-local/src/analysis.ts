@@ -195,6 +195,19 @@ function parseUsage(raw: string, pendingBatch: number | null): RunUsage {
   throw new ReferenceVideoError('HUA_REF_STORAGE_FAILED')
 }
 
+/** 运行终态和已知实收同事务提交，费用未知的批次仍保留未结算额度。 */
+export function readReferenceReservations(db: SqliteSession, sessionId: SessionId) {
+  return db.all(`SELECT id, request_key, usage_json FROM reference_runs
+    WHERE session_id=? AND (${activeRun} OR json_extract(usage_json,'$.unknownSpend')=1)`, [sessionId]).map(row => {
+    const usage = RunUsageSchema.parse(JSON.parse(z.string().parse(row.usage_json)))
+    return {
+      tool: 'reference_analyze', requestKey: z.string().min(1).parse(row.request_key),
+      callPrefix: `reference:${z.uuidv7().parse(row.id)}`, currency: usage.currency,
+      amount: Math.max(usage.estimatedAmount, usage.actualAmount),
+    }
+  })
+}
+
 function parseStoredInput(raw: string) {
   let data: unknown
   try {

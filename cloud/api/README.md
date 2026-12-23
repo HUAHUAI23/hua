@@ -17,6 +17,12 @@ The role file at `~/.config/hua/E1.env` supplies `HUA_CLOUD_ENV=development`, `H
 
 `HUA_CLOUD_PUBLIC_URL` must use HTTPS, except for a loopback address during local development. The browser login accepts the test account created by the seeder and returns to the app through `hua://auth/callback`.
 
+## 浏览器授权
+
+启用短信后，发送表单通过浏览器校验才会锁定提交。失败页可重新发送，返回登录页也可重试。登录页的 CSP 仅允许与发送脚本摘要匹配的脚本。安装 Playwright 对应的 Chromium 后，`bun test test/sms-submit.test.ts` 验证慢发送期间重复点击和回车只产生一次请求，并检查验证码可输入。
+
+设备核对页的拒绝按钮向同源 `/auth/deny` 提交设备码。拒绝会让本次待确认的设备码立即过期，保留网页登录状态，提示用户返回桌面端，不发出桌面回调。
+
 ## Database
 
 Apply the forward-only Drizzle migration before starting the API. Auth codes and refresh tokens are stored as SHA-256 digests. Device codes expire after ten minutes, callback codes expire after two minutes and can be consumed once, access tokens last one hour, and refresh tokens rotate with a 90-day lifetime.
@@ -32,3 +38,13 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 领域变更在来源事务内调用 `enqueueEvent`。入队与消费统一使用小写 event_id，同一 UUID 的大小写差异不影响重放，其他载荷字段必须一致。`cloud/worker/src/domain-events.ts` 的 `createEventWorker` 按配置的租期、重试间隔（毫秒）和尝试上限生成单次轮询函数。每次领取待消费事件计一次尝试，包括实例中断。消费者用传入事务写入，确认事件时一并提交。外部系统按 event_id 去重，版本跳跃时重读账号状态。
 
 业务尝试耗尽后，worker 先提交 `alert_pending`，再在事务外调用 `alert(eventId)`。告警失败按重试间隔补发，进程中断后由其他实例在租约过期后接管。补发不再调用业务消费者，也不增加业务尝试次数。告警成功并以当前租约确认后，事件转为 `failed`，运营按事件 ID 排查。发送成功到确认之间可能中断，告警接收方必须按 event_id 去重。
+
+## 商品与周期
+
+0005 需要 PostgreSQL 的 `btree_gist` 扩展，迁移角色需能创建它或由管理员预装。会员商品每个版本独立保存档位权益。会员周期引用档位版本，容量包引用加购商品版本，两者保留发放快照并按来源防重。订单来源用 `source = 'order'`，`source_id` 与 `order_id` 相同。会员周期按账号互斥，前一周期结束时可立即续期，容量包允许重叠。
+
+内网通过 `createAdminApp(db, lookup, { putProduct })` 挂载 `PUT /v1/admin/products/{id}`。三类商品共用 `ops.platform_settings` 的 `products/{id}` 版本序列。每版记录上下架状态及会员或容量包版本的 UUID 引用，额度包直接保存商品配置。配置、版本和成功审计在同一事务内追加。预期版本过旧、超前或并发竞争失败时返回 409 `HUA_ADMIN_VERSION_CONFLICT`。
+
+桌面端无需登录即可通过 `GET /v1/membership/plans` 按商品键分页，只返回最新版本仍上架的商品。按连接 IP 每 60 秒最多读取 60 次，匿名与登录请求共用计数，超过后返回 429 和 `Retry-After`。会话有效时附带当前档位和本页可续费商品，响应禁止缓存。详见 [公开价格契约](../openapi/README.md#cld-api-07b)。
+
+下单事务在幂等重放检查之后调用 `productForOrder(tx, id, version)` 读取商品快照。版本不符时返回 `HUA_PRICING_CHANGED`，需要用户重新确认。

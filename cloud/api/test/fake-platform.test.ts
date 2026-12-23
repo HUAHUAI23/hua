@@ -161,7 +161,7 @@ it('checks roles and configuration versions, redacts key references and replays 
   expect((await admin('payment-methods/releases', body, undefined, 'publisher')).status).toBe(403)
   expect(JSON.stringify(platform.audit)).not.toContain('secret-ref')
   expect(platform.audit.map(entry => entry.status)).toEqual([403, 200, 409, 403])
-  const product = { kind: 'credit_top_up', credits: '10', price_minor: '5', currency: 'CNY', method_ids: ['demo'] }
+  const product = { kind: 'credit_top_up', credits: '10', price_minor: '5', currency: 'CNY', method_ids: ['alipay'] }
   const put = () => admin('products/demo', { expected_version: '0', product, enabled: true })
   expect((await put()).status).toBe(200)
   expect((await put()).status).toBe(409)

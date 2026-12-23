@@ -4,6 +4,7 @@ import type { JobId } from '@deepseek-ai/dsh-jobs'
 import type { TaskInitiator } from '@hua/contracts'
 import type { HuaDb, SqliteRow, SqliteSession } from '@hua/db'
 import type { CostEstimate } from '@hua/generation'
+import { recordUsageInTransaction } from '@hua/usage'
 import { z } from 'zod'
 import { begin, commit, pending, receipts, recordEvidence, type ApplicationReservation, type ChainAppliedEvent, type ChainApplicationId, type PendingApplication } from './applications.ts'
 import type { PlaybookRunId } from './contract.ts'
@@ -11,7 +12,7 @@ import { ChainError } from './errors.ts'
 import { newChainRunId, type ChainRunId, type ChainScope } from './requests.ts'
 import { readCompletion, settleRun } from './stored-outcome.ts'
 import type { ApplyReceipt, ChainCompletion, ChainOutcome, ChainRun, Selection } from './results.ts'
-import { requestHash, runId, storage, uuid, storedInput, usageSchema, type ChainInput } from './stored-input.ts'
+import { requestHash, runId, storage, uuid, storedInput, usageSchema, type ChainInput, type PendingCall } from './stored-input.ts'
 import { workUnits } from './work-units.ts'
 
 type SessionId = Extract<TaskInitiator, { author: 'agent' }>['sessionId']
@@ -22,6 +23,7 @@ export interface StoredChainRun extends ChainInput {
   readonly run: ChainRun
   readonly seq: number
   readonly usage: CostEstimate
+  readonly pending?: readonly PendingCall[]
 }
 
 const rowSchema = z.object({
@@ -40,8 +42,9 @@ function snapshot(row: SqliteRow): StoredChainRun {
     throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
   }
   const { id, session_id, job_id, state, seq, stage, attempt, completed, total, usage_json } = rowSchema.parse(row)
+  const { pending, ...usage } = usageSchema.parse(JSON.parse(usage_json))
   return {
-    ...input, sessionId: session_id, seq, usage: usageSchema.parse(JSON.parse(usage_json)),
+    ...input, sessionId: session_id, seq, usage, ...(pending && { pending }),
     run: {
       id, jobId: job_id, scope, chain, seq, stage, attempt, status: state, progress: { completed, total },
       ...(input.request.chain === 'shots_compile' && { targetCanvasId: input.request.intent.canvasId }),
@@ -75,16 +78,54 @@ function stopped({ run, usage }: StoredChainRun, status: 'cancelled' | 'interrup
   }
 }
 
+/** 仅补记已停止运行的最后一批回执，原调用已入账时保留原结果。 */
+export function recoverChainUsage(db: SqliteSession): void {
+  const rows = db.all(`SELECT id, session_id, usage_json FROM chain_runs
+    WHERE state!='running' AND reserved_amount IS NOT NULL AND json_array_length(usage_json,'$.pending')>0`)
+  for (const row of rows) {
+    const id = runId.parse(row.id)
+    const sessionId = rowSchema.shape.session_id.parse(row.session_id)
+    const { pending, ...usage } = usageSchema.parse(JSON.parse(z.string().parse(row.usage_json)))
+    if (!pending) continue
+    for (const { unit, attempt, ...call } of pending) {
+      recordUsageInTransaction(db, {
+        ...call, callRef: `chain:${id}:${unit}:${attempt}`, sessionId, operation: 'llm',
+        metric: 'token', currency: usage.currency, outcome: 'unknown',
+      })
+    }
+    db.run('UPDATE chain_runs SET usage_json=?, updated_at=? WHERE id=?', [JSON.stringify(usage), Date.now(), id])
+  }
+}
+
+/** 已确认的调用逐笔入账，运行中或仍有未知调用时继续占用剩余报价。 */
+export function readChainReservations(db: SqliteSession, sessionId: SessionId) {
+  return db.all(`SELECT id, json_extract(input_json,'$.initiator.callId') AS call_id,
+      state, usage_json, reserved_amount FROM chain_runs
+    WHERE session_id=? AND reserved_amount IS NOT NULL AND
+      (state IN ('running','unknown','interrupted') OR json_array_length(usage_json,'$.pending')>0)`,
+  [sessionId]).map(row => {
+    const usage = usageSchema.parse(JSON.parse(z.string().parse(row.usage_json)))
+    const holdQuote = row.state === 'running' || row.state === 'unknown'
+      || (row.state === 'interrupted' && (usage.metrics.unknownCalls ?? 0) > 0)
+    return {
+      tool: 'chain_run', callPrefix: `chain:${runId.parse(row.id)}:`,
+      ...(row.call_id !== null && { requestKey: `${sessionId}:${z.string().min(1).parse(row.call_id)}` }),
+      currency: usage.currency,
+      amount: holdQuote ? Math.max(usage.amount, z.number().nonnegative().parse(row.reserved_amount)) : usage.amount,
+    }
+  })
+}
+
 /** 在已登记 chains 迁移的本机库中持久化运行。 */
 export class ChainStore {
   constructor(private readonly database: HuaDb, private readonly onApplied?: (event: ChainAppliedEvent) => void) {}
 
   /** 同域同键重放返回首个快照，只有 created 为 true 时可以派发。 */
-  reserve(input: ChainInput, sessionId: SessionId, currency: string): StoredChainRun & { created: boolean } {
-    return storage(() => this.database.transaction(db => this.#reserve(db, input, sessionId, currency)))
+  reserve(input: ChainInput, sessionId: SessionId, currency: string, reservedAmount?: number): StoredChainRun & { created: boolean } {
+    return storage(() => this.database.transaction(db => this.#reserve(db, input, sessionId, currency, reservedAmount)))
   }
 
-  #reserve(db: SqliteSession, input: ChainInput, sessionId: SessionId, currency: string) {
+  #reserve(db: SqliteSession, input: ChainInput, sessionId: SessionId, currency: string, reservedAmount?: number) {
     const { scope, chain, idempotencyKey } = input.request
     const hash = requestHash(input)
     const existing = byKey(db, scope, idempotencyKey)
@@ -97,10 +138,10 @@ export class ChainStore {
     const total = workUnits(input.request)
     db.run(`INSERT INTO chain_runs
       (id, created_at, updated_at, scope_kind, scope_id, chain_key, idempotency_key, request_hash,
-       session_id, input_json, state, seq, completed, total, usage_json)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', 1, 0, ?, ?)`, [
+       session_id, input_json, state, seq, completed, total, usage_json, reserved_amount)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', 1, 0, ?, ?, ?)`, [
       id, now, now, scope.kind, scope.id, chain, idempotencyKey, hash, sessionId,
-      JSON.stringify(input), total, JSON.stringify({ currency, amount: 0, metrics: {} }),
+      JSON.stringify(input), total, JSON.stringify({ currency, amount: 0, metrics: {} }), reservedAmount ?? null,
     ])
     return { created: true, ...lookup(db, id) }
   }
@@ -147,11 +188,11 @@ export class ChainStore {
   }
 
   /** 已结算的运行忽略迟到进度。 */
-  progress(id: ChainRunId, completed: number, usage: CostEstimate, attempt: number = 1): StoredChainRun {
+  progress(id: ChainRunId, completed: number, usage: CostEstimate, attempt: number = 1, pending?: readonly PendingCall[]): StoredChainRun {
     return storage(() => this.database.transaction(db => {
       db.run(`UPDATE chain_runs SET completed=?, usage_json=?, stage=?, attempt=?, seq=seq+1, updated_at=?
         WHERE id=? AND state='running' AND completed<=? AND attempt<=?`, [
-        completed, JSON.stringify(usage), attempt > 1 ? 'repair' : 'running', attempt, Date.now(), id, completed, attempt,
+        completed, JSON.stringify(pending?.length ? { ...usage, pending } : usage), attempt > 1 ? 'repair' : 'running', attempt, Date.now(), id, completed, attempt,
       ])
       return lookup(db, id)
     }))

@@ -10,9 +10,10 @@ import sys
 import time
 import traceback
 
-from common import HERE, LOGS, POOLS, ROOT, STATE, TASKS, agy_family, gh, read, run, save, session_cli
-from policy import (LABELS, agy_available, decision, label, latest_review, latest_vote, limits,
-                    new_task, next_reviewer, next_stage, priority, ready, retry, self_review)
+from common import (EFFORTS, HERE, LOGS, METERED, POOLS, ROOT, STATE, TASKS, gh, model_config, pool_model, read,
+                    run, save, session_cli)
+from policy import (LABELS, decision, label, latest_review, latest_vote, limits,
+                    new_task, next_reviewer, next_stage, priority, ready, remaining_quota, retry, self_review)
 from rebase import behind_main, compare_main, needs_rebase, waiting_for_checks
 from report import BEIJING
 from runtime import SESSION, cleanup, close_later, idle, jobs, monitor, record, slots, start, store
@@ -344,7 +345,8 @@ def cycle(only=None):
     now = int(time.time())
     config = limits((STATE / "pools.conf").read_text())
     enabled = {pool for pool, limit in config.items() if limit > 0}
-    health = read(HEALTH, {pool: {} for pool in POOLS})
+    health = {pool: {} for pool in POOLS} | read(HEALTH, {})
+    _, reserve = model_config()
     for pool in POOLS:
         reset = STATE / f"reset-{pool}"
         if reset.exists():
@@ -387,20 +389,24 @@ def cycle(only=None):
         return
 
     def choose(preference, review=False, exclude=None):
-        order = ("agy", "codex", "aiproxy") if review else POOLS
+        order = ("agy", "claude", "codex", "aiproxy") if review else POOLS
         probe = None
         for pool in order:
             h = health[pool]
             if (pool == exclude or preference not in (pool, "any", None) or config[pool] <= 0
                     or paused(pool) or h.get("until", 0) > now or h.get("disabled")):
                 continue
-            if pool == "agy":
+            if pool in METERED:
+                query = ("agy", "usage") if pool == "agy" else ("claude", "-p", "/usage")
                 try:
-                    available = agy_available(run("agy", "usage", timeout=30), agy_family())
+                    left = remaining_quota(pool, run(*query, timeout=60),
+                                           {pool_model(pool, effort)[0] for effort in EFFORTS})
                 except (OSError, subprocess.SubprocessError):
-                    available = False
-                    alert(f"agy@{now // 1800}", "agy usage 失败，请检查登录与 CLI")
-                if not available:
+                    left = None
+                if left is None:
+                    alert(f"{pool}@{now // 1800}", f"读不到 {pool} 剩余额度，暂停派发，请检查登录与 CLI")
+                if left is None or left <= reserve.get(pool, 0):
+                    print(f"{pool} 剩余额度 {left}%，保留 {reserve.get(pool, 0)}%，30 分钟后再查", flush=True)
                     h.update(probe=True, until=now + 1800)
                     save(HEALTH, health)
                     continue

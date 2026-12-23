@@ -316,7 +316,7 @@ it('requires a new decision after a price change with unchanged node input', asy
     .toEqual([['old', a, 0.042], ['declined', a, 0.06], ['new', a, 0.06]])
 })
 
-async function concurrentApprovals(state: 'reserved' | 'settled' | 'in-flight') {
+async function concurrentApprovals(state: 'settled' | 'in-flight') {
   const budget = 0.042
   const { ctx, agent, a, b, invoke, create } = await setup({ sessionBudget: { USD: budget, CNY: 0 } })
   agent.session.append('turn/start', { turn: 1 })
@@ -324,18 +324,6 @@ async function concurrentApprovals(state: 'reserved' | 'settled' | 'in-flight') 
   const second = state === 'settled' ? Promise.withResolvers<'allowed-once'>() : first
   const ask = vi.fn(({ callId }: { callId?: string }) => callId === 'a' ? first.promise : second.promise)
   agent.ctx.on('approval/request', ask)
-  if (state === 'reserved') {
-    // POL 目前只核对已入账用量。用 fake 补上同一会话、同一币种的在途预留。
-    let available = budget
-    const approve = ctx.huaSpendPolicy.approve.bind(ctx.huaSpendPolicy)
-    vi.spyOn(ctx.huaSpendPolicy, 'approve').mockImplementation(async (exec, quote) => {
-      const decision = await approve(exec, quote)
-      if (decision !== true) return decision
-      if (quote.amount > available) return 'budget-exceeded'
-      available -= quote.amount
-      return true
-    })
-  }
   const pending = [invoke('generate_image', { nodeId: a }, 'a'), invoke('generate_image', { nodeId: b }, 'b')] as const
   await vi.waitFor(() => { expect(ask).toHaveBeenCalledTimes(2) })
   expect(create).not.toHaveBeenCalled()
@@ -351,16 +339,10 @@ async function concurrentApprovals(state: 'reserved' | 'settled' | 'in-flight') 
   return { create, budget, results: await Promise.all(pending) }
 }
 
-it.each(['reserved', 'settled'] as const)('limits concurrent approvals to one task with the first charge %s', async state => {
+it.each(['in-flight', 'settled'] as const)('limits concurrent approvals to one task with the first charge %s', async state => {
   const { create, budget, results } = await concurrentApprovals(state)
   expect(results.filter(result => !result.isError)).toHaveLength(1)
   expect(results.find(result => result.isError)).toMatchObject({ error: { info: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } } })
   expect(create).toHaveBeenCalledOnce()
   expect(create.mock.results[0]?.value).toMatchObject({ estimate: { currency: 'USD', amount: budget } })
-})
-
-// #624：真实 POL 尚未预留在途费用，两次同时获批会创建两个任务。修复后移除 .fails。
-it.fails('limits simultaneous approvals to one task under the real policy before settlement', async () => {
-  const { create } = await concurrentApprovals('in-flight')
-  expect(create).toHaveBeenCalledOnce()
 })

@@ -3,15 +3,31 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { CanvasOrigin } from '@hua/canvas'
 import { CanvasIdSchema, GenTaskIdSchema, NodeIdSchema } from '@hua/contracts'
 import type { HuaDb, SqliteRow, SqliteSession } from '@hua/db'
-import type { GenTasks } from '@hua/gen-tasks'
+import { hasGenerationTask, type GenTasks } from '@hua/gen-tasks'
 import { UUID_V7_PATTERN, type CanvasId, type GenTaskId, type NodeId } from '@hua/ids'
 import { z } from 'zod'
 import {
   FlowError, HUA_FLOW_ERROR_CODES, newFlowRunId,
-  type FlowErrorCode, type FlowRunId, type FlowRunStatus, type FlowRunView, type NodeRunState,
+  type FlowApproval, type FlowErrorCode, type FlowRunId, type FlowRunStatus, type FlowRunView, type NodeRunState,
 } from './contract.ts'
 import { dependenciesSchema, type Dependencies } from './dependencies.ts'
 import type { FlowMember } from './graph.ts'
+
+const estimateSchema = z.object({ amount: z.number().nonnegative(), currency: z.string().trim().min(1) })
+
+/** 只统计尚未移交 TSK 的成员。排队取消、上游失败导致跳过和终态都随状态事务释放。 */
+export function readFlowReservations(db: SqliteSession, sessionId: string) {
+  if (!db.get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flow_runs'")) return []
+  const rows = db.all(`
+    SELECT n.run_id, n.node_id, n.status, n.estimate_json
+    FROM flow_runs r JOIN flow_node_states n ON n.run_id=r.id
+    WHERE r.status='running' AND json_extract(r.origin_json,'$.sessionId')=?
+      AND n.status IN ('queued','running') AND n.gen_task_id IS NULL AND n.estimate_json IS NOT NULL`, [sessionId])
+  return rows.flatMap(row => {
+    if (row.status === 'running' && hasGenerationTask(db, `${runIdSchema.parse(row.run_id)}:${NodeIdSchema.parse(row.node_id)}`)) return []
+    return [estimateSchema.parse(JSON.parse(z.string().parse(row.estimate_json)))]
+  })
+}
 
 const identity = z.string().min(1)
 const originSchema = z.discriminatedUnion('author', [
@@ -114,7 +130,7 @@ export class FlowStore {
   }
 
   /** Reserve member idempotency keys and, for a group, freeze the dependency order. */
-  start(canvasId: CanvasId, origin: CanvasOrigin, target: StartTarget): FlowRunId {
+  start(canvasId: CanvasId, origin: CanvasOrigin, target: StartTarget, approval?: FlowApproval): FlowRunId {
     const id = newFlowRunId()
     const now = Date.now()
     const group = 'groupId' in target
@@ -124,8 +140,10 @@ export class FlowStore {
       [id, canvasId, group ? 'group' : 'node', group ? target.groupId : target.nodeId,
         JSON.stringify(originSchema.parse(origin)), now, now, group ? JSON.stringify(target.plan) : null])
       for (const nodeId of group ? target.plan.map(member => member.nodeId) : [target.nodeId]) {
-        db.run(`INSERT INTO flow_node_states (run_id, node_id, status, created_at, updated_at, started_at)
-          VALUES (?, ?, ?, ?, ?, ?)`, [id, nodeId, group ? 'queued' : 'running', now, now, group ? null : now])
+        const estimate = approval && estimateSchema.parse(approval.estimates.get(nodeId))
+        db.run(`INSERT INTO flow_node_states (run_id, node_id, status, created_at, updated_at, started_at, estimate_json)
+          VALUES (?, ?, ?, ?, ?, ?, ?)`, [id, nodeId, group ? 'queued' : 'running', now, now, group ? null : now,
+          estimate ? JSON.stringify(estimate) : null])
       }
     })
     return id
@@ -143,12 +161,13 @@ export class FlowStore {
   }
 
   /** Save the resolved sources before TSK can commit a task, even if binding is interrupted. */
-  recordInputs(id: FlowRunId, nodeId: NodeId, inputs: Dependencies): void {
-    this.write(db => {
-      const result = db.run(`UPDATE flow_node_states SET inputs_json = ?
-        WHERE run_id = ? AND node_id = ? AND status = 'running' AND gen_task_id IS NULL`,
+  recordInputs(id: FlowRunId, nodeId: NodeId, inputs: Dependencies) {
+    return this.write(db => {
+      const result = db.get(`UPDATE flow_node_states SET inputs_json = ?
+        WHERE run_id = ? AND node_id = ? AND status = 'running' AND gen_task_id IS NULL RETURNING estimate_json`,
       [JSON.stringify(inputs), id, nodeId])
-      if (!result.changes) throw new Error('Flow input reservation conflict')
+      if (!result) throw new Error('Flow input reservation conflict')
+      return result.estimate_json === null ? undefined : estimateSchema.parse(JSON.parse(z.string().parse(result.estimate_json)))
     })
   }
 

@@ -146,7 +146,7 @@ def overview(now, plan, milestones, issues, pools, packages=None):
                 number = issue["number"]
                 decisions.append(f"- [#{number}](https://github.com/HUAHUAI23/hua/issues/{number}) {issue['title']}")
 
-    concurrency = "、".join(f"{pool} {pools[pool]}" for pool in POOLS)
+    concurrency = "、".join(f"{pool} {pools[pool]}" for pool in POOLS if pool in pools)
     lines += ["", "### 现在", f"- 近 24 小时合并 **{merged}** 个 PR",
               f"- 审查中 **{counts['in-review']}** · 开发中 **{counts['in-progress']}** · "
               f"排队待派 **{counts['ready']}** · 卡住 **{counts['blocked']}**",

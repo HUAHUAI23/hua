@@ -12,16 +12,16 @@ import { FakeLedger } from './fake-ledger.ts'
 const initialPlans: Plan[] = [
   {
     product_id: 'studio', kind: 'membership', version: '9007199254740993', tier: 'studio',
-    period_months: 12, features: ['video'], price_minor: '9900', currency: 'CNY', method_ids: ['alipay'],
+    period_months: 12, features: ['video'], price_minor: '9900', currency: 'CNY', method_ids: ['alipay', 'wechat'],
     quotas: { monthly_credits: '1000', concurrency: 3, space_quota_bytes: '10737418240' },
   },
   {
     product_id: 'space', kind: 'space_addon', version: '1', period_months: 1, space_quota_bytes: '1073741824',
-    price_minor: '500', currency: 'CNY', method_ids: ['alipay'],
+    price_minor: '500', currency: 'CNY', method_ids: ['alipay', 'wechat'],
   },
   {
     product_id: 'credits', kind: 'credit_top_up', version: '1', credits: '100',
-    price_minor: '100', currency: 'CNY', method_ids: ['alipay'],
+    price_minor: '100', currency: 'CNY', method_ids: ['alipay', 'wechat'],
   },
 ]
 
@@ -82,7 +82,8 @@ export function createFakeCloud(now = new Date()) {
       challenges.delete(challenge_id)
       return { userId }
     },
-  })
+  }, undefined, async (after, limit) => plans.filter(plan => plan.product_id > after)
+    .sort((a, b) => a.product_id < b.product_id ? -1 : 1).slice(0, limit))
   app.route('/v1/admin', platform.admin)
 
   const api = new Hono<{ Variables: {
@@ -115,10 +116,6 @@ export function createFakeCloud(now = new Date()) {
   api.get('/membership', c => c.json({
     tier: c.var.profile.membershipTier, starts_at: null, ends_at: null, next_grant_at: null, addons: [],
   }))
-  api.get('/membership/plans', c => {
-    const query = pagination.safeParse(c.req.query())
-    return query.success ? list(plans, query.data) : failure(400)
-  })
   api.get('/entitlements', async c => {
     const { accountId, userId, membershipTier } = c.var.profile
     const iat = Math.floor(now.getTime() / 1000)
@@ -184,11 +181,15 @@ export function createFakeCloud(now = new Date()) {
     if (plan.kind === 'membership' && [...c.var.orders.values()].some(row => row.product_id === product_id)) {
       return failure(409, 'HUA_ORDER_PENDING')
     }
+    const order_id = uuidv7()
+    const expires_at = new Date(now.getTime() + 900_000).toISOString()
+    const content = method_id === 'wechat'
+      ? 'weixin://wxpay/bizpayurl?pr=fake-' + order_id
+      : 'https://alipay.example.test/qr/' + order_id
     const order: Order = {
-      ...parsed.data, order_id: uuidv7(), amount_minor: plan.price_minor, currency: plan.currency,
+      ...parsed.data, order_id, amount_minor: plan.price_minor, currency: plan.currency,
       status: 'pending', payment_status: 'unpaid', grant_status: 'pending',
-      expires_at: new Date(now.getTime() + 900_000).toISOString(),
-      checkout: { url: 'https://checkout.example.test/' },
+      expires_at, checkout: { kind: 'qr', content, expires_at },
     }
     c.var.orders.set(order.order_id, order)
     operations.set(operation, { request, order })

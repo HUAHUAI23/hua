@@ -29,6 +29,14 @@ export class RouteRepository implements AuthRepository {
     return row ? { id: row.id, deviceId: row.deviceId, status: row.status, expiresAt: row.expiresAt } : null
   }
 
+  async expireAuthorization(userCode: string, now: Date): Promise<boolean> {
+    const row = [...this.attempts.values()].find(attempt => attempt.userCode === userCode)
+    if (!row || row.status !== 'pending' || row.expiresAt <= now) return false
+    row.status = 'expired'
+    row.expiresAt = now
+    return true
+  }
+
   async approveAuthorization(userCode: string, authorizedUserId: string, codeHash: string, codeExpiresAt: Date, now: Date): Promise<boolean> {
     const row = [...this.attempts.values()].find((attempt) => attempt.userCode === userCode)
     if (!row || row.status !== 'pending' || row.expiresAt <= now) return false
@@ -137,7 +145,10 @@ export function createAuthFixture(now = new Date('2026-12-14T00:00:00.000Z')) {
   return { ...createAuthApp(repository, now), repository }
 }
 
-export function createAuthApp(repository: AuthRepository, now: Date, sms?: ApiDependencies['sms']) {
+export function createAuthApp(
+  repository: AuthRepository, now: Date, sms?: ApiDependencies['sms'], smsCaptchaPng?: ApiDependencies['smsCaptchaPng'],
+  listPlans?: ApiDependencies['listPlans'],
+) {
   const auth = new AuthService(repository, {
     verify: async (password, hash) => password === 'correct-password' && hash === 'test-password-hash',
   }, {
@@ -146,14 +157,27 @@ export function createAuthApp(repository: AuthRepository, now: Date, sms?: ApiDe
     audience: 'hua-desktop',
     jwtSecret: crypto.getRandomValues(new Uint8Array(32)),
   }, () => new Date(now))
+  const windows = new Map<string, { count: number; until: number }>()
   const rateLimiter: RateLimiter = {
-    consume: async () => ({ allowed: true, retryAfterSeconds: 60 }),
+    async consume(key, limit, seconds) {
+      const time = now.getTime()
+      let entry = windows.get(key)
+      if (!entry || entry.until <= time) {
+        entry = { count: 0, until: time + seconds * 1000 }
+        windows.set(key, entry)
+      }
+      entry.count++
+      return { allowed: entry.count <= limit, retryAfterSeconds: Math.ceil((entry.until - time) / 1000) }
+    },
   }
   return {
     auth, rateLimiter,
     app: createApiApp({
       auth, rateLimiter, publicBaseUrl: 'https://cloud.example.test', secureCookies: true,
-      ...(sms && { sms, clientIp: () => '192.0.2.1' }),
+      ...(smsCaptchaPng && { smsCaptchaPng }),
+      clientIp: () => '192.0.2.1',
+      ...(sms && { sms }),
+      ...(listPlans && { listPlans }),
     }),
   }
 }
