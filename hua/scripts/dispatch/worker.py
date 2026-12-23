@@ -30,6 +30,8 @@ def command(job):
         elif job["kind"] == "fix":
             followup = (f"推送修复或在原提交补齐验收证据后，在 PR 以「请 {job['reviewer']} 复审」"
                         "开头回复，说明修复或验证结果。")
+        followup += ("推送并回报后立即结束会话。不要等待或轮询 CI 与审查结果，也不要留下后台任务。"
+                     "检查失败或审查退回时，派活脚本会另派会话处理。")
         followup += "只有 B0 在拆任务时可以添加 review/self，工程师会话不得添加或修改审查等级标签。"
     prompt = template.format(**job, followup=followup)
     if kind != "resume" and job.get("reason"):
