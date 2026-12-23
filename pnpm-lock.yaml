@@ -1435,9 +1435,18 @@ importers:
       drizzle-orm:
         specifier: 0.45.4
         version: 0.45.4(@opentelemetry/api@1.9.1)(bun-types@1.4.5)(kysely@0.29.9)(postgres@3.4.11)
+      hono:
+        specifier: 4.13.7
+        version: 4.13.7
       postgres:
         specifier: 3.4.11
         version: 3.4.11
+      redis:
+        specifier: 5.12.5
+        version: 5.12.5(@opentelemetry/api@1.9.1)
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
     devDependencies:
       '@types/bun':
         specifier: 1.4.5

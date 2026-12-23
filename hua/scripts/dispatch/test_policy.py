@@ -96,6 +96,7 @@ class Policy(unittest.TestCase):
         self.job.update(sid="abc", reason="429")
         for pool in ("agy", "aiproxy", "codex", "claude"):
             args = command(dict(self.job, pool=pool))
+            self.assertTrue(any("不要等待或轮询 CI" in arg for arg in args))
             self.assertIn("abc", args)
             self.assertIn({"agy": "--conversation", "claude": "--resume"}.get(pool, "resume"), args)
             self.assertEqual("--effort" in args, pool == "claude")
