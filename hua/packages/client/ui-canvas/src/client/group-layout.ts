@@ -34,6 +34,11 @@ export function isGroupNodeType(nodeType: string): nodeType is CanvasGroupKind {
   return nodeType === 'flow_group' || nodeType === 'node_group'
 }
 
+/** Return true when a projected React Flow card represents a managed episode section. */
+export function isSectionCard(card: Pick<Card, 'data'> | undefined): boolean {
+  return Boolean(card?.data.nodeType === 'node_group' && card.data.section)
+}
+
 /** Collect all direct and nested descendant node IDs belonging to a group. */
 export function getGroupDescendantIds(nodes: readonly Card[], groupId: string): NodeId[] {
   const byParent = new Map<string, Card[]>()
@@ -73,39 +78,46 @@ export function canGroupSelection(
 ): boolean {
   if (selected.length === 0) return false
   const firstParent = selected[0]?.data.parentId
+  const parentNode = firstParent ? getNode(firstParent) : undefined
+  const parentIsSection = Boolean(parentNode?.data.nodeType === 'node_group' && parentNode.data.config?.section)
   for (const card of selected) {
     if (card.data.parentId !== firstParent) return false
     if (card.data.nodeType === 'node_group') return false
     if (kind === 'flow_group' && card.data.nodeType === 'flow_group') return false
+    if (parentIsSection && card.data.nodeType === 'flow_group') return false
   }
   if (kind === 'node_group') {
-    return firstParent === undefined
+    return firstParent === undefined || parentIsSection
   }
   if (firstParent === undefined) return true
-  return getNode(firstParent)?.data.nodeType === 'node_group'
+  return parentNode?.data.nodeType === 'node_group'
 }
 
-function groupTier(nodeType: CanvasNode['data']['nodeType']): number {
-  if (nodeType === 'node_group') return 0
-  if (nodeType === 'flow_group') return 1
+function groupTier(card: Pick<Card, 'data'>): number {
+  if (isSectionCard(card)) return -1
+  if (card.data.nodeType === 'node_group') return 0
+  if (card.data.nodeType === 'flow_group') return 1
   return 2
 }
 
-function groupZIndex(nodeType: CanvasNode['data']['nodeType'], selected?: boolean): number {
-  if (nodeType === 'node_group') return -20
-  if (nodeType === 'flow_group') return -10
+function groupZIndex(card: Pick<Card, 'data'>, selected?: boolean): number {
+  if (isSectionCard(card)) return -30
+  if (card.data.nodeType === 'node_group') return -20
+  if (card.data.nodeType === 'flow_group') return -10
   return selected ? 2 : 1
 }
 
 /**
  * Project absolute-coordinate mirror nodes into layered React Flow group containers:
- * - computes expanded group bounds from children bottom-up (`flow_group` before `node_group`)
+ * - computes expanded group bounds from children bottom-up (`flow_group`, ordinary `node_group`, managed `section`)
  * - shrinks collapsed groups and hides their descendants and incident edges
+ * - isolates a focused managed section and its descendants when `focusedSectionNodeId` resolves to a section
  * - orders container nodes behind their children with stable z-index tiers
  * @param nodes - Flat React Flow cards in absolute coordinates.
  * @param edges - React Flow edges.
  * @param collapsedGroupIds - Group node IDs currently collapsed in local view state.
  * @param groupMetrics - Optional per-group measured chrome insets and collapsed heights.
+ * @param focusedSectionNodeId - Optional managed section node ID currently isolated on the canvas.
  * @returns Projected nodes and edges ready for React Flow rendering.
  */
 export function projectGroupedGraph<E extends Edge = Edge>(
@@ -113,11 +125,12 @@ export function projectGroupedGraph<E extends Edge = Edge>(
   edges: readonly E[],
   collapsedGroupIds: ReadonlySet<string>,
   groupMetrics?: ReadonlyMap<string, GroupLayoutMetrics>,
+  focusedSectionNodeId?: string,
 ): { nodes: Card[]; edges: E[] } {
   const map = new Map<string, Card>()
   const childrenByParent = new Map<string, string[]>()
   for (const node of nodes) {
-    map.set(node.id, { ...node, hidden: false, zIndex: groupZIndex(node.data.nodeType, node.selected) })
+    map.set(node.id, { ...node, hidden: false, zIndex: groupZIndex(node, node.selected) })
     const parentId = node.data.parentId
     if (parentId) {
       const list = childrenByParent.get(parentId)
@@ -134,16 +147,29 @@ export function projectGroupedGraph<E extends Edge = Edge>(
     }
   }
 
-  // Process nested groups (`flow_group`) before outer groups (`node_group`) so outer bounds wrap inner groups.
+  const focusedSection = focusedSectionNodeId ? map.get(focusedSectionNodeId) : undefined
+  if (focusedSectionNodeId && isSectionCard(focusedSection)) {
+    const visibleSectionIds = new Set<string>([
+      focusedSectionNodeId,
+      ...getGroupDescendantIds(nodes, focusedSectionNodeId),
+    ])
+    for (const node of nodes) {
+      if (!visibleSectionIds.has(node.id)) {
+        hiddenIds.add(node.id)
+      }
+    }
+  }
+
+  // Process nested groups (`flow_group`) before outer groups (`node_group`, then managed section) so outer bounds wrap inner groups.
   const groupIds = nodes
     .filter(node => isGroupNodeType(node.data.nodeType))
-    .sort((left, right) => groupTier(right.data.nodeType) - groupTier(left.data.nodeType))
+    .sort((left, right) => groupTier(right) - groupTier(left))
     .map(node => node.id)
 
   for (const groupId of groupIds) {
     const group = map.get(groupId)
     if (!group) continue
-    if (collapsedGroupIds.has(groupId)) {
+    if (!isSectionCard(group) && collapsedGroupIds.has(groupId)) {
       const compact = group.data.nodeType === 'flow_group'
         ? COLLAPSED_FLOW_GROUP_SIZE
         : COLLAPSED_NODE_GROUP_SIZE
@@ -163,7 +189,15 @@ export function projectGroupedGraph<E extends Edge = Edge>(
       continue
     }
     const childIds = childrenByParent.get(groupId) ?? []
-    if (childIds.length === 0) continue
+    if (childIds.length === 0) {
+      if (group.width !== undefined && group.height !== undefined) {
+        map.set(groupId, {
+          ...group,
+          style: { ...group.style, width: group.width, height: group.height, minHeight: undefined },
+        })
+      }
+      continue
+    }
     let minX = Number.POSITIVE_INFINITY
     let minY = Number.POSITIVE_INFINITY
     let maxX = Number.NEGATIVE_INFINITY
@@ -201,13 +235,13 @@ export function projectGroupedGraph<E extends Edge = Edge>(
   }
 
   const projectedNodes = Array.from(map.values()).sort(
-    (left, right) => groupTier(left.data.nodeType) - groupTier(right.data.nodeType),
+    (left, right) => groupTier(left) - groupTier(right),
   )
 
   const projectedEdges = hiddenIds.size > 0
     ? edges.map(edge => (
       hiddenIds.has(edge.source) || hiddenIds.has(edge.target)
-        ? { ...edge, hidden: true }
+        ? { ...edge, hidden: true, selected: false }
         : { ...edge, hidden: false }
     ))
     : edges.map(edge => (edge.hidden ? { ...edge, hidden: false } : edge))

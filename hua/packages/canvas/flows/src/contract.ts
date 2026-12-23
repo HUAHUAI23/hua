@@ -48,7 +48,7 @@ export class FlowError extends HarnessError {
 /** Resolved draft and billing source for a single node, before a run is reserved. */
 export type NodeTaskRequest = Pick<Parameters<GenTasks['create']>[0], 'draft' | 'source'>
 
-/** A group is itself a canvas node. */
+/** A group is a flow_group or a managed section, itself a canvas node. */
 export type FlowTarget = { readonly nodeId: NodeId } | { readonly groupId: NodeId }
 
 /** Only group invocations can restrict the persisted plan to specific generators. */

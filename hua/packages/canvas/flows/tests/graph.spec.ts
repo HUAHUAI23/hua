@@ -1,5 +1,5 @@
-import type { CanvasNode } from '@hua/contracts'
-import { newCanvasId, newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
+import { ScriptIdSchema, type CanvasNode } from '@hua/contracts'
+import { newCanvasId, newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId, uuidv7 } from '@hua/ids'
 import { expect, it } from 'vitest'
 import { dependencyLookup } from '../src/dependencies.ts'
 import { planGroup } from '../src/graph.ts'
@@ -48,9 +48,26 @@ it('rejects a cycle even when another component is ready', () => {
 })
 
 it('requires a flow group with at least one executable member', () => {
+  const manual: CanvasNode = { ...group, data: { nodeType: 'node_group', title: 'Manual' } }
+  expect(() => planGroup({ ...snapshot, nodes: [manual, a] }, groupId))
+    .toThrow(expect.objectContaining({ code: 'HUA_FLOW_TARGET_INVALID' }))
   expect(() => planGroup(snapshot, a.id))
     .toThrow(expect.objectContaining({ code: 'HUA_FLOW_TARGET_INVALID' }))
   expect(() => planGroup({ ...snapshot, nodes: [group, upload] }, groupId))
+    .toThrow(expect.objectContaining({ code: 'HUA_FLOW_TARGET_INVALID' }))
+})
+
+it('joins nested groups of a shots section and leaves videos out of an assets section', () => {
+  const episodeId = { scriptId: ScriptIdSchema.parse(uuidv7()), episode: 1 }
+  const section = (kind: 'episode_shots' | 'episode_assets'): CanvasNode => ({
+    ...group, data: { nodeType: 'node_group', title: 'Section', config: { section: { kind, episodeId } } },
+  })
+  const inner: CanvasNode = { ...group, id: newNodeId(), frame: { ...group.frame, parentId: groupId } }
+  const last = { ...b, frame: { ...group.frame, parentId: inner.id } }
+  const nodes = [inner, last, a, upload, outside]
+  expect(planGroup({ ...snapshot, nodes: [section('episode_shots'), ...nodes], edges: [ab] }, groupId))
+    .toEqual([{ nodeId: a.id, predecessors: [] }, { nodeId: b.id, predecessors: [a.id] }])
+  expect(() => planGroup({ ...snapshot, nodes: [section('episode_assets'), ...nodes], edges: [ab] }, groupId))
     .toThrow(expect.objectContaining({ code: 'HUA_FLOW_TARGET_INVALID' }))
 })
 

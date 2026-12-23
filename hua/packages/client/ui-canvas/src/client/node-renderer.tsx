@@ -14,6 +14,7 @@ import {
 } from './continuation.ts'
 import { documentRefNodeDefinition, type CanvasDocumentBridge } from './document-ref-node.tsx'
 import { NodeRunOverlay, resolveDisplayRunStatus } from './node-run-overlay.tsx'
+import { isSectionNode } from '../sections.ts'
 import type {
   CanvasFlowActions,
   GenerationModelOption,
@@ -66,6 +67,8 @@ export interface CanvasNodeContextValue {
   onToggleGroupCollapse?: ((groupId: NodeId) => void) | undefined
   onUngroup?: ((groupId: NodeId) => void) | undefined
   onGroupLayoutChange?: ((groupId: NodeId, metrics: { readonly topInset?: number; readonly collapsedHeight?: number }) => void) | undefined
+  focusedSectionNodeId?: NodeId | undefined
+  onEnterSectionFocus?: ((sectionNodeId: NodeId) => void) | undefined
   documents?: CanvasDocumentBridge | undefined
   canvasId?: CanvasId | undefined
 }
@@ -457,7 +460,8 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
     || displayRunStatus === 'downloading'
     || displayRunStatus === 'cancelling'
   )
-  const runOverlay = (displayRunStatus || isStale) ? (
+  // The section's status bar would cover its title. Members show their own progress and errors.
+  const runOverlay = (displayRunStatus || isStale) && !isSectionNode(node) ? (
     <NodeRunOverlay
       nodeId={node.id}
       nodeType={node.data.nodeType}
@@ -520,7 +524,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
         urlFor={ctx.urlFor}
         t={ctx.t}
         models={ctx.models}
-        nodes={handleNodes}
+        nodes={isGroup ? allNodes : handleNodes}
         edges={allEdges}
         runtime={runtime}
         runStateSync={ctx.runStateSync}
@@ -539,6 +543,8 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
           onToggleGroupCollapse: ctx.onToggleGroupCollapse,
           onUngroup: ctx.onUngroup,
           onGroupLayoutChange: ctx.onGroupLayoutChange,
+          focusedSectionNodeId: ctx.focusedSectionNodeId,
+          onEnterSectionFocus: ctx.onEnterSectionFocus,
           getMemberRuntime: ctx.getRuntime,
           subscribeMemberRuntime: ctx.subscribeRuntime,
         } : {})}

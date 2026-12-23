@@ -3,11 +3,11 @@ import { Context } from '@deepseek-ai/cordis'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { PeerId, RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import * as canvas from '@hua/canvas-yjs'
-import { ModelKeySchema, type CanvasNode, type NodeMediaView } from '@hua/contracts'
+import { ModelKeySchema, ScriptIdSchema, type CanvasNode, type NodeMediaView } from '@hua/contracts'
 import { openTestDatabase } from '@hua/db'
 import { Config as factsConfig, HuaFactsService } from '@hua/facts'
 import { GenTaskError, type GenTask, type GenTasks } from '@hua/gen-tasks'
-import { newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId, type GenTaskId, type NodeId } from '@hua/ids'
+import { newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId, uuidv7, type GenTaskId, type NodeId } from '@hua/ids'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as flows from '../src/index.ts'
 import { FlowStore } from '../src/store.ts'
@@ -379,6 +379,83 @@ it.each(['succeeded', 'failed'])('runs only selected members and gates both cons
   }
   expect(ctx.flows.status(run.id).status).toBe(outcome)
   expect(ctx.flows.nodeState(canvasId, id('D'))).toBeUndefined()
+})
+
+type SceneScope = 'standalone' | 'single-member flow' | 'two-member flow' | 'manual group'
+
+/** Lead -> Scene spans the scene's own scope, Prop is unrelated, and Clip is a video dropped into the section. */
+async function setupSection(scope: SceneScope) {
+  const fixture = await setup({ versions: [] }, 'image', { groupConcurrency: 4 })
+  const { ctx, canvasId, create, settle } = fixture
+  const add = (title: string, nodeType: 'image_generation' | 'video_generation' = 'image_generation') => ({
+    op: 'add_node' as const, tempId: title, node: { nodeType, title, prompt: title, model },
+  })
+  const grouped = scope !== 'standalone'
+  const pair = scope === 'two-member flow'
+  // Scene precedes Lead so canvas order alone cannot produce the expected schedule.
+  const { created } = ctx.canvas.apply(canvasId, [
+    { op: 'ensure_section', tempId: 'section', title: 'Assets', section: { kind: 'episode_assets', episodeId: { scriptId: ScriptIdSchema.parse(uuidv7()), episode: 1 } } },
+    add('Scene'), ...(pair ? [add('Detail')] : []), add('Lead'), add('Prop'), add('Clip', 'video_generation'),
+    ...(grouped ? [{
+      op: 'group' as const, tempId: 'scope', kind: scope === 'manual group' ? 'node_group' as const : 'flow_group' as const,
+      title: 'Scene group', nodeIds: [], memberTempIds: ['Scene', ...(pair ? ['Detail'] : [])],
+    }] : []),
+    { op: 'insert_section_nodes', sectionTempId: 'section', nodeIds: [], memberTempIds: [grouped ? 'scope' : 'Scene', 'Lead', 'Prop', 'Clip'] },
+  ], origin)
+  const id = (label: string): NodeId => {
+    const nodeId = created[label]
+    if (!nodeId) throw new Error('Missing section fixture member')
+    return nodeId
+  }
+  ctx.canvas.apply(canvasId, [
+    { op: 'connect', edge: { kind: 'media', source: id('Lead'), target: id('Scene'), targetSlot: 'inputImages' } },
+  ], origin)
+  function finish(label: string, status: 'succeeded' | 'failed' = 'succeeded') {
+    const result = create.mock.results.findLast(({ type, value }) => type === 'return' && value.origin.nodeId === id(label))
+    if (!result || result.type !== 'return') throw new Error('Member was not submitted')
+    const mediaId = newMediaObjectId()
+    settle(result.value.id, status, status === 'succeeded' ? [{ role: 'output', ordinal: 0, slot: 'main', mediaId }] : [])
+    return mediaId
+  }
+  const submitted = () => create.mock.calls.map(([request]) => request.draft.params?.prompt)
+  const inputs = (label: string) => create.mock.calls.findLast(([request]) => request.draft.params?.prompt === label)?.[0].draft.media
+  const runSection = () => ctx.flows.run(canvasId, { groupId: id('section') }, origin)
+  return { ctx, canvasId, id, finish, submitted, inputs, runSection }
+}
+
+it.each(['standalone', 'single-member flow', 'two-member flow', 'manual group'] as const)(
+  'runs an asset section as one plan and waits for fresh upstream images on first run and rerun (%s)', async scope => {
+    const { ctx, finish, submitted, inputs, runSection } = await setupSection(scope)
+    const roots = [...(scope === 'two-member flow' ? ['Detail'] : []), 'Lead', 'Prop']
+    let count = 0
+    // The second pass starts with an existing Lead image that the scene must not consume.
+    for (let pass = 0; pass < 2; pass++) {
+      const run = runSection()
+      expect(submitted().slice(count).toSorted()).toEqual(roots)
+      for (const root of roots) if (root !== 'Lead') finish(root)
+      expect(submitted().slice(count)).not.toContain('Scene')
+      const mediaObjectId = finish('Lead')
+      expect(submitted().slice(count).at(-1)).toBe('Scene')
+      expect(inputs('Scene')).toMatchObject([{ kind: 'image', mediaObjectId }])
+      finish('Scene')
+      expect(ctx.flows.status(run.id).status).toBe('succeeded')
+      count += roots.length + 1
+      expect(submitted()).toHaveLength(count)
+    }
+    expect(submitted()).not.toContain('Clip')
+  },
+)
+
+it('skips a scene in another group when its upstream asset fails, without stopping unrelated assets', async () => {
+  const { ctx, canvasId, id, finish, submitted, runSection } = await setupSection('two-member flow')
+  const run = runSection()
+  finish('Lead', 'failed')
+  expect(ctx.flows.nodeState(canvasId, id('Scene'))).toMatchObject({ runId: run.id, status: 'skipped', errorCode: 'HUA_FLOW_UPSTREAM_FAILED' })
+  finish('Prop')
+  finish('Detail')
+  expect(submitted()).not.toContain('Scene')
+  expect(ctx.flows.nodeState(canvasId, id('Prop'))).toMatchObject({ status: 'succeeded' })
+  expect(ctx.flows.status(run.id).status).toBe('failed')
 })
 
 it('runs the ready branches of a diamond in parallel and waits for both before the join', async () => {

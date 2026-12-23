@@ -10,7 +10,7 @@ import { GenTaskError, type GenTask, type GenTasks } from '@hua/gen-tasks'
 
 type GenTaskCreateInput = Parameters<GenTasks['create']>[0]
 import { newCanvasId, newConnectionId, newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
-import type { ModelKey } from '@hua/contracts'
+import { ModelKeySchema, ScriptIdSchema, type ModelKey } from '@hua/contracts'
 import { z } from 'zod'
 import {
   GOOGLE_GENAI_MODEL_SPECS,
@@ -2316,4 +2316,104 @@ it('regroups members atomically and refuses nested conversions', async () => {
   const outer = ctx.canvas.apply(canvasId, [{ op: 'group', tempId: 'outer', kind: 'node_group', nodeIds: [groupId] }], origin)
   expect(() => host.changeGroupMode({ canvasId, groupId, kind: 'node_group' })).toThrow('Cannot change group mode')
   expect(() => host.changeGroupMode({ canvasId, groupId: outer.created.outer!, kind: 'flow_group' })).toThrow('Cannot change group mode')
+})
+
+it('allows switching sub-group run modes inside managed sections while keeping section parentId and undo/redo', async () => {
+  const ctx = new Context()
+  const { database, cleanup } = openTestDatabase()
+  onTestFinished(cleanup)
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  ctx.provide('huaDb', database)
+  await ctx.plugin(canvasYjs)
+  const host = new CanvasImages(ctx)
+  const canvasId = ctx.canvas.create({ title: 'Section group modes' }).id
+  const origin = { author: 'person', clientId: 'local' } as const
+  const scriptId = '01950000-0000-7000-8000-000000000001'
+
+  for (const kind of ['episode_assets', 'episode_shots'] as const) {
+    const { created } = ctx.canvas.apply(canvasId, [
+      {
+        op: 'ensure_section',
+        tempId: 'section',
+        title: kind === 'episode_assets' ? '本集资产' : '本集分镜视频',
+        section: { kind, episodeId: { scriptId: scriptId as never, episode: 1 } },
+      },
+      { op: 'add_node', tempId: 'shotA', node: { nodeType: 'image_generation', title: 'Shot A' } },
+      { op: 'add_node', tempId: 'shotB', node: { nodeType: 'video_generation', title: 'Shot B' } },
+      { op: 'group', tempId: 'subGroup', kind: 'flow_group', title: '镜头组', nodeIds: [], memberTempIds: ['shotA', 'shotB'] },
+      { op: 'insert_section_nodes', sectionTempId: 'section', nodeIds: [], memberTempIds: ['subGroup'] },
+    ], origin)
+
+    const sectionId = created.section!
+    const flowGroupId = created.subGroup!
+
+    // Managed sections themselves cannot switch run mode.
+    expect(() => host.changeGroupMode({ canvasId, groupId: sectionId, kind: 'flow_group' })).toThrow('Cannot change group mode')
+
+    // Sub-group inside section can convert flow_group -> node_group while staying inside the section.
+    const toManual = host.changeGroupMode({ canvasId, groupId: flowGroupId, kind: 'node_group' })
+    const manualNodes = ctx.canvas.read(canvasId).nodes
+    const manualGroup = manualNodes.find(node => node.id === toManual.nodeId)
+    expect(manualGroup?.data).toEqual({ nodeType: 'node_group', title: '镜头组' })
+    expect(manualGroup?.frame.parentId).toBe(sectionId)
+    expect(manualNodes.find(node => node.id === created.shotA)?.frame.parentId).toBe(toManual.nodeId)
+    expect(manualNodes.find(node => node.id === created.shotB)?.frame.parentId).toBe(toManual.nodeId)
+
+    // Sub-group inside section can convert back node_group -> flow_group.
+    const toFlow = host.changeGroupMode({ canvasId, groupId: toManual.nodeId, kind: 'flow_group' })
+    const flowNodes = ctx.canvas.read(canvasId).nodes
+    const flowGroup = flowNodes.find(node => node.id === toFlow.nodeId)
+    expect(flowGroup?.data).toEqual({ nodeType: 'flow_group', title: '镜头组' })
+    expect(flowGroup?.frame.parentId).toBe(sectionId)
+
+    // Single undo reverts back to node_group; redo restores flow_group.
+    ctx.canvas.undo(canvasId, origin)
+    expect(ctx.canvas.read(canvasId).nodes.find(node => node.id === toManual.nodeId)?.data.nodeType).toBe('node_group')
+    ctx.canvas.redo(canvasId, origin)
+    expect(ctx.canvas.read(canvasId).nodes.find(node => node.id === toFlow.nodeId)?.data.nodeType).toBe('flow_group')
+  }
+})
+
+it('restores section progress and nested member states from the single run accepted by runGroup', async () => {
+  const ctx = new Context()
+  const { database, cleanup } = openTestDatabase()
+  onTestFinished(cleanup)
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  ctx.provide('huaDb', database)
+  await ctx.plugin(canvasYjs)
+  const model = ModelKeySchema.parse('mock')
+  ctx.provide('connections', { resolveSource: () => 'byok' })
+  ctx.provide('generation', { spec: () => ({ kind: 'image', capabilities: { outputKind: 'image', maxInputImages: 1 } }) })
+  const create = vi.fn((request: GenTaskCreateInput): GenTask => ({
+    ...request, id: newGenTaskId(), model, status: 'queued', statusVersion: 1, attempt: 0, config: {},
+    createdAt: 0, updatedAt: 0, deadlineAt: 1, resources: [], estimate: { amount: 0, currency: 'USD', metrics: {} },
+  }))
+  ctx.provide('genTasks', { create, get: () => undefined, list: () => [] })
+  ctx.provide('mediaDerive', { derive: vi.fn() })
+  ctx.provide('mediaStore', { importStream: vi.fn() })
+  await ctx.plugin(flows)
+  const host = new CanvasImages(ctx)
+  const canvasId = ctx.canvas.create({ title: 'Section run' }).id
+  const origin = { author: 'person', clientId: 'local' } as const
+  const image = (tempId: string): CanvasOp => ({ op: 'add_node', tempId, node: { nodeType: 'image_generation', title: tempId, prompt: tempId, model } })
+  const { created } = ctx.canvas.apply(canvasId, [
+    { op: 'ensure_section', tempId: 'section', title: '本集资产',
+      section: { kind: 'episode_assets', episodeId: { scriptId: ScriptIdSchema.parse('01950000-0000-7000-8000-000000000001'), episode: 1 } } },
+    image('scene'), image('lead'),
+    { op: 'group', tempId: 'flow', kind: 'flow_group', title: '场景组', nodeIds: [], memberTempIds: ['scene'] },
+    { op: 'insert_section_nodes', sectionTempId: 'section', nodeIds: [], memberTempIds: ['flow', 'lead'] },
+  ], origin)
+  const section = created.section!
+  const scene = created.scene!
+  const lead = created.lead!
+  ctx.canvas.apply(canvasId, [{ op: 'connect', edge: { kind: 'media', source: lead, target: scene, targetSlot: 'inputImages' } }], origin)
+
+  const run = host.runGroup({ canvasId, groupId: section })
+  expect(create.mock.calls.map(([request]) => request.origin.nodeId)).toEqual([lead])
+  const states = host.nodeRunStates({ canvasId })
+  expect(states).toHaveLength(3)
+  const state = (nodeId: string) => states.find(item => item.nodeId === nodeId)
+  expect(state(section)).toMatchObject({ runId: run.id, status: 'running', groupProgress: { total: 2, running: 1, queued: 1 } })
+  expect(state(lead)).toMatchObject({ runId: run.id, status: 'running' })
+  expect(state(scene)).toMatchObject({ runId: run.id, status: 'queued' })
 })

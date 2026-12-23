@@ -14,7 +14,7 @@ Host 重启时按任务 ID 或幂等键 `<runId>:<nodeId>` 接回未结束的任
 
 ## 流程组运行
 
-`ctx.flows.run(canvasId, { groupId }, origin)` 接受至少有一个图片或视频生成成员的 `flow_group`。传入 `{ groupId, memberIds }` 时只调度指定成员，空列表、重复成员或组外节点都会在创建运行前被拒绝。运行计划内的媒体边和接续边决定依赖顺序，引用边不参与执行。检测到环时返回 `HUA_FLOW_CYCLE_DETECTED`，不创建运行或提交任务。
+`ctx.flows.run(canvasId, { groupId }, origin)` 接受至少有一个图片或视频生成成员的 `flow_group`。传入 `{ groupId, memberIds }` 时只调度指定成员，空列表、重复成员或组外节点都会在创建运行前被拒绝。运行计划内的媒体边和接续边决定依赖顺序，引用边不参与执行。`groupId` 也可以是托管分区（带 `config.section` 的 `node_group`），此时分区内的独立节点和各级子组成员合并为一份计划，跨子组的连线同样决定先后。资产分区只运行图片节点，其中的视频不提交。普通 `node_group` 不能运行。检测到环时返回 `HUA_FLOW_CYCLE_DETECTED`，不创建运行或提交任务。
 
 Host 在接受时保存成员与依赖顺序，在每个成员就绪时按当前画布解析其媒体输入，并按此时所选来源创建任务。所选来源没有可用连接时该成员失败。配置项 `groupConcurrency` 是每次分组运行中等待生成结果的成员数上限，必须是正整数，默认为 4。下游在依赖的成员成功写回输出后就绪。任一上游失败、取消或结果未知时，尚未启动的下游以 `HUA_FLOW_UPSTREAM_FAILED` 跳过，其余分支继续运行。取消分组会先取消排队成员，再向任务服务请求取消活跃任务。
 
