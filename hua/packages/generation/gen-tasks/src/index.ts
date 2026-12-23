@@ -29,6 +29,7 @@ import { GEN_TASK_MIGRATIONS } from './schema.ts'
 import { Receipts, type DeliveryReceipts } from './receipts.ts'
 
 export type { DeliveryLease, DeliveryReceipts, TaskNotice } from './receipts.ts'
+export * from './cloud-recovery.ts'
 export * from './local.ts'
 export * from './local-fake.ts'
 export * from './local-persistent.ts'
@@ -814,10 +815,30 @@ export class GenTasksService implements GenTasks {
         throw error
       }
     } else if (startedAt !== undefined) {
-      this.#recordCall(task, 'start', startedAt, 'succeeded', start.usage)
+      const startOutcome = start.status === 'cancelled'
+        ? 'cancelled'
+        : start.status === 'failed'
+          ? 'failed'
+          : 'succeeded'
+      this.#recordCall(task, 'start', startedAt, startOutcome, start.usage)
     }
     const { signal } = attempt.controller
     if (signal.aborted) return
+    if (start.status === 'cancelled') {
+      this.#transition(task, 'cancelled', {
+        ...(start.providerTaskId === undefined ? {} : { providerTaskId: start.providerTaskId }),
+        errorCode: 'HUA_TASK_CANCELLED',
+      })
+      return
+    }
+    if (start.status === 'failed') {
+      const errorCode = HUA_GEN_ERROR_CODES.find(code => code === start.errorCode) ?? 'HUA_GEN_PROVIDER_FAILED'
+      this.#transition(task, 'failed', {
+        ...(start.providerTaskId === undefined ? {} : { providerTaskId: start.providerTaskId }),
+        errorCode,
+      })
+      return
+    }
     if (this.#now() >= task.deadlineAt && start.status === 'running' && start.providerTaskId) {
       this.#transition(task, 'failed', { providerTaskId: start.providerTaskId, errorCode: 'HUA_TASK_DEADLINE_EXCEEDED' })
       return
@@ -944,7 +965,12 @@ export class GenTasksService implements GenTasks {
       if (completed) {
         const { poll, startedAt } = completed
         try {
-          this.#recordCall(task, 'poll', startedAt, poll.status === 'failed' ? 'failed' : 'succeeded', poll.usage, poll.status === 'succeeded')
+          const pollOutcome = poll.status === 'failed'
+            ? 'failed'
+            : poll.status === 'cancelled'
+              ? 'cancelled'
+              : 'succeeded'
+          this.#recordCall(task, 'poll', startedAt, pollOutcome, poll.usage, poll.status === 'succeeded')
         } catch (error) {
           // 回执表不可写时保留原尝试，禁止下载或释放预留。整个数据库不可写时仍可按远端 ID 重新轮询。
           if (poll.status === 'succeeded') {
@@ -967,6 +993,10 @@ export class GenTasksService implements GenTasks {
       const poll = completed?.poll
       if (poll?.status === 'succeeded') {
         await this.#saveProviderResult(task, poll)
+        return
+      }
+      if (poll?.status === 'cancelled') {
+        this.#transition(task, 'cancelled', { errorCode: 'HUA_TASK_CANCELLED' })
         return
       }
       if (poll?.status === 'failed') {
@@ -1030,8 +1060,9 @@ export class GenTasksService implements GenTasks {
         const media = await this.#importOutput(output, signal)
         signal.throwIfAborted()
         if (!media || (output.bytes !== undefined && output.bytes !== media.bytes)
-          || (output.mimeType !== undefined && output.mimeType !== media.mime)) throw new GenTaskError('HUA_TASK_DOWNLOAD_FAILED')
-        resources.push({ role: 'output', slot: 'default', mediaId: media.id, ordinal })
+          || (output.mimeType !== undefined && output.mimeType !== media.mime)
+          || (output.sha256 !== undefined && output.sha256 !== media.sha256)) throw new GenTaskError('HUA_TASK_DOWNLOAD_FAILED')
+        resources.push({ role: 'output', slot: output.slot ?? 'default', mediaId: media.id, ordinal })
       }
       const now = this.#now()
       this.dependencies.database.transaction(db => {
@@ -1502,6 +1533,8 @@ function readOutputs(value: unknown): readonly ProviderOutput[] {
     return {
       ...(typeof output.url === 'string' ? { url: output.url } : {}),
       ...(typeof output.mediaObjectId === 'string' ? { mediaObjectId: output.mediaObjectId } : {}),
+      ...(typeof output.slot === 'string' ? { slot: output.slot } : {}),
+      ...(typeof output.sha256 === 'string' ? { sha256: output.sha256 } : {}),
       ...(typeof output.expiresAt === 'number' ? { expiresAt: output.expiresAt } : {}),
       ...(typeof output.bytes === 'number' ? { bytes: output.bytes } : {}),
       ...(typeof output.mimeType === 'string' ? { mimeType: output.mimeType } : {}),

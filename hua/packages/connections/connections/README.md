@@ -29,7 +29,9 @@ BYOK 与 cloud 是互斥来源。一次选择只返回请求来源的候选，�
 - 冷却到期后，下一次匹配的 `select()` 优先选出该连接，进入 `half_open`。只有这一次请求可探测该连接。`candidates()` 仅预览候选，不占用探测机会。
 - 探测成功后恢复 `healthy` 并清零计数，失败则立即回到 `open` 并重新冷却。未发送请求而释放探测时回到可立即重试的 `open`。若调用方漏报探测结果，连接会停留在 `half_open`，后续请求无法选中它。
 
-仅当健康状态改变时，插件才发出 `hua/generation/connection-health` 事件。载荷只含连接 ID `connectionId`、新状态 `state` 和失败时的错误码 `errorCode`。
+仅当健康状态改变时，插件才发出 `hua/generation/connection-health` 事件。载荷只含连接 ID `connectionId`、新状态 `state` 和失败时的错误码 `errorCode`。当四类能力的 BYOK/cloud 来源保存成功且值实际改变时，插件发出 `hua/connections/source-changed` 事件（重复设置同一来源无副作用、不发事件）。
+
+只读 cloud 连接由 Host 按可信环境与已验签模型目录通过 `createCloudConnectionInput` 构造（无 `secretRef`，M4 支持 `llm`、`image`、`video`，`audio` 暂不可用）。Remote 设置接口拒绝用户新建、修改或删除 `cloud` 连接，SQLite `hua_connections` 表也不持久化或还原任意 `cloud` 地址。测试可用 `FakeConnectionsService` 在内存中验证来源切换与严格同源路由。
 
 ## 边界
 

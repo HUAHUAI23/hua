@@ -22,7 +22,7 @@ Agent 任务在创建时保存草稿、完整校验结果、估价和计费来�
 
 Host 启动时扫描 queued、submitting、running 和 downloading 任务。每条重新纳入调度的任务发出一次 `hua/task/recovered(id, status)`，参数为任务 ID 和对账前的状态。调用方可在取消事务中用 `ctx.genTasks.blockSubmission(db, idempotencyKey)` 禁止新提交，提交事务后仍需调用 `cancel` 处理活跃任务。恢复或首次调度时，已禁止提交的 queued 任务直接进入 cancelled，其余 queued 任务进入提交检查。running 沿用原轮询时间和期限，downloading 直接复用保存的结果。地址过期时记录 `HUA_TASK_RESULT_EXPIRED` 并停止下载。
 
-submitting 只通过调用方可选的 `queryByToken(task, context)` 查询原回执。调用方使用 `context.submissionToken` 做只读查询，返回原 `ProviderStart` 或 `undefined`。不支持查询、查不到回执或查询失败时，任务进入 unknown 并记录 `HUA_TASK_SUBMISSION_UNKNOWN`。只有用户明确确认 `retry(id, { confirmUnknown: true })` 才会再次提交。
+submitting 只通过调用方可选的 `queryByToken(task, context)` 查询原回执。调用方使用 `context.submissionToken` 做只读查询，返回原 `ProviderStart`（含 `running`、`succeeded`、`cancelled`、`failed`）或 `undefined`。不支持查询、查不到回执或查询失败时，任务进入 unknown 并记录 `HUA_TASK_SUBMISSION_UNKNOWN`。只有用户明确确认 `retry(id, { confirmUnknown: true })` 才会再次提交。轮询或回执返回 `cancelled` 时直接将任务结算为 `cancelled`（`HUA_TASK_CANCELLED`），不把已取消当作生成失败；下载时同时校验可选的 `bytes`、`mimeType` 与 `sha256`，保留输出 `slot`。云端任务重启对账契约与可控内存协调器由 `reconcileCloudSubmittingTask`、`deriveCloudTaskDisplayPhase` 和 `FakeCloudTaskRecovery` 提供。
 
 Host 通过 ctx.generationRouteResolver 解析每次操作的凭据，任务库只记录连接 ID 和来源。恢复时按原 ID、来源和能力查找连接，禁止重新选路。路由返回的连接 ID、来源、格式及可选的 `baseUrl` 必须与连接快照一致，否则在请求发出前停止该操作。
 

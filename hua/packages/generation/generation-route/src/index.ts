@@ -1,11 +1,35 @@
-/** Host-only resolution of a pinned generation connection and its authenticated transport. */
+/** Host-only resolution of a pinned BYOK or Hua Cloud generation connection and its restricted transport. */
 
 import type { Context } from '@deepseek-ai/cordis'
 import { credentialRef, type CredentialProvider } from '@deepseek-ai/dsh-credentials'
-import type { ConnectionRecord, ConnectionsService } from '@hua/connections'
+import {
+  AccountError,
+  type AccountBinding,
+  type CloudAccess,
+  type CloudMediaInputRequestBody,
+  type CloudMediaTaskRequestBody,
+  type CloudOperation,
+} from '@hua/account'
+import { HUA_CLOUD_CONNECTION_FORMAT, type ConnectionRecord, type ConnectionsService } from '@hua/connections'
 import { GenerationError, type ConnectionRoute } from '@hua/generation'
 import type { GenTaskId } from '@hua/ids'
 import { createHttpTransport, type HttpTransport } from '@hua/provider-callers'
+
+/** Cloud account and environment pinned on a task at creation time. */
+export interface PinnedCloudTaskBinding {
+  readonly accountId: string
+  readonly environment: string
+}
+
+/** Optional cloud gateway configuration supplied to {@link createGenerationRouteResolver}. */
+export interface CloudGenerationRouteOptions {
+  readonly account: CloudAccess
+  readonly trustedGatewayOrigin: string
+  /** Optional HTTPS object-storage origins permitted for presigned input PUT uploads without auth headers. */
+  readonly trustedUploadOrigins?: readonly string[]
+  /** Optional transport used exclusively for presigned PUT uploads when `trustedUploadOrigins` matches. */
+  readonly uploadTransport?: HttpTransport
+}
 
 /** Resolves one operation without selecting another connection or reading ambient secrets. */
 export interface GenerationRouteResolver {
@@ -14,11 +38,18 @@ export interface GenerationRouteResolver {
    * @param taskId - Local task that owns the operation.
    * @param submissionToken - Stable token for this submission attempt.
    * @param signal - Cancels credential lookup and all requests through the route.
+   * @param cloudBinding - Account and environment persisted on the task when `connection.source === 'cloud'`.
    * @returns An operation-scoped route for GEN. Never persist, log or reuse it.
    * @throws GenerationError with HUA_GEN_CONNECTION_MISSING for stale bindings or unavailable keychain credentials.
    * @throws The abort reason when the operation or provider is cancelled.
    */
-  resolve(connection: ConnectionRecord, taskId: GenTaskId, submissionToken: string, signal: AbortSignal): Promise<ConnectionRoute>
+  resolve(
+    connection: ConnectionRecord,
+    taskId: GenTaskId,
+    submissionToken: string,
+    signal: AbortSignal,
+    cloudBinding?: PinnedCloudTaskBinding,
+  ): Promise<ConnectionRoute>
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -47,7 +78,7 @@ export function apply(ctx: Context): void {
 }
 
 function unavailable(): GenerationError {
-  return new GenerationError('The bound BYOK connection or its keychain credential is unavailable', 'HUA_GEN_CONNECTION_MISSING')
+  return new GenerationError('The bound generation connection or its credential is unavailable', 'HUA_GEN_CONNECTION_MISSING')
 }
 
 function checkBinding(connections: Pick<ConnectionsService, 'list'>, snapshot: ConnectionRecord): void {
@@ -55,6 +86,11 @@ function checkBinding(connections: Pick<ConnectionsService, 'list'>, snapshot: C
   if (!current?.enabled || current.source !== snapshot.source || current.format !== snapshot.format
     || current.upstream !== snapshot.upstream || current.baseUrl !== snapshot.baseUrl
     || current.secretRef !== snapshot.secretRef) throw unavailable()
+}
+
+function isAllowedGatewayUrl(url: URL): boolean {
+  const loopback = url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+  return (url.protocol === 'https:' || loopback) && !url.username && !url.password && !url.search && !url.hash
 }
 
 async function readKey(credentials: Pick<CredentialProvider, 'resolve'>, ref: string, signal: AbortSignal): Promise<string> {
@@ -76,12 +112,128 @@ async function readKey(credentials: Pick<CredentialProvider, 'resolve'>, ref: st
   }
 }
 
+async function parseGatewayMediaOperation(request: Request, method: string, pathname: string): Promise<CloudOperation> {
+  if (method === 'POST' && pathname === '/v1/media/inputs') {
+    const body = await request.json().catch(() => { throw unavailable() }) as CloudMediaInputRequestBody
+    return { name: 'prepareMediaInput', body }
+  }
+  if (method === 'POST' && pathname === '/v1/media/tasks') {
+    const idempotencyKey = request.headers.get('Idempotency-Key')
+    if (!idempotencyKey) throw unavailable()
+    const body = await request.json().catch(() => { throw unavailable() }) as CloudMediaTaskRequestBody
+    return { name: 'submitMediaTask', idempotencyKey, body }
+  }
+  const byKey = method === 'GET' ? /^\/v1\/media\/tasks\/by-key\/([^/]+)$/.exec(pathname) : null
+  if (byKey?.[1]) {
+    return { name: 'getMediaTaskByKey', clientTaskId: decodeURIComponent(byKey[1]) }
+  }
+  const cancelMatch = method === 'POST' ? /^\/v1\/media\/tasks\/([^/]+)\/cancel$/.exec(pathname) : null
+  if (cancelMatch?.[1]) {
+    return { name: 'cancelMediaTask', taskId: decodeURIComponent(cancelMatch[1]) }
+  }
+  const pollMatch = method === 'GET' ? /^\/v1\/media\/tasks\/([^/]+)$/.exec(pathname) : null
+  if (pollMatch?.[1]) {
+    return { name: 'getMediaTask', taskId: decodeURIComponent(pollMatch[1]) }
+  }
+  throw unavailable()
+}
+
+function resolveActiveCloudBinding(account: CloudAccess, pinned: PinnedCloudTaskBinding): AccountBinding {
+  const active = account.current()
+  if (!active || String(active.accountId) !== pinned.accountId || active.environment !== pinned.environment) {
+    throw unavailable()
+  }
+  return active
+}
+
+function resolveCloudRoute(
+  connections: Pick<ConnectionsService, 'list'>,
+  snapshot: ConnectionRecord,
+  taskId: GenTaskId,
+  submissionToken: string,
+  operation: AbortSignal,
+  cloud: CloudGenerationRouteOptions | undefined,
+  pinned: PinnedCloudTaskBinding | undefined,
+): ConnectionRoute {
+  if (!cloud || !pinned || (snapshot.kind !== 'image' && snapshot.kind !== 'video')
+    || !snapshot.enabled || snapshot.secretRef !== undefined || snapshot.format !== HUA_CLOUD_CONNECTION_FORMAT) {
+    throw unavailable()
+  }
+  checkBinding(connections, snapshot)
+  let base: URL
+  let trusted: URL
+  try {
+    base = new URL(snapshot.baseUrl)
+    trusted = new URL(cloud.trustedGatewayOrigin)
+  } catch {
+    throw unavailable()
+  }
+  if (!isAllowedGatewayUrl(base) || !isAllowedGatewayUrl(trusted) || base.origin !== trusted.origin) {
+    throw unavailable()
+  }
+  const allowedUploads = new Set<string>()
+  for (const rawOrigin of cloud.trustedUploadOrigins ?? []) {
+    const uploadUrl = new URL(rawOrigin)
+    if (uploadUrl.protocol !== 'https:' || uploadUrl.username || uploadUrl.password || uploadUrl.search || uploadUrl.hash) {
+      throw unavailable()
+    }
+    allowedUploads.add(uploadUrl.origin)
+  }
+  const activeBinding = resolveActiveCloudBinding(cloud.account, pinned)
+  return {
+    connectionId: snapshot.id,
+    source: 'cloud',
+    format: snapshot.format,
+    baseUrl: snapshot.baseUrl,
+    taskId,
+    submissionToken,
+    cloudAccountId: pinned.accountId,
+    cloudEnvironment: pinned.environment,
+    signal: operation,
+    transport: {
+      async request(input, init) {
+        operation.throwIfAborted()
+        const request = new Request(input, { ...init, redirect: 'error' })
+        const requestSignal = AbortSignal.any([operation, request.signal])
+        requestSignal.throwIfAborted()
+        checkBinding(connections, snapshot)
+        const currentBinding = resolveActiveCloudBinding(cloud.account, pinned)
+        if (currentBinding !== activeBinding) throw unavailable()
+        const target = new URL(request.url)
+        if (target.origin === trusted.origin && !target.username && !target.password) {
+          const cloudOp = await parseGatewayMediaOperation(request, request.method.toUpperCase(), target.pathname)
+          try {
+            return await cloud.account.request(currentBinding, cloudOp, requestSignal)
+          } catch (error) {
+            if (error instanceof AccountError && error.code === 'HUA_ACCOUNT_PROTOCOL_ERROR') {
+              throw unavailable()
+            }
+            throw error
+          }
+        }
+        if (request.method.toUpperCase() === 'PUT' && allowedUploads.has(target.origin)
+          && !target.username && !target.password && cloud.uploadTransport) {
+          request.headers.delete('Authorization')
+          request.headers.delete('Cookie')
+          const response = await cloud.uploadTransport.request(request, { signal: requestSignal, redirect: 'error' })
+          if (response.redirected || [301, 302, 303, 307, 308].includes(response.status)) {
+            throw unavailable()
+          }
+          return response
+        }
+        throw unavailable()
+      },
+    },
+  }
+}
+
 /**
- * Create a BYOK resolver with no shared credential cache.
+ * Create a source-isolated route resolver supporting BYOK keychain routes and optional pinned Hua Cloud routes.
  * @param connections - Live connection registry for checking the pinned snapshot.
- * @param credentials - Host credential service, accepting only keychain results.
- * @param transport - HTTP implementation supplied by the Host or a test.
+ * @param credentials - Host credential service, accepting only keychain results for BYOK.
+ * @param transport - HTTP implementation supplied by the Host or a test for BYOK requests.
  * @param lifetime - Aborted when the provider is unloaded.
+ * @param cloud - Optional Host account and trusted gateway configuration for `source === 'cloud'` tasks.
  * @returns The resolver for this Host instance.
  */
 export function createGenerationRouteResolver(
@@ -89,12 +241,16 @@ export function createGenerationRouteResolver(
   credentials: Pick<CredentialProvider, 'resolve'>,
   transport: HttpTransport,
   lifetime: AbortSignal,
+  cloud?: CloudGenerationRouteOptions,
 ): GenerationRouteResolver {
   return {
-    async resolve(connection, taskId, submissionToken, signal) {
+    async resolve(connection, taskId, submissionToken, signal, cloudBinding) {
       const operation = AbortSignal.any([signal, lifetime])
       operation.throwIfAborted()
       const snapshot = { ...connection }
+      if (snapshot.source === 'cloud') {
+        return resolveCloudRoute(connections, snapshot, taskId, submissionToken, operation, cloud, cloudBinding)
+      }
       if (snapshot.source !== 'byok' || snapshot.kind === 'llm' || !snapshot.enabled || !snapshot.secretRef) throw unavailable()
       checkBinding(connections, snapshot)
       const base = new URL(snapshot.baseUrl)
@@ -124,4 +280,39 @@ export function createGenerationRouteResolver(
       }
     },
   }
+}
+
+/**
+ * Create an in-memory cloud-capable route resolver fake that never touches OS credentials or real sockets.
+ * @param options - Live connection list, fake cloud access, trusted gateway origin, and optional upload handler.
+ * @returns Controllable {@link GenerationRouteResolver} for contract and recovery tests.
+ */
+export function createFakeCloudGenerationRouteResolver(options: {
+  readonly connections: Pick<ConnectionsService, 'list'>
+  readonly account: CloudAccess
+  readonly trustedGatewayOrigin: string
+  readonly trustedUploadOrigins?: readonly string[]
+  readonly uploadTransport?: HttpTransport
+  readonly byokCredentials?: Pick<CredentialProvider, 'resolve'>
+  readonly byokTransport?: HttpTransport
+  readonly lifetime?: AbortSignal
+}): GenerationRouteResolver {
+  const noCredentials: Pick<CredentialProvider, 'resolve'> = options.byokCredentials ?? {
+    resolve: () => Promise.resolve(undefined),
+  }
+  const noByokTransport: HttpTransport = options.byokTransport ?? {
+    request: () => Promise.reject(new GenerationError('Unexpected BYOK call in cloud fake', 'HUA_GEN_UNSUPPORTED')),
+  }
+  return createGenerationRouteResolver(
+    options.connections,
+    noCredentials,
+    noByokTransport,
+    options.lifetime ?? new AbortController().signal,
+    {
+      account: options.account,
+      trustedGatewayOrigin: options.trustedGatewayOrigin,
+      ...(options.trustedUploadOrigins === undefined ? {} : { trustedUploadOrigins: options.trustedUploadOrigins }),
+      ...(options.uploadTransport === undefined ? {} : { uploadTransport: options.uploadTransport }),
+    },
+  )
 }

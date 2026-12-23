@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "@deepseek-ai/dsh-credentials": "workspace:^",
+    "@hua/account": "workspace:~",
     "@hua/connections": "workspace:~",
     "@hua/generation": "workspace:~",
     "@hua/ids": "workspace:~",

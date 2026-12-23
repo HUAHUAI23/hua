@@ -12,7 +12,18 @@ import type {} from '@hua/db'
 import { z } from 'zod'
 import { LlmRoutes } from './llm.ts'
 import { testConnection, type ConnectionTestResult } from './probe.ts'
+import type { ConnectionSourceChangedEvent } from './cloud.ts'
 
+export {
+  CLOUD_SUPPORTED_KINDS,
+  createCloudConnectionInput,
+  FakeConnectionsService,
+  HUA_CLOUD_CONNECTION_FORMAT,
+  type CloudSupportedKind,
+  type ConnectionSourceChangedEvent,
+  type FakeConnectionsOptions,
+  type TrustedCloudConnectionOptions,
+} from './cloud.ts'
 export type { ConnectionTestResult } from './probe.ts'
 
 /** Circuit breaker settings and deadline for a manual connection test. */
@@ -408,6 +419,12 @@ declare module '@deepseek-ai/cordis' {
      * @param event Connection identity, new state and optional generation error code.
      */
     'hua/generation/connection-health'(event: ConnectionHealthEvent): void
+    /**
+     * One capability's selected billing source changed after durable persistence.
+     * @mode emit
+     * @param event Capability kind and newly persisted source (`byok` or `cloud`).
+     */
+    'hua/connections/source-changed'(event: ConnectionSourceChangedEvent): void
   }
 }
 
@@ -443,8 +460,14 @@ export class ConnectionsRemoteController extends TypertRemoteService {
   @Remote('upsert')
   async upsert(input: z.input<typeof ConnectionSettingsInputSchema>): Promise<ConnectionSettingsView> {
     const parsed = ConnectionSettingsInputSchema.parse(input)
+    if (parsed.source === 'cloud') {
+      throw new GenerationError('Cloud connections are read-only and managed by the Host', 'HUA_GEN_INVALID_CONFIG')
+    }
     const id = parsed.id ?? newConnectionId()
     const existing = this.ctx.connections.list().find(record => record.id === id)
+    if (existing?.source === 'cloud') {
+      throw new GenerationError('Cloud connections are read-only and managed by the Host', 'HUA_GEN_INVALID_CONFIG')
+    }
     let secretRef: string | undefined
     if (parsed.source === 'byok') {
       if (parsed.secret !== undefined) {
@@ -483,7 +506,7 @@ export class ConnectionsRemoteController extends TypertRemoteService {
       }
       throw error
     }
-    if (existing?.secretRef && (parsed.source === 'cloud' || (parsed.secret !== undefined && secretRef !== existing.secretRef))) {
+    if (existing?.secretRef && parsed.secret !== undefined && secretRef !== existing.secretRef) {
       await this.ctx.credentials.unset(credentialRef(existing.secretRef))
     }
     const { secretRef: _secretRef, ...safe } = record
@@ -503,6 +526,9 @@ export class ConnectionsRemoteController extends TypertRemoteService {
   async removeConnection(id: string): Promise<void> {
     const connectionId = ConnectionIdSchema.parse(id)
     const record = this.ctx.connections.list().find(item => item.id === connectionId)
+    if (record?.source === 'cloud') {
+      throw new GenerationError('Cloud connections are read-only and managed by the Host', 'HUA_GEN_INVALID_CONFIG')
+    }
     this.ctx.connections.remove(connectionId)
     if (record?.secretRef) await this.ctx.credentials.unset(credentialRef(record.secretRef))
   }
@@ -580,8 +606,11 @@ export function apply(ctx: Context, config?: Config): void {
     event => { ctx.emit('hua/generation/connection-health', event) },
     (id, record) => {
       ctx.huaDb.transaction(db => {
-        if (record) db.run('INSERT INTO hua_connections (id, record_json) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET record_json=excluded.record_json', [id, JSON.stringify(record)])
-        else db.run('DELETE FROM hua_connections WHERE id = ?', [id])
+        if (record && record.source === 'byok') {
+          db.run('INSERT INTO hua_connections (id, record_json) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET record_json=excluded.record_json', [id, JSON.stringify(record)])
+        } else {
+          db.run('DELETE FROM hua_connections WHERE id = ?', [id])
+        }
         routes.update(sourceFor('llm'), id, record)
       })
       probes.get(id)?.abort()
@@ -594,7 +623,7 @@ export function apply(ctx: Context, config?: Config): void {
   )
   for (const row of ctx.huaDb.read(db => db.all('SELECT record_json FROM hua_connections ORDER BY id'))) {
     const saved = ConnectionRecordSchema.parse(JSON.parse(String(row.record_json)))
-    selector.register(saved)
+    if (saved.source === 'byok') selector.register(saved)
   }
   ctx.inject(['piAiProviders', 'credentials'], child => {
     child.effect(() => routes.bind(child.piAiProviders, selector.list('llm'), sourceFor('llm')), 'hua-connections.llm')
@@ -633,7 +662,9 @@ export function apply(ctx: Context, config?: Config): void {
       return source
     },
     setSourceFor(kind, source) {
-      const restoreByok = kind === 'llm' && source === 'byok' && sourceFor('llm') === 'cloud'
+      const previous = sourceFor(kind)
+      if (previous === source) return
+      const restoreByok = kind === 'llm' && source === 'byok' && previous === 'cloud'
       try {
         ctx.huaDb.transaction(db => {
           db.run('INSERT INTO hua_connection_sources (kind, source) VALUES (?, ?) ON CONFLICT(kind) DO UPDATE SET source=excluded.source', [kind, source])
@@ -645,6 +676,7 @@ export function apply(ctx: Context, config?: Config): void {
       }
       sourceSelection.set(kind, source)
       if (kind === 'llm' && source === 'cloud') routes.clear()
+      ctx.emit('hua/connections/source-changed', { kind, source })
     },
     select: request => selector.select(request),
   }

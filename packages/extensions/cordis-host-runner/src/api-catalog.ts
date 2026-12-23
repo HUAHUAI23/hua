@@ -6556,6 +6556,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'event', description: '操作类型、业务引用与冻结或结算状态。' }],
   },
   {
+    name: 'hua/connections/source-changed',
+    mode: 'emit',
+    signature: '\'hua/connections/source-changed\'(event: ConnectionSourceChangedEvent): void',
+    summary: 'One capability\'s selected billing source changed after durable persistence.',
+    description: 'One capability\'s selected billing source changed after durable persistence.',
+    parameters: [{ name: 'event', description: 'Capability kind and newly persisted source (`byok` or `cloud`).' }],
+  },
+  {
     name: 'hua/documents/updated',
     mode: 'emit',
     signature: '\'hua/documents/updated\'(version: import(\'./contract.ts\').DocumentVersion): void',

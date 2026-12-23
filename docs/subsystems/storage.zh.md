@@ -363,6 +363,23 @@ Source: [`hua/packages/content/chains/src/jobs.ts`](../../hua/packages/content/c
 
 Source: [`hua/packages/account/entitlement/src/index.ts`](../../hua/packages/account/entitlement/src/index.ts)
 
+<a id="huaconnectionssource-changed--emit"></a>
+
+#### `hua/connections/source-changed` — emit
+
+One capability's selected billing source changed after durable persistence.
+
+```ts cordis-catalog
+/**
+ * One capability's selected billing source changed after durable persistence.
+ * @mode emit
+ * @param event Capability kind and newly persisted source (`byok` or `cloud`).
+ */
+'hua/connections/source-changed'(event: ConnectionSourceChangedEvent): void
+```
+
+Source: [`hua/packages/connections/connections/src/index.ts`](../../hua/packages/connections/connections/src/index.ts)
+
 <a id="huadocumentsupdated--emit"></a>
 
 #### `hua/documents/updated` — emit

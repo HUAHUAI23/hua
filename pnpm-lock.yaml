@@ -4423,6 +4423,9 @@ importers:
       '@deepseek-ai/dsh-credentials':
         specifier: workspace:^
         version: link:../../../../packages/credentials/credentials
+      '@hua/account':
+        specifier: workspace:~
+        version: link:../../account/account
       '@hua/connections':
         specifier: workspace:~
         version: link:../../connections/connections

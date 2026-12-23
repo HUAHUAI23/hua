@@ -288,6 +288,10 @@ export interface ConnectionRoute {
   readonly source: ConnectionSource
   readonly format: ApiFormat
   readonly transport: HttpTransport
+  /** Pinned cloud account identity when `source === 'cloud'`. */
+  readonly cloudAccountId?: string
+  /** Pinned cloud environment origin when `source === 'cloud'`. */
+  readonly cloudEnvironment?: string
   /** Cancels this submission without changing the persisted task. */
   readonly signal?: AbortSignal
 }
@@ -499,6 +503,8 @@ export class HuaGenerationService implements GenerationService {
       ...(route.signal === undefined ? {} : { signal: route.signal }),
       ...(route.taskId === undefined ? {} : { taskId: route.taskId }),
       ...(route.baseUrl === undefined ? {} : { baseUrl: route.baseUrl }),
+      ...(route.cloudAccountId === undefined ? {} : { cloudAccountId: route.cloudAccountId }),
+      ...(route.cloudEnvironment === undefined ? {} : { cloudEnvironment: route.cloudEnvironment }),
     }
     try {
       return Promise.resolve(caller.start(parsed, context)).catch(normalizeCallerError)
