@@ -414,6 +414,13 @@ export function apply(ctx) {
           }))
           return
         }
+        if (request.headers.authorization === `Bearer ${value}` && request.method === 'POST' && request.url === '/prepare-episode') {
+          const { prepareEpisode } = await import('./playbook-plugin.mjs')
+          const { canvasId = ctx.canvas.list()[0]?.id } = await readJsonBody(request)
+          const episode = prepareEpisode(ctx, canvasId)
+          response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(episode))
+          return
+        }
         response.writeHead(404).end()
       })().catch(error => {
         if (!response.destroyed && !response.writableEnded) {
