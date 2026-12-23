@@ -31,7 +31,7 @@ DEFAULT_MODELS = {
 def model_config(text=None):
     """解析 models.conf，返回各池按强度选用的 (模型, 思考强度) 与保留额度百分比。
 
-    每行为「池 任务强度 模型 [思考强度]」或「reserve 池 百分比」。agy 的思考强度写在模型标识里，不填第四列。
+    每行为「池 任务强度 模型 [思考强度]」或「reserve 池 5小时窗口百分比 每周百分比」。agy 的思考强度写在模型标识里，不填第四列。
     """
     if text is None:
         text = MODELS.read_text() if MODELS.exists() else ""
@@ -40,8 +40,8 @@ def model_config(text=None):
         parts = line.partition("#")[0].split()
         if not parts:
             continue
-        if parts[0] == "reserve" and len(parts) == 3 and parts[1] in METERED and parts[2].isdigit():
-            reserve[parts[1]] = int(parts[2])
+        if parts[0] == "reserve" and len(parts) == 4 and parts[1] in METERED and all(p.isdigit() for p in parts[2:]):
+            reserve[parts[1]] = (int(parts[2]), int(parts[3]))
         elif (parts[0] in METERED and len(parts) == (4 if parts[0] == "claude" else 3)
               and parts[1] in EFFORTS):
             models[parts[0], parts[1]] = (parts[2], parts[3] if len(parts) == 4 else None)

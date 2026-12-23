@@ -20,7 +20,7 @@ M1 范围包含节点变更卡、生图任务/结果卡和定位到画布。批�
 
 | schema | 生产工具 | 用途 |
 |---|---|---|
-| `hua.canvas.nodes-added.v1` | `canvas_add_nodes` | 新增节点和导航目标 |
+| `hua.canvas.nodes-added.v1` | `canvas_add_nodes` | 新增节点和导航目标，带分集归属时另含所在分区 |
 | `hua.canvas.node-updated.v1` | `canvas_update_node` | 修改字段和导航目标 |
 | `hua.generate-image.v1` | `generate_image` | 生成任务、状态和媒体结果 |
 | `hua.canvas.read.v1` | `canvas_read` | 读取范围和节点导航 |

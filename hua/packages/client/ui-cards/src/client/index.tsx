@@ -244,6 +244,7 @@ function CanvasCard({ meta, title, t, actions, callId }: CardProps) {
       {agent}</header>
     {added ? meta.nodes.map(node => row(node.id, node.title, t(node.type === 'text' ? 'textNode' : node.type)))
       : row(meta.nodeId, title || meta.nodeId, meta.fields.map(field => t(field)).join(' · '))}
+    {added && meta.sectionNodeId && row(meta.sectionNodeId, t('episodeSection'), t('sectionHint'))}
     {failure}
     <CallHistory canvasId={meta.canvasId} callId={callId} t={t} actions={actions} />
   </section>

@@ -678,6 +678,7 @@ describe('Surface managed section UI, breadcrumb, Escape, pinned mode & run-sect
         <Surface
           canvasId={canvasId}
           sectionFocus={{ sectionNodeId: targetAssetsId, pinned: true }}
+          renderSlot={(name, owner) => <output data-testid="stage">{JSON.stringify([name, owner])}</output>}
           actions={actions}
           images={{
             models: async () => [],
@@ -694,6 +695,8 @@ describe('Surface managed section UI, breadcrumb, Escape, pinned mode & run-sect
     })
     // Outside section is hidden.
     expect(container.querySelector(`.react-flow__node[data-id="${shotsId}"]`)).toBeNull()
+    // The host that pinned the section supplies its own way out.
+    expect(container.querySelector('[data-testid="stage"]')?.textContent).toBe(JSON.stringify(['hua.canvas.stage', { canvasId, sectionNodeId: targetAssetsId }]))
     // Breadcrumb is NOT rendered in pinned mode.
     expect(container.querySelector('[data-canvas-section-breadcrumb="true"]')).toBeNull()
 

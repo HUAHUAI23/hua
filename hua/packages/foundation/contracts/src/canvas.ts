@@ -107,10 +107,16 @@ const uploadNode = z.strictObject({
   nodeType: z.literal('local_upload'), title: NodeTitleSchema, media: LocalUploadMediaSchema.optional(),
 })
 const flowGroup = z.strictObject({ nodeType: z.literal('flow_group'), title: NodeTitleSchema })
-/** PLY 以作品和从 1 开始的集号定位分集。全剧稿没有托管分区。 */
+/** PLY 以作品和从 1 开始的集号定位分集。全剧稿没有分集归属。 */
+export const EpisodeIdSchema = z.strictObject({ scriptId: ScriptIdSchema, episode: z.int().positive() })
+
+/** 产出所属的一集。 */
+export type EpisodeId = z.infer<typeof EpisodeIdSchema>
+
+/** 每集各有一个资产分区和一个分镜视频分区。 */
 export const CanvasSectionSchema = z.strictObject({
   kind: z.enum(['episode_assets', 'episode_shots']),
-  episodeId: z.strictObject({ scriptId: ScriptIdSchema, episode: z.int().positive() }),
+  episodeId: EpisodeIdSchema,
 })
 
 /** 同一画布内按分区种类和分集定位托管组。 */

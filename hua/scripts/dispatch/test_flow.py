@@ -37,7 +37,7 @@ echo '{"type":"turn.completed","usage":{"input_tokens":23,"output_tokens":7}}'
 touch "$HOME/pr"
 ''')
             script(home / "agy", r'''
-if [[ "$1" == usage ]]; then echo "Gemini Models 90%"; exit 0; fi
+if [[ "$1" == usage ]]; then printf "Gemini Models Weekly 90%%\\nGemini Models Five Hour 90%%\\n"; exit 0; fi
 echo '{"event":"init","conversation_id":"review-session","init":{"model":"test"}}'
 echo '{"event":"step_update","step_update":{"tool_name":"git","tool_info":{"parameters":{"CommandLine":"git diff"}}}}'
 echo '{"event":"result","result":{"status":"SUCCESS","usage":{"total_tokens":5}}}'

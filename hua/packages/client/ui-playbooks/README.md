@@ -23,7 +23,14 @@
 - `reference/mina/apps/web/src/features/screenwriting/components/method-editor-ui.tsx`：方法编辑弹窗保留标题和发布操作，正文独立滚动。
 - `reference/mina/apps/web/src/features/screenwriting/components/StepSequenceEditor.tsx`：步骤增删、上下移及首尾禁用。阶段也可拖动标题调序。第一个逐集步骤决定后续批次的起点。删除和调序保留失效引用，发布时聚焦首个问题。通过 Host 发布独立快照，已有作品继续绑定原快照。
 - `reference/mina/apps/web/src/features/screenwriting/components/StepRail.tsx`：当前步骤标记与抽屉展开时滚动定位。
+- `reference/mina/apps/web/src/features/series-studio/components/episode/EpisodePage.tsx` 与 `domain/episode-stage.ts`：分集的资产与分镜视频阶段各对应一个托管分区，进入阶段时找到或创建分区并固定聚焦。hua 的一张画布可容纳多集，因此分区标题带集号，阶段切换放在画布左上角。
 - `reference/mina/apps/web/src/features/screenwriting/components/ScriptHistoryReader.tsx`：切换版本时重置正文滚动位置、保留换行、读取失败时重试。
+
+## 分集阶段
+
+定位到某一集时，作品详情顶栏提供「本集资产」和「本集分镜视频」。点击后以 `canvas.edit` 的 `ensure_section` 找到或创建该集的托管分区，再以 `hua/canvas/navigate` 的 `pinned` 打开画布并固定在分区内。重复点击打开同一分区，已有标题不改。
+
+固定期间，本包通过 `hua.canvas.stage` 插槽在画布左上角显示阶段栏，可切换阶段，或返回工作台中原来的阶段、步骤和集号。只有从工作台打开的分区显示阶段栏。离开画布面板后解除固定。
 
 ## 分集与版本
 

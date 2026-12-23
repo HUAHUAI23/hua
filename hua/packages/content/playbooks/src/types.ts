@@ -1,6 +1,7 @@
 /** 工作台的不可变方法、作品进度、单步授权和稿件历史。 */
 import type { Branded } from '@deepseek-ai/dsh-brand'
 import type { ChainErrorCode, ChainRequest, ChainRun, DocumentTarget, PlaybookRunId } from '@hua/chains'
+import type { ScriptId as ContractScriptId } from '@hua/contracts'
 import type { BasisRef, DocumentScope } from '@hua/documents'
 import type { CostEstimate } from '@hua/generation'
 import type { PlaybookErrorCode, PlaybookErrorDetails } from './errors.ts'
@@ -9,8 +10,8 @@ export type { PlaybookErrorCode, PlaybookErrorDetails }
 
 /** 一次方法发布的快照标识。 */
 export type MethodId = Branded<'HuaMethodId'>
-/** 作品标识。 */
-export type ScriptId = Branded<'HuaScriptId'>
+/** 作品标识，由 `@hua/contracts` 声明。Remote 类型必须从本子路径导出，因此这里保留别名。 */
+export type ScriptId = ContractScriptId
 /** 阶段改名或调序后保留的标识。 */
 export type StageId = Branded<'HuaStageId'>
 /** 步骤在方法内的稳定标识。 */

@@ -25,6 +25,10 @@ class BranchAffinity(unittest.TestCase):
             mock = patch.object(controller, name)
             mock.start()
             self.addCleanup(mock.stop)
+        # 不读取本机正在使用的 models.conf。
+        config = patch.object(controller, "model_config", return_value=({}, {}))
+        config.start()
+        self.addCleanup(config.stop)
         (controller.STATE / "reset-codex").exists.return_value = False
         controller.read.return_value = {"codex": {}}
         controller.limits.side_effect = lambda _: {"codex": 1}

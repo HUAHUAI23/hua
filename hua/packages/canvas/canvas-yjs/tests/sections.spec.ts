@@ -247,6 +247,12 @@ it('places remote person creations, duplicates, and pastes inside the focused se
 
   // Empty section cannot be copied on its own.
   expect(() => remote.edit(target, { op: 'copy_nodes', nodeIds: [sectionId] })).toThrow()
+  // 工作台打开阶段时按分集定位，不看标题。
+  const { scriptId, episode } = section.episodeId
+  const locate = { op: 'ensure_section', kind: section.kind, scriptId, episode, title: '第 1 集' } as const
+  expect(remote.edit(target, locate)).toEqual({ seq: read().seq, nodeId: sectionId })
+  expect(() => remote.edit(target, { ...locate, scriptId: 'script' })).toThrow('Canvas section is invalid')
+  expect(() => remote.edit(target, { ...locate, episode: 0 })).toThrow('Canvas section is invalid')
 
   // Creating text, image, and flow_group while focused attaches top-level items to the section.
   remote.edit(target, { op: 'add', title: 'Note', text: 'Inside section', sectionId })

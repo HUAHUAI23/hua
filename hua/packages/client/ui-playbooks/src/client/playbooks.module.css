@@ -70,7 +70,8 @@
   border: 1px solid var(--dsw-alias-border-l3);
 }
 
-.segmentButton {
+/* 阶段栏位于画布内，重复类名以覆盖 .canvasArea button 的边框、内边距和颜色。 */
+.segmentButton.segmentButton {
   height: 26px;
   padding: 0 10px;
   border: none;
@@ -81,7 +82,7 @@
   cursor: pointer;
 }
 
-.segmentButtonActive {
+.segmentButtonActive.segmentButtonActive {
   background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-primary);
   font-weight: 600;
@@ -572,6 +573,62 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+}
+
+.stageError {
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 12px;
+}
+
+/* 与画布分区面包屑同一位置，两者不会同时出现。 */
+.stageBar {
+  position: absolute;
+  top: 64px;
+  left: 12px;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  max-width: calc(100% - 24px);
+  min-height: 40px;
+  padding: 4px 6px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  pointer-events: auto;
+}
+
+.stageBack.stageBack {
+  flex: none;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.stageBack.stageBack:hover {
+  background: var(--dsw-alias-bg-l2);
+  color: var(--dsw-alias-label-primary);
+}
+
+.stageBar button:focus-visible {
+  outline: 2px solid var(--dsw-alias-label-primary);
+  outline-offset: -2px;
+}
+
+.stageTitle {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .detailTitle {

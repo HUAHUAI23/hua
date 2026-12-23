@@ -173,7 +173,7 @@ class Dispatch(unittest.TestCase):
                                                dict(body="/changes E2-test 修复超时"),
                                                dict(body="/approve E3-other"), dict(body="收到")])
         (self.root / "pools.conf").write_text("agy 1\n")
-        with patch("controller.run", return_value="Gemini Models 95%"):
+        with patch("controller.run", return_value="Gemini Models Weekly 95%\nGemini Models Five Hour 95%"):
             cycle()
         launched, name = self.start.call_args.args
         args = command(dict(launched, id=name, directory="checkout"))
@@ -185,10 +185,11 @@ class Dispatch(unittest.TestCase):
 
     def test_metered_pools_keep_reserve_and_pick_model_by_effort(self):
         (self.root / "pools.conf").write_text("agy 1\nclaude 1\n")
-        (self.root / "models.conf").write_text("reserve agy 40\nreserve claude 20\n")
+        (self.root / "models.conf").write_text("reserve agy 50 40\nreserve claude 20 20\n")
         for claude_used, launched in ((80, False), (79, True)):
             self.issues.return_value = [dict(number=7, labels=[dict(name="ready"), dict(name="effort/medium")], body="")]
-            output = dict(agy="Gemini Models 40%", claude=f"Current session: {claude_used}% used")
+            output = dict(agy="Gemini Models Weekly 40%\nGemini Models Five Hour 90%",
+                          claude=f"Current session: 5% used\nCurrent week (all models): {claude_used}% used")
             with patch("controller.run", side_effect=lambda *args, **kw: output.get(args[0], "")):
                 (self.root / "health.json").unlink(missing_ok=True)
                 cycle()

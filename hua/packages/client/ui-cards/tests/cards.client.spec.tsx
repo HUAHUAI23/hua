@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { Context } from '@deepseek-ai/cordis'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
-import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import type { ComponentProps } from 'react'
 import { newCanvasId, newNodeId } from '@hua/ids'
+import { ChainCard } from '../src/client/chain-card.tsx'
 import { apply, Card } from '../src/client/index.tsx'
 import { en, zh } from '../src/client/locales.ts'
 
@@ -83,6 +84,48 @@ it('queries without writing on replay and submits only the recorded call on expl
   expect(actions.redo).toHaveBeenCalledExactlyOnceWith(canvasId, 'call')
   await view.findByRole('button', { name: en.undo })
   expect(view.queryByText(en.alreadyUndone)).toBeNull()
+})
+
+it('分集节点的卡片可直接打开收纳它们的分区', async () => {
+  const { actions, canvasId, props } = fixture('zh')
+  const sectionNodeId = newNodeId()
+  props.block.meta = { ...props.block.meta, ...{ sectionNodeId } }
+  const view = render(<Card {...props as ComponentProps<typeof Card>} />)
+  const row = view.getByText(zh.episodeSection).parentElement!
+  await act(async () => { fireEvent.click(within(row).getByRole('button', { name: zh.locate })) })
+  expect(actions.locate).toHaveBeenCalledExactlyOnceWith(canvasId, sectionNodeId)
+})
+
+it('计划回执先给出分区入口，再列出逐镜节点', async () => {
+  const { canvasId, props } = fixture('zh')
+  const [runId, sectionNodeId, nodeId] = [newCanvasId(), newNodeId(), newNodeId()]
+  const locate = vi.fn(async () => true)
+  const outcome = {
+    runId, status: 'succeeded', usage: { currency: 'CNY', amount: 0 }, diagnostics: [],
+    candidate: { chain: 'shots_compile', graph: { items: [] } },
+    receipts: [{ kind: 'plan', runId, result: {
+      canvasId, seq: 2, sectionNodeId, orphanNodeIds: [],
+      items: [{ identity: { shotId: 'sh_aaaa' }, nodes: [{ key: 'video', nodeId, action: 'created' }] }],
+    } }],
+  }
+  const run = { id: runId, chain: 'shots_compile', status: 'succeeded', seq: 1, application: 'direct', progress: { completed: 1, total: 1 } }
+  const card = {
+    session: 'session', t: props.t,
+    meta: {
+      schema: 'hua.chain.read.v1', version: 1, runId, chain: 'shots_compile', status: 'succeeded', stage: 'running', application: 'direct',
+      progress: { completed: 1, total: 1 }, attempt: 1, blockedShotIds: [], receiptCount: 1, diagnosticCount: 0,
+    },
+    actions: { locate, onReset: () => () => {}, watchChain: async function* (_session: string, _id: string, signal: AbortSignal) {
+      yield { run, outcome }
+      await new Promise(resolve => { signal.addEventListener('abort', resolve, { once: true }) })
+    } },
+  }
+  const view = render(<ChainCard {...card as never as ComponentProps<typeof ChainCard>} />)
+  fireEvent.click(view.getByRole('button', { name: zh.chainLive }))
+  const entries = await view.findAllByRole('button', { name: new RegExp(`^${zh.locate}`) })
+  expect(entries.map(entry => entry.textContent.trim())).toEqual([`${zh.locate} ${zh.episodeSection}`, `${zh.locate} sh_aaaa`])
+  await act(async () => { fireEvent.click(entries[0]!) })
+  expect(locate).toHaveBeenCalledExactlyOnceWith(canvasId, sectionNodeId)
 })
 
 it('refreshes after a change and shows unavailable destinations without losing the card', async () => {
