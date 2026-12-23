@@ -346,6 +346,23 @@ Source: [`hua/packages/content/chains/src/jobs.ts`](../../hua/packages/content/c
 
 Source: [`hua/packages/content/chains/src/jobs.ts`](../../hua/packages/content/chains/src/jobs.ts)
 
+<a id="huacloudbilling-changed--emit"></a>
+
+#### `hua/cloud/billing-changed` — emit
+
+云端账务变化通知，触发当前账号合并刷新余额。
+
+```ts cordis-catalog
+/**
+ * 云端账务变化通知，触发当前账号合并刷新余额。
+ * @mode emit
+ * @param event 操作类型、业务引用与冻结或结算状态。
+ */
+'hua/cloud/billing-changed'(event: CloudBillingChangedEvent): void
+```
+
+Source: [`hua/packages/account/entitlement/src/index.ts`](../../hua/packages/account/entitlement/src/index.ts)
+
 <a id="huadocumentsupdated--emit"></a>
 
 #### `hua/documents/updated` — emit
@@ -361,6 +378,23 @@ A document version was committed, including the initial version.
 ```
 
 Source: [`hua/packages/content/documents/src/index.ts`](../../hua/packages/content/documents/src/index.ts)
+
+<a id="huaentitlementchanged--emit"></a>
+
+#### `hua/entitlement/changed` — emit
+
+权益状态、余额或失效状态发生变化。
+
+```ts cordis-catalog
+/**
+ * 权益状态、余额或失效状态发生变化。
+ * @mode emit
+ * @param view 已脱敏的最新权益快照。
+ */
+'hua/entitlement/changed'(view: EntitlementView): void
+```
+
+Source: [`hua/packages/account/entitlement/src/index.ts`](../../hua/packages/account/entitlement/src/index.ts)
 
 <a id="huagenerationcall-finished--emit"></a>
 

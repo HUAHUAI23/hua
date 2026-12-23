@@ -1,3 +1,19 @@
+/** 仅含脱敏金额字符串与同步时间戳的余额快照。 */
+export interface EntitlementBalance {
+  readonly total: string
+  readonly held: string
+  readonly available: string
+  readonly usedThisMonth: string
+  readonly asOf: number
+}
+
+/** 云端账务变化事件载荷，仅含安全标识与状态。 */
+export interface CloudBillingChangedEvent {
+  readonly operation: string
+  readonly reference: string
+  readonly status: string
+}
+
 /** 可供界面展示的只读快照。时间为 Unix 毫秒，额度和字节数为十进制整数字符串。 */
 export interface EntitlementView {
   readonly state: 'empty' | 'valid' | 'grace' | 'expired' | 'invalid'
@@ -12,13 +28,7 @@ export interface EntitlementView {
   } | null
   readonly expiresAt: number | null
   readonly graceUntil: number | null
-  readonly balance: {
-    readonly total: string
-    readonly held: string
-    readonly available: string
-    readonly usedThisMonth: string
-    readonly asOf: number
-  } | null
+  readonly balance: EntitlementBalance | null
   readonly balanceStale: boolean
   readonly error: string | null
 }

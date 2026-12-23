@@ -1689,6 +1689,9 @@ importers:
       '@hua/account':
         specifier: workspace:~
         version: link:../account
+      '@hua/contracts':
+        specifier: workspace:~
+        version: link:../../foundation/contracts
       '@hua/db':
         specifier: workspace:~
         version: link:../../foundation/db

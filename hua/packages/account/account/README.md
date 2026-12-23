@@ -12,7 +12,7 @@ Session restoration checks for the encrypted refresh-token file before querying 
 
 Host 通过 `ctx.huaAccount.current()` 取得由 `/me` 确认的只读绑定。将原对象传给 `request(binding, operation, signal)` 读取账号、签名权益或余额，调用方负责解析响应。离线时绑定只供本地校验，退出、重新绑定或卸载会取消旧请求。两个方法均不发布为 RPC。CLD-0 的读取端点仍为 `state`。
 
-Host 只按操作名选择固定 GET 路径，忽略调用方附带的地址、请求头与请求体。请求携带平台、版本、设备 ID 及内存中的 Bearer 令牌，禁止跟随重定向。
+Host 只按受限 `CloudOperation` 操作名构造 Cloud API（`apiBaseUrl`）或 AI 网关（`gatewayBaseUrl`，同样要求 HTTPS 或本地回环）的方法、路径、幂等键与 JSON 请求体，忽略调用方附带的任意地址与认证头，禁止跟随重定向。`requestPublic` 仅支持无需登录的公开商品列表（`listPlans`）与签名目录增量读取（`getLatestCatalog`），同样不发布为 RPC。`readCloudHttpError` 将非 2xx 响应解析为脱敏的 `CloudHttpError`（`code`、`retryable`、`retryAfterMs`、`details`），不向界面暴露响应正文。
 
 测试可用 `createFakeCloudAccess(respond)` 注入内存响应，通过 `bind`、`goOffline`、`clear` 切换身份和在线状态。fake 不读取凭据。
 

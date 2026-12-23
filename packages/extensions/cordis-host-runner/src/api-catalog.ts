@@ -6548,12 +6548,28 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'event', description: '终态和查询标识。' }],
   },
   {
+    name: 'hua/cloud/billing-changed',
+    mode: 'emit',
+    signature: '\'hua/cloud/billing-changed\'(event: CloudBillingChangedEvent): void',
+    summary: '云端账务变化通知，触发当前账号合并刷新余额。',
+    description: '云端账务变化通知，触发当前账号合并刷新余额。',
+    parameters: [{ name: 'event', description: '操作类型、业务引用与冻结或结算状态。' }],
+  },
+  {
     name: 'hua/documents/updated',
     mode: 'emit',
     signature: '\'hua/documents/updated\'(version: import(\'./contract.ts\').DocumentVersion): void',
     summary: 'A document version was committed, including the initial version.',
     description: 'A document version was committed, including the initial version.',
     parameters: [{ name: 'version', description: 'The committed immutable version.' }],
+  },
+  {
+    name: 'hua/entitlement/changed',
+    mode: 'emit',
+    signature: '\'hua/entitlement/changed\'(view: EntitlementView): void',
+    summary: '权益状态、余额或失效状态发生变化。',
+    description: '权益状态、余额或失效状态发生变化。',
+    parameters: [{ name: 'view', description: '已脱敏的最新权益快照。' }],
   },
   {
     name: 'hua/generation/call-finished',
