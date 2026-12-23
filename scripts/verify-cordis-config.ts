@@ -10,13 +10,14 @@
  * Loader fixtures resolve from their package manifest.
  */
 
-import { globSync, readFileSync } from 'node:fs'
+import { existsSync, globSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { Script } from 'node:vm'
 import ts from 'typescript'
 import type { DshBundleManifest } from '../packages/util/package-manifest/src/types.ts'
 import { bundlePatchFiles, bundlePatchPaths } from '../packages/boot/app-boot/src/profile.ts'
 import { cordisConfigFiles } from './cordis-config-files.ts'
+import { contextKeyMap } from './cordis-walk.ts'
 import { isAgentPresetEntry, presetDefinitions, isCordisGroupEntry, isJsExpr, loadCordisYaml } from './cordis-yaml.ts'
 
 export interface PackageManifest {
@@ -55,6 +56,10 @@ const CHOOSER_BACKEND_PACKAGES = [
   '@deepseek-ai/dsh-host-directory-picker-native',
   '@deepseek-ai/dsh-host-directory-picker-browse',
 ]
+/** Runtime-neutral shared contract packages (hua/docs/01-architecture.md §2) never touch Cordis Context. */
+const HUA_RUNTIME_NEUTRAL_PACKAGES = new Set(['@hua/contracts', '@hua/ids', '@hua/provider-callers'])
+/** M4 Hua packages that are not yet wired into the product profile and must not cause false alarms. */
+const HUA_UNWIRED_M4_PACKAGES = new Set(['@hua/entitlement'])
 const errors: string[] = []
 const pluginReferences: PluginReference[] = []
 
@@ -78,6 +83,7 @@ if (import.meta.main) {
   errors.push(...validateSourcePlaneResolution())
   errors.push(...validatePresetPlaneSeparation())
   errors.push(...validateClientHalvesDeclared())
+  errors.push(...validateHuaProfileServiceProviders())
 
   if (errors.length > 0) {
     console.error('verify-cordis-config: invalid Loader metadata or plugin package resolution:')
@@ -382,7 +388,7 @@ function packageTestManifestPath(file: string): string | undefined {
  * @returns Sorted slash-normalized repository-relative package manifest paths.
  */
 export function bundleManifestPaths(repoRoot: string = root): string[] {
-  return globSync('packages/*/*/package.json', { cwd: repoRoot })
+  return globSync(['packages/*/*/package.json', 'hua/bundle/*/package.json'], { cwd: repoRoot })
     .filter(path => readManifest(path, repoRoot).dsh?.bundle?.patch !== undefined)
     .map(path => path.replaceAll('\\', '/'))
     .sort()
@@ -505,7 +511,13 @@ function readManifest(path: string, repoRoot: string = root): PackageManifest {
 }
 
 function localPackageDirectories(): Map<string, string> {
-  const manifests = globSync(['packages/*/*/package.json', 'vendor/*/package.json', 'vendor/im/*/package.json'], { cwd: root })
+  const manifests = globSync([
+    'packages/*/*/package.json',
+    'hua/packages/*/*/package.json',
+    'hua/bundle/*/package.json',
+    'vendor/*/package.json',
+    'vendor/im/*/package.json',
+  ], { cwd: root })
   const packages = new Map<string, string>()
   for (const manifestPath of manifests) {
     const manifest = readManifest(manifestPath)
@@ -599,4 +611,532 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isUnknownArray(value: unknown): value is unknown[] {
   return Array.isArray(value)
+}
+
+interface HuaPackageRecord {
+  readonly name: string
+  readonly dir: string
+  readonly hasClient: boolean
+}
+
+interface HuaServiceClassInfo {
+  readonly className: string
+  readonly file: string
+  readonly isClient: boolean
+  readonly serviceKey: string
+  readonly remoteNamespace?: string
+}
+
+/**
+ * Verify that every Hua service (`ctx.<service>`) and Hua Remote namespace
+ * (`remote.<namespace>`) waited on by any mounted `@hua/ui-*` or `@hua/tool-*`
+ * plugin in `hua/bundle/hua-base/cordis.patch.yml` is provided by at least one
+ * mounted plugin in that product composition. `@hua/entitlement` belongs to M4
+ * and is excluded before wiring.
+ * @param repoRoot - Repository root containing `hua/bundle/hua-base/cordis.patch.yml` and `hua/packages/`.
+ * @returns One diagnostic per unprovided Hua service or Remote namespace.
+ */
+export function validateHuaProfileServiceProviders(repoRoot: string = root): string[] {
+  const patchRel = 'hua/bundle/hua-base/cordis.patch.yml'
+  const patchPath = resolve(repoRoot, patchRel)
+  if (!existsSync(patchPath)) return []
+
+  const huaPackages = new Map<string, HuaPackageRecord>()
+  for (const manifestRel of globSync('hua/packages/*/*/package.json', { cwd: repoRoot }).sort()) {
+    const raw = JSON.parse(readFileSync(resolve(repoRoot, manifestRel), 'utf8')) as PackageManifest & {
+      exports?: Record<string, unknown>
+      dsh?: { client?: unknown; bundle?: DshBundleManifest }
+    }
+    if (typeof raw.name !== 'string') continue
+    const dir = resolve(repoRoot, dirname(manifestRel))
+    const hasClient = raw.dsh?.client !== undefined || (raw.exports !== undefined && Object.hasOwn(raw.exports, './client'))
+    huaPackages.set(raw.name, { name: raw.name, dir, hasClient })
+  }
+
+  const textCache = new Map<string, string>()
+  const readText = (absFile: string): string => {
+    const cached = textCache.get(absFile)
+    if (cached !== undefined) return cached
+    const text = readFileSync(absFile, 'utf8')
+    textCache.set(absFile, text)
+    return text
+  }
+
+  const sourceCache = new Map<string, ts.SourceFile>()
+  const parseSource = (absFile: string): ts.SourceFile => {
+    const cached = sourceCache.get(absFile)
+    if (cached !== undefined) return cached
+    const parsed = ts.createSourceFile(absFile, readText(absFile), ts.ScriptTarget.Latest, false)
+    sourceCache.set(absFile, parsed)
+    return parsed
+  }
+
+  const isClientFile = (pkgDir: string, absFile: string): boolean => {
+    const rel = relative(pkgDir, absFile).replaceAll('\\', '/')
+    return rel === 'src/client.ts' || rel === 'src/client.tsx' || rel.startsWith('src/client/')
+  }
+
+  const ownerCache = new Map<string, HuaPackageRecord | null>()
+  const ownerPackageOfFile = (absFile: string): HuaPackageRecord | undefined => {
+    const cached = ownerCache.get(absFile)
+    if (cached !== undefined) return cached ?? undefined
+    for (const pkg of huaPackages.values()) {
+      const rel = relative(pkg.dir, absFile)
+      if (rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)) {
+        ownerCache.set(absFile, pkg)
+        return pkg
+      }
+    }
+    ownerCache.set(absFile, null)
+    return undefined
+  }
+
+  const declaredHostServices = new Set<string>()
+  const declaredClientServices = new Set<string>()
+  const declaredRemoteNamespaces = new Set<string>()
+  const serviceClassesByName = new Map<string, HuaServiceClassInfo[]>()
+  const declarationPrefilter = /@deepseek-ai\/cordis|extends\s+(?:[\w$]+\.)*(?:Service|TypertRemoteService)\b/u
+
+  for (const pkg of huaPackages.values()) {
+    if (HUA_UNWIRED_M4_PACKAGES.has(pkg.name)) continue
+    const files = globSync(['src/**/*.ts', 'src/**/*.tsx'], { cwd: pkg.dir }).sort()
+    for (const fileRel of files) {
+      const absFile = resolve(pkg.dir, fileRel)
+      if (!declarationPrefilter.test(readText(absFile))) continue
+      const clientFace = isClientFile(pkg.dir, absFile)
+      const sf = parseSource(absFile)
+
+      for (const stmt of sf.statements) {
+        if (ts.isModuleDeclaration(stmt)
+          && ts.isStringLiteral(stmt.name)
+          && stmt.name.text === '@deepseek-ai/cordis'
+          && stmt.body
+          && ts.isModuleBlock(stmt.body)) {
+          for (const key of contextKeyMap(stmt.body, sf).keys()) {
+            if (clientFace) declaredClientServices.add(key)
+            else declaredHostServices.add(key)
+          }
+        }
+
+        if (ts.isClassDeclaration(stmt) && stmt.name !== undefined) {
+          const classInfo = extractHuaServiceClass(stmt, absFile, clientFace)
+          if (classInfo !== undefined) {
+            const list = serviceClassesByName.get(classInfo.className) ?? []
+            list.push(classInfo)
+            serviceClassesByName.set(classInfo.className, list)
+            if (clientFace) {
+              declaredClientServices.add(classInfo.serviceKey)
+            } else {
+              declaredHostServices.add(classInfo.serviceKey)
+              if (classInfo.remoteNamespace !== undefined) {
+                declaredRemoteNamespaces.add(`remote.${classInfo.remoteNamespace}`)
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const resolveCandidateFile = (basePath: string): string | undefined => {
+    const stripped = basePath.replace(/\.(?:[cm]?js|tsx?)$/u, '')
+    const candidates = [
+      basePath,
+      `${stripped}.ts`,
+      `${stripped}.tsx`,
+      join(basePath, 'index.ts'),
+      join(basePath, 'index.tsx'),
+    ]
+    for (const candidate of candidates) {
+      if (existsSync(candidate) && /\.(?:ts|tsx)$/u.test(candidate) && !candidate.endsWith('.d.ts')) {
+        return candidate
+      }
+    }
+    return undefined
+  }
+
+  const resolveHuaSpecifier = (specifier: string, fromFile?: string): string | undefined => {
+    if (specifier.startsWith('.')) {
+      if (fromFile === undefined) return undefined
+      return resolveCandidateFile(resolve(dirname(fromFile), specifier))
+    }
+    const pkgName = packageNameFromSpecifier(specifier)
+    if (pkgName === undefined || HUA_UNWIRED_M4_PACKAGES.has(pkgName) || HUA_RUNTIME_NEUTRAL_PACKAGES.has(pkgName)) {
+      return undefined
+    }
+    const pkg = huaPackages.get(pkgName)
+    if (pkg === undefined) return undefined
+    const subpath = specifier.slice(pkgName.length).replace(/^\//u, '')
+    if (subpath === '') {
+      return resolveCandidateFile(join(pkg.dir, 'src'))
+    }
+    if (subpath === 'remote' || subpath === 'typert') return undefined
+    if (subpath === 'client') {
+      return resolveCandidateFile(join(pkg.dir, 'src', 'client'))
+    }
+    return resolveCandidateFile(join(pkg.dir, 'src', subpath))
+  }
+
+  const fileDeclaresPluginRuntime = (sf: ts.SourceFile): boolean => {
+    for (const stmt of sf.statements) {
+      if (ts.isExportAssignment(stmt)) return true
+      const exported = ts.canHaveModifiers(stmt)
+        && ts.getModifiers(stmt)?.some(mod => mod.kind === ts.SyntaxKind.ExportKeyword) === true
+      if (!exported) continue
+      if (ts.isFunctionDeclaration(stmt) && stmt.name?.text === 'apply') return true
+      if (ts.isClassDeclaration(stmt)
+        && ts.getModifiers(stmt)?.some(mod => mod.kind === ts.SyntaxKind.DefaultKeyword) === true) {
+        return true
+      }
+      if (ts.isVariableStatement(stmt)) {
+        for (const decl of stmt.declarationList.declarations) {
+          if (ts.isIdentifier(decl.name) && decl.name.text === 'apply') return true
+        }
+      }
+    }
+    return false
+  }
+
+  const resolveRuntimeEntryFiles = (entryFile: string, clientPlane: boolean): string[] => {
+    const visited = new Set<string>()
+    const runtimeEntries: string[] = []
+    const walk = (file: string): void => {
+      if (visited.has(file)) return
+      visited.add(file)
+      const owner = ownerPackageOfFile(file)
+      if (owner !== undefined && isClientFile(owner.dir, file) !== clientPlane) return
+      const sf = parseSource(file)
+      if (fileDeclaresPluginRuntime(sf)) {
+        runtimeEntries.push(file)
+        return
+      }
+      for (const stmt of sf.statements) {
+        if (!ts.isExportDeclaration(stmt) || stmt.isTypeOnly || !stmt.moduleSpecifier || !ts.isStringLiteral(stmt.moduleSpecifier)) {
+          continue
+        }
+        const shouldFollow = stmt.exportClause === undefined
+          || (ts.isNamedExports(stmt.exportClause)
+            && stmt.exportClause.elements.some(el => !el.isTypeOnly && el.name.text === 'apply'))
+        if (!shouldFollow) continue
+        const target = resolveHuaSpecifier(stmt.moduleSpecifier.text, file)
+        if (target !== undefined) walk(target)
+      }
+    }
+    walk(entryFile)
+    return runtimeEntries.length > 0 ? runtimeEntries : [entryFile]
+  }
+
+  const reachableCache = new Map<string, string[]>()
+  const collectReachableRuntimeFiles = (entryFile: string, clientPlane: boolean): string[] => {
+    const cacheKey = `${clientPlane ? 'client' : 'host'}:${entryFile}`
+    const cached = reachableCache.get(cacheKey)
+    if (cached !== undefined) return cached
+    const seeds = resolveRuntimeEntryFiles(entryFile, clientPlane)
+    const visited = new Set<string>()
+    const queue = [...seeds]
+    while (queue.length > 0) {
+      const current = queue.shift()
+      if (current === undefined || visited.has(current)) continue
+      const owner = ownerPackageOfFile(current)
+      if (owner === undefined || HUA_UNWIRED_M4_PACKAGES.has(owner.name)) continue
+      if (isClientFile(owner.dir, current) !== clientPlane) continue
+      visited.add(current)
+      const sf = parseSource(current)
+      for (const stmt of sf.statements) {
+        if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue
+        const clause = stmt.importClause
+        if (clause?.isTypeOnly) continue
+        if (clause?.namedBindings && ts.isNamedImports(clause.namedBindings) && !clause.name) {
+          const hasValueImport = clause.namedBindings.elements.some(el => !el.isTypeOnly)
+          if (!hasValueImport) continue
+        }
+        const resolved = resolveHuaSpecifier(stmt.moduleSpecifier.text, current)
+        if (resolved === undefined || visited.has(resolved)) continue
+        const resolvedOwner = ownerPackageOfFile(resolved)
+        if (resolvedOwner === undefined) continue
+        // Across packages, follow plugin/helper runtime roots alongside local module imports.
+        if (resolvedOwner.name !== owner.name) {
+          for (const seed of resolveRuntimeEntryFiles(resolved, clientPlane)) queue.push(seed)
+        }
+        queue.push(resolved)
+      }
+    }
+    const result = [...visited]
+    reachableCache.set(cacheKey, result)
+    return result
+  }
+
+  const mountedHostSpecifiers = new Set<string>()
+  const mountedClientSpecifiers = new Set<string>()
+  const mountedPresetSpecifiers = new Set<string>()
+
+  const collectMountedFromYaml = (nodes: unknown): void => {
+    if (!isUnknownArray(nodes)) return
+    for (const item of nodes) {
+      if (!isRecord(item) || item.disabled === true) continue
+      if (typeof item.name === 'string') {
+        mountedHostSpecifiers.add(item.name)
+        const pkgName = packageNameFromSpecifier(item.name)
+        if (pkgName !== undefined && item.name === pkgName && huaPackages.get(pkgName)?.hasClient === true) {
+          mountedClientSpecifiers.add(`${pkgName}/client`)
+        }
+      }
+      if (isUnknownArray(item.insert)) collectMountedFromYaml(item.insert)
+      if (isCordisGroupEntry(item)) collectMountedFromYaml(item.config)
+      if (isRecord(item.config)) {
+        for (const listKey of ['plugins', 'directorPlugins'] as const) {
+          const childList = item.config[listKey]
+          if (!isUnknownArray(childList)) continue
+          for (const child of childList) {
+            if (isRecord(child) && child.disabled !== true && typeof child.name === 'string') {
+              mountedPresetSpecifiers.add(child.name)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  collectMountedFromYaml(loadCordisYaml(readFileSync(patchPath, 'utf8')))
+
+  const providedHostServices = new Set<string>()
+  const providedPresetServices = new Set<string>()
+  const providedClientServices = new Set<string>()
+  const providedRemoteNamespaces = new Set<string>()
+
+  const recordProvidedFromFiles = (
+    files: readonly string[],
+    clientPlane: boolean,
+    serviceSink: Set<string>,
+  ): void => {
+    const fileSet = new Set(files)
+    const activateClassName = (className: string, importedPackages: ReadonlySet<string>): void => {
+      const candidates = serviceClassesByName.get(className) ?? []
+      for (const candidate of candidates) {
+        if (candidate.isClient !== clientPlane) continue
+        const candidateOwner = ownerPackageOfFile(candidate.file)?.name
+        if (!fileSet.has(candidate.file) && (candidateOwner === undefined || !importedPackages.has(candidateOwner))) {
+          continue
+        }
+        serviceSink.add(candidate.serviceKey)
+        if (!clientPlane && candidate.remoteNamespace !== undefined) {
+          providedRemoteNamespaces.add(`remote.${candidate.remoteNamespace}`)
+        }
+      }
+    }
+
+    const providerPrefilter = /\.provide\s*\(|\.plugin\s*\(|\bnew\s+[\w$]|\bdefault\b/u
+    for (const file of files) {
+      if (!providerPrefilter.test(readText(file))) continue
+      const sf = parseSource(file)
+      const importedPackages = new Set<string>()
+      for (const stmt of sf.statements) {
+        if (ts.isImportDeclaration(stmt)
+          && ts.isStringLiteral(stmt.moduleSpecifier)
+          && !stmt.importClause?.isTypeOnly) {
+          const pkgName = packageNameFromSpecifier(stmt.moduleSpecifier.text)
+          if (pkgName !== undefined) importedPackages.add(pkgName)
+        }
+        if (ts.isClassDeclaration(stmt)
+          && stmt.name !== undefined
+          && ts.getModifiers(stmt)?.some(mod => mod.kind === ts.SyntaxKind.DefaultKeyword) === true) {
+          activateClassName(stmt.name.text, importedPackages)
+        }
+      }
+      const visit = (node: ts.Node): void => {
+        if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+          const method = node.expression.name.text
+          if (method === 'provide') {
+            const firstArg = node.arguments[0]
+            if (firstArg !== undefined && ts.isStringLiteral(firstArg)) {
+              serviceSink.add(firstArg.text)
+            }
+          } else if (method === 'plugin') {
+            const target = rightmostIdentifier(node.arguments[0])
+            if (target !== undefined) activateClassName(target, importedPackages)
+          }
+        } else if (ts.isNewExpression(node)) {
+          const target = rightmostIdentifier(node.expression)
+          if (target !== undefined) activateClassName(target, importedPackages)
+        }
+        ts.forEachChild(node, visit)
+      }
+      ts.forEachChild(sf, visit)
+    }
+  }
+
+  for (const specifier of mountedHostSpecifiers) {
+    const entry = resolveHuaSpecifier(specifier)
+    if (entry === undefined) continue
+    recordProvidedFromFiles(collectReachableRuntimeFiles(entry, false), false, providedHostServices)
+  }
+  for (const specifier of mountedPresetSpecifiers) {
+    const entry = resolveHuaSpecifier(specifier)
+    if (entry === undefined) continue
+    recordProvidedFromFiles(collectReachableRuntimeFiles(entry, false), false, providedPresetServices)
+  }
+  for (const specifier of mountedClientSpecifiers) {
+    const entry = resolveHuaSpecifier(specifier)
+    if (entry === undefined) continue
+    recordProvidedFromFiles(collectReachableRuntimeFiles(entry, true), true, providedClientServices)
+  }
+
+  const isTargetConsumer = (specifier: string): boolean => {
+    const pkgName = packageNameFromSpecifier(specifier)
+    return pkgName !== undefined && (pkgName.startsWith('@hua/ui-') || pkgName.startsWith('@hua/tool-'))
+  }
+
+  const collectWaitedTokens = (files: readonly string[]): Set<string> => {
+    const waited = new Set<string>()
+    const injectPrefilter = /\binject\b/u
+    for (const file of files) {
+      if (!injectPrefilter.test(readText(file))) continue
+      const sf = parseSource(file)
+      for (const stmt of sf.statements) {
+        if (ts.isVariableStatement(stmt)
+          && ts.getModifiers(stmt)?.some(mod => mod.kind === ts.SyntaxKind.ExportKeyword) === true) {
+          for (const decl of stmt.declarationList.declarations) {
+            if (ts.isIdentifier(decl.name) && decl.name.text === 'inject' && decl.initializer !== undefined) {
+              collectInjectInitializerTokens(decl.initializer, waited)
+            }
+          }
+        }
+        if (ts.isClassDeclaration(stmt)) {
+          for (const member of stmt.members) {
+            if (ts.isPropertyDeclaration(member)
+              && ts.getModifiers(member)?.some(mod => mod.kind === ts.SyntaxKind.StaticKeyword) === true
+              && ts.isIdentifier(member.name)
+              && member.name.text === 'inject'
+              && member.initializer !== undefined) {
+              collectInjectInitializerTokens(member.initializer, waited)
+            }
+          }
+        }
+      }
+      const visit = (node: ts.Node): void => {
+        if (ts.isCallExpression(node)
+          && ts.isPropertyAccessExpression(node.expression)
+          && node.expression.name.text === 'inject'
+          && !isSlotsReceiver(node.expression.expression)) {
+          const firstArg = node.arguments[0]
+          if (firstArg !== undefined && ts.isArrayLiteralExpression(firstArg)) {
+            collectInjectInitializerTokens(firstArg, waited)
+          }
+        }
+        ts.forEachChild(node, visit)
+      }
+      ts.forEachChild(sf, visit)
+    }
+    return waited
+  }
+
+  const problems: string[] = []
+  const checkConsumer = (
+    specifier: string,
+    clientPlane: boolean,
+    presetPlane: boolean,
+  ): void => {
+    if (!isTargetConsumer(specifier)) return
+    const entry = resolveHuaSpecifier(specifier)
+    if (entry === undefined) return
+    const waited = collectWaitedTokens(collectReachableRuntimeFiles(entry, clientPlane))
+    for (const token of [...waited].sort()) {
+      if (clientPlane) {
+        if (token.startsWith('remote.')) {
+          if (declaredRemoteNamespaces.has(token) && !providedRemoteNamespaces.has(token)) {
+            problems.push(`${patchRel}: ${specifier} waits on Hua Remote "${token}", which no mounted plugin provides`)
+          }
+        } else if (declaredClientServices.has(token) && !providedClientServices.has(token)) {
+          problems.push(`${patchRel}: ${specifier} waits on Hua Client service "ctx.${token}", which no mounted plugin provides`)
+        }
+      } else if (declaredHostServices.has(token)) {
+        const available = providedHostServices.has(token) || (presetPlane && providedPresetServices.has(token))
+        if (!available) {
+          problems.push(`${patchRel}: ${specifier} waits on Hua Host service "ctx.${token}", which no mounted plugin provides`)
+        }
+      }
+    }
+  }
+
+  for (const specifier of [...mountedHostSpecifiers].sort()) checkConsumer(specifier, false, false)
+  for (const specifier of [...mountedPresetSpecifiers].sort()) checkConsumer(specifier, false, true)
+  for (const specifier of [...mountedClientSpecifiers].sort()) checkConsumer(specifier, true, false)
+
+  return problems
+}
+
+function extractHuaServiceClass(
+  stmt: ts.ClassDeclaration,
+  file: string,
+  isClient: boolean,
+): HuaServiceClassInfo | undefined {
+  if (stmt.name === undefined || stmt.heritageClauses === undefined) return undefined
+  let baseKind: 'Service' | 'TypertRemoteService' | undefined
+  for (const clause of stmt.heritageClauses) {
+    if (clause.token !== ts.SyntaxKind.ExtendsKeyword) continue
+    for (const typeNode of clause.types) {
+      const baseName = rightmostIdentifier(typeNode.expression)
+      if (baseName === 'Service' || baseName === 'TypertRemoteService') {
+        baseKind = baseName
+      }
+    }
+  }
+  if (baseKind === undefined) return undefined
+
+  for (const member of stmt.members) {
+    if (!ts.isConstructorDeclaration(member) || member.body === undefined) continue
+    for (const bodyStmt of member.body.statements) {
+      if (!ts.isExpressionStatement(bodyStmt) || !ts.isCallExpression(bodyStmt.expression)) continue
+      const call = bodyStmt.expression
+      if (call.expression.kind !== ts.SyntaxKind.SuperKeyword) continue
+      const secondArg = call.arguments[1]
+      if (secondArg === undefined || !ts.isStringLiteral(secondArg)) continue
+      const serviceKey = secondArg.text
+      if (baseKind === 'Service') {
+        return { className: stmt.name.text, file, isClient, serviceKey }
+      }
+      let remoteNamespace = serviceKey
+      const thirdArg = call.arguments[2]
+      if (thirdArg !== undefined && ts.isObjectLiteralExpression(thirdArg)) {
+        for (const prop of thirdArg.properties) {
+          if (ts.isPropertyAssignment(prop)
+            && (ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name))
+            && prop.name.text === 'namespace'
+            && ts.isStringLiteral(prop.initializer)) {
+            remoteNamespace = prop.initializer.text
+          }
+        }
+      }
+      return { className: stmt.name.text, file, isClient, serviceKey, remoteNamespace }
+    }
+  }
+  return undefined
+}
+
+function collectInjectInitializerTokens(expr: ts.Expression, out: Set<string>): void {
+  if (ts.isArrayLiteralExpression(expr)) {
+    for (const el of expr.elements) {
+      if (ts.isStringLiteral(el)) out.add(el.text)
+    }
+  } else if (ts.isObjectLiteralExpression(expr)) {
+    for (const prop of expr.properties) {
+      if ((ts.isPropertyAssignment(prop) || ts.isShorthandPropertyAssignment(prop))
+        && (ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name))) {
+        out.add(prop.name.text)
+      }
+    }
+  }
+}
+
+function isSlotsReceiver(expr: ts.Expression): boolean {
+  if (ts.isIdentifier(expr)) return expr.text === 'slots'
+  if (ts.isPropertyAccessExpression(expr)) return expr.name.text === 'slots'
+  return false
+}
+
+function rightmostIdentifier(expr: ts.Expression | undefined): string | undefined {
+  if (expr === undefined) return undefined
+  if (ts.isIdentifier(expr)) return expr.text
+  if (ts.isPropertyAccessExpression(expr)) return expr.name.text
+  return undefined
 }

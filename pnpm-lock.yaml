@@ -1544,6 +1544,9 @@ importers:
       '@hua/model-catalog':
         specifier: workspace:~
         version: link:../../packages/model-catalog/model-catalog
+      '@hua/playbooks':
+        specifier: workspace:~
+        version: link:../../packages/content/playbooks
       '@hua/policy':
         specifier: workspace:~
         version: link:../../packages/agent/policy

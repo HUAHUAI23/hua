@@ -62,6 +62,7 @@ it('composes and mounts the generation services from the Hua base profile', asyn
     ['hua-compose-planner', '@hua/compose-planner'],
     ['hua-style-profiles', '@hua/style-profiles'],
     ['hua-chains', '@hua/chains'],
+    ['hua-playbooks', '@hua/playbooks'],
     ['hua-reference-host', '@hua/tool-reference/host'],
     ['hua-preset-general', '@hua/preset-general'],
   ])
@@ -124,5 +125,9 @@ it('mounts document tools inside hua-general only', () => {
   const preset = entries.find(entry => entry.id === 'hua-preset-general')
   expect(preset).toHaveProperty('config.plugins', expect.arrayContaining([
     expect.objectContaining({ name: '@hua/tool-documents' }),
+    expect.objectContaining({ name: '@hua/tool-playbooks' }),
+  ]))
+  expect(preset).toHaveProperty('config.directorPlugins', expect.arrayContaining([
+    expect.objectContaining({ name: '@hua/tool-playbooks' }),
   ]))
 })
