@@ -175,6 +175,7 @@ PostgreSQL 主键默认 UUIDv7，外部引用为 uuid，时间为 timestamptz，
 | 401 `HUA_AUTH_REFRESH_INVALID`、403 `HUA_ACCOUNT_REVOKED` | 轮换旧值不可重放，响应丢失且旧值失效时重新登录。设备被撤销则停止云端操作 |
 | 429 `HUA_AUTH_RATE_LIMITED` | 返回 Retry-After，提示稍后再试，短信挑战超限重新申请 |
 | 409 `HUA_ORDER_KEY_CONFLICT`、`HUA_PRICING_CHANGED` | 前者按原单查结果，后者重新展示价格并等用户确认 |
+| 409 `HUA_ORDER_PENDING`、404 `HUA_ORDER_NOT_FOUND` | 前者表示已有未决会员订单，打开原单继续支付或取消。后者不区分订单不存在与属于其他账号 |
 | 503 `HUA_PAYMENT_UNAVAILABLE`、409 `HUA_PAYMENT_MISMATCH` | 已建单显示确认中，worker 查原单。金额或身份不符拒绝发放，隔离并告警 |
 | 403 `HUA_ENTITLEMENT_REQUIRED`、409 `HUA_BILLING_INSUFFICIENT` | 调用前拒绝，提示刷新权益或充值。禁止改走 BYOK |
 | 422 `HUA_PRICING_MISSING`、409 `HUA_BILLING_HOLD_CONFLICT` | 缺价禁止按零价放行。冲突按原引用读账，保留原终态，差异交对账 |

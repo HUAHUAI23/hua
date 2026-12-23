@@ -3,13 +3,13 @@ import type { Hono } from 'hono'
 import { jwtVerify } from 'jose'
 import { pkceS256 } from '../src/auth/crypto.ts'
 import { accountSchemas as account } from '../src/contracts/account.ts'
-import { commerceSchemas as commerce } from '../src/contracts/commerce.ts'
+import { commerceSchemas as commerce, type Order } from '../src/contracts/commerce.ts'
 import { clientHeaders, device, signIn, verifier } from './auth-contract.ts'
 
 type App = Pick<Hono, 'request'>
 type Provider = { app: App; publicKey: Promise<CryptoKey> }
 
-function client(app: App, accessToken: string) {
+export function client(app: App, accessToken: string) {
   const headers = { ...clientHeaders, Authorization: 'Bearer ' + accessToken }
   return {
     get: (path: string) => app.request('/v1' + path, { headers }),
@@ -62,6 +62,62 @@ export async function registerBySms(app: App, readCode = () => '123456') {
   return account.TokenSet.parse(await token.json())
 }
 
+/** Needs an account without orders and a first catalog page offering a membership for this channel. */
+export async function checkoutContract(app: App, method_id: Order['method_id']) {
+  const user = client(app, (await signIn(app)).access_token)
+  const page = commerce.Plans.parse(await (await user.get('/membership/plans')).json())
+  const plan = page.items.find(item => item.kind === 'membership' && item.method_ids.includes(method_id))
+  if (!plan) throw new Error('Expected a membership supporting ' + method_id)
+  const request = { product_id: plan.product_id, product_version: plan.version, method_id }
+  const response = await user.post('/orders', 'qr', request)
+  expect(response.status).toBe(201)
+  const order = commerce.Order.parse(await response.json())
+  expect(order.method_id).toBe(method_id)
+  if (!order.checkout) throw new Error('Expected QR checkout')
+  expect(order.checkout.kind).toBe('qr')
+  expect(order.checkout.content).toMatch(method_id === 'wechat' ? /^weixin:\/\/wxpay\// : /^https:\/\//)
+  expect(Date.parse(order.checkout.expires_at)).toBeLessThanOrEqual(Date.parse(order.expires_at))
+  const retry = await user.post('/orders', 'qr', request)
+  expect(commerce.Order.parse(await retry.json())).toEqual(order)
+}
+
+/** Needs at least two products. `signInOther` returns the access token of a second account on the same device. */
+export async function orderContract(app: App, signInOther: () => Promise<string>) {
+  const user = client(app, (await signIn(app)).access_token)
+  const page = commerce.Plans.parse(await (await user.get('/membership/plans?limit=1')).json())
+  const plan = page.items[0]
+  if (!plan || !page.next_cursor) throw new Error('Expected a paged product catalog')
+  const next = commerce.Plans.parse(await (await user.get('/membership/plans?cursor=' + encodeURIComponent(page.next_cursor))).json())
+  expect(next.items.length).toBeGreaterThan(0)
+  expect(next.items.map(item => item.product_id)).not.toContain(plan.product_id)
+  const body = { product_id: plan.product_id, product_version: plan.version, method_id: plan.method_ids[0] }
+  const stale = { ...body, product_version: plan.version === '1' ? '2' : '1' }
+  await error(await user.post('/orders', undefined, body), 400)
+  const repriced = await error(await user.post('/orders', 'other', stale), 409)
+  expect(repriced.code).toBe('HUA_PRICING_CHANGED')
+  const rejected = await user.post('/orders', 'key', { ...body, amount_minor: '1', account_id: 'sensitive' })
+  expect(JSON.stringify(await error(rejected, 400))).not.toContain('sensitive')
+  const created = await user.post('/orders', 'key', body)
+  expect(created.status).toBe(201)
+  const order = commerce.Order.parse(await created.json())
+  expect(order.amount_minor).toBe(plan.price_minor)
+  expect(order.currency).toBe(plan.currency)
+  const retry = await user.post('/orders', 'key', body)
+  expect(commerce.Order.parse(await retry.json())).toEqual(order)
+  const conflict = await error(await user.post('/orders', 'key', stale), 409)
+  expect(conflict.code).toBe('HUA_ORDER_KEY_CONFLICT')
+  const orders = commerce.Orders.parse(await (await user.get('/orders?status=' + order.status)).json())
+  expect(orders.items).toEqual([order])
+  const detail = '/orders/' + order.order_id
+  expect(commerce.Order.parse(await (await user.get(detail)).json())).toEqual(order)
+  const other = client(app, await signInOther())
+  await error(await other.get(detail), 404)
+  expect(commerce.Orders.parse(await (await other.get('/orders')).json()).items).toEqual([])
+  const independent = commerce.Order.parse(await (await other.post('/orders', 'key', body)).json())
+  expect(independent.order_id).not.toBe(order.order_id)
+  return { user, other, order, body }
+}
+
 /** Run against an isolated provider with a free account, a fresh SMS number and at least two products. */
 export function cloudContract(name: string, setup: () => Provider) {
   describe(name, () => {
@@ -103,61 +159,14 @@ export function cloudContract(name: string, setup: () => Provider) {
     })
 
     for (const method_id of ['alipay', 'wechat'] as const) {
-      it('returns an expiring QR checkout for ' + method_id, async () => {
-        const { app } = setup()
-        const user = client(app, (await signIn(app)).access_token)
-        const page = commerce.Plans.parse(await (await user.get('/membership/plans')).json())
-        const plan = page.items.find(item => item.kind === 'membership' && item.method_ids.includes(method_id))
-        if (!plan) throw new Error('Expected a membership supporting ' + method_id)
-        const request = { product_id: plan.product_id, product_version: plan.version, method_id }
-        const response = await user.post('/orders', 'qr', request)
-        expect(response.status).toBe(201)
-        const order = commerce.Order.parse(await response.json())
-        expect(order.method_id).toBe(method_id)
-        if (!order.checkout) throw new Error('Expected QR checkout')
-        expect(order.checkout.kind).toBe('qr')
-        expect(order.checkout.content).toMatch(method_id === 'wechat' ? /^weixin:\/\/wxpay\// : /^https:\/\//)
-        expect(Date.parse(order.checkout.expires_at)).toBeLessThanOrEqual(Date.parse(order.expires_at))
-        const retry = await user.post('/orders', 'qr', request)
-        expect(commerce.Order.parse(await retry.json())).toEqual(order)
-      })
+      it('returns an expiring QR checkout for ' + method_id, () => checkoutContract(setup().app, method_id))
     }
 
     it('quotes server prices, scopes idempotency, and isolates orders across accounts', async () => {
       const { app } = setup()
-      const user = client(app, (await signIn(app)).access_token)
-      const page = commerce.Plans.parse(await (await user.get('/membership/plans?limit=1')).json())
-      const plan = page.items[0]
-      if (!plan || !page.next_cursor) throw new Error('Expected a paged product catalog')
-      const next = commerce.Plans.parse(await (await user.get('/membership/plans?cursor=' + encodeURIComponent(page.next_cursor))).json())
-      expect(next.items.length).toBeGreaterThan(0)
-      expect(next.items.map(item => item.product_id)).not.toContain(plan.product_id)
-      const body = { product_id: plan.product_id, product_version: plan.version, method_id: plan.method_ids[0] }
-      const stale = { ...body, product_version: plan.version === '1' ? '2' : '1' }
-      await error(await user.post('/orders', undefined, body), 400)
-      const repriced = await error(await user.post('/orders', 'other', stale), 409)
-      expect(repriced.code).toBe('HUA_PRICING_CHANGED')
-      const rejected = await user.post('/orders', 'key', { ...body, amount_minor: '1', account_id: 'sensitive' })
-      expect(JSON.stringify(await error(rejected, 400))).not.toContain('sensitive')
-      const created = await user.post('/orders', 'key', body)
-      expect(created.status).toBe(201)
-      const order = commerce.Order.parse(await created.json())
-      expect(order.amount_minor).toBe(plan.price_minor)
-      expect(order.currency).toBe(plan.currency)
-      const retry = await user.post('/orders', 'key', body)
-      expect(commerce.Order.parse(await retry.json())).toEqual(order)
-      const conflict = await error(await user.post('/orders', 'key', stale), 409)
-      expect(conflict.code).toBe('HUA_ORDER_KEY_CONFLICT')
-      const orders = commerce.Orders.parse(await (await user.get('/orders?status=' + order.status)).json())
-      expect(orders.items).toEqual([order])
+      const { user, other, order, body } = await orderContract(app, async () => (await registerBySms(app)).access_token)
       const detail = '/orders/' + order.order_id
-      expect(commerce.Order.parse(await (await user.get(detail)).json())).toEqual(order)
-      const other = client(app, (await registerBySms(app)).access_token)
-      await error(await other.get(detail), 404)
       await error(await other.post(detail + '/cancel', 'key'), 404)
-      expect(commerce.Orders.parse(await (await other.get('/orders')).json()).items).toEqual([])
-      const independent = commerce.Order.parse(await (await other.post('/orders', 'key', body)).json())
-      expect(independent.order_id).not.toBe(order.order_id)
       await error(await user.post(detail + '/cancel'), 400)
       const cancel = () => user.post(detail + '/cancel', 'key')
       const result = commerce.Order.parse(await (await cancel()).json())
