@@ -14,6 +14,7 @@ import {
 } from './continuation.ts'
 import { documentRefNodeDefinition, type CanvasDocumentBridge } from './document-ref-node.tsx'
 import { NodeRunOverlay, resolveDisplayRunStatus } from './node-run-overlay.tsx'
+import { isSectionNode } from '../sections.ts'
 import type {
   CanvasFlowActions,
   GenerationModelOption,
@@ -459,7 +460,8 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
     || displayRunStatus === 'downloading'
     || displayRunStatus === 'cancelling'
   )
-  const runOverlay = (displayRunStatus || isStale) ? (
+  // The section's status bar would cover its title. Members show their own progress and errors.
+  const runOverlay = (displayRunStatus || isStale) && !isSectionNode(node) ? (
     <NodeRunOverlay
       nodeId={node.id}
       nodeType={node.data.nodeType}

@@ -593,6 +593,9 @@ describe('Surface managed section UI, breadcrumb, Escape, pinned mode & run-sect
     await waitFor(() => {
       expect(callOrder).toEqual([`group:${assetsId}`])
     })
+    // The running section keeps its title uncovered by a node status bar.
+    await waitFor(() => { expect(assetsShell.getAttribute('data-group-status')).toBe('running') })
+    expect(container.querySelector(`.react-flow__node[data-id="${assetsId}"] [data-testid="node-run-badge"]`)).toBeNull()
 
     // Creating a text note while focused attaches sectionId to the edit.
     const draftInput = screen.getByPlaceholderText('input')

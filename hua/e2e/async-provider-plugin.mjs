@@ -198,20 +198,54 @@ export function apply(ctx) {
   ctx.effect(() => ctx.generation.registerCaller(openAIFormat, imageCaller.key, imageCaller), 'replay image caller')
   ctx.effect(() => ctx.generation.registerCaller(VOLCENGINE_ARK_FORMAT, videoCaller.key, videoCaller), 'replay video caller')
 
-  ctx.effect(() => ctx.connections.selector.register({
-    id: process.env.HUA_MOCK_CONNECTION_ID || newConnectionId(),
+  const imageConnection = {
     source: 'byok',
     kind: 'image',
     upstream: 'openai',
     format: openAIFormat,
     baseUrl: imageBaseUrl,
-    models: [imageCaller.key],
     secretRef: 'HUA_IMAGE_FIXTURE',
     weight: 1,
     enabled: true,
     health: 'healthy',
     healthScore: 1,
+  }
+  ctx.effect(() => ctx.connections.selector.register({
+    ...imageConnection,
+    id: process.env.HUA_MOCK_CONNECTION_ID || newConnectionId(),
+    models: [imageCaller.key],
   }), 'replay BYOK image connection')
+
+  // The built-in image spec is text-only. Section runs need one that reads an upstream image, and
+  // registering it on demand keeps the model list of the other cases unchanged.
+  const referenceImageSpec = {
+    ...openAIImageSpec,
+    key: 'image/replay/reference-image',
+    displayName: 'Replay reference image',
+    capabilities: { ...openAIImageSpec.capabilities, maxInputImages: 1, supportsReferenceImages: true },
+    prepareConfig: ({ params, media }) => ({ ...params, media }),
+    parseConfig: ({ media, ...config }) => ({ ...openAIImageSpec.parseConfig(config), media }),
+    collectInputResources: ({ media }) => media,
+  }
+  let referenceImageReady = false
+  function registerReferenceImage() {
+    if (referenceImageReady) return
+    referenceImageReady = true
+    const caller = {
+      ...imageCaller,
+      key: referenceImageSpec.key,
+      start(task, context) {
+        if (task.media.length !== 1) throw new Error('Expected one upstream reference image')
+        const { media: _media, ...config } = task.config
+        return imageCaller.start({ ...task, config, model: openAIImageSpec.key, media: [] }, context)
+      },
+    }
+    ctx.effect(() => ctx.generation.models.register(referenceImageSpec), 'replay reference image spec')
+    ctx.effect(() => ctx.generation.registerCaller(openAIFormat, caller.key, caller), 'replay reference image caller')
+    ctx.effect(() => ctx.connections.selector.register({
+      ...imageConnection, id: newConnectionId(), models: [caller.key],
+    }), 'replay reference image connection')
+  }
 
   ctx.effect(() => ctx.connections.selector.register({
     id: process.env.HUA_MOCK_VIDEO_CONNECTION_ID || newConnectionId(),
@@ -276,6 +310,7 @@ export function apply(ctx) {
           }
           const origin = { author: 'person', clientId: 'e2e-fixture' }
           const scriptId = '01950000-0000-7000-8000-000000000001'
+          registerReferenceImage()
           const applied = ctx.canvas.apply(canvasId, [
             {
               op: 'ensure_section',
@@ -300,7 +335,7 @@ export function apply(ctx) {
                 nodeType: 'image_generation',
                 title: '雨巷场景正视',
                 prompt: '青石板雨巷正面远景，灯笼微光',
-                model: openAIImageSpec.key,
+                model: referenceImageSpec.key,
               },
             },
             {

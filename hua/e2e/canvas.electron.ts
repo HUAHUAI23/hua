@@ -1458,6 +1458,8 @@ test('托管分区支持进入与退出隔离视图、左上角面包屑与 Esc 
       await expect.poll(() => img.evaluate(el => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
     }
 
+    await expect(assetsNode.getByTestId('node-run-badge')).toHaveCount(0)
+
     // Clear selection so the isolated section & breadcrumb are unobstructed for 1440px after-enter screenshots.
     await page.keyboard.press('Escape')
     await expect(page.locator('.react-flow__node.selected')).toHaveCount(0)
