@@ -88,7 +88,7 @@ export interface PlaybooksActions {
   retainSession?(sessionId: SessionId): SessionReference
   openCanvas(canvasId?: CanvasId): void
   /** 找到或创建本集分区，再切到画布并固定进入。 */
-  openEpisodeStage(target: EpisodeStageTarget): Promise<void>
+  readonly openEpisodeStage: (target: EpisodeStageTarget) => Promise<void>
   openDocuments?(scope?: DocumentScope, documentId?: DocumentId): void
   onNavigate?(listener: (target: PlaybookNavigateTarget) => void): () => void
   onReset?(listener: () => void): () => void

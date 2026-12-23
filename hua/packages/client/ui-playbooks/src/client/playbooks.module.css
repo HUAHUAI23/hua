@@ -70,7 +70,8 @@
   border: 1px solid var(--dsw-alias-border-l3);
 }
 
-.segmentButton {
+/* 阶段栏位于画布内，重复类名以覆盖 .canvasArea button 的边框、内边距和颜色。 */
+.segmentButton.segmentButton {
   height: 26px;
   padding: 0 10px;
   border: none;
@@ -81,7 +82,7 @@
   cursor: pointer;
 }
 
-.segmentButtonActive {
+.segmentButtonActive.segmentButtonActive {
   background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-primary);
   font-weight: 600;
@@ -599,7 +600,7 @@
   pointer-events: auto;
 }
 
-.stageBack {
+.stageBack.stageBack {
   flex: none;
   height: 28px;
   padding: 0 8px;
@@ -611,7 +612,7 @@
   cursor: pointer;
 }
 
-.stageBack:hover {
+.stageBack.stageBack:hover {
   background: var(--dsw-alias-bg-l2);
   color: var(--dsw-alias-label-primary);
 }
