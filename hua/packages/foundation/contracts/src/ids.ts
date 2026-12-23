@@ -10,6 +10,7 @@ import {
   type GenTaskId,
   type MediaObjectId,
   type NodeId,
+  type OrderId,
   type ProjectId,
   type SlotItemId,
 } from '@hua/ids'
@@ -39,3 +40,5 @@ export const DeviceIdSchema = uuidv7.transform(value => brandString<DeviceId>(va
 export const ProjectIdSchema = uuidv7.transform(value => brandString<ProjectId>(value))
 /** 节点内媒体槽位条目 id，由 CNV 在节点内分配，同样使用 UUIDv7。 */
 export const SlotItemIdSchema = uuidv7.transform(value => brandString<SlotItemId>(value))
+/** 云端交易订单 id。 */
+export const OrderIdSchema = uuidv7.transform(value => brandString<OrderId>(value))
