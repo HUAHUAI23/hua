@@ -12,6 +12,7 @@
     "@hua/ids": "workspace:^",
     "aws4fetch": "1.0.20",
     "drizzle-orm": "0.45.4",
+    "eventsource-parser": "3.1.0",
     "hono": "4.13.7",
     "postgres": "3.4.11",
     "redis": "5.12.5",

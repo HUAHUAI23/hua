@@ -82,7 +82,7 @@ CLD-GW 只处理用户明确选用 cloud 的 LLM、图片和视频请求。网�
 参考 mina 的 `apps/api/src/modules/ai-routing/` 中 `routing-runtime.ts`、`platform-channels.repository.ts`、`route-planner.ts`、`llm-pool.ts` 与 `failover.ts` 的入口和类型。图片、视频和 LLM 共享渠道健康状态，池中只含平台连接。
 
 1. 按账号、设备、IP 限流，按权益在 Redis 申请带过期和续租的并发名额。高级版优先准入，等待有上限。厂商并发另受数据库租约限制。拒绝或完成时释放名额，进程异常退出由租约到期回收，Redis 不保存任务或账本。
-2. 冻结后按逻辑模型筛选已启用、协议与能力匹配的渠道，映射厂商模型别名。模型权重覆盖渠道默认权重，健康渠道加权轮转，零权重仅作备用。故障按渠道冷却，尊重厂商的 `Retry-After`，记录成功率和耗时。
+2. 冻结后按逻辑模型筛选已启用、协议与能力匹配的渠道，映射厂商模型别名。模型权重覆盖渠道默认权重，健康渠道加权轮转，零权重仅作备用。首批 LLM 协议的 `format` 为 `openai-chat`，`upstream` 填 HTTPS 接口前缀，能力须声明 `max_output_tokens`，支持工具调用的另加 `tools: true`。故障按渠道冷却，尊重厂商的 `Retry-After`，记录成功率和耗时。
 3. 发送前以条件更新取得发送权并持久化渠道 ID、版本和提交标识。只有确认未送达或厂商明确拒绝且未产生费用时才能在同一报价下换平台渠道，每个候选最多一次。内容拒绝、参数错误直接结束。超时、连接重置、语义不明的 5xx、已出流或已返回任务 ID 都禁止改投。
 4. 厂商支持幂等时传稳定提交标识。参考 mina `tasks/provider-receipt.ts` 的提交状态，保存回执 ID 和用量，不保存原始响应。轮询、取消、查账固定原渠道与版本。停用只阻止新请求，在途引用结束后才回收旧配置。平台密钥信封加密，只有 gateway 进程可在内存中解密，worker 仅传任务 ID 和租约凭据。
 
@@ -129,7 +129,7 @@ CLD-GW 只处理用户明确选用 cloud 的 LLM、图片和视频请求。网�
 
 ### 8.1 执行与中断
 
-- **LLM** 正常路径为 `held → submitting → streaming → succeeded`。开流前失败返回 HTTP 错误，开流后不能改 HTTP 状态。客户端断开或主动停止时网关请求上游停止，在限定时间内收取最终 usage。已发生且可核实的 token 按实结算，即使流中断也保留 `interrupted` 和实扣摘要。确认未产生用量则释放。末帧丢失只查账，不自动重发消息。
+- **LLM** 正常路径为 `held → submitting → streaming → succeeded`。开流前失败返回 HTTP 错误，开流后不能改 HTTP 状态。客户端断开或主动停止时网关请求上游停止，在限定时间内收取最终 usage。已发生且可核实的 token 按实结算，即使流中断也保留 `interrupted` 和实扣摘要。确认未产生用量则释放。末帧丢失只查账，不自动重发消息。实现在 `cloud/gateway/src/llm/stream.ts` 的 `ChatStreams`。厂商发出首个有效片段才算受理，此前失败返回 HTTP 错误。OpenAI 兼容协议断开连接会丢失用量，因此客户端离开后网关不再转发，在 `drainMs` 内继续读取，超时才断开并转 `reconciling`。只有随结束原因或在其后到达的 usage 可用于结算。
 - **媒体** 正常路径为 `held → submitting → running → transferring → succeeded`。网关在请求仍在内存时提交，异步厂商返回 ID 后由 worker 轮询，同步返回的图片可直接转存。按固定槽位写入并校验全部承诺的产物后才能结算并开放下载。转存暂时失败从原回执恢复，不能再次生成。同步响应丢失且厂商无法补取时按不可交付处理。确定失败或不可交付则释放，标为 `failed`。
 - **取消竞争** 未提交时条件更新为 `cancelled` 并释放。已提交时只写取消意图，由原渠道确认。确认取消无交付则释放。厂商不支持取消或已完成时继续查结果，可交付成功仍结算。取消与成功通过同一终态条件更新裁决，迟到回执不改账。
 - **写终态** 由 `cloud/gateway/src/billing/settle.ts` 的 `GatewaySettlements` 统一执行，状态、错误码、用量、输入清理时间与 CLD-API 的结算或释放同事务提交。`succeeded` 只能结算，`failed`、`cancelled` 只能释放，`interrupted` 有可核实用量时结算，否则释放。同参重放只读返回原回执，未取得终态的一方返回 `lost` 并停止写入。CLD-API 拒绝用量时整笔回滚，记录转 `reconciling`，由租约持有者安排下次检查。以 `OUTCOME_UNKNOWN` 关闭即按未核实到期释放，冻结到期前会被拒绝。
