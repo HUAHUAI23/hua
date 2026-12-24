@@ -90,7 +90,8 @@ declare module '@deepseek-ai/cordis' {
 export class HuaAccountService extends TypertRemoteService implements CloudAccess {
   private readonly platform: AccountPlatform
   private readonly apiBaseUrl: string
-  private readonly gatewayBaseUrl: string
+  /** Host only. Validated AI Gateway address, the sole origin for Host-provided cloud connections. */
+  readonly gatewayBaseUrl: string
   private readonly environment: string
   private readonly requestTimeoutMs: number
   private readonly refreshLeadMs: number

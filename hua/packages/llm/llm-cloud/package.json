@@ -19,6 +19,10 @@
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~"
   },
+  "devDependencies": {
+    "@deepseek-ai/dsh-llm-pi-ai": "workspace:*",
+    "@hua/db": "workspace:~"
+  },
   "dependencies": {
     "@deepseek-ai/dsh-brand": "workspace:*",
     "@deepseek-ai/dsh-llm": "workspace:*",

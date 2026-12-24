@@ -31,7 +31,18 @@ BYOK 与 cloud 是互斥来源。一次选择只返回请求来源的候选，�
 
 仅当健康状态改变时，插件才发出 `hua/generation/connection-health` 事件。载荷只含连接 ID `connectionId`、新状态 `state` 和失败时的错误码 `errorCode`。当四类能力的 BYOK/cloud 来源保存成功且值实际改变时，插件发出 `hua/connections/source-changed` 事件（重复设置同一来源无副作用、不发事件）。
 
-只读 cloud 连接由 Host 按可信环境与已验签模型目录通过 `createCloudConnectionInput` 构造（无 `secretRef`，M4 支持 `llm`、`image`、`video`，`audio` 暂不可用）。Remote 设置接口拒绝用户新建、修改或删除 `cloud` 连接，SQLite `hua_connections` 表也不持久化或还原任意 `cloud` 地址。测试可用 `FakeConnectionsService` 在内存中验证来源切换与严格同源路由。
+设置页用 Remote 流 `followSources` 订阅来源：先收到四类能力的当前来源，之后按保存顺序收到每次变化。
+
+## 只读云端连接
+
+Host 调用 `provideCloudConnections(ctx, { catalog, gatewayBaseUrl })`，为 `llm`、`image`、`video` 各注册一条无 `secretRef` 的 `hua-cloud` 连接。`catalog` 传 `@hua/entitlement` 的 `CatalogCache`，`gatewayBaseUrl` 传 `ctx.huaAccount.gatewayBaseUrl`。`audio` 暂无云端连接。
+
+- **模型列表**：取自已验签 `models` 制品，按每个模型的 `kind` 归入对应连接。`kind` 缺失或不认识的模型不提供。`CloudCatalogModelsSchema` 是字段定义，内容不符时保留上一份列表并记录警告。
+- **固定 ID**：连接 ID 由网关地址和能力推导，重启和更新目录后不变，在途任务可按保存的 ID 找回连接。
+- **模型下架**：下架的模型不能新建调用，连接本身保留，已有任务继续轮询和取消。
+- **只读**：`upsert`、`remove` 和 Remote 设置接口拒绝新建、改写或删除云端连接。连接只在内存中，SQLite 不保存也不还原云端地址。
+
+测试可用 `FakeConnectionsService` 在内存中验证来源切换与严格同源路由。
 
 ## 边界
 
@@ -47,7 +58,7 @@ Host 提供 `piAiProviders` 和 `credentials` 且 LLM 来源选定为 BYOK 时�
 | Anthropic | `anthropic-messages`、`anthropic` | `https://api.anthropic.com` |
 | Google | `google-generative-ai`、`google-genai`、`google` | `https://generativelanguage.googleapis.com/v1beta` |
 
-通过 `ctx.connections.selector.register(input)` 新增并保留返回的注销函数，调用 `replace(input)` 热更新。禁用连接、修改其能力或来源、注销及卸载都会撤销路由。LLM 来源切到 cloud 时，已保存的 BYOK 路由会撤销；编辑连接或重新挂载插件也不会发布这些路由。旧会话向已撤销的路由发起新请求时，`ctx.llm.stream` 返回 `NO_ADAPTER`，不会读取 BYOK 密钥或发出上游请求。切回 BYOK 会按最新保存的连接配置恢复路由。
+通过 `ctx.connections.selector.register(input)` 新增并保留返回的注销函数，调用 `replace(input)` 热更新。禁用连接、修改其能力或来源、注销及卸载都会撤销路由。LLM 来源切到 cloud 时，已保存的 BYOK 路由会撤销；编辑连接或重新挂载插件也不会发布这些路由。此时 `ctx.llm.stream` 只放行 `hua-cloud`，旧会话使用其他路由（含底座自带的对话路由）发起新请求会得到 `HUA_GEN_CONNECTION_MISSING`，不会读取 BYOK 密钥或发出上游请求，需要重新选择模型。切回 BYOK 会按最新保存的连接配置恢复路由。
 
 ## 手动测试
 
