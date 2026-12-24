@@ -857,6 +857,7 @@ describe('@hua/ui-assets Cordis plugin registration', () => {
     runtime.remote.provideNamespaces({
       storyAssets: storyAssetsRemoteService,
       canvas: canvasRemoteService,
+      assetActions: {},
     })
 
     function MainHost({ renderSlot }: PropsRenderSlots<'main'>) {

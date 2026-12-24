@@ -508,9 +508,13 @@ export class FaceModelEmitter {
     referenceNames: ReadonlyMap<SymbolId, string>,
     scoped: boolean,
   ): string {
+    // The Client face rejects a call whose positional arity differs from the descriptor, so an
+    // authored optional parameter stays a required position that accepts `undefined`.
     const parameters = invocation.parameters.filter(parameter =>
       !scoped || invocation.invocation.kind === 'context' || parameter.wire !== invocation.scope?.wire).map(parameter =>
-      `${safeIdentifier(parameter.wire)}${parameter.optional === true ? '?' : ''}: ${this.renderer.renderType(parameter.boundary.type, referenceNames)}`)
+      `${safeIdentifier(parameter.wire)}: ${parameter.optional === true
+        ? this.renderer.renderOrUndefined(parameter.boundary.type, referenceNames)
+        : this.renderer.renderType(parameter.boundary.type, referenceNames)}`)
     if (invocation.cancellation !== undefined) parameters.push('signal?: AbortSignal')
     const authoredResult = this.renderer.renderType(invocation.result.type, referenceNames)
     const result = containsBytes(this.renderer, invocation.result.codecType)

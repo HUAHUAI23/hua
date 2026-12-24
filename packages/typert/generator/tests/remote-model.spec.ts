@@ -433,10 +433,10 @@ export type {`,
       "'goals/maybe': (value: string | undefined) => Promise<RemoteResult<string | undefined>>",
     )
     expect(artifact?.remote?.dts).toContain("'goals/clear': () => Promise<RemoteResult<void>>")
-    // An explicit `T | undefined` stays a required argument; only authored
-    // optionality lets a consumer omit the field.
+    // The Client face checks positional arity, so an authored optional parameter
+    // must be written as `undefined` instead of being omitted.
     expect(artifact?.remote?.dts).not.toContain('value?: string')
-    expect(artifact?.remote?.dts).toContain("'goals/labelled': (id: string, label?: string) => Promise<RemoteResult<string>>")
+    expect(artifact?.remote?.dts).toContain("'goals/labelled': (id: string, label: string | undefined) => Promise<RemoteResult<string>>")
 
     const remoteJs = artifact?.remote?.js
     if (remoteJs === undefined) throw new Error('undefined Remote fixture emitted no Host-for-Client JavaScript')

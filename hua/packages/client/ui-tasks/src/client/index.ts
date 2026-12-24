@@ -64,7 +64,7 @@ function registerTaskBar(ctx: Context): void {
   })
 
   const actions: TaskBarActions = {
-    listTasks: () => ctx.remote.taskQueue.list().then(unwrap),
+    listTasks: () => ctx.remote.taskQueue.list(undefined).then(unwrap),
     cancelTask: taskId => ctx.remote.taskQueue.cancel({ taskId }).then(unwrap),
     retryTask: (taskId, options) => ctx.remote.taskQueue.retry({
       taskId,

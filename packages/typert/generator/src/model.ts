@@ -119,7 +119,7 @@ export interface InvocationParameterModel {
   readonly wire: string
   readonly source: 'json' | 'lookup'
   readonly lookup?: string
-  /** Authored as an optional parameter, so consumers may omit the wire field. */
+  /** Authored as an optional parameter: the wire field may be absent, and positional callers pass `undefined`. */
   readonly optional?: true
   readonly boundary: RemoteBoundaryModel
   readonly description?: string

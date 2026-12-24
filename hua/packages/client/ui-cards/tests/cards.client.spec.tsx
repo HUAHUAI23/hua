@@ -203,10 +203,16 @@ it('only opens the recorded destination after the host confirms both canvas and 
   const register = vi.fn<(slot: Slot) => void>()
   const ctx = {
     emit, on: (name: string, fn: () => void) => events.set(name, fn),
-    remote: { canvas: { hasNode, canUndoAgentCall, undoAgentCall, redoAgentCall } },
+    remote: {
+      $mount: async () => async () => {},
+      canvas: { hasNode, canUndoAgentCall, undoAgentCall, redoAgentCall }, cardTasks: {}, chains: {},
+    },
     effect: vi.fn(), slots: { inject: (_name: string, run: () => void) => { run() }, register },
   }
-  await apply(Object.assign(new Context(), ctx))
+  const context = Object.assign(new Context(), ctx)
+  await apply(Object.assign(context, {
+    inject: (_names: readonly string[], run: (scope: Context) => void) => { run(context) },
+  }))
   const slot = register.mock.calls.find(([entry]) => entry.key === props.toolName)![0]
   const view = render(<Card {...props as ComponentProps<typeof Card>} {...slot.inject()} />)
   const button = view.getByRole('button', { name: en.locate })

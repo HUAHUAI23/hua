@@ -110,7 +110,7 @@ function register(ctx: Context): void {
     listCollections: () => ctx.remote.knowledge.listCollections().then(unwrap),
     createCollection: name => ctx.remote.knowledge.createCollection(name).then(unwrap),
     importEntry: request => ctx.remote.knowledge.importEntry(request).then(unwrap),
-    listPresets: () => ctx.remote.promptPresets.list().then(unwrap),
+    listPresets: () => ctx.remote.promptPresets.list(undefined).then(unwrap),
     createPreset: input => ctx.remote.promptPresets.create(input).then(unwrap),
     updatePreset: (id, patch) => ctx.remote.promptPresets.update(id, patch).then(unwrap),
     deletePreset: id => ctx.remote.promptPresets.delete(id).then(unwrap),

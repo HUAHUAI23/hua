@@ -851,7 +851,6 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 declare module '@deepseek-ai/cordis' {
   interface Context {
     canvasNodeUi: CanvasNodeUiService
-    'remote.storyAssets': Context['remote']['storyAssets']
   }
   interface Events {
     /**
@@ -939,11 +938,11 @@ function cloneJsonParams(raw: Readonly<Record<string, unknown>>): Record<string,
   return params
 }
 
-/** Mount image commands and the shared node UI registry for the lifetime of the canvas surface. */
+/** Mount image commands and the shared node UI registry; the surface registers once the canvas, asset and document remotes are mounted by their owning plugins. */
 export async function apply(ctx: Context) {
   ctx.plugin(CanvasNodeUiService)
   const dispose = await ctx.remote.$mount(imageRemote)
-  ctx.inject(['remote.canvasImages', 'canvasNodeUi'], register)
+  ctx.inject(['remote.canvasImages', 'remote.storyAssets', 'remote.documents', 'canvasNodeUi'], register)
   return dispose
 }
 
@@ -1060,7 +1059,7 @@ function register(ctx: Context) {
       if (!canvas) throw new Error('HUA_CANVAS_NOT_FOUND')
       const assets = await ctx.remote.storyAssets.list(canvas.projectId
         ? { kind: 'project', id: canvas.projectId }
-        : { kind: 'canvas', id: canvasId }).then(unwrap)
+        : { kind: 'canvas', id: canvasId }, undefined).then(unwrap)
       const details = await Promise.all(assets.map(asset => ctx.remote.storyAssets.get(asset.id).then(unwrap)))
       return details.flatMap(asset => asset.images.map(image => ({
         title: image.caption || asset.name, id: image.mediaId,
@@ -1100,18 +1099,14 @@ function register(ctx: Context) {
       async create(canvasId, type, name, description) {
         const canvas = (await ctx.remote.canvas.list().then(unwrap)).items.find(item => item.id === canvasId)
         if (!canvas) throw new Error('HUA_CANVAS_NOT_FOUND')
-        const remote = ctx.get('remote.storyAssets')
-        if (!remote) throw new Error('HUA_ASSET_UNAVAILABLE')
-        const asset = await remote.upsert(
+        const asset = await ctx.remote.storyAssets.upsert(
           canvas.projectId ? { kind: 'project', id: canvas.projectId } : { kind: 'canvas', id: canvasId },
           { name, type, createOnly: true, ...(description && { description }) },
         ).then(unwrap)
         return asset.defaultVariantId
       },
       async attach(variantId, mediaId) {
-        const remote = ctx.get('remote.storyAssets')
-        if (!remote) throw new Error('HUA_ASSET_UNAVAILABLE')
-        await remote.addImage(variantId, { mediaId, isPrimary: true }).then(unwrap)
+        await ctx.remote.storyAssets.addImage(variantId, { mediaId, isPrimary: true }).then(unwrap)
       },
     },
     nodeHistory: (canvasId, nodeId) => ctx.remote.canvasImages.nodeHistory({ canvasId, nodeId }).then(unwrap),
@@ -1146,14 +1141,12 @@ function register(ctx: Context) {
   }
   const documents: CanvasDocumentBridge = {
     readSummary: async documentId => {
-      const remoteDocs = (ctx.remote as Partial<typeof ctx.remote>).documents
-      if (!remoteDocs) return { status: 'error', message: 'Documents service unavailable' }
       try {
-        const content = unwrap(await remoteDocs.read(documentId))
+        const content = unwrap(await ctx.remote.documents.read(documentId, undefined))
         let stale = false
         let staleCount = 0
         try {
-          const staleness = unwrap(await remoteDocs.staleness(documentId))
+          const staleness = unwrap(await ctx.remote.documents.staleness(documentId))
           stale = staleness.stale
           staleCount = staleness.changes.length
         } catch (stalenessError) {

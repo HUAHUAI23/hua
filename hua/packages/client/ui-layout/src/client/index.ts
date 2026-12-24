@@ -108,7 +108,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const dispose = await ctx.remote.$mount(canvasRemote)
   try {
     const release = await ctx.remote.$mount(layoutRemote)
-    ctx.inject(['remote.canvas', 'remote.canvasLayout'], registerCanvas)
+    ctx.inject(['remote.canvas', 'remote.canvasLayout', 'remote.agentPresets'], registerCanvas)
     return async () => { await Promise.all([dispose(), release()]) }
   } catch (error) {
     await dispose()

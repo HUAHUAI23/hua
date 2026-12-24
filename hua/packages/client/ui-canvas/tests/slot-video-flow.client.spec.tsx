@@ -422,6 +422,8 @@ async function mountRegisteredSlot(options: {
   } as never)
   clientCtx.provide('remote.canvas', remoteCanvas as never)
   clientCtx.provide('remote.canvasImages', remoteCanvasImages as never)
+  clientCtx.provide('remote.storyAssets', {} as never)
+  clientCtx.provide('remote.documents', {} as never)
 
   const disposeClient = await applyCanvasClient(clientCtx)
   await waitFor(() => {
@@ -642,6 +644,8 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
     } as never)
     clientCtx.provide('remote.canvas', remoteCanvas as never)
     clientCtx.provide('remote.canvasImages', remoteCanvasImages as never)
+    clientCtx.provide('remote.storyAssets', {} as never)
+    clientCtx.provide('remote.documents', {} as never)
 
     const disposeClient = await applyCanvasClient(clientCtx)
     await waitFor(() => {

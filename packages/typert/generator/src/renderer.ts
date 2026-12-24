@@ -167,6 +167,19 @@ export class TypeGraphRenderer {
   }
 
   /**
+   * Render a type unioned with `undefined`, for a position that must be written but accepts `undefined`.
+   * @param id - type-node identity.
+   * @param references - optional generated names for declaration references.
+   * @returns the type followed by `| undefined`, parenthesized where the union would bind into it.
+   */
+  renderOrUndefined(id: TypeNodeId, references?: ReadonlyMap<SymbolId, string>): string {
+    const type = this.renderType(id, references)
+    const { kind } = this.node(id)
+    const open = kind === 'function' || kind === 'constructor' || kind === 'conditional'
+    return `${open ? `(${type})` : type} | undefined`
+  }
+
+  /**
    * Render a callable signature without a member name.
    * @param signature - modeled signature.
    * @param references - optional generated names for declaration references.
