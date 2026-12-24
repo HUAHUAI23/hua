@@ -2,6 +2,7 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
+import * as connections from '@hua/connections'
 import { HuaDatabase, openTestDatabase, type HuaDb } from '@hua/db'
 import { uuidv7 } from '@hua/ids'
 import { expect, it, onTestFinished, vi } from 'vitest'
@@ -567,4 +568,47 @@ it('rejects a corrupt catalog artifact even when custom schema validation fails 
   expect(entitlement.verifyCatalogArtifactText(content, verified, 1024, () => false)).toBeNull()
   expect(entitlement.verifyCatalogArtifactText('{"rules":[1]}', verified, 1024)).toBeNull()
   expect(entitlement.verifyCatalogArtifactText(content, verified, 2)).toBeNull()
+})
+
+it('feeds only verified models to the read-only cloud connections, including an offline restart', async () => {
+  const artifacts = new Map<string, Uint8Array<ArrayBuffer>>()
+  let nextItems: Record<string, unknown>[] = []
+  const env = await setup({
+    kinds: ['models'],
+    fetchHandler: async url => {
+      if (url.includes('/v1/catalog/latest')) return Response.json({ items: nextItems })
+      return new Response(artifacts.get(url))
+    },
+  })
+  const publish = (version: string, id: string, content?: string) => {
+    const release = signManifest('models', version, JSON.stringify({ models: [{ id, name: id, kind: 'image' }] }), env.primary)
+    artifacts.set(String(release.manifest.url), content === undefined ? release.bytes : new TextEncoder().encode(content))
+    nextItems = [release.manifest]
+  }
+  const mount = async (cache: entitlement.CatalogCache) => {
+    const ctx = new Context()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    ctx.provide('huaDb', env.database)
+    await ctx.plugin(connections)
+    connections.provideCloudConnections(ctx, { catalog: cache, gatewayBaseUrl: 'https://gw.example.test' })
+    return ctx
+  }
+  const signal = new AbortController().signal
+  const online = await mount(env.cache)
+  const image = () => online.connections.list('image')[0]
+  expect(image()?.models).toEqual([])
+  publish('1', 'image-a')
+  await env.cache.sync(signal)
+  await expect.poll(() => image()?.models).toEqual(['image-a'])
+
+  publish('2', 'image-b', '{"models":[{"id":"tampered","name":"tampered","kind":"image"}]}')
+  expect((await env.cache.sync(signal)).error).toBe('HUA_CATALOG_INVALID')
+  expect(image()?.models).toEqual(['image-a'])
+  const id = image()?.id
+  await online.fiber.dispose()
+
+  const offline = env.createCache()
+  const restored = await mount(offline)
+  await offline.load()
+  await expect.poll(() => restored.connections.list('image')).toMatchObject([{ id, models: ['image-a'] }])
 })

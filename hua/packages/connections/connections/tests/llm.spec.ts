@@ -116,7 +116,7 @@ it('blocks saved BYOK LLM streams while cloud is selected and restores the edite
     const finish = await finishStream()
     expect(resolve).not.toHaveBeenCalled()
     expect(network).not.toHaveBeenCalled()
-    expect(finish).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: { code: 'NO_ADAPTER' } } })
+    expect(finish).toMatchObject({ type: 'finish', reason: { kind: 'error', failure: { code: 'HUA_GEN_CONNECTION_MISSING' } } })
     expect(ctx.llm.listProviders()).toEqual([])
   }
   expect(ctx.llm.listProviders()).toEqual([{ id: provider, name: upstream }])

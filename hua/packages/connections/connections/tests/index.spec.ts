@@ -343,9 +343,10 @@ describe('connection health', () => {
     first.connections.upsert(connection('010', 'byok'))
     first.connections.setSourceFor('image', 'cloud')
     expect(() => first.connections.resolveSource('image', model)).toThrow(expect.objectContaining({ code: 'HUA_GEN_CONNECTION_MISSING' }))
-    first.connections.upsert(connection('011', 'cloud'))
+    expect(() => first.connections.upsert(connection('011', 'cloud')))
+      .toThrow(expect.objectContaining({ code: 'HUA_GEN_INVALID_CONFIG' }))
+    first.connections.registerCloudConnection({ kind: 'image', gatewayBaseUrl: 'https://gw.example.test', models: [model] })
     expect(first.connections.resolveSource('image', model)).toBe('cloud')
-    first.connections.remove(id('011'))
     await first.fiber.dispose()
 
     expect(database.database.read(db => db.get('SELECT COUNT(*) AS count FROM hua_connections'))).toEqual({ count: 1 })
@@ -420,5 +421,35 @@ describe('connection health', () => {
 
     abort.abort()
     expect(await stream.next()).toEqual({ done: true, value: undefined })
+  })
+
+  it('streams all four current sources, then each saved change over followSources', async () => {
+    const database = openTestDatabase()
+    onTestFinished(() => { database.cleanup() })
+    const ctx = new Context()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    ctx.provide('huaDb', database.database)
+    ctx.provide('remoteAccess', {} as never)
+    ctx.provide('typert', { register: () => () => {} } as never)
+    ctx.provide('typertGateway', { register: () => () => {} } as never)
+    ctx.provide('modelCatalog', {} as never)
+    await ctx.plugin(connections)
+    ctx.connections.setSourceFor('video', 'cloud')
+    const abort = new AbortController()
+    const stream = new ConnectionsRemoteController(ctx).followSources(abort.signal)[Symbol.asyncIterator]()
+    const next = async (): Promise<unknown> => (await stream.next()).value
+    expect([await next(), await next(), await next(), await next()]).toEqual([
+      { kind: 'llm', source: 'byok' },
+      { kind: 'image', source: 'byok' },
+      { kind: 'video', source: 'cloud' },
+      { kind: 'audio', source: 'byok' },
+    ])
+    const change = next()
+    ctx.connections.setSourceFor('video', 'cloud')
+    ctx.connections.setSourceFor('llm', 'cloud')
+    expect(await change).toEqual({ kind: 'llm', source: 'cloud' })
+    const end = stream.next()
+    abort.abort()
+    expect(await end).toEqual({ done: true, value: undefined })
   })
 })

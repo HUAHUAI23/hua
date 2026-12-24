@@ -431,9 +431,10 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
       kind, upstream: 'volcengine', format: 'volcengine-ark', baseUrl: 'https://provider.example.test',
       models: [spec.key], weight: 1, enabled: true, health: 'healthy', healthScore: 1,
     } as const
-    const cloudId = newConnectionId()
     ctx.connections.setSourceFor(kind, 'cloud')
-    ctx.connections.upsert({ ...route, id: cloudId, source: 'cloud', models: [...route.models] })
+    const removeCloud = ctx.connections.registerCloudConnection({
+      kind, gatewayBaseUrl: 'https://gw.example.test', models: route.models,
+    })
     expect(host.generationModels()).toMatchObject([{ key: spec.key, hasConnection: true }])
     ctx.connections.upsert({ ...route, id: newConnectionId(), source: 'byok', models: [...route.models] })
     const run = host.runNode({ canvasId, nodeId })
@@ -442,7 +443,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     }))
     expect(create.mock.calls[0]?.[0].draft.model).toBe(spec.key)
 
-    ctx.connections.remove(cloudId)
+    removeCloud()
     expect(host.generationModels()).toMatchObject([{ key: spec.key, hasConnection: false }])
     expect(() => host.runNode({ canvasId, nodeId })).toThrow(expect.objectContaining({ code: 'HUA_GEN_CONNECTION_MISSING' }))
     expect(create).toHaveBeenCalledTimes(1)

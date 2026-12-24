@@ -7,6 +7,7 @@ import { ConnectionIdSchema } from '@hua/contracts'
 import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
+import { LlmError, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { ModuleMigration } from '@hua/db'
 import type {} from '@hua/db'
 import { z } from 'zod'
@@ -39,18 +40,33 @@ import {
   type ResolvedChatModelRoute,
 } from './llm-pricing.ts'
 import { testConnection, type ConnectionTestResult } from './probe.ts'
-import type { ConnectionSourceChangedEvent } from './cloud.ts'
+import {
+  CloudConnectionRegistry,
+  HUA_CLOUD_LLM_PROVIDER,
+  type CloudConnectionRegistration,
+  type ConnectionSourceChangedEvent,
+  type TrustedCloudConnectionOptions,
+} from './cloud.ts'
 
 export {
   CLOUD_SUPPORTED_KINDS,
   createCloudConnectionInput,
   FakeConnectionsService,
   HUA_CLOUD_CONNECTION_FORMAT,
+  HUA_CLOUD_LLM_PROVIDER,
+  type CloudConnectionRegistration,
   type CloudSupportedKind,
   type ConnectionSourceChangedEvent,
   type FakeConnectionsOptions,
   type TrustedCloudConnectionOptions,
 } from './cloud.ts'
+export {
+  CloudCatalogModelsSchema,
+  provideCloudConnections,
+  type CloudCatalogModel,
+  type CloudCatalogSource,
+  type CloudConnectionsOptions,
+} from './cloud-catalog.ts'
 export {
   bindLlmModelInfoCache,
   extractBuiltInCatalogPrice,
@@ -223,9 +239,11 @@ export interface ConnectionsService {
   readonly test: (id: ConnectionId) => Promise<ConnectionTestResult>
   /** Return a safe snapshot of registered connections. */
   readonly list: (kind?: ConnectionKind) => readonly ConnectionRecord[]
-  /** Create or replace one connection record. */
+  /** Register a Host-owned cloud connection. It stays in memory and cannot be edited through this service. */
+  readonly registerCloudConnection: (options: TrustedCloudConnectionOptions) => CloudConnectionRegistration
+  /** Create or replace one BYOK connection record. */
   readonly upsert: (input: ConnectionInput) => ConnectionRecord
-  /** Remove a connection and unregister its LLM provider route. */
+  /** Remove a BYOK connection and unregister its LLM provider route. */
   readonly remove: (id: ConnectionId) => void
   /** Current source selected for one capability. */
   readonly sourceFor: (kind: ConnectionKind) => 'byok' | 'cloud'
@@ -485,6 +503,15 @@ function maskBaseUrl(value: string): string {
   return `${url.protocol}//••••`
 }
 
+/** End a chat call on a route outside the selected source before any adapter reads a key or sends a request. */
+// oxlint-disable-next-line typescript/require-await -- the waterfall expects an async stream; this one ends at once.
+async function* rejectOtherSource(): AsyncIterable<StreamChunk> {
+  const { failure } = LlmError.fromFailure({ code: 'HUA_GEN_CONNECTION_MISSING', message: 'HUA_GEN_CONNECTION_MISSING' })
+  yield { type: 'finish', reason: { kind: 'error', failure } }
+}
+
+const CONNECTION_KINDS = ['llm', 'image', 'video', 'audio'] as const
+
 /** Package name used by the Host profile. */
 export const name = 'hua-connections'
 /** The connection plugin owns local persistence and requires the database. */
@@ -625,6 +652,39 @@ export class ConnectionsRemoteController extends TypertRemoteService {
     this.ctx.connections.setSourceFor(z.enum(['llm', 'image', 'video', 'audio']).parse(kind), z.enum(['byok', 'cloud']).parse(source))
   }
 
+  /**
+   * Subscribe to the billing source of every capability.
+   * @param signal - Remote subscriber lifetime.
+   * @returns The current source of all four capabilities, then each saved change in order.
+   */
+  @Remote({ mode: 'stream' })
+  async *followSources(signal: AbortSignal): AsyncIterable<ConnectionSourceChangedEvent> {
+    const lifetime = AbortSignal.any([signal, this.lifetime.signal])
+    if (lifetime.aborted) return
+    const pending: ConnectionSourceChangedEvent[] = []
+    let ready = Promise.withResolvers<void>()
+    const stop = this.ctx.on('hua/connections/source-changed', event => {
+      pending.push(event)
+      ready.resolve()
+    })
+    const wake = (): void => { ready.resolve() }
+    lifetime.addEventListener('abort', wake, { once: true })
+    pending.push(...CONNECTION_KINDS.map(kind => ({ kind, source: this.ctx.connections.sourceFor(kind) })))
+    try {
+      while (!lifetime.aborted) {
+        const next = pending.shift()
+        if (next) yield next
+        else {
+          await ready.promise
+          ready = Promise.withResolvers<void>()
+        }
+      }
+    } finally {
+      lifetime.removeEventListener('abort', wake)
+      stop()
+    }
+  }
+
   /** List all user-configured chat model price overrides. */
   @Remote('listModelPrices')
   listModelPrices(): readonly LlmModelPriceRecord[] {
@@ -740,8 +800,13 @@ export function apply(ctx: Context, config?: Config): void {
   ctx.inject(['llm'], child => {
     child.effect(() => bindLlmModelInfoCache(child, () => modelPrices.list()), 'hua-connections.llm-model-cache')
   })
+  ctx.on('llm/stream', (options, next) => (
+    sourceFor('llm') === 'cloud' && options.provider !== HUA_CLOUD_LLM_PROVIDER ? rejectOtherSource() : next()
+  ), { global: true, prepend: true })
+  const cloud = new CloudConnectionRegistry(selector)
   const service: ConnectionsService = {
     selector,
+    registerCloudConnection: options => cloud.register(options),
     async test(id) {
       probes.get(id)?.abort()
       const controller = new AbortController()
@@ -755,6 +820,7 @@ export function apply(ctx: Context, config?: Config): void {
     },
     list: kind => selector.list(kind),
     upsert(input) {
+      cloud.assertEditable(input)
       const current = selector.list().some(record => record.id === input.id)
       if (current) selector.replace(input)
       else selector.register(input)
@@ -763,6 +829,7 @@ export function apply(ctx: Context, config?: Config): void {
       return saved
     },
     remove(id) {
+      cloud.assertEditable({ id })
       selector.remove(id)
     },
     sourceFor,
