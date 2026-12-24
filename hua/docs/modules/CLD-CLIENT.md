@@ -99,6 +99,7 @@ Host 以随客户端发布的多把公钥按 `kid` 选钥，只接受 Ed25519 �
 1. 对 `llm / image / video / audio` 分别用 `sourceFor(kind)` 读取、`setSourceFor(kind, source)` 保存。初始沿用 BYOK，重复选择无副作用、免费。仅用户可更改。M4 网关支持前三项，音频缺少云端能力时标明不可用，不能借用别的来源。
 2. Host 按可信环境与能力提供稳定的只读 cloud 连接，无 `secretRef`，用户无需填写地址或密钥。拒绝将用户编辑的连接或还原的任意地址当作网关。使用已验签模型目录和价格，启用云端服务后在启动时及每 6 小时检查 `GET /catalog/latest`，按版本、签名和制品摘要验证后原子替换，失败保留上次可信版本。高级提示词正文不下发。
    - `models` 制品为 `{ "models": [{ "id", "name", "kind" }] }`，`kind` 取 `llm`、`image`、`video`、`audio`，其余字段由各能力读取。`kind` 缺失或客户端不认识时不提供该模型。
+   - 能看图的 `llm` 模型须提供 `images: { maxImages, maxEdge, maxBytes }`，取值不得大于网关对该模型的限制（[CLD-GW §3.2](CLD-GW.md#32-与-cld-api-的内部约定)）。
    - 每类能力一条连接，ID 由网关地址和能力推导，重启后不变。模型下架只禁止新建调用，连接保留给在途任务查询和取消。
 3. 对新请求按 `resolveSource(kind, model)` 校验，按 `select({kind, model, source})` 只选对应连接。BYOK 继续走原 LLM 路由和钥匙串解析器，cloud 走下述 adapter。旧会话保存的模型与当前来源冲突时报 `HUA_GEN_CONNECTION_MISSING`，要求重新选模型。模型缺失、密钥失效、额度不足、超时均直接报错。
 4. 发起前展示来源、模型、发送内容范围与计费单位。云端媒体用 `POST /pricing/estimate` 按模型、类型、预计用量和影响单价的参数 `spec`（如分辨率、质量）免费询价，返回总额、分项、规则版本、截止时间和决定单价的 `spec`。报价与审批把这组参数和价格一起展示。提示词不放入 `spec`。Agent 沿用 `ctx.huaPolicy` 的审批与预算，审批摘要绑定来源、账号、模型、参数、输入与报价。变更或过期要重新估价并确认。LLM 明示按实际 token 计费，沿用调用预算。两个收费 POST 都由网关冻结并按实结算，客户端不把估价当作实扣。
@@ -108,6 +109,12 @@ Host 以随客户端发布的多把公钥按 `kid` 选钥，只接受 Ed25519 �
 `listModels(provider)` 免费返回可用模型。`prepareCall(provider, model, signal)` 固定本次来源、模型、连接与账号，返回元数据及流入口。`stream(options: GenerateOptions): AsyncIterable<StreamChunk>` 在发送前校验绑定和能力，以新 UUIDv7 为本次调用键，带 `Idempotency-Key` 与 harness 的归因头向 `POST /chat/completions` 发送本次请求的 model、messages、max_tokens、stream 和支持的选项。
 
 解析 SSE 分片，按顺序转发文本、工具调用增量、结束原因和 usage。记录 `X-Hua-Call-Id`，收到完整结束帧和 `[DONE]` 才正常收尾。取消信号关闭流，缺帧、中断或已受理的重复请求不自动重试整轮，adapter 禁用会重新发起付费调用的外层重试。按原键免费查询 `GET /chat/calls/:key` 核对用量与账务，即使没收到首帧也适用。正文不可重放，用户明确重发才创建新键。
+
+**图片输入。** 目录提供 `images` 的模型声明 `text` 与 `image`，其余只声明 `text`，并在模型选择器中带「不支持看图」标签。用户向后者发送图片时，会话接口在发送前提示切换模型。历史中的图片由 `ctx.llm` 换成说明文字。
+
+- 发送前按 `maxEdge`、`maxBytes` 缩放图片，以内联数据放在原位置。工具结果中的图片在这组结果之后以一条 user 消息发送，因为 OpenAI 兼容接口的工具消息只能带文字。
+- 图片超过 `maxImages` 时返回 `IMAGE_OFFLOAD_REQUIRED`，不生成调用键、不扣费。会话压缩插件记录移出哪些旧图后重试，移出的图片在请求中留有说明文字。
+- 附件服务不可用或图片无法读取时直接报错，不改为纯文字发送。
 
 ### 3.5 图片和视频
 

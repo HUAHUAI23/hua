@@ -8,6 +8,8 @@
   "references": [
     { "path": "../../../../vendor/cordis" },
     { "path": "../../../../packages/util/brand" },
+    { "path": "../../../../packages/attachment/attachment" },
+    { "path": "../../../../packages/fs/fs" },
     { "path": "../../../../packages/llm/llm" },
     { "path": "../../account/account" },
     { "path": "../../account/entitlement" },
