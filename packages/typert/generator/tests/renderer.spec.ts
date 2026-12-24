@@ -45,6 +45,20 @@ describe('TypeGraphRenderer defensive and optional shapes', () => {
     for (const [node, expected] of cases) expect(childTypeNodeIds(node)).toEqual(expected)
   })
 
+  it('keeps the whole type inside a union with undefined', () => {
+    const renderer = new TypeGraphRenderer({
+      declarations: [],
+      nodes: [
+        keyword('string', 'string'),
+        { id: 'union', kind: 'union', types: ['string', 'string'] },
+        { id: 'conditional', kind: 'conditional', check: 'string', extends: 'string', whenTrue: 'string', whenFalse: 'string' },
+      ],
+    })
+
+    expect(renderer.renderOrUndefined('union')).toBe('string | string | undefined')
+    expect(renderer.renderOrUndefined('conditional')).toBe('(string extends string ? string : string) | undefined')
+  })
+
   it('renders optional source shapes and traverses every optional closure edge', () => {
     const dependency = declaration('dependency', 'Dependency', 'interface')
     const graph: TypeGraph = {

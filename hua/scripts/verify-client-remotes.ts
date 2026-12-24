@@ -1,12 +1,17 @@
 /**
  * Verify that Hua's Client Remote contributions mount cleanly on the real Client API Gateway
  * without namespace-service method collisions (such as `connections/remove`) or duplicate
- * `$mount` registrations across shipped client plugins.
+ * `$mount` registrations across shipped client plugins, and that every `ctx.remote.<namespace>`
+ * a shipped client plugin reads is covered by an `inject` declaration.
+ *
+ * The generated Remote declarations own the argument count: an authored optional parameter is a
+ * required position accepting `undefined`, so a call that omits it fails type checking.
  */
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { join, relative, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import ts from 'typescript'
 import { Context } from '@deepseek-ai/cordis'
 import { apply as applyRemote, inject as remoteInject } from '@deepseek-ai/dsh-api-gateway/client'
 import { installConnection } from '@deepseek-ai/dsh-client-connection/client'
@@ -25,6 +30,13 @@ export interface SourceRemoteMethod {
   readonly packageName: string
   readonly namespace: string
   readonly method: string
+}
+
+/** One `ctx.remote.<namespace>` read that no enclosing plugin scope declares. */
+export interface UndeclaredClientRemote {
+  readonly file: string
+  readonly line: number
+  readonly namespace: string
 }
 
 interface PackageManifest {
@@ -258,6 +270,228 @@ export function findDuplicateClientRemoteMounts(sourceRoot = ROOT): readonly Dup
     .sort((left, right) => left.remoteSpecifier.localeCompare(right.remoteSpecifier))
 }
 
+/** Module-scope declarations and relative imports of one client source file. */
+interface ClientModule {
+  readonly source: ts.SourceFile
+  readonly declarations: ReadonlyMap<string, ts.Node>
+  readonly imports: ReadonlyMap<string, { readonly file: string; readonly name: string }>
+}
+
+function unwrapExpression(node: ts.Expression): ts.Expression {
+  let current = node
+  while (ts.isAsExpression(current) || ts.isParenthesizedExpression(current)
+    || ts.isNonNullExpression(current) || ts.isSatisfiesExpression(current)) {
+    current = current.expression
+  }
+  return current
+}
+
+/** Service names of an `inject` value: string elements of an array, or keys of a config map. */
+function injectNames(node: ts.Expression | undefined): string[] {
+  if (node === undefined) return []
+  const value = unwrapExpression(node)
+  if (ts.isArrayLiteralExpression(value)) {
+    return value.elements.flatMap(element => ts.isStringLiteralLike(element) ? [element.text] : [])
+  }
+  if (ts.isObjectLiteralExpression(value)) {
+    return value.properties.flatMap(property =>
+      property.name !== undefined && (ts.isStringLiteralLike(property.name) || ts.isIdentifier(property.name))
+        ? [property.name.text]
+        : [])
+  }
+  return []
+}
+
+function resolveClientFile(from: string, specifier: string): string | undefined {
+  if (!specifier.startsWith('.')) return undefined
+  const base = resolve(dirname(from), specifier)
+  return [base, `${base}.ts`, `${base}.tsx`, join(base, 'index.ts'), join(base, 'index.tsx')]
+    .find(file => /\.tsx?$/u.test(file) && existsSync(file))
+}
+
+function parseClientModule(file: string): ClientModule {
+  const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
+  const declarations = new Map<string, ts.Node>()
+  const imports = new Map<string, { file: string; name: string }>()
+  for (const statement of source.statements) {
+    if ((ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) && statement.name !== undefined) {
+      declarations.set(statement.name.text, statement)
+    } else if (ts.isVariableStatement(statement)) {
+      for (const declaration of statement.declarationList.declarations) {
+        if (ts.isIdentifier(declaration.name) && declaration.initializer !== undefined) {
+          declarations.set(declaration.name.text, declaration.initializer)
+        }
+      }
+    } else if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier)) {
+      const target = resolveClientFile(file, statement.moduleSpecifier.text)
+      const named = statement.importClause?.namedBindings
+      if (target === undefined || named === undefined || !ts.isNamedImports(named)) continue
+      for (const element of named.elements) {
+        imports.set(element.name.text, { file: target, name: (element.propertyName ?? element.name).text })
+      }
+    }
+  }
+  return { source, declarations, imports }
+}
+
+/** Whether an expression reads the Remote service: `<context>.remote`, or a variable initialized with it. */
+function isRemoteService(node: ts.Expression, aliases: ReadonlySet<string>): boolean {
+  const value = unwrapExpression(node)
+  if (ts.isIdentifier(value)) return aliases.has(value.text)
+  return ts.isPropertyAccessExpression(value) && value.name.text === 'remote'
+}
+
+/**
+ * Report every `ctx.remote.<namespace>` read in one client package whose plugin scope does not
+ * declare `remote.<namespace>`. Cordis resolves such a read through the `inject` of the enclosing
+ * plugin fibers and throws when none names it. Declarations accumulate from the entry module's
+ * `inject` export, through `ctx.inject([...], callback)` and `static inject`, into every
+ * same-package function the scope references. `ctx.get('remote.<namespace>')` reads without a
+ * declaration by design and is not reported.
+ */
+function findUndeclaredRemotesInPackage(clientDir: string): readonly UndeclaredClientRemote[] {
+  const entry = [join(clientDir, 'index.ts'), join(clientDir, 'index.tsx')].find(file => existsSync(file))
+  if (entry === undefined) return []
+  const modules = new Map<string, ClientModule>()
+  const moduleOf = (file: string): ClientModule => {
+    const cached = modules.get(file)
+    if (cached !== undefined) return cached
+    const parsed = parseClientModule(file)
+    modules.set(file, parsed)
+    return parsed
+  }
+  const problems = new Map<string, UndeclaredClientRemote>()
+  const reached = new Set<ts.Node>()
+  const visited = new Map<ts.Node, Set<string>>()
+
+  const report = (file: string, node: ts.Node, namespace: string, declared: ReadonlySet<string>): void => {
+    reached.add(node)
+    if (namespace.startsWith('$') || declared.has(`remote.${namespace}`)) return
+    const { source } = moduleOf(file)
+    const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1
+    problems.set(`${file}:${String(line)}:${namespace}`, { file, line, namespace })
+  }
+
+  /** Report `node` itself when it selects a namespace from the Remote service. */
+  const inspect = (file: string, node: ts.Node, declared: ReadonlySet<string>, aliases: ReadonlySet<string>): void => {
+    if (ts.isPropertyAccessExpression(node) && isRemoteService(node.expression, aliases)) {
+      report(file, node, node.name.text, declared)
+    } else if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)
+      && isRemoteService(node.expression, aliases)) {
+      report(file, node, node.argumentExpression.text, declared)
+    } else if (ts.isVariableDeclaration(node) && node.initializer !== undefined
+      && ts.isObjectBindingPattern(node.name) && isRemoteService(node.initializer, aliases)) {
+      for (const element of node.name.elements) {
+        const key = element.propertyName ?? element.name
+        if (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) report(file, element, key.text, declared)
+      }
+    }
+  }
+
+  const aliasesIn = (root: ts.Node, inherited: ReadonlySet<string> = new Set()): ReadonlySet<string> => {
+    const aliases = new Set(inherited)
+    const collect = (node: ts.Node): void => {
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer !== undefined
+        && isRemoteService(node.initializer, aliases)) aliases.add(node.name.text)
+      ts.forEachChild(node, collect)
+    }
+    collect(root)
+    return aliases
+  }
+
+  const follow = (file: string, name: string, declared: ReadonlySet<string>, seen = new Set<string>()): void => {
+    const key = `${file}\0${name}`
+    if (seen.has(key)) return
+    seen.add(key)
+    const module = moduleOf(file)
+    const declaration = module.declarations.get(name)
+    if (declaration !== undefined) {
+      const signature = [...declared].sort().join('\0')
+      const signatures = visited.get(declaration) ?? new Set<string>()
+      if (signatures.has(signature)) return
+      signatures.add(signature)
+      visited.set(declaration, signatures)
+      walk(file, declaration, declared, aliasesIn(declaration))
+      return
+    }
+    const imported = module.imports.get(name)
+    if (imported !== undefined) follow(imported.file, imported.name, declared, seen)
+  }
+
+  const walk = (file: string, node: ts.Node, declared: ReadonlySet<string>, aliases: ReadonlySet<string>): void => {
+    if (ts.isTypeNode(node)) return
+    inspect(file, node, declared, aliases)
+    if (ts.isClassLike(node)) {
+      const own = node.members.flatMap(member =>
+        ts.isPropertyDeclaration(member) && ts.isIdentifier(member.name) && member.name.text === 'inject'
+          ? injectNames(member.initializer)
+          : [])
+      const scoped = new Set([...declared, ...own])
+      ts.forEachChild(node, child => { walk(file, child, scoped, aliases) })
+      return
+    }
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'inject') {
+      const [dependencies, ...callbacks] = node.arguments
+      const scoped = new Set([...declared, ...injectNames(dependencies)])
+      walk(file, node.expression, declared, aliases)
+      for (const callback of callbacks) walk(file, callback, scoped, aliases)
+      return
+    }
+    if (ts.isIdentifier(node)) {
+      // A member or declaration name is not a reference to the module-scope symbol it may share a name with.
+      const isName = 'name' in node.parent && node.parent.name === node && !ts.isShorthandPropertyAssignment(node.parent)
+      if (!isName) follow(file, node.text, declared)
+      return
+    }
+    ts.forEachChild(node, child => { walk(file, child, declared, aliases) })
+  }
+
+  const base = new Set(injectNames(moduleOf(entry).declarations.get('inject') as ts.Expression | undefined))
+  follow(entry, 'apply', base)
+
+  // Reads the scope walk cannot attribute to a plugin scope still need a declaration somewhere in the package.
+  const files = collectFiles(clientDir, new Set(['.ts', '.tsx']))
+  const anywhere = new Set(base)
+  const eachNode = (visit: (file: string, node: ts.Node, aliases: ReadonlySet<string>) => void): void => {
+    for (const file of files) {
+      const { source } = moduleOf(file)
+      const aliases = aliasesIn(source)
+      const each = (node: ts.Node): void => {
+        visit(file, node, aliases)
+        ts.forEachChild(node, each)
+      }
+      each(source)
+    }
+  }
+  eachNode((_file, node) => {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'inject') {
+      for (const name of injectNames(node.arguments[0])) anywhere.add(name)
+    } else if (ts.isPropertyDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === 'inject') {
+      for (const name of injectNames(node.initializer)) anywhere.add(name)
+    }
+  })
+  eachNode((file, node, aliases) => {
+    if (!reached.has(node)) inspect(file, node, anywhere, aliases)
+  })
+  return [...problems.values()]
+}
+
+/**
+ * Scan shipped Hua client plugins from `hua/bundle/hua-base/cordis.patch.yml` for
+ * `ctx.remote.<namespace>` reads without a matching `remote.<namespace>` declaration.
+ * Works on a clean source checkout without built `lib/` artifacts.
+ * @param sourceRoot - Repository root to scan.
+ * @returns Undeclared reads in file and line order, with repository-relative paths.
+ */
+export function findUndeclaredClientRemotes(sourceRoot = ROOT): readonly UndeclaredClientRemote[] {
+  const shipped = readShippedHuaPackages(sourceRoot)
+  return listHuaPackageDirs(sourceRoot)
+    .filter(pkgDir => shipped.has(readPackageManifest(pkgDir).name ?? ''))
+    .flatMap(pkgDir => findUndeclaredRemotesInPackage(join(pkgDir, 'src', 'client')))
+    .map(problem => ({ ...problem, file: relative(sourceRoot, problem.file) }))
+    .sort((left, right) => left.file.localeCompare(right.file) || left.line - right.line)
+}
+
 /**
  * Load every built `./remote` descriptor exported by shipped Hua packages in `hua-base`.
  * @param sourceRoot - Repository root to scan.
@@ -304,6 +538,16 @@ async function main(): Promise<void> {
     for (const duplicate of duplicates) {
       console.error(
         `verify-client-remotes: ${duplicate.remoteSpecifier} is mounted by multiple shipped client plugins: ${duplicate.packages.join(', ')}`,
+      )
+    }
+    process.exitCode = 1
+    return
+  }
+  const undeclared = findUndeclaredClientRemotes(ROOT)
+  if (undeclared.length > 0) {
+    for (const { file, line, namespace } of undeclared) {
+      console.error(
+        `verify-client-remotes: ${file}:${String(line)} reads ctx.remote.${namespace} without declaring 'remote.${namespace}'; add it to the enclosing ctx.inject([...]) or the plugin's inject export`,
       )
     }
     process.exitCode = 1

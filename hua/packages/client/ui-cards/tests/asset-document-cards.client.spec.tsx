@@ -234,7 +234,8 @@ describe('AssetChangedCard', () => {
     Object.assign(ctx, {
       emit,
       on: vi.fn(),
-      remote: { canvas: {}, cardTasks: { getAsset } },
+      inject: (_names: readonly string[], run: (scope: Context) => void) => { run(ctx) },
+      remote: { $mount: async () => async () => {}, canvas: {}, chains: {}, cardTasks: { getAsset } },
       effect: vi.fn(),
       slots: { inject: (_name: string, run: () => void) => { run() }, register },
     })
@@ -430,7 +431,8 @@ describe('DocumentChangedCard', () => {
     Object.assign(ctx, {
       emit,
       on: vi.fn(),
-      remote: { canvas: {}, cardTasks: { getDocument } },
+      inject: (_names: readonly string[], run: (scope: Context) => void) => { run(ctx) },
+      remote: { $mount: async () => async () => {}, canvas: {}, chains: {}, cardTasks: { getDocument } },
       effect: vi.fn(),
       slots: { inject: (_name: string, run: () => void) => { run() }, register },
     })

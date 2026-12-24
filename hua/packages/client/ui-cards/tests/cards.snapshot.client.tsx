@@ -67,6 +67,7 @@ async function mountReplay(
   runtime.remote.provideNamespaces({
     session: {},
     desktopFiles: {},
+    chains: {},
     ...(withWorkbench ? { compose: {} } : {}),
     ...namespaces,
   })
@@ -108,9 +109,9 @@ async function mountReplay(
     return origOn(event, listener)
   })
   await runtime.mount(approvalUi)
+  vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
   await runtime.mount(cards)
   if (withWorkbench) {
-    vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
     await runtime.mount(workbench)
   }
   return { runtime, view: runtime.renderRoot(), approvalListener }
@@ -534,6 +535,7 @@ it('cold-replays a session-scoped approval as approved-session without writes', 
     desktopFiles: {},
     canvas: { canUndoAgentCall: write, undoAgentCall: write, apply: write },
     cardTasks: { get: vi.fn(async () => ({ ok: true, value: null })), retry: write },
+    chains: {},
     genTasks: { create: write },
     mediaDerive: write,
   })
@@ -560,6 +562,7 @@ it('cold-replays a session-scoped approval as approved-session without writes', 
   await runtime.mount(chat)
   await runtime.mount(tool)
   await runtime.mount(approvalUi)
+  vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
   await runtime.mount(cards)
   const view = runtime.renderRoot()
 

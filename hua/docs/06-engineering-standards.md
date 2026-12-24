@@ -53,6 +53,7 @@
 - **数据**：Host 数据使用 TanStack Query 5（`ctx.remote` 作为 queryFn，领域事件触发失效）；画布只使用 Y.Doc 镜像；本地 UI 状态优先使用 React state，必要时使用 zustand 5。
 - **编辑器**：文档与剧本使用 Plate；对话输入框保留 harness 的 lexical。
 - 通过 `ctx.remote` 调用 Host；不在 Renderer 中保存业务状态（画布的 Y.Doc 镜像除外）。
+- 每个读取 `ctx.remote.<命名空间>` 的界面插件都要在所在作用域声明 `remote.<命名空间>`（`inject` 导出或 `ctx.inject([...])`），否则运行时读取报错；`hua/scripts/verify-client-remotes.ts` 会检查。Remote 调用的实参个数须与声明一致，可选参数不用时传 `undefined`；生成的 Client 类型会拒绝省略。
 - 媒体一律使用 `mediaStore.urlFor()` 返回的 URL，不传输 base64。
 - 文案走 harness 的 i18n 字典（zh、en）；英文使用 sentence case。
 

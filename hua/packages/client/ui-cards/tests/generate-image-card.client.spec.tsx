@@ -10,6 +10,7 @@ import type { GenTaskStatus } from '@hua/contracts'
 import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
 import * as uiMedia from '@hua/ui-media/client'
 import type { CardTaskSnapshot } from '../src/types.ts'
+import * as uiCards from '../src/client/index.tsx'
 import { Card, apply as applyCards } from '../src/client/index.tsx'
 import { en, zh } from '../src/client/locales.ts'
 import { TaskProjectionStore } from '../src/client/task-projection.ts'
@@ -510,14 +511,17 @@ describe('GenerateImageCard', () => {
         }
       })()
     })
-    ctx.provide('remote', { cardTasks: { get, retry: vi.fn(), watch } })
+    const cardTasks = { get, retry: vi.fn(), watch }
+    ctx.provide('remote', { $mount: async () => async () => {}, cardTasks })
+    ctx.provide('remote.cardTasks', cardTasks)
+    ctx.provide('remote.chains', {})
     ctx.provide('remote.canvas', {
       canUndoAgentCall: vi.fn(),
       undoAgentCall: vi.fn(),
       hasNode: vi.fn(),
     })
     await applyCards(ctx)
-    expect(injectedActions).toBeTruthy()
+    await vi.waitFor(() => { expect(injectedActions).toBeTruthy() })
 
     const cardProps = {
       actions: injectedActions!,
@@ -620,14 +624,17 @@ describe('GenerateImageCard', () => {
         }
       })()
     })
-    ctx.provide('remote', { cardTasks: { get, retry: vi.fn(), watch } })
+    const cardTasks = { get, retry: vi.fn(), watch }
+    ctx.provide('remote', { $mount: async () => async () => {}, cardTasks })
+    ctx.provide('remote.cardTasks', cardTasks)
+    ctx.provide('remote.chains', {})
     ctx.provide('remote.canvas', {
       canUndoAgentCall: vi.fn(),
       undoAgentCall: vi.fn(),
       hasNode: vi.fn(),
     })
     await applyCards(ctx)
-    expect(injectedActions).toBeTruthy()
+    await vi.waitFor(() => { expect(injectedActions).toBeTruthy() })
 
     const cardProps = {
       actions: injectedActions!,
@@ -783,7 +790,9 @@ describe('GenerateImageCard', () => {
       },
     }))
 
-    Object.assign(ctx.remote, {
+    vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
+    runtime.remote.provideNamespaces({
+      chains: {},
       cardTasks: { get, retry: vi.fn(), watch },
       canvas: {
         canUndoAgentCall: vi.fn(),
@@ -793,7 +802,7 @@ describe('GenerateImageCard', () => {
     })
 
     await runtime.mount(uiMedia)
-    await applyCards(ctx)
+    await runtime.mount(uiCards)
 
     const rootView = runtime.renderRoot()
     const cardHost = rootView.getByTestId('card-host')

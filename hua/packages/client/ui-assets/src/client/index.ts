@@ -107,7 +107,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const disposeAssets = await ctx.remote.$mount(storyAssetsRemote)
   try {
     const disposeActions = await ctx.remote.$mount(assetActionsRemote)
-    ctx.inject(['remote.storyAssets'], registerAssets)
+    ctx.inject(['remote.storyAssets', 'remote.assetActions'], registerAssets)
     return async () => { await Promise.all([disposeAssets(), disposeActions()]) }
   } catch (error) {
     await disposeAssets()

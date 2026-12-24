@@ -490,18 +490,12 @@ function registerCards(ctx: Context): void {
 }
 
 /**
- * Register the versioned canvas and generate_image tool views and mount the Host task remote.
+ * Mount the Host task remote, then register the tool views once the chains remote is mounted by its owning plugin.
  * @param ctx - Cordis Client context.
- * @returns Optional async disposer when this plugin mounts the cardTasks remote client.
+ * @returns Async disposer releasing the cardTasks remote client.
  */
-export function apply(ctx: Context): Promise<() => Promise<void>> | void {
-  const remote: Partial<Context['remote']> = ctx.remote
-  if (remote.cardTasks || typeof remote.$mount !== 'function') {
-    registerCards(ctx)
-    return
-  }
-  return remote.$mount(cardTasksRemote).then(dispose => {
-    ctx.inject(['remote.cardTasks'], registerCards)
-    return dispose
-  })
+export async function apply(ctx: Context): Promise<() => Promise<void>> {
+  const dispose = await ctx.remote.$mount(cardTasksRemote)
+  ctx.inject(['remote.cardTasks', 'remote.chains'], registerCards)
+  return dispose
 }
