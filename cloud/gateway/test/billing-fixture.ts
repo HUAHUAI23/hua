@@ -16,7 +16,11 @@ function setup(db: CloudDatabase) {
   const services: ReservationServices = {
     db,
     api: reserves,
-    llmBilling: model => model === 'chat' ? { provider: 'fake', contextTokens: 20, overheadTokens: 0 } : undefined,
+    llmBilling: model => {
+      if (model === 'vision') return { provider: 'fake', contextTokens: 1000, overheadTokens: 0,
+        images: { tokensPerImage: 100, maxImages: 2, maxEdge: 3, maxBytes: 1000 } }
+      return model === 'chat' ? { provider: 'fake', contextTokens: 20, overheadTokens: 0 } : undefined
+    },
     mediaBilling: (kind, model) => {
       if (model === 'unlisted') return undefined
       return { provider: model === 'unpriced' ? 'other' : 'fake', param: kind === 'image' ? 'n' : 'durationSeconds', max: 100,

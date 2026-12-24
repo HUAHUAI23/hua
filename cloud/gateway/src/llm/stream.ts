@@ -2,6 +2,7 @@ import type { z } from 'zod'
 import type { CloudDatabase } from '../../../api/src/db/client.ts'
 import { GatewayClientDisconnectedError, GatewayHttpError } from '../admission/errors.ts'
 import type { AdmittedChatInput, ChatRequest } from '../app.ts'
+import { hasImages } from '../billing/limits.ts'
 import type { GatewayReservations } from '../billing/reserve.ts'
 import type { Closing, GatewaySettlements } from '../billing/settle.ts'
 import type { Attempt, ChannelSelector, Requirements } from '../channels/selection.ts'
@@ -45,8 +46,12 @@ export interface ChatStreamServices {
 type ChatFrame = z.infer<typeof gatewaySchemas.ChatEvent>
 type Upstream = { chunks: AsyncGenerator<UpstreamChunk, void>; first: UpstreamChunk; watch: Watch; latencyMs: number }
 
-function requirements({ tools, max_tokens }: ChatRequest): Requirements {
-  return { max_output_tokens: max_tokens, ...(tools?.length && { tools: true as const }) }
+function requirements(request: ChatRequest): Requirements {
+  return {
+    max_output_tokens: request.max_tokens,
+    ...(request.tools?.length && { tools: true as const }),
+    ...(hasImages(request) && { inputs: 'image' }),
+  }
 }
 
 /** Completion IDs are stored as receipts, so only short identifiers are kept. */
