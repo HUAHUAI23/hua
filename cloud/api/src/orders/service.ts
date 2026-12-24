@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { topUpOrders } from '../billing/top-ups.ts'
 import type { commerceSchemas, Order, orderQuery, Plan } from '../contracts/commerce.ts'
 import type { CloudDatabase } from '../db/client.ts'
+import { encodeCursor, parseCursor } from '../db/cursor.ts'
 import { admitMembershipOrder, membershipOrders } from '../growth/orders.ts'
 import { productForOrder } from '../growth/products.ts'
 import { executeOnce, OpsError } from '../ops/commands.ts'
@@ -17,22 +18,6 @@ const DEFAULT_TTL_MS = 15 * 60_000
 const subjects = { membership: 'membership_order', space_addon: 'membership_order', credit_top_up: 'credit_top_up' } as const
 /** Shown in the payer's app. */
 const descriptions = { membership: 'Hua 会员', space_addon: 'Hua 云空间容量包', credit_top_up: 'Hua 额度充值' }
-
-/** PostgreSQL has no year 0. */
-const cursorSchema = z.tuple([z.string().regex(/^(?!0000)\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/), z.uuid()])
-
-function parseCursor(cursor: string) {
-  const text = Buffer.from(cursor, 'base64url').toString()
-  const parsed = cursorSchema.safeParse(text.split('/'))
-  if (!parsed.success || Number.isNaN(Date.parse(parsed.data[0])) || encodeCursor(...parsed.data) !== cursor) {
-    throw new OpsError('HUA_API_BAD_REQUEST', 'cursor')
-  }
-  return { createdAt: parsed.data[0], id: parsed.data[1] }
-}
-
-function encodeCursor(createdAt: string, id: string) {
-  return Buffer.from(createdAt + '/' + id).toString('base64url')
-}
 
 function view(order: StoredOrder, payment: PaymentView | undefined): Order {
   if (!payment) throw new Error('Missing order payment')
