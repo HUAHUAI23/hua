@@ -126,6 +126,14 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 
 `GatewaySession` 返回应用内扫码内容。支付宝未扫码的单查询为 `waiting` 且 `exists: false`，关单时改用撤销，若撤销时用户已付款，支付宝会退款并返回 `refunded`。`recheck` 表示单据状态已变，需重新查单。通知先验签，再核对应用和商户。金额与订单的核对由支付事务负责。通知地址为 `{publicBaseUrl}/v1/payments/notify/{provider}`，由[支付结果](#支付结果)中的路由处理。支付宝与微信支付共用同一个 `PaymentGateway` 接口和 `PaymentMethods` 渠道配置。
 
+## 余额和流水
+
+`src/billing/queries.ts` 的 `BillingQueries` 提供 `GET /v1/billing/overview` 和 `GET /v1/billing/transactions`。账号只取自登录会话，两个接口都只读数据库，不加锁，不为没有账本的账号建行，响应禁止缓存。
+
+`overview` 在一个快照中读取余额、未终结冻结、可用额和当月用量。当月按 UTC 月份计，取冻结创建时所在的月份，见[账本](../../hua/docs/modules/CLD-API.md)。
+
+`transactions` 按时间倒序分页，默认 20 条，最多 100 条。可按 `from`（含）、`to`（不含）、`model` 和 `type`（`grant`、`settle`）筛选。入账没有模型，按模型筛选时不返回。`next_cursor` 只记录位置，换账号使用仍只读到本账号的流水。全部页的 `delta` 之和等于余额。同一毫秒写入的多条按 ID 排序，此时相邻条目的 `balance_after` 可能不按先后衔接，核对余额以 `delta` 累加为准。
+
 ## 订单
 
 0008 增加 `growth.membership_orders`，保存会员和容量包订单。额度充值写入 0004 的 `billing.billing_top_ups`，两表的列相同。`src/orders/service.ts` 的 `Orders` 提供 `POST /v1/orders`、`GET /v1/orders` 和 `GET /v1/orders/{id}`，取消接口由 CLD-API-18 提供。
