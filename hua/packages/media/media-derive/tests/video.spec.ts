@@ -35,6 +35,7 @@ async function synthetic(config: Partial<Config> = {}) {
   const run = vi.fn<FFmpeg.Ffmpeg['run']>(async args => {
     const path = args.at(-1)
     if (!path) throw new Error('Missing output')
+    if (path === '-') return 'frame:0    pts:0       pts_time:0\nlavfi.signalstats.YAVG=255\n'
     await writeFile(path, bytes)
     return ''
   })
