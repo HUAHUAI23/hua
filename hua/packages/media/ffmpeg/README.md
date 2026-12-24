@@ -1,6 +1,6 @@
 # @hua/ffmpeg
 
-Host 通过 `ctx.ffmpeg.resolve()` 读取校验后的绝对路径和版本。按 [S4](../../../docs/spikes/S4-ffmpeg.md) 配置平台资源目录，其中 `bin/` 放置 ffmpeg、ffprobe（Windows 加 .exe）和 Windows DLL，`lib/` 放置 Unix 动态库。打包与 LGPL 许可材料由桌面分发流程负责。
+Host 通过 `ctx.ffmpeg.resolve()` 读取校验后的绝对路径和版本。按 [S4](../../../docs/spikes/S4-ffmpeg.md) 配置平台资源目录，其中 `bin/` 放置 ffmpeg、ffprobe（Windows 加 .exe）和 Windows DLL，`lib/` 放置 Unix 动态库。安装包的资源见[随包资源](#随包资源)。
 
 | Config | hua-base 读取的环境变量 | 内容 |
 | --- | --- | --- |
@@ -19,6 +19,24 @@ Host 通过 `ctx.ffmpeg.resolve()` 读取校验后的绝对路径和版本。按
 
 Host 用 `withFfmpegLease(path, work)` 将一次执行中的编码和探测绑定到独占文件，包括导入时经 MED 发起的探测。调用方在执行前创建文件，回收时删除。POSIX 上，受管监护进程在启动命令前监听文件，文件变化或 Host 管道断开时终止自己的直接子进程，等待退出后结束。Windows 由受管 Job 处理断连。
 
+## 随包资源
+
+安装包在 `resources/ffmpeg/<平台>-<架构>/` 随附 `bin/`、`lib/`（macOS）、`fonts/`、`licenses/` 和 `manifest.json`。桌面主进程从 `process.resourcesPath` 得到该目录，从清单读取版本和两个摘要，写入上表的环境变量，并覆盖继承的 `HUA_FF*`。清单缺失或损坏时，本服务报 `HUA_FFMPEG_UNAVAILABLE`。开发态和 E2E 仍由调用方设置环境变量。
+
+| 目标 | 来源 | 许可 |
+| --- | --- | --- |
+| mac-arm64、mac-x64 | FFmpeg 8.1.4 源码，在同架构的 Mac 上构建。openh264、dav1d、freetype、fribidi、harfbuzz、libass 静态链接进 FFmpeg 动态库 | LGPL 2.1+ |
+| win-x64 | BtbN `n8.1.3-27-g8dca1586f4` 的 win64 LGPL shared 构建，只取 ffmpeg、ffprobe 和 DLL | LGPL 3 |
+| 字幕字体 | notofonts/noto-cjk `Sans2.004` 的 `NotoSansCJK-Regular.ttc` | OFL 1.1 |
+
+地址与 SHA-256 固定在 [ffmpeg-lock.json](../../../../apps/desktop/scripts/ffmpeg-lock.json)，macOS 的构建步骤见 [build-ffmpeg.sh](../../../../apps/desktop/scripts/build-ffmpeg.sh)。构建机需要 meson、ninja、nasm 和 pkgconf。结果按架构、版本和构建输入缓存在下载目录的 `ffmpeg/` 下。在 Apple Silicon 上打 mac-x64 包时，须先放入 Intel Mac 构建的同名缓存。
+
+签名会改变程序的字节，所以清单在签名之后写入：macOS 先签资源、再写清单，electron-builder 不再重签该目录；Windows 在 `afterSign` 中重写清单。打包在组装安装包后核对摘要、版本、`--enable-shared`、唯一字体和许可文本，并拒绝带 `--enable-gpl` 或 `--enable-nonfree` 的构建。
+
+产品代码只能使用 LGPL 构建包含的滤镜。系统自带的 FFmpeg 常启用 GPL，本机测试通过不代表随包版本支持。
+
+三平台打包流程安装最终安装包，清除 `HUA_FF*` 后导入视频，取封面和尾帧，合成带中文字幕的短片并在窗口中播放。任何一步失败，打包即失败。
+
 ## 成片预检
 
 Host 在入队前调用 `checkComposeCapabilities(ctx.ffmpeg, { dissolve, captions }, signal)`。预检用受控程序生成临时 MP4，再用 `probe` 的 `codec_name` 核对 H.264、AAC。编码参数为 `-c:v h264 -c:a aac`，由发行包选择 H.264 实现。需要叠化时才运行 `xfade` 和 `acrossfade`。缺少程序、编码器、滤镜或输出流时抛出 `HUA_COMPOSE_UNSUPPORTED`，保留调用方取消与子进程超时原因。
@@ -27,19 +45,18 @@ Host 在入队前调用 `checkComposeCapabilities(ctx.ffmpeg, { dissolve, captio
 
 ### 发行包能力矩阵
 
-2026-12-17 在 Linux x64 校验了 [S4](../../../docs/spikes/S4-ffmpeg.md) 的固定 LGPL shared 快照 `autobuild-2026-12-12-12-49`。下表记录候选资源的结果，正式签名安装包仍需逐平台复测。
+安装包各平台的能力以打包流程的验收结果为准，见[随包资源](#随包资源)。下面是早期候选包在 Linux 上的记录。
+
+2026-12-17 在 Linux x64 校验了 [S4](../../../docs/spikes/S4-ffmpeg.md) 的固定 LGPL shared 快照 `autobuild-2026-12-12-12-49`。下表记录候选资源的结果。
 
 | 平台与资源 | H.264 | AAC | 视频 xfade / 音频 acrossfade | subtitles | 中文字形 |
 | --- | --- | --- | --- | --- | --- |
 | linux-x64 原包 | libopenh264 | 通过 | fade / tri 通过 | 含 libass，缺随包字体时预检停止 | 缺字体，拒绝带字幕清单 |
 | linux-x64 原包加候选字体 | libopenh264 | 通过 | fade / tri 通过 | SRT 烧录通过 | “中”“文”均可辨认 |
-| darwin-arm64 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 |
-| darwin-x64 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 |
-| win32-x64 | 未实测 | 未实测 | 未实测 | 未实测 | 未实测 |
 
 另用 1920×1080、30 fps 黑白片段和 48 kHz 双声道静音实测。两段各 300 ms，重叠 200 ms，ffprobe 回读 H.264 和 AAC 均为 400 ms。字幕样片为 320×180、10 fps，逐帧目检为“中”“文”和空白。此样片只验证两个代表字。
 
-候选字体取自 Ubuntu `fonts-noto-cjk` 的 `1:20230817+repack1-3`，字体名为 `Noto Sans CJK SC`，TTC 的 SHA-256 为 `b76b0433203017ca80401b2ee0dd69350349871c4b19d504c34dbdd80541690a`。仓库不含字体文件。分发时需单独准备字体与许可材料。
+候选字体取自 Ubuntu `fonts-noto-cjk` 的 `1:20230817+repack1-3`，字体名为 `Noto Sans CJK SC`，TTC 的 SHA-256 为 `b76b0433203017ca80401b2ee0dd69350349871c4b19d504c34dbdd80541690a`。仓库不含字体文件，打包时按固定地址和摘要下载。
 
 ### 复测
 
