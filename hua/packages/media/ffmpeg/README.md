@@ -29,7 +29,7 @@ Host 用 `withFfmpegLease(path, work)` 将一次执行中的编码和探测绑�
 | win-x64 | BtbN `n8.1.3-27-g8dca1586f4` 的 win64 LGPL shared 构建，只取 ffmpeg、ffprobe 和 DLL | LGPL 3 |
 | 字幕字体 | notofonts/noto-cjk `Sans2.004` 的 `NotoSansCJK-Regular.ttc` | OFL 1.1 |
 
-地址与 SHA-256 固定在 [ffmpeg-lock.json](../../../../apps/desktop/scripts/ffmpeg-lock.json)，macOS 的构建步骤见 [build-ffmpeg.sh](../../../../apps/desktop/scripts/build-ffmpeg.sh)。构建机需要 meson、ninja、nasm 和 pkgconf。结果按架构、版本和构建输入缓存在下载目录的 `ffmpeg/` 下。在 Apple Silicon 上打 mac-x64 包时，须先放入 Intel Mac 构建的同名缓存。
+地址与 SHA-256 固定在 [ffmpeg-lock.json](../../../../apps/desktop/scripts/ffmpeg-lock.json)，macOS 的构建步骤见 [build-ffmpeg.sh](../../../../apps/desktop/scripts/build-ffmpeg.sh)。构建工具（meson、ninja、pkgconf，Intel Mac 另需 nasm）由 [install-ffmpeg-build-tools.sh](../../../../apps/desktop/scripts/install-ffmpeg-build-tools.sh) 按固定版本和 SHA-256 安装预编译文件，不使用 Homebrew；本机构建前运行 `install-ffmpeg-build-tools.sh <新目录>`，再把 `<新目录>/bin` 加入 PATH。打包流程只在缓存未命中时安装。结果按架构、版本和构建输入缓存在下载目录的 `ffmpeg/` 下。在 Apple Silicon 上打 mac-x64 包时，须先放入 Intel Mac 构建的同名缓存。
 
 签名会改变程序的字节，所以清单在签名之后写入：macOS 先签资源、再写清单，electron-builder 不再重签该目录；Windows 在 `afterSign` 中重写清单。打包在组装安装包后核对摘要、版本、`--enable-shared`、唯一字体和许可文本，并拒绝带 `--enable-gpl` 或 `--enable-nonfree` 的构建。
 

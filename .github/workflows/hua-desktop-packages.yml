@@ -77,15 +77,24 @@ jobs:
         with:
           cache: true
       - run: pnpm install --frozen-lockfile
-      - name: Install FFmpeg build tools
-        if: startsWith(matrix.target, 'mac-')
-        run: brew install meson ninja nasm pkgconf
+      # The FFmpeg deployment target comes from the Electron release, so its version is part of the cache key.
+      - name: Read Electron version
+        id: electron
+        shell: bash
+        run: echo "version=$(node -p "require('./apps/desktop/node_modules/electron/package.json').version")" >> "$GITHUB_OUTPUT"
       - name: Restore FFmpeg downloads and finished macOS builds
         id: ffmpeg-cache
         uses: actions/cache/restore@v4
         with:
           path: apps/desktop/.desktop-build/downloads/ffmpeg
-          key: hua-ffmpeg-${{ matrix.target }}-${{ hashFiles('apps/desktop/scripts/ffmpeg-lock.json', 'apps/desktop/scripts/build-ffmpeg.sh') }}
+          key: hua-ffmpeg-${{ matrix.target }}-electron-${{ steps.electron.outputs.version }}-${{ hashFiles('apps/desktop/scripts/ffmpeg-lock.json', 'apps/desktop/scripts/build-ffmpeg.sh', 'apps/desktop/scripts/install-ffmpeg-build-tools.sh', 'apps/desktop/scripts/ffmpeg-build-requirements.txt') }}
+      - name: Install FFmpeg build tools
+        if: startsWith(matrix.target, 'mac-') && steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          bash apps/desktop/scripts/install-ffmpeg-build-tools.sh "$RUNNER_TEMP/ffmpeg-build-tools"
+          echo "$RUNNER_TEMP/ffmpeg-build-tools/bin" >> "$GITHUB_PATH"
       - name: Unlock a disposable macOS keychain
         if: startsWith(matrix.target, 'mac-')
         shell: bash

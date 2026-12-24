@@ -15,10 +15,10 @@ output=$3
 prefix=$work/prefix
 jobs=${HUA_FFMPEG_BUILD_JOBS:-$(getconf _NPROCESSORS_ONLN)}
 for tool in meson ninja pkg-config; do
-  command -v "$tool" >/dev/null || { echo "build-ffmpeg: $tool is required (macOS: brew install meson ninja nasm pkgconf)" >&2; exit 1; }
+  command -v "$tool" >/dev/null || { echo "build-ffmpeg: $tool is required; run install-ffmpeg-build-tools.sh and add its bin directory to PATH" >&2; exit 1; }
 done
 if [ "$(uname -m)" = x86_64 ] && ! command -v nasm >/dev/null; then
-  echo "build-ffmpeg: nasm is required on x86_64 (macOS: brew install nasm)" >&2
+  echo "build-ffmpeg: nasm is required on x86_64; on macOS run install-ffmpeg-build-tools.sh and add its bin directory to PATH" >&2
   exit 1
 fi
 
