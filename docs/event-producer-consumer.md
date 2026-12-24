@@ -62,11 +62,11 @@ Application listeners are outside this package matrix. Desktop Host subscribes t
 | `hua/chains/progress` | `emit` | [`hua/packages/content/chains/src/jobs.ts:65`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains` |
 | `hua/chains/settled` | `emit` | [`hua/packages/content/chains/src/jobs.ts:71`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains`, `playbooks` |
 | `hua/cloud/billing-changed` | `emit` | [`hua/packages/account/entitlement/src/index.ts:113`](../hua/packages/account/entitlement/src/index.ts) | `generation-cloud` (`emit`), `llm-cloud` (`emit`) | `entitlement` |
-| `hua/connections/source-changed` | `emit` | [`hua/packages/connections/connections/src/index.ts:506`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | - |
+| `hua/connections/source-changed` | `emit` | [`hua/packages/connections/connections/src/index.ts:507`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | - |
 | `hua/documents/updated` | `emit` | [`hua/packages/content/documents/src/index.ts:44`](../hua/packages/content/documents/src/index.ts) | `documents` (`emit`) | - |
 | `hua/entitlement/changed` | `emit` | [`hua/packages/account/entitlement/src/index.ts:107`](../hua/packages/account/entitlement/src/index.ts) | `entitlement` (`emit`) | - |
 | `hua/generation/call-finished` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1272`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `usage` |
-| `hua/generation/connection-health` | `emit` | [`hua/packages/connections/connections/src/index.ts:500`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | `connections` |
+| `hua/generation/connection-health` | `emit` | [`hua/packages/connections/connections/src/index.ts:501`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | `connections` |
 | `hua/media/availability-changed` | `emit` | [`hua/packages/media/media-store/src/index.ts:64`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
 | `hua/media/derived` | `emit` | [`hua/packages/media/media-store/src/index.ts:51`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
 | `hua/media/imported` | `emit` | [`hua/packages/media/media-store/src/index.ts:57`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
