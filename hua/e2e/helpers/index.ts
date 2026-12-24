@@ -14,6 +14,7 @@ export {
   selectDocument,
   type EditDocumentOptions,
 } from './documents.ts'
+export { seekToMiddle, type SeekReport } from './media.ts'
 export {
   listNodeVersions,
   selectNodeVersion,

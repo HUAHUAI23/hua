@@ -32,6 +32,17 @@ export async function loadSampleShotMp4(shot: 1 | 2 = 1): Promise<Buffer> {
   return readFile(shot === 1 ? SAMPLE_SHOT_MP4_PATH : join(import.meta.dirname, 'sample-shot-2.mp4'))
 }
 
+/**
+ * The first shot followed by a 4 MiB MP4 `free` box. Chromium reads the plain sample completely before it reports metadata,
+ * which hides a missing response length; a file of ordinary size is seekable only when the media route's length arrives.
+ */
+export async function loadLargeShotMp4(): Promise<Buffer> {
+  const padding = Buffer.alloc(4 * 1024 * 1024)
+  padding.writeUInt32BE(padding.length, 0)
+  padding.write('free', 4, 'latin1')
+  return Buffer.concat([await loadSampleShotMp4(), padding])
+}
+
 /** Decode a named deterministic PNG fixture into raw bytes. */
 export function getMockPngBuffer(slot: MockPngSlot): Buffer {
   return Buffer.from(MOCK_PNG_BASE64[slot], 'base64')

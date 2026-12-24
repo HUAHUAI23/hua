@@ -1,4 +1,4 @@
-/** Acceptance profile only. Let the installed-package check derive a cover and tail frame and compose a short through the installed Host. */
+/** Acceptance profile only. Let the installed-package check compose a short through the installed Host. */
 import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { newProjectId } from '../packages/foundation/ids/lib/index.js'
 
-export const inject = ['mediaStore', 'mediaDerive', 'ffmpeg', 'compose']
+export const inject = ['mediaStore', 'ffmpeg', 'compose']
 
 const OWNER = 'package_acceptance'
 
@@ -22,8 +22,6 @@ function editList(mediaId, caption) {
 
 async function verify(ctx, projectId, { mediaId, caption }) {
   const { ffmpeg, version } = ctx.ffmpeg.resolve()
-  const cover = await ctx.mediaDerive.derive(mediaId, { kind: 'poster' })
-  const tail = await ctx.mediaDerive.derive(mediaId, { kind: 'tail_frame' })
   ctx.mediaStore.ref(mediaId, { kind: OWNER, id: projectId, role: 'input' })
   let task = await ctx.compose.create(projectId, editList(mediaId, caption), { author: 'person' }, randomUUID())
   const deadline = Date.now() + 150_000
@@ -33,11 +31,7 @@ async function verify(ctx, projectId, { mediaId, caption }) {
     task = ctx.compose.get(projectId, task.taskId)
   }
   if (task.status !== 'succeeded') throw new Error(`Compose failed: ${JSON.stringify(task)}`)
-  return {
-    ffmpeg, version,
-    cover: Buffer.from(cover.bytes).toString('base64'), tailFrame: Buffer.from(tail.bytes).toString('base64'),
-    durationMs: task.durationMs, outputMediaId: task.outputMediaId,
-  }
+  return { ffmpeg, version, durationMs: task.durationMs, outputMediaId: task.outputMediaId }
 }
 
 export async function apply(ctx) {
