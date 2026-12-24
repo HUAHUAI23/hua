@@ -6,7 +6,6 @@ import type { CanvasId, MediaObjectId } from '@hua/ids'
 import type { NodeHistoryItem } from '../types.ts'
 import type { CanvasNodeUiProps } from './node-registry.ts'
 import type { CanvasGenerationBridge } from './surface.tsx'
-import { nodeMedia } from './node-asset.tsx'
 import css from './node-history.module.css'
 
 type HistoryProps = Pick<CanvasNodeUiProps, 'node' | 't' | 'urlFor' | 'runtime'> & {
@@ -23,12 +22,13 @@ function historyRows(view: NodeMediaView, tasks: NodeHistoryItem[]) {
   return [...missing.map(({ taskId }): NodeHistoryItem => ({ taskId, status: 'succeeded', createdAt: 0 })), ...tasks]
 }
 
-function Thumbnail({ mediaId, video, urlFor, t }: Pick<CanvasNodeUiProps, 'urlFor' | 't'> & {
-  mediaId: MediaObjectId; video: boolean
+/** Tasks list images and videos alike, and a thumbnail address covers both kinds. */
+function Thumbnail({ mediaId, urlFor, t }: Pick<CanvasNodeUiProps, 'urlFor' | 't'> & {
+  mediaId: MediaObjectId
 }) {
   const [failed, setFailed] = useState<MediaObjectId>()
   return failed === mediaId ? t('thumbUnavailable') :
-    <img loading="lazy" alt="" src={urlFor(mediaId, video ? 'poster' : 'thumb')} onError={() => { setFailed(mediaId) }} />
+    <img loading="lazy" alt="" src={urlFor(mediaId, 'thumb')} onError={() => { setFailed(mediaId) }} />
 }
 
 export function NodeHistoryRail({ node, canvasId, t, urlFor, load, runtime, select, close, disabled }: HistoryProps) {
@@ -51,7 +51,6 @@ export function NodeHistoryRail({ node, canvasId, t, urlFor, load, runtime, sele
     return () => { active = false }
   }, [load, canvasId, node.id, runtime?.status, runtime?.runId, view?.versions.length, retry])
   if (!view) return null
-  const video = nodeMedia(node)?.kind === 'video'
   const rows = historyRows(view, tasks)
   const following = !view.selected
   async function choose(selected: SelectedOutput | null, prompt?: string) {
@@ -88,7 +87,7 @@ export function NodeHistoryRail({ node, canvasId, t, urlFor, load, runtime, sele
           const mediaId = mediaIds[index]
           return mediaId && <button key={index} type="button" aria-pressed={index === pinned} disabled={disabled || pending}
             aria-label={`${t('selectVersion')} ${index + 1}`} onClick={() => { void choose({ taskId: task.taskId, index }, task.prompt) }}>
-            <Thumbnail mediaId={mediaId} video={video} urlFor={urlFor} t={t} />
+            <Thumbnail mediaId={mediaId} urlFor={urlFor} t={t} />
           </button>
         }
         return <article key={task.taskId} data-history-task={task.taskId} data-pinned={pinned !== undefined}>

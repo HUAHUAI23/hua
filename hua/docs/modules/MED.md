@@ -109,9 +109,9 @@ interface MediaDerive {
 
 | 派生项 | 阶段 | 规则 |
 |---|---|---|
-| `thumb` | M1 | 最长边不超过 512 px，使用 WebP、确定的参数和缓存键 |
+| `thumb` | M1 | 最长边不超过 512 px，使用 WebP、确定的参数和缓存键；视频由 `poster` 缩小得到 |
 | `probe` | M1/M2 | 读取支持的图片/视频元数据；只有文件头无法提供所需数据时才调用 ffprobe |
-| `poster` | M2 | 选择视频首个可用的非黑帧 |
+| `poster` | M2 | 选择视频前 60 秒内首个可用的非黑帧，都很暗时取其中最亮的一帧 |
 | `tail_frame` | M2 | 依据 mina 设计稿 37，在最后一秒内选帧并跳过全黑和全白帧 |
 | `frames` | M2 | 只抽取指定时间点或有限数量的采样帧，不为模型输入扫描无界视频 |
 | `transcode` | M3 | 生成成片合成服务定义的中间格式 |
@@ -120,7 +120,7 @@ interface MediaDerive {
 
 `@hua/media-route` 通过 `WebResourceRoute` 在 `/hua/media/:id` 下注册 `GET` 与 `HEAD`，不会直接访问文件。Host webserver 执行常规来源校验。Desktop 的 `dsh-app://app/hua/media/...` 请求依赖 S2 定义的协议转发与 Host Cookie 注入。凭据不出现在 URL 路径或查询参数中。
 
-原件使用由 SHA-256 派生的强 ETag。派生资源 ETag 包含来源 hash、派生类型和生成器版本。带版本号的派生 URL 使用 S2 定义的 `v` 与 `rev` 查询字段，并可使用 `private, max-age=31536000, immutable`。不带派生版本的 URL 必须要求重新验证缓存。`If-None-Match`、`If-Range`、单字节范围、206、304、405、416、`Content-Range`、`Content-Length` 和 HEAD 行为遵循 [S2](../spikes/S2-media-http.md)。不支持多段 Range。HTTP 客户端断开时取消读取。
+原件使用由 SHA-256 派生的强 ETag。派生资源 ETag 包含来源 hash、派生类型和生成器版本。带版本号的派生 URL 使用 S2 定义的 `v` 与 `rev` 查询字段，并可使用 `private, max-age=31536000, immutable`。不带派生版本的 URL 必须要求重新验证缓存。`v` 取 `thumb`、`poster` 或 `tail_frame`。派生失败返回 500，FFmpeg 不可用返回 503，正文只含稳定错误码且不缓存；两种情况都不影响原件。Desktop 转发必须保留未压缩响应的 `Content-Length`：Chromium 对自定义协议不读取 `Content-Range` 中的总长度，缺少时视频不能拖动。`If-None-Match`、`If-Range`、单字节范围、206、304、405、416、`Content-Range`、`Content-Length` 和 HEAD 行为遵循 [S2](../spikes/S2-media-http.md)。不支持多段 Range。HTTP 客户端断开时取消读取。
 
 ## 7. 引用、回收站与垃圾回收
 

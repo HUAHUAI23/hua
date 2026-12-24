@@ -120,7 +120,7 @@ export class Derivatives implements MediaDerive {
     }
     if (!job) {
       const controller = new AbortController()
-      const result = this.schedule(object, recipe, controller.signal).finally(() => { this.jobs.delete(hash) })
+      const result = this.start(object, recipe, controller.signal).finally(() => { this.jobs.delete(hash) })
       job = { controller, result, consumers: 0 }
       this.jobs.set(hash, job)
     }
@@ -135,6 +135,13 @@ export class Derivatives implements MediaDerive {
       signal?.removeEventListener('abort', cancel)
       if (--job.consumers === 0) job.controller.abort()
     }
+  }
+
+  /** Resolve the poster of a video thumbnail before taking a slot, so a single slot can serve both. */
+  private async start(object: MediaObject, recipe: Recipe, signal: AbortSignal) {
+    if (recipe.kind !== 'thumb' || !object.mime.startsWith('video/')) return this.schedule(object, recipe, signal)
+    const poster = await this.derive(object.id, { kind: 'poster' }, signal)
+    return this.schedule(object, resolveRecipe(this.store, object, { kind: 'thumb' }, poster.bytes), signal)
   }
 
   private async schedule(object: MediaObject, recipe: Recipe, caller: AbortSignal) {

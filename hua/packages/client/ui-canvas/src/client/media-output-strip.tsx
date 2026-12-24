@@ -5,9 +5,8 @@ import type { CanvasNodeUiProps } from './node-registry.ts'
 import css from './surface.module.css'
 
 /** Switch the effective output through the same Host action as the version gallery. */
-export function MediaOutputStrip({ id, mediaView, video, flows, t, urlFor }: Pick<CanvasNodeUiProps, 'id' | 'flows' | 't' | 'urlFor'> & {
+export function MediaOutputStrip({ id, mediaView, flows, t, urlFor }: Pick<CanvasNodeUiProps, 'id' | 'flows' | 't' | 'urlFor'> & {
   mediaView: NodeMediaView
-  video: boolean
 }) {
   const [state, setState] = useState<'idle' | 'pending' | 'failed'>('idle')
   const { versions, selected } = mediaView
@@ -28,7 +27,8 @@ export function MediaOutputStrip({ id, mediaView, video, flows, t, urlFor }: Pic
       <button key={index} type="button" disabled={state === 'pending'}
         aria-pressed={index === (selected?.index ?? 0)} aria-label={`${t('selectVersion')} ${index + 1}`}
         onClick={event => { event.stopPropagation(); void select(index) }}>
-        <img src={urlFor(mediaId, video ? 'poster' : 'thumb')} alt="" loading="lazy" draggable={false} />
+        {/* A video task can also return its last frame as an image; only thumbnails cover both kinds. */}
+        <img src={urlFor(mediaId, 'thumb')} alt="" loading="lazy" draggable={false} />
       </button>
     ))}
     {state === 'failed' && <span role="alert">{t('versionSelectFailed')}</span>}

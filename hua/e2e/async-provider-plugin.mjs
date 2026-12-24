@@ -289,7 +289,9 @@ export function apply(ctx) {
       void (async () => {
         if (request.headers.authorization === `Bearer ${value}` && request.method === 'POST' && request.url === '/prepare-video-chain') {
           const body = await readJsonBody(request)
-          const canvasId = body.canvasId
+          const canvasId = typeof body.canvasId === 'string' && body.canvasId
+            ? body.canvasId
+            : ctx.canvas.list()[0]?.id
           const shot1ImageNodeId = body.shot1ImageNodeId
           if (typeof canvasId !== 'string' || !canvasId) {
             response.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Missing canvasId' }))

@@ -182,6 +182,22 @@ describe.runIf(existsSync('/usr/bin/ffmpeg') && existsSync('/usr/bin/ffprobe'))(
     expect(luma(200, 50)).toBeLessThan(28)
   })
 
+  it.each([
+    ['its brightest frame when every frame is dark', "drawbox=c=0x101010:t=fill:enable='between(t,0.95,1.45)'", 16],
+    ['a black frame when the whole video is black', 'null', 0],
+  ])('covers a dark video with %s', async (_name, filter, level) => {
+    const { store, service, home } = await fixture()
+    const ffmpeg = await managed(home)
+    store.ffmpeg = ffmpeg
+    const file = join(home, 'night.mp4')
+    await ffmpeg.run(['-f', 'lavfi', '-i', 'color=black:s=160x90:r=10:d=2,' + filter, '-c:v', 'mpeg4', '-q:v', '2', file])
+    const { id } = await store.importFile(file, upload)
+    const { bytes } = await service.derive(id, { kind: 'poster' })
+    expect(await sharp(bytes).metadata()).toMatchObject({ format: 'png', width: 160, height: 90 })
+    const { channels } = await sharp(bytes).stats()
+    expect(Math.abs(channels[0]!.mean - level)).toBeLessThan(3)
+  })
+
   it.each(['normal', 'fade', 'flash', 'blank'])('decodes full-size poster, tail and samples for %s', async mode => {
     const { store, service, home } = await fixture()
     const ffmpeg = await managed(home)
