@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { matchesGlob, resolve } from 'node:path'
@@ -105,20 +105,53 @@ describe('Hua CI workflows', () => {
       'pnpm exec vitest run',
       'scripts/gen-client-catalog.spec.ts',
       'scripts/gen-tsconfig-paths.spec.ts',
+      // --changed does not select this spec for a workflow-only change.
+      'scripts/hua-ci-workflow.spec.ts',
       'packages/boot/app-boot/tests/hua-profile-assembly.spec.ts',
       'packages/typert/generator/tests/cordis-catalog.spec.ts',
     ]) expect(check?.run).toContain(command)
   })
 
-  it('keeps ci as the aggregate check for build and all changed-file shards', () => {
+  it('lints the whole repository under a Go heap limit and reports memory use', () => {
+    const lint = steps(workflow('.github/workflows/hua-pr-checks.yml'), 'ci-build').find(step => step.name === 'Lint')
+    expect(lint?.env).toEqual({ GOMEMLIMIT: '10GiB' })
+    expect(lint?.run).toContain('pnpm run lint\n')
+    expect(lint?.run).toContain('lint memory: used=')
+    expect(lint?.['continue-on-error']).toBeUndefined()
+  })
+
+  it('keeps ci as the aggregate check for build, changed-file shards and cloud API checks', () => {
     const ci = workflow('.github/workflows/hua-pr-checks.yml')
     const summary = job(ci, 'ci')
-    expect(summary.needs).toEqual(['ci-build', 'test-changed-files'])
+    expect(summary.needs).toEqual(['ci-build', 'test-changed-files', 'cloud-changes', 'cloud-api'])
     expect(summary.if).toContain('always()')
-    const command = steps(ci, 'ci').map(step => step.run).filter((run): run is string => typeof run === 'string').join(' ')
-    expect(command).toContain('BUILD_RESULT')
-    expect(command).toContain('TEST_RESULT')
-    expect(command).toContain('exit 1')
+    expect(steps(ci, 'ci')[0]?.env).toEqual({
+      BUILD_RESULT: '${{ needs.ci-build.result }}',
+      TEST_RESULT: '${{ needs.test-changed-files.result }}',
+      CHANGES_RESULT: '${{ needs.cloud-changes.result }}',
+      CLOUD_CHANGED: '${{ needs.cloud-changes.outputs.cloud-api }}',
+      CLOUD_RESULT: '${{ needs.cloud-api.result }}',
+    })
+  })
+
+  it.skipIf(process.platform === 'win32')('fails ci unless every required result succeeded', () => {
+    const command = steps(workflow('.github/workflows/hua-pr-checks.yml'), 'ci')[0]?.run
+    if (typeof command !== 'string') throw new TypeError('ci summary must run a script')
+    const passing = {
+      BUILD_RESULT: 'success', TEST_RESULT: 'success', CHANGES_RESULT: 'success',
+      CLOUD_CHANGED: 'true', CLOUD_RESULT: 'success',
+    }
+    const exitCode = (results: Partial<typeof passing>) => spawnSync('bash', ['-e', '-c', command], {
+      env: { PATH: process.env.PATH, ...passing, ...results }, timeout: 5000,
+    }).status
+    expect(exitCode({})).toBe(0)
+    expect(exitCode({ CLOUD_CHANGED: 'false', CLOUD_RESULT: 'skipped' })).toBe(0)
+    for (const result of ['failure', 'cancelled', 'skipped']) {
+      for (const key of ['BUILD_RESULT', 'TEST_RESULT', 'CHANGES_RESULT', 'CLOUD_RESULT'] as const) {
+        expect(exitCode({ [key]: result }), key + '=' + result).toBe(1)
+      }
+    }
+    expect(exitCode({ CLOUD_CHANGED: '', CLOUD_RESULT: 'skipped' })).toBe(1)
   })
 
   it('runs full tests, replay, Electron smoke and desktop E2E only nightly or on demand', () => {
@@ -144,6 +177,27 @@ describe('Hua CI workflows', () => {
       if: 'failure()',
       with: { name: 'hua-e2e-results', path: 'hua/e2e/.results', 'include-hidden-files': true },
     })
+  })
+
+  it('runs every full check after a successful build even when an earlier check failed', () => {
+    const fullSteps = steps(workflow('.github/workflows/hua-full-checks.yml'), 'full-checks')
+    const build = fullSteps.findIndex(step => step.id === 'build')
+    expect(fullSteps[build]?.name).toBe('Build and check TypeScript')
+    expect(fullSteps[build]?.run).toContain('build:native-system')
+    // Steps up to the build keep the default success() condition, so a failed build runs no check.
+    for (const step of fullSteps.slice(0, build + 1)) expect(step).not.toHaveProperty('if')
+    const checks = fullSteps.slice(build + 1).filter(step => step.uses !== 'actions/upload-artifact@v4')
+    expect(checks.map(step => step.name)).toEqual([
+      'Test',
+      'Replay sessions',
+      'Prepare Electron sandbox and display',
+      'Smoke test Electron',
+      'Prepare pinned FFmpeg for media import',
+      'Run desktop E2E tests except the M2 demo',
+      'Run M2 three-shot restart and version switch',
+    ])
+    for (const step of checks) expect(step.if).toBe("${{ !cancelled() && steps.build.outcome == 'success' }}")
+    for (const step of fullSteps) expect(step).not.toHaveProperty('continue-on-error')
   })
 
   // The POSIX fixture treats D:/ as a synthetic path without touching a real drive.
