@@ -19,7 +19,8 @@ function setup(db: CloudDatabase) {
     llmBilling: model => model === 'chat' ? { provider: 'fake', contextTokens: 20, overheadTokens: 0 } : undefined,
     mediaBilling: (kind, model) => {
       if (model === 'unlisted') return undefined
-      return { provider: model === 'unpriced' ? 'other' : 'fake', param: kind === 'image' ? 'n' : 'durationSeconds', max: 100 }
+      return { provider: model === 'unpriced' ? 'other' : 'fake', param: kind === 'image' ? 'n' : 'durationSeconds', max: 100,
+        spec: model === 'tiered' ? { size: ['1K', '4K'], quality: ['low', 'high'] } : {} }
     },
     bindInputs: async () => { throw new Error('Unexpected inputs') },
   }

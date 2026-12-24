@@ -42,7 +42,7 @@ function setup(db: CloudDatabase, store: ReturnType<typeof startObjectStore>, ch
   })
   const holds: string[] = []
   const reservations = new GatewayReservations({
-    db, llmBilling: () => undefined, mediaBilling: () => ({ provider: 'fake', param: 'n', max: 1 }), bindInputs: inputs.bind,
+    db, llmBilling: () => undefined, mediaBilling: () => ({ provider: 'fake', param: 'n', max: 1, spec: {} }), bindInputs: inputs.bind,
     api: { reserve: async (_tx, _account, ref) => {
       holds.push(ref.id)
       return { holdId: uuidv7(), H: 1n, priceVersion: 1n, expiresAt: new Date(Date.now() + 60_000) }

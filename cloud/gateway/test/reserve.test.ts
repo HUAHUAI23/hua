@@ -1,7 +1,9 @@
 import { expect, it } from 'bun:test'
 import { uuidv7 } from '@hua/ids'
 import { sql } from 'drizzle-orm'
+import { BillingSettlements } from '../../api/src/billing/settle.ts'
 import { createDatabase, type CloudDatabase } from '../../api/src/db/client.ts'
+import { enqueueEvent } from '../../api/src/ops/events.ts'
 import { putPricingRule } from '../../api/src/pricing/admin.ts'
 import { hasPostgres } from '../../api/test/postgres.ts'
 import type { AdmittedMediaTaskInput } from '../src/app.ts'
@@ -151,4 +153,37 @@ postgres('an accepted call keeps its price and becomes due for release when its 
   expect(await claimDue(db, accepted.ref, 1000)).toBeNull()
   await db.execute(sql`UPDATE gateway.gateway_tasks SET next_check_at = now() WHERE id = ${accepted.ref.id}`)
   expect(await claimDue(db, accepted.ref, 1000)).toMatchObject({ version: 1n })
+}))
+
+postgres('image specifications of one model freeze and settle at their own price', () => withBilling(async (db, fixture) => {
+  const { gateway } = fixture
+  const owner = await fixture.account('100')
+  const put = (id: string, spec: Record<string, string>, unit_price: string, expected_version = '0') =>
+    db.transaction(tx => putPricingRule(tx, id, { expected_version, rule: {
+      task_kind: 'image', metric: 'images', provider: 'fake', model: 'tiered', tier: 'free', spec,
+      unit: '1', unit_price, starts_at: '1970-01-01T00:00:00.000Z', ends_at: null,
+    } }))
+  await put('low', { size: '1K', quality: 'low' }, '2')
+  await put('high', { size: '4K', quality: 'high' }, '7')
+  const submit = (params: Record<string, unknown>) =>
+    gateway.acceptMedia(images(owner, uuidv7(), 2, { model: 'tiered', params: { prompt: 'private prompt', n: 2, ...params } }))
+
+  const low = await submit({ size: '1K', quality: 'low' })
+  const high = await submit({ size: '4K', quality: 'high' })
+  expect(low).toMatchObject({ outcome: 'accepted', reservation: { H: 4n } })
+  if (high.outcome !== 'accepted') throw new Error('Expected a new task')
+  expect(high.reservation.H).toBe(14n)
+  const before = await state(db)
+  expect(JSON.stringify(before.holds)).not.toContain('private prompt')
+
+  // Both values are accepted, but nobody priced the combination.
+  await expect(submit({ size: '4K', quality: 'low' })).rejects.toMatchObject({ code: 'HUA_GW_PRICE_UNAVAILABLE', status: 503 })
+  await expect(submit({ size: '4K' })).rejects.toMatchObject({ code: 'HUA_GW_INVALID_REQUEST', status: 400 })
+  expect(await state(db)).toEqual(before)
+
+  await put('high', { size: '4K', quality: 'high' }, '9', '1')
+  expect(await submit({ size: '4K', quality: 'high' })).toMatchObject({ reservation: { H: 18n } })
+  const settlements = new BillingSettlements({ db, enqueueEvent, maxHoldMs: 600_000 })
+  expect(await db.transaction(tx => settlements.settle(tx, high.reservation.holdId, { images: 1n }, 'receipt')))
+    .toMatchObject({ C: 7n, releasedAmount: 7n })
 }))

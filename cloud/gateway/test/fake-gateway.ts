@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { deviceInfoSchema } from '../../api/src/auth/contracts.ts'
-import type { GatewayKind, Reservation, Usage } from '../src/contracts/cloud-api.ts'
+import { PricingError } from '../../api/src/pricing/quote.ts'
+import { GatewayHttpError } from '../src/admission/errors.ts'
+import { mediaSpec, type MediaBilling } from '../src/billing/limits.ts'
+import type { GatewayKind, PriceSpec, Reservation, Usage } from '../src/contracts/cloud-api.ts'
 import { errors, gatewaySchemas, uuid, type ChatCall, type ErrorCode, type MediaTask } from '../src/contracts/http.ts'
 import { FakeCloudApi } from './fake-cloud-api.ts'
 
@@ -36,6 +39,8 @@ function held(reservation: Reservation) {
 /** In-memory HTTP peer. Reads never simulate provider progress or issue a new submission. */
 export class FakeGateway {
   chatOutcome: 'succeeded' | 'interrupted' | 'reconciling' | 'upstreamError' = 'succeeded'
+  /** Accepted values of the parameters that affect the price, for every media model. */
+  spec: MediaBilling['spec'] = {}
   private readonly calls = new Map<string, { hash: string; snapshot: ChatCall }>()
   private readonly tasks = new Map<string, Task>()
   private readonly inputs = new Map<string, Input>()
@@ -185,15 +190,16 @@ export class FakeGateway {
     input.verified = true
   }
 
-  private async reserve(accountId: string, id: string, kind: GatewayKind, model: string, limits: Usage) {
+  private async reserve(accountId: string, id: string, kind: GatewayKind, model: string, limits: Usage, spec?: PriceSpec) {
     const access = await this.api.authorize(accountId, kind, model).catch(() => null)
     if (!access) return failure('HUA_GW_NOT_ENTITLED')
     const ref = { kind: kind === 'llm' ? 'llm' : 'media', id } as const
     try {
       return await this.api.transact(tx => this.api.reserve(tx, accountId, ref, access.entitlementVersion,
-        { taskKind: kind, model, provider: 'fake' }, limits))
+        { taskKind: kind, model, provider: 'fake', ...(spec && { spec }) }, limits))
     } catch (error) {
       if (error instanceof Error && error.message === 'Insufficient credits') return failure('HUA_GW_INSUFFICIENT_CREDITS')
+      if (error instanceof PricingError && error.code === 'HUA_PRICING_MISSING') return failure('HUA_GW_PRICE_UNAVAILABLE')
       throw error
     }
   }
@@ -212,7 +218,14 @@ export class FakeGateway {
     }
     const id = Bun.randomUUIDv7('hex', this.now)
     const limits = kind === 'image' ? { images: 1n } : { milliseconds: 5000n }
-    const hold = await this.reserve(accountId, id, kind, model, limits)
+    let spec: PriceSpec | undefined
+    try {
+      spec = mediaSpec(request, this)
+    } catch (error) {
+      if (error instanceof GatewayHttpError) return failure(error.code)
+      throw error
+    }
+    const hold = await this.reserve(accountId, id, kind, model, limits, spec)
     if (hold instanceof Response) return hold
     const snapshot: MediaTask = { id, client_task_id, kind, model, status: 'running', billing: held(hold), outputs: [] }
     this.tasks.set(id, { accountId, hash, holdId: hold.holdId, snapshot, cancelRequested: false })
