@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest'
 import {
   createProbeDescriptor,
   findDuplicateClientRemoteMounts,
+  findUndeclaredClientRemotes,
   loadBuiltHuaRemoteContributions,
   verifyRemoteContributions,
   verifySourceRemoteMethods,
@@ -107,7 +108,66 @@ describe('verify-client-remotes', () => {
       rmSync(root, { recursive: true, force: true })
     }
   })
+
+  it('finds an inject declaration for every Remote namespace shipped Hua client plugins read', () => {
+    expect(findUndeclaredClientRemotes()).toEqual([])
+  })
+
+  it.each([
+    ['a namespace the plugin never declares', "ctx.remote.chains.watch('run')", ['chains']],
+    ['a namespace declared only for a sibling scope', "ctx.inject(['remote.chains'], () => {}); ctx.remote.chains.watch('run')", ['chains']],
+    ['a namespace read through a cast', "(ctx.remote as Partial<typeof ctx.remote>).chains?.watch('run')", ['chains']],
+    ['a namespace read through an alias', "const remote = ctx.remote; remote.chains.watch('run')", ['chains']],
+    ['a destructured namespace', 'const { chains } = ctx.remote', ['chains']],
+    ['a namespace read by an imported helper', 'readChains(ctx)', ['chains']],
+    ['a helper whose name matches a declared method', "ctx.inject(['remote.chains'], readChains); ({ readChains() {} }).readChains()", []],
+    ['the entry inject export', 'ctx.remote.canvas.list()', []],
+    ['an enclosing ctx.inject callback', "ctx.inject(['remote.chains'], scope => { scope.remote.chains.watch('run') })", []],
+    ['a helper registered by ctx.inject', "ctx.inject(['remote.chains'], readChains)", []],
+    ['Remote service members', 'ctx.remote.$mount(remote)', []],
+    ['a store read without inject', "ctx.get('remote.chains')?.watch('run')", []],
+  ])('checks %s', (_name, body, expected) => {
+    const root = createClientFixture(body)
+    try {
+      expect(findUndeclaredClientRemotes(root).map(problem => problem.namespace)).toEqual(expected)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('checks reads in files the plugin entry does not reach against every package declaration', () => {
+    const root = createClientFixture("ctx.inject(['remote.chains'], () => {})")
+    try {
+      writeFileSync(
+        join(root, 'hua', 'packages', 'client', 'fixture', 'src', 'client', 'detached.ts'),
+        'export class Detached {\n  run() {\n    this.ctx.remote.chains.list()\n    this.ctx.remote.documents.list()\n  }\n}\n',
+      )
+      expect(findUndeclaredClientRemotes(root)).toEqual([
+        { file: 'hua/packages/client/fixture/src/client/detached.ts', line: 4, namespace: 'documents' },
+      ])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
 })
+
+/** Shipped client package whose `apply` runs `body` with `remote.canvas` declared by the entry. */
+function createClientFixture(body: string): string {
+  const root = mkdtempSync(join(tmpdir(), 'hua-verify-client-remotes-'))
+  const clientDir = join(root, 'hua', 'packages', 'client', 'fixture', 'src', 'client')
+  mkdirSync(join(root, 'hua', 'bundle', 'hua-base'), { recursive: true })
+  mkdirSync(clientDir, { recursive: true })
+  writeFileSync(join(root, 'hua', 'bundle', 'hua-base', 'cordis.patch.yml'), "- insert:\n    - id: hua-fixture\n      name: '@hua/fixture'\n")
+  writeFileSync(join(root, 'hua', 'packages', 'client', 'fixture', 'package.json'), JSON.stringify({ name: '@hua/fixture' }))
+  writeFileSync(join(clientDir, 'index.ts'), [
+    "import { readChains } from './helper.ts'",
+    "export const inject = ['remote', 'remote.canvas']",
+    `export function apply(ctx) { ${body} }`,
+    '',
+  ].join('\n'))
+  if (body.includes('readChains')) writeFileSync(join(clientDir, 'helper.ts'), "export function readChains(ctx) { ctx.remote.chains.watch('run') }\n")
+  return root
+}
 
 function createBuiltRemoteFixture(
   remoteSource = 'export default { package: \'@hua/fixture\', descriptors: [] }',
