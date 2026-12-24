@@ -24,7 +24,7 @@ export interface ReservationServices {
   readonly bindInputs: (tx: GatewayTransaction, input: AdmittedMediaTaskInput, taskId: string) => Promise<void>
 }
 
-type RecordStatus = ChatCall['status'] | MediaTask['status']
+export type RecordStatus = ChatCall['status'] | MediaTask['status']
 export type AcceptedCall = { readonly outcome: 'accepted'; readonly ref: CallRef; readonly reservation: Reservation }
 /** The key was accepted earlier with the same parameters. The caller must not submit to a provider. */
 export type ReplayedCall = { readonly outcome: 'replayed'; readonly ref: CallRef; readonly status: RecordStatus }
