@@ -41,6 +41,7 @@ function fixture(models: string[] = []) {
     sample: vi.fn(async () => ({ sampleId: 'sample', times: [3000, 4210], limitations: [] })),
     estimate: vi.fn(async () => ({ source: 'byok', frameCount: 2, fingerprint: 'fp', summary: '发送静帧', amount: 2, currency: 'CNY' })),
     analyze: vi.fn(async () => {}), cancel: vi.fn(async () => {}),
+    openModelPrice: vi.fn(),
   } satisfies Connection
   const actions: PanelActions = {
     canvases: async () => [{ id, title: '我的画布', createdAt: 0, updatedAt: 0 }],
@@ -388,4 +389,20 @@ it.each(['group', 'node', 'stale', 'fingerprint', 'pending'])('确认后只按�
   expect(api.preview).not.toHaveBeenCalled()
   fireEvent.click(view.getByText('R2 · ' + zh.goCanvas))
   expect(api.preview).toHaveBeenCalledWith(mode === 'group' ? groupId : nodeId)
+})
+
+it('缺价时指明模型并提供价格设置入口，填好返回后可重新估价', async () => {
+  const { panel, api } = fixture(['recorded/vision'])
+  api.estimate.mockRejectedValueOnce(Object.assign(new Error('HUA_REF_APPROVAL_REQUIRED'), {
+    details: { model: 'recorded/vision', priceMissing: true },
+  }))
+  const view = render(panel)
+  fireEvent.click(await view.findByText(zh.reference_sample))
+  fireEvent.click(await view.findByText(zh.estimate))
+  await view.findByText(zh.priceMissing.replace('{model}', 'vision'))
+  fireEvent.click(view.getByText(zh.priceSettings))
+  expect(api.openModelPrice).toHaveBeenCalledWith('recorded/vision')
+  fireEvent.click(view.getByText(zh.estimate))
+  await view.findByText(/2 CNY/)
+  expect(view.queryByText(zh.priceSettings)).toBeNull()
 })

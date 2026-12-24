@@ -25,6 +25,18 @@ export type {
   SettingsDescribeFace, SettingsDescribeView, SettingsMirrorSnapshot,
 } from './settings-mirror.ts'
 
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * Open the settings panel on one registered section. A composition without a mounted settings
+     * shell ignores it.
+     * @mode emit
+     * @param sectionId - `settings.section` entry id to show.
+     */
+    'settings/open-section'(sectionId: string): void
+  }
+}
+
 /**
  * Required services: the Remote namespace the mirror reads through and the
  * forwarded settings invalidation it refreshes on.

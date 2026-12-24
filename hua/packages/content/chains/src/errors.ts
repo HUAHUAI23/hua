@@ -25,12 +25,15 @@ export interface ChainDiagnostic {
 /** 跨进程安全透传的链错误定位信息（如缺少价格的模型标识）。 */
 export interface ChainErrorDetails {
   readonly model?: string
+  /** 仅当该模型没有任何可用价格时出现，界面据此引导用户填写价格。 */
+  readonly priceMissing?: true
 }
 
 /** 附带可持久化诊断、模型标识与底层原因的链异常选项。 */
 export interface ChainErrorOptions extends ErrorOptions {
   readonly diagnostics?: readonly ChainDiagnostic[]
   readonly model?: string
+  readonly priceMissing?: boolean
 }
 
 /** 异常详情仅保留在 Host 的 cause 中；diagnostics 随终态保存，details 可跨 Remote 透传。 */
@@ -39,6 +42,7 @@ export class ChainError extends HarnessError {
   readonly isDSHRemoteError: true = true
   readonly diagnostics: readonly ChainDiagnostic[]
   readonly model: string | undefined
+  readonly priceMissing: boolean
   readonly details: ChainErrorDetails
 
   constructor(override readonly code: ChainErrorCode, options?: ChainErrorOptions) {
@@ -46,7 +50,8 @@ export class ChainError extends HarnessError {
     super(model ? `${code} (${model})` : code, code, options)
     this.name = 'ChainError'
     this.model = model
-    this.details = model ? { model } : {}
+    this.priceMissing = model !== undefined && options?.priceMissing === true
+    this.details = model ? { model, ...(this.priceMissing ? { priceMissing: true as const } : {}) } : {}
     this.diagnostics = options?.diagnostics ? options.diagnostics.map(item => ({ ...item })) : []
   }
 }

@@ -472,6 +472,9 @@ describe('product profile LLM pricing & limits resolution without static routes'
       error: { info: { code: 'HUA_CHAIN_ESTIMATE_UNAVAILABLE' } },
     })
     expect(JSON.stringify(unknownRes)).toContain('local/unknown-chat')
+    // 对话卡片按这两段文字提供价格设置入口。
+    expect(JSON.stringify(unknownRes)).toContain('缺少模型价格')
+    expect(JSON.stringify(unknownRes)).toContain('（模型：local/unknown-chat）')
 
     // Also verify ChainError carries details.model directly on Host ChainSpend.
     await expect(ctx.chainSpend.prepareSpend(
@@ -488,7 +491,7 @@ describe('product profile LLM pricing & limits resolution without static routes'
     )).rejects.toMatchObject({
       code: 'HUA_CHAIN_ESTIMATE_UNAVAILABLE',
       model: 'local/unknown-chat',
-      details: { model: 'local/unknown-chat' },
+      details: { model: 'local/unknown-chat', priceMissing: true },
     })
 
     // 2. Built-in catalog zero price (NO_COST on nvidia/minimaxai/minimax-m3.1-flash) -> rejected as unknown, never free!

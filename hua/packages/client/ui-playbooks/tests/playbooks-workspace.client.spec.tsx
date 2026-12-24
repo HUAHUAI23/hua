@@ -153,6 +153,7 @@ function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) {
       documents.restoreVersion(id, version, { expectedVersion, author: 'person' })
     },
     estimate: async step => playbooks.estimate(step),
+    openModelPrice: vi.fn(),
     run: async (step, id, request) => playbooks.run(step, id, request),
     cancel: async id => playbooks.cancel(id),
     reconcile: async id => playbooks.reconcile(id),
@@ -347,6 +348,28 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     expect(screen.queryByText(en.writingAdopt)).toBeNull()
     return { ...bench, work, panel, open, run, source, settled, delivery }
   }
+
+  it('缺价时指明模型并提供价格设置入口，填好返回后可直接重新估价', async () => {
+    const scope = { kind: 'canvas', id: newCanvasId() } as const
+    const { actions, documents, playbooks } = createFakeWorkbench([{ id: scope.id, title: 'Canvas' }])
+    const source = documents.create(scope, { title: 'Novel', kind: 'text', content: 'Opening', author: 'person' })
+    const work = playbooks.create(scope, {
+      title: 'Rain', methodId: playbooks.publish(scope, SAMPLE_METHOD_DEF).id,
+      source: { documentId: source.id, version: 1 }, episodes: [{ episode: 1, title: 'First' }],
+    })
+    vi.spyOn(actions, 'estimate').mockRejectedValueOnce(Object.assign(new Error('HUA_PLY_APPROVAL_REQUIRED'), {
+      code: 'HUA_PLY_APPROVAL_REQUIRED', details: { model: 'local/unpriced', priceMissing: true },
+    }))
+    render(<PlaybooksWorkspace actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
+    fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
+    fireEvent.click(await screen.findByText(en.writingEstimate))
+    await screen.findByText(en.writingPriceMissing.replace('{model}', 'unpriced'), { exact: false })
+    fireEvent.click(screen.getByText(en.writingPriceSettings))
+    expect(actions.openModelPrice).toHaveBeenCalledWith('local/unpriced')
+    fireEvent.click(screen.getByText(en.writingEstimate))
+    await screen.findByText(en.writingApprove)
+    expect(screen.queryByText(en.writingPriceSettings)).toBeNull()
+  })
 
   it.each(['failed', 'interrupted'] as const)('后台 %s 的原因和费用保留到下一次估价，无需手动核对', async status => {
     const { work, playbooks, run, actions, settled, delivery, execute } = await startWriting(false, status)

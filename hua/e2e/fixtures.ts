@@ -66,6 +66,8 @@ interface ReplayOptions {
   mediaImport?: boolean
   downloadFile?: string
   expectHostExit?: boolean
+  /** Patch entries appended after the mock profile; a later entry replaces the config of an earlier one. */
+  patch?: string
   /** Enable full M2 image + async video provider replay (`startAsyncProviderReplay`). */
   asyncProviders?: AsyncProviderReplayOptions
 }
@@ -136,7 +138,7 @@ ${useAsyncProviders ? `- id: hua-generation-volcengine-ark
 ` : `- insert:
     - id: hua-image-replay
       name: ${JSON.stringify(join(import.meta.dirname, 'image-provider.mjs'))}
-`}`)
+`}${options.patch ?? ''}`)
 
   const apiKey = randomUUID()
   const connectionId = newConnectionId()

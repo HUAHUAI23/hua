@@ -3,13 +3,13 @@ import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-error'
-import type { InferArgs, ParameterSchemaSpec, ToolExecution } from '@deepseek-ai/dsh-tools'
+import { ToolArgsError, type InferArgs, type ParameterSchemaSpec, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { defineHuaTool, huaToolText } from '@hua/agent-kit'
 import type {} from '@deepseek-ai/dsh-user-approval'
 import type {} from '@hua/connections'
 import type { DocumentScope } from '@hua/documents'
-import { PlaybookError, type MethodId, type RequestId, type RunId, type ScriptId } from '@hua/playbooks'
+import { PlaybookError, type MethodId, type PlaybookErrorCode, type RequestId, type RunId, type ScriptId } from '@hua/playbooks'
 import { checkKeys, create, definition, basis, document, episode, focus, integer, position, publish, text } from './input.ts'
 import { lookup, preview, read, receipt, running, scoped } from './read.ts'
 import { binding, withAccess, type PlaybookToolAccess } from './access.ts'
@@ -29,10 +29,23 @@ function output(tool: string) {
   }
 }
 
+/** 缺价可穿透审批门控：“缺少模型价格”开头与“（模型：…）”结尾供对话卡片提供价格设置入口。 */
+class PlaybookPriceMissingError extends ToolArgsError {
+  override readonly code: PlaybookErrorCode
+
+  constructor(error: PlaybookError) {
+    super([`缺少模型价格，无法估价。请用户在“设置 → 模型与连接”填写该模型的价格后重新估价（模型：${error.details.model ?? ''}）`])
+    this.name = 'PlaybookPriceMissingError'
+    this.code = error.code
+    this.cause = error
+  }
+}
+
 function failure(error: unknown): never {
   if (!(error instanceof PlaybookError)) {
     throw new HarnessError('工作台结果未确认，请核对记录，勿自动重试。', 'HUA_PLY_OUTCOME_UNKNOWN')
   }
+  if (error.details.priceMissing) throw new PlaybookPriceMissingError(error)
   const { scriptId, runId, revision, causeCode, model, positions, changes } = error.details
   const details = {
     scriptId,
@@ -139,7 +152,13 @@ function register(ctx: Context): void {
     hua: {
       kind: 'job', sideEffect: 'spend', requires: ['canvas', 'playbooks'],
       estimate(args, exec) {
-        const snapshot = estimate(ctx, args, exec)
+        let snapshot: ReturnType<typeof estimate>
+        try {
+          snapshot = estimate(ctx, args, exec)
+        } catch (error) {
+          if (error instanceof PlaybookError && error.details.priceMissing) failure(error)
+          throw error
+        }
         const prior = quotes.get(exec)
         if (prior && !isDeepStrictEqual(prior, snapshot)) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
         quotes.set(exec, snapshot)

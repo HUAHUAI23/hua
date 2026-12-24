@@ -234,6 +234,7 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
         if (error instanceof LlmModelPricingError) {
           throw new ChainError('HUA_CHAIN_ESTIMATE_UNAVAILABLE', {
             ...(error.modelKey ? { model: error.modelKey } : {}),
+            priceMissing: error.code === 'HUA_LLM_PRICE_UNAVAILABLE',
             cause: error,
           })
         }

@@ -16,6 +16,7 @@
     { "path": "../../canvas/canvas-yjs" },
     { "path": "../ui-layout" },
     { "path": "../ui-layout-host" },
+    { "path": "../ui-settings-models" },
     { "path": "../ui-canvas/tsconfig.client.json" },
     { "path": "../../../../vendor/cordis" },
     { "path": "../../../../packages/util/brand" },

@@ -78,7 +78,8 @@
     "@deepseek-ai/dsh-client-ui-context-menu": "workspace:^",
     "@deepseek-ai/dsh-llm-replay": "workspace:^",
     "@hua/ui-media": "workspace:~",
-    "@hua/ui-playbooks": "workspace:~"
+    "@hua/ui-playbooks": "workspace:~",
+    "@hua/ui-settings-models": "workspace:~"
   },
   "files": [
     "lib/index.js",

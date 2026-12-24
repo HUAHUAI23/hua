@@ -13,10 +13,12 @@ import { z } from 'zod'
 import { LlmRoutes } from './llm.ts'
 import {
   bindLlmModelInfoCache,
+  warmChatModelInfo,
   extractBuiltInCatalogPrice,
   findBuiltInChatModel,
   findBuiltInChatModelForConnection,
   formatChatModelKey,
+  listChatModelPrices,
   listVisionChatModels,
   LlmModelPriceInputSchema,
   LlmModelPriceStore,
@@ -26,6 +28,7 @@ import {
   resolveChatModelRouteSync,
   resolveLiveChatModelPrice,
   type ChatModelLimitDefaults,
+  type ChatModelPriceEntry,
   type LlmCurrency,
   type LlmModelPriceInput,
   type LlmModelPriceRates,
@@ -54,6 +57,7 @@ export {
   findBuiltInChatModel,
   findBuiltInChatModelForConnection,
   formatChatModelKey,
+  listChatModelPrices,
   listVisionChatModels,
   LlmModelPriceInputSchema,
   LlmModelPriceStore,
@@ -63,6 +67,7 @@ export {
   resolveChatModelRouteSync,
   resolveLiveChatModelPrice,
   type ChatModelLimitDefaults,
+  type ChatModelPriceEntry,
   type LlmCurrency,
   type LlmModelPriceInput,
   type LlmModelPriceRates,
@@ -626,6 +631,12 @@ export class ConnectionsRemoteController extends TypertRemoteService {
     return this.ctx.connections.listModelPrices()
   }
 
+  /** List every editable chat model with its price source for the settings page. */
+  @Remote('listChatModelPrices')
+  listChatModelPrices(): Promise<readonly ChatModelPriceEntry[]> {
+    return listChatModelPrices(this.ctx, this.ctx.connections, this.ctx.connections.selector.list('llm'))
+  }
+
   /** Read user override, built-in catalog price, and effective price for one chat model. */
   @Remote('getModelPrice')
   getModelPrice(provider: string, model: string): LlmModelPriceView {
@@ -725,10 +736,10 @@ export function apply(ctx: Context, config?: Config): void {
   ctx.inject(['piAiProviders', 'credentials'], child => {
     child.effect(() => routes.bind(child.piAiProviders, selector.list('llm'), sourceFor('llm')), 'hua-connections.llm')
   })
-  ctx.inject(['llm'], child => {
-    child.effect(() => bindLlmModelInfoCache(child), 'hua-connections.llm-model-cache')
-  })
   const modelPrices = new LlmModelPriceStore(ctx.huaDb, () => selector.list('llm'))
+  ctx.inject(['llm'], child => {
+    child.effect(() => bindLlmModelInfoCache(child, () => modelPrices.list()), 'hua-connections.llm-model-cache')
+  })
   const service: ConnectionsService = {
     selector,
     async test(id) {
@@ -782,7 +793,11 @@ export function apply(ctx: Context, config?: Config): void {
     select: request => selector.select(request),
     listModelPrices: () => modelPrices.list(),
     getModelPrice: (provider, model) => modelPrices.get(provider, model),
-    saveModelPrice: input => modelPrices.save(input),
+    saveModelPrice(input) {
+      const view = modelPrices.save(input)
+      warmChatModelInfo(ctx, view.provider, view.model)
+      return view
+    },
     removeModelPrice: (provider, model) => modelPrices.remove(provider, model),
   }
   ctx.effect(() => {

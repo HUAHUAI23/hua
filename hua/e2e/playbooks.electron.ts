@@ -1,7 +1,7 @@
 /** 剧本工作台的产品装配验收。服务、Remote 与 Agent 工具来自产品 profile，只有模型回复来自本地回放。 */
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
-import { expect, test, type Page } from 'playwright/test'
+import { expect, test } from 'playwright/test'
 import { withApp } from './fixtures.ts'
 import { createScriptedLlmServer, type ScriptedLlmReply, type ScriptedMessageBlock } from './fixtures/three-shot-llm.ts'
 
@@ -9,6 +9,7 @@ const prompts = {
   publish: '发布逐集写作方法',
   read: '查看作品当前进度',
   run: '续写第二集',
+  chain: '归纳画面风格',
 } as const
 const instruction = '把原文写成本集剧本，保留人物与地点。'
 const title = '雨夜灯塔'
@@ -40,6 +41,12 @@ function scriptedModel(target: () => { readonly scriptId: string; readonly revis
         },
       }
     }
+    if (prompt === 'chain') {
+      return {
+        name: 'chain_run',
+        input: { chain: 'style', locale: 'zh-Hans', idempotencyKey: 'e2e-style', intent: { description: '雨夜冷色调水墨风' } },
+      }
+    }
     const { scriptId, revision } = target()
     if (prompt === 'read') return { name: 'playbook_read', input: { view: 'script', id: scriptId, position: { stageId: stage, stepId: step, episode: 1 } } }
     return {
@@ -64,43 +71,34 @@ function scriptedModel(target: () => { readonly scriptId: string; readonly revis
   return { reply, tools, writes }
 }
 
-test('产品 profile 中新建作品、批准单步写作并采纳，Agent 可用工作台工具，重启后作品与检查点仍在', async () => {
-  test.setTimeout(180_000)
-  let target = { scriptId: '', revision: 0 }
-  const model = scriptedModel(() => target)
-  await withApp(async app => {
-    const { home } = app
-    let page = app.page
-    const shot = async (name: string) => {
-      for (const colorScheme of ['light', 'dark'] as const) {
-        await page.emulateMedia({ colorScheme })
-        await page.waitForTimeout(150)
-        await page.screenshot({ path: test.info().outputPath(`${name}-${colorScheme}.png`) })
-      }
-      await page.emulateMedia({ colorScheme: 'light' })
-    }
-    const openWorkbench = () => page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ })
-      .getByRole('button', { name: /^(Playbooks|剧本工作台)$/ }).click()
-    const button = (name: RegExp) => page.getByTestId('playbook-script-detail').getByRole('button', { name })
-    const send = async (text: string) => {
-      const composer = page.getByTestId('playbooks-conversation-pane').getByRole('textbox', { name: /Message or run a task|发消息或创建任务/ })
-      await composer.fill(text)
-      await composer.press('Enter')
-    }
-    const toolResult = async (prompt: keyof typeof prompts) => {
-      await expect.poll(() => model.tools.get(prompt)?.text ?? '').not.toBe('')
-      const result = model.tools.get(prompt)!
-      expect(result.failed, result.text).toBe(false)
-      return JSON.parse(result.text) as Record<string, unknown>
-    }
+type App = Parameters<Parameters<typeof withApp>[0]>[0]
 
+/** 工作台界面操作。每次读取 `app.page`，重启后无需重建。 */
+function workbench(app: App, model: ReturnType<typeof scriptedModel>) {
+  const shot = async (name: string) => {
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await app.page.emulateMedia({ colorScheme })
+      await app.page.waitForTimeout(150)
+      await app.page.screenshot({ path: test.info().outputPath(`${name}-${colorScheme}.png`) })
+    }
+    await app.page.emulateMedia({ colorScheme: 'light' })
+  }
+  const panel = (name: RegExp) => app.page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ })
+    .getByRole('button', { name }).click()
+  const open = () => panel(/^(Playbooks|剧本工作台)$/)
+  const button = (name: RegExp) => app.page.getByTestId('playbook-script-detail').getByRole('button', { name })
+  const send = async (text: string) => {
+    const composer = app.page.getByTestId('playbooks-conversation-pane').getByRole('textbox', { name: /Message or run a task|发消息或创建任务/ })
+    await composer.fill(text)
+    await composer.press('Enter')
+  }
+  /** 原文由作者在文档面板创建，方法由 Agent 发布，作品在工作台新建。 */
+  const createScript = async () => {
     await app.resizeWindow(1440, 900)
     await app.openCanvas()
-
-    // 原文由作者在文档面板创建。
-    await page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ }).getByRole('button', { name: /^(Documents|文档)$/ }).click()
-    await page.getByRole('button', { name: /^(New document|新建文档)$/ }).click()
-    const documentForm = page.getByTestId('create-document-modal')
+    await panel(/^(Documents|文档)$/)
+    await app.page.getByRole('button', { name: /^(New document|新建文档)$/ }).click()
+    const documentForm = app.page.getByTestId('create-document-modal')
     await documentForm.getByLabel(/^(Title|标题)$/).fill('雨夜灯塔原文')
     await documentForm.getByLabel(/Document type|文档类型/).selectOption('text')
     await documentForm.getByLabel(/Initial content|初始正文/).fill('第一集林岚抵达雾港接下密信。第二集渡船失联。')
@@ -108,20 +106,43 @@ test('产品 profile 中新建作品、批准单步写作并采纳，Agent 可�
     await expect(documentForm).toHaveCount(0)
 
     // Agent 用工作台工具发布方法，界面从同一服务读到它。
-    await openWorkbench()
+    await open()
     await send(prompts.publish)
-    expect(await toolResult('publish')).toMatchObject({ status: 'method', stageCount: 1 })
+    await expect.poll(() => model.tools.get('publish')?.text ?? '').not.toBe('')
+    const published = model.tools.get('publish')!
+    expect(published.failed, published.text).toBe(false)
+    expect(JSON.parse(published.text)).toMatchObject({ status: 'method', stageCount: 1 })
 
-    await page.getByTestId('playbooks-new-script-button').click()
-    const form = page.getByTestId('create-script-modal')
+    await app.page.getByTestId('playbooks-new-script-button').click()
+    const form = app.page.getByTestId('create-script-modal')
     await form.locator('#playbook-create-title').fill(title)
     await form.getByTestId('playbook-method-picker-trigger').click()
     await form.getByRole('option', { name: /逐集写作/ }).getByRole('button').click()
     await expect(form.locator('#playbook-create-source')).toContainText('雨夜灯塔原文')
     await form.getByLabel(/^(Episode count|Episodes|集数)$/).fill('2')
     await form.getByTestId('create-script-submit').click()
+    await expect(app.page.getByTestId('script-detail-title')).toHaveText(title)
+  }
+  return { shot, open, button, send, createScript }
+}
+
+test('产品 profile 中新建作品、批准单步写作并采纳，Agent 可用工作台工具，重启后作品与检查点仍在', async () => {
+  test.setTimeout(180_000)
+  let target = { scriptId: '', revision: 0 }
+  const model = scriptedModel(() => target)
+  await withApp(async app => {
+    const { home } = app
+    let page = app.page
+    const { shot, open: openWorkbench, button, send, createScript } = workbench(app, model)
+    const toolResult = async (prompt: keyof typeof prompts) => {
+      await expect.poll(() => model.tools.get(prompt)?.text ?? '').not.toBe('')
+      const result = model.tools.get(prompt)!
+      expect(result.failed, result.text).toBe(false)
+      return JSON.parse(result.text) as Record<string, unknown>
+    }
+
+    await createScript()
     const detail = page.getByTestId('playbook-script-detail')
-    await expect(page.getByTestId('script-detail-title')).toHaveText(title)
 
     // 估价不调用模型，批准后才写作。
     await button(/^(Estimate cost|估算费用)$/).click()
@@ -191,5 +212,99 @@ test('产品 profile 中新建作品、批准单步写作并采纳，Agent 可�
     expect(stored().checkpoints).toEqual(before.checkpoints)
   }, {
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => model.reply(blocks, options.defaultReply)),
+  })
+})
+
+/** 去掉 mock 链路由价格；模型声明了输出上限、没有内置价格，因此只缺价格。 */
+const UNPRICED_MODEL_PATCH = `
+- id: hua-chains
+  config:
+    routes: []
+- id: llm-pi-ai
+  config:
+    providers:
+      hua-mock:
+        displayName: Hua mock
+        api: anthropic-messages
+        baseURL: !!js process.env.HUA_MOCK_LLM_URL
+        headers:
+          x-api-key: !!js process.env.HUA_MOCK_API_KEY
+        models:
+          - id: mock-model
+            maxTokens: 4096
+`
+
+test('模型没有价格时，工作台与对话链路卡的提示直达价格表单，填价后可重新估价并批准运行', async () => {
+  test.setTimeout(180_000)
+  const model = scriptedModel(() => ({ scriptId: '', revision: 0 }))
+  await withApp(async app => {
+    let page = app.page
+    const { shot, open, button, send, createScript } = workbench(app, model)
+    const detail = page.getByTestId('playbook-script-detail')
+    const settings = page.getByRole('dialog', { name: /^(Settings|设置)$/ })
+    const priceForm = settings.getByRole('form', { name: /^(Price of|价格) mock-model$/ })
+    const closeSettings = async () => {
+      await page.keyboard.press('Escape')
+      await expect(settings).toHaveCount(0)
+    }
+
+    await createScript()
+
+    // 此前没有链运行解析过该模型，首次估价就要指明缺价的模型。
+    await button(/^(Estimate cost|估算费用)$/).click()
+    const missing = detail.getByRole('alert').filter({ hasText: /mock-model/ })
+    await expect(missing).toContainText(/has no price|缺少价格/)
+    await shot('workbench-price-missing')
+
+    // 对话中的链路工具卡来自真实的工具失败结果。
+    await send(prompts.chain)
+    const conversation = page.getByTestId('playbooks-conversation-pane')
+    await expect(conversation.getByText(`${prompts.chain}：已处理`)).toBeVisible()
+    // 已完成回合的工具过程默认折叠，卡片在两层展开后可见。
+    await conversation.getByRole('button', { name: /^(Completed in|已完成)/ }).last().click()
+    await conversation.getByRole('button', { name: /^(Called tools|已调用工具)$/ }).click()
+    const card = conversation.locator('[data-card-kind="price-missing"]')
+    await expect(card).toContainText(/mock-model/)
+    expect(model.tools.get('chain')).toMatchObject({ failed: true })
+    await shot('chain-card-price-missing')
+    await card.getByRole('button', { name: /^(Set model price|填写模型价格)$/ }).click()
+    await expect(priceForm).toBeVisible()
+    await closeSettings()
+
+    await open()
+    await button(/^(Estimate cost|估算费用)$/).click()
+    await missing.getByRole('button', { name: /^(Set model price|填写模型价格)$/ }).click()
+    await expect(priceForm).toBeVisible()
+    await shot('price-form')
+    await priceForm.getByLabel(/^(Input|输入)$/).fill('1')
+    await priceForm.getByLabel(/^(Output|输出)$/).fill('2')
+    await priceForm.getByRole('button', { name: /^(Save price|保存价格)$/ }).click()
+    const row = settings.locator('[data-model-key="hua-mock/mock-model"]')
+    await expect(row).toHaveAttribute('data-price-source', 'user')
+    await expect(row.getByRole('status')).toContainText(/Price saved|价格已保存/)
+    await closeSettings()
+
+    await open()
+    await button(/^(Estimate cost|估算费用)$/).click()
+    const ceiling = detail.getByText(/(Cost limit|费用上限) · [\d.]+ CNY/)
+    await expect(ceiling).toBeVisible()
+    expect(Number(/([\d.]+) CNY/.exec(await ceiling.innerText())![1])).toBeGreaterThan(0)
+    await expect(missing).toHaveCount(0)
+    expect(model.writes).toHaveLength(0)
+    await shot('workbench-estimate-after-price')
+
+    // 重启后首次估价直接使用已保存的价格，批准后才写作。
+    page = await app.restart()
+    await app.resizeWindow(1440, 900)
+    await open()
+    await page.getByTestId(/^playbook-script-card-/).click()
+    await button(/^(Estimate cost|估算费用)$/).click()
+    await expect(page.getByTestId('playbook-script-detail').getByText(/(Cost limit|费用上限) · [\d.]+ CNY/)).toBeVisible()
+    await button(/^(Approve and write|批准并写作)$/).click()
+    await expect(page.getByTestId('playbook-script-detail').getByText('从船夫手里接过密信')).toBeVisible()
+    expect(model.writes).toHaveLength(1)
+  }, {
+    llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => model.reply(blocks, options.defaultReply)),
+    patch: UNPRICED_MODEL_PATCH,
   })
 })

@@ -5,7 +5,7 @@ import type { CanvasId } from '@hua/ids'
 import type { Catalog, Offer, Selection, Snapshot } from '@hua/reference-video-local/types'
 import { mediaOriginalUrl } from '@hua/ui-media/client'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Connection, PanelActions } from './actions.ts'
+import { unpricedModel, type Connection, type PanelActions } from './actions.ts'
 import { Editor, type DraftCache } from './editor.tsx'
 import css from './card.module.css'
 
@@ -153,6 +153,7 @@ function Analysis({ target, revision, disconnected, api, binding, models, t }: A
   const [offline, setOffline] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [unpriced, setUnpriced] = useState<string>()
   const [epoch, refresh] = useState(0)
   useEffect(() => {
     let closed = false
@@ -178,8 +179,11 @@ function Analysis({ target, revision, disconnected, api, binding, models, t }: A
   async function perform(action: () => Promise<void>, pending = setBusy) {
     pending(true)
     setError('')
+    setUnpriced(undefined)
     try { await action() } catch (cause) {
-      setError(t('operationError') + (cause instanceof Error && /^HUA_REF_\w+$/.test(cause.message) ? ' ' + cause.message : ''))
+      const missing = unpricedModel(cause)
+      if (missing !== undefined) setUnpriced(missing)
+      else setError(t('operationError') + (cause instanceof Error && /^HUA_REF_\w+$/.test(cause.message) ? ' ' + cause.message : ''))
     } finally {
       pending(false)
       refresh(n => n + 1)
@@ -215,6 +219,10 @@ function Analysis({ target, revision, disconnected, api, binding, models, t }: A
     {!valid && <p role="alert">{t('rangeError')}</p>}
     {busy && <progress aria-label={t('loading')} />}
     {error && <p role="alert">{error}</p>}
+    {unpriced && <div className={css.row} role="alert">
+      <span>{t('priceMissing', { model: unpriced.slice(unpriced.indexOf('/') + 1) })}</span>
+      <button type="button" onClick={() => { api.openModelPrice(unpriced) }}>{t('priceSettings')}</button>
+    </div>}
     {snapshot?.unreadableDraft && <p role="alert">{t('unreadableDraft')}</p>}
     {offline && <p role="alert">{t('offline')}</p>}
     {sample && proposal && <>
@@ -222,7 +230,7 @@ function Analysis({ target, revision, disconnected, api, binding, models, t }: A
         <button type="button" key={ms} onClick={() => { seek(ms) }}>{ms / 1000}s</button>)}</div>
       <small>{sample.limitations.join(' · ')}</small>
       {models.length ? <fieldset className={css.row} disabled={busy || active || offline || disconnected || !snapshot}>
-        <select aria-label={t('model')} value={model} onChange={event => { setOffer(undefined); setModel(event.target.value) }}>
+        <select aria-label={t('model')} value={model} onChange={event => { setOffer(undefined); setUnpriced(undefined); setModel(event.target.value) }}>
           {models.map(name => <option key={name}>{name}</option>)}
         </select>
         <button type="button" onClick={() => void perform(async () => {

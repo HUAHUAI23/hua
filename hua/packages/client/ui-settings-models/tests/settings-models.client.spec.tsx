@@ -18,10 +18,12 @@ import {
   PromptModulesSettingsSection,
   UsageSettingsSection,
   apply,
+  createPriceFocus,
   en,
   zh,
   type ModelsSettingsActions,
   type ModelsSettingsLocaleKey,
+  type PriceFocus,
   type PromptModulesSettingsActions,
 } from '../src/client/index.ts'
 
@@ -155,6 +157,10 @@ function createActions(overrides: Partial<ModelsSettingsActions> = {}): ModelsSe
       sourceState[kind] = source
     }),
     followHealth: healthChannel.followHealth,
+    listChatModelPrices: vi.fn(async () => []),
+    getModelPrice: vi.fn<ModelsSettingsActions['getModelPrice']>(),
+    saveModelPrice: vi.fn<ModelsSettingsActions['saveModelPrice']>(),
+    removeModelPrice: vi.fn<ModelsSettingsActions['removeModelPrice']>(),
     ...overrides,
   }
 }
@@ -165,7 +171,7 @@ describe('ModelsSettingsSection', () => {
     const listModels = vi.fn(() => new Promise<readonly ModelInfo[]>(resolve => { resolveModels = resolve }))
     const actions = createActions({ listModels })
 
-    render(<ModelsSettingsSection actions={actions} t={translateEn} />)
+    render(<ModelsSettingsSection actions={actions} priceFocus={createPriceFocus()} t={translateEn} />)
     expect(screen.getByRole('status').textContent).toContain(en.loadingTitle)
 
     resolveModels(sampleModels)
@@ -181,7 +187,7 @@ describe('ModelsSettingsSection', () => {
       .mockResolvedValueOnce(sampleModels)
     const actions = createActions({ listModels })
 
-    render(<ModelsSettingsSection actions={actions} t={translateEn} />)
+    render(<ModelsSettingsSection actions={actions} priceFocus={createPriceFocus()} t={translateEn} />)
     expect(await screen.findByRole('alert')).toBeTruthy()
     expect(screen.getByText(en.loadErrorTitle)).toBeTruthy()
 
@@ -196,14 +202,14 @@ describe('ModelsSettingsSection', () => {
       listConnections: vi.fn(async () => []),
     })
 
-    render(<ModelsSettingsSection actions={actions} t={translateEn} />)
+    render(<ModelsSettingsSection actions={actions} priceFocus={createPriceFocus()} t={translateEn} />)
     expect(await screen.findByText(en.connectionsEmptyTitle)).toBeTruthy()
     expect(screen.getByText(en.catalogEmptyTitle)).toBeTruthy()
   })
 
   it('filters catalog and connections by capability tab and search query', async () => {
     const actions = createActions()
-    render(<ModelsSettingsSection actions={actions} t={translateEn} />)
+    render(<ModelsSettingsSection actions={actions} priceFocus={createPriceFocus()} t={translateEn} />)
     await screen.findByText('GPT Image 1')
 
     fireEvent.click(screen.getByRole('tab', { name: /Video/u }))
@@ -221,7 +227,7 @@ describe('ModelsSettingsSection', () => {
 
   it('shows form validation errors and creates a BYOK connection with quick-picked models', async () => {
     const actions = createActions()
-    render(<ModelsSettingsSection actions={actions} t={translateEn} />)
+    render(<ModelsSettingsSection actions={actions} priceFocus={createPriceFocus()} t={translateEn} />)
     await screen.findByText('GPT Image 1')
 
     fireEvent.click(screen.getByRole('button', { name: en.addConnection }))
@@ -270,7 +276,7 @@ describe('ModelsSettingsSection', () => {
     let finish: (error: Error) => void = () => {}
     const upsertConnection = vi.fn<ModelsSettingsActions['upsertConnection']>(() => new Promise((_resolve, reject) => { finish = reject }))
     const actions = createActions({ upsertConnection })
-    render(<ModelsSettingsSection actions={actions} t={translateEn} />)
+    render(<ModelsSettingsSection actions={actions} priceFocus={createPriceFocus()} t={translateEn} />)
     await screen.findByText('GPT Image 1')
     fireEvent.click(screen.getByRole('button', { name: en.addConnection }))
     const dialog = screen.getByRole('dialog')
@@ -294,7 +300,7 @@ describe('ModelsSettingsSection', () => {
 
   it('toggles unmasked connections directly and prompts for Base URL on masked connections', async () => {
     const actions = createActions()
-    render(<ModelsSettingsSection actions={actions} t={translateEn} />)
+    render(<ModelsSettingsSection actions={actions} priceFocus={createPriceFocus()} t={translateEn} />)
     await screen.findByText('OpenAI Images')
 
     const disableButtons = screen.getAllByRole('button', { name: en.actionDisable })
@@ -316,7 +322,7 @@ describe('ModelsSettingsSection', () => {
 
   it('confirms and deletes a connection', async () => {
     const actions = createActions()
-    render(<ModelsSettingsSection actions={actions} t={translateEn} />)
+    render(<ModelsSettingsSection actions={actions} priceFocus={createPriceFocus()} t={translateEn} />)
     await screen.findByText('OpenAI Gateway')
 
     const deleteButtons = screen.getAllByRole('button', { name: en.actionDelete })
@@ -343,7 +349,7 @@ describe('ModelsSettingsSection', () => {
         weight: 5,
       })
     const actions = createActions({ upsertConnection })
-    render(<ModelsSettingsSection actions={actions} t={translateEn} />)
+    render(<ModelsSettingsSection actions={actions} priceFocus={createPriceFocus()} t={translateEn} />)
     await screen.findByText('OpenAI Gateway')
 
     fireEvent.click(screen.getAllByRole('button', { name: en.actionEdit })[0]!)
@@ -381,7 +387,7 @@ describe('ModelsSettingsSection', () => {
       .mockRejectedValueOnce(new Error(''))
     const actions = createActions({ testConnection })
 
-    render(<ModelsSettingsSection actions={actions} t={translateEn} />)
+    render(<ModelsSettingsSection actions={actions} priceFocus={createPriceFocus()} t={translateEn} />)
     await screen.findByText('OpenAI Gateway')
 
     const cards = screen.getAllByRole('listitem').filter(el => el.getAttribute('data-health') !== null)
@@ -429,7 +435,7 @@ describe('ModelsSettingsSection', () => {
       .mockRejectedValueOnce(new Error('host write failed'))
     const actions = createActions({ setCapabilitySource })
 
-    render(<ModelsSettingsSection actions={actions} t={translateEn} />)
+    render(<ModelsSettingsSection actions={actions} priceFocus={createPriceFocus()} t={translateEn} />)
     await screen.findByText(en.sectionSourcesTitle)
     expect(screen.getByText(en.sourceNoFallbackNotice)).toBeTruthy()
 
@@ -461,7 +467,7 @@ describe('ModelsSettingsSection', () => {
     const channel = createHealthChannel()
     const actions = createActions({ followHealth: channel.followHealth })
 
-    const { unmount } = render(<ModelsSettingsSection actions={actions} t={translateEn} />)
+    const { unmount } = render(<ModelsSettingsSection actions={actions} priceFocus={createPriceFocus()} t={translateEn} />)
     await screen.findByText('OpenAI Gateway')
 
     const cards = screen.getAllByRole('listitem').filter(el => el.getAttribute('data-health') !== null)
@@ -512,7 +518,7 @@ describe('ModelsSettingsSection', () => {
   it('provides complete zh/en locale dictionaries and renders Chinese copy', async () => {
     expect(Object.keys(zh).sort()).toEqual(Object.keys(en).sort())
     const actions = createActions()
-    render(<ModelsSettingsSection actions={actions} t={translateZh} />)
+    render(<ModelsSettingsSection actions={actions} priceFocus={createPriceFocus()} t={translateZh} />)
     expect(await screen.findByText(zh.title)).toBeTruthy()
     expect(screen.getByText(zh.sectionSourcesTitle)).toBeTruthy()
     expect(screen.getByText(zh.sectionConnectionsTitle)).toBeTruthy()
@@ -529,6 +535,10 @@ describe('plugin apply', () => {
     const listModels = vi.fn(async () => ({ ok: true, value: sampleModels }))
     const listConnections = vi.fn(async () => ({ ok: true, value: sampleConnections }))
     const removeConnection = vi.fn(async () => ({ ok: true, value: undefined }))
+    const listChatModelPrices = vi.fn(async () => ({ ok: true, value: [] }))
+    const getModelPrice = vi.fn(async () => ({ ok: true, value: {} }))
+    const saveModelPrice = vi.fn(async () => ({ ok: true, value: {} }))
+    const removeModelPrice = vi.fn(async () => ({ ok: true, value: {} }))
     const listPromptModules = vi.fn(async () => ({ ok: true, value: [] }))
     const savePromptModule = vi.fn(async () => ({
       ok: true,
@@ -565,6 +575,10 @@ describe('plugin apply', () => {
         sourceFor: vi.fn(async () => ({ ok: true, value: 'byok' as const })),
         setSourceFor: vi.fn(async () => ({ ok: true, value: undefined })),
         followHealth: vi.fn(async function* () {}),
+        listChatModelPrices,
+        getModelPrice,
+        saveModelPrice,
+        removeModelPrice,
       },
       generation: {
         models: listModels,
@@ -636,6 +650,23 @@ describe('plugin apply', () => {
     expect(listModels).toHaveBeenCalledWith(undefined)
     expect(listConnections).toHaveBeenCalledWith(undefined)
     expect(removeConnection).toHaveBeenCalledWith(sampleConnections[0]!.id)
+
+    const priceInput = { provider: 'p', model: 'm', currency: 'CNY' as const, input: 1, output: 2 }
+    await actions.listChatModelPrices()
+    await actions.getModelPrice('p', 'm')
+    await actions.saveModelPrice(priceInput)
+    await actions.removeModelPrice('p', 'm')
+    expect(listChatModelPrices).toHaveBeenCalledOnce()
+    expect(getModelPrice).toHaveBeenCalledWith('p', 'm')
+    expect(saveModelPrice).toHaveBeenCalledWith(priceInput)
+    expect(removeModelPrice).toHaveBeenCalledWith('p', 'm')
+
+    const openSection = vi.fn()
+    ctx.on('settings/open-section', openSection)
+    const { priceFocus } = entry.inject() as unknown as { priceFocus: PriceFocus }
+    ctx.emit('hua/models/open-price', 'p/m')
+    expect(openSection).toHaveBeenCalledWith('hua-models')
+    expect(priceFocus.getSnapshot()).toBe('p/m')
 
     const promptsEntry = registerSlot.mock.calls.find(([slot]) => slot.id === HUA_PROMPTS_SETTINGS_SECTION_ID)![0]
     const { actions: promptActions } = promptsEntry.inject() as { actions: PromptModulesSettingsActions }

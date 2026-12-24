@@ -39,6 +39,7 @@
     "@hua/canvas-yjs": "workspace:~",
     "@hua/ui-layout": "workspace:~",
     "@hua/ui-layout-host": "workspace:~",
+    "@hua/ui-settings-models": "workspace:~",
     "@hua/ui-canvas": "workspace:~"
   },
   "devDependencies": {

@@ -28,6 +28,7 @@
     { "path": "../../foundation/ids" },
     { "path": "../ui-documents" },
     { "path": "../ui-layout" },
-    { "path": "../ui-layout-host" }
+    { "path": "../ui-layout-host" },
+    { "path": "../ui-settings-models" }
   ]
 }
