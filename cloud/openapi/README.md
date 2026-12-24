@@ -45,6 +45,7 @@ fake 报价最长有效 60 秒，任一计量项切换命中规则时提前截�
 - `/v1/catalog/latest?kinds=models,pricing,prompts,templates&since=0` 与 `/v1/client/latest` 保留三个桌面请求头，免 Bearer 令牌。固定 kinds 集合的全部制品校验成功后才推进游标。
 - `createFakeCloud().platform` 提供运营测试数据。在 `operators` 按测试令牌设置角色，`publisher` 发布制品，`finance` 维护配置和补查支付，`operator` 具备两类权限。首次写配置传 `expected_version: "0"`，更新传上次版本。发布和补查必须带 `Idempotency-Key`。补查从 `payments` 读取模拟回执。
 - `artifacts` 只登记已通过校验的公开制品。fake 用临时 Ed25519 密钥签署清单，验签用 `platform.publicKey`，样例见 [fake-platform.test.ts](../api/test/fake-platform.test.ts)。高级提示词单独放入 `prompts`，仅通过 `resolver.resolvePrompt` 检查当次权益后在进程内读取。
+- [catalog-release.json](samples/catalog-release.json) 是固定的签名清单样例，含公钥、制品原文和清单。云端测试断言发布结果与它逐字节相同，桌面端测试用自己的验签代码验证它。改动签名格式时两端一起更新。
 - [platform.ts](../api/src/contracts/platform.ts) 的 `domainEvent` 定义五种云端事件。消费者按 event_id 去重，状态版本有缺口时重新读取权威数据。fake 的 `ledger.events` 与 `platform.events` 分别记录账本变更和目录发布，未模拟持久化投递、数据库回滚或外部渠道。
 
 加载工程师环境后在 `cloud/api` 执行 `bun test src/contracts test/fake.test.ts test/fake-ledger.test.ts test/fake-platform.test.ts` 和 `bun run typecheck`。

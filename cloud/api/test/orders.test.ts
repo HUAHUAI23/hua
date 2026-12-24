@@ -1,106 +1,21 @@
 import { expect, it } from 'bun:test'
-import { randomBytes } from 'node:crypto'
 import { uuidv7 } from '@hua/ids'
 import { sql } from 'drizzle-orm'
-import { createApiApp } from '../src/app.ts'
 import { BillingGrants } from '../src/billing/grant.ts'
 import { accountSchemas } from '../src/contracts/account.ts'
 import { commerceSchemas, type Plan } from '../src/contracts/commerce.ts'
 import type { CloudDatabase } from '../src/db/client.ts'
-import { accounts, users } from '../src/db/schema.ts'
 import { grantMembershipPeriod } from '../src/growth/periods.ts'
-import { productForOrder, putProduct, saleProducts } from '../src/growth/products.ts'
+import { productForOrder } from '../src/growth/products.ts'
 import { enqueueEvent } from '../src/ops/events.ts'
 import { Orders } from '../src/orders/service.ts'
 import { AlipayGateway } from '../src/payments/alipay/gateway.ts'
 import { PaymentMethods } from '../src/payments/methods.ts'
-import { SecretBox } from '../src/payments/secret-box.ts'
-import { WechatGateway } from '../src/payments/wechat/gateway.ts'
-import { alipayServer, credential, merchant_id } from './alipay-fixture.ts'
+import type { alipayServer } from './alipay-fixture.ts'
 import { signIn } from './auth-contract.ts'
-import { createAuthApp, RouteRepository } from './auth-fixture.ts'
 import { checkoutContract, client, orderContract } from './cloud-contract.ts'
-import { hasPostgres, upgrade, withDatabase } from './postgres.ts'
-import { wechatCredential, wechatMerchantId, wechatServer } from './wechat-fixture.ts'
-
-const sale = { currency: 'CNY' as const, method_ids: ['alipay' as const, 'wechat' as const], price_minor: '9900' }
-const membership = {
-  ...sale, kind: 'membership' as const, tier: 'studio', period_months: 1, features: ['video'],
-  quotas: { monthly_credits: '1000', concurrency: 3, space_quota_bytes: '0' },
-}
-const products = {
-  studio: membership,
-  pro: { ...membership, tier: 'pro' },
-  space: { ...sale, kind: 'space_addon' as const, period_months: 1, space_quota_bytes: '1073741824' },
-  credits: { ...sale, kind: 'credit_top_up' as const, credits: '9007199254740993', price_minor: '9999999999' },
-}
-
-type Answer = Parameters<typeof alipayServer>[0]
-const missing = { code: '40004', msg: 'Business Failed', sub_code: 'ACQ.TRADE_NOT_EXIST' }
-const accepts: Answer = call => call.method === 'alipay.trade.query' ? missing : {
-  code: '10000', msg: 'Success', qr_code: 'https://qr.alipay.com/' + String(call.biz.out_trade_no),
-}
-const unreachable: Answer = () => { throw new Error('offline') }
-type WechatAnswer = Parameters<typeof wechatServer>[0]
-const wechatAccepts: WechatAnswer = call => call.path === '/v3/pay/transactions/native'
-  ? { json: { code_url: 'weixin://wxpay/bizpayurl?pr=' + String(call.body?.out_trade_no) } }
-  : { status: 404, json: { code: 'ORDER_NOT_EXIST', message: 'Missing order' } }
-
-/** The production routes and services on PostgreSQL. Only the providers' servers are simulated. */
-async function setup(db: CloudDatabase) {
-  await upgrade(db)
-  const provider = { answer: accepts, wechatAnswer: wechatAccepts, gate: Promise.resolve() }
-  const server = alipayServer(call => provider.answer(call))
-  const wechat = wechatServer(call => provider.wechatAnswer(call), { now: Date.now() })
-  const secrets = new SecretBox('1', new Map([['1', randomBytes(32)]]))
-  const methods = new PaymentMethods({
-    gateways: { wechat: new WechatGateway({ fetch: wechat.fetch }), alipay: new AlipayGateway({ fetch: async (url, init) => {
-      const response = await server.fetch(url, init)
-      await provider.gate
-      return response
-    } }) },
-    credentials: new Map<string, object>([['alipay', credential], ['wechat', wechatCredential]]),
-    secrets, publicBaseUrl: 'https://cloud.example.test',
-  })
-  const channel = (name: 'alipay' | 'wechat', expected_version = '0', enabled = true) => db.transaction(tx =>
-    methods.put(tx, name, {
-      provider: name, key_ref: name, merchant_id: name === 'wechat' ? wechatMerchantId : merchant_id, expected_version, enabled,
-    }))
-  await channel('alipay')
-  await channel('wechat')
-  const publish = (id: string, product: typeof products[keyof typeof products], expected_version = '0', enabled = true) =>
-    db.transaction(tx => putProduct(tx, id, { expected_version, enabled, product }))
-  for (const [id, product] of Object.entries(products)) await publish(id, product)
-
-  const repository = new RouteRepository()
-  const [owner] = repository.profiles.values()
-  if (!owner) throw new Error('Expected a test account')
-  let current = owner.userId
-  repository.findCredential = async () => ({ userId: current, passwordHash: 'test-password-hash' })
-  const second = { ...owner, userId: uuidv7(), accountId: uuidv7() }
-  repository.profiles.set(second.userId, second)
-  for (const { userId, accountId } of [owner, second]) {
-    await db.insert(users).values({ id: userId, email: userId + '@example.test', displayName: 'Buyer' })
-    await db.insert(accounts).values({ id: accountId, ownerUserId: userId })
-  }
-  const orders = new Orders(db, methods)
-  const { auth, rateLimiter } = createAuthApp(repository, new Date())
-  const app = createApiApp({
-    auth, rateLimiter, orders, publicBaseUrl: 'https://cloud.example.test', secureCookies: true, clientIp: () => '192.0.2.1',
-    listPlans: (after, limit) => saleProducts(db, { after, limit }),
-  })
-  async function signInOther() {
-    current = second.userId
-    return (await signIn(app)).access_token
-  }
-  return {
-    app, orders, provider, server, wechat, secrets, channel, publish, signInOther,
-    accountId: owner.accountId, otherId: second.accountId,
-  }
-}
-
-const request = (product_id: keyof typeof products, method_id: 'alipay' | 'wechat' = 'alipay') =>
-  ({ product_id, product_version: '1', method_id })
+import { accepts, products, request, setupOrders as setup, unreachable, wechatAccepts } from './orders-fixture.ts'
+import { hasPostgres, withDatabase } from './postgres.ts'
 
 function trades(server: ReturnType<typeof alipayServer>) {
   return server.calls.map(call => [call.method.replace('alipay.trade.', ''), call.biz.out_trade_no])
@@ -231,23 +146,24 @@ it.skipIf(!hasPostgres)('continues a WeChat order with the same trade after an u
 }))
 
 it.skipIf(!hasPostgres)('stores nothing for an enabled channel this process has no adapter for', () => withDatabase(async db => {
-  const { secrets, accountId } = await setup(db)
+  const { secrets, payments, accountId } = await setup(db)
   const partial = new Orders(db, new PaymentMethods({
     gateways: { alipay: new AlipayGateway() }, credentials: new Map(), secrets, publicBaseUrl: 'https://cloud.example.test',
-  }))
+  }), payments)
   await expect(partial.create(accountId, 'key', request('studio', 'wechat')))
     .rejects.toMatchObject({ code: 'HUA_PAYMENT_UNAVAILABLE', status: 503 })
   expect(await written(db)).toEqual({ keys: 0, memberships: 0, top_ups: 0, payments: 0 })
 }))
 
-it.skipIf(!hasPostgres)('leaves a trade the provider already moved to the settlement handler', () => withDatabase(async db => {
+it.skipIf(!hasPostgres)('closes the order when a repeated request finds its trade closed', () => withDatabase(async db => {
   const { orders, provider, server, accountId } = await setup(db)
   provider.answer = unreachable
   const created = await orders.create(accountId, 'key', request('credits'))
   provider.answer = () => ({ code: '10000', trade_status: 'TRADE_CLOSED', trade_no: 'receipt' })
-  expect(await orders.create(accountId, 'key', request('credits'))).toEqual({ order_id: created.order_id })
+  expect(await orders.create(accountId, 'key', request('credits'))).toMatchObject({
+    order_id: created.order_id, status: 'closed', payment_status: 'closed', grant_status: 'pending',
+  })
   expect(trades(server).map(([method]) => method)).toEqual(['precreate', 'query'])
-  expect((await orders.get(accountId, created.order_id)).payment_status).toBe('unpaid')
 }))
 
 it.skipIf(!hasPostgres)('lets one request at a time create a trade and ignores an answer that outlived its lease', () => withDatabase(async db => {
@@ -315,5 +231,5 @@ it.skipIf(!hasPostgres)('pages both kinds of order by time and fulfils the snaps
 
 it('rejects an invalid order lifetime', () => {
   const methods = { current: async () => '', open: async () => { throw new Error('unused') } }
-  for (const ttlMs of [0, 1.5]) expect(() => new Orders({} as CloudDatabase, methods, { ttlMs })).toThrow(RangeError)
+  for (const ttlMs of [0, 1.5]) expect(() => new Orders({} as CloudDatabase, methods, { apply: async () => {} }, { ttlMs })).toThrow(RangeError)
 })

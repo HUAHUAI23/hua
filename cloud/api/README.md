@@ -90,6 +90,26 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 
 0009 为 `billing.billing_holds` 增加 `outcome` 和 `closed_at`，保存终态的原始参数与时间，供重试比对和对账。
 
+## 目录发布
+
+0011 建立 `catalog.catalog_releases`，保存每次发布的清单原文、签名和对象键。发布号由四种内容（models、pricing、prompts、templates）共用，从 1 递增。
+
+内网通过 `createAdminApp(db, lookup, { publishCatalog: releases.publish })` 挂载 `POST /v1/admin/catalog/releases`，`releases` 是 `new CatalogReleases({ storage, publicBaseUrl, signingKey })`：
+
+- `storage` 是 `new S3CatalogStorage({ staging, release, timeoutMs })`，`staging` 与 `release` 是 Bun 的 `S3Client`，分别指向私有的待发布桶和公开的发布桶。制品先放到待发布桶的 `{kind}/{名称}`，`artifact_ref` 填名称。待发布桶只放可以公开的内容，高级提示词包禁止放入。
+- `publicBaseUrl` 是发布桶的 CDN 地址，须为 HTTPS，且在客户端的 `allowedArtifactOrigins` 内。
+- `signingKey` 返回当前 Ed25519 私钥和 `kid`。先随客户端分发公钥，再启用。换密钥后，已发布的清单仍是旧签名，移除旧公钥前要把每种内容用新密钥重新发布一次。
+
+发布按以下顺序进行，任何一步失败都不产生可见记录，客户端继续使用上一版本，原幂等键可以重试：
+
+1. 读取制品，检查大小（最多 10 MiB）、UTF-8 和 JSON。不合格返回 400，`details.field` 为 `artifact_ref`。
+2. 上传到 `catalog/{kind}/{sha256}.json`。键由内容决定，重试和回退不会改变已发布的对象。
+3. 在一个事务内分配发布号、签名、写入记录和 `catalog.published` 事件。
+
+上传在事务之外，发布号在上传完成后才分配，并按提交顺序可见，因此客户端按发布号查询不会漏掉上传较慢的版本。存储或签名不可用时返回 503 `HUA_CATALOG_UNAVAILABLE`。要回退内容，重新发布旧制品即可得到更高的发布号。
+
+`GET /v1/catalog/latest` 无需登录，每种内容只返回大于 `since` 的最新一条，按连接 IP 每 60 秒最多 60 次。签名覆盖去掉 `signature` 后的清单 JSON，字段顺序也在签名范围内，转发时不能重排。两端共用样例 [catalog-release.json](../openapi/samples/catalog-release.json)。
+
 ## 支付渠道
 
 0007 建立 `payments` schema。`payment_methods` 每次改配置追加一版，商户与密钥以 AES-256-GCM 密文保存，密文绑定所在行、渠道和商户号。`payments` 的商户单号、业务单、渠道交易号各自唯一，标记成功时必须有渠道交易号、付款时间和与应付相同的实付额。`payment_events` 只追加，按渠道、事件 ID 和类型去重。
@@ -104,7 +124,7 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 
 建单时用 `methods.current(db, provider)` 取配置版本，写入支付的 `method_id`。之后的下单、查单、关单和验签都用 `methods.open(db, method_id)` 打开该版本，换密钥或停用渠道不影响未决支付。渠道调用放在事务提交之后。`PaymentGatewayError.retryable` 为真时按原商户单号查单，为假时交运营处理。
 
-`GatewaySession` 返回应用内扫码内容。支付宝未扫码的单查询为 `waiting` 且 `exists: false`，关单时改用撤销，若撤销时用户已付款，支付宝会退款并返回 `refunded`。`recheck` 表示单据状态已变，需重新查单。通知先验签，再核对应用和商户。金额与订单的核对由支付事务负责。通知地址为 `{publicBaseUrl}/v1/payments/notify/{provider}`，路由随 CLD-API-17 提供。支付宝与微信支付共用同一个 `PaymentGateway` 接口和 `PaymentMethods` 渠道配置。
+`GatewaySession` 返回应用内扫码内容。支付宝未扫码的单查询为 `waiting` 且 `exists: false`，关单时改用撤销，若撤销时用户已付款，支付宝会退款并返回 `refunded`。`recheck` 表示单据状态已变，需重新查单。通知先验签，再核对应用和商户。金额与订单的核对由支付事务负责。通知地址为 `{publicBaseUrl}/v1/payments/notify/{provider}`，由[支付结果](#支付结果)中的路由处理。支付宝与微信支付共用同一个 `PaymentGateway` 接口和 `PaymentMethods` 渠道配置。
 
 ## 订单
 
@@ -120,8 +140,28 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 | 超时、断网或繁忙 | 202，只含 `order_id` | 订单保持待付。用原键重试会先按原商户单号查单，仍待付时用同一单号重新取码 |
 | 明确拒绝 | 201，订单为 `closed` | 重试返回同一张已关闭订单，重新购买需换新的幂等键 |
 
-同一笔支付由 60 秒租约保证只有一个请求在调用渠道，其间的重复请求返回 202。租约过期后才到的结果会被丢弃，对应的二维码没有展示过，不会有人付款。重试查单发现交易已离开待付状态时，保留原状态，交给 CLD-API-17 的支付事务处理。
+同一笔支付由 60 秒租约保证只有一个请求在调用渠道，其间的重复请求返回 202。租约过期后才到的结果会被丢弃，对应的二维码没有展示过，不会有人付款。重试查单发现交易已付款或已关闭时，按[支付结果](#支付结果)处理，响应返回处理后的订单。
 
 查询接口只读数据库，不联系渠道。订单与支付在同一个快照中读取。列表按创建时间倒序合并两张表，可按 `status` 筛选。
 
-启动 API 时设置 `HUA_CLOUD_PAYMENT_KEYS` 才会挂载订单路由，值为 `{"active":"2","keys":{"1":"<base64>","2":"<base64>"}}`，每把密钥 32 字节，须与写入渠道配置时使用的密钥一致。该值属于密钥，只从部署环境读取。容量包在云空间可用前不要上架。
+启动 API 时设置 `HUA_CLOUD_PAYMENT_KEYS` 才会挂载订单和支付通知路由，值为 `{"active":"2","keys":{"1":"<base64>","2":"<base64>"}}`，每把密钥 32 字节，须与写入渠道配置时使用的密钥一致。该值属于密钥，只从部署环境读取。容量包在云空间可用前不要上架。
+
+## 支付结果
+
+`src/payments/settlement.ts` 的 `PaymentSettlement` 是唯一决定支付结果的地方。渠道通知、运营补查和建单重试时的查单都调用它的 `apply`，先到的一方完成入账，其余的读到已有结果。
+
+`apply` 在一个事务内锁定账号和支付，核对后标记支付与订单已付，发放商品，再写入 `payment_events` 和 `payments.changed`。会员写入周期，立即生效的周期同时入账首月额度，排队的续期到生效时再发。容量包和额度充值各写入一条。任何一步失败都整体回滚，错误码记在 `payments.last_error_code`，下次通知或查单会重新处理。订单与商品的规则在 `src/orders/subjects.ts`。
+
+以下情况不发放，写入一条 `mismatch` 事件，错误码为 `HUA_PAYMENT_MISMATCH`，由运营核对：
+
+- 实付金额与应付不同，或渠道交易号已用于另一笔支付。
+- 通知能用其他渠道版本验签，但不能用这笔支付下单时的版本验签。
+- 已关闭的支付又收到付款，或已付款的支付又收到关闭。先到的结果保持不变。
+
+用户请求取消或订单过期后，只要渠道还没有确认关闭，付款仍按成功处理。
+
+`POST /v1/payments/notify/{alipay|wechat}` 不需要登录，由渠道签名认证，请求体最大 64 KiB。只有事务提交后才按渠道协议确认，重复通知直接确认。验签失败、找不到支付、信息不符或处理失败都返回失败，渠道会重发。
+
+内网通过 `createAdminApp(db, lookup, { syncPayment: settlement.syncPayment })` 挂载 `POST /v1/admin/payments/{id}/sync`，按原商户单号查单并返回处理后的状态。同一幂等键返回首次结果，要再次查单需换新键。渠道不可用时返回 503 `HUA_PAYMENT_UNAVAILABLE`，信息不符时返回 409 `HUA_PAYMENT_MISMATCH`。
+
+定时补查与过期关单由 CLD-API-18 提供，可直接调用 `settlement.sync(paymentId, 'scheduler')`。

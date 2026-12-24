@@ -92,11 +92,11 @@ it.skipIf(!hasPostgres)('replays the original payment check by reference and inc
   const snapshots = new Map<string, typeof payment>()
   const { request } = setup(db, {
     syncPayment: {
-      async execute(_tx, { id }) {
+      async prepare({ id }) {
         if (payment.payment_id !== id) throw new OpsError('HUA_PAYMENT_NOT_FOUND')
         const ref = uuidv7()
         snapshots.set(ref, { ...payment })
-        return ref
+        return async () => ref
       },
       async read(_tx, ref) {
         const snapshot = snapshots.get(ref)

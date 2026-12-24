@@ -25,6 +25,8 @@ function context(id: string, provider: string, merchantId: string) {
   return JSON.stringify(['payments.method.v1', id, provider, merchantId])
 }
 
+const sessionColumns = sql`id, provider, merchant_id, key_version, config_ciphertext`
+
 function unavailable(field?: string) {
   return new OpsError('HUA_PAYMENT_UNAVAILABLE', field)
 }
@@ -88,7 +90,39 @@ export class PaymentMethods {
    */
   async open(db: PaymentMethodReader, id: string): Promise<GatewaySession> {
     const [row] = await db.execute(sql`
-      SELECT id, provider, merchant_id, key_version, config_ciphertext FROM payments.payment_methods WHERE id = ${id}`)
+      SELECT ${sessionColumns} FROM payments.payment_methods WHERE id = ${id}`)
+    return this.#session(row)
+  }
+
+  /**
+   * Every version of a provider that can verify a callback, the enabled one first. Versions whose
+   * keys no longer load are skipped.
+   */
+  async *openAll(db: PaymentMethodReader, provider: PaymentProvider): AsyncGenerator<{ id: string; session: GatewaySession }> {
+    const rows = await db.execute(sql`
+      SELECT ${sessionColumns} FROM payments.payment_methods
+      WHERE provider = ${provider} AND config_ciphertext IS NOT NULL ORDER BY enabled DESC, created_at DESC, id DESC`)
+    for (const row of rows) {
+      let session: GatewaySession
+      try {
+        session = this.#session(row)
+      } catch (error) {
+        if (!(error instanceof OpsError)) throw error
+        console.error('Payment method cannot verify notifications', { methodId: row.id, code: error.code })
+        continue
+      }
+      yield { id: String(row.id), session }
+    }
+  }
+
+  /** The reply to a provider's callback. */
+  acknowledge(provider: PaymentProvider, ok: boolean) {
+    const gateway = this.#options.gateways[provider]
+    if (!gateway) throw unavailable()
+    return gateway.acknowledge(ok)
+  }
+
+  #session(row: Record<string, unknown> | undefined): GatewaySession {
     const provider = order.shape.method_id.safeParse(row?.provider)
     const gateway = provider.success ? this.#options.gateways[provider.data] : undefined
     if (
