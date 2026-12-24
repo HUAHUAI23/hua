@@ -14,6 +14,7 @@ export interface DesktopTargetBuildPaths {
   readonly dsh: string
   readonly dshPnpm: string
   readonly electron: string
+  readonly ffmpeg: string
   readonly packedDsh: string
   readonly packedHua: string
   readonly packedVendor: string

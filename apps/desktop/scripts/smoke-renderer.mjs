@@ -324,7 +324,8 @@ export async function smokeRenderer(executablePath, options = {}) {
     delete env.HUA_IMAGE_NODE
     // pnpm exec points NODE_PATH at the repository's packages, which would let the installed Host resolve
     // profile bundles from outside the application (Windows keeps the caller's environment for the Host).
-    for (const name of Object.keys(env)) if (name.toUpperCase() === 'NODE_PATH') delete env[name]
+    // Installed applications must find their own FFmpeg without configuration from the caller.
+    for (const name of Object.keys(env)) if (name.toUpperCase() === 'NODE_PATH' || /^HUA_FF/iu.test(name)) delete env[name]
     const userData = join(home, 'electron')
     app = await withTimeout(_electron.launch({
       executablePath,

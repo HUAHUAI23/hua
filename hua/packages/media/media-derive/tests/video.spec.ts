@@ -35,6 +35,7 @@ async function synthetic(config: Partial<Config> = {}) {
   const run = vi.fn<FFmpeg.Ffmpeg['run']>(async args => {
     const path = args.at(-1)
     if (!path) throw new Error('Missing output')
+    if (path === '-') return 'frame:0    pts:0       pts_time:0\nlavfi.signalstats.YAVG=255\n'
     await writeFile(path, bytes)
     return ''
   })
@@ -159,6 +160,26 @@ describe.runIf(existsSync('/usr/bin/ffmpeg') && existsSync('/usr/bin/ffprobe'))(
     expect(pixel[0]).toBeGreaterThan(240)
     expect(pixel[1]).toBeLessThan(15)
     expect(pixel[2]).toBeLessThan(15)
+  })
+
+  it('takes the first frame with more than 1% of non-black pixels as an 8-bit poster', async () => {
+    const { store, service, home } = await fixture()
+    const ffmpeg = await managed(home)
+    store.ffmpeg = ffmpeg
+    const file = join(home, 'dark.mov')
+    // The white corner covers 0.5% of the 10-bit picture, 1.5% from 0.5 s, and half of it from 1 s.
+    await ffmpeg.run(['-f', 'lavfi', '-i', 'color=black:s=320x200:r=10:d=2,format=yuv422p10le,'
+      + 'drawbox=w=32:h=10:c=white:t=fill,'
+      + "drawbox=w=32:h=30:c=white:t=fill:enable='gte(t,0.45)',"
+      + "drawbox=w=320:h=100:c=white:t=fill:enable='gte(t,0.95)'",
+    '-c:v', 'prores_ks', file])
+    const { id } = await store.importFile(file, upload)
+    const { bytes } = await service.derive(id, { kind: 'poster' })
+    expect(await sharp(bytes).metadata()).toMatchObject({ format: 'png', width: 320, height: 200, depth: 'uchar' })
+    const { data, info } = await sharp(bytes).greyscale().raw().toBuffer({ resolveWithObject: true })
+    const luma = (x: number, y: number) => data[(y * info.width + x) * info.channels]
+    expect(luma(8, 25)).toBeGreaterThan(200)
+    expect(luma(200, 50)).toBeLessThan(28)
   })
 
   it.each(['normal', 'fade', 'flash', 'blank'])('decodes full-size poster, tail and samples for %s', async mode => {

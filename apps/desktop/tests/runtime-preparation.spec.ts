@@ -10,16 +10,18 @@ const state = vi.hoisted(() => ({
   root: '',
   target: 'mac-arm64' as 'mac-arm64' | 'mac-x64' | 'win-x64',
   pnpm: '11.7.0' as string | undefined,
-  failure: undefined as 'electron' | 'primary' | 'cli' | undefined,
+  failure: undefined as 'electron' | 'primary' | 'ffmpeg' | 'cli' | undefined,
   preparePrimary: vi.fn(),
   extractElectron: vi.fn(),
   commandLink: vi.fn(),
+  prepareFfmpeg: vi.fn(),
 }))
 vi.mock('../scripts/desktop-build-paths.mjs', async importOriginal => ({
   ...await importOriginal<typeof import('../scripts/desktop-build-paths.mjs')>(),
   resolveDesktopBuildTarget: () => state.target,
   resolveDesktopTargetBuildPaths: () => ({
     runtime: join(state.root, 'runtime'), electron: join(state.root, 'electron'), downloads: join(state.root, 'downloads'),
+    ffmpeg: join(state.root, 'ffmpeg'),
   }),
 }))
 vi.mock('@electron/get', () => ({ downloadArtifact: async () => 'electron.zip' }))
@@ -29,6 +31,7 @@ vi.mock('node:child_process', async importOriginal => ({
   execFileSync: (file: string) => file === '/usr/libexec/PlistBuddy' ? '12.0\n' : '24.18.1\n',
 }))
 vi.mock('../scripts/prepare-command-link.ts', () => ({ prepareCommandLink: state.commandLink }))
+vi.mock('../scripts/prepare-ffmpeg.ts', () => ({ prepareFfmpeg: state.prepareFfmpeg }))
 // The compiled command manager is a build input; all source resource copies use real files.
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>()
@@ -55,6 +58,9 @@ beforeEach(() => {
   vi.stubEnv('DSH_DESKTOP_PACKAGING_RUN_DIR', undefined)
   state.extractElectron.mockImplementation(async () => {
     if (state.failure === 'electron') throw new Error('Electron extraction failed')
+  })
+  state.prepareFfmpeg.mockImplementation(async () => {
+    if (state.failure === 'ffmpeg') throw new Error('FFmpeg preparation failed')
   })
   state.preparePrimary.mockImplementation(async () => {
     if (state.failure === 'primary') throw new Error('primary preparation failed')
@@ -93,6 +99,11 @@ it.each(['mac-arm64', 'mac-x64', 'win-x64'] as const)('prepares %s with one pnpm
     schemaVersion: 1, node: '24.18.1', pnpm: '11.7.0',
   })
   expect(state.preparePrimary).toHaveBeenCalledWith({ deferSmoke: windows })
+  expect(state.prepareFfmpeg).toHaveBeenCalledWith({
+    platform: windows ? 'win32' : 'darwin', arch: target === 'mac-arm64' ? 'arm64' : 'x64',
+    output: join(state.root, 'ffmpeg'), cache: join(state.root, 'downloads', 'ffmpeg'),
+    ...(windows ? {} : { minimumMacOS: '12.0' }),
+  })
   if (windows) expect(state.commandLink).not.toHaveBeenCalled()
   else expect(state.commandLink).toHaveBeenCalledWith(join(runtime, 'cli'), target === 'mac-arm64' ? 'arm64' : 'x64', '12.0')
 })
@@ -100,6 +111,7 @@ it.each(['mac-arm64', 'mac-x64', 'win-x64'] as const)('prepares %s with one pnpm
 it.each([
   ['electron', 'Electron extraction failed'],
   ['primary', 'primary preparation failed'],
+  ['ffmpeg', 'FFmpeg preparation failed'],
   ['cli', 'command manager copy failed'],
 ] as const)('does not publish versions when %s preparation fails', async (failure, error) => {
   state.failure = failure

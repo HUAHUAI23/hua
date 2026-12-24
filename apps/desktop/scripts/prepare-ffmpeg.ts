@@ -1,0 +1,120 @@
+/** Prepare the pinned LGPL FFmpeg payload packaged under `resources/ffmpeg/<platform>-<arch>`. */
+
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
+import extractZip from 'extract-zip'
+import { downloadPrimaryRuntimeAsset } from '../../../scripts/primary-runtime/prepare.ts'
+import { FFMPEG_CAPTION_FONT, verifyFfmpegResources, writeFfmpegManifest } from '../src/ffmpeg-resources.ts'
+import lock from './ffmpeg-lock.json' with { type: 'json' }
+
+const BUILD_SCRIPT = join(import.meta.dirname, 'build-ffmpeg.sh')
+
+/** Inputs selected by Desktop runtime preparation. */
+export interface FfmpegPreparation {
+  readonly platform: 'darwin' | 'win32'
+  readonly arch: 'arm64' | 'x64'
+  /** Payload directory, replaced as a whole. */
+  readonly output: string
+  /** Verified downloads and finished macOS builds, reusable across packaging runs. */
+  readonly cache: string
+  /** Oldest macOS release the application supports. Required for macOS. */
+  readonly minimumMacOS?: string
+}
+
+function sourceList(entries: readonly { name: string; version: string; url: string; sha256: string }[]): string {
+  return entries.map(({ name, version, url, sha256 }) => `${name} ${version}\n  ${url}\n  SHA-256 ${sha256}\n`).join('\n')
+}
+
+async function prepareWindows(output: string, cache: string): Promise<string> {
+  const { windows } = lock
+  const [archive, gplText] = await Promise.all([
+    downloadPrimaryRuntimeAsset(windows.url, windows.sha256, cache),
+    downloadPrimaryRuntimeAsset(windows.gplTextUrl, windows.gplTextSha256, cache),
+  ])
+  const extracted = mkdtempSync(join(cache, 'extract-'))
+  try {
+    await extractZip(archive, { dir: extracted })
+    const root = join(extracted, windows.directory)
+    for (const file of readdirSync(join(root, 'bin'))) {
+      if (file.endsWith('.dll') || file === 'ffmpeg.exe' || file === 'ffprobe.exe') {
+        copyFileSync(join(root, 'bin', file), join(output, 'bin', file))
+      }
+    }
+    copyFileSync(join(root, 'LICENSE.txt'), join(output, 'licenses', 'FFmpeg-LGPL-3.0.txt'))
+  } finally { rmSync(extracted, { recursive: true, force: true }) }
+  // LGPL 3 incorporates the GPL 3 text by reference. The build itself contains no GPL components.
+  copyFileSync(gplText, join(output, 'licenses', 'GPL-3.0-referenced-by-LGPL-3.0.txt'))
+  writeFileSync(join(output, 'licenses', 'SOURCES.txt'), `${sourceList([
+    { name: 'FFmpeg (LGPL shared build)', ...windows },
+  ])}  FFmpeg source ${windows.source}\n`)
+  return windows.version
+}
+
+/**
+ * Name a finished macOS build by everything that changes its bytes.
+ * @param arch - Payload architecture.
+ * @param minimumMacOS - Deployment target.
+ * @returns Cache directory name.
+ */
+export function macOSBuildName(arch: string, minimumMacOS: string): string {
+  const inputs = createHash('sha256').update(readFileSync(BUILD_SCRIPT)).update(JSON.stringify(lock.macos)).update(minimumMacOS)
+  return `macos-${arch}-${lock.macos.version}-${inputs.digest('hex').slice(0, 16)}`
+}
+
+async function buildMacOS(arch: string, cache: string, minimumMacOS: string): Promise<string> {
+  const finished = join(cache, macOSBuildName(arch, minimumMacOS))
+  if (existsSync(finished)) return finished
+  if (process.platform !== 'darwin' || process.arch !== arch) {
+    throw new Error(`desktop FFmpeg: the macOS ${arch} build needs a ${arch} Mac; copy ${basename(finished)} from the cache of a ${arch} build into ${cache}`)
+  }
+  const work = mkdtempSync(join(cache, 'build-'))
+  try {
+    const { sources } = lock.macos
+    const archives = await Promise.all(sources.map(source => downloadPrimaryRuntimeAsset(source.url, source.sha256, cache)))
+    const build = join(work, 'payload')
+    const licenses = join(build, 'licenses')
+    mkdirSync(licenses, { recursive: true })
+    for (const [index, source] of sources.entries()) {
+      const directory = join(work, 'sources', source.name)
+      mkdirSync(directory, { recursive: true })
+      execFileSync('/usr/bin/tar', ['-xf', archives[index]!, '-C', directory, '--strip-components', '1'], { stdio: 'inherit' })
+      for (const license of source.licenses) copyFileSync(join(directory, license), join(licenses, `${source.name}-${basename(license)}`))
+    }
+    execFileSync('/bin/bash', [BUILD_SCRIPT, join(work, 'sources'), join(work, 'build'), build], {
+      stdio: 'inherit', env: { ...process.env, MACOSX_DEPLOYMENT_TARGET: minimumMacOS },
+    })
+    renameSync(join(build, 'configure.txt'), join(licenses, 'ffmpeg-configure.txt'))
+    writeFileSync(join(licenses, 'SOURCES.txt'), sourceList(sources))
+    renameSync(build, finished)
+    return finished
+  } finally { rmSync(work, { recursive: true, force: true }) }
+}
+
+/**
+ * Replace the payload directory with the pinned build for one release target. The manifest is written last, so a
+ * failed preparation leaves no directory that packaging accepts.
+ * @param options - Target, directories and macOS deployment target.
+ * @returns Resolves after the payload passes its file checks.
+ */
+export async function prepareFfmpeg(options: FfmpegPreparation): Promise<void> {
+  const { platform, arch, output, cache } = options
+  rmSync(output, { recursive: true, force: true })
+  for (const directory of ['bin', 'fonts', 'licenses']) mkdirSync(join(output, directory), { recursive: true })
+  mkdirSync(cache, { recursive: true })
+  let version: string
+  if (platform === 'win32') {
+    if (arch !== 'x64') throw new Error(`desktop FFmpeg: no pinned Windows ${arch} build`)
+    version = await prepareWindows(output, cache)
+  } else {
+    if (options.minimumMacOS === undefined) throw new Error('desktop FFmpeg: macOS preparation needs a deployment target')
+    cpSync(await buildMacOS(arch, cache, options.minimumMacOS), output, { recursive: true })
+    version = lock.macos.version
+  }
+  const { font } = lock
+  copyFileSync(await downloadPrimaryRuntimeAsset(font.url, font.sha256, cache), join(output, 'fonts', FFMPEG_CAPTION_FONT))
+  copyFileSync(await downloadPrimaryRuntimeAsset(font.licenseUrl, font.licenseSha256, cache), join(output, 'licenses', 'NotoSansCJK-OFL-1.1.txt'))
+  await writeFfmpegManifest(output, version, platform)
+  await verifyFfmpegResources(output, platform)
+}

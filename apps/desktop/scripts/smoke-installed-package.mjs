@@ -1,18 +1,20 @@
 /** Install the final platform package and verify Hua canvas home, canvas creation, and startup failure handling. */
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { readAsar } from 'app-builder-lib/out/asar/asar.js'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { configureByok, generatedThumbnail } from '../../../hua/e2e/fixtures.ts'
 import { brand } from '../src/brand.ts'
+import { verifyFfmpegResources } from '../src/ffmpeg-resources.ts'
 import { removePackageFromAsar } from './asar-bundle-utils.mjs'
 import { requiredRuntimePackageFiles } from './pack-hua-runtime.ts'
 import { smokeRenderer } from './smoke-renderer.mjs'
+import { VIDEO_ACCEPTANCE_PATCH, verifyVideoWorkspace } from './smoke-video.mjs'
 
 const SCENARIO_TIMEOUT_MS = 240_000
 const MACOS_ENTITLEMENTS = fileURLToPath(new URL('./macos-entitlements.plist', import.meta.url))
@@ -357,9 +359,55 @@ async function verifyGeneratedImage(executable) {
   }
 }
 
+/**
+ * Verify the FFmpeg files of the installed application and report how much space they add.
+ * @param {string} archive Installed `app.asar`, whose directory is the resources directory.
+ * @returns {Promise<string>} Real path of the FFmpeg payload for this target.
+ */
+async function verifyInstalledFfmpeg(archive) {
+  const root = realpathSync.native(join(archive, '..', 'ffmpeg', `${process.platform}-${values.target.endsWith('arm64') ? 'arm64' : 'x64'}`))
+  await verifyFfmpegResources(root, process.platform)
+  const bytes = readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile()).reduce((sum, entry) => sum + statSync(join(entry.parentPath, entry.name)).size, 0)
+  const megabytes = size => (size / 1e6).toFixed(1)
+  const summary = `${values.target}: installer ${megabytes(statSync(values.artifact).size)} MB; installed FFmpeg and caption font ${megabytes(bytes)} MB`
+  console.log(`desktop acceptance: ${summary}`)
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summary}\n`)
+  return root
+}
+
+/**
+ * Import a video with its cover, take its tail frame, and compose and play a captioned short in the installed
+ * application, without any FFmpeg configuration in its environment.
+ * @param {string} executable Installed Electron executable.
+ * @param {string} ffmpegRoot Installed FFmpeg payload the Host must use.
+ */
+async function verifyInstalledVideo(executable, ffmpegRoot) {
+  const home = join(temporary, 'video-home')
+  mkdirSync(home)
+  const replay = await configureByok(home, { patch: VIDEO_ACCEPTANCE_PATCH })
+  try {
+    let used
+    await smokeRenderer(executable, {
+      home,
+      imageReplayEnv: replay.env,
+      diagnosticDirectory: join(screenshotRoot, 'diagnostics', 'video'),
+      timeoutMs: SCENARIO_TIMEOUT_MS + 120_000,
+      workspaceAction: async page => { used = await verifyVideoWorkspace(page, home, screenshotRoot) },
+    })
+    if (relative(ffmpegRoot, realpathSync.native(used.ffmpeg)) !== join('bin', process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg')) {
+      throw new Error(`desktop acceptance: the Host used FFmpeg outside the installed application: ${used.ffmpeg}`)
+    }
+    console.log(`desktop acceptance: ${values.target} imported a video with a cover, derived its tail frame, and played a composition with a Chinese caption using FFmpeg ${used.version}`)
+  } finally {
+    await replay.close()
+  }
+}
+
 try {
   const application = installedApplication()
   await verifyHuaBundle(application.archive)
+  const ffmpegRoot = await verifyInstalledFfmpeg(application.archive)
   console.log(`desktop acceptance: ${values.target} final application archive contains @hua/hua-base`)
 
   const freshHome = join(temporary, 'fresh-home')
@@ -385,6 +433,7 @@ try {
   }
 
   await verifyGeneratedImage(application.executable)
+  await verifyInstalledVideo(application.executable, ffmpegRoot)
 
   const previousHome = join(temporary, 'previous-profile-home')
   mkdirSync(previousHome)

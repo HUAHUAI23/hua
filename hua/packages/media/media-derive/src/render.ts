@@ -9,11 +9,12 @@ export async function render(ffmpeg: Pick<Ffmpeg, 'run' | 'probe'>, path: string
   staging: string, signal: AbortSignal, inspect: (name: string) => Promise<void>) {
   async function decode(startMs: number, output: string[]) {
     signal.throwIfAborted()
-    await ffmpeg.run([
+    const text = await ffmpeg.run([
       '-v', 'error', '-xerror', '-protocol_whitelist', 'file', '-ss', (startMs / 1000).toFixed(3),
       ...(recipe.kind === 'frames' ? ['-noaccurate_seek'] : []), '-noautorotate', '-i', path, '-map', '0:V:0', '-an', '-sn', '-dn', '-fps_mode', 'passthrough', ...output,
     ], { signal })
     signal.throwIfAborted()
+    return text
   }
 
   async function png(name: string, timeMs: number, filter: string[] = []) {
@@ -22,10 +23,20 @@ export async function render(ffmpeg: Pick<Ffmpeg, 'run' | 'probe'>, path: string
   }
 
   switch (recipe.kind) {
-    case 'poster':
-      await png('0.png', 0, ['-vf',
-        'blackframe=amount=0:threshold=28,metadata=mode=select:key=lavfi.blackframe.pblack:value=98:function=less'])
+    case 'poster': {
+      // Only GPL builds of FFmpeg contain blackframe, so mark pixels with luma 28 or higher as 255 and measure their
+      // mean: above 2.55, more than 1% of the frame is not black. The second pass decodes that frame as an 8-bit PNG.
+      const found = await decode(0, [
+        '-vf', String.raw`format=yuv420p,lutyuv=y=if(lt(val\,28)\,0\,255),signalstats,`
+          + 'metadata=mode=select:key=lavfi.signalstats.YAVG:value=2.55:function=greater,'
+          + 'metadata=mode=print:key=lavfi.signalstats.YAVG:file=-',
+        '-frames:v', '1', '-f', 'null', '-',
+      ])
+      const pts = /^frame:\s*0\s+pts:\s*(-?\d+)\s/.exec(found)?.[1]
+      if (pts === undefined) throw new Error('Missing non-black video frame')
+      await png('0.png', 0, ['-vf', `select=eq(pts\\,${pts}),format=rgb24`])
       break
+    }
     case 'tail_frame': {
       const startMs = tailStartMs(await ffmpeg.probe(path, signal, 'V:0'), source.durationMs)
       const samples = join(staging, 'tail.gray')

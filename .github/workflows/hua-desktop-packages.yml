@@ -24,6 +24,10 @@ on:
       - apps/desktop/scripts/windows-timestamp*
       - apps/desktop/scripts/windows-token-*
       - apps/desktop/scripts/smoke-*
+      - apps/desktop/scripts/*ffmpeg*
+      - apps/desktop/src/ffmpeg-resources.ts
+      - hua/packages/media/ffmpeg/src/**
+      - hua/e2e/video-acceptance-plugin.mjs
       - scripts/primary-runtime/**
       - hua/scripts/engineer-env.sh
       - .github/workflows/hua-desktop-packages.yml
@@ -73,6 +77,24 @@ jobs:
         with:
           cache: true
       - run: pnpm install --frozen-lockfile
+      # The FFmpeg deployment target comes from the Electron release, so its version is part of the cache key.
+      - name: Read Electron version
+        id: electron
+        shell: bash
+        run: echo "version=$(node -p "require('./apps/desktop/node_modules/electron/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Restore FFmpeg downloads and finished macOS builds
+        id: ffmpeg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: apps/desktop/.desktop-build/downloads/ffmpeg
+          key: hua-ffmpeg-${{ matrix.target }}-electron-${{ steps.electron.outputs.version }}-${{ hashFiles('apps/desktop/scripts/ffmpeg-lock.json', 'apps/desktop/scripts/build-ffmpeg.sh', 'apps/desktop/scripts/install-ffmpeg-build-tools.sh', 'apps/desktop/scripts/ffmpeg-build-requirements.txt') }}
+      - name: Install FFmpeg build tools
+        if: startsWith(matrix.target, 'mac-') && steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          bash apps/desktop/scripts/install-ffmpeg-build-tools.sh "$RUNNER_TEMP/ffmpeg-build-tools"
+          echo "$RUNNER_TEMP/ffmpeg-build-tools/bin" >> "$GITHUB_PATH"
       - name: Unlock a disposable macOS keychain
         if: startsWith(matrix.target, 'mac-')
         shell: bash
@@ -104,8 +126,16 @@ jobs:
           source hua/scripts/engineer-env.sh CI >/dev/null
           echo "$(date -u +%FT%TZ) Starting $PACKAGE_SCRIPT"
           pnpm run "$PACKAGE_SCRIPT"
+      # Saved before acceptance so that a later failure does not repeat the macOS source build.
+      - name: Save FFmpeg downloads and finished macOS builds
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: apps/desktop/.desktop-build/downloads/ffmpeg
+          key: ${{ steps.ffmpeg-cache.outputs.cache-primary-key }}
       # On macOS this also saves an API key through the installed Models settings into the disposable keychain
       # and reads it back after a relaunch.
+      # Every target imports a video, derives its cover and tail frame, and plays a captioned composition with the packaged FFmpeg.
       - name: Install and verify final package
         timeout-minutes: 20
         shell: bash

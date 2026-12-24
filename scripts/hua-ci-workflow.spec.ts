@@ -267,6 +267,23 @@ describe('Hua CI workflows', () => {
     expect(verify).not.toHaveProperty('continue-on-error')
   })
 
+  it('installs pinned FFmpeg build tools only when no finished macOS build is cached', () => {
+    const packageSteps = steps(workflow('.github/workflows/hua-desktop-packages.yml'), 'package')
+    const index = (name: string) => packageSteps.findIndex(step => step.name === name)
+    const restore = index('Restore FFmpeg downloads and finished macOS builds')
+    const install = index('Install FFmpeg build tools')
+    expect(restore).toBeGreaterThan(-1)
+    expect(install).toBeGreaterThan(restore)
+    expect(index('Build and smoke test package')).toBeGreaterThan(install)
+    expect(packageSteps[install]).toMatchObject({
+      if: "startsWith(matrix.target, 'mac-') && steps.ffmpeg-cache.outputs.cache-hit != 'true'", 'timeout-minutes': 5,
+    })
+    const { key } = record(packageSteps[restore]?.with, 'FFmpeg cache')
+    for (const input of ['steps.electron.outputs.version', 'ffmpeg-lock.json', 'build-ffmpeg.sh',
+      'install-ffmpeg-build-tools.sh', 'ffmpeg-build-requirements.txt']) expect(key).toContain(input)
+    expect(JSON.stringify(packageSteps)).not.toContain('brew ')
+  })
+
   it('checks both Electron and Desktop Host readiness and tears down the launcher', () => {
     const smoke = readFileSync(resolve(root, 'hua/scripts/ci-smoke-desktop.sh'), 'utf8')
     expect(smoke).toContain('start:desktop')

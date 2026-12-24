@@ -85,3 +85,7 @@ Linux 需随包提供所需 `.so` 并确认目标发行版 glibc 下限；macOS 
 开发态由 `prepare` 脚本下载已固定版本的构建到 `apps/desktop/.desktop-build/targets/<target>/ffmpeg/`，校验配置中记录的 SHA-256 后再解压。构建清单固定版本、下载地址、预期哈希与许可版本，不能使用可变的 `latest` 资源。正式发布仍由 E1 在 F6 从固定源码提交构建三平台资源。
 
 启动检查验证配置目录、两个可执行文件、版本与哈希。任一项缺少或不匹配时，`ctx.ffmpeg` 尽早报告 `HUA_FFMPEG_UNAVAILABLE`，错误包含资源路径与预期版本，依赖该服务的媒体能力标记为不可用。任何情况下都不回退到系统 `PATH` 中的 ffmpeg，避免开发者机器与用户安装包运行不同二进制。
+
+## 当前随包方案
+
+#721 确定的来源、资源布局、签名顺序与验收方式见 [`@hua/ffmpeg` 的随包资源](../../packages/media/ffmpeg/README.md#随包资源)。macOS 在同架构 runner 上从固定源码构建，Windows 使用固定的 BtbN LGPL shared 构建。正式发布前仍需完成：Windows 改为从固定源码构建，补齐其静态依赖的许可文本，同版本 Release 附上源码材料，关于页显示 FFmpeg 版本与许可，验证签名、公证和 Gatekeeper，确认发布地区的 H.264 专利要求。
