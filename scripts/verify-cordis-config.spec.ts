@@ -4,9 +4,9 @@
  * metadata field must stay static, and a disabled expression must parse.
  */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   bundleManifestPaths,
@@ -16,6 +16,7 @@ import {
   packageTestFixtureDependencyErrors,
   packageTestPluginDependencyErrors,
   resolvesToPackageSource,
+  validateHuaProfileServiceProviders,
 } from './verify-cordis-config.ts'
 
 describe('source-plane resolution of configured packages', () => {
@@ -193,4 +194,164 @@ describe('package-owned Loader test dependency closures', () => {
       rmSync(fixture, { recursive: true, force: true })
     }
   })
+})
+
+describe('Hua product profile service and Remote provider closure', () => {
+  it('passes on the shipped Hua base profile while ignoring unwired M4 @hua/entitlement', () => {
+    expect(validateHuaProfileServiceProviders()).toEqual([])
+  }, 20_000)
+
+  it('fails when @hua/tool-* or @hua/ui-* waits on an unmounted Hua Host service or Remote namespace, while ignoring @hua/entitlement', () => {
+    const fixture = mkdtempSync(join(tmpdir(), 'hua-cordis-service-closure-'))
+    try {
+      const writeJson = (rel: string, value: unknown): void => {
+        const full = join(fixture, rel)
+        mkdirSync(join(full, '..'), { recursive: true })
+        writeFileSync(full, JSON.stringify(value, null, 2))
+      }
+      const writeText = (rel: string, text: string): void => {
+        const full = join(fixture, rel)
+        mkdirSync(join(full, '..'), { recursive: true })
+        writeFileSync(full, text)
+      }
+
+      // Unwired M4 @hua/entitlement declares ctx.entitlements and is NOT mounted; must not cause a failure.
+      writeJson('hua/packages/account/entitlement/package.json', { name: '@hua/entitlement' })
+      writeText('hua/packages/account/entitlement/src/index.ts', [
+        "declare module '@deepseek-ai/cordis' {",
+        '  interface Context { entitlements: object }',
+        '}',
+        'export function apply() {}',
+      ].join('\n'))
+
+      // @hua/playbooks declares ctx.playbooks and PlaybooksController (remote.playbooks),
+      // and exports PlaybooksController on index.ts, but is omitted from cordis.patch.yml below.
+      writeJson('hua/packages/content/playbooks/package.json', { name: '@hua/playbooks' })
+      writeText('hua/packages/content/playbooks/src/index.ts', [
+        "import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'",
+        "declare module '@deepseek-ai/cordis' {",
+        '  interface Context { playbooks: object; playbooksRemote: PlaybooksController }',
+        '}',
+        'export class PlaybooksController extends TypertRemoteService {',
+        '  constructor(ctx: object) {',
+        "    super(ctx, 'playbooksRemote', { namespace: 'playbooks' })",
+        '  }',
+        '}',
+        'export class PlaybookError extends Error {}',
+        'export function apply(ctx: { provide: (k: string, v: object) => void }) {',
+        "  ctx.provide('playbooks', {})",
+        '  new PlaybooksController(ctx)',
+        '}',
+      ].join('\n'))
+
+      // @hua/tool-playbooks waits on ctx.playbooks inside hua-preset-general. Its value import from the
+      // provider package must not count as mounting that provider.
+      writeJson('hua/packages/agent/tool-playbooks/package.json', { name: '@hua/tool-playbooks' })
+      writeText('hua/packages/agent/tool-playbooks/src/index.ts', [
+        "import { PlaybookError } from '@hua/playbooks'",
+        'export function apply(ctx: { inject: (deps: string[], fn: () => void) => void }) {',
+        "  ctx.inject(['playbooks'], () => { throw new PlaybookError() })",
+        '}',
+      ].join('\n'))
+
+      // @hua/ui-playbooks waits on remote.playbooks on the Client face and uses slots.inject('main', ...).
+      writeJson('hua/packages/client/ui-playbooks/package.json', {
+        name: '@hua/ui-playbooks',
+        dsh: { client: { platform: 'web' } },
+      })
+      writeText('hua/packages/client/ui-playbooks/src/index.ts', 'export function apply() {}\n')
+      writeText('hua/packages/client/ui-playbooks/src/client/index.ts', [
+        'export function apply(ctx: {',
+        '  inject: (deps: string[], fn: () => void) => void',
+        '  slots: { inject: (slot: string, fn: () => void) => void }',
+        '}) {',
+        "  ctx.inject(['remote.playbooks'], () => {})",
+        "  ctx.slots.inject('main', () => {})",
+        '}',
+      ].join('\n'))
+
+      writeText('hua/bundle/hua-base/cordis.patch.yml', [
+        '- insert:',
+        '    - id: hua-ui-playbooks',
+        "      name: '@hua/ui-playbooks'",
+        '    - id: hua-preset-general',
+        "      name: '@hua/preset-general'",
+        '      config:',
+        '        plugins:',
+        '          - id: hua-tool-playbooks',
+        "            name: '@hua/tool-playbooks'",
+      ].join('\n'))
+
+      expect(validateHuaProfileServiceProviders(fixture)).toEqual([
+        'hua/bundle/hua-base/cordis.patch.yml: @hua/tool-playbooks waits on Hua Host service "ctx.playbooks", which no mounted plugin provides',
+        'hua/bundle/hua-base/cordis.patch.yml: @hua/ui-playbooks/client waits on Hua Remote "remote.playbooks", which no mounted plugin provides',
+      ])
+
+      // Mounting @hua/playbooks resolves both errors while @hua/entitlement remains unmounted.
+      writeText('hua/bundle/hua-base/cordis.patch.yml', [
+        '- insert:',
+        '    - id: hua-playbooks',
+        "      name: '@hua/playbooks'",
+        '    - id: hua-ui-playbooks',
+        "      name: '@hua/ui-playbooks'",
+        '    - id: hua-preset-general',
+        "      name: '@hua/preset-general'",
+        '      config:',
+        '        plugins:',
+        '          - id: hua-tool-playbooks',
+        "            name: '@hua/tool-playbooks'",
+      ].join('\n'))
+
+      expect(validateHuaProfileServiceProviders(fixture)).toEqual([])
+
+      // Without a @hua/playbooks entry, a mounted plugin provides both only where it assembles that package.
+      writeJson('hua/packages/agent/playbooks-host/package.json', { name: '@hua/playbooks-host' })
+      writeText('hua/bundle/hua-base/cordis.patch.yml', [
+        '- insert:',
+        '    - id: hua-playbooks-host',
+        "      name: '@hua/playbooks-host'",
+        '    - id: hua-ui-playbooks',
+        "      name: '@hua/ui-playbooks'",
+      ].join('\n'))
+      const remoteMissing = [
+        'hua/bundle/hua-base/cordis.patch.yml: @hua/ui-playbooks/client waits on Hua Remote "remote.playbooks", which no mounted plugin provides',
+      ]
+      for (const [body, expected] of [
+        ['ctx.plugin(playbooks)', []],
+        ['new playbooks.PlaybooksController(ctx)', []],
+        ['playbooks.apply(ctx)', []],
+        ['void playbooks.PlaybooksController', remoteMissing],
+        ['new playbooks.PlaybookError()', remoteMissing],
+      ] as const) {
+        writeText('hua/packages/agent/playbooks-host/src/index.ts', [
+          "import * as playbooks from '@hua/playbooks'",
+          `export function apply(ctx) { ${body} }`,
+        ].join('\n'))
+        expect(validateHuaProfileServiceProviders(fixture), body).toEqual(expected)
+      }
+    } finally {
+      rmSync(fixture, { recursive: true, force: true })
+    }
+  })
+
+  it('reports the Playbooks consumers when the shipped profile omits hua-playbooks', () => {
+    const patchRel = 'hua/bundle/hua-base/cordis.patch.yml'
+    const repoRoot = resolve(import.meta.dirname, '..')
+    const shipped = readFileSync(join(repoRoot, patchRel), 'utf8')
+    const omitted = shipped.replace("    - id: hua-playbooks\n      name: '@hua/playbooks'\n", '')
+    expect(omitted).not.toBe(shipped)
+
+    const fixture = mkdtempSync(join(tmpdir(), 'hua-cordis-shipped-closure-'))
+    try {
+      mkdirSync(join(fixture, patchRel, '..'), { recursive: true })
+      symlinkSync(join(repoRoot, 'hua/packages'), join(fixture, 'hua/packages'), 'junction')
+      writeFileSync(join(fixture, patchRel), omitted)
+      expect(validateHuaProfileServiceProviders(fixture)).toEqual([
+        `${patchRel}: @hua/tool-playbooks waits on Hua Host service "ctx.playbooks", which no mounted plugin provides`,
+        `${patchRel}: @hua/ui-playbooks/client waits on Hua Remote "remote.playbooks", which no mounted plugin provides`,
+      ])
+    } finally {
+      rmSync(fixture, { recursive: true, force: true })
+    }
+  }, 20_000)
 })

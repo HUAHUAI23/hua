@@ -4,6 +4,7 @@ export * from './contract.ts'
 export * from './errors.ts'
 export { createFakePlaybooks, type FakePlaybooksOptions } from './fake.ts'
 export * from './migrations.ts'
+export { mountPlaybooksHost } from './host.ts'
 export { createPlaybookCatalog, type PlaybookCatalogOptions } from './catalog.ts'
 export { createPlaybookRunner, type PlaybookRunner, type PlaybookRunnerOptions } from './runner.ts'
 export {
@@ -13,9 +14,13 @@ export {
 } from './controller.ts'
 export {
   PERSON_INITIATOR,
+  exitPlaybookRemoteContext,
   getPlaybookRemoteContext,
+  getPlaybookToolInvocation,
   runWithPlaybookRemoteContext,
+  runWithPlaybookToolInvocation,
   type PlaybookRemoteContext,
+  type PlaybookToolInvocationContext,
   type ResolvedPlaybookAccess,
 } from './remote-context.ts'
 export {

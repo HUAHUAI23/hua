@@ -30,10 +30,15 @@
     "@deepseek-ai/cordis": "workspace:~"
   },
   "dependencies": {
+    "@deepseek-ai/dsh-agent": "workspace:~",
     "@deepseek-ai/dsh-brand": "workspace:~",
     "@deepseek-ai/dsh-error": "workspace:~",
+    "@deepseek-ai/dsh-jobs": "workspace:~",
+    "@deepseek-ai/dsh-session": "workspace:~",
     "@deepseek-ai/dsh-typert-protocol": "workspace:^",
+    "@hua/canvas": "workspace:~",
     "@hua/chains": "workspace:~",
+    "@hua/connections": "workspace:~",
     "@hua/contracts": "workspace:~",
     "@hua/db": "workspace:~",
     "@hua/documents": "workspace:~",
@@ -43,10 +48,16 @@
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-agent-loop-testkit": "workspace:~",
     "@deepseek-ai/dsh-api-gateway": "workspace:^",
     "@deepseek-ai/dsh-api-remote-access": "workspace:^",
     "@deepseek-ai/dsh-client-connection": "workspace:^",
-    "@deepseek-ai/dsh-typert-registry": "workspace:^"
+    "@deepseek-ai/dsh-llm": "workspace:~",
+    "@deepseek-ai/dsh-typert-registry": "workspace:^",
+    "@hua/prompt-packs": "workspace:~",
+    "@hua/story-assets": "workspace:~",
+    "@hua/style-profiles": "workspace:~",
+    "@hua/usage": "workspace:~"
   },
   "files": [
     "lib/index.js",

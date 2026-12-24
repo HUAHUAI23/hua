@@ -1,17 +1,25 @@
 /** PLY 服务是同步的。仅在服务调用栈内向 Host 提供作者、权限和已批准的报价。 */
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { JobToolCall } from '@deepseek-ai/dsh-jobs'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import type {} from '@hua/canvas'
 import type { TaskInitiator } from '@hua/contracts'
 import type { DocumentScope } from '@hua/documents'
 import type { CanvasId } from '@hua/ids'
-import { PlaybookError, type Quote } from '@hua/playbooks'
+import { PlaybookError, runWithPlaybookToolInvocation, type Quote } from '@hua/playbooks'
 
 export interface PlaybookToolAccess {
   readonly author: Extract<TaskInitiator, { author: 'agent' }>
   readonly scope: DocumentScope
   readonly canvasId: CanvasId
+}
+
+/** 同步工具调用栈附加给 Host 的运行时所有者与调用链标识。 */
+export interface PlaybookToolAccessOptions {
+  readonly owner?: Agent
+  readonly toolCall?: JobToolCall
 }
 
 let current: (PlaybookToolAccess & { approved: (quote: Quote) => boolean }) | undefined
@@ -41,15 +49,30 @@ export function binding(ctx: Context, exec: ToolExecution): PlaybookToolAccess {
 /** @param access - 调用者。
  * @param call - 同步 PLY 调用。
  * @param grant - 仅在付费门控放行后提供。
+ * @param options - 可选的 Agent 所有者与 job 调用链标识。
  * @returns 原服务结果。
  */
-export function withAccess<T>(access: PlaybookToolAccess, call: () => T, grant?: Quote): T {
+export function withAccess<T>(
+  access: PlaybookToolAccess,
+  call: () => T,
+  grant?: Quote,
+  options?: PlaybookToolAccessOptions,
+): T {
   const previous = current
-  const active = { ...access, approved: (quote: Quote): boolean =>
-    current === active && grant !== undefined && isDeepStrictEqual(grant, quote) }
+  const active = {
+    ...access,
+    approved: (quote: Quote): boolean =>
+      current === active
+      && grant !== undefined
+      && isDeepStrictEqual(grant, quote),
+  }
   current = active
   try {
-    return call()
+    return runWithPlaybookToolInvocation({
+      ...active,
+      ...(options?.owner ? { owner: options.owner } : {}),
+      ...(options?.toolCall ? { toolCall: options.toolCall } : {}),
+    }, call)
   } finally {
     current = previous
   }

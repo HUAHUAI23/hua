@@ -6,7 +6,7 @@ import type { Session } from '@deepseek-ai/dsh-session'
 import { deepFreeze, snapshotJsonValue } from '@deepseek-ai/dsh-util-values'
 import type { CostEstimate } from '@hua/generation'
 import { ChainError } from './errors.ts'
-import { prepareChainMaterials, type ChainInputServices } from './input.ts'
+import { prepareChainMaterials, prepareScreenplayMaterial, type ChainInputServices } from './input.ts'
 import type { ChainExecution } from './registry.ts'
 import type { ChainModelRequest } from './replay.ts'
 import type { ChainRequest } from './requests.ts'
@@ -134,6 +134,51 @@ export async function prepareChainQuote(
   if (!first) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
   const quote: Omit<ChainQuote, 'digest'> = {
     input: { ...frozen.input, packDigest: first.packageVersion }, units: [first, ...rest], limits, price: frozen.price, estimate,
+  }
+  return deepFreeze({ ...quote, digest: quoteDigest(quote) })
+}
+
+/**
+ * 为无媒体附件的 `screenplay` 单链请求同步冻结报价与工作项快照。
+ * @param input - Host 已授权的剧本请求、发起人及工作台运行归属。
+ * @param binding - 绑定会话、同步材料读取服务、模型标识、协议与预算上限。
+ * @returns 与 `verifyChainQuote` 兼容的不可变报价快照。
+ */
+export function prepareScreenplayQuote(
+  input: Omit<ChainInput, 'packDigest'> & { readonly request: ChainRequest<'screenplay'> },
+  binding: Pick<ChainExecution, 'protocols' | 'owner'> & ChainPricing & {
+    readonly session: Session
+    readonly services: Pick<ChainInputServices, 'documents' | 'storyAssets' | 'styleProfiles' | 'promptPacks' | 'generation' | 'chains'>
+    readonly model: LlmResolvedModelInfo
+    readonly limits: ChainLimits
+    readonly options?: Pick<ChainModelRequest, 'temperature' | 'stop' | 'reasoningEffort'>
+  },
+): ChainQuote {
+  const { session, services, owner } = binding
+  const price = checkedPrice(binding.price(binding.model))
+  const estimate = estimateChainRun(input.request, binding.limits, price)
+  const frozen = snapshotJsonValue({
+    input, limits: binding.limits, model: binding.model, protocols: binding.protocols, price, estimate,
+    options: { ...binding.options, maxTokens: binding.limits.maxTokens },
+  })
+  if (!frozen) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
+  deepFreeze(frozen)
+  const { model, limits, protocols, options } = frozen
+  const first = prepareScreenplayMaterial(
+    frozen.input.request,
+    { protocols, ...(owner && { owner }) },
+    services,
+    session,
+    model,
+    options,
+  )
+  checkChainTokens(binding, first.request, limits)
+  const quote: Omit<ChainQuote, 'digest'> = {
+    input: { ...frozen.input, packDigest: first.packageVersion },
+    units: [first],
+    limits,
+    price: frozen.price,
+    estimate,
   }
   return deepFreeze({ ...quote, digest: quoteDigest(quote) })
 }

@@ -149,7 +149,7 @@ const CANVAS_PANEL_ID = 'hua-canvas' as MainPanelId
 const DOCUMENTS_PANEL_ID = 'hua-documents' as MainPanelId
 const NS = 'huaPlaybooks'
 
-/** Required Client services; canvas, layout, and documents remotes are mounted by their owning plugins. */
+/** Required Client services; canvas, layout, documents and chains remotes are mounted by their owning plugins. */
 export const inject = ['slots', 'locale', 'remote', 'layout', 'sessions', 'remote.canvas', 'remote.canvasLayout', 'remote.documents']
 
 function isClientSessions(value: object): value is ISessions {
@@ -183,7 +183,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
   }
   try {
     disposeCompose = await ctx.remote.$mount(composeRemote)
-    ctx.inject(['remote.playbooks', 'remote.compose'], registerPlaybooks)
+    ctx.inject(['remote.playbooks', 'remote.compose', 'remote.chains'], registerPlaybooks)
     return dispose
   } catch (error) {
     await dispose()
@@ -234,7 +234,8 @@ function registerPlaybooks(ctx: Context): void {
     listMethods: (scope, page) => ctx.remote.playbooks.listMethods(scope, page).then(unwrap),
     readMethod: (id) => ctx.remote.playbooks.method(id).then(unwrap),
     publishMethod: (scope, definition) => ctx.remote.playbooks.publish(scope, definition).then(unwrap),
-    listSourceDocuments: (scope) => ctx.remote.documents.list(scope).then(unwrap),
+    // Remote 按声明的参数个数校验调用，省略的可选参数也要占位。
+    listSourceDocuments: (scope) => ctx.remote.documents.list(scope, undefined).then(unwrap),
     readChainOutcome: (session, id) => ctx.remote.chains.outcome(session, id).then(unwrap),
     readDraft: (id, version) => ctx.remote.documents.read(id, version === undefined ? undefined : { version }).then(unwrap),
     draftStaleness: id => ctx.remote.documents.staleness(id).then(unwrap),

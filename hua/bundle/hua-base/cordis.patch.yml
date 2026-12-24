@@ -224,6 +224,9 @@
       config:
         routes: []
 
+    - id: hua-playbooks
+      name: '@hua/playbooks'
+
     - id: hua-reference-host
       name: '@hua/tool-reference/host'
       config:

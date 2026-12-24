@@ -76,7 +76,12 @@ function sameScope(left: DocumentScope, right: DocumentScope): boolean {
   return left.kind === right.kind && left.id === right.id
 }
 
-function isOwnerPrincipal(principal: { readonly kind: string }): boolean {
+/**
+ * `PrincipalMap` 可由其他包扩展，因此按字符串比较身份类型。
+ * @param principal - 连接创建时确定的身份。
+ * @returns 是否为本机所有者。
+ */
+export function isOwnerPrincipal(principal: { readonly kind: string }): boolean {
   return principal.kind === 'owner'
 }
 

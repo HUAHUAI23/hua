@@ -1,0 +1,321 @@
+/** 产品 Host 剧本工作台装配：接入真实画布域、CHN 工作台链、Peer 报价台账、工具花费凭据与单实例冷启动恢复。 */
+import { isDeepStrictEqual } from 'node:util'
+import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { JobToolCall } from '@deepseek-ai/dsh-jobs'
+import type { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
+import type { CanvasMeta } from '@hua/canvas'
+import type {} from '@hua/chains'
+import type {} from '@hua/connections'
+import type { TaskInitiator } from '@hua/contracts'
+import type { DocumentScope } from '@hua/documents'
+import type { Playbooks } from './contract.ts'
+import { isOwnerPrincipal, PlaybooksController } from './controller.ts'
+import { PlaybookError } from './errors.ts'
+import {
+  exitPlaybookRemoteContext,
+  getPlaybookToolInvocation,
+  type PlaybookRemoteContext,
+  type ResolvedPlaybookAccess,
+} from './remote-context.ts'
+import { createPlaybookRunner } from './runner.ts'
+import type { Quote, QuoteId } from './types.ts'
+
+const MAX_QUOTES_PER_PEER = 64
+
+interface RouteStamp {
+  readonly sessionId: SessionId
+  readonly provider: string
+  readonly model: string
+  readonly quotaSource: 'byok' | 'cloud'
+}
+
+interface RecordedPeerQuote extends RouteStamp {
+  readonly quote: Quote
+  readonly scope: DocumentScope
+}
+
+interface PeerQuoteLedger {
+  readonly quotes: Map<QuoteId, RecordedPeerQuote>
+  readonly detachAbort: () => void
+}
+
+interface ResolvedSessionBinding {
+  readonly session: Session
+  readonly owner?: Agent
+  readonly toolCall?: JobToolCall
+}
+
+function sameScope(left: DocumentScope, right: DocumentScope): boolean {
+  return left.kind === right.kind && left.id === right.id
+}
+
+function scopeMatchesCanvas(canvas: CanvasMeta, scope: DocumentScope): boolean {
+  return canvas.projectId
+    ? scope.kind === 'project' && scope.id === canvas.projectId
+    : scope.kind === 'canvas' && scope.id === canvas.id
+}
+
+function isLiveOwnerPeer(peer: PeerScope): boolean {
+  return isOwnerPrincipal(peer.principal) && !peer.signal.aborted
+}
+
+/**
+ * 在 CHN、DOC 与画布服务就绪后，向 Host 挂载唯一的 `ctx.playbooks` 实例（含单实例 `recoverOnStart: true`）与 `PlaybooksController`。
+ * @param ctx - 已登记 `playbooks` 数据库迁移的 Host 上下文。
+ */
+export function mountPlaybooksHost(ctx: Context): void {
+  ctx.inject(['canvas', 'documents', 'chains', 'playbookChains'], host => {
+    const peerLedgers = new Map<string, PeerQuoteLedger>()
+    const activePeers = new Map<string, PeerScope>()
+    let activeRemoteCall: PlaybookRemoteContext | undefined
+
+    host.effect(() => () => {
+      for (const ledger of peerLedgers.values()) {
+        ledger.detachAbort()
+        ledger.quotes.clear()
+      }
+      peerLedgers.clear()
+      activePeers.clear()
+    }, 'playbooks: peer quote ledgers')
+
+    function scopeExists(scope: DocumentScope): boolean {
+      if (scope.kind === 'canvas') {
+        const found = host.canvas.list().find(item => item.id === scope.id)
+        return found !== undefined && found.projectId === undefined
+      }
+      return host.canvas.list({ projectId: scope.id }).length > 0
+    }
+
+    function toolMatchesScope(scope: DocumentScope): boolean {
+      const tool = getPlaybookToolInvocation()
+      if (!tool || !sameScope(tool.scope, scope)) return false
+      const canvasId = host.canvas.canvasForSession(tool.author.sessionId)
+      if (!canvasId || canvasId !== tool.canvasId) return false
+      let meta: CanvasMeta
+      try {
+        meta = host.canvas.get(canvasId)
+      } catch (_error) {
+        // 画布不存在或已删除时拒绝该工具调用。
+        return false
+      }
+      return meta.id === canvasId
+        && meta.sessionId === tool.author.sessionId
+        && scopeMatchesCanvas(meta, scope)
+    }
+
+    function canAccess(scope: DocumentScope): boolean {
+      const tool = getPlaybookToolInvocation()
+      if (tool) return toolMatchesScope(scope)
+      if (activeRemoteCall) return activeRemoteCall.canAccess(scope)
+      return scopeExists(scope)
+    }
+
+    function lookupLiveSession(sessionId: SessionId): { readonly session: Session; readonly owner?: Agent } | undefined {
+      const owner = host.get('agents')?.get(sessionId)
+      const session = owner?.session ?? host.get('sessions')?.get(sessionId)
+      if (!session) return undefined
+      return { session, ...(owner ? { owner } : {}) }
+    }
+
+    function resolveScopeCanvases(scope: DocumentScope): readonly CanvasMeta[] {
+      if (scope.kind === 'canvas') {
+        const found = host.canvas.list().find(item => item.id === scope.id && item.projectId === undefined)
+        return found ? [found] : []
+      }
+      return host.canvas.list({ projectId: scope.id })
+    }
+
+    function resolveSessionBinding(scope: DocumentScope): ResolvedSessionBinding {
+      const tool = getPlaybookToolInvocation()
+      if (tool) {
+        if (!toolMatchesScope(scope)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+        const owner = tool.owner ?? host.get('agents')?.get(tool.author.sessionId)
+        const session = owner?.session ?? host.get('sessions')?.get(tool.author.sessionId)
+        if (!session) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
+        return {
+          session,
+          ...(owner ? { owner } : {}),
+          ...(tool.toolCall ? { toolCall: tool.toolCall } : {}),
+        }
+      }
+      if (activeRemoteCall && !activeRemoteCall.canAccess(scope)) {
+        throw new PlaybookError('HUA_PLY_NOT_FOUND')
+      }
+      const canvases = resolveScopeCanvases(scope)
+      if (canvases.length === 0) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+      for (const canvas of canvases) {
+        if (!canvas.sessionId) continue
+        const resolved = lookupLiveSession(canvas.sessionId)
+        if (resolved) return resolved
+      }
+      throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
+    }
+
+    function currentRouteStamp(scope: DocumentScope): RouteStamp | undefined {
+      let binding: ResolvedSessionBinding
+      try {
+        binding = resolveSessionBinding(scope)
+      } catch (_error) {
+        // 会话尚未绑定或已不可访问时视为无有效路由快照。
+        return undefined
+      }
+      const selected = binding.owner?.model.current() ?? binding.session.requestHeader()?.config
+      if (!selected?.provider || !selected.model) return undefined
+      const quotaSource = host.get('connections')?.sourceFor('llm') ?? 'byok'
+      return {
+        sessionId: binding.session.id,
+        provider: selected.provider,
+        model: selected.model,
+        quotaSource,
+      }
+    }
+
+    function ensurePeerLedger(peer: PeerScope): PeerQuoteLedger {
+      const existing = peerLedgers.get(peer.id)
+      if (existing) return existing
+      const quotes = new Map<QuoteId, RecordedPeerQuote>()
+      const onAbort = (): void => {
+        quotes.clear()
+        peerLedgers.delete(peer.id)
+        activePeers.delete(peer.id)
+      }
+      peer.signal.addEventListener('abort', onAbort, { once: true })
+      const ledger: PeerQuoteLedger = {
+        quotes,
+        detachAbort: () => { peer.signal.removeEventListener('abort', onAbort) },
+      }
+      peerLedgers.set(peer.id, ledger)
+      return ledger
+    }
+
+    function recordPeerQuote(peer: PeerScope, scope: DocumentScope, quote: Quote): void {
+      if (!isLiveOwnerPeer(peer)) return
+      const stamp = currentRouteStamp(scope)
+      if (!stamp) return
+      const ledger = ensurePeerLedger(peer)
+      ledger.quotes.delete(quote.id)
+      ledger.quotes.set(quote.id, {
+        quote: structuredClone(quote),
+        scope,
+        ...stamp,
+      })
+      while (ledger.quotes.size > MAX_QUOTES_PER_PEER) {
+        const oldest = ledger.quotes.keys().next().value
+        if (oldest === undefined) break
+        ledger.quotes.delete(oldest)
+      }
+    }
+
+    function approvePeerQuote(peer: PeerScope, quote: Quote): boolean {
+      if (!isLiveOwnerPeer(peer)) return false
+      const ledger = peerLedgers.get(peer.id)
+      const recorded = ledger?.quotes.get(quote.id)
+      if (!recorded || !isDeepStrictEqual(recorded.quote, quote)) return false
+      if (!scopeExists(recorded.scope)) return false
+      const stamp = currentRouteStamp(recorded.scope)
+      if (!stamp
+        || stamp.sessionId !== recorded.sessionId
+        || stamp.provider !== recorded.provider
+        || stamp.model !== recorded.model
+        || stamp.quotaSource !== recorded.quotaSource) {
+        return false
+      }
+      ledger?.quotes.delete(quote.id)
+      return true
+    }
+
+    function resolveOrigin(): TaskInitiator {
+      const tool = getPlaybookToolInvocation()
+      if (tool) {
+        if (!toolMatchesScope(tool.scope)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+        return tool.author
+      }
+      if (activeRemoteCall) return activeRemoteCall.author
+      throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
+    }
+
+    const runner = createPlaybookRunner({
+      ctx: host,
+      database: host.huaDb,
+      documents: host.documents,
+      logger: host.logger('hua-playbooks'),
+      recoverOnStart: true,
+      canAccess,
+      approved(quote) {
+        const tool = getPlaybookToolInvocation()
+        if (tool) return toolMatchesScope(tool.scope) && tool.approved(quote)
+        if (activeRemoteCall) return activeRemoteCall.approved?.(quote) === true
+        return false
+      },
+      origin: resolveOrigin,
+      chains: {
+        estimate(request) {
+          if (request.chain !== 'screenplay') throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
+          const { session, owner } = resolveSessionBinding(request.scope)
+          return host.playbookChains.estimate(request, session, owner)
+        },
+        get: id => host.chains.get(id),
+        outcome: id => host.chains.outcome(id),
+        findByKey: (scope, key) => host.chains.findByKey(scope, key),
+        cancel: id => host.chains.cancel(id),
+      },
+      playbookChains: {
+        run(playbookRunId, request) {
+          const { session, owner, toolCall } = resolveSessionBinding(request.scope)
+          const initiator = resolveOrigin()
+          return exitPlaybookRemoteContext(() => host.playbookChains.run(playbookRunId, request, {
+            session,
+            initiator,
+            ...(owner ? { owner } : {}),
+            ...(toolCall ? { toolCall } : {}),
+          }))
+        },
+        apply(playbookRunId, chainRunId, initiator) {
+          return host.playbookChains.apply(playbookRunId, chainRunId, initiator)
+        },
+      },
+    })
+
+    const service: Playbooks = {
+      ...runner,
+      estimate(step) {
+        const quote = runner.estimate(step)
+        if (activeRemoteCall) {
+          const peer = activePeers.get(activeRemoteCall.peerId)
+          if (peer) {
+            const view = runner.read(step.scriptId)
+            recordPeerQuote(peer, view.scope, quote)
+          }
+        }
+        return quote
+      },
+    }
+
+    function resolveContext(peer: PeerScope): ResolvedPlaybookAccess | undefined {
+      if (!isLiveOwnerPeer(peer)) return undefined
+      activePeers.set(peer.id, peer)
+      ensurePeerLedger(peer)
+      return {
+        canAccess: scope => isLiveOwnerPeer(peer) && scopeExists(scope),
+        approved: quote => approvePeerQuote(peer, quote),
+      }
+    }
+
+    host.provide('playbooks', service)
+    new PlaybooksController(host, {
+      service,
+      resolveContext,
+      runWithContext(remoteCtx, fn) {
+        const previous = activeRemoteCall
+        activeRemoteCall = remoteCtx
+        try {
+          return fn()
+        } finally {
+          activeRemoteCall = previous
+        }
+      },
+    })
+  })
+}

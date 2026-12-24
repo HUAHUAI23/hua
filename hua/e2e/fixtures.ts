@@ -68,8 +68,6 @@ interface ReplayOptions {
   expectHostExit?: boolean
   /** Enable full M2 image + async video provider replay (`startAsyncProviderReplay`). */
   asyncProviders?: AsyncProviderReplayOptions
-  /** Mount the script workbench Host service, which the product profile does not provide yet. Needs `asyncProviders`. */
-  playbooks?: boolean
 }
 
 const root = resolve(import.meta.dirname, '../..')
@@ -135,9 +133,7 @@ ${useAsyncProviders ? `- id: hua-generation-volcengine-ark
 - insert:
     - id: hua-async-provider-replay
       name: ${JSON.stringify(join(import.meta.dirname, 'async-provider-plugin.mjs'))}
-${options.playbooks ? `    - id: hua-e2e-playbooks
-      name: ${JSON.stringify(join(import.meta.dirname, 'playbook-plugin.mjs'))}
-` : ''}` : `- insert:
+` : `- insert:
     - id: hua-image-replay
       name: ${JSON.stringify(join(import.meta.dirname, 'image-provider.mjs'))}
 `}`)
@@ -249,7 +245,7 @@ function workspace(
       }
       return await response.json() as PreparedEpisodeSections
     },
-    /** Create a two-episode script plus the storyboard of episode 1 on a canvas. Needs `playbooks`. */
+    /** Create a two-episode script plus the storyboard of episode 1 on a canvas. Needs `asyncProviders`. */
     async prepareEpisode(canvasId?: string): Promise<PreparedEpisode> {
       const { port, token } = JSON.parse(await readFile(join(home, 'e2e-control.json'), 'utf8')) as { port: number; token: string }
       const response = await fetch(`http://127.0.0.1:${String(port)}/prepare-episode`, {
