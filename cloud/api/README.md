@@ -61,6 +61,18 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 
 网关在账号锁内使用 `new PostgresPricing(tx).quote(...)` 复核 `priceVersion`，保存返回的规则快照。报价版本覆盖整套配置和已生效的窗口切换，与单条规则的运营版本分开。报价最长有效 60 秒，期间改价仍需重新确认。估价不创建冻结或流水。
 
+## 结算与释放
+
+`src/billing/settle.ts` 的 `BillingSettlements` 提供 `renew`、`settle`、`release` 和 `lookup`，与 `BillingReserves` 一样使用调用方的事务。构造时必须传入 `maxHoldMs`，它限定冻结从创建起的最长时长，续期不能超过它。各操作先锁账号再读冻结，因此结算、释放和续期并发时按先后执行，只产生一个终态。
+
+- `settle` 的用量须包含冻结规则的全部计量项，LLM 的 `input_tokens` 含缓存命中。按冻结快照计费，同一事务写入余额、流水、月用量和 `billing.changed`。用量缺失、超过上限或缓存多于输入时返回 `HUA_BILLING_HOLD_CONFLICT`，冻结保持不变，由调用方转入对账。
+- `release` 不扣款。`expired_unverified` 只在当前截止时间之后接受。
+- 重试须传相同参数，返回原回执。参数不同或终态不同返回 `HUA_BILLING_HOLD_CONFLICT`。提交结果不明时用 `lookup` 查询。
+
+月用量记在冻结创建时的 UTC 月份，跨月结算不改变归属，用 `monthlyCredits(db, accountId, at)` 读取。流水的 `occurred_at` 是结算时间，按流水时间汇总会与月用量不同。流水和月用量中的 `input_tokens` 不含缓存命中。
+
+0009 为 `billing.billing_holds` 增加 `outcome` 和 `closed_at`，保存终态的原始参数与时间，供重试比对和对账。
+
 ## 支付渠道
 
 0007 建立 `payments` schema。`payment_methods` 每次改配置追加一版，商户与密钥以 AES-256-GCM 密文保存，密文绑定所在行、渠道和商户号。`payments` 的商户单号、业务单、渠道交易号各自唯一，标记成功时必须有渠道交易号、付款时间和与应付相同的实付额。`payment_events` 只追加，按渠道、事件 ID 和类型去重。

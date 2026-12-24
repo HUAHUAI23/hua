@@ -57,6 +57,13 @@
       "when": 1798300000000,
       "tag": "0008_orders",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798400000000,
+      "tag": "0009_hold_outcomes",
+      "breakpoints": true
     }
   ]
 }

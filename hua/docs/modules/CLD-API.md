@@ -129,8 +129,8 @@ PostgreSQL 主键默认 UUIDv7，外部引用为 uuid，时间为 timestamptz，
 | growth.membership_periods、account_addons | account_id、tier_id 或 product_id、source、order_id、起止、权益快照。来源与来源 ID（订单使用 order_id）联合唯一，结束晚于开始，按账号与有效期索引。会员周期互斥，加购可重叠。按账号和下一变化时间索引，worker 到点触发重算 |
 | growth.entitlement_signing_keys | kid 唯一、public_key、private_key_encrypted、active_from、retired_at。签发时只允许一把活动密钥 |
 | payments.payment_methods、payments、payment_events | 渠道配置密文。支付含 subject、account_id、amount_minor、currency、status、expires_at、lease_token、lease_until。商户单号、业务单各唯一，渠道与交易号联合唯一。事件只追加，按渠道与事件 ID 去重，无事件号按交易事实摘要去重 |
-| billing.credit_balances、billing_holds | 每账号一行 balance、version，余额非负。冻结含账号、调用类型与 ID、amount、规则快照 jsonb、status、expires_at。调用键唯一，按状态和到期时间扫描 |
-| billing.billing_transactions、account_quota_usage | 流水只追加，账号、类型、业务引用联合唯一，记录带符号变动、balance_after、模型、渠道、计量明细与时间。按账号、时间和 ID 分页。月用量按账号、月份、计量项唯一 |
+| billing.credit_balances、billing_holds | 每账号一行 balance、version，余额非负。冻结含账号、调用类型与 ID、amount、规则快照 jsonb、status、expires_at。调用键唯一，按状态和到期时间扫描。终态另存 outcome jsonb（结算用量与厂商引用，或释放原因）和 closed_at，供重试比对与对账 |
+| billing.billing_transactions、account_quota_usage | 流水只追加，账号、类型、业务引用联合唯一，记录带符号变动、balance_after、模型、渠道、计量明细与时间。按账号、时间和 ID 分页。月用量按账号、月份、计量项唯一，月份取冻结创建时的 UTC 月份，跨月结算不改变归属 |
 | billing.pricing_rules | model_key、provider、task_kind、metric、tier、单位数、单价、起止、版本。匹配维度与生效时间联合索引，同一维度窗口不能重叠 |
 | catalog.catalog_releases、prompt_pack_versions、client_releases | 发布号唯一，按 kind 与版本索引，存 manifest_json、signature、object_key。包键与版本唯一，分 basic、advanced。客户端按平台、架构、通道与版本唯一 |
 | ops.platform_settings、admin_audit_events、domain_events、idempotency_keys | 版本化运营设置 jsonb，审计按操作者和时间索引。需异步投递的领域变更在来源事务内记事件 ID、账号、版本、重试时间与租约，按未完成状态扫描。操作键表以主体、操作、键联合唯一，存摘要与结果引用，跨两类订单统一防重 |
