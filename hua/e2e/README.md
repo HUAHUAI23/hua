@@ -29,11 +29,13 @@ M2 无外网回放夹具位于 `hua/e2e/fixtures/`：
 - `three-shot-llm.ts`：「三镜头短片」全流程脚本化 Anthropic Messages SSE 回放服务（`createThreeShotLlmServer`、`createScriptedLlmServer`）；
 - `three-shot-video-chain.ts`：通过 `CanvasService.apply` 准备三镜头 `video_generation` 节点与 `firstFrame` / `continuation` 连线的夹具（`prepareThreeShotVideoChain`）；
 - `async-providers.ts`：BYOK 图片/视频异步厂商回放服务（`startAsyncProviderReplay`，对外暴露合规 HTTPS 逻辑地址并通过 `transport` 映射到本地回环，支持提交回执对账、轮询门控、取消与 MP4 Range 分段下载）；
-- `sample-shot.mp4`、`sample-shot-2.mp4`（第二镜用 FFmpeg 的 negate 滤镜反色，确保抽取的尾帧不同）与 `three-shot-media.ts`：2 秒 128×72 H.264 合成短片样本与多槽位确定性 PNG 夹具，供尾帧抽帧与版本切换验证。
+- `sample-shot.mp4`、`sample-shot-2.mp4`（第二镜用 FFmpeg 的 negate 滤镜反色，确保抽取的尾帧不同）与 `three-shot-media.ts`：2 秒 128×72 H.264 合成短片样本与多槽位确定性 PNG 夹具，供尾帧抽帧与版本切换验证。`loadLargeShotMp4()` 在第一镜后追加 4 MiB 的 `free` 数据盒，用于检查拖动：几 KB 的样本会被一次读完，看不出响应缺少长度。`asyncProviders` 的 `largeVideo` 选项让视频回放返回它。
 
 Playwright 辅助函数按领域拆分在 `hua/e2e/helpers/`（`approval.ts`、`assets.ts`、`documents.ts`、`versions.ts`），既可直接导入，也已挂载到 `withApp` 工作区句柄。
 
 `remotes.electron.ts` 验收跨插件的 Remote 调用：生成节点从故事资产中选取参考图，对话链卡片读取并采纳结果，新画布用导演助手开始对话。前两项界面读取的服务由其他插件挂载。
+
+`video-media.electron.ts` 用界面实际使用的媒体地址检查视频节点与版本条的封面、续接节点的尾帧，并在播放器中拖到中间继续播放。
 
 `configureByok(home)` 在启动前写入仅本次生效的 mock profile，使用随机测试密钥、单次运行固定的测试连接 ID、临时工作区和两个回环监听端口。对话复用桌面开发服务器的 Anthropic Messages 流。图片夹具使用 B3 的 OpenAI Images 录制响应和已编译的 caller，向路由解析器注入测试凭据与本地传输，并通过 `x-hua-submission-token` 与回执查询端点支持重启对账。画布、任务表、媒体库和图片 HTTP 路由都使用应用实现。录制的成功响应是一张单像素 PNG，测试核对图片能解码、任务归属、投递状态和媒体 ID。
 

@@ -58,12 +58,12 @@ export async function removeLegacyHostCookies(cookies: HostCookieStore, url: str
 /**
  * Response headers not relayed to the renderer. `set-cookie` would hand the
  * Host's authentication cookie to the page's cookie jar, which the shell owns
- * instead; the rest describe the Node `fetch` connection (its encoding, length,
- * and hop-by-hop transport), which Chromium never sees.
+ * instead; the rest describe the Node `fetch` connection (its encoding and
+ * hop-by-hop transport), which Chromium never sees.
  */
 const WITHHELD_RESPONSE_HEADERS = [
   'set-cookie',
-  'content-encoding', 'content-length',
+  'content-encoding',
   'transfer-encoding', 'connection', 'keep-alive', 'te', 'trailer', 'upgrade', 'proxy-authenticate', 'proxy-authorization',
 ]
 
@@ -79,7 +79,7 @@ const PLUGIN_BUNDLE_PATH = /^\/plugins\//u
  * @param host - Owned Host URL.
  * @param cookie - Desktop-private credential carried in the Cookie header for the owned Host.
  * @param lifetime - Aborted when this Host fails.
- * @returns Host response without connection-level headers.
+ * @returns Host response without connection-level headers. An unencoded body keeps its `content-length`.
  */
 export async function forwardWebRequest(request: Request, host: string, cookie: string, lifetime?: AbortSignal): Promise<Response> {
   const source = new URL(request.url)
@@ -95,6 +95,9 @@ export async function forwardWebRequest(request: Request, host: string, cookie: 
   const init = { method: request.method, headers, body: request.body, signal, duplex: 'half', redirect: 'manual' as const }
   const response = await fetch(target, init)
   const outgoing = new Headers(response.headers)
+  // Node decodes an encoded body, so its length no longer applies. Every other length must reach Chromium: for a custom
+  // scheme it ignores the total in `content-range`, and media of unknown length is not seekable.
+  if (outgoing.has('content-encoding')) outgoing.delete('content-length')
   for (const name of WITHHELD_RESPONSE_HEADERS) outgoing.delete(name)
   if (PLUGIN_BUNDLE_PATH.test(source.pathname)) outgoing.set('cache-control', 'no-store')
   return new Response(response.body, { status: response.status, headers: outgoing })

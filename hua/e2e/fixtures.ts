@@ -221,13 +221,13 @@ function workspace(
 ) {
   const handle = {
     page, home, requests, providerReplay,
-    async prepareVideoChain(canvasId: string, shot1ImageNodeId?: string): Promise<PreparedThreeShotVideoChain> {
+    async prepareVideoChain(canvasId?: string, shot1ImageNodeId?: string): Promise<PreparedThreeShotVideoChain> {
       const raw = await readFile(join(home, 'e2e-control.json'), 'utf8')
       const { port, token } = JSON.parse(raw) as { port: number; token: string }
       const response = await fetch(`http://127.0.0.1:${String(port)}/prepare-video-chain`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-        body: JSON.stringify({ canvasId, ...(shot1ImageNodeId ? { shot1ImageNodeId } : {}) }),
+        body: JSON.stringify({ ...(canvasId ? { canvasId } : {}), ...(shot1ImageNodeId ? { shot1ImageNodeId } : {}) }),
       })
       if (!response.ok) {
         throw new Error(`prepareVideoChain failed with HTTP ${String(response.status)}: ${await response.text()}`)

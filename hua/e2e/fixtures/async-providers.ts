@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { MOCK_PNG_BASE64, getMockPngBuffer, loadSampleShotMp4, type MockPngSlot } from './three-shot-media.ts'
+import { MOCK_PNG_BASE64, getMockPngBuffer, loadLargeShotMp4, loadSampleShotMp4, type MockPngSlot } from './three-shot-media.ts'
 
 const IMAGE_GENERATIONS_PATH = '/v1/images/generations'
 const IMAGE_RECEIPT_PREFIX = `${IMAGE_GENERATIONS_PATH}/receipt/`
@@ -40,6 +40,8 @@ export interface AsyncProviderReplayOptions {
   readonly beforeVideoPoll?: (taskId: string, pollAttempt: number) => Promise<void>
   /** Number of non-terminal poll replies before a video task succeeds (`queued`, then `running`). */
   readonly videoPollsBeforeSuccess?: number
+  /** Return the first shot at an ordinary file size, needed to check seeking (see `loadLargeShotMp4`). */
+  readonly largeVideo?: boolean
   /** Logical HTTPS origin exposed to callers (mapped to local loopback by `transport`). */
   readonly logicalOrigin?: string
 }
@@ -169,7 +171,7 @@ export async function startAsyncProviderReplay(
   options: AsyncProviderReplayOptions = {},
 ): Promise<AsyncProviderReplayServer> {
   const logicalOrigin = normalizeLogicalOrigin(options.logicalOrigin ?? ASYNC_PROVIDER_LOGICAL_ORIGIN)
-  const [sampleMp4, secondMp4] = await Promise.all([loadSampleShotMp4(), loadSampleShotMp4(2)])
+  const [sampleMp4, secondMp4] = await Promise.all([options.largeVideo ? loadLargeShotMp4() : loadSampleShotMp4(), loadSampleShotMp4(2)])
   const lastFramePng = getMockPngBuffer('lastFrame')
   const imageRequests: RecordedImageRequest[] = []
   const videoRequests: RecordedVideoRequest[] = []

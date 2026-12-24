@@ -343,60 +343,76 @@ it('shares one bounded WebP, verifies cache bytes and repairs interrupted or mis
   expect(database.read(tx => tx.all('SELECT * FROM cloud_outbox'))).toHaveLength(1)
 })
 
-it('aborts the last subscriber, never publishes a failed video frame and retries the same row', async () => {
-  const { store, bytes, database, home } = await fixture()
-  const started = Promise.withResolvers<undefined>()
-  const thumbnail = vi.fn((_path: string, signal: AbortSignal) => new Promise<Uint8Array>((_, reject) => {
-    signal.addEventListener('abort', () => { reject(new Error('frame extraction aborted')) }, { once: true })
-    started.resolve(undefined)
-  }))
-  store.ffmpeg = {
+/** FFmpeg stand-in whose decoded frame is `frame`, or which stays busy until cancelled when `frame` is undefined. */
+function frameSource(frame?: Buffer) {
+  const source = {
+    frame,
+    started: Promise.withResolvers<undefined>(),
     async probe() {
       return { format: { duration: '1', format_name: 'mp4' }, streams: [{ codec_type: 'video', width: 23, height: 17 }] }
     },
-    thumbnail,
+    run: vi.fn(async (args: readonly string[], options?: { signal?: AbortSignal }) => {
+      const { frame } = source
+      const path = args.at(-1)
+      if (path === undefined || !options?.signal) throw new Error('Missing output or signal')
+      if (frame === undefined) {
+        const { signal } = options
+        return new Promise<string>((_, reject) => {
+          signal.addEventListener('abort', () => { reject(new Error('frame extraction aborted')) }, { once: true })
+          source.started.resolve(undefined)
+        })
+      }
+      if (path === '-') return 'frame:0    pts:0       pts_time:0\nlavfi.signalstats.YAVG=255\n'
+      await writeFile(path, frame)
+      return ''
+    }),
   }
+  return source
+}
+
+it('scales a video thumbnail from the shared poster, aborts with its last subscriber and retries a failed frame', async () => {
+  const { store, bytes, database, home } = await fixture()
+  const ffmpeg = frameSource()
+  store.ffmpeg = ffmpeg
   const source = await store.importStream(stream(Buffer.from('0000ftypmp42')), upload)
   const event = vi.fn()
   const service = new Derivatives(store, event)
   const abort = new AbortController()
   const request = { kind: 'thumb' } as const
+  const rows = () => database.read(tx => tx.all('SELECT kind,status,error_code FROM media_derivations ORDER BY kind'))
   const task = service.derive(source.id, request, abort.signal)
-  await started.promise
+  await ffmpeg.started.promise
   abort.abort()
   await expect(task).rejects.toMatchObject({ code: 'HUA_MEDIA_DERIVE_FAILED' })
-  thumbnail.mockResolvedValueOnce(Buffer.from('broken'))
+  ffmpeg.frame = Buffer.from('broken')
   await expect(service.derive(source.id, request)).rejects.toMatchObject({ code: 'HUA_MEDIA_DERIVE_FAILED' })
   expect(event).toHaveBeenCalledTimes(2)
-  expect(database.read(tx => tx.get('SELECT status,error_code FROM media_derivations')))
-    .toEqual({ status: 'failed', error_code: 'HUA_MEDIA_DERIVE_FAILED' })
-  await expect(readdir(join(home, 'media-derived', source.sha256))).rejects.toMatchObject({ code: 'ENOENT' })
-  thumbnail.mockResolvedValueOnce(bytes)
-  expect(await service.derive(source.id, request)).toMatchObject({ width: 23, height: 17 })
-  expect(database.read(tx => tx.all('SELECT status FROM media_derivations'))).toEqual([{ status: 'ready' }])
+  expect(rows()).toEqual([{ kind: 'poster', status: 'failed', error_code: 'HUA_MEDIA_DERIVE_FAILED' }])
+  expect(await readdir(join(home, 'media-derived', source.sha256))).toEqual([])
+  ffmpeg.frame = bytes
+  ffmpeg.run.mockClear()
+  const [thumb, poster] = await Promise.all([service.derive(source.id, request), service.derive(source.id, { kind: 'poster' })])
+  expect(await sharp(thumb.bytes).metadata()).toMatchObject({ format: 'webp', width: 23, height: 17 })
+  expect(poster.bytes).toEqual(bytes)
+  // One search and one decode serve both requests.
+  expect(ffmpeg.run).toHaveBeenCalledTimes(2)
+  expect(rows()).toEqual(['poster', 'thumb'].map(kind => ({ kind, status: 'ready', error_code: null })))
 })
 
 it('limits active frame extraction and advances the queue after a deadline', async () => {
   const { home, database, bytes } = await fixture()
-  const thumbnail = vi.fn((_path: string, signal: AbortSignal) => new Promise<Uint8Array>((_, reject) => {
-    signal.addEventListener('abort', () => { reject(new Error('frame extraction aborted')) }, { once: true })
-  }))
-  const store = new Store(database, home, Config({ deriveConcurrency: 1, deriveTimeoutMs: 250 }), {
-    async probe() {
-      return { format: { duration: '1', format_name: 'mp4' }, streams: [{ codec_type: 'video', width: 23, height: 17 }] }
-    },
-    thumbnail,
-  })
+  const ffmpeg = frameSource()
+  const store = new Store(database, home, Config({ deriveConcurrency: 1, deriveTimeoutMs: 1000 }), ffmpeg)
   const a = await store.importStream(stream(Buffer.from('0000ftypmp42A')), upload)
   const b = await store.importStream(stream(Buffer.from('0000ftypmp42B')), upload)
   const service = new Derivatives(store, vi.fn())
   const first = service.derive(a.id, { kind: 'thumb' })
-  thumbnail.mockResolvedValueOnce(bytes)
   const second = service.derive(b.id, { kind: 'thumb' })
-  expect(thumbnail).toHaveBeenCalledOnce()
+  await ffmpeg.started.promise
+  expect(ffmpeg.run).toHaveBeenCalledOnce()
+  ffmpeg.frame = bytes
   await expect(first).rejects.toMatchObject({ code: 'HUA_MEDIA_DERIVE_FAILED' })
   await expect(second).resolves.toMatchObject({ mediaId: b.id })
-  expect(thumbnail).toHaveBeenCalledTimes(2)
   await service.dispose()
 })
 
