@@ -1,12 +1,12 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime, { LlmAdapter, type LlmResolvedModelInfo, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import * as PiAi from '@deepseek-ai/dsh-llm-pi-ai'
 import { Config as DbConfig, HuaDatabase, openTestDatabase } from '@hua/db'
 import { newConnectionId } from '@hua/ids'
-import { describe, expect, it, onTestFinished } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as connections from '../src/index.ts'
 
 const DEFAULTS: connections.ChatModelLimitDefaults = {
@@ -413,6 +413,39 @@ describe('settings price list', () => {
       ['zeta/mine', 'user'],
       ['openai/gpt-4.1', 'builtin'],
     ])
+  })
+
+  it('reports a missing price on a cold model and resolves user-priced models without a prior call', async () => {
+    const database = openTestDatabase()
+    onTestFinished(() => { database.cleanup() })
+    const boot = async (huaDb: HuaDatabase) => {
+      const ctx = new Context()
+      onTestFinished(async () => { await ctx.fiber.dispose() })
+      ctx.provide('huaDb', huaDb)
+      await ctx.plugin(LlmRuntime)
+      await ctx.plugin(connections)
+      ctx.llm.registerAdapter(['local'], new CustomAdapter((provider, model) => ({
+        provider, id: model, name: model, context: { contextWindow: 32_000 }, defaultMaxTokens: 4_000,
+      })))
+      return ctx
+    }
+    const selection = { provider: 'local', model: 'custom-model' }
+    const first = await boot(database.database)
+    expect(() => connections.resolveChatModelRouteSync(first, selection, DEFAULTS))
+      .toThrow(expect.objectContaining({ code: 'HUA_LLM_PRICE_UNAVAILABLE' }))
+
+    first.connections.saveModelPrice({ ...selection, currency: 'CNY', input: 1, output: 2 })
+    await vi.waitFor(() => {
+      expect(connections.resolveChatModelRouteSync(first, selection, DEFAULTS).priceSource).toBe('user')
+    })
+
+    // A second handle on the same file stands for the next Host process.
+    const reopened = HuaDatabase.open({ ...DbConfig({}), path: database.path, backupDirectory: join(dirname(database.path), 'backups') })
+    onTestFinished(() => { reopened.close() })
+    const restarted = await boot(reopened)
+    await vi.waitFor(() => {
+      expect(connections.resolveChatModelRouteSync(restarted, selection, DEFAULTS).priceSource).toBe('user')
+    })
   })
 
   it('falls back to BYOK connection models when a provider catalog cannot be read', async () => {

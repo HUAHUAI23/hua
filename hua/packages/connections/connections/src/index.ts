@@ -13,6 +13,7 @@ import { z } from 'zod'
 import { LlmRoutes } from './llm.ts'
 import {
   bindLlmModelInfoCache,
+  warmChatModelInfo,
   extractBuiltInCatalogPrice,
   findBuiltInChatModel,
   findBuiltInChatModelForConnection,
@@ -735,10 +736,10 @@ export function apply(ctx: Context, config?: Config): void {
   ctx.inject(['piAiProviders', 'credentials'], child => {
     child.effect(() => routes.bind(child.piAiProviders, selector.list('llm'), sourceFor('llm')), 'hua-connections.llm')
   })
-  ctx.inject(['llm'], child => {
-    child.effect(() => bindLlmModelInfoCache(child), 'hua-connections.llm-model-cache')
-  })
   const modelPrices = new LlmModelPriceStore(ctx.huaDb, () => selector.list('llm'))
+  ctx.inject(['llm'], child => {
+    child.effect(() => bindLlmModelInfoCache(child, () => modelPrices.list()), 'hua-connections.llm-model-cache')
+  })
   const service: ConnectionsService = {
     selector,
     async test(id) {
@@ -792,7 +793,11 @@ export function apply(ctx: Context, config?: Config): void {
     select: request => selector.select(request),
     listModelPrices: () => modelPrices.list(),
     getModelPrice: (provider, model) => modelPrices.get(provider, model),
-    saveModelPrice: input => modelPrices.save(input),
+    saveModelPrice(input) {
+      const view = modelPrices.save(input)
+      warmChatModelInfo(ctx, view.provider, view.model)
+      return view
+    },
     removeModelPrice: (provider, model) => modelPrices.remove(provider, model),
   }
   ctx.effect(() => {
