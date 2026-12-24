@@ -90,6 +90,7 @@ api、gateway、space 分开部署：网关的流量模式（长连接 SSE、大
 | `addon_products` **新增** | id, kind(storage_pack), bytes, period_days, price, status | 单独售卖的容量包（以后其他增值项也用这张表） |
 | `account_addons` **新增** | id, account_id, product_id, bytes, starts_at, ends_at, source(order / grant / voucher), order_id | 用户持有的容量包；订单走 `membership_orders` 同一套支付流程 |
 | `entitlement_signing_keys` **新增** | kid, public_key, private_key_encrypted, active_from, retired_at | 权益 JWT 签名密钥（支持轮换） |
+| `entitlement_states` **新增** | account_id, version, period_id, space_quota_bytes, next_change_at | 最近一次已通知的权益，用于容量变化事件的版本号和到期重算 |
 
 ### 3.3 `billing`：额度与流水
 
