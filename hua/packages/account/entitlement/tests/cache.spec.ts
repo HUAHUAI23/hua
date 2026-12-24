@@ -162,8 +162,26 @@ it('discards both pending recovery and refresh on clear even before the binding 
   expect(rows()).toEqual([])
 })
 
-it.each([{ userId: uuidv7() }, { accountId: uuidv7() }, { environment: 'other' }, {}])(
-  'isolates a new login %j and removes only the previous private rows', async change => {
+it('keeps trusted values when the same account rebinds and ignores requests of the old binding', async () => {
+  const { account, cache, rows } = await setup()
+  account.bind(identity)
+  await cache.beginRefresh()?.accept(await sign())
+  cache.beginBalanceRefresh()?.accept({ total: '5', held: '0', available: '5', usedThisMonth: '0', asOf: 1 })
+  const oldEntitlement = cache.beginRefresh()
+  const oldBalance = cache.beginBalanceRefresh()
+
+  account.bind(identity)
+  expect(cache.getState()).toMatchObject({ state: 'valid', plan: 'studio', balanceStale: true, balance: { total: '5' } })
+
+  cache.beginRefresh()?.fail('HUA_ACCOUNT_UNAVAILABLE')
+  await oldEntitlement?.accept(await sign({ plan: 'free' }))
+  oldBalance?.accept({ total: '1', held: '0', available: '1', usedThisMonth: '0', asOf: 2 })
+  expect(cache.getState()).toMatchObject({ state: 'valid', plan: 'studio', balanceStale: true, balance: { total: '5' } })
+  expect(rows().map(row => row.kind).sort()).toEqual(['balance', 'entitlement'])
+})
+
+it.each([{ userId: uuidv7() }, { accountId: uuidv7() }, { environment: 'other' }])(
+  'isolates a new identity %j and removes only the previous private rows', async change => {
     const { account, cache, rows, database } = await setup()
     account.bind(identity)
     const token = await sign()
@@ -256,4 +274,51 @@ it('keeps a downgrade in memory if neither updating nor deleting the old row suc
   await cache.beginRefresh()?.accept(free)
   expect(cache.getState().error).toBeNull()
   expect(rows()[0]?.payload).toBe(free)
+})
+
+it('persists and isolates validated balances independently of entitlement state', async () => {
+  const { account, cache, database, instance, path, setTime } = await setup()
+  account.bind(identity)
+  const token = await sign()
+  await cache.beginRefresh()?.accept(token)
+  const balance = {
+    total: '9223372036854775807',
+    held: '0',
+    available: '9007199254740993',
+    usedThisMonth: '0',
+    asOf: iat * 1000,
+  }
+  expect(cache.beginBalanceRefresh()?.accept(balance)).toBe(true)
+  expect(cache.getState()).toMatchObject({ state: 'valid', balance, balanceStale: false, error: null })
+  expect(Object.isFrozen(cache.getState().balance)).toBe(true)
+  expect(cache.beginBalanceRefresh()?.accept({ ...balance, available: '9223372036854775808' })).toBe(false)
+  expect(cache.getState()).toMatchObject({ state: 'valid', balance, balanceStale: true, error: 'HUA_ENTITLEMENT_INVALID' })
+  cache.beginBalanceRefresh()?.fail('HUA_ACCOUNT_UNAVAILABLE')
+  expect(cache.getState()).toMatchObject({ state: 'valid', balance, balanceStale: true, error: 'HUA_ACCOUNT_UNAVAILABLE' })
+
+  database.close()
+  const reopened = HuaDatabase.open({
+    path, backupDirectory: join(dirname(path), 'backups'), backupRetention: 1,
+    busyTimeoutMs: 5000, backupCheckIntervalMs: 60000,
+  })
+  onTestFinished(() => { reopened.close() })
+  reopened.transaction(tx => tx.run("UPDATE cloud_cache SET payload = 'bad-json' WHERE kind = 'balance'"))
+  const restored = instance(reopened)
+  setTime(iat * 1000)
+  await restored.load()
+  expect(restored.getState(true)).toMatchObject({
+    state: 'valid', plan: 'studio', offline: true, balance: null, balanceStale: true, error: 'HUA_ENTITLEMENT_INVALID',
+  })
+
+  reopened.transaction(tx => tx.run("DELETE FROM cloud_cache WHERE kind = 'balance'"))
+  expect(restored.beginBalanceRefresh()?.accept(balance)).toBe(true)
+  reopened.transaction(tx => { tx.exec(`
+    CREATE TRIGGER fail_balance_update BEFORE UPDATE ON cloud_cache
+    WHEN NEW.kind = 'balance'
+    BEGIN SELECT RAISE(ABORT, 'balance write failed'); END
+  `) })
+  const updated = { ...balance, available: '0', usedThisMonth: '10', asOf: iat * 1000 + 5 }
+  expect(restored.beginBalanceRefresh()?.accept(updated)).toBe(true)
+  expect(restored.getState()).toMatchObject({ balance: updated, balanceStale: false, error: 'HUA_ENTITLEMENT_CACHE_UNAVAILABLE' })
+  expect(reopened.read(tx => tx.all("SELECT * FROM cloud_cache WHERE kind = 'balance'"))).toEqual([])
 })

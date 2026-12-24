@@ -6,12 +6,13 @@ import type { EntitlementView } from './types.ts'
 
 const day = 86400
 const key = z.string().min(1)
-const amount = z.string().max(19).regex(/^(0|[1-9][0-9]*)$/)
+/** 十进制非负整数字符串，上限为有符号 64 位整数最大值。 */
+export const decimalAmount = z.string().max(19).regex(/^(0|[1-9][0-9]*)$/)
   .refine(value => value.length < 19 || value <= '9223372036854775807')
 const seconds = z.int().nonnegative().max(Math.floor(Number.MAX_SAFE_INTEGER / 1000))
 const claims = z.object({
   sub: z.uuid(), account_id: z.uuid(), kid: key, plan: key, features: z.array(key),
-  quotas: z.object({ monthly_credits: amount, concurrency: z.int().nonnegative(), space_quota_bytes: amount }),
+  quotas: z.object({ monthly_credits: decimalAmount, concurrency: z.int().nonnegative(), space_quota_bytes: decimalAmount }),
   iat: seconds, exp: seconds, grace_until: seconds,
 })
 
