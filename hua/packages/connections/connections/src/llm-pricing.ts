@@ -742,6 +742,12 @@ export function listVisionChatModels(
   return result
 }
 
+/** Catalogs are long, so the rows a user acts on sort ahead of built-in prices. */
+function priceRank(entry: ChatModelPriceEntry): number {
+  if (!entry.effective) return 0
+  return entry.effective.source === 'user' ? 1 : 2
+}
+
 /**
  * List the price view of every chat model the settings page can edit: the models of each registered LLM
  * provider, followed by saved user prices whose model is no longer listed (so they stay removable).
@@ -749,7 +755,8 @@ export function listVisionChatModels(
  * @param ctx - Host Cordis context; `llm` may be absent.
  * @param prices - User price reader, normally `ctx.connections`.
  * @param connections - LLM connection records naming the `hua-<id>` BYOK providers.
- * @returns Entries ordered by provider name then model ID.
+ * @returns Models without a price first, then user-priced, then built-in; each group ordered by provider name
+ * then model ID.
  */
 export async function listChatModelPrices(
   ctx: Context,
@@ -781,6 +788,6 @@ export async function listChatModelPrices(
   for (const record of prices.listModelPrices()) {
     if (!entries.has(record.modelKey)) add(record.provider, record.model)
   }
-  return [...entries.values()].sort((left, right) =>
-    left.providerName.localeCompare(right.providerName) || left.model.localeCompare(right.model))
+  return [...entries.values()].sort((left, right) => priceRank(left) - priceRank(right)
+    || left.providerName.localeCompare(right.providerName) || left.model.localeCompare(right.model))
 }

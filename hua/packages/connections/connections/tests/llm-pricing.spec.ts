@@ -380,13 +380,39 @@ describe('settings price list', () => {
 
     const unknown = await connections.listChatModelPrices(ctx, ctx.connections, [])
     expect(unknown.map(item => [item.providerName, item.modelKey, item.effective?.source])).toEqual([
-      ['gone', 'gone/old-model', 'user'],
       ['Local provider', 'local-provider/custom-model', undefined],
+      ['gone', 'gone/old-model', 'user'],
     ])
 
     ctx.connections.saveModelPrice({ provider: 'local-provider', model: 'custom-model', currency: 'USD', input: 0, output: 0 })
     const free = await connections.listChatModelPrices(ctx, ctx.connections, [])
     expect(free.find(item => item.model === 'custom-model')?.effective).toMatchObject({ input: 0, source: 'user' })
+  })
+
+  it('orders models without a price first, then user-priced, then built-in', async () => {
+    const ctx = new Context()
+    const database = openTestDatabase()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    onTestFinished(() => { database.cleanup() })
+    ctx.provide('huaDb', database.database)
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(connections)
+    const adapter = new CustomAdapter((provider, model) => ({ provider, id: model, name: model }))
+    adapter.providerInfo = provider => ({ id: provider, name: provider === 'openai' ? 'Alpha' : 'Zeta' })
+    adapter.listModels = async provider => (provider === 'openai' ? ['gpt-4.1', 'gpt-4o'] : ['mine', 'unpriced'])
+      .map(id => ({ provider, id, name: id, inputModalities: ['text'] as const }))
+    ctx.llm.registerAdapter(['openai', 'zeta'], adapter)
+    ctx.connections.saveModelPrice({ provider: 'zeta', model: 'mine', currency: 'CNY', input: 1, output: 2 })
+    ctx.connections.saveModelPrice({ provider: 'openai', model: 'gpt-4o', currency: 'CNY', input: 1, output: 2 })
+
+    const entries = await connections.listChatModelPrices(ctx, ctx.connections, [])
+
+    expect(entries.map(item => [item.modelKey, item.effective?.source])).toEqual([
+      ['zeta/unpriced', undefined],
+      ['openai/gpt-4o', 'user'],
+      ['zeta/mine', 'user'],
+      ['openai/gpt-4.1', 'builtin'],
+    ])
   })
 
   it('falls back to BYOK connection models when a provider catalog cannot be read', async () => {
