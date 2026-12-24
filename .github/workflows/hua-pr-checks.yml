@@ -152,9 +152,40 @@ jobs:
           pnpm exec vitest run --config "$config" --changed "$PR_BASE_SHA" --maxWorkers 2 --shard "${{ matrix.shard }}/3" --passWithNoTests
           }
 
+  cloud-changes:
+    if: github.event_name == 'pull_request' && github.event.action != 'edited'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      cloud-api: ${{ steps.detect.outputs.cloud-api }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Detect cloud API changes
+        id: detect
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # 云端代码、它依赖的工作区包、安装与编译配置、运行它的工作流。
+          paths='^(cloud/|hua/packages/foundation/ids/|packages/util/brand/|(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.base\.json|\.node-version|hua/scripts/engineer-env\.sh|\.github/workflows/hua-(cloud-api|pr-checks)\.yml)$)'
+          files=$(git diff --name-only --no-renames "$PR_BASE_SHA"...HEAD)
+          if grep -Eq "$paths" <<<"$files"; then changed=true; else changed=false; fi
+          echo "cloud-api=$changed" | tee -a "$GITHUB_OUTPUT"
+
+  cloud-api:
+    needs: cloud-changes
+    if: needs.cloud-changes.outputs.cloud-api == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/hua-cloud-api.yml
+
   ci:
     if: always() && github.event_name == 'pull_request' && github.event.action != 'edited'
-    needs: [ci-build, test-changed-files]
+    needs: [ci-build, test-changed-files, cloud-changes, cloud-api]
     concurrency:
       group: ${{ github.event_name == 'pull_request' && format('ci-{0}-summary', github.event.pull_request.number) || format('ci-skipped-summary-{0}', github.run_id) }}
       cancel-in-progress: true
@@ -166,12 +197,23 @@ jobs:
         env:
           BUILD_RESULT: ${{ needs.ci-build.result }}
           TEST_RESULT: ${{ needs.test-changed-files.result }}
+          CHANGES_RESULT: ${{ needs.cloud-changes.result }}
+          CLOUD_CHANGED: ${{ needs.cloud-changes.outputs.cloud-api }}
+          CLOUD_RESULT: ${{ needs.cloud-api.result }}
         run: |
           if [[ "$BUILD_RESULT" != success || "$TEST_RESULT" != success ]]; then
             echo "CI failed: build=$BUILD_RESULT changed-tests=$TEST_RESULT"
             exit 1
           fi
-          echo 'Build, workspace consistency, lint, Hua verification, and all changed-file test shards passed.'
+          # 只有确认未改动云端时，cloud-api 才允许是 skipped。
+          case "$CHANGES_RESULT/$CLOUD_CHANGED/$CLOUD_RESULT" in
+            success/true/success | success/false/skipped) ;;
+            *)
+              echo "CI failed: cloud-changes=$CHANGES_RESULT changed=$CLOUD_CHANGED cloud-api=$CLOUD_RESULT"
+              exit 1
+              ;;
+          esac
+          echo 'Build, workspace consistency, lint, Hua verification, changed-file test shards, and cloud API checks (when affected) passed.'
 
   commit-check:
     permissions:

@@ -1,0 +1,75 @@
+name: hua-cloud-api
+on:
+  # PR 由 hua-pr-checks 按改动路径调用，结果计入汇总检查 ci。
+  workflow_call:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16.16
+        env:
+          # 只在本 job 内存在的临时实例，不设口令。
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      HUA_CLOUD_TEST_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - uses: pnpm/action-setup@v6
+        with:
+          cache: true
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - run: pnpm install --frozen-lockfile
+      - name: Build shared packages
+        # @hua/ids 与其依赖按 package.json exports 解析到 lib/，这里只构建这两个包。
+        run: |
+          source hua/scripts/engineer-env.sh CI >/dev/null && {
+            pnpm exec tsc -b hua/packages/foundation/ids/tsconfig.json
+            for dir in packages/util/brand hua/packages/foundation/ids; do
+              bun build "$dir/lib/types/index.js" --outfile "$dir/lib/index.js" --target=node --packages=external
+            done
+          }
+      - name: Typecheck
+        run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm --filter @hua/cloud-api run typecheck
+      - name: Verify generated OpenAPI
+        run: |
+          source hua/scripts/engineer-env.sh CI >/dev/null && pnpm --filter @hua/cloud-api run openapi
+          git diff --exit-code -- cloud/openapi/cloud.json || {
+            echo 'cloud/openapi/cloud.json 与源码不一致。在 cloud/api 下运行 bun run openapi 并提交结果。'
+            exit 1
+          }
+      - name: Install Chromium
+        run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm --filter @hua/cloud-api exec playwright install --with-deps chromium
+      - name: Test
+        working-directory: cloud/api
+        # 测试在缺少数据库或浏览器时用 skipIf 跳过，CI 中任何跳过都算失败。
+        run: |
+          source ../../hua/scripts/engineer-env.sh CI >/dev/null
+          report="$RUNNER_TEMP/cloud-api-tests.xml"
+          bun test --timeout 30000 --reporter=junit --reporter-outfile="$report"
+          if ! grep -Eq '^<testsuites [^>]* skipped="0"' "$report"; then
+            echo '有用例被跳过：检查 HUA_CLOUD_TEST_DATABASE_URL 与 Chromium，或去掉 skip。'
+            grep -B1 '<skipped' "$report" || true
+            exit 1
+          fi
