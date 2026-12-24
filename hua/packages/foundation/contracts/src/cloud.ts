@@ -446,8 +446,22 @@ const wirePlanSchema = z.discriminatedUnion('kind', [
   }),
 ])
 
+const wirePlanKinds: ReadonlySet<string> = new Set(wirePlanSchema.options.map(option => option.shape.kind.value))
+const wirePlanKindSchema = z.object({ kind: z.string().min(1) })
+const wirePlanMethodsSchema = z.object({ method_ids: z.array(z.string().min(1)).min(1) })
+
+/** 新版服务端的商品类型或支付方式不能让整页商品失败。已知类型的字段错误仍然报错。 */
+function decodeWirePlan(item: unknown): z.infer<typeof wirePlanSchema> | null {
+  if (!wirePlanKinds.has(wirePlanKindSchema.parse(item).kind)) return null
+  const methods = wirePlanMethodsSchema.safeParse(item)
+  if (!methods.success) return wirePlanSchema.parse(item)
+  const known = methods.data.method_ids.filter(id => PaymentMethodIdSchema.safeParse(id).success)
+  if (known.length === 0) return null
+  return wirePlanSchema.parse({ ...(item as Record<string, unknown>), method_ids: known })
+}
+
 const wirePlansPageSchema = z.object({
-  items: z.array(wirePlanSchema),
+  items: z.array(z.unknown()),
   next_cursor: nonEmptyKey.nullable(),
   current_tier: nonEmptyKey.optional(),
   renewable_product_ids: z.array(nonEmptyKey).optional(),
@@ -483,6 +497,13 @@ const wireOrderSchema = z.object({
     expires_at: wireUtcTimestamp,
   }).optional(),
 })
+
+const wireOrderPageSchema = z.object({
+  items: z.array(z.unknown()),
+  next_cursor: nonEmptyKey.nullable(),
+})
+
+const wireProcessingOrderSchema = z.object({ order_id: OrderIdSchema })
 
 const wireTransactionPageSchema = z.object({
   items: z.array(z.object({
@@ -545,6 +566,25 @@ export function parseOrderViewFromWire(payload: unknown): OrderView {
 }
 
 /**
+ * 将 `GET /v1/orders` 响应解码为脱敏订单页。
+ * @param payload - 服务端订单列表原始 JSON。
+ * @returns 不含二维码原文的 {@link OrderPage}。
+ */
+export function parseOrderPageFromWire(payload: unknown): OrderPage {
+  const parsed = wireOrderPageSchema.parse(payload)
+  return { items: parsed.items.map(parseOrderViewFromWire), nextCursor: parsed.next_cursor }
+}
+
+/**
+ * 解码建单或关单返回的 202 回执（`ProcessingOrder`）。
+ * @param payload - 服务端原始 JSON。
+ * @returns 仍在处理中的订单号，结果按订单号查询。
+ */
+export function parseProcessingOrderFromWire(payload: unknown): OrderView['orderId'] {
+  return wireProcessingOrderSchema.parse(payload).order_id
+}
+
+/**
  * 将 `cloud.json` 的待付订单解码为仅驻留 Host 内存的扫码支付复核对象。
  * @param payload - 服务端 `/v1/orders/{id}` 返回的原始 JSON。
  * @param now - 当前 Unix 毫秒时间，已过期的二维码不会返回可扫内容。
@@ -562,6 +602,7 @@ export function parseOrderCheckoutFromWire(payload: unknown, now: number): Order
 
 /**
  * 将 `/v1/membership`（可选）与 `/v1/membership/plans` 响应合并为 {@link MembershipAndPlans}。
+ * 不认识的商品类型整项跳过；不认识的支付方式从该商品中去掉，没有可用支付方式的商品整项跳过。
  * @param plansPayload - `/v1/membership/plans` 原始 JSON。
  * @param membershipPayload - 已登录时的 `/v1/membership` 原始 JSON；未登录传 `null`。
  * @returns 转换时间戳与字段命名后的会员与商品视图。
@@ -583,9 +624,11 @@ export function parseMembershipAndPlansFromWire(plansPayload: unknown, membershi
       })),
     }
   })()
+  const items = plans.items.map(decodeWirePlan).filter(item => item !== null)
+  const listed = new Set(items.map(item => item.product_id))
   return {
     membership,
-    items: plans.items.map((item): PlanView => {
+    items: items.map((item): PlanView => {
       const base = {
         productId: item.product_id,
         version: item.version,
@@ -624,7 +667,7 @@ export function parseMembershipAndPlansFromWire(plansPayload: unknown, membershi
     }),
     nextCursor: plans.next_cursor,
     currentTier: plans.current_tier ?? membership?.tier ?? null,
-    renewableProductIds: plans.renewable_product_ids ?? [],
+    renewableProductIds: (plans.renewable_product_ids ?? []).filter(id => listed.has(id)),
   }
 }
 
