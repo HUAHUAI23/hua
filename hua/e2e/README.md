@@ -35,6 +35,8 @@ Playwright 辅助函数按领域拆分在 `hua/e2e/helpers/`（`approval.ts`、`
 
 `remotes.electron.ts` 验收跨插件的 Remote 调用：生成节点从故事资产中选取参考图，对话链卡片读取并采纳结果，新画布用导演助手开始对话。前两项界面读取的服务由其他插件挂载。
 
+`account.electron.ts` 在设置的账号页验收未登录价格、浏览器登录后的会员与额度、断网离线、重连和退出，并输出浅色与深色截图。云端由 `fixtures/account-cloud.ts` 在回环地址提供，profile 补丁注入该地址与测试公钥；无钥匙串的开发机上只替换主进程的 `safeStorage` 与打开浏览器。
+
 `video-media.electron.ts` 用界面实际使用的媒体地址检查视频节点与版本条的封面、续接节点的尾帧，并在播放器中拖到中间继续播放。
 
 `tests/three-shot-short.spec.ts` 是 M2 三镜头主流程，同样需要 `HUA_FFMPEG_ROOT`（版本与 SHA-256 默认值在 `fixtures.ts`，可用 `HUA_FFMPEG_VERSION`、`HUA_FFMPEG_SHA256`、`HUA_FFPROBE_SHA256` 覆盖）。选中已完成节点时点击节点画面，避开视频节点中央的播放键。

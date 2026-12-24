@@ -26,6 +26,7 @@ it('composes and mounts the generation services from the Hua base profile', asyn
     ['hua-hello', '@hua/hello'],
     ['hua-account-platform', '@hua/account-platform'],
     ['hua-account', '@hua/account'],
+    ['hua-entitlement', '@hua/entitlement'],
     ['hua-ui-account', '@hua/ui-account'],
     ['hua-ui-settings-models', '@hua/ui-settings-models'],
     ['hua-ui-hello', '@hua/ui-hello'],
