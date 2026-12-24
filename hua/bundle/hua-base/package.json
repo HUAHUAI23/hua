@@ -26,6 +26,7 @@
     "@hua/story-assets": "workspace:~",
     "@hua/account": "workspace:^",
     "@hua/account-platform": "workspace:^",
+    "@hua/entitlement": "workspace:^",
     "@hua/ui-account": "workspace:^",
     "@hua/ui-settings-models": "workspace:~",
     "@hua/hello": "workspace:*",

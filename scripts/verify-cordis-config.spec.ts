@@ -197,11 +197,11 @@ describe('package-owned Loader test dependency closures', () => {
 })
 
 describe('Hua product profile service and Remote provider closure', () => {
-  it('passes on the shipped Hua base profile while ignoring unwired M4 @hua/entitlement', () => {
+  it('passes on the shipped Hua base profile', () => {
     expect(validateHuaProfileServiceProviders()).toEqual([])
   }, 20_000)
 
-  it('fails when @hua/tool-* or @hua/ui-* waits on an unmounted Hua Host service or Remote namespace, while ignoring @hua/entitlement', () => {
+  it('fails when @hua/tool-* or @hua/ui-* waits on an unmounted Hua Host service or Remote namespace', () => {
     const fixture = mkdtempSync(join(tmpdir(), 'hua-cordis-service-closure-'))
     try {
       const writeJson = (rel: string, value: unknown): void => {
@@ -215,7 +215,7 @@ describe('Hua product profile service and Remote provider closure', () => {
         writeFileSync(full, text)
       }
 
-      // Unwired M4 @hua/entitlement declares ctx.entitlements and is NOT mounted; must not cause a failure.
+      // @hua/entitlement declares ctx.entitlements, is not mounted and has no waiter; must not cause a failure.
       writeJson('hua/packages/account/entitlement/package.json', { name: '@hua/entitlement' })
       writeText('hua/packages/account/entitlement/src/index.ts', [
         "declare module '@deepseek-ai/cordis' {",
@@ -287,7 +287,7 @@ describe('Hua product profile service and Remote provider closure', () => {
         'hua/bundle/hua-base/cordis.patch.yml: @hua/ui-playbooks/client waits on Hua Remote "remote.playbooks", which no mounted plugin provides',
       ])
 
-      // Mounting @hua/playbooks resolves both errors while @hua/entitlement remains unmounted.
+      // Mounting @hua/playbooks resolves both errors while @hua/entitlement stays unmounted.
       writeText('hua/bundle/hua-base/cordis.patch.yml', [
         '- insert:',
         '    - id: hua-playbooks',

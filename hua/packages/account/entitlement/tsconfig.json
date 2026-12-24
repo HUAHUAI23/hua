@@ -5,6 +5,7 @@
   "references": [
     { "path": "../../../../vendor/cordis" },
     { "path": "../account" },
+    { "path": "../../../../packages/typert/protocol" },
     { "path": "../../foundation/contracts" },
     { "path": "../../foundation/ids" },
     { "path": "../../foundation/db" }

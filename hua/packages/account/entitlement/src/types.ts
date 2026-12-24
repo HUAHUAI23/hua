@@ -1,3 +1,5 @@
+export type { MembershipAddonView, MembershipAndPlans, MembershipView, PlanView } from '@hua/contracts/cloud'
+
 /** 仅含脱敏金额字符串与同步时间戳的余额快照。 */
 export interface EntitlementBalance {
   readonly total: string

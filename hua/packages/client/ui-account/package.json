@@ -41,6 +41,7 @@
     "@deepseek-ai/dsh-api-gateway": "workspace:^",
     "@deepseek-ai/dsh-typert-protocol": "workspace:~",
     "@hua/account": "workspace:~",
-    "react": "^19.3.1"
+    "react": "^19.3.1",
+    "@hua/entitlement": "workspace:~"
   }
 }

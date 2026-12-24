@@ -785,6 +785,7 @@
       "@hua/compose-planner": ["./hua/packages/content/compose-planner/src"],
       "@hua/connections": ["./hua/packages/connections/connections/src"],
       "@hua/contracts": ["./hua/packages/foundation/contracts/src"],
+      "@hua/contracts/cloud": ["./hua/packages/foundation/contracts/src/cloud.ts"],
       "@hua/credentials-keychain": ["./hua/packages/foundation/credentials-keychain/src"],
       "@hua/db": ["./hua/packages/foundation/db/src"],
       "@hua/documents": ["./hua/packages/content/documents/src"],
