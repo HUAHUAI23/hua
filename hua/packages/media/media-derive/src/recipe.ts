@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 
-export const VIDEO_REV = '2'
+export const VIDEO_REV = '3'
 export interface VideoLimits {
   maxFrames: number
   maxFrameDurationMs: number

@@ -1,5 +1,6 @@
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { VideoFiles, videoRecipe, type VideoOutput, type VideoRequest } from '@hua/media-derive'
 import { checkLocation } from './files.ts'
 import type { Store } from './store.ts'
@@ -18,8 +19,8 @@ export interface Recipe {
   generate(signal: AbortSignal): Promise<Output>
 }
 
-/** Only normalized requests enter the shared scheduler and the durable index. */
-export function resolveRecipe(store: Store, object: MediaObject, request: DeriveRequest): Recipe {
+/** Only normalized requests enter the shared scheduler and the durable index. A video thumbnail is scaled from `poster`. */
+export function resolveRecipe(store: Store, object: MediaObject, request: DeriveRequest, poster?: Uint8Array): Recipe {
   if (request.kind === 'thumb') {
     return {
       kind: 'thumb', paramsHash, generatorVersion: THUMB_REV,
@@ -28,7 +29,7 @@ export function resolveRecipe(store: Store, object: MediaObject, request: Derive
         return hit && { kind: 'thumb', ...hit }
       },
       async generate(signal) {
-        return { kind: 'thumb', ...await generate(store, object, signal) }
+        return { kind: 'thumb', ...await generate(store, object, signal, poster) }
       },
     }
   }
@@ -50,9 +51,16 @@ export function resolveRecipe(store: Store, object: MediaObject, request: Derive
     },
     async generate(signal) {
       const ffmpeg = store.ffmpeg
-      if (!ffmpeg?.run) throw new MediaError('HUA_MEDIA_UNAVAILABLE')
+      if (!ffmpeg?.run) throw new MediaError('HUA_MEDIA_UNAVAILABLE', 'FFMPEG_UNAVAILABLE')
       await prepare()
-      return files.generate({ run: ffmpeg.run.bind(ffmpeg), probe: ffmpeg.probe.bind(ffmpeg) }, store.pathFor(object.id), signal)
+      try {
+        return await files.generate({ run: ffmpeg.run.bind(ffmpeg), probe: ffmpeg.probe.bind(ffmpeg) }, store.pathFor(object.id), signal)
+      } catch (error) {
+        if (error instanceof HarnessError && error.code === 'HUA_FFMPEG_UNAVAILABLE') {
+          throw new MediaError('HUA_MEDIA_UNAVAILABLE', 'FFMPEG_UNAVAILABLE')
+        }
+        throw error
+      }
     },
   }
 }

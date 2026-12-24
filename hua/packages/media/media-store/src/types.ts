@@ -99,7 +99,7 @@ export type MediaErrorCode = 'HUA_MEDIA_NOT_FOUND' | 'HUA_MEDIA_UNAVAILABLE' | '
 
 /** Foreign error messages may contain paths, signed URLs or HTTP headers. */
 export class MediaError extends HarnessError {
-  constructor(override readonly code: MediaErrorCode, readonly reason?: 'ENOSPC') {
+  constructor(override readonly code: MediaErrorCode, readonly reason?: 'ENOSPC' | 'FFMPEG_UNAVAILABLE') {
     super(code, code)
     this.name = 'MediaError'
   }

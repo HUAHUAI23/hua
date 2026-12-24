@@ -4,14 +4,26 @@ import type { Ffmpeg } from '@hua/ffmpeg'
 import type { VideoRecipe, VideoSource } from './recipe.ts'
 import { edge, maxTailFrames, selectTail, tailStartMs } from './tail.ts'
 
+/** Longest opening searched for a poster, so a long dark video cannot use up the derivation deadline. */
+const posterSearchSeconds = 60
+
+/** Presentation time of the frame with the highest mean luma, or undefined without any frame. */
+function brightest(metadata: string) {
+  let found: { pts: string; mean: number } | undefined
+  for (const [, pts, mean] of metadata.matchAll(/^frame:\s*\d+\s+pts:\s*(-?\d+)\s.*\n\S*YAVG=([\d.]+)$/gm)) {
+    if (pts !== undefined && (!found || Number(mean) > found.mean)) found = { pts, mean: Number(mean) }
+  }
+  return found?.pts
+}
+
 /** Decode only local video streams. The two tail passes use identical seek and frame numbering. */
 export async function render(ffmpeg: Pick<Ffmpeg, 'run' | 'probe'>, path: string, source: VideoSource, recipe: VideoRecipe,
   staging: string, signal: AbortSignal, inspect: (name: string) => Promise<void>) {
-  async function decode(startMs: number, output: string[]) {
+  async function decode(startMs: number, output: string[], input: string[] = []) {
     signal.throwIfAborted()
     const text = await ffmpeg.run([
       '-v', 'error', '-xerror', '-protocol_whitelist', 'file', '-ss', (startMs / 1000).toFixed(3),
-      ...(recipe.kind === 'frames' ? ['-noaccurate_seek'] : []), '-noautorotate', '-i', path, '-map', '0:V:0', '-an', '-sn', '-dn', '-fps_mode', 'passthrough', ...output,
+      ...(recipe.kind === 'frames' ? ['-noaccurate_seek'] : []), '-noautorotate', ...input, '-i', path, '-map', '0:V:0', '-an', '-sn', '-dn', '-fps_mode', 'passthrough', ...output,
     ], { signal })
     signal.throwIfAborted()
     return text
@@ -24,16 +36,21 @@ export async function render(ffmpeg: Pick<Ffmpeg, 'run' | 'probe'>, path: string
 
   switch (recipe.kind) {
     case 'poster': {
+      const luma = 'metadata=mode=print:key=lavfi.signalstats.YAVG:file=-'
+      const search = ['-t', String(posterSearchSeconds)]
       // Only GPL builds of FFmpeg contain blackframe, so mark pixels with luma 28 or higher as 255 and measure their
-      // mean: above 2.55, more than 1% of the frame is not black. The second pass decodes that frame as an 8-bit PNG.
+      // mean: above 2.55, more than 1% of the frame is not black. The last pass decodes that frame as an 8-bit PNG.
       const found = await decode(0, [
         '-vf', String.raw`format=yuv420p,lutyuv=y=if(lt(val\,28)\,0\,255),signalstats,`
-          + 'metadata=mode=select:key=lavfi.signalstats.YAVG:value=2.55:function=greater,'
-          + 'metadata=mode=print:key=lavfi.signalstats.YAVG:file=-',
+          + 'metadata=mode=select:key=lavfi.signalstats.YAVG:value=2.55:function=greater,' + luma,
         '-frames:v', '1', '-f', 'null', '-',
-      ])
-      const pts = /^frame:\s*0\s+pts:\s*(-?\d+)\s/.exec(found)?.[1]
-      if (pts === undefined) throw new Error('Missing non-black video frame')
+      ], search)
+      // A dark opening still has a cover: its brightest frame among two samples per second.
+      const pts = brightest(found) ?? brightest(await decode(0, [
+        '-vf', String.raw`select=isnan(prev_selected_t)+gte(t-prev_selected_t\,0.5),format=yuv420p,signalstats,` + luma,
+        '-f', 'null', '-',
+      ], search))
+      if (pts === undefined) throw new Error('Missing video frame')
       await png('0.png', 0, ['-vf', `select=eq(pts\\,${pts}),format=rgb24`])
       break
     }

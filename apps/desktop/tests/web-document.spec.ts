@@ -62,6 +62,20 @@ it('drops connection-level headers the Host wrote for its own transport', async 
   expect(response.headers.get('etag')).toBe('"1"')
 })
 
+it('keeps the length of an unencoded body, which makes media seekable, and drops it for a decoded one', async () => {
+  const headers = { 'content-length': '4', 'content-range': 'bytes 2-5/9', 'accept-ranges': 'bytes' }
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(new Response('body', { status: 206, headers }))
+    .mockResolvedValueOnce(new Response('decoded body', { headers: { 'content-length': '4', 'content-encoding': 'gzip' } }))
+  vi.stubGlobal('fetch', fetch)
+  const request = () => new Request('dsh-app://app/hua/media/id', { headers: { range: 'bytes=2-5' } })
+  const range = await forwardWebRequest(request(), 'http://127.0.0.1:1234/', 'session=owned')
+  expect(range.status).toBe(206)
+  expect(Object.fromEntries(range.headers)).toMatchObject(headers)
+  const decoded = await forwardWebRequest(request(), 'http://127.0.0.1:1234/', 'session=owned')
+  expect(decoded.headers.get('content-length')).toBeNull()
+})
+
 it('replaces the immutable cache header of plugin bundles with no-store and leaves other routes alone', async () => {
   const immutable = 'public, max-age=31536000, immutable'
   const fetch = vi.fn().mockImplementation(async () => new Response('js', { headers: { 'cache-control': immutable } }))
