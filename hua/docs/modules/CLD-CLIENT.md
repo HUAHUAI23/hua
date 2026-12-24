@@ -98,7 +98,9 @@ Host 以随客户端发布的多把公钥按 `kid` 选钥，只接受 Ed25519 �
 
 1. 对 `llm / image / video / audio` 分别用 `sourceFor(kind)` 读取、`setSourceFor(kind, source)` 保存。初始沿用 BYOK，重复选择无副作用、免费。仅用户可更改。M4 网关支持前三项，音频缺少云端能力时标明不可用，不能借用别的来源。
 2. Host 按可信环境与能力提供稳定的只读 cloud 连接，无 `secretRef`，用户无需填写地址或密钥。拒绝将用户编辑的连接或还原的任意地址当作网关。使用已验签模型目录和价格，启用云端服务后在启动时及每 6 小时检查 `GET /catalog/latest`，按版本、签名和制品摘要验证后原子替换，失败保留上次可信版本。高级提示词正文不下发。
-3. 对新请求按 `resolveSource(kind, model)` 校验，按 `select({kind, model, source})` 只选对应连接。BYOK 继续走原 LLM 路由和钥匙串解析器，cloud 走下述 adapter。旧会话保存的模型与当前来源冲突时要求重新选模型。模型缺失、密钥失效、额度不足、超时均直接报错。
+   - `models` 制品为 `{ "models": [{ "id", "name", "kind" }] }`，`kind` 取 `llm`、`image`、`video`、`audio`，其余字段由各能力读取。`kind` 缺失或客户端不认识时不提供该模型。
+   - 每类能力一条连接，ID 由网关地址和能力推导，重启后不变。模型下架只禁止新建调用，连接保留给在途任务查询和取消。
+3. 对新请求按 `resolveSource(kind, model)` 校验，按 `select({kind, model, source})` 只选对应连接。BYOK 继续走原 LLM 路由和钥匙串解析器，cloud 走下述 adapter。旧会话保存的模型与当前来源冲突时报 `HUA_GEN_CONNECTION_MISSING`，要求重新选模型。模型缺失、密钥失效、额度不足、超时均直接报错。
 4. 发起前展示来源、模型、发送内容范围与计费单位。云端媒体用 `POST /pricing/estimate` 按模型、类型和预计用量免费询价，返回总额、分项、规则版本和截止时间。Agent 沿用 `ctx.huaPolicy` 的审批与预算，审批摘要绑定来源、账号、模型、参数、输入与报价。变更或过期要重新估价并确认。LLM 明示按实际 token 计费，沿用调用预算。两个收费 POST 都由网关冻结并按实结算，客户端不把估价当作实扣。
 
 ### 3.4 对话
@@ -144,7 +146,7 @@ Host 以随客户端发布的多把公钥按 `kid` 选钥，只接受 Ed25519 �
 |---|---|---|---|
 | `huaAccount.watch`（已有） | 登录、离线、退出、换号 | AccountSnapshot | 权益服务、连接和账号设置 |
 | `hua/entitlement/changed`（新增） | 刷新、跨过有效期或宽限期、失效 | EntitlementView | 权益控制器转发 watch，设置与额度指示器 |
-| `hua/connections/source-changed`（拟增） | 来源保存成功且值改变 | kind、source | 模型选择器、对话与生成入口 |
+| `hua/connections/source-changed` | 来源保存成功且值改变 | kind、source | 模型选择器、对话与生成入口。界面经 `connections.followSources` 订阅，先收到四类当前值 |
 | `hua/generation/call-finished`、`hua/task/updated`、`hua/task/settled`（已有） | 调用完成、任务状态变化和终态 | 调用摘要或任务与前态 | 用量、任务卡、余额刷新 |
 | `hua/cloud/billing-changed`（新增） | 对话查账、订单发放或媒体结算状态更新 | 操作类型、业务引用、冻结或结算状态 | Host 合并刷新本账号余额，过滤重复通知 |
 

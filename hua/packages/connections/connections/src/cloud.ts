@@ -1,5 +1,6 @@
-/** Host 只读云端连接构造、来源变更事件载荷与内存态连接服务 fake（CLD-CLIENT §3.3、§5）。 */
+/** Host 只读云端连接构造与注册、来源变更事件载荷与内存态连接服务 fake（CLD-CLIENT §3.3、§5）。 */
 
+import { createHash } from 'node:crypto'
 import {
   extractBuiltInCatalogPrice,
   findBuiltInChatModel,
@@ -11,7 +12,8 @@ import {
 } from './llm-pricing.ts'
 import type { ConnectionTestResult } from './probe.ts'
 import { GenerationError } from '@hua/generation'
-import { newConnectionId, type ConnectionId } from '@hua/ids'
+import { ConnectionIdSchema } from '@hua/contracts'
+import type { ConnectionId } from '@hua/ids'
 import {
   ConnectionSelector,
   type Config,
@@ -24,6 +26,9 @@ import {
 
 /** 云端网关连接固定使用的 API 格式标识。 */
 export const HUA_CLOUD_CONNECTION_FORMAT = 'hua-cloud'
+
+/** 云端对话在 `ctx.llm` 中的唯一路由键。 */
+export const HUA_CLOUD_LLM_PROVIDER = 'hua-cloud'
 
 /** M4 云端网关支持的三类能力；音频暂不提供云端连接。 */
 export const CLOUD_SUPPORTED_KINDS = ['llm', 'image', 'video'] as const
@@ -46,6 +51,16 @@ export interface TrustedCloudConnectionOptions {
   readonly enabled?: boolean
 }
 
+/** 已注册的只读云端连接。直接调用即注销。 */
+export interface CloudConnectionRegistration {
+  (): void
+  /**
+   * 按新目录替换可选模型，保留连接 ID 与健康状态。列表未变或连接已注销时无副作用。
+   * @param models - 新目录中该能力的全部模型。
+   */
+  updateModels(models: readonly string[]): void
+}
+
 function validateTrustedGatewayUrl(raw: string): string {
   let url: URL
   try {
@@ -64,8 +79,24 @@ function validateTrustedGatewayUrl(raw: string): string {
 }
 
 /**
+ * 由网关地址和能力推导固定的连接 ID。任务只保存连接 ID，重启后须能找回同一条连接。
+ * 结果符合 UUIDv7 格式，时间戳部分取自摘要，不表示创建时间。
+ */
+function stableConnectionId(baseUrl: string, kind: ConnectionKind): ConnectionId {
+  const bytes = createHash('sha256').update(JSON.stringify([HUA_CLOUD_CONNECTION_FORMAT, baseUrl, kind])).digest().subarray(0, 16)
+  bytes[6] = 0x70 | (bytes.readUInt8(6) & 0x0f)
+  bytes[8] = 0x80 | (bytes.readUInt8(8) & 0x3f)
+  return ConnectionIdSchema.parse(bytes.toString('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5'))
+}
+
+function uniqueModels(models: readonly string[]): string[] {
+  return [...new Set(models.map(item => item.trim()).filter(Boolean))]
+}
+
+/**
  * 构造仅由 Host 可信环境与已验签目录生成的只读 cloud 连接记录（无 `secretRef`）。
- * @param options - 能力类型、可信网关地址与可用模型列表。
+ * 模型列表可以为空：此时不能新建调用，已有任务仍可按连接 ID 轮询和取消。
+ * @param options - 能力类型、可信网关地址与可用模型列表。省略 `id` 时按地址与能力推导固定 ID。
  * @returns 通过校验的只读 cloud {@link ConnectionInput}。
  */
 export function createCloudConnectionInput(options: TrustedCloudConnectionOptions): ConnectionInput {
@@ -73,22 +104,56 @@ export function createCloudConnectionInput(options: TrustedCloudConnectionOption
     throw new GenerationError('Cloud audio generation is unavailable in M4', 'HUA_GEN_UNSUPPORTED')
   }
   const baseUrl = validateTrustedGatewayUrl(options.gatewayBaseUrl)
-  const models = [...new Set(options.models.map(item => item.trim()).filter(Boolean))]
-  if (models.length === 0) {
-    throw new GenerationError('Cloud connection requires at least one verified catalog model', 'HUA_GEN_INVALID_CONFIG')
-  }
   return {
-    id: options.id ?? newConnectionId(),
+    id: options.id ?? stableConnectionId(baseUrl, options.kind),
     kind: options.kind,
     source: 'cloud',
     upstream: HUA_CLOUD_CONNECTION_FORMAT,
     format: HUA_CLOUD_CONNECTION_FORMAT,
     baseUrl,
-    models,
+    models: uniqueModels(options.models),
     weight: 1,
     enabled: options.enabled ?? true,
     health: 'healthy',
     healthScore: 1,
+  }
+}
+
+/** 登记 Host 提供的只读云端连接，并拒绝经连接服务改写或删除它们。 */
+export class CloudConnectionRegistry {
+  readonly #ids = new Set<ConnectionId>()
+
+  constructor(private readonly selector: ConnectionSelector) {}
+
+  /** 注册一条只读云端连接，返回注销函数与模型更新入口。 */
+  register(options: TrustedCloudConnectionOptions): CloudConnectionRegistration {
+    const input = createCloudConnectionInput(options)
+    const id = ConnectionIdSchema.parse(input.id)
+    const remove = this.selector.register(input)
+    this.#ids.add(id)
+    let active = true
+    return Object.assign(() => {
+      if (!active) return
+      active = false
+      this.#ids.delete(id)
+      remove()
+    }, {
+      updateModels: (next: readonly string[]) => {
+        const current = this.selector.list().find(item => item.id === id)
+        if (!active || !current) return
+        const models = uniqueModels(next)
+        // 替换会重置熔断计数，列表未变时不替换。
+        if (models.length === current.models.length && models.every(model => current.models.includes(model))) return
+        this.selector.replace({ ...current, models })
+      },
+    })
+  }
+
+  /** 拒绝新建云端连接，或借已登记的 ID 改写它。 */
+  assertEditable(connection: Pick<ConnectionInput, 'id'> & { readonly source?: ConnectionRecord['source'] }): void {
+    if (connection.source === 'cloud' || [...this.#ids].some(id => id === connection.id)) {
+      throw new GenerationError('Cloud connections are read-only and managed by the Host', 'HUA_GEN_INVALID_CONFIG')
+    }
   }
 }
 
@@ -108,26 +173,20 @@ export class FakeConnectionsService implements ConnectionsService {
     ['video', 'byok'],
     ['audio', 'byok'],
   ])
-  private readonly trustedCloudIds = new Set<string>()
+  private readonly cloud: CloudConnectionRegistry
   private readonly modelPrices = new Map<string, LlmModelPriceRecord>()
   private readonly onSourceChanged: FakeConnectionsOptions['onSourceChanged']
   private readonly testHandler: FakeConnectionsOptions['testResult']
 
   constructor(options: FakeConnectionsOptions = {}) {
     this.selector = new ConnectionSelector(options.selectorConfig)
+    this.cloud = new CloudConnectionRegistry(this.selector)
     this.onSourceChanged = options.onSourceChanged
     this.testHandler = options.testResult
   }
 
-  /** 注册由 Host 可信配置提供的只读 cloud 连接并返回释放函数。 */
-  registerCloudConnection(options: TrustedCloudConnectionOptions): () => void {
-    const input = createCloudConnectionInput(options)
-    this.trustedCloudIds.add(input.id)
-    const dispose = this.selector.register(input)
-    return () => {
-      this.trustedCloudIds.delete(input.id)
-      dispose()
-    }
+  registerCloudConnection(options: TrustedCloudConnectionOptions): CloudConnectionRegistration {
+    return this.cloud.register(options)
   }
 
   async test(id: ConnectionId): Promise<ConnectionTestResult> {
@@ -143,9 +202,7 @@ export class FakeConnectionsService implements ConnectionsService {
   }
 
   upsert(input: ConnectionInput): ConnectionRecord {
-    if (input.source === 'cloud' || this.trustedCloudIds.has(input.id)) {
-      throw new GenerationError('Cloud connections are read-only and cannot be edited by user settings', 'HUA_GEN_INVALID_CONFIG')
-    }
+    this.cloud.assertEditable(input)
     const exists = this.selector.list().some(item => item.id === input.id)
     if (exists) this.selector.replace(input)
     else this.selector.register(input)
@@ -155,9 +212,7 @@ export class FakeConnectionsService implements ConnectionsService {
   }
 
   remove(id: ConnectionId): void {
-    if (this.trustedCloudIds.has(id)) {
-      throw new GenerationError('Cloud connections are read-only and cannot be removed by user settings', 'HUA_GEN_INVALID_CONFIG')
-    }
+    this.cloud.assertEditable({ id })
     this.selector.remove(id)
   }
 

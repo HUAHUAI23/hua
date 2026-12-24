@@ -4675,6 +4675,13 @@ importers:
       zod:
         specifier: 4.6.6
         version: 4.6.6
+    devDependencies:
+      '@deepseek-ai/dsh-llm-pi-ai':
+        specifier: workspace:*
+        version: link:../../../../packages/llm/llm-pi-ai
+      '@hua/db':
+        specifier: workspace:~
+        version: link:../../foundation/db
 
   hua/packages/media/attachments-media:
     dependencies:

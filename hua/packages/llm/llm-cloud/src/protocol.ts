@@ -33,8 +33,7 @@ import {
 import { UUID_V7_PATTERN, uuidv7 } from '@hua/ids'
 import { z } from 'zod'
 
-/** 云端 LLM adapter 注册到 `ctx.llm` 的路由键。 */
-export const HUA_CLOUD_LLM_PROVIDER = 'hua-cloud'
+export { HUA_CLOUD_LLM_PROVIDER } from '@hua/connections'
 
 /** 已验签目录向 `hua-cloud` 提供的公开对话模型条目。 */
 export interface CloudLlmCatalogModel {

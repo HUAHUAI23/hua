@@ -8,6 +8,7 @@ export type {
   ConnectionKind,
   ConnectionRecord,
   ConnectionSettingsView,
+  ConnectionSourceChangedEvent,
   ConnectionTestResult,
   LlmCurrency,
   LlmModelPriceInput,
