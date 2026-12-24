@@ -52,6 +52,11 @@ export interface LlmModelPriceView {
   readonly builtin?: LlmModelPriceRates
 }
 
+/** One row of the settings price list: a chat model's price view plus its provider's display name. */
+export interface ChatModelPriceEntry extends LlmModelPriceView {
+  readonly providerName: string
+}
+
 /** Deployment-configured per-call token budget ceilings bounded by the model's own capacities. */
 export interface ChatModelLimitDefaults {
   readonly maxInputTokens?: number
@@ -735,4 +740,47 @@ export function listVisionChatModels(
   }
 
   return result
+}
+
+/**
+ * List the price view of every chat model the settings page can edit: the models of each registered LLM
+ * provider, followed by saved user prices whose model is no longer listed (so they stay removable).
+ * A provider whose catalog request fails contributes its BYOK connection models only.
+ * @param ctx - Host Cordis context; `llm` may be absent.
+ * @param prices - User price reader, normally `ctx.connections`.
+ * @param connections - LLM connection records naming the `hua-<id>` BYOK providers.
+ * @returns Entries ordered by provider name then model ID.
+ */
+export async function listChatModelPrices(
+  ctx: Context,
+  prices: {
+    readonly listModelPrices: () => readonly LlmModelPriceRecord[]
+    readonly getModelPrice: (provider: string, model: string) => LlmModelPriceView
+  },
+  connections: readonly ConnectionRecord[],
+): Promise<readonly ChatModelPriceEntry[]> {
+  const llm = ctx.get('llm')
+  const byok = new Map(connections.filter(item => item.kind === 'llm').map(item => [`hua-${item.id}`, item]))
+  const entries = new Map<string, ChatModelPriceEntry>()
+  const names = new Map<string, string>([...byok].map(([provider, record]) => [provider, record.upstream]))
+  const add = (provider: string, model: string): void => {
+    const view = prices.getModelPrice(provider, model)
+    entries.set(view.modelKey, { ...view, providerName: names.get(provider) ?? provider })
+  }
+  await Promise.all((llm?.listProviders() ?? []).map(async provider => {
+    names.set(provider.id, provider.name)
+    let models: readonly string[]
+    try {
+      models = (await llm?.listModels(provider.id) ?? []).map(item => item.id)
+    } catch (_catalogUnavailable) {
+      // _catalogUnavailable: one unreachable provider must not hide the other providers' prices.
+      models = byok.get(provider.id)?.models ?? []
+    }
+    for (const model of models) add(provider.id, model)
+  }))
+  for (const record of prices.listModelPrices()) {
+    if (!entries.has(record.modelKey)) add(record.provider, record.model)
+  }
+  return [...entries.values()].sort((left, right) =>
+    left.providerName.localeCompare(right.providerName) || left.model.localeCompare(right.model))
 }

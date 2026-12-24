@@ -33,13 +33,14 @@ function failure(error: unknown): never {
   if (!(error instanceof PlaybookError)) {
     throw new HarnessError('工作台结果未确认，请核对记录，勿自动重试。', 'HUA_PLY_OUTCOME_UNKNOWN')
   }
-  const { scriptId, runId, revision, causeCode, model, positions, changes } = error.details
+  const { scriptId, runId, revision, causeCode, model, priceMissing, positions, changes } = error.details
   const details = {
     scriptId,
     runId,
     revision,
     causeCode,
     ...(model ? { model } : {}),
+    ...(priceMissing ? { priceMissing } : {}),
     positions: positions?.slice(0, 1),
     changes: changes?.slice(0, 1),
   }

@@ -1,6 +1,7 @@
 /** Public Remote API types for connections and chat model pricing. */
 export type {
   ChatModelLimitDefaults,
+  ChatModelPriceEntry,
   ConnectionHealth,
   ConnectionHealthUpdate,
   ConnectionInput,

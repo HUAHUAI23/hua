@@ -24,6 +24,8 @@ export interface PlaybookErrorDetails {
   readonly changes?: readonly BasisChange[]
   readonly causeCode?: ChainErrorCode | DocumentErrorCode
   readonly model?: string
+  /** 仅当该模型没有任何可用价格时出现。 */
+  readonly priceMissing?: true
 }
 
 /** 仅 Host 保留原始异常，跨进程只传 code 和 details。 */

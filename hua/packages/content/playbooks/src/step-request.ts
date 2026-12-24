@@ -122,6 +122,7 @@ export function mapRunError(cause: unknown): PlaybookError {
     {
       causeCode: cause.code,
       ...(cause.model ? { model: cause.model } : {}),
+      ...(cause.priceMissing ? { priceMissing: true as const } : {}),
     },
     { cause },
   )

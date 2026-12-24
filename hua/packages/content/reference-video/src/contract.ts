@@ -37,6 +37,8 @@ export type ReferenceErrorCode = typeof HUA_REF_ERROR_CODES[number]
 /** 可跨进程安全透传的参考片错误定位信息。 */
 export interface ReferenceErrorDetails {
   readonly model?: string
+  /** 仅当该模型没有任何可用价格时出现。 */
+  readonly priceMissing?: true
   readonly shotId?: ShotId
   readonly batch?: number
 }
@@ -46,22 +48,25 @@ export class ReferenceVideoError extends HarnessError {
   /** 允许 Typert Gateway 跨进程透传 code 和 details，不暴露 cause 或堆栈。 */
   readonly isDSHRemoteError: true = true
   readonly model: string | undefined
+  readonly priceMissing: boolean
   readonly shotId: ShotId | undefined
   readonly batch: number | undefined
   readonly details: ReferenceErrorDetails
 
   constructor(
     override readonly code: ReferenceErrorCode,
-    options?: ErrorOptions & { model?: string; shotId?: ShotId; batch?: number },
+    options?: ErrorOptions & { model?: string; priceMissing?: boolean; shotId?: ShotId; batch?: number },
   ) {
     super(code, code, options)
     this.name = 'ReferenceVideoError'
     const model = options?.model?.trim() || undefined
     this.model = model
+    this.priceMissing = model !== undefined && options?.priceMissing === true
     this.shotId = options?.shotId
     this.batch = options?.batch
     this.details = {
       ...(model !== undefined ? { model } : {}),
+      ...(this.priceMissing ? { priceMissing: true as const } : {}),
       ...(options?.shotId !== undefined ? { shotId: options.shotId } : {}),
       ...(options?.batch !== undefined ? { batch: options.batch } : {}),
     }

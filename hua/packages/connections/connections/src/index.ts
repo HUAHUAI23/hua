@@ -17,6 +17,7 @@ import {
   findBuiltInChatModel,
   findBuiltInChatModelForConnection,
   formatChatModelKey,
+  listChatModelPrices,
   listVisionChatModels,
   LlmModelPriceInputSchema,
   LlmModelPriceStore,
@@ -26,6 +27,7 @@ import {
   resolveChatModelRouteSync,
   resolveLiveChatModelPrice,
   type ChatModelLimitDefaults,
+  type ChatModelPriceEntry,
   type LlmCurrency,
   type LlmModelPriceInput,
   type LlmModelPriceRates,
@@ -54,6 +56,7 @@ export {
   findBuiltInChatModel,
   findBuiltInChatModelForConnection,
   formatChatModelKey,
+  listChatModelPrices,
   listVisionChatModels,
   LlmModelPriceInputSchema,
   LlmModelPriceStore,
@@ -63,6 +66,7 @@ export {
   resolveChatModelRouteSync,
   resolveLiveChatModelPrice,
   type ChatModelLimitDefaults,
+  type ChatModelPriceEntry,
   type LlmCurrency,
   type LlmModelPriceInput,
   type LlmModelPriceRates,
@@ -624,6 +628,12 @@ export class ConnectionsRemoteController extends TypertRemoteService {
   @Remote('listModelPrices')
   listModelPrices(): readonly LlmModelPriceRecord[] {
     return this.ctx.connections.listModelPrices()
+  }
+
+  /** List every editable chat model with its price source for the settings page. */
+  @Remote('listChatModelPrices')
+  listChatModelPrices(): Promise<readonly ChatModelPriceEntry[]> {
+    return listChatModelPrices(this.ctx, this.ctx.connections, this.ctx.connections.selector.list('llm'))
   }
 
   /** Read user override, built-in catalog price, and effective price for one chat model. */

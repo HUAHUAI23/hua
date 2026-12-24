@@ -363,3 +363,48 @@ describe('chat model pricing, persistence, limits, and Remote API', () => {
     })
   })
 })
+
+describe('settings price list', () => {
+  it('lists every registered chat model with its price source and keeps unlisted user prices removable', async () => {
+    const ctx = new Context()
+    const database = openTestDatabase()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    onTestFinished(() => { database.cleanup() })
+    ctx.provide('huaDb', database.database)
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(connections)
+    const local = new CustomAdapter((provider, model) => ({ provider, id: model, name: model }))
+    local.providerInfo = provider => ({ id: provider, name: 'Local provider' })
+    ctx.llm.registerAdapter(['local-provider'], local)
+    ctx.connections.saveModelPrice({ provider: 'gone', model: 'old-model', currency: 'CNY', input: 1, output: 2 })
+
+    const unknown = await connections.listChatModelPrices(ctx, ctx.connections, [])
+    expect(unknown.map(item => [item.providerName, item.modelKey, item.effective?.source])).toEqual([
+      ['gone', 'gone/old-model', 'user'],
+      ['Local provider', 'local-provider/custom-model', undefined],
+    ])
+
+    ctx.connections.saveModelPrice({ provider: 'local-provider', model: 'custom-model', currency: 'USD', input: 0, output: 0 })
+    const free = await connections.listChatModelPrices(ctx, ctx.connections, [])
+    expect(free.find(item => item.model === 'custom-model')?.effective).toMatchObject({ input: 0, source: 'user' })
+  })
+
+  it('falls back to BYOK connection models when a provider catalog cannot be read', async () => {
+    const ctx = new Context()
+    const database = openTestDatabase()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    onTestFinished(() => { database.cleanup() })
+    ctx.provide('huaDb', database.database)
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(connections)
+    const id = newConnectionId()
+    const adapter = new CustomAdapter((provider, model) => ({ provider, id: model, name: model }))
+    adapter.listModels = async () => { throw new Error('catalog unavailable') }
+    ctx.llm.registerAdapter([`hua-${id}`], adapter)
+
+    const entries = await connections.listChatModelPrices(ctx, ctx.connections, [{
+      id, kind: 'llm', upstream: 'My relay', models: ['relay-model'],
+    } as connections.ConnectionRecord])
+    expect(entries).toMatchObject([{ modelKey: `hua-${id}/relay-model`, model: 'relay-model' }])
+  })
+})
