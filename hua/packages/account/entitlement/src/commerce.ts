@@ -327,7 +327,7 @@ export class FakeCommerceStore {
       const existingOp = this.idempotency.get(parsed.idempotencyKey)
       if (existingOp) {
         if (existingOp.fingerprint !== `${key}:${fingerprint}`) {
-          throw new CloudHttpError('KEY_CONFLICT', 409)
+          throw new CloudHttpError('HUA_ORDER_KEY_CONFLICT', 409)
         }
         const prior = this.ordersById.get(existingOp.orderId)
         if (!prior) throw new CloudHttpError('HUA_NOT_FOUND', 404)
@@ -336,7 +336,7 @@ export class FakeCommerceStore {
 
       if (parsed.kind === 'cancel') {
         const target = this.ordersById.get(parsed.orderId)
-        if (!target) throw new CloudHttpError('HUA_NOT_FOUND', 404)
+        if (!target) throw new CloudHttpError('HUA_ORDER_NOT_FOUND', 404)
         if (target.paymentStatus === 'paid' || target.status === 'paid') {
           throw new CloudHttpError('KEY_CONFLICT', 409)
         }
@@ -419,7 +419,7 @@ export class FakeCommerceStore {
       this.assertOnline(true)
       const orderId = OrderIdSchema.parse(id)
       const stored = this.ordersById.get(orderId)
-      if (!stored) throw new CloudHttpError('HUA_NOT_FOUND', 404)
+      if (!stored) throw new CloudHttpError('HUA_ORDER_NOT_FOUND', 404)
       const now = this.now()
       const view = toOrderView(stored, now)
       const qr: OrderQrCode | null = view.status === 'pending' && view.paymentStatus === 'unpaid'

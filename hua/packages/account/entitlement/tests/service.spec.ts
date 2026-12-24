@@ -1,95 +1,11 @@
 import { Context } from '@deepseek-ai/cordis'
-import { AccountError, createFakeCloudAccess, type AccountSnapshot, type CloudOperation } from '@hua/account'
+import type { CloudOperation } from '@hua/account'
 import { openTestDatabase } from '@hua/db'
 import { uuidv7 } from '@hua/ids'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as entitlement from '../src/index.ts'
+import { createFakeAccount, jsonResponse, sampleOverview } from './account-fixture.ts'
 import { exp, grace, iat, identity, keys, sign } from './tokens.ts'
-
-function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
-  const headers = new Headers(init.headers)
-  if (!headers.has('content-type')) headers.set('content-type', 'application/json')
-  return new Response(JSON.stringify(body), { status: 200, ...init, headers })
-}
-
-const sampleOverview = {
-  balance: '9223372036854775807',
-  held: '0',
-  available: '9007199254740993',
-  monthly_usage: '0',
-}
-
-function createFakeAccount(respond: (op: CloudOperation, signal: AbortSignal) => Promise<Response>) {
-  const session = createFakeCloudAccess(respond)
-  const listeners = new Set<() => void>()
-  let snapshot: AccountSnapshot = { phase: 'loading', user: null, accountId: null, tier: null, login: null, error: null }
-  let revision = 0
-
-  const publish = (next: AccountSnapshot): void => {
-    snapshot = next
-    revision += 1
-    for (const wake of listeners) wake()
-  }
-
-  const account: entitlement.EntitlementAccount = {
-    current: () => session.current(),
-    request: (binding, operation, signal) => session.request(binding, operation, signal),
-    async *watch(signal: AbortSignal): AsyncIterable<AccountSnapshot> {
-      let wake: (() => void) | undefined
-      let seen = -1
-      const listener = (): void => { wake?.() }
-      listeners.add(listener)
-      const abort = (): void => { wake?.() }
-      signal.addEventListener('abort', abort, { once: true })
-      try {
-        while (!signal.aborted) {
-          if (seen !== revision) {
-            seen = revision
-            yield snapshot
-            continue
-          }
-          await new Promise<void>(resolve => { wake = resolve })
-        }
-      } finally {
-        signal.removeEventListener('abort', abort)
-        listeners.delete(listener)
-      }
-    },
-  }
-
-  return {
-    account,
-    session,
-    signIn(target = identity) {
-      const binding = session.bind(target)
-      publish({
-        phase: 'signed-in',
-        user: { id: target.userId, displayName: 'Tester' },
-        accountId: target.accountId,
-        tier: 'studio',
-        login: null,
-        error: null,
-      })
-      return binding
-    },
-    goOffline(target?: typeof identity) {
-      if (target && !session.current()) session.bind(target)
-      session.goOffline(new AccountError('HUA_ACCOUNT_UNAVAILABLE', 'offline'))
-      publish({
-        phase: 'offline',
-        user: target ? { id: target.userId, displayName: 'Tester' } : snapshot.user,
-        accountId: target?.accountId ?? snapshot.accountId,
-        tier: snapshot.tier,
-        login: null,
-        error: 'network',
-      })
-    },
-    signOut() {
-      session.clear()
-      publish({ phase: 'signed-out', user: null, accountId: null, tier: null, login: null, error: null })
-    },
-  }
-}
 
 async function flushMicrotasks(count = 8): Promise<void> {
   for (let i = 0; i < count; i++) await Promise.resolve()

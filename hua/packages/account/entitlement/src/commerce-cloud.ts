@@ -1,0 +1,345 @@
+/** 真实的 Host 交易实现：商品、订单、应用内扫码复核与账务流水（CLD-CLIENT §3.2）。 */
+import { AccountError, CloudHttpError, readCloudHttpError, type AccountBinding, type CloudAccess, type CloudOperation } from '@hua/account'
+import {
+  OrderIdSchema,
+  OrderIntentSchema,
+  OrderQuerySchema,
+  parseMembershipAndPlansFromWire,
+  parseOrderCheckoutFromWire,
+  parseOrderPageFromWire,
+  parseOrderViewFromWire,
+  parseProcessingOrderFromWire,
+  parseTransactionPageFromWire,
+  PlanQuerySchema,
+  UsageQuerySchema,
+  type MembershipAndPlans,
+  type OrderCheckout,
+  type OrderIntent,
+  type OrderPage,
+  type OrderQuery,
+  type OrderView,
+  type PlanQuery,
+  type TransactionPage,
+  type UsageQuery,
+} from '@hua/contracts'
+import type { OrderId } from '@hua/ids'
+import { sameAccount } from './cache.ts'
+import { readJsonSafe } from './read-json.ts'
+
+/** 交易读写所需的账号能力，未登录浏览价格走公开请求。 */
+export type CommerceAccount = CloudAccess & { requestPublic: NonNullable<CloudAccess['requestPublic']> }
+
+/** `CloudCommerce` 的构造参数。 */
+export interface CloudCommerceOptions {
+  readonly account: CommerceAccount
+  readonly now: () => number
+  /** 本会话下单或扫码过的订单首次查到已发放。 */
+  readonly onOrderGranted: (orderId: OrderId) => void
+  /** 二维码显示后查单的间隔（毫秒）。 */
+  readonly pollIntervalMs: number
+  /** 订单过期后继续查单的时长（毫秒），覆盖到期前付款、到期后才发放。 */
+  readonly pollTailMs: number
+}
+
+/** 本会话下单或扫码过的订单。 */
+interface TrackedOrder {
+  readonly amountMinor: string
+  deadline: number
+  timer: ReturnType<typeof setTimeout> | null
+  polling: boolean
+  /** 已关闭、发放失败或超过查单时限，不再定时查单。 */
+  stopped: boolean
+}
+
+/** 一个账号的内存状态。在途幂等键和收款信息都不落盘，换号或退出时整体丢弃。 */
+interface AccountScope {
+  readonly owner: AccountBinding
+  readonly abort: AbortController
+  readonly intents: Map<string, string>
+  readonly orders: Map<OrderId, TrackedOrder>
+}
+
+function invalidResponse(): AccountError {
+  // 不带原始异常：响应里可能有收款二维码。
+  return new AccountError('HUA_ACCOUNT_PROTOCOL_ERROR', 'Invalid cloud commerce response')
+}
+
+function decode<T>(parse: () => T): T {
+  try {
+    return parse()
+  } catch {
+    // 解码错误只上报固定错误码。
+    throw invalidResponse()
+  }
+}
+
+function priceChanged(): CloudHttpError {
+  return new CloudHttpError('HUA_PRICING_CHANGED', 409)
+}
+
+/**
+ * 按当前账号绑定访问交易接口。写请求不自动重试，调用方用原幂等键和原参数重发；
+ * 二维码只随返回值交给调用方。
+ */
+export class CloudCommerce {
+  private scope: AccountScope | null = null
+  private readonly lifecycle = new AbortController()
+
+  constructor(private readonly options: CloudCommerceOptions) {}
+
+  /** 退出或换号时丢弃在途幂等键、订单记录和查单定时器。 */
+  reset(): void {
+    const scope = this.scope
+    this.scope = null
+    if (!scope) return
+    scope.abort.abort()
+    for (const order of scope.orders.values()) this.stop(order)
+  }
+
+  /** 卸载时中止本机请求与定时器。 */
+  dispose(): void {
+    this.lifecycle.abort()
+    this.reset()
+  }
+
+  /** 未登录返回公开价格，已登录另带会员与加购状态。 */
+  async offers(signal: AbortSignal, query?: PlanQuery): Promise<MembershipAndPlans> {
+    const active = this.active(signal)
+    const parsed = query === undefined ? {} : PlanQuerySchema.parse(query)
+    const operation = {
+      name: 'listPlans' as const,
+      ...(parsed.cursor === undefined ? {} : { cursor: parsed.cursor }),
+      ...(parsed.limit === undefined ? {} : { limit: parsed.limit }),
+    }
+    const binding = this.options.account.current()
+    if (!binding) {
+      const plans = await this.read(await this.options.account.requestPublic(operation, active), active)
+      return decode(() => parseMembershipAndPlansFromWire(plans.body))
+    }
+    const [plans, membership] = await Promise.all([
+      this.call(binding, operation, active),
+      this.call(binding, { name: 'getMembership' }, active),
+    ])
+    return decode(() => parseMembershipAndPlansFromWire(plans.body, membership.body))
+  }
+
+  /** 建单或取消未付单。同一幂等键换参数时直接报错，不发请求。 */
+  async order(input: OrderIntent, signal: AbortSignal): Promise<OrderView> {
+    const active = this.active(signal)
+    const intent = OrderIntentSchema.parse(input)
+    const binding = this.requireBinding()
+    const scope = this.scopeFor(binding)
+    const fingerprint = JSON.stringify(intent)
+    const previous = scope.intents.get(intent.idempotencyKey)
+    if (previous !== undefined && previous !== fingerprint) throw new CloudHttpError('HUA_ORDER_KEY_CONFLICT', 409)
+    scope.intents.set(intent.idempotencyKey, fingerprint)
+
+    const response = await this.call(binding, intent.kind === 'create'
+      ? {
+          name: 'createOrder',
+          idempotencyKey: intent.idempotencyKey,
+          body: { product_id: intent.productId, product_version: intent.productVersion, method_id: intent.methodId },
+        }
+      : { name: 'cancelOrder', orderId: intent.orderId, idempotencyKey: intent.idempotencyKey }, active)
+
+    let view: OrderView
+    if (response.status === 202) {
+      // 渠道结果未知时只有订单号，按订单号读当前状态。
+      const id = decode(() => parseProcessingOrderFromWire(response.body))
+      view = await this.readOrder(binding, id, active)
+    } else {
+      view = decode(() => parseOrderViewFromWire(response.body))
+    }
+
+    if (intent.kind === 'cancel') {
+      if (view.orderId !== intent.orderId) throw invalidResponse()
+    } else {
+      if (view.productId !== intent.productId || view.productVersion !== intent.productVersion
+        || view.methodId !== intent.methodId) throw invalidResponse()
+      // 记下用户确认的金额，金额不符的订单之后也不能取到二维码。
+      this.track(scope, view.orderId, intent.expectedAmountMinor, view.expiresAt)
+      if (view.amountMinor !== intent.expectedAmountMinor) throw priceChanged()
+    }
+    this.observe(scope, view)
+    return view
+  }
+
+  /** 按订单号或状态查询本人订单。 */
+  async orders(query: OrderQuery, signal: AbortSignal): Promise<OrderPage> {
+    const active = this.active(signal)
+    const parsed = OrderQuerySchema.parse(query)
+    const binding = this.requireBinding()
+    const scope = this.scopeFor(binding)
+    if (parsed.orderId !== undefined) {
+      let view: OrderView
+      try {
+        view = await this.readOrder(binding, parsed.orderId, active)
+      } catch (error) {
+        if (error instanceof CloudHttpError && error.status === 404) return { items: [], nextCursor: null }
+        throw error
+      }
+      this.observe(scope, view)
+      const matches = parsed.status === undefined || view.status === parsed.status
+      return { items: matches ? [view] : [], nextCursor: null }
+    }
+    const response = await this.call(binding, {
+      name: 'listOrders',
+      ...(parsed.cursor === undefined ? {} : { cursor: parsed.cursor }),
+      ...(parsed.limit === undefined ? {} : { limit: parsed.limit }),
+      ...(parsed.status === undefined ? {} : { status: parsed.status }),
+    }, active)
+    const page = decode(() => parseOrderPageFromWire(response.body))
+    for (const view of page.items) this.observe(scope, view)
+    return page
+  }
+
+  /** 取最新待付单并复核金额与有效期；返回二维码后定时查原单直到发放或关闭。 */
+  async checkout(id: OrderId, signal: AbortSignal): Promise<OrderCheckout> {
+    const active = this.active(signal)
+    const orderId = OrderIdSchema.parse(id)
+    const binding = this.requireBinding()
+    const scope = this.scopeFor(binding)
+    const response = await this.call(binding, { name: 'getOrder', orderId }, active)
+    const result = decode(() => parseOrderCheckoutFromWire(response.body, this.options.now()))
+    if (result.order.orderId !== orderId) throw invalidResponse()
+    const tracked = this.track(scope, orderId, result.order.amountMinor, result.order.expiresAt)
+    if (tracked.amountMinor !== result.order.amountMinor) throw priceChanged()
+    this.observe(scope, result.order)
+    if (result.qr) {
+      tracked.stopped = false
+      this.arm(scope, orderId, tracked, this.options.pollIntervalMs)
+    }
+    return result
+  }
+
+  /** 按时间、模型、类型查询服务端流水。 */
+  async transactions(query: UsageQuery, signal: AbortSignal): Promise<TransactionPage> {
+    const active = this.active(signal)
+    const parsed = UsageQuerySchema.parse(query)
+    const binding = this.requireBinding()
+    const response = await this.call(binding, {
+      name: 'listTransactions',
+      ...(parsed.cursor === undefined ? {} : { cursor: parsed.cursor }),
+      ...(parsed.limit === undefined ? {} : { limit: parsed.limit }),
+      ...(parsed.from === undefined ? {} : { from: new Date(parsed.from).toISOString() }),
+      ...(parsed.to === undefined ? {} : { to: new Date(parsed.to).toISOString() }),
+      ...(parsed.model === undefined ? {} : { model: parsed.model }),
+      ...(parsed.type === undefined ? {} : { type: parsed.type }),
+    }, active)
+    return decode(() => parseTransactionPageFromWire(response.body))
+  }
+
+  private active(signal: AbortSignal): AbortSignal {
+    const active = AbortSignal.any([signal, this.lifecycle.signal])
+    active.throwIfAborted()
+    return active
+  }
+
+  private requireBinding(): AccountBinding {
+    const binding = this.options.account.current()
+    if (!binding) throw new AccountError('HUA_ACCOUNT_NOT_SIGNED_IN', 'Sign in to access account commerce')
+    return binding
+  }
+
+  private scopeFor(binding: AccountBinding): AccountScope {
+    if (this.scope && sameAccount(this.scope.owner, binding)) return this.scope
+    this.reset()
+    this.scope = { owner: binding, abort: new AbortController(), intents: new Map(), orders: new Map() }
+    return this.scope
+  }
+
+  /** 迟到的响应不交给换号、退出或重新绑定后的调用方。 */
+  private assertCurrent(binding: AccountBinding): void {
+    if (this.options.account.current() !== binding) {
+      throw new AccountError('HUA_ACCOUNT_NOT_SIGNED_IN', 'The account binding is no longer current')
+    }
+  }
+
+  private async call(binding: AccountBinding, operation: CloudOperation, signal: AbortSignal): Promise<{ status: number; body: unknown }> {
+    this.assertCurrent(binding)
+    const response = await this.options.account.request(binding, operation, signal)
+    const result = await this.read(response, signal)
+    this.assertCurrent(binding)
+    return result
+  }
+
+  private async read(response: Response, signal: AbortSignal): Promise<{ status: number; body: unknown }> {
+    if (!response.ok) {
+      const failure = await readCloudHttpError(response, { now: this.options.now() })
+      signal.throwIfAborted()
+      throw failure
+    }
+    const parsed = await readJsonSafe(response)
+    signal.throwIfAborted()
+    if (parsed.ok) return { status: response.status, body: parsed.value }
+    if (parsed.interrupted) throw new AccountError('HUA_ACCOUNT_UNAVAILABLE', 'Cloud response interrupted')
+    throw invalidResponse()
+  }
+
+  private async readOrder(binding: AccountBinding, orderId: OrderId, signal: AbortSignal): Promise<OrderView> {
+    const response = await this.call(binding, { name: 'getOrder', orderId }, signal)
+    const view = decode(() => parseOrderViewFromWire(response.body))
+    if (view.orderId !== orderId) throw invalidResponse()
+    return view
+  }
+
+  private track(scope: AccountScope, orderId: OrderId, amountMinor: string, expiresAt: number): TrackedOrder {
+    const known = scope.orders.get(orderId)
+    if (known) return known
+    const tracked: TrackedOrder = {
+      amountMinor, deadline: expiresAt + this.options.pollTailMs, timer: null, polling: false, stopped: false,
+    }
+    // 账号在请求途中换掉时，旧范围不再接收记录。
+    if (this.scope === scope) scope.orders.set(orderId, tracked)
+    return tracked
+  }
+
+  private observe(scope: AccountScope, view: OrderView): void {
+    const tracked = scope.orders.get(view.orderId)
+    if (!tracked) return
+    if (view.grantStatus === 'granted') {
+      this.stop(tracked)
+      scope.orders.delete(view.orderId)
+      this.options.onOrderGranted(view.orderId)
+    } else if (view.status === 'cancelled' || view.status === 'closed' || view.grantStatus === 'failed') {
+      this.stop(tracked)
+    }
+  }
+
+  private stop(order: TrackedOrder): void {
+    if (order.timer !== null) clearTimeout(order.timer)
+    order.timer = null
+    order.stopped = true
+  }
+
+  private arm(scope: AccountScope, orderId: OrderId, order: TrackedOrder, delayMs: number): void {
+    if (this.scope !== scope || scope.orders.get(orderId) !== order) return
+    if (order.stopped || order.polling || order.timer !== null) return
+    order.timer = setTimeout(() => {
+      order.timer = null
+      void this.poll(scope, orderId, order)
+    }, delayMs)
+  }
+
+  private async poll(scope: AccountScope, orderId: OrderId, order: TrackedOrder): Promise<void> {
+    const binding = this.options.account.current()
+    if (!binding || !sameAccount(binding, scope.owner) || this.options.now() >= order.deadline) {
+      this.stop(order)
+      return
+    }
+    let delayMs = this.options.pollIntervalMs
+    order.polling = true
+    try {
+      this.observe(scope, await this.readOrder(binding, orderId, scope.abort.signal))
+    } catch (error) {
+      // 断网、限流和服务端故障下次再查；明确拒绝和登录失效后停止。
+      if (error instanceof CloudHttpError) {
+        if (error.retryAfterMs !== undefined) delayMs = Math.max(delayMs, error.retryAfterMs)
+        else if (error.status < 500 && error.status !== 408 && error.status !== 429) this.stop(order)
+      }
+    } finally {
+      order.polling = false
+    }
+    this.arm(scope, orderId, order, delayMs)
+  }
+}

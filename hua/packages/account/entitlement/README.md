@@ -23,4 +23,11 @@ Host 只按当前环境的公钥表选择 Ed25519 公钥，验签后核对声明
 - 账务通知与定时器：监听 `hua/cloud/billing-changed` 按 `(operation, reference, status)` 去重并合并刷新余额（在途时标记一次尾随刷新）；在状态变更时触发 `watch` 与 `hua/entitlement/changed`；按当前时钟调度到期前主动刷新以及 `exp`/`grace_until` 边界切换；在线处于宽限或过期状态时继续刷新，服务端仍返回旧权益时每隔 `maxRetryBackoffMs` 复查。
 - 重试：网络错误、408、429 和 5xx 按接口分别退避重试，自行计算的延迟从 `retryBackoffMs` 翻倍到 `maxRetryBackoffMs`，断网、退出或卸载时取消。服务端的 `Retry-After` 不受该上限限制，期间的定时器、账务通知、重连和手动 `refresh()` 都不发请求；自行退避期间账务通知并入待发重试，手动 `refresh()` 和重连立即请求。
 
+`CloudEntitlements` 还实现 `offers/order/orders/checkout/transactions`（不含 `estimate`），账号对象需另外提供 `requestPublic`，供未登录浏览价格：
+
+- 写请求不自动重试。在途幂等键按账号存在内存中，超时后调用方用原键和原参数重发；同键换参数直接报 `HUA_ORDER_KEY_CONFLICT`，不发请求。202 回执按订单号读当前状态。
+- 订单金额与建单时确认的金额不符时，`order` 和 `checkout` 报 `HUA_PRICING_CHANGED`，不返回二维码。二维码只随 `checkout` 返回值交给调用方。
+- `checkout` 返回二维码后每隔 `orderPollIntervalMs`（默认 3 秒）查原单，发放、关闭、明确拒绝、退出、卸载或超过订单有效期后 `orderPollTailMs`（默认 5 分钟）停止，遵守 `Retry-After`。本会话下单或扫码过的订单首次查到已发放时发 `hua/cloud/billing-changed`（`operation: 'order'`、`status: 'granted'`），权益与余额都重读，在途请求结束后再读一次。
+- 换号或退出后，迟到的响应报 `HUA_ACCOUNT_NOT_SIGNED_IN`，不交给调用方。非 2xx 响应转为 `CloudHttpError`，无法解码的响应报 `HUA_ACCOUNT_PROTOCOL_ERROR`，不附带响应内容。
+
 `CatalogCache` 负责同步签名公共目录（`models`、`pricing`、`prompts`、`templates`），与账号权益隔离，写入 `cloud_cache` 中 `subject = ''`、`account_id = ''`、`kind = 'catalog'` 的单条记录。启动调用 `start()` 会先从磁盘加载并重新验签与核对字节长度和 SHA-256，再请求免令牌的 `GET /v1/catalog/latest?kinds=...&since=...`（仅带 `X-Hua-Device-Id`、`X-Client-Platform`、`X-Client-Version`，拒绝重定向），并按 `pollIntervalMs`（默认 6 小时）周期刷新。批次中所有清单都通过 Ed25519 验签、受信来源 URL、版本递增、流式字节长度、SHA-256 与 UTF-8 JSON 校验后才在同一 SQLite 事务中原子替换并推进游标；任何旧版本、重复/非预期类型、损坏制品、重定向、网络或写盘失败都会保留上一可信版本和游标，并发 `sync` 合并为单次在途请求。
