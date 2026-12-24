@@ -95,12 +95,14 @@ CLD-GW 只处理用户明确选用 cloud 的 LLM、图片和视频请求。网�
 | `gateway_llm_calls`、`gateway_tasks` 共有 | `id, account_id, device_id, channel_id, hold_id` 为 uuid，`channel_revision` 为 bigint，`model_key, submission_id, status, error_code, price_version` 为 text，`params_hash` 为 bytea，`usage` 为仅含计量维度的 jsonb，`settled_at, next_check_at, lease_until` 为时间，`lease_version` 为 bigint。`hold_id` 唯一且非空，按账号与创建时间查历史，按状态、下次检查时间和租约到期时间扫描待处理项 |
 | `gateway_llm_calls` | `client_call_id uuid, provider_request_id text, input_tokens, output_tokens, cached_tokens, latency_ms`。唯一 `(account_id, client_call_id)` |
 | `gateway_tasks` | `client_task_id uuid, kind text, prompt_len bigint, provider_task_id text, cancel_requested_at, output_object_keys text[]`。唯一 `(account_id, client_task_id)`，已受理的厂商任务唯一 `(channel_id, provider_task_id)` |
-| `gateway_temp_objects` | `id, account_id, client_task_id, task_id` 为 uuid，上传预留时 task_id 可空。另有 `purpose, slot, object_key, mime, sha256` 为 text，`bytes, expires_at, deleted_at`。object_key 唯一，账号、任务键、用途、槽位联合唯一，按未删对象的 expires_at 清理 |
+| `gateway_temp_objects` | `id, account_id, client_task_id, task_id` 为 uuid，上传预留时 task_id 可空。另有 `purpose, slot, object_key, mime, sha256` 为 text，`bytes, expires_at, deleted_at`。object_key 唯一，账号、任务键、用途、槽位联合唯一，按未删对象的 expires_at 清理。输入另存 `kind, model_key` 为 text、`verified_at` 为时间，三列可空，缺少时不能被任务引用（迁移 `0002`） |
 | `platform_ai_channels`、`platform_ai_model_routes` | 渠道版本唯一 `(channel_id uuid, revision bigint)`，含 upstream、format、密钥密文及密钥版本、模型别名、enabled、非负权重。路由唯一 `(model_key, channel_id)`，权重非负 |
 | `ai_model_capabilities`、`ai_route_protocol_stats`、`model_provider_leases` | 能力按渠道和模型唯一，统计按渠道、模型、协议聚合。厂商名额按渠道和槽位唯一，含持有者、租约版本和到期时间，到期列建索引 |
 
 - 只保存媒体参数的摘要与提示词长度，以及核账必需的模型、用量、状态和错误码。消息、提示词和回复只在内存转发，队列不存请求体。禁记正文、原始厂商错误、密钥、令牌、预签名 URL 和请求体，包括日志、追踪与错误上报。调用元数据保留 18 个月，账务流水由 CLD-API 管理。
 - 私有临时桶以 `gateway/<account_id>/<client_task_id>/<purpose>/<object_id>` 隔离。上传签名绑定对象、校验和及大小，完成后验证文件类型和摘要，禁止覆盖已绑定输入。拒绝任意外部输入 URL。未绑定上传到期清理，已绑定输入在结算或释放后 24 小时删除。
+- 上传地址对应 `purpose` 为 `upload` 的对象，客户端须以 `PUT` 发送与申请一致的 `Content-Type` 和 `Content-Length`，SHA-256 已签入查询参数，无需额外请求头。提交任务时网关在冻结事务之外读取实际内容，核对大小、摘要和文件头类型，再写入 `object_key` 指向的 `input` 对象。该对象从不签发上传地址，之后的上传不影响已核对的内容，也不依赖对象存储支持校验和。清理时两个对象都要删除。
+- 绑定与任务受理、冻结同事务，并把输入的 `expires_at` 设为 `infinity`，在途任务的输入不会被清理。写任务终态的事务负责改为 24 小时后。续签已过期的输入会清除核对结果，要求重新上传。
 - 结果转存、校验并结算成功，标为可下载即交付，起算 72 小时，客户端离线也可回来领取。重签不得延长对象寿命。网关到期禁读，worker 调度删除，确认删除后写 `deleted_at`，清理失败重试并告警，桶生命周期兜底。未交付的残片在失败或取消后清除。
 - Host 下载后校验摘要并导入 `ctx.mediaStore`。本地 `hua.db` 的 `gen_tasks`、`usage_records` 和 Session 仍由原模块管理。网关不建本地表，不写 `cloud_outbox`。临时对象删除、账号退出或云空间到期均不改变本地作品。
 
