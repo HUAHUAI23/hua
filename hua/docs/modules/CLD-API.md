@@ -57,7 +57,7 @@ CLD-API 在 M0 设备登录之上维护个人账号、会员周期、加购、�
 | `GET /orders`、`GET /orders/{id}`、`POST /orders/{id}/cancel` | 列表可按状态筛选，取消带幂等键 | 返回本人订单、支付及发放状态。未付单登记关单请求，重复取消返回当前结果。已付单不能用取消退款 |
 | `GET /entitlements` | 当前账号 | 返回签名 JWT。重复读取不发放额度，见 §3.3 |
 | `GET /billing/overview`、`GET /billing/transactions` | 流水可按起止时间、模型、类型筛选 | 返回余额、冻结、可用额、当月用量，或逐笔时间、类型、计量项、数量、变动额、结余和业务引用 |
-| `POST /pricing/estimate` | 模型、任务类型、预计用量，档位由服务端解析 | 返回分项、总额度、规则版本及有效截止。无副作用，不冻结，价格变化后需重新估算 |
+| `POST /pricing/estimate` | 模型、任务类型、预计用量与影响单价的参数 `spec`，档位由服务端解析 | 返回分项、总额度、规则版本、有效截止及决定单价的 `spec`。无副作用，不冻结，价格变化后需重新估算 |
 | `GET /catalog/latest?kinds=…&since=…`、`GET /client/latest?platform=…&arch=…&channel=…` | 公开，各类版本见 §3.4 | 返回签名发布清单列表，或匹配的客户端版本、最低支持版本、强制标志、说明与制品链接 |
 
 浏览器保留 M0 的 `/auth/authorize` 与 `/auth/login`。新增 `POST /auth/sms/code`（手机、用途、图形验证 → challenge_id、过期时间）和 `POST /auth/sms/verify`（挑战、验证码、user_code → 已验证的网页身份）。注册须明确确认，原子创建个人账号。短信按用途限次、单次消费，重复发送受冷却限制。网页仍需本人确认设备。上述身份操作均不扣用户额度。
@@ -84,13 +84,21 @@ CLD-API 在 M0 设备登录之上维护个人账号、会员周期、加购、�
 
 | 操作 | 输入 → 输出 | 幂等性及费用 |
 |---|---|---|
-| `quote` | 模型、渠道、任务、档位、计量上限 → 规则快照与最高额度 | 只读。按生效窗口、精确模型优先于显式 default、档位和计量项匹配。缺项或同优先级冲突拒绝调用 |
+| `quote` | 模型、渠道、任务、规格、档位、计量上限 → 规则快照与最高额度 | 只读。按生效窗口、精确模型优先于显式 default、规格、档位和计量项匹配。缺项或同优先级冲突拒绝调用 |
 | `reserve` | 账号、调用类型与 ID、报价版本、用量上限 → hold_id、冻结额、到期时间 | 账号锁内复算，唯一调用键只冻结一次。可用额 = 余额 − 所有 held 之和，余额不变。冻结成功才可请求厂商 |
 | `settle` | hold_id、最终可信计量、厂商引用 → 实扣、释放差额、流水 ID | 仅 held → settled。按冻结时规则扣实际额，释放剩余，余额、流水、月用量同事务提交 |
 | `release` | hold_id、确认未计费的失败或取消，或对账超期仍无可靠用量凭证 → released、释放额 | 仅 held → released，释放全部，不扣款。终态重复请求返回原结果，异参或竞争终态拒绝 |
 | `grant` | 账号、已付充值单或周期与月份 → 入账流水、余额 | 按来源唯一，金额从已核实商品快照读取。无额外支付 |
 
 各项用量按规则定义的单位数与整数单价计算，以精确分数累加，合计后向上取整到最小额度单位。冻结上限与实扣共用这一算法。LLM 区分输入、输出，单列缓存命中时从普通输入中剔除，输出上限取 max_tokens。媒体按规则计张、秒或次。实耗超过冻结上限或计量缺失时保留冻结并告警核查，不自动超扣。断流以网关最终计量为准。冻结到期先查调用状态，运行中续租，已结束再结算或释放，未知结果进入待核查队列。到冻结截止仍无可靠用量凭证时，对账方以 `expired_unverified` 释放，费用由平台承担，不追扣。
+
+**按规格定价。** 图片和视频规则可带 `spec`，写明影响单价的参数及取值，如 `{"resolution": "1080p"}` 或 `{"quality": "high", "size": "4K"}`，数字与布尔值写成字符串。没有 `spec` 的规则适用于该模型的全部规格，迁移前的规则都属于这一类。
+
+- 选价时先取精确模型，没有才取 `default`。所选层级中只要有带 `spec` 的生效规则，就必须命中其中一条，否则返回 `HUA_PRICING_MISSING`，不回退到无 `spec` 的规则、其他规格或 `default`。
+- 同一模型、渠道、档位和计量项在重叠窗口内的 `spec` 必须使用相同的参数名，避免一次请求命中两个价格。违反时写入返回 `HUA_PRICING_CONFLICT`。
+- 请求多传的参数不影响选价。`estimate` 返回实际决定单价的 `spec`，供报价与审批展示。
+- 报价版本区分规格，低规格的版本不能用于冻结高规格。冻结记录保存 `spec` 与规则快照，结算只用快照。
+- 运营为已有模型分规格时，各规格的规则应使用同一个未来的 `starts_at`。第一条生效后，尚未定价的规格立即被拒绝。
 
 ### 3.3 权益与月度发放
 
@@ -132,7 +140,7 @@ PostgreSQL 主键默认 UUIDv7，外部引用为 uuid，时间为 timestamptz，
 | payments.payment_methods、payments、payment_events | 渠道配置密文。支付含 subject、account_id、amount_minor、currency、status、expires_at、lease_token、lease_until。商户单号、业务单各唯一，渠道与交易号联合唯一。事件只追加，按渠道与事件 ID 去重，无事件号按交易事实摘要去重 |
 | billing.credit_balances、billing_holds | 每账号一行 balance、version，余额非负。冻结含账号、调用类型与 ID、amount、规则快照 jsonb、status、expires_at。调用键唯一，按状态和到期时间扫描。终态另存 outcome jsonb（结算用量与厂商引用，或释放原因）和 closed_at，供重试比对与对账 |
 | billing.billing_transactions、account_quota_usage | 流水只追加，账号、类型、业务引用联合唯一，记录带符号变动、balance_after、模型、渠道、计量明细与时间。按账号、时间和 ID 分页。月用量按账号、月份、计量项唯一，月份取冻结创建时的 UTC 月份，跨月结算不改变归属 |
-| billing.pricing_rules | model_key、provider、task_kind、metric、tier、单位数、单价、起止、版本。匹配维度与生效时间联合索引，同一维度窗口不能重叠 |
+| billing.pricing_rules | model_key、provider、task_kind、metric、tier、spec jsonb（影响单价的参数，空对象表示全部规格）、单位数、单价、起止、版本。匹配维度与生效时间联合索引，同一维度窗口不能重叠 |
 | catalog.catalog_releases、prompt_pack_versions、client_releases | 发布号唯一，按 kind 与版本索引，存 manifest_json、signature、object_key。包键与版本唯一，分 basic、advanced。客户端按平台、架构、通道与版本唯一 |
 | ops.platform_settings、admin_audit_events、domain_events、idempotency_keys | 版本化运营设置 jsonb，审计按操作者和时间索引。需异步投递的领域变更在来源事务内记事件 ID、账号、版本、重试时间与租约，按未完成状态扫描。操作键表以主体、操作、键联合唯一，存摘要与结果引用，跨两类订单统一防重 |
 

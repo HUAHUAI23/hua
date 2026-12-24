@@ -5,9 +5,9 @@ import type { CloudDatabase } from '../../../api/src/db/client.ts'
 import { PricingError } from '../../../api/src/pricing/quote.ts'
 import { GatewayClientDisconnectedError, GatewayHttpError } from '../admission/errors.ts'
 import type { AdmittedChatInput, AdmittedMediaTaskInput } from '../app.ts'
-import type { CallRef, GatewayCloudApi, GatewayKind, Reservation, Usage } from '../contracts/cloud-api.ts'
+import type { CallRef, GatewayCloudApi, GatewayKind, PriceSpec, Reservation, Usage } from '../contracts/cloud-api.ts'
 import type { ChatCall, MediaTask } from '../contracts/http.ts'
-import { chatLimits, mediaLimits, type LlmBilling, type MediaBilling } from './limits.ts'
+import { chatLimits, mediaLimits, mediaSpec, type LlmBilling, type MediaBilling } from './limits.ts'
 
 export type GatewayTransaction = Parameters<Parameters<CloudDatabase['transaction']>[0]>[0]
 
@@ -34,6 +34,7 @@ type Admission = {
   kind: GatewayKind
   model: string
   provider: string
+  spec?: PriceSpec
   limits: Usage
   /** Insert the record unless its key exists. Waits for a concurrent insert of the same key to end. */
   insert: (id: string) => SQL
@@ -122,9 +123,11 @@ export class GatewayReservations {
     const { client, paramsHash, request } = input
     const { client_task_id: key, kind, model, params, inputs } = request
     const billing = requirePrice(this.services.mediaBilling(kind, model))
+    const spec = mediaSpec(request, billing)
     const promptLength = typeof params.prompt === 'string' ? params.prompt.length : 0
     return this.accept(input, {
       kind, model, provider: billing.provider, limits: mediaLimits(request, billing),
+      ...(spec && { spec }),
       insert: id => sql`
         INSERT INTO gateway.gateway_tasks
           (id, account_id, device_id, client_task_id, hold_id, kind, model_key, params_hash, prompt_len,
@@ -142,7 +145,7 @@ export class GatewayReservations {
   private async accept(input: AdmittedChatInput | AdmittedMediaTaskInput, admission: Admission):
   Promise<AcceptedCall | ReplayedCall> {
     const { client, authorization, signal } = input
-    const { kind, model, provider, limits } = admission
+    const { kind, model, provider, spec, limits } = admission
     // Nothing is frozen for a client that left while waiting for a slot.
     if (signal.aborted) throw new GatewayClientDisconnectedError()
     const ref: CallRef = { kind: kind === 'llm' ? 'llm' : 'media', id: uuidv7() }
@@ -160,7 +163,7 @@ export class GatewayReservations {
         }
         await admission.bind?.(tx, ref.id)
         const reservation = await this.services.api.reserve(tx, client.accountId, ref,
-          authorization.entitlementVersion, { model, provider, taskKind: kind }, limits)
+          authorization.entitlementVersion, { model, provider, taskKind: kind, ...(spec && { spec }) }, limits)
         // A record nobody submits becomes due when its hold expires, so the worker can release it.
         await tx.execute(sql`
           UPDATE ${table} SET hold_id = ${reservation.holdId}, price_version = ${String(reservation.priceVersion)},

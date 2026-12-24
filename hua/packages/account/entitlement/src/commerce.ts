@@ -10,6 +10,7 @@ import {
   OrderQuerySchema,
   PlanQuerySchema,
   PlanViewSchema,
+  PriceSpecSchema,
   TransactionViewSchema,
   UsageQuerySchema,
   type CloudPriceEstimate,
@@ -32,6 +33,7 @@ import {
   type PlanQuery,
   type PlanQuotasView,
   type PlanView,
+  type PriceSpec,
   type PricingMetric,
   type TransactionPage,
   type TransactionType,
@@ -63,6 +65,7 @@ export type {
   PlanQuery,
   PlanQuotasView,
   PlanView,
+  PriceSpec,
   PricingMetric,
   TransactionPage,
   TransactionType,
@@ -179,6 +182,19 @@ function paginate<T>(items: readonly T[], cursor: string | undefined, limit: num
   }
 }
 
+/** fake 中一种规格的单价。 */
+export interface FakeSpecPrice {
+  readonly spec: PriceSpec
+  readonly unitPrice: bigint
+}
+
+/** fake 的询价规则。配置 `specPrices` 后只按规格取价，未定价的规格被拒绝。 */
+export interface FakePriceRule {
+  readonly priceVersion: string
+  readonly unitPrice: bigint
+  readonly specPrices?: readonly FakeSpecPrice[]
+}
+
 /** 内存态交易与账务模拟引擎，按当前账号隔离订单、幂等键与流水。 */
 export class FakeCommerceStore {
   private plans: readonly PlanView[]
@@ -189,6 +205,7 @@ export class FakeCommerceStore {
   private transactionsList: TransactionView[] = []
   private priceVersion = '1'
   private unitPricePerUnit = 10n
+  private specPrices: readonly FakeSpecPrice[] = []
 
   constructor(
     private readonly now: () => number,
@@ -217,13 +234,16 @@ export class FakeCommerceStore {
       .sort((left, right) => right.occurredAt - left.occurredAt)
   }
 
-  /** 配置假询价规则的版本号与每单位额度单价。 */
-  setPriceRule(options: { readonly priceVersion: string; readonly unitPrice: bigint }): void {
-    if (!/^[1-9][0-9]*$/.test(options.priceVersion) || options.unitPrice < 0n) {
+  /** 配置假询价规则的版本号、每单位额度单价与各规格单价。 */
+  setPriceRule(options: FakePriceRule): void {
+    const specPrices = options.specPrices ?? []
+    if (!/^[1-9][0-9]*$/.test(options.priceVersion)
+      || [options, ...specPrices].some(price => price.unitPrice < 0n)) {
       throw new RangeError('Invalid fake price rule')
     }
     this.priceVersion = options.priceVersion
     this.unitPricePerUnit = options.unitPrice
+    this.specPrices = specPrices.map(({ spec, unitPrice }) => ({ spec: PriceSpecSchema.parse(spec), unitPrice }))
   }
 
   /** 退出或换号时清空私有会员、订单、幂等键和流水，保留公开商品目录。 */
@@ -452,9 +472,13 @@ export class FakeCommerceStore {
       signal.throwIfAborted()
       this.assertOnline(true)
       const parsed = CloudPriceEstimateRequestSchema.parse(input)
+      const priced = this.specPrices.find(({ spec }) =>
+        Object.entries(spec).every(([param, value]) => parsed.spec?.[param] === value))
+      if (this.specPrices.length > 0 && !priced) throw new CloudHttpError('HUA_PRICING_MISSING', 422)
+      const unitPrice = priced?.unitPrice ?? this.unitPricePerUnit
       let total = 0n
       const items: CloudPriceEstimateItem[] = parsed.usage.map(entry => {
-        const amount = BigInt(entry.quantity) * this.unitPricePerUnit
+        const amount = BigInt(entry.quantity) * unitPrice
         total += amount
         return { metric: entry.metric, quantity: entry.quantity, amount: amount.toString() }
       })
@@ -463,6 +487,7 @@ export class FakeCommerceStore {
         total: total.toString(),
         priceVersion: this.priceVersion,
         expiresAt: this.now() + DEFAULT_QUOTE_TTL_MS,
+        ...(priced && { spec: priced.spec }),
       }))
     })
   }

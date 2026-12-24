@@ -1,7 +1,8 @@
-import type { Metric, PricingRule } from './billing.ts'
+import type { Metric, PriceSpec, PricingRule } from './billing.ts'
 
 export type CallRef = { kind: 'llm' | 'media'; id: string }
-export type Model = { model: string; provider: string; taskKind: string; priceVersion?: bigint }
+/** `spec` carries validated generation parameters, never a price tier chosen by the client. */
+export type Model = { model: string; provider: string; taskKind: string; spec?: PriceSpec; priceVersion?: bigint }
 /** Input includes cache hits. For limits, output_tokens represents max_tokens. */
 export type Usage = Partial<Record<Metric, bigint>>
 export type GrantSource = { kind: 'top_up'; orderId: string } | { kind: 'monthly'; periodId: string; month: number }

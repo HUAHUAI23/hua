@@ -1,6 +1,6 @@
 import type { ChatRequest, MediaTaskRequest } from '../app.ts'
 import { GatewayHttpError } from '../admission/errors.ts'
-import type { Usage } from '../contracts/cloud-api.ts'
+import type { PriceSpec, Usage } from '../contracts/cloud-api.ts'
 
 /** Operator settings for pricing one logical LLM. */
 export type LlmBilling = {
@@ -19,6 +19,11 @@ export type MediaBilling = {
   readonly param: string
   /** Largest accepted value. It is also the limit when the provider chooses the value. */
   readonly max: number
+  /**
+   * Accepted values of every parameter that affects the unit price, written as strings: `{ resolution: ['720p', '1080p'] }`.
+   * Include each parameter used by the CLD-API price rules of the model. Empty when all specifications cost the same.
+   */
+  readonly spec: Readonly<Record<string, readonly string[]>>
 }
 
 /** The provider picks the duration. Matches the smart duration value in the model catalog. */
@@ -66,4 +71,21 @@ export function mediaLimits(request: MediaTaskRequest, billing: MediaBilling): U
     quantity = requested
   }
   return request.kind === 'image' ? { images: BigInt(quantity) } : { milliseconds: BigInt(quantity) * 1000n }
+}
+
+/**
+ * Read the parameters that decide the unit price from a media request.
+ * An omitted value is rejected, because the provider's own default would be charged at an unknown price.
+ * @param request - Validated media task request.
+ * @param billing - Settings for the requested model.
+ * @returns The specification to price, or undefined when all specifications cost the same.
+ */
+export function mediaSpec({ params }: Pick<MediaTaskRequest, 'params'>, { spec }: Pick<MediaBilling, 'spec'>): PriceSpec | undefined {
+  const entries = Object.entries(spec).map(([param, values]) => {
+    const requested = Object.hasOwn(params, param) ? params[param] : undefined
+    const value = values.find(accepted => typeof requested !== 'object' && accepted === String(requested))
+    if (requested === undefined || value === undefined) invalid(`${param} must be one of ${values.join(', ')}`)
+    return [param, value] as const
+  })
+  return entries.length ? Object.fromEntries(entries) : undefined
 }

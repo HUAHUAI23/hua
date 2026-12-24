@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import type { ChatRequest, MediaTaskRequest } from '../src/app.ts'
-import { chatLimits, mediaLimits } from '../src/billing/limits.ts'
+import { chatLimits, mediaLimits, mediaSpec } from '../src/billing/limits.ts'
 
 const llm = { provider: 'fake', contextTokens: 1000, overheadTokens: 10 }
 const invalid = expect.objectContaining({ code: 'HUA_GW_INVALID_REQUEST', status: 400 })
@@ -45,8 +45,8 @@ describe('chat limits', () => {
 })
 
 describe('media limits', () => {
-  const image = { provider: 'fake', param: 'n', max: 4 }
-  const video = { provider: 'fake', param: 'durationSeconds', max: 15 }
+  const image = { provider: 'fake', param: 'n', max: 4, spec: {} }
+  const video = { provider: 'fake', param: 'durationSeconds', max: 15, spec: {} }
 
   it('uses the requested quantity, or the maximum when the provider chooses', () => {
     expect(mediaLimits(media('image', { n: 3 }), image)).toEqual({ images: 3n })
@@ -63,5 +63,23 @@ describe('media limits', () => {
     for (const durationSeconds of [0, -2, 16, 4.5, '5']) {
       expect(failure(() => mediaLimits(media('video', { durationSeconds }), video))).toEqual(invalid)
     }
+  })
+})
+
+describe('media specification', () => {
+  const billing = { spec: { resolution: ['720p', '1080p'], generateAudio: ['true', 'false'], fps: ['24'] } }
+  const params = { prompt: 'private prompt', resolution: '1080p', generateAudio: false, fps: 24, tier: 'cheap' }
+
+  it('keeps only the configured parameters, written as strings', () => {
+    expect(mediaSpec({ params }, billing)).toEqual({ resolution: '1080p', generateAudio: 'false', fps: '24' })
+    expect(mediaSpec({ params }, { spec: {} })).toBeUndefined()
+  })
+
+  it('rejects a missing or unlisted value instead of pricing another one', () => {
+    for (const resolution of [undefined, null, '4k', '', ['1080p'], { value: '1080p' }]) {
+      expect(failure(() => mediaSpec({ params: { ...params, resolution } }, billing))).toEqual(invalid)
+    }
+    const inherited: Record<string, unknown> = Object.create({ resolution: '1080p' })
+    expect(failure(() => mediaSpec({ params: inherited }, { spec: { resolution: ['1080p'] } }))).toEqual(invalid)
   })
 })

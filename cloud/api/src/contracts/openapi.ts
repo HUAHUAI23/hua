@@ -156,7 +156,7 @@ const routes = {
     post: {
       ...desktop('estimate', 'Estimate usage without reserving credits', 'Estimate'),
       requestBody: { required: true, content: content('EstimateRequest') },
-      responses: { ...errors, 200: response('Estimate'), 409: response('ApiError') },
+      responses: { ...errors, 200: response('Estimate'), 409: response('ApiError'), 422: response('ApiError') },
     },
   },
   '/v1/catalog/latest': {
