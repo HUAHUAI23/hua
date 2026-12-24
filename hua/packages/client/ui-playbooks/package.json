@@ -51,6 +51,7 @@
     "@hua/chains": "workspace:~",
     "@hua/ui-documents": "workspace:~",
     "@hua/ui-layout": "workspace:~",
+    "@hua/ui-settings-models": "workspace:~",
     "@testing-library/react": "^16.3.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

@@ -8,13 +8,14 @@ import type {} from '@hua/canvas-yjs/remote'
 import type {} from '@hua/ui-layout/client'
 import type {} from '@hua/ui-layout-host/remote'
 import type {} from '@hua/reference-video-local/remote'
+import type {} from '@hua/ui-settings-models/client'
 import type { PanelEdit, Offer, Proposal } from '@hua/reference-video-local/types'
 import { LocalUploadMediaSchema } from '@hua/contracts'
 import { uuidv7, type CanvasId, type NodeId } from '@hua/ids'
 import { CANVAS_UPLOAD_PATH } from '@hua/ui-canvas/types'
 
 function unwrap<T>(result: RemoteResult<T>): T {
-  if (!result.ok) throw new Error(result.error.code)
+  if (!result.ok) throw Object.assign(new Error(result.error.code), { details: result.error.details })
   return result.value
 }
 
@@ -52,6 +53,7 @@ export function createPanelActions(ctx: Context) {
           throw new Error('HUA_CHAIN_INTERRUPTED')
         },
         release: () => { ref.release() },
+        openModelPrice: (modelKey: string) => { ctx.emit('hua/models/open-price', modelKey) },
         watch: (signal: AbortSignal): AsyncIterable<'catalog' | 'progress'> => remote.watch(sessionId, signal),
         list: () => remote.list(sessionId).then(unwrap),
         async upload(file: File) {
@@ -82,3 +84,13 @@ export function createPanelActions(ctx: Context) {
 export type CompileRequest = Extract<RemoteChainRequest, { chain: 'shots_compile' }>
 export type PanelActions = ReturnType<typeof createPanelActions>
 export type Connection = Awaited<ReturnType<PanelActions['connect']>>
+
+/** @param cause - 带 Remote 错误详情的失败。
+ * @returns 因缺价失败时的 `provider/model`。
+ */
+export function unpricedModel(cause: unknown): string | undefined {
+  if (typeof cause !== 'object' || cause === null || !('details' in cause)) return
+  const { details } = cause
+  if (typeof details !== 'object' || details === null || !('priceMissing' in details) || !('model' in details)) return
+  return details.priceMissing === true && typeof details.model === 'string' ? details.model : undefined
+}

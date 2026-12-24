@@ -258,3 +258,15 @@ export function mapPlaybookErrorKey(error: unknown): PlaybooksLocaleKey {
   const code = extractPlaybookErrorCode(error)
   return code ? ERROR_CODE_TO_LOCALE[code] : 'errorUnknown'
 }
+
+/**
+ * Read the unpriced model from a failed estimate, when a missing price is why it failed.
+ * @param error - Thrown error carrying Remote failure details.
+ * @returns `provider/model` key, or `undefined` for every other failure.
+ */
+export function extractUnpricedModel(error: unknown): string | undefined {
+  if (typeof error !== 'object' || error === null || !('details' in error)) return
+  const { details } = error
+  if (typeof details !== 'object' || details === null || !('priceMissing' in details) || !('model' in details)) return
+  return details.priceMissing === true && typeof details.model === 'string' ? details.model : undefined
+}

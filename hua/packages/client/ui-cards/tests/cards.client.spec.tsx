@@ -437,3 +437,33 @@ it.each([
   expect(view.getByText(en.chainUnknowns).parentElement?.textContent).toContain('light')
   expect(view.queryByRole('button')).toBeNull()
 })
+
+it.each([
+  ['chain_run', 'HUA_CHAIN_ESTIMATE_UNAVAILABLE', 'Error: 缺少模型价格，无法估价。（模型：hua-1/vendor/model）'],
+  ['playbook_run', 'HUA_PLY_APPROVAL_REQUIRED', 'Error: invalid arguments: 缺少模型价格，无法估价。（模型：hua-1/vendor/model）'],
+])('keeps the generic %s row and links an unpriced model to its price settings', (toolName, code, text) => {
+  const { props, actions } = fixture()
+  const openModelPrice = vi.fn()
+  const input = {
+    ...props, toolName, actions: { ...actions, openModelPrice },
+    block: { isError: true, error: { name: 'ChainToolInputError', code }, content: [{ type: 'text', text }] },
+  }
+  const view = render(<Card {...input as unknown as ComponentProps<typeof Card>} />)
+  expect(view.getByText('Generic result')).toBeTruthy()
+  expect(view.getByText(en.priceMissing.replace('{model}', 'vendor/model'))).toBeTruthy()
+  fireEvent.click(view.getByText(en.priceSettings))
+  expect(openModelPrice).toHaveBeenCalledWith('hua-1/vendor/model')
+})
+
+it('adds no price link to other chain failures', () => {
+  const { props } = fixture()
+  const input = {
+    ...props, toolName: 'chain_run', block: {
+      isError: true, error: { name: 'ChainToolInputError', code: 'HUA_CHAIN_ESTIMATE_UNAVAILABLE' },
+      content: [{ type: 'text', text: 'Error: 无法确认本次运行费用。（模型：local/model）' }],
+    },
+  }
+  const view = render(<Card {...input as unknown as ComponentProps<typeof Card>} />)
+  expect(view.getByText('Generic result')).toBeTruthy()
+  expect(view.queryByText(en.priceSettings)).toBeNull()
+})

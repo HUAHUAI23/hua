@@ -10,12 +10,26 @@ import generationRemote from '@hua/generation/remote'
 import promptPacksRemote from '@hua/prompt-packs/remote'
 import usageRemote from '@hua/usage/remote'
 import { ModelsSettingsSection, type ModelsSettingsActions } from './ModelsSettingsSection.tsx'
+import { createPriceFocus } from './price-focus.ts'
 import { PromptModulesSettingsSection, type PromptModulesSettingsActions } from './PromptModulesSettingsSection.tsx'
 import { UsageSettingsSection, type UsageSettingsActions } from './UsageSettingsSection.tsx'
 import { en, zh, type ModelsSettingsLocaleKey } from './locales.ts'
 
 export { ConnectionFormModal, type ConnectionFormModalProps } from './ConnectionFormModal.tsx'
 export { DeleteConnectionDialog, type DeleteConnectionDialogProps } from './DeleteConnectionDialog.tsx'
+export { ModelPricesSection, type ModelPriceActions } from './ModelPricesSection.tsx'
+export { createPriceFocus, type PriceFocus } from './price-focus.ts'
+export {
+  PRICE_CURRENCIES,
+  PRICE_RATE_FIELDS,
+  createPriceDraft,
+  filterPriceEntries,
+  splitModelKey,
+  validatePriceDraft,
+  type PriceDraft,
+  type PriceDraftResult,
+  type PriceRateField,
+} from './model-price-domain.ts'
 export {
   ModelsSettingsSection,
   type ModelsSettingsActions,
@@ -105,6 +119,17 @@ export {
 } from './connection-health-domain.ts'
 export { en, zh, type ModelsSettingsLocaleKey } from './locales.ts'
 
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * Open the Models & connections settings page with one chat model's price editor.
+     * @mode emit
+     * @param modelKey - `provider/model` key, as carried by a missing-price error.
+     */
+    'hua/models/open-price'(modelKey: string): void
+  }
+}
+
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { 'settings.huaModels': ModelsSettingsLocaleKey }
 }
@@ -189,6 +214,10 @@ function registerModelsSection(ctx: Context): void {
     testConnection: id => ctx.remote.connections.test(id).then(unwrap),
     getCapabilitySource: kind => ctx.remote.connections.sourceFor(kind).then(unwrap),
     setCapabilitySource: (kind, source) => ctx.remote.connections.setSourceFor(kind, source).then(unwrap),
+    listChatModelPrices: () => ctx.remote.connections.listChatModelPrices().then(unwrap),
+    getModelPrice: (provider, model) => ctx.remote.connections.getModelPrice(provider, model).then(unwrap),
+    saveModelPrice: input => ctx.remote.connections.saveModelPrice(input).then(unwrap),
+    removeModelPrice: (provider, model) => ctx.remote.connections.removeModelPrice(provider, model).then(unwrap),
     followHealth: async function* (signal) {
       const stream = ctx.remote.connections.followHealth(signal)
       for await (const update of stream) {
@@ -197,12 +226,18 @@ function registerModelsSection(ctx: Context): void {
     },
   }
 
+  const priceFocus = createPriceFocus()
+  ctx.on('hua/models/open-price', modelKey => {
+    priceFocus.request(modelKey)
+    ctx.emit('settings/open-section', HUA_MODELS_SETTINGS_SECTION_ID)
+  })
+
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section',
     id: HUA_MODELS_SETTINGS_SECTION_ID,
     order: 15,
     label: () => t('nav'),
-    inject: () => ({ actions, t }),
+    inject: () => ({ actions, priceFocus, t }),
   }, ModelsSettingsSection))
 }
 

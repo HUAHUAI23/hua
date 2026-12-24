@@ -402,9 +402,13 @@ describe('settings price list', () => {
     adapter.listModels = async () => { throw new Error('catalog unavailable') }
     ctx.llm.registerAdapter([`hua-${id}`], adapter)
 
-    const entries = await connections.listChatModelPrices(ctx, ctx.connections, [{
-      id, kind: 'llm', upstream: 'My relay', models: ['relay-model'],
-    } as connections.ConnectionRecord])
+    const record: connections.ConnectionRecord = {
+      id, kind: 'llm', source: 'byok', upstream: 'My relay', format: 'openai-compatible',
+      baseUrl: 'https://relay.example/v1', secretRef: 'RELAY_KEY', models: ['relay-model'],
+      weight: 1, enabled: true, health: 'healthy', healthScore: 1,
+    }
+
+    const entries = await connections.listChatModelPrices(ctx, ctx.connections, [record])
     expect(entries).toMatchObject([{ modelKey: `hua-${id}/relay-model`, model: 'relay-model' }])
   })
 })

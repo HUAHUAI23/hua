@@ -31,6 +31,8 @@ import type {
 } from '../types.ts'
 import type { PlaybookNavigateTarget } from '@hua/ui-playbooks/client'
 import { PlaybookCard } from './playbook-card.tsx'
+import { PriceMissingNotice, unpricedModel } from './price-missing.tsx'
+import type {} from '@hua/ui-settings-models/client'
 import { playbookTools } from './playbook.ts'
 import { huaApprovalDefinition } from './approval-definition.ts'
 import { en, zh, type CanvasCardsLocaleKey } from './locales.ts'
@@ -82,6 +84,7 @@ export const inject = ['slots', 'locale', 'remote', 'remote.canvas']
 
 interface Actions extends ChainActions, TaskCardActions, FlowRunCardActions, AssetCardActions, DocumentCardActions {
   openPlaybook(target: PlaybookNavigateTarget): void
+  openModelPrice: (modelKey: string) => void
   canUndo(canvasId: CanvasId, callId: string): Promise<RemoteResult<AgentUndoStatus>>
   undo(canvasId: CanvasId, callId: string): Promise<RemoteResult<AgentUndoStatus>>
   redo(canvasId: CanvasId, callId: string): Promise<RemoteResult<AgentUndoStatus>>
@@ -136,7 +139,14 @@ function PreviewCut({ id, actions, t }: { id: MediaObjectId; actions: Actions; t
  * @returns Versioned tool card or the generic Harness fallback row.
  */
 export function Card(props: Props) {
-  if (props.phase !== 'result' || props.block.isError) return props.fallback
+  if (props.phase !== 'result') return props.fallback
+  if (props.block.isError) {
+    const model = unpricedModel(props.block)
+    return model === undefined ? props.fallback : <>
+      {props.fallback}
+      <PriceMissingNotice model={model} open={props.actions.openModelPrice} t={props.t} />
+    </>
+  }
   const meta = routeCanvasCard(props.toolName, props.block.meta)
   if (!meta) return props.fallback
   if ('chains' in meta || 'chain' in meta) {
@@ -318,6 +328,7 @@ function registerCards(ctx: Context): void {
     cancelChain: async (session, id) => { unwrap(await ctx.remote.chains.cancel(session, id)) },
     applyChain: async (session, id, selection) => { unwrap(await ctx.remote.chains.apply(session, id, selection)) },
     openPlaybook: target => { ctx.emit('hua/playbooks/navigate', target) },
+    openModelPrice: modelKey => { ctx.emit('hua/models/open-price', modelKey) },
     tasks,
     flows,
     canUndo: (canvasId, callId) => ctx.remote.canvas.canUndoAgentCall({ canvasId }, callId),
