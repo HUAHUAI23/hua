@@ -349,7 +349,9 @@ export class CloudEntitlements implements Omit<Entitlements, 'estimate'> {
       this.forgetRefreshHistory()
       this.offline = false
       this.activeBinding = null
-      if (hadBinding) this.clearCacheSafely()
+      // 冷启动时会话失效不发布旧绑定，signed-out 时无法按账号删除。
+      const signedOut = snapshot.phase === 'signed-out'
+      if (signedOut || hadBinding) this.clearCacheSafely(signedOut)
       this.accountPhase = snapshot.phase
       this.commerce.reset()
       this.emitChanged()
@@ -422,9 +424,10 @@ export class CloudEntitlements implements Omit<Entitlements, 'estimate'> {
     this.emitChanged()
   }
 
-  private clearCacheSafely(): void {
+  private clearCacheSafely(allAccounts: boolean): void {
     try {
-      this.cache.clear()
+      if (allAccounts) this.cache.clearAll()
+      else this.cache.clear()
       this.clearFailed = false
     } catch {
       // SQLite 删除失败时保留 pendingDeletion，待下次加载或刷新时重试。
