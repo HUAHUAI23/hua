@@ -84,6 +84,12 @@ export async function rebindSubmission(db: Connection, lease: WorkLease, previou
   return moved ? lease : null
 }
 
+/** Record the first output. The provider has accepted the call, so it can no longer move to another channel. */
+export function beginStreaming(db: Connection, lease: WorkLease, requestId: string | null, latencyMs: number) {
+  return updateLive(db, lease, sql`
+    status = 'streaming', provider_request_id = ${requestId}, latency_ms = ${latencyMs}`, sql`status = 'submitting'`)
+}
+
 /** Claim a scheduled check by id. An expired submission lease never grants permission to resend. */
 export function claimDue(db: Connection, ref: CallRef, ttlMs: number) {
   return claim(db, ref, ttlMs, sql.empty(), sql`
