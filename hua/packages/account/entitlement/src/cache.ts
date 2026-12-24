@@ -73,7 +73,7 @@ export interface BalanceRefreshTicket {
   fail(code: string): void
 }
 
-/** 每个 Host 持有一个实例。绑定变化时调用 load，退出或撤销时调用 clear。同一账号换绑保留缓存。 */
+/** 每个 Host 持有一个实例。绑定变化时调用 load，退出或撤销时调用 clear，账号服务报告 signed-out 时调用 clearAll。同一账号换绑保留缓存。 */
 export class EntitlementCache {
   private binding: AccountBinding | null = null
   private value: VerifiedEntitlement | null = null
@@ -82,7 +82,7 @@ export class EntitlementCache {
   private readonly errors: Record<Source, string | null> = { load: null, refresh: null }
   private readonly balanceErrors: Record<Source, string | null> = { load: null, refresh: null }
   private readonly revisions = { load: 0, refresh: 0, balanceLoad: 0, balanceRefresh: 0 }
-  private pendingDeletion: AccountBinding | null = null
+  private pendingDeletion: AccountBinding | 'all' | null = null
   private readonly now: () => number
   private readonly local: ReadonlySet<string>
 
@@ -231,6 +231,12 @@ export class EntitlementCache {
     this.balanceStale = true
   }
 
+  /** 与 clear 相同，但删除所有账号的私有行，只保留公共目录。冷启动时旧会话失效不会留下绑定。 */
+  clearAll(): void {
+    this.pendingDeletion = 'all'
+    this.clear()
+  }
+
   /** 先使旧请求和内存失效，再删除该绑定的权益与余额。清理失败由调用方处理。 */
   clear(): void {
     const previous = this.pendingDeletion ?? this.binding
@@ -248,8 +254,9 @@ export class EntitlementCache {
     this.balanceErrors.refresh = null
     if (previous) {
       this.pendingDeletion = previous
-      this.options.db.transaction(tx => tx.run(
-        `DELETE FROM cloud_cache WHERE ${scope} AND kind IN ('entitlement', 'balance')`, identity(previous)))
+      this.options.db.transaction(tx => previous === 'all'
+        ? tx.run(`DELETE FROM cloud_cache WHERE kind <> 'catalog'`)
+        : tx.run(`DELETE FROM cloud_cache WHERE ${scope} AND kind IN ('entitlement', 'balance')`, identity(previous)))
       this.pendingDeletion = null
     }
   }
