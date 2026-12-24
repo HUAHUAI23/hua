@@ -1,4 +1,5 @@
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { HuaDatabase, openTestDatabase, type HuaDb } from '@hua/db'
@@ -141,6 +142,19 @@ it('verifies manifests using the Cloud API Ed25519 signing format and rejects ta
   expect(await entitlement.verifyCatalogManifest(insecure.manifest, primary.keys, new Set(['http://cdn.example.test']))).toBeNull()
   const badKey = signManifest('models', '4', '{}', primary, { sha256: 'not-a-hash' })
   expect(await entitlement.verifyCatalogManifest(badKey.manifest, primary.keys, origins)).toBeNull()
+})
+
+it('verifies the release sample that Cloud API publishes byte for byte', async () => {
+  const text = await readFile(new URL('../../../../../cloud/openapi/samples/catalog-release.json', import.meta.url), 'utf8')
+  const sample = JSON.parse(text) as { public_key: JsonWebKey; artifact: string; manifest: Record<string, unknown> }
+  const key = await globalThis.crypto.subtle.importKey('jwk', sample.public_key, 'Ed25519', false, ['verify'])
+  const keys = new Map([[String(sample.manifest.kid), key]])
+  const manifest = await entitlement.verifyCatalogManifest(sample.manifest, keys, new Set([CDN_ORIGIN]))
+  if (!manifest) throw new Error('Expected a trusted manifest')
+  expect(entitlement.verifyCatalogArtifactText(sample.artifact, manifest, 1024)?.data).toEqual({
+    models: [{ id: 'sample', name: '示例模型' }],
+  })
+  expect(entitlement.verifyCatalogArtifactText(sample.artifact + ' ', manifest, 1024)).toBeNull()
 })
 
 it('syncs models and pricing incrementally, omits Bearer auth, persists in cloud_cache, and reloads offline', async () => {

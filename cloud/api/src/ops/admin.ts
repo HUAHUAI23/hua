@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { hashOpaqueToken } from '../auth/crypto.ts'
 import { platformSchemas as schemas } from '../contracts/platform.ts'
 import type { CloudDatabase } from '../db/client.ts'
-import { executeOnce, OpsError, type OpsTransaction } from './commands.ts'
+import { executeOnce, hasResult, OpsError, type OpsTransaction } from './commands.ts'
 
 type AdminEnv = { Bindings: { internal: boolean } }
 type Operator = { id: string; role: 'finance' | 'publisher' | 'operator' }
@@ -18,6 +18,16 @@ interface Publish<Input, Output> {
   read(tx: OpsTransaction, ref: string): Promise<Output>
 }
 
+/** A release whose artifact must be stored before its record commits. */
+interface StagedPublish<Input, Output> {
+  /**
+   * Validate and store the artifact. Runs outside any transaction, and again if a request is retried
+   * before a result commits, so it must be repeatable. Returns the write that records the release.
+   */
+  prepare(input: Input): Promise<(tx: OpsTransaction) => Promise<string>>
+  read(tx: OpsTransaction, ref: string): Promise<Output>
+}
+
 const paymentId = z.strictObject({ id: z.uuid() })
 
 export interface AdminOperations {
@@ -25,7 +35,7 @@ export interface AdminOperations {
   putPricingRule: Configure<typeof schemas.PutPricingRule, typeof schemas.ConfigurationVersion>
   putPaymentMethod: Configure<typeof schemas.PutPaymentMethod, typeof schemas.PaymentMethodStatus>
   syncPayment: Publish<z.infer<typeof paymentId>, z.infer<typeof schemas.PaymentSync>>
-  publishCatalog: Publish<z.infer<typeof schemas.PublishCatalog>, z.infer<typeof schemas.CatalogManifest>>
+  publishCatalog: StagedPublish<z.infer<typeof schemas.PublishCatalog>, z.infer<typeof schemas.CatalogManifest>>
   publishClient: Publish<z.infer<typeof schemas.PublishClient>, z.infer<typeof schemas.ClientRelease>>
 }
 
@@ -62,8 +72,9 @@ export function createAdminApp(
 
   function guard(
     operation: Operation,
-    run: (c: Context<AdminEnv>, tx: OpsTransaction, actor: Operator) =>
-      Promise<{ result: { version?: string }; fields: string[] }>,
+    /** Checks the request before the transaction opens and returns the work to run inside it. */
+    run: (c: Context<AdminEnv>, actor: Operator) =>
+      Promise<(tx: OpsTransaction) => Promise<{ result: { version?: string }; fields: string[] }>>,
   ) {
     return async (c: Context<AdminEnv>) => {
       c.header('Cache-Control', 'no-store')
@@ -89,9 +100,9 @@ export function createAdminApp(
         } else if (actor.role !== 'operator' && actor.role !== required) {
           response = failure(403, 'HUA_ADMIN_FORBIDDEN')
         } else {
-          const authorized = actor
+          const write = await run(c, actor)
           return await db.transaction(async tx => {
-            const { result, fields } = await run(c, tx, authorized)
+            const { result, fields } = await write(tx)
             await audit(tx, 200, fields, result.version)
             return Response.json(result)
           })
@@ -110,27 +121,35 @@ export function createAdminApp(
     write?: (tx: OpsTransaction, id: string, input: T) => Promise<R>,
   ) {
     if (!write) return
-    app.put('/v1/admin/' + path + '/:id', guard(operation, async (c, tx) => {
+    app.put('/v1/admin/' + path + '/:id', guard(operation, async c => {
       const data = await parse(c, schema)
       const id = c.req.param('id')
       if (!id) throw new OpsError('HUA_API_BAD_REQUEST')
-      const result = output.parse(await write(tx, id, data))
-      return { result, fields: Object.keys(data).filter(key => key !== 'expected_version') }
+      return async tx => ({
+        result: output.parse(await write(tx, id, data)),
+        fields: Object.keys(data).filter(key => key !== 'expected_version'),
+      })
     }))
   }
 
   function publish<T extends object, R extends object>(
     path: string, operation: 'syncPayment' | 'publishCatalog' | 'publishClient',
-    input: (c: Context<AdminEnv>) => Promise<T>, output: z.ZodType<R>, handler?: Publish<T, R>,
+    input: (c: Context<AdminEnv>) => Promise<T>, output: z.ZodType<R>, handler?: Publish<T, R> | StagedPublish<T, R>,
   ) {
     if (!handler) return
-    app.post('/v1/admin/' + path, guard(operation, async (c, tx, actor) => {
+    app.post('/v1/admin/' + path, guard(operation, async (c, actor) => {
       const request = await input(c)
-      const ref = await executeOnce(tx, {
-        subjectId: actor.id, operation, key: c.req.header('Idempotency-Key'), request,
-      }, () => handler.execute(tx, request))
-      const result = output.parse(await handler.read(tx, ref))
-      return { result, fields: [] }
+      const command = { subjectId: actor.id, operation, key: c.req.header('Idempotency-Key'), request }
+      let execute: ((tx: OpsTransaction) => Promise<string>) | undefined
+      if ('execute' in handler) execute = tx => handler.execute(tx, request)
+      else if (!await hasResult(db, command)) execute = await handler.prepare(request)
+      return async tx => {
+        const ref = await executeOnce(tx, command, async () => {
+          if (!execute) throw new Error('Missing idempotency result')
+          return execute(tx)
+        })
+        return { result: output.parse(await handler.read(tx, ref)), fields: [] }
+      }
     }))
   }
 

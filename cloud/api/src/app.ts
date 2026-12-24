@@ -3,6 +3,8 @@ import { Hono, type Context } from 'hono'
 import { getConnInfo } from 'hono/bun'
 import { z } from 'zod'
 import { commerceSchemas, orderQuery, type Plan } from './contracts/commerce.ts'
+import type { CatalogReader } from './catalog/latest.ts'
+import { catalogQuery } from './contracts/platform.ts'
 import { GrowthError, type MembershipView } from './growth/entitlement.ts'
 import type { EntitlementTokens } from './growth/tokens.ts'
 import type { SmsService } from './auth/sms.ts'
@@ -42,6 +44,7 @@ export interface ApiDependencies {
   readonly listPlans?: (after: string, limit: number) => Promise<Plan[]>
   readonly pricing?: Pick<PostgresPricing, 'estimate'>
   readonly membership?: (accountId: string) => Promise<MembershipView>
+  readonly catalog?: CatalogReader
   readonly entitlements?: Pick<EntitlementTokens, 'issue'>
   readonly orders?: Pick<Orders, 'create' | 'get' | 'list'>
   readonly sms?: Pick<SmsService, 'send' | 'verify'>
@@ -193,6 +196,17 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
       }),
       items, next_cursor: rows.length > size && last ? Buffer.from(last.product_id).toString('base64url') : null,
     })
+  })
+
+  const catalog = dependencies.catalog
+  if (catalog) app.get('/v1/catalog/latest', async context => {
+    context.header('Cache-Control', 'no-store')
+    await takeRateLimit(dependencies.rateLimiter, 'catalog:' + clientIp(context), 60, 60)
+    getClientMetadata(context)
+    const input = context.req.query()
+    const query = catalogQuery.safeParse({ ...input, kinds: input.kinds?.split(',') })
+    if (!query.success) throw new OpsError('HUA_API_BAD_REQUEST')
+    return context.json({ items: await catalog(query.data) })
   })
 
   const pricing = dependencies.pricing

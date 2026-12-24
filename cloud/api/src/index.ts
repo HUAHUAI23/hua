@@ -3,6 +3,7 @@ import { createApiApp } from './app.ts'
 import { AuthService } from './auth/service.ts'
 import { bunPasswordHasher } from './auth/passwords.ts'
 import { PostgresAuthRepository } from './auth/postgres-repository.ts'
+import { latestCatalog } from './catalog/latest.ts'
 import { loadConfig } from './config.ts'
 import { createDatabase } from './db/client.ts'
 import { readMembership } from './growth/periods.ts'
@@ -55,6 +56,7 @@ try {
     listPlans: (after, limit) => saleProducts(database.db, { after, limit }),
     pricing: new PostgresPricing(database.db),
     membership: accountId => readMembership(database.db, accountId),
+    catalog: query => latestCatalog(database.db, query),
     ...(entitlements && { entitlements }),
     ...(orders && { orders }),
     rateLimiter: new RedisRateLimiter(redis),

@@ -90,6 +90,26 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 
 0009 为 `billing.billing_holds` 增加 `outcome` 和 `closed_at`，保存终态的原始参数与时间，供重试比对和对账。
 
+## 目录发布
+
+0011 建立 `catalog.catalog_releases`，保存每次发布的清单原文、签名和对象键。发布号由四种内容（models、pricing、prompts、templates）共用，从 1 递增。
+
+内网通过 `createAdminApp(db, lookup, { publishCatalog: releases.publish })` 挂载 `POST /v1/admin/catalog/releases`，`releases` 是 `new CatalogReleases({ storage, publicBaseUrl, signingKey })`：
+
+- `storage` 是 `new S3CatalogStorage({ staging, release, timeoutMs })`，`staging` 与 `release` 是 Bun 的 `S3Client`，分别指向私有的待发布桶和公开的发布桶。制品先放到待发布桶的 `{kind}/{名称}`，`artifact_ref` 填名称。待发布桶只放可以公开的内容，高级提示词包禁止放入。
+- `publicBaseUrl` 是发布桶的 CDN 地址，须为 HTTPS，且在客户端的 `allowedArtifactOrigins` 内。
+- `signingKey` 返回当前 Ed25519 私钥和 `kid`。先随客户端分发公钥，再启用。换密钥后，已发布的清单仍是旧签名，移除旧公钥前要把每种内容用新密钥重新发布一次。
+
+发布按以下顺序进行，任何一步失败都不产生可见记录，客户端继续使用上一版本，原幂等键可以重试：
+
+1. 读取制品，检查大小（最多 10 MiB）、UTF-8 和 JSON。不合格返回 400，`details.field` 为 `artifact_ref`。
+2. 上传到 `catalog/{kind}/{sha256}.json`。键由内容决定，重试和回退不会改变已发布的对象。
+3. 在一个事务内分配发布号、签名、写入记录和 `catalog.published` 事件。
+
+上传在事务之外，发布号在上传完成后才分配，并按提交顺序可见，因此客户端按发布号查询不会漏掉上传较慢的版本。存储或签名不可用时返回 503 `HUA_CATALOG_UNAVAILABLE`。要回退内容，重新发布旧制品即可得到更高的发布号。
+
+`GET /v1/catalog/latest` 无需登录，每种内容只返回大于 `since` 的最新一条，按连接 IP 每 60 秒最多 60 次。签名覆盖去掉 `signature` 后的清单 JSON，字段顺序也在签名范围内，转发时不能重排。两端共用样例 [catalog-release.json](../openapi/samples/catalog-release.json)。
+
 ## 支付渠道
 
 0007 建立 `payments` schema。`payment_methods` 每次改配置追加一版，商户与密钥以 AES-256-GCM 密文保存，密文绑定所在行、渠道和商户号。`payments` 的商户单号、业务单、渠道交易号各自唯一，标记成功时必须有渠道交易号、付款时间和与应付相同的实付额。`payment_events` 只追加，按渠道、事件 ID 和类型去重。
