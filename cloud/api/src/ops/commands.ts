@@ -11,16 +11,17 @@ type Conflict = 'HUA_ORDER_KEY_CONFLICT' | 'HUA_ORDER_PENDING' | 'HUA_ADMIN_KEY_
 export class OpsError extends Error {
   /** `field` names the rejected input. It reaches the response, so never put a value in it. */
   constructor(
-    readonly code: Conflict | 'HUA_API_BAD_REQUEST' | 'HUA_ORDER_NOT_FOUND' | 'HUA_PAYMENT_NOT_FOUND' | 'HUA_PAYMENT_METHOD_CONFLICT' | 'HUA_PAYMENT_UNAVAILABLE',
+    readonly code: Conflict | 'HUA_API_BAD_REQUEST' | 'HUA_ORDER_NOT_FOUND' | 'HUA_PAYMENT_NOT_FOUND' | 'HUA_PAYMENT_METHOD_CONFLICT' | 'HUA_PAYMENT_UNAVAILABLE' | 'HUA_CATALOG_UNAVAILABLE',
     readonly field?: string,
+    options?: ErrorOptions,
   ) {
-    super(code)
+    super(code, options)
   }
 
   get status() {
     if (this.code === 'HUA_API_BAD_REQUEST') return 400
     if (this.code === 'HUA_ORDER_NOT_FOUND' || this.code === 'HUA_PAYMENT_NOT_FOUND') return 404
-    return this.code === 'HUA_PAYMENT_UNAVAILABLE' ? 503 : 409
+    return this.code === 'HUA_PAYMENT_UNAVAILABLE' || this.code === 'HUA_CATALOG_UNAVAILABLE' ? 503 : 409
   }
 }
 
@@ -50,6 +51,23 @@ interface Command {
   request: object
 }
 
+function commandKey(key: string | undefined) {
+  const parsed = idempotencyKey.safeParse(key)
+  if (!parsed.success) throw new OpsError('HUA_API_BAD_REQUEST')
+  return digest(parsed.data)
+}
+
+/**
+ * Whether the key already has a committed result, so work before the transaction can be skipped.
+ * `executeOnce` still decides between replay and conflict.
+ */
+export async function hasResult(db: Pick<CloudDatabase, 'execute'>, command: Omit<Command, 'request'>) {
+  const rows = await db.execute(sql`
+    SELECT id FROM ops.idempotency_keys
+    WHERE subject_id = ${command.subjectId} AND operation = ${command.operation} AND key_hash = ${commandKey(command.key)}`)
+  return rows.length > 0
+}
+
 /** SHA-256 digests an order stores next to its business data. */
 export interface CommandDigests {
   key: string
@@ -63,9 +81,7 @@ export interface CommandDigests {
  */
 export async function executeOnce(tx: OpsTransaction, command: Command, execute: (digests: CommandDigests) => Promise<string>) {
   const { subjectId, operation, request } = command
-  const key = idempotencyKey.safeParse(command.key)
-  if (!key.success) throw new OpsError('HUA_API_BAD_REQUEST')
-  const keyHash = digest(key.data)
+  const keyHash = commandKey(command.key)
   const requestHash = digest(JSON.stringify(request, (_, value: unknown) =>
     value && typeof value === 'object' && !Array.isArray(value)
       ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))

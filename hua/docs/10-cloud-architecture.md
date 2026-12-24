@@ -195,7 +195,7 @@ worker：轮询厂商 → 完成 → 把结果转存到临时桶 → 按实际�
 
 ### 4.5 平台内容下发
 
-发布：运营在后台发布新版本 → 生成 manifest、签名 → 上传到 CDN → 写入 `catalog_releases`。
+发布：运营在后台发布新版本 → 校验制品并上传到发布桶 → 分配发布号、生成 manifest 并签名 → 写入 `catalog_releases`，提交后客户端可见。
 客户端：启动时和每 6 小时请求一次 `GET /v1/catalog/latest?kinds=…&since=<version>` → 获取到新版本时从 CDN 下载 → 校验签名 → 替换本地缓存。
 
 
