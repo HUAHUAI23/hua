@@ -10,7 +10,7 @@ import { sql } from 'drizzle-orm'
 import type { Order } from '../contracts/commerce.ts'
 import type { CloudDatabase } from '../db/client.ts'
 import { OpsError, type OpsTransaction } from '../ops/commands.ts'
-import { PaymentGatewayError, type PaymentProvider } from './gateway.ts'
+import { PaymentGatewayError, type PaymentProvider, type TradeState } from './gateway.ts'
 import type { PaymentMethods } from './methods.ts'
 
 type Reader = Pick<CloudDatabase, 'execute'>
@@ -59,6 +59,12 @@ export interface PaymentView {
   content?: string
 }
 
+/** The buyer's view of a stored payment status. */
+export function paymentStatus(status: string): Order['payment_status'] {
+  if (status === 'creating' || status === 'pending') return 'unpaid'
+  return status === 'succeeded' ? 'paid' : 'closed'
+}
+
 /** `P`, UTC `yyyyMMddHHmmss` and 12 random digits. Sortable and accepted by every provider. */
 export function newTradeNo(now = Date.now()) {
   const stamp = new Date(now).toISOString().replace(/\D/g, '').slice(0, 14)
@@ -72,6 +78,8 @@ export class PaymentCheckouts {
     private readonly methods: Pick<PaymentMethods, 'current' | 'open'>,
     /** Runs in the transaction that ends a payment the provider refused. */
     private readonly refused: (tx: OpsTransaction, subject: PaymentSubject, subjectId: string) => Promise<void>,
+    /** Applies a trade that a resumed attempt found already paid or closed. */
+    private readonly settle: (paymentId: string, trade: TradeState) => Promise<void>,
   ) {}
 
   /** Insert with the order. The returned attempt already holds the lease. Start it after commit. */
@@ -111,8 +119,10 @@ export class PaymentCheckouts {
     let submitted = false
     try {
       const session = await this.methods.open(this.db, attempt.method_id)
-      // The settlement handler owns every outcome other than waiting.
-      if (resumed && (await session.query(attempt.trade_no)).state !== 'waiting') return await this.#release(attempt)
+      if (resumed) {
+        const trade = await session.query(attempt.trade_no)
+        if (trade.state !== 'waiting') return await this.settle(attempt.id, trade)
+      }
       submitted = true
       const { checkout } = await session.create({
         tradeNo: attempt.trade_no, amountMinor: BigInt(attempt.amount_minor), currency: attempt.currency,
@@ -174,10 +184,9 @@ export class PaymentCheckouts {
       FROM payments.payments
       WHERE subject_type IN ('membership_order', 'credit_top_up') AND subject_id IN ${orderIds}`)
     for (const { subject_id, provider, status, content } of rows) {
-      const open = status === 'creating' || status === 'pending'
       views.set(subject_id, {
         provider, creating: status === 'creating',
-        status: open ? 'unpaid' : status === 'succeeded' ? 'paid' : 'closed',
+        status: paymentStatus(status),
         ...(content && { content }),
       })
     }

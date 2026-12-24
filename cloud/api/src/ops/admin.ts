@@ -18,11 +18,11 @@ interface Publish<Input, Output> {
   read(tx: OpsTransaction, ref: string): Promise<Output>
 }
 
-/** A release whose artifact must be stored before its record commits. */
+/** An operation that contacts another service, such as storage or a payment provider, before its result commits. */
 interface StagedPublish<Input, Output> {
   /**
-   * Validate and store the artifact. Runs outside any transaction, and again if a request is retried
-   * before a result commits, so it must be repeatable. Returns the write that records the release.
+   * Runs outside any transaction, and again if a request is retried before a result commits, so it
+   * must be repeatable. Returns the write that records the result.
    */
   prepare(input: Input): Promise<(tx: OpsTransaction) => Promise<string>>
   read(tx: OpsTransaction, ref: string): Promise<Output>
@@ -34,7 +34,7 @@ export interface AdminOperations {
   putProduct: Configure<typeof schemas.PutProduct, typeof schemas.ConfigurationVersion>
   putPricingRule: Configure<typeof schemas.PutPricingRule, typeof schemas.ConfigurationVersion>
   putPaymentMethod: Configure<typeof schemas.PutPaymentMethod, typeof schemas.PaymentMethodStatus>
-  syncPayment: Publish<z.infer<typeof paymentId>, z.infer<typeof schemas.PaymentSync>>
+  syncPayment: StagedPublish<z.infer<typeof paymentId>, z.infer<typeof schemas.PaymentSync>>
   publishCatalog: StagedPublish<z.infer<typeof schemas.PublishCatalog>, z.infer<typeof schemas.CatalogManifest>>
   publishClient: Publish<z.infer<typeof schemas.PublishClient>, z.infer<typeof schemas.ClientRelease>>
 }

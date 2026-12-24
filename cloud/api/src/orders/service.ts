@@ -9,10 +9,11 @@ import { productForOrder } from '../growth/products.ts'
 import { executeOnce, OpsError } from '../ops/commands.ts'
 import { PaymentCheckouts, type PaymentSubject, type PaymentView } from '../payments/checkout.ts'
 import type { PaymentMethods } from '../payments/methods.ts'
+import type { PaymentSettlement } from '../payments/settlement.ts'
 import { utc, type StoredOrder } from './store.ts'
+import { stores } from './subjects.ts'
 
 const DEFAULT_TTL_MS = 15 * 60_000
-const stores = { membership_order: membershipOrders, credit_top_up: topUpOrders }
 const subjects = { membership: 'membership_order', space_addon: 'membership_order', credit_top_up: 'credit_top_up' } as const
 /** Shown in the payer's app. */
 const descriptions = { membership: 'Hua 会员', space_addon: 'Hua 云空间容量包', credit_top_up: 'Hua 额度充值' }
@@ -48,18 +49,23 @@ function view(order: StoredOrder, payment: PaymentView | undefined): Order {
 
 type CreateOrder = z.infer<typeof commerceSchemas.CreateOrder>
 
-/** Creates and reads orders. Settlement, cancellation and expiry belong to the payment transaction. */
+/** Creates and reads orders. `PaymentSettlement` decides whether they are paid or closed. */
 export class Orders {
   readonly #db: CloudDatabase
   readonly #methods: Pick<PaymentMethods, 'current' | 'open'>
   readonly #payments: PaymentCheckouts
   readonly #ttlMs: number
 
-  constructor(db: CloudDatabase, methods: Pick<PaymentMethods, 'current' | 'open'>, { ttlMs = DEFAULT_TTL_MS } = {}) {
+  constructor(
+    db: CloudDatabase, methods: Pick<PaymentMethods, 'current' | 'open'>, settlement: Pick<PaymentSettlement, 'apply'>,
+    { ttlMs = DEFAULT_TTL_MS } = {},
+  ) {
     if (!Number.isSafeInteger(ttlMs) || ttlMs <= 0) throw new RangeError('ttlMs must be a positive safe integer')
     this.#db = db
     this.#methods = methods
-    this.#payments = new PaymentCheckouts(db, methods, (tx, subject, id) => stores[subject].close(tx, id))
+    this.#payments = new PaymentCheckouts(
+      db, methods, (tx, subject, id) => stores[subject].close(tx, id), (id, trade) => settlement.apply(id, trade, 'request'),
+    )
     this.#ttlMs = ttlMs
   }
 

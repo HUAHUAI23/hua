@@ -74,6 +74,21 @@ export function orderStore(table: SQL) {
         ORDER BY created_at DESC, id DESC LIMIT ${limit}`)
     },
 
+    /** Returns the confirmed product, or undefined when no unpaid order matches the payment. */
+    async pay(tx: OpsTransaction, { id, accountId, amountMinor }: Pick<StoredOrder, 'id' | 'amountMinor'> & { accountId: string }) {
+      const [order] = await tx.execute<{ snapshot: unknown }>(sql`
+        UPDATE ${table} SET status = 'paid'
+        WHERE id = ${id} AND account_id = ${accountId} AND amount_minor = ${amountMinor}
+          AND status IN ('pending', 'cancel_requested')
+        RETURNING snapshot`)
+      return order && plan.parse(order.snapshot)
+    },
+
+    /** Call in the transaction that granted the product. */
+    async markGranted(tx: OpsTransaction, id: string) {
+      await tx.execute(sql`UPDATE ${table} SET grant_status = 'granted' WHERE id = ${id} AND status = 'paid'`)
+    },
+
     /** Call only once the trade can no longer be paid. */
     async close(tx: OpsTransaction, id: string) {
       await tx.execute(sql`

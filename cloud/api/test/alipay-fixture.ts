@@ -19,7 +19,7 @@ export const credential = {
 }
 export const merchant_id = '2088000000000001'
 
-interface Call { url: string; method: string; biz: Record<string, unknown>; params: Record<string, string> }
+export interface Call { url: string; method: string; biz: Record<string, unknown>; params: Record<string, string> }
 
 /** Checks the request signature and signs the raw response node, keeping a space that reserialization would drop. */
 export function alipayServer(answer: (call: Call) => Record<string, unknown>, signer: KeyObject | null = alipay.privateKey) {
