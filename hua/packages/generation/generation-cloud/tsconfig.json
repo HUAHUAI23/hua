@@ -1,0 +1,20 @@
+{
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": ["src"],
+  "references": [
+    { "path": "../../../../vendor/cordis" },
+    { "path": "../../account/account" },
+    { "path": "../../account/entitlement" },
+    { "path": "../../connections/connections" },
+    { "path": "../../foundation/contracts" },
+    { "path": "../../foundation/ids" },
+    { "path": "../../provider-callers/provider-callers" },
+    { "path": "../generation" },
+    { "path": "../generation-route" },
+    { "path": "../gen-tasks" }
+  ]
+}

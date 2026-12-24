@@ -1692,6 +1692,9 @@ importers:
       '@hua/account':
         specifier: workspace:~
         version: link:../account
+      '@hua/contracts':
+        specifier: workspace:~
+        version: link:../../foundation/contracts
       '@hua/db':
         specifier: workspace:~
         version: link:../../foundation/db
@@ -4395,6 +4398,42 @@ importers:
         specifier: 4.6.6
         version: 4.6.6
 
+  hua/packages/generation/generation-cloud:
+    dependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+      '@hua/account':
+        specifier: workspace:~
+        version: link:../../account/account
+      '@hua/connections':
+        specifier: workspace:~
+        version: link:../../connections/connections
+      '@hua/contracts':
+        specifier: workspace:~
+        version: link:../../foundation/contracts
+      '@hua/entitlement':
+        specifier: workspace:~
+        version: link:../../account/entitlement
+      '@hua/gen-tasks':
+        specifier: workspace:~
+        version: link:../gen-tasks
+      '@hua/generation':
+        specifier: workspace:~
+        version: link:../generation
+      '@hua/generation-route':
+        specifier: workspace:~
+        version: link:../generation-route
+      '@hua/ids':
+        specifier: workspace:~
+        version: link:../../foundation/ids
+      '@hua/provider-callers':
+        specifier: workspace:~
+        version: link:../../provider-callers/provider-callers
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
+
   hua/packages/generation/generation-google-genai:
     dependencies:
       '@deepseek-ai/cordis':
@@ -4471,6 +4510,9 @@ importers:
       '@deepseek-ai/dsh-credentials':
         specifier: workspace:^
         version: link:../../../../packages/credentials/credentials
+      '@hua/account':
+        specifier: workspace:~
+        version: link:../../account/account
       '@hua/connections':
         specifier: workspace:~
         version: link:../../connections/connections
@@ -4552,6 +4594,36 @@ importers:
       '@deepseek-ai/dsh-agent-loop-testkit':
         specifier: workspace:^
         version: link:../../../../packages/test-support/agent-loop-testkit
+
+  hua/packages/llm/llm-cloud:
+    dependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-brand':
+        specifier: workspace:*
+        version: link:../../../../packages/util/brand
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:*
+        version: link:../../../../packages/llm/llm
+      '@hua/account':
+        specifier: workspace:~
+        version: link:../../account/account
+      '@hua/connections':
+        specifier: workspace:~
+        version: link:../../connections/connections
+      '@hua/contracts':
+        specifier: workspace:~
+        version: link:../../foundation/contracts
+      '@hua/entitlement':
+        specifier: workspace:~
+        version: link:../../account/entitlement
+      '@hua/ids':
+        specifier: workspace:~
+        version: link:../../foundation/ids
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
 
   hua/packages/media/attachments-media:
     dependencies:

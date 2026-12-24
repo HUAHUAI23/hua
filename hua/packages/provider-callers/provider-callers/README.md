@@ -2,7 +2,7 @@
 
 本包定义桌面 Host 与云端网关共享的运行时中立厂商 caller 契约与实现。caller 接收 `ProviderCallContext`，通过调用方注入的 Fetch 兼容 `HttpTransport` 发起请求，输入媒体通过可选 `resolveMedia` 回调解析为 HTTPS 或 data URL，不依赖 Node 或 Bun 专有 API。
 
-- 核心契约：`ApiFormat`、`HttpTransport`、`ProviderCallContext`、`ProviderTask`、`ProviderStart`、`ProviderPoll`、`ModelCaller`。
+- 核心契约：`ApiFormat`、`HttpTransport`、`ProviderCallContext`（支持固化的 `cloudAccountId` 与 `cloudEnvironment`）、`ProviderTask`、`ProviderStart`、`ProviderPoll`（含 `cancelled` 终态、`cancelPending` 与 `reconciling` 标记，不把已取消当作生成失败）、`ProviderOutput`（含 `slot` 与 `sha256` 校验摘要）、`ModelCaller`。
 - 错误归一：`ProviderCallerError` 将配置校验、连接缺失、不支持参数、4xx 永久错误、408/429/5xx 可重试错误统一归一为 `HUA_GEN_*`，取消传播标准 `AbortError`，不泄漏密钥或上游原文。
 - 火山 Ark Seedream 图片 caller：`createVolcengineArkSeedreamProCaller`（`doubao-seedream-5-0-pro-260628`）、`createVolcengineArkSeedream55Caller`（`doubao-seedream-5-5-261028`）与 `createVolcengineArkSeedreamCallers`，覆盖文生图、图生图、透明背景编辑与图层拆分。包内不含认证凭据读取与重试调度策略。
 - Ark 的图片返回、视频提交与轮询都用结构化错误码区分内容拒绝（`HUA_GEN_CONTENT_REJECTED`）和真人素材拒绝（`HUA_GEN_REAL_PERSON_REJECTED`）。任务和画布仅接收稳定类别。普通失败仍允许在节点上重试。

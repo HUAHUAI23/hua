@@ -9,8 +9,39 @@ import type {} from '@hua/db'
 export type { AccountErrorCode, AccountPhase, AccountSnapshot } from './types.ts'
 import { decodeRecord, sameIdentity, validId, type RefreshRecord, type SavedIdentity } from './record.ts'
 import type { AccountSnapshot } from './types.ts'
-import { AccountError, CloudSession, cloudPaths, type AccountBinding, type CloudAccess, type CloudOperation } from './access.ts'
-export { AccountError, createFakeCloudAccess, type AccountBinding, type CloudAccess, type CloudOperation } from './access.ts'
+import {
+  AccountError,
+  CloudSession,
+  cloudPaths,
+  resolveCloudOperation,
+  resolvePublicCloudOperation,
+  type AccountBinding,
+  type CloudAccess,
+  type CloudOperation,
+  type PublicCloudOperation,
+  type ResolvedCloudOperation,
+} from './access.ts'
+export {
+  AccountError,
+  CloudHttpError,
+  createFakeCloudAccess,
+  readCloudHttpError,
+  resolveCloudOperation,
+  resolvePublicCloudOperation,
+  type AccountBinding,
+  type CloudAccess,
+  type CloudCatalogKind,
+  type CloudChatMessagePayload,
+  type CloudChatRequestBody,
+  type CloudErrorDetails,
+  type CloudMediaInputRequestBody,
+  type CloudMediaTaskRequestBody,
+  type CloudOperation,
+  type CloudOrderStatusFilter,
+  type CloudPaymentMethod,
+  type PublicCloudOperation,
+  type ResolvedCloudOperation,
+} from './access.ts'
 
 interface AccessToken { readonly value: string; readonly refreshAt: number; readonly expiresAt: number }
 interface AccountTokens { readonly access: AccessToken; readonly refresh_token: string }
@@ -28,15 +59,17 @@ export interface AccountPlatform {
   waitForAuthorization(attemptId: string, expiresAt: number, signal: AbortSignal): Promise<string>
 }
 
-/** Cloud API location and Host request timing. */
+/** Cloud API, AI Gateway location and Host request timing. */
 export interface Config {
   readonly apiBaseUrl: string
+  readonly gatewayBaseUrl: string
   readonly requestTimeoutMs: number
   /** Refresh at most this many milliseconds early, capped at 10% of the token lifetime. */
   readonly refreshLeadMs: number
 }
 export const Config = Schema.object({
   apiBaseUrl: Schema.string().default('http://127.0.0.1:3110'),
+  gatewayBaseUrl: Schema.string().default('http://127.0.0.1:3120'),
   requestTimeoutMs: Schema.natural().min(1).max(2_147_483_647).default(10_000),
   refreshLeadMs: Schema.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(30_000),
 })
@@ -57,12 +90,13 @@ declare module '@deepseek-ai/cordis' {
 export class HuaAccountService extends TypertRemoteService implements CloudAccess {
   private readonly platform: AccountPlatform
   private readonly apiBaseUrl: string
+  private readonly gatewayBaseUrl: string
   private readonly environment: string
   private readonly requestTimeoutMs: number
   private readonly refreshLeadMs: number
   private readonly deviceId: string
   private snapshot: AccountSnapshot = { phase: 'loading', user: null, accountId: null, tier: null, login: null, error: null }
-  private readonly cloud = new CloudSession((operation, signal) => this.authorizedRead(cloudPaths[operation.name], signal))
+  private readonly cloud = new CloudSession((operation, signal) => this.authorizedOperation(resolveCloudOperation(operation), signal))
   private accessToken: AccessToken | null = null
   private attempt: { id: string; verifier: string; controller: AbortController; expiresAt: number; completion: Promise<string | undefined> } | null = null
   private readonly listeners = new Set<(snapshot: AccountSnapshot) => void>()
@@ -73,10 +107,13 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
   private revision = 0
 
   constructor(ctx: Context, config: Config, platform: AccountPlatform, deviceId: string) {
+    const apiBaseUrl = validateApiBaseUrl(config.apiBaseUrl)
+    const gatewayBaseUrl = validateBaseUrl(config.gatewayBaseUrl, 'gatewayBaseUrl')
     super(ctx, 'huaAccount', { namespace: 'huaAccount' })
     this.platform = platform
     this.deviceId = deviceId
-    this.apiBaseUrl = validateApiBaseUrl(config.apiBaseUrl)
+    this.apiBaseUrl = apiBaseUrl
+    this.gatewayBaseUrl = gatewayBaseUrl
     this.environment = new URL(this.apiBaseUrl).origin
     this.requestTimeoutMs = config.requestTimeoutMs
     this.refreshLeadMs = config.refreshLeadMs
@@ -105,30 +142,65 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
     return this.cloud.request(binding, operation, signal)
   }
 
-  private async authorizedRead(path: string, signal: AbortSignal): Promise<Response> {
+  /** Host only. Executes a public plans or catalog read without requiring an authenticated binding. */
+  async requestPublic(operation: PublicCloudOperation, signal: AbortSignal): Promise<Response> {
+    signal.throwIfAborted()
+    const resolved = resolvePublicCloudOperation(operation)
+    const active = AbortSignal.any([this.lifecycleAbort.signal, signal])
+    const response = await this.sendOperation(resolved, null, active)
+    active.throwIfAborted()
+    if (response.redirected || [301, 302, 303, 307, 308].includes(response.status)) {
+      throw new AccountError('HUA_ACCOUNT_PROTOCOL_ERROR', 'Unexpected cloud redirect')
+    }
+    return response
+  }
+
+  private async authorizedOperation(resolved: ResolvedCloudOperation, signal: AbortSignal): Promise<Response> {
     if (!this.accessToken) throw new AccountError('HUA_ACCOUNT_NOT_SIGNED_IN', 'Sign in to access the cloud')
     if (this.restoring || Date.now() >= this.accessToken.refreshAt) {
       await this.refreshForRead(signal)
       signal.throwIfAborted()
     }
     const sent = this.accessToken
-    const response = await this.sendRead(path, sent, signal)
+    const response = await this.sendOperation(resolved, sent, signal)
     if (response.status !== 401) return response
     discardUnauthorized(response)
     signal.throwIfAborted()
 
-    // A late 401 for an older token can reuse the completed rotation.
+    // A 401 rejected authentication before admission, so safe replay reuses the original key after one rotation.
     if (this.restoring || this.accessToken === sent) {
       await this.refreshForRead(signal)
       signal.throwIfAborted()
     }
     const replacement = this.accessToken
-    const replay = await this.sendRead(path, replacement, signal)
+    const replay = await this.sendOperation(resolved, replacement, signal)
     if (replay.status !== 401) return replay
     discardUnauthorized(replay)
     signal.throwIfAborted()
     if (this.accessToken === replacement && !this.restoring && !this.attempt) await this.beginSignOut('rejected')
     throw new AccountError('HUA_ACCOUNT_NOT_SIGNED_IN', 'The refreshed account session was rejected')
+  }
+
+  private sendOperation(resolved: ResolvedCloudOperation, token: AccessToken | null, signal: AbortSignal): Promise<Response> {
+    if (token !== null && Date.now() >= token.expiresAt) {
+      throw new AccountError('HUA_ACCOUNT_LOGIN_EXPIRED', 'The access token has expired')
+    }
+    const headers: Record<string, string> = {
+      ...resolved.headers,
+      ...(token === null ? {} : { Authorization: `Bearer ${token.value}` }),
+    }
+    const baseUrl = resolved.service === 'gateway' ? this.gatewayBaseUrl : this.apiBaseUrl
+    return this.send(
+      resolved.path,
+      {
+        method: resolved.method,
+        headers,
+        ...(resolved.body === undefined ? {} : { body: resolved.body }),
+      },
+      signal,
+      baseUrl,
+      resolved.streaming,
+    )
   }
 
   private sendRead(path: string, token: AccessToken, signal: AbortSignal): Promise<Response> {
@@ -525,15 +597,38 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
     }
   }
 
-  private async send(path: string, init: RequestInit, signal?: AbortSignal): Promise<Response> {
+  private async send(
+    path: string,
+    init: RequestInit,
+    signal?: AbortSignal,
+    baseUrl = this.apiBaseUrl,
+    streaming = false,
+  ): Promise<Response> {
     const headers = new Headers(init.headers)
     headers.set('Content-Type', 'application/json')
     headers.set('X-Hua-Device-Id', this.deviceId)
     headers.set('X-Client-Platform', platformName())
     headers.set('X-Client-Version', '0.2.3-alpha.4')
+    if (streaming) {
+      const headerDeadline = new AbortController()
+      const timer = setTimeout(() => { headerDeadline.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')) }, this.requestTimeoutMs)
+      const requestSignal = signal === undefined
+        ? headerDeadline.signal
+        : AbortSignal.any([signal, headerDeadline.signal])
+      try {
+        return await fetch(new URL(path, baseUrl), { ...init, headers, signal: requestSignal, redirect: 'error' })
+      } catch (error) {
+        signal?.throwIfAborted()
+        throw new AccountError('HUA_ACCOUNT_UNAVAILABLE', 'Account service unavailable', {
+          cause: headerDeadline.signal.aborted ? headerDeadline.signal.reason : error,
+        })
+      } finally {
+        clearTimeout(timer)
+      }
+    }
     const timeout = AbortSignal.timeout(this.requestTimeoutMs)
     const requestSignal = signal === undefined ? timeout : AbortSignal.any([signal, timeout])
-    try { return await fetch(new URL(path, this.apiBaseUrl), { ...init, headers, signal: requestSignal, redirect: 'error' }) }
+    try { return await fetch(new URL(path, baseUrl), { ...init, headers, signal: requestSignal, redirect: 'error' }) }
     catch (error) {
       signal?.throwIfAborted()
       throw new AccountError('HUA_ACCOUNT_UNAVAILABLE', 'Account service unavailable', { cause: timeout.aborted ? timeout.reason : error })
@@ -560,11 +655,14 @@ function diagnostic(message: string): void {
   if (process.env.DSH_DESKTOP_HOST_STDERR === '1') process.stderr.write(`hua account: ${message}\n`)
 }
 
-function validateApiBaseUrl(value: string): string {
+function validateBaseUrl(value: string, label: string): string {
   const url = new URL(value)
-  if (url.username || url.password || url.search || url.hash) throw new TypeError('apiBaseUrl must not contain credentials, a query, or a fragment')
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) throw new TypeError('apiBaseUrl must use HTTPS outside loopback development')
+  if (url.username || url.password || url.search || url.hash) throw new TypeError(`${label} must not contain credentials, a query, or a fragment`)
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) throw new TypeError(`${label} must use HTTPS outside loopback development`)
   return url.toString().replace(/\/$/u, '')
+}
+function validateApiBaseUrl(value: string): string {
+  return validateBaseUrl(value, 'apiBaseUrl')
 }
 function parseDeviceAuthorization(value: unknown, apiBaseUrl: string): { device_code: string; user_code: string; verify_url: string; expires_in: number } {
   if (!isRecord(value) || typeof value.device_code !== 'string' || value.device_code.length < 32

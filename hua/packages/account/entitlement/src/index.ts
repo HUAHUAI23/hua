@@ -1,9 +1,58 @@
-/** Host 权益服务定义与可控的内存实现。 */
+/** Host 权益、交易与询价服务定义及可控的内存实现。 */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@hua/db'
-import { emptyEntitlements, type EntitlementView } from './types.ts'
+import {
+  DEFAULT_FAKE_PLANS,
+  FakeCommerceStore,
+  type CloudPriceEstimate,
+  type CloudPriceEstimateRequest,
+  type MembershipAndPlans,
+  type MembershipView,
+  type OrderCheckout,
+  type OrderId,
+  type OrderIntent,
+  type OrderPage,
+  type OrderQuery,
+  type OrderView,
+  type PlanQuery,
+  type PlanView,
+  type TransactionPage,
+  type TransactionView,
+  type UsageQuery,
+} from './commerce.ts'
+import { emptyEntitlements, type CloudBillingChangedEvent, type EntitlementBalance, type EntitlementView } from './types.ts'
 
-export { emptyEntitlements, type EntitlementView } from './types.ts'
+export {
+  DEFAULT_FAKE_PLANS,
+  type CloudPriceEstimate,
+  type CloudPriceEstimateItem,
+  type CloudPriceEstimateRequest,
+  type KnownOrderStatus,
+  type MembershipAddonView,
+  type MembershipAndPlans,
+  type MembershipView,
+  type OrderCheckout,
+  type OrderGrantStatus,
+  type OrderId,
+  type OrderIntent,
+  type OrderPage,
+  type OrderPaymentStatus,
+  type OrderQrCode,
+  type OrderQuery,
+  type OrderStatus,
+  type OrderView,
+  type PaymentMethodId,
+  type PlanQuery,
+  type PlanQuotasView,
+  type PlanView,
+  type PricingMetric,
+  type TransactionPage,
+  type TransactionType,
+  type TransactionView,
+  type UsageMeasurement,
+  type UsageQuery,
+} from './commerce.ts'
+export { emptyEntitlements, type CloudBillingChangedEvent, type EntitlementBalance, type EntitlementView } from './types.ts'
 export { EntitlementCache, type EntitlementCacheOptions } from './cache.ts'
 export {
   CATALOG_KINDS,
@@ -22,7 +71,7 @@ export type { EntitlementKeys } from './token.ts'
 /** 由 Host 白名单指定的本地订阅功能名。基础能力不需要查询权限。 */
 export type LocalFeature = string
 
-/** 只读权益与余额。余额只供展示，云端调用仍须由服务端授权。 */
+/** Host 权益、余额、会员商品、应用内扫码订单、账务流水与云端询价服务。 */
 export interface Entitlements {
   /** 同步读取当前状态，不访问网络。 */
   getState(): EntitlementView
@@ -32,10 +81,36 @@ export interface Entitlements {
   refresh(signal: AbortSignal): Promise<EntitlementView>
   /** 仅允许有效期或宽限期内、同时在本地白名单和订阅功能集中的功能。 */
   allowsLocal(feature: LocalFeature): boolean
+  /** 免费读取可售商品与（已登录时）当前会员加购状态，未登录也可浏览商品价格。 */
+  offers(signal: AbortSignal, query?: PlanQuery): Promise<MembershipAndPlans>
+  /** 在线按 UUIDv7 幂等键创建待付订单或取消未付订单，建单不扣款，取消不退款。 */
+  order(input: OrderIntent, signal: AbortSignal): Promise<OrderView>
+  /** 在线按订单 ID 或状态分页查询当前账号订单，返回不含支付链接的脱敏视图。 */
+  orders(query: OrderQuery, signal: AbortSignal): Promise<OrderPage>
+  /** 在线按本人订单 ID 复核金额与有效期并返回仅驻留内存的收款二维码；打开二维码本身不授予权益。 */
+  checkout(id: OrderId, signal: AbortSignal): Promise<OrderCheckout>
+  /** 在线按时间、模型、类型分页查询当前账号服务端账务流水。 */
+  transactions(query: UsageQuery, signal: AbortSignal): Promise<TransactionPage>
+  /** 在线按模型、类型与预计用量免费询价，返回分项、总额、价格版本与截止时间。 */
+  estimate(input: CloudPriceEstimateRequest, signal: AbortSignal): Promise<CloudPriceEstimate>
 }
 
 declare module '@deepseek-ai/cordis' {
   interface Context { entitlements: Entitlements }
+  interface Events {
+    /**
+     * 权益状态、余额或失效状态发生变化。
+     * @mode emit
+     * @param view 已脱敏的最新权益快照。
+     */
+    'hua/entitlement/changed'(view: EntitlementView): void
+    /**
+     * 云端账务变化通知，触发当前账号合并刷新余额。
+     * @mode emit
+     * @param event 操作类型、业务引用与冻结或结算状态。
+     */
+    'hua/cloud/billing-changed'(event: CloudBillingChangedEvent): void
+  }
 }
 
 /** 仅接受已脱敏的测试数据，不读取凭据、磁盘或网络。 */
@@ -43,21 +118,65 @@ export interface FakeEntitlementOptions {
   readonly localFeatures?: readonly LocalFeature[]
   readonly now?: () => number
   readonly refresh?: (signal: AbortSignal) => Promise<EntitlementView>
+  readonly plans?: readonly PlanView[]
+  readonly signedIn?: boolean
 }
 
 /** 每个实例表示一个账号的视图。切换账号时用 publish 替换旧快照或用 clear 清空。 */
 export class FakeEntitlements implements Entitlements {
   private snapshot = emptyEntitlements
+  private signedIn: boolean
   private readonly listeners = new Set<() => void>()
   private readonly localFeatures: ReadonlySet<LocalFeature>
   private readonly now: () => number
   private readonly read: FakeEntitlementOptions['refresh']
+  private readonly commerce: FakeCommerceStore
   private pending: { result: Promise<EntitlementView>; controller: AbortController; readers: number } | null = null
 
   constructor(options: FakeEntitlementOptions = {}) {
     this.localFeatures = new Set(options.localFeatures)
     this.now = options.now ?? Date.now
     this.read = options.refresh
+    this.signedIn = options.signedIn ?? false
+    this.commerce = new FakeCommerceStore(
+      this.now,
+      () => !this.snapshot.offline,
+      () => this.signedIn,
+      (plan, _order, transaction) => {
+        const now = this.now()
+        const current = this.snapshot
+        const nextBalance: EntitlementBalance = {
+          total: transaction.balanceAfter,
+          held: current.balance?.held ?? '0',
+          available: transaction.balanceAfter,
+          usedThisMonth: current.balance?.usedThisMonth ?? '0',
+          asOf: now,
+        }
+        if (plan.kind === 'membership') {
+          this.publish({
+            state: 'valid',
+            refreshing: false,
+            offline: false,
+            plan: plan.tier,
+            features: plan.features,
+            quotas: plan.quotas,
+            expiresAt: now + 86_400_000,
+            graceUntil: now + 8 * 86_400_000,
+            balance: nextBalance,
+            balanceStale: false,
+            error: null,
+          })
+        } else {
+          this.publish({
+            ...current,
+            balance: nextBalance,
+            balanceStale: false,
+            error: null,
+          })
+        }
+      },
+      options.plans ?? DEFAULT_FAKE_PLANS,
+    )
   }
 
   getState(): EntitlementView {
@@ -137,8 +256,71 @@ export class FakeEntitlements implements Entitlements {
     }
   }
 
-  /** 发布一次完整快照，使已在途的旧结果失效。 */
+  offers(signal: AbortSignal, query?: PlanQuery): Promise<MembershipAndPlans> {
+    return this.commerce.offers(signal, query)
+  }
+
+  order(input: OrderIntent, signal: AbortSignal): Promise<OrderView> {
+    return this.commerce.order(input, signal)
+  }
+
+  orders(query: OrderQuery, signal: AbortSignal): Promise<OrderPage> {
+    return this.commerce.orders(query, signal)
+  }
+
+  checkout(id: OrderId, signal: AbortSignal): Promise<OrderCheckout> {
+    return this.commerce.checkout(id, signal)
+  }
+
+  transactions(query: UsageQuery, signal: AbortSignal): Promise<TransactionPage> {
+    return this.commerce.transactions(query, signal)
+  }
+
+  estimate(input: CloudPriceEstimateRequest, signal: AbortSignal): Promise<CloudPriceEstimate> {
+    return this.commerce.estimate(input, signal)
+  }
+
+  /** 显式切换 fake 的登录态，不清理既有商品目录。 */
+  setSignedIn(signedIn: boolean): void {
+    this.signedIn = signedIn
+  }
+
+  /** 替换公开可售商品目录。 */
+  setPlans(plans: readonly PlanView[]): void {
+    this.commerce.setPlans(plans)
+  }
+
+  /** 设置当前账号的会员信息。 */
+  setMembership(membership: MembershipView | null): void {
+    this.signedIn = true
+    this.commerce.setMembership(membership)
+  }
+
+  /** 预置当前账号的账务流水。 */
+  seedTransactions(entries: readonly TransactionView[]): void {
+    this.commerce.seedTransactions(entries)
+  }
+
+  /** 设置 fake 的询价版本与单位价格。 */
+  setPriceRule(options: { readonly priceVersion: string; readonly unitPrice: bigint }): void {
+    this.commerce.setPriceRule(options)
+  }
+
+  /** 使指定订单的收款二维码立即过期。 */
+  expireOrderQr(orderId: OrderId): void {
+    this.commerce.expireOrderQr(orderId)
+  }
+
+  /** 模拟服务端收款并发放权益或充值额度。 */
+  grantOrder(orderId: OrderId, balanceAfter?: string): OrderView {
+    return this.commerce.grantOrder(orderId, balanceAfter)
+  }
+
+  /** 发布一次完整快照，使已在途的旧结果失效。非 empty 快照默认视为已绑定账号。 */
   publish(view: EntitlementView): void {
+    if (view !== emptyEntitlements && view.state !== 'empty') {
+      this.signedIn = true
+    }
     const previous = this.pending
     this.pending = null
     this.snapshot = Object.freeze({
@@ -151,8 +333,12 @@ export class FakeEntitlements implements Entitlements {
     for (const wake of this.listeners) wake()
   }
 
-  /** 模拟退出或撤销。 */
-  clear(): void { this.publish(emptyEntitlements) }
+  /** 模拟退出或撤销，同时清空该账号的内存订单、幂等记录与流水。 */
+  clear(): void {
+    this.commerce.clearAccountState()
+    this.publish(emptyEntitlements)
+    this.signedIn = false
+  }
 }
 
 /** Host 权益插件，仅持有本机缓存。 */

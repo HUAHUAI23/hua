@@ -56,6 +56,10 @@ export interface ProviderCallContext {
   readonly providerTaskId?: string
   readonly signal?: AbortSignal
   readonly headers?: Readonly<Record<string, string>>
+  /** Pinned cloud account identity persisted with the task, when `source === 'cloud'`. */
+  readonly cloudAccountId?: string
+  /** Pinned cloud environment origin persisted with the task, when `source === 'cloud'`. */
+  readonly cloudEnvironment?: string
   /** Optional host/gateway callback for resolving input media objects into HTTPS or data URLs. */
   readonly resolveMedia?: ProviderMediaResolver
 }
@@ -64,32 +68,44 @@ export interface ProviderCallContext {
 export interface ProviderOutput {
   readonly url?: string
   readonly mediaObjectId?: string
+  /** Logical output slot identifier persisted with the task result. */
+  readonly slot?: string
+  /** Lowercase hex SHA-256 digest verified before importing into local media storage. */
+  readonly sha256?: string
   /** Expiration of the download URL in Unix milliseconds. */
   readonly expiresAt?: number
   readonly bytes?: number
   readonly mimeType?: string
 }
 
-/** Result returned after a provider start request. */
+/** Result returned after a provider start request or read-only token lookup. */
 export interface ProviderStart {
   /** Minimum delay before the next poll, in milliseconds. */
   readonly retryAfterMs?: number
-  readonly status: 'succeeded' | 'running'
+  readonly status: 'succeeded' | 'running' | 'failed' | 'cancelled'
   readonly providerTaskId?: string
   readonly outputs?: readonly ProviderOutput[]
   readonly usage?: Readonly<Record<string, number>>
+  readonly errorCode?: string
+  readonly errorMessage?: string
+  /** True when the gateway is reconciling billing or upstream outcome in the background. */
+  readonly reconciling?: boolean
 }
 
 /** Result returned by an asynchronous provider poll. */
 export interface ProviderPoll {
   /** Minimum delay before the next poll, in milliseconds. */
   readonly retryAfterMs?: number
-  readonly status: 'queued' | 'running' | 'succeeded' | 'failed'
+  readonly status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
   readonly providerTaskId: string
   readonly outputs?: readonly ProviderOutput[]
   readonly usage?: Readonly<Record<string, number>>
   readonly errorCode?: string
   readonly errorMessage?: string
+  /** True when the gateway accepted a cancellation request (202) that is not yet terminal. */
+  readonly cancelPending?: boolean
+  /** True when the gateway is reconciling billing or upstream outcome in the background. */
+  readonly reconciling?: boolean
 }
 
 /** The caller-ready task surface exposed to provider adapters. */

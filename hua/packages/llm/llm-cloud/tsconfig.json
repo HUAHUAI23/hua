@@ -1,0 +1,18 @@
+{
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": ["src"],
+  "references": [
+    { "path": "../../../../vendor/cordis" },
+    { "path": "../../../../packages/util/brand" },
+    { "path": "../../../../packages/llm/llm" },
+    { "path": "../../account/account" },
+    { "path": "../../account/entitlement" },
+    { "path": "../../connections/connections" },
+    { "path": "../../foundation/contracts" },
+    { "path": "../../foundation/ids" }
+  ]
+}

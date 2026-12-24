@@ -6,6 +6,7 @@
  */
 
 export * from './canvas.ts'
+export * from './cloud.ts'
 export * from './ids.ts'
 export * from './insert-plan.ts'
 export * from './plan-graph.ts'
