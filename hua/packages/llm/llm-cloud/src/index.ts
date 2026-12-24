@@ -146,7 +146,7 @@ export class CloudLlmAdapter extends LlmAdapter {
       id: entry.id,
       name: entry.name,
       ...(entry.description === undefined ? {} : { description: entry.description }),
-      inputModalities: entry.supportsImages ? ['text', 'image'] : ['text'],
+      inputModalities: ['text'],
     })))
   }
 
@@ -158,7 +158,7 @@ export class CloudLlmAdapter extends LlmAdapter {
       id: model,
       name: found?.name ?? model,
       ...(found?.description === undefined ? {} : { description: found.description }),
-      inputModalities: found?.supportsImages ? ['text', 'image'] : ['text'],
+      inputModalities: ['text'],
       ...(found?.contextWindow === undefined ? {} : { context: { contextWindow: found.contextWindow } }),
       defaultMaxTokens: found?.defaultMaxTokens ?? DEFAULT_MAX_TOKENS,
     })
@@ -251,11 +251,7 @@ export class CloudLlmAdapter extends LlmAdapter {
     if (this.connections.sourceFor('llm') !== 'cloud' || !allowedModels.includes(options.model)) {
       throw LlmError.fromFailure({ code: 'HUA_GEN_CONNECTION_MISSING', message: 'HUA_GEN_CONNECTION_MISSING' })
     }
-    const idempotencyKey = this.createKey()
-    this.syncTrackedAccount(pinnedBinding)
-    this.lastIdempotencyKey = idempotencyKey
-    this.trackedByKey.set(idempotencyKey, { idempotencyKey, model: options.model })
-
+    // 先完成序列化：内容不受支持时不生成调用键，也不发出付费请求。
     const body: CloudChatRequestBody = {
       model: options.model,
       messages: serializeCloudChatMessages(options.system, options.messages),
@@ -275,6 +271,11 @@ export class CloudLlmAdapter extends LlmAdapter {
             })),
           }),
     }
+
+    const idempotencyKey = this.createKey()
+    this.syncTrackedAccount(pinnedBinding)
+    this.lastIdempotencyKey = idempotencyKey
+    this.trackedByKey.set(idempotencyKey, { idempotencyKey, model: options.model })
 
     let response: Response
     try {

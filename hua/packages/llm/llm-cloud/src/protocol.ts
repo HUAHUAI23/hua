@@ -43,7 +43,6 @@ export interface CloudLlmCatalogModel {
   readonly description?: string
   readonly contextWindow?: number
   readonly defaultMaxTokens?: number
-  readonly supportsImages?: boolean
 }
 
 /** `GET /v1/chat/calls/:key` 解码后的脱敏对话账务回执（不含提示词或回复正文）。 */
@@ -89,6 +88,9 @@ const wireChatCallSchema = z.object({
   error_code: GatewayErrorCodeSchema.optional(),
 })
 
+/** 网关不约束工具增量的字段；部分上游在续片中以空串或 null 表示「本片未提供」。 */
+const providedText = z.string().nullish().transform(value => value || undefined)
+
 const wireChunkSchema = z.object({
   id: z.string().min(1),
   object: z.literal('chat.completion.chunk'),
@@ -101,12 +103,12 @@ const wireChunkSchema = z.object({
       role: z.literal('assistant').optional(),
       content: z.string().nullable().optional(),
       tool_calls: z.array(z.object({
-        index: z.number().int().nonnegative().optional(),
-        id: z.string().min(1).optional(),
+        index: z.number().int().nonnegative().nullish(),
+        id: providedText,
         function: z.object({
-          name: z.string().min(1).optional(),
-          arguments: z.string().optional(),
-        }).optional(),
+          name: providedText,
+          arguments: z.string().nullish(),
+        }).nullish(),
       })).optional(),
     }),
   })),
@@ -161,7 +163,31 @@ export function parseCloudChatCallFromWire(payload: unknown): CloudChatCallSnaps
 }
 
 /**
+ * 提取一条消息可发送的文字。推理、工具调用与工具变更块不属于正文，由各自字段或 `tools` 表达；
+ * 图片、文件等无法发送的内容必须在付费请求发出前报错，不能丢弃。
+ */
+function textParts(content: readonly ContentBlock[], role: string): string[] {
+  const parts: string[] = []
+  for (const block of content) {
+    switch (block.type) {
+      case 'text':
+        parts.push(block.text)
+        break
+      case 'reasoning':
+      case 'tool-call':
+      case 'tool-addition':
+      case 'tool-removal':
+        break
+      default:
+        throw new LlmError(`Hua Cloud chat cannot send ${block.type} content in a ${role} message`, 'UNSUPPORTED_CONTENT')
+    }
+  }
+  return parts
+}
+
+/**
  * 将 harness 会话消息序列转换为网关 `ChatRequest.messages` JSON 载荷。
+ * 图片与文件应已由 `ctx.llm` 投影为文字；仍含此类内容块时抛出 `UNSUPPORTED_CONTENT`。
  * @param system - 可选的顶层 system 提示词。
  * @param messages - 会话消息与单轮用户输入列表。
  * @returns 可直接序列化发送给 `/v1/chat/completions` 的消息数组。
@@ -175,54 +201,31 @@ export function serializeCloudChatMessages(
     out.push({ role: 'system', content: system })
   }
   for (const message of messages) {
-    if (message.role === 'system' || message.role === 'developer') {
-      const text = typeof message.content === 'string'
-        ? message.content
-        : message.content
-            .filter((block): block is Extract<ContentBlock, { type: 'text' }> => block.type === 'text')
-            .map(block => block.text)
-            .join('\n')
-      out.push({ role: message.role, content: text })
-      continue
-    }
-    if (message.role === 'user') {
-      const text = message.content
-        .filter((block): block is Extract<ContentBlock, { type: 'text' }> => block.type === 'text')
-        .map(block => block.text)
-        .join('\n')
-      out.push({ role: 'user', content: text })
-      continue
-    }
-    if (message.role === 'assistant') {
-      const textParts: string[] = []
-      const toolCalls: Readonly<Record<string, unknown>>[] = []
-      for (const block of message.content) {
-        if (block.type === 'text') textParts.push(block.text)
-        if (block.type === 'tool-call') {
-          toolCalls.push({
+    const parts = textParts(message.content, message.role)
+    switch (message.role) {
+      case 'system':
+      case 'developer':
+      case 'user':
+        out.push({ role: message.role, content: parts.join('\n') })
+        break
+      case 'assistant': {
+        const toolCalls = message.content
+          .filter(block => block.type === 'tool-call')
+          .map(block => ({
             id: String(block.id),
             type: 'function',
             function: { name: block.name, arguments: block.arguments },
-          })
-        }
+          }))
+        out.push({
+          role: 'assistant',
+          content: parts.length > 0 ? parts.join('') : null,
+          ...(toolCalls.length === 0 ? {} : { tool_calls: toolCalls }),
+        })
+        break
       }
-      out.push({
-        role: 'assistant',
-        content: textParts.length > 0 ? textParts.join('') : null,
-        ...(toolCalls.length === 0 ? {} : { tool_calls: toolCalls }),
-      })
-      continue
-    }
-    if (message.role === 'tool') {
-      const text = message.content
-        .filter((block): block is Extract<ContentBlock, { type: 'text' }> => block.type === 'text')
-        .map(block => block.text)
-        .join('\n')
-      out.push({
-        role: 'tool',
-        tool_call_id: String(message.toolCallId),
-        content: text,
-      })
+      case 'tool':
+        out.push({ role: 'tool', tool_call_id: String(message.toolCallId), content: parts.join('\n') })
+        break
     }
   }
   return out
@@ -272,7 +275,6 @@ export async function* parseCloudChatSse(
   const toolSlots = new Map<number, ActiveToolSlot>()
   let finishReason: FinishReason | null = null
   let finalUsage: TokenUsage | null = null
-  let sawDone = false
 
   const abortListener = (): void => {
     void reader.cancel(signal?.reason).catch((_cancelFailed: unknown) => {
@@ -301,11 +303,9 @@ export async function* parseCloudChatSse(
     toolSlots.clear()
   }
 
-  const processEventData = function* (data: string): Generator<StreamChunk> {
-    if (data === '[DONE]') {
-      sawDone = true
-      return
-    }
+  /** 处理一帧数据；收到 `[DONE]` 时返回 true。 */
+  const processEventData = function* (data: string): Generator<StreamChunk, boolean> {
+    if (data === '[DONE]') return true
     let parsedJson: unknown
     try {
       parsedJson = JSON.parse(data)
@@ -387,9 +387,18 @@ export async function* parseCloudChatSse(
         ...(cached > 0 ? { cacheReadTokens: cached } : {}),
       }
     }
+    return false
+  }
+
+  const completeStream = function* (): Generator<StreamChunk> {
+    if (finishReason === null) raiseGatewayFailure('HUA_GW_OUTCOME_UNKNOWN', callId)
+    yield* closeOpenBlocks()
+    if (finalUsage !== null) yield { type: 'usage', usage: finalUsage }
+    yield { type: 'finish', reason: finishReason }
   }
 
   try {
+    let sawDone = false
     while (!sawDone) {
       signal?.throwIfAborted()
       const { value, done } = await reader.read()
@@ -410,7 +419,7 @@ export async function* parseCloudChatSse(
           }
         }
         if (dataLines.length > 0) {
-          yield* processEventData(dataLines.join('\n'))
+          sawDone = yield* processEventData(dataLines.join('\n'))
           if (sawDone) break
         }
         boundary = buffer.indexOf('\n\n')
@@ -421,16 +430,10 @@ export async function* parseCloudChatSse(
         .split(/\r?\n/)
         .filter(line => line.startsWith('data:'))
         .map(line => line.slice(5).trimStart())
-      if (dataLines.length > 0) yield* processEventData(dataLines.join('\n'))
+      if (dataLines.length > 0) sawDone = yield* processEventData(dataLines.join('\n'))
     }
-    if (!sawDone || finishReason === null) {
-      raiseGatewayFailure('HUA_GW_OUTCOME_UNKNOWN', callId)
-    }
-    yield* closeOpenBlocks()
-    if (finalUsage !== null) {
-      yield { type: 'usage', usage: finalUsage }
-    }
-    yield { type: 'finish', reason: finishReason }
+    if (!sawDone) raiseGatewayFailure('HUA_GW_OUTCOME_UNKNOWN', callId)
+    yield* completeStream()
   } finally {
     signal?.removeEventListener('abort', abortListener)
     reader.releaseLock()
@@ -521,7 +524,11 @@ export class FakeCloudChatGateway {
   }
 
   /** 作为 `createFakeCloudAccess` 的响应器处理 `streamChat` 与 `getChatCall` 操作。 */
-  async respond(binding: Pick<AccountBinding, 'accountId'>, operation: CloudOperation, signal: AbortSignal): Promise<Response> {
+  respond(binding: Pick<AccountBinding, 'accountId'>, operation: CloudOperation, signal: AbortSignal): Promise<Response> {
+    return new Promise(resolve => { resolve(this.handle(binding, operation, signal)) })
+  }
+
+  private handle(binding: Pick<AccountBinding, 'accountId'>, operation: CloudOperation, signal: AbortSignal): Response {
     signal.throwIfAborted()
     const accountId = String(binding.accountId)
     if (operation.name === 'getChatCall') {

@@ -1,10 +1,20 @@
-import type { StreamChunk } from '@deepseek-ai/dsh-llm'
+import { Context } from '@deepseek-ai/cordis'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import LlmRuntime, {
+  createUserMessage,
+  type ImageBlock,
+  type MessageId,
+  type RequestMessage,
+  type StreamChunk,
+  type ToolCallId,
+} from '@deepseek-ai/dsh-llm'
 import type { CloudBillingChangedEvent } from '@hua/entitlement'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   createFakeCloudLlmSetup,
   HUA_CLOUD_LLM_PROVIDER,
   NO_PAID_CALL_RETRY_POLICY,
+  parseCloudChatSse,
 } from '../src/index.ts'
 
 async function collectChunks(stream: AsyncIterable<StreamChunk>): Promise<StreamChunk[]> {
@@ -15,11 +25,110 @@ async function collectChunks(stream: AsyncIterable<StreamChunk>): Promise<Stream
   return chunks
 }
 
+const image: ImageBlock = {
+  type: 'image',
+  attachment: {
+    attachmentId: brandString<ImageBlock['attachment']['attachmentId']>(`sha256:${'a'.repeat(64)}`),
+    mediaType: 'image/png',
+    bytes: 3,
+    width: 1,
+    height: 1,
+  },
+}
+
+function sseOf(...frames: readonly object[]): ReadableStream<Uint8Array> {
+  const base = { id: 'call-1', object: 'chat.completion.chunk', created: 1, model: 'hua-chat-v1' }
+  const text = frames.map(frame => `data: ${JSON.stringify({ ...base, ...frame })}\n\n`).join('')
+  return new Blob([`${text}data: [DONE]\n\n`]).stream()
+}
+
+describe('image input', () => {
+  it('lets ctx.llm replace images with text before the paid request is sent', async () => {
+    const { account, gateway, adapter } = createFakeCloudLlmSetup()
+    account.bind({ userId: 'user-1', accountId: 'account-1', environment: 'https://api.hua.example.test' })
+    const request = vi.spyOn(account, 'request')
+    const ctx = new Context()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    await ctx.plugin(LlmRuntime)
+    ctx.llm.registerAdapter([HUA_CLOUD_LLM_PROVIDER], adapter)
+
+    const chunks = await collectChunks(ctx.llm.stream({
+      provider: HUA_CLOUD_LLM_PROVIDER,
+      model: 'hua-chat-v1',
+      messages: [createUserMessage({
+        content: [{ type: 'text', text: '看图' }, image],
+        source: { kind: 'user' },
+      })],
+    }))
+
+    expect(chunks.at(-1)).toEqual({ type: 'finish', reason: { kind: 'stop' } })
+    expect(gateway.reservationCount).toBe(1)
+    expect(request.mock.calls[0]?.[1]).toMatchObject({
+      name: 'streamChat',
+      body: { messages: [{ role: 'user', content: expect.stringMatching(/^看图\n\[image omitted/u) as string }] },
+    })
+  })
+
+  const unprojected: { role: string; message: RequestMessage }[] = [
+    { role: 'user', message: { role: 'user', content: [{ type: 'text', text: '看图' }, image] } },
+    {
+      role: 'tool',
+      message: {
+        id: brandString<MessageId>('message-1'),
+        role: 'tool',
+        toolCallId: brandString<ToolCallId>('call-1'),
+        source: { kind: 'tool', callId: brandString<ToolCallId>('call-1') },
+        content: [{ type: 'text', text: '截图' }, image],
+      },
+    },
+  ]
+  it.each(unprojected)('rejects an unprojected image in a $role message without a call key or a charge', async ({ message }) => {
+    const { account, gateway, adapter } = createFakeCloudLlmSetup()
+    account.bind({ userId: 'user-1', accountId: 'account-1', environment: 'https://api.hua.example.test' })
+
+    await expect(collectChunks(adapter.stream({
+      provider: HUA_CLOUD_LLM_PROVIDER,
+      model: 'hua-chat-v1',
+      messages: [message],
+    }))).rejects.toMatchObject({ code: 'UNSUPPORTED_CONTENT' })
+    expect(gateway.reservationCount).toBe(0)
+    expect(adapter.latestCallKey()).toBeNull()
+  })
+})
+
+describe('tool-call continuation deltas', () => {
+  it.each([
+    { label: 'an empty id', id: '', fn: {} },
+    { label: 'an empty name', fn: { name: '' } },
+    { label: 'a null name', fn: { name: null } },
+    { label: 'a null id', id: null, fn: {} },
+  ])('keeps the first id and name when a continuation has $label', async ({ id, fn }) => {
+    const toolFrame = (call: object) => ({
+      choices: [{ index: 0, finish_reason: null, delta: { tool_calls: [{ index: 0, ...call }] } }],
+    })
+    const chunks = await collectChunks(parseCloudChatSse(sseOf(
+      toolFrame({ id: 'call_canvas_1', type: 'function', function: { name: 'canvas_read', arguments: '{"canvas' } }),
+      toolFrame({ ...(id === undefined ? {} : { id }), function: { ...fn, arguments: 'Id":"c-1"}' } }),
+      { choices: [{ index: 0, finish_reason: 'tool_calls', delta: {} }] },
+    ), undefined))
+
+    expect(chunks).toContainEqual({
+      type: 'tool-call-delta', index: 0, id: 'call_canvas_1', argumentsDelta: 'Id":"c-1"}',
+    })
+    expect(chunks.at(-2)).toEqual({
+      type: 'block-end',
+      index: 0,
+      block: { type: 'tool-call', id: 'call_canvas_1', name: 'canvas_read', arguments: '{"canvasId":"c-1"}' },
+    })
+    expect(chunks.at(-1)).toEqual({ type: 'finish', reason: { kind: 'tool-calls' } })
+  })
+})
+
 describe('@hua/llm-cloud contract and FakeCloudChatGateway', () => {
   it('disables outer paid-call retries, advertises catalog models and parses split-packet SSE with tool-call deltas and usage', async () => {
     const billingEvents: CloudBillingChangedEvent[] = []
     const { account, gateway, adapter } = createFakeCloudLlmSetup({
-      models: [{ id: 'hua-chat-v1', name: 'Hua Chat v1', contextWindow: 64_000, supportsImages: true }],
+      models: [{ id: 'hua-chat-v1', name: 'Hua Chat v1', contextWindow: 64_000 }],
       onBillingChanged: event => { billingEvents.push(event) },
     })
     account.bind({ userId: 'user-1', accountId: 'account-1', environment: 'https://api.hua.example.test' })
@@ -32,7 +141,7 @@ describe('@hua/llm-cloud contract and FakeCloudChatGateway', () => {
       provider: 'hua-cloud',
       id: 'hua-chat-v1',
       name: 'Hua Chat v1',
-      inputModalities: ['text', 'image'],
+      inputModalities: ['text'],
     }])
 
     gateway.scenario = {
