@@ -3,12 +3,14 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, type Locator, type Page } from 'playwright/test'
+import { expectDecoded } from '../helpers/media.ts'
 import { assertShotContinuity, expectedVersionReply } from '../helpers/three-shot.ts'
 import { withApp } from '../fixtures.ts'
 import {
   THREE_SHOT_PROMPTS,
   createThreeShotLlmServer,
 } from '../fixtures/index.ts'
+import { SAMPLE_SHOT_METADATA } from '../fixtures/three-shot-media.ts'
 
 test.describe('「三镜头短片」M2 主流程端到端自动化（不登录、纯 BYOK）', () => {
   test('完整闭环：文案→资产抽取→审批拒绝与同意→分镜编辑→三镜头首帧→三段视频尾帧接续→重启恢复→版本替换感知', async () => {
@@ -206,11 +208,44 @@ test.describe('「三镜头短片」M2 主流程端到端自动化（不登录�
 
         // ── 步骤 8：人在画布上替换第 2 镜生效版本，Agent 通过事实注入感知 ──
         await pageAfterRestart.getByRole('button', { name: /^(Fit view|适应视图)$/ }).click()
-        const recoveredShot2VideoNode = await app.waitForNode('镜头二视频')
-        const shot2Title = recoveredShot2VideoNode.getByText('镜头二视频', { exact: true })
-        await shot2Title.click()
+        // 第三镜卡片的接续标签也含「镜头二视频」，按节点 ID 定位。
+        const nodeById = (id: string) => pageAfterRestart.locator(`.react-flow__node[data-id="${id}"]`)
+        const shot1VideoCard = nodeById(videoChain.shot1VideoId)
+        const recoveredShot2VideoNode = nodeById(videoChain.shot2VideoId)
+
+        // 适应视图后三张卡片都在视口内：封面和接续尾帧经 FFmpeg 派生后应能解码。
+        for (const [card, title] of [
+          [shot1VideoCard, '镜头一视频'],
+          [recoveredShot2VideoNode, '镜头二视频'],
+          [recoveredShot3VideoNode, '镜头三视频'],
+        ] as const) {
+          await expectDecoded(card.getByRole('img', { name: title, exact: true }), 'poster', SAMPLE_SHOT_METADATA.width)
+        }
+        for (const card of [recoveredShot2VideoNode, recoveredShot3VideoNode]) {
+          const continuation = card.getByTestId('video-continuation-preview')
+          await expectDecoded(continuation.locator('img'), 'tail_frame', SAMPLE_SHOT_METADATA.width)
+          await expect(continuation).toHaveAttribute('data-continuation-state', 'ready')
+        }
+        await pageAfterRestart.screenshot({ path: test.info().outputPath('three-shot-step8-covers.png') })
+
+        // 节点标题在指针悬停时显示；检查器打开后会盖住节点，所以先检查标题。
+        await recoveredShot2VideoNode.hover()
+        await expect(recoveredShot2VideoNode.locator('article > header')).toHaveCSS('opacity', '1')
+        await expect(recoveredShot2VideoNode.locator('article > header strong')).toHaveText('镜头二视频')
+
+        // 已完成节点与 mina 一致：点击画面选中，不打开查看器。
         const inspector = pageAfterRestart.getByTestId('generation-composer')
-        await expect(inspector).toBeVisible()
+        await selectByPicture(await app.waitForNode('镜头一首帧'), inspector, '镜头一首帧')
+        await expect(pageAfterRestart.getByRole('dialog')).toHaveCount(0)
+
+        // 检查器会遮住相邻镜头，先在适应视图的留白处取消选中。
+        const switchInspector = async (node: Locator, title: string) => {
+          await pageAfterRestart.locator('.react-flow__pane').click({ position: { x: 10, y: 100 } })
+          await expect(inspector).toBeHidden()
+          await selectByPicture(node, inspector, title)
+        }
+        await switchInspector(recoveredShot2VideoNode, '镜头二视频')
+        await expect(pageAfterRestart.getByRole('dialog')).toHaveCount(0)
         // Seedance 的第 0 个输出是视频，同批的尾帧图也出现在版本画廊。
         const videoVersions = inspector.getByTestId(/^version-item-task:.*:0$/)
         await expect(videoVersions).toHaveCount(1)
@@ -221,18 +256,12 @@ test.describe('「三镜头短片」M2 主流程端到端自动化（不登录�
 
         // 第三镜基于新版重跑后应恢复为最新，才能区分手动切换与自动选新造成的过期。
         const stale = recoveredShot3VideoNode.getByTestId('node-stale-badge')
-        // 检查器会遮住相邻镜头，先在适应视图的留白处取消选中。
-        const switchInspector = async (title: Locator) => {
-          await pageAfterRestart.locator('.react-flow__pane').click({ position: { x: 10, y: 100 } })
-          await expect(inspector).toBeHidden()
-          await title.click()
-        }
-        await switchInspector(recoveredShot3VideoNode.getByText('镜头三视频', { exact: true }))
+        await switchInspector(recoveredShot3VideoNode, '镜头三视频')
         await expect(videoVersions).toHaveCount(1)
         await inspector.getByTestId('node-run-button').click()
         await expect(videoVersions).toHaveCount(2)
         await expect(stale).toHaveCount(0)
-        await switchInspector(shot2Title)
+        await switchInspector(recoveredShot2VideoNode, '镜头二视频')
         const originalItem = inspector.getByTestId(`version-item-${originalKey}`)
         await expect(originalItem).toHaveAttribute('data-effective', 'false')
         await originalItem.getByTestId(`version-select-${originalKey}`).click()
@@ -278,14 +307,24 @@ async function sendFollowUp(page: Page, text: string): Promise<void> {
   await page.getByRole('button', { name: /Send message|发送消息/ }).click()
 }
 
+/**
+ * 点击节点画面选中节点。视频节点的中央是播放键，所以点画面左侧四分之一处。
+ */
+async function selectByPicture(node: Locator, inspector: Locator, title: string): Promise<void> {
+  const card = node.locator('article')
+  const box = await card.boundingBox()
+  if (!box) throw new Error(`节点「${title}」不在画面上`)
+  await card.click({ position: { x: box.width / 4, y: box.height / 2 } })
+  await expect(inspector).toHaveAttribute('aria-label', title)
+}
+
 async function returnToCanvas(page: Page): Promise<void> {
   await page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ }).getByRole('button', { name: /^(Canvas|画布)$/ }).click()
   const surface = page.locator('[data-canvas-surface="true"]')
-  if (await surface.isVisible().catch(() => false)) return
   const canvasButton = page.getByRole('button', { name: /Untitled canvas 1|未命名画布 1/ }).first()
-  if (await canvasButton.isVisible().catch(() => false)) {
-    await canvasButton.click()
-  }
+  // 画布列表异步加载：等到画布已打开或列表项出现，再决定是否点击。
+  await expect(surface.or(canvasButton).first()).toBeVisible()
+  if (await canvasButton.isVisible()) await canvasButton.click()
   await expect(surface).toBeVisible()
 }
 
