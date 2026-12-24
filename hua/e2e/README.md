@@ -37,6 +37,8 @@ Playwright 辅助函数按领域拆分在 `hua/e2e/helpers/`（`approval.ts`、`
 
 `video-media.electron.ts` 用界面实际使用的媒体地址检查视频节点与版本条的封面、续接节点的尾帧，并在播放器中拖到中间继续播放。
 
+`tests/three-shot-short.spec.ts` 是 M2 三镜头主流程，同样需要 `HUA_FFMPEG_ROOT`（版本与 SHA-256 默认值在 `fixtures.ts`，可用 `HUA_FFMPEG_VERSION`、`HUA_FFMPEG_SHA256`、`HUA_FFPROBE_SHA256` 覆盖）。选中已完成节点时点击节点画面，避开视频节点中央的播放键。
+
 `configureByok(home)` 在启动前写入仅本次生效的 mock profile，使用随机测试密钥、单次运行固定的测试连接 ID、临时工作区和两个回环监听端口。对话复用桌面开发服务器的 Anthropic Messages 流。图片夹具使用 B3 的 OpenAI Images 录制响应和已编译的 caller，向路由解析器注入测试凭据与本地传输，并通过 `x-hua-submission-token` 与回执查询端点支持重启对账。画布、任务表、媒体库和图片 HTTP 路由都使用应用实现。录制的成功响应是一张单像素 PNG，测试核对图片能解码、任务归属、投递状态和媒体 ID。
 
 Host 退出用例让回放服务暂缓返回图片，确认节点处于提交状态后向本次启动的 Host 发送 SIGKILL。测试保留原生恢复对话框的待响应状态，检查渲染窗口在五秒内提示重启且不再显示提交状态。截图保存在测试输出目录的 `host-stopped.png`。正常应用通过原生对话框提供重启、退出及诊断操作。

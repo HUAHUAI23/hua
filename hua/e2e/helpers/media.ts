@@ -1,4 +1,15 @@
-import type { Locator } from 'playwright/test'
+import { expect, type Locator } from 'playwright/test'
+
+/**
+ * Wait until an image loaded from a derivative address decodes at the expected width.
+ * @param image - `<img>` element showing a stored media derivative.
+ * @param variant - Value of the address's `v` query parameter.
+ * @param width - Pixel width of the decoded derivative.
+ */
+export async function expectDecoded(image: Locator, variant: string, width: number): Promise<void> {
+  await expect(image).toHaveAttribute('src', new RegExp(`^/hua/media/[^?]+\\?v=${variant}\\b`))
+  await expect.poll(() => image.evaluate(element => (element as HTMLImageElement).naturalWidth)).toBe(width)
+}
 
 /** What a player reported while it was dragged to the middle and resumed, in seconds. */
 export interface SeekReport {

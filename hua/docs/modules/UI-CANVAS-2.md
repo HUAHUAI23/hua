@@ -54,7 +54,7 @@ Host Remote Controller 根据认证连接为 apply 和 runNode 设置 person ori
 - 节点选中后 inspector 显示完整 ModelSpec 参数表单。
 - 文本节点显示可编辑正文。
 - 上传节点显示选择文件入口、导入进度、缩略图与可移除操作。
-- 图片媒体通过 `mediaStore.urlFor(id, 'thumb')` 显示，点击打开媒体查看器。
+- 图片媒体通过 `mediaStore.urlFor(id, 'thumb')` 显示，点击打开媒体查看器。画布上已完成的生成节点与 mina 一致：点击画面选中节点；视频节点由中央播放键打开查看器，图片节点由节点工具条的全屏查看打开。
 - 空输入、导入进度、失败原因和可重试动作均可见，文案走 i18n。
 
 ## 8. 失败与恢复

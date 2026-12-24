@@ -295,6 +295,27 @@ describe('VideoGenerationCard', () => {
     expect(screen.getByTestId('video-poster-placeholder').textContent).toBe('videoPosterUnavailable')
   })
 
+  it('opens the viewer from the play button only, so a click on the cover reaches the node', () => {
+    const node = makeVideoNode({ title: 'Cover click', versions: [{ taskId: newGenTaskId(), mediaIds: [newMediaObjectId()] }] })
+    const onOpenMedia = vi.fn(() => true)
+    const onNodeClick = vi.fn()
+    render(
+      <div onClick={onNodeClick}>
+        <VideoGenerationCard id={node.id} node={node} selected={false} urlFor={defaultMediaUrlFor} t={translate} onOpenMedia={onOpenMedia} />
+      </div>,
+    )
+
+    fireEvent.click(screen.getByRole('img', { name: 'Cover click' }))
+    expect(onNodeClick).toHaveBeenCalledTimes(1)
+    expect(onOpenMedia).not.toHaveBeenCalled()
+
+    const play = screen.getByRole('button', { name: 'Cover click' })
+    fireEvent.pointerDown(play)
+    fireEvent.click(play)
+    expect(onOpenMedia).toHaveBeenCalledTimes(1)
+    expect(onNodeClick).toHaveBeenCalledTimes(1)
+  })
+
   it('renders error state with alert message and preserves existing poster when available', () => {
     const node = makeVideoNode({
       title: 'Storm scene',
