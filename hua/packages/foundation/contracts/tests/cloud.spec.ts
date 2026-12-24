@@ -161,6 +161,14 @@ describe('cloud shared contracts', () => {
       expires_at: '2026-12-23T18:45:00.000Z',
     })
     expect(estimate.priceVersion).toBe('4')
+    expect(estimate).not.toHaveProperty('spec')
+    expect(parseCloudPriceEstimateFromWire({
+      items: [{ metric: 'milliseconds', quantity: '5000', amount: '2500' }],
+      total: '2500',
+      price_version: '4',
+      expires_at: '2026-12-23T18:45:00.000Z',
+      spec: { resolution: '1080p' },
+    }).spec).toEqual({ resolution: '1080p' })
 
     expect(OrderIntentSchema.safeParse({
       kind: 'create',

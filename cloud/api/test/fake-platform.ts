@@ -1,7 +1,9 @@
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { uuidv7 } from '@hua/ids'
 import { Hono, type Context } from 'hono'
 import { z } from 'zod'
+import type { PriceSpec } from '../src/contracts/billing.ts'
 import { idempotencyKey, type Plan } from '../src/contracts/commerce.ts'
 import {
   catalogQuery, clientQuery, platformSchemas as schemas,
@@ -91,9 +93,12 @@ export function createFakePlatform(now: Date, plans: Plan[], pricing: FakePricin
     return { version }
   })
   configure('pricing-rules', schemas.PutPricingRule, (id, { rule }, version) => {
+    const params = (spec: PriceSpec = {}) => Object.keys(spec).sort()
     const overlap = [...pricing.rules].some(([otherId, other]) =>
       otherId !== id && other.model === rule.model && other.provider === rule.provider &&
       other.task_kind === rule.task_kind && other.tier === rule.tier && other.metric === rule.metric &&
+      (isDeepStrictEqual(other.spec, rule.spec) ||
+        (other.spec && rule.spec && !isDeepStrictEqual(params(other.spec), params(rule.spec)))) &&
       (!other.ends_at || Date.parse(rule.starts_at) < Date.parse(other.ends_at)) &&
       (!rule.ends_at || Date.parse(other.starts_at) < Date.parse(rule.ends_at)))
     if (overlap) return failure(409, 'HUA_PRICING_CONFLICT')

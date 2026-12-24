@@ -41,7 +41,7 @@ async function fundedAccount(now?: Date) {
     })
     return billingSchemas.Estimate.parse(await response.json())
   }
-  return { app, ledger, admin, account, get, estimate }
+  return { app, ledger, admin, account, headers, get, estimate }
 }
 
 it('exposes read-only estimates and filters transactions on the authenticated ledger', async () => {
@@ -173,4 +173,27 @@ it('checks roles and configuration versions, redacts key references and replays 
   platform.payments.set(payment_id, { ...payment, status: 'paid' })
   expect(await (await sync(payment_id)).json()).toEqual(payment)
   expect((await sync(uuidv7())).status).toBe(409)
+})
+
+it('configures and estimates one price per specification over HTTP', async () => {
+  const { ledger, admin, app, headers } = await fundedAccount()
+  const rule = { ...ledger.pricing.rules.get('images'), model: 'sample' }
+  const put = (id: string, spec: object, unit_price: string) =>
+    admin('pricing-rules/' + id, { expected_version: '0', rule: { ...rule, spec, unit_price } })
+  expect((await put('low', { quality: 'low' }, '2')).status).toBe(200)
+  expect((await put('high', { quality: 'high' }, '7')).status).toBe(200)
+  expect((await put('same', { quality: 'high' }, '8')).status).toBe(409)
+  expect((await put('mixed', { size: '4K' }, '8')).status).toBe(409)
+  expect((await put('empty', {}, '8')).status).toBe(400)
+  const estimate = (spec?: object) => app.request('/v1/pricing/estimate', {
+    method: 'POST', headers,
+    body: JSON.stringify({ model: 'sample', task_kind: 'image', usage: [{ metric: 'images', quantity: '10' }], spec }),
+  })
+  expect(await (await estimate({ quality: 'low' })).json()).toMatchObject({ total: '20', spec: { quality: 'low' } })
+  expect(await (await estimate({ quality: 'high' })).json()).toMatchObject({ total: '70', spec: { quality: 'high' } })
+  for (const spec of [undefined, { quality: 'medium' }]) {
+    const response = await estimate(spec)
+    expect(response.status).toBe(422)
+    expect(await response.json()).toMatchObject({ code: 'HUA_PRICING_MISSING' })
+  }
 })

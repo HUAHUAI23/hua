@@ -198,6 +198,19 @@ describe('FakeEntitlements commerce and pricing contract', () => {
       expiresAt: now + 60_000,
     })
 
+    fake.setPriceRule({ priceVersion: '8', unitPrice: 25n, specPrices: [
+      { spec: { resolution: '720p' }, unitPrice: 2n },
+      { spec: { resolution: '1080p' }, unitPrice: 5n },
+    ] })
+    const priced = (spec?: Record<string, string>) => fake.estimate({
+      model: 'video/google/veo-2', taskKind: 'video', usage: [{ metric: 'milliseconds', quantity: '1000' }], ...(spec && { spec }),
+    }, signal)
+    expect(await priced({ resolution: '720p' })).toMatchObject({ total: '2000', spec: { resolution: '720p' } })
+    expect(await priced({ resolution: '1080p', seed: '7' })).toMatchObject({ total: '5000', spec: { resolution: '1080p' } })
+    for (const spec of [{ resolution: '4k' }, undefined]) {
+      await expect(priced(spec)).rejects.toMatchObject({ code: 'HUA_PRICING_MISSING', status: 422 })
+    }
+
     // Sign-out / account switch wipes orders, idempotency cache and private ledger rows.
     fake.clear()
     fake.setSignedIn(true)

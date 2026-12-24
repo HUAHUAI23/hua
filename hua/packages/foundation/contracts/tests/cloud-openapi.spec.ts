@@ -33,6 +33,8 @@ interface Schema {
   readonly type?: string | readonly string[]
   readonly properties?: Readonly<Record<string, Schema>>
   readonly required?: readonly string[]
+  readonly additionalProperties?: boolean | Schema
+  readonly minProperties?: number
   readonly items?: Schema
   readonly enum?: readonly string[]
   readonly const?: unknown
@@ -66,6 +68,7 @@ function sample(schema: Schema, full: boolean): unknown {
   if (branch) return sample(branch, full)
   switch (schema.type) {
     case 'object':
+      if (schema.minProperties && typeof schema.additionalProperties === 'object') return { resolution: sample(schema.additionalProperties, full) }
       return Object.fromEntries(Object.entries(schema.properties ?? {})
         .filter(([key]) => full || schema.required?.includes(key))
         .map(([key, value]) => [key, sample(value, full)]))
@@ -128,8 +131,8 @@ const fields: [string, string][] = [
   ['BillingTransactions', 'items next_cursor'],
   ['BillingTransactions.items.[]', 'transaction_id occurred_at type ref_id model provider usage delta balance_after'],
   ['BillingTransactions.items.[].usage.[]', 'metric quantity'],
-  ['EstimateRequest', 'model task_kind usage'],
-  ['Estimate', 'items total price_version expires_at'],
+  ['EstimateRequest', 'model task_kind usage spec'],
+  ['Estimate', 'items total price_version expires_at spec'],
   ['Estimate.items.[]', 'metric quantity amount'],
 ]
 

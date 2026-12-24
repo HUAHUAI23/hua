@@ -288,11 +288,23 @@ export const TransactionPageSchema = z.strictObject({
 /** 流水分页视图。 */
 export type TransactionPage = z.infer<typeof TransactionPageSchema>
 
+/**
+ * 影响单价的生成参数及取值，例如 `{ resolution: '1080p' }`，数字与布尔值写成字符串。
+ * 只传参数取值，不传提示词或价格档，由服务端按价格规则选价。
+ */
+export const PriceSpecSchema = z.record(z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,63}$/), z.string().min(1).max(64))
+  .refine(spec => Object.keys(spec).length > 0 && Object.keys(spec).length <= 8, {
+    message: 'Price specification must have one to eight parameters',
+  })
+/** 影响单价的生成参数及取值。 */
+export type PriceSpec = z.infer<typeof PriceSpecSchema>
+
 /** 云端媒体免费询价请求。 */
 export const CloudPriceEstimateRequestSchema = z.strictObject({
   model: nonEmptyKey,
   taskKind: z.enum(['llm', 'image', 'video']),
   usage: z.array(UsageMeasurementSchema).min(1),
+  spec: PriceSpecSchema.optional(),
 })
 /** 云端媒体询价请求。 */
 export type CloudPriceEstimateRequest = z.infer<typeof CloudPriceEstimateRequestSchema>
@@ -304,12 +316,13 @@ export const CloudPriceEstimateItemSchema = UsageMeasurementSchema.extend({
 /** 云端询价分项。 */
 export type CloudPriceEstimateItem = z.infer<typeof CloudPriceEstimateItemSchema>
 
-/** 云端询价结果（含价格版本与 Unix 毫秒截止时间）。 */
+/** 云端询价结果（含价格版本与 Unix 毫秒截止时间）。`spec` 是决定单价的参数，所有规格同价时省略。 */
 export const CloudPriceEstimateSchema = z.strictObject({
   items: z.array(CloudPriceEstimateItemSchema).min(1),
   total: CloudAmountSchema,
   priceVersion: CloudPositiveAmountSchema,
   expiresAt: unixMs,
+  spec: PriceSpecSchema.optional(),
 })
 /** 云端询价视图。 */
 export type CloudPriceEstimate = z.infer<typeof CloudPriceEstimateSchema>
@@ -525,6 +538,7 @@ const wireEstimateSchema = z.object({
   total: CloudAmountSchema,
   price_version: CloudPositiveAmountSchema,
   expires_at: wireUtcTimestamp,
+  spec: PriceSpecSchema.optional(),
 })
 
 function normalizeOrderStatus(raw: string): OrderStatus {
@@ -706,5 +720,6 @@ export function parseCloudPriceEstimateFromWire(payload: unknown): CloudPriceEst
     total: parsed.total,
     priceVersion: parsed.price_version,
     expiresAt: parsed.expires_at,
+    ...(parsed.spec && { spec: parsed.spec }),
   }
 }

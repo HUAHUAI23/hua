@@ -1403,6 +1403,16 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           }
         },
         "requestBody": {
@@ -3551,6 +3561,21 @@
               ],
               "additionalProperties": false
             }
+          },
+          "spec": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "minProperties": 1,
+            "maxProperties": 8,
+            "description": "Generation parameters that affect the unit price, such as resolution or quality. Numbers and booleans are written as strings."
           }
         },
         "required": [
@@ -3616,6 +3641,21 @@
             "type": "string",
             "format": "date-time",
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "spec": {
+            "description": "Parameters that decided the price. Absent when every specification costs the same.",
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "minProperties": 1,
+            "maxProperties": 8
           }
         },
         "required": [
@@ -3979,6 +4019,21 @@
                   "milliseconds",
                   "calls"
                 ]
+              },
+              "spec": {
+                "description": "Specification this price applies to. Without it the price covers every specification of the model.",
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                },
+                "additionalProperties": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "minProperties": 1,
+                "maxProperties": 8
               },
               "unit": {
                 "type": "string",

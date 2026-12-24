@@ -1,7 +1,8 @@
+import { isDeepStrictEqual } from 'node:util'
 import { uuidv7 } from '@hua/ids'
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
-import { pricingRule, type Metric } from '../contracts/billing.ts'
+import { priceSpec, pricingRule, type Metric } from '../contracts/billing.ts'
 import { amount, positive } from '../contracts/commerce.ts'
 import type { CallRef, Ledger, Model, Pricing, Reservation, Usage } from '../contracts/ledger.ts'
 import type { DomainEvent } from '../contracts/platform.ts'
@@ -51,6 +52,7 @@ export const holdRequestSchema = z.strictObject({
     model: z.string().min(1),
     provider: z.string().min(1),
     task_kind: z.string().min(1),
+    spec: priceSpec.optional(),
     price_version: positive.optional(),
   }),
   limits: holdLimitsSchema,
@@ -96,16 +98,14 @@ function isNonNegativeInt64(value: unknown): value is bigint {
 }
 
 function matchesStoredModel(stored: HoldRequest['model'], model: Model): boolean {
-  const keys = Object.keys(model)
-  const expectedKeyCount = Object.hasOwn(model, 'priceVersion') ? 4 : 3
-  if (keys.length !== expectedKeyCount) return false
-  if (model.model !== stored.model || model.provider !== stored.provider || model.taskKind !== stored.task_kind) {
-    return false
+  const original: Model = {
+    model: stored.model,
+    provider: stored.provider,
+    taskKind: stored.task_kind,
+    ...(stored.spec && { spec: stored.spec }),
+    ...(stored.price_version !== undefined && { priceVersion: BigInt(stored.price_version) }),
   }
-  if (stored.price_version === undefined) {
-    return !Object.hasOwn(model, 'priceVersion') && model.priceVersion === undefined
-  }
-  return isPositiveInt64(model.priceVersion) && String(model.priceVersion) === stored.price_version
+  return isDeepStrictEqual({ ...model }, original)
 }
 
 function matchesStoredLimits(stored: HoldRequest['limits'], limits: Usage): boolean {
@@ -146,6 +146,9 @@ function assertNewReservationInput(ref: CallRef, entitlementVersion: bigint, mod
   }
   if (!model.model.trim() || !model.provider.trim() || !model.taskKind.trim()) {
     throw new BillingError('HUA_API_BAD_REQUEST', 'Invalid model')
+  }
+  if (Object.hasOwn(model, 'spec') && !priceSpec.safeParse(model.spec).success) {
+    throw new BillingError('HUA_API_BAD_REQUEST', 'Invalid specification')
   }
   if (Object.hasOwn(model, 'priceVersion') && model.priceVersion === undefined) {
     throw new BillingError('HUA_API_BAD_REQUEST', 'Invalid price version')
@@ -274,6 +277,7 @@ export class BillingReserves implements Pick<Ledger<BillingTransaction>, 'reserv
         model: model.model,
         provider: model.provider,
         task_kind: model.taskKind,
+        ...(model.spec && { spec: model.spec }),
         ...(model.priceVersion !== undefined && { price_version: String(model.priceVersion) }),
       },
       limits: serializedLimits,

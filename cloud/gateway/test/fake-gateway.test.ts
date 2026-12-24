@@ -94,3 +94,18 @@ it('isolates two accepted tasks even when different accounts use the same key', 
   expect(await readJson(await other(byKey), 200, 'MediaTask')).toMatchObject({ id: second.id, status: 'succeeded' })
   expect(counts()).toEqual({ reservations: 2, submissions: 2 })
 })
+
+it('prices the submitted specification and refuses one without a price before any submission', async () => {
+  const { owner, key, gateway, api, counts } = fixture()
+  const path = '/v1/media/tasks'
+  gateway.spec = { resolution: ['720p', '1080p'] }
+  const rule = api.pricing.rules.get('milliseconds')!
+  api.pricing.setRule('high', { ...rule, model: video(key).model, spec: { resolution: '1080p' }, unit_price: '4' })
+  const request = (resolution?: string) => ({ ...video(key), params: { ...video(key).params, resolution } })
+  await readJson(await owner(path, request(), key), 400, 'GatewayError')
+  await readJson(await owner(path, request('720p'), key), 503, 'GatewayError')
+  expect(counts().submissions).toBe(0)
+  expect(api.overview(account).available).toBe(100n)
+  const task = await readJson(await owner(path, request('1080p'), key), 202, 'MediaTask')
+  expect(task.billing.held_amount).toBe('20')
+})

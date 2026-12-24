@@ -175,6 +175,17 @@ describe('CloudOperation contract and gateway dispatch', () => {
     expect(calls.at(-1)?.method).toBe('POST')
   })
 
+  it('sends the price specification with an estimate and rejects values that are not strings', () => {
+    const estimate = (spec?: Record<string, string>) => resolveCloudOperation({
+      name: 'estimatePricing',
+      body: { model: 'clip', task_kind: 'video', usage: [{ metric: 'milliseconds', quantity: '5000' }], ...(spec && { spec }) },
+    }).body
+    expect(JSON.parse(estimate({ resolution: '1080p' }) ?? '')).toMatchObject({ model: 'clip', spec: { resolution: '1080p' } })
+    expect(JSON.parse(estimate() ?? '')).not.toHaveProperty('spec')
+    expect(() => estimate({ resolution: '' })).toThrow(/price specification/u)
+    expect(() => estimate(JSON.parse('{"generateAudio":true}') as Record<string, string>)).toThrow(/price specification/u)
+  })
+
   it('rejects header injection, mismatched media client_task_id, non-UUIDv7 keys and unauthorized public operations', async () => {
     expect(() => resolveCloudOperation({
       name: 'streamChat',
