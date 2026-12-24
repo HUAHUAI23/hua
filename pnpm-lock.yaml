@@ -2322,12 +2322,24 @@ importers:
       '@deepseek-ai/dsh-agent-loop-testkit':
         specifier: workspace:~
         version: link:../../../../packages/test-support/agent-loop-testkit
+      '@deepseek-ai/dsh-app-boot':
+        specifier: workspace:~
+        version: link:../../../../packages/boot/app-boot
+      '@deepseek-ai/dsh-attachment':
+        specifier: workspace:~
+        version: link:../../../../packages/attachment/attachment
       '@deepseek-ai/dsh-llm':
         specifier: workspace:~
         version: link:../../../../packages/llm/llm
+      '@deepseek-ai/dsh-llm-pi-ai':
+        specifier: workspace:~
+        version: link:../../../../packages/llm/llm-pi-ai
       '@deepseek-ai/dsh-session':
         specifier: workspace:~
         version: link:../../../../packages/core/session
+      '@deepseek-ai/dsh-session-persistence-jsonl':
+        specifier: workspace:~
+        version: link:../../../../packages/session/session-persistence-jsonl
       '@deepseek-ai/dsh-token-meter':
         specifier: workspace:~
         version: link:../../../../packages/llm/token-meter
@@ -2346,6 +2358,12 @@ importers:
       '@hua/documents':
         specifier: workspace:~
         version: link:../../content/documents
+      '@hua/media-store':
+        specifier: workspace:~
+        version: link:../../media/media-store
+      '@hua/playbooks':
+        specifier: workspace:~
+        version: link:../../content/playbooks
       '@hua/policy':
         specifier: workspace:~
         version: link:../policy
@@ -2770,6 +2788,9 @@ importers:
       '@deepseek-ai/dsh-llm':
         specifier: workspace:~
         version: link:../../../../packages/llm/llm
+      '@deepseek-ai/dsh-llm-pi-ai':
+        specifier: workspace:~
+        version: link:../../../../packages/llm/llm-pi-ai
       '@deepseek-ai/dsh-session':
         specifier: workspace:~
         version: link:../../../../packages/core/session

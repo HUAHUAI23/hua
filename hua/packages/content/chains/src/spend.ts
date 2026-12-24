@@ -79,10 +79,11 @@ export function createSpendHandler(
     if (explicit) {
       provider = explicit.provider
       model = explicit.model
-      if (!ctx.get('llm')) {
+      const llm = ctx.get('llm')
+      if (!llm) {
         throw new ChainError('HUA_CHAIN_ESTIMATE_UNAVAILABLE', { model: formatChatModelKey(provider, model) })
       }
-      info = await ctx.llm.resolveModelInfo(provider, model, signal)
+      info = await llm.resolveModelInfo(provider, model, signal)
       price = explicit.price
       livePrice = () => explicit.price
       limits = explicit.limits
@@ -141,11 +142,14 @@ export function createSpendHandler(
     }
     const readMedia: ChainInputServices['readMedia'] = (scope, media, modalities, stop) => {
       if (!vision) throw new ChainError('HUA_CHAIN_MODEL_UNAVAILABLE', { model: modelKey })
-      if (!ctx.get('mediaStore') || !ctx.get('mediaDerive') || !ctx.get('attachments')) {
+      const mediaStore = ctx.get('mediaStore')
+      const mediaDerive = ctx.get('mediaDerive')
+      const attachments = ctx.get('attachments')
+      if (!mediaStore || !mediaDerive || !attachments) {
         throw new ChainError('HUA_CHAIN_MEDIA_UNAVAILABLE')
       }
       return createWatchMediaReader({
-        config: vision, mediaStore: ctx.mediaStore, mediaDerive: ctx.mediaDerive, attachments: ctx.attachments,
+        config: vision, mediaStore, mediaDerive, attachments,
         authorizeMedia(_scope, id) {
           const canvases = scope.kind === 'canvas' ? [ctx.canvas.get(scope.id)] : ctx.canvas.list({ projectId: scope.id })
           return canvases.some(canvas => ctx.canvas.read(canvas.id).nodes.some(({ data }) =>
@@ -175,7 +179,9 @@ export function createSpendHandler(
         if (approvedDigest !== quote.digest || !isDeepStrictEqual(livePrice(), price)) {
           throw new ChainError('HUA_CHAIN_APPROVAL_REQUIRED')
         }
-        if (!ctx.get('sessions') || !ctx.get('huaUsage')) {
+        const llm = ctx.get('llm')
+        const sessions = ctx.get('sessions')
+        if (!llm || !sessions || !ctx.get('huaUsage')) {
           throw new ChainError('HUA_CHAIN_MODEL_UNAVAILABLE', { model: modelKey })
         }
         if (basis.contextHash !== fingerprint(resolveContext(request, services).context)
@@ -185,13 +191,13 @@ export function createSpendHandler(
         return ctx.chainJobs.run(quote.input, {
           sessionId: session.id, owner, toolCall, registry: localChains, currency: price.currency, compilerVersion,
           model: {
-            ctx, session, quote, source,
+            ctx: { llm, sessions }, session, quote, source,
             recordUsage: usage => { recordUsage(ctx, usage) },
             policy: {
               ...pricing,
               approval() {
                 const active = current()
-                if (active?.provider !== provider || active.model !== model || ctx.connections.sourceFor('llm') !== source) return
+                if (active?.provider !== provider || active.model !== model || connections.sourceFor('llm') !== source) return
                 return { digest: approvedDigest, ...quote.estimate }
               },
             },

@@ -286,11 +286,14 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
         }
         return prior.run
       }
-      if (!ctx.get('llm') || !ctx.get('sessions') || !ctx.get('connections') || !ctx.get('huaUsage')) {
+      const llm = ctx.get('llm')
+      const sessions = ctx.get('sessions')
+      const connections = ctx.get('connections')
+      if (!llm || !sessions || !connections || !ctx.get('huaUsage')) {
         throw new ChainError('HUA_CHAIN_MODEL_UNAVAILABLE')
       }
       const { provider, modelId, price, limits, pricing, model, promptPacks, current } = selectScreenplayRoute(session, owner)
-      const source = ctx.connections.sourceFor('llm')
+      const source = connections.sourceFor('llm')
       const { context } = resolveContext(request, { ...readers, chains })
       const basis = { contextHash: fingerprint(context) }
       const quote = prepareScreenplayQuote({ request, initiator, playbookRunId, basis }, {
@@ -309,7 +312,7 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
         registry: localChains,
         currency: price.currency,
         model: {
-          ctx: { llm: ctx.llm, sessions: ctx.sessions },
+          ctx: { llm, sessions },
           session,
           quote,
           source,
@@ -318,7 +321,7 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
             ...pricing,
             approval() {
               const active = current()
-              if (active?.provider !== provider || active.model !== modelId || ctx.connections.sourceFor('llm') !== source) {
+              if (active?.provider !== provider || active.model !== modelId || connections.sourceFor('llm') !== source) {
                 return undefined
               }
               return { digest: quote.digest, ...quote.estimate }
