@@ -15,63 +15,16 @@ import {
   holdRequestSchema,
   holdRulesSnapshotSchema,
 } from '../src/billing/reserve.ts'
-import type { PricingRule } from '../src/contracts/billing.ts'
+import { BillingSettlements } from '../src/billing/settle.ts'
 import type { Model } from '../src/contracts/ledger.ts'
-import { domainEvent, type DomainEvent } from '../src/contracts/platform.ts'
 import { createDatabase, type CloudDatabase } from '../src/db/client.ts'
 import { enqueueEvent } from '../src/ops/events.ts'
 import { putPricingRule } from '../src/pricing/admin.ts'
-import { charge, metrics } from '../src/pricing/quote.ts'
-import { createAccount } from './billing-fixture.ts'
+import { charge } from '../src/pricing/quote.ts'
+import { createAccount, insertPaidTopUp, readEvents, seedDefaultRules } from './billing-fixture.ts'
 import { FakeLedger } from './fake-ledger.ts'
 import { hasPostgres, migrationsFolder, upgrade, withDatabase } from './postgres.ts'
 import { llmCall, mediaCall, reserveContract, sampleImage } from './reserve-contract.ts'
-
-async function seedDefaultRules(db: CloudDatabase, tier = 'free') {
-  await db.transaction(async tx => {
-    for (const [task_kind, entries] of Object.entries(metrics)) {
-      for (const metric of entries) {
-        const rule: PricingRule = {
-          task_kind,
-          metric,
-          provider: 'fake',
-          model: 'default',
-          tier,
-          unit: metric === 'milliseconds' ? '1000' : '1',
-          unit_price: metric === 'input_tokens' ? '2' : '1',
-          starts_at: '1970-01-01T00:00:00.000Z',
-          ends_at: null,
-        }
-        await putPricingRule(tx, `${tier}-${task_kind}-${metric}`, { expected_version: '0', rule })
-      }
-    }
-  })
-}
-
-async function insertPaidTopUp(db: CloudDatabase, account: string, credits: string, orderId = uuidv7()) {
-  const snapshot = JSON.stringify({
-    kind: 'credit_top_up',
-    product_id: 'pack',
-    version: '1',
-    price_minor: '50',
-    currency: 'CNY',
-    method_ids: ['alipay'],
-    credits,
-  })
-  await db.execute(sql`
-    INSERT INTO billing.billing_top_ups
-      (id, account_id, product_id, snapshot, amount_minor, status, idempotency_key, request_digest, expires_at)
-    VALUES (${orderId}, ${account}, 'pack', ${snapshot}::jsonb, 50, 'paid', ${orderId}, 'digest', now())`)
-  return orderId
-}
-
-async function readEvents(db: CloudDatabase, account: string): Promise<DomainEvent[]> {
-  const rows = await db.execute<{ payload: unknown }>(sql`
-    SELECT payload FROM ops.domain_events
-    WHERE account_id = ${account}
-    ORDER BY version ASC`)
-  return rows.map(row => domainEvent.parse(row.payload))
-}
 
 let sharedContractDbPromise: Promise<{ db: CloudDatabase; close: () => Promise<void> }> | undefined
 
@@ -265,10 +218,11 @@ it.skipIf(!hasPostgres)(
       const winnerRef = calls[firstWinnerIndex]!
       const winnerReceipt = succeeded[0]!.value
 
-      await db.execute(sql`
-        UPDATE billing.billing_holds
-        SET status = 'released', expires_at = ${new Date(now + 300_000).toISOString()}
-        WHERE id = ${winnerReceipt.holdId}`)
+      const settlements = new BillingSettlements({ db, enqueueEvent, clock: () => now, maxHoldMs: 600_000 })
+      await db.transaction(async tx => {
+        await settlements.renew(tx, winnerReceipt.holdId, new Date(now + 300_000))
+        await settlements.release(tx, winnerReceipt.holdId, 'failed_unbilled')
+      })
 
       const replayedAfterRelease = await db.transaction(tx =>
         reserves.reserve(tx, account, winnerRef, 1n, sampleImage, { images: 30n }),
@@ -291,7 +245,7 @@ it.skipIf(!hasPostgres)(
         account: await lockBillingAccount(tx, account),
         held: await heldCredits(tx, account),
       }))
-      expect(summary.account).toMatchObject({ balance: 100n, version: 5n })
+      expect(summary.account).toMatchObject({ balance: 100n, version: 6n })
       expect(summary.held).toBe(100n)
     }),
 )
@@ -351,9 +305,10 @@ it.skipIf(!hasPostgres)(
       const orderId = await insertPaidTopUp(db, account, '50')
       const now = Date.parse('2026-06-01T00:00:00.000Z')
       let tier = 'pro'
+      let entitled = true
       const grants = new BillingGrants({ dueMembership: async () => null, enqueueEvent })
       const reserves = new BillingReserves({
-        entitlement: async () => ({ tier, version: 1n }),
+        entitlement: async () => entitled ? { tier, version: 1n } : null,
         enqueueEvent,
         clock: () => now,
       })
@@ -422,6 +377,14 @@ it.skipIf(!hasPostgres)(
       ).rejects.toMatchObject({ code: 'HUA_PRICING_MISSING' })
 
       tier = 'pro'
+      await expect(
+        db.transaction(tx => reserves.reserve(tx, account, llmCall(), 2n, model, { input_tokens: 1n, output_tokens: 1n })),
+      ).rejects.toMatchObject({ code: 'HUA_ENTITLEMENT_REQUIRED' })
+      entitled = false
+      await expect(
+        db.transaction(tx => reserves.reserve(tx, account, llmCall(), 1n, model, { input_tokens: 1n, output_tokens: 1n })),
+      ).rejects.toMatchObject({ code: 'HUA_ENTITLEMENT_REQUIRED' })
+      entitled = true
       await expect(
         db.transaction(tx =>
           reserves.reserve(tx, 'invalid-uuid', llmCall(), 1n, model, { input_tokens: 1n, output_tokens: 1n }),

@@ -55,7 +55,7 @@ it('exposes read-only estimates and filters transactions on the authenticated le
   expect((await admin('pricing-rules/custom', update)).status).toBe(409)
   expect((await admin('pricing-rules/duplicate', update)).status).toBe(409)
   expect((await estimate('70')).total).toBe('210')
-  await expect(ledger.reserve(undefined, account.id, media(), 1n, image, { images: 1n })).rejects.toThrow()
+  await expect(ledger.reserve(undefined, account.id, media(), 1n, { ...image, priceVersion: 1n }, { images: 1n })).rejects.toThrow()
   await ledger.settle(undefined, holdId, { images: 45n }, 'receipt')
   expect(billingSchemas.BillingOverview.parse(await get('billing/overview')).available).toBe('55')
   const rows = billingSchemas.BillingTransactions.parse(await get('billing/transactions?model=sample&type=settle'))

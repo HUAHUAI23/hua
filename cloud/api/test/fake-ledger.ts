@@ -16,6 +16,7 @@ type Entry = {
   reservation: Reservation
   expiresAt: Date
   deadline: number
+  month: string
   rules: PricingRule[]
   final?: { receipt: Settlement; usage: Usage; provider: string } | { receipt: Release; reason: ReleaseReason }
 }
@@ -60,15 +61,17 @@ export class FakeLedger implements Ledger<void> {
     })
   }
 
-  overview(accountId: string) {
-    const { balance, transactions } = this.account(accountId)
+  /** Charges count toward the month in which their call was reserved. */
+  overview(accountId: string, at = this.now) {
+    const { balance } = this.account(accountId)
+    const month = at.toISOString().slice(0, 7)
     let held = 0n
+    let usage = 0n
     for (const entry of this.holds.values()) {
-      if (entry.accountId === accountId && !entry.final) held += entry.reservation.H
+      if (entry.accountId !== accountId) continue
+      if (!entry.final) held += entry.reservation.H
+      else if ('usage' in entry.final && entry.month === month) usage += entry.final.receipt.C
     }
-    const month = this.now.toISOString().slice(0, 7)
-    const usage = transactions.filter(row => row.type === 'settle' && row.occurred_at.startsWith(month))
-      .reduce((total, row) => total - BigInt(row.delta), 0n)
     return { balance: String(balance), held: String(held), available: String(balance - held), monthly_usage: String(usage) }
   }
 
@@ -123,7 +126,8 @@ export class FakeLedger implements Ledger<void> {
     const expiresAt = new Date(this.now.getTime() + 60_000)
     const reservation = { holdId, H, priceVersion, expiresAt }
     this.holds.set(holdId, structuredClone({
-      accountId, ref, request, reservation, expiresAt, deadline: this.now.getTime() + 600_000, rules,
+      accountId, ref, request, reservation, expiresAt, deadline: this.now.getTime() + 600_000,
+      month: this.now.toISOString().slice(0, 7), rules,
     }))
     this.changed(accountId, ref.id, 'reserve')
     return reservation
