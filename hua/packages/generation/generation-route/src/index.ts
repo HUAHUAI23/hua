@@ -251,7 +251,7 @@ export function createGenerationRouteResolver(
       if (snapshot.source === 'cloud') {
         return resolveCloudRoute(connections, snapshot, taskId, submissionToken, operation, cloud, cloudBinding)
       }
-      if (snapshot.source !== 'byok' || snapshot.kind === 'llm' || !snapshot.enabled || !snapshot.secretRef) throw unavailable()
+      if (snapshot.kind === 'llm' || !snapshot.enabled || !snapshot.secretRef) throw unavailable()
       checkBinding(connections, snapshot)
       const base = new URL(snapshot.baseUrl)
       if (base.protocol !== 'https:' || base.username || base.password || base.search || base.hash) throw unavailable()

@@ -1,6 +1,6 @@
 /** 云端交易、计费估价、网关状态与错误码的跨模块共享契约（CLD-CLIENT §3.2–§3.5、§8）。 */
 
-import { UUID_V7_PATTERN, type OrderId } from '@hua/ids'
+import { UUID_V7_PATTERN } from '@hua/ids'
 import { z } from 'zod'
 import { OrderIdSchema } from './ids.ts'
 
@@ -529,7 +529,7 @@ function normalizeGrantStatus(raw: string): OrderGrantStatus {
 export function parseOrderViewFromWire(payload: unknown): OrderView {
   const parsed = wireOrderSchema.parse(payload)
   return {
-    orderId: parsed.order_id as OrderId,
+    orderId: parsed.order_id,
     productId: parsed.product_id,
     productVersion: parsed.product_version,
     methodId: parsed.method_id,

@@ -108,7 +108,7 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
 
   constructor(ctx: Context, config: Config, platform: AccountPlatform, deviceId: string) {
     const apiBaseUrl = validateApiBaseUrl(config.apiBaseUrl)
-    const gatewayBaseUrl = validateBaseUrl(config.gatewayBaseUrl ?? config.apiBaseUrl, 'gatewayBaseUrl')
+    const gatewayBaseUrl = validateBaseUrl(config.gatewayBaseUrl, 'gatewayBaseUrl')
     super(ctx, 'huaAccount', { namespace: 'huaAccount' })
     this.platform = platform
     this.deviceId = deviceId

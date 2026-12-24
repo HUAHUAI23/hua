@@ -469,15 +469,13 @@ export class ConnectionsRemoteController extends TypertRemoteService {
       throw new GenerationError('Cloud connections are read-only and managed by the Host', 'HUA_GEN_INVALID_CONFIG')
     }
     let secretRef: string | undefined
-    if (parsed.source === 'byok') {
-      if (parsed.secret !== undefined) {
-        secretRef = `HUA_CONNECTION_${String(id).replaceAll('-', '_').toUpperCase()}_${String(newConnectionId()).replaceAll('-', '_').toUpperCase()}`
-      } else if (existing?.source === 'byok' && existing.secretRef !== undefined) {
-        if (new URL(existing.baseUrl).origin !== new URL(parsed.baseUrl).origin) {
-          throw new GenerationError('Enter a new API key when changing the connection origin', 'HUA_GEN_INVALID_CONFIG')
-        }
-        secretRef = existing.secretRef
+    if (parsed.secret !== undefined) {
+      secretRef = `HUA_CONNECTION_${String(id).replaceAll('-', '_').toUpperCase()}_${String(newConnectionId()).replaceAll('-', '_').toUpperCase()}`
+    } else if (existing?.secretRef !== undefined) {
+      if (new URL(existing.baseUrl).origin !== new URL(parsed.baseUrl).origin) {
+        throw new GenerationError('Enter a new API key when changing the connection origin', 'HUA_GEN_INVALID_CONFIG')
       }
+      secretRef = existing.secretRef
     }
     const candidate = {
       id,
@@ -494,14 +492,14 @@ export class ConnectionsRemoteController extends TypertRemoteService {
       healthScore: existing?.healthScore ?? 1,
     }
     LlmRoutes.validate(candidate)
-    if (parsed.secret !== undefined && parsed.source === 'byok' && secretRef !== undefined) {
+    if (parsed.secret !== undefined && secretRef !== undefined) {
       await this.ctx.credentials.set(credentialRef(secretRef), parsed.secret)
     }
     let record: ConnectionRecord
     try {
       record = this.ctx.connections.upsert(candidate)
     } catch (error) {
-      if (parsed.secret !== undefined && parsed.source === 'byok' && secretRef !== undefined) {
+      if (parsed.secret !== undefined && secretRef !== undefined) {
         await this.ctx.credentials.unset(credentialRef(secretRef))
       }
       throw error

@@ -1,6 +1,7 @@
 /** 云端媒体网关 caller（`TaskCaller`）定义、内存态假网关与 Cordis 插件入口（CLD-CLIENT §2、§3.5、§8）。 */
 
 import { createHash } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import {
   createFakeCloudAccess,
@@ -248,20 +249,14 @@ function mapSnapshotToPoll(snapshot: WireMediaTask): ProviderPoll {
   }
 }
 
-function waitAbortable(ms: number, signal?: AbortSignal): Promise<void> {
-  if (!signal) return new Promise(resolve => { setTimeout(resolve, ms) })
-  signal.throwIfAborted()
-  return new Promise((resolve, reject) => {
-    const onAbort = () => {
-      clearTimeout(timer)
-      reject(signal.reason)
-    }
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort)
-      resolve()
-    }, ms)
-    signal.addEventListener('abort', onAbort, { once: true })
-  })
+/** 等待指定毫秒；取消时抛出 `signal.reason`，而不是定时器自己的 `AbortError`。 */
+async function waitAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  try {
+    await delay(ms, undefined, signal === undefined ? {} : { signal })
+  } catch (error) {
+    signal?.throwIfAborted()
+    throw error
+  }
 }
 
 /**
@@ -527,7 +522,11 @@ export class FakeCloudMediaGateway {
   }
 
   /** 处理通过 `CloudAccess.request` 发来的媒体网关操作。 */
-  async respond(binding: Pick<AccountBinding, 'accountId'>, operation: CloudOperation, signal: AbortSignal): Promise<Response> {
+  respond(binding: Pick<AccountBinding, 'accountId'>, operation: CloudOperation, signal: AbortSignal): Promise<Response> {
+    return new Promise(resolve => { resolve(this.handle(binding, operation, signal)) })
+  }
+
+  private handle(binding: Pick<AccountBinding, 'accountId'>, operation: CloudOperation, signal: AbortSignal): Response {
     signal.throwIfAborted()
     const accountId = String(binding.accountId)
     switch (operation.name) {

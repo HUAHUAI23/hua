@@ -297,6 +297,23 @@ function protocolError(detail: string): AccountError {
   return new AccountError('HUA_ACCOUNT_PROTOCOL_ERROR', detail)
 }
 
+/** JSON bodies can reach this module from a parsed request, so their static types are not evidence. */
+function requireRecord(value: unknown, detail: string): Readonly<Record<string, unknown>> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw protocolError(detail)
+  return value as Readonly<Record<string, unknown>>
+}
+
+function requireArray(value: unknown, detail: string): readonly unknown[] {
+  if (!Array.isArray(value)) throw protocolError(detail)
+  return value
+}
+
+function requireOneOf<const T>(value: unknown, allowed: readonly T[], detail: string): T {
+  const match = allowed.find(item => item === value)
+  if (match === undefined) throw protocolError(detail)
+  return match
+}
+
 function requireNonEmpty(value: unknown, label: string): string {
   if (typeof value !== 'string' || value.trim().length === 0 || value.length > 256) {
     throw protocolError(`Invalid ${label}`)
@@ -339,13 +356,10 @@ function buildPaginationQuery(cursor: unknown, limit: unknown, extra: readonly [
   return encoded ? `?${encoded}` : ''
 }
 
-function sanitizeAttributionHeaders(raw: Readonly<Record<string, string>> | undefined): Record<string, string> {
+function sanitizeAttributionHeaders(raw: unknown): Record<string, string> {
   if (raw === undefined) return {}
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-    throw protocolError('Invalid attribution headers')
-  }
   const clean: Record<string, string> = {}
-  for (const [name, value] of Object.entries(raw)) {
+  for (const [name, value] of Object.entries(requireRecord(raw, 'Invalid attribution headers'))) {
     if (!HEADER_NAME.test(name) || FORBIDDEN_ATTRIBUTION_HEADERS.has(name.toLowerCase())) {
       throw protocolError(`Forbidden cloud header: ${name}`)
     }
@@ -364,9 +378,7 @@ function sanitizeAttributionHeaders(raw: Readonly<Record<string, string>> | unde
  * @returns Immutable, sanitized HTTP target specification.
  */
 export function resolveCloudOperation(operation: CloudOperation): ResolvedCloudOperation {
-  if (typeof operation !== 'object' || operation === null || typeof operation.name !== 'string') {
-    throw protocolError('Unknown cloud operation')
-  }
+  requireRecord(operation, 'Unknown cloud operation')
   switch (operation.name) {
     case 'getCurrentAccount':
     case 'getEntitlements':
@@ -397,10 +409,11 @@ export function resolveCloudOperation(operation: CloudOperation): ResolvedCloudO
     case 'listOrders': {
       const extra: [string, string][] = []
       if (operation.status !== undefined) {
-        if (!['pending', 'cancel_requested', 'paid', 'cancelled', 'closed'].includes(operation.status)) {
-          throw protocolError('Invalid order status filter')
-        }
-        extra.push(['status', operation.status])
+        extra.push(['status', requireOneOf(
+          operation.status,
+          ['pending', 'cancel_requested', 'paid', 'cancelled', 'closed'],
+          'Invalid order status filter',
+        )])
       }
       const query = buildPaginationQuery(operation.cursor, operation.limit, extra)
       const clean: CloudOperation = Object.freeze({
@@ -418,12 +431,11 @@ export function resolveCloudOperation(operation: CloudOperation): ResolvedCloudO
     }
     case 'createOrder': {
       const idempotencyKey = requireUuidV7(operation.idempotencyKey, 'idempotencyKey')
-      const rawBody = operation.body
-      if (typeof rawBody !== 'object' || rawBody === null) throw protocolError('Invalid createOrder body')
+      const rawBody = requireRecord(operation.body, 'Invalid createOrder body')
       const product_id = requireNonEmpty(rawBody.product_id, 'product_id')
       const product_version = requireDecimal(rawBody.product_version, POSITIVE_DECIMAL, 'product_version')
-      if (rawBody.method_id !== 'alipay' && rawBody.method_id !== 'wechat') throw protocolError('Invalid payment method')
-      const body = Object.freeze({ product_id, product_version, method_id: rawBody.method_id })
+      const method_id = requireOneOf(rawBody.method_id, ['alipay', 'wechat'], 'Invalid payment method')
+      const body = Object.freeze({ product_id, product_version, method_id })
       const clean: CloudOperation = Object.freeze({ name: 'createOrder', idempotencyKey, body })
       return {
         operation: clean,
@@ -460,8 +472,7 @@ export function resolveCloudOperation(operation: CloudOperation): ResolvedCloudO
       }
       if (operation.model !== undefined) extra.push(['model', requireNonEmpty(operation.model, 'model')])
       if (operation.type !== undefined) {
-        if (operation.type !== 'grant' && operation.type !== 'settle') throw protocolError('Invalid transaction type')
-        extra.push(['type', operation.type])
+        extra.push(['type', requireOneOf(operation.type, ['grant', 'settle'], 'Invalid transaction type')])
       }
       const query = buildPaginationQuery(operation.cursor, operation.limit, extra)
       const clean: CloudOperation = Object.freeze({
@@ -476,17 +487,19 @@ export function resolveCloudOperation(operation: CloudOperation): ResolvedCloudO
       return { operation: clean, service: 'api', method: 'GET', path: `/v1/billing/transactions${query}`, headers: Object.freeze({}), streaming: false }
     }
     case 'estimatePricing': {
-      const rawBody = operation.body
-      if (typeof rawBody !== 'object' || rawBody === null || !Array.isArray(rawBody.usage) || rawBody.usage.length === 0) {
-        throw protocolError('Invalid estimatePricing body')
-      }
+      const rawBody = requireRecord(operation.body, 'Invalid estimatePricing body')
+      const rawUsage = requireArray(rawBody.usage, 'Invalid estimatePricing body')
+      if (rawUsage.length === 0) throw protocolError('Invalid estimatePricing body')
       const model = requireNonEmpty(rawBody.model, 'model')
-      if (!['llm', 'image', 'video'].includes(rawBody.task_kind)) throw protocolError('Invalid task_kind')
-      const usage = Object.freeze(rawBody.usage.map(item => Object.freeze({
-        metric: requireNonEmpty(item?.metric, 'metric'),
-        quantity: requireDecimal(item?.quantity, UNSIGNED_DECIMAL, 'quantity'),
-      })))
-      const body = Object.freeze({ model, task_kind: rawBody.task_kind, usage })
+      const task_kind = requireOneOf(rawBody.task_kind, ['llm', 'image', 'video'], 'Invalid task_kind')
+      const usage = Object.freeze(rawUsage.map(raw => {
+        const item = requireRecord(raw, 'Invalid usage item')
+        return Object.freeze({
+          metric: requireNonEmpty(item.metric, 'metric'),
+          quantity: requireDecimal(item.quantity, UNSIGNED_DECIMAL, 'quantity'),
+        })
+      }))
+      const body = Object.freeze({ model, task_kind, usage })
       const clean: CloudOperation = Object.freeze({ name: 'estimatePricing', body })
       return {
         operation: clean,
@@ -499,12 +512,11 @@ export function resolveCloudOperation(operation: CloudOperation): ResolvedCloudO
       }
     }
     case 'getLatestCatalog': {
-      if (!Array.isArray(operation.kinds) || operation.kinds.length === 0) throw protocolError('Invalid catalog kinds')
-      for (const kind of operation.kinds) {
-        if (!['models', 'pricing', 'prompts', 'templates'].includes(kind)) throw protocolError('Invalid catalog kind')
-      }
+      const rawKinds = requireArray(operation.kinds, 'Invalid catalog kinds')
+      if (rawKinds.length === 0) throw protocolError('Invalid catalog kinds')
+      const kinds = Object.freeze(rawKinds.map(kind =>
+        requireOneOf(kind, ['models', 'pricing', 'prompts', 'templates'], 'Invalid catalog kind')))
       const since = requireDecimal(operation.since, UNSIGNED_DECIMAL, 'since')
-      const kinds = Object.freeze([...operation.kinds])
       const clean: PublicCloudOperation = Object.freeze({ name: 'getLatestCatalog', kinds, since })
       const params = new URLSearchParams({ kinds: kinds.join(','), since })
       return {
@@ -520,9 +532,10 @@ export function resolveCloudOperation(operation: CloudOperation): ResolvedCloudO
       const idempotencyKey = requireUuidV7(operation.idempotencyKey, 'idempotencyKey')
       const attribution = sanitizeAttributionHeaders(operation.attributionHeaders)
       const rawBody = operation.body
-      if (typeof rawBody !== 'object' || rawBody === null || rawBody.stream !== true
-        || !Array.isArray(rawBody.messages) || rawBody.messages.length === 0
-        || typeof rawBody.max_tokens !== 'number' || !Number.isInteger(rawBody.max_tokens) || rawBody.max_tokens < 1) {
+      const untrusted = requireRecord(rawBody, 'Invalid streamChat body')
+      if (untrusted.stream !== true
+        || requireArray(untrusted.messages, 'Invalid streamChat body').length === 0
+        || !Number.isInteger(untrusted.max_tokens) || rawBody.max_tokens < 1) {
         throw protocolError('Invalid streamChat body')
       }
       const model = requireNonEmpty(rawBody.model, 'model')
@@ -535,7 +548,7 @@ export function resolveCloudOperation(operation: CloudOperation): ResolvedCloudO
         ...(rawBody.top_p === undefined ? {} : { top_p: rawBody.top_p }),
         ...(rawBody.tools === undefined ? {} : { tools: rawBody.tools }),
         ...(rawBody.tool_choice === undefined ? {} : { tool_choice: rawBody.tool_choice }),
-        ...(rawBody.stream_options === undefined ? {} : { stream_options: { include_usage: Boolean(rawBody.stream_options.include_usage) } }),
+        ...(rawBody.stream_options === undefined ? {} : { stream_options: { include_usage: rawBody.stream_options.include_usage } }),
       })
       const clean: CloudOperation = Object.freeze({
         name: 'streamChat',
@@ -566,17 +579,16 @@ export function resolveCloudOperation(operation: CloudOperation): ResolvedCloudO
       }
     }
     case 'prepareMediaInput': {
-      const rawBody = operation.body
-      if (typeof rawBody !== 'object' || rawBody === null) throw protocolError('Invalid prepareMediaInput body')
+      const rawBody = requireRecord(operation.body, 'Invalid prepareMediaInput body')
       const client_task_id = requireUuidV7(rawBody.client_task_id, 'client_task_id')
-      if (rawBody.kind !== 'image' && rawBody.kind !== 'video') throw protocolError('Invalid media kind')
+      const kind = requireOneOf(rawBody.kind, ['image', 'video'], 'Invalid media kind')
       const model = requireNonEmpty(rawBody.model, 'model')
       const slot = requireNonEmpty(rawBody.slot, 'slot')
       const mime = requireNonEmpty(rawBody.mime, 'mime')
       const bytes = requireDecimal(rawBody.bytes, POSITIVE_DECIMAL, 'bytes')
       if (typeof rawBody.sha256 !== 'string' || !SHA256_HEX.test(rawBody.sha256)) throw protocolError('Invalid sha256')
       const body: CloudMediaInputRequestBody = Object.freeze({
-        client_task_id, kind: rawBody.kind, model, slot, mime, bytes, sha256: rawBody.sha256,
+        client_task_id, kind, model, slot, mime, bytes, sha256: rawBody.sha256,
       })
       const clean: CloudOperation = Object.freeze({ name: 'prepareMediaInput', body })
       return {
@@ -591,22 +603,18 @@ export function resolveCloudOperation(operation: CloudOperation): ResolvedCloudO
     }
     case 'submitMediaTask': {
       const idempotencyKey = requireUuidV7(operation.idempotencyKey, 'idempotencyKey')
-      const rawBody = operation.body
-      if (typeof rawBody !== 'object' || rawBody === null) throw protocolError('Invalid submitMediaTask body')
+      const rawBody = requireRecord(operation.body, 'Invalid submitMediaTask body')
       const client_task_id = requireUuidV7(rawBody.client_task_id, 'client_task_id')
       if (client_task_id !== idempotencyKey) throw protocolError('submitMediaTask client_task_id must equal idempotencyKey')
-      if (rawBody.kind !== 'image' && rawBody.kind !== 'video') throw protocolError('Invalid media kind')
+      const kind = requireOneOf(rawBody.kind, ['image', 'video'], 'Invalid media kind')
       const model = requireNonEmpty(rawBody.model, 'model')
-      if (typeof rawBody.params !== 'object' || rawBody.params === null || Array.isArray(rawBody.params)) {
-        throw protocolError('Invalid media params')
-      }
-      if (!Array.isArray(rawBody.inputs)) throw protocolError('Invalid media inputs')
-      const inputs = Object.freeze(rawBody.inputs.map(id => requireUuidV7(id, 'inputId')))
+      const params = requireRecord(rawBody.params, 'Invalid media params')
+      const inputs = Object.freeze(requireArray(rawBody.inputs, 'Invalid media inputs').map(id => requireUuidV7(id, 'inputId')))
       const body: CloudMediaTaskRequestBody = Object.freeze({
         client_task_id,
-        kind: rawBody.kind,
+        kind,
         model,
-        params: Object.freeze({ ...rawBody.params }),
+        params: Object.freeze({ ...params }),
         inputs,
       })
       const clean: CloudOperation = Object.freeze({ name: 'submitMediaTask', idempotencyKey, body })
@@ -667,9 +675,8 @@ export function resolveCloudOperation(operation: CloudOperation): ResolvedCloudO
  * @returns Sanitized HTTP target specification.
  */
 export function resolvePublicCloudOperation(operation: PublicCloudOperation): ResolvedCloudOperation {
-  if (typeof operation !== 'object' || operation === null || (operation.name !== 'listPlans' && operation.name !== 'getLatestCatalog')) {
-    throw protocolError('Operation requires an authenticated account binding')
-  }
+  const detail = 'Operation requires an authenticated account binding'
+  requireOneOf(requireRecord(operation, detail).name, ['listPlans', 'getLatestCatalog'], detail)
   return resolveCloudOperation(operation)
 }
 

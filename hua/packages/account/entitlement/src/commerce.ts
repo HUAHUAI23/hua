@@ -134,6 +134,11 @@ export const DEFAULT_FAKE_PLANS: readonly PlanView[] = Object.freeze([
   }),
 ])
 
+/** 执行同步计算并返回 Promise；计算抛出的错误变为 rejection，与真实服务一致。 */
+function settle<T>(compute: () => T): Promise<T> {
+  return new Promise(resolve => { resolve(compute()) })
+}
+
 function toOrderView(stored: StoredOrder, now: number): OrderView {
   const expiredUnpaid = stored.status === 'pending' && stored.paymentStatus === 'unpaid' && now >= stored.expiresAt
   const status = expiredUnpaid ? 'closed' : stored.status
@@ -288,165 +293,177 @@ export class FakeCommerceStore {
     }
   }
 
-  async offers(signal: AbortSignal, query?: PlanQuery): Promise<MembershipAndPlans> {
-    signal.throwIfAborted()
-    this.assertOnline(false)
-    const parsed = query === undefined ? {} : PlanQuerySchema.parse(query)
-    const page = paginate(this.plans, parsed.cursor, parsed.limit)
-    const signedIn = this.isSignedIn()
-    const currentTier = signedIn ? (this.membership?.tier ?? 'free') : null
-    const renewableProductIds = signedIn && currentTier !== null
-      ? page.items
-          .filter((item): item is Extract<PlanView, { kind: 'membership' }> => item.kind === 'membership' && item.tier === currentTier)
-          .map(item => item.productId)
-      : []
-    return {
-      membership: signedIn ? this.membership : null,
-      items: page.items,
-      nextCursor: page.nextCursor,
-      currentTier,
-      renewableProductIds,
-    }
-  }
-
-  async order(input: OrderIntent, signal: AbortSignal): Promise<OrderView> {
-    signal.throwIfAborted()
-    this.assertOnline(true)
-    const parsed = OrderIntentSchema.parse(input)
-    const now = this.now()
-    const key = `${parsed.kind}:${parsed.idempotencyKey}`
-    const fingerprint = JSON.stringify(parsed)
-    const existingOp = this.idempotency.get(parsed.idempotencyKey)
-    if (existingOp) {
-      if (existingOp.fingerprint !== `${key}:${fingerprint}`) {
-        throw new CloudHttpError('KEY_CONFLICT', 409)
+  offers(signal: AbortSignal, query?: PlanQuery): Promise<MembershipAndPlans> {
+    return settle(() => {
+      signal.throwIfAborted()
+      this.assertOnline(false)
+      const parsed = query === undefined ? {} : PlanQuerySchema.parse(query)
+      const page = paginate(this.plans, parsed.cursor, parsed.limit)
+      const signedIn = this.isSignedIn()
+      const currentTier = signedIn ? (this.membership?.tier ?? 'free') : null
+      const renewableProductIds = signedIn && currentTier !== null
+        ? page.items
+            .filter((item): item is Extract<PlanView, { kind: 'membership' }> => item.kind === 'membership' && item.tier === currentTier)
+            .map(item => item.productId)
+        : []
+      return {
+        membership: signedIn ? this.membership : null,
+        items: page.items,
+        nextCursor: page.nextCursor,
+        currentTier,
+        renewableProductIds,
       }
-      const prior = this.ordersById.get(existingOp.orderId)
-      if (!prior) throw new CloudHttpError('HUA_NOT_FOUND', 404)
-      return toOrderView(prior, now)
-    }
-
-    if (parsed.kind === 'cancel') {
-      const target = this.ordersById.get(parsed.orderId)
-      if (!target) throw new CloudHttpError('HUA_NOT_FOUND', 404)
-      if (target.paymentStatus === 'paid' || target.status === 'paid') {
-        throw new CloudHttpError('KEY_CONFLICT', 409)
-      }
-      if (target.status === 'pending' || target.status === 'cancel_requested') {
-        target.status = 'cancelled'
-        target.paymentStatus = 'closed'
-        target.qrContent = null
-        target.qrExpiresAt = null
-      }
-      this.idempotency.set(parsed.idempotencyKey, { fingerprint: `${key}:${fingerprint}`, orderId: target.orderId })
-      return toOrderView(target, now)
-    }
-
-    const plan = this.plans.find(item => item.productId === parsed.productId)
-    if (!plan) throw new CloudHttpError('HUA_NOT_FOUND', 404)
-    if (plan.version !== parsed.productVersion || plan.priceMinor !== parsed.expectedAmountMinor) {
-      throw new CloudHttpError('HUA_PRICING_CHANGED', 409)
-    }
-    if (!plan.methodIds.includes(parsed.methodId)) {
-      throw new CloudHttpError('HUA_INVALID_REQUEST', 400)
-    }
-    if (plan.kind === 'membership') {
-      const hasPendingSame = [...this.ordersById.values()].some(row =>
-        row.productId === parsed.productId && row.status === 'pending' && row.expiresAt > now)
-      if (hasPendingSame) throw new CloudHttpError('HUA_ORDER_PENDING', 409)
-    }
-
-    const orderId = OrderIdSchema.parse(newOrderId())
-    const expiresAt = now + DEFAULT_ORDER_TTL_MS
-    const qrContent = parsed.methodId === 'wechat'
-      ? `weixin://wxpay/bizpayurl?pr=fake-${orderId}`
-      : `https://alipay.example.test/qr/${orderId}`
-    const stored: StoredOrder = {
-      orderId,
-      productId: plan.productId,
-      productVersion: plan.version,
-      methodId: parsed.methodId,
-      amountMinor: plan.priceMinor,
-      currency: plan.currency,
-      status: 'pending',
-      paymentStatus: 'unpaid',
-      grantStatus: 'pending',
-      expiresAt,
-      qrContent,
-      qrExpiresAt: expiresAt,
-    }
-    this.ordersById.set(orderId, stored)
-    this.orderSequence.unshift(orderId)
-    this.idempotency.set(parsed.idempotencyKey, { fingerprint: `${key}:${fingerprint}`, orderId })
-    return toOrderView(stored, now)
-  }
-
-  async orders(query: OrderQuery, signal: AbortSignal): Promise<OrderPage> {
-    signal.throwIfAborted()
-    this.assertOnline(true)
-    const parsed = OrderQuerySchema.parse(query)
-    const now = this.now()
-    if (parsed.orderId !== undefined) {
-      const single = this.ordersById.get(parsed.orderId)
-      if (!single) return { items: [], nextCursor: null }
-      const view = toOrderView(single, now)
-      const matches = parsed.status === undefined || view.status === parsed.status
-      return { items: matches ? [view] : [], nextCursor: null }
-    }
-    const views = this.orderSequence
-      .map(id => this.ordersById.get(id))
-      .filter((row): row is StoredOrder => row !== undefined)
-      .map(row => toOrderView(row, now))
-      .filter(view => parsed.status === undefined || view.status === parsed.status)
-    const page = paginate(views, parsed.cursor, parsed.limit)
-    return { items: page.items, nextCursor: page.nextCursor }
-  }
-
-  async checkout(id: OrderId, signal: AbortSignal): Promise<OrderCheckout> {
-    signal.throwIfAborted()
-    this.assertOnline(true)
-    const orderId = OrderIdSchema.parse(id)
-    const stored = this.ordersById.get(orderId)
-    if (!stored) throw new CloudHttpError('HUA_NOT_FOUND', 404)
-    const now = this.now()
-    const view = toOrderView(stored, now)
-    const qr: OrderQrCode | null = view.status === 'pending' && view.paymentStatus === 'unpaid'
-      && stored.qrContent !== null && stored.qrExpiresAt !== null && stored.qrExpiresAt > now
-      ? Object.freeze({ kind: 'qr', content: stored.qrContent, expiresAt: stored.qrExpiresAt })
-      : null
-    return Object.freeze({ order: view, qr })
-  }
-
-  async transactions(query: UsageQuery, signal: AbortSignal): Promise<TransactionPage> {
-    signal.throwIfAborted()
-    this.assertOnline(true)
-    const parsed = UsageQuerySchema.parse(query)
-    const filtered = this.transactionsList.filter(tx => {
-      if (parsed.from !== undefined && tx.occurredAt < parsed.from) return false
-      if (parsed.to !== undefined && tx.occurredAt >= parsed.to) return false
-      if (parsed.model !== undefined && tx.model !== parsed.model) return false
-      if (parsed.type !== undefined && tx.type !== parsed.type) return false
-      return true
     })
-    const page = paginate(filtered, parsed.cursor, parsed.limit)
-    return { items: page.items, nextCursor: page.nextCursor }
   }
 
-  async estimate(input: CloudPriceEstimateRequest, signal: AbortSignal): Promise<CloudPriceEstimate> {
-    signal.throwIfAborted()
-    this.assertOnline(true)
-    const parsed = CloudPriceEstimateRequestSchema.parse(input)
-    let total = 0n
-    const items: CloudPriceEstimateItem[] = parsed.usage.map(entry => {
-      const amount = BigInt(entry.quantity) * this.unitPricePerUnit
-      total += amount
-      return { metric: entry.metric, quantity: entry.quantity, amount: amount.toString() }
+  order(input: OrderIntent, signal: AbortSignal): Promise<OrderView> {
+    return settle(() => {
+      signal.throwIfAborted()
+      this.assertOnline(true)
+      const parsed = OrderIntentSchema.parse(input)
+      const now = this.now()
+      const key = `${parsed.kind}:${parsed.idempotencyKey}`
+      const fingerprint = JSON.stringify(parsed)
+      const existingOp = this.idempotency.get(parsed.idempotencyKey)
+      if (existingOp) {
+        if (existingOp.fingerprint !== `${key}:${fingerprint}`) {
+          throw new CloudHttpError('KEY_CONFLICT', 409)
+        }
+        const prior = this.ordersById.get(existingOp.orderId)
+        if (!prior) throw new CloudHttpError('HUA_NOT_FOUND', 404)
+        return toOrderView(prior, now)
+      }
+
+      if (parsed.kind === 'cancel') {
+        const target = this.ordersById.get(parsed.orderId)
+        if (!target) throw new CloudHttpError('HUA_NOT_FOUND', 404)
+        if (target.paymentStatus === 'paid' || target.status === 'paid') {
+          throw new CloudHttpError('KEY_CONFLICT', 409)
+        }
+        if (target.status === 'pending' || target.status === 'cancel_requested') {
+          target.status = 'cancelled'
+          target.paymentStatus = 'closed'
+          target.qrContent = null
+          target.qrExpiresAt = null
+        }
+        this.idempotency.set(parsed.idempotencyKey, { fingerprint: `${key}:${fingerprint}`, orderId: target.orderId })
+        return toOrderView(target, now)
+      }
+
+      const plan = this.plans.find(item => item.productId === parsed.productId)
+      if (!plan) throw new CloudHttpError('HUA_NOT_FOUND', 404)
+      if (plan.version !== parsed.productVersion || plan.priceMinor !== parsed.expectedAmountMinor) {
+        throw new CloudHttpError('HUA_PRICING_CHANGED', 409)
+      }
+      if (!plan.methodIds.includes(parsed.methodId)) {
+        throw new CloudHttpError('HUA_INVALID_REQUEST', 400)
+      }
+      if (plan.kind === 'membership') {
+        const hasPendingSame = [...this.ordersById.values()].some(row =>
+          row.productId === parsed.productId && row.status === 'pending' && row.expiresAt > now)
+        if (hasPendingSame) throw new CloudHttpError('HUA_ORDER_PENDING', 409)
+      }
+
+      const orderId = OrderIdSchema.parse(newOrderId())
+      const expiresAt = now + DEFAULT_ORDER_TTL_MS
+      const qrContent = parsed.methodId === 'wechat'
+        ? `weixin://wxpay/bizpayurl?pr=fake-${orderId}`
+        : `https://alipay.example.test/qr/${orderId}`
+      const stored: StoredOrder = {
+        orderId,
+        productId: plan.productId,
+        productVersion: plan.version,
+        methodId: parsed.methodId,
+        amountMinor: plan.priceMinor,
+        currency: plan.currency,
+        status: 'pending',
+        paymentStatus: 'unpaid',
+        grantStatus: 'pending',
+        expiresAt,
+        qrContent,
+        qrExpiresAt: expiresAt,
+      }
+      this.ordersById.set(orderId, stored)
+      this.orderSequence.unshift(orderId)
+      this.idempotency.set(parsed.idempotencyKey, { fingerprint: `${key}:${fingerprint}`, orderId })
+      return toOrderView(stored, now)
     })
-    return Object.freeze(CloudPriceEstimateSchema.parse({
-      items,
-      total: total.toString(),
-      priceVersion: this.priceVersion,
-      expiresAt: this.now() + DEFAULT_QUOTE_TTL_MS,
-    }))
+  }
+
+  orders(query: OrderQuery, signal: AbortSignal): Promise<OrderPage> {
+    return settle(() => {
+      signal.throwIfAborted()
+      this.assertOnline(true)
+      const parsed = OrderQuerySchema.parse(query)
+      const now = this.now()
+      if (parsed.orderId !== undefined) {
+        const single = this.ordersById.get(parsed.orderId)
+        if (!single) return { items: [], nextCursor: null }
+        const view = toOrderView(single, now)
+        const matches = parsed.status === undefined || view.status === parsed.status
+        return { items: matches ? [view] : [], nextCursor: null }
+      }
+      const views = this.orderSequence
+        .map(id => this.ordersById.get(id))
+        .filter((row): row is StoredOrder => row !== undefined)
+        .map(row => toOrderView(row, now))
+        .filter(view => parsed.status === undefined || view.status === parsed.status)
+      const page = paginate(views, parsed.cursor, parsed.limit)
+      return { items: page.items, nextCursor: page.nextCursor }
+    })
+  }
+
+  checkout(id: OrderId, signal: AbortSignal): Promise<OrderCheckout> {
+    return settle(() => {
+      signal.throwIfAborted()
+      this.assertOnline(true)
+      const orderId = OrderIdSchema.parse(id)
+      const stored = this.ordersById.get(orderId)
+      if (!stored) throw new CloudHttpError('HUA_NOT_FOUND', 404)
+      const now = this.now()
+      const view = toOrderView(stored, now)
+      const qr: OrderQrCode | null = view.status === 'pending' && view.paymentStatus === 'unpaid'
+        && stored.qrContent !== null && stored.qrExpiresAt !== null && stored.qrExpiresAt > now
+        ? Object.freeze({ kind: 'qr', content: stored.qrContent, expiresAt: stored.qrExpiresAt })
+        : null
+      return Object.freeze({ order: view, qr })
+    })
+  }
+
+  transactions(query: UsageQuery, signal: AbortSignal): Promise<TransactionPage> {
+    return settle(() => {
+      signal.throwIfAborted()
+      this.assertOnline(true)
+      const parsed = UsageQuerySchema.parse(query)
+      const filtered = this.transactionsList.filter(tx => {
+        if (parsed.from !== undefined && tx.occurredAt < parsed.from) return false
+        if (parsed.to !== undefined && tx.occurredAt >= parsed.to) return false
+        if (parsed.model !== undefined && tx.model !== parsed.model) return false
+        if (parsed.type !== undefined && tx.type !== parsed.type) return false
+        return true
+      })
+      const page = paginate(filtered, parsed.cursor, parsed.limit)
+      return { items: page.items, nextCursor: page.nextCursor }
+    })
+  }
+
+  estimate(input: CloudPriceEstimateRequest, signal: AbortSignal): Promise<CloudPriceEstimate> {
+    return settle(() => {
+      signal.throwIfAborted()
+      this.assertOnline(true)
+      const parsed = CloudPriceEstimateRequestSchema.parse(input)
+      let total = 0n
+      const items: CloudPriceEstimateItem[] = parsed.usage.map(entry => {
+        const amount = BigInt(entry.quantity) * this.unitPricePerUnit
+        total += amount
+        return { metric: entry.metric, quantity: entry.quantity, amount: amount.toString() }
+      })
+      return Object.freeze(CloudPriceEstimateSchema.parse({
+        items,
+        total: total.toString(),
+        priceVersion: this.priceVersion,
+        expiresAt: this.now() + DEFAULT_QUOTE_TTL_MS,
+      }))
+    })
   }
 }
