@@ -112,6 +112,7 @@ M1 的 `canvases.session_id` 是可空的单个主会话引用，首次发送消
 | 流程运行与节点运行态 | hua.db `flow_runs`、`flow_node_states` | — 只属于这台电脑 |
 | 生成任务（含 BYOK 与云端来源） | hua.db `gen_tasks`、`gen_task_resources`、`gen_task_attempts`、`gen_task_deliveries` | — 只属于这台电脑（结果媒体会备份） |
 | 模型连接（不含密钥） | hua.db `connections` | ✅ 只备份配置，恢复后需要重新填写密钥 |
+| 对话模型自定义价格 | hua.db `hua_llm_model_prices` | — 仅本机计价配置 |
 | 用量记录 | hua.db `usage_records` | — |
 | 故事资产（角色、场景、道具、变体、图片引用）与资产库 | hua.db | ✅ |
 | 自由对话知识库集合与条目 | hua.db `knowledge_collections`、`knowledge_entries` | ✅ 集合、来源名称与导入的正文 |

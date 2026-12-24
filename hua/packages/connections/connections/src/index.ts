@@ -11,6 +11,30 @@ import type { ModuleMigration } from '@hua/db'
 import type {} from '@hua/db'
 import { z } from 'zod'
 import { LlmRoutes } from './llm.ts'
+import {
+  bindLlmModelInfoCache,
+  extractBuiltInCatalogPrice,
+  findBuiltInChatModel,
+  findBuiltInChatModelForConnection,
+  formatChatModelKey,
+  listVisionChatModels,
+  LlmModelPriceInputSchema,
+  LlmModelPriceStore,
+  LlmModelPricingError,
+  parseChatModelKey,
+  resolveChatModelRoute,
+  resolveChatModelRouteSync,
+  resolveLiveChatModelPrice,
+  type ChatModelLimitDefaults,
+  type LlmCurrency,
+  type LlmModelPriceInput,
+  type LlmModelPriceRates,
+  type LlmModelPriceRecord,
+  type LlmModelPriceView,
+  type LlmModelPricingErrorCode,
+  type ResolvedChatModelLimits,
+  type ResolvedChatModelRoute,
+} from './llm-pricing.ts'
 import { testConnection, type ConnectionTestResult } from './probe.ts'
 import type { ConnectionSourceChangedEvent } from './cloud.ts'
 
@@ -24,6 +48,30 @@ export {
   type FakeConnectionsOptions,
   type TrustedCloudConnectionOptions,
 } from './cloud.ts'
+export {
+  bindLlmModelInfoCache,
+  extractBuiltInCatalogPrice,
+  findBuiltInChatModel,
+  findBuiltInChatModelForConnection,
+  formatChatModelKey,
+  listVisionChatModels,
+  LlmModelPriceInputSchema,
+  LlmModelPriceStore,
+  LlmModelPricingError,
+  parseChatModelKey,
+  resolveChatModelRoute,
+  resolveChatModelRouteSync,
+  resolveLiveChatModelPrice,
+  type ChatModelLimitDefaults,
+  type LlmCurrency,
+  type LlmModelPriceInput,
+  type LlmModelPriceRates,
+  type LlmModelPriceRecord,
+  type LlmModelPriceView,
+  type LlmModelPricingErrorCode,
+  type ResolvedChatModelLimits,
+  type ResolvedChatModelRoute,
+}
 export type { ConnectionTestResult } from './probe.ts'
 
 /** Circuit breaker settings and deadline for a manual connection test. */
@@ -94,7 +142,7 @@ export const ConnectionRecordSchema = z.strictObject({
   healthScore: z.number().min(0).max(1),
 })
 
-/** Local connection records and capability source selection. */
+/** Local connection records, capability source selection, and user chat model pricing overrides. */
 export const CONNECTION_MIGRATIONS: readonly ModuleMigration[] = [{
   version: 1,
   up(db) {
@@ -106,6 +154,25 @@ export const CONNECTION_MIGRATIONS: readonly ModuleMigration[] = [{
       CREATE TABLE hua_connection_sources (
         kind TEXT PRIMARY KEY NOT NULL CHECK (kind IN ('llm','image','video','audio')),
         source TEXT NOT NULL CHECK (source IN ('byok','cloud'))
+      ) STRICT;
+    `)
+  },
+}, {
+  version: 2,
+  up(db) {
+    db.exec(`
+      CREATE TABLE hua_llm_model_prices (
+        id TEXT PRIMARY KEY NOT NULL,
+        provider TEXT NOT NULL CHECK (length(trim(provider)) > 0),
+        model TEXT NOT NULL CHECK (length(trim(model)) > 0),
+        currency TEXT NOT NULL CHECK (currency IN ('CNY', 'USD')),
+        input_per_million REAL NOT NULL CHECK (input_per_million >= 0),
+        output_per_million REAL NOT NULL CHECK (output_per_million >= 0),
+        cache_read_per_million REAL NOT NULL CHECK (cache_read_per_million >= 0),
+        cache_write_per_million REAL NOT NULL CHECK (cache_write_per_million >= 0),
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE (provider, model)
       ) STRICT;
     `)
   },
@@ -163,6 +230,14 @@ export interface ConnectionsService {
   readonly setSourceFor: (kind: ConnectionKind, source: 'byok' | 'cloud') => void
   /** Choose an enabled connection without crossing the requested source. */
   readonly select: (request: SelectionRequest) => ConnectionRecord
+  /** List all user-saved chat model price overrides. */
+  readonly listModelPrices: () => readonly LlmModelPriceRecord[]
+  /** Read user override, built-in catalog price, and effective price for one chat model. */
+  readonly getModelPrice: (provider: string, model: string) => LlmModelPriceView
+  /** Create or update a user-configured chat model price override. */
+  readonly saveModelPrice: (input: LlmModelPriceInput) => LlmModelPriceView
+  /** Remove a user-configured chat model price override. */
+  readonly removeModelPrice: (provider: string, model: string) => LlmModelPriceView
 }
 
 interface Entry {
@@ -545,6 +620,30 @@ export class ConnectionsRemoteController extends TypertRemoteService {
     this.ctx.connections.setSourceFor(z.enum(['llm', 'image', 'video', 'audio']).parse(kind), z.enum(['byok', 'cloud']).parse(source))
   }
 
+  /** List all user-configured chat model price overrides. */
+  @Remote('listModelPrices')
+  listModelPrices(): readonly LlmModelPriceRecord[] {
+    return this.ctx.connections.listModelPrices()
+  }
+
+  /** Read user override, built-in catalog price, and effective price for one chat model. */
+  @Remote('getModelPrice')
+  getModelPrice(provider: string, model: string): LlmModelPriceView {
+    return this.ctx.connections.getModelPrice(provider, model)
+  }
+
+  /** Save or update a user-configured chat model price override. */
+  @Remote('saveModelPrice')
+  saveModelPrice(input: LlmModelPriceInput): LlmModelPriceView {
+    return this.ctx.connections.saveModelPrice(input)
+  }
+
+  /** Remove a user-configured chat model price override. */
+  @Remote('removeModelPrice')
+  removeModelPrice(provider: string, model: string): LlmModelPriceView {
+    return this.ctx.connections.removeModelPrice(provider, model)
+  }
+
   /**
    * Subscribe to live `hua/generation/connection-health` state transitions.
    * @param signal - Remote subscriber lifetime.
@@ -626,6 +725,10 @@ export function apply(ctx: Context, config?: Config): void {
   ctx.inject(['piAiProviders', 'credentials'], child => {
     child.effect(() => routes.bind(child.piAiProviders, selector.list('llm'), sourceFor('llm')), 'hua-connections.llm')
   })
+  ctx.inject(['llm'], child => {
+    child.effect(() => bindLlmModelInfoCache(child), 'hua-connections.llm-model-cache')
+  })
+  const modelPrices = new LlmModelPriceStore(ctx.huaDb, () => selector.list('llm'))
   const service: ConnectionsService = {
     selector,
     async test(id) {
@@ -677,6 +780,10 @@ export function apply(ctx: Context, config?: Config): void {
       ctx.emit('hua/connections/source-changed', { kind, source })
     },
     select: request => selector.select(request),
+    listModelPrices: () => modelPrices.list(),
+    getModelPrice: (provider, model) => modelPrices.get(provider, model),
+    saveModelPrice: input => modelPrices.save(input),
+    removeModelPrice: (provider, model) => modelPrices.remove(provider, model),
   }
   ctx.effect(() => {
     ctx.provide('connections', service)

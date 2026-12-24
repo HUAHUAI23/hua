@@ -33,8 +33,16 @@ function failure(error: unknown): never {
   if (!(error instanceof PlaybookError)) {
     throw new HarnessError('工作台结果未确认，请核对记录，勿自动重试。', 'HUA_PLY_OUTCOME_UNKNOWN')
   }
-  const { scriptId, runId, revision, causeCode, positions, changes } = error.details
-  const details = { scriptId, runId, revision, causeCode, positions: positions?.slice(0, 1), changes: changes?.slice(0, 1) }
+  const { scriptId, runId, revision, causeCode, model, positions, changes } = error.details
+  const details = {
+    scriptId,
+    runId,
+    revision,
+    causeCode,
+    ...(model ? { model } : {}),
+    positions: positions?.slice(0, 1),
+    changes: changes?.slice(0, 1),
+  }
   throw new HarnessError(`${error.code} ${JSON.stringify(details)} 请核对工作台状态，勿自动重试。`, error.code)
 }
 

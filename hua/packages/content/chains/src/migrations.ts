@@ -107,7 +107,8 @@ export const inject = ['huaDb']
 
 /** @param ctx - 已安装 huaDb 的 Host 上下文。 */
 export function apply(ctx: Context, config: object = {}): void {
-  const { routes } = routesSchema.parse(config)
+  const spendConfig = routesSchema.parse(config)
+  const { routes } = spendConfig
   ctx.effect(() => ctx.huaDb.registerMigrations('chains', CHAIN_MIGRATIONS), 'chain migrations')
   ctx.inject(['huaUsage'], scope => {
     scope.effect(() => scope.huaUsage.registerReservations(readChainReservations), 'chain reservations')
@@ -125,7 +126,7 @@ export function apply(ctx: Context, config: object = {}): void {
   if (routes.length) dependencies.push('llm', 'sessions', 'connections', 'promptPacks', 'huaUsage')
   if (routes.some(route => route.vision)) dependencies.push('mediaStore', 'mediaDerive', 'attachments')
   ctx.inject(dependencies, scope => {
-    const { chains, chainPreview, chainSpend, playbookChains } = createChains(scope, routes)
+    const { chains, chainPreview, chainSpend, playbookChains } = createChains(scope, spendConfig)
     scope.provide('chains', chains)
     scope.provide('chainPreview', chainPreview)
     scope.provide('chainSpend', chainSpend)

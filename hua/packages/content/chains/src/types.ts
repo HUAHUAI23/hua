@@ -1,6 +1,6 @@
 /** 客户端使用的单链查询、命令和订阅类型。 */
 export type { ChainDescriptor } from './contract.ts'
 export type { ChainEstimate, ChainSnapshot, RemoteChainOutcome, RemoteChainRequest } from './controller.ts'
-export type { ChainErrorCode } from './errors.ts'
+export type { ChainErrorCode, ChainErrorDetails } from './errors.ts'
 export type { ChainKey, ChainRunId, ChainScope } from './requests.ts'
 export type * from './results.ts'

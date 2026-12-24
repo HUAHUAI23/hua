@@ -1,5 +1,14 @@
 /** Host 只读云端连接构造、来源变更事件载荷与内存态连接服务 fake（CLD-CLIENT §3.3、§5）。 */
 
+import {
+  extractBuiltInCatalogPrice,
+  findBuiltInChatModel,
+  formatChatModelKey,
+  LlmModelPriceInputSchema,
+  type LlmModelPriceInput,
+  type LlmModelPriceRecord,
+  type LlmModelPriceView,
+} from './llm-pricing.ts'
 import type { ConnectionTestResult } from './probe.ts'
 import { GenerationError } from '@hua/generation'
 import { newConnectionId, type ConnectionId } from '@hua/ids'
@@ -100,6 +109,7 @@ export class FakeConnectionsService implements ConnectionsService {
     ['audio', 'byok'],
   ])
   private readonly trustedCloudIds = new Set<string>()
+  private readonly modelPrices = new Map<string, LlmModelPriceRecord>()
   private readonly onSourceChanged: FakeConnectionsOptions['onSourceChanged']
   private readonly testHandler: FakeConnectionsOptions['testResult']
 
@@ -172,5 +182,60 @@ export class FakeConnectionsService implements ConnectionsService {
 
   select(request: SelectionRequest): ConnectionRecord {
     return this.selector.select(request)
+  }
+
+  listModelPrices(): readonly LlmModelPriceRecord[] {
+    return [...this.modelPrices.values()].sort((a, b) => a.modelKey.localeCompare(b.modelKey))
+  }
+
+  getModelPrice(providerInput: string, modelInput: string): LlmModelPriceView {
+    const provider = LlmModelPriceInputSchema.shape.provider.parse(providerInput)
+    const model = LlmModelPriceInputSchema.shape.model.parse(modelInput)
+    const modelKey = formatChatModelKey(provider, model)
+    const user = this.modelPrices.get(modelKey)
+    const builtin = extractBuiltInCatalogPrice(findBuiltInChatModel(provider, model, this.selector.list('llm')))
+    const effective = user
+      ? {
+        currency: user.currency,
+        input: user.input,
+        output: user.output,
+        cacheRead: user.cacheRead,
+        cacheWrite: user.cacheWrite,
+        source: 'user' as const,
+      }
+      : builtin
+        ? { ...builtin, source: 'builtin' as const }
+        : undefined
+    return {
+      provider,
+      model,
+      modelKey,
+      ...(effective === undefined ? {} : { effective }),
+      ...(user === undefined ? {} : { user }),
+      ...(builtin === undefined ? {} : { builtin }),
+    }
+  }
+
+  saveModelPrice(input: LlmModelPriceInput): LlmModelPriceView {
+    const parsed = LlmModelPriceInputSchema.parse(input)
+    const modelKey = formatChatModelKey(parsed.provider, parsed.model)
+    this.modelPrices.set(modelKey, {
+      provider: parsed.provider,
+      model: parsed.model,
+      modelKey,
+      currency: parsed.currency,
+      input: parsed.input,
+      output: parsed.output,
+      cacheRead: parsed.cacheRead ?? parsed.input,
+      cacheWrite: parsed.cacheWrite ?? parsed.input,
+      updatedAt: Date.now(),
+    })
+    return this.getModelPrice(parsed.provider, parsed.model)
+  }
+
+  removeModelPrice(provider: string, model: string): LlmModelPriceView {
+    const { modelKey } = this.getModelPrice(provider, model)
+    this.modelPrices.delete(modelKey)
+    return this.getModelPrice(provider, model)
   }
 }

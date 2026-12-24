@@ -8,7 +8,14 @@ import type { ModelKey } from '@hua/contracts'
 import type { DocumentId, DocumentScope } from '@hua/documents'
 import type { MediaObjectId } from '@hua/ids'
 import {
-  ReferenceVideoError, type AnalysisInput, type Quote, type ReferenceId, type RefRunId, type RequestId, type SampleId,
+  ReferenceVideoError,
+  type AnalysisInput,
+  type Quote,
+  type ReferenceErrorDetails,
+  type ReferenceId,
+  type RefRunId,
+  type RequestId,
+  type SampleId,
 } from '@hua/reference-video'
 import type { LocalRefRun } from './analysis.ts'
 import { readStoryboard } from './storyboard.ts'
@@ -17,7 +24,7 @@ import type { createReferenceStorage } from './storage.ts'
 
 interface PanelHost extends Pick<ReturnType<typeof createReferenceStorage>, 'readEditor' | 'previewSave'> {
   readPanel: ReturnType<typeof createReferenceStorage>['readPanel']
-  models: string[]
+  models: string[] | ((session: Session) => string[])
   invoke<T>(session: Session, run: (scope: DocumentScope) => T): T
   quote(input: AnalysisInput, signal: AbortSignal): Promise<Quote & { quotaSource: string }>
   getRun(id: RefRunId): LocalRefRun
@@ -25,6 +32,24 @@ interface PanelHost extends Pick<ReturnType<typeof createReferenceStorage>, 'rea
 
 declare module '@deepseek-ai/cordis' {
   interface Context { referenceRemote: ReferenceController }
+}
+
+declare module '@deepseek-ai/dsh-typert-protocol' {
+  interface RemoteErrorDetailsMap {
+    HUA_REF_NOT_FOUND: ReferenceErrorDetails
+    HUA_REF_INVALID_SOURCE: ReferenceErrorDetails
+    HUA_REF_INVALID_RANGE: ReferenceErrorDetails
+    HUA_REF_SAMPLE_FAILED: ReferenceErrorDetails
+    HUA_REF_INPUT_LIMIT: ReferenceErrorDetails
+    HUA_REF_APPROVAL_REQUIRED: ReferenceErrorDetails
+    HUA_REF_LOG_FAILED: ReferenceErrorDetails
+    HUA_REF_BUSY: ReferenceErrorDetails
+    HUA_REF_KEY_CONFLICT: ReferenceErrorDetails
+    HUA_REF_INVALID_SHOT: ReferenceErrorDetails
+    HUA_REF_INVALID_OUTPUT: ReferenceErrorDetails
+    HUA_REF_OUTCOME_UNKNOWN: ReferenceErrorDetails
+    HUA_REF_STORAGE_FAILED: ReferenceErrorDetails
+  }
 }
 
 function inputFor(input: Proposal): AnalysisInput {
@@ -92,6 +117,8 @@ export class ReferenceController extends TypertRemoteService {
   @Remote
   list(sessionId: SessionId): Catalog {
     return this.invoke(sessionId, scope => {
+      const session = this.ctx.sessions.get(sessionId)
+      if (!session) throw new ReferenceVideoError('HUA_REF_NOT_FOUND')
       const canvases = scope.kind === 'project' ? this.ctx.canvas.list({ projectId: scope.id }) : [this.ctx.canvas.get(scope.id)]
       const videos = new Map<MediaObjectId, string>()
       for (const canvas of canvases) {
@@ -104,12 +131,13 @@ export class ReferenceController extends TypertRemoteService {
           }
         }
       }
+      const models = typeof this.host.models === 'function' ? this.host.models(session) : this.host.models
       return {
         videos: Array.from(videos, ([id, title]) => ({ id, title })),
         documents: this.ctx.documents.list(scope, { kind: 'storyboard' }).map(({ id, title }) => ({ id, title })),
         bindings: this.ctx.referenceVideo.list(scope).map(({ referenceId, documentId, mediaId, durationMs }) =>
           ({ id: referenceId, documentId, mediaId, durationMs })),
-        models: this.host.models,
+        models,
       }
     })
   }

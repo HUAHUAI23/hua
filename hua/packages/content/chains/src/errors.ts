@@ -1,5 +1,6 @@
 /** 链服务的错误码可直接用于区分重新估价、刷新输入与核对未知结果。 */
 import { HarnessError } from '@deepseek-ai/dsh-error'
+import type {} from '@deepseek-ai/dsh-typert-protocol'
 import type { ShotId } from '@hua/contracts'
 
 /** Host 与消费方共享的错误码。 */
@@ -21,18 +22,53 @@ export interface ChainDiagnostic {
   readonly shotId?: ShotId
 }
 
-/** 附带可持久化诊断与底层原因的链异常选项。 */
-export interface ChainErrorOptions extends ErrorOptions {
-  readonly diagnostics?: readonly ChainDiagnostic[]
+/** 跨进程安全透传的链错误定位信息（如缺少价格的模型标识）。 */
+export interface ChainErrorDetails {
+  readonly model?: string
 }
 
-/** 异常详情仅保留在 Host 的 cause 中；diagnostics 随终态保存。 */
+/** 附带可持久化诊断、模型标识与底层原因的链异常选项。 */
+export interface ChainErrorOptions extends ErrorOptions {
+  readonly diagnostics?: readonly ChainDiagnostic[]
+  readonly model?: string
+}
+
+/** 异常详情仅保留在 Host 的 cause 中；diagnostics 随终态保存，details 可跨 Remote 透传。 */
 export class ChainError extends HarnessError {
+  /** 允许 Typert Gateway 跨进程透传 code 和 details，不暴露 cause 或堆栈。 */
+  readonly isDSHRemoteError: true = true
   readonly diagnostics: readonly ChainDiagnostic[]
+  readonly model: string | undefined
+  readonly details: ChainErrorDetails
 
   constructor(override readonly code: ChainErrorCode, options?: ChainErrorOptions) {
-    super(code, code, options)
+    const model = options?.model?.trim() || undefined
+    super(model ? `${code} (${model})` : code, code, options)
     this.name = 'ChainError'
+    this.model = model
+    this.details = model ? { model } : {}
     this.diagnostics = options?.diagnostics ? options.diagnostics.map(item => ({ ...item })) : []
+  }
+}
+
+declare module '@deepseek-ai/dsh-typert-protocol' {
+  interface RemoteErrorDetailsMap {
+    HUA_CHAIN_INVALID_INPUT: ChainErrorDetails
+    HUA_CHAIN_FORBIDDEN: ChainErrorDetails
+    HUA_CHAIN_KEY_CONFLICT: ChainErrorDetails
+    HUA_CHAIN_RUN_NOT_FOUND: ChainErrorDetails
+    HUA_CHAIN_PACK_INVALID: ChainErrorDetails
+    HUA_CHAIN_MODEL_UNAVAILABLE: ChainErrorDetails
+    HUA_CHAIN_MEDIA_UNAVAILABLE: ChainErrorDetails
+    HUA_CHAIN_ESTIMATE_UNAVAILABLE: ChainErrorDetails
+    HUA_CHAIN_APPROVAL_REQUIRED: ChainErrorDetails
+    HUA_CHAIN_BUDGET_EXCEEDED: ChainErrorDetails
+    HUA_CHAIN_OUTPUT_INVALID: ChainErrorDetails
+    HUA_CHAIN_PLAN_BLOCKED: ChainErrorDetails
+    HUA_CHAIN_STALE_INPUT: ChainErrorDetails
+    HUA_CHAIN_WRITE_CONFLICT: ChainErrorDetails
+    HUA_CHAIN_INTERRUPTED: ChainErrorDetails
+    HUA_CHAIN_OUTCOME_UNKNOWN: ChainErrorDetails
+    HUA_CHAIN_SESSION_LOG_FAILED: ChainErrorDetails
   }
 }

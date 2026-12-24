@@ -64,6 +64,19 @@ function output<const P extends ParameterSchemaSpec>(
   }
 }
 
+class ReferenceToolInputError extends ToolArgsError {
+  override readonly code: string
+  readonly model: string | undefined
+
+  constructor(code: string, message: string, model?: string, cause?: unknown) {
+    super([message])
+    this.name = 'ReferenceToolInputError'
+    this.code = code
+    this.model = model?.trim() || undefined
+    if (cause !== undefined) this.cause = cause
+  }
+}
+
 function denied() {
   return new HarnessError('参考片、模型或费用发生变化，请重新审批。', 'HUA_SPEND_NOT_APPROVED')
 }
@@ -87,8 +100,12 @@ export function apply(ctx: Context): void {
         throw new HarnessError('请重新读取分镜版本，核对差异后再保存。', error.code)
       }
       if (error instanceof ReferenceVideoError) {
-        const location = error.shotId ? `（镜头 ${error.shotId}）` : ''
-        throw new HarnessError(`${error.code}${location}。请检查画布中的原片、选段与运行状态，用 reference_read 从首页重读，勿自动重试。`, error.code)
+        const location = error.shotId ? `（镜头 ${error.shotId}）` : error.model ? `（模型 ${error.model}）` : ''
+        throw new HarnessError(
+          `${error.code}${location}。请检查画布中的原片、选段与运行状态，用 reference_read 从首页重读，勿自动重试。`,
+          error.code,
+          { cause: error },
+        )
       }
       throw error
     }
@@ -123,7 +140,21 @@ export function apply(ctx: Context): void {
     hua: {
       kind: 'job', sideEffect: 'spend',
       async estimate(args, exec) {
-        const quote = await invoke(exec, analyze, args, () => tools.quote(analysisInput(args), exec.signal))
+        let quote
+        try {
+          quote = await invoke(exec, analyze, args, () => tools.quote(analysisInput(args), exec.signal))
+        } catch (error) {
+          if (error instanceof ToolArgsError) throw error
+          if (error instanceof HarnessError && (error.code === 'HUA_REF_APPROVAL_REQUIRED' || error.code === 'HUA_REF_INPUT_LIMIT')) {
+            const cause = error.cause instanceof ReferenceVideoError ? error.cause : undefined
+            const model = cause?.model ?? args.model
+            const detail = error.code === 'HUA_REF_APPROVAL_REQUIRED'
+              ? `该视觉模型缺少计价配置，不能外发（模型：${model}）。`
+              : `该视觉模型不可用、不支持图片输入或缺少有效上下文与输出上限（模型：${model}）。`
+            throw new ReferenceToolInputError(error.code, detail, model, error)
+          }
+          throw error
+        }
         const previous = quotes.get(exec)
         if (previous && !isDeepStrictEqual(previous, quote)) throw denied()
         quotes.set(exec, quote)
