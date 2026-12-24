@@ -36,7 +36,9 @@ function planLabel({ view, loadingTier, t }: MembershipSummaryProps): string {
  */
 export function MembershipSummary(props: MembershipSummaryProps) {
   const { view, offline, membership, format, t } = props
-  const { balance, quotas } = view
+  const { balance } = view
+  // 过期或未通过校验的权益不再代表当前容量与月额度。
+  const quotas = view.state === 'expired' || view.state === 'invalid' ? null : view.quotas
   const unknown = view.refreshing ? t('loadingValue') : t('pending')
   const amount = (value: string | undefined) => value === undefined ? unknown : format.credits(value)
   const errorKey = view.error === null ? null : ERROR_KEYS.get(view.error) ?? 'entitlementUnavailable'

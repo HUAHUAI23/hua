@@ -1,0 +1,267 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`account page snapshots in en > expired grace period 1`] = `
+[
+  "Hua account",
+  "林青 | Signed in",
+  "Refresh",
+  "Sign out",
+  "Free",
+  "The offline grace period has ended. Connect and refresh to restore your plan.",
+  "Cloud AI credits",
+  "Available | 78,800",
+  "On hold | 1,200",
+  "Used this month | 21,200",
+  "Monthly allowance | Not synced yet",
+  "Updated Dec 24, 2026, 8:30 AM",
+  "Cloud space",
+  "Total capacity | Not synced yet",
+  "Includes active capacity add-ons:",
+  "+200 GB, until Mar 1, 2027",
+  "View plans and prices",
+]
+`;
+
+exports[`account page snapshots in en > grace period after a failed refresh 1`] = `
+[
+  "Hua account",
+  "林青 | Signed in",
+  "Refresh",
+  "Sign out",
+  "Pro | Ends Jan 1, 2027",
+  "Plan features on this device stay available until Jan 1, 2027, 8:30 AM.",
+  "Could not refresh membership and credits. Try again later.",
+  "Cloud AI credits",
+  "Available | 78,800",
+  "On hold | 1,200",
+  "Used this month | 21,200",
+  "Monthly allowance | 100,000",
+  "Last synced Dec 24, 2026, 8:30 AM",
+  "Cloud space",
+  "Total capacity | 300 GB",
+  "Includes active capacity add-ons:",
+  "+200 GB, until Mar 1, 2027",
+  "View plans and prices",
+]
+`;
+
+exports[`account page snapshots in en > loading 1`] = `
+[
+  "Hua account",
+  "Loading account…",
+]
+`;
+
+exports[`account page snapshots in en > member with quota, add-on and sync time 1`] = `
+[
+  "Hua account",
+  "林青 | Signed in",
+  "Refresh",
+  "Sign out",
+  "Pro | Ends Jan 1, 2027",
+  "Cloud AI credits",
+  "Available | 78,800",
+  "On hold | 1,200",
+  "Used this month | 21,200",
+  "Monthly allowance | 100,000",
+  "Updated Dec 24, 2026, 8:30 AM",
+  "Cloud space",
+  "Total capacity | 300 GB",
+  "Includes active capacity add-ons:",
+  "+200 GB, until Mar 1, 2027",
+  "View plans and prices",
+]
+`;
+
+exports[`account page snapshots in en > offline start with cached data 1`] = `
+[
+  "Hua account",
+  "The account service is unavailable. Your local work remains available.",
+  "Offline. Showing the data from the last sync.",
+  "Retry",
+  "Sign out",
+  "Pro",
+  "Plan features on this device stay available until Jan 1, 2027, 8:30 AM.",
+  "Cloud AI credits",
+  "Available | 78,800",
+  "On hold | 1,200",
+  "Used this month | 21,200",
+  "Monthly allowance | 100,000",
+  "Last synced Dec 24, 2026, 8:30 AM",
+  "Cloud AI is unavailable while offline.",
+  "Cloud space",
+  "Total capacity | 300 GB",
+  "Hide plans and prices",
+  "Reconnect to view current prices.",
+]
+`;
+
+exports[`account page snapshots in en > real zero balance and capacity 1`] = `
+[
+  "Hua account",
+  "林青 | Signed in",
+  "Refresh",
+  "Sign out",
+  "Free",
+  "Cloud AI credits",
+  "Available | 0",
+  "On hold | 0",
+  "Used this month | 0",
+  "Monthly allowance | 0",
+  "Updated Dec 24, 2026, 8:30 AM",
+  "Cloud space",
+  "Total capacity | 0 GB",
+  "View plans and prices",
+]
+`;
+
+exports[`account page snapshots in en > signed out with public prices 1`] = `
+[
+  "Hua account",
+  "Sign in to see your membership and credits",
+  "Local creation and your own API keys work without signing in.",
+  "Sign in",
+  "Hide plans and prices",
+  "Memberships",
+  "Pro · Monthly100,000 credits a month · 100 GB cloud space · 4 concurrent tasks | CN¥39.00",
+  "Studio · Yearly500,000 credits a month · 500 GB cloud space · 8 concurrent tasks | CN¥999.00",
+  "Capacity add-ons",
+  "+200 GB cloud space · Every 3 monthsAdds to your plan capacity while active. | CN¥15.00",
+  "Credit packs",
+  "50,000 creditsOne-time top-up. | CN¥10.00",
+  "Prices are confirmed again at purchase.",
+]
+`;
+
+exports[`account page snapshots in zh > expired grace period 1`] = `
+[
+  "Hua 账号",
+  "林青 | 已登录",
+  "刷新",
+  "退出登录",
+  "免费版",
+  "离线宽限期已结束。联网刷新后恢复会员权益。",
+  "云端 AI 额度",
+  "可用 | 78,800",
+  "冻结 | 1,200",
+  "本月已用 | 21,200",
+  "每月额度 | 待同步",
+  "更新于 2026年12月24日 08:30",
+  "云空间",
+  "总容量 | 待同步",
+  "含生效中的容量包：",
+  "+200 GB，至 2027年3月1日",
+  "查看会员与价格",
+]
+`;
+
+exports[`account page snapshots in zh > grace period after a failed refresh 1`] = `
+[
+  "Hua 账号",
+  "林青 | 已登录",
+  "刷新",
+  "退出登录",
+  "专业版 | 到期 2027年1月1日",
+  "本机订阅功能可继续使用至 2027年1月1日 08:30。",
+  "无法刷新会员与额度，请稍后重试。",
+  "云端 AI 额度",
+  "可用 | 78,800",
+  "冻结 | 1,200",
+  "本月已用 | 21,200",
+  "每月额度 | 100,000",
+  "上次同步 2026年12月24日 08:30",
+  "云空间",
+  "总容量 | 300 GB",
+  "含生效中的容量包：",
+  "+200 GB，至 2027年3月1日",
+  "查看会员与价格",
+]
+`;
+
+exports[`account page snapshots in zh > loading 1`] = `
+[
+  "Hua 账号",
+  "正在加载账号…",
+]
+`;
+
+exports[`account page snapshots in zh > member with quota, add-on and sync time 1`] = `
+[
+  "Hua 账号",
+  "林青 | 已登录",
+  "刷新",
+  "退出登录",
+  "专业版 | 到期 2027年1月1日",
+  "云端 AI 额度",
+  "可用 | 78,800",
+  "冻结 | 1,200",
+  "本月已用 | 21,200",
+  "每月额度 | 100,000",
+  "更新于 2026年12月24日 08:30",
+  "云空间",
+  "总容量 | 300 GB",
+  "含生效中的容量包：",
+  "+200 GB，至 2027年3月1日",
+  "查看会员与价格",
+]
+`;
+
+exports[`account page snapshots in zh > offline start with cached data 1`] = `
+[
+  "Hua 账号",
+  "账号服务暂时不可用，本地创作不受影响",
+  "当前离线，显示上次同步的数据。",
+  "重试",
+  "退出登录",
+  "专业版",
+  "本机订阅功能可继续使用至 2027年1月1日 08:30。",
+  "云端 AI 额度",
+  "可用 | 78,800",
+  "冻结 | 1,200",
+  "本月已用 | 21,200",
+  "每月额度 | 100,000",
+  "上次同步 2026年12月24日 08:30",
+  "离线时无法使用云端 AI。",
+  "云空间",
+  "总容量 | 300 GB",
+  "收起会员与价格",
+  "恢复联网后可查看最新价格。",
+]
+`;
+
+exports[`account page snapshots in zh > real zero balance and capacity 1`] = `
+[
+  "Hua 账号",
+  "林青 | 已登录",
+  "刷新",
+  "退出登录",
+  "免费版",
+  "云端 AI 额度",
+  "可用 | 0",
+  "冻结 | 0",
+  "本月已用 | 0",
+  "每月额度 | 0",
+  "更新于 2026年12月24日 08:30",
+  "云空间",
+  "总容量 | 0 GB",
+  "查看会员与价格",
+]
+`;
+
+exports[`account page snapshots in zh > signed out with public prices 1`] = `
+[
+  "Hua 账号",
+  "登录后查看会员与额度",
+  "本地创作与自备密钥无需登录。",
+  "登录",
+  "收起会员与价格",
+  "会员",
+  "专业版 · 按月每月 100,000 额度 · 100 GB 云空间 · 4 个并发任务 | ¥39.00",
+  "高级版 · 按年每月 500,000 额度 · 500 GB 云空间 · 8 个并发任务 | ¥999.00",
+  "容量包",
+  "+200 GB 云空间 · 每 3 个月有效期内叠加到会员容量。 | ¥15.00",
+  "额度包",
+  "50,000 额度一次性充值。 | ¥10.00",
+  "购买时会再次确认价格。",
+]
+`;

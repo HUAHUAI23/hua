@@ -1,0 +1,60 @@
+import { Context } from '@deepseek-ai/cordis'
+import { openTestDatabase } from '@hua/db'
+import { exportJWK, generateKeyPair } from 'jose'
+import { afterEach, expect, it, vi } from 'vitest'
+import { importEntitlementKeys } from '../src/config.ts'
+import * as entitlement from '../src/index.ts'
+import { createFakeAccount, jsonResponse, sampleOverview } from './account-fixture.ts'
+import { sign as signToken } from './tokens.ts'
+
+const ORIGIN = 'https://api.example.test'
+
+async function publicX(): Promise<string> {
+  const { publicKey } = await generateKeyPair('EdDSA')
+  const { x } = await exportJWK(publicKey)
+  if (x === undefined) throw new Error('Expected an Ed25519 public key')
+  return x
+}
+
+afterEach(() => { vi.useRealTimers() })
+
+it('imports shipped public keys per environment and gives other environments none', async () => {
+  const keysFor = await importEntitlementKeys({ publicKeys: { [ORIGIN]: [{ kid: '1', x: await publicX() }] } })
+  expect([...keysFor(ORIGIN).keys()]).toEqual(['1'])
+  expect(keysFor('https://other.example.test').size).toBe(0)
+  expect((await importEntitlementKeys({}))(ORIGIN).size).toBe(0)
+})
+
+it('rejects malformed or repeated public keys', async () => {
+  const x = await publicX()
+  await expect(importEntitlementKeys({ publicKeys: { [ORIGIN]: [{ kid: '1', x: 'short' }] } })).rejects.toThrow()
+  await expect(importEntitlementKeys({ publicKeys: { [ORIGIN]: [{ kid: '1', x }, { kid: '1', x }] } }))
+    .rejects.toThrow(/Duplicate entitlement key id/)
+})
+
+it('publishes the entitlement snapshot and public prices once the account service exists', async () => {
+  const { database, cleanup } = openTestDatabase()
+  const ctx = new Context()
+  try {
+    ctx.provide('huaDb', database)
+    await ctx.plugin(entitlement)
+    expect(ctx.get('huaEntitlements')).toBeUndefined()
+    const token = await signToken()
+    const fake = createFakeAccount(async op => op.name === 'listPlans'
+      ? jsonResponse({ items: [], next_cursor: null })
+      : op.name === 'getEntitlements' ? jsonResponse({ token }) : jsonResponse(sampleOverview))
+    // The plugin only reads the account methods that the entitlement service declares.
+    ctx.provide('huaAccount', fake.account as never)
+    await vi.waitFor(() => { expect(ctx.get('huaEntitlements')).toBeDefined() })
+    const controller = ctx.get('huaEntitlements')!
+    const signal = new AbortController().signal
+    expect(controller.state().plan).toBeNull()
+    await expect(controller.offers(signal)).resolves.toMatchObject({ membership: null, items: [] })
+    const stream = controller.watch(signal)[Symbol.asyncIterator]()
+    expect((await stream.next()).value).toMatchObject({ state: 'empty' })
+    await stream.return?.()
+  } finally {
+    await ctx.fiber.dispose()
+    cleanup()
+  }
+})
