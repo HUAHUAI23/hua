@@ -51,6 +51,23 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 
 会员周期、加购叠加与到期按数据库 UTC 时间（默认在取得账号事务锁后读取 PostgreSQL `clock_timestamp()`）和半开区间 `[starts_at, ends_at)` 计算（`src/growth/entitlement.ts`、`src/growth/periods.ts`）。`GET /v1/membership`、`GET /v1/me` 和登录态 `GET /v1/membership/plans` 均从 `growth` 读取当前有效档位，不跨 schema 联表读取 `identity.accounts.membership_tier`。无有效周期时为 `free`；首次购买立即生效，同档续期从当前连续周期末尾衔接且未生效前不预发月度额度，跨档购买在账号锁内以 409 `HUA_ORDER_TIER_CONFLICT` 拒绝。容量包独立从发放时刻计时，生效期间与当前档位容量叠加，不改变会员档位。年付及多月周期按购买锚点逐自然月校验发放（短月取月末，后续月份恢复原锚点），`dueMembership` 供账本 `BillingGrants` 校验首月入账与停机补齐。
 
+## 权益签发
+
+`GET /v1/entitlements` 按数据库时间读取当前会员和容量包，用活动密钥签出 24 小时有效的 JWT，另含 7 天本地宽限期。读取不改变任何权益数据。付费的在线操作必须读取实时权益，不能以该 JWT 作为依据。
+
+启动 API 时设置 `HUA_CLOUD_ENTITLEMENT_KEYS` 才会挂载该路由。它用于加密数据库中的签名私钥，格式与 `HUA_CLOUD_PAYMENT_KEYS` 相同，但应使用不同的密钥。更换时保留旧版本，直到用它加密的签名密钥全部退役。没有活动密钥或无法解密时返回 503 `HUA_ENTITLEMENT_SIGNING_UNAVAILABLE`。
+
+首次启用和轮换步骤相同，需要 `HUA_CLOUD_DATABASE_URL` 与 `HUA_CLOUD_ENTITLEMENT_KEYS`：
+
+1. `pnpm --filter @hua/cloud-api db:entitlement-keys stage` 生成待启用的密钥，并列出全部公钥。
+2. 把新的 `publicKey` 随客户端发布，等仍受支持的客户端都已更新。
+3. `pnpm --filter @hua/cloud-api db:entitlement-keys activate <kid>` 开始用新密钥签发，同时退役旧密钥。当前环境无法解密的密钥会被拒绝，原密钥继续签发。
+4. 用 `db:entitlement-keys list` 查看旧密钥的 `trustedUntil`，在此之后才能从客户端移除旧公钥。退役的密钥不能再启用。
+
+`grantMembershipPeriod` 和 `grantAccountAddon` 在同一事务内调用 `syncEntitlements`。当前会员周期、容量或下一变化时间有变时，账号版本加一，并写入 `growth.entitlements_changed`。重复发放和排队中的续期不产生事件，续期生效时再通知。
+
+周期生效和到期需要由 worker 触发：用 `dueEntitlementAccounts(db, limit)` 取到点的账号，再逐个在独立事务中调用 `syncEntitlements(tx, accountId)`。多实例重复处理同一账号时只有一个写入事件。定时任务随 CLD-API-19 提供，在此之前到期不会自动发事件，`/me`、`/membership` 和权益签发按实时数据计算，不受影响。0010 会把升级前仍有效的会员和容量包登记为待处理。
+
 ## 价格规则
 
 迁移 0006 需要 PostgreSQL 的 `btree_gist` 扩展。内网监听器把 `src/pricing/admin.ts` 的 `putPricingRule` 传给 `createAdminApp`。每个规则键从 `expected_version: "0"` 开始，改价时传上次返回的版本。写入会保留旧版，当前版按模型、渠道、任务、档位、计量项限制窗口不重叠。

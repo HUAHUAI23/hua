@@ -11,7 +11,7 @@ type Conflict = 'HUA_ORDER_KEY_CONFLICT' | 'HUA_ORDER_PENDING' | 'HUA_ADMIN_KEY_
 export class OpsError extends Error {
   /** `field` names the rejected input. It reaches the response, so never put a value in it. */
   constructor(
-    readonly code: Conflict | 'HUA_API_BAD_REQUEST' | 'HUA_ORDER_NOT_FOUND' | 'HUA_PAYMENT_NOT_FOUND' | 'HUA_PAYMENT_METHOD_CONFLICT' | 'HUA_PAYMENT_UNAVAILABLE',
+    readonly code: Conflict | 'HUA_API_BAD_REQUEST' | 'HUA_ORDER_NOT_FOUND' | 'HUA_PAYMENT_NOT_FOUND' | 'HUA_PAYMENT_METHOD_CONFLICT' | 'HUA_PAYMENT_UNAVAILABLE' | 'HUA_ENTITLEMENT_SIGNING_UNAVAILABLE',
     readonly field?: string,
   ) {
     super(code)
@@ -20,7 +20,7 @@ export class OpsError extends Error {
   get status() {
     if (this.code === 'HUA_API_BAD_REQUEST') return 400
     if (this.code === 'HUA_ORDER_NOT_FOUND' || this.code === 'HUA_PAYMENT_NOT_FOUND') return 404
-    return this.code === 'HUA_PAYMENT_UNAVAILABLE' ? 503 : 409
+    return this.code === 'HUA_PAYMENT_UNAVAILABLE' || this.code === 'HUA_ENTITLEMENT_SIGNING_UNAVAILABLE' ? 503 : 409
   }
 }
 

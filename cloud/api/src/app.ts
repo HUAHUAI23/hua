@@ -4,6 +4,7 @@ import { getConnInfo } from 'hono/bun'
 import { z } from 'zod'
 import { commerceSchemas, orderQuery, type Plan } from './contracts/commerce.ts'
 import { GrowthError, type MembershipView } from './growth/entitlement.ts'
+import type { EntitlementTokens } from './growth/tokens.ts'
 import type { SmsService } from './auth/sms.ts'
 import { accountSchemas, clientHeaders, pagination } from './contracts/account.ts'
 import { AuthError } from './auth/errors.ts'
@@ -41,6 +42,7 @@ export interface ApiDependencies {
   readonly listPlans?: (after: string, limit: number) => Promise<Plan[]>
   readonly pricing?: Pick<PostgresPricing, 'estimate'>
   readonly membership?: (accountId: string) => Promise<MembershipView>
+  readonly entitlements?: Pick<EntitlementTokens, 'issue'>
   readonly orders?: Pick<Orders, 'create' | 'get' | 'list'>
   readonly sms?: Pick<SmsService, 'send' | 'verify'>
   /** Optional image issued by the same provider that verifies the answer for this IP. */
@@ -145,10 +147,17 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     return dependencies.auth.currentAccount(authorization.slice('Bearer '.length), deviceId)
   }
 
-  const { listPlans, membership } = dependencies
+  const { listPlans, membership, entitlements } = dependencies
   if (membership) app.get('/v1/membership', async context => {
     const profile = await currentAccount(context)
     return context.json(await membership(profile.accountId))
+  })
+
+  if (entitlements) app.get('/v1/entitlements', async context => {
+    const profile = await currentAccount(context)
+    await takeRateLimit(dependencies.rateLimiter, `entitlements:${profile.accountId}`, 60, 60)
+    context.header('Cache-Control', 'no-store')
+    return context.json({ token: await entitlements.issue(profile) })
   })
 
   if (listPlans) app.get('/v1/membership/plans', async context => {
