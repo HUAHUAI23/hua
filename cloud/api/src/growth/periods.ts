@@ -8,6 +8,7 @@ import { sql } from 'drizzle-orm'
 import { plan, type Plan } from '../contracts/commerce.ts'
 import type { GrantSource } from '../contracts/ledger.ts'
 import type { CloudDatabase } from '../db/client.ts'
+import { enqueueEvent } from '../ops/events.ts'
 import {
   GrowthError,
   periodGrantAt,
@@ -84,7 +85,13 @@ function toDate(value: Date | string): Date {
   return parsed
 }
 
-async function readClockTimestamp(db: GrowthReader): Promise<Date> {
+/**
+ * Reads the database clock, which orders every growth interval.
+ *
+ * @param db Database client or active transaction.
+ * @returns PostgreSQL `clock_timestamp()` truncated to milliseconds.
+ */
+export async function readClockTimestamp(db: GrowthReader): Promise<Date> {
   const [row] = await db.execute<{ now: Date | string }>(sql`SELECT clock_timestamp() AS now`)
   if (!row) throw new Error('Failed to read database clock_timestamp()')
   return toDate(row.now)
@@ -237,6 +244,57 @@ export async function planAccountMembership(
 }
 
 /**
+ * Announces the account's entitlements when they differ from the last announced ones: advances the
+ * account version and enqueues `growth.entitlements_changed` in `tx`. Grants call this themselves.
+ * For starts and expiries, call it for each account from `dueEntitlementAccounts`.
+ * A queued renewal announces nothing until it starts.
+ *
+ * @param tx Active PostgreSQL transaction at the default read committed isolation.
+ * @param accountId Target account UUID.
+ * @param now Post-lock reference server timestamp (defaults to post-lock PostgreSQL `clock_timestamp()`).
+ * @returns The new account version, or `null` when nothing changed.
+ */
+export async function syncEntitlements(tx: GrowthTransaction, accountId: string, now?: Date): Promise<bigint | null> {
+  await lockGrowthAccount(tx, accountId)
+  const at = now ?? await readClockTimestamp(tx)
+  const { activePeriodId, quotas, nextChangeAt } = await readAccountEntitlements(tx, accountId, at)
+  const space = String(quotas.spaceQuotaBytes)
+  const next = nextChangeAt?.toISOString() ?? null
+  // Any start or expiry moves next_change_at, so these three columns detect every change.
+  const [row] = await tx.execute<{ version: string }>(sql`
+    INSERT INTO growth.entitlement_states AS state (account_id, version, period_id, space_quota_bytes, next_change_at)
+    VALUES (${accountId}, 1, ${activePeriodId}, ${space}, ${next})
+    ON CONFLICT (account_id) DO UPDATE SET version = state.version + 1, period_id = excluded.period_id,
+      space_quota_bytes = excluded.space_quota_bytes, next_change_at = excluded.next_change_at, updated_at = now()
+    WHERE (state.period_id, state.space_quota_bytes, state.next_change_at)
+      IS DISTINCT FROM (excluded.period_id, excluded.space_quota_bytes, excluded.next_change_at)
+    RETURNING version::text`)
+  if (!row) return null
+  await enqueueEvent(tx, {
+    type: 'growth.entitlements_changed', event_id: uuidv7(at.getTime()), occurred_at: at.toISOString(),
+    account_id: accountId, version: row.version, space_quota_bytes: space, next_change_at: next,
+  })
+  return BigInt(row.version)
+}
+
+/**
+ * Lists accounts with a start or expiry that has not been announced, oldest first. Run
+ * `syncEntitlements` for each in its own transaction, so that one failure does not hold back the rest.
+ *
+ * @param db Database client.
+ * @param limit Maximum number of accounts.
+ * @param now Reference server timestamp (defaults to PostgreSQL `clock_timestamp()`).
+ * @returns Account UUIDs. Another worker may sync them first, in which case `syncEntitlements` returns `null`.
+ */
+export async function dueEntitlementAccounts(db: GrowthReader, limit: number, now?: Date): Promise<string[]> {
+  const at = now ?? await readClockTimestamp(db)
+  const rows = await db.execute<{ account_id: string }>(sql`
+    SELECT account_id FROM growth.entitlement_states WHERE next_change_at <= ${at.toISOString()}
+    ORDER BY next_change_at, account_id LIMIT ${limit}`)
+  return rows.map(row => row.account_id)
+}
+
+/**
  * Locks `accountId` and idempotently records a membership period for `input.source`.
  * Reads PostgreSQL `clock_timestamp()` after acquiring `lockGrowthAccount` when `input.now` is omitted;
  * callers supplying `input.now` must obtain it after `lockGrowthAccount(tx, input.accountId)`.
@@ -325,6 +383,7 @@ export async function grantMembershipPeriod(
     VALUES (${periodId}, ${input.accountId}, ${tierRow.id}, ${source}, ${sourceId}, ${orderId},
             ${planned.startsAt.toISOString()}, ${planned.endsAt.toISOString()}, ${JSON.stringify(product)}::jsonb)`)
 
+  await syncEntitlements(tx, input.accountId, now)
   return { periodId, ...planned, created: true }
 }
 
@@ -406,6 +465,7 @@ export async function grantAccountAddon(
     VALUES (${addonId}, ${input.accountId}, ${addonRow.id}, ${source}, ${sourceId}, ${orderId},
             ${startsAt.toISOString()}, ${endsAt.toISOString()}, ${JSON.stringify(product)}::jsonb)`)
 
+  await syncEntitlements(tx, input.accountId, now)
   return {
     addonId,
     startsAt,
