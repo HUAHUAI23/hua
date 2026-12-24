@@ -1,0 +1,72 @@
+{
+  "font": {
+    "name": "Noto Sans CJK Sans2.004",
+    "url": "https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/OTC/NotoSansCJK-Regular.ttc",
+    "sha256": "b76b0433203017ca80401b2ee0dd69350349871c4b19d504c34dbdd80541690a",
+    "licenseUrl": "https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/LICENSE",
+    "licenseSha256": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2"
+  },
+  "windows": {
+    "version": "n8.1.3-27-g8dca1586f4-20261031",
+    "directory": "ffmpeg-n8.1.3-27-g8dca1586f4-win64-lgpl-shared-8.1",
+    "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/ffmpeg-n8.1.3-27-g8dca1586f4-win64-lgpl-shared-8.1.zip",
+    "sha256": "5cef7bc48e513f3cee7c881e8b2999d835541edb1846c3e89443a67f8f8556ab",
+    "gplTextUrl": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n8.1.3/COPYING.GPLv3",
+    "gplTextSha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+    "source": "https://github.com/FFmpeg/FFmpeg/commit/8dca1586f4"
+  },
+  "macos": {
+    "version": "8.1.4",
+    "sources": [
+      {
+        "name": "ffmpeg",
+        "version": "8.1.4",
+        "url": "https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz",
+        "sha256": "8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac",
+        "licenses": ["COPYING.LGPLv2.1", "LICENSE.md"]
+      },
+      {
+        "name": "openh264",
+        "version": "2.6.0",
+        "url": "https://github.com/cisco/openh264/archive/refs/tags/v2.6.0.tar.gz",
+        "sha256": "558544ad358283a7ab2930d69a9ceddf913f4a51ee9bf1bfb9e377322af81a69",
+        "licenses": ["LICENSE"]
+      },
+      {
+        "name": "dav1d",
+        "version": "1.5.3",
+        "url": "https://downloads.videolan.org/pub/videolan/dav1d/1.5.3/dav1d-1.5.3.tar.xz",
+        "sha256": "732010aa5ef461fa93355ed2c6c5fedb48ddc4b74e697eaabe8907eaeb943011",
+        "licenses": ["COPYING"]
+      },
+      {
+        "name": "freetype",
+        "version": "2.14.3",
+        "url": "https://download.savannah.gnu.org/releases/freetype/freetype-2.14.3.tar.xz",
+        "sha256": "36bc4f1cc413335368ee656c42afca65c5a3987e8768cc28cf11ba775e785a5f",
+        "licenses": ["LICENSE.TXT", "docs/FTL.TXT"]
+      },
+      {
+        "name": "fribidi",
+        "version": "1.0.18",
+        "url": "https://github.com/fribidi/fribidi/releases/download/v1.0.18/fribidi-1.0.18.tar.xz",
+        "sha256": "1de5e8073d035388b71d0b2d452b1da1f8caeea8a7702997b401fe1b6250727f",
+        "licenses": ["COPYING"]
+      },
+      {
+        "name": "harfbuzz",
+        "version": "14.5.1",
+        "url": "https://github.com/harfbuzz/harfbuzz/releases/download/14.5.1/harfbuzz-14.5.1.tar.xz",
+        "sha256": "7e2fa4e8c7c98e8d8140671f5772542afaaa6acccfbd746506886b6d85f7f8d6",
+        "licenses": ["COPYING"]
+      },
+      {
+        "name": "libass",
+        "version": "0.17.5",
+        "url": "https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz",
+        "sha256": "2dca25c0e0c837ddf00b52011b3f82cac1e4ddd3ad018227806b0c2288864acc",
+        "licenses": ["COPYING"]
+      }
+    ]
+  }
+}

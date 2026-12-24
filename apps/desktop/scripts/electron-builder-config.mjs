@@ -79,6 +79,7 @@ export function createElectronBuilderConfig(
   let primaryRuntimeDestination
   let dshDestination
   let windowsCode = []
+  const ffmpegResources = `ffmpeg/${resolvedPlatform}-${resolvedArch}`
   const receiverBase = `lib/native/${resolvedPlatform}-${resolvedArch}/frame-forwarding`
   const unpack = [`${receiverBase}.json`, '**/*.{node,dylib,dll,so,exe}', '**/*.so.*', '**/spawn-helper', '**/@vscode/ripgrep-*/bin/rg',
     `**/node_modules/@deepseek-ai/libreoffice-kit-${resolvedPlatform}-${resolvedArch}/**/*`,
@@ -171,6 +172,7 @@ export function createElectronBuilderConfig(
     asarUnpack: unpack,
     extraResources: [
       { from: buildPaths.runtime, to: 'runtime' },
+      { from: buildPaths.ffmpeg, to: ffmpegResources },
       { from: fileURLToPath(new URL('../../../hua/brand/brand.json', import.meta.url)), to: 'brand.json' },
       { from: brandAsset('icon'), to: 'icon.png' },
       { from: fileURLToPath(new URL('../../../LICENSE', import.meta.url)), to: 'licenses/harness-MIT.txt' },
@@ -191,8 +193,8 @@ export function createElectronBuilderConfig(
       hardenedRuntime: true,
       entitlements: fileURLToPath(new URL('./macos-entitlements.plist', import.meta.url)),
       entitlementsInherit: fileURLToPath(new URL('./macos-entitlements.plist', import.meta.url)),
-      // Prepared runtime files retain their signatures; PAK resources are sealed by their enclosing bundle.
-      signIgnore: ['/Contents/Resources/app\\.asar\\.unpacked/dsh(?:/|$)', '/Contents/Resources/runtime/primary-runtime(?:/|$)', '\\.pak$'],
+      // Prepared runtime and FFmpeg files retain their signatures, which the FFmpeg manifest digests cover; PAK resources are sealed by their enclosing bundle.
+      signIgnore: ['/Contents/Resources/app\\.asar\\.unpacked/dsh(?:/|$)', '/Contents/Resources/runtime/primary-runtime(?:/|$)', '/Contents/Resources/ffmpeg(?:/|$)', '\\.pak$'],
       notarize: !unsigned && !skipNotarization,
       target: unsigned ? ['dmg'] : ['dmg', 'zip'],
     },
@@ -224,6 +226,8 @@ export function createElectronBuilderConfig(
           context.packager.appInfo.updaterCacheDirName)
       }
       await verifyDesktopRuntime(buildPaths.dsh, productVersion, { platform: resolvedPlatform, arch: resolvedArch })
+      const { verifyFfmpegResources } = await import('../lib/types/ffmpeg-resources.js')
+      await verifyFfmpegResources(join(resourcesDir, ffmpegResources), resolvedPlatform)
       // Unsigned Windows builds skip electron-builder's afterSign hook.
       if (packagesWindows && unsigned) await verifyWindowsAsarUnpack(buildPaths.dsh, resourcesDir, windowsCode)
     },
@@ -234,7 +238,12 @@ export function createElectronBuilderConfig(
           sign: windowsSigner,
           record: event => recordPackagingEvent(env.DSH_DESKTOP_PACKAGING_RUN_DIR, event),
         })
-        await verifyWindowsAsarUnpack(buildPaths.dsh, context.packager.getResourcesDir(context.appOutDir), windowsCode)
+        const resourcesDir = context.packager.getResourcesDir(context.appOutDir)
+        await verifyWindowsAsarUnpack(buildPaths.dsh, resourcesDir, windowsCode)
+        const { readFfmpegManifest, verifyFfmpegResources, writeFfmpegManifest } = await import('../lib/types/ffmpeg-resources.js')
+        const ffmpegRoot = join(resourcesDir, ffmpegResources)
+        await writeFfmpegManifest(ffmpegRoot, (await readFfmpegManifest(ffmpegRoot)).version, resolvedPlatform)
+        await verifyFfmpegResources(ffmpegRoot, resolvedPlatform)
       }
       if (context.electronPlatformName !== 'darwin' || unsigned) return
       const appPath = join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`)

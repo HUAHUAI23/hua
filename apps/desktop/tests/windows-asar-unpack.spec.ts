@@ -32,6 +32,9 @@ vi.mock('../scripts/verify-shared-texture.mjs', async importOriginal => ({
 }))
 // Vite's root-relative IDs also resolve mocked build outputs on a clean checkout.
 vi.mock('/apps/desktop/lib/types/runtime-tree.js', () => ({ verifyDesktopRuntime: async () => {} }))
+vi.mock('/apps/desktop/lib/types/ffmpeg-resources.js', () => ({
+  readFfmpegManifest: async () => ({ version: '8.1.4' }), writeFfmpegManifest: async () => {}, verifyFfmpegResources: async () => {},
+}))
 vi.mock('/apps/desktop/lib/types/mandatory-update-policy.js', async () => import('../src/mandatory-update-policy.ts'))
 vi.mock('node:crypto', async importOriginal => ({
   ...await importOriginal<typeof import('node:crypto')>(),

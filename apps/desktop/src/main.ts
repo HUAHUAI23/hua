@@ -47,6 +47,7 @@ import { prepareDesktopUpdateWindow } from './update-window.ts'
 import { DesktopCommandManager } from './command-management.ts'
 import { serveWebDocument, forwardWebRequest, removeLegacyHostCookies } from './web-document.ts'
 import { DesktopFatalRecovery } from './fatal-recovery.ts'
+import { packagedFfmpegEnvironment } from './ffmpeg-resources.ts'
 import { pruneCrashReports, RendererConsoleTail, writeCrashReport, type CrashReportSource } from './crash-report.ts'
 import { OperationJournal } from './operation-journal.ts'
 import { runOperationReportJob, type OperationReportJobResult } from './operation-report-job.ts'
@@ -471,7 +472,10 @@ async function main(): Promise<void> {
   })
   let hostEnvironment: NodeJS.ProcessEnv = process.env
   const prepareHostEnvironment = async (): Promise<void> => {
-    hostEnvironment = { ...await loginShell, HUA_HOME: process.env.HUA_HOME, DSH_HOME: process.env.DSH_HOME }
+    hostEnvironment = {
+      ...await loginShell, HUA_HOME: process.env.HUA_HOME, DSH_HOME: process.env.DSH_HOME,
+      ...(app.isPackaged ? await packagedFfmpegEnvironment(process.resourcesPath) : {}),
+    }
   }
   let quitting = false
   let startup: Promise<void> | undefined

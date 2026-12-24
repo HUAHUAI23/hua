@@ -59,9 +59,11 @@ describe('desktop macOS release signature', () => {
       'com.apple.security.cs.disable-library-validation', 'com.apple.security.device.audio-input']) {
       expect(entitlements).toContain(`<key>${key}</key>\n    <true/>`)
     }
-    expect(config.extraResources).toHaveLength(4)
+    expect(config.extraResources).toHaveLength(5)
     expect(config.extraResources[0]?.to).toBe('runtime')
     expect(portablePath(config.extraResources[0]?.from ?? '')).toContain('/.desktop-build/targets/mac-arm64/runtime')
+    expect(config.extraResources[1]?.to).toBe('ffmpeg/darwin-arm64')
+    expect(portablePath(config.extraResources[1]?.from ?? '')).toContain('/.desktop-build/targets/mac-arm64/ffmpeg')
     const dshFiles = config.files.find(file => typeof file !== 'string' && file.to === 'dsh')
     const dshNodeModules = config.files.find(file => typeof file !== 'string' && file.to === 'dsh/node_modules')
     if (!dshFiles || !dshNodeModules || typeof dshFiles === 'string' || typeof dshNodeModules === 'string') {
@@ -82,7 +84,7 @@ describe('desktop macOS release signature', () => {
         identity: RELEASE_ENVIRONMENT.DSH_DESKTOP_MACOS_SIGNING_IDENTITY,
         forceCodeSigning: true,
         notarize: true,
-        signIgnore: ['/Contents/Resources/app\\.asar\\.unpacked/dsh(?:/|$)', '/Contents/Resources/runtime/primary-runtime(?:/|$)', '\\.pak$'],
+        signIgnore: ['/Contents/Resources/app\\.asar\\.unpacked/dsh(?:/|$)', '/Contents/Resources/runtime/primary-runtime(?:/|$)', '/Contents/Resources/ffmpeg(?:/|$)', '\\.pak$'],
       },
       dmg: {
         format: 'ULMO',
@@ -118,6 +120,7 @@ describe('desktop macOS release signature', () => {
     expect(ignored('/App.app/Contents/Frameworks/Electron.framework/Versions/A/Resources/en.lproj/locale.pak')).toBe(true)
     expect(ignored('/App.app/Contents/Frameworks/Electron.framework/Versions/A/Resources/resources.pak')).toBe(true)
     expect(ignored('/App.app/Contents/Resources/runtime/primary-runtime/dependencies/pnpm/addon.node')).toBe(true)
+    expect(ignored('/App.app/Contents/Resources/ffmpeg/darwin-arm64/lib/libavcodec.62.dylib')).toBe(true)
     for (const path of [
       '/App.app/Contents/Resources/runtime/node/node',
       '/App.app/Contents/Frameworks/Electron.framework/Versions/A/library.dylib',
