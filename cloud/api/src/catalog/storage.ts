@@ -27,7 +27,8 @@ interface Buckets {
   timeoutMs: number
 }
 
-async function within<T>(ms: number, work: Promise<T>): Promise<T> {
+/** Reject when object storage does not answer in time. The request itself is not cancelled. */
+export async function within<T>(ms: number, work: Promise<T>): Promise<T> {
   const timeout = Promise.withResolvers<never>()
   const timer = setTimeout(() => timeout.reject(new Error('Object storage timed out')), ms)
   try {
@@ -37,7 +38,8 @@ async function within<T>(ms: number, work: Promise<T>): Promise<T> {
   }
 }
 
-function isMissing(error: unknown) {
+/** True when object storage reports that the key does not exist. */
+export function isMissing(error: unknown) {
   return error instanceof Error && 'code' in error && error.code === 'NoSuchKey'
 }
 

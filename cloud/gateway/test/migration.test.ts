@@ -14,7 +14,7 @@ postgres('reruns with the same gateway ledger and records, creating no other sch
   await db.execute(insertTask(task))
   const history = () => db.execute(sql`SELECT * FROM gateway.__drizzle_migrations ORDER BY id`)
   const before = await history()
-  expect(before).toHaveLength(1)
+  expect(before).toHaveLength(2)
   await migrateGateway(db)
   expect(await history()).toEqual(before)
   expect(await db.execute(sql`SELECT id FROM gateway.gateway_tasks`)).toMatchObject([{ id: task.id }])
