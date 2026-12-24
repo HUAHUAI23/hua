@@ -239,6 +239,7 @@ describe('Hua CI workflows', () => {
       'apps/desktop/config/macos-packaging/production.env.example',
       'apps/desktop/scripts/windows-sign.mjs', 'apps/desktop/scripts/package-target.ts',
       'apps/desktop/installer/drawing.nsh', '.github/workflows/hua-desktop-packages.yml', 'hua/scripts/engineer-env.sh',
+      'hua/e2e/helpers/media.ts', 'hua/e2e/helpers/media-page.mjs',
     ]) expect(triggersPackage(file), file).toBe(true)
     for (const file of [
       'apps/desktop/src/index.ts', 'apps/desktop/scripts/dev.ts', 'apps/desktop-host/src/index.ts',
