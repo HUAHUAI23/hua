@@ -95,9 +95,19 @@ async function flushMicrotasks(count = 8): Promise<void> {
   for (let i = 0; i < count; i++) await Promise.resolve()
 }
 
-/** 假时钟下分步推进，使请求与响应处理能在定时器之间完成。 */
-async function advanceUntil(done: () => boolean, stepMs = 100): Promise<void> {
-  for (let i = 0; i < 1_000 && !done(); i++) await vi.advanceTimersByTimeAsync(stepMs)
+/** 在启用假时钟前保存，用于等待假时钟控制不到的异步工作。 */
+const realSetImmediate = setImmediate
+
+/**
+ * 假时钟下分步推进。WebCrypto 验签耗时随机器负载变化，每步推进前等在途刷新结束，
+ * 使假时钟上的请求间隔保持确定。
+ */
+async function advanceUntil(service: entitlement.CloudEntitlements, done: () => boolean, stepMs = 100): Promise<void> {
+  for (let i = 0; i < 1_000; i++) {
+    while (service.getState().refreshing) await new Promise<void>(resolve => { realSetImmediate(resolve) })
+    if (done()) break
+    await vi.advanceTimersByTimeAsync(stepMs)
+  }
   expect(done()).toBe(true)
 }
 
@@ -451,7 +461,7 @@ describe('CloudEntitlements', () => {
 
       failing = true
       await vi.advanceTimersByTimeAsync((exp - iat) * 1000 - 61_000)
-      await advanceUntil(() => calledAt.length === 6)
+      await advanceUntil(env.service, () => calledAt.length === 6)
       // Delays double from 1 s and stop growing at 4 s.
       for (const [index, delay] of [1_000, 2_000, 4_000, 4_000].entries()) {
         const gap = (calledAt[index + 2] ?? 0) - (calledAt[index + 1] ?? 0)
@@ -460,7 +470,7 @@ describe('CloudEntitlements', () => {
       }
 
       failing = false
-      await advanceUntil(() => (env.service.getState().expiresAt ?? 0) > exp * 1000)
+      await advanceUntil(env.service, () => (env.service.getState().expiresAt ?? 0) > exp * 1000)
       expect(env.service.getState()).toMatchObject({ state: 'valid', error: null })
     } finally {
       await env.dispose()
@@ -519,7 +529,7 @@ describe('CloudEntitlements', () => {
       await vi.waitFor(() => {
         expect(env.service.getState()).toMatchObject({ state: 'grace', refreshing: false })
       })
-      await advanceUntil(() => calledAt.length === 3, 500)
+      await advanceUntil(env.service, () => calledAt.length === 3, 500)
       for (const index of [1, 2]) {
         const gap = (calledAt[index] ?? 0) - (calledAt[index - 1] ?? 0)
         expect(gap).toBeGreaterThanOrEqual(10_000)
@@ -568,7 +578,7 @@ describe('CloudEntitlements', () => {
       await vi.advanceTimersByTimeAsync(limitedAt + 299_000 - Date.now())
       expect(balanceCalls).toBe(1)
 
-      await advanceUntil(() => balanceCalls === 2)
+      await advanceUntil(env.service, () => balanceCalls === 2)
       expect(Date.now()).toBeGreaterThanOrEqual(limitedAt + 300_000)
       await vi.waitFor(() => {
         expect(env.service.getState()).toMatchObject({ balanceStale: false, error: null })
