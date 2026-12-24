@@ -73,13 +73,13 @@ function browserPost(operationId: string, summary: string, body: Name, result?: 
   }
 }
 
-function latest(operationId: string, summary: string, result: Name, query: z.ZodObject) {
+function latest(operationId: string, summary: string, result: Name, query: z.ZodObject, extra: object = {}) {
   return {
     operationId, summary, security: [],
     parameters: [...client, ...Object.entries(query.shape).map(([name, schema]) => ({
       ...parameter(name, 'query', schema), ...(name === 'kinds' && { style: 'form', explode: false }),
     }))],
-    responses: { 200: response(result), 400: errors[400], 404: errors[404] },
+    responses: { 200: response(result), 400: errors[400], 404: errors[404], ...extra },
   }
 }
 
@@ -159,7 +159,11 @@ const routes = {
       responses: { ...errors, 200: response('Estimate'), 409: response('ApiError') },
     },
   },
-  '/v1/catalog/latest': { get: latest('latestCatalog', 'Get latest signed manifests newer than since', 'Catalog', catalogQuery) },
+  '/v1/catalog/latest': {
+    get: latest('latestCatalog', 'Get latest signed manifests newer than since', 'Catalog', catalogQuery, {
+      429: { $ref: '#/components/responses/RateLimited' }, 503: response('ApiError'),
+    }),
+  },
   '/v1/client/latest': { get: latest('latestClient', 'Get the matching client release', 'ClientRelease', clientQuery) },
   '/v1/admin/products/{id}': {
     put: admin('putProduct', 'Update a product at the expected version', 'ConfigurationVersion', [configId], 'PutProduct'),
@@ -175,7 +179,8 @@ const routes = {
     post: admin('syncPayment', 'Recheck a payment without initiating a charge', 'PaymentSync', [parameter('id', 'path', z.uuid()), key]),
   },
   '/v1/admin/catalog/releases': {
-    post: admin('publishCatalog', 'Publish a signed public artifact', 'CatalogManifest', [key], 'PublishCatalog'),
+    post: admin('publishCatalog', 'Publish a signed public artifact', 'CatalogManifest', [key], 'PublishCatalog',
+      { 503: response('ApiError') }),
   },
   '/v1/admin/client/releases': {
     post: admin('publishClient', 'Publish a client version', 'ClientRelease', [key], 'PublishClient'),

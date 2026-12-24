@@ -1,0 +1,18 @@
+{
+  "public_key": {
+    "kty": "OKP",
+    "crv": "Ed25519",
+    "x": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"
+  },
+  "artifact": "{\"models\":[{\"id\":\"sample\",\"name\":\"示例模型\"}]}",
+  "manifest": {
+    "kind": "models",
+    "version": "1",
+    "url": "https://cdn.example.test/releases/catalog/models/7f9779184efc283f316285203562fac675152619737574b24e33f38202c954b1.json",
+    "length": "50",
+    "sha256": "7f9779184efc283f316285203562fac675152619737574b24e33f38202c954b1",
+    "published_at": "2026-12-20T00:00:00.000Z",
+    "kid": "catalog-sample",
+    "signature": "wTtndnd8XHAMSv9lTUyJyOs_QK_raurE4Cve5-Jezh-0rTNsIipvNKIT_h5brLkC9Elj4UwiefOahSGi-Br6Cg"
+  }
+}
