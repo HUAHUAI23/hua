@@ -162,24 +162,21 @@ const uploadNodeDefinition: NodeUiDefinition = {
   render: UploadCard,
 }
 
-function ImageCard({ node, selected, t, urlFor, onOpenMedia }: CanvasNodeUiProps) {
+function ImageCard({ node, selected, t, urlFor }: CanvasNodeUiProps) {
   const [failed, setFailed] = useState<MediaObjectId>()
   const data = node.data
   if (data.nodeType !== 'image_generation') return null
   const mediaId = resolveVideoMediaId(data.mediaView)
-  const image = mediaId && <img className={css.videoPoster} src={urlFor(mediaId)} alt={data.title}
-    draggable={false} onError={() => { setFailed(mediaId) }} />
   return <article className={`${css.card} ${css.mediaCard}`} data-node-type={data.nodeType} data-selected={selected}>
     <header className={css.mediaHeader}>
       <strong title={data.title}>{data.title}</strong>
       <span title={data.prompt}>{data.prompt}</span>
     </header>
+    {/* The picture is not a button: clicking it selects the node, and the node toolbar opens the viewer. */}
     {!mediaId || failed === mediaId
       ? <div className={css.videoPlaceholder}>{t(mediaId ? 'previewFailed' : 'imageEmpty')}</div>
-      : onOpenMedia ? <button type="button" className={css.thumbButton} onClick={event => {
-          event.stopPropagation()
-          onOpenMedia({ items: [{ mediaId, kind: 'image', title: data.title }], index: 0, source: 'canvas' })
-        }}>{image}</button> : image}
+      : <img className={css.videoPoster} src={urlFor(mediaId)} alt={data.title}
+          draggable={false} onError={() => { setFailed(mediaId) }} />}
   </article>
 }
 

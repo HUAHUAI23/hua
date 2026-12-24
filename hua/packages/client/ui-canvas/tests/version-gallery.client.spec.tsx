@@ -92,6 +92,18 @@ describe('MediaOutputStrip', () => {
     expect((await screen.findByRole('alert')).textContent).toBe(t('versionSelectFailed'))
     expect(screen.getByRole('button', { pressed: true }).getAttribute('aria-label')).toBe('Use as output 2')
   })
+
+  it('shows the output number instead of an image that failed to load', () => {
+    const taskId = newGenTaskId()
+    const versions = [{ taskId, mediaIds: [newMediaObjectId(), newMediaObjectId()] }]
+    render(<MediaOutputStrip id={newNodeId()} mediaView={{ versions }} t={t} urlFor={defaultMediaUrlFor}
+      flows={{ selectOutput: vi.fn(), run: vi.fn(), cancel: vi.fn() }} />)
+    const second = screen.getByRole('button', { name: 'Use as output 2' })
+    fireEvent.error(second.querySelector('img')!)
+    expect(second.querySelector('img')).toBeNull()
+    expect(second.textContent).toBe('2')
+    expect(screen.getByRole('button', { name: 'Use as output 1' }).querySelector('img')).toBeTruthy()
+  })
 })
 
 describe('version-gallery-model', () => {

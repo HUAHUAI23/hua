@@ -421,12 +421,15 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
       )}
 
       <div className={css.videoPosterFrame}>
-        {onOpenMedia && mediaId ? (
+        {posterContent}
+        {/* Only the play button opens the viewer: a click elsewhere on the picture selects the node. */}
+        {onOpenMedia && mediaId && (
           <button
             type="button"
-            className={css.thumbButton}
+            className={`nodrag nopan ${css.play} ${css.playButton}`}
             aria-haspopup="dialog"
             aria-label={data.title}
+            onPointerDown={event => { event.stopPropagation() }}
             onClick={event => {
               event.stopPropagation()
               onOpenMedia({
@@ -442,10 +445,9 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
               })
             }}
           >
-            {posterContent}
-            <span className={css.play}><IconPlayOutlineRegular size={18} aria-hidden="true" /></span>
+            <IconPlayOutlineRegular size={18} aria-hidden="true" />
           </button>
-        ) : posterContent}
+        )}
         {durationLabel && (
           <span className={css.durationBadge} data-testid="video-duration-badge">
             {durationLabel}
