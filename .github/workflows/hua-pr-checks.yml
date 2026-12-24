@@ -53,11 +53,32 @@ jobs:
             pnpm exec vitest run --maxWorkers 2 \
               scripts/gen-client-catalog.spec.ts \
               scripts/gen-tsconfig-paths.spec.ts \
+              scripts/hua-ci-workflow.spec.ts \
               packages/boot/app-boot/tests/hua-profile-assembly.spec.ts \
               packages/typert/generator/tests/cordis-catalog.spec.ts
           }
       - name: Lint
-        run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run lint
+        env:
+          # 类型感知 lint 由 Go 程序 tsgolint 执行，默认 GC 允许堆长到存活量的约两倍，全仓时会耗尽 16 GB runner（#720）。
+          # 这是软上限：接近时 GC 更频繁，不改变检查范围。
+          GOMEMLIMIT: 10GiB
+        run: |
+          source hua/scripts/engineer-env.sh CI >/dev/null && {
+            # 每 10 秒输出内存用量与峰值；runner 中途失联时，日志保留中断前的数据。
+            (
+              peak=0
+              while :; do
+                used=$(awk '/^(MemTotal|SwapTotal):/ { n += $2 } /^(MemAvailable|SwapFree):/ { n -= $2 } END { print int(n / 1024) }' /proc/meminfo)
+                if (( used > peak )); then peak=$used; fi
+                echo "lint memory: used=${used}MiB peak=${peak}MiB"
+                sleep 10
+              done
+            ) &
+            sampler=$!
+            trap 'kill "$sampler"' EXIT
+            free -m
+            pnpm run lint
+          }
       - name: Hua verification scripts
         shell: bash
         run: |
