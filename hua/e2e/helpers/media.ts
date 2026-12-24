@@ -1,4 +1,5 @@
 import { expect, type Locator } from 'playwright/test'
+import { playFromMiddle } from './media-page.mjs'
 
 /**
  * Wait until an image loaded from a derivative address decodes at the expected width.
@@ -27,29 +28,5 @@ export interface SeekReport {
  * @returns Times reported by the player; rejects when an expected media event does not arrive.
  */
 export function seekToMiddle(player: Locator): Promise<SeekReport> {
-  return player.evaluate(async element => {
-    const video = element as HTMLVideoElement
-    const until = (name: string, done: () => boolean) => new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => { reject(new Error(`Stored video: no ${name} event`)) }, 30_000)
-      const check = () => {
-        if (!done()) return
-        clearTimeout(timer)
-        video.removeEventListener(name, check)
-        resolve()
-      }
-      video.addEventListener(name, check)
-      check()
-    })
-    await until('loadedmetadata', () => video.readyState >= HTMLMediaElement.HAVE_METADATA)
-    const { duration, seekable } = video
-    const seekableEnd = seekable.length > 0 ? seekable.end(seekable.length - 1) : 0
-    video.muted = true
-    video.currentTime = duration / 2
-    await until('seeked', () => !video.seeking)
-    const position = video.currentTime
-    await video.play()
-    await until('timeupdate', () => video.currentTime > position + 0.1)
-    video.pause()
-    return { duration, seekableEnd, position, resumedAt: video.currentTime }
-  })
+  return player.evaluate(playFromMiddle)
 }

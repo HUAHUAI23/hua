@@ -53,6 +53,8 @@ jobs:
             pnpm exec vitest run --maxWorkers 2 \
               scripts/gen-client-catalog.spec.ts \
               scripts/gen-tsconfig-paths.spec.ts \
+              scripts/gen-third-party-notices.spec.ts \
+              scripts/desktop-smoke-page-functions.spec.ts \
               scripts/hua-ci-workflow.spec.ts \
               packages/boot/app-boot/tests/hua-profile-assembly.spec.ts \
               packages/typert/generator/tests/cordis-catalog.spec.ts
