@@ -28,6 +28,7 @@ on:
       - apps/desktop/src/ffmpeg-resources.ts
       - hua/packages/media/ffmpeg/src/**
       - hua/e2e/video-acceptance-plugin.mjs
+      - hua/e2e/helpers/media*
       - scripts/primary-runtime/**
       - hua/scripts/engineer-env.sh
       - .github/workflows/hua-desktop-packages.yml
