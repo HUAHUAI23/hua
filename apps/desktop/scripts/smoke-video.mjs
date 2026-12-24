@@ -3,8 +3,9 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { loadLargeShotMp4 } from '../../../hua/e2e/fixtures/three-shot-media.ts'
+import { seekToMiddle } from '../../../hua/e2e/helpers/media.ts'
 
-const SAMPLE = fileURLToPath(new URL('../../../hua/e2e/fixtures/sample-shot.mp4', import.meta.url))
 const PLUGIN = fileURLToPath(new URL('../../../hua/e2e/video-acceptance-plugin.mjs', import.meta.url))
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 
@@ -14,7 +15,19 @@ export const VIDEO_ACCEPTANCE_PATCH = `- insert:
       name: ${JSON.stringify(PLUGIN)}
 `
 
-/** Drop the sample on the canvas and return its media ID once the renderer decodes the stored original. */
+/**
+ * Drag a player to the middle of its video and play on from there.
+ * @param {any} player Playwright locator of the first player in the window that shows this media.
+ * @param {string} name Video name for the failure report.
+ */
+async function requireSeekable(player, name) {
+  const report = await seekToMiddle(player)
+  if (Math.abs(report.seekableEnd - report.duration) > 0.1 || Math.abs(report.position - report.duration / 2) > 0.1) {
+    throw new Error(`desktop acceptance: the ${name} cannot be dragged to its middle (${JSON.stringify(report)})`)
+  }
+}
+
+/** Drop the sample on the canvas and return its media ID once the renderer decodes and seeks the stored original. */
 async function importSample(page) {
   const pane = page.locator('.react-flow__pane')
   const bounds = await pane.boundingBox()
@@ -24,7 +37,7 @@ async function importSample(page) {
     transfer.items.add(new File([Uint8Array.from(atob(base64), char => char.charCodeAt(0))], 'shot.mp4', { type: 'video/mp4' }))
     element.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer, clientX, clientY }))
   }, {
-    base64: (await readFile(SAMPLE)).toString('base64'),
+    base64: (await loadLargeShotMp4()).toString('base64'),
     clientX: Math.round(bounds.x + bounds.width / 2), clientY: Math.round(bounds.y + bounds.height * 0.4),
   })
   const video = page.locator('.react-flow__node-local_upload video')
@@ -35,11 +48,28 @@ async function importSample(page) {
   }, undefined, { timeout: 30_000 })
   const id = /\/hua\/media\/([^/?#]+)/u.exec(await video.evaluate(element => element.currentSrc))?.[1]
   if (id === undefined) throw new Error('desktop acceptance: imported video has no stored media URL')
+  await requireSeekable(video, 'imported video')
   return decodeURIComponent(id)
 }
 
-/** Decode a derived PNG header and require the sample's dimensions before keeping the file as evidence. */
-async function saveFrame(directory, name, base64) {
+/** Load a still through the media address the canvas uses, require the sample's dimensions and keep the PNG as evidence. */
+async function saveStill(page, mediaId, variant, directory, name) {
+  const base64 = await page.evaluate(async url => {
+    const image = new Image()
+    image.src = url
+    await image.decode()
+    if (image.naturalWidth !== 128) throw new Error(`Unexpected still width: ${String(image.naturalWidth)}`)
+    const response = await fetch(url)
+    if (!response.ok) throw new Error(`Still request returned HTTP ${String(response.status)}`)
+    const reader = new FileReader()
+    const loaded = new Promise((resolve, reject) => {
+      reader.addEventListener('load', resolve, { once: true })
+      reader.addEventListener('error', () => { reject(reader.error) }, { once: true })
+    })
+    reader.readAsDataURL(await response.blob())
+    await loaded
+    return String(reader.result).split(',')[1]
+  }, `/hua/media/${encodeURIComponent(mediaId)}?v=${variant}`)
   const bytes = Buffer.from(base64, 'base64')
   if (!bytes.subarray(0, 8).equals(PNG_SIGNATURE) || bytes.readUInt32BE(16) !== 128 || bytes.readUInt32BE(20) !== 72) {
     throw new Error(`desktop acceptance: ${name} is not a 128x72 PNG`)
@@ -47,9 +77,23 @@ async function saveFrame(directory, name, base64) {
   await writeFile(join(directory, `${name}.png`), bytes)
 }
 
+/** Drag the composed file to its middle in a player that is the first to load it. */
+async function seekComposition(page, mediaId) {
+  await page.evaluate(id => {
+    const video = document.createElement('video')
+    video.id = 'hua-acceptance-composition'
+    video.preload = 'metadata'
+    video.src = `/hua/media/${encodeURIComponent(id)}`
+    document.body.append(video)
+  }, mediaId)
+  const player = page.locator('#hua-acceptance-composition')
+  await requireSeekable(player, 'composed video')
+  await player.evaluate(video => { video.remove() })
+}
+
 /**
  * Play the composed file and compare two frames presented on the way: one while the caption shows and one after it,
- * where the source picture is the same. Frames come from playback because the window cannot always seek stored media.
+ * where the source picture is the same.
  */
 async function playComposition(page, mediaId) {
   return page.evaluate(async id => {
@@ -105,7 +149,8 @@ async function playComposition(page, mediaId) {
 }
 
 /**
- * Verify video import with a cover, a tail frame, and a captioned composition that the window plays.
+ * Verify video import with a cover and a tail frame, and a captioned composition, all through the media addresses the
+ * interface uses. The window must be able to drag both videos.
  * @param {any} page Playwright page showing an open canvas.
  * @param {string} home HUA_HOME of the running application.
  * @param {string} directory Existing directory receiving the cover, tail frame, and composition frames with and without the caption.
@@ -113,17 +158,18 @@ async function playComposition(page, mediaId) {
  */
 export async function verifyVideoWorkspace(page, home, directory) {
   const mediaId = await importSample(page)
+  await saveStill(page, mediaId, 'poster', directory, 'video-cover')
+  await saveStill(page, mediaId, 'tail_frame', directory, 'video-tail-frame')
   const { port, token } = JSON.parse(await readFile(join(home, 'video-acceptance.json'), 'utf8'))
   const response = await fetch(`http://127.0.0.1:${String(port)}/`, {
     method: 'POST', headers: { authorization: `Bearer ${token}` },
     body: JSON.stringify({ mediaId, caption: '中文字幕验收' }), signal: AbortSignal.timeout(180_000),
   })
   const text = await response.text()
-  if (!response.ok) throw new Error(`desktop acceptance: cover, tail frame or composition failed\n${text}`)
+  if (!response.ok) throw new Error(`desktop acceptance: composition failed\n${text}`)
   const result = JSON.parse(text)
-  await saveFrame(directory, 'video-cover', result.cover)
-  await saveFrame(directory, 'video-tail-frame', result.tailFrame)
 
+  await seekComposition(page, result.outputMediaId)
   const played = await playComposition(page, result.outputMediaId)
   await writeFile(join(directory, 'video-captioned-frame.png'), Buffer.from(played.captionedFrame.split(',')[1], 'base64'))
   await writeFile(join(directory, 'video-plain-frame.png'), Buffer.from(played.plainFrame.split(',')[1], 'base64'))

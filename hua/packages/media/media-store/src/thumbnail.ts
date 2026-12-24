@@ -48,15 +48,10 @@ export async function cached(store: Store, object: MediaObject, hash: string, si
   }
 }
 
-export async function generate(store: Store, object: MediaObject, signal: AbortSignal) {
-  const path = store.pathFor(object.id)
-  let input: string | Uint8Array = path
-  if (object.mime.startsWith('video/')) {
-    if (!store.ffmpeg?.thumbnail) throw new MediaError('HUA_MEDIA_UNAVAILABLE')
-    input = await store.ffmpeg.thumbnail(path, signal)
-  } else if (!object.mime.startsWith('image/')) {
-    throw new MediaError('HUA_MEDIA_UNSUPPORTED_TYPE')
-  }
+/** Scale an image original, or the given poster of a video. Other media have no thumbnail. */
+export async function generate(store: Store, object: MediaObject, signal: AbortSignal, poster?: Uint8Array) {
+  if (!poster && !object.mime.startsWith('image/')) throw new MediaError('HUA_MEDIA_UNSUPPORTED_TYPE')
+  const input = poster ?? store.pathFor(object.id)
   signal.throwIfAborted()
   const bytes = await processImage(store.imageRuntime, input, { edge, quality, seconds: Math.ceil(store.config.deriveTimeoutMs / 1000) }, signal)
   const result = await inspect(store, bytes, digest(bytes), signal)

@@ -18,10 +18,10 @@ Hua Host 通过 `ctx.mediaStore` 导入本地文件、Web 字节流或供应商 
 
 原件和临时文件位于 HUA_HOME 下的 media 与 tmp/media-imports，需同一支持硬链接的文件系统。启动时核对原件，隔离超过保留期的孤立文件。导入上限、下载上限、下载超时、重定向次数、探测超时和临时保留期分别由 maxImportBytes、remoteFetchMaxBytes、remoteFetchTimeoutMs、maxRedirects、deriveTimeoutMs、tempFileRetentionMs 控制。详见 [MED 规格](../../../docs/modules/MED.md)。
 
-`ctx.mediaDerive.derive(id, { kind: 'thumb' }, signal)` 提供最长边 512 像素、不放大的 WebP 缩略图。视频依赖 B1 提供的可选 `ctx.ffmpeg.thumbnail(path, signal)` 返回单帧图片字节，缺少接口时返回 HUA_MEDIA_UNAVAILABLE。通过 `get(派生 ID)` 查看本地状态。生成完成或失败后发出 `hua/media/derived`，事件不含路径与字节。
+`ctx.mediaDerive.derive(id, { kind: 'thumb' }, signal)` 提供最长边 512 像素、不放大的 WebP 缩略图。视频缩略图由 `poster` 封面缩小得到，与封面请求共用同一次解码。FFmpeg 不可用时返回 HUA_MEDIA_UNAVAILABLE，`reason` 为 FFMPEG_UNAVAILABLE。通过 `get(派生 ID)` 查看本地状态。生成完成或失败后发出 `hua/media/derived`，事件不含路径与字节。
 
-同一来源和生成参数共享任务，最后一位调用方取消时停止生成。deriveConcurrency 与 deriveTimeoutMs 控制并行数和单项超时。缓存写入 media-derived，临时文件校验完成后原子发布，索引只写本机 SQLite。启动时恢复中断任务并校验已完成的缓存，缺失或损坏时重新生成。修改生成规则时同步递增 THUMB_REV。
+同一来源和生成参数共享任务，最后一位调用方取消时停止生成。deriveConcurrency 与 deriveTimeoutMs 控制并行数和单项超时。缓存写入 media-derived，临时文件校验完成后原子发布，索引只写本机 SQLite。启动时恢复中断任务并校验已完成的缓存，缺失或损坏时重新生成。修改缩略图规则或封面选帧规则时同步递增 THUMB_REV。
 
-Host 在回环地址提供同源 `GET` 和 `HEAD /hua/media/<UUIDv7>`。用 `urlFor(id)` 或 `urlFor(id, 'thumb')` 取 URL。Desktop 由主进程注入 Cookie，非回环监听器拒绝访问。只接受单段 bytes Range，支持 If-Range 与 If-None-Match。原件和带 rev 的缩略图允许私有长期缓存，仅有 v=thumb 时每次重验证。不能把文件名、路径或凭据传进 URL。
+Host 在回环地址提供同源 `GET` 和 `HEAD /hua/media/<UUIDv7>`。用 `urlFor(id)` 取原件，用 `urlFor(id, 'thumb')`、`'poster'` 或 `'tail_frame'` 取派生图。`thumb` 适用于图片和视频，返回 WebP；`poster` 与 `tail_frame` 只适用于视频，返回原分辨率 PNG。首次请求时生成，并发请求共用一次派生。Desktop 由主进程注入 Cookie，非回环监听器拒绝访问。只接受单段 bytes Range，支持 If-Range 与 If-None-Match。原件和带 rev 的派生图允许私有长期缓存，不带 rev 时每次重验证，ETag 匹配即返回 304，不读取文件。FFmpeg 不可用时返回 503，视频无法解码等派生失败时返回 500，两者的 JSON 正文含错误码 `code` 且不缓存；原件的读取与播放不受影响。媒体不存在、字节缺失或类型不支持该派生时返回 404。不能把文件名、路径或凭据传进 URL。
 
 视频通过同一 `ctx.mediaDerive.derive` 服务请求 [poster、tail_frame 和 frames](../media-derive/README.md)。单图返回 bytes，多图返回 frames。视频抽帧默认最多 32 帧、视频最长 600000 毫秒，单项 PNG 总量最多 64 MiB，分别由 maxFrames、maxFrameDurationMs、maxFrameBytes 配置。媒体库迁移 v3 仅在本地索引保存抽帧时间序列，用于重启校验和重新生成。

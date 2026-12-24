@@ -82,11 +82,11 @@ describe('MediaOutputStrip', () => {
     ]
     const selectOutput = vi.fn().mockRejectedValue(new Error('offline'))
     const props = { id, flows: { selectOutput, run: vi.fn(), cancel: vi.fn() }, t, urlFor: defaultMediaUrlFor }
-    const { rerender } = render(<MediaOutputStrip {...props} mediaView={{ versions }} video={false} />)
+    const { rerender } = render(<MediaOutputStrip {...props} mediaView={{ versions }} />)
     expect(screen.queryByRole('button')).toBeNull()
-    rerender(<MediaOutputStrip {...props} mediaView={{ versions, selected: { taskId, index: 1 } }} video />)
+    rerender(<MediaOutputStrip {...props} mediaView={{ versions, selected: { taskId, index: 1 } }} />)
     const first = screen.getByRole('button', { name: 'Use as output 1' })
-    expect(first.querySelector('img')?.src).toContain('poster')
+    expect(first.querySelector('img')?.src).toContain('?v=thumb')
     fireEvent.click(first)
     expect(selectOutput).toHaveBeenCalledWith({ nodeId: id, selected: { taskId, index: 0 } })
     expect((await screen.findByRole('alert')).textContent).toBe(t('versionSelectFailed'))

@@ -1,9 +1,16 @@
 import { isLoopbackHost, type WebResourceRoute } from '@deepseek-ai/dsh-host-webserver'
 import { MediaObjectIdSchema } from '@hua/contracts'
+import { VIDEO_REV } from '@hua/media-derive'
 import type { MediaDerive } from './derive.ts'
-import { MediaError, THUMB_REV, type ByteRange, type MediaStore } from './types.ts'
+import { MediaError, THUMB_REV, type ByteRange, type MediaStore, type MediaVariant } from './types.ts'
 
 const prefix = '/hua/media'
+/** Derivatives addressable through `v`, with the recipe revision that `rev` may pin. */
+const variants = new Map<string | null, { kind: Exclude<MediaVariant, 'original'>; rev: string; mime: string }>([
+  ['thumb', { kind: 'thumb', rev: THUMB_REV, mime: 'image/webp' }],
+  ['poster', { kind: 'poster', rev: VIDEO_REV, mime: 'image/png' }],
+  ['tail_frame', { kind: 'tail_frame', rev: VIDEO_REV, mime: 'image/png' }],
+])
 const missing = () => new Response(null, { status: 404, headers: { 'cache-control': 'no-store' } })
 
 function parseRange(value: string, size: number): ByteRange | undefined {
@@ -32,24 +39,24 @@ async function serve(request: Request, store: MediaStore, derivatives: MediaDeri
   if (!parsed.success) return missing()
   const id = parsed.data
   const query = url.searchParams
-  const thumb = query.get('v') === 'thumb'
+  const variant = variants.get(query.get('v'))
   const rev = query.get('rev')
-  if (query.size && !thumb) return missing()
-  if (rev !== null && rev !== THUMB_REV) return missing()
-  if (thumb && query.size !== (rev === null ? 1 : 2)) return missing()
+  if (query.size && !variant) return missing()
+  if (variant && ((rev !== null && rev !== variant.rev) || query.size !== (rev === null ? 1 : 2))) return missing()
   const object = store.get(id)
   if (!object) return missing()
-  const image = thumb ? await derivatives.derive(id, { kind: 'thumb' }, request.signal) : undefined
-  const size = image?.bytes.length ?? object.bytes
-  const etag = '"sha256-' + object.sha256 + (thumb ? '-thumb-v' + THUMB_REV : '') + '"'
+  const etag = '"sha256-' + object.sha256 + (variant ? `-${variant.kind}-v${variant.rev}` : '') + '"'
   const headers = new Headers({
     'accept-ranges': 'bytes',
-    'content-type': image ? 'image/webp' : object.mime,
+    'content-type': variant?.mime ?? object.mime,
     'x-content-type-options': 'nosniff',
-    'cache-control': thumb && rev === null ? 'private, no-cache' : 'private, max-age=31536000, immutable',
+    'cache-control': variant && rev === null ? 'private, no-cache' : 'private, max-age=31536000, immutable',
     etag,
   })
+  // A matching tag names bytes the client already holds, so revalidation reads neither the original nor a derivative.
   if (matches(request.headers.get('if-none-match'), etag)) return new Response(null, { status: 304, headers })
+  const image = variant && await derivatives.derive(id, { kind: variant.kind }, request.signal)
+  const size = image?.bytes.length ?? object.bytes
 
   const value = request.headers.get('range')
   const validator = request.headers.get('if-range')
@@ -85,8 +92,10 @@ export function mediaRoute(host: string, store: MediaStore, derivatives: MediaDe
         return await serve(request, store, derivatives)
       } catch (error) {
         if (!(error instanceof MediaError)) throw error
-        if (error.code === 'HUA_MEDIA_DERIVE_FAILED') return new Response(null, { status: 500 })
-        return missing()
+        // Missing FFmpeg affects every video, while a failed derivation concerns this one. The original stays readable in both cases.
+        const status = error.reason === 'FFMPEG_UNAVAILABLE' ? 503 : error.code === 'HUA_MEDIA_DERIVE_FAILED' ? 500 : undefined
+        if (status === undefined) return missing()
+        return Response.json({ code: error.code }, { status, headers: { 'cache-control': 'no-store' } })
       }
     },
   }

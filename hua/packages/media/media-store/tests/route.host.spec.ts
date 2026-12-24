@@ -5,10 +5,13 @@ import { Context } from '@deepseek-ai/cordis'
 import * as Connection from '@deepseek-ai/dsh-client-connection'
 import * as Desktop from '@deepseek-ai/dsh-host-authentication-desktop'
 import WebServer from '@deepseek-ai/dsh-host-webserver'
+import type { Ffmpeg } from '@hua/ffmpeg'
 import { newMediaObjectId } from '@hua/ids'
 import { createTestEnvironment } from '@hua/test-support'
 import sharp from 'sharp'
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { expect, it, onTestFinished, vi } from 'vitest'
+import { VIDEO_REV } from '@hua/media-derive'
 import { forwardWebRequest } from '../../../../../apps/desktop/src/web-document.ts'
 import * as Media from '../src/index.ts'
 import { mediaRoute } from '../src/route.ts'
@@ -28,9 +31,10 @@ async function fixture(video = false) {
   await ctx.plugin(Connection).await()
   await ctx.plugin(Desktop, { readSecret: () => secret }).await()
   ctx.provide('huaDb', env.database)
+  const run = vi.fn<Ffmpeg['run']>()
   ctx.provide('ffmpeg', {
     resolve: vi.fn(),
-    run: vi.fn(),
+    run,
     async probe() {
       return { format: { duration: '1', format_name: 'mp4' }, streams: [{ codec_type: 'video', width: 40, height: 30 }] }
     },
@@ -46,7 +50,7 @@ async function fixture(video = false) {
   const path = ctx.mediaStore.urlFor(object.id)
   const get = (headers: Record<string, string> = {}, method = 'GET', target = path) =>
     fetch(origin + target, { method, headers: { cookie, ...headers } })
-  return { ctx, data, object, origin, path, cookie, get, file }
+  return { ctx, data, object, origin, path, cookie, get, file, run }
 }
 
 it('forwards a Desktop video range through Host source checks and private Cookie authentication', async () => {
@@ -56,6 +60,7 @@ it('forwards a Desktop video range through Host source checks and private Cookie
   expect(result.status).toBe(206)
   expect(result.headers.get('content-type')).toBe('video/mp4')
   expect(result.headers.get('content-range')).toBe(`bytes 4-11/${data.length}`)
+  expect(result.headers.get('content-length')).toBe('8')
   expect(Buffer.from(await result.arrayBuffer())).toEqual(data.subarray(4, 12))
   expect((await fetch(origin + path)).status).toBe(401)
   expect((await get({ cookie: 'invalid' })).status).toBe(401)
@@ -130,13 +135,71 @@ it('serves only known IDs and revisions with separate thumbnail cache validators
   expect(legacy.status).toBe(304)
   expect(legacy.headers.get('cache-control')).toBe('private, no-cache')
   for (const target of ['/hua/media/..%2F..%2Fhua.db', '/hua/media/%2e%2e%5Csecret', '/hua/media/' + newMediaObjectId(),
-    path + '/file', path + '%00.png', path + '?v=../file', path + '?rev=1', path + '?v=poster',
+    path + '/file', path + '%00.png', path + '?v=../file', path + '?rev=1', path + '?v=poster', path + '?v=tail_frame', path + '?v=frames',
     url + '&rev=1', path + '?v=thumb&rev=2', path + '?path=../hua.db']) {
     expect((await get({}, 'GET', target)).status, target).toBe(404)
   }
   await unlink(ctx.mediaStore.pathFor(object.id))
   expect((await get()).status).toBe(404)
   expect((await get({}, 'HEAD', url)).status).toBe(404)
+})
+
+it('serves the poster, tail frame and thumbnail of a video from shared, cached derivations', async () => {
+  const { ctx, object, get, origin, cookie, run, path } = await fixture(true)
+  const png = await sharp({ create: { width: 40, height: 30, channels: 3, background: 'red' } }).png().toBuffer()
+  run.mockImplementation(async args => {
+    const output = args.at(-1)
+    if (output === undefined) throw new Error('Missing output')
+    if (output === '-') return 'frame:0    pts:0       pts_time:0\nlavfi.signalstats.YAVG=255\n'
+    await writeFile(output, output.endsWith('.gray') ? Buffer.alloc(128 * 128, 128) : png)
+    return ''
+  })
+  const probe = vi.spyOn(ctx.ffmpeg, 'probe').mockResolvedValue({ format: { start_time: '0' }, streams: [{ duration: '1' }] })
+  onTestFinished(() => { probe.mockRestore() })
+  for (const variant of ['poster', 'tail_frame', 'thumb'] as const) {
+    const url = ctx.mediaStore.urlFor(object.id, variant)
+    run.mockClear()
+    const responses = await Promise.all([get({}, 'GET', url), get({}, 'GET', url), forwardWebRequest(new Request('dsh-app://app' + url), origin, cookie)])
+    for (const response of responses) {
+      expect(response.status, variant).toBe(200)
+      expect(response.headers.get('content-type')).toBe(variant === 'thumb' ? 'image/webp' : 'image/png')
+      expect(response.headers.get('x-content-type-options')).toBe('nosniff')
+      expect(response.headers.get('cache-control')).toBe(variant === 'thumb' ? 'private, max-age=31536000, immutable' : 'private, no-cache')
+      const bytes = Buffer.from(await response.arrayBuffer())
+      expect(response.headers.get('content-length')).toBe(String(bytes.length))
+      if (variant === 'thumb') expect(await sharp(bytes).metadata()).toMatchObject({ format: 'webp', width: 40, height: 30 })
+      else expect(bytes).toEqual(png)
+    }
+    // A search and a decode for each still; the thumbnail scales the poster it finds in the cache.
+    expect(run, variant).toHaveBeenCalledTimes(variant === 'thumb' ? 0 : 2)
+    const etag = responses[0].headers.get('etag')!
+    expect(etag).toMatch(new RegExp(`^"sha256-${object.sha256}-${variant}-v\\d+"$`))
+    expect((await get({ 'if-none-match': etag }, 'GET', url)).status).toBe(304)
+    expect((await get({ cookie: 'invalid' }, 'GET', url)).status).toBe(401)
+  }
+  const pinned = await get({}, 'GET', `${path}?v=poster&rev=${VIDEO_REV}`)
+  expect(pinned.headers.get('cache-control')).toContain('immutable')
+  await pinned.arrayBuffer()
+  expect((await get({}, 'GET', path + '?v=poster&rev=0')).status).toBe(404)
+})
+
+it('tells a missing FFmpeg from an undecodable video and keeps the original playable', async () => {
+  const { ctx, data, object, get, run } = await fixture(true)
+  for (const [error, status, code] of [
+    [new HarnessError('FFmpeg unavailable', 'HUA_FFMPEG_UNAVAILABLE'), 503, 'HUA_MEDIA_UNAVAILABLE'],
+    [new HarnessError('FFmpeg failed', 'HUA_FFMPEG_FAILED'), 500, 'HUA_MEDIA_DERIVE_FAILED'],
+  ] as const) {
+    run.mockRejectedValue(error)
+    for (const variant of ['poster', 'thumb'] as const) {
+      const response = await get({}, 'GET', ctx.mediaStore.urlFor(object.id, variant))
+      expect(response.status).toBe(status)
+      expect(response.headers.get('cache-control')).toBe('no-store')
+      expect(await response.json()).toEqual({ code })
+    }
+    const original = await get({ range: 'bytes=4-' })
+    expect(original.status).toBe(206)
+    expect(Buffer.from(await original.arrayBuffer())).toEqual(data.subarray(4))
+  }
 })
 
 it('aborts the bounded original read when the HTTP client stops consuming a range', async () => {

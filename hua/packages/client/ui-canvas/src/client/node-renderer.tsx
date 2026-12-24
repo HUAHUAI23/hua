@@ -550,7 +550,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
         } : {})}
       />
       {'mediaView' in node.data && <MediaOutputStrip id={node.id} mediaView={node.data.mediaView}
-        video={node.data.nodeType === 'video_generation'} flows={ctx.flows} t={ctx.t} urlFor={ctx.urlFor} />}
+        flows={ctx.flows} t={ctx.t} urlFor={ctx.urlFor} />}
       {downloadId && <a className={`nodrag nopan ${css.downloadMedia}`} download={upload?.name ?? node.data.title}
         href={ctx.urlFor(downloadId, 'original')} onClick={event => { event.stopPropagation() }}>
         {ctx.t('downloadMedia')}
