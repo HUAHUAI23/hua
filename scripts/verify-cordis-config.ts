@@ -58,8 +58,6 @@ const CHOOSER_BACKEND_PACKAGES = [
 ]
 /** Runtime-neutral shared contract packages (hua/docs/01-architecture.md §2) never touch Cordis Context. */
 const HUA_RUNTIME_NEUTRAL_PACKAGES = new Set(['@hua/contracts', '@hua/ids', '@hua/provider-callers'])
-/** M4 Hua packages that are not yet wired into the product profile and must not cause false alarms. */
-const HUA_UNWIRED_M4_PACKAGES = new Set(['@hua/entitlement'])
 const errors: string[] = []
 const pluginReferences: PluginReference[] = []
 
@@ -654,7 +652,6 @@ interface HuaPluginWiring {
  * declaration in another package counts only where the plugin calls it,
  * constructs it, or passes it to `ctx.plugin(...)`, so importing an error class
  * from an unmounted provider does not count as mounting that provider.
- * `@hua/entitlement` belongs to M4 and is excluded before wiring.
  * @param repoRoot - Repository root containing `hua/bundle/hua-base/cordis.patch.yml` and `hua/packages/`.
  * @returns One diagnostic per unprovided Hua service or Remote namespace.
  */
@@ -719,7 +716,6 @@ export function validateHuaProfileServiceProviders(repoRoot: string = root): str
   const declarationPrefilter = /@deepseek-ai\/cordis|extends\s+(?:[\w$]+\.)*(?:Service|TypertRemoteService)\b/u
 
   for (const pkg of huaPackages.values()) {
-    if (HUA_UNWIRED_M4_PACKAGES.has(pkg.name)) continue
     const files = globSync(['src/**/*.ts', 'src/**/*.tsx'], { cwd: pkg.dir }).sort()
     for (const fileRel of files) {
       const absFile = resolve(pkg.dir, fileRel)
@@ -779,7 +775,7 @@ export function validateHuaProfileServiceProviders(repoRoot: string = root): str
       return resolveCandidateFile(resolve(dirname(fromFile), specifier))
     }
     const pkgName = packageNameFromSpecifier(specifier)
-    if (pkgName === undefined || HUA_UNWIRED_M4_PACKAGES.has(pkgName) || HUA_RUNTIME_NEUTRAL_PACKAGES.has(pkgName)) {
+    if (pkgName === undefined || HUA_RUNTIME_NEUTRAL_PACKAGES.has(pkgName)) {
       return undefined
     }
     const pkg = huaPackages.get(pkgName)

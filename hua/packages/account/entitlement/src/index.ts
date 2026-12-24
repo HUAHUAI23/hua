@@ -20,6 +20,9 @@ import {
   type TransactionView,
   type UsageQuery,
 } from './commerce.ts'
+import { Config, importEntitlementKeys } from './config.ts'
+import { EntitlementsRemoteController } from './controller.ts'
+import { CloudEntitlements } from './service.ts'
 import { emptyEntitlements, type CloudBillingChangedEvent, type EntitlementBalance, type EntitlementView } from './types.ts'
 
 export {
@@ -55,6 +58,8 @@ export {
 export { emptyEntitlements, type CloudBillingChangedEvent, type EntitlementBalance, type EntitlementView } from './types.ts'
 export { EntitlementCache, type BalanceRefreshTicket, type EntitlementCacheOptions, type EntitlementRefreshTicket } from './cache.ts'
 export { CloudEntitlements, type CloudEntitlementsOptions, type EntitlementAccount } from './service.ts'
+export { Config } from './config.ts'
+export { EntitlementsRemoteController } from './controller.ts'
 export type { CommerceAccount } from './commerce-cloud.ts'
 export {
   CATALOG_KINDS,
@@ -343,15 +348,15 @@ export class FakeEntitlements implements Entitlements {
   }
 }
 
-/** Host 权益插件，仅持有本机缓存。 */
+/** Host 权益插件：持有本机缓存；账号服务可用时向 Client 发布快照与价格。 */
 export const name = 'hua-entitlement'
 export const inject = ['huaDb']
 
 /** 权益模块的最高 SQLite 迁移版本。 */
 export const SCHEMA_VERSION = 1
 
-/** 注册本机缓存迁移，卸载插件时释放注册。 */
-export function apply(ctx: Context): void {
+/** 注册本机缓存迁移；账号服务存在时启动权益同步，卸载插件时一并释放。 */
+export function apply(ctx: Context, config: Config = {}): void {
   ctx.effect(() => ctx.huaDb.registerMigrations('entitlement', [{
     version: SCHEMA_VERSION,
     up(session) {
@@ -374,4 +379,10 @@ export function apply(ctx: Context): void {
       `)
     },
   }]), 'entitlement migrations')
+  ctx.inject(['huaAccount'], async (child) => {
+    const keysFor = await importEntitlementKeys(config)
+    new EntitlementsRemoteController(child, new CloudEntitlements(child, {
+      db: child.huaDb, account: child.huaAccount, keysFor,
+    }))
+  })
 }

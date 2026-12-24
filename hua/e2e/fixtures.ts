@@ -27,7 +27,7 @@ import {
   type EditDocumentOptions,
   type NodeVersionTarget,
 } from './helpers/index.ts'
-import { _electron, expect, type ConsoleMessage, type Locator, type Page } from 'playwright/test'
+import { _electron, expect, type ConsoleMessage, type ElectronApplication, type Locator, type Page } from 'playwright/test'
 import { prepareDevelopmentProject } from '../../apps/desktop/scripts/development-project.ts'
 import { resolveDesktopDevelopmentTarget } from '../../apps/desktop/scripts/desktop-build-paths.mjs'
 import { DESKTOP_HOST_PROTOCOL_VERSION } from '../../apps/desktop/src/host-protocol.ts'
@@ -218,9 +218,12 @@ function workspace(
   providerReplay: AsyncProviderReplayServer | undefined,
   restart: () => Promise<Page>,
   resize: (width: number, height: number) => Promise<void>,
+  electron: () => ElectronApplication,
 ) {
   const handle = {
     page, home, requests, providerReplay,
+    /** The running Electron application, for evaluating in the main process. */
+    electron,
     async prepareVideoChain(canvasId?: string, shot1ImageNodeId?: string): Promise<PreparedThreeShotVideoChain> {
       const raw = await readFile(join(home, 'e2e-control.json'), 'utf8')
       const { port, token } = JSON.parse(raw) as { port: number; token: string }
@@ -419,7 +422,7 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
             BrowserWindow.getAllWindows()[0]?.setContentSize(size.width, size.height)
           }, { width, height })
           await expect.poll(() => current.page.evaluate(() => window.innerWidth)).toBe(width)
-        }))
+        }, () => current.app))
       } finally {
         await current.app.close()
       }

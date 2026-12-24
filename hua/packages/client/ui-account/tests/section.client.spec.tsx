@@ -1,54 +1,226 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen } from '@testing-library/react'
-import { expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AccountSnapshot } from '@hua/account/types'
+import { emptyEntitlements, type EntitlementView, type MembershipAndPlans } from '@hua/entitlement/types'
 import { AccountSection, type AccountSectionInjected } from '../src/client/section.tsx'
 import { en, zh } from '../src/client/locales.ts'
 
-function setup(state: AccountSnapshot, operations: Partial<AccountSectionInjected['actions']> = {}) {
-  let current = state
-  const listeners = new Set<() => void>()
-  const actions: AccountSectionInjected['actions'] = {
-    getSnapshot: () => current,
-    subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener) } },
-    startSignIn: vi.fn(async () => {}), cancelSignIn: vi.fn(async () => {}), retry: vi.fn(async () => {}), signOut: vi.fn(async () => {}),
-    ...operations,
-  }
-  const update = (next: AccountSnapshot): void => { current = next; for (const listener of listeners) listener() }
-  const t = (key: keyof typeof en): string => en[key]
-  const view = render(<AccountSection actions={actions} t={t} />)
-  return { view, actions, update }
+beforeEach(() => { vi.stubEnv('TZ', 'UTC') })
+afterEach(() => { cleanup(); vi.unstubAllEnvs() })
+
+const signedOut: AccountSnapshot = { phase: 'signed-out', user: null, accountId: null, tier: null, login: null, error: null }
+const signedIn: AccountSnapshot = {
+  ...signedOut, phase: 'signed-in', user: { id: 'user-1', displayName: '林青' }, accountId: 'account-1', tier: 'pro',
+}
+const at = (iso: string): number => Date.parse(iso)
+const synced = at('2026-12-24T08:30:00Z')
+
+const valid: EntitlementView = {
+  state: 'valid', refreshing: false, offline: false, plan: 'pro', features: ['advanced-chains'],
+  quotas: { monthlyCredits: '100000', concurrency: 4, spaceQuotaBytes: '322122547200' },
+  expiresAt: at('2026-12-25T08:30:00Z'), graceUntil: at('2027-01-01T08:30:00Z'),
+  balance: { total: '80000', held: '1200', available: '78800', usedThisMonth: '21200', asOf: synced },
+  balanceStale: false, error: null,
 }
 
-const empty: AccountSnapshot = { phase: 'signed-out', user: null, accountId: null, tier: null, login: null, error: null }
+const plans: MembershipAndPlans = {
+  membership: null,
+  currentTier: null,
+  renewableProductIds: [],
+  nextCursor: null,
+  items: [
+    {
+      kind: 'membership', productId: 'pro-monthly', version: '1', priceMinor: '3900', currency: 'CNY', methodIds: ['alipay'],
+      periodMonths: 1, tier: 'pro', features: ['advanced-chains'],
+      quotas: { monthlyCredits: '100000', concurrency: 4, spaceQuotaBytes: '107374182400' },
+    },
+    {
+      kind: 'membership', productId: 'studio-yearly', version: '1', priceMinor: '99900', currency: 'CNY', methodIds: ['wechat'],
+      periodMonths: 12, tier: 'studio', features: [],
+      quotas: { monthlyCredits: '500000', concurrency: 8, spaceQuotaBytes: '536870912000' },
+    },
+    { kind: 'space_addon', productId: 'space', version: '1', priceMinor: '1500', currency: 'CNY', methodIds: ['alipay'], periodMonths: 3, spaceQuotaBytes: '214748364800' },
+    { kind: 'credit_top_up', productId: 'credits', version: '1', priceMinor: '1000', currency: 'CNY', methodIds: ['wechat'], credits: '50000' },
+  ],
+}
+
+const member: MembershipAndPlans = {
+  ...plans,
+  currentTier: 'pro',
+  membership: {
+    tier: 'pro', startsAt: at('2026-12-01T00:00:00Z'), endsAt: at('2027-01-01T00:00:00Z'), nextGrantAt: null,
+    addons: [{ productId: 'space', startsAt: at('2026-12-01T00:00:00Z'), endsAt: at('2027-03-01T00:00:00Z'), spaceQuotaBytes: '214748364800' }],
+  },
+}
+
+interface Setup {
+  account?: AccountSnapshot
+  view?: EntitlementView
+  locale?: 'en' | 'zh'
+  operations?: Partial<AccountSectionInjected['actions']>
+}
+
+function setup({ account = signedOut, view = emptyEntitlements, locale = 'en', operations = {} }: Setup = {}) {
+  let current = account
+  let entitlements = view
+  const listeners = new Set<() => void>()
+  const notify = (): void => { for (const listener of listeners) listener() }
+  const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }
+  const actions: AccountSectionInjected['actions'] = {
+    getSnapshot: () => current,
+    subscribe,
+    getEntitlements: () => entitlements,
+    subscribeEntitlements: subscribe,
+    startSignIn: vi.fn(async () => {}), cancelSignIn: vi.fn(async () => {}), retry: vi.fn(async () => {}), signOut: vi.fn(async () => {}),
+    refresh: vi.fn(async () => {}),
+    offers: vi.fn(async () => current.phase === 'signed-in' ? member : plans),
+    ...operations,
+  }
+  const dictionary = locale === 'zh' ? zh : en
+  const t: AccountSectionInjected['t'] = (key, params) =>
+    dictionary[key].replace(/\{(\w+)\}/g, (match, name: string) => params?.[name] ?? match)
+  const rendered = render(<AccountSection actions={actions} t={t} locale={() => locale} />)
+  return {
+    actions,
+    rendered,
+    updateAccount: (next: AccountSnapshot) => { act(() => { current = next; notify() }) },
+    updateView: (next: EntitlementView) => { act(() => { entitlements = next; notify() }) },
+  }
+}
+
+/** Visible copy, one line per block element, so snapshots read like the page. */
+function visibleCopy(root: HTMLElement): string[] {
+  return [...root.querySelectorAll('h1, h2, h3, p, dl > div, li, button, [class*="planRow"]')]
+    .filter(element => element.closest('[hidden]') === null && element.querySelector('p') === null)
+    .map(element => {
+      const parts = element.children.length === 0 ? [element] : [...element.childNodes]
+      return parts.map(part => part.textContent?.trim() ?? '').filter(Boolean).join(' | ')
+    })
+}
+
+async function settled(offers: AccountSectionInjected['actions']['offers']): Promise<void> {
+  await act(async () => { await vi.mocked(offers).mock.results.at(-1)?.value })
+}
+
+describe.each([['en', en], ['zh', zh]] as const)('account page snapshots in %s', (locale, copy) => {
+  it('loading', () => {
+    const test = setup({ account: { ...signedOut, phase: 'loading' }, locale })
+    expect(visibleCopy(test.rendered.container)).toMatchSnapshot()
+    expect(test.actions.offers).not.toHaveBeenCalled()
+  })
+
+  it('signed out with public prices', async () => {
+    const test = setup({ locale })
+    await settled(test.actions.offers)
+    fireEvent.click(screen.getByRole('button', { name: copy.showPlans }))
+    expect(visibleCopy(test.rendered.container)).toMatchSnapshot()
+  })
+
+  it('member with quota, add-on and sync time', async () => {
+    const test = setup({ account: signedIn, view: valid, locale })
+    await settled(test.actions.offers)
+    expect(visibleCopy(test.rendered.container)).toMatchSnapshot()
+  })
+
+  it('real zero balance and capacity', async () => {
+    const zero: EntitlementView = {
+      ...valid, plan: 'free', quotas: { monthlyCredits: '0', concurrency: 0, spaceQuotaBytes: '0' },
+      balance: { total: '0', held: '0', available: '0', usedThisMonth: '0', asOf: synced },
+    }
+    const test = setup({ account: signedIn, view: zero, locale, operations: { offers: vi.fn(async () => plans) } })
+    await settled(test.actions.offers)
+    expect(visibleCopy(test.rendered.container)).toMatchSnapshot()
+  })
+
+  it('grace period after a failed refresh', async () => {
+    const test = setup({
+      account: signedIn, locale,
+      view: { ...valid, state: 'grace', balanceStale: true, error: 'HUA_ACCOUNT_UNAVAILABLE' },
+    })
+    await settled(test.actions.offers)
+    expect(visibleCopy(test.rendered.container)).toMatchSnapshot()
+  })
+
+  it('expired grace period', async () => {
+    const test = setup({ account: signedIn, view: { ...valid, state: 'expired' }, locale })
+    await settled(test.actions.offers)
+    expect(visibleCopy(test.rendered.container)).toMatchSnapshot()
+  })
+
+  it('offline start with cached data', () => {
+    const test = setup({
+      account: { ...signedOut, phase: 'offline', error: 'network' }, locale,
+      view: { ...valid, offline: true, balanceStale: true },
+    })
+    fireEvent.click(screen.getByRole('button', { name: copy.showPlans }))
+    expect(visibleCopy(test.rendered.container)).toMatchSnapshot()
+    expect(test.actions.offers).not.toHaveBeenCalled()
+  })
+})
 
 it('starts a browser authorization from the signed-out account page', () => {
-  const test = setup(empty)
+  const test = setup()
   fireEvent.click(screen.getByRole('button', { name: en.signIn }))
   expect(test.actions.startSignIn).toHaveBeenCalledOnce()
 })
 
 it('shows the browser code and cancels the matching authorization', () => {
   const cancel = vi.fn(async () => {})
-  const test = setup({ ...empty, phase: 'authorizing', login: { id: 'attempt-1', userCode: 'ABCD-EFGH', verifyUrl: 'https://cloud.example/auth?user_code=ABCD-EFGH', expiresAt: Date.now() + 60_000 } }, { cancelSignIn: cancel })
+  setup({
+    account: { ...signedOut, phase: 'authorizing', login: { id: 'attempt-1', userCode: 'ABCD-EFGH', verifyUrl: 'https://cloud.example/auth?user_code=ABCD-EFGH', expiresAt: Date.now() + 60_000 } },
+    operations: { cancelSignIn: cancel },
+  })
   expect(screen.getByText('ABCD-EFGH')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: en.cancel }))
   expect(cancel).toHaveBeenCalledWith('attempt-1')
-  test.update(empty)
 })
 
-it('shows signed-in account and tier and signs out', () => {
-  const signOut = vi.fn(async () => {})
-  setup({ ...empty, phase: 'signed-in', user: { id: 'user-1', displayName: 'Hua Test' }, accountId: 'account-1', tier: 'free' }, { signOut })
-  expect(screen.getByText(/Hua Test/u)).toBeTruthy()
-  expect(screen.getByText(/Membership: free/u)).toBeTruthy()
+it('refreshes entitlement and prices, and signs out', async () => {
+  const test = setup({ account: signedIn, view: valid })
+  await settled(test.actions.offers)
+  fireEvent.click(screen.getByRole('button', { name: en.refresh }))
+  await waitFor(() => { expect(test.actions.offers).toHaveBeenCalledTimes(2) })
+  expect(test.actions.refresh).toHaveBeenCalledOnce()
+  await waitFor(() => { expect(screen.getByRole('button', { name: en.signOut })).toHaveProperty('disabled', false) })
   fireEvent.click(screen.getByRole('button', { name: en.signOut }))
-  expect(signOut).toHaveBeenCalledOnce()
+  expect(test.actions.signOut).toHaveBeenCalledOnce()
+  test.updateView({ ...valid, refreshing: true })
+  expect(screen.getByRole('button', { name: en.refreshing })).toHaveProperty('disabled', true)
 })
 
-it('shows actionable offline copy and follows Chinese locale copy', () => {
-  setup({ ...empty, phase: 'offline', error: 'network' })
-  expect(screen.getByRole('alert').textContent).toContain(en.offline)
-  const t = (key: keyof typeof en): string => zh[key]
-  expect(t('offline')).toBe('账号服务暂时不可用，本地创作不受影响')
+it('reports a refresh that the Host could not perform', async () => {
+  const test = setup({ account: signedIn, view: valid, operations: { refresh: vi.fn(async () => { throw new Error('down') }) } })
+  await settled(test.actions.offers)
+  fireEvent.click(screen.getByRole('button', { name: en.refresh }))
+  await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe(en.networkError) })
+})
+
+it('never shows the previous account membership after switching accounts', async () => {
+  const pending = Promise.withResolvers<MembershipAndPlans>()
+  const offers = vi.fn<AccountSectionInjected['actions']['offers']>()
+    .mockResolvedValueOnce(member).mockReturnValue(pending.promise)
+  const test = setup({ account: signedIn, view: valid, operations: { offers } })
+  await waitFor(() => { expect(screen.getByText(/^Ends /u)).toBeTruthy() })
+  test.updateAccount({ ...signedIn, accountId: 'account-2', user: { id: 'user-2', displayName: 'Other' } })
+  expect(screen.queryByText(/^Ends /u)).toBeNull()
+  expect(offers).toHaveBeenCalledTimes(2)
+})
+
+it('offers a retry when prices cannot be loaded', async () => {
+  const offers = vi.fn<AccountSectionInjected['actions']['offers']>()
+    .mockRejectedValueOnce(new Error('down')).mockResolvedValue({ ...plans, items: [] })
+  setup({ operations: { offers } })
+  fireEvent.click(screen.getByRole('button', { name: en.showPlans }))
+  await waitFor(() => { expect(screen.getByText(en.plansFailed)).toBeTruthy() })
+  fireEvent.click(screen.getByRole('button', { name: en.retry }))
+  await waitFor(() => { expect(screen.getByText(en.noPlans)).toBeTruthy() })
+})
+
+it('keeps unknown values apart from zero while the first read is pending', () => {
+  const test = setup({ account: signedIn, view: { ...emptyEntitlements, refreshing: true } })
+  expect(screen.getAllByText(en.loadingValue).length).toBeGreaterThan(0)
+  test.updateView(emptyEntitlements)
+  expect(screen.getAllByText(en.pending).length).toBeGreaterThan(0)
+  expect(screen.queryByText('0')).toBeNull()
 })

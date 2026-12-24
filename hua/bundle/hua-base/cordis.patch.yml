@@ -109,6 +109,12 @@
       config:
         apiBaseUrl: !!js "process.env.HUA_ACCOUNT_API_BASE_URL ?? 'http://127.0.0.1:3110'"
 
+    # publicKeys 按账号 API 的 origin 列出随客户端发布的权益验签公钥（db:entitlement-keys 输出的 kid 与 x）。
+    - id: hua-entitlement
+      name: '@hua/entitlement'
+      config:
+        publicKeys: !!js "JSON.parse(process.env.HUA_ENTITLEMENT_PUBLIC_KEYS ?? '{}')"
+
     - id: hua-ui-account
       name: '@hua/ui-account'
 

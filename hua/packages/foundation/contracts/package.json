@@ -8,6 +8,10 @@
       "types": "./lib/types/index.d.ts",
       "default": "./lib/index.js"
     },
+    "./cloud": {
+      "types": "./lib/types/cloud.d.ts",
+      "default": "./lib/types/cloud.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
