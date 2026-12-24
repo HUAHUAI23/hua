@@ -139,7 +139,14 @@ const routes = {
       responses: { ...errors, 200: response('Order'), ...orderResponses },
     },
   },
-  '/v1/entitlements': { get: desktop('getEntitlements', 'Get signed account entitlements', 'Entitlements') },
+  '/v1/entitlements': {
+    get: {
+      ...desktop('getEntitlements', 'Get signed account entitlements', 'Entitlements'),
+      responses: {
+        ...errors, 200: response('Entitlements'), 429: { $ref: '#/components/responses/RateLimited' }, 503: response('ApiError'),
+      },
+    },
+  },
   '/v1/billing/overview': { get: desktop('billingOverview', 'Get balances and monthly usage', 'BillingOverview') },
   '/v1/billing/transactions': {
     get: desktop('billingTransactions', 'List account transactions', 'BillingTransactions',

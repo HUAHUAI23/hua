@@ -8,6 +8,8 @@ import { loadConfig } from './config.ts'
 import { createDatabase } from './db/client.ts'
 import { readMembership } from './growth/periods.ts'
 import { saleProducts } from './growth/products.ts'
+import { SigningKeys } from './growth/signing-keys.ts'
+import { EntitlementTokens } from './growth/tokens.ts'
 import { Orders } from './orders/service.ts'
 import { AlipayGateway } from './payments/alipay/gateway.ts'
 import { PaymentMethods } from './payments/methods.ts'
@@ -46,12 +48,16 @@ try {
     secrets: new SecretBox(config.paymentKeys.active, config.paymentKeys.keys),
     publicBaseUrl: config.publicBaseUrl,
   }))
+  const entitlements = config.entitlementKeys && new EntitlementTokens(
+    database.db, new SigningKeys(new SecretBox(config.entitlementKeys.active, config.entitlementKeys.keys)),
+  )
   const app = createApiApp({
     auth,
     listPlans: (after, limit) => saleProducts(database.db, { after, limit }),
     pricing: new PostgresPricing(database.db),
     membership: accountId => readMembership(database.db, accountId),
     catalog: query => latestCatalog(database.db, query),
+    ...(entitlements && { entitlements }),
     ...(orders && { orders }),
     rateLimiter: new RedisRateLimiter(redis),
     publicBaseUrl: config.publicBaseUrl,

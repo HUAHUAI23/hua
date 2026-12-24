@@ -12,6 +12,10 @@
 - 商品的 `version` 在下单时传为 `product_version`。金额（人民币分）、商品版本、额度和字节数均用十进制字符串。订单的创建和取消必须带 `Idempotency-Key`，重试沿用原键。收到 202 时按 `order_id` 查询。
 - `GET /v1/entitlements` 的 `token` 使用 Ed25519 签名，载荷见 `EntitlementClaims`。读取时先按 `kid` 验签、核对账号，再按 UTC 秒判断有效期和本地宽限期。额度余额另查账本。
 
+## CLD-API-09
+
+`GET /v1/entitlements` 按账号每 60 秒最多读取 60 次，超过后返回 429 和 `Retry-After`。没有可用签名密钥时返回 503 `HUA_ENTITLEMENT_SIGNING_UNAVAILABLE`，客户端保留仍有效的本地缓存并稍后重试。
+
 ## CLD-API-07b
 
 `GET /v1/membership/plans` 保留三个桌面请求头，无需登录。未传令牌、令牌失效或设备不匹配时只返回已上架商品的 `items` 和 `next_cursor`。有效会话另有 `current_tier` 和 `renewable_product_ids`，后者只列出本页与当前档位相同的会员商品 ID。响应不含账号标识。按 IP 限流，收到 429 时等待 `Retry-After` 指定的秒数。

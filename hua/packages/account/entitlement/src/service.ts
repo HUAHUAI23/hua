@@ -1,10 +1,16 @@
-/** Host 权益与余额同步服务：合并刷新、失效事件、定时器唤醒与 watch 流。 */
+/** Host 权益与余额同步服务：合并刷新、失效事件、定时器唤醒、watch 流与交易入口。 */
 import type { Context } from '@deepseek-ai/cordis'
-import { AccountError, type AccountBinding, type AccountSnapshot, type CloudAccess } from '@hua/account'
+import { AccountError, type AccountBinding, type AccountSnapshot } from '@hua/account'
+import type {
+  MembershipAndPlans, OrderCheckout, OrderIntent, OrderPage, OrderQuery, OrderView, PlanQuery, TransactionPage, UsageQuery,
+} from '@hua/contracts'
 import type { HuaDb } from '@hua/db'
+import type { OrderId } from '@hua/ids'
 import { z } from 'zod'
 import { EntitlementCache, sameAccount } from './cache.ts'
+import { CloudCommerce, type CommerceAccount } from './commerce-cloud.ts'
 import type { Entitlements } from './index.ts'
+import { readJsonSafe } from './read-json.ts'
 import { decimalAmount, type EntitlementKeys } from './token.ts'
 import type { CloudBillingChangedEvent, EntitlementView } from './types.ts'
 
@@ -13,6 +19,11 @@ const DEFAULT_REFRESH_LEAD_MS = 300_000
 const DEFAULT_RETRY_BACKOFF_MS = 1_000
 const DEFAULT_MAX_RETRY_BACKOFF_MS = 60_000
 const DEFAULT_BILLING_DEDUPE_LIMIT = 256
+const DEFAULT_ORDER_POLL_INTERVAL_MS = 3_000
+const DEFAULT_ORDER_POLL_TAIL_MS = 300_000
+/** 订单发放的账务通知，权益与余额都要重读。 */
+const ORDER_OPERATION = 'order'
+const GRANTED_STATUS = 'granted'
 
 const ERROR_INVALID = 'HUA_ENTITLEMENT_INVALID'
 const ERROR_CACHE_UNAVAILABLE = 'HUA_ENTITLEMENT_CACHE_UNAVAILABLE'
@@ -29,8 +40,8 @@ const billingResponseSchema = z.object({
 })
 const apiErrorSchema = z.object({ code: safeErrorCode })
 
-/** Host 权益服务所需的账号绑定、授权读取与状态流。 */
-export interface EntitlementAccount extends CloudAccess {
+/** Host 权益服务所需的账号绑定、授权读取、公开读取与状态流。 */
+export interface EntitlementAccount extends CommerceAccount {
   watch(signal: AbortSignal): AsyncIterable<AccountSnapshot>
 }
 
@@ -49,6 +60,10 @@ export interface CloudEntitlementsOptions {
   readonly maxRetryBackoffMs?: number
   /** 账务变化事件去重窗口容量。 */
   readonly billingDedupeLimit?: number
+  /** 二维码显示后查单的间隔（毫秒）。 */
+  readonly orderPollIntervalMs?: number
+  /** 订单过期后继续查单的时长（毫秒）。 */
+  readonly orderPollTailMs?: number
 }
 
 interface PendingTask {
@@ -124,22 +139,6 @@ function parseRetryAfter(header: string | null, now: number): number | null {
   return Number.isNaN(dateMs) ? null : Math.max(0, dateMs - now)
 }
 
-async function readJsonSafe(response: Response): Promise<{ ok: true; value: unknown } | { ok: false; interrupted: boolean }> {
-  let body: string
-  try {
-    body = await response.text()
-  } catch {
-    // 响应读取中断不暴露底层异常详情。
-    return { ok: false, interrupted: true }
-  }
-  try {
-    return { ok: true, value: JSON.parse(body) }
-  } catch {
-    // 非法 JSON 不向上传递响应片段。
-    return { ok: false, interrupted: false }
-  }
-}
-
 interface ReadFailure {
   readonly code: string
   readonly transient: boolean
@@ -170,8 +169,9 @@ function errorCodeFromThrown(error: unknown): string {
 }
 
 /** 真实的 Host 权益服务实现，随 Cordis 生命周期管理订阅、请求与定时器。 */
-export class CloudEntitlements implements Pick<Entitlements, 'getState' | 'watch' | 'refresh' | 'allowsLocal'> {
+export class CloudEntitlements implements Omit<Entitlements, 'estimate'> {
   private readonly cache: EntitlementCache
+  private readonly commerce: CloudCommerce
   private readonly account: EntitlementAccount
   private readonly now: () => number
   private readonly refreshLeadMs: number
@@ -211,6 +211,15 @@ export class CloudEntitlements implements Pick<Entitlements, 'getState' | 'watch
       now: this.now,
       ...(options.localFeatures === undefined ? {} : { localFeatures: options.localFeatures }),
     })
+    this.commerce = new CloudCommerce({
+      account: options.account,
+      now: this.now,
+      onOrderGranted: orderId => {
+        ctx.emit('hua/cloud/billing-changed', { operation: ORDER_OPERATION, reference: orderId, status: GRANTED_STATUS })
+      },
+      pollIntervalMs: validatePositiveInt(options.orderPollIntervalMs ?? DEFAULT_ORDER_POLL_INTERVAL_MS, 'orderPollIntervalMs'),
+      pollTailMs: validatePositiveInt(options.orderPollTailMs ?? DEFAULT_ORDER_POLL_TAIL_MS, 'orderPollTailMs'),
+    })
     this.lastPublished = this.getState()
     ctx.effect(() => {
       const stopBilling = ctx.on('hua/cloud/billing-changed', event => { this.handleBillingChanged(event) })
@@ -220,6 +229,7 @@ export class CloudEntitlements implements Pick<Entitlements, 'getState' | 'watch
         this.disposed = true
         stopBilling()
         this.lifecycle.abort()
+        this.commerce.dispose()
         this.cancelRequests()
         this.clearTimers()
         for (const wake of this.listeners) wake()
@@ -288,6 +298,31 @@ export class CloudEntitlements implements Pick<Entitlements, 'getState' | 'watch
     }
   }
 
+  /** 免费读取可售商品，已登录时另带会员与加购状态。 */
+  offers(signal: AbortSignal, query?: PlanQuery): Promise<MembershipAndPlans> {
+    return this.commerce.offers(signal, query)
+  }
+
+  /** 按 UUIDv7 幂等键建单或取消未付单，超时后用原键和原参数重发。 */
+  order(input: OrderIntent, signal: AbortSignal): Promise<OrderView> {
+    return this.commerce.order(input, signal)
+  }
+
+  /** 按订单号或状态查询本人订单。 */
+  orders(query: OrderQuery, signal: AbortSignal): Promise<OrderPage> {
+    return this.commerce.orders(query, signal)
+  }
+
+  /** 返回仅驻留内存的收款二维码，并查原单直到发放或关闭；发放后刷新权益与余额。 */
+  checkout(id: OrderId, signal: AbortSignal): Promise<OrderCheckout> {
+    return this.commerce.checkout(id, signal)
+  }
+
+  /** 按时间、模型、类型分页查询服务端账务流水。 */
+  transactions(query: UsageQuery, signal: AbortSignal): Promise<TransactionPage> {
+    return this.commerce.transactions(query, signal)
+  }
+
   private isRefreshing(): boolean {
     const binding = this.account.current()
     if (!binding) return false
@@ -314,8 +349,11 @@ export class CloudEntitlements implements Pick<Entitlements, 'getState' | 'watch
       this.forgetRefreshHistory()
       this.offline = false
       this.activeBinding = null
-      if (hadBinding) this.clearCacheSafely()
+      // 冷启动时会话失效不发布旧绑定，signed-out 时无法按账号删除。
+      const signedOut = snapshot.phase === 'signed-out'
+      if (signedOut || hadBinding) this.clearCacheSafely(signedOut)
       this.accountPhase = snapshot.phase
+      this.commerce.reset()
       this.emitChanged()
       return
     }
@@ -362,6 +400,8 @@ export class CloudEntitlements implements Pick<Entitlements, 'getState' | 'watch
       this.forgetRefreshHistory()
       this.clearFailed = false
     }
+    // 首个绑定不清交易状态：账号快照处理到之前可能已经建单。
+    if (this.activeBinding && !sameAccount(this.activeBinding, binding)) this.commerce.reset()
     this.activeBinding = binding
   }
 
@@ -384,9 +424,10 @@ export class CloudEntitlements implements Pick<Entitlements, 'getState' | 'watch
     this.emitChanged()
   }
 
-  private clearCacheSafely(): void {
+  private clearCacheSafely(allAccounts: boolean): void {
     try {
-      this.cache.clear()
+      if (allAccounts) this.cache.clearAll()
+      else this.cache.clear()
       this.clearFailed = false
     } catch {
       // SQLite 删除失败时保留 pendingDeletion，待下次加载或刷新时重试。
@@ -409,11 +450,23 @@ export class CloudEntitlements implements Pick<Entitlements, 'getState' | 'watch
       const oldest = this.billingSeen.values().next().value
       if (oldest !== undefined) this.billingSeen.delete(oldest)
     }
-    if (this.balancePending?.binding === binding) {
-      this.balancePending.dirty = true
+    // 订单发放同时改变权益和余额。
+    if (event.operation === ORDER_OPERATION && event.status === GRANTED_STATUS) {
+      this.refreshAfterChange('entitlement', binding, true)
+      this.refreshAfterChange('balance', binding, true)
       return
     }
-    this.refreshUnlessWaiting('balance', binding, false)
+    this.refreshAfterChange('balance', binding, false)
+  }
+
+  /** 在途请求可能早于这次变化，记下结束后再读一次。 */
+  private refreshAfterChange(operation: Operation, binding: AccountBinding, skipBackoff: boolean): void {
+    const pending = operation === 'entitlement' ? this.entitlementPending : this.balancePending
+    if (pending?.binding === binding) {
+      pending.dirty = true
+      return
+    }
+    this.refreshUnlessWaiting(operation, binding, skipBackoff)
   }
 
   private async triggerBoth(binding: AccountBinding): Promise<void> {
@@ -458,8 +511,7 @@ export class CloudEntitlements implements Pick<Entitlements, 'getState' | 'watch
     this.entitlementPending = task
     this.lastEntitlementAttemptAt = this.now()
     task.promise = this.runEntitlementRefresh(binding, signal).finally(() => {
-      if (this.entitlementPending === task) this.entitlementPending = null
-      if (!this.disposed && this.account.current() === binding) this.emitChanged()
+      this.finishRefresh('entitlement', task)
     })
     this.emitChanged()
     return task
@@ -478,15 +530,18 @@ export class CloudEntitlements implements Pick<Entitlements, 'getState' | 'watch
     }
     this.balancePending = task
     task.promise = this.runBalanceRefresh(binding, signal).finally(() => {
-      const shouldRerun = task.dirty
-      if (this.balancePending === task) this.balancePending = null
-      if (!this.disposed && this.account.current() === binding) {
-        this.emitChanged()
-        if (shouldRerun && !this.offline) this.refreshUnlessWaiting('balance', binding, false)
-      }
+      this.finishRefresh('balance', task)
     })
     this.emitChanged()
     return task
+  }
+
+  private finishRefresh(operation: Operation, task: PendingTask): void {
+    if (operation === 'entitlement' && this.entitlementPending === task) this.entitlementPending = null
+    if (operation === 'balance' && this.balancePending === task) this.balancePending = null
+    if (this.disposed || this.account.current() !== task.binding) return
+    this.emitChanged()
+    if (task.dirty && !this.offline) this.refreshUnlessWaiting(operation, task.binding, false)
   }
 
   private isInactive(signal: AbortSignal): boolean {

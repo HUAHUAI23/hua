@@ -72,7 +72,7 @@ describe('FakeEntitlements commerce and pricing contract', () => {
 
     // Reusing the same idempotency key with different parameters fails with KEY_CONFLICT.
     await expect(fake.order({ ...intent, methodId: 'alipay' }, signal))
-      .rejects.toMatchObject({ code: 'KEY_CONFLICT', status: 409 })
+      .rejects.toMatchObject({ code: 'HUA_ORDER_KEY_CONFLICT', status: 409 })
 
     // Stale productVersion or amount mismatch requires user reconfirmation.
     await expect(fake.order({
@@ -203,6 +203,6 @@ describe('FakeEntitlements commerce and pricing contract', () => {
     fake.setSignedIn(true)
     expect((await fake.orders({}, signal)).items).toEqual([])
     expect((await fake.transactions({}, signal)).items).toEqual([])
-    await expect(fake.checkout(topUp.orderId, signal)).rejects.toMatchObject({ code: 'HUA_NOT_FOUND', status: 404 })
+    await expect(fake.checkout(topUp.orderId, signal)).rejects.toMatchObject({ code: 'HUA_ORDER_NOT_FOUND', status: 404 })
   })
 })

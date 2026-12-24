@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
 /** `{"active":"2","keys":{"1":"<base64>","2":"<base64>"}}`. Each key is 32 bytes. */
-const paymentKeys = z.string().transform((text, context) => {
+const secretKeys = z.string().transform((text, context) => {
   try {
     const value: unknown = JSON.parse(text)
     return value
@@ -21,10 +21,32 @@ const configSchema = z.object({
   HUA_CLOUD_REDIS_URL: z.string().min(1),
   HUA_CLOUD_JWT_SECRET: z.string().min(32),
   HUA_CLOUD_PUBLIC_URL: z.string().url(),
-  HUA_CLOUD_PAYMENT_KEYS: paymentKeys.optional(),
+  HUA_CLOUD_PAYMENT_KEYS: secretKeys.optional(),
+  HUA_CLOUD_ENTITLEMENT_KEYS: secretKeys.optional(),
   HUA_CLOUD_ISSUER: z.string().url().default('https://api.hua.local'),
   HUA_CLOUD_AUDIENCE: z.string().min(1).default('hua-desktop'),
 })
+
+/** Versioned AES-256 keys for a `SecretBox`. */
+export interface SecretKeys {
+  active: string
+  keys: ReadonlyMap<string, Uint8Array>
+}
+
+function toSecretKeys(value: z.infer<typeof secretKeys> | undefined): SecretKeys | undefined {
+  return value && { active: value.active, keys: new Map(Object.entries(value.keys)) }
+}
+
+/**
+ * Reads the keys that seal entitlement signing keys, for scripts that need no other setting.
+ * @param env Process environment.
+ * @returns Parsed keys. Throws without quoting the value when it is missing or invalid.
+ */
+export function loadEntitlementKeys(env: Record<string, string | undefined> = process.env): SecretKeys {
+  const keys = toSecretKeys(secretKeys.safeParse(env.HUA_CLOUD_ENTITLEMENT_KEYS).data)
+  if (!keys) throw new Error('Invalid Cloud API configuration for: HUA_CLOUD_ENTITLEMENT_KEYS')
+  return keys
+}
 
 export interface ApiConfig {
   readonly databaseUrl: string
@@ -32,7 +54,9 @@ export interface ApiConfig {
   readonly jwtSecret: Uint8Array
   readonly publicBaseUrl: string
   /** Decrypts stored payment channel configuration. Orders stay unmounted without it. */
-  readonly paymentKeys: { active: string; keys: ReadonlyMap<string, Uint8Array> } | undefined
+  readonly paymentKeys: SecretKeys | undefined
+  /** Decrypts entitlement signing keys. `GET /v1/entitlements` stays unmounted without it. */
+  readonly entitlementKeys: SecretKeys | undefined
   readonly issuer: string
   readonly audience: string
   readonly cookieSecure: boolean
@@ -50,13 +74,13 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   if (publicUrl.protocol !== 'https:' && !localHttp) {
     throw new Error('HUA_CLOUD_PUBLIC_URL must use HTTPS except on loopback')
   }
-  const payment = parsed.data.HUA_CLOUD_PAYMENT_KEYS
   return {
     databaseUrl: parsed.data.HUA_CLOUD_DATABASE_URL,
     redisUrl: parsed.data.HUA_CLOUD_REDIS_URL,
     jwtSecret: new TextEncoder().encode(parsed.data.HUA_CLOUD_JWT_SECRET),
     publicBaseUrl: publicUrl.origin,
-    paymentKeys: payment && { active: payment.active, keys: new Map(Object.entries(payment.keys)) },
+    paymentKeys: toSecretKeys(parsed.data.HUA_CLOUD_PAYMENT_KEYS),
+    entitlementKeys: toSecretKeys(parsed.data.HUA_CLOUD_ENTITLEMENT_KEYS),
     issuer: parsed.data.HUA_CLOUD_ISSUER,
     audience: parsed.data.HUA_CLOUD_AUDIENCE,
     cookieSecure: publicUrl.protocol === 'https:',

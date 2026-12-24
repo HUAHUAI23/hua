@@ -10,7 +10,8 @@
     "openapi": "bun src/contracts/openapi.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "db:migrate": "bun src/db/migrate.ts",
-    "db:seed-test-user": "bun src/scripts/seed-test-user.ts"
+    "db:seed-test-user": "bun src/scripts/seed-test-user.ts",
+    "db:entitlement-keys": "bun src/scripts/entitlement-keys.ts"
   },
   "dependencies": {
     "@hua/ids": "workspace:^",

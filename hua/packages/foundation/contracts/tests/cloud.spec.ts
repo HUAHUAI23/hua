@@ -176,4 +176,24 @@ describe('cloud shared contracts', () => {
     expect(CloudErrorPayloadSchema.parse({ code: 'HUA_GW_INSUFFICIENT_CREDITS', retryable: false }).code)
       .toBe('HUA_GW_INSUFFICIENT_CREDITS')
   })
+
+  it('skips unknown product types and payment methods without failing the page', () => {
+    const plan = { kind: 'credit_top_up', product_id: 'a', version: '1', price_minor: '1', currency: 'CNY', method_ids: ['alipay'], credits: '1' }
+    const page = parseMembershipAndPlansFromWire({
+      items: [
+        plan,
+        { kind: 'gift_card', product_id: 'b' },
+        { ...plan, product_id: 'c', method_ids: ['unionpay'] },
+        { ...plan, product_id: 'd', method_ids: ['unionpay', 'wechat'] },
+      ],
+      next_cursor: 'next',
+      current_tier: 'free',
+      renewable_product_ids: ['b', 'd'],
+    })
+    expect(page.items.map(item => [item.productId, item.methodIds])).toEqual([['a', ['alipay']], ['d', ['wechat']]])
+    expect(page).toMatchObject({ nextCursor: 'next', renewableProductIds: ['d'] })
+    for (const broken of [{ ...plan, credits: undefined }, { ...plan, method_ids: [] }, { product_id: 'e' }]) {
+      expect(() => parseMembershipAndPlansFromWire({ items: [broken], next_cursor: null })).toThrow()
+    }
+  })
 })
