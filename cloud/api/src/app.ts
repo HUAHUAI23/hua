@@ -1,8 +1,9 @@
 import { getCookie, setCookie } from 'hono/cookie'
 import { Hono, type Context } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
 import { getConnInfo } from 'hono/bun'
 import { z } from 'zod'
-import { commerceSchemas, orderQuery, type Plan } from './contracts/commerce.ts'
+import { commerceSchemas, order, orderQuery, type Plan } from './contracts/commerce.ts'
 import type { CatalogReader } from './catalog/latest.ts'
 import { catalogQuery } from './contracts/platform.ts'
 import { GrowthError, type MembershipView } from './growth/entitlement.ts'
@@ -25,9 +26,13 @@ import type { AuthService } from './auth/service.ts'
 import { billingSchemas } from './contracts/billing.ts'
 import { OpsError } from './ops/commands.ts'
 import type { Orders } from './orders/service.ts'
+import type { PaymentSettlement } from './payments/settlement.ts'
 import type { PostgresPricing } from './pricing/postgres.ts'
 import { PricingError } from './pricing/quote.ts'
 import type { RateLimiter } from './rate-limit.ts'
+
+/** Callbacks are small forms (Alipay) or encrypted JSON (WeChat Pay). */
+const notificationLimit = bodyLimit({ maxSize: 64 * 1024, onError: context => context.text('Payload Too Large', 413) })
 
 const sendForm = accountSchemas.SendSmsCode.extend(authorizeFormSchema.shape)
 const verifyForm = accountSchemas.VerifySms.extend({
@@ -47,6 +52,7 @@ export interface ApiDependencies {
   readonly catalog?: CatalogReader
   readonly entitlements?: Pick<EntitlementTokens, 'issue'>
   readonly orders?: Pick<Orders, 'create' | 'get' | 'list'>
+  readonly payments?: Pick<PaymentSettlement, 'notify'>
   readonly sms?: Pick<SmsService, 'send' | 'verify'>
   /** Optional image issued by the same provider that verifies the answer for this IP. */
   readonly smsCaptchaPng?: (ip: string) => Promise<Uint8Array>
@@ -249,6 +255,15 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
       return context.json(await orders.get(accountId, id.data))
     })
   }
+
+  const payments = dependencies.payments
+  // The provider's signature authenticates the request, so no session or client headers are expected.
+  if (payments) app.post('/v1/payments/notify/:provider', notificationLimit, async context => {
+    const provider = order.shape.method_id.safeParse(context.req.param('provider'))
+    if (!provider.success) return context.notFound()
+    const reply = await payments.notify(provider.data, await context.req.text(), context.req.header())
+    return new Response(reply.body, { status: reply.status, headers: { 'Content-Type': reply.contentType } })
+  })
 
   app.get('/v1/devices', async context => {
     const profile = await currentAccount(context)
