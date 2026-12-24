@@ -82,7 +82,7 @@ agy high gemini-4-carbon-high
 claude medium claude-sonnet-5-6 high
 claude high claude-opus-5-6 high
 reserve agy 55 45
-reserve claude 40 25
+reserve claude 25 15
 ```
 
 每轮结束 60 秒后开始下一轮。配置错误时停止派新任务并在窗口报错。任务和池状态保存在配置目录，文件锁保证只有一个调度进程。
