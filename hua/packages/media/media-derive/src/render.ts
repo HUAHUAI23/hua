@@ -25,16 +25,16 @@ export async function render(ffmpeg: Pick<Ffmpeg, 'run' | 'probe'>, path: string
   switch (recipe.kind) {
     case 'poster': {
       // Only GPL builds of FFmpeg contain blackframe, so mark pixels with luma 28 or higher as 255 and measure their
-      // mean: above 5.1, more than 2% of the frame is not black. The second pass decodes that frame unmodified.
+      // mean: above 2.55, more than 1% of the frame is not black. The second pass decodes that frame as an 8-bit PNG.
       const found = await decode(0, [
         '-vf', String.raw`format=yuv420p,lutyuv=y=if(lt(val\,28)\,0\,255),signalstats,`
-          + 'metadata=mode=select:key=lavfi.signalstats.YAVG:value=5.1:function=greater,'
+          + 'metadata=mode=select:key=lavfi.signalstats.YAVG:value=2.55:function=greater,'
           + 'metadata=mode=print:key=lavfi.signalstats.YAVG:file=-',
         '-frames:v', '1', '-f', 'null', '-',
       ])
       const pts = /^frame:\s*0\s+pts:\s*(-?\d+)\s/.exec(found)?.[1]
       if (pts === undefined) throw new Error('Missing non-black video frame')
-      await png('0.png', 0, ['-vf', `select=eq(pts\\,${pts})`])
+      await png('0.png', 0, ['-vf', `select=eq(pts\\,${pts}),format=rgb24`])
       break
     }
     case 'tail_frame': {
