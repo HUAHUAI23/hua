@@ -14,16 +14,16 @@ function setup(credits = 100n) {
   return { account, orderId, ledger, now }
 }
 
-ledgerContract<void>('Memory ledger', async () => {
+ledgerContract<void>('Memory ledger', async run => {
   const fixture = setup()
   const { ledger, account } = fixture
-  return {
+  await run({
     ...fixture,
     advanceTo: date => { fixture.now.setTime(date.getTime()) },
-    transact: run => run(undefined),
-    overview: async () => ledger.overview(account),
+    transact: work => work(undefined),
+    overview: async at => ledger.overview(account, at),
     deltas: async () => ledger.transactions(account).map(row => row.delta),
-  }
+  })
 })
 
 it('replays before eligibility checks and uses the original rates and validated cache split', async () => {
