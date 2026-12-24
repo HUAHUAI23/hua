@@ -70,8 +70,12 @@ export class PaymentMethods {
     return { version, enabled: input.enabled, provider: provider.data }
   }
 
-  /** The channel version a new payment must record as its `method_id`. */
+  /**
+   * The channel version a new payment must record as its `method_id`. A provider this process cannot
+   * open is unavailable even when enabled, so no order is stored for it.
+   */
   async current(db: PaymentMethodReader, provider: PaymentProvider) {
+    if (!this.#options.gateways[provider]) throw unavailable()
     const [row] = await db.execute(sql`
       SELECT id FROM payments.payment_methods WHERE provider = ${provider} AND enabled`)
     if (typeof row?.id !== 'string') throw unavailable()

@@ -6,15 +6,21 @@ import type { CloudDatabase } from '../db/client.ts'
 
 export type OpsTransaction = Parameters<Parameters<CloudDatabase['transaction']>[0]>[0]
 
-type Conflict = 'HUA_ORDER_KEY_CONFLICT' | 'HUA_ADMIN_KEY_CONFLICT' | 'HUA_ADMIN_VERSION_CONFLICT' | 'HUA_PRICING_CHANGED' | 'HUA_PRICING_CONFLICT'
+type Conflict = 'HUA_ORDER_KEY_CONFLICT' | 'HUA_ORDER_PENDING' | 'HUA_ADMIN_KEY_CONFLICT' | 'HUA_ADMIN_VERSION_CONFLICT' | 'HUA_PRICING_CHANGED' | 'HUA_PRICING_CONFLICT'
 
 export class OpsError extends Error {
   /** `field` names the rejected input. It reaches the response, so never put a value in it. */
   constructor(
-    readonly code: Conflict | 'HUA_API_BAD_REQUEST' | 'HUA_PAYMENT_NOT_FOUND' | 'HUA_PAYMENT_METHOD_CONFLICT' | 'HUA_PAYMENT_UNAVAILABLE',
+    readonly code: Conflict | 'HUA_API_BAD_REQUEST' | 'HUA_ORDER_NOT_FOUND' | 'HUA_PAYMENT_NOT_FOUND' | 'HUA_PAYMENT_METHOD_CONFLICT' | 'HUA_PAYMENT_UNAVAILABLE',
     readonly field?: string,
   ) {
     super(code)
+  }
+
+  get status() {
+    if (this.code === 'HUA_API_BAD_REQUEST') return 400
+    if (this.code === 'HUA_ORDER_NOT_FOUND' || this.code === 'HUA_PAYMENT_NOT_FOUND') return 404
+    return this.code === 'HUA_PAYMENT_UNAVAILABLE' ? 503 : 409
   }
 }
 
@@ -44,12 +50,18 @@ interface Command {
   request: object
 }
 
+/** SHA-256 digests an order stores next to its business data. */
+export interface CommandDigests {
+  key: string
+  request: string
+}
+
 /**
  * Reserve before business checks. Both kinds of order use createOrder.
  * Persist only the reference. The caller loads the object or returns its pending ID with 202.
  * Propagate failures to roll back the reservation along with the business writes.
  */
-export async function executeOnce(tx: OpsTransaction, command: Command, execute: () => Promise<string>) {
+export async function executeOnce(tx: OpsTransaction, command: Command, execute: (digests: CommandDigests) => Promise<string>) {
   const { subjectId, operation, request } = command
   const key = idempotencyKey.safeParse(command.key)
   if (!key.success) throw new OpsError('HUA_API_BAD_REQUEST')
@@ -74,7 +86,7 @@ export async function executeOnce(tx: OpsTransaction, command: Command, execute:
     }
     return prior.result_ref
   }
-  const ref = await execute()
+  const ref = await execute({ key: keyHash, request: requestHash })
   if (!ref) throw new Error('Missing idempotency result')
   await tx.execute(sql`UPDATE ops.idempotency_keys SET result_ref = ${ref} WHERE id = ${id}`)
   return ref
