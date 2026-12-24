@@ -47,13 +47,14 @@ export async function setupOrders(db: CloudDatabase) {
   const server = alipayServer(call => provider.answer(call))
   const wechat = wechatServer(call => provider.wechatAnswer(call), { now: Date.now() })
   const secrets = new SecretBox('1', new Map([['1', randomBytes(32)]]))
+  const credentials = new Map<string, object>([['alipay', credential], ['wechat', wechatCredential]])
   const methods = new PaymentMethods({
     gateways: { wechat: new WechatGateway({ fetch: wechat.fetch }), alipay: new AlipayGateway({ fetch: async (url, init) => {
       const response = await server.fetch(url, init)
       await provider.gate
       return response
     } }) },
-    credentials: new Map<string, object>([['alipay', credential], ['wechat', wechatCredential]]),
+    credentials,
     secrets, publicBaseUrl: 'https://cloud.example.test',
   })
   const channel = (name: 'alipay' | 'wechat', expected_version = '0', enabled = true) => db.transaction(tx =>
@@ -89,7 +90,7 @@ export async function setupOrders(db: CloudDatabase) {
     return (await signIn(app)).access_token
   }
   return {
-    app, orders, payments, methods, provider, server, wechat, secrets, channel, publish, signInOther,
+    app, orders, payments, credentials, provider, server, wechat, secrets, channel, publish, signInOther,
     accountId: owner.accountId, otherId: second.accountId,
   }
 }
