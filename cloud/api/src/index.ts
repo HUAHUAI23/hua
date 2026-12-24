@@ -11,6 +11,7 @@ import { Orders } from './orders/service.ts'
 import { AlipayGateway } from './payments/alipay/gateway.ts'
 import { PaymentMethods } from './payments/methods.ts'
 import { SecretBox } from './payments/secret-box.ts'
+import { WechatGateway } from './payments/wechat/gateway.ts'
 import { PostgresPricing } from './pricing/postgres.ts'
 import { RedisRateLimiter } from './rate-limit.ts'
 
@@ -39,7 +40,7 @@ try {
   )
   // Channels are configured on the private listener, so this process needs no provider credentials.
   const orders = config.paymentKeys && new Orders(database.db, new PaymentMethods({
-    gateways: { alipay: new AlipayGateway() },
+    gateways: { alipay: new AlipayGateway(), wechat: new WechatGateway() },
     credentials: new Map(),
     secrets: new SecretBox(config.paymentKeys.active, config.paymentKeys.keys),
     publicBaseUrl: config.publicBaseUrl,

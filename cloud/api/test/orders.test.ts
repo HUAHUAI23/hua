@@ -2,7 +2,6 @@ import { expect, it } from 'bun:test'
 import { randomBytes } from 'node:crypto'
 import { uuidv7 } from '@hua/ids'
 import { sql } from 'drizzle-orm'
-import { z } from 'zod'
 import { createApiApp } from '../src/app.ts'
 import { BillingGrants } from '../src/billing/grant.ts'
 import { accountSchemas } from '../src/contracts/account.ts'
@@ -14,14 +13,15 @@ import { productForOrder, putProduct, saleProducts } from '../src/growth/product
 import { enqueueEvent } from '../src/ops/events.ts'
 import { Orders } from '../src/orders/service.ts'
 import { AlipayGateway } from '../src/payments/alipay/gateway.ts'
-import type { PaymentGateway } from '../src/payments/gateway.ts'
 import { PaymentMethods } from '../src/payments/methods.ts'
 import { SecretBox } from '../src/payments/secret-box.ts'
+import { WechatGateway } from '../src/payments/wechat/gateway.ts'
 import { alipayServer, credential, merchant_id } from './alipay-fixture.ts'
 import { signIn } from './auth-contract.ts'
 import { createAuthApp, RouteRepository } from './auth-fixture.ts'
 import { checkoutContract, client, orderContract } from './cloud-contract.ts'
 import { hasPostgres, upgrade, withDatabase } from './postgres.ts'
+import { wechatCredential, wechatMerchantId, wechatServer } from './wechat-fixture.ts'
 
 const sale = { currency: 'CNY' as const, method_ids: ['alipay' as const, 'wechat' as const], price_minor: '9900' }
 const membership = {
@@ -35,41 +35,37 @@ const products = {
   credits: { ...sale, kind: 'credit_top_up' as const, credits: '9007199254740993', price_minor: '9999999999' },
 }
 
-/** Stands in for the WeChat adapter, which registers through the same interface. */
-const wechat: PaymentGateway<{ merchant_id: string }> = {
-  configSchema: z.object({ merchant_id: z.string() }),
-  open: () => ({
-    create: async ({ tradeNo }) => ({ checkout: { kind: 'qr', content: 'weixin://wxpay/bizpayurl?pr=' + tradeNo } }),
-    query: async () => ({ state: 'waiting', exists: false }),
-    withdraw: async () => 'closed',
-    parseNotification: () => { throw new Error('Unexpected notification') },
-  }),
-  acknowledge: () => ({ status: 200, body: '', contentType: 'text/plain' }),
-}
-
 type Answer = Parameters<typeof alipayServer>[0]
 const missing = { code: '40004', msg: 'Business Failed', sub_code: 'ACQ.TRADE_NOT_EXIST' }
 const accepts: Answer = call => call.method === 'alipay.trade.query' ? missing : {
   code: '10000', msg: 'Success', qr_code: 'https://qr.alipay.com/' + String(call.biz.out_trade_no),
 }
 const unreachable: Answer = () => { throw new Error('offline') }
+type WechatAnswer = Parameters<typeof wechatServer>[0]
+const wechatAccepts: WechatAnswer = call => call.path === '/v3/pay/transactions/native'
+  ? { json: { code_url: 'weixin://wxpay/bizpayurl?pr=' + String(call.body?.out_trade_no) } }
+  : { status: 404, json: { code: 'ORDER_NOT_EXIST', message: 'Missing order' } }
 
-/** The production routes and services on PostgreSQL. Only the provider's server is simulated. */
+/** The production routes and services on PostgreSQL. Only the providers' servers are simulated. */
 async function setup(db: CloudDatabase) {
   await upgrade(db)
-  const provider = { answer: accepts, gate: Promise.resolve() }
+  const provider = { answer: accepts, wechatAnswer: wechatAccepts, gate: Promise.resolve() }
   const server = alipayServer(call => provider.answer(call))
+  const wechat = wechatServer(call => provider.wechatAnswer(call), { now: Date.now() })
+  const secrets = new SecretBox('1', new Map([['1', randomBytes(32)]]))
   const methods = new PaymentMethods({
-    gateways: { wechat, alipay: new AlipayGateway({ fetch: async (url, init) => {
+    gateways: { wechat: new WechatGateway({ fetch: wechat.fetch }), alipay: new AlipayGateway({ fetch: async (url, init) => {
       const response = await server.fetch(url, init)
       await provider.gate
       return response
     } }) },
-    credentials: new Map<string, object>([['alipay', credential], ['wechat', {}]]),
-    secrets: new SecretBox('1', new Map([['1', randomBytes(32)]])), publicBaseUrl: 'https://cloud.example.test',
+    credentials: new Map<string, object>([['alipay', credential], ['wechat', wechatCredential]]),
+    secrets, publicBaseUrl: 'https://cloud.example.test',
   })
   const channel = (name: 'alipay' | 'wechat', expected_version = '0', enabled = true) => db.transaction(tx =>
-    methods.put(tx, name, { provider: name, key_ref: name, merchant_id, expected_version, enabled }))
+    methods.put(tx, name, {
+      provider: name, key_ref: name, merchant_id: name === 'wechat' ? wechatMerchantId : merchant_id, expected_version, enabled,
+    }))
   await channel('alipay')
   await channel('wechat')
   const publish = (id: string, product: typeof products[keyof typeof products], expected_version = '0', enabled = true) =>
@@ -97,7 +93,10 @@ async function setup(db: CloudDatabase) {
     current = second.userId
     return (await signIn(app)).access_token
   }
-  return { app, orders, provider, server, channel, publish, signInOther, accountId: owner.accountId, otherId: second.accountId }
+  return {
+    app, orders, provider, server, wechat, secrets, channel, publish, signInOther,
+    accountId: owner.accountId, otherId: second.accountId,
+  }
 }
 
 const request = (product_id: keyof typeof products, method_id: 'alipay' | 'wechat' = 'alipay') =>
@@ -128,7 +127,8 @@ for (const method of ['alipay', 'wechat'] as const) {
 it.skipIf(!hasPostgres)('serves the shared order contract with isolated accounts', () => withDatabase(async db => {
   const { app, signInOther } = await setup(db)
   const { user, order } = await orderContract(app, signInOther)
-  for (const path of ['/orders/invalid', '/orders?cursor=invalid', '/orders?status=unknown', '/orders?account_id=other']) {
+  const yearZero = Buffer.from('0000-01-01T00:00:00.000000Z/' + order.order_id).toString('base64url')
+  for (const path of ['/orders/invalid', '/orders?cursor=invalid', '/orders?cursor=' + yearZero, '/orders?status=unknown', '/orders?account_id=other']) {
     const response = await user.get(path)
     expect(response.status).toBe(400)
     accountSchemas.ApiError.parse(await response.json())
@@ -212,6 +212,32 @@ it.skipIf(!hasPostgres)('keeps the order after an unknown answer and continues w
   const expired = await orders.get(accountId, order_id)
   expect(expired.status).toBe('pending')
   expect(expired.checkout).toBeUndefined()
+}))
+
+it.skipIf(!hasPostgres)('continues a WeChat order with the same trade after an unknown answer', () => withDatabase(async db => {
+  const { orders, provider, wechat, accountId } = await setup(db)
+  provider.wechatAnswer = () => { throw new Error('offline') }
+  const accepted = await orders.create(accountId, 'key', request('studio', 'wechat'))
+  expect(accepted).toEqual({ order_id: expect.any(String) })
+  const tradeNo = String(wechat.calls[0]?.body?.out_trade_no)
+
+  provider.wechatAnswer = wechatAccepts
+  expect(await orders.create(accountId, 'key', request('studio', 'wechat'))).toMatchObject({
+    order_id: accepted.order_id, checkout: { content: 'weixin://wxpay/bizpayurl?pr=' + tradeNo },
+  })
+  expect(wechat.calls.map(call => call.method)).toEqual(['POST', 'GET', 'POST'])
+  expect(wechat.calls[1]?.path).toContain('/out-trade-no/' + tradeNo)
+  expect(wechat.calls[2]?.body?.out_trade_no).toBe(tradeNo)
+}))
+
+it.skipIf(!hasPostgres)('stores nothing for an enabled channel this process has no adapter for', () => withDatabase(async db => {
+  const { secrets, accountId } = await setup(db)
+  const partial = new Orders(db, new PaymentMethods({
+    gateways: { alipay: new AlipayGateway() }, credentials: new Map(), secrets, publicBaseUrl: 'https://cloud.example.test',
+  }))
+  await expect(partial.create(accountId, 'key', request('studio', 'wechat')))
+    .rejects.toMatchObject({ code: 'HUA_PAYMENT_UNAVAILABLE', status: 503 })
+  expect(await written(db)).toEqual({ keys: 0, memberships: 0, top_ups: 0, payments: 0 })
 }))
 
 it.skipIf(!hasPostgres)('leaves a trade the provider already moved to the settlement handler', () => withDatabase(async db => {

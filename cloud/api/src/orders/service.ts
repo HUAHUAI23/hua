@@ -17,7 +17,8 @@ const subjects = { membership: 'membership_order', space_addon: 'membership_orde
 /** Shown in the payer's app. */
 const descriptions = { membership: 'Hua 会员', space_addon: 'Hua 云空间容量包', credit_top_up: 'Hua 额度充值' }
 
-const cursorSchema = z.tuple([z.string().regex(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/), z.uuid()])
+/** PostgreSQL has no year 0. */
+const cursorSchema = z.tuple([z.string().regex(/^(?!0000)\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/), z.uuid()])
 
 function parseCursor(cursor: string) {
   const text = Buffer.from(cursor, 'base64url').toString()

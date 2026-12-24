@@ -81,7 +81,7 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 
 0008 增加 `growth.membership_orders`，保存会员和容量包订单。额度充值写入 0004 的 `billing.billing_top_ups`，两表的列相同。`src/orders/service.ts` 的 `Orders` 提供 `POST /v1/orders`、`GET /v1/orders` 和 `GET /v1/orders/{id}`，取消接口由 CLD-API-18 提供。
 
-`POST /v1/orders` 在一个事务内依次检查幂等键、商品版本、所选渠道和会员档位，再写入订单快照与唯一商户单号。任何一步失败都整体回滚，幂等键可以继续使用。每个账号最多有一笔未决会员订单，再次下单返回 409 `HUA_ORDER_PENDING`。容量包和额度充值不受此限。渠道未启用时返回 503 `HUA_PAYMENT_UNAVAILABLE`。每个账号每 60 秒最多提交 30 次。
+`POST /v1/orders` 在一个事务内依次检查幂等键、商品版本、所选渠道和会员档位，再写入订单快照与唯一商户单号。任何一步失败都整体回滚，幂等键可以继续使用。每个账号最多有一笔未决会员订单，再次下单返回 409 `HUA_ORDER_PENDING`。容量包和额度充值不受此限。渠道未启用或本进程未登记该渠道时返回 503 `HUA_PAYMENT_UNAVAILABLE`，不留下订单。每个账号每 60 秒最多提交 30 次。
 
 事务提交后才调用渠道，结果分三种：
 
