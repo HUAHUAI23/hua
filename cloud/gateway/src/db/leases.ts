@@ -11,7 +11,8 @@ export type WorkLease = CallRef & { version: bigint }
 export type ProviderLease = { kind: 'provider'; id: string; holderId: string; version: bigint }
 type Lease = WorkLease | ProviderLease
 
-function table(kind: Lease['kind']) {
+/** Table holding the record or slot a lease protects. */
+export function table(kind: Lease['kind']) {
   switch (kind) {
     case 'llm': return sql`gateway.gateway_llm_calls`
     case 'media': return sql`gateway.gateway_tasks`
@@ -151,15 +152,30 @@ export function reschedule(db: Connection, lease: WorkLease, nextCheck: Date) {
   return updateLive(db, lease, sql`lease_until = NULL, next_check_at = ${nextCheck.toISOString()}`)
 }
 
-type Completion =
+export type Completion =
   | { from: 'held' | 'submitting' | 'streaming' | 'running' | 'transferring' | 'reconciling'; to: 'failed' }
   | { from: 'held' | 'submitting' | 'running' | 'transferring' | 'reconciling'; to: 'cancelled' }
-  | { from: 'submitting' | 'streaming' | 'reconciling'; to: 'interrupted' }
+  | { from: 'held' | 'submitting' | 'streaming' | 'reconciling'; to: 'interrupted' }
   | { from: 'streaming' | 'transferring' | 'reconciling'; to: 'succeeded' }
+
+function terminal(status: Completion['to']) {
+  return sql`status = ${status}, settled_at = clock_timestamp(), lease_until = NULL, next_check_at = NULL`
+}
 
 /** Win the terminal update before calling settle/release in the same transaction. A loser must skip billing. */
 export function finishWork(tx: Transaction, lease: WorkLease, change: Completion) {
-  return updateLive(tx, lease, sql`
-    status = ${change.to}, settled_at = clock_timestamp(), lease_until = NULL, next_check_at = NULL`,
-  sql`status = ${change.from}`)
+  return updateLive(tx, lease, terminal(change.to), sql`status = ${change.from}`)
+}
+
+/** Terminal update for a record no sender or worker has claimed. It competes with `beginSubmission`. */
+export async function finishUnsent(tx: Transaction, ref: CallRef, to: Exclude<Completion['to'], 'succeeded'>) {
+  const rows = await tx.execute(sql`
+    UPDATE ${table(ref.kind)} SET ${terminal(to)}, updated_at = clock_timestamp()
+    WHERE id = ${ref.id} AND status = 'held' AND lease_version = 0 RETURNING id`)
+  return rows.length === 1
+}
+
+/** Mark a billing result that needs verification. The caller keeps the lease and must reschedule the next check. */
+export function beginReconciliation(db: Connection, lease: WorkLease, from: Completion['from']) {
+  return updateLive(db, lease, sql`status = 'reconciling'`, sql`status = ${from}`)
 }

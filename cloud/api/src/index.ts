@@ -1,5 +1,6 @@
 import { createClient } from 'redis'
 import { createApiApp } from './app.ts'
+import { BillingQueries } from './billing/queries.ts'
 import { AuthService } from './auth/service.ts'
 import { bunPasswordHasher } from './auth/passwords.ts'
 import { PostgresAuthRepository } from './auth/postgres-repository.ts'
@@ -58,6 +59,7 @@ try {
     auth,
     listPlans: (after, limit) => saleProducts(database.db, { after, limit }),
     pricing: new PostgresPricing(database.db),
+    billing: new BillingQueries(database.db),
     membership: accountId => readMembership(database.db, accountId),
     catalog: query => latestCatalog(database.db, query),
     ...(entitlements && { entitlements }),

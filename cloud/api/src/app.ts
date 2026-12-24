@@ -23,7 +23,8 @@ import {
 import { hashOpaqueToken } from './auth/crypto.ts'
 import { confirmationPage, deniedDevicePage, invalidDevicePage, loginPage, sendScriptPolicy, smsPage } from './auth/html.ts'
 import type { AuthService } from './auth/service.ts'
-import { billingSchemas } from './contracts/billing.ts'
+import type { BillingQueries } from './billing/queries.ts'
+import { billingSchemas, transactionQuery } from './contracts/billing.ts'
 import { OpsError } from './ops/commands.ts'
 import type { Orders } from './orders/service.ts'
 import type { PaymentSettlement } from './payments/settlement.ts'
@@ -48,6 +49,7 @@ export interface ApiDependencies {
   readonly auth: AuthService
   readonly listPlans?: (after: string, limit: number) => Promise<Plan[]>
   readonly pricing?: Pick<PostgresPricing, 'estimate'>
+  readonly billing?: Pick<BillingQueries, 'overview' | 'transactions'>
   readonly membership?: (accountId: string) => Promise<MembershipView>
   readonly catalog?: CatalogReader
   readonly entitlements?: Pick<EntitlementTokens, 'issue'>
@@ -224,6 +226,23 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
       if (!input.success) throw new PricingError('HUA_API_BAD_REQUEST', 'Invalid estimate request')
       const tier = membership ? (await membership(profile.accountId)).tier : profile.membershipTier
       return context.json(await pricing.estimate(input.data, tier))
+    })
+  }
+
+  const billing = dependencies.billing
+  if (billing) {
+    app.get('/v1/billing/overview', async context => {
+      const { accountId } = await currentAccount(context)
+      context.header('Cache-Control', 'no-store')
+      return context.json(await billing.overview(accountId))
+    })
+
+    app.get('/v1/billing/transactions', async context => {
+      const { accountId } = await currentAccount(context)
+      const query = transactionQuery.safeParse(context.req.query())
+      if (!query.success) throw new OpsError('HUA_API_BAD_REQUEST')
+      context.header('Cache-Control', 'no-store')
+      return context.json(await billing.transactions(accountId, query.data))
     })
   }
 
