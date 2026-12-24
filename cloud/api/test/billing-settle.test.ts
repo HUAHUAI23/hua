@@ -225,10 +225,24 @@ it.skipIf(!hasPostgres)('settles a hold created before the outcome migration and
     } finally {
       await rm(folder, { recursive: true, force: true })
     }
-    await seedDefaultRules(db)
     const { account, ledger, state, grant } = await fixture(db)
     await grant()
-    const { holdId } = await db.transaction(tx => ledger.reserve(tx, account, media(), 1n, image, { images: 10n }))
+    // Current code cannot write to the earlier tables, so store the hold as that version did.
+    const holdId = uuidv7()
+    const [created, expires] = ['2026-12-20T00:00:00.000Z', '2026-12-20T00:01:00.000Z']
+    const request = {
+      entitlement_version: '1', model: { model: 'sample', provider: 'fake', task_kind: 'image' },
+      limits: { images: '10' }, price_version: '1', expires_at: expires,
+    }
+    const rule = {
+      task_kind: 'image', metric: 'images', provider: 'fake', model: 'default', tier: 'free',
+      unit: '1', unit_price: '1', starts_at: '1970-01-01T00:00:00.000Z', ends_at: null,
+    }
+    await db.execute(sql`
+      INSERT INTO billing.billing_holds
+        (id, account_id, call_kind, call_id, amount, request, rules_snapshot, created_at, expires_at)
+      VALUES (${holdId}, ${account}, 'media', ${uuidv7()}, 10, ${JSON.stringify(request)}::jsonb,
+              ${JSON.stringify([rule])}::jsonb, ${created}, ${expires})`)
     await upgrade(db)
     await expect(db.execute(sql`UPDATE billing.billing_holds SET status = 'released'`).execute()).rejects.toThrow()
     expect(await db.transaction(tx => ledger.settle(tx, holdId, { images: 10n }, 'receipt')))

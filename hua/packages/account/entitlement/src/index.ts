@@ -6,6 +6,7 @@ import {
   FakeCommerceStore,
   type CloudPriceEstimate,
   type CloudPriceEstimateRequest,
+  type FakePriceRule,
   type MembershipAndPlans,
   type MembershipView,
   type OrderCheckout,
@@ -27,6 +28,8 @@ export {
   type CloudPriceEstimate,
   type CloudPriceEstimateItem,
   type CloudPriceEstimateRequest,
+  type FakePriceRule,
+  type FakeSpecPrice,
   type KnownOrderStatus,
   type MembershipAddonView,
   type MembershipAndPlans,
@@ -45,6 +48,7 @@ export {
   type PlanQuery,
   type PlanQuotasView,
   type PlanView,
+  type PriceSpec,
   type PricingMetric,
   type TransactionPage,
   type TransactionType,
@@ -303,8 +307,8 @@ export class FakeEntitlements implements Entitlements {
     this.commerce.seedTransactions(entries)
   }
 
-  /** 设置 fake 的询价版本与单位价格。 */
-  setPriceRule(options: { readonly priceVersion: string; readonly unitPrice: bigint }): void {
+  /** 设置 fake 的询价版本、单位价格与各规格单价。 */
+  setPriceRule(options: FakePriceRule): void {
     this.commerce.setPriceRule(options)
   }
 

@@ -248,6 +248,8 @@ export type CloudOperation =
       readonly model: string
       readonly task_kind: 'llm' | 'image' | 'video'
       readonly usage: readonly { readonly metric: string; readonly quantity: string }[]
+      /** Generation parameters that affect the unit price, such as `{ resolution: '1080p' }`. */
+      readonly spec?: Readonly<Record<string, string>>
     }
   }
   | {
@@ -499,7 +501,10 @@ export function resolveCloudOperation(operation: CloudOperation): ResolvedCloudO
           quantity: requireDecimal(item.quantity, UNSIGNED_DECIMAL, 'quantity'),
         })
       }))
-      const body = Object.freeze({ model, task_kind, usage })
+      const spec = rawBody.spec === undefined ? undefined : Object.freeze(Object.fromEntries(
+        Object.entries(requireRecord(rawBody.spec, 'Invalid price specification'))
+          .map(([param, value]) => [param, requireNonEmpty(value, 'price specification')])))
+      const body = Object.freeze({ model, task_kind, usage, ...(spec && { spec }) })
       const clean: CloudOperation = Object.freeze({ name: 'estimatePricing', body })
       return {
         operation: clean,

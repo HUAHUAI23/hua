@@ -57,39 +57,50 @@ export function charge(rules: PricingRule[], usage: Usage) {
   return measure(rules, actual)
 }
 
-/** Match all metrics at one instant. A scheduled change can shorten the quote's lifetime. */
+/** A model with any price per specification needs one for the requested specification. */
+function matchesSpec(rule: PricingRule, model: Model) {
+  return Object.entries(rule.spec ?? {}).every(([param, value]) =>
+    model.spec !== undefined && Object.hasOwn(model.spec, param) && model.spec[param] === value)
+}
+
+/**
+ * Match all metrics at one instant. A scheduled change can shorten the quote's lifetime.
+ * An exact model outranks `default`, then rules with a spec outrank rules without one.
+ * Only the highest rank present is considered, so an unpriced specification never takes another price.
+ */
 export function quoteAt(
   available: PricingRule[], model: Model, tier: string, limits: Usage,
-  now: number, configuredAt: number, versionAt: (time: number) => bigint,
+  now: number, configuredAt: number, versionAt: (time: number, rule: PricingRule) => bigint,
 ): Quote {
   const entries = Object.entries(metrics).find(([kind]) => kind === model.taskKind)?.[1]
   if (!entries) throw new PricingError('HUA_API_BAD_REQUEST', 'Unknown task')
   let effectiveAt = configuredAt
   let expiry = now + 60_000
+  const rank = (rule: PricingRule) => (rule.model === model.model ? 2 : 0) + (rule.spec ? 1 : 0)
   const rules = entries.map(metric => {
     const relevant = available.filter(rule =>
       rule.metric === metric && rule.tier === tier && rule.task_kind === model.taskKind &&
       rule.provider === model.provider && (rule.model === model.model || rule.model === 'default'))
     const matches = relevant.filter(rule =>
       Date.parse(rule.starts_at) <= now && (!rule.ends_at || now < Date.parse(rule.ends_at)))
-    const exact = matches.filter(rule => rule.model === model.model)
-    const candidates = exact.length ? exact : matches.filter(rule => rule.model === 'default')
+    const highest = Math.max(...matches.map(rank))
+    const candidates = matches.filter(rule => rank(rule) === highest && matchesSpec(rule, model))
     const [rule] = candidates
     if (candidates.length !== 1 || !rule) throw new PricingError('HUA_PRICING_MISSING', 'Missing or ambiguous rule')
     effectiveAt = Math.max(effectiveAt, Date.parse(rule.starts_at))
     if (rule.ends_at) expiry = Math.min(expiry, Date.parse(rule.ends_at))
-    // A default can resume after an exact window and be superseded by the next one.
-    if (rule.model !== model.model) {
-      for (const other of relevant) {
-        if (other.model !== model.model) continue
-        const start = Date.parse(other.starts_at)
-        if (start > now) expiry = Math.min(expiry, start)
-        else if (other.ends_at) effectiveAt = Math.max(effectiveAt, Date.parse(other.ends_at))
-      }
+    // A rule can resume after a higher-ranked window and be superseded by the next one.
+    for (const other of relevant) {
+      if (rank(other) <= rank(rule)) continue
+      const start = Date.parse(other.starts_at)
+      if (start > now) expiry = Math.min(expiry, start)
+      else if (other.ends_at) effectiveAt = Math.max(effectiveAt, Date.parse(other.ends_at))
     }
     return rule
   })
-  const priceVersion = versionAt(effectiveAt)
+  const [first] = rules
+  if (!first) throw new Error('Task without metrics')
+  const priceVersion = versionAt(effectiveAt, first)
   if (model.priceVersion !== undefined && model.priceVersion !== priceVersion) throw new PricingError('HUA_PRICING_CHANGED', 'Stale price')
   const upper = { ...limits }
   if (model.taskKind === 'llm') {

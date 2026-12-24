@@ -7,6 +7,7 @@ import { commerceSchemas, idempotencyKey, orderQuery, type Order, type Plan } fr
 import { createAuthApp, RouteRepository } from './auth-fixture.ts'
 import { billingSchemas, transactionQuery } from '../src/contracts/billing.ts'
 import { createFakePlatform, failure } from './fake-platform.ts'
+import { PricingError } from '../src/pricing/quote.ts'
 import { FakeLedger } from './fake-ledger.ts'
 
 const initialPlans: Plan[] = [
@@ -141,18 +142,23 @@ export function createFakeCloud(now = new Date()) {
   api.post('/pricing/estimate', async c => {
     const parsed = billingSchemas.EstimateRequest.safeParse(await c.req.json().catch(() => null))
     if (!parsed.success) return failure(400)
-    const { usage, model, task_kind } = parsed.data
+    const { usage, model, task_kind, spec } = parsed.data
     const limits = Object.fromEntries(usage.map(item => [item.metric, BigInt(item.quantity)]))
     if (Object.keys(limits).length !== usage.length) return failure(400)
     const access = ledger.entitlements.get(c.var.profile.accountId)
     if (!access) return failure(401, 'HUA_AUTH_TOKEN_INVALID')
     const quote = await ledger.pricing.quote(
-      { model, provider: 'fake', taskKind: task_kind }, access.tier, limits,
-    ).catch(() => null)
-    if (!quote) return failure(409, 'HUA_PRICING_UNAVAILABLE')
+      { model, provider: 'fake', taskKind: task_kind, ...(spec && { spec }) }, access.tier, limits,
+    ).catch((error: unknown) => {
+      if (error instanceof PricingError) return error
+      throw error
+    })
+    if (quote instanceof PricingError) return failure(quote.code === 'HUA_PRICING_MISSING' ? 422 : 400, quote.code)
+    const priced = quote.rules[0]?.spec
     return c.json({
       items: quote.items.map(({ metric, quantity, amount }) => ({ metric, quantity: String(quantity), amount: String(amount) })),
       total: String(quote.H), price_version: String(quote.priceVersion), expires_at: quote.expiresAt.toISOString(),
+      ...(priced && { spec: priced }),
     })
   })
 
