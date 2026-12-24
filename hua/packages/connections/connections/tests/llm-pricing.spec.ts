@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
-import LlmRuntime, { LlmAdapter, type LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { LlmAdapter, type LlmResolvedModelInfo, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import * as PiAi from '@deepseek-ai/dsh-llm-pi-ai'
 import { Config as DbConfig, HuaDatabase, openTestDatabase } from '@hua/db'
 import { newConnectionId } from '@hua/ids'
@@ -25,6 +25,10 @@ class CustomAdapter extends LlmAdapter {
 
   override async resolveModel(provider: string, model: string) {
     return this.resolver(provider, model)
+  }
+
+  override async * stream(): AsyncIterable<StreamChunk> {
+    throw new Error('CustomAdapter only serves model metadata')
   }
 }
 
