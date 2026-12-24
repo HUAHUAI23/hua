@@ -7,6 +7,7 @@ import { decimalAmount, entitlementState, verifyEntitlement, type EntitlementKey
 import { emptyEntitlements, type EntitlementBalance, type EntitlementView } from './types.ts'
 
 const invalid = 'HUA_ENTITLEMENT_INVALID'
+const clockSkew = 'HUA_ENTITLEMENT_CLOCK_SKEW'
 const unavailable = 'HUA_ENTITLEMENT_CACHE_UNAVAILABLE'
 const scope = 'environment = ? AND subject = ? AND account_id = ?'
 type Source = 'load' | 'refresh'
@@ -107,7 +108,7 @@ export class EntitlementCache {
     if (!value) {
       return Object.freeze({
         ...base,
-        state: entitlementError === invalid ? 'invalid' : 'empty',
+        state: entitlementError === invalid || entitlementError === clockSkew ? 'invalid' : 'empty',
         balance,
         balanceStale,
         error,
@@ -115,7 +116,7 @@ export class EntitlementCache {
     }
     const state = entitlementState(value, this.now())
     if (state === 'invalid') {
-      return Object.freeze({ ...base, state, balance, balanceStale, error: invalid })
+      return Object.freeze({ ...base, state, balance, balanceStale, error: clockSkew })
     }
     const { expiresAt, graceUntil, plan, features, quotas } = value
     return Object.freeze({
@@ -298,8 +299,8 @@ export class EntitlementCache {
     const value = await verifyEntitlement(token, binding, this.options.keysFor(binding.environment), this.now)
     if (!active()) return false
     this.revisions[source]++
-    if (!value) {
-      if (!this.unsaved) this.errors[source] = invalid
+    if (typeof value === 'string') {
+      if (!this.unsaved) this.errors[source] = value
       return false
     }
     this.value = value
