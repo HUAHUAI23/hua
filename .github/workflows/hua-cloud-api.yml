@@ -25,8 +25,18 @@ jobs:
           --health-interval 2s
           --health-timeout 5s
           --health-retries 30
+      redis:
+        image: redis:7.4.7
+        ports:
+          - 127.0.0.1:6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
     env:
       HUA_CLOUD_TEST_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
+      HUA_CLOUD_TEST_REDIS_URL: redis://127.0.0.1:6379
     steps:
       - uses: actions/checkout@v4
         with:
@@ -51,7 +61,7 @@ jobs:
             done
           }
       - name: Typecheck
-        run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm --filter @hua/cloud-api run typecheck
+        run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm --filter @hua/cloud-api --filter @hua/cloud-gateway run typecheck
       - name: Verify generated OpenAPI
         run: |
           source hua/scripts/engineer-env.sh CI >/dev/null && pnpm --filter @hua/cloud-api run openapi
@@ -62,14 +72,17 @@ jobs:
       - name: Install Chromium
         run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm --filter @hua/cloud-api exec playwright install --with-deps chromium
       - name: Test
-        working-directory: cloud/api
-        # 测试在缺少数据库或浏览器时用 skipIf 跳过，CI 中任何跳过都算失败。
+        # 测试在缺少数据库、Redis 或浏览器时用 skipIf 跳过，CI 中任何跳过都算失败。
         run: |
-          source ../../hua/scripts/engineer-env.sh CI >/dev/null
-          report="$RUNNER_TEMP/cloud-api-tests.xml"
-          bun test --timeout 30000 --reporter=junit --reporter-outfile="$report"
-          if ! grep -Eq '^<testsuites [^>]* skipped="0"' "$report"; then
-            echo '有用例被跳过：检查 HUA_CLOUD_TEST_DATABASE_URL 与 Chromium，或去掉 skip。'
-            grep -B1 '<skipped' "$report" || true
-            exit 1
-          fi
+          source hua/scripts/engineer-env.sh CI >/dev/null
+          failed=0
+          for package in api gateway; do
+            report="$RUNNER_TEMP/cloud-$package-tests.xml"
+            (cd "cloud/$package" && bun test --timeout 30000 --reporter=junit --reporter-outfile="$report") || failed=1
+            if ! grep -Eq '^<testsuites [^>]* skipped="0"' "$report"; then
+              echo "cloud/$package 有用例被跳过或没有报告：检查 HUA_CLOUD_TEST_DATABASE_URL、HUA_CLOUD_TEST_REDIS_URL 与 Chromium，或去掉 skip。"
+              grep -B1 '<skipped' "$report" || true
+              failed=1
+            fi
+          done
+          exit "$failed"
