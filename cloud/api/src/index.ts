@@ -7,6 +7,11 @@ import { loadConfig } from './config.ts'
 import { createDatabase } from './db/client.ts'
 import { readMembership } from './growth/periods.ts'
 import { saleProducts } from './growth/products.ts'
+import { Orders } from './orders/service.ts'
+import { AlipayGateway } from './payments/alipay/gateway.ts'
+import { PaymentMethods } from './payments/methods.ts'
+import { SecretBox } from './payments/secret-box.ts'
+import { WechatGateway } from './payments/wechat/gateway.ts'
 import { PostgresPricing } from './pricing/postgres.ts'
 import { RedisRateLimiter } from './rate-limit.ts'
 
@@ -33,11 +38,19 @@ try {
       jwtSecret: config.jwtSecret,
     },
   )
+  // Channels are configured on the private listener, so this process needs no provider credentials.
+  const orders = config.paymentKeys && new Orders(database.db, new PaymentMethods({
+    gateways: { alipay: new AlipayGateway(), wechat: new WechatGateway() },
+    credentials: new Map(),
+    secrets: new SecretBox(config.paymentKeys.active, config.paymentKeys.keys),
+    publicBaseUrl: config.publicBaseUrl,
+  }))
   const app = createApiApp({
     auth,
     listPlans: (after, limit) => saleProducts(database.db, { after, limit }),
     pricing: new PostgresPricing(database.db),
     membership: accountId => readMembership(database.db, accountId),
+    ...(orders && { orders }),
     rateLimiter: new RedisRateLimiter(redis),
     publicBaseUrl: config.publicBaseUrl,
     secureCookies: config.cookieSecure,

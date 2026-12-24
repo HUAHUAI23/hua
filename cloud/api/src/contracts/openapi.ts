@@ -125,7 +125,10 @@ const routes = {
       ...desktop('createOrder', 'Create an order at the confirmed product version', null, [key]),
       description: 'Retry with the same key and parameters. A stale product version requires reconfirmation.',
       requestBody: { required: true, content: content('CreateOrder') },
-      responses: { ...errors, 201: response('Order'), ...orderResponses },
+      responses: {
+        ...errors, 201: response('Order'), ...orderResponses,
+        429: { $ref: '#/components/responses/RateLimited' }, 503: response('ApiError'),
+      },
     },
   },
   '/v1/orders/{id}': { get: desktop('getOrder', 'Get an order and its payment and grant status', 'Order', [orderId]) },

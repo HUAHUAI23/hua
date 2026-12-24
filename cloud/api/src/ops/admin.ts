@@ -38,11 +38,7 @@ function failure(status: number, code: string, field?: string) {
 }
 
 function reject(error: unknown) {
-  if (error instanceof OpsError) {
-    if (error.code === 'HUA_PAYMENT_NOT_FOUND') return failure(404, error.code)
-    if (error.code === 'HUA_PAYMENT_UNAVAILABLE') return failure(503, error.code, error.field)
-    return failure(error.code === 'HUA_API_BAD_REQUEST' ? 400 : 409, error.code, error.field)
-  }
+  if (error instanceof OpsError) return failure(error.status, error.code, error.field)
   return failure(500, 'HUA_API_INTERNAL')
 }
 

@@ -47,7 +47,7 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 
 桌面端无需登录即可通过 `GET /v1/membership/plans` 按商品键分页，只返回最新版本仍上架的商品。按连接 IP 每 60 秒最多读取 60 次，匿名与登录请求共用计数，超过后返回 429 和 `Retry-After`。会话有效时附带当前档位和本页可续费商品，响应禁止缓存。详见 [公开价格契约](../openapi/README.md#cld-api-07b)。
 
-下单事务在幂等重放检查之后调用 `productForOrder(tx, id, version)` 读取商品快照。版本不符时返回 `HUA_PRICING_CHANGED`，需要用户重新确认。
+下单事务在幂等重放检查之后调用 `productForOrder(tx, id, version)` 读取商品快照。版本不符时返回 `HUA_PRICING_CHANGED`，需要用户重新确认。下单流程见[订单](#订单)。
 
 会员周期、加购叠加与到期按数据库 UTC 时间（默认在取得账号事务锁后读取 PostgreSQL `clock_timestamp()`）和半开区间 `[starts_at, ends_at)` 计算（`src/growth/entitlement.ts`、`src/growth/periods.ts`）。`GET /v1/membership`、`GET /v1/me` 和登录态 `GET /v1/membership/plans` 均从 `growth` 读取当前有效档位，不跨 schema 联表读取 `identity.accounts.membership_tier`。无有效周期时为 `free`；首次购买立即生效，同档续期从当前连续周期末尾衔接且未生效前不预发月度额度，跨档购买在账号锁内以 409 `HUA_ORDER_TIER_CONFLICT` 拒绝。容量包独立从发放时刻计时，生效期间与当前档位容量叠加，不改变会员档位。年付及多月周期按购买锚点逐自然月校验发放（短月取月末，后续月份恢复原锚点），`dueMembership` 供账本 `BillingGrants` 校验首月入账与停机补齐。
 
@@ -76,3 +76,23 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 建单时用 `methods.current(db, provider)` 取配置版本，写入支付的 `method_id`。之后的下单、查单、关单和验签都用 `methods.open(db, method_id)` 打开该版本，换密钥或停用渠道不影响未决支付。渠道调用放在事务提交之后。`PaymentGatewayError.retryable` 为真时按原商户单号查单，为假时交运营处理。
 
 `GatewaySession` 返回应用内扫码内容。支付宝未扫码的单查询为 `waiting` 且 `exists: false`，关单时改用撤销，若撤销时用户已付款，支付宝会退款并返回 `refunded`。`recheck` 表示单据状态已变，需重新查单。通知先验签，再核对应用和商户。金额与订单的核对由支付事务负责。通知地址为 `{publicBaseUrl}/v1/payments/notify/{provider}`，路由随 CLD-API-17 提供。支付宝与微信支付共用同一个 `PaymentGateway` 接口和 `PaymentMethods` 渠道配置。
+
+## 订单
+
+0008 增加 `growth.membership_orders`，保存会员和容量包订单。额度充值写入 0004 的 `billing.billing_top_ups`，两表的列相同。`src/orders/service.ts` 的 `Orders` 提供 `POST /v1/orders`、`GET /v1/orders` 和 `GET /v1/orders/{id}`，取消接口由 CLD-API-18 提供。
+
+`POST /v1/orders` 在一个事务内依次检查幂等键、商品版本、所选渠道和会员档位，再写入订单快照与唯一商户单号。任何一步失败都整体回滚，幂等键可以继续使用。每个账号最多有一笔未决会员订单，再次下单返回 409 `HUA_ORDER_PENDING`。容量包和额度充值不受此限。渠道未启用或本进程未登记该渠道时返回 503 `HUA_PAYMENT_UNAVAILABLE`，不留下订单。每个账号每 60 秒最多提交 30 次。
+
+事务提交后才调用渠道，结果分三种：
+
+| 渠道结果 | 响应 | 后续 |
+|---|---|---|
+| 已受理 | 201，含 `checkout` | 二维码先存库再返回，订单 15 分钟后过期，过期后不再返回二维码 |
+| 超时、断网或繁忙 | 202，只含 `order_id` | 订单保持待付。用原键重试会先按原商户单号查单，仍待付时用同一单号重新取码 |
+| 明确拒绝 | 201，订单为 `closed` | 重试返回同一张已关闭订单，重新购买需换新的幂等键 |
+
+同一笔支付由 60 秒租约保证只有一个请求在调用渠道，其间的重复请求返回 202。租约过期后才到的结果会被丢弃，对应的二维码没有展示过，不会有人付款。重试查单发现交易已离开待付状态时，保留原状态，交给 CLD-API-17 的支付事务处理。
+
+查询接口只读数据库，不联系渠道。订单与支付在同一个快照中读取。列表按创建时间倒序合并两张表，可按 `status` 筛选。
+
+启动 API 时设置 `HUA_CLOUD_PAYMENT_KEYS` 才会挂载订单路由，值为 `{"active":"2","keys":{"1":"<base64>","2":"<base64>"}}`，每把密钥 32 字节，须与写入渠道配置时使用的密钥一致。该值属于密钥，只从部署环境读取。容量包在云空间可用前不要上架。

@@ -2,7 +2,7 @@ import { getCookie, setCookie } from 'hono/cookie'
 import { Hono, type Context } from 'hono'
 import { getConnInfo } from 'hono/bun'
 import { z } from 'zod'
-import type { Plan } from './contracts/commerce.ts'
+import { commerceSchemas, orderQuery, type Plan } from './contracts/commerce.ts'
 import { GrowthError, type MembershipView } from './growth/entitlement.ts'
 import type { SmsService } from './auth/sms.ts'
 import { accountSchemas, clientHeaders, pagination } from './contracts/account.ts'
@@ -20,6 +20,8 @@ import { hashOpaqueToken } from './auth/crypto.ts'
 import { confirmationPage, deniedDevicePage, invalidDevicePage, loginPage, sendScriptPolicy, smsPage } from './auth/html.ts'
 import type { AuthService } from './auth/service.ts'
 import { billingSchemas } from './contracts/billing.ts'
+import { OpsError } from './ops/commands.ts'
+import type { Orders } from './orders/service.ts'
 import type { PostgresPricing } from './pricing/postgres.ts'
 import { PricingError } from './pricing/quote.ts'
 import type { RateLimiter } from './rate-limit.ts'
@@ -39,6 +41,7 @@ export interface ApiDependencies {
   readonly listPlans?: (after: string, limit: number) => Promise<Plan[]>
   readonly pricing?: Pick<PostgresPricing, 'estimate'>
   readonly membership?: (accountId: string) => Promise<MembershipView>
+  readonly orders?: Pick<Orders, 'create' | 'get' | 'list'>
   readonly sms?: Pick<SmsService, 'send' | 'verify'>
   /** Optional image issued by the same provider that verifies the answer for this IP. */
   readonly smsCaptchaPng?: (ip: string) => Promise<Uint8Array>
@@ -70,6 +73,12 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     if (error instanceof PricingError) {
       const status = error.code === 'HUA_PRICING_MISSING' ? 422 : error.code === 'HUA_PRICING_CHANGED' ? 409 : 400
       return context.json({ code: error.code, message: error.message, retryable: false }, status)
+    }
+    if (error instanceof OpsError) {
+      return context.json({
+        code: error.code, message: 'Request rejected', retryable: error.status === 503,
+        ...(error.field && { details: { field: error.field } }),
+      }, error.status)
     }
     if (error instanceof AuthError || error instanceof GrowthError) {
       if (error instanceof AuthError && error.retryAfterSeconds) {
@@ -186,6 +195,35 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
       if (!input.success) throw new PricingError('HUA_API_BAD_REQUEST', 'Invalid estimate request')
       const tier = membership ? (await membership(profile.accountId)).tier : profile.membershipTier
       return context.json(await pricing.estimate(input.data, tier))
+    })
+  }
+
+  const orders = dependencies.orders
+  if (orders) {
+    app.post('/v1/orders', async context => {
+      const { accountId } = await currentAccount(context)
+      await takeRateLimit(dependencies.rateLimiter, `order:${accountId}`, 30, 60)
+      const input = commerceSchemas.CreateOrder.safeParse(await context.req.json().catch(() => null))
+      if (!input.success) throw new OpsError('HUA_API_BAD_REQUEST')
+      const result = await orders.create(accountId, context.req.header('Idempotency-Key'), input.data)
+      context.header('Cache-Control', 'no-store')
+      return context.json(result, 'status' in result ? 201 : 202)
+    })
+
+    app.get('/v1/orders', async context => {
+      const { accountId } = await currentAccount(context)
+      const query = orderQuery.safeParse(context.req.query())
+      if (!query.success) throw new OpsError('HUA_API_BAD_REQUEST')
+      context.header('Cache-Control', 'no-store')
+      return context.json(await orders.list(accountId, query.data))
+    })
+
+    app.get('/v1/orders/:id', async context => {
+      const { accountId } = await currentAccount(context)
+      const id = z.uuid().safeParse(context.req.param('id'))
+      if (!id.success) throw new OpsError('HUA_API_BAD_REQUEST', 'id')
+      context.header('Cache-Control', 'no-store')
+      return context.json(await orders.get(accountId, id.data))
     })
   }
 
