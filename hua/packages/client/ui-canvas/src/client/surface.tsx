@@ -27,7 +27,7 @@ import {
   type Viewport,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { collectSectionRunIds } from '@hua/canvas'
 import type { CanvasAddLeaf, CanvasAddNode } from '@hua/canvas-yjs/types'
 import type { CanvasNode, EdgeInit, LocalUploadMedia, MediaSlotName, ModelKey, SelectedOutput } from '@hua/contracts'
@@ -150,7 +150,7 @@ function miniMapColor(node: { selected?: boolean }) {
   return node.selected ? '#3779eb' : '#8497b6'
 }
 
-type Props = Pick<PropsRuntime<'hua.canvas.surface'>, 'canvasId' | 'focus' | 'sectionFocus'> & PropsLocale<'huaFlow'> & {
+type Props = Pick<PropsRuntime<'hua.canvas.surface'>, 'canvasId' | 'focus' | 'sectionFocus'> & PropsLocale<'huaFlow'> & Partial<PropsRenderSlots<'hua.canvas.stage'>> & {
   actions: Actions
   images: Images
   registry?: NodeUiRegistry
@@ -379,6 +379,7 @@ export function Surface({
   urlFor = defaultMediaUrlFor,
   getRuntime,
   subscribeRuntime,
+  renderSlot,
   t,
 }: Props) {
   const [fallbackRegistry] = useState(createDefaultNodeUiRegistry)
@@ -2495,6 +2496,8 @@ export function Surface({
       t={t}
       onExit={handleExitSectionFocus}
     />
+    {activeFocusedSectionId && sectionFocusState.sectionFocusPinned
+      && renderSlot?.('hua.canvas.stage', { canvasId, sectionNodeId: activeFocusedSectionId })}
     {!activeFocusedSectionId && focused && <div className={css.breadcrumb}>
       <button type="button" className={css.breadcrumbExit} aria-label={t('exitFocus')} title={t('exitFocus')}
         onClick={() => { selectNodes(new Set()); fit(); focusPane() }}>←</button>

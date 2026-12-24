@@ -4,13 +4,17 @@
   "include": ["src"],
   "references": [
     { "path": "../../../../vendor/cordis" },
+    { "path": "../../../../packages/core/agent" },
+    { "path": "../../../../packages/core/session" },
+    { "path": "../../../../packages/jobs/jobs" },
     { "path": "../../../../packages/typert/protocol" },
     { "path": "../../../../packages/util/brand" },
     { "path": "../../../../packages/util/error" },
+    { "path": "../../canvas/canvas" },
+    { "path": "../../connections/connections" },
     { "path": "../../foundation/contracts" },
     { "path": "../../foundation/db" },
     { "path": "../../foundation/ids" },
-    { "path": "../../foundation/db" },
     { "path": "../../generation/generation" },
     { "path": "../chains" },
     { "path": "../documents" }

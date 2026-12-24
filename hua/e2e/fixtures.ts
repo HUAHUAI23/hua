@@ -46,6 +46,13 @@ export interface PreparedEpisodeSections {
   readonly seq: number
 }
 
+/** Script and storyboard IDs created by `prepareEpisode`. */
+export interface PreparedEpisode {
+  readonly canvasId: string
+  readonly scriptId: string
+  readonly storyboardId: string
+}
+
 interface ReplayLlmServer {
   readonly baseURL: string
   readonly close: () => Promise<void>
@@ -237,6 +244,17 @@ function workspace(
         throw new Error(`prepareSections failed with HTTP ${String(response.status)}: ${await response.text()}`)
       }
       return await response.json() as PreparedEpisodeSections
+    },
+    /** Create a two-episode script plus the storyboard of episode 1 on a canvas. Needs `asyncProviders`. */
+    async prepareEpisode(canvasId?: string): Promise<PreparedEpisode> {
+      const { port, token } = JSON.parse(await readFile(join(home, 'e2e-control.json'), 'utf8')) as { port: number; token: string }
+      const response = await fetch(`http://127.0.0.1:${String(port)}/prepare-episode`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify(canvasId ? { canvasId } : {}),
+      })
+      if (!response.ok) throw new Error(`prepareEpisode failed with HTTP ${String(response.status)}: ${await response.text()}`)
+      return await response.json() as PreparedEpisode
     },
     async openCanvas() {
       await handle.page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ }).getByRole('button', { name: /^(Canvas|画布)$/ }).click()

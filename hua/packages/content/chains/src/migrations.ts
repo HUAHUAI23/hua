@@ -125,10 +125,11 @@ export function apply(ctx: Context, config: object = {}): void {
   if (routes.length) dependencies.push('llm', 'sessions', 'connections', 'promptPacks', 'huaUsage')
   if (routes.some(route => route.vision)) dependencies.push('mediaStore', 'mediaDerive', 'attachments')
   ctx.inject(dependencies, scope => {
-    const { chains, chainPreview, chainSpend } = createChains(scope, routes)
+    const { chains, chainPreview, chainSpend, playbookChains } = createChains(scope, routes)
     scope.provide('chains', chains)
     scope.provide('chainPreview', chainPreview)
     scope.provide('chainSpend', chainSpend)
+    scope.provide('playbookChains', playbookChains)
   })
   ctx.inject(['canvas', 'chains'], scope => { new ChainsController(scope) })
   ctx.inject(['jobs'], scope => {

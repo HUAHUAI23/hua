@@ -1,6 +1,7 @@
 /** 工作台快照与稿件历史可备份，运行回执只保存在本机。 */
 import type { Context } from '@deepseek-ai/cordis'
 import type { ModuleMigration } from '@hua/db'
+import { mountPlaybooksHost } from './host.ts'
 
 const uuid = 'xxxxxxxx-xxxx-7xxx-[89ab]xxx-xxxxxxxxxxxx'.replaceAll('x', '[0-9a-f]')
 const record = `
@@ -134,4 +135,5 @@ export function apply(ctx: Context): void {
     const table = `${entityType}s`
     ctx.effect(() => ctx.huaDb.registerBackupTable({ table, entityType }), table)
   }
+  mountPlaybooksHost(ctx)
 }

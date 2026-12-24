@@ -14,7 +14,7 @@ import { checkKeys, create, definition, basis, document, episode, focus, integer
 import { lookup, preview, read, receipt, running, scoped } from './read.ts'
 import { binding, withAccess, type PlaybookToolAccess } from './access.ts'
 
-export { getPlaybookToolAccess, type PlaybookToolAccess } from './access.ts'
+export { getPlaybookToolAccess, type PlaybookToolAccess, type PlaybookToolAccessOptions } from './access.ts'
 
 export const name = 'hua-tool-playbooks'
 export const inject = ['huaTools', 'canvas']
@@ -63,7 +63,7 @@ function estimate(ctx: Context, args: InferArgs<typeof runInput>, exec: ToolExec
   const quote = withAccess(access, () => {
     scoped(access.scope, ctx.playbooks.read(scriptId, location))
     return ctx.playbooks.estimate({ scriptId, expectedRevision: args.expectedRevision, ...location })
-  })
+  }, undefined, exec.agent ? { owner: exec.agent } : undefined)
   const quotaSource = ctx.get('connections')?.sourceFor('llm') ?? 'byok'
   return { access, quote, quotaSource, requestId: brandString<RequestId>(args.requestId) }
 }
@@ -83,7 +83,7 @@ function register(ctx: Context): void {
           const access = binding(ctx, exec)
           const input = structuredClone(args)
           if (confirm) await authorize(ctx, exec, access, confirm(input))
-          const result = withAccess(access, () => execute(input, access.scope))
+          const result = withAccess(access, () => execute(input, access.scope), undefined, exec.agent ? { owner: exec.agent } : undefined)
           return { ...result, scope: access.scope, canvasId: access.canvasId }
         } catch (error) {
           if (exec.signal.aborted) throw error
@@ -106,7 +106,7 @@ function register(ctx: Context): void {
       return { status: 'created', scriptId: work.id, revision: work.revision, position: { ...work.focus } }
     })
 
-  instant('playbook_handoff', '交接指定集或全剧的确切采纳版本。缺稿或过期时返回阻塞路径，不得用最新稿替代。', 'read',
+  instant('playbook_handoff', '交接指定集或全剧的确切采纳版本。缺稿或过期时返回阻塞路径，不得用最新稿替代。scriptId 与 position.episode 组成分集归属，把该集素材或镜头放上画布时须带上。', 'read',
     { scriptId: text, episode }, (args, scope) => {
       const scriptId = brandString<ScriptId>(args.scriptId)
       const work = scoped(scope, ctx.playbooks.read(scriptId))
@@ -152,7 +152,10 @@ function register(ctx: Context): void {
         if (!granted || !isDeepStrictEqual(granted, estimate(ctx, args, exec))) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
         const { access, quote, requestId } = granted
         exec.signal.throwIfAborted()
-        const result = withAccess(access, () => ctx.playbooks.run(quote.step, quote.id, requestId), quote)
+        const result = withAccess(access, () => ctx.playbooks.run(quote.step, quote.id, requestId), quote, {
+          ...(exec.agent ? { owner: exec.agent } : {}),
+          ...(exec.rootCallId ? { toolCall: { callId: exec.callId, rootCallId: exec.rootCallId } } : {}),
+        })
         if (result.state === 'running' || result.state === 'queued') exec.concludeTurn()
         return Promise.resolve({
           ...running(result), scope: access.scope, canvasId: access.canvasId,

@@ -3,6 +3,7 @@ import { Hono, type Context } from 'hono'
 import { getConnInfo } from 'hono/bun'
 import { z } from 'zod'
 import type { Plan } from './contracts/commerce.ts'
+import { GrowthError, type MembershipView } from './growth/entitlement.ts'
 import type { SmsService } from './auth/sms.ts'
 import { accountSchemas, clientHeaders, pagination } from './contracts/account.ts'
 import { AuthError } from './auth/errors.ts'
@@ -37,6 +38,7 @@ export interface ApiDependencies {
   readonly auth: AuthService
   readonly listPlans?: (after: string, limit: number) => Promise<Plan[]>
   readonly pricing?: Pick<PostgresPricing, 'estimate'>
+  readonly membership?: (accountId: string) => Promise<MembershipView>
   readonly sms?: Pick<SmsService, 'send' | 'verify'>
   /** Optional image issued by the same provider that verifies the answer for this IP. */
   readonly smsCaptchaPng?: (ip: string) => Promise<Uint8Array>
@@ -69,8 +71,10 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
       const status = error.code === 'HUA_PRICING_MISSING' ? 422 : error.code === 'HUA_PRICING_CHANGED' ? 409 : 400
       return context.json({ code: error.code, message: error.message, retryable: false }, status)
     }
-    if (error instanceof AuthError) {
-      if (error.retryAfterSeconds) context.header('Retry-After', String(error.retryAfterSeconds))
+    if (error instanceof AuthError || error instanceof GrowthError) {
+      if (error instanceof AuthError && error.retryAfterSeconds) {
+        context.header('Retry-After', String(error.retryAfterSeconds))
+      }
       return context.json({
         code: error.code,
         message: error.message,
@@ -132,7 +136,12 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     return dependencies.auth.currentAccount(authorization.slice('Bearer '.length), deviceId)
   }
 
-  const { listPlans } = dependencies
+  const { listPlans, membership } = dependencies
+  if (membership) app.get('/v1/membership', async context => {
+    const profile = await currentAccount(context)
+    return context.json(await membership(profile.accountId))
+  })
+
   if (listPlans) app.get('/v1/membership/plans', async context => {
     context.header('Cache-Control', 'no-store')
     await takeRateLimit(dependencies.rateLimiter, 'plans:' + clientIp(context), 60, 60)
@@ -149,7 +158,8 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     let tier: string | undefined
     if (token) {
       try {
-        tier = (await dependencies.auth.currentAccount(token, deviceId)).membershipTier
+        const profile = await dependencies.auth.currentAccount(token, deviceId)
+        tier = membership ? (await membership(profile.accountId)).tier : profile.membershipTier
       } catch (error) {
         if (!(error instanceof AuthError && error.status === 401)) throw error
       }
@@ -174,7 +184,8 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
       await takeRateLimit(dependencies.rateLimiter, `estimate:${profile.accountId}`, 60, 60)
       const input = billingSchemas.EstimateRequest.safeParse(await context.req.json().catch(() => null))
       if (!input.success) throw new PricingError('HUA_API_BAD_REQUEST', 'Invalid estimate request')
-      return context.json(await pricing.estimate(input.data, profile.membershipTier))
+      const tier = membership ? (await membership(profile.accountId)).tier : profile.membershipTier
+      return context.json(await pricing.estimate(input.data, tier))
     })
   }
 
@@ -195,10 +206,11 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
 
   app.get('/v1/me', async (context) => {
     const profile = await currentAccount(context)
+    const tier = membership ? (await membership(profile.accountId)).tier : profile.membershipTier
     return context.json({
       user: { id: profile.userId, display_name: profile.displayName, avatar_url: profile.avatarUrl },
       account: { id: profile.accountId },
-      membership: { tier: profile.membershipTier },
+      membership: { tier },
     })
   })
 

@@ -49,13 +49,15 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 
 下单事务在幂等重放检查之后调用 `productForOrder(tx, id, version)` 读取商品快照。版本不符时返回 `HUA_PRICING_CHANGED`，需要用户重新确认。
 
+会员周期、加购叠加与到期按数据库 UTC 时间（默认在取得账号事务锁后读取 PostgreSQL `clock_timestamp()`）和半开区间 `[starts_at, ends_at)` 计算（`src/growth/entitlement.ts`、`src/growth/periods.ts`）。`GET /v1/membership`、`GET /v1/me` 和登录态 `GET /v1/membership/plans` 均从 `growth` 读取当前有效档位，不跨 schema 联表读取 `identity.accounts.membership_tier`。无有效周期时为 `free`；首次购买立即生效，同档续期从当前连续周期末尾衔接且未生效前不预发月度额度，跨档购买在账号锁内以 409 `HUA_ORDER_TIER_CONFLICT` 拒绝。容量包独立从发放时刻计时，生效期间与当前档位容量叠加，不改变会员档位。年付及多月周期按购买锚点逐自然月校验发放（短月取月末，后续月份恢复原锚点），`dueMembership` 供账本 `BillingGrants` 校验首月入账与停机补齐。
+
 ## 价格规则
 
 迁移 0006 需要 PostgreSQL 的 `btree_gist` 扩展。内网监听器把 `src/pricing/admin.ts` 的 `putPricingRule` 传给 `createAdminApp`。每个规则键从 `expected_version: "0"` 开始，改价时传上次返回的版本。写入会保留旧版，当前版按模型、渠道、任务、档位、计量项限制窗口不重叠。
 
 窗口含起点、不含终点，`ends_at` 为 null 表示长期生效。起止时间必须能用整毫秒表示。例如，`.001000Z` 有效，`.000500Z` 会使接口返回 400 并保留原规则。排期切换请用不同规则键和首尾相接的窗口，更新同一键会立即替换整条配置。
 
-`POST /v1/pricing/estimate` 使用认证资料的当前档位。按任务和档位优先选择生效的精确模型渠道，其次选择显式 `default`，同级渠道不唯一或缺计量项时返回 422。LLM 上限传含缓存的输入量和最大输出量，按较高输入费率预估。实际结算用 `charge` 从总输入中扣除缓存命中，再按冻结快照分别计费。明细按最大余数分配合计向上取整后的额度。
+`POST /v1/pricing/estimate` 在挂载 `membership` 时使用 `growth` 的当前有效档位，否则回退到认证资料的当前档位。按任务和档位优先选择生效的精确模型渠道，其次选择显式 `default`，同级渠道不唯一或缺计量项时返回 422。LLM 上限传含缓存的输入量和最大输出量，按较高输入费率预估。实际结算用 `charge` 从总输入中扣除缓存命中，再按冻结快照分别计费。明细按最大余数分配合计向上取整后的额度。
 
 网关在账号锁内使用 `new PostgresPricing(tx).quote(...)` 复核 `priceVersion`，保存返回的规则快照。报价版本覆盖整套配置和已生效的窗口切换，与单条规则的运营版本分开。报价最长有效 60 秒，期间改价仍需重新确认。估价不创建冻结或流水。
 
@@ -65,12 +67,12 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 
 内网通过 `createAdminApp(db, lookup, { putPaymentMethod: methods.put })` 挂载 `PUT /v1/admin/payment-methods/{id}`，`methods` 是 `new PaymentMethods({ gateways, credentials, secrets, publicBaseUrl })`。
 
-- `gateways` 只登记已实现的渠道，目前为 `{ alipay: new AlipayGateway() }`。未登记的渠道返回 503 `HUA_PAYMENT_UNAVAILABLE`，源码中没有模拟渠道可回退。
-- `credentials` 是启动时从部署密钥库读入的凭据，按 `key_ref` 取用。支付宝凭据含 `app_id`、`environment`（`production` 或 `sandbox`）、`private_key`、`alipay_public_key`，密钥可用 PEM 或裸 Base64。`merchant_id` 填 2088 开头的商户号。
+- `gateways` 只登记已实现的渠道，目前为 `{ alipay: new AlipayGateway(), wechat: new WechatGateway() }`。未登记的渠道返回 503 `HUA_PAYMENT_UNAVAILABLE`，源码中没有模拟渠道可回退。
+- `credentials` 是启动时从部署密钥库读入的凭据，按 `key_ref` 取用。支付宝凭据含 `app_id`、`environment`（`production` 或 `sandbox`）、`private_key`、`alipay_public_key`，密钥可用 PEM 或裸 Base64，`merchant_id` 填 2088 开头的商户号。微信支付凭据含 `app_id`、`private_key`、`certificate_serial_number`、`api_v3_key`、`platform_public_key`、`platform_key_id`（可选 `environment: 'production'`，不支持 `sandbox`），私钥与微信支付公钥支持 PEM 或裸 Base64，`platform_public_key` 也支持平台证书 PEM，`merchant_id` 填微信支付商户号。
 - `secrets` 是 `new SecretBox(当前版本, 各版本的 32 字节密钥)`。轮换时保留旧版本，直到没有未决支付使用它。
 
 启用时校验凭据并复制进新版本。找不到 `key_ref` 返回 503，密钥或商户号不合格返回 400，`details.field` 只给出字段名。停用不需要凭据。每个渠道同时只能启用一份配置，再启用另一份会返回 409 `HUA_PAYMENT_METHOD_CONFLICT`，需先停用原配置。
 
 建单时用 `methods.current(db, provider)` 取配置版本，写入支付的 `method_id`。之后的下单、查单、关单和验签都用 `methods.open(db, method_id)` 打开该版本，换密钥或停用渠道不影响未决支付。渠道调用放在事务提交之后。`PaymentGatewayError.retryable` 为真时按原商户单号查单，为假时交运营处理。
 
-`GatewaySession` 返回应用内扫码内容。支付宝未扫码的单查询为 `waiting` 且 `exists: false`，关单时改用撤销，若撤销时用户已付款，支付宝会退款并返回 `refunded`。`recheck` 表示单据状态已变，需重新查单。通知先验签，再核对应用和商户。金额与订单的核对由支付事务负责。通知地址为 `{publicBaseUrl}/v1/payments/notify/{provider}`，路由随 CLD-API-17 提供。微信支付在 CLD-API-15b 实现同一个 `PaymentGateway` 接口。
+`GatewaySession` 返回应用内扫码内容。支付宝未扫码的单查询为 `waiting` 且 `exists: false`，关单时改用撤销，若撤销时用户已付款，支付宝会退款并返回 `refunded`。`recheck` 表示单据状态已变，需重新查单。通知先验签，再核对应用和商户。金额与订单的核对由支付事务负责。通知地址为 `{publicBaseUrl}/v1/payments/notify/{provider}`，路由随 CLD-API-17 提供。支付宝与微信支付共用同一个 `PaymentGateway` 接口和 `PaymentMethods` 渠道配置。

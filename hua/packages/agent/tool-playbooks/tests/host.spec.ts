@@ -1,0 +1,206 @@
+/** @hua/tool-playbooks 与真实 @hua/playbooks + @hua/chains + @hua/policy Host 插件的端到端集成测试。 */
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Context } from '@deepseek-ai/cordis'
+import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness, provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import TokenMeter from '@deepseek-ai/dsh-token-meter'
+import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import Approval from '@deepseek-ai/dsh-user-approval'
+import * as kit from '@hua/agent-kit'
+import * as canvas from '@hua/canvas-yjs'
+import * as chains from '@hua/chains'
+import type { ModelKey } from '@hua/contracts'
+import * as db from '@hua/db'
+import * as documents from '@hua/documents'
+import { uuidv7 } from '@hua/ids'
+import * as playbooks from '@hua/playbooks'
+import * as policy from '@hua/policy'
+import * as promptPacks from '@hua/prompt-packs'
+import { createFakeStoryAssets } from '@hua/story-assets'
+import { createFakeStyleProfiles } from '@hua/style-profiles'
+import * as usage from '@hua/usage'
+import { expect, it, onTestFinished, vi } from 'vitest'
+import * as tools from '../src/index.ts'
+import { method } from './fixture.ts'
+
+const ROUTE = { provider: 'hua-mock', model: 'mock-model' } as const
+
+async function createRealToolHost(sessionBudgetCny = 0.45) {
+  const home = await mkdtemp(join(tmpdir(), 'hua-tool-playbooks-host-'))
+  const ctx = new Context()
+  vi.stubEnv('HUA_HOME', home)
+  onTestFinished(async () => {
+    try {
+      await ctx.fiber.dispose()
+    } finally {
+      vi.unstubAllEnvs()
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  await mountAgentLoopTestDependencies(ctx)
+  provideWorkingDirectoryFixture(ctx, home)
+  await ctx.plugin(TokenMeter)
+  await ctx.plugin(Approval)
+  await ctx.plugin(db)
+  await ctx.plugin(kit)
+  await ctx.plugin(usage)
+  await ctx.plugin(policy, {
+    autonomy: 'ask_every_time',
+    singleCallThreshold: 1,
+    sessionBudget: { USD: 5, CNY: sessionBudgetCny },
+  })
+  await ctx.plugin(canvas)
+  ctx.provide('connections', { sourceFor: () => 'byok' })
+  ctx.provide('storyAssets', createFakeStoryAssets())
+  ctx.provide('styleProfiles', createFakeStyleProfiles())
+  ctx.provide('generation', {
+    spec: (key: ModelKey) => ({
+      key,
+      kind: 'video' as const,
+      displayName: '视频',
+      apiFormats: [],
+      capabilities: { outputKind: 'video' as const },
+      pricing: { currency: 'CNY' },
+    }),
+  })
+  const startJob = vi.fn<Context['jobs']['start']>(spec => {
+    const id = brandString<ReturnType<Context['jobs']['start']>>(`job-${uuidv7()}`)
+    spec.run({ id, append() {}, updateProgress() {} })
+    return id
+  })
+  ctx.provide('jobs', { start: startJob })
+
+  await mountAgentLoopTestHarness(ctx)
+  ctx.on('session/flush', () => {})
+  const stream = vi.spyOn(ctx.llm, 'stream').mockImplementation(async function* () {
+    const text = '# 第一场 海上相遇\n\n渔火在雾中亮起。'
+    yield { type: 'text-delta', index: 0, text }
+    yield { type: 'block-end', index: 0, block: { type: 'text', text } }
+    yield { type: 'usage', usage: { inputTokens: 100, outputTokens: 50 } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  })
+
+  await ctx.plugin(documents)
+  await ctx.plugin(promptPacks)
+  // maxInputTokens=50000, maxTokens=4096, maxRepairs=1 -> 每次调用上限 (0.05*1 + 0.004096*2)*2 ≈ 0.116384 CNY
+  await ctx.plugin(chains, {
+    routes: [{
+      ...ROUTE,
+      price: { currency: 'CNY', input: 1, output: 2, cacheRead: 1, cacheWrite: 1 },
+      limits: { maxRepairs: 1, maxInputTokens: 50000, maxTokens: 4096 },
+      messageOverheadTokens: 16,
+    }],
+  })
+  await ctx.plugin(playbooks)
+
+  const openBoundAgent = async (name: string) => {
+    const { agent } = await ctx.agents.create({
+      sessionId: SessionId(name),
+      agentOptions: ROUTE,
+      setup: async scoped => { await scoped.plugin(tools) },
+    })
+    const createdCanvas = ctx.canvas.create({ title: name })
+    ctx.canvas.bindSession(createdCanvas.id, agent.session.id)
+    const scope = { kind: 'canvas', id: createdCanvas.id } as const
+    let seq = 0
+    const invoke = (tool: string, args: object) => executeModelToolFixture(ctx, {
+      agent,
+      name: `playbook_${tool}`,
+      arguments: args,
+      callId: ToolCallId(`${name}-call-${++seq}`),
+      signal: new AbortController().signal,
+    })
+    return { agent, canvasId: createdCanvas.id, scope, invoke }
+  }
+
+  return { ctx, stream, openBoundAgent }
+}
+
+it('真实 Host 装配下 Agent 工具完成发布、建剧、紧预算单次计费运行、采纳与交接，并阻断跨画布越权', async () => {
+  // 预算 0.20 CNY：仅够容纳单次上限 (~0.116 CNY)，若 dispatching 与服务内复核重复计费 (>0.232 CNY) 则会被误拒。
+  const { ctx, stream, openBoundAgent } = await createRealToolHost(0.2)
+  const writer = await openBoundAgent('writer')
+  const outsider = await openBoundAgent('outsider')
+
+  const sourceDoc = ctx.documents.create(writer.scope, {
+    kind: 'text',
+    title: '原文',
+    content: '海雾之中，两艘小船相遇。',
+    author: 'person',
+  })
+
+  const published = await writer.invoke('publish', method)
+  expect(published.isError).toBe(false)
+  const methodId = ctx.playbooks.listMethods(writer.scope).items[0]!.id
+
+  const created = await writer.invoke('create', {
+    methodId,
+    title: '雾海',
+    source: { documentId: sourceDoc.id, version: 1 },
+    episodes: [{ episode: 1, title: '相遇' }, { episode: 2, title: '重逢' }],
+  })
+  expect(created.isError).toBe(false)
+  const scriptId = ctx.playbooks.list(writer.scope).items[0]!.id
+  const step = {
+    scriptId,
+    expectedRevision: 1,
+    position: {
+      stageId: brandString<playbooks.StageId>('drafts'),
+      stepId: brandString<playbooks.StepId>('write'),
+      episode: 1,
+    },
+  }
+
+  // 另一画布会话不得读取或启动该作品。
+  expect(await outsider.invoke('read', { view: 'script', id: scriptId })).toMatchObject({ isError: true })
+
+  const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  const started = await writer.invoke('run', { ...step, requestId: 'ep1-run' })
+  expect(started).toMatchObject({
+    isError: false,
+    meta: { status: 'running', scope: writer.scope, canvasId: writer.canvasId },
+  })
+  const runId = ctx.playbooks.read(scriptId).activeRun!.id
+
+  await expect(outsider.invoke('reconcile', { runId })).resolves.toMatchObject({ isError: true })
+  await vi.waitFor(async () => {
+    expect(await writer.invoke('reconcile', { runId })).toMatchObject({
+      isError: false,
+      meta: { status: 'awaiting_checkpoint' },
+    })
+  })
+  expect(stream).toHaveBeenCalledTimes(1)
+
+  const adopted = await writer.invoke('decide', {
+    scriptId,
+    expectedRevision: 1,
+    runId,
+    action: 'adopt',
+  })
+  expect(adopted).toMatchObject({
+    isError: false,
+    meta: { status: 'adopted', revision: 2 },
+  })
+  const adoptedCp = ctx.playbooks.read(scriptId, step.position).checkpoints[0]!
+  expect(adoptedCp).toMatchObject({
+    kind: 'adopt',
+    seq: 1,
+    version: 1,
+  })
+  expect(ctx.documents.history(adoptedCp.documentId)[0]).toMatchObject({
+    version: 1,
+    author: 'agent',
+  })
+
+  const handoff = await writer.invoke('handoff', { scriptId, episode: 1 })
+  expect(handoff).toMatchObject({
+    isError: false,
+    meta: { status: 'handoff', revision: 2 },
+  })
+  expect(approval).toHaveBeenCalledTimes(2)
+})

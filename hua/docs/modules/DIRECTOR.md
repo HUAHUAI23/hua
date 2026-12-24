@@ -96,17 +96,19 @@ L4 只引用 L0 preset / skill 能力和 L3 公开工具名。插件由 profile 
 |---|---|---|---|---|---|
 | `skill` | instant | read | name | 指南正文 | 指南名 |
 | `canvas_read`、`media_view` | instant | read | 节点范围或图片 ID | 摘要或附件引用 | 画布定位、预览 |
-| `canvas_add_nodes`、`canvas_update_node` | instant | draft | 节点草稿或目标与变更 | 节点 ID、变更摘要 | 定位变更 |
+| `canvas_add_nodes`、`canvas_update_node` | instant | draft | 节点草稿或目标与变更，新增时可带 `section` 分集归属 | 节点 ID、变更摘要、所在分区 ID | 定位变更与分区 |
 | `generate_image` | job | spend | nodeId | taskId、jobId、状态 | 审批、任务 |
 | DOC / AST / PLY 查询、运行查询 | instant | read | 作品、阶段、版本或运行 ID | 依据、清单、状态与引用 | 版本或进度 |
 | DOC / AST 写草稿、CNV 应用计划 | instant | draft | 目标、预期版本或指纹、草稿或计划 ID | 新版本、引用或节点映射 | 差异、定位 |
 | CHN 调用模型的链 | job | spend | 链名、目标、依据版本、范围和约束 | 运行 ID，完成后返回 §6.2 产物 | 审批、阶段结果 |
-| CHN 纯本地编译 | instant | draft | 分镜版本、资产清单和模型约束 | 计划 ID、冲突列表 | 计划预览 |
+| CHN 纯本地编译 | instant | draft | 分镜版本、资产清单、模型约束和可选的 `episodeId` | 计划 ID、冲突列表 | 计划预览 |
 | FLW 运行、视频生成 | job | spend | 节点或分组、已确认参数 | 运行或任务 ID | 审批、逐镜进度 |
 | FLW / TSK / CMP 请求取消 | instant | draft | 已确认的运行或任务 ID | 当前状态 | 取消进度 |
 | CMP 本地合成 | job | draft | 有序片段、裁剪区间、输出设置 | 合成任务 ID，完成后返回媒体 ID | 进度、成片预览 |
 
 表内 read 可重复。草稿工具仅用于用户请求的可撤销编辑。基于旧版本修改时，领域工具须检查版本或指纹，检查能力缺失时只展示建议。生成沿用 `<sessionId>:<callId>` 幂等键。计划应用按计划项身份收敛，已存在的镜头不得重复插入。新调用 ID 不能用于重试未知结果。编译前如需模型补写内容，必须单独走 spend。已由 FLW 提交的镜头不得再由单节点工具重复提交。
+
+剧本分集的资产节点以 `section` 写入「本集资产」分区，镜头计划以 `episodeId` 写入「本集分镜视频」分区。两者都取自 `playbook_handoff`，Host 找到或创建分区。重编只为新建节点归组，用户已移出分区的节点留在原处。节点 ID 不变，已有 `@` 引用继续有效。
 
 ### 6.2 Skills 与链的调用顺序
 

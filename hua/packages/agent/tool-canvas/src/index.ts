@@ -5,8 +5,8 @@ import { scopeOf } from '@deepseek-ai/dsh-scope'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
-import type { ApplyResult, CanvasService } from '@hua/canvas'
-import { ModelKeySchema, type ModelKey } from '@hua/contracts'
+import { episodeSectionTitle, type ApplyResult, type CanvasOp, type CanvasService } from '@hua/canvas'
+import { CanvasSectionSchema, ModelKeySchema, type CanvasSection, type ModelKey } from '@hua/contracts'
 import type { CanvasId, NodeId } from '@hua/ids'
 import { graphTools } from './graph.ts'
 import { createCanvasReadTool } from './read.ts'
@@ -36,6 +36,7 @@ interface CanvasAddResult {
   readonly canvasId: CanvasId
   readonly seq: number
   readonly nodes: AddedCanvasNode[]
+  readonly sectionNodeId?: NodeId
 }
 
 const output = {
@@ -56,12 +57,13 @@ const output = {
           },
         },
       },
+      sectionNodeId: { type: 'string' },
     },
     additionalProperties: false,
   } as const,
   render: (_args: unknown, value: CanvasAddResult) => [{
     type: 'text' as const,
-    text: `Added ${value.nodes.length} ${value.nodes.every(node => node.type === 'text') ? 'text ' : ''}node${value.nodes.length === 1 ? '' : 's'} to the canvas at sequence ${value.seq}.\n`
+    text: `Added ${value.nodes.length} ${value.nodes.every(node => node.type === 'text') ? 'text ' : ''}node${value.nodes.length === 1 ? '' : 's'} to ${value.sectionNodeId ? `section ${value.sectionNodeId} on ` : ''}the canvas at sequence ${value.seq}.\n`
       + value.nodes.map(node => `${node.id} [${node.type}] ${node.title}: ${node.summary}`).join('\n'),
   }],
   presentationMeta: (_args: unknown, value: CanvasAddResult): JsonValue => ({
@@ -70,6 +72,7 @@ const output = {
     canvasId: value.canvasId,
     seq: value.seq,
     nodes: value.nodes.map(node => ({ id: node.id, type: node.type, title: node.title, summary: node.summary })),
+    ...(value.sectionNodeId === undefined ? {} : { sectionNodeId: value.sectionNodeId }),
   }),
 }
 
@@ -94,22 +97,32 @@ export function createCanvasAddNodesTool(canvas: CanvasToolWriter, logger?: Canv
           },
         },
       },
+      section: {
+        type: 'object', additionalProperties: false,
+        description: 'Set this when the nodes belong to one episode of a script. Hua finds or creates that episode section and places every new node in it. Omit it for other nodes.',
+        properties: {
+          kind: { type: 'string', required: true, enum: ['episode_assets', 'episode_shots'], description: 'episode_assets for character, scene and prop images. episode_shots for shot nodes.' },
+          scriptId: { type: 'string', required: true, description: 'Script ID returned by playbook_handoff.' },
+          episode: { type: 'integer', required: true, description: 'Episode number, starting at 1.' },
+        },
+      },
     },
     output,
     execute(args, exec): Promise<CanvasAddResult> {
       const agent = requireAgent(exec.agent)
-      if (Object.keys(args).some(key => key !== 'nodes')) {
-        throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide only the nodes to add. Hua assigns author, Session, call ID, node IDs, and positions.')
+      if (Object.keys(args).some(key => key !== 'nodes' && key !== 'section')) {
+        throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide only the nodes to add and an optional section. Hua assigns author, Session, call ID, node IDs, and positions.')
       }
       if (args.nodes.length === 0) throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide at least one node.')
       const nodes = args.nodes.map(parseNode)
+      const section = args.section && parseSection(args.section)
       const canvasId = canvasForAgent(canvas, agent, logger, 'canvas_add_nodes')
       const origin = {
         author: 'agent',
         sessionId: agent.session.id,
         callId: exec.rootCallId,
       } as const
-      const result = applyNodes(canvas, canvasId, nodes, origin, logger)
+      const result = applyNodes(canvas, canvasId, nodes, section, origin, logger)
       return Promise.resolve(toToolResult(canvasId, result, nodes))
     },
   })
@@ -161,19 +174,32 @@ function parseNode(node: NodeInput, index: number): DraftNode {
   return { nodeType: 'text', title, text: node.text }
 }
 
+function parseSection({ kind, scriptId, episode }: { kind: string; scriptId: string; episode: number }): CanvasSection {
+  const parsed = CanvasSectionSchema.safeParse({ kind, episodeId: { scriptId, episode } })
+  if (!parsed.success) {
+    throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide the section kind, the scriptId from playbook_handoff, and a positive episode number.')
+  }
+  return parsed.data
+}
+
 function applyNodes(
   canvas: CanvasToolWriter,
   canvasId: CanvasId,
   nodes: readonly DraftNode[],
+  section: CanvasSection | undefined,
   origin: Extract<Parameters<CanvasService['apply']>[2], { author: 'agent' }>,
   logger?: CanvasToolLogger,
 ): ApplyResult {
   try {
-    return canvas.apply(canvasId, nodes.map((node, index) => ({
-      op: 'add_node' as const,
-      tempId: String(index),
-      node,
-    })), origin)
+    const adds = nodes.map((node, index) => ({ op: 'add_node' as const, tempId: String(index), node }))
+    const ops: CanvasOp[] = section
+      ? [
+        { op: 'ensure_section', section, title: episodeSectionTitle(section, 'zh-Hans'), tempId: 'section' },
+        ...adds,
+        { op: 'insert_section_nodes', sectionTempId: 'section', nodeIds: [], memberTempIds: adds.map(add => add.tempId) },
+      ]
+      : adds
+    return canvas.apply(canvasId, ops, origin)
   } catch (error) {
     throw canvasFailure(error, logger, 'canvas_add_nodes')
   }
@@ -194,7 +220,8 @@ function toToolResult(
     }
     return { id, type: node.nodeType, title: node.title, summary: summarize(node.nodeType === 'text' ? node.text : node.prompt) }
   })
-  return { canvasId, seq: result.seq, nodes }
+  const sectionNodeId = result.created.section
+  return { canvasId, seq: result.seq, nodes, ...(sectionNodeId === undefined ? {} : { sectionNodeId }) }
 }
 
 function summarize(text: string): string {

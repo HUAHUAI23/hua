@@ -54,6 +54,18 @@ export {
 } from './commerce.ts'
 export { emptyEntitlements, type CloudBillingChangedEvent, type EntitlementBalance, type EntitlementView } from './types.ts'
 export { EntitlementCache, type EntitlementCacheOptions } from './cache.ts'
+export {
+  CATALOG_KINDS,
+  CatalogCache,
+  verifyCatalogArtifactText,
+  verifyCatalogManifest,
+  type CatalogCacheOptions,
+  type CatalogErrorCode,
+  type CatalogKind,
+  type CatalogManifest,
+  type CatalogSnapshot,
+  type VerifiedCatalogEntry,
+} from './catalog.ts'
 export type { EntitlementKeys } from './token.ts'
 
 /** 由 Host 白名单指定的本地订阅功能名。基础能力不需要查询权限。 */

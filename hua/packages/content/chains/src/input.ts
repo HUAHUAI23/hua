@@ -3,7 +3,7 @@ import { createAssistantMessage, type LlmResolvedModelInfo } from '@deepseek-ai/
 import type { Session } from '@deepseek-ai/dsh-session'
 import { assertNever, deepFreeze, snapshotJsonValue } from '@deepseek-ai/dsh-util-values'
 import type { ReferenceSnapshot, ShotCapabilities } from '@hua/compiler'
-import type { Documents } from '@hua/documents'
+import { DocumentError, type Documents } from '@hua/documents'
 import type { GenerationService, ModelCapabilities } from '@hua/generation'
 import type { MediaObjectId } from '@hua/ids'
 import { assemblePromptSnapshot, getPromptPack, type PromptPacks } from '@hua/prompt-packs'
@@ -274,6 +274,72 @@ export async function prepareChainInput(
   const [material] = await prepareChainMaterials(input, execution, services, session, model, options, false)
   if (!material) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
   return freezeChainInput({ ...material, runId: execution.runId })
+}
+
+/**
+ * 为无媒体附件的 `screenplay` 请求同步装配首个工作项快照，并在保存模式下校验目标文档归属与类型。
+ * @param input - 已授权的 `screenplay` 请求。
+ * @param execution - 注册表协议与可选的 Agent 所有者。
+ * @param services - Host 同步读取入口。
+ * @param session - 绑定的会话。
+ * @param model - 当前选定的模型标识与模态。
+ * @param options - 本次运行的生成参数。
+ * @returns 不含运行标识的冻结工作项快照。
+ */
+export function prepareScreenplayMaterial(
+  input: ChainRequest<'screenplay'>,
+  execution: Pick<ChainExecution, 'protocols' | 'owner'>,
+  services: Pick<ChainInputServices, 'documents' | 'storyAssets' | 'styleProfiles' | 'promptPacks' | 'generation' | 'chains'>,
+  session: Session,
+  model: LlmResolvedModelInfo,
+  options: Pick<ChainModelRequest, 'temperature' | 'maxTokens' | 'stop' | 'reasoningEffort'>,
+): Omit<ChainInputSnapshot, 'runId'> {
+  const { protocols, owner } = execution
+  if (owner && owner.session !== session) throw new ChainError('HUA_CHAIN_FORBIDDEN')
+  const { chain, locale, scope, intent } = input
+  if (intent.target.kind === 'save') {
+    let targetDoc: ReturnType<typeof services.documents.read>
+    try {
+      targetDoc = services.documents.read(intent.target.documentId)
+    } catch (cause) {
+      if (cause instanceof DocumentError && cause.code === 'HUA_DOC_NOT_FOUND') {
+        throw new ChainError('HUA_CHAIN_FORBIDDEN', { cause })
+      }
+      throw cause
+    }
+    checkScope(targetDoc.document.scope, scope)
+    if (targetDoc.document.kind !== 'script') throw new ChainError('HUA_CHAIN_INVALID_INPUT')
+    if (targetDoc.document.currentVersion !== intent.target.expectedVersion) {
+      throw new ChainError('HUA_CHAIN_WRITE_CONFLICT')
+    }
+  }
+  const key = chainDefinitions.find(item => item.key === chain)?.promptKey
+  if (!key) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
+  const pack = getPromptPack(key, locale)
+  const modules = services.promptPacks.list(key, locale)
+  if (modules.length !== pack.order.length || modules.some((item, index) => item.key !== pack.order[index])) {
+    throw new ChainError('HUA_CHAIN_PACK_INVALID')
+  }
+  const system = assemblePromptSnapshot(locale, modules, protocols)
+  const { context, data } = resolveContext(input, services)
+  const {
+    temperature, maxTokens = model.defaultMaxTokens, stop, reasoningEffort = model.reasoning?.defaultEffort,
+  } = options
+  const snapshot = snapshotJsonValue({
+    scope, chain, locale, packageVersion: pack.digest, model, context,
+    prompt: { protocols, modules: modules.filter(item => item.isEnabled) },
+    request: {
+      sessionId: session.id, provider: model.provider, model: model.id, system,
+      ...(temperature !== undefined && { temperature }),
+      ...(maxTokens !== undefined && { maxTokens }),
+      ...(stop !== undefined && { stop }),
+      ...(reasoningEffort !== undefined && { reasoningEffort }),
+    },
+  })
+  if (!snapshot) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
+  const { scope: _boundScope, ...base } = deepFreeze(snapshot)
+  const messages = [chainUserMessage(JSON.stringify(data), [], locale)]
+  return deepFreeze({ ...base, attempt: 1, request: { ...base.request, messages } })
 }
 
 /** 报价先于 job 登记，此时还没有运行 ID。 */

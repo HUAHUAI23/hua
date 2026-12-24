@@ -8,10 +8,11 @@ import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { PropsRenderSlots, SessionProviderComponent } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { useState } from 'react'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { chainDefinitions, ChainRegistry, createFakeChains, type ChainCompletion, type ChainRequest } from '@hua/chains'
 import { createFakeDocuments, type DocumentScope } from '@hua/documents'
-import { newCanvasId, newMediaObjectId, newProjectId, uuidv7, type CanvasId } from '@hua/ids'
+import { newCanvasId, newMediaObjectId, newNodeId, newProjectId, uuidv7, type CanvasId, type NodeId } from '@hua/ids'
 import {
   createFakePlaybooks,
   type CreateScriptInput,
@@ -125,6 +126,7 @@ function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) {
   })
 
   const openCanvas = vi.fn()
+  const openEpisodeStage = vi.fn<PlaybooksActions['openEpisodeStage']>(async () => {})
   const openDocuments = vi.fn()
   const retainSession = vi.fn((sessionId: SessionId) => createFakeSessionRef(sessionId).ref)
   const ensureMainSession = vi.fn(async (canvasId: CanvasId) => ({
@@ -163,6 +165,7 @@ function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) {
     ensureMainSession,
     retainSession,
     openCanvas,
+    openEpisodeStage,
     openDocuments,
     onNavigate: listener => {
       navigateListener = listener
@@ -179,6 +182,7 @@ function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) {
     publishMethod,
     actions,
     openCanvas,
+    openEpisodeStage,
     openDocuments,
     retainSession,
     ensureMainSession,
@@ -855,6 +859,33 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
   })
 })
 
+describe('分集画布阶段', () => {
+  it('按当前分集打开阶段，失败时提示并可重试', async () => {
+    const canvasId = newCanvasId()
+    const scope: DocumentScope = { kind: 'canvas', id: canvasId }
+    const bench = createFakeWorkbench([{ id: canvasId, title: '雾港' }])
+    const method = bench.playbooks.publish(scope, SAMPLE_METHOD_DEF)
+    const source = bench.documents.create(scope, { title: '原文', kind: 'text', content: '雾', author: 'person' })
+    const script = bench.playbooks.create(scope, {
+      title: '雾港密信', methodId: method.id, source: { documentId: source.id, version: source.currentVersion },
+      episodes: [{ episode: 1, title: '来信' }, { episode: 2, title: '渡口' }],
+    })
+    render(<PlaybooksWorkspace actions={bench.actions} queryClient={createPlaybooksQueryClient()} t={key => zh[key]} />)
+    await waitFor(() => { expect(screen.getByTestId('playbooks-workspace')).toBeTruthy() })
+    act(() => { bench.emitNavigate({ canvasId, scope, scriptId: script.id, position: { stageId, stepId, episode: 2 } }) })
+
+    bench.openEpisodeStage.mockRejectedValueOnce(new Error('offline'))
+    fireEvent.click(await screen.findByRole('button', { name: '本集分镜视频' }))
+    expect((await screen.findByRole('alert')).textContent).toBe(zh.stageOpenFailed)
+    fireEvent.click(screen.getByRole('button', { name: '本集资产' }))
+    await waitFor(() => { expect(screen.queryByRole('alert')).toBeNull() })
+    const target = { canvasId, scope, scriptId: script.id, scriptTitle: '雾港密信', position: { stageId, stepId, episode: 2 } }
+    expect(bench.openEpisodeStage.mock.calls).toEqual([
+      [{ ...target, kind: 'episode_shots' }], [{ ...target, kind: 'episode_assets' }],
+    ])
+  })
+})
+
 describe('ui-playbooks Cordis client plugin registration', () => {
   it('mounts playbooks remote, registers main panel + sidebar entry + conversation slot, and handles canvas round-trip', async () => {
     const runtime = await SlotTestRuntime.create()
@@ -871,7 +902,7 @@ describe('ui-playbooks Cordis client plugin registration', () => {
     const bench = createFakeWorkbench([{ id: canvasId, title: 'Plugin Canvas', sessionId }])
     const method = bench.playbooks.publish(scope, SAMPLE_METHOD_DEF)
     const source = bench.documents.create(scope, { title: 'Plugin Source', kind: 'text', content: 'Body', author: 'person' })
-    bench.playbooks.create(scope, {
+    const script = bench.playbooks.create(scope, {
       title: 'Plugin Seeded Script',
       methodId: method.id,
       source: { documentId: source.id, version: source.currentVersion },
@@ -883,8 +914,12 @@ describe('ui-playbooks Cordis client plugin registration', () => {
       selectPanel(id: MainPanelId | null) { selectedPanels.push(id) },
     } as never)
 
+    const sections = { episode_assets: newNodeId(), episode_shots: newNodeId() }
+    const edit = vi.fn(async (_target: unknown, { kind }: { kind: keyof typeof sections }) =>
+      ({ ok: true as const, value: { seq: 1, nodeId: sections[kind] } }))
     const mountRemote = vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
     runtime.remote.provideNamespaces({
+      chains: { watch: vi.fn(), outcome: vi.fn() },
       compose: { plan: vi.fn(), validate: vi.fn(), create: vi.fn() },
       playbooks: {
         list: vi.fn(async (s?: DocumentScope, page?: Page) => ({ ok: true as const, value: bench.playbooks.list(s ?? scope, page) })),
@@ -899,21 +934,37 @@ describe('ui-playbooks Cordis client plugin registration', () => {
           ok: true as const,
           value: { items: [{ id: canvasId, title: 'Plugin Canvas', sessionId }], views: [] },
         })),
+        edit,
       },
       documents: {
-        list: vi.fn(async (s: DocumentScope) => ({ ok: true as const, value: bench.documents.list(s) })),
+        // 与 Remote 客户端一致，实参个数须等于声明的参数个数。
+        list: vi.fn(async (...args: [DocumentScope, undefined]) => {
+          if (args.length !== 2) throw new Error(`documents/list expected 2 argument(s), got ${String(args.length)}`)
+          return { ok: true as const, value: bench.documents.list(args[0]) }
+        }),
       },
       canvasLayout: {
         ensureMainSession: vi.fn(async () => ({ ok: true as const, value: { sessionId } })),
       },
     })
 
-    function MainHost({ renderSlot }: PropsRenderSlots<'main'>) {
-      return <div data-testid="main-host">{renderSlot('main', {}, { entryKey: PLAYBOOKS_PANEL_ID })}</div>
+    let pinned: NodeId | undefined
+    ctx.on('hua/canvas/navigate', target => {
+      expect(target).toEqual({ canvasId, nodeId: target.nodeId, pinned: true })
+      pinned = target.nodeId
+    })
+    function MainHost({ renderSlot }: PropsRenderSlots<'main' | 'hua.canvas.stage'>) {
+      const [section, show] = useState<NodeId>()
+      return <div data-testid="main-host">
+        {renderSlot('main', {}, { entryKey: PLAYBOOKS_PANEL_ID })}
+        <button onClick={() => { show(pinned) }} type="button">refresh stage</button>
+        {section && renderSlot('hua.canvas.stage', { canvasId, sectionNodeId: section })}
+      </div>
     }
 
     await runtime.root.declare({
       main: { kind: 'keyed', scope: 'root' },
+      'hua.canvas.stage': { kind: 'single', scope: 'root' },
       'sidebar.panellist': { kind: 'list', scope: 'root' },
     }, MainHost)
 
@@ -932,9 +983,37 @@ describe('ui-playbooks Cordis client plugin registration', () => {
       expect(runtime.sessions.retainInfo(sessionId).getSnapshot().referenceCount).toBeGreaterThan(0)
     })
 
+    // 新建作品的原文来自 DOC Remote。
+    fireEvent.click(view.getByTestId('playbooks-new-script-button'))
+    const form = within(await view.findByTestId('create-script-modal'))
+    expect(await form.findByRole('option', { name: /Plugin Source/ })).toBeTruthy()
+    fireEvent.click(form.getByRole('button', { name: 'Cancel' }))
+
     // Round-trip back to canvas selects hua-canvas
     fireEvent.click(view.getByTestId('playbooks-back-to-canvas'))
     expect(selectedPanels).toEqual([PLAYBOOKS_PANEL_ID, 'hua-canvas' as MainPanelId])
+
+    // 从分集打开分镜视频，固定进入 Host 返回的分区。
+    fireEvent.click(view.getByText('Plugin Seeded Script'))
+    fireEvent.click(await view.findByRole('button', { name: 'Episode shots' }))
+    await waitFor(() => { expect(pinned).toBe(sections.episode_shots) })
+    expect(edit).toHaveBeenLastCalledWith({ canvasId }, {
+      op: 'ensure_section', kind: 'episode_shots', scriptId: script.id, episode: 1, title: 'Ep. 1 · Episode shots',
+    })
+    fireEvent.click(view.getByText('refresh stage'))
+    const bar = within(await view.findByTestId('episode-stage-bar'))
+    expect(bar.getByRole('button', { name: 'Episode shots' }).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(bar.getByRole('button', { name: 'Episode assets' }))
+    await waitFor(() => { expect(pinned).toBe(sections.episode_assets) })
+
+    // 返回工作台，回到原作品和原分集。
+    const navigated = vi.fn()
+    ctx.on('hua/playbooks/navigate', navigated)
+    fireEvent.click(view.getByText('refresh stage'))
+    await waitFor(() => { expect(view.getByTestId('episode-stage-bar')).toBeTruthy() })
+    fireEvent.click(within(view.getByTestId('episode-stage-bar')).getByRole('button', { name: 'Back to workbench' }))
+    expect(navigated).toHaveBeenCalledExactlyOnceWith({ canvasId, scope, scriptId: script.id, position: { stageId, stepId, episode: 1 } })
+    expect(selectedPanels.at(-1)).toBe(PLAYBOOKS_PANEL_ID)
   })
 })
 

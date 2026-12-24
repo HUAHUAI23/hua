@@ -1,0 +1,445 @@
+/** @hua/playbooks Host 插件真实装配测试：Peer 权限与单次报价台账、CHN 工作台链派发与冷启动顺序恢复。 */
+import { copyFile, mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Context } from '@deepseek-ai/cordis'
+import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness, provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
+import TypertGateway from '@deepseek-ai/dsh-api-gateway'
+import RemoteAccess from '@deepseek-ai/dsh-api-remote-access'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import { Peer } from '@deepseek-ai/dsh-client-connection'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import type { PeerScope, Principal } from '@deepseek-ai/dsh-typert-protocol'
+import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
+import type { CanvasMeta, CanvasService } from '@hua/canvas'
+import * as chains from '@hua/chains'
+import type { ModelKey } from '@hua/contracts'
+import { Config, HuaDatabase } from '@hua/db'
+import * as documents from '@hua/documents'
+import { newCanvasId, uuidv7, type CanvasId, type ProjectId } from '@hua/ids'
+import * as playbooks from '@hua/playbooks'
+import {
+  type MethodDefinition,
+  type MethodSnapshot,
+  type Quote,
+  type RequestId,
+  type RunView,
+  type ScriptView,
+  type StageId,
+  type Step,
+  type StepId,
+} from '@hua/playbooks'
+import * as promptPacks from '@hua/prompt-packs'
+import { createFakeStoryAssets } from '@hua/story-assets'
+import { createFakeStyleProfiles } from '@hua/style-profiles'
+import * as usage from '@hua/usage'
+import { expect, it, onTestFinished, vi } from 'vitest'
+
+declare module '@deepseek-ai/dsh-typert-protocol' {
+  interface PrincipalMap {
+    guest: { readonly kind: 'guest' }
+  }
+}
+
+const ROUTE = { provider: 'hua-mock', model: 'mock-model' } as const
+const stageId = brandString<StageId>('drafts')
+const stepId = brandString<StepId>('write')
+const METHOD_DEF: MethodDefinition = {
+  name: '逐集剧本',
+  formatVersion: 1,
+  language: 'zh-Hans',
+  delivery: { stageId, stepId },
+  stages: [{
+    id: stageId,
+    title: '初稿',
+    episodic: { batchSize: 1, resumeStep: stepId, continuity: 0 },
+    steps: [{
+      id: stepId,
+      title: '剧本',
+      instruction: '按原文写成第一集剧本',
+      scope: 'episode',
+      context: [{ kind: 'source' }],
+    }],
+  }],
+}
+
+function createCanvasStub(initial: Map<CanvasId, CanvasMeta>): Pick<CanvasService, 'list' | 'get' | 'canvasForSession' | 'bindSession' | 'create' | 'read' | 'fingerprint'> {
+  return {
+    create({ title, projectId }) {
+      const id = newCanvasId()
+      const now = Date.now()
+      const meta: CanvasMeta = {
+        id,
+        title,
+        ...(projectId ? { projectId } : {}),
+        createdAt: now,
+        updatedAt: now,
+      }
+      initial.set(id, meta)
+      return meta
+    },
+    list(filter?: { readonly projectId?: ProjectId }) {
+      const all = [...initial.values()]
+      return filter?.projectId ? all.filter(item => item.projectId === filter.projectId) : all
+    },
+    get(id) {
+      const found = initial.get(id)
+      if (!found) throw new Error(`missing canvas ${id}`)
+      return found
+    },
+    bindSession(id, sessionId) {
+      const found = initial.get(id)
+      if (!found) throw new Error(`missing canvas ${id}`)
+      const bound = found.sessionId ?? sessionId
+      initial.set(id, { ...found, sessionId: bound })
+      return bound
+    },
+    canvasForSession(sessionId) {
+      for (const item of initial.values()) {
+        if (item.sessionId === sessionId) return item.id
+      }
+      return undefined
+    },
+    read(id) {
+      return { id, seq: 0, nodes: [], edges: [] }
+    },
+    fingerprint() {
+      return 'canvas-fp'
+    },
+  }
+}
+
+async function openHostInstance(state: {
+  readonly home: string
+  readonly dbPath: string
+  readonly canvases: Map<CanvasId, CanvasMeta>
+  readonly quotaSource: { current: 'byok' | 'cloud' }
+  readonly llmReply: { current: string }
+}) {
+  const database = HuaDatabase.open({
+    ...Config({}),
+    path: state.dbPath,
+    backupDirectory: `${state.dbPath}.backups`,
+  })
+  const ctx = new Context()
+  let closed = false
+  const close = async () => {
+    if (closed) return
+    closed = true
+    await ctx.fiber.dispose()
+    database.close()
+  }
+  onTestFinished(close)
+
+  await mountAgentLoopTestDependencies(ctx)
+  provideWorkingDirectoryFixture(ctx, state.home)
+  ctx.provide('huaDb', database)
+  ctx.provide('canvas', createCanvasStub(state.canvases))
+  ctx.provide('connections', {
+    sourceFor: () => state.quotaSource.current,
+  })
+  ctx.provide('storyAssets', createFakeStoryAssets())
+  ctx.provide('styleProfiles', createFakeStyleProfiles())
+  ctx.provide('generation', {
+    spec: (key: ModelKey) => ({
+      key,
+      kind: 'video' as const,
+      displayName: '视频',
+      apiFormats: [],
+      capabilities: { outputKind: 'video' as const },
+      pricing: { currency: 'CNY' },
+    }),
+  })
+  const startJob = vi.fn<Context['jobs']['start']>(spec => {
+    const id = brandString<ReturnType<Context['jobs']['start']>>(`job-${uuidv7()}`)
+    spec.run({ id, append() {}, updateProgress() {} })
+    return id
+  })
+  ctx.provide('jobs', { start: startJob })
+
+  await mountAgentLoopTestHarness(ctx)
+  ctx.on('session/flush', () => {})
+  const stream = vi.spyOn(ctx.llm, 'stream').mockImplementation(async function* () {
+    const text = state.llmReply.current
+    yield { type: 'text-delta', index: 0, text }
+    yield { type: 'block-end', index: 0, block: { type: 'text', text } }
+    yield { type: 'usage', usage: { inputTokens: 80, outputTokens: 40 } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  })
+
+  await ctx.plugin(TypertRegistry)
+  await ctx.plugin(RemoteAccess)
+  await ctx.plugin(TypertGateway)
+  await ctx.plugin(usage)
+  await ctx.plugin(documents)
+  await ctx.plugin(promptPacks)
+  await ctx.plugin(chains, {
+    routes: [{
+      ...ROUTE,
+      price: { currency: 'CNY', input: 1, output: 2, cacheRead: 1, cacheWrite: 1 },
+      limits: { maxRepairs: 1, maxInputTokens: 128000, maxTokens: 2048 },
+      messageOverheadTokens: 16,
+    }],
+  })
+  await ctx.plugin(playbooks)
+
+  const openSession = async (id: string, model = ROUTE.model) => {
+    const { agent } = await ctx.agents.create({
+      sessionId: SessionId(id),
+      agentOptions: { provider: ROUTE.provider, model },
+    })
+    return agent
+  }
+
+  const makePeer = (principal: Principal = { kind: 'owner' }) => new Peer(ctx, { principal })
+  const invoke = <T>(peer: PeerScope, method: string, args: Record<string, unknown> = {}) =>
+    ctx.typertGateway.invoke({ namespace: 'playbooks', method, args, peer }) as Promise<T>
+
+  return { ctx, database, stream, startJob, openSession, makePeer, invoke, close }
+}
+
+async function createPlaybooksHostFixture() {
+  const home = await mkdtemp(join(tmpdir(), 'hua-playbooks-host-'))
+  onTestFinished(async () => {
+    await rm(home, { recursive: true, force: true })
+  })
+  const dbPath = join(home, 'hua.db')
+  const canvases = new Map<CanvasId, CanvasMeta>()
+  const quotaSource: { current: 'byok' | 'cloud' } = { current: 'byok' }
+  const llmReply = { current: '# 第一场 雨夜渡口\n\n阿海提灯走上栈桥。' }
+  const state = { home, dbPath, canvases, quotaSource, llmReply }
+  const first = await openHostInstance(state)
+  return { state, first, reopen: () => openHostInstance(state) }
+}
+
+it('按认证 Peer、实时画布域和单次报价台账执行 Remote 估价、派发与采纳', async () => {
+  const { state, first } = await createPlaybooksHostFixture()
+  const canvas = first.ctx.canvas.create({ title: '主画布' })
+  const agent = await first.openSession('ui-session')
+  first.ctx.canvas.bindSession(canvas.id, agent.session.id)
+  const scope = { kind: 'canvas', id: canvas.id } as const
+
+  const ownerA = first.makePeer({ kind: 'owner' })
+  const ownerB = first.makePeer({ kind: 'owner' })
+  const guest = first.makePeer({ kind: 'guest' })
+
+  await expect(first.invoke(guest, 'list', { scope })).rejects.toMatchObject({ code: 'remote-access/denied' })
+  await expect(first.invoke(ownerA, 'list', { scope: { kind: 'canvas', id: newCanvasId() } }))
+    .rejects.toMatchObject({ code: 'HUA_PLY_NOT_FOUND' })
+
+  const published = await first.invoke<MethodSnapshot>(ownerA, 'publish', { scope, definition: METHOD_DEF })
+  const sourceDoc = first.ctx.documents.create(scope, {
+    kind: 'text',
+    title: '原文',
+    content: '雨夜渡口，阿海等船。',
+    author: 'person',
+  })
+  const work = await first.invoke<ScriptView>(ownerA, 'create', {
+    scope,
+    input: {
+      title: '渡口',
+      methodId: published.id,
+      source: { documentId: sourceDoc.id, version: 1 },
+      episodes: [{ episode: 1, title: '第一集' }],
+    },
+  })
+  const step: Step = {
+    scriptId: work.id,
+    expectedRevision: work.revision,
+    ...work.focus,
+  }
+
+  // 直接不经 Peer 调用 Host 服务不得恒放行审批或签发发起人。
+  const hostOnlyQuote = first.ctx.playbooks.estimate(step)
+  expect(() => first.ctx.playbooks.run(step, hostOnlyQuote.id, brandString<RequestId>(uuidv7())))
+    .toThrow('HUA_PLY_APPROVAL_REQUIRED')
+  expect(first.stream).not.toHaveBeenCalled()
+
+  // ownerA 估价后，ownerB 不能盗用该 quoteId；切换模型或额度来源也会使该次报价审批失效。
+  const quote1 = await first.invoke<Quote>(ownerA, 'estimate', { step })
+  await expect(first.invoke(ownerB, 'run', {
+    step,
+    quoteId: quote1.id,
+    requestId: brandString<RequestId>(uuidv7()),
+  })).rejects.toMatchObject({ code: 'HUA_PLY_APPROVAL_REQUIRED' })
+
+  state.quotaSource.current = 'cloud'
+  await expect(first.invoke(ownerA, 'run', {
+    step,
+    quoteId: quote1.id,
+    requestId: brandString<RequestId>(uuidv7()),
+  })).rejects.toMatchObject({ code: 'HUA_PLY_APPROVAL_REQUIRED' })
+  state.quotaSource.current = 'byok'
+
+  const quote2 = await first.invoke<Quote>(ownerA, 'estimate', { step })
+  agent.model.select({ provider: ROUTE.provider, model: 'other-model' })
+  await expect(first.invoke(ownerA, 'run', {
+    step,
+    quoteId: quote2.id,
+    requestId: brandString<RequestId>(uuidv7()),
+  })).rejects.toMatchObject({ code: 'HUA_PLY_APPROVAL_REQUIRED' })
+  agent.model.select(ROUTE)
+  expect(first.stream).not.toHaveBeenCalled()
+
+  // 同一 Peer 估算并运行后若拒绝候选（修订仍为 1），已消费的报价不能用于第二次运行，必须重新估价批准。
+  const rejectedQuote = await first.invoke<Quote>(ownerA, 'estimate', { step })
+  const rejectedRun = await first.invoke<RunView>(ownerA, 'run', {
+    step,
+    quoteId: rejectedQuote.id,
+    requestId: brandString<RequestId>(uuidv7()),
+  })
+  await vi.waitFor(async () => {
+    const view = await first.invoke<ScriptView>(ownerA, 'read', { id: work.id })
+    expect(view.activeRun?.state).toBe('awaiting_checkpoint')
+  })
+  await first.invoke<ScriptView>(ownerA, 'decide', {
+    edit: { scriptId: work.id, expectedRevision: 1 },
+    runId: rejectedRun.id,
+    action: 'reject',
+  })
+  await expect(first.invoke(ownerA, 'run', {
+    step,
+    quoteId: rejectedQuote.id,
+    requestId: brandString<RequestId>(uuidv7()),
+  })).rejects.toMatchObject({ code: 'HUA_PLY_APPROVAL_REQUIRED' })
+  expect(first.stream).toHaveBeenCalledTimes(1)
+
+  // 重新估价并由同一 Peer 批准运行；即使发起 Peer 随后断开，后台结算仍推进到待审且新连接可采纳。
+  const approvedQuote = await first.invoke<Quote>(ownerA, 'estimate', { step })
+  const requestId = brandString<RequestId>(uuidv7())
+  const started = await first.invoke<RunView>(ownerA, 'run', {
+    step,
+    quoteId: approvedQuote.id,
+    requestId,
+  })
+  await ownerA.dispose()
+  await expect(first.invoke(ownerA, 'read', { id: work.id })).rejects.toMatchObject({ code: 'gateway/peer-disposed' })
+
+  await vi.waitFor(async () => {
+    const view = await first.invoke<ScriptView>(ownerB, 'read', { id: work.id })
+    expect(view.activeRun?.state).toBe('awaiting_checkpoint')
+  })
+  expect(first.stream).toHaveBeenCalledTimes(2)
+
+  const adopted = await first.invoke<ScriptView>(ownerB, 'decide', {
+    edit: { scriptId: work.id, expectedRevision: 1 },
+    runId: started.id,
+    action: 'adopt',
+  })
+  expect(adopted.revision).toBe(2)
+  expect(adopted.checkpoints).toHaveLength(1)
+  expect(adopted.checkpoints[0]).toMatchObject({ kind: 'adopt', seq: 1, version: 1 })
+  const handoff = await first.invoke<{ documentId: documents.DocumentId; version: number }>(ownerB, 'handoff', {
+    id: work.id,
+    episode: 1,
+  })
+  expect(first.ctx.documents.history(handoff.documentId)[0]).toMatchObject({ version: 1, author: 'person' })
+  expect(first.ctx.documents.read(handoff.documentId, { version: handoff.version }).content)
+    .toContain('阿海提灯走上栈桥')
+})
+
+it('冷启动在 CHN 完成运行与回执恢复后由单实例 runner 自动补齐中断与已提交检查点', async () => {
+  const { state, first, reopen } = await createPlaybooksHostFixture()
+  const canvas = first.ctx.canvas.create({ title: '恢复画布' })
+  const agent = await first.openSession('recover-session')
+  first.ctx.canvas.bindSession(canvas.id, agent.session.id)
+  const scope = { kind: 'canvas', id: canvas.id } as const
+  const peer = first.makePeer({ kind: 'owner' })
+
+  const method = await first.invoke<MethodSnapshot>(peer, 'publish', { scope, definition: METHOD_DEF })
+  const sourceDoc = first.ctx.documents.create(scope, {
+    kind: 'text',
+    title: '原文',
+    content: '海雾散开。',
+    author: 'person',
+  })
+
+  // 作品 A：模拟进程在链运行中突发性崩溃（未执行优雅 dispose），冷启动须先由 CHN 标为 interrupted，再由 PLY 单实例恢复同步为 interrupted。
+  const enteredStream = Promise.withResolvers<undefined>()
+  const holdStream = Promise.withResolvers<undefined>()
+  first.stream.mockImplementationOnce(async function* () {
+    enteredStream.resolve(undefined)
+    await holdStream.promise
+    const text = '# 永不送达'
+    yield { type: 'text-delta', index: 0, text }
+    yield { type: 'block-end', index: 0, block: { type: 'text', text } }
+    yield { type: 'usage', usage: { inputTokens: 10, outputTokens: 10 } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  })
+  const workA = await first.invoke<ScriptView>(peer, 'create', {
+    scope,
+    input: {
+      title: '作品A',
+      methodId: method.id,
+      source: { documentId: sourceDoc.id, version: 1 },
+      episodes: [{ episode: 1, title: '第一集' }],
+    },
+  })
+  const stepA: Step = { scriptId: workA.id, expectedRevision: 1, ...workA.focus }
+  const quoteA = await first.invoke<Quote>(peer, 'estimate', { step: stepA })
+  const reqA = brandString<RequestId>(uuidv7())
+  const runA = await first.invoke<RunView>(peer, 'run', { step: stepA, quoteId: quoteA.id, requestId: reqA })
+  await enteredStream.promise
+
+  // 作品 B：候选已生成，采纳写完 DOC 与 chain_applications 证据后、标记 applied 与检查点前崩溃。
+  const workB = await first.invoke<ScriptView>(peer, 'create', {
+    scope,
+    input: {
+      title: '作品B',
+      methodId: method.id,
+      source: { documentId: sourceDoc.id, version: 1 },
+      episodes: [{ episode: 1, title: '第一集' }],
+    },
+  })
+  const stepB: Step = { scriptId: workB.id, expectedRevision: 1, ...workB.focus }
+  const quoteB = await first.invoke<Quote>(peer, 'estimate', { step: stepB })
+  const runB = await first.invoke<RunView>(peer, 'run', {
+    step: stepB,
+    quoteId: quoteB.id,
+    requestId: brandString<RequestId>(uuidv7()),
+  })
+  await vi.waitFor(async () => {
+    const view = await first.invoke<ScriptView>(peer, 'read', { id: workB.id })
+    expect(view.activeRun?.state).toBe('awaiting_checkpoint')
+  })
+
+  first.database.transaction(db => {
+    db.exec(`CREATE TRIGGER crash_before_applied BEFORE UPDATE ON chain_applications WHEN NEW.state='applied'
+      BEGIN SELECT RAISE(ABORT, 'crash'); END`)
+  })
+  await expect(first.invoke(peer, 'decide', {
+    edit: { scriptId: workB.id, expectedRevision: 1 },
+    runId: runB.id,
+    action: 'adopt',
+  })).rejects.toMatchObject({ code: 'HUA_PLY_OUTCOME_UNKNOWN' })
+  first.database.transaction(db => {
+    db.exec('DROP TRIGGER crash_before_applied')
+  })
+
+  // 备份崩溃瞬间的 SQLite 文件（此时 chain_runs 与 script_runs 仍处于 running / applying），再关闭旧实例并从崩溃快照冷启动。
+  const crashedSnapshot = first.database.backup()
+  holdStream.resolve(undefined)
+  await first.close()
+  await rm(`${state.dbPath}-wal`, { force: true })
+  await rm(`${state.dbPath}-shm`, { force: true })
+  await copyFile(crashedSnapshot, state.dbPath)
+  await rm(crashedSnapshot, { force: true })
+
+  const restarted = await reopen()
+  const nextPeer = restarted.makePeer({ kind: 'owner' })
+
+  const afterA = await restarted.invoke<ScriptView>(nextPeer, 'read', { id: workA.id })
+  expect(afterA.activeRun).toBeNull()
+  expect(await restarted.invoke<RunView>(nextPeer, 'reconcile', { runId: runA.id })).toMatchObject({
+    id: runA.id,
+    state: 'interrupted',
+  })
+
+  const afterB = await restarted.invoke<ScriptView>(nextPeer, 'read', { id: workB.id })
+  expect(afterB.revision).toBe(2)
+  expect(afterB.activeRun).toBeNull()
+  expect(afterB.checkpoints).toHaveLength(1)
+  expect(afterB.checkpoints[0]).toMatchObject({ runId: runB.id, kind: 'adopt', seq: 1, version: 1 })
+  expect(restarted.ctx.documents.list(scope, { kind: 'script' })).toHaveLength(1)
+  expect(restarted.stream).not.toHaveBeenCalled()
+})

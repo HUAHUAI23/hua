@@ -103,7 +103,7 @@ Host 提供 `canvas` 和 `chains` 后，插件挂载 `chains` 命名空间。仅
 
 `shotsCompileChain` 按报价拆出的单个 `shotId` 请求读取冻结的 storyboard 版本。模型只返回该镜头的制作协议，执行器保留源分镜的显式首帧和时长，然后将生成正文交给 `@hua/compiler` 的 `compilePlanGraph`。编译器只使用输入快照中的资产、上传引用、风格和模型参数，返回带逐镜报告、输入指纹和阻塞项的 `PlanGraph`。该链不会写入画布，计划确认由 CNV 负责。
 
-请求可用 `edits` 按选中镜号锁定 `body` 或 `firstFrame`，其中 `firstFrame: null` 表示移除首帧。接续镜头须一同选中前驱。整组选镜共用一次冻结的分镜、资产、媒体、风格和模型配置。每次模型调用只附当前镜号的手改描述，按请求顺序计费和报告进度，计划按文档顺序生成。Host 可通过 `ChainInputServices.shotResources` 提供已授权的声音、分集绑定、上传类型与按模型配置限制的模式和时长。应用时通过同一读取器复核模型组合限制。未提供时按 GEN 公开能力和时长参数编译，仅将媒体读取器返回的图片作为上传图片。
+请求可用 `edits` 按选中镜号锁定 `body` 或 `firstFrame`，其中 `firstFrame: null` 表示移除首帧。接续镜头须一同选中前驱。整组选镜共用一次冻结的分镜、资产、媒体、风格和模型配置。每次模型调用只附当前镜号的手改描述，按请求顺序计费和报告进度，计划按文档顺序生成。Host 可通过 `ChainInputServices.shotResources` 提供已授权的声音、分集绑定、上传类型与按模型配置限制的模式和时长。`episodeId` 指定镜头所属的剧本分集。应用时按请求语言生成分区标题，由画布把新节点放入该集的分镜视频分区，归属格式由契约校验，CHN 不查询 PLY。应用时通过同一读取器复核模型组合限制。未提供时按 GEN 公开能力和时长参数编译，仅将媒体读取器返回的图片作为上传图片。
 
 ### `assets_extract`
 
@@ -141,4 +141,4 @@ Host 提供 `canvas` 和 `chains` 后，插件挂载 `chains` 命名空间。仅
 
 `hua-base` 装配风格档案与链插件。参考片面板通过 `chains.estimate/run/watch` 预览已存分镜，工具通过 `ctx.chainPreview.preview` 获取同一计划的运行 ID 和计划 ID。预览在单个 SQLite 事务内提交，费用与模型调用数为零，保留可审阅的阻塞项。仅在明确应用计划时调用 `canvas.insertPlan`，首次应用前按登记的摘要复核材料与画布指纹，旧记录缺少摘要时须重新预览。草稿与模型运行不能复用同一幂等键。
 
-Host 单独提供 `ChainPreview` 与 `ChainSpend`，两个服务均不经 Remote 暴露。模型调用通过 `ctx.chainSpend.prepareSpend` 报价，`chain_run` 审批后用同一摘要派发。由 `hua-chains` 的 `routes` 按当前 Session 的 `provider` 与 `model` 精确匹配。每条路由提供 `price`（currency 与每百万 token 的 input、output、cacheRead、cacheWrite）、`limits`（maxRepairs、maxInputTokens、maxTokens）及 `messageOverheadTokens`。视觉输入另配 `vision` 的 tokensPerImage、maxFramesPerSegment 和 frameIntervalMs。输入按请求 UTF-8 字节数、逐消息开销和图片用量预检。基础配置不预设付费渠道，缺少报价时报 `HUA_CHAIN_ESTIMATE_UNAVAILABLE`，本地预览仍可用。
+Host 单独提供 `ChainPreview`、`ChainSpend` 与 `PlaybookChainHost`（`ctx.playbookChains`），三个服务均不经 Remote 暴露。`@hua/playbooks` 通过 `ctx.playbookChains` 同步估算 `screenplay` 单步上限、以工作台运行 ID 登记后台链 job 并独占确认剧本候选；冷启动提供服务前先补记证据确凿的待决应用回执。模型调用通过 `ctx.chainSpend.prepareSpend` 报价，`chain_run` 审批后用同一摘要派发。由 `hua-chains` 的 `routes` 按当前 Session 的 `provider` 与 `model` 精确匹配。每条路由提供 `price`（currency 与每百万 token 的 input、output、cacheRead、cacheWrite）、`limits`（maxRepairs、maxInputTokens、maxTokens）及 `messageOverheadTokens`。视觉输入另配 `vision` 的 tokensPerImage、maxFramesPerSegment 和 frameIntervalMs。输入按请求 UTF-8 字节数、逐消息开销和图片用量预检。基础配置不预设付费渠道，缺少报价时报 `HUA_CHAIN_ESTIMATE_UNAVAILABLE`，本地预览仍可用。

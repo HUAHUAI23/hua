@@ -6,8 +6,9 @@ import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { recording } from '../packages/generation/generation-openai-images/tests/fixtures/images.ts'
 import { expect, test, type Locator, type Page } from 'playwright/test'
-import { generatedThumbnail, withApp } from './fixtures.ts'
+import { generatedThumbnail, withApp, type PreparedEpisode } from './fixtures.ts'
 import { createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
+import { THREE_SHOT_VIDEO_MODEL_KEY } from './fixtures/three-shot-video-chain.ts'
 
 /** Wait until an element lies entirely inside the canvas pane, which excludes the docked conversation. */
 async function expectInsideCanvas(page: Page, target: Locator) {
@@ -1518,4 +1519,130 @@ test('托管分区支持进入与退出隔离视图、左上角面包屑与 Esc 
     await expect(shotsNode).toBeVisible()
     await expect(freeNoteNode).toBeVisible()
   }, { asyncProviders: {} })
+})
+
+test('从分集推进本集资产与分镜视频，产出落入两个分区且重复执行不新建分区', async () => {
+  const addAssets = '生成第 1 集的角色与场景资产'
+  const addShots = '把第 1 集分镜插入画布'
+  let episode: PreparedEpisode | undefined
+  await withApp(async ({ openCanvas, page, prepareEpisode, reopenCanvas, resizeWindow }) => {
+    await resizeWindow(1440, 900)
+    await openCanvas()
+    episode = await prepareEpisode()
+
+    const sections = page.locator('.react-flow__node').filter({ has: page.locator('[data-group-header="true"]') })
+    const node = (title: string) => page.locator('.react-flow__node').filter({ hasNot: page.locator('[data-group-header]'), hasText: title })
+    const videos = page.locator('.react-flow__node-video_generation')
+    const stageBar = page.getByTestId('episode-stage-bar')
+    const detail = page.getByTestId('playbook-script-detail')
+    const breadcrumb = page.locator('[data-canvas-section-breadcrumb="true"]')
+    const shot = async (name: string) => {
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme })
+        await page.waitForTimeout(150)
+        await page.screenshot({ path: test.info().outputPath(`${name}-${colorScheme}.png`) })
+      }
+      await page.emulateMedia({ colorScheme: 'light' })
+    }
+    /** The workbench has created the canvas session, so the dock shows the composer of an existing conversation. */
+    const chat = async (text: string) => {
+      const composer = page.getByRole('textbox', { name: /Message or run a task|发消息或创建任务/ })
+      await composer.fill(text)
+      await composer.press('Enter')
+    }
+    /** The pinned view shows only the stage's section, so the visible section is the one the stage opened. */
+    const pinnedSection = async (title: RegExp) => {
+      await expect(stageBar).toBeVisible()
+      await expect(breadcrumb).toHaveCount(0)
+      await expect(sections).toHaveCount(1)
+      await expect(sections).toContainText(title)
+      return (await sections.getAttribute('data-id'))!
+    }
+
+    // Workbench: open episode 1 of the script, then its assets stage.
+    await page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ }).getByRole('button', { name: /^(Playbooks|剧本工作台)$/ }).click()
+    await page.getByTestId(`playbook-script-card-${episode.scriptId}`).click()
+    await expect(detail.locator('[data-episode-stage]')).toHaveCount(2)
+    await shot('episode-workbench')
+    await detail.locator('[data-episode-stage="episode_assets"]').click()
+    const assetsId = await pinnedSection(/第 1 集 · 本集资产|Ep\. 1 · Episode assets/)
+
+    // The Agent adds assets with the episode attribution. They land in the section opened above.
+    await chat(addAssets)
+    await expect(node('林岚定妆')).toHaveCount(1)
+    await expect(node('雾港栈桥')).toHaveCount(1)
+    expect(await pinnedSection(/第 1 集|Ep\. 1/)).toBe(assetsId)
+    await shot('episode-assets')
+
+    // Compiled shots land in the shot video section, which the compiler creates before the stage is opened.
+    await chat(addShots)
+    await expect(page.getByText('两镜已插入')).toBeVisible()
+    await expect(videos).toHaveCount(0)
+    await stageBar.locator('[data-episode-stage="episode_shots"]').click()
+    await expect(videos).toHaveCount(2)
+    const shotsId = await pinnedSection(/第 1 集|Ep\. 1/)
+    expect(shotsId).not.toBe(assetsId)
+    await shot('episode-shots')
+
+    // Escape does not leave a pinned section. The stage bar returns to the recorded episode.
+    await page.locator('.react-flow__pane').press('Escape')
+    await expect(stageBar).toBeVisible()
+    await stageBar.getByRole('button', { name: /Back to workbench|返回工作台/ }).click()
+    await expect(detail).toBeVisible()
+
+    // Repeat every step: both sections are found again and shots are not inserted twice.
+    await detail.locator('[data-episode-stage="episode_assets"]').click()
+    expect(await pinnedSection(/第 1 集|Ep\. 1/)).toBe(assetsId)
+    await chat(addAssets)
+    await expect(node('林岚定妆')).toHaveCount(2)
+    await chat(addShots)
+    await expect(page.getByText('两镜已插入')).toHaveCount(2)
+    await stageBar.locator('[data-episode-stage="episode_shots"]').click()
+    expect(await pinnedSection(/第 1 集|Ep\. 1/)).toBe(shotsId)
+    await expect(videos).toHaveCount(2)
+
+    // Leaving the canvas panel drops the pin. The full canvas holds exactly the two sections.
+    await stageBar.getByRole('button', { name: /Back to workbench|返回工作台/ }).click()
+    await page.getByTestId('playbooks-back-to-canvas').click()
+    await reopenCanvas()
+    await expect(stageBar).toHaveCount(0)
+    await expect(sections).toHaveCount(2)
+    await page.getByRole('button', { name: /^(Fit view|适应视图)$/ }).click()
+    await page.waitForTimeout(300)
+    await shot('episode-canvas')
+  }, {
+    asyncProviders: {},
+    llm: options => createScriptedLlmServer({ apiKey: options.apiKey ?? '' }, blocks => {
+      const start = blocks.findLastIndex(block => block.type === 'text' && (block.text?.includes(addAssets) || block.text?.includes(addShots)))
+      if (start < 0 || !episode) return options.defaultReply
+      const episodeId = { scriptId: episode.scriptId, episode: 1 }
+      const results = blocks.slice(start + 1).filter(block => block.type === 'tool_result').map(block => JSON.stringify(block))
+      if (blocks[start]!.text!.includes(addAssets)) {
+        return results.length ? '本集资产已放入分区' : {
+          name: 'canvas_add_nodes',
+          input: {
+            section: { kind: 'episode_assets', ...episodeId },
+            nodes: [
+              { nodeType: 'image_generation', title: '林岚定妆', prompt: '提灯少女，墨绿斗篷' },
+              { nodeType: 'image_generation', title: '雾港栈桥', prompt: '雨夜木栈桥，远处灯塔' },
+            ],
+          },
+        }
+      }
+      if (results.length === 0) {
+        return {
+          name: 'chain_compile',
+          input: {
+            locale: 'zh-Hans',
+            intent: {
+              storyboard: { documentId: episode.storyboardId, version: 1 }, shotIds: ['sh_dock', 'sh_note'], assets: {},
+              video: { model: THREE_SHOT_VIDEO_MODEL_KEY, params: {} }, episodeId,
+            },
+          },
+        }
+      }
+      if (results.length === 1) return { name: 'chain_apply', input: { runId: /查询运行 ([\w-]+)/.exec(results[0]!)?.[1] } }
+      return '两镜已插入'
+    }),
+  })
 })

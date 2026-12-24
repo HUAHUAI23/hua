@@ -21,6 +21,12 @@ describe('plan insertion receipts', () => {
     expect(InsertPlanResultSchema.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed)
   })
 
+  it('reports the managed section of an episode plan with its own node ID', () => {
+    const sectionNodeId = newNodeId()
+    expect(InsertPlanResultSchema.parse({ ...receipt, sectionNodeId }).sectionNodeId).toBe(sectionNodeId)
+    expect(InsertPlanResultSchema.safeParse({ ...receipt, sectionNodeId: first.groupId }).success).toBe(false)
+  })
+
   it.each([
     { ...skipped, skipReason: undefined },
     { ...skipped, skipReason: 'invalid' },
