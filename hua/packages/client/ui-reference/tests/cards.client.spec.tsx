@@ -105,3 +105,18 @@ it('重放排队卡时已结束的作业不会报告取消成功', async () => {
   fireEvent.click(view.getByText('确认取消'))
   expect(await view.findByText('任务已结束')).toBeTruthy()
 })
+
+it('缺价失败保留通用行并提供价格设置入口', () => {
+  const { row } = fixture()
+  const openModelPrice = vi.fn()
+  const failed = (text: string) => ({
+    openModelPrice,
+    block: { isError: true, error: { name: 'ReferenceToolInputError', code: 'HUA_REF_APPROVAL_REQUIRED' }, content: [{ type: 'text', text }] },
+  })
+  const view = render(row(records[0]!, failed('缺少模型价格，该视觉模型不能外发。（模型：local/vision）')))
+  expect(view.getByText(zh.priceMissingAgent.replace('{model}', 'vision'))).toBeTruthy()
+  fireEvent.click(view.getByText(zh.priceSettings))
+  expect(openModelPrice).toHaveBeenCalledWith('local/vision')
+  view.rerender(row(records[0]!, failed('该视觉模型缺少计价配置。')))
+  expect(view.queryByText(zh.priceSettings)).toBeNull()
+})

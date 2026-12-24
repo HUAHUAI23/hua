@@ -263,7 +263,7 @@ describe('reference video analysis without static routes', () => {
       .rejects.toMatchObject({
         code: 'HUA_REF_APPROVAL_REQUIRED',
         model: 'local/local-vision',
-        details: { model: 'local/local-vision' },
+        details: { model: 'local/local-vision', priceMissing: true },
       })
     const unpricedTool = await invoke('analyze', {
       referenceId,
@@ -273,7 +273,8 @@ describe('reference video analysis without static routes', () => {
       instructions: '拆解',
     })
     expect(unpricedTool.isError).toBe(true)
-    expect(JSON.stringify(unpricedTool)).toContain('local/local-vision')
+    expect(JSON.stringify(unpricedTool)).toContain('缺少模型价格')
+    expect(JSON.stringify(unpricedTool)).toContain('（模型：local/local-vision）')
 
     // 2. Built-in zero price / non-vision / missing limits -> rejected with model identifier.
     await expect(panel.estimate(sessionId, {

@@ -1,6 +1,6 @@
 /** Unified chat model pricing, user price persistence, and context/output limit resolution. */
 
-import type { Context } from '@deepseek-ai/cordis'
+import { symbols, type Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
 import type { Api, Model } from '@earendil-works/pi-ai'
@@ -50,6 +50,11 @@ export interface LlmModelPriceView {
   readonly effective?: LlmModelPriceRates & { readonly source: 'user' | 'builtin' }
   readonly user?: LlmModelPriceRecord
   readonly builtin?: LlmModelPriceRates
+}
+
+/** One row of the settings price list: a chat model's price view plus its provider's display name. */
+export interface ChatModelPriceEntry extends LlmModelPriceView {
+  readonly providerName: string
 }
 
 /** Deployment-configured per-call token budget ceilings bounded by the model's own capacities. */
@@ -425,8 +430,10 @@ interface ModelInfoCacheEntry {
 const modelInfoCaches = new WeakMap<object, ModelInfoCacheEntry>()
 
 function getModelInfoCache(ctx: Context): ModelInfoCacheEntry | undefined {
-  const llm = ctx.get('llm')
-  if (!llm) return undefined
+  const traced = ctx.get('llm')
+  if (!traced) return undefined
+  // `ctx.get` returns a new tracing proxy per call, so the cache is keyed by the service behind it.
+  const llm = (traced as typeof traced & { [symbols.original]?: object })[symbols.original] ?? traced
   let entry = modelInfoCaches.get(llm)
   if (!entry) {
     entry = { cache: new Map(), generation: 0 }
@@ -438,16 +445,26 @@ function getModelInfoCache(ctx: Context): ModelInfoCacheEntry | undefined {
 /**
  * Bind `llm/adapters-updated` and `llm/models-updated` listeners to invalidate cached model metadata on topology changes.
  * Never calls `listModels` eagerly so Host startup and route updates do not read keychain credentials.
+ * User-priced models are re-resolved after each invalidation, so a synchronous quote does not depend on an earlier call.
  * @param ctx - Cordis context providing `llm`.
+ * @param userPriced - Saved user prices naming the models to keep resolved.
  * @returns Cleanup disposer releasing listeners and cached entries.
  */
-export function bindLlmModelInfoCache(ctx: Context): () => void {
+export function bindLlmModelInfoCache(
+  ctx: Context,
+  userPriced: () => readonly { readonly provider: string; readonly model: string }[] = () => [],
+): () => void {
   const entry = getModelInfoCache(ctx)
   if (!entry) return () => {}
+
+  const warmUserPriced = (): void => {
+    for (const { provider, model } of userPriced()) warmChatModelInfo(ctx, provider, model)
+  }
 
   const clearAll = (): void => {
     entry.generation += 1
     entry.cache.clear()
+    warmUserPriced()
   }
 
   const clearProvider = (provider: string): void => {
@@ -455,10 +472,13 @@ export function bindLlmModelInfoCache(ctx: Context): () => void {
     for (const key of [...entry.cache.keys()]) {
       if (key.startsWith(`${provider}/`)) entry.cache.delete(key)
     }
+    // A generation change also discards warm requests still in flight for other providers.
+    warmUserPriced()
   }
 
   const offAdapters = ctx.on('llm/adapters-updated', clearAll)
   const offModels = ctx.on('llm/models-updated', clearProvider)
+  warmUserPriced()
   return () => {
     offAdapters()
     offModels()
@@ -466,7 +486,14 @@ export function bindLlmModelInfoCache(ctx: Context): () => void {
   }
 }
 
-function warmSingleModelInfo(ctx: Context, provider: string, model: string): void {
+/**
+ * Resolve a model's metadata in the background for {@link resolveChatModelRouteSync}.
+ * A provider that is not registered yet is skipped; a later `llm/adapters-updated` resolves it.
+ * @param ctx - Host Cordis context; `llm` may be absent.
+ * @param provider - Model provider id.
+ * @param model - Model id.
+ */
+export function warmChatModelInfo(ctx: Context, provider: string, model: string): void {
   const llm = ctx.get('llm')
   const cacheEntry = getModelInfoCache(ctx)
   if (!llm || !cacheEntry) return
@@ -672,10 +699,12 @@ export function resolveChatModelRouteSync(
         context: { contextWindow: 1_000_000 },
       }
     } else {
-      warmSingleModelInfo(ctx, provider, model)
-      throw new LlmModelPricingError('HUA_LLM_MODEL_UNAVAILABLE', provider, model)
+      warmChatModelInfo(ctx, provider, model)
+      // Limits are still unknown, but a model without any price is reported as such so the user can set one.
+      const unpriced = !resolveLiveChatModelPrice(ctx, provider, model)
+      throw new LlmModelPricingError(unpriced ? 'HUA_LLM_PRICE_UNAVAILABLE' : 'HUA_LLM_MODEL_UNAVAILABLE', provider, model)
     }
-    warmSingleModelInfo(ctx, provider, model)
+    warmChatModelInfo(ctx, provider, model)
   }
   return buildResolvedChatModelRoute(ctx, provider, model, info, defaults)
 }
@@ -735,4 +764,54 @@ export function listVisionChatModels(
   }
 
   return result
+}
+
+/** Catalogs are long, so the rows a user acts on sort ahead of built-in prices. */
+function priceRank(entry: ChatModelPriceEntry): number {
+  if (!entry.effective) return 0
+  return entry.effective.source === 'user' ? 1 : 2
+}
+
+/**
+ * List the price view of every chat model the settings page can edit: the models of each registered LLM
+ * provider, followed by saved user prices whose model is no longer listed (so they stay removable).
+ * A provider whose catalog request fails contributes its BYOK connection models only.
+ * @param ctx - Host Cordis context; `llm` may be absent.
+ * @param prices - User price reader, normally `ctx.connections`.
+ * @param connections - LLM connection records naming the `hua-<id>` BYOK providers.
+ * @returns Models without a price first, then user-priced, then built-in; each group ordered by provider name
+ * then model ID.
+ */
+export async function listChatModelPrices(
+  ctx: Context,
+  prices: {
+    readonly listModelPrices: () => readonly LlmModelPriceRecord[]
+    readonly getModelPrice: (provider: string, model: string) => LlmModelPriceView
+  },
+  connections: readonly ConnectionRecord[],
+): Promise<readonly ChatModelPriceEntry[]> {
+  const llm = ctx.get('llm')
+  const byok = new Map(connections.filter(item => item.kind === 'llm').map(item => [`hua-${item.id}`, item]))
+  const entries = new Map<string, ChatModelPriceEntry>()
+  const names = new Map<string, string>([...byok].map(([provider, record]) => [provider, record.upstream]))
+  const add = (provider: string, model: string): void => {
+    const view = prices.getModelPrice(provider, model)
+    entries.set(view.modelKey, { ...view, providerName: names.get(provider) ?? provider })
+  }
+  await Promise.all((llm?.listProviders() ?? []).map(async provider => {
+    names.set(provider.id, provider.name)
+    let models: readonly string[]
+    try {
+      models = (await llm?.listModels(provider.id) ?? []).map(item => item.id)
+    } catch (_catalogUnavailable) {
+      // _catalogUnavailable: one unreachable provider must not hide the other providers' prices.
+      models = byok.get(provider.id)?.models ?? []
+    }
+    for (const model of models) add(provider.id, model)
+  }))
+  for (const record of prices.listModelPrices()) {
+    if (!entries.has(record.modelKey)) add(record.provider, record.model)
+  }
+  return [...entries.values()].sort((left, right) => priceRank(left) - priceRank(right)
+    || left.providerName.localeCompare(right.providerName) || left.model.localeCompare(right.model))
 }

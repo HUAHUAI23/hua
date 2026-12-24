@@ -8,7 +8,7 @@ import type { BasisRef } from '@hua/documents/types'
 import { uuidv7 } from '@hua/ids'
 import type { Position, Quote, RequestId, RunView, ScriptView } from '@hua/playbooks/types'
 import { locationLabel } from './BasisPath.tsx'
-import { mapPlaybookErrorKey } from './domain.ts'
+import { extractUnpricedModel, mapPlaybookErrorKey } from './domain.ts'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import type { PlaybooksActions } from './queries.ts'
 import styles from './playbooks.module.css'
@@ -41,6 +41,7 @@ export function WritingReview({ actions, sessionId, view, disabled, navigate, re
   const [result, setResult] = useState<RunView>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
+  const [unpriced, setUnpriced] = useState<string>()
   const [snapshot, setSnapshot] = useState<ChainSnapshot>()
   const [disconnected, setDisconnected] = useState(false)
   const [attempt, retry] = useState(0)
@@ -97,10 +98,14 @@ export function WritingReview({ actions, sessionId, view, disabled, navigate, re
     setOffer(undefined)
     setReceipt(undefined)
     setResult(undefined)
+    setUnpriced(undefined)
     try {
       await operation()
     } catch (cause) {
-      setError(t(mapPlaybookErrorKey(cause)))
+      // 缺价不锁定步骤：填好价格返回后可直接重新估价。
+      const model = extractUnpricedModel(cause)
+      if (model === undefined) setError(t(mapPlaybookErrorKey(cause)))
+      else setUnpriced(model)
     } finally {
       setBusy(false)
     }
@@ -123,6 +128,11 @@ export function WritingReview({ actions, sessionId, view, disabled, navigate, re
   return <>
     {error && <div role="alert">{error} <button type="button" className={styles.secondaryButton}
       onClick={() => { setError(undefined); reload() }}>{t('detailReload')}</button></div>}
+    {unpriced && <div role="alert">
+      {formatMessage(t('writingPriceMissing'), { model: unpriced.slice(unpriced.indexOf('/') + 1) })}
+      {' '}<button type="button" className={styles.secondaryButton}
+        onClick={() => { actions.openModelPrice(unpriced) }}>{t('writingPriceSettings')}</button>
+    </div>}
     {batch && <span className={styles.stateDesc}>{formatMessage(t('writingBatch'), { from: batch.from, to: batch.to })}</span>}
     {failure && <p role="status">{t(failure.status)} · {failure.errorCode}</p>}
     {run && !failure && <div role="status" className={styles.detailStatusBanner}>

@@ -69,4 +69,5 @@ Host 提供 `piAiProviders` 和 `credentials` 且 LLM 来源选定为 BYOK 时�
 
 - **价格优先级**：用户在本机 `hua_llm_model_prices` 表保存的价格优先于内置模型目录价格；内置目录中的零价格（如 `NO_COST`）视为未知，只有用户显式保存 `0` 才按免费计价。两处均无价格时抛出携带 `provider`、`model` 与 `modelKey` 的 `LlmModelPricingError('HUA_LLM_PRICE_UNAVAILABLE')`。
 - **上限解析**：输入上下文上限取 `LlmResolvedModelInfo.context.contextWindow`，输出上限取 `defaultMaxTokens` 或目录 `maxTokens`，再与调用方经校验的 `Config` 预算上限取较小值；缺少有效上限或上下文窗口不大于单次输出上限时抛出 `LlmModelPricingError('HUA_LLM_LIMITS_UNAVAILABLE')`。
-- **设置 Remote**：`connections` 命名空间同时提供 `listModelPrices`、`getModelPrice(provider, model)`、`saveModelPrice(input)` 与 `removeModelPrice(provider, model)`，支持 `CNY` 与 `USD` 币种读写及恢复内置价格。
+- **设置 Remote**：`connections` 命名空间同时提供 `listChatModelPrices`（各已注册提供方的全部对话模型及其价格来源，供设置页列表使用；价格未知的排在最前，其次是自己填写的，最后是内置价格）、`listModelPrices`、`getModelPrice(provider, model)`、`saveModelPrice(input)` 与 `removeModelPrice(provider, model)`，支持 `CNY` 与 `USD` 币种读写及恢复内置价格。
+- **同步估价的模型上限**：剧本工作台等同步估价依赖缓存的模型元数据。不在内置目录、也不属于 BYOK 连接的模型，若没有任何价格，报缺价（`HUA_LLM_PRICE_UNAVAILABLE`）；自己填过价的模型在保存价格、适配器注册或模型列表更新时于后台解析上限，只调用 `resolveModelInfo`，不调用 `listModels`。

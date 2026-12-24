@@ -150,6 +150,7 @@ function runtime(ctx: Context, config: ReturnType<typeof Config>) {
             : 'HUA_REF_INPUT_LIMIT'
           throw new ReferenceVideoError(code, {
             model: error.modelKey || input.model,
+            priceMissing: error.code === 'HUA_LLM_PRICE_UNAVAILABLE',
             cause: error,
           })
         }

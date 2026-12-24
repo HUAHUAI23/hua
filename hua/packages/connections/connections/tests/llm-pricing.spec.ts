@@ -1,12 +1,12 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime, { LlmAdapter, type LlmResolvedModelInfo, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import * as PiAi from '@deepseek-ai/dsh-llm-pi-ai'
 import { Config as DbConfig, HuaDatabase, openTestDatabase } from '@hua/db'
 import { newConnectionId } from '@hua/ids'
-import { describe, expect, it, onTestFinished } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as connections from '../src/index.ts'
 
 const DEFAULTS: connections.ChatModelLimitDefaults = {
@@ -361,5 +361,113 @@ describe('chat model pricing, persistence, limits, and Remote API', () => {
       maxInputTokens: 14_336,
       maxOutputTokens: 2_048,
     })
+  })
+})
+
+describe('settings price list', () => {
+  it('lists every registered chat model with its price source and keeps unlisted user prices removable', async () => {
+    const ctx = new Context()
+    const database = openTestDatabase()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    onTestFinished(() => { database.cleanup() })
+    ctx.provide('huaDb', database.database)
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(connections)
+    const local = new CustomAdapter((provider, model) => ({ provider, id: model, name: model }))
+    local.providerInfo = provider => ({ id: provider, name: 'Local provider' })
+    ctx.llm.registerAdapter(['local-provider'], local)
+    ctx.connections.saveModelPrice({ provider: 'gone', model: 'old-model', currency: 'CNY', input: 1, output: 2 })
+
+    const unknown = await connections.listChatModelPrices(ctx, ctx.connections, [])
+    expect(unknown.map(item => [item.providerName, item.modelKey, item.effective?.source])).toEqual([
+      ['Local provider', 'local-provider/custom-model', undefined],
+      ['gone', 'gone/old-model', 'user'],
+    ])
+
+    ctx.connections.saveModelPrice({ provider: 'local-provider', model: 'custom-model', currency: 'USD', input: 0, output: 0 })
+    const free = await connections.listChatModelPrices(ctx, ctx.connections, [])
+    expect(free.find(item => item.model === 'custom-model')?.effective).toMatchObject({ input: 0, source: 'user' })
+  })
+
+  it('orders models without a price first, then user-priced, then built-in', async () => {
+    const ctx = new Context()
+    const database = openTestDatabase()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    onTestFinished(() => { database.cleanup() })
+    ctx.provide('huaDb', database.database)
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(connections)
+    const adapter = new CustomAdapter((provider, model) => ({ provider, id: model, name: model }))
+    adapter.providerInfo = provider => ({ id: provider, name: provider === 'openai' ? 'Alpha' : 'Zeta' })
+    adapter.listModels = async provider => (provider === 'openai' ? ['gpt-4.1', 'gpt-4o'] : ['mine', 'unpriced'])
+      .map(id => ({ provider, id, name: id, inputModalities: ['text'] as const }))
+    ctx.llm.registerAdapter(['openai', 'zeta'], adapter)
+    ctx.connections.saveModelPrice({ provider: 'zeta', model: 'mine', currency: 'CNY', input: 1, output: 2 })
+    ctx.connections.saveModelPrice({ provider: 'openai', model: 'gpt-4o', currency: 'CNY', input: 1, output: 2 })
+
+    const entries = await connections.listChatModelPrices(ctx, ctx.connections, [])
+
+    expect(entries.map(item => [item.modelKey, item.effective?.source])).toEqual([
+      ['zeta/unpriced', undefined],
+      ['openai/gpt-4o', 'user'],
+      ['zeta/mine', 'user'],
+      ['openai/gpt-4.1', 'builtin'],
+    ])
+  })
+
+  it('reports a missing price on a cold model and resolves user-priced models without a prior call', async () => {
+    const database = openTestDatabase()
+    onTestFinished(() => { database.cleanup() })
+    const boot = async (huaDb: HuaDatabase) => {
+      const ctx = new Context()
+      onTestFinished(async () => { await ctx.fiber.dispose() })
+      ctx.provide('huaDb', huaDb)
+      await ctx.plugin(LlmRuntime)
+      await ctx.plugin(connections)
+      ctx.llm.registerAdapter(['local'], new CustomAdapter((provider, model) => ({
+        provider, id: model, name: model, context: { contextWindow: 32_000 }, defaultMaxTokens: 4_000,
+      })))
+      return ctx
+    }
+    const selection = { provider: 'local', model: 'custom-model' }
+    const first = await boot(database.database)
+    expect(() => connections.resolveChatModelRouteSync(first, selection, DEFAULTS))
+      .toThrow(expect.objectContaining({ code: 'HUA_LLM_PRICE_UNAVAILABLE' }))
+
+    first.connections.saveModelPrice({ ...selection, currency: 'CNY', input: 1, output: 2 })
+    await vi.waitFor(() => {
+      expect(connections.resolveChatModelRouteSync(first, selection, DEFAULTS).priceSource).toBe('user')
+    })
+
+    // A second handle on the same file stands for the next Host process.
+    const reopened = HuaDatabase.open({ ...DbConfig({}), path: database.path, backupDirectory: join(dirname(database.path), 'backups') })
+    onTestFinished(() => { reopened.close() })
+    const restarted = await boot(reopened)
+    await vi.waitFor(() => {
+      expect(connections.resolveChatModelRouteSync(restarted, selection, DEFAULTS).priceSource).toBe('user')
+    })
+  })
+
+  it('falls back to BYOK connection models when a provider catalog cannot be read', async () => {
+    const ctx = new Context()
+    const database = openTestDatabase()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    onTestFinished(() => { database.cleanup() })
+    ctx.provide('huaDb', database.database)
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(connections)
+    const id = newConnectionId()
+    const adapter = new CustomAdapter((provider, model) => ({ provider, id: model, name: model }))
+    adapter.listModels = async () => { throw new Error('catalog unavailable') }
+    ctx.llm.registerAdapter([`hua-${id}`], adapter)
+
+    const record: connections.ConnectionRecord = {
+      id, kind: 'llm', source: 'byok', upstream: 'My relay', format: 'openai-compatible',
+      baseUrl: 'https://relay.example/v1', secretRef: 'RELAY_KEY', models: ['relay-model'],
+      weight: 1, enabled: true, health: 'healthy', healthScore: 1,
+    }
+
+    const entries = await connections.listChatModelPrices(ctx, ctx.connections, [record])
+    expect(entries).toMatchObject([{ modelKey: `hua-${id}/relay-model`, model: 'relay-model' }])
   })
 })

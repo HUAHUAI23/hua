@@ -23,6 +23,8 @@ const MESSAGES: Readonly<Record<ChainErrorCode, string>> = {
   HUA_CHAIN_SESSION_LOG_FAILED: '会话日志写入失败，已停止本次模型调用。',
 }
 
+const PRICE_MISSING_MESSAGE = '缺少模型价格，无法估价。请用户在“设置 → 模型与连接”填写该模型的价格后重新估价，禁止按零元放行。'
+
 /**
  * 可穿透 agent-kit 审批门控的参数或前置校验错误，保持精确 HUA_CHAIN_* 错误码且不触发审批。
  */
@@ -43,13 +45,16 @@ export class ChainToolInputError extends ToolArgsError {
 
 /**
  * 按错误码返回可操作的受控文案，可选附带需要配置价格或检查能力的模型标识。
+ * 缺价文案以“缺少模型价格”开头并以“（模型：…）”结尾，对话卡片据此提供价格设置入口。
  * @param code - 链服务错误码。
  * @param model - 可选模型标识（如 `provider/model`）。
+ * @param priceMissing - 该模型没有任何可用价格。
  * @returns 面向模型与用户的安全提示。
  */
-export function chainErrorMessage(code: ChainErrorCode, model?: string): string {
+export function chainErrorMessage(code: ChainErrorCode, model?: string, priceMissing = false): string {
   const trimmed = model?.trim()
-  return trimmed ? `${MESSAGES[code]}（模型：${trimmed}）` : MESSAGES[code]
+  const message = priceMissing && trimmed ? PRICE_MISSING_MESSAGE : MESSAGES[code]
+  return trimmed ? `${message}（模型：${trimmed}）` : message
 }
 
 /**
@@ -70,7 +75,7 @@ export function toChainToolError(error: unknown, passthroughInput = false): Harn
   if (error instanceof ChainToolInputError) return error
   if (error instanceof ToolArgsError) return error
   if (error instanceof ChainError) {
-    const message = chainErrorMessage(error.code, error.model)
+    const message = chainErrorMessage(error.code, error.model, error.priceMissing)
     return passthroughInput
       ? new ChainToolInputError(error.code, message, {
         cause: error,

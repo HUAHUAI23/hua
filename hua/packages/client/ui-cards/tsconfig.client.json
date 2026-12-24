@@ -23,6 +23,7 @@
     { "path": "../ui-layout" },
     { "path": "../ui-media" },
     { "path": "../ui-playbooks" },
+    { "path": "../ui-settings-models" },
     { "path": "../../../../packages/util/brand" },
     { "path": "../../../../packages/client/ui-layout" },
     { "path": "../../../../packages/client/ui-renderer" },

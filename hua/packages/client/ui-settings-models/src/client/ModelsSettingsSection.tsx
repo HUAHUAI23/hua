@@ -10,6 +10,8 @@ import type {
 import type { ModelInfo } from '@hua/generation/types'
 import { ConnectionFormModal } from './ConnectionFormModal.tsx'
 import { DeleteConnectionDialog } from './DeleteConnectionDialog.tsx'
+import { ModelPricesSection, type ModelPriceActions } from './ModelPricesSection.tsx'
+import type { PriceFocus } from './price-focus.ts'
 import {
   CONNECTION_KINDS,
   buildCatalogEntries,
@@ -38,7 +40,7 @@ import type { ModelsSettingsLocaleKey } from './locales.ts'
 import styles from './settings-models.module.css'
 
 /** Host remote operations consumed by {@link ModelsSettingsSection}. */
-export interface ModelsSettingsActions {
+export interface ModelsSettingsActions extends ModelPriceActions {
   readonly listModels: () => Promise<readonly ModelInfo[]>
   readonly listConnections: () => Promise<readonly ConnectionSettingsView[]>
   readonly upsertConnection: (input: ConnectionUpsertPayload) => Promise<ConnectionSettingsView>
@@ -53,6 +55,7 @@ export interface ModelsSettingsActions {
 export interface ModelsSettingsSectionProps {
   readonly actions: ModelsSettingsActions
   readonly t: (key: ModelsSettingsLocaleKey) => string
+  readonly priceFocus: PriceFocus
 }
 
 type LoadPhase = 'loading' | 'ready' | 'error'
@@ -97,7 +100,7 @@ function filterTabLabelKey(filter: CapabilityFilter): ModelsSettingsLocaleKey {
 }
 
 /** Render the registered model catalog and BYOK connection management UI. */
-export function ModelsSettingsSection({ actions, t }: ModelsSettingsSectionProps) {
+export function ModelsSettingsSection({ actions, priceFocus, t }: ModelsSettingsSectionProps) {
   const [phase, setPhase] = useState<LoadPhase>('loading')
   const [models, setModels] = useState<readonly ModelInfo[]>([])
   const [connections, setConnections] = useState<readonly ConnectionSettingsView[]>([])
@@ -633,6 +636,14 @@ export function ModelsSettingsSection({ actions, t }: ModelsSettingsSectionProps
               </ul>
             )}
           </section>
+
+          <ModelPricesSection
+            actions={actions}
+            focus={priceFocus}
+            revision={JSON.stringify([sources.llm, connections.filter(item => item.kind === 'llm')
+              .map(item => [item.id, item.enabled, item.upstream, item.models])])}
+            t={t}
+          />
 
           <section className={styles.section} aria-labelledby="hua-catalog-heading">
             <div className={styles.sectionHeader}>

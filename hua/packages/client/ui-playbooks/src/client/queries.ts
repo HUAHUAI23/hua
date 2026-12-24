@@ -75,6 +75,8 @@ export interface PlaybooksActions {
   draftHistory(id: DocumentId): Promise<readonly DocumentVersionMeta[]>
   restoreDraft(id: DocumentId, version: number, expectedVersion: number): Promise<void>
   estimate(step: Step): Promise<Quote>
+  /** 打开缺价模型的价格设置。 */
+  openModelPrice: (modelKey: string) => void
   run(step: Step, quoteId: Quote['id'], requestId: RequestId): Promise<RunView>
   cancel(runId: RunId): Promise<RunView>
   reconcile(runId: RunId): Promise<RunView>

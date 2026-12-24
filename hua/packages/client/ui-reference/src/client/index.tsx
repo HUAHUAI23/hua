@@ -16,6 +16,7 @@ import { IconBrowseOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import { createPanelActions } from './actions.ts'
+import type {} from '@hua/ui-settings-models/client'
 import { ReferencePanel } from './panel.tsx'
 import { useState } from 'react'
 import { en, zh } from './locales.ts'
@@ -27,7 +28,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 }
 
 type Actions = { open?: (id: string) => void; cancel: (jobId: string) => Promise<'requested' | 'already-finished'> }
-type Props = ToolCallViewProps & PropsLocale<'huaReference'> & InjectFace<Actions>
+type Props = ToolCallViewProps & PropsLocale<'huaReference'> & InjectFace<Actions & { openModelPrice: (modelKey: string) => void }>
 type Copy = Pick<Props, 't'>
 
 // 移植 mina ReferencePanel 的分秒显示，先按十分之一秒取整，避免进位后显示 0:60。
@@ -116,7 +117,22 @@ function Body({ data, cancel, open, t }: Copy & Actions & { data: CardData }) {
  * @returns 未识别或失败时保留通用工具行。
  */
 export function Card(props: Props) {
-  if (props.phase !== 'result' || props.block.isError) return props.fallback
+  if (props.phase !== 'result') return props.fallback
+  if (props.block.isError) {
+    // 缺价文案以“缺少模型价格”开头并以“（模型：…）”结尾。
+    if (props.block.error?.code !== 'HUA_REF_APPROVAL_REQUIRED') return props.fallback
+    const text = props.block.content.map(part => part.type === 'text' ? part.text : '').join('\n')
+    const model = /缺少模型价格[\s\S]*?（模型：([^（）\n]+)）/.exec(text)?.[1]
+    return model === undefined ? props.fallback : <>
+      {props.fallback}
+      <section className={css.card}>
+        <p role="status">{props.t('priceMissingAgent', { model: model.slice(model.indexOf('/') + 1) })}</p>
+        <div className={css.row}>
+          <button type="button" onClick={() => { props.openModelPrice(model) }}>{props.t('priceSettings')}</button>
+        </div>
+      </section>
+    </>
+  }
   const result = card.safeParse(props.block.meta)
   if (!result.success || result.data.tool !== props.toolName) return props.fallback
   return <Body key={props.callId} data={result.data} t={props.t} cancel={props.cancel} {...props.open && { open: props.open }} />
@@ -151,6 +167,7 @@ export async function apply(ctx: Context) {
           Object.assign(target, { session: sessionId, id })
           ctx.layout.selectPanel(panel)
         },
+        openModelPrice(modelKey: string) { ctx.emit('hua/models/open-price', modelKey) },
         async cancel(jobId: string) {
           const result = await ctx.jobs.kill(sessionId, brandString<JobId>(jobId))
           if (!result.ok) throw new Error(result.error.message)

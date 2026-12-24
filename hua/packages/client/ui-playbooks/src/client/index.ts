@@ -1,5 +1,6 @@
 /** Client plugin registering the Hua Playbooks workbench main panel, sidebar entry, and retained conversation slot. */
 import type {} from '@hua/chains/remote'
+import type {} from '@hua/ui-settings-models/client'
 import { IconListPenOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@hua/canvas-yjs/remote'
@@ -160,6 +161,7 @@ function unwrap<T>(result: RemoteResult<T>): T {
   if (!result.ok) {
     const error = new Error(result.error.message) as Error & { code?: string }
     if (typeof result.error.code === 'string') error.code = result.error.code
+    Object.assign(error, { details: result.error.details })
     throw error
   }
   return result.value
@@ -245,6 +247,7 @@ function registerPlaybooks(ctx: Context): void {
       ctx.emit('hua/documents/client-updated', { documentId: id, version: restored.version })
     },
     estimate: step => ctx.remote.playbooks.estimate(step).then(unwrap),
+    openModelPrice: modelKey => { ctx.emit('hua/models/open-price', modelKey) },
     run: (step, quoteId, requestId) => ctx.remote.playbooks.run(step, quoteId, requestId).then(unwrap),
     cancel: id => ctx.remote.playbooks.cancel(id).then(unwrap),
     reconcile: id => ctx.remote.playbooks.reconcile(id).then(unwrap),

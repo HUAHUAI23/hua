@@ -292,7 +292,9 @@ export function apply(ctx: ClientContext): void {
         },
         inject: shellInjected,
       }, SettingsRoot)
-      return () => { disposeCommand(); disposeSlot() }
+      // Features link to their own settings page without reaching into the shell's store.
+      const disposeOpenSection = ctx.on('settings/open-section', (id) => { shellInstance.actions.openSection(id) })
+      return () => { disposeOpenSection(); disposeCommand(); disposeSlot() }
     }))
 
   ctx.slots.inject('settings.trigger', () =>
