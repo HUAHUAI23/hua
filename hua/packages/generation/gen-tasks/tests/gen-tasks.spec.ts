@@ -26,7 +26,7 @@ import {
   type ProviderPoll,
   type ProviderStart,
 } from '@hua/provider-callers'
-import type { ConnectionRoute, ValidatedGeneration } from '@hua/generation'
+import type { ConnectionRoute, CostEstimate, ValidatedGeneration } from '@hua/generation'
 import { replaySeedreamResponse, seedreamRecordings } from '../../../provider-callers/provider-callers/tests/fixtures/volcengine-ark-seedream.ts'
 import { GEN_TASK_MIGRATIONS } from '../src/schema.ts'
 import * as genTasksPlugin from '../src/index.ts'
@@ -166,6 +166,71 @@ describe('@hua/gen-tasks', () => {
       await vi.waitFor(() => { expect(service.get(id)?.errorCode).toBe('HUA_TASK_APPROVAL_REQUIRED') })
       expect(submit).not.toHaveBeenCalled()
     } finally { service.dispose() }
+  })
+
+  describe('cloud quotes', () => {
+    const quote: CostEstimate = {
+      currency: 'HUA_CREDIT', amount: 25, metrics: { images: 1 }, spec: { size: '2K' },
+      cloud: { accountId: 'account-1', environment: 'https://api.example.test', priceVersion: '3', expiresAt: 60_000 },
+    }
+    async function cloudFixture() {
+      const { deps, service: base } = await fixture()
+      base.dispose()
+      const submit = vi.fn<GenTaskDependencies['submit']>().mockResolvedValue({ status: 'running', providerTaskId: 'accepted' })
+      const estimate = vi.fn(deps.estimate)
+      const route = { cloudAccountId: 'account-1', cloudEnvironment: 'https://api.example.test' }
+      const clock = { now: 1_000 }
+      const cloud = { ...binding, source: 'cloud' as const }
+      const dependencies: GenTaskDependencies = {
+        ...deps, submit, estimate, now: () => clock.now, selectConnection: () => cloud, listConnections: () => [cloud],
+        resolveRoute: async (...args) => ({ ...await deps.resolveRoute(...args), ...route }),
+      }
+      const open = () => {
+        const service = new GenTasksService(dependencies)
+        const closeDatabase = cleanup
+        cleanup = async () => { service.dispose(); await closeDatabase?.() }
+        return service
+      }
+      return { open, submit, estimate, route, clock, input: { ...agentInput('owner'), source: 'cloud' as const } }
+    }
+
+    it('persists the approved price terms and submits with them instead of a local estimate', async () => {
+      const { open, submit, estimate, input } = await cloudFixture()
+      const service = open()
+      const approvalDigest = genTasksPlugin.taskApprovalDigest(input.draft, validate(input.draft), quote, 'cloud')
+      const { id } = service.create({ ...input, quote, approvalDigest })
+      await vi.waitFor(() => { expect(service.get(id)?.status).toBe('running') })
+      expect(service.get(id)?.estimate).toEqual(quote)
+      expect(submit).toHaveBeenCalledOnce()
+      expect(estimate).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['no quote', {}],
+      ['an expired quote', { quote: { ...quote, cloud: { ...quote.cloud!, expiresAt: 1_000 } } }],
+      ['a reference price', { quote: { currency: 'USD', amount: 1, metrics: {} } }],
+      ['a quote for BYOK', { source: 'byok' as const, quote }],
+    ])('creates nothing with %s', async (_scenario, change) => {
+      const { open, input } = await cloudFixture()
+      const service = open()
+      expect(() => service.create({ ...input, ...change })).toThrow('HUA_TASK_APPROVAL_REQUIRED')
+      expect(service.list()).toHaveLength(0)
+    })
+
+    it.each(['account', 'environment', 'expiry'])('stops a queued task after restart when the %s no longer matches', async change => {
+      const { open, submit, route, clock, input } = await cloudFixture()
+      const before = open()
+      const { id } = before.create({ ...input, quote })
+      before.dispose()
+      if (change === 'account') route.cloudAccountId = 'account-2'
+      if (change === 'environment') route.cloudEnvironment = 'https://other.example.test'
+      if (change === 'expiry') clock.now = 60_000
+      const recovered = open()
+      await vi.waitFor(() => {
+        expect(recovered.get(id)).toMatchObject({ status: 'failed', errorCode: 'HUA_TASK_APPROVAL_REQUIRED' })
+      })
+      expect(submit).not.toHaveBeenCalled()
+    })
   })
 
   function withJobs(deps: GenTaskDependencies) {

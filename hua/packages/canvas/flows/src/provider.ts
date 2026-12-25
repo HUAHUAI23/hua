@@ -6,14 +6,14 @@ import type {} from '@hua/canvas-yjs'
 import type {} from '@hua/connections'
 import { TaskOriginSchema } from '@hua/contracts'
 import { GenTaskError, type GenTask } from '@hua/gen-tasks'
-import type { MediaInput } from '@hua/generation'
+import { quoteExpired, quoteTerms, type CostEstimate, type MediaInput } from '@hua/generation'
 import type { CanvasId, GenTaskId, NodeId } from '@hua/ids'
-import { FlowError, type FlowRunId, type FlowRunView, type Flows, type NodeApproval, type NodeRunState, type NodeTaskInput } from './contract.ts'
+import { FlowError, type FlowErrorCode, type FlowRunId, type FlowRunView, type Flows, type NodeApproval, type NodeRunState, type NodeTaskInput } from './contract.ts'
 import { checkSelection, effectiveOutput, planNodeMediaInputs } from './media.ts'
 import { dependencyLookup } from './dependencies.ts'
 import { trackFreshness } from './freshness.ts'
 import { planGroup } from './graph.ts'
-import { FlowStore } from './store.ts'
+import { FlowStore, type ReservedEstimate } from './store.ts'
 
 function taskOrigin(canvasId: CanvasId, nodeId: NodeId, origin: CanvasOrigin) {
   // TSK accepts only identifiable people and Agent calls as billing initiators.
@@ -81,14 +81,35 @@ function approvedInput(ctx: Context, snapshot: CanvasSnapshot, nodeId: NodeId, a
     const current = planTaskInput(ctx, snapshot, nodeId, frame)
     if (typeof current === 'function' || !isDeepStrictEqual(current, input)) throw new FlowError('HUA_FLOW_INPUT_CHANGED')
     const validated = ctx.generation.validate(current.request.draft)
-    if (!isDeepStrictEqual(validated.config, config) || !isDeepStrictEqual(ctx.generation.estimate(validated), estimate)) {
-      throw new FlowError('HUA_FLOW_INPUT_CHANGED')
-    }
-    return current
+    const cloud = current.request.source === 'cloud'
+    const priced = cloud ? estimate.cloud && !quoteExpired(estimate) : isDeepStrictEqual(ctx.generation.estimate(validated), estimate)
+    if (!isDeepStrictEqual(validated.config, config) || !priced) throw new FlowError('HUA_FLOW_INPUT_CHANGED')
+    return cloud ? { ...current, request: { ...current.request, quote: estimate } } : current
   } catch (cause) {
     if (cause instanceof FlowError && cause.code === 'HUA_FLOW_INPUT_CHANGED') throw cause
     throw new FlowError('HUA_FLOW_INPUT_CHANGED', { cause })
   }
+}
+
+// The approval's quote has usually lapsed by the time a flow member runs. Quote again without submitting or falling back to BYOK.
+function withCloudQuote(ctx: Context, origin: CanvasOrigin, input: PlannedInput): PlannedInput {
+  if (origin.author !== 'agent') return input
+  const quoted = async (ready: NodeTaskInput, signal: AbortSignal): Promise<NodeTaskInput> => {
+    if (ready.request.source !== 'cloud') return ready
+    try {
+      const quote = await ctx.generation.quote(ctx.generation.validate(ready.request.draft), 'cloud', signal)
+      return { ...ready, request: { ...ready.request, quote } }
+    } catch (cause) {
+      throw new FlowError('HUA_FLOW_TASK_FAILED', { cause })
+    }
+  }
+  if (typeof input === 'function') return async signal => quoted(await input(signal), signal)
+  return input.request.source === 'cloud' && !input.request.quote ? signal => quoted(input, signal) : input
+}
+
+function withinReservation(reserved: ReservedEstimate, estimate: CostEstimate): boolean {
+  return estimate.currency.trim() === reserved.currency && estimate.amount <= reserved.amount
+    && isDeepStrictEqual(quoteTerms(estimate).cloud, reserved.cloud)
 }
 
 /**
@@ -149,7 +170,7 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
   function submit(run: FlowRunView, nodeId: NodeId, initial?: PlannedInput): void {
     let input: PlannedInput
     try {
-      input = initial ?? resolveNodeTaskInput(ctx, ctx.canvas.read(run.canvasId), nodeId)
+      input = initial ?? withCloudQuote(ctx, run.origin, resolveNodeTaskInput(ctx, ctx.canvas.read(run.canvasId), nodeId))
     } catch (error) {
       finish(run, nodeId, 'failed', error instanceof FlowError ? error.code : 'HUA_FLOW_TASK_FAILED')
       return
@@ -165,15 +186,17 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
     const key = `${run.id}:${nodeId}`
     const controller = new AbortController()
     deriving.set(key, controller)
-    void input(controller.signal).then(complete, () => { complete() }).catch((error: unknown) => {
-      ctx.logger.error('Failed to commit continuation state', run.id, nodeId, error)
+    void input(controller.signal).then(complete, (error: unknown) => {
+      complete(undefined, error instanceof FlowError && error.code === 'HUA_FLOW_TASK_FAILED' ? error.code : 'HUA_FLOW_TAIL_FRAME_FAILED')
+    }).catch((error: unknown) => {
+      ctx.logger.error('Failed to commit prepared input', run.id, nodeId, error)
     })
 
-    function complete(ready?: NodeTaskInput): void {
+    function complete(ready: NodeTaskInput | undefined, failure: FlowErrorCode = 'HUA_FLOW_TAIL_FRAME_FAILED'): void {
       if (controller.signal.aborted || cancelling.has(run.id)) return
       deriving.delete(key)
       if (ready) createTask(run, nodeId, ready, false)
-      else finish(run, nodeId, 'failed', 'HUA_FLOW_TAIL_FRAME_FAILED')
+      else finish(run, nodeId, 'failed', failure)
       pump(run.id)
     }
   }
@@ -183,8 +206,8 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
     let task: GenTask
     try {
       if (reserved) {
-        const estimate = ctx.generation.estimate(ctx.generation.validate(input.request.draft))
-        if (estimate.currency.trim() !== reserved.currency || estimate.amount > reserved.amount) {
+        const estimate = input.request.quote ?? ctx.generation.estimate(ctx.generation.validate(input.request.draft))
+        if (!withinReservation(reserved, estimate)) {
           finish(run, nodeId, 'failed', 'HUA_FLOW_INPUT_CHANGED')
           return
         }
@@ -275,10 +298,11 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
         let input = prepared ? approvedInput(ctx, snapshot, nodeId, prepared) : resolveNodeTaskInput(ctx, snapshot, nodeId)
         if (typeof approval === 'function') {
           if (typeof input === 'function') throw new FlowError('HUA_FLOW_TARGET_INVALID')
-          const approvalDigest = approval(input.request)
-          if (!approvalDigest) throw new FlowError('HUA_FLOW_TARGET_INVALID')
-          input = { ...input, request: { ...input.request, approvalDigest } }
+          const authorization = approval(input.request)
+          if (!authorization?.approvalDigest) throw new FlowError('HUA_FLOW_TARGET_INVALID')
+          input = { ...input, request: { ...input.request, ...authorization } }
         }
+        input = withCloudQuote(ctx, origin, input)
         prepared?.signal.throwIfAborted()
         const id = store.start(canvasId, origin, target, flow)
         submit(store.status(id), nodeId, input)

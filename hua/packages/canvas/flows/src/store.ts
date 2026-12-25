@@ -13,7 +13,13 @@ import {
 import { dependenciesSchema, type Dependencies } from './dependencies.ts'
 import type { FlowMember } from './graph.ts'
 
-const estimateSchema = z.object({ amount: z.number().nonnegative(), currency: z.string().trim().min(1) })
+// The quote's expiry is not reserved. A deferred member is quoted again before submission.
+const estimateSchema = z.object({
+  amount: z.number().nonnegative(), currency: z.string().trim().min(1),
+  cloud: z.object({ accountId: z.string().min(1), environment: z.string().min(1), priceVersion: z.string().min(1) }).optional(),
+})
+/** Budget and cloud price terms reserved for one member. */
+export type ReservedEstimate = z.infer<typeof estimateSchema>
 
 /** 只统计尚未移交 TSK 的成员。排队取消、上游失败导致跳过和终态都随状态事务释放。 */
 export function readFlowReservations(db: SqliteSession, sessionId: string) {

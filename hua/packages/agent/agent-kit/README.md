@@ -2,7 +2,7 @@
 
 Host 插件提供 Hua 工具声明与元数据查询。注册工具和查询元数据只需声明 `inject: ['huaTools']`，用 `ctx.huaTools.register(defineHuaTool({ ...definition, hua }))` 注册。返回的 disposer 和插件卸载都会同时移除工具与元数据。按 Agent 注册时，从 `agent.ctx.get('huaTools')` 取得注册表再调用 `register`。若调用方隔离了 `tools` 且未提供该服务，注册会报错。
 
-`hua` 声明 `sideEffect`（read、draft、spend）、`kind`（instant、job）、可选的 `requires` 与 `produces`。spend 必须提供 `estimate(args, exec)` 与 `approvalDetails(args, exec)`，两者的参数都会按工具的 parameters 校验。详情回调返回审批显示所需的目标、模型和额度来源，且应从估价使用的输入中解析。输出渲染器可用 `huaToolText(summary)` 只返回公开摘要，卡片字段单独放在 presentationMeta 中。
+`hua` 声明 `sideEffect`（read、draft、spend）、`kind`（instant、job）、可选的 `requires` 与 `produces`。spend 必须提供 `estimate(args, exec)` 与 `approvalDetails(args, exec)`，两者的参数都会按工具的 parameters 校验。详情回调返回审批显示所需的目标、模型、规格和额度来源，且应从估价使用的输入中解析。输出渲染器可用 `huaToolText(summary)` 只返回公开摘要，卡片字段单独放在 presentationMeta 中。
 
 `ctx.huaTools.get(name, agent)` 和 `list(agent)` 读取 Harness 当前根注册表中对该 Agent 可见的入口，省略 Agent 时读取全局入口。门控检查执行链捕获的定义。环境包装器未复制 `hua` 时，查询和审批均沿 `origin` 链读取元数据，列表保留包装后的工具名。
 

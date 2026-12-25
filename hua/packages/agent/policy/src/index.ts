@@ -9,7 +9,7 @@ import Schema from '@deepseek-ai/schemastery'
 import type { ApprovalOutcome, ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
 import type { HuaSpendPolicy } from '@hua/agent-kit'
 import { readFlowReservations } from '@hua/flows'
-import type { CostEstimate } from '@hua/generation'
+import { quoteStillValid, type CostEstimate } from '@hua/generation'
 import { pendingTaskCosts, type UsageSummary } from '@hua/usage'
 import { Big } from 'big.js'
 
@@ -22,6 +22,7 @@ export const Config = Schema.object({
     Schema.object({
       USD: Schema.number().min(0).max(Number.MAX_SAFE_INTEGER).step(0.000001),
       CNY: Schema.number().min(0).max(Number.MAX_SAFE_INTEGER).step(0.000001),
+      HUA_CREDIT: Schema.number().min(0).max(Number.MAX_SAFE_INTEGER).step(1),
     }),
   ]).default(10).volatile(),
 })
@@ -53,6 +54,13 @@ export interface HuaApprovalSessionSpent {
   readonly currency: string
 }
 
+/** 云端报价的价格条件。账号和环境只用于 Host 核对，不写入会话。 */
+export interface HuaApprovalQuote {
+  readonly priceVersion: string
+  /** Unix 毫秒。此后须重新估价并确认。 */
+  readonly expiresAt: number
+}
+
 interface SpendEvaluation {
   readonly decision: SpendDecision
   readonly sessionSpent: HuaApprovalSessionSpent
@@ -63,7 +71,7 @@ function resolveCurrencyBudget(config: Config, currency: string): number {
   let budget: number | undefined
   if (typeof configured === 'number') {
     budget = configured
-  } else if (currency === 'USD' || currency === 'CNY') {
+  } else if (currency === 'USD' || currency === 'CNY' || currency === 'HUA_CREDIT') {
     budget = configured[currency]
   }
   if (typeof budget !== 'number' || !Number.isFinite(budget) || budget < 0) {
@@ -159,7 +167,11 @@ declare module '@deepseek-ai/dsh-session/types' {
       action: string
       target?: string
       model?: string
-      estimate: CostEstimate
+      /** Submitted parameters that decide the price, such as `resolution`. */
+      spec?: Readonly<Record<string, string>>
+      estimate: Pick<CostEstimate, 'currency' | 'amount' | 'metrics'>
+      /** Present for cloud quotes. */
+      quote?: HuaApprovalQuote
       sessionSpent?: HuaApprovalSessionSpent
       quotaSource: 'byok' | 'cloud'
       budgetDecision: SpendDecision['kind']
@@ -297,12 +309,15 @@ export function apply(ctx: Context, config: Config): void {
       }
 
       const { decision, sessionSpent } = initialEvaluation
+      const { currency, amount, metrics, cloud } = estimate
       const fields = {
         callId: exec.callId,
         action: exec.name,
         ...details.target ? { target: details.target } : {},
         ...details.model ? { model: details.model } : {},
-        estimate,
+        ...details.spec ? { spec: details.spec } : {},
+        estimate: { currency, amount, metrics },
+        ...cloud ? { quote: { priceVersion: cloud.priceVersion, expiresAt: cloud.expiresAt } } : {},
         sessionSpent,
         quotaSource: details.quotaSource,
         budgetDecision: decision.kind,
@@ -322,9 +337,10 @@ export function apply(ctx: Context, config: Config): void {
       agent.session.append('hua/approval', { ...fields, stage: 'request' }, { ignorable: true })
       const target = fields.target ? `，目标 ${fields.target}` : ''
       const model = fields.model ? `，模型 ${fields.model}` : ''
+      const spec = fields.spec ? `，规格 ${Object.entries(fields.spec).map(([key, value]) => `${key}=${value}`).join('、')}` : ''
       const estimateText = `${new Big(estimate.amount).toFixed()} ${sessionSpent.currency}`
       const spentText = `${new Big(sessionSpent.amount).toFixed()} ${sessionSpent.currency}`
-      const reason = `${exec.name}${target}${model}，估算 ${estimateText}，本会话已用 ${spentText}，额度来源：${details.quotaSource}。`
+      const reason = `${exec.name}${target}${model}${spec}，估算 ${estimateText}，本会话已用 ${spentText}，额度来源：${details.quotaSource}。`
       const approvalRequest: ApprovalRequest = {
         agent,
         toolName: exec.name,
@@ -380,7 +396,7 @@ export function apply(ctx: Context, config: Config): void {
         agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: outcome }, { ignorable: true })
         return false
       }
-      if (!isDeepStrictEqual(finalEstimate, estimate) || !isDeepStrictEqual(finalDetails, details)) {
+      if (!quoteStillValid(estimate, finalEstimate) || !isDeepStrictEqual(finalDetails, details)) {
         agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: outcome }, { ignorable: true })
         return false
       }

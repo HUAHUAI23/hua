@@ -2,14 +2,14 @@ import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { openAIImageSpec } from '@hua/generation-openai-images'
 import { volcengineSeedance20Spec } from '@hua/model-catalog'
-import { assert, expect, it, vi } from 'vitest'
+import { assert, expect, it, onTestFinished, vi } from 'vitest'
 import { Playback, replay } from '../../../../evals/run.ts'
-import { host, route } from '../../presets/tests/host.ts'
+import { host, route, useCloudQuotes } from '../../presets/tests/host.ts'
 
 const person = { author: 'person', clientId: 'canvas' } as const
 
 async function setup(budget = 1, video = false) {
-  const env = await host({ sessionBudget: { USD: budget, CNY: video ? 5 : 0 } })
+  const env = await host({ sessionBudget: { USD: budget, CNY: video ? 5 : 0, HUA_CREDIT: 100 } })
   const { ctx, open } = env
   const agent = await open('flow')
   const { id } = ctx.canvas.create({ title: '分镜' })
@@ -148,4 +148,64 @@ it('forwards explicit cancellation once and leaves a detached flow running on ow
   jobs[0]!.cancel('owner disposed')
   await expect(jobs[0]!.done).resolves.toMatchObject({ status: 'failed' })
   expect(ctx.flows.nodeState(id, b)).toBeUndefined()
+})
+
+it('approves one cloud total with merged specifications and submits each member with its own quote', async () => {
+  const { ctx, id, a, b, groupId, create, run, invoke } = await setup()
+  ctx.canvas.apply(id, [{ op: 'update_node', nodeId: b, patch: { nodeType: 'image_generation', params: { quality: 'low' } } }], person)
+  useCloudQuotes(ctx)
+  const request = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  expect(await invoke({ groupId })).toMatchObject({ isError: false, meta: { estimate: { amount: 50, currency: 'HUA_CREDIT' } } })
+  expect(request.mock.calls[0]?.[0].reason).toMatch(/规格 size=1024x1024、quality=medium、low，估算 50 HUA_CREDIT，.*额度来源：cloud/)
+  expect(run).toHaveBeenCalledOnce()
+  await vi.waitFor(() => { expect(create).toHaveBeenCalledTimes(2) })
+  expect(create.mock.calls.map(([input]) => [input.origin.nodeId, input.quote?.spec?.quality])).toEqual([[a, 'medium'], [b, 'low']])
+})
+
+it.each(['account', 'price version', 'expiry', 'canvas'])('requires a new cloud approval when the %s changes', async change => {
+  const { ctx, id, a, groupId, create, run, invoke } = await setup()
+  const { terms, quoter } = useCloudQuotes(ctx)
+  const request = vi.spyOn(ctx.approval, 'request').mockImplementation(async () => {
+    if (change === 'account') terms.accountId = 'account-2'
+    if (change === 'price version') terms.priceVersion = '4'
+    if (change === 'expiry') {
+      const later = Date.now() + terms.validMs
+      const now = vi.spyOn(Date, 'now').mockImplementation(() => later)
+      onTestFinished(() => { now.mockRestore() })
+    }
+    // Two members are priced when requesting approval, two after it and two before submission.
+    if (change === 'canvas') {
+      const price = quoter.getMockImplementation()!
+      quoter.mockImplementation(async (...args) => {
+        if (quoter.mock.calls.length === 6) {
+          ctx.canvas.apply(id, [{ op: 'update_node', nodeId: a, patch: { nodeType: 'image_generation', prompt: '询价途中修改' } }], person)
+        }
+        return price(...args)
+      })
+    }
+    return 'allowed-once'
+  })
+  expect(await invoke({ groupId })).toMatchObject({ error: { info: { code: 'HUA_SPEND_NOT_APPROVED' } } })
+  expect(request).toHaveBeenCalledOnce()
+  if (change === 'canvas') expect(quoter).toHaveBeenCalledTimes(6)
+  expect(run).not.toHaveBeenCalled()
+  expect(create).not.toHaveBeenCalled()
+})
+
+it('rejects a group whose account changes between member quotes', async () => {
+  const { ctx, groupId, run, invoke } = await setup()
+  const { terms, quoter } = useCloudQuotes(ctx)
+  const price = quoter.getMockImplementation()!
+  quoter.mockImplementationOnce(async (...args) => {
+    const quote = await price(...args)
+    terms.accountId = 'account-2'
+    return { ...quote, cloud: { ...quote.cloud!, accountId: 'account-1' } }
+  }).mockImplementationOnce(async (...args) => {
+    await Promise.resolve()
+    return price(...args)
+  })
+  const request = vi.spyOn(ctx.approval, 'request')
+  expect(await invoke({ groupId })).toMatchObject({ error: { info: { code: 'HUA_FLOW_ESTIMATE_MIXED' } } })
+  expect(request).not.toHaveBeenCalled()
+  expect(run).not.toHaveBeenCalled()
 })

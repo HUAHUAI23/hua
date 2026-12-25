@@ -7,6 +7,7 @@ import { ModelKeySchema, ScriptIdSchema, type CanvasNode, type NodeMediaView } f
 import { openTestDatabase } from '@hua/db'
 import { Config as factsConfig, HuaFactsService } from '@hua/facts'
 import { GenTaskError, type GenTask, type GenTasks } from '@hua/gen-tasks'
+import type { CostEstimate } from '@hua/generation'
 import { newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId, uuidv7, type GenTaskId, type NodeId } from '@hua/ids'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as flows from '../src/index.ts'
@@ -924,4 +925,71 @@ it('publishes downstream changes when recovery settles an upstream retry before 
   await ctx.plugin(flows)
   expect(events.map(event => event.id)).toEqual([retry.id, group.id])
   expect(events[1]?.nodes[1]).toMatchObject({ nodeId: id('B'), stale: true })
+})
+
+async function setupCloudGroup(members: readonly string[], edges: readonly (readonly [string, string])[]) {
+  const fixture = await setupGroup(members, edges)
+  const { ctx, canvasId, groupId, id } = fixture
+  const terms = { accountId: 'account-1', environment: 'https://api.example.test', priceVersion: '3' }
+  const price = (expiresAt: number, amount = 25): CostEstimate => ({
+    currency: 'HUA_CREDIT', amount, metrics: {}, cloud: { ...terms, expiresAt },
+  })
+  const quote = vi.fn<typeof ctx.generation.quote>(async () => price(Date.now() + 60_000))
+  const spec = ctx.generation.spec.bind(ctx.generation)
+  ctx.set('generation', { spec, validate: (draft: unknown) => draft, quote } as never)
+  vi.spyOn(ctx.connections, 'resolveSource').mockReturnValue('cloud')
+  const agent = { author: 'agent', sessionId: 'session', callId: 'call' } as const
+  const run = () => ctx.flows.run(canvasId, { groupId }, agent, { estimates: new Map(members.map(label => [id(label), price(1)])) })
+  return { ...fixture, terms, price, quote, run }
+}
+
+it('quotes every cloud member again when it becomes ready and submits it with the new expiry', async () => {
+  const { ctx, create, quote, run, succeed, submitted } = await setupCloudGroup(['A', 'B'], [['A', 'B']])
+  const { id } = run()
+  expect(create).not.toHaveBeenCalled()
+  await vi.waitFor(() => { expect(submitted()).toEqual(['A']) })
+  expect(quote).toHaveBeenCalledOnce()
+  succeed('A')
+  await vi.waitFor(() => { expect(submitted()).toEqual(['A', 'B']) })
+  expect(quote).toHaveBeenCalledTimes(2)
+  for (const [request] of create.mock.calls) {
+    expect(request).toMatchObject({ source: 'cloud', quote: { amount: 25, cloud: { priceVersion: '3' } } })
+    expect(request.quote?.cloud?.expiresAt).toBeGreaterThan(Date.now())
+  }
+  succeed('B')
+  expect(ctx.flows.status(id).status).toBe('succeeded')
+})
+
+it.each(['account', 'environment', 'price version', 'amount'])('stops a waiting member when its cloud %s differs from the approval', async change => {
+  const { ctx, terms, price, quote, run, succeed, submitted } = await setupCloudGroup(['A', 'B'], [['A', 'B']])
+  const { id } = run()
+  await vi.waitFor(() => { expect(submitted()).toEqual(['A']) })
+  if (change === 'account') terms.accountId = 'account-2'
+  if (change === 'environment') terms.environment = 'https://other.example.test'
+  if (change === 'price version') terms.priceVersion = '4'
+  quote.mockResolvedValue(price(Date.now() + 60_000, change === 'amount' ? 26 : 25))
+  succeed('A')
+  await vi.waitFor(() => { expect(ctx.flows.status(id).status).toBe('failed') })
+  expect(ctx.flows.status(id).nodes).toContainEqual(expect.objectContaining({ status: 'failed', errorCode: 'HUA_FLOW_INPUT_CHANGED' }))
+  expect(submitted()).toEqual(['A'])
+})
+
+it('reports a failed cloud quote as a task failure and cancels a pending one without submitting', async () => {
+  const failed = await setupCloudGroup(['A'], [])
+  failed.quote.mockRejectedValue(new Error('offline'))
+  const { id } = failed.run()
+  await vi.waitFor(() => { expect(failed.ctx.flows.status(id).nodes).toMatchObject([{ status: 'failed', errorCode: 'HUA_FLOW_TASK_FAILED' }]) })
+  const pending = await setupCloudGroup(['A'], [])
+  let signal: AbortSignal | undefined
+  pending.quote.mockImplementation((_task, _source, current) => {
+    signal = current
+    return new Promise(() => {})
+  })
+  const run = pending.run()
+  await vi.waitFor(() => { expect(signal).toBeDefined() })
+  await pending.ctx.flows.cancel(run.id)
+  expect(signal?.aborted).toBe(true)
+  expect(pending.ctx.flows.status(run.id).status).toBe('cancelled')
+  expect(failed.create).not.toHaveBeenCalled()
+  expect(pending.create).not.toHaveBeenCalled()
 })

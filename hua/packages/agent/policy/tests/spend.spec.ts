@@ -2,10 +2,10 @@ import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
-import { assert, expect, it, vi } from 'vitest'
+import { assert, expect, it, onTestFinished, vi } from 'vitest'
 import { recordings } from '../../../../evals/recordings.ts'
 import { Playback, replay } from '../../../../evals/run.ts'
-import { host, route } from '../../presets/tests/host.ts'
+import { host, route, useCloudQuotes } from '../../presets/tests/host.ts'
 
 async function imageHost(options?: Parameters<typeof host>[0]) {
   const { ctx, open, create, attachJob } = await host(options)
@@ -73,7 +73,7 @@ it.each(['prompt', 'parsed config', 'price', 'source'])('requires fresh approval
       })
     }
     if (change === 'price') vi.spyOn(ctx.generation, 'estimate').mockReturnValue({ amount: 0.3, currency: 'USD', metrics: {} })
-    if (change === 'source') vi.spyOn(ctx.connections, 'resolveSource').mockReturnValue('cloud')
+    if (change === 'source') useCloudQuotes(ctx)
     return 'allowed-once'
   })
   expect(await invoke('original')).toMatchObject({ error: { info: { code: 'HUA_SPEND_NOT_APPROVED' } } })
@@ -130,4 +130,59 @@ it.each(['allowed-once', 'rejected'] as const)('restores the complete %s audit w
   expect(request).toHaveBeenCalledOnce()
   expect(create).toHaveBeenCalledTimes(Number(approved))
   expect(attachJob).toHaveBeenCalledTimes(Number(approved))
+})
+
+it('shows the cloud source, model, submitted specification and price together and audits the quote without the account', async () => {
+  const { ctx, agent, invoke, create, nodeId } = await imageHost()
+  useCloudQuotes(ctx)
+  const request = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  expect(await invoke('cloud')).toMatchObject({ isError: false })
+  const [model] = ctx.generation.models.list('image')
+  expect(request.mock.calls[0]?.[0].reason).toBe(
+    `generate_image，目标 ${nodeId}，模型 ${model?.displayName}，规格 size=1024x1024、quality=high，估算 25 HUA_CREDIT，本会话已用 0 HUA_CREDIT，额度来源：cloud。`)
+  const audit = (await agent.session.readEvents()).filter(event => event.type === 'hua/approval')
+  expect(audit.map(event => event.data)).toMatchObject(['request', 'result'].map(stage => ({
+    stage, quotaSource: 'cloud', spec: { size: '1024x1024', quality: 'high' }, estimate: { amount: 25, currency: 'HUA_CREDIT' },
+    quote: { priceVersion: '3' },
+  })))
+  expect(audit[0]?.data.quote?.expiresAt).toBeGreaterThan(Date.now())
+  expect(JSON.stringify(audit)).not.toMatch(/account-1|api\.example\.test|画一只猫/)
+  expect(create.mock.calls[0]?.[0]).toMatchObject({ source: 'cloud', quote: { amount: 25, cloud: { accountId: 'account-1' } } })
+})
+
+it.each(['account', 'environment', 'price version', 'amount', 'specification', 'expiry'])(
+  'requires a new cloud approval after the %s changes while waiting', async change => {
+    const { ctx, invoke, create, canvasId, nodeId, person } = await imageHost()
+    const { terms } = useCloudQuotes(ctx)
+    const request = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+    request.mockImplementationOnce(async () => {
+      if (change === 'account') terms.accountId = 'account-2'
+      if (change === 'environment') terms.environment = 'https://other.example.test'
+      if (change === 'price version') terms.priceVersion = '4'
+      if (change === 'amount') terms.amount = 24
+      if (change === 'specification') {
+        ctx.canvas.apply(canvasId, [{
+          op: 'update_node', nodeId, patch: { nodeType: 'image_generation', params: { quality: 'low', size: '1024x1024' } },
+        }], person)
+      }
+      if (change === 'expiry') {
+        const later = Date.now() + terms.validMs
+        vi.spyOn(Date, 'now').mockImplementation(() => later)
+      }
+      return 'allowed-once'
+    })
+    onTestFinished(() => { vi.restoreAllMocks() })
+    expect(await invoke('original')).toMatchObject({ error: { info: { code: 'HUA_SPEND_NOT_APPROVED' } } })
+    expect(create).not.toHaveBeenCalled()
+    expect(await invoke('fresh')).toMatchObject({ isError: false })
+    expect(request.mock.calls.map(([ask]) => ask.callId)).toEqual(['original', 'fresh'])
+    expect(create).toHaveBeenCalledOnce()
+  },
+)
+
+it('denies a cloud call that exceeds the credit budget without using the CNY allowance', async () => {
+  const { ctx, invoke, create } = await imageHost({ sessionBudget: { USD: 100, CNY: 100, HUA_CREDIT: 24 } })
+  useCloudQuotes(ctx)
+  expect(await invoke('cloud')).toMatchObject({ error: { info: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } } })
+  expect(create).not.toHaveBeenCalled()
 })

@@ -1,5 +1,4 @@
 /** 当前会话画布的流程审批、后台运行和状态查询。 */
-import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-error'
@@ -8,7 +7,7 @@ import { defineHuaTool, huaToolText } from '@hua/agent-kit'
 import { FlowError, type FlowRunId } from '@hua/flows'
 import { isUuidV7 } from '@hua/ids'
 import { start } from './job.ts'
-import { binding, quote, type Quote } from './quote.ts'
+import { binding, quote, quoteSnapshot, quoteSpec, sameQuote, type Quote } from './quote.ts'
 
 export const name = 'hua-tool-flows'
 export const inject = ['huaTools', 'canvas', 'flows', 'connections', 'generation', 'jobs']
@@ -19,7 +18,7 @@ const summary = {
 } as const
 
 function denied() {
-  return new HarnessError('无法确认审批或流程输入、费用已变化，请重新估价并申请审批。', 'HUA_SPEND_NOT_APPROVED')
+  return new HarnessError('无法确认审批或流程输入、账号、费用已变化，或报价已过期，请重新估价并申请审批。', 'HUA_SPEND_NOT_APPROVED')
 }
 
 /**
@@ -57,16 +56,17 @@ export function apply(ctx: Context): void {
         const previous = quotes.get(exec)
         const calls = previous?.calls ?? await callsFor(exec)
         if (calls.has(exec.callId)) throw new ToolArgsError(['此调用已请求运行，请用 flow_status 核实，不要重复提交。'])
-        const latest = structuredClone(quote(ctx, args, exec))
+        const latest = structuredClone(await quote(ctx, args, exec))
         quotes.set(exec, { initial: previous?.initial ?? latest, latest, calls })
         return latest.estimate
       },
       approvalDetails(_, exec) {
         const current = quotes.get(exec)?.latest
         if (!current) throw denied()
+        const spec = quoteSpec(current)
         return Promise.resolve({
           target: current.id, model: [...new Set(current.items.map(item => item.model))].join('、'),
-          quotaSource: current.source, snapshot: current,
+          quotaSource: current.source, snapshot: quoteSnapshot(current), ...(spec && { spec }),
         })
       },
     },
@@ -82,28 +82,31 @@ export function apply(ctx: Context): void {
       render: (_, value) => huaToolText(`流程 ${value.runId} [${value.status}]，共 ${value.nodeCount} 个生成节点。用 flow_status 查询。`),
       presentationMeta: (_, value) => ({ schema: 'hua.flow.run.v1', version: 1, ...value }),
     },
-    execute(args, exec) {
+    async execute(args, exec) {
       const saved = quotes.get(exec)
       quotes.delete(exec)
       if (!saved || saved.calls.has(exec.callId)) throw denied()
       const { initial: approved, calls } = saved
       let current: Quote
       try {
-        current = quote(ctx, args, exec)
+        current = await quote(ctx, args, exec)
       } catch (error) {
         if (error instanceof ToolArgsError) throw error
         throw denied()
       }
-      if (!isDeepStrictEqual(approved, current)) throw denied()
+      const { sessionId, canvasId, seq } = approved
+      // 云端询价期间画布可能被编辑或改绑，另一次重入也可能已提交。
+      if (!sameQuote(approved, current) || calls.has(exec.callId) || ctx.canvas.canvasForSession(sessionId) !== canvasId
+        || ctx.canvas.read(canvasId).seq !== seq) throw denied()
       exec.signal.throwIfAborted()
       calls.add(exec.callId)
       const { run, jobId } = start(ctx, approved, exec)
       exec.concludeTurn()
       const { amount, currency } = approved.estimate
-      return Promise.resolve({
+      return {
         runId: run.id, jobId, canvasId: run.canvasId, ...run.target, status: run.status,
         nodeCount: approved.items.length, estimate: { amount, currency },
-      })
+      }
     },
   }))
 

@@ -74,7 +74,7 @@ async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' =
     const validated = ctx.generation.validate(input.draft)
     submitted = {
       ...input, id: taskId, status, config: validated.config, model: validated.model,
-      estimate: ctx.generation.estimate(validated), statusVersion: 1, attempt: 0,
+      estimate: input.quote ?? ctx.generation.estimate(validated), statusVersion: 1, attempt: 0,
       createdAt: 1, updatedAt: 1, deadlineAt: 999, connectionId: 'private-connection',
       errorDetail: 'https://provider.invalid/private', providerTaskId: 'private-provider-id',
       resources: status === 'succeeded' ? [{ role: 'output', slot: 'image', ordinal: 0, mediaId }] : [],
@@ -393,5 +393,70 @@ describe('Agent video generation tasks', () => {
     const result = await invokeTool('task_cancel', { taskId })
     expect(cancel).toHaveBeenCalledExactlyOnceWith(taskId)
     expect(result).toMatchObject({ isError: false, value: { taskId, status: 'cancelled' } })
+  })
+})
+
+describe.each(['image', 'video'] as const)('cloud %s generation', kind => {
+  const tool = `generate_${kind}`
+  async function cloud() {
+    const fixture = await setup('queued', kind)
+    const { ctx, resolveSource } = fixture
+    resolveSource.mockReturnValue('cloud')
+    const terms = { accountId: 'account-1', environment: 'https://api.example.test', priceVersion: '3' }
+    const state = { amount: 25, validMs: 60_000 }
+    const quoter = vi.fn<generation.CloudQuoter>(async ({ metrics, spec }) => ({
+      currency: 'HUA_CREDIT', amount: state.amount, metrics, ...(spec && { spec }), cloud: { ...terms, expiresAt: Date.now() + state.validMs },
+    }))
+    ctx.generation.registerCloudQuoter(quoter)
+    return { ...fixture, terms, state, quoter }
+  }
+
+  it('prices the submitted specification and hands the approved quote to the task', async () => {
+    const { ctx, agent, approve, create, invokeTool, quoter } = await cloud()
+    let details: unknown
+    approve.mockImplementation(async exec => {
+      const definition = ctx.huaTools.get(tool, agent)
+      assert(definition?.sideEffect === 'spend')
+      details = await definition.approvalDetails(exec.arguments, exec)
+      return true
+    })
+    expect(await invokeTool(tool, { nodeId })).toMatchObject({ isError: false, meta: { estimate: { amount: 25, currency: 'HUA_CREDIT' } } })
+    const spec = kind === 'image' ? { size: '1536x1024', quality: 'high' } : { resolution: '720p' }
+    expect(quoter.mock.calls[0]?.[0]).toMatchObject({ kind, spec })
+    expect(details).toMatchObject({ target: nodeId, quotaSource: 'cloud', spec })
+    expect(JSON.stringify(quoter.mock.calls)).not.toContain('private')
+    expect(create).toHaveBeenCalledOnce()
+    const input = create.mock.calls[0]![0]
+    expect(input).toMatchObject({ source: 'cloud', quote: { amount: 25, spec, cloud: { accountId: 'account-1', priceVersion: '3' } } })
+    if (kind === 'image') {
+      expect(input.approvalDigest).toBe(taskApprovalDigest(input.draft, ctx.generation.validate(input.draft), input.quote!, 'cloud'))
+    }
+  })
+
+  it.each(['account', 'price version', 'amount', 'expiry'])('submits nothing after the %s changes', async change => {
+    const { approve, create, invokeTool, terms, state } = await cloud()
+    approve.mockImplementation(async () => {
+      if (change === 'account') terms.accountId = 'account-2'
+      if (change === 'price version') terms.priceVersion = '4'
+      if (change === 'amount') state.amount = 24
+      if (change === 'expiry') {
+        const later = Date.now() + state.validMs
+        const now = vi.spyOn(Date, 'now').mockImplementation(() => later)
+        onTestFinished(() => { now.mockRestore() })
+      }
+      return true
+    })
+    expect(await invokeTool(tool, { nodeId })).toMatchObject({ error: { info: { code: 'HUA_SPEND_NOT_APPROVED' } } })
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('tells the Agent how to recover from a failed quote without asking for approval', async () => {
+    const { approve, create, invokeTool, quoter } = await cloud()
+    quoter.mockRejectedValue(new generation.CloudQuoteError('HUA_PRICING_MISSING', '请更换规格后重新估价。'))
+    const result = await invokeTool(tool, { nodeId })
+    expect(result).toMatchObject({ isError: true, error: { info: { code: 'HUA_PRICING_MISSING' } } })
+    expect(JSON.stringify(result)).toContain('请更换规格后重新估价。')
+    expect(approve).not.toHaveBeenCalled()
+    expect(create).not.toHaveBeenCalled()
   })
 })
