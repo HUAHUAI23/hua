@@ -80,7 +80,7 @@ const addNodeItemSpec = deriveMergedObjectSpecFromZod(NodeInitSchema, {
     prompt: '生图或生视频提示词。',
     model: '已登记的生图或生视频模型 key。',
     params: '模型参数对象，按已登记模型的规格校验。',
-    mediaSlots: '初始输入素材槽位（生图用 inputImages；生视频用 firstFrame、lastFrame、referenceImages/Videos/Audios）。',
+    mediaSlots: '初始输入素材槽位（生图用 inputImages；生视频用 firstFrame、lastFrame、referenceImages/Videos/Audios）。新建时只能用 media_object，上游节点在新建后用 canvas_connect 接入。',
     media: '本地上传节点关联的媒体库对象信息。',
     documentId: '文档引用节点关联的文档 ID。',
   },

@@ -1,7 +1,7 @@
 /** 当前会话画布的原子结构与版本选择工具：移动、删除、连接、断开、编组、解组与选用版本。 */
 import type { ObjectValueSchemaSpec, ToolExecution } from '@deepseek-ai/dsh-tools'
 import { defineHuaTool, huaToolText, type HuaToolDefinition } from '@hua/agent-kit'
-import type { CanvasOp, CanvasService, CanvasSnapshot } from '@hua/canvas'
+import { groupDisplayPositions, type CanvasOp, type CanvasService, type CanvasSnapshot } from '@hua/canvas'
 import {
   EdgeIdSchema,
   EdgeInitSchema,
@@ -10,6 +10,7 @@ import {
   NodeMediaViewSchema,
   NodeTitleSchema,
   SelectedOutputSchema,
+  type CanvasNode,
   type EdgeInit,
   type NodeFrame,
   type SelectedOutput,
@@ -50,13 +51,13 @@ const moveItemSpec: DerivedObjectSchemaSpec = {
   properties: {
     nodeId: { type: 'string', required: true, description: '目标节点 ID。' },
     ...(frameFieldsSpec.properties?.position
-      ? { position: { ...frameFieldsSpec.properties.position, description: '新画布坐标 { x, y }；仅调整尺寸或移出分组时可省略。' } }
+      ? { position: { ...frameFieldsSpec.properties.position, description: '新画布坐标 { x, y }；仅调整尺寸或移出分组时可省略。分组坐标为 canvas_read full 返回的左上角。' } }
       : {}),
     ...(frameFieldsSpec.properties?.size
       ? {
         size: {
           oneOf: [frameFieldsSpec.properties.size, { type: 'null' }],
-          description: '新正数尺寸 { width, height }；省略保留原尺寸，传 null 恢复默认尺寸。',
+          description: '新正数尺寸 { width, height }；省略保留原尺寸，传 null 恢复默认尺寸。分组大小由成员决定，不可传。',
         },
       }
       : {}),
@@ -115,7 +116,7 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger): Hua
   return [
     defineHuaTool({
       name: 'canvas_move_nodes',
-      description: '批量修改当前画布任意类型节点的位置与尺寸，或将组内节点移出分组。按用户要求调整节点布局或大小时调用。返回已更新布局的节点 ID，不收费。',
+      description: '批量修改当前画布任意类型节点的位置与尺寸，或将组内节点移出分组；移动分组时组内节点随之平移。按用户要求调整节点布局或大小时调用。返回已更新布局的节点 ID，不收费。',
       hua: canvasToolMetadata.canvas_move_nodes,
       parameters: {
         moves: {
@@ -144,8 +145,31 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger): Hua
         const ids = parseUniqueNodeIds(args.moves.map(entry => typeof entry.nodeId === 'string' ? entry.nodeId : ''))
         const result = write(exec, snapshot => {
           const byId = new Map(snapshot.nodes.map(node => [node.id, node]))
+          const groupPositions = groupDisplayPositions(snapshot.nodes)
           const frames: Record<string, NodeFrame> = {}
           const detachingParents = new Map<NodeId, Set<NodeId>>()
+
+          const targets = new Map(ids.map((nodeId, index) => {
+            const position = NodeFrameSchema.shape.position.safeParse(args.moves[index]?.position)
+            return [nodeId, position.data] as const
+          }))
+
+          /** 按最近一个指定了新位置的上级分组平移；移出分组的节点留在原处，其后代也不跟随外层分组。 */
+          function followedPosition(node: CanvasNode): NodeFrame['position'] {
+            if (detach && targets.has(node.id)) return node.frame.position
+            for (let parentId = node.frame.parentId; parentId; parentId = byId.get(parentId)?.frame.parentId) {
+              const target = targets.get(parentId)
+              const from = groupPositions.get(parentId)
+              if (target && from) {
+                const dx = target.x - from.x
+                const dy = target.y - from.y
+                const start = groupPositions.get(node.id) ?? node.frame.position
+                return dx || dy ? { x: start.x + dx, y: start.y + dy } : node.frame.position
+              }
+              if (detach && targets.has(parentId)) break
+            }
+            return node.frame.position
+          }
 
           for (const [index, entry] of args.moves.entries()) {
             const nodeId = ids[index]
@@ -157,11 +181,14 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger): Hua
             if (entry.position === undefined && entry.size === undefined && !detach) {
               throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', `节点 ${nodeId} 请至少提供 position、size 或 detach: true。`)
             }
+            if (entry.size !== undefined && groupPositions.has(nodeId)) {
+              throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', `节点 ${nodeId} 是分组，大小由组内节点的位置和尺寸决定，不能传 size。请调整组内节点，或只传 position 移动整组。`)
+            }
             const nextSize = entry.size === null
               ? undefined
               : entry.size ?? current.frame.size
             const candidateFrame = {
-              position: entry.position ?? current.frame.position,
+              position: entry.position ?? followedPosition(current),
               ...(nextSize !== undefined ? { size: nextSize } : {}),
             }
             const parsedFrame = NodeFrameSchema.safeParse(candidateFrame)
@@ -179,7 +206,15 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger): Hua
             frames[nodeId] = parsedFrame.data
           }
 
-          if (!detach) return [{ op: 'move', frames }]
+          // 未列出的后代随分组平移，分组成员关系不变。
+          const followers: Record<string, NodeFrame> = {}
+          for (const node of snapshot.nodes) {
+            if (frames[node.id]) continue
+            const position = followedPosition(node)
+            if (position !== node.frame.position) followers[node.id] = { ...node.frame, position }
+          }
+
+          if (!detach) return [{ op: 'move', frames: { ...followers, ...frames } }]
 
           const dissolvedGroups = new Set<NodeId>()
           for (const [parentId, movingMembers] of detachingParents) {
@@ -203,6 +238,7 @@ export function graphTools(canvas: CanvasService, logger: CanvasToolLogger): Hua
           }
 
           const ops: CanvasOp[] = []
+          if (Object.keys(followers).length > 0) ops.push({ op: 'move', frames: followers })
           if (Object.keys(detachFrames).length > 0) ops.push({ op: 'move', detach: true, frames: detachFrames })
           for (const groupId of dissolvedGroups) ops.push({ op: 'ungroup', groupId })
           if (Object.keys(postUngroupFrames).length > 0) ops.push({ op: 'move', frames: postUngroupFrames })

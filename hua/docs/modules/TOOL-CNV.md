@@ -47,7 +47,7 @@
 
 `depth: 'full'` 必须提供 `nodeIds`，防止一次读取全部节点细节。
 
-调用前从执行 Session 解析 `canvasId`。完整节点字段遵守 B0 Node schema；summary 返回标题、节点总数、按类型计数、节点 ID 与简短标题，不返回 prompt 全文。full 仅返回请求的节点和其服务定义允许读取的字段。找不到节点时返回 `HUA_CANVAS_NODE_NOT_FOUND`，建议先重读摘要或检查 ID。CNV 服务的其他稳定 `HUA_CANVAS_*` 错误码原样传给模型，并附 CNV 提供的修正建议。
+调用前从执行 Session 解析 `canvasId`。完整节点字段遵守 B0 Node schema；summary 返回标题、节点总数、按类型计数、节点 ID 与简短标题，不返回 prompt 全文。full 仅返回请求的节点和其服务定义允许读取的字段，分组的 `frame.position` 为界面显示的左上角。找不到节点时返回 `HUA_CANVAS_NODE_NOT_FOUND`，建议先重读摘要或检查 ID。CNV 服务的其他稳定 `HUA_CANVAS_*` 错误码原样传给模型，并附 CNV 提供的修正建议。
 
 结果正文为受请求范围约束的 JSON 结构，模型可在后续调用中引用稳定 Node ID。`presentationMeta` 使用 `hua.canvas.read.v1`，保存 `canvasId`、读取范围、显示用节点摘要和可导航的 Node ID，不携带未请求的 Y.Doc 原始结构。
 
@@ -69,9 +69,11 @@
 
 参数为 `{ nodeId: NodeId, patch: NodePatch }`。patch 字段由 `NodePatchSchema` 推导，`selectedOutput` 除外。禁止修改节点身份字段、运行态、来源或系统计算字段。只有修改模型或参数时才按登记规格校验，已下线模型的节点仍可改标题和提示词。文本内容由 B4 通过 `Y.Text` 原位修改。工具不把遗漏字段填成默认值。
 
-工具将该 patch 交给一次 `ctx.canvas.apply`。`mediaSlots` 改变已连线素材的用途时，同一事务内断开旧连线并建立新连线。文本字段按字段整体替换，Host 在 Y.Text 中原位写入并将操作归入上述 Agent 调用撤销单元。模型不传 `seq` 或 `baseSeq`，不做工具层的冲突重试；Client 的文本区间提交继续使用 `replaceTextRange` 与 `baseSeq` 检测草稿冲突。UI 正在编辑同一字段时，收到重叠 Agent 修改后保留本地草稿并暂停自动提交。Node 不存在时返回 `HUA_CANVAS_NODE_NOT_FOUND`；字段不适用于该节点类型时返回 CNV 的稳定 `HUA_CANVAS_*` 校验码及修正建议。成功正文包含 Node ID、更新字段名和一句话摘要，不复制完整 prompt 或参数进正文。
+工具将该 patch 交给一次 `ctx.canvas.apply`。`mediaSlots` 改变已连线素材的用途时，同一事务内断开旧连线并建立新连线；保留已连线素材时可省略条目 `id`，工具沿用原条目。文本字段按字段整体替换，Host 在 Y.Text 中原位写入并将操作归入上述 Agent 调用撤销单元。模型不传 `seq` 或 `baseSeq`，不做工具层的冲突重试；Client 的文本区间提交继续使用 `replaceTextRange` 与 `baseSeq` 检测草稿冲突。UI 正在编辑同一字段时，收到重叠 Agent 修改后保留本地草稿并暂停自动提交。Node 不存在时返回 `HUA_CANVAS_NODE_NOT_FOUND`；字段不适用于该节点类型时返回 CNV 的稳定 `HUA_CANVAS_*` 校验码及修正建议。成功正文包含 Node ID、更新字段名和一句话摘要，不复制完整 prompt 或参数进正文。
 
 `presentationMeta` 使用 `hua.canvas.node-updated.v1`，保存 `canvasId`、Node ID、变更字段列表、显示标题与变化 seq。UI 可以据此定位节点与展示改动字段，不从模型正文重新解析 patch。
+
+`canvas_move_nodes` 移动分组时，按目标位置与显示位置之差，在同一次 `apply` 中平移全部后代。`moves` 中另行指定位置的后代按指定值放置。分组大小由成员决定，传 `size` 返回 `HUA_CANVAS_INVALID_ARGS`。
 
 ## 7. 错误与并发
 

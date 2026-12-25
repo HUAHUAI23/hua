@@ -716,3 +716,97 @@ describe('connected media slots kept without item ids', () => {
     })
   })
 })
+
+describe('moving groups with canvas_move_nodes', () => {
+  /** node_group 外层包含文本 C 与 flow_group 内层；内层包含文本 A、B。根层另有 other。 */
+  async function nestedGroups(sessionName: string) {
+    const host = await createCanvasToolHost(sessionName)
+    const person = { author: 'person', clientId: 'person-1' } as const
+    const text = (tempId: string, x: number, y: number): CanvasOp => ({
+      op: 'add_node', tempId, node: { nodeType: 'text', title: tempId, text: tempId }, frame: { position: { x, y } },
+    })
+    const { created } = host.ctx.canvas.apply(host.canvasId, [
+      text('a', 100, 200), text('b', 500, 300), text('c', 900, 100), text('other', 2000, 0),
+    ], person)
+    const { a, b, c, other } = created
+    assert.isDefined(a)
+    assert.isDefined(b)
+    assert.isDefined(c)
+    assert.isDefined(other)
+    const inner = host.ctx.canvas.apply(host.canvasId, [{ op: 'group', nodeIds: [a, b], kind: 'flow_group', tempId: 'g' }], person).created.g
+    assert.isDefined(inner)
+    const outer = host.ctx.canvas.apply(host.canvasId, [{ op: 'group', nodeIds: [inner, c], kind: 'node_group', tempId: 'g' }], person).created.g
+    assert.isDefined(outer)
+    const nodes = () => host.ctx.canvas.read(host.canvasId).nodes
+    const frame = (id: string) => nodes().find(node => node.id === id)?.frame
+    const readPosition = async (nodeId: string) => {
+      const result = await host.call('canvas_read', { nodeIds: [nodeId], depth: 'full' })
+      if (result.isError) throw new Error(result.error.message)
+      return (result.value as { nodes: { frame: { position: unknown } }[] }).nodes[0]?.frame.position
+    }
+    return { ...host, a, b, c, other, inner, outer, nodes, frame, readPosition }
+  }
+
+  it('shifts every nested descendant by the displayed offset in one undoable call', async () => {
+    const { ctx, canvasId, call, a, b, c, other, inner, outer, nodes, frame, readPosition } = await nestedGroups('move-nested')
+    // 内层显示在成员左上角外 (24, 64)，外层再包住内层与 C。
+    expect(await readPosition(inner)).toEqual({ x: 76, y: 136 })
+    expect(await readPosition(outer)).toEqual({ x: 52, y: 36 })
+    const before = new Map(nodes().map(node => [node.id, node.frame]))
+
+    const moved = await call('canvas_move_nodes', { moves: [{ nodeId: outer, position: { x: 5052, y: 5036 } }] }, 'move-outer')
+    if (moved.isError) throw new Error(moved.error.message)
+    expect(frame(a)).toEqual({ position: { x: 5100, y: 5200 }, parentId: inner })
+    expect(frame(b)).toEqual({ position: { x: 5500, y: 5300 }, parentId: inner })
+    expect(frame(c)).toEqual({ position: { x: 5900, y: 5100 }, parentId: outer })
+    expect(frame(inner)).toEqual({ position: { x: 5076, y: 5136 }, parentId: outer })
+    expect(frame(other)).toEqual({ position: { x: 2000, y: 0 } })
+    expect(await readPosition(outer)).toEqual({ x: 5052, y: 5036 })
+
+    expect(ctx.canvas.undoAgentCall(canvasId, 'move-outer')).toBe('undone')
+    expect(new Map(nodes().map(node => [node.id, node.frame]))).toEqual(before)
+  })
+
+  it('starts from the displayed position after a member moved on its own', async () => {
+    const { call, a, b, inner, frame, readPosition } = await nestedGroups('move-stale-group')
+    expect((await call('canvas_move_nodes', { moves: [{ nodeId: a, position: { x: 400, y: 500 } }] })).isError).toBe(false)
+    expect(await readPosition(inner)).toEqual({ x: 376, y: 236 })
+    expect((await call('canvas_move_nodes', { moves: [{ nodeId: inner, position: { x: 386, y: 256 } }] })).isError).toBe(false)
+    expect(frame(a)?.position).toEqual({ x: 410, y: 520 })
+    expect(frame(b)?.position).toEqual({ x: 510, y: 320 })
+  })
+
+  it('keeps explicit descendant positions and lets their members follow the nearest moved group', async () => {
+    const { call, a, b, c, inner, outer, frame } = await nestedGroups('move-explicit-descendants')
+    expect((await call('canvas_move_nodes', {
+      moves: [
+        { nodeId: outer, position: { x: 1052, y: 36 } },
+        { nodeId: inner, position: { x: 76, y: 1136 } },
+        { nodeId: b, position: { x: 7, y: 8 } },
+        { nodeId: c, size: { width: 300, height: 200 } },
+      ],
+    })).isError).toBe(false)
+    expect(frame(a)?.position).toEqual({ x: 100, y: 1200 })
+    expect(frame(b)?.position).toEqual({ x: 7, y: 8 })
+    expect(frame(c)).toEqual({ position: { x: 1900, y: 100 }, size: { width: 300, height: 200 }, parentId: outer })
+  })
+
+  it('moves the members of a group that is detached to a new position', async () => {
+    const { call, a, c, inner, outer, frame } = await nestedGroups('detach-group')
+    expect((await call('canvas_move_nodes', { detach: true, moves: [{ nodeId: inner, position: { x: 3076, y: 136 } }] })).isError).toBe(false)
+    expect(frame(inner)).toEqual({ position: { x: 3076, y: 136 } })
+    expect(frame(a)).toEqual({ position: { x: 3100, y: 200 }, parentId: inner })
+    expect(frame(c)).toEqual({ position: { x: 900, y: 100 }, parentId: outer })
+  })
+
+  it('rejects a group size without moving anything', async () => {
+    const { call, inner, nodes } = await nestedGroups('resize-group')
+    const before = nodes()
+    for (const size of [{ width: 800, height: 600 }, null]) {
+      const resized = await call('canvas_move_nodes', { moves: [{ nodeId: inner, position: { x: 0, y: 0 }, size }] })
+      expect(resized.isError && resized.error.info?.code).toBe('HUA_CANVAS_INVALID_ARGS')
+      expect(resized.isError && resized.error.message).toContain('大小由组内节点')
+    }
+    expect(nodes()).toEqual(before)
+  })
+})

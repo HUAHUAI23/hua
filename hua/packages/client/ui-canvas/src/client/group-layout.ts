@@ -1,14 +1,15 @@
 import type { Edge, NodeChange } from '@xyflow/react'
+import { canvasGroupPadding } from '@hua/canvas/types'
 import type { CanvasNode } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
 import type { CanvasGroupKind } from '../types.ts'
 import type { Card } from './mirror.ts'
 
 /** Horizontal padding around child nodes inside an expanded group container. */
-export const GROUP_PADDING_X = 24
+export const GROUP_PADDING_X = canvasGroupPadding.x
 
 /** Top padding reserving space for the group header bar and action buttons. */
-export const GROUP_PADDING_TOP = 64
+export const GROUP_PADDING_TOP = canvasGroupPadding.top
 
 /** Bottom padding below child nodes inside an expanded group container. */
 export const GROUP_PADDING_BOTTOM = 24

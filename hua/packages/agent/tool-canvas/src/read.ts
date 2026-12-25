@@ -1,7 +1,8 @@
 import type { ParameterSchemaSpec } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { defineHuaTool, type HuaToolDefinition } from '@hua/agent-kit'
-import type { CanvasEdge, CanvasNode } from '@hua/contracts'
+import { groupDisplayPositions } from '@hua/canvas'
+import type { CanvasEdge, CanvasNode, NodeFrame } from '@hua/contracts'
 import { NodeIdSchema, NodeTypeSchema } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
 import { canvasToolMetadata } from './metadata.ts'
@@ -123,8 +124,9 @@ export function createCanvasReadTool(canvas: CanvasToolService, logger?: CanvasT
       const page = candidates.slice(offset, offset + limit)
       const pageIds = new Set<NodeId>(page.map(node => node.id))
       const nextOffset = offset + page.length < candidates.length ? offset + page.length : undefined
+      const groupPositions = groupDisplayPositions(snapshot.nodes)
       const nodes: CanvasReadNode[] = depth === 'full'
-        ? page.map(toFullNode)
+        ? page.map(node => toFullNode(node, groupPositions.get(node.id)))
         : page.map(toSummaryNode)
       const edges = snapshot.edges
         .filter((edge: CanvasEdge) => pageIds.has(edge.source) || pageIds.has(edge.target))
@@ -185,14 +187,15 @@ function toSummaryNode(node: CanvasNode): CanvasReadNode {
   return { id: node.id, type: node.data.nodeType, title: node.data.title }
 }
 
-function toFullNode(node: CanvasNode): CanvasNodeDetail {
+/** 分组返回界面显示的坐标，与 canvas_move_nodes 的位移起点一致。 */
+function toFullNode(node: CanvasNode, groupPosition: NodeFrame['position'] | undefined): CanvasNodeDetail {
   return {
     id: node.id,
     type: node.data.nodeType,
     title: node.data.title,
     createdBy: node.createdBy,
     data: toJson(node.data),
-    frame: toJson(node.frame),
+    frame: toJson(groupPosition ? { ...node.frame, position: groupPosition } : node.frame),
   }
 }
 

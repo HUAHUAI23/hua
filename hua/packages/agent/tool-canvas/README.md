@@ -11,7 +11,7 @@
 | `canvas_read` | `read` | —（`canvas.read`） | 分页读取当前画布节点与关联连线摘要，或按 `nodeIds` + `depth: "full"` 读取完整节点字段与关联连线。 |
 | `canvas_add_nodes` | `draft` | `add_node`（含可选 `ensure_section`、`insert_section_nodes`） | 批量新建 `text`、`image_generation`、`video_generation`、`local_upload`、`document_ref` 节点，可选指定初始 `frame` 或归入剧集托管分区 `section`。 |
 | `canvas_update_node` | `draft` | `update_node`（跨槽位移动上游连线时同事务组合 `disconnect` + `connect`） | 修改单个已有节点的可编辑内容字段（标题、正文、提示词、模型、参数、媒体输入槽位、本地媒体或文档引用）。 |
-| `canvas_move_nodes` | `draft` | `move`（清空普通组最后成员并 `detach` 时同事务 `ungroup`） | 批量修改任意类型节点的位置 `position`、尺寸 `size`，或将分组内节点移出分组（`detach: true`）。 |
+| `canvas_move_nodes` | `draft` | `move`（移动分组时含全部后代；清空普通组最后成员并 `detach` 时同事务 `ungroup`） | 批量修改任意类型节点的位置 `position`、非分组节点的尺寸 `size`，或将分组内节点移出分组（`detach: true`）。 |
 | `canvas_remove_nodes` | `draft` | `remove_node` | 批量删除普通节点及其关联连线（解组已独立拆分为 `canvas_ungroup`）。 |
 | `canvas_connect` | `draft` | `connect` | 批量建立节点连线（`media` 素材槽位、`continuation` 视频尾帧续接、`reference` 文本/文档引用），返回新建 `edgeId`。 |
 | `canvas_disconnect` | `draft` | `disconnect` | 按 `edgeIds` 批量断开已有连线，并同步清理目标节点的槽位引用条目。 |
@@ -26,15 +26,15 @@
 | 用户在画布上的操作 | 对应 Agent 工具 | 说明 / 不开放理由 |
 |---|---|---|
 | 浏览节点概览、查看节点完整参数与连线 | `canvas_read` | `summary` 返回节点列表与关联连线（含 `edgeId`、`targetSlot`）；`full` 返回指定节点的完整 `data` 与 `frame`。 |
-| 新建文本、生图、生视频、本地媒体、文档引用节点 | `canvas_add_nodes` | 参数由 `@hua/contracts` 的 `NodeInitSchema` 与 `NodeFrameSchema` 动态推导；已选模型时按 `ctx.generation.models` 登记的 `ModelSpec` 校验参数并返回修正指引。 |
+| 新建文本、生图、生视频、本地媒体、文档引用节点 | `canvas_add_nodes` | 参数由 `@hua/contracts` 的 `NodeInitSchema` 与 `NodeFrameSchema` 动态推导；`mediaSlots` 只接受 `media_object`，上游节点在新建后用 `canvas_connect` 接入；已选模型时按 `ctx.generation.models` 登记的 `ModelSpec` 校验参数并返回修正指引。 |
 | 将新建节点归入某一集资产或镜头托管分区 | `canvas_add_nodes`（`section`） | 同一事务内自动执行 `ensure_section` + `add_node` + `insert_section_nodes`，一次撤销整体回退。 |
 | 编辑文本正文与标题 | `canvas_update_node` | Host 在 `Y.Text` 中原位写入，不覆盖其他节点或未传入字段。 |
 | 修改生图、生视频节点的标题、提示词、模型与参数 | `canvas_update_node` | 参数由 `NodePatchSchema` 动态推导；修改模型或参数时按目标节点登记的 `ModelSpec.paramsSchema` 校验；只改标题、提示词等其他字段时不校验已有配置。 |
 | 连接上游素材并设置用途（首帧、尾帧、参考、尾帧续接、引用） | `canvas_connect` | 与界面 #795 素材用途一致：生图用 `inputImages`；生视频首尾帧模式用 `firstFrame` / `lastFrame`，参考模式用 `referenceImages` / `referenceVideos` / `referenceAudios`；视频尾帧续接用 `kind: "continuation"`；文本/文档用 `kind: "reference"`。 |
 | 断开节点连线 | `canvas_disconnect` | 按 `edgeIds` 批量断开并移除绑定的媒体槽位条目。 |
-| 切换已有素材用途（如首帧 ↔ 尾帧 ↔ 参考图）或管理直接挂载的 `media_object` 槽位 | `canvas_disconnect` + `canvas_connect`，或 `canvas_update_node`（`mediaSlots`） | 既可先断开旧边再按新 `targetSlot` 连接，也可直接在 `canvas_update_node` 中提交目标 `mediaSlots`（工具在同一 `apply` 事务内自动对齐上游连线与槽位双射不变量）。 |
+| 切换已有素材用途（如首帧 ↔ 尾帧 ↔ 参考图）或管理直接挂载的 `media_object` 槽位 | `canvas_disconnect` + `canvas_connect`，或 `canvas_update_node`（`mediaSlots`） | 既可先断开旧边再按新 `targetSlot` 连接，也可直接在 `canvas_update_node` 中提交目标 `mediaSlots`（工具在同一 `apply` 事务内自动对齐上游连线与槽位双射不变量；保留已连线素材时可省略条目 `id`）。 |
 | 替换本地上传节点的媒体对象或修改文档引用目标 | `canvas_update_node` | 通过 `local_upload.media` 或 `document_ref.documentId` 更新（需 `mediaStore` 已入库的 `mediaObjectId` 或已有 `documentId`）。 |
-| 拖动任意节点位置、拉伸调整节点大小、移出分组 | `canvas_move_nodes` | 支持全部节点类型的批量位移、改尺寸（传 `size: null` 恢复默认尺寸）与 `detach: true` 移出分组。 |
+| 拖动任意节点位置、拉伸调整节点大小、移出分组 | `canvas_move_nodes` | 支持全部节点类型的批量位移与 `detach: true` 移出分组。移动分组时，全部后代在同一次事务内平移相同距离；`moves` 中另行指定位置的后代按指定值放置，其成员跟随它。分组坐标以 `canvas_read` full 返回的显示位置为准。改尺寸只适用于非分组节点（传 `size: null` 恢复默认尺寸）；分组大小由成员决定，传 `size` 会被拒绝。 |
 | 将选中节点编为流程组或普通整理组、修改组标题 | `canvas_group`、`canvas_update_node` | `canvas_group` 创建 `flow_group` / `node_group`；组标题可通过 `canvas_group(title)` 或 `canvas_update_node` 修改。 |
 | 解散流程组或普通节点组（保留组内节点） | `canvas_ungroup` | 从 `canvas_remove_nodes` 独立拆出；剧集托管分区不可解组。 |
 | 切换分组模式（流程组 ↔ 普通节点组） | `canvas_ungroup` + `canvas_group` | 与界面 `changeGroupMode` 底层一致：解组后按目标 `kind` 重新编组。 |
@@ -64,7 +64,7 @@
 
 - **契约自动同步与覆盖门禁**：工具参数 Schema 与执行期校验由 `@hua/contracts`（`NodeInitSchema`、`NodePatchSchema`、`NodeFrameSchema`、`EdgeInitSchema`、`SelectedOutputSchema`、`CanvasSectionSchema`）动态推导。`tests/contract-coverage.spec.ts` 在编译期与运行期同时检查 `CanvasOp` 全部操作与契约全部可编辑字段：新增操作或字段若既无 Agent 测试用例、又未写入例外清单并说明理由，测试立即失败。
 - **人机并发与独立撤销**：所有写操作经单一 `ctx.canvas.apply` 事务写入权威 `Y.Doc`，只替换调用中显式给出的字段；用户与 Agent 同时编辑不同节点或同一节点的不同字段时互不覆盖，各自按 `person` 与 `agent`（`rootCallId`）独立撤销。
-- **回放与卡片兼容**：`presentationMeta`（`hua.canvas.read.v1`、`hua.canvas.nodes-added.v1`、`hua.canvas.node-updated.v1`）保持向后兼容，旧会话卡片无需重跑工具或查询画布即可回放渲染。`hua-general` 首轮提示词开销从 6 工具切片的 `4,419` tokens 增至 10 原子工具全覆盖的 `5,302` tokens（`+883` tokens）。
+- **回放与卡片兼容**：`presentationMeta`（`hua.canvas.read.v1`、`hua.canvas.nodes-added.v1`、`hua.canvas.node-updated.v1`）保持向后兼容，旧会话卡片无需重跑工具或查询画布即可回放渲染。`hua-general` 首轮提示词开销从 6 工具切片的 `4,419` tokens 增至 10 原子工具全覆盖的 `5,328` tokens（`+909` tokens）。
 
 ## 5. 测试命令
 

@@ -1,4 +1,5 @@
-/** Client-safe type subpath used by the generated Canvas Remote contract. */
+/** Client-safe subpath used by the generated Canvas Remote contract and the canvas UI. */
+export { canvasGroupPadding } from './group-layout.ts'
 export type {
   ApplyResult,
   AgentUndoStatus,

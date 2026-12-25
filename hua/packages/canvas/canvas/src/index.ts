@@ -22,6 +22,7 @@ import type {
 export type { InsertPlanResult } from '@hua/contracts'
 
 export * from './error.ts'
+export { canvasGroupPadding, groupDisplayPositions } from './group-layout.ts'
 export { collectSectionMemberIds, collectSectionRunIds, ensureSection, episodeSectionTitle, findSection } from './sections.ts'
 export { createFakePlanCanvas, type FakePlanCanvas } from './fake.ts'
 export { canvasProject, scopeProject } from './project.ts'

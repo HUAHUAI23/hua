@@ -6,6 +6,8 @@ Host Canvas Service Definition shared by the Client Remote Controller, Agent too
 
 Host 支持文本、上传、图像、视频、文档引用节点与两类分组。通过 `group` 组合非空、无重复且同父级的节点（`memberTempIds` 可引用同一批次中 `add_node` 或 `group` 以 `tempId` 新建的节点），`ungroup` 将成员还给原父级。普通组可包含流程组，托管分区可包含普通组和流程组。其他组嵌套均拒绝。分组保留绝对画布坐标，普通移动不能更改归属。显式 `move.detach` 将成员移出一层，普通组和流程组移出最后一个成员改用 `ungroup`。
 
+界面按成员位置绘制展开的分组。`groupDisplayPositions(nodes)` 返回各分组显示的左上角坐标，留白取自 `canvasGroupPadding`。`move` 只写入 `frames` 中列出的节点，移动分组的调用方须同时提交后代的新坐标。
+
 ## 托管分区
 
 `ensureSection(canvas, id, section, title, origin)` 按画布、作品、集号和种类返回分区 ID。批量操作可直接提交 `ensure_section`，返回的 `created[tempId]` 也可指向已有分区。标题只在新建时使用。传入 `collectSectionMemberIds(snapshot.nodes, sectionNodeId)` 可按快照顺序取得分区自身和全部后代。
