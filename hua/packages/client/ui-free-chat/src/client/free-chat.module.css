@@ -45,7 +45,7 @@
 
 .triggerActive {
   border-color: var(--dsw-alias-border-selected);
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-brand-text);
 }
 
@@ -196,7 +196,7 @@
 }
 
 .optionSelected {
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
   border-color: var(--dsw-alias-border-selected);
 }
 
@@ -247,7 +247,7 @@
   padding: 0 6px;
   border-radius: 999px;
   border: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-secondary);
   font-size: 10px;
   font-weight: 500;
@@ -283,7 +283,7 @@
   padding: 10px 12px;
   border-radius: 8px;
   border: 1px solid var(--dsw-alias-state-error-primary);
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-state-error-primary);
   font-size: 12px;
 }
@@ -293,7 +293,7 @@
   padding: 7px 10px;
   border-radius: 7px;
   border: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-primary);
   font-size: 12px;
 }
@@ -313,7 +313,7 @@
   gap: 6px;
   padding: 8px 10px;
   border-top: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
 }
 
 .createRow {
@@ -347,7 +347,7 @@
   padding: 3px;
   border-radius: 8px;
   border: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
 }
 
 .segmentButton {
@@ -471,7 +471,7 @@
   padding: 8px 10px;
   border-radius: 7px;
   border: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;
   line-height: 1.5;
@@ -493,7 +493,7 @@
   padding: 2px 6px;
   border-radius: 5px;
   border: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-brand-text);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
@@ -564,7 +564,7 @@
   padding: 10px 12px;
   border-radius: 10px;
   border: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
 }
 
 .presetCardTop {
@@ -614,7 +614,7 @@
   padding: 14px;
   border-radius: 10px;
   border: 1px solid var(--dsw-alias-border-selected);
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
 }
 
 .formGrid {

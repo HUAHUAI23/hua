@@ -2219,7 +2219,7 @@ export function Surface({
           </ViewportPortal>}
           {mapOpen && !overview && <MiniMap style={mapStyle} position="bottom-right" pannable zoomable ariaLabel={t('miniMap')}
             className={css.miniMap} nodeColor={miniMapColor}
-            maskColor="color-mix(in srgb, var(--dsw-alias-bg-l2) 65%, transparent)" />}
+            maskColor="color-mix(in srgb, var(--dsw-alias-bg-layer-2) 65%, transparent)" />}
           {overview && <Overview onSelect={selectNodes} nodes={visibleProjectedNodes} edges={visibleProjectedEdges} />}
           {!marquee && selectedNodes.length > 1 && <SelectionBounds nodes={selectedNodes} />}
           {!overview && !preview && !contextMenu && !addMenu && toolbarNode && selectedNodes.length <= 1 &&
