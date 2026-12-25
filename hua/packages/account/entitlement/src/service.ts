@@ -2,7 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { AccountError, CloudHttpError, type AccountBinding, type AccountSnapshot } from '@hua/account'
 import type {
-  MembershipAndPlans, OrderCheckout, OrderIntent, OrderPage, OrderQuery, OrderView, PlanQuery, TransactionPage, UsageQuery,
+  CloudPriceEstimate, CloudPriceEstimateRequest, MembershipAndPlans, OrderCheckout, OrderIntent, OrderPage, OrderQuery, OrderView, PlanQuery, TransactionPage, UsageQuery,
 } from '@hua/contracts'
 import type { HuaDb } from '@hua/db'
 import type { OrderId } from '@hua/ids'
@@ -187,7 +187,7 @@ function errorCodeFromThrown(error: unknown): string {
 }
 
 /** 真实的 Host 权益服务实现，随 Cordis 生命周期管理订阅、请求与定时器。 */
-export class CloudEntitlements implements Omit<Entitlements, 'estimate'> {
+export class CloudEntitlements implements Entitlements {
   private readonly cache: EntitlementCache
   private readonly commerce: CloudCommerce
   private readonly schedule: MembershipSchedule
@@ -368,6 +368,11 @@ export class CloudEntitlements implements Omit<Entitlements, 'estimate'> {
   /** 按时间、模型、类型分页查询服务端账务流水。 */
   transactions(query: UsageQuery, signal: AbortSignal): Promise<TransactionPage> {
     return this.commerce.transactions(query, signal)
+  }
+
+  /** 按预计用量与规格免费询价，换号或退出后不返回旧账号的报价。 */
+  estimate(input: CloudPriceEstimateRequest, signal: AbortSignal): Promise<CloudPriceEstimate> {
+    return this.commerce.estimate(input, signal)
   }
 
   private isRefreshing(): boolean {

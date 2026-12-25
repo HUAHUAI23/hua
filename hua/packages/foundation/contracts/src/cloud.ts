@@ -333,6 +333,9 @@ export const PriceSpecSchema = z.record(z.string().regex(/^[A-Za-z][A-Za-z0-9_]{
 /** 影响单价的生成参数及取值。 */
 export type PriceSpec = z.infer<typeof PriceSpecSchema>
 
+/** 云端额度作为费用币种时的代码。额度与人民币没有固定换算，不能当作 ISO 币种格式化。 */
+export const CLOUD_CREDIT_CURRENCY = 'HUA_CREDIT'
+
 /** 云端媒体免费询价请求。 */
 export const CloudPriceEstimateRequestSchema = z.strictObject({
   model: nonEmptyKey,
