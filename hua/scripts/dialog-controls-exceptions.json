@@ -9,7 +9,8 @@
     "select": 1
   },
   "hua/packages/client/ui-canvas/src/client/media-slots.tsx": {
-    "dialog": 1
+    "dialog": 1,
+    "select": 1
   },
   "hua/packages/client/ui-canvas/src/client/model-params-form.tsx": {
     "select": 1
