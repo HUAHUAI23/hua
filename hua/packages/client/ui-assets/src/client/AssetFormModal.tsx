@@ -2,7 +2,7 @@
 import { useCallback, useMemo, useState, type ChangeEvent } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { AssetInput, AssetType, AssetView } from '@hua/story-assets/types'
-import { Button, Field, FormDialog, Notice, RadioCards, TextArea, TextInput, useField } from '@hua/ui-kit/client'
+import { Button, Field, FormDialog, Notice, RadioCards, TextArea, TextInput } from '@hua/ui-kit/client'
 import {
   ASSET_TYPES,
   assetTypeLocaleKey,
@@ -10,7 +10,6 @@ import {
   mapAssetErrorKey,
   previewAssetRefKey,
 } from './ref-preview.ts'
-import css from './assets.module.css'
 
 type Translate = PropsLocale<'huaAssets'>['t']
 
@@ -171,6 +170,7 @@ export function AssetFormModal({
         errorAction={!nameMissing && duplicateAsset && !isEdit && onEditExisting ? (
           <Button disabled={submitting} onClick={editExisting}>{t('editExistingAsset')}</Button>
         ) : undefined}
+        hint={previewRef ? t('fieldRefHint', { refKey: previewRef }) : undefined}
         label={t('fieldName')}
       >
         <TextInput
@@ -182,10 +182,6 @@ export function AssetFormModal({
         />
       </Field>
 
-      <Field hint={t(isEdit ? 'fieldRefHintEdit' : 'fieldRefHintCreate')} label={t('fieldRef')}>
-        <RefPreview placeholder={t('fieldRefPlaceholder')} refKey={previewRef} />
-      </Field>
-
       <Field label={t('fieldDescription')}>
         <TextArea
           disabled={submitting}
@@ -195,16 +191,5 @@ export function AssetFormModal({
         />
       </Field>
     </FormDialog>
-  )
-}
-
-function RefPreview({ refKey, placeholder }: { readonly refKey: string | null; readonly placeholder: string }) {
-  const field = useField()
-  return (
-    <output aria-describedby={field?.describedBy} className={css.refPreviewBox} data-testid="hua-assets-ref-preview" id={field?.controlId}>
-      {refKey
-        ? <code className={css.refPreviewValue}>@{refKey}</code>
-        : <span className={css.refPreviewPlaceholder}>{placeholder}</span>}
-    </output>
   )
 }
