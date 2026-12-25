@@ -143,7 +143,7 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 
 建单时用 `methods.current(db, provider)` 取配置版本，写入支付的 `method_id`。之后的下单、查单、关单和验签都用 `methods.open(db, method_id)` 打开该版本，换密钥或停用渠道不影响未决支付。渠道调用放在事务提交之后。`PaymentGatewayError.retryable` 为真时按原商户单号查单，为假时交运营处理。
 
-`GatewaySession` 返回应用内扫码内容。支付宝未扫码的单查询为 `waiting` 且 `exists: false`，关单时改用撤销，若撤销时用户已付款，支付宝会退款并返回 `refunded`。`recheck` 表示单据状态已变，需重新查单。通知先验签，再核对应用和商户。下单时的版本与另一版本属于同一商户号、应用（支付宝另含环境）时只是密钥不同：任一版本能验签的通知都接受；渠道拒绝下单版本的密钥时，查单和关单改用当前启用的版本。换密钥因此不影响未决订单。金额与订单的核对由支付事务负责。通知地址为 `{publicBaseUrl}/v1/payments/notify/{provider}`，由[支付结果](#支付结果)中的路由处理。支付宝与微信支付共用同一个 `PaymentGateway` 接口和 `PaymentMethods` 渠道配置。
+`GatewaySession` 返回应用内扫码内容。支付宝未扫码的单查询为 `waiting` 且 `exists: false`，关单时改用撤销，若撤销时用户已付款，支付宝会退款并返回 `refunded`。`recheck` 表示单据状态已变，需重新查单。通知先验签，再核对应用和商户。下单时的版本与另一版本属于同一商户号、应用（支付宝另含环境）时只是密钥不同：任一版本能验签的通知都接受；渠道拒绝下单版本的密钥时，查单和关单改用同一收款主体最新可读取的凭据，停用渠道后仍可使用。换密钥因此不影响未决订单。金额与订单的核对由支付事务负责。通知地址为 `{publicBaseUrl}/v1/payments/notify/{provider}`，由[支付结果](#支付结果)中的路由处理。支付宝与微信支付共用同一个 `PaymentGateway` 接口和 `PaymentMethods` 渠道配置。
 
 ## 余额和流水
 

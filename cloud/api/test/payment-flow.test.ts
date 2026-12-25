@@ -252,10 +252,12 @@ async function flow(provider: Provider, deployment: Deployment, db: CloudDatabas
   const [row] = await db.execute<{ id: string }>(sql`SELECT id FROM payments.payments WHERE trade_no = ${lost.tradeNo}`)
   expect((await deployment.command('src/scripts/ops.ts', 'sync', row!.id)).stdout).toContain('"status":"paid"')
 
-  // Three unfinished orders, then both processes stop. One is paid while nothing is listening.
+  // Five unfinished orders, then both processes stop. One is paid while nothing is listening.
   const paidWhileDown = await desktop.buy('trial')
   const unpaid = await desktop.buy('trial')
   const notified = await desktop.buy('trial')
+  const missingCallback = await desktop.buy('trial')
+  const toClose = await desktop.buy('trial')
   await deployment.stop()
   channels.pay(paidWhileDown.tradeNo)
 
@@ -293,6 +295,17 @@ async function flow(provider: Provider, deployment: Deployment, db: CloudDatabas
   channels.pay(open.tradeNo)
   expect(await desktop.notify(open.tradeNo)).toBe(200)
   expect(await desktop.credits()).toBe('1005')
+
+  // Only the disabled second version can query and withdraw these first-version trades.
+  expect(channels.pay(missingCallback.tradeNo)).toBe(true)
+  await makeDue(db, missingCallback.id)
+  expect(await desktop.becomes(missingCallback.id, 'paid')).toMatchObject({ grant_status: 'granted' })
+  expect(await desktop.credits()).toBe('1006')
+  expect(await desktop.notify(missingCallback.tradeNo)).toBe(200)
+  expect(await desktop.credits()).toBe('1006')
+  expect((await desktop.cancel(toClose.id)).status).toBe(200)
+  await desktop.becomes(toClose.id, 'cancelled')
+  expect(channels.pay(toClose.tradeNo)).toBe(false)
 }
 
 for (const provider of ['alipay', 'wechat'] as const) {

@@ -94,23 +94,16 @@ export class PaymentMethods {
     return this.#session(row)
   }
 
-  /**
-   * The enabled version that replaced `id` for the same merchant, app and environment, such as after
-   * a key change. Undefined when `id` is still enabled or nothing matching is enabled.
-   */
-  async replacement(db: PaymentMethodReader, id: string): Promise<GatewaySession | undefined> {
-    const [row] = await db.execute(sql`
-      SELECT ${sessionColumns} FROM payments.payment_methods
-      WHERE enabled AND id <> ${id} AND provider = (SELECT provider FROM payments.payment_methods WHERE id = ${id})`)
-    if (!row) return undefined
-    const current = this.#session(row)
-    return current.identity === (await this.open(db, id)).identity ? current : undefined
+  /** The latest readable credentials for the same trades, even after new orders were disabled. */
+  async replacement(db: PaymentMethodReader, provider: PaymentProvider, id: string, identity: string) {
+    for await (const candidate of this.openAll(db, provider)) {
+      if (candidate.id === id) break
+      if (candidate.session.identity === identity) return candidate.session
+    }
+    return undefined
   }
 
-  /**
-   * Every version of a provider that can verify a callback, the enabled one first. Versions whose
-   * keys no longer load are skipped.
-   */
+  /** Readable versions, enabled first and then newest first. */
   async *openAll(db: PaymentMethodReader, provider: PaymentProvider): AsyncGenerator<{ id: string; session: GatewaySession }> {
     const rows = await db.execute(sql`
       SELECT ${sessionColumns} FROM payments.payment_methods
@@ -121,7 +114,7 @@ export class PaymentMethods {
         session = this.#session(row)
       } catch (error) {
         if (!(error instanceof OpsError)) throw error
-        console.error('Payment method cannot verify notifications', { methodId: row.id, code: error.code })
+        console.error('Payment method cannot be opened', { methodId: row.id, code: error.code })
         continue
       }
       yield { id: String(row.id), session }

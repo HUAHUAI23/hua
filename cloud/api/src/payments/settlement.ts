@@ -115,12 +115,14 @@ export class PaymentSettlement {
     const [payment] = await this.db.execute<PaymentRow>(sql`SELECT ${columns} FROM payments.payments WHERE id = ${paymentId}`)
     if (!payment) throw new OpsError('HUA_PAYMENT_NOT_FOUND')
     try {
+      const pinned = await this.methods.open(this.db, payment.method_id)
       try {
-        return await call(await this.methods.open(this.db, payment.method_id), payment.trade_no)
+        return await call(pinned, payment.trade_no)
       } catch (error) {
         // A provider that already dropped the old keys refuses them, or signs answers they cannot verify.
         const refused = error instanceof PaymentGatewayError && (!error.retryable || error.code.endsWith('SIGNATURE_INVALID'))
-        const current = refused ? await this.methods.replacement(this.db, payment.method_id) : undefined
+        if (!refused) throw error
+        const current = await this.methods.replacement(this.db, payment.provider, payment.method_id, pinned.identity)
         if (!current) throw error
         return await call(current, payment.trade_no)
       }
