@@ -2,18 +2,34 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import { scopeOf } from '@deepseek-ai/dsh-scope'
-import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
+import { defineHuaTool, type HuaToolDefinition } from '@hua/agent-kit'
 import { episodeSectionTitle, type ApplyResult, type CanvasOp, type CanvasService } from '@hua/canvas'
-import { CanvasSectionSchema, ModelKeySchema, type CanvasSection, type ModelKey } from '@hua/contracts'
+import {
+  CanvasSectionSchema,
+  NodeFrameSchema,
+  NodeInitSchema,
+  NodeTypeSchema,
+  type CanvasSection,
+  type NodeFrame,
+  type NodeInit,
+} from '@hua/contracts'
 import type { CanvasId, NodeId } from '@hua/ids'
+import {
+  deriveMergedObjectSpecFromZod,
+  deriveValueSpecFromZod,
+  formatContractIssues,
+  normalizeMediaSlotsInput,
+  validateGenerationNodeConfig,
+  type GenerationModelLookup,
+} from './contract-schema.ts'
 import { graphTools } from './graph.ts'
+import { canvasToolMetadata } from './metadata.ts'
 import { createCanvasReadTool } from './read.ts'
-import type { AddedCanvasNode } from './types.ts'
-import { createCanvasUpdateNodeTool } from './update.ts'
 import { CanvasToolError, canvasFailure, canvasForAgent, requireAgent } from './tool-utils.ts'
 import type { CanvasToolLogger, CanvasToolWriter } from './tool-utils.ts'
+import type { AddedCanvasNode } from './types.ts'
+import { createCanvasUpdateNodeTool } from './update.ts'
 
 export const name = 'hua-tool-canvas'
 export const inject = ['tools', 'canvas', 'huaTools']
@@ -29,6 +45,14 @@ export type {
   CanvasUpdateNodeResult,
 } from './types.ts'
 export { CanvasToolError } from './tool-utils.ts'
+export {
+  deriveMergedObjectSpecFromZod,
+  deriveValueSpecFromZod,
+  extractContractFields,
+  validateGenerationNodeConfig,
+  type GenerationModelLookup,
+} from './contract-schema.ts'
+export { graphTools } from './graph.ts'
 export { createCanvasReadTool } from './read.ts'
 export { createCanvasUpdateNodeTool } from './update.ts'
 
@@ -38,6 +62,29 @@ interface CanvasAddResult {
   readonly nodes: AddedCanvasNode[]
   readonly sectionNodeId?: NodeId
 }
+
+const addNodeFrameSpec = deriveValueSpecFromZod(NodeFrameSchema, {
+  omitKeys: ['parentId'],
+  description: '可选初始画布位置与正数尺寸；省略时由 Host 自动排版。',
+})
+
+const addNodeItemSpec = deriveMergedObjectSpecFromZod(NodeInitSchema, {
+  discriminator: 'nodeType',
+  optionalKeys: ['nodeType'],
+  optionalNestedKeys: ['id', 'order', 'required'],
+  extraProperties: { frame: addNodeFrameSpec },
+  descriptions: {
+    nodeType: '节点类型，省略时默认为 text。分组请用 canvas_group 创建。',
+    title: '简短节点标题（1–200 字符）。',
+    text: '文本节点正文（text 节点必填非空内容）。',
+    prompt: '生图或生视频提示词。',
+    model: '已登记的生图或生视频模型 key。',
+    params: '模型参数对象，按已登记模型的规格校验。',
+    mediaSlots: '初始输入素材槽位（生图用 inputImages；生视频用 firstFrame、lastFrame、referenceImages/Videos/Audios）。新建时只能用 media_object，上游节点在新建后用 canvas_connect 接入。',
+    media: '本地上传节点关联的媒体库对象信息。',
+    documentId: '文档引用节点关联的文档 ID。',
+  },
+})
 
 const output = {
   schema: {
@@ -51,7 +98,7 @@ const output = {
           type: 'object', additionalProperties: false,
           properties: {
             id: { type: 'string', required: true },
-            type: { type: 'string', required: true, enum: ['text', 'image_generation'] },
+            type: { type: 'string', required: true, enum: NodeTypeSchema.options },
             title: { type: 'string', required: true },
             summary: { type: 'string', required: true },
           },
@@ -76,34 +123,29 @@ const output = {
   }),
 }
 
-/** Define one batched node action over the Host Canvas Service. */
-export function createCanvasAddNodesTool(canvas: CanvasToolWriter, logger?: CanvasToolLogger): ToolDefinition {
-  return defineTool({
+/** Define one batched node-creation action over the Host Canvas Service. */
+export function createCanvasAddNodesTool(
+  canvas: CanvasToolWriter,
+  logger?: CanvasToolLogger,
+  getGeneration?: () => GenerationModelLookup | undefined,
+): HuaToolDefinition {
+  return defineHuaTool({
     name: 'canvas_add_nodes',
-    description: 'Add text or image_generation nodes to the current main-session canvas when the user has clearly specified their content. The canvas must already be bound to this conversation. Hua assigns node IDs and positions, and this free action does not generate images.',
+    description: '在当前会话画布批量新建文本、生图、生视频、本地媒体或文档引用节点，可选归入剧集分区。仅在单点或少量节点内容明确时调用；整集分镜落画布请优先用分镜编译工具。返回新建节点 ID 与摘要，不触发生成、不收费。',
+    hua: canvasToolMetadata.canvas_add_nodes,
     parameters: {
       nodes: {
         type: 'array', required: true,
-        description: 'Give each node a title and either text (default) or an image_generation prompt.',
-        items: {
-          type: 'object', additionalProperties: false,
-          properties: {
-            title: { type: 'string', required: true, description: 'Short node title.' },
-            nodeType: { type: 'string', enum: ['text', 'image_generation'], description: 'Defaults to text.' },
-            text: { type: 'string', description: 'Required for text nodes only.' },
-            prompt: { type: 'string', description: 'Required for image_generation nodes only.' },
-            model: { type: 'string', description: 'Optional image model key.' },
-            size: { type: 'string', description: 'Optional image size supported by the model, e.g. 1024x1024.' },
-          },
-        },
+        description: '要新建的一个或多个节点（默认由 Host 自动分配 ID 与坐标）。',
+        items: addNodeItemSpec,
       },
       section: {
         type: 'object', additionalProperties: false,
-        description: 'Set this when the nodes belong to one episode of a script. Hua finds or creates that episode section and places every new node in it. Omit it for other nodes.',
+        description: '节点属于某一集剧本时传入，在同一撤销事务中找到或新建该集分区并收纳全部新建节点。',
         properties: {
-          kind: { type: 'string', required: true, enum: ['episode_assets', 'episode_shots'], description: 'episode_assets for character, scene and prop images. episode_shots for shot nodes.' },
-          scriptId: { type: 'string', required: true, description: 'Script ID returned by playbook_handoff.' },
-          episode: { type: 'integer', required: true, description: 'Episode number, starting at 1.' },
+          kind: { type: 'string', required: true, enum: ['episode_assets', 'episode_shots'], description: 'episode_assets 为角色/场景/道具资产分区，episode_shots 为镜头分区。' },
+          scriptId: { type: 'string', required: true, description: 'playbook_handoff 返回的剧本 scriptId。' },
+          episode: { type: 'integer', required: true, description: '从 1 开始的集号。' },
         },
       },
     },
@@ -111,10 +153,11 @@ export function createCanvasAddNodesTool(canvas: CanvasToolWriter, logger?: Canv
     execute(args, exec): Promise<CanvasAddResult> {
       const agent = requireAgent(exec.agent)
       if (Object.keys(args).some(key => key !== 'nodes' && key !== 'section')) {
-        throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide only the nodes to add and an optional section. Hua assigns author, Session, call ID, node IDs, and positions.')
+        throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide only the nodes to add and an optional section. Hua assigns author, Session, call ID, and node IDs.')
       }
       if (args.nodes.length === 0) throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide at least one node.')
-      const nodes = args.nodes.map(parseNode)
+      const generation = getGeneration?.()
+      const drafts = args.nodes.map((rawNode, index) => parseAddNodeItem(rawNode, index, generation))
       const section = args.section && parseSection(args.section)
       const canvasId = canvasForAgent(canvas, agent, logger, 'canvas_add_nodes')
       const origin = {
@@ -122,56 +165,78 @@ export function createCanvasAddNodesTool(canvas: CanvasToolWriter, logger?: Canv
         sessionId: agent.session.id,
         callId: exec.rootCallId,
       } as const
-      const result = applyNodes(canvas, canvasId, nodes, section, origin, logger)
-      return Promise.resolve(toToolResult(canvasId, result, nodes))
+      const result = applyNodes(canvas, canvasId, drafts, section, origin, logger)
+      return Promise.resolve(toToolResult(canvasId, result, drafts))
     },
   })
 }
 
-/** Register canvas actions on the preset so Agent restrictions and switches apply. */
+/** Register all atomic canvas actions on the preset so Agent restrictions and switches apply. */
 export function apply(ctx: Context): void {
   const logger = ctx.logger('hua-tool-canvas')
-  const tools = [createCanvasReadTool(ctx.canvas, logger), createCanvasAddNodesTool(ctx.canvas, logger), createCanvasUpdateNodeTool(ctx.canvas, logger)]
   if (!scopeOf(ctx)) throw new Error('Canvas tools require an Agent scope')
-  for (const tool of tools) ctx.tools.register(tool)
-  for (const tool of graphTools(ctx.canvas, logger)) ctx.huaTools.register(tool)
+  const getGeneration = () => ctx.get('generation')
+  const tools: readonly HuaToolDefinition[] = [
+    createCanvasReadTool(ctx.canvas, logger),
+    createCanvasAddNodesTool(ctx.canvas, logger, getGeneration),
+    createCanvasUpdateNodeTool(ctx.canvas, logger, getGeneration),
+    ...graphTools(ctx.canvas, logger),
+  ]
+  for (const tool of tools) ctx.huaTools.register(tool)
 }
 
-interface NodeInput {
-  title: string
-  nodeType?: 'text' | 'image_generation'
-  text?: string
-  prompt?: string
-  model?: string
-  size?: string
+interface ParsedAddDraft {
+  readonly node: NodeInit
+  readonly frame?: NodeFrame
 }
 
-type DraftNode =
-  | { nodeType: 'text'; title: string; text: string }
-  | { nodeType: 'image_generation'; title: string; prompt: string; model?: ModelKey; params?: { size: string } }
+function parseAddNodeItem(
+  raw: unknown,
+  index: number,
+  generation: GenerationModelLookup | undefined,
+): ParsedAddDraft {
+  const prefix = `Node ${index + 1}: `
+  const invalid = (message: string) => new CanvasToolError('HUA_CANVAS_INVALID_ARGS', `${prefix}${message}`)
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw invalid('Provide a node object.')
+  }
+  const { frame: rawFrame, ...rawNode } = raw as Record<string, unknown>
+  const nodeType = rawNode.nodeType ?? 'text'
+  if (nodeType === 'text') {
+    if (typeof rawNode.text !== 'string' || !rawNode.text.trim()) {
+      throw invalid('Provide non-empty text. For an image or video prompt, set nodeType to image_generation or video_generation.')
+    }
+  }
+  if ((nodeType === 'image_generation' || nodeType === 'video_generation')
+    && typeof rawNode.prompt === 'string' && !rawNode.prompt.trim()) {
+    throw invalid('Provide a non-empty prompt or omit prompt for an empty draft.')
+  }
 
-function parseNode(node: NodeInput, index: number): DraftNode {
-  const invalid = (message: string) => new CanvasToolError('HUA_CANVAS_INVALID_ARGS', `Node ${index + 1}: ${message}`)
-  const title = node.title.trim()
-  if (!title) throw invalid('Provide a non-empty title.')
-  if (node.nodeType === 'image_generation') {
-    if (!node.prompt?.trim() || node.text !== undefined) throw invalid('Provide an image prompt and omit text.')
-    const draft: DraftNode = { nodeType: 'image_generation', title, prompt: node.prompt }
-    if (node.model !== undefined) {
-      const model = ModelKeySchema.safeParse(node.model.trim())
-      if (!model.success) throw invalid('Provide a valid image model key.')
-      draft.model = model.data
-    }
-    if (node.size !== undefined) {
-      if (!node.size.trim()) throw invalid('Provide a non-empty image size.')
-      draft.params = { size: node.size.trim() }
-    }
-    return draft
+  const candidateNode: Record<string, unknown> = {
+    ...rawNode,
+    nodeType,
+    ...(rawNode.mediaSlots !== undefined ? { mediaSlots: normalizeMediaSlotsInput(rawNode.mediaSlots) } : {}),
   }
-  if (!node.text?.trim() || node.prompt !== undefined || node.model !== undefined || node.size !== undefined) {
-    throw invalid('Provide complete text. For an image prompt, set nodeType to image_generation.')
+  const parsedNode = NodeInitSchema.safeParse(candidateNode)
+  if (!parsedNode.success) {
+    throw invalid(formatContractIssues(parsedNode.error))
   }
-  return { nodeType: 'text', title, text: node.text }
+  const node = parsedNode.data
+
+  if (node.nodeType === 'image_generation' || node.nodeType === 'video_generation') {
+    validateGenerationNodeConfig(generation, node.nodeType, node.model, node.params, node.prompt, prefix)
+  }
+
+  let frame: NodeFrame | undefined
+  if (rawFrame !== undefined) {
+    const parsedFrame = NodeFrameSchema.safeParse(rawFrame)
+    if (!parsedFrame.success || parsedFrame.data.parentId !== undefined) {
+      throw invalid('frame must contain a finite position and an optional positive size without parentId.')
+    }
+    frame = parsedFrame.data
+  }
+
+  return { node, ...(frame === undefined ? {} : { frame }) }
 }
 
 function parseSection({ kind, scriptId, episode }: { kind: string; scriptId: string; episode: number }): CanvasSection {
@@ -185,18 +250,23 @@ function parseSection({ kind, scriptId, episode }: { kind: string; scriptId: str
 function applyNodes(
   canvas: CanvasToolWriter,
   canvasId: CanvasId,
-  nodes: readonly DraftNode[],
+  drafts: readonly ParsedAddDraft[],
   section: CanvasSection | undefined,
   origin: Extract<Parameters<CanvasService['apply']>[2], { author: 'agent' }>,
   logger?: CanvasToolLogger,
 ): ApplyResult {
   try {
-    const adds = nodes.map((node, index) => ({ op: 'add_node' as const, tempId: String(index), node }))
+    const adds = drafts.map((draft, index): CanvasOp => ({
+      op: 'add_node',
+      tempId: String(index),
+      node: draft.node,
+      ...(draft.frame === undefined ? {} : { frame: draft.frame }),
+    }))
     const ops: CanvasOp[] = section
       ? [
         { op: 'ensure_section', section, title: episodeSectionTitle(section, 'zh-Hans'), tempId: 'section' },
         ...adds,
-        { op: 'insert_section_nodes', sectionTempId: 'section', nodeIds: [], memberTempIds: adds.map(add => add.tempId) },
+        { op: 'insert_section_nodes', sectionTempId: 'section', nodeIds: [], memberTempIds: adds.map((_, i) => String(i)) },
       ]
       : adds
     return canvas.apply(canvasId, ops, origin)
@@ -208,9 +278,9 @@ function applyNodes(
 function toToolResult(
   canvasId: CanvasId,
   result: ApplyResult,
-  input: readonly DraftNode[],
+  input: readonly ParsedAddDraft[],
 ): CanvasAddResult {
-  const nodes = input.map((node, index): AddedCanvasNode => {
+  const nodes = input.map(({ node }, index): AddedCanvasNode => {
     const id: NodeId | undefined = result.created[String(index)]
     if (id === undefined) {
       throw new CanvasToolError(
@@ -218,10 +288,24 @@ function toToolResult(
         'Canvas accepted the write but did not return every node ID. Read the canvas before retrying this action.',
       )
     }
-    return { id, type: node.nodeType, title: node.title, summary: summarize(node.nodeType === 'text' ? node.text : node.prompt) }
+    return { id, type: node.nodeType, title: node.title, summary: summarizeNode(node) }
   })
   const sectionNodeId = result.created.section
   return { canvasId, seq: result.seq, nodes, ...(sectionNodeId === undefined ? {} : { sectionNodeId }) }
+}
+
+function summarizeNode(node: NodeInit): string {
+  switch (node.nodeType) {
+    case 'text':
+      return summarize(node.text ?? node.title)
+    case 'image_generation':
+    case 'video_generation':
+      return summarize(node.prompt || (node.model ? String(node.model) : node.title))
+    case 'local_upload':
+      return summarize(node.media?.name ?? node.media?.kind ?? node.title)
+    case 'document_ref':
+      return summarize(node.documentId)
+  }
 }
 
 function summarize(text: string): string {
