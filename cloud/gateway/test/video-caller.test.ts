@@ -15,9 +15,9 @@ const imgId = uuidv7()
 const vidId = uuidv7()
 const audId = uuidv7()
 const verified = new Map([
-  [imgId, { mime: 'image/png', dataUrl: unread }],
-  [vidId, { mime: 'video/mp4', dataUrl: unread }],
-  [audId, { mime: 'audio/wav', dataUrl: unread }],
+  [imgId, { mime: 'image/png', dataUrl: unread, signedUrl: unread }],
+  [vidId, { mime: 'video/mp4', dataUrl: unread, signedUrl: unread }],
+  [audId, { mime: 'audio/wav', dataUrl: unread, signedUrl: unread }],
 ])
 
 const baseParams = {

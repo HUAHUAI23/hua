@@ -388,7 +388,8 @@ export class VolcengineArkSeedanceCaller implements ModelCaller {
       signal?.throwIfAborted()
       throw this.#error('Seedance input resolution failed', 'HUA_GEN_INVALID_CONFIG')
     }
-    if (!url.startsWith(`data:${kind}/`) && !httpsUrl(url)) {
+    const inline = kind !== 'video' && url.startsWith(`data:${kind}/`)
+    if (!inline && !httpsUrl(url)) {
       throw this.#error('Invalid Seedance media URL', 'HUA_GEN_INVALID_CONFIG')
     }
     const type = `${kind}_url`

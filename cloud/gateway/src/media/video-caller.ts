@@ -25,6 +25,9 @@ export interface VideoSubmission extends MediaSubmission {
   start(attempt: Attempt, transport: HttpTransport, signal: AbortSignal): Promise<ProviderStart>
 }
 
+// Cover Ark's default 48-hour execution window plus an hour for submission and clock skew.
+const VIDEO_URL_TTL_SECONDS = 49 * 60 * 60
+
 const desktopMediaItem = z.strictObject({
   mediaObjectId: uuid,
   kind: z.enum(['image', 'video', 'audio']),
@@ -190,7 +193,11 @@ export function prepareSeedance(
         baseUrl: route.upstream,
         submissionToken: submissionId,
         headers: { Authorization: `Bearer ${key.toString('utf8')}` },
-        resolveMedia: ({ mediaObjectId }) => verified.get(mediaObjectId)!.dataUrl(),
+        resolveMedia: ({ mediaObjectId, kind }) => {
+          const input = verified.get(mediaObjectId)!
+          if (kind === 'video') return input.signedUrl(VIDEO_URL_TTL_SECONDS)
+          return input.dataUrl()
+        },
       })
     },
   }

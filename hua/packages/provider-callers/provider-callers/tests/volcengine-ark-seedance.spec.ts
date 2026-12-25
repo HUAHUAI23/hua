@@ -187,6 +187,37 @@ describe('Seedance HTTP replay', () => {
     expect(requests).toHaveLength(0)
   })
 
+  it('rejects inline video before sending and keeps image and audio data URLs', async () => {
+    const { context, requests } = replay({ id })
+    const video: ProviderTask = {
+      ...task, media: [{ mediaObjectId: 'clip', kind: 'video', role: 'reference' }],
+    }
+    await expect(caller.start(video, {
+      ...context, resolveMedia: () => 'data:video/mp4;base64,AAAA',
+    })).rejects.toMatchObject({ code: 'HUA_GEN_INVALID_CONFIG', message: 'Invalid Seedance media URL' })
+    expect(requests).toHaveLength(0)
+
+    const clip = 'https://media.example.test/clip.mp4'
+    const audio = 'data:audio/wav;base64,AAAA'
+    const image = 'data:image/png;base64,AAAA'
+    await caller.start({
+      ...task,
+      media: [
+        ...video.media,
+        { mediaObjectId: 'audio', kind: 'audio', role: 'reference' },
+        { mediaObjectId: 'image', kind: 'image', role: 'reference' },
+      ],
+    }, { ...context, resolveMedia: ({ kind }) => {
+      if (kind === 'video') return clip
+      return kind === 'audio' ? audio : image
+    } })
+    expect(await requests[0]!.json()).toMatchObject({
+      content: [
+        { type: 'text' }, { video_url: { url: clip } }, { audio_url: { url: audio } }, { image_url: { url: image } },
+      ],
+    })
+  })
+
   it('validates duration, resolution, parameters and media constraints like start without resolving media or sending', async () => {
     expect(VOLCENGINE_SEEDANCE_KEYS).toEqual(VOLCENGINE_SEEDANCE_SPECS.map(spec => spec.key))
     const { context, requests } = replay()

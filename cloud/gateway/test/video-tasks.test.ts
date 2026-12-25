@@ -9,6 +9,7 @@ import {
   type ProviderOutput,
 } from '@hua/provider-callers'
 import { sql } from 'drizzle-orm'
+import { z } from 'zod'
 import { BillingSettlements } from '../../api/src/billing/settle.ts'
 import type { CloudDatabase } from '../../api/src/db/client.ts'
 import { enqueueEvent } from '../../api/src/ops/events.ts'
@@ -255,13 +256,13 @@ async function setup(
     expect(await store.put(ticket.put_url, bytes, mime)).toBe(200)
     return {
       id: ticket.input_id,
-      url: `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`,
+      bytes,
     }
   }
   const rows = () => db.execute(sql`SELECT * FROM gateway.gateway_tasks ORDER BY created_at`)
   const holds = () => db.execute(sql`SELECT * FROM billing.billing_holds ORDER BY created_at`)
   return {
-    account, add, attempts, db, holds, key, post, provider, request, rows, sent, transfers, upload,
+    account, add, attempts, db, holds, key, post, provider, request, rows, sent, store, transfers, upload,
     get: (owner = account, taskKey = key) => request('tasks/by-key/' + taskKey, undefined, owner, 0, taskKey),
   }
 }
@@ -287,7 +288,7 @@ async function snapshot(response: Response) {
 }
 
 live('routes multi-kind inputs to capable channels, saves provider_task_id and recovers lost 202 by key', () =>
-  withVideos(async ({ add, upload, post, sent, rows, holds, attempts, get }) => {
+  withVideos(async ({ account, add, upload, post, sent, store, rows, holds, attempts, get, key }) => {
     await add(9n, ['image'])
     const route = await add(1n, ['image', 'video'])
     const image = await upload('ref-image', 'png')
@@ -314,6 +315,12 @@ live('routes multi-kind inputs to capable channels, saves provider_task_id and r
     expect(sent).toHaveLength(1)
     expect(sent[0]?.url).toBe('https://ark.example/v3/contents/generations/tasks')
     expect(sent[0]?.headers.get('Authorization')).toBe(`Bearer ${credential}`)
+    const imageUrl = `data:image/png;base64,${Buffer.from(image.bytes).toString('base64')}`
+    const { content } = z.object({ content: z.array(z.unknown()) }).parse(sent[0]?.body)
+    const { video_url: { url: clipUrl } } = z.object({ video_url: z.object({ url: z.string() }) }).parse(content[2])
+    expect(clipUrl).toStartWith(`https://upload.example.test/temporary/gateway/${account}/${key}/input/${clip.id}?`)
+    store.state.now = () => Date.now() + 48 * 60 * 60 * 1000
+    expect(await (await store.get(clipUrl)).bytes()).toEqual(clip.bytes)
     expect(sent[0]?.body).toMatchObject({
       model: 'ep-seedance-20',
       duration: 6,
@@ -323,8 +330,8 @@ live('routes multi-kind inputs to capable channels, saves provider_task_id and r
       generate_audio: true,
       content: [
         { type: 'text', text: params.prompt },
-        { type: 'image_url', image_url: { url: image.url }, role: 'reference_image' },
-        { type: 'video_url', video_url: { url: clip.url }, role: 'reference_video' },
+        { type: 'image_url', image_url: { url: imageUrl }, role: 'reference_image' },
+        { type: 'video_url', video_url: { url: clipUrl }, role: 'reference_video' },
       ],
     })
     const stored = await rows()
@@ -341,7 +348,7 @@ live('routes multi-kind inputs to capable channels, saves provider_task_id and r
     }])
     expect(Date.parse(String(stored[0]!.next_check_at))).toBeGreaterThanOrEqual(before + 2000)
 
-    for (const secret of [credential, params.prompt, image.url, clip.url]) {
+    for (const secret of [credential, params.prompt, imageUrl, clipUrl, 'X-Amz-Signature']) {
       expect(JSON.stringify([stored, task])).not.toContain(secret)
     }
     expect(JSON.stringify(task)).not.toContain(providerReceipt)
@@ -356,6 +363,21 @@ live('routes multi-kind inputs to capable channels, saves provider_task_id and r
     expect((await post({ ...body, inputs: [clip.id, image.id] })).status).toBe(409)
     expect(attempts).toHaveLength(1)
     expect(await holds()).toHaveLength(1)
+  }))
+
+live('keeps signed video URLs out of errors and task records when Ark echoes the request', () =>
+  withVideos(async ({ add, get, post, provider, rows, sent, upload }) => {
+    await add()
+    const clip = await upload('ref-video', 'mp4')
+    provider.respond = index => Response.json({
+      error: { code: 'InvalidParameter', message: JSON.stringify(sent[index]!.body) },
+    }, { status: 400 })
+    const response = await post({ inputs: [clip.id] })
+    expect(response.status).toBe(502)
+    expect(JSON.stringify(sent[0]!.body)).toContain('X-Amz-Signature')
+    expect(await response.text()).not.toContain('X-Amz-Signature')
+    expect(await (await get()).text()).not.toContain('X-Amz-Signature')
+    expect(JSON.stringify(await rows())).not.toContain('X-Amz-Signature')
   }))
 
 live('two gateway instances accept 100 identical video submissions once and persist the provider receipt', () =>
