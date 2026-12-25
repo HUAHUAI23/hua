@@ -44,6 +44,12 @@ async function status(db: CloudDatabase) {
   console.table([...await db.execute(sql`
     SELECT DISTINCT ON (method_key) method_key AS id, provider, version::text, enabled, merchant_id
     FROM payments.payment_methods ORDER BY method_key, payment_methods.version DESC`)])
+  console.info('Unresolved payments by provider')
+  console.table([...await db.execute(sql`
+    SELECT channels.provider, count(p.id)::text AS unresolved
+    FROM (SELECT DISTINCT provider FROM payments.payment_methods) channels
+    LEFT JOIN payments.payments p ON p.provider = channels.provider AND p.status IN ('creating', 'pending')
+    GROUP BY channels.provider ORDER BY channels.provider`)])
   console.info('Products')
   console.table([...await db.execute(sql`
     SELECT DISTINCT ON (setting_key) substr(setting_key, 10) AS id, version::text, value->>'enabled' AS enabled

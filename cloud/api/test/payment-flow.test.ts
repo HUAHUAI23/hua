@@ -214,6 +214,9 @@ async function flow(provider: Provider, deployment: Deployment, db: CloudDatabas
   expect(await desktop.tier()).toBe('pro')
   expect(await desktop.credits()).toBe('1000')
 
+  // Keep one trade open through ten newer payments and the channel shutdown.
+  const toClose = await desktop.buy('trial')
+
   // The callback is lost, so the worker's query grants. The callback arriving afterwards adds nothing.
   const lost = await desktop.buy('trial')
   channels.pay(lost.tradeNo)
@@ -252,12 +255,11 @@ async function flow(provider: Provider, deployment: Deployment, db: CloudDatabas
   const [row] = await db.execute<{ id: string }>(sql`SELECT id FROM payments.payments WHERE trade_no = ${lost.tradeNo}`)
   expect((await deployment.command('src/scripts/ops.ts', 'sync', row!.id)).stdout).toContain('"status":"paid"')
 
-  // Five unfinished orders, then both processes stop. One is paid while nothing is listening.
+  // Four more unfinished orders, then both processes stop. One is paid while nothing is listening.
   const paidWhileDown = await desktop.buy('trial')
   const unpaid = await desktop.buy('trial')
   const notified = await desktop.buy('trial')
   const missingCallback = await desktop.buy('trial')
-  const toClose = await desktop.buy('trial')
   await deployment.stop()
   channels.pay(paidWhileDown.tradeNo)
 
@@ -303,9 +305,17 @@ async function flow(provider: Provider, deployment: Deployment, db: CloudDatabas
   expect(await desktop.credits()).toBe('1006')
   expect(await desktop.notify(missingCallback.tradeNo)).toBe(200)
   expect(await desktop.credits()).toBe('1006')
+  const unresolved = async () => {
+    const { stdout = '' } = await deployment.command('src/scripts/ops.ts', 'status')
+    expect(stdout).not.toContain(toClose.tradeNo)
+    const summary = stdout.split('Unresolved payments by provider')[1]?.split('Products')[0]
+    return summary?.match(new RegExp(provider + '\\s*│\\s*(\\d+)\\s*│'))?.[1]
+  }
+  expect(await unresolved()).toBe('1')
   expect((await desktop.cancel(toClose.id)).status).toBe(200)
   await desktop.becomes(toClose.id, 'cancelled')
   expect(channels.pay(toClose.tradeNo)).toBe(false)
+  expect(await unresolved()).toBe('0')
 }
 
 for (const provider of ['alipay', 'wechat'] as const) {
