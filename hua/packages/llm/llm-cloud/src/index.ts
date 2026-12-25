@@ -54,7 +54,9 @@ import {
   type CloudLlmCatalogModel,
   type FakeChatStreamScenario,
 } from './protocol.ts'
+import { ChatReconciler, resolveChatLookupPolicy, type ChatLookupPolicy } from './reconcile.ts'
 
+export { DEFAULT_CHAT_LOOKUP_POLICY, type ChatLookupPolicy } from './reconcile.ts'
 export {
   createFakeCloudChatBundle,
   FakeCloudChatGateway,
@@ -103,6 +105,8 @@ export interface CloudLlmAdapterOptions {
   readonly listCatalogModels?: () => readonly CloudLlmCatalogModel[]
   readonly createIdempotencyKey?: () => string
   readonly onBillingChanged?: (event: CloudBillingChangedEvent) => void
+  /** 结果未知时按键查账的次数与退避。 */
+  readonly lookup?: Partial<ChatLookupPolicy>
   readonly appIdentity?: AppIdentity
   /** 发送时读取附件服务，缺少时含图请求报错。 */
   readonly resolveAttachments?: () => AttachmentStore | undefined
@@ -122,9 +126,9 @@ function imageTarget(ref: ImageAttachmentRef, { maxEdge, maxBytes }: CloudImageL
   }
 }
 
-/** 付费请求可能已被网关受理的失败。目录外的 5xx 来自中间代理，同样无法确定是否受理。 */
+/** 付费请求可能已被网关受理的失败。不带网关错误码的 5xx 来自中间代理，同样无法确定是否受理。 */
 function outcomeUnknown(error: unknown): boolean {
-  if (error instanceof CloudHttpError) return error.code === 'HUA_GW_ADMISSION_UNAVAILABLE' && error.status !== 503
+  if (error instanceof CloudHttpError) return error.status >= 500 && error.codeInferred
   if (error instanceof AccountError) {
     return error.code === 'HUA_ACCOUNT_UNAVAILABLE' && error.cause !== undefined && !failedBeforeDelivery(error.cause)
   }
@@ -145,9 +149,14 @@ function toLlmError(error: unknown, callId?: string): LlmError {
   }, { cause: error })
 }
 
+/** 网关已有该调用键的记录，或无法确定是否受理，需要按键查账。 */
+const LOOKUP_CODES: ReadonlySet<string> = new Set([
+  'HUA_GW_OUTCOME_UNKNOWN', 'HUA_GW_STREAM_NOT_REPLAYABLE', 'HUA_GW_KEY_CONFLICT',
+])
+
 /**
  * Hua 云端 LLM Adapter：固定 `hua-cloud` 路由，每次请求生成新的 UUIDv7 幂等键，
- * 并在中断或错误帧后通过原键免费查询账务状态，绝不重放正文。
+ * 结果未知或中途中断时在后台按原键免费查账，绝不重放正文。
  */
 export class CloudLlmAdapter extends LlmAdapter {
   private readonly account: CloudAccess
@@ -161,6 +170,7 @@ export class CloudLlmAdapter extends LlmAdapter {
   private trackedOwner: string | null = null
   private readonly trackedByKey = new Map<string, TrackedCloudChatCall>()
   private lastIdempotencyKey: string | null = null
+  private readonly reconciler: ChatReconciler
 
   constructor(options: CloudLlmAdapterOptions) {
     super()
@@ -172,6 +182,17 @@ export class CloudLlmAdapter extends LlmAdapter {
     this.appIdentity = options.appIdentity ?? HUA_CLOUD_APP_IDENTITY
     this.resolveAttachments = options.resolveAttachments ?? (() => undefined)
     this.resolveImageAccess = options.resolveImageAccess ?? (() => undefined)
+    this.reconciler = new ChatReconciler({
+      account: this.account,
+      lookup: (idempotencyKey, signal) => this.inspectCall(idempotencyKey, signal),
+      onBillingChanged: event => this.onBillingChanged?.(event),
+      policy: resolveChatLookupPolicy(options.lookup),
+    })
+  }
+
+  /** 停止在途查账。已交给调用方的流由各自的取消信号关闭。 */
+  dispose(): Promise<void> {
+    return this.reconciler.dispose()
   }
 
   override providerInfo(provider: string): LlmProviderInfo {
@@ -359,46 +380,57 @@ export class CloudLlmAdapter extends LlmAdapter {
     this.lastIdempotencyKey = idempotencyKey
     this.trackedByKey.set(idempotencyKey, { idempotencyKey, model: options.model })
 
-    let response: Response
+    // 请求发出后，除确定未受理和正常收尾外都要查账，调用方取消或不再读取也一样。
+    let needsLookup = true
     try {
-      response = await this.account.request(
-        pinnedBinding,
-        {
-          name: 'streamChat',
-          idempotencyKey,
-          attributionHeaders: attributionHeaders(this.appIdentity),
-          body,
-        },
-        options.signal ?? new AbortController().signal,
-      )
-    } catch (error) {
-      options.signal?.throwIfAborted()
-      throw toLlmError(error)
-    }
-
-    const callId = response.headers.get('X-Hua-Call-Id') ?? undefined
-    if (callId !== undefined) {
-      this.trackedByKey.set(idempotencyKey, { idempotencyKey, model: options.model, callId })
-    }
-    if (!response.ok) {
-      const cloudErr = await readCloudHttpError(response, { gateway: true })
-      throw toLlmError(cloudErr, cloudErr.details?.id ?? callId)
-    }
-    if (!response.body) {
-      throw toLlmError(new Error('Missing SSE stream body'), callId)
-    }
-
-    try {
-      for await (const chunk of parseCloudChatSse(response.body, callId, options.signal)) {
-        // 调用方收到结束原因后可能不再读取，因此先通知账务变化。
-        if (chunk.type === 'finish') {
-          this.onBillingChanged?.({ operation: 'chat', reference: callId ?? idempotencyKey, status: 'settled' })
-        }
-        yield chunk
+      let response: Response
+      try {
+        response = await this.account.request(
+          pinnedBinding,
+          {
+            name: 'streamChat',
+            idempotencyKey,
+            attributionHeaders: attributionHeaders(this.appIdentity),
+            body,
+          },
+          options.signal ?? new AbortController().signal,
+        )
+      } catch (error) {
+        options.signal?.throwIfAborted()
+        const failure = toLlmError(error)
+        needsLookup = LOOKUP_CODES.has(failure.code)
+        throw failure
       }
-    } catch (error) {
-      options.signal?.throwIfAborted()
-      throw toLlmError(error, callId)
+
+      const callId = response.headers.get('X-Hua-Call-Id') ?? undefined
+      if (callId !== undefined) {
+        this.trackedByKey.set(idempotencyKey, { idempotencyKey, model: options.model, callId })
+      }
+      if (!response.ok) {
+        const cloudErr = await readCloudHttpError(response, { gateway: true })
+        const failure = toLlmError(cloudErr, cloudErr.details?.id ?? callId)
+        needsLookup = LOOKUP_CODES.has(failure.code)
+        throw failure
+      }
+      if (!response.body) {
+        throw toLlmError(new Error('Missing SSE stream body'), callId)
+      }
+
+      try {
+        for await (const chunk of parseCloudChatSse(response.body, callId, options.signal)) {
+          // 调用方收到结束原因后可能不再读取，因此先通知账务变化。
+          if (chunk.type === 'finish') {
+            needsLookup = false
+            this.onBillingChanged?.({ operation: 'chat', reference: callId ?? idempotencyKey, status: 'settled' })
+          }
+          yield chunk
+        }
+      } catch (error) {
+        options.signal?.throwIfAborted()
+        throw toLlmError(error, callId)
+      }
+    } finally {
+      if (needsLookup) this.reconciler.schedule(pinnedBinding, idempotencyKey)
     }
   }
 }
@@ -411,6 +443,8 @@ export function createFakeCloudLlmSetup(options: {
   readonly onBillingChanged?: (event: CloudBillingChangedEvent) => void
   readonly resolveAttachments?: CloudLlmAdapterOptions['resolveAttachments']
   readonly resolveImageAccess?: CloudLlmAdapterOptions['resolveImageAccess']
+  readonly lookup?: CloudLlmAdapterOptions['lookup']
+  readonly createIdempotencyKey?: CloudLlmAdapterOptions['createIdempotencyKey']
 } = {}) {
   const models: readonly CloudLlmCatalogModel[] = options.models ?? [
     { id: 'hua-chat-v1', name: 'Hua Chat v1', contextWindow: 128_000, defaultMaxTokens: 4096 },
@@ -437,6 +471,8 @@ export function createFakeCloudLlmSetup(options: {
     ...(options.onBillingChanged === undefined ? {} : { onBillingChanged: options.onBillingChanged }),
     ...(options.resolveAttachments === undefined ? {} : { resolveAttachments: options.resolveAttachments }),
     ...(options.resolveImageAccess === undefined ? {} : { resolveImageAccess: options.resolveImageAccess }),
+    ...(options.lookup === undefined ? {} : { lookup: options.lookup }),
+    ...(options.createIdempotencyKey === undefined ? {} : { createIdempotencyKey: options.createIdempotencyKey }),
   })
   return {
     account,
@@ -455,6 +491,8 @@ export const inject = ['llm', 'huaAccount', 'connections']
 export interface Config {
   /** 已验签的模型目录，与 `provideCloudConnections` 使用同一份。真实模式必填，mock 模式忽略。 */
   readonly catalog?: CloudCatalogSource
+  /** 结果未知时按键查账的次数与退避，缺省见 {@link DEFAULT_CHAT_LOOKUP_POLICY}。 */
+  readonly lookup?: Partial<ChatLookupPolicy>
 }
 
 /**
@@ -470,18 +508,25 @@ export function apply(ctx: Context, config: Config = {}): void {
     resolveImageAccess: (attachments, ref) =>
       resolveImageAttachmentAccess(attachments, path => ctx.get('fs')?.processPathFromHostPath(path), ref),
   }
+  const lookup = config.lookup === undefined ? {} : { lookup: config.lookup }
   const register = (adapter: CloudLlmAdapter): void => {
-    ctx.effect(() => ctx.llm.registerAdapter([HUA_CLOUD_LLM_PROVIDER], adapter), 'hua-llm-cloud.adapter')
+    ctx.effect(() => {
+      const unregister = ctx.llm.registerAdapter([HUA_CLOUD_LLM_PROVIDER], adapter)
+      return async () => {
+        unregister()
+        await adapter.dispose()
+      }
+    }, 'hua-llm-cloud.adapter')
   }
   if (process.env.HUA_MODEL_MODE !== 'real') {
-    register(createFakeCloudLlmSetup(host).adapter)
+    register(createFakeCloudLlmSetup({ ...host, ...lookup }).adapter)
     return
   }
   const { catalog } = config
   if (!catalog) throw new TypeError('hua-llm-cloud requires the verified model catalog in real mode')
   let models: readonly CloudLlmCatalogModel[] = []
   register(new CloudLlmAdapter({
-    account: ctx.huaAccount, connections: ctx.connections, listCatalogModels: () => models, ...host,
+    account: ctx.huaAccount, connections: ctx.connections, listCatalogModels: () => models, ...host, ...lookup,
   }))
   ctx.effect(() => followCloudModels(ctx, catalog, (entries) => {
     const next = readCloudLlmModels(entries)
