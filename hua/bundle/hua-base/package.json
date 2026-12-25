@@ -37,6 +37,7 @@
     "@hua/ui-canvas": "workspace:^",
     "@hua/ui-cards": "workspace:^",
     "@hua/ui-reference": "workspace:~",
+    "@hua/ui-kit": "workspace:~",
     "@hua/ui-media": "workspace:^",
     "@hua/ui-assets": "workspace:~",
     "@hua/ui-documents": "workspace:~",

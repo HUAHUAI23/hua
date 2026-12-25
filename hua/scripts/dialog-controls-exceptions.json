@@ -1,0 +1,104 @@
+{
+  "hua/packages/client/ui-account/src/client/billing.tsx": {
+    "select": 3
+  },
+  "hua/packages/client/ui-assets/src/client/AssetDetailPanel.tsx": {
+    "select": 1
+  },
+  "hua/packages/client/ui-assets/src/client/StoryAssetsBoard.tsx": {
+    "select": 1
+  },
+  "hua/packages/client/ui-canvas/src/client/media-slots.tsx": {
+    "dialog": 1
+  },
+  "hua/packages/client/ui-canvas/src/client/model-params-form.tsx": {
+    "select": 1
+  },
+  "hua/packages/client/ui-canvas/src/client/node-asset.tsx": {
+    "dialog": 1,
+    "select": 1
+  },
+  "hua/packages/client/ui-canvas/src/client/node-run-overlay.tsx": {
+    "dialog": 1
+  },
+  "hua/packages/client/ui-canvas/src/client/preview.tsx": {
+    "dialog": 1,
+    "select": 2
+  },
+  "hua/packages/client/ui-canvas/src/client/surface.tsx": {
+    "dialog": 2
+  },
+  "hua/packages/client/ui-canvas/src/client/viewport-controls.tsx": {
+    "dialog": 1
+  },
+  "hua/packages/client/ui-cards/src/client/chain-card.tsx": {
+    "select": 1
+  },
+  "hua/packages/client/ui-cards/src/client/generate-image-card.tsx": {
+    "dialog": 1
+  },
+  "hua/packages/client/ui-cards/src/client/generate-video-card.tsx": {
+    "dialog": 1
+  },
+  "hua/packages/client/ui-documents/src/client/ConflictDialog.tsx": {
+    "dialog": 1
+  },
+  "hua/packages/client/ui-documents/src/client/DocumentsWorkspace.tsx": {
+    "select": 1,
+    "dialog": 1
+  },
+  "hua/packages/client/ui-documents/src/client/VersionHistoryDrawer.tsx": {
+    "select": 2
+  },
+  "hua/packages/client/ui-free-chat/src/client/KnowledgePicker.tsx": {
+    "select": 1
+  },
+  "hua/packages/client/ui-free-chat/src/client/PopoverPortal.tsx": {
+    "dialog": 1
+  },
+  "hua/packages/client/ui-layout/src/client/panel.tsx": {
+    "select": 1
+  },
+  "hua/packages/client/ui-media/src/client/MediaViewer.tsx": {
+    "dialog": 1
+  },
+  "hua/packages/client/ui-playbooks/src/client/ComposeEditor.tsx": {
+    "select": 1
+  },
+  "hua/packages/client/ui-playbooks/src/client/CreateScriptModal.tsx": {
+    "dialog": 1,
+    "select": 1
+  },
+  "hua/packages/client/ui-playbooks/src/client/Manuscript.tsx": {
+    "select": 1
+  },
+  "hua/packages/client/ui-playbooks/src/client/MethodEditor.tsx": {
+    "select": 5,
+    "dialog": 1
+  },
+  "hua/packages/client/ui-playbooks/src/client/PlaybooksWorkspace.tsx": {
+    "select": 1
+  },
+  "hua/packages/client/ui-playbooks/src/client/ScriptDetailShell.tsx": {
+    "select": 1
+  },
+  "hua/packages/client/ui-reference/src/client/panel.tsx": {
+    "select": 4
+  },
+  "hua/packages/client/ui-settings-models/src/client/ConnectionFormModal.tsx": {
+    "dialog": 1,
+    "select": 2
+  },
+  "hua/packages/client/ui-settings-models/src/client/DeleteConnectionDialog.tsx": {
+    "dialog": 1
+  },
+  "hua/packages/client/ui-settings-models/src/client/ModelPricesSection.tsx": {
+    "select": 1
+  },
+  "hua/packages/client/ui-settings-models/src/client/UsageSettingsSection.tsx": {
+    "select": 1
+  },
+  "hua/packages/client/ui-tasks/src/client/TaskBar.tsx": {
+    "dialog": 1
+  }
+}

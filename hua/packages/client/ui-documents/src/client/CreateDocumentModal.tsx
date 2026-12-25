@@ -1,8 +1,8 @@
 /** Modal dialog for creating a new script, storyboard, or text document. */
-import { useState, type SyntheticEvent } from 'react'
+import { useCallback, useState, type ChangeEvent } from 'react'
 import type { DocumentKind } from '@hua/documents/types'
+import { Field, FormDialog, Select, TextArea, TextInput } from '@hua/ui-kit/client'
 import type { TranslateFn } from './ConflictDialog.tsx'
-import styles from './documents.module.css'
 
 /** Payload emitted when the user submits the create-document form. */
 export interface CreateDocumentFormValues {
@@ -24,7 +24,7 @@ export interface CreateDocumentModalProps {
 /**
  * Modal form to create a script, storyboard, or text document.
  * @param props - Default kind, submission state, translator, and callbacks.
- * @returns Rendered modal dialog.
+ * @returns The form dialog.
  */
 export function CreateDocumentModal({
   defaultKind,
@@ -37,99 +37,68 @@ export function CreateDocumentModal({
   const [title, setTitle] = useState('')
   const [kind, setKind] = useState<DocumentKind>(defaultKind)
   const [content, setContent] = useState('')
-  const [validationError, setValidationError] = useState<string | undefined>()
+  const [titleMissing, setTitleMissing] = useState(false)
 
-  const handleSubmit = (event: SyntheticEvent<HTMLFormElement>) => {
-    event.preventDefault()
+  const handleSubmit = useCallback((): void => {
     const trimmed = title.trim()
     if (!trimmed) {
-      setValidationError(t('createTitleRequired'))
+      setTitleMissing(true)
       return
     }
-    setValidationError(undefined)
     onSubmit({ kind, title: trimmed, content })
-  }
+  }, [content, kind, onSubmit, title])
+
+  const handleTitle = useCallback((event: ChangeEvent<HTMLInputElement>): void => {
+    setTitle(event.target.value)
+    setTitleMissing(false)
+  }, [])
+
+  const handleContent = useCallback((event: ChangeEvent<HTMLTextAreaElement>): void => {
+    setContent(event.target.value)
+  }, [])
 
   return (
-    <div className={styles.modalBackdrop} role="presentation">
-      <form
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="hua-doc-create-title"
-        className={styles.modalDialog}
-        onSubmit={handleSubmit}
-        data-testid="create-document-modal"
-      >
-        <div className={styles.modalHeader}>
-          <h3 id="hua-doc-create-title" className={styles.modalTitle}>
-            {t('createModalTitle')}
-          </h3>
-        </div>
-
-        <div className={styles.modalBody}>
-          {validationError ?? errorMessage ? (
-            <p role="alert" className={styles.formError}>
-              {validationError ?? errorMessage}
-            </p>
-          ) : null}
-
-          <label className={styles.formField}>
-            <span className={styles.formLabel}>{t('createTitleLabel')}</span>
-            <input
-              type="text"
-              className={styles.formInput}
-              value={title}
-              placeholder={t('createTitlePlaceholder')}
-              onChange={event => {
-                setTitle(event.target.value)
-                if (validationError) setValidationError(undefined)
-              }}
-              autoFocus
-            />
-          </label>
-
-          <label className={styles.formField}>
-            <span className={styles.formLabel}>{t('createKindLabel')}</span>
-            <select
-              className={styles.formInput}
-              value={kind}
-              onChange={event => { setKind(event.target.value as DocumentKind) }}
-            >
-              <option value="script">{t('kindScript')}</option>
-              <option value="storyboard">{t('kindStoryboard')}</option>
-              <option value="text">{t('kindText')}</option>
-            </select>
-          </label>
-
-          <label className={styles.formField}>
-            <span className={styles.formLabel}>{t('createContentLabel')}</span>
-            <textarea
-              className={styles.formTextarea}
-              value={content}
-              placeholder={t('createContentPlaceholder')}
-              onChange={event => { setContent(event.target.value) }}
-            />
-          </label>
-        </div>
-
-        <div className={styles.modalFooter}>
-          <button
-            type="button"
-            className={styles.secondaryButton}
-            disabled={isSubmitting}
-            onClick={onCancel}
-          >
-            {t('cancel')}
-          </button>
-          <button
-            type="submit"
-            className={styles.primaryButton}
-            disabled={isSubmitting}
-          >
-            {isSubmitting ? t('creatingSubmit') : t('createSubmit')}
-          </button>
-        </div>
-      </form>
-    </div>
+    <FormDialog
+      busy={isSubmitting}
+      dirty={title !== '' || content !== ''}
+      error={errorMessage}
+      onClose={onCancel}
+      onSubmit={handleSubmit}
+      submitLabel={t('createSubmit')}
+      t={t}
+      testId="create-document-modal"
+      title={t('createModalTitle')}
+    >
+      <Field error={titleMissing ? t('createTitleRequired') : undefined} label={t('createTitleLabel')}>
+        <TextInput
+          data-modal-autofocus=""
+          disabled={isSubmitting}
+          onChange={handleTitle}
+          placeholder={t('createTitlePlaceholder')}
+          value={title}
+        />
+      </Field>
+      <Field label={t('createKindLabel')}>
+        <Select
+          disabled={isSubmitting}
+          onChange={setKind}
+          options={[
+            { value: 'script', label: t('kindScript') },
+            { value: 'storyboard', label: t('kindStoryboard') },
+            { value: 'text', label: t('kindText') },
+          ]}
+          value={kind}
+        />
+      </Field>
+      <Field label={t('createContentLabel')}>
+        <TextArea
+          disabled={isSubmitting}
+          onChange={handleContent}
+          placeholder={t('createContentPlaceholder')}
+          rows={6}
+          value={content}
+        />
+      </Field>
+    </FormDialog>
   )
 }

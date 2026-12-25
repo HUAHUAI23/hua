@@ -148,6 +148,9 @@
     - id: hua-ui-cards
       name: '@hua/ui-cards'
 
+    - id: hua-ui-kit
+      name: '@hua/ui-kit'
+
     - id: hua-ui-media
       name: '@hua/ui-media'
 
