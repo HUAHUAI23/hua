@@ -83,12 +83,12 @@ interface Entitlements {
 
 启动恢复身份、登录、重连、权益到期前、用户手动刷新与支付发放后刷新。云端调用结算或释放时合并刷新余额。每次读取与定时器唤醒都按当前时间计算状态，避免休眠期间错过到期。余额和容量使用十进制整数字符串，单位分别为最小额度单位和字节。余额刷新失败时单独标记过期，已登录用户可手动重试。视图时间为 Unix 毫秒，JWT 时间按秒解析。
 
-Host 以随客户端发布的多把公钥按 `kid` 选钥，只接受 Ed25519 签名，校验受保护头与声明的一致性、`sub`、`account_id`、`plan`、`features`、`quotas`、`iat`、`exp`、`grace_until`。每次从磁盘加载都重新验签，拒绝未来签发、倒序时间和超长有效期。未知密钥、验签失败或账号不符时丢弃该份数据，不覆盖已有可信副本。
+Host 以随客户端发布的多把公钥按 `kid` 选钥，只接受 Ed25519 签名，校验受保护头与声明的一致性、`sub`、`account_id`、`plan`、`features`、`quotas`、`iat`、`exp`、`grace_until`。每次从磁盘加载都重新验签，拒绝倒序时间和超长有效期。本机时钟可能偏慢，`now ≥ iat - 5 分钟` 的令牌按有效处理，容差不延长 `exp` 与 `grace_until`。更早则拒收并报 `HUA_ENTITLEMENT_CLOCK_SKEW`，提示用户校准系统时间，不删除本地缓存。接收新令牌与读取磁盘缓存使用同一判断。未知密钥、验签失败或账号不符时丢弃该份数据，不覆盖已有可信副本。
 
 | 条件 | 本地订阅功能 | 云端 AI |
 |---|---|---|
 | 无绑定或无可信缓存 | 免费能力，空值显示「待同步」 | 未登录或离线时不可用，已登录先请求刷新 |
-| `iat ≤ now < exp`，有效期 24 小时 | 按签名功能集启用 | 在线按服务端实时权益与额度裁决 |
+| `iat - 5 分钟 ≤ now < exp`，有效期 24 小时 | 按签名功能集启用 | 在线按服务端实时权益与额度裁决 |
 | `exp ≤ now < grace_until`，最多再延 7 天 | 暂时无法刷新时保留本地订阅能力，标明截止时间 | 离线禁用，宽限不授予云端额度 |
 | `now ≥ grace_until` 或明确撤销 | 回到免费能力，保留已有作品 | 重连重新核验，撤销须重新登录 |
 
@@ -99,6 +99,7 @@ Host 以随客户端发布的多把公钥按 `kid` 选钥，只接受 Ed25519 �
 1. 对 `llm / image / video / audio` 分别用 `sourceFor(kind)` 读取、`setSourceFor(kind, source)` 保存。初始沿用 BYOK，重复选择无副作用、免费。仅用户可更改。M4 网关支持前三项，音频缺少云端能力时标明不可用，不能借用别的来源。
 2. Host 按可信环境与能力提供稳定的只读 cloud 连接，无 `secretRef`，用户无需填写地址或密钥。拒绝将用户编辑的连接或还原的任意地址当作网关。使用已验签模型目录和价格，启用云端服务后在启动时及每 6 小时检查 `GET /catalog/latest`，按版本、签名和制品摘要验证后原子替换，失败保留上次可信版本。高级提示词正文不下发。
    - `models` 制品为 `{ "models": [{ "id", "name", "kind" }] }`，`kind` 取 `llm`、`image`、`video`、`audio`，其余字段由各能力读取。`kind` 缺失或客户端不认识时不提供该模型。
+   - 能看图的 `llm` 模型须提供 `images: { maxImages, maxEdge, maxBytes }`，取值不得大于网关对该模型的限制（[CLD-GW §3.2](CLD-GW.md#32-与-cld-api-的内部约定)）。
    - 每类能力一条连接，ID 由网关地址和能力推导，重启后不变。模型下架只禁止新建调用，连接保留给在途任务查询和取消。
 3. 对新请求按 `resolveSource(kind, model)` 校验，按 `select({kind, model, source})` 只选对应连接。BYOK 继续走原 LLM 路由和钥匙串解析器，cloud 走下述 adapter。旧会话保存的模型与当前来源冲突时报 `HUA_GEN_CONNECTION_MISSING`，要求重新选模型。模型缺失、密钥失效、额度不足、超时均直接报错。
 4. 发起前展示来源、模型、发送内容范围与计费单位。云端媒体用 `POST /pricing/estimate` 按模型、类型、预计用量和影响单价的参数 `spec`（如分辨率、质量）免费询价，返回总额、分项、规则版本、截止时间和决定单价的 `spec`。报价与审批把这组参数和价格一起展示。提示词不放入 `spec`。Agent 沿用 `ctx.huaPolicy` 的审批与预算，审批摘要绑定来源、账号、模型、参数、输入与报价。变更或过期要重新估价并确认。LLM 明示按实际 token 计费，沿用调用预算。两个收费 POST 都由网关冻结并按实结算，客户端不把估价当作实扣。
@@ -108,6 +109,12 @@ Host 以随客户端发布的多把公钥按 `kid` 选钥，只接受 Ed25519 �
 `listModels(provider)` 免费返回可用模型。`prepareCall(provider, model, signal)` 固定本次来源、模型、连接与账号，返回元数据及流入口。`stream(options: GenerateOptions): AsyncIterable<StreamChunk>` 在发送前校验绑定和能力，以新 UUIDv7 为本次调用键，带 `Idempotency-Key` 与 harness 的归因头向 `POST /chat/completions` 发送本次请求的 model、messages、max_tokens、stream 和支持的选项。
 
 解析 SSE 分片，按顺序转发文本、工具调用增量、结束原因和 usage。记录 `X-Hua-Call-Id`，收到完整结束帧和 `[DONE]` 才正常收尾。取消信号关闭流，缺帧、中断或已受理的重复请求不自动重试整轮，adapter 禁用会重新发起付费调用的外层重试。按原键免费查询 `GET /chat/calls/:key` 核对用量与账务，即使没收到首帧也适用。正文不可重放，用户明确重发才创建新键。
+
+**图片输入。** 目录提供 `images` 的模型声明 `text` 与 `image`，其余只声明 `text`，并在模型选择器中带「不支持看图」标签。用户向后者发送图片时，会话接口在发送前提示切换模型。历史中的图片由 `ctx.llm` 换成说明文字。
+
+- 发送前按 `maxEdge`、`maxBytes` 缩放图片，以内联数据放在原位置。工具结果中的图片在这组结果之后以一条 user 消息发送，因为 OpenAI 兼容接口的工具消息只能带文字。
+- 图片超过 `maxImages` 时返回 `IMAGE_OFFLOAD_REQUIRED`，不生成调用键、不扣费。会话压缩插件记录移出哪些旧图后重试，移出的图片在请求中留有说明文字。
+- 附件服务不可用或图片无法读取时直接报错，不改为纯文字发送。
 
 ### 3.5 图片和视频
 
@@ -185,6 +192,7 @@ HTTP 错误按 `code, retryable, details` 映射为结构化错误，界面按�
 | `HUA_ACCOUNT_NOT_SIGNED_IN`、`AUTH_REQUIRED`、会话撤销 | 提示登录。退出或换号中止本机传输，暂停旧账号任务，原账号重新登录后才允许查回。关闭窗口、退出和断网都不代表云端已取消 |
 | `HUA_ACCOUNT_KEYCHAIN_ERROR`、`HUA_GEN_CONNECTION_MISSING` | 修复钥匙串或原连接。地址、账号、环境或连接不符时停止请求，不试其他来源 |
 | `HUA_ACCOUNT_UNAVAILABLE`、`HUA_ENTITLEMENT_INVALID`（拟增） | 网络不可用显示缓存时间。验签或格式异常提示联网刷新或升级，缺少可信副本时关闭订阅功能。缓存写失败保留本次可信内存值并提示离线缓存不可用 |
+| `HUA_ENTITLEMENT_CLOCK_SKEW` | 本机时间比签发时间早超过 5 分钟。提示校准系统时间后刷新或重启应用 |
 | `NOT_ENTITLED`、`INSUFFICIENT_CREDITS`、`HUA_PRICING_CHANGED` | 分别引导刷新会员、查看流水和购买额度、重新确认报价。发放未完成查原单，不重复购买 |
 | `RATE_LIMITED`、`ADMISSION_UNAVAILABLE`、`NO_CHANNEL` | 显示暂不可用。只读查询遵守 Retry-After 和有上限的退避，可取消。明确拒绝的新调用由用户重试 |
 | `KEY_CONFLICT`、`STREAM_NOT_REPLAYABLE`、`OUTCOME_UNKNOWN` | 禁止自动换键。对话按键查账，媒体有 ID 时查原任务。异参冲突停止并提示核对，无法确定是否受理时显示「核账中」 |

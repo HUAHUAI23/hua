@@ -2,10 +2,14 @@
 
 import { createHash } from 'node:crypto'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import type { AttachmentId, ImageAttachmentRef, RequestImageAttachment } from '@deepseek-ai/dsh-attachment/types'
 import {
   LlmError,
+  requestImageHandleText,
   type ContentBlock,
   type FinishReason,
+  type ImageAttachmentAccessResolver,
+  type ImageBlock,
   type ProviderRequestId,
   type RequestMessage,
   type StreamChunk,
@@ -35,6 +39,16 @@ import { z } from 'zod'
 
 export { HUA_CLOUD_LLM_PROVIDER } from '@hua/connections'
 
+/** 模型接受的图片上限，与网关对该模型的限制一致。 */
+export interface CloudImageLimits {
+  /** 单次请求的图片张数，重复引用逐次计数。 */
+  readonly maxImages: number
+  /** 图片长边像素。 */
+  readonly maxEdge: number
+  /** 单张图片编码后的字节数，不含 base64 膨胀。 */
+  readonly maxBytes: number
+}
+
 /** 已验签目录向 `hua-cloud` 提供的公开对话模型条目。 */
 export interface CloudLlmCatalogModel {
   readonly id: string
@@ -42,6 +56,8 @@ export interface CloudLlmCatalogModel {
   readonly description?: string
   readonly contextWindow?: number
   readonly defaultMaxTokens?: number
+  /** 仅看图模型提供。缺少时按纯文字模型处理。 */
+  readonly images?: CloudImageLimits
 }
 
 /** `GET /v1/chat/calls/:key` 解码后的脱敏对话账务回执（不含提示词或回复正文）。 */
@@ -161,9 +177,19 @@ export function parseCloudChatCallFromWire(payload: unknown): CloudChatCallSnaps
   }
 }
 
+/** 序列化图片所需的请求版本与路径解析。 */
+export interface CloudChatImages {
+  /** 每个附件按模型上限生成的请求图片。 */
+  readonly versions: ReadonlyMap<AttachmentId, RequestImageAttachment>
+  /** 查询模型工具可读取的原图路径。 */
+  readonly resolveAccess: ImageAttachmentAccessResolver
+}
+
+type WirePart = Readonly<Record<string, unknown>>
+
 /**
  * 提取一条消息可发送的文字。推理、工具调用与工具变更块不属于正文，由各自字段或 `tools` 表达；
- * 图片、文件等无法发送的内容必须在付费请求发出前报错，不能丢弃。
+ * 其他无法发送的内容必须在付费请求发出前报错，不能丢弃。
  */
 function textParts(content: readonly ContentBlock[], role: string): string[] {
   const parts: string[] = []
@@ -184,30 +210,67 @@ function textParts(content: readonly ContentBlock[], role: string): string[] {
   return parts
 }
 
+/** 读取一张图片的请求版本，并生成让模型辨认它的说明文字。 */
+function imageHandle(ref: ImageAttachmentRef, images: CloudChatImages): { readonly text: string; readonly version: RequestImageAttachment } {
+  const version = images.versions.get(ref.attachmentId)
+  if (!version) throw new LlmError('Hua Cloud chat image was not prepared', 'UNSUPPORTED_CONTENT')
+  return { text: requestImageHandleText(ref, version, images.resolveAccess(ref)), version }
+}
+
+/** 一张图片的说明文字与内联数据。 */
+function imageParts(block: ImageBlock, images: CloudChatImages): WirePart[] {
+  const { text, version } = imageHandle(block.attachment, images)
+  const data = Buffer.from(version.data).toString('base64')
+  return [
+    { type: 'text', text },
+    { type: 'image_url', image_url: { url: `data:${version.mediaType};base64,${data}` } },
+  ]
+}
+
+/** 保持图文顺序。没有图片的消息仍发送字符串。 */
+function userContent(content: readonly ContentBlock[], images: CloudChatImages | undefined): string | WirePart[] {
+  if (!images || !content.some(block => block.type === 'image')) return textParts(content, 'user').join('\n')
+  return content.flatMap(block => block.type === 'image'
+    ? imageParts(block, images)
+    : textParts([block], 'user').map(text => ({ type: 'text', text })))
+}
+
 /**
  * 将 harness 会话消息序列转换为网关 `ChatRequest.messages` JSON 载荷。
- * 图片与文件应已由 `ctx.llm` 投影为文字；仍含此类内容块时抛出 `UNSUPPORTED_CONTENT`。
+ * 工具消息只能携带文字，其中的图片在这组工具结果之后以一条 user 消息发送。
+ * 文件应已由 `ctx.llm` 投影为文字；仍含文件，或含图片却未提供 `images` 时抛出 `UNSUPPORTED_CONTENT`。
  * @param system - 可选的顶层 system 提示词。
- * @param messages - 会话消息与单轮用户输入列表。
+ * @param messages - 会话消息与单轮用户输入列表，已移出的图片须先换成说明文字。
+ * @param images - 已生成的请求图片，纯文字请求省略。
  * @returns 可直接序列化发送给 `/v1/chat/completions` 的消息数组。
  */
 export function serializeCloudChatMessages(
   system: string | undefined,
   messages: readonly RequestMessage[],
+  images?: CloudChatImages,
 ): readonly CloudChatMessagePayload[] {
   const out: CloudChatMessagePayload[] = []
+  let toolImages: WirePart[] = []
+  const flushToolImages = (): void => {
+    if (toolImages.length === 0) return
+    out.push({ role: 'user', content: [{ type: 'text', text: 'Images from the tool results above:' }, ...toolImages] })
+    toolImages = []
+  }
   if (system !== undefined && system.length > 0) {
     out.push({ role: 'system', content: system })
   }
   for (const message of messages) {
-    const parts = textParts(message.content, message.role)
+    if (message.role !== 'tool') flushToolImages()
     switch (message.role) {
       case 'system':
       case 'developer':
+        out.push({ role: message.role, content: textParts(message.content, message.role).join('\n') })
+        break
       case 'user':
-        out.push({ role: message.role, content: parts.join('\n') })
+        out.push({ role: 'user', content: userContent(message.content, images) })
         break
       case 'assistant': {
+        const parts = textParts(message.content, message.role)
         const toolCalls = message.content
           .filter(block => block.type === 'tool-call')
           .map(block => ({
@@ -222,11 +285,18 @@ export function serializeCloudChatMessages(
         })
         break
       }
-      case 'tool':
+      case 'tool': {
+        const parts = message.content.flatMap((block) => {
+          if (block.type !== 'image' || !images) return textParts([block], 'tool')
+          toolImages.push(...imageParts(block, images))
+          return [imageHandle(block.attachment, images).text]
+        })
         out.push({ role: 'tool', tool_call_id: String(message.toolCallId), content: parts.join('\n') })
         break
+      }
     }
   }
+  flushToolImages()
   return out
 }
 
