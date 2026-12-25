@@ -185,3 +185,13 @@ export async function finishUnsent(tx: Transaction, ref: CallRef, to: Exclude<Co
 export function beginReconciliation(db: Connection, lease: WorkLease, from: Completion['from']) {
   return updateLive(db, lease, sql`status = 'reconciling'`, sql`status = ${from}`)
 }
+
+/** Hand an asynchronous receipt to polling atomically, or keep the lease to transfer synchronous outputs. */
+export function recordMediaReceipt(db: Connection, lease: WorkLease, providerTaskId: string | null,
+  nextCheck: Date | null) {
+  if (lease.kind !== 'media') throw new TypeError('Expected a media task')
+  const state = nextCheck
+    ? sql`status = 'running', lease_until = NULL, next_check_at = ${nextCheck.toISOString()}`
+    : sql`status = 'transferring'`
+  return updateLive(db, lease, sql`${state}, provider_task_id = ${providerTaskId}`, sql`status = 'submitting'`)
+}

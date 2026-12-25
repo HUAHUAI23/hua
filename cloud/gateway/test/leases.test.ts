@@ -3,7 +3,7 @@ import { uuidv7 } from '@hua/ids'
 import { sql } from 'drizzle-orm'
 import { hasPostgres } from '../../api/test/postgres.ts'
 import {
-  beginSubmission, claimDue, claimProvider, finishWork, releaseProvider, renewLease, reschedule,
+  beginSubmission, claimDue, claimProvider, finishWork, recordMediaReceipt, releaseProvider, renewLease, reschedule,
 } from '../src/db/leases.ts'
 import { insertCall, insertChannel, insertTask, record, waitForBlockedClaim, withGateway } from './gateway-db.ts'
 
@@ -144,4 +144,22 @@ postgres('provider capacity is exclusive per channel slot and cannot be renewed 
   expect(await renewLease(db, second, ttl)).toBe(false)
   expect(await releaseProvider(db, second)).toBe(false)
   await expect(claimProvider(db, channel, 2n, uuidv7(), 0)).rejects.toThrow(RangeError)
+}))
+
+postgres('a recovered submission rejects late receipts and yields once with the original route', () => withGateway(async db => {
+  const task = record()
+  const ref = { kind: 'media', id: task.id } as const
+  const route = { channelId: uuidv7(), revision: 1n, submissionId: uuidv7() }
+  await db.execute(insertTask(task))
+  await db.execute(insertChannel(route.channelId))
+  const sender = winner([await beginSubmission(db, ref, route, ttl)])
+  await db.execute(sql`UPDATE gateway.gateway_tasks SET lease_until = clock_timestamp()`)
+  const worker = winner([await claimDue(db, ref, ttl)])
+  expect(await recordMediaReceipt(db, sender, 'late', new Date())).toBe(false)
+  expect(await recordMediaReceipt(db, worker, 'receipt', new Date())).toBe(true)
+  expect(await recordMediaReceipt(db, worker, null, null)).toBe(false)
+  expect(await db.execute(sql`SELECT * FROM gateway.gateway_tasks`)).toMatchObject([{
+    channel_id: route.channelId, submission_id: route.submissionId, provider_task_id: 'receipt',
+    status: 'running', lease_until: null,
+  }])
 }))
