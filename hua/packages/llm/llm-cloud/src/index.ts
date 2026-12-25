@@ -1,14 +1,23 @@
 /** Host `hua-cloud` LLM adapter definition, billing lookup and Cordis plugin entry (CLD-CLIENT §2、§3.4). */
 
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-fs'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import { requestImageDimensions, type AttachmentStore } from '@deepseek-ai/dsh-attachment'
+import type { ImageAttachmentRef, ImageRequestTarget } from '@deepseek-ai/dsh-attachment/types'
 import {
   attributionHeaders,
+  contentHasImage,
   LlmAdapter,
   LlmError,
+  offloadedImageText,
+  projectOffloadedImages,
+  resolveImageAttachmentAccess,
   resolveRetryPolicy,
   type AppIdentity,
   type GenerateOptions,
+  type ImageAttachmentAccess,
+  type LlmModelBadge,
   type LlmModelInfo,
   type LlmProviderInfo,
   type LlmResolvedModelInfo,
@@ -17,12 +26,14 @@ import {
   type ResolvedRetryPolicy,
   type StreamChunk,
 } from '@deepseek-ai/dsh-llm'
+import { requestImageBudgetFailure, uniqueRequestImageRefs } from '@deepseek-ai/dsh-llm/message'
 import {
   AccountError,
   createFakeCloudAccess,
   readCloudHttpError,
   type AccountBinding,
   type CloudAccess,
+  type CloudChatMessagePayload,
   type CloudChatRequestBody,
 } from '@hua/account'
 import { FakeConnectionsService, type ConnectionsService } from '@hua/connections'
@@ -36,6 +47,7 @@ import {
   parseCloudChatSse,
   serializeCloudChatMessages,
   type CloudChatCallSnapshot,
+  type CloudImageLimits,
   type CloudLlmCatalogModel,
   type FakeChatStreamScenario,
 } from './protocol.ts'
@@ -48,6 +60,7 @@ export {
   parseCloudChatSse,
   serializeCloudChatMessages,
   type CloudChatCallSnapshot,
+  type CloudImageLimits,
   type CloudLlmCatalogModel,
   type FakeChatStreamScenario,
 }
@@ -67,6 +80,12 @@ export const NO_PAID_CALL_RETRY_POLICY: ResolvedRetryPolicy = resolveRetryPolicy
 
 const DEFAULT_MAX_TOKENS = 4096
 
+/** 选择器在纯文字模型旁显示的标签，Client 直接显示 adapter 提供的文案。 */
+const TEXT_ONLY_BADGE: LlmModelBadge = {
+  text: { en: 'No image input', zh: '不支持看图' },
+  tone: 'neutral',
+}
+
 /** 记录在 Host 内存中的最近一次对话调用键，按账号隔离，供断流后按键查账。 */
 export interface TrackedCloudChatCall {
   readonly idempotencyKey: string
@@ -82,6 +101,22 @@ export interface CloudLlmAdapterOptions {
   readonly createIdempotencyKey?: () => string
   readonly onBillingChanged?: (event: CloudBillingChangedEvent) => void
   readonly appIdentity?: AppIdentity
+  /** 发送时读取附件服务，缺少时含图请求报错。 */
+  readonly resolveAttachments?: () => AttachmentStore | undefined
+  /** 查询模型工具可读取的原图路径。 */
+  readonly resolveImageAccess?: (attachments: AttachmentStore, ref: ImageAttachmentRef) => ImageAttachmentAccess | undefined
+}
+
+function inputModalities(model: CloudLlmCatalogModel | undefined): ('text' | 'image')[] {
+  return model?.images ? ['text', 'image'] : ['text']
+}
+
+function imageTarget(ref: ImageAttachmentRef, { maxEdge, maxBytes }: CloudImageLimits): ImageRequestTarget {
+  return {
+    ...requestImageDimensions(ref.width, ref.height, Infinity, maxEdge, maxEdge),
+    maxImageBytes: maxBytes,
+    imageTargetBytes: maxBytes,
+  }
 }
 
 function toLlmError(error: unknown, callId?: string): LlmError {
@@ -117,6 +152,8 @@ export class CloudLlmAdapter extends LlmAdapter {
   private readonly createKey: () => string
   private readonly onBillingChanged: CloudLlmAdapterOptions['onBillingChanged']
   private readonly appIdentity: AppIdentity
+  private readonly resolveAttachments: NonNullable<CloudLlmAdapterOptions['resolveAttachments']>
+  private readonly resolveImageAccess: NonNullable<CloudLlmAdapterOptions['resolveImageAccess']>
   private trackedOwner: string | null = null
   private readonly trackedByKey = new Map<string, TrackedCloudChatCall>()
   private lastIdempotencyKey: string | null = null
@@ -129,6 +166,8 @@ export class CloudLlmAdapter extends LlmAdapter {
     this.createKey = options.createIdempotencyKey ?? (() => uuidv7())
     this.onBillingChanged = options.onBillingChanged
     this.appIdentity = options.appIdentity ?? HUA_CLOUD_APP_IDENTITY
+    this.resolveAttachments = options.resolveAttachments ?? (() => undefined)
+    this.resolveImageAccess = options.resolveImageAccess ?? (() => undefined)
   }
 
   override providerInfo(provider: string): LlmProviderInfo {
@@ -146,19 +185,25 @@ export class CloudLlmAdapter extends LlmAdapter {
       id: entry.id,
       name: entry.name,
       ...(entry.description === undefined ? {} : { description: entry.description }),
-      inputModalities: ['text'],
+      inputModalities: inputModalities(entry),
+      ...(entry.images ? {} : { badge: TEXT_ONLY_BADGE }),
     })))
+  }
+
+  override imageRequestTarget(provider: string, model: string, image: ImageAttachmentRef): ImageRequestTarget {
+    const limits = this.catalogModel(model)?.images
+    return limits ? imageTarget(image, limits) : super.imageRequestTarget(provider, model, image)
   }
 
   override resolveModel(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo> {
     signal?.throwIfAborted()
-    const found = this.readCatalog().find(entry => entry.id === model)
+    const found = this.catalogModel(model)
     return Promise.resolve({
       provider,
       id: model,
       name: found?.name ?? model,
       ...(found?.description === undefined ? {} : { description: found.description }),
-      inputModalities: ['text'],
+      inputModalities: inputModalities(found),
       ...(found?.contextWindow === undefined ? {} : { context: { contextWindow: found.contextWindow } }),
       defaultMaxTokens: found?.defaultMaxTokens ?? DEFAULT_MAX_TOKENS,
     })
@@ -221,6 +266,34 @@ export class CloudLlmAdapter extends LlmAdapter {
     return snapshot
   }
 
+  private catalogModel(model: string): CloudLlmCatalogModel | undefined {
+    return this.readCatalog().find(entry => entry.id === model)
+  }
+
+  /**
+   * 生成请求消息，图片按目录上限缩放。张数超限时抛出 `IMAGE_OFFLOAD_REQUIRED`，
+   * 由会话压缩插件记录移出哪些旧图后重试，此时尚未发出付费请求。
+   */
+  private async requestMessages(options: GenerateOptions): Promise<readonly CloudChatMessagePayload[]> {
+    const { system, messages, model, signal } = options
+    if (!messages.some(message => contentHasImage(message.content))) return serializeCloudChatMessages(system, messages)
+    const limits = this.catalogModel(model)?.images
+    if (!limits) throw new LlmError(`Hua Cloud model "${model}" does not support image input`, 'UNSUPPORTED_CONTENT')
+    const attachments = this.resolveAttachments()
+    if (!attachments) throw new LlmError('Hua Cloud image input requires the attachment service', 'UNSUPPORTED_CONTENT')
+    const versions = new Map(await Promise.all(uniqueRequestImageRefs(messages).map(async ref =>
+      [ref.attachmentId, await attachments.readImageRequest(ref, imageTarget(ref, limits), signal)] as const)))
+    const failure = requestImageBudgetFailure(messages, versions,
+      { representation: 'raw', maxImages: limits.maxImages }, 'Hua Cloud request images exceed the model limit')
+    if (failure) throw LlmError.fromFailure(failure)
+    const resolveAccess = (ref: ImageAttachmentRef): ImageAttachmentAccess | undefined => this.resolveImageAccess(attachments, ref)
+    return serializeCloudChatMessages(
+      system,
+      projectOffloadedImages(messages, ref => offloadedImageText(ref, resolveAccess(ref))),
+      { versions, resolveAccess },
+    )
+  }
+
   private requireOnlineBinding(): AccountBinding {
     const binding = this.account.current()
     if (!binding) {
@@ -245,16 +318,18 @@ export class CloudLlmAdapter extends LlmAdapter {
     allowedModels: readonly string[],
   ): AsyncIterable<StreamChunk> {
     options.signal?.throwIfAborted()
+    // 先准备消息：内容不受支持时不生成调用键，也不发出付费请求。读取图片期间账号或来源可能变化，之后再校验。
+    const messages = await this.requestMessages(options)
+    options.signal?.throwIfAborted()
     if (this.account.current() !== pinnedBinding) {
       throw LlmError.fromFailure({ code: 'HUA_ACCOUNT_NOT_SIGNED_IN', message: 'HUA_ACCOUNT_NOT_SIGNED_IN' })
     }
     if (this.connections.sourceFor('llm') !== 'cloud' || !allowedModels.includes(options.model)) {
       throw LlmError.fromFailure({ code: 'HUA_GEN_CONNECTION_MISSING', message: 'HUA_GEN_CONNECTION_MISSING' })
     }
-    // 先完成序列化：内容不受支持时不生成调用键，也不发出付费请求。
     const body: CloudChatRequestBody = {
       model: options.model,
-      messages: serializeCloudChatMessages(options.system, options.messages),
+      messages,
       stream: true,
       max_tokens: options.maxTokens ?? DEFAULT_MAX_TOKENS,
       ...(options.temperature === undefined ? {} : { temperature: options.temperature }),
@@ -326,6 +401,8 @@ export function createFakeCloudLlmSetup(options: {
   readonly gatewayBaseUrl?: string
   readonly now?: () => number
   readonly onBillingChanged?: (event: CloudBillingChangedEvent) => void
+  readonly resolveAttachments?: CloudLlmAdapterOptions['resolveAttachments']
+  readonly resolveImageAccess?: CloudLlmAdapterOptions['resolveImageAccess']
 } = {}) {
   const models: readonly CloudLlmCatalogModel[] = options.models ?? [
     { id: 'hua-chat-v1', name: 'Hua Chat v1', contextWindow: 128_000, defaultMaxTokens: 4096 },
@@ -350,6 +427,8 @@ export function createFakeCloudLlmSetup(options: {
     connections,
     listCatalogModels: () => models,
     ...(options.onBillingChanged === undefined ? {} : { onBillingChanged: options.onBillingChanged }),
+    ...(options.resolveAttachments === undefined ? {} : { resolveAttachments: options.resolveAttachments }),
+    ...(options.resolveImageAccess === undefined ? {} : { resolveImageAccess: options.resolveImageAccess }),
   })
   return {
     account,
@@ -369,14 +448,14 @@ export const inject = ['llm', 'huaAccount', 'connections']
  * @param ctx - Host 上下文。
  */
 export function apply(ctx: Context): void {
+  const host: Required<Pick<CloudLlmAdapterOptions, 'onBillingChanged' | 'resolveAttachments' | 'resolveImageAccess'>> = {
+    onBillingChanged: (event) => { ctx.emit('hua/cloud/billing-changed', event) },
+    resolveAttachments: () => ctx.get('attachments'),
+    resolveImageAccess: (attachments, ref) =>
+      resolveImageAttachmentAccess(attachments, path => ctx.get('fs')?.processPathFromHostPath(path), ref),
+  }
   const adapter = process.env.HUA_MODEL_MODE === 'real'
-    ? new CloudLlmAdapter({
-        account: ctx.huaAccount,
-        connections: ctx.connections,
-        onBillingChanged: event => { ctx.emit('hua/cloud/billing-changed', event) },
-      })
-    : createFakeCloudLlmSetup({
-        onBillingChanged: event => { ctx.emit('hua/cloud/billing-changed', event) },
-      }).adapter
+    ? new CloudLlmAdapter({ account: ctx.huaAccount, connections: ctx.connections, ...host })
+    : createFakeCloudLlmSetup(host).adapter
   ctx.effect(() => ctx.llm.registerAdapter([HUA_CLOUD_LLM_PROVIDER], adapter), 'hua-llm-cloud.adapter')
 }

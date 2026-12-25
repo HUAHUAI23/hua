@@ -1,6 +1,7 @@
 import type { ChatRequest, MediaTaskRequest } from '../app.ts'
 import { GatewayHttpError } from '../admission/errors.ts'
 import type { PriceSpec, Usage } from '../contracts/cloud-api.ts'
+import { checkImage, type ImageLimits } from '../llm/images.ts'
 
 /** Operator settings for pricing one logical LLM. */
 export type LlmBilling = {
@@ -10,6 +11,8 @@ export type LlmBilling = {
   readonly contextTokens: number
   /** Tokens the provider adds on its own, such as the tool-use preamble. */
   readonly overheadTokens: number
+  /** Omit for a model that cannot read images. Requests with images are then rejected. */
+  readonly images?: ImageLimits
 }
 
 /** Operator settings for pricing one logical image or video model. */
@@ -34,8 +37,38 @@ function invalid(message: string): never {
 }
 
 /**
+ * Whether a chat request carries content other than text.
+ * @param request - Validated chat request.
+ * @returns True when the channel must accept images.
+ */
+export function hasImages({ messages }: Pick<ChatRequest, 'messages'>): boolean {
+  return messages.some(({ content }) => Array.isArray(content) && content.some(part => part.type !== 'text'))
+}
+
+/** Check every image and return their number and the bytes their data takes in the request. */
+function measureImages(messages: ChatRequest['messages'], limits: ImageLimits | undefined) {
+  let count = 0
+  let bytes = 0
+  for (const { role, content } of messages) {
+    if (!Array.isArray(content)) continue
+    for (const part of content) {
+      if (part.type === 'text' && typeof part.text === 'string') continue
+      if (part.type !== 'image_url') invalid('Unsupported content part')
+      if (!limits) invalid('The model does not accept images')
+      if (role !== 'user') invalid('Images are only accepted in user messages')
+      if (++count > limits.maxImages) {
+        throw new GatewayHttpError('HUA_GW_INPUT_TOO_LARGE', `The model accepts at most ${limits.maxImages} images`)
+      }
+      bytes += checkImage(part, limits)
+    }
+  }
+  return { bytes, tokens: count * (limits?.tokensPerImage ?? 0) }
+}
+
+/**
  * Bound the billable tokens of a chat request without a tokenizer.
  * A token covers at least one byte, and the JSON syntax around each message exceeds its framing tokens.
+ * An image counts as the configured token limit instead of the bytes of its data.
  * @param request - Validated chat request.
  * @param billing - Settings for the requested model.
  * @returns Input and output token limits. CLD-API applies the higher of the cached and uncached rates.
@@ -43,14 +76,10 @@ function invalid(message: string): never {
 export function chatLimits(request: ChatRequest, billing: LlmBilling): Usage {
   const { messages, tools, tool_choice, max_tokens } = request
   if (max_tokens > billing.contextTokens) invalid('max_tokens exceeds the context window of the model')
-  for (const { content } of messages) {
-    if (Array.isArray(content) && content.some(part => part.type !== 'text' || typeof part.text !== 'string')) {
-      invalid('Only text content can be priced before the call')
-    }
-  }
-  const bytes = Buffer.byteLength(JSON.stringify({ messages, tools, tool_choice }))
+  const images = measureImages(messages, billing.images)
+  const text = Buffer.byteLength(JSON.stringify({ messages, tools, tool_choice })) - images.bytes
   return {
-    input_tokens: BigInt(Math.min(bytes + billing.overheadTokens, billing.contextTokens)),
+    input_tokens: BigInt(Math.min(text + images.tokens + billing.overheadTokens, billing.contextTokens)),
     output_tokens: BigInt(max_tokens),
   }
 }

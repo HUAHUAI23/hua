@@ -18,6 +18,7 @@ import { OPENAI_CHAT_FORMAT, type ChatTransport } from '../src/llm/openai.ts'
 import { ChatStreams, type StreamLimits } from '../src/llm/stream.ts'
 import { withBilling } from './billing-fixture.ts'
 import { finalUsage, hello, relay, sse, stopped, text, tools } from './chat-streams.ts'
+import { image, pngOf, samples } from './images.ts'
 import { hasRedis, withRedis, type LiveRedis } from './redis-fixture.ts'
 
 const live = it.skipIf(!hasPostgres || !hasRedis)
@@ -98,7 +99,7 @@ async function setup(db: CloudDatabase, billing: Parameters<Parameters<typeof wi
     // The token is the account ID.
     api: {
       authenticate: async (accountId, deviceId) => ({ accountId, deviceId }),
-      authorize: async () => ({ models: ['chat'], tier: 'free', concurrency: 50, priority: 1, entitlementVersion: 1n }),
+      authorize: async () => ({ models: ['chat', 'vision'], tier: 'free', concurrency: 50, priority: 1, entitlementVersion: 1n }),
     },
     admission: new RedisAdmission(redis, {
       rateLimits: { account: rule, device: rule, ip: rule }, globalConcurrency: 50, leaseTtlMs: 30_000,
@@ -114,13 +115,14 @@ async function setup(db: CloudDatabase, billing: Parameters<Parameters<typeof wi
       },
       ...(payload && { method: 'POST', body: JSON.stringify(payload) }), ...(signal && { signal }),
     }))
-  const add = async (name: string, weight = 1n, capabilities: object = { max_output_tokens: 100, tools: true }) => {
+  const add = async (name: string, weight = 1n, capabilities: object = { max_output_tokens: 100, tools: true },
+    model = 'chat') => {
     const host = name + '.example'
     const { channelId } = await channels.create({
-      upstream: `https://${host}/v1/`, format: OPENAI_CHAT_FORMAT, modelAliases: { chat: 'vendor-model' }, weight,
+      upstream: `https://${host}/v1/`, format: OPENAI_CHAT_FORMAT, modelAliases: { [model]: 'vendor-model' }, weight,
     }, Buffer.from(credential))
     await db.execute(sql`INSERT INTO gateway.ai_model_capabilities (id, channel_id, model_key, capabilities)
-      VALUES (${uuidv7()}, ${channelId}, 'chat', ${JSON.stringify(capabilities)}::jsonb)`)
+      VALUES (${uuidv7()}, ${channelId}, ${model}, ${JSON.stringify(capabilities)}::jsonb)`)
     return host
   }
   const account = await billing.account('100000')
@@ -234,6 +236,41 @@ live('forwards text and tool fragments in order, hides the provider and answers 
   expect(read(relayed)).toMatchObject({ done: true })
   expect(read(relayed).chunks.at(-1)!.usage).toEqual({ prompt_tokens: 12, completion_tokens: 7, total_tokens: 19 })
   await slotsFreed()
+}))
+
+live('sends images unchanged to a channel that reads them and charges no more than the hold', () => withChat(async ({
+  upstream: { sent, replies, stream }, add, post, lookup, holds,
+}) => {
+  await add('textual', 9n, { max_output_tokens: 100, tools: true }, 'vision')
+  const host = await add('visual', 1n, { max_output_tokens: 100, inputs: ['image'] }, 'vision')
+  const usage = { prompt_tokens: 230, completion_tokens: 7, total_tokens: 237 }
+  replies.set(host, stream([sse(hello, stopped, { ...finalUsage, usage }, '[DONE]')]))
+  const ask = (...urls: string[]) => ({
+    ...body, model: 'vision', messages: [{ role: 'user', content: [{ type: 'text', text: '比较' }, ...urls.map(image)] }],
+  })
+  const key = uuidv7()
+  const response = await post(key, ask(samples.webp, samples.png))
+  expect(response.status).toBe(200)
+  expect(read(await response.text()).done).toBe(true)
+  expect(sent.map(request => [request.host, request.body.messages])).toEqual([[host, ask(samples.webp, samples.png).messages]])
+
+  // Two images at 100 tokens, one token per byte of the rest, 10 output tokens.
+  const text = Buffer.byteLength(JSON.stringify({ messages: ask('', '').messages }))
+  const { billing } = await lookup(key)
+  expect(billing).toMatchObject({ state: 'settled', held_amount: String((200 + text) * 2 + 10), charged_amount: '467' })
+  expect(BigInt(billing.charged_amount!)).toBeLessThanOrEqual(BigInt(billing.held_amount))
+
+  const refused: [number, object][] = [
+    [413, ask(samples.png, samples.png, samples.png)], [413, ask(pngOf(4, 2))], [400, ask('https://example.com/a.png')],
+    [400, { ...ask(samples.png), model: 'chat' }],
+  ]
+  for (const [code, payload] of refused) {
+    const refusedKey = uuidv7()
+    expect((await post(refusedKey, payload)).status).toBe(code)
+    expect((await post(refusedKey, payload)).status).toBe(code)
+  }
+  expect(sent).toHaveLength(1)
+  expect(await holds()).toBe(1)
 }))
 
 live('simultaneous requests with one key reach the provider once', () => withChat(async ({

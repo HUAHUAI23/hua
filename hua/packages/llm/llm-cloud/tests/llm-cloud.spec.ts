@@ -1,4 +1,8 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
+import LocalAttachmentStore from '@deepseek-ai/dsh-attachment-local'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import LlmRuntime, {
   createUserMessage,
@@ -9,7 +13,9 @@ import LlmRuntime, {
   type ToolCallId,
 } from '@deepseek-ai/dsh-llm'
 import type { CloudBillingChangedEvent } from '@hua/entitlement'
+import sharp from 'sharp'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { z } from 'zod'
 import {
   createFakeCloudLlmSetup,
   HUA_CLOUD_LLM_PROVIDER,
@@ -96,6 +102,144 @@ describe('image input', () => {
   })
 })
 
+describe('vision models', () => {
+  const vision = { id: 'hua-vision', name: 'Hua Vision', images: { maxImages: 2, maxEdge: 64, maxBytes: 20_000 } }
+
+  async function visionHost() {
+    const dshHome = await mkdtemp(join(tmpdir(), 'hua-llm-cloud-'))
+    const ctx = new Context()
+    onTestFinished(async () => {
+      await ctx.fiber.dispose()
+      await rm(dshHome, { recursive: true, force: true })
+    })
+    await ctx.plugin(LlmRuntime)
+    const attachments = new LocalAttachmentStore(new Context(), { dshHome })
+    const setup = createFakeCloudLlmSetup({
+      models: [vision, { id: 'hua-text', name: 'Hua Text' }],
+      resolveAttachments: () => attachments,
+    })
+    setup.account.bind({ userId: 'user-1', accountId: 'account-1', environment: 'https://api.hua.example.test' })
+    ctx.llm.registerAdapter([HUA_CLOUD_LLM_PROVIDER], setup.adapter)
+    const request = vi.spyOn(setup.account, 'request')
+    const save = async (width: number, height: number): Promise<ImageBlock> => ({
+      type: 'image',
+      attachment: await attachments.saveImage({
+        mediaType: 'image/png',
+        data: await sharp({ create: { width, height, channels: 3, background: 'teal' } }).png().toBuffer(),
+      }),
+    })
+    const send = (messages: RequestMessage[]) =>
+      collectChunks(ctx.llm.stream({ provider: HUA_CLOUD_LLM_PROVIDER, model: vision.id, messages }))
+    const sent = () => {
+      const operation = request.mock.calls[0]?.[1]
+      if (operation?.name !== 'streamChat') throw new Error('Expected a chat request')
+      return operation.body.messages
+    }
+    return { ...setup, attachments, save, send, sent }
+  }
+
+  const url = z.object({ image_url: z.object({ url: z.string() }) })
+  async function sizeOf(part: unknown) {
+    const data = /^data:image\/(?:png|jpeg|webp);base64,(.+)$/u.exec(url.parse(part).image_url.url)?.[1]
+    const { width, height } = await sharp(Buffer.from(data ?? '', 'base64')).metadata()
+    return { width, height }
+  }
+
+  it('declares image input only for models with image limits and labels the others in the selector', async () => {
+    const { adapter } = await visionHost()
+    const models = await adapter.listModels(HUA_CLOUD_LLM_PROVIDER)
+    expect(models.map(({ id, inputModalities, badge }) => ({ id, inputModalities, badge }))).toEqual([
+      { id: 'hua-vision', inputModalities: ['text', 'image'], badge: undefined },
+      { id: 'hua-text', inputModalities: ['text'], badge: { text: { en: 'No image input', zh: '不支持看图' }, tone: 'neutral' } },
+    ])
+    for (const [model, inputModalities] of [['hua-vision', ['text', 'image']], ['hua-text', ['text']], ['unknown', ['text']]] as const) {
+      expect((await adapter.resolveModel(HUA_CLOUD_LLM_PROVIDER, model)).inputModalities).toEqual(inputModalities)
+    }
+  })
+
+  it('sends images scaled to the model limit in their original position', async () => {
+    const { adapter, gateway, save, send, sent } = await visionHost()
+    const wide = await save(128, 32)
+    expect(adapter.imageRequestTarget(HUA_CLOUD_LLM_PROVIDER, vision.id, wide.attachment)).toMatchObject({ width: 64, height: 16 })
+
+    const chunks = await send([createUserMessage({
+      content: [{ type: 'text', text: '第一张' }, wide, { type: 'text', text: '说明它' }],
+      source: { kind: 'user' },
+    })])
+
+    expect(chunks.at(-1)).toEqual({ type: 'finish', reason: { kind: 'stop' } })
+    expect(gateway.reservationCount).toBe(1)
+    const [message] = sent()
+    expect(message).toEqual({ role: 'user', content: [
+      { type: 'text', text: '第一张' },
+      { type: 'text', text: expect.stringContaining('request preview 64x16px') as string },
+      { type: 'image_url', image_url: { url: expect.any(String) as string } },
+      { type: 'text', text: '说明它' },
+    ] })
+    expect(await sizeOf(message?.content?.[2])).toEqual({ width: 64, height: 16 })
+  })
+
+  it('sends tool result images in one user message after the results', async () => {
+    const { save, send, sent } = await visionHost()
+    const call = (id: string) => brandString<ToolCallId>(id)
+    const result = (id: string, content: RequestMessage['content']): RequestMessage => ({
+      id: brandString<MessageId>(`message-${id}`), role: 'tool', toolCallId: call(id), source: { kind: 'tool', callId: call(id) }, content,
+    })
+    await send([
+      { role: 'user', content: [{ type: 'text', text: '看画布' }] },
+      result('a', [{ type: 'text', text: '截图' }, await save(8, 8)]),
+      result('b', [await save(8, 4)]),
+      { role: 'user', content: [{ type: 'text', text: '继续' }] },
+    ])
+    const handle = expect.stringContaining('request preview 8x') as string
+    const imagePart = { type: 'image_url', image_url: { url: expect.stringMatching(/^data:image\//u) as string } }
+    expect(sent()).toEqual([
+      { role: 'user', content: '看画布' },
+      { role: 'tool', tool_call_id: 'a', content: expect.stringMatching(/^截图\nImage .* request preview 8x8px/u) as string },
+      { role: 'tool', tool_call_id: 'b', content: handle },
+      { role: 'user', content: [
+        { type: 'text', text: 'Images from the tool results above:' },
+        { type: 'text', text: handle }, imagePart, { type: 'text', text: handle }, imagePart,
+      ] },
+      { role: 'user', content: '继续' },
+    ])
+  })
+
+  it('asks for the oldest images to be offloaded before the paid request when there are too many', async () => {
+    const { adapter, gateway, save, send, sent } = await visionHost()
+    const images = [await save(8, 8), await save(8, 4), await save(4, 8)]
+    const ask = (content: ImageBlock[]): RequestMessage[] => [{ role: 'user', content }]
+    expect((await send(ask(images))).at(-1)).toMatchObject({
+      reason: { kind: 'error', failure: { code: 'IMAGE_OFFLOAD_REQUIRED', offloadImages: 1 } },
+    })
+    expect(gateway.reservationCount).toBe(0)
+    expect(adapter.latestCallKey()).toBeNull()
+
+    await send(ask(images.map((block, index) => index === 0 ? { ...block, offloaded: true } : block)))
+    const content = sent()[0]?.content
+    expect(content?.[0]).toEqual({ type: 'text', text: expect.stringMatching(/^\[image omitted to fit request image limits/u) as string })
+    expect(JSON.stringify(content).match(/"image_url":\{/gu)).toHaveLength(2)
+  })
+
+  it('sends nothing when the account changes while images are read or no attachment service exists', async () => {
+    const { account, adapter, attachments, gateway, save } = await visionHost()
+    const options = { provider: HUA_CLOUD_LLM_PROVIDER, model: vision.id, messages: [{ role: 'user' as const, content: [await save(8, 8)] }] }
+    const read = attachments.readImageRequest.bind(attachments)
+    vi.spyOn(attachments, 'readImageRequest').mockImplementationOnce(async (...args) => {
+      const version = await read(...args)
+      account.bind({ userId: 'user-2', accountId: 'account-2', environment: 'https://api.hua.example.test' })
+      return version
+    })
+    await expect(collectChunks(adapter.stream(options))).rejects.toMatchObject({ code: 'HUA_ACCOUNT_NOT_SIGNED_IN' })
+    expect(gateway.reservationCount).toBe(0)
+
+    const bare = createFakeCloudLlmSetup({ models: [vision] })
+    bare.account.bind({ userId: 'user-1', accountId: 'account-1', environment: 'https://api.hua.example.test' })
+    await expect(collectChunks(bare.adapter.stream(options))).rejects.toMatchObject({ code: 'UNSUPPORTED_CONTENT' })
+    expect(bare.gateway.reservationCount).toBe(0)
+  })
+})
+
 describe('tool-call continuation deltas', () => {
   it.each([
     { label: 'an empty id', id: '', fn: {} },
@@ -142,6 +286,7 @@ describe('@hua/llm-cloud contract and FakeCloudChatGateway', () => {
       id: 'hua-chat-v1',
       name: 'Hua Chat v1',
       inputModalities: ['text'],
+      badge: { text: { en: 'No image input', zh: '不支持看图' }, tone: 'neutral' },
     }])
 
     gateway.scenario = {
