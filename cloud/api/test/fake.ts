@@ -3,7 +3,7 @@ import { Hono } from 'hono'
 import { generateKeyPair, SignJWT } from 'jose'
 import { AuthError } from '../src/auth/errors.ts'
 import { clientHeaders, pagination } from '../src/contracts/account.ts'
-import { commerceSchemas, idempotencyKey, orderQuery, type Order, type Plan } from '../src/contracts/commerce.ts'
+import { commerceSchemas, idempotencyKey, orderQuery, summarizeOrderProduct, type Order, type Plan } from '../src/contracts/commerce.ts'
 import { createAuthApp, RouteRepository } from './auth-fixture.ts'
 import { billingSchemas, transactionQuery } from '../src/contracts/billing.ts'
 import { createFakePlatform, failure } from './fake-platform.ts'
@@ -193,7 +193,7 @@ export function createFakeCloud(now = new Date()) {
       ? 'weixin://wxpay/bizpayurl?pr=fake-' + order_id
       : 'https://alipay.example.test/qr/' + order_id
     const order: Order = {
-      ...parsed.data, order_id, amount_minor: plan.price_minor, currency: plan.currency,
+      ...parsed.data, order_id, product: summarizeOrderProduct(plan), amount_minor: plan.price_minor, currency: plan.currency,
       status: 'pending', payment_status: 'unpaid', grant_status: 'pending',
       expires_at, checkout: { kind: 'qr', content, expires_at },
     }

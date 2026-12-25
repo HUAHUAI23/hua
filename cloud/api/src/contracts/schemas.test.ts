@@ -1,6 +1,6 @@
 import { expect, it } from 'bun:test'
 import { accountSchemas } from './account.ts'
-import { commerceSchemas, orderQuery, type Plan } from './commerce.ts'
+import { commerceSchemas, orderQuery, summarizeOrderProduct, type Plan } from './commerce.ts'
 
 it('restricts order filters and each response status to its own vocabulary', () => {
   const { status, payment_status, grant_status } = commerceSchemas.Order.shape
@@ -51,4 +51,16 @@ it('requires QR content and expiry and rejects unsupported payment methods', () 
     { ...qr, expires_at: undefined }, { ...qr, expires_at: 'invalid' },
   ]) expect(checkout.safeParse(invalid).success).toBe(false)
   expect(commerceSchemas.CreateOrder.shape.method_id.safeParse('other').success).toBe(false)
+})
+
+it('summarizes each plan variant into its buyer-visible order snapshot fields', () => {
+  const base = { product_id: 'p', version: '1', price_minor: '100', currency: 'CNY' as const, method_ids: ['alipay' as const] }
+  expect(summarizeOrderProduct({
+    ...base, kind: 'membership', tier: 'pro', period_months: 12, features: ['f'],
+    quotas: { monthly_credits: '1000', concurrency: 2, space_quota_bytes: '1024' },
+  })).toEqual({ kind: 'membership', tier: 'pro', period_months: 12 })
+  expect(summarizeOrderProduct({ ...base, kind: 'space_addon', space_quota_bytes: '2048', period_months: 3 }))
+    .toEqual({ kind: 'space_addon', space_quota_bytes: '2048', period_months: 3 })
+  expect(summarizeOrderProduct({ ...base, kind: 'credit_top_up', credits: '9007199254740993' }))
+    .toEqual({ kind: 'credit_top_up', credits: '9007199254740993' })
 })

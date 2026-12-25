@@ -3,7 +3,7 @@ import type { Hono } from 'hono'
 import { jwtVerify } from 'jose'
 import { pkceS256 } from '../src/auth/crypto.ts'
 import { accountSchemas as account } from '../src/contracts/account.ts'
-import { commerceSchemas as commerce, type Order } from '../src/contracts/commerce.ts'
+import { commerceSchemas as commerce, summarizeOrderProduct, type Order } from '../src/contracts/commerce.ts'
 import { clientHeaders, device, signIn, verifier } from './auth-contract.ts'
 
 type App = Pick<Hono, 'request'>
@@ -102,6 +102,7 @@ export async function orderContract(app: App, signInOther: () => Promise<string>
   const order = commerce.Order.parse(await created.json())
   expect(order.amount_minor).toBe(plan.price_minor)
   expect(order.currency).toBe(plan.currency)
+  expect(order.product).toEqual(summarizeOrderProduct(plan))
   const retry = await user.post('/orders', 'key', body)
   expect(commerce.Order.parse(await retry.json())).toEqual(order)
   const conflict = await error(await user.post('/orders', 'key', stale), 409)

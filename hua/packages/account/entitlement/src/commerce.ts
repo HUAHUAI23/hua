@@ -26,6 +26,7 @@ import {
   type OrderMethodId,
   type OrderPage,
   type OrderPaymentStatus,
+  type OrderProduct,
   type OrderQrCode,
   type OrderQuery,
   type OrderStatus,
@@ -59,6 +60,7 @@ export type {
   OrderMethodId,
   OrderPage,
   OrderPaymentStatus,
+  OrderProduct,
   OrderQrCode,
   OrderQuery,
   OrderStatus,
@@ -84,6 +86,7 @@ interface StoredOrder {
   orderId: OrderId
   productId: string
   productVersion: string
+  product: OrderProduct
   methodId: PaymentMethodId
   amountMinor: string
   currency: 'CNY'
@@ -144,6 +147,17 @@ function settle<T>(compute: () => T): Promise<T> {
   return new Promise(resolve => { resolve(compute()) })
 }
 
+function orderProductFromPlan(plan: PlanView): OrderProduct {
+  switch (plan.kind) {
+    case 'membership':
+      return { kind: 'membership', tier: plan.tier, periodMonths: plan.periodMonths }
+    case 'space_addon':
+      return { kind: 'space_addon', spaceQuotaBytes: plan.spaceQuotaBytes, periodMonths: plan.periodMonths }
+    case 'credit_top_up':
+      return { kind: 'credit_top_up', credits: plan.credits }
+  }
+}
+
 function toOrderView(stored: StoredOrder, now: number): OrderView {
   const expiredUnpaid = stored.status === 'pending' && stored.paymentStatus === 'unpaid' && now >= stored.expiresAt
   const status = expiredUnpaid ? 'closed' : stored.status
@@ -154,6 +168,7 @@ function toOrderView(stored: StoredOrder, now: number): OrderView {
     orderId: stored.orderId,
     productId: stored.productId,
     productVersion: stored.productVersion,
+    product: stored.product,
     methodId: stored.methodId,
     amountMinor: stored.amountMinor,
     currency: stored.currency,
@@ -427,6 +442,7 @@ export class FakeCommerceStore {
         orderId,
         productId: plan.productId,
         productVersion: plan.version,
+        product: orderProductFromPlan(plan),
         methodId: parsed.methodId,
         amountMinor: plan.priceMinor,
         currency: plan.currency,

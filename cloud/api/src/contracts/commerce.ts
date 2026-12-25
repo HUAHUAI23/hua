@@ -24,6 +24,12 @@ export const plan = z.discriminatedUnion('kind', [
   product.extend({ kind: z.literal('credit_top_up'), credits: positive }),
 ])
 
+export const orderProduct = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('membership'), tier: key, period_months: months }),
+  z.object({ kind: z.literal('space_addon'), space_quota_bytes: positive, period_months: months }),
+  z.object({ kind: z.literal('credit_top_up'), credits: positive }),
+])
+
 export const order = z.object({
   order_id: z.uuid(), product_id: key, product_version: positive, method_id: paymentMethod,
   amount_minor: positive, currency: z.literal('CNY'),
@@ -31,6 +37,7 @@ export const order = z.object({
   payment_status: z.enum(['unpaid', 'paid', 'closed']),
   grant_status: z.enum(['pending', 'granted', 'failed']),
   expires_at: utc,
+  product: orderProduct.optional(),
   checkout: z.object({
     kind: z.literal('qr'),
     content: z.string().regex(/\S/).describe('Encode as a QR code in memory. Do not log or persist.'),
@@ -64,4 +71,17 @@ export const commerceSchemas = {
 }
 
 export type Plan = z.infer<typeof plan>
+export type OrderProduct = z.infer<typeof orderProduct>
 export type Order = z.infer<typeof order>
+
+/** Extracts the buyer-visible product fields from the snapshot saved at purchase. */
+export function summarizeOrderProduct(product: Plan): OrderProduct {
+  switch (product.kind) {
+    case 'membership':
+      return { kind: 'membership', tier: product.tier, period_months: product.period_months }
+    case 'space_addon':
+      return { kind: 'space_addon', space_quota_bytes: product.space_quota_bytes, period_months: product.period_months }
+    case 'credit_top_up':
+      return { kind: 'credit_top_up', credits: product.credits }
+  }
+}

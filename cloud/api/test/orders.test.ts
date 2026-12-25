@@ -234,8 +234,16 @@ it.skipIf(!hasPostgres)('pages both kinds of order by time and fulfils the snaps
   expect((await db.transaction(tx => grants.grant(tx, accountId, { kind: 'top_up', orderId: topUp }))).balance)
     .toBe(BigInt(products.credits.credits))
   expect(await orders.get(accountId, topUp)).toMatchObject({
-    product_version: '1', amount_minor: products.credits.price_minor, status: 'paid', grant_status: 'granted',
+    product_version: '1', product: { kind: 'credit_top_up', credits: products.credits.credits },
+    amount_minor: products.credits.price_minor, status: 'paid', grant_status: 'granted',
   })
+  expect((await orders.list(accountId, { status: 'paid' })).items[0]?.product)
+    .toEqual({ kind: 'credit_top_up', credits: products.credits.credits })
+  const listed = (await orders.list(accountId, { status: 'pending' })).items
+  expect(listed.find(item => item.order_id === ids[3])?.product)
+    .toEqual({ kind: 'membership', tier: 'studio', period_months: 1 })
+  expect(listed.find(item => item.order_id === ids[0])?.product)
+    .toEqual({ kind: 'space_addon', space_quota_bytes: products.space.space_quota_bytes, period_months: 1 })
   const [row] = await db.execute<{ snapshot: Plan }>(sql`SELECT snapshot FROM growth.membership_orders WHERE id = ${ids[3]!}`)
   expect(row?.snapshot).toEqual({ ...products.studio, product_id: 'studio', version: '1' })
 }))
