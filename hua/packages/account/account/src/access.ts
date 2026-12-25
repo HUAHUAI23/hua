@@ -74,6 +74,21 @@ export class CloudHttpError extends HarnessError {
   }
 }
 
+/**
+ * Whether a failed request certainly never reached the server. Only DNS and connection establishment failures qualify.
+ * After any other failure the server may have accepted the request, so its outcome is unknown.
+ * @param error - Failure raised by `fetch`, also available as the cause of `HUA_ACCOUNT_UNAVAILABLE`.
+ * @returns True when sending the request again cannot repeat its effect.
+ */
+export function failedBeforeDelivery(error: unknown): boolean {
+  if (error instanceof TypeError) return failedBeforeDelivery(error.cause)
+  if (error instanceof AggregateError) return error.errors.length > 0 && error.errors.every(failedBeforeDelivery)
+  if (typeof error !== 'object' || error === null || !('code' in error) || typeof error.code !== 'string') return false
+  return ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT'].includes(error.code)
+    || ('syscall' in error && error.syscall === 'connect'
+      && ['ENETUNREACH', 'EHOSTUNREACH', 'ENETDOWN', 'ETIMEDOUT'].includes(error.code))
+}
+
 function parseRetryAfterHeader(header: string | null, now: number): number | undefined {
   if (!header) return undefined
   const trimmed = header.trim()

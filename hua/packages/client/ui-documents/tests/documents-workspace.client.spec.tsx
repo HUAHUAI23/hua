@@ -29,10 +29,14 @@ import {
 
 afterEach(cleanup)
 
+// Contents each mocked editor instance mounted with, and a switch that makes its render throw.
+const editorProbe = vi.hoisted(() => ({ mounted: [] as string[], crash: false }))
+
 // Mock Plate editor content surface in jsdom where contentEditable selection APIs are limited,
 // while still exercising DocumentPlateEditor's real markdown state flow via controlled textarea.
-vi.mock('../src/client/editor/DocumentPlateEditor.tsx', () => ({
-  DocumentPlateEditor: ({
+vi.mock('../src/client/editor/DocumentPlateEditor.tsx', async () => {
+  const { useState } = await import('react')
+  return { DocumentPlateEditor: ({
     ariaLabel,
     content,
     format,
@@ -46,18 +50,22 @@ vi.mock('../src/client/editor/DocumentPlateEditor.tsx', () => ({
     labels: { formatting: string }
     onChange?: (next: string) => void
     placeholder?: string
-  }) => (
-    <div data-testid="document-plate-editor" data-format={format}>
-      <div role="toolbar" aria-label={labels.formatting} />
-      <textarea
-        aria-label={ariaLabel}
-        placeholder={placeholder}
-        value={content}
-        onChange={event => { onChange?.(event.target.value) }}
-      />
-    </div>
-  ),
-}))
+  }) => {
+    useState(() => editorProbe.mounted.push(content))
+    if (editorProbe.crash) throw new Error('editor render failed')
+    return (
+      <div data-testid="document-plate-editor" data-format={format}>
+        <div role="toolbar" aria-label={labels.formatting} />
+        <textarea
+          aria-label={ariaLabel}
+          placeholder={placeholder}
+          value={content}
+          onChange={event => { onChange?.(event.target.value) }}
+        />
+      </div>
+    )
+  } }
+})
 
 function createTranslator(language: 'en' | 'zh' = 'en') {
   const ctx = new Context()
@@ -83,6 +91,90 @@ function createFakeActions(canvases: readonly DocumentCanvasSummary[]) {
   }
   return { store, actions, saveDocument }
 }
+
+describe('DocumentsWorkspace render safety', () => {
+  async function renderWithTwoDocuments(t = createTranslator('en')) {
+    const canvas = { id: newCanvasId(), title: 'Canvas' }
+    const scope: DocumentScope = { kind: 'canvas', id: canvas.id }
+    const { store, actions } = createFakeActions([canvas])
+    store.create(scope, { kind: 'text', title: 'First', content: 'first body', author: 'person' })
+    store.create(scope, { kind: 'text', title: 'Second', content: 'second body', author: 'person' })
+    editorProbe.mounted.length = 0
+    render(<DocumentsWorkspace actions={actions} queryClient={createDocumentsQueryClient()} t={t} />)
+  }
+
+  async function open(title: string) {
+    const list = await screen.findByTestId('documents-list')
+    fireEvent.click(await within(list).findByRole('button', { name: new RegExp(title) }))
+  }
+
+  /** Silence and capture the diagnostics React and the boundary print for an intended crash. */
+  function captureConsoleErrors() {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => {
+      editorProbe.crash = false
+      spy.mockRestore()
+    })
+    return spy
+  }
+
+  it('mounts each editor with its own document content, never an empty or previous draft', async () => {
+    await renderWithTwoDocuments()
+    await open('First')
+    await screen.findByDisplayValue('first body')
+    await open('Second')
+    await screen.findByDisplayValue('second body')
+    expect(editorProbe.mounted).toEqual(['first body', 'second body'])
+  })
+
+  it('shows an editor-pane error with retry when the editor render throws, keeping the list', async () => {
+    const consoleError = captureConsoleErrors()
+    await renderWithTwoDocuments()
+    editorProbe.crash = true
+    await open('First')
+
+    const failure = await screen.findByTestId('documents-render-error-editor')
+    expect(failure.textContent).toContain(en.errorRender)
+    expect(screen.getByTestId('documents-list')).toBeTruthy()
+    expect(consoleError).toHaveBeenCalledWith(
+      'hua-ui-documents: editor render failed', expect.any(Error), expect.any(String),
+    )
+
+    editorProbe.crash = false
+    fireEvent.click(within(failure).getByRole('button', { name: en.retry }))
+    expect(await screen.findByDisplayValue('first body')).toBeTruthy()
+  })
+
+  it('clears the editor-pane error when another document is selected', async () => {
+    captureConsoleErrors()
+    await renderWithTwoDocuments()
+    editorProbe.crash = true
+    await open('First')
+    await screen.findByTestId('documents-render-error-editor')
+
+    editorProbe.crash = false
+    await open('Second')
+    expect(await screen.findByDisplayValue('second body')).toBeTruthy()
+    expect(screen.queryByTestId('documents-render-error-editor')).toBeNull()
+  })
+
+  it('shows a panel error with retry instead of a blank panel when the workspace render throws', async () => {
+    captureConsoleErrors()
+    const translate = createTranslator('en')
+    let crash = true
+    await renderWithTwoDocuments((key, params) => {
+      if (crash && key === 'boardTitle') throw new Error('workspace render failed')
+      return translate(key, params)
+    })
+
+    const failure = screen.getByTestId('documents-render-error-workspace')
+    crash = false
+    fireEvent.click(within(failure).getByRole('button', { name: en.retry }))
+    expect(await screen.findByTestId('documents-workspace')).toBeTruthy()
+    await open('First')
+    expect(await screen.findByDisplayValue('first body')).toBeTruthy()
+  })
+})
 
 describe('DocumentsWorkspace list, editing, and conflict flows', () => {
   it('renders empty, loading, and error states cleanly with retry support', async () => {

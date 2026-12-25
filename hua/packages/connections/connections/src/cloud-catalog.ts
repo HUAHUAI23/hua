@@ -37,6 +37,47 @@ export interface CloudConnectionsOptions {
 }
 
 /**
+ * 立即读取当前模型目录，之后跟随更新。
+ *
+ * 目录为空或内容未变时不通知。内容不符合 {@link CloudCatalogModelsSchema} 时记录警告，调用方沿用上一份模型。
+ * @param ctx - 用于记录警告的 Host 上下文。
+ * @param catalog - 已验签目录。
+ * @param apply - 接收目录中的全部模型。首次调用抛出的错误交给调用方，之后的错误记录警告，等下次目录变化再试。
+ * @returns 停止跟随的函数。
+ */
+export function followCloudModels(
+  ctx: Context,
+  catalog: CloudCatalogSource,
+  apply: (models: readonly CloudCatalogModel[]) => void,
+): () => void {
+  const logger = ctx.logger('hua-connections')
+  const controller = new AbortController()
+  let applied: unknown
+  const update = ({ entries }: CloudCatalogState): void => {
+    const data = entries.models?.data
+    if (data === undefined || data === applied) return
+    applied = data
+    const parsed = CloudCatalogModelsSchema.safeParse(data)
+    if (parsed.success) apply(parsed.data.models)
+    else logger.warn('Cloud model catalog has unsupported fields; keeping the previous models')
+  }
+  const follow = async (): Promise<void> => {
+    for await (const state of catalog.watch(controller.signal)) {
+      if (controller.signal.aborted) return
+      try {
+        update(state)
+      } catch (error) {
+        applied = undefined
+        logger.warn('Cloud model update failed; retrying on the next catalog change', { error })
+      }
+    }
+  }
+  update(catalog.getState())
+  void follow().catch((error: unknown) => { logger.warn('Cloud model catalog watch stopped', { error }) })
+  return () => { controller.abort() }
+}
+
+/**
  * 为对话、图片和视频各注册一条只读云端连接，并随目录更新模型列表。
  *
  * 目录为空或模型下架时连接仍保留，在途任务可继续按原连接轮询和取消。
@@ -47,37 +88,9 @@ export interface CloudConnectionsOptions {
  */
 export function provideCloudConnections(ctx: Context, options: CloudConnectionsOptions): () => Promise<void> {
   return ctx.effect(() => {
-    const logger = ctx.logger('hua-connections')
-    const controller = new AbortController()
     const connections = new Map<CloudSupportedKind, CloudConnectionRegistration>()
-    let applied: unknown
     const release = (): void => {
-      controller.abort()
       for (const dispose of connections.values()) dispose()
-    }
-    const update = ({ entries }: CloudCatalogState): void => {
-      const data = entries.models?.data
-      if (data === undefined || data === applied) return
-      applied = data
-      const parsed = CloudCatalogModelsSchema.safeParse(data)
-      if (!parsed.success) {
-        logger.warn('Cloud model catalog has unsupported fields; keeping the previous models')
-        return
-      }
-      for (const [kind, connection] of connections) {
-        connection.updateModels(parsed.data.models.filter(model => model.kind === kind).map(model => model.id))
-      }
-    }
-    const follow = async (): Promise<void> => {
-      for await (const state of options.catalog.watch(controller.signal)) {
-        if (controller.signal.aborted) return
-        try {
-          update(state)
-        } catch (error) {
-          applied = undefined
-          logger.warn('Cloud model update failed; retrying on the next catalog change', { error })
-        }
-      }
     }
     try {
       for (const kind of CLOUD_SUPPORTED_KINDS) {
@@ -85,12 +98,18 @@ export function provideCloudConnections(ctx: Context, options: CloudConnectionsO
           kind, gatewayBaseUrl: options.gatewayBaseUrl, models: [],
         }))
       }
-      update(options.catalog.getState())
+      const stop = followCloudModels(ctx, options.catalog, (models) => {
+        for (const [kind, connection] of connections) {
+          connection.updateModels(models.filter(model => model.kind === kind).map(model => model.id))
+        }
+      })
+      return () => {
+        stop()
+        release()
+      }
     } catch (error) {
       release()
       throw error
     }
-    void follow().catch((error: unknown) => { logger.warn('Cloud model catalog watch stopped', { error }) })
-    return release
   }, 'hua-connections.cloud')
 }

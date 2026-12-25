@@ -17,7 +17,7 @@ import { findChatCall } from '../src/llm/lookup.ts'
 import { OPENAI_CHAT_FORMAT, type ChatTransport } from '../src/llm/openai.ts'
 import { ChatStreams, type StreamLimits } from '../src/llm/stream.ts'
 import { withBilling } from './billing-fixture.ts'
-import { finalUsage, hello, relay, sse, stopped, text, tools } from './chat-streams.ts'
+import { finalUsage, hello, relay, sse, stopped, text, tools, usage as reported } from './chat-streams.ts'
 import { image, pngOf, samples } from './images.ts'
 import { hasRedis, withRedis, type LiveRedis } from './redis-fixture.ts'
 
@@ -78,14 +78,22 @@ async function setup(db: CloudDatabase, billing: Parameters<Parameters<typeof wi
   const upstream = provider()
   const channels = new PlatformChannels(db, new ChannelKeyring('first', new Map([['first', randomBytes(32)]])))
   const ledger = new BillingSettlements({ db, enqueueEvent, maxHoldMs: 86_400_000 })
-  const settlements = new GatewaySettlements({ db, api: ledger })
+  // Fails the next settlement transactions, before they start or after they commit.
+  const faults: ('refused' | 'reply lost')[] = []
+  const flaky = new Proxy(db, { get(target, name) {
+    if (name !== 'transaction') return Reflect.get(target, name)
+    return async (work: Parameters<CloudDatabase['transaction']>[0]) => {
+      const fault = faults.shift()
+      if (fault === 'refused') throw new Error('Connection refused')
+      const result = await target.transaction(work)
+      if (fault) throw new Error('Connection lost')
+      return result
+    }
+  } })
+  const settlements = new GatewaySettlements({ db: flaky, api: ledger })
   const streams = new ChatStreams({
     db, settlements, limits, reservations: billing.gateway, transport: upstream.transport,
     selector: new ChannelSelector(db, channels, { leaseMs: limits.leaseMs, capacity: () => 50 }),
-    settle: (lease, to, usage) => settlements.settle(lease, { from: 'streaming', to }, {
-      input_tokens: BigInt(usage.prompt_tokens), output_tokens: BigInt(usage.completion_tokens),
-      cached_tokens: 0n,
-    }),
   })
   const unused = () => { throw new Error('Unexpected media call') }
   const handlers: GatewayHandlers = {
@@ -129,7 +137,7 @@ async function setup(db: CloudDatabase, billing: Parameters<Parameters<typeof wi
   const lookup = async (key: string) =>
     gatewaySchemas.ChatCall.parse(await (await request(account, '/calls/' + key)).json())
   return {
-    db, upstream, account, other: () => billing.account('1000'), request, add, lookup,
+    db, upstream, faults, account, other: () => billing.account('1000'), request, add, lookup,
     post: (key: string, payload: object = body, signal?: AbortSignal) =>
       request(account, '/completions', key, payload, signal),
     /** Poll the record until the detached part of the call is over. */
@@ -144,6 +152,10 @@ async function setup(db: CloudDatabase, billing: Parameters<Parameters<typeof wi
     },
     row: async (key: string) => (await db.execute(sql`
       SELECT * FROM gateway.gateway_llm_calls WHERE client_call_id = ${key}`))[0]!,
+    credits: async () => (await db.execute(sql`
+      SELECT b.balance::text, (SELECT coalesce(sum(amount), 0)::text FROM billing.billing_holds
+        WHERE account_id = b.account_id AND status = 'held') AS held
+      FROM billing.credit_balances b WHERE account_id = ${account}`))[0]!,
     holds: async () => (await db.execute(sql`SELECT id FROM billing.billing_holds`)).length,
     /** The provider slot is freed after the response ends. */
     async slotsFreed() {
@@ -208,7 +220,9 @@ live('forwards text and tool fragments in order, hides the provider and answers 
   expect(sent[0]!.headers.get('Idempotency-Key')).toBe(String(stored.submission_id))
   expect(stored).toMatchObject({ id, status: 'succeeded', provider_request_id: 'chatcmpl-Abc123' })
 
-  expect(await lookup(key)).toMatchObject({ id, status: 'succeeded', billing: { state: 'settled', charged_amount: '31' } })
+  expect(await lookup(key)).toMatchObject({ id, status: 'succeeded', billing: {
+    state: 'settled', charged_amount: '27', usage: { input_tokens: '12', cached_tokens: '4', output_tokens: '7' },
+  } })
   const replay = await post(key)
   expect(replay.status).toBe(409)
   expect(await replay.json()).toMatchObject({ code: 'HUA_GW_STREAM_NOT_REPLAYABLE', details: { id, status: 'succeeded' } })
@@ -236,6 +250,59 @@ live('forwards text and tool fragments in order, hides the provider and answers 
   expect(read(relayed)).toMatchObject({ done: true })
   expect(read(relayed).chunks.at(-1)!.usage).toEqual({ prompt_tokens: 12, completion_tokens: 7, total_tokens: 19 })
   await slotsFreed()
+}))
+
+live('charges cached and uncached input once and matches the balance, the ledger and the record', () => withChat(async ({
+  db, upstream: { replies, stream }, add, post, lookup, row, credits,
+}) => {
+  const host = await add('primary')
+  const last = (usage: object) => sse(hello, stopped, { ...finalUsage, usage })
+  const refusal = { id: 'chatcmpl-Abc123', choices: [{ index: 0, delta: {}, finish_reason: 'content_filter' }] }
+  const answers: [string, string[], string][] = [
+    ['cached input', [text], '27'],
+    ['another cache field', [last({ prompt_tokens: 12, completion_tokens: 7, prompt_cache_hit_tokens: 12 })], '19'],
+    ['no cache', [last({ prompt_tokens: 12, completion_tokens: 7 })], '31'],
+    ['usage without choices', [sse(hello, stopped, { id: 'chatcmpl-Abc123', usage: reported })], '27'],
+    ['last frame without a blank line', [last(reported).trimEnd()], '27'],
+    ['nothing generated', [sse({ ...refusal, usage: { prompt_tokens: 0, completion_tokens: 0 } })], '0'],
+  ]
+  let balance = 100000n
+  for (const [name, parts, charged] of answers) {
+    replies.set(host, stream(parts))
+    const key = uuidv7()
+    const { done } = read(await (await post(key)).text())
+    const call = await lookup(key)
+    expect({ name, done, status: call.status, charged: call.billing.charged_amount })
+      .toEqual({ name, done: true, status: 'succeeded', charged })
+    balance -= BigInt(charged)
+    expect(await credits()).toEqual({ balance: String(balance), held: '0' })
+    const { usage, input_tokens, cached_tokens, output_tokens } = await row(key)
+    expect(usage).toEqual({ input_tokens, cached_tokens, output_tokens })
+    expect<unknown>(call.billing.usage).toEqual(usage)
+  }
+  const [total] = await db.execute(sql`
+    SELECT sum(delta)::text AS delta, count(*)::int AS entries FROM billing.billing_transactions WHERE type = 'settle'`)
+  expect(total).toEqual({ delta: String(balance - 100000n), entries: answers.length })
+}))
+
+live('a settlement that fails once is repeated without a second charge, and a longer failure waits for reconciliation', () => withChat(async ({
+  upstream: { sent, replies, stream }, faults, add, post, lookup, ended, credits,
+}) => {
+  replies.set(await add('primary'), stream([text]))
+  for (const [fault, balance] of [['refused', '99973'], ['reply lost', '99946']] as const) {
+    const key = uuidv7()
+    faults.push(fault)
+    expect(read(await (await post(key)).text()).done).toBe(true)
+    expect(await lookup(key)).toMatchObject({ status: 'succeeded', billing: { charged_amount: '27' } })
+    expect(await credits()).toEqual({ balance, held: '0' })
+  }
+  const key = uuidv7()
+  faults.push('refused', 'refused')
+  expect(read(await (await post(key)).text())).toMatchObject({ done: false, frames: { length: 4 } })
+  const call = await ended(key, 'reconciling')
+  expect(call).toMatchObject({ error_code: 'HUA_GW_OUTCOME_UNKNOWN', billing: { state: 'held', charged_amount: null } })
+  expect(await credits()).toEqual({ balance: '99946', held: call.billing.held_amount })
+  expect(sent).toHaveLength(3)
 }))
 
 live('sends images unchanged to a channel that reads them and charges no more than the hold', () => withChat(async ({
@@ -286,13 +353,22 @@ live('simultaneous requests with one key reach the provider once', () => withCha
 }))
 
 live('a stream that fails after its first chunk is never sent again and waits for reconciliation', () => withChat(async ({
-  db, upstream: { sent, replies, stream, state }, add, post, ended, row, slotsFreed,
+  db, upstream: { sent, replies, stream, state }, add, post, ended, row, credits, slotsFreed,
 }) => {
   const primary = await add('primary')
   await add('backup', 0n)
+  let held = 0n
   const failures: Record<string, Reply> = {
     'reset connection': stream([sse(hello)], 'broken'),
     'end without usage': stream([sse(hello, stopped)]),
+    'reset after the finish reason': stream([sse(hello, stopped)], 'broken'),
+    'last frame cut off': stream([sse(hello, stopped, finalUsage).trimEnd().slice(0, -20)]),
+    'zero usage for an answer': stream([sse(hello, stopped, { ...finalUsage, usage: { prompt_tokens: 0, completion_tokens: 0 } })]),
+    'more cache hits than input': stream([sse(hello, stopped, {
+      ...finalUsage, usage: { prompt_tokens: 12, completion_tokens: 7, prompt_tokens_details: { cached_tokens: 13 } },
+    })]),
+    'total above its parts': stream([sse(hello, stopped, { ...finalUsage, usage: { ...reported, total_tokens: 40 } })]),
+    'error frame without choices': stream([sse(hello, { message: 'private prompt' })], 'open'),
     'running total without a finish reason': stream([sse({ ...hello, usage: finalUsage.usage })]),
     'invalid frame': stream([sse(hello, '{"choices":"private output"}')], 'open'),
     'provider error frame': stream([sse(hello, { error: { message: 'private prompt', code: 'rate_limit' }, choices: [] })], 'open'),
@@ -313,11 +389,16 @@ live('a stream that fails after its first chunk is never sent again and waits fo
       name, done: false, last: { code: 'HUA_GW_OUTCOME_UNKNOWN', retryable: false, call_id: id },
     })
     expect(raw).not.toContain('private')
-    expect(await ended(key, 'reconciling')).toMatchObject({ error_code: 'HUA_GW_OUTCOME_UNKNOWN', billing: { state: 'held' } })
+    const { error_code, billing } = await ended(key, 'reconciling')
+    expect({ error_code, billing }).toMatchObject({
+      error_code: 'HUA_GW_OUTCOME_UNKNOWN', billing: { state: 'held', charged_amount: null, usage: null },
+    })
+    held += BigInt(billing.held_amount)
+    expect(await credits()).toEqual({ balance: '100000', held: String(held) })
     expect(await row(key)).toMatchObject({ lease_until: null, next_check_at: expect.anything() })
     expect((await post(key)).status).toBe(409)
     expect(sent.map(({ host }) => host)).toEqual([primary])
-    if (name === 'silence' || name.includes('frame')) expect(state.cancelled).toBe(1)
+    if (name === 'silence' || name.endsWith(' frame')) expect(state.cancelled).toBe(1)
     await slotsFreed()
   }
   expect(await db.execute(sql`SELECT id FROM billing.billing_transactions WHERE type = 'settle'`)).toHaveLength(0)
@@ -336,6 +417,13 @@ live('only a refusal before the first chunk moves the hold to another channel', 
   expect(read(await (await post(uuidv7())).text()).done).toBe(true)
   expect(hosts()).toEqual([primary, backup])
   expect(await holds()).toBe(1)
+
+  // The status alone states the refusal when its body never ends.
+  await recover()
+  replies.set(primary, () => new Response(new ReadableStream({ pull: () => new Promise(() => {}) }), { status: 429 }))
+  expect(read(await (await post(uuidv7())).text()).done).toBe(true)
+  expect(hosts()).toEqual([primary, backup])
+  expect(await holds()).toBe(2)
 
   // Neither channel accepts, so nothing was charged and the credits are free again.
   await recover()
@@ -409,7 +497,9 @@ live('a call the client left is read to its usage for a limited time, then close
   leaving.abort()
   thinking.resolve(sse(hello))
   await Promise.resolve(pending).then(response => response.text()).catch((left: unknown) => { void left })
-  expect(await ended(early, 'interrupted')).toMatchObject({ billing: { state: 'settled', charged_amount: '31' } })
+  expect(await ended(early, 'interrupted')).toMatchObject({ billing: {
+    state: 'settled', charged_amount: '27', usage: { input_tokens: '12', cached_tokens: '4', output_tokens: '7' },
+  } })
 
   // Leaving in the middle of the answer.
   const answering = Promise.withResolvers<string>()
@@ -419,7 +509,19 @@ live('a call the client left is read to its usage for a limited time, then close
   await reader.read()
   await reader.cancel()
   answering.resolve(rest)
-  expect(await ended(middle, 'interrupted')).toMatchObject({ billing: { state: 'settled', charged_amount: '31' } })
+  expect(await ended(middle, 'interrupted')).toMatchObject({ billing: {
+    state: 'settled', charged_amount: '27', usage: { input_tokens: '12', cached_tokens: '4', output_tokens: '7' },
+  } })
+
+  // The provider confirms that it generated nothing.
+  const refusing = Promise.withResolvers<string>()
+  replies.set(host, stream([sse({ choices: [{ delta: { role: 'assistant' } }] }), refusing.promise]))
+  const nothing = uuidv7()
+  const unanswered = (await post(nothing)).body!.getReader()
+  await unanswered.read()
+  await unanswered.cancel()
+  refusing.resolve(sse({ choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 0, completion_tokens: 0 } }))
+  expect(await ended(nothing, 'interrupted')).toMatchObject({ billing: { state: 'released', charged_amount: '0' } })
 
   // The provider never finishes.
   state.cancelled = 0
@@ -430,7 +532,7 @@ live('a call the client left is read to its usage for a limited time, then close
   await abandoned.cancel()
   expect(await ended(stuck, 'reconciling')).toMatchObject({ billing: { state: 'held' } })
   expect(state.cancelled).toBe(1)
-  expect(sent).toHaveLength(3)
+  expect(sent).toHaveLength(4)
   await slotsFreed()
 }, { drainMs: 600 }))
 

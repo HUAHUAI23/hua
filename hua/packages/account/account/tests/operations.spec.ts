@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   Config,
   createFakeCloudAccess,
+  failedBeforeDelivery,
   HuaAccountService,
   readCloudHttpError,
   resolveCloudOperation,
@@ -173,6 +174,63 @@ describe('CloudOperation contract and gateway dispatch', () => {
     await account.request(binding, { name: 'cancelMediaTask', taskId: mediaTaskId }, signal)
     expect(calls.at(-1)?.url).toBe(`${gwOrigin}/v1/media/tasks/${mediaTaskId}/cancel`)
     expect(calls.at(-1)?.method).toBe('POST')
+  })
+
+  const chat: CloudOperation = {
+    name: 'streamChat', idempotencyKey,
+    body: { model: 'm', messages: [{ role: 'user', content: 'hi' }], stream: true, max_tokens: 10 },
+  }
+
+  /** Signed-in account whose gateway requests are answered by `respond`. */
+  async function gatewayAccount(
+    timing: { requestTimeoutMs?: number; streamHeaderTimeoutMs?: number },
+    respond: (signal: AbortSignal) => Promise<Response>,
+  ) {
+    const apiOrigin = 'https://api.example.test'
+    vi.stubGlobal('fetch', vi.fn((input: URL | RequestInfo, init?: RequestInit) => {
+      const { pathname } = new URL(input instanceof Request ? input.url : input)
+      if (pathname === '/v1/auth/refresh') return Promise.resolve(Response.json(tokenSet))
+      if (pathname === '/v1/me') return Promise.resolve(Response.json(profile))
+      if (!init?.signal) throw new Error('Expected a cancellable request')
+      return respond(init.signal)
+    }))
+    const ctx = new Context()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    const account = new HuaAccountService(ctx,
+      Config({ apiBaseUrl: apiOrigin, gatewayBaseUrl: 'https://gw.example.test', ...timing }), new MemoryPlatform(apiOrigin), deviceId)
+    await vi.waitFor(() => { expect(account.state().phase).toBe('signed-in') })
+    const binding = account.current()
+    if (!binding) throw new Error('Expected online binding')
+    return (operation: CloudOperation) => account.request(binding, operation, new AbortController().signal)
+  }
+
+  const silent = (signal: AbortSignal): Promise<never> => new Promise((_resolve, reject) => {
+    signal.addEventListener('abort', () => { reject(signal.reason as Error) }, { once: true })
+  })
+
+  it('keeps waiting for chat response headers after the read timeout has passed', async () => {
+    const answer = Promise.withResolvers<Response>()
+    const send = await gatewayAccount({ requestTimeoutMs: 500, streamHeaderTimeoutMs: 60_000 },
+      signal => Promise.race([silent(signal), answer.promise]))
+    const waiting = send(chat)
+    await expect(send({ name: 'getChatCall', idempotencyKey })).rejects
+      .toMatchObject({ code: 'HUA_ACCOUNT_UNAVAILABLE', cause: { name: 'TimeoutError' } })
+    answer.resolve(new Response('data: [DONE]\n\n'))
+    expect((await waiting).status).toBe(200)
+  })
+
+  const network = (code: string) => new TypeError('fetch failed', { cause: Object.assign(new Error(code), { code }) })
+  it.each([
+    { label: 'a header timeout', respond: silent, undelivered: false },
+    { label: 'a connection reset', respond: () => Promise.reject(network('ECONNRESET')), undelivered: false },
+    { label: 'a refused connection', respond: () => Promise.reject(network('ECONNREFUSED')), undelivered: true },
+  ])('sends a chat once and tells whether it can have reached the gateway after $label', async ({ respond, undelivered }) => {
+    const respondOnce = vi.fn(respond)
+    const send = await gatewayAccount({ streamHeaderTimeoutMs: 50 }, respondOnce)
+    const failure: unknown = await send(chat).catch((reason: unknown) => reason)
+    expect(failure).toMatchObject({ code: 'HUA_ACCOUNT_UNAVAILABLE' })
+    expect(failedBeforeDelivery(failure instanceof Error ? failure.cause : undefined)).toBe(undelivered)
+    expect(respondOnce).toHaveBeenCalledOnce()
   })
 
   it('sends the price specification with an estimate and rejects values that are not strings', () => {

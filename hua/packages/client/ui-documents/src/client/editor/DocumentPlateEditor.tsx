@@ -170,10 +170,33 @@ function SlashInsertMenu({
 /**
  * Plate rich-text and protocol markdown editor shell.
  * Keeps Plate AST internal and reads/writes complete Markdown strings via `content` / `onChange`.
+ * A `content` value the editor did not emit remounts it: replacing the value of a mounted
+ * slate-react editor can render removed text nodes and throw.
  * @param props - Controlled markdown content, format mode, labels, and change callback.
  * @returns Rendered Plate editor shell with formatting toolbar and slash insert menu.
  */
-export function DocumentPlateEditor({
+export function DocumentPlateEditor(props: DocumentPlateEditorProps) {
+  const { content, onChange } = props
+  // `prop` is the last `content` seen; `shown` is the markdown the mounted editor holds.
+  const [source, setSource] = useState({ prop: content, shown: content, revision: 0 })
+  if (content !== source.prop) {
+    setSource({
+      prop: content,
+      shown: content,
+      revision: content === source.shown ? source.revision : source.revision + 1,
+    })
+  }
+
+  const handleChange = useCallback((next: string) => {
+    setSource(current => ({ ...current, shown: next }))
+    onChange?.(next)
+  }, [onChange])
+
+  return <PlateEditorSession key={source.revision} {...props} onChange={handleChange} />
+}
+
+/** One Plate editor instance; `content` is read only when it mounts. */
+function PlateEditorSession({
   ariaLabel,
   content,
   format,
@@ -185,7 +208,6 @@ export function DocumentPlateEditor({
 }: DocumentPlateEditorProps) {
   const callbacks = useRef({ onChange })
   callbacks.current = { onChange }
-  const sourceRef = useRef(content)
   const deserialize = format === 'free' ? freeMarkdownToPlate : scriptMarkdownToPlate
 
   const editor = usePlateEditor({
@@ -197,27 +219,10 @@ export function DocumentPlateEditor({
   const [dismissedCommand, setDismissedCommand] = useState(false)
   const [, setSelectionRevision] = useState(0)
 
-  // Synchronize external content replacements (document switch, reload, conflict refresh) without echoing local edits.
-  useEffect(() => {
-    if (content === sourceRef.current) return
-    sourceRef.current = content
-    const next = deserialize(content)
-    serializedRef.current = plateToScriptMarkdown(next)
-    editor.tf.withoutSaving(() => {
-      editor.tf.deselect()
-      editor.tf.setValue(next)
-    })
-    editor.history.undos = []
-    editor.history.redos = []
-    editor.marks = null
-    setDismissedCommand(false)
-  }, [content, deserialize, editor])
-
   const handleChange = useCallback(({ value: next }: { value: Value }) => {
     const markdown = plateToScriptMarkdown(next)
     if (markdown === serializedRef.current) return
     serializedRef.current = markdown
-    sourceRef.current = markdown
     callbacks.current.onChange?.(markdown)
   }, [])
 

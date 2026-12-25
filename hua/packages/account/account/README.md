@@ -14,6 +14,8 @@ Host 通过 `ctx.huaAccount.current()` 取得由 `/me` 确认的只读绑定。�
 
 Host 只按受限 `CloudOperation` 操作名构造 Cloud API（`apiBaseUrl`）或 AI 网关（`gatewayBaseUrl`，同样要求 HTTPS 或本地回环）的方法、路径、幂等键与 JSON 请求体，忽略调用方附带的任意地址与认证头，禁止跟随重定向。`requestPublic` 仅支持无需登录的公开商品列表（`listPlans`）与签名目录增量读取（`getLatestCatalog`），同样不发布为 RPC。`readCloudHttpError` 将非 2xx 响应解析为脱敏的 `CloudHttpError`（`code`、`retryable`、`retryAfterMs`、`details`），不向界面暴露响应正文。
 
+普通请求受 `requestTimeoutMs`（默认 10,000 毫秒）限制。网关收到模型首个输出后才返回对话响应头，因此对话请求改用 `streamHeaderTimeoutMs`（默认 120,000 毫秒），只限制等待响应头的时间，不限制之后的输出。两种请求失败时都报 `HUA_ACCOUNT_UNAVAILABLE`，原始错误在 `cause` 中。付费调用方用 `failedBeforeDelivery(cause)` 判断请求是否确定没有送达。返回 `false` 时（包括响应头超时）服务端可能已受理，须按结果未知处理。
+
 测试可用 `createFakeCloudAccess(respond)` 注入内存响应，通过 `bind`、`goOffline`、`clear` 切换身份和在线状态。fake 不读取凭据。
 
 主进程沿用 `account-refresh-token.enc` 的加密与原子替换。Host 写入的 v1 记录只含刷新令牌、API 源和最近一次 `/me` 确认的用户与账号 ID。首次确认前身份为空，旧版裸令牌也按未绑定处理。绑定持久化成功后才发布登录状态。登录代次只在进程内生成。
