@@ -197,8 +197,8 @@ function taskId(value: unknown): value is string {
   return typeof value === 'string' && /^[a-zA-Z0-9_-]+$/.test(value)
 }
 
-function terminalFailure(status: unknown): status is 'failed' | 'expired' | 'cancelled' {
-  return status === 'failed' || status === 'expired' || status === 'cancelled'
+function terminalFailure(status: unknown): status is 'failed' | 'expired' {
+  return status === 'failed' || status === 'expired'
 }
 
 function validMediaEntry(input: ProviderTaskMedia): boolean {
@@ -447,8 +447,8 @@ export class VolcengineArkSeedanceCaller implements ModelCaller {
     }
     signal?.throwIfAborted()
     if (!record(data)) throw this.#error('Missing Ark response', 'HUA_GEN_PROVIDER_RETRYABLE')
-    // A failed task carries its own error in a successful GET. Other error envelopes reject the request.
-    if (data.error && !(method === 'GET' && terminalFailure(data.status))) {
+    // Terminal tasks may carry error details in a successful GET.
+    if (data.error && !(method === 'GET' && (data.status === 'cancelled' || terminalFailure(data.status)))) {
       const rawCode = record(data.error) ? (data.error.code ?? data.error.type) : undefined
       const providerCode = sanitizeProviderCode(rawCode)
       throw this.#error('Ark rejected the request', arkFailureCode(providerCode), {
@@ -510,7 +510,7 @@ export class VolcengineArkSeedanceCaller implements ModelCaller {
     this.#checkTask(task, context)
     const { providerTaskId, data } = await this.#query(context)
     const { status, content } = data
-    if (status === 'queued' || status === 'running') return { status, providerTaskId }
+    if (status === 'queued' || status === 'running' || status === 'cancelled') return { status, providerTaskId }
     if (terminalFailure(status)) {
       const errorCode = arkFailureCode(record(data.error) ? data.error.code : undefined)
       return { providerTaskId, status: 'failed', errorCode, errorMessage: `Ark task ${status}` }

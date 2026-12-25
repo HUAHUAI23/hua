@@ -43,6 +43,11 @@ describe('Seedance cancellation', () => {
     expect(requests.map(request => request.method)).toEqual(['GET'])
   })
 
+  it('preserves a confirmed cancellation on a later poll', async () => {
+    const { context } = replay(cancelled)
+    await expect(caller.poll(task, context)).resolves.toEqual({ providerTaskId: id, status: 'cancelled' })
+  })
+
   it('accepts an already cancelled task without deleting it', async () => {
     const { context, requests } = replay(cancelled)
     await caller.cancel(task, context)

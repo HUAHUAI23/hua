@@ -5,6 +5,7 @@ import {
   ProviderCallerError,
   VOLCENGINE_ARK_FORMAT,
   createVolcengineArkSeedreamProCaller,
+  type HttpTransport,
   type ProviderOutput,
   type ProviderPoll,
 } from '@hua/provider-callers'
@@ -23,7 +24,7 @@ import { ChannelKeyring } from '../src/channels/keyring.ts'
 import { PlatformChannels } from '../src/channels/platform.ts'
 import { ChannelSelector } from '../src/channels/selection.ts'
 import { gatewaySchemas, type MediaTask } from '../src/contracts/http.ts'
-import { beginSubmission, claimDueBatch, type WorkLease } from '../src/db/leases.ts'
+import { beginSubmission, claimDueBatch, recordMediaReceipt, type WorkLease } from '../src/db/leases.ts'
 import { prepareSeedream } from '../src/media/image-caller.ts'
 import { GatewayImageTasks } from '../src/media/images.ts'
 import { GatewayMediaInputs } from '../src/media/inputs.ts'
@@ -94,7 +95,9 @@ async function setupHarness(
   const reservations = new GatewayReservations({
     ...billing.services,
     bindInputs: inputs.bind,
-    mediaBilling: () => ({ provider: 'fake', param: 'count', max: 17, spec: { size: ['1K', '1.5K', '2K'] } }),
+    mediaBilling: (kind, model) => kind === 'video'
+      ? billing.services.mediaBilling(kind, model)
+      : { provider: 'fake', param: 'count', max: 17, spec: { size: ['1K', '1.5K', '2K'] } },
   })
   const ledger = new BillingSettlements({ db, enqueueEvent, maxHoldMs: 60_000 })
   const settlements = new GatewaySettlements({ db, api: ledger })
@@ -121,6 +124,7 @@ async function setupHarness(
 
   let nextReceiptIndex = 1
   const upstreamBehavior: {
+    request?: HttpTransport['request']
     onStart?: (attempt: { channelId: string; revision: bigint }) => Promise<{ status: 'running' | 'succeeded'; providerTaskId?: string; outputs?: readonly ProviderOutput[] }>
     onPoll: (attempt: PinnedMediaAttempt, signal: AbortSignal, instance: number) => Promise<ProviderPoll>
     onCancel?: ((attempt: PinnedMediaAttempt, signal: AbortSignal, instance: number) => Promise<void>) | null
@@ -197,7 +201,12 @@ async function setupHarness(
       timeoutMs,
       pollMs,
       maxPollMs: Math.max(pollMs * 10, 5_000),
-      transport: { async request() { throw new Error('Custom poller handles calls') } },
+      transport: {
+        async request(input, init) {
+          if (!upstreamBehavior.request) throw new Error('Custom poller handles calls')
+          return upstreamBehavior.request(input, init)
+        },
+      },
       resolvePoller(target): MediaTaskPoller | undefined {
         if (target.model !== imageModel) return builtinResolve(target)
         return {
@@ -632,6 +641,44 @@ live('renews live leases across multiple terms, and after lease expiry only one 
     // Two tasks settled at 7 credits each out of 1000 initial credits.
     expect(await readCredits()).toEqual({ balance: '986', held: '0' })
   }, { leaseMs: 600, pollMs: 100, timeoutMs: 10_000 }))
+
+live('releases the Seedance hold when polling confirms cancellation after the confirmation GET failed', () =>
+  withMediaHarness(async ({
+    account, addChannel, db, instances, reservations, upstreamBehavior, sendHttp, readTaskRow, readCredits,
+  }) => {
+    const channel = await addChannel('https://ark.example/v3', 'channel-secret')
+    const model = 'video/volcengine/doubao-seedance-2-0-260128'
+    const { ref } = await reservations.acceptMedia(images(account, uuidv7(), 1, {
+      kind: 'video', model, params: { durationSeconds: 5 },
+    }))
+    const lease = await beginSubmission(db, ref, {
+      channelId: channel.channelId, revision: channel.revision, submissionId: uuidv7(),
+    }, 5_000)
+    const id = 'cgt-cancelled'
+    expect(await recordMediaReceipt(db, lease!, { status: 'running', id, nextCheck: new Date() })).toBe(true)
+    expect(await readCredits()).toEqual({ balance: '1000', held: '5' })
+
+    const methods: string[] = []
+    const responses = [
+      Response.json({ id, status: 'queued' }),
+      new Response(null, { status: 204 }),
+      new Response(null, { status: 503 }),
+      Response.json({ id, status: 'cancelled' }),
+    ]
+    upstreamBehavior.request = async (_input, init) => {
+      methods.push(init?.method ?? 'GET')
+      return responses.shift()!
+    }
+    expect((await sendHttp(`tasks/${ref.id}/cancel`, { body: {} })).status).toBe(202)
+    expect(await instances[0]!.worker.advance()).toBe(1)
+    expect(methods).toEqual(['GET', 'DELETE', 'GET', 'GET'])
+    expect(await readTaskRow(ref.id)).toMatchObject({ status: 'cancelled', error_code: null })
+    const task = gatewaySchemas.MediaTask.parse(await (await sendHttp(`tasks/${ref.id}`)).json())
+    expect(task).toMatchObject({
+      status: 'cancelled', billing: { state: 'released', charged_amount: '0' },
+    })
+    expect(await readCredits()).toEqual({ balance: '1000', held: '0' })
+  }))
 
 live('handles unsent and submitted cancellations, wakes mid-poll cancellations, and arbitrates cancel-vs-complete races to one terminal state', () =>
   withMediaHarness(async ({
