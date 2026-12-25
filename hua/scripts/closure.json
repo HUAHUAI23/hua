@@ -1572,6 +1572,16 @@
       "reason": "Imported by scripts or snapshot sources"
     },
     {
+      "name": "@deepseek-ai/dsh-typert-protocol",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "Imported by scripts or snapshot sources"
+    },
+    {
       "name": "@deepseek-ai/dsh-user-questions",
       "sections": [
         "dependencies",
@@ -1739,7 +1749,17 @@
         "peerDependencies",
         "devDependencies"
       ],
-      "reason": "hua/packages/canvas/canvas-yjs is a Hua workspace package"
+      "reason": "hua/packages/canvas/canvas-yjs is a Hua workspace package; Imported by scripts or snapshot sources"
+    },
+    {
+      "name": "@hua/chains",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/content/chains is a Hua workspace package"
     },
     {
       "name": "@hua/compiler",
@@ -1750,6 +1770,26 @@
         "devDependencies"
       ],
       "reason": "hua/packages/content/compiler is a Hua workspace package"
+    },
+    {
+      "name": "@hua/compose",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/media/compose is a Hua workspace package"
+    },
+    {
+      "name": "@hua/compose-planner",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/content/compose-planner is a Hua workspace package"
     },
     {
       "name": "@hua/connections",
@@ -1812,6 +1852,16 @@
       "reason": "hua/e2e is a Hua workspace package"
     },
     {
+      "name": "@hua/entitlement",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/account/entitlement is a Hua workspace package"
+    },
+    {
       "name": "@hua/facts",
       "sections": [
         "dependencies",
@@ -1870,6 +1920,16 @@
         "devDependencies"
       ],
       "reason": "hua/packages/generation/generation is a Hua workspace package"
+    },
+    {
+      "name": "@hua/generation-cloud",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/generation/generation-cloud is a Hua workspace package"
     },
     {
       "name": "@hua/generation-google-genai",
@@ -1952,6 +2012,16 @@
       "reason": "hua/packages/agent/knowledge is a Hua workspace package"
     },
     {
+      "name": "@hua/llm-cloud",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/llm/llm-cloud is a Hua workspace package"
+    },
+    {
       "name": "@hua/media-derive",
       "sections": [
         "dependencies",
@@ -1980,6 +2050,16 @@
         "devDependencies"
       ],
       "reason": "hua/packages/model-catalog/model-catalog is a Hua workspace package"
+    },
+    {
+      "name": "@hua/playbooks",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/content/playbooks is a Hua workspace package; Imported by scripts or snapshot sources"
     },
     {
       "name": "@hua/policy",
@@ -2032,6 +2112,36 @@
       "reason": "hua/packages/provider-callers/provider-callers is a Hua workspace package"
     },
     {
+      "name": "@hua/reference-video",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/content/reference-video is a Hua workspace package"
+    },
+    {
+      "name": "@hua/reference-video-local",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/content/reference-video-local is a Hua workspace package"
+    },
+    {
+      "name": "@hua/skills",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/agent/skills is a Hua workspace package"
+    },
+    {
       "name": "@hua/story-assets",
       "sections": [
         "dependencies",
@@ -2082,6 +2192,26 @@
       "reason": "hua/packages/agent/tool-canvas is a Hua workspace package"
     },
     {
+      "name": "@hua/tool-chains",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/agent/tool-chains is a Hua workspace package"
+    },
+    {
+      "name": "@hua/tool-compose",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/agent/tool-compose is a Hua workspace package"
+    },
+    {
       "name": "@hua/tool-documents",
       "sections": [
         "dependencies",
@@ -2090,6 +2220,16 @@
         "devDependencies"
       ],
       "reason": "hua/packages/agent/tool-documents is a Hua workspace package"
+    },
+    {
+      "name": "@hua/tool-flows",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/agent/tool-flows is a Hua workspace package"
     },
     {
       "name": "@hua/tool-generate",
@@ -2110,6 +2250,26 @@
         "devDependencies"
       ],
       "reason": "hua/packages/agent/tool-media is a Hua workspace package"
+    },
+    {
+      "name": "@hua/tool-playbooks",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/agent/tool-playbooks is a Hua workspace package"
+    },
+    {
+      "name": "@hua/tool-reference",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/agent/tool-reference is a Hua workspace package"
     },
     {
       "name": "@hua/ui-account",
@@ -2172,6 +2332,16 @@
       "reason": "hua/packages/client/ui-documents is a Hua workspace package"
     },
     {
+      "name": "@hua/ui-free-chat",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/client/ui-free-chat is a Hua workspace package"
+    },
+    {
       "name": "@hua/ui-hello",
       "sections": [
         "dependencies",
@@ -2212,6 +2382,26 @@
       "reason": "hua/packages/client/ui-media is a Hua workspace package"
     },
     {
+      "name": "@hua/ui-playbooks",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/client/ui-playbooks is a Hua workspace package"
+    },
+    {
+      "name": "@hua/ui-reference",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/client/ui-reference is a Hua workspace package"
+    },
+    {
       "name": "@hua/ui-settings-models",
       "sections": [
         "dependencies",
@@ -2242,8 +2432,8 @@
       "reason": "hua/packages/generation/usage is a Hua workspace package"
     }
   ],
-  "workspacePackageCount": 501,
-  "reachablePackageCount": 493,
+  "workspacePackageCount": 520,
+  "reachablePackageCount": 511,
   "removablePackageCount": 0,
   "retainedSuspiciousPackageCount": 81,
   "reachablePackages": [
@@ -2284,6 +2474,10 @@
       "path": "hua/packages/account/account-platform"
     },
     {
+      "name": "@hua/entitlement",
+      "path": "hua/packages/account/entitlement"
+    },
+    {
       "name": "@hua/agent-kit",
       "path": "hua/packages/agent/agent-kit"
     },
@@ -2316,6 +2510,10 @@
       "path": "hua/packages/agent/prompt-presets"
     },
     {
+      "name": "@hua/skills",
+      "path": "hua/packages/agent/skills"
+    },
+    {
       "name": "@hua/tool-assets",
       "path": "hua/packages/agent/tool-assets"
     },
@@ -2324,8 +2522,20 @@
       "path": "hua/packages/agent/tool-canvas"
     },
     {
+      "name": "@hua/tool-chains",
+      "path": "hua/packages/agent/tool-chains"
+    },
+    {
+      "name": "@hua/tool-compose",
+      "path": "hua/packages/agent/tool-compose"
+    },
+    {
       "name": "@hua/tool-documents",
       "path": "hua/packages/agent/tool-documents"
+    },
+    {
+      "name": "@hua/tool-flows",
+      "path": "hua/packages/agent/tool-flows"
     },
     {
       "name": "@hua/tool-generate",
@@ -2334,6 +2544,14 @@
     {
       "name": "@hua/tool-media",
       "path": "hua/packages/agent/tool-media"
+    },
+    {
+      "name": "@hua/tool-playbooks",
+      "path": "hua/packages/agent/tool-playbooks"
+    },
+    {
+      "name": "@hua/tool-reference",
+      "path": "hua/packages/agent/tool-reference"
     },
     {
       "name": "@hua/canvas",
@@ -2372,6 +2590,10 @@
       "path": "hua/packages/client/ui-documents"
     },
     {
+      "name": "@hua/ui-free-chat",
+      "path": "hua/packages/client/ui-free-chat"
+    },
+    {
       "name": "@hua/ui-hello",
       "path": "hua/packages/client/ui-hello"
     },
@@ -2388,6 +2610,14 @@
       "path": "hua/packages/client/ui-media"
     },
     {
+      "name": "@hua/ui-playbooks",
+      "path": "hua/packages/client/ui-playbooks"
+    },
+    {
+      "name": "@hua/ui-reference",
+      "path": "hua/packages/client/ui-reference"
+    },
+    {
       "name": "@hua/ui-settings-models",
       "path": "hua/packages/client/ui-settings-models"
     },
@@ -2400,16 +2630,36 @@
       "path": "hua/packages/connections/connections"
     },
     {
+      "name": "@hua/chains",
+      "path": "hua/packages/content/chains"
+    },
+    {
       "name": "@hua/compiler",
       "path": "hua/packages/content/compiler"
+    },
+    {
+      "name": "@hua/compose-planner",
+      "path": "hua/packages/content/compose-planner"
     },
     {
       "name": "@hua/documents",
       "path": "hua/packages/content/documents"
     },
     {
+      "name": "@hua/playbooks",
+      "path": "hua/packages/content/playbooks"
+    },
+    {
       "name": "@hua/prompt-packs",
       "path": "hua/packages/content/prompt-packs"
+    },
+    {
+      "name": "@hua/reference-video",
+      "path": "hua/packages/content/reference-video"
+    },
+    {
+      "name": "@hua/reference-video-local",
+      "path": "hua/packages/content/reference-video-local"
     },
     {
       "name": "@hua/story-assets",
@@ -2448,6 +2698,10 @@
       "path": "hua/packages/generation/generation"
     },
     {
+      "name": "@hua/generation-cloud",
+      "path": "hua/packages/generation/generation-cloud"
+    },
+    {
       "name": "@hua/generation-google-genai",
       "path": "hua/packages/generation/generation-google-genai"
     },
@@ -2468,8 +2722,16 @@
       "path": "hua/packages/generation/usage"
     },
     {
+      "name": "@hua/llm-cloud",
+      "path": "hua/packages/llm/llm-cloud"
+    },
+    {
       "name": "@hua/attachments-media",
       "path": "hua/packages/media/attachments-media"
+    },
+    {
+      "name": "@hua/compose",
+      "path": "hua/packages/media/compose"
     },
     {
       "name": "@hua/ffmpeg",
