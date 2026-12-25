@@ -143,6 +143,8 @@ it('scopes retries by operation and actor, publishes signed latest versions and 
     platform: 'linux', arch: 'x64', channel: 'stable', mandatory: true,
   }
   const release = platformSchemas.ClientRelease.parse(await (await admin('client/releases', client, 'a')).json())
+  const { signature: clientSignature, ...policy } = release
+  expect(verify(null, Buffer.from(JSON.stringify(policy)), publicKey, Buffer.from(clientSignature, 'base64url'))).toBe(true)
   expect(await (await admin('client/releases', client, 'a')).json()).toEqual(release)
   expect((await admin('client/releases', client, 'b')).status).toBe(409)
   const response = await app.request('/v1/client/latest?platform=linux&arch=x64&channel=stable', { headers: clientHeaders })

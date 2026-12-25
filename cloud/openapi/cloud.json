@@ -1510,7 +1510,7 @@
     "/v1/client/latest": {
       "get": {
         "operationId": "latestClient",
-        "summary": "Get the matching client release",
+        "summary": "Get the last published release for this exact platform, architecture and channel",
         "security": [],
         "parameters": [
           {
@@ -1565,6 +1565,19 @@
             "$ref": "#/components/responses/BadRequest"
           },
           "404": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
             "description": "ApiError",
             "content": {
               "application/json": {
@@ -2065,6 +2078,16 @@
             }
           },
           "409": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
             "description": "ApiError",
             "content": {
               "application/json": {
@@ -3758,6 +3781,29 @@
           "url": {
             "type": "string",
             "format": "uri"
+          },
+          "length": {
+            "type": "string",
+            "maxLength": 19,
+            "pattern": "^[1-9][0-9]*$",
+            "description": "Decimal integer up to 9223372036854775807"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "kid": {
+            "type": "string",
+            "minLength": 1
+          },
+          "signature": {
+            "type": "string",
+            "minLength": 1
           }
         },
         "required": [
@@ -3768,7 +3814,12 @@
           "minimum_version",
           "mandatory",
           "notes",
-          "url"
+          "url",
+          "length",
+          "sha256",
+          "published_at",
+          "kid",
+          "signature"
         ]
       },
       "PutProduct": {

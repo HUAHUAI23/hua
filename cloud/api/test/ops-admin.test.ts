@@ -67,7 +67,12 @@ it.skipIf(!hasPostgres)('replays the same release and rejects mismatched keys an
   const { request } = setup(db, {
     publishClient: {
       async execute() { calls++; return uuidv7() },
-      async read(_tx, ref) { return { ...release, url: 'https://example.test/' + ref } },
+      async read(_tx, ref) {
+        return {
+          ...release, url: 'https://example.test/' + ref, length: '1', sha256: 'a'.repeat(64),
+          published_at: '2026-12-25T00:00:00Z', kid: 'test', signature: 'test',
+        }
+      },
     },
   })
   const path = 'client/releases'

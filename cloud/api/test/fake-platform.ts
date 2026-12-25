@@ -161,7 +161,12 @@ export function createFakePlatform(now: Date, plans: Plan[], pricing: FakePricin
       const key = clientKey(release)
       const identity = JSON.stringify([key, release.version])
       if (clientVersions.has(identity)) return failure(409, 'HUA_ADMIN_VERSION_CONFLICT')
-      const result = { ...release, url: 'https://cdn.example.test/client/' + uuidv7() }
+      const unsigned = {
+        ...release, url: 'https://cdn.example.test/client/' + uuidv7(), length: String(artifact.bytes.length),
+        sha256: createHash('sha256').update(artifact.bytes).digest('hex'), published_at: now.toISOString(), kid: 'fake-catalog',
+      }
+      const signature = sign(null, Buffer.from(JSON.stringify(unsigned)), privateKey).toString('base64url')
+      const result = { ...unsigned, signature }
       clientVersions.add(identity)
       clients.set(key, result)
       return result
