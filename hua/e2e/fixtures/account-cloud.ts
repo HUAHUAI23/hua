@@ -81,15 +81,17 @@ export async function startAccountCloud(): Promise<AccountCloud> {
     plan('pro-monthly', '3900', { kind: 'membership', period_months: 1, tier: 'pro', features: [], quotas: { ...quotas, space_quota_bytes: String(100 * GIB) } }),
     plan('studio-yearly', '99900', { kind: 'membership', period_months: 12, tier: 'studio', features: [], quotas: { monthly_credits: '500000', concurrency: 8, space_quota_bytes: String(500 * GIB) } }),
     plan('space-200g', '1500', { kind: 'space_addon', period_months: 1, space_quota_bytes: String(200 * GIB) }),
-    plan('credits-50k', '1000', { kind: 'credit_top_up', credits: '50000' }),
+    plan('credits', '1000', { kind: 'credit_top_up', version: '2', credits: '50000' }),
   ]
 
   const placed = (age: number, extra: Partial<WireOrder>): WireOrder => ({
-    order_id: uuidv7(Date.now() - age), product_id: 'credits-50k', product_version: '1', method_id: 'alipay', amount_minor: '1000',
+    order_id: uuidv7(Date.now() - age), product_id: 'credits', product_version: '1', method_id: 'alipay', amount_minor: '1000',
     currency: 'CNY', status: 'paid', payment_status: 'paid', grant_status: 'granted', expires_at: iso(HOUR / 4 - age), ...extra,
   })
   // 新的在前，包括本版本不认识的支付方式和状态。
   const orders: WireOrder[] = [
+    placed(60_000, { status: 'pending', payment_status: 'unpaid', grant_status: 'pending',
+      checkout: { kind: 'qr', content: 'https://pay.example.test/legacy', expires_at: iso(HOUR / 4 - 60_000) } }),
     placed(HOUR, { method_id: 'unionpay', status: 'pending', payment_status: 'unpaid', grant_status: 'pending', expires_at: iso(HOUR),
       checkout: { kind: 'redirect', content: 'https://pay.example.test', expires_at: iso(HOUR) } }),
     placed(24 * HOUR, { status: 'disputed', grant_status: 'pending' }),
@@ -102,7 +104,7 @@ export async function startAccountCloud(): Promise<AccountCloud> {
   const ledger = [
     { transaction_id: uuidv7(), occurred_at: iso(-HOUR), type: 'settle', ref_id: uuidv7(), model: 'image-large', provider: 'hua-cloud',
       usage: [{ metric: 'images', quantity: '2' }], delta: '-1200', balance_after: '80000' },
-    { transaction_id: uuidv7(), occurred_at: iso(-48 * HOUR), type: 'grant', ref_id: orders[2]?.order_id, usage: [], delta: '100000', balance_after: '100000' },
+    { transaction_id: uuidv7(), occurred_at: iso(-48 * HOUR), type: 'grant', ref_id: orders[3]?.order_id, usage: [], delta: '100000', balance_after: '100000' },
   ]
   const grant = (refId: string, amount: number): void => {
     credits += amount

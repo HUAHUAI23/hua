@@ -10,13 +10,13 @@ exports[`billing lists in en > credit history 1`] = `
 exports[`billing lists in en > orders in every state, including ones this version does not recognize 1`] = `
 [
   "Pro · Monthly Awaiting paymentDec 25, 2026, 8:30 AM · AlipayOrder <id>CN¥39.00PayCancel order",
-  "50,000 credits ConfirmingDec 25, 2026, 8:30 AM · WeChat PayWaiting for the payment provider to confirm the cancellation. A payment made before that still counts.Order <id>CN¥10.00",
+  "credits · Version 1 ConfirmingDec 25, 2026, 8:30 AM · WeChat PayWaiting for the payment provider to confirm the cancellation. A payment made before that still counts.Order <id>CN¥10.00",
   "Pro · Monthly ConfirmingDec 25, 2026, 8:30 AM · AlipayPayment received. Your purchase is on its way.Order <id>CN¥39.00",
   "Pro · Monthly DeliveredDec 25, 2026, 8:30 AM · AlipayYour membership and credits are up to date.Order <id>CN¥39.00",
   "Pro · Monthly Delivery failedDec 25, 2026, 8:30 AM · AlipayYou paid, but delivery failed. Do not pay again. Contact support with the order number.Order <id>CN¥39.00",
   "Pro · Monthly CancelledDec 25, 2026, 8:30 AM · AlipayThis order can no longer be paid.Order <id>CN¥39.00",
   "Pro · Monthly ClosedDec 25, 2026, 8:30 AM · AlipayThis order can no longer be paid.Order <id>CN¥39.00",
-  "retired-plan Awaiting paymentDec 25, 2026, 8:30 AM · Another payment methodThis version does not support the payment method. Update the app to pay, or cancel the order.Order <id>CN¥39.00Cancel order",
+  "retired-plan · Version 1 Awaiting paymentDec 25, 2026, 8:30 AM · Another payment methodThis version does not support the payment method. Update the app to pay, or cancel the order.Order <id>CN¥39.00Cancel order",
   "Pro · Monthly Unknown statusDec 25, 2026, 8:30 AM · AlipayThis version does not recognize the order status. Update the app to see it.Order <id>CN¥39.00",
 ]
 `;
@@ -31,13 +31,13 @@ exports[`billing lists in zh > credit history 1`] = `
 exports[`billing lists in zh > orders in every state, including ones this version does not recognize 1`] = `
 [
   "专业版 · 按月 待支付2026年12月25日 08:30 · 支付宝订单号 <id>¥39.00继续支付取消订单",
-  "50,000 额度 确认中2026年12月25日 08:30 · 微信支付正在等待支付渠道确认取消，在此之前完成的付款仍然有效。订单号 <id>¥10.00",
+  "credits · 版本 1 确认中2026年12月25日 08:30 · 微信支付正在等待支付渠道确认取消，在此之前完成的付款仍然有效。订单号 <id>¥10.00",
   "专业版 · 按月 确认中2026年12月25日 08:30 · 支付宝已收到付款，正在发放。订单号 <id>¥39.00",
   "专业版 · 按月 已发放2026年12月25日 08:30 · 支付宝会员与额度已更新。订单号 <id>¥39.00",
   "专业版 · 按月 发放失败2026年12月25日 08:30 · 支付宝已付款但发放失败，请勿重复付款，凭订单号联系客服。订单号 <id>¥39.00",
   "专业版 · 按月 已取消2026年12月25日 08:30 · 支付宝此订单不能再支付。订单号 <id>¥39.00",
   "专业版 · 按月 已关闭2026年12月25日 08:30 · 支付宝此订单不能再支付。订单号 <id>¥39.00",
-  "retired-plan 待支付2026年12月25日 08:30 · 其他支付方式当前版本不支持此支付方式，请升级应用后支付，或取消订单。订单号 <id>¥39.00取消订单",
+  "retired-plan · 版本 1 待支付2026年12月25日 08:30 · 其他支付方式当前版本不支持此支付方式，请升级应用后支付，或取消订单。订单号 <id>¥39.00取消订单",
   "专业版 · 按月 未知状态2026年12月25日 08:30 · 支付宝当前版本不认识此订单状态，请升级应用后查看。订单号 <id>¥39.00",
 ]
 `;

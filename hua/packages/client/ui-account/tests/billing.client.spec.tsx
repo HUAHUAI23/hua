@@ -199,13 +199,25 @@ describe.each([['en', en], ['zh', zh]] as const)('billing lists in %s', (locale,
   })
 })
 
-it('continues and cancels unpaid orders from the list, and filters by status', async () => {
-  const cloud = server([order({ productId: 'credits', methodId: 'wechat', amountMinor: '1000' }), order({ status: 'closed', paymentStatus: 'closed' })])
+it.each([
+  ['1', 'credits · Version 1'],
+  ['2', '50,000 credits'],
+] as const)('uses the ordered product version %s in the list and at checkout', async (productVersion, title) => {
+  const cloud = server([order({ productId: 'credits', productVersion, methodId: 'wechat', amountMinor: '1000' })])
   show(cloud.desk)
   click(en.showOrders)
-  fireEvent.click(await screen.findByRole('button', { name: 'Pay for 50,000 credits' }))
+  const row = await screen.findByRole('listitem')
+  expect(within(row).getByText(title)).toBeTruthy()
+  click(`Pay for ${title}`)
   expect(await screen.findByRole('img', { name: 'WeChat Pay payment code' })).toBeTruthy()
-  click(en.back)
+  expect(screen.getByText(title)).toBeTruthy()
+  if (productVersion === '1') expect(screen.queryByText(/50,000/)).toBeNull()
+})
+
+it('cancels unpaid orders from the list and filters by status', async () => {
+  const cloud = server([order(), order({ status: 'closed', paymentStatus: 'closed' })])
+  show(cloud.desk)
+  click(en.showOrders)
   fireEvent.click(await screen.findByRole('button', { name: en.cancelOrder }))
   expect(await screen.findByText(en.cancelConfirming)).toBeTruthy()
 

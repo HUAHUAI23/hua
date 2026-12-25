@@ -64,7 +64,7 @@ function Summary({ title, detail, amount }: { title: string; detail?: string; am
 
 interface OrderPaymentProps extends PaymentProps {
   readonly orderId: OrderView['orderId']
-  readonly nameOf: (productId: string) => string
+  readonly nameOf: (order: OrderView) => string
   readonly onClose: () => void
 }
 
@@ -108,7 +108,7 @@ export function OrderPayment({ orderId, desk, format, t, nameOf, onClose }: Orde
   const phase = orderPhase(order)
   const method = methodName(order.methodId, t)
   return <div className={styles.payment}>
-    <Summary title={nameOf(order.productId)} detail={method} amount={format.price(order.amountMinor)} />
+    <Summary title={nameOf(order)} detail={method} amount={format.price(order.amountMinor)} />
     {phase === 'awaiting' ? <PaymentCode code={code} label={t('qrLabel', { method })} t={t} onReload={reload} /> : null}
     <div role="status" className={styles.result}>
       <strong>{phaseName(phase, t)}</strong>

@@ -4,4 +4,6 @@ Registers the Hua account page in the shared Settings shell through the `./clien
 
 A purchase confirms the plan, price and payment method (Alipay or WeChat Pay), places the order, then draws the QR code that the Host encoded. The payment link itself never reaches the Client. `OrderDesk` keeps one idempotency key per purchase intent until the Host answers, so repeated clicks and retries after a timeout do not place a second order. It lives as long as the plugin, not the page. When an order has no code yet, opening it resends the original intent once. Order changes arrive through the `watchOrders` stream; leaving the page does not stop the Host from checking. A cancelled order reads “Confirming” until the payment provider answers. An unrecognized payment method or order status changes only the text and actions of that order. The membership period and prices are read again whenever the Host accepts a new entitlement token.
 
+订单列表和付款页只展示与下单时商品标识和版本都一致的商品权益。商品表没有原版本时，两处都显示订单中的商品标识和版本。
+
 The page opens the verification URL through the Desktop web view's external-navigation handler. Sign-in, retry, cancellation, and sign-out use `ctx.remote.huaAccount` and receive snapshots from its Remote stream.

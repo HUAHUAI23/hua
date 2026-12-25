@@ -50,9 +50,9 @@ export function Billing(props: BillingProps) {
     // 账单区在页面底部，滚到顶部才能完整看到付款码。
     if (open !== null) card.current?.scrollIntoView({ block: 'start' })
   }, [open, plan, paying])
-  const nameOf = useCallback((productId: string): string => {
-    const known = offers?.data?.items.find(item => item.productId === productId)
-    return known ? describePlan(known, format, t).name : productId
+  const nameOf = useCallback(({ productId, productVersion }: OrderView): string => {
+    const known = offers?.data?.items.find(item => item.productId === productId && item.version === productVersion)
+    return known ? describePlan(known, format, t).name : t('orderProduct', { id: productId, version: productVersion })
   }, [offers, format, t])
   const close = useCallback((): void => { setPlan(null); setPaying(null) }, [])
   const showPayment = useCallback((order: OrderView): void => { setPlan(null); setPaying(order.orderId) }, [])
@@ -111,7 +111,7 @@ interface OrdersProps {
   readonly desk: OrderDesk
   readonly format: AccountFormat
   readonly t: AccountTranslate
-  readonly nameOf: (productId: string) => string
+  readonly nameOf: (order: OrderView) => string
   readonly onPay: (id: OrderView['orderId']) => void
 }
 
@@ -144,7 +144,7 @@ function Orders({ desk, format, t, nameOf, onPay }: OrdersProps) {
       {pages.items.map(item => {
         const order = latest.get(item.orderId) ?? item
         const phase = orderPhase(order)
-        const name = nameOf(order.productId)
+        const name = nameOf(order)
         const detail = phaseDetail(order, t)
         const payable = phase === 'awaiting' && order.methodId !== 'unknown' && order.expiresAt > Date.now()
         return <li key={order.orderId} className={styles.plan}>
