@@ -12,6 +12,7 @@ import { BillingSettlements } from '../src/billing/settle.ts'
 import type { CloudDatabase } from '../src/db/client.ts'
 import { grantMembershipPeriod } from '../src/growth/periods.ts'
 import { productForOrder, putProduct } from '../src/growth/products.ts'
+import { GrowthSchedule } from '../src/growth/schedule.ts'
 import { createOperatorAlerts } from '../src/ops/alerts.ts'
 import { enqueueEvent } from '../src/ops/events.ts'
 import {
@@ -29,7 +30,39 @@ import { accepts, setupOrders, unreachable, wechatAccepts } from './orders-fixtu
 import { buy, callback, deliver, payment, type Setup, type Trade } from './payments-fixture.ts'
 import { hasPostgres, migrationsFolder, upgrade, withDatabase } from './postgres.ts'
 
-const utcToday = () => new Date().toISOString().slice(0, 10)
+/**
+ * Reads a deterministic posting timestamp and a subsequent fixed reconciliation timestamp on the
+ * same UTC calendar day so tests never rely on elapsed wall-clock time between SQL statements.
+ */
+async function deterministicWindow(db: CloudDatabase): Promise<{
+  reportDate: string
+  postedMicrosIso: string
+  reconcileAt: Date
+}> {
+  const [row] = await db.execute<{ base_ms: Date | string }>(sql`
+    SELECT date_trunc('milliseconds', clock_timestamp()) AS base_ms`)
+  const base = row ? new Date(row.base_ms) : new Date()
+  const reportDate = base.toISOString().slice(0, 10)
+  const { dayEnd } = parseReportDate(reportDate)
+  const safeBaseMs = Math.min(base.getTime(), dayEnd.getTime() - 10)
+  const safeBaseIso = new Date(safeBaseMs).toISOString()
+  return {
+    reportDate,
+    // 100 microseconds past the whole millisecond reproduces PostgreSQL sub-ms `occurred_at`.
+    postedMicrosIso: safeBaseIso.slice(0, -1) + '100Z',
+    reconcileAt: new Date(safeBaseMs + 2),
+  }
+}
+
+function deferred<T = void>() {
+  let resolve!: (value: T | PromiseLike<T>) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
 
 function createHarness(
   db: CloudDatabase,
@@ -37,6 +70,8 @@ function createHarness(
   overrides?: {
     maxAttempts?: number
     settleLagMs?: number
+    leaseMs?: number
+    onQueryTrade?: (tradeNo: string) => void
     trades?: Map<string, TradeState | (() => Promise<TradeState>)>
   },
 ) {
@@ -46,8 +81,10 @@ function createHarness(
   const reconciliation = new DailyReconciliation(db, {
     maxAttempts: overrides?.maxAttempts ?? 3,
     ...(overrides?.settleLagMs !== undefined && { settleLagMs: overrides.settleLagMs }),
-    ...((overrides?.trades || baseQuery) && {
+    ...(overrides?.leaseMs !== undefined && { leaseMs: overrides.leaseMs }),
+    ...((overrides?.trades || overrides?.onQueryTrade || baseQuery) && {
       queryTrade: async ref => {
+        overrides?.onQueryTrade?.(ref.tradeNo)
         const custom = overrides?.trades?.get(ref.tradeNo)
         if (typeof custom === 'function') return custom()
         if (custom) return custom
@@ -80,6 +117,9 @@ it('validates report dates and respects the midnight settlement lag across leap 
     expect(() => new DailyReconciliation({} as CloudDatabase, { maxAttempts, alerts })).toThrow(RangeError)
   }
   expect(() => new DailyReconciliation({} as CloudDatabase, { maxAttempts: 1, settleLagMs: -5, alerts })).toThrow(RangeError)
+  for (const leaseMs of [0, -10, 1.5]) {
+    expect(() => new DailyReconciliation({} as CloudDatabase, { maxAttempts: 1, leaseMs, alerts })).toThrow(RangeError)
+  }
 })
 
 it.skipIf(!hasPostgres)('upgrades from empty and M0 databases idempotently and enforces append-only audit runs', () => withDatabase(async db => {
@@ -113,6 +153,9 @@ it.skipIf(!hasPostgres)('upgrades from empty and M0 databases idempotently and e
   await expect((async () => db.execute(sql`
     INSERT INTO ops.reconciliation_days (report_date, status, last_run_id)
     VALUES ('2026-12-24', 'clean', NULL)`))()).rejects.toThrow()
+  await expect((async () => db.execute(sql`
+    INSERT INTO ops.reconciliation_days (report_date, status, last_run_id, trade_progress)
+    VALUES ('2026-12-24', 'clean', ${runId}, '{"leftover":true}'::jsonb)`))()).rejects.toThrow()
 }))
 
 it.skipIf(!hasPostgres)('reports clean with zero alerts when Alipay, WeChat, grants and ledger settlements agree', () => withDatabase(async db => {
@@ -161,7 +204,8 @@ it.skipIf(!hasPostgres)('reports clean with zero alerts when Alipay, WeChat, gra
     reserves.reserve(tx, setup.accountId, { kind: 'media', id: uuidv7() }, 1n, image, { images: 5n }))
   await db.transaction(tx => settlements.release(tx, releasedHold.holdId, 'cancelled_unbilled'))
 
-  const report = await reconciliation.reconcile(utcToday())
+  const { reportDate, reconcileAt } = await deterministicWindow(db)
+  const report = await reconciliation.reconcile(reportDate, reconcileAt)
   expect(report.findings).toEqual([])
   expect(report.summary).toMatchObject({
     payments_checked: 5,
@@ -270,7 +314,8 @@ it.skipIf(!hasPostgres)('locates injected payment discrepancies by trade_no with
   const [balanceBefore] = await db.execute<{ balance: string }>(sql`
     SELECT balance::text FROM billing.credit_balances WHERE account_id = ${setup.accountId}`)
 
-  const report = await reconciliation.reconcile(utcToday())
+  const { reportDate, reconcileAt } = await deterministicWindow(db)
+  const report = await reconciliation.reconcile(reportDate, reconcileAt)
   expect(report.summary.payment_discrepancies).toBeGreaterThanOrEqual(6)
   expect(report.findings).toEqual(expect.arrayContaining([
     expect.objectContaining({
@@ -391,18 +436,20 @@ it.skipIf(!hasPostgres)('locates injected grant discrepancies across membership,
   const grants = new BillingGrants({ dueMembership: async () => annualProduct, enqueueEvent })
   await db.transaction(tx => grants.grant(tx, annualAccount, { kind: 'monthly', periodId, month: 1 }))
 
-  // 5. Orphan top-up grant transaction referencing a non-existent order.
+  // 5. Orphan top-up grant transaction with explicit sub-millisecond occurred_at (+100us) before fixed reconcileAt.
+  const { reportDate, postedMicrosIso, reconcileAt } = await deterministicWindow(db)
   const orphanOrderRef = uuidv7()
   const orphanTxId = uuidv7()
   await db.execute(sql`
     UPDATE billing.credit_balances SET balance = balance + 40 WHERE account_id = ${annualAccount}`)
   await db.execute(sql`
     INSERT INTO billing.billing_transactions
-      (id, account_id, type, ref_kind, ref_id, month_index, delta, balance_after)
-    VALUES (${orphanTxId}, ${annualAccount}, 'grant', 'top_up', ${orphanOrderRef}, 0, 40, 340)`)
+      (id, account_id, type, ref_kind, ref_id, month_index, delta, balance_after, occurred_at)
+    VALUES (${orphanTxId}, ${annualAccount}, 'grant', 'top_up', ${orphanOrderRef}, 0, 40, 340,
+            ${postedMicrosIso}::timestamptz)`)
 
   const { channel, reconciliation } = createHarness(db, setup, { trades })
-  const report = await reconciliation.reconcile(utcToday())
+  const report = await reconciliation.reconcile(reportDate, reconcileAt)
 
   expect(report.findings).toEqual(expect.arrayContaining([
     expect.objectContaining({
@@ -490,7 +537,8 @@ it.skipIf(!hasPostgres)('locates injected ledger balance, hold and quota usage d
   await db.execute(sql`UPDATE billing.account_quota_usage SET credits = 99 WHERE account_id = ${holdMismatchAccount}`)
 
   const { channel, reconciliation } = createHarness(db)
-  const report = await reconciliation.reconcile(utcToday())
+  const { reportDate, reconcileAt } = await deterministicWindow(db)
+  const report = await reconciliation.reconcile(reportDate, reconcileAt)
 
   expect(report.findings).toEqual(expect.arrayContaining([
     expect.objectContaining({
@@ -607,4 +655,378 @@ it.skipIf(!hasPostgres)('catches up missed days across concurrent workers, retri
       report_date: '2026-12-22',
     }),
   ])
+}))
+
+it.skipIf(!hasPostgres)('locates multi-account over-grants across top-up orders and monthly membership grants', () => withDatabase(async db => {
+  const setup = await setupOrders(db)
+  const trades = new Map<string, TradeState>()
+
+  // 1. Another account gets credited with the same top-up order first (and syncs its balance),
+  //    then the rightful buyer pays and settles normally.
+  const wrongTopUpAccount = await createAccount(db)
+  const sharedTopUp = await buy(setup, db, 'credits', 'alipay', setup.accountId)
+  const [topUpOrder] = await db.execute<{ credits: string }>(sql`
+    SELECT snapshot->>'credits' AS credits FROM billing.billing_top_ups WHERE id = ${sharedTopUp.orderId}`)
+  const topUpCredits = BigInt(topUpOrder!.credits)
+  const wrongTopUpTxId = uuidv7()
+  await db.execute(sql`
+    INSERT INTO billing.credit_balances (account_id, balance, version)
+    VALUES (${wrongTopUpAccount}, ${String(topUpCredits)}, 1)`)
+  await db.execute(sql`
+    INSERT INTO billing.billing_transactions
+      (id, account_id, type, ref_kind, ref_id, month_index, delta, balance_after, occurred_at)
+    VALUES (${wrongTopUpTxId}, ${wrongTopUpAccount}, 'grant', 'top_up', ${sharedTopUp.orderId}, 0,
+            ${String(topUpCredits)}, ${String(topUpCredits)}, clock_timestamp())`)
+
+  expect((await deliver(setup, 'alipay', callback('alipay', {
+    ...sharedTopUp.trade,
+    receipt: 'ali-shared-topup',
+    event: 'evt-shared-topup',
+  }))).status).toBe(200)
+  trades.set(sharedTopUp.trade.tradeNo, {
+    state: 'paid',
+    providerTradeId: 'ali-shared-topup',
+    paidAmountMinor: BigInt(sharedTopUp.trade.amount),
+    currency: 'CNY',
+    providerState: 'TRADE_SUCCESS',
+  })
+
+  // 2. Same monthly grant (periodId, month 1) credited both to the member account and to another account.
+  const memberAccount = await createAccount(db)
+  const wrongMonthlyAccount = await createAccount(db)
+  const monthlyProduct = await db.transaction(async tx => productForOrder(tx, 'studio', '1'))
+  if (monthlyProduct.kind !== 'membership') throw new Error('Expected membership plan')
+  const { reportDate, postedMicrosIso, reconcileAt } = await deterministicWindow(db)
+  const { periodId } = await db.transaction(tx => grantMembershipPeriod(tx, {
+    accountId: memberAccount,
+    product: monthlyProduct,
+    source: { kind: 'gift', sourceId: uuidv7() },
+    now: new Date(reconcileAt.getTime() - 1_000),
+  }))
+  const grants = new BillingGrants({ dueMembership: async () => monthlyProduct, enqueueEvent })
+  await db.transaction(tx => grants.grant(tx, memberAccount, { kind: 'monthly', periodId, month: 1 }))
+
+  const monthlyCredits = monthlyProduct.quotas.monthly_credits
+  const wrongMonthlyTxId = uuidv7()
+  await db.execute(sql`
+    INSERT INTO billing.credit_balances (account_id, balance, version)
+    VALUES (${wrongMonthlyAccount}, ${monthlyCredits}, 1)`)
+  await db.execute(sql`
+    INSERT INTO billing.billing_transactions
+      (id, account_id, type, ref_kind, ref_id, month_index, delta, balance_after, occurred_at)
+    VALUES (${wrongMonthlyTxId}, ${wrongMonthlyAccount}, 'grant', 'monthly', ${periodId}, 1,
+            ${monthlyCredits}, ${monthlyCredits}, ${postedMicrosIso}::timestamptz)`)
+
+  const { channel, reconciliation } = createHarness(db, setup, { trades })
+  const report = await reconciliation.reconcile(reportDate, reconcileAt)
+
+  expect(report.summary).toMatchObject({
+    orders_checked: 1,
+    payments_checked: 1,
+    payment_discrepancies: 0,
+    ledger_discrepancies: 0,
+    grant_discrepancies: 2,
+  })
+  expect(report.findings).toEqual([
+    {
+      category: 'grant',
+      code: 'grant_account_mismatch',
+      trade_no: sharedTopUp.trade.tradeNo,
+      payment_id: sharedTopUp.paymentId,
+      order_id: sharedTopUp.orderId,
+      account_id: wrongTopUpAccount,
+      transaction_id: wrongTopUpTxId,
+      expected: setup.accountId,
+      actual: wrongTopUpAccount,
+    },
+    {
+      category: 'grant',
+      code: 'grant_account_mismatch',
+      account_id: wrongMonthlyAccount,
+      period_id: periodId,
+      transaction_id: wrongMonthlyTxId,
+      month_index: 1,
+      expected: memberAccount,
+      actual: wrongMonthlyAccount,
+    },
+  ])
+  expect(channel.sent).toHaveLength(1)
+}))
+
+it.skipIf(!hasPostgres)('backfills historical dates without misreporting subsequent monthly grants while catching premature grants', () => withDatabase(async db => {
+  await upgrade(db)
+  const accountId = await createAccount(db)
+  const annualProduct = await db.transaction(async tx => {
+    const { version } = await putProduct(tx, 'annual-studio', {
+      expected_version: '0',
+      enabled: true,
+      product: {
+        kind: 'membership', tier: 'studio', period_months: 12, features: ['video'], price_minor: '12000',
+        currency: 'CNY', method_ids: ['alipay'],
+        quotas: { monthly_credits: '300', concurrency: 3, space_quota_bytes: '0' },
+      },
+    })
+    return productForOrder(tx, 'annual-studio', version)
+  })
+  if (annualProduct.kind !== 'membership') throw new Error('Expected membership plan')
+
+  const { reconcileAt: initialNow } = await deterministicWindow(db)
+  const startedAt = new Date(initialNow.getTime() - 45 * 86_400_000)
+  const thirtyDaysAgoAt = new Date(initialNow.getTime() - 30 * 86_400_000)
+  const thirtyDaysAgoDate = thirtyDaysAgoAt.toISOString().slice(0, 10)
+
+  const { periodId } = await db.transaction(tx => grantMembershipPeriod(tx, {
+    accountId,
+    product: annualProduct,
+    source: { kind: 'gift', sourceId: uuidv7() },
+    now: startedAt,
+  }))
+
+  const { alerts, channel, reconciliation } = createHarness(db)
+  const growth = new GrowthSchedule(db, { maxAttempts: 3, alert: alerts.growth })
+  // Let GrowthSchedule post both due months (month 1 at -45d and month 2 at ~-15d).
+  while (await growth.advance(initialNow) > 0) {
+    // Drain due monthly grants and entitlement announcements.
+  }
+
+  const postGrowthWindow = await deterministicWindow(db)
+  const todayReport = await reconciliation.reconcile(postGrowthWindow.reportDate, postGrowthWindow.reconcileAt)
+  expect(todayReport.findings).toEqual([])
+
+  // Backfilling 30 days ago (between month 1 and month 2) must not misreport month 2 as unexpected.
+  const historicalClean = await reconciliation.reconcile(thirtyDaysAgoDate, postGrowthWindow.reconcileAt)
+  expect(historicalClean.findings).toEqual([])
+  expect(channel.sent).toEqual([])
+
+  // Injecting a genuinely premature month 3 transaction posted 30 days ago IS caught on both reports.
+  const prematureTxId = uuidv7()
+  await db.execute(sql`
+    UPDATE billing.credit_balances SET balance = balance + 300 WHERE account_id = ${accountId}`)
+  await db.execute(sql`
+    INSERT INTO billing.billing_transactions
+      (id, account_id, type, ref_kind, ref_id, month_index, delta, balance_after, occurred_at)
+    VALUES (${prematureTxId}, ${accountId}, 'grant', 'monthly', ${periodId}, 3, 300, 900,
+            ${thirtyDaysAgoAt.toISOString()}::timestamptz)`)
+
+  const historicalPremature = await reconciliation.reconcile(thirtyDaysAgoDate, postGrowthWindow.reconcileAt)
+  expect(historicalPremature.findings).toEqual([
+    {
+      category: 'grant',
+      code: 'monthly_grant_unexpected',
+      account_id: accountId,
+      period_id: periodId,
+      transaction_id: prematureTxId,
+      month_index: 3,
+      expected: 'not_due',
+      actual: '300',
+    },
+  ])
+}))
+
+it.skipIf(!hasPostgres)('queries only report-day trades, renews leases and checkpoints progress so slow dual-instance runs persist one audit', () => withDatabase(async db => {
+  const setup = await setupOrders(db)
+
+  // 1. Seed historical settled membership and top-up orders on 2026-12-10; their old payments are grant locators only.
+  const oldMembership = await buy(setup, db, 'studio', 'alipay')
+  expect((await deliver(setup, 'alipay', callback('alipay', {
+    ...oldMembership.trade, receipt: 'ali-old-mem', event: 'evt-old-mem',
+  }))).status).toBe(200)
+  const oldTopUp = await buy(setup, db, 'credits', 'wechat')
+  expect((await deliver(setup, 'wechat', callback('wechat', {
+    ...oldTopUp.trade, receipt: 'wx-old-topup', event: 'evt-old-topup',
+  }))).status).toBe(200)
+
+  const oldIso = '2026-12-10T09:00:00.000Z'
+  await db.execute(sql`
+    UPDATE payments.payments
+    SET created_at = ${oldIso}, updated_at = ${oldIso}, paid_at = ${oldIso}, expires_at = '2026-12-10T09:15:00.000Z'
+    WHERE id IN (${oldMembership.paymentId}, ${oldTopUp.paymentId})`)
+  await db.execute(sql`
+    UPDATE growth.membership_orders SET created_at = ${oldIso}, expires_at = '2026-12-10T09:15:00.000Z'
+    WHERE id = ${oldMembership.orderId}`)
+  await db.execute(sql`
+    UPDATE growth.membership_periods SET starts_at = ${oldIso}, ends_at = '2027-01-10T09:00:00.000Z'
+    WHERE order_id = ${oldMembership.orderId}`)
+  await db.execute(sql`
+    UPDATE billing.billing_top_ups SET created_at = ${oldIso}, expires_at = '2026-12-10T09:15:00.000Z'
+    WHERE id = ${oldTopUp.orderId}`)
+  // Mark 2026-12-10..2026-12-22 already reconciled so the scheduler targets 2026-12-23 and 2026-12-24.
+  for (let day = 10; day <= 22; day++) {
+    const date = `2026-12-${String(day).padStart(2, '0')}`
+    const runId = uuidv7()
+    await db.execute(sql`
+      INSERT INTO ops.reconciliation_runs (id, report_date, source, checked_at, summary, findings)
+      VALUES (${runId}, ${date}::date, 'scheduler', ${date + 'T23:59:00.000Z'}::timestamptz, '{}'::jsonb, '[]'::jsonb)`)
+    await db.execute(sql`
+      INSERT INTO ops.reconciliation_days (report_date, status, last_run_id, retry_at)
+      VALUES (${date}::date, 'clean', ${runId}, ${date + 'T23:59:00.000Z'}::timestamptz)`)
+  }
+
+  // 2. Seed 3 trades on 2026-12-23 (with controllable preemption gates; 1 unsettled paid discrepancy)
+  //    and 2 trades on 2026-12-24 (with slow wall-clock queryTrade exceeding a 60ms lease).
+  const day23Trades: Awaited<ReturnType<typeof buy>>[] = []
+  for (let i = 0; i < 3; i++) {
+    const bought = await buy(setup, db, 'credits', 'alipay', setup.otherId)
+    if (i < 2) {
+      expect((await deliver(setup, 'alipay', callback('alipay', {
+        ...bought.trade, receipt: `ali-23-${i}`, event: `evt-23-${i}`,
+      }))).status).toBe(200)
+    }
+    const ts = `2026-12-23T10:0${i}:00.000Z`
+    await db.execute(sql`
+      UPDATE payments.payments
+      SET created_at = ${ts}, updated_at = ${ts},
+          paid_at = CASE WHEN status = 'succeeded' THEN ${ts}::timestamptz ELSE NULL END,
+          expires_at = '2026-12-23T10:20:00.000Z'
+      WHERE id = ${bought.paymentId}`)
+    await db.execute(sql`
+      UPDATE billing.billing_top_ups SET created_at = ${ts}, expires_at = '2026-12-23T10:20:00.000Z'
+      WHERE id = ${bought.orderId}`)
+    day23Trades.push(bought)
+  }
+
+  const day24Trades: Awaited<ReturnType<typeof buy>>[] = []
+  for (let i = 0; i < 2; i++) {
+    const bought = await buy(setup, db, 'credits', 'alipay', setup.accountId)
+    expect((await deliver(setup, 'alipay', callback('alipay', {
+      ...bought.trade, receipt: `ali-24-${i}`, event: `evt-24-${i}`,
+    }))).status).toBe(200)
+    const ts = `2026-12-24T11:0${i}:00.000Z`
+    await db.execute(sql`
+      UPDATE payments.payments
+      SET created_at = ${ts}, updated_at = ${ts}, paid_at = ${ts}, expires_at = '2026-12-24T11:20:00.000Z'
+      WHERE id = ${bought.paymentId}`)
+    await db.execute(sql`
+      UPDATE billing.billing_top_ups SET created_at = ${ts}, expires_at = '2026-12-24T11:20:00.000Z'
+      WHERE id = ${bought.orderId}`)
+    day24Trades.push(bought)
+  }
+
+  const queriedTradeNos: string[] = []
+  const enteredS2Round1 = deferred()
+  const releaseS2Round1 = deferred()
+  const enteredS3Round2 = deferred()
+  const releaseS3Round2 = deferred()
+  const enteredS3Round3 = deferred()
+  let s2Calls = 0
+  let s3Calls = 0
+
+  const trades = new Map<string, () => Promise<TradeState>>([
+    [day23Trades[0]!.trade.tradeNo, async () => ({
+      state: 'paid',
+      providerTradeId: 'ali-23-0',
+      paidAmountMinor: BigInt(day23Trades[0]!.trade.amount),
+      currency: 'CNY',
+      providerState: 'TRADE_SUCCESS',
+    })],
+    [day23Trades[1]!.trade.tradeNo, async () => {
+      s2Calls += 1
+      if (s2Calls === 1) {
+        enteredS2Round1.resolve()
+        await releaseS2Round1.promise
+      }
+      return {
+        state: 'paid',
+        providerTradeId: 'ali-23-1',
+        paidAmountMinor: BigInt(day23Trades[1]!.trade.amount),
+        currency: 'CNY',
+        providerState: 'TRADE_SUCCESS',
+      }
+    }],
+    [day23Trades[2]!.trade.tradeNo, async () => {
+      s3Calls += 1
+      if (s3Calls === 1) {
+        enteredS3Round2.resolve()
+        await releaseS3Round2.promise
+      } else if (s3Calls === 2) {
+        enteredS3Round3.resolve()
+      }
+      return {
+        state: 'paid',
+        providerTradeId: 'ali-23-unsettled',
+        paidAmountMinor: BigInt(day23Trades[2]!.trade.amount),
+        currency: 'CNY',
+        providerState: 'TRADE_SUCCESS',
+      }
+    }],
+    ...day24Trades.map((bought, index) => [bought.trade.tradeNo, async (): Promise<TradeState> => {
+      // Exceeds the 60ms lease on each call so heartbeat + progress renewal is required.
+      await Bun.sleep(90)
+      return {
+        state: 'paid',
+        providerTradeId: `ali-24-${index}`,
+        paidAmountMinor: BigInt(bought.trade.amount),
+        currency: 'CNY',
+        providerState: 'TRADE_SUCCESS',
+      }
+    }] as const),
+  ])
+
+  // Part A & C: Dual-instance 121-second preemption on 2026-12-23 converges using saved trade_progress
+  // and alerts when prior lease timeouts reach maxAttempts (2).
+  const onQueryTrade = (tradeNo: string) => { queriedTradeNos.push(tradeNo) }
+  const workerA = createHarness(db, setup, { maxAttempts: 2, trades, onQueryTrade })
+  const workerB = createHarness(db, setup, { maxAttempts: 2, trades, onQueryTrade })
+
+  const t0 = Date.parse('2026-12-25T00:25:00.000Z')
+  const round1 = workerA.reconciliation.advance(new Date(t0))
+  await enteredS2Round1.promise
+
+  // Simulate lease takeover 121 seconds later while workerA is mid-query on trade 2.
+  const round2 = workerB.reconciliation.advance(new Date(t0 + 121_000))
+  await enteredS3Round2.promise
+  // workerA's delayed trade 2 finishes after takeover; workerA saves trade 2 and stops without querying trade 3.
+  releaseS2Round1.resolve()
+  await round1
+
+  // Simulate second takeover at +242s (after 2 expired leases == maxAttempts): workerA alerts, skips trades 1 & 2,
+  // queries only trade 3, and commits the single audit run.
+  const round3 = workerA.reconciliation.advance(new Date(t0 + 242_000))
+  await enteredS3Round3.promise
+  releaseS3Round2.resolve()
+  await Promise.all([round2, round3])
+
+  // Historical grant payments from 2026-12-10 must never be queried.
+  expect(queriedTradeNos).not.toContain(oldMembership.trade.tradeNo)
+  expect(queriedTradeNos).not.toContain(oldTopUp.trade.tradeNo)
+  // Trade 1 was saved in trade_progress during round 1 and never re-queried by round 2 or round 3.
+  expect(queriedTradeNos.filter(no => no === day23Trades[0]!.trade.tradeNo)).toHaveLength(1)
+  // Trade 2 was saved in trade_progress and skipped by round 3.
+  expect(queriedTradeNos.filter(no => no === day23Trades[1]!.trade.tradeNo)).toHaveLength(2)
+
+  expect(workerA.channel.sent).toContainEqual(expect.objectContaining({
+    kind: 'reconciliation_failed',
+    report_date: '2026-12-23',
+    code: 'HUA_RECONCILIATION_LEASE_EXPIRED',
+    attempts: 2,
+  }))
+
+  const runs23 = await db.execute<{ id: string }>(sql`
+    SELECT id FROM ops.reconciliation_runs WHERE report_date = '2026-12-23'`)
+  expect(runs23).toHaveLength(1)
+  const [day23Row] = await db.execute<{ status: string; trade_progress: Record<string, unknown> }>(sql`
+    SELECT status, trade_progress FROM ops.reconciliation_days WHERE report_date = '2026-12-23'`)
+  expect(day23Row).toEqual({ status: 'discrepancy', trade_progress: {} })
+  const alerts23 = [...workerA.channel.sent, ...workerB.channel.sent].filter(
+    item => item.kind === 'reconciliation' && item.report_date === '2026-12-23',
+  )
+  expect(alerts23).toHaveLength(1)
+
+  // Part B: Real wall-clock slow queryTrade (~180ms total > 60ms lease) with concurrent polling worker.
+  const fastLeaseA = createHarness(db, setup, { maxAttempts: 3, leaseMs: 60, trades, onQueryTrade })
+  const fastLeaseB = createHarness(db, setup, { maxAttempts: 3, leaseMs: 60, trades, onQueryTrade })
+  const t24 = Date.parse('2026-12-25T00:30:00.000Z')
+  const slowRun = fastLeaseA.reconciliation.advance(new Date(t24))
+  for (const offsetMs of [35, 75, 115, 155]) {
+    await Bun.sleep(35)
+    await fastLeaseB.reconciliation.advance(new Date(t24 + offsetMs))
+  }
+  await slowRun
+
+  const runs24 = await db.execute<{ id: string }>(sql`
+    SELECT id FROM ops.reconciliation_runs WHERE report_date = '2026-12-24'`)
+  expect(runs24).toHaveLength(1)
+  const [day24Row] = await db.execute<{ status: string; attempts: number; trade_progress: Record<string, unknown> }>(sql`
+    SELECT status, attempts, trade_progress FROM ops.reconciliation_days WHERE report_date = '2026-12-24'`)
+  expect(day24Row).toEqual({ status: 'clean', attempts: 1, trade_progress: {} })
 }))
