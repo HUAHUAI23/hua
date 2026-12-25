@@ -197,6 +197,23 @@ describe.each([['en', en], ['zh', zh]] as const)('billing lists in %s', (locale,
     await waitFor(() => { expect(screen.getAllByRole('listitem')).toHaveLength(2) })
     expect(screen.getAllByRole('listitem').map(lines)).toMatchSnapshot()
   })
+
+  it('shows only the offending credit history entry as unknown type', async () => {
+    const transactions = vi.fn(async (): Promise<TransactionPage> => ({
+      items: [
+        { transactionId: uuidv7(), occurredAt: now, type: 'grant', refId: uuidv7(), usage: [], delta: '100', balanceAfter: '100' },
+        { transactionId: uuidv7(), occurredAt: now, type: 'unknown', refId: uuidv7(), usage: [], delta: '50', balanceAfter: '150' },
+        { transactionId: uuidv7(), occurredAt: now, type: 'settle', refId: uuidv7(), usage: [], delta: '-20', balanceAfter: '130' },
+      ],
+      nextCursor: null,
+    }))
+    show(server().desk, { locale, transactions })
+    click(copy.showTransactions)
+    await waitFor(() => { expect(screen.getAllByRole('listitem')).toHaveLength(3) })
+    expect(screen.getAllByRole('listitem').map(row => within(row).getByText(/^(Added|Used|Unknown type|入账|扣费|未知类型)$/).textContent)).toEqual([
+      copy.typeGrant, copy.typeUnknown, copy.typeSettle,
+    ])
+  })
 })
 
 it.each([

@@ -1,5 +1,5 @@
 /** 账号页组件共用的翻译函数类型，以及档位、订单状态、支付方式与错误的名称。 */
-import type { OrderMethodId, OrderPhase, PricingMetric } from '@hua/entitlement/types'
+import type { OrderMethodId, OrderPhase, PricingMetric, TransactionViewType } from '@hua/entitlement/types'
 import type { AccountLocaleKey } from './locales.ts'
 
 /** Translate one key of the account dictionary. */
@@ -54,6 +54,17 @@ const METRIC_KEYS: Record<PricingMetric, AccountLocaleKey> = {
  * @returns 用量名称。
  */
 export function metricName(metric: PricingMetric, t: AccountTranslate): string { return t(METRIC_KEYS[metric]) }
+
+const TRANSACTION_TYPE_KEYS: Record<TransactionViewType, AccountLocaleKey> = {
+  grant: 'typeGrant', settle: 'typeSettle', unknown: 'typeUnknown',
+}
+
+/**
+ * @param type - 账本流水类型；不认识的类型显示为未知类型。
+ * @param t - 账号页翻译函数。
+ * @returns 流水类型名称。
+ */
+export function transactionTypeName(type: TransactionViewType, t: AccountTranslate): string { return t(TRANSACTION_TYPE_KEYS[type]) }
 
 const ERROR_KEYS = new Map<string, AccountLocaleKey>([
   ['HUA_PRICING_CHANGED', 'priceChanged'],

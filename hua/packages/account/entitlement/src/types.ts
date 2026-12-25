@@ -2,7 +2,7 @@ import type { OrderView } from '@hua/contracts/cloud'
 
 export type {
   MembershipAddonView, MembershipAndPlans, MembershipView, OrderIntent, OrderMethodId, OrderPage, OrderQuery, OrderView,
-  PaymentMethodId, PlanView, PricingMetric, TransactionPage, TransactionView, UsageQuery,
+  PaymentMethodId, PlanView, PricingMetric, TransactionPage, TransactionView, TransactionViewType, UsageQuery,
 } from '@hua/contracts/cloud'
 
 /** 取收款二维码的请求。 */

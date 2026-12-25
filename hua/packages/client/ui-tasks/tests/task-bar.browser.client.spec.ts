@@ -12,6 +12,7 @@ interface BrowserPage {
   waitForSelector(selector: string, options?: { timeout?: number }): Promise<unknown>
   click(selector: string): Promise<void>
   screenshot(options: { path: string; fullPage?: boolean }): Promise<Buffer>
+  close?(): Promise<void>
 }
 
 interface BrowserInstance {
@@ -55,15 +56,26 @@ const RESOLVED_VIRTUAL_ENTRY_ID = '\0hua-ui-tasks-fixture.tsx'
 function fixturePlugin(repoRoot: string): Plugin {
   const taskBarPath = resolve(repoRoot, 'hua/packages/client/ui-tasks/src/client/TaskBar.tsx')
   const localesPath = resolve(repoRoot, 'hua/packages/client/ui-tasks/src/client/locales.ts')
+  const themeCssPath = resolve(repoRoot, 'packages/client/ui-theme/src/styles/design-platform.css')
+  const baseCssPath = resolve(repoRoot, 'packages/client/ui-theme/src/styles/base.css')
   const entrySource = `
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
+import ${JSON.stringify(themeCssPath)}
+import ${JSON.stringify(baseCssPath)}
 import { TaskBar } from ${JSON.stringify(taskBarPath)}
 import { zh } from ${JSON.stringify(localesPath)}
 
 const params = new URLSearchParams(window.location.search)
 const mode = params.get('mode') ?? 'queue'
+const theme = params.get('theme') ?? 'light'
+if (theme === 'dark') {
+  document.body.setAttribute('data-ds-dark-theme', '')
+} else {
+  document.body.removeAttribute('data-ds-dark-theme')
+}
+const isBarOnly = mode === 'bar-empty'
 const t = (key) => zh[key] ?? key
 
 const thumbSvg = 'data:image/svg+xml;utf8,' + encodeURIComponent(
@@ -152,7 +164,7 @@ const actions = {
   listTasks: () => {
     if (mode === 'loading') return new Promise(() => {})
     if (mode === 'error') return Promise.reject(new Error('SQLite connection temporarily unavailable'))
-    if (mode === 'empty') return Promise.resolve([])
+    if (mode === 'empty' || mode === 'bar-empty') return Promise.resolve([])
     return Promise.resolve(sampleItems)
   },
   cancelTask: async (taskId) => {
@@ -180,8 +192,17 @@ const rootEl = document.getElementById('root')
 createRoot(rootEl).render(
   React.createElement(
     'div',
-    { style: { minHeight: '100vh', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', background: '#eef2f7', fontFamily: 'system-ui, sans-serif' } },
-    React.createElement(TaskBar, { actions, t, initialExpanded: true }),
+    {
+      style: {
+        minHeight: '100vh',
+        display: 'flex',
+        flexDirection: 'column',
+        justifyContent: 'flex-end',
+        background: 'var(--dsw-alias-bg-base)',
+        fontFamily: 'system-ui, sans-serif',
+      },
+    },
+    React.createElement(TaskBar, { actions, t, initialExpanded: !isBarOnly }),
   ),
 )
 `
@@ -232,21 +253,24 @@ describe('TaskBar browser screenshots (empty, loading, error, queue)', () => {
     const browser = await chromium.launch({ headless: true })
 
     try {
-      const page = await browser.newPage({ viewport: { width: 1120, height: 520 } })
       const errors: string[] = []
-      page.on?.('pageerror', err => { errors.push(String(err)) })
 
       for (const scenario of [
-        { mode: 'empty', selector: '[data-hua-tasks-state="empty"]', file: 'task-bar-empty.png' },
-        { mode: 'loading', selector: '[data-hua-tasks-state="loading"]', file: 'task-bar-loading.png' },
-        { mode: 'error', selector: '[data-hua-tasks-state="error"]', file: 'task-bar-error.png' },
-        { mode: 'queue', selector: '[data-hua-tasks-toast="true"]', file: 'task-bar-queue.png' },
+        { mode: 'empty', theme: 'light', width: 1120, height: 520, selector: '[data-hua-tasks-state="empty"]', file: 'task-bar-empty.png' },
+        { mode: 'loading', theme: 'light', width: 1120, height: 520, selector: '[data-hua-tasks-state="loading"]', file: 'task-bar-loading.png' },
+        { mode: 'error', theme: 'light', width: 1120, height: 520, selector: '[data-hua-tasks-state="error"]', file: 'task-bar-error.png' },
+        { mode: 'queue', theme: 'light', width: 1120, height: 520, selector: '[data-hua-tasks-toast="true"]', file: 'task-bar-queue.png' },
+        { mode: 'bar-empty', theme: 'light', width: 1440, height: 900, selector: '[data-hua-tasks-bar="true"]', file: 'task-bar-status-light.png' },
+        { mode: 'bar-empty', theme: 'dark', width: 1440, height: 900, selector: '[data-hua-tasks-bar="true"]', file: 'task-bar-status-dark.png' },
       ] as const) {
-        await page.goto(`${baseUrl}/?mode=${scenario.mode}`, { waitUntil: 'domcontentloaded' })
-        await page.waitForSelector(scenario.selector, { timeout: 15_000 })
+        const scenarioPage = await browser.newPage({ viewport: { width: scenario.width, height: scenario.height } })
+        scenarioPage.on?.('pageerror', err => { errors.push(String(err)) })
+        await scenarioPage.goto(`${baseUrl}/?mode=${scenario.mode}&theme=${scenario.theme}`, { waitUntil: 'domcontentloaded' })
+        await scenarioPage.waitForSelector(scenario.selector, { timeout: 15_000 })
         const out = resolve(screenshotDir, scenario.file)
-        const buffer = await page.screenshot({ path: out })
+        const buffer = await scenarioPage.screenshot({ path: out })
         expect(buffer.byteLength).toBeGreaterThan(1000)
+        await scenarioPage.close?.()
       }
 
       expect(errors).toEqual([])
