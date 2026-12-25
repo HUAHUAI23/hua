@@ -1,0 +1,21 @@
+# 只放行镜像需要的文件，密钥、测试和本地产物不会进入构建上下文。
+**
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!patches/**
+!packages/util/brand/package.json
+!packages/util/brand/src/**
+!hua/packages/foundation/ids/package.json
+!hua/packages/foundation/ids/src/**
+!cloud/api/package.json
+!cloud/api/src/**
+!cloud/api/drizzle/**
+!cloud/api/test/alipay-fixture.ts
+!cloud/gateway/package.json
+!cloud/gateway/src/**
+!cloud/gateway/drizzle/**
+!cloud/gateway/local/**
+!cloud/worker/src/**
+**/*.test.ts
+**/.env*

@@ -1,0 +1,129 @@
+# 单机启动全部云端服务，短信、支付和模型使用假渠道。只用于本机验证，不是生产配置。
+#   docker compose -f cloud/deploy/compose.yaml up --build --wait
+#   docker compose -f cloud/deploy/compose.yaml run --rm smoke
+# 下面的口令和密钥都是公开的占位值，只在本机网络内有效，禁止用于其他环境。
+name: hua-cloud-local
+
+x-env: &env
+  HUA_CLOUD_ENV: development
+  HUA_CLOUD_DATABASE_URL: postgres://postgres:local-only@postgres:5432/hua
+  HUA_CLOUD_REDIS_URL: redis://redis:6379
+  HUA_CLOUD_JWT_SECRET: local-only-local-only-local-only-local
+  HUA_CLOUD_PUBLIC_URL: http://localhost:${HUA_LOCAL_API_PORT:-3100}
+  HUA_CLOUD_PAYMENT_KEYS: '{"active":"1","keys":{"1":"bG9jYWwtb25seS1wYXltZW50LWtleS0zMi1ieXRlcyE="}}'
+  HUA_CLOUD_CHANNEL_KEYS: '{"active":"1","keys":{"1":"bG9jYWwtb25seS1jaGFubmVsLWtleS0zMi1ieXRlcyE="}}'
+  HUA_CLOUD_GATEWAY_CONFIG: >-
+    {"llm":{"chat":{"provider":"local","context_tokens":32000,"overhead_tokens":100,"tiers":{"studio":0}}}}
+  LOCAL_SMS_SECRET: local-only-local-only-local-only-local
+  LOCAL_FAKES_URL: http://fakes:4000
+  LOCAL_API_URL: http://api:3100
+  LOCAL_GATEWAY_URL: http://gateway:3101
+  LOCAL_WORKER_URL: http://worker:3102
+  LOCAL_S3_ENDPOINT: http://storage:7070
+  LOCAL_S3_ACCESS_KEY: local-only
+  LOCAL_S3_SECRET_KEY: local-only-secret
+
+x-service: &service
+  environment: *env
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ['no-new-privileges:true']
+
+x-local: &local
+  <<: *service
+  image: hua-cloud-local
+  build: { context: ../.., dockerfile: cloud/deploy/Dockerfile, target: local }
+
+# 把发往支付沙箱和模型厂商的请求转给假渠道，服务镜像本身不变。
+x-fake-providers: &fake-providers
+  - ../gateway/local/fetch.ts:/local/fetch.ts:ro
+
+x-ready: &ready
+  interval: 2s
+  timeout: 5s
+  retries: 30
+
+x-after-seed: &after-seed
+  seed: { condition: service_completed_successfully }
+
+services:
+  postgres:
+    image: postgres:16.16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
+    environment: { POSTGRES_PASSWORD: local-only, POSTGRES_DB: hua }
+    volumes: [postgres:/var/lib/postgresql/data]
+    healthcheck: { <<: *ready, test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres] }
+
+  redis:
+    image: redis:7.4.7@sha256:976ab0f0939b78c06d802bcd3bea44c5142ea9a756a57b861e08819817f768c8
+    healthcheck: { <<: *ready, test: [CMD, redis-cli, ping] }
+
+  storage:
+    image: versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158
+    command: [--port, ':7070', --access, local-only, --secret, local-only-secret, --health, /health, posix, /data]
+    volumes: [storage:/data]
+    healthcheck: { <<: *ready, test: [CMD, wget, -qO-, http://127.0.0.1:7070/health] }
+
+  fakes:
+    <<: *local
+    command: [bun, fakes.js]
+    healthcheck: { <<: *ready, test: [CMD, bun, -e, "process.exit((await fetch('http://127.0.0.1:4000/health')).ok ? 0 : 1)"] }
+
+  # 迁移失败时，后面的服务都不会启动。
+  migrate:
+    <<: *service
+    image: hua-cloud-migrate
+    build: { context: ../.., dockerfile: cloud/deploy/Dockerfile, target: migrate }
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  seed:
+    <<: *local
+    command: [bun, seed.js]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      fakes: { condition: service_healthy }
+      storage: { condition: service_healthy }
+
+  # 与 api 镜像只差短信：正式入口还没有短信渠道，这里换成把验证码交给假手机的入口。
+  api:
+    <<: *local
+    command: [bun, --preload, /local/fetch.ts, api.js]
+    volumes: *fake-providers
+    ports: ['127.0.0.1:${HUA_LOCAL_API_PORT:-3100}:3100']
+    stop_grace_period: 40s
+    healthcheck: { <<: *ready, test: [CMD, bun, -e, "process.exit((await fetch('http://127.0.0.1:3100/ready')).ok ? 0 : 1)"] }
+    depends_on:
+      <<: *after-seed
+      redis: { condition: service_healthy }
+
+  gateway:
+    <<: *service
+    image: hua-cloud-gateway
+    build: { context: ../.., dockerfile: cloud/deploy/Dockerfile, target: gateway }
+    command: [bun, --preload, /local/fetch.ts, cloud/gateway/src/index.js]
+    volumes: *fake-providers
+    ports: ['127.0.0.1:${HUA_LOCAL_GATEWAY_PORT:-3101}:3101']
+    stop_grace_period: 40s
+    healthcheck: { <<: *ready, test: [CMD, bun, -e, "process.exit((await fetch('http://127.0.0.1:3101/ready')).ok ? 0 : 1)"] }
+    depends_on:
+      <<: *after-seed
+      redis: { condition: service_healthy }
+
+  worker:
+    <<: *service
+    image: hua-cloud-worker
+    build: { context: ../.., dockerfile: cloud/deploy/Dockerfile, target: worker }
+    command: [bun, --preload, /local/fetch.ts, cloud/worker/src/index.js]
+    volumes: *fake-providers
+    stop_grace_period: 40s
+    healthcheck: { <<: *ready, test: [CMD, bun, -e, "process.exit((await fetch('http://127.0.0.1:3102/ready')).ok ? 0 : 1)"] }
+    depends_on: *after-seed
+
+  smoke:
+    <<: *local
+    command: [bun, smoke.js]
+    profiles: [smoke]
+
+volumes:
+  postgres:
+  storage:

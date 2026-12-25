@@ -18,6 +18,8 @@ The role file at `~/.config/hua/E1.env` supplies `HUA_CLOUD_ENV=development`, `H
 
 `HUA_CLOUD_PUBLIC_URL` must use HTTPS, except for a loopback address during local development. The browser login accepts the test account created by the seeder and returns to the app through `hua://auth/callback`.
 
+镜像、全部环境变量、发布与回滚步骤见[部署说明](../deploy/README.md)。
+
 ## 浏览器授权
 
 启用短信后，发送表单通过浏览器校验才会锁定提交。失败页可重新发送，返回登录页也可重试。登录页的 CSP 仅允许与发送脚本摘要匹配的脚本。安装 Playwright 对应的 Chromium 后，`bun test test/sms-submit.test.ts` 验证慢发送期间重复点击和回车只产生一次请求，并检查验证码可输入。
@@ -183,7 +185,7 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 
 ## 定时查单与关单
 
-`cloud/worker/src/index.ts` 是后台进程，用 `pnpm --filter @hua/cloud-api worker` 启动。需要 `HUA_CLOUD_ENV`、`HUA_CLOUD_DATABASE_URL`、`HUA_CLOUD_PUBLIC_URL` 和 `HUA_CLOUD_PAYMENT_KEYS`，取值与 API 相同。**开放下单的环境必须至少运行一个实例**，否则取消和过期的订单不会关闭，丢失的通知不会补查，后续月份的额度和到期通知也不会发出。进程不保存状态，可以运行多个实例，随时重启。收到 SIGTERM 后处理完当前一批再退出。
+`cloud/worker/src/index.ts` 是后台进程，用 `pnpm --filter @hua/cloud-api worker` 启动。需要 `HUA_CLOUD_ENV`、`HUA_CLOUD_DATABASE_URL`、`HUA_CLOUD_PUBLIC_URL` 和 `HUA_CLOUD_PAYMENT_KEYS`，取值与 API 相同。健康检查监听 3102 端口，见[部署说明](../deploy/README.md#健康检查与停止)。**开放下单的环境必须至少运行一个实例**，否则取消和过期的订单不会关闭，丢失的通知不会补查，后续月份的额度和到期通知也不会发出。进程不保存状态，可以运行多个实例，随时重启。收到 SIGTERM 后处理完当前一批再退出。
 
 每一轮由 `src/payments/checks.ts` 的 `PaymentChecks` 领取最多 20 笔到点的未决支付，用 60 秒租约保证同一笔支付同时只有一个实例处理。实例中断后，租约过期即由其他实例接手。每笔支付先查单，再按结果处理：
 
