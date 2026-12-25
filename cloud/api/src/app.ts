@@ -108,8 +108,6 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     return context.json({ code: 'HUA_API_INTERNAL', message: 'The request could not be completed', retryable: true }, 500)
   })
 
-  app.get('/health', (context) => context.json({ status: 'ok' }))
-
   app.post('/v1/auth/device', async (context) => {
     const client = getClientMetadata(context)
     await takeRateLimit(dependencies.rateLimiter, `device:${client.deviceId}`, 12, 60)

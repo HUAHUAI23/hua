@@ -1,0 +1,129 @@
+# 云端部署说明
+
+`Dockerfile` 产出四个镜像，都以 uid 1000 运行，只含打包后的入口，不含依赖目录、测试和密钥。`compose.yaml` 只用于本机验证。
+
+## 镜像
+
+构建上下文是仓库根目录，放行的文件列在 `Dockerfile.dockerignore`。
+
+```sh
+for target in api gateway worker migrate; do
+  docker build -f cloud/deploy/Dockerfile --target "$target" -t "hua-cloud-$target" .
+done
+```
+
+| 目标 | 作用 | 端口 | 实例数 |
+|---|---|---:|---|
+| `migrate` | 依次执行 API 与网关的数据库迁移，成功后以 0 退出 | 无 | 每次发布运行一次，不要并行运行 |
+| `api` | 账号、会员、订单、余额接口与浏览器登录页 | 3100 | 初始 2 |
+| `gateway` | AI 网关 | 3101 | 初始 2，按并发连接数扩容 |
+| `worker` | 查单、关单、月度发放与到期 | 3102，仅健康检查 | **至少 1**，可以多个 |
+
+基础镜像按摘要固定，依赖按 `pnpm-lock.yaml` 安装，同一提交重复构建得到相同的程序文件。`local` 目标含假渠道，禁止推送或部署。
+
+## 环境变量
+
+密钥从部署环境的密钥管理注入，不写进镜像、仓库或命令行。变量无效时进程启动失败，错误只给出变量名。
+
+| 变量 | 用于 | 必填 | 密钥 | 用途 |
+|---|---|---|---|---|
+| `HUA_CLOUD_ENV` | api、gateway、worker | 是 | 否 | 环境名，目前只接受 `development`，见[已知限制](#已知限制) |
+| `HUA_CLOUD_DATABASE_URL` | 全部 | 是 | 是 | PostgreSQL 16 连接串，各服务使用同一个数据库 |
+| `HUA_CLOUD_REDIS_URL` | api、gateway | 是 | 是 | Redis 7 连接串，用于限流与并发 |
+| `HUA_CLOUD_JWT_SECRET` | api、gateway | 是 | 是 | 访问令牌签名密钥，至少 32 字节，两个服务必须相同 |
+| `HUA_CLOUD_PUBLIC_URL` | api、gateway、worker | 是 | 否 | API 的公网地址，除本机回环外必须是 HTTPS。支付通知地址由它生成 |
+| `HUA_CLOUD_ISSUER` | api、gateway | 否 | 否 | 令牌签发者，两个服务必须相同 |
+| `HUA_CLOUD_AUDIENCE` | api、gateway | 否 | 否 | 令牌受众，默认 `hua-desktop`，两个服务必须相同 |
+| `HUA_CLOUD_PAYMENT_KEYS` | api、worker | worker 必填 | 是 | 加密支付渠道配置，两个服务必须相同。api 不设置时不提供下单和支付通知 |
+| `HUA_CLOUD_ENTITLEMENT_KEYS` | api、密钥脚本 | 否 | 是 | 加密权益签名私钥。不设置时不提供 `GET /v1/entitlements` |
+| `HUA_CLOUD_CHANNEL_KEYS` | gateway | 是 | 是 | 加密模型渠道凭据，只交给网关 |
+| `HUA_CLOUD_GATEWAY_CONFIG` | gateway | 是 | 否 | 模型、准入档位与限额，见[网关配置](#网关配置) |
+| `HUA_CLOUD_API_HOST`、`HUA_CLOUD_GATEWAY_HOST`、`HUA_CLOUD_WORKER_HOST` | 对应服务 | 否 | 否 | 监听地址，默认 `0.0.0.0` |
+| `HUA_CLOUD_API_PORT`、`HUA_CLOUD_GATEWAY_PORT`、`HUA_CLOUD_WORKER_PORT` | 对应服务 | 否 | 否 | 监听端口，默认见上表 |
+| `HUA_CLOUD_API_DRAIN_MS`、`HUA_CLOUD_GATEWAY_DRAIN_MS`、`HUA_CLOUD_WORKER_DRAIN_MS` | 对应服务 | 否 | 否 | 停止时等待在途工作的最长毫秒数，默认 30000 |
+
+三个 `*_KEYS` 的格式相同：`{"active":"<版本>","keys":{"<版本>":"<32 字节的 base64>"}}`。各用不同的密钥。轮换时加入新版本并改 `active`，旧版本保留到没有数据使用它为止。
+
+对象存储目前没有变量：打开存储桶的目录发布和媒体任务还没有接入任何进程。
+
+### 网关配置
+
+`HUA_CLOUD_GATEWAY_CONFIG` 是一段 JSON，只有 `llm` 必填。
+
+```json
+{
+  "llm": {
+    "<逻辑模型>": {
+      "provider": "<价格规则中的厂商名>",
+      "context_tokens": 128000,
+      "overhead_tokens": 1000,
+      "tiers": { "<会员档位>": 0 },
+      "images": { "tokens_per_image": 1600, "max_images": 10, "max_edge": 4096, "max_bytes": 5242880 }
+    }
+  }
+}
+```
+
+- `tiers` 列出可以调用该模型的档位及排队优先级，数值大的先执行。没有列出的档位返回 403，包括 `free`。
+- `images` 省略时，该模型不接受图片。
+- 可选项及默认值：`concurrency` 200（全部实例合计）、`channel_concurrency` 50（每个渠道）、`queue` `{"max_waiters":200,"max_wait_ms":10000}`、`rate_limits` 每分钟账号 60、设备 60、IP 600、`retry_window_ms` 86400000、`stream` `{"first_chunk_ms":120000,"idle_ms":120000,"total_ms":1800000,"drain_ms":30000}`。
+- `first_chunk_ms` 与 `idle_ms` 不能超过 240000。负载均衡的空闲超时要大于这两个值，并关闭对 `text/event-stream` 的缓冲。
+
+## 健康检查与停止
+
+三个服务都提供以下接口，不需要登录，也不返回原因。不要对公网开放。
+
+| 路径 | 含义 | 用途 |
+|---|---|---|
+| `GET /health` | 进程能响应 | 存活检查，失败则重启 |
+| `GET /ready` | api、gateway 能访问 PostgreSQL 与 Redis，worker 最近一轮访问数据库成功 | 就绪检查，失败则不分配流量，不要重启 |
+
+镜像内置的 `HEALTHCHECK` 使用 `/health`。
+
+收到 SIGTERM 或 SIGINT 后，进程立即关闭监听和空闲连接，等在途请求结束，再断开数据库并以 0 退出。网关还会等客户端已离开的对话完成计费，worker 会做完当前一批。超过 `*_DRAIN_MS` 时强制断开并退出，未完成的对话保留冻结等待对账，worker 的工作由其他实例在租约过期后接手。
+
+编排平台的停止宽限期要比 `*_DRAIN_MS` 至少长 10 秒。对话最长可持续 `stream.total_ms`，要完全不中断对话，需要把网关的两个时间都设到它以上。先从负载均衡摘除实例，再发停止信号。
+
+## 发布
+
+1. 确认 PostgreSQL、Redis 可用，并完成数据库备份。首次发布需要能创建 `btree_gist` 扩展的数据库角色。
+2. 运行 `migrate`。退出码不是 0 就停止发布，旧版本继续服务，不要启动新版本。API 与网关的迁移各在一个事务内，失败的一方整体回滚，修复后重新运行即可，已完成的部分会跳过。
+3. 更新 `worker`、`api`、`gateway`，每次更新一部分实例，等新实例 `/ready` 返回 200 再继续。
+4. 首次启用权益签发时，在 `migrate` 镜像中运行 `bun cloud/api/src/scripts/entitlement-keys.js stage`，之后的步骤见 [API 说明](../api/README.md#权益签发)。
+
+## 回滚
+
+1. 把 `gateway`、`api`、`worker` 换回上一版本的镜像，同样等 `/ready` 成功。
+2. 不回滚数据库。没有反向迁移，迁移必须兼容上一版本的代码，见[云端架构 §7](../../hua/docs/10-cloud-architecture.md#7-环境与发布)。
+3. 环境变量随镜像版本一起回退，但保留新加入的密钥版本，否则用它加密的数据无法读取。
+4. 迁移造成数据错误时，停止全部服务，再从备份恢复。恢复会丢失之后的付款与扣费记录，须逐笔与支付渠道核对。
+
+## 本机运行
+
+需要 Docker Compose。镜像在本机构建，端口只绑定 127.0.0.1。
+
+```sh
+docker compose -f cloud/deploy/compose.yaml up --build --wait
+docker compose -f cloud/deploy/compose.yaml run --rm smoke
+docker compose -f cloud/deploy/compose.yaml down --volumes
+```
+
+`HUA_LOCAL_API_PORT`、`HUA_LOCAL_GATEWAY_PORT` 可更换本机端口。`smoke` 依次完成短信注册、购买、支付通知、worker 查单、对话计费和对象存储读写，任何一步失败都以非 0 退出。
+
+验证停止时不中断对话：运行 `docker compose -f cloud/deploy/compose.yaml run --rm smoke bun smoke.js drain`，输出 `streaming` 后在另一个终端执行 `docker compose -f cloud/deploy/compose.yaml stop gateway`。
+
+gateway、worker、migrate 使用正式镜像，启动时加载 `cloud/gateway/local/fetch.ts`，把发往支付沙箱和模型厂商的请求转给假渠道。api 使用 `local` 镜像中的入口，与正式入口只差短信。
+
+本机对象存储是 versitygw，与阿里云 OSS 有以下差异，部署到 OSS 前要用真实存储桶重新验证：
+
+- versitygw 使用路径形式的地址，OSS 要求存储桶在域名中，即 `virtualHostedStyle: true`。
+- versitygw 会拒绝类型或大小与签名不符的上传，但不核对签名地址中的 SHA-256，内容不同也返回 200。不要依赖存储端核对，网关使用输入前自己核对摘要。
+- 本机走 HTTP，没有 CDN、生命周期规则和存储桶权限策略。
+
+## 已知限制
+
+- `HUA_CLOUD_ENV` 目前只接受 `development`，预发布环境也要填这个值。它不改变任何行为。
+- 正式 api 入口没有短信渠道，也没有注册入口，只能用预先写入数据库的账号密码登录。
+- 商品、价格、支付渠道和目录发布的运营接口没有监听进程，模型渠道也没有写入接口。部署后还不能通过接口完成这些配置。
+- 网关只提供对话。图片和视频请求返回 403。
+- 进程按连接地址限制 IP 频率，不读取 `X-Forwarded-For`。经过七层负载均衡时，所有用户共用同一个地址的额度。请使用保留客户端地址的四层转发，否则登录和网关会误报 429。

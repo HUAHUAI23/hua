@@ -137,7 +137,7 @@ async function setup(db: CloudDatabase, billing: Parameters<Parameters<typeof wi
   const lookup = async (key: string) =>
     gatewaySchemas.ChatCall.parse(await (await request(account, '/calls/' + key)).json())
   return {
-    db, upstream, faults, account, other: () => billing.account('1000'), request, add, lookup,
+    db, upstream, faults, account, settled: () => streams.settled(), other: () => billing.account('1000'), request, add, lookup,
     post: (key: string, payload: object = body, signal?: AbortSignal) =>
       request(account, '/completions', key, payload, signal),
     /** Poll the record until the detached part of the call is over. */
@@ -483,7 +483,7 @@ live('a channel must declare the output limit and tools a request needs', () => 
 }))
 
 live('a call the client left is read to its usage for a limited time, then closed without another request', () => withChat(async ({
-  upstream: { sent, replies, stream, state }, add, post, ended, slotsFreed,
+  upstream: { sent, replies, stream, state }, add, post, ended, lookup, settled, slotsFreed,
 }) => {
   const host = await add('primary')
   const rest = sse(stopped, finalUsage, '[DONE]')
@@ -508,10 +508,14 @@ live('a call the client left is read to its usage for a limited time, then close
   const reader = (await post(middle)).body!.getReader()
   await reader.read()
   await reader.cancel()
+  // A stopping process waits for the call, although no response is open any more.
+  const drained = settled()
+  expect(await Promise.race([drained.then(() => 'settled'), lookup(middle)])).toMatchObject({ status: 'streaming' })
   answering.resolve(rest)
-  expect(await ended(middle, 'interrupted')).toMatchObject({ billing: {
+  await drained
+  expect(await lookup(middle)).toMatchObject({ billing: {
     state: 'settled', charged_amount: '27', usage: { input_tokens: '12', cached_tokens: '4', output_tokens: '7' },
-  } })
+  }, status: 'interrupted' })
 
   // The provider confirms that it generated nothing.
   const refusing = Promise.withResolvers<string>()
