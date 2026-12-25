@@ -265,7 +265,8 @@ export async function syncEntitlements(tx: GrowthTransaction, accountId: string,
     INSERT INTO growth.entitlement_states AS state (account_id, version, period_id, space_quota_bytes, next_change_at)
     VALUES (${accountId}, 1, ${activePeriodId}, ${space}, ${next})
     ON CONFLICT (account_id) DO UPDATE SET version = state.version + 1, period_id = excluded.period_id,
-      space_quota_bytes = excluded.space_quota_bytes, next_change_at = excluded.next_change_at, updated_at = now()
+      space_quota_bytes = excluded.space_quota_bytes, next_change_at = excluded.next_change_at, updated_at = now(),
+      sync_retry_at = NULL, sync_attempts = 0, sync_error_code = NULL
     WHERE (state.period_id, state.space_quota_bytes, state.next_change_at)
       IS DISTINCT FROM (excluded.period_id, excluded.space_quota_bytes, excluded.next_change_at)
     RETURNING version::text`)
@@ -280,6 +281,7 @@ export async function syncEntitlements(tx: GrowthTransaction, accountId: string,
 /**
  * Lists accounts with a start or expiry that has not been announced, oldest first. Run
  * `syncEntitlements` for each in its own transaction, so that one failure does not hold back the rest.
+ * An account whose sync failed is left out until its `sync_retry_at`.
  *
  * @param db Database client.
  * @param limit Maximum number of accounts.
@@ -289,8 +291,9 @@ export async function syncEntitlements(tx: GrowthTransaction, accountId: string,
 export async function dueEntitlementAccounts(db: GrowthReader, limit: number, now?: Date): Promise<string[]> {
   const at = now ?? await readClockTimestamp(db)
   const rows = await db.execute<{ account_id: string }>(sql`
-    SELECT account_id FROM growth.entitlement_states WHERE next_change_at <= ${at.toISOString()}
-    ORDER BY next_change_at, account_id LIMIT ${limit}`)
+    SELECT account_id FROM growth.entitlement_states
+    WHERE next_change_at <= ${at.toISOString()} AND (sync_retry_at IS NULL OR sync_retry_at <= ${at.toISOString()})
+    ORDER BY coalesce(sync_retry_at, next_change_at), account_id LIMIT ${limit}`)
   return rows.map(row => row.account_id)
 }
 
@@ -379,9 +382,10 @@ export async function grantMembershipPeriod(
 
   await tx.execute(sql`
     INSERT INTO growth.membership_periods
-      (id, account_id, tier_id, source, source_id, order_id, starts_at, ends_at, snapshot)
+      (id, account_id, tier_id, source, source_id, order_id, starts_at, ends_at, snapshot, grant_due_at)
     VALUES (${periodId}, ${input.accountId}, ${tierRow.id}, ${source}, ${sourceId}, ${orderId},
-            ${planned.startsAt.toISOString()}, ${planned.endsAt.toISOString()}, ${JSON.stringify(product)}::jsonb)`)
+            ${planned.startsAt.toISOString()}, ${planned.endsAt.toISOString()}, ${JSON.stringify(product)}::jsonb,
+            ${BigInt(product.quotas.monthly_credits) > 0n ? planned.startsAt.toISOString() : null})`)
 
   await syncEntitlements(tx, input.accountId, now)
   return { periodId, ...planned, created: true }

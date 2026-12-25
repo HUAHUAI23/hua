@@ -67,7 +67,7 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 
 `grantMembershipPeriod` 和 `grantAccountAddon` 在同一事务内调用 `syncEntitlements`。当前会员周期、容量或下一变化时间有变时，账号版本加一，并写入 `growth.entitlements_changed`。重复发放和排队中的续期不产生事件，续期生效时再通知。
 
-周期生效和到期需要由 worker 触发：用 `dueEntitlementAccounts(db, limit)` 取到点的账号，再逐个在独立事务中调用 `syncEntitlements(tx, accountId)`。多实例重复处理同一账号时只有一个写入事件。定时任务随 CLD-API-19 提供，在此之前到期不会自动发事件，`/me`、`/membership` 和权益签发按实时数据计算，不受影响。0010 会把升级前仍有效的会员和容量包登记为待处理。
+周期生效和到期由 worker 触发：用 `dueEntitlementAccounts(db, limit)` 取到点的账号，再逐个在独立事务中调用 `syncEntitlements(tx, accountId)`。多实例重复处理同一账号时只有一个写入事件，见[月度发放与到期](#月度发放与到期)。`/me`、`/membership` 和权益签发按实时数据计算，不依赖 worker。0010 会把升级前仍有效的会员和容量包登记为待处理。
 
 ## 价格规则
 
@@ -177,7 +177,7 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 
 ## 定时查单与关单
 
-`cloud/worker/src/index.ts` 是后台进程，用 `pnpm --filter @hua/cloud-api worker` 启动。需要 `HUA_CLOUD_ENV`、`HUA_CLOUD_DATABASE_URL`、`HUA_CLOUD_PUBLIC_URL` 和 `HUA_CLOUD_PAYMENT_KEYS`，取值与 API 相同。**开放下单的环境必须至少运行一个实例**，否则取消和过期的订单不会关闭，丢失的通知也不会补查。进程不保存状态，可以运行多个实例，随时重启。收到 SIGTERM 后处理完当前一批再退出。
+`cloud/worker/src/index.ts` 是后台进程，用 `pnpm --filter @hua/cloud-api worker` 启动。需要 `HUA_CLOUD_ENV`、`HUA_CLOUD_DATABASE_URL`、`HUA_CLOUD_PUBLIC_URL` 和 `HUA_CLOUD_PAYMENT_KEYS`，取值与 API 相同。**开放下单的环境必须至少运行一个实例**，否则取消和过期的订单不会关闭，丢失的通知不会补查，后续月份的额度和到期通知也不会发出。进程不保存状态，可以运行多个实例，随时重启。收到 SIGTERM 后处理完当前一批再退出。
 
 每一轮由 `src/payments/checks.ts` 的 `PaymentChecks` 领取最多 20 笔到点的未决支付，用 60 秒租约保证同一笔支付同时只有一个实例处理。实例中断后，租约过期即由其他实例接手。每笔支付先查单，再按结果处理：
 
@@ -191,3 +191,14 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 支付宝撤销未扫码的交易时，如果用户恰好付款，会直接退款。支付记为 `refunded`，订单关闭，不发放。如果付款通知已先完成发放，则记录 `mismatch`，由运营核对。
 
 渠道连续失败时，从 15 秒起逐次加倍重试，最长 5 分钟。连续失败 6 次，或遇到信息不符、渠道明确拒绝等重试无法解决的错误时告警，之后继续重试，每次失败再次告警，接收方按支付 ID 去重。目前告警只写入错误日志 `Payment needs an operator`，投递由 CLD-API-21 接入。运营可用上面的补查接口重新核对。
+
+## 月度发放与到期
+
+同一个 worker 进程每轮由 `src/growth/schedule.ts` 的 `GrowthSchedule` 处理两类到点工作，时间以数据库时钟为准。
+
+- 月度额度：`growth.membership_periods` 的 `granted_months` 记录已处理的月数，`grant_due_at` 是下一次处理时间。每个周期每轮在一个事务内入账一个月并推进进度。停机错过的月份在启动后逐轮补齐，期间已经结束的周期也照常补发。排队续期的首月在周期开始时发放。随支付入账的首月按账本业务键跳过。月额度为 0 的周期不排期。
+- 权益变化：会员和容量包生效或到期时调用 `syncEntitlements`，写入 `growth.entitlements_changed`。桌面端重新请求 `GET /v1/entitlements` 即得到新权益。
+
+多个实例可以同时运行，每个月只入账一次，每次变化只通知一次。单项失败整体回滚，不影响其他账号，从 15 秒起逐次加倍重试，最长 5 分钟。错误码记在周期的 `grant_error_code` 或账号的 `sync_error_code`。连续失败 6 次后每次失败都写错误日志 `Membership schedule needs an operator`，投递由 CLD-API-21 接入。修复数据后下一次重试成功即清除计数。
+
+0013 为已有周期登记首月起的排期，worker 启动后补发缺少的月份。
