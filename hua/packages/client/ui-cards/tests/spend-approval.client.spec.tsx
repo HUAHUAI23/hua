@@ -138,6 +138,27 @@ describe('approval-definition parsers', () => {
     expect(parseSpendApprovalReason('Run shell command rm -rf')).toBeNull()
   })
 
+  it('reads the specification and cloud quote expiry from reasons and durable records', () => {
+    const reason = (spec: string) =>
+      `flow_run，目标 分镜，模型 GPT Image 1、Seedream，规格 ${spec}，估算 50 HUA_CREDIT，本会话已用 0 HUA_CREDIT，额度来源：cloud。`
+    expect(parseSpendApprovalReason(reason('size=1024x1024、quality=medium、low'))).toEqual({
+      action: 'flow_run', target: '分镜', model: 'GPT Image 1、Seedream', spec: { size: '1024x1024', quality: 'medium、low' },
+      estimate: { amount: 50, currency: 'HUA_CREDIT' }, sessionSpent: { amount: 0, currency: 'HUA_CREDIT' }, quotaSource: 'cloud',
+    })
+    expect(parseSpendApprovalReason(reason('720p'))).toBeNull()
+
+    const record = {
+      callId: 'call-cloud', stage: 'request', action: 'generate_video', spec: { resolution: '720p' },
+      estimate: { amount: 25, currency: 'HUA_CREDIT' }, quote: { priceVersion: '3', expiresAt: 60_000 },
+      quotaSource: 'cloud', budgetDecision: 'require_approval',
+    }
+    const { quote: _quote, ...shown } = record
+    expect(parseHuaApprovalEventData(record)).toEqual({ ...shown, quoteExpiresAt: 60_000 })
+    for (const malformed of [{ spec: { resolution: 720 } }, { spec: {} }, { quote: { priceVersion: '3' } }]) {
+      expect(parseHuaApprovalEventData({ ...record, ...malformed })).toBeNull()
+    }
+  })
+
   it('formats estimates and derives pending, approved, rejected, budget-exceeded, and timed-out statuses', () => {
     expect(formatApprovalEstimate({ amount: 0.25, currency: 'USD' })).toBe('USD 0.25')
     expect(formatApprovalEstimate({ amount: 1.5, currency: 'CNY' })).toBe('CNY 1.50')
@@ -250,6 +271,43 @@ describe('SpendApprovalCard', () => {
     expect(view.getByRole('button', { name: dict.approvalReject }).hasAttribute('disabled')).toBe(false)
     expect(view.getByRole('button', { name: dict.approvalAllowOnce }).hasAttribute('disabled')).toBe(false)
     expect(view.getByRole('button', { name: dict.approvalAllowSession }).hasAttribute('disabled')).toBe(false)
+  })
+
+  it.each(['en', 'zh'] as const)('shows the %s cloud source, model, specification and price together and accepts approval five minutes later', async lang => {
+    vi.useFakeTimers()
+    onTestFinished(() => { vi.useRealTimers() })
+    const t = createLocale(lang)
+    const dict = lang === 'en' ? en : zh
+    const onAllowOnce = vi.fn(async () => {})
+    const view = render(
+      <SpendApprovalCard
+        requestKey="approval:cloud"
+        action="generate_video"
+        model="Seedance 2.0"
+        spec={{ resolution: '720p', fps: '24' }}
+        estimate={{ amount: 25, currency: 'HUA_CREDIT' }}
+        sessionSpent={{ amount: 40, currency: 'HUA_CREDIT' }}
+        quotaSource="cloud"
+        canAnswer={() => true}
+        onAllowOnce={onAllowOnce}
+        onReject={vi.fn(async () => {})}
+        t={t}
+      />,
+    )
+    const fields = Object.fromEntries([...view.container.querySelectorAll('dt')].map(term => [term.textContent, term.nextSibling?.textContent]))
+    expect(fields).toEqual({
+      [dict.approvalFieldAction]: dict.approvalActionGenerateVideo,
+      [dict.approvalFieldModel]: 'Seedance 2.0',
+      [dict.approvalFieldSpec]: `${dict.specResolution} 720p · fps 24`,
+      [dict.approvalFieldEstimate]: lang === 'en' ? '25 credits' : '25 额度',
+      [dict.approvalFieldSessionSpent]: lang === 'en' ? '40 credits' : '40 额度',
+      [dict.approvalFieldSource]: dict.sourceCloud,
+    })
+    const before = view.container.textContent
+    act(() => { vi.advanceTimersByTime(300_000) })
+    expect(view.container.textContent).toBe(before)
+    await act(async () => { fireEvent.click(view.getByRole('button', { name: dict.approvalAllowOnce })) })
+    expect(onAllowOnce).toHaveBeenCalledOnce()
   })
 
   it('submits allow-once once and transitions to approved-once', async () => {

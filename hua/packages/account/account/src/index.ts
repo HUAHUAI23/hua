@@ -41,6 +41,7 @@ export {
   type CloudOperation,
   type CloudOrderStatusFilter,
   type CloudPaymentMethod,
+  type CloudSession,
   type PublicCloudOperation,
   type ResolvedCloudOperation,
 } from './access.ts'

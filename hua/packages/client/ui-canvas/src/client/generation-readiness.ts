@@ -25,6 +25,29 @@ export function supportsNodeMedia(
 
 export { paramsForMedia } from '../model-media.ts'
 
+const UNSUPPORTED_MEDIA = {
+  inputImages: 'unsupportedInputImages',
+  firstFrame: 'unsupportedFirstFrame',
+  lastFrame: 'unsupportedLastFrame',
+  referenceImages: 'unsupportedReferenceImages',
+  referenceVideos: 'unsupportedReferenceVideos',
+  referenceAudios: 'unsupportedReferenceAudios',
+} as const
+
+/** Name what the selected model cannot use, so the user knows what to change. */
+function unsupportedMedia(data: GenerationData, model: GenerationModelOption, continuation: boolean) {
+  const slots = data.mediaSlots
+  const supported = new Set(mediaSlotsForNodeType(data.nodeType, model.capabilities).map(item => item.slot))
+  if (continuation && !supported.has('firstFrame')) return 'unsupportedContinuation'
+  for (const { slot } of mediaSlotsForNodeType(data.nodeType)) {
+    if (slots[slot]?.length && !supported.has(slot)) return UNSUPPORTED_MEDIA[slot]
+  }
+  if (videoMediaRules(slots, model.key, continuation).incompatible) {
+    return continuation || slots.firstFrame?.length ? 'framesWithReferences' : 'lastFrameNeedsFirst'
+  }
+  return 'tooManyMedia'
+}
+
 function mediaIssue(
   node: CanvasNode,
   data: GenerationData,
@@ -36,7 +59,7 @@ function mediaIssue(
   const { params, mediaSlots } = data
   const rules = videoMediaRules(mediaSlots, model.key, continuation)
   if (rules.audioNeedsVisualReference) return 'audioNeedsVisualReference'
-  if (!supportsNodeMedia(data, model, nodes, continuation)) return 'connectionSlotUnsupported'
+  if (!supportsNodeMedia(data, model, nodes, continuation)) return unsupportedMedia(data, model, continuation)
   if (rules.adaptive && (params.ratio ?? model.ui.defaults.ratio) !== 'adaptive') return 'firstFrameRatio'
   if (rules.personGeneration && params.personGeneration !== undefined && params.personGeneration !== rules.personGeneration) {
     return 'veoPersonGeneration'

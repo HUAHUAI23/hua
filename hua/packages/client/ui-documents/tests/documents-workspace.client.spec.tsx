@@ -284,9 +284,11 @@ describe('DocumentsWorkspace list, editing, and conflict flows', () => {
     const modal = screen.getByTestId('create-document-modal')
     fireEvent.click(within(modal).getByRole('button', { name: en.createSubmit }))
     expect(within(modal).getByText(en.createTitleRequired)).toBeTruthy()
+    expect(document.activeElement).toBe(within(modal).getByLabelText(en.createTitleLabel))
 
     fireEvent.change(within(modal).getByLabelText(en.createTitleLabel), { target: { value: 'Director Memo' } })
-    fireEvent.change(within(modal).getByLabelText(en.createKindLabel), { target: { value: 'text' } })
+    fireEvent.click(within(modal).getByLabelText(en.createKindLabel, { exact: false }))
+    fireEvent.click(screen.getByRole('menuitem', { name: en.kindText }))
     fireEvent.change(within(modal).getByLabelText(en.createContentLabel), { target: { value: 'Color grade warm' } })
     fireEvent.click(within(modal).getByRole('button', { name: en.createSubmit }))
 

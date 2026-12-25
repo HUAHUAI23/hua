@@ -1634,6 +1634,9 @@ importers:
       '@hua/ui-hello':
         specifier: workspace:*
         version: link:../../packages/client/ui-hello
+      '@hua/ui-kit':
+        specifier: workspace:~
+        version: link:../../packages/client/ui-kit
       '@hua/ui-layout':
         specifier: workspace:^
         version: link:../../packages/client/ui-layout
@@ -3000,6 +3003,9 @@ importers:
       '@hua/story-assets':
         specifier: workspace:~
         version: link:../../content/story-assets
+      '@hua/ui-kit':
+        specifier: workspace:~
+        version: link:../ui-kit
       '@hua/ui-layout':
         specifier: workspace:~
         version: link:../ui-layout
@@ -3306,6 +3312,9 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/ui-kit':
+        specifier: workspace:~
+        version: link:../ui-kit
       '@platejs/basic-nodes':
         specifier: ^53.0.0
         version: 53.0.0(platejs@53.5.8(@types/react-dom@19.3.0(@types/react@19.3.2))(@types/react@19.3.2)(immer@10.2.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(scheduler@0.28.0)(use-sync-external-store@1.6.0(react@19.3.1)))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -3382,6 +3391,9 @@ importers:
       '@hua/prompt-presets':
         specifier: workspace:~
         version: link:../../agent/prompt-presets
+      '@hua/ui-kit':
+        specifier: workspace:~
+        version: link:../ui-kit
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
@@ -3421,6 +3433,24 @@ importers:
         version: 19.3.1(react@19.3.1)
 
   hua/packages/client/ui-hello: {}
+
+  hua/packages/client/ui-kit:
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-client-ui-primitives':
+        specifier: workspace:^
+        version: link:../../../../packages/client/ui-primitives
+      '@testing-library/react':
+        specifier: ^16.3.3
+        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.2))(@types/react@19.3.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.3.1
+        version: 19.3.1(react@19.3.1)
 
   hua/packages/client/ui-layout:
     dependencies:

@@ -140,31 +140,6 @@
   cursor: default;
 }
 
-.dangerButton {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 12px;
-  border-radius: 8px;
-  border: 1px solid var(--dsw-alias-state-error-primary);
-  background: var(--dsw-alias-state-error-primary);
-  color: var(--dsw-alias-label-on-color);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.dangerButton:hover:enabled {
-  opacity: 0.92;
-}
-
-.dangerButton:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
 .dangerGhostButton {
   display: inline-flex;
   align-items: center;
@@ -484,42 +459,6 @@
 }
 
 /* Modal & Dialog */
-.backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 50;
-  display: grid;
-  place-items: center;
-  padding: 16px;
-  background: var(--dsw-alias-bg-mask-photo);
-}
-
-.dialog {
-  width: min(460px, 100%);
-  max-height: calc(100dvh - 32px);
-  overflow-y: auto;
-  border-radius: 14px;
-  border: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-overlay);
-  color: var(--dsw-alias-label-primary);
-  padding: 20px;
-  display: grid;
-  gap: 16px;
-}
-
-.dialogHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.dialogTitle {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-}
-
 .closeButton {
   display: inline-flex;
   align-items: center;
@@ -536,11 +475,6 @@
 .closeButton:hover:enabled {
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-primary);
-}
-
-.form {
-  display: grid;
-  gap: 14px;
 }
 
 .field {
@@ -560,34 +494,6 @@
   color: var(--dsw-alias-label-caption);
 }
 
-.radioRow {
-  display: flex;
-  gap: 8px;
-}
-
-.radioOption {
-  flex: 1 1 0;
-  height: 32px;
-  border-radius: 8px;
-  border: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-base);
-  color: var(--dsw-alias-label-secondary);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.radioOption[aria-checked='true'] {
-  border-color: var(--dsw-alias-border-selected);
-  background: var(--dsw-alias-brand-primary);
-  color: var(--dsw-alias-label-primary-foreground);
-}
-
-.radioOption:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
 .textInput {
   height: 34px;
   padding: 0 10px;
@@ -596,18 +502,6 @@
   background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-primary);
   font-size: 13px;
-}
-
-.textarea {
-  min-height: 84px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-base);
-  color: var(--dsw-alias-label-primary);
-  font-size: 13px;
-  line-height: 1.5;
-  resize: vertical;
 }
 
 .refPreviewBox {
@@ -631,24 +525,6 @@
 .refPreviewPlaceholder {
   font-size: 12px;
   color: var(--dsw-alias-label-caption);
-}
-
-.conflictBox {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--dsw-alias-state-error-primary);
-  background: var(--dsw-alias-bg-layer-2);
-}
-
-.conflictText {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--dsw-alias-state-error-primary);
 }
 
 .dialogFooter {

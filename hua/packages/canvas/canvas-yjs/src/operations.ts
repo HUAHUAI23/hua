@@ -181,7 +181,11 @@ export function stageOperations(snapshot: CanvasSnapshot, ops: readonly CanvasOp
           const { data } = edit(init.target)
           if (!('mediaSlots' in data)) throw invalidOperation('Invalid media target')
           const items = data.mediaSlots[init.targetSlot] ?? []
-          const order = items.reduce((max, item) => Math.max(max, item.order + 1), 0)
+          const requested = 'order' in op ? op.order : undefined
+          if (requested !== undefined && (!Number.isSafeInteger(requested) || requested < 0)) {
+            throw invalidOperation('Canvas edge order is invalid')
+          }
+          const order = requested ?? items.reduce((max, item) => Math.max(max, item.order + 1), 0)
           const targetSlotItemId = newSlotItemId()
           items.push({ id: targetSlotItemId, order, required: true, source: { type: 'node_output', nodeId: init.source } })
           data.mediaSlots[init.targetSlot] = items

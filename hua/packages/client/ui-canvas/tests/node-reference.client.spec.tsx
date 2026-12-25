@@ -396,10 +396,12 @@ it('routes history shortcuts only from the focused canvas, preserving native tex
   const view = render(<Surface canvasId={canvasId} actions={actions} images={imageService()} t={translate as never} />)
   await vi.waitFor(() => { expect(screen.getByRole('button', { name: 'newNode' }).hasAttribute('disabled')).toBe(false) })
   const surface = view.container.querySelector('[data-canvas-surface]')!
+  expect(screen.queryByRole('textbox')).toBeNull()
+  const field = surface.appendChild(document.createElement('input'))
   const undo = { key: 'z', ctrlKey: true }
-  expect(fireEvent.keyDown(screen.getByRole('textbox'), undo)).toBe(true)
+  expect(fireEvent.keyDown(field, undo)).toBe(true)
   for (const key of [{ key: 'Backspace' }, { key: 'Delete' }, { key: 'a', metaKey: true }]) {
-    expect(fireEvent.keyDown(screen.getByRole('textbox'), key)).toBe(true)
+    expect(fireEvent.keyDown(field, key)).toBe(true)
   }
   expect(fireEvent.keyDown(document.body, undo)).toBe(true)
   expect(fireEvent.keyDown(surface, { ...undo, altKey: true })).toBe(true)

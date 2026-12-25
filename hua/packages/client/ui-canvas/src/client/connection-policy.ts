@@ -1,9 +1,10 @@
 /**
- * Pure canvas connection, media slot handle, and graph validation policy.
+ * Pure canvas connection, media slot, and graph validation policy.
+ * Every node has one input and one output. The use of a connection follows from its endpoints.
  * Ported from mina workflow-canvas domain modules and adapted to Hua CanvasNode/CanvasEdge contracts.
  */
 
-import { Position, type Edge } from '@xyflow/react'
+import { Position, type Edge, type Node } from '@xyflow/react'
 import type {
   CanvasEdge,
   CanvasNode,
@@ -14,16 +15,14 @@ import type {
   NodeType,
 } from '@hua/contracts'
 import type { GenerationModelOption, ModelMediaCapabilities } from '../types.ts'
+import { videoInputMode, type VideoInputMode } from '../video-input.ts'
 import type { HandleSpec } from './node-registry.ts'
 
-/** Standard right-side output handle ID for media and reference sources. */
+/** The single right-side handle of a node. */
 export const OUTPUT_HANDLE_ID = 'output'
 
-/** Right-side continuation output handle ID on video_generation nodes (tail-frame continuation). */
-export const CONTINUATION_HANDLE_ID = 'continuation'
-
-/** Left-side target handle ID for non-executing reference edges. */
-export const REFERENCE_HANDLE_ID = 'reference'
+/** The single left-side handle of a node. */
+export const INPUT_HANDLE_ID = 'input'
 
 /** Supported edge kinds in the Hua canvas contract. */
 export type CanvasEdgeKind = CanvasEdge['kind']
@@ -40,7 +39,7 @@ export type CanvasFlowEdge = Edge<CanvasFlowEdgeData, CanvasEdgeKind>
 /** Media input kind matched against model capabilities. */
 export type SlotMediaKind = 'image' | 'video' | 'audio'
 
-/** Locale key describing one handle or media slot. */
+/** Locale key describing one media slot. */
 export type SlotLabelKey =
   | 'slotInputImages'
   | 'slotFirstFrame'
@@ -48,12 +47,6 @@ export type SlotLabelKey =
   | 'slotReferenceImages'
   | 'slotReferenceVideos'
   | 'slotReferenceAudios'
-  | 'slotReference'
-  | 'slotVideoOutput'
-  | 'slotImageOutput'
-  | 'slotMediaOutput'
-  | 'slotReferenceOutput'
-  | 'slotContinuationOutput'
 
 /** Capability-aware descriptor for one media input slot on a generation node. */
 export interface MediaSlotDescriptor {
@@ -63,26 +56,23 @@ export interface MediaSlotDescriptor {
   readonly maxItems?: number
 }
 
-/** Machine-readable reason returned when a drag connection is rejected before Remote apply. */
+/** Machine-readable reason returned when a connection is rejected before Remote apply. */
 export type ConnectionRejectionReason =
   | 'self_loop'
   | 'missing_node'
   | 'group_not_connectable'
   | 'source_not_ready'
   | 'type_mismatch'
-  | 'slot_unsupported'
   | 'slot_limit_exceeded'
-  | 'continuation_already_connected'
+  | 'frames_full'
+  | 'first_frame_taken'
+  | 'select_one_output'
+  | 'cycle'
   | 'duplicate_edge'
 
 /** Result of pre-flight connection validation on the client. */
 export type ConnectionValidationResult =
-  | {
-    readonly valid: true
-    readonly edge: EdgeInit
-    readonly sourceHandle: string
-    readonly targetHandle: string
-  }
+  | { readonly valid: true; readonly edge: EdgeInit }
   | {
     readonly valid: false
     readonly reason: ConnectionRejectionReason
@@ -91,15 +81,15 @@ export type ConnectionValidationResult =
     readonly current?: number
   }
 
-/** Input passed to validateConnectionAttempt when dragging or completing a connection. */
+/** Input passed to validateConnectionAttempt when completing a connection. */
 export interface ConnectionAttemptInput {
   readonly sourceId: string | null | undefined
   readonly targetId: string | null | undefined
-  readonly sourceHandle?: string | null | undefined
-  readonly targetHandle?: string | null | undefined
   readonly nodes: readonly CanvasNode[]
   readonly edges: readonly CanvasEdge[]
   readonly models?: readonly GenerationModelOption[] | undefined
+  /** Mode picked in the form of the target while it has no frame yet. */
+  readonly preferredMode?: VideoInputMode | undefined
 }
 
 const IMAGE_SLOT_POLICY: readonly MediaSlotDescriptor[] = [
@@ -162,11 +152,6 @@ function slotCapabilityLimit(
   }
 }
 
-/** Return the canonical handle ID for a media input slot. */
-export function mediaSlotHandleId(slot: MediaSlotName): MediaSlotName {
-  return slot
-}
-
 /** Return the capability-filtered media input slots allowed on a node type. */
 export function mediaSlotsForNodeType(
   nodeType: NodeType,
@@ -191,16 +176,6 @@ export function mediaSlotsForNodeType(
   return resolved
 }
 
-/** Parse a handle ID into a valid MediaSlotName for the given node type and optional capabilities. */
-export function mediaSlotFromHandleId(
-  nodeType: NodeType,
-  handleId: string | null | undefined,
-  capabilities?: ModelMediaCapabilities,
-): MediaSlotName | undefined {
-  if (!handleId) return undefined
-  return mediaSlotsForNodeType(nodeType, capabilities).find(descriptor => descriptor.slot === handleId)?.slot
-}
-
 /** Look up the selected model's ModelMediaCapabilities for a generation node. */
 export function resolveModelCapabilities(
   node: CanvasNode,
@@ -215,191 +190,50 @@ export function resolveModelCapabilities(
   return models.find(item => item.kind === expectedKind && item.key === modelKey)?.capabilities
 }
 
-function hasOccupiedMediaSlot(
-  node: CanvasNode,
-  slot: MediaSlotName,
-  edges?: readonly CanvasEdge[],
-): boolean {
-  if ('mediaSlots' in node.data && (node.data.mediaSlots[slot]?.length ?? 0) > 0) {
-    return true
-  }
-  if (!edges?.length) return false
-  if (edges.some(edge => edge.kind === 'media' && edge.target === node.id && edge.targetSlot === slot)) {
-    return true
-  }
-  if (slot === 'firstFrame' && edges.some(edge => edge.kind === 'continuation' && edge.target === node.id)) {
-    return true
-  }
-  return false
-}
+const INPUT_HANDLE: HandleSpec = { id: INPUT_HANDLE_ID, type: 'target', position: Position.Left, labelKey: 'handleInput' }
+const OUTPUT_HANDLE: HandleSpec = { id: OUTPUT_HANDLE_ID, type: 'source', position: Position.Right, labelKey: 'handleOutput' }
 
-/** Resolve all input and output handles for a canvas node according to its type, ModelSpec.capabilities, and existing edges. */
-export function resolveNodeHandles(
-  node: CanvasNode,
-  capabilities?: ModelMediaCapabilities,
-  edges?: readonly CanvasEdge[],
-): HandleSpec[] {
+/**
+ * Resolve the connection points of a node: at most one input and one output.
+ * @param node - canvas node to inspect.
+ * @returns the handles in tab order.
+ */
+export function resolveNodeHandles(node: CanvasNode): HandleSpec[] {
   switch (node.data.nodeType) {
-    case 'video_generation': {
-      const allowedBySlot = new Map(
-        mediaSlotsForNodeType('video_generation', capabilities).map(descriptor => [descriptor.slot, descriptor]),
-      )
-      const slotHandles: HandleSpec[] = []
-      for (const baseDescriptor of VIDEO_SLOT_POLICY) {
-        const supported = allowedBySlot.get(baseDescriptor.slot)
-        if (supported) {
-          slotHandles.push({
-            id: mediaSlotHandleId(supported.slot),
-            type: 'target',
-            position: Position.Left,
-            slot: supported.slot,
-            edgeKind: 'media',
-            mediaKind: supported.kind,
-            labelKey: supported.labelKey,
-            ...(supported.maxItems !== undefined ? { maxItems: supported.maxItems } : {}),
-          })
-        } else if (hasOccupiedMediaSlot(node, baseDescriptor.slot, edges)) {
-          slotHandles.push({
-            id: mediaSlotHandleId(baseDescriptor.slot),
-            type: 'target',
-            position: Position.Left,
-            slot: baseDescriptor.slot,
-            edgeKind: 'media',
-            mediaKind: baseDescriptor.kind,
-            labelKey: baseDescriptor.labelKey,
-            unsupported: true,
-          })
-        }
-      }
-      const outputs: HandleSpec[] = [
-        {
-          id: OUTPUT_HANDLE_ID,
-          type: 'source',
-          position: Position.Right,
-          edgeKind: 'media',
-          mediaKind: 'video',
-          labelKey: 'slotVideoOutput',
-        },
-      ]
-      const supportsContinuation = !capabilities || capabilities.supportsLastFrameOutput !== false
-      const hasExistingContinuationOut = edges?.some(
-        edge => edge.kind === 'continuation' && edge.source === node.id,
-      ) ?? false
-      if (supportsContinuation || hasExistingContinuationOut) {
-        outputs.push({
-          id: CONTINUATION_HANDLE_ID,
-          type: 'source',
-          position: Position.Right,
-          edgeKind: 'continuation',
-          mediaKind: 'video',
-          labelKey: 'slotContinuationOutput',
-          ...(!supportsContinuation ? { unsupported: true } : {}),
-        })
-      }
-      return [
-        ...slotHandles,
-        {
-          id: REFERENCE_HANDLE_ID,
-          type: 'target',
-          position: Position.Left,
-          edgeKind: 'reference',
-          labelKey: 'slotReference',
-        },
-        ...outputs,
-      ]
-    }
-    case 'image_generation': {
-      const allowedBySlot = new Map(
-        mediaSlotsForNodeType('image_generation', capabilities).map(descriptor => [descriptor.slot, descriptor]),
-      )
-      const slotHandles: HandleSpec[] = []
-      for (const baseDescriptor of IMAGE_SLOT_POLICY) {
-        const supported = allowedBySlot.get(baseDescriptor.slot)
-        if (supported) {
-          slotHandles.push({
-            id: mediaSlotHandleId(supported.slot),
-            type: 'target',
-            position: Position.Left,
-            slot: supported.slot,
-            edgeKind: 'media',
-            mediaKind: supported.kind,
-            labelKey: supported.labelKey,
-            ...(supported.maxItems !== undefined ? { maxItems: supported.maxItems } : {}),
-          })
-        } else if (hasOccupiedMediaSlot(node, baseDescriptor.slot, edges)) {
-          slotHandles.push({
-            id: mediaSlotHandleId(baseDescriptor.slot),
-            type: 'target',
-            position: Position.Left,
-            slot: baseDescriptor.slot,
-            edgeKind: 'media',
-            mediaKind: baseDescriptor.kind,
-            labelKey: baseDescriptor.labelKey,
-            unsupported: true,
-          })
-        }
-      }
-      return [
-        ...slotHandles,
-        {
-          id: REFERENCE_HANDLE_ID,
-          type: 'target',
-          position: Position.Left,
-          edgeKind: 'reference',
-          labelKey: 'slotReference',
-        },
-        {
-          id: OUTPUT_HANDLE_ID,
-          type: 'source',
-          position: Position.Right,
-          edgeKind: 'media',
-          mediaKind: 'image',
-          labelKey: 'slotImageOutput',
-        },
-      ]
-    }
-    case 'local_upload':
-      return [
-        {
-          id: OUTPUT_HANDLE_ID,
-          type: 'source',
-          position: Position.Right,
-          edgeKind: 'media',
-          ...(node.data.media ? { mediaKind: node.data.media.kind } : {}),
-          labelKey: 'slotMediaOutput',
-        },
-      ]
+    case 'video_generation':
+    case 'image_generation':
     case 'text':
-      return [
-        {
-          id: REFERENCE_HANDLE_ID,
-          type: 'target',
-          position: Position.Left,
-          edgeKind: 'reference',
-          labelKey: 'slotReference',
-        },
-        {
-          id: OUTPUT_HANDLE_ID,
-          type: 'source',
-          position: Position.Right,
-          edgeKind: 'reference',
-          labelKey: 'slotReferenceOutput',
-        },
-      ]
+      return [INPUT_HANDLE, OUTPUT_HANDLE]
+    case 'local_upload':
     case 'document_ref':
-      return [
-        {
-          id: OUTPUT_HANDLE_ID,
-          type: 'source',
-          position: Position.Right,
-          edgeKind: 'reference',
-          labelKey: 'slotReferenceOutput',
-        },
-      ]
+      return [OUTPUT_HANDLE]
     case 'flow_group':
     case 'node_group':
       return []
   }
+}
+
+/**
+ * Compute initial handle coordinates from a node's outer dimensions so React Flow can cull offscreen nodes before mount.
+ * @param specs - handle definitions of the node.
+ * @param width - outer width in flow pixels.
+ * @param height - outer height in flow pixels.
+ * @returns React Flow handle bounds matching the CSS-centered 1x1 anchors.
+ */
+export function layoutNodeHandles(
+  specs: readonly HandleSpec[],
+  width: number,
+  height: number,
+): NonNullable<Node['handles']> {
+  return specs.map(spec => ({
+    id: spec.id,
+    type: spec.type,
+    position: spec.position,
+    width: 1,
+    height: 1,
+    x: spec.position === Position.Right ? width - 0.5 : spec.position === Position.Left ? -0.5 : width / 2 - 0.5,
+    y: spec.position === Position.Bottom ? height - 0.5 : spec.position === Position.Top ? -0.5 : height / 2 - 0.5,
+  }))
 }
 
 /** Return the media kind produced by a source node's output handle, or undefined for non-media nodes. */
@@ -528,221 +362,148 @@ export function remainingMediaInputs(
   return remaining
 }
 
+type MediaTarget = CanvasNode & { readonly data: Extract<CanvasNode['data'], { nodeType: 'image_generation' | 'video_generation' }> }
+
+function isMediaTarget(node: CanvasNode): node is MediaTarget {
+  return node.data.nodeType === 'image_generation' || node.data.nodeType === 'video_generation'
+}
+
+/** Whether running `nodeId` already needs the output of `upstreamId`. */
+function dependsOn(nodeId: string, upstreamId: string, edges: readonly CanvasEdge[]): boolean {
+  const seen = new Set<string>()
+  const queue = [nodeId]
+  for (let current = queue.pop(); current !== undefined; current = queue.pop()) {
+    if (current === upstreamId) return true
+    if (seen.has(current)) continue
+    seen.add(current)
+    for (const edge of edges) if (edge.kind !== 'reference' && edge.target === current) queue.push(edge.source)
+  }
+  return false
+}
+
+/** Whether a generated video opens the target shot or only guides it. */
+function continuesTarget(source: CanvasNode, target: MediaTarget, input: ConnectionAttemptInput, mode: VideoInputMode): boolean {
+  if (source.data.nodeType !== 'video_generation') return false
+  const caps = resolveModelCapabilities(target, input.models)
+  const possible = resolveModelCapabilities(source, input.models)?.supportsLastFrameOutput !== false
+    && (!caps || caps.supportsFirstFrame === true)
+  if (!possible) return false
+  const reference = !caps || slotCapabilityLimit(caps, 'referenceVideos').supported
+  return mode === 'frames' || !reference
+}
+
+function mediaSlotFor(
+  kind: SlotMediaKind,
+  target: MediaTarget,
+  mode: VideoInputMode,
+  capabilities: ModelMediaCapabilities | undefined,
+  continued: boolean,
+): MediaSlotName | 'frames_full' | undefined {
+  if (target.data.nodeType === 'image_generation') return kind === 'image' ? 'inputImages' : undefined
+  if (kind === 'video') return 'referenceVideos'
+  if (kind === 'audio') return 'referenceAudios'
+  if (mode === 'references') return 'referenceImages'
+  const { firstFrame, lastFrame } = target.data.mediaSlots
+  if (!continued && !firstFrame?.length) return 'firstFrame'
+  if (!lastFrame?.length && (!capabilities || capabilities.supportsLastFrame === true)) return 'lastFrame'
+  return 'frames_full'
+}
+
 /**
- * Validate a proposed drag connection against node types, ModelSpec.capabilities,
- * slot item limits, continuation rules, and self-loop prevention.
+ * Decide what a connection between two nodes means, following mina's connection rules.
+ * Media the target model cannot use is still accepted. The node then explains why it cannot run.
+ * @param input - endpoints, confirmed graph and model list.
+ * @returns the edge to create, or the reason it cannot be created.
  */
 export function validateConnectionAttempt(input: ConnectionAttemptInput): ConnectionValidationResult {
-  const { sourceId, targetId, sourceHandle, targetHandle, nodes, edges, models } = input
-  if (!sourceId || !targetId) {
-    return { valid: false, reason: 'missing_node' }
-  }
-  if (sourceId === targetId) {
-    return { valid: false, reason: 'self_loop' }
-  }
+  const { sourceId, targetId, nodes, edges, models, preferredMode } = input
+  if (!sourceId || !targetId) return { valid: false, reason: 'missing_node' }
+  if (sourceId === targetId) return { valid: false, reason: 'self_loop' }
   const nodeMap = new Map<string, CanvasNode>(nodes.map(node => [node.id, node]))
   const source = nodeMap.get(sourceId)
   const target = nodeMap.get(targetId)
-  if (!source || !target) {
-    return { valid: false, reason: 'missing_node' }
-  }
+  if (!source || !target) return { valid: false, reason: 'missing_node' }
   if (isGroupType(source.data.nodeType) || isGroupType(target.data.nodeType)) {
     return { valid: false, reason: 'group_not_connectable' }
   }
+  if (target.data.nodeType === 'local_upload' || target.data.nodeType === 'document_ref') {
+    return { valid: false, reason: 'type_mismatch' }
+  }
+  const linked = (kind: CanvasEdgeKind, slot?: MediaSlotName) => edges.some(edge => edge.kind === kind
+    && edge.source === source.id && edge.target === target.id && (edge.kind !== 'media' || edge.targetSlot === slot))
 
-  // 1. Continuation connection: video_generation[continuation] -> video_generation[firstFrame]
-  if (sourceHandle === CONTINUATION_HANDLE_ID) {
-    const sourceCaps = resolveModelCapabilities(source, models)
-    if (source.data.nodeType !== 'video_generation' || sourceCaps?.supportsLastFrameOutput === false) {
-      return { valid: false, reason: 'type_mismatch' }
-    }
-    if (target.data.nodeType !== 'video_generation') {
-      return { valid: false, reason: 'type_mismatch' }
-    }
-    if (targetHandle && targetHandle !== 'firstFrame') {
-      return { valid: false, reason: 'type_mismatch' }
-    }
-    const targetCaps = resolveModelCapabilities(target, models)
-    if (targetCaps && targetCaps.supportsFirstFrame !== true) {
-      return { valid: false, reason: 'slot_unsupported', slot: 'firstFrame' }
-    }
-    if (hasContinuationTarget(edges, target.id)) {
-      return { valid: false, reason: 'continuation_already_connected', slot: 'firstFrame', limit: 1, current: 1 }
-    }
-    const existingFirstFrames = countSlotMediaItems(target.data.mediaSlots.firstFrame, nodeMap)
-    if (existingFirstFrames >= 1) {
-      return { valid: false, reason: 'slot_limit_exceeded', slot: 'firstFrame', limit: 1, current: existingFirstFrames }
-    }
-    const maxImages = targetCaps?.maxInputImages
-    const currentImages = countItemsByMediaKind(target.data.mediaSlots, 'image', false, nodeMap)
-    if (maxImages !== undefined && currentImages + 1 > maxImages) {
-      return { valid: false, reason: 'slot_limit_exceeded', slot: 'firstFrame', limit: maxImages, current: currentImages }
-    }
-    return {
-      valid: true,
-      edge: { kind: 'continuation', source: source.id, target: target.id },
-      sourceHandle: CONTINUATION_HANDLE_ID,
-      targetHandle: 'firstFrame',
-    }
+  if (!isMediaTarget(target) || source.data.nodeType === 'text' || source.data.nodeType === 'document_ref') {
+    if (linked('reference')) return { valid: false, reason: 'duplicate_edge' }
+    return { valid: true, edge: { kind: 'reference', source: source.id, target: target.id } }
   }
 
-  // 2. Reference connection: explicit target reference handle, or text/document_ref default drop
-  if (targetHandle === REFERENCE_HANDLE_ID) {
-    if (target.data.nodeType === 'local_upload' || target.data.nodeType === 'document_ref') {
-      return { valid: false, reason: 'type_mismatch' }
-    }
-    if (edges.some(edge => edge.kind === 'reference' && edge.source === source.id && edge.target === target.id)) {
-      return { valid: false, reason: 'duplicate_edge' }
-    }
-    return {
-      valid: true,
-      edge: { kind: 'reference', source: source.id, target: target.id },
-      sourceHandle: OUTPUT_HANDLE_ID,
-      targetHandle: REFERENCE_HANDLE_ID,
-    }
-  }
-
-  if (source.data.nodeType === 'text' || source.data.nodeType === 'document_ref') {
-    if (targetHandle) {
-      const requestedSlot = mediaSlotFromHandleId(target.data.nodeType, targetHandle)
-      return { valid: false, reason: 'type_mismatch', ...(requestedSlot ? { slot: requestedSlot } : {}) }
-    }
-    if (target.data.nodeType === 'local_upload' || target.data.nodeType === 'document_ref') {
-      return { valid: false, reason: 'type_mismatch' }
-    }
-    if (edges.some(edge => edge.kind === 'reference' && edge.source === source.id && edge.target === target.id)) {
-      return { valid: false, reason: 'duplicate_edge' }
-    }
-    return {
-      valid: true,
-      edge: { kind: 'reference', source: source.id, target: target.id },
-      sourceHandle: OUTPUT_HANDLE_ID,
-      targetHandle: REFERENCE_HANDLE_ID,
-    }
-  }
-
-  // 3. Media connection: media source -> generation target media slot
-  if (source.data.nodeType === 'local_upload' && !source.data.media) {
-    return { valid: false, reason: 'source_not_ready' }
-  }
   const sourceKind = sourceMediaKindOf(source)
-  if (!sourceKind) {
-    return { valid: false, reason: 'type_mismatch' }
-  }
-  if (target.data.nodeType !== 'image_generation' && target.data.nodeType !== 'video_generation') {
-    return { valid: false, reason: 'type_mismatch' }
+  if (!sourceKind) return { valid: false, reason: 'source_not_ready' }
+  if (dependsOn(source.id, target.id, edges)) return { valid: false, reason: 'cycle' }
+  const capabilities = resolveModelCapabilities(target, models)
+  const continued = hasContinuationTarget(edges, target.id)
+  const mode = videoInputMode(target.data.mediaSlots, continued, capabilities, preferredMode)
+
+  if (target.data.nodeType === 'video_generation' && continuesTarget(source, target, input, mode)) {
+    if (linked('continuation')) return { valid: false, reason: 'duplicate_edge' }
+    if (continued || target.data.mediaSlots.firstFrame?.length) {
+      return { valid: false, reason: 'first_frame_taken', slot: 'firstFrame', limit: 1, current: 1 }
+    }
+    return { valid: true, edge: { kind: 'continuation', source: source.id, target: target.id } }
   }
 
-  const targetCaps = resolveModelCapabilities(target, models)
-  const baseDescriptors = mediaSlotsForNodeType(target.data.nodeType)
-  const allowedDescriptors = mediaSlotsForNodeType(target.data.nodeType, targetCaps)
+  const slot = mediaSlotFor(sourceKind, target, mode, capabilities, continued)
+  if (!slot) return { valid: false, reason: 'type_mismatch' }
+  if (slot === 'frames_full') return { valid: false, reason: 'frames_full' }
+  const isFrame = slot === 'firstFrame' || slot === 'lastFrame'
+  if (!isFrame && linked('media', slot)) return { valid: false, reason: 'duplicate_edge', slot }
+  const incoming = effectiveNodeOutputCount(source)
+  if (isFrame && incoming > 1) return { valid: false, reason: 'select_one_output', slot }
 
-  let descriptor: MediaSlotDescriptor | undefined
-  if (targetHandle) {
-    const baseMatch = baseDescriptors.find(item => item.slot === targetHandle)
-    if (!baseMatch) {
-      return { valid: false, reason: 'type_mismatch' }
+  const descriptor = mediaSlotsForNodeType(target.data.nodeType, capabilities).find(item => item.slot === slot)
+  if (descriptor) {
+    const current = countSlotMediaItems(target.data.mediaSlots[slot], nodeMap)
+    if (descriptor.maxItems !== undefined && current + incoming > descriptor.maxItems) {
+      return { valid: false, reason: 'slot_limit_exceeded', slot, limit: descriptor.maxItems, current }
     }
-    if (baseMatch.kind !== sourceKind) {
-      return { valid: false, reason: 'type_mismatch', slot: baseMatch.slot }
-    }
-    descriptor = allowedDescriptors.find(item => item.slot === baseMatch.slot)
-    if (!descriptor) {
-      return { valid: false, reason: 'slot_unsupported', slot: baseMatch.slot }
-    }
-  } else {
-    descriptor = allowedDescriptors.find(item => item.kind === sourceKind)
-    if (!descriptor) {
-      const fallbackSlot = baseDescriptors.find(item => item.kind === sourceKind)?.slot
-      return {
-        valid: false,
-        reason: fallbackSlot ? 'slot_unsupported' : 'type_mismatch',
-        ...(fallbackSlot ? { slot: fallbackSlot } : {}),
-      }
+    const totalLimit = totalInputLimitForKind(capabilities, descriptor.kind)
+    const total = countItemsByMediaKind(target.data.mediaSlots, descriptor.kind, continued, nodeMap)
+    if (totalLimit !== undefined && total + incoming > totalLimit) {
+      return { valid: false, reason: 'slot_limit_exceeded', slot, limit: totalLimit, current: total }
     }
   }
-
-  const incomingCount = effectiveNodeOutputCount(source)
-  const hasContinuation = hasContinuationTarget(edges, target.id)
-  const slotItemsCount = countSlotMediaItems(target.data.mediaSlots[descriptor.slot], nodeMap)
-    + (descriptor.slot === 'firstFrame' && hasContinuation ? 1 : 0)
-  if (descriptor.maxItems !== undefined && slotItemsCount + incomingCount > descriptor.maxItems) {
-    return {
-      valid: false,
-      reason: 'slot_limit_exceeded',
-      slot: descriptor.slot,
-      limit: descriptor.maxItems,
-      current: slotItemsCount,
-    }
-  }
-
-  const totalLimit = totalInputLimitForKind(targetCaps, descriptor.kind)
-  const totalCount = countItemsByMediaKind(target.data.mediaSlots, descriptor.kind, hasContinuation, nodeMap)
-  if (totalLimit !== undefined && totalCount + incomingCount > totalLimit) {
-    return {
-      valid: false,
-      reason: 'slot_limit_exceeded',
-      slot: descriptor.slot,
-      limit: totalLimit,
-      current: totalCount,
-    }
-  }
-
-  return {
-    valid: true,
-    edge: {
-      kind: 'media',
-      source: source.id,
-      target: target.id,
-      targetSlot: descriptor.slot,
-    },
-    sourceHandle: OUTPUT_HANDLE_ID,
-    targetHandle: mediaSlotHandleId(descriptor.slot),
-  }
+  return { valid: true, edge: { kind: 'media', source: source.id, target: target.id, targetSlot: slot } }
 }
 
-/** Pick the first compatible input in handle order for a new downstream node. */
-export function downstreamEdge(input: Omit<ConnectionAttemptInput, 'targetId' | 'targetHandle'>, target: CanvasNode): EdgeInit | undefined {
-  const source = input.nodes.find(node => node.id === input.sourceId)
-  if (!source || !sourceMediaKindOf(source)) return
-  const nodes = [...input.nodes, target]
-  for (const { slot } of mediaSlotsForNodeType(target.data.nodeType, resolveModelCapabilities(target, input.models))) {
-    const result = validateConnectionAttempt({ ...input, nodes, targetId: target.id, targetHandle: slot })
-    if (result.valid) return result.edge
-  }
+/**
+ * Resolve the edge created together with a new downstream node.
+ * @param input - source and confirmed graph.
+ * @param target - node about to be created.
+ * @returns the edge, or undefined when the pair cannot be connected.
+ */
+export function downstreamEdge(input: Omit<ConnectionAttemptInput, 'targetId'>, target: CanvasNode): EdgeInit | undefined {
+  const result = validateConnectionAttempt({ ...input, nodes: [...input.nodes, target], targetId: target.id })
+  if (!result.valid) return
+  const { edge } = result
+  // An existing node keeps unsupported media and explains it. A new node is offered only when its model can use the media.
+  const usable = edge.kind !== 'media' || mediaSlotsForNodeType(target.data.nodeType, resolveModelCapabilities(target, input.models))
+    .some(item => item.slot === edge.targetSlot)
+  return usable ? edge : undefined
 }
 
-/** Project a confirmed Host CanvasEdge into a typed React Flow edge bound to the matching handles. */
+/**
+ * Project a confirmed Host CanvasEdge onto the single handles of its nodes.
+ * @param edge - confirmed edge.
+ * @returns the React Flow edge.
+ */
 export function projectCanvasEdgeToFlowEdge(edge: CanvasEdge): CanvasFlowEdge {
-  if (edge.kind === 'media') {
-    return {
-      id: edge.id,
-      type: 'media',
-      source: edge.source,
-      sourceHandle: OUTPUT_HANDLE_ID,
-      target: edge.target,
-      targetHandle: mediaSlotHandleId(edge.targetSlot),
-      data: { edge },
-    }
-  }
-  if (edge.kind === 'continuation') {
-    return {
-      id: edge.id,
-      type: 'continuation',
-      source: edge.source,
-      sourceHandle: CONTINUATION_HANDLE_ID,
-      target: edge.target,
-      targetHandle: 'firstFrame',
-      data: { edge },
-    }
-  }
   return {
     id: edge.id,
-    type: 'reference',
+    type: edge.kind,
     source: edge.source,
     sourceHandle: OUTPUT_HANDLE_ID,
     target: edge.target,
-    targetHandle: REFERENCE_HANDLE_ID,
+    targetHandle: INPUT_HANDLE_ID,
     data: { edge },
   }
 }

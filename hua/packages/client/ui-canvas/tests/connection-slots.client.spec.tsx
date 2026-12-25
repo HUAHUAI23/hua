@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { cleanup, fireEvent, render } from '@testing-library/react'
 import { Position, ReactFlowProvider } from '@xyflow/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
@@ -26,19 +26,15 @@ import {
   ReferenceCanvasEdge,
 } from '../src/client/canvas-edges.tsx'
 import {
-  CONTINUATION_HANDLE_ID,
+  INPUT_HANDLE_ID,
   OUTPUT_HANDLE_ID,
-  REFERENCE_HANDLE_ID,
   collectCanvasGraphViolations,
   countNodeSlotEffectiveItems,
   downstreamEdge,
   effectiveNodeOutputCount,
   isCanvasEdgeIncompatible,
-  mediaSlotFromHandleId,
-  mediaSlotHandleId,
   mediaSlotsForNodeType,
   projectCanvasEdgeToFlowEdge,
-  resolveModelCapabilities,
   resolveNodeHandles,
   validateConnectionAttempt,
 } from '../src/client/connection-policy.ts'
@@ -163,64 +159,27 @@ function makeSlotItem(sourceNodeId: ReturnType<typeof newNodeId>, order = 0) {
   }
 }
 
-describe('media slot policy & capability-filtered handles', () => {
-  it('filters video_generation and image_generation handles by ModelSpec.capabilities', () => {
-    const limitedVideoModel = makeModelOption('video/limited', 'video', {
-      outputKind: 'video',
-      supportsFirstFrame: true,
-      supportsLastFrame: false,
-      supportsReferenceImages: true,
-      maxReferenceImages: 2,
-      maxInputImages: 3,
-      supportsReferenceVideos: false,
-      supportsReferenceAudio: false,
-      supportsLastFrameOutput: true,
-    })
-    const noContinuationModel = makeModelOption('video/no-tail', 'video', {
-      outputKind: 'video',
-      supportsFirstFrame: true,
-      supportsLastFrameOutput: false,
-    })
-    const imageModel = makeModelOption('image/ref-cap', 'image', {
-      outputKind: 'image',
-      supportsReferenceImages: true,
-      maxInputImages: 3,
-    })
+describe('node handles', () => {
+  it('gives every node at most one input and one output', () => {
+    const shapes = (node: CanvasNode) => resolveNodeHandles(node).map(item => `${item.type}:${item.id}:${item.position}`)
+    const both = ['target:input:left', 'source:output:right']
+    expect(shapes(makeVideoNode({ mediaSlots: { firstFrame: [makeSlotItem(newNodeId())] } }))).toEqual(both)
+    expect(shapes(makeImageNode())).toEqual(both)
+    expect(shapes(makeTextNode())).toEqual(both)
+    expect(shapes(makeUploadNode('image'))).toEqual(['source:output:right'])
+    expect(shapes(makeGroupNode('flow_group'))).toEqual([])
+    expect(shapes(makeGroupNode('node_group'))).toEqual([])
+  })
 
-    const videoNode = makeVideoNode({ model: 'video/limited' })
-    const caps = resolveModelCapabilities(videoNode, [limitedVideoModel, noContinuationModel, imageModel])
-    const handles = resolveNodeHandles(videoNode, caps)
-
-    expect(handles.filter(item => item.type === 'target').map(item => item.id)).toEqual([
-      'firstFrame',
-      'referenceImages',
-      REFERENCE_HANDLE_ID,
-    ])
-    expect(handles.find(item => item.id === 'referenceImages')?.maxItems).toBe(2)
-    expect(handles.filter(item => item.type === 'source').map(item => item.id)).toEqual([
-      OUTPUT_HANDLE_ID,
-      CONTINUATION_HANDLE_ID,
-    ])
-
-    const noTailNode = makeVideoNode({ model: 'video/no-tail' })
-    const noTailHandles = resolveNodeHandles(noTailNode, resolveModelCapabilities(noTailNode, [noContinuationModel]))
-    expect(noTailHandles.filter(item => item.type === 'source').map(item => item.id)).toEqual([OUTPUT_HANDLE_ID])
-
-    const imgNode = makeImageNode({ model: 'image/ref-cap' })
-    const imgHandles = resolveNodeHandles(imgNode, resolveModelCapabilities(imgNode, [imageModel]))
-    expect(imgHandles.map(item => `${item.type}:${item.id}`)).toEqual([
-      'target:inputImages',
-      'target:reference',
-      'source:output',
-    ])
-    expect(imgHandles.find(item => item.id === 'inputImages')?.maxItems).toBe(3)
-    expect(mediaSlotHandleId('firstFrame')).toBe('firstFrame')
-    expect(mediaSlotFromHandleId('video_generation', 'lastFrame', caps)).toBeUndefined()
-    expect(mediaSlotFromHandleId('video_generation', 'firstFrame', caps)).toBe('firstFrame')
+  it('lists only the media slots a model can use', () => {
+    expect(mediaSlotsForNodeType('video_generation', {
+      outputKind: 'video', supportsFirstFrame: true, supportsLastFrame: false, supportsReferenceImages: true,
+      maxReferenceImages: 2, maxInputImages: 3,
+    }).map(({ slot, maxItems }) => [slot, maxItems])).toEqual([['firstFrame', 1], ['referenceImages', 2]])
     expect(mediaSlotsForNodeType('text')).toEqual([])
   })
 
-  it('renders capability-filtered handles with slot metadata in RegisteredNodeView', () => {
+  it('renders both handles with readable names in RegisteredNodeView', () => {
     const doc = new Y.Doc()
     const mirror = new Mirror()
     const videoId = newNodeId()
@@ -232,7 +191,6 @@ describe('media slot policy & capability-filtered handles', () => {
     node.set('data', data)
     data.set('nodeType', 'video_generation')
     data.set('title', 'Shot 1')
-    data.set('model', 'video/first-only')
     data.set('prompt', new Y.Text('Wide shot'))
     data.set('params', {})
     data.set('mediaSlots', {})
@@ -240,307 +198,143 @@ describe('media slot policy & capability-filtered handles', () => {
     const frame = new Y.Map<unknown>()
     doc.getMap('nodeFrames').set(videoId, frame)
     frame.set('position', { x: 0, y: 0 })
-
-    const graph = mirror.receive({ seq: 1, update: Y.encodeStateAsUpdate(doc) }, true)
-    const card = graph.nodes[0]!
-    const registry = createDefaultNodeUiRegistry()
-    const models = [
-      makeModelOption('video/first-only', 'video', {
-        outputKind: 'video',
-        supportsFirstFrame: true,
-        supportsLastFrame: false,
-        supportsReferenceImages: false,
-        supportsLastFrameOutput: true,
-      }),
-    ]
-
+    const card = mirror.receive({ seq: 1, update: Y.encodeStateAsUpdate(doc) }, true).nodes[0]!
     const { container } = render(
       <ReactFlowProvider>
-        <CanvasNodeProvider value={{ mirror, registry, urlFor: defaultMediaUrlFor, t: translate, models }}>
-          <RegisteredNodeView
-            id={card.id}
-            data={card.data}
-            type="video_generation"
-            selected={false}
-            dragging={false}
-            isConnectable
-            zIndex={0}
-            positionAbsoluteX={0}
-            positionAbsoluteY={0}
-            draggable
-            selectable
-            deletable={false}
-          />
+        <CanvasNodeProvider value={{ mirror, registry: createDefaultNodeUiRegistry(), urlFor: defaultMediaUrlFor, t: translate }}>
+          <RegisteredNodeView id={card.id} data={card.data} type="video_generation" selected={false} dragging={false}
+            isConnectable zIndex={0} positionAbsoluteX={0} positionAbsoluteY={0} draggable selectable deletable={false} />
         </CanvasNodeProvider>
       </ReactFlowProvider>,
     )
-
-    expect(container.querySelector('[data-handle-id="firstFrame"]')).not.toBeNull()
-    expect(container.querySelector('[data-handle-id="lastFrame"]')).toBeNull()
-    expect(container.querySelector('[data-handle-id="reference"]')).not.toBeNull()
-    expect(container.querySelector('[data-handle-id="continuation"]')?.getAttribute('data-edge-kind')).toBe('continuation')
-
+    expect(Array.from(container.querySelectorAll('[data-handle-id]'), item => item.getAttribute('aria-label')))
+      .toEqual(['handleInput', 'handleOutput'])
     mirror.dispose()
     doc.destroy()
   })
 })
 
+const bothModes = makeModelOption('video/both', 'video', {
+  outputKind: 'video', supportsFirstFrame: true, supportsLastFrame: true, supportsReferenceImages: true,
+  supportsReferenceVideos: true, supportsReferenceAudio: true, supportsLastFrameOutput: true,
+})
+
+/** Connect nodes and report the resulting use, or the reason it was refused. */
+function connect(source: CanvasNode, target: CanvasNode, options: {
+  edges?: CanvasEdge[]
+  models?: GenerationModelOption[]
+  others?: CanvasNode[]
+  preferredMode?: 'frames' | 'references'
+} = {}) {
+  const { edges = [], models = [bothModes], others = [], preferredMode } = options
+  const result = validateConnectionAttempt({
+    sourceId: source.id, targetId: target.id, nodes: [source, target, ...others], edges, models, preferredMode,
+  })
+  if (!result.valid) return result.reason
+  return result.edge.kind === 'media' ? result.edge.targetSlot : result.edge.kind
+}
+
+describe('connection use', () => {
+  const image = makeImageNode()
+  const video = (mediaSlots = {}) => makeVideoNode({ model: 'video/both', mediaSlots })
+  const item = () => [makeSlotItem(image.id)]
+
+  it('fills the first frame, then the last frame, then asks to switch', () => {
+    expect(connect(image, video())).toBe('firstFrame')
+    expect(connect(makeUploadNode('image'), video({ firstFrame: item() }), { others: [image] })).toBe('lastFrame')
+    expect(connect(image, video({ lastFrame: item() }))).toBe('firstFrame')
+    expect(connect(image, video({ firstFrame: item(), lastFrame: item() }))).toBe('frames_full')
+  })
+
+  it('adds images to the references of a node in reference mode', () => {
+    expect(connect(makeUploadNode('image'), video({ referenceImages: item() }), { others: [image] })).toBe('referenceImages')
+    expect(connect(image, video(), { preferredMode: 'references' })).toBe('referenceImages')
+    const referencesOnly = makeModelOption('video/both', 'video', { outputKind: 'video', supportsReferenceImages: true })
+    expect(connect(image, video(), { models: [referencesOnly] })).toBe('referenceImages')
+  })
+
+  it('uses uploaded video and audio as references and text and documents as context', () => {
+    expect(connect(makeUploadNode('video'), video())).toBe('referenceVideos')
+    const audio = makeUploadNode('image')
+    if (audio.data.nodeType === 'local_upload' && audio.data.media) audio.data.media.kind = 'audio'
+    expect(connect(audio, video())).toBe('referenceAudios')
+    const text = makeTextNode()
+    expect(connect(text, video())).toBe('reference')
+    expect(connect(text, image)).toBe('reference')
+    expect(connect(image, text)).toBe('reference')
+    expect(connect(makeUploadNode('image'), image)).toBe('inputImages')
+  })
+
+  it('continues a video in frame mode, references it in reference mode, and follows a one-mode model', () => {
+    const source = makeVideoNode({ model: 'video/both' })
+    expect(connect(source, video())).toBe('continuation')
+    expect(connect(source, video(), { preferredMode: 'references' })).toBe('referenceVideos')
+    expect(connect(source, video({ referenceImages: item() }))).toBe('referenceVideos')
+    const only = (capabilities: Partial<ModelMediaCapabilities>) => [makeModelOption('video/both', 'video', { outputKind: 'video', ...capabilities })]
+    expect(connect(source, video({ referenceImages: item() }), { models: only({ supportsFirstFrame: true, supportsReferenceImages: true }) })).toBe('continuation')
+    expect(connect(source, video(), { models: only({ supportsReferenceVideos: true }) })).toBe('referenceVideos')
+    const noTail = makeModelOption('video/no-tail', 'video', { outputKind: 'video', supportsLastFrameOutput: false })
+    expect(connect(makeVideoNode({ model: 'video/no-tail' }), video(), { models: [bothModes, noTail] })).toBe('referenceVideos')
+  })
+
+  it('never replaces an occupied first frame', () => {
+    const source = makeVideoNode({ model: 'video/both' })
+    expect(connect(source, video({ firstFrame: item() }))).toBe('first_frame_taken')
+    const target = video()
+    const edges: CanvasEdge[] = [{ id: newEdgeId(), kind: 'continuation', source: source.id, target: target.id }]
+    expect(connect(source, target, { edges })).toBe('duplicate_edge')
+    expect(connect(makeVideoNode({ model: 'video/both' }), target, { edges, others: [source] })).toBe('first_frame_taken')
+    expect(connect(image, target, { edges, others: [source] })).toBe('lastFrame')
+  })
+
+  it('accepts media the model cannot use, so the node can explain it', () => {
+    const framesOnly = makeModelOption('video/both', 'video', { outputKind: 'video', supportsFirstFrame: true })
+    expect(connect(makeUploadNode('video'), video(), { models: [framesOnly] })).toBe('referenceVideos')
+    const textToImage = makeModelOption('image/text', 'image', { outputKind: 'image' })
+    expect(connect(image, makeImageNode({ model: 'image/text' }), { models: [textToImage] })).toBe('inputImages')
+  })
+
+  it('refuses connections that cannot mean anything', () => {
+    const target = video()
+    expect(connect(target, target)).toBe('self_loop')
+    expect(connect(makeGroupNode('flow_group'), target)).toBe('group_not_connectable')
+    expect(connect(makeUploadNode(), target)).toBe('source_not_ready')
+    expect(connect(target, image)).toBe('type_mismatch')
+    expect(connect(image, makeUploadNode('image'))).toBe('type_mismatch')
+    expect(validateConnectionAttempt({ sourceId: image.id, targetId: 'gone', nodes: [image], edges: [] }))
+      .toEqual({ valid: false, reason: 'missing_node' })
+    const text = makeTextNode()
+    expect(connect(text, target, { edges: [{ id: newEdgeId(), kind: 'reference', source: text.id, target: target.id }] }))
+      .toBe('duplicate_edge')
+    const upstream = makeVideoNode({ model: 'video/both' })
+    const middle = makeVideoNode({ model: 'video/both' })
+    expect(connect(target, upstream, { others: [middle], edges: [
+      { id: newEdgeId(), kind: 'continuation', source: upstream.id, target: middle.id },
+      { id: newEdgeId(), kind: 'continuation', source: middle.id, target: target.id },
+    ] })).toBe('cycle')
+  })
+})
+
 describe('downstreamEdge', () => {
-  it('uses the first compatible slot and preserves the dragged output', () => {
+  it('connects a new node by the same rules', () => {
     const image = makeImageNode()
     const video = makeVideoNode()
     const target = makeVideoNode({ model: 'video/ref' })
-    const input = { nodes: [image, video], edges: [], sourceId: image.id, sourceHandle: OUTPUT_HANDLE_ID }
+    const input = { nodes: [image, video], edges: [], sourceId: image.id }
     expect(downstreamEdge(input, target)).toMatchObject({ kind: 'media', targetSlot: 'firstFrame' })
-    const models = [makeModelOption('video/ref', 'video', { outputKind: 'video', supportsReferenceImages: true })]
-    expect(downstreamEdge({ ...input, models }, target)).toMatchObject({ targetSlot: 'referenceImages' })
-    expect(downstreamEdge({ ...input, sourceId: video.id }, image)).toBeUndefined()
-    expect(downstreamEdge({ ...input, sourceId: video.id }, target)).toMatchObject({ targetSlot: 'referenceVideos' })
-    const tail = { ...input, sourceId: video.id, sourceHandle: CONTINUATION_HANDLE_ID }
-    expect(downstreamEdge(tail, target)).toMatchObject({ kind: 'continuation' })
-    expect(downstreamEdge({ ...tail, models }, target)).toBeUndefined()
+    const models = [makeModelOption('video/ref', 'video', { outputKind: 'video', supportsReferenceVideos: true })]
+    expect(downstreamEdge({ ...input, sourceId: video.id }, target)).toMatchObject({ kind: 'continuation' })
+    expect(downstreamEdge({ ...input, sourceId: video.id, models }, target)).toMatchObject({ targetSlot: 'referenceVideos' })
+    expect(downstreamEdge({ ...input, sourceId: video.id }, makeImageNode())).toBeUndefined()
+    // The new node's model takes no reference images, so the menu leaves it out.
+    const textOnly = [makeModelOption('image/text-only', 'image', { outputKind: 'image' })]
+    expect(downstreamEdge({ ...input, models: textOnly }, makeImageNode({ model: 'image/text-only' }))).toBeUndefined()
     expect(downstreamEdge({ ...input, nodes: [] }, target)).toBeUndefined()
   })
 })
 
-describe('validateConnectionAttempt', () => {
-  it('accepts valid media, continuation, and reference connections', () => {
-    const img = makeImageNode()
-    const uploadImg = makeUploadNode('image')
-    const videoA = makeVideoNode({ title: 'Shot 1' })
-    const videoB = makeVideoNode({ title: 'Shot 2' })
-    const text = makeTextNode()
-    const nodes = [img, uploadImg, videoA, videoB, text]
-
-    const mediaRes = validateConnectionAttempt({
-      sourceId: uploadImg.id,
-      targetId: videoA.id,
-      sourceHandle: OUTPUT_HANDLE_ID,
-      targetHandle: 'firstFrame',
-      nodes,
-      edges: [],
-    })
-    expect(mediaRes).toEqual({
-      valid: true,
-      edge: { kind: 'media', source: uploadImg.id, target: videoA.id, targetSlot: 'firstFrame' },
-      sourceHandle: OUTPUT_HANDLE_ID,
-      targetHandle: 'firstFrame',
-    })
-
-    const contRes = validateConnectionAttempt({
-      sourceId: videoA.id,
-      targetId: videoB.id,
-      sourceHandle: CONTINUATION_HANDLE_ID,
-      targetHandle: 'firstFrame',
-      nodes,
-      edges: [],
-    })
-    expect(contRes).toEqual({
-      valid: true,
-      edge: { kind: 'continuation', source: videoA.id, target: videoB.id },
-      sourceHandle: CONTINUATION_HANDLE_ID,
-      targetHandle: 'firstFrame',
-    })
-
-    const refRes = validateConnectionAttempt({
-      sourceId: text.id,
-      targetId: videoA.id,
-      sourceHandle: OUTPUT_HANDLE_ID,
-      targetHandle: REFERENCE_HANDLE_ID,
-      nodes,
-      edges: [],
-    })
-    expect(refRes).toEqual({
-      valid: true,
-      edge: { kind: 'reference', source: text.id, target: videoA.id },
-      sourceHandle: OUTPUT_HANDLE_ID,
-      targetHandle: REFERENCE_HANDLE_ID,
-    })
-  })
-
-  it('rejects self-loops, group containers, unready uploads, and type mismatches', () => {
-    const videoA = makeVideoNode()
-    const videoB = makeVideoNode()
-    const img = makeImageNode()
-    const text = makeTextNode()
-    const emptyUpload = makeUploadNode()
-    const group = makeGroupNode('flow_group')
-    const nodes = [videoA, videoB, img, text, emptyUpload, group]
-
-    expect(validateConnectionAttempt({
-      sourceId: videoA.id,
-      targetId: videoA.id,
-      sourceHandle: OUTPUT_HANDLE_ID,
-      targetHandle: 'referenceVideos',
-      nodes,
-      edges: [],
-    })).toEqual({ valid: false, reason: 'self_loop' })
-
-    expect(validateConnectionAttempt({
-      sourceId: group.id,
-      targetId: videoA.id,
-      nodes,
-      edges: [],
-    })).toEqual({ valid: false, reason: 'group_not_connectable' })
-
-    expect(validateConnectionAttempt({
-      sourceId: emptyUpload.id,
-      targetId: videoA.id,
-      sourceHandle: OUTPUT_HANDLE_ID,
-      targetHandle: 'firstFrame',
-      nodes,
-      edges: [],
-    })).toEqual({ valid: false, reason: 'source_not_ready' })
-
-    // Video output cannot connect to image-only firstFrame slot without using continuation handle
-    expect(validateConnectionAttempt({
-      sourceId: videoA.id,
-      targetId: videoB.id,
-      sourceHandle: OUTPUT_HANDLE_ID,
-      targetHandle: 'firstFrame',
-      nodes,
-      edges: [],
-    })).toEqual({ valid: false, reason: 'type_mismatch', slot: 'firstFrame' })
-
-    // Text cannot connect to media slot
-    expect(validateConnectionAttempt({
-      sourceId: text.id,
-      targetId: videoA.id,
-      sourceHandle: OUTPUT_HANDLE_ID,
-      targetHandle: 'firstFrame',
-      nodes,
-      edges: [],
-    })).toEqual({ valid: false, reason: 'type_mismatch', slot: 'firstFrame' })
-
-    // Continuation handle cannot target image_generation or lastFrame
-    expect(validateConnectionAttempt({
-      sourceId: videoA.id,
-      targetId: img.id,
-      sourceHandle: CONTINUATION_HANDLE_ID,
-      targetHandle: 'inputImages',
-      nodes,
-      edges: [],
-    })).toEqual({ valid: false, reason: 'type_mismatch' })
-
-    expect(validateConnectionAttempt({
-      sourceId: videoA.id,
-      targetId: videoB.id,
-      sourceHandle: CONTINUATION_HANDLE_ID,
-      targetHandle: 'lastFrame',
-      nodes,
-      edges: [],
-    })).toEqual({ valid: false, reason: 'type_mismatch' })
-  })
-
-  it('enforces per-slot limits, total image limits, continuation uniqueness, and duplicate reference checks', () => {
-    const img1 = makeImageNode({ title: 'Img 1' })
-    const img2 = makeImageNode({ title: 'Img 2' })
-    const img3 = makeImageNode({ title: 'Img 3' })
-    const videoA = makeVideoNode({ title: 'Shot A' })
-    const videoB = makeVideoNode({ title: 'Shot B' })
-    const text = makeTextNode()
-    const model = makeModelOption('video/capped', 'video', {
-      outputKind: 'video',
-      supportsFirstFrame: true,
-      supportsLastFrame: true,
-      supportsReferenceImages: true,
-      maxReferenceImages: 2,
-      maxInputImages: 2,
-      supportsLastFrameOutput: true,
-    })
-
-    const targetWithFirstFrame = makeVideoNode({
-      model: 'video/capped',
-      mediaSlots: { firstFrame: [makeSlotItem(img1.id, 0)] },
-    })
-
-    // 1. firstFrame already full -> rejects second image and rejects continuation
-    expect(validateConnectionAttempt({
-      sourceId: img2.id,
-      targetId: targetWithFirstFrame.id,
-      sourceHandle: OUTPUT_HANDLE_ID,
-      targetHandle: 'firstFrame',
-      nodes: [img1, img2, videoA, targetWithFirstFrame],
-      edges: [],
-      models: [model],
-    })).toEqual({ valid: false, reason: 'slot_limit_exceeded', slot: 'firstFrame', limit: 1, current: 1 })
-
-    expect(validateConnectionAttempt({
-      sourceId: videoA.id,
-      targetId: targetWithFirstFrame.id,
-      sourceHandle: CONTINUATION_HANDLE_ID,
-      targetHandle: 'firstFrame',
-      nodes: [img1, videoA, targetWithFirstFrame],
-      edges: [],
-      models: [model],
-    })).toEqual({ valid: false, reason: 'slot_limit_exceeded', slot: 'firstFrame', limit: 1, current: 1 })
-
-    // 2. Continuation already occupies firstFrame -> rejects image to firstFrame and 2nd continuation
-    const targetWithContinuation = makeVideoNode({ model: 'video/capped' })
-    const contEdge: CanvasEdge = {
-      id: newEdgeId(),
-      kind: 'continuation',
-      source: videoA.id,
-      target: targetWithContinuation.id,
-    }
-    expect(validateConnectionAttempt({
-      sourceId: img1.id,
-      targetId: targetWithContinuation.id,
-      sourceHandle: OUTPUT_HANDLE_ID,
-      targetHandle: 'firstFrame',
-      nodes: [img1, videoA, videoB, targetWithContinuation],
-      edges: [contEdge],
-      models: [model],
-    })).toEqual({ valid: false, reason: 'slot_limit_exceeded', slot: 'firstFrame', limit: 1, current: 1 })
-
-    expect(validateConnectionAttempt({
-      sourceId: videoB.id,
-      targetId: targetWithContinuation.id,
-      sourceHandle: CONTINUATION_HANDLE_ID,
-      targetHandle: 'firstFrame',
-      nodes: [videoA, videoB, targetWithContinuation],
-      edges: [contEdge],
-      models: [model],
-    })).toEqual({ valid: false, reason: 'continuation_already_connected', slot: 'firstFrame', limit: 1, current: 1 })
-
-    // 3. Total maxInputImages (2) reached across firstFrame (1) + lastFrame (1) -> rejects referenceImages
-    const targetAtTotalCap = makeVideoNode({
-      model: 'video/capped',
-      mediaSlots: {
-        firstFrame: [makeSlotItem(img1.id, 0)],
-        lastFrame: [makeSlotItem(img2.id, 0)],
-      },
-    })
-    expect(validateConnectionAttempt({
-      sourceId: img3.id,
-      targetId: targetAtTotalCap.id,
-      sourceHandle: OUTPUT_HANDLE_ID,
-      targetHandle: 'referenceImages',
-      nodes: [img1, img2, img3, targetAtTotalCap],
-      edges: [],
-      models: [model],
-    })).toEqual({ valid: false, reason: 'slot_limit_exceeded', slot: 'referenceImages', limit: 2, current: 2 })
-
-    // 4. Duplicate reference edge rejected
-    const refEdge: CanvasEdge = {
-      id: newEdgeId(),
-      kind: 'reference',
-      source: text.id,
-      target: videoA.id,
-    }
-    expect(validateConnectionAttempt({
-      sourceId: text.id,
-      targetId: videoA.id,
-      sourceHandle: OUTPUT_HANDLE_ID,
-      targetHandle: REFERENCE_HANDLE_ID,
-      nodes: [text, videoA],
-      edges: [refEdge],
-    })).toEqual({ valid: false, reason: 'duplicate_edge' })
-  })
-})
-
 describe('collectCanvasGraphViolations & edge projection', () => {
-  it('projects media, continuation, and reference edges to matching handles and validates graph invariants', () => {
+  it('projects media, continuation, and reference edges to the same two handles and validates graph invariants', () => {
     const img = makeImageNode()
     const slotItem = makeSlotItem(img.id, 0)
     const videoA = makeVideoNode({ mediaSlots: { firstFrame: [slotItem] } })
@@ -570,20 +364,11 @@ describe('collectCanvasGraphViolations & edge projection', () => {
 
     expect(collectCanvasGraphViolations([img, videoA, videoB, text], [mediaEdge, contEdge, refEdge])).toEqual([])
 
-    const projectedMedia = projectCanvasEdgeToFlowEdge(mediaEdge)
-    expect(projectedMedia.type).toBe('media')
-    expect(projectedMedia.sourceHandle).toBe(OUTPUT_HANDLE_ID)
-    expect(projectedMedia.targetHandle).toBe('firstFrame')
-
-    const projectedCont = projectCanvasEdgeToFlowEdge(contEdge)
-    expect(projectedCont.type).toBe('continuation')
-    expect(projectedCont.sourceHandle).toBe(CONTINUATION_HANDLE_ID)
-    expect(projectedCont.targetHandle).toBe('firstFrame')
-
-    const projectedRef = projectCanvasEdgeToFlowEdge(refEdge)
-    expect(projectedRef.type).toBe('reference')
-    expect(projectedRef.sourceHandle).toBe(OUTPUT_HANDLE_ID)
-    expect(projectedRef.targetHandle).toBe(REFERENCE_HANDLE_ID)
+    for (const edge of [mediaEdge, contEdge, refEdge]) {
+      expect(projectCanvasEdgeToFlowEdge(edge)).toMatchObject({
+        id: edge.id, type: edge.kind, sourceHandle: OUTPUT_HANDLE_ID, targetHandle: INPUT_HANDLE_ID, data: { edge },
+      })
+    }
 
     // Removing the media edge without removing the slot item produces a violation
     const violations = collectCanvasGraphViolations([img, videoA, videoB, text], [contEdge, refEdge])
@@ -736,348 +521,48 @@ describe('custom edge components (media / continuation / reference)', () => {
   })
 })
 
-describe('effective multi-output capacity validation and incompatible edge retention', () => {
-  it('checks effective output count for incoming and existing inputs across single-slot and total model limits', () => {
-    const taskId = newGenTaskId()
-    const multiImage = makeImageNode({
-      title: 'Two-up image',
-      mediaView: {
-        versions: [
-          { taskId: newGenTaskId(), mediaIds: [newMediaObjectId()] },
-          { taskId, mediaIds: [newMediaObjectId(), newMediaObjectId()] },
-        ],
-      },
-    })
-    const singleImage = makeImageNode({
-      title: 'Single image',
-      mediaView: {
-        versions: [{ taskId: newGenTaskId(), mediaIds: [newMediaObjectId()] }],
-      },
-    })
-    const fullModel = makeModelOption('video/multi-cap', 'video', {
-      outputKind: 'video',
-      supportsFirstFrame: true,
-      supportsLastFrame: true,
-      supportsReferenceImages: true,
-      maxReferenceImages: 3,
-      maxInputImages: 3,
-      supportsLastFrameOutput: true,
-    })
-
-    expect(effectiveNodeOutputCount(multiImage)).toBe(2)
-    expect(effectiveNodeOutputCount(singleImage)).toBe(1)
-
-    const emptyVideo = makeVideoNode({ model: 'video/multi-cap' })
-
-    // 1. Unselected 2-image source -> empty firstFrame (max 1) must be rejected before Remote
-    const rejectedFirstFrame = validateConnectionAttempt({
-      sourceId: multiImage.id,
-      targetId: emptyVideo.id,
-      sourceHandle: OUTPUT_HANDLE_ID,
-      targetHandle: 'firstFrame',
-      nodes: [multiImage, emptyVideo],
-      edges: [],
-      models: [fullModel],
-    })
-    expect(rejectedFirstFrame).toEqual({
-      valid: false,
-      reason: 'slot_limit_exceeded',
-      slot: 'firstFrame',
-      limit: 1,
-      current: 0,
-    })
-
-    // 2. Selecting one image on the same source allows connecting to firstFrame
-    const selectedMultiImage = makeImageNode({
-      id: multiImage.id,
-      title: 'Two-up image',
-      mediaView: {
-        versions: multiImage.data.nodeType === 'image_generation' ? multiImage.data.mediaView.versions : [],
-        selected: { taskId, index: 1 },
-      },
-    })
-    expect(effectiveNodeOutputCount(selectedMultiImage)).toBe(1)
-    const allowedAfterSelect = validateConnectionAttempt({
-      sourceId: selectedMultiImage.id,
-      targetId: emptyVideo.id,
-      sourceHandle: OUTPUT_HANDLE_ID,
-      targetHandle: 'firstFrame',
-      nodes: [selectedMultiImage, emptyVideo],
-      edges: [],
-      models: [fullModel],
-    })
-    expect(allowedAfterSelect).toMatchObject({
-      valid: true,
-      edge: { kind: 'media', source: selectedMultiImage.id, target: emptyVideo.id, targetSlot: 'firstFrame' },
-    })
-
-    // 3. Existing 2-image source in referenceImages + another 2-image source exceeds single-slot limit 3
-    const videoWithTwoRef = makeVideoNode({
-      model: 'video/multi-cap',
-      mediaSlots: {
-        referenceImages: [
-          { id: newSlotItemId(), order: 0, required: true, source: { type: 'node_output', nodeId: multiImage.id } },
-        ],
-      },
-    })
-    const rejectedRefSlot = validateConnectionAttempt({
-      sourceId: multiImage.id,
-      targetId: videoWithTwoRef.id,
-      sourceHandle: OUTPUT_HANDLE_ID,
-      targetHandle: 'referenceImages',
-      nodes: [multiImage, videoWithTwoRef],
-      edges: [],
-      models: [fullModel],
-    })
-    expect(rejectedRefSlot).toEqual({
-      valid: false,
-      reason: 'slot_limit_exceeded',
-      slot: 'referenceImages',
-      limit: 3,
-      current: 2,
-    })
-
-    // 4. Existing 2-image source in referenceImages + 1 firstFrame = 3 total images (at maxInputImages=3);
-    // connecting another 1-image source to empty lastFrame must be rejected by total model limit.
-    const videoAtTotalLimit = makeVideoNode({
-      model: 'video/multi-cap',
-      mediaSlots: {
-        firstFrame: [
-          { id: newSlotItemId(), order: 0, required: true, source: { type: 'node_output', nodeId: singleImage.id } },
-        ],
-        referenceImages: [
-          { id: newSlotItemId(), order: 0, required: true, source: { type: 'node_output', nodeId: multiImage.id } },
-        ],
-      },
-    })
-    const rejectedTotal = validateConnectionAttempt({
-      sourceId: singleImage.id,
-      targetId: videoAtTotalLimit.id,
-      sourceHandle: OUTPUT_HANDLE_ID,
-      targetHandle: 'lastFrame',
-      nodes: [multiImage, singleImage, videoAtTotalLimit],
-      edges: [],
-      models: [fullModel],
-    })
-    expect(rejectedTotal).toEqual({
-      valid: false,
-      reason: 'slot_limit_exceeded',
-      slot: 'lastFrame',
-      limit: 3,
-      current: 3,
-    })
-
-    // 5. Continuation also respects existing expanded image counts against maxInputImages
-    const videoWithThreeRefs = makeVideoNode({
-      model: 'video/multi-cap',
-      mediaSlots: {
-        referenceImages: [
-          { id: newSlotItemId(), order: 0, required: true, source: { type: 'node_output', nodeId: multiImage.id } },
-          { id: newSlotItemId(), order: 1, required: true, source: { type: 'node_output', nodeId: singleImage.id } },
-        ],
-      },
-    })
-    const upstreamVideo = makeVideoNode({ model: 'video/multi-cap' })
-    const rejectedContTotal = validateConnectionAttempt({
-      sourceId: upstreamVideo.id,
-      targetId: videoWithThreeRefs.id,
-      sourceHandle: CONTINUATION_HANDLE_ID,
-      targetHandle: 'firstFrame',
-      nodes: [multiImage, singleImage, upstreamVideo, videoWithThreeRefs],
-      edges: [],
-      models: [fullModel],
-    })
-    expect(rejectedContTotal).toEqual({
-      valid: false,
-      reason: 'slot_limit_exceeded',
-      slot: 'firstFrame',
-      limit: 3,
-      current: 3,
-    })
+describe('media limits', () => {
+  const taskId = newGenTaskId()
+  const versions = [{ taskId, mediaIds: [newMediaObjectId(), newMediaObjectId()] }]
+  const pair = makeImageNode({ mediaView: { versions } })
+  const single = makeImageNode()
+  const model = makeModelOption('video/both', 'video', {
+    ...bothModes.capabilities!, maxReferenceImages: 3, maxInputImages: 3,
   })
 
-  it('retains unsupported handles for existing incompatible edges while blocking new connections, and includes continuation in firstFrame count', () => {
-    const upload = makeUploadNode('image')
-    const slotItemId = newSlotItemId()
-    const video = makeVideoNode({
-      model: 'video/frames-only',
-      mediaSlots: {
-        referenceImages: [
-          { id: slotItemId, order: 0, required: true, source: { type: 'node_output', nodeId: upload.id } },
-        ],
-      },
-    })
-    const framesOnlyModel = makeModelOption('video/frames-only', 'video', {
-      outputKind: 'video',
-      supportsFirstFrame: true,
-      supportsLastFrame: true,
-      supportsReferenceImages: false,
-      maxInputImages: 2,
-      supportsLastFrameOutput: true,
-    })
+  it('asks for one image when a source with several is used as a frame', () => {
+    const target = makeVideoNode({ model: 'video/both' })
+    expect(effectiveNodeOutputCount(pair)).toBe(2)
+    expect(connect(pair, target)).toBe('select_one_output')
+    const selected = makeImageNode({ mediaView: { versions, selected: { taskId, index: 1 } } })
+    expect(effectiveNodeOutputCount(selected)).toBe(1)
+    expect(connect(selected, target)).toBe('firstFrame')
+  })
+
+  it('counts every image a connected source sends against the slot and model limits', () => {
+    const other = makeImageNode({ mediaView: { versions } })
+    const references = makeVideoNode({ model: 'video/both', mediaSlots: { referenceImages: [makeSlotItem(pair.id)] } })
+    expect(validateConnectionAttempt({ sourceId: other.id, targetId: references.id, nodes: [pair, other, references], edges: [], models: [model] }))
+      .toEqual({ valid: false, reason: 'slot_limit_exceeded', slot: 'referenceImages', limit: 3, current: 2 })
+    const mixed = makeVideoNode({ model: 'video/both', mediaSlots: {
+      firstFrame: [makeSlotItem(single.id)], referenceImages: [makeSlotItem(pair.id)],
+    } })
+    expect(validateConnectionAttempt({ sourceId: single.id, targetId: mixed.id, nodes: [pair, single, mixed], edges: [], models: [model] }))
+      .toEqual({ valid: false, reason: 'slot_limit_exceeded', slot: 'lastFrame', limit: 3, current: 3 })
+  })
+
+  it('marks edges the model cannot use and counts a continuation as the first frame', () => {
+    const slot = makeSlotItem(single.id)
+    const video = makeVideoNode({ model: 'video/frames-only', mediaSlots: { referenceImages: [slot] } })
+    const framesOnly = makeModelOption('video/frames-only', 'video', { outputKind: 'video', supportsFirstFrame: true })
     const edge: CanvasEdge = {
-      id: newEdgeId(),
-      kind: 'media',
-      source: upload.id,
-      target: video.id,
-      targetSlot: 'referenceImages',
-      targetSlotItemId: slotItemId,
+      id: newEdgeId(), kind: 'media', source: single.id, target: video.id, targetSlot: 'referenceImages', targetSlotItemId: slot.id,
     }
-
-    // Incompatible edge is detected
-    expect(isCanvasEdgeIncompatible(edge, [upload, video], [framesOnlyModel])).toBe(true)
-
-    // resolveNodeHandles keeps referenceImages handle marked unsupported so the existing edge stays mounted
-    const handles = resolveNodeHandles(video, framesOnlyModel.capabilities, [edge])
-    const refHandle = handles.find(item => item.id === 'referenceImages')
-    expect(refHandle).toMatchObject({ id: 'referenceImages', slot: 'referenceImages', unsupported: true })
-
-    // New connections to the unsupported handle are still rejected
-    const attempt = validateConnectionAttempt({
-      sourceId: upload.id,
-      targetId: video.id,
-      sourceHandle: OUTPUT_HANDLE_ID,
-      targetHandle: 'referenceImages',
-      nodes: [upload, video],
-      edges: [edge],
-      models: [framesOnlyModel],
-    })
-    expect(attempt).toEqual({
-      valid: false,
-      reason: 'slot_unsupported',
-      slot: 'referenceImages',
-    })
-
-    // Once disconnected and slot cleared, the unsupported handle disappears
-    const cleanedVideo = makeVideoNode({ id: video.id, model: 'video/frames-only', mediaSlots: {} })
-    const cleanedHandles = resolveNodeHandles(cleanedVideo, framesOnlyModel.capabilities, [])
-    expect(cleanedHandles.some(item => item.id === 'referenceImages')).toBe(false)
-
-    // Continuation occupancy is reflected in effective slot count for firstFrame
-    const shot1 = makeVideoNode({ model: 'video/frames-only' })
-    const shot2 = makeVideoNode({ model: 'video/frames-only' })
-    const contEdge: CanvasEdge = {
-      id: newEdgeId(),
-      kind: 'continuation',
-      source: shot1.id,
-      target: shot2.id,
-    }
-    expect(countNodeSlotEffectiveItems(shot2, 'firstFrame', [shot1, shot2], [contEdge])).toBe(1)
-    expect(countNodeSlotEffectiveItems(shot2, 'firstFrame', [shot1, shot2], [])).toBe(0)
-  })
-
-  it('refreshes target slot counts when connected source output selection or versions change without edge edits', () => {
-    const doc = new Y.Doc()
-    const mirror = new Mirror()
-    const sourceId = newNodeId()
-    const targetId = newNodeId()
-    const task1 = newGenTaskId()
-    const task2 = newGenTaskId()
-    const slotItemId = newSlotItemId()
-    const versions1 = [{ taskId: task1, mediaIds: [newMediaObjectId(), newMediaObjectId()] }]
-
-    const srcNode = new Y.Map<unknown>()
-    doc.getMap('nodes').set(sourceId, srcNode)
-    srcNode.set('id', sourceId)
-    srcNode.set('createdBy', 'person')
-    const srcData = new Y.Map<unknown>()
-    srcNode.set('data', srcData)
-    srcData.set('nodeType', 'image_generation')
-    srcData.set('title', 'Multi source')
-    srcData.set('prompt', new Y.Text('Two frames'))
-    srcData.set('params', {})
-    srcData.set('mediaSlots', {})
-    srcData.set('mediaView', { versions: versions1, selected: { taskId: task1, index: 0 } })
-    const srcFrame = new Y.Map<unknown>()
-    doc.getMap('nodeFrames').set(sourceId, srcFrame)
-    srcFrame.set('position', { x: 0, y: 0 })
-
-    const dstNode = new Y.Map<unknown>()
-    doc.getMap('nodes').set(targetId, dstNode)
-    dstNode.set('id', targetId)
-    dstNode.set('createdBy', 'person')
-    const dstData = new Y.Map<unknown>()
-    dstNode.set('data', dstData)
-    dstData.set('nodeType', 'video_generation')
-    dstData.set('title', 'Shot 2')
-    dstData.set('model', 'video/first-only')
-    dstData.set('prompt', new Y.Text('Target shot'))
-    dstData.set('params', {})
-    dstData.set('mediaSlots', {
-      firstFrame: [{ id: slotItemId, order: 0, required: true, source: { type: 'node_output', nodeId: sourceId } }],
-    })
-    dstData.set('mediaView', { versions: [] })
-    const dstFrame = new Y.Map<unknown>()
-    doc.getMap('nodeFrames').set(targetId, dstFrame)
-    dstFrame.set('position', { x: 360, y: 0 })
-
-    const graph = mirror.receive({ seq: 1, update: Y.encodeStateAsUpdate(doc) }, true)
-    const targetCard = graph.nodes.find(item => item.id === targetId)!
-    const registry = createDefaultNodeUiRegistry()
-    const models = [
-      makeModelOption('video/first-only', 'video', {
-        outputKind: 'video',
-        supportsFirstFrame: true,
-        supportsLastFrame: false,
-        supportsReferenceImages: false,
-        supportsLastFrameOutput: true,
-      }),
-    ]
-
-    const { container } = render(
-      <ReactFlowProvider>
-        <CanvasNodeProvider value={{ mirror, registry, urlFor: defaultMediaUrlFor, t: translate, models }}>
-          <RegisteredNodeView
-            id={targetCard.id}
-            data={targetCard.data}
-            type="video_generation"
-            selected={false}
-            dragging={false}
-            isConnectable
-            zIndex={0}
-            positionAbsoluteX={360}
-            positionAbsoluteY={0}
-            draggable
-            selectable
-            deletable={false}
-          />
-        </CanvasNodeProvider>
-      </ReactFlowProvider>,
-    )
-
-    const readFirstFrameLabel = () =>
-      container.querySelector('[data-handle-id="firstFrame"]')?.getAttribute('aria-label') ?? ''
-
-    // Initially 1 image selected on upstream source -> 1/1
-    expect(readFirstFrameLabel()).toContain('(1/1)')
-
-    // Deselect upstream output without changing edges or target node -> refreshes to 2/1
-    act(() => {
-      srcData.set('mediaView', { versions: versions1 })
-      mirror.receive({ seq: 2, update: Y.encodeStateAsUpdate(doc) })
-    })
-    expect(readFirstFrameLabel()).toContain('(2/1)')
-
-    // Re-select one image on upstream source -> refreshes back to 1/1
-    act(() => {
-      srcData.set('mediaView', { versions: versions1, selected: { taskId: task1, index: 1 } })
-      mirror.receive({ seq: 3, update: Y.encodeStateAsUpdate(doc) })
-    })
-    expect(readFirstFrameLabel()).toContain('(1/1)')
-
-    // New successful version with 3 images (no selection) -> refreshes to 3/1
-    act(() => {
-      srcData.set('mediaView', {
-        versions: [
-          ...versions1,
-          { taskId: task2, mediaIds: [newMediaObjectId(), newMediaObjectId(), newMediaObjectId()] },
-        ],
-      })
-      mirror.receive({ seq: 4, update: Y.encodeStateAsUpdate(doc) })
-    })
-    expect(readFirstFrameLabel()).toContain('(3/1)')
-
-    mirror.dispose()
-    doc.destroy()
+    expect(isCanvasEdgeIncompatible(edge, [single, video], [framesOnly])).toBe(true)
+    expect(connect(single, video, { edges: [edge], models: [framesOnly] })).toBe('firstFrame')
+    const shot = makeVideoNode()
+    const continued: CanvasEdge = { id: newEdgeId(), kind: 'continuation', source: shot.id, target: video.id }
+    expect(countNodeSlotEffectiveItems(video, 'firstFrame', [shot, video], [continued])).toBe(1)
+    expect(countNodeSlotEffectiveItems(video, 'firstFrame', [shot, video], [])).toBe(0)
   })
 })

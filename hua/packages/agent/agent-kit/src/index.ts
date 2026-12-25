@@ -23,6 +23,8 @@ export type HuaToolMetadata<Args = unknown> = {
     readonly approvalDetails: (args: Args, exec: ToolExecution) => Promise<{
       readonly target?: string
       readonly model?: string
+      /** Submitted parameters that decide the price, such as `resolution`. Shown with the estimate and kept in the audit log. */
+      readonly spec?: Readonly<Record<string, string>>
       readonly quotaSource: 'byok' | 'cloud'
       /** Complete input identity used to bind approval to the estimate. */
       readonly snapshot?: unknown

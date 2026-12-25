@@ -5,6 +5,7 @@ import { resolve } from 'node:path'
 import { createServer, type Plugin } from 'vite'
 import tsconfigPaths from 'vite-tsconfig-paths'
 import { describe, expect, it } from 'vitest'
+import { browserFixture } from './browser-fixture.client.ts'
 
 interface BrowserBox {
   readonly x: number
@@ -223,6 +224,7 @@ describe('AgentBadge Chromium visibility regression', () => {
       logLevel: 'silent',
       server: { host: '127.0.0.1', port: 0, strictPort: false, fs: { allow: [repoRoot] } },
       plugins: [
+        browserFixture('agent-badge'),
         tsconfigPaths({ projects: [resolve(repoRoot, 'tsconfig.base.json')] }),
         fixturePlugin(repoRoot),
       ],

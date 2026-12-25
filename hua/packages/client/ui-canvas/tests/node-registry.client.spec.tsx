@@ -367,16 +367,6 @@ describe('VideoGenerationCard', () => {
     expect(resolveVideoMediaId({ versions: [] })).toBeUndefined()
 
     const node = makeVideoNode()
-    const handles = videoNodeDefinition.handles(node)
-    expect(handles.filter(item => item.type === 'target' && item.slot).map(item => item.slot)).toEqual([
-      'firstFrame',
-      'lastFrame',
-      'referenceImages',
-      'referenceVideos',
-      'referenceAudios',
-    ])
-    expect(handles.some(item => item.type === 'target' && item.id === 'reference' && item.edgeKind === 'reference')).toBe(true)
-    expect(handles.some(item => item.type === 'source' && item.id === 'output')).toBe(true)
-    expect(handles.some(item => item.type === 'source' && item.id === 'continuation' && item.edgeKind === 'continuation')).toBe(true)
+    expect(videoNodeDefinition.handles(node).map(item => item.id)).toEqual(['input', 'output'])
   })
 })

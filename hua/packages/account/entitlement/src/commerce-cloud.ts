@@ -1,9 +1,11 @@
 /** 真实的 Host 交易实现：商品、订单、应用内扫码复核与账务流水（CLD-CLIENT §3.2）。 */
 import { AccountError, CloudHttpError, readCloudHttpError, type AccountBinding, type CloudAccess, type CloudOperation } from '@hua/account'
 import {
+  CloudPriceEstimateRequestSchema,
   OrderIdSchema,
   OrderIntentSchema,
   OrderQuerySchema,
+  parseCloudPriceEstimateFromWire,
   parseMembershipAndPlansFromWire,
   parseMembershipFromWire,
   parseOrderCheckoutFromWire,
@@ -13,6 +15,8 @@ import {
   parseTransactionPageFromWire,
   PlanQuerySchema,
   UsageQuerySchema,
+  type CloudPriceEstimate,
+  type CloudPriceEstimateRequest,
   type MembershipAndPlans,
   type MembershipView,
   type OrderCheckout,
@@ -266,6 +270,28 @@ export class CloudCommerce {
       ...(parsed.type === undefined ? {} : { type: parsed.type }),
     }, active)
     return decode(() => parseTransactionPageFromWire(response.body))
+  }
+
+  /** 按实际用量与规格免费询价。响应须与请求的用量和规格一致，否则视为协议错误。 */
+  async estimate(input: CloudPriceEstimateRequest, signal: AbortSignal): Promise<CloudPriceEstimate> {
+    const active = this.active(signal)
+    const request = CloudPriceEstimateRequestSchema.parse(input)
+    const binding = this.requireBinding()
+    const response = await this.call(binding, {
+      name: 'estimatePricing',
+      body: {
+        model: request.model, task_kind: request.taskKind, usage: request.usage,
+        ...(request.spec && { spec: request.spec }),
+      },
+    }, active)
+    const estimate = decode(() => parseCloudPriceEstimateFromWire(response.body))
+    const requested = new Map(request.usage.map(item => [item.metric, item.quantity]))
+    // 对话询价会按缓存输入拆分用量，只有媒体的用量必须逐项相同。
+    const sameUsage = request.taskKind === 'llm' || (estimate.items.length === requested.size
+      && estimate.items.every(item => requested.get(item.metric) === item.quantity))
+    const sameSpec = Object.entries(estimate.spec ?? {}).every(([param, value]) => request.spec?.[param] === value)
+    if (!sameUsage || !sameSpec) throw invalidResponse()
+    return estimate
   }
 
   private active(signal: AbortSignal): AbortSignal {

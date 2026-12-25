@@ -38,6 +38,8 @@ import { CanvasEdgeProvider, ConnectionPreview, canvasEdgeTypes } from './canvas
 import {
   downstreamEdge,
   isCanvasEdgeIncompatible,
+  layoutNodeHandles,
+  resolveNodeHandles,
   validateConnectionAttempt,
   type CanvasFlowEdge,
   type ConnectionRejectionReason,
@@ -67,6 +69,7 @@ import {
   projectGroupedGraph,
   type GroupLayoutMetrics,
 } from './group-layout.ts'
+import type { VideoInputChange, VideoInputMode } from '../video-input.ts'
 import { isRunnableGroupMember } from './group-node.tsx'
 import { isSectionNode } from '../sections.ts'
 import {
@@ -121,9 +124,10 @@ export interface CanvasGenerationBridge {
   groupNodes?(canvasId: CanvasId, nodeIds: readonly NodeId[], kind: CanvasGroupKind): Promise<number>
   ungroupNode?(canvasId: CanvasId, groupId: NodeId): Promise<number>
   connectEdge?(canvasId: CanvasId, edge: EdgeInit): Promise<number>
+  changeVideoInput?(canvasId: CanvasId, nodeId: NodeId, change: VideoInputChange): Promise<number>
   disconnectEdge?(canvasId: CanvasId, edgeId: EdgeId): Promise<number>
   runNode(canvasId: CanvasId, nodeId: NodeId): Promise<CanvasFlowRunHandle>
-  runDownstream?(canvasId: CanvasId, nodeId: NodeId): Promise<CanvasFlowRunHandle>
+  runDownstream?(canvasId: CanvasId, nodeId: NodeId, until?: NodeId): Promise<CanvasFlowRunHandle>
   runGroup?(canvasId: CanvasId, groupId: NodeId, memberIds?: readonly NodeId[]): Promise<CanvasFlowRunHandle>
   retryNodeDownload?(canvasId: CanvasId, nodeId: NodeId, runId?: string): Promise<CanvasFlowRunHandle>
   retryNodeSave?(canvasId: CanvasId, nodeId: NodeId, runId?: string): Promise<CanvasNodeRunStateUpdate>
@@ -236,7 +240,6 @@ export type CanvasAddMenuKind = (typeof CANVAS_ADD_MENU_KINDS)[number]
 interface ConnectionDrop {
   line: Pick<React.ComponentProps<typeof ConnectionPreview>, 'fromX' | 'fromY' | 'fromPosition' | 'toX' | 'toY'>
   sourceId: string
-  sourceHandle: string | null
   previewId: NodeId
 }
 
@@ -340,18 +343,20 @@ function formatConnectionRejection(
       return t('connectionGroupUnsupported')
     case 'source_not_ready':
       return t('connectionSourceNotReady')
-    case 'slot_unsupported':
-      return result.slot
-        ? `${slotTitleForRejection(result.slot, t)}: ${t('connectionSlotUnsupported')}`
-        : t('connectionSlotUnsupported')
     case 'slot_limit_exceeded': {
       const limitText = result.limit !== undefined ? ` (${result.limit})` : ''
       return result.slot
         ? `${slotTitleForRejection(result.slot, t)}: ${t('connectionSlotLimit')}${limitText}`
         : `${t('connectionSlotLimit')}${limitText}`
     }
-    case 'continuation_already_connected':
-      return t('connectionContinuationLimit')
+    case 'frames_full':
+      return t('connectionFramesFull')
+    case 'first_frame_taken':
+      return t('connectionFirstFrameTaken')
+    case 'select_one_output':
+      return t('connectionSelectOutput')
+    case 'cycle':
+      return t('connectionCycle')
     case 'duplicate_edge':
       return t('connectionDuplicate')
     case 'missing_node':
@@ -448,7 +453,7 @@ export function Surface({
   const refreshModelsRef = useRef<() => void>(() => {})
   const handleRetryRunStateSync = useCallback(() => { reconnectRuns.current() }, [])
   const handleRefreshModels = useCallback(() => { refreshModelsRef.current() }, [])
-  const [draft, setDraft] = useState('')
+  const [videoModes, setVideoModes] = useState<ReadonlyMap<NodeId, VideoInputMode>>(() => new Map())
   const [saving, setSaving] = useState(false)
   const [initial, setInitial] = useState({ x: 24, y: 80, zoom: 1 })
   const [small, setSmall] = useState(false)
@@ -475,6 +480,8 @@ export function Surface({
   const [connectionHint, setConnectionHint] = useState<{
     readonly reason: ConnectionRejectionReason
     readonly message: string
+    /** Offered when the target already opens on another image or shot. */
+    readonly replace?: { readonly source: NodeId; readonly target: NodeId }
   } | null>(null)
   const flow = useRef<ReactFlowInstance<Card, CanvasFlowEdge> | null>(null)
   const [ready, setReady] = useState(false)
@@ -502,7 +509,13 @@ export function Surface({
     setSavedMedia(new Set())
     setCollapsedGroupIds(new Set())
     setGroupLayoutMetrics(new Map())
-    const nextMirror = new Mirror(type => registry.get(type)?.defaultSize)
+    const nextMirror = new Mirror(
+      type => registry.get(type)?.defaultSize,
+      node => {
+        const definition = registry.get(node.data.nodeType)
+        return definition ? definition.handles(node) : resolveNodeHandles(node)
+      },
+    )
     setMirror(nextMirror)
     let current: AbortController | undefined
     const clearHighlightTimer = () => {
@@ -1003,7 +1016,6 @@ export function Surface({
       if (!result.ok) throw new Error(result.error.message)
       if (activeCanvasRef.current !== canvasId || typeof operation === 'string') return true
       if (operation.op === 'remove_nodes' && typeof result.value === 'number') setRemovalSeq(result.value)
-      if (operation.op === 'add') setDraft('')
       if (typeof result.value === 'object') {
         setPendingSelection(result.value)
         if (operation.op === 'add_image' || operation.op === 'add_node') setAddition(result.value)
@@ -1021,7 +1033,31 @@ export function Surface({
   const changes = useCallback((items: NodeChange<Card>[]) => {
     const prevNodes = projectedNodesRef.current
     const applied = applyNodeChanges(items, [...prevNodes])
-    const { nodes: withDraggedGroups, movedPositions } = applyGroupDragChanges(prevNodes, applied, items)
+    const resizedIds = new Set<string>()
+    for (const item of items) {
+      if (item.type === 'dimensions' && item.dimensions) resizedIds.add(item.id)
+    }
+    const withMeasuredHandles = resizedIds.size
+      ? applied.map(card => {
+        const measured = card.measured
+        if (!resizedIds.has(card.id) || !card.handles?.length || !measured?.width || !measured.height) {
+          return card
+        }
+        return {
+          ...card,
+          handles: layoutNodeHandles(
+            card.handles.map(handle => ({
+              id: handle.id ?? '',
+              type: handle.type,
+              position: handle.position,
+            })),
+            measured.width,
+            measured.height,
+          ),
+        }
+      })
+      : applied
+    const { nodes: withDraggedGroups, movedPositions } = applyGroupDragChanges(prevNodes, withMeasuredHandles, items)
     setGraph(old => (old ? { ...old, nodes: withDraggedGroups } : old))
     if (movedPositions.length) void edit({ op: 'move', positions: movedPositions })
   }, [edit])
@@ -1118,7 +1154,7 @@ export function Surface({
         return generation.runNode(canvasId, nodeId)
       },
       ...(generation.runDownstream ? {
-        runDownstream: async ({ nodeId }) => {
+        runDownstream: async ({ nodeId, until }) => {
           if (!generation.runDownstream) throw new Error('HUA_FLOW_UNAVAILABLE')
           if (activeCanvasRef.current !== canvasId) {
             throw new Error('HUA_CANVAS_UNMOUNTED')
@@ -1151,7 +1187,7 @@ export function Surface({
           if (activeCanvasRef.current !== canvasId) {
             throw new Error('HUA_CANVAS_UNMOUNTED')
           }
-          return generation.runDownstream(canvasId, nodeId)
+          return until ? generation.runDownstream(canvasId, nodeId, until) : generation.runDownstream(canvasId, nodeId)
         },
       } : {}),
       ...(generation.runGroup ? {
@@ -1354,51 +1390,54 @@ export function Surface({
     }
   }, [canvasId, generation, onDisconnectEdge, saving])
 
-  const evaluateConnection = useCallback((connection: {
-    readonly source: string | null | undefined
-    readonly target: string | null | undefined
-    readonly sourceHandle?: string | null | undefined
-    readonly targetHandle?: string | null | undefined
-  }) => {
-    const nodes = mirror ? mirror.listNodes().map(node => pendingEdits.mergeNode(node) ?? node) : []
-    const edges = mirror ? mirror.listEdges() : []
-    return validateConnectionAttempt({
-      sourceId: connection.source,
-      targetId: connection.target,
-      sourceHandle: connection.sourceHandle,
-      targetHandle: connection.targetHandle,
-      nodes,
-      edges,
-      models: resolvedModels,
-    })
-  }, [mirror, pendingEdits, resolvedModels])
-
-  const showConnectionRejection = useCallback((result: Extract<ConnectionValidationResult, { valid: false }>) => {
-    const message = formatConnectionRejection(result, t)
-    setConnectionHint(prev => (prev && prev.reason === result.reason && prev.message === message
-      ? prev
-      : { reason: result.reason, message }))
-  }, [t])
-
-  const isValidConnection = useCallback<IsValidConnection<CanvasFlowEdge>>(connection => {
-    const result = evaluateConnection(connection)
-    if (!result.valid) {
-      showConnectionRejection(result)
-      return false
+  const changeVideoInput = useCallback(async (nodeId: NodeId, change: VideoInputChange) => {
+    if (!generation?.changeVideoInput) return
+    setSaving(true)
+    setFailed(false)
+    try {
+      // The Host computes the change from the saved slots.
+      await pendingEdits.flush(nodeId)
+      await generation.changeVideoInput(canvasId, nodeId, change)
+      setConnectionHint(null)
+    } finally {
+      setSaving(false)
     }
-    setConnectionHint(null)
-    return true
-  }, [evaluateConnection, showConnectionRejection])
+  }, [canvasId, generation, pendingEdits])
+
+  const evaluateConnection = useCallback((source: string, target: string) => {
+    const nodes = mirror ? mirror.listNodes().map(node => pendingEdits.mergeNode(node) ?? node) : []
+    const targetId = nodes.find(node => node.id === target)?.id
+    return validateConnectionAttempt({
+      sourceId: source,
+      targetId: target,
+      nodes,
+      edges: mirror ? mirror.listEdges() : [],
+      models: resolvedModels,
+      preferredMode: targetId && videoModes.get(targetId),
+    })
+  }, [mirror, pendingEdits, resolvedModels, videoModes])
+
+  const isValidConnection = useCallback<IsValidConnection<CanvasFlowEdge>>(
+    connection => evaluateConnection(connection.source, connection.target).valid,
+    [evaluateConnection],
+  )
 
   const handleConnectStart = useCallback(() => {
     setConnectionHint(null)
   }, [])
 
-  const handleConnect = useCallback((connection: Connection) => {
+  const connectNodes = useCallback((source: string, target: string) => {
     if (saving || (!onConnectEdge && !generation?.connectEdge)) return
-    const result = evaluateConnection(connection)
+    const result = evaluateConnection(source, target)
     if (!result.valid) {
-      showConnectionRejection(result)
+      const replace = result.reason === 'first_frame_taken' && generation?.changeVideoInput
+        ? { source: mirror?.getNode(source)?.id, target: mirror?.getNode(target)?.id }
+        : undefined
+      setConnectionHint({
+        reason: result.reason,
+        message: formatConnectionRejection(result, t),
+        ...(replace?.source && replace.target ? { replace: { source: replace.source, target: replace.target } } : {}),
+      })
       return
     }
     setConnectionHint(null)
@@ -1417,7 +1456,11 @@ export function Surface({
         setSaving(false)
       }
     })()
-  }, [canvasId, evaluateConnection, generation, onConnectEdge, saving, showConnectionRejection])
+  }, [canvasId, evaluateConnection, generation, mirror, onConnectEdge, saving, t])
+
+  const handleConnect = useCallback((connection: Connection) => {
+    connectNodes(connection.source, connection.target)
+  }, [connectNodes])
 
   const handleEdgesChange = useCallback((items: EdgeChange<CanvasFlowEdge>[]) => {
     const removedIds: EdgeId[] = []
@@ -1489,6 +1532,10 @@ export function Surface({
     }
   }, [canvasId, generation, onUngroupNode, saving])
 
+  const locateNode = useCallback((id: NodeId) => {
+    selectNodes(new Set([id]))
+    void flow.current?.fitView({ nodes: [{ id }], padding: 0.3, maxZoom: 1, duration: REVEAL_DURATION_MS })
+  }, [selectNodes])
   const nodeContext = useMemo(
     () => (mirror ? {
       mirror,
@@ -1512,13 +1559,14 @@ export function Surface({
       onGroupLayoutChange: handleGroupLayoutChange,
       focusedSectionNodeId: activeFocusedSectionId,
       onEnterSectionFocus: (sectionId: NodeId) => { handleEnterSectionFocus(sectionId) },
+      onLocateNode: locateNode,
       ...(hasUngroupAction ? { onUngroup: (groupId: NodeId) => { void handleUngroup(groupId) } } : {}),
       ...(locateConversation ? { onLocateConversation: locateConversation } : {}),
       ...(actions.openMedia ? { onOpenMedia: actions.openMedia } : {}),
       ...(documents ? { documents } : {}),
       canvasId,
     } : null),
-    [mirror, registry, urlFor, t, resolvedModels, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, bridgeValidateParams, highlightStore, collapsedGroupIds, toggleGroupCollapse, handleGroupLayoutChange, activeFocusedSectionId, handleEnterSectionFocus, hasUngroupAction, handleUngroup, locateConversation, actions.openMedia, documents, canvasId],
+    [mirror, registry, urlFor, t, resolvedModels, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, bridgeValidateParams, highlightStore, collapsedGroupIds, toggleGroupCollapse, handleGroupLayoutChange, activeFocusedSectionId, handleEnterSectionFocus, locateNode, hasUngroupAction, handleUngroup, locateConversation, actions.openMedia, documents, canvasId],
   )
   const selectedNodes = useMemo(
     () => (projectedGraph?.nodes ?? []).filter(node => node.selected && !node.hidden),
@@ -1536,6 +1584,12 @@ export function Surface({
   const selectedNode = useSyncExternalStore(subscribeSelectedNode, getSelectedNode, getSelectedNode)
   const SelectedComposer = selectedNode ? registry.get(selectedNode.data.nodeType)?.composer : undefined
   const selectedNodeId = selectedNode?.id
+  const changeSelectedVideoInput = useCallback(async (change: VideoInputChange) => {
+    if (selectedNodeId) await changeVideoInput(selectedNodeId, change)
+  }, [changeVideoInput, selectedNodeId])
+  const preferVideoMode = useCallback((mode: VideoInputMode) => {
+    if (selectedNodeId) setVideoModes(current => new Map(current).set(selectedNodeId, mode))
+  }, [selectedNodeId])
   const subscribeSelectedRuntime = useCallback(
     (listener: () => void) => (selectedNodeId ? effectiveSubscribeRuntime(selectedNodeId, listener) : noopSubscribe()),
     [effectiveSubscribeRuntime, selectedNodeId],
@@ -1947,7 +2001,7 @@ export function Surface({
     if (!mirror || (kind !== 'image_generation' && kind !== 'video_generation')) return
     const model = kind === 'image_generation' ? imageModel : videoModel
     return downstreamEdge({
-      sourceId: drop.sourceId, sourceHandle: drop.sourceHandle,
+      sourceId: drop.sourceId,
       nodes: mirror.listNodes().map(node => pendingEdits.mergeNode(node) ?? node),
       edges: mirror.listEdges(), models: resolvedModels,
     }, {
@@ -1963,20 +2017,29 @@ export function Surface({
     window.clearTimeout(dropTimer.current)
   }, [canvasId])
   const handleConnectEnd = useCallback<OnConnectEnd>((event, state) => {
-    if (disabled || !state.from || !state.fromPosition || !state.fromNode || state.fromHandle?.type !== 'source' || state.toNode || state.isValid) return
+    if (disabled || !state.from || !state.fromPosition || !state.fromNode || !state.fromHandle || state.isValid) return
     const client = 'changedTouches' in event ? event.changedTouches[0] : event
     const rect = area.current?.getBoundingClientRect()
     if (!client || !rect) return
     const { clientX, clientY } = client
     const hit = document.elementFromPoint(clientX, clientY)
-    if (!area.current?.contains(hit) || !isEmptyPaneTarget(hit)) return
+    if (!hit || !area.current?.contains(hit)) return
+    // A release anywhere on a node connects to it. React Flow itself only accepts a handle.
+    const over = hit.closest<HTMLElement>('.react-flow__node')?.dataset.id ?? state.toNode?.id
+    if (over) {
+      if (over === state.fromNode.id || isSectionNode(mirror?.getNode(over))) return
+      if (state.fromHandle.type === 'source') connectNodes(state.fromNode.id, over)
+      else connectNodes(over, state.fromNode.id)
+      return
+    }
+    if (state.fromHandle.type !== 'source' || !isEmptyPaneTarget(hit)) return
     const point = flowPoint(clientX, clientY)
     if (!point) return
     const line = {
       fromX: state.from.x, fromY: state.from.y, fromPosition: state.fromPosition,
       toX: point.x, toY: point.y,
     }
-    const drop = { line, sourceId: state.fromNode.id, sourceHandle: state.fromHandle.id ?? null, previewId: newNodeId() }
+    const drop = { line, sourceId: state.fromNode.id, previewId: newNodeId() }
     if (!CANVAS_ADD_MENU_KINDS.some(kind => edgeForDrop(drop, kind))) return
     const layout = addMenuLayout({ x: clientX - rect.left, y: clientY - rect.top }, rect)
     const anchorY = clientY - rect.top
@@ -1992,7 +2055,7 @@ export function Surface({
         toolbar: false, drop,
       })
     }, 0)
-  }, [disabled, edgeForDrop, flowPoint])
+  }, [connectNodes, disabled, edgeForDrop, flowPoint, mirror])
   const createFromMenu = (kind: CanvasAddMenuKind, point: NonNullable<typeof addMenu>) => {
     if (disabled) return
     if (kind === 'local_upload' || kind === 'audio') {
@@ -2433,6 +2496,10 @@ export function Surface({
         data-rejection-reason={connectionHint.reason}
       >
         <span>{connectionHint.message}</span>
+        {connectionHint.replace && <button type="button" data-action="use-continuation" disabled={disabled} onClick={() => {
+          const { source, target } = connectionHint.replace ?? {}
+          if (source && target) void changeVideoInput(target, { kind: 'continue', source }).catch(() => { setFailed(true) })
+        }}>{t('useContinuation')}</button>}
         <button type="button" onClick={() => { setConnectionHint(null) }}>{t('close')}</button>
       </div>
     )}
@@ -2464,6 +2531,9 @@ export function Surface({
         edges={mirror?.listEdges()}
         assets={loadAssets}
         disconnect={hasDisconnectAction ? handleDisconnectEdge : undefined}
+        onChangeVideoInput={generation?.changeVideoInput ? changeSelectedVideoInput : undefined}
+        preferredVideoMode={videoModes.get(selectedNode.id)}
+        onPreferVideoMode={preferVideoMode}
         disabled={disabled}
         sendToAgent={actions.referenceNodes && !referencing ? sendSelection : undefined}
         urlFor={urlFor}
@@ -2505,17 +2575,7 @@ export function Surface({
       <span aria-hidden="true" className={css.breadcrumbChevron}>›</span>
       <strong className={css.breadcrumbCurrent}>{focused.data.title}</strong>
     </div>}
-    <form className={css.entry} onSubmit={event => {
-      event.preventDefault()
-      if (!disabled && draft.trim()) {
-        void edit({
-          op: 'add',
-          text: draft,
-          title: t('title'),
-          ...(activeFocusedSectionId ? { sectionId: activeFocusedSectionId } : {}),
-        })
-      }
-    }}>
+    <div className={css.entry}>
       <span className={css.saveStatus} data-sync={syncStatus}>{t(syncStatus)}</span>
       {addition && <button type="button" disabled={disabled} onClick={() => {
         void edit({ op: 'undo_add_image', seq: addition.seq })
@@ -2539,9 +2599,7 @@ export function Surface({
           }
         }}>{t('preview')}</button>
       </>}
-      <input aria-label={t('input')} placeholder={t('input')} disabled={saving} value={draft} onChange={event => { setDraft(event.currentTarget.value) }} />
-      <button disabled={disabled || !draft.trim()}>{t('add')}</button>
-    </form>
+    </div>
     {offline ? <div className={css.notice} role="alert">{t('offline')} <button onClick={() => { reconnect.current() }}>{t('retry')}</button></div>
       : runStateSync === 'failed' ? <div className={css.notice} role="alert" data-testid="run-state-sync-error">{t('runStateSyncFailed')} <button type="button" data-testid="run-state-sync-retry" onClick={handleRetryRunStateSync}>{t('retrySync')}</button></div>
       : mediaImport.state === 'uploading' ? <div className={css.notice} role="status">{t('importingMedia')}</div>

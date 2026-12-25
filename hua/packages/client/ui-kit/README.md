@@ -1,0 +1,87 @@
+# @hua/ui-kit
+
+Hua 客户端共用的弹窗和表单组件。新弹窗、新表单都用这里的组件，不再手写遮罩、`role="dialog"` 或原生 `<select>`；`hua/scripts/verify-dialog-controls.ts` 会在 CI 中拒绝新增。
+
+尺寸、间距和行为以 mina 的 `packages/ui` 为准（控件高 32px、圆角 6px、弹窗内边距 20px、正文 14px、提示 12px）。底层是基线 `ui-primitives` 的 `Modal`、`Menu` 和 `Button`；颜色只用 `--dsw-alias-*`，明暗主题自动跟随。
+
+## 接入
+
+1. `package.json`：`dependencies` 加 `"@hua/ui-kit": "workspace:~"`，`dsh.client.external` 加 `"@hua/ui-kit/client"`。
+2. `tsconfig` 的 `references` 加 `{ "path": "../ui-kit" }`，然后运行 `pnpm install`。
+3. 文案展开到自己的字典中，这样包内的 `t` 可以直接传给组件：
+
+```ts
+import { kitEn, kitZh } from '@hua/ui-kit/client'
+
+export const en = { ...kitEn, createTitle: 'New asset' } as const
+export const zh: Record<keyof typeof en, string> = { ...kitZh, createTitle: '新建资产' }
+```
+
+## 表单弹窗
+
+```tsx
+const submit = useCallback(() => {
+  if (!name.trim()) setNameError(t('nameRequired'))
+  else mutation.mutate({ name, kind })
+}, [kind, mutation, name, t])
+
+{open ? (
+  <FormDialog
+    busy={mutation.isPending}
+    dirty={name !== ''}
+    error={mutation.error ? t('saveFailed') : undefined}
+    onClose={close}
+    onSubmit={submit}
+    submitLabel={t('create')}
+    t={t}
+    title={t('createTitle')}
+  >
+    <Field error={nameError} label={t('name')}>
+      <TextInput data-modal-autofocus="" onChange={changeName} value={name} />
+    </Field>
+    <Field hint={t('kindHint')} label={t('kind')}>
+      <Select onChange={setKind} options={kinds} value={kind} />
+    </Field>
+  </FormDialog>
+) : null}
+```
+
+传给组件的回调用 `useCallback`（lint 会检查）。
+
+- **打开与关闭**：挂载即打开，卸载即关闭，焦点回到打开它的控件。
+- **`dirty`**：有未保存内容时传 `true`。点遮罩、按 Esc 或点关闭按钮会先询问是否放弃；点「取消」直接关闭。询问时继续输入，视为继续编辑。
+- **`busy`**：提交按钮显示进度，不能重复提交，弹窗也不能关闭。按钮文字不用改成「保存中」。
+- **错误**：能对应到字段的错误传给 `Field` 的 `error`，提交后第一个出错字段获得焦点；其余错误传给弹窗的 `error`。不要因为必填项为空而禁用提交按钮，否则用户看不到原因。
+- **初始焦点**：给控件加 `data-modal-autofocus=""`。不要用 React 的 `autoFocus`，它会让关闭后的焦点丢失。不指定时聚焦第一个控件。
+- **嵌套**：确认弹窗与原弹窗并列渲染，不放进它的 `children`。
+
+## 组件
+
+| 组件 | 用途 |
+| --- | --- |
+| `Dialog` | 弹窗框架：标题、说明、滚动内容、底部操作栏。`size` 为 `sm`（384px）、`md`（600px）、`lg`（880px）；高度不超过窗口，底部始终可见 |
+| `FormDialog` | 带「取消」和提交按钮的弹窗；`secondary` 可把「取消」换成「上一步」 |
+| `ConfirmDeleteDialog` | 删除前确认，初始焦点在「取消」 |
+| `Field` | 标签、提示、错误；只包一个控件。`errorAction` 在错误旁放一个解决问题的按钮 |
+| `TextInput`、`TextArea`、`SecretInput` | 单行、多行、密钥输入，接受原生属性；多行输入高度固定，长文本在框内滚动 |
+| `Select` | 下拉。不在 `Field` 中时传 `aria-label` |
+| `RadioCards` | 单选卡片。带说明的选项用默认的竖排，两三个短选项用 `layout="row"` |
+| `AdvancedSettings` | 折叠的高级设置，收起时保留输入；其中有字段出错时传 `invalid` 自动展开，错误清除后不会自动收起 |
+| `Steps` | 步骤条，传给弹窗的 `banner` |
+| `Notice` | 弹窗内的提示或错误，可带一个按钮 |
+| `Button` | 32px 按钮：`primary`、`outline`（默认）、`ghost`、`danger`；`busy` 显示进度 |
+
+自定义控件可用 `useField()` 取得所在 `Field` 的 id 和错误状态。
+
+## 测试
+
+`Select` 是按钮加菜单，不是原生下拉，测试中先点按钮再点选项：
+
+```ts
+fireEvent.click(screen.getByLabelText('类型'))
+fireEvent.click(screen.getByRole('menuitem', { name: '剧本' }))
+```
+
+## 已知限制
+
+`Select` 不支持输入文字跳到选项；选项很多、需要搜索时直接用基线 `Menu` 的 `search`。

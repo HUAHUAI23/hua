@@ -72,7 +72,12 @@ const ZH_DICT: Record<string, string> = {
   unknownConfirmTitle: '确认重试',
   unknownConfirmBody: '厂商可能已接受任务，确认后才会重试。再次运行可能产生重复费用。',
   unknownConfirmAction: '确认并重试',
-  continuedFrom: '接续自',
+  continuationOf: '接 {node}',
+  continuationWaiting: '等 {node}',
+  continuationWaitingHint: '{node} 正在生成，这条视频从它的尾帧接着拍',
+  continuationRunTogether: '连同 {node} 一起生成',
+  continuationNoSource: '{node} 还没有视频，这一镜要从它的尾帧接着拍',
+  continuationStale: '{node} 已换了版本，这条视频接的还是旧版本的尾帧',
   continuationTailFrame: '上游尾帧',
   continuationWaitingUpstream: '等待上游生成尾帧',
   continuationTailFrameUnavailable: '尾帧预览不可用',
@@ -107,7 +112,8 @@ const ZH_DICT: Record<string, string> = {
   noConnection: '没有可用的模型连接。',
 }
 
-const t = ((key: string) => ZH_DICT[key] ?? key) as CanvasTranslate
+const t = ((key: string, params: Record<string, string> = {}) => (ZH_DICT[key] ?? key)
+  .replace(/\{(\w+)\}/g, (match, name: string) => params[name] ?? match)) as CanvasTranslate
 
 function makeVideoNode(options: {
   id?: NodeId
@@ -388,9 +394,9 @@ describe('VideoGenerationCard continuation tail-frame preview', () => {
     const preview = screen.getByTestId('video-continuation-preview')
     expect(preview.getAttribute('data-continuation-source')).toBe(upstream.id)
     expect(preview.getAttribute('data-continuation-state')).toBe('ready')
-    expect(screen.getByTestId('video-continuation-label').textContent).toBe('接续自 镜头 1：雨夜开场')
+    expect(screen.getByTestId('video-continuation-label').textContent).toBe('接 镜头 1：雨夜开场')
 
-    const thumb = screen.getByAltText('接续自 镜头 1：雨夜开场') as HTMLImageElement
+    const thumb = screen.getByAltText('接 镜头 1：雨夜开场') as HTMLImageElement
     expect(thumb.getAttribute('src')).toBe(`/hua/media/${m1}?v=tail_frame`)
 
     fireEvent.click(thumb.closest('button')!)
@@ -398,7 +404,7 @@ describe('VideoGenerationCard continuation tail-frame preview', () => {
       items: [{
         mediaId: m1,
         kind: 'image',
-        title: '接续自 镜头 1：雨夜开场',
+        title: '接 镜头 1：雨夜开场',
         src: `/hua/media/${m1}?v=tail_frame`,
       }],
       index: 0,
@@ -418,8 +424,8 @@ describe('VideoGenerationCard continuation tail-frame preview', () => {
       mirror.receive({ seq: 2, update: Y.encodeStateAsUpdate(doc) })
     })
 
-    expect(screen.getByTestId('video-continuation-label').textContent).toBe('接续自 镜头 1：雨夜长镜头')
-    const updatedThumb = screen.getByAltText('接续自 镜头 1：雨夜长镜头') as HTMLImageElement
+    expect(screen.getByTestId('video-continuation-label').textContent).toBe('接 镜头 1：雨夜长镜头')
+    const updatedThumb = screen.getByAltText('接 镜头 1：雨夜长镜头') as HTMLImageElement
     expect(updatedThumb.getAttribute('src')).toBe(`/hua/media/${m2}?v=tail_frame`)
   })
 
@@ -452,10 +458,42 @@ describe('VideoGenerationCard continuation tail-frame preview', () => {
         continuationPreview={{ edgeId, sourceNodeId: sourceId, sourceTitle: '镜头 1', mediaId: m1 }}
       />,
     )
-    const img = screen.getByAltText('接续自 镜头 1')
+    const img = screen.getByAltText('接 镜头 1')
     fireEvent.error(img)
     expect(screen.getByTestId('video-continuation-preview').getAttribute('data-continuation-state')).toBe('error')
     expect(screen.getByTestId('video-continuation-hint').textContent).toBe('尾帧预览不可用')
+  })
+})
+
+describe('VideoGenerationCard continuation actions', () => {
+  const node = makeVideoNode({ title: '镜头 2' })
+  const model: GenerationModelOption = {
+    key: 'seedance-2.0-mini' as ModelKey, kind: 'video', displayName: 'Seedance 2.0 Mini', ui: { defaults: {}, fields: [] }, hasConnection: true,
+  }
+  const sourceNodeId = newNodeId()
+  const card = (props: Partial<Parameters<typeof VideoGenerationCard>[0]>) => <VideoGenerationCard id={node.id} node={node}
+    selected={false} urlFor={defaultMediaUrlFor} t={t} models={[model]}
+    continuationPreview={{ edgeId: newEdgeId(), sourceNodeId, sourceTitle: '镜头 1' }} {...props} />
+
+  it('runs a source without a video together with this one', async () => {
+    const start = newNodeId()
+    const runDownstream = vi.fn().mockResolvedValue({ id: 'run' })
+    const run = vi.fn()
+    const flows: CanvasFlowActions = { run, cancel: vi.fn(), runDownstream }
+    render(card({ flows, continuationStart: start }))
+    const button = screen.getByRole('button', { name: '连同 镜头 1 一起生成' })
+    expect(button.title).toBe('镜头 1 还没有视频，这一镜要从它的尾帧接着拍')
+    fireEvent.click(button)
+    await waitFor(() => { expect(runDownstream).toHaveBeenCalledWith({ nodeId: start, until: node.id }) })
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it('names the source it waits for and locates it', () => {
+    const onLocateNode = vi.fn()
+    render(card({ continuationBusy: true, continuationStart: sourceNodeId, onLocateNode }))
+    expect(screen.queryByTestId('video-continuation-run-together')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '等 镜头 1' }))
+    expect(onLocateNode).toHaveBeenCalledWith(sourceNodeId)
   })
 })
 
@@ -644,7 +682,7 @@ describe('NodeRunOverlay stale badge, clearing, and one-click rerun actions', ()
     await waitFor(() => {
       expect(screen.getByTestId('node-stale-badge').textContent).toContain('已过期')
     })
-    expect(screen.getByTestId('node-stale-reason').textContent).toBe('上游版本已更新')
+    expect(screen.getByTestId('node-stale-reason').textContent).toBe('镜头 1 已换了版本，这条视频接的还是旧版本的尾帧')
     expect(yjsWrites).not.toHaveBeenCalled()
 
     // Trigger downstream rerun on shot2 (which continues into shot3).

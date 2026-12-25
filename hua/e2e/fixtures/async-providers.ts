@@ -42,6 +42,8 @@ export interface AsyncProviderReplayOptions {
   readonly videoPollsBeforeSuccess?: number
   /** Return the first shot at an ordinary file size, needed to check seeking (see `loadLargeShotMp4`). */
   readonly largeVideo?: boolean
+  /** Sample clip of each video task in submission order; later tasks return clip 1. Defaults to `[1, 2]`. */
+  readonly videoClips?: readonly (1 | 2)[]
   /** Logical HTTPS origin exposed to callers (mapped to local loopback by `transport`). */
   readonly logicalOrigin?: string
 }
@@ -191,7 +193,8 @@ export async function startAsyncProviderReplay(
       if (method === 'GET' && url.pathname.startsWith(OUTPUTS_PREFIX)) {
         const fileName = url.pathname.slice(OUTPUTS_PREFIX.length)
         if (fileName.endsWith('.mp4')) {
-          serveMp4(request, response, fileName === 'cgt-e2e-002.mp4' ? secondMp4 : sampleMp4)
+          const clip = (options.videoClips ?? [1, 2])[Number(/(\d+)\.mp4$/.exec(fileName)?.[1]) - 1]
+          serveMp4(request, response, clip === 2 ? secondMp4 : sampleMp4)
           return
         }
         if (fileName.endsWith('-last-frame.png')) {

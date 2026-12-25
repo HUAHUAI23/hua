@@ -5,6 +5,7 @@ import { resolve } from 'node:path'
 import { createServer, type Plugin } from 'vite'
 import tsconfigPaths from 'vite-tsconfig-paths'
 import { describe, expect, it } from 'vitest'
+import { browserFixture } from './browser-fixture.client.ts'
 
 interface BrowserBox {
   readonly x: number
@@ -169,7 +170,7 @@ const generation = {
 }
 
 createRoot(document.getElementById('root')).render(
-  React.createElement('div', { style: { position: 'relative', width: '1320px', height: '540px', background: '#f6f7f9' } },
+  React.createElement('div', { style: { position: 'relative', width: '1320px', height: '620px', background: '#f6f7f9' } },
     React.createElement(Surface, {
       canvasId,
       actions,
@@ -248,6 +249,7 @@ describe.skipIf(!chromium)('NodeRunOverlay browser layout and screenshots', () =
       logLevel: 'silent',
       server: { host: '127.0.0.1', port: 0, strictPort: false, fs: { allow: [repoRoot] } },
       plugins: [
+        browserFixture('run-state-overlay'),
         tsconfigPaths({ projects: [resolve(repoRoot, 'tsconfig.base.json')] }),
         fixturePlugin(repoRoot),
       ],
@@ -257,7 +259,7 @@ describe.skipIf(!chromium)('NodeRunOverlay browser layout and screenshots', () =
     const port = typeof address === 'object' && address ? address.port : 0
     const browser = await chromium!.launch({ headless: true })
     try {
-      const page = await browser.newPage({ viewport: { width: 1320, height: 540 } })
+      const page = await browser.newPage({ viewport: { width: 1320, height: 620 } })
       const errors: string[] = []
       page.on?.('pageerror', err => { errors.push(String(err)) })
       await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'networkidle' })

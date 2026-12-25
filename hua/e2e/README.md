@@ -37,6 +37,8 @@ Playwright 辅助函数按领域拆分在 `hua/e2e/helpers/`（`approval.ts`、`
 
 `account.electron.ts` 在设置的账号页验收未登录价格、浏览器登录后的会员与额度、断网离线、重连和退出，并输出浅色与深色截图。云端由 `fixtures/account-cloud.ts` 在回环地址提供，profile 补丁注入该地址与测试公钥；无钥匙串的开发机上只替换主进程的 `safeStorage` 与打开浏览器。
 
+`video-input.electron.ts` 验收拖线到生视频节点：两张图依次成为首帧和尾帧，切换到参考后仍保留；视频之间得到接续，一起运行时按顺序提交，上一段换版本后提示过期。每个状态输出宽 1440 与 1100 的浅色和深色截图。
+
 `video-media.electron.ts` 用界面实际使用的媒体地址检查视频节点与版本条的封面、续接节点的尾帧，并在播放器中拖到中间继续播放。
 
 `tests/three-shot-short.spec.ts` 是 M2 三镜头主流程，同样需要 `HUA_FFMPEG_ROOT`（版本与 SHA-256 默认值在 `fixtures.ts`，可用 `HUA_FFMPEG_VERSION`、`HUA_FFMPEG_SHA256`、`HUA_FFPROBE_SHA256` 覆盖）。选中已完成节点时点击节点画面，避开视频节点中央的播放键。

@@ -972,6 +972,17 @@ describe('@hua/canvas-yjs', () => {
     expect(read().nodes.find(node => node.id === a)?.data).toHaveProperty('mediaSlots', {})
   })
 
+  it('places a connected item at the requested position and rejects an invalid one', () => {
+    const { run, read, a, image } = mediaCanvas()
+    const edge = { kind: 'media', source: image, target: a, targetSlot: 'referenceImages' } as const
+    run({ op: 'connect', edge, order: 3 }, { op: 'connect', edge }, { op: 'connect', edge, order: 0 })
+    const data = read().nodes.find(node => node.id === a)?.data
+    expect(data?.nodeType === 'video_generation' && data.mediaSlots.referenceImages?.map(item => item.order)).toEqual([3, 4, 0])
+    for (const order of [-1, 0.5]) {
+      expect(() => run({ op: 'connect', edge, order })).toThrow(expect.objectContaining({ code: 'HUA_CANVAS_OP_INVALID' }))
+    }
+  })
+
   it('rejects invalid endpoints, cycles, first-frame conflicts and missing slot bindings', () => {
     const { run, read, a, b, image } = mediaCanvas()
     run({ op: 'connect', edge: { kind: 'continuation', source: a, target: b } })

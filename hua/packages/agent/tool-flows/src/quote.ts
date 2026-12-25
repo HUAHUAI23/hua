@@ -1,11 +1,12 @@
 /** 在同一画布版本上汇总每个可执行节点的报价，审批前不派生媒体。 */
+import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import { CanvasError, type CanvasSnapshot } from '@hua/canvas'
 import type {} from '@hua/connections'
 import { NodeIdSchema, type CanvasNode } from '@hua/contracts'
 import { FlowError, resolveNodeTaskInput, type FlowTarget } from '@hua/flows'
-import { GenerationError, type CostEstimate } from '@hua/generation'
+import { CloudQuoteError, GenerationError, quoteStillValid, quoteTerms, type CloudQuoteTerms, type CostEstimate } from '@hua/generation'
 import { Big } from 'big.js'
 
 class InputError extends ToolArgsError {
@@ -30,7 +31,7 @@ function parseTarget(args: { nodeId?: string; groupId?: string }): FlowTarget {
   return args.nodeId ? { nodeId: id.data } : { groupId: id.data }
 }
 
-function price(ctx: Context, snapshot: CanvasSnapshot, { id, data }: CanvasNode, pending: boolean) {
+async function price(ctx: Context, snapshot: CanvasSnapshot, { id, data }: CanvasNode, pending: boolean, signal: AbortSignal) {
   if (!('mediaView' in data) || !data.model || !data.prompt.trim()) {
     throw new InputError('HUA_FLOW_TARGET_INVALID', '请选择已设置模型和提示词的生图或视频节点。')
   }
@@ -43,15 +44,32 @@ function price(ctx: Context, snapshot: CanvasSnapshot, { id, data }: CanvasNode,
   }
   const task = ctx.generation.validate(draft)
   if (task.kind !== kind) throw new FlowError('HUA_FLOW_INPUT_UNSUPPORTED')
-  const estimate = ctx.generation.estimate(task)
+  const estimate = await ctx.generation.quote(task, source, signal)
+  const displaySpec = estimate.spec ?? ctx.generation.priceSpec(task)
   if (!Number.isFinite(estimate.amount) || estimate.amount < 0 || !estimate.currency.trim()) {
     throw new InputError('HUA_FLOW_ESTIMATE_INVALID', '无法确认节点费用，请检查模型报价。')
   }
-  return { id, model: ctx.generation.spec(data.model).displayName, draft, config: task.config, source, estimate }
+  return {
+    id, model: ctx.generation.spec(data.model).displayName, draft, params: task.params,
+    config: task.config, source, estimate, ...(displaySpec && { displaySpec }),
+  }
+}
+
+// 整组报价以最早过期的一项为准。询价途中换号或换环境时，不能把两种条件合成一次审批；不同规格成员按各自规则绑定价格版本。
+function cloudTerms(estimates: readonly CostEstimate[]): CloudQuoteTerms | undefined {
+  const terms = estimates.flatMap(({ cloud }) => cloud ? [cloud] : [])
+  const [first] = terms
+  if (!first) return undefined
+  const { accountId, environment } = first
+  if (terms.length !== estimates.length || terms.some(item => item.accountId !== accountId || item.environment !== environment)) {
+    throw new InputError('HUA_FLOW_ESTIMATE_MIXED', '询价期间账号或环境已变化，请重新估价。')
+  }
+  const priceVersion = [...new Set(terms.map(item => item.priceVersion))].join('、')
+  return { accountId, environment, priceVersion, expiresAt: Math.min(...terms.map(item => item.expiresAt)) }
 }
 
 /** 只计算直接属于 flow_group 的生成节点，单节点运行不递归计费。 */
-export function quote(ctx: Context, args: { nodeId?: string; groupId?: string }, exec: ToolExecution) {
+export async function quote(ctx: Context, args: { nodeId?: string; groupId?: string }, exec: ToolExecution) {
   const target = parseTarget(args)
   try {
     const scope = binding(ctx, exec)
@@ -66,7 +84,8 @@ export function quote(ctx: Context, args: { nodeId?: string; groupId?: string },
     const members = new Set(nodes.map(node => node.id))
     const pending = new Set(snapshot.edges.filter(edge => edge.kind !== 'reference' && members.has(edge.source))
       .map(edge => edge.target))
-    const items = nodes.map(node => price(ctx, snapshot, node, pending.has(node.id)))
+    const items = await Promise.all(nodes.map(node => price(ctx, snapshot, node, pending.has(node.id), exec.signal)))
+    exec.signal.throwIfAborted()
     const first = items[0]
     if (!first) throw new FlowError('HUA_FLOW_TARGET_INVALID')
     const { source, estimate: { currency } } = first
@@ -77,10 +96,12 @@ export function quote(ctx: Context, args: { nodeId?: string; groupId?: string },
       }
       total = total.plus(item.estimate.amount)
     }
+    const cloud = cloudTerms(items.map(item => item.estimate))
     const estimate: CostEstimate = items.length === 1 ? first.estimate
-      : { amount: total.toNumber(), currency, metrics: { nodes: items.length } }
+      : { amount: total.toNumber(), currency, metrics: { nodes: items.length }, ...(cloud && { cloud }) }
     return { ...scope, seq: snapshot.seq, target, id, source, items, estimate }
   } catch (error) {
+    if (error instanceof CloudQuoteError) throw new InputError(error.code, error.message)
     if (error instanceof CanvasError || error instanceof FlowError || error instanceof GenerationError) {
       throw new InputError(error.code, '请用 canvas_read 检查目标、组内生成节点、模型、参数和上游输出。')
     }
@@ -89,4 +110,43 @@ export function quote(ctx: Context, args: { nodeId?: string; groupId?: string },
 }
 
 /** 一次调用获批时的输入和逐项估价。 */
-export type Quote = ReturnType<typeof quote>
+export type Quote = Awaited<ReturnType<typeof quote>>
+
+/**
+ * 审批绑定的完整输入。云端金额上限由 {@link sameQuote} 逐项核对。
+ * @param quoted - 一次报价。
+ * @returns 不随云端报价刷新或降价而变化的输入快照。
+ */
+export function quoteSnapshot(quoted: Quote) {
+  return {
+    ...quoted, estimate: quoteTerms(quoted.estimate),
+    items: quoted.items.map(item => ({ ...item, estimate: quoteTerms(item.estimate) })),
+  }
+}
+
+/**
+ * @param approved - 用户批准的报价。
+ * @param current - 提交前重新取得的报价。
+ * @returns 输入和计价条件一致，每个成员的新报价均在获批金额内。
+ */
+export function sameQuote(approved: Quote, current: Quote): boolean {
+  return quoteStillValid(approved.estimate, current.estimate)
+    && isDeepStrictEqual(quoteSnapshot(approved), quoteSnapshot(current))
+    && approved.items.every((item, index) => {
+      const currentItem = current.items[index]
+      return currentItem !== undefined && quoteStillValid(item.estimate, currentItem.estimate)
+    })
+}
+
+/**
+ * 按参数合并各节点影响价格的规格，供审批摘要显示。
+ * @param quoted - 一次报价。
+ * @returns 每个参数的全部取值，没有声明规格的模型时为空。
+ */
+export function quoteSpec(quoted: Quote): Readonly<Record<string, string>> | undefined {
+  const values = new Map<string, Set<string>>()
+  for (const { displaySpec } of quoted.items) {
+    for (const [name, value] of Object.entries(displaySpec ?? {})) values.set(name, (values.get(name) ?? new Set()).add(value))
+  }
+  return values.size ? Object.fromEntries([...values].map(([name, options]) => [name, [...options].join('、')])) : undefined
+}

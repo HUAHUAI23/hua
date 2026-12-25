@@ -73,7 +73,7 @@ function createIntent(overrides: Partial<Extract<Parameters<entitlement.Entitlem
   }
 }
 
-const contractSubjects: [string, () => Promise<Omit<entitlement.Entitlements, 'estimate'>>][] = [
+const contractSubjects: [string, () => Promise<entitlement.Entitlements>][] = [
   ['FakeEntitlements', async () => new entitlement.FakeEntitlements({ signedIn: true })],
   ['CloudEntitlements', async () => (await signedIn({ orderPollIntervalMs: 60_000 })).service],
 ]
@@ -406,5 +406,53 @@ describe('CloudEntitlements orders', () => {
 
     env.fake.goOffline()
     await expect(env.service.orders({}, signal)).rejects.toMatchObject({ code: 'HUA_ACCOUNT_UNAVAILABLE' })
+  })
+})
+
+describe('CloudEntitlements estimates', () => {
+  const clip = {
+    model: 'video/google/veo-2', taskKind: 'video' as const,
+    usage: [{ metric: 'milliseconds' as const, quantity: '5000' }], spec: { resolution: '1080p' },
+  }
+
+  it('prices the submitted usage and specification without creating a charge', async () => {
+    const env = await signedIn()
+    expect(await env.service.estimate(clip, signal)).toEqual({
+      items: [{ metric: 'milliseconds', quantity: '5000', amount: '5000' }], total: '5000',
+      priceVersion: '3', expiresAt: env.clock.now + 60_000, spec: { resolution: '1080p' },
+    })
+    expect(env.server.calls.filter(op => op.name === 'estimatePricing')).toEqual([{
+      name: 'estimatePricing',
+      body: { model: clip.model, task_kind: 'video', usage: clip.usage, spec: clip.spec },
+    }])
+    expect(env.billing).toEqual([])
+  })
+
+  it.each([
+    ['specification', { spec: { resolution: '720p' } }],
+    ['usage', { items: [{ metric: 'milliseconds', quantity: '1000', amount: '1' }] }],
+  ])('rejects a price for another %s', async (_label, change) => {
+    const env = await signedIn()
+    env.server.hooks.before = op => op.name === 'estimatePricing' ? jsonResponse({
+      items: [{ metric: 'milliseconds', quantity: '5000', amount: '1' }], total: '1', price_version: '3',
+      expires_at: new Date(env.clock.now + 60_000).toISOString(), ...change,
+    }) : undefined
+    await expect(env.service.estimate(clip, signal)).rejects.toMatchObject({ code: 'HUA_ACCOUNT_PROTOCOL_ERROR' })
+  })
+
+  it('reports an unpriced specification and never returns a price to another account', async () => {
+    const env = await signedIn()
+    env.server.hooks.before = op => op.name === 'estimatePricing' ? failure(422, 'HUA_PRICING_MISSING') : undefined
+    await expect(env.service.estimate(clip, signal)).rejects.toMatchObject({ code: 'HUA_PRICING_MISSING', status: 422 })
+
+    env.server.hooks.before = op => {
+      if (op.name === 'estimatePricing') env.fake.signIn({ ...identity, userId: 'user-2', accountId: 'account-2' })
+      return undefined
+    }
+    // 换号会中止旧账号的在途请求。
+    await expect(env.service.estimate(clip, signal)).rejects.toThrow()
+
+    env.fake.signOut()
+    await expect(env.service.estimate(clip, signal)).rejects.toMatchObject({ code: 'HUA_ACCOUNT_NOT_SIGNED_IN' })
   })
 })

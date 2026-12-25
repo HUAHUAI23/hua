@@ -656,38 +656,6 @@
   background: var(--dsw-alias-bg-layer-1);
 }
 
-.formField {
-  display: grid;
-  gap: 6px;
-}
-
-.formLabel {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--dsw-alias-label-secondary);
-}
-
-.formInput {
-  height: 34px;
-  padding: 0 10px;
-  border-radius: 8px;
-  border: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-layer-1);
-  color: var(--dsw-alias-label-primary);
-  font-size: 13px;
-}
-
-.formTextarea {
-  min-height: 110px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-layer-1);
-  color: var(--dsw-alias-label-primary);
-  font-size: 13px;
-  resize: vertical;
-}
-
 .formError {
   margin: 0;
   font-size: 12px;
