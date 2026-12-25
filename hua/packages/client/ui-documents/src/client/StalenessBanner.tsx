@@ -1,6 +1,6 @@
 /** Upstream basis staleness banner and upstream-changes diff inspection dialog. */
-import { useCallback, useEffect, useState } from 'react'
-import type { BasisStaleness, DocumentId } from '@hua/documents/types'
+import { useCallback, useState } from 'react'
+import type { BasisStaleness } from '@hua/documents/types'
 import { Button, Dialog, Field, Select } from '@hua/ui-kit/client'
 import type { TranslateFn } from './ConflictDialog.tsx'
 import styles from './documents.module.css'
@@ -9,7 +9,6 @@ import { VersionDiffView } from './VersionDiffView.tsx'
 
 /** Props for `StalenessBanner`. */
 export interface StalenessBannerProps {
-  readonly documentId: DocumentId
   readonly documentTitle: string
   readonly staleness: BasisStaleness
   readonly upstreamTitles: Readonly<Record<string, string>>
@@ -25,12 +24,12 @@ export interface StalenessBannerProps {
 
 /**
  * Top-of-editor banner surfaced when `documents.staleness(id)` reports updated upstream basis documents.
+ * Key it by document so an open dialog and its selection never carry over to another document.
  * Lets the author inspect upstream version diffs, sync basis references, or request an Agent update.
  * @param props - Staleness payload, upstream titles, remote actions, and sync/Agent callbacks.
  * @returns Rendered staleness banner and optional upstream changes dialog, or `null` when fresh.
  */
 export function StalenessBanner({
-  documentId,
   documentTitle,
   staleness,
   upstreamTitles,
@@ -45,12 +44,6 @@ export function StalenessBanner({
 }: StalenessBannerProps) {
   const [dialogOpen, setDialogOpen] = useState(false)
   const [selectedIndex, setSelectedIndex] = useState(0)
-
-  // Close dialog and reset index when switching documents.
-  useEffect(() => {
-    setDialogOpen(false)
-    setSelectedIndex(0)
-  }, [documentId])
 
   const changes = staleness.changes
   const activeChange = changes[selectedIndex] ?? changes[0]

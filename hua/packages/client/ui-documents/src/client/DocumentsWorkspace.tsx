@@ -689,7 +689,7 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
 
                     {stalenessQuery.data?.stale ? (
                       <StalenessBanner
-                        documentId={loadedDoc.documentId}
+                        key={loadedDoc.documentId}
                         documentTitle={loadedDoc.document.title}
                         staleness={stalenessQuery.data}
                         upstreamTitles={upstreamTitles}
