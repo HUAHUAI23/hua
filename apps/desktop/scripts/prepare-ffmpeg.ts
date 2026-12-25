@@ -10,6 +10,8 @@ import { FFMPEG_CAPTION_FONT, verifyFfmpegResources, writeFfmpegManifest } from 
 import lock from './ffmpeg-lock.json' with { type: 'json' }
 
 const BUILD_SCRIPT = join(import.meta.dirname, 'build-ffmpeg.sh')
+// Checked in so that packaging does not depend on fetching them; the lock records their source URLs and digests.
+const LICENSE_TEXTS = join(import.meta.dirname, 'ffmpeg-licenses')
 
 /** Inputs selected by Desktop runtime preparation. */
 export interface FfmpegPreparation {
@@ -29,10 +31,7 @@ function sourceList(entries: readonly { name: string; version: string; url: stri
 
 async function prepareWindows(output: string, cache: string): Promise<string> {
   const { windows } = lock
-  const [archive, gplText] = await Promise.all([
-    downloadPrimaryRuntimeAsset(windows.url, windows.sha256, cache),
-    downloadPrimaryRuntimeAsset(windows.gplTextUrl, windows.gplTextSha256, cache),
-  ])
+  const archive = await downloadPrimaryRuntimeAsset(windows.url, windows.sha256, cache)
   const extracted = mkdtempSync(join(cache, 'extract-'))
   try {
     await extractZip(archive, { dir: extracted })
@@ -45,7 +44,7 @@ async function prepareWindows(output: string, cache: string): Promise<string> {
     copyFileSync(join(root, 'LICENSE.txt'), join(output, 'licenses', 'FFmpeg-LGPL-3.0.txt'))
   } finally { rmSync(extracted, { recursive: true, force: true }) }
   // LGPL 3 incorporates the GPL 3 text by reference. The build itself contains no GPL components.
-  copyFileSync(gplText, join(output, 'licenses', 'GPL-3.0-referenced-by-LGPL-3.0.txt'))
+  copyFileSync(join(LICENSE_TEXTS, 'COPYING.GPLv3'), join(output, 'licenses', 'GPL-3.0-referenced-by-LGPL-3.0.txt'))
   writeFileSync(join(output, 'licenses', 'SOURCES.txt'), `${sourceList([
     { name: 'FFmpeg (LGPL shared build)', ...windows },
   ])}  FFmpeg source ${windows.source}\n`)
@@ -114,7 +113,7 @@ export async function prepareFfmpeg(options: FfmpegPreparation): Promise<void> {
   }
   const { font } = lock
   copyFileSync(await downloadPrimaryRuntimeAsset(font.url, font.sha256, cache), join(output, 'fonts', FFMPEG_CAPTION_FONT))
-  copyFileSync(await downloadPrimaryRuntimeAsset(font.licenseUrl, font.licenseSha256, cache), join(output, 'licenses', 'NotoSansCJK-OFL-1.1.txt'))
+  copyFileSync(join(LICENSE_TEXTS, 'NotoSansCJK-OFL-1.1.txt'), join(output, 'licenses', 'NotoSansCJK-OFL-1.1.txt'))
   await writeFfmpegManifest(output, version, platform)
   await verifyFfmpegResources(output, platform)
 }

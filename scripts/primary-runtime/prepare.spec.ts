@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { zipSync } from 'fflate'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { downloadPrimaryRuntimeAsset, primaryRuntimePayloadDigest, prunePnpmForeignNativePackages, smokePrimaryRuntime, unpackPrimaryRuntimeWheel } from './prepare.ts'
 import lock from './lock.json' with { type: 'json' }
 
@@ -84,6 +84,72 @@ it('extracts a hash-verified cached library without a Python installer or networ
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+async function withStubbedFetch(responses: readonly (number | Error)[], body: (run: {
+  download: () => Promise<string>
+  requests: () => number
+  cache: string
+}) => Promise<void>): Promise<void> {
+  const cache = await mkdtemp(join(tmpdir(), 'desktop-download-retry-'))
+  const request = vi.fn<typeof fetch>()
+  for (const [index, response] of responses.entries()) {
+    request.mockImplementationOnce(async () => {
+      if (response instanceof Error) throw response
+      return new Response(response === 200 ? 'asset' : `failure ${String(index)}`, { status: response })
+    })
+  }
+  vi.stubGlobal('fetch', request)
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  vi.useFakeTimers()
+  try {
+    const hash = createHash('sha256').update('asset').digest('hex')
+    await body({
+      download: () => downloadPrimaryRuntimeAsset('https://unused.invalid/asset', hash, cache),
+      requests: () => request.mock.calls.length,
+      cache,
+    })
+  } finally {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    await rm(cache, { recursive: true, force: true })
+  }
+}
+
+it.each<[string, number | Error]>([
+  ['HTTP 503', 503], ['HTTP 429', 429], ['a network error', new TypeError('fetch failed')],
+])('retries after %s and keeps the verified download', async (_name, failure) => {
+  await withStubbedFetch([failure, 200], async ({ download, requests }) => {
+    const result = download()
+    await vi.runAllTimersAsync()
+    expect(await readFile(await result, 'utf8')).toBe('asset')
+    expect(requests()).toBe(2)
+  })
+})
+
+it('gives up after four requests while the server keeps answering 503', async () => {
+  await withStubbedFetch([503, 503, 503, 503], async ({ download, requests, cache }) => {
+    const rejected = expect(download()).rejects.toThrow('primary runtime download: 503 https://unused.invalid/asset')
+    await vi.runAllTimersAsync()
+    await rejected
+    expect(requests()).toBe(4)
+    expect(await readdir(cache)).toEqual([])
+  })
+})
+
+it('fails on 404 without retrying', async () => {
+  await withStubbedFetch([404], async ({ download, requests }) => {
+    await expect(download()).rejects.toThrow('primary runtime download: 404')
+    expect(requests()).toBe(1)
+  })
+})
+
+it('fails on a digest mismatch without retrying', async () => {
+  await withStubbedFetch([200], async ({ requests, cache }) => {
+    await expect(downloadPrimaryRuntimeAsset('https://unused.invalid/asset', 'a'.repeat(64), cache)).rejects.toThrow('checksum mismatch')
+    expect(requests()).toBe(1)
+  })
 })
 
 it('fully extracts a large deflate-compressed wheel entry', async () => {
