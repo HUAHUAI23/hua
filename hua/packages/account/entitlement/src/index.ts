@@ -25,7 +25,7 @@ import { CatalogCache, type CatalogErrorCode } from './catalog.ts'
 import { Config, importCatalogKeys, importEntitlementKeys } from './config.ts'
 import { EntitlementsRemoteController } from './controller.ts'
 import { CloudEntitlements } from './service.ts'
-import { emptyEntitlements, type CloudBillingChangedEvent, type EntitlementBalance, type EntitlementView } from './types.ts'
+import { emptyEntitlements, type CatalogStatus, type CloudBillingChangedEvent, type EntitlementBalance, type EntitlementView } from './types.ts'
 
 export {
   DEFAULT_FAKE_PLANS,
@@ -63,7 +63,8 @@ export {
 } from './commerce.ts'
 export {
   emptyEntitlements, isOrderSettled, orderPhase,
-  type CloudBillingChangedEvent, type EntitlementBalance, type EntitlementView, type OrderCheckoutView, type OrderPhase,
+  type CatalogStatus, type CloudBillingChangedEvent, type EntitlementBalance, type EntitlementView,
+  type OrderCheckoutView, type OrderPhase,
 } from './types.ts'
 export { EntitlementCache, type BalanceRefreshTicket, type EntitlementCacheOptions, type EntitlementRefreshTicket } from './cache.ts'
 export { CloudEntitlements, type CloudEntitlementsOptions, type EntitlementAccount } from './service.ts'
@@ -408,12 +409,21 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   ctx.effect(() => () => { disposed = true }, 'hua-entitlement.lifecycle')
 
   const logger = ctx.logger('hua-entitlement')
+  let catalogStatus: CatalogStatus | null = null
+  const catalogListeners = new Set<(status: CatalogStatus | null) => void>()
+  const setCatalogStatus = (next: CatalogStatus | null): void => {
+    if (catalogStatus?.error === next?.error && catalogStatus?.hasCachedContent === next?.hasCachedContent) return
+    catalogStatus = next ? Object.freeze({ ...next }) : null
+    for (const listener of catalogListeners) listener(catalogStatus)
+  }
+
   if (parsed.catalogApiBaseUrl === '') {
     logger.warn('Cloud catalog sync is disabled because no cloud API address is configured')
   } else {
     const keysFor = await importCatalogKeys(parsed)
     if (disposed) return
     const environment = new URL(parsed.catalogApiBaseUrl).origin
+    const missingKeys = keysFor(environment).size === 0
     const allowedArtifactOrigins = parsed.catalogArtifactOrigins.length > 0
       ? parsed.catalogArtifactOrigins
       : [environment]
@@ -431,14 +441,25 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     ctx.effect(() => {
       const watcher = new AbortController()
       let lastError: CatalogErrorCode | null = null
+      if (missingKeys) {
+        lastError = 'HUA_CATALOG_INVALID'
+        setCatalogStatus({ error: 'HUA_CATALOG_INVALID', hasCachedContent: false })
+        logger.warn('No catalog public keys are configured; signed catalog updates will be rejected', {
+          code: 'HUA_CATALOG_INVALID',
+          environment,
+        })
+      }
       void (async () => {
         for await (const snapshot of cache.watch(watcher.signal)) {
           if (watcher.signal.aborted) return
-          if (snapshot.error === lastError) continue
-          lastError = snapshot.error
-          if (snapshot.error !== null) {
+          const effectiveError = snapshot.error ?? (missingKeys ? 'HUA_CATALOG_INVALID' : null)
+          const hasCachedContent = Object.keys(snapshot.entries).length > 0
+          setCatalogStatus(effectiveError === null ? null : { error: effectiveError, hasCachedContent })
+          if (effectiveError === lastError) continue
+          lastError = effectiveError
+          if (effectiveError !== null) {
             logger.warn('Cloud catalog sync or verification failed; keeping built-in or previously verified content', {
-              code: snapshot.error,
+              code: effectiveError,
               environment,
             })
           }
@@ -447,11 +468,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         // Watching stops cleanly when the plugin fiber disposes.
       })
       let stopCache: (() => void) | undefined
-      if (keysFor(environment).size === 0) {
-        logger.warn('No catalog public keys are configured; signed catalog updates will be rejected', {
-          code: 'HUA_CATALOG_INVALID',
-          environment,
-        })
+      if (missingKeys) {
         void cache.load()
       } else {
         stopCache = cache.start()
@@ -460,6 +477,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         watcher.abort()
         if (stopCache) stopCache()
         else cache.stop()
+        setCatalogStatus(null)
       }
     }, 'hua-entitlement.catalog')
   }
@@ -469,8 +487,12 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     child.effect(() => () => { accountDisposed = true }, 'hua-entitlement.account-lifecycle')
     const keysFor = await importEntitlementKeys(parsed)
     if (accountDisposed) return
-    new EntitlementsRemoteController(child, new CloudEntitlements(child, {
-      db: child.huaDb, account: child.huaAccount, keysFor,
-    }))
+    const service = new CloudEntitlements(child, {
+      db: child.huaDb, account: child.huaAccount, keysFor, catalogStatus,
+    })
+    const onCatalogStatus = (status: CatalogStatus | null): void => { service.setCatalogStatus(status) }
+    catalogListeners.add(onCatalogStatus)
+    child.effect(() => () => { catalogListeners.delete(onCatalogStatus) }, 'hua-entitlement.catalog-status')
+    new EntitlementsRemoteController(child, service)
   })
 }

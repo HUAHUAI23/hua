@@ -1,16 +1,22 @@
-/** End-to-end assembly tests for the hua-base catalog cache configuration against a local HTTP double. */
+/** End-to-end desktop profile assembly tests for hua-account and hua-entitlement catalog wiring. */
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import { interpolate } from '@deepseek-ai/cordis-plugin-loader'
 import { composeEntries, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
-import { HuaDatabase, openTestDatabase } from '@hua/db'
+import * as account from '@hua/account'
+import { createFakeCloudAccess, type AccountPlatform } from '@hua/account'
+import { HuaDatabase, openTestDatabase, type HuaDb } from '@hua/db'
 import { uuidv7 } from '@hua/ids'
 import { afterEach, expect, it, vi } from 'vitest'
+import { CLOUD_RESOURCE, CloudKeyReuseError, packagedCloudEnvironment } from '../../../../../apps/desktop/src/cloud-environment.ts'
 import * as entitlement from '../src/index.ts'
 import type { CatalogKind } from '../src/catalog.ts'
+import type { EntitlementView } from '../src/types.ts'
 
 const HUA_BASE_PATCH = fileURLToPath(new URL('../../../../bundle/hua-base/cordis.patch.yml', import.meta.url))
 const PUBLISHED_AT = '2026-12-25T00:00:00.000Z'
@@ -107,31 +113,50 @@ async function startCatalogServer(options: {
   }
 }
 
-function loadHuaBaseEntitlementConfig(env: Record<string, string | undefined>): entitlement.Config {
-  const patches = loadOverlayPatches('hua-catalog-assembly', HUA_BASE_PATCH)
-  const raw: unknown = composeEntries([patches]).find(entry => entry.id === 'hua-entitlement')?.config
-  if (!raw) throw new Error('hua-entitlement entry missing from hua-base')
-  return interpolate({ process: { env } }, raw) as entitlement.Config
+function fakePlatform(): AccountPlatform {
+  return {
+    readRefreshToken: async () => null,
+    writeRefreshToken: async () => {},
+    deleteRefreshToken: async () => {},
+    openExternal: async () => {},
+    waitForAuthorization: async () => { throw new Error('Unexpected authorization flow') },
+  }
 }
 
-function captureWarnings(ctx: Context): string[] {
-  const warnings: string[] = []
-  ctx.logger.exporter({
-    colors: false,
-    export: (message) => {
-      if (message.name === 'hua-entitlement' && message.type === 'warn') {
-        warnings.push(JSON.stringify(message.args))
-      }
-    },
-  })
-  return warnings
+function loadHuaBaseCloudConfigs(env: Record<string, string | undefined>): {
+  readonly accountConfig: account.Config
+  readonly entitlementConfig: NonNullable<entitlement.Config>
+} {
+  const patches = loadOverlayPatches('hua-catalog-assembly', HUA_BASE_PATCH)
+  const entries = composeEntries([patches])
+  const rawAccount: unknown = entries.find(entry => entry.id === 'hua-account')?.config
+  const rawEntitlement: unknown = entries.find(entry => entry.id === 'hua-entitlement')?.config
+  if (!rawAccount || !rawEntitlement) throw new Error('hua-account or hua-entitlement missing from hua-base')
+  return {
+    accountConfig: account.Config(interpolate({ process: { env } }, rawAccount) as Partial<account.Config>),
+    entitlementConfig: interpolate({ process: { env } }, rawEntitlement) as NonNullable<entitlement.Config>,
+  }
+}
+
+async function mountHuaBaseCloud(database: HuaDb, env: Record<string, string | undefined>): Promise<{
+  readonly ctx: Context
+  readonly configs: ReturnType<typeof loadHuaBaseCloudConfigs>
+}> {
+  const configs = loadHuaBaseCloudConfigs(env)
+  const ctx = new Context()
+  ctx.provide('huaDb', database)
+  ctx.provide('huaAccountPlatform', fakePlatform())
+  await ctx.plugin(account, configs.accountConfig)
+  await ctx.plugin(entitlement, configs.entitlementConfig)
+  await vi.waitFor(() => { expect(ctx.get('huaEntitlements')).toBeDefined() })
+  return { ctx, configs }
 }
 
 afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it('syncs initial catalog, applies incremental updates, and survives offline restart from hua-base config', async () => {
+it('syncs initial catalog, updates incrementally, surfaces offline error in huaEntitlements, and survives restart', async () => {
   const catalogKey = makeKeyPair('catalog-k1')
   const entitlementKey = makeKeyPair('ent-k1')
   let releases: CatalogRelease[] = []
@@ -147,25 +172,23 @@ it('syncs initial catalog, applies incremental updates, and survives offline res
   const env = {
     HUA_CLOUD_ENVIRONMENT: 'development',
     HUA_ACCOUNT_API_BASE_URL: server.origin,
+    HUA_AI_GATEWAY_BASE_URL: server.origin,
     HUA_ENTITLEMENT_PUBLIC_KEYS: JSON.stringify({ [server.origin]: [{ kid: entitlementKey.kid, x: entitlementKey.x }] }),
     HUA_CATALOG_PUBLIC_KEYS: JSON.stringify({ [server.origin]: [{ kid: catalogKey.kid, x: catalogKey.x }] }),
   }
 
   let closed = false
   try {
-    // 1. First pull via hua-base configuration.
-    const ctx1 = new Context()
-    const warnings1 = captureWarnings(ctx1)
-    ctx1.provide('huaDb', database)
-    await ctx1.plugin(entitlement, loadHuaBaseEntitlementConfig(env))
-    const catalog1 = ctx1.get('huaCatalog')
-    expect(catalog1).toBeDefined()
-    await vi.waitFor(() => { expect(catalog1!.getState().cursor).toBe('4') })
-    expect(catalog1!.getEntry('models')?.data).toEqual({ models: [{ id: 'm1', name: 'M1', kind: 'llm' }] })
-    expect(catalog1!.getEntry('pricing')?.data).toEqual({ rules: [{ id: 'p1' }] })
-    expect(catalog1!.getEntry('prompts')?.data).toEqual({ packs: [{ key: 'base' }] })
-    expect(catalog1!.getEntry('templates')?.data).toEqual({ templates: [{ id: 't1' }] })
-    expect(warnings1).toEqual([])
+    // 1. First pull via full hua-base account + entitlement assembly.
+    const { ctx: ctx1 } = await mountHuaBaseCloud(database, env)
+    const catalog1 = ctx1.get('huaCatalog')!
+    const remote1 = ctx1.get('huaEntitlements')!
+    await vi.waitFor(() => { expect(catalog1.getState().cursor).toBe('4') })
+    expect(catalog1.getEntry('models')?.data).toEqual({ models: [{ id: 'm1', name: 'M1', kind: 'llm' }] })
+    expect(catalog1.getEntry('pricing')?.data).toEqual({ rules: [{ id: 'p1' }] })
+    expect(catalog1.getEntry('prompts')?.data).toEqual({ packs: [{ key: 'base' }] })
+    expect(catalog1.getEntry('templates')?.data).toEqual({ templates: [{ id: 't1' }] })
+    expect(remote1.state().catalogStatus).toBeUndefined()
     expect(server.requests).toContain('GET /v1/catalog/latest?kinds=models%2Cpricing%2Cprompts%2Ctemplates&since=0')
 
     // 2. Incremental update: only models moves to version 5.
@@ -174,7 +197,7 @@ it('syncs initial catalog, applies incremental updates, and survives offline res
       ...releases,
       makeRelease(server.origin, 'models', '5', { models: [{ id: 'm1', name: 'M1', kind: 'llm' }, { id: 'm2', name: 'M2', kind: 'image' }] }, catalogKey),
     ]
-    const updated = await catalog1!.sync(new AbortController().signal)
+    const updated = await catalog1.sync(new AbortController().signal)
     expect(updated.cursor).toBe('5')
     expect(updated.error).toBeNull()
     expect(updated.entries.models?.data).toEqual({ models: [{ id: 'm1', name: 'M1', kind: 'llm' }, { id: 'm2', name: 'M2', kind: 'image' }] })
@@ -190,17 +213,13 @@ it('syncs initial catalog, applies incremental updates, and survives offline res
       tx.run(`INSERT INTO cloud_cache (id, environment, subject, account_id, kind, payload, created_at, updated_at)
         VALUES (?, ?, 'user-b', 'acct-b', 'balance', '{}', 1, 1)`, [uuidv7(), server.origin])
     })
-    const cacheA = new entitlement.EntitlementCache({
-      db: database,
-      account: { userId: 'user-a', accountId: 'acct-a', environment: server.origin },
-      keysFor: () => new Map(),
-    })
+    const accountA = createFakeCloudAccess(async () => { throw new Error('Unexpected network request') })
+    accountA.bind({ userId: 'user-a', accountId: 'acct-a', environment: server.origin })
+    const cacheA = new entitlement.EntitlementCache({ db: database, account: accountA, keysFor: () => new Map() })
     cacheA.clear()
-    const cacheB = new entitlement.EntitlementCache({
-      db: database,
-      account: { userId: 'user-b', accountId: 'acct-b', environment: server.origin },
-      keysFor: () => new Map(),
-    })
+    const accountB = createFakeCloudAccess(async () => { throw new Error('Unexpected network request') })
+    accountB.bind({ userId: 'user-b', accountId: 'acct-b', environment: server.origin })
+    const cacheB = new entitlement.EntitlementCache({ db: database, account: accountB, keysFor: () => new Map() })
     cacheB.clearAll()
     const remaining = database.read(tx => tx.all('SELECT environment, subject, account_id, kind FROM cloud_cache'))
     expect(remaining).toEqual([{ environment: server.origin, subject: '', account_id: '', kind: 'catalog' }])
@@ -218,17 +237,19 @@ it('syncs initial catalog, applies incremental updates, and survives offline res
       busyTimeoutMs: 5000,
       backupCheckIntervalMs: 60_000,
     })
-    const ctx2 = new Context()
+    const { ctx: ctx2 } = await mountHuaBaseCloud(reopened, env)
     try {
-      const warnings2 = captureWarnings(ctx2)
-      ctx2.provide('huaDb', reopened)
-      await ctx2.plugin(entitlement, loadHuaBaseEntitlementConfig(env))
       const catalog2 = ctx2.get('huaCatalog')!
-      await vi.waitFor(() => { expect(catalog2.getState().error).toBe('HUA_CATALOG_UNAVAILABLE') })
+      const remote2 = ctx2.get('huaEntitlements')!
+      await vi.waitFor(() => {
+        expect(remote2.state().catalogStatus).toEqual({
+          error: 'HUA_CATALOG_UNAVAILABLE',
+          hasCachedContent: true,
+        })
+      })
       expect(catalog2.getState().cursor).toBe('5')
       expect(catalog2.getEntry('models')?.data).toEqual({ models: [{ id: 'm1', name: 'M1', kind: 'llm' }, { id: 'm2', name: 'M2', kind: 'image' }] })
       expect(catalog2.getEntry('pricing')?.data).toEqual({ rules: [{ id: 'p1' }] })
-      expect(warnings2.some(line => line.includes('HUA_CATALOG_UNAVAILABLE'))).toBe(true)
     } finally {
       await ctx2.fiber.dispose()
       reopened.close()
@@ -239,7 +260,7 @@ it('syncs initial catalog, applies incremental updates, and survives offline res
   }
 })
 
-it('preserves previously verified content and warns when signature or digest verification fails', async () => {
+it('surfaces verification failures to huaEntitlements watch and clears the status after recovery', async () => {
   const catalogKey = makeKeyPair('catalog-k1')
   const wrongKey = makeKeyPair('catalog-k1')
   let tamper = false
@@ -252,20 +273,27 @@ it('preserves previously verified content and warns when signature or digest ver
   releases = [
     makeRelease(server.origin, 'models', '1', { models: [{ id: 'good', name: 'Good', kind: 'llm' }] }, catalogKey),
   ]
-  const ctx = new Context()
+  const { ctx } = await mountHuaBaseCloud(database, {
+    HUA_CLOUD_ENVIRONMENT: 'development',
+    HUA_ACCOUNT_API_BASE_URL: server.origin,
+    HUA_AI_GATEWAY_BASE_URL: server.origin,
+    HUA_ENTITLEMENT_PUBLIC_KEYS: '{}',
+    HUA_CATALOG_PUBLIC_KEYS: JSON.stringify({ [server.origin]: [{ kid: catalogKey.kid, x: catalogKey.x }] }),
+  })
+  const watcher = new AbortController()
+  const seen: Array<EntitlementView['catalogStatus']> = []
+  const watchTask = (async () => {
+    for await (const view of ctx.get('huaEntitlements')!.watch(watcher.signal)) {
+      seen.push(view.catalogStatus)
+    }
+  })()
+
   try {
-    const warnings = captureWarnings(ctx)
-    ctx.provide('huaDb', database)
-    await ctx.plugin(entitlement, loadHuaBaseEntitlementConfig({
-      HUA_CLOUD_ENVIRONMENT: 'development',
-      HUA_ACCOUNT_API_BASE_URL: server.origin,
-      HUA_ENTITLEMENT_PUBLIC_KEYS: '{}',
-      HUA_CATALOG_PUBLIC_KEYS: JSON.stringify({ [server.origin]: [{ kid: catalogKey.kid, x: catalogKey.x }] }),
-    }))
     const catalog = ctx.get('huaCatalog')!
+    const remote = ctx.get('huaEntitlements')!
     await vi.waitFor(() => { expect(catalog.getState().cursor).toBe('1') })
 
-    // Tampered artifact rejected, prior entry preserved.
+    // Tampered artifact rejected, prior entry preserved, alert published to Client snapshot.
     tamper = true
     releases = [
       ...releases,
@@ -275,9 +303,11 @@ it('preserves previously verified content and warns when signature or digest ver
     expect(afterTamper.error).toBe('HUA_CATALOG_INVALID')
     expect(afterTamper.cursor).toBe('1')
     expect(afterTamper.entries.models?.data).toEqual({ models: [{ id: 'good', name: 'Good', kind: 'llm' }] })
-    await vi.waitFor(() => { expect(warnings.some(line => line.includes('HUA_CATALOG_INVALID'))).toBe(true) })
+    await vi.waitFor(() => {
+      expect(remote.state().catalogStatus).toEqual({ error: 'HUA_CATALOG_INVALID', hasCachedContent: true })
+    })
 
-    // Wrong signing key rejected too.
+    // Wrong signing key keeps the visible error and prior entry.
     tamper = false
     releases = [
       ...releases,
@@ -286,9 +316,47 @@ it('preserves previously verified content and warns when signature or digest ver
     const afterWrongKey = await catalog.sync(new AbortController().signal)
     expect(afterWrongKey.error).toBe('HUA_CATALOG_INVALID')
     expect(afterWrongKey.cursor).toBe('1')
+
+    // Valid release recovers and clears the visible alert.
+    releases = [
+      ...releases,
+      makeRelease(server.origin, 'models', '4', { models: [{ id: 'recovered', name: 'OK', kind: 'llm' }] }, catalogKey),
+    ]
+    const recovered = await catalog.sync(new AbortController().signal)
+    expect(recovered.error).toBeNull()
+    expect(recovered.cursor).toBe('4')
+    await vi.waitFor(() => { expect(remote.state().catalogStatus).toBeUndefined() })
+    expect(seen).toContainEqual({ error: 'HUA_CATALOG_INVALID', hasCachedContent: true })
+    expect(seen.at(-1)).toBeUndefined()
   } finally {
+    watcher.abort()
+    await watchTask.catch(() => {})
     await ctx.fiber.dispose()
     await server.close()
+    cleanup()
+  }
+})
+
+it('reports HUA_CATALOG_INVALID with built-in content when catalog public keys are missing', async () => {
+  const { database, cleanup } = openTestDatabase()
+  const fetchSpy = vi.spyOn(globalThis, 'fetch')
+  const { ctx } = await mountHuaBaseCloud(database, {
+    HUA_CLOUD_ENVIRONMENT: 'development',
+    HUA_ACCOUNT_API_BASE_URL: 'http://127.0.0.1:3999',
+    HUA_AI_GATEWAY_BASE_URL: 'http://127.0.0.1:3998',
+    HUA_ENTITLEMENT_PUBLIC_KEYS: '{}',
+    HUA_CATALOG_PUBLIC_KEYS: '{}',
+  })
+  try {
+    await vi.waitFor(() => {
+      expect(ctx.get('huaEntitlements')!.state().catalogStatus).toEqual({
+        error: 'HUA_CATALOG_INVALID',
+        hasCachedContent: false,
+      })
+    })
+    expect(fetchSpy).not.toHaveBeenCalled()
+  } finally {
+    await ctx.fiber.dispose()
     cleanup()
   }
 })
@@ -304,70 +372,144 @@ it('does not mix cached catalog or trusted keys across cloud environments', asyn
   releasesA = [makeRelease(serverA.origin, 'models', '1', { models: [{ id: 'env-a', name: 'A', kind: 'llm' }] }, keyA)]
   releasesB = [makeRelease(serverB.origin, 'models', '1', { models: [{ id: 'env-b', name: 'B', kind: 'llm' }] }, keyA)]
 
-  const ctxA = new Context()
-  const ctxB = new Context()
+  const { ctx: ctxA } = await mountHuaBaseCloud(database, {
+    HUA_CLOUD_ENVIRONMENT: 'development',
+    HUA_ACCOUNT_API_BASE_URL: serverA.origin,
+    HUA_AI_GATEWAY_BASE_URL: serverA.origin,
+    HUA_ENTITLEMENT_PUBLIC_KEYS: '{}',
+    HUA_CATALOG_PUBLIC_KEYS: JSON.stringify({ [serverA.origin]: [{ kid: keyA.kid, x: keyA.x }] }),
+  })
   try {
-    ctxA.provide('huaDb', database)
-    await ctxA.plugin(entitlement, loadHuaBaseEntitlementConfig({
-      HUA_CLOUD_ENVIRONMENT: 'development',
-      HUA_ACCOUNT_API_BASE_URL: serverA.origin,
-      HUA_ENTITLEMENT_PUBLIC_KEYS: '{}',
-      HUA_CATALOG_PUBLIC_KEYS: JSON.stringify({ [serverA.origin]: [{ kid: keyA.kid, x: keyA.x }] }),
-    }))
     await vi.waitFor(() => { expect(ctxA.get('huaCatalog')!.getState().cursor).toBe('1') })
     await ctxA.fiber.dispose()
 
-    // Environment B only trusts keyB and must not see environment A's cache or trust keyA.
-    ctxB.provide('huaDb', database)
-    const warningsB = captureWarnings(ctxB)
-    await ctxB.plugin(entitlement, loadHuaBaseEntitlementConfig({
+    const { ctx: ctxB } = await mountHuaBaseCloud(database, {
       HUA_CLOUD_ENVIRONMENT: 'development',
       HUA_ACCOUNT_API_BASE_URL: serverB.origin,
+      HUA_AI_GATEWAY_BASE_URL: serverB.origin,
       HUA_ENTITLEMENT_PUBLIC_KEYS: '{}',
       HUA_CATALOG_PUBLIC_KEYS: JSON.stringify({ [serverB.origin]: [{ kid: keyB.kid, x: keyB.x }] }),
-    }))
-    const catalogB = ctxB.get('huaCatalog')!
-    await vi.waitFor(() => { expect(catalogB.getState().error).toBe('HUA_CATALOG_INVALID') })
-    expect(catalogB.getState().cursor).toBe('0')
-    expect(catalogB.getEntry('models')).toBeNull()
-    expect(warningsB.some(line => line.includes('HUA_CATALOG_INVALID'))).toBe(true)
+    })
+    try {
+      const catalogB = ctxB.get('huaCatalog')!
+      await vi.waitFor(() => {
+        expect(ctxB.get('huaEntitlements')!.state().catalogStatus).toEqual({
+          error: 'HUA_CATALOG_INVALID',
+          hasCachedContent: false,
+        })
+      })
+      expect(catalogB.getState().cursor).toBe('0')
+      expect(catalogB.getEntry('models')).toBeNull()
+    } finally {
+      await ctxB.fiber.dispose()
+    }
   } finally {
-    await ctxB.fiber.dispose()
     await serverA.close()
     await serverB.close()
     cleanup()
   }
 })
 
-it('disables catalog sync under HUA_CLOUD_ENVIRONMENT=none and rejects shared keys in hua-base config', async () => {
+it('handles packaged production env, inherited artifact origins, none, empty URL, defaults, and shared keys consistently', async () => {
   const { database, cleanup } = openTestDatabase()
-  const ctx = new Context()
+  const resources = mkdtempSync(join(tmpdir(), 'hua-desktop-cloud-'))
+  const entitlementKey = makeKeyPair('ent-1')
+  const catalogKey = makeKeyPair('cat-1')
   const fetchSpy = vi.spyOn(globalThis, 'fetch')
   try {
-    const warnings = captureWarnings(ctx)
-    ctx.provide('huaDb', database)
-    const noneConfig = loadHuaBaseEntitlementConfig({
+    // 1. Packaged production ignores inherited dev and malformed HUA_CATALOG_ARTIFACT_ORIGINS.
+    writeFileSync(join(resources, CLOUD_RESOURCE), JSON.stringify({
+      schemaVersion: 1,
+      environment: 'production',
+      apiBaseUrl: 'https://api.example.test',
+      gatewayBaseUrl: 'https://gw.example.test',
+      entitlementPublicKeys: [{ kid: entitlementKey.kid, x: entitlementKey.x }],
+      catalogPublicKeys: [{ kid: catalogKey.kid, x: catalogKey.x }],
+    }))
+    const inheritedDevOrigins = { HUA_CATALOG_ARTIFACT_ORIGINS: '["https://dev.example.test"]' }
+    const prodEnv = { ...inheritedDevOrigins, ...await packagedCloudEnvironment(resources) }
+    expect(prodEnv.HUA_CATALOG_ARTIFACT_ORIGINS).toBe('[]')
+    const prodConfigs = loadHuaBaseCloudConfigs(prodEnv)
+    expect(prodConfigs.entitlementConfig.catalogArtifactOrigins).toEqual([])
+    expect(prodConfigs.entitlementConfig.catalogApiBaseUrl).toBe('https://api.example.test')
+
+    // Patch itself also skips parsing HUA_CATALOG_ARTIFACT_ORIGINS outside development.
+    const directProdConfigs = loadHuaBaseCloudConfigs({
+      HUA_CLOUD_ENVIRONMENT: 'production',
+      HUA_ACCOUNT_API_BASE_URL: 'https://api.example.test',
+      HUA_AI_GATEWAY_BASE_URL: 'https://gw.example.test',
+      HUA_CATALOG_ARTIFACT_ORIGINS: '{invalid-json',
+    })
+    expect(directProdConfigs.entitlementConfig.catalogArtifactOrigins).toEqual([])
+
+    // 2. HUA_CLOUD_ENVIRONMENT=none with invalid inherited artifact origins starts disconnected without SyntaxError.
+    const noneMount = await mountHuaBaseCloud(database, {
       HUA_CLOUD_ENVIRONMENT: 'none',
       HUA_ACCOUNT_API_BASE_URL: 'http://127.0.0.1:9999',
       HUA_ENTITLEMENT_PUBLIC_KEYS: '{}',
       HUA_CATALOG_PUBLIC_KEYS: '{}',
+      HUA_CATALOG_ARTIFACT_ORIGINS: '{invalid-json',
     })
-    expect(noneConfig.catalogApiBaseUrl).toBe('')
-    await ctx.plugin(entitlement, noneConfig)
-    expect(ctx.get('huaCatalog')).toBeUndefined()
-    expect(fetchSpy).not.toHaveBeenCalled()
-    expect(warnings.some(line => line.includes('disabled'))).toBe(true)
+    try {
+      expect(noneMount.configs.entitlementConfig.catalogApiBaseUrl).toBe('')
+      expect(noneMount.configs.entitlementConfig.catalogArtifactOrigins).toEqual([])
+      expect(noneMount.ctx.get('huaAccount')!.state().phase).toBe('not-connected')
+      expect(noneMount.ctx.get('huaCatalog')).toBeUndefined()
+      expect(fetchSpy).not.toHaveBeenCalled()
+    } finally {
+      await noneMount.ctx.fiber.dispose()
+    }
 
-    const shared = makeKeyPair('s1')
-    const badConfig = loadHuaBaseEntitlementConfig({
-      HUA_CLOUD_ENVIRONMENT: 'development',
-      HUA_ACCOUNT_API_BASE_URL: 'http://127.0.0.1:3110',
-      HUA_ENTITLEMENT_PUBLIC_KEYS: JSON.stringify({ 'http://127.0.0.1:3110': [{ kid: 'e1', x: shared.x }] }),
-      HUA_CATALOG_PUBLIC_KEYS: JSON.stringify({ 'http://127.0.0.1:3110': [{ kid: 'c1', x: shared.x }] }),
+    // 3. Explicit empty HUA_ACCOUNT_API_BASE_URL with unset HUA_CLOUD_ENVIRONMENT puts both plugins in not-connected.
+    const emptyUrlMount = await mountHuaBaseCloud(database, {
+      HUA_ACCOUNT_API_BASE_URL: '',
+      HUA_CATALOG_ARTIFACT_ORIGINS: '{invalid-json',
     })
-    await expect(ctx.plugin(entitlement, badConfig)).rejects.toThrow(/must differ/)
+    try {
+      expect(emptyUrlMount.configs.accountConfig.cloudEnvironment).toBe('none')
+      expect(emptyUrlMount.configs.entitlementConfig.catalogApiBaseUrl).toBe('')
+      expect(emptyUrlMount.configs.entitlementConfig.catalogArtifactOrigins).toEqual([])
+      expect(emptyUrlMount.ctx.get('huaAccount')!.state().phase).toBe('not-connected')
+      expect(emptyUrlMount.ctx.get('huaCatalog')).toBeUndefined()
+      expect(fetchSpy).not.toHaveBeenCalled()
+    } finally {
+      await emptyUrlMount.ctx.fiber.dispose()
+    }
+
+    // 4. Unset cloud env variables keep development defaults.
+    const defaultConfigs = loadHuaBaseCloudConfigs({})
+    expect(defaultConfigs.accountConfig.cloudEnvironment).toBe('development')
+    expect(defaultConfigs.accountConfig.apiBaseUrl).toBe('http://127.0.0.1:3110')
+    expect(defaultConfigs.accountConfig.gatewayBaseUrl).toBe('http://127.0.0.1:3120')
+    expect(defaultConfigs.entitlementConfig.catalogApiBaseUrl).toBe('http://127.0.0.1:3110')
+    expect(defaultConfigs.entitlementConfig.catalogArtifactOrigins).toEqual([])
+
+    // 5. Shared public keys fail startup at both packaged main-process entry and plugin config entry.
+    writeFileSync(join(resources, CLOUD_RESOURCE), JSON.stringify({
+      schemaVersion: 1,
+      environment: 'production',
+      apiBaseUrl: 'https://api.example.test',
+      gatewayBaseUrl: 'https://gw.example.test',
+      entitlementPublicKeys: [{ kid: 'e1', x: entitlementKey.x }],
+      catalogPublicKeys: [{ kid: 'c1', x: entitlementKey.x }],
+    }))
+    await expect(packagedCloudEnvironment(resources)).rejects.toThrow(CloudKeyReuseError)
+
+    const ctxShared = new Context()
+    try {
+      ctxShared.provide('huaDb', database)
+      const sharedConfigs = loadHuaBaseCloudConfigs({
+        HUA_CLOUD_ENVIRONMENT: 'development',
+        HUA_ACCOUNT_API_BASE_URL: 'http://127.0.0.1:3110',
+        HUA_ENTITLEMENT_PUBLIC_KEYS: JSON.stringify({ 'http://127.0.0.1:3110': [{ kid: 'e1', x: entitlementKey.x }] }),
+        HUA_CATALOG_PUBLIC_KEYS: JSON.stringify({ 'http://127.0.0.1:3110': [{ kid: 'c1', x: entitlementKey.x }] }),
+      })
+      await expect(ctxShared.plugin(entitlement, sharedConfigs.entitlementConfig)).rejects.toThrow(/must differ/)
+    } finally {
+      await ctxShared.fiber.dispose()
+    }
   } finally {
-    await ctx.fiber.dispose()
+    rmSync(resources, { recursive: true, force: true })
     cleanup()
   }
 })

@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import environments from '../packaging/cloud-environments.json' with { type: 'json' }
 import { selectPackagedCloud, writePackagedCloud } from '../scripts/prepare-cloud-environment.ts'
-import { CLOUD_RESOURCE, packagedCloudEnvironment, readPackagedCloud, resolvePackagedCloud } from '../src/cloud-environment.ts'
+import { CLOUD_RESOURCE, CloudKeyReuseError, packagedCloudEnvironment, readPackagedCloud, resolvePackagedCloud } from '../src/cloud-environment.ts'
 
 const entitlementKey = { kid: 'e1', x: 'E'.repeat(43) }
 const catalogKey = { kid: 'c1', x: 'C'.repeat(43) }
@@ -88,7 +88,38 @@ describe('packaged cloud settings', () => {
       HUA_AI_GATEWAY_BASE_URL: complete.gatewayBaseUrl,
       HUA_ENTITLEMENT_PUBLIC_KEYS: JSON.stringify({ 'https://api.example.test': [entitlementKey] }),
       HUA_CATALOG_PUBLIC_KEYS: JSON.stringify({ 'https://api.example.test': [catalogKey] }),
+      HUA_CATALOG_ARTIFACT_ORIGINS: '[]',
     })
+  })
+
+  it('overrides inherited artifact origins even when malformed', async () => {
+    const path = join(resources, CLOUD_RESOURCE)
+    writePackagedCloud(path, selectPackagedCloud({ ...release, cloud: 'production' }, 'production', { production: complete }))
+    const inherited = { HUA_CATALOG_ARTIFACT_ORIGINS: '["https://dev.example"]' }
+    expect({ ...inherited, ...await packagedCloudEnvironment(resources) }).toEqual({
+      HUA_CLOUD_ENVIRONMENT: 'production',
+      HUA_ACCOUNT_API_BASE_URL: complete.apiBaseUrl,
+      HUA_AI_GATEWAY_BASE_URL: complete.gatewayBaseUrl,
+      HUA_ENTITLEMENT_PUBLIC_KEYS: JSON.stringify({ 'https://api.example.test': [entitlementKey] }),
+      HUA_CATALOG_PUBLIC_KEYS: JSON.stringify({ 'https://api.example.test': [catalogKey] }),
+      HUA_CATALOG_ARTIFACT_ORIGINS: '[]',
+    })
+    const invalidInherited = { HUA_CATALOG_ARTIFACT_ORIGINS: '{not-json' }
+    expect({ ...invalidInherited, ...await packagedCloudEnvironment(resources) }.HUA_CATALOG_ARTIFACT_ORIGINS).toBe('[]')
+  })
+
+  it('throws CloudKeyReuseError instead of downgrading when packaged keys overlap', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    writeFileSync(join(resources, CLOUD_RESOURCE), JSON.stringify({
+      schemaVersion: 1,
+      environment: 'production',
+      apiBaseUrl: complete.apiBaseUrl,
+      gatewayBaseUrl: complete.gatewayBaseUrl,
+      entitlementPublicKeys: [entitlementKey],
+      catalogPublicKeys: [{ kid: 'c1', x: entitlementKey.x }],
+    }))
+    await expect(packagedCloudEnvironment(resources)).rejects.toThrow(CloudKeyReuseError)
+    expect(warn).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -100,10 +131,14 @@ describe('packaged cloud settings', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     if (contents !== undefined) writeFileSync(join(resources, CLOUD_RESOURCE), contents)
     if (warns) await expect(readPackagedCloud(resources)).rejects.toThrow()
-    const inherited = { HUA_ACCOUNT_API_BASE_URL: 'https://attacker.example', HUA_CLOUD_ENVIRONMENT: 'production' }
+    const inherited = {
+      HUA_ACCOUNT_API_BASE_URL: 'https://attacker.example',
+      HUA_CLOUD_ENVIRONMENT: 'production',
+      HUA_CATALOG_ARTIFACT_ORIGINS: '{invalid-json',
+    }
     expect({ ...inherited, ...await packagedCloudEnvironment(resources) }).toEqual({
       HUA_CLOUD_ENVIRONMENT: 'none', HUA_ACCOUNT_API_BASE_URL: '', HUA_AI_GATEWAY_BASE_URL: '',
-      HUA_ENTITLEMENT_PUBLIC_KEYS: '{}', HUA_CATALOG_PUBLIC_KEYS: '{}',
+      HUA_ENTITLEMENT_PUBLIC_KEYS: '{}', HUA_CATALOG_PUBLIC_KEYS: '{}', HUA_CATALOG_ARTIFACT_ORIGINS: '[]',
     })
     expect(warn).toHaveBeenCalledTimes(warns ? 1 : 0)
   })
