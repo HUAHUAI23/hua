@@ -2,6 +2,7 @@ import { generateKeyPairSync, type KeyObject } from 'node:crypto'
 import { rsa2Sign, rsa2Verify, signingContent, type AlipayFetch } from '../src/payments/alipay/client.ts'
 
 export const keyPair = () => generateKeyPairSync('rsa', { modulusLength: 2048 })
+export type KeyPair = ReturnType<typeof keyPair>
 export const app = keyPair()
 export const alipay = keyPair()
 
@@ -21,12 +22,20 @@ export const merchant_id = '2088000000000001'
 
 export interface Call { url: string; method: string; biz: Record<string, unknown>; params: Record<string, string> }
 
-/** Checks the request signature and signs the raw response node, keeping a space that reserialization would drop. */
-export function alipayServer(answer: (call: Call) => Record<string, unknown>, signer: KeyObject | null = alipay.privateKey) {
+/**
+ * Checks the request signature and signs the raw response node, keeping a space that reserialization would drop.
+ * A request signed with a key other than `merchantKey` gets the unsigned refusal Alipay sends.
+ */
+export function alipayServer(
+  answer: (call: Call) => Record<string, unknown>, signer: KeyObject | null = alipay.privateKey,
+  merchantKey: KeyObject = app.publicKey,
+) {
   const calls: Call[] = []
   const fetch: AlipayFetch = async (url, init) => {
     const params = Object.fromEntries(new URLSearchParams(String(init.body)))
-    if (!rsa2Verify(signingContent(params), params.sign!, app.publicKey)) throw new Error('Bad request signature')
+    if (!rsa2Verify(signingContent(params), params.sign!, merchantKey)) {
+      return new Response('{"error_response":{"code":"40002","msg":"Invalid Arguments","sub_code":"isv.invalid-signature"}}')
+    }
     const call = { url, method: params.method!, biz: JSON.parse(params.biz_content!) as Record<string, unknown>, params }
     calls.push(call)
     const node = JSON.stringify({ out_trade_no: call.biz.out_trade_no, ...answer(call) }).replace('{', '{ ')

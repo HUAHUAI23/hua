@@ -86,12 +86,14 @@ function tradeFrom(fields: Record<string, unknown>): TradeState {
 }
 
 class AlipaySession implements GatewaySession {
+  readonly identity: string
   readonly #client: AlipayClient
   readonly #config: AlipayConfig
   readonly #notifyUrl: string
   readonly #now: () => number
 
   constructor(client: AlipayClient, config: AlipayConfig, notifyUrl: string, now: () => number) {
+    this.identity = JSON.stringify([config.merchant_id, config.app_id, config.environment])
     this.#client = client
     this.#config = config
     this.#notifyUrl = notifyUrl
