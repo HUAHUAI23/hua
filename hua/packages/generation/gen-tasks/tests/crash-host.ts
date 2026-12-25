@@ -15,7 +15,7 @@ ctx.provide('huaDb', database)
 ctx.provide('mediaStore', store)
 ctx.provide('connections', {
   select: () => binding,
-  selector: { reportSuccess: () => {}, reportFailure: () => {} },
+  selector: { reportSuccess: () => {}, reportFailure: () => {}, release: () => {} },
 })
 ctx.provide('jobs', {})
 ctx.provide('generationRouteResolver', routeResolver)

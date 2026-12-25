@@ -1346,7 +1346,7 @@ describe('@hua/gen-tasks', () => {
     context.provide('generation', { validate: deps.validate, estimate: deps.estimate, submit })
     context.provide('connections', {
       select: () => binding, list: () => [binding],
-      selector: { reportSuccess: () => {}, reportFailure: () => {} },
+      selector: { reportSuccess: () => {}, reportFailure: () => {}, release: () => {} },
     })
     context.provide('credentials', { resolve })
     context.provide('mediaStore', store)

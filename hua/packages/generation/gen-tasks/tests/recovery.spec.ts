@@ -61,7 +61,7 @@ it('reopens a crashed Host, reconciles the HTTP receipt and imports all four res
       ctx.provide('jobs', {})
       ctx.provide('connections', {
         select, list: () => [binding],
-        selector: { reportSuccess: () => {}, reportFailure: () => {} },
+        selector: { reportSuccess: () => {}, reportFailure: () => {}, release: () => {} },
       })
       ctx.provide('generationRouteResolver', routeResolver)
       ctx.provide('generation', { validate, submit, callers: { resolve: () => ({ queryByToken, poll }) } })
