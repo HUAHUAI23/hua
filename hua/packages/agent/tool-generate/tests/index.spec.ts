@@ -433,17 +433,28 @@ describe.each(['image', 'video'] as const)('cloud %s generation', kind => {
     }
   })
 
-  it.each(['account', 'price version', 'amount', 'expiry'])('submits nothing after the %s changes', async change => {
+  it.each([25, 24])('refreshes after five minutes at %i credits and keeps the approved ceiling', async amount => {
+    const { approve, create, invokeTool, state } = await cloud()
+    const later = Date.now() + 300_000
+    approve.mockImplementation(async () => {
+      state.amount = amount
+      const now = vi.spyOn(Date, 'now').mockReturnValue(later)
+      onTestFinished(() => { now.mockRestore() })
+      return true
+    })
+    expect(await invokeTool(tool, { nodeId })).toMatchObject({ isError: false })
+    expect(approve).toHaveBeenCalledOnce()
+    expect(create).toHaveBeenCalledOnce()
+    expect(create.mock.calls[0]?.[0].quote?.amount).toBe(25)
+    if (amount === 25) expect(create.mock.calls[0]?.[0].quote?.cloud?.expiresAt).toBe(later + state.validMs)
+  })
+
+  it.each(['account', 'price version', 'amount'])('submits nothing after the %s changes', async change => {
     const { approve, create, invokeTool, terms, state } = await cloud()
     approve.mockImplementation(async () => {
       if (change === 'account') terms.accountId = 'account-2'
       if (change === 'price version') terms.priceVersion = '4'
-      if (change === 'amount') state.amount = 24
-      if (change === 'expiry') {
-        const later = Date.now() + state.validMs
-        const now = vi.spyOn(Date, 'now').mockImplementation(() => later)
-        onTestFinished(() => { now.mockRestore() })
-      }
+      if (change === 'amount') state.amount = 26
       return true
     })
     expect(await invokeTool(tool, { nodeId })).toMatchObject({ error: { info: { code: 'HUA_SPEND_NOT_APPROVED' } } })

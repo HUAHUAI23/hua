@@ -112,9 +112,9 @@ export async function quote(ctx: Context, args: { nodeId?: string; groupId?: str
 export type Quote = Awaited<ReturnType<typeof quote>>
 
 /**
- * 审批绑定的完整输入。每次询价的截止时间不同，由 {@link sameQuote} 单独核对。
+ * 审批绑定的完整输入。云端金额上限由 {@link sameQuote} 逐项核对。
  * @param quoted - 一次报价。
- * @returns 去掉截止时间的报价。
+ * @returns 不随云端报价刷新或降价而变化的输入快照。
  */
 export function quoteSnapshot(quoted: Quote) {
   return {
@@ -126,10 +126,15 @@ export function quoteSnapshot(quoted: Quote) {
 /**
  * @param approved - 用户批准的报价。
  * @param current - 提交前重新取得的报价。
- * @returns 输入、账号和价格均未变化，且批准的报价尚未过期。
+ * @returns 输入和计价条件一致，每个成员的新报价均在获批金额内。
  */
 export function sameQuote(approved: Quote, current: Quote): boolean {
-  return quoteStillValid(approved.estimate, current.estimate) && isDeepStrictEqual(quoteSnapshot(approved), quoteSnapshot(current))
+  return quoteStillValid(approved.estimate, current.estimate)
+    && isDeepStrictEqual(quoteSnapshot(approved), quoteSnapshot(current))
+    && approved.items.every((item, index) => {
+      const currentItem = current.items[index]
+      return currentItem !== undefined && quoteStillValid(item.estimate, currentItem.estimate)
+    })
 }
 
 /**

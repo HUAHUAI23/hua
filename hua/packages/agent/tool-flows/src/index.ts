@@ -18,7 +18,7 @@ const summary = {
 } as const
 
 function denied() {
-  return new HarnessError('无法确认审批或流程输入、账号、费用已变化，或报价已过期，请重新估价并申请审批。', 'HUA_SPEND_NOT_APPROVED')
+  return new HarnessError('无法确认审批或流程输入、账号、计价条件已变化或费用上涨，请重新估价并申请审批。', 'HUA_SPEND_NOT_APPROVED')
 }
 
 /**
@@ -57,6 +57,7 @@ export function apply(ctx: Context): void {
         const calls = previous?.calls ?? await callsFor(exec)
         if (calls.has(exec.callId)) throw new ToolArgsError(['此调用已请求运行，请用 flow_status 核实，不要重复提交。'])
         const latest = structuredClone(await quote(ctx, args, exec))
+        if (previous && !sameQuote(previous.initial, latest)) throw denied()
         quotes.set(exec, { initial: previous?.initial ?? latest, latest, calls })
         return latest.estimate
       },

@@ -10,7 +10,7 @@ export interface CloudQuoteTerms {
   readonly accountId: string
   readonly environment: string
   readonly priceVersion: string
-  /** Unix milliseconds. The price must be confirmed again from this time on. */
+  /** Unix milliseconds. Refresh the price after this time without discarding the approval. */
   readonly expiresAt: number
 }
 
@@ -52,14 +52,18 @@ export function submittedParams(config: ParsedTaskConfig): Readonly<Record<strin
 }
 
 /**
- * Drop the expiry, which differs between two quotes with the same price.
  * @param estimate - BYOK estimate or cloud quote.
- * @returns The terms a user confirms. BYOK estimates are returned unchanged.
+ * @returns Fixed approval terms. A cloud amount is an upper bound and its expiry only applies to that quote.
  */
-export function quoteTerms(estimate: CostEstimate): Omit<CostEstimate, 'cloud'> & { readonly cloud?: Omit<CloudQuoteTerms, 'expiresAt'> } {
+export function quoteTerms(
+  estimate: CostEstimate,
+): Omit<CostEstimate, 'amount' | 'cloud'> & {
+  readonly amount?: number
+  readonly cloud?: Omit<CloudQuoteTerms, 'expiresAt'>
+} {
   if (!estimate.cloud) return estimate
-  const { expiresAt: _expiresAt, ...cloud } = estimate.cloud
-  return { ...estimate, cloud }
+  const { cloud: { accountId, environment, priceVersion }, amount: _amount, ...terms } = estimate
+  return { ...terms, cloud: { accountId, environment, priceVersion } }
 }
 
 /**
@@ -76,8 +80,19 @@ export function quoteExpired(estimate: CostEstimate, now = Date.now()): boolean 
  * @param approved - Quote shown to the user.
  * @param current - Quote for the request about to be submitted.
  * @param now - Current time in Unix milliseconds.
- * @returns False after a change of account, environment, price or specification, or once the approved quote expires.
+ * @returns Whether the fresh quote matches the approved terms and stays within the cloud spending limit.
  */
 export function quoteStillValid(approved: CostEstimate, current: CostEstimate, now = Date.now()): boolean {
-  return !quoteExpired(approved, now) && isDeepStrictEqual(quoteTerms(approved), quoteTerms(current))
+  if (approved.cloud && !(current.amount >= 0 && current.amount <= approved.amount)) return false
+  return !quoteExpired(current, now) && isDeepStrictEqual(quoteTerms(approved), quoteTerms(current))
+}
+
+/**
+ * Keep the user's spending limit when a temporary discount ends while queued.
+ * @param approved - The original quote that sets the limit.
+ * @param current - A refreshed quote already checked with {@link quoteStillValid}.
+ * @returns The latest quote for the approved amount.
+ */
+export function taskQuote(approved: CostEstimate, current: CostEstimate): CostEstimate {
+  return current.amount < approved.amount ? approved : current
 }

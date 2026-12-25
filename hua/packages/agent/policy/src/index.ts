@@ -9,7 +9,7 @@ import Schema from '@deepseek-ai/schemastery'
 import type { ApprovalOutcome, ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
 import type { HuaSpendPolicy } from '@hua/agent-kit'
 import { readFlowReservations } from '@hua/flows'
-import { quoteStillValid, type CostEstimate } from '@hua/generation'
+import { quoteStillValid, taskQuote, type CostEstimate } from '@hua/generation'
 import { pendingTaskCosts, type UsageSummary } from '@hua/usage'
 import { Big } from 'big.js'
 
@@ -57,7 +57,7 @@ export interface HuaApprovalSessionSpent {
 /** 云端报价的价格条件。账号和环境只用于 Host 核对，不写入会话。 */
 export interface HuaApprovalQuote {
   readonly priceVersion: string
-  /** Unix 毫秒。此后须重新估价并确认。 */
+  /** Unix 毫秒。报价到期后免费重新询价，原审批的金额上限不变。 */
   readonly expiresAt: number
 }
 
@@ -403,7 +403,7 @@ export function apply(ctx: Context, config: Config): void {
 
       let finalEvaluation: SpendEvaluation
       try {
-        finalEvaluation = evaluateWithUsage(agent.session, exec.name, finalEstimate)
+        finalEvaluation = evaluateWithUsage(agent.session, exec.name, taskQuote(estimate, finalEstimate))
       } catch (error) {
         ctx.logger(name).warn('Spend budget recheck failed', {
           tool: exec.name,

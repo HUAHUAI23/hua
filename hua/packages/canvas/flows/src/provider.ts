@@ -6,7 +6,7 @@ import type {} from '@hua/canvas-yjs'
 import type {} from '@hua/connections'
 import { TaskOriginSchema } from '@hua/contracts'
 import { GenTaskError, type GenTask } from '@hua/gen-tasks'
-import { quoteExpired, type MediaInput } from '@hua/generation'
+import { quoteStillValid, taskQuote, type CostEstimate, type MediaInput } from '@hua/generation'
 import type { CanvasId, GenTaskId, NodeId } from '@hua/ids'
 import {
   FlowError,
@@ -92,7 +92,7 @@ function approvedInput(ctx: Context, snapshot: CanvasSnapshot, nodeId: NodeId, a
     if (typeof current === 'function' || !isDeepStrictEqual(current, input)) throw new FlowError('HUA_FLOW_INPUT_CHANGED')
     const validated = ctx.generation.validate(current.request.draft)
     const cloud = current.request.source === 'cloud'
-    const priced = cloud ? estimate.cloud && !quoteExpired(estimate) : isDeepStrictEqual(ctx.generation.estimate(validated), estimate)
+    const priced = cloud ? estimate.cloud : isDeepStrictEqual(ctx.generation.estimate(validated), estimate)
     if (!isDeepStrictEqual(validated.config, config) || !priced) throw new FlowError('HUA_FLOW_INPUT_CHANGED')
     return cloud ? { ...current, request: { ...current.request, quote: estimate } } : current
   } catch (cause) {
@@ -101,7 +101,7 @@ function approvedInput(ctx: Context, snapshot: CanvasSnapshot, nodeId: NodeId, a
   }
 }
 
-const APPROVAL_CHANGED_DETAIL = '节点输入、账号或报价已变化或过期，请重新估价并确认。'
+const APPROVAL_CHANGED_DETAIL = '节点输入、账号或计价条件已变化，或费用上涨，请重新估价并确认。'
 
 function stripUndefinedValue(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(stripUndefinedValue)
@@ -127,6 +127,11 @@ function currentPriceSpec(ctx: Context, validated: ReturnType<Context['generatio
   return typeof ctx.generation.priceSpec === 'function' ? ctx.generation.priceSpec(validated) : undefined
 }
 
+// 组内媒体由本次运行生成，审批时只能绑定来源。组外输入同时绑定具体媒体。
+function approvedDependencies(inputs: NodeTaskInput['dependencies'], generating: ReadonlySet<NodeId>) {
+  return inputs.map(item => generating.has(item.source) ? { ...item, mediaIds: [] } : item)
+}
+
 function reserveFlowApproval(
   ctx: Context,
   snapshot: CanvasSnapshot,
@@ -135,6 +140,8 @@ function reserveFlowApproval(
   singleInput?: PlannedInput,
 ): ReadonlyMap<NodeId, ReservedEstimate> {
   const reservations = new Map<NodeId, ReservedEstimate>()
+  const dependencies = dependencyLookup(snapshot)
+  const generating = new Set(members.map(member => member.nodeId))
   for (const { nodeId, predecessors } of members) {
     const approved = flow.estimates.get(nodeId)
     const data = snapshot.nodes.find(node => node.id === nodeId)?.data
@@ -181,6 +188,9 @@ function reserveFlowApproval(
         priceVersion: approved.cloud.priceVersion,
         expiresAt: approved.cloud.expiresAt,
         model: data.model,
+        mediaSlots: data.mediaSlots,
+        dependencies: approvedDependencies(dependencies(nodeId), generating),
+        metrics: approved.metrics,
         draftParams,
         params,
       },
@@ -189,7 +199,7 @@ function reserveFlowApproval(
   return reservations
 }
 
-// Re-quote each ready cloud member for a fresh gateway receipt while verifying it still matches the unexpired approval.
+// Re-quote each ready cloud member before comparing it with the approved terms.
 function withCloudQuote(ctx: Context, origin: CanvasOrigin, input: PlannedInput): PlannedInput {
   if (origin.author !== 'agent') return input
   const quoted = async (ready: NodeTaskInput, signal: AbortSignal): Promise<NodeTaskInput> => {
@@ -205,36 +215,47 @@ function withCloudQuote(ctx: Context, origin: CanvasOrigin, input: PlannedInput)
   return input.request.source === 'cloud' && !input.request.quote ? signal => quoted(input, signal) : input
 }
 
-function withinReservation(
+function reservedRequest(
   ctx: Context,
   reserved: ReservedEstimate,
   input: NodeTaskInput,
-  now = Date.now(),
-): boolean {
+  run: FlowRunView,
+  nodeId: NodeId,
+): NodeTaskInput['request'] | undefined {
   const validated = ctx.generation.validate(input.request.draft)
   const estimate = input.request.quote ?? ctx.generation.estimate(validated)
-  if (estimate.currency.trim() !== reserved.currency) return false
+  if (estimate.currency.trim() !== reserved.currency) return undefined
   if (!reserved.cloud) {
-    return input.request.source !== 'cloud' && !estimate.cloud && estimate.amount <= reserved.amount
+    return input.request.source !== 'cloud' && !estimate.cloud && estimate.amount <= reserved.amount ? input.request : undefined
   }
   const { cloud } = estimate
-  if (input.request.source !== 'cloud' || !cloud) return false
-  if (now >= reserved.cloud.expiresAt || quoteExpired(estimate, now)) return false
-  if (estimate.amount !== reserved.amount) return false
-  if (cloud.accountId !== reserved.cloud.accountId
-    || cloud.environment !== reserved.cloud.environment
-    || cloud.priceVersion !== reserved.cloud.priceVersion) return false
-  if (input.request.draft.model !== reserved.cloud.model || validated.model !== reserved.cloud.model) return false
+  if (input.request.source !== 'cloud' || !cloud) return undefined
+  const snapshot = ctx.canvas.read(run.canvasId)
+  const data = snapshot.nodes.find(node => node.id === nodeId)?.data
+  if (!data || !('mediaSlots' in data) || data.model !== reserved.cloud.model
+    || !isDeepStrictEqual(data.mediaSlots, reserved.cloud.mediaSlots)
+    || !isDeepStrictEqual(stripUndefinedRecord({ ...data.params, prompt: data.prompt }), reserved.cloud.draftParams)
+    || !isDeepStrictEqual(dependencyLookup(snapshot)(nodeId), input.dependencies)) return undefined
+  const generating = new Set(run.nodes.map(node => node.nodeId))
+  const dependencies = approvedDependencies(input.dependencies, generating)
+  if (!isDeepStrictEqual(dependencies, reserved.cloud.dependencies)) return undefined
+  if (input.request.draft.model !== reserved.cloud.model || validated.model !== reserved.cloud.model) return undefined
   const draftParams = stripUndefinedRecord(input.request.draft.params ?? {})
   const resolvedParams = stripUndefinedRecord(validated.params)
   if (!isDeepStrictEqual(draftParams, reserved.cloud.draftParams)
-    || !isDeepStrictEqual(resolvedParams, reserved.cloud.params)) return false
+    || !isDeepStrictEqual(resolvedParams, reserved.cloud.params)) return undefined
   const modelSpec = currentPriceSpec(ctx, validated)
   if (reserved.spec && modelSpec && Object.entries(reserved.spec).some(([key, value]) => modelSpec[key] !== value)) {
-    return false
+    return undefined
   }
   const currentSpec = estimate.spec ?? modelSpec
-  return isDeepStrictEqual(currentSpec, reserved.spec)
+  const { accountId, environment, priceVersion, expiresAt } = reserved.cloud
+  const approved: CostEstimate = {
+    amount: reserved.amount, currency: reserved.currency, metrics: reserved.cloud.metrics ?? estimate.metrics,
+    cloud: { accountId, environment, priceVersion, expiresAt }, ...(reserved.spec && { spec: reserved.spec }),
+  }
+  if (!quoteStillValid(approved, { ...estimate, ...(currentSpec && { spec: currentSpec }) })) return undefined
+  return { ...input.request, quote: taskQuote(approved, estimate) }
 }
 
 /**
@@ -330,12 +351,13 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
     const reserved = store.recordInputs(run.id, nodeId, input.dependencies)
     let task: GenTask
     try {
-      if (reserved && !withinReservation(ctx, reserved, input)) {
+      const request = reserved ? reservedRequest(ctx, reserved, input, run, nodeId) : input.request
+      if (!request) {
         finish(run, nodeId, 'failed', 'HUA_FLOW_INPUT_CHANGED', APPROVAL_CHANGED_DETAIL)
         return
       }
       const owner = taskOrigin(run.canvasId, nodeId, run.origin)
-      task = ctx.genTasks.create({ ...input.request, origin: owner, idempotencyKey: `${run.id}:${nodeId}` })
+      task = ctx.genTasks.create({ ...request, origin: owner, idempotencyKey: `${run.id}:${nodeId}` })
     } catch (cause) {
       finish(run, nodeId, 'failed', 'HUA_FLOW_TASK_FAILED')
       if (immediate && cause instanceof GenTaskError && cause.code === 'HUA_TASK_APPROVAL_REQUIRED') {

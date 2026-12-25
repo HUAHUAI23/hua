@@ -15,7 +15,7 @@ import { binding, connectionId, model, origin, reopen, validate } from './fixtur
 import { Store } from '../../../media/media-store/src/store.ts'
 import { GenTasksService, taskProjectScope, type GenTaskDependencies } from '../src/index.ts'
 import * as generationRoute from '@hua/generation-route'
-import { GenerationError, HuaGenerationService, RetryableSubmissionRejection } from '@hua/generation'
+import { GenerationError, HuaGenerationService, RetryableSubmissionRejection, taskQuote } from '@hua/generation'
 import { openAIImageSpec } from '@hua/generation-openai-images'
 import { volcengineSeedreamProSpec } from '@hua/model-catalog'
 import {
@@ -52,6 +52,7 @@ describe('@hua/gen-tasks', () => {
       database: env.database,
       validate,
       estimate: () => ({ currency: 'USD', amount: 1, metrics: {} }),
+      quoteCloud: vi.fn<GenTaskDependencies['quoteCloud']>(),
       selectConnection: request => {
         if (request.excludedConnectionIds?.includes(binding.id)) throw new GenerationError('No untried connection', 'HUA_GEN_CONNECTION_MISSING')
         return binding
@@ -178,12 +179,21 @@ describe('@hua/gen-tasks', () => {
       base.dispose()
       const submit = vi.fn<GenTaskDependencies['submit']>().mockResolvedValue({ status: 'running', providerTaskId: 'accepted' })
       const estimate = vi.fn(deps.estimate)
+      const releaseConnection = vi.fn<GenTaskDependencies['releaseConnection']>()
       const route = { cloudAccountId: 'account-1', cloudEnvironment: 'https://api.example.test' }
       const clock = { now: 1_000 }
+      const quoteCloud = vi.fn<GenTaskDependencies['quoteCloud']>(async () => ({
+        ...quote, cloud: { ...quote.cloud!, expiresAt: clock.now + 60_000 },
+      }))
       const cloud = { ...binding, source: 'cloud' as const }
+      let routeGate: Promise<undefined> | undefined
       const dependencies: GenTaskDependencies = {
-        ...deps, submit, estimate, now: () => clock.now, selectConnection: () => cloud, listConnections: () => [cloud],
-        resolveRoute: async (...args) => ({ ...await deps.resolveRoute(...args), ...route }),
+        ...deps, submit, estimate, quoteCloud, releaseConnection, now: () => clock.now,
+        selectConnection: () => cloud, listConnections: () => [cloud],
+        resolveRoute: async (...args) => {
+          await routeGate
+          return { ...await deps.resolveRoute(...args), ...route }
+        },
       }
       const open = () => {
         const service = new GenTasksService(dependencies)
@@ -191,7 +201,11 @@ describe('@hua/gen-tasks', () => {
         cleanup = async () => { service.dispose(); await closeDatabase?.() }
         return service
       }
-      return { open, submit, estimate, route, clock, input: { ...agentInput('owner'), source: 'cloud' as const } }
+      const setRouteGate = (gate: Promise<undefined> | undefined) => { routeGate = gate }
+      return {
+        open, submit, estimate, quoteCloud, releaseConnection, setRouteGate, route, clock,
+        input: { ...agentInput('owner'), source: 'cloud' as const },
+      }
     }
 
     it('persists the approved price terms and submits with them instead of a local estimate', async () => {
@@ -207,7 +221,6 @@ describe('@hua/gen-tasks', () => {
 
     it.each([
       ['no quote', {}],
-      ['an expired quote', { quote: { ...quote, cloud: { ...quote.cloud!, expiresAt: 1_000 } } }],
       ['a reference price', { quote: { currency: 'USD', amount: 1, metrics: {} } }],
       ['a quote for BYOK', { source: 'byok' as const, quote }],
     ])('creates nothing with %s', async (_scenario, change) => {
@@ -217,20 +230,76 @@ describe('@hua/gen-tasks', () => {
       expect(service.list()).toHaveLength(0)
     })
 
-    it.each(['account', 'environment', 'expiry'])('stops a queued task after restart when the %s no longer matches', async change => {
-      const { open, submit, route, clock, input } = await cloudFixture()
+    it.each([25, 24])('refreshes a queued quote after waiting 90 seconds behind concurrency and submits once at %i credits', async amount => {
+      const { open, submit, quoteCloud, setRouteGate, clock, input } = await cloudFixture()
+      const gate = Promise.withResolvers<undefined>()
+      setRouteGate(gate.promise)
+      const service = open()
+      const { id } = service.create({ ...input, quote })
+      await vi.waitFor(() => { expect(service.get(id)?.status).toBe('submitting') })
+      expect(quoteCloud).not.toHaveBeenCalled()
+      expect(submit).not.toHaveBeenCalled()
+      clock.now += 90_000
+      quoteCloud.mockResolvedValue({ ...quote, amount, cloud: { ...quote.cloud!, expiresAt: clock.now + 60_000 } })
+      gate.resolve(undefined)
+      await vi.waitFor(() => { expect(service.get(id)?.status).toBe('running') })
+      expect(quoteCloud).toHaveBeenCalledOnce()
+      expect(submit).toHaveBeenCalledOnce()
+      expect(submit.mock.calls[0]?.[1].source).toBe('cloud')
+    })
+
+    it('submits once after restart when a temporary discount ends within the approved limit', async () => {
+      const { open, submit, quoteCloud, clock, input } = await cloudFixture()
       const before = open()
-      const { id } = before.create({ ...input, quote })
+      const { id } = before.create({ ...input, quote: taskQuote(quote, { ...quote, amount: 24 }) })
       before.dispose()
-      if (change === 'account') route.cloudAccountId = 'account-2'
-      if (change === 'environment') route.cloudEnvironment = 'https://other.example.test'
-      if (change === 'expiry') clock.now = 60_000
+      clock.now += 90_000
       const recovered = open()
-      await vi.waitFor(() => {
-        expect(recovered.get(id)).toMatchObject({ status: 'failed', errorCode: 'HUA_TASK_APPROVAL_REQUIRED' })
-      })
+      await vi.waitFor(() => { expect(recovered.get(id)?.status).toBe('running') })
+      expect(quoteCloud).toHaveBeenCalledOnce()
+      expect(submit).toHaveBeenCalledOnce()
+    })
+
+    it('does not submit when cancelled during the free quote request', async () => {
+      const { open, submit, quoteCloud, releaseConnection, input } = await cloudFixture()
+      const pending = Promise.withResolvers<CostEstimate>()
+      quoteCloud.mockReturnValue(pending.promise)
+      const service = open()
+      const { id } = service.create({ ...input, quote })
+      await vi.waitFor(() => { expect(quoteCloud).toHaveBeenCalledOnce() })
+      await service.cancel(id)
+      expect(quoteCloud.mock.calls[0]?.[1].aborted).toBe(true)
+      expect(releaseConnection).toHaveBeenCalledOnce()
+      pending.resolve(quote)
+      await new Promise(resolve => setImmediate(resolve))
+      expect(service.get(id)?.status).toBe('cancelled')
       expect(submit).not.toHaveBeenCalled()
     })
+
+    it.each(['account', 'environment', 'price version', 'amount', 'spec', 'offline', 'stale response'])(
+      'blocks a queued task after restart on %s', async change => {
+        const { open, submit, estimate, quoteCloud, route, clock, input } = await cloudFixture()
+        const before = open()
+        const { id } = before.create({ ...input, quote })
+        before.dispose()
+        if (change === 'account') route.cloudAccountId = 'account-2'
+        if (change === 'environment') route.cloudEnvironment = 'https://other.example.test'
+        if (change === 'price version') quoteCloud.mockResolvedValue({ ...quote, cloud: { ...quote.cloud!, priceVersion: '4' } })
+        if (change === 'amount') quoteCloud.mockResolvedValue({ ...quote, amount: 26 })
+        if (change === 'spec') quoteCloud.mockResolvedValue({ ...quote, spec: { size: '1K' } })
+        if (change === 'offline') quoteCloud.mockRejectedValue(new Error('offline'))
+        if (change === 'stale response') {
+          clock.now += 90_000
+          quoteCloud.mockResolvedValue(quote)
+        }
+        const recovered = open()
+        await vi.waitFor(() => {
+          expect(recovered.get(id)).toMatchObject({ status: 'failed', errorCode: 'HUA_TASK_APPROVAL_REQUIRED' })
+        })
+        expect(submit).not.toHaveBeenCalled()
+        expect(estimate).not.toHaveBeenCalled()
+      },
+    )
   })
 
   function withJobs(deps: GenTaskDependencies) {

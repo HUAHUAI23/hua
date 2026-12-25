@@ -273,12 +273,12 @@ describe('SpendApprovalCard', () => {
     expect(view.getByRole('button', { name: dict.approvalAllowSession }).hasAttribute('disabled')).toBe(false)
   })
 
-  it.each(['en', 'zh'] as const)('shows the %s cloud source, model, specification and price together and reports an expired quote', async lang => {
+  it.each(['en', 'zh'] as const)('shows the %s cloud source, model, specification and price together and accepts approval five minutes later', async lang => {
     vi.useFakeTimers()
     onTestFinished(() => { vi.useRealTimers() })
     const t = createLocale(lang)
     const dict = lang === 'en' ? en : zh
-    const expiresAt = Date.now() + 60_000
+    const onAllowOnce = vi.fn(async () => {})
     const view = render(
       <SpendApprovalCard
         requestKey="approval:cloud"
@@ -286,11 +286,10 @@ describe('SpendApprovalCard', () => {
         model="Seedance 2.0"
         spec={{ resolution: '720p', fps: '24' }}
         estimate={{ amount: 25, currency: 'HUA_CREDIT' }}
-        quoteExpiresAt={expiresAt}
         sessionSpent={{ amount: 40, currency: 'HUA_CREDIT' }}
         quotaSource="cloud"
         canAnswer={() => true}
-        onAllowOnce={vi.fn(async () => {})}
+        onAllowOnce={onAllowOnce}
         onReject={vi.fn(async () => {})}
         t={t}
       />,
@@ -301,13 +300,14 @@ describe('SpendApprovalCard', () => {
       [dict.approvalFieldModel]: 'Seedance 2.0',
       [dict.approvalFieldSpec]: `${dict.specResolution} 720p · fps 24`,
       [dict.approvalFieldEstimate]: lang === 'en' ? '25 credits' : '25 额度',
-      [dict.approvalFieldQuoteExpiry]: new Date(expiresAt).toLocaleTimeString(),
       [dict.approvalFieldSessionSpent]: lang === 'en' ? '40 credits' : '40 额度',
       [dict.approvalFieldSource]: dict.sourceCloud,
     })
-    expect(view.queryByText(dict.approvalQuoteExpired)).toBeNull()
-    act(() => { vi.advanceTimersByTime(60_000) })
-    expect(view.getByText(dict.approvalQuoteExpired)).toBeTruthy()
+    const before = view.container.textContent
+    act(() => { vi.advanceTimersByTime(300_000) })
+    expect(view.container.textContent).toBe(before)
+    await act(async () => { fireEvent.click(view.getByRole('button', { name: dict.approvalAllowOnce })) })
+    expect(onAllowOnce).toHaveBeenCalledOnce()
   })
 
   it('submits allow-once once and transitions to approved-once', async () => {

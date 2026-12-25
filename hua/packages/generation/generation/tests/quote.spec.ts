@@ -82,14 +82,17 @@ it('fails instead of showing a BYOK price when no cloud price service is registe
   await expect(generation.quote(task, 'cloud', signal)).rejects.toMatchObject({ code: 'HUA_GEN_CONNECTION_MISSING' })
 })
 
-it('requires confirmation again after a change of account, price or specification, or at the expiry', () => {
+it('checks the new quote against fixed terms and the original cloud spending limit', () => {
   const { cloud } = quoted
   if (!cloud) throw new Error('Expected cloud terms')
   const later: CostEstimate = { ...quoted, cloud: { ...cloud, expiresAt: 90_000 } }
   expect(quoteStillValid(quoted, later, 59_999)).toBe(true)
-  expect(quoteStillValid(quoted, later, 60_000)).toBe(false)
+  expect(quoteStillValid(quoted, later, 60_000)).toBe(true)
+  expect(quoteStillValid(quoted, { ...later, amount: 24 }, 60_000)).toBe(true)
+  expect(quoteStillValid(quoted, later, 90_000)).toBe(false)
   for (const changed of [
-    { ...later, amount: 24 },
+    { ...later, amount: 26 },
+    { ...later, metrics: { durationSeconds: 6 } },
     { ...later, spec: { resolution: '1080p' } },
     { ...later, cloud: { ...cloud, accountId: 'account-2' } },
     { ...later, cloud: { ...cloud, environment: 'https://staging.example.test' } },

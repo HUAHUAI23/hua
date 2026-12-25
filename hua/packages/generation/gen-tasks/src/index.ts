@@ -6,7 +6,7 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { JobHandle, JobHooks, JobId, JobOutcome, JobSpec } from '@deepseek-ai/dsh-jobs'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { CostEstimate, GenerationTaskDraft, ValidatedGeneration, ConnectionRoute } from '@hua/generation'
-import { GenerationTaskDraftSchema, GenerationError, RetryableSubmissionRejection, HUA_GEN_ERROR_CODES, quoteExpired } from '@hua/generation'
+import { GenerationTaskDraftSchema, GenerationError, RetryableSubmissionRejection, HUA_GEN_ERROR_CODES, quoteStillValid } from '@hua/generation'
 import type { GenerationRouteResolver } from '@hua/generation-route'
 import type { ConnectionRecord } from '@hua/connections'
 import { type ConnectionId, type GenTaskId, newGenTaskId } from '@hua/ids'
@@ -107,6 +107,7 @@ export interface GenTaskDependencies {
   readonly database: HuaDb
   readonly validate: (draft: GenerationTaskDraft) => ValidatedGeneration
   readonly estimate: (task: ValidatedGeneration) => CostEstimate
+  readonly quoteCloud: (task: ValidatedGeneration, signal: AbortSignal) => Promise<CostEstimate>
   readonly selectConnection: (request: { kind: ValidatedGeneration['kind']; model: string; source: ConnectionSource; excludedConnectionIds?: readonly ConnectionRecord['id'][] }) => ConnectionRecord
   readonly reportConnectionSuccess: (selection: ConnectionRecord) => void
   readonly reportConnectionFailure: (selection: ConnectionRecord, errorCode: GenerationError['code']) => void
@@ -164,7 +165,7 @@ export interface GenTasks {
     readonly source: ConnectionSource
     readonly idempotencyKey: string
     readonly approvalDigest?: string
-    /** Unexpired cloud quote from `ctx.generation.quote`. Required for Agent tasks on the cloud source and rejected for BYOK. */
+    /** Approved cloud quote from `ctx.generation.quote`. Required for Agent tasks on the cloud source and rejected for BYOK. */
     readonly quote?: CostEstimate
   }): GenTask
   get(id: GenTaskId): GenTask | undefined
@@ -301,7 +302,7 @@ export class GenTasksService implements GenTasks {
     if (!idempotencyKey || idempotencyKey.length > 500) throw new GenTaskError('HUA_TASK_INVALID_INPUT')
     const origin = TaskOriginSchema.parse(input.origin)
     const validated = this.dependencies.validate(input.draft)
-    if (input.quote ? input.source !== 'cloud' || !input.quote.cloud || quoteExpired(input.quote, this.#now())
+    if (input.quote ? input.source !== 'cloud' || !input.quote.cloud
       : input.source === 'cloud' && origin.initiator.author === 'agent') throw new GenTaskError('HUA_TASK_APPROVAL_REQUIRED')
     const estimate = input.quote ?? this.dependencies.estimate(validated)
     const digest = origin.initiator.author === 'agent' ? taskApprovalDigest(input.draft, validated, estimate, input.source) : null
@@ -416,6 +417,7 @@ export class GenTasksService implements GenTasks {
       return
     }
     if (task.status === 'queued' || (task.status === 'submitting' && attempt && attempt.submission === 'unsent')) {
+      if (attempt?.selection) this.dependencies.releaseConnection(attempt.selection)
       this.#transition(task, 'cancelled', { errorCode: 'HUA_TASK_CANCELLED' })
       return
     }
@@ -643,15 +645,18 @@ export class GenTasksService implements GenTasks {
     await this.#acceptReceipt(task, attempt, receipt)
   }
 
-  #matchesApproval(task: GenTask, validated: ValidatedGeneration, route: ConnectionRoute, digest: unknown): boolean {
+  async #matchesApproval(task: GenTask, validated: ValidatedGeneration, route: ConnectionRoute, digest: unknown, signal: AbortSignal): Promise<boolean> {
     if (task.origin.initiator.author !== 'agent') return true
     if (typeof digest !== 'string') return false
     const { cloud } = task.estimate
-    if (route.source === 'cloud' && (!cloud || quoteExpired(task.estimate, this.#now())
+    if (route.source === 'cloud' && (!cloud
       || route.cloudAccountId !== cloud.accountId || route.cloudEnvironment !== cloud.environment)) return false
     try {
       const estimate = cloud ? task.estimate : this.dependencies.estimate(validated)
-      return taskApprovalDigest(task.draft, validated, estimate, route.source) === digest
+      if (taskApprovalDigest(task.draft, validated, estimate, route.source) !== digest) return false
+      if (!cloud) return true
+      const current = await this.dependencies.quoteCloud(validated, signal)
+      return quoteStillValid(estimate, current, this.#now())
     } catch (_error) {
       // An unavailable quote cannot authorize a provider call or connection failover.
       return false
@@ -710,7 +715,10 @@ export class GenTasksService implements GenTasks {
         const route = await this.#route(id, attempt)
         signal.throwIfAborted()
         if (this.#cancelIfBlocked(submitting, attempt.selection)) return
-        if (!this.#matchesApproval(task, validated, route, claimed.approvalDigest)) {
+        const approved = await this.#matchesApproval(task, validated, route, claimed.approvalDigest, signal)
+        signal.throwIfAborted()
+        if (this.#cancelIfBlocked(submitting, attempt.selection)) return
+        if (!approved) {
           if (attempt.selection) this.dependencies.releaseConnection(attempt.selection)
           this.#transition(submitting, 'failed', {
             errorCode: 'HUA_TASK_APPROVAL_REQUIRED', errorDetail: '无法确认获批的生成参数或费用，请重新估价并申请审批。',
@@ -1304,6 +1312,7 @@ export function apply(ctx: Context, config: Config): void {
     database: ctx.huaDb, config,
     validate: draft => ctx.generation.validate(draft),
     estimate: task => ctx.generation.estimate(task),
+    quoteCloud: (task, signal) => ctx.generation.quote(task, 'cloud', signal),
     selectConnection: request => ctx.connections.select(request),
     reportConnectionSuccess: selection => { ctx.connections.selector.reportSuccess(selection) },
     reportConnectionFailure: (selection, errorCode) => { ctx.connections.selector.reportFailure(selection, errorCode) },

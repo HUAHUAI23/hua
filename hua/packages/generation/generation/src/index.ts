@@ -22,7 +22,7 @@ import {
 import { submittedParams, type CloudQuoter, type CloudQuoteTerms } from './quote.ts'
 
 export {
-  CloudQuoteError, quoteExpired, quoteStillValid, quoteTerms, submittedParams,
+  CloudQuoteError, quoteExpired, quoteStillValid, quoteTerms, submittedParams, taskQuote,
   type CloudQuoter, type CloudQuoteRequest, type CloudQuoteTerms,
 } from './quote.ts'
 

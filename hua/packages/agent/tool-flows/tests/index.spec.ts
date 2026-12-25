@@ -163,16 +163,31 @@ it('approves one cloud total with merged specifications and submits each member 
   expect(create.mock.calls.map(([input]) => [input.origin.nodeId, input.quote?.spec?.quality])).toEqual([[a, 'medium'], [b, 'low']])
 })
 
-it.each(['account', 'price version', 'expiry', 'canvas'])('requires a new cloud approval when the %s changes', async change => {
+it.each([25, 24])('reuses a group approval after five minutes when each member is quoted at %i credits', async amount => {
+  const { ctx, groupId, create, invoke } = await setup()
+  const { terms } = useCloudQuotes(ctx)
+  const request = vi.spyOn(ctx.approval, 'request').mockImplementation(async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 300_000)
+    onTestFinished(() => { now.mockRestore() })
+    terms.amount = amount
+    return 'allowed-once'
+  })
+  expect(await invoke({ groupId })).toMatchObject({ isError: false })
+  expect(request).toHaveBeenCalledOnce()
+  await vi.waitFor(() => { expect(create).toHaveBeenCalledTimes(2) })
+  expect(create.mock.calls.map(([input]) => input.quote?.amount)).toEqual([25, 25])
+})
+
+it.each(['account', 'price version', 'member price', 'canvas'])('requires a new cloud approval when the %s changes', async change => {
   const { ctx, id, a, groupId, create, run, invoke } = await setup()
   const { terms, quoter } = useCloudQuotes(ctx)
   const request = vi.spyOn(ctx.approval, 'request').mockImplementation(async () => {
     if (change === 'account') terms.accountId = 'account-2'
     if (change === 'price version') terms.priceVersion = '4'
-    if (change === 'expiry') {
-      const later = Date.now() + terms.validMs
-      const now = vi.spyOn(Date, 'now').mockImplementation(() => later)
-      onTestFinished(() => { now.mockRestore() })
+    if (change === 'member price') {
+      const price = quoter.getMockImplementation()!
+      quoter.mockImplementationOnce(async (...args) => ({ ...await price(...args), amount: 26 }))
+        .mockImplementationOnce(async (...args) => ({ ...await price(...args), amount: 24 }))
     }
     // Two members are priced when requesting approval, two after it and two before submission.
     if (change === 'canvas') {
@@ -211,8 +226,8 @@ it('rejects a group whose account changes between member quotes', async () => {
   expect(run).not.toHaveBeenCalled()
 })
 
-it.each(['spec', 'expiry', 'valid'] as const)(
-  'verifies a queued cloud member against its approved specification and expiry through flow_run (%s)',
+it.each(['spec', 'price version', 'unchanged'] as const)(
+  'checks the downstream quote after a ten-minute upstream generation through flow_run (%s)',
   async scenario => {
     const { ctx, id, a, b, groupId, create, invoke } = await setup()
     ctx.generation.models.register(volcengineSeedreamProSpec)
@@ -230,21 +245,20 @@ it.each(['spec', 'expiry', 'valid'] as const)(
     expect(started).toMatchObject({ isError: false, meta: { estimate: { amount: 50, currency: 'HUA_CREDIT' } } })
     const runId = ctx.flows.nodeState(id, a)!.runId
     await vi.waitFor(() => { expect(create).toHaveBeenCalledOnce() })
+    now += 600_000
     if (scenario === 'spec') {
       ctx.canvas.apply(id, [{
         op: 'update_node', nodeId: b, patch: { nodeType: 'image_generation', params: { size: '1K' } },
       }], person)
-    } else if (scenario === 'expiry') {
-      now += terms.validMs
-    } else {
-      now += 30_000
+    } else if (scenario === 'price version') {
+      terms.priceVersion = '4'
     }
     const firstTask = create.mock.results[0]?.type === 'return' ? create.mock.results[0].value : undefined
     assert.isDefined(firstTask)
     ctx.emit('hua/task/settled', {
       ...firstTask, status: 'succeeded', resources: [{ ordinal: 0, mediaId: newMediaObjectId(), role: 'output', slot: 'main' }],
     })
-    if (scenario === 'valid') {
+    if (scenario === 'unchanged') {
       await vi.waitFor(() => { expect(create).toHaveBeenCalledTimes(2) })
       expect(create.mock.calls[1]?.[0]).toMatchObject({
         origin: { nodeId: b },
