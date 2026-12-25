@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { assertAlertWebhookUrl, type AlertChannelConfig } from './ops/alerts.ts'
 
 /** `{"active":"2","keys":{"1":"<base64>","2":"<base64>"}}`. Each key is 32 bytes. */
 export const secretKeys = z.string().transform((text, context) => {
@@ -23,12 +24,22 @@ const configSchema = z.object({
   HUA_CLOUD_PUBLIC_URL: z.string().url(),
   HUA_CLOUD_PAYMENT_KEYS: secretKeys.optional(),
   HUA_CLOUD_ENTITLEMENT_KEYS: secretKeys.optional(),
+  HUA_CLOUD_ALERT_CHANNEL: z.enum(['log', 'webhook']).optional(),
+  HUA_CLOUD_ALERT_WEBHOOK_URL: z.string().url().optional(),
+  HUA_CLOUD_ALERT_WEBHOOK_BEARER_TOKEN: z.string().min(1).optional(),
   HUA_CLOUD_ISSUER: z.string().url().default('https://api.hua.local'),
   HUA_CLOUD_AUDIENCE: z.string().min(1).default('hua-desktop'),
 })
 
 const workerSchema = configSchema
-  .pick({ HUA_CLOUD_ENV: true, HUA_CLOUD_DATABASE_URL: true, HUA_CLOUD_PUBLIC_URL: true })
+  .pick({
+    HUA_CLOUD_ENV: true,
+    HUA_CLOUD_DATABASE_URL: true,
+    HUA_CLOUD_PUBLIC_URL: true,
+    HUA_CLOUD_ALERT_CHANNEL: true,
+    HUA_CLOUD_ALERT_WEBHOOK_URL: true,
+    HUA_CLOUD_ALERT_WEBHOOK_BEARER_TOKEN: true,
+  })
   .extend({ HUA_CLOUD_PAYMENT_KEYS: secretKeys })
 
 function invalid(error: z.ZodError) {
@@ -52,6 +63,33 @@ export interface SecretKeys {
 /** Index parsed keys by version. */
 export function toSecretKeys(value: z.infer<typeof secretKeys>): SecretKeys {
   return { active: value.active, keys: new Map(Object.entries(value.keys)) }
+}
+
+function parseAlertConfig(input: {
+  HUA_CLOUD_ALERT_CHANNEL?: 'log' | 'webhook' | undefined
+  HUA_CLOUD_ALERT_WEBHOOK_URL?: string | undefined
+  HUA_CLOUD_ALERT_WEBHOOK_BEARER_TOKEN?: string | undefined
+}): AlertChannelConfig {
+  const {
+    HUA_CLOUD_ALERT_CHANNEL: channel,
+    HUA_CLOUD_ALERT_WEBHOOK_URL: webhookUrl,
+    HUA_CLOUD_ALERT_WEBHOOK_BEARER_TOKEN: bearerToken,
+  } = input
+  if (channel === 'log') {
+    if (webhookUrl !== undefined || bearerToken !== undefined) {
+      throw new Error('Invalid Cloud API configuration for: HUA_CLOUD_ALERT_CHANNEL')
+    }
+    return { kind: 'log' }
+  }
+  if (channel === 'webhook' || webhookUrl !== undefined || bearerToken !== undefined) {
+    if (!webhookUrl) throw new Error('Invalid Cloud API configuration for: HUA_CLOUD_ALERT_WEBHOOK_URL')
+    return {
+      kind: 'webhook',
+      url: assertAlertWebhookUrl(webhookUrl),
+      ...(bearerToken !== undefined && { bearerToken }),
+    }
+  }
+  return { kind: 'log' }
 }
 
 /**
@@ -78,6 +116,7 @@ export function loadWorkerConfig(env: Record<string, string | undefined> = proce
     databaseUrl: HUA_CLOUD_DATABASE_URL,
     publicBaseUrl: publicOrigin(HUA_CLOUD_PUBLIC_URL).origin,
     paymentKeys: toSecretKeys(HUA_CLOUD_PAYMENT_KEYS),
+    alerts: parseAlertConfig(parsed.data),
   }
 }
 
@@ -90,6 +129,7 @@ export interface ApiConfig {
   readonly paymentKeys: SecretKeys | undefined
   /** Decrypts entitlement signing keys. `GET /v1/entitlements` stays unmounted without it. */
   readonly entitlementKeys: SecretKeys | undefined
+  readonly alerts: AlertChannelConfig
   readonly issuer: string
   readonly audience: string
   readonly cookieSecure: boolean
@@ -108,6 +148,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     publicBaseUrl: publicUrl.origin,
     paymentKeys: HUA_CLOUD_PAYMENT_KEYS && toSecretKeys(HUA_CLOUD_PAYMENT_KEYS),
     entitlementKeys: HUA_CLOUD_ENTITLEMENT_KEYS && toSecretKeys(HUA_CLOUD_ENTITLEMENT_KEYS),
+    alerts: parseAlertConfig(parsed.data),
     issuer: parsed.data.HUA_CLOUD_ISSUER,
     audience: parsed.data.HUA_CLOUD_AUDIENCE,
     cookieSecure: publicUrl.protocol === 'https:',
