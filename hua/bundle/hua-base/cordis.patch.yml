@@ -113,11 +113,14 @@
         gatewayBaseUrl: !!js "process.env.HUA_AI_GATEWAY_BASE_URL ?? 'http://127.0.0.1:3120'"
 
     # 两组公钥都按账号 API 的 origin 列出 kid 与 x，且不得共用密钥。
+    # 未接入云端（HUA_CLOUD_ENVIRONMENT=none 或空地址）时不启动目录缓存，应用继续使用内置内容。
     - id: hua-entitlement
       name: '@hua/entitlement'
       config:
         publicKeys: !!js "JSON.parse(process.env.HUA_ENTITLEMENT_PUBLIC_KEYS ?? '{}')"
         catalogPublicKeys: !!js "JSON.parse(process.env.HUA_CATALOG_PUBLIC_KEYS ?? '{}')"
+        catalogApiBaseUrl: !!js "process.env.HUA_CLOUD_ENVIRONMENT === 'none' ? '' : (process.env.HUA_ACCOUNT_API_BASE_URL ?? 'http://127.0.0.1:3110')"
+        catalogArtifactOrigins: !!js "JSON.parse(process.env.HUA_CATALOG_ARTIFACT_ORIGINS || '[]')"
 
     - id: hua-ui-account
       name: '@hua/ui-account'
