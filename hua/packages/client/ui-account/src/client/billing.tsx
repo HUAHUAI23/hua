@@ -10,7 +10,7 @@ import type { AccountLocaleKey } from './locales.ts'
 import type { OrderDesk } from './orders.ts'
 import { usePages, type Pages } from './pages.ts'
 import { OrderPayment, phaseDetail, Purchase } from './payment.tsx'
-import { describePlan, PlanList } from './plans.tsx'
+import { describePlan, orderProductName, PlanList } from './plans.tsx'
 import styles from './account.module.css'
 
 const PAGE_SIZE = 20
@@ -50,9 +50,10 @@ export function Billing(props: BillingProps) {
     // 账单区在页面底部，滚到顶部才能完整看到付款码。
     if (open !== null) card.current?.scrollIntoView({ block: 'start' })
   }, [open, plan, paying])
-  const nameOf = useCallback(({ productId, productVersion }: OrderView): string => {
+  const nameOf = useCallback(({ product, productId, productVersion }: OrderView): string => {
+    if (product !== undefined) return orderProductName(product, format, t)
     const known = offers?.data?.items.find(item => item.productId === productId && item.version === productVersion)
-    return known ? describePlan(known, format, t).name : t('orderProduct', { id: productId, version: productVersion })
+    return known ? describePlan(known, format, t).name : t('unknownProduct')
   }, [offers, format, t])
   const close = useCallback((): void => { setPlan(null); setPaying(null) }, [])
   const showPayment = useCallback((order: OrderView): void => { setPlan(null); setPaying(order.orderId) }, [])

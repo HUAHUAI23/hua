@@ -1,5 +1,5 @@
 /** 会员、容量包与额度包的价格表与购买入口；未登录同样可读。 */
-import type { PlanView } from '@hua/entitlement/types'
+import type { OrderProduct, PlanView } from '@hua/entitlement/types'
 import type { AccountFormat } from './format.ts'
 import { tierName, type AccountTranslate } from './labels.ts'
 import type { AccountLocaleKey } from './locales.ts'
@@ -27,16 +27,38 @@ function period(months: number, t: AccountTranslate): string {
 }
 
 /**
+ * 根据商品快照生成订单列表和付款页的展示名称。
+ * @param product - 下单时保存的商品快照。
+ * @param format - 当前语言的格式器。
+ * @param t - 账号页翻译函数。
+ * @returns 可读名称；不认识的商品类型返回通用名称，不含内部标识。
+ */
+export function orderProductName(product: OrderProduct | undefined, format: AccountFormat, t: AccountTranslate): string {
+  switch (product?.kind) {
+    case 'membership':
+      return `${tierName(product.tier, t)} · ${period(product.periodMonths, t)}`
+    case 'space_addon':
+      return `${t('extraSpace', { size: format.bytes(product.spaceQuotaBytes) })} · ${period(product.periodMonths, t)}`
+    case 'credit_top_up':
+      return t('creditAmount', { credits: format.credits(product.credits) })
+    case 'unknown':
+    case undefined:
+      return t('unknownProduct')
+  }
+}
+
+/**
  * @param plan - 可售商品。
  * @param format - 当前语言的格式器。
  * @param t - 账号页翻译函数。
  * @returns 商品名称与发放内容。
  */
 export function describePlan(plan: PlanView, format: AccountFormat, t: AccountTranslate): { name: string; detail: string } {
+  const name = orderProductName(plan, format, t)
   switch (plan.kind) {
     case 'membership':
       return {
-        name: `${tierName(plan.tier, t)} · ${period(plan.periodMonths, t)}`,
+        name,
         detail: t('membershipDetail', {
           credits: format.credits(plan.quotas.monthlyCredits),
           space: format.bytes(plan.quotas.spaceQuotaBytes),
@@ -45,12 +67,12 @@ export function describePlan(plan: PlanView, format: AccountFormat, t: AccountTr
       }
     case 'space_addon':
       return {
-        name: `${t('extraSpace', { size: format.bytes(plan.spaceQuotaBytes) })} · ${period(plan.periodMonths, t)}`,
+        name,
         detail: t('spaceAddonDetail'),
       }
     case 'credit_top_up':
       return {
-        name: t('creditAmount', { credits: format.credits(plan.credits) }),
+        name,
         detail: t('creditPackDetail'),
       }
   }

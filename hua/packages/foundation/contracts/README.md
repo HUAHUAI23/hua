@@ -34,4 +34,4 @@ Hua 跨模块共享的 zod schema 与推导类型（任务 F7a）。外部输入
 
 - `SessionId`、`ToolCallId` 只校验为非空字符串，格式由 harness 负责。
 
-`cloud` 的订单与商品解码器按 `cloud/openapi/` 校验响应。商品列表遇到不认识的商品类型时跳过该项；不认识的支付方式从商品中去掉，没有可用支付方式的商品整项跳过。订单中不认识的支付方式、收款形式和状态降级为 `unknown` 或不可扫码，只影响该条订单。`tests/cloud-openapi.spec.ts` 把 `cloud.json` 和 `gateway.json` 的枚举、字段和样例响应与解码器逐项核对，服务端契约变化时先同步解码器，再改测试中的字段清单。
+`cloud` 的订单与商品解码器按 `cloud/openapi/` 校验响应。商品列表遇到不认识的商品类型时跳过该项；不认识的支付方式从商品中去掉，没有可用支付方式的商品整项跳过。订单中不认识的商品快照类型降级为 `{ kind: 'unknown' }`，不认识的支付方式、收款形式和状态降级为 `unknown` 或不可扫码，只影响该条订单。`tests/cloud-openapi.spec.ts` 把 `cloud.json` 和 `gateway.json` 的枚举、字段和样例响应与解码器逐项核对，服务端契约变化时先同步解码器，再改测试中的字段清单。

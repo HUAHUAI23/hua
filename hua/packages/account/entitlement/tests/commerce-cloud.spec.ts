@@ -83,6 +83,7 @@ describe.each(contractSubjects)('order contract: %s', (_name, subject) => {
     const service = await subject()
     const intent = createIntent()
     const created = await service.order(intent, signal)
+    expect(created.product).toEqual({ kind: 'membership', tier: 'pro', periodMonths: 1 })
     expect(await service.order(intent, signal)).toEqual(created)
     await expect(service.order({ ...intent, methodId: 'alipay' }, signal))
       .rejects.toMatchObject({ code: 'HUA_ORDER_KEY_CONFLICT', status: 409 })

@@ -163,11 +163,35 @@ export const MembershipAndPlansSchema = z.strictObject({
 /** 会员与商品报价列表视图。 */
 export type MembershipAndPlans = z.infer<typeof MembershipAndPlansSchema>
 
+/** 订单下单时的商品内容快照；新版服务端的未知商品类型降级为 `unknown`，只影响该条订单。 */
+export const OrderProductSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('membership'),
+    tier: nonEmptyKey,
+    periodMonths: z.number().int().positive(),
+  }),
+  z.strictObject({
+    kind: z.literal('space_addon'),
+    spaceQuotaBytes: CloudPositiveAmountSchema,
+    periodMonths: z.number().int().positive(),
+  }),
+  z.strictObject({
+    kind: z.literal('credit_top_up'),
+    credits: CloudPositiveAmountSchema,
+  }),
+  z.strictObject({
+    kind: z.literal('unknown'),
+  }),
+])
+/** 订单下单时的商品内容快照。 */
+export type OrderProduct = z.infer<typeof OrderProductSchema>
+
 /** 脱敏订单视图：省略收款二维码原文，防止支付链接进入日志、RPC 列表或 Session。 */
 export const OrderViewSchema = z.strictObject({
   orderId: OrderIdSchema,
   productId: nonEmptyKey,
   productVersion: CloudPositiveAmountSchema,
+  product: OrderProductSchema.optional(),
   methodId: OrderMethodIdSchema,
   amountMinor: CloudPositiveAmountSchema,
   currency: z.literal('CNY'),
@@ -503,10 +527,33 @@ const wireMembershipSchema = z.object({
   })),
 })
 
+const wireOrderProductSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('membership'), tier: nonEmptyKey, period_months: z.number().int().positive() }),
+  z.object({ kind: z.literal('space_addon'), space_quota_bytes: CloudPositiveAmountSchema, period_months: z.number().int().positive() }),
+  z.object({ kind: z.literal('credit_top_up'), credits: CloudPositiveAmountSchema }),
+])
+const wireOrderProductKinds: ReadonlySet<string> = new Set(wireOrderProductSchema.options.map(option => option.shape.kind.value))
+const wireOrderProductKindSchema = z.object({ kind: z.string().min(1) })
+
+/** 新版服务端的商品类型只降级该条订单；已知类型的字段错误仍然报错。 */
+function decodeWireOrderProduct(raw: unknown): OrderProduct {
+  if (!wireOrderProductKinds.has(wireOrderProductKindSchema.parse(raw).kind)) return { kind: 'unknown' }
+  const parsed = wireOrderProductSchema.parse(raw)
+  switch (parsed.kind) {
+    case 'membership':
+      return { kind: 'membership', tier: parsed.tier, periodMonths: parsed.period_months }
+    case 'space_addon':
+      return { kind: 'space_addon', spaceQuotaBytes: parsed.space_quota_bytes, periodMonths: parsed.period_months }
+    case 'credit_top_up':
+      return { kind: 'credit_top_up', credits: parsed.credits }
+  }
+}
+
 const wireOrderSchema = z.object({
   order_id: OrderIdSchema,
   product_id: nonEmptyKey,
   product_version: CloudPositiveAmountSchema,
+  product: z.unknown().transform(decodeWireOrderProduct).optional(),
   method_id: z.string().min(1),
   amount_minor: CloudPositiveAmountSchema,
   currency: z.literal('CNY'),
@@ -587,6 +634,7 @@ export function parseOrderViewFromWire(payload: unknown): OrderView {
     orderId: parsed.order_id,
     productId: parsed.product_id,
     productVersion: parsed.product_version,
+    ...(parsed.product === undefined ? {} : { product: parsed.product }),
     methodId: normalizeOrderMethod(parsed.method_id),
     amountMinor: parsed.amount_minor,
     currency: parsed.currency,

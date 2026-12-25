@@ -13,6 +13,7 @@ interface WireOrder {
   order_id: string
   product_id: string
   product_version: string
+  product?: Record<string, unknown>
   method_id: string
   amount_minor: string
   currency: 'CNY'
@@ -73,7 +74,7 @@ export async function startAccountCloud(): Promise<AccountCloud> {
     refresh_token: `refresh-${randomUUID()}`, refresh_expires_in: 30 * 86_400,
   })
 
-  const plan = (productId: string, price: string, extra: object) => ({
+  const plan = <T extends Record<string, unknown>>(productId: string, price: string, extra: T) => ({
     product_id: productId, version: '1', price_minor: price, currency: 'CNY', method_ids: ['alipay', 'wechat'], ...extra,
   })
 
@@ -88,14 +89,18 @@ export async function startAccountCloud(): Promise<AccountCloud> {
     order_id: uuidv7(Date.now() - age), product_id: 'credits', product_version: '1', method_id: 'alipay', amount_minor: '1000',
     currency: 'CNY', status: 'paid', payment_status: 'paid', grant_status: 'granted', expires_at: iso(HOUR / 4 - age), ...extra,
   })
-  // 新的在前，包括本版本不认识的支付方式和状态。
+  // 新的在前，包括商品改版前的旧订单、不认识的商品类型、支付方式和状态。
   const orders: WireOrder[] = [
     placed(60_000, { status: 'pending', payment_status: 'unpaid', grant_status: 'pending',
+      product: { kind: 'credit_top_up', credits: '30000' },
       checkout: { kind: 'qr', content: 'https://pay.example.test/legacy', expires_at: iso(HOUR / 4 - 60_000) } }),
     placed(HOUR, { method_id: 'unionpay', status: 'pending', payment_status: 'unpaid', grant_status: 'pending', expires_at: iso(HOUR),
+      product: { kind: 'credit_top_up', credits: '30000' },
       checkout: { kind: 'redirect', content: 'https://pay.example.test', expires_at: iso(HOUR) } }),
-    placed(24 * HOUR, { status: 'disputed', grant_status: 'pending' }),
-    placed(48 * HOUR, { product_id: 'pro-monthly', method_id: 'wechat', amount_minor: '3900' }),
+    placed(24 * HOUR, { status: 'disputed', grant_status: 'pending', product: { kind: 'credit_top_up', credits: '30000' } }),
+    placed(36 * HOUR, { product_id: 'gift-v2', product: { kind: 'gift_card', face_value: '100' } }),
+    placed(48 * HOUR, { product_id: 'pro-monthly', method_id: 'wechat', amount_minor: '3900',
+      product: { kind: 'membership', tier: 'pro', period_months: 1 } }),
   ]
   const keys = new Map<string, string>()
   const created: string[] = []
@@ -104,7 +109,7 @@ export async function startAccountCloud(): Promise<AccountCloud> {
   const ledger = [
     { transaction_id: uuidv7(), occurred_at: iso(-HOUR), type: 'settle', ref_id: uuidv7(), model: 'image-large', provider: 'hua-cloud',
       usage: [{ metric: 'images', quantity: '2' }], delta: '-1200', balance_after: '80000' },
-    { transaction_id: uuidv7(), occurred_at: iso(-48 * HOUR), type: 'grant', ref_id: orders[3]?.order_id, usage: [], delta: '100000', balance_after: '100000' },
+    { transaction_id: uuidv7(), occurred_at: iso(-48 * HOUR), type: 'grant', ref_id: orders[4]?.order_id, usage: [], delta: '100000', balance_after: '100000' },
   ]
   const grant = (refId: string, amount: number): void => {
     credits += amount
@@ -124,8 +129,13 @@ export async function startAccountCloud(): Promise<AccountCloud> {
     if (known) return known
     const product = plans.find(item => item.product_id === product_id)
     if (!product) return undefined
+    const productSnapshot = product.kind === 'membership'
+      ? { kind: 'membership', tier: product.tier, period_months: product.period_months }
+      : product.kind === 'space_addon'
+        ? { kind: 'space_addon', space_quota_bytes: product.space_quota_bytes, period_months: product.period_months }
+        : { kind: 'credit_top_up', credits: product.credits }
     const order = placed(0, {
-      product_id, product_version, method_id, amount_minor: product.price_minor,
+      product_id, product_version, product: productSnapshot, method_id, amount_minor: product.price_minor,
       status: 'pending', payment_status: 'unpaid', grant_status: 'pending',
       checkout: { kind: 'qr', content: `https://pay.example.test/${method_id}/${key}`, expires_at: iso(HOUR / 4) },
     })

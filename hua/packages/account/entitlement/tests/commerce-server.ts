@@ -8,6 +8,7 @@ export interface WireOrder {
   order_id: string
   product_id: string
   product_version: string
+  product?: Record<string, unknown>
   method_id: string
   amount_minor: string
   currency: 'CNY'
@@ -54,7 +55,9 @@ export function createCommerceServer(now: () => number = () => iat * 1000) {
     if (!order) {
       const expires_at = new Date(now() + ORDER_TTL_MS).toISOString()
       order = {
-        order_id: newOrderId(), ...body, amount_minor: '3900', currency: 'CNY', status: 'pending',
+        order_id: newOrderId(), ...body,
+        product: { kind: 'membership', tier: 'pro', period_months: 1 },
+        amount_minor: '3900', currency: 'CNY', status: 'pending',
         payment_status: 'unpaid', grant_status: 'pending', expires_at,
         checkout: { kind: 'qr', content: QR_CONTENT, expires_at },
       }

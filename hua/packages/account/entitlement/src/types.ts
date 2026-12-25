@@ -1,7 +1,7 @@
 import type { OrderView } from '@hua/contracts/cloud'
 
 export type {
-  MembershipAddonView, MembershipAndPlans, MembershipView, OrderIntent, OrderMethodId, OrderPage, OrderQuery, OrderView,
+  MembershipAddonView, MembershipAndPlans, MembershipView, OrderIntent, OrderMethodId, OrderPage, OrderProduct, OrderQuery, OrderView,
   PaymentMethodId, PlanView, PricingMetric, TransactionPage, TransactionView, TransactionViewType, UsageQuery,
 } from '@hua/contracts/cloud'
 
