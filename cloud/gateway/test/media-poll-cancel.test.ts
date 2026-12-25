@@ -1,0 +1,749 @@
+import { expect, it } from 'bun:test'
+import { randomBytes } from 'node:crypto'
+import { uuidv7 } from '@hua/ids'
+import {
+  ProviderCallerError,
+  VOLCENGINE_ARK_FORMAT,
+  createVolcengineArkSeedreamProCaller,
+  type ProviderOutput,
+  type ProviderPoll,
+} from '@hua/provider-callers'
+import { sql } from 'drizzle-orm'
+import { BillingSettlements } from '../../api/src/billing/settle.ts'
+import type { CloudDatabase } from '../../api/src/db/client.ts'
+import { enqueueEvent } from '../../api/src/ops/events.ts'
+import { putPricingRule } from '../../api/src/pricing/admin.ts'
+import { hasPostgres } from '../../api/test/postgres.ts'
+import { createGatewayAdvanceClient, MediaTaskSchedule } from '../../worker/src/media-tasks.ts'
+import { RedisAdmission } from '../src/admission/redis.ts'
+import { createGatewayApp } from '../src/app.ts'
+import { GatewayReservations } from '../src/billing/reserve.ts'
+import { GatewaySettlements } from '../src/billing/settle.ts'
+import { ChannelKeyring } from '../src/channels/keyring.ts'
+import { PlatformChannels } from '../src/channels/platform.ts'
+import { ChannelSelector } from '../src/channels/selection.ts'
+import { gatewaySchemas, type MediaTask } from '../src/contracts/http.ts'
+import { beginSubmission, claimDueBatch, type WorkLease } from '../src/db/leases.ts'
+import { prepareSeedream } from '../src/media/image-caller.ts'
+import { GatewayImageTasks } from '../src/media/images.ts'
+import { GatewayMediaInputs } from '../src/media/inputs.ts'
+import { createMediaTaskPoller, type MediaTaskPoller, type PinnedMediaAttempt } from '../src/media/poller.ts'
+import { GatewayMediaPoller } from '../src/media/tasks.ts'
+import { images, withBilling } from './billing-fixture.ts'
+import { startObjectStore } from './object-store.ts'
+import { hasRedis, withRedis, type LiveRedis } from './redis-fixture.ts'
+
+const live = it.skipIf(!hasPostgres || !hasRedis)
+const { key: imageModel } = createVolcengineArkSeedreamProCaller()
+const imageParams = {
+  prompt: 'confidential studio prompt',
+  count: 1,
+  layerDecomposition: false,
+  background: 'opaque',
+  optimizePromptMode: 'standard',
+  size: '2K',
+  watermark: false,
+}
+const workerToken = 'w'.repeat(40)
+const privateOutputUrl = 'https://upstream-media.example/private/out.png?token=secret-sig'
+
+interface HarnessConfig {
+  readonly leaseMs?: number
+  readonly pollMs?: number
+  readonly timeoutMs?: number
+}
+
+async function setupHarness(
+  db: CloudDatabase,
+  billing: Parameters<Parameters<typeof withBilling>[0]>[1],
+  redis: LiveRedis,
+  keyPrefix: string,
+  store: ReturnType<typeof startObjectStore>,
+  config: HarnessConfig = {},
+) {
+  const leaseMs = config.leaseMs ?? 2_000
+  const pollMs = config.pollMs ?? 200
+  const timeoutMs = config.timeoutMs ?? 2_000
+  const account = await billing.account('1000')
+  const intruder = await billing.account('1000')
+  const device = uuidv7()
+
+  await db.transaction(tx => putPricingRule(tx, 'img-2k', {
+    expected_version: '0',
+    rule: {
+      task_kind: 'image',
+      metric: 'images',
+      provider: 'fake',
+      model: imageModel,
+      tier: 'free',
+      spec: { size: '2K' },
+      unit: '1',
+      unit_price: '7',
+      starts_at: '1970-01-01T00:00:00.000Z',
+      ends_at: null,
+    },
+  }))
+
+  const inputs = new GatewayMediaInputs({
+    db,
+    storage: store.storage,
+    ttlSeconds: 60,
+    unavailableRetryAfterSeconds: 1,
+    limits: () => ({ maxBytes: 1024, maxInputs: 2, mimes: ['image/png'] }),
+  })
+  const reservations = new GatewayReservations({
+    ...billing.services,
+    bindInputs: inputs.bind,
+    mediaBilling: () => ({ provider: 'fake', param: 'count', max: 17, spec: { size: ['1K', '1.5K', '2K'] } }),
+  })
+  const ledger = new BillingSettlements({ db, enqueueEvent, maxHoldMs: 60_000 })
+  const settlements = new GatewaySettlements({ db, api: ledger })
+  const masterKeys = new Map([['v1', randomBytes(32)], ['v2', randomBytes(32)]])
+  const channels = new PlatformChannels(db, new ChannelKeyring('v1', masterKeys))
+
+  const addChannel = async (upstream: string, secret: string, weight = 1n, alias = 'pinned-alias') => {
+    const created = await channels.create({
+      upstream,
+      format: VOLCENGINE_ARK_FORMAT,
+      modelAliases: { [imageModel]: alias },
+      weight,
+    }, Buffer.from(secret, 'utf8'))
+    await db.execute(sql`
+      INSERT INTO gateway.ai_model_capabilities (id, channel_id, model_key, capabilities)
+      VALUES (${uuidv7()}, ${created.channelId}, ${imageModel}, '{"inputs":["image"]}'::jsonb)`)
+    return created
+  }
+
+  const startCalls: { channelId: string; revision: bigint; providerTaskId: string }[] = []
+  const pollCalls: { instance: number; upstream: string; revision: bigint; secret: string; model: string; taskId: string }[] = []
+  const cancelCalls: { instance: number; upstream: string; revision: bigint; secret: string; taskId: string }[] = []
+  const deliveredMap = new Map<string, readonly ProviderOutput[]>()
+
+  let nextReceiptIndex = 1
+  const upstreamBehavior: {
+    onStart?: (attempt: { channelId: string; revision: bigint }) => Promise<{ status: 'running' | 'succeeded'; providerTaskId?: string; outputs?: readonly ProviderOutput[] }>
+    onPoll: (attempt: PinnedMediaAttempt, signal: AbortSignal, instance: number) => Promise<ProviderPoll>
+    onCancel?: ((attempt: PinnedMediaAttempt, signal: AbortSignal, instance: number) => Promise<void>) | null
+    onTransfer?: (lease: WorkLease, outputs: readonly ProviderOutput[], signal: AbortSignal | undefined, instance: number) => Promise<void>
+  } = {
+    onPoll: async (attempt) => ({
+      status: 'running',
+      providerTaskId: attempt.providerTaskId,
+    }),
+    onCancel: async () => {},
+  }
+
+  let entitled = true
+  const rule = { limit: 500, windowMs: 60_000 }
+  const builtinResolve = createMediaTaskPoller()
+
+  function buildInstance(index: number) {
+    const defaultTransfer = async (lease: WorkLease, outputs: readonly ProviderOutput[]) => {
+      const closed = await settlements.settle(
+        lease,
+        { from: 'transferring', to: 'succeeded' },
+        { images: BigInt(Math.max(1, outputs.length)) },
+      )
+      if (closed.outcome === 'closed') {
+        deliveredMap.set(lease.id, outputs)
+      }
+    }
+
+    const delivered = async (id: string) => (deliveredMap.get(id) ?? []).map((_, slotIndex) => ({
+      mime: 'image/png',
+      bytes: '512',
+      sha256: 'b'.repeat(64),
+      expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+      download_url: `https://download.gateway.example/${id}/${slotIndex}`,
+    }))
+
+    const imageSubmitter = new GatewayImageTasks({
+      db,
+      ledger,
+      inputs,
+      reservations,
+      settlements,
+      leaseMs,
+      timeoutMs,
+      pollMs,
+      selector: new ChannelSelector(db, channels, { leaseMs, capacity: () => 10 }),
+      prepare(request, verified) {
+        const plan = prepareSeedream(request, verified)
+        return {
+          ...plan,
+          async start(attempt) {
+            if (upstreamBehavior.onStart) {
+              return upstreamBehavior.onStart({ channelId: attempt.route.channelId, revision: attempt.route.revision })
+            }
+            const providerTaskId = `job-${nextReceiptIndex++}`
+            startCalls.push({ channelId: attempt.route.channelId, revision: attempt.route.revision, providerTaskId })
+            return { status: 'running', providerTaskId }
+          },
+        }
+      },
+      transport: { async request() { throw new Error('Direct HTTP unused when start is stubbed') } },
+      transfer: (lease, outputs) => upstreamBehavior.onTransfer
+        ? upstreamBehavior.onTransfer(lease, outputs, undefined, index)
+        : defaultTransfer(lease, outputs),
+      delivered,
+    })
+
+    const poller = new GatewayMediaPoller({
+      db,
+      ledger,
+      channels,
+      settlements,
+      leaseMs,
+      timeoutMs,
+      pollMs,
+      maxPollMs: Math.max(pollMs * 10, 5_000),
+      transport: { async request() { throw new Error('Custom poller handles calls') } },
+      resolvePoller(target): MediaTaskPoller | undefined {
+        if (target.model !== imageModel) return builtinResolve(target)
+        return {
+          async poll(attempt, _transport, signal) {
+            pollCalls.push({
+              instance: index,
+              upstream: attempt.route.upstream,
+              revision: attempt.route.revision,
+              secret: attempt.key.toString('utf8'),
+              model: attempt.upstreamModel,
+              taskId: attempt.providerTaskId,
+            })
+            return upstreamBehavior.onPoll(attempt, signal, index)
+          },
+          ...(upstreamBehavior.onCancel !== null && {
+            async cancel(attempt, _transport, signal) {
+              cancelCalls.push({
+                instance: index,
+                upstream: attempt.route.upstream,
+                revision: attempt.route.revision,
+                secret: attempt.key.toString('utf8'),
+                taskId: attempt.providerTaskId,
+              })
+              if (upstreamBehavior.onCancel) {
+                await upstreamBehavior.onCancel(attempt, signal, index)
+              }
+            },
+          }),
+        }
+      },
+      transfer: (lease, outputs, _usage, signal) => upstreamBehavior.onTransfer
+        ? upstreamBehavior.onTransfer(lease, outputs, signal, index)
+        : defaultTransfer(lease, outputs),
+      delivered,
+    })
+
+    const app = createGatewayApp({
+      handlers: {
+        findMediaTaskByKey: poller.findMediaTaskByKey,
+        findMediaTaskById: poller.findMediaTaskById,
+        submitMediaTask: imageSubmitter.submitMediaTask,
+        prepareMediaInput: input => inputs.prepare(input),
+        cancelMediaTask: poller.cancelMediaTask,
+        findChatCall: async () => null,
+        streamChat: async () => { throw new Error('Unused') },
+      },
+      internal: {
+        token: workerToken,
+        advanceMediaTask: (id, version) => poller.advance(id, version),
+      },
+      api: {
+        authenticate: async (accountId, deviceId) => ({ accountId, deviceId }),
+        authorize: async () => {
+          if (!entitled) throw new Error('Membership expired')
+          return { models: [imageModel], tier: 'free', concurrency: 50, priority: 1, entitlementVersion: 1n }
+        },
+      },
+      admission: new RedisAdmission(redis, {
+        rateLimits: { account: rule, device: rule, ip: rule },
+        globalConcurrency: 50,
+        leaseTtlMs: 30_000,
+        maxWaitMs: 3_000,
+        pollIntervalMs: 10,
+        maxWaiters: 50,
+        keyPrefix,
+      }),
+      retryWindowMs: 600_000,
+      clientIp: () => '192.0.2.10',
+    })
+
+    const worker = new MediaTaskSchedule(db, {
+      leaseMs,
+      batchSize: 10,
+      advance: createGatewayAdvanceClient({
+        gatewayUrl: 'https://gateway.internal.example',
+        token: workerToken,
+        timeoutMs: timeoutMs * 3,
+        fetchImpl: ((input: RequestInfo | URL, init?: RequestInit) =>
+          app.fetch(new Request(input, init))) as typeof fetch,
+      }),
+    })
+
+    return { app, poller, worker, defaultTransfer }
+  }
+
+  const instances = [buildInstance(0), buildInstance(1)]
+
+  const sendHttp = (
+    path: string,
+    options: { method?: 'GET' | 'POST'; body?: object; owner?: string; instance?: number; key?: string } = {},
+  ) => {
+    const owner = options.owner ?? account
+    const target = instances[options.instance ?? 0]!
+    const method = options.method ?? (options.body ? 'POST' : 'GET')
+    return target.app.fetch(new Request(`https://gateway.example/v1/media/${path}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${owner}`,
+        'X-Client-Platform': 'linux',
+        'X-Client-Version': '1.0.0',
+        'X-Hua-Device-Id': device,
+        ...(options.key && { 'Idempotency-Key': options.key }),
+        ...(options.body && { 'Content-Type': 'application/json' }),
+      },
+      ...(options.body && { body: JSON.stringify(options.body) }),
+    }))
+  }
+
+  const submitTask = async (instance = 0, taskKey = uuidv7()) => {
+    const response = await sendHttp('tasks', {
+      instance,
+      key: taskKey,
+      body: { client_task_id: taskKey, kind: 'image', model: imageModel, params: imageParams, inputs: [] },
+    })
+    expect(response.status).toBe(202)
+    return gatewaySchemas.MediaTask.parse(await response.json())
+  }
+
+  const makeDueNow = (id: string) => db.execute(sql`
+    UPDATE gateway.gateway_tasks
+    SET next_check_at = clock_timestamp() - interval '1 millisecond'
+    WHERE id = ${id}`)
+
+  const expireLeaseNow = (id: string) => db.execute(sql`
+    UPDATE gateway.gateway_tasks
+    SET lease_until = clock_timestamp() - interval '1 millisecond',
+        next_check_at = clock_timestamp() - interval '1 millisecond'
+    WHERE id = ${id}`)
+
+  const readTaskRow = async (id: string) => (await db.execute<{
+    status: MediaTask['status']
+    error_code: string | null
+    channel_id: string | null
+    channel_revision: string | null
+    provider_task_id: string | null
+    cancel_requested_at: string | null
+    lease_version: string
+    lease_until: string | null
+    next_check_at: string | null
+  }>(sql`
+    SELECT status, error_code, channel_id, channel_revision::text, provider_task_id,
+           cancel_requested_at::text, lease_version::text, lease_until::text, next_check_at::text
+    FROM gateway.gateway_tasks WHERE id = ${id}`))[0]!
+
+  const readCredits = async (owner = account) => (await db.execute<{ balance: string; held: string }>(sql`
+    SELECT b.balance::text,
+           (SELECT coalesce(sum(amount), 0)::text FROM billing.billing_holds WHERE account_id = b.account_id AND status = 'held') AS held
+    FROM billing.credit_balances b WHERE account_id = ${owner}`))[0]!
+
+  return {
+    account,
+    intruder,
+    db,
+    channels,
+    reservations,
+    settlements,
+    instances,
+    addChannel,
+    sendHttp,
+    submitTask,
+    makeDueNow,
+    expireLeaseNow,
+    readTaskRow,
+    readCredits,
+    startCalls,
+    pollCalls,
+    cancelCalls,
+    upstreamBehavior,
+    setEntitled(value: boolean) { entitled = value },
+  }
+}
+
+function withMediaHarness(
+  run: (fixture: Awaited<ReturnType<typeof setupHarness>>) => Promise<void>,
+  config: HarnessConfig = {},
+) {
+  return withBilling((db, billing) => withRedis(async (redis, prefix) => {
+    const store = startObjectStore()
+    try {
+      const fixture = await setupHarness(db, billing, redis, prefix, store, config)
+      try {
+        await run(fixture)
+      } finally {
+        await Promise.all(fixture.instances.map(instance => instance.poller.settled()))
+      }
+    } finally {
+      await store.stop()
+    }
+  }))
+}
+
+live('polls on the original pinned channel revision after rotation and disable, then settles and enforces cross-account 404', () =>
+  withMediaHarness(async ({
+    addChannel, channels, submitTask, makeDueNow, instances, pollCalls, startCalls,
+    upstreamBehavior, sendHttp, intruder, setEntitled, readCredits, readTaskRow,
+  }) => {
+    const secretV1 = 'secret-channel-v1-key'
+    const secretV2 = 'secret-channel-v2-key'
+    const primary = await addChannel('https://ark-v1.example/v3', secretV1, 10n, 'alias-v1')
+    await addChannel('https://ark-other.example/v3', 'other-channel-key', 1n, 'alias-other')
+
+    const accepted = await submitTask(0)
+    expect(accepted.status).toBe('running')
+    expect(startCalls).toHaveLength(1)
+
+    // Rotate and then disable the channel that accepted the task; in-flight polling must stay pinned to revision 1.
+    const rotated = await channels.rotate(primary, {
+      upstream: 'https://ark-v2.example/v3',
+      format: VOLCENGINE_ARK_FORMAT,
+      modelAliases: { [imageModel]: 'alias-v2' },
+      weight: 10n,
+    }, Buffer.from(secretV2, 'utf8'))
+    expect(rotated?.revision).toBe(2n)
+    expect(await channels.disable(rotated!)).toBe(true)
+
+    // First worker pass sees `running` with Retry-After and reschedules without re-submitting.
+    upstreamBehavior.onPoll = async (attempt) => ({
+      status: 'running',
+      providerTaskId: attempt.providerTaskId,
+      retryAfterMs: 1_500,
+    })
+    await makeDueNow(accepted.id)
+    const firstClaims = await Promise.all([instances[0]!.worker.advance(), instances[1]!.worker.advance()])
+    expect(firstClaims.reduce((a, b) => a + b, 0)).toBe(1)
+    expect(pollCalls).toEqual([{
+      instance: expect.any(Number),
+      upstream: 'https://ark-v1.example/v3',
+      revision: 1n,
+      secret: secretV1,
+      model: 'alias-v1',
+      taskId: 'job-1',
+    }])
+    const midRow = await readTaskRow(accepted.id)
+    expect(midRow).toMatchObject({ status: 'running', lease_until: null })
+
+    // Second worker pass receives deliverable outputs and settles actual usage once.
+    upstreamBehavior.onPoll = async (attempt) => ({
+      status: 'succeeded',
+      providerTaskId: attempt.providerTaskId,
+      outputs: [{ url: privateOutputUrl, mimeType: 'image/png' }],
+    })
+    await makeDueNow(accepted.id)
+    expect(await instances[1]!.worker.advance()).toBe(1)
+
+    // Membership expiration still permits the original owner to query and retrieve results, while other accounts see 404.
+    setEntitled(false)
+    const ownerRead = await sendHttp(`tasks/${accepted.id}`, { instance: 1 })
+    expect(ownerRead.status).toBe(200)
+    const delivered = gatewaySchemas.MediaTask.parse(await ownerRead.json())
+    expect(delivered).toMatchObject({
+      id: accepted.id,
+      status: 'succeeded',
+      billing: { state: 'settled', held_amount: '7', charged_amount: '7', usage: { images: '1' } },
+    })
+    expect(delivered.outputs).toHaveLength(1)
+    expect(delivered.outputs[0]?.download_url).toContain(accepted.id)
+    for (const secret of [secretV1, secretV2, privateOutputUrl, imageParams.prompt]) {
+      expect(JSON.stringify(delivered)).not.toContain(secret)
+    }
+
+    expect((await sendHttp(`tasks/${accepted.id}`, { owner: intruder })).status).toBe(404)
+    expect((await sendHttp(`tasks/${accepted.id}/cancel`, { method: 'POST', body: {}, owner: intruder })).status).toBe(404)
+    expect(await readCredits()).toEqual({ balance: '993', held: '0' })
+    expect(startCalls).toHaveLength(1)
+  }))
+
+live('renews live leases across multiple terms, and after lease expiry only one instance takes over while fencing the stale holder', () =>
+  withMediaHarness(async ({
+    addChannel, submitTask, makeDueNow, expireLeaseNow, instances, upstreamBehavior,
+    db, settlements, readTaskRow, readCredits,
+  }) => {
+    await addChannel('https://ark.example/v3', 'channel-secret')
+
+    // Part A: Active renewal prevents the second worker instance from stealing an in-progress poll exceeding leaseMs.
+    const renewedTask = await submitTask(0)
+    await makeDueNow(renewedTask.id)
+    upstreamBehavior.onPoll = async (attempt, signal) => {
+      for (let step = 0; step < 5; step++) {
+        await Bun.sleep(60)
+        expect(signal.aborted).toBe(false)
+        // Peer worker tries to claim while instance 0 renews its 150 ms lease every 50 ms.
+        expect(await instances[1]!.worker.advance()).toBe(0)
+      }
+      return {
+        status: 'succeeded',
+        providerTaskId: attempt.providerTaskId,
+        outputs: [{ url: privateOutputUrl, mimeType: 'image/png' }],
+      }
+    }
+    expect(await instances[0]!.worker.advance()).toBe(1)
+    expect((await readTaskRow(renewedTask.id)).status).toBe('succeeded')
+    expect((await readTaskRow(renewedTask.id)).lease_version).toBe('2')
+
+    // Part B: Simulated crash / expired lease -> concurrent workers race, exactly one takes over, stale holder is fenced.
+    const crashedTask = await submitTask(0)
+    await makeDueNow(crashedTask.id)
+
+    const pollEntered = Promise.withResolvers<void>()
+    const releaseZombie = Promise.withResolvers<void>()
+    let zombieAborted = false
+    let zombieVersion = 0n
+
+    upstreamBehavior.onPoll = async (attempt, signal, instance) => {
+      if (instance === 0 && zombieVersion === 0n) {
+        zombieVersion = attempt.lease.version
+        signal.addEventListener('abort', () => { zombieAborted = true }, { once: true })
+        pollEntered.resolve()
+        await releaseZombie.promise
+        return {
+          status: 'succeeded',
+          providerTaskId: attempt.providerTaskId,
+          outputs: [{ url: privateOutputUrl, mimeType: 'image/png' }],
+        }
+      }
+      return {
+        status: 'succeeded',
+        providerTaskId: attempt.providerTaskId,
+        outputs: [{ url: privateOutputUrl, mimeType: 'image/png' }],
+      }
+    }
+
+    const zombiePass = instances[0]!.worker.advance()
+    await pollEntered.promise
+    expect(zombieVersion).toBe(2n)
+
+    // Force lease expiry in PostgreSQL, then race 10 concurrent claimers across both instances.
+    await expireLeaseNow(crashedTask.id)
+    const takeoverClaims = await Promise.all(
+      Array.from({ length: 10 }, () => claimDueBatch(db, 'media', 150, 10)),
+    )
+    const winners = takeoverClaims.flat()
+    expect(winners).toHaveLength(1)
+    const takeover = winners[0]!
+    expect(takeover).toMatchObject({ id: crashedTask.id, version: 3n })
+
+    // Wait one renewal tick so the zombie instance detects `renewLease === false` and aborts its signal.
+    await Bun.sleep(90)
+    expect(zombieAborted).toBe(true)
+
+    // Even if the zombie attempts a direct settlement write with its stale version 2n, PostgreSQL fences it out.
+    const staleLease: WorkLease = { kind: 'media', id: crashedTask.id, version: 2n }
+    expect(await settlements.release(staleLease, { from: 'running', to: 'cancelled' }))
+      .toEqual({ outcome: 'lost', status: 'running' })
+
+    // Instance 1 drives the winning takeover lease (version 3n) to completion while zombie unwinds.
+    await instances[1]!.poller.advance(crashedTask.id, takeover.version)
+    releaseZombie.resolve()
+    await zombiePass
+
+    const finalRow = await readTaskRow(crashedTask.id)
+    expect(finalRow).toMatchObject({ status: 'succeeded', lease_version: '3', lease_until: null, next_check_at: null })
+    // Two tasks settled at 7 credits each out of 1000 initial credits.
+    expect(await readCredits()).toEqual({ balance: '986', held: '0' })
+  }, { leaseMs: 150, pollMs: 100, timeoutMs: 3_000 }))
+
+live('handles unsent and submitted cancellations, wakes mid-poll cancellations, and arbitrates cancel-vs-complete races to one terminal state', () =>
+  withMediaHarness(async ({
+    account, addChannel, db, reservations, settlements, submitTask, makeDueNow,
+    instances, sendHttp, cancelCalls, upstreamBehavior, readTaskRow, readCredits,
+  }) => {
+    const channel = await addChannel('https://ark.example/v3', 'channel-secret')
+
+    // 1. Unsent `held` task cancelled before any sender claims it: closes immediately with 200 and full refund.
+    const unsentKey = uuidv7()
+    const acceptedUnsent = await reservations.acceptMedia(
+      images(account, unsentKey, 1, { model: imageModel, params: imageParams }),
+    )
+    expect(acceptedUnsent.outcome).toBe('accepted')
+    const unsentCancelRes = await sendHttp(`tasks/${acceptedUnsent.ref.id}/cancel`, { method: 'POST', body: {} })
+    expect(unsentCancelRes.status).toBe(200)
+    expect(gatewaySchemas.MediaTask.parse(await unsentCancelRes.json())).toMatchObject({
+      id: acceptedUnsent.ref.id,
+      status: 'cancelled',
+      billing: { state: 'released', charged_amount: '0' },
+    })
+    expect(await beginSubmission(db, acceptedUnsent.ref, {
+      channelId: channel.channelId, revision: 1n, submissionId: uuidv7(),
+    }, 5_000)).toBeNull()
+
+    // 2. Submitted `running` task: repeated POST /cancel returns 202 and sends one upstream cancel; mid-poll cancel wakes immediately.
+    const runningTask = await submitTask(0)
+    await makeDueNow(runningTask.id)
+    const midPollStarted = Promise.withResolvers<void>()
+    const finishMidPoll = Promise.withResolvers<void>()
+    upstreamBehavior.onPoll = async (attempt) => {
+      midPollStarted.resolve()
+      await finishMidPoll.promise
+      return { status: 'running', providerTaskId: attempt.providerTaskId, retryAfterMs: 60_000 }
+    }
+    const inFlightPoll = instances[0]!.worker.advance()
+    await midPollStarted.promise
+
+    // Client requests cancellation twice while the poll is in flight.
+    const firstCancel = await sendHttp(`tasks/${runningTask.id}/cancel`, { method: 'POST', body: {}, instance: 1 })
+    const secondCancel = await sendHttp(`tasks/${runningTask.id}/cancel`, { method: 'POST', body: {}, instance: 0 })
+    expect(firstCancel.status).toBe(202)
+    expect(secondCancel.status).toBe(202)
+    finishMidPoll.resolve()
+    await inFlightPoll
+
+    // Because cancellation arrived mid-poll, `rescheduleMedia` made the task immediately due instead of waiting 60s.
+    upstreamBehavior.onCancel = async () => {}
+    expect(await instances[1]!.worker.advance()).toBe(1)
+    expect(cancelCalls).toHaveLength(1)
+
+    const terminalCancel = await sendHttp(`tasks/${runningTask.id}/cancel`, { method: 'POST', body: {} })
+    expect(terminalCancel.status).toBe(200)
+    expect(gatewaySchemas.MediaTask.parse(await terminalCancel.json())).toMatchObject({
+      id: runningTask.id,
+      status: 'cancelled',
+      billing: { state: 'released', charged_amount: '0' },
+    })
+
+    // 3. Provider rejects cancel because generation already finished -> falls back to poll and settles deliverable output.
+    const finishedUpstreamTask = await submitTask(0)
+    const preCancel = await sendHttp(`tasks/${finishedUpstreamTask.id}/cancel`, { method: 'POST', body: {} })
+    expect(preCancel.status).toBe(202)
+    upstreamBehavior.onCancel = async () => {
+      throw new ProviderCallerError('Task already completed upstream', 'HUA_GEN_UNSUPPORTED')
+    }
+    upstreamBehavior.onPoll = async (attempt) => ({
+      status: 'succeeded',
+      providerTaskId: attempt.providerTaskId,
+      outputs: [{ url: privateOutputUrl, mimeType: 'image/png' }],
+    })
+    expect(await instances[0]!.worker.advance()).toBe(1)
+    const postDeliverCancel = await sendHttp(`tasks/${finishedUpstreamTask.id}/cancel`, { method: 'POST', body: {} })
+    expect(postDeliverCancel.status).toBe(200)
+    expect(gatewaySchemas.MediaTask.parse(await postDeliverCancel.json())).toMatchObject({
+      id: finishedUpstreamTask.id,
+      status: 'succeeded',
+      billing: { state: 'settled', charged_amount: '7', usage: { images: '1' } },
+    })
+
+    // 4. Direct concurrent terminal race across 8 rounds: completion vs cancellation produces strictly one terminal state.
+    let expectedBalance = 993n
+    for (let round = 0; round < 8; round++) {
+      const raceTask = await submitTask(round % 2)
+      await makeDueNow(raceTask.id)
+      const [claimed] = await claimDueBatch(db, 'media', 5_000, 1)
+      expect(claimed?.id).toBe(raceTask.id)
+
+      // Move to `transferring` under the live lease, then race settle(succeeded) against release(cancelled) and HTTP cancel.
+      upstreamBehavior.onTransfer = async () => {}
+      upstreamBehavior.onCancel = null
+      upstreamBehavior.onPoll = async (attempt) => ({
+        status: 'succeeded',
+        providerTaskId: attempt.providerTaskId,
+        outputs: [{ url: privateOutputUrl, mimeType: 'image/png' }],
+      })
+      await instances[0]!.poller.advance(raceTask.id, claimed!.version)
+      expect((await readTaskRow(raceTask.id)).status).toBe('transferring')
+
+      const settleEnd = () => settlements.settle(claimed!, { from: 'transferring', to: 'succeeded' }, { images: 1n })
+      const cancelEnd = () => settlements.release(claimed!, { from: 'transferring', to: 'cancelled' })
+      const httpCancel = () => sendHttp(`tasks/${raceTask.id}/cancel`, { method: 'POST', body: {}, instance: 1 })
+
+      const [firstOutcome, secondOutcome, cancelRes] = round % 2 === 0
+        ? await Promise.all([settleEnd(), cancelEnd(), httpCancel()])
+        : await Promise.all([cancelEnd(), settleEnd(), httpCancel()])
+      expect([200, 202]).toContain(cancelRes.status)
+
+      const outcomes = [firstOutcome, secondOutcome]
+      expect(outcomes.filter(item => item.outcome === 'closed')).toHaveLength(1)
+      expect(outcomes.filter(item => item.outcome === 'lost')).toHaveLength(1)
+
+      const row = await readTaskRow(raceTask.id)
+      expect(['succeeded', 'cancelled']).toContain(row.status)
+      if (row.status === 'succeeded') expectedBalance -= 7n
+      expect(await readCredits()).toEqual({ balance: String(expectedBalance), held: '0' })
+
+      const afterRace = await sendHttp(`tasks/${raceTask.id}/cancel`, { method: 'POST', body: {} })
+      expect(afterRace.status).toBe(200)
+      expect(gatewaySchemas.MediaTask.parse(await afterRace.json()).status).toBe(row.status)
+    }
+  }))
+
+live('recovers interrupted async transfers from the receipt without regenerating, fails lost sync transfers, and reconciles lost submissions', () =>
+  withMediaHarness(async ({
+    account, addChannel, db, reservations, submitTask, makeDueNow, expireLeaseNow,
+    instances, upstreamBehavior, startCalls, readTaskRow, readCredits, sendHttp,
+  }) => {
+    const channel = await addChannel('https://ark.example/v3', 'channel-secret')
+
+    // 1. Transient transfer failure on an async task yields and recovers via pinned poll without another `start`.
+    upstreamBehavior.onCancel = async () => {}
+    let failTransferOnce = true
+    upstreamBehavior.onTransfer = async (lease, outputs, _signal, instance) => {
+      if (failTransferOnce) {
+        failTransferOnce = false
+        throw new Error('Temporary object store timeout')
+      }
+      await instances[instance]!.defaultTransfer(lease, outputs)
+    }
+    upstreamBehavior.onPoll = async (attempt) => ({
+      status: 'succeeded',
+      providerTaskId: attempt.providerTaskId,
+      outputs: [{ url: privateOutputUrl, mimeType: 'image/png' }],
+    })
+    const recoverable = await submitTask(0)
+    const startsBefore = startCalls.length
+    await makeDueNow(recoverable.id)
+    expect(await instances[0]!.worker.advance()).toBe(1)
+    expect(await readTaskRow(recoverable.id)).toMatchObject({ status: 'transferring', lease_until: null })
+
+    await makeDueNow(recoverable.id)
+    expect(await instances[1]!.worker.advance()).toBe(1)
+    expect((await readTaskRow(recoverable.id)).status).toBe('succeeded')
+    expect(startCalls.length).toBe(startsBefore)
+
+    // 2. Lost synchronous transfer (no provider_task_id and zero persisted outputs) closes as failed with full release.
+    upstreamBehavior.onStart = async () => ({
+      status: 'succeeded',
+      outputs: [{ url: privateOutputUrl, mimeType: 'image/png' }],
+    })
+    upstreamBehavior.onTransfer = async () => {
+      // Simulate process crash leaving the synchronous task in `transferring` with an active lease and no stored objects.
+    }
+    const lostSync = await submitTask(0)
+    expect((await readTaskRow(lostSync.id)).status).toBe('transferring')
+    await expireLeaseNow(lostSync.id)
+    expect(await instances[1]!.worker.advance()).toBe(1)
+    const failedSync = gatewaySchemas.MediaTask.parse(await (await sendHttp(`tasks/${lostSync.id}`)).json())
+    expect(failedSync).toMatchObject({
+      status: 'failed',
+      error_code: 'HUA_GW_DELIVERY_FAILED',
+      billing: { state: 'released', charged_amount: '0' },
+    })
+
+    // 3. Interrupted `submitting` task without a persisted receipt transitions to `reconciling` and keeps its hold.
+    const stuckKey = uuidv7()
+    const accepted = await reservations.acceptMedia(
+      images(account, stuckKey, 1, { model: imageModel, params: imageParams }),
+    )
+    expect(accepted.outcome).toBe('accepted')
+    expect(await beginSubmission(db, accepted.ref, {
+      channelId: channel.channelId, revision: 1n, submissionId: uuidv7(),
+    }, 1_000)).not.toBeNull()
+    await expireLeaseNow(accepted.ref.id)
+    expect(await instances[0]!.worker.advance()).toBe(1)
+    const reconcilingSnap = gatewaySchemas.MediaTask.parse(await (await sendHttp(`tasks/${accepted.ref.id}`)).json())
+    expect(reconcilingSnap).toMatchObject({
+      status: 'reconciling',
+      error_code: 'HUA_GW_OUTCOME_UNKNOWN',
+      billing: { state: 'held', held_amount: '7' },
+    })
+    // 1000 - 7 (recoverable settled) = 993 balance, with 7 held on reconciling task.
+    expect(await readCredits()).toEqual({ balance: '993', held: '7' })
+  }))
