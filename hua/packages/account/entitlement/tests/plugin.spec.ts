@@ -2,7 +2,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { openTestDatabase } from '@hua/db'
 import { exportJWK, generateKeyPair } from 'jose'
 import { afterEach, expect, it, vi } from 'vitest'
-import { importEntitlementKeys } from '../src/config.ts'
+import { importCatalogKeys, importEntitlementKeys } from '../src/config.ts'
 import * as entitlement from '../src/index.ts'
 import { createFakeAccount, jsonResponse, sampleOverview } from './account-fixture.ts'
 import { sign as signToken } from './tokens.ts'
@@ -29,7 +29,17 @@ it('rejects malformed or repeated public keys', async () => {
   const x = await publicX()
   await expect(importEntitlementKeys({ publicKeys: { [ORIGIN]: [{ kid: '1', x: 'short' }] } })).rejects.toThrow()
   await expect(importEntitlementKeys({ publicKeys: { [ORIGIN]: [{ kid: '1', x }, { kid: '1', x }] } }))
-    .rejects.toThrow(/Duplicate entitlement key id/)
+    .rejects.toThrow(/Duplicate publicKeys key id/)
+})
+
+it('keeps catalog keys separate from entitlement keys', async () => {
+  const entitlementKey = { kid: '1', x: await publicX() }
+  const catalogKey = { kid: 'c1', x: await publicX() }
+  const config = { publicKeys: { [ORIGIN]: [entitlementKey] }, catalogPublicKeys: { [ORIGIN]: [catalogKey] } }
+  expect([...(await importEntitlementKeys(config))(ORIGIN).keys()]).toEqual(['1'])
+  expect([...(await importCatalogKeys(config))(ORIGIN).keys()]).toEqual(['c1'])
+  await expect(importCatalogKeys({ ...config, catalogPublicKeys: { [ORIGIN]: [{ kid: 'c1', x: entitlementKey.x }] } }))
+    .rejects.toThrow(/must differ/)
 })
 
 it('publishes the entitlement snapshot and public prices once the account service exists', async () => {

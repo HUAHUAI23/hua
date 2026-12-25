@@ -35,6 +35,7 @@ vi.mock('/apps/desktop/lib/types/runtime-tree.js', () => ({ verifyDesktopRuntime
 vi.mock('/apps/desktop/lib/types/ffmpeg-resources.js', () => ({
   readFfmpegManifest: async () => ({ version: '8.1.4' }), writeFfmpegManifest: async () => {}, verifyFfmpegResources: async () => {},
 }))
+vi.mock('/apps/desktop/lib/types/cloud-environment.js', () => ({ readPackagedCloud: async () => {} }))
 vi.mock('/apps/desktop/lib/types/mandatory-update-policy.js', async () => import('../src/mandatory-update-policy.ts'))
 vi.mock('node:crypto', async importOriginal => ({
   ...await importOriginal<typeof import('node:crypto')>(),

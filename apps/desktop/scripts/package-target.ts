@@ -26,6 +26,8 @@ import { suggestDesktopBuildVersion } from './desktop-build-version-discovery.ts
 import { desktopBuildCommitEnvironment, readDesktopBuildCommit, resolveDesktopBuildCommit } from './desktop-build-commit.mjs'
 import { requireDesktopToolchain } from './desktop-toolchain-preflight.ts'
 import { withMacOSNotarizationProxy } from './macos-notarization-proxy.ts'
+import { selectPackagedCloud, writePackagedCloud } from './prepare-cloud-environment.ts'
+import { CLOUD_ENVIRONMENTS, type CloudEnvironmentName } from '../src/cloud-environment.ts'
 
 const APP_ROOT = resolve(import.meta.dirname, '..')
 const REPOSITORY_ROOT = resolve(APP_ROOT, '..', '..')
@@ -201,6 +203,8 @@ interface DesktopPackageInvocation {
   readonly unsigned: boolean
   readonly skipNotarization: boolean
   readonly check: boolean
+  /** Cloud environment to ship; every command that produces an application requires one. */
+  readonly cloud: CloudEnvironmentName | undefined
   /** Build identifier to publish under, when this build does not publish the product version. */
   readonly requestedBuildVersion: string | undefined
 }
@@ -235,6 +239,7 @@ export function parseDesktopPackageInvocation(
       'skip-notarization': { type: 'boolean', default: false },
       check: { type: 'boolean', default: false },
       'build-version': { type: 'string' },
+      cloud: { type: 'string' },
     },
   })
   if (positionals.length > 1) throw new Error('desktop package: expected at most one target')
@@ -247,6 +252,10 @@ export function parseDesktopPackageInvocation(
   if (values['build-version'] !== undefined && (requestedBuildVersion === undefined || requestedBuildVersion === '')) {
     throw new Error('desktop package: --build-version requires a value')
   }
+  const cloud = CLOUD_ENVIRONMENTS.find(environment => environment === values.cloud)
+  if (values.cloud !== undefined && cloud === undefined) {
+    throw new Error(`desktop package: --cloud must be one of ${CLOUD_ENVIRONMENTS.join(', ')}`)
+  }
   return {
     target: resolveDesktopPackageTarget(name, hostPlatform, hostArch),
     directory: values.dir,
@@ -254,6 +263,7 @@ export function parseDesktopPackageInvocation(
     unsigned: values.unsigned,
     skipNotarization: values['skip-notarization'],
     check: values.check,
+    cloud,
     requestedBuildVersion,
   }
 }
@@ -371,6 +381,7 @@ async function main(): Promise<void> {
   environment[DESKTOP_BUILD_VERSION_ENV] = buildVersion
   if (invocation.check) {
     validateDesktopPackageEnvironment(environment, target, invocation)
+    if (!invocation.prepareOnly) selectPackagedCloud(invocation, environment.DSH_DESKTOP_AUTO_UPDATE_ENV)
     await requireDesktopToolchain(target.platform, environment)
     process.stdout.write(`desktop package: ${target.name} would publish ${buildVersion}; local configuration and toolchain valid, signing and notarization were not attempted\n`)
     return
@@ -391,7 +402,13 @@ async function main(): Promise<void> {
   process.env.DSH_DESKTOP_PACKAGING_RUN_DIR = run.directory
   let success = false
   try {
-    await packagingStep(run.directory, 'configuration', async () => { validateDesktopPackageEnvironment(environment, target, invocation) }, secrets)
+    await packagingStep(run.directory, 'configuration', async () => {
+      validateDesktopPackageEnvironment(environment, target, invocation)
+      if (invocation.prepareOnly) return
+      const cloud = selectPackagedCloud(invocation, environment.DSH_DESKTOP_AUTO_UPDATE_ENV)
+      writePackagedCloud(desktopTargetBuildPaths(target.name, environment).cloud, cloud)
+      process.stdout.write(`desktop package: ${target.name} ships cloud environment ${cloud.environment}\n`)
+    }, secrets)
     await packagingStep(run.directory, 'toolchain', () => requireDesktopToolchain(target.platform, environment), secrets)
     if (target.platform === 'darwin') {
       const settings = resolveMacOSPackageSettings(environment)

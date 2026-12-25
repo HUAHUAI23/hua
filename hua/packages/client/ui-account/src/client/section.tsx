@@ -91,6 +91,11 @@ export function AccountSection({ actions, t, locale }: AccountSectionInjected) {
     <h1 id="hua-account-title" className={styles.title}>{t('title')}</h1>
     {phase === 'loading' ? <p role="status">{t('loading')}</p> : null}
 
+    {phase === 'not-connected' ? <div>
+      <p><strong>{t('notConnected')}</strong></p>
+      <p className={styles.muted}>{t('notConnectedDetail')}</p>
+    </div> : null}
+
     {phase === 'signed-in' ? <div className={styles.identity}>
       <p><strong>{state.user?.displayName}</strong> <span className={styles.muted}>{t('signedIn')}</span></p>
       <div className={styles.actions}>
@@ -134,7 +139,7 @@ export function AccountSection({ actions, t, locale }: AccountSectionInjected) {
         membership={offers.current?.data?.membership ?? null} format={format} t={t} />
       : null}
 
-    {phase === 'loading' || phase === 'authorizing' ? null : <div className={styles.card}>
+    {phase === 'not-connected' || phase === 'loading' || phase === 'authorizing' ? null : <div className={styles.card}>
       <button type="button" className={styles.button} aria-expanded={showPlans} aria-controls="hua-account-plans"
         onClick={() => { setShowPlans(value => !value) }}>
         {t(showPlans ? 'hidePlans' : 'showPlans')}

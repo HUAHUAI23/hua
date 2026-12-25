@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { configureByok, generatedThumbnail } from '../../../hua/e2e/fixtures.ts'
 import { brand } from '../src/brand.ts'
+import { readPackagedCloud } from '../src/cloud-environment.ts'
 import { verifyFfmpegResources } from '../src/ffmpeg-resources.ts'
 import { removePackageFromAsar } from './asar-bundle-utils.mjs'
 import { requiredRuntimePackageFiles } from './pack-hua-runtime.ts'
@@ -21,6 +22,8 @@ const MACOS_ENTITLEMENTS = fileURLToPath(new URL('./macos-entitlements.plist', i
 
 const { values } = parseArgs({ options: {
   target: { type: 'string' }, artifact: { type: 'string' }, screenshots: { type: 'string' },
+  // The unsigned package scripts select `none`.
+  cloud: { type: 'string', default: 'none' },
 }, allowPositionals: false })
 if (!values.target || !values.artifact || !values.screenshots) {
   throw new Error('desktop acceptance: --target, --artifact, and --screenshots are required')
@@ -170,6 +173,60 @@ const MODELS_SECTION = /^(Models & connections|模型与连接)$/u
 const ADD_CONNECTION = /^(Add connection|新增连接)$/u
 const SAVE_CONNECTION = /^(Save connection|保存连接)$/u
 const CREDENTIAL_MISSING = /No key saved|未配置密钥/u
+
+const ACCOUNT_SECTION = /^(Account|账号)$/u
+const ACCOUNT_REGION = /^(Hua account|Hua 账号)$/u
+const NOT_CONNECTED = /This version is not connected to the cloud|当前版本未接入云端/u
+const SIGN_IN = /^(Sign in|登录)$/u
+
+/**
+ * Require the installed resources to name the expected cloud environment.
+ * @param {string} archive Installed `app.asar`, whose directory is the resources directory.
+ * @returns {Promise<string>} Packaged environment name.
+ */
+async function verifyInstalledCloud(archive) {
+  const { environment } = await readPackagedCloud(join(archive, '..'))
+  if (environment !== values.cloud) {
+    throw new Error(`desktop acceptance: the installed application ships cloud environment ${environment}, expected ${values.cloud}`)
+  }
+  console.log(`desktop acceptance: ${values.target} ships cloud environment ${environment}`)
+  return environment
+}
+
+/**
+ * Open Settings > Account and require the state that belongs to the packaged cloud environment.
+ * @param {any} page Playwright page of the main workspace.
+ * @param {string} environment Packaged environment name.
+ */
+async function verifyAccountPage(page, environment) {
+  await page.getByRole('button', { name: SETTINGS_TRIGGER }).first().click({ timeout: 15_000 })
+  const dialog = page.getByRole('dialog').first()
+  await dialog.getByRole('button', { name: ACCOUNT_SECTION }).click({ timeout: 15_000 })
+  const account = dialog.getByRole('region', { name: ACCOUNT_REGION })
+  const signIn = account.getByRole('button', { name: SIGN_IN })
+  if (environment === 'none') {
+    await account.getByText(NOT_CONNECTED).waitFor({ state: 'visible', timeout: 60_000 })
+    if (await account.getByRole('button').count() > 0) {
+      throw new Error('desktop acceptance: the account page of a build without cloud access offers cloud actions')
+    }
+  } else {
+    await signIn.waitFor({ state: 'visible', timeout: 60_000 })
+  }
+  await page.screenshot({ path: join(screenshotRoot, 'account.png') })
+}
+
+/**
+ * Require the Host to have used the packaged cloud environment.
+ * @param {string} output Main and Host stderr collected by the scenario.
+ * @param {string} environment Packaged environment name.
+ */
+function assertHostCloud(output, environment) {
+  const used = /^hua account: cloud environment (\S+)/mu.exec(output)?.[1]
+  if (used !== environment) throw new Error(`desktop acceptance: the Host used cloud environment ${String(used)}, expected ${environment}`)
+  if (environment === 'none' && output.includes('hua account: account restore started')) {
+    throw new Error('desktop acceptance: a build without cloud access tried to restore an account')
+  }
+}
 
 /**
  * Open Settings > Models & connections in the workspace window, as a user does from the sidebar.
@@ -407,6 +464,7 @@ async function verifyInstalledVideo(executable, ffmpegRoot) {
 try {
   const application = installedApplication()
   await verifyHuaBundle(application.archive)
+  const cloudEnvironment = await verifyInstalledCloud(application.archive)
   const ffmpegRoot = await verifyInstalledFfmpeg(application.archive)
   console.log(`desktop acceptance: ${values.target} final application archive contains @hua/hua-base`)
 
@@ -419,8 +477,11 @@ try {
     editorScreenshotPath: join(screenshotRoot, 'canvas-editor.png'),
     diagnosticDirectory: join(screenshotRoot, 'diagnostics', 'fresh-home'),
     timeoutMs: SCENARIO_TIMEOUT_MS,
+    workspaceAction: page => verifyAccountPage(page, cloudEnvironment),
   })
   console.log(`desktop acceptance: ${values.target} final installer opened the Hua canvas home and created a canvas with a fresh HOME`)
+  assertHostCloud(fresh.hostOutput, cloudEnvironment)
+  console.log(`desktop acceptance: ${values.target} account page matches cloud environment ${cloudEnvironment} without configuration from the caller`)
   assertNoKeychainAccess(fresh.hostOutput, 'fresh HOME startup')
   assertHuaBaseFromApplication(fresh.hostOutput, 'fresh HOME startup')
   console.log(`desktop acceptance: ${values.target} fresh HOME reached the canvas editor without system keychain access`)

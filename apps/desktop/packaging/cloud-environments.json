@@ -1,0 +1,14 @@
+{
+  "staging": {
+    "apiBaseUrl": "",
+    "gatewayBaseUrl": "",
+    "entitlementPublicKeys": [],
+    "catalogPublicKeys": []
+  },
+  "production": {
+    "apiBaseUrl": "",
+    "gatewayBaseUrl": "",
+    "entitlementPublicKeys": [],
+    "catalogPublicKeys": []
+  }
+}

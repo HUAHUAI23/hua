@@ -1,13 +1,15 @@
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
-const { verifyDesktopRuntime, verifyFfmpegResources } = vi.hoisted(() => ({
+const { readPackagedCloud, verifyDesktopRuntime, verifyFfmpegResources } = vi.hoisted(() => ({
+  readPackagedCloud: vi.fn<(resources: string) => Promise<void>>(async () => undefined),
   verifyFfmpegResources: vi.fn<(root: string, platform: string) => Promise<void>>(async () => undefined),
   verifyDesktopRuntime: vi.fn<(root: string, expected: string) => Promise<void>>(async () => undefined),
 }))
 // The hook imports the built tree, which a clean checkout has not produced; this is the path it resolves.
 vi.mock('/apps/desktop/lib/types/runtime-tree.js', () => ({ verifyDesktopRuntime }))
 vi.mock('/apps/desktop/lib/types/ffmpeg-resources.js', () => ({ verifyFfmpegResources }))
+vi.mock('/apps/desktop/lib/types/cloud-environment.js', () => ({ readPackagedCloud }))
 vi.mock('../scripts/windows-asar-unpack.mjs', async importOriginal => ({
   ...await importOriginal<typeof import('../scripts/windows-asar-unpack.mjs')>(),
   verifyWindowsAsarUnpack: async () => undefined,
@@ -43,6 +45,14 @@ describe('packaged runtime verification', () => {
     verifyFfmpegResources.mockClear()
     await requiredRuntimeVersion()
     expect(verifyFfmpegResources).toHaveBeenCalledWith(join('out/resources', 'ffmpeg/win32-x64'), 'win32')
+  })
+
+  it('rejects a package without valid cloud settings', async () => {
+    readPackagedCloud.mockClear()
+    await requiredRuntimeVersion()
+    expect(readPackagedCloud).toHaveBeenCalledWith('out/resources')
+    readPackagedCloud.mockRejectedValueOnce(new Error('no cloud settings'))
+    await expect(requiredRuntimeVersion()).rejects.toThrow('no cloud settings')
   })
 
   it('requires the product version when the target tree supplies the runtime', async () => {

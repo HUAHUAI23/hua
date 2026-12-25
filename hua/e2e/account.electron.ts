@@ -94,3 +94,25 @@ test('账号设置展示公开价格、会员额度和离线状态，并能重�
     await cloud.stop()
   }
 })
+
+test('未接入云端的版本在账号页说明状态，不提供登录与价格', async () => {
+  test.setTimeout(120_000)
+  await withApp(async ({ page, resizeWindow }) => {
+    await resizeWindow(1440, 900)
+    await page.getByRole('button', { name: /^(Settings|设置)$/ }).click()
+    const settings = page.getByRole('dialog', { name: /^(Settings|设置)$/ })
+    await settings.getByRole('button', { name: /^(Account|账号)$/ }).click()
+    const account = settings.getByRole('region', { name: /^(Hua account|Hua 账号)$/ })
+    await expect(account.getByText(/This version is not connected to the cloud|当前版本未接入云端/)).toBeVisible()
+    await expect(account.getByRole('button')).toHaveCount(0)
+    await screenshots(page, 'not-connected')
+  }, {
+    patch: `
+- id: hua-account
+  config:
+    cloudEnvironment: none
+    apiBaseUrl: ''
+    gatewayBaseUrl: ''
+`,
+  })
+})

@@ -55,7 +55,7 @@ Distribute each test batch through its complete download links. Installed test c
 Configure the update origin and selected COS bucket, SecretId, and SecretKey in the target dotenv file, then package and upload the same target:
 
 ```sh
-pnpm run package:desktop:mac:arm64
+pnpm run package:desktop:mac:arm64 --cloud production
 pnpm run upload:mac:arm64
 ```
 

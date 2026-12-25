@@ -59,8 +59,10 @@ export interface AccountPlatform {
   waitForAuthorization(attemptId: string, expiresAt: number, signal: AbortSignal): Promise<string>
 }
 
-/** Cloud API, AI Gateway location and Host request timing. */
+/** Cloud environment, Cloud API and AI Gateway location, and Host request timing. */
 export interface Config {
+  /** `none` disables every cloud request and ignores both addresses. Packaged applications fix this value at build time. */
+  readonly cloudEnvironment: 'development' | 'staging' | 'production' | 'none'
   readonly apiBaseUrl: string
   readonly gatewayBaseUrl: string
   readonly requestTimeoutMs: number
@@ -68,6 +70,7 @@ export interface Config {
   readonly refreshLeadMs: number
 }
 export const Config = Schema.object({
+  cloudEnvironment: Schema.union(['development', 'staging', 'production', 'none'] as const).default('development'),
   apiBaseUrl: Schema.string().default('http://127.0.0.1:3110'),
   gatewayBaseUrl: Schema.string().default('http://127.0.0.1:3120'),
   requestTimeoutMs: Schema.natural().min(1).max(2_147_483_647).default(10_000),
@@ -90,13 +93,14 @@ declare module '@deepseek-ai/cordis' {
 export class HuaAccountService extends TypertRemoteService implements CloudAccess {
   private readonly platform: AccountPlatform
   private readonly apiBaseUrl: string
-  /** Host only. Validated AI Gateway address, the sole origin for Host-provided cloud connections. */
+  /** Host only. Validated AI Gateway address, the sole origin for Host-provided cloud connections. Empty without a cloud environment. */
   readonly gatewayBaseUrl: string
   private readonly environment: string
+  private readonly connected: boolean
   private readonly requestTimeoutMs: number
   private readonly refreshLeadMs: number
   private readonly deviceId: string
-  private snapshot: AccountSnapshot = { phase: 'loading', user: null, accountId: null, tier: null, login: null, error: null }
+  private snapshot: AccountSnapshot
   private readonly cloud = new CloudSession((operation, signal) => this.authorizedOperation(resolveCloudOperation(operation), signal))
   private accessToken: AccessToken | null = null
   private attempt: { id: string; verifier: string; controller: AbortController; expiresAt: number; completion: Promise<string | undefined> } | null = null
@@ -108,20 +112,24 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
   private revision = 0
 
   constructor(ctx: Context, config: Config, platform: AccountPlatform, deviceId: string) {
-    const apiBaseUrl = validateApiBaseUrl(config.apiBaseUrl)
-    const gatewayBaseUrl = validateBaseUrl(config.gatewayBaseUrl, 'gatewayBaseUrl')
+    const connected = config.cloudEnvironment !== 'none'
+    const apiBaseUrl = connected ? validateApiBaseUrl(config.apiBaseUrl) : ''
+    const gatewayBaseUrl = connected ? validateBaseUrl(config.gatewayBaseUrl, 'gatewayBaseUrl') : ''
     super(ctx, 'huaAccount', { namespace: 'huaAccount' })
     this.platform = platform
     this.deviceId = deviceId
     this.apiBaseUrl = apiBaseUrl
     this.gatewayBaseUrl = gatewayBaseUrl
-    this.environment = new URL(this.apiBaseUrl).origin
+    this.connected = connected
+    this.environment = connected ? new URL(apiBaseUrl).origin : ''
+    this.snapshot = { ...signedOut(), phase: connected ? 'loading' : 'not-connected' }
     this.requestTimeoutMs = config.requestTimeoutMs
     this.refreshLeadMs = config.refreshLeadMs
     ctx.effect(() => {
       this.closed = false
       this.lifecycleAbort = new AbortController()
-      void this.restore()
+      diagnostic(`cloud environment ${config.cloudEnvironment}`)
+      if (connected) void this.restore()
       return async () => {
         this.closed = true
         this.accessToken = null
@@ -227,6 +235,7 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
   /** Begin a browser login and return the short user code. */
   @Remote
   async startSignIn(): Promise<AccountSnapshot> {
+    if (!this.connected) return this.snapshot
     if (this.attempt?.controller.signal.aborted) await this.attempt.completion
     // Claim the attempt without yielding once no restore owns the saved credentials.
     while (this.restoring) await this.restoring.completion
@@ -275,6 +284,7 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
   /** Restore the saved session unless browser authorization already owns the credentials. */
   @Remote
   async retry(): Promise<AccountSnapshot> {
+    if (!this.connected) return this.snapshot
     if (this.signingOut) return this.signingOut
     if (this.attempt) return this.snapshot
     await this.restore()
@@ -288,6 +298,7 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
   }
 
   private async beginSignOut(reason: 'manual' | 'rejected'): Promise<AccountSnapshot> {
+    if (!this.connected) return this.snapshot
     if (this.signingOut) return this.signingOut
     this.signingOut = this.endSession(reason)
     this.publish({ ...signedOut(), phase: 'loading' })
@@ -605,6 +616,7 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
     baseUrl = this.apiBaseUrl,
     streaming = false,
   ): Promise<Response> {
+    if (!this.connected) throw new AccountError('HUA_ACCOUNT_UNAVAILABLE', 'This build has no cloud environment')
     const headers = new Headers(init.headers)
     headers.set('Content-Type', 'application/json')
     headers.set('X-Hua-Device-Id', this.deviceId)

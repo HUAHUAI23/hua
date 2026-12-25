@@ -62,7 +62,7 @@ export {
 export { emptyEntitlements, type CloudBillingChangedEvent, type EntitlementBalance, type EntitlementView } from './types.ts'
 export { EntitlementCache, type BalanceRefreshTicket, type EntitlementCacheOptions, type EntitlementRefreshTicket } from './cache.ts'
 export { CloudEntitlements, type CloudEntitlementsOptions, type EntitlementAccount } from './service.ts'
-export { Config } from './config.ts'
+export { Config, importCatalogKeys } from './config.ts'
 export { EntitlementsRemoteController } from './controller.ts'
 export type { CommerceAccount } from './commerce-cloud.ts'
 export {

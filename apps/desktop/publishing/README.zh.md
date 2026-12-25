@@ -55,7 +55,7 @@ node --input-type=module -e "import { randomBytes } from 'node:crypto'; console.
 在目标 `.env` 中配置更新地址与所选 COS bucket、SecretId、SecretKey，再打包并上传同一个目标：
 
 ```sh
-pnpm run package:desktop:mac:arm64
+pnpm run package:desktop:mac:arm64 --cloud production
 pnpm run upload:mac:arm64
 ```
 

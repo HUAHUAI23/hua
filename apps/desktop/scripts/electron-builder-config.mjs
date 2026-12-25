@@ -174,6 +174,7 @@ export function createElectronBuilderConfig(
       { from: buildPaths.runtime, to: 'runtime' },
       { from: buildPaths.ffmpeg, to: ffmpegResources },
       { from: fileURLToPath(new URL('../../../hua/brand/brand.json', import.meta.url)), to: 'brand.json' },
+      { from: buildPaths.cloud, to: 'cloud.json' },
       { from: brandAsset('icon'), to: 'icon.png' },
       { from: fileURLToPath(new URL('../../../LICENSE', import.meta.url)), to: 'licenses/harness-MIT.txt' },
       // Windows tray bitmaps; macOS keeps the Dock and ships no menu bar icon.
@@ -228,6 +229,9 @@ export function createElectronBuilderConfig(
       await verifyDesktopRuntime(buildPaths.dsh, productVersion, { platform: resolvedPlatform, arch: resolvedArch })
       const { verifyFfmpegResources } = await import('../lib/types/ffmpeg-resources.js')
       await verifyFfmpegResources(join(resourcesDir, ffmpegResources), resolvedPlatform)
+      // electron-builder only warns about a missing extra resource.
+      const { readPackagedCloud } = await import('../lib/types/cloud-environment.js')
+      await readPackagedCloud(resourcesDir)
       // Unsigned Windows builds skip electron-builder's afterSign hook.
       if (packagesWindows && unsigned) await verifyWindowsAsarUnpack(buildPaths.dsh, resourcesDir, windowsCode)
     },
