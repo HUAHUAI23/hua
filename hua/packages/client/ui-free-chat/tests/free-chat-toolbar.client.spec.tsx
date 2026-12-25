@@ -223,9 +223,17 @@ describe('FreeChatToolbar', () => {
 
     // Duplicate built-in preset and save
     fireEvent.click(within(dialog).getByRole('button', { name: zh.managerDuplicateAction }))
-    const nameInput = within(dialog).getByLabelText(zh.managerNameLabel) as HTMLInputElement
+    const createForm = screen.getByRole('dialog', { name: zh.managerFormCreateTitle })
+    const nameInput = within(createForm).getByLabelText<HTMLInputElement>(zh.managerNameLabel)
     expect(nameInput.value).toBe(`故事梗概${zh.managerDuplicateSuffix}`)
-    fireEvent.click(within(dialog).getByRole('button', { name: zh.managerSave }))
+    // A blank category is reported under its field, which receives focus.
+    const categoryInput = within(createForm).getByLabelText(zh.managerCategoryLabel)
+    fireEvent.change(categoryInput, { target: { value: ' ' } })
+    fireEvent.click(within(createForm).getByRole('button', { name: zh.managerSave }))
+    expect(within(createForm).getByRole('alert').textContent).toBe(zh.validationPresetCategory)
+    expect(document.activeElement).toBe(categoryInput)
+    fireEvent.change(categoryInput, { target: { value: '故事' } })
+    fireEvent.click(within(createForm).getByRole('button', { name: zh.managerSave }))
 
     await waitFor(() => {
       expect(actions.createPreset).toHaveBeenCalledWith({
@@ -235,11 +243,14 @@ describe('FreeChatToolbar', () => {
       })
     })
 
+    await waitFor(() => { expect(screen.queryByRole('dialog', { name: zh.managerFormCreateTitle })).toBeNull() })
+
     // Edit existing custom preset
     const editButtons = within(dialog).getAllByRole('button', { name: zh.managerEditAction })
     fireEvent.click(editButtons[0]!)
-    fireEvent.change(within(dialog).getByLabelText(zh.managerNameLabel), { target: { value: '精修剪辑指令' } })
-    fireEvent.click(within(dialog).getByRole('button', { name: zh.managerSave }))
+    const editForm = screen.getByRole('dialog', { name: zh.managerFormEditTitle })
+    fireEvent.change(within(editForm).getByLabelText(zh.managerNameLabel), { target: { value: '精修剪辑指令' } })
+    fireEvent.click(within(editForm).getByRole('button', { name: zh.managerSave }))
 
     await waitFor(() => {
       expect(actions.updatePreset).toHaveBeenCalledWith(samplePresets[1]!.id, {
@@ -252,7 +263,9 @@ describe('FreeChatToolbar', () => {
     // Delete custom preset with confirmation
     const deleteButtons = within(dialog).getAllByRole('button', { name: zh.managerDeleteAction })
     fireEvent.click(deleteButtons[0]!)
-    fireEvent.click(within(dialog).getByRole('button', { name: zh.managerDeleteConfirm }))
+    const confirmation = screen.getByRole('dialog', { name: zh.managerDeleteTitle })
+    expect(confirmation.textContent).toContain('精修剪辑指令')
+    fireEvent.click(within(confirmation).getByRole('button', { name: zh.managerDeleteConfirm }))
 
     await waitFor(() => {
       expect(actions.deletePreset).toHaveBeenCalledWith(samplePresets[1]!.id)
