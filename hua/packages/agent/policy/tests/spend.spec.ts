@@ -207,7 +207,7 @@ it('rechecks the session budget against the approved ceiling when a delayed quot
   vi.spyOn(ctx.approval, 'request').mockImplementation(async () => {
     terms.amount = 24
     vi.spyOn(ctx.huaUsage, 'summary').mockReturnValue({
-      groups: [{ kind: 'image', source: 'cloud', currency: 'HUA_CREDIT', metric: 'image', quantity: 1, costRef: 1, calls: 1, byModel: [] }],
+      groups: [{ currency: 'HUA_CREDIT', metric: 'image', quantity: 1, costRef: 1, calls: 1, byModel: [] }],
     })
     return 'allowed-once'
   })
