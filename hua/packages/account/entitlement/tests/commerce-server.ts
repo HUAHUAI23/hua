@@ -8,7 +8,7 @@ export interface WireOrder {
   order_id: string
   product_id: string
   product_version: string
-  method_id: 'alipay' | 'wechat'
+  method_id: string
   amount_minor: string
   currency: 'CNY'
   status: string
@@ -38,6 +38,9 @@ export function createCommerceServer(now: () => number = () => iat * 1000) {
   const calls: CloudOperation[] = []
   const plans: unknown[] = [wirePlan]
   const transactions: unknown[] = []
+  const membership: Record<string, unknown> = {
+    tier: 'pro', starts_at: '2027-01-01T00:00:00.000Z', ends_at: '2027-02-01T00:00:00.000Z', next_grant_at: null, addons: [],
+  }
   /** 返回值代替默认应答，返回 undefined 时走默认应答。 */
   const hooks: { before: (op: CloudOperation) => Response | Promise<Response> | undefined } = { before: () => undefined }
   let loseNextReply = false
@@ -65,9 +68,7 @@ export function createCommerceServer(now: () => number = () => iat * 1000) {
     switch (op.name) {
       case 'getEntitlements': return jsonResponse({ token: await sign() })
       case 'getBillingOverview': return jsonResponse(sampleOverview)
-      case 'getMembership': return jsonResponse({
-        tier: 'pro', starts_at: '2027-01-01T00:00:00.000Z', ends_at: '2027-02-01T00:00:00.000Z', next_grant_at: null, addons: [],
-      })
+      case 'getMembership': return jsonResponse(membership)
       case 'listPlans': return jsonResponse({ items: plans, next_cursor: null })
       case 'createOrder': return create(op.idempotencyKey, op.body)
       case 'getOrder': {
@@ -81,9 +82,10 @@ export function createCommerceServer(now: () => number = () => iat * 1000) {
       case 'cancelOrder': {
         const order = orders.get(op.orderId)
         if (!order) return failure(404, 'HUA_ORDER_NOT_FOUND')
-        order.status = 'cancelled'
-        order.payment_status = 'closed'
-        delete order.checkout
+        if (order.status === 'pending') {
+          order.status = 'cancel_requested'
+          delete order.checkout
+        }
         return jsonResponse(order)
       }
       case 'listTransactions': return jsonResponse({ items: transactions, next_cursor: null })
@@ -96,11 +98,16 @@ export function createCommerceServer(now: () => number = () => iat * 1000) {
     calls,
     plans,
     transactions,
+    membership,
     hooks,
     /** 下一个请求受理后丢失回执。 */
     loseNextReply(): void { loseNextReply = true },
     /** 建单返回 202，订单结果按订单号查询。 */
     setProcessing(value: boolean): void { processing = value },
+    /** 渠道确认关单。 */
+    confirmCancel(orderId: string): void {
+      Object.assign(orders.get(orderId)!, { status: 'cancelled', payment_status: 'closed' })
+    },
     grant(orderId: string): void {
       const order = orders.get(orderId)
       if (!order) throw new Error('Unknown order')

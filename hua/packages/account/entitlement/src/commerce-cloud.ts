@@ -5,6 +5,7 @@ import {
   OrderIntentSchema,
   OrderQuerySchema,
   parseMembershipAndPlansFromWire,
+  parseMembershipFromWire,
   parseOrderCheckoutFromWire,
   parseOrderPageFromWire,
   parseOrderViewFromWire,
@@ -13,6 +14,7 @@ import {
   PlanQuerySchema,
   UsageQuerySchema,
   type MembershipAndPlans,
+  type MembershipView,
   type OrderCheckout,
   type OrderIntent,
   type OrderPage,
@@ -25,6 +27,7 @@ import {
 import type { OrderId } from '@hua/ids'
 import { sameAccount } from './cache.ts'
 import { readJsonSafe } from './read-json.ts'
+import { isOrderRegression, isOrderSettled, orderPhase } from './types.ts'
 
 /** 交易读写所需的账号能力，未登录浏览价格走公开请求。 */
 export type CommerceAccount = CloudAccess & { requestPublic: NonNullable<CloudAccess['requestPublic']> }
@@ -39,12 +42,19 @@ export interface CloudCommerceOptions {
   readonly pollIntervalMs: number
   /** 订单过期后继续查单的时长（毫秒），覆盖到期前付款、到期后才发放。 */
   readonly pollTailMs: number
+  /** 等待确认的订单逐渐放慢查单，间隔不超过此值（毫秒）。 */
+  readonly maxConfirmIntervalMs: number
 }
 
-/** 本会话下单或扫码过的订单。 */
+/** 本会话下单、扫码、取消过，或在列表中等待确认的订单。 */
 interface TrackedOrder {
   readonly amountMinor: string
-  deadline: number
+  readonly deadline: number
+  view: OrderView
+  /** 开始等待服务端确认取消或发放的时间，其他状态为 null。 */
+  confirmingSince: number | null
+  /** 已通知过发放。 */
+  granted: boolean
   timer: ReturnType<typeof setTimeout> | null
   polling: boolean
   /** 已关闭、发放失败或超过查单时限，不再定时查单。 */
@@ -84,6 +94,8 @@ function priceChanged(): CloudHttpError {
 export class CloudCommerce {
   private scope: AccountScope | null = null
   private readonly lifecycle = new AbortController()
+  private readonly watchers = new Set<() => void>()
+  private views: readonly OrderView[] = Object.freeze([])
 
   constructor(private readonly options: CloudCommerceOptions) {}
 
@@ -94,12 +106,43 @@ export class CloudCommerce {
     if (!scope) return
     scope.abort.abort()
     for (const order of scope.orders.values()) this.stop(order)
+    this.publish()
   }
 
   /** 卸载时中止本机请求与定时器。 */
   dispose(): void {
     this.lifecycle.abort()
     this.reset()
+  }
+
+  /** 先返回正在跟踪的订单，之后在任一订单变化时返回最新全部；取消或卸载时结束。 */
+  async *watchOrders(signal: AbortSignal): AsyncIterable<readonly OrderView[]> {
+    const active = AbortSignal.any([signal, this.lifecycle.signal])
+    let next = Promise.withResolvers<void>()
+    const wake = (): void => { next.resolve() }
+    this.watchers.add(wake)
+    active.addEventListener('abort', wake, { once: true })
+    let last: readonly OrderView[] | null = null
+    try {
+      while (!active.aborted) {
+        const current = this.views
+        if (current !== last) {
+          last = current
+          yield current
+        }
+        await next.promise
+        next = Promise.withResolvers<void>()
+      }
+    } finally {
+      active.removeEventListener('abort', wake)
+      this.watchers.delete(wake)
+    }
+  }
+
+  /** 读取当前账号的会员周期与加购。 */
+  async membership(signal: AbortSignal): Promise<MembershipView> {
+    const response = await this.call(this.requireBinding(), { name: 'getMembership' }, this.active(signal))
+    return decode(() => parseMembershipFromWire(response.body))
   }
 
   /** 未登录返回公开价格，已登录另带会员与加购状态。 */
@@ -153,15 +196,15 @@ export class CloudCommerce {
 
     if (intent.kind === 'cancel') {
       if (view.orderId !== intent.orderId) throw invalidResponse()
+      this.track(scope, view, view.amountMinor)
     } else {
       if (view.productId !== intent.productId || view.productVersion !== intent.productVersion
         || view.methodId !== intent.methodId) throw invalidResponse()
       // 记下用户确认的金额，金额不符的订单之后也不能取到二维码。
-      this.track(scope, view.orderId, intent.expectedAmountMinor, view.expiresAt)
+      this.track(scope, view, intent.expectedAmountMinor)
       if (view.amountMinor !== intent.expectedAmountMinor) throw priceChanged()
     }
-    this.observe(scope, view)
-    return view
+    return this.note(scope, view)
   }
 
   /** 按订单号或状态查询本人订单。 */
@@ -178,7 +221,7 @@ export class CloudCommerce {
         if (error instanceof CloudHttpError && error.status === 404) return { items: [], nextCursor: null }
         throw error
       }
-      this.observe(scope, view)
+      view = this.note(scope, view)
       const matches = parsed.status === undefined || view.status === parsed.status
       return { items: matches ? [view] : [], nextCursor: null }
     }
@@ -189,11 +232,11 @@ export class CloudCommerce {
       ...(parsed.status === undefined ? {} : { status: parsed.status }),
     }, active)
     const page = decode(() => parseOrderPageFromWire(response.body))
-    for (const view of page.items) this.observe(scope, view)
-    return page
+    const items = page.items.map(view => this.note(scope, view))
+    return { ...page, items: parsed.status === undefined ? items : items.filter(view => view.status === parsed.status) }
   }
 
-  /** 取最新待付单并复核金额与有效期；返回二维码后定时查原单直到发放或关闭。 */
+  /** 取最新待付单并复核金额与有效期；订单未结束时定时查原单直到发放或关闭。 */
   async checkout(id: OrderId, signal: AbortSignal): Promise<OrderCheckout> {
     const active = this.active(signal)
     const orderId = OrderIdSchema.parse(id)
@@ -202,14 +245,10 @@ export class CloudCommerce {
     const response = await this.call(binding, { name: 'getOrder', orderId }, active)
     const result = decode(() => parseOrderCheckoutFromWire(response.body, this.options.now()))
     if (result.order.orderId !== orderId) throw invalidResponse()
-    const tracked = this.track(scope, orderId, result.order.amountMinor, result.order.expiresAt)
+    const tracked = this.track(scope, result.order, result.order.amountMinor)
     if (tracked.amountMinor !== result.order.amountMinor) throw priceChanged()
-    this.observe(scope, result.order)
-    if (result.qr) {
-      tracked.stopped = false
-      this.arm(scope, orderId, tracked, this.options.pollIntervalMs)
-    }
-    return result
+    const order = this.follow(scope, result.order)
+    return { order, qr: orderPhase(order) === 'awaiting' ? result.qr : null }
   }
 
   /** 按时间、模型、类型查询服务端流水。 */
@@ -283,27 +322,66 @@ export class CloudCommerce {
     return view
   }
 
-  private track(scope: AccountScope, orderId: OrderId, amountMinor: string, expiresAt: number): TrackedOrder {
-    const known = scope.orders.get(orderId)
+  private track(scope: AccountScope, view: OrderView, amountMinor: string): TrackedOrder {
+    const known = scope.orders.get(view.orderId)
     if (known) return known
     const tracked: TrackedOrder = {
-      amountMinor, deadline: expiresAt + this.options.pollTailMs, timer: null, polling: false, stopped: false,
+      amountMinor, deadline: view.expiresAt + this.options.pollTailMs, view,
+      confirmingSince: null, granted: false, timer: null, polling: false, stopped: false,
     }
     // 账号在请求途中换掉时，旧范围不再接收记录。
-    if (this.scope === scope) scope.orders.set(orderId, tracked)
+    if (this.scope === scope) {
+      scope.orders.set(view.orderId, tracked)
+      this.publish()
+    }
     return tracked
   }
 
-  private observe(scope: AccountScope, view: OrderView): void {
+  /** 跟踪订单并在它结束前定时查单。 */
+  private follow(scope: AccountScope, view: OrderView): OrderView {
+    const tracked = this.track(scope, view, view.amountMinor)
+    const current = this.observe(scope, view)
+    if (isOrderSettled(current)) return current
+    tracked.stopped = false
+    this.arm(scope, view.orderId, tracked, this.options.pollIntervalMs)
+    return current
+  }
+
+  /** 等待确认的订单接着查到有结果，包括重启后从列表读到的；其余只更新已有记录。 */
+  private note(scope: AccountScope, view: OrderView): OrderView {
+    return orderPhase(view) === 'confirming' ? this.follow(scope, view) : this.observe(scope, view)
+  }
+
+  private publish(): void {
+    this.views = Object.freeze([...this.scope?.orders.values() ?? []].map(order => order.view))
+    for (const wake of this.watchers) wake()
+  }
+
+  private observe(scope: AccountScope, view: OrderView): OrderView {
     const tracked = scope.orders.get(view.orderId)
-    if (!tracked) return
-    if (view.grantStatus === 'granted') {
-      this.stop(tracked)
-      scope.orders.delete(view.orderId)
-      this.options.onOrderGranted(view.orderId)
-    } else if (view.status === 'cancelled' || view.status === 'closed' || view.grantStatus === 'failed') {
-      this.stop(tracked)
+    if (!tracked) return view
+    if (isOrderRegression(tracked.view, view)) return tracked.view
+    if (orderPhase(view) !== 'confirming') tracked.confirmingSince = null
+    else tracked.confirmingSince ??= this.options.now()
+    // 解码后的字段顺序固定，可以直接比较文本。
+    if (JSON.stringify(tracked.view) !== JSON.stringify(view)) {
+      tracked.view = view
+      if (this.scope === scope) this.publish()
     }
+    if (!isOrderSettled(view)) return view
+    this.stop(tracked)
+    if (view.grantStatus === 'granted' && !tracked.granted) {
+      tracked.granted = true
+      this.options.onOrderGranted(view.orderId)
+    }
+    return view
+  }
+
+  /** 等待确认的时间越长查得越慢，约为已等待时间的十分之一。 */
+  private pollDelay(order: TrackedOrder): number {
+    if (order.confirmingSince === null) return this.options.pollIntervalMs
+    const waited = this.options.now() - order.confirmingSince
+    return Math.max(this.options.pollIntervalMs, Math.min(this.options.maxConfirmIntervalMs, waited / 10))
   }
 
   private stop(order: TrackedOrder): void {
@@ -323,23 +401,25 @@ export class CloudCommerce {
 
   private async poll(scope: AccountScope, orderId: OrderId, order: TrackedOrder): Promise<void> {
     const binding = this.options.account.current()
-    if (!binding || !sameAccount(binding, scope.owner) || this.options.now() >= order.deadline) {
+    // 等待确认的订单一直查到有结果；未付款的订单过期一段时间后停止。
+    const overdue = order.confirmingSince === null && this.options.now() >= order.deadline
+    if (!binding || !sameAccount(binding, scope.owner) || overdue) {
       this.stop(order)
       return
     }
-    let delayMs = this.options.pollIntervalMs
+    let retryAfterMs = 0
     order.polling = true
     try {
       this.observe(scope, await this.readOrder(binding, orderId, scope.abort.signal))
     } catch (error) {
       // 断网、限流和服务端故障下次再查；明确拒绝和登录失效后停止。
       if (error instanceof CloudHttpError) {
-        if (error.retryAfterMs !== undefined) delayMs = Math.max(delayMs, error.retryAfterMs)
+        if (error.retryAfterMs !== undefined) retryAfterMs = error.retryAfterMs
         else if (error.status < 500 && error.status !== 408 && error.status !== 429) this.stop(order)
       }
     } finally {
       order.polling = false
     }
-    this.arm(scope, orderId, order, delayMs)
+    this.arm(scope, orderId, order, Math.max(retryAfterMs, this.pollDelay(order)))
   }
 }

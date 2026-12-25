@@ -1,6 +1,6 @@
 /** Host 权益与余额同步服务：合并刷新、失效事件、定时器唤醒、watch 流与交易入口。 */
 import type { Context } from '@deepseek-ai/cordis'
-import { AccountError, type AccountBinding, type AccountSnapshot } from '@hua/account'
+import { AccountError, CloudHttpError, type AccountBinding, type AccountSnapshot } from '@hua/account'
 import type {
   MembershipAndPlans, OrderCheckout, OrderIntent, OrderPage, OrderQuery, OrderView, PlanQuery, TransactionPage, UsageQuery,
 } from '@hua/contracts'
@@ -11,6 +11,7 @@ import { EntitlementCache, sameAccount } from './cache.ts'
 import { CloudCommerce, type CommerceAccount } from './commerce-cloud.ts'
 import type { Entitlements } from './index.ts'
 import { readJsonSafe } from './read-json.ts'
+import { MembershipSchedule } from './schedule.ts'
 import { decimalAmount, type EntitlementKeys } from './token.ts'
 import type { CloudBillingChangedEvent, EntitlementView } from './types.ts'
 
@@ -21,6 +22,7 @@ const DEFAULT_MAX_RETRY_BACKOFF_MS = 60_000
 const DEFAULT_BILLING_DEDUPE_LIMIT = 256
 const DEFAULT_ORDER_POLL_INTERVAL_MS = 3_000
 const DEFAULT_ORDER_POLL_TAIL_MS = 300_000
+const DEFAULT_SCHEDULE_CHECK_INTERVAL_MS = 600_000
 /** 订单发放的账务通知，权益与余额都要重读。 */
 const ORDER_OPERATION = 'order'
 const GRANTED_STATUS = 'granted'
@@ -56,7 +58,10 @@ export interface CloudEntitlementsOptions {
   readonly refreshLeadMs?: number
   /** 瞬时失败的初始退避时间（毫秒）。 */
   readonly retryBackoffMs?: number
-  /** 自行计算退避的上限，也是到点后仍未换到新权益时的复查间隔（毫秒）。不限制 Retry-After。 */
+  /**
+   * 自行计算退避的上限，也是到点后仍未换到新权益时的复查间隔、等待确认的订单的最长查单间隔和
+   * 会员周期读取失败后的重试间隔（毫秒）。不限制 Retry-After。
+   */
   readonly maxRetryBackoffMs?: number
   /** 账务变化事件去重窗口容量。 */
   readonly billingDedupeLimit?: number
@@ -64,6 +69,8 @@ export interface CloudEntitlementsOptions {
   readonly orderPollIntervalMs?: number
   /** 订单过期后继续查单的时长（毫秒）。 */
   readonly orderPollTailMs?: number
+  /** 等待会员到期或发放时刻期间核对当前时间的间隔（毫秒），覆盖休眠时定时器暂停。 */
+  readonly scheduleCheckIntervalMs?: number
 }
 
 interface PendingTask {
@@ -172,6 +179,7 @@ function errorCodeFromThrown(error: unknown): string {
 export class CloudEntitlements implements Omit<Entitlements, 'estimate'> {
   private readonly cache: EntitlementCache
   private readonly commerce: CloudCommerce
+  private readonly schedule: MembershipSchedule
   private readonly account: EntitlementAccount
   private readonly now: () => number
   private readonly refreshLeadMs: number
@@ -219,6 +227,16 @@ export class CloudEntitlements implements Omit<Entitlements, 'estimate'> {
       },
       pollIntervalMs: validatePositiveInt(options.orderPollIntervalMs ?? DEFAULT_ORDER_POLL_INTERVAL_MS, 'orderPollIntervalMs'),
       pollTailMs: validatePositiveInt(options.orderPollTailMs ?? DEFAULT_ORDER_POLL_TAIL_MS, 'orderPollTailMs'),
+      maxConfirmIntervalMs: this.maxRetryBackoffMs,
+    })
+    this.schedule = new MembershipSchedule({
+      now: this.now,
+      read: signal => this.commerce.membership(signal),
+      onDue: () => { this.refreshOnSchedule() },
+      retryDelay: error => this.scheduleRetryDelay(error),
+      checkIntervalMs: validatePositiveInt(
+        options.scheduleCheckIntervalMs ?? DEFAULT_SCHEDULE_CHECK_INTERVAL_MS, 'scheduleCheckIntervalMs',
+      ),
     })
     this.lastPublished = this.getState()
     ctx.effect(() => {
@@ -311,6 +329,11 @@ export class CloudEntitlements implements Omit<Entitlements, 'estimate'> {
   /** 按订单号或状态查询本人订单。 */
   orders(query: OrderQuery, signal: AbortSignal): Promise<OrderPage> {
     return this.commerce.orders(query, signal)
+  }
+
+  /** 先返回本会话跟踪的订单，之后在任一订单变化时返回最新全部；换号或退出后为空。 */
+  watchOrders(signal: AbortSignal): AsyncIterable<readonly OrderView[]> {
+    return this.commerce.watchOrders(signal)
   }
 
   /** 返回仅驻留内存的收款二维码，并查原单直到发放或关闭；发放后刷新权益与余额。 */
@@ -459,6 +482,22 @@ export class CloudEntitlements implements Omit<Entitlements, 'estimate'> {
     this.refreshAfterChange('balance', binding, false)
   }
 
+  /** 会员或容量包到期、额度发放的时刻已到。会员周期随权益一起重读。 */
+  private refreshOnSchedule(): void {
+    const binding = this.account.current()
+    if (this.disposed || this.offline || !binding || binding !== this.activeBinding) return
+    this.refreshAfterChange('entitlement', binding, true)
+    this.refreshAfterChange('balance', binding, true)
+  }
+
+  private scheduleRetryDelay(error: unknown): number | null {
+    if (error instanceof CloudHttpError) {
+      const transient = error.status === 408 || error.status === 429 || error.status >= 500
+      return transient ? Math.max(this.maxRetryBackoffMs, error.retryAfterMs ?? 0) : null
+    }
+    return errorCodeFromThrown(error) === ERROR_ACCOUNT_UNAVAILABLE ? this.maxRetryBackoffMs : null
+  }
+
   /** 在途请求可能早于这次变化，记下结束后再读一次。 */
   private refreshAfterChange(operation: Operation, binding: AccountBinding, skipBackoff: boolean): void {
     const pending = operation === 'entitlement' ? this.entitlementPending : this.balancePending
@@ -510,6 +549,7 @@ export class CloudEntitlements implements Omit<Entitlements, 'estimate'> {
     }
     this.entitlementPending = task
     this.lastEntitlementAttemptAt = this.now()
+    this.schedule.refresh()
     task.promise = this.runEntitlementRefresh(binding, signal).finally(() => {
       this.finishRefresh('entitlement', task)
     })
@@ -702,6 +742,7 @@ export class CloudEntitlements implements Omit<Entitlements, 'estimate'> {
 
   /** 断网或换绑时停止定时请求。服务端给出的等待期限在重连后仍有效。 */
   private pauseRefreshes(): void {
+    this.schedule.stop()
     if (this.refreshTimer !== null) {
       clearTimeout(this.refreshTimer)
       this.refreshTimer = null

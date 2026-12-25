@@ -42,6 +42,10 @@ async function setupService(options: {
   await ctx.plugin(entitlement)
   const calls: CloudOperation['name'][] = []
   const fake = createFakeAccount(async (op, signal) => {
+    // 会员周期随每次权益刷新一起读取，由 schedule.spec.ts 覆盖。
+    if (op.name === 'getMembership') {
+      return jsonResponse({ tier: 'free', starts_at: null, ends_at: null, next_grant_at: null, addons: [] })
+    }
     calls.push(op.name)
     if (options.respond) return options.respond(op, signal)
     if (op.name === 'getEntitlements') return jsonResponse({ token: await sign() })

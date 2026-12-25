@@ -8,6 +8,7 @@
     { "path": "../../../../packages/client/ui-renderer" },
     { "path": "../../../../packages/client/locale/tsconfig.client.json" },
     { "path": "../../account/account" },
-    { "path": "../../account/entitlement" }
+    { "path": "../../account/entitlement" },
+    { "path": "../../foundation/ids" }
   ]
 }

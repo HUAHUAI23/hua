@@ -1,4 +1,4 @@
-/** 会员、容量包与额度包的价格表；未登录同样可读。 */
+/** 会员、容量包与额度包的价格表与购买入口；未登录同样可读。 */
 import type { PlanView } from '@hua/entitlement/types'
 import type { AccountFormat } from './format.ts'
 import { tierName, type AccountTranslate } from './labels.ts'
@@ -7,6 +7,9 @@ import styles from './account.module.css'
 
 interface PlanListProps {
   readonly plans: readonly PlanView[]
+  /** 与当前会员同档、购买即续期的商品。 */
+  readonly renewable: readonly string[]
+  readonly onBuy: (plan: PlanView) => void
   readonly format: AccountFormat
   readonly t: AccountTranslate
 }
@@ -23,7 +26,13 @@ function period(months: number, t: AccountTranslate): string {
   return t('everyMonths', { count: String(months) })
 }
 
-function describe(plan: PlanView, format: AccountFormat, t: AccountTranslate): { name: string; detail: string } {
+/**
+ * @param plan - 可售商品。
+ * @param format - 当前语言的格式器。
+ * @param t - 账号页翻译函数。
+ * @returns 商品名称与发放内容。
+ */
+export function describePlan(plan: PlanView, format: AccountFormat, t: AccountTranslate): { name: string; detail: string } {
   switch (plan.kind) {
     case 'membership':
       return {
@@ -49,9 +58,9 @@ function describe(plan: PlanView, format: AccountFormat, t: AccountTranslate): {
 
 /**
  * 按商品类型分组展示价格。
- * @param props - 服务端可售商品与格式器。
+ * @param props - 服务端可售商品、格式器与购买回调。
  */
-export function PlanList({ plans, format, t }: PlanListProps) {
+export function PlanList({ plans, renewable, onBuy, format, t }: PlanListProps) {
   if (plans.length === 0) return <p className={styles.muted}>{t('noPlans')}</p>
   return <>
     {GROUPS.map(group => {
@@ -61,10 +70,15 @@ export function PlanList({ plans, format, t }: PlanListProps) {
         <h3 className={styles.groupTitle}>{t(group.title)}</h3>
         <ul className={styles.plans}>
           {items.map(plan => {
-            const text = describe(plan, format, t)
+            const text = describePlan(plan, format, t)
+            const renews = renewable.includes(plan.productId)
             return <li key={`${plan.productId}-${plan.version}`} className={styles.plan}>
               <span className={styles.planText}><strong>{text.name}</strong><span className={styles.muted}>{text.detail}</span></span>
-              <span className={styles.price}>{format.price(plan.priceMinor)}</span>
+              <span className={styles.orderSide}>
+                <span className={styles.price}>{format.price(plan.priceMinor)}</span>
+                <button type="button" className={styles.button} aria-label={t(renews ? 'renewPlan' : 'buyPlan', { plan: text.name })}
+                  onClick={() => { onBuy(plan) }}>{t(renews ? 'renew' : 'buy')}</button>
+              </span>
             </li>
           })}
         </ul>

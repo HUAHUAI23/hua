@@ -55,6 +55,11 @@ export const PaymentMethodIdSchema = z.enum(['alipay', 'wechat'])
 /** 扫码支付渠道类型。 */
 export type PaymentMethodId = z.infer<typeof PaymentMethodIdSchema>
 
+/** 订单视图中的支付方式，新版服务端增加的渠道降级为 `unknown`，只影响该条订单。 */
+export const OrderMethodIdSchema = z.enum([...PaymentMethodIdSchema.options, 'unknown'])
+/** 订单视图中的支付方式。 */
+export type OrderMethodId = z.infer<typeof OrderMethodIdSchema>
+
 /** 服务端已定义的订单状态封闭集合。 */
 export const KnownOrderStatusSchema = z.enum(['pending', 'cancel_requested', 'paid', 'cancelled', 'closed'])
 /** 已知订单状态。 */
@@ -163,7 +168,7 @@ export const OrderViewSchema = z.strictObject({
   orderId: OrderIdSchema,
   productId: nonEmptyKey,
   productVersion: CloudPositiveAmountSchema,
-  methodId: PaymentMethodIdSchema,
+  methodId: OrderMethodIdSchema,
   amountMinor: CloudPositiveAmountSchema,
   currency: z.literal('CNY'),
   status: OrderStatusSchema,
@@ -497,18 +502,18 @@ const wireOrderSchema = z.object({
   order_id: OrderIdSchema,
   product_id: nonEmptyKey,
   product_version: CloudPositiveAmountSchema,
-  method_id: PaymentMethodIdSchema,
+  method_id: z.string().min(1),
   amount_minor: CloudPositiveAmountSchema,
   currency: z.literal('CNY'),
   status: z.string().min(1),
   payment_status: z.string().min(1),
   grant_status: z.string().min(1),
   expires_at: wireUtcTimestamp,
-  checkout: z.object({
-    kind: z.literal('qr'),
-    content: z.string().regex(/\S/),
-    expires_at: wireUtcTimestamp,
-  }).optional(),
+  checkout: z.union([
+    z.object({ kind: z.literal('qr'), content: z.string().regex(/\S/), expires_at: wireUtcTimestamp }),
+    // 新渠道可能使用其他收款形式，本版本无法展示，按没有收款信息处理。
+    z.object({ kind: z.string().min(1).refine(kind => kind !== 'qr') }).transform(() => undefined),
+  ]).optional(),
 })
 
 const wireOrderPageSchema = z.object({
@@ -541,6 +546,11 @@ const wireEstimateSchema = z.object({
   spec: PriceSpecSchema.optional(),
 })
 
+function normalizeOrderMethod(raw: string): OrderMethodId {
+  const parsed = PaymentMethodIdSchema.safeParse(raw)
+  return parsed.success ? parsed.data : 'unknown'
+}
+
 function normalizeOrderStatus(raw: string): OrderStatus {
   const parsed = KnownOrderStatusSchema.safeParse(raw)
   return parsed.success ? parsed.data : 'unknown'
@@ -559,7 +569,7 @@ function normalizeGrantStatus(raw: string): OrderGrantStatus {
 /**
  * 将 `cloud.json` 的订单响应解码为不含二维码原文的脱敏 {@link OrderView}。
  * @param payload - 服务端 `/v1/orders` 返回的原始 JSON。
- * @returns 脱敏后的订单视图；未知新版状态降级为 `unknown`。
+ * @returns 脱敏后的订单视图；不认识的支付方式和状态降级为 `unknown`。
  */
 export function parseOrderViewFromWire(payload: unknown): OrderView {
   const parsed = wireOrderSchema.parse(payload)
@@ -567,7 +577,7 @@ export function parseOrderViewFromWire(payload: unknown): OrderView {
     orderId: parsed.order_id,
     productId: parsed.product_id,
     productVersion: parsed.product_version,
-    methodId: parsed.method_id,
+    methodId: normalizeOrderMethod(parsed.method_id),
     amountMinor: parsed.amount_minor,
     currency: parsed.currency,
     status: normalizeOrderStatus(parsed.status),
@@ -607,11 +617,32 @@ export function parseProcessingOrderFromWire(payload: unknown): OrderView['order
 export function parseOrderCheckoutFromWire(payload: unknown, now: number): OrderCheckout {
   const parsed = wireOrderSchema.parse(payload)
   const order = parseOrderViewFromWire(payload)
-  const qr = parsed.checkout && order.status === 'pending' && order.paymentStatus === 'unpaid'
+  const qr = parsed.checkout && order.methodId !== 'unknown' && order.status === 'pending' && order.paymentStatus === 'unpaid'
     && parsed.checkout.expires_at > now && order.expiresAt > now
     ? { kind: 'qr' as const, content: parsed.checkout.content, expiresAt: parsed.checkout.expires_at }
     : null
   return { order, qr }
+}
+
+/**
+ * 解码 `GET /v1/membership` 响应。
+ * @param payload - 服务端原始 JSON。
+ * @returns 时间为 Unix 毫秒的会员周期与加购视图。
+ */
+export function parseMembershipFromWire(payload: unknown): MembershipView {
+  const raw = wireMembershipSchema.parse(payload)
+  return {
+    tier: raw.tier,
+    startsAt: raw.starts_at,
+    endsAt: raw.ends_at,
+    nextGrantAt: raw.next_grant_at,
+    addons: raw.addons.map(addon => ({
+      productId: addon.product_id,
+      startsAt: addon.starts_at,
+      endsAt: addon.ends_at,
+      spaceQuotaBytes: addon.space_quota_bytes,
+    })),
+  }
 }
 
 /**
@@ -623,21 +654,7 @@ export function parseOrderCheckoutFromWire(payload: unknown, now: number): Order
  */
 export function parseMembershipAndPlansFromWire(plansPayload: unknown, membershipPayload: unknown = null): MembershipAndPlans {
   const plans = wirePlansPageSchema.parse(plansPayload)
-  const membership = membershipPayload === null ? null : (() => {
-    const raw = wireMembershipSchema.parse(membershipPayload)
-    return {
-      tier: raw.tier,
-      startsAt: raw.starts_at,
-      endsAt: raw.ends_at,
-      nextGrantAt: raw.next_grant_at,
-      addons: raw.addons.map(addon => ({
-        productId: addon.product_id,
-        startsAt: addon.starts_at,
-        endsAt: addon.ends_at,
-        spaceQuotaBytes: addon.space_quota_bytes,
-      })),
-    }
-  })()
+  const membership = membershipPayload === null ? null : parseMembershipFromWire(membershipPayload)
   const items = plans.items.map(decodeWirePlan).filter(item => item !== null)
   const listed = new Set(items.map(item => item.product_id))
   return {

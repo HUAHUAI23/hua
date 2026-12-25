@@ -23,6 +23,7 @@ import {
   type OrderCheckout,
   type OrderGrantStatus,
   type OrderIntent,
+  type OrderMethodId,
   type OrderPage,
   type OrderPaymentStatus,
   type OrderQrCode,
@@ -55,6 +56,7 @@ export type {
   OrderGrantStatus,
   OrderId,
   OrderIntent,
+  OrderMethodId,
   OrderPage,
   OrderPaymentStatus,
   OrderQrCode,
@@ -203,6 +205,7 @@ export class FakeCommerceStore {
   private readonly orderSequence: OrderId[] = []
   private readonly idempotency = new Map<string, IdempotentRecord>()
   private transactionsList: TransactionView[] = []
+  private readonly watchers = new Set<() => void>()
   private priceVersion = '1'
   private unitPricePerUnit = 10n
   private specPrices: readonly FakeSpecPrice[] = []
@@ -253,6 +256,7 @@ export class FakeCommerceStore {
     this.orderSequence.length = 0
     this.idempotency.clear()
     this.transactionsList = []
+    this.publishOrders()
   }
 
   /** 使指定订单的当前收款二维码立即过期，模拟重新取码前的超时。 */
@@ -260,6 +264,41 @@ export class FakeCommerceStore {
     const stored = this.ordersById.get(orderId)
     if (!stored) throw new CloudHttpError('HUA_NOT_FOUND', 404)
     stored.qrExpiresAt = this.now() - 1
+  }
+
+  /** 模拟渠道确认关单，把取消中的订单变为已取消。 */
+  confirmCancel(orderId: OrderId): OrderView {
+    const stored = this.ordersById.get(orderId)
+    if (stored?.status !== 'cancel_requested') throw new CloudHttpError('HUA_ORDER_NOT_FOUND', 404)
+    stored.status = 'cancelled'
+    stored.paymentStatus = 'closed'
+    this.publishOrders()
+    return toOrderView(stored, this.now())
+  }
+
+  /** 先返回本会话的订单，之后每次变化返回最新全部。 */
+  async *watchOrders(signal: AbortSignal): AsyncIterable<readonly OrderView[]> {
+    let next = Promise.withResolvers<void>()
+    const wake = (): void => { next.resolve() }
+    this.watchers.add(wake)
+    signal.addEventListener('abort', wake, { once: true })
+    try {
+      while (!signal.aborted) {
+        yield this.orderSequence.flatMap(id => {
+          const stored = this.ordersById.get(id)
+          return stored ? [toOrderView(stored, this.now())] : []
+        })
+        await next.promise
+        next = Promise.withResolvers<void>()
+      }
+    } finally {
+      signal.removeEventListener('abort', wake)
+      this.watchers.delete(wake)
+    }
+  }
+
+  private publishOrders(): void {
+    for (const wake of this.watchers) wake()
   }
 
   /** 模拟服务端确认收款并发放权益或额度，生成一条 `grant` 流水。 */
@@ -299,6 +338,7 @@ export class FakeCommerceStore {
         addons: this.membership?.addons ?? [],
       }
     }
+    this.publishOrders()
     const view = toOrderView(stored, now)
     this.onOrderGranted?.(plan, view, tx)
     return view
@@ -357,16 +397,10 @@ export class FakeCommerceStore {
       if (parsed.kind === 'cancel') {
         const target = this.ordersById.get(parsed.orderId)
         if (!target) throw new CloudHttpError('HUA_ORDER_NOT_FOUND', 404)
-        if (target.paymentStatus === 'paid' || target.status === 'paid') {
-          throw new CloudHttpError('KEY_CONFLICT', 409)
-        }
-        if (target.status === 'pending' || target.status === 'cancel_requested') {
-          target.status = 'cancelled'
-          target.paymentStatus = 'closed'
-          target.qrContent = null
-          target.qrExpiresAt = null
-        }
+        // 只登记取消，渠道确认前付款仍然有效；已付款或已关闭的订单原样返回。
+        if (target.status === 'pending') target.status = 'cancel_requested'
         this.idempotency.set(parsed.idempotencyKey, { fingerprint: `${key}:${fingerprint}`, orderId: target.orderId })
+        this.publishOrders()
         return toOrderView(target, now)
       }
 
@@ -380,7 +414,7 @@ export class FakeCommerceStore {
       }
       if (plan.kind === 'membership') {
         const hasPendingSame = [...this.ordersById.values()].some(row =>
-          row.productId === parsed.productId && row.status === 'pending' && row.expiresAt > now)
+          row.productId === parsed.productId && ['pending', 'cancel_requested'].includes(row.status) && row.expiresAt > now)
         if (hasPendingSame) throw new CloudHttpError('HUA_ORDER_PENDING', 409)
       }
 
@@ -406,6 +440,7 @@ export class FakeCommerceStore {
       this.ordersById.set(orderId, stored)
       this.orderSequence.unshift(orderId)
       this.idempotency.set(parsed.idempotencyKey, { fingerprint: `${key}:${fingerprint}`, orderId })
+      this.publishOrders()
       return toOrderView(stored, now)
     })
   }

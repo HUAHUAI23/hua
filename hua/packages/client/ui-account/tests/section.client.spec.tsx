@@ -3,9 +3,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AccountSnapshot } from '@hua/account/types'
 import { emptyEntitlements, type EntitlementView, type MembershipAndPlans } from '@hua/entitlement/types'
+import { OrderDesk } from '../src/client/orders.ts'
 import { AccountSection, type AccountSectionInjected } from '../src/client/section.tsx'
 import { en, zh } from '../src/client/locales.ts'
 
+Element.prototype.scrollIntoView = vi.fn() // jsdom 不实现滚动
 beforeEach(() => { vi.stubEnv('TZ', 'UTC') })
 afterEach(() => { cleanup(); vi.unstubAllEnvs() })
 
@@ -75,6 +77,8 @@ function setup({ account = signedOut, view = emptyEntitlements, locale = 'en', o
     startSignIn: vi.fn(async () => {}), cancelSignIn: vi.fn(async () => {}), retry: vi.fn(async () => {}), signOut: vi.fn(async () => {}),
     refresh: vi.fn(async () => {}),
     offers: vi.fn(async () => current.phase === 'signed-in' ? member : plans),
+    desk: new OrderDesk({ order: vi.fn(), orders: vi.fn(), checkout: vi.fn() }),
+    transactions: vi.fn(),
     ...operations,
   }
   const dictionary = locale === 'zh' ? zh : en
@@ -222,6 +226,24 @@ it('offers a retry when prices cannot be loaded', async () => {
   await waitFor(() => { expect(screen.getByText(en.plansFailed)).toBeTruthy() })
   fireEvent.click(screen.getByRole('button', { name: en.retry }))
   await waitFor(() => { expect(screen.getByText(en.noPlans)).toBeTruthy() })
+})
+
+it('signs in instead of ordering when a signed-out user picks a plan', async () => {
+  const test = setup()
+  fireEvent.click(screen.getByRole('button', { name: en.showPlans }))
+  await waitFor(() => { expect(screen.getAllByText(en.buy)).toHaveLength(4) })
+  expect(screen.queryByRole('button', { name: en.showOrders })).toBeNull()
+  fireEvent.click(screen.getAllByText(en.buy)[0]!)
+  expect(test.actions.startSignIn).toHaveBeenCalledOnce()
+})
+
+it('reads the membership period again when the Host accepts a new entitlement token', async () => {
+  const test = setup({ account: signedIn, view: valid })
+  await settled(test.actions.offers)
+  test.updateView({ ...valid, balance: { ...valid.balance!, available: '1' } })
+  expect(test.actions.offers).toHaveBeenCalledOnce()
+  test.updateView({ ...valid, expiresAt: valid.expiresAt! + 1_000 })
+  expect(test.actions.offers).toHaveBeenCalledTimes(2)
 })
 
 it('keeps unknown values apart from zero while the first read is pending', () => {

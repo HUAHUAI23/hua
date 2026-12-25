@@ -7,6 +7,8 @@ const MIB = 1024 ** 2
 export interface AccountFormat {
   /** 额度最小单位的整数字符串，超出安全整数时仍保持精度。 */
   readonly credits: (value: string) => string
+  /** 流水变动，入账带正号。 */
+  readonly signedCredits: (value: string) => string
   /** 以分为单位的人民币价格。 */
   readonly price: (minor: string) => string
   /** 字节数，按 1024 换算为 GB 或 MB。 */
@@ -23,6 +25,7 @@ export interface AccountFormat {
 export function accountFormat(locale: string): AccountFormat {
   const tag = locale === 'zh' ? 'zh-CN' : locale
   const integer = new Intl.NumberFormat(tag)
+  const signed = new Intl.NumberFormat(tag, { signDisplay: 'exceptZero' })
   const price = new Intl.NumberFormat(tag, { style: 'currency', currency: 'CNY' })
   const unit = (name: 'gigabyte' | 'megabyte') =>
     new Intl.NumberFormat(tag, { style: 'unit', unit: name, maximumFractionDigits: 2 })
@@ -30,6 +33,7 @@ export function accountFormat(locale: string): AccountFormat {
   const dateTime = new Intl.DateTimeFormat(tag, { dateStyle: 'medium', timeStyle: 'short' })
   return {
     credits: value => integer.format(BigInt(value)),
+    signedCredits: value => signed.format(BigInt(value)),
     price: minor => price.format(Number(minor) / 100),
     bytes: value => {
       const size = Number(value)

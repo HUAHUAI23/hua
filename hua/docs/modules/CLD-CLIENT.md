@@ -68,7 +68,8 @@ interface Entitlements {
   offers(signal: AbortSignal): Promise<MembershipAndPlans>
   order(input: OrderIntent, signal: AbortSignal): Promise<OrderView>
   orders(query: OrderQuery, signal: AbortSignal): Promise<OrderPage>
-  checkout(id: OrderId, signal: AbortSignal): Promise<void>
+  checkout(id: OrderId, signal: AbortSignal): Promise<OrderCheckout>
+  watchOrders(signal: AbortSignal): AsyncIterable<readonly OrderView[]>
   transactions(query: UsageQuery, signal: AbortSignal): Promise<TransactionPage>
 }
 ```
@@ -78,10 +79,10 @@ interface Entitlements {
 | `getState / watch / allowsLocal` | 无登录要求，免费、只读。内存快照，订阅先发当前值，取消即结束。仅 Host 按本地功能白名单判断订阅权限，基础能力始终可用 |
 | `refresh` | 同一在线绑定合并在途请求，分别读取 `GET /entitlements` 与 `GET /billing/overview`。前者返回签名 JWT，后者提供余额、冻结、可用额度与当月用量。独立更新，失败项保留可用旧值并标时间与错误。只读、免费 |
 | `offers / orders / transactions` | 在线免费读取 `GET /membership`、`/orders`、`/orders/{id}` 或 `/billing/transactions`。`/membership/plans` 无需登录（产品负责人 12-21），未登录也展示会员价格，购买时再引导登录。展示周期、到期、有效加购、下一发放日、可售商品，订单按 ID 或状态查询，流水按时间、模型、类型过滤。列表按 cursor 分页 |
-| `order` | 在线用户确认商品、版本、币种、分价与支付方式后发 `POST /orders`。取消未付单发 `POST /orders/{id}/cancel`。每次用户意图生成一个 UUIDv7 作为 `Idempotency-Key`，重复点击或超时沿用原键与参数。返回订单 ID、金额、有效期、支付和发放状态。建单不扣款，取消不退款 |
-| `checkout` | 在线按本人订单 ID 取最新待付单，复核金额与有效期，按服务端返回的 `checkout.kind = 'qr'` 在应用内显示支付宝或微信支付的收款二维码，由用户用手机扫码（对齐 mina 的支付宝当面付与微信 Native）。二维码只放内存，不写日志或 Session。重复打开沿用原单，用户在手机上确认才付款。显示二维码期间轮询原单，发放成功再刷新。二维码过期后重新取码，扫码结果本身不能授予权益 |
+| `order` | 在线用户确认商品、版本、币种、分价与支付方式后发 `POST /orders`。取消未付单发 `POST /orders/{id}/cancel`。每次用户意图生成一个 UUIDv7 作为 `Idempotency-Key`，重复点击或超时沿用原键与参数。返回订单 ID、金额、有效期、支付和发放状态。建单不扣款，取消不退款。取消后订单为 `cancel_requested`，界面显示「确认中」，Host 继续查单直到 `cancelled` 或 `paid` |
+| `checkout` | 在线按本人订单 ID 取最新待付单，复核金额与有效期，按服务端返回的 `checkout.kind = 'qr'` 在应用内显示支付宝或微信支付的收款二维码，由用户用手机扫码（对齐 mina 的支付宝当面付与微信 Native）。支付链接只留在 Host 内存，由 Host 编码成二维码图形后交给界面，不写日志或 Session。重复打开沿用原单，用户在手机上确认才付款。显示二维码期间轮询原单，发放成功再刷新。二维码过期后重新取码，扫码结果本身不能授予权益 |
 
-启动恢复身份、登录、重连、权益到期前、用户手动刷新与支付发放后刷新。云端调用结算或释放时合并刷新余额。每次读取与定时器唤醒都按当前时间计算状态，避免休眠期间错过到期。余额和容量使用十进制整数字符串，单位分别为最小额度单位和字节。余额刷新失败时单独标记过期，已登录用户可手动重试。视图时间为 Unix 毫秒，JWT 时间按秒解析。
+启动恢复身份、登录、重连、权益到期前、会员或容量包到期、下一次发放额度的时刻、用户手动刷新与支付发放后刷新。服务端没有推送通道，Host 从 `GET /membership` 取得这些时刻自行计时。云端调用结算或释放时合并刷新余额。每次读取与定时器唤醒都按当前时间计算状态，避免休眠期间错过到期。余额和容量使用十进制整数字符串，单位分别为最小额度单位和字节。余额刷新失败时单独标记过期，已登录用户可手动重试。视图时间为 Unix 毫秒，JWT 时间按秒解析。
 
 Host 以随客户端发布的多把公钥按 `kid` 选钥，只接受 Ed25519 签名，校验受保护头与声明的一致性、`sub`、`account_id`、`plan`、`features`、`quotas`、`iat`、`exp`、`grace_until`。每次从磁盘加载都重新验签，拒绝倒序时间和超长有效期。本机时钟可能偏慢，`now ≥ iat - 5 分钟` 的令牌按有效处理，容差不延长 `exp` 与 `grace_until`。更早则拒收并报 `HUA_ENTITLEMENT_CLOCK_SKEW`，提示用户校准系统时间，不删除本地缓存。接收新令牌与读取磁盘缓存使用同一判断。未知密钥、验签失败或账号不符时丢弃该份数据，不覆盖已有可信副本。
 

@@ -109,12 +109,9 @@ describe('FakeEntitlements commerce and pricing contract', () => {
       balance: { total: '100000', available: '100000' },
     })
 
-    // Paid orders cannot be cancelled.
-    await expect(fake.order({
-      kind: 'cancel',
-      idempotencyKey: uuidv7(now + 2),
-      orderId: created.orderId,
-    }, signal)).rejects.toMatchObject({ code: 'KEY_CONFLICT', status: 409 })
+    // 已付款的订单原样返回，取消不退款。
+    expect(await fake.order({ kind: 'cancel', idempotencyKey: uuidv7(now + 2), orderId: created.orderId }, signal))
+      .toEqual(granted)
   })
 
   it('supports unpaid order cancellation, filtered cursor pagination, pricing quotes and clear() account isolation', async () => {
@@ -138,12 +135,12 @@ describe('FakeEntitlements commerce and pricing contract', () => {
       idempotencyKey: cancelKey,
       orderId: topUp.orderId,
     }, signal)
-    expect(cancelled.status).toBe('cancelled')
-    expect(cancelled.paymentStatus).toBe('closed')
+    expect(cancelled).toMatchObject({ status: 'cancel_requested', paymentStatus: 'unpaid', checkoutAvailable: false })
     expect(await fake.order({ kind: 'cancel', idempotencyKey: cancelKey, orderId: topUp.orderId }, signal))
       .toEqual(cancelled)
     expect((await fake.checkout(topUp.orderId, signal)).qr).toBeNull()
 
+    expect(fake.confirmCancel(topUp.orderId)).toMatchObject({ status: 'cancelled', paymentStatus: 'closed' })
     const listCancelled = await fake.orders({ status: 'cancelled' }, signal)
     expect(listCancelled.items.map(item => item.orderId)).toEqual([topUp.orderId])
     expect((await fake.orders({ status: 'paid' }, signal)).items).toEqual([])

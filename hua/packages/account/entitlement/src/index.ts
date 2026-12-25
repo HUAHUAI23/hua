@@ -41,6 +41,7 @@ export {
   type OrderGrantStatus,
   type OrderId,
   type OrderIntent,
+  type OrderMethodId,
   type OrderPage,
   type OrderPaymentStatus,
   type OrderQrCode,
@@ -59,7 +60,10 @@ export {
   type UsageMeasurement,
   type UsageQuery,
 } from './commerce.ts'
-export { emptyEntitlements, type CloudBillingChangedEvent, type EntitlementBalance, type EntitlementView } from './types.ts'
+export {
+  emptyEntitlements, isOrderSettled, orderPhase,
+  type CloudBillingChangedEvent, type EntitlementBalance, type EntitlementView, type OrderCheckoutView, type OrderPhase,
+} from './types.ts'
 export { EntitlementCache, type BalanceRefreshTicket, type EntitlementCacheOptions, type EntitlementRefreshTicket } from './cache.ts'
 export { CloudEntitlements, type CloudEntitlementsOptions, type EntitlementAccount } from './service.ts'
 export { Config, importCatalogKeys } from './config.ts'
@@ -98,6 +102,8 @@ export interface Entitlements {
   order(input: OrderIntent, signal: AbortSignal): Promise<OrderView>
   /** 在线按订单 ID 或状态分页查询当前账号订单，返回不含支付链接的脱敏视图。 */
   orders(query: OrderQuery, signal: AbortSignal): Promise<OrderPage>
+  /** 先返回本会话跟踪的订单，之后在任一订单变化时返回最新全部；换号或退出后为空。 */
+  watchOrders(signal: AbortSignal): AsyncIterable<readonly OrderView[]>
   /** 在线按本人订单 ID 复核金额与有效期并返回仅驻留内存的收款二维码；打开二维码本身不授予权益。 */
   checkout(id: OrderId, signal: AbortSignal): Promise<OrderCheckout>
   /** 在线按时间、模型、类型分页查询当前账号服务端账务流水。 */
@@ -283,6 +289,10 @@ export class FakeEntitlements implements Entitlements {
     return this.commerce.checkout(id, signal)
   }
 
+  watchOrders(signal: AbortSignal): AsyncIterable<readonly OrderView[]> {
+    return this.commerce.watchOrders(signal)
+  }
+
   transactions(query: UsageQuery, signal: AbortSignal): Promise<TransactionPage> {
     return this.commerce.transactions(query, signal)
   }
@@ -320,6 +330,11 @@ export class FakeEntitlements implements Entitlements {
   /** 使指定订单的收款二维码立即过期。 */
   expireOrderQr(orderId: OrderId): void {
     this.commerce.expireOrderQr(orderId)
+  }
+
+  /** 模拟渠道确认关单，把取消中的订单变为已取消。 */
+  confirmCancel(orderId: OrderId): OrderView {
+    return this.commerce.confirmCancel(orderId)
   }
 
   /** 模拟服务端收款并发放权益或充值额度。 */

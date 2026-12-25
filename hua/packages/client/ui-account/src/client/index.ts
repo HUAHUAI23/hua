@@ -9,6 +9,7 @@ import accountRemote from '@hua/account/remote'
 import { emptyEntitlements, type EntitlementView } from '@hua/entitlement/types'
 import entitlementRemote from '@hua/entitlement/remote'
 import { AccountSection, type AccountSectionInjected } from './section.tsx'
+import { OrderDesk } from './orders.ts'
 import { en, zh, type AccountLocaleKey } from './locales.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
@@ -53,13 +54,31 @@ function store<T>(initial: T) {
   }
 }
 
+type HostResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: { readonly code: string } }
+
+/** Host failures reach the page as a code only; the page owns the wording. */
+function unwrap<T>(result: HostResult<T>): T {
+  if (result.ok) return result.value
+  const { code } = result.error
+  throw Object.assign(new Error(code), { code })
+}
+
 function register(ctx: Context): void {
   ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'hua-ui-account: locales')
   const account = store<AccountSnapshot>({
     phase: 'loading', user: null, accountId: null, tier: null, login: null, error: null,
   })
   const entitlements = store<EntitlementView>(emptyEntitlements)
-  const publish = account.publish
+  const desk = new OrderDesk({
+    order: async intent => unwrap(await ctx.remote.huaEntitlements.order(intent)),
+    orders: async query => unwrap(await ctx.remote.huaEntitlements.orders(query)),
+    checkout: async orderId => unwrap(await ctx.remote.huaEntitlements.checkout({ orderId })),
+  })
+  const publish = (next: AccountSnapshot): void => {
+    // An offline start reports no account ID although the binding is unchanged, so it keeps the current orders.
+    if (next.phase !== 'offline' && next.phase !== 'loading') desk.setOwner(next.accountId)
+    account.publish(next)
+  }
   const t = ctx.locale.bind(NS) as AccountSectionInjected['t']
   const locale = (): string => ctx.locale.getLocale().active
   const actions: AccountSectionInjected['actions'] = {
@@ -77,6 +96,8 @@ function register(ctx: Context): void {
       if (!result.ok) throw new Error('Plan listing failed')
       return result.value
     },
+    desk,
+    transactions: async query => unwrap(await ctx.remote.huaEntitlements.transactions(query)),
     startSignIn: async () => { const result = await ctx.remote.huaAccount.startSignIn(); if (result.ok) publish(result.value) },
     cancelSignIn: async (id) => { const result = await ctx.remote.huaAccount.cancelSignIn(id); if (result.ok) publish(result.value) },
     retry: async () => { const result = await ctx.remote.huaAccount.retry(); if (result.ok) publish(result.value) },
@@ -127,4 +148,21 @@ function register(ctx: Context): void {
     })
     return () => { controller.abort(); void stream.dispose(); entitlements.clear() }
   }, 'hua-ui-account: entitlement state')
+
+  ctx.effect(() => {
+    const controller = new AbortController()
+    const stream = ctx.remote.$stream({
+      name: 'orders', open: signal => ctx.remote.huaEntitlements.watchOrders(signal), ended: () => new Error('Order stream ended'),
+    })
+    void (async () => {
+      for await (const frame of stream) {
+        if (controller.signal.aborted) return
+        desk.merge(frame.value)
+        frame.accept()
+      }
+    })().catch((_error: unknown) => {
+      // Orders stay readable through the list refresh; the account stream reports the lost connection.
+    })
+    return () => { controller.abort(); void stream.dispose() }
+  }, 'hua-ui-account: orders')
 }
