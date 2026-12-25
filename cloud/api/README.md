@@ -135,7 +135,7 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 
 - `gateways` 只登记已实现的渠道，目前为 `{ alipay: new AlipayGateway(), wechat: new WechatGateway() }`。未登记的渠道返回 503 `HUA_PAYMENT_UNAVAILABLE`，源码中没有模拟渠道可回退。
 - `credentials` 是启动时从部署密钥库读入的凭据，按 `key_ref` 取用。支付宝凭据含 `app_id`、`environment`（`production` 或 `sandbox`）、`private_key`、`alipay_public_key`，密钥可用 PEM 或裸 Base64，`merchant_id` 填 2088 开头的商户号。微信支付凭据含 `app_id`、`private_key`、`certificate_serial_number`、`api_v3_key`、`platform_public_key`、`platform_key_id`（可选 `environment: 'production'`，不支持 `sandbox`），私钥与微信支付公钥支持 PEM 或裸 Base64，`platform_public_key` 也支持平台证书 PEM，`merchant_id` 填微信支付商户号。
-- `secrets` 是 `new SecretBox(当前版本, 各版本的 32 字节密钥)`。轮换时保留旧版本，直到没有未决支付使用它。
+- `secrets` 是 `new SecretBox(当前版本, 各版本的 32 字节密钥)`。轮换时保留旧版本，直到重新启用渠道前下的订单全部完成，并且这些订单最后有变动那天的日对账也已完成（`clean` 或 `discrepancy`）；日对账打开下单时的渠道版本需要它。
 
 内网运营监听器尚未接入任何进程。在此之前用 `pnpm --filter @hua/cloud-api db:ops` 在服务器上配置渠道、商品和价格规则（`put`）、补查支付（`sync`）、查看现状（`status`），写操作经由同一套运营路由，带校验和审计。环境变量与 worker 相同，启用渠道时另需 `HUA_CLOUD_PAYMENT_CREDENTIALS_FILE` 指向按 `key_ref` 分段的凭据 JSON。`status` 按渠道统计所有版本的未决支付（`creating` 和 `pending`）和最近一次支付活动的 UTC 日期（`last_activity_date`），另列最近 10 笔支付明细和最近 10 个 UTC 日的对账状态（`Daily reconciliation`）。真实渠道的接入步骤见[支付联调手册](../../hua/docs/runbooks/payments.md)。
 
