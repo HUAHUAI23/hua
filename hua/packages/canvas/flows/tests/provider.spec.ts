@@ -3,7 +3,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { PeerId, RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import * as canvas from '@hua/canvas-yjs'
-import { ModelKeySchema, ScriptIdSchema, type CanvasNode, type NodeMediaView } from '@hua/contracts'
+import { ModelKeySchema, ScriptIdSchema, type CanvasNode, type NodeMediaView, type PriceSpec } from '@hua/contracts'
 import { openTestDatabase } from '@hua/db'
 import { Config as factsConfig, HuaFactsService } from '@hua/facts'
 import { GenTaskError, type GenTask, type GenTasks } from '@hua/gen-tasks'
@@ -929,50 +929,134 @@ it('publishes downstream changes when recovery settles an upstream retry before 
 
 async function setupCloudGroup(members: readonly string[], edges: readonly (readonly [string, string])[]) {
   const fixture = await setupGroup(members, edges)
-  const { ctx, canvasId, groupId, id } = fixture
+  const { ctx, canvasId, groupId, id, nodeType } = fixture
+  ctx.canvas.apply(canvasId, members.map(label => ({
+    op: 'update_node' as const, nodeId: id(label), patch: { nodeType, params: { size: 'large' } },
+  })), origin)
   const terms = { accountId: 'account-1', environment: 'https://api.example.test', priceVersion: '3' }
-  const price = (expiresAt: number, amount = 25): CostEstimate => ({
-    currency: 'HUA_CREDIT', amount, metrics: {}, cloud: { ...terms, expiresAt },
+  const specFor = (params?: Readonly<Record<string, unknown>>): PriceSpec | undefined =>
+    typeof params?.size === 'string' ? { size: params.size } : undefined
+  const price = (expiresAt: number, amount = 25, spec: PriceSpec | undefined = { size: 'large' }): CostEstimate => ({
+    currency: 'HUA_CREDIT', amount, metrics: {}, ...(spec && { spec }), cloud: { ...terms, expiresAt },
   })
-  const quote = vi.fn<typeof ctx.generation.quote>(async () => price(Date.now() + 60_000))
+  const quote = vi.fn<typeof ctx.generation.quote>(async task => price(Date.now() + 60_000, 25, specFor(task.params)))
   const spec = ctx.generation.spec.bind(ctx.generation)
   ctx.set('generation', { spec, validate: (draft: unknown) => draft, quote } as never)
   vi.spyOn(ctx.connections, 'resolveSource').mockReturnValue('cloud')
   const agent = { author: 'agent', sessionId: 'session', callId: 'call' } as const
-  const run = () => ctx.flows.run(canvasId, { groupId }, agent, { estimates: new Map(members.map(label => [id(label), price(1)])) })
+  const run = (expiresAt = Date.now() + 60_000) => {
+    const snapshot = ctx.canvas.read(canvasId)
+    return ctx.flows.run(canvasId, { groupId }, agent, {
+      estimates: new Map(members.map(label => {
+        const nodeId = id(label)
+        const data = snapshot.nodes.find(node => node.id === nodeId)?.data
+        return [nodeId, price(expiresAt, 25, data && 'mediaView' in data ? specFor(data.params) : undefined)]
+      })),
+    })
+  }
   return { ...fixture, terms, price, quote, run }
 }
 
-it('quotes every cloud member again when it becomes ready and submits it with the new expiry', async () => {
+it('quotes every cloud member again while the original approval remains valid and submits it with the refreshed expiry', async () => {
   const { ctx, create, quote, run, succeed, submitted } = await setupCloudGroup(['A', 'B'], [['A', 'B']])
-  const { id } = run()
+  let now = 1_700_000_000_000
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+  onTestFinished(() => { clock.mockRestore() })
+  const { id } = run(now + 60_000)
   expect(create).not.toHaveBeenCalled()
   await vi.waitFor(() => { expect(submitted()).toEqual(['A']) })
   expect(quote).toHaveBeenCalledOnce()
+  now += 30_000
   succeed('A')
   await vi.waitFor(() => { expect(submitted()).toEqual(['A', 'B']) })
   expect(quote).toHaveBeenCalledTimes(2)
   for (const [request] of create.mock.calls) {
-    expect(request).toMatchObject({ source: 'cloud', quote: { amount: 25, cloud: { priceVersion: '3' } } })
-    expect(request.quote?.cloud?.expiresAt).toBeGreaterThan(Date.now())
+    expect(request).toMatchObject({
+      source: 'cloud',
+      draft: { model, params: { size: 'large' } },
+      quote: { amount: 25, spec: { size: 'large' }, cloud: { priceVersion: '3' } },
+    })
   }
+  expect(create.mock.calls[1]?.[0].quote?.cloud?.expiresAt).toBe(now + 60_000)
   succeed('B')
   expect(ctx.flows.status(id).status).toBe('succeeded')
 })
 
-it.each(['account', 'environment', 'price version', 'amount'])('stops a waiting member when its cloud %s differs from the approval', async change => {
-  const { ctx, terms, price, quote, run, succeed, submitted } = await setupCloudGroup(['A', 'B'], [['A', 'B']])
-  const { id } = run()
+it.each(['specification', 'prompt', 'model', 'returned spec'] as const)(
+  'stops a waiting cloud member when its %s changes while upstream runs',
+  async change => {
+    const { ctx, canvasId, id: nodeId, nodeType, create, price, quote, run, succeed, submitted } =
+      await setupCloudGroup(['A', 'B'], [['A', 'B']])
+    const { id } = run()
+    await vi.waitFor(() => { expect(submitted()).toEqual(['A']) })
+    if (change === 'specification') {
+      ctx.canvas.apply(canvasId, [{
+        op: 'update_node', nodeId: nodeId('B'), patch: { nodeType, params: { size: 'small' } },
+      }], origin)
+    } else if (change === 'prompt') {
+      ctx.canvas.apply(canvasId, [{
+        op: 'update_node', nodeId: nodeId('B'), patch: { nodeType, prompt: 'edited' },
+      }], origin)
+    } else if (change === 'model') {
+      ctx.canvas.apply(canvasId, [{
+        op: 'update_node', nodeId: nodeId('B'), patch: { nodeType, model: ModelKeySchema.parse('other') },
+      }], origin)
+    } else {
+      quote.mockResolvedValue(price(Date.now() + 60_000, 25, { size: 'small' }))
+    }
+    succeed('A')
+    await vi.waitFor(() => { expect(ctx.flows.status(id).status).toBe('failed') })
+    expect(quote).toHaveBeenCalledTimes(2)
+    expect(create).toHaveBeenCalledOnce()
+    expect(submitted()).toEqual(['A'])
+    expect(ctx.flows.nodeState(canvasId, nodeId('B'))).toMatchObject({
+      status: 'failed',
+      errorCode: 'HUA_FLOW_INPUT_CHANGED',
+      errorDetail: '节点输入、账号或报价已变化或过期，请重新估价并确认。',
+    })
+  },
+)
+
+it('stops a waiting cloud member once the original approved quote expires even after receiving a fresh quote', async () => {
+  const { ctx, canvasId, id: nodeId, create, quote, run, succeed, submitted } =
+    await setupCloudGroup(['A', 'B'], [['A', 'B']])
+  let now = 1_700_000_000_000
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+  onTestFinished(() => { clock.mockRestore() })
+  const { id } = run(now + 60_000)
   await vi.waitFor(() => { expect(submitted()).toEqual(['A']) })
-  if (change === 'account') terms.accountId = 'account-2'
-  if (change === 'environment') terms.environment = 'https://other.example.test'
-  if (change === 'price version') terms.priceVersion = '4'
-  quote.mockResolvedValue(price(Date.now() + 60_000, change === 'amount' ? 26 : 25))
+  now += 60_000
   succeed('A')
   await vi.waitFor(() => { expect(ctx.flows.status(id).status).toBe('failed') })
-  expect(ctx.flows.status(id).nodes).toContainEqual(expect.objectContaining({ status: 'failed', errorCode: 'HUA_FLOW_INPUT_CHANGED' }))
+  expect(quote).toHaveBeenCalledTimes(2)
+  expect(create).toHaveBeenCalledOnce()
   expect(submitted()).toEqual(['A'])
+  expect(ctx.flows.nodeState(canvasId, nodeId('B'))).toMatchObject({
+    status: 'failed',
+    errorCode: 'HUA_FLOW_INPUT_CHANGED',
+    errorDetail: '节点输入、账号或报价已变化或过期，请重新估价并确认。',
+  })
 })
+
+it.each(['account', 'environment', 'price version', 'amount', 'lower amount'])(
+  'stops a waiting member when its cloud %s differs from the approval',
+  async change => {
+    const { ctx, terms, price, quote, run, succeed, submitted } = await setupCloudGroup(['A', 'B'], [['A', 'B']])
+    const { id } = run()
+    await vi.waitFor(() => { expect(submitted()).toEqual(['A']) })
+    if (change === 'account') terms.accountId = 'account-2'
+    if (change === 'environment') terms.environment = 'https://other.example.test'
+    if (change === 'price version') terms.priceVersion = '4'
+    let amount = 25
+    if (change === 'amount') amount = 26
+    if (change === 'lower amount') amount = 24
+    quote.mockResolvedValue(price(Date.now() + 60_000, amount))
+    succeed('A')
+    await vi.waitFor(() => { expect(ctx.flows.status(id).status).toBe('failed') })
+    expect(ctx.flows.status(id).nodes).toContainEqual(expect.objectContaining({ status: 'failed', errorCode: 'HUA_FLOW_INPUT_CHANGED' }))
+    expect(submitted()).toEqual(['A'])
+  },
+)
 
 it('reports a failed cloud quote as a task failure and cancels a pending one without submitting', async () => {
   const failed = await setupCloudGroup(['A'], [])

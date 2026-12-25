@@ -49,7 +49,10 @@ async function price(ctx: Context, snapshot: CanvasSnapshot, { id, data }: Canva
   if (!Number.isFinite(estimate.amount) || estimate.amount < 0 || !estimate.currency.trim()) {
     throw new InputError('HUA_FLOW_ESTIMATE_INVALID', '无法确认节点费用，请检查模型报价。')
   }
-  return { id, model: ctx.generation.spec(data.model).displayName, draft, config: task.config, source, estimate, ...(spec && { spec }) }
+  return {
+    id, model: ctx.generation.spec(data.model).displayName, draft, params: task.params,
+    config: task.config, source, estimate, ...(spec && { spec }),
+  }
 }
 
 // 整组报价以最早过期的一项为准。询价途中换号或改价时，不能把两种条件合成一次审批。

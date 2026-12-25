@@ -1,24 +1,36 @@
 /** Local run and member transitions. Cancellation blocks task submission in the same transaction. */
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { CanvasOrigin } from '@hua/canvas'
-import { CanvasIdSchema, GenTaskIdSchema, NodeIdSchema } from '@hua/contracts'
+import { CanvasIdSchema, GenTaskIdSchema, ModelKeySchema, NodeIdSchema, PriceSpecSchema } from '@hua/contracts'
 import type { HuaDb, SqliteRow, SqliteSession } from '@hua/db'
 import { hasGenerationTask, type GenTasks } from '@hua/gen-tasks'
 import { UUID_V7_PATTERN, type CanvasId, type GenTaskId, type NodeId } from '@hua/ids'
 import { z } from 'zod'
 import {
   FlowError, HUA_FLOW_ERROR_CODES, newFlowRunId,
-  type FlowApproval, type FlowErrorCode, type FlowRunId, type FlowRunStatus, type FlowRunView, type NodeRunState,
+  type FlowErrorCode, type FlowRunId, type FlowRunStatus, type FlowRunView, type NodeRunState,
 } from './contract.ts'
 import { dependenciesSchema, type Dependencies } from './dependencies.ts'
 import type { FlowMember } from './graph.ts'
 
-// The quote's expiry is not reserved. A deferred member is quoted again before submission.
-const estimateSchema = z.object({
-  amount: z.number().nonnegative(), currency: z.string().trim().min(1),
-  cloud: z.object({ accountId: z.string().min(1), environment: z.string().min(1), priceVersion: z.string().min(1) }).optional(),
+const reservationBudgetSchema = z.object({
+  amount: z.number().nonnegative(),
+  currency: z.string().trim().min(1),
 })
-/** Budget and cloud price terms reserved for one member. */
+const jsonParamsSchema = z.record(z.string(), z.unknown())
+const estimateSchema = reservationBudgetSchema.extend({
+  spec: PriceSpecSchema.optional(),
+  cloud: z.object({
+    accountId: z.string().min(1),
+    environment: z.string().min(1),
+    priceVersion: z.string().min(1),
+    expiresAt: z.number(),
+    model: ModelKeySchema,
+    draftParams: jsonParamsSchema,
+    params: jsonParamsSchema,
+  }).optional(),
+})
+/** Budget and cloud approval terms reserved for one member. */
 export type ReservedEstimate = z.infer<typeof estimateSchema>
 
 /** 只统计尚未移交 TSK 的成员。排队取消、上游失败导致跳过和终态都随状态事务释放。 */
@@ -31,7 +43,7 @@ export function readFlowReservations(db: SqliteSession, sessionId: string) {
       AND n.status IN ('queued','running') AND n.gen_task_id IS NULL AND n.estimate_json IS NOT NULL`, [sessionId])
   return rows.flatMap(row => {
     if (row.status === 'running' && hasGenerationTask(db, `${runIdSchema.parse(row.run_id)}:${NodeIdSchema.parse(row.node_id)}`)) return []
-    return [estimateSchema.parse(JSON.parse(z.string().parse(row.estimate_json)))]
+    return [reservationBudgetSchema.parse(JSON.parse(z.string().parse(row.estimate_json)))]
   })
 }
 
@@ -136,7 +148,7 @@ export class FlowStore {
   }
 
   /** Reserve member idempotency keys and, for a group, freeze the dependency order. */
-  start(canvasId: CanvasId, origin: CanvasOrigin, target: StartTarget, approval?: FlowApproval): FlowRunId {
+  start(canvasId: CanvasId, origin: CanvasOrigin, target: StartTarget, reservations?: ReadonlyMap<NodeId, ReservedEstimate>): FlowRunId {
     const id = newFlowRunId()
     const now = Date.now()
     const group = 'groupId' in target
@@ -146,7 +158,7 @@ export class FlowStore {
       [id, canvasId, group ? 'group' : 'node', group ? target.groupId : target.nodeId,
         JSON.stringify(originSchema.parse(origin)), now, now, group ? JSON.stringify(target.plan) : null])
       for (const nodeId of group ? target.plan.map(member => member.nodeId) : [target.nodeId]) {
-        const estimate = approval && estimateSchema.parse(approval.estimates.get(nodeId))
+        const estimate = reservations && estimateSchema.parse(reservations.get(nodeId))
         db.run(`INSERT INTO flow_node_states (run_id, node_id, status, created_at, updated_at, started_at, estimate_json)
           VALUES (?, ?, ?, ?, ?, ?, ?)`, [id, nodeId, group ? 'queued' : 'running', now, now, group ? null : now,
           estimate ? JSON.stringify(estimate) : null])
@@ -200,12 +212,12 @@ export class FlowStore {
   }
 
   /** Skip every queued descendant of an unsuccessful member in the same transaction. */
-  finish(run: FlowRunView, nodeId: NodeId, status: Outcome, error?: FlowErrorCode): boolean {
+  finish(run: FlowRunView, nodeId: NodeId, status: Outcome, error?: FlowErrorCode, detail?: string): boolean {
     const now = Date.now()
     const group = 'groupId' in run.target
     return this.write(db => {
-      const result = db.run(`UPDATE flow_node_states SET status = ?, updated_at = ?, settled_at = ?, error_code = ?
-        WHERE run_id = ? AND node_id = ? AND status = 'running'`, [status, now, now, error ?? null, run.id, nodeId])
+      const result = db.run(`UPDATE flow_node_states SET status = ?, updated_at = ?, settled_at = ?, error_code = ?, error_detail = ?
+        WHERE run_id = ? AND node_id = ? AND status = 'running'`, [status, now, now, error ?? null, detail ?? null, run.id, nodeId])
       if (!result.changes) return false
       if (status === 'succeeded') {
         db.run(`UPDATE flow_node_states SET inputs_json = NULL

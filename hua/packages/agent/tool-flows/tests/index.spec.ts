@@ -1,7 +1,8 @@
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { openAIImageSpec } from '@hua/generation-openai-images'
-import { volcengineSeedance20Spec } from '@hua/model-catalog'
+import { newMediaObjectId } from '@hua/ids'
+import { volcengineSeedance20Spec, volcengineSeedreamProSpec } from '@hua/model-catalog'
 import { assert, expect, it, onTestFinished, vi } from 'vitest'
 import { Playback, replay } from '../../../../evals/run.ts'
 import { host, route, useCloudQuotes } from '../../presets/tests/host.ts'
@@ -209,3 +210,59 @@ it('rejects a group whose account changes between member quotes', async () => {
   expect(request).not.toHaveBeenCalled()
   expect(run).not.toHaveBeenCalled()
 })
+
+it.each(['spec', 'expiry', 'valid'] as const)(
+  'verifies a queued cloud member against its approved specification and expiry through flow_run (%s)',
+  async scenario => {
+    const { ctx, id, a, b, groupId, create, invoke } = await setup()
+    ctx.generation.models.register(volcengineSeedreamProSpec)
+    ctx.canvas.apply(id, [
+      { op: 'update_node', nodeId: a, patch: { nodeType: 'image_generation', model: volcengineSeedreamProSpec.key, params: { size: '2K' } } },
+      { op: 'update_node', nodeId: b, patch: { nodeType: 'image_generation', model: volcengineSeedreamProSpec.key, params: { size: '2K' } } },
+      { op: 'connect', edge: { kind: 'media', source: a, target: b, targetSlot: 'inputImages' } },
+    ], person)
+    let now = 1_700_000_000_000
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    onTestFinished(() => { clock.mockRestore() })
+    const { terms } = useCloudQuotes(ctx)
+    vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+    const started = await invoke({ groupId })
+    expect(started).toMatchObject({ isError: false, meta: { estimate: { amount: 50, currency: 'HUA_CREDIT' } } })
+    const runId = ctx.flows.nodeState(id, a)!.runId
+    await vi.waitFor(() => { expect(create).toHaveBeenCalledOnce() })
+    if (scenario === 'spec') {
+      ctx.canvas.apply(id, [{
+        op: 'update_node', nodeId: b, patch: { nodeType: 'image_generation', params: { size: '1K' } },
+      }], person)
+    } else if (scenario === 'expiry') {
+      now += terms.validMs
+    } else {
+      now += 30_000
+    }
+    const firstTask = create.mock.results[0]?.type === 'return' ? create.mock.results[0].value : undefined
+    assert.isDefined(firstTask)
+    ctx.emit('hua/task/settled', {
+      ...firstTask, status: 'succeeded', resources: [{ ordinal: 0, mediaId: newMediaObjectId(), role: 'output', slot: 'main' }],
+    })
+    if (scenario === 'valid') {
+      await vi.waitFor(() => { expect(create).toHaveBeenCalledTimes(2) })
+      expect(create.mock.calls[1]?.[0]).toMatchObject({
+        origin: { nodeId: b },
+        quote: { amount: 25, spec: { size: '2K' }, cloud: { expiresAt: now + terms.validMs } },
+      })
+    } else {
+      await vi.waitFor(() => { expect(ctx.flows.status(runId).status).toBe('failed') })
+      expect(create).toHaveBeenCalledOnce()
+      expect(await invoke({ runId }, 'flow_status')).toMatchObject({
+        isError: false,
+        value: {
+          status: 'failed',
+          nodes: [
+            { nodeId: a, status: 'succeeded', genTaskId: firstTask.id },
+            { nodeId: b, status: 'failed', errorCode: 'HUA_FLOW_INPUT_CHANGED' },
+          ],
+        },
+      })
+    }
+  },
+)

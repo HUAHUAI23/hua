@@ -104,9 +104,15 @@ export interface NodeTaskInput {
   readonly continuation?: { readonly source: NodeId; readonly videoId: MediaObjectId }
 }
 
-/** flow_run 的逐成员预算，包含尚在排队或等待派生输入的节点。 */
+/** 单个流程成员获批时的预算与可选模型参数快照；省略的模型与参数由 `Flows.run` 按当前画布快照固化。 */
+export type FlowMemberApproval = Pick<GenTask['estimate'], 'amount' | 'currency' | 'spec' | 'cloud'> & {
+  readonly model?: GenTask['draft']['model']
+  readonly params?: Readonly<Record<string, unknown>>
+}
+
+/** flow_run 的逐成员预算与报价约束，包含尚在排队或等待派生输入的节点。 */
 export interface FlowApproval {
-  readonly estimates: ReadonlyMap<NodeId, Pick<GenTask['estimate'], 'amount' | 'currency' | 'cloud'>>
+  readonly estimates: ReadonlyMap<NodeId, FlowMemberApproval>
 }
 
 /** A single-node quote that must still match before a run is reserved. */

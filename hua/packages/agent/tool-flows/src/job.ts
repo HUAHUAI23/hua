@@ -22,7 +22,12 @@ export function start(ctx: Context, approved: Quote, exec: ToolExecution) {
       owner: sessionId, kind: 'hua-flow', label: `画布流程 ${id}`, toolCall: { callId, rootCallId },
       run(handle) {
         const run = ctx.flows.run(canvasId, target, { author: 'agent', sessionId, callId }, {
-          estimates: new Map(approved.items.map(item => [item.id, item.estimate])),
+          estimates: new Map(approved.items.map(item => [item.id, {
+            ...item.estimate,
+            ...(item.spec && { spec: item.spec }),
+            model: item.draft.model,
+            params: item.params,
+          }])),
         })
         accepted = run
         const { promise: done, resolve } = Promise.withResolvers<JobOutcome>()
