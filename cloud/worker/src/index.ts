@@ -4,7 +4,9 @@ import { BillingSettlements } from '../../api/src/billing/settle.ts'
 import { loadWorkerConfig } from '../../api/src/config.ts'
 import { createDatabase } from '../../api/src/db/client.ts'
 import { GrowthSchedule } from '../../api/src/growth/schedule.ts'
+import { createAlertChannel, createOperatorAlerts } from '../../api/src/ops/alerts.ts'
 import { enqueueEvent } from '../../api/src/ops/events.ts'
+import { createMethodTradeQuery, DailyReconciliation } from '../../api/src/ops/reconciliation.ts'
 import { createPayments } from '../../api/src/orders/payments.ts'
 import { PaymentChecks } from '../../api/src/payments/checks.ts'
 import { loadListen, serve } from '../../api/src/serve.ts'
@@ -24,19 +26,18 @@ const STALLED_MS = 10 * 60_000
 const config = loadWorkerConfig()
 const listen = loadListen('WORKER', 3102)
 const database = createDatabase(config.databaseUrl)
-const { settlement } = createPayments(database.db, config.paymentKeys, config.publicBaseUrl)
+const alerts = createOperatorAlerts(createAlertChannel(config.alerts))
+const { methods, settlement } = createPayments(database.db, config.paymentKeys, config.publicBaseUrl, {
+  alert: alerts.payment,
+})
 const checks = new PaymentChecks(database.db, settlement, {
   maxAttempts: MAX_ATTEMPTS,
-  async alert(paymentId, code) {
-    console.error('Payment needs an operator', { paymentId, code })
-  },
+  alert: alerts.payment,
 })
 
 const growth = new GrowthSchedule(database.db, {
   maxAttempts: MAX_ATTEMPTS,
-  async alert(work, code) {
-    console.error('Membership schedule needs an operator', { ...work, code })
-  },
+  alert: alerts.growth,
 })
 
 const ledger = new BillingSettlements({ db: database.db, enqueueEvent, maxHoldMs: MAX_HOLD_MS })
@@ -45,9 +46,13 @@ const holds = new HoldPatrol(database.db, {
   ledger,
   renewMs: HOLD_RENEW_MS,
   alertAfterMs: HOLD_ALERT_AFTER_MS,
-  async alert(hold, reason) {
-    console.error('Credit hold needs an operator', { ...hold, reason })
-  },
+  alert: alerts.hold,
+})
+
+const reconciliation = new DailyReconciliation(database.db, {
+  maxAttempts: MAX_ATTEMPTS,
+  queryTrade: createMethodTradeQuery(database.db, methods),
+  alerts,
 })
 
 const stop = new AbortController()
@@ -63,6 +68,10 @@ async function run() {
       claimed += await growth.advance()
       claimed += await holds.advance()
       passedAt = performance.now()
+      if (!claimed) {
+        claimed += await reconciliation.advance()
+        passedAt = performance.now()
+      }
     } catch {
       // The error may quote the connection. Every pass reads its work from the database again.
       passedAt = undefined
