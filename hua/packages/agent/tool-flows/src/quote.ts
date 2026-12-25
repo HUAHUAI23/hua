@@ -55,16 +55,17 @@ async function price(ctx: Context, snapshot: CanvasSnapshot, { id, data }: Canva
   }
 }
 
-// 整组报价以最早过期的一项为准。询价途中换号或改价时，不能把两种条件合成一次审批。
+// 整组报价以最早过期的一项为准。询价途中换号或换环境时，不能把两种条件合成一次审批；不同规格成员按各自规则绑定价格版本。
 function cloudTerms(estimates: readonly CostEstimate[]): CloudQuoteTerms | undefined {
   const terms = estimates.flatMap(({ cloud }) => cloud ? [cloud] : [])
   const [first] = terms
   if (!first) return undefined
-  const { accountId, environment, priceVersion } = first
-  if (terms.some(item => item.accountId !== accountId || item.environment !== environment || item.priceVersion !== priceVersion)) {
-    throw new InputError('HUA_FLOW_ESTIMATE_MIXED', '询价期间账号或价格已变化，请重新估价。')
+  const { accountId, environment } = first
+  if (terms.length !== estimates.length || terms.some(item => item.accountId !== accountId || item.environment !== environment)) {
+    throw new InputError('HUA_FLOW_ESTIMATE_MIXED', '询价期间账号或环境已变化，请重新估价。')
   }
-  return { ...first, expiresAt: Math.min(...terms.map(item => item.expiresAt)) }
+  const priceVersion = [...new Set(terms.map(item => item.priceVersion))].join('、')
+  return { accountId, environment, priceVersion, expiresAt: Math.min(...terms.map(item => item.expiresAt)) }
 }
 
 /** 只计算直接属于 flow_group 的生成节点，单节点运行不递归计费。 */

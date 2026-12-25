@@ -163,6 +163,84 @@ it('approves one cloud total with merged specifications and submits each member 
   expect(create.mock.calls.map(([input]) => [input.origin.nodeId, input.quote?.spec?.quality])).toEqual([[a, 'medium'], [b, 'low']])
 })
 
+it('approves members with distinct spec price versions together and blocks when a single member version changes', async () => {
+  const { ctx, id, agent, a, b, groupId, create, run } = await setup(0, true)
+  const callFlow = (call: string) => executeModelToolFixture(ctx, {
+    agent, name: 'flow_run', arguments: { groupId }, callId: ToolCallId(call), signal: new AbortController().signal,
+  })
+  ctx.canvas.apply(id, [
+    { op: 'update_node', nodeId: a, patch: { nodeType: 'video_generation', params: { durationSeconds: 5, resolution: '1080p' } } },
+    { op: 'update_node', nodeId: b, patch: { nodeType: 'video_generation', params: { durationSeconds: 5, resolution: '720p' } } },
+  ], person)
+  vi.spyOn(ctx.connections, 'resolveSource').mockReturnValue('cloud')
+  const versions: Record<string, { amount: number; priceVersion: string }> = {
+    '1080p': { amount: 25, priceVersion: '13' },
+    '720p': { amount: 10, priceVersion: '14' },
+  }
+  ctx.generation.registerCloudQuoter(async ({ metrics, spec }) => {
+    const tier = versions[spec?.resolution ?? '']
+    assert.isDefined(tier)
+    return {
+      currency: 'HUA_CREDIT',
+      amount: tier.amount,
+      metrics,
+      ...(spec && { spec }),
+      cloud: {
+        accountId: 'account-1',
+        environment: 'https://api.example.test',
+        priceVersion: tier.priceVersion,
+        expiresAt: Date.now() + 60_000,
+      },
+    }
+  })
+
+  const request = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  expect(await callFlow('distinct-versions')).toMatchObject({
+    isError: false, meta: { estimate: { amount: 35, currency: 'HUA_CREDIT' } },
+  })
+  expect(request.mock.calls[0]?.[0].reason).toMatch(/规格 resolution=1080p、720p，估算 35 HUA_CREDIT，.*额度来源：cloud/)
+  expect(run).toHaveBeenCalledOnce()
+  await vi.waitFor(() => { expect(create).toHaveBeenCalledTimes(2) })
+  expect(create.mock.calls.map(([input]) => ({
+    nodeId: input.origin.nodeId,
+    amount: input.quote?.amount,
+    resolution: input.quote?.spec?.resolution,
+    priceVersion: input.quote?.cloud?.priceVersion,
+  }))).toEqual([
+    { nodeId: a, amount: 25, resolution: '1080p', priceVersion: '13' },
+    { nodeId: b, amount: 10, resolution: '720p', priceVersion: '14' },
+  ])
+
+  // Waiting for approval: only 720p changes version (even to 1080p's version 13) -> blocked before run.
+  create.mockClear()
+  run.mockClear()
+  request.mockImplementationOnce(async () => {
+    versions['720p'] = { amount: 10, priceVersion: '13' }
+    return 'allowed-once'
+  })
+  expect(await callFlow('approval-version-changed')).toMatchObject({ error: { info: { code: 'HUA_SPEND_NOT_APPROVED' } } })
+  expect(run).not.toHaveBeenCalled()
+  expect(create).not.toHaveBeenCalled()
+
+  // Queued behind upstream: 1080p stays version 13, only 720p changes 14 -> 15 while 1080p runs -> downstream stopped.
+  versions['720p'] = { amount: 10, priceVersion: '14' }
+  ctx.canvas.apply(id, [{ op: 'connect', edge: { kind: 'continuation', source: a, target: b } }], person)
+  expect(await callFlow('queued-version-changed')).toMatchObject({ isError: false })
+  const runId = ctx.flows.nodeState(id, a)!.runId
+  await vi.waitFor(() => { expect(create).toHaveBeenCalledOnce() })
+  versions['720p'] = { amount: 10, priceVersion: '15' }
+  const upstreamTask = create.mock.results[0]?.type === 'return' ? create.mock.results[0].value : undefined
+  assert.isDefined(upstreamTask)
+  vi.spyOn(ctx.mediaDerive, 'derive').mockResolvedValue({ bytes: Buffer.from('frame') })
+  vi.spyOn(ctx.mediaStore, 'importStream').mockResolvedValue({ id: newMediaObjectId() } as never)
+  ctx.emit('hua/task/settled', {
+    ...upstreamTask, status: 'succeeded', resources: [{ ordinal: 0, mediaId: newMediaObjectId(), role: 'output', slot: 'main' }],
+  })
+  await vi.waitFor(() => { expect(ctx.flows.status(runId).status).toBe('failed') })
+  expect(create).toHaveBeenCalledOnce()
+  expect(ctx.flows.nodeState(id, b)).toMatchObject({ status: 'failed', errorCode: 'HUA_FLOW_INPUT_CHANGED' })
+})
+
 it.each([25, 24])('reuses a group approval after five minutes when each member is quoted at %i credits', async amount => {
   const { ctx, groupId, create, invoke } = await setup()
   const { terms } = useCloudQuotes(ctx)
