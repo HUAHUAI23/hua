@@ -6,6 +6,9 @@ import { Button } from './Button.tsx'
 import type { KitTranslate } from './copy.ts'
 import css from './kit.module.css'
 
+/** Focusable controls with an error; an invalid radio group is represented by its Tab stop. */
+const INVALID_CONTROL = '[aria-invalid="true"]:not(:disabled, [role="radiogroup"]), [role="radiogroup"][aria-invalid="true"] [tabindex="0"]:not(:disabled)'
+
 /** Props for {@link Dialog}. */
 export interface DialogProps {
   /** Dialog heading, also its accessible name. */
@@ -61,7 +64,7 @@ export function Dialog({
   // Errors may arrive in the render after a submit or once a request settles, so every render checks.
   useLayoutEffect(() => {
     if (!focusInvalid.current || busy) return
-    const field = panel.current?.querySelector<HTMLElement>('[aria-invalid="true"]:not(:disabled)')
+    const field = panel.current?.querySelector<HTMLElement>(INVALID_CONTROL)
     if (!field) return
     focusInvalid.current = false
     field.focus()
@@ -90,6 +93,12 @@ export function Dialog({
     setConfirming(true)
   }, [busy, confirming, dirty, keepEditing, onClose])
 
+  const handleInput = (): void => {
+    focusInvalid.current = false
+    // Typing answers the discard question: editing continues.
+    setConfirming(false)
+  }
+
   const submit = (event: SubmitEvent<HTMLFormElement>): void => {
     event.preventDefault()
     // React bubbles a portaled dialog's submit into the form that rendered it.
@@ -108,7 +117,7 @@ export function Dialog({
         {description ? <p className={css.description} id={descriptionId}>{description}</p> : null}
       </div>
       {banner}
-      <div className={css.body} onInputCapture={() => { focusInvalid.current = false }}>{children}</div>
+      <div className={css.body} onInputCapture={handleInput}>{children}</div>
       {confirming ? (
         <div className={css.footer}>
           <p className={css.discardQuestion} role="alert">{t('kitDiscardQuestion')}</p>

@@ -57,6 +57,23 @@ describe('closing a dialog', () => {
     expect(onClose).toHaveBeenCalledOnce()
   })
 
+  it('drops the discard question when typing continues, so Enter submits again', () => {
+    const onSubmit = vi.fn()
+    render(
+      <FormDialog dirty onClose={vi.fn()} onSubmit={onSubmit} submitLabel="保存" t={t} testId="form" title="标题">
+        <Field label="名称"><TextInput defaultValue="草稿" /></Field>
+      </FormDialog>,
+    )
+    fireEvent.click(mask())
+    const input = screen.getByLabelText('名称')
+    input.focus()
+    fireEvent.input(input, { target: { value: '草稿二' } })
+    expect(screen.queryByText(kitZh.kitDiscardQuestion)).toBeNull()
+    expect(document.activeElement).toBe(input)
+    fireEvent.submit(screen.getByTestId('form'))
+    expect(onSubmit).toHaveBeenCalledOnce()
+  })
+
   it('stays open while busy', () => {
     const onClose = vi.fn()
     const onSubmit = vi.fn()
@@ -131,6 +148,22 @@ describe('submitting a form', () => {
     view.rerender(form(true))
     view.rerender(form(false, '地址无法访问'))
     expect(document.activeElement).toBe(screen.getByLabelText('地址'))
+  })
+
+  it('focuses the Tab stop of a radio group with an error', () => {
+    const form = (error?: string) => (
+      <FormDialog onClose={vi.fn()} onSubmit={vi.fn()} submitLabel="保存" t={t} testId="form" title="标题">
+        <Field label="备注"><TextInput /></Field>
+        <Field error={error} label="类型">
+          <RadioCards onChange={vi.fn()} options={[{ value: 'a', label: '甲' }, { value: 'b', label: '乙' }]} value="b" />
+        </Field>
+      </FormDialog>
+    )
+    const view = render(form())
+    fireEvent.submit(screen.getByTestId('form'))
+    view.rerender(form('请重新选择'))
+    expect(screen.getByRole('radiogroup').getAttribute('aria-invalid')).toBe('true')
+    expect(document.activeElement).toBe(screen.getByRole('radio', { name: '乙' }))
   })
 
   it('keeps Tab inside the dialog when the first stop is a radio group', () => {
@@ -232,6 +265,33 @@ describe('other controls', () => {
     fireEvent.click(toggle)
     view.rerender(section(true))
     expect(screen.getByRole<HTMLInputElement>('textbox').value).toBe('b')
+  })
+
+  it('keeps advanced settings open around the field once typing clears its error', () => {
+    function AddressForm() {
+      const [error, setError] = useState<string>()
+      const clear = (): void => { setError(undefined) }
+      return (
+        <FormDialog onClose={vi.fn()} onSubmit={() => { setError('请输入地址') }} submitLabel="保存" t={t} testId="form" title="标题">
+          <AdvancedSettings invalid={error !== undefined} t={t}>
+            <Field error={error} label="地址"><TextInput onChange={clear} /></Field>
+          </AdvancedSettings>
+        </FormDialog>
+      )
+    }
+    render(<AddressForm />)
+    expect(screen.queryByRole('textbox')).toBeNull()
+    fireEvent.submit(screen.getByTestId('form'))
+    const input = screen.getByRole('textbox', { name: '地址' })
+    expect(document.activeElement).toBe(input)
+
+    fireEvent.change(input, { target: { value: 'h' } })
+    expect(input.getAttribute('aria-invalid')).toBeNull()
+    expect(screen.getByRole('textbox', { name: '地址' })).toBe(input)
+    expect(document.activeElement).toBe(input)
+
+    fireEvent.click(screen.getByRole('button', { name: kitZh.kitAdvanced }))
+    expect(screen.queryByRole('textbox')).toBeNull()
   })
 
   it('marks finished and current steps', () => {

@@ -49,7 +49,7 @@ const submit = useCallback(() => {
 传给组件的回调用 `useCallback`（lint 会检查）。
 
 - **打开与关闭**：挂载即打开，卸载即关闭，焦点回到打开它的控件。
-- **`dirty`**：有未保存内容时传 `true`。点遮罩、按 Esc 或点关闭按钮会先询问是否放弃；点「取消」直接关闭。
+- **`dirty`**：有未保存内容时传 `true`。点遮罩、按 Esc 或点关闭按钮会先询问是否放弃；点「取消」直接关闭。询问时继续输入，视为继续编辑。
 - **`busy`**：提交按钮显示进度，不能重复提交，弹窗也不能关闭。按钮文字不用改成「保存中」。
 - **错误**：能对应到字段的错误传给 `Field` 的 `error`，提交后第一个出错字段获得焦点；其余错误传给弹窗的 `error`。不要因为必填项为空而禁用提交按钮，否则用户看不到原因。
 - **初始焦点**：给控件加 `data-modal-autofocus=""`。不要用 React 的 `autoFocus`，它会让关闭后的焦点丢失。不指定时聚焦第一个控件。
@@ -66,7 +66,7 @@ const submit = useCallback(() => {
 | `TextInput`、`TextArea`、`SecretInput` | 单行、多行、密钥输入，接受原生属性；多行输入高度固定，长文本在框内滚动 |
 | `Select` | 下拉。不在 `Field` 中时传 `aria-label` |
 | `RadioCards` | 单选卡片。带说明的选项用默认的竖排，两三个短选项用 `layout="row"` |
-| `AdvancedSettings` | 折叠的高级设置，收起时保留输入；其中有字段出错时传 `invalid` 保持展开 |
+| `AdvancedSettings` | 折叠的高级设置，收起时保留输入；其中有字段出错时传 `invalid` 自动展开，错误清除后不会自动收起 |
 | `Steps` | 步骤条，传给弹窗的 `banner` |
 | `Notice` | 弹窗内的提示或错误，可带一个按钮 |
 | `Button` | 32px 按钮：`primary`、`outline`（默认）、`ghost`、`danger`；`busy` 显示进度 |

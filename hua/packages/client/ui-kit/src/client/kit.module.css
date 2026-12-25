@@ -186,30 +186,30 @@
   min-width: 0;
   height: 32px;
   padding: 5px 10px;
-  border: 1px solid transparent;
+  border: 1px solid var(--dsw-alias-border-l3);
   border-radius: 6px;
   outline: none;
-  background: var(--dsw-alias-interactive-bg-hover);
+  background: transparent;
   color: var(--dsw-alias-label-primary);
   font: inherit;
   font-size: 14px;
   line-height: 20px;
-  transition: background-color var(--ds-transition-duration-fast), border-color var(--ds-transition-duration-fast);
+  transition: border-color var(--ds-transition-duration-fast);
 }
 
 .control::placeholder,
 .placeholder { color: var(--dsw-alias-label-tertiary); }
 
-.control:hover:enabled { background: var(--dsw-alias-interactive-bg-active); }
+.control:hover:enabled { border-color: var(--dsw-alias-border-l4); }
 
 .control:focus-visible,
 .control:focus:where(:not(.select)) {
   border-color: var(--dsw-alias-border-l4);
-  background: var(--dsw-alias-bg-layer-1);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-business-primary) 18%, transparent);
 }
 
 .control[aria-invalid='true'],
+.control[aria-invalid='true']:hover:enabled,
 .control[aria-invalid='true']:focus {
   border-color: var(--dsw-alias-state-error-primary);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-error-primary) 15%, transparent);
@@ -256,8 +256,6 @@
   justify-content: space-between;
   gap: 6px;
   padding-right: 8px;
-  border-color: var(--dsw-alias-border-l3);
-  background: transparent;
   text-align: start;
   cursor: pointer;
 }

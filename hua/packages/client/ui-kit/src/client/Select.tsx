@@ -155,6 +155,7 @@ export function RadioCards<Value extends string>({
   return (
     <div
       aria-describedby={field?.describedBy}
+      aria-invalid={field?.invalid || undefined}
       aria-label={field ? undefined : label}
       aria-labelledby={field?.labelId}
       className={joinClasses(css.cards, layout === 'row' ? css.cardsRow : undefined)}

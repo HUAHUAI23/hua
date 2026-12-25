@@ -10,7 +10,7 @@ export interface AdvancedSettingsProps {
   readonly defaultOpen?: boolean
   /** Whether a value inside differs from its default; a closed section then says so. */
   readonly customized?: boolean
-  /** Whether a field inside has an error; the section then stays open so the field can receive focus. */
+  /** Whether a field inside has an error; the section then opens so the field can receive focus, and stays open once the error clears. */
   readonly invalid?: boolean
   readonly children: ReactNode
   /** Translator covering the kit entries. */
@@ -23,12 +23,13 @@ export interface AdvancedSettingsProps {
  * @returns The collapsible section.
  */
 export function AdvancedSettings({ defaultOpen = false, customized = false, invalid = false, children, t }: AdvancedSettingsProps) {
-  const [opened, setOpened] = useState(defaultOpen)
-  const open = opened || invalid
+  const [open, setOpen] = useState(defaultOpen)
+  // Typing usually clears the error; the section must not close around the focused field.
+  if (invalid && !open) setOpen(true)
   const contentId = useId()
   return (
     <div className={css.advanced}>
-      <button aria-controls={contentId} aria-expanded={open} className={css.advancedToggle} onClick={() => { setOpened(!open) }} type="button">
+      <button aria-controls={contentId} aria-expanded={open} className={css.advancedToggle} onClick={() => { setOpen(!open) }} type="button">
         {t('kitAdvanced')}
         {customized && !open ? <span className={css.badge}>{t('kitCustomized')}</span> : null}
         <IconChevronDownOutlineRegular aria-hidden="true" className={css.chevron} size={16} />
