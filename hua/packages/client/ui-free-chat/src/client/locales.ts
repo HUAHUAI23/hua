@@ -61,6 +61,10 @@ export const en = {
   presetVariablesApply: 'Apply preset',
   presetVariablesApplying: 'Applying…',
   presetActiveSummary: 'Active: {name}',
+  moreButton: 'More',
+  moreButtonAria: 'More chat tools',
+  morePopoverTitle: 'More tools',
+  moreBack: 'Back to tools',
 
   managerTitle: 'Manage prompt presets',
   managerNewButton: 'New preset',
@@ -162,6 +166,10 @@ export const zh: Record<FreeChatLocaleKey, string> = {
   presetVariablesApply: '应用预设',
   presetVariablesApplying: '应用中…',
   presetActiveSummary: '当前预设：{name}',
+  moreButton: '更多',
+  moreButtonAria: '更多对话工具',
+  morePopoverTitle: '更多工具',
+  moreBack: '返回工具列表',
 
   managerTitle: '管理预设提示词',
   managerNewButton: '新建预设',

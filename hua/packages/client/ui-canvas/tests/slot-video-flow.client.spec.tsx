@@ -463,7 +463,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
       const rendered = render(
         <harness.SlotComponent {...harness.injectedProps} canvasId={newCanvasId()} t={translate} />,
       )
-      await screen.findByText('synced')
+      await screen.findByRole('status', { name: 'synced' })
       fireEvent.click(screen.getByTitle('zoomIn'))
       await screen.findByText('120%')
       vi.useFakeTimers()
