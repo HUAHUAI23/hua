@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@hua/ids": "workspace:^",
+    "@hua/provider-callers": "workspace:^",
     "aws4fetch": "1.0.20",
     "drizzle-orm": "0.45.4",
     "eventsource-parser": "3.1.0",

@@ -560,6 +560,42 @@ function resolveUpstreamModel(defaultModel: string, override?: string): string {
   return trimmed
 }
 
+function parseSeedreamProTask(task: ProviderTask) {
+  if (task.mode !== 'sync' || task.model !== VOLCENGINE_SEEDREAM_5_PRO_KEY) {
+    throw new ProviderCallerError('Expected a synchronous Seedream 5.0 Pro task', 'HUA_GEN_UNSUPPORTED')
+  }
+  const parsedConfig = seedreamProConfigSchema.safeParse(task.config)
+  if (!parsedConfig.success || parsedConfig.data.model !== String(VOLCENGINE_SEEDREAM_5_PRO_KEY)) {
+    throw new ProviderCallerError('Invalid Seedream 5.0 Pro task configuration', 'HUA_GEN_INVALID_CONFIG')
+  }
+  const { params, media: { inputImages } } = parsedConfig.data
+  const singleInput = params.layerDecomposition || params.background === 'transparent'
+  validateInputMediaConstraints(task, inputImages, singleInput ? { min: 1, max: 1 } : { min: 0, max: 10 })
+  if (params.background === 'transparent') {
+    const first = inputImages[0]
+    if (first?.metadata?.mimeType === 'image/jpeg' || first?.metadata?.hasAlpha === false) {
+      throw new ProviderCallerError(
+        'Transparent image editing requires an input image with an alpha channel',
+        'HUA_GEN_INVALID_CONFIG',
+      )
+    }
+  }
+  return parsedConfig.data
+}
+
+function parseSeedream55Task(task: ProviderTask) {
+  if (task.mode !== 'sync' || task.model !== VOLCENGINE_SEEDREAM_5_5_KEY) {
+    throw new ProviderCallerError('Expected a synchronous Seedream 5.5 task', 'HUA_GEN_UNSUPPORTED')
+  }
+  const parsedConfig = seedream55ConfigSchema.safeParse(task.config)
+  if (!parsedConfig.success || parsedConfig.data.model !== String(VOLCENGINE_SEEDREAM_5_5_KEY)) {
+    throw new ProviderCallerError('Invalid Seedream 5.5 task configuration', 'HUA_GEN_INVALID_CONFIG')
+  }
+  const { params, media: { inputImages } } = parsedConfig.data
+  validateInputMediaConstraints(task, inputImages, params.layerDecomposition ? { min: 1, max: 1 } : { min: 0, max: 10 })
+  return parsedConfig.data
+}
+
 /**
  * Create the runtime-neutral Volcengine Ark caller for Seedream 5.0 Pro.
  * @param options - Optional default endpoint prefix, upstream model override, and media resolver.
@@ -572,27 +608,10 @@ export function createVolcengineArkSeedreamProCaller(
   return {
     format: VOLCENGINE_ARK_FORMAT,
     key: VOLCENGINE_SEEDREAM_5_PRO_KEY,
+    validate: parseSeedreamProTask,
     async start(task, context) {
       assertNotCancelled(context.signal)
-      if (task.mode !== 'sync' || task.model !== VOLCENGINE_SEEDREAM_5_PRO_KEY) {
-        throw new ProviderCallerError('Expected a synchronous Seedream 5.0 Pro task', 'HUA_GEN_UNSUPPORTED')
-      }
-      const parsedConfig = seedreamProConfigSchema.safeParse(task.config)
-      if (!parsedConfig.success || parsedConfig.data.model !== String(VOLCENGINE_SEEDREAM_5_PRO_KEY)) {
-        throw new ProviderCallerError('Invalid Seedream 5.0 Pro task configuration', 'HUA_GEN_INVALID_CONFIG')
-      }
-      const { params, media: { inputImages } } = parsedConfig.data
-      const singleInput = params.layerDecomposition || params.background === 'transparent'
-      validateInputMediaConstraints(task, inputImages, singleInput ? { min: 1, max: 1 } : { min: 0, max: 10 })
-      if (params.background === 'transparent') {
-        const first = inputImages[0]
-        if (first?.metadata?.mimeType === 'image/jpeg' || first?.metadata?.hasAlpha === false) {
-          throw new ProviderCallerError(
-            'Transparent image editing requires an input image with an alpha channel',
-            'HUA_GEN_INVALID_CONFIG',
-          )
-        }
-      }
+      const { params, media: { inputImages } } = parseSeedreamProTask(task)
       const endpoint = resolveArkEndpoint(context.baseUrl ?? options.baseUrl, VOLCENGINE_ARK_IMAGE_GENERATION_PATH)
       const resolvedImages = await resolveInputImageReferences(inputImages, context, options.resolveMedia)
       const body = buildVolcengineSeedreamProRequest(upstreamModel, params, resolvedImages)
@@ -617,17 +636,10 @@ export function createVolcengineArkSeedream55Caller(
   return {
     format: VOLCENGINE_ARK_FORMAT,
     key: VOLCENGINE_SEEDREAM_5_5_KEY,
+    validate: parseSeedream55Task,
     async start(task, context) {
       assertNotCancelled(context.signal)
-      if (task.mode !== 'sync' || task.model !== VOLCENGINE_SEEDREAM_5_5_KEY) {
-        throw new ProviderCallerError('Expected a synchronous Seedream 5.5 task', 'HUA_GEN_UNSUPPORTED')
-      }
-      const parsedConfig = seedream55ConfigSchema.safeParse(task.config)
-      if (!parsedConfig.success || parsedConfig.data.model !== String(VOLCENGINE_SEEDREAM_5_5_KEY)) {
-        throw new ProviderCallerError('Invalid Seedream 5.5 task configuration', 'HUA_GEN_INVALID_CONFIG')
-      }
-      const { params, media: { inputImages } } = parsedConfig.data
-      validateInputMediaConstraints(task, inputImages, params.layerDecomposition ? { min: 1, max: 1 } : { min: 0, max: 10 })
+      const { params, media: { inputImages } } = parseSeedream55Task(task)
       const endpoint = resolveArkEndpoint(context.baseUrl ?? options.baseUrl, VOLCENGINE_ARK_IMAGE_GENERATION_PATH)
       const resolvedImages = await resolveInputImageReferences(inputImages, context, options.resolveMedia)
       const body = buildVolcengineSeedream55Request(upstreamModel, params, resolvedImages)
