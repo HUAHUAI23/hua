@@ -97,11 +97,11 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 
 0011 建立 `catalog.catalog_releases`，保存每次发布的清单原文、签名和对象键。发布号由四种内容（models、pricing、prompts、templates）共用，从 1 递增。
 
-内网通过 `createAdminApp(db, lookup, { publishCatalog: releases.publish })` 挂载 `POST /v1/admin/catalog/releases`，`releases` 是 `new CatalogReleases({ storage, publicBaseUrl, signingKey })`：
+内网通过 `createAdminApp(db, lookup, { publishCatalog: releases.publish })` 挂载 `POST /v1/admin/catalog/releases`，`releases` 是 `new CatalogReleases({ db, storage, publicBaseUrl, signingKey })`：
 
 - `storage` 是 `new S3CatalogStorage({ staging, release, timeoutMs })`，`staging` 与 `release` 是 Bun 的 `S3Client`，分别指向私有的待发布桶和公开的发布桶。制品先放到待发布桶的 `{kind}/{名称}`，`artifact_ref` 填名称。待发布桶只放可以公开的内容，高级提示词包禁止放入。
 - `publicBaseUrl` 是发布桶的 CDN 地址，须为 HTTPS，且在客户端的 `allowedArtifactOrigins` 内。
-- `signingKey` 返回当前 Ed25519 私钥和 `kid`。先随客户端分发公钥，再启用。换密钥后，已发布的清单仍是旧签名，移除旧公钥前要把每种内容用新密钥重新发布一次。
+- `signingKey` 返回独立的目录 Ed25519 私钥和 `kid`。如与已登记的任何权益签名密钥共用密钥材料或 `kid`，发布失败。先随客户端分发公钥，再启用。换密钥后，已发布的清单仍是旧签名，移除旧公钥前要把每种内容用新密钥重新发布一次。
 
 发布按以下顺序进行，任何一步失败都不产生可见记录，客户端继续使用上一版本，原幂等键可以重试：
 
@@ -109,9 +109,17 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 2. 上传到 `catalog/{kind}/{sha256}.json`。键由内容决定，重试和回退不会改变已发布的对象。
 3. 在一个事务内分配发布号、签名、写入记录和 `catalog.published` 事件。
 
-上传在事务之外，发布号在上传完成后才分配，并按提交顺序可见，因此客户端按发布号查询不会漏掉上传较慢的版本。存储或签名不可用时返回 503 `HUA_CATALOG_UNAVAILABLE`。要回退内容，重新发布旧制品即可得到更高的发布号。
+提示词制品在上传前预检已有版本，冲突时返回 409。所有制品均在事务外上传。上传后，发布事务按包键、版本排序登记基础包，并再次检查冲突。并发冲突会回滚登记，不发布清单，桶中可能留下未引用的对象。发布号在上传完成后才分配，并按提交顺序可见，因此客户端按发布号查询不会漏掉上传较慢的版本。存储或签名不可用时返回 503 `HUA_CATALOG_UNAVAILABLE`。要回退内容，重新发布旧制品即可得到更高的发布号。
 
 `GET /v1/catalog/latest` 无需登录，每种内容只返回大于 `since` 的最新一条，按连接 IP 每 60 秒最多 60 次。签名覆盖去掉 `signature` 后的清单 JSON，字段顺序也在签名范围内，转发时不能重排。两端共用样例 [catalog-release.json](../openapi/samples/catalog-release.json)。
+
+### 提示词包
+
+0016 建立 `catalog.prompt_pack_versions`。基础包与高级包共用唯一的包键和版本组合。包版本独立于目录发布号。
+
+- 公开制品 `prompts` 示例为 `{"packs":[{"kind":"basic","pack_key":"scene","version":"1","body":"场景说明"}]}`。包键以英文字母或数字开头，其余字符允许英文字母、数字、点、下划线和短横线，最多 200 字符。同一制品内包键唯一。版本是正的 64 位有符号整数十进制字符串。服务只上传校验后重新编码的 JSON。相同版本可按原文重新发布，改正文须换版本。
+- 高级包由受信任的云端导入程序调用 `storeAdvancedPrompt(db, secrets, { packKey, version, requiredFeature, body })`，版本用 bigint，所需权益填会员商品的功能键。给 `SecretBox` 单独配置提示词加密密钥，保留仍有密文使用的历史版本。正文在入库前加密，绑定包键、版本和所需权益。
+- 网关使用 `promptResolver(db, secrets).resolvePrompt(accountId, packKey, version)`。每次读取在同一只读可重复读事务中检查账号和用户状态、包版本及实时会员功能。账号 ID、包键或版本格式无效，或缺少版本或权益时返回 `HUA_ENTITLEMENT_REQUIRED`，存储或解密失败返回 `HUA_CATALOG_UNAVAILABLE`。读取不扣费，正文只用于内存中的模型请求，禁止写日志、缓存或回传客户端。
 
 ## 客户端更新
 
