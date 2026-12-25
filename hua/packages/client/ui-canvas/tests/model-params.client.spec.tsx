@@ -456,7 +456,7 @@ describe('GenerationComposer & video run/cancel', () => {
       models: [seedance25Model, veo, seedance20Model], flows: { run, cancel: vi.fn() } }
     const { container } = render(<><GenerationComposer {...props} onChangeNode={onChangeNode} />
       <VideoGenerationCard {...props} selected /></>)
-    expectBlocked('connectionSlotUnsupported')
+    expectBlocked(variant === 'mixed' ? 'framesWithReferences' : 'lastFrameNeedsFirst')
     expect(run).not.toHaveBeenCalled()
     expect(Array.from(container.querySelectorAll('[data-model-key]'), el => el.getAttribute('data-model-key'))).toEqual([seedance20Model.key])
     expect(onChangeNode).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: seedance20Model.key, mediaSlots }))
@@ -642,7 +642,7 @@ describe('GenerationComposer & video run/cancel', () => {
     const onChangeNode = vi.fn<(data: CanvasNode['data']) => void>()
     const models: GenerationModelOption[] = [{
       ...seedance20Model,
-      capabilities: { outputKind: 'video', supportsFirstFrame: true, supportsReferenceImages: true, maxInputImages: 1 },
+      capabilities: { outputKind: 'video', supportsFirstFrame: true, supportsLastFrame: true, maxInputImages: 1 },
     }]
     const composer = (data: CanvasNode['data']) => <GenerationComposer id={node.id} node={{ ...node, data }}
       t={translate} urlFor={defaultMediaUrlFor} models={models} onChangeNode={onChangeNode}
@@ -651,20 +651,19 @@ describe('GenerationComposer & video run/cancel', () => {
     const dialog = container.querySelector('dialog')!
     dialog.showModal = () => { dialog.open = true }
     dialog.close = () => { dialog.open = false }
-    fireEvent.click(screen.getByRole('button', { name: 'assetPicker' }))
+    const uploads = () => screen.getAllByRole<HTMLButtonElement>('button', { name: 'upload' })
+    expect(uploads()).toHaveLength(2)
+    fireEvent.click(screen.getAllByRole('button', { name: 'assetPicker' })[0]!)
     fireEvent.click(await screen.findByRole('button', { name: 'Coast' }))
     const withFrame = onChangeNode.mock.calls[0]![0]
     expect(withFrame).toMatchObject({
       mediaSlots: { firstFrame: [{ order: 0, source: { type: 'media_object', mediaObjectId: id } }] },
     })
     rerender(composer(withFrame))
-    fireEvent.click(screen.getByRole('button', { name: /slotReferenceImages/ }))
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'upload' }).disabled).toBe(true)
-    fireEvent.click(screen.getByRole('button', { name: /slotFirstFrame/ }))
+    expect(uploads().map(button => button.disabled)).toEqual([true])
     fireEvent.click(screen.getByRole('button', { name: 'remove' }))
     rerender(composer(onChangeNode.mock.calls[1]![0]))
-    fireEvent.click(screen.getByRole('button', { name: /slotReferenceImages/ }))
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'upload' }).disabled).toBe(false)
+    expect(uploads().map(button => button.disabled)).toEqual([false, false])
   })
 
   it('blocks submission while pasting and leaves the draft intact after an upload failure', async () => {

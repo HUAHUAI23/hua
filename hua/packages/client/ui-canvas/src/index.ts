@@ -24,11 +24,13 @@ import { GenerationError } from '@hua/generation'
 import type { CanvasId, GenTaskId, NodeId } from '@hua/ids'
 import { MediaError } from '@hua/media-store'
 import { z } from 'zod'
-import { collectDownstreamRunnablePlan } from './continuation.ts'
+import { collectDownstreamRunnablePlan, limitDownstreamPlan } from './continuation.ts'
 import { reconcileModelParams, validateModelParams } from './model-params.ts'
 import { canConvertCanvasGroupMode, isSectionNode } from './sections.ts'
+import { videoInputOperations } from './video-input.ts'
 import type {
   ReplaceUploadRequest,
+  ChangeVideoInputRequest,
   ChangeGroupModeRequest,
   GroupModeResult,
   NodeHistoryItem,
@@ -290,6 +292,14 @@ function projectGroupRunState(view: FlowRunView): CanvasNodeRunStateUpdate | und
   }
 }
 
+const VideoInputChangeSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('mode'), mode: z.enum(['frames', 'references']) }),
+  z.object({ kind: z.literal('frame'), slot: z.enum(['firstFrame', 'lastFrame']), itemId: z.string().min(1) }),
+  z.object({ kind: z.literal('reference'), itemId: z.string().min(1) }),
+  z.object({ kind: z.literal('continue'), source: NodeIdSchema }),
+  z.object({ kind: z.literal('uncontinue') }),
+])
+
 const GroupKindSchema = z.enum(['flow_group', 'node_group'])
 
 /** The Client cannot choose the initiator, connection source or result URLs. */
@@ -512,6 +522,26 @@ export class CanvasImages extends TypertRemoteService {
     return this.ctx.canvas.apply(canvasId, [{ op: 'disconnect', edgeId }], origin).seq
   }
 
+  /** Change how a video node uses its media as one undoable step, computed from the confirmed canvas. */
+  @Remote('changeVideoInput')
+  changeVideoInput(request: ChangeVideoInputRequest): number {
+    const canvasId = CanvasIdSchema.parse(request.canvasId)
+    const nodeId = NodeIdSchema.parse(request.nodeId)
+    const change = VideoInputChangeSchema.parse(request.change)
+    const { models } = this.ctx.generation
+    const { nodes, edges, seq } = this.ctx.canvas.read(canvasId)
+    const ops = videoInputOperations({
+      nodeId, nodes, edges,
+      capabilitiesOf: ({ data }) => 'model' in data && data.model && models.has(data.model)
+        ? models.get(data.model).capabilities
+        : undefined,
+    }, change)
+    if (!ops) throw new CanvasError('Cannot change the media use of this node', 'HUA_CANVAS_OP_INVALID')
+    if (!ops.length) return seq
+    const origin: CanvasOrigin = { author: 'person', clientId: this.ctx.invocation?.peer.id ?? 'local' }
+    return this.ctx.canvas.apply(canvasId, ops, origin).seq
+  }
+
   /** Start a single-node flow run under the authenticated person origin. */
   @Remote('runNode')
   runNode(request: RunCanvasNodeRequest): CanvasFlowRunHandle {
@@ -539,14 +569,16 @@ export class CanvasImages extends TypertRemoteService {
     return { id: run.id, createdAt: run.createdAt }
   }
 
-  /** Start a node and sequentially rerun its reachable downstream DAG in topological order. */
+  /** Start a node and sequentially rerun its reachable downstream DAG, or only the part leading to `until`. */
   @Remote('runDownstream')
   runDownstream(request: RunCanvasDownstreamRequest): CanvasFlowRunHandle {
     const canvasId = CanvasIdSchema.parse(request.canvasId)
     this.ctx.canvas.get(canvasId)
     const nodeId = NodeIdSchema.parse(request.nodeId)
     const snapshot = this.ctx.canvas.read(canvasId)
-    const plan = collectDownstreamRunnablePlan(nodeId, snapshot.nodes, snapshot.edges)
+    const until = NodeIdSchema.optional().parse(request.until)
+    const reachable = collectDownstreamRunnablePlan(nodeId, snapshot.nodes, snapshot.edges)
+    const plan = until ? limitDownstreamPlan(reachable, until) : reachable
     if (plan.hasCycle) {
       throw new FlowError('HUA_FLOW_CYCLE_DETECTED')
     }

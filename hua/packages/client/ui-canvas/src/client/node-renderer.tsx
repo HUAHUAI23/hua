@@ -1,15 +1,16 @@
-import { createContext, memo, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { Handle, Position, useNodeConnections, useUpdateNodeInternals, type NodeProps, type NodeTypes } from '@xyflow/react'
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Handle, useNodeConnections, useUpdateNodeInternals, type NodeProps, type NodeTypes } from '@xyflow/react'
 import type { CanvasEdge, CanvasNode, ModelKey } from '@hua/contracts'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
 import { IconPlayOutlineRegular, IconUploadOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { MediaOutputStrip } from './media-output-strip.tsx'
 import { AgentBadge } from './agent-badge.tsx'
-import { countNodeSlotEffectiveItems, effectiveNodeOutputCount, resolveModelCapabilities, resolveNodeHandles } from './connection-policy.ts'
+import { effectiveNodeOutputCount, resolveNodeHandles } from './connection-policy.ts'
 import {
   continuationSourceOf,
   hasDownstreamRunnableNodes,
+  missingContinuationStart,
   resolveContinuationPreview,
 } from './continuation.ts'
 import { documentRefNodeDefinition, type CanvasDocumentBridge } from './document-ref-node.tsx'
@@ -37,6 +38,8 @@ import { GenerationComposer } from './generation-composer.tsx'
 import { formatVideoDuration, resolveVideoMediaId, videoNodeDefinition } from './video-node.tsx'
 import { flowGroupNodeDefinition, nodeGroupNodeDefinition } from './group-node.tsx'
 import { isGroupNodeType } from './group-layout.ts'
+import { generationReadiness } from './generation-readiness.ts'
+import { isBusyRuntimeState } from './node-runtime.ts'
 import { nodeSizes } from './node-size.ts'
 import css from './surface.module.css'
 
@@ -69,6 +72,7 @@ export interface CanvasNodeContextValue {
   onGroupLayoutChange?: ((groupId: NodeId, metrics: { readonly topInset?: number; readonly collapsedHeight?: number }) => void) | undefined
   focusedSectionNodeId?: NodeId | undefined
   onEnterSectionFocus?: ((sectionNodeId: NodeId) => void) | undefined
+  onLocateNode?: ((id: NodeId) => void) | undefined
   documents?: CanvasDocumentBridge | undefined
   canvasId?: CanvasId | undefined
 }
@@ -117,7 +121,7 @@ export const textNodeDefinition: NodeUiDefinition = {
   type: 'text',
   render: TextNodeCard,
   defaultSize: nodeSizes.text,
-  handles: node => resolveNodeHandles(node),
+  handles: resolveNodeHandles,
 }
 
 function UploadCard({ node, selected, urlFor, onOpenMedia, t }: CanvasNodeUiProps) {
@@ -158,15 +162,16 @@ function UploadCard({ node, selected, urlFor, onOpenMedia, t }: CanvasNodeUiProp
 const uploadNodeDefinition: NodeUiDefinition = {
   type: 'local_upload',
   defaultSize: nodeSizes.local_upload,
-  handles: node => resolveNodeHandles(node),
+  handles: resolveNodeHandles,
   render: UploadCard,
 }
 
-function ImageCard({ node, selected, t, urlFor }: CanvasNodeUiProps) {
+function ImageCard({ node, selected, t, urlFor, models = [], nodes, edges }: CanvasNodeUiProps) {
   const [failed, setFailed] = useState<MediaObjectId>()
   const data = node.data
   if (data.nodeType !== 'image_generation') return null
   const mediaId = resolveVideoMediaId(data.mediaView)
+  const issue = generationReadiness(node, models, null, nodes, edges)?.mediaIssue
   return <article className={`${css.card} ${css.mediaCard}`} data-node-type={data.nodeType} data-selected={selected}>
     <header className={css.mediaHeader}>
       <strong title={data.title}>{data.title}</strong>
@@ -177,13 +182,14 @@ function ImageCard({ node, selected, t, urlFor }: CanvasNodeUiProps) {
       ? <div className={css.videoPlaceholder}>{t(mediaId ? 'previewFailed' : 'imageEmpty')}</div>
       : <img className={css.videoPoster} src={urlFor(mediaId)} alt={data.title}
           draggable={false} onError={() => { setFailed(mediaId) }} />}
+    {issue && <div className={css.videoError} role="alert" data-testid="image-card-media-issue">{t(issue)}</div>}
   </article>
 }
 
 const imageNodeDefinition: NodeUiDefinition = {
   type: 'image_generation',
   defaultSize: nodeSizes.image_generation,
-  handles: (node, capabilities, edges) => resolveNodeHandles(node, capabilities, edges),
+  handles: resolveNodeHandles,
   composer: GenerationComposer,
   render: ImageCard,
 }
@@ -199,33 +205,6 @@ export function createDefaultNodeUiRegistry(): NodeUiRegistry {
   registry.register(nodeGroupNodeDefinition)
   registry.register(documentRefNodeDefinition)
   return registry
-}
-
-function handleStyle(index: number, total: number): { top: string } | undefined {
-  if (total <= 1) return undefined
-  const percent = Math.round(((index + 1) / (total + 1)) * 100)
-  return { top: `${percent}%` }
-}
-
-function resolveHandleTitle(
-  spec: HandleSpec,
-  node: CanvasNode,
-  nodes: readonly CanvasNode[],
-  edges: readonly CanvasEdge[],
-  t: CanvasTranslate,
-): string | undefined {
-  const baseLabel = spec.label ?? (spec.labelKey ? t(spec.labelKey as Parameters<CanvasTranslate>[0]) : undefined)
-  if (!baseLabel) return undefined
-  let label = baseLabel
-  if (spec.slot && 'mediaSlots' in node.data) {
-    const count = countNodeSlotEffectiveItems(node, spec.slot, nodes, edges)
-    if (spec.maxItems !== undefined) label = `${baseLabel} (${count}/${spec.maxItems})`
-    else if (count > 0) label = `${baseLabel} (${count})`
-  }
-  if (spec.unsupported) {
-    return `${label} · ${t('slotUnsupportedBadge')}`
-  }
-  return label
 }
 
 function resetOrb(event: React.PointerEvent<HTMLDivElement>) {
@@ -244,59 +223,27 @@ function moveOrb(event: React.PointerEvent<HTMLDivElement>) {
 
 function renderNodeHandles(
   connections: ReturnType<typeof useNodeConnections>,
-  height: number | undefined,
   handles: readonly HandleSpec[],
-  node: CanvasNode,
-  nodes: readonly CanvasNode[],
-  edges: readonly CanvasEdge[],
+  nodeId: string,
   t: CanvasTranslate,
 ) {
-  const leftHandles = handles.filter(item => item.position === Position.Left)
-  const rightHandles = handles.filter(item => item.position === Position.Right)
   return handles.map(spec => {
-    const group = spec.position === Position.Left ? leftHandles : spec.position === Position.Right ? rightHandles : [spec]
-    const index = group.indexOf(spec)
-    const label = resolveHandleTitle(spec, node, nodes, edges, t)
-    const connected = connections.some(link => spec.type === 'source'
-      ? link.source === node.id && link.sourceHandle === spec.id
-      : link.target === node.id && link.targetHandle === spec.id)
-    const style = {
-      ...handleStyle(index, group.length),
-      '--hit-height': `${group.length === 1 ? 72 : Math.min(72, (height ?? node.frame.size?.height ?? nodeSizes[node.data.nodeType].h) / (group.length + 1))}px`,
-    }
+    const label = spec.label ?? (spec.labelKey ? t(spec.labelKey) : spec.id)
     return (
       <Handle
         key={`${spec.type}:${spec.id}`}
         id={spec.id}
         type={spec.type}
         position={spec.position}
-        isConnectable={!spec.unsupported}
-        style={style}
         className={css.nodeHandle}
-        title={label}
-        aria-label={label ?? spec.id}
-        data-connected={connected}
+        aria-label={label}
+        data-connected={connections.some(link => (spec.type === 'source' ? link.source : link.target) === nodeId)}
         data-side={spec.type}
         onPointerMove={moveOrb}
         onPointerLeave={resetOrb}
         data-handle-id={spec.id}
-        data-handle-slot={spec.slot}
-        data-edge-kind={spec.edgeKind ?? 'media'}
-        data-media-kind={spec.mediaKind}
-        data-max-items={spec.maxItems !== undefined ? String(spec.maxItems) : undefined}
-        data-unsupported={spec.unsupported ? 'true' : undefined}
       >
         <span aria-hidden="true" className={css.handleOrb} />
-        {label && (
-          <span
-            className={spec.position === Position.Right ? css.handleTagRight : css.handleTagLeft}
-            data-edge-kind={spec.edgeKind ?? 'media'}
-            data-unsupported={spec.unsupported ? 'true' : undefined}
-            aria-hidden="true"
-          >
-            {label}
-          </span>
-        )}
       </Handle>
     )
   })
@@ -306,7 +253,7 @@ function renderNodeHandles(
  * React Flow node wrapper that subscribes to the Y.Doc mirror at node-ID granularity
  * and uses React.memo to prevent unrelated nodes from re-rendering.
  */
-export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selected, height }: NodeProps<Card>) {
+export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selected }: NodeProps<Card>) {
   const ctx = useContext(CanvasNodeContext)
   const subscribeMirrorNode = useCallback(
     (listener: () => void) => (ctx ? ctx.mirror.subscribeNode(id, listener) : () => {}),
@@ -411,22 +358,31 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
     [ctx, nodeId],
   )
   const runtime = useSyncExternalStore(subscribeRuntime, getRuntime, getRuntime)
+  const subscribeContinuation = useCallback(
+    (listener: () => void) => (ctx?.subscribeRuntime && continuationSourceId
+      ? ctx.subscribeRuntime(continuationSourceId, listener) : noopSubscribe()),
+    [continuationSourceId, ctx],
+  )
+  const getContinuationBusy = useCallback(
+    () => Boolean(continuationSourceId && isBusyRuntimeState(ctx?.getRuntime?.(continuationSourceId))),
+    [continuationSourceId, ctx],
+  )
+  const continuationBusy = useSyncExternalStore(subscribeContinuation, getContinuationBusy, getContinuationBusy)
 
   const definition = ctx && node ? ctx.registry.get(node.data.nodeType) : undefined
-  const capabilities = node && ctx ? resolveModelCapabilities(node, ctx.models) : undefined
   const connections = useNodeConnections({ id })
   const resolvedHandles = useMemo(() => {
     if (!node) return []
-    return definition
-      ? definition.handles(node, capabilities, allEdges)
-      : resolveNodeHandles(node, capabilities, allEdges)
-  }, [allEdges, capabilities, definition, node])
+    return definition ? definition.handles(node) : resolveNodeHandles(node)
+  }, [definition, node])
   const handleSignature = useMemo(
-    () => resolvedHandles.map(item => `${item.type}:${item.id}:${item.unsupported ? 'u' : 's'}`).join('|'),
+    () => resolvedHandles.map(item => `${item.type}:${item.id}`).join('|'),
     [resolvedHandles],
   )
+  const prevHandleSignature = useRef(handleSignature)
   useEffect(() => {
-    if (!nodeId) return
+    if (!nodeId || prevHandleSignature.current === handleSignature) return
+    prevHandleSignature.current = handleSignature
     updateNodeInternals(id)
   }, [handleSignature, id, nodeId, updateNodeInternals])
 
@@ -467,6 +423,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
       flows={ctx.flows}
       runStateSync={ctx.runStateSync}
       hasDownstream={hasDownstream}
+      {...(continuationPreview && slotSourceIds.length === 1 ? { continuedTitle: continuationPreview.sourceTitle } : {})}
     />
   ) : null
 
@@ -487,7 +444,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
         data-run-status={displayRunStatus}
         data-stale={isStale ? 'true' : undefined}
       >
-        {renderNodeHandles(connections, height, resolvedHandles, node, handleNodes, allEdges, ctx.t)}
+        {renderNodeHandles(connections, resolvedHandles, node.id, ctx.t)}
         {badge}
         {runOverlay}
         <article className={css.card} data-node-type={node.data.nodeType} data-selected={selected ? 'true' : 'false'}>
@@ -511,7 +468,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
       data-run-status={displayRunStatus}
       data-stale={isStale ? 'true' : undefined}
     >
-      {renderNodeHandles(connections, height, resolvedHandles, node, handleNodes, allEdges, ctx.t)}
+      {renderNodeHandles(connections, resolvedHandles, node.id, ctx.t)}
       {badge}
       {runOverlay}
       <Component
@@ -533,7 +490,10 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
         flows={ctx.flows}
         documents={ctx.documents}
         canvasId={ctx.canvasId}
-        {...(continuationPreview ? { continuationPreview } : {})}
+        {...(continuationPreview ? {
+          continuationPreview, continuationBusy, onLocateNode: ctx.onLocateNode,
+          continuationStart: missingContinuationStart(node.id, readNodeById, allEdges),
+        } : {})}
         {...(isGroup ? {
           groupCollapsed: ctx.collapsedGroupIds?.has(node.id) ?? false,
           groupMembers,
@@ -554,7 +514,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
       </a>}
     </div>
   )
-}, (previous, next) => previous.id === next.id && previous.selected === next.selected && previous.type === next.type && previous.height === next.height)
+}, (previous, next) => previous.id === next.id && previous.selected === next.selected && previous.type === next.type)
 
 /** Build a React Flow nodeTypes map for all definitions currently in the registry. */
 export function buildNodeTypes(registry: NodeUiRegistry): NodeTypes {

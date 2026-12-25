@@ -13,7 +13,8 @@
     "src/model-media.ts",
     "src/model-params.ts",
     "src/sections.ts",
-    "src/types.ts"
+    "src/types.ts",
+    "src/video-input.ts"
   ],
   "references": [
     { "path": "../../../../packages/client/ui-primitives" },

@@ -1015,7 +1015,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
       const dock = await screen.findByTestId<HTMLButtonElement>('node-run-button')
       await waitFor(() => { expect(card.disabled || dock.disabled).toBe(false) })
       vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(upload.promise)
-      fireEvent.click(screen.getByRole('button', { name: /slotReferenceImages/ }))
+      fireEvent.click(screen.getByRole('button', { name: 'videoReferencesMode' }))
       fireEvent.paste(screen.getByLabelText('prompt'), {
         clipboardData: { files: [new File(['image'], 'ref.png', { type: 'image/png' })] },
       })

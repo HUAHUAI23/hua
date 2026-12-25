@@ -7,6 +7,7 @@ export {
   continuationsOf,
   hasDownstreamRunnableNodes,
   isRunnableCanvasNodeType,
+  missingContinuationStart,
   resolveContinuationPreview,
   type ContinuationPreviewInfo,
   type DownstreamRunnablePlan,
