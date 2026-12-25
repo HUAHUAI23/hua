@@ -1,6 +1,8 @@
 /**
  * Walks the local services through sign-in, purchase, payment, credits and a metered chat.
  * `drain` instead holds one slow answer open, so that the gateway can be stopped meanwhile.
+ * `restart` restarts each service over an unpaid order and an open hold. `smoke.sh` performs the requests
+ * it prints as `@@ stop|start <service>`.
  */
 import assert from 'node:assert/strict'
 import { createHash, randomBytes, randomInt } from 'node:crypto'
@@ -67,26 +69,41 @@ async function signIn() {
   client.Authorization = 'Bearer ' + access_token
 }
 
-/** Without `notify` the payment is only found by the worker's query. */
-async function buy(productId: string, notify: boolean) {
+async function createOrder(productId: string) {
   const { items } = await call(api + '/v1/membership/plans')
   const { version } = items.find((item: { product_id: string }) => item.product_id === productId)
   const order = await call(api + '/v1/orders', {
     headers: { 'Idempotency-Key': uuidv7() }, body: { product_id: productId, product_version: version, method_id: 'alipay' }, expect: 201,
   })
-  const paid = await fetch(fakes + '/pay', { method: 'POST', body: JSON.stringify({ content: order.checkout.content, notify }) })
+  return { id: order.order_id as string, content: order.checkout.content as string }
+}
+
+/** Without `notify` the payment is only found by the worker's query. */
+async function pay({ content }: { content: string }, notify: boolean) {
+  const paid = await fetch(fakes + '/pay', { method: 'POST', body: JSON.stringify({ content, notify }) })
   assert.equal(paid.status, 200, await paid.text())
-  await until('the order to be paid', async () => (await call(`${api}/v1/orders/${order.order_id}`)).status === 'paid')
+}
+
+const orderStatus = async ({ id }: { id: string }) => (await call(`${api}/v1/orders/${id}`)).status as string
+
+const paidOrder = (order: { id: string }) => until('the order to be paid', async () => await orderStatus(order) === 'paid')
+
+async function buy(productId: string, notify: boolean) {
+  const order = await createOrder(productId)
+  await pay(order, notify)
+  await paidOrder(order)
 }
 
 const balance = async () => BigInt((await call(api + '/v1/billing/overview')).balance)
 
+const completion = (key: string, prompt: string) => fetch(gateway + '/v1/chat/completions', {
+  method: 'POST', headers: { ...client, 'Content-Type': 'application/json', 'Idempotency-Key': key },
+  body: JSON.stringify({ model: 'chat', stream: true, max_tokens: 100, messages: [{ role: 'user', content: prompt }] }),
+})
+
 async function chat(prompt: string, onOpen = () => {}) {
   const key = uuidv7()
-  const response = await fetch(gateway + '/v1/chat/completions', {
-    method: 'POST', headers: { ...client, 'Content-Type': 'application/json', 'Idempotency-Key': key },
-    body: JSON.stringify({ model: 'chat', stream: true, max_tokens: 100, messages: [{ role: 'user', content: prompt }] }),
-  })
+  const response = await completion(key, prompt)
   if (response.status !== 200) throw new Error('Chat failed: ' + await response.text())
   onOpen()
   const events = (await response.text()).trimEnd().split('\n\n').map(event => event.replace(/^data: /, ''))
@@ -125,7 +142,54 @@ async function storage() {
   step('object storage', 'status of altered uploads: ' + JSON.stringify(refused))
 }
 
-if (process.argv[2] === 'drain') {
+async function ready(url: string) {
+  return (await fetch(url + '/ready', { signal: AbortSignal.timeout(2000) }).catch(() => null))?.ok === true
+}
+
+/** Ask `smoke.sh` to stop or start one service, and wait until that shows. */
+async function control(action: 'stop' | 'start', name: 'api' | 'gateway' | 'worker') {
+  console.info(`@@ ${action} ${name}`)
+  const url = { api, gateway, worker }[name]!
+  await until(`${name} to ${action}`, async () => await ready(url) === (action === 'start'))
+}
+
+/** Restart one service while an order is unpaid and a slow answer holds credits. Each must complete exactly once. */
+async function restart(name: 'api' | 'gateway' | 'worker') {
+  const before = await balance()
+  const order = await createOrder('credits')
+  const opened = Promise.withResolvers<void>()
+  const answer = chat('slow answer', opened.resolve)
+  await Promise.race([opened.promise, answer])
+  assert.ok(BigInt((await call(api + '/v1/billing/overview')).held) > 0n, 'The open answer holds no credits')
+
+  await control('stop', name)
+  await pay(order, false)
+  if (name === 'worker') assert.equal(await orderStatus(order), 'pending')
+  await control('start', name)
+
+  const key = await answer
+  await paidOrder(order)
+  // A repeated notification and a repeated request must change nothing.
+  await pay(order, true)
+  const repeated = await completion(key, 'slow answer')
+  assert.match(await repeated.text(), /HUA_GW_STREAM_NOT_REPLAYABLE/)
+  const { status, billing } = await call(`${gateway}/v1/chat/calls/${key}`)
+  assert.deepEqual([status, billing.state, billing.charged_amount], ['succeeded', 'settled', '40'])
+  const overview = await call(api + '/v1/billing/overview')
+  assert.deepEqual([overview.balance, overview.held], [String(before + 5000n - 40n), '0'])
+  step(`${name} restarted`, 'order granted once, hold charged once')
+}
+
+if (process.argv[2] === 'restart') {
+  await signIn()
+  await buy('studio', true)
+  for (const name of ['api', 'gateway', 'worker'] as const) await restart(name)
+  // One membership grant, three top-ups and three charged answers. Nothing was entered twice.
+  const { items } = await call(api + '/v1/billing/transactions?limit=100')
+  assert.equal(items.length, 7, JSON.stringify(items))
+  assert.equal(await balance(), 114_880n)
+  step('ledger after the restarts', '7 entries, balance 114880')
+} else if (process.argv[2] === 'drain') {
   await signIn()
   await buy('studio', true)
   const before = await balance()
@@ -136,9 +200,7 @@ if (process.argv[2] === 'drain') {
   assert.equal(before - await balance(), 40n)
   step('the call was charged before the gateway stopped')
 } else {
-  for (const service of [api, gateway, worker]) {
-    await until(service + ' to be ready', async () => (await fetch(service + '/ready').catch(() => null))?.ok)
-  }
+  for (const service of [api!, gateway!, worker!]) await until(service + ' to be ready', () => ready(service))
   step('api, gateway and worker are ready')
   await signIn()
   step('SMS registration and device sign-in')
