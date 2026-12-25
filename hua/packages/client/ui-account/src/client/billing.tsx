@@ -5,7 +5,7 @@ import {
   type MembershipAndPlans, type OrderQuery, type OrderView, type PlanView, type TransactionPage, type TransactionView, type UsageQuery,
 } from '@hua/entitlement/types'
 import type { AccountFormat } from './format.ts'
-import { errorText, methodName, metricName, phaseName, type AccountTranslate } from './labels.ts'
+import { errorText, methodName, metricName, phaseName, transactionTypeName, type AccountTranslate } from './labels.ts'
 import type { AccountLocaleKey } from './locales.ts'
 import type { OrderDesk } from './orders.ts'
 import { usePages, type Pages } from './pages.ts'
@@ -237,7 +237,7 @@ function Transaction({ item, format, t }: {
   const usage = item.usage.map(entry => `${metricName(entry.metric, t)} ${format.credits(entry.quantity)}`).join(' · ')
   return <li className={styles.plan}>
     <span className={styles.planText}>
-      <span><strong>{t(item.type === 'grant' ? 'typeGrant' : 'typeSettle')}</strong>
+      <span><strong>{transactionTypeName(item.type, t)}</strong>
         {item.model === undefined ? null : <> <span>{item.model}</span></>}</span>
       <span className={styles.muted}>{format.dateTime(item.occurredAt)}{usage === '' ? '' : ` · ${usage}`}</span>
       <span className={styles.muted}>{t('reference', { id: item.refId })}</span>
