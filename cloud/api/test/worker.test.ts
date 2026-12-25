@@ -24,6 +24,7 @@ it.skipIf(!hasPostgres)('runs payment checks and due grants as a process and sto
   const child = Bun.spawn([process.execPath, new URL('../../worker/src/index.ts', import.meta.url).pathname], {
     env: {
       PATH: process.env.PATH, HUA_CLOUD_ENV: 'development', HUA_CLOUD_DATABASE_URL: url.href, HUA_CLOUD_PUBLIC_URL: 'https://cloud.example.test',
+      HUA_CLOUD_WORKER_HOST: '127.0.0.1', HUA_CLOUD_WORKER_PORT: '0',
       // Another key than the channel was sealed with, so the check fails before it could reach the provider.
       HUA_CLOUD_PAYMENT_KEYS: JSON.stringify({ active: '1', keys: { 1: Buffer.alloc(32, 7).toString('base64') } }),
     },

@@ -7,6 +7,7 @@ import { GrowthSchedule } from '../../api/src/growth/schedule.ts'
 import { enqueueEvent } from '../../api/src/ops/events.ts'
 import { createPayments } from '../../api/src/orders/payments.ts'
 import { PaymentChecks } from '../../api/src/payments/checks.ts'
+import { loadListen, serve } from '../../api/src/serve.ts'
 import { createCallCheck } from '../../gateway/src/billing/check.ts'
 import { GatewaySettlements } from '../../gateway/src/billing/settle.ts'
 
@@ -17,8 +18,11 @@ const MAX_ATTEMPTS = 6
 const MAX_HOLD_MS = 24 * 60 * 60_000
 const HOLD_RENEW_MS = 60_000
 const HOLD_ALERT_AFTER_MS = 5 * 60_000
+/** A pass can wait for several slow provider calls, but not this long. */
+const STALLED_MS = 10 * 60_000
 
 const config = loadWorkerConfig()
+const listen = loadListen('WORKER', 3102)
 const database = createDatabase(config.databaseUrl)
 const { settlement } = createPayments(database.db, config.paymentKeys, config.publicBaseUrl)
 const checks = new PaymentChecks(database.db, settlement, {
@@ -47,21 +51,38 @@ const holds = new HoldPatrol(database.db, {
 })
 
 const stop = new AbortController()
-for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => { stop.abort() })
 const stopped = new Promise<void>(resolve => { stop.signal.addEventListener('abort', () => { resolve() }) })
+/** End of the last pass that reached the database. */
+let passedAt: number | undefined
 
-console.info('Cloud worker started')
-while (!stop.signal.aborted) {
-  let claimed = 0
-  try {
-    claimed = await checks.advance()
-    claimed += await growth.advance()
-    claimed += await holds.advance()
-  } catch {
-    // The error may quote the connection. Every pass reads its work from the database again.
-    console.error('Cloud worker could not reach the database')
+async function run() {
+  while (!stop.signal.aborted) {
+    let claimed = 0
+    try {
+      claimed = await checks.advance()
+      claimed += await growth.advance()
+      claimed += await holds.advance()
+      passedAt = performance.now()
+    } catch {
+      // The error may quote the connection. Every pass reads its work from the database again.
+      passedAt = undefined
+      console.error('Cloud worker could not reach the database')
+    }
+    if (!claimed) await Promise.race([Bun.sleep(IDLE_MS), stopped])
   }
-  if (!claimed) await Promise.race([Bun.sleep(IDLE_MS), stopped])
 }
-await database.close()
-console.info('Cloud worker stopped')
+
+const running = run()
+serve({
+  name: 'Cloud worker',
+  listen,
+  async ready() {
+    if (passedAt === undefined || performance.now() - passedAt > STALLED_MS) throw new Error('No recent pass')
+  },
+  // The current batch still finishes. After a timeout, the leases hand its work to another instance.
+  settled() {
+    stop.abort()
+    return running
+  },
+  close: database.close,
+})
