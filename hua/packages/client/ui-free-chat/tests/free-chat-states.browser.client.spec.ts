@@ -317,7 +317,7 @@ createRoot(document.getElementById('root')).render(React.createElement(Showcase)
       }
       :root, :root[data-theme='light'] {
         --dsw-alias-bg-base: #ffffff;
-        --dsw-alias-bg-l2: #f1f5f9;
+        --dsw-alias-bg-layer-2: #f1f5f9;
         --dsw-alias-bg-overlay: #ffffff;
         --dsw-alias-bg-mask-photo: rgba(15, 23, 42, 0.14);
         --dsw-alias-border-l3: #d8dee9;
@@ -334,7 +334,7 @@ createRoot(document.getElementById('root')).render(React.createElement(Showcase)
       }
       :root[data-theme='dark'] {
         --dsw-alias-bg-base: #14171f;
-        --dsw-alias-bg-l2: #1f2532;
+        --dsw-alias-bg-layer-2: #1f2532;
         --dsw-alias-bg-overlay: #1c212c;
         --dsw-alias-bg-mask-photo: rgba(0, 0, 0, 0.45);
         --dsw-alias-border-l3: #333c4d;
@@ -350,7 +350,7 @@ createRoot(document.getElementById('root')).render(React.createElement(Showcase)
         --dsw-alias-state-error-primary: #f87171;
       }
       body {
-        background: var(--dsw-alias-bg-l2);
+        background: var(--dsw-alias-bg-layer-2);
         color: var(--dsw-alias-label-primary);
       }
       .showcase {

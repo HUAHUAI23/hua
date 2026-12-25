@@ -14,3 +14,9 @@
 | [UI-LAYOUT](UI-LAYOUT.md) | 画布为主的应用布局 | 草稿 |
 | [UI-CANVAS-1](UI-CANVAS-1.md) | 画布外壳与同步 | 草稿 |
 | [UI-CANVAS-2](UI-CANVAS-2.md) | 生图、文本与上传节点 | 草稿 |
+
+## 跨模块
+
+| ID | 模块 | 状态 |
+|---|---|---|
+| [AGT-TOOLS](AGT-TOOLS.md) | 助手工具的原子化规则与目标清单 | 方向已定 |

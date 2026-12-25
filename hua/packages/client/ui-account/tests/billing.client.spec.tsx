@@ -165,22 +165,30 @@ describe.each([['en', en], ['zh', zh]] as const)('billing lists in %s', (locale,
   it('orders in every state, including ones this version does not recognize', async () => {
     const cloud = server([
       order(),
-      order({ productId: 'credits', methodId: 'wechat', amountMinor: '1000', status: 'cancel_requested', checkoutAvailable: false }),
+      order({
+        productId: 'credits', product: { kind: 'credit_top_up', credits: '30000' }, methodId: 'wechat', amountMinor: '1000',
+        status: 'cancel_requested', checkoutAvailable: false,
+      }),
       order({ status: 'paid', paymentStatus: 'paid' }),
       order({ status: 'paid', paymentStatus: 'paid', grantStatus: 'granted' }),
       order({ status: 'paid', paymentStatus: 'paid', grantStatus: 'failed' }),
       order({ status: 'cancelled', paymentStatus: 'closed' }),
       order({ status: 'closed', paymentStatus: 'closed' }),
-      order({ productId: 'retired-plan', methodId: 'unknown' }),
+      order({ productId: 'retired-plan', product: { kind: 'unknown' }, methodId: 'unknown' }),
       order({ status: 'unknown' }),
+      order({ productId: 'space-old', product: { kind: 'space_addon', spaceQuotaBytes: '214748364800', periodMonths: 3 } }),
+      order({ productId: 'missing-snapshot' }),
     ])
     show(cloud.desk, { locale })
     click(copy.showOrders)
-    await waitFor(() => { expect(screen.getAllByRole('listitem')).toHaveLength(9) })
-    expect(screen.getAllByRole('listitem').map(lines)).toMatchSnapshot()
+    await waitFor(() => { expect(screen.getAllByRole('listitem')).toHaveLength(11) })
+    const rendered = screen.getAllByRole('listitem').map(lines)
+    expect(rendered).toMatchSnapshot()
+    expect(rendered[7]).not.toContain('retired-plan')
+    expect(rendered[7]).toContain(copy.unknownProduct)
     // 只有认识的支付方式能继续支付，不认识的仍能取消。
-    expect(screen.getAllByText(copy.continuePayment)).toHaveLength(1)
-    expect(screen.getAllByText(copy.cancelOrder)).toHaveLength(2)
+    expect(screen.getAllByText(copy.continuePayment)).toHaveLength(3)
+    expect(screen.getAllByText(copy.cancelOrder)).toHaveLength(4)
   })
 
   it('credit history', async () => {
@@ -217,14 +225,16 @@ describe.each([['en', en], ['zh', zh]] as const)('billing lists in %s', (locale,
 })
 
 it.each([
-  ['1', 'credits · Version 1'],
-  ['2', '50,000 credits'],
-] as const)('uses the ordered product version %s in the list and at checkout', async (productVersion, title) => {
-  const cloud = server([order({ productId: 'credits', productVersion, methodId: 'wechat', amountMinor: '1000' })])
+  ['1', { kind: 'credit_top_up' as const, credits: '30000' }, '30,000 credits'],
+  ['2', { kind: 'credit_top_up' as const, credits: '50000' }, '50,000 credits'],
+  ['1', { kind: 'unknown' as const }, 'Order item'],
+] as const)('uses the order product snapshot (v%s) in the list and at checkout', async (productVersion, product, title) => {
+  const cloud = server([order({ productId: 'credits', productVersion, product, methodId: 'wechat', amountMinor: '1000' })])
   show(cloud.desk)
   click(en.showOrders)
   const row = await screen.findByRole('listitem')
   expect(within(row).getByText(title)).toBeTruthy()
+  expect(within(row).queryByText(/credits · Version/)).toBeNull()
   click(`Pay for ${title}`)
   expect(await screen.findByRole('img', { name: 'WeChat Pay payment code' })).toBeTruthy()
   expect(screen.getByText(title)).toBeTruthy()

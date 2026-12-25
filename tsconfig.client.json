@@ -50,6 +50,7 @@
     "scripts/test-css-identifier.ts",
     "scripts/*.client.spec.ts",
     "hua/scripts/verify-client-remotes.ts",
+    "hua/scripts/verify-theme-tokens.ts",
     "scripts/client-bundle-css.spec.ts",
     "scripts/client-bundle-purity.spec.ts"
   ],

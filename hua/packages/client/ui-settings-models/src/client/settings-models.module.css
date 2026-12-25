@@ -290,7 +290,7 @@
   padding: 28px 20px;
   border-radius: 12px;
   border: 1px dashed var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
   text-align: center;
 }
 
@@ -301,7 +301,7 @@
   padding: 24px 20px;
   border-radius: 12px;
   border: 1px solid var(--dsw-alias-state-error-primary);
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
   text-align: center;
 }
 
@@ -329,7 +329,7 @@
   padding: 10px 14px;
   border-radius: 10px;
   border: 1px solid var(--dsw-alias-state-error-primary);
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-state-error-primary);
   font-size: 13px;
 }
@@ -338,7 +338,7 @@
   padding: 10px 12px;
   border-radius: 8px;
   border: 1px solid var(--dsw-alias-border-selected);
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-primary);
   font-size: 12px;
   line-height: 1.45;
@@ -358,7 +358,7 @@
   padding: 14px 16px;
   border-radius: 12px;
   border: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
 }
 
 .connectionCard[data-enabled='false'] {
@@ -505,7 +505,7 @@
   padding: 14px 16px;
   border-radius: 12px;
   border: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
   min-width: 0;
 }
 
@@ -754,7 +754,7 @@
   padding: 12px 14px;
   border-radius: 12px;
   border: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
 }
 
 .sourceCardHeader {
@@ -969,7 +969,7 @@
   padding: 14px 16px;
   border-radius: 12px;
   border: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
   min-width: 0;
 }
 
@@ -1023,7 +1023,7 @@
   overflow-x: auto;
   border-radius: 12px;
   border: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
 }
 
 .usageTable {
@@ -1100,7 +1100,7 @@
   padding: 12px 14px;
   border-radius: 10px;
   border: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
   min-width: 0;
 }
 
@@ -1131,7 +1131,7 @@
   padding: 12px 14px;
   border-radius: 10px;
   border: 1px dashed var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
 }
 
 .protocolCardHeader {
@@ -1170,7 +1170,7 @@
   padding: 14px;
   border-radius: 12px;
   border: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
 }
 
 .promptModuleCardDisabled {
@@ -1248,7 +1248,7 @@
   gap: 8px;
   padding: 10px 12px;
   border-radius: 8px;
-  border: 1px solid var(--dsw-alias-state-warning-primary);
+  border: 1px solid var(--dsw-alias-state-warn-primary);
   background: var(--dsw-alias-bg-base);
 }
 
@@ -1256,7 +1256,7 @@
   margin: 0;
   font-size: 12px;
   font-weight: 600;
-  color: var(--dsw-alias-state-warning-primary);
+  color: var(--dsw-alias-state-warn-primary);
 }
 
 .promptConflictDescription {
@@ -1298,7 +1298,7 @@
   padding: 12px 16px;
   border-radius: 12px;
   border: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
 }
 
 .priceRates,

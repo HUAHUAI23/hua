@@ -201,7 +201,7 @@ function App() {
       padding: '20px',
       minHeight: '100vh',
       boxSizing: 'border-box',
-      background: 'var(--dsw-alias-bg-l2)',
+      background: 'var(--dsw-alias-bg-layer-2)',
       color: 'var(--dsw-alias-label-primary)',
     },
   },
@@ -254,7 +254,7 @@ if (root) createRoot(root).render(h(App))
     const vars = theme === 'dark'
       ? `
         --dsw-alias-bg-base: #15171c;
-        --dsw-alias-bg-l2: #1f2229;
+        --dsw-alias-bg-layer-2: #1f2229;
         --dsw-alias-bg-overlay: #1a1d24;
         --dsw-alias-bg-mask-photo: rgba(0, 0, 0, 0.82);
         --dsw-alias-border-l3: #2e3440;
@@ -269,7 +269,7 @@ if (root) createRoot(root).render(h(App))
       `
       : `
         --dsw-alias-bg-base: #ffffff;
-        --dsw-alias-bg-l2: #f4f6f9;
+        --dsw-alias-bg-layer-2: #f4f6f9;
         --dsw-alias-bg-overlay: #ffffff;
         --dsw-alias-bg-mask-photo: rgba(15, 23, 42, 0.78);
         --dsw-alias-border-l3: #dce1ea;
@@ -288,7 +288,7 @@ if (root) createRoot(root).render(h(App))
     <meta charset="utf-8" />
     <style>
       :root { ${vars} font-family: system-ui, -apple-system, sans-serif; }
-      body { margin: 0; background: var(--dsw-alias-bg-l2); color: var(--dsw-alias-label-primary); }
+      body { margin: 0; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
     </style>
   </head>
   <body>

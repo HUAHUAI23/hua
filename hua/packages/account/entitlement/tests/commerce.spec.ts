@@ -128,6 +128,14 @@ describe('FakeEntitlements commerce and pricing contract', () => {
       expectedAmountMinor: '1000',
       methodId: 'alipay',
     }, signal)
+    expect(topUp.product).toEqual({ kind: 'credit_top_up', credits: '50000' })
+    // Changing the catalog later does not alter the snapshot returned with an existing order.
+    fake.setPlans([{
+      kind: 'credit_top_up', productId: 'credits-50k', version: '2', priceMinor: '1000', currency: 'CNY',
+      methodIds: ['alipay'], credits: '80000',
+    }])
+    expect((await fake.orders({ orderId: topUp.orderId }, signal)).items[0]?.product)
+      .toEqual({ kind: 'credit_top_up', credits: '50000' })
 
     const cancelKey = uuidv7(now + 1)
     const cancelled = await fake.order({

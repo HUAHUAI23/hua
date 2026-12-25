@@ -66,7 +66,7 @@
   gap: 2px;
   padding: 2px;
   border-radius: 8px;
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
   border: 1px solid var(--dsw-alias-border-l3);
 }
 
@@ -112,7 +112,7 @@
   padding: 0 10px;
   border-radius: 8px;
   border: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-primary);
   font-size: 13px;
 }
@@ -151,7 +151,7 @@
 .secondaryButton,
 .methodChipButton {
   border: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-primary);
 }
 
@@ -168,7 +168,7 @@
   width: 32px;
   padding: 0;
   border: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-secondary);
 }
 
@@ -203,7 +203,7 @@
   padding: 2px 8px;
   border-radius: 999px;
   border: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;
 }
@@ -216,7 +216,7 @@
   padding: 24px;
   border-radius: 12px;
   border: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-l1);
+  background: var(--dsw-alias-bg-layer-1);
 }
 
 .stateTitle {
@@ -252,7 +252,7 @@
   overflow: hidden;
   border-radius: 10px;
   border: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-l1);
+  background: var(--dsw-alias-bg-layer-1);
 }
 
 .scriptCardButton {
@@ -313,7 +313,7 @@
   position: relative;
   height: 144px;
   overflow: hidden;
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
 }
 
 .bookSpread {
@@ -453,7 +453,7 @@
   padding: 16px;
   border-radius: 10px;
   border: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-l1);
+  background: var(--dsw-alias-bg-layer-1);
 }
 
 .methodList {
@@ -613,7 +613,7 @@
 }
 
 .stageBack.stageBack:hover {
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-primary);
 }
 
@@ -652,7 +652,7 @@
   padding: 14px;
   border-radius: 10px;
   border: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-l1);
+  background: var(--dsw-alias-bg-layer-1);
   min-height: 160px;
 }
 
@@ -712,7 +712,7 @@
   padding: 8px 10px;
   border-radius: 8px;
   border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
 }
 
 .conversationPane {
@@ -721,7 +721,7 @@
   min-width: 0;
   min-height: 0;
   border-left: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-l1);
+  background: var(--dsw-alias-bg-layer-1);
 }
 
 .conversationHeader {
@@ -827,7 +827,7 @@
   padding: 12px;
   border-radius: 8px;
   border: 1px dashed var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-l1);
+  background: var(--dsw-alias-bg-layer-1);
 }
 
 .emptyInlineTitle {
@@ -848,7 +848,7 @@
   padding: 8px 10px;
   border-radius: 8px;
   border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-primary);
   font-size: 12px;
 }
@@ -909,7 +909,7 @@
   padding: 0 10px;
   border-radius: 8px;
   border: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-primary);
   font-size: 13px;
   cursor: pointer;
@@ -945,7 +945,7 @@
   padding: 0 10px;
   border: none;
   border-bottom: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-l1);
+  background: var(--dsw-alias-bg-layer-1);
   color: var(--dsw-alias-label-primary);
   font-size: 13px;
 }
@@ -963,7 +963,7 @@
 }
 
 .pickerOptionSelected {
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
 }
 
 .pickerOptionButton {
@@ -1085,7 +1085,7 @@
   border: 1px solid var(--dsw-alias-border-l3);
   border-radius: 7px;
   color: var(--dsw-alias-label-primary);
-  background: var(--dsw-alias-bg-l2);
+  background: var(--dsw-alias-bg-layer-2);
 }
 
 .editor textarea { resize: vertical; }
@@ -1093,7 +1093,7 @@
 .editor button:disabled { opacity: 0.5; cursor: default; }
 .editor fieldset button:enabled:hover { border-color: currentColor; }
 .editor [data-checked="true"] :is(input:invalid, textarea:invalid, [aria-invalid="true"]) {
-  border-color: var(--dsw-alias-label-danger, #c44536);
+  border-color: var(--dsw-alias-state-error-primary);
 }
 
 .compose {

@@ -1,0 +1,287 @@
+// @vitest-environment node
+import { existsSync, mkdirSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { resolve } from 'node:path'
+import { createServer, type Plugin } from 'vite'
+import tsconfigPaths from 'vite-tsconfig-paths'
+import { describe, expect, it } from 'vitest'
+
+interface BrowserPage {
+  on?(event: 'pageerror' | 'console', listener: (arg: unknown) => void): void
+  goto(url: string, options?: { waitUntil?: string }): Promise<unknown>
+  waitForSelector(selector: string, options?: { timeout?: number }): Promise<unknown>
+  screenshot(options: { path: string; fullPage?: boolean }): Promise<Buffer>
+  evaluate<R, A = void>(fn: (arg: A) => R, arg?: A): Promise<R>
+  close?(): Promise<void>
+}
+
+interface BrowserInstance {
+  newPage(options?: { viewport?: { width: number; height: number } }): Promise<BrowserPage>
+  close(): Promise<void>
+}
+
+interface ChromiumLauncher {
+  executablePath(): string
+  launch(options?: { headless?: boolean }): Promise<BrowserInstance>
+}
+
+function loadChromium(): ChromiumLauncher | null {
+  const repoRoot = process.cwd()
+  const candidates = [
+    resolve(repoRoot, 'hua/benchmarks/canvas-render/package.json'),
+    resolve(repoRoot, 'hua/e2e/package.json'),
+    resolve(repoRoot, 'apps/web/package.json'),
+    resolve(repoRoot, 'package.json'),
+  ]
+  for (const anchor of candidates) {
+    if (!existsSync(anchor)) continue
+    const req = createRequire(anchor)
+    for (const pkg of ['playwright-core', 'playwright']) {
+      try {
+        const mod = req(pkg) as { chromium?: ChromiumLauncher }
+        if (mod.chromium && existsSync(mod.chromium.executablePath())) {
+          return mod.chromium
+        }
+      } catch (_error) {
+        // Try the next workspace resolver when playwright is not installed at this anchor.
+      }
+    }
+  }
+  return null
+}
+
+const VIRTUAL_ENTRY_ID = '/@hua-ui-assets-theme-fixture.tsx'
+const RESOLVED_VIRTUAL_ENTRY_ID = '\0hua-ui-assets-theme-fixture.tsx'
+
+function fixturePlugin(repoRoot: string): Plugin {
+  const boardPath = resolve(repoRoot, 'hua/packages/client/ui-assets/src/client/StoryAssetsBoard.tsx')
+  const queriesPath = resolve(repoRoot, 'hua/packages/client/ui-assets/src/client/queries.ts')
+  const localesPath = resolve(repoRoot, 'hua/packages/client/ui-assets/src/client/locales.ts')
+  const themeCssPath = resolve(repoRoot, 'packages/client/ui-theme/src/styles/design-platform.css')
+  const baseCssPath = resolve(repoRoot, 'packages/client/ui-theme/src/styles/base.css')
+  const entrySource = `
+import React from 'react'
+import { createRoot } from 'react-dom/client'
+import { newCanvasId, uuidv7 } from '@hua/ids'
+import ${JSON.stringify(themeCssPath)}
+import ${JSON.stringify(baseCssPath)}
+import { StoryAssetsBoard } from ${JSON.stringify(boardPath)}
+import { createStoryAssetsQueryClient } from ${JSON.stringify(queriesPath)}
+import { zh } from ${JSON.stringify(localesPath)}
+
+const params = new URLSearchParams(window.location.search)
+const theme = params.get('theme') === 'dark' ? 'dark' : 'light'
+if (theme === 'dark') {
+  document.body.setAttribute('data-ds-dark-theme', '')
+} else {
+  document.body.removeAttribute('data-ds-dark-theme')
+}
+
+const t = (key, values) => {
+  let text = zh[key] ?? key
+  if (values) {
+    for (const [k, v] of Object.entries(values)) {
+      text = text.replace(new RegExp('\\\\{' + k + '\\\\}', 'g'), String(v))
+    }
+  }
+  return text
+}
+
+const canvasId = newCanvasId()
+const scope = { kind: 'canvas', id: canvasId }
+const assetId1 = uuidv7()
+const assetId2 = uuidv7()
+const assetId3 = uuidv7()
+const now = Date.UTC(2026, 11, 22, 12, 0, 0)
+
+const assets = [
+  {
+    id: assetId1,
+    scope,
+    type: 'character',
+    refKey: 'char_lin-wan',
+    name: '林晚',
+    description: '女侦探，常穿浅灰风衣，冷静克制。',
+    tags: ['主角', '雨夜'],
+    origin: { author: 'person' },
+    variantCount: 2,
+    imageCount: 0,
+    createdAt: now,
+    updatedAt: now,
+  },
+  {
+    id: assetId2,
+    scope,
+    type: 'scene',
+    refKey: 'scene_old-harbor',
+    name: '旧港码头',
+    description: '雾气弥漫的深夜货运码头，霓虹倒影。',
+    tags: ['外景', '夜景'],
+    origin: { author: 'person' },
+    variantCount: 1,
+    imageCount: 0,
+    createdAt: now,
+    updatedAt: now,
+  },
+  {
+    id: assetId3,
+    scope,
+    type: 'prop',
+    refKey: 'prop_brass-key',
+    name: '黄铜钥匙',
+    description: '刻有旧港编号 7 的复古钥匙。',
+    tags: ['关键线索'],
+    origin: { author: 'person' },
+    variantCount: 1,
+    imageCount: 0,
+    createdAt: now,
+    updatedAt: now,
+  },
+]
+
+const actions = {
+  listCanvases: async () => [{ id: canvasId, title: '主画布 · 第一集', createdAt: now, updatedAt: now }],
+  listAssets: async (_scope, filter) => {
+    if (filter?.type) return assets.filter(item => item.type === filter.type)
+    return assets
+  },
+  listReservedRefs: async () => [],
+  getAsset: async (id) => {
+    const asset = assets.find(item => item.id === id) ?? assets[0]
+    return {
+      ...asset,
+      variants: [
+        {
+          id: uuidv7(),
+          assetId: asset.id,
+          name: '默认造型',
+          refKey: asset.refKey,
+          description: asset.description,
+          isDefault: true,
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+      images: [],
+    }
+  },
+  upsertAsset: async () => { throw new Error('unused') },
+  deleteAsset: async () => undefined,
+}
+
+function App() {
+  return React.createElement(
+    'div',
+    { style: { width: '100vw', height: '100vh' } },
+    React.createElement(StoryAssetsBoard, {
+      actions,
+      queryClient: createStoryAssetsQueryClient(),
+      scope,
+      canvasId,
+      initialSelectedAssetId: assetId1,
+      t,
+    }),
+  )
+}
+
+createRoot(document.getElementById('root')).render(React.createElement(App))
+`
+
+  return {
+    name: 'hua-ui-assets-theme-browser-fixture',
+    resolveId(id) {
+      if (id === VIRTUAL_ENTRY_ID) return RESOLVED_VIRTUAL_ENTRY_ID
+      return undefined
+    },
+    load(id) {
+      if (id === RESOLVED_VIRTUAL_ENTRY_ID) return entrySource
+      return undefined
+    },
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        if (req.url?.startsWith('/?') || req.url === '/' || req.url === '/index.html') {
+          const rawHtml = `<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      html, body { margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+      body { background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="${VIRTUAL_ENTRY_ID}"></script>
+  </body>
+</html>`
+          void server.transformIndexHtml(req.url, rawHtml).then(html => {
+            res.setHeader('Content-Type', 'text/html; charset=utf-8')
+            res.end(html)
+          }, next)
+          return
+        }
+        next()
+      })
+    },
+  }
+}
+
+describe('StoryAssetsBoard real theme browser acceptance', () => {
+  it.skipIf(!loadChromium())('renders assets board and detail panel cleanly under real light and dark themes', async () => {
+    const chromium = loadChromium()!
+    const repoRoot = process.cwd()
+    const pkgRoot = resolve(repoRoot, 'hua/packages/client/ui-assets')
+    const server = await createServer({
+      root: pkgRoot,
+      configFile: false,
+      logLevel: 'silent',
+      server: { host: '127.0.0.1', port: 0, strictPort: false, fs: { allow: [repoRoot] } },
+      plugins: [
+        tsconfigPaths({ projects: [resolve(repoRoot, 'tsconfig.base.json')] }),
+        fixturePlugin(repoRoot),
+      ],
+    })
+    await server.listen()
+    const address = server.httpServer?.address()
+    if (!address || typeof address === 'string') {
+      await server.close()
+      throw new Error('Failed to resolve fixture server port')
+    }
+
+    const browser = await chromium.launch({ headless: true })
+    const screenshotDir = resolve(pkgRoot, 'tests/__screenshots__')
+    if (process.env.CAPTURE_SCREENSHOTS === '1') {
+      mkdirSync(screenshotDir, { recursive: true })
+    }
+
+    try {
+      const bgByTheme: Record<string, string> = {}
+      for (const theme of ['light', 'dark'] as const) {
+        const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+        const pageErrors: string[] = []
+        page.on?.('pageerror', error => { pageErrors.push(String(error)) })
+        await page.goto(`http://127.0.0.1:${address.port}/?theme=${theme}`, { waitUntil: 'networkidle' })
+        await page.waitForSelector('text=林晚', { timeout: 10_000 })
+
+        const info = await page.evaluate(() => ({
+          bodyBg: getComputedStyle(document.body).backgroundColor,
+          bodyFg: getComputedStyle(document.body).color,
+        }))
+        expect(pageErrors, `${theme} page errors`).toEqual([])
+        bgByTheme[theme] = info.bodyBg
+
+        if (process.env.CAPTURE_SCREENSHOTS === '1') {
+          await page.screenshot({
+            path: resolve(screenshotDir, `assets-theme-${theme}.png`),
+            fullPage: false,
+          })
+        }
+        await page.close?.()
+      }
+      expect(bgByTheme.light).not.toBe(bgByTheme.dark)
+    } finally {
+      await browser.close()
+      await server.close()
+    }
+  }, 30_000)
+})
