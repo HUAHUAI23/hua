@@ -1,9 +1,15 @@
-import { verify } from 'node:crypto'
+import { randomBytes, verify } from 'node:crypto'
 import { expect, it } from 'bun:test'
 import { uuidv7 } from '@hua/ids'
 import { sql } from 'drizzle-orm'
 import { createApiApp } from '../src/app.ts'
 import { latestCatalog } from '../src/catalog/latest.ts'
+import { promptResolver, publicPrompts, storeAdvancedPrompt } from '../src/catalog/prompts.ts'
+import { accounts, users } from '../src/db/schema.ts'
+import { grantMembershipPeriod } from '../src/growth/periods.ts'
+import { SigningKeys } from '../src/growth/signing-keys.ts'
+import { SecretBox } from '../src/payments/secret-box.ts'
+import { publishGrowthProducts } from './growth-fixture.ts'
 import { CatalogReleases } from '../src/catalog/releases.ts'
 import { platformSchemas, type CatalogManifest } from '../src/contracts/platform.ts'
 import type { CloudDatabase } from '../src/db/client.ts'
@@ -215,3 +221,83 @@ it('reports an unreadable store as retryable and rejects an insecure public addr
   }
   expect(create('http://localhost:9000/releases')).not.toThrow()
 })
+
+const basic = { kind: 'basic', pack_key: 'scene', version: '1', body: 'public' }
+const privatePack = { packKey: 'studio', version: 2n, requiredFeature: 'video', body: 'restricted-text' }
+const box = () => new SecretBox('v1', new Map([['v1', randomBytes(32)]]))
+
+it('accepts only explicit basic packs and emits only the validated fields', () => {
+  for (const packs of [[basic, basic], [{ ...basic, version: '0' }], [{ ...basic, kind: 'advanced' }],
+    [{ ...basic, extra: privatePack.body }], [{ body: privatePack.body }]]) {
+    expect(() => publicPrompts({ packs })).toThrow('HUA_API_BAD_REQUEST')
+  }
+  const duplicate = JSON.parse('{"packs":[{"body":"restricted-text","kind":"basic","pack_key":"scene","version":"1","body":"public"}]}')
+  expect(publicPrompts(duplicate).bytes.toString()).toBe(JSON.stringify({ packs: [basic] }))
+})
+
+it.skipIf(!hasPostgres)('keeps advanced bodies out of uploads, responses, manifests, events and audits', () => withDatabase(async db => {
+  const { storage, publish, latest } = await setup(db)
+  await storeAdvancedPrompt(db, box(), privatePack)
+  const send = async (key: string, packs: object[]) => {
+    storage.staged.set('prompts/first', Buffer.from(JSON.stringify({ packs })))
+    return publish(key, 'prompts')
+  }
+  const restricted = { kind: 'advanced', pack_key: 'studio', version: '2', body: privatePack.body }
+  const mixed = await send('mixed', [basic, restricted])
+  const collision = await send('collision', [{ ...restricted, kind: 'basic' }])
+  expect(mixed.status).toBe(400)
+  expect(collision.status).toBe(409)
+  expect(storage.uploads).toBe(0)
+  expect((await send('publish', [basic])).status).toBe(200)
+  expect((await send('rollback', [basic])).status).toBe(200)
+  expect((await send('overwrite', [{ ...basic, body: 'changed' }])).status).toBe(409)
+  expect([...storage.released.values()].map(bytes => Buffer.from(bytes).toString())).toEqual([JSON.stringify({ packs: [basic] })])
+  const records = [
+    await mixed.text(), await collision.text(), await latest('0', ['prompts']),
+    await db.execute(sql`SELECT * FROM ops.admin_audit_events`),
+    await db.execute(sql`SELECT * FROM ops.domain_events`),
+  ]
+  expect(JSON.stringify(records)).not.toContain(privatePack.body)
+}))
+
+it.skipIf(!hasPostgres)('resolves only the requested version with live benefits and authenticated ciphertext', () => withDatabase(async db => {
+  await upgrade(db)
+  const secrets = box()
+  const { membership } = await publishGrowthProducts(db)
+  const owner = uuidv7()
+  await db.insert(users).values({ id: owner, email: owner + '@example.test', displayName: 'Subscriber' })
+  await db.insert(accounts).values({ id: owner, ownerUserId: owner })
+  await storeAdvancedPrompt(db, secrets, privatePack)
+  await expect(storeAdvancedPrompt(db, secrets, privatePack)).rejects.toThrow('HUA_ADMIN_VERSION_CONFLICT')
+  const resolver = promptResolver(db, secrets)
+  const read = (version = 2n) => resolver.resolvePrompt(owner, privatePack.packKey, version)
+  await expect(read()).rejects.toThrow('HUA_ENTITLEMENT_REQUIRED')
+  await db.transaction(tx => grantMembershipPeriod(tx, {
+    accountId: owner, product: membership, source: { kind: 'order', orderId: uuidv7() },
+  }))
+  await expect(read()).resolves.toBe(privatePack.body)
+  await expect(read(1n)).rejects.toThrow('HUA_ENTITLEMENT_REQUIRED')
+  await db.execute(sql`UPDATE identity.accounts SET status = 'disabled'`)
+  await expect(read()).rejects.toThrow('HUA_ENTITLEMENT_REQUIRED')
+  await db.execute(sql`UPDATE identity.accounts SET status = 'active'`)
+  const [row] = await db.execute<{ body_encrypted: Buffer }>(sql`SELECT body_encrypted FROM catalog.prompt_pack_versions`)
+  expect(Buffer.from(row!.body_encrypted).includes(privatePack.body)).toBe(false)
+  await db.execute(sql`UPDATE catalog.prompt_pack_versions SET version = 3`)
+  await expect(read(3n)).rejects.toThrow('HUA_CATALOG_UNAVAILABLE')
+  await db.execute(sql`UPDATE growth.membership_periods SET starts_at = now() - interval '1 month', ends_at = now()`)
+  await expect(read(3n)).rejects.toThrow('HUA_ENTITLEMENT_REQUIRED')
+}))
+
+it.skipIf(!hasPostgres)('refuses the entitlement signing key even under another catalog kid', () => withDatabase(async db => {
+  const { signer, publish, latest } = await setup(db)
+  const keys = new SigningKeys(box())
+  const { kid } = await keys.stage(db)
+  await keys.activate(db, kid)
+  signer.key = { kid: 'alias', privateKey: (await keys.current(db)).privateKey }
+  expect((await publish('alias')).status).toBe(503)
+  signer.key = { ...await sampleKey(), kid }
+  expect((await publish('collision')).status).toBe(503)
+  expect(await latest('0')).toEqual([])
+  signer.key = await sampleKey()
+  expect((await publish('independent')).status).toBe(200)
+}))

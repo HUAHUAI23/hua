@@ -46,6 +46,13 @@ function publicJwk(kid: string, x: string): PublicSigningKey {
   return { kty: 'OKP', crv: 'Ed25519', alg: 'EdDSA', use: 'sig', kid, x }
 }
 
+/** All registered verification keys, including staged and retired keys, for signing key separation. */
+export async function entitlementPublicKeys(db: Executor): Promise<PublicSigningKey[]> {
+  const rows = await db.execute<{ kid: string; public_key: string }>(sql`
+    SELECT kid, public_key FROM growth.entitlement_signing_keys`)
+  return rows.map(row => publicJwk(row.kid, row.public_key))
+}
+
 /** A sealed key opens only for the kid and public key it was stored with. */
 function context(kid: string, publicKey: string) {
   return JSON.stringify(['growth.entitlement-signing-key.v1', kid, publicKey])

@@ -3,10 +3,12 @@ import { uuidv7 } from '@hua/ids'
 import { sql } from 'drizzle-orm'
 import type { z } from 'zod'
 import type { CatalogManifest, ClientRelease, platformSchemas } from '../contracts/platform.ts'
+import { entitlementPublicKeys } from '../growth/signing-keys.ts'
 import type { AdminOperations } from '../ops/admin.ts'
 import { OpsError, type OpsTransaction } from '../ops/commands.ts'
 import { enqueueEvent } from '../ops/events.ts'
 import { toManifest, type ClientReleaseRow, type ReleaseRow } from './latest.ts'
+import { publicPrompts } from './prompts.ts'
 import type { CatalogStorage } from './storage.ts'
 
 /** The desktop client refuses larger artifacts by default. */
@@ -33,13 +35,12 @@ function unavailable(cause: unknown) {
 }
 
 /** Accept exactly what the client accepts: strict UTF-8 JSON without a byte order mark. */
-function isPublishable(bytes: Uint8Array) {
+function parseArtifact(bytes: Uint8Array): unknown {
   try {
-    JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes))
-    return true
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes))
   } catch {
     // The parser quotes its input. Report only that the artifact is invalid.
-    return false
+    throw new OpsError('HUA_API_BAD_REQUEST', 'artifact_ref')
   }
 }
 
@@ -61,27 +62,34 @@ export class CatalogReleases {
     this.#baseUrl = url.href.replace(/\/+$/, '')
   }
 
-  async #store({ kind, artifact_ref }: PublishInput | { kind: 'client'; artifact_ref: string }) {
+  async #prepare({ kind, artifact_ref }: PublishInput | { kind: 'client'; artifact_ref: string }) {
     const client = kind === 'client'
     const limit = client ? this.#options.maxClientBytes ?? 512 * 1024 * 1024 : maxArtifactBytes
     const { storage } = this.#options
     if (!artifactName.test(artifact_ref)) throw new OpsError('HUA_API_BAD_REQUEST', 'artifact_ref')
-    let bytes: Uint8Array | undefined
+    let staged: Uint8Array | undefined
     try {
-      bytes = await storage.readStaged(kind, artifact_ref, limit + 1)
+      staged = await storage.readStaged(kind, artifact_ref, limit + 1)
     } catch (error) {
       throw unavailable(error)
     }
-    if (!bytes?.length || bytes.length > limit || (!client && !isPublishable(bytes))) throw new OpsError('HUA_API_BAD_REQUEST', 'artifact_ref')
+    if (!staged?.length || staged.length > limit) throw new OpsError('HUA_API_BAD_REQUEST', 'artifact_ref')
+    const value = client ? undefined : parseArtifact(staged)
+    const prompts = kind === 'prompts' ? publicPrompts(value) : undefined
+    const bytes = prompts?.bytes ?? staged
+    if (bytes.length > limit) throw new OpsError('HUA_API_BAD_REQUEST', 'artifact_ref')
     const sha256 = createHash('sha256').update(bytes).digest('hex')
     // The name is the content, so retries and rollbacks never change a published object.
     const objectKey = client ? `client/${sha256}` : `catalog/${kind}/${sha256}.json`
-    try {
-      await storage.publish(objectKey, bytes)
-    } catch (error) {
-      throw unavailable(error)
+    async function upload() {
+      try {
+        await storage.publish(objectKey, bytes)
+      } catch (error) {
+        throw unavailable(error)
+      }
     }
-    return { objectKey, sha256, length: String(bytes.length) }
+    if (!prompts) await upload()
+    return { objectKey, sha256, length: String(bytes.length), prompts, upload }
   }
 
   async #sign(tx: OpsTransaction, fields: Omit<CatalogManifest, 'kid' | 'signature'> | Omit<ClientRelease, 'kid' | 'signature'>) {
@@ -89,6 +97,13 @@ export class CatalogReleases {
       const { kid, privateKey } = await this.#options.signingKey(tx)
       const manifest = JSON.stringify({ ...fields, kid })
       const signature = await crypto.subtle.sign('Ed25519', privateKey, Buffer.from(manifest))
+      // Also reject a reused entitlement key registered under a different kid.
+      for (const key of await entitlementPublicKeys(tx)) {
+        const publicKey = await crypto.subtle.importKey('raw', Buffer.from(key.x, 'base64url'), 'Ed25519', false, ['verify'])
+        if (kid === key.kid || await crypto.subtle.verify('Ed25519', publicKey, signature, Buffer.from(manifest))) {
+          throw new Error('Catalog signing key must be independent')
+        }
+      }
       return { manifest, signature: Buffer.from(signature).toString('base64url') }
     } catch (error) {
       throw unavailable(error)
@@ -98,7 +113,7 @@ export class CatalogReleases {
   /** Mount as `publishClient` on the private admin app. */
   readonly publishClient: AdminOperations['publishClient'] = {
     prepare: async ({ artifact_ref, ...policy }) => {
-      const { objectKey, sha256, length } = await this.#store({ kind: 'client', artifact_ref })
+      const { objectKey, sha256, length } = await this.#prepare({ kind: 'client', artifact_ref })
       return async tx => {
         // Allocate publication order only after the preceding writer has committed.
         await tx.execute(sql`LOCK TABLE catalog.client_releases IN SHARE ROW EXCLUSIVE MODE`)
@@ -126,8 +141,13 @@ export class CatalogReleases {
   /** Mount as `publishCatalog` on the private admin app. */
   readonly publish: AdminOperations['publishCatalog'] = {
     prepare: async input => {
-      const { objectKey, sha256, length } = await this.#store(input)
+      const { objectKey, sha256, length, prompts, upload } = await this.#prepare(input)
       return async tx => {
+        // Reject collisions with private versions before sending any bytes to the release bucket.
+        if (prompts) {
+          await prompts.record(tx)
+          await upload()
+        }
         // Held until commit, so release numbers become visible in order and a client cursor never skips one.
         await tx.execute(sql`LOCK TABLE catalog.catalog_releases IN SHARE ROW EXCLUSIVE MODE`)
         const [next] = await tx.execute<{ version: string }>(sql`
