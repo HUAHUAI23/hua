@@ -5,6 +5,7 @@ import { resolve } from 'node:path'
 import { createServer, type Plugin } from 'vite'
 import tsconfigPaths from 'vite-tsconfig-paths'
 import { describe, expect, it } from 'vitest'
+import { browserFixture } from './browser-fixture.ts'
 
 interface BrowserPage {
   on?(event: 'pageerror' | 'console', listener: (arg: unknown) => void): void
@@ -364,7 +365,7 @@ describe('canvas node @ reference browser flow', () => {
       root: pkgRoot,
       configFile: false,
       logLevel: 'silent',
-      plugins: [tsconfigPaths({ projects: [resolve(repoRoot, 'tsconfig.base.json')] }), fixturePlugin(repoRoot)],
+      plugins: [browserFixture('node-reference'), tsconfigPaths({ projects: [resolve(repoRoot, 'tsconfig.base.json')] }), fixturePlugin(repoRoot)],
       server: { host: '127.0.0.1', port: 0, strictPort: false, fs: { allow: [repoRoot] } },
     })
     await server.listen()

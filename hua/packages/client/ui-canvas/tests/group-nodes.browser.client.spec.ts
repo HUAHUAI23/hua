@@ -5,6 +5,7 @@ import { resolve } from 'node:path'
 import { createServer, type Plugin } from 'vite'
 import tsconfigPaths from 'vite-tsconfig-paths'
 import { describe, expect, it } from 'vitest'
+import { browserFixture } from './browser-fixture.ts'
 
 interface BrowserMouse {
   move(x: number, y: number, options?: { steps?: number }): Promise<void>
@@ -322,7 +323,7 @@ describe('canvas flow_group and node_group browser flow', () => {
       root: pkgRoot,
       configFile: false,
       logLevel: 'silent',
-      plugins: [tsconfigPaths({ projects: [resolve(repoRoot, 'tsconfig.base.json')] }), fixturePlugin(repoRoot)],
+      plugins: [browserFixture('group-nodes'), tsconfigPaths({ projects: [resolve(repoRoot, 'tsconfig.base.json')] }), fixturePlugin(repoRoot)],
       server: { host: '127.0.0.1', port: 0, strictPort: false, fs: { allow: [repoRoot] } },
     })
     await server.listen()
@@ -383,7 +384,7 @@ describe('canvas flow_group and node_group browser flow', () => {
       root: pkgRoot,
       configFile: false,
       logLevel: 'silent',
-      plugins: [tsconfigPaths({ projects: [resolve(repoRoot, 'tsconfig.base.json')] }), fixturePlugin(repoRoot)],
+      plugins: [browserFixture('group-nodes'), tsconfigPaths({ projects: [resolve(repoRoot, 'tsconfig.base.json')] }), fixturePlugin(repoRoot)],
       server: { host: '127.0.0.1', port: 0, strictPort: false, fs: { allow: [repoRoot] } },
     })
     await server.listen()
@@ -582,7 +583,7 @@ describe('canvas flow_group and node_group browser flow', () => {
       root: pkgRoot,
       configFile: false,
       logLevel: 'silent',
-      plugins: [tsconfigPaths({ projects: [resolve(repoRoot, 'tsconfig.base.json')] }), fixturePlugin(repoRoot)],
+      plugins: [browserFixture('group-nodes'), tsconfigPaths({ projects: [resolve(repoRoot, 'tsconfig.base.json')] }), fixturePlugin(repoRoot)],
       server: { host: '127.0.0.1', port: 0, strictPort: false, fs: { allow: [repoRoot] } },
     })
     await server.listen()

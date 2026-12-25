@@ -227,7 +227,8 @@ test('画布编辑页左侧对话、右侧画布：导航收成图标栏，宽�
     expect(conversationBox.width / editorBox.width).toBeLessThan(0.36)
     await expect(page.getByRole('button', { name: /^(New node|新建节点)$/ })).toBeInViewport({ ratio: 1 })
     await expect(page.getByRole('button', { name: /^(Node preview|节点预览)$/ })).toBeInViewport({ ratio: 1 })
-    await expect(page.getByRole('button', { name: /^(Add text|添加文本)$/ })).toBeInViewport({ ratio: 1 })
+    // Nodes are added from the canvas; the top bar has no text entry.
+    await expect(page.getByRole('button', { name: /^(Add text|添加文本)$/ })).toHaveCount(0)
     await page.screenshot({ path: test.info().outputPath('layout-1440.png') })
 
     // Pan the empty canvas so the flow origin, where the Agent places its node, lies above and left of the view.
@@ -380,7 +381,7 @@ test('全选后删除两个节点，撤销恢复节点与连线，重做再次�
     }
     await expect(nodes).toHaveCount(2)
     const source = nodes.first().locator('[data-handle-id="output"]')
-    const target = nodes.last().locator('[data-handle-id="reference"]')
+    const target = nodes.last().locator('[data-handle-id="input"]')
     await pane.click({ position: { x: 32, y: 100 } })
     // The port label moves on hover. Use click-to-connect to set up the reference.
     await source.dispatchEvent('click')
@@ -477,14 +478,15 @@ test('拖入 PNG、MP4 并下载原件，粘贴音频后可撤销', async () => 
 })
 
 for (const kind of ['image_generation', 'video_generation']) {
-  test(`生图自连热区与相邻槽位命中 ${kind}`, async () => {
+  test(`节点只有一个输入点，拖回自身时提示不可连接 ${kind}`, async () => {
     await withApp(async ({ openCanvas, page }) => {
       await openCanvas()
       await page.getByRole('button', { name: /New node|新建节点/ }).click()
       await page.locator(`[data-node-kind="${kind}"]`).click()
       await page.locator('.react-flow__pane').click({ position: { x: 24, y: 100 } })
       const inputs = page.locator('[data-side="target"]')
-      expect(await inputs.count()).toBeGreaterThanOrEqual(kind === 'video_generation' ? 2 : 1)
+      await expect(inputs).toHaveCount(1)
+      await expect(page.locator('[data-side="source"]')).toHaveCount(1)
       await page.locator('[data-handle-id="output"]').hover()
       await page.mouse.down()
       for (const input of await inputs.all()) {
@@ -1185,6 +1187,7 @@ test('停靠面板保存提示词与参考图，切换选区后提交视频生�
     const prompt = '海风吹过礁石，镜头缓慢推近灯塔，海面浮现第一缕晨光。'
     await dock.getByLabel(/^(Prompt|提示词)$/).fill(prompt)
     const references = dock.locator('[data-slot="referenceImages"]')
+    await dock.locator('[data-video-mode="references"]').click()
     await references.click()
     const slot = dock.locator('[data-media-slot="referenceImages"]')
     const image = slot.locator('img')
@@ -1339,6 +1342,7 @@ test('模型工具条切换生图和视频模型时保留兼容字段并修正�
     await page.keyboard.press('Escape')
     await duration.selectOption('6')
     const audioTab = dock.locator('[data-slot="referenceAudios"]')
+    await dock.locator('[data-video-mode="references"]').click()
     await audioTab.click()
     const audio = dock.locator('[data-media-slot="referenceAudios"]')
     const wav = execFileSync(join(process.env.HUA_FFMPEG_ROOT || '/usr', 'bin', 'ffmpeg'),
@@ -1388,7 +1392,7 @@ test('模型工具条切换生图和视频模型时保留兼容字段并修正�
     await frame.click()
     await dock.getByRole('button', { name: '16:9', exact: true }).click()
     await page.keyboard.press('Escape')
-    await dock.locator('[data-slot="firstFrame"]').click()
+    await dock.locator('[data-video-mode="frames"]').click()
     const first = dock.locator('[data-media-slot="firstFrame"]')
     await first.locator('input[type=file]').setInputFiles({
       name: 'first.png', mimeType: 'image/png', buffer: Buffer.from(MOCK_PNG_BASE64.scene, 'base64'),

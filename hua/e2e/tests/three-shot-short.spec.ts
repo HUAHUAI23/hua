@@ -268,7 +268,7 @@ test.describe('「三镜头短片」M2 主流程端到端自动化（不登录�
         await expect(originalItem).toHaveAttribute('data-effective', 'true')
         await expect(originalItem).toHaveAttribute('data-selection-mode', 'manual')
         await expect(stale).toBeVisible()
-        await expect(stale).toHaveAttribute('title', /Upstream version updated|上游版本已更新/)
+        await expect(stale).toHaveAttribute('title', /镜头二视频 (has a new version|已?换了版本)/)
         await sendFollowUp(pageAfterRestart, THREE_SHOT_PROMPTS.verifyShot2Version)
         await expect(pageAfterRestart.getByText(
           expectedVersionReply(videoChain.shot2VideoId, originalKey),
