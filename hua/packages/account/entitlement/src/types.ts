@@ -1,4 +1,15 @@
-export type { MembershipAddonView, MembershipAndPlans, MembershipView, PlanView } from '@hua/contracts/cloud'
+import type { OrderView } from '@hua/contracts/cloud'
+
+export type {
+  MembershipAddonView, MembershipAndPlans, MembershipView, OrderIntent, OrderMethodId, OrderPage, OrderQuery, OrderView,
+  PaymentMethodId, PlanView, PricingMetric, TransactionPage, TransactionView, UsageQuery,
+} from '@hua/contracts/cloud'
+
+/** 界面可见的收款复核结果。二维码只有图形，不含支付链接原文。 */
+export interface OrderCheckoutView {
+  readonly order: OrderView
+  readonly qr: { readonly size: number; readonly path: string; readonly expiresAt: number } | null
+}
 
 /** 仅含脱敏金额字符串与同步时间戳的余额快照。 */
 export interface EntitlementBalance {
@@ -40,3 +51,32 @@ export const emptyEntitlements: EntitlementView = Object.freeze({
   state: 'empty', refreshing: false, offline: false, plan: null, features: Object.freeze([]),
   quotas: null, expiresAt: null, graceUntil: null, balance: null, balanceStale: true, error: null,
 })
+
+/** 订单当前对用户意味着什么。`unknown` 是本版本不认识的状态组合。 */
+export type OrderPhase = 'awaiting' | 'confirming' | 'granted' | 'failed' | 'cancelled' | 'closed' | 'unknown'
+
+/**
+ * 归纳订单、支付与发放三个状态。
+ * @param order - 脱敏订单视图。
+ * @returns `confirming` 表示等待渠道确认取消或等待发放，`failed` 表示已付款但发放失败。
+ */
+export function orderPhase(order: Pick<OrderView, 'status' | 'paymentStatus' | 'grantStatus'>): OrderPhase {
+  if (order.grantStatus !== 'pending') return order.grantStatus
+  switch (order.status) {
+    case 'cancelled': case 'closed': return order.status
+    case 'cancel_requested': case 'paid': return 'confirming'
+    case 'pending':
+      if (order.paymentStatus === 'unpaid') return 'awaiting'
+      return order.paymentStatus === 'paid' ? 'confirming' : 'unknown'
+    case 'unknown': return 'unknown'
+  }
+}
+
+/**
+ * 订单是否已有最终结果。
+ * @param order - 脱敏订单视图。
+ * @returns 为 true 时不再查单。
+ */
+export function isOrderSettled(order: Pick<OrderView, 'status' | 'paymentStatus' | 'grantStatus'>): boolean {
+  return ['granted', 'failed', 'cancelled', 'closed'].includes(orderPhase(order))
+}

@@ -4,6 +4,7 @@ import { openTestDatabase } from '@hua/db'
 import { newOrderId, uuidv7 } from '@hua/ids'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as entitlement from '../src/index.ts'
+import { EntitlementsRemoteController } from '../src/controller.ts'
 import { createFakeAccount, jsonResponse } from './account-fixture.ts'
 import { createCommerceServer, failure, ORDER_TTL_MS, QR_CONTENT, wirePlan } from './commerce-server.ts'
 import { iat, identity, keys } from './tokens.ts'
@@ -15,7 +16,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup()
 })
 
-async function setup(options: { orderPollIntervalMs?: number; orderPollTailMs?: number } = {}) {
+async function setup(options: { orderPollIntervalMs?: number; orderPollTailMs?: number; maxRetryBackoffMs?: number } = {}) {
   const { database, cleanup } = openTestDatabase()
   const ctx = new Context()
   ctx.provide('huaDb', database)
@@ -29,6 +30,7 @@ async function setup(options: { orderPollIntervalMs?: number; orderPollTailMs?: 
     keysFor: () => keys,
     now: () => clock.now,
     orderPollIntervalMs: options.orderPollIntervalMs ?? 5,
+    ...(options.maxRetryBackoffMs === undefined ? {} : { maxRetryBackoffMs: options.maxRetryBackoffMs }),
     ...(options.orderPollTailMs === undefined ? {} : { orderPollTailMs: options.orderPollTailMs }),
   })
   const billing: entitlement.CloudBillingChangedEvent[] = []
@@ -43,7 +45,7 @@ async function setup(options: { orderPollIntervalMs?: number; orderPollTailMs?: 
     cleanup()
   }
   cleanups.push(dispose)
-  return { clock, server, fake, service, database, billing, published, dispose }
+  return { ctx, clock, server, fake, service, database, billing, published, dispose }
 }
 
 /** 登录并等首次权益与余额刷新结束。 */
@@ -97,7 +99,12 @@ describe.each(contractSubjects)('order contract: %s', (_name, subject) => {
     expect((await service.orders({ orderId: newOrderId() }, signal)).items).toEqual([])
 
     const cancelled = await service.order({ kind: 'cancel', idempotencyKey: uuidv7(), orderId: created.orderId }, signal)
-    expect(cancelled).toMatchObject({ status: 'cancelled', checkoutAvailable: false })
+    expect(cancelled).toMatchObject({ status: 'cancel_requested', checkoutAvailable: false })
+    expect((await service.checkout(created.orderId, signal)).qr).toBeNull()
+
+    const stream = service.watchOrders(signal)[Symbol.asyncIterator]()
+    expect((await stream.next()).value).toEqual([cancelled])
+    await stream.return?.()
   })
 })
 
@@ -226,6 +233,84 @@ describe('CloudEntitlements orders', () => {
     await env.dispose()
     await advance(10_000)
     expect(env.server.count('getOrder')).toBe(reads + 1)
+  })
+
+  it.each(['cancelled', 'granted'] as const)('keeps asking after a cancellation until the order is %s', async outcome => {
+    const env = await signedIn({ orderPollIntervalMs: 1_000, orderPollTailMs: 1_000, maxRetryBackoffMs: 60_000 })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const advance = async (ms: number) => {
+      env.clock.now += ms
+      await vi.advanceTimersByTimeAsync(ms)
+      await new Promise(resolve => { setImmediate(resolve) })
+    }
+    const { orderId } = await env.service.order(createIntent(), signal)
+    const stream = env.service.watchOrders(signal)[Symbol.asyncIterator]()
+    expect((await stream.next()).value).toMatchObject([{ orderId, status: 'pending' }])
+    await env.service.order({ kind: 'cancel', idempotencyKey: uuidv7(), orderId }, signal)
+    expect((await stream.next()).value).toMatchObject([{ orderId, status: 'cancel_requested' }])
+
+    for (let second = 0; second < 10; second++) await advance(1_000)
+    expect(env.server.count('getOrder')).toBe(10)
+    // 远超未付款订单的查单时限后仍在查，只是放慢。
+    for (let minute = 0; minute < 60; minute++) await advance(60_000)
+    const reads = env.server.count('getOrder')
+    expect(reads).toBeGreaterThan(40)
+    expect(reads).toBeLessThan(100)
+
+    if (outcome === 'granted') env.server.grant(orderId)
+    else env.server.confirmCancel(orderId)
+    await advance(60_000)
+    expect((await stream.next()).value).toMatchObject([
+      outcome === 'granted' ? { orderId, status: 'paid', grantStatus: 'granted' } : { orderId, status: 'cancelled' },
+    ])
+    expect(env.billing).toHaveLength(outcome === 'granted' ? 1 : 0)
+    const settled = env.server.count('getOrder')
+    await advance(600_000)
+    expect(env.server.count('getOrder')).toBe(settled)
+    await stream.return?.()
+  })
+
+  it('resumes unconfirmed orders found in the list and leaves the others alone', async () => {
+    const env = await signedIn()
+    // 上次运行时下的单：一单已付款待发放，一单待付，一单使用不认识的支付方式。
+    const place = async () => (await env.server.respond({
+      name: 'createOrder', idempotencyKey: uuidv7(), body: { product_id: 'pro-monthly', product_version: '1', method_id: 'alipay' },
+    }).then(response => response.json()) as { order_id: string }).order_id
+    const [paid, unpaid, foreign] = [await place(), await place(), await place()]
+    Object.assign(env.server.orders.get(paid)!, { status: 'paid', payment_status: 'paid' })
+    Object.assign(env.server.orders.get(foreign)!, { method_id: 'unionpay' })
+
+    const page = await env.service.orders({}, signal)
+    expect(page.items.map(item => item.methodId)).toEqual(['unknown', 'alipay', 'alipay'])
+    await vi.waitFor(() => { expect(env.server.count('getOrder')).toBeGreaterThan(2) })
+    expect(env.server.calls.filter(op => op.name === 'getOrder' && op.orderId !== paid)).toEqual([])
+    env.server.grant(paid)
+    await vi.waitFor(() => { expect(env.billing).toEqual([{ operation: 'order', reference: paid, status: 'granted' }]) })
+    expect(env.server.orders.get(unpaid)?.status).toBe('pending')
+
+    const stream = env.service.watchOrders(signal)[Symbol.asyncIterator]()
+    expect((await stream.next()).value).toMatchObject([{ orderId: paid, grantStatus: 'granted' }])
+    env.fake.signOut()
+    expect((await stream.next()).value).toEqual([])
+    await stream.return?.()
+  })
+
+  it('gives the Client a drawable QR code without the payment link, and every page of plans', async () => {
+    const env = await signedIn()
+    const controller = new EntitlementsRemoteController(env.ctx, env.service)
+    const order = await controller.order(createIntent(), signal)
+    const checkout = await controller.checkout(order.orderId, signal)
+    expect(checkout.qr).toMatchObject({ expiresAt: env.clock.now + ORDER_TTL_MS })
+    expect(checkout.qr?.size).toBeGreaterThan(20)
+    expect(checkout.qr?.path).toMatch(/^(M\d+ \d+h1v1h-1z)+$/)
+    expect(JSON.stringify([order, checkout, await controller.orders({}, signal)])).not.toContain('weixin')
+
+    env.server.hooks.before = op => op.name === 'listPlans' && op.cursor === undefined
+      ? jsonResponse({ items: [{ ...wirePlan, product_id: 'first' }], next_cursor: 'more', renewable_product_ids: ['first'] })
+      : undefined
+    const offers = await controller.offers(signal)
+    expect(offers.items.map(item => item.productId)).toEqual(['first', 'pro-monthly'])
+    expect(offers).toMatchObject({ nextCursor: null, membership: { tier: 'pro' }, renewableProductIds: ['first'] })
   })
 
   it('serves public prices without sign-in and membership once signed in', async () => {

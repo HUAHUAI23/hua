@@ -33,6 +33,7 @@
     "@hua/account": "workspace:~",
     "@hua/contracts": "workspace:~",
     "jose": "6.2.3",
+    "uqr": "0.1.3",
     "zod": "4.6.6",
     "@hua/db": "workspace:~",
     "@hua/ids": "workspace:~"
