@@ -45,13 +45,13 @@ async function price(ctx: Context, snapshot: CanvasSnapshot, { id, data }: Canva
   const task = ctx.generation.validate(draft)
   if (task.kind !== kind) throw new FlowError('HUA_FLOW_INPUT_UNSUPPORTED')
   const estimate = await ctx.generation.quote(task, source, signal)
-  const spec = estimate.spec ?? ctx.generation.priceSpec(task)
+  const displaySpec = estimate.spec ?? ctx.generation.priceSpec(task)
   if (!Number.isFinite(estimate.amount) || estimate.amount < 0 || !estimate.currency.trim()) {
     throw new InputError('HUA_FLOW_ESTIMATE_INVALID', '无法确认节点费用，请检查模型报价。')
   }
   return {
     id, model: ctx.generation.spec(data.model).displayName, draft, params: task.params,
-    config: task.config, source, estimate, ...(spec && { spec }),
+    config: task.config, source, estimate, ...(displaySpec && { displaySpec }),
   }
 }
 
@@ -145,8 +145,8 @@ export function sameQuote(approved: Quote, current: Quote): boolean {
  */
 export function quoteSpec(quoted: Quote): Readonly<Record<string, string>> | undefined {
   const values = new Map<string, Set<string>>()
-  for (const { spec } of quoted.items) {
-    for (const [name, value] of Object.entries(spec ?? {})) values.set(name, (values.get(name) ?? new Set()).add(value))
+  for (const { displaySpec } of quoted.items) {
+    for (const [name, value] of Object.entries(displaySpec ?? {})) values.set(name, (values.get(name) ?? new Set()).add(value))
   }
   return values.size ? Object.fromEntries([...values].map(([name, options]) => [name, [...options].join('、')])) : undefined
 }

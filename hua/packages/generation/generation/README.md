@@ -24,7 +24,7 @@ GEN 提供图片、视频和音频生成的 Host 服务定义。它维护 `Model
 
 `ModelSpec.priceParams` 列出影响单价的提交参数，如 `resolution`。`priceSpec(task)` 从实际提交的参数读取这些值，提示词不进入规格。
 
-审批时保存报价，原报价过期只触发免费重新询价；提交前重新询价，再用 `quoteStillValid(approved, current)` 比较。新报价须尚未过期，账号、环境、价格版本、计量项与规格须与获批时相同，且云端金额不高于获批上限（自备密钥金额须一致），否则返回 false，调用方须重新确认。`taskQuote(approved, current)` 在临时降价时保留获批金额上限。
+审批时保存报价，原报价过期只触发免费重新询价；提交前重新询价，再用 `quoteStillValid(approved, current)` 比较。新报价须尚未过期，账号、环境、价格版本、计量项与规格须与获批时相同，且云端金额不高于获批上限（自备密钥金额须一致），否则返回 false，调用方须重新确认。`taskQuote(approved, current)` 在临时降价时沿用最新报价的计价字段与有效期并保留获批金额上限。
 
 ## 扩展
 

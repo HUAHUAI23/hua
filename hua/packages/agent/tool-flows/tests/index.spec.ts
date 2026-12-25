@@ -224,19 +224,20 @@ it('approves members with distinct spec price versions together and blocks when 
 
   // Queued behind upstream: 1080p stays version 13, only 720p changes 14 -> 15 while 1080p runs -> downstream stopped.
   versions['720p'] = { amount: 10, priceVersion: '14' }
-  ctx.canvas.apply(id, [{ op: 'connect', edge: { kind: 'continuation', source: a, target: b } }], person)
+  ctx.canvas.apply(id, [{ op: 'connect', edge: { kind: 'media', source: a, target: b, targetSlot: 'referenceVideos' } }], person)
   expect(await callFlow('queued-version-changed')).toMatchObject({ isError: false })
   const runId = ctx.flows.nodeState(id, a)!.runId
   await vi.waitFor(() => { expect(create).toHaveBeenCalledOnce() })
   versions['720p'] = { amount: 10, priceVersion: '15' }
   const upstreamTask = create.mock.results[0]?.type === 'return' ? create.mock.results[0].value : undefined
   assert.isDefined(upstreamTask)
-  vi.spyOn(ctx.mediaDerive, 'derive').mockResolvedValue({ bytes: Buffer.from('frame') })
-  vi.spyOn(ctx.mediaStore, 'importStream').mockResolvedValue({ id: newMediaObjectId() } as never)
+  const refresh = vi.spyOn(ctx.generation, 'quote')
   ctx.emit('hua/task/settled', {
     ...upstreamTask, status: 'succeeded', resources: [{ ordinal: 0, mediaId: newMediaObjectId(), role: 'output', slot: 'main' }],
   })
   await vi.waitFor(() => { expect(ctx.flows.status(runId).status).toBe('failed') })
+  expect(refresh).toHaveBeenCalledOnce()
+  await expect(refresh.mock.results[0]?.value).resolves.toMatchObject({ spec: { resolution: '720p' }, cloud: { priceVersion: '15' } })
   expect(create).toHaveBeenCalledOnce()
   expect(ctx.flows.nodeState(id, b)).toMatchObject({ status: 'failed', errorCode: 'HUA_FLOW_INPUT_CHANGED' })
 })

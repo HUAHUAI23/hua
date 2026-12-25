@@ -177,17 +177,17 @@ function reserveFlowApproval(
     if (approved.spec && modelSpec && Object.entries(approved.spec).some(([key, value]) => modelSpec[key] !== value)) {
       throw new FlowError('HUA_FLOW_INPUT_CHANGED')
     }
-    const spec = approved.spec ?? modelSpec
     reservations.set(nodeId, {
       amount: approved.amount,
       currency,
-      ...(spec && { spec }),
+      ...(approved.spec && { spec: approved.spec }),
       cloud: {
         accountId: approved.cloud.accountId,
         environment: approved.cloud.environment,
         priceVersion: approved.cloud.priceVersion,
         expiresAt: approved.cloud.expiresAt,
         model: data.model,
+        ...(modelSpec && { priceSpec: modelSpec }),
         mediaSlots: data.mediaSlots,
         dependencies: approvedDependencies(dependencies(nodeId), generating),
         metrics: approved.metrics,
@@ -244,17 +244,13 @@ function reservedRequest(
   const resolvedParams = stripUndefinedRecord(validated.params)
   if (!isDeepStrictEqual(draftParams, reserved.cloud.draftParams)
     || !isDeepStrictEqual(resolvedParams, reserved.cloud.params)) return undefined
-  const modelSpec = currentPriceSpec(ctx, validated)
-  if (reserved.spec && modelSpec && Object.entries(reserved.spec).some(([key, value]) => modelSpec[key] !== value)) {
-    return undefined
-  }
-  const currentSpec = estimate.spec ?? modelSpec
+  if (!isDeepStrictEqual(currentPriceSpec(ctx, validated), reserved.cloud.priceSpec)) return undefined
   const { accountId, environment, priceVersion, expiresAt } = reserved.cloud
   const approved: CostEstimate = {
     amount: reserved.amount, currency: reserved.currency, metrics: reserved.cloud.metrics ?? estimate.metrics,
     cloud: { accountId, environment, priceVersion, expiresAt }, ...(reserved.spec && { spec: reserved.spec }),
   }
-  if (!quoteStillValid(approved, { ...estimate, ...(currentSpec && { spec: currentSpec }) })) return undefined
+  if (!quoteStillValid(approved, estimate)) return undefined
   return { ...input.request, quote: taskQuote(approved, estimate) }
 }
 

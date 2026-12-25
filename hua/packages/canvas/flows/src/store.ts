@@ -26,6 +26,7 @@ const estimateSchema = reservationBudgetSchema.extend({
     priceVersion: z.string().min(1),
     expiresAt: z.number(),
     model: ModelKeySchema,
+    priceSpec: PriceSpecSchema.optional(),
     metrics: z.record(z.string(), z.number()).optional(),
     mediaSlots: NodeMediaSlotsSchema.optional(),
     dependencies: dependenciesSchema.optional(),

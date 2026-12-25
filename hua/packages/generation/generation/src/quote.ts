@@ -94,5 +94,5 @@ export function quoteStillValid(approved: CostEstimate, current: CostEstimate, n
  * @returns The latest quote for the approved amount.
  */
 export function taskQuote(approved: CostEstimate, current: CostEstimate): CostEstimate {
-  return current.amount < approved.amount ? approved : current
+  return current.amount < approved.amount ? { ...current, amount: approved.amount } : current
 }
