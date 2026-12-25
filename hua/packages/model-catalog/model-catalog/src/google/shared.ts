@@ -95,6 +95,7 @@ export function googleSpec<P extends Record<string, unknown>>(model: GoogleModel
     collectInputResources: value => media.parse(value.media),
     getTaskMode: () => kind === 'image' ? 'sync' : 'async',
     getPricingInput: value => ({ billingMetric, ...model.usage(paramsSchema.parse(value.params)) }),
+    priceParams: [kind === 'image' ? 'imageSize' : 'resolution'],
     pricingProfile: {
       currency: 'USD',
       billingMetric,

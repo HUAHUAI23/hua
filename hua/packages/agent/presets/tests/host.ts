@@ -66,6 +66,20 @@ function patch(path: string) {
   return loadOverlayPatches('hua', fileURLToPath(new URL('../../../../../' + path, import.meta.url)))
 }
 
+/** 让会话使用云端来源，并返回可在审批途中修改的报价条件。 */
+export function useCloudQuotes(ctx: Context) {
+  vi.spyOn(ctx.connections, 'resolveSource').mockReturnValue('cloud')
+  const terms = { amount: 25, accountId: 'account-1', environment: 'https://api.example.test', priceVersion: '3', validMs: 60_000 }
+  const quoter = vi.fn<generation.CloudQuoter>(async ({ metrics, spec }) => {
+    const { amount, validMs, ...cloud } = terms
+    return {
+      currency: 'HUA_CREDIT', amount, metrics, ...(spec && { spec }), cloud: { ...cloud, expiresAt: Date.now() + validMs },
+    }
+  })
+  ctx.generation.registerCloudQuoter(quoter)
+  return { terms, quoter }
+}
+
 const entries = composeEntries([
   patch('packages/bundle/base/cordis.patch.yml'),
   patch('packages/bundle/web-app/cordis.patch.yml'),
@@ -89,7 +103,7 @@ export async function host({ missing, sessionBudget, director, autonomy, autoThr
   autoThreshold?: number
   autonomy?: 'read_only' | 'ask_every_time'
   missing?: 'approval' | 'policy' | 'storyAssets'
-  sessionBudget?: { USD: number; CNY: number }
+  sessionBudget?: { USD: number; CNY: number; HUA_CREDIT?: number }
 } = {}) {
   const home = existingHome ?? await mkdtemp(join(tmpdir(), 'hua-pre-'))
   const ctx = new Context()
@@ -132,7 +146,7 @@ export async function host({ missing, sessionBudget, director, autonomy, autoThr
   const create = vi.fn<GenTasks['create']>(input => {
     const task = ctx.generation.validate(input.draft)
     return {
-      ...input, model: task.model, config: task.config, estimate: ctx.generation.estimate(task),
+      ...input, model: task.model, config: task.config, estimate: input.quote ?? ctx.generation.estimate(task),
       id: newGenTaskId(), status: 'queued', statusVersion: 1, attempt: 0, resources: [],
       createdAt: 1, updatedAt: 1, deadlineAt: 999,
     }

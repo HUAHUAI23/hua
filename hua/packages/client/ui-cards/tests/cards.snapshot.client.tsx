@@ -392,7 +392,7 @@ it('replays durable hua/approval events as read-only conclusion cards without wr
     [
       "Spend approvalApproved (once)AgentActionImage generationTargetShot 1 · SunriseModelGPT Image 1Estimated costUSD 0.25 (BYOK reference)Quota sourceBYOKApproved for this single execution.",
       "Spend approvalApproved (session)AgentActionImage generationTargetShot 1B · RooftopModelGPT Image 1Estimated costUSD 0.25 (BYOK reference)Quota sourceBYOKApproved for this tool in the current session.",
-      "Spend approvalAllowed automaticallyAgentActionVideo generationTargetShot 2 · CorridorModelSeedance 1.0Estimated costUSD 0.80 (Cloud credits)Quota sourceCloud creditsAllowed automatically by session policy.",
+      "Spend approvalAllowed automaticallyAgentActionVideo generationTargetShot 2 · CorridorModelSeedance 1.0SpecificationResolution 720pEstimated cost80 creditsQuota sourceCloud creditsAllowed automatically by session policy.",
       "Spend approvalRejectedAgentActionRun flow groupTargetGroup · Act 1ModelSeedream 3.0Estimated costCNY 3.50 (BYOK reference)Quota sourceBYOKRejected by user. No paid request was submitted.",
       "Spend approvalTimed outAgentActionImage generationTargetShot 3 · SkylineModelGPT Image 1Estimated costUSD 0.25 (Cloud credits)Quota sourceCloud creditsApproval timed out. No paid request was submitted.",
       "Spend approvalApproval unavailableAgentActionImage generationTargetShot 3B · TunnelModelGPT Image 1Estimated costUSD 0.25 (Cloud credits)Quota sourceCloud creditsNo approval channel was available. No paid request was submitted.",
@@ -423,6 +423,28 @@ it('keeps the unsent session draft when a director spend request is rejected', a
   await act(async () => { fireEvent.click(reject); expect(await result).toBe('rejected') })
   expect(input.state.getSnapshot().draft).toBe(draft)
   expect(write).not.toHaveBeenCalled()
+})
+
+it('keeps the cloud approval actionable when its recorded quote has expired', async () => {
+  stubDomApis()
+  const { runtime, view, approvalListener } = await mountReplay('approval-cloud.session.v4.jsonl', 'approval-cloud', {
+    canvas: { canUndoAgentCall: vi.fn(), undoAgentCall: vi.fn(), apply: vi.fn() },
+    cardTasks: { get: vi.fn(), retry: vi.fn() },
+  })
+  onTestFinished(() => runtime.dispose())
+  const result = approvalListener!.call(runtime.sessions.scope(SessionId('approval-cloud')), {
+    toolName: 'generate_video', callId: 'appr-cloud',
+    reason: 'generate_video，目标 Shot 2 · Corridor，模型 Seedance 1.0，规格 resolution=720p，估算 80 HUA_CREDIT，额度来源：cloud。',
+  }, async () => 'unavailable')
+  const allow = await view.findByRole('button', { name: 'Allow once' })
+  const card = view.container.querySelector('section[data-approval-card="interactive"]')
+  expect(card?.textContent).toContain('Resolution 720p')
+  expect(card?.textContent).toContain('80 credits')
+  expect(card?.textContent).not.toMatch(/expired|valid until/i)
+  await act(async () => {
+    fireEvent.click(allow)
+    expect(await result).toBe('allowed-once')
+  })
 })
 
 it('takes over only Hua spend approval and delegates subsequent non-spend approvals for the same callId to default panel', async () => {

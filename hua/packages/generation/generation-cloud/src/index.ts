@@ -22,6 +22,7 @@ import {
 } from '@hua/contracts'
 import type { CloudBillingChangedEvent } from '@hua/entitlement'
 import type { TaskCaller } from '@hua/gen-tasks'
+import { submittedParams } from '@hua/generation'
 import { createFakeCloudGenerationRouteResolver } from '@hua/generation-route'
 import { isUuidV7, UUID_V7_PATTERN, uuidv7 } from '@hua/ids'
 import {
@@ -36,6 +37,9 @@ import {
   type ProviderTaskMedia,
 } from '@hua/provider-callers'
 import { z } from 'zod'
+import { createCloudQuoter } from './quote.ts'
+
+export { createCloudQuoter, type CloudQuoterOptions } from './quote.ts'
 
 /** 云端网关媒体 caller 注册使用的格式标识。 */
 export const HUA_CLOUD_GENERATION_FORMAT = HUA_CLOUD_CONNECTION_FORMAT
@@ -337,8 +341,9 @@ export class CloudGatewayMediaCaller implements TaskCaller {
       this.onInputsPrepared?.(submissionToken, inputIds)
     }
 
+    // 报价的规格取自同一份参数。参考素材只以输入 ID 提交，不发送本机媒体 ID。
     const cleanParams = Object.fromEntries(
-      Object.entries(task.config).filter(([paramKey]) => paramKey !== '__cloudInputIds'),
+      Object.entries(submittedParams(task.config)).filter(([paramKey]) => paramKey !== '__cloudInputIds'),
     )
     const submitRes = await context.transport.request(`${origin}/v1/media/tasks`, {
       method: 'POST',
@@ -806,7 +811,7 @@ export const name = 'hua-generation-cloud'
 export const inject = ['generation']
 
 /**
- * 在 Host 注册 `hua-cloud/*` 媒体生成 caller。
+ * 在 Host 注册 `hua-cloud/*` 媒体生成 caller。账号与权益服务可用时另注册云端询价。
  * @param ctx - Host 上下文。
  */
 export function apply(ctx: Context): void {
@@ -817,4 +822,12 @@ export function apply(ctx: Context): void {
     () => ctx.generation.registerCaller(HUA_CLOUD_GENERATION_FORMAT, caller.key, caller),
     'hua-generation-cloud.caller',
   )
+  ctx.inject(['huaAccount', 'entitlements'], (child) => {
+    child.effect(
+      () => child.generation.registerCloudQuoter(createCloudQuoter({
+        account: child.huaAccount, entitlements: child.entitlements,
+      })),
+      'hua-generation-cloud.quoter',
+    )
+  })
 }
