@@ -13,6 +13,7 @@ import {
   type AuthenticatedClient,
 } from './admission/identity.ts'
 import type { AdmissionLease, RedisAdmission } from './admission/redis.ts'
+import { createInternalGatewayApp, type InternalGatewayDependencies } from './internal.ts'
 
 export type ChatRequest = z.infer<typeof gatewaySchemas.ChatRequest>
 export type MediaInputRequest = z.infer<typeof gatewaySchemas.MediaInputRequest>
@@ -67,7 +68,7 @@ export type AdmittedMediaTaskInput = {
 export interface GatewayHandlers {
   findChatCall(accountId: string, clientCallId: string): Promise<OwnedChatCall | null>
   findMediaTaskByKey(accountId: string, clientTaskId: string): Promise<OwnedMediaTask | null>
-  findMediaTaskById(id: string): Promise<OwnedMediaTask | null>
+  findMediaTaskById(id: string, accountId?: string): Promise<OwnedMediaTask | null>
   streamChat(input: AdmittedChatInput): Promise<Response>
   prepareMediaInput(input: AdmittedMediaInput): Promise<MediaInput>
   submitMediaTask(input: AdmittedMediaTaskInput): Promise<MediaTask>
@@ -83,6 +84,7 @@ export interface GatewayAppDependencies {
   readonly admission: RedisAdmission
   readonly handlers: GatewayHandlers
   readonly retryWindowMs: number
+  readonly internal?: InternalGatewayDependencies
   readonly now?: () => number
   readonly clientIp?: (context: Context) => string | undefined
 }
@@ -326,7 +328,7 @@ export function createGatewayApp(dependencies: GatewayAppDependencies): Hono {
     })
     const id = parseUuidParam(context.req.param('id'))
     const record = requireOwnedRecord(
-      await dependencies.handlers.findMediaTaskById(id),
+      await dependencies.handlers.findMediaTaskById(id, client.accountId),
       client.accountId,
     )
     return context.json(record.snapshot)
@@ -338,12 +340,16 @@ export function createGatewayApp(dependencies: GatewayAppDependencies): Hono {
     })
     const id = parseUuidParam(context.req.param('id'))
     const record = requireOwnedRecord(
-      await dependencies.handlers.findMediaTaskById(id),
+      await dependencies.handlers.findMediaTaskById(id, client.accountId),
       client.accountId,
     )
     const cancelled = await dependencies.handlers.cancelMediaTask(record, client)
     return context.json(cancelled.snapshot, cancelled.status)
   })
+
+  if (dependencies.internal) {
+    app.route('/', createInternalGatewayApp(dependencies.internal))
+  }
 
   app.all('*', () => new GatewayHttpError('HUA_GW_NOT_FOUND', 'Route not found').toResponse())
 

@@ -1,7 +1,10 @@
 /** Localized Chinese and English copy for the free-chat toolbar, pickers, and preset manager. */
 
+import { kitEn, kitZh } from '@hua/ui-kit/client'
+
 /** English dictionary (sentence case). */
 export const en = {
+  ...kitEn,
   toolbarLabel: 'Free chat tools',
   knowledgeButton: 'Knowledge',
   knowledgeButtonAria: 'Select knowledge base',
@@ -58,9 +61,12 @@ export const en = {
   presetVariablesApply: 'Apply preset',
   presetVariablesApplying: 'Applying…',
   presetActiveSummary: 'Active: {name}',
+  moreButton: 'More',
+  moreButtonAria: 'More chat tools',
+  morePopoverTitle: 'More tools',
+  moreBack: 'Back to tools',
 
   managerTitle: 'Manage prompt presets',
-  managerClose: 'Close',
   managerNewButton: 'New preset',
   managerBuiltinSection: 'Built-in presets',
   managerCustomSection: 'Custom presets',
@@ -68,8 +74,9 @@ export const en = {
   managerDuplicateAction: 'Duplicate',
   managerEditAction: 'Edit',
   managerDeleteAction: 'Delete',
-  managerDeleteConfirm: 'Confirm delete',
-  managerDeleteCancel: 'Cancel',
+  managerDeleteTitle: 'Delete preset',
+  managerDeleteDescription: 'Delete "{name}"? This cannot be undone.',
+  managerDeleteConfirm: 'Delete',
   managerFormCreateTitle: 'New custom preset',
   managerFormEditTitle: 'Edit custom preset',
   managerNameLabel: 'Preset name',
@@ -77,12 +84,10 @@ export const en = {
   managerCategoryLabel: 'Category',
   managerCategoryPlaceholder: 'e.g. Script',
   managerTemplateLabel: 'Template',
-  managerTemplatePlaceholder: 'Use {{variable}} placeholders for fill-in fields…',
+  managerTemplatePlaceholder: 'Write the prompt…',
   managerVariablesDetected: 'Detected variables:',
-  managerVariablesNone: 'No variables — applies in one click.',
+  managerVariablesNone: 'Use {{variable}} to leave blanks to fill in.',
   managerSave: 'Save preset',
-  managerSaving: 'Saving…',
-  managerCancel: 'Cancel',
   managerDuplicateSuffix: ' (Copy)',
 
   retry: 'Retry',
@@ -104,6 +109,7 @@ export type FreeChatLocaleKey = keyof typeof en
 
 /** Simplified Chinese dictionary. */
 export const zh: Record<FreeChatLocaleKey, string> = {
+  ...kitZh,
   toolbarLabel: '自由对话工具',
   knowledgeButton: '知识库',
   knowledgeButtonAria: '选择知识库',
@@ -160,9 +166,12 @@ export const zh: Record<FreeChatLocaleKey, string> = {
   presetVariablesApply: '应用预设',
   presetVariablesApplying: '应用中…',
   presetActiveSummary: '当前预设：{name}',
+  moreButton: '更多',
+  moreButtonAria: '更多对话工具',
+  morePopoverTitle: '更多工具',
+  moreBack: '返回工具列表',
 
   managerTitle: '管理预设提示词',
-  managerClose: '关闭',
   managerNewButton: '新建预设',
   managerBuiltinSection: '内置预设',
   managerCustomSection: '自定义预设',
@@ -170,8 +179,9 @@ export const zh: Record<FreeChatLocaleKey, string> = {
   managerDuplicateAction: '复制为自定义',
   managerEditAction: '编辑',
   managerDeleteAction: '删除',
-  managerDeleteConfirm: '确认删除',
-  managerDeleteCancel: '取消',
+  managerDeleteTitle: '删除预设',
+  managerDeleteDescription: '删除「{name}」？删除后无法恢复。',
+  managerDeleteConfirm: '删除',
   managerFormCreateTitle: '新建自定义预设',
   managerFormEditTitle: '编辑自定义预设',
   managerNameLabel: '预设名称',
@@ -179,12 +189,10 @@ export const zh: Record<FreeChatLocaleKey, string> = {
   managerCategoryLabel: '分类',
   managerCategoryPlaceholder: '例如：剧本',
   managerTemplateLabel: '提示词模板',
-  managerTemplatePlaceholder: '使用 {{变量名}} 声明可填写字段…',
+  managerTemplatePlaceholder: '写下提示词…',
   managerVariablesDetected: '已识别变量：',
-  managerVariablesNone: '无变量，点击后可一键套用。',
+  managerVariablesNone: '用 {{变量名}} 留出要填写的位置。',
   managerSave: '保存预设',
-  managerSaving: '保存中…',
-  managerCancel: '取消',
   managerDuplicateSuffix: '（副本）',
 
   retry: '重试',

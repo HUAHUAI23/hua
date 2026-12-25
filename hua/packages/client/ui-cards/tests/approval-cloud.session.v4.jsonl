@@ -1,0 +1,10 @@
+{"type":"session","version":4,"id":"{{session:1}}","createdAt":1797460100000,"cwd":"{{cwd}}","isSeeded":false,"delegationDepth":0}
+{"type":"agent/inbox/spliced","data":{"target":"next-turn","start":0,"inserted":[{"content":[{"type":"text","text":"Generate shots and run the act 1 group with spend approval."}],"source":{"kind":"user"},"role":"user","id":"{{message:2}}"}]}}
+{"type":"turn/start","data":{"turn":1}}
+{"type":"agent/inbox/spliced","data":{"target":"next-turn","start":0,"removedCount":1,"inserted":[]}}
+{"type":"step/start","data":{"turn":1,"step":1}}
+{"type":"system/message","data":{"turn":1,"step":1,"message":{"role":"system","content":[{"type":"text","text":"{{system}}"}],"source":{"kind":"system-prompt","sections":[{"name":"harness:identity","order":-1000,"state":"active","contentIndex":0}]},"id":"{{message:1}}"}},"surfaceOp":"append"}
+{"type":"user/message","data":{"content":[{"type":"text","text":"Generate shots and run the act 1 group with spend approval."}],"source":{"kind":"user"},"role":"user","id":"{{message:2}}"},"surfaceOp":"append"}
+{"type":"request/header","data":{"header":{"config":{"provider":"mock","model":"mock"},"tools":"{{tools}}"},"reason":"initial"}}
+{"type":"request/context","data":{"provider":"mock","model":"mock"}}
+{"type":"hua/approval","data":{"callId":"appr-cloud","stage":"request","action":"generate_video","target":"Shot 2 · Corridor","model":"Seedance 1.0","spec":{"resolution":"720p"},"estimate":{"amount":80,"currency":"HUA_CREDIT"},"quote":{"priceVersion":"3","expiresAt":1766620800000},"quotaSource":"cloud","budgetDecision":"require_approval"},"ignorable":true}

@@ -23,6 +23,7 @@
     { "path": "../../canvas/canvas-yjs" },
     { "path": "../../content/story-assets" },
     { "path": "../../foundation/ids" },
+    { "path": "../ui-kit" },
     { "path": "../ui-layout" },
     { "path": "../ui-media" }
   ]

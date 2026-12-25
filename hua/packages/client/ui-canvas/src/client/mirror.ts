@@ -5,7 +5,8 @@ import type { CanvasOrigin } from '@hua/canvas/types'
 import type { CanvasDelta } from '@hua/canvas-yjs/types'
 import { CanvasEdgeSchema, CanvasNodeSchema, type CanvasEdge, type CanvasNode, type CanvasSection } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
-import { projectCanvasEdgeToFlowEdge, type CanvasFlowEdge } from './connection-policy.ts'
+import { layoutNodeHandles, projectCanvasEdgeToFlowEdge, resolveNodeHandles, type CanvasFlowEdge } from './connection-policy.ts'
+import type { HandleSpec } from './node-registry.ts'
 
 /** Latest Agent or Plan attribution tracked for a canvas node. */
 export interface AgentAttribution {
@@ -70,6 +71,9 @@ function parseStoredAttribution(value: unknown): AgentAttribution | undefined {
 /** Default card size resolver for node types without an explicit frame.size. */
 export type DefaultNodeSizeResolver = (nodeType: string) => { w: number; h: number } | undefined
 
+/** Handle resolver supplying initial handle bounds before DOM mount. */
+export type NodeHandlesResolver = (node: CanvasNode) => readonly HandleSpec[]
+
 /** Cache immutable React Flow projections and notify per-node Y.Map subscribers on changes. */
 export class Mirror {
   readonly #doc = new Y.Doc()
@@ -85,14 +89,16 @@ export class Mirror {
   readonly #structureListeners = new Set<() => void>()
   readonly #edgeListeners = new Set<() => void>()
   readonly #resolveDefaultSize: DefaultNodeSizeResolver | undefined
+  readonly #resolveHandles: NodeHandlesResolver
   #allNodesCache: readonly CanvasNode[] = []
   #allEdgesCache: readonly CanvasEdge[] = []
   #edgesDirty = false
   #attributionMapSeen = false
   #seq = -1
 
-  constructor(resolveDefaultSize?: DefaultNodeSizeResolver) {
+  constructor(resolveDefaultSize?: DefaultNodeSizeResolver, resolveHandles: NodeHandlesResolver = resolveNodeHandles) {
     this.#resolveDefaultSize = resolveDefaultSize
+    this.#resolveHandles = resolveHandles
     const collect = (events: Y.YEvent<Y.AbstractType<unknown>>[]) => {
       for (const event of events) {
         const key = event.path[0]
@@ -228,14 +234,16 @@ export class Mirror {
       const width = frame.size?.width ?? fallback.w
       const height = frame.size?.height ?? fallback.h
       const isGroup = data.nodeType === 'flow_group' || data.nodeType === 'node_group'
+      const handles: NonNullable<Card['handles']> = isGroup ? [] : layoutNodeHandles(this.#resolveHandles(parsed), width, height)
       this.#cards.set(id, {
         id,
         type: data.nodeType,
         position: frame.position,
         width,
         height,
-        // Preserve the renderer's measured, named ports across Host updates and selection changes.
-        ...(isGroup ? { handles: [] } : { measured: { width, height } }),
+        // Pre-populate deterministic handle bounds so React Flow culls offscreen nodes instead of mounting all nodes on open.
+        handles,
+        ...(!isGroup ? { measured: { width, height } } : {}),
         data: cardData,
       })
     }

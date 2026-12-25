@@ -443,6 +443,7 @@ export function createVolcengineSeedanceSpec(model: string = VOLCENGINE_SEEDANCE
     apiFormats: [VOLCENGINE_ARK_FORMAT],
     paramsSchema,
     capabilities,
+    priceParams: ['resolution'],
     pricingProfile: createVolcenginePricingProfile({
       billingMetric: 'duration_second',
       metricKey: 'durationSeconds',
@@ -546,6 +547,7 @@ export const volcengineSeedance20MiniSpec: ModelSpec = {
     supportsReferenceAudio: true,
     supportsLastFrameOutput: true,
   },
+  priceParams: ['resolution'],
   pricingProfile: createVolcenginePricingProfile({
     billingMetric: 'duration_second',
     metricKey: 'durationSeconds',
@@ -726,6 +728,7 @@ export const volcengineSeedance25Spec: ModelSpec = {
     supportsReferenceAudio: true,
     supportsLastFrameOutput: true,
   },
+  priceParams: ['resolution'],
   pricingProfile: createVolcenginePricingProfile({
     billingMetric: 'duration_second',
     metricKey: 'durationSeconds',
@@ -801,6 +804,7 @@ export const volcengineSeedance25FlashSpec: ModelSpec = {
     supportsReferenceAudio: true,
     supportsLastFrameOutput: true,
   },
+  priceParams: ['resolution'],
   pricingProfile: createVolcenginePricingProfile({
     billingMetric: 'duration_second',
     metricKey: 'durationSeconds',

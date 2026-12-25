@@ -226,6 +226,15 @@ export function TaskBar({ actions, t, initialExpanded = false }: TaskBarProps) {
     { id: 'settled', label: t('filterSettled'), count: summary.total - summary.active },
   ]
 
+  const visible = expanded
+    || phase === 'error'
+    || summary.active > 0
+    || summary.attention > 0
+    || notice !== null
+    || confirmingUnknown !== null
+
+  if (!visible) return null
+
   return (
     <div className={css.shell} data-hua-tasks-root="true">
       {expanded && (

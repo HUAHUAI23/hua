@@ -2,6 +2,7 @@
   "compilerOptions": { "composite": true },
   "files": [],
   "references": [
+    { "path": "packages/client/ui-kit" },
     { "path": "packages/client/ui-canvas/tsconfig.client.json" },
     { "path": "packages/client/ui-cards/tsconfig.client.json" },
     { "path": "packages/client/ui-media" },

@@ -73,7 +73,7 @@ import { useSearchableHidden } from ${JSON.stringify(searchableHiddenPath)}
 const canvasDict = {
   home: '你的画布', newCanvas: '新建画布', title: '画布', loading: '加载中…',
   empty: '暂无画布', open: '打开', expand: '展开对话', collapse: '收起对话',
-  restore: '恢复分栏', canvasFull: '画布全屏', conversation: '对话',
+  restore: '恢复分栏', conversation: '对话',
   resize: '调整对话宽度', dock: '停靠', float: '浮动', fullscreen: '全屏',
   message: '输入消息', send: '发送', retry: '重试',
   error: '加载失败', createError: '创建失败', sessionError: '会话失败',
@@ -187,7 +187,6 @@ const panelActions = {
       release() {},
     }
   },
-  openConversation() {},
 }
 
 function FoldedChatConversation() {

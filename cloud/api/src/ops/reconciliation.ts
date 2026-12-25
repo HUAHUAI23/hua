@@ -15,7 +15,7 @@ import { periodGrantAt } from '../growth/entitlement.ts'
 import { readClockTimestamp } from '../growth/periods.ts'
 import type { PaymentSubject } from '../payments/checkout.ts'
 import { PaymentGatewayError, type PaymentProvider, type TradeState } from '../payments/gateway.ts'
-import type { PaymentMethodReader, PaymentMethods } from '../payments/methods.ts'
+import { callPaymentMethod, type PaymentMethodReader, type PaymentMethods } from '../payments/methods.ts'
 import { charge } from '../pricing/quote.ts'
 import type {
   OperatorAlerts,
@@ -49,19 +49,18 @@ export interface ProviderPaymentRef {
 export type ProviderTradeQuery = (payment: ProviderPaymentRef) => Promise<TradeState>
 
 /**
- * Opens each payment's pinned channel configuration outside database transactions and queries its trade.
+ * Opens each payment's pinned channel configuration outside database transactions and queries its
+ * trade, retrying with the latest readable credentials for the same merchant, app and environment
+ * when the provider refuses the old keys.
  * @param db Database reader used to load sealed `payments.payment_methods` rows.
  * @param methods Configured payment channel manager.
  * @returns Per-payment trade query function.
  */
 export function createMethodTradeQuery(
   db: PaymentMethodReader,
-  methods: Pick<PaymentMethods, 'open'>,
+  methods: Pick<PaymentMethods, 'open' | 'replacement'>,
 ): ProviderTradeQuery {
-  return async ({ methodId, tradeNo }) => {
-    const session = await methods.open(db, methodId)
-    return session.query(tradeNo)
-  }
+  return payment => callPaymentMethod(db, methods, payment, (session, tradeNo) => session.query(tradeNo))
 }
 
 /**

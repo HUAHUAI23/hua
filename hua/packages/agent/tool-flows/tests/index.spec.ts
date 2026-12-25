@@ -1,15 +1,16 @@
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { openAIImageSpec } from '@hua/generation-openai-images'
-import { volcengineSeedance20Spec } from '@hua/model-catalog'
-import { assert, expect, it, vi } from 'vitest'
+import { newMediaObjectId } from '@hua/ids'
+import { volcengineSeedance20Spec, volcengineSeedreamProSpec } from '@hua/model-catalog'
+import { assert, expect, it, onTestFinished, vi } from 'vitest'
 import { Playback, replay } from '../../../../evals/run.ts'
-import { host, route } from '../../presets/tests/host.ts'
+import { host, route, useCloudQuotes } from '../../presets/tests/host.ts'
 
 const person = { author: 'person', clientId: 'canvas' } as const
 
 async function setup(budget = 1, video = false) {
-  const env = await host({ sessionBudget: { USD: budget, CNY: video ? 5 : 0 } })
+  const env = await host({ sessionBudget: { USD: budget, CNY: video ? 5 : 0, HUA_CREDIT: 100 } })
   const { ctx, open } = env
   const agent = await open('flow')
   const { id } = ctx.canvas.create({ title: '分镜' })
@@ -149,3 +150,212 @@ it('forwards explicit cancellation once and leaves a detached flow running on ow
   await expect(jobs[0]!.done).resolves.toMatchObject({ status: 'failed' })
   expect(ctx.flows.nodeState(id, b)).toBeUndefined()
 })
+
+it('approves one cloud total with merged specifications and submits each member with its own quote', async () => {
+  const { ctx, id, a, b, groupId, create, run, invoke } = await setup()
+  ctx.canvas.apply(id, [{ op: 'update_node', nodeId: b, patch: { nodeType: 'image_generation', params: { quality: 'low' } } }], person)
+  useCloudQuotes(ctx)
+  const request = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  expect(await invoke({ groupId })).toMatchObject({ isError: false, meta: { estimate: { amount: 50, currency: 'HUA_CREDIT' } } })
+  expect(request.mock.calls[0]?.[0].reason).toMatch(/规格 size=1024x1024、quality=medium、low，估算 50 HUA_CREDIT，.*额度来源：cloud/)
+  expect(run).toHaveBeenCalledOnce()
+  await vi.waitFor(() => { expect(create).toHaveBeenCalledTimes(2) })
+  expect(create.mock.calls.map(([input]) => [input.origin.nodeId, input.quote?.spec?.quality])).toEqual([[a, 'medium'], [b, 'low']])
+})
+
+it('approves members with distinct spec price versions together and blocks when a single member version changes', async () => {
+  const { ctx, id, agent, a, b, groupId, create, run } = await setup(0, true)
+  const callFlow = (call: string) => executeModelToolFixture(ctx, {
+    agent, name: 'flow_run', arguments: { groupId }, callId: ToolCallId(call), signal: new AbortController().signal,
+  })
+  ctx.canvas.apply(id, [
+    { op: 'update_node', nodeId: a, patch: { nodeType: 'video_generation', params: { durationSeconds: 5, resolution: '1080p' } } },
+    { op: 'update_node', nodeId: b, patch: { nodeType: 'video_generation', params: { durationSeconds: 5, resolution: '720p' } } },
+  ], person)
+  vi.spyOn(ctx.connections, 'resolveSource').mockReturnValue('cloud')
+  const versions: Record<string, { amount: number; priceVersion: string }> = {
+    '1080p': { amount: 25, priceVersion: '13' },
+    '720p': { amount: 10, priceVersion: '14' },
+  }
+  ctx.generation.registerCloudQuoter(async ({ metrics, spec }) => {
+    const tier = versions[spec?.resolution ?? '']
+    assert.isDefined(tier)
+    return {
+      currency: 'HUA_CREDIT',
+      amount: tier.amount,
+      metrics,
+      ...(spec && { spec }),
+      cloud: {
+        accountId: 'account-1',
+        environment: 'https://api.example.test',
+        priceVersion: tier.priceVersion,
+        expiresAt: Date.now() + 60_000,
+      },
+    }
+  })
+
+  const request = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  expect(await callFlow('distinct-versions')).toMatchObject({
+    isError: false, meta: { estimate: { amount: 35, currency: 'HUA_CREDIT' } },
+  })
+  expect(request.mock.calls[0]?.[0].reason).toMatch(/规格 resolution=1080p、720p，估算 35 HUA_CREDIT，.*额度来源：cloud/)
+  expect(run).toHaveBeenCalledOnce()
+  await vi.waitFor(() => { expect(create).toHaveBeenCalledTimes(2) })
+  expect(create.mock.calls.map(([input]) => ({
+    nodeId: input.origin.nodeId,
+    amount: input.quote?.amount,
+    resolution: input.quote?.spec?.resolution,
+    priceVersion: input.quote?.cloud?.priceVersion,
+  }))).toEqual([
+    { nodeId: a, amount: 25, resolution: '1080p', priceVersion: '13' },
+    { nodeId: b, amount: 10, resolution: '720p', priceVersion: '14' },
+  ])
+
+  // Waiting for approval: only 720p changes version (even to 1080p's version 13) -> blocked before run.
+  create.mockClear()
+  run.mockClear()
+  request.mockImplementationOnce(async () => {
+    versions['720p'] = { amount: 10, priceVersion: '13' }
+    return 'allowed-once'
+  })
+  expect(await callFlow('approval-version-changed')).toMatchObject({ error: { info: { code: 'HUA_SPEND_NOT_APPROVED' } } })
+  expect(run).not.toHaveBeenCalled()
+  expect(create).not.toHaveBeenCalled()
+
+  // Queued behind upstream: 1080p stays version 13, only 720p changes 14 -> 15 while 1080p runs -> downstream stopped.
+  versions['720p'] = { amount: 10, priceVersion: '14' }
+  ctx.canvas.apply(id, [{ op: 'connect', edge: { kind: 'media', source: a, target: b, targetSlot: 'referenceVideos' } }], person)
+  expect(await callFlow('queued-version-changed')).toMatchObject({ isError: false })
+  const runId = ctx.flows.nodeState(id, a)!.runId
+  await vi.waitFor(() => { expect(create).toHaveBeenCalledOnce() })
+  versions['720p'] = { amount: 10, priceVersion: '15' }
+  const upstreamTask = create.mock.results[0]?.type === 'return' ? create.mock.results[0].value : undefined
+  assert.isDefined(upstreamTask)
+  const refresh = vi.spyOn(ctx.generation, 'quote')
+  ctx.emit('hua/task/settled', {
+    ...upstreamTask, status: 'succeeded', resources: [{ ordinal: 0, mediaId: newMediaObjectId(), role: 'output', slot: 'main' }],
+  })
+  await vi.waitFor(() => { expect(ctx.flows.status(runId).status).toBe('failed') })
+  expect(refresh).toHaveBeenCalledOnce()
+  await expect(refresh.mock.results[0]?.value).resolves.toMatchObject({ spec: { resolution: '720p' }, cloud: { priceVersion: '15' } })
+  expect(create).toHaveBeenCalledOnce()
+  expect(ctx.flows.nodeState(id, b)).toMatchObject({ status: 'failed', errorCode: 'HUA_FLOW_INPUT_CHANGED' })
+})
+
+it.each([25, 24])('reuses a group approval after five minutes when each member is quoted at %i credits', async amount => {
+  const { ctx, groupId, create, invoke } = await setup()
+  const { terms } = useCloudQuotes(ctx)
+  const request = vi.spyOn(ctx.approval, 'request').mockImplementation(async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 300_000)
+    onTestFinished(() => { now.mockRestore() })
+    terms.amount = amount
+    return 'allowed-once'
+  })
+  expect(await invoke({ groupId })).toMatchObject({ isError: false })
+  expect(request).toHaveBeenCalledOnce()
+  await vi.waitFor(() => { expect(create).toHaveBeenCalledTimes(2) })
+  expect(create.mock.calls.map(([input]) => input.quote?.amount)).toEqual([25, 25])
+})
+
+it.each(['account', 'price version', 'member price', 'canvas'])('requires a new cloud approval when the %s changes', async change => {
+  const { ctx, id, a, groupId, create, run, invoke } = await setup()
+  const { terms, quoter } = useCloudQuotes(ctx)
+  const request = vi.spyOn(ctx.approval, 'request').mockImplementation(async () => {
+    if (change === 'account') terms.accountId = 'account-2'
+    if (change === 'price version') terms.priceVersion = '4'
+    if (change === 'member price') {
+      const price = quoter.getMockImplementation()!
+      quoter.mockImplementationOnce(async (...args) => ({ ...await price(...args), amount: 26 }))
+        .mockImplementationOnce(async (...args) => ({ ...await price(...args), amount: 24 }))
+    }
+    // Two members are priced when requesting approval, two after it and two before submission.
+    if (change === 'canvas') {
+      const price = quoter.getMockImplementation()!
+      quoter.mockImplementation(async (...args) => {
+        if (quoter.mock.calls.length === 6) {
+          ctx.canvas.apply(id, [{ op: 'update_node', nodeId: a, patch: { nodeType: 'image_generation', prompt: '询价途中修改' } }], person)
+        }
+        return price(...args)
+      })
+    }
+    return 'allowed-once'
+  })
+  expect(await invoke({ groupId })).toMatchObject({ error: { info: { code: 'HUA_SPEND_NOT_APPROVED' } } })
+  expect(request).toHaveBeenCalledOnce()
+  if (change === 'canvas') expect(quoter).toHaveBeenCalledTimes(6)
+  expect(run).not.toHaveBeenCalled()
+  expect(create).not.toHaveBeenCalled()
+})
+
+it('rejects a group whose account changes between member quotes', async () => {
+  const { ctx, groupId, run, invoke } = await setup()
+  const { terms, quoter } = useCloudQuotes(ctx)
+  const price = quoter.getMockImplementation()!
+  quoter.mockImplementationOnce(async (...args) => {
+    const quote = await price(...args)
+    terms.accountId = 'account-2'
+    return { ...quote, cloud: { ...quote.cloud!, accountId: 'account-1' } }
+  }).mockImplementationOnce(async (...args) => {
+    await Promise.resolve()
+    return price(...args)
+  })
+  const request = vi.spyOn(ctx.approval, 'request')
+  expect(await invoke({ groupId })).toMatchObject({ error: { info: { code: 'HUA_FLOW_ESTIMATE_MIXED' } } })
+  expect(request).not.toHaveBeenCalled()
+  expect(run).not.toHaveBeenCalled()
+})
+
+it.each(['spec', 'price version', 'unchanged'] as const)(
+  'checks the downstream quote after a ten-minute upstream generation through flow_run (%s)',
+  async scenario => {
+    const { ctx, id, a, b, groupId, create, invoke } = await setup()
+    ctx.generation.models.register(volcengineSeedreamProSpec)
+    ctx.canvas.apply(id, [
+      { op: 'update_node', nodeId: a, patch: { nodeType: 'image_generation', model: volcengineSeedreamProSpec.key, params: { size: '2K' } } },
+      { op: 'update_node', nodeId: b, patch: { nodeType: 'image_generation', model: volcengineSeedreamProSpec.key, params: { size: '2K' } } },
+      { op: 'connect', edge: { kind: 'media', source: a, target: b, targetSlot: 'inputImages' } },
+    ], person)
+    let now = 1_700_000_000_000
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    onTestFinished(() => { clock.mockRestore() })
+    const { terms } = useCloudQuotes(ctx)
+    vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+    const started = await invoke({ groupId })
+    expect(started).toMatchObject({ isError: false, meta: { estimate: { amount: 50, currency: 'HUA_CREDIT' } } })
+    const runId = ctx.flows.nodeState(id, a)!.runId
+    await vi.waitFor(() => { expect(create).toHaveBeenCalledOnce() })
+    now += 600_000
+    if (scenario === 'spec') {
+      ctx.canvas.apply(id, [{
+        op: 'update_node', nodeId: b, patch: { nodeType: 'image_generation', params: { size: '1K' } },
+      }], person)
+    } else if (scenario === 'price version') {
+      terms.priceVersion = '4'
+    }
+    const firstTask = create.mock.results[0]?.type === 'return' ? create.mock.results[0].value : undefined
+    assert.isDefined(firstTask)
+    ctx.emit('hua/task/settled', {
+      ...firstTask, status: 'succeeded', resources: [{ ordinal: 0, mediaId: newMediaObjectId(), role: 'output', slot: 'main' }],
+    })
+    if (scenario === 'unchanged') {
+      await vi.waitFor(() => { expect(create).toHaveBeenCalledTimes(2) })
+      expect(create.mock.calls[1]?.[0]).toMatchObject({
+        origin: { nodeId: b },
+        quote: { amount: 25, spec: { size: '2K' }, cloud: { expiresAt: now + terms.validMs } },
+      })
+    } else {
+      await vi.waitFor(() => { expect(ctx.flows.status(runId).status).toBe('failed') })
+      expect(create).toHaveBeenCalledOnce()
+      expect(await invoke({ runId }, 'flow_status')).toMatchObject({
+        isError: false,
+        value: {
+          status: 'failed',
+          nodes: [
+            { nodeId: a, status: 'succeeded', genTaskId: firstTask.id },
+            { nodeId: b, status: 'failed', errorCode: 'HUA_FLOW_INPUT_CHANGED' },
+          ],
+        },
+      })
+    }
+  },
+)

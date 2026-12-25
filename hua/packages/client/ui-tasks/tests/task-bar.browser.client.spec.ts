@@ -75,7 +75,7 @@ if (theme === 'dark') {
 } else {
   document.body.removeAttribute('data-ds-dark-theme')
 }
-const isBarOnly = mode === 'bar-empty'
+const isBarOnly = mode === 'bar-empty' || mode === 'bar-active'
 const t = (key) => zh[key] ?? key
 
 const thumbSvg = 'data:image/svg+xml;utf8,' + encodeURIComponent(
@@ -260,8 +260,8 @@ describe('TaskBar browser screenshots (empty, loading, error, queue)', () => {
         { mode: 'loading', theme: 'light', width: 1120, height: 520, selector: '[data-hua-tasks-state="loading"]', file: 'task-bar-loading.png' },
         { mode: 'error', theme: 'light', width: 1120, height: 520, selector: '[data-hua-tasks-state="error"]', file: 'task-bar-error.png' },
         { mode: 'queue', theme: 'light', width: 1120, height: 520, selector: '[data-hua-tasks-toast="true"]', file: 'task-bar-queue.png' },
-        { mode: 'bar-empty', theme: 'light', width: 1440, height: 900, selector: '[data-hua-tasks-bar="true"]', file: 'task-bar-status-light.png' },
-        { mode: 'bar-empty', theme: 'dark', width: 1440, height: 900, selector: '[data-hua-tasks-bar="true"]', file: 'task-bar-status-dark.png' },
+        { mode: 'bar-active', theme: 'light', width: 1440, height: 900, selector: '[data-hua-tasks-bar="true"]', file: 'task-bar-status-light.png' },
+        { mode: 'bar-active', theme: 'dark', width: 1440, height: 900, selector: '[data-hua-tasks-bar="true"]', file: 'task-bar-status-dark.png' },
       ] as const) {
         const scenarioPage = await browser.newPage({ viewport: { width: scenario.width, height: scenario.height } })
         scenarioPage.on?.('pageerror', err => { errors.push(String(err)) })

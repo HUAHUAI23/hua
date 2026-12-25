@@ -5,6 +5,7 @@ import { resolve } from 'node:path'
 import { createServer, type Plugin } from 'vite'
 import tsconfigPaths from 'vite-tsconfig-paths'
 import { describe, expect, it, onTestFinished } from 'vitest'
+import { browserFixture } from './browser-fixture.client.ts'
 import { Context } from '@deepseek-ai/cordis'
 import { CANVAS_MIGRATIONS, CanvasServiceController, CanvasYjsProviderService, Config } from '@hua/canvas-yjs'
 import { openTestDatabase } from '@hua/db'
@@ -19,8 +20,9 @@ interface BrowserPage {
   mouse: BrowserMouse
   on?(event: 'pageerror' | 'console', listener: (arg: unknown) => void): void
   goto(url: string, options?: { waitUntil?: string }): Promise<unknown>
-  waitForSelector(selector: string, options?: { timeout?: number }): Promise<unknown>
+  waitForSelector(selector: string, options?: { state?: 'attached'; timeout?: number }): Promise<unknown>
   click(selector: string): Promise<void>
+  waitForFunction(fn: () => boolean): Promise<unknown>
   screenshot(options?: { path?: string; fullPage?: boolean }): Promise<Buffer>
   evaluate<R, A = void>(fn: (arg: A) => R, arg?: A): Promise<R>
 }
@@ -60,6 +62,18 @@ function loadChromium(): ChromiumLauncher | null {
   return null
 }
 
+interface FixtureWindow {
+  __huaConnectionFixture: {
+    ids: { uploadId: string; textId: string; shot1Id: string; shot2Id: string }
+    connectCalls: unknown[]
+    disconnectCalls: string[]
+    switchNodeModel(id: string, key: string): void
+    addMultiImageNode(x: number, y: number): { id: string; taskId: string }
+    selectNodeOutput(id: string, selected: { taskId: string; index: number } | null): void
+    getNodeMediaSlots(id: string): Record<string, unknown[]>
+  }
+}
+
 const VIRTUAL_ENTRY_ID = '/@hua-connection-slots-fixture.ts'
 const RESOLVED_VIRTUAL_ENTRY_ID = '\0hua-connection-slots-fixture.ts'
 
@@ -78,7 +92,7 @@ const dict = {
   newNode: '新建节点', preview: '节点预览', add: '添加文本', title: '文本', fit: '适应视图',
   loading: '正在打开画布…', empty: '添加文本节点以开始创作。',
   offline: '画布连接已断开。', retry: '重新连接', failed: '无法保存更改。',
-  input: '新节点文本', zoomIn: '放大', zoomOut: '缩小', close: '关闭',
+  zoomIn: '放大', zoomOut: '缩小', close: '关闭',
   agentBadge: 'Agent', planBadge: '计划',
   noModelSelected: '未选择模型', videoEmpty: '暂无视频输出',
   videoPromptEmpty: '暂无提示词', videoFailed: '视频生成失败',
@@ -87,8 +101,6 @@ const dict = {
   selectedCount: '个已选节点',
   slotInputImages: '输入图', slotFirstFrame: '首帧', slotLastFrame: '尾帧',
   slotReferenceImages: '参考图', slotReferenceVideos: '参考视频', slotReferenceAudios: '参考音频',
-  slotReference: '引用', slotVideoOutput: '视频输出', slotImageOutput: '图片输出',
-  slotMediaOutput: '媒体输出', slotReferenceOutput: '引用输出', slotContinuationOutput: '接续输出',
   slotUnsupportedBadge: '不兼容',
   edgeMedia: '媒体', edgeContinuation: '接续', edgeReference: '引用',
   disconnectEdge: '断开连线',
@@ -96,9 +108,11 @@ const dict = {
   connectionGroupUnsupported: '分组容器不支持直接连线。',
   connectionSourceNotReady: '请先上传媒体文件后再连线。',
   connectionTypeMismatch: '来源类型与目标槽位不匹配。',
-  connectionSlotUnsupported: '当前模型不支持该输入槽位。',
-  connectionSlotLimit: '槽位数量已达上限',
-  connectionContinuationLimit: '目标视频节点已存在接续输入。',
+  connectionSlotLimit: '数量已达上限',
+  handleInput: '输入', handleOutput: '输出',
+  connectionFramesFull: '首帧和尾帧都有图了。要加更多图，请切到「参考」。',
+  connectionFirstFrameTaken: '这条视频已经有首帧了。', connectionSelectOutput: '来源里有多张图，请先在来源节点选定一张。',
+  continuationOf: '接 {node}', unsupportedReferenceVideos: '当前模型用不了参考视频。',
   connectionDuplicate: '该引用连线已存在。',
 }
 
@@ -264,15 +278,13 @@ const models = [
     hasConnection: true,
   },
   {
-    key: 'video/frames-only',
+    key: 'video/references-only',
     kind: 'video',
-    displayName: 'Frames Only',
+    displayName: 'References Only',
     ui: { defaults: {}, fields: [] },
     capabilities: {
       outputKind: 'video',
-      supportsFirstFrame: true,
-      supportsLastFrame: true,
-      supportsReferenceImages: false,
+      supportsReferenceImages: true,
       maxInputImages: 2,
       supportsLastFrameOutput: true,
     },
@@ -410,7 +422,7 @@ createRoot(document.getElementById('root')).render(
       disconnectCalls.push(edgeId)
       disconnectInDoc(edgeId)
     },
-    t: key => dict[key] ?? key,
+    t: (key, params = {}) => (dict[key] ?? key).replace(/\\{(\\w+)\\}/g, (match, name) => params[name] ?? match),
   }),
 )
 `
@@ -469,31 +481,21 @@ createRoot(document.getElementById('root')).render(
   }
 }
 
-async function dragHandleToHandle(
-  page: BrowserPage,
-  sourceSelector: string,
-  targetSelector: string,
-): Promise<void> {
-  const coords = await page.evaluate(
-    ({ srcSel, dstSel }) => {
-      const src = document.querySelector(srcSel)
-      const dst = document.querySelector(dstSel)
-      if (!src || !dst) return null
-      const s = src.getBoundingClientRect()
-      const d = dst.getBoundingClientRect()
-      return {
-        sx: s.left + s.width / 2,
-        sy: s.top + s.height / 2,
-        dx: d.left + d.width / 2,
-        dy: d.top + d.height / 2,
-      }
-    },
-    { srcSel: sourceSelector, dstSel: targetSelector },
-  )
-  if (!coords) throw new Error(`Missing handles: ${sourceSelector} -> ${targetSelector}`)
-  await page.mouse.move(coords.sx, coords.sy)
+/** Drag from the output of one node to a point inside another element. */
+async function dragOutput(page: BrowserPage, source: string, target: string, at = { x: 0.5, y: 0.5 }): Promise<void> {
+  const points = await page.evaluate(({ source, target, at }) => {
+    const from = document.querySelector(source + ' [data-handle-id="output"]')?.getBoundingClientRect()
+    const to = document.querySelector(target)?.getBoundingClientRect()
+    if (!from || !to) return null
+    return {
+      from: { x: from.left + from.width / 2, y: from.top + from.height / 2 },
+      to: { x: to.left + to.width * at.x, y: to.top + to.height * at.y },
+    }
+  }, { source, target, at })
+  if (!points) throw new Error(`Missing nodes: ${source} -> ${target}`)
+  await page.mouse.move(points.from.x, points.from.y)
   await page.mouse.down()
-  await page.mouse.move(coords.dx, coords.dy, { steps: 12 })
+  await page.mouse.move(points.to.x, points.to.y, { steps: 12 })
   await page.mouse.up()
 }
 
@@ -508,7 +510,7 @@ describe('UI-CANVAS-3d browser interaction & screenshot verification', () => {
       root: pkgRoot,
       configFile: false,
       logLevel: 'silent',
-      plugins: [tsconfigPaths({ projects: [resolve(repoRoot, 'tsconfig.base.json')] }), fixturePlugin(repoRoot, snapshot)],
+      plugins: [browserFixture('connection-slots'), tsconfigPaths({ projects: [resolve(repoRoot, 'tsconfig.base.json')] }), fixturePlugin(repoRoot, snapshot)],
       server: { host: '127.0.0.1', port: 0, strictPort: false, fs: { allow: [repoRoot] } },
     })
 
@@ -547,8 +549,7 @@ describe('UI-CANVAS-3d browser interaction & screenshot verification', () => {
     const left = `[data-node-id="${created.left}"]`
     const right = `[data-node-id="${created.right}"]`
     await withCanvas(async page => {
-      const source = left + ' [data-handle-id="output"]'
-      const target = right + ' [data-handle-id="inputImages"]'
+      const target = right + ' [data-handle-id="input"]'
       await page.waitForSelector(target, { timeout: 10_000 })
       const gap = await page.evaluate(({ left, right }) => {
         const first = document.querySelector(left)!.getBoundingClientRect()
@@ -556,265 +557,80 @@ describe('UI-CANVAS-3d browser interaction & screenshot verification', () => {
         return (second.left - first.right) * 390 / first.width
       }, { left, right })
       expect(gap).toBeGreaterThan(2 * (18 + 72 / 2))
-      await dragHandleToHandle(page, source, target)
-      await page.waitForSelector('g[data-edge-id][data-edge-slot="inputImages"]', { timeout: 5_000 })
+      await dragOutput(page, left, target)
+      await page.waitForSelector('g[data-edge-id][data-edge-slot="inputImages"]', { state: 'attached', timeout: 5_000 })
     }, provider.snapshot(id).update)
   }, 30_000)
 
-  it('creates media/continuation/reference edges via drag, blocks slot overflow with hint, disconnects edges, and saves screenshot', async () => {
+  it('connects by dropping anywhere on a node, decides the use, and explains refusals', async () => {
     await withCanvas(async page => {
       await page.waitForSelector('[data-node-type="video_generation"]', { timeout: 15_000 })
+      const ids = await page.evaluate(() => (window as unknown as FixtureWindow).__huaConnectionFixture.ids)
+      const node = (id: string) => `[data-node-id="${id}"]`
+      const calls = () => page.evaluate(() => (window as unknown as FixtureWindow).__huaConnectionFixture.connectCalls)
+      const hint = (reason: string) => page.waitForSelector(`[data-canvas-connection-hint="true"][data-rejection-reason="${reason}"]`, { timeout: 5_000 })
 
-      const ids = await page.evaluate(() => (window as unknown as {
-        __huaConnectionFixture: { ids: { uploadId: string; textId: string; shot1Id: string; shot2Id: string } }
-      }).__huaConnectionFixture.ids)
+      const handles = await page.evaluate(() => Array.from(document.querySelectorAll('[data-node-id]'), item => ({
+        inputs: item.querySelectorAll('[data-side="target"]').length,
+        outputs: item.querySelectorAll('[data-side="source"]').length,
+      })))
+      expect(handles.every(item => item.inputs <= 1 && item.outputs <= 1)).toBe(true)
 
-      // 1. Create media edge: upload[output] -> shot1[firstFrame]
-      await dragHandleToHandle(
-        page,
-        `[data-node-id="${ids.uploadId}"] [data-handle-id="output"]`,
-        `[data-node-id="${ids.shot1Id}"] [data-handle-id="firstFrame"]`,
-      )
-      await page.waitForSelector('g[data-edge-id][data-edge-kind="media"]', { timeout: 5_000 })
+      await dragOutput(page, node(ids.uploadId), node(ids.shot1Id), { x: 0.7, y: 0.8 })
+      await page.waitForSelector('g[data-edge-slot="firstFrame"]', { state: 'attached', timeout: 5_000 })
+      await dragOutput(page, node(ids.textId), node(ids.shot1Id), { x: 0.5, y: 0.2 })
+      await page.waitForSelector('g[data-edge-kind="reference"]', { state: 'attached', timeout: 5_000 })
+      await dragOutput(page, node(ids.shot1Id), node(ids.shot2Id))
+      await page.waitForSelector('g[data-edge-kind="continuation"]', { state: 'attached', timeout: 5_000 })
 
-      // 2. Create reference edge: text[output] -> shot1[reference]
-      await dragHandleToHandle(
-        page,
-        `[data-node-id="${ids.textId}"] [data-handle-id="output"]`,
-        `[data-node-id="${ids.shot1Id}"] [data-handle-id="reference"]`,
-      )
-      await page.waitForSelector('g[data-edge-id][data-edge-kind="reference"]', { timeout: 5_000 })
-
-      // 3. Create continuation edge: shot1[continuation] -> shot2[firstFrame]
-      await dragHandleToHandle(
-        page,
-        `[data-node-id="${ids.shot1Id}"] [data-handle-id="continuation"]`,
-        `[data-node-id="${ids.shot2Id}"] [data-handle-id="firstFrame"]`,
-      )
-      await page.waitForSelector('g[data-edge-id][data-edge-kind="continuation"]', { timeout: 5_000 })
-
-      // Verify shot2's firstFrame handle reflects continuation occupancy (1/1)
-      const shot2FirstFrameLabel = await page.evaluate((shot2Id: string) => {
-        const handle = document.querySelector(`[data-node-id="${shot2Id}"] [data-handle-id="firstFrame"]`)
-        return handle?.getAttribute('aria-label') ?? handle?.textContent ?? ''
+      // Move away so that no handle is hovered: connected handles hide, the free output stays.
+      await page.mouse.move(4, 4)
+      const orbs = await page.evaluate((id: string) => new Promise<string[]>(done => {
+        setTimeout(() => {
+          done(Array.from(document.querySelectorAll(`[data-node-id="${id}"] [data-handle-id] > span`), item => getComputedStyle(item).opacity))
+        }, 250)
+      }), ids.shot2Id)
+      expect(orbs).toEqual(['0', '1'])
+      const aligned = await page.evaluate((id: string) => {
+        const box = document.querySelector(`[data-node-id="${id}"]`)!.getBoundingClientRect()
+        return Array.from(document.querySelectorAll(`[data-node-id="${id}"] [data-handle-id]`), item => {
+          const rect = item.getBoundingClientRect()
+          return Math.abs(rect.top + rect.height / 2 - box.top - box.height / 2)
+        })
       }, ids.shot2Id)
-      expect(shot2FirstFrameLabel).toContain('(1/1)')
-
-      // Save screenshot showing all three distinct edge kinds + capability-filtered handles
-      const screenshotPath = resolve(
-        process.cwd(),
-        'hua/packages/client/ui-canvas/tests/__screenshots__/connection-slots-edges.png',
-      )
-      await page.screenshot({ path: screenshotPath })
-
-      const connectCountAfterThree = await page.evaluate(() => (window as unknown as {
-        __huaConnectionFixture: { connectCalls: unknown[] }
-      }).__huaConnectionFixture.connectCalls.length)
-      expect(connectCountAfterThree).toBe(3)
-
-      // 4. Attempt to overflow shot1[firstFrame] (already 1/1) -> must show slot_limit_exceeded hint & NOT call connectEdge
-      await dragHandleToHandle(
-        page,
-        `[data-node-id="${ids.uploadId}"] [data-handle-id="output"]`,
-        `[data-node-id="${ids.shot1Id}"] [data-handle-id="firstFrame"]`,
-      )
-      await page.waitForSelector('[data-canvas-connection-hint="true"][data-rejection-reason="slot_limit_exceeded"]', { timeout: 5_000 })
-
-      const connectCountAfterOverflow = await page.evaluate(() => (window as unknown as {
-        __huaConnectionFixture: { connectCalls: unknown[] }
-      }).__huaConnectionFixture.connectCalls.length)
-      expect(connectCountAfterOverflow).toBe(3)
-
-      // 5. Hover continuation edge and click its disconnect button -> removes edge via disconnectEdge
-      const contMidpoint = await page.evaluate(() => {
-        const badge = document.querySelector('[data-edge-label-id][data-edge-kind="continuation"]')
-        if (!badge) return null
-        const rect = badge.getBoundingClientRect()
-        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+      expect(Math.max(...aligned)).toBeLessThan(2)
+      await page.screenshot({
+        path: resolve(process.cwd(), 'hua/packages/client/ui-canvas/tests/__screenshots__/connection-slots-edges.png'),
       })
-      expect(contMidpoint).not.toBeNull()
-      await page.mouse.move(contMidpoint!.x, contMidpoint!.y)
-      await page.waitForSelector('[data-action="disconnect-edge"]', { timeout: 5_000 })
-      await page.click('[data-action="disconnect-edge"]')
+      expect(await calls()).toHaveLength(3)
 
-      await page.evaluate(() => new Promise<void>(resolveCheck => {
-        const start = Date.now()
-        const poll = () => {
-          if (!document.querySelector('g[data-edge-id][data-edge-kind="continuation"]') || Date.now() - start > 3_000) {
-            resolveCheck()
-            return
-          }
-          setTimeout(poll, 40)
-        }
-        poll()
-      }))
+      const multi = await page.evaluate(() => (window as unknown as FixtureWindow).__huaConnectionFixture.addMultiImageNode(410, 380))
+      await page.waitForSelector(`${node(multi.id)} [data-handle-id="output"]`, { timeout: 5_000 })
+      await dragOutput(page, node(multi.id), node(ids.shot2Id))
+      await hint('select_one_output')
+      await page.evaluate(({ id, taskId }) => {
+        (window as unknown as FixtureWindow).__huaConnectionFixture.selectNodeOutput(id, { taskId, index: 0 })
+      }, multi)
+      await dragOutput(page, node(multi.id), node(ids.shot2Id))
+      await page.waitForSelector('g[data-edge-slot="lastFrame"]', { state: 'attached', timeout: 5_000 })
+      await dragOutput(page, node(multi.id), node(ids.shot2Id))
+      await hint('frames_full')
+      expect(await calls()).toHaveLength(4)
 
-      const disconnectCount = await page.evaluate(() => (window as unknown as {
-        __huaConnectionFixture: { disconnectCalls: string[] }
-      }).__huaConnectionFixture.disconnectCalls.length)
-      expect(disconnectCount).toBe(1)
+      await page.click('[data-edge-label-id][data-edge-kind="continuation"]')
+      await page.click('[data-edge-label-id][data-edge-kind="continuation"] [data-action="disconnect-edge"]')
+      await page.waitForFunction(() => !document.querySelector('g[data-edge-kind="continuation"]'))
+      expect(await page.evaluate(() => (window as unknown as FixtureWindow).__huaConnectionFixture.disconnectCalls.length)).toBe(1)
 
-      // 6. Multi-image unselected source -> shot2[firstFrame] must be blocked before Remote; selecting 1 image allows it
-      const multi = await page.evaluate(() => (window as unknown as {
-        __huaConnectionFixture: { addMultiImageNode(x: number, y: number): { id: string; taskId: string } }
-      }).__huaConnectionFixture.addMultiImageNode(410, 380))
-      await page.waitForSelector(`[data-node-id="${multi.id}"] [data-handle-id="output"]`, { timeout: 5_000 })
-
-      await dragHandleToHandle(
-        page,
-        `[data-node-id="${multi.id}"] [data-handle-id="output"]`,
-        `[data-node-id="${ids.shot2Id}"] [data-handle-id="firstFrame"]`,
-      )
-      await page.waitForSelector('[data-canvas-connection-hint="true"][data-rejection-reason="slot_limit_exceeded"]', { timeout: 5_000 })
-      const connectCountAfterMultiBlocked = await page.evaluate(() => (window as unknown as {
-        __huaConnectionFixture: { connectCalls: unknown[] }
-      }).__huaConnectionFixture.connectCalls.length)
-      expect(connectCountAfterMultiBlocked).toBe(3)
-
-      await page.evaluate(({ nodeId, taskId }: { nodeId: string; taskId: string }) => {
-        (window as unknown as {
-          __huaConnectionFixture: { selectNodeOutput(id: string, sel: { taskId: string; index: number }): void }
-        }).__huaConnectionFixture.selectNodeOutput(nodeId, { taskId, index: 0 })
-      }, { nodeId: multi.id, taskId: multi.taskId })
-
-      await dragHandleToHandle(
-        page,
-        `[data-node-id="${multi.id}"] [data-handle-id="output"]`,
-        `[data-node-id="${ids.shot2Id}"] [data-handle-id="firstFrame"]`,
-      )
-      await page.evaluate((expected: number) => new Promise<void>(resolveCheck => {
-        const start = Date.now()
-        const poll = () => {
-          const count = (window as unknown as {
-            __huaConnectionFixture: { connectCalls: unknown[] }
-          }).__huaConnectionFixture.connectCalls.length
-          if (count >= expected || Date.now() - start > 3_000) {
-            resolveCheck()
-            return
-          }
-          setTimeout(poll, 40)
-        }
-        poll()
-      }), 4)
-      const connectCountAfterSelected = await page.evaluate(() => (window as unknown as {
-        __huaConnectionFixture: { connectCalls: unknown[] }
-      }).__huaConnectionFixture.connectCalls.length)
-      expect(connectCountAfterSelected).toBe(4)
-
-      // 6b. Deselecting and re-selecting upstream multi-image output refreshes shot2[firstFrame] count without edge edits
-      const readShot2FirstFrameLabel = () => page.evaluate((shot2Id: string) => {
-        const handle = document.querySelector(`[data-node-id="${shot2Id}"] [data-handle-id="firstFrame"]`)
-        return handle?.getAttribute('aria-label') ?? handle?.textContent ?? ''
-      }, ids.shot2Id)
-      const waitForShot2FirstFrameText = (expectedSubstring: string) => page.evaluate(
-        ({ shot2Id, needle }: { shot2Id: string; needle: string }) => new Promise<void>(resolveCheck => {
-          const start = Date.now()
-          const poll = () => {
-            const handle = document.querySelector(`[data-node-id="${shot2Id}"] [data-handle-id="firstFrame"]`)
-            const label = handle?.getAttribute('aria-label') ?? handle?.textContent ?? ''
-            if (label.includes(needle) || Date.now() - start > 3_000) {
-              resolveCheck()
-              return
-            }
-            setTimeout(poll, 40)
-          }
-          poll()
-        }),
-        { shot2Id: ids.shot2Id, needle: expectedSubstring },
-      )
-
-      await waitForShot2FirstFrameText('(1/1)')
-      expect(await readShot2FirstFrameLabel()).toContain('(1/1)')
-
-      await page.evaluate((nodeId: string) => {
-        (window as unknown as {
-          __huaConnectionFixture: { selectNodeOutput(id: string, sel: null): void }
-        }).__huaConnectionFixture.selectNodeOutput(nodeId, null)
-      }, multi.id)
-      await waitForShot2FirstFrameText('(2/1)')
-      expect(await readShot2FirstFrameLabel()).toContain('(2/1)')
-
-      await page.evaluate(({ nodeId, taskId }: { nodeId: string; taskId: string }) => {
-        (window as unknown as {
-          __huaConnectionFixture: { selectNodeOutput(id: string, sel: { taskId: string; index: number }): void }
-        }).__huaConnectionFixture.selectNodeOutput(nodeId, { taskId, index: 1 })
-      }, { nodeId: multi.id, taskId: multi.taskId })
-      await waitForShot2FirstFrameText('(1/1)')
-      expect(await readShot2FirstFrameLabel()).toContain('(1/1)')
-
-      // 7. Connect upload -> shot1[referenceImages], then switch shot1 model to frames-only:
-      // edge must stay visible and disconnectable, new connection to referenceImages must be blocked,
-      // and clicking disconnect must clear mediaSlots.referenceImages and remove the unsupported handle.
-      await dragHandleToHandle(
-        page,
-        `[data-node-id="${ids.uploadId}"] [data-handle-id="output"]`,
-        `[data-node-id="${ids.shot1Id}"] [data-handle-id="referenceImages"]`,
-      )
-      await page.waitForSelector('g[data-edge-id][data-edge-kind="media"][data-edge-slot="referenceImages"]', { timeout: 5_000 })
-
-      await page.evaluate((shot1Id: string) => {
-        (window as unknown as {
-          __huaConnectionFixture: { switchNodeModel(id: string, key: string): void }
-        }).__huaConnectionFixture.switchNodeModel(shot1Id, 'video/frames-only')
+      // An edge the new model cannot use stays visible and can be removed from its label.
+      await page.evaluate((id: string) => {
+        (window as unknown as FixtureWindow).__huaConnectionFixture.switchNodeModel(id, 'video/references-only')
       }, ids.shot1Id)
-
-      await page.waitForSelector('g[data-edge-id][data-edge-kind="media"][data-edge-slot="referenceImages"][data-incompatible="true"]', { timeout: 5_000 })
-      const unsupportedHandlePresent = await page.evaluate((shot1Id: string) => {
-        const handle = document.querySelector(`[data-node-id="${shot1Id}"] [data-handle-id="referenceImages"]`)
-        return handle?.getAttribute('data-unsupported') === 'true'
-      }, ids.shot1Id)
-      expect(unsupportedHandlePresent).toBe(true)
-
-      // Attempt to add another edge into the unsupported referenceImages handle -> must NOT call connectEdge
-      const connectBeforeUnsupportedDrag = await page.evaluate(() => (window as unknown as {
-        __huaConnectionFixture: { connectCalls: unknown[] }
-      }).__huaConnectionFixture.connectCalls.length)
-      await dragHandleToHandle(
-        page,
-        `[data-node-id="${ids.uploadId}"] [data-handle-id="output"]`,
-        `[data-node-id="${ids.shot1Id}"] [data-handle-id="referenceImages"]`,
-      )
-      const connectAfterUnsupportedDrag = await page.evaluate(() => (window as unknown as {
-        __huaConnectionFixture: { connectCalls: unknown[] }
-      }).__huaConnectionFixture.connectCalls.length)
-      expect(connectAfterUnsupportedDrag).toBe(connectBeforeUnsupportedDrag)
-
-      // Disconnect the incompatible edge directly from its visible label button
-      await page.waitForSelector('[data-edge-label-id][data-incompatible="true"] [data-action="disconnect-edge"]', { timeout: 5_000 })
+      await page.waitForSelector('g[data-edge-slot="firstFrame"][data-incompatible="true"]', { state: 'attached', timeout: 5_000 })
       await page.click('[data-edge-label-id][data-incompatible="true"] [data-action="disconnect-edge"]')
-
-      await page.evaluate((shot1Id: string) => new Promise<void>(resolveCheck => {
-        const start = Date.now()
-        const poll = () => {
-          const edgeGone = !document.querySelector('g[data-edge-id][data-edge-kind="media"][data-edge-slot="referenceImages"]')
-          const handleGone = !document.querySelector(`[data-node-id="${shot1Id}"] [data-handle-id="referenceImages"]`)
-          if ((edgeGone && handleGone) || Date.now() - start > 3_000) {
-            resolveCheck()
-            return
-          }
-          setTimeout(poll, 40)
-        }
-        poll()
-      }), ids.shot1Id)
-
-      const afterIncompatibleDisconnect = await page.evaluate((shot1Id: string) => {
-        const fixture = (window as unknown as {
-          __huaConnectionFixture: {
-            disconnectCalls: string[]
-            getNodeMediaSlots(id: string): Record<string, unknown[]>
-          }
-        }).__huaConnectionFixture
-        return {
-          disconnectCount: fixture.disconnectCalls.length,
-          refSlot: fixture.getNodeMediaSlots(shot1Id).referenceImages,
-          edgeExists: Boolean(document.querySelector('g[data-edge-id][data-edge-kind="media"][data-edge-slot="referenceImages"]')),
-          handleExists: Boolean(document.querySelector(`[data-node-id="${shot1Id}"] [data-handle-id="referenceImages"]`)),
-        }
-      }, ids.shot1Id)
-      expect(afterIncompatibleDisconnect.disconnectCount).toBe(2)
-      expect(afterIncompatibleDisconnect.refSlot).toBeUndefined()
-      expect(afterIncompatibleDisconnect.edgeExists).toBe(false)
-      expect(afterIncompatibleDisconnect.handleExists).toBe(false)
+      await page.waitForFunction(() => !document.querySelector('g[data-edge-slot="firstFrame"]'))
+      expect(await page.evaluate((id: string) =>
+        (window as unknown as FixtureWindow).__huaConnectionFixture.getNodeMediaSlots(id).firstFrame, ids.shot1Id)).toBeUndefined()
     })
   }, 45_000)
 })

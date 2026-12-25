@@ -13,6 +13,7 @@ import {
   apply,
   en,
   formatMessage,
+  resolveToolbarDensity,
   zh,
   type FreeChatToolbarActions,
   type FreeChatTranslator,
@@ -220,12 +221,24 @@ describe('FreeChatToolbar', () => {
     const dialog = await screen.findByRole('dialog', { name: zh.managerTitle })
     expect(within(dialog).getByText('故事梗概')).toBeTruthy()
     expect(within(dialog).getByText('快节奏剪辑指令')).toBeTruthy()
+    // The section heading already says built-in, so its cards do not repeat it.
+    const builtins = within(dialog).getByRole('region', { name: zh.managerBuiltinSection })
+    expect(within(builtins).queryByText(zh.presetBuiltinBadge)).toBeNull()
+    expect(within(builtins).getByText(translateZh('presetVariablesCount', { count: 1 }))).toBeTruthy()
 
     // Duplicate built-in preset and save
     fireEvent.click(within(dialog).getByRole('button', { name: zh.managerDuplicateAction }))
-    const nameInput = within(dialog).getByLabelText(zh.managerNameLabel) as HTMLInputElement
+    const createForm = screen.getByRole('dialog', { name: zh.managerFormCreateTitle })
+    const nameInput = within(createForm).getByLabelText<HTMLInputElement>(zh.managerNameLabel)
     expect(nameInput.value).toBe(`故事梗概${zh.managerDuplicateSuffix}`)
-    fireEvent.click(within(dialog).getByRole('button', { name: zh.managerSave }))
+    // A blank category is reported under its field, which receives focus.
+    const categoryInput = within(createForm).getByLabelText(zh.managerCategoryLabel)
+    fireEvent.change(categoryInput, { target: { value: ' ' } })
+    fireEvent.click(within(createForm).getByRole('button', { name: zh.managerSave }))
+    expect(within(createForm).getByRole('alert').textContent).toBe(zh.validationPresetCategory)
+    expect(document.activeElement).toBe(categoryInput)
+    fireEvent.change(categoryInput, { target: { value: '故事' } })
+    fireEvent.click(within(createForm).getByRole('button', { name: zh.managerSave }))
 
     await waitFor(() => {
       expect(actions.createPreset).toHaveBeenCalledWith({
@@ -235,11 +248,14 @@ describe('FreeChatToolbar', () => {
       })
     })
 
+    await waitFor(() => { expect(screen.queryByRole('dialog', { name: zh.managerFormCreateTitle })).toBeNull() })
+
     // Edit existing custom preset
     const editButtons = within(dialog).getAllByRole('button', { name: zh.managerEditAction })
     fireEvent.click(editButtons[0]!)
-    fireEvent.change(within(dialog).getByLabelText(zh.managerNameLabel), { target: { value: '精修剪辑指令' } })
-    fireEvent.click(within(dialog).getByRole('button', { name: zh.managerSave }))
+    const editForm = screen.getByRole('dialog', { name: zh.managerFormEditTitle })
+    fireEvent.change(within(editForm).getByLabelText(zh.managerNameLabel), { target: { value: '精修剪辑指令' } })
+    fireEvent.click(within(editForm).getByRole('button', { name: zh.managerSave }))
 
     await waitFor(() => {
       expect(actions.updatePreset).toHaveBeenCalledWith(samplePresets[1]!.id, {
@@ -252,7 +268,9 @@ describe('FreeChatToolbar', () => {
     // Delete custom preset with confirmation
     const deleteButtons = within(dialog).getAllByRole('button', { name: zh.managerDeleteAction })
     fireEvent.click(deleteButtons[0]!)
-    fireEvent.click(within(dialog).getByRole('button', { name: zh.managerDeleteConfirm }))
+    const confirmation = screen.getByRole('dialog', { name: zh.managerDeleteTitle })
+    expect(confirmation.textContent).toContain('精修剪辑指令')
+    fireEvent.click(within(confirmation).getByRole('button', { name: zh.managerDeleteConfirm }))
 
     await waitFor(() => {
       expect(actions.deletePreset).toHaveBeenCalledWith(samplePresets[1]!.id)
@@ -340,5 +358,71 @@ describe('ui-free-chat plugin apply', () => {
     expect(disposeKnowledge).toHaveBeenCalledTimes(1)
     expect(disposePresets).toHaveBeenCalledTimes(1)
     await ctx.fiber.dispose()
+  })
+})
+
+describe('FreeChatToolbar responsive collapse', () => {
+  it('resolves full, icon-only, and more density from composer width and budget', () => {
+    expect(resolveToolbarDensity(0, 0, 0)).toBe('full')
+    expect(resolveToolbarDensity(600, 300, 168)).toBe('full')
+    expect(resolveToolbarDensity(600, 120, 168)).toBe('icon')
+    expect(resolveToolbarDensity(288, 96, 168)).toBe('icon')
+    expect(resolveToolbarDensity(288, 59, 168)).toBe('more')
+  })
+
+  it('collapses into the More menu when available width is too narrow for two icons and supports Escape', async () => {
+    const originalResizeObserver = globalThis.ResizeObserver
+    const ResizeObserverStub: typeof ResizeObserver = class {
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    }
+    globalThis.ResizeObserver = ResizeObserverStub
+
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.dataset.composerCard !== undefined) return new DOMRect(0, 0, 260, 100)
+      if (this.dataset.testRow !== undefined) return new DOMRect(0, 0, 240, 40)
+      if (this.dataset.testSibling !== undefined) return new DOMRect(0, 0, 195, 32)
+      return new DOMRect(0, 0, 0, 0)
+    })
+
+    try {
+      const actions = createActions()
+      render(
+        <div data-composer-card="">
+          <div data-test-row="">
+            <div data-test-tools="">
+              <span data-test-sibling="">+</span>
+              <FreeChatToolbar sessionId={sid('s-narrow')} actions={actions} t={translateZh} />
+            </div>
+          </div>
+        </div>,
+      )
+
+      const moreBtn = await screen.findByRole('button', { name: zh.moreButtonAria })
+      expect(moreBtn.getAttribute('aria-expanded')).toBe('false')
+      expect(screen.queryByRole('button', { name: zh.knowledgeButtonAria })).toBeNull()
+
+      fireEvent.click(moreBtn)
+      expect(moreBtn.getAttribute('aria-expanded')).toBe('true')
+      const menu = screen.getByRole('menu', { name: zh.morePopoverTitle })
+      const knowledgeItem = () => within(screen.getByRole('menu', { name: zh.morePopoverTitle }))
+        .getByRole('menuitem', { name: zh.knowledgeButton })
+      expect(document.activeElement).toBe(within(menu).getByRole('menuitem', { name: zh.knowledgeButton }))
+      fireEvent.click(knowledgeItem())
+      expect(await screen.findByText(zh.knowledgePopoverTitle)).toBeTruthy()
+      const back = screen.getByRole('button', { name: new RegExp(zh.moreBack) })
+      expect(document.activeElement).toBe(back)
+
+      fireEvent.click(back)
+      expect(document.activeElement).toBe(knowledgeItem())
+
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(document.activeElement).toBe(moreBtn)
+    } finally {
+      rectSpy.mockRestore()
+      globalThis.ResizeObserver = originalResizeObserver
+    }
   })
 })

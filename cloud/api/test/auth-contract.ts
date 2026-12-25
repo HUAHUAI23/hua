@@ -165,7 +165,7 @@ export async function declineDevice(app: Pick<Hono, 'request'>) {
   expect((await page()).status).toBe(410)
 }
 
-export async function signIn(app: Pick<Hono, 'request'>, target = device) {
+export async function signIn(app: Pick<Hono, 'request'>, target = device, username = 'test@example.com') {
   const headers = { ...clientHeaders, 'X-Hua-Device-Id': target.device_id, 'Content-Type': 'application/json' }
   const deviceResponse = await app.request('/v1/auth/device', {
     method: 'POST',
@@ -189,7 +189,7 @@ export async function signIn(app: Pick<Hono, 'request'>, target = device) {
       Origin: 'https://cloud.example.test',
       'Content-Type': 'application/x-www-form-urlencoded',
     },
-    body: new URLSearchParams({ username: 'test@example.com', password: 'correct-password', user_code: authorization.user_code }),
+    body: new URLSearchParams({ username, password: 'correct-password', user_code: authorization.user_code }),
   })
   return confirmAndExchange(app, authorization.user_code, loginResponse, target)
 }

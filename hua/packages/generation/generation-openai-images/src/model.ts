@@ -39,6 +39,7 @@ export const openAIImageSpec: ModelSpec = {
   getTaskMode: () => 'sync',
   collectInputResources: () => [],
   getPricingInput: ({ size, quality }) => pricing.parse({ size, quality }),
+  priceParams: ['size', 'quality'],
   pricingProfile: {
     currency: 'USD',
     estimate(input) {

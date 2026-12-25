@@ -290,6 +290,33 @@ describe('TaskBar component states and interactions', () => {
     expect(view.container.querySelector('[data-hua-tasks-toast="true"]')).toBeNull()
   })
 
+  it('hides the bottom bar while idle and shows it when active tasks arrive or complete', async () => {
+    const succeeded = makeItem({ model: 'openai/gpt-image-1', status: 'succeeded', statusVersion: 2 })
+    const mock = createMockActions([succeeded])
+    const t = createLocale('zh')
+
+    const view = render(<TaskBar actions={mock.actions} t={t} />)
+    await waitFor(() => {
+      expect(mock.listTasks).toHaveBeenCalledOnce()
+    })
+    expect(view.container.querySelector('[data-hua-tasks-bar="true"]')).toBeNull()
+
+    const active = makeItem({ model: 'volcengine/seedance-1.0-pro', status: 'running', statusVersion: 1 })
+    act(() => {
+      mock.emitTask({ kind: 'updated', task: active })
+    })
+    expect(view.container.querySelector('[data-hua-tasks-bar="true"]')).toBeTruthy()
+    expect(view.container.querySelector('[data-summary-running="1"]')).toBeTruthy()
+
+    act(() => {
+      mock.emitTask({ kind: 'settled', task: { ...active, status: 'succeeded', statusVersion: 2, settledAt: Date.now() } })
+    })
+    expect(view.container.querySelector('[data-hua-tasks-toast="true"]')).toBeTruthy()
+
+    fireEvent.click(view.container.querySelector('[data-action="toast-dismiss"]')!)
+    expect(view.container.querySelector('[data-hua-tasks-bar="true"]')).toBeNull()
+  })
+
   it('registers shell.bottom slot and emits hua/canvas/navigate via Client plugin apply()', async () => {
     const ctx = new Context()
     onTestFinished(async () => { await ctx.fiber.dispose() })

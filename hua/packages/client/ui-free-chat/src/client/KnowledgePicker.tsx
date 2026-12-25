@@ -20,6 +20,7 @@ export interface KnowledgePickerProps {
   readonly error: string | null
   readonly busy: boolean
   readonly open: boolean
+  readonly compact?: boolean
   readonly onOpenChange: (open: boolean) => void
   readonly onRetry: () => void
   readonly onSelect: (collectionId: CollectionId | null) => Promise<void>
@@ -43,7 +44,7 @@ export interface KnowledgePopoverContentProps {
   readonly t: FreeChatTranslator
 }
 
-function BookIcon() {
+export function BookIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <path
@@ -471,8 +472,9 @@ export function KnowledgePicker(props: KnowledgePickerProps) {
       <button
         ref={anchorRef}
         type="button"
-        className={`${styles.trigger} ${active ? styles.triggerActive : ''}`}
+        className={`${styles.trigger} ${active ? styles.triggerActive : ''} ${props.compact ? styles.triggerCompact : ''}`}
         aria-label={ariaLabel}
+        title={ariaLabel}
         aria-haspopup="dialog"
         aria-expanded={props.open}
         onClick={() => { onOpenChange(!props.open) }}

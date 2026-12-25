@@ -463,7 +463,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
       const rendered = render(
         <harness.SlotComponent {...harness.injectedProps} canvasId={newCanvasId()} t={translate} />,
       )
-      await screen.findByText('synced')
+      await screen.findByRole('status', { name: 'synced' })
       fireEvent.click(screen.getByTitle('zoomIn'))
       await screen.findByText('120%')
       vi.useFakeTimers()
@@ -1015,7 +1015,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
       const dock = await screen.findByTestId<HTMLButtonElement>('node-run-button')
       await waitFor(() => { expect(card.disabled || dock.disabled).toBe(false) })
       vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(upload.promise)
-      fireEvent.click(screen.getByRole('button', { name: /slotReferenceImages/ }))
+      fireEvent.click(screen.getByRole('button', { name: 'videoReferencesMode' }))
       fireEvent.paste(screen.getByLabelText('prompt'), {
         clipboardData: { files: [new File(['image'], 'ref.png', { type: 'image/png' })] },
       })

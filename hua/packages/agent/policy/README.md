@@ -4,7 +4,7 @@
 
 Host 加载 `@hua/policy` 时需要 `huaDb`、`huaUsage`、`huaTools` 和 `approval`。插件提供 `huaSpendPolicy`，由 `@hua/agent-kit` 在调用工具前使用。spend 工具按经过 schema 校验的参数估价，再按实时设置、已入账用量和在途预留决定放行、拒绝或通过 `ctx.approval.request()` 请求用户确认。agent-kit 会拒绝没有策略放行结论的 spend 调用。
 
-审批请求的说明包括动作、目标、模型、估算金额、当前币种本会话已用金额和额度来源，供 interaction answerer 展示。每次策略请求和结果都会写入 `hua/approval` Session 事件，包含相同的调用 ID、估价、当前币种本会话已用金额（`sessionSpent`）和额度来源，以及预算决策与可用的用户结论。用户明确拒绝时返回 `HUA_POLICY_APPROVAL_DENIED` 并提示模型不要自动重试。用户批准后会重新读取完整的工具输入快照、估价、额度来源和会话用量。报价、输入或来源变化时拒绝派发，等待期间新增费用超预算时以 `HUA_POLICY_BUDGET_EXCEEDED` 拒绝，并在结果事件记录最终已用金额与预算决策。该事件用于恢复后的审计，不包含工具参数或凭据。
+审批请求的说明包括动作、目标、模型、影响价格的规格、估算金额、当前币种本会话已用金额和额度来源，供 interaction answerer 展示。每次策略请求和结果都会写入 `hua/approval` Session 事件，包含相同的调用 ID、估价、当前币种本会话已用金额（`sessionSpent`）和额度来源，以及预算决策与可用的用户结论。用户明确拒绝时返回 `HUA_POLICY_APPROVAL_DENIED` 并提示模型不要自动重试。用户批准后会重新读取完整的工具输入快照、最新报价、额度来源和会话用量。原报价过期本身不使审批失效，只触发免费重新询价；输入或来源变化时拒绝派发，云端新报价还核对未过自身有效期、账号、环境、计量项、规格与价格版本一致且金额不高于获批上限（任一项变化、金额上涨或询价失败时拒绝派发），等待期间新增费用使获批上限超预算时以 `HUA_POLICY_BUDGET_EXCEEDED` 拒绝，并在结果事件记录最终已用金额与预算决策。事件另存规格，云端报价附价格版本和截止时间，不含账号 ID 与环境。该事件用于恢复后的审计，不包含完整工具参数或凭据。
 
 `ctx.huaPolicy.evaluate(session, tool, estimate)` 按 `session.id` 查询最新用量，并读取 Host 设置中的三个实时字段。查询本身不占用额度。自动放行与人工批准后的复核均在 Host 同一同步调用中检查已入账费用、在途预留和本次估价，并在放行前预留。审批事件的 `sessionSpent` 仍只表示已入账金额。
 
@@ -20,6 +20,6 @@ Host 加载 `@hua/policy` 时需要 `huaDb`、`huaUsage`、`huaTools` 和 `appro
 | --- | --- | --- |
 | `autonomy` | `ask_every_time` | 每次询问。`auto_within_budget` 在单次费用严格低于阈值时自动放行，`full_auto` 只受预算限制。 |
 | `singleCallThreshold` | 1 | 单次费用等于或高于阈值时，预算内自动档仍需审批。 |
-| `sessionBudget` | 10（也可按币种设置） | 会话预算按币种独立累加：仅累加与本次估价同币种的已入账费用、在途预留并与该币种上限比较，其他币种费用不影响本次决策且不做汇率换算。已用尽或本次估价超过剩余额度时返回 `deny_budget` 和 `HUA_POLICY_BUDGET_EXCEEDED`。按币种配置时使用 `USD`、`CNY` 两个上限，未配置上限的币种按缺少配置拒绝放行。 |
+| `sessionBudget` | 10（也可按币种设置） | 会话预算按币种独立累加：仅累加与本次估价同币种的已入账费用、在途预留并与该币种上限比较，其他币种费用不影响本次决策且不做汇率换算。已用尽或本次估价超过剩余额度时返回 `deny_budget` 和 `HUA_POLICY_BUDGET_EXCEEDED`。按币种配置时使用 `USD`、`CNY` 与云端额度 `HUA_CREDIT` 三个上限，Hua Base 默认分别为 1、10 和 1000，未配置上限的币种按缺少配置拒绝放行。 |
 
 单次阈值和预算使用估价币种，支持非负金额和最多六位小数。所有自主度和同类授权都遵守对应币种的预算上限。合计同币种各计量项的 `costRef`，同一组的 `byModel` 明细不重复计费。未计价的零费用行不影响预算。非零费用缺少币种或金额异常时抛出 `PolicyError`，未配置该币种预算上限时同样抛出 `PolicyError`，调用方须停止派发。
