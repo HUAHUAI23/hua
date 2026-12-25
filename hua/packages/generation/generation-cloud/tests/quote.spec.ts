@@ -99,7 +99,7 @@ it('prices the specification of the parameters that the gateway caller submits',
   const quoted = await vi.waitFor(() => ctx.generation.quote(task, 'cloud', signal))
   expect(quoted).toMatchObject({ spec: { resolution: '1080p' }, cloud: { accountId: 'account-1' } })
 
-  const request = vi.fn(async (_url: string, _init?: RequestInit) => new Response('{}', { status: 400 }))
+  const request = vi.fn(async (_url: string, _init: { readonly body: string }) => new Response('{}', { status: 400 }))
   await expect(new plugin.CloudGatewayMediaCaller().start({
     model: task.model, config: task.parsedConfig, media: [], mode: task.mode, pricingInput: task.pricingInput,
   }, {
@@ -107,7 +107,7 @@ it('prices the specification of the parameters that the gateway caller submits',
     submissionToken: '018f2f4e-7a50-7cc0-8a12-0d8d4ef0b003', cloudAccountId: String(binding.accountId),
     transport: { request: request as never },
   })).rejects.toThrow()
-  const body = JSON.parse(String(request.mock.calls[0]?.[1]?.body)) as { params: Record<string, unknown> }
+  const body = JSON.parse(request.mock.calls[0]?.[1].body ?? '{}') as { params: Record<string, unknown> }
   expect(body.params).toMatchObject(estimate.mock.lastCall?.[0].spec ?? { missing: true })
   expect(body.params).not.toHaveProperty('media')
 
