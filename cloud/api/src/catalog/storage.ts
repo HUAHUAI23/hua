@@ -10,7 +10,7 @@ export interface CatalogStorage {
    * @param limit Largest number of bytes to return. Longer artifacts are truncated.
    * @returns Bytes, or undefined when nothing is staged under that kind and name.
    */
-  readStaged(kind: CatalogManifest['kind'], name: string, limit: number): Promise<Uint8Array | undefined>
+  readStaged(kind: CatalogManifest['kind'] | 'client', name: string, limit: number): Promise<Uint8Array | undefined>
   /**
    * Store a public object. Resolves once it can be downloaded. Repeating it with the same bytes is safe.
    * @param key Object key derived from the content.
@@ -47,7 +47,7 @@ export function isMissing(error: unknown) {
 export class S3CatalogStorage implements CatalogStorage {
   constructor(private readonly buckets: Buckets) {}
 
-  async readStaged(kind: CatalogManifest['kind'], name: string, limit: number) {
+  async readStaged(kind: CatalogManifest['kind'] | 'client', name: string, limit: number) {
     const { staging, timeoutMs } = this.buckets
     try {
       return await within(timeoutMs, staging.file(`${kind}/${name}`).slice(0, limit).bytes())
@@ -59,6 +59,6 @@ export class S3CatalogStorage implements CatalogStorage {
 
   async publish(key: string, bytes: Uint8Array) {
     const { release, timeoutMs } = this.buckets
-    await within(timeoutMs, release.write(key, bytes, { type: 'application/json' }))
+    await within(timeoutMs, release.write(key, bytes, { type: key.startsWith('client/') ? 'application/octet-stream' : 'application/json' }))
   }
 }

@@ -111,6 +111,12 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 
 `GET /v1/catalog/latest` 无需登录，每种内容只返回大于 `since` 的最新一条，按连接 IP 每 60 秒最多 60 次。签名覆盖去掉 `signature` 后的清单 JSON，字段顺序也在签名范围内，转发时不能重排。两端共用样例 [catalog-release.json](../openapi/samples/catalog-release.json)。
 
+## 客户端更新
+
+0015 建立 `catalog.client_releases`。内网用 `createAdminApp(db, lookup, { publishClient: releases.publishClient })` 挂载 `POST /v1/admin/client/releases`，复用上述 `CatalogReleases`。将已审核的安装包放在待发布桶的 `client/{名称}`。服务将非空制品读入内存，大小上限由 `maxClientBytes` 控制，默认 512 MiB。公开对象键为 `client/{sha256}`。签名覆盖去掉 `signature` 的完整响应 JSON，包含更新策略和制品摘要。
+
+`GET /v1/client/latest?platform=linux&arch=x64&channel=stable` 无需登录，须携带桌面请求头。平台、架构和通道全部匹配时返回最后发布的版本，版本字符串不参与排序。无匹配时返回 404 `HUA_CLIENT_NOT_FOUND`。同一组合重复发布相同版本返回 409，原幂等键同参重试返回首次发布的清单。
+
 ## 支付渠道
 
 0007 建立 `payments` schema。`payment_methods` 每次改配置追加一版，商户与密钥以 AES-256-GCM 密文保存，密文绑定所在行、渠道和商户号。`payments` 的商户单号、业务单、渠道交易号各自唯一，标记成功时必须有渠道交易号、付款时间和与应付相同的实付额。`payment_events` 只追加，按渠道、事件 ID 和类型去重。

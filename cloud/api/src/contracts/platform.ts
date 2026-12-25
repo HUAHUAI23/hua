@@ -23,7 +23,7 @@ const product = z.discriminatedUnion('kind', [
 
 export const platformSchemas = {
   Catalog: z.object({ items: z.array(manifest) }),
-  ClientRelease: client.strip().extend({ url: z.httpUrl() }),
+  ClientRelease: client.strip().extend(manifest.omit({ kind: true, version: true }).shape),
   PutProduct: z.strictObject({ ...configuration, product }),
   PutPricingRule: z.strictObject({ expected_version: amount, rule: pricingRule }),
   PutPaymentMethod: z.strictObject({ ...configuration, provider: key, merchant_id: key, key_ref: key }),
