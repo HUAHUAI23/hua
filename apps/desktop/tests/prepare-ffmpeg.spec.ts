@@ -1,5 +1,6 @@
 /** FFmpeg preparation assembles the Windows payload and reuses only macOS builds made from the same inputs. */
 
+import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -47,6 +48,10 @@ it('packages the Windows programs, libraries, font and license texts without ffp
     'FFmpeg-LGPL-3.0.txt', 'GPL-3.0-referenced-by-LGPL-3.0.txt', 'NotoSansCJK-OFL-1.1.txt', 'SOURCES.txt',
   ])
   expect(readFileSync(join(output, 'licenses', 'SOURCES.txt'), 'utf8')).toContain(lock.windows.sha256)
+  const digest = (name: string): string => createHash('sha256').update(readFileSync(join(output, 'licenses', name))).digest('hex')
+  expect(digest('GPL-3.0-referenced-by-LGPL-3.0.txt')).toBe(lock.windows.gplTextSha256)
+  expect(digest('NotoSansCJK-OFL-1.1.txt')).toBe(lock.font.licenseSha256)
+  expect(download.mock.calls.map(([url]) => url as string).sort()).toEqual([lock.windows.url, lock.font.url].sort())
   expect(readdirSync(cache).filter(name => name.startsWith('extract-'))).toEqual([])
 })
 

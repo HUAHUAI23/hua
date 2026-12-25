@@ -15,8 +15,34 @@ import { acceptsNpmPlatform } from '../npm-platform.ts'
 import lock from './lock.json' with { type: 'json' }
 import { prunePrimaryRuntimePythonTests } from './prune-python-tests.ts'
 
+/** Waits before the second, third and fourth download attempts. */
+const DOWNLOAD_RETRY_DELAYS_MS = [1000, 4000, 16_000]
+
+/** Request one asset, retrying network failures, HTTP 429 and HTTP 5xx; other HTTP statuses fail at once. */
+async function fetchAssetBytes(url: string, timeout: number): Promise<Buffer> {
+  for (let attempt = 0; ; attempt++) {
+    let status: number | undefined
+    let failure: Error
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(timeout) })
+      if (response.ok) return Buffer.from(await response.arrayBuffer())
+      status = response.status
+      await response.body?.cancel()
+      failure = new Error(`primary runtime download: ${String(status)} ${url}`)
+    } catch (error) {
+      // A failed connection, an interrupted body or the attempt timeout.
+      failure = new Error(`primary runtime download: ${error instanceof Error ? error.message : String(error)} ${url}`, { cause: error })
+    }
+    const delay = DOWNLOAD_RETRY_DELAYS_MS[attempt]
+    if (delay === undefined || (status !== undefined && status !== 429 && status < 500)) throw failure
+    console.warn(`${failure.message}; retrying in ${String(delay / 1000)} s`)
+    await new Promise((done) => { setTimeout(done, delay) })
+  }
+}
+
 /**
- * Download or reuse an archive only when its bytes match the release lock.
+ * Download or reuse an archive only when its bytes match the release lock. Transient request failures are retried a
+ * bounded number of times; a digest mismatch is not.
  * @param url - Locked archive URL.
  * @param sha256 - Expected hexadecimal digest for the selected algorithm.
  * @param cache - Download cache directory.
@@ -33,9 +59,7 @@ export async function downloadPrimaryRuntimeAsset(url: string, sha256: string, c
     cached = false
     const timeout = Number(process.env.DSH_RESOURCE_DOWNLOAD_TIMEOUT_MS ?? '300000')
     if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 2_147_483_647) throw new Error('DSH_RESOURCE_DOWNLOAD_TIMEOUT_MS must be an integer from 1 to 2147483647')
-    const response = await fetch(url, { signal: AbortSignal.timeout(timeout) })
-    if (!response.ok) throw new Error(`primary runtime download: ${String(response.status)} ${url}`)
-    bytes = Buffer.from(await response.arrayBuffer())
+    bytes = await fetchAssetBytes(url, timeout)
   }
   if (createHash(algorithm).update(bytes).digest('hex') !== sha256) {
     rmSync(destination, { force: true })
