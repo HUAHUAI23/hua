@@ -45,6 +45,8 @@ export interface CloudErrorDetails {
 export class CloudHttpError extends HarnessError {
   override readonly code: string
   readonly status: number
+  /** The response body carried no error code, so `code` was derived from the status and may not come from Hua Cloud. */
+  readonly codeInferred: boolean
   readonly retryable: boolean
   readonly retryAfterMs?: number
   readonly details?: CloudErrorDetails
@@ -52,7 +54,7 @@ export class CloudHttpError extends HarnessError {
   /**
    * @param code - Stable uppercase machine error code (`HUA_*`).
    * @param status - HTTP status code (100..599).
-   * @param options - Retryability, Retry-After delay, safe details, and optional cause.
+   * @param options - Retryability, Retry-After delay, safe details, whether the code was inferred, and optional cause.
    */
   constructor(
     code: string,
@@ -61,6 +63,7 @@ export class CloudHttpError extends HarnessError {
       readonly retryable?: boolean
       readonly retryAfterMs?: number
       readonly details?: CloudErrorDetails
+      readonly codeInferred?: boolean
       readonly cause?: unknown
     } = {},
   ) {
@@ -68,6 +71,7 @@ export class CloudHttpError extends HarnessError {
     this.name = 'CloudHttpError'
     this.code = code
     this.status = status
+    this.codeInferred = options.codeInferred ?? false
     this.retryable = options.retryable ?? false
     if (options.retryAfterMs !== undefined) this.retryAfterMs = options.retryAfterMs
     if (options.details !== undefined) this.details = options.details
@@ -148,9 +152,8 @@ export async function readCloudHttpError(
   const obj = typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
     ? parsed as Record<string, unknown>
     : null
-  const code = typeof obj?.code === 'string' && UPPER_ERROR_CODE.test(obj.code)
-    ? obj.code
-    : fallbackCloudCode(response.status, gateway)
+  const bodyCode = typeof obj?.code === 'string' && UPPER_ERROR_CODE.test(obj.code) ? obj.code : undefined
+  const code = bodyCode ?? fallbackCloudCode(response.status, gateway)
   const retryable = typeof obj?.retryable === 'boolean'
     ? obj.retryable
     : response.status === 429 || response.status === 503
@@ -165,6 +168,7 @@ export async function readCloudHttpError(
     ? { ...(id === undefined ? {} : { id }), ...(detailStatus === undefined ? {} : { status: detailStatus }) }
     : undefined
   return new CloudHttpError(code, response.status, {
+    codeInferred: bodyCode === undefined,
     retryable,
     ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
     ...(details === undefined ? {} : { details }),
