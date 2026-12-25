@@ -14,7 +14,7 @@ Web 插件在 `tool.call.toolview` 注册 `canvas_add_nodes`、`canvas_update_no
 
 故事资产变更卡（`hua.asset.changed.v1`，对应 `asset_upsert`、`asset_attach_image`）与文档变更卡（`hua.document.changed.v1`，对应 `doc_create`、`doc_save`）通过 `CardTasksRemote` 的 `getAsset` / `getDocument` 只读查询最新元信息与同源缩略图 URL。故事资产卡展示名称、类型、`@ref`、缩略图摘要及「打开资产板定位」动作，点击前先向 Host 校验资产是否存在，成功后发出 `hua/assets/navigate` 并切换至 `hua-assets` 面板；文档卡展示标题、类型、版本号变更摘要、上游依据数量及「在编辑器打开」动作，校验通过后发出 `hua/documents/navigate` 并切换至 `hua-documents` 面板。目标已删除时留在当前对话并优雅显示不可定位提示，未知版本或非法元数据回退通用工具结果。
 
-花钱操作审批卡接入 Harness `conversation.composer` 链（`priority: 0`，仅在能关联到当前未决 Hua 花费请求时接管，同名工具的其他审批交回默认审批面板），展示动作名称、目标节点/分组、模型展示名、预估费用（BYOK 参考价或云端额度）、当前币种本会话已用金额与当前额度来源，提供「本次同意」（`allowed-once`）、「本会话内同意」（通过同一条 `approval/request` 瀑布流与 Gateway `$events/result` 通道回传 `allowed-session`，确保已转交或断开的投递无法结算审批）与「拒绝」（`rejected`）操作。同时通过 `uiConversation.events.register` 投影持久化 `hua/approval` Session 事件并在 `conversation.chat.node`（`key: 'hua-approval'`）渲染只读结论态（待审批、已同意（本次）、已同意（本会话）、已自动放行、已拒绝、超出预算、已超时、审批不可用、已取消），Session 冷恢复回放不显示交互按钮、不触发写操作。
+花钱操作审批卡接入 Harness `conversation.composer` 链（`priority: 0`，仅在能关联到当前未决 Hua 花费请求时接管，同名工具的其他审批交回默认审批面板），展示动作名称、目标节点/分组、模型展示名、影响价格的规格、预估费用（BYOK 参考价或云端额度）、云端报价有效期、当前币种本会话已用金额与当前额度来源，提供「本次同意」（`allowed-once`）、「本会话内同意」（通过同一条 `approval/request` 瀑布流与 Gateway `$events/result` 通道回传 `allowed-session`，确保已转交或断开的投递无法结算审批）与「拒绝」（`rejected`）操作。报价过期时卡片提示重新估价，是否放行由 Host 判定。同时通过 `uiConversation.events.register` 投影持久化 `hua/approval` Session 事件并在 `conversation.chat.node`（`key: 'hua-approval'`）渲染只读结论态（待审批、已同意（本次）、已同意（本会话）、已自动放行、已拒绝、超出预算、已超时、审批不可用、已取消），Session 冷恢复回放不显示交互按钮、不触发写操作。
 
 ## Session 回放测试
 

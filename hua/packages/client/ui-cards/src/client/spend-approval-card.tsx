@@ -10,8 +10,10 @@ import {
   type HuaApprovalStatus,
   type ParsedSpendApprovalReason,
   type SpendApprovalEstimate,
+  type SpendApprovalSpec,
   type SpendQuotaSource,
 } from './approval-definition.ts'
+import { formatCredits, formatSpec } from './cost.ts'
 import type { CanvasCardsLocaleKey } from './locales.ts'
 import css from './cards.module.css'
 
@@ -50,7 +52,10 @@ export interface SpendApprovalCardProps {
   readonly action: string
   readonly target?: string
   readonly model?: string
+  readonly spec?: SpendApprovalSpec
   readonly estimate?: SpendApprovalEstimate
+  /** Unix milliseconds after which the Host rejects this quote. */
+  readonly quoteExpiresAt?: number
   readonly sessionSpent?: SpendApprovalEstimate
   readonly quotaSource?: SpendQuotaSource
   readonly status?: InteractiveApprovalStatus
@@ -166,20 +171,22 @@ interface ApprovalMetaProps {
   readonly action: string
   readonly target?: string | undefined
   readonly model?: string | undefined
+  readonly spec?: SpendApprovalSpec | undefined
   readonly estimate?: SpendApprovalEstimate | undefined
+  readonly quoteExpiresAt?: number | undefined
   readonly sessionSpent?: SpendApprovalEstimate | undefined
   readonly quotaSource?: SpendQuotaSource | undefined
   readonly t: PropsLocale<'huaCards'>['t']
 }
 
-function ApprovalDetails({ action, target, model, estimate, sessionSpent, quotaSource, t }: ApprovalMetaProps) {
+function ApprovalDetails({ action, target, model, spec, estimate, quoteExpiresAt, sessionSpent, quotaSource, t }: ApprovalMetaProps) {
   const sourceLabel = quotaSource === 'cloud' ? t('sourceCloud') : quotaSource === 'byok' ? t('sourceByok') : undefined
   const estimateText = estimate
-    ? quotaSource === 'cloud'
+    ? formatCredits(estimate, t) ?? (quotaSource === 'cloud'
       ? t('approvalEstimateCloud').replace('{amount}', formatApprovalEstimate(estimate))
       : quotaSource === 'byok'
         ? t('approvalEstimateByok').replace('{amount}', formatApprovalEstimate(estimate))
-        : t('estimateLabel').replace('{amount}', formatApprovalEstimate(estimate))
+        : t('estimateLabel').replace('{amount}', formatApprovalEstimate(estimate)))
     : t('approvalEstimateUnknown')
 
   return (
@@ -200,14 +207,26 @@ function ApprovalDetails({ action, target, model, estimate, sessionSpent, quotaS
           <dd>{model}</dd>
         </div>
       )}
+      {spec !== undefined && (
+        <div className={css.approvalField}>
+          <dt>{t('approvalFieldSpec')}</dt>
+          <dd>{formatSpec(spec, t)}</dd>
+        </div>
+      )}
       <div className={css.approvalField}>
         <dt>{t('approvalFieldEstimate')}</dt>
         <dd className={css.approvalCost}>{estimateText}</dd>
       </div>
+      {quoteExpiresAt !== undefined && (
+        <div className={css.approvalField}>
+          <dt>{t('approvalFieldQuoteExpiry')}</dt>
+          <dd>{new Date(quoteExpiresAt).toLocaleTimeString()}</dd>
+        </div>
+      )}
       {sessionSpent !== undefined && (
         <div className={css.approvalField}>
           <dt>{t('approvalFieldSessionSpent')}</dt>
-          <dd className={css.approvalCost}>{formatApprovalEstimate(sessionSpent)}</dd>
+          <dd className={css.approvalCost}>{formatCredits(sessionSpent, t) ?? formatApprovalEstimate(sessionSpent)}</dd>
         </div>
       )}
       {sourceLabel !== undefined && (
@@ -229,13 +248,26 @@ export function SpendApprovalCard(props: SpendApprovalCardProps) {
   return <SpendApprovalFlow key={props.requestKey} {...props} />
 }
 
+// Advisory only. The Host checks the quote against its own clock when the answer arrives.
+function useQuoteExpired(expiresAt: number | undefined): boolean {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (expiresAt === undefined || now >= expiresAt) return
+    const timer = setTimeout(() => { setNow(Date.now()) }, Math.min(Math.max(expiresAt - Date.now(), 0), 2_147_483_647))
+    return () => { clearTimeout(timer) }
+  }, [expiresAt, now])
+  return expiresAt !== undefined && now >= expiresAt
+}
+
 function SpendApprovalFlow({
   requestKey,
   callId,
   action,
   target,
   model,
+  spec,
   estimate,
+  quoteExpiresAt,
   sessionSpent,
   quotaSource,
   status = 'pending',
@@ -260,6 +292,7 @@ function SpendApprovalFlow({
     ? status
     : localStatus ?? 'pending'
   const interactive = effectiveStatus === 'pending'
+  const quoteExpired = useQuoteExpired(quoteExpiresAt)
   const disabled = !interactive || submitting !== null
 
   const submit = useCallback((kind: ApprovalActionKind, send: () => Promise<void>): void => {
@@ -333,12 +366,17 @@ function SpendApprovalFlow({
         action={action}
         target={target}
         model={model}
+        spec={spec}
         estimate={estimate}
+        quoteExpiresAt={quoteExpiresAt}
         sessionSpent={sessionSpent}
         quotaSource={quotaSource}
         t={t}
       />
       {errorMessage !== null && <p role="alert" className={css.approvalError}>{errorMessage}</p>}
+      {interactive && quoteExpired && (
+        <p role="status" className={css.approvalNote}>{t('approvalQuoteExpired')}</p>
+      )}
       {effectiveStatus === 'timed-out' && (
         <p role="status" className={css.approvalNote}>{t('approvalNoteTimedOut')}</p>
       )}
@@ -425,7 +463,9 @@ export function SpendApprovalComposer({ matched, useChat, t }: SpendApprovalComp
   const action = durable?.action ?? parsedReason?.action ?? approval.toolName
   const target = durable?.target ?? parsedReason?.target
   const model = durable?.model ?? parsedReason?.model
+  const spec = durable?.spec ?? parsedReason?.spec
   const estimate = durable?.estimate ?? parsedReason?.estimate
+  const quoteExpiresAt = durable?.quoteExpiresAt
   const sessionSpent = durable?.sessionSpent ?? parsedReason?.sessionSpent
   const quotaSource = durable?.quotaSource ?? parsedReason?.quotaSource
   const derivedStatus = durable ? mapDurableStatus(durable.status) : 'pending'
@@ -442,7 +482,9 @@ export function SpendApprovalComposer({ matched, useChat, t }: SpendApprovalComp
       action={action}
       {...(target ? { target } : {})}
       {...(model ? { model } : {})}
+      {...(spec ? { spec } : {})}
       {...(estimate ? { estimate } : {})}
+      {...(quoteExpiresAt === undefined ? {} : { quoteExpiresAt })}
       {...(sessionSpent ? { sessionSpent } : {})}
       {...(quotaSource ? { quotaSource } : {})}
       status={derivedStatus}
@@ -500,6 +542,7 @@ export function SpendApprovalHistoryView({
         action={data.action}
         target={data.target}
         model={data.model}
+        spec={data.spec}
         estimate={data.estimate}
         sessionSpent={data.sessionSpent}
         quotaSource={data.quotaSource}

@@ -27,6 +27,9 @@ export interface SpendApprovalEstimate {
   readonly currency: string
 }
 
+/** Parameter names and values, such as `resolution` and `720p`. */
+export type SpendApprovalSpec = Readonly<Record<string, string>>
+
 /** Validated payload of a durable `hua/approval` Session event. */
 export interface HuaApprovalEventData {
   readonly callId: string
@@ -34,7 +37,11 @@ export interface HuaApprovalEventData {
   readonly action: string
   readonly target?: string
   readonly model?: string
+  /** Submitted parameters that decided the price. */
+  readonly spec?: SpendApprovalSpec
   readonly estimate: SpendApprovalEstimate
+  /** Unix milliseconds. Present for cloud quotes. */
+  readonly quoteExpiresAt?: number
   readonly sessionSpent?: SpendApprovalEstimate
   readonly quotaSource: SpendQuotaSource
   readonly budgetDecision: SpendBudgetDecision
@@ -46,6 +53,8 @@ export interface ParsedSpendApprovalReason {
   readonly action: string
   readonly target?: string
   readonly model?: string
+  /** Submitted parameters that decided the price. */
+  readonly spec?: SpendApprovalSpec
   readonly estimate: SpendApprovalEstimate
   readonly sessionSpent?: SpendApprovalEstimate
   readonly quotaSource: SpendQuotaSource
@@ -69,7 +78,11 @@ export interface HuaApprovalChatData {
   readonly action: string
   readonly target?: string
   readonly model?: string
+  /** Submitted parameters that decided the price. */
+  readonly spec?: SpendApprovalSpec
   readonly estimate: SpendApprovalEstimate
+  /** Unix milliseconds. Present for cloud quotes. */
+  readonly quoteExpiresAt?: number
   readonly sessionSpent?: SpendApprovalEstimate
   readonly quotaSource: SpendQuotaSource
   readonly budgetDecision: SpendBudgetDecision
@@ -90,7 +103,11 @@ interface HuaApprovalState {
   readonly action: string
   readonly target?: string
   readonly model?: string
+  /** Submitted parameters that decided the price. */
+  readonly spec?: SpendApprovalSpec
   readonly estimate: SpendApprovalEstimate
+  /** Unix milliseconds. Present for cloud quotes. */
+  readonly quoteExpiresAt?: number
   readonly sessionSpent?: SpendApprovalEstimate
   readonly quotaSource: SpendQuotaSource
   readonly budgetDecision: SpendBudgetDecision
@@ -98,7 +115,7 @@ interface HuaApprovalState {
 }
 
 const SPEND_REASON_PATTERN =
-  /^([^，]+?)(?:，目标\s+(.+?))?(?:，模型\s+(.+?))?，估算\s+([0-9]+(?:\.[0-9]+)?)\s+([A-Za-z0-9_-]+)(?:，本会话已用\s+([0-9]+(?:\.[0-9]+)?)\s+([A-Za-z0-9_-]+))?，额度来源：(byok|cloud)。?$/
+  /^([^，]+?)(?:，目标\s+(.+?))?(?:，模型\s+(.+?))?(?:，规格\s+(.+?))?，估算\s+([0-9]+(?:\.[0-9]+)?)\s+([A-Za-z0-9_-]+)(?:，本会话已用\s+([0-9]+(?:\.[0-9]+)?)\s+([A-Za-z0-9_-]+))?，额度来源：(byok|cloud)。?$/
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -118,6 +135,34 @@ function parseEstimate(value: unknown): SpendApprovalEstimate | null {
     return null
   }
   return { amount, currency }
+}
+
+function parseSpec(value: unknown): SpendApprovalSpec | null {
+  if (!isRecord(value)) return null
+  const entries = Object.entries(value).flatMap(([name, item]) => typeof item === 'string' && item.trim() ? [[name, item] as const] : [])
+  return entries.length > 0 && entries.length === Object.keys(value).length ? Object.fromEntries(entries) : null
+}
+
+function parseQuoteExpiry(value: unknown): number | null {
+  return isRecord(value) && typeof value.expiresAt === 'number' && Number.isSafeInteger(value.expiresAt) && value.expiresAt > 0 ? value.expiresAt : null
+}
+
+// `@hua/policy` writes `name=value、name=value`. Several flow members can put more than one value after a name.
+function parseSpecText(text: string): SpendApprovalSpec | null {
+  const spec: Record<string, string> = {}
+  let name: string | undefined
+  for (const part of text.split('、')) {
+    const split = part.indexOf('=')
+    if (split > 0) {
+      name = part.slice(0, split)
+      spec[name] = part.slice(split + 1)
+    } else if (name === undefined) {
+      return null
+    } else {
+      spec[name] = `${spec[name] ?? ''}、${part}`
+    }
+  }
+  return parseSpec(spec)
 }
 
 function parseQuotaSource(value: unknown): SpendQuotaSource | null {
@@ -155,6 +200,8 @@ export function parseHuaApprovalEventData(raw: unknown): HuaApprovalEventData | 
   const action = readNonEmptyString(raw.action)
   const estimate = parseEstimate(raw.estimate)
   const sessionSpent = raw.sessionSpent === undefined ? undefined : parseEstimate(raw.sessionSpent)
+  const spec = raw.spec === undefined ? undefined : parseSpec(raw.spec)
+  const quoteExpiresAt = raw.quote === undefined ? undefined : parseQuoteExpiry(raw.quote)
   const quotaSource = parseQuotaSource(raw.quotaSource)
   const budgetDecision = parseBudgetDecision(raw.budgetDecision)
   const userConclusion = parseUserConclusion(raw.userConclusion)
@@ -164,6 +211,8 @@ export function parseHuaApprovalEventData(raw: unknown): HuaApprovalEventData | 
     || !action
     || !estimate
     || (raw.sessionSpent !== undefined && !sessionSpent)
+    || spec === null
+    || quoteExpiresAt === null
     || !quotaSource
     || !budgetDecision
     || userConclusion === null
@@ -178,7 +227,9 @@ export function parseHuaApprovalEventData(raw: unknown): HuaApprovalEventData | 
     action,
     ...(target ? { target } : {}),
     ...(model ? { model } : {}),
+    ...(spec ? { spec } : {}),
     estimate,
+    ...(quoteExpiresAt === undefined ? {} : { quoteExpiresAt }),
     ...(sessionSpent ? { sessionSpent } : {}),
     quotaSource,
     budgetDecision,
@@ -189,7 +240,7 @@ export function parseHuaApprovalEventData(raw: unknown): HuaApprovalEventData | 
 /**
  * Parse the structured spend summary formatted by `@hua/policy` in `approval/request` reasons.
  * @param reason - Reason string carried by a pending approval request.
- * @returns Parsed action, optional target/model/sessionSpent, estimate, and quota source, or null when unrelated.
+ * @returns Parsed action, optional target/model/spec/sessionSpent, estimate, and quota source, or null when unrelated.
  */
 export function parseSpendApprovalReason(reason: string | undefined): ParsedSpendApprovalReason | null {
   if (!reason) return null
@@ -198,12 +249,13 @@ export function parseSpendApprovalReason(reason: string | undefined): ParsedSpen
   const action = match[1]?.trim()
   const target = match[2]?.trim()
   const model = match[3]?.trim()
-  const amount = Number(match[4])
-  const currency = match[5]?.trim()
-  const spentAmountText = match[6]
-  const spentCurrency = match[7]?.trim()
-  const quotaSource = match[8] === 'byok' || match[8] === 'cloud' ? match[8] : null
-  if (!action || !Number.isFinite(amount) || amount < 0 || !currency || !quotaSource) {
+  const spec = match[4] === undefined ? undefined : parseSpecText(match[4])
+  const amount = Number(match[5])
+  const currency = match[6]?.trim()
+  const spentAmountText = match[7]
+  const spentCurrency = match[8]?.trim()
+  const quotaSource = match[9] === 'byok' || match[9] === 'cloud' ? match[9] : null
+  if (!action || spec === null || !Number.isFinite(amount) || amount < 0 || !currency || !quotaSource) {
     return null
   }
   let sessionSpent: SpendApprovalEstimate | undefined
@@ -216,6 +268,7 @@ export function parseSpendApprovalReason(reason: string | undefined): ParsedSpen
     action,
     ...(target ? { target } : {}),
     ...(model ? { model } : {}),
+    ...(spec ? { spec } : {}),
     estimate: { amount, currency },
     ...(sessionSpent ? { sessionSpent } : {}),
     quotaSource,
@@ -287,7 +340,9 @@ function projectApproval(
     action: state.action,
     ...(state.target ? { target: state.target } : {}),
     ...(state.model ? { model: state.model } : {}),
+    ...(state.spec ? { spec: state.spec } : {}),
     estimate: state.estimate,
+    ...(state.quoteExpiresAt === undefined ? {} : { quoteExpiresAt: state.quoteExpiresAt }),
     ...(state.sessionSpent ? { sessionSpent: state.sessionSpent } : {}),
     quotaSource: state.quotaSource,
     budgetDecision: state.budgetDecision,

@@ -392,7 +392,7 @@ it('replays durable hua/approval events as read-only conclusion cards without wr
     [
       "Spend approvalApproved (once)AgentActionImage generationTargetShot 1 · SunriseModelGPT Image 1Estimated costUSD 0.25 (BYOK reference)Quota sourceBYOKApproved for this single execution.",
       "Spend approvalApproved (session)AgentActionImage generationTargetShot 1B · RooftopModelGPT Image 1Estimated costUSD 0.25 (BYOK reference)Quota sourceBYOKApproved for this tool in the current session.",
-      "Spend approvalAllowed automaticallyAgentActionVideo generationTargetShot 2 · CorridorModelSeedance 1.0Estimated costUSD 0.80 (Cloud credits)Quota sourceCloud creditsAllowed automatically by session policy.",
+      "Spend approvalAllowed automaticallyAgentActionVideo generationTargetShot 2 · CorridorModelSeedance 1.0SpecificationResolution 720pEstimated cost80 creditsQuota sourceCloud creditsAllowed automatically by session policy.",
       "Spend approvalRejectedAgentActionRun flow groupTargetGroup · Act 1ModelSeedream 3.0Estimated costCNY 3.50 (BYOK reference)Quota sourceBYOKRejected by user. No paid request was submitted.",
       "Spend approvalTimed outAgentActionImage generationTargetShot 3 · SkylineModelGPT Image 1Estimated costUSD 0.25 (Cloud credits)Quota sourceCloud creditsApproval timed out. No paid request was submitted.",
       "Spend approvalApproval unavailableAgentActionImage generationTargetShot 3B · TunnelModelGPT Image 1Estimated costUSD 0.25 (Cloud credits)Quota sourceCloud creditsNo approval channel was available. No paid request was submitted.",
