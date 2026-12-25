@@ -48,8 +48,7 @@ export const THREE_SHOT_VIDEO_NODES = [
 
 /**
  * Prepare the three `video_generation` nodes and `continuation` edges on a canvas through `CanvasService.apply`.
- * `canvas_add_nodes` only accepts `text` and `image_generation`, so M2 tests prepare the video chain explicitly
- * before asking the Agent to execute `generate_video` sequentially.
+ * M2 tests prepare the video chain explicitly before asking the Agent to execute `generate_video` sequentially.
  * @param canvas - Host `CanvasService` instance.
  * @param canvasId - Target canvas ID.
  * @param origin - Canvas write origin (e.g. person or fixture setup).

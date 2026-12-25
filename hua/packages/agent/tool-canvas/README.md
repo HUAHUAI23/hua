@@ -1,31 +1,76 @@
 # @hua/tool-canvas
 
-`canvas_read` reads a bounded summary or selected node details from the canvas bound to the executing Agent's main Session. Summary reads are paged with `offset` and `limit`; full reads require explicit node IDs. The tool reads one Host snapshot and never queries the Client mirror.
+`@hua/tool-canvas` 将当前 Agent 主会话绑定画布的读取与草稿编辑能力，按原子动作暴露为 10 个面向模型的工具。所有工具均只通过 Host `ctx.canvas`（以及可选的 `ctx.generation.models` 已登记模型目录）读写权威 `Y.Doc`，不直接访问 SQLite、Yjs 内部结构或客户端镜像，也不触发图片/视频生成或产生花费。
 
-`canvas_add_nodes` adds one or more fully specified text or image-generation nodes to the canvas bound to the executing Agent's main Session. It calls `canvasForSession` to resolve that binding and makes one `canvas.apply` call for the batch. CNV assigns node IDs and positions. An optional `section` (kind, `scriptId`, episode) names the managed episode section that owns the batch. The same `apply` call finds or creates it and places every new node in it, so one undo reverts both. The result and card metadata carry `sectionNodeId`. The Host checks only the ID format, because the canvas does not read scripts. The tool does not accept frame coordinates, creator identity, Session identity, or call IDs from the model.
+## 1. 原子工具清单（10 个）
 
-`canvas_update_node` updates the explicitly provided text fields and/or frame of one existing text node. It resolves the Agent Session, validates the patch with the shared contracts, and makes one `canvas.apply` transaction. The origin uses the root tool call so the Host can group the change for undo. The tool never fills omitted fields or accepts identity, runtime, or output-version fields.
+每个工具只做一件事，同一动作支持批量提交，一次调用在 Host 上组成一个带 `{ author: 'agent', sessionId, callId: rootCallId }` 的可撤销事务：
 
-画布结构工具共用当前会话绑定的画布，每次调用提交一个可撤销的草稿事务。用 `canvas_connect` 指定 source、target 和 kind，媒体边另传 targetSlot，视频接续使用 continuation。用 `canvas_group` 将同一父级下的节点编组，默认返回可交给 `flow_run` 的流程组 ID。用 `canvas_remove_nodes` 一次删除多个普通节点和关联边。托管分区不能解组。传入普通组或流程组 ID 会解组，保留未列出的成员。三者均不提交生成任务。
+| 工具 | 副作用 | 对应的 `CanvasOp` | 说明 |
+|---|---|---|---|
+| `canvas_read` | `read` | —（`canvas.read`） | 分页读取当前画布节点与关联连线摘要，或按 `nodeIds` + `depth: "full"` 读取完整节点字段与关联连线。 |
+| `canvas_add_nodes` | `draft` | `add_node`（含可选 `ensure_section`、`insert_section_nodes`） | 批量新建 `text`、`image_generation`、`video_generation`、`local_upload`、`document_ref` 节点，可选指定初始 `frame` 或归入剧集托管分区 `section`。 |
+| `canvas_update_node` | `draft` | `update_node`（跨槽位移动上游连线时同事务组合 `disconnect` + `connect`） | 修改单个已有节点的可编辑内容字段（标题、正文、提示词、模型、参数、媒体输入槽位、本地媒体或文档引用）。 |
+| `canvas_move_nodes` | `draft` | `move`（清空普通组最后成员并 `detach` 时同事务 `ungroup`） | 批量修改任意类型节点的位置 `position`、尺寸 `size`，或将分组内节点移出分组（`detach: true`）。 |
+| `canvas_remove_nodes` | `draft` | `remove_node` | 批量删除普通节点及其关联连线（解组已独立拆分为 `canvas_ungroup`）。 |
+| `canvas_connect` | `draft` | `connect` | 批量建立节点连线（`media` 素材槽位、`continuation` 视频尾帧续接、`reference` 文本/文档引用），返回新建 `edgeId`。 |
+| `canvas_disconnect` | `draft` | `disconnect` | 按 `edgeIds` 批量断开已有连线，并同步清理目标节点的槽位引用条目。 |
+| `canvas_group` | `draft` | `group` | 将同一父级下的多个节点编为流程组（`flow_group`，默认，可交给 `flow_run`）或普通节点组（`node_group`），支持自定义组标题。 |
+| `canvas_ungroup` | `draft` | `ungroup` | 批量解散流程组或普通节点组，保留全部成员节点与连线（剧集托管分区不可解组）。 |
+| `canvas_select_output` | `draft` | `update_node`（`selectedOutput`） | 批量为生图或生视频节点选用指定的历史成功版本 `{ taskId, index }`，或传 `null` 恢复跟随最新成功版本。 |
 
-读取托管分区时，`canvas_read` 的 `full` 结果在 `data.config.section` 中保留种类和分集。模型看到的完整 JSON 由 Session 的 `tool/result` 消息记录，回放无需再查询画布。摘要和卡片只显示节点基本信息。
+## 2. 用户画布操作与 Agent 工具完整对照表
 
-All writes record the Agent Session and root call in the Host origin. Successful results contain stable IDs, sequence numbers, and concise summaries. Versioned `presentationMeta` stores only display data for Client cards. Session replay renders the recorded metadata without repeating tool execution.
+下表列出用户在画布界面（`@hua/ui-canvas` / `CanvasRemoteController`）上的全部编辑与交互操作，以及对应的 Agent 工具或不开放理由：
 
-Missing canvas bindings, unknown node IDs, invalid ranges, and rejected operations return stable `HUA_CANVAS_*` errors with corrective guidance. Internal failures do not expose storage paths, SQL, or stack traces.
+| 用户在画布上的操作 | 对应 Agent 工具 | 说明 / 不开放理由 |
+|---|---|---|
+| 浏览节点概览、查看节点完整参数与连线 | `canvas_read` | `summary` 返回节点列表与关联连线（含 `edgeId`、`targetSlot`）；`full` 返回指定节点的完整 `data` 与 `frame`。 |
+| 新建文本、生图、生视频、本地媒体、文档引用节点 | `canvas_add_nodes` | 参数由 `@hua/contracts` 的 `NodeInitSchema` 与 `NodeFrameSchema` 动态推导；已选模型时按 `ctx.generation.models` 登记的 `ModelSpec` 校验参数并返回修正指引。 |
+| 将新建节点归入某一集资产或镜头托管分区 | `canvas_add_nodes`（`section`） | 同一事务内自动执行 `ensure_section` + `add_node` + `insert_section_nodes`，一次撤销整体回退。 |
+| 编辑文本正文与标题 | `canvas_update_node` | Host 在 `Y.Text` 中原位写入，不覆盖其他节点或未传入字段。 |
+| 修改生图、生视频节点的标题、提示词、模型与参数 | `canvas_update_node` | 参数由 `NodePatchSchema` 动态推导；修改模型或参数时按目标节点登记的 `ModelSpec.paramsSchema` 校验；只改标题、提示词等其他字段时不校验已有配置。 |
+| 连接上游素材并设置用途（首帧、尾帧、参考、尾帧续接、引用） | `canvas_connect` | 与界面 #795 素材用途一致：生图用 `inputImages`；生视频首尾帧模式用 `firstFrame` / `lastFrame`，参考模式用 `referenceImages` / `referenceVideos` / `referenceAudios`；视频尾帧续接用 `kind: "continuation"`；文本/文档用 `kind: "reference"`。 |
+| 断开节点连线 | `canvas_disconnect` | 按 `edgeIds` 批量断开并移除绑定的媒体槽位条目。 |
+| 切换已有素材用途（如首帧 ↔ 尾帧 ↔ 参考图）或管理直接挂载的 `media_object` 槽位 | `canvas_disconnect` + `canvas_connect`，或 `canvas_update_node`（`mediaSlots`） | 既可先断开旧边再按新 `targetSlot` 连接，也可直接在 `canvas_update_node` 中提交目标 `mediaSlots`（工具在同一 `apply` 事务内自动对齐上游连线与槽位双射不变量）。 |
+| 替换本地上传节点的媒体对象或修改文档引用目标 | `canvas_update_node` | 通过 `local_upload.media` 或 `document_ref.documentId` 更新（需 `mediaStore` 已入库的 `mediaObjectId` 或已有 `documentId`）。 |
+| 拖动任意节点位置、拉伸调整节点大小、移出分组 | `canvas_move_nodes` | 支持全部节点类型的批量位移、改尺寸（传 `size: null` 恢复默认尺寸）与 `detach: true` 移出分组。 |
+| 将选中节点编为流程组或普通整理组、修改组标题 | `canvas_group`、`canvas_update_node` | `canvas_group` 创建 `flow_group` / `node_group`；组标题可通过 `canvas_group(title)` 或 `canvas_update_node` 修改。 |
+| 解散流程组或普通节点组（保留组内节点） | `canvas_ungroup` | 从 `canvas_remove_nodes` 独立拆出；剧集托管分区不可解组。 |
+| 切换分组模式（流程组 ↔ 普通节点组） | `canvas_ungroup` + `canvas_group` | 与界面 `changeGroupMode` 底层一致：解组后按目标 `kind` 重新编组。 |
+| 删除普通节点及其关联连线 | `canvas_remove_nodes` | 仅删除非分组节点；对分组调用会提示改用 `canvas_ungroup`。 |
+| 在历史生成结果中选用指定版本或恢复跟随最新版本 | `canvas_select_output` | 校验目标节点的 `mediaView.versions`，不存在时列出可选 `{ taskId, index }` 范围。 |
+| 运行单节点、流程组、重跑下游或取消生成任务 | `generate_image`、`generate_video`、`flow_run`、`task_cancel` | 由 `@hua/tool-generate` 与 `@hua/tool-flows` 负责，纳入估价与花费审批；`tool-canvas` 绝不触发生成。 |
+| 键盘光标区间增量输入（`replace_text_range`） | **不开放** | 预留的基于客户端 `baseSeq` 与 UTF-16 光标偏移的实时输入协议（当前 `stageOperations` 未开放执行）；Agent 通过 `canvas_update_node` 直接更新文本或提示词。 |
+| 直接写入裸 `frame.parentId` | **不开放** | 分组与托管分区归属必须通过 `canvas_group`、`canvas_ungroup`、`canvas_move_nodes(detach: true)` 或 `canvas_add_nodes(section)` 维护，防止绕过分组嵌套约束。 |
+| 剪贴板复制 / 粘贴 / 创建副本（`copy_nodes` / `paste_nodes` / `duplicate_nodes`） | **不开放独立剪贴板** | 剪贴板是客户端连接态交互；Agent 可用 `canvas_read(depth: "full")` 读取源节点后调用 `canvas_add_nodes` 无状态批量创建副本。 |
+| 从本地磁盘选择文件上传（HTTP `CANVAS_UPLOAD_PATH`） | **不在本包开放** | 本地文件导入导出归属文件工具（#803）；`tool-canvas` 仅引用媒体库中已入库的 `mediaObjectId`，不直接读取宿主磁盘路径。 |
+| 撤销 / 重做（`undo` / `redo` / `undoAgentCall`） | **不向模型开放** | 每次 Agent 工具调用已按 `rootCallId` 独立记入撤销历史，由用户在画布或工具卡片上决定撤销/重做；Agent 调整内容时直接提交新草稿操作。 |
+| 画布视口缩放、平移、面板宽度与折叠（`canvas_view_state`） | **不开放** | 纯客户端个人视图状态，不属于画布创作内容且不进入撤销历史。 |
 
-## Model experience
+## 3. 何时使用高层工具，何时直接编辑画布
 
-The model sees six tool definitions. `canvas_read` is the read-only entry point for summaries and selected full nodes. `canvas_add_nodes` accepts titled nodes with text (default) or `nodeType: "image_generation"` and a required prompt. Optional image model and size map to `model` and `params.size`. Adding a node does not submit a generation job. `canvas_update_node` accepts a stable node ID and only the text fields or frame that should change. Descriptions state the main-session prerequisite and that these actions have no monetary cost. The declarations add tool-header tokens and no system-prompt text, so the system-prompt KV-cache prefix is unchanged.
+- **优先使用高层工具**：
+  - **整集剧本/分镜落画布**：使用分镜编译与应用工具（`chain_compile`、`chain_apply`），由 Host `insertPlan` 按稳定映射收敛插入、保留已生成版本与手改提示词。
+  - **提交生成与按拓扑顺序批量运行**：使用 `generate_image`、`generate_video` 或 `flow_run`，自动完成依赖解析、尾帧派生、费用估算与预算审批。
+  - **多镜头成片拼接导出**：使用 `compose_final_cut`。
+- **使用 `@hua/tool-canvas` 直接编辑画布**：
+  - 用户要求单点或局部新建、修改若干生图/生视频/文本/媒体/文档节点；
+  - 调整已有镜头的提示词、切换模型与参数、选用某个历史输出版本；
+  - 连接、断开或调整素材用途（首帧、尾帧、参考图/视频/音频、视频尾帧续接）；
+  - 调整节点布局尺寸、编组为 `flow_group` 或拆开分组。
 
-工具卡片由 `@hua/ui-cards` 注册，通过 `@hua/tool-canvas/types` 解析历史结果。撤销可用性由 Host 查询提供。
+## 4. 契约推导、并发与回放
 
-## Limits
+- **契约自动同步与覆盖门禁**：工具参数 Schema 与执行期校验由 `@hua/contracts`（`NodeInitSchema`、`NodePatchSchema`、`NodeFrameSchema`、`EdgeInitSchema`、`SelectedOutputSchema`、`CanvasSectionSchema`）动态推导。`tests/contract-coverage.spec.ts` 在编译期与运行期同时检查 `CanvasOp` 全部操作与契约全部可编辑字段：新增操作或字段若既无 Agent 测试用例、又未写入例外清单并说明理由，测试立即失败。
+- **人机并发与独立撤销**：所有写操作经单一 `ctx.canvas.apply` 事务写入权威 `Y.Doc`，只替换调用中显式给出的字段；用户与 Agent 同时编辑不同节点或同一节点的不同字段时互不覆盖，各自按 `person` 与 `agent`（`rootCallId`）独立撤销。
+- **回放与卡片兼容**：`presentationMeta`（`hua.canvas.read.v1`、`hua.canvas.nodes-added.v1`、`hua.canvas.node-updated.v1`）保持向后兼容，旧会话卡片无需重跑工具或查询画布即可回放渲染。`hua-general` 首轮提示词开销从 6 工具切片的 `4,419` tokens 增至 10 原子工具全覆盖的 `5,302` tokens（`+883` tokens）。
 
-These tools require a canvas already bound to the Agent Session. `canvas_read` returns a summary page or explicitly selected full nodes. Summary pages contain at most 100 nodes and expose `nextOffset` when more nodes remain. `canvas_add_nodes` adds text and image-generation nodes and does not create edges or accept model-supplied frames. `canvas_update_node` currently updates text-node title/text and the frame of a text node because the available CNV operation slice accepts those fields. Updates to image-generation and local-upload nodes remain outside this slice. CNV remains responsible for IDs, validation, persistence, and layout.
+## 5. 测试命令
 
-## Tests
-
-Run the package tests with `source hua/scripts/engineer-env.sh E4 >/dev/null && pnpm exec vitest run hua/packages/agent/tool-canvas/tests/tool-canvas.spec.ts hua/packages/agent/tool-canvas/tests/tool-canvas-card.client.spec.tsx`.
-
-工具由 Hua preset 在自己的作用域注册，继承该 preset 的 Agent 可以进一步限制可见工具。根作用域不能直接挂载此插件。
+```sh
+source hua/scripts/engineer-env.sh E1 >/dev/null && pnpm exec vitest run --maxWorkers=1 \
+  hua/packages/agent/tool-canvas/tests/tool-canvas.spec.ts \
+  hua/packages/agent/tool-canvas/tests/tool-canvas-card.client.spec.tsx \
+  hua/packages/agent/tool-canvas/tests/contract-coverage.spec.ts
+```
