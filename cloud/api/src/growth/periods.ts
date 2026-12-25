@@ -203,6 +203,28 @@ export async function readAccountEntitlements(
   return resolveAccountEntitlements(resolvedNow, periods, addons)
 }
 
+/** Live access of an account, checked before a paid online call. */
+export interface OnlineAccess {
+  readonly tier: string
+  readonly concurrency: number
+  /** Changes whenever the entitlements change. One for an account whose entitlements were never announced. */
+  readonly version: bigint
+}
+
+/**
+ * Reads the access that admits a paid online call. Signed tokens and their grace period do not count here.
+ *
+ * @param db Database client or the transaction that freezes credits.
+ * @param accountId Target account UUID.
+ * @returns Current tier, concurrency and entitlement version.
+ */
+export async function readOnlineAccess(db: GrowthReader, accountId: string): Promise<OnlineAccess> {
+  const { tier, quotas } = await readAccountEntitlements(db, accountId)
+  const [state] = await db.execute<{ version: string }>(sql`
+    SELECT greatest(version, 1)::text AS version FROM growth.entitlement_states WHERE account_id = ${accountId}`)
+  return { tier, concurrency: quotas.concurrency, version: BigInt(state?.version ?? '1') }
+}
+
 /**
  * Reads the desktop `GET /v1/membership` payload for `accountId` at `now`.
  *

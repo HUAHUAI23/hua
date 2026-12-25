@@ -140,7 +140,21 @@ class ClientStream {
 
 /** Runs accepted chat calls: one paid submission each, forwarded once and never replayed. */
 export class ChatStreams {
+  readonly #running = new Set<Promise<unknown>>()
+
   constructor(private readonly services: ChatStreamServices) {}
+
+  #track<T>(work: Promise<T>): Promise<T> {
+    this.#running.add(work)
+    const ended = () => { this.#running.delete(work) }
+    work.then(ended, ended)
+    return work
+  }
+
+  /** Resolves when every call is closed, including calls whose client already left. */
+  async settled(): Promise<void> {
+    while (this.#running.size) await Promise.allSettled(this.#running)
+  }
 
   /**
    * Freeze credits, submit to one channel and forward its output.
@@ -149,7 +163,11 @@ export class ChatStreams {
    * @param input - Authorized request holding a concurrency slot.
    * @returns The event stream, identified by `X-Hua-Call-Id`.
    */
-  async open(input: AdmittedChatInput): Promise<Response> {
+  open(input: AdmittedChatInput): Promise<Response> {
+    return this.#track(this.#open(input))
+  }
+
+  async #open(input: AdmittedChatInput): Promise<Response> {
     const { db, reservations, settlements, selector } = this.services
     const { request, signal } = input
     const { ref } = await reservations.acceptChat(input)
@@ -184,12 +202,12 @@ export class ChatStreams {
       throw error
     }
     const client = new ClientStream(watch.signal, () => watch.drain())
-    void this.#forward(ref, request.model, upstream, client, lease).finally(async () => {
+    void this.#track(this.#forward(ref, request.model, upstream, client, lease).finally(async () => {
       watch.end()
       client.close()
       // An unreleased slot frees itself when it expires.
       await releaseProvider(db, slot).catch((unavailable: unknown) => { void unavailable })
-    })
+    }))
     return new Response(client.body, { headers: { 'Content-Type': 'text/event-stream', 'X-Hua-Call-Id': ref.id } })
   }
 
