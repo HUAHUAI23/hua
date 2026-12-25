@@ -220,6 +220,10 @@ describe('FreeChatToolbar', () => {
     const dialog = await screen.findByRole('dialog', { name: zh.managerTitle })
     expect(within(dialog).getByText('故事梗概')).toBeTruthy()
     expect(within(dialog).getByText('快节奏剪辑指令')).toBeTruthy()
+    // The section heading already says built-in, so its cards do not repeat it.
+    const builtins = within(dialog).getByRole('region', { name: zh.managerBuiltinSection })
+    expect(within(builtins).queryByText(zh.presetBuiltinBadge)).toBeNull()
+    expect(within(builtins).getByText(translateZh('presetVariablesCount', { count: 1 }))).toBeTruthy()
 
     // Duplicate built-in preset and save
     fireEvent.click(within(dialog).getByRole('button', { name: zh.managerDuplicateAction }))

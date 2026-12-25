@@ -144,8 +144,7 @@ function PresetCard({ item, onEdit, onDelete, onDuplicate, t }: {
         <div className={styles.presetCardMeta}>
           <span className={styles.presetCardName}>{item.name}</span>
           <span className={styles.badge}>{item.category}</span>
-          {item.builtin ? <span className={styles.badge}>{t('presetBuiltinBadge')}</span> : null}
-          {!item.builtin && item.variables.length > 0 ? (
+          {item.variables.length > 0 ? (
             <span className={styles.badge}>{t('presetVariablesCount', { count: item.variables.length })}</span>
           ) : null}
         </div>
