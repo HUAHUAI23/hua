@@ -135,8 +135,11 @@ const routes = {
   '/v1/orders/{id}/cancel': {
     post: {
       ...desktop('cancelOrder', 'Request cancellation of an unpaid order', 'Order', [orderId, key]),
-      description: 'Request closure of an unpaid order. Cancellation does not refund a payment.',
-      responses: { ...errors, 200: response('Order'), ...orderResponses },
+      description: 'Request closure of an unpaid order and return its current state. The order is `cancelled` once the provider confirms, '
+        + 'or `paid` if a payment arrived first. A paid or closed order is returned unchanged. Cancellation does not refund a payment.',
+      responses: {
+        ...errors, 200: response('Order'), 409: response('ApiError'), 429: { $ref: '#/components/responses/RateLimited' },
+      },
     },
   },
   '/v1/entitlements': {

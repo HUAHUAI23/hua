@@ -118,6 +118,22 @@ export async function orderContract(app: App, signInOther: () => Promise<string>
   return { user, other, order, body }
 }
 
+/** Continues `orderContract`. The provider has not confirmed the closure yet. */
+export async function cancelContract({ user, other, order, body }: Awaited<ReturnType<typeof orderContract>>) {
+  const path = '/orders/' + order.order_id + '/cancel'
+  await error(await other.post(path, 'key'), 404)
+  await error(await user.post(path), 400)
+  const cancel = () => user.post(path, 'key')
+  const response = await cancel()
+  expect(response.status).toBe(200)
+  const result = commerce.Order.parse(await response.json())
+  expect(result).toMatchObject({ status: 'cancel_requested', payment_status: 'unpaid', grant_status: 'pending' })
+  expect(result.checkout).toBeUndefined()
+  expect(commerce.Order.parse(await (await cancel()).json())).toEqual(result)
+  expect(commerce.Order.parse(await (await user.post('/orders', 'key', body)).json())).toEqual(result)
+  return result
+}
+
 /** Run against an isolated provider with a free account, a fresh SMS number and at least two products. */
 export function cloudContract(name: string, setup: () => Provider) {
   describe(name, () => {
@@ -164,16 +180,7 @@ export function cloudContract(name: string, setup: () => Provider) {
 
     it('quotes server prices, scopes idempotency, and isolates orders across accounts', async () => {
       const { app } = setup()
-      const { user, other, order, body } = await orderContract(app, async () => (await registerBySms(app)).access_token)
-      const detail = '/orders/' + order.order_id
-      await error(await other.post(detail + '/cancel', 'key'), 404)
-      await error(await user.post(detail + '/cancel'), 400)
-      const cancel = () => user.post(detail + '/cancel', 'key')
-      const result = commerce.Order.parse(await (await cancel()).json())
-      expect(result.status).toBe('cancel_requested')
-      expect(result.checkout).toBeUndefined()
-      expect(commerce.Order.parse(await (await cancel()).json())).toEqual(result)
-      expect(commerce.Order.parse(await (await user.post('/orders', 'key', body)).json())).toEqual(result)
+      await cancelContract(await orderContract(app, async () => (await registerBySms(app)).access_token))
     })
 
     it('verifies entitlement signatures, membership, quotas and the local grace window', async () => {

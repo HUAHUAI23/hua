@@ -13,7 +13,7 @@ import { AlipayGateway } from '../src/payments/alipay/gateway.ts'
 import { PaymentMethods } from '../src/payments/methods.ts'
 import type { alipayServer } from './alipay-fixture.ts'
 import { signIn } from './auth-contract.ts'
-import { checkoutContract, client, orderContract } from './cloud-contract.ts'
+import { cancelContract, checkoutContract, client, orderContract } from './cloud-contract.ts'
 import { accepts, products, request, setupOrders as setup, unreachable, wechatAccepts } from './orders-fixture.ts'
 import { hasPostgres, withDatabase } from './postgres.ts'
 
@@ -41,7 +41,8 @@ for (const method of ['alipay', 'wechat'] as const) {
 
 it.skipIf(!hasPostgres)('serves the shared order contract with isolated accounts', () => withDatabase(async db => {
   const { app, signInOther } = await setup(db)
-  const { user, order } = await orderContract(app, signInOther)
+  const contract = await orderContract(app, signInOther)
+  const { user, order } = contract
   const yearZero = Buffer.from('0000-01-01T00:00:00.000000Z/' + order.order_id).toString('base64url')
   for (const path of ['/orders/invalid', '/orders?cursor=invalid', '/orders?cursor=' + yearZero, '/orders?status=unknown', '/orders?account_id=other']) {
     const response = await user.get(path)
@@ -51,6 +52,16 @@ it.skipIf(!hasPostgres)('serves the shared order contract with isolated accounts
   const upper = await user.get('/orders/' + order.order_id.toUpperCase())
   expect(commerceSchemas.Order.parse(await upper.json())).toEqual(order)
   expect(upper.headers.get('Cache-Control')).toBe('no-store')
+
+  expect((await user.post('/orders/invalid/cancel', 'key')).status).toBe(400)
+  await cancelContract(contract)
+  const path = '/orders/' + order.order_id
+  expect((await user.post(path.toUpperCase().replace('ORDERS', 'orders') + '/cancel', 'key')).status).toBe(200)
+  const conflict = await user.post('/orders/' + uuidv7() + '/cancel', 'key')
+  expect([conflict.status, await conflict.json()]).toMatchObject([409, { code: 'HUA_ORDER_KEY_CONFLICT' }])
+  const cancels = []
+  for (let i = 0; i < 31; i++) cancels.push((await user.post(path + '/cancel', 'key')).status)
+  expect(cancels).toContain(429)
   const codes = []
   for (let i = 0; i < 31; i++) codes.push((await user.post('/orders', 'limit', {})).status)
   expect(codes).toContain(429)

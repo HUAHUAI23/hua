@@ -1,5 +1,5 @@
 import { expect, it } from 'bun:test'
-import { loadConfig, loadEntitlementKeys } from './config.ts'
+import { loadConfig, loadEntitlementKeys, loadWorkerConfig } from './config.ts'
 
 const env = {
   HUA_CLOUD_ENV: 'development', HUA_CLOUD_DATABASE_URL: 'postgres://localhost/test', HUA_CLOUD_REDIS_URL: 'redis://localhost',
@@ -28,4 +28,18 @@ it('loads entitlement keys alone for the rotation script and never quotes them',
     expect(() => loadEntitlementKeys({ HUA_CLOUD_ENTITLEMENT_KEYS: invalid }))
       .toThrow(/^Invalid Cloud API configuration for: HUA_CLOUD_ENTITLEMENT_KEYS$/)
   }
+})
+
+it('needs only the database, public origin and payment keys for the worker', () => {
+  const { HUA_CLOUD_ENV, HUA_CLOUD_DATABASE_URL, HUA_CLOUD_PUBLIC_URL } = env
+  const HUA_CLOUD_PAYMENT_KEYS = JSON.stringify({ active: '1', keys: { 1: Buffer.alloc(32, 7).toString('base64') } })
+  const worker = { HUA_CLOUD_ENV, HUA_CLOUD_DATABASE_URL, HUA_CLOUD_PUBLIC_URL, HUA_CLOUD_PAYMENT_KEYS }
+  expect(loadWorkerConfig(worker)).toMatchObject({
+    databaseUrl: HUA_CLOUD_DATABASE_URL, publicBaseUrl: HUA_CLOUD_PUBLIC_URL, paymentKeys: { active: '1' },
+  })
+  for (const value of [undefined, 'secret-text']) {
+    expect(() => loadWorkerConfig({ ...worker, HUA_CLOUD_PAYMENT_KEYS: value }))
+      .toThrow(/^Invalid Cloud API configuration for: HUA_CLOUD_PAYMENT_KEYS$/)
+  }
+  expect(() => loadWorkerConfig({ ...worker, HUA_CLOUD_PUBLIC_URL: 'http://cloud.example.test' })).toThrow('must use HTTPS')
 })

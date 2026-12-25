@@ -115,6 +115,21 @@ export class PaymentCheckouts {
     if (attempt) await this.#run(attempt, true)
   }
 
+  /**
+   * Ask `PaymentChecks` to withdraw the trade as soon as it can. Returns whether the payment is still
+   * open. Locks the payment, so change the order afterwards, as settlement does.
+   */
+  async requestClose(tx: OpsTransaction, subjectId: string) {
+    const open = await tx.execute(sql`
+      UPDATE payments.payments
+      SET next_check_at = CASE WHEN close_requested_at IS NULL THEN clock_timestamp() ELSE next_check_at END,
+          close_requested_at = coalesce(close_requested_at, clock_timestamp()), close_reason = 'cancelled', updated_at = now()
+      WHERE subject_type IN ('membership_order', 'credit_top_up') AND subject_id = ${subjectId}
+        AND status IN ('creating', 'pending')
+      RETURNING id`)
+    return open.length > 0
+  }
+
   async #run(attempt: Attempt, resumed: boolean) {
     let submitted = false
     try {

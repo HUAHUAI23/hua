@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "bun --watch src/index.ts",
     "start": "bun src/index.ts",
+    "worker": "bun ../worker/src/index.ts",
     "test": "bun test",
     "openapi": "bun src/contracts/openapi.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",

@@ -34,7 +34,7 @@ function view(order: StoredOrder, payment: PaymentView | undefined): Order {
 
 type CreateOrder = z.infer<typeof commerceSchemas.CreateOrder>
 
-/** Creates and reads orders. `PaymentSettlement` decides whether they are paid or closed. */
+/** Creates, cancels and reads orders. `PaymentSettlement` decides whether they are paid or closed. */
 export class Orders {
   readonly #db: CloudDatabase
   readonly #methods: Pick<PaymentMethods, 'current' | 'open'>
@@ -85,6 +85,23 @@ export class Orders {
 
     const { order, payment } = await this.#read(accountId, id)
     return order.status === 'pending' && payment?.creating ? { order_id: id } : view(order, payment)
+  }
+
+  /**
+   * Requests closure of an unpaid order and returns its current state. A payment that arrives before
+   * the provider confirms the closure still wins. A paid or closed order is returned unchanged.
+   */
+  async cancel(accountId: string, key: string | undefined, orderId: string): Promise<Order> {
+    const order_id = orderId.toLowerCase()
+    await this.#db.transaction(tx => executeOnce(
+      tx, { subjectId: accountId, operation: 'cancelOrder', key, request: { order_id } }, async () => {
+        const store = await membershipOrders.find(tx, accountId, order_id) ? membershipOrders
+          : await topUpOrders.find(tx, accountId, order_id) ? topUpOrders : undefined
+        if (!store) throw new OpsError('HUA_ORDER_NOT_FOUND')
+        if (await this.#payments.requestClose(tx, order_id)) await store.requestCancel(tx, order_id)
+        return order_id
+      }))
+    return this.get(accountId, order_id)
   }
 
   /** Unknown and foreign orders are indistinguishable to the caller. Never contacts the provider. */
