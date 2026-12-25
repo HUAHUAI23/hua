@@ -33,6 +33,7 @@
 | [ACCESS](ACCESS.md) | 账号、证书、云资源清单（不含任何密钥） | 产品负责人、B0 |
 | [templates/](templates/) | 模块规格、ADR、STATUS、交接说明的模板；`github/` 下是 `.github/` 中文件的原始版本（以仓库根目录 `.github/` 与 `hua/scripts/` 为准） | 全员 |
 | `modules/` | 各模块规格（由模块负责人撰写） | — |
+| [runbooks/payments](runbooks/payments.md) | **支付联调手册**：支付宝与微信支付的商户资料、配置项、回调地址、逐步核对清单、关闭渠道 | 产品负责人 |
 | `spikes/` | spike 结论 | — |
 | [hua-desktop-analysis](hua-desktop-analysis.md) | 背景分析：mina 与 harness 的概念映射、数据划分、商业与风险的推导过程 | 想了解「为什么」的人 |
 
