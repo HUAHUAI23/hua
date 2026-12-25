@@ -20,6 +20,12 @@ async function expectInsideCanvas(page: Page, target: Locator) {
   }).toBe(true)
 }
 
+/** Create an image generation node through the "New node" menu, which leaves it selected with its composer open. */
+async function addImageNode(page: Page) {
+  await page.getByRole('button', { name: /New node|新建节点/ }).click()
+  await page.getByRole('menuitem', { name: /Generate image|生成图片/ }).click()
+}
+
 test('启动桌面应用并新建画布', async () => {
   await withApp(async ({ openCanvas, page }) => {
     await openCanvas()
@@ -74,7 +80,7 @@ test('画布首条消息由本地模型回放', async () => {
   })
 })
 
-test('菜单新建生图节点可撤销，预览重新打开后保留同一节点', async () => {
+test('菜单新建生图节点可撤销，撤销后可继续新建', async () => {
   await withApp(async ({ openCanvas, page }) => {
     await openCanvas()
     await page.getByRole('button', { name: /New node|新建节点/ }).click()
@@ -84,15 +90,9 @@ test('菜单新建生图节点可撤销，预览重新打开后保留同一节�
     await expect(nodes).toHaveCount(1)
     await page.getByRole('button', { name: /Undo creation|撤销新建/ }).click()
     await expect(nodes).toHaveCount(0)
-    const preview = page.getByRole('button', { name: /Node preview|节点预览/ })
-    await preview.click()
+    await addImageNode(page)
     await expect(nodes).toHaveCount(1)
-    const id = await nodes.getAttribute('data-id')
-    await page.getByRole('dialog', { name: /Node preview|节点预览/ }).getByRole('button', { name: /^(Close|关闭)$/ }).click()
-    await preview.click()
-    await expect(nodes).toHaveCount(1)
-    expect(await nodes.getAttribute('data-id')).toBe(id)
-    await page.getByRole('button', { name: /^(Generate image|生成图片)$/ }).click()
+    await addImageNode(page)
     await expect(nodes).toHaveCount(2)
   })
 })
@@ -100,11 +100,10 @@ test('菜单新建生图节点可撤销，预览重新打开后保留同一节�
 test('手动运行生图节点后显示已入库的图片', async () => {
   await withApp(async ({ openCanvas, page, requests, home, waitForNode }) => {
     await openCanvas()
-    await page.getByRole('button', { name: /Node preview|节点预览/ }).click()
+    await addImageNode(page)
     await page.getByLabel(/^(Prompt|提示词)$/).fill('画一只猫')
     const card = await waitForNode('画一只猫')
     await page.screenshot({ path: test.info().outputPath('prompt.png') })
-    await page.getByRole('dialog', { name: /Node preview|节点预览/ }).getByRole('button', { name: /^(Close|关闭)$/ }).click()
     await page.getByTestId('node-run-button').click()
     await expect(card).toContainText(/Completed|已完成/)
     await expect(page.locator('.react-flow__node a[download]')).toBeVisible()
@@ -226,7 +225,6 @@ test('画布编辑页左侧对话、右侧画布：导航收成图标栏，宽�
     expect(conversationBox.width / editorBox.width).toBeGreaterThan(0.3)
     expect(conversationBox.width / editorBox.width).toBeLessThan(0.36)
     await expect(page.getByRole('button', { name: /^(New node|新建节点)$/ })).toBeInViewport({ ratio: 1 })
-    await expect(page.getByRole('button', { name: /^(Node preview|节点预览)$/ })).toBeInViewport({ ratio: 1 })
     // Nodes are added from the canvas; the top bar has no text entry.
     await expect(page.getByRole('button', { name: /^(Add text|添加文本)$/ })).toHaveCount(0)
     await page.screenshot({ path: test.info().outputPath('layout-1440.png') })
@@ -266,17 +264,25 @@ test('画布编辑页左侧对话、右侧画布：导航收成图标栏，宽�
     }
     await page.screenshot({ path: test.info().outputPath('agent-node-focused.png') })
 
-    // Collapse leaves an expand entry and gives the canvas the whole editor; fullscreen canvas and restore keep working.
+    // Collapse leaves an expand entry and gives the canvas the whole editor; float, dock and full screen keep working.
     await editor.getByRole('button', { name: /^(Hide conversation|收起对话)$/ }).click()
     await expect(conversation).toHaveCount(0)
     expect((await canvas.boundingBox())!.width).toBeGreaterThan(editorBox.width * 0.9)
     await page.screenshot({ path: test.info().outputPath('layout-collapsed.png') })
     await editor.getByRole('button', { name: /^(Show conversation|展开对话)$/ }).click()
     await expect(conversation).toBeVisible()
-    await editor.getByRole('button', { name: /^(Expand canvas|全屏画布)$/ }).click()
-    await expect(conversation).toHaveCount(0)
-    await editor.getByRole('button', { name: /^(Restore layout|退出全屏)$/ }).click()
-    await expect(conversation).toBeVisible()
+    await editor.getByRole('button', { name: /^(Float|浮动)$/ }).click()
+    await expect(editor).toHaveAttribute('data-mode', 'floating')
+    await editor.getByRole('button', { name: /^(Dock|停靠)$/ }).click()
+    await expect(editor).toHaveAttribute('data-mode', 'docked')
+    // The layout buttons move between pane headers; keyboard focus follows them so Escape still leaves full screen.
+    const fullScreen = editor.getByRole('button', { name: /^(Full screen|全屏对话)$/ })
+    await fullScreen.focus()
+    await page.keyboard.press('Enter')
+    await expect(editor.getByRole('button', { name: /^(Restore layout|退出全屏)$/ })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(editor).toHaveAttribute('data-mode', 'docked')
+    await expect(fullScreen).toBeFocused()
 
     // Dragging is clamped at 45 % of the editor, and the width survives a restart.
     const handle = editor.getByRole('button', { name: /^(Resize conversation|调整对话宽度)$/ })
@@ -952,10 +958,10 @@ test('提交图片期间 Host 意外退出后显示重启提示并结束提交�
   await withApp(async ({ openCanvas, page, home, waitForNode, requests }) => {
     try {
       await openCanvas()
-      await page.getByRole('button', { name: /Node preview|节点预览/ }).click()
+      await addImageNode(page)
       await page.getByLabel(/^(Prompt|提示词)$/).fill('画一只猫')
       const card = await waitForNode('画一只猫')
-      await page.getByRole('button', { name: /^(Run|运行)$/ }).click()
+      await page.getByTestId('node-run-button').click()
       await expect.poll(() => requests.length).toBe(1)
       await expect(card).toContainText(/Submitting…|正在提交…/)
       const pid = Number(await readFile(join(home, 'host.pid'), 'utf8'))
