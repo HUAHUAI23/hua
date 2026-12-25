@@ -5,6 +5,7 @@
  */
 import { uuidv7 } from '@hua/ids'
 import { sql } from 'drizzle-orm'
+import { z } from 'zod'
 import { holdRulesSnapshotSchema } from '../billing/reserve.ts'
 import { holdOutcomeSchema } from '../billing/settle.ts'
 import { plan, type Order, type Plan } from '../contracts/commerce.ts'
@@ -27,8 +28,10 @@ import { OpsError } from './commands.ts'
 const DAY_MS = 86_400_000
 /** Waits past the 15-minute order TTL and 30-second withdrawal grace before auditing yesterday. */
 export const DEFAULT_SETTLE_LAG_MS = 20 * 60_000
+/** Default lease duration per claim; renewed automatically while trade queries remain active. */
+export const DEFAULT_LEASE_MS = 120_000
+const MIN_HEARTBEAT_MS = 25
 const EXPIRY_GRACE_MS = 30_000
-const LEASE_SECONDS = 120
 const MAX_BACKOFF_SECONDS = 300
 /** Bounds initial history seeding on a legacy database without earlier reconciliation rows. */
 const MAX_INITIAL_BACKFILL_DAYS = 30
@@ -114,8 +117,88 @@ export interface ReconciliationReport {
 export interface ReconciliationOptions {
   readonly maxAttempts: number
   readonly settleLagMs?: number
+  readonly leaseMs?: number
   readonly queryTrade?: ProviderTradeQuery
   readonly alerts: Pick<OperatorAlerts, 'reconciliation' | 'reconciliationFailed'>
+}
+
+const storedTradeStateSchema = z.discriminatedUnion('state', [
+  z.object({
+    state: z.literal('waiting'),
+    exists: z.boolean(),
+    providerState: z.string().optional(),
+  }),
+  z.object({
+    state: z.literal('paid'),
+    providerTradeId: z.string(),
+    paidAmountMinor: z.string().regex(/^\d+$/),
+    currency: z.literal('CNY'),
+    paidAt: z.string().optional(),
+    providerState: z.string(),
+  }),
+  z.object({
+    state: z.literal('closed'),
+    providerTradeId: z.string().optional(),
+    providerState: z.string(),
+  }),
+])
+
+const storedTradeProgressEntrySchema = z.object({
+  paymentStatus: z.string(),
+  trade: storedTradeStateSchema,
+})
+
+const storedTradeProgressSchema = z.record(z.string(), storedTradeProgressEntrySchema)
+
+type StoredTradeState = z.infer<typeof storedTradeStateSchema>
+type StoredTradeProgressEntry = z.infer<typeof storedTradeProgressEntrySchema>
+
+function serializeTradeState(trade: TradeState): StoredTradeState {
+  if (trade.state === 'paid') {
+    return {
+      state: 'paid',
+      providerTradeId: trade.providerTradeId,
+      paidAmountMinor: String(trade.paidAmountMinor),
+      currency: trade.currency,
+      ...(trade.paidAt !== undefined && { paidAt: trade.paidAt }),
+      providerState: trade.providerState,
+    }
+  }
+  return trade
+}
+
+function deserializeTradeState(stored: StoredTradeState): TradeState {
+  switch (stored.state) {
+    case 'paid':
+      return {
+        state: 'paid',
+        providerTradeId: stored.providerTradeId,
+        paidAmountMinor: BigInt(stored.paidAmountMinor),
+        currency: stored.currency,
+        ...(stored.paidAt !== undefined && { paidAt: stored.paidAt }),
+        providerState: stored.providerState,
+      }
+    case 'closed':
+      return {
+        state: 'closed',
+        ...(stored.providerTradeId !== undefined && { providerTradeId: stored.providerTradeId }),
+        providerState: stored.providerState,
+      }
+    case 'waiting':
+      return {
+        state: 'waiting',
+        exists: stored.exists,
+        ...(stored.providerState !== undefined && { providerState: stored.providerState }),
+      }
+    default:
+      return stored satisfies never
+  }
+}
+
+function parseTradeProgress(raw: unknown): Map<string, StoredTradeProgressEntry> {
+  const parsed = storedTradeProgressSchema.safeParse(raw)
+  if (!parsed.success) return new Map()
+  return new Map(Object.entries(parsed.data))
 }
 
 interface DayClaim extends Record<string, unknown> {
@@ -124,6 +207,16 @@ interface DayClaim extends Record<string, unknown> {
   lease_token: string
   attempts: number
   last_run_id: string | null
+  trade_progress: unknown
+  expired_prior_lease: boolean
+  prev_attempts: number
+}
+
+interface ActiveLeaseContext {
+  readonly reportDate: string
+  readonly leaseToken: string
+  readonly restoredProgress: ReadonlyMap<string, StoredTradeProgressEntry>
+  currentAt(): Date
 }
 
 interface PaymentRow extends Record<string, unknown> {
@@ -272,6 +365,7 @@ const addonColumns = sql`id, account_id, source, source_id, order_id, starts_at,
 
 export class DailyReconciliation {
   readonly #settleLagMs: number
+  readonly #leaseMs: number
 
   constructor(
     private readonly db: CloudDatabase,
@@ -284,7 +378,12 @@ export class DailyReconciliation {
     if (!Number.isSafeInteger(settleLagMs) || settleLagMs < 0) {
       throw new RangeError('settleLagMs must be a non-negative safe integer')
     }
+    const leaseMs = options.leaseMs ?? DEFAULT_LEASE_MS
+    if (!Number.isSafeInteger(leaseMs) || leaseMs < 1) {
+      throw new RangeError('leaseMs must be a positive safe integer')
+    }
     this.#settleLagMs = settleLagMs
+    this.#leaseMs = leaseMs
   }
 
   /**
@@ -294,41 +393,75 @@ export class DailyReconciliation {
    * @returns `1` when a due day or pending alert was claimed, `0` when idle.
    */
   async advance(now?: Date): Promise<number> {
-    const at = now ?? await readClockTimestamp(this.db)
-    const latestDue = dueReconciliationDate(at, this.#settleLagMs)
-    await this.#seedDueDays(latestDue, at)
+    const startedWallMs = performance.now()
+    const baseAt = now ?? await readClockTimestamp(this.db)
+    const currentAt = () => new Date(baseAt.getTime() + Math.max(0, Math.round(performance.now() - startedWallMs)))
+    const latestDue = dueReconciliationDate(baseAt, this.#settleLagMs)
+    await this.#seedDueDays(latestDue, baseAt)
 
     const [claim] = await this.db.execute<DayClaim>(sql`
       WITH due AS (
-        SELECT report_date FROM ops.reconciliation_days
-        WHERE status IN ('pending', 'alert_pending') AND retry_at <= ${at.toISOString()}
-          AND (lease_until IS NULL OR lease_until <= ${at.toISOString()})
+        SELECT report_date,
+               attempts AS prev_attempts,
+               lease_token AS prev_lease_token
+        FROM ops.reconciliation_days
+        WHERE status IN ('pending', 'alert_pending') AND retry_at <= ${baseAt.toISOString()}
+          AND (lease_until IS NULL OR lease_until <= ${baseAt.toISOString()})
         ORDER BY retry_at, report_date LIMIT 1 FOR UPDATE SKIP LOCKED
       )
       UPDATE ops.reconciliation_days AS d
       SET lease_token = ${uuidv7()},
-          lease_until = ${at.toISOString()}::timestamptz + ${LEASE_SECONDS} * interval '1 second',
+          lease_until = ${baseAt.toISOString()}::timestamptz + ${this.#leaseMs} * interval '1 millisecond',
           attempts = CASE WHEN d.status = 'pending' THEN d.attempts + 1 ELSE d.attempts END,
+          last_error_code = CASE
+            WHEN d.status = 'pending' AND due.prev_lease_token IS NOT NULL
+            THEN coalesce(d.last_error_code, 'HUA_RECONCILIATION_LEASE_EXPIRED')
+            ELSE d.last_error_code
+          END,
           updated_at = now()
       FROM due WHERE d.report_date = due.report_date
-      RETURNING to_char(d.report_date, 'YYYY-MM-DD') AS report_date, d.status, d.lease_token, d.attempts, d.last_run_id`)
+      RETURNING to_char(d.report_date, 'YYYY-MM-DD') AS report_date,
+                d.status,
+                d.lease_token,
+                d.attempts,
+                d.last_run_id,
+                d.trade_progress,
+                due.prev_lease_token IS NOT NULL AS expired_prior_lease,
+                due.prev_attempts`)
     if (!claim) return 0
 
     if (claim.status === 'alert_pending') {
-      await this.#deliverPendingAlert(claim, at)
+      await this.#deliverPendingAlert(claim, currentAt())
       return 1
     }
 
+    if (claim.expired_prior_lease && claim.prev_attempts >= this.options.maxAttempts) {
+      await this.options.alerts.reconciliationFailed(
+        claim.report_date,
+        'HUA_RECONCILIATION_LEASE_EXPIRED',
+        claim.prev_attempts,
+      )
+    }
+
+    const stopHeartbeat = this.#startLeaseHeartbeat(claim.report_date, claim.lease_token, currentAt)
     try {
-      const evaluated = await this.#evaluate(claim.report_date, now)
-      const runId = uuidv7(at.getTime())
+      const evaluated = await this.#evaluate(claim.report_date, now, {
+        reportDate: claim.report_date,
+        leaseToken: claim.lease_token,
+        restoredProgress: parseTradeProgress(claim.trade_progress),
+        currentAt,
+      })
+      if (!evaluated) return 1
+
+      const commitAt = currentAt()
+      const runId = uuidv7(commitAt.getTime())
       const checkedAt = evaluated.checkedAt.toISOString()
       const hasFindings = evaluated.findings.length > 0
       const committed = await this.db.transaction(async tx => {
         const current = await tx.execute(sql`
           SELECT report_date FROM ops.reconciliation_days
           WHERE report_date = ${claim.report_date}::date AND status = 'pending'
-            AND lease_token = ${claim.lease_token} AND lease_until > ${at.toISOString()}::timestamptz
+            AND lease_token = ${claim.lease_token} AND lease_until > ${commitAt.toISOString()}::timestamptz
           FOR UPDATE`)
         if (!current.length) return false
         await tx.execute(sql`
@@ -338,13 +471,15 @@ export class DailyReconciliation {
         if (hasFindings) {
           await tx.execute(sql`
             UPDATE ops.reconciliation_days
-            SET status = 'alert_pending', last_run_id = ${runId},
+            SET status = 'alert_pending', last_run_id = ${runId}, trade_progress = '{}'::jsonb,
+                lease_until = ${commitAt.toISOString()}::timestamptz + ${this.#leaseMs} * interval '1 millisecond',
                 last_error_code = 'HUA_RECONCILIATION_MISMATCH', updated_at = now()
             WHERE report_date = ${claim.report_date}::date AND lease_token = ${claim.lease_token}`)
         } else {
           await tx.execute(sql`
             UPDATE ops.reconciliation_days
-            SET status = 'clean', last_run_id = ${runId}, lease_token = NULL, lease_until = NULL,
+            SET status = 'clean', last_run_id = ${runId}, trade_progress = '{}'::jsonb,
+                lease_token = NULL, lease_until = NULL,
                 last_error_code = NULL, updated_at = now()
             WHERE report_date = ${claim.report_date}::date AND lease_token = ${claim.lease_token}`)
         }
@@ -356,21 +491,24 @@ export class DailyReconciliation {
           reportDate: claim.report_date,
           summary: evaluated.summary,
           findings: evaluated.findings,
-        }, at)
+        }, currentAt())
       }
     } catch (error) {
+      const failAt = currentAt()
       const code = errorCode(error)
       const wait = backoffSeconds(claim.attempts)
       const released = await this.db.execute(sql`
         UPDATE ops.reconciliation_days
         SET lease_token = NULL, lease_until = NULL, last_error_code = ${code},
-            retry_at = ${at.toISOString()}::timestamptz + ${wait}::integer * interval '1 second',
+            retry_at = ${failAt.toISOString()}::timestamptz + ${wait}::integer * interval '1 second',
             updated_at = now()
         WHERE report_date = ${claim.report_date}::date AND status = 'pending' AND lease_token = ${claim.lease_token}
         RETURNING report_date`)
       if (released.length && claim.attempts >= this.options.maxAttempts) {
         await this.options.alerts.reconciliationFailed(claim.report_date, code, claim.attempts)
       }
+    } finally {
+      await stopHeartbeat()
     }
     return 1
   }
@@ -385,6 +523,7 @@ export class DailyReconciliation {
   async reconcile(reportDate: string, now?: Date): Promise<ReconciliationReport> {
     parseReportDate(reportDate)
     const evaluated = await this.#evaluate(reportDate, now)
+    if (!evaluated) throw new Error('Manual reconciliation unexpectedly lost lease context')
     const runId = uuidv7(evaluated.checkedAt.getTime())
     const checkedAt = evaluated.checkedAt.toISOString()
     await this.db.execute(sql`
@@ -481,11 +620,92 @@ export class DailyReconciliation {
     return earliest
   }
 
-  async #evaluate(reportDate: string, now?: Date): Promise<{
+  #startLeaseHeartbeat(reportDate: string, leaseToken: string, currentAt: () => Date): () => Promise<void> {
+    const intervalMs = Math.max(MIN_HEARTBEAT_MS, Math.floor(this.#leaseMs / 3))
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let inFlight: Promise<void> | null = null
+
+    const schedule = () => {
+      if (stopped) return
+      timer = setTimeout(() => {
+        if (stopped) return
+        inFlight = this.#renewLease(reportDate, leaseToken, currentAt())
+          .then(stillOwned => {
+            if (!stillOwned) stopped = true
+          }, () => {
+            // Transient connection blips are retried by the next checkpoint or commit check.
+          })
+          .finally(() => {
+            inFlight = null
+            if (!stopped) schedule()
+          })
+      }, intervalMs)
+      timer.unref?.()
+    }
+    schedule()
+
+    return async () => {
+      stopped = true
+      if (timer !== undefined) clearTimeout(timer)
+      if (inFlight) await inFlight
+    }
+  }
+
+  async #renewLease(reportDate: string, leaseToken: string, at: Date): Promise<boolean> {
+    const renewed = await this.db.execute(sql`
+      UPDATE ops.reconciliation_days
+      SET lease_until = greatest(
+            lease_until,
+            ${at.toISOString()}::timestamptz + ${this.#leaseMs} * interval '1 millisecond'
+          ),
+          updated_at = now()
+      WHERE report_date = ${reportDate}::date
+        AND status = 'pending'
+        AND lease_token = ${leaseToken}
+        AND lease_until > ${at.toISOString()}::timestamptz
+      RETURNING report_date`)
+    return renewed.length > 0
+  }
+
+  async #recordTradeProgress(
+    context: ActiveLeaseContext,
+    paymentId: string,
+    paymentStatus: string,
+    trade: TradeState,
+  ): Promise<boolean> {
+    const at = context.currentAt()
+    const entry = JSON.stringify({ paymentStatus, trade: serializeTradeState(trade) })
+    const [saved] = await this.db.execute<{ still_owned: boolean }>(sql`
+      UPDATE ops.reconciliation_days
+      SET trade_progress = CASE
+            WHEN lease_token = ${context.leaseToken} OR NOT (trade_progress ? ${paymentId})
+            THEN jsonb_set(trade_progress, ARRAY[${paymentId}], ${entry}::jsonb, true)
+            ELSE trade_progress
+          END,
+          lease_until = CASE
+            WHEN lease_token = ${context.leaseToken} AND lease_until > ${at.toISOString()}::timestamptz
+            THEN greatest(
+              lease_until,
+              ${at.toISOString()}::timestamptz + ${this.#leaseMs} * interval '1 millisecond'
+            )
+            ELSE lease_until
+          END,
+          updated_at = now()
+      WHERE report_date = ${context.reportDate}::date AND status = 'pending'
+      RETURNING (lease_token = ${context.leaseToken} AND lease_until > ${at.toISOString()}::timestamptz) AS still_owned`)
+    return Boolean(saved?.still_owned)
+  }
+
+  async #evaluate(
+    reportDate: string,
+    now?: Date,
+    leaseContext?: ActiveLeaseContext,
+  ): Promise<{
     checkedAt: Date
     summary: ReconciliationSummary
     findings: ReconciliationFinding[]
-  }> {
+  } | null> {
     const { dayStart, dayEnd } = parseReportDate(reportDate)
     const snapshot = await this.#readSnapshot(dayStart, dayEnd, now)
     const checkedAt = now ?? snapshot.snapshotAt
@@ -494,6 +714,16 @@ export class DailyReconciliation {
     const queryTrade = this.#memoizedTradeQuery()
     if (queryTrade) {
       for (const payment of snapshot.payments.values()) {
+        const cached = leaseContext?.restoredProgress.get(payment.id)
+        if (cached && (cached.trade.state !== 'waiting' || cached.paymentStatus === payment.status)) {
+          const restored = deserializeTradeState(cached.trade)
+          providerTrades.set(payment.id, restored)
+          if ((payment.status === 'creating' || payment.status === 'pending') && restored.state !== 'waiting') {
+            await this.#refreshSettledPayment(snapshot, payment.id)
+          }
+          continue
+        }
+
         const trade = await queryTrade({
           id: payment.id,
           methodId: payment.method_id,
@@ -503,6 +733,10 @@ export class DailyReconciliation {
         providerTrades.set(payment.id, trade)
         if ((payment.status === 'creating' || payment.status === 'pending') && trade.state !== 'waiting') {
           await this.#refreshSettledPayment(snapshot, payment.id)
+        }
+        if (leaseContext) {
+          const stillOwned = await this.#recordTradeProgress(leaseContext, payment.id, payment.status, trade)
+          if (!stillOwned) return null
         }
       }
     }

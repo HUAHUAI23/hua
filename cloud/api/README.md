@@ -245,7 +245,7 @@ API 与 worker 均支持通过环境变量配置运营告警投递渠道（`src/
 
 0017 建立 `ops.reconciliation_runs`（只追加的对账审计记录）和 `ops.reconciliation_days`（按 UTC 自然日的排期与租约）。worker 在当前排队的查单、月度发放和冻结巡检空闲后，由 `src/ops/reconciliation.ts` 的 `DailyReconciliation` 领取已过结算缓冲期（UTC 次日 `00:20:00Z` 起，晚于 15 分钟订单有效期与 30 秒关单宽限）的对账日，停机错过的日期逐日补齐：
 
-1. 在 `repeatable read` 只读快照中按领域分别读取 `payments`、`growth`、`billing`，不跨 schema 联表，也在事务外按商户单号向支付渠道只读查单。
-2. 逐笔核对支付与渠道状态/金额/交易号、`mismatch` 支付事件、支付与订单状态/金额、已付订单的会员周期/容量包/充值入账及到点月度发放、未付订单的误发放与孤立发放。
+1. 在 `repeatable read` 只读快照中按领域分别读取 `payments`、`growth`、`billing`，不跨 schema 联表；仅对报告日需核对的交易在事务外按商户单号向支付渠道只读查单（历史发放关联的旧支付仅作定位引用），查单期间自动续租并逐笔保存查单进度，多实例接力不丢已查结果且最终只落一份审计。
+2. 逐笔核对支付与渠道状态/金额/交易号、`mismatch` 支付事件、支付与订单状态/金额、已付订单的会员周期/容量包/充值入账及到点月度发放（含归属账号、金额、同源发放次数与实际发生时间）、未付订单的误发放与孤立发放。
 3. 在 `billing` 内按账号核对 `credit_balances.balance` 与全部 `billing_transactions.delta` 之和、未终结冻结总额是否超余额、冻结终态与结算流水/规则快照、月度 `account_quota_usage` 汇总。
 4. 无论是否有差异都写入不可修改的 `ops.reconciliation_runs`，绝不覆盖账本、订单或支付状态。发现差异时先持久化 `alert_pending` 再投递告警，投递失败按退避间隔重发，直到确认送达后标为 `discrepancy`。

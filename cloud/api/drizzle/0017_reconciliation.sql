@@ -27,10 +27,12 @@ CREATE TABLE ops.reconciliation_days (
   retry_at timestamptz NOT NULL DEFAULT now(),
   lease_token uuid,
   lease_until timestamptz,
+  trade_progress jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(trade_progress) = 'object'),
   last_error_code text,
   updated_at timestamptz NOT NULL DEFAULT now(),
   CHECK ((lease_token IS NULL) = (lease_until IS NULL)),
   CHECK (status IN ('pending', 'alert_pending') OR lease_token IS NULL),
+  CHECK (status = 'pending' OR trade_progress = '{}'),
   CHECK ((status = 'pending') = (last_run_id IS NULL))
 );
 --> statement-breakpoint
