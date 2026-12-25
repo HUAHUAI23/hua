@@ -9,6 +9,8 @@
       "@hua/ids": ["../../hua/packages/foundation/ids/lib/types/index.d.ts"]
     },
     "noEmit": true,
+    "composite": false,
+    "incremental": false,
     "strict": true,
     "skipLibCheck": true
   },

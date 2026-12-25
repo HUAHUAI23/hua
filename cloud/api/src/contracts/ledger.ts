@@ -27,6 +27,15 @@ export type Hold = Reservation & ({ status: 'held' } | Settlement | Release)
 export type ReleaseReason = 'failed_unbilled' | 'cancelled_unbilled' | 'expired_unverified'
 export type Grant = { transactionId: string; balance: bigint }
 
+/**
+ * What the gateway reports about the call behind an overdue hold. The gateway ends a call and its hold
+ * in one transaction, so `closed` means the hold is no longer open. `running` needs verifiable progress:
+ * a live lease or a check that is not yet due.
+ */
+export type CallState = 'closed' | 'running' | 'unverified'
+/** Implemented by the gateway. Call it only for a hold whose deadline has passed: it frees a call never sent. */
+export type CallCheck = (accountId: string, ref: CallRef) => Promise<CallState>
+
 /** Tx belongs to the caller's gateway transaction. Only verified usage and grant sources may cross this interface. */
 export interface Ledger<Tx> {
   reserve(tx: Tx, accountId: string, ref: CallRef, entitlementVersion: bigint, model: Model, limits: Usage): Promise<Reservation>

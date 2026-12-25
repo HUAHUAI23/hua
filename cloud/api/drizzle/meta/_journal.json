@@ -92,6 +92,13 @@
       "when": 1798800000000,
       "tag": "0013_grant_schedule",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798900000000,
+      "tag": "0014_hold_patrol",
+      "breakpoints": true
     }
   ]
 }
