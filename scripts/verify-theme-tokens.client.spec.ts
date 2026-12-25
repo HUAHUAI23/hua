@@ -87,6 +87,16 @@ describe('verify-theme-tokens', () => {
     ])
   })
 
+  it('reports the token line when a var() reference spans multiple lines', () => {
+    const file = 'hua/packages/example.css'
+    const root = createFixtureRoot('body { --dsw-alias-bg-base: #fff; }', {
+      [file]: '.example {\n  color: var(\n    --dsw-alias-missing, red\n  );\n}',
+    })
+    expect(findUndefinedThemeTokenReferences(root)).toEqual([
+      { file, line: 3, token: '--dsw-alias-missing' },
+    ])
+  })
+
   it('fails loudly when ui-theme defines no --ds* tokens', () => {
     const root = createFixtureRoot('body { color: black; }\n', {})
     expect(() => collectDefinedThemeTokens(root)).toThrow('no --ds* definitions found')

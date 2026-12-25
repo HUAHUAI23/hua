@@ -71,19 +71,15 @@ export function findUndefinedThemeTokenReferences(sourceRoot = DEFAULT_ROOT): Th
   for (const file of files) {
     const raw = readFileSync(file, 'utf8')
     const content = stripBlockCommentsPreservingLines(raw)
-    const lines = content.split('\n')
-    for (let index = 0; index < lines.length; index++) {
-      const line = lines[index] ?? ''
-      for (const match of line.matchAll(TOKEN_REFERENCE_PATTERN)) {
-        const token = match[1]
-        if (token && !defined.has(token)) {
-          violations.push({
-            file: relative(sourceRoot, file).replaceAll('\\', '/'),
-            line: index + 1,
-            token,
-          })
-        }
-      }
+    for (const match of content.matchAll(TOKEN_REFERENCE_PATTERN)) {
+      const token = match[1]
+      if (!token || defined.has(token)) continue
+      const tokenStart = match.index + match[0].length - token.length
+      violations.push({
+        file: relative(sourceRoot, file).replaceAll('\\', '/'),
+        line: content.slice(0, tokenStart).split('\n').length,
+        token,
+      })
     }
   }
 
