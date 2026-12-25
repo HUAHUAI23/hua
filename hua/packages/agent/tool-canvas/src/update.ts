@@ -125,7 +125,9 @@ export function createCanvasUpdateNodeTool(
       }
       const patch = parsed.data
 
-      if (patch.nodeType === 'image_generation' || patch.nodeType === 'video_generation') {
+      // Validate only edits to model or params so other fields stay editable while an existing draft's configuration is outdated.
+      if ((patch.nodeType === 'image_generation' || patch.nodeType === 'video_generation')
+        && (patch.model !== undefined || patch.params !== undefined)) {
         const currentGen = existing && existing.data.nodeType === patch.nodeType ? existing.data : undefined
         const effectiveModel = patch.model !== undefined ? patch.model : currentGen?.model
         const effectiveParams = patch.params ?? currentGen?.params

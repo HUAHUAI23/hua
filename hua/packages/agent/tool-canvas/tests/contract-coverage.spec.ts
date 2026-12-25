@@ -9,6 +9,7 @@ import * as canvasYjs from '@hua/canvas-yjs'
 import {
   DocumentIdSchema,
   EdgeInitSchema,
+  ModelKeySchema,
   NodeFrameSchema,
   NodeInitSchema,
   NodePatchSchema,
@@ -504,6 +505,22 @@ describe('registered model validation, media slot roles (#795) and concurrent pe
       expect(badUpdate.error.info?.code).toBe('HUA_GEN_INVALID_CONFIG')
       expect(badUpdate.error.message).toContain('aspectRatio')
     }
+  })
+
+  it('keeps titles and prompts editable when the node model is no longer registered', async () => {
+    const { ctx, canvasId, call } = await createCanvasToolHost('outdated-model')
+    const { created } = ctx.canvas.apply(canvasId, [{
+      op: 'add_node',
+      tempId: 'video',
+      node: { nodeType: 'video_generation', title: '旧镜头', model: ModelKeySchema.parse('video/removed/v1'), params: { legacy: true } },
+    }], { author: 'person', clientId: 'person-1' })
+    const nodeId = created.video
+    assert.isDefined(nodeId)
+
+    expect((await call('canvas_update_node', { nodeId, patch: { title: '新镜头', prompt: '日落海面' } })).isError).toBe(false)
+    expect(ctx.canvas.read(canvasId).nodes[0]?.data).toMatchObject({ title: '新镜头', prompt: '日落海面', params: { legacy: true } })
+    const badParams = await call('canvas_update_node', { nodeId, patch: { params: { durationSeconds: 4 } } })
+    expect(badParams.isError && badParams.error.info?.code).toBe('HUA_GEN_MODEL_NOT_FOUND')
   })
 
   it('switches media purpose across firstFrame, lastFrame and referenceImages and preserves undo & concurrent person edits', async () => {
