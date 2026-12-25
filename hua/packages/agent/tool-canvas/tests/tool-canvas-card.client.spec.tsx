@@ -15,10 +15,13 @@ it('renders a canvas-add card from the recorded result metadata', () => {
           schema: 'hua.canvas.nodes-added.v1', version: 1,
           canvasId: newCanvasId(),
           seq: 9,
-          nodes: [{ id: newNodeId(), type: 'text', title: 'Scene', summary: 'Morning light' }],
+          nodes: [
+            { id: newNodeId(), type: 'text', title: 'Scene', summary: 'Morning light' },
+            { id: newNodeId(), type: 'video_generation', title: 'Clip', summary: 'Rainy harbor' },
+          ],
         },
       },
-      content: [{ type: 'text', text: 'Added one text node.' }],
+      content: [{ type: 'text', text: 'Added two nodes.' }],
     },
     t: (key: string) => key,
   } as never))
@@ -27,6 +30,8 @@ it('renders a canvas-add card from the recorded result metadata', () => {
   expect(markup).toContain('card.nodeCount')
   expect(markup).toContain('Scene')
   expect(markup).toContain('Morning light')
+  expect(markup).toContain('card.video')
+  expect(markup).toContain('Rainy harbor')
 })
 
 it('uses recorded text if older tool results have no presentation metadata', () => {

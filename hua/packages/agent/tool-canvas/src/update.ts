@@ -1,13 +1,39 @@
-import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
-import { NodeFrameSchema, NodeIdSchema, NodePatchSchema } from '@hua/contracts'
-import type { NodeFrame, NodePatch } from '@hua/contracts'
-import type { NodeId } from '@hua/ids'
+import { defineHuaTool, type HuaToolDefinition } from '@hua/agent-kit'
+import type { CanvasOp, CanvasSnapshot } from '@hua/canvas'
+import { NodeIdSchema, NodePatchSchema } from '@hua/contracts'
+import type { CanvasEdge, CanvasNode, MediaSlotItem, MediaSlotName, NodePatch } from '@hua/contracts'
+import type { EdgeId, NodeId } from '@hua/ids'
+import {
+  deriveMergedObjectSpecFromZod,
+  formatContractIssues,
+  normalizeMediaSlotsInput,
+  validateGenerationNodeConfig,
+  type GenerationModelLookup,
+} from './contract-schema.ts'
+import { canvasToolMetadata } from './metadata.ts'
 import type { CanvasUpdateNodeResult } from './types.ts'
-import { canvasFailure, canvasForAgent, requireAgent } from './tool-utils.ts'
+import { CanvasToolError, canvasFailure, canvasForAgent, requireAgent } from './tool-utils.ts'
 import type { CanvasToolLogger, CanvasToolWriter } from './tool-utils.ts'
-import { CanvasToolError } from './tool-utils.ts'
+
+const patchParameterSpec = deriveMergedObjectSpecFromZod(NodePatchSchema, {
+  discriminator: 'nodeType',
+  omitKeys: ['selectedOutput'],
+  optionalKeys: ['nodeType'],
+  optionalNestedKeys: ['id', 'order', 'required'],
+  description: '要替换的可编辑字段（仅传入需修改的字段；选用历史输出版本用 canvas_select_output，移动或改尺寸用 canvas_move_nodes）。',
+  descriptions: {
+    nodeType: '目标节点类型；省略时按当前画布节点自动匹配。',
+    title: '新节点标题。',
+    text: '文本节点正文。',
+    prompt: '生图或生视频提示词。',
+    model: '已登记的生成模型 key，传 null 清除模型。',
+    params: '模型参数对象（按该字段整体替换，需保留的参数一并传入）。',
+    mediaSlots: '输入素材槽位（生图用 inputImages；生视频用 firstFrame 首帧、lastFrame 尾帧、referenceImages/Videos/Audios 参考素材）。',
+    media: '本地媒体节点引用的媒体元数据，传 null 清除。',
+    documentId: '文档引用节点关联的文档 ID。',
+  },
+})
 
 const output = {
   schema: {
@@ -18,7 +44,7 @@ const output = {
       nodeId: { type: 'string', required: true },
       fields: {
         type: 'array', required: true,
-        items: { type: 'string', enum: ['title', 'text', 'frame'] },
+        items: { type: 'string' },
       },
     },
     additionalProperties: false,
@@ -37,84 +63,88 @@ const output = {
   }),
 }
 
-interface UpdateNodeArgs {
-  readonly nodeId: string
-  readonly patch?: {
-    readonly nodeType: 'text'
-    readonly title?: string
-    readonly text?: string
-  }
-  readonly frame?: {
-    readonly position: { readonly x: number; readonly y: number }
-    readonly size?: { readonly width: number; readonly height: number }
-  }
-}
-
-/** Define a single-node text or frame update over the Host Canvas Service. */
-export function createCanvasUpdateNodeTool(canvas: CanvasToolWriter, logger?: CanvasToolLogger): ToolDefinition {
-  return defineTool({
+/** Define a contract-derived node content update over the Host Canvas Service. */
+export function createCanvasUpdateNodeTool(
+  canvas: CanvasToolWriter,
+  logger?: CanvasToolLogger,
+  getGeneration?: () => GenerationModelLookup | undefined,
+): HuaToolDefinition {
+  return defineHuaTool({
     name: 'canvas_update_node',
-    description: 'Update one existing text node when the user clearly requests a text or position change. Provide the node ID and only the fields to change. The canvas must already be bound to this conversation, and this action has no monetary cost.',
+    description: '修改当前画布一个已有节点的可编辑内容（标题、正文、提示词、模型、参数、输入素材槽位、媒体或文档引用）。按用户要求调整节点内容时调用；位置尺寸用 canvas_move_nodes，选用版本用 canvas_select_output。返回更新字段列表，不触发生成、不收费。',
+    hua: canvasToolMetadata.canvas_update_node,
     parameters: {
-      nodeId: { type: 'string', required: true, description: 'Stable node ID returned by canvas_read or another canvas tool.' },
-      patch: {
-        type: 'object',
-        properties: {
-          nodeType: { type: 'string', required: true, const: 'text' },
-          title: { type: 'string', description: 'Replacement node title.' },
-          text: { type: 'string', description: 'Replacement text content.' },
-        },
-        additionalProperties: false,
-        description: 'Fields to replace on a text node. Do not include identity or runtime fields.',
-      },
-      frame: {
-        type: 'object',
-        properties: {
-          position: {
-            type: 'object', required: true,
-            properties: {
-              x: { type: 'number', required: true },
-              y: { type: 'number', required: true },
-            },
-            additionalProperties: false,
-          },
-          size: {
-            type: 'object',
-            properties: {
-              width: { type: 'number', required: true },
-              height: { type: 'number', required: true },
-            },
-            additionalProperties: false,
-          },
-        },
-        additionalProperties: false,
-        description: 'Replacement canvas position and optional size.',
-      },
+      nodeId: { type: 'string', required: true, description: '目标节点 ID（从 canvas_read 或 canvas_add_nodes 获取）。' },
+      patch: { ...patchParameterSpec, required: true },
     },
     output,
     execute(args, exec): Promise<CanvasUpdateNodeResult> {
       const agent = requireAgent(exec.agent)
-      const nodeId = parseNodeId(args.nodeId)
-      if (args.patch === undefined && args.frame === undefined) {
-        throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide at least one text field or a frame to update.')
+      if (Object.keys(args).some(key => key !== 'nodeId' && key !== 'patch')) {
+        throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide only nodeId and patch. Use canvas_move_nodes for layout and canvas_select_output for version selection.')
       }
-      const patch = args.patch === undefined ? undefined : parsePatch(args.patch)
-      const frame = args.frame === undefined ? undefined : parseFrame(args.frame)
-      const ops = [
-        ...(patch === undefined ? [] : [{ op: 'update_node' as const, nodeId, patch }]),
-        ...(frame === undefined ? [] : [{ op: 'move' as const, frames: { [nodeId]: frame } }]),
-      ]
+      const nodeId = parseNodeId(args.nodeId)
+      const rawPatch: Record<string, unknown> = args.patch
+      if ('selectedOutput' in rawPatch) {
+        throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', '请改用 canvas_select_output 选用或清除节点输出版本。')
+      }
+
       const canvasId = canvasForAgent(canvas, agent, logger, 'canvas_update_node')
+      let snapshot: CanvasSnapshot | undefined
+      if (typeof canvas.read === 'function') {
+        try {
+          snapshot = canvas.read(canvasId)
+        } catch (error) {
+          throw canvasFailure(error, logger, 'canvas_update_node')
+        }
+      }
+      const existing = snapshot?.nodes.find(node => node.id === nodeId)
+      if (snapshot !== undefined && existing === undefined) {
+        throw new CanvasToolError('HUA_CANVAS_NODE_NOT_FOUND', `Node ${nodeId} was not found. Use canvas_read to refresh the node IDs, then try again.`)
+      }
+
+      const resolvedNodeType = rawPatch.nodeType ?? existing?.data.nodeType
+      if (typeof resolvedNodeType !== 'string') {
+        throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide patch.nodeType matching the target canvas node.')
+      }
+      if (existing !== undefined && existing.data.nodeType !== resolvedNodeType) {
+        throw new CanvasToolError(
+          'HUA_CANVAS_OP_INVALID',
+          `Node ${nodeId} has nodeType "${existing.data.nodeType}", not "${resolvedNodeType}". Check the requested node fields or frame, then try again.`,
+        )
+      }
+
+      const candidatePatch: Record<string, unknown> = {
+        ...rawPatch,
+        nodeType: resolvedNodeType,
+        ...(rawPatch.mediaSlots !== undefined ? { mediaSlots: normalizeMediaSlotsInput(rawPatch.mediaSlots) } : {}),
+      }
+      const parsed = NodePatchSchema.safeParse(candidatePatch)
+      if (!parsed.success) {
+        throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', `Invalid node patch: ${formatContractIssues(parsed.error)}`)
+      }
+      const patch = parsed.data
+
+      // Validate only edits to model or params so other fields stay editable while an existing draft's configuration is outdated.
+      if ((patch.nodeType === 'image_generation' || patch.nodeType === 'video_generation')
+        && (patch.model !== undefined || patch.params !== undefined)) {
+        const currentGen = existing && existing.data.nodeType === patch.nodeType ? existing.data : undefined
+        const effectiveModel = patch.model !== undefined ? patch.model : currentGen?.model
+        const effectiveParams = patch.params ?? currentGen?.params
+        const effectivePrompt = patch.prompt ?? currentGen?.prompt
+        validateGenerationNodeConfig(getGeneration?.(), patch.nodeType, effectiveModel, effectiveParams, effectivePrompt)
+      }
+
+      const ops = buildUpdateOps(nodeId, patch, snapshot, existing)
       let result
       try {
         result = canvas.apply(canvasId, ops, { author: 'agent', sessionId: agent.session.id, callId: exec.rootCallId })
       } catch (error) {
         throw canvasFailure(error, logger, 'canvas_update_node')
       }
-      const fields: CanvasUpdateNodeResult['fields'] = [
-        ...(patch === undefined ? [] : Object.keys(patch).filter(key => key !== 'nodeType') as ('title' | 'text')[]),
-        ...(frame === undefined ? [] : ['frame' as const]),
-      ]
+      const fields = Object.entries(patch)
+        .filter(([key, value]) => key !== 'nodeType' && value !== undefined)
+        .map(([key]) => key)
       return Promise.resolve({ canvasId, seq: result.seq, nodeId, fields })
     },
   })
@@ -126,18 +156,73 @@ function parseNodeId(value: string): NodeId {
   return result.data
 }
 
-function parsePatch(value: UpdateNodeArgs['patch']): NodePatch {
-  if (value === undefined) throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide a text patch or a frame to update.')
-  const parsed = NodePatchSchema.safeParse(value)
-  if (!parsed.success || parsed.data.nodeType !== 'text') {
-    throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Only text-node title and text fields can be updated in this canvas slice.')
+/**
+ * Reconcile `mediaSlots` edits that move or change connected `node_output` items across slots
+ * (e.g. `firstFrame` ↔ `lastFrame` ↔ `referenceImages`) so the two-way CanvasEdge invariant holds in one transaction.
+ * Items kept on a connected slot take the edge's `targetSlotItemId`, so callers may omit `id`.
+ */
+function buildUpdateOps(
+  nodeId: NodeId,
+  patch: NodePatch,
+  snapshot: CanvasSnapshot | undefined,
+  existing: CanvasNode | undefined,
+): CanvasOp[] {
+  if (
+    !snapshot
+    || !existing
+    || (patch.nodeType !== 'image_generation' && patch.nodeType !== 'video_generation')
+    || patch.mediaSlots === undefined
+  ) {
+    return [{ op: 'update_node', nodeId, patch }]
   }
-  return parsed.data
-}
 
-function parseFrame(value: UpdateNodeArgs['frame']): NodeFrame {
-  if (value === undefined) throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide a valid frame when moving a node.')
-  const parsed = NodeFrameSchema.safeParse(value)
-  if (!parsed.success) throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'frame must contain a finite position and an optional positive size.')
-  return parsed.data
+  const incomingMedia = snapshot.edges.filter(
+    (edge): edge is Extract<CanvasEdge, { kind: 'media' }> => edge.kind === 'media' && edge.target === nodeId,
+  )
+  const claimedEdgeIds = new Set<EdgeId>()
+  const retainedSlots: Partial<Record<MediaSlotName, MediaSlotItem[]>> = {}
+  const edgesToConnect: { kind: 'media'; source: NodeId; target: NodeId; targetSlot: MediaSlotName }[] = []
+
+  for (const [rawSlot, items] of Object.entries(patch.mediaSlots) as [MediaSlotName, MediaSlotItem[] | undefined][]) {
+    if (!items) continue
+    const retained: MediaSlotItem[] = []
+    for (const item of [...items].sort((a, b) => a.order - b.order)) {
+      const source = item.source
+      if (source.type === 'media_object') {
+        retained.push({ ...item, order: retained.length })
+        continue
+      }
+      const exactMatch = incomingMedia.find(
+        edge => !claimedEdgeIds.has(edge.id)
+          && edge.targetSlot === rawSlot
+          && edge.targetSlotItemId === item.id
+          && edge.source === source.nodeId,
+      ) ?? incomingMedia.find(
+        edge => !claimedEdgeIds.has(edge.id)
+          && edge.targetSlot === rawSlot
+          && edge.source === source.nodeId,
+      )
+      if (exactMatch) {
+        claimedEdgeIds.add(exactMatch.id)
+        retained.push({ ...item, id: exactMatch.targetSlotItemId, order: retained.length })
+      } else {
+        edgesToConnect.push({ kind: 'media', source: source.nodeId, target: nodeId, targetSlot: rawSlot })
+      }
+    }
+    if (retained.length > 0) retainedSlots[rawSlot] = retained
+  }
+
+  const disconnects: CanvasOp[] = incomingMedia
+    .filter(edge => !claimedEdgeIds.has(edge.id))
+    .map(edge => ({ op: 'disconnect', edgeId: edge.id }))
+
+  const reconciledPatch: NodePatch = patch.nodeType === 'image_generation'
+    ? { ...patch, mediaSlots: retainedSlots }
+    : { ...patch, mediaSlots: retainedSlots }
+
+  return [
+    ...disconnects,
+    { op: 'update_node', nodeId, patch: reconciledPatch },
+    ...edgesToConnect.map((edge): CanvasOp => ({ op: 'connect', edge })),
+  ]
 }

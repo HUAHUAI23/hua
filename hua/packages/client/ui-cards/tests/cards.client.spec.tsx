@@ -57,6 +57,20 @@ it.each(['en', 'zh'] as const)('labels M2 nodes in the %s canvas read card', lan
   )
 })
 
+it.each([
+  ['en', 'Prompt · Model · Parameters · Media inputs · voiceId'],
+  ['zh', '提示词 · 模型 · 参数 · 输入素材 · voiceId'],
+] as const)('labels generation fields in the %s update card and keeps unknown field names', async (language, expected) => {
+  const { props, canvasId, id } = fixture(language)
+  const meta = {
+    schema: 'hua.canvas.node-updated.v1', version: 1, canvasId, seq: 1, nodeId: id,
+    fields: ['prompt', 'model', 'params', 'mediaSlots', 'voiceId'],
+  }
+  const input = { ...props, toolName: 'canvas_update_node', block: { meta } }
+  const view = render(<Card {...input as ComponentProps<typeof Card>} />)
+  expect(await view.findByText(expected)).toBeTruthy()
+})
+
 it('falls back to the generic row when a read includes an unknown node type', () => {
   expect(readCard('en', ['text', 'unknown']).getByText('Generic result')).toBeTruthy()
 })

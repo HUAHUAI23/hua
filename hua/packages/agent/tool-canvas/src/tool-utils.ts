@@ -8,8 +8,8 @@ import type { CanvasId } from '@hua/ids'
 /** Canvas Service methods used by the read tool. */
 export type CanvasToolService = Pick<CanvasService, 'canvasForSession' | 'read'>
 
-/** Canvas Service methods used by tools that write through apply. */
-export type CanvasToolWriter = Pick<CanvasService, 'canvasForSession' | 'apply'>
+/** Canvas Service methods used by tools that write through apply (with optional snapshot read). */
+export type CanvasToolWriter = Pick<CanvasService, 'canvasForSession' | 'apply'> & Partial<Pick<CanvasService, 'read'>>
 
 /** Logger used to keep Host failures out of model-facing tool results. */
 export type CanvasToolLogger = Pick<Logger, 'warn'>
@@ -53,6 +53,9 @@ export function canvasFailure(error: unknown, logger?: CanvasToolLogger, operati
   if (!(error instanceof CanvasError)) {
     return new CanvasToolError('HUA_CANVAS_UNAVAILABLE', 'Canvas unavailable. Check the canvas before retrying.', { cause: error })
   }
+  const detail = (error.code === 'HUA_CANVAS_OP_INVALID' || error.code === 'HUA_CANVAS_GRAPH_INVALID') && error.message
+    ? `${error.message}. `
+    : ''
   const guidance = error.code === 'HUA_CANVAS_STORAGE_FAILED'
     ? 'The canvas could not confirm this operation. Read the canvas before trying again.'
     : error.code === 'HUA_CANVAS_NOT_FOUND'
@@ -61,8 +64,6 @@ export function canvasFailure(error: unknown, logger?: CanvasToolLogger, operati
         ? 'That node no longer exists. Use canvas_read to refresh the node IDs, then try again.'
         : error.code === 'HUA_CANVAS_TEXT_CONFLICT'
           ? 'The node changed while this operation was prepared. Use canvas_read to refresh it before trying again.'
-          : error.code === 'HUA_CANVAS_OP_INVALID'
-            ? 'The canvas rejected this operation. Check the requested node fields or frame, then try again.'
-          : 'The canvas rejected this operation. Check the requested node fields or frame, then try again.'
+          : `${detail}The canvas rejected this operation. Check the requested node fields or frame, then try again.`
   return new CanvasToolError(error.code, guidance, { cause: error })
 }

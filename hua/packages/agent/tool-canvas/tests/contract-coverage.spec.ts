@@ -1,0 +1,812 @@
+import { Context } from '@deepseek-ai/cordis'
+import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import * as kit from '@hua/agent-kit'
+import type { CanvasOp } from '@hua/canvas'
+import * as canvasYjs from '@hua/canvas-yjs'
+import {
+  DocumentIdSchema,
+  EdgeInitSchema,
+  ModelKeySchema,
+  NodeFrameSchema,
+  NodeInitSchema,
+  NodePatchSchema,
+} from '@hua/contracts'
+import { openTestDatabase } from '@hua/db'
+import * as generation from '@hua/generation'
+import { newGenTaskId, newMediaObjectId, newNodeId, uuidv7 } from '@hua/ids'
+import { GOOGLE_GENAI_MODEL_SPECS, VOLCENGINE_ARK_MODEL_SPECS } from '@hua/model-catalog'
+import { assert, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { z } from 'zod'
+import * as toolCanvas from '../src/index.ts'
+import { deriveMergedObjectSpecFromZod, extractContractFields } from '../src/index.ts'
+
+/**
+ * Operations in `CanvasOp` that are intentionally not exposed as Agent tools, with explicit rationale.
+ */
+export const EXCLUDED_CANVAS_OPS = {
+  replace_text_range: '预留的基于 baseSeq 的 UTF-16 文本区间操作（当前 Host stageOperations 未开放执行）；界面与 Agent 均通过 update_node 修改文本与提示词，由 Host 在 Y.Text 中原位写入并归入各自来源的撤销栈。',
+} as const satisfies Partial<Record<CanvasOp['op'], string>>
+
+type OpenCanvasOp = Exclude<CanvasOp['op'], keyof typeof EXCLUDED_CANVAS_OPS>
+
+const EXPECTED_OPEN_CANVAS_OPS: Readonly<Record<OpenCanvasOp, true>> = {
+  add_node: true,
+  ensure_section: true,
+  insert_section_nodes: true,
+  update_node: true,
+  remove_node: true,
+  connect: true,
+  disconnect: true,
+  group: true,
+  ungroup: true,
+  move: true,
+}
+
+/**
+ * Contract fields that are intentionally not directly writable as raw Agent parameters, with explicit rationale.
+ */
+export const EXCLUDED_CONTRACT_FIELDS: Readonly<Record<string, string>> = {
+  'NodeFrame.parentId': '节点分组与分集分区归属必须经 canvas_group、canvas_ungroup、canvas_move_nodes(detach: true) 或 canvas_add_nodes(section) 维护，禁止裸写 frame.parentId 以免破坏分组嵌套不变量。',
+}
+
+/** Verify that every item in `allItems` is either covered by an Agent test case or documented in `exclusions` (never neither, never both). */
+function assertContractCoverage(
+  category: string,
+  allItems: readonly string[],
+  covered: ReadonlySet<string>,
+  exclusions: Readonly<Record<string, string>>,
+): void {
+  const missing: string[] = []
+  const overlapping: string[] = []
+  const emptyReasons: string[] = []
+
+  for (const [excluded, reason] of Object.entries(exclusions)) {
+    if (reason.trim().length < 10) emptyReasons.push(excluded)
+  }
+
+  for (const item of allItems) {
+    const hasCase = covered.has(item)
+    const hasExclusion = Object.hasOwn(exclusions, item)
+    if (hasCase && hasExclusion) overlapping.push(item)
+    if (!hasCase && !hasExclusion) missing.push(item)
+  }
+
+  if (emptyReasons.length || overlapping.length || missing.length) {
+    throw new Error(
+      `${category} contract coverage failure: `
+      + `missing=[${missing.join(', ')}] `
+      + `overlapping=[${overlapping.join(', ')}] `
+      + `emptyReasons=[${emptyReasons.join(', ')}]`,
+    )
+  }
+}
+
+async function createCanvasToolHost(sessionName = 'canvas-contract-session') {
+  const ctx = new Context()
+  const { database, cleanup } = openTestDatabase()
+  onTestFinished(async () => {
+    try {
+      await ctx.fiber.dispose()
+    } finally {
+      cleanup()
+    }
+  })
+  ctx.provide('huaDb', database)
+  ctx.provide('mediaStore', {
+    registerOwnerKind: () => () => {},
+    registerOwnerScope: () => () => {},
+    unref: () => {},
+    restore: () => {},
+  })
+  await mountAgentLoopTestDependencies(ctx, { tools: { mode: 'native' } })
+  await ctx.plugin(kit)
+  await ctx.plugin(canvasYjs)
+  await ctx.plugin(generation)
+  for (const spec of [...GOOGLE_GENAI_MODEL_SPECS, ...VOLCENGINE_ARK_MODEL_SPECS]) {
+    ctx.generation.models.register(spec)
+  }
+  const harness = await mountAgentLoopTestHarness(ctx)
+  const agent = await harness.create(SessionId(sessionName))
+  await agent.ctx.plugin(toolCanvas)
+  const canvasMeta = ctx.canvas.create({ title: '契约覆盖画布' })
+  ctx.canvas.bindSession(canvasMeta.id, agent.session.id)
+
+  let callCounter = 0
+  const call = (name: string, args: Record<string, unknown>, customCallId?: string) => {
+    callCounter += 1
+    const id = ToolCallId(customCallId ?? `call-${callCounter}`)
+    return executeModelToolFixture(ctx, {
+      agent,
+      name,
+      callId: id,
+      arguments: args,
+      signal: new AbortController().signal,
+    })
+  }
+
+  return { ctx, agent, canvasId: canvasMeta.id, call }
+}
+
+describe('contract derivation & full operation/field coverage gate', () => {
+  it('keeps every tool description within three sentences per AGT-TOOLS §3', async () => {
+    const { ctx, agent } = await createCanvasToolHost('tool-desc-budget')
+    const canvasTools = ctx.tools.getAll(agent).filter(tool => tool.name.startsWith('canvas_'))
+    expect(canvasTools.map(tool => tool.name).sort()).toEqual([
+      'canvas_add_nodes',
+      'canvas_connect',
+      'canvas_disconnect',
+      'canvas_group',
+      'canvas_move_nodes',
+      'canvas_read',
+      'canvas_remove_nodes',
+      'canvas_select_output',
+      'canvas_ungroup',
+      'canvas_update_node',
+    ])
+    for (const tool of canvasTools) {
+      const sentences = tool.description.split(/[。！？]/u).map(part => part.trim()).filter(Boolean)
+      expect(sentences.length, `${tool.name}: ${tool.description}`).toBeLessThanOrEqual(3)
+    }
+  })
+
+  it('automatically derives newly added union node types and fields without hardcoded whitelists', () => {
+    const ExtendedInitSchema = z.discriminatedUnion('nodeType', [
+      ...NodeInitSchema.options,
+      z.strictObject({
+        nodeType: z.literal('audio_generation'),
+        title: z.string().min(1),
+        voiceId: z.string().min(1),
+        tempoBpm: z.number().int().positive().optional(),
+      }),
+    ])
+    const derived = deriveMergedObjectSpecFromZod(ExtendedInitSchema, {
+      discriminator: 'nodeType',
+      optionalKeys: ['nodeType'],
+    })
+    expect(derived.properties.nodeType).toEqual({
+      type: 'string',
+      enum: ['image_generation', 'video_generation', 'text', 'local_upload', 'document_ref', 'audio_generation'],
+    })
+    expect(derived.properties.voiceId).toEqual({ type: 'string' })
+    expect(derived.properties.tempoBpm).toEqual({ type: 'integer' })
+
+    expect(() => {
+      assertContractCoverage(
+        'ExtendedInit',
+        extractContractFields(ExtendedInitSchema, 'nodeType').map(field => `NodeInit.${field}`),
+        new Set(['NodeInit.text.title', 'NodeInit.text.text']),
+        {},
+      )
+    }).toThrow(/NodeInit\.audio_generation\.voiceId/)
+  })
+
+  it('covers every CanvasOp and every editable field in NodeInit, NodePatch, NodeFrame and EdgeInit or states an explicit exclusion reason', async () => {
+    const { ctx, canvasId, call } = await createCanvasToolHost('full-contract-coverage')
+    const observedOps = new Set<CanvasOp['op']>()
+    const observedFields = new Set<string>()
+
+    const originalApply = ctx.canvas.apply.bind(ctx.canvas)
+    vi.spyOn(ctx.canvas, 'apply').mockImplementation((id, ops, origin) => {
+      for (const op of ops) {
+        observedOps.add(op.op)
+        if (op.op === 'add_node') {
+          for (const [key, value] of Object.entries(op.node)) {
+            if (key !== 'nodeType' && value !== undefined) {
+              observedFields.add(`NodeInit.${op.node.nodeType}.${key}`)
+            }
+          }
+          if (op.frame) {
+            for (const [key, value] of Object.entries(op.frame)) {
+              if (value !== undefined) observedFields.add(`NodeFrame.${key}`)
+            }
+          }
+        } else if (op.op === 'update_node') {
+          for (const [key, value] of Object.entries(op.patch)) {
+            if (key !== 'nodeType' && value !== undefined) {
+              observedFields.add(`NodePatch.${op.patch.nodeType}.${key}`)
+            }
+          }
+        } else if (op.op === 'move') {
+          for (const frame of Object.values(op.frames)) {
+            for (const [key, value] of Object.entries(frame)) {
+              if (value !== undefined) observedFields.add(`NodeFrame.${key}`)
+            }
+          }
+        } else if (op.op === 'connect' && 'edge' in op) {
+          for (const [key, value] of Object.entries(op.edge)) {
+            if (key !== 'kind' && value !== undefined) {
+              observedFields.add(`EdgeInit.${op.edge.kind}.${key}`)
+            }
+          }
+        }
+      }
+      return originalApply(id, ops, origin)
+    })
+
+    const imageModel = GOOGLE_GENAI_MODEL_SPECS.find(spec => spec.kind === 'image')
+    const videoModel = GOOGLE_GENAI_MODEL_SPECS.find(spec => spec.kind === 'video')
+    assert.isDefined(imageModel)
+    assert.isDefined(videoModel)
+    const directMediaA = newMediaObjectId()
+    const directMediaB = newMediaObjectId()
+    const uploadMedia = newMediaObjectId()
+    const docIdA = DocumentIdSchema.parse(uuidv7())
+    const docIdB = DocumentIdSchema.parse(uuidv7())
+
+    const addSectionBatch = await call('canvas_add_nodes', {
+      section: { kind: 'episode_shots', scriptId: uuidv7(), episode: 1 },
+      nodes: [
+        {
+          nodeType: 'image_generation',
+          title: '首帧图',
+          prompt: '雨夜灯塔',
+          model: String(imageModel.key),
+          params: { aspectRatio: '16:9' },
+          mediaSlots: { inputImages: [{ source: { type: 'media_object', mediaObjectId: directMediaA } }] },
+        },
+        {
+          nodeType: 'video_generation',
+          title: '第一镜',
+          prompt: '海浪拍岸',
+          model: String(videoModel.key),
+          params: { aspectRatio: '16:9', resolution: '720p', durationSeconds: 4 },
+          mediaSlots: { firstFrame: [{ source: { type: 'media_object', mediaObjectId: directMediaA } }] },
+        },
+        {
+          nodeType: 'video_generation',
+          title: '第二镜',
+          prompt: '镜头拉远',
+          model: String(videoModel.key),
+          params: { aspectRatio: '16:9', resolution: '720p', durationSeconds: 6 },
+        },
+      ],
+    })
+    expect(addSectionBatch.isError).toBe(false)
+    if (addSectionBatch.isError) throw new Error(addSectionBatch.error.message)
+
+    const addRootBatch = await call('canvas_add_nodes', {
+      nodes: [
+        {
+          nodeType: 'text',
+          title: '导演备注',
+          text: '冷色调雨夜氛围',
+          frame: { position: { x: 40, y: 80 }, size: { width: 280, height: 180 } },
+        },
+        {
+          nodeType: 'local_upload',
+          title: '参考原图',
+          media: { mediaObjectId: uploadMedia, kind: 'image', mimeType: 'image/png', name: 'ref.png', width: 512, height: 512 },
+        },
+        {
+          nodeType: 'document_ref',
+          title: '第一集分镜稿',
+          documentId: docIdA,
+        },
+      ],
+    })
+    expect(addRootBatch.isError).toBe(false)
+    if (addRootBatch.isError) throw new Error(addRootBatch.error.message)
+
+    expect((await call('canvas_read', {})).isError).toBe(false)
+    const snapshot1 = ctx.canvas.read(canvasId)
+    const byTitle = (title: string) => {
+      const found = snapshot1.nodes.find(node => node.data.title === title)
+      assert.isDefined(found)
+      return found.id
+    }
+    const imgId = byTitle('首帧图')
+    const vid1Id = byTitle('第一镜')
+    const vid2Id = byTitle('第二镜')
+    const txtId = byTitle('导演备注')
+    const uploadId = byTitle('参考原图')
+    const docNodeId = byTitle('第一集分镜稿')
+
+    const flowGrouped = await call('canvas_group', { nodeIds: [txtId, uploadId], kind: 'flow_group', title: '素材流程组' })
+    expect(flowGrouped.isError).toBe(false)
+    if (flowGrouped.isError) throw new Error(flowGrouped.error.message)
+    const flowGroupId = (flowGrouped.value as { groupId: string }).groupId
+
+    expect((await call('canvas_update_node', {
+      nodeId: flowGroupId,
+      patch: { nodeType: 'flow_group', title: '已命名流程组' },
+    })).isError).toBe(false)
+    expect((await call('canvas_ungroup', { groupIds: [flowGroupId] })).isError).toBe(false)
+
+    const nodeGrouped = await call('canvas_group', { nodeIds: [txtId, uploadId], kind: 'node_group', title: '视觉整理组' })
+    expect(nodeGrouped.isError).toBe(false)
+    if (nodeGrouped.isError) throw new Error(nodeGrouped.error.message)
+    const nodeGroupId = (nodeGrouped.value as { groupId: string }).groupId
+
+    expect((await call('canvas_update_node', {
+      nodeId: nodeGroupId,
+      patch: { nodeType: 'node_group', title: '已命名节点组' },
+    })).isError).toBe(false)
+    expect((await call('canvas_ungroup', { groupIds: [nodeGroupId] })).isError).toBe(false)
+
+    const connected = await call('canvas_connect', {
+      edges: [
+        { kind: 'media', source: uploadId, target: vid2Id, targetSlot: 'referenceImages' },
+        { kind: 'continuation', source: vid1Id, target: vid2Id },
+        { kind: 'reference', source: docNodeId, target: vid1Id },
+      ],
+    })
+    expect(connected.isError).toBe(false)
+    if (connected.isError) throw new Error(connected.error.message)
+    const createdEdges = (connected.value as { edges: { id?: string }[] }).edges
+    expect(createdEdges).toHaveLength(3)
+    const firstEdgeId = createdEdges[0]?.id
+    assert.isDefined(firstEdgeId)
+
+    expect((await call('canvas_disconnect', { edgeIds: [firstEdgeId] })).isError).toBe(false)
+
+    expect((await call('canvas_update_node', {
+      nodeId: imgId,
+      patch: {
+        nodeType: 'image_generation',
+        title: '首帧图（改）',
+        prompt: '暴雨夜灯塔暖光',
+        model: String(imageModel.key),
+        params: { aspectRatio: '1:1' },
+        mediaSlots: { inputImages: [{ source: { type: 'media_object', mediaObjectId: directMediaB } }] },
+      },
+    })).isError).toBe(false)
+
+    expect((await call('canvas_update_node', {
+      nodeId: vid1Id,
+      patch: {
+        nodeType: 'video_generation',
+        title: '第一镜（改）',
+        prompt: '慢镜头海浪拍打礁石',
+        model: String(videoModel.key),
+        params: { aspectRatio: '16:9', resolution: '1080p', durationSeconds: 8 },
+        mediaSlots: {
+          firstFrame: [{ source: { type: 'media_object', mediaObjectId: directMediaB } }],
+          lastFrame: [{ source: { type: 'media_object', mediaObjectId: directMediaA } }],
+        },
+      },
+    })).isError).toBe(false)
+
+    expect((await call('canvas_update_node', {
+      nodeId: txtId,
+      patch: { nodeType: 'text', title: '导演备注（改）', text: '增加海雾层次' },
+    })).isError).toBe(false)
+
+    expect((await call('canvas_update_node', {
+      nodeId: uploadId,
+      patch: {
+        nodeType: 'local_upload',
+        title: '替换后素材',
+        media: { mediaObjectId: directMediaB, kind: 'image', mimeType: 'image/jpeg', name: 'new.jpg' },
+      },
+    })).isError).toBe(false)
+
+    expect((await call('canvas_update_node', {
+      nodeId: docNodeId,
+      patch: { nodeType: 'document_ref', title: '第二版分镜稿', documentId: docIdB },
+    })).isError).toBe(false)
+
+    const imgTaskId = newGenTaskId()
+    const vidTaskId = newGenTaskId()
+    const latestSnap = ctx.canvas.read(canvasId)
+    const imgNode = latestSnap.nodes.find(node => node.id === imgId)
+    const vidNode = latestSnap.nodes.find(node => node.id === vid1Id)
+    assert.isDefined(imgNode)
+    assert.isDefined(vidNode)
+    if (imgNode.data.nodeType === 'image_generation' && vidNode.data.nodeType === 'video_generation') {
+      ctx.canvasYjs.transact(canvasId, { author: 'plan', planRunId: 'seed-outputs' }, [
+        {
+          kind: 'write_node',
+          node: { ...imgNode, data: { ...imgNode.data, mediaView: { versions: [{ taskId: imgTaskId, mediaIds: [directMediaA, directMediaB] }] } } },
+        },
+        {
+          kind: 'write_node',
+          node: { ...vidNode, data: { ...vidNode.data, mediaView: { versions: [{ taskId: vidTaskId, mediaIds: [newMediaObjectId()] }] } } },
+        },
+      ])
+    }
+    expect((await call('canvas_select_output', {
+      selections: [
+        { nodeId: imgId, selectedOutput: { taskId: imgTaskId, index: 1 } },
+        { nodeId: vid1Id, selectedOutput: { taskId: vidTaskId, index: 0 } },
+      ],
+    })).isError).toBe(false)
+
+    expect((await call('canvas_move_nodes', {
+      moves: [
+        { nodeId: vid1Id, position: { x: 520, y: 360 }, size: { width: 440, height: 320 } },
+        { nodeId: docNodeId, position: { x: 40, y: 420 } },
+      ],
+    })).isError).toBe(false)
+
+    expect((await call('canvas_remove_nodes', { nodeIds: [docNodeId] })).isError).toBe(false)
+
+    const allCanvasOps: readonly CanvasOp['op'][] = [
+      ...(Object.keys(EXPECTED_OPEN_CANVAS_OPS) as OpenCanvasOp[]),
+      ...(Object.keys(EXCLUDED_CANVAS_OPS) as (keyof typeof EXCLUDED_CANVAS_OPS)[]),
+    ]
+    assertContractCoverage('CanvasOp', allCanvasOps, observedOps, EXCLUDED_CANVAS_OPS)
+
+    const allContractFields = [
+      ...extractContractFields(NodeInitSchema, 'nodeType').map(field => `NodeInit.${field}`),
+      ...extractContractFields(NodePatchSchema, 'nodeType').map(field => `NodePatch.${field}`),
+      ...extractContractFields(NodeFrameSchema).map(field => `NodeFrame.${field}`),
+      ...extractContractFields(EdgeInitSchema, 'kind').map(field => `EdgeInit.${field}`),
+    ]
+    assertContractCoverage('CanvasContracts', allContractFields, observedFields, EXCLUDED_CONTRACT_FIELDS)
+  })
+})
+
+describe('registered model validation, media slot roles (#795) and concurrent person/agent editing', () => {
+  it('validates video models and parameters against registered ModelSpecs and returns actionable fix guidance', async () => {
+    const { call } = await createCanvasToolHost('video-param-validation')
+    const veo = GOOGLE_GENAI_MODEL_SPECS.find(spec => spec.kind === 'video')
+    const imageSpec = GOOGLE_GENAI_MODEL_SPECS.find(spec => spec.kind === 'image')
+    assert.isDefined(veo)
+    assert.isDefined(imageSpec)
+
+    const unknownModel = await call('canvas_add_nodes', {
+      nodes: [{ nodeType: 'video_generation', title: '镜头', model: 'video/unknown/nonexistent', prompt: '日落海面' }],
+    })
+    expect(unknownModel.isError).toBe(true)
+    if (unknownModel.isError) {
+      expect(unknownModel.error.info?.code).toBe('HUA_GEN_MODEL_NOT_FOUND')
+      expect(unknownModel.error.message).toContain(String(veo.key))
+    }
+
+    const wrongKind = await call('canvas_add_nodes', {
+      nodes: [{ nodeType: 'video_generation', title: '镜头', model: String(imageSpec.key), prompt: '日落海面' }],
+    })
+    expect(wrongKind.isError).toBe(true)
+    if (wrongKind.isError) {
+      expect(wrongKind.error.info?.code).toBe('HUA_GEN_UNSUPPORTED')
+      expect(wrongKind.error.message).toContain(String(veo.key))
+    }
+
+    const badParams = await call('canvas_add_nodes', {
+      nodes: [{
+        nodeType: 'video_generation',
+        title: '镜头',
+        model: String(veo.key),
+        prompt: '日落海面',
+        params: { resolution: '1080p', durationSeconds: 4 },
+      }],
+    })
+    expect(badParams.isError).toBe(true)
+    if (badParams.isError) {
+      expect(badParams.error.info?.code).toBe('HUA_GEN_INVALID_CONFIG')
+      expect(badParams.error.message).toContain('eight seconds')
+      expect(badParams.error.message).toContain('durationSeconds')
+      expect(badParams.error.message).toContain('resolution')
+    }
+
+    const validAdd = await call('canvas_add_nodes', {
+      nodes: [{
+        nodeType: 'video_generation',
+        title: '镜头',
+        model: String(veo.key),
+        prompt: '日落海面',
+        params: { resolution: '720p', durationSeconds: 4 },
+      }],
+    })
+    expect(validAdd.isError).toBe(false)
+    if (validAdd.isError) throw new Error(validAdd.error.message)
+    const firstAdded = (validAdd.value as { nodes: { id: string }[] }).nodes[0]
+    assert.isDefined(firstAdded)
+
+    const badUpdate = await call('canvas_update_node', {
+      nodeId: firstAdded.id,
+      patch: { params: { unknownField: 123 } },
+    })
+    expect(badUpdate.isError).toBe(true)
+    if (badUpdate.isError) {
+      expect(badUpdate.error.info?.code).toBe('HUA_GEN_INVALID_CONFIG')
+      expect(badUpdate.error.message).toContain('aspectRatio')
+    }
+  })
+
+  it('keeps titles and prompts editable when the node model is no longer registered', async () => {
+    const { ctx, canvasId, call } = await createCanvasToolHost('outdated-model')
+    const { created } = ctx.canvas.apply(canvasId, [{
+      op: 'add_node',
+      tempId: 'video',
+      node: { nodeType: 'video_generation', title: '旧镜头', model: ModelKeySchema.parse('video/removed/v1'), params: { legacy: true } },
+    }], { author: 'person', clientId: 'person-1' })
+    const nodeId = created.video
+    assert.isDefined(nodeId)
+
+    expect((await call('canvas_update_node', { nodeId, patch: { title: '新镜头', prompt: '日落海面' } })).isError).toBe(false)
+    expect(ctx.canvas.read(canvasId).nodes[0]?.data).toMatchObject({ title: '新镜头', prompt: '日落海面', params: { legacy: true } })
+    const badParams = await call('canvas_update_node', { nodeId, patch: { params: { durationSeconds: 4 } } })
+    expect(badParams.isError && badParams.error.info?.code).toBe('HUA_GEN_MODEL_NOT_FOUND')
+  })
+
+  it('switches media purpose across firstFrame, lastFrame and referenceImages and preserves undo & concurrent person edits', async () => {
+    const { ctx, canvasId, call } = await createCanvasToolHost('media-purpose-and-concurrency')
+    const veo = GOOGLE_GENAI_MODEL_SPECS.find(spec => spec.kind === 'video')
+    assert.isDefined(veo)
+    const imgMedia = newMediaObjectId()
+
+    const created = await call('canvas_add_nodes', {
+      nodes: [
+        {
+          nodeType: 'local_upload',
+          title: '角色立绘',
+          media: { mediaObjectId: imgMedia, kind: 'image', mimeType: 'image/png' },
+        },
+        {
+          nodeType: 'video_generation',
+          title: '码头镜头',
+          model: String(veo.key),
+          prompt: '角色转身看向灯塔',
+          params: { resolution: '720p', durationSeconds: 6 },
+        },
+        {
+          nodeType: 'text',
+          title: '场记',
+          text: '第一版场记',
+        },
+      ],
+    }, 'add-initial')
+    expect(created.isError).toBe(false)
+    if (created.isError) throw new Error(created.error.message)
+    const addedNodes = (created.value as { nodes: { id: string }[] }).nodes
+    const uploadNode = addedNodes[0]?.id
+    const videoNode = addedNodes[1]?.id
+    const noteNode = addedNodes[2]?.id
+    assert.isDefined(uploadNode)
+    assert.isDefined(videoNode)
+    assert.isDefined(noteNode)
+
+    const firstConnect = await call('canvas_connect', {
+      edges: [{ kind: 'media', source: uploadNode, target: videoNode, targetSlot: 'firstFrame' }],
+    }, 'connect-first')
+    expect(firstConnect.isError).toBe(false)
+
+    const readResult = await call('canvas_read', { nodeIds: [videoNode], depth: 'full' })
+    expect(readResult.isError).toBe(false)
+    if (readResult.isError) throw new Error(readResult.error.message)
+    const edges = (readResult.value as { edges: { id: string; targetSlot?: string }[] }).edges
+    expect(edges).toMatchObject([{ source: uploadNode, target: videoNode, targetSlot: 'firstFrame' }])
+
+    // Switch media purpose from firstFrame -> lastFrame via canvas_update_node mediaSlots in one atomic undoable call!
+    const switchToLastFrame = await call('canvas_update_node', {
+      nodeId: videoNode,
+      patch: {
+        nodeType: 'video_generation',
+        mediaSlots: {
+          lastFrame: [{ source: { type: 'node_output', nodeId: uploadNode } }],
+        },
+      },
+    }, 'switch-to-last')
+    expect(switchToLastFrame.isError).toBe(false)
+    expect(ctx.canvas.read(canvasId).edges).toMatchObject([
+      { kind: 'media', source: uploadNode, target: videoNode, targetSlot: 'lastFrame' },
+    ])
+
+    // Undo that single Agent call -> reverts back to firstFrame!
+    expect(ctx.canvas.undoAgentCall(canvasId, 'switch-to-last')).toBe('undone')
+    const restoredEdge = ctx.canvas.read(canvasId).edges[0]
+    assert.isDefined(restoredEdge)
+    expect(restoredEdge).toMatchObject({ kind: 'media', source: uploadNode, target: videoNode, targetSlot: 'firstFrame' })
+
+    // Person concurrently edits note text and video title under the person origin.
+    const personOrigin = { author: 'person', clientId: 'person-1' } as const
+    ctx.canvas.apply(canvasId, [
+      { op: 'update_node', nodeId: noteNode as ReturnType<typeof newNodeId>, patch: { nodeType: 'text', text: '用户手改版场记' } },
+      { op: 'update_node', nodeId: videoNode as ReturnType<typeof newNodeId>, patch: { nodeType: 'video_generation', title: '用户改名的码头镜头' } },
+    ], personOrigin)
+
+    // Agent concurrently disconnects firstFrame, connects referenceImages, and updates video params.
+    expect((await call('canvas_disconnect', { edgeIds: [restoredEdge.id] }, 'agent-disconnect')).isError).toBe(false)
+    expect((await call('canvas_connect', {
+      edges: [{ kind: 'media', source: uploadNode, target: videoNode, targetSlot: 'referenceImages' }],
+    }, 'agent-connect-ref')).isError).toBe(false)
+    expect((await call('canvas_update_node', {
+      nodeId: videoNode,
+      patch: { params: { resolution: '1080p', durationSeconds: 8, aspectRatio: '9:16' } },
+    }, 'agent-update-params')).isError).toBe(false)
+
+    // Person's title and text edits remain intact!
+    const afterConcurrent = ctx.canvas.read(canvasId)
+    const finalVideo = afterConcurrent.nodes.find(node => node.id === videoNode)
+    const finalNote = afterConcurrent.nodes.find(node => node.id === noteNode)
+    assert.isDefined(finalVideo)
+    assert.isDefined(finalNote)
+    expect(finalVideo.data).toMatchObject({
+      nodeType: 'video_generation',
+      title: '用户改名的码头镜头',
+      params: { resolution: '1080p', durationSeconds: 8, aspectRatio: '9:16' },
+    })
+    expect(finalNote.data).toMatchObject({ nodeType: 'text', text: '用户手改版场记' })
+    expect(afterConcurrent.edges).toMatchObject([
+      { kind: 'media', source: uploadNode, target: videoNode, targetSlot: 'referenceImages' },
+    ])
+
+    // Undoing Agent's parameter edit does not undo person's title edit; undoing person's gesture does not undo Agent's edge!
+    expect(ctx.canvas.undoAgentCall(canvasId, 'agent-update-params')).toBe('undone')
+    expect(ctx.canvas.read(canvasId).nodes.find(node => node.id === videoNode)?.data).toMatchObject({
+      title: '用户改名的码头镜头',
+      params: { resolution: '720p', durationSeconds: 6 },
+    })
+    ctx.canvas.undo(canvasId, personOrigin)
+    expect(ctx.canvas.read(canvasId).nodes.find(node => node.id === videoNode)?.data).toMatchObject({
+      title: '码头镜头',
+      params: { resolution: '720p', durationSeconds: 6 },
+    })
+    expect(ctx.canvas.read(canvasId).edges).toMatchObject([
+      { kind: 'media', source: uploadNode, target: videoNode, targetSlot: 'referenceImages' },
+    ])
+  })
+})
+
+describe('connected media slots kept without item ids', () => {
+  async function connectedVideo(sessionName: string) {
+    const host = await createCanvasToolHost(sessionName)
+    const { created } = host.ctx.canvas.apply(host.canvasId, [
+      {
+        op: 'add_node', tempId: 'image',
+        node: { nodeType: 'local_upload', title: '首帧图', media: { mediaObjectId: newMediaObjectId(), kind: 'image', mimeType: 'image/png' } },
+      },
+      { op: 'add_node', tempId: 'video', node: { nodeType: 'video_generation', title: '镜头' } },
+    ], { author: 'person', clientId: 'person-1' })
+    const { image, video } = created
+    assert.isDefined(image)
+    assert.isDefined(video)
+    expect((await host.call('canvas_connect', {
+      edges: [{ kind: 'media', source: image, target: video, targetSlot: 'firstFrame' }],
+    })).isError).toBe(false)
+    const [edge] = host.ctx.canvas.read(host.canvasId).edges
+    assert.isDefined(edge)
+    assert(edge.kind === 'media')
+    const kept = { id: edge.targetSlotItemId, order: 0, required: true, source: { type: 'node_output', nodeId: image } }
+    const videoData = () => host.ctx.canvas.read(host.canvasId).nodes.find(node => node.id === video)?.data
+    return { ...host, image, video, edge, kept, videoData }
+  }
+
+  it('keeps the connected first frame while adding a last frame', async () => {
+    const { ctx, canvasId, call, image, video, edge, kept, videoData } = await connectedVideo('keep-first-add-last')
+    const mediaObjectId = newMediaObjectId()
+    const updated = await call('canvas_update_node', {
+      nodeId: video,
+      patch: {
+        mediaSlots: {
+          firstFrame: [{ source: { type: 'node_output', nodeId: image } }],
+          lastFrame: [{ source: { type: 'media_object', mediaObjectId } }],
+        },
+      },
+    })
+    if (updated.isError) throw new Error(updated.error.message)
+    expect(videoData()).toMatchObject({
+      mediaSlots: { firstFrame: [kept], lastFrame: [{ order: 0, source: { type: 'media_object', mediaObjectId } }] },
+    })
+    expect(ctx.canvas.read(canvasId).edges).toEqual([edge])
+  })
+
+  it('accepts the unchanged first frame together with a new title', async () => {
+    const { ctx, canvasId, call, image, video, edge, kept, videoData } = await connectedVideo('resubmit-first')
+    const updated = await call('canvas_update_node', {
+      nodeId: video,
+      patch: { title: '新标题', mediaSlots: { firstFrame: [{ source: { type: 'node_output', nodeId: image } }] } },
+    })
+    if (updated.isError) throw new Error(updated.error.message)
+    expect(videoData()).toMatchObject({ title: '新标题', mediaSlots: { firstFrame: [kept] } })
+    expect(ctx.canvas.read(canvasId).edges).toEqual([edge])
+  })
+
+  it('orders kept references by the submitted order', async () => {
+    const { call, video, videoData } = await connectedVideo('reference-order')
+    const [first, second] = [newMediaObjectId(), newMediaObjectId()]
+    const updated = await call('canvas_update_node', {
+      nodeId: video,
+      patch: {
+        mediaSlots: {
+          referenceImages: [
+            { order: 1, source: { type: 'media_object', mediaObjectId: second } },
+            { order: 0, source: { type: 'media_object', mediaObjectId: first } },
+          ],
+        },
+      },
+    })
+    if (updated.isError) throw new Error(updated.error.message)
+    expect(videoData()).toMatchObject({
+      mediaSlots: { referenceImages: [{ order: 0, source: { mediaObjectId: first } }, { order: 1, source: { mediaObjectId: second } }] },
+    })
+  })
+})
+
+describe('moving groups with canvas_move_nodes', () => {
+  /** node_group 外层包含文本 C 与 flow_group 内层；内层包含文本 A、B。根层另有 other。 */
+  async function nestedGroups(sessionName: string) {
+    const host = await createCanvasToolHost(sessionName)
+    const person = { author: 'person', clientId: 'person-1' } as const
+    const text = (tempId: string, x: number, y: number): CanvasOp => ({
+      op: 'add_node', tempId, node: { nodeType: 'text', title: tempId, text: tempId }, frame: { position: { x, y } },
+    })
+    const { created } = host.ctx.canvas.apply(host.canvasId, [
+      text('a', 100, 200), text('b', 500, 300), text('c', 900, 100), text('other', 2000, 0),
+    ], person)
+    const { a, b, c, other } = created
+    assert.isDefined(a)
+    assert.isDefined(b)
+    assert.isDefined(c)
+    assert.isDefined(other)
+    const inner = host.ctx.canvas.apply(host.canvasId, [{ op: 'group', nodeIds: [a, b], kind: 'flow_group', tempId: 'g' }], person).created.g
+    assert.isDefined(inner)
+    const outer = host.ctx.canvas.apply(host.canvasId, [{ op: 'group', nodeIds: [inner, c], kind: 'node_group', tempId: 'g' }], person).created.g
+    assert.isDefined(outer)
+    const nodes = () => host.ctx.canvas.read(host.canvasId).nodes
+    const frame = (id: string) => nodes().find(node => node.id === id)?.frame
+    const readPosition = async (nodeId: string) => {
+      const result = await host.call('canvas_read', { nodeIds: [nodeId], depth: 'full' })
+      if (result.isError) throw new Error(result.error.message)
+      return (result.value as { nodes: { frame: { position: unknown } }[] }).nodes[0]?.frame.position
+    }
+    return { ...host, a, b, c, other, inner, outer, nodes, frame, readPosition }
+  }
+
+  it('shifts every nested descendant by the displayed offset in one undoable call', async () => {
+    const { ctx, canvasId, call, a, b, c, other, inner, outer, nodes, frame, readPosition } = await nestedGroups('move-nested')
+    // 内层显示在成员左上角外 (24, 64)，外层再包住内层与 C。
+    expect(await readPosition(inner)).toEqual({ x: 76, y: 136 })
+    expect(await readPosition(outer)).toEqual({ x: 52, y: 36 })
+    const before = new Map(nodes().map(node => [node.id, node.frame]))
+
+    const moved = await call('canvas_move_nodes', { moves: [{ nodeId: outer, position: { x: 5052, y: 5036 } }] }, 'move-outer')
+    if (moved.isError) throw new Error(moved.error.message)
+    expect(frame(a)).toEqual({ position: { x: 5100, y: 5200 }, parentId: inner })
+    expect(frame(b)).toEqual({ position: { x: 5500, y: 5300 }, parentId: inner })
+    expect(frame(c)).toEqual({ position: { x: 5900, y: 5100 }, parentId: outer })
+    expect(frame(inner)).toEqual({ position: { x: 5076, y: 5136 }, parentId: outer })
+    expect(frame(other)).toEqual({ position: { x: 2000, y: 0 } })
+    expect(await readPosition(outer)).toEqual({ x: 5052, y: 5036 })
+
+    expect(ctx.canvas.undoAgentCall(canvasId, 'move-outer')).toBe('undone')
+    expect(new Map(nodes().map(node => [node.id, node.frame]))).toEqual(before)
+  })
+
+  it('starts from the displayed position after a member moved on its own', async () => {
+    const { call, a, b, inner, frame, readPosition } = await nestedGroups('move-stale-group')
+    expect((await call('canvas_move_nodes', { moves: [{ nodeId: a, position: { x: 400, y: 500 } }] })).isError).toBe(false)
+    expect(await readPosition(inner)).toEqual({ x: 376, y: 236 })
+    expect((await call('canvas_move_nodes', { moves: [{ nodeId: inner, position: { x: 386, y: 256 } }] })).isError).toBe(false)
+    expect(frame(a)?.position).toEqual({ x: 410, y: 520 })
+    expect(frame(b)?.position).toEqual({ x: 510, y: 320 })
+  })
+
+  it('keeps explicit descendant positions and lets their members follow the nearest moved group', async () => {
+    const { call, a, b, c, inner, outer, frame } = await nestedGroups('move-explicit-descendants')
+    expect((await call('canvas_move_nodes', {
+      moves: [
+        { nodeId: outer, position: { x: 1052, y: 36 } },
+        { nodeId: inner, position: { x: 76, y: 1136 } },
+        { nodeId: b, position: { x: 7, y: 8 } },
+        { nodeId: c, size: { width: 300, height: 200 } },
+      ],
+    })).isError).toBe(false)
+    expect(frame(a)?.position).toEqual({ x: 100, y: 1200 })
+    expect(frame(b)?.position).toEqual({ x: 7, y: 8 })
+    expect(frame(c)).toEqual({ position: { x: 1900, y: 100 }, size: { width: 300, height: 200 }, parentId: outer })
+  })
+
+  it('moves the members of a group that is detached to a new position', async () => {
+    const { call, a, c, inner, outer, frame } = await nestedGroups('detach-group')
+    expect((await call('canvas_move_nodes', { detach: true, moves: [{ nodeId: inner, position: { x: 3076, y: 136 } }] })).isError).toBe(false)
+    expect(frame(inner)).toEqual({ position: { x: 3076, y: 136 } })
+    expect(frame(a)).toEqual({ position: { x: 3100, y: 200 }, parentId: inner })
+    expect(frame(c)).toEqual({ position: { x: 900, y: 100 }, parentId: outer })
+  })
+
+  it('rejects a group size without moving anything', async () => {
+    const { call, inner, nodes } = await nestedGroups('resize-group')
+    const before = nodes()
+    for (const size of [{ width: 800, height: 600 }, null]) {
+      const resized = await call('canvas_move_nodes', { moves: [{ nodeId: inner, position: { x: 0, y: 0 }, size }] })
+      expect(resized.isError && resized.error.info?.code).toBe('HUA_CANVAS_INVALID_ARGS')
+      expect(resized.isError && resized.error.message).toContain('大小由组内节点')
+    }
+    expect(nodes()).toEqual(before)
+  })
+})
