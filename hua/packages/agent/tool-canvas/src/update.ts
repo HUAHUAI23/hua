@@ -159,6 +159,7 @@ function parseNodeId(value: string): NodeId {
 /**
  * Reconcile `mediaSlots` edits that move or change connected `node_output` items across slots
  * (e.g. `firstFrame` ↔ `lastFrame` ↔ `referenceImages`) so the two-way CanvasEdge invariant holds in one transaction.
+ * Items kept on a connected slot take the edge's `targetSlotItemId`, so callers may omit `id`.
  */
 function buildUpdateOps(
   nodeId: NodeId,
@@ -185,7 +186,7 @@ function buildUpdateOps(
   for (const [rawSlot, items] of Object.entries(patch.mediaSlots) as [MediaSlotName, MediaSlotItem[] | undefined][]) {
     if (!items) continue
     const retained: MediaSlotItem[] = []
-    for (const item of items) {
+    for (const item of [...items].sort((a, b) => a.order - b.order)) {
       const source = item.source
       if (source.type === 'media_object') {
         retained.push({ ...item, order: retained.length })
@@ -214,10 +215,6 @@ function buildUpdateOps(
   const disconnects: CanvasOp[] = incomingMedia
     .filter(edge => !claimedEdgeIds.has(edge.id))
     .map(edge => ({ op: 'disconnect', edgeId: edge.id }))
-
-  if (disconnects.length === 0 && edgesToConnect.length === 0) {
-    return [{ op: 'update_node', nodeId, patch }]
-  }
 
   const reconciledPatch: NodePatch = patch.nodeType === 'image_generation'
     ? { ...patch, mediaSlots: retainedSlots }

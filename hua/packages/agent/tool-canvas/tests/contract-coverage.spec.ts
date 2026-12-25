@@ -641,3 +641,78 @@ describe('registered model validation, media slot roles (#795) and concurrent pe
     ])
   })
 })
+
+describe('connected media slots kept without item ids', () => {
+  async function connectedVideo(sessionName: string) {
+    const host = await createCanvasToolHost(sessionName)
+    const { created } = host.ctx.canvas.apply(host.canvasId, [
+      {
+        op: 'add_node', tempId: 'image',
+        node: { nodeType: 'local_upload', title: '首帧图', media: { mediaObjectId: newMediaObjectId(), kind: 'image', mimeType: 'image/png' } },
+      },
+      { op: 'add_node', tempId: 'video', node: { nodeType: 'video_generation', title: '镜头' } },
+    ], { author: 'person', clientId: 'person-1' })
+    const { image, video } = created
+    assert.isDefined(image)
+    assert.isDefined(video)
+    expect((await host.call('canvas_connect', {
+      edges: [{ kind: 'media', source: image, target: video, targetSlot: 'firstFrame' }],
+    })).isError).toBe(false)
+    const [edge] = host.ctx.canvas.read(host.canvasId).edges
+    assert.isDefined(edge)
+    assert(edge.kind === 'media')
+    const kept = { id: edge.targetSlotItemId, order: 0, required: true, source: { type: 'node_output', nodeId: image } }
+    const videoData = () => host.ctx.canvas.read(host.canvasId).nodes.find(node => node.id === video)?.data
+    return { ...host, image, video, edge, kept, videoData }
+  }
+
+  it('keeps the connected first frame while adding a last frame', async () => {
+    const { ctx, canvasId, call, image, video, edge, kept, videoData } = await connectedVideo('keep-first-add-last')
+    const mediaObjectId = newMediaObjectId()
+    const updated = await call('canvas_update_node', {
+      nodeId: video,
+      patch: {
+        mediaSlots: {
+          firstFrame: [{ source: { type: 'node_output', nodeId: image } }],
+          lastFrame: [{ source: { type: 'media_object', mediaObjectId } }],
+        },
+      },
+    })
+    if (updated.isError) throw new Error(updated.error.message)
+    expect(videoData()).toMatchObject({
+      mediaSlots: { firstFrame: [kept], lastFrame: [{ order: 0, source: { type: 'media_object', mediaObjectId } }] },
+    })
+    expect(ctx.canvas.read(canvasId).edges).toEqual([edge])
+  })
+
+  it('accepts the unchanged first frame together with a new title', async () => {
+    const { ctx, canvasId, call, image, video, edge, kept, videoData } = await connectedVideo('resubmit-first')
+    const updated = await call('canvas_update_node', {
+      nodeId: video,
+      patch: { title: '新标题', mediaSlots: { firstFrame: [{ source: { type: 'node_output', nodeId: image } }] } },
+    })
+    if (updated.isError) throw new Error(updated.error.message)
+    expect(videoData()).toMatchObject({ title: '新标题', mediaSlots: { firstFrame: [kept] } })
+    expect(ctx.canvas.read(canvasId).edges).toEqual([edge])
+  })
+
+  it('orders kept references by the submitted order', async () => {
+    const { call, video, videoData } = await connectedVideo('reference-order')
+    const [first, second] = [newMediaObjectId(), newMediaObjectId()]
+    const updated = await call('canvas_update_node', {
+      nodeId: video,
+      patch: {
+        mediaSlots: {
+          referenceImages: [
+            { order: 1, source: { type: 'media_object', mediaObjectId: second } },
+            { order: 0, source: { type: 'media_object', mediaObjectId: first } },
+          ],
+        },
+      },
+    })
+    if (updated.isError) throw new Error(updated.error.message)
+    expect(videoData()).toMatchObject({
+      mediaSlots: { referenceImages: [{ order: 0, source: { mediaObjectId: first } }, { order: 1, source: { mediaObjectId: second } }] },
+    })
+  })
+})
