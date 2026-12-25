@@ -202,14 +202,19 @@ pnpm --filter @hua/cloud-api db:ops put payment-methods/alipay /绝对路径/cha
 
 预期 `200`，`enabled` 为 `false`。之后该渠道不能下新单（桌面端提示「此支付方式暂不可用」）。已经下的单照常收款、查单和关单。重新开启时照第 4 节第 8 步做，版本号填当前值。
 
-渠道后台的密钥和应用至少再保留 30 分钟。之后运行 `pnpm --filter @hua/cloud-api db:ops status`，在 `Unresolved payments by provider` 表中找到要关闭的渠道（`alipay` 或 `wechat`）。`unresolved` 统计该渠道所有版本中仍在创建（`creating`）或等待付款（`pending`）的支付。**只有该渠道的计数为 0，才能撤掉密钥、关闭应用或更换商户。** 如果计数大于 0，保持 api 和 worker 运行，稍后再查。`Latest payments` 只显示所有渠道合计最近 10 笔，不能用来判断是否可以关停。
+渠道后台的密钥和应用至少再保留 30 分钟。之后运行 `pnpm --filter @hua/cloud-api db:ops status`，核对下面两张表：
+
+1. `Unresolved payments by provider`：找到要关闭的渠道（`alipay` 或 `wechat`）。`unresolved` 统计该渠道所有版本中仍在创建（`creating`）或等待付款（`pending`）的支付，必须为 `0`。同时记下该渠道的 `last_activity_date`（该渠道最近一次支付活动所在的 UTC 日期）。`Latest payments` 只显示所有渠道合计最近 10 笔，不能用来判断是否可以关停。
+2. `Daily reconciliation`：日对账在 UTC 次日 `00:20`（北京时间 `08:20`）之后才向渠道查前一天的交易。找到 `report_date` 等于 `last_activity_date` 的那一行（如果该渠道从来没有支付，`last_activity_date` 为空，不需要等对账），确认 `status` 已为 `clean`（无差异）或 `discrepancy`（有差异已告警），且更早的日期也没有停在 `pending` 的行。
+
+**只有 `unresolved` 为 `0`，且最后一批交易所在 UTC 日期的日对账已完成（`clean` 或 `discrepancy`），才能撤掉密钥、关闭应用或更换商户。** `Daily reconciliation` 里还没有那一天的行、`status` 仍是 `pending` 或 `alert_pending` 时，保持 api、worker 和密钥运行，稍后再查；若 `pending` 持续重试，按该行的 `last_error_code` 处理。也可以直接查库：`SELECT report_date, status, attempts, last_error_code FROM ops.reconciliation_days ORDER BY report_date DESC LIMIT 10;`。
 
 ## 7. 换密钥与出错对照
 
 ### 换密钥
 
-- **换渠道的密钥**（应用密钥、支付宝公钥、商户证书、APIv3 密钥、微信支付公钥，应用 ID 和商户号不变）：先在渠道后台换，紧接着按第 4 节第 8 步用新凭据启用（版本号填当前值）。两步之间下的单会失败，挑没人付款的时候做。旧订单会自动改用新密钥查单和关单，新旧密钥签的通知都接受。
-- **换应用 ID 或商户号**：这是换了收款主体。先按第 6 节关闭，确认该渠道的 `unresolved` 为 0，再用新资料启用。
+- **换渠道的密钥**（应用密钥、支付宝公钥、商户证书、APIv3 密钥、微信支付公钥，应用 ID 和商户号不变）：先在渠道后台换，紧接着按第 4 节第 8 步用新凭据启用（版本号填当前值）。两步之间下的单会失败，挑没人付款的时候做。旧订单和日对账会自动改用新密钥查单和关单，新旧密钥签的通知都接受。
+- **换应用 ID 或商户号**：这是换了收款主体。先按第 6 节关闭并确认满足关停条件，再用新资料启用。
 - **换 `HUA_CLOUD_PAYMENT_KEYS`**：在 `keys` 里**增加**一个新版本（如 `"2"`）并把 `active` 指向它，旧版本保留，重启 api、worker。之后按第 4 节第 8 步重新启用一次渠道（需要凭据文件，版本号填当前值），让配置用新密钥加密。旧版本至少保留到重启前的订单全部完成。
 
 ### 启用渠道报错

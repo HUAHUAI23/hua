@@ -63,6 +63,8 @@ async function deploy(databaseUrl: string) {
     HUA_CLOUD_PAYMENT_KEYS: JSON.stringify({ active: '1', keys: secretKeys }),
     HUA_CLOUD_API_HOST: '127.0.0.1',
     HUA_CLOUD_API_PORT: String(port),
+    HUA_CLOUD_WORKER_HOST: '127.0.0.1',
+    HUA_CLOUD_WORKER_PORT: '0',
     // Sign-in is rate limited by name in Redis, which outlives a test run.
     HUA_CLOUD_TEST_USERNAME: uuidv7() + '@example.com',
     HUA_CLOUD_TEST_PASSWORD: 'correct-password',
@@ -308,6 +310,8 @@ async function flow(provider: Provider, deployment: Deployment, db: CloudDatabas
   const unresolved = async () => {
     const { stdout = '' } = await deployment.command('src/scripts/ops.ts', 'status')
     expect(stdout).not.toContain(toClose.tradeNo)
+    expect(stdout).toContain('last_activity_date')
+    expect(stdout).toContain('Daily reconciliation')
     const summary = stdout.split('Unresolved payments by provider')[1]?.split('Products')[0]
     return summary?.match(new RegExp(provider + '\\s*│\\s*(\\d+)\\s*│'))?.[1]
   }

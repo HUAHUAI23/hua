@@ -46,9 +46,11 @@ async function status(db: CloudDatabase) {
     FROM payments.payment_methods ORDER BY method_key, payment_methods.version DESC`)])
   console.info('Unresolved payments by provider')
   console.table([...await db.execute(sql`
-    SELECT channels.provider, count(p.id)::text AS unresolved
+    SELECT channels.provider,
+           count(p.id) FILTER (WHERE p.status IN ('creating', 'pending'))::text AS unresolved,
+           to_char(max(greatest(p.created_at, p.updated_at, p.paid_at, p.closed_at)) AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS last_activity_date
     FROM (SELECT DISTINCT provider FROM payments.payment_methods) channels
-    LEFT JOIN payments.payments p ON p.provider = channels.provider AND p.status IN ('creating', 'pending')
+    LEFT JOIN payments.payments p ON p.provider = channels.provider
     GROUP BY channels.provider ORDER BY channels.provider`)])
   console.info('Products')
   console.table([...await db.execute(sql`
@@ -72,6 +74,10 @@ async function status(db: CloudDatabase) {
   }
   console.info('Latest payments')
   console.table(rows)
+  console.info('Daily reconciliation')
+  console.table([...await db.execute(sql`
+    SELECT report_date::text, status, attempts, last_error_code
+    FROM ops.reconciliation_days ORDER BY report_date DESC LIMIT 10`)])
 }
 
 const [command, target, file] = process.argv.slice(2)
