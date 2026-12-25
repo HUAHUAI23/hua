@@ -3,6 +3,14 @@ import type { CloudDatabase } from '../db/client.ts'
 import { accounts, authSessions, deviceAuthorizations, devices, passwordCredentials, users } from '../db/schema.ts'
 import type { AuthRepository, NewAuthorization, NewAuthorizedSession } from './repository.ts'
 
+/** Both the account and its owner must be active in the caller's snapshot. */
+export async function isActiveAccount(db: Pick<CloudDatabase, 'select'>, accountId: string) {
+  const [row] = await db.select({ id: accounts.id }).from(accounts)
+    .innerJoin(users, eq(users.id, accounts.ownerUserId))
+    .where(and(eq(accounts.id, accountId), eq(accounts.status, 'active'), eq(users.status, 'active')))
+  return Boolean(row)
+}
+
 function pendingAuthorization(userCode: string, now: Date) {
   return and(
     eq(deviceAuthorizations.userCode, userCode),
