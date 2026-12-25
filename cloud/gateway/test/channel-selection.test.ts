@@ -6,7 +6,7 @@ import type { CloudDatabase } from '../../api/src/db/client.ts'
 import { hasPostgres } from '../../api/test/postgres.ts'
 import { ChannelKeyring } from '../src/channels/keyring.ts'
 import { PlatformChannels } from '../src/channels/platform.ts'
-import { ChannelSelector, type Attempt, type Requirements } from '../src/channels/selection.ts'
+import { ChannelSelector, supports, type Attempt, type Requirements } from '../src/channels/selection.ts'
 import { claimDue, claimFreeProvider, finishWork, rebindSubmission } from '../src/db/leases.ts'
 import { insertCall, insertTask, record, withGateway } from './gateway-db.ts'
 
@@ -79,6 +79,8 @@ postgres('only enabled channels with the protocol and capabilities are used, und
     .toMatchObject([{ status: 'submitting', channel_id: chosen.channelId, submission_id: attempts[0]!.submissionId }])
   expect((await submit({}, { max_output_tokens: 9000 })).result).toEqual({ status: 'unavailable', lease: null })
   expect((await submit()).attempts[0]!.route.upstream).toBe('small')
+  expect(supports({ inputs: ['image', 'video'] }, { inputs: ['image', 'video'] })).toBe(true)
+  expect(supports({ inputs: ['image'] }, { inputs: ['image', 'video'] })).toBe(false)
 }))
 
 postgres('a model weight overrides the channel weight and zero-weight channels only serve as standby', () => withGateway(async db => {
