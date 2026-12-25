@@ -801,3 +801,59 @@ it('rejects node references while the initial draft send is pending and inserts 
     { source: 'canvasNode', ref: `@[夜景镜头](node:${nodeC})`, label: '夜景镜头', clipboardText: `@[夜景镜头](node:${nodeC})` },
   ])
 })
+
+it('renders a single unified icon group for canvas layout controls without duplicate entries', async () => {
+  const runtime = await SlotTestRuntime.create()
+  onTestFinished(() => runtime.dispose())
+  const locale = new LocaleRuntime(runtime.ctx)
+  runtime.ctx.provide('locale', locale)
+  runtime.slots.installLocale(locale)
+  runtime.ctx.effect(() => locale.register('huaCanvas', { en, zh }), 'canvas layout test locale')
+  const canvasId = newCanvasId()
+  const saveView = vi.fn(async () => {})
+  const actions: CanvasPanelInjected = {
+    onNavigate: () => vi.fn(),
+    onReset: () => vi.fn(),
+    saveView,
+    listCanvases: async () => ({ views: [], items: [{ id: canvasId, title: 'Demo', createdAt: 0, updatedAt: 0 }] }),
+    createCanvas: async () => ({ id: canvasId }),
+    ensureMainSession: async () => ({ sessionId: SessionId('s-layout') }),
+    retain: target => runtime.sessions.retain(target, { source: 'huaCanvas' }),
+    openConversation: vi.fn(),
+  }
+  await runtime.root.declare({ main: { kind: 'keyed', scope: 'root' } }, ({ renderSlot }) =>
+    renderSlot('main', {}, { entryKey: 'hua-canvas' }))
+  runtime.slots.register({
+    name: 'main', key: 'hua-canvas', locale: 'huaCanvas',
+    children: { 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
+    inject: (): { actions: CanvasPanelInjected } => ({ actions }),
+  }, CanvasHome)
+  runtime.slots.register({ name: 'hua.canvas.surface' }, () => null)
+  runtime.slots.register({ name: 'hua.canvas.conversation' }, () => <div>Chat</div>)
+  const view = runtime.renderRoot()
+  fireEvent.click(await view.findByText('Demo'))
+
+  const groups = () => view.container.querySelectorAll('[data-layout-controls="true"]')
+  expect(groups()).toHaveLength(1)
+  expect(view.queryByRole('button', { name: /Expand canvas|全屏画布/ })).toBeNull()
+  expect(view.queryByRole('button', { name: /^(Conversation|对话)$/ })).toBeNull()
+
+  const collapseBtn = view.getByRole('button', { name: /Hide conversation|收起对话/ })
+  const floatBtn = view.getByRole('button', { name: /Float|浮动/ })
+  const fullBtn = view.getByRole('button', { name: /Full screen|全屏对话/ })
+  expect(collapseBtn.getAttribute('title')).toBeTruthy()
+  expect(floatBtn.getAttribute('title')).toBeTruthy()
+  expect(fullBtn.getAttribute('title')).toBeTruthy()
+
+  fireEvent.click(floatBtn)
+  expect(saveView).toHaveBeenLastCalledWith(expect.objectContaining({ canvasId, mode: 'floating' }))
+  expect(groups()).toHaveLength(1)
+
+  fireEvent.click(fullBtn)
+  expect(saveView).toHaveBeenLastCalledWith(expect.objectContaining({ canvasId, mode: 'conversation' }))
+  expect(groups()).toHaveLength(1)
+
+  fireEvent.click(view.getByRole('button', { name: /Restore layout|退出全屏/ }))
+  expect(saveView).toHaveBeenLastCalledWith(expect.objectContaining({ canvasId, mode: 'docked' }))
+  expect(groups()).toHaveLength(1)
+})

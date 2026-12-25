@@ -681,6 +681,10 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
   </form> : null
   const widthStyle = conversationWidth === undefined ? undefined : { '--conversation-width': String(conversationWidth) + 'px' } as React.CSSProperties
 
+  const layoutButtons = <LayoutButtons mode={mode} collapsed={collapsed} full={full} save={save} t={t} />
+  const boundPreset = activeSession && actions.sessions ? <BoundPreset key={activeSession.sessionId} id={activeSession.sessionId}
+    sessions={actions.sessions} actions={actions} t={t} /> : null
+
   return <main ref={workspaceRef} className={css.workspace} data-collapsed={collapsed} data-mode={mode} onKeyDown={event => {
     if (event.defaultPrevented || event.nativeEvent.isComposing) return
     if (event.key === 'Escape' && (full || mode === 'canvas')) save('docked')
@@ -696,11 +700,9 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
     {!collapsed ? <>
       <aside className={css.conversation} ref={conversationRef} aria-label={t('conversation')}>
         <header className={css.tools}>
-          {!full && <button onClick={() => { save(mode === 'floating' ? 'docked' : 'floating') }}>{t(mode === 'floating' ? 'dock' : 'float')}</button>}
-          <button aria-pressed={full} onClick={() => { save(full ? 'docked' : 'conversation') }}>{t(full ? 'restore' : 'fullscreen')}</button>
+          {boundPreset}
+          {full ? layoutButtons : null}
         </header>
-        {activeSession && actions.sessions && <BoundPreset key={activeSession.sessionId} id={activeSession.sessionId}
-          sessions={actions.sessions} actions={actions} t={t} />}
         <div className={css.conversationBody}>
           <SessionProvider session={activeSession ?? undefined} empty={empty}>
             {renderSlot('hua.canvas.conversation', {})}
@@ -722,9 +724,7 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
       <header className={css.canvasHeader}>
         <button disabled={sending} onClick={home}>{t('home')}</button>
         <h1>{canvas.title}</h1>
-        <button aria-expanded={!collapsed} onClick={() => { save(collapsed ? 'docked' : 'collapsed') }}>{t(collapsed ? 'expand' : 'collapse')}</button>
-        <button onClick={() => { save(mode === 'canvas' ? 'docked' : 'canvas') }}>{t(mode === 'canvas' ? 'restore' : 'canvasFull')}</button>
-        <button disabled={sending} onClick={actions.openConversation}>{t('conversation')}</button>
+        {!full ? layoutButtons : null}
       </header>
       <div className={css.canvasPlaceholder} aria-label={canvas.title}>{renderSlot('hua.canvas.surface', { canvasId: canvas.id, ...(focus && { focus }) })}</div>
       {restoring && <p role="status">{t('loading')}</p>}
@@ -733,6 +733,66 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
     </section>
     {saveFailed && <Failure t={t} message="saveError" retry={retrySave} />}
   </main>
+}
+
+function LayoutButtons({ mode, collapsed, full, save, t }: {
+  readonly mode: CanvasView['mode']
+  readonly collapsed: boolean
+  readonly full: boolean
+  readonly save: (next: CanvasView['mode']) => void
+  readonly t: Translate
+}) {
+  const collapseLabel = t(collapsed ? 'expand' : 'collapse')
+  const floating = mode === 'floating'
+  const floatLabel = t(floating ? 'dock' : 'float')
+  const fullLabel = t(full ? 'restore' : 'fullscreen')
+  return <div className={css.layoutGroup} role="group" aria-label={t('layoutControls')} data-layout-controls="true">
+    <button
+      type="button"
+      className={css.layoutButton}
+      aria-label={collapseLabel}
+      title={collapseLabel}
+      aria-expanded={!collapsed}
+      data-active={!collapsed ? 'true' : undefined}
+      onClick={() => { save(collapsed ? 'docked' : 'collapsed') }}
+    >
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <rect x="2" y="2.5" width="12" height="11" rx="2" />
+        <path d="M6 2.5v11" />
+      </svg>
+    </button>
+    <button
+      type="button"
+      className={css.layoutButton}
+      aria-label={floatLabel}
+      title={floatLabel}
+      aria-pressed={floating}
+      onClick={() => { save(floating ? 'docked' : 'floating') }}
+    >
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <rect x="2" y="2.5" width="12" height="11" rx="2" />
+        <rect x="4" y="4.5" width="4.5" height="7" rx="1" fill={floating ? 'currentColor' : 'none'} fillOpacity={floating ? 0.25 : 0} />
+      </svg>
+    </button>
+    <button
+      type="button"
+      className={css.layoutButton}
+      aria-label={fullLabel}
+      title={fullLabel}
+      aria-pressed={full}
+      onClick={() => { save(full ? 'docked' : 'conversation') }}
+    >
+      {full ? (
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M6 2.5v3.5H2.5M10 13.5V10h3.5M13.5 6H10V2.5M2.5 10H6v3.5" />
+        </svg>
+      ) : (
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" />
+        </svg>
+      )}
+    </button>
+  </div>
 }
 
 function Failure({ t, retry, message }: { readonly message: CanvasLocaleKey; readonly t: Translate; readonly retry: () => void }) {
