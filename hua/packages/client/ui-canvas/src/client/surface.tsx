@@ -2576,29 +2576,20 @@ export function Surface({
       <strong className={css.breadcrumbCurrent}>{focused.data.title}</strong>
     </div>}
     <div className={css.entry}>
-      <span className={css.saveStatus} data-sync={syncStatus}>{t(syncStatus)}</span>
-      {addition && <button type="button" disabled={disabled} onClick={() => {
+      <span
+        className={css.saveStatus}
+        data-sync={syncStatus}
+        role="status"
+        aria-label={t(syncStatus)}
+        title={t(syncStatus)}
+      >
+        {syncStatus === 'synced' ? null : <span className={css.saveStatusText}>{t(syncStatus)}</span>}
+      </span>
+      {addition && <button type="button" className={css.entryButton} disabled={disabled} onClick={() => {
         void edit({ op: 'undo_add_image', seq: addition.seq })
       }}>{t('undoImage')}</button>}
-      {preview ? <>
-        <strong>{t('preview')}</strong>
-        <button type="button" disabled={disabled} onClick={() => { createImage() }}>{t('image')}</button>
-        <button type="button" onClick={() => { setPreview(false) }}>{t('close')}</button>
-      </> : <>
-        <button type="button" ref={addButton} aria-haspopup="menu" aria-expanded={Boolean(addMenu)}
-          disabled={disabled || !ready} onClick={openAddMenu}>{t('newNode')}</button>
-        <button type="button" disabled={disabled || !ready} onClick={() => {
-          setPreview(true)
-          const image = graph?.nodes.find(node => node.selected && node.data.nodeType === 'image_generation')
-            ?? graph?.nodes.find(node => node.data.nodeType === 'image_generation')
-          if (!image) createImage()
-          else {
-            setGraph(current => current && {
-              ...current, nodes: current.nodes.map(node => ({ ...node, selected: node.id === image.id })),
-            })
-          }
-        }}>{t('preview')}</button>
-      </>}
+      <button type="button" className={css.entryButton} ref={addButton} aria-haspopup="menu" aria-expanded={Boolean(addMenu)}
+        disabled={disabled || !ready} onClick={openAddMenu}>{t('newNode')}</button>
     </div>
     {offline ? <div className={css.notice} role="alert">{t('offline')} <button onClick={() => { reconnect.current() }}>{t('retry')}</button></div>
       : runStateSync === 'failed' ? <div className={css.notice} role="alert" data-testid="run-state-sync-error">{t('runStateSyncFailed')} <button type="button" data-testid="run-state-sync-retry" onClick={handleRetryRunStateSync}>{t('retrySync')}</button></div>

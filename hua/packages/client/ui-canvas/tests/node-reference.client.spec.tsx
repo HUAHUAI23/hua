@@ -322,9 +322,11 @@ it('opens the image menu, restores focus on Escape and submits a canvas edit fro
   fireEvent.click(button)
   await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: /^image/ })) })
   expect(edit).toHaveBeenCalledWith(canvasId, expect.objectContaining({ op: 'add_image', title: 'image' }))
-  await act(async () => { fireEvent.click(screen.getByText('Node preview')) })
-  expect(edit).toHaveBeenCalledTimes(2)
+  expect(screen.queryByText('Node preview')).toBeNull()
   expect(run).not.toHaveBeenCalled()
+  const syncBadge = screen.getByRole('status', { name: 'synced' })
+  expect(syncBadge.getAttribute('data-sync')).toBe('synced')
+  expect(syncBadge.textContent).toBe('')
 })
 
 it('opens the same add menu from the toolbar, a pane right-click and a pane double-click', async () => {
