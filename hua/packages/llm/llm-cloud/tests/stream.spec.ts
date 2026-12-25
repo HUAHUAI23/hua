@@ -1,6 +1,6 @@
 import LlmRuntime, { type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { Context } from '@deepseek-ai/cordis'
-import { AccountError, CloudHttpError, createFakeCloudAccess } from '@hua/account'
+import { AccountError, CloudHttpError, createFakeCloudAccess, type CloudOperation } from '@hua/account'
 import { FakeConnectionsService, type CloudCatalogSource } from '@hua/connections'
 import type { CloudBillingChangedEvent } from '@hua/entitlement'
 import { expect, it, onTestFinished, vi } from 'vitest'
@@ -111,7 +111,7 @@ it.each<{ label: string; respond: () => Response; code: string }>([
   { label: 'a gateway refusal', respond: () => Response.json({ code: 'HUA_GW_INSUFFICIENT_CREDITS', retryable: false }, { status: 402 }), code: 'HUA_GW_INSUFFICIENT_CREDITS' },
   { label: 'a full gateway', respond: () => Response.json({ code: 'HUA_GW_ADMISSION_UNAVAILABLE', retryable: true }, { status: 503 }), code: 'HUA_GW_ADMISSION_UNAVAILABLE' },
 ])('reports $label as $code and sends the paid request once', async ({ respond, code }) => {
-  const send = vi.fn(async () => respond())
+  const send = vi.fn(async (_operation: CloudOperation) => respond())
   const account = createFakeCloudAccess(send)
   account.bind(identity)
   const connections = new FakeConnectionsService()
@@ -121,9 +121,11 @@ it.each<{ label: string; respond: () => Response; code: string }>([
   onTestFinished(async () => { await ctx.fiber.dispose() })
   await ctx.plugin(LlmRuntime)
   const adapter = new CloudLlmAdapter({ account, connections })
+  onTestFinished(() => adapter.dispose())
   ctx.llm.registerAdapter([HUA_CLOUD_LLM_PROVIDER], adapter)
   expect((await collect(ctx.llm.stream(ask))).at(-1)).toMatchObject({ reason: { kind: 'error', failure: { code } } })
-  expect(send).toHaveBeenCalledOnce()
+  // 结果未知时另有免费的查账请求。
+  expect(send.mock.calls.filter(([operation]) => operation.name === 'streamChat')).toHaveLength(1)
   // 原键保留在内存中，结果未知时可按键查账。
   expect(adapter.latestCallKey()).not.toBeNull()
 })

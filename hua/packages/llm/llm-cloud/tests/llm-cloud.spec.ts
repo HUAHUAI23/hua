@@ -353,6 +353,7 @@ describe('@hua/llm-cloud contract and FakeCloudChatGateway', () => {
     const { account, connections, gateway, adapter } = createFakeCloudLlmSetup({
       onBillingChanged: event => { billingEvents.push(event) },
     })
+    onTestFinished(() => adapter.dispose())
     const bindingA = account.bind({ userId: 'user-a', accountId: 'account-a', environment: 'https://api.hua.example.test' })
     const signal = new AbortController().signal
 

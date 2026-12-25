@@ -41,7 +41,9 @@ async function host() {
       async *watch() {},
     },
   })
-  ctx.llm.registerAdapter([HUA_CLOUD_LLM_PROVIDER], new CloudLlmAdapter({ account, connections: ctx.connections }))
+  const cloud = new CloudLlmAdapter({ account, connections: ctx.connections })
+  onTestFinished(() => cloud.dispose())
+  ctx.llm.registerAdapter([HUA_CLOUD_LLM_PROVIDER], cloud)
 
   const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => (
     Response.json({ error: { message: 'invalid key' } }, { status: 401 })
