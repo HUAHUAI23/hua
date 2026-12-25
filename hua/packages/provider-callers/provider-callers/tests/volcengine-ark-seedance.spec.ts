@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { ConnectionIdSchema, MediaObjectIdSchema } from '@hua/contracts'
 import { GenerationError, HuaGenerationService } from '@hua/generation'
-import { VOLCENGINE_SEEDANCE_SPECS, volcengineSeedance20Spec } from '@hua/model-catalog'
-import { VolcengineArkSeedanceCaller, type ProviderCallContext, type ProviderTask } from '../src/index.ts'
+import { VOLCENGINE_SEEDANCE_SPECS, volcengineSeedance15ProSpec, volcengineSeedance20FastSpec, volcengineSeedance20MiniSpec, volcengineSeedance20Spec, volcengineSeedance25FlashSpec, volcengineSeedance25Spec } from '@hua/model-catalog'
+import { ProviderCallerError, VOLCENGINE_SEEDANCE_KEYS, VolcengineArkSeedanceCaller, type ProviderCallContext, type ProviderTask } from '../src/index.ts'
 import { baseUrl, cancellation, cancelled, collection, frameRequest, id, item, moderationFlow, queued, rejected, running, succeeded, successFlow } from './fixtures/volcengine-ark-seedance.ts'
 
 const model = volcengineSeedance20Spec.key
@@ -185,5 +185,93 @@ describe('Seedance HTTP replay', () => {
     }, context)).rejects.toMatchObject({ code: 'HUA_GEN_UNSUPPORTED' })
     await expect(caller.start(task, { ...context, signal: AbortSignal.abort() })).rejects.toMatchObject({ name: 'AbortError' })
     expect(requests).toHaveLength(0)
+  })
+
+  it('validates duration, resolution, parameters and media constraints like start without resolving media or sending', async () => {
+    expect(VOLCENGINE_SEEDANCE_KEYS).toEqual(VOLCENGINE_SEEDANCE_SPECS.map(spec => spec.key))
+    const { context, requests } = replay()
+    const cases: [VolcengineArkSeedanceCaller, ProviderTask][] = [
+      [new VolcengineArkSeedanceCaller(model), { ...task, mode: 'sync' }],
+      [new VolcengineArkSeedanceCaller(model), { ...task, config: { params: { prompt: ' ' } } }],
+      [new VolcengineArkSeedanceCaller(model), { ...task, config: { params: { prompt: 'ok', durationSeconds: 3 } } }],
+      [new VolcengineArkSeedanceCaller(model), { ...task, config: { params: { prompt: 'ok', durationSeconds: 16 } } }],
+      [new VolcengineArkSeedanceCaller(model), { ...task, config: { params: { prompt: 'ok', resolution: '4K' } } }],
+      [new VolcengineArkSeedanceCaller(model), { ...task, config: { params: { prompt: 'ok', priceTier: 'cheap' } } }],
+      [new VolcengineArkSeedanceCaller(volcengineSeedance15ProSpec.key), { ...task, model: volcengineSeedance15ProSpec.key, config: { params: { prompt: 'ok', durationSeconds: 13 } } }],
+      [new VolcengineArkSeedanceCaller(volcengineSeedance20FastSpec.key), { ...task, model: volcengineSeedance20FastSpec.key, config: { params: { prompt: 'ok', resolution: '1080p' } } }],
+      [new VolcengineArkSeedanceCaller(volcengineSeedance20MiniSpec.key), { ...task, model: volcengineSeedance20MiniSpec.key, config: { params: { prompt: 'ok', resolution: '1080p' } } }],
+      [new VolcengineArkSeedanceCaller(volcengineSeedance20MiniSpec.key), {
+        ...task, model: volcengineSeedance20MiniSpec.key,
+        config: { params: { prompt: 'ok', ratio: '16:9' } },
+        media: [{ mediaObjectId: 'img-1', kind: 'image', role: 'first_frame' }],
+      }],
+      [new VolcengineArkSeedanceCaller(volcengineSeedance20MiniSpec.key), {
+        ...task, model: volcengineSeedance20MiniSpec.key,
+        media: [{ mediaObjectId: 'aud-1', kind: 'audio', role: 'reference' }],
+      }],
+      [new VolcengineArkSeedanceCaller(volcengineSeedance25Spec.key), {
+        ...task, model: volcengineSeedance25Spec.key,
+        config: { params: { prompt: 'ok', durationSeconds: 31 } },
+      }],
+      [new VolcengineArkSeedanceCaller(volcengineSeedance25Spec.key), {
+        ...task, model: volcengineSeedance25Spec.key,
+        config: { params: { prompt: 'ok', omniReferenceTaskType: 'edit', ratio: 'adaptive', durationSeconds: 5 } },
+        media: [{ mediaObjectId: 'vid-1', kind: 'video', role: 'reference', metadata: { durationSeconds: 5 } }],
+      }],
+      [new VolcengineArkSeedanceCaller(volcengineSeedance25FlashSpec.key), {
+        ...task, model: volcengineSeedance25FlashSpec.key,
+        config: { params: { prompt: 'ok', resolution: '1080p' } },
+      }],
+    ]
+    for (const [candidate, invalidTask] of cases) {
+      const failure = await candidate.start(invalidTask, {
+        ...context,
+        resolveMedia: () => { throw new Error('Unexpected media read') },
+      }).catch((error: unknown) => error)
+      expect(failure).toBeInstanceOf(ProviderCallerError)
+      expect(() => { candidate.validate(invalidTask) }).toThrow(failure instanceof Error ? failure : undefined)
+    }
+    const valid25: ProviderTask = {
+      ...task, model: volcengineSeedance25Spec.key,
+      config: { params: { prompt: 'ok', durationSeconds: -1, resolution: '1080p', ratio: 'adaptive', omniReferenceTaskType: 'edit' } },
+      media: [{ mediaObjectId: 'vid-1', kind: 'video', role: 'reference', metadata: { durationSeconds: 6 } }],
+    }
+    expect(() => { new VolcengineArkSeedanceCaller(volcengineSeedance25Spec.key).validate(valid25) }).not.toThrow()
+    expect(requests).toHaveLength(0)
+  })
+
+  it('supports channel model aliases, per-call resolveMedia and status metadata on HTTP failures', async () => {
+    const aliased = new VolcengineArkSeedanceCaller(model, { upstreamModel: 'ep-seedance-cloud' })
+    const { context, requests } = replay({ id })
+    await expect(aliased.start({
+      ...task,
+      config: { params: { prompt: '海岸灯塔', durationSeconds: 5, resolution: '720p', ratio: 'adaptive' } },
+      media: [{ mediaObjectId: 'frame-1', kind: 'image', role: 'first_frame' }],
+    }, {
+      ...context,
+      baseUrl: 'https://ark.example.test',
+      resolveMedia: () => 'data:image/png;base64,AAAA',
+    })).resolves.toEqual({ status: 'running', providerTaskId: id })
+    expect(requests[0]?.url).toBe('https://ark.example.test/api/v3/contents/generations/tasks')
+    expect(await requests[0]?.json()).toMatchObject({
+      model: 'ep-seedance-cloud',
+      duration: 5,
+      resolution: '720p',
+      content: [
+        { type: 'text', text: '海岸灯塔' },
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' }, role: 'first_frame' },
+      ],
+    })
+
+    const rateLimited = replay(new Response(JSON.stringify({ error: { code: 'RateLimitExceeded' } }), {
+      status: 429, headers: { 'Retry-After': '12' },
+    }))
+    await expect(aliased.start(task, rateLimited.context)).rejects.toMatchObject({
+      code: 'HUA_GEN_PROVIDER_RETRYABLE',
+      statusCode: 429,
+      providerCode: 'RateLimitExceeded',
+      retryAfterMs: 12_000,
+    })
+    expect(() => new VolcengineArkSeedanceCaller(model, { upstreamModel: 'bad alias' })).toThrow(ProviderCallerError)
   })
 })

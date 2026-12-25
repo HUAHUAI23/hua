@@ -168,19 +168,36 @@ export function arkFailureCode(code: unknown) {
 }
 
 /**
+ * Extract the safe failure category and sanitized upstream error code from a failed Ark response.
+ * @param response - Non-2xx Ark HTTP response.
+ * @param signal - Optional request cancellation signal.
+ * @returns Normalized permanent failure category and optional identifier-shaped upstream code.
+ */
+export async function readArkFailure(
+  response: Response,
+  signal?: AbortSignal,
+): Promise<{ readonly code: ReturnType<typeof arkFailureCode>; readonly providerCode?: string }> {
+  try {
+    const body = await readBoundedText(response, MAX_ARK_ERROR_BYTES, true, signal)
+    const error = extractErrorEnvelope(parseJsonObject(body), false)
+    const providerCode = sanitizeProviderCode(error?.code ?? error?.type)
+    return {
+      code: arkFailureCode(providerCode),
+      ...(providerCode === undefined ? {} : { providerCode }),
+    }
+  } catch (error) {
+    assertNotCancelled(signal, error)
+    return { code: 'HUA_GEN_PROVIDER_FAILED' }
+  }
+}
+
+/**
  * @param response - Permanent Ark HTTP failure.
  * @param signal - Request cancellation signal.
  * @returns Only the safe category, even when the error body is unreadable.
  */
 export async function readArkFailureCode(response: Response, signal?: AbortSignal) {
-  try {
-    const body = await readBoundedText(response, MAX_ARK_ERROR_BYTES, true, signal)
-    const error = extractErrorEnvelope(parseJsonObject(body), false)
-    return arkFailureCode(error?.code ?? error?.type)
-  } catch (error) {
-    assertNotCancelled(signal, error)
-    return 'HUA_GEN_PROVIDER_FAILED'
-  }
+  return (await readArkFailure(response, signal)).code
 }
 
 function isRetryableHttpStatus(status: number): boolean {

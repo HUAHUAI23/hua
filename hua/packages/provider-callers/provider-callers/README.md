@@ -5,4 +5,5 @@
 - 核心契约：`ApiFormat`、`HttpTransport`、`ProviderCallContext`（支持固化的 `cloudAccountId` 与 `cloudEnvironment`）、`ProviderTask`、`ProviderStart`、`ProviderPoll`（含 `cancelled` 终态、`cancelPending` 与 `reconciling` 标记，不把已取消当作生成失败）、`ProviderOutput`（含 `slot` 与 `sha256` 校验摘要）、`ModelCaller`。
 - 错误归一：`ProviderCallerError` 将配置校验、连接缺失、不支持参数、4xx 永久错误、408/429/5xx 可重试错误统一归一为 `HUA_GEN_*`，取消传播标准 `AbortError`，不泄漏密钥或上游原文。
 - 火山 Ark Seedream 图片 caller：`createVolcengineArkSeedreamProCaller`（`doubao-seedream-5-0-pro-260628`）、`createVolcengineArkSeedream55Caller`（`doubao-seedream-5-5-261028`）与 `createVolcengineArkSeedreamCallers`，覆盖文生图、图生图、透明背景编辑与图层拆分。`validate` 不解析媒体、不发请求，只报告 `start` 会拒绝的任务，云端网关在冻结额度前调用。包内不含认证凭据读取与重试调度策略。
+- 火山 Ark Seedance 视频 caller：`VolcengineArkSeedanceCaller` 与 `VOLCENGINE_SEEDANCE_KEYS`（1.5 Pro、2.0、2.0 Fast、2.0 mini、2.5、2.5 Flash），支持 `validate` 提交前同步校验时长、分辨率与媒体槽位约束，支持通过 `upstreamModel` 映射渠道模型别名，并在上游失败异常中附带 `statusCode`、`providerCode` 与 `retryAfterMs`。
 - Ark 的图片返回、视频提交与轮询都用结构化错误码区分内容拒绝（`HUA_GEN_CONTENT_REJECTED`）和真人素材拒绝（`HUA_GEN_REAL_PERSON_REJECTED`）。任务和画布仅接收稳定类别。普通失败仍允许在节点上重试。
