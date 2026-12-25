@@ -4,7 +4,7 @@ import { GatewayClientDisconnectedError, GatewayHttpError } from '../admission/e
 import type { AdmittedChatInput, ChatRequest } from '../app.ts'
 import { hasImages } from '../billing/limits.ts'
 import type { GatewayReservations } from '../billing/reserve.ts'
-import type { Closing, GatewaySettlements } from '../billing/settle.ts'
+import type { GatewaySettlements } from '../billing/settle.ts'
 import type { Attempt, ChannelSelector, Requirements } from '../channels/selection.ts'
 import type { CallRef } from '../contracts/cloud-api.ts'
 import type { ErrorCode, gatewaySchemas } from '../contracts/http.ts'
@@ -12,6 +12,7 @@ import {
   beginReconciliation, beginStreaming, releaseProvider, renewLease, reschedule, type WorkLease,
 } from '../db/leases.ts'
 import { OPENAI_CHAT_FORMAT, openChat, type ChatTransport, type UpstreamChunk, type UpstreamUsage } from './openai.ts'
+import { meterChat, type ChatUsage } from './usage.ts'
 
 /** Frames buffered for a slow client before the provider is no longer read. */
 const CLIENT_BUFFER = 16
@@ -32,14 +33,9 @@ export type StreamLimits = {
 export interface ChatStreamServices {
   readonly db: CloudDatabase
   readonly reservations: Pick<GatewayReservations, 'acceptChat'>
-  readonly settlements: Pick<GatewaySettlements, 'release' | 'releaseUnsent'>
+  readonly settlements: Pick<GatewaySettlements, 'settle' | 'release' | 'releaseUnsent'>
   readonly selector: Pick<ChannelSelector, 'submit'>
   readonly transport: ChatTransport
-  /**
-   * Charge the usage the provider reported with or after its finish reason. `interrupted` means the client left first.
-   * The client sees success only after `closed`.
-   */
-  readonly settle: (lease: WorkLease, to: 'succeeded' | 'interrupted', usage: UpstreamUsage) => Promise<Closing>
   readonly limits: StreamLimits
 }
 
@@ -223,10 +219,12 @@ export class ChatStreams {
   async #forward(ref: CallRef, model: string, { chunks, first, watch }: Upstream, client: ClientStream, lease: WorkLease) {
     const base = { id: ref.id, object: 'chat.completion.chunk' as const, created: Math.floor(Date.now() / 1000), model }
     let finished = false
+    let produced = false
     let usage: UpstreamUsage | undefined
     try {
       for (let chunk: UpstreamChunk | void = first; chunk;) {
         finished ||= chunk.choices.some(choice => choice.finish_reason !== null)
+        produced ||= chunk.choices.some(({ delta }) => delta.content || delta.tool_calls?.length)
         // Some providers send running totals. Only the total of a finished answer can be charged.
         if (finished && chunk.usage) usage = chunk.usage
         if (chunk.choices.length) client.write({ ...base, choices: chunk.choices })
@@ -239,25 +237,35 @@ export class ChatStreams {
       // Usage that already arrived is still final. Without it the call is reconciled below.
       void broken
     }
-    if (usage && await this.#close(lease, client.gone ? 'interrupted' : 'succeeded', usage)) {
+    const metered = usage && meterChat(usage, produced)
+    if (usage && metered && await this.#close(lease, client.gone ? 'interrupted' : 'succeeded', metered)) {
       const { prompt_tokens, completion_tokens } = usage
       client.write({ ...base, choices: [],
         usage: { prompt_tokens, completion_tokens, total_tokens: prompt_tokens + completion_tokens } })
       client.write('[DONE]')
       return
     }
-    if (!usage) await this.#reconcile(lease, 'streaming')
+    // Does nothing when the call is already closed or in reconciliation.
+    await this.#reconcile(lease, 'streaming')
     client.write({ code: 'HUA_GW_OUTCOME_UNKNOWN', retryable: false, call_id: ref.id })
   }
 
-  /** True only when the charge is committed. */
-  async #close(lease: WorkLease, to: 'succeeded' | 'interrupted', usage: UpstreamUsage) {
+  /** True only when the charge is committed. The client sees success only after that. */
+  async #close(lease: WorkLease, to: 'succeeded' | 'interrupted', usage: ChatUsage) {
+    const { db, settlements } = this.services
+    const close = () => to === 'interrupted' && !usage.input_tokens && !usage.output_tokens
+      ? settlements.release(lease, { from: 'streaming', to })
+      : settlements.settle(lease, { from: 'streaming', to }, usage)
     try {
-      const { outcome } = await this.services.settle(lease, to, usage)
-      if (outcome === 'reconciling') await reschedule(this.services.db, lease, new Date())
+      // The provider never repeats its usage. The commit may have happened, and then the second call reads its receipt.
+      const { outcome } = await close().catch((uncertain: unknown) => {
+        void uncertain
+        return close()
+      })
+      if (outcome === 'reconciling') await reschedule(db, lease, new Date())
       return outcome === 'closed'
     } catch (uncertain) {
-      // The commit may have happened. Recovery reads the record after the lease expires.
+      // The caller starts reconciliation. Without the database, recovery takes over once the lease expires.
       void uncertain
       return false
     }
