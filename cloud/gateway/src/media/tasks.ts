@@ -1,17 +1,32 @@
-import type { HttpTransport, ProviderOutput, ProviderStart } from '@hua/provider-callers'
+/**
+ * Media task submission, polling, cancellation, lease renewal, and crash-takeover recovery.
+ * Pinned channel credentials are opened only while holding a live work lease; stale lease holders
+ * abort in-flight work and cannot overwrite state or billing.
+ */
+import type { HttpTransport, ProviderOutput, ProviderPoll, ProviderStart } from '@hua/provider-callers'
+import { sql } from 'drizzle-orm'
 import type { CloudDatabase } from '../../../api/src/db/client.ts'
 import { GatewayHttpError } from '../admission/errors.ts'
 import type { AdmittedMediaTaskInput, GatewayHandlers, MediaTaskRequest } from '../app.ts'
 import type { GatewayReservations } from '../billing/reserve.ts'
 import type { GatewaySettlements } from '../billing/settle.ts'
+import type { PlatformChannels } from '../channels/platform.ts'
 import type { Attempt, ChannelSelector, Requirements } from '../channels/selection.ts'
 import type { GatewayCloudApi } from '../contracts/cloud-api.ts'
 import type { MediaTask } from '../contracts/http.ts'
 import {
-  recordMediaReceipt, releaseProvider, renewLease, type WorkLease,
+  beginMediaTransfer,
+  beginReconciliation,
+  recordMediaReceipt,
+  releaseProvider,
+  renewLease,
+  rescheduleMedia,
+  type Completion,
+  type WorkLease,
 } from '../db/leases.ts'
 import type { GatewayMediaInputs, VerifiedInput } from './inputs.ts'
-import { findMediaTaskByKey } from './lookup.ts'
+import { findMediaTaskById, findMediaTaskByKey } from './lookup.ts'
+import type { MediaPollerTarget, MediaTaskPoller, PinnedMediaAttempt } from './poller.ts'
 
 /** Validated media generation plan ready for reservation pricing and single-channel dispatch. */
 export interface MediaSubmission {
@@ -190,5 +205,462 @@ export class GatewayMediaTasks {
 
   private async reconcile(lease: WorkLease, id: string | null = null) {
     await this.saveReceipt(lease, { status: 'reconciling', id })
+  }
+}
+
+const DEFAULT_MAX_POLL_MS = 300_000
+
+type ActiveStatus = Exclude<MediaTask['status'], 'succeeded' | 'failed' | 'cancelled'>
+
+type TaskRow = {
+  id: string
+  kind: 'image' | 'video'
+  model_key: string
+  status: MediaTask['status']
+  channel_id: string | null
+  channel_revision: string | null
+  submission_id: string | null
+  provider_task_id: string | null
+  stored_outputs: number
+  cancel_requested: boolean
+  live: boolean
+}
+
+type ChannelOutcome =
+  | { readonly action: 'lease_lost' }
+  | { readonly action: 'missing_poller' }
+  | { readonly action: 'cancelled' }
+  | { readonly action: 'retry_poll'; readonly retryAfterMs?: number }
+  | { readonly action: 'reconcile'; readonly retryAfterMs?: number }
+  | { readonly action: 'polled'; readonly poll: ProviderPoll }
+
+/** Dependencies required to read, cancel, and advance gateway media tasks. */
+export interface MediaPollServices {
+  readonly db: CloudDatabase
+  readonly ledger: Pick<GatewayCloudApi<never>, 'lookup'>
+  readonly channels: Pick<PlatformChannels, 'withCredential'>
+  readonly settlements: Pick<GatewaySettlements, 'release' | 'releaseUnsent'>
+  readonly resolvePoller: (target: MediaPollerTarget) => MediaTaskPoller | undefined
+  readonly transport: HttpTransport
+  /** Work lease term in milliseconds, renewed every one-third term while active. */
+  readonly leaseMs: number
+  /** Per-request upstream HTTP timeout in milliseconds for `cancel` and `poll`. */
+  readonly timeoutMs: number
+  /** Minimum delay in milliseconds before the next scheduled poll. */
+  readonly pollMs: number
+  /** Maximum delay in milliseconds capping provider-requested or reconciliation waits. */
+  readonly maxPollMs?: number
+  readonly now?: () => number
+  /** Transfer verified deliverables under the live lease before settling. */
+  readonly transfer: (
+    lease: WorkLease,
+    outputs: readonly ProviderOutput[],
+    usage?: Readonly<Record<string, number>>,
+    signal?: AbortSignal,
+  ) => Promise<void>
+  readonly delivered: (id: string) => Promise<MediaTask['outputs']>
+}
+
+function isTerminal(status: MediaTask['status']): status is 'succeeded' | 'failed' | 'cancelled' {
+  return status === 'succeeded' || status === 'failed' || status === 'cancelled'
+}
+
+function safeRetryAfterMs(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.ceil(value) : undefined
+}
+
+function classifyPollError(error: unknown): { retryable: boolean; retryAfterMs?: number } {
+  const fields: { name?: unknown; code?: unknown; statusCode?: unknown; retryAfterMs?: unknown } =
+    typeof error === 'object' && error !== null ? error : {}
+  const retryAfterMs = safeRetryAfterMs(fields.retryAfterMs)
+  const status = typeof fields.statusCode === 'number' ? fields.statusCode : undefined
+  const retryable = fields.code === 'HUA_GEN_PROVIDER_RETRYABLE'
+    || fields.name === 'TimeoutError'
+    || status === 408
+    || status === 429
+    || (status !== undefined && status >= 500)
+  return { retryable, ...(retryAfterMs !== undefined && { retryAfterMs }) }
+}
+
+/** Coordinates desktop status reads, cancellation requests, and worker-driven polling on pinned channels. */
+export class GatewayMediaPoller {
+  readonly #running = new Set<Promise<void>>()
+  readonly #maxPollMs: number
+  readonly #now: () => number
+
+  constructor(private readonly services: MediaPollServices) {
+    const maxPollMs = services.maxPollMs ?? Math.max(services.pollMs, DEFAULT_MAX_POLL_MS)
+    for (const ms of [services.leaseMs, services.timeoutMs, services.pollMs, maxPollMs]) {
+      if (!Number.isSafeInteger(ms) || ms <= 0) {
+        throw new RangeError('Expected a positive safe integer duration in milliseconds')
+      }
+    }
+    if (maxPollMs < services.pollMs) {
+      throw new RangeError('maxPollMs must be greater than or equal to pollMs')
+    }
+    this.#maxPollMs = maxPollMs
+    this.#now = services.now ?? (() => Date.now())
+  }
+
+  /** Read an accepted task snapshot by its original account and `client_task_id`. */
+  readonly findMediaTaskByKey: GatewayHandlers['findMediaTaskByKey'] = (accountId, key) => {
+    const { db, ledger, delivered } = this.services
+    return findMediaTaskByKey(db, ledger, accountId, key, delivered)
+  }
+
+  /** Read an accepted task snapshot by its gateway task ID. */
+  readonly findMediaTaskById: GatewayHandlers['findMediaTaskById'] = (id, accountId) => {
+    const { db, ledger, delivered } = this.services
+    return findMediaTaskById(db, ledger, id, delivered, accountId)
+  }
+
+  /**
+   * Record cancellation intent once, immediately closing an unclaimed `held` task and otherwise
+   * waking the worker to confirm cancellation on the pinned channel.
+   */
+  readonly cancelMediaTask: GatewayHandlers['cancelMediaTask'] = async (record, client) => {
+    if (isTerminal(record.snapshot.status)) {
+      return { status: 200, snapshot: record.snapshot }
+    }
+    const { db, ledger, settlements, delivered } = this.services
+    const { id } = record.snapshot
+    await db.execute(sql`
+      UPDATE gateway.gateway_tasks
+      SET cancel_requested_at = clock_timestamp(),
+          next_check_at = least(coalesce(next_check_at, clock_timestamp()), clock_timestamp()),
+          updated_at = clock_timestamp()
+      WHERE id = ${id} AND account_id = ${client.accountId}
+        AND cancel_requested_at IS NULL
+        AND status NOT IN ('succeeded', 'failed', 'cancelled')`)
+    await settlements.releaseUnsent({ kind: 'media', id }, { to: 'cancelled' })
+    const fresh = await findMediaTaskById(db, ledger, id, delivered, client.accountId)
+    if (!fresh) throw new Error('The accepted media task disappeared')
+    return {
+      status: isTerminal(fresh.snapshot.status) ? 200 : 202,
+      snapshot: fresh.snapshot,
+    }
+  }
+
+  /** Resolves once all in-flight `advance` executions settle. */
+  async settled(): Promise<void> {
+    while (this.#running.size > 0) await Promise.allSettled(this.#running)
+  }
+
+  /**
+   * Drive one worker-claimed media task lease through cancellation, polling, transfer handoff, or recovery.
+   * Duplicate deliveries and stale lease versions return without modifying state or billing.
+   * @param id - Gateway media task UUIDv7.
+   * @param leaseVersion - Monotonic `lease_version` granted when the worker claimed the due task.
+   */
+  advance(id: string, leaseVersion: bigint): Promise<void> {
+    const work = this.#advance(id, leaseVersion)
+    this.#running.add(work)
+    const cleanup = () => { this.#running.delete(work) }
+    work.then(cleanup, cleanup)
+    return work
+  }
+
+  #nextCheck(retryAfterMs?: number): Date {
+    const requested = safeRetryAfterMs(retryAfterMs) ?? 0
+    const delayMs = Math.min(this.#maxPollMs, Math.max(this.services.pollMs, requested))
+    return new Date(this.#now() + delayMs)
+  }
+
+  async #callWithTimeout<T>(leaseSignal: AbortSignal, call: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const timeoutController = new AbortController()
+    const timer = setTimeout(
+      () => timeoutController.abort(new DOMException('Media provider request timed out', 'TimeoutError')),
+      this.services.timeoutMs,
+    )
+    const signal = AbortSignal.any([leaseSignal, timeoutController.signal])
+    try {
+      return await call(signal)
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  async #advance(id: string, leaseVersion: bigint): Promise<void> {
+    const { db, settlements, transfer } = this.services
+    const lease: WorkLease = { kind: 'media', id, version: leaseVersion }
+    const [row] = await db.execute<TaskRow>(sql`
+      SELECT id, kind, model_key, status, channel_id, channel_revision::text AS channel_revision,
+             submission_id, provider_task_id, coalesce(cardinality(output_object_keys), 0)::int AS stored_outputs,
+             cancel_requested_at IS NOT NULL AS cancel_requested,
+             lease_version = ${leaseVersion} AND lease_until > clock_timestamp() AS live
+      FROM gateway.gateway_tasks
+      WHERE id = ${id}`)
+    if (!row || !row.live || isTerminal(row.status)) return
+    const currentStatus: ActiveStatus = row.status
+
+    if (currentStatus === 'held') {
+      const end = row.cancel_requested
+        ? { from: 'held', to: 'cancelled' } as const
+        : { from: 'held', to: 'failed', errorCode: 'HUA_GW_DELIVERY_FAILED' } as const
+      const closed = await settlements.release(lease, end)
+      if (closed.outcome === 'reconciling') {
+        await rescheduleMedia(db, lease, this.#nextCheck(), row.cancel_requested)
+      }
+      return
+    }
+
+    if (currentStatus === 'submitting' && (!row.provider_task_id || !row.channel_id)) {
+      if (await beginReconciliation(db, lease, 'submitting')) {
+        await rescheduleMedia(db, lease, this.#nextCheck(this.#maxPollMs), row.cancel_requested)
+      }
+      return
+    }
+
+    if (currentStatus === 'transferring' && !row.provider_task_id) {
+      if (row.stored_outputs > 0) {
+        await this.#runTransferOnly(lease)
+        return
+      }
+      // Synchronous response was lost before outputs were persisted and no provider task ID exists to re-fetch.
+      const closed = await settlements.release(lease, {
+        from: 'transferring',
+        to: 'failed',
+        errorCode: 'HUA_GW_DELIVERY_FAILED',
+      })
+      if (closed.outcome === 'reconciling') {
+        await rescheduleMedia(db, lease, this.#nextCheck(), true)
+      }
+      return
+    }
+
+    if (!row.provider_task_id || !row.channel_id) {
+      await rescheduleMedia(db, lease, this.#nextCheck(this.#maxPollMs), row.cancel_requested)
+      return
+    }
+
+    await this.#pollPinnedChannel(lease, row, currentStatus, row.provider_task_id, transfer)
+  }
+
+  async #runTransferOnly(lease: WorkLease): Promise<void> {
+    const { db, leaseMs, transfer } = this.services
+    let leaseLost = false
+    const leaseController = new AbortController()
+    const renewal = setInterval(() => {
+      renewLease(db, lease, leaseMs).then(owned => {
+        if (!owned) {
+          leaseLost = true
+          leaseController.abort(new Error('The media task lease was taken over'))
+        }
+      }, (unavailable: unknown) => {
+        void unavailable
+      })
+    }, Math.max(10, Math.floor(leaseMs / 3)))
+    try {
+      await transfer(lease, [], undefined, leaseController.signal)
+    } catch (transferErr: unknown) {
+      void transferErr
+      if (!leaseLost) {
+        await rescheduleMedia(db, lease, this.#nextCheck(), true)
+      }
+    } finally {
+      clearInterval(renewal)
+    }
+  }
+
+  async #pollPinnedChannel(
+    lease: WorkLease,
+    row: TaskRow,
+    currentStatus: Exclude<ActiveStatus, 'held'>,
+    providerTaskId: string,
+    transfer: MediaPollServices['transfer'],
+  ): Promise<void> {
+    const { db, channels, settlements, resolvePoller, transport, leaseMs } = this.services
+    let leaseLost = false
+    const leaseController = new AbortController()
+    const renewal = setInterval(() => {
+      renewLease(db, lease, leaseMs).then(owned => {
+        if (!owned) {
+          leaseLost = true
+          leaseController.abort(new Error('The media task lease was taken over'))
+        }
+      }, (unavailable: unknown) => {
+        void unavailable
+      })
+    }, Math.max(10, Math.floor(leaseMs / 3)))
+
+    try {
+      let outcome: ChannelOutcome | null
+      try {
+        outcome = await channels.withCredential(lease, async (route, key): Promise<ChannelOutcome> => {
+          const upstreamModel = Object.hasOwn(route.modelAliases, row.model_key)
+            ? route.modelAliases[row.model_key]!
+            : row.model_key
+          const poller = resolvePoller({ kind: row.kind, model: row.model_key, upstreamModel, route })
+          if (!poller) return { action: 'missing_poller' }
+          const attempt: PinnedMediaAttempt = {
+            id: row.id,
+            kind: row.kind,
+            model: row.model_key,
+            upstreamModel,
+            submissionId: row.submission_id,
+            providerTaskId,
+            route,
+            key,
+            lease,
+          }
+
+          if (row.cancel_requested && currentStatus !== 'transferring' && poller.cancel) {
+            try {
+              await this.#callWithTimeout(leaseController.signal, signal =>
+                poller.cancel!(attempt, transport, signal))
+              return leaseLost ? { action: 'lease_lost' } : { action: 'cancelled' }
+            } catch (cancelErr: unknown) {
+              void cancelErr
+              if (leaseLost) return { action: 'lease_lost' }
+              // Unsupported or unconfirmed cancellation falls through to poll so completed deliverables still settle.
+            }
+          }
+
+          try {
+            const poll = await this.#callWithTimeout(leaseController.signal, signal =>
+              poller.poll(attempt, transport, signal))
+            return leaseLost ? { action: 'lease_lost' } : { action: 'polled', poll }
+          } catch (pollErr: unknown) {
+            if (leaseLost) return { action: 'lease_lost' }
+            const { retryable, retryAfterMs } = classifyPollError(pollErr)
+            return retryable
+              ? { action: 'retry_poll', ...(retryAfterMs !== undefined && { retryAfterMs }) }
+              : { action: 'reconcile', ...(retryAfterMs !== undefined && { retryAfterMs }) }
+          }
+        })
+      } catch (credentialErr: unknown) {
+        void credentialErr
+        outcome = leaseLost ? { action: 'lease_lost' } : { action: 'reconcile' }
+      }
+
+      if (leaseLost || outcome === null || outcome.action === 'lease_lost') return
+
+      switch (outcome.action) {
+        case 'missing_poller': {
+          if (currentStatus === 'transferring' && row.stored_outputs === 0) {
+            const closed = await settlements.release(lease, {
+              from: 'transferring',
+              to: 'failed',
+              errorCode: 'HUA_GW_DELIVERY_FAILED',
+            })
+            if (closed.outcome === 'reconciling' && !leaseLost) {
+              await rescheduleMedia(db, lease, this.#nextCheck(), true)
+            }
+            return
+          }
+          await this.#reconcile(lease, currentStatus, this.#maxPollMs, row.cancel_requested)
+          return
+        }
+        case 'cancelled': {
+          const closed = await settlements.release(lease, { from: currentStatus, to: 'cancelled' })
+          if (closed.outcome === 'reconciling' && !leaseLost) {
+            await rescheduleMedia(db, lease, this.#nextCheck(), true)
+          }
+          return
+        }
+        case 'retry_poll':
+          await rescheduleMedia(db, lease, this.#nextCheck(outcome.retryAfterMs), row.cancel_requested)
+          return
+        case 'reconcile':
+          await this.#reconcile(lease, currentStatus, outcome.retryAfterMs ?? this.#maxPollMs, row.cancel_requested)
+          return
+        case 'polled':
+          await this.#handlePoll(
+            lease,
+            row,
+            currentStatus,
+            providerTaskId,
+            outcome.poll,
+            () => leaseLost,
+            leaseController.signal,
+            transfer,
+          )
+          return
+        default:
+          return outcome satisfies never
+      }
+    } finally {
+      clearInterval(renewal)
+    }
+  }
+
+  async #handlePoll(
+    lease: WorkLease,
+    row: TaskRow,
+    currentStatus: Exclude<ActiveStatus, 'held'>,
+    providerTaskId: string,
+    poll: ProviderPoll,
+    isLeaseLost: () => boolean,
+    signal: AbortSignal,
+    transfer: MediaPollServices['transfer'],
+  ): Promise<void> {
+    const { db, settlements } = this.services
+    if (poll.providerTaskId !== providerTaskId) {
+      await this.#reconcile(lease, currentStatus, this.#maxPollMs, row.cancel_requested)
+      return
+    }
+    if (poll.reconciling) {
+      await this.#reconcile(lease, currentStatus, poll.retryAfterMs, row.cancel_requested)
+      return
+    }
+    switch (poll.status) {
+      case 'queued':
+      case 'running':
+        await rescheduleMedia(db, lease, this.#nextCheck(poll.retryAfterMs), row.cancel_requested)
+        return
+      case 'cancelled': {
+        const closed = await settlements.release(lease, { from: currentStatus, to: 'cancelled' })
+        if (closed.outcome === 'reconciling' && !isLeaseLost()) {
+          await rescheduleMedia(db, lease, this.#nextCheck(), true)
+        }
+        return
+      }
+      case 'failed': {
+        const closed = await settlements.release(lease, {
+          from: currentStatus,
+          to: 'failed',
+          errorCode: 'HUA_GW_UPSTREAM_REJECTED',
+        })
+        if (closed.outcome === 'reconciling' && !isLeaseLost()) {
+          await rescheduleMedia(db, lease, this.#nextCheck(), row.cancel_requested)
+        }
+        return
+      }
+      case 'succeeded': {
+        if (!poll.outputs?.length) {
+          await this.#reconcile(lease, currentStatus, poll.retryAfterMs ?? this.#maxPollMs, row.cancel_requested)
+          return
+        }
+        if (currentStatus === 'submitting') {
+          // Submitting tasks without a prior running transition move through reconciliation before transfer.
+          if (!await beginReconciliation(db, lease, 'submitting')) return
+        }
+        if (!await beginMediaTransfer(db, lease)) return
+        try {
+          await transfer(lease, poll.outputs, poll.usage, signal)
+        } catch (transferErr: unknown) {
+          void transferErr
+          if (!isLeaseLost()) {
+            await rescheduleMedia(db, lease, this.#nextCheck(), true)
+          }
+        }
+        return
+      }
+      default:
+        return poll.status satisfies never
+    }
+  }
+
+  async #reconcile(
+    lease: WorkLease,
+    from: Completion['from'],
+    retryAfterMs: number | undefined,
+    sawCancel: boolean,
+  ): Promise<void> {
+    const { db } = this.services
+    if (from !== 'reconciling') {
+      if (!await beginReconciliation(db, lease, from)) return
+    }
+    await rescheduleMedia(db, lease, this.#nextCheck(retryAfterMs), sawCancel)
   }
 }
