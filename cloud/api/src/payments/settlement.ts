@@ -72,7 +72,7 @@ export interface SettlementOptions {
 export class PaymentSettlement {
   constructor(
     private readonly db: CloudDatabase,
-    private readonly methods: Pick<PaymentMethods, 'open' | 'openAll' | 'acknowledge'>,
+    private readonly methods: Pick<PaymentMethods, 'open' | 'openAll' | 'replacement' | 'acknowledge'>,
     private readonly subjects: PaymentSubjects,
     private readonly options: SettlementOptions = {},
   ) {}
@@ -115,7 +115,15 @@ export class PaymentSettlement {
     const [payment] = await this.db.execute<PaymentRow>(sql`SELECT ${columns} FROM payments.payments WHERE id = ${paymentId}`)
     if (!payment) throw new OpsError('HUA_PAYMENT_NOT_FOUND')
     try {
-      return await call(await this.methods.open(this.db, payment.method_id), payment.trade_no)
+      try {
+        return await call(await this.methods.open(this.db, payment.method_id), payment.trade_no)
+      } catch (error) {
+        // A provider that already dropped the old keys refuses them, or signs answers they cannot verify.
+        const refused = error instanceof PaymentGatewayError && (!error.retryable || error.code.endsWith('SIGNATURE_INVALID'))
+        const current = refused ? await this.methods.replacement(this.db, payment.method_id) : undefined
+        if (!current) throw error
+        return await call(current, payment.trade_no)
+      }
     } catch (error) {
       await this.#recordFailure(payment.id, errorCode(error))
       if (error instanceof PaymentGatewayError) throw new OpsError('HUA_PAYMENT_UNAVAILABLE', undefined, { cause: error })
@@ -214,7 +222,10 @@ export class PaymentSettlement {
     return true
   }
 
-  /** Find the payment a callback names, and trust the callback only under the keys that payment was opened with. */
+  /**
+   * Find the payment a callback names. Trust the callback under any keys of the merchant, app and
+   * environment that payment was opened with, so both sides of a key change verify.
+   */
   async #verify(provider: PaymentProvider, body: string, headers: Readonly<Record<string, string>>) {
     let rejected = new PaymentGatewayError('NOTIFY_SIGNATURE_INVALID', false)
     for await (const { id, session } of this.methods.openAll(this.db, provider)) {
@@ -232,6 +243,7 @@ export class PaymentSettlement {
       if (payment.method_id === id) return { payment, notification }
 
       const pinned = await this.methods.open(this.db, payment.method_id)
+      if (pinned.identity === session.identity) return { payment, notification }
       try {
         return { payment, notification: pinned.parseNotification(body, headers) }
       } catch (error) {

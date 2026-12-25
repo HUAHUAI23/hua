@@ -95,6 +95,19 @@ export class PaymentMethods {
   }
 
   /**
+   * The enabled version that replaced `id` for the same merchant, app and environment, such as after
+   * a key change. Undefined when `id` is still enabled or nothing matching is enabled.
+   */
+  async replacement(db: PaymentMethodReader, id: string): Promise<GatewaySession | undefined> {
+    const [row] = await db.execute(sql`
+      SELECT ${sessionColumns} FROM payments.payment_methods
+      WHERE enabled AND id <> ${id} AND provider = (SELECT provider FROM payments.payment_methods WHERE id = ${id})`)
+    if (!row) return undefined
+    const current = this.#session(row)
+    return current.identity === (await this.open(db, id)).identity ? current : undefined
+  }
+
+  /**
    * Every version of a provider that can verify a callback, the enabled one first. Versions whose
    * keys no longer load are skipped.
    */
