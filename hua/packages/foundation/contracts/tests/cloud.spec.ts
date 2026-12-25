@@ -9,6 +9,7 @@ import {
   parseCloudPriceEstimateFromWire,
   parseMembershipAndPlansFromWire,
   parseOrderCheckoutFromWire,
+  parseOrderPageFromWire,
   parseOrderViewFromWire,
   parseTransactionPageFromWire,
   UsageQuerySchema,
@@ -82,6 +83,30 @@ describe('cloud shared contracts', () => {
     expect(view.status).toBe('unknown')
     expect(view.paymentStatus).toBe('unknown')
     expect(view.grantStatus).toBe('unknown')
+  })
+
+  it('keeps the rest of an order page when one order uses an unknown payment method, checkout kind or status', () => {
+    const wire = {
+      order_id: newOrderId(), product_id: 'pro-monthly', product_version: '1', method_id: 'alipay', amount_minor: '3900',
+      currency: 'CNY', status: 'pending', payment_status: 'unpaid', grant_status: 'pending', expires_at: '2026-12-23T19:00:00.000Z',
+    }
+    const checkout = { kind: 'qr', content: 'https://pay.example.test/x', expires_at: wire.expires_at }
+    const unionpay = { ...wire, order_id: newOrderId(), method_id: 'unionpay', checkout }
+    const page = parseOrderPageFromWire({
+      items: [
+        wire,
+        unionpay,
+        { ...wire, order_id: newOrderId(), method_id: 'card', checkout: { kind: 'redirect', url: 'https://pay.example.test/y' } },
+        { ...wire, order_id: newOrderId(), status: 'disputed' },
+      ],
+      next_cursor: null,
+    })
+    expect(page.items.map(item => [item.methodId, item.status, item.checkoutAvailable])).toEqual([
+      ['alipay', 'pending', false], ['unknown', 'pending', true], ['unknown', 'pending', false], ['alipay', 'unknown', false],
+    ])
+    // 不知道该用哪个应用扫码时不给二维码。
+    expect(parseOrderCheckoutFromWire(unionpay, 0).qr).toBeNull()
+    expect(() => parseOrderPageFromWire({ items: [{ ...wire, checkout: { kind: 'qr' } }], next_cursor: null })).toThrow()
   })
 
   it('decodes public and authenticated offers, transactions, estimates and strict order intents', () => {
