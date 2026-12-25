@@ -5,7 +5,7 @@ import { resolve } from 'node:path'
 import { createServer, type Plugin } from 'vite'
 import tsconfigPaths from 'vite-tsconfig-paths'
 import { describe, expect, it } from 'vitest'
-import { browserFixture } from './browser-fixture.ts'
+import { browserFixture } from './browser-fixture.client.ts'
 
 interface BrowserBox {
   readonly x: number

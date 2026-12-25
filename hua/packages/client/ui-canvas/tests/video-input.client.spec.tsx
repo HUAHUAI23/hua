@@ -6,13 +6,13 @@ import { newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId, ty
 import { missingContinuationStart } from '../src/client/continuation.ts'
 import { GenerationComposer } from '../src/client/generation-composer.tsx'
 import { generationReadiness } from '../src/client/generation-readiness.ts'
-import { defaultMediaUrlFor } from '../src/client/node-registry.ts'
+import { defaultMediaUrlFor, type CanvasTranslate } from '../src/client/node-registry.ts'
 import type { GenerationModelOption, ModelMediaCapabilities } from '../src/types.ts'
 import type { VideoInputChange } from '../src/video-input.ts'
 
 afterEach(cleanup)
 
-const translate = (key: string, params: Record<string, string | number> = {}) =>
+const translate: CanvasTranslate = (key, params = {}) =>
   [key, ...Object.values(params)].join(' ')
 const both: ModelMediaCapabilities = {
   outputKind: 'video', supportsFirstFrame: true, supportsLastFrame: true, supportsReferenceImages: true,
@@ -99,15 +99,15 @@ describe('video media form', () => {
 })
 
 describe('media the model cannot use', () => {
-  it.each([
+  it.each<[NodeMediaSlots, ModelMediaCapabilities, string]>([
     [{ firstFrame: [uploaded()] }, { outputKind: 'video' }, 'unsupportedFirstFrame'],
     [{ lastFrame: [uploaded()] }, { outputKind: 'video', supportsFirstFrame: true }, 'unsupportedLastFrame'],
     [{ referenceImages: [uploaded()] }, { outputKind: 'video' }, 'unsupportedReferenceImages'],
     [{ referenceVideos: [uploaded()] }, { outputKind: 'video' }, 'unsupportedReferenceVideos'],
     [{ referenceAudios: [uploaded()] }, { outputKind: 'video' }, 'unsupportedReferenceAudios'],
     [{ referenceImages: [uploaded(), uploaded()] }, { ...both, maxReferenceImages: 1 }, 'tooManyMedia'],
-  ] as const)('explains %#', (slots, capabilities, reason) => {
-    expect(generationReadiness(video('B', structuredClone(slots) as NodeMediaSlots), [model(capabilities)], null)?.mediaIssue).toBe(reason)
+  ])('explains %#', (slots, capabilities, reason) => {
+    expect(generationReadiness(video('B', slots), [model(capabilities)], null)?.mediaIssue).toBe(reason)
   })
 
   it('explains a continuation the model cannot open on', () => {
