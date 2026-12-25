@@ -1,0 +1,267 @@
+// @vitest-environment node
+import { existsSync, mkdirSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { resolve } from 'node:path'
+import { createServer, type Plugin } from 'vite'
+import tsconfigPaths from 'vite-tsconfig-paths'
+import { describe, expect, it } from 'vitest'
+
+interface BrowserPage {
+  on?(event: 'pageerror' | 'console', listener: (arg: unknown) => void): void
+  goto(url: string, options?: { waitUntil?: string }): Promise<unknown>
+  waitForSelector(selector: string, options?: { timeout?: number }): Promise<unknown>
+  screenshot(options: { path: string; fullPage?: boolean }): Promise<Buffer>
+  evaluate<R, A = void>(fn: (arg: A) => R, arg?: A): Promise<R>
+  close?(): Promise<void>
+}
+
+interface BrowserInstance {
+  newPage(options?: { viewport?: { width: number; height: number } }): Promise<BrowserPage>
+  close(): Promise<void>
+}
+
+interface ChromiumLauncher {
+  executablePath(): string
+  launch(options?: { headless?: boolean }): Promise<BrowserInstance>
+}
+
+function loadChromium(): ChromiumLauncher | null {
+  const repoRoot = process.cwd()
+  const candidates = [
+    resolve(repoRoot, 'hua/benchmarks/canvas-render/package.json'),
+    resolve(repoRoot, 'hua/e2e/package.json'),
+    resolve(repoRoot, 'apps/web/package.json'),
+    resolve(repoRoot, 'package.json'),
+  ]
+  for (const anchor of candidates) {
+    if (!existsSync(anchor)) continue
+    const req = createRequire(anchor)
+    for (const pkg of ['playwright-core', 'playwright']) {
+      try {
+        const mod = req(pkg) as { chromium?: ChromiumLauncher }
+        if (mod.chromium && existsSync(mod.chromium.executablePath())) {
+          return mod.chromium
+        }
+      } catch (_error) {
+        // Try the next workspace resolver when playwright is not installed at this anchor.
+      }
+    }
+  }
+  return null
+}
+
+const VIRTUAL_ENTRY_ID = '/@hua-ui-playbooks-theme-fixture.tsx'
+const RESOLVED_VIRTUAL_ENTRY_ID = '\0hua-ui-playbooks-theme-fixture.tsx'
+
+function fixturePlugin(repoRoot: string): Plugin {
+  const workspacePath = resolve(repoRoot, 'hua/packages/client/ui-playbooks/src/client/PlaybooksWorkspace.tsx')
+  const queriesPath = resolve(repoRoot, 'hua/packages/client/ui-playbooks/src/client/queries.ts')
+  const localesPath = resolve(repoRoot, 'hua/packages/client/ui-playbooks/src/client/locales.ts')
+  const themeCssPath = resolve(repoRoot, 'packages/client/ui-theme/src/styles/design-platform.css')
+  const baseCssPath = resolve(repoRoot, 'packages/client/ui-theme/src/styles/base.css')
+  const entrySource = `
+import React from 'react'
+import { createRoot } from 'react-dom/client'
+import { newCanvasId, uuidv7 } from '@hua/ids'
+import ${JSON.stringify(themeCssPath)}
+import ${JSON.stringify(baseCssPath)}
+import { PlaybooksWorkspace } from ${JSON.stringify(workspacePath)}
+import { createPlaybooksQueryClient } from ${JSON.stringify(queriesPath)}
+import { zh } from ${JSON.stringify(localesPath)}
+
+const params = new URLSearchParams(window.location.search)
+const theme = params.get('theme') === 'dark' ? 'dark' : 'light'
+if (theme === 'dark') {
+  document.body.setAttribute('data-ds-dark-theme', '')
+} else {
+  document.body.removeAttribute('data-ds-dark-theme')
+}
+
+const t = (key, values) => {
+  let text = zh[key] ?? key
+  if (values) {
+    for (const [k, v] of Object.entries(values)) {
+      text = text.replace(new RegExp('\\\\{' + k + '\\\\}', 'g'), String(v))
+    }
+  }
+  return text
+}
+
+const canvasId = newCanvasId()
+const scriptId1 = uuidv7()
+const scriptId2 = uuidv7()
+const methodId = uuidv7()
+const unused = () => { throw new Error('unused') }
+
+const actions = {
+  listCanvases: async () => [{ id: canvasId, title: '主画布 · 第一集' }],
+  listScripts: async () => ({
+    items: [
+      {
+        id: scriptId1,
+        scope: { kind: 'canvas', id: canvasId },
+        title: '雨夜归客',
+        methodId,
+        revision: 3,
+        progress: { completed: 4, total: 6, stages: [] },
+        updatedAt: Date.UTC(2026, 11, 20, 14, 30, 0),
+      },
+      {
+        id: scriptId2,
+        scope: { kind: 'canvas', id: canvasId },
+        title: '旧港档案',
+        methodId,
+        revision: 1,
+        progress: { completed: 2, total: 6, stages: [] },
+        updatedAt: Date.UTC(2026, 11, 21, 9, 15, 0),
+      },
+    ],
+    nextCursor: null,
+  }),
+  listMethods: async () => ({
+    items: [
+      {
+        id: methodId,
+        name: '短剧分集法',
+        version: 1,
+        language: 'zh-Hans',
+        stageCount: 3,
+      },
+    ],
+    nextCursor: null,
+  }),
+  readScript: unused,
+  createScript: unused,
+  readMethod: unused,
+  publishMethod: unused,
+  listSourceDocuments: async () => [],
+  readChainOutcome: async () => null,
+  readDraft: unused,
+  draftStaleness: unused,
+  draftHistory: unused,
+  restoreDraft: unused,
+  estimate: unused,
+  openModelPrice: () => undefined,
+  run: unused,
+  cancel: unused,
+  reconcile: unused,
+  decide: unused,
+  handoff: unused,
+  watchChain: unused,
+  amend: unused,
+}
+
+function App() {
+  return React.createElement(
+    'div',
+    { style: { width: '100vw', height: '100vh' } },
+    React.createElement(PlaybooksWorkspace, {
+      actions,
+      queryClient: createPlaybooksQueryClient(),
+      t,
+    }),
+  )
+}
+
+createRoot(document.getElementById('root')).render(React.createElement(App))
+`
+
+  return {
+    name: 'hua-ui-playbooks-theme-browser-fixture',
+    resolveId(id) {
+      if (id === VIRTUAL_ENTRY_ID) return RESOLVED_VIRTUAL_ENTRY_ID
+      return undefined
+    },
+    load(id) {
+      if (id === RESOLVED_VIRTUAL_ENTRY_ID) return entrySource
+      return undefined
+    },
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        if (req.url?.startsWith('/?') || req.url === '/' || req.url === '/index.html') {
+          const rawHtml = `<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      html, body { margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+      body { background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="${VIRTUAL_ENTRY_ID}"></script>
+  </body>
+</html>`
+          void server.transformIndexHtml(req.url, rawHtml).then(html => {
+            res.setHeader('Content-Type', 'text/html; charset=utf-8')
+            res.end(html)
+          }, next)
+          return
+        }
+        next()
+      })
+    },
+  }
+}
+
+describe('PlaybooksWorkspace real theme browser acceptance', () => {
+  it.skipIf(!loadChromium())('renders script library cleanly under real light and dark themes', async () => {
+    const chromium = loadChromium()!
+    const repoRoot = process.cwd()
+    const pkgRoot = resolve(repoRoot, 'hua/packages/client/ui-playbooks')
+    const server = await createServer({
+      root: pkgRoot,
+      configFile: false,
+      logLevel: 'silent',
+      server: { host: '127.0.0.1', port: 0, strictPort: false, fs: { allow: [repoRoot] } },
+      plugins: [
+        tsconfigPaths({ projects: [resolve(repoRoot, 'tsconfig.base.json')] }),
+        fixturePlugin(repoRoot),
+      ],
+    })
+    await server.listen()
+    const address = server.httpServer?.address()
+    if (!address || typeof address === 'string') {
+      await server.close()
+      throw new Error('Failed to resolve fixture server port')
+    }
+
+    const browser = await chromium.launch({ headless: true })
+    const screenshotDir = resolve(pkgRoot, 'tests/__screenshots__')
+    if (process.env.CAPTURE_SCREENSHOTS === '1') {
+      mkdirSync(screenshotDir, { recursive: true })
+    }
+
+    try {
+      const bgByTheme: Record<string, string> = {}
+      for (const theme of ['light', 'dark'] as const) {
+        const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+        const pageErrors: string[] = []
+        page.on?.('pageerror', error => { pageErrors.push(String(error)) })
+        await page.goto(`http://127.0.0.1:${address.port}/?theme=${theme}`, { waitUntil: 'networkidle' })
+        await page.waitForSelector('main', { timeout: 10_000 })
+        await page.waitForSelector('text=雨夜归客', { timeout: 10_000 })
+
+        const info = await page.evaluate(() => ({
+          bodyBg: getComputedStyle(document.body).backgroundColor,
+          bodyFg: getComputedStyle(document.body).color,
+        }))
+        expect(pageErrors, `${theme} page errors`).toEqual([])
+        bgByTheme[theme] = info.bodyBg
+
+        if (process.env.CAPTURE_SCREENSHOTS === '1') {
+          await page.screenshot({
+            path: resolve(screenshotDir, `playbooks-theme-${theme}.png`),
+            fullPage: false,
+          })
+        }
+        await page.close?.()
+      }
+      expect(bgByTheme.light).not.toBe(bgByTheme.dark)
+    } finally {
+      await browser.close()
+      await server.close()
+    }
+  }, 30_000)
+})

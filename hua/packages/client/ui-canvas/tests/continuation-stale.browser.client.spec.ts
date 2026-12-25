@@ -278,7 +278,7 @@ root.render(
   <style>
     :root {
       --dsw-alias-bg-base: #ffffff;
-      --dsw-alias-bg-l2: #f1f5f9;
+      --dsw-alias-bg-layer-2: #f1f5f9;
       --dsw-alias-bg-overlay: #ffffff;
       --dsw-alias-border-l3: #d8dee9;
       --dsw-alias-label-primary: #111827;
@@ -289,7 +289,7 @@ root.render(
       --dsw-alias-brand-text: #1d4ed8;
       --dsw-alias-button-primary-fill: #2563eb;
       --dsw-alias-state-error-primary: #dc2626;
-      --dsw-alias-state-warning-primary: #d97706;
+      --dsw-alias-state-warn-primary: #d97706;
       --dsw-alias-state-success-primary: #16a34a;
       --dsw-alias-interactive-bg-hover: #eef2ff;
     }
