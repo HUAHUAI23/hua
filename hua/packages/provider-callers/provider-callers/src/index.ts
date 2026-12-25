@@ -121,6 +121,8 @@ export interface ProviderTask {
 export interface ModelCaller {
   readonly format: ApiFormat
   readonly key: ModelKey | '*'
+  /** Throw the error `start` would throw for an invalid task, without resolving media or sending a request. */
+  readonly validate?: (task: ProviderTask) => void
   /** Start one validated task through the injected transport. */
   readonly start: (task: ProviderTask, context: ProviderCallContext) => Promise<ProviderStart>
   /** Poll an asynchronous task when the provider supports it. */

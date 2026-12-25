@@ -1432,6 +1432,9 @@ importers:
       '@hua/ids':
         specifier: workspace:^
         version: link:../../hua/packages/foundation/ids
+      '@hua/provider-callers':
+        specifier: workspace:^
+        version: link:../../hua/packages/provider-callers/provider-callers
       aws4fetch:
         specifier: 1.0.20
         version: 1.0.20
