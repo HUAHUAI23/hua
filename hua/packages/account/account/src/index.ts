@@ -13,6 +13,7 @@ import {
   AccountError,
   CloudSession,
   cloudPaths,
+  failedBeforeDelivery,
   resolveCloudOperation,
   resolvePublicCloudOperation,
   type AccountBinding,
@@ -25,6 +26,7 @@ export {
   AccountError,
   CloudHttpError,
   createFakeCloudAccess,
+  failedBeforeDelivery,
   readCloudHttpError,
   resolveCloudOperation,
   resolvePublicCloudOperation,
@@ -64,6 +66,8 @@ export interface Config {
   readonly apiBaseUrl: string
   readonly gatewayBaseUrl: string
   readonly requestTimeoutMs: number
+  /** Wait for chat response headers. The gateway sends them only after the model's first output. */
+  readonly streamHeaderTimeoutMs: number
   /** Refresh at most this many milliseconds early, capped at 10% of the token lifetime. */
   readonly refreshLeadMs: number
 }
@@ -71,6 +75,7 @@ export const Config = Schema.object({
   apiBaseUrl: Schema.string().default('http://127.0.0.1:3110'),
   gatewayBaseUrl: Schema.string().default('http://127.0.0.1:3120'),
   requestTimeoutMs: Schema.natural().min(1).max(2_147_483_647).default(10_000),
+  streamHeaderTimeoutMs: Schema.natural().min(1).max(2_147_483_647).default(120_000),
   refreshLeadMs: Schema.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(30_000),
 })
 export const name = 'hua-account'
@@ -94,6 +99,7 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
   readonly gatewayBaseUrl: string
   private readonly environment: string
   private readonly requestTimeoutMs: number
+  private readonly streamHeaderTimeoutMs: number
   private readonly refreshLeadMs: number
   private readonly deviceId: string
   private snapshot: AccountSnapshot = { phase: 'loading', user: null, accountId: null, tier: null, login: null, error: null }
@@ -117,6 +123,7 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
     this.gatewayBaseUrl = gatewayBaseUrl
     this.environment = new URL(this.apiBaseUrl).origin
     this.requestTimeoutMs = config.requestTimeoutMs
+    this.streamHeaderTimeoutMs = config.streamHeaderTimeoutMs
     this.refreshLeadMs = config.refreshLeadMs
     ctx.effect(() => {
       this.closed = false
@@ -612,7 +619,7 @@ export class HuaAccountService extends TypertRemoteService implements CloudAcces
     headers.set('X-Client-Version', '0.2.3-alpha.4')
     if (streaming) {
       const headerDeadline = new AbortController()
-      const timer = setTimeout(() => { headerDeadline.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')) }, this.requestTimeoutMs)
+      const timer = setTimeout(() => { headerDeadline.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')) }, this.streamHeaderTimeoutMs)
       const requestSignal = signal === undefined
         ? headerDeadline.signal
         : AbortSignal.any([signal, headerDeadline.signal])
@@ -641,15 +648,6 @@ function discardUnauthorized(response: Response): void {
   void response.body?.cancel().catch((_interrupted: unknown) => {
     // An interrupted error body cannot change the 401 status.
   })
-}
-
-/** Only DNS and connection establishment failures rule out a committed rotation. */
-function failedBeforeDelivery(error: unknown): boolean {
-  if (error instanceof TypeError) return failedBeforeDelivery(error.cause)
-  if (error instanceof AggregateError) return error.errors.length > 0 && error.errors.every(failedBeforeDelivery)
-  if (!isRecord(error) || typeof error.code !== 'string') return false
-  return ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT'].includes(error.code)
-    || (error.syscall === 'connect' && ['ENETUNREACH', 'EHOSTUNREACH', 'ENETDOWN', 'ETIMEDOUT'].includes(error.code))
 }
 
 function diagnostic(message: string): void {
