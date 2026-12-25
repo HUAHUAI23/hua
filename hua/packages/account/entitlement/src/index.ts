@@ -21,10 +21,11 @@ import {
   type TransactionView,
   type UsageQuery,
 } from './commerce.ts'
-import { Config, importEntitlementKeys } from './config.ts'
+import { CatalogCache, type CatalogErrorCode } from './catalog.ts'
+import { Config, importCatalogKeys, importEntitlementKeys } from './config.ts'
 import { EntitlementsRemoteController } from './controller.ts'
 import { CloudEntitlements } from './service.ts'
-import { emptyEntitlements, type CloudBillingChangedEvent, type EntitlementBalance, type EntitlementView } from './types.ts'
+import { emptyEntitlements, type CatalogStatus, type CloudBillingChangedEvent, type EntitlementBalance, type EntitlementView } from './types.ts'
 
 export {
   DEFAULT_FAKE_PLANS,
@@ -62,7 +63,8 @@ export {
 } from './commerce.ts'
 export {
   emptyEntitlements, isOrderSettled, orderPhase,
-  type CloudBillingChangedEvent, type EntitlementBalance, type EntitlementView, type OrderCheckoutView, type OrderPhase,
+  type CatalogStatus, type CloudBillingChangedEvent, type EntitlementBalance, type EntitlementView,
+  type OrderCheckoutView, type OrderPhase,
 } from './types.ts'
 export { EntitlementCache, type BalanceRefreshTicket, type EntitlementCacheOptions, type EntitlementRefreshTicket } from './cache.ts'
 export { CloudEntitlements, type CloudEntitlementsOptions, type EntitlementAccount } from './service.ts'
@@ -113,7 +115,10 @@ export interface Entitlements {
 }
 
 declare module '@deepseek-ai/cordis' {
-  interface Context { entitlements: Entitlements }
+  interface Context {
+    entitlements: Entitlements
+    huaCatalog?: CatalogCache
+  }
   interface Events {
     /**
      * 权益状态、余额或失效状态发生变化。
@@ -374,8 +379,9 @@ export const inject = ['huaDb']
 /** 权益模块的最高 SQLite 迁移版本。 */
 export const SCHEMA_VERSION = 1
 
-/** 注册本机缓存迁移；账号服务存在时启动权益同步，卸载插件时一并释放。 */
-export function apply(ctx: Context, config: Config = {}): void {
+/** 注册本机缓存迁移并装配公共目录缓存；账号服务存在时启动权益同步，卸载插件时一并释放。 */
+export async function apply(ctx: Context, config: Config = {}): Promise<void> {
+  const parsed = Config.parse(config)
   ctx.effect(() => ctx.huaDb.registerMigrations('entitlement', [{
     version: SCHEMA_VERSION,
     up(session) {
@@ -398,10 +404,95 @@ export function apply(ctx: Context, config: Config = {}): void {
       `)
     },
   }]), 'entitlement migrations')
+
+  const lifecycle = new AbortController()
+  ctx.effect(() => () => { lifecycle.abort() }, 'hua-entitlement.lifecycle')
+
+  const logger = ctx.logger('hua-entitlement')
+  let catalogStatus: CatalogStatus | null = null
+  const catalogListeners = new Set<(status: CatalogStatus | null) => void>()
+  const setCatalogStatus = (next: CatalogStatus | null): void => {
+    if (catalogStatus?.error === next?.error && catalogStatus?.hasCachedContent === next?.hasCachedContent) return
+    catalogStatus = next ? Object.freeze({ ...next }) : null
+    for (const listener of catalogListeners) listener(catalogStatus)
+  }
+
+  if (parsed.catalogApiBaseUrl === '') {
+    logger.warn('Cloud catalog sync is disabled because no cloud API address is configured')
+  } else {
+    const keysFor = await importCatalogKeys(parsed)
+    if (lifecycle.signal.aborted) return
+    const environment = new URL(parsed.catalogApiBaseUrl).origin
+    const missingKeys = keysFor(environment).size === 0
+    const allowedArtifactOrigins = parsed.catalogArtifactOrigins.length > 0
+      ? parsed.catalogArtifactOrigins
+      : [environment]
+    const cache = new CatalogCache({
+      db: ctx.huaDb,
+      apiBaseUrl: parsed.catalogApiBaseUrl,
+      allowedArtifactOrigins,
+      kinds: parsed.catalogKinds,
+      deviceId: ctx.huaDb.deviceId,
+      clientVersion: parsed.catalogClientVersion,
+      keysFor,
+      ...(parsed.catalogPollIntervalMs !== undefined ? { pollIntervalMs: parsed.catalogPollIntervalMs } : {}),
+    })
+    ctx.provide('huaCatalog', cache)
+    ctx.effect(() => {
+      const watcher = new AbortController()
+      let lastError: CatalogErrorCode | null = null
+      if (missingKeys) {
+        lastError = 'HUA_CATALOG_INVALID'
+        setCatalogStatus({ error: 'HUA_CATALOG_INVALID', hasCachedContent: false })
+        logger.warn('No catalog public keys are configured; signed catalog updates will be rejected', {
+          code: 'HUA_CATALOG_INVALID',
+          environment,
+        })
+      }
+      void (async () => {
+        for await (const snapshot of cache.watch(watcher.signal)) {
+          if (watcher.signal.aborted) return
+          const effectiveError = snapshot.error ?? (missingKeys ? 'HUA_CATALOG_INVALID' : null)
+          const hasCachedContent = Object.keys(snapshot.entries).length > 0
+          setCatalogStatus(effectiveError === null ? null : { error: effectiveError, hasCachedContent })
+          if (effectiveError === lastError) continue
+          lastError = effectiveError
+          if (effectiveError !== null) {
+            logger.warn('Cloud catalog sync or verification failed; keeping built-in or previously verified content', {
+              code: effectiveError,
+              environment,
+            })
+          }
+        }
+      })().catch((_stopped: unknown) => {
+        // Watching stops cleanly when the plugin fiber disposes.
+      })
+      let stopCache: (() => void) | undefined
+      if (missingKeys) {
+        void cache.load()
+      } else {
+        stopCache = cache.start()
+      }
+      return () => {
+        watcher.abort()
+        if (stopCache) stopCache()
+        else cache.stop()
+        setCatalogStatus(null)
+      }
+    }, 'hua-entitlement.catalog')
+  }
+
   ctx.inject(['huaAccount'], async (child) => {
-    const keysFor = await importEntitlementKeys(config)
-    new EntitlementsRemoteController(child, new CloudEntitlements(child, {
-      db: child.huaDb, account: child.huaAccount, keysFor,
-    }))
+    const accountLifecycle = new AbortController()
+    child.effect(() => () => { accountLifecycle.abort() }, 'hua-entitlement.account-lifecycle')
+    const keysFor = await importEntitlementKeys(parsed)
+    if (accountLifecycle.signal.aborted) return
+    const service = new CloudEntitlements(child, {
+      db: child.huaDb, account: child.huaAccount, keysFor, catalogStatus,
+    })
+    const onCatalogStatus = (status: CatalogStatus | null): void => { service.setCatalogStatus(status) }
+    catalogListeners.add(onCatalogStatus)
+    child.effect(() => () => { catalogListeners.delete(onCatalogStatus) }, 'hua-entitlement.catalog-status')
+    new EntitlementsRemoteController(child, service)
   })
 }

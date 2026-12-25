@@ -9,7 +9,7 @@ import { orderSubjects } from '../src/orders/subjects.ts'
 import { AlipayGateway } from '../src/payments/alipay/gateway.ts'
 import { PaymentMethods } from '../src/payments/methods.ts'
 import { SecretBox } from '../src/payments/secret-box.ts'
-import { PaymentSettlement } from '../src/payments/settlement.ts'
+import { PaymentSettlement, type SettlementOptions } from '../src/payments/settlement.ts'
 import { WechatGateway } from '../src/payments/wechat/gateway.ts'
 import { alipayServer, credential, merchant_id } from './alipay-fixture.ts'
 import { signIn } from './auth-contract.ts'
@@ -41,7 +41,7 @@ export const wechatAccepts: WechatAnswer = call => call.path === '/v3/pay/transa
   : { status: 404, json: { code: 'ORDER_NOT_EXIST', message: 'Missing order' } }
 
 /** The production routes and services on PostgreSQL. Only the providers' servers are simulated. */
-export async function setupOrders(db: CloudDatabase) {
+export async function setupOrders(db: CloudDatabase, settlementOptions?: SettlementOptions) {
   await upgrade(db)
   const provider = { answer: accepts, wechatAnswer: wechatAccepts, gate: Promise.resolve() }
   const server = alipayServer(call => provider.answer(call))
@@ -78,7 +78,7 @@ export async function setupOrders(db: CloudDatabase) {
     await db.insert(users).values({ id: userId, email: userId + '@example.test', displayName: 'Buyer' })
     await db.insert(accounts).values({ id: accountId, ownerUserId: userId })
   }
-  const payments = new PaymentSettlement(db, methods, orderSubjects)
+  const payments = new PaymentSettlement(db, methods, orderSubjects, settlementOptions)
   const orders = new Orders(db, methods, payments)
   const { auth, rateLimiter } = createAuthApp(repository, new Date())
   const app = createApiApp({
@@ -90,7 +90,7 @@ export async function setupOrders(db: CloudDatabase) {
     return (await signIn(app)).access_token
   }
   return {
-    app, orders, payments, credentials, provider, server, wechat, secrets, channel, publish, signInOther,
+    app, methods, orders, payments, credentials, provider, server, wechat, secrets, channel, publish, signInOther,
     accountId: owner.accountId, otherId: second.accountId,
   }
 }

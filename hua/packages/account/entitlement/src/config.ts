@@ -1,6 +1,7 @@
-/** 随客户端发布的权益与目录验签公钥。 */
+/** 随客户端发布的权益与目录验签公钥及目录同步配置。 */
 import { importJWK, type CryptoKey } from 'jose'
 import { z } from 'zod'
+import { CATALOG_KINDS } from './catalog.ts'
 import type { EntitlementKeys } from './token.ts'
 
 /** 键为账号 API 的 origin，值为该环境的 Ed25519 公钥 JWK 字段。 */
@@ -9,11 +10,23 @@ const publicKeys = z.record(z.string().min(1), z.array(z.object({
   x: z.string().regex(/^[\w-]{43}$/),
 }))).default({})
 
+const DEFAULT_CLIENT_VERSION = '0.2.3-alpha.4'
+const MAX_TIMER_MS = 2_147_483_647
+
 /**
  * `publicKeys` 验证权益令牌，取自 `db:entitlement-keys`；`catalogPublicKeys` 验证签名目录。
  * 两者不得共用密钥，否则目录密钥泄露后可以伪造权益。
+ * `catalogApiBaseUrl` 为空时停用目录同步；`catalogArtifactOrigins` 为空时仅信任 API 同源制品。
  */
-export const Config = z.strictObject({ publicKeys, catalogPublicKeys: publicKeys }).refine((config) => {
+export const Config = z.strictObject({
+  publicKeys,
+  catalogPublicKeys: publicKeys,
+  catalogApiBaseUrl: z.string().default(''),
+  catalogArtifactOrigins: z.array(z.string().min(1)).default([]),
+  catalogKinds: z.array(z.enum(CATALOG_KINDS)).min(1).default([...CATALOG_KINDS]),
+  catalogClientVersion: z.string().min(1).default(DEFAULT_CLIENT_VERSION),
+  catalogPollIntervalMs: z.number().int().min(1).max(MAX_TIMER_MS).optional(),
+}).refine((config) => {
   const entitlement = new Set(Object.values(config.publicKeys).flat().map(key => key.x))
   return Object.values(config.catalogPublicKeys).flat().every(key => !entitlement.has(key.x))
 }, 'Entitlement and catalog public keys must differ').prefault({})

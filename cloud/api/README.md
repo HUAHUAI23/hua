@@ -206,7 +206,7 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 
 支付宝撤销未扫码的交易时，如果用户恰好付款，会直接退款。支付记为 `refunded`，订单关闭，不发放。如果付款通知已先完成发放，则记录 `mismatch`，由运营核对。
 
-渠道连续失败时，从 15 秒起逐次加倍重试，最长 5 分钟。连续失败 6 次，或遇到信息不符、渠道明确拒绝等重试无法解决的错误时告警，之后继续重试，每次失败再次告警，接收方按支付 ID 去重。目前告警只写入错误日志 `Payment needs an operator`，投递由 CLD-API-21 接入。运营可用上面的补查接口重新核对。
+渠道连续失败时，从 15 秒起逐次加倍重试，最长 5 分钟。连续失败 6 次，或遇到信息不符、渠道明确拒绝等重试无法解决的错误时告警，之后继续重试，每次失败再次告警，接收方按支付 ID 去重。告警通过可配置渠道投递（见[日对账与告警](#日对账与告警)），运营可用上面的补查接口重新核对。
 
 ## 月度发放与到期
 
@@ -215,7 +215,7 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 - 月度额度：`growth.membership_periods` 的 `granted_months` 记录已处理的月数，`grant_due_at` 是下一次处理时间。每个周期每轮在一个事务内入账一个月并推进进度。停机错过的月份在启动后逐轮补齐，期间已经结束的周期也照常补发。排队续期的首月在周期开始时发放。随支付入账的首月按账本业务键跳过。月额度为 0 的周期不排期。
 - 权益变化：会员和容量包生效或到期时调用 `syncEntitlements`，写入 `growth.entitlements_changed`。桌面端重新请求 `GET /v1/entitlements` 即得到新权益。
 
-多个实例可以同时运行，每个月只入账一次，每次变化只通知一次。单项失败整体回滚，不影响其他账号，从 15 秒起逐次加倍重试，最长 5 分钟。错误码记在周期的 `grant_error_code` 或账号的 `sync_error_code`。连续失败 6 次后每次失败都写错误日志 `Membership schedule needs an operator`，投递由 CLD-API-21 接入。修复数据后下一次重试成功即清除计数。
+多个实例可以同时运行，每个月只入账一次，每次变化只通知一次。单项失败整体回滚，不影响其他账号，从 15 秒起逐次加倍重试，最长 5 分钟。错误码记在周期的 `grant_error_code` 或账号的 `sync_error_code`。连续失败 6 次后每次失败都通过告警渠道投递，修复数据后下一次重试成功即清除计数。
 
 0013 为已有周期登记首月起的排期，worker 启动后补发缺少的月份。
 
@@ -231,6 +231,21 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 | 查询失败 | 保持冻结，记 `check_failed` |
 | 仍在运行，但已达冻结最长时限（24 小时） | 保持冻结，记 `over_deadline` |
 
-排队的冻结按过期时长复查，间隔 15 秒到 5 分钟。过期满 5 分钟仍在队列时写错误日志 `Credit hold needs an operator`，之后每次复查再次记录，接收方按冻结 ID 去重，投递由 CLD-API-21 接入。恢复运行后自动移出队列。待核查队列即 `status = 'held' AND review_reason IS NOT NULL`。
+排队的冻结按过期时长复查，间隔 15 秒到 5 分钟。过期满 5 分钟仍在队列时通过告警渠道投递，之后每次复查再次投递，接收方按冻结 ID 去重。恢复运行后自动移出队列。待核查队列即 `status = 'held' AND review_reason IS NOT NULL`。
 
 worker 读取网关表，数据库须同时执行过 `pnpm --filter @hua/cloud-gateway db:migrate`。网关组装账本时须使用同一个 `maxHoldMs`（24 小时）。0014 为 `billing.billing_holds` 增加 `patrol_at`、`patrol_version` 和 `review_reason`。
+
+## 日对账与告警
+
+API 与 worker 均支持通过环境变量配置运营告警投递渠道（`src/ops/alerts.ts`）：
+
+- `HUA_CLOUD_ALERT_CHANNEL`：可选 `log` 或 `webhook`。未配置 URL 时默认 `log`（输出结构化错误日志）；配置 `HUA_CLOUD_ALERT_WEBHOOK_URL` 时启用 `webhook`。
+- `HUA_CLOUD_ALERT_WEBHOOK_URL`：接收 JSON `POST` 的 HTTPS 地址（本机调试与测试允许回环 `http://localhost`、`http://127.0.0.1`、`http://[::1]`），不得在 URL 中内嵌用户名或密码。请求头带 `Idempotency-Key: <dedupe_key>`，接收方按 `dedupe_key` 去重。
+- `HUA_CLOUD_ALERT_WEBHOOK_BEARER_TOKEN`：可选 Bearer 密钥，仅在 `webhook` 渠道下作为 `Authorization` 请求头发送，永不写入日志或错误消息。
+
+0017 建立 `ops.reconciliation_runs`（只追加的对账审计记录）和 `ops.reconciliation_days`（按 UTC 自然日的排期与租约）。worker 在当前排队的查单、月度发放和冻结巡检空闲后，由 `src/ops/reconciliation.ts` 的 `DailyReconciliation` 领取已过结算缓冲期（UTC 次日 `00:20:00Z` 起，晚于 15 分钟订单有效期与 30 秒关单宽限）的对账日，停机错过的日期逐日补齐：
+
+1. 在 `repeatable read` 只读快照中按领域分别读取 `payments`、`growth`、`billing`，不跨 schema 联表；仅对报告日需核对的交易在事务外按商户单号向支付渠道只读查单（历史发放关联的旧支付仅作定位引用），查单期间自动续租并逐笔保存查单进度，多实例接力不丢已查结果且最终只落一份审计。
+2. 逐笔核对支付与渠道状态/金额/交易号、`mismatch` 支付事件、支付与订单状态/金额、已付订单的会员周期/容量包/充值入账及到点月度发放（含归属账号、金额、同源发放次数与实际发生时间）、未付订单的误发放与孤立发放。
+3. 在 `billing` 内按账号核对 `credit_balances.balance` 与全部 `billing_transactions.delta` 之和、未终结冻结总额是否超余额、冻结终态与结算流水/规则快照、月度 `account_quota_usage` 汇总。
+4. 无论是否有差异都写入不可修改的 `ops.reconciliation_runs`，绝不覆盖账本、订单或支付状态。发现差异时先持久化 `alert_pending` 再投递告警，投递失败按退避间隔重发，直到确认送达后标为 `discrepancy`。

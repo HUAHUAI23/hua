@@ -68,3 +68,76 @@ it('publishes the entitlement snapshot and public prices once the account servic
     cleanup()
   }
 })
+
+it('fails loud at plugin load when entitlement and catalog public keys match even without huaAccount', async () => {
+  const { database, cleanup } = openTestDatabase()
+  const ctx = new Context()
+  try {
+    ctx.provide('huaDb', database)
+    const shared = await publicX()
+    await expect(ctx.plugin(entitlement, {
+      publicKeys: { [ORIGIN]: [{ kid: 'e1', x: shared }] },
+      catalogPublicKeys: { [ORIGIN]: [{ kid: 'c1', x: shared }] },
+      catalogApiBaseUrl: '',
+    })).rejects.toThrow(/must differ/)
+    expect(ctx.get('huaCatalog')).toBeUndefined()
+  } finally {
+    await ctx.fiber.dispose()
+    cleanup()
+  }
+})
+
+it('disables catalog sync cleanly and logs a warning when catalogApiBaseUrl is empty', async () => {
+  const { database, cleanup } = openTestDatabase()
+  const ctx = new Context()
+  const warnings: string[] = []
+  ctx.logger.exporter({
+    colors: false,
+    export: (message) => {
+      if (message.name === 'hua-entitlement' && message.type === 'warn') {
+        warnings.push(JSON.stringify(message.args))
+      }
+    },
+  })
+  const fetchSpy = vi.spyOn(globalThis, 'fetch')
+  try {
+    ctx.provide('huaDb', database)
+    await ctx.plugin(entitlement, { catalogApiBaseUrl: '' })
+    expect(ctx.get('huaCatalog')).toBeUndefined()
+    expect(fetchSpy).not.toHaveBeenCalled()
+    expect(warnings.some(line => line.includes('disabled'))).toBe(true)
+  } finally {
+    fetchSpy.mockRestore()
+    await ctx.fiber.dispose()
+    cleanup()
+  }
+})
+
+it('logs HUA_CATALOG_INVALID and skips polling when catalogPublicKeys has no key for the API origin', async () => {
+  const { database, cleanup } = openTestDatabase()
+  const ctx = new Context()
+  const warnings: string[] = []
+  ctx.logger.exporter({
+    colors: false,
+    export: (message) => {
+      if (message.name === 'hua-entitlement' && message.type === 'warn') {
+        warnings.push(JSON.stringify(message.args))
+      }
+    },
+  })
+  const fetchSpy = vi.spyOn(globalThis, 'fetch')
+  try {
+    ctx.provide('huaDb', database)
+    await ctx.plugin(entitlement, {
+      catalogApiBaseUrl: 'http://127.0.0.1:3999',
+      catalogPublicKeys: {},
+    })
+    expect(ctx.get('huaCatalog')).toBeDefined()
+    expect(fetchSpy).not.toHaveBeenCalled()
+    expect(warnings.some(line => line.includes('HUA_CATALOG_INVALID'))).toBe(true)
+  } finally {
+    fetchSpy.mockRestore()
+    await ctx.fiber.dispose()
+    cleanup()
+  }
+})
