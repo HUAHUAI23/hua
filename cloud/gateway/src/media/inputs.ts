@@ -17,6 +17,12 @@ export type InputLimits = {
   readonly mimes: readonly InputMime[]
 }
 
+/** A verified input. Only the private copy is readable by an admitted provider caller. */
+export interface VerifiedInput {
+  readonly mime: string
+  readonly dataUrl: () => Promise<string>
+}
+
 export interface MediaInputServices {
   readonly db: CloudDatabase
   readonly storage: TemporaryStorage
@@ -140,11 +146,23 @@ export class GatewayMediaInputs {
    * Check size, digest and type of the uploaded inputs. Call before opening the reservation transaction,
    * because it reads object storage. Inputs verified earlier are not read again.
    * @param input - Authorized task request.
+   * @returns Private input readers keyed by upload ID. Resolve them only after the task binds its inputs.
    */
-  async verify(input: AdmittedMediaTaskInput): Promise<void> {
+  async verify(input: AdmittedMediaTaskInput): Promise<ReadonlyMap<string, VerifiedInput>> {
     const { client: { accountId }, request, signal } = input
-    if (request.inputs.length === 0) return
+    const readers = new Map<string, VerifiedInput>()
+    if (request.inputs.length === 0) return readers
     for (const row of await usableInputs(this.services.db, input)) {
+      readers.set(row.id, {
+        mime: row.mime,
+        dataUrl: async () => {
+          const bytes = await this.services.storage.read(row.object_key, Number(row.bytes) + 1)
+          if (!bytes || bytes.length !== Number(row.bytes) || createHash('sha256').update(bytes).digest('hex') !== row.sha256) {
+            throw new Error('Verified media is unavailable')
+          }
+          return `data:${row.mime};base64,${Buffer.from(bytes).toString('base64')}`
+        },
+      })
       if (row.verified) continue
       if (signal.aborted) throw new GatewayClientDisconnectedError()
       const size = Number(row.bytes)
@@ -160,6 +178,7 @@ export class GatewayMediaInputs {
         UPDATE gateway.gateway_temp_objects SET verified_at = clock_timestamp(), updated_at = clock_timestamp()
         WHERE id = ${row.id} AND verified_at IS NULL AND deleted_at IS NULL AND expires_at > clock_timestamp()`)
     }
+    return readers
   }
 
   /**

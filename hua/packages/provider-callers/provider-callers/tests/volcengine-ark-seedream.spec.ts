@@ -818,6 +818,24 @@ describe('Volcengine Ark endpoint and input validation', () => {
     expect(request).not.toHaveBeenCalled()
   })
 
+  it('validates a task like start does, without media or a request', async () => {
+    const { transport, request } = createMockTransport()
+    const invalid: [ReturnType<typeof createVolcengineArkSeedreamProCaller>, ProviderTask][] = [
+      [createVolcengineArkSeedreamProCaller(), makeProTask({ prompt: ' ' })],
+      [createVolcengineArkSeedreamProCaller(), { ...makeProTask(), mode: 'async' }],
+      [createVolcengineArkSeedream55Caller(), make55Task({ textRecognition: true, layerDecomposition: false })],
+    ]
+    for (const [caller, task] of invalid) {
+      const failure = await caller.start(task, makeContext(transport)).catch((error: unknown) => error)
+      expect(failure).toBeInstanceOf(ProviderCallerError)
+      expect(() => caller.validate?.(task)).toThrow(failure)
+    }
+    const withInput = makeProTask({ inputImages: [{ mediaObjectId: MEDIA_ID_1 }] })
+    expect(() => createVolcengineArkSeedreamProCaller().validate?.(withInput)).not.toThrow()
+    expect(() => createVolcengineArkSeedream55Caller().validate?.(make55Task())).not.toThrow()
+    expect(request).not.toHaveBeenCalled()
+  })
+
   it('keeps every source file in @hua/provider-callers free of Node and Bun runtime APIs', () => {
     const srcRoot = fileURLToPath(new URL('../src', import.meta.url))
     const files: string[] = []
