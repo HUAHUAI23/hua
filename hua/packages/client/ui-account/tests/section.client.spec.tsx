@@ -110,6 +110,13 @@ describe.each([['en', en], ['zh', zh]] as const)('account page snapshots in %s',
     expect(test.actions.offers).not.toHaveBeenCalled()
   })
 
+  it('build without a cloud environment', () => {
+    const test = setup({ account: { ...signedOut, phase: 'not-connected' }, locale })
+    expect(visibleCopy(test.rendered.container)).toMatchSnapshot()
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(test.actions.offers).not.toHaveBeenCalled()
+  })
+
   it('signed out with public prices', async () => {
     const test = setup({ locale })
     await settled(test.actions.offers)

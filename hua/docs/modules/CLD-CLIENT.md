@@ -135,6 +135,16 @@ Host 以随客户端发布的多把公钥按 `kid` 选钥，只接受 Ed25519 �
 
 任务服务只持久化稳定的任务与产物标识。成功时按网关 ID 和槽位取短期下载地址，经 `ctx.mediaStore` 校验大小、MIME 和 SHA-256 后以本地媒体 ID 交付。下载链接过期先重查快照，禁止重新生成。对象存储请求限定受信主机与签名指定的方法，不附带账号令牌或 BYOK 密钥。用户切换偏好只影响新请求，旧任务继续按原绑定轮询、取消和下载。
 
+### 3.6 发布环境
+
+各环境的账号 API 地址、AI 网关地址、权益验签公钥和目录验签公钥记录在 `apps/desktop/packaging/cloud-environments.json`。文件只含公开信息，密钥条目只接受 `kid` 与 `x`，两组公钥不得共用密钥。
+
+- 打包用 `--cloud staging|production|none` 指定环境，未指定即失败，所选环境缺项时列出全部缺项并失败。正式发布的打包不接受 `none`，正式更新通道只接受 `production`。未签名打包脚本预设 `none`，可在命令末尾用 `--cloud staging` 改选。
+- 所选环境写入安装包的 `resources/cloud.json`。主进程据此设置 `HUA_CLOUD_ENVIRONMENT`、`HUA_ACCOUNT_API_BASE_URL`、`HUA_AI_GATEWAY_BASE_URL`、`HUA_ENTITLEMENT_PUBLIC_KEYS`、`HUA_CATALOG_PUBLIC_KEYS`，全部覆盖继承值。安装包不接受环境变量改写，避免登录被引到其他地址或信任外来公钥。
+- 环境为 `none`，或随包文件缺失、损坏时，账号快照为 `not-connected`：账号页说明当前版本未接入云端，不请求任何地址，不读取也不删除已保存的登录。本地创作与自备密钥不受影响。
+- 开发环境默认 `development`，连接 `127.0.0.1:3110` 与 `127.0.0.1:3120`，可用上述环境变量覆盖。
+- 云端部署后填入对应环境的四项。换密钥时先随客户端发布新公钥，再在服务端启用。
+
 ## 4. 数据
 
 | 数据 | 持久化与访问 |

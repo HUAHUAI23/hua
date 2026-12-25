@@ -44,6 +44,14 @@ describe('desktop package target', () => {
       .toThrow(/at most one target/u)
   })
 
+  it('parses the cloud environment, letting a later value replace a script preset', () => {
+    expect(parseDesktopPackageInvocation(['mac-arm64'], 'darwin', 'arm64').cloud).toBeUndefined()
+    expect(parseDesktopPackageInvocation(['mac-arm64', '--unsigned', '--cloud', 'none', '--cloud', 'staging'], 'darwin', 'arm64').cloud)
+      .toBe('staging')
+    expect(() => parseDesktopPackageInvocation(['mac-arm64', '--cloud', 'test'], 'darwin', 'arm64'))
+      .toThrow('--cloud must be one of staging, production, none')
+  })
+
   it('parses a build version, including the separator a pnpm run script forwards', () => {
     expect(parseDesktopPackageInvocation(['mac-arm64'], 'darwin', 'arm64').requestedBuildVersion).toBeUndefined()
     expect(parseDesktopPackageInvocation(['mac-arm64', '--build-version', '0.1.6-alpha.2.20260921.1'], 'darwin', 'arm64')

@@ -56,7 +56,7 @@ Version mode `build-number` appends the UTC date, workflow run number and attemp
 Pass the confirmed version to the packaging command as `--build-version`, which reaches the artifact names, the update feed, and the upload validation as one value. The manifests keep the product version, so a test build no longer rewrites the release family and leaves nothing to revert:
 
 ```sh
-pnpm --dir apps/desktop run package:win:x64 --build-version 0.1.6-alpha.1.20260916.1
+pnpm --dir apps/desktop run package:win:x64 --cloud staging --build-version 0.1.6-alpha.1.20260916.1
 ```
 
 `--build-version auto` proposes the next index for today, reading the published objects in the destination bucket and falling back to this target's local output directory when no bucket is configured or the listing cannot finish within its deadline. Confirm the proposal it prints before an upload; a run script forwards `--` on its own, and the packaging entry accepts it either way.
@@ -80,21 +80,23 @@ Outside machine-preset mode, packaging, upload, and manual macOS signature verif
 Every package command checks the application ID and its mode-specific update and signing configuration before building or downloading, then probes the external tools the run will use: the archive reader, and on a Windows target the installer compiler. macOS checks the identity, Team ID, one complete notarization strategy, readable local `CSC_LINK` p12 file, explicit `CSC_KEY_PASSWORD`, and referenced API key and keychain files; Windows checks the public code-signing certificate, SignTool file, container name, and PIN format. Windows preparation-only builds and explicit unsigned builds on either platform do not require signing credentials. Configuration checks do not authenticate the PIN, log in to the token, unlock a keychain, or contact Apple; actual signing and notarization perform those checks. Without a machine preset, `--build-version auto` contacts the destination bucket, including under `--check`. Run the same checks separately:
 
 ```sh
-pnpm --dir apps/desktop run check:package
+pnpm --dir apps/desktop run check:package --cloud production
 ```
 
 `prepare:desktop` is not a prerequisite:
 
 ```sh
-pnpm run package:desktop
+pnpm run package:desktop --cloud production
 ```
+
+Every command that produces an application needs a cloud environment: `--cloud staging`, `production` or `none`. The unsigned scripts preset `none`; a later `--cloud` replaces it. Packaging fails when the selected entry of [cloud-environments.json](cloud-environments.json) lacks an address or public key. Release builds reject `none`, and the production update channel requires `production`.
 
 Release automation uses fixed target commands so runtime preparation, dsh preparation, and electron-builder receive the same platform and architecture:
 
 ```sh
-pnpm run package:desktop:mac:arm64
-pnpm run package:desktop:mac:x64
-pnpm run package:desktop:win:x64
+pnpm run package:desktop:mac:arm64 --cloud production
+pnpm run package:desktop:mac:x64 --cloud production
+pnpm run package:desktop:win:x64 --cloud production
 ```
 
 The macOS arm64 command requires Apple Silicon. The macOS x64 command runs on Intel macOS or Apple Silicon with Rosetta. The Windows x64 command requires Windows x64. Linux is not a supported Desktop release target.
@@ -218,8 +220,8 @@ Apple tooling uses the active macOS network service's HTTP/HTTPS proxies. Config
 Create a runnable application directory instead of an installer by using the matching `:dir` command, such as:
 
 ```sh
-pnpm run package:desktop:dir
-pnpm run package:desktop:mac:arm64:dir
+pnpm run package:desktop:dir --cloud production
+pnpm run package:desktop:mac:arm64:dir --cloud production
 ```
 
 To inspect or troubleshoot the prepared host-target resources without invoking electron-builder, stop the same pipeline after preparation:

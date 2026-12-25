@@ -9,6 +9,8 @@ vi.mock('../scripts/desktop-package-environment.mjs', () => ({
   loadDesktopPackageEnvironment: () => ({ DSH_DESKTOP_WINDOWS_TOKEN_PIN: 'credential-sentinel' }),
   validateDesktopPackageEnvironment: () => {},
 }))
+// No checked-in environment is complete until the cloud is deployed, and a release build rejects `none`.
+vi.mock('../scripts/prepare-cloud-environment.ts', () => ({ selectPackagedCloud: () => ({ environment: 'staging' }), writePackagedCloud: () => {} }))
 vi.mock('../scripts/macos-signing-keychain.mjs', () => ({
   withMacOSSigningKeychain: async (_environment: object, action: (environment: object) => Promise<unknown>) => action({}),
 }))

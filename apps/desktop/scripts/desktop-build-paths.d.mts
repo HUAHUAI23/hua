@@ -15,6 +15,8 @@ export interface DesktopTargetBuildPaths {
   readonly dshPnpm: string
   readonly electron: string
   readonly ffmpeg: string
+  /** Selected cloud settings, copied to `resources/cloud.json`. */
+  readonly cloud: string
   readonly packedDsh: string
   readonly packedHua: string
   readonly packedVendor: string

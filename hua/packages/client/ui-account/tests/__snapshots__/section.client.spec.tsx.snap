@@ -1,5 +1,13 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`account page snapshots in en > build without a cloud environment 1`] = `
+[
+  "Hua account",
+  "This version is not connected to the cloud",
+  "Sign-in, membership and cloud AI are unavailable. Local creation and your own API keys work as usual.",
+]
+`;
+
 exports[`account page snapshots in en > expired grace period 1`] = `
 [
   "Hua account",
@@ -130,6 +138,14 @@ exports[`account page snapshots in en > signed out with public prices 1`] = `
   "Credit packs",
   "50,000 creditsOne-time top-up. | CN¥10.00",
   "Prices are confirmed again at purchase.",
+]
+`;
+
+exports[`account page snapshots in zh > build without a cloud environment 1`] = `
+[
+  "Hua 账号",
+  "当前版本未接入云端",
+  "无法登录或使用会员与云端 AI，本地创作与自备密钥不受影响。",
 ]
 `;
 

@@ -102,6 +102,36 @@ it('completes browser PKCE login and exposes no token fields', async () => {
   expect(body.device_info.device_id).toBe(deviceId)
 })
 
+it('makes no request and leaves saved credentials alone in a build without a cloud environment', async () => {
+  const events: string[] = []
+  mockCloud(events)
+  const platform = new FakePlatform(events)
+  platform.stored = savedRecord()
+  const context = new Context()
+  onTestFinished(async () => { await context.fiber.dispose() })
+  const account = new HuaAccountService(context,
+    Config({ cloudEnvironment: 'none', apiBaseUrl: '', gatewayBaseUrl: '' }), platform, deviceId)
+  const state = { phase: 'not-connected', user: null, accountId: null, tier: null, login: null, error: null }
+  expect(account.state()).toEqual(state)
+  expect(await account.startSignIn()).toEqual(state)
+  expect(await account.retry()).toEqual(state)
+  expect(await account.signOut()).toEqual(state)
+  expect(account.cancelSignIn('attempt')).toEqual(state)
+  await expect(account.requestPublic({ name: 'listPlans' }, new AbortController().signal))
+    .rejects.toMatchObject({ code: 'HUA_ACCOUNT_UNAVAILABLE' })
+  expect(account.current()).toBeNull()
+  expect(events).toEqual([])
+})
+
+it('requires valid addresses in every connected environment', () => {
+  const platform = new FakePlatform([])
+  for (const cloudEnvironment of ['development', 'staging', 'production'] as const) {
+    const context = new Context()
+    onTestFinished(async () => { await context.fiber.dispose() })
+    expect(() => new HuaAccountService(context, Config({ cloudEnvironment, apiBaseUrl: '' }), platform, deviceId)).toThrow()
+  }
+})
+
 it('deletes local refresh token before best-effort logout', async () => {
   const events: string[] = []
   mockCloud(events)

@@ -21,8 +21,8 @@
   en: bd8a3a8dbb8dc607
   zh: 8ab206905804ee93
 /desktop-packaging/configuration-and-local-builds:
-  en: 5b4f0f80a117f202
-  zh: ff05be196c181087
+  en: c30970937ace5c6a
+  zh: 7ddcf7e42c09edd7
 /desktop-packaging/windows-actions-packaging:
   en: b39449c2f945cab9
   zh: a742ba9efa282be8
@@ -30,8 +30,8 @@
   en: b7c6668f451d2e16
   zh: d3125c2bb6cf8e7b
 /desktop-packaging/unsigned-windows-test-installer:
-  en: de2a5d3e81f96a7b
-  zh: 88b350d34d4e5220
+  en: 09e3c78f5891b364
+  zh: edc2f70b360c85cb
 /desktop-packaging/local-macos-dmg-without-release-signing:
   en: 1146bbc11be43960
   zh: 7c13543a0513c059
@@ -45,11 +45,11 @@
   en: b42f103358d0dfd7
   zh: a534164ad9eb00da
 /desktop-packaging/runtime-file-selection-and-installation-checks:
-  en: 268cb7868641cf6e
-  zh: ff9a2abcd0370628
+  en: bcc6cf0692c27b07
+  zh: f4199989c51b1817
 /desktop-packaging/desktop-runtime-preparation:
-  en: 84be38ab3136fff7
-  zh: bb4ed12ee0e1dfa0
+  en: d377f14bb2e4cd27
+  zh: 6090c7c2c090d31f
 /desktop-packaging/installation-and-release-verification:
   en: 641d23eb85707224
   zh: 361c3732a0421c74
