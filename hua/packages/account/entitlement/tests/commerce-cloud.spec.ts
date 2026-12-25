@@ -299,7 +299,7 @@ describe('CloudEntitlements orders', () => {
     const env = await signedIn()
     const controller = new EntitlementsRemoteController(env.ctx, env.service)
     const order = await controller.order(createIntent(), signal)
-    const checkout = await controller.checkout(order.orderId, signal)
+    const checkout = await controller.checkout({ orderId: order.orderId }, signal)
     expect(checkout.qr).toMatchObject({ expiresAt: env.clock.now + ORDER_TTL_MS })
     expect(checkout.qr?.size).toBeGreaterThan(20)
     expect(checkout.qr?.path).toMatch(/^(M\d+ \d+h1v1h-1z)+$/)

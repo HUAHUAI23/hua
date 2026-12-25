@@ -5,6 +5,9 @@ export type {
   PaymentMethodId, PlanView, PricingMetric, TransactionPage, TransactionView, UsageQuery,
 } from '@hua/contracts/cloud'
 
+/** 取收款二维码的请求。 */
+export interface OrderCheckoutRequest { readonly orderId: OrderView['orderId'] }
+
 /** 界面可见的收款复核结果。二维码只有图形，不含支付链接原文。 */
 export interface OrderCheckoutView {
   readonly order: OrderView

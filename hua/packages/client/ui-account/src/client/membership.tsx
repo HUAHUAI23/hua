@@ -51,7 +51,7 @@ export function MembershipSummary(props: MembershipSummaryProps) {
         <span className={styles.badge}>{planLabel(props)}</span>
         {membership?.endsAt != null && view.state !== 'expired'
           ? <span>{t('endsAt', { date: format.date(membership.endsAt) })}</span> : null}
-        {membership?.nextGrantAt != null
+        {membership?.nextGrantAt != null && view.state !== 'expired'
           ? <span className={styles.muted}>{t('nextGrantAt', { date: format.date(membership.nextGrantAt) })}</span> : null}
       </div>
       {view.state === 'expired' ? <p className={styles.note}>{t('expiredPlan')}</p> : null}
@@ -78,7 +78,7 @@ export function MembershipSummary(props: MembershipSummaryProps) {
       <dl className={styles.stats}>
         <div><dt>{t('totalSpace')}</dt><dd>{quotas === null ? unknown : format.bytes(quotas.spaceQuotaBytes)}</dd></div>
       </dl>
-      {membership !== null && membership.addons.length > 0 ? <>
+      {membership !== null && membership.addons.length > 0 && view.state !== 'expired' ? <>
         <p className={styles.muted}>{t('includesAddons')}</p>
         <ul className={styles.addons}>
           {membership.addons.map(addon => <li key={`${addon.productId}-${String(addon.startsAt)}`}>

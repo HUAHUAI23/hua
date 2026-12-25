@@ -1,6 +1,6 @@
-/** 账号设置在产品 profile 中的验收：公开价格、登录后的会员与额度、离线与重连。 */
-import { expect, test, type Page } from 'playwright/test'
-import { ACCESS_TOKEN_SECONDS, startAccountCloud } from './fixtures/account-cloud.ts'
+/** 账号设置在产品 profile 中的验收：公开价格、登录后的会员与额度、购买与账单、离线与重连。 */
+import { expect, test, type ElectronApplication, type Locator, type Page } from 'playwright/test'
+import { ACCESS_TOKEN_SECONDS, startAccountCloud, type AccountCloud } from './fixtures/account-cloud.ts'
 import { withApp } from './fixtures.ts'
 
 /** 浅色与深色各截一张，文件名带主题。 */
@@ -12,29 +12,55 @@ async function screenshots(page: Page, name: string) {
   }
 }
 
+/** 打开中文界面的账号设置。 */
+async function openAccount(page: Page, app: ElectronApplication, resizeWindow: (width: number, height: number) => Promise<unknown>) {
+  // 无桌面钥匙串的开发机：只替换系统安全存储与打开浏览器，账号、权益与界面都走产品实现。
+  await app.evaluate(({ safeStorage, shell }) => {
+    const scramble = (value: Buffer): Buffer => Buffer.from(value.map(byte => byte ^ 0x5a))
+    safeStorage.isEncryptionAvailable = () => true
+    safeStorage.getSelectedStorageBackend = () => 'gnome_libsecret'
+    safeStorage.encryptString = value => scramble(Buffer.from(value))
+    safeStorage.decryptString = value => scramble(value).toString()
+    shell.openExternal = async (url) => { Reflect.set(globalThis, 'huaOpenedUrl', url) }
+  })
+  await resizeWindow(1440, 900)
+  await page.getByRole('button', { name: /^(Settings|设置)$/ }).click()
+  const settings = page.getByRole('dialog', { name: /^(Settings|设置)$/ })
+  // 截图使用中文界面。
+  await settings.getByRole('button', { name: /^(General|通用)$/ }).click()
+  await settings.getByRole('button', { name: /^English$/ }).click()
+  await page.getByRole('menuitem', { name: '中文' }).click()
+  await settings.getByRole('button', { name: /^(Account|账号)$/ }).click()
+  return settings.getByRole('region', { name: /^(Hua account|Hua 账号)$/ })
+}
+
+/** 从账号页发起登录，并模拟浏览器授权后的回调。 */
+async function signIn(account: Locator, app: ElectronApplication) {
+  await account.getByRole('button', { name: /^(Sign in|登录)$/ }).click()
+  await expect.poll(() => app.evaluate(() => Reflect.get(globalThis, 'huaOpenedUrl') as string | undefined))
+    .toContain('user_code=ABCD-EFGH')
+  await app.evaluate(({ app: main }) => {
+    main.emit('open-url', { preventDefault() {} }, `hua://auth/callback?code=${'c'.repeat(43)}`)
+  })
+}
+
+function cloudPatch(cloud: AccountCloud): string {
+  return `
+- id: hua-account
+  config:
+    apiBaseUrl: ${JSON.stringify(cloud.origin)}
+- id: hua-entitlement
+  config:
+    publicKeys: ${JSON.stringify({ [cloud.origin]: [cloud.publicKey] })}
+`
+}
+
 test('账号设置展示公开价格、会员额度和离线状态，并能重连与退出', async () => {
   test.setTimeout(150_000)
   const cloud = await startAccountCloud()
   try {
     await withApp(async ({ page, electron, resizeWindow }) => {
-      // 无桌面钥匙串的开发机：只替换系统安全存储与打开浏览器，账号、权益与界面都走产品实现。
-      await electron().evaluate(({ safeStorage, shell }) => {
-        const scramble = (value: Buffer): Buffer => Buffer.from(value.map(byte => byte ^ 0x5a))
-        safeStorage.isEncryptionAvailable = () => true
-        safeStorage.getSelectedStorageBackend = () => 'gnome_libsecret'
-        safeStorage.encryptString = value => scramble(Buffer.from(value))
-        safeStorage.decryptString = value => scramble(value).toString()
-        shell.openExternal = async (url) => { Reflect.set(globalThis, 'huaOpenedUrl', url) }
-      })
-      await resizeWindow(1440, 900)
-      await page.getByRole('button', { name: /^(Settings|设置)$/ }).click()
-      const settings = page.getByRole('dialog', { name: /^(Settings|设置)$/ })
-      // 截图使用中文界面。
-      await settings.getByRole('button', { name: /^(General|通用)$/ }).click()
-      await settings.getByRole('button', { name: /^English$/ }).click()
-      await page.getByRole('menuitem', { name: '中文' }).click()
-      await settings.getByRole('button', { name: /^(Account|账号)$/ }).click()
-      const account = settings.getByRole('region', { name: /^(Hua account|Hua 账号)$/ })
+      const account = await openAccount(page, electron(), resizeWindow)
 
       // 未登录即可查看价格。
       await expect(account.getByText(/Sign in to see your membership|登录后查看会员与额度/)).toBeVisible()
@@ -44,12 +70,7 @@ test('账号设置展示公开价格、会员额度和离线状态，并能重�
       await screenshots(page, 'signed-out-prices')
       await account.getByRole('button', { name: /^(Hide plans and prices|收起会员与价格)$/ }).click()
 
-      await account.getByRole('button', { name: /^(Sign in|登录)$/ }).click()
-      await expect.poll(() => electron().evaluate(() => Reflect.get(globalThis, 'huaOpenedUrl') as string | undefined))
-        .toContain('user_code=ABCD-EFGH')
-      await electron().evaluate(({ app }) => {
-        app.emit('open-url', { preventDefault() {} }, `hua://auth/callback?code=${'c'.repeat(43)}`)
-      })
+      await signIn(account, electron())
 
       await expect(account.getByText('林青')).toBeVisible()
       await expect(account.getByText('78,800')).toBeVisible()
@@ -80,16 +101,73 @@ test('账号设置展示公开价格、会员额度和离线状态，并能重�
       await account.getByRole('button', { name: /^(Sign out|退出登录)$/ }).click()
       await expect(account.getByText(/Sign in to see your membership|登录后查看会员与额度/)).toBeVisible()
       await expect(account.getByText('78,800')).toHaveCount(0)
-    }, {
-      patch: `
-- id: hua-account
-  config:
-    apiBaseUrl: ${JSON.stringify(cloud.origin)}
-- id: hua-entitlement
-  config:
-    publicKeys: ${JSON.stringify({ [cloud.origin]: [cloud.publicKey] })}
-`,
-    })
+    }, { patch: cloudPatch(cloud) })
+  } finally {
+    await cloud.stop()
+  }
+})
+
+test('用支付宝和微信支付扫码购买，取消后等待确认，并核对订单与流水', async () => {
+  test.setTimeout(150_000)
+  const cloud = await startAccountCloud()
+  try {
+    await withApp(async ({ page, electron, resizeWindow }) => {
+      const account = await openAccount(page, electron(), resizeWindow)
+      await signIn(account, electron())
+      await expect(account.getByText('78,800')).toBeVisible()
+      const button = (name: string) => account.getByRole('button', { name, exact: true })
+
+      // 微信支付：连续点击只产生一单，付款后自动显示发放结果并刷新额度。
+      await button('查看会员与价格').click()
+      await button('购买 50,000 额度').click()
+      await expect(account.getByRole('radio', { name: '微信支付' })).toBeChecked({ checked: false })
+      await account.getByRole('radio', { name: '微信支付' }).check()
+      await screenshots(page, 'purchase')
+      await button('下单并扫码支付').dblclick()
+      await expect(account.getByRole('img', { name: '微信支付付款码' })).toBeVisible()
+      expect(cloud.createdOrders()).toBe(1)
+      await screenshots(page, 'payment')
+      cloud.payLatest()
+      await expect(account.getByText('已发放', { exact: true })).toBeVisible()
+      await expect(account.getByText('128,800')).toBeVisible()
+      await button('完成').click()
+
+      // 支付宝：取消后显示确认中，直到渠道确认。
+      await button('续费 专业版 · 按月').click()
+      await account.getByRole('radio', { name: '支付宝' }).check()
+      await button('下单并扫码支付').click()
+      await expect(account.getByRole('img', { name: '支付宝付款码' })).toBeVisible()
+      await button('取消订单').click()
+      await expect(account.getByText('确认中', { exact: true })).toBeVisible()
+      await screenshots(page, 'cancelling')
+
+      // 离开后从订单列表继续看到同一状态，确认后自动更新。不认识的支付方式和状态只影响该条。
+      await button('订单').click()
+      const orders = account.getByRole('list', { name: '订单' }).getByRole('listitem')
+      await expect(orders).toHaveCount(5)
+      await expect(orders.nth(0)).toContainText('确认中')
+      await expect(orders.nth(2)).toContainText('其他支付方式')
+      await expect(orders.nth(3)).toContainText('未知状态')
+      cloud.confirmCancellations()
+      await expect(orders.nth(0)).toContainText('已取消')
+      await orders.nth(0).scrollIntoViewIfNeeded()
+      await screenshots(page, 'orders')
+
+      await button('额度流水').click()
+      const transactions = account.getByRole('list', { name: '额度流水' }).getByRole('listitem')
+      await expect(transactions).toHaveCount(3)
+      await expect(transactions.nth(0)).toContainText('+50,000')
+      await transactions.nth(2).scrollIntoViewIfNeeded()
+      await screenshots(page, 'transactions')
+      await account.getByRole('combobox', { name: '类型' }).selectOption('settle')
+      await expect(transactions).toHaveCount(1)
+
+      // 到达发放时刻后，不需要操作就看到新额度。
+      cloud.grantAfter(4_000)
+      await button('刷新').click()
+      await expect(account.getByText(/^下次发放 /)).toBeVisible()
+      await expect(account.getByText('228,800')).toBeVisible()
+    }, { patch: cloudPatch(cloud) })
   } finally {
     await cloud.stop()
   }

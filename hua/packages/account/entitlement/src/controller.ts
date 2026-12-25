@@ -4,10 +4,9 @@ import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {
   MembershipAndPlans, OrderIntent, OrderPage, OrderQuery, OrderView, TransactionPage, UsageQuery,
 } from '@hua/contracts/cloud'
-import type { OrderId } from '@hua/ids'
 import { qrImage } from './qr.ts'
 import type { CloudEntitlements } from './service.ts'
-import type { EntitlementView, OrderCheckoutView } from './types.ts'
+import type { EntitlementView, OrderCheckoutRequest, OrderCheckoutView } from './types.ts'
 
 /** 服务端单页上限。 */
 const PLAN_PAGE_SIZE = 100
@@ -55,8 +54,8 @@ export class EntitlementsRemoteController extends TypertRemoteService {
 
   /** 复核原单并返回收款二维码图形，之后的变化由 `watchOrders` 推送。 */
   @Remote('checkout')
-  async checkout(id: OrderId, signal: AbortSignal): Promise<OrderCheckoutView> {
-    const { order, qr } = await this.entitlements.checkout(id, signal)
+  async checkout(request: OrderCheckoutRequest, signal: AbortSignal): Promise<OrderCheckoutView> {
+    const { order, qr } = await this.entitlements.checkout(request.orderId, signal)
     return { order, qr: qr && { ...qrImage(qr.content), expiresAt: qr.expiresAt } }
   }
 

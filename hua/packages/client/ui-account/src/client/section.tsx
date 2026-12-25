@@ -1,12 +1,13 @@
-/** Account status, membership, quota and browser-login controls for Hua Settings. */
+/** Account status, membership, quota, billing and browser-login controls for Hua Settings. */
 
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import type { AccountSnapshot } from '@hua/account/types'
-import type { EntitlementView, MembershipAndPlans } from '@hua/entitlement/types'
+import type { EntitlementView, MembershipAndPlans, TransactionPage, UsageQuery } from '@hua/entitlement/types'
+import { Billing } from './billing.tsx'
 import { accountFormat } from './format.ts'
 import type { AccountTranslate } from './labels.ts'
 import { MembershipSummary } from './membership.tsx'
-import { PlanList } from './plans.tsx'
+import type { OrderDesk } from './orders.ts'
 import styles from './account.module.css'
 
 /** Client-side account state and Host operations. */
@@ -24,6 +25,10 @@ export interface AccountSectionInjected {
     readonly refresh: () => Promise<void>
     /** Read sellable plans, plus membership periods when signed in. */
     readonly offers: () => Promise<MembershipAndPlans>
+    /** Orders and pending purchase intents; outlives this page. */
+    readonly desk: OrderDesk
+    /** Read one page of the server-side credit ledger. */
+    readonly transactions: (query: UsageQuery) => Promise<TransactionPage>
   }
   readonly t: AccountTranslate
   /** Active interface locale id, used for numbers and dates. */
@@ -37,13 +42,15 @@ interface Offers {
   readonly failed: boolean
 }
 
-/** Read offers again whenever the account, plan or an explicit reload changes. */
+/** Read offers again whenever the account, the entitlement token or an explicit reload changes. */
 function useOffers(
-  offers: AccountSectionInjected['actions']['offers'], account: AccountSnapshot, plan: string | null,
+  offers: AccountSectionInjected['actions']['offers'], account: AccountSnapshot, view: EntitlementView,
 ): { current: Offers | null; reload: () => void } {
   const [result, setResult] = useState<Offers | null>(null)
   const [revision, setRevision] = useState(0)
   const { phase, accountId } = account
+  // Every token the Host accepts has a new expiry, so purchases, grants and expiries also update the membership period.
+  const { plan, expiresAt } = view
   const readable = phase === 'signed-in' || phase === 'signed-out' || phase === 'error'
   useEffect(() => {
     if (!readable) return
@@ -53,7 +60,7 @@ function useOffers(
       (_error: unknown) => { if (current) setResult({ owner: accountId, data: null, failed: true }) },
     )
     return () => { current = false }
-  }, [offers, readable, accountId, plan, revision])
+  }, [offers, readable, accountId, plan, expiresAt, revision])
   return {
     current: readable && result?.owner === accountId ? result : null,
     reload: () => { setResult(null); setRevision(value => value + 1) },
@@ -64,16 +71,18 @@ function useOffers(
 export function AccountSection({ actions, t, locale }: AccountSectionInjected) {
   const state = useSyncExternalStore(actions.subscribe, actions.getSnapshot, actions.getSnapshot)
   const view = useSyncExternalStore(actions.subscribeEntitlements, actions.getEntitlements, actions.getEntitlements)
-  const offers = useOffers(actions.offers, state, view.plan)
+  const offers = useOffers(actions.offers, state, view)
   const [pending, setPending] = useState(false)
   const [failed, setFailed] = useState(false)
-  const [showPlans, setShowPlans] = useState(false)
-  const run = async (operation: () => Promise<void>): Promise<void> => {
+  const run = useCallback(async (operation: () => Promise<void>): Promise<void> => {
     setPending(true)
     setFailed(false)
     try { await operation() } catch { setFailed(true) } finally { setPending(false) }
-  }
+  }, [])
   const { login, phase } = state
+  const signIn = useCallback(() => {
+    void run(phase === 'signed-out' ? actions.startSignIn : actions.retry)
+  }, [run, actions, phase])
   const offline = phase === 'offline'
   // An offline start keeps no profile, so cached entitlement data is the only sign of a saved account.
   const cached = view.plan !== null || view.balance !== null
@@ -113,9 +122,7 @@ export function AccountSection({ actions, t, locale }: AccountSectionInjected) {
         <p className={styles.muted}>{offline && cached ? t('offlineCached') : t('localAvailable')}</p>
       </div>
       <div className={styles.actions}>
-        <button type="button" className={styles.primaryButton} disabled={pending} onClick={() => {
-          void run(phase === 'signed-out' ? actions.startSignIn : actions.retry)
-        }}>
+        <button type="button" className={styles.primaryButton} disabled={pending} onClick={signIn}>
           {phase === 'signed-out' ? t(pending ? 'signingIn' : 'signIn') : t('retry')}
         </button>
         {offline && cached ? signOut : null}
@@ -139,23 +146,9 @@ export function AccountSection({ actions, t, locale }: AccountSectionInjected) {
         membership={offers.current?.data?.membership ?? null} format={format} t={t} />
       : null}
 
-    {phase === 'not-connected' || phase === 'loading' || phase === 'authorizing' ? null : <div className={styles.card}>
-      <button type="button" className={styles.button} aria-expanded={showPlans} aria-controls="hua-account-plans"
-        onClick={() => { setShowPlans(value => !value) }}>
-        {t(showPlans ? 'hidePlans' : 'showPlans')}
-      </button>
-      <div id="hua-account-plans" hidden={!showPlans}>
-        {offline ? <p className={styles.muted}>{t('plansOffline')}</p>
-          : offers.current === null ? <p role="status">{t('plansLoading')}</p>
-            : offers.current.data === null ? <div className={styles.identity}>
-              <p className={styles.alert} role="alert">{t('plansFailed')}</p>
-              <button type="button" className={styles.button} onClick={offers.reload}>{t('retry')}</button>
-            </div>
-              : <>
-                <PlanList plans={offers.current.data.items} format={format} t={t} />
-                <p className={styles.muted}>{t('priceNote')}</p>
-              </>}
-      </div>
-    </div>}
+    {phase === 'not-connected' || phase === 'loading' || phase === 'authorizing' ? null
+      : <Billing key={state.accountId ?? ''} signedIn={phase === 'signed-in'} offline={offline} offers={offers.current}
+        onReloadOffers={offers.reload} onSignIn={signIn}
+        desk={actions.desk} transactions={actions.transactions} format={format} t={t} />}
   </section>
 }

@@ -24,9 +24,9 @@ exports[`account page snapshots in en > expired grace period 1`] = `
   "Updated Dec 24, 2026, 8:30 AM",
   "Cloud space",
   "Total capacity | Not synced yet",
-  "Includes active capacity add-ons:",
-  "+200 GB, until Mar 1, 2027",
   "View plans and prices",
+  "Orders",
+  "Credit history",
 ]
 `;
 
@@ -50,6 +50,8 @@ exports[`account page snapshots in en > grace period after a failed refresh 1`] 
   "Includes active capacity add-ons:",
   "+200 GB, until Mar 1, 2027",
   "View plans and prices",
+  "Orders",
+  "Credit history",
 ]
 `;
 
@@ -78,6 +80,8 @@ exports[`account page snapshots in en > member with quota, add-on and sync time 
   "Includes active capacity add-ons:",
   "+200 GB, until Mar 1, 2027",
   "View plans and prices",
+  "Orders",
+  "Credit history",
 ]
 `;
 
@@ -100,6 +104,8 @@ exports[`account page snapshots in en > offline start with cached data 1`] = `
   "Cloud space",
   "Total capacity | 300 GB",
   "Hide plans and prices",
+  "Orders",
+  "Credit history",
   "Reconnect to view current prices.",
 ]
 `;
@@ -120,6 +126,8 @@ exports[`account page snapshots in en > real zero balance and capacity 1`] = `
   "Cloud space",
   "Total capacity | 0 GB",
   "View plans and prices",
+  "Orders",
+  "Credit history",
 ]
 `;
 
@@ -131,13 +139,17 @@ exports[`account page snapshots in en > signed out with public prices 1`] = `
   "Sign in",
   "Hide plans and prices",
   "Memberships",
-  "Pro · Monthly100,000 credits a month · 100 GB cloud space · 4 concurrent tasks | CN¥39.00",
-  "Studio · Yearly500,000 credits a month · 500 GB cloud space · 8 concurrent tasks | CN¥999.00",
+  "Pro · Monthly100,000 credits a month · 100 GB cloud space · 4 concurrent tasks | CN¥39.00Buy",
+  "Buy",
+  "Studio · Yearly500,000 credits a month · 500 GB cloud space · 8 concurrent tasks | CN¥999.00Buy",
+  "Buy",
   "Capacity add-ons",
-  "+200 GB cloud space · Every 3 monthsAdds to your plan capacity while active. | CN¥15.00",
+  "+200 GB cloud space · Every 3 monthsAdds to your plan capacity while active. | CN¥15.00Buy",
+  "Buy",
   "Credit packs",
-  "50,000 creditsOne-time top-up. | CN¥10.00",
-  "Prices are confirmed again at purchase.",
+  "50,000 creditsOne-time top-up. | CN¥10.00Buy",
+  "Buy",
+  "Sign in to buy. Prices are confirmed again at purchase.",
 ]
 `;
 
@@ -165,9 +177,9 @@ exports[`account page snapshots in zh > expired grace period 1`] = `
   "更新于 2026年12月24日 08:30",
   "云空间",
   "总容量 | 待同步",
-  "含生效中的容量包：",
-  "+200 GB，至 2027年3月1日",
   "查看会员与价格",
+  "订单",
+  "额度流水",
 ]
 `;
 
@@ -191,6 +203,8 @@ exports[`account page snapshots in zh > grace period after a failed refresh 1`] 
   "含生效中的容量包：",
   "+200 GB，至 2027年3月1日",
   "查看会员与价格",
+  "订单",
+  "额度流水",
 ]
 `;
 
@@ -219,6 +233,8 @@ exports[`account page snapshots in zh > member with quota, add-on and sync time 
   "含生效中的容量包：",
   "+200 GB，至 2027年3月1日",
   "查看会员与价格",
+  "订单",
+  "额度流水",
 ]
 `;
 
@@ -241,6 +257,8 @@ exports[`account page snapshots in zh > offline start with cached data 1`] = `
   "云空间",
   "总容量 | 300 GB",
   "收起会员与价格",
+  "订单",
+  "额度流水",
   "恢复联网后可查看最新价格。",
 ]
 `;
@@ -261,6 +279,8 @@ exports[`account page snapshots in zh > real zero balance and capacity 1`] = `
   "云空间",
   "总容量 | 0 GB",
   "查看会员与价格",
+  "订单",
+  "额度流水",
 ]
 `;
 
@@ -272,12 +292,16 @@ exports[`account page snapshots in zh > signed out with public prices 1`] = `
   "登录",
   "收起会员与价格",
   "会员",
-  "专业版 · 按月每月 100,000 额度 · 100 GB 云空间 · 4 个并发任务 | ¥39.00",
-  "高级版 · 按年每月 500,000 额度 · 500 GB 云空间 · 8 个并发任务 | ¥999.00",
+  "专业版 · 按月每月 100,000 额度 · 100 GB 云空间 · 4 个并发任务 | ¥39.00购买",
+  "购买",
+  "高级版 · 按年每月 500,000 额度 · 500 GB 云空间 · 8 个并发任务 | ¥999.00购买",
+  "购买",
   "容量包",
-  "+200 GB 云空间 · 每 3 个月有效期内叠加到会员容量。 | ¥15.00",
+  "+200 GB 云空间 · 每 3 个月有效期内叠加到会员容量。 | ¥15.00购买",
+  "购买",
   "额度包",
-  "50,000 额度一次性充值。 | ¥10.00",
-  "购买时会再次确认价格。",
+  "50,000 额度一次性充值。 | ¥10.00购买",
+  "购买",
+  "登录后即可购买，购买时会再次确认价格。",
 ]
 `;

@@ -2926,6 +2926,10 @@ importers:
         version: link:../../../../vendor/cordis
 
   hua/packages/client/ui-account:
+    dependencies:
+      '@hua/ids':
+        specifier: workspace:~
+        version: link:../../foundation/ids
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
