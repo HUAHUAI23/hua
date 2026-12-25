@@ -359,6 +359,7 @@ export function FreeChatToolbar({ sessionId, actions, t }: FreeChatToolbarProps)
                 </div>
                 <div className={styles.moreMenuList} role="menu" aria-label={t('morePopoverTitle')}>
                   <button
+                    autoFocus
                     type="button"
                     role="menuitem"
                     className={styles.moreMenuItem}
@@ -391,7 +392,7 @@ export function FreeChatToolbar({ sessionId, actions, t }: FreeChatToolbarProps)
             ) : openMenu === 'knowledge' ? (
               <>
                 <div className={styles.moreSubHeader}>
-                  <button type="button" className={styles.moreBackButton} onClick={handleBackToMore}>
+                  <button autoFocus type="button" className={styles.moreBackButton} onClick={handleBackToMore}>
                     ← {t('moreBack')}
                   </button>
                 </div>
@@ -412,7 +413,7 @@ export function FreeChatToolbar({ sessionId, actions, t }: FreeChatToolbarProps)
             ) : (
               <>
                 <div className={styles.moreSubHeader}>
-                  <button type="button" className={styles.moreBackButton} onClick={handleBackToMore}>
+                  <button autoFocus type="button" className={styles.moreBackButton} onClick={handleBackToMore}>
                     ← {t('moreBack')}
                   </button>
                 </div>

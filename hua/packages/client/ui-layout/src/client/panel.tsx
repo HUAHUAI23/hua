@@ -70,7 +70,6 @@ export interface CanvasPanelInjected {
   readonly createCanvas: (title: string) => Promise<{ readonly id: CanvasId }>
   readonly ensureMainSession: (canvasId: CanvasId) => Promise<{ readonly sessionId: SessionId }>
   readonly retain: (sessionId: SessionId) => SessionReference
-  readonly openConversation: () => void
   /** Collapse the app navigation sidebar to its rail while the editor is open; returns the release function. */
   readonly collapseNavigation?: () => () => void
 }

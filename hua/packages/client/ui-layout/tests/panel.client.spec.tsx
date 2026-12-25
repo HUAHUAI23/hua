@@ -46,7 +46,7 @@ it.each(['Enter', 'Send'])('keeps the draft through a failed switch and allows %
     createCanvas: async () => ({ id }),
     ensureMainSession: async () => ({ sessionId }),
     retain: target => runtime.sessions.retain(target, { source: 'huaCanvas', facets: { conversation: true } }),
-    openConversation: vi.fn(), collapseNavigation: () => vi.fn(),
+    collapseNavigation: () => vi.fn(),
   }
   runtime.slots.register({
     name: 'main', key: 'hua-canvas', locale: 'huaCanvas',
@@ -113,7 +113,6 @@ it.each(['hua-general', 'hua-director'])('retains the first draft on failure and
     createCanvas: async () => ({ id }),
     ensureMainSession: ensure,
     retain: target => runtime.sessions.retain(target, { source: 'huaCanvas' }),
-    openConversation: vi.fn(),
     collapseNavigation: () => releaseNavigation,
   }
   await runtime.root.declare({ main: { kind: 'keyed', scope: 'root' } }, ({ renderSlot }) =>
@@ -278,7 +277,6 @@ it('expands conversation, pages older history to locate agent calls, and reports
       }
       return runtime.sessions.retain(target, { source: 'huaCanvas' })
     },
-    openConversation: vi.fn(),
   }
 
   const scrollIntoView = vi.fn()
@@ -407,7 +405,6 @@ it('reveals nested hidden="until-found" turn and step containers before scrollin
     createCanvas: async () => ({ id: canvasId }),
     ensureMainSession: vi.fn(async () => ({ sessionId: sourceSession })),
     retain: target => runtime.sessions.retain(target, { source: 'huaCanvas' }),
-    openConversation: vi.fn(),
   }
 
   let scrolledWhileVisible = false
@@ -519,7 +516,6 @@ it('expands a collapsed conversation sidebar and inserts single and multi-node r
     createCanvas: async () => ({ id: canvasId }),
     ensureMainSession,
     retain: target => runtime.sessions.retain(target, { source: 'huaCanvas' }),
-    openConversation: vi.fn(),
   }
 
   await runtime.root.declare({ main: { kind: 'keyed', scope: 'root' } }, ({ renderSlot }) =>
@@ -616,7 +612,6 @@ it('preserves existing draft text on an unbound canvas even when insertReference
     createCanvas: async () => ({ id: canvasId }),
     ensureMainSession,
     retain: target => runtime.sessions.retain(target, { source: 'huaCanvas' }),
-    openConversation: vi.fn(),
   }
 
   await runtime.root.declare({ main: { kind: 'keyed', scope: 'root' } }, ({ renderSlot }) =>
@@ -731,7 +726,6 @@ it('rejects node references while the initial draft send is pending and inserts 
     createCanvas: async () => ({ id: canvasId }),
     ensureMainSession,
     retain: target => runtime.sessions.retain(target, { source: 'huaCanvas' }),
-    openConversation: vi.fn(),
   }
 
   await runtime.root.declare({ main: { kind: 'keyed', scope: 'root' } }, ({ renderSlot }) =>
@@ -819,7 +813,6 @@ it('renders a single unified icon group for canvas layout controls without dupli
     createCanvas: async () => ({ id: canvasId }),
     ensureMainSession: async () => ({ sessionId: SessionId('s-layout') }),
     retain: target => runtime.sessions.retain(target, { source: 'huaCanvas' }),
-    openConversation: vi.fn(),
   }
   await runtime.root.declare({ main: { kind: 'keyed', scope: 'root' } }, ({ renderSlot }) =>
     renderSlot('main', {}, { entryKey: 'hua-canvas' }))
@@ -874,7 +867,6 @@ it('keeps focus on the matching layout button across full screen so Escape still
     createCanvas: async () => ({ id: canvasId }),
     ensureMainSession: async () => ({ sessionId: SessionId('s-layout-focus') }),
     retain: target => runtime.sessions.retain(target, { source: 'huaCanvas' }),
-    openConversation: vi.fn(),
   }
   await runtime.root.declare({ main: { kind: 'keyed', scope: 'root' } }, ({ renderSlot }) =>
     renderSlot('main', {}, { entryKey: 'hua-canvas' }))

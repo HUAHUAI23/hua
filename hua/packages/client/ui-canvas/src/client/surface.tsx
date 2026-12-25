@@ -402,7 +402,6 @@ export function Surface({
     }
   }, [registry, registryVersion])
 
-  const [preview, setPreview] = useState(false)
   const [pendingSelection, setPendingSelection] = useState<{ nodeId: string; seq: number }>()
   const [historyId, setHistoryId] = useState<NodeId>()
   const [marquee, setMarquee] = useState(false)
@@ -501,7 +500,6 @@ export function Surface({
     setRemovalSeq(undefined)
     setAddition(undefined)
     setAddMenu(undefined)
-    setPreview(false)
     setAssetTarget(undefined)
     setHoveredUpload(undefined)
     setAudio(undefined)
@@ -1659,7 +1657,6 @@ export function Surface({
   }, [actions.referenceNodes, canvasId, referencing])
 
   const openNodeContextMenu = useCallback((event: ReactMouseEvent, node: Card) => {
-    if (preview) return
     event.preventDefault()
     const rect = area.current?.getBoundingClientRect()
     const rawX = rect ? event.clientX - rect.left : event.clientX
@@ -1671,7 +1668,7 @@ export function Surface({
       x: Math.max(8, Math.min(rawX, maxX)),
       y: Math.max(8, Math.min(rawY, maxY)),
     })
-  }, [preview])
+  }, [])
 
   const openSelectionMenu = useCallback((event: ReactMouseEvent, cards: Card[]) => {
     if (cards[0]) openNodeContextMenu(event, cards[0])
@@ -1722,8 +1719,8 @@ export function Surface({
     void edit({ op: 'remove_nodes', nodeIds })
   }, [focusPane, edit])
 
-  const historyOpen = Boolean(historyId && historyId === selectedId && !preview)
-  useEffect(() => { setHistoryId(undefined) }, [selectedId, preview])
+  const historyOpen = Boolean(historyId && historyId === selectedId)
+  useEffect(() => { setHistoryId(undefined) }, [selectedId])
   const closeHistory = useCallback(() => { setHistoryId(undefined) }, [])
   const selectHistory = useCallback(async (selected: SelectedOutput | null, prompt?: string) => {
     if (!selectedNode || !('mediaView' in selectedNode.data)) return
@@ -1862,7 +1859,7 @@ export function Surface({
     }
     return center
   }, [graph, registry])
-  const mediaImport = useMediaImport(canvasId, blocked || preview, flowPoint, (media, { x, y }) =>
+  const mediaImport = useMediaImport(canvasId, blocked, flowPoint, (media, { x, y }) =>
     edit({
       op: 'add_node',
       node: { nodeType: 'local_upload', title: media.name?.slice(0, 200) || t('addLocalUpload'), media },
@@ -1884,7 +1881,6 @@ export function Surface({
         || event.ctrlKey
         || event.metaKey
         || disabled
-        || preview
         || historyOpen
         || Boolean(contextMenu)
         || Boolean(addMenu)
@@ -1921,7 +1917,7 @@ export function Surface({
     return () => {
       window.removeEventListener('keydown', onWindowKeyDown)
     }
-  }, [activeFocusedSectionId, addMenu, contextMenu, disabled, focusPane, handleExitSectionFocus, historyOpen, preview, sectionFocusState.sectionFocusPinned, selectNodes, selectedNodes.length])
+  }, [activeFocusedSectionId, addMenu, contextMenu, disabled, focusPane, handleExitSectionFocus, historyOpen, sectionFocusState.sectionFocusPinned, selectNodes, selectedNodes.length])
   const hoverNode = useCallback((_: ReactMouseEvent, card: Card) => {
     if (card.data.nodeType !== 'local_upload') return
     enterUpload()
@@ -2168,13 +2164,13 @@ export function Surface({
       if (event.clipboardData.types.length && !event.clipboardData.types.includes(NODE_CLIPBOARD_TYPE)) return
       // Chromium can dispatch paste to the last text caret after focus has returned to the canvas.
       const focusTarget = area.current?.contains(document.activeElement) ? document.activeElement : event.target
-      if (disabled || preview || event.defaultPrevented || !clipboard.current || !ownsShortcut(focusTarget)) return
+      if (disabled || event.defaultPrevented || !clipboard.current || !ownsShortcut(focusTarget)) return
       event.preventDefault()
       event.stopPropagation()
       void edit({ op: 'paste_nodes', ...(activeFocusedSectionId ? { sectionId: activeFocusedSectionId } : {}) })
     }}
     onKeyDown={event => {
-      if (disabled || preview || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey) return
+      if (disabled || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey) return
       const key = event.key.toLowerCase()
       const modifier = event.ctrlKey || event.metaKey
       if (key === 'escape' && historyOpen && !contextMenu && !addMenu) {
@@ -2233,8 +2229,7 @@ export function Surface({
         return
       }
       void edit(redo ? 'redo' : 'undo')
-    }}
-    role={preview ? 'dialog' : undefined} aria-label={preview ? t('preview') : undefined}>
+    }}>
     <input hidden type="file" multiple ref={mediaImport.picker} onChange={event => {
       const files = Array.from(event.currentTarget.files ?? [])
       event.currentTarget.value = ''
@@ -2285,7 +2280,7 @@ export function Surface({
             maskColor="color-mix(in srgb, var(--dsw-alias-bg-layer-2) 65%, transparent)" />}
           {overview && <Overview onSelect={selectNodes} nodes={visibleProjectedNodes} edges={visibleProjectedEdges} />}
           {!marquee && selectedNodes.length > 1 && <SelectionBounds nodes={selectedNodes} />}
-          {!overview && !preview && !contextMenu && !addMenu && toolbarNode && selectedNodes.length <= 1 &&
+          {!overview && !contextMenu && !addMenu && toolbarNode && selectedNodes.length <= 1 &&
             <CanvasNodeToolbar node={toolbarNode} t={t} disabled={disabled} runSlot={setRunSlot}
               {...toolbarActions} />}
         </ReactFlow>
