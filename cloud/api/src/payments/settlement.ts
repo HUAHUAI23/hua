@@ -15,7 +15,7 @@ import {
   PaymentGatewayError, tradeFactId,
   type GatewayNotification, type GatewaySession, type PaymentProvider, type TradeState,
 } from './gateway.ts'
-import type { PaymentMethods } from './methods.ts'
+import { callPaymentMethod, type PaymentMethods } from './methods.ts'
 
 type Source = 'request' | 'notify' | 'sync' | 'scheduler' | 'admin'
 /** The provider's final answer. `refunded` means a withdrawal returned money that had just been paid. */
@@ -115,17 +115,12 @@ export class PaymentSettlement {
     const [payment] = await this.db.execute<PaymentRow>(sql`SELECT ${columns} FROM payments.payments WHERE id = ${paymentId}`)
     if (!payment) throw new OpsError('HUA_PAYMENT_NOT_FOUND')
     try {
-      const pinned = await this.methods.open(this.db, payment.method_id)
-      try {
-        return await call(pinned, payment.trade_no)
-      } catch (error) {
-        // A provider that already dropped the old keys refuses them, or signs answers they cannot verify.
-        const refused = error instanceof PaymentGatewayError && (!error.retryable || error.code.endsWith('SIGNATURE_INVALID'))
-        if (!refused) throw error
-        const current = await this.methods.replacement(this.db, payment.provider, payment.method_id, pinned.identity)
-        if (!current) throw error
-        return await call(current, payment.trade_no)
-      }
+      return await callPaymentMethod(
+        this.db,
+        this.methods,
+        { methodId: payment.method_id, provider: payment.provider, tradeNo: payment.trade_no },
+        call,
+      )
     } catch (error) {
       await this.#recordFailure(payment.id, errorCode(error))
       if (error instanceof PaymentGatewayError) throw new OpsError('HUA_PAYMENT_UNAVAILABLE', undefined, { cause: error })
