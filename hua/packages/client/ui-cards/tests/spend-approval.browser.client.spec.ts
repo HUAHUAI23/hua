@@ -50,10 +50,18 @@ function loadChromium(): ChromiumLauncher | null {
   return null
 }
 
-function parseRgb(color: string): [number, number, number] {
-  const match = /rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)/u.exec(color)
+function parseRgb(color: string, backdrop?: string): [number, number, number] {
+  const match = /rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/u.exec(color)
   if (!match) throw new Error(`Expected rgb() color, got ${color}`)
-  return [Number(match[1]), Number(match[2]), Number(match[3])]
+  const rgb: [number, number, number] = [Number(match[1]), Number(match[2]), Number(match[3])]
+  if (!match[4] || !backdrop) return rgb
+  const alpha = Number(match[4])
+  const [r, g, b] = parseRgb(backdrop)
+  return [
+    rgb[0] * alpha + r * (1 - alpha),
+    rgb[1] * alpha + g * (1 - alpha),
+    rgb[2] * alpha + b * (1 - alpha),
+  ]
 }
 
 function luminance([r, g, b]: [number, number, number]): number {
@@ -64,9 +72,9 @@ function luminance([r, g, b]: [number, number, number]): number {
   return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
 }
 
-function contrastRatio(fg: string, bg: string): number {
+function contrastRatio(fg: string, bg: string, backdrop?: string): number {
   const l1 = luminance(parseRgb(fg))
-  const l2 = luminance(parseRgb(bg))
+  const l2 = luminance(parseRgb(bg, backdrop))
   const lighter = Math.max(l1, l2)
   const darker = Math.min(l1, l2)
   return (lighter + 0.05) / (darker + 0.05)
@@ -251,16 +259,31 @@ describe('SpendApprovalCard real theme browser acceptance', () => {
 
         const colors = await page.evaluate(() => {
           const btn = document.querySelector('[data-approval-card="interactive"] footer button:last-child')
-          const body = getComputedStyle(document.body)
+          const badges = Array.from(document.querySelectorAll('[data-approval-card]'), card => {
+            const badge = card.querySelector('header strong + span')
+            if (!badge) throw new Error('Missing approval badge')
+            const style = getComputedStyle(badge)
+            return {
+              status: card.getAttribute('data-approval-status'),
+              color: style.color,
+              bg: style.backgroundColor,
+              cardBg: getComputedStyle(card).backgroundColor,
+            }
+          })
           const btnStyle = btn ? getComputedStyle(btn) : null
           return {
-            bodyBg: body.backgroundColor,
+            badges,
             btnColor: btnStyle?.color ?? '',
             btnBg: btnStyle?.backgroundColor ?? '',
           }
         })
 
         expect(pageErrors, `${theme} page errors`).toEqual([])
+        expect(colors.badges.map(badge => badge.status)).toEqual(['pending', 'approved-once', 'rejected', 'timed-out'])
+        for (const badge of colors.badges) {
+          const ratio = contrastRatio(badge.color, badge.bg, badge.cardBg)
+          expect(ratio, `${theme} ${badge.status} badge contrast`).toBeGreaterThanOrEqual(4.5)
+        }
         expect(contrastRatio(colors.btnColor, colors.btnBg), `${theme} approval session button contrast (${colors.btnColor} on ${colors.btnBg})`).toBeGreaterThanOrEqual(4.5)
 
         if (process.env.CAPTURE_SCREENSHOTS === '1') {

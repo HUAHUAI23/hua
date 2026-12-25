@@ -306,12 +306,7 @@ createRoot(document.getElementById('root')).render(React.createElement(Showcase)
         font-weight: 600;
         color: var(--dsw-alias-label-primary);
       }
-      .cards-row {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 16px;
-        align-items: stretch;
-      }
+      .cards-row,
       .states-grid {
         display: grid;
         grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -416,11 +411,12 @@ describe('Documents & document_ref light/dark theme browser acceptance', () => {
             const rect = el?.getBoundingClientRect()
             return { selector, width: rect?.width ?? 0, height: rect?.height ?? 0 }
           })
-          return { bg: bodyStyle.backgroundColor, fg: bodyStyle.color, boxes }
+          return { bg: bodyStyle.backgroundColor, fg: bodyStyle.color, boxes, height: document.documentElement.scrollHeight }
         })
 
         expect(pageErrors, `${theme} page errors`).toEqual([])
         expect(consoleErrors, `${theme} console errors`).toEqual([])
+        expect(metrics.height, `${theme} showcase height`).toBeLessThanOrEqual(900)
         for (const box of metrics.boxes) {
           expect(box.width, `${theme} ${box.selector} width`).toBeGreaterThan(0)
           expect(box.height, `${theme} ${box.selector} height`).toBeGreaterThan(0)
@@ -430,7 +426,7 @@ describe('Documents & document_ref light/dark theme browser acceptance', () => {
         if (process.env.CAPTURE_SCREENSHOTS === '1') {
           await page.screenshot({
             path: resolve(screenshotDir, `documents-states-${theme}.png`),
-            fullPage: true,
+            fullPage: false,
           })
         }
       }

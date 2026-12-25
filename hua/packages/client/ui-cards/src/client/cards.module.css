@@ -173,22 +173,18 @@
   border: 1px solid var(--dsw-alias-border-l3);
 }
 .approvalBadgePending {
-  color: var(--dsw-alias-state-warn-label);
   background: var(--dsw-alias-state-warn-tertiary);
   border-color: var(--dsw-alias-state-warn-secondary);
 }
 .approvalBadgeApproved {
-  color: var(--dsw-alias-state-success-primary);
   background: var(--dsw-alias-state-success-tertiary);
   border-color: var(--dsw-alias-state-success-secondary);
 }
 .approvalBadgeRejected {
-  color: var(--dsw-alias-state-error-primary);
   background: var(--dsw-alias-interactive-bg-hover-danger);
   border-color: var(--dsw-alias-state-error-secondary);
 }
 .approvalBadgeTimeout {
-  color: var(--dsw-alias-label-caption);
   background: var(--dsw-alias-interactive-bg-hover);
   border-color: var(--dsw-alias-border-l3);
 }
