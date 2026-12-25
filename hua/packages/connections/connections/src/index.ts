@@ -62,6 +62,7 @@ export {
 } from './cloud.ts'
 export {
   CloudCatalogModelsSchema,
+  followCloudModels,
   provideCloudConnections,
   type CloudCatalogModel,
   type CloudCatalogSource,

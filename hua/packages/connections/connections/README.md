@@ -42,6 +42,8 @@ Host 调用 `provideCloudConnections(ctx, { catalog, gatewayBaseUrl })`，为 `l
 - **模型下架**：下架的模型不能新建调用，连接本身保留，已有任务继续轮询和取消。
 - **只读**：`upsert`、`remove` 和 Remote 设置接口拒绝新建、改写或删除云端连接。连接只在内存中，SQLite 不保存也不还原云端地址。
 
+其他包需要目录中的更多字段时用 `followCloudModels(ctx, catalog, apply)`，校验和沿用上一份列表的规则与上面相同。
+
 测试可用 `FakeConnectionsService` 在内存中验证来源切换与严格同源路由。
 
 ## 边界

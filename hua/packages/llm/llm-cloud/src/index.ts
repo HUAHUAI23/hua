@@ -29,16 +29,19 @@ import {
 import { requestImageBudgetFailure, uniqueRequestImageRefs } from '@deepseek-ai/dsh-llm/message'
 import {
   AccountError,
+  CloudHttpError,
   createFakeCloudAccess,
+  failedBeforeDelivery,
   readCloudHttpError,
   type AccountBinding,
   type CloudAccess,
   type CloudChatMessagePayload,
   type CloudChatRequestBody,
 } from '@hua/account'
-import { FakeConnectionsService, type ConnectionsService } from '@hua/connections'
+import { FakeConnectionsService, followCloudModels, type CloudCatalogSource, type ConnectionsService } from '@hua/connections'
 import type { CloudBillingChangedEvent } from '@hua/entitlement'
 import { uuidv7 } from '@hua/ids'
+import { readCloudLlmModels } from './catalog.ts'
 import {
   createFakeCloudChatBundle,
   FakeCloudChatGateway,
@@ -119,24 +122,25 @@ function imageTarget(ref: ImageAttachmentRef, { maxEdge, maxBytes }: CloudImageL
   }
 }
 
+/** 付费请求可能已被网关受理的失败。目录外的 5xx 来自中间代理，同样无法确定是否受理。 */
+function outcomeUnknown(error: unknown): boolean {
+  if (error instanceof CloudHttpError) return error.code === 'HUA_GW_ADMISSION_UNAVAILABLE' && error.status !== 503
+  if (error instanceof AccountError) {
+    return error.code === 'HUA_ACCOUNT_UNAVAILABLE' && error.cause !== undefined && !failedBeforeDelivery(error.cause)
+  }
+  return true
+}
+
+/** 只保留稳定错误码。结果未知时统一为 `HUA_GW_OUTCOME_UNKNOWN`，由调用方按原键查账。 */
 function toLlmError(error: unknown, callId?: string): LlmError {
   if (error instanceof LlmError) return error
-  if (error instanceof AccountError) {
-    return LlmError.fromFailure({
-      code: error.code,
-      message: error.code,
-    }, { cause: error })
-  }
-  const code = error instanceof Error && 'code' in error && typeof error.code === 'string'
+  const code = !outcomeUnknown(error) && (error instanceof CloudHttpError || error instanceof AccountError)
     ? error.code
     : 'HUA_GW_OUTCOME_UNKNOWN'
-  const status = error instanceof Error && 'status' in error && typeof error.status === 'number'
-    ? error.status
-    : undefined
   return LlmError.fromFailure({
     code,
     message: code,
-    ...(status === undefined ? {} : { status }),
+    ...(error instanceof CloudHttpError ? { status: error.status } : {}),
     ...(callId === undefined ? {} : { requestId: brandString<ProviderRequestId>(callId) }),
   }, { cause: error })
 }
@@ -318,6 +322,9 @@ export class CloudLlmAdapter extends LlmAdapter {
     allowedModels: readonly string[],
   ): AsyncIterable<StreamChunk> {
     options.signal?.throwIfAborted()
+    if (options.stop !== undefined) {
+      throw new LlmError('Hua Cloud chat does not support stop sequences', 'UNSUPPORTED_OPTION')
+    }
     // 先准备消息：内容不受支持时不生成调用键，也不发出付费请求。读取图片期间账号或来源可能变化，之后再校验。
     const messages = await this.requestMessages(options)
     options.signal?.throwIfAborted()
@@ -382,12 +389,13 @@ export class CloudLlmAdapter extends LlmAdapter {
     }
 
     try {
-      yield* parseCloudChatSse(response.body, callId, options.signal)
-      this.onBillingChanged?.({
-        operation: 'chat',
-        reference: callId ?? idempotencyKey,
-        status: 'settled',
-      })
+      for await (const chunk of parseCloudChatSse(response.body, callId, options.signal)) {
+        // 调用方收到结束原因后可能不再读取，因此先通知账务变化。
+        if (chunk.type === 'finish') {
+          this.onBillingChanged?.({ operation: 'chat', reference: callId ?? idempotencyKey, status: 'settled' })
+        }
+        yield chunk
+      }
     } catch (error) {
       options.signal?.throwIfAborted()
       throw toLlmError(error, callId)
@@ -443,19 +451,45 @@ export const name = 'hua-llm-cloud'
 /** 依赖 `llm`、`huaAccount` 与 `connections` 服务。 */
 export const inject = ['llm', 'huaAccount', 'connections']
 
+/** 装配方传入的依赖，不来自 profile 文件。 */
+export interface Config {
+  /** 已验签的模型目录，与 `provideCloudConnections` 使用同一份。真实模式必填，mock 模式忽略。 */
+  readonly catalog?: CloudCatalogSource
+}
+
 /**
- * 在 Host 注册 `hua-cloud` 对话 adapter；mock 模式下自动使用内存 fake，禁止访问真实网关。
+ * 在 Host 注册 `hua-cloud` 对话 adapter。真实模式的可选模型跟随目录更新；
+ * mock 模式使用内存 fake，禁止访问真实网关。
  * @param ctx - Host 上下文。
+ * @param config - 装配方传入的模型目录。
  */
-export function apply(ctx: Context): void {
+export function apply(ctx: Context, config: Config = {}): void {
   const host: Required<Pick<CloudLlmAdapterOptions, 'onBillingChanged' | 'resolveAttachments' | 'resolveImageAccess'>> = {
     onBillingChanged: (event) => { ctx.emit('hua/cloud/billing-changed', event) },
     resolveAttachments: () => ctx.get('attachments'),
     resolveImageAccess: (attachments, ref) =>
       resolveImageAttachmentAccess(attachments, path => ctx.get('fs')?.processPathFromHostPath(path), ref),
   }
-  const adapter = process.env.HUA_MODEL_MODE === 'real'
-    ? new CloudLlmAdapter({ account: ctx.huaAccount, connections: ctx.connections, ...host })
-    : createFakeCloudLlmSetup(host).adapter
-  ctx.effect(() => ctx.llm.registerAdapter([HUA_CLOUD_LLM_PROVIDER], adapter), 'hua-llm-cloud.adapter')
+  const register = (adapter: CloudLlmAdapter): void => {
+    ctx.effect(() => ctx.llm.registerAdapter([HUA_CLOUD_LLM_PROVIDER], adapter), 'hua-llm-cloud.adapter')
+  }
+  if (process.env.HUA_MODEL_MODE !== 'real') {
+    register(createFakeCloudLlmSetup(host).adapter)
+    return
+  }
+  const { catalog } = config
+  if (!catalog) throw new TypeError('hua-llm-cloud requires the verified model catalog in real mode')
+  let models: readonly CloudLlmCatalogModel[] = []
+  register(new CloudLlmAdapter({
+    account: ctx.huaAccount, connections: ctx.connections, listCatalogModels: () => models, ...host,
+  }))
+  ctx.effect(() => followCloudModels(ctx, catalog, (entries) => {
+    const next = readCloudLlmModels(entries)
+    if (!next) {
+      ctx.logger(name).warn('Cloud chat models have invalid fields; keeping the previous models')
+      return
+    }
+    models = next
+    ctx.emit('llm/models-updated', HUA_CLOUD_LLM_PROVIDER)
+  }), 'hua-llm-cloud.catalog')
 }

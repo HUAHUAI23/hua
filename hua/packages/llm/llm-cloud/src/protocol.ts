@@ -35,6 +35,7 @@ import {
   type GatewayErrorCode,
 } from '@hua/contracts'
 import { UUID_V7_PATTERN, uuidv7 } from '@hua/ids'
+import { EventSourceParserStream } from 'eventsource-parser/stream'
 import { z } from 'zod'
 
 export { HUA_CLOUD_LLM_PROVIDER } from '@hua/connections'
@@ -300,7 +301,17 @@ export function serializeCloudChatMessages(
   return out
 }
 
-function mapFinishReason(raw: string | null, sawToolCall: boolean): FinishReason {
+function mapFinishReason(raw: string, sawToolCall: boolean, callId: string | undefined): FinishReason {
+  if (raw === 'content_filter') {
+    return {
+      kind: 'error',
+      failure: {
+        code: 'CONTENT_REFUSED',
+        message: 'The model stopped because its content safety filter blocked the request or the answer',
+        ...(callId === undefined ? {} : { requestId: brandString<ProviderRequestId>(callId) }),
+      },
+    }
+  }
   if (raw === 'tool_calls' || (raw === 'stop' && sawToolCall)) return { kind: 'tool-calls' }
   if (raw === 'length' || raw === 'max_tokens') return { kind: 'max-tokens' }
   return { kind: 'stop' }
@@ -324,33 +335,25 @@ interface ActiveToolSlot {
 
 /**
  * 解析网关 `/v1/chat/completions` 的 `text/event-stream` 字节流为有序 {@link StreamChunk}。
- * 只有同时收到结束帧和 `data: [DONE]` 才正常完成；提前断流、缺帧或错误帧都会抛出结构化 `LlmError`。
+ * 只有同时收到结束帧和 `data: [DONE]` 才完成；提前断流、缺帧或错误帧都会抛出结构化 `LlmError`。
+ * 内容被安全审查拦截时先给出已有内容和用量，再以 `CONTENT_REFUSED` 错误收尾。
+ * 出错、取消或调用方不再读取时都会取消响应体。
  * @param body - 响应字节流。
  * @param callId - 响应头 `X-Hua-Call-Id`（若存在）。
  * @param signal - 调用取消信号。
  * @returns 符合 `LlmAdapter.stream` 契约的块流。
  */
 export async function* parseCloudChatSse(
-  body: ReadableStream<Uint8Array>,
+  body: ReadableStream<BufferSource>,
   callId: string | undefined,
   signal?: AbortSignal,
 ): AsyncIterable<StreamChunk> {
-  const reader = body.getReader()
-  const decoder = new TextDecoder()
-  let buffer = ''
   let nextBlockIndex = 0
   let textBlockIndex: number | null = null
   let accumulatedText = ''
   const toolSlots = new Map<number, ActiveToolSlot>()
   let finishReason: FinishReason | null = null
   let finalUsage: TokenUsage | null = null
-
-  const abortListener = (): void => {
-    void reader.cancel(signal?.reason).catch((_cancelFailed: unknown) => {
-      // Aborted stream cleanup cannot alter the cancellation reason.
-    })
-  }
-  signal?.addEventListener('abort', abortListener, { once: true })
 
   const closeOpenBlocks = function* (): Generator<StreamChunk> {
     if (textBlockIndex !== null) {
@@ -443,7 +446,7 @@ export async function* parseCloudChatSse(
         }
       }
       if (choice.finish_reason !== null) {
-        finishReason = mapFinishReason(choice.finish_reason, toolSlots.size > 0)
+        finishReason = mapFinishReason(choice.finish_reason, toolSlots.size > 0, callId)
       }
     }
     if (chunk.usage) {
@@ -466,47 +469,17 @@ export async function* parseCloudChatSse(
     yield { type: 'finish', reason: finishReason }
   }
 
-  try {
-    let sawDone = false
-    while (!sawDone) {
-      signal?.throwIfAborted()
-      const { value, done } = await reader.read()
-      signal?.throwIfAborted()
-      if (done) {
-        buffer += decoder.decode()
-        break
-      }
-      buffer += decoder.decode(value, { stream: true })
-      let boundary = buffer.indexOf('\n\n')
-      while (boundary !== -1) {
-        const rawEvent = buffer.slice(0, boundary)
-        buffer = buffer.slice(boundary + 2)
-        const dataLines: string[] = []
-        for (const line of rawEvent.split(/\r?\n/)) {
-          if (line.startsWith('data:')) {
-            dataLines.push(line.slice(5).trimStart())
-          }
-        }
-        if (dataLines.length > 0) {
-          sawDone = yield* processEventData(dataLines.join('\n'))
-          if (sawDone) break
-        }
-        boundary = buffer.indexOf('\n\n')
-      }
-    }
-    if (!sawDone && buffer.trim().length > 0) {
-      const dataLines = buffer
-        .split(/\r?\n/)
-        .filter(line => line.startsWith('data:'))
-        .map(line => line.slice(5).trimStart())
-      if (dataLines.length > 0) sawDone = yield* processEventData(dataLines.join('\n'))
-    }
-    if (!sawDone) raiseGatewayFailure('HUA_GW_OUTCOME_UNKNOWN', callId)
-    yield* completeStream()
-  } finally {
-    signal?.removeEventListener('abort', abortListener)
-    reader.releaseLock()
+  const events = body
+    .pipeThrough(new TextDecoderStream(), signal === undefined ? {} : { signal })
+    .pipeThrough(new EventSourceParserStream())
+  let sawDone = false
+  for await (const { data } of events) {
+    signal?.throwIfAborted()
+    sawDone = yield* processEventData(data)
+    if (sawDone) break
   }
+  if (!sawDone) raiseGatewayFailure('HUA_GW_OUTCOME_UNKNOWN', callId)
+  yield* completeStream()
 }
 
 /** `FakeCloudChatGateway` 模拟的单轮流式场景配置。 */
@@ -522,6 +495,8 @@ export type FakeChatStreamScenario =
     readonly inputTokens?: number
     readonly cachedTokens?: number
     readonly outputTokens?: number
+    /** 默认按是否有工具调用取 `tool_calls` 或 `stop`。 */
+    readonly finishReason?: string
     readonly splitEveryBytes?: number
   }
   | { readonly kind: 'drop_before_first_frame'; readonly statusOnLookup?: 'reconciling' | 'interrupted' }
@@ -772,7 +747,7 @@ export class FakeCloudChatGateway {
       }
       ssePayloads.push(`data: ${JSON.stringify({
         ...base,
-        choices: [{ index: 0, delta: {}, finish_reason: current.toolCall ? 'tool_calls' : 'stop' }],
+        choices: [{ index: 0, delta: {}, finish_reason: current.finishReason ?? (current.toolCall ? 'tool_calls' : 'stop') }],
       })}\n\n`)
       ssePayloads.push(`data: ${JSON.stringify({
         ...base,
