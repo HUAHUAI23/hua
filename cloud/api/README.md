@@ -202,3 +202,19 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 多个实例可以同时运行，每个月只入账一次，每次变化只通知一次。单项失败整体回滚，不影响其他账号，从 15 秒起逐次加倍重试，最长 5 分钟。错误码记在周期的 `grant_error_code` 或账号的 `sync_error_code`。连续失败 6 次后每次失败都写错误日志 `Membership schedule needs an operator`，投递由 CLD-API-21 接入。修复数据后下一次重试成功即清除计数。
 
 0013 为已有周期登记首月起的排期，worker 启动后补发缺少的月份。
+
+## 冻结巡检
+
+同一个 worker 进程每轮由 `src/billing/patrol.ts` 的 `HoldPatrol` 领取最多 20 笔已过截止时间的 `held` 冻结，时间以数据库时钟为准，多个实例不会同时处理同一笔。巡检通过 `CallCheck`（`src/contracts/ledger.ts`）向网关查调用状态，网关实现是 `cloud/gateway/src/billing/check.ts`。巡检只续租和排队，从不结算或释放，调用的终态与冻结只由网关在同一事务里写入。
+
+| 网关记录 | 处理 |
+|---|---|
+| 从未取得发送权的 `held` | 网关标为 `failed`（媒体任务已请求取消的标为 `cancelled`）并释放全部冻结 |
+| 在途，且租约有效或下次检查未到点 | 续期 60 秒 |
+| `reconciling`、租约和检查都已过期、查无记录 | 保持冻结，`review_reason` 记 `unverified` |
+| 查询失败 | 保持冻结，记 `check_failed` |
+| 仍在运行，但已达冻结最长时限（24 小时） | 保持冻结，记 `over_deadline` |
+
+排队的冻结按过期时长复查，间隔 15 秒到 5 分钟。过期满 5 分钟仍在队列时写错误日志 `Credit hold needs an operator`，之后每次复查再次记录，接收方按冻结 ID 去重，投递由 CLD-API-21 接入。恢复运行后自动移出队列。待核查队列即 `status = 'held' AND review_reason IS NOT NULL`。
+
+worker 读取网关表，数据库须同时执行过 `pnpm --filter @hua/cloud-gateway db:migrate`。网关组装账本时须使用同一个 `maxHoldMs`（24 小时）。0014 为 `billing.billing_holds` 增加 `patrol_at`、`patrol_version` 和 `review_reason`。

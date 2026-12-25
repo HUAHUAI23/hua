@@ -1,13 +1,22 @@
 /** Background process of the Cloud API. Any number of instances may run, and none holds state. */
+import { HoldPatrol } from '../../api/src/billing/patrol.ts'
+import { BillingSettlements } from '../../api/src/billing/settle.ts'
 import { loadWorkerConfig } from '../../api/src/config.ts'
 import { createDatabase } from '../../api/src/db/client.ts'
 import { GrowthSchedule } from '../../api/src/growth/schedule.ts'
+import { enqueueEvent } from '../../api/src/ops/events.ts'
 import { createPayments } from '../../api/src/orders/payments.ts'
 import { PaymentChecks } from '../../api/src/payments/checks.ts'
+import { createCallCheck } from '../../gateway/src/billing/check.ts'
+import { GatewaySettlements } from '../../gateway/src/billing/settle.ts'
 
 const IDLE_MS = 1000
 /** About eight minutes of failures with the backoff in `PaymentChecks` and `GrowthSchedule`. */
 const MAX_ATTEMPTS = 6
+/** Longest life of a hold. The gateway's ledger must use the same value. */
+const MAX_HOLD_MS = 24 * 60 * 60_000
+const HOLD_RENEW_MS = 60_000
+const HOLD_ALERT_AFTER_MS = 5 * 60_000
 
 const config = loadWorkerConfig()
 const database = createDatabase(config.databaseUrl)
@@ -26,6 +35,17 @@ const growth = new GrowthSchedule(database.db, {
   },
 })
 
+const ledger = new BillingSettlements({ db: database.db, enqueueEvent, maxHoldMs: MAX_HOLD_MS })
+const holds = new HoldPatrol(database.db, {
+  check: createCallCheck(database.db, new GatewaySettlements({ db: database.db, api: ledger })),
+  ledger,
+  renewMs: HOLD_RENEW_MS,
+  alertAfterMs: HOLD_ALERT_AFTER_MS,
+  async alert(hold, reason) {
+    console.error('Credit hold needs an operator', { ...hold, reason })
+  },
+})
+
 const stop = new AbortController()
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => { stop.abort() })
 const stopped = new Promise<void>(resolve => { stop.signal.addEventListener('abort', () => { resolve() }) })
@@ -36,6 +56,7 @@ while (!stop.signal.aborted) {
   try {
     claimed = await checks.advance()
     claimed += await growth.advance()
+    claimed += await holds.advance()
   } catch {
     // The error may quote the connection. Every pass reads its work from the database again.
     console.error('Cloud worker could not reach the database')

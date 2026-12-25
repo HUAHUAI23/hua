@@ -2,7 +2,7 @@ import type { Ledger } from '../../../api/src/contracts/ledger.ts'
 
 export type { PriceSpec } from '../../../api/src/contracts/billing.ts'
 export type {
-  CallRef, Hold, Model, Release, ReleaseReason, Reservation, Settlement, Usage,
+  CallCheck, CallRef, CallState, Hold, Model, Release, ReleaseReason, Reservation, Settlement, Usage,
 } from '../../../api/src/contracts/ledger.ts'
 
 export type GatewayKind = 'llm' | 'image' | 'video'

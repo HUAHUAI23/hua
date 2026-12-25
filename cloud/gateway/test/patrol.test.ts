@@ -1,0 +1,143 @@
+import { expect, it } from 'bun:test'
+import { uuidv7 } from '@hua/ids'
+import { sql } from 'drizzle-orm'
+import { HoldPatrol } from '../../api/src/billing/patrol.ts'
+import { BillingSettlements } from '../../api/src/billing/settle.ts'
+import type { CloudDatabase } from '../../api/src/db/client.ts'
+import { enqueueEvent } from '../../api/src/ops/events.ts'
+import { hasPostgres } from '../../api/test/postgres.ts'
+import { createCallCheck } from '../src/billing/check.ts'
+import { GatewaySettlements } from '../src/billing/settle.ts'
+import type { CallRef } from '../src/contracts/cloud-api.ts'
+import { beginReconciliation, beginSubmission, reschedule, table } from '../src/db/leases.ts'
+import { chat, images, withBilling } from './billing-fixture.ts'
+import { insertChannel } from './gateway-db.ts'
+
+const postgres = it.skipIf(!hasPostgres)
+const ttl = 60_000
+
+function withCalls(run: (fixture: ReturnType<typeof setup>) => Promise<void>) {
+  return withBilling(async (db, billing) => {
+    const channelId = uuidv7()
+    await db.execute(insertChannel(channelId))
+    await run(setup(db, billing, channelId))
+  })
+}
+
+function setup(db: CloudDatabase, { account, gateway }: Parameters<Parameters<typeof withBilling>[0]>[1], channelId: string) {
+  const ledger = new BillingSettlements({ db, enqueueEvent, maxHoldMs: 86_400_000 })
+  const settlements = new GatewaySettlements({ db, api: ledger })
+  const check = createCallCheck(db, settlements)
+  const patrol = new HoldPatrol(db, { check, ledger, renewMs: ttl, alertAfterMs: 0, alert: async () => {} })
+  const accept = async (input: ReturnType<typeof images> | ReturnType<typeof chat>) => {
+    const result = 'idempotencyKey' in input ? await gateway.acceptChat(input) : await gateway.acceptMedia(input)
+    if (result.outcome !== 'accepted') throw new Error('Expected a new record')
+    return result.ref
+  }
+  const send = async (ref: CallRef, status: string) => {
+    const lease = await beginSubmission(db, ref, { channelId, revision: 1n, submissionId: uuidv7() }, ttl)
+    if (!lease) throw new Error('Expected to send')
+    await db.execute(sql`UPDATE ${table(ref.kind)} SET status = ${status} WHERE id = ${ref.id}`)
+    return lease
+  }
+  /** The process that held the call stopped a while ago. */
+  const abandon = (ref: CallRef) => db.execute(sql`
+    UPDATE ${table(ref.kind)} SET lease_until = now() - interval '1 second', next_check_at = now() - interval '1 second'
+    WHERE id = ${ref.id}`)
+  const row = async (ref: CallRef) => (await db.execute(sql`SELECT * FROM ${table(ref.kind)} WHERE id = ${ref.id}`))[0]!
+  const hold = async (ref: CallRef) => (await db.execute(sql`
+    SELECT status, review_reason, outcome, expires_at > now() + interval '90 seconds' AS renewed
+    FROM billing.billing_holds WHERE call_id = ${ref.id}`))[0]!
+  // Two minutes ahead, so every hold reserved by this test is past its deadline.
+  const advance = () => patrol.advance(new Date(Date.now() + 120_000))
+  return { db, account, ledger, settlements, check, accept, send, abandon, row, hold, advance }
+}
+
+postgres('frees calls that were never sent, so nothing was charged', () => withCalls(async fixture => {
+  const { db, account, accept, row, hold, advance } = fixture
+  const owner = await account('100')
+  const call = await accept(chat(owner, uuidv7()))
+  const task = await accept(images(owner, uuidv7(), 10))
+  const withdrawn = await accept(images(owner, uuidv7(), 10))
+  await db.execute(sql`UPDATE gateway.gateway_tasks SET cancel_requested_at = now() WHERE id = ${withdrawn.id}`)
+
+  expect(await advance()).toBe(3)
+  for (const ref of [call, task]) {
+    expect(await row(ref)).toMatchObject({ status: 'failed', error_code: 'HUA_GW_DELIVERY_FAILED' })
+    expect(await hold(ref)).toMatchObject({ status: 'released', outcome: { reason: 'failed_unbilled' } })
+  }
+  expect(await row(withdrawn)).toMatchObject({ status: 'cancelled', error_code: null })
+  expect(await hold(withdrawn)).toMatchObject({ status: 'released', outcome: { reason: 'cancelled_unbilled' } })
+}))
+
+postgres('renews calls with a live lease or a pending poll, which then settle once', () => withCalls(async fixture => {
+  const { db, account, accept, send, settlements, hold, advance } = fixture
+  const owner = await account('100')
+  const call = await accept(chat(owner, uuidv7()))
+  const streaming = await send(call, 'streaming')
+  const task = await accept(images(owner, uuidv7(), 10))
+  const polled = await send(task, 'running')
+  await reschedule(db, polled, new Date(Date.now() + 60_000))
+
+  expect(await advance()).toBe(2)
+  for (const ref of [call, task]) expect(await hold(ref)).toMatchObject({ status: 'held', review_reason: null, renewed: true })
+
+  const closed = await settlements.settle(streaming, { from: 'streaming', to: 'succeeded' },
+    { input_tokens: 5n, cached_tokens: 0n, output_tokens: 3n })
+  expect(closed).toMatchObject({ outcome: 'closed', receipt: { status: 'settled', C: 13n } })
+}))
+
+postgres('never frees a call whose outcome is unknown', () => withCalls(async fixture => {
+  const { db, account, accept, send, abandon, row, hold, advance } = fixture
+  const owner = await account('100')
+  const dead = await accept(chat(owner, uuidv7()))
+  await send(dead, 'submitting')
+  await abandon(dead)
+  const reconciling = await accept(images(owner, uuidv7(), 10))
+  const lease = await send(reconciling, 'running')
+  // A scheduled reconciliation is not progress of the call.
+  expect(await beginReconciliation(db, lease, 'running')).toBe(true)
+  const overdue = await accept(images(owner, uuidv7(), 10))
+  await send(overdue, 'running')
+  await abandon(overdue)
+
+  expect(await advance()).toBe(3)
+  for (const ref of [dead, reconciling, overdue]) {
+    expect(await hold(ref)).toMatchObject({ status: 'held', review_reason: 'unverified', renewed: false })
+  }
+  expect(await row(dead)).toMatchObject({ status: 'submitting' })
+  expect(await row(reconciling)).toMatchObject({ status: 'reconciling' })
+}))
+
+postgres('reports missing, foreign and finished records without touching them', () => withCalls(async fixture => {
+  const { db, account, accept, send, check, settlements, row } = fixture
+  const owner = await account('100')
+  const call = await accept(chat(owner, uuidv7()))
+  expect(await check(await account('1'), call)).toBe('unverified')
+  expect(await row(call)).toMatchObject({ status: 'held' })
+  expect(await check(owner, { kind: 'media', id: uuidv7() })).toBe('unverified')
+
+  const lease = await send(call, 'streaming')
+  await settlements.release(lease, { from: 'streaming', to: 'interrupted' })
+  expect(await check(owner, call)).toBe('closed')
+
+  // A worker claimed the unsent record, so it is that worker's to end.
+  const claimed = await accept(images(owner, uuidv7(), 10))
+  await db.execute(sql`
+    UPDATE gateway.gateway_tasks SET lease_version = 1, lease_until = now() + interval '1 minute' WHERE id = ${claimed.id}`)
+  expect(await check(owner, claimed)).toBe('running')
+  expect(await row(claimed)).toMatchObject({ status: 'held' })
+}))
+
+postgres('follows a sender that claims the call during the check', () => withCalls(async fixture => {
+  const { db, account, accept, send } = fixture
+  const owner = await account('100')
+  const call = await accept(chat(owner, uuidv7()))
+  const check = createCallCheck(db, {
+    async releaseUnsent(ref) {
+      await send(ref, 'submitting')
+      return { outcome: 'lost', status: 'submitting' }
+    },
+  })
+  expect(await check(owner, call)).toBe('running')
+}))
