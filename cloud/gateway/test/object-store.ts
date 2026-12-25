@@ -9,7 +9,7 @@ function denied(status: number, code: string) {
   return new Response(`<Error><Code>${code}</Code><Message>${code}</Message></Error>`, { status })
 }
 
-/** Local S3 endpoint with one path-style bucket. It checks presigned uploads the way S3 does. */
+/** Local S3 endpoint with one path-style bucket. It checks presigned requests the way S3 does. */
 export function startObjectStore(timeoutMs = 5_000) {
   const objects = new Map<string, Uint8Array<ArrayBuffer>>()
   const state = {
@@ -20,7 +20,7 @@ export function startObjectStore(timeoutMs = 5_000) {
     reads: 0,
   }
 
-  async function checkUpload(request: Request, url: URL, body: Uint8Array) {
+  async function checkSignature(request: Request, url: URL) {
     const query = url.searchParams
     const signature = query.get('X-Amz-Signature')
     const datetime = query.get('X-Amz-Date') ?? ''
@@ -36,8 +36,6 @@ export function startObjectStore(timeoutMs = 5_000) {
     if (signature !== expected.url.searchParams.get('X-Amz-Signature')) return denied(403, 'SignatureDoesNotMatch')
     const issued = Date.parse(datetime.replace(/^(\d{4})(\d\d)(\d\dT\d\d)(\d\d)/, '$1-$2-$3:$4:'))
     if (state.now() >= issued + Number(query.get('X-Amz-Expires')) * 1000) return denied(403, 'AccessDenied')
-    const checksum = createHash('sha256').update(body).digest('base64')
-    if (state.checksums && query.get('x-amz-checksum-sha256') !== checksum) return denied(400, 'BadDigest')
     return undefined
   }
 
@@ -49,10 +47,16 @@ export function startObjectStore(timeoutMs = 5_000) {
       const key = url.pathname.replace('/temporary/', '')
       const presigned = url.searchParams.has('X-Amz-Signature')
       if (!presigned && !request.headers.get('Authorization')?.startsWith('AWS4-HMAC-SHA256 ')) return denied(403, 'AccessDenied')
+      if (presigned) {
+        const failure = await checkSignature(request, url)
+        if (failure) return failure
+      }
       if (request.method === 'PUT') {
         const body = await request.bytes()
-        const failure = presigned ? await checkUpload(request, url, body) : undefined
-        if (failure) return failure
+        if (presigned && state.checksums) {
+          const checksum = createHash('sha256').update(body).digest('base64')
+          if (url.searchParams.get('x-amz-checksum-sha256') !== checksum) return denied(400, 'BadDigest')
+        }
         objects.set(key, body)
         return new Response(null, { headers: { ETag: '"test"' } })
       }
@@ -70,6 +74,10 @@ export function startObjectStore(timeoutMs = 5_000) {
     storage: new S3TemporaryStorage({
       ...credentials, endpoint: server.url.origin, publicUrl, bucket: 'temporary', virtualHostedStyle: false, timeoutMs,
     }),
+    get(url: string) {
+      const target = new URL(url)
+      return fetch(server.url.origin + target.pathname + target.search, { redirect: 'error' })
+    },
     /** Upload like the desktop client, which sets only Content-Type itself. */
     async put(url: string, body: Uint8Array<ArrayBuffer>, mime: string) {
       const target = new URL(url)

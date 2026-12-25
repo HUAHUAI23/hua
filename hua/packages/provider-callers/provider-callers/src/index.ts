@@ -4,7 +4,23 @@ import type { ConnectionId, GenTaskId } from '@hua/ids'
 import type { ModelKey } from '@hua/contracts'
 
 export { GoogleVeoCaller } from './google-genai/veo.ts'
-export { VolcengineArkSeedanceCaller, type SeedanceCallerOptions } from './volcengine-ark/seedance.ts'
+export {
+  VOLCENGINE_SEEDANCE_1_5_PRO_KEY,
+  VOLCENGINE_SEEDANCE_1_5_PRO_MODEL,
+  VOLCENGINE_SEEDANCE_2_0_FAST_KEY,
+  VOLCENGINE_SEEDANCE_2_0_FAST_MODEL,
+  VOLCENGINE_SEEDANCE_2_0_KEY,
+  VOLCENGINE_SEEDANCE_2_0_MINI_KEY,
+  VOLCENGINE_SEEDANCE_2_0_MINI_MODEL,
+  VOLCENGINE_SEEDANCE_2_0_MODEL,
+  VOLCENGINE_SEEDANCE_2_5_FLASH_KEY,
+  VOLCENGINE_SEEDANCE_2_5_FLASH_MODEL,
+  VOLCENGINE_SEEDANCE_2_5_KEY,
+  VOLCENGINE_SEEDANCE_2_5_MODEL,
+  VOLCENGINE_SEEDANCE_KEYS,
+  VolcengineArkSeedanceCaller,
+  type SeedanceCallerOptions,
+} from './volcengine-ark/seedance.ts'
 
 export {
   GOOGLE_GENAI_FORMAT,
@@ -34,6 +50,11 @@ export interface ProviderTaskMedia {
   readonly mediaObjectId: string
   readonly kind: string
   readonly role?: string
+  readonly metadata?: {
+    readonly mimeType?: string
+    readonly hasAlpha?: boolean
+    readonly durationSeconds?: number
+  }
 }
 
 /** Runtime-neutral callback resolving a local media object into a provider-ready HTTPS or data URL. */

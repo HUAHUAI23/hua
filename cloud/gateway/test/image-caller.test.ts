@@ -9,7 +9,8 @@ const params = {
   background: 'opaque', optimizePromptMode: 'standard',
 }
 const id = uuidv7()
-const verified = new Map([[id, { mime: 'image/png', dataUrl: async () => { throw new Error('Unexpected read') } }]])
+const unread = () => Promise.reject(new Error('Unexpected media read'))
+const verified = new Map([[id, { mime: 'image/png', dataUrl: unread, signedUrl: unread }]])
 const request = { model, kind: 'image' as const, client_task_id: uuidv7(), params, inputs: [id] }
 
 it('prices Seedream layers at the model limit or the validated 5.5 maximum, without reading media', () => {
