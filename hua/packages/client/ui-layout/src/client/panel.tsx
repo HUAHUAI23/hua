@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import type { SubmitEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import type { RefObject, SubmitEvent } from 'react'
 import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionReference, ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ComposerBlocks, ReferenceInsert } from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -681,7 +681,8 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
   </form> : null
   const widthStyle = conversationWidth === undefined ? undefined : { '--conversation-width': String(conversationWidth) + 'px' } as React.CSSProperties
 
-  const layoutButtons = <LayoutButtons mode={mode} collapsed={collapsed} full={full} save={save} t={t} />
+  const carriedFocus = useRef<string | null>(null)
+  const layoutButtons = <LayoutButtons mode={mode} collapsed={collapsed} full={full} save={save} t={t} carriedFocus={carriedFocus} />
   const boundPreset = activeSession && actions.sessions ? <BoundPreset key={activeSession.sessionId} id={activeSession.sessionId}
     sessions={actions.sessions} actions={actions} t={t} /> : null
 
@@ -735,21 +736,36 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
   </main>
 }
 
-function LayoutButtons({ mode, collapsed, full, save, t }: {
+/** The group moves between the two pane headers, so the focused action is handed from the unmounting copy to the next. */
+function LayoutButtons({ mode, collapsed, full, save, t, carriedFocus }: {
   readonly mode: CanvasView['mode']
   readonly collapsed: boolean
   readonly full: boolean
   readonly save: (next: CanvasView['mode']) => void
   readonly t: Translate
+  readonly carriedFocus: RefObject<string | null>
 }) {
+  const group = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const node = group.current
+    if (carriedFocus.current !== null) {
+      node?.querySelector<HTMLButtonElement>(`[data-layout-action="${carriedFocus.current}"]`)?.focus()
+      carriedFocus.current = null
+    }
+    return () => {
+      const active = document.activeElement
+      if (active instanceof HTMLElement && node?.contains(active)) carriedFocus.current = active.dataset.layoutAction ?? null
+    }
+  }, [carriedFocus])
   const collapseLabel = t(collapsed ? 'expand' : 'collapse')
   const floating = mode === 'floating'
   const floatLabel = t(floating ? 'dock' : 'float')
   const fullLabel = t(full ? 'restore' : 'fullscreen')
-  return <div className={css.layoutGroup} role="group" aria-label={t('layoutControls')} data-layout-controls="true">
+  return <div ref={group} className={css.layoutGroup} role="group" aria-label={t('layoutControls')} data-layout-controls="true">
     <button
       type="button"
       className={css.layoutButton}
+      data-layout-action="collapse"
       aria-label={collapseLabel}
       title={collapseLabel}
       aria-expanded={!collapsed}
@@ -764,6 +780,7 @@ function LayoutButtons({ mode, collapsed, full, save, t }: {
     <button
       type="button"
       className={css.layoutButton}
+      data-layout-action="float"
       aria-label={floatLabel}
       title={floatLabel}
       aria-pressed={floating}
@@ -777,6 +794,7 @@ function LayoutButtons({ mode, collapsed, full, save, t }: {
     <button
       type="button"
       className={css.layoutButton}
+      data-layout-action="full"
       aria-label={fullLabel}
       title={fullLabel}
       aria-pressed={full}

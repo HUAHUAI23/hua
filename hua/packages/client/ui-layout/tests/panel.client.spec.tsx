@@ -857,3 +857,56 @@ it('renders a single unified icon group for canvas layout controls without dupli
   expect(saveView).toHaveBeenLastCalledWith(expect.objectContaining({ canvasId, mode: 'docked' }))
   expect(groups()).toHaveLength(1)
 })
+
+it('keeps focus on the matching layout button across full screen so Escape still leaves it', async () => {
+  const runtime = await SlotTestRuntime.create()
+  onTestFinished(() => runtime.dispose())
+  const locale = new LocaleRuntime(runtime.ctx)
+  runtime.ctx.provide('locale', locale)
+  runtime.slots.installLocale(locale)
+  runtime.ctx.effect(() => locale.register('huaCanvas', { en, zh }), 'canvas layout focus test locale')
+  const canvasId = newCanvasId()
+  const actions: CanvasPanelInjected = {
+    onNavigate: () => vi.fn(),
+    onReset: () => vi.fn(),
+    saveView: async () => {},
+    listCanvases: async () => ({ views: [], items: [{ id: canvasId, title: 'Demo', createdAt: 0, updatedAt: 0 }] }),
+    createCanvas: async () => ({ id: canvasId }),
+    ensureMainSession: async () => ({ sessionId: SessionId('s-layout-focus') }),
+    retain: target => runtime.sessions.retain(target, { source: 'huaCanvas' }),
+    openConversation: vi.fn(),
+  }
+  await runtime.root.declare({ main: { kind: 'keyed', scope: 'root' } }, ({ renderSlot }) =>
+    renderSlot('main', {}, { entryKey: 'hua-canvas' }))
+  runtime.slots.register({
+    name: 'main', key: 'hua-canvas', locale: 'huaCanvas',
+    children: { 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
+    inject: (): { actions: CanvasPanelInjected } => ({ actions }),
+  }, CanvasHome)
+  runtime.slots.register({ name: 'hua.canvas.surface' }, () => null)
+  runtime.slots.register({ name: 'hua.canvas.conversation' }, () => <div>Chat</div>)
+  const view = runtime.renderRoot()
+  fireEvent.click(await view.findByText('Demo'))
+  const workspace = view.container.querySelector('main[data-mode]')!
+  const button = (name: RegExp) => view.getByRole('button', { name })
+  const press = (element: HTMLElement) => { element.focus(); fireEvent.click(element) }
+  const escape = () => { fireEvent.keyDown(document.activeElement!, { key: 'Escape' }) }
+
+  press(button(/Full screen|全屏对话/))
+  expect(document.activeElement).toBe(button(/Restore layout|退出全屏/))
+  escape()
+  expect(workspace.getAttribute('data-mode')).toBe('docked')
+  expect(document.activeElement).toBe(button(/Full screen|全屏对话/))
+
+  press(button(/Full screen|全屏对话/))
+  press(button(/Restore layout|退出全屏/))
+  expect(document.activeElement).toBe(button(/Full screen|全屏对话/))
+
+  // Leaving full screen through another control of the group keeps focus on that control.
+  press(button(/Full screen|全屏对话/))
+  press(button(/Hide conversation|收起对话/))
+  expect(workspace.getAttribute('data-mode')).toBe('collapsed')
+  expect(document.activeElement).toBe(button(/Show conversation|展开对话/))
+  press(button(/Full screen|全屏对话/))
+  expect(document.activeElement).toBe(button(/Restore layout|退出全屏/))
+})
