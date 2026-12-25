@@ -5,7 +5,7 @@ import { createPayments } from '../../api/src/orders/payments.ts'
 import { PaymentChecks } from '../../api/src/payments/checks.ts'
 
 const IDLE_MS = 1000
-/** About ten minutes of failures with the backoff in `PaymentChecks`. */
+/** About eight minutes of failures with the backoff in `PaymentChecks`. */
 const MAX_ATTEMPTS = 6
 
 const config = loadWorkerConfig()
