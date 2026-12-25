@@ -4,7 +4,7 @@ import { BillingQueries } from './billing/queries.ts'
 import { AuthService } from './auth/service.ts'
 import { bunPasswordHasher } from './auth/passwords.ts'
 import { PostgresAuthRepository } from './auth/postgres-repository.ts'
-import { latestCatalog } from './catalog/latest.ts'
+import { latestCatalog, latestClient } from './catalog/latest.ts'
 import { loadConfig } from './config.ts'
 import { createDatabase } from './db/client.ts'
 import { readMembership } from './growth/periods.ts'
@@ -50,6 +50,7 @@ try {
     pricing: new PostgresPricing(database.db),
     billing: new BillingQueries(database.db),
     membership: accountId => readMembership(database.db, accountId),
+    clientRelease: query => latestClient(database.db, query),
     catalog: query => latestCatalog(database.db, query),
     ...(entitlements && { entitlements }),
     ...(payments && {

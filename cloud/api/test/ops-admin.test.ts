@@ -66,7 +66,7 @@ it.skipIf(!hasPostgres)('replays the same release and rejects mismatched keys an
     mandatory: false, notes: 'private-notes', artifact_ref: 'private-build' }
   const { request } = setup(db, {
     publishClient: {
-      async execute() { calls++; return uuidv7() },
+      async prepare() { return async () => { calls++; return uuidv7() } },
       async read(_tx, ref) {
         return {
           ...release, url: 'https://example.test/' + ref, length: '1', sha256: 'a'.repeat(64),
