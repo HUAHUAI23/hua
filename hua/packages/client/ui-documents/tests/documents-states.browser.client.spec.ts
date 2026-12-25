@@ -58,11 +58,15 @@ function fixturePlugin(repoRoot: string): Plugin {
   const localesPath = resolve(repoRoot, 'hua/packages/client/ui-documents/src/client/locales.ts')
   const docRefPath = resolve(repoRoot, 'hua/packages/client/ui-canvas/src/client/document-ref-node.tsx')
   const registryPath = resolve(repoRoot, 'hua/packages/client/ui-canvas/src/client/node-registry.ts')
+  const themeCssPath = resolve(repoRoot, 'packages/client/ui-theme/src/styles/design-platform.css')
+  const baseCssPath = resolve(repoRoot, 'packages/client/ui-theme/src/styles/base.css')
 
   const entrySource = `
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { newCanvasId, newNodeId, uuidv7 } from '@hua/ids'
+import ${JSON.stringify(themeCssPath)}
+import ${JSON.stringify(baseCssPath)}
 import { DocumentsWorkspace } from ${JSON.stringify(workspacePath)}
 import { createDocumentsQueryClient } from ${JSON.stringify(queriesPath)}
 import { zh as docZh } from ${JSON.stringify(localesPath)}
@@ -169,6 +173,11 @@ const errorActions = {
 
 const theme = new URLSearchParams(window.location.search).get('theme') === 'dark' ? 'dark' : 'light'
 document.documentElement.dataset.theme = theme
+if (theme === 'dark') {
+  document.body.setAttribute('data-ds-dark-theme', '')
+} else {
+  document.body.removeAttribute('data-ds-dark-theme')
+}
 
 function Showcase() {
   return React.createElement(
@@ -275,38 +284,6 @@ createRoot(document.getElementById('root')).render(React.createElement(Showcase)
         padding: 0;
         font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
       }
-      :root, :root[data-theme='light'] {
-        --dsw-alias-bg-base: #ffffff;
-        --dsw-alias-bg-layer-1: #f8fafc;
-        --dsw-alias-bg-layer-2: #f1f5f9;
-        --dsw-alias-bg-overlay: #ffffff;
-        --dsw-alias-border-l3: #d8dee9;
-        --dsw-alias-label-primary: #111827;
-        --dsw-alias-label-secondary: #4b5563;
-        --dsw-alias-label-primary-foreground: #ffffff;
-        --dsw-alias-brand-primary: #2563eb;
-        --dsw-alias-brand-text: #1d4ed8;
-        --dsw-alias-button-primary-fill: #2563eb;
-        --dsw-alias-interactive-bg-hover: #f3f4f6;
-        --dsw-alias-state-warning-primary: #d97706;
-        --dsw-alias-state-error-primary: #dc2626;
-      }
-      :root[data-theme='dark'] {
-        --dsw-alias-bg-base: #14171f;
-        --dsw-alias-bg-layer-1: #1c212c;
-        --dsw-alias-bg-layer-2: #252b38;
-        --dsw-alias-bg-overlay: #1c212c;
-        --dsw-alias-border-l3: #333c4d;
-        --dsw-alias-label-primary: #f3f4f6;
-        --dsw-alias-label-secondary: #9ca3af;
-        --dsw-alias-label-primary-foreground: #ffffff;
-        --dsw-alias-brand-primary: #3b82f6;
-        --dsw-alias-brand-text: #60a5fa;
-        --dsw-alias-button-primary-fill: #3b82f6;
-        --dsw-alias-interactive-bg-hover: #2a3140;
-        --dsw-alias-state-warning-primary: #f59e0b;
-        --dsw-alias-state-error-primary: #f87171;
-      }
       body {
         background: var(--dsw-alias-bg-layer-1);
         color: var(--dsw-alias-label-primary);
@@ -398,7 +375,7 @@ describe('Documents & document_ref light/dark theme browser acceptance', () => {
     try {
       const themeColors: Record<string, { bg: string; fg: string }> = {}
       for (const theme of ['light', 'dark'] as const) {
-        const page = await browser.newPage({ viewport: { width: 1440, height: 820 } })
+        const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
         const pageErrors: string[] = []
         const consoleErrors: string[] = []
         page.on?.('pageerror', error => { pageErrors.push(String(error)) })
