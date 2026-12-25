@@ -1,15 +1,25 @@
-import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
+import type { ParameterSchemaSpec } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
-import type { CanvasNode } from '@hua/contracts'
-import { NodeIdSchema } from '@hua/contracts'
+import { defineHuaTool, type HuaToolDefinition } from '@hua/agent-kit'
+import type { CanvasEdge, CanvasNode } from '@hua/contracts'
+import { NodeIdSchema, NodeTypeSchema } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
+import { canvasToolMetadata } from './metadata.ts'
 import type { CanvasNodeDetail, CanvasReadNode, CanvasReadPresentation, CanvasReadResult } from './types.ts'
 import { CanvasToolError, canvasFailure, canvasForAgent, requireAgent } from './tool-utils.ts'
 import type { CanvasToolLogger, CanvasToolService } from './tool-utils.ts'
 
 const DEFAULT_PAGE_SIZE = 100
 const MAX_PAGE_SIZE = 100
+
+const typeCountProperties: ParameterSchemaSpec = Object.fromEntries(
+  NodeTypeSchema.options.map(nodeType => [
+    nodeType,
+    nodeType === 'image_generation' || nodeType === 'text' || nodeType === 'local_upload'
+      ? { type: 'integer' as const, required: true as const }
+      : { type: 'integer' as const },
+  ]),
+)
 
 const output = {
   schema: {
@@ -21,17 +31,10 @@ const output = {
       totalNodes: { type: 'integer', required: true },
       returnedNodes: { type: 'integer', required: true },
       edgeCount: { type: 'integer', required: true },
+      edges: { type: 'array', required: true, items: { type: 'json' } },
       typeCounts: {
         type: 'object', required: true,
-        properties: {
-          image_generation: { type: 'integer', required: true },
-          text: { type: 'integer', required: true },
-          local_upload: { type: 'integer', required: true },
-          video_generation: { type: 'integer' },
-          document_ref: { type: 'integer' },
-          flow_group: { type: 'integer' },
-          node_group: { type: 'integer' },
-        },
+        properties: typeCountProperties,
         additionalProperties: false,
       },
       nodes: { type: 'array', required: true, items: { type: 'json' } },
@@ -66,28 +69,29 @@ interface ReadCanvasArgs {
 }
 
 /** Define a bounded, replayable read over the Agent's main-session canvas. */
-export function createCanvasReadTool(canvas: CanvasToolService, logger?: CanvasToolLogger): ToolDefinition {
-  return defineTool({
+export function createCanvasReadTool(canvas: CanvasToolService, logger?: CanvasToolLogger): HuaToolDefinition {
+  return defineHuaTool({
     name: 'canvas_read',
-    description: 'Read the current main-session canvas summary or selected node details. Read a summary first to obtain stable node IDs, then request specific nodes with depth full. This only reads the canvas and has no monetary cost.',
+    description: '读取当前会话画布的节点与连线摘要，或按节点 ID 读取完整详情。查看画布现状、取得节点与连线 ID 时调用；整集分镜编译、流程运行或成片合成请用对应高层工具。返回画布序号、节点与连线列表，只读不收费。',
+    hua: canvasToolMetadata.canvas_read,
     parameters: {
       nodeIds: {
         type: 'array',
         items: { type: 'string' },
-        description: 'Optional node IDs to inspect. Omit this for a paged canvas summary.',
+        description: '可选节点 ID 列表；省略时分页返回画布摘要。',
       },
       depth: {
         type: 'string',
         enum: ['summary', 'full'],
-        description: 'Summary returns IDs, types, and titles. Full requires nodeIds and returns complete selected node data.',
+        description: 'summary 返回 ID、类型、标题与关联连线；full 需同时指定 nodeIds 并返回完整字段。',
       },
       offset: {
         type: 'integer',
-        description: 'Optional zero-based summary page offset. Defaults to 0.',
+        description: '分页起始下标，默认 0。',
       },
       limit: {
         type: 'integer',
-        description: 'Optional page size from 1 to 100. Defaults to 100.',
+        description: '每页数量（1–100），默认 100。',
       },
     },
     output,
@@ -117,10 +121,14 @@ export function createCanvasReadTool(canvas: CanvasToolService, logger?: CanvasT
           return node
         })
       const page = candidates.slice(offset, offset + limit)
+      const pageIds = new Set<NodeId>(page.map(node => node.id))
       const nextOffset = offset + page.length < candidates.length ? offset + page.length : undefined
       const nodes: CanvasReadNode[] = depth === 'full'
         ? page.map(toFullNode)
         : page.map(toSummaryNode)
+      const edges = snapshot.edges
+        .filter((edge: CanvasEdge) => pageIds.has(edge.source) || pageIds.has(edge.target))
+        .map(edge => toJson(edge))
       return Promise.resolve({
         canvasId,
         seq: snapshot.seq,
@@ -128,6 +136,7 @@ export function createCanvasReadTool(canvas: CanvasToolService, logger?: CanvasT
         totalNodes: snapshot.nodes.length,
         returnedNodes: nodes.length,
         edgeCount: snapshot.edges.length,
+        edges,
         typeCounts: countNodeTypes(snapshot.nodes),
         nodes,
         ...(nextOffset === undefined ? {} : { nextOffset }),

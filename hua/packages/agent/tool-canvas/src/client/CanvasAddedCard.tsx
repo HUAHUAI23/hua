@@ -1,9 +1,20 @@
 import type { ReactNode } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
+import type { NodeType } from '@hua/contracts'
 import { readCanvasNodesAddedPresentation } from '../types.ts'
 
 type Props = ToolCallViewProps & PropsLocale<'canvasTool'>
+
+const nodeTypeLabelKey = {
+  text: 'card.text',
+  image_generation: 'card.image',
+  video_generation: 'card.video',
+  local_upload: 'card.upload',
+  document_ref: 'card.documentRef',
+  flow_group: 'card.flowGroup',
+  node_group: 'card.nodeGroup',
+} as const satisfies Record<NodeType, Parameters<Props['t']>[0]>
 
 /** Render the recorded result metadata without querying the current canvas. */
 export function CanvasAddedCard(props: Props): ReactNode {
@@ -20,7 +31,7 @@ export function CanvasAddedCard(props: Props): ReactNode {
     <p>{props.t('card.nodeCount')}: {presentation.nodes.length}</p>
     <ul>{presentation.nodes.map(node => <li key={node.id}>
       <span>{node.title}</span>
-      <div><small>{props.t(node.type === 'text' ? 'card.text' : 'card.image')} · {node.id}</small></div>
+      <div><small>{props.t(nodeTypeLabelKey[node.type])} · {node.id}</small></div>
       <p>{node.summary}</p>
     </li>)}</ul>
   </section>
