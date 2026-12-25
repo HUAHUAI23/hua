@@ -11,13 +11,9 @@ import { readMembership } from './growth/periods.ts'
 import { saleProducts } from './growth/products.ts'
 import { SigningKeys } from './growth/signing-keys.ts'
 import { EntitlementTokens } from './growth/tokens.ts'
+import { createPayments } from './orders/payments.ts'
 import { Orders } from './orders/service.ts'
-import { orderSubjects } from './orders/subjects.ts'
-import { AlipayGateway } from './payments/alipay/gateway.ts'
-import { PaymentMethods } from './payments/methods.ts'
 import { SecretBox } from './payments/secret-box.ts'
-import { PaymentSettlement } from './payments/settlement.ts'
-import { WechatGateway } from './payments/wechat/gateway.ts'
 import { PostgresPricing } from './pricing/postgres.ts'
 import { RedisRateLimiter } from './rate-limit.ts'
 
@@ -44,14 +40,7 @@ try {
       jwtSecret: config.jwtSecret,
     },
   )
-  // Channels are configured on the private listener, so this process needs no provider credentials.
-  const methods = config.paymentKeys && new PaymentMethods({
-    gateways: { alipay: new AlipayGateway(), wechat: new WechatGateway() },
-    credentials: new Map(),
-    secrets: new SecretBox(config.paymentKeys.active, config.paymentKeys.keys),
-    publicBaseUrl: config.publicBaseUrl,
-  })
-  const payments = methods && new PaymentSettlement(database.db, methods, orderSubjects)
+  const payments = config.paymentKeys && createPayments(database.db, config.paymentKeys, config.publicBaseUrl)
   const entitlements = config.entitlementKeys && new EntitlementTokens(
     database.db, new SigningKeys(new SecretBox(config.entitlementKeys.active, config.entitlementKeys.keys)),
   )
@@ -63,7 +52,9 @@ try {
     membership: accountId => readMembership(database.db, accountId),
     catalog: query => latestCatalog(database.db, query),
     ...(entitlements && { entitlements }),
-    ...(methods && payments && { orders: new Orders(database.db, methods, payments), payments }),
+    ...(payments && {
+      orders: new Orders(database.db, payments.methods, payments.settlement), payments: payments.settlement,
+    }),
     rateLimiter: new RedisRateLimiter(redis),
     publicBaseUrl: config.publicBaseUrl,
     secureCookies: config.cookieSecure,

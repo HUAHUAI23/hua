@@ -53,7 +53,7 @@ export interface ApiDependencies {
   readonly membership?: (accountId: string) => Promise<MembershipView>
   readonly catalog?: CatalogReader
   readonly entitlements?: Pick<EntitlementTokens, 'issue'>
-  readonly orders?: Pick<Orders, 'create' | 'get' | 'list'>
+  readonly orders?: Pick<Orders, 'create' | 'cancel' | 'get' | 'list'>
   readonly payments?: Pick<PaymentSettlement, 'notify'>
   readonly sms?: Pick<SmsService, 'send' | 'verify'>
   /** Optional image issued by the same provider that verifies the answer for this IP. */
@@ -272,6 +272,15 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
       if (!id.success) throw new OpsError('HUA_API_BAD_REQUEST', 'id')
       context.header('Cache-Control', 'no-store')
       return context.json(await orders.get(accountId, id.data))
+    })
+
+    app.post('/v1/orders/:id/cancel', async context => {
+      const { accountId } = await currentAccount(context)
+      await takeRateLimit(dependencies.rateLimiter, `order-cancel:${accountId}`, 30, 60)
+      const id = z.uuid().safeParse(context.req.param('id'))
+      if (!id.success) throw new OpsError('HUA_API_BAD_REQUEST', 'id')
+      context.header('Cache-Control', 'no-store')
+      return context.json(await orders.cancel(accountId, context.req.header('Idempotency-Key'), id.data))
     })
   }
 

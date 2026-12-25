@@ -1085,16 +1085,6 @@
               }
             }
           },
-          "202": {
-            "description": "ProcessingOrder",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProcessingOrder"
-                }
-              }
-            }
-          },
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
@@ -1120,9 +1110,12 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
-        "description": "Request closure of an unpaid order. Cancellation does not refund a payment."
+        "description": "Request closure of an unpaid order and return its current state. The order is `cancelled` once the provider confirms, or `paid` if a payment arrived first. A paid or closed order is returned unchanged. Cancellation does not refund a payment."
       }
     },
     "/v1/entitlements": {

@@ -89,6 +89,11 @@ export function orderStore(table: SQL) {
       await tx.execute(sql`UPDATE ${table} SET grant_status = 'granted' WHERE id = ${id} AND status = 'paid'`)
     },
 
+    /** The order stays payable until the provider confirms that its trade is closed. */
+    async requestCancel(tx: OpsTransaction, id: string) {
+      await tx.execute(sql`UPDATE ${table} SET status = 'cancel_requested' WHERE id = ${id} AND status = 'pending'`)
+    },
+
     /** Call only once the trade can no longer be paid. */
     async close(tx: OpsTransaction, id: string) {
       await tx.execute(sql`
