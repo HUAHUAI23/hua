@@ -16,7 +16,8 @@
   },
   "dsh": {
     "client": {
-      "platform": "web"
+      "platform": "web",
+      "external": ["@hua/ui-kit/client"]
     }
   },
   "peerDependencies": {
@@ -27,6 +28,7 @@
     "@hua/canvas-yjs": "workspace:~",
     "@hua/documents": "workspace:~",
     "@hua/ids": "workspace:~",
+    "@hua/ui-kit": "workspace:~",
     "@platejs/basic-nodes": "^53.0.0",
     "@platejs/indent": "^53.0.0",
     "@platejs/list": "^53.0.0",

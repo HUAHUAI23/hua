@@ -13,7 +13,15 @@ import { FreeChatToolbar } from './FreeChatToolbar.tsx'
 import { en, formatMessage, zh, type FreeChatLocaleKey } from './locales.ts'
 import type { FreeChatToolbarActions, FreeChatTranslator } from './types.ts'
 
-export { FreeChatToolbar, type FreeChatToolbarProps } from './FreeChatToolbar.tsx'
+export {
+  FreeChatToolbar,
+  resolveToolbarDensity,
+  TOOLBAR_FULL_FALLBACK_WIDTH,
+  TOOLBAR_ICON_MIN_WIDTH,
+  TOOLBAR_ICON_ROW_MAX_WIDTH,
+  type FreeChatToolbarDensity,
+  type FreeChatToolbarProps,
+} from './FreeChatToolbar.tsx'
 export {
   KnowledgePicker,
   KnowledgePopoverContent,

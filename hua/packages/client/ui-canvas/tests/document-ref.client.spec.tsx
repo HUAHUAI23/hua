@@ -73,7 +73,7 @@ describe('document_ref pure helpers', () => {
     expect(documentRefNodeDefinition.type).toBe('document_ref')
     expect(documentRefNodeDefinition.defaultSize).toEqual({ w: 420, h: 180 })
     expect(documentRefNodeDefinition.handles(node)).toEqual([
-      { id: 'output', type: 'source', position: 'right' },
+      { id: 'output', type: 'source', position: 'right', labelKey: 'handleOutput' },
     ])
   })
 })

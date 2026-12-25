@@ -3,7 +3,7 @@ import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { ForgeReadiness } from '@deepseek-ai/dsh-experimental-forge'
+import type { ForgeFailure, ForgeReadiness } from '@deepseek-ai/dsh-experimental-forge'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { Config, ForgePanelState } from '../src/index.ts'
 import { bench, demo, follow, git, pullUrl, repository, scratch, shellTurn, snapshot } from './harness.ts'
@@ -57,10 +57,15 @@ function polled(state: ForgePanelState, url: string): boolean {
   return (state.changeRequests.find(entry => entry.url === url)?.snapshot ?? null) !== null
 }
 
+/** The failure carried by the latest polling result of the change request at `url`, or null. */
+function failureOf(state: ForgePanelState, url: string): ForgeFailure | null {
+  const update = state.changeRequests.find(entry => entry.url === url)?.update ?? null
+  return update !== null && 'failure' in update ? update.failure : null
+}
+
 /** Whether the latest polling result of the change request at `url` is a failure. */
 function failing(state: ForgePanelState, url: string): boolean {
-  const update = state.changeRequests.find(entry => entry.url === url)?.update ?? null
-  return update !== null && 'failure' in update
+  return failureOf(state, url) !== null
 }
 
 function commitOf(state: ForgePanelState | undefined): string | null {
@@ -259,16 +264,20 @@ describe('forge panel sign-in after a refused status read', () => {
     expect(opened.provider.probes).toEqual(['fake.test'])
 
     opened.provider.failures.set(7, { code: 'unauthenticated', message: 'gh auth login' })
-    opened.provider.readinessImpl = () => Promise.resolve(SIGNED_OUT)
+    const held = Promise.withResolvers<ForgeReadiness>()
+    opened.provider.readinessImpl = () => held.promise
     opened.ctx.forge.refresh(seven)
 
     await follower.until(state => failing(state, pullUrl(7)) && state.readiness === null)
+    held.resolve(SIGNED_OUT)
     await follower.until(state => state.readiness?.state === 'unauthenticated')
     expect(opened.provider.probes).toEqual(['fake.test', 'fake.test'])
 
-    // A further refused read finds the host no longer shown as ready.
+    // A further refused read finds the host no longer shown as ready; a distinct message avoids
+    // equal-state deduplication when both polls settle in the same millisecond.
+    opened.provider.failures.set(7, { code: 'unauthenticated', message: 'still signed out' })
     opened.ctx.forge.refresh(seven)
-    await follower.next(state => failing(state, pullUrl(7)))
+    await follower.next(state => failureOf(state, pullUrl(7))?.message === 'still signed out')
     expect(opened.provider.probes).toEqual(['fake.test', 'fake.test'])
   })
 
@@ -278,10 +287,12 @@ describe('forge panel sign-in after a refused status read', () => {
     shellTurn(opened.session, 1, [{ callId: 'create', command: 'gh pr create --fill', output: `${pullUrl(7)}\n` }])
     const follower = reader(opened)
     await follower.until(state => ready(state) && polled(state, pullUrl(7)))
+    let refused = 0
     const refusedOnce = async (): Promise<void> => {
-      opened.provider.failures.set(7, { code: 'unauthenticated', message: 'gh auth login' })
+      const message = `gh auth login (${++refused})`
+      opened.provider.failures.set(7, { code: 'unauthenticated', message })
       opened.ctx.forge.refresh(seven)
-      await follower.next(state => failing(state, pullUrl(7)))
+      await follower.next(state => failureOf(state, pullUrl(7))?.message === message)
     }
 
     // The probe keeps answering that the host is ready, as for a token that lacks access to one repository.

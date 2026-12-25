@@ -37,6 +37,8 @@ export interface GatewayNotification {
 
 /** One configured merchant. Calls reach the provider, so never hold a transaction across them. */
 export interface GatewaySession {
+  /** The merchant, app and environment, without any key. Equal values address the same trades. */
+  readonly identity: string
   /** Returns the text to encode as an in-app QR code. */
   create(trade: GatewayTrade): Promise<{ checkout: { kind: 'qr'; content: string } }>
   query(tradeNo: string): Promise<TradeState>

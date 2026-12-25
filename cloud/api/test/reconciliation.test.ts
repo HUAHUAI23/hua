@@ -1,4 +1,5 @@
 import { expect, it } from 'bun:test'
+import { randomBytes } from 'node:crypto'
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,6 +11,7 @@ import { BillingGrants } from '../src/billing/grant.ts'
 import { BillingReserves } from '../src/billing/reserve.ts'
 import { BillingSettlements } from '../src/billing/settle.ts'
 import type { CloudDatabase } from '../src/db/client.ts'
+import { accounts, users } from '../src/db/schema.ts'
 import { grantMembershipPeriod } from '../src/growth/periods.ts'
 import { productForOrder, putProduct } from '../src/growth/products.ts'
 import { GrowthSchedule } from '../src/growth/schedule.ts'
@@ -21,12 +23,20 @@ import {
   dueReconciliationDate,
   parseReportDate,
 } from '../src/ops/reconciliation.ts'
+import { Orders } from '../src/orders/service.ts'
+import { orderSubjects } from '../src/orders/subjects.ts'
+import { AlipayGateway } from '../src/payments/alipay/gateway.ts'
 import { PaymentChecks } from '../src/payments/checks.ts'
 import { PaymentGatewayError, type TradeState } from '../src/payments/gateway.ts'
+import { PaymentMethods } from '../src/payments/methods.ts'
+import { SecretBox } from '../src/payments/secret-box.ts'
+import { PaymentSettlement } from '../src/payments/settlement.ts'
+import { WechatGateway } from '../src/payments/wechat/gateway.ts'
 import { createAccount, seedDefaultRules } from './billing-fixture.ts'
 import { FakeAlertChannel } from './fake-alerts.ts'
+import { credentialsFor, merchants, newKeys, startFakeChannels } from './fake-channels.ts'
 import { image } from './ledger-contract.ts'
-import { accepts, setupOrders, unreachable, wechatAccepts } from './orders-fixture.ts'
+import { accepts, products, request, setupOrders, unreachable, wechatAccepts } from './orders-fixture.ts'
 import { buy, callback, deliver, payment, type Setup, type Trade } from './payments-fixture.ts'
 import { hasPostgres, migrationsFolder, upgrade, withDatabase } from './postgres.ts'
 
@@ -1030,3 +1040,86 @@ it.skipIf(!hasPostgres)('queries only report-day trades, renews leases and check
     SELECT status, attempts, trade_progress FROM ops.reconciliation_days WHERE report_date = '2026-12-24'`)
   expect(day24Row).toEqual({ status: 'clean', attempts: 1, trade_progress: {} })
 }))
+
+for (const provider of ['alipay', 'wechat'] as const) {
+  it.skipIf(!hasPostgres)(`reconciles ${provider} payments cleanly after rotating channel keys`, () => withDatabase(async db => {
+    await upgrade(db)
+    const channels = startFakeChannels()
+    try {
+      const secrets = new SecretBox('1', new Map([['1', randomBytes(32)]]))
+      const credentials = new Map<string, object>(Object.entries(credentialsFor(channels.keys)))
+      const rewrite = (input: string, init: RequestInit) => {
+        const parsed = new URL(input)
+        return fetch(channels.url + parsed.pathname + parsed.search, init)
+      }
+      const methods = new PaymentMethods({
+        gateways: {
+          alipay: new AlipayGateway({ fetch: rewrite }),
+          wechat: new WechatGateway({ fetch: rewrite }),
+        },
+        credentials,
+        secrets,
+        publicBaseUrl: 'https://cloud.example.test',
+      })
+      const putChannel = (expected_version: string, enabled = true) => db.transaction(tx =>
+        methods.put(tx, provider, {
+          provider, key_ref: provider + '-main', merchant_id: merchants[provider], expected_version, enabled,
+        }))
+      await putChannel('0')
+      await db.transaction(tx => putProduct(tx, 'credits', {
+        expected_version: '0',
+        enabled: true,
+        product: products.credits,
+      }))
+
+      const userId = uuidv7()
+      const accountId = uuidv7()
+      await db.insert(users).values({ id: userId, email: userId + '@example.test', displayName: 'Buyer' })
+      await db.insert(accounts).values({ id: accountId, ownerUserId: userId })
+
+      const settlement = new PaymentSettlement(db, methods, orderSubjects)
+      const orders = new Orders(db, methods, settlement)
+      const { order_id } = await orders.create(accountId, uuidv7(), request('credits', provider))
+      const [paidRow] = await db.execute<{ id: string; method_id: string; trade_no: string }>(sql`
+        SELECT id, method_id, trade_no FROM payments.payments WHERE subject_id = ${order_id}`)
+      expect(paidRow).toBeDefined()
+      expect(channels.pay(paidRow!.trade_no)).toBe(true)
+      const { body, headers } = channels.callback(paidRow!.trade_no)
+      await settlement.notify(provider, body, headers)
+
+      // Rotate provider keys so the pinned v1 channel version can no longer authenticate queries.
+      const nextKeys = newKeys(2)
+      channels.rotate(nextKeys)
+      for (const [keyRef, value] of Object.entries(credentialsFor(nextKeys))) credentials.set(keyRef, value)
+      await putChannel('1')
+
+      const pinned = await methods.open(db, paidRow!.method_id)
+      const expectedCode = provider === 'alipay' ? 'isv.invalid-signature' : 'WECHAT_SIGN_ERROR'
+      await expect(pinned.query(paidRow!.trade_no)).rejects.toMatchObject({ code: expectedCode })
+
+      const [dayRow] = await db.execute<{ report_date: string }>(sql`
+        SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS report_date
+        FROM payments.payments WHERE id = ${paidRow!.id}`)
+      const reportDate = dayRow!.report_date
+      const { dayEnd } = parseReportDate(reportDate)
+
+      const { channel, reconciliation } = createHarness(db, { methods })
+      expect(await reconciliation.advance(new Date(dayEnd.getTime() + 20 * 60_000))).toBe(1)
+
+      const [reconciled] = await db.execute<{ status: string; attempts: number; last_error_code: string | null }>(sql`
+        SELECT status, attempts, last_error_code FROM ops.reconciliation_days WHERE report_date = ${reportDate}`)
+      expect(reconciled).toEqual({ status: 'clean', attempts: 1, last_error_code: null })
+      const runs = await db.execute<{ summary: Record<string, number> }>(sql`
+        SELECT summary FROM ops.reconciliation_runs WHERE report_date = ${reportDate}`)
+      expect(runs).toHaveLength(1)
+      expect(runs[0]?.summary).toMatchObject({
+        payment_discrepancies: 0,
+        grant_discrepancies: 0,
+        ledger_discrepancies: 0,
+      })
+      expect(channel.sent).toEqual([])
+    } finally {
+      await channels.stop()
+    }
+  }))
+}

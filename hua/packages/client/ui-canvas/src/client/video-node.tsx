@@ -78,6 +78,9 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
   onOpenMedia,
   flows,
   continuationPreview,
+  continuationBusy,
+  continuationStart,
+  onLocateNode,
   nodes,
   edges,
 }: CanvasNodeUiProps) {
@@ -286,6 +289,19 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
     }
   }
 
+  const handleRunTogether = async () => {
+    if (!flows?.runDownstream || !continuationStart || !canQuickRun) return
+    setActionError(undefined)
+    setSubmitting(true)
+    try {
+      await flows.runDownstream({ nodeId: continuationStart, until: id })
+    } catch (error) {
+      if (activeNodeIdRef.current === id) setActionError(localizeGenerationError(error, t, true))
+    } finally {
+      if (activeNodeIdRef.current === id) setSubmitting(false)
+    }
+  }
+
   const handleQuickCancel = async () => {
     if (!flows || !activeRunId || isCancelling) return
     const targetId = id
@@ -330,9 +346,10 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
     </div>
   )
 
-  const continuationLabel = continuationPreview
-    ? `${t('continuedFrom')} ${continuationPreview.sourceTitle}`
-    : undefined
+  const continuationTitle = continuationPreview?.sourceTitle ?? ''
+  const continuationLabel = continuationPreview ? t('continuationOf', { node: continuationTitle }) : undefined
+  const continuationMissing = continuationPreview && !continuationPreview.mediaId
+  const canRunTogether = continuationMissing && !continuationBusy && flows?.runDownstream && continuationStart
   const continuationThumb = tailFrameUrl && !tailFrameFailed ? (
     <img
       className={css.continuationThumb}
@@ -407,11 +424,27 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
             ) : continuationThumb}
           </div>
           <div className={css.continuationMeta}>
-            <span className={css.continuationTag}>{t('continuationTailFrame')}</span>
-            <span className={css.continuationLabel} data-testid="video-continuation-label" title={continuationLabel}>
-              {continuationLabel}
-            </span>
-            {(!tailFrameUrl || tailFrameFailed) && (
+            {canRunTogether ? (
+              <button type="button" className={`nodrag nopan ${css.continuationAction}`} data-testid="video-continuation-run-together"
+                title={t('continuationNoSource', { node: continuationTitle })} disabled={!canQuickRun}
+                onClick={event => {
+                  event.stopPropagation()
+                  void handleRunTogether()
+                }}>
+                {t('continuationRunTogether', { node: continuationTitle })}
+              </button>
+            ) : (
+              <button type="button" className={`nodrag nopan ${css.continuationAction}`} data-testid="video-continuation-label"
+                title={continuationBusy ? t('continuationWaitingHint', { node: continuationTitle }) : continuationLabel}
+                disabled={!onLocateNode}
+                onClick={event => {
+                  event.stopPropagation()
+                  onLocateNode?.(continuationPreview.sourceNodeId)
+                }}>
+                {continuationBusy ? t('continuationWaiting', { node: continuationTitle }) : continuationLabel}
+              </button>
+            )}
+            {(tailFrameFailed || (continuationMissing && !continuationBusy && !canRunTogether)) && (
               <span className={css.continuationHint} data-testid="video-continuation-hint">
                 {tailFrameFailed ? t('continuationTailFrameUnavailable') : t('continuationWaitingUpstream')}
               </span>
@@ -579,5 +612,5 @@ export const videoNodeDefinition: NodeUiDefinition = {
   render: VideoGenerationCard,
   composer: GenerationComposer,
   defaultSize: nodeSizes.video_generation,
-  handles: (node, capabilities, edges) => resolveNodeHandles(node, capabilities, edges),
+  handles: resolveNodeHandles,
 }

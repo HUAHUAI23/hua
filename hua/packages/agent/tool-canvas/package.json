@@ -49,8 +49,11 @@
     "@deepseek-ai/dsh-tools": "workspace:~",
     "@deepseek-ai/dsh-util-values": "workspace:~",
     "@hua/canvas": "workspace:~",
+    "@hua/canvas-yjs": "workspace:~",
     "@hua/contracts": "workspace:~",
+    "@hua/db": "workspace:~",
     "@hua/ids": "workspace:~",
+    "@hua/model-catalog": "workspace:~",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "@testing-library/react": "^16.3.3",
@@ -64,9 +67,12 @@
     "src"
   ],
   "dependencies": {
-    "@hua/agent-kit": "workspace:~",
     "@deepseek-ai/dsh-scope": "workspace:~",
+    "@hua/agent-kit": "workspace:~",
     "@hua/canvas": "workspace:~",
-    "@hua/contracts": "workspace:~"
+    "@hua/contracts": "workspace:~",
+    "@hua/generation": "workspace:~",
+    "@hua/ids": "workspace:~",
+    "zod": "4.6.6"
   }
 }

@@ -598,16 +598,10 @@ describe('Surface managed section UI, breadcrumb, Escape, pinned mode & run-sect
     expect(container.querySelector(`.react-flow__node[data-id="${assetsId}"] [data-testid="node-run-badge"]`)).toBeNull()
 
     // Creating a text note while focused attaches sectionId to the edit.
-    const draftInput = screen.getByPlaceholderText('input')
-    fireEvent.change(draftInput, { target: { value: '分区内新增备注' } })
-    fireEvent.submit(draftInput.closest('form')!)
+    fireEvent.click(screen.getByRole('button', { name: 'newNode' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: /^addText/ }))
     await waitFor(() => {
-      expect(edits).toContainEqual({
-        op: 'add',
-        title: 'title',
-        text: '分区内新增备注',
-        sectionId: assetsId,
-      })
+      expect(edits).toContainEqual(expect.objectContaining({ op: 'add_node', sectionId: assetsId }))
     })
 
     // 5. Return via breadcrumb「本集画布」button -> outside nodes reappear and breadcrumb disappears.

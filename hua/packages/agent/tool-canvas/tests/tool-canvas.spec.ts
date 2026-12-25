@@ -151,23 +151,29 @@ describe('canvas_add_nodes', () => {
     expect(apply).not.toHaveBeenCalled()
   })
 
-  it('leaves placement to the Host and maps optional image settings without starting generation', async () => {
+  it('leaves placement to the Host and maps optional image and video settings without starting generation', async () => {
     const { ctx, agent } = await createTestAgent()
     const canvasId = newCanvasId()
-    const created = { 0: newNodeId(), 1: newNodeId() }
+    const created = { 0: newNodeId(), 1: newNodeId(), 2: newNodeId() }
     const apply = vi.fn(() => ({ seq: 1, created }))
     const tool = createCanvasAddNodesTool({ canvasForSession: () => canvasId, apply })
     const image = { nodeType: 'image_generation', title: 'Cat', prompt: 'Cat\non a mat' }
+    const video = { nodeType: 'video_generation', title: 'Harbor', prompt: 'Boat in rain', model: 'video-model', params: { durationSeconds: 8, resolution: '1080p' } }
     const result = await invoke(ctx, tool, {
-      nodes: [image, { ...image, model: 'image-model', size: '1024x1024' }],
+      nodes: [image, { ...image, model: 'image-model', params: { size: '1024x1024' } }, video],
     }, agent)
     if (result.isError) throw new Error(result.error.message)
     expect(apply).toHaveBeenCalledExactlyOnceWith(canvasId, [
       { op: 'add_node', tempId: '0', node: image },
       { op: 'add_node', tempId: '1', node: { ...image, model: 'image-model', params: { size: '1024x1024' } } },
+      { op: 'add_node', tempId: '2', node: video },
     ], { author: 'agent', sessionId: agent.session.id, callId: 'root-call' })
     expect(result.value).toMatchObject({
-      nodes: Object.values(created).map(id => ({ id, type: 'image_generation', title: 'Cat', summary: 'Cat on a mat' })),
+      nodes: [
+        { id: created[0], type: 'image_generation', title: 'Cat', summary: 'Cat on a mat' },
+        { id: created[1], type: 'image_generation', title: 'Cat', summary: 'Cat on a mat' },
+        { id: created[2], type: 'video_generation', title: 'Harbor', summary: 'Boat in rain' },
+      ],
     })
   })
 
@@ -203,9 +209,9 @@ describe('canvas_add_nodes', () => {
     for (const args of [
       { nodes: [] },
       { nodes: [{ title: 'Note', text: 'ok' }, { title: 'Cat', nodeType: 'image_generation', prompt: ' ' }] },
+      { nodes: [{ title: 'Clip', nodeType: 'video_generation', prompt: ' ' }] },
       { nodes: [{ title: 'Cat', nodeType: 'image_generation', text: 'Cat' }] },
-      { nodes: [{ title: 'Cat', nodeType: 'image_generation', prompt: 'Cat', model: ' ' }] },
-      { nodes: [{ title: 'Cat', nodeType: 'image_generation', prompt: 'Cat', size: ' ' }] },
+      { nodes: [{ title: 'Cat', nodeType: 'image_generation', prompt: 'Cat', model: '' }] },
       { nodes: [{ title: 'Note', text: 'ok', prompt: 'Cat' }] },
       { nodes: [{ title: ' ', text: 'Text' }] },
       { nodes: [{ title: 'Title', text: '\n ' }] },
@@ -367,7 +373,7 @@ describe('canvas_read', () => {
 })
 
 describe('canvas_update_node', () => {
-  it('passes text and frame changes in one atomic apply with the root origin', async () => {
+  it('passes node content updates for text, image and video nodes in one atomic apply with the root origin', async () => {
     const { ctx, agent } = await createTestAgent()
     const canvasId = newCanvasId()
     const nodeId = newNodeId()
@@ -375,8 +381,7 @@ describe('canvas_update_node', () => {
     const tool = createCanvasUpdateNodeTool({ canvasForSession: () => canvasId, apply })
     const result = await invoke(ctx, tool, {
       nodeId,
-      patch: { nodeType: 'text', text: 'Updated text' },
-      frame: { position: { x: 100, y: 200 } },
+      patch: { nodeType: 'video_generation', title: 'Opening', prompt: 'Updated prompt', params: { durationSeconds: 8 } },
     }, agent)
 
     expect(result.isError).toBe(false)
@@ -384,14 +389,17 @@ describe('canvas_update_node', () => {
     expect(apply).toHaveBeenCalledOnce()
     expect(apply.mock.calls[0]?.[0]).toBe(canvasId)
     expect(apply.mock.calls[0]?.[1]).toEqual([
-      { op: 'update_node', nodeId, patch: { nodeType: 'text', text: 'Updated text' } },
-      { op: 'move', frames: { [nodeId]: { position: { x: 100, y: 200 } } } },
+      {
+        op: 'update_node',
+        nodeId,
+        patch: { nodeType: 'video_generation', title: 'Opening', prompt: 'Updated prompt', params: { durationSeconds: 8 } },
+      },
     ])
     expect(apply.mock.calls[0]?.[2]).toEqual({ author: 'agent', sessionId: agent.session.id, callId: 'root-call' })
-    expect(result.value).toEqual({ canvasId, seq: 8, nodeId, fields: ['text', 'frame'] })
+    expect(result.value).toEqual({ canvasId, seq: 8, nodeId, fields: ['title', 'prompt', 'params'] })
     if (result.meta === undefined) throw new Error('Missing update presentation metadata')
     expect(readCanvasUpdateNodePresentation(result.meta)).toEqual({
-      schema: 'hua.canvas.node-updated.v1', version: 1, canvasId, seq: 8, nodeId, fields: ['text', 'frame'],
+      schema: 'hua.canvas.node-updated.v1', version: 1, canvasId, seq: 8, nodeId, fields: ['title', 'prompt', 'params'],
     })
   })
 
@@ -403,6 +411,7 @@ describe('canvas_update_node', () => {
 
     for (const args of [
       { nodeId: newNodeId() },
+      { nodeId: newNodeId(), patch: { nodeType: 'text' } },
       { nodeId: newNodeId(), patch: { nodeType: 'text', createdBy: 'person' } },
     ]) {
       const result = await invoke(ctx, tool, args, agent)
@@ -413,16 +422,17 @@ describe('canvas_update_node', () => {
     expect(apply).not.toHaveBeenCalled()
   })
 
-  it('uses operation guidance when CNV rejects a text update or move', async () => {
+  it('uses operation guidance when CNV rejects an update', async () => {
     const { ctx, agent } = await createTestAgent()
-    const failure = new CanvasError('M0 supports text nodes only', 'HUA_CANVAS_OP_INVALID')
+    const failure = new CanvasError('Canvas node type cannot change', 'HUA_CANVAS_OP_INVALID')
     const apply = vi.fn((_id: CanvasId, _ops: readonly CanvasOp[], _origin: Parameters<CanvasService['apply']>[2]): ApplyResult => { throw failure })
     const tool = createCanvasUpdateNodeTool({ canvasForSession: () => newCanvasId(), apply })
-    const result = await invoke(ctx, tool, { nodeId: newNodeId(), frame: { position: { x: 10, y: 20 } } }, agent)
+    const result = await invoke(ctx, tool, { nodeId: newNodeId(), patch: { nodeType: 'text', text: 'Hi' } }, agent)
 
     expect(result.isError).toBe(true)
     if (!result.isError) throw new Error('Expected a rejected update')
     expect(result.error.info).toMatchObject({ code: 'HUA_CANVAS_OP_INVALID' })
+    expect(result.error.message).toContain('Canvas node type cannot change')
     expect(result.error.message).toContain('requested node fields or frame')
   })
 })

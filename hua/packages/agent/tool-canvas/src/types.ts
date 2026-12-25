@@ -6,7 +6,7 @@ import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 /** One node created by a recorded canvas tool call. */
 export interface AddedCanvasNode {
   readonly id: NodeId
-  readonly type: 'text' | 'image_generation'
+  readonly type: NodeType
   readonly title: string
   readonly summary: string
 }
@@ -67,6 +67,7 @@ export interface CanvasReadResult {
   readonly totalNodes: number
   readonly returnedNodes: number
   readonly edgeCount: number
+  readonly edges: JsonValue[]
   readonly typeCounts: Readonly<Record<'image_generation' | 'text' | 'local_upload', number> & Partial<Record<NodeType, number>>>
   readonly nodes: CanvasReadNode[]
   readonly nextOffset?: number
@@ -77,7 +78,7 @@ export interface CanvasUpdateNodeResult {
   readonly canvasId: string
   readonly seq: number
   readonly nodeId: string
-  readonly fields: ('title' | 'text' | 'frame')[]
+  readonly fields: string[]
 }
 
 /** A versioned display projection for a canvas_update_node result. */
@@ -87,7 +88,7 @@ export interface CanvasUpdateNodePresentation {
   readonly canvasId: CanvasId
   readonly seq: number
   readonly nodeId: NodeId
-  readonly fields: readonly ('title' | 'text' | 'frame')[]
+  readonly fields: readonly string[]
 }
 
 /** Read a versioned canvas_read result from direct metadata or a tool event envelope. */
@@ -127,15 +128,19 @@ export function readCanvasUpdateNodePresentation(value: unknown): CanvasUpdateNo
   const raw = 'presentationMeta' in value ? value.presentationMeta : value
   if (!isRecord(raw) || raw.schema !== 'hua.canvas.node-updated.v1' || raw.version !== 1
     || !CanvasIdSchema.safeParse(raw.canvasId).success || !NodeIdSchema.safeParse(raw.nodeId).success
-    || !isNonnegativeInteger(raw.seq) || !Array.isArray(raw.fields) || raw.fields.length === 0
-    || raw.fields.some(field => field !== 'title' && field !== 'text' && field !== 'frame')) return null
+    || !isNonnegativeInteger(raw.seq) || !Array.isArray(raw.fields) || raw.fields.length === 0) return null
+  const fields: string[] = []
+  for (const field of raw.fields) {
+    if (typeof field !== 'string' || field.trim().length === 0) return null
+    fields.push(field)
+  }
   return {
     schema: raw.schema,
     version: 1,
     canvasId: CanvasIdSchema.parse(raw.canvasId),
     seq: raw.seq,
     nodeId: NodeIdSchema.parse(raw.nodeId),
-    fields: raw.fields,
+    fields,
   }
 }
 
@@ -148,9 +153,10 @@ export function readCanvasNodesAddedPresentation(value: unknown): CanvasNodesAdd
     || !Array.isArray(raw.nodes) || raw.nodes.length === 0) return null
   const nodes: AddedCanvasNode[] = []
   for (const entry of raw.nodes) {
-    if (!isRecord(entry) || !NodeIdSchema.safeParse(entry.id).success || (entry.type !== 'text' && entry.type !== 'image_generation')
+    const parsedType = isRecord(entry) ? NodeTypeSchema.safeParse(entry.type) : null
+    if (!isRecord(entry) || !NodeIdSchema.safeParse(entry.id).success || !parsedType?.success
       || typeof entry.title !== 'string' || typeof entry.summary !== 'string') return null
-    nodes.push({ id: NodeIdSchema.parse(entry.id), type: entry.type, title: entry.title, summary: entry.summary })
+    nodes.push({ id: NodeIdSchema.parse(entry.id), type: parsedType.data, title: entry.title, summary: entry.summary })
   }
   const section = NodeIdSchema.optional().safeParse(raw.sectionNodeId)
   if (!section.success) return null

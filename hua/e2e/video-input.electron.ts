@@ -1,0 +1,172 @@
+/** Connecting images and shots to video nodes: the use is decided on drop and can be changed in the node form. */
+import { expect, test, type Locator, type Page } from 'playwright/test'
+import { withApp } from './fixtures.ts'
+import { MOCK_PNG_BASE64 } from './fixtures/three-shot-media.ts'
+
+/** A point of the canvas pane given as fractions of its size. */
+async function panePoint(page: Page, x: number, y: number) {
+  const box = await page.locator('.react-flow__pane').boundingBox()
+  if (!box) throw new Error('Canvas pane is not visible')
+  return { x: box.x + box.width * x, y: box.y + box.height * y }
+}
+
+async function clearSelection(page: Page) {
+  const point = await panePoint(page, 0.02, 0.92)
+  await page.mouse.click(point.x, point.y)
+  await expect(page.locator('.react-flow__node.selected')).toHaveCount(0)
+}
+
+async function addVideo(page: Page, x: number, y: number) {
+  const nodes = page.locator('.react-flow__node-video_generation')
+  const count = await nodes.count()
+  const point = await panePoint(page, x, y)
+  await page.mouse.dblclick(point.x, point.y)
+  await page.locator('[data-canvas-add-menu] [data-node-kind="video_generation"]').click()
+  await expect(nodes).toHaveCount(count + 1)
+  const id = await nodes.nth(count).getAttribute('data-id')
+  return page.locator(`.react-flow__node[data-id="${id}"]`)
+}
+
+async function dropImage(page: Page, name: string, base64: string, x: number, y: number) {
+  const point = await panePoint(page, x, y)
+  await page.locator('.react-flow__pane').evaluate((element, data) => {
+    const dataTransfer = new DataTransfer()
+    dataTransfer.items.add(new File([Uint8Array.from(atob(data.base64), char => char.charCodeAt(0))], data.name, { type: 'image/png' }))
+    element.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer, clientX: data.x, clientY: data.y }))
+  }, { name, base64, ...point })
+  const node = page.locator('.react-flow__node-local_upload').filter({ hasText: name })
+  await expect(node.locator('img')).toBeVisible()
+  return node
+}
+
+/** Drag from the output of one node and release on the body of another, away from its handles. */
+async function dragOnto(page: Page, source: Locator, target: Locator) {
+  await source.hover()
+  await source.locator('[data-handle-id="output"]').hover()
+  await page.mouse.down()
+  const box = await target.boundingBox()
+  if (!box) throw new Error('Drop target is not visible')
+  await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.3, { steps: 12 })
+  await page.mouse.up()
+}
+
+async function screenshots(page: Page, resizeWindow: (width: number, height: number) => Promise<unknown>, name: string) {
+  await page.evaluate(async () => {
+    await Promise.all(Array.from(document.images, img => img.complete ? undefined : img.decode().catch(() => undefined)))
+  })
+  for (const width of [1440, 1100]) {
+    await resizeWindow(width, 900)
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme })
+      await page.waitForTimeout(200)
+      await page.screenshot({ path: test.info().outputPath(`${name}-${width}-${colorScheme}.png`), animations: 'disabled' })
+    }
+  }
+  await page.emulateMedia({ colorScheme: 'light' })
+  await resizeWindow(1440, 900)
+}
+
+test('图片拖到生视频节点依次成为首帧和尾帧，切换到参考后仍然保留', async () => {
+  await withApp(async ({ openCanvas, page, resizeWindow }) => {
+    await resizeWindow(1440, 900)
+    await openCanvas()
+    const video = await addVideo(page, 0.72, 0.3)
+    await clearSelection(page)
+    const start = await dropImage(page, 'start.png', MOCK_PNG_BASE64.scene, 0.25, 0.18)
+    const end = await dropImage(page, 'end.png', MOCK_PNG_BASE64.shot1, 0.25, 0.6)
+    await clearSelection(page)
+    await expect(video.locator('[data-side="target"]')).toHaveCount(1)
+    for (const node of [video, start, end]) await expect(node.locator('[data-side="source"]')).toHaveCount(1)
+
+    const edge = (slot: string) => page.locator(`g[data-edge-slot="${slot}"]`)
+    await dragOnto(page, start, video)
+    await expect(edge('firstFrame')).toHaveCount(1)
+    await dragOnto(page, end, video)
+    await expect(edge('lastFrame')).toHaveCount(1)
+    await expect(edge('firstFrame')).toHaveCount(1)
+
+    await clearSelection(page)
+    await video.click({ position: { x: 32, y: 24 } })
+    const dock = page.getByTestId('generation-composer')
+    await expect(dock.locator('[data-media-slot="firstFrame"] img')).toBeVisible()
+    await expect(dock.locator('[data-media-slot="lastFrame"] img')).toBeVisible()
+    await screenshots(page, resizeWindow, 'frames')
+
+    await dock.locator('[data-video-mode="references"]').click()
+    await expect(dock.locator('[data-media-slot="referenceImages"] img')).toHaveCount(2)
+    await expect(edge('referenceImages')).toHaveCount(2)
+    await expect(edge('firstFrame')).toHaveCount(0)
+    await screenshots(page, resizeWindow, 'references')
+
+    // Changing the mode is one step to undo, and one image can be given a specific use.
+    await clearSelection(page)
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect(edge('firstFrame')).toHaveCount(1)
+    await expect(edge('lastFrame')).toHaveCount(1)
+    await page.keyboard.press('ControlOrMeta+Shift+z')
+    await expect(edge('referenceImages')).toHaveCount(2)
+    await video.click({ position: { x: 32, y: 24 } })
+    await dock.locator('[data-media-slot="referenceImages"] select').first().selectOption('firstFrame')
+    await expect(edge('firstFrame')).toHaveCount(1)
+    await expect(page.locator('.react-flow__edge')).toHaveCount(2)
+  }, { mediaImport: true, asyncProviders: {} })
+})
+
+test('视频拖到新的视频节点成为接续，一起运行时等待上一段并以其尾帧开场，上一段换版本后提示过期', async () => {
+  await withApp(async ({ openCanvas, page, resizeWindow, providerReplay }) => {
+    await resizeWindow(1440, 900)
+    await openCanvas()
+    const dock = page.getByTestId('generation-composer')
+    const prompt = dock.getByLabel(/^(Prompt|提示词)$/)
+    const first = await addVideo(page, 0.25, 0.3)
+    await prompt.fill('木船驶入雾中的港口')
+    await clearSelection(page)
+    const second = await addVideo(page, 0.75, 0.3)
+    await prompt.fill('船头灯光照亮栈桥')
+    await clearSelection(page)
+
+    await dragOnto(page, first, second)
+    const continuation = page.locator('g[data-edge-kind="continuation"]')
+    await expect(continuation).toHaveCount(1)
+    await expect(second.getByTestId('video-continuation-run-together')).toBeVisible()
+
+    // The form names the use and swaps it; each swap is one step to undo.
+    await clearSelection(page)
+    await second.click({ position: { x: 32, y: 24 } })
+    await expect(dock.locator('[data-continuation-source]')).toBeVisible()
+    await screenshots(page, resizeWindow, 'continuation')
+    await dock.locator('[data-action="use-reference-video"]').click()
+    await expect(continuation).toHaveCount(0)
+    await expect(page.locator('[data-edge-slot="referenceVideos"]')).toHaveCount(1)
+    await clearSelection(page)
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect(continuation).toHaveCount(1)
+
+    await clearSelection(page)
+    await page.keyboard.press('ControlOrMeta+a')
+    await page.locator('[data-canvas-selection-bar] [data-action="group-flow"]').click()
+    const group = page.locator('.react-flow__node-flow_group')
+    await expect(group).toHaveCount(1)
+    await expect(continuation).toHaveCount(1)
+    await group.locator('[data-action="run-group"]').click()
+    await expect.poll(() => providerReplay?.videoRequests.length).toBe(1)
+    expect(JSON.stringify(providerReplay?.videoRequests[0]?.body.content)).toContain('木船驶入雾中的港口')
+    await expect(first.locator('[data-run-status="succeeded"]').first()).toBeVisible()
+    await expect.poll(() => providerReplay?.videoRequests.length).toBe(2)
+    expect(providerReplay?.videoRequests[1]?.body.content).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: 'text', text: expect.stringContaining('船头灯光照亮栈桥') }),
+      expect.objectContaining({ type: 'image_url', role: 'first_frame' }),
+    ]))
+    await expect(second.locator('[data-run-status="succeeded"]').first()).toBeVisible()
+    await expect(second.getByTestId('video-continuation-preview')).toHaveAttribute('data-continuation-state', 'ready')
+    await expect(second.getByTestId('node-stale-badge')).toHaveCount(0)
+
+    await clearSelection(page)
+    // The replay returns a different clip for the new version of the first shot.
+    await first.hover()
+    await first.getByTestId('video-card-run-button').click()
+    await expect.poll(() => providerReplay?.videoRequests.length).toBe(3)
+    await expect(second.getByTestId('node-stale-badge')).toBeVisible()
+    await screenshots(page, resizeWindow, 'stale')
+  }, { mediaImport: true, asyncProviders: { videoPollsBeforeSuccess: 1, videoClips: [1, 1, 2] } })
+})

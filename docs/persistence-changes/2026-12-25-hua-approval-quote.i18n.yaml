@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for 2026-12-25-hua-approval-quote.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-25-hua-approval-quote.md
+/:
+  en: 3d5a424ae7d7e46b
+  zh: c22a8e4a62d8cc1a
+/2026-12-25-hua-approval-quote:
+  en: a5f10914c80de8aa
+  zh: d773a4cf45fc0831
+/2026-12-25-hua-approval-quote/summary:
+  en: 238f5f741d65793b
+  zh: 7b2660e6b5a2c3be
+/2026-12-25-hua-approval-quote/table-of-contents:
+  en: 6cf314a069ceb451
+  zh: 9adff678e9ecab3b
+/2026-12-25-hua-approval-quote/declaration:
+  en: 6907136f28e48c90
+  zh: 02f8298485f3d8e7
+/2026-12-25-hua-approval-quote/compatibility:
+  en: 78e1f8e80a42f768
+  zh: ab22c11bff4e6ab4
+/2026-12-25-hua-approval-quote/verification:
+  en: 63754cb2abc8056a
+  zh: 5423cb6e2d2bebd9
+/2026-12-25-hua-approval-quote/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269

@@ -22,6 +22,7 @@ import type {
 export type { InsertPlanResult } from '@hua/contracts'
 
 export * from './error.ts'
+export { canvasGroupPadding, groupDisplayPositions } from './group-layout.ts'
 export { collectSectionMemberIds, collectSectionRunIds, ensureSection, episodeSectionTitle, findSection } from './sections.ts'
 export { createFakePlanCanvas, type FakePlanCanvas } from './fake.ts'
 export { canvasProject, scopeProject } from './project.ts'
@@ -77,7 +78,8 @@ export type CanvasOp =
   | { readonly op: 'add_node'; readonly node: NodeInit; readonly frame?: NodeFrame; readonly tempId?: string }
   | { readonly op: 'update_node'; readonly nodeId: NodeId; readonly patch: NodePatch }
   | { readonly op: 'remove_node'; readonly nodeId: NodeId }
-  | { readonly op: 'connect'; readonly edge: EdgeInit }
+  /** `order` sets the position of the new item in a media slot. Omitted, the item goes last. */
+  | { readonly op: 'connect'; readonly edge: EdgeInit; readonly order?: number }
   | { readonly op: 'connect'; readonly incoming: CanvasIncomingEdge; readonly targetTempId: string }
   | { readonly op: 'disconnect'; readonly edgeId: EdgeId }
   | {

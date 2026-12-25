@@ -33,7 +33,7 @@ async function withHost(env: TestEnvironment, run: (ctx: Context, adapter: MockA
     })
     ctx.provide('huaDb', db)
     ctx.provide('mediaStore', { registerOwnerKind: () => () => {} })
-    ctx.provide('connections', { select: () => binding })
+    ctx.provide('connections', { select: () => binding, selector: { release: () => {} } })
     await ctx.plugin(LocalJobRegistry)
     await ctx.plugin(ToolJobs)
     // 让先绑定 Job 的任务停在提交前，直到测试取消任务。

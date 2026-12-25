@@ -23,6 +23,8 @@ export interface NodeRunOverlayProps {
   readonly flows?: CanvasFlowActions | undefined
   readonly runStateSync?: RunStateSyncStatus | undefined
   readonly hasDownstream?: boolean | undefined
+  /** Title of the continued video when it is the only upstream that can have changed. */
+  readonly continuedTitle?: string | undefined
 }
 
 const DEFAULT_STAGE_PROGRESS: Readonly<Record<'queued' | 'submitting' | 'running' | 'downloading' | 'cancelling', number>> = {
@@ -106,7 +108,9 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
   flows,
   runStateSync = 'ready',
   hasDownstream = false,
+  continuedTitle,
 }: NodeRunOverlayProps) {
+  const staleText = continuedTitle ? t('continuationStale', { node: continuedTitle }) : t('staleUpstreamUpdated')
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [confirmMode, setConfirmMode] = useState<'single' | 'downstream'>('single')
   const [retrying, setRetrying] = useState(false)
@@ -241,7 +245,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
     ? localizeGenerationError(runtime.errorCode, t, isVideo)
     : t('skippedDetail')
 
-  const staleSummary = retryError ?? t('staleUpstreamUpdated')
+  const staleSummary = retryError ?? staleText
   const showStatusBar = displayStatus !== undefined && displayStatus !== 'succeeded'
   const showStatusBadge = displayStatus !== undefined && !(isStale && displayStatus === 'succeeded')
   const showDownstreamButton = hasDownstream && flows !== undefined && 'runDownstream' in flows
@@ -319,7 +323,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
             role="status"
             data-testid="node-stale-badge"
             data-stale="true"
-            title={t('staleUpstreamUpdated')}
+            title={staleText}
           >
             <span className={css.staleBadgeDot} aria-hidden="true" />
             <span>{t('staleBadge')}</span>

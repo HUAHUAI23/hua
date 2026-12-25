@@ -220,6 +220,19 @@ export function Card(props: Props) {
   return <CanvasCard key={props.callId} title={title} meta={meta} t={props.t} actions={props.actions} callId={props.callId} />
 }
 
+const UPDATED_FIELD_KEYS: Readonly<Record<string, CanvasCardsLocaleKey>> = {
+  title: 'title',
+  text: 'text',
+  frame: 'frame',
+  prompt: 'prompt',
+  model: 'model',
+  params: 'params',
+  mediaSlots: 'mediaSlots',
+  selectedOutput: 'selectedOutput',
+  media: 'media',
+  documentId: 'documentId',
+}
+
 function CanvasCard({ meta, title, t, actions, callId }: CardProps) {
   const [unavailable, setUnavailable] = useState(false)
   const [pending, setPending] = useState<NodeId | null>(null)
@@ -253,7 +266,10 @@ function CanvasCard({ meta, title, t, actions, callId }: CardProps) {
     <header><strong>{t(added ? 'added' : 'updated')}{added && ` · ${meta.nodes.length}`}</strong>
       {agent}</header>
     {added ? meta.nodes.map(node => row(node.id, node.title, t(node.type === 'text' ? 'textNode' : node.type)))
-      : row(meta.nodeId, title || meta.nodeId, meta.fields.map(field => t(field)).join(' · '))}
+      : row(meta.nodeId, title || meta.nodeId, meta.fields.map(field => {
+        const key = UPDATED_FIELD_KEYS[field]
+        return key ? t(key) : field
+      }).join(' · '))}
     {added && meta.sectionNodeId && row(meta.sectionNodeId, t('episodeSection'), t('sectionHint'))}
     {failure}
     <CallHistory canvasId={meta.canvasId} callId={callId} t={t} actions={actions} />

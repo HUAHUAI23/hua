@@ -8,6 +8,7 @@ type Transaction = Parameters<Parameters<CloudDatabase['transaction']>[0]>[0]
 type Dispatch = { channelId: string; revision: bigint; submissionId: string }
 
 export type WorkLease = CallRef & { version: bigint }
+export type ClaimedLease = WorkLease & { expiresAt: Date }
 export type ProviderLease = { kind: 'provider'; id: string; holderId: string; version: bigint }
 type Lease = WorkLease | ProviderLease
 
@@ -97,6 +98,41 @@ export function claimDue(db: Connection, ref: CallRef, ttlMs: number) {
     AND status IN ('held', 'submitting', 'streaming', 'running', 'transferring', 'reconciling')`)
 }
 
+/**
+ * Claim up to `limit` due active records without waiting on rows locked by another worker instance.
+ * @param db - Gateway database connection.
+ * @param kind - Record table selector (`llm` or `media`).
+ * @param ttlMs - New lease duration in positive integer milliseconds.
+ * @param limit - Maximum number of rows to claim in one batch.
+ * @returns Newly claimed work leases with incremented `version` and fresh `expiresAt`.
+ */
+export async function claimDueBatch(
+  db: Connection,
+  kind: CallRef['kind'],
+  ttlMs: number,
+  limit: number,
+): Promise<ClaimedLease[]> {
+  if (!Number.isSafeInteger(limit) || limit <= 0) throw new RangeError('Batch size must be a positive integer')
+  const until = deadline(ttlMs)
+  const target = table(kind)
+  const rows = await db.execute<{ id: string; version: string; expires_at: Date | string }>(sql`
+    WITH locked AS MATERIALIZED (
+      SELECT id FROM ${target}
+      WHERE status IN ('held', 'submitting', 'streaming', 'running', 'transferring', 'reconciling')
+        AND next_check_at <= clock_timestamp()
+        AND (lease_until IS NULL OR lease_until <= clock_timestamp())
+      ORDER BY next_check_at, id
+      LIMIT ${limit}
+      FOR UPDATE SKIP LOCKED
+    )
+    UPDATE ${target} AS t
+    SET lease_version = t.lease_version + 1, lease_until = ${until}, updated_at = clock_timestamp()
+    FROM locked
+    WHERE t.id = locked.id
+    RETURNING t.id, t.lease_version::text AS version, t.lease_until AS expires_at`)
+  return rows.map(row => ({ kind, id: row.id, version: BigInt(row.version), expiresAt: new Date(row.expires_at) }))
+}
+
 /** The channel scheduler supplies a slot within its configured capacity. Reuse keeps the version monotonic. */
 export async function claimProvider(db: Connection, channelId: string, slot: bigint, holderId: string,
   ttlMs: number): Promise<ProviderLease | null> {
@@ -156,6 +192,33 @@ export function releaseProvider(db: Connection, lease: ProviderLease) {
 /** Yield the current lease until the next poll, keeping the original submission identity. */
 export function reschedule(db: Connection, lease: WorkLease, nextCheck: Date) {
   return updateLive(db, lease, sql`lease_until = NULL, next_check_at = ${nextCheck.toISOString()}`)
+}
+
+/**
+ * Yield a media work lease until `nextCheck`, waking immediately when an unseen cancellation request arrived mid-poll.
+ * @param db - Gateway database connection.
+ * @param lease - Live media work lease.
+ * @param nextCheck - Next scheduled poll timestamp when no unseen cancellation arrived.
+ * @param sawCancel - Whether `cancel_requested_at` was already observed at the start of this pass.
+ * @returns True when this lease still owned the active record and yielded it.
+ */
+export function rescheduleMedia(db: Connection, lease: WorkLease, nextCheck: Date, sawCancel = false) {
+  if (lease.kind !== 'media') throw new TypeError('Expected a media task')
+  const due = sawCancel
+    ? sql`${nextCheck.toISOString()}::timestamptz`
+    : sql`CASE WHEN cancel_requested_at IS NOT NULL THEN clock_timestamp() ELSE ${nextCheck.toISOString()}::timestamptz END`
+  return updateLive(db, lease, sql`lease_until = NULL, next_check_at = ${due}`)
+}
+
+/**
+ * Transition a polled media task into `transferring` while keeping its live lease for output verification and settlement.
+ * @param db - Gateway database connection.
+ * @param lease - Live media work lease.
+ * @returns True when this lease still owns the record and entered (or re-entered) `transferring`.
+ */
+export function beginMediaTransfer(db: Connection, lease: WorkLease) {
+  if (lease.kind !== 'media') throw new TypeError('Expected a media task')
+  return updateLive(db, lease, sql`status = 'transferring'`, sql`status IN ('running', 'reconciling', 'transferring')`)
 }
 
 export type Completion =

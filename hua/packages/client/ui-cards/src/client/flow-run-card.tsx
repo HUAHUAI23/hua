@@ -9,6 +9,7 @@ import {
   type FlowRunProjectionStore,
   type ProjectedFlowRun,
 } from './flow-projection.ts'
+import { formatCredits } from './cost.ts'
 import type { CanvasCardsLocaleKey } from './locales.ts'
 import type { FlowRunPresentation, GenerateImageEstimate } from './router.ts'
 import css from './cards.module.css'
@@ -256,7 +257,7 @@ export function FlowRunCard({ meta, callId, t, actions }: FlowRunCardProps) {
     .replace('{failed}', String(counts.failed))
     .replace('{skipped}', String(counts.skipped))
   const totalText = t('flowTotalNodes').replace('{count}', String(counts.total))
-  const estimateText = t('estimateLabel').replace('{amount}', formatEstimate(run.estimate))
+  const estimateText = t('estimateLabel').replace('{amount}', formatCredits(run.estimate, t) ?? formatEstimate(run.estimate))
   const summaryDetail = `${totalText} · ${estimateText}`
   const targetLocateId = run.groupId ?? (run.nodes.length === 0 ? run.nodeId : undefined)
 

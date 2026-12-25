@@ -5,6 +5,7 @@ import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { CardTaskMedia, CardTaskRetryTarget, CardTaskSnapshot, CardTaskTarget } from '../types.ts'
 import type { CanvasCardsLocaleKey } from './locales.ts'
+import { formatCredits } from './cost.ts'
 import type { GenerateImageEstimate, GenerateImagePresentation } from './router.ts'
 import { initialTaskProjection, type ProjectedTask, type TaskProjectionStore } from './task-projection.ts'
 import css from './cards.module.css'
@@ -296,7 +297,7 @@ export function GenerateImageCard({ meta, callId, t, actions }: GenerateImageCar
     })
   }
 
-  const estimateText = t('estimateLabel').replace('{amount}', formatEstimate(task.estimate))
+  const estimateText = t('estimateLabel').replace('{amount}', formatCredits(task.estimate, t) ?? formatEstimate(task.estimate))
   const sourceText = task.source === 'cloud' ? t('sourceCloud') : task.source === 'byok' ? t('sourceByok') : ''
   const detailText = sourceText ? `${estimateText} · ${sourceText}` : estimateText
   const errorKey = (task.errorCode && ERROR_KEYS[task.errorCode]) || 'errorGeneric'

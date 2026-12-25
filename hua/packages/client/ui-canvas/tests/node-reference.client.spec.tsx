@@ -322,9 +322,11 @@ it('opens the image menu, restores focus on Escape and submits a canvas edit fro
   fireEvent.click(button)
   await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: /^image/ })) })
   expect(edit).toHaveBeenCalledWith(canvasId, expect.objectContaining({ op: 'add_image', title: 'image' }))
-  await act(async () => { fireEvent.click(screen.getByText('Node preview')) })
-  expect(edit).toHaveBeenCalledTimes(2)
+  expect(screen.queryByText('Node preview')).toBeNull()
   expect(run).not.toHaveBeenCalled()
+  const syncBadge = screen.getByRole('status', { name: 'synced' })
+  expect(syncBadge.getAttribute('data-sync')).toBe('synced')
+  expect(syncBadge.textContent).toBe('')
 })
 
 it('opens the same add menu from the toolbar, a pane right-click and a pane double-click', async () => {
@@ -396,10 +398,12 @@ it('routes history shortcuts only from the focused canvas, preserving native tex
   const view = render(<Surface canvasId={canvasId} actions={actions} images={imageService()} t={translate as never} />)
   await vi.waitFor(() => { expect(screen.getByRole('button', { name: 'newNode' }).hasAttribute('disabled')).toBe(false) })
   const surface = view.container.querySelector('[data-canvas-surface]')!
+  expect(screen.queryByRole('textbox')).toBeNull()
+  const field = surface.appendChild(document.createElement('input'))
   const undo = { key: 'z', ctrlKey: true }
-  expect(fireEvent.keyDown(screen.getByRole('textbox'), undo)).toBe(true)
+  expect(fireEvent.keyDown(field, undo)).toBe(true)
   for (const key of [{ key: 'Backspace' }, { key: 'Delete' }, { key: 'a', metaKey: true }]) {
-    expect(fireEvent.keyDown(screen.getByRole('textbox'), key)).toBe(true)
+    expect(fireEvent.keyDown(field, key)).toBe(true)
   }
   expect(fireEvent.keyDown(document.body, undo)).toBe(true)
   expect(fireEvent.keyDown(surface, { ...undo, altKey: true })).toBe(true)

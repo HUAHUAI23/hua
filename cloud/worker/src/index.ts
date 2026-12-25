@@ -12,6 +12,7 @@ import { PaymentChecks } from '../../api/src/payments/checks.ts'
 import { loadListen, serve } from '../../api/src/serve.ts'
 import { createCallCheck } from '../../gateway/src/billing/check.ts'
 import { GatewaySettlements } from '../../gateway/src/billing/settle.ts'
+import { createGatewayAdvanceClient, loadMediaWorkerConfig, MediaTaskSchedule } from './media-tasks.ts'
 
 const IDLE_MS = 1000
 /** About eight minutes of failures with the backoff in `PaymentChecks` and `GrowthSchedule`. */
@@ -24,6 +25,7 @@ const HOLD_ALERT_AFTER_MS = 5 * 60_000
 const STALLED_MS = 10 * 60_000
 
 const config = loadWorkerConfig()
+const mediaConfig = loadMediaWorkerConfig()
 const listen = loadListen('WORKER', 3102)
 const database = createDatabase(config.databaseUrl)
 const alerts = createOperatorAlerts(createAlertChannel(config.alerts))
@@ -55,6 +57,11 @@ const reconciliation = new DailyReconciliation(database.db, {
   alerts,
 })
 
+const media = mediaConfig && new MediaTaskSchedule(database.db, {
+  leaseMs: mediaConfig.leaseMs,
+  advance: createGatewayAdvanceClient({ gatewayUrl: mediaConfig.gatewayUrl, token: mediaConfig.token }),
+})
+
 const stop = new AbortController()
 const stopped = new Promise<void>(resolve => { stop.signal.addEventListener('abort', () => { resolve() }) })
 /** End of the last pass that reached the database. */
@@ -67,6 +74,7 @@ async function run() {
       claimed = await checks.advance()
       claimed += await growth.advance()
       claimed += await holds.advance()
+      if (media) claimed += await media.advance()
       passedAt = performance.now()
       if (!claimed) {
         claimed += await reconciliation.advance()

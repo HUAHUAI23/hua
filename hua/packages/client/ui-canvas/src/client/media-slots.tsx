@@ -1,16 +1,21 @@
 /** Media attachments for a single generation draft. Graph connections retain their Host-owned edge. */
-import { useEffect, useRef, useState, type HTMLAttributes } from 'react'
+import { useEffect, useRef, useState, type HTMLAttributes, type ReactNode } from 'react'
 import { IconCloseOutlineRegular, IconFolderOpenOutlineRegular, IconPlusOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { LocalUploadMediaSchema, type CanvasNode, type MediaSlotItem, type MediaSlotName } from '@hua/contracts'
 import { newSlotItemId, type MediaObjectId } from '@hua/ids'
 import { CANVAS_UPLOAD_PATH, type ModelMediaCapabilities } from '../types.ts'
-import { mediaSlotsForNodeType, remainingMediaInputs, sourceMediaKindOf } from './connection-policy.ts'
+import { orderedSlotItems, supportedVideoModes, videoInputMode, type VideoFrameSlot, type VideoInputChange, type VideoInputMode } from '../video-input.ts'
+import { mediaSlotsForNodeType, remainingMediaInputs, resolveModelCapabilities, sourceMediaKindOf, type SlotMediaKind } from './connection-policy.ts'
+import { resolveContinuationPreview } from './continuation.ts'
 import type { CanvasComposerProps } from './node-registry.ts'
 import { resolveEffectiveMediaId } from './version-gallery-model.ts'
 import css from './surface.module.css'
 
 type MediaData = Extract<CanvasNode['data'], { nodeType: 'image_generation' | 'video_generation' }>
 type Choice = { id: MediaObjectId; title: string }
+
+const FRAME_SLOTS: readonly VideoFrameSlot[] = ['firstFrame', 'lastFrame']
+const isFrameSlot = (slot: MediaSlotName): slot is VideoFrameSlot => slot === 'firstFrame' || slot === 'lastFrame'
 
 /** A slot drag carries a single existing draft item, never an external file. */
 export const SLOT_DRAG_TYPE = 'application/x-hua-slot'
@@ -25,10 +30,6 @@ function outsideSlot(element: Element, x: number, y: number) {
   )
 }
 
-function ordered(items: readonly MediaSlotItem[] = []) {
-  return [...items].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
-}
-
 function output(node?: CanvasNode) {
   if (node?.data.nodeType === 'local_upload') return node.data.media?.mediaObjectId
   if (node && 'mediaView' in node.data) return resolveEffectiveMediaId(node.data.mediaView)
@@ -38,35 +39,48 @@ function output(node?: CanvasNode) {
 export function useMediaSlots(
   props: CanvasComposerProps, data: MediaData | null, capabilities: ModelMediaCapabilities | undefined, busy: boolean,
 ) {
-  const { t, edges = [], nodes = [], urlFor, disconnect, onChangeNode } = props
+  const { t, edges = [], nodes = [], urlFor, disconnect, onChangeNode, onChangeVideoInput } = props
   const [selected, select] = useState<MediaSlotName>()
+  const [localMode, setLocalMode] = useState<VideoInputMode>()
   const [localUpload, setLocalUpload] = useState(false)
   const uploading = props.setMediaUploading ? !!props.runtime?.uploadingMedia : localUpload
   const [error, setError] = useState<string>()
+  const [picking, setPicking] = useState<MediaSlotName>()
   const [choices, setChoices] = useState<Choice[]>()
   const [loading, setLoading] = useState(false)
-  const picker = useRef<HTMLInputElement>(null)
+  const pickers = useRef<Partial<Record<MediaSlotName, HTMLInputElement | null>>>({})
   const dialog = useRef<HTMLDialogElement>(null)
   const active = useRef<AbortController | undefined>(undefined)
   useEffect(() => () => { active.current?.abort() }, [])
 
   const slots = data?.mediaSlots ?? {}
   const type = props.node.data.nodeType
+  const isVideo = type === 'video_generation'
   const continuation = edges.some(edge => edge.target === props.id && edge.kind === 'continuation')
   const allowed = mediaSlotsForNodeType(type, capabilities).filter(item => !continuation || item.slot !== 'firstFrame')
   const remaining = remainingMediaInputs(allowed, slots, capabilities, nodes, continuation)
   const current = useRef({ data, remaining })
   current.current = { data, remaining }
-  const visible = mediaSlotsForNodeType(type).filter(item => remaining.has(item.slot) || slots[item.slot]?.length)
-  const descriptor = visible.find(item => item.slot === selected) ?? visible.find(item => slots[item.slot]?.length) ?? visible[0]
-  if (!descriptor || !data) return { uploading, content: null, handlers: {} }
+  const descriptors = mediaSlotsForNodeType(type)
+  const visible = descriptors.filter(item => remaining.has(item.slot) || slots[item.slot]?.length)
+  if (!data || (!visible.length && !continuation)) return { uploading, content: null, handlers: {} }
 
-  const { slot, kind } = descriptor
-  const items = ordered(slots[slot])
-  const full = (remaining.get(slot) ?? 0) <= 0
+  const preferred = props.onPreferVideoMode ? props.preferredVideoMode : localMode
+  const mode = isVideo ? videoInputMode(slots, continuation, capabilities, preferred) : undefined
+  const tabs = mode === 'frames' ? [] : visible.filter(item => !isFrameSlot(item.slot))
+  const tab = tabs.find(item => item.slot === selected) ?? tabs.find(item => slots[item.slot]?.length) ?? tabs[0]
+  const others = mode === 'frames' ? descriptors.filter(item => !isFrameSlot(item.slot) && slots[item.slot]?.length) : []
+  const supportsVideoReference = mediaSlotsForNodeType(type, capabilities).some(item => item.slot === 'referenceVideos')
+  const frameOptions = FRAME_SLOTS.filter(slot => mediaSlotsForNodeType(type, capabilities).some(item => item.slot === slot))
   const disabled = busy || props.disabled || uploading || !onChangeNode
-  const label = t(descriptor.labelKey)
-  function save(next: MediaSlotItem[]) {
+  const isFull = (slot: MediaSlotName) => (remaining.get(slot) ?? 0) <= 0
+  const kindOf = (slot: MediaSlotName): SlotMediaKind => descriptors.find(item => item.slot === slot)?.kind ?? 'image'
+  const labelOf = (slot: MediaSlotName) => {
+    const key = descriptors.find(item => item.slot === slot)?.labelKey
+    return key ? t(key) : slot
+  }
+
+  function save(slot: MediaSlotName, next: MediaSlotItem[]) {
     const latest = current.current.data
     if (!latest) return
     const { [slot]: _previous, ...rest } = latest.mediaSlots
@@ -75,22 +89,23 @@ export function useMediaSlots(
     setError(undefined)
     onChangeNode?.({ ...latest, mediaSlots })
   }
-  function add(mediaObjectId: MediaObjectId) {
-    if (disabled || full) return
+  function add(slot: MediaSlotName, mediaObjectId: MediaObjectId) {
+    if (disabled || isFull(slot)) return
     const latest = current.current.data
-    const existing = ordered(latest?.mediaSlots[slot])
+    const existing = orderedSlotItems(latest?.mediaSlots[slot])
     if (!latest || latest.model !== data?.model || (current.current.remaining.get(slot) ?? 0) <= 0) {
       setError(t('connectionSlotLimit'))
       return
     }
-    save([...existing, {
+    save(slot, [...existing, {
       id: newSlotItemId(), order: existing.length, required: true, source: { type: 'media_object', mediaObjectId },
     }])
   }
-  async function upload(file: File) {
+  async function upload(slot: MediaSlotName, file: File) {
     if (disabled || active.current) return
-    if (full || !file.size || (file.type && !file.type.startsWith(kind + '/'))) {
-      setError(t(full ? 'connectionSlotLimit' : 'mediaImportFailed'))
+    const kind = kindOf(slot)
+    if (isFull(slot) || !file.size || (file.type && !file.type.startsWith(kind + '/'))) {
+      setError(t(isFull(slot) ? 'connectionSlotLimit' : 'mediaImportFailed'))
       return
     }
     const controller = new AbortController()
@@ -103,7 +118,7 @@ export function useMediaSlots(
       const response = await fetch(CANVAS_UPLOAD_PATH, { method: 'POST', body: file, signal: controller.signal })
       const media = LocalUploadMediaSchema.parse(await response.json())
       if (!response.ok || media.kind !== kind) throw new Error('HUA_MEDIA_INVALID')
-      if (!controller.signal.aborted) add(media.mediaObjectId)
+      if (!controller.signal.aborted) add(slot, media.mediaObjectId)
     } catch {
       if (!controller.signal.aborted) setError(t('mediaImportFailed'))
     } finally {
@@ -114,8 +129,10 @@ export function useMediaSlots(
       }
     }
   }
-  async function pick() {
+  async function pick(slot: MediaSlotName) {
     setError(undefined)
+    setPicking(slot)
+    const kind = kindOf(slot)
     const available: Choice[] = []
     for (const node of nodes) {
       if (node.id === props.id || sourceMediaKindOf(node) !== kind) continue
@@ -135,6 +152,23 @@ export function useMediaSlots(
       setLoading(false)
     }
   }
+  function changeUse(change: VideoInputChange) {
+    setError(undefined)
+    void onChangeVideoInput?.(change).catch(() => { setError(t('failed')) })
+  }
+  function setMode(next: VideoInputMode) {
+    if (next === mode) return
+    if (props.onPreferVideoMode) props.onPreferVideoMode(next)
+    else setLocalMode(next)
+    if (continuation || Object.values(slots).some(items => items.length)) changeUse({ kind: 'mode', mode: next })
+  }
+  /** Files dropped on the form fill the first free frame, or the open reference list. */
+  function receive(file: File) {
+    const slot = mode === 'frames'
+      ? continuation || slots.firstFrame?.length ? 'lastFrame' : 'firstFrame'
+      : tabs.find(item => file.type.startsWith(item.kind + '/') && item.kind !== tab?.kind)?.slot ?? tab?.slot
+    if (slot) void upload(slot, file)
+  }
   const handlers: HTMLAttributes<HTMLDivElement> = {
     onDragOver(event) {
       if (event.dataTransfer.types.includes('Files')) event.preventDefault()
@@ -144,37 +178,59 @@ export function useMediaSlots(
       if (!file) return
       event.preventDefault()
       event.stopPropagation()
-      void upload(file)
+      receive(file)
     },
     onPaste(event) {
       const file = event.clipboardData.files[0]
       if (!file) return
       event.preventDefault()
       event.stopPropagation()
-      void upload(file)
+      receive(file)
     },
   }
-  const content = <div className={css.attachments}>
-    {visible.length > 1 && <div className={css.slotTabs}>
-      {visible.map(tab => <button key={tab.slot} type="button" aria-pressed={slot === tab.slot}
-        data-slot={tab.slot} disabled={uploading} onClick={() => { select(tab.slot); setError(undefined) }}>
-        {t(tab.labelKey)} <span>{slots[tab.slot]?.length ?? 0}</span>
-      </button>)}
-    </div>}
-    <div className={css.slotList} data-compact={items.length > 0} data-media-slot={slot} role="group" aria-label={label}>
-      {items.map((item, index) => {
-        const source = item.source
-        const upstream = source.type === 'node_output' ? nodes.find(node => node.id === source.nodeId) : undefined
-        const id = source.type === 'media_object' ? source.mediaObjectId : output(upstream)
-        const edge = edges.find(entry => entry.kind === 'media' && entry.targetSlotItemId === item.id)
-        const removable = !disabled && (source.type === 'media_object' || Boolean(edge && disconnect))
-        const remove = () => {
-          if (!removable) return
-          if (source.type === 'node_output') {
-            if (edge) void disconnect?.(edge.id)
-          } else save(items.filter(entry => entry.id !== item.id))
-        }
-        return <div className={css.slotItem} key={item.id} draggable={removable || (!disabled && items.length > 1)}
+
+  /** Lets one image become a frame or a reference, or a generated video open the shot. */
+  function renderUse(slot: MediaSlotName, item: MediaSlotItem, upstream: CanvasNode | undefined): ReactNode {
+    if (!isVideo || !onChangeVideoInput) return null
+    if (slot === 'referenceVideos') {
+      if (upstream?.data.nodeType !== 'video_generation' || !frameOptions.includes('firstFrame')
+        || resolveModelCapabilities(upstream, props.models)?.supportsLastFrameOutput === false) return null
+      return <button type="button" className={css.slotUse} disabled={disabled} data-action="use-continuation"
+        title={t('useContinuationHint', { node: upstream.data.title })}
+        onClick={() => { changeUse({ kind: 'continue', source: upstream.id }) }}>{t('useContinuation')}</button>
+    }
+    if (kindOf(slot) !== 'image') return null
+    const options = [...new Set<MediaSlotName>([slot, ...frameOptions,
+      ...(supportedVideoModes(capabilities).includes('references') ? ['referenceImages' as const] : [])])]
+    if (options.length < 2) return null
+    return <select className={css.slotUse} aria-label={t('mediaUse')} value={slot} disabled={disabled}
+      onChange={event => {
+        const next = options.find(option => option === event.target.value)
+        if (next === 'referenceImages') changeUse({ kind: 'reference', itemId: item.id })
+        else if (next && isFrameSlot(next)) changeUse({ kind: 'frame', slot: next, itemId: item.id })
+      }}>
+      {options.map(option => <option key={option} value={option}>{labelOf(option)}</option>)}
+    </select>
+  }
+
+  function renderItems(slot: MediaSlotName): ReactNode {
+    const items = orderedSlotItems(slots[slot])
+    const kind = kindOf(slot)
+    const label = labelOf(slot)
+    return items.map((item, index) => {
+      const source = item.source
+      const upstream = source.type === 'node_output' ? nodes.find(node => node.id === source.nodeId) : undefined
+      const id = source.type === 'media_object' ? source.mediaObjectId : output(upstream)
+      const edge = edges.find(entry => entry.kind === 'media' && entry.targetSlotItemId === item.id)
+      const removable = !disabled && (source.type === 'media_object' || Boolean(edge && disconnect))
+      const remove = () => {
+        if (!removable) return
+        if (source.type === 'node_output') {
+          if (edge) void disconnect?.(edge.id)
+        } else save(slot, items.filter(entry => entry.id !== item.id))
+      }
+      return <div className={css.slotEntry} key={item.id}>
+        <div className={css.slotItem} draggable={removable || (!disabled && items.length > 1)}
           title={upstream?.data.title ?? t('reorderMedia')}
           onDragStart={event => {
             event.dataTransfer.effectAllowed = 'move'
@@ -189,7 +245,7 @@ export function useMediaSlots(
             event.preventDefault()
             const next = [...items]
             next.splice(index, 0, ...next.splice(from, 1))
-            save(next)
+            save(slot, next)
           }}>
           {id && kind !== 'audio' ? <img src={urlFor(id, kind === 'video' ? 'poster' : 'thumb')} draggable={false} alt={label} />
             : <span>{upstream?.data.title ?? label}</span>}
@@ -197,24 +253,91 @@ export function useMediaSlots(
           <button type="button" aria-label={t('remove')} title={t('remove')} disabled={!removable}
             onClick={remove}><IconCloseOutlineRegular size={12} /></button>
         </div>
-      })}
-      {(!full || !items.length) && <>
-        <input hidden type="file" ref={picker} accept={kind + '/*'} disabled={disabled || full}
+        {renderUse(slot, item, upstream)}
+      </div>
+    })
+  }
+
+  function renderList(slot: MediaSlotName): ReactNode {
+    const count = slots[slot]?.length ?? 0
+    const full = isFull(slot)
+    return <div className={css.slotList} data-compact={count > 0} data-media-slot={slot} role="group" aria-label={labelOf(slot)}>
+      {renderItems(slot)}
+      {(!full || !count) && <>
+        <input hidden type="file" ref={element => { pickers.current[slot] = element }} accept={kindOf(slot) + '/*'} disabled={disabled || full}
           onChange={event => {
             const file = event.target.files?.[0]
             event.target.value = ''
-            if (file) void upload(file)
+            if (file) void upload(slot, file)
           }} />
         <div className={css.slotButtons}>
-          <button className={css.addSlot} type="button" disabled={disabled || full} onClick={() => picker.current?.click()}>
+          <button className={css.addSlot} type="button" disabled={disabled || full} onClick={() => { pickers.current[slot]?.click() }}>
             <IconPlusOutlineRegular size={18} />{t('upload')}
           </button>
-          <button className={css.addSlot} type="button" disabled={disabled || full || loading} onClick={() => { void pick() }}>
+          <button className={css.addSlot} type="button" disabled={disabled || full || loading} onClick={() => { void pick(slot) }}>
             <IconFolderOpenOutlineRegular size={18} />{t('assetPicker')}
           </button>
         </div>
       </>}
     </div>
+  }
+
+  function renderContinuation(): ReactNode {
+    const preview = resolveContinuationPreview(props.node, id => nodes.find(node => node.id === id), edges)
+    if (!preview) return null
+    const label = t('continuationOf', { node: preview.sourceTitle })
+    return <div className={css.slotList} data-compact data-media-slot="firstFrame" data-continuation-source={preview.sourceNodeId}
+      role="group" aria-label={label}>
+      <div className={css.slotEntry}>
+        <div className={css.slotItem} title={label}>
+          {preview.mediaId ? <img src={urlFor(preview.mediaId, 'tail_frame')} draggable={false} alt={t('continuationTailFrame')} />
+            : <span>{preview.sourceTitle}</span>}
+          <button type="button" aria-label={t('remove')} title={t('remove')} disabled={disabled || !disconnect}
+            onClick={() => { void disconnect?.(preview.edgeId) }}><IconCloseOutlineRegular size={12} /></button>
+        </div>
+        <strong className={css.continuationName} title={label}>{label}</strong>
+        {onChangeVideoInput && supportsVideoReference && <button type="button" className={css.slotUse} disabled={disabled}
+          data-action="use-reference-video" onClick={() => { changeUse({ kind: 'uncontinue' }) }}>{t('useReferenceVideo')}</button>}
+      </div>
+    </div>
+  }
+
+  const modes = isVideo ? (['frames', 'references'] as const).filter(item =>
+    item === mode || supportedVideoModes(capabilities).includes(item)) : []
+  const frameSlots = mode === 'frames'
+    ? FRAME_SLOTS.filter(slot => visible.some(item => item.slot === slot) || (slot === 'firstFrame' && continuation))
+    : []
+  const last = slots.lastFrame?.[0]
+  const content = <div className={css.attachments}>
+    {(modes.length > 0 || tabs.length > 1) && <div className={css.slotTabs}>
+      {modes.length > 0 && <div className={css.modeTabs} role="group" aria-label={t('mediaUse')}>
+        {modes.map(item => <button key={item} type="button" aria-pressed={item === mode} data-video-mode={item}
+          disabled={disabled || (item !== mode && !supportedVideoModes(capabilities).includes(item))}
+          onClick={() => { setMode(item) }}>
+          {t(item === 'references' ? 'videoReferencesMode' : frameOptions.length === 1 ? 'slotFirstFrame' : 'videoFramesMode')}
+        </button>)}
+      </div>}
+      {tabs.length > 1 && tabs.map(item => <button key={item.slot} type="button" aria-pressed={tab?.slot === item.slot}
+        data-slot={item.slot} disabled={uploading} onClick={() => { select(item.slot); setError(undefined) }}>
+        {t(item.labelKey)} <span>{slots[item.slot]?.length ?? 0}</span>
+      </button>)}
+    </div>}
+    {mode === 'frames' ? <div className={css.frameSlots}>
+      {frameSlots.map(slot => <div key={slot} className={css.frameSlot} data-frame-slot={slot}>
+        <span>{labelOf(slot)}</span>
+        {slot === 'firstFrame' && continuation ? renderContinuation() : renderList(slot)}
+      </div>)}
+      {slots.firstFrame?.length && last && onChangeVideoInput ? <button type="button" className={css.slotUse} disabled={disabled}
+        data-action="swap-frames" onClick={() => { changeUse({ kind: 'frame', slot: 'firstFrame', itemId: last.id }) }}>
+        {t('swapFrames')}
+      </button> : null}
+      {others.length > 0 && <div className={css.frameSlot} data-other-media>
+        <span title={t('otherMediaHint')}>{t('otherMedia', { count: others.reduce((sum, item) => sum + (slots[item.slot]?.length ?? 0), 0) })}</span>
+        <div className={css.slotList} data-compact role="group" aria-label={t('otherMediaHint')}>
+          {others.map(item => <div key={item.slot} className={css.slotGroup} data-media-slot={item.slot}>{renderItems(item.slot)}</div>)}
+        </div>
+      </div>}
+    </div> : tab && renderList(tab.slot)}
     <dialog className={css.assetPicker} ref={dialog} aria-label={t('assetPicker')} onClick={event => {
       if (event.target === event.currentTarget) dialog.current?.close()
     }}>
@@ -223,10 +346,10 @@ export function useMediaSlots(
       {!loading && !choices?.length && !error && <p>{t('noAssets')}</p>}
       {error && <p role="alert">{error}</p>}
       <div>{choices?.map(choice => <button type="button" key={choice.id} onClick={() => {
-        add(choice.id)
+        if (picking) add(picking, choice.id)
         dialog.current?.close()
       }}>
-        {kind !== 'audio' && <img src={urlFor(choice.id, kind === 'video' ? 'poster' : 'thumb')} alt="" />}
+        {picking && kindOf(picking) !== 'audio' && <img src={urlFor(choice.id, kindOf(picking) === 'video' ? 'poster' : 'thumb')} alt="" />}
         {choice.title}
       </button>)}</div>
     </dialog>

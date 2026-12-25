@@ -199,7 +199,6 @@ function registerCanvas(ctx: Context): void {
       source: 'huaCanvas',
       facets: { conversation: true },
     }),
-    openConversation: () => { ctx.layout.selectPanel(null) },
     collapseNavigation: () => ctx.layout.collapseSidebar(),
   }
   ctx.slots.inject('main', () => {
