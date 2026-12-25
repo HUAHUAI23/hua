@@ -30,6 +30,19 @@ export interface CloudBillingChangedEvent {
   readonly status: string
 }
 
+/** 目录验签、联网拉取与本机缓存失败的稳定错误码。 */
+export type CatalogErrorCode =
+  | 'HUA_CATALOG_INVALID'
+  | 'HUA_CATALOG_UNAVAILABLE'
+  | 'HUA_CATALOG_CACHE_UNAVAILABLE'
+
+/** 可供界面展示的目录同步故障状态，不含目录原文、公钥或请求地址。 */
+export interface CatalogStatus {
+  readonly error: CatalogErrorCode
+  /** 是否已持有通过校验的本地缓存条目；为 false 时界面继续使用内置内容。 */
+  readonly hasCachedContent: boolean
+}
+
 /** 可供界面展示的只读快照。时间为 Unix 毫秒，额度和字节数为十进制整数字符串。 */
 export interface EntitlementView {
   readonly state: 'empty' | 'valid' | 'grace' | 'expired' | 'invalid'
@@ -47,6 +60,8 @@ export interface EntitlementView {
   readonly balance: EntitlementBalance | null
   readonly balanceStale: boolean
   readonly error: string | null
+  /** 当前目录同步或验签故障；省略表示正常或未启用。 */
+  readonly catalogStatus?: CatalogStatus
 }
 
 /** 未绑定或尚无可信缓存。 */

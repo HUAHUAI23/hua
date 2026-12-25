@@ -13,7 +13,7 @@ import type { Entitlements } from './index.ts'
 import { readJsonSafe } from './read-json.ts'
 import { MembershipSchedule } from './schedule.ts'
 import { decimalAmount, type EntitlementKeys } from './token.ts'
-import type { CloudBillingChangedEvent, EntitlementView } from './types.ts'
+import type { CatalogStatus, CloudBillingChangedEvent, EntitlementView } from './types.ts'
 
 const MAX_TIMEOUT_MS = 2_147_483_647
 const DEFAULT_REFRESH_LEAD_MS = 300_000
@@ -71,6 +71,8 @@ export interface CloudEntitlementsOptions {
   readonly orderPollTailMs?: number
   /** 等待会员到期或发放时刻期间核对当前时间的间隔（毫秒），覆盖休眠时定时器暂停。 */
   readonly scheduleCheckIntervalMs?: number
+  /** 初始目录同步故障状态，未提供或为 null 时表示正常或未启用。 */
+  readonly catalogStatus?: CatalogStatus | null
 }
 
 interface PendingTask {
@@ -124,6 +126,14 @@ function sameFeatures(a: readonly string[], b: readonly string[]): boolean {
   return true
 }
 
+function sameCatalogStatus(
+  a: EntitlementView['catalogStatus'], b: EntitlementView['catalogStatus'],
+): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  return a.error === b.error && a.hasCachedContent === b.hasCachedContent
+}
+
 function sameView(a: EntitlementView, b: EntitlementView): boolean {
   return a.state === b.state
     && a.refreshing === b.refreshing
@@ -133,6 +143,7 @@ function sameView(a: EntitlementView, b: EntitlementView): boolean {
     && a.graceUntil === b.graceUntil
     && a.balanceStale === b.balanceStale
     && a.error === b.error
+    && sameCatalogStatus(a.catalogStatus, b.catalogStatus)
     && sameFeatures(a.features, b.features)
     && sameQuotas(a.quotas, b.quotas)
     && sameBalance(a.balance, b.balance)
@@ -194,6 +205,7 @@ export class CloudEntitlements implements Omit<Entitlements, 'estimate'> {
   private activeBinding: AccountBinding | null = null
   private offline = false
   private clearFailed = false
+  private catalogStatus: CatalogStatus | null = null
   private entitlementPending: PendingTask | null = null
   private balancePending: PendingTask | null = null
   private stateTimer: ReturnType<typeof setTimeout> | null = null
@@ -238,6 +250,7 @@ export class CloudEntitlements implements Omit<Entitlements, 'estimate'> {
         options.scheduleCheckIntervalMs ?? DEFAULT_SCHEDULE_CHECK_INTERVAL_MS, 'scheduleCheckIntervalMs',
       ),
     })
+    this.catalogStatus = options.catalogStatus ? Object.freeze({ ...options.catalogStatus }) : null
     this.lastPublished = this.getState()
     ctx.effect(() => {
       const stopBilling = ctx.on('hua/cloud/billing-changed', event => { this.handleBillingChanged(event) })
@@ -260,10 +273,21 @@ export class CloudEntitlements implements Omit<Entitlements, 'estimate'> {
   /** 同步读取当前状态，不访问网络或磁盘。 */
   getState(): EntitlementView {
     const view = this.cache.getState(this.offline, this.isRefreshing())
-    if (this.clearFailed && view.error === null) {
-      return Object.freeze({ ...view, error: ERROR_CACHE_UNAVAILABLE })
-    }
-    return view
+    const error = this.clearFailed && view.error === null ? ERROR_CACHE_UNAVAILABLE : view.error
+    if (error === view.error && this.catalogStatus === null) return view
+    return Object.freeze({
+      ...view,
+      error,
+      ...(this.catalogStatus === null ? {} : { catalogStatus: this.catalogStatus }),
+    })
+  }
+
+  /** 更新对外可见的目录同步故障状态，恢复为 null 时清除提示。 */
+  setCatalogStatus(status: CatalogStatus | null): void {
+    const next = status ? Object.freeze({ ...status }) : null
+    if (sameCatalogStatus(this.catalogStatus ?? undefined, next ?? undefined)) return
+    this.catalogStatus = next
+    this.emitChanged()
   }
 
   /** 仅允许有效期或宽限期内、同时在本地白名单和订阅功能集中的功能。 */

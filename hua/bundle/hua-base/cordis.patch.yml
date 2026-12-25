@@ -105,19 +105,24 @@
       name: '@hua/account-platform'
 
     # 安装包的主进程按随包 cloud.json 设置这些变量并覆盖继承值；开发环境可自行设置。
+    # 显式置空 HUA_ACCOUNT_API_BASE_URL 时与 HUA_CLOUD_ENVIRONMENT=none 一致，进入未接入状态；未设置时保留开发默认值。
     - id: hua-account
       name: '@hua/account'
       config:
-        cloudEnvironment: !!js "process.env.HUA_CLOUD_ENVIRONMENT ?? 'development'"
-        apiBaseUrl: !!js "process.env.HUA_ACCOUNT_API_BASE_URL ?? 'http://127.0.0.1:3110'"
-        gatewayBaseUrl: !!js "process.env.HUA_AI_GATEWAY_BASE_URL ?? 'http://127.0.0.1:3120'"
+        cloudEnvironment: !!js "process.env.HUA_ACCOUNT_API_BASE_URL === '' ? 'none' : (process.env.HUA_CLOUD_ENVIRONMENT ?? 'development')"
+        apiBaseUrl: !!js "process.env.HUA_CLOUD_ENVIRONMENT === 'none' ? '' : (process.env.HUA_ACCOUNT_API_BASE_URL ?? 'http://127.0.0.1:3110')"
+        gatewayBaseUrl: !!js "process.env.HUA_CLOUD_ENVIRONMENT === 'none' || process.env.HUA_ACCOUNT_API_BASE_URL === '' ? '' : (process.env.HUA_AI_GATEWAY_BASE_URL ?? 'http://127.0.0.1:3120')"
 
     # 两组公钥都按账号 API 的 origin 列出 kid 与 x，且不得共用密钥。
+    # 未接入云端（HUA_CLOUD_ENVIRONMENT=none 或空地址）时不启动目录缓存，应用继续使用内置内容。
+    # 仅开发环境读取 HUA_CATALOG_ARTIFACT_ORIGINS；停用或安装包环境跳过解析并默认同源。
     - id: hua-entitlement
       name: '@hua/entitlement'
       config:
         publicKeys: !!js "JSON.parse(process.env.HUA_ENTITLEMENT_PUBLIC_KEYS ?? '{}')"
         catalogPublicKeys: !!js "JSON.parse(process.env.HUA_CATALOG_PUBLIC_KEYS ?? '{}')"
+        catalogApiBaseUrl: !!js "process.env.HUA_CLOUD_ENVIRONMENT === 'none' ? '' : (process.env.HUA_ACCOUNT_API_BASE_URL ?? 'http://127.0.0.1:3110')"
+        catalogArtifactOrigins: !!js "(process.env.HUA_CLOUD_ENVIRONMENT ?? 'development') === 'development' && process.env.HUA_ACCOUNT_API_BASE_URL !== '' ? JSON.parse(process.env.HUA_CATALOG_ARTIFACT_ORIGINS || '[]') : []"
 
     - id: hua-ui-account
       name: '@hua/ui-account'

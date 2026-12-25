@@ -2,13 +2,24 @@
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import type { AccountSnapshot } from '@hua/account/types'
-import type { EntitlementView, MembershipAndPlans, TransactionPage, UsageQuery } from '@hua/entitlement/types'
+import type { CatalogStatus, EntitlementView, MembershipAndPlans, TransactionPage, UsageQuery } from '@hua/entitlement/types'
 import { Billing } from './billing.tsx'
 import { accountFormat } from './format.ts'
 import type { AccountTranslate } from './labels.ts'
+import type { AccountLocaleKey } from './locales.ts'
 import { MembershipSummary } from './membership.tsx'
 import type { OrderDesk } from './orders.ts'
 import styles from './account.module.css'
+
+function catalogMessageKey(status: CatalogStatus): AccountLocaleKey {
+  if (status.error === 'HUA_CATALOG_INVALID') {
+    return status.hasCachedContent ? 'catalogInvalidCached' : 'catalogInvalidBuiltin'
+  }
+  if (status.error === 'HUA_CATALOG_CACHE_UNAVAILABLE') {
+    return status.hasCachedContent ? 'catalogCacheUnavailableCached' : 'catalogCacheUnavailableBuiltin'
+  }
+  return status.hasCachedContent ? 'catalogUnavailableCached' : 'catalogUnavailableBuiltin'
+}
 
 /** Client-side account state and Host operations. */
 export interface AccountSectionInjected {
@@ -87,6 +98,9 @@ export function AccountSection({ actions, t, locale }: AccountSectionInjected) {
   // An offline start keeps no profile, so cached entitlement data is the only sign of a saved account.
   const cached = view.plan !== null || view.balance !== null
   const format = accountFormat(locale())
+  const catalogMessage = view.catalogStatus === undefined || phase === 'not-connected' || phase === 'loading'
+    ? null
+    : t(catalogMessageKey(view.catalogStatus))
   const message = offline ? t('offline')
     : state.error === 'keychain' ? t('keychainError')
       : state.error === 'protocol' ? t('protocolError')
@@ -140,6 +154,7 @@ export function AccountSection({ actions, t, locale }: AccountSectionInjected) {
       </div>
     </div> : null}
     {failed ? <p className={styles.alert} role="alert">{t('networkError')}</p> : null}
+    {catalogMessage === null ? null : <p className={styles.alert} role="alert">{catalogMessage}</p>}
 
     {phase === 'signed-in' || (offline && cached)
       ? <MembershipSummary view={view} offline={offline} loadingTier={state.tier}

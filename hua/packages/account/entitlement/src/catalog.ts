@@ -4,16 +4,13 @@ import type { HuaDb } from '@hua/db'
 import { uuidv7 } from '@hua/ids'
 import { z } from 'zod'
 import type { EntitlementKeys } from './token.ts'
+import type { CatalogErrorCode } from './types.ts'
+
+export type { CatalogErrorCode } from './types.ts'
 
 /** Public catalog artifact kinds defined by Cloud API. */
 export const CATALOG_KINDS = ['models', 'pricing', 'prompts', 'templates'] as const
 export type CatalogKind = (typeof CATALOG_KINDS)[number]
-
-/** Stable error codes for catalog verification, network fetch and disk persistence. */
-export type CatalogErrorCode =
-  | 'HUA_CATALOG_INVALID'
-  | 'HUA_CATALOG_UNAVAILABLE'
-  | 'HUA_CATALOG_CACHE_UNAVAILABLE'
 
 const INVALID: CatalogErrorCode = 'HUA_CATALOG_INVALID'
 const UNAVAILABLE: CatalogErrorCode = 'HUA_CATALOG_UNAVAILABLE'

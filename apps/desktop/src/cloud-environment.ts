@@ -69,6 +69,14 @@ function readKeys(
   return keys
 }
 
+/** Startup configuration error thrown when packaged entitlement and catalog keys overlap. */
+export class CloudKeyReuseError extends Error {
+  constructor(environment: CloudEnvironmentName, problems: readonly string[]) {
+    super(`desktop cloud: ${environment} is invalid: ${problems.join('; ')}`)
+    this.name = 'CloudKeyReuseError'
+  }
+}
+
 /**
  * Validate the settings of one environment.
  * @param environment - Selected environment.
@@ -89,8 +97,10 @@ export function resolvePackagedCloud(environment: CloudEnvironmentName, settings
     catalogPublicKeys: readKeys(source, 'catalogPublicKeys', problems),
   }
   const entitlement = new Set(resolved.entitlementPublicKeys.map(key => key.x))
-  if (resolved.catalogPublicKeys.some(key => entitlement.has(key.x))) {
+  const sharedKeys = resolved.catalogPublicKeys.some(key => entitlement.has(key.x))
+  if (sharedKeys) {
     problems.push('entitlementPublicKeys and catalogPublicKeys must not share a key')
+    throw new CloudKeyReuseError(environment, problems)
   }
   if (problems.length > 0) throw new Error(`desktop cloud: ${environment} is incomplete: ${problems.join('; ')}`)
   return resolved
@@ -118,23 +128,29 @@ export interface CloudHostEnvironment {
   readonly HUA_AI_GATEWAY_BASE_URL: string
   readonly HUA_ENTITLEMENT_PUBLIC_KEYS: string
   readonly HUA_CATALOG_PUBLIC_KEYS: string
+  readonly HUA_CATALOG_ARTIFACT_ORIGINS: string
 }
 
 /**
  * Configure the Host of a packaged application from {@link CLOUD_RESOURCE} alone. The result sets every variable, so an
- * inherited value can neither redirect sign-in nor add a trusted key. Unreadable settings disable cloud access.
+ * inherited value can neither redirect sign-in, trust an extra artifact origin, nor add a trusted key. Unreadable
+ * settings disable cloud access, except shared entitlement and catalog keys which fail startup loudly.
  * @param resources - `process.resourcesPath` of the packaged application.
  * @returns Environment that overrides inherited cloud variables.
  */
 export async function packagedCloudEnvironment(resources: string): Promise<CloudHostEnvironment> {
-  const cloud = await readPackagedCloud(resources).catch((error: unknown): PackagedCloud => {
+  let cloud: PackagedCloud
+  try {
+    cloud = await readPackagedCloud(resources)
+  } catch (error) {
+    if (error instanceof CloudKeyReuseError) throw error
     console.warn('desktop cloud: packaged settings are unavailable', error)
-    return { schemaVersion: 1, environment: 'none' }
-  })
+    cloud = { schemaVersion: 1, environment: 'none' }
+  }
   if (cloud.environment === 'none') {
     return {
       HUA_CLOUD_ENVIRONMENT: 'none', HUA_ACCOUNT_API_BASE_URL: '', HUA_AI_GATEWAY_BASE_URL: '',
-      HUA_ENTITLEMENT_PUBLIC_KEYS: '{}', HUA_CATALOG_PUBLIC_KEYS: '{}',
+      HUA_ENTITLEMENT_PUBLIC_KEYS: '{}', HUA_CATALOG_PUBLIC_KEYS: '{}', HUA_CATALOG_ARTIFACT_ORIGINS: '[]',
     }
   }
   const { origin } = new URL(cloud.apiBaseUrl)
@@ -144,5 +160,6 @@ export async function packagedCloudEnvironment(resources: string): Promise<Cloud
     HUA_AI_GATEWAY_BASE_URL: cloud.gatewayBaseUrl,
     HUA_ENTITLEMENT_PUBLIC_KEYS: JSON.stringify({ [origin]: cloud.entitlementPublicKeys }),
     HUA_CATALOG_PUBLIC_KEYS: JSON.stringify({ [origin]: cloud.catalogPublicKeys }),
+    HUA_CATALOG_ARTIFACT_ORIGINS: '[]',
   }
 }

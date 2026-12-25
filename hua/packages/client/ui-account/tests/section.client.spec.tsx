@@ -253,3 +253,25 @@ it('keeps unknown values apart from zero while the first read is pending', () =>
   expect(screen.getAllByText(en.pending).length).toBeGreaterThan(0)
   expect(screen.queryByText('0')).toBeNull()
 })
+
+it('shows catalog sync failures for cached and built-in content and clears the alert after recovery', () => {
+  const test = setup({
+    account: signedIn,
+    locale: 'zh',
+    view: { ...valid, catalogStatus: { error: 'HUA_CATALOG_INVALID', hasCachedContent: true } },
+  })
+  expect(screen.getByRole('alert').textContent).toBe(zh.catalogInvalidCached)
+
+  test.updateView({ ...valid, catalogStatus: { error: 'HUA_CATALOG_UNAVAILABLE', hasCachedContent: false } })
+  expect(screen.getByRole('alert').textContent).toBe(zh.catalogUnavailableBuiltin)
+
+  test.updateView({ ...valid, catalogStatus: { error: 'HUA_CATALOG_CACHE_UNAVAILABLE', hasCachedContent: true } })
+  expect(screen.getByRole('alert').textContent).toBe(zh.catalogCacheUnavailableCached)
+
+  test.updateAccount(signedOut)
+  test.updateView({ ...emptyEntitlements, catalogStatus: { error: 'HUA_CATALOG_INVALID', hasCachedContent: false } })
+  expect(screen.getByRole('alert').textContent).toBe(zh.catalogInvalidBuiltin)
+
+  test.updateView(emptyEntitlements)
+  expect(screen.queryByRole('alert')).toBeNull()
+})
