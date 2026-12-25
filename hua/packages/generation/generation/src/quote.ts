@@ -1,0 +1,83 @@
+/** Billing-source aware quotes shared by approval, flows and task persistence. */
+
+import { isDeepStrictEqual } from 'node:util'
+import { HarnessError } from '@deepseek-ai/dsh-error'
+import type { ModelKey, PriceSpec } from '@hua/contracts'
+import type { CostEstimate, ParsedTaskConfig } from './index.ts'
+
+/** The account and price a cloud estimate was issued for. */
+export interface CloudQuoteTerms {
+  readonly accountId: string
+  readonly environment: string
+  readonly priceVersion: string
+  /** Unix milliseconds. The price must be confirmed again from this time on. */
+  readonly expiresAt: number
+}
+
+/** Free pricing request derived from the exact parameters that will be submitted. */
+export interface CloudQuoteRequest {
+  readonly model: ModelKey
+  readonly kind: 'image' | 'video'
+  /** Billable quantities computed by the ModelSpec, such as `{ images: 1 }` or `{ durationSeconds: 5 }`. */
+  readonly metrics: CostEstimate['metrics']
+  readonly spec?: PriceSpec
+}
+
+/** Prices one request for the signed-in account. The result always carries {@link CostEstimate.cloud}. */
+export type CloudQuoter = (request: CloudQuoteRequest, signal: AbortSignal) => Promise<CostEstimate>
+
+/** A cloud price could not be obtained. The message is safe to show and tells the user what to do. */
+export class CloudQuoteError extends HarnessError {
+  /**
+   * @param code - Stable code from the account, pricing or generation service.
+   * @param guidance - User-facing recovery advice without response bodies.
+   * @param options - Optional chained cause.
+   */
+  constructor(override readonly code: string, guidance: string, options?: ErrorOptions) {
+    super(guidance, code, options)
+    this.name = 'CloudQuoteError'
+  }
+}
+
+/**
+ * Generation parameters as the cloud gateway receives them. Media references travel as uploaded input IDs instead.
+ * @param config - Parsed configuration of one task.
+ * @returns The nested `params` of catalog models, or the whole configuration of models that keep parameters at the top level.
+ */
+export function submittedParams(config: ParsedTaskConfig): Readonly<Record<string, unknown>> {
+  const { params } = config
+  return typeof params === 'object' && params !== null && !Array.isArray(params)
+    ? params as Readonly<Record<string, unknown>>
+    : config
+}
+
+/**
+ * Drop the expiry, which differs between two quotes with the same price.
+ * @param estimate - BYOK estimate or cloud quote.
+ * @returns The terms a user confirms. BYOK estimates are returned unchanged.
+ */
+export function quoteTerms(estimate: CostEstimate): Omit<CostEstimate, 'cloud'> & { readonly cloud?: Omit<CloudQuoteTerms, 'expiresAt'> } {
+  if (!estimate.cloud) return estimate
+  const { expiresAt: _expiresAt, ...cloud } = estimate.cloud
+  return { ...estimate, cloud }
+}
+
+/**
+ * @param estimate - BYOK estimate or cloud quote.
+ * @param now - Current time in Unix milliseconds.
+ * @returns Whether a cloud price has lapsed. BYOK estimates never expire.
+ */
+export function quoteExpired(estimate: CostEstimate, now = Date.now()): boolean {
+  return estimate.cloud !== undefined && now >= estimate.cloud.expiresAt
+}
+
+/**
+ * Whether an approval still covers the current price.
+ * @param approved - Quote shown to the user.
+ * @param current - Quote for the request about to be submitted.
+ * @param now - Current time in Unix milliseconds.
+ * @returns False after a change of account, environment, price or specification, or once the approved quote expires.
+ */
+export function quoteStillValid(approved: CostEstimate, current: CostEstimate, now = Date.now()): boolean {
+  return !quoteExpired(approved, now) && isDeepStrictEqual(quoteTerms(approved), quoteTerms(current))
+}

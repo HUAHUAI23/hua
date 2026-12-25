@@ -365,6 +365,7 @@ export const volcengineSeedreamProSpec: ModelSpec = {
     supportsReferenceAudio: false,
     maxOutputs: 17,
   },
+  priceParams: ['size'],
   pricingProfile: createVolcenginePricingProfile({
     billingMetric: 'image',
     metricKey: 'images',
@@ -449,6 +450,7 @@ export const volcengineSeedream55Spec: ModelSpec = {
     supportsReferenceAudio: false,
     maxOutputs: 100,
   },
+  priceParams: ['size'],
   pricingProfile: createVolcenginePricingProfile({
     billingMetric: 'image',
     metricKey: 'images',

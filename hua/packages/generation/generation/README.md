@@ -18,6 +18,14 @@ GEN 提供图片、视频和音频生成的 Host 服务定义。它维护 `Model
 
 返回值是通过 ModelSpec 校验的原始草稿，保留模型转换前的字段，供 `validate` 后估价和 `genTasks.create` 共用。调用方另传带发起人信息的 `canvas_node` 来源，审批和提交之间不重读节点。
 
+## 按计费来源报价
+
+`ctx.generation.quote(task, source, signal)` 给出审批和任务保存所用的报价。自备密钥返回与 `estimate` 相同的本地参考价。云端向 `registerCloudQuoter` 注册的服务免费询价，返回额度、所选规格、价格版本、账号环境与截止时间，不改用另一来源。没有注册询价服务时报 `HUA_GEN_CONNECTION_MISSING`，其他失败以 `CloudQuoteError` 给出可直接展示的处理方式。
+
+`ModelSpec.priceParams` 列出影响单价的提交参数，如 `resolution`。`priceSpec(task)` 从实际提交的参数读取这些值，提示词不进入规格。
+
+审批时保存报价，提交前重新询价，再用 `quoteStillValid(approved, current)` 比较。账号、环境、价格版本、金额或规格有变化，或原报价已过截止时间时返回 false，调用方须重新确认。
+
 ## 扩展
 
 模型 adapter 注册 `ModelSpec` 与 `ModelCaller`，公共目录由 `@hua/model-catalog` 提供。`ctx.generation.validate` 的结果可直接交给 TSK 保存和提交。
