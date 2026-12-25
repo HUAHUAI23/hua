@@ -5,6 +5,7 @@ import { resolve } from 'node:path'
 import { createServer, type Plugin } from 'vite'
 import tsconfigPaths from 'vite-tsconfig-paths'
 import { describe, expect, it } from 'vitest'
+import { browserFixture } from './browser-fixture.client.ts'
 
 interface BrowserPage {
   on?(event: 'pageerror' | 'console', listener: (arg: unknown) => void): void
@@ -92,7 +93,12 @@ const dict = {
   noModelSelected: '未选择模型', videoEmpty: '暂无视频输出',
   videoPromptEmpty: '暂无提示词', videoFailed: '视频生成失败',
   videoPosterUnavailable: '封面预览不可用',
-  continuedFrom: '接续自',
+  continuationOf: '接 {node}',
+  continuationWaiting: '等 {node}',
+  continuationWaitingHint: '{node} 正在生成，这条视频从它的尾帧接着拍',
+  continuationRunTogether: '连同 {node} 一起生成',
+  continuationNoSource: '{node} 还没有视频，这一镜要从它的尾帧接着拍',
+  continuationStale: '{node} 已换了版本，这条视频接的还是旧版本的尾帧',
   continuationTailFrame: '上游尾帧',
   continuationWaitingUpstream: '等待上游生成尾帧',
   continuationTailFrameUnavailable: '尾帧预览不可用',
@@ -228,7 +234,7 @@ root.render(
     { style: { width: '100vw', height: '100vh' } },
     React.createElement(Surface, {
       canvasId,
-      t: key => dict[key] ?? key,
+      t: (key, params = {}) => (dict[key] ?? key).replace(/\\{(\\w+)\\}/g, (match, name) => params[name] ?? match),
       urlFor: (id, variant = 'original') => mediaMap[id]?.[variant] ?? mediaMap[id]?.poster ?? '',
       models: [videoModel],
       generation,
@@ -325,6 +331,7 @@ describe.skipIf(!chromium)('Continuation tail-frame preview & stale rerun browse
       logLevel: 'silent',
       server: { host: '127.0.0.1', port: 0, strictPort: false, fs: { allow: [repoRoot] } },
       plugins: [
+        browserFixture('continuation-stale'),
         tsconfigPaths({ projects: [resolve(repoRoot, 'tsconfig.base.json')] }),
         fixturePlugin(repoRoot),
       ],
@@ -348,9 +355,12 @@ describe.skipIf(!chromium)('Continuation tail-frame preview & stale rerun browse
         downstreamButtonCount: document.querySelectorAll('[data-testid="node-stale-rerun-downstream-button"]').length,
       }))
 
-      expect(before.continuationLabels).toEqual(['接续自 镜头 1：雨夜开场', '接续自 镜头 2：特写推镜'])
+      expect(before.continuationLabels).toEqual(['接 镜头 1：雨夜开场', '接 镜头 2：特写推镜'])
       expect(before.staleBadgeCount).toBe(2)
-      expect(before.staleReasons).toEqual(['上游版本已更新', '上游版本已更新'])
+      expect(before.staleReasons).toEqual([
+        '镜头 1：雨夜开场 已换了版本，这条视频接的还是旧版本的尾帧',
+        '镜头 2：特写推镜 已换了版本，这条视频接的还是旧版本的尾帧',
+      ])
       expect(before.downstreamButtonCount).toBe(1)
 
       const shotDir = resolve(repoRoot, 'hua/packages/client/ui-canvas/tests/__screenshots__')

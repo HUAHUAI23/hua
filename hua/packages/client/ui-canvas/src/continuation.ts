@@ -168,6 +168,30 @@ export function resolveContinuationPreview(
 }
 
 /**
+ * Find where a continuation chain has to start so that every shot has a video to open on.
+ * @param nodeId - continuing video node.
+ * @param getNode - Lookup returning the latest CanvasNode by ID.
+ * @param edges - Canvas edges.
+ * @returns The first upstream node without a video, or undefined when the direct source has one.
+ */
+export function missingContinuationStart(
+  nodeId: NodeId,
+  getNode: (id: NodeId) => CanvasNode | undefined,
+  edges: readonly CanvasEdge[],
+): NodeId | undefined {
+  const seen = new Set<NodeId>([nodeId])
+  let start: NodeId | undefined
+  for (let source = continuationSourceOf(getNode(nodeId), edges); source && !seen.has(source);) {
+    seen.add(source)
+    const node = getNode(source)
+    if (node?.data.nodeType !== 'video_generation' || resolveEffectiveOutputMediaId(node.data.mediaView)) break
+    start = source
+    source = continuationSourceOf(node, edges)
+  }
+  return start
+}
+
+/**
  * Return true when a runnable node has at least one direct downstream runnable node
  * reachable through a `media` or `continuation` edge.
  * @param nodeId - Starting node ID.
@@ -273,4 +297,21 @@ export function collectDownstreamRunnablePlan(
     predecessors,
     hasCycle: order.length !== reachable.size,
   }
+}
+
+/**
+ * Keep only the part of a downstream plan needed to produce one node.
+ * @param plan - plan starting at the upstream node.
+ * @param until - node to finish at.
+ * @returns the nodes leading to `until`, inclusive, or an empty plan when it is not reachable.
+ */
+export function limitDownstreamPlan(plan: DownstreamRunnablePlan, until: NodeId): DownstreamRunnablePlan {
+  const needed = new Set<NodeId>()
+  const queue = plan.order.includes(until) ? [until] : []
+  for (let current = queue.pop(); current; current = queue.pop()) {
+    if (needed.has(current)) continue
+    needed.add(current)
+    queue.push(...(plan.predecessors.get(current) ?? []))
+  }
+  return { ...plan, order: plan.order.filter(id => needed.has(id)) }
 }

@@ -5,6 +5,7 @@ import { resolve } from 'node:path'
 import { createServer, type Plugin } from 'vite'
 import tsconfigPaths from 'vite-tsconfig-paths'
 import { describe, expect, it } from 'vitest'
+import { browserFixture } from './browser-fixture.client.ts'
 
 interface BrowserPage {
   on?(event: 'pageerror' | 'console', listener: (arg: unknown) => void): void
@@ -373,7 +374,7 @@ describe.skipIf(!chromium)('1000-node M2 canvas performance regression (video_ge
       configFile: false,
       logLevel: 'silent',
       server: { host: '127.0.0.1', port: 0, strictPort: false, fs: { allow: [repoRoot] } },
-      plugins: [tsconfigPaths(), perfFixturePlugin(repoRoot)],
+      plugins: [browserFixture('canvas-1000-perf'), tsconfigPaths({ projects: [resolve(repoRoot, 'tsconfig.base.json')] }), perfFixturePlugin(repoRoot)],
     })
     await server.listen()
     const address = server.httpServer?.address()

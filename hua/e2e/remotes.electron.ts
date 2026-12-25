@@ -49,6 +49,7 @@ test('生成节点的参考图可从故事资产中选取', async () => {
     await page.getByRole('button', { name: /New node|新建节点/ }).click()
     await page.locator('[data-node-kind="video_generation"]').click()
     const dock = page.getByTestId('generation-composer')
+    await dock.locator('[data-video-mode="references"]').click()
     await dock.locator('[data-slot="referenceImages"]').click()
     await dock.getByRole('button', { name: /^(Assets|资产)$/ }).click()
     const picker = page.getByRole('dialog', { name: /^(Assets|资产)$/ })

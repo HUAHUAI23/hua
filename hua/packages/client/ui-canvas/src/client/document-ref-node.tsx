@@ -37,7 +37,7 @@ type CardLoadState =
 const SUMMARY_MAX_LENGTH = 140
 
 const DOCUMENT_REF_HANDLES: HandleSpec[] = [
-  { id: 'output', type: 'source', position: Position.Right },
+  { id: 'output', type: 'source', position: Position.Right, labelKey: 'handleOutput' },
 ]
 
 /**

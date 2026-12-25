@@ -1,5 +1,6 @@
 import type { EdgeInit, GenTaskStatus, LocalUploadMedia, ModelKey, NodeMediaSlots, SelectedOutput } from '@hua/contracts'
 import type { CanvasId, EdgeId, GenTaskId, MediaObjectId, NodeId } from '@hua/ids'
+import type { VideoInputChange } from './video-input.ts'
 
 /** Primitive value accepted by dynamic ModelSpec parameter fields. */
 export type ModelParamValue = string | number | boolean
@@ -106,7 +107,7 @@ export interface CanvasFlowRunHandle {
 /** Flow execution bridge delegating to Host ctx.flows.run({ nodeId } | { groupId }), downstream reruns, download/save recovery, ctx.flows.cancel(runId), and selectOutput. */
 export interface CanvasFlowActions {
   run(target: { readonly nodeId: NodeId }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
-  runDownstream?(target: { readonly nodeId: NodeId }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
+  runDownstream?(target: { readonly nodeId: NodeId; readonly until?: NodeId }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
   runGroup?(target: CanvasGroupRunTarget): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
   retryDownload?(target: { readonly nodeId: NodeId; readonly runId?: string }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
   retrySave?(target: { readonly nodeId: NodeId; readonly runId?: string }): Promise<CanvasNodeRunStateUpdate> | CanvasNodeRunStateUpdate
@@ -150,6 +151,13 @@ export interface DisconnectCanvasEdgeRequest {
   readonly edgeId: EdgeId
 }
 
+/** Request payload for changing how a video node uses its connected media. */
+export interface ChangeVideoInputRequest {
+  readonly canvasId: CanvasId
+  readonly nodeId: NodeId
+  readonly change: VideoInputChange
+}
+
 /** Omitting memberIds runs the entire flow group or managed section. */
 export interface CanvasGroupRunTarget {
   readonly groupId: NodeId
@@ -189,6 +197,8 @@ export interface RunCanvasNodeRequest {
 export interface RunCanvasDownstreamRequest {
   readonly canvasId: CanvasId
   readonly nodeId: NodeId
+  /** Run only the nodes on the way to this one, instead of everything downstream. */
+  readonly until?: NodeId
 }
 
 /** Request payload for resuming result download of a failed canvas node task without re-billing generation. */

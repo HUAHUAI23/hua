@@ -2,7 +2,7 @@
 
 Host Canvas Service Definition shared by the Client Remote Controller, Agent tools and canvas provider. The Host assigns each call origin and owns validation and mutation of canvas data. The Client receives snapshots and submits operations without direct Y.Doc writes.
 
-`connect` 可用 `incoming` 和 `targetTempId` 引用同批次前面新建的目标节点。临时 ID 仅在本批次有效，引用失败时整批回滚。
+`connect` 可用 `incoming` 和 `targetTempId` 引用同批次前面新建的目标节点。临时 ID 仅在本批次有效，引用失败时整批回滚。`media` 连线可带 `order` 指定素材在槽位中的次序，省略时排在末尾。
 
 Host 支持文本、上传、图像、视频、文档引用节点与两类分组。通过 `group` 组合非空、无重复且同父级的节点（`memberTempIds` 可引用同一批次中 `add_node` 或 `group` 以 `tempId` 新建的节点），`ungroup` 将成员还给原父级。普通组可包含流程组，托管分区可包含普通组和流程组。其他组嵌套均拒绝。分组保留绝对画布坐标，普通移动不能更改归属。显式 `move.detach` 将成员移出一层，普通组和流程组移出最后一个成员改用 `ungroup`。
 

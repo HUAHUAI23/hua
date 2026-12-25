@@ -1,6 +1,6 @@
 import type { ComponentType } from 'react'
 import type { Position } from '@xyflow/react'
-import type { CanvasEdge, CanvasNode, MediaSlotName, ModelKey } from '@hua/contracts'
+import type { CanvasEdge, CanvasNode, ModelKey } from '@hua/contracts'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
@@ -11,11 +11,11 @@ import type {
   CanvasGroupRunProgress,
   CanvasNodeRunStatus,
   GenerationModelOption,
-  ModelMediaCapabilities,
   ModelParamJsonValue,
   ModelParamValidationResult,
   ModelParamValue,
 } from '../types.ts'
+import type { VideoInputChange, VideoInputMode } from '../video-input.ts'
 
 /** Supported media variants exposed by the Host media HTTP route. */
 export type CanvasMediaVariant = 'original' | 'thumb' | 'poster' | 'tail_frame'
@@ -26,17 +26,12 @@ export type RunStateSyncStatus = 'ready' | 'syncing' | 'failed'
 /** Translator bound to the huaFlow locale namespace. */
 export type CanvasTranslate = PropsLocale<'huaFlow'>['t']
 
-/** Input or output connection handle declared by a node UI definition. */
+/** Connection handle declared by a node UI definition. A node has at most one per type. */
 export interface HandleSpec {
   id: string
   type: 'source' | 'target'
   position: Position
-  slot?: MediaSlotName
-  edgeKind?: CanvasEdge['kind']
-  mediaKind?: 'image' | 'video' | 'audio'
-  maxItems?: number
-  unsupported?: boolean
-  labelKey?: string
+  labelKey?: 'handleInput' | 'handleOutput'
   label?: string
 }
 
@@ -91,6 +86,11 @@ export interface CanvasNodeUiProps {
   documents?: CanvasDocumentBridge | undefined
   canvasId?: CanvasId | undefined
   continuationPreview?: ContinuationPreviewInfo | undefined
+  /** Whether the continued video is being generated. */
+  continuationBusy?: boolean | undefined
+  /** First shot of the chain still without a video. Running from it also makes this node. */
+  continuationStart?: NodeId | undefined
+  onLocateNode?: ((id: NodeId) => void) | undefined
 }
 
 /** Props passed to an optional bottom composer when the node is selected. */
@@ -99,6 +99,11 @@ export interface CanvasComposerProps {
   nodes?: readonly CanvasNode[] | undefined
   edges?: readonly CanvasEdge[] | undefined
   disconnect?: ((id: CanvasEdge['id']) => Promise<void>) | undefined
+  /** Change how a video node uses its media as one undoable step. */
+  onChangeVideoInput?: ((change: VideoInputChange) => Promise<void>) | undefined
+  /** Mode picked in the form while the node has no frame yet. */
+  preferredVideoMode?: VideoInputMode | undefined
+  onPreferVideoMode?: ((mode: VideoInputMode) => void) | undefined
   assets?: (() => Promise<readonly { title: string; id: MediaObjectId }[]>) | undefined
   sendToAgent?: (() => void) | undefined
   disabled?: boolean | undefined
@@ -131,7 +136,7 @@ export interface NodeUiDefinition {
   render: ComponentType<CanvasNodeUiProps>
   composer?: ComponentType<CanvasComposerProps>
   defaultSize: { w: number; h: number }
-  handles(node: CanvasNode, capabilities?: ModelMediaCapabilities, edges?: readonly CanvasEdge[]): HandleSpec[]
+  handles(node: CanvasNode): HandleSpec[]
 }
 
 const THUMB_REV = '1'
