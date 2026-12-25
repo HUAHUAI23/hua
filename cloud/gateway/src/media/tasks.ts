@@ -216,14 +216,14 @@ type TaskRow = {
   id: string
   kind: 'image' | 'video'
   model_key: string
-  status: MediaTask['status']
+  status: ActiveStatus
   channel_id: string | null
   channel_revision: string | null
   submission_id: string | null
   provider_task_id: string | null
   stored_outputs: number
   cancel_requested: boolean
-  live: boolean
+  version: string
 }
 
 type ChannelOutcome =
@@ -382,16 +382,23 @@ export class GatewayMediaPoller {
 
   async #advance(id: string, leaseVersion: bigint): Promise<void> {
     const { db, settlements, transfer } = this.services
-    const lease: WorkLease = { kind: 'media', id, version: leaseVersion }
+    // Consume the worker version once. Only the winner can renew, call the provider or settle.
     const [row] = await db.execute<TaskRow>(sql`
-      SELECT id, kind, model_key, status, channel_id, channel_revision::text AS channel_revision,
-             submission_id, provider_task_id, coalesce(cardinality(output_object_keys), 0)::int AS stored_outputs,
-             cancel_requested_at IS NOT NULL AS cancel_requested,
-             lease_version = ${leaseVersion} AND lease_until > clock_timestamp() AS live
-      FROM gateway.gateway_tasks
-      WHERE id = ${id}`)
-    if (!row || !row.live || isTerminal(row.status)) return
-    const currentStatus: ActiveStatus = row.status
+      WITH locked AS MATERIALIZED (
+        SELECT id, lease_until FROM gateway.gateway_tasks
+        WHERE id = ${id} AND lease_version = ${leaseVersion}
+          AND status NOT IN ('succeeded', 'failed', 'cancelled')
+        FOR UPDATE
+      )
+      UPDATE gateway.gateway_tasks
+      SET lease_version = lease_version + 1, updated_at = clock_timestamp()
+      WHERE id IN (SELECT id FROM locked WHERE lease_until > clock_timestamp())
+      RETURNING id, kind, model_key, status, channel_id, channel_revision::text AS channel_revision,
+                submission_id, provider_task_id, cardinality(output_object_keys) AS stored_outputs,
+                cancel_requested_at IS NOT NULL AS cancel_requested, lease_version::text AS version`)
+    if (!row) return
+    const lease: WorkLease = { kind: 'media', id, version: BigInt(row.version) }
+    const currentStatus = row.status
 
     if (currentStatus === 'held') {
       const end = row.cancel_requested
@@ -436,29 +443,42 @@ export class GatewayMediaPoller {
     await this.#pollPinnedChannel(lease, row, currentStatus, row.provider_task_id, transfer)
   }
 
-  async #runTransferOnly(lease: WorkLease): Promise<void> {
-    const { db, leaseMs, transfer } = this.services
-    let leaseLost = false
-    const leaseController = new AbortController()
-    const renewal = setInterval(() => {
-      renewLease(db, lease, leaseMs).then(owned => {
-        if (!owned) {
-          leaseLost = true
-          leaseController.abort(new Error('The media task lease was taken over'))
-        }
-      }, (unavailable: unknown) => {
-        void unavailable
+  #watchLease(lease: WorkLease) {
+    const { db, leaseMs } = this.services
+    const controller = new AbortController()
+    let pending: Promise<void> | undefined
+    const timer = setInterval(() => {
+      if (pending) return
+      pending = renewLease(db, lease, leaseMs).then(owned => {
+        if (!owned) controller.abort(new Error('The media task lease was taken over'))
+      }, () => {
+        controller.abort(new Error('The media task lease could not be renewed'))
+      }).finally(() => {
+        pending = undefined
+        if (controller.signal.aborted) clearInterval(timer)
       })
     }, Math.max(10, Math.floor(leaseMs / 3)))
+    return {
+      signal: controller.signal,
+      async stop() {
+        clearInterval(timer)
+        await pending
+      },
+    }
+  }
+
+  async #runTransferOnly(lease: WorkLease): Promise<void> {
+    const { db, transfer } = this.services
+    const { signal, stop } = this.#watchLease(lease)
     try {
-      await transfer(lease, [], undefined, leaseController.signal)
+      await transfer(lease, [], undefined, signal)
     } catch (transferErr: unknown) {
       void transferErr
-      if (!leaseLost) {
+      if (!signal.aborted) {
         await rescheduleMedia(db, lease, this.#nextCheck(), true)
       }
     } finally {
-      clearInterval(renewal)
+      await stop()
     }
   }
 
@@ -469,24 +489,13 @@ export class GatewayMediaPoller {
     providerTaskId: string,
     transfer: MediaPollServices['transfer'],
   ): Promise<void> {
-    const { db, channels, settlements, resolvePoller, transport, leaseMs } = this.services
-    let leaseLost = false
-    const leaseController = new AbortController()
-    const renewal = setInterval(() => {
-      renewLease(db, lease, leaseMs).then(owned => {
-        if (!owned) {
-          leaseLost = true
-          leaseController.abort(new Error('The media task lease was taken over'))
-        }
-      }, (unavailable: unknown) => {
-        void unavailable
-      })
-    }, Math.max(10, Math.floor(leaseMs / 3)))
-
+    const { db, channels, settlements, resolvePoller, transport } = this.services
+    const { signal, stop } = this.#watchLease(lease)
     try {
       let outcome: ChannelOutcome | null
       try {
         outcome = await channels.withCredential(lease, async (route, key): Promise<ChannelOutcome> => {
+          if (signal.aborted) return { action: 'lease_lost' }
           const upstreamModel = Object.hasOwn(route.modelAliases, row.model_key)
             ? route.modelAliases[row.model_key]!
             : row.model_key
@@ -506,22 +515,22 @@ export class GatewayMediaPoller {
 
           if (row.cancel_requested && currentStatus !== 'transferring' && poller.cancel) {
             try {
-              await this.#callWithTimeout(leaseController.signal, signal =>
-                poller.cancel!(attempt, transport, signal))
-              return leaseLost ? { action: 'lease_lost' } : { action: 'cancelled' }
+              await this.#callWithTimeout(signal, requestSignal =>
+                poller.cancel!(attempt, transport, requestSignal))
+              return signal.aborted ? { action: 'lease_lost' } : { action: 'cancelled' }
             } catch (cancelErr: unknown) {
               void cancelErr
-              if (leaseLost) return { action: 'lease_lost' }
+              if (signal.aborted) return { action: 'lease_lost' }
               // Unsupported or unconfirmed cancellation falls through to poll so completed deliverables still settle.
             }
           }
 
           try {
-            const poll = await this.#callWithTimeout(leaseController.signal, signal =>
-              poller.poll(attempt, transport, signal))
-            return leaseLost ? { action: 'lease_lost' } : { action: 'polled', poll }
+            const poll = await this.#callWithTimeout(signal, requestSignal =>
+              poller.poll(attempt, transport, requestSignal))
+            return signal.aborted ? { action: 'lease_lost' } : { action: 'polled', poll }
           } catch (pollErr: unknown) {
-            if (leaseLost) return { action: 'lease_lost' }
+            if (signal.aborted) return { action: 'lease_lost' }
             const { retryable, retryAfterMs } = classifyPollError(pollErr)
             return retryable
               ? { action: 'retry_poll', ...(retryAfterMs !== undefined && { retryAfterMs }) }
@@ -530,10 +539,10 @@ export class GatewayMediaPoller {
         })
       } catch (credentialErr: unknown) {
         void credentialErr
-        outcome = leaseLost ? { action: 'lease_lost' } : { action: 'reconcile' }
+        outcome = signal.aborted ? { action: 'lease_lost' } : { action: 'reconcile' }
       }
 
-      if (leaseLost || outcome === null || outcome.action === 'lease_lost') return
+      if (signal.aborted || outcome === null || outcome.action === 'lease_lost') return
 
       switch (outcome.action) {
         case 'missing_poller': {
@@ -543,17 +552,17 @@ export class GatewayMediaPoller {
               to: 'failed',
               errorCode: 'HUA_GW_DELIVERY_FAILED',
             })
-            if (closed.outcome === 'reconciling' && !leaseLost) {
+            if (closed.outcome === 'reconciling' && !signal.aborted) {
               await rescheduleMedia(db, lease, this.#nextCheck(), true)
             }
             return
           }
-          await this.#reconcile(lease, currentStatus, this.#maxPollMs, row.cancel_requested)
+          await this.#reconcile(lease, signal, currentStatus, this.#maxPollMs, row.cancel_requested)
           return
         }
         case 'cancelled': {
           const closed = await settlements.release(lease, { from: currentStatus, to: 'cancelled' })
-          if (closed.outcome === 'reconciling' && !leaseLost) {
+          if (closed.outcome === 'reconciling' && !signal.aborted) {
             await rescheduleMedia(db, lease, this.#nextCheck(), true)
           }
           return
@@ -562,7 +571,7 @@ export class GatewayMediaPoller {
           await rescheduleMedia(db, lease, this.#nextCheck(outcome.retryAfterMs), row.cancel_requested)
           return
         case 'reconcile':
-          await this.#reconcile(lease, currentStatus, outcome.retryAfterMs ?? this.#maxPollMs, row.cancel_requested)
+          await this.#reconcile(lease, signal, currentStatus, outcome.retryAfterMs ?? this.#maxPollMs, row.cancel_requested)
           return
         case 'polled':
           await this.#handlePoll(
@@ -571,8 +580,7 @@ export class GatewayMediaPoller {
             currentStatus,
             providerTaskId,
             outcome.poll,
-            () => leaseLost,
-            leaseController.signal,
+            signal,
             transfer,
           )
           return
@@ -580,7 +588,7 @@ export class GatewayMediaPoller {
           return outcome satisfies never
       }
     } finally {
-      clearInterval(renewal)
+      await stop()
     }
   }
 
@@ -590,17 +598,16 @@ export class GatewayMediaPoller {
     currentStatus: Exclude<ActiveStatus, 'held'>,
     providerTaskId: string,
     poll: ProviderPoll,
-    isLeaseLost: () => boolean,
     signal: AbortSignal,
     transfer: MediaPollServices['transfer'],
   ): Promise<void> {
     const { db, settlements } = this.services
     if (poll.providerTaskId !== providerTaskId) {
-      await this.#reconcile(lease, currentStatus, this.#maxPollMs, row.cancel_requested)
+      await this.#reconcile(lease, signal, currentStatus, this.#maxPollMs, row.cancel_requested)
       return
     }
     if (poll.reconciling) {
-      await this.#reconcile(lease, currentStatus, poll.retryAfterMs, row.cancel_requested)
+      await this.#reconcile(lease, signal, currentStatus, poll.retryAfterMs, row.cancel_requested)
       return
     }
     switch (poll.status) {
@@ -610,7 +617,7 @@ export class GatewayMediaPoller {
         return
       case 'cancelled': {
         const closed = await settlements.release(lease, { from: currentStatus, to: 'cancelled' })
-        if (closed.outcome === 'reconciling' && !isLeaseLost()) {
+        if (closed.outcome === 'reconciling' && !signal.aborted) {
           await rescheduleMedia(db, lease, this.#nextCheck(), true)
         }
         return
@@ -621,26 +628,26 @@ export class GatewayMediaPoller {
           to: 'failed',
           errorCode: 'HUA_GW_UPSTREAM_REJECTED',
         })
-        if (closed.outcome === 'reconciling' && !isLeaseLost()) {
+        if (closed.outcome === 'reconciling' && !signal.aborted) {
           await rescheduleMedia(db, lease, this.#nextCheck(), row.cancel_requested)
         }
         return
       }
       case 'succeeded': {
         if (!poll.outputs?.length) {
-          await this.#reconcile(lease, currentStatus, poll.retryAfterMs ?? this.#maxPollMs, row.cancel_requested)
+          await this.#reconcile(lease, signal, currentStatus, poll.retryAfterMs ?? this.#maxPollMs, row.cancel_requested)
           return
         }
         if (currentStatus === 'submitting') {
           // Submitting tasks without a prior running transition move through reconciliation before transfer.
-          if (!await beginReconciliation(db, lease, 'submitting')) return
+          if (!await beginReconciliation(db, lease, 'submitting') || signal.aborted) return
         }
-        if (!await beginMediaTransfer(db, lease)) return
+        if (!await beginMediaTransfer(db, lease) || signal.aborted) return
         try {
           await transfer(lease, poll.outputs, poll.usage, signal)
         } catch (transferErr: unknown) {
           void transferErr
-          if (!isLeaseLost()) {
+          if (!signal.aborted) {
             await rescheduleMedia(db, lease, this.#nextCheck(), true)
           }
         }
@@ -653,6 +660,7 @@ export class GatewayMediaPoller {
 
   async #reconcile(
     lease: WorkLease,
+    signal: AbortSignal,
     from: Completion['from'],
     retryAfterMs: number | undefined,
     sawCancel: boolean,
@@ -661,6 +669,6 @@ export class GatewayMediaPoller {
     if (from !== 'reconciling') {
       if (!await beginReconciliation(db, lease, from)) return
     }
-    await rescheduleMedia(db, lease, this.#nextCheck(retryAfterMs), sawCancel)
+    if (!signal.aborted) await rescheduleMedia(db, lease, this.#nextCheck(retryAfterMs), sawCancel)
   }
 }

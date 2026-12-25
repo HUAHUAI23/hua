@@ -464,6 +464,101 @@ live('polls on the original pinned channel revision after rotation and disable, 
     expect(startCalls).toHaveLength(1)
   }))
 
+live('consumes a worker lease once when two gateways receive the same version', () =>
+  withMediaHarness(async ({
+    addChannel, submitTask, makeDueNow, db, instances, upstreamBehavior, pollCalls, readCredits, readTaskRow,
+  }) => {
+    await addChannel('https://ark.example/v3', 'channel-secret')
+    const task = await submitTask()
+    await makeDueNow(task.id)
+    const [claim] = await claimDueBatch(db, 'media', 10_000, 1)
+    const entered = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<void>()
+    let transfers = 0
+    upstreamBehavior.onPoll = async (attempt, _signal, instance) => {
+      if (instance === 0) {
+        entered.resolve()
+        await finish.promise
+      }
+      return {
+        status: 'succeeded',
+        providerTaskId: attempt.providerTaskId,
+        outputs: [{ url: privateOutputUrl, mimeType: 'image/png' }],
+      }
+    }
+    upstreamBehavior.onTransfer = async (lease, outputs, _signal, instance) => {
+      transfers++
+      await instances[instance]!.defaultTransfer(lease, outputs)
+    }
+    const first = instances[0]!.poller.advance(task.id, claim!.version)
+    try {
+      await Promise.race([entered.promise, first])
+      expect(pollCalls).toHaveLength(1)
+      await instances[1]!.poller.advance(task.id, claim!.version)
+      expect(pollCalls).toHaveLength(1)
+      expect(transfers).toBe(0)
+    } finally {
+      finish.resolve()
+      await first
+    }
+    expect(transfers).toBe(1)
+    expect((await readTaskRow(task.id)).status).toBe('succeeded')
+    expect(await readCredits()).toEqual({ balance: '993', held: '0' })
+  }))
+
+async function waitForAbort(signal: AbortSignal) {
+  const bounded = AbortSignal.any([signal, AbortSignal.timeout(5_000)])
+  if (!bounded.aborted) await new Promise<void>(resolve => {
+    bounded.addEventListener('abort', () => resolve(), { once: true })
+  })
+  return signal.aborted
+}
+
+for (const phase of ['poll', 'transfer'] as const) {
+  live(`aborts ${phase} and stops writing when PostgreSQL rejects renewal`, () =>
+    withMediaHarness(async ({
+      addChannel, submitTask, makeDueNow, db, instances, upstreamBehavior, readTaskRow, readCredits,
+    }) => {
+      await addChannel('https://ark.example/v3', 'channel-secret')
+      const task = await submitTask()
+      await makeDueNow(task.id)
+      if (phase === 'transfer') {
+        await db.execute(sql`
+          UPDATE gateway.gateway_tasks SET status = 'transferring', provider_task_id = NULL,
+            output_object_keys = ARRAY['stored-output'] WHERE id = ${task.id}`)
+      }
+      const [claim] = await claimDueBatch(db, 'media', 15_000, 1)
+      const before = await readTaskRow(task.id)
+      await db.execute(sql`
+        CREATE FUNCTION reject_renewal() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'renewal unavailable'; END $$`)
+      await db.execute(sql`
+        CREATE TRIGGER reject_renewal BEFORE UPDATE OF lease_until ON gateway.gateway_tasks
+        FOR EACH ROW WHEN (NEW.lease_until IS NOT NULL AND OLD.lease_version = NEW.lease_version)
+        EXECUTE FUNCTION reject_renewal()`)
+      let aborted = false
+      let transfers = 0
+      upstreamBehavior.onPoll = async (attempt, signal) => {
+        aborted = await waitForAbort(signal)
+        return {
+          status: 'succeeded',
+          providerTaskId: attempt.providerTaskId,
+          outputs: [{ url: privateOutputUrl, mimeType: 'image/png' }],
+        }
+      }
+      upstreamBehavior.onTransfer = async (_lease, _outputs, signal) => {
+        transfers++
+        if (signal) aborted = await waitForAbort(signal)
+        throw new Error('Transfer interrupted')
+      }
+      await instances[0]!.poller.advance(task.id, claim!.version)
+      expect(aborted).toBe(true)
+      expect(transfers).toBe(phase === 'poll' ? 0 : 1)
+      expect(await readTaskRow(task.id)).toEqual({ ...before, lease_version: String(claim!.version + 1n) })
+      expect(await readCredits()).toEqual({ balance: '1000', held: '7' })
+    }, { leaseMs: 600, timeoutMs: 10_000 }))
+}
+
 live('renews live leases across multiple terms, and after lease expiry only one instance takes over while fencing the stale holder', () =>
   withMediaHarness(async ({
     addChannel, submitTask, makeDueNow, expireLeaseNow, instances, upstreamBehavior,
@@ -476,9 +571,9 @@ live('renews live leases across multiple terms, and after lease expiry only one 
     await makeDueNow(renewedTask.id)
     upstreamBehavior.onPoll = async (attempt, signal) => {
       for (let step = 0; step < 5; step++) {
-        await Bun.sleep(60)
+        await Bun.sleep(160)
         expect(signal.aborted).toBe(false)
-        // Peer worker tries to claim while instance 0 renews its 150 ms lease every 50 ms.
+        // Peer worker tries to claim while instance 0 renews its 600 ms lease every 200 ms.
         expect(await instances[1]!.worker.advance()).toBe(0)
       }
       return {
@@ -489,28 +584,18 @@ live('renews live leases across multiple terms, and after lease expiry only one 
     }
     expect(await instances[0]!.worker.advance()).toBe(1)
     expect((await readTaskRow(renewedTask.id)).status).toBe('succeeded')
-    expect((await readTaskRow(renewedTask.id)).lease_version).toBe('2')
+    expect((await readTaskRow(renewedTask.id)).lease_version).toBe('3')
 
     // Part B: Simulated crash / expired lease -> concurrent workers race, exactly one takes over, stale holder is fenced.
     const crashedTask = await submitTask(0)
     await makeDueNow(crashedTask.id)
 
-    const pollEntered = Promise.withResolvers<void>()
+    const pollEntered = Promise.withResolvers<{ lease: WorkLease; signal: AbortSignal }>()
     const releaseZombie = Promise.withResolvers<void>()
-    let zombieAborted = false
-    let zombieVersion = 0n
-
     upstreamBehavior.onPoll = async (attempt, signal, instance) => {
-      if (instance === 0 && zombieVersion === 0n) {
-        zombieVersion = attempt.lease.version
-        signal.addEventListener('abort', () => { zombieAborted = true }, { once: true })
-        pollEntered.resolve()
+      if (instance === 0) {
+        pollEntered.resolve({ lease: attempt.lease, signal })
         await releaseZombie.promise
-        return {
-          status: 'succeeded',
-          providerTaskId: attempt.providerTaskId,
-          outputs: [{ url: privateOutputUrl, mimeType: 'image/png' }],
-        }
       }
       return {
         status: 'succeeded',
@@ -520,38 +605,33 @@ live('renews live leases across multiple terms, and after lease expiry only one 
     }
 
     const zombiePass = instances[0]!.worker.advance()
-    await pollEntered.promise
-    expect(zombieVersion).toBe(2n)
-
-    // Force lease expiry in PostgreSQL, then race 10 concurrent claimers across both instances.
-    await expireLeaseNow(crashedTask.id)
-    const takeoverClaims = await Promise.all(
-      Array.from({ length: 10 }, () => claimDueBatch(db, 'media', 150, 10)),
-    )
-    const winners = takeoverClaims.flat()
-    expect(winners).toHaveLength(1)
-    const takeover = winners[0]!
-    expect(takeover).toMatchObject({ id: crashedTask.id, version: 3n })
-
-    // Wait one renewal tick so the zombie instance detects `renewLease === false` and aborts its signal.
-    await Bun.sleep(90)
-    expect(zombieAborted).toBe(true)
-
-    // Even if the zombie attempts a direct settlement write with its stale version 2n, PostgreSQL fences it out.
-    const staleLease: WorkLease = { kind: 'media', id: crashedTask.id, version: 2n }
-    expect(await settlements.release(staleLease, { from: 'running', to: 'cancelled' }))
-      .toEqual({ outcome: 'lost', status: 'running' })
-
-    // Instance 1 drives the winning takeover lease (version 3n) to completion while zombie unwinds.
-    await instances[1]!.poller.advance(crashedTask.id, takeover.version)
-    releaseZombie.resolve()
-    await zombiePass
+    try {
+      const stale = await Promise.race([pollEntered.promise, zombiePass.then(() => null)])
+      if (!stale) throw new Error('The original worker exited before polling')
+      expect(stale.lease.version).toBe(3n)
+      await expireLeaseNow(crashedTask.id)
+      const claims = await Promise.all(
+        Array.from({ length: 10 }, () => claimDueBatch(db, 'media', 15_000, 10)),
+      )
+      const winners = claims.flat()
+      expect(winners).toHaveLength(1)
+      const takeover = winners[0]!
+      expect(takeover).toMatchObject({ id: crashedTask.id, version: 4n })
+      expect(await waitForAbort(stale.signal)).toBe(true)
+      expect(stale.signal.reason).toHaveProperty('message', 'The media task lease was taken over')
+      expect(await settlements.release(stale.lease, { from: 'running', to: 'cancelled' }))
+        .toEqual({ outcome: 'lost', status: 'running' })
+      await instances[1]!.poller.advance(crashedTask.id, takeover.version)
+    } finally {
+      releaseZombie.resolve()
+      await zombiePass
+    }
 
     const finalRow = await readTaskRow(crashedTask.id)
-    expect(finalRow).toMatchObject({ status: 'succeeded', lease_version: '3', lease_until: null, next_check_at: null })
+    expect(finalRow).toMatchObject({ status: 'succeeded', lease_version: '5', lease_until: null, next_check_at: null })
     // Two tasks settled at 7 credits each out of 1000 initial credits.
     expect(await readCredits()).toEqual({ balance: '986', held: '0' })
-  }, { leaseMs: 150, pollMs: 100, timeoutMs: 3_000 }))
+  }, { leaseMs: 600, pollMs: 100, timeoutMs: 10_000 }))
 
 live('handles unsent and submitted cancellations, wakes mid-poll cancellations, and arbitrates cancel-vs-complete races to one terminal state', () =>
   withMediaHarness(async ({
@@ -641,7 +721,8 @@ live('handles unsent and submitted cancellations, wakes mid-poll cancellations, 
       expect(claimed?.id).toBe(raceTask.id)
 
       // Move to `transferring` under the live lease, then race settle(succeeded) against release(cancelled) and HTTP cancel.
-      upstreamBehavior.onTransfer = async () => {}
+      const execution = Promise.withResolvers<WorkLease>()
+      upstreamBehavior.onTransfer = async lease => execution.resolve(lease)
       upstreamBehavior.onCancel = null
       upstreamBehavior.onPoll = async (attempt) => ({
         status: 'succeeded',
@@ -651,8 +732,9 @@ live('handles unsent and submitted cancellations, wakes mid-poll cancellations, 
       await instances[0]!.poller.advance(raceTask.id, claimed!.version)
       expect((await readTaskRow(raceTask.id)).status).toBe('transferring')
 
-      const settleEnd = () => settlements.settle(claimed!, { from: 'transferring', to: 'succeeded' }, { images: 1n })
-      const cancelEnd = () => settlements.release(claimed!, { from: 'transferring', to: 'cancelled' })
+      const lease = await execution.promise
+      const settleEnd = () => settlements.settle(lease, { from: 'transferring', to: 'succeeded' }, { images: 1n })
+      const cancelEnd = () => settlements.release(lease, { from: 'transferring', to: 'cancelled' })
       const httpCancel = () => sendHttp(`tasks/${raceTask.id}/cancel`, { method: 'POST', body: {}, instance: 1 })
 
       const [firstOutcome, secondOutcome, cancelRes] = round % 2 === 0
