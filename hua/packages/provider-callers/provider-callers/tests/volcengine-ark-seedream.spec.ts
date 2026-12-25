@@ -828,7 +828,7 @@ describe('Volcengine Ark endpoint and input validation', () => {
     for (const [caller, task] of invalid) {
       const failure = await caller.start(task, makeContext(transport)).catch((error: unknown) => error)
       expect(failure).toBeInstanceOf(ProviderCallerError)
-      expect(() => caller.validate?.(task)).toThrow(failure as ProviderCallerError)
+      expect(() => caller.validate?.(task)).toThrow(failure)
     }
     const withInput = makeProTask({ inputImages: [{ mediaObjectId: MEDIA_ID_1 }] })
     expect(() => createVolcengineArkSeedreamProCaller().validate?.(withInput)).not.toThrow()
