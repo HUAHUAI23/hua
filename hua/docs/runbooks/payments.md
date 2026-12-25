@@ -41,7 +41,7 @@
 - 微信支付商户号（`mchid`），已开通「Native 支付」。
 - 与商户号绑定的 AppID（`wx` 开头，公众号、小程序或开放平台应用均可）。
 - **商户 API 证书**：下载得到的私钥文件 `apiclient_key.pem`，以及证书序列号。
-- **APIv3 密钥**：自己设置的 32 位字符串。
+- **APIv3 密钥**：自己设置的 32 位英文、数字或符号（不含空格）。
 - **微信支付公钥**及其公钥 ID（`PUB_KEY_ID_` 开头）。用公钥模式，没有有效期问题。
 
 微信支付没有沙箱，只能用小额真实付款验证。
@@ -160,7 +160,7 @@
 | 3 | 启动 api 和 worker，访问 `https://你的域名/health` | 返回 `{"status":"ok"}`，worker 日志有 `Cloud worker started` | 域名解析、证书、反向代理、Redis 连接 |
 | 4 | 在任意一台外网电脑执行 `curl -i -X POST https://你的域名/v1/payments/notify/alipay`，微信同理换成 `wechat` | 状态 500。支付宝返回 `fail`，微信返回带 `"code":"FAIL"` 的内容（没有签名所以被拒绝，说明请求到了服务） | 返回 404：没配 `HUA_CLOUD_PAYMENT_KEYS` 或代理改了路径。超时、403、验证页面：网关或防火墙拦截 |
 | 5 | 设好测试账号的两个变量，`pnpm --filter @hua/cloud-api db:seed-test-user` | `Development test account created` | 账号已存在时会失败，换个用户名或直接用原账号 |
-| 6 | `pnpm --filter @hua/cloud-api db:entitlement-keys stage`，记下输出里新密钥的 `kid` 和 `x`，再执行 `db:entitlement-keys activate <kid>` | 该密钥状态为 `active` | `HUA_CLOUD_ENTITLEMENT_KEYS` 是否配置 |
+| 6 | `pnpm --filter @hua/cloud-api db:entitlement-keys stage`，记下输出里新密钥 `publicKey` 下的 `kid` 和 `x`，再执行 `db:entitlement-keys activate <kid>` | 该密钥状态为 `active` | `HUA_CLOUD_ENTITLEMENT_KEYS` 是否配置 |
 | 7 | 打开桌面端，设置里的账号页点「登录」，在浏览器用测试账号登录并确认设备 | 账号页显示已登录、免费版 | 桌面端地址是否指向你的域名。提示「会员权益校验失败」：公钥没配对 |
 | 8 | 写好 2.2、2.3 的文件，执行 `HUA_CLOUD_PAYMENT_CREDENTIALS_FILE=/绝对路径/credentials.json pnpm --filter @hua/cloud-api db:ops put payment-methods/alipay /绝对路径/channel-alipay.json`（微信把 `alipay` 换成 `wechat`），成功后删除凭据文件 | `200 {"version":"1","enabled":true,"provider":"…"}` | 见第 7 节「启用渠道报错」。这一步只检查格式，密钥对不对要到第 10 步才知道 |
 | 9 | `pnpm --filter @hua/cloud-api db:ops put products/trial-credits /绝对路径/trial-credits.json`，会员商品同理用 `products/trial-pro` | `200 {"version":"1"}` | `400` 看文件格式，`409` 说明版本号不对，见 `db:ops status` |
@@ -208,7 +208,7 @@ pnpm --filter @hua/cloud-api db:ops put payment-methods/alipay /绝对路径/cha
 
 - **换渠道的密钥**（应用密钥、支付宝公钥、商户证书、APIv3 密钥、微信支付公钥，应用 ID 和商户号不变）：先在渠道后台换，紧接着按第 4 节第 8 步用新凭据启用（版本号填当前值）。两步之间下的单会失败，挑没人付款的时候做。旧订单会自动改用新密钥查单和关单，新旧密钥签的通知都接受。
 - **换应用 ID 或商户号**：这是换了收款主体。先按第 6 节关闭，等没有未完成的支付，再用新资料启用。
-- **换 `HUA_CLOUD_PAYMENT_KEYS`**：在 `keys` 里**增加**一个新版本（如 `"2"`）并把 `active` 指向它，旧版本保留，重启 api、worker。之后重新启用一次渠道，让配置用新密钥加密。旧版本至少保留到重启前的订单全部完成。
+- **换 `HUA_CLOUD_PAYMENT_KEYS`**：在 `keys` 里**增加**一个新版本（如 `"2"`）并把 `active` 指向它，旧版本保留，重启 api、worker。之后按第 4 节第 8 步重新启用一次渠道（需要凭据文件，版本号填当前值），让配置用新密钥加密。旧版本至少保留到重启前的订单全部完成。
 
 ### 启用渠道报错
 
