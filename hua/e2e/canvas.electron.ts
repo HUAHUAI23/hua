@@ -1000,6 +1000,8 @@ test('节点右键保存当前图片到故事资产，避免重复保存', async
     await expect(save).toBeDisabled()
     await page.keyboard.press('Escape')
     const toolbar = page.locator('[data-node-toolbar]')
+    // The context menu opens at the pointer and may cover it, so leave first to make this hover a real entry.
+    await page.mouse.move(0, 0)
     await node.hover()
     const originalId = await node.getAttribute('data-id')
     const originalUrl = await node.locator('img').getAttribute('src')
