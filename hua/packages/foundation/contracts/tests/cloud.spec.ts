@@ -109,6 +109,23 @@ describe('cloud shared contracts', () => {
     expect(() => parseOrderPageFromWire({ items: [{ ...wire, checkout: { kind: 'qr' } }], next_cursor: null })).toThrow()
   })
 
+  it('keeps the rest of a transaction page when one entry uses an unknown type', () => {
+    const base = {
+      transaction_id: uuidv7(), occurred_at: '2026-12-23T18:00:00.000Z', type: 'grant', ref_id: uuidv7(),
+      usage: [], delta: '100', balance_after: '100',
+    }
+    const page = parseTransactionPageFromWire({
+      items: [
+        base,
+        { ...base, transaction_id: uuidv7(), type: 'refund_v2', delta: '50', balance_after: '150' },
+        { ...base, transaction_id: uuidv7(), type: 'settle', delta: '-20', balance_after: '130' },
+      ],
+      next_cursor: null,
+    })
+    expect(page.items.map(item => item.type)).toEqual(['grant', 'unknown', 'settle'])
+    expect(() => parseTransactionPageFromWire({ items: [{ ...base, type: '' }], next_cursor: null })).toThrow()
+  })
+
   it('decodes public and authenticated offers, transactions, estimates and strict order intents', () => {
     const plansWire = {
       items: [

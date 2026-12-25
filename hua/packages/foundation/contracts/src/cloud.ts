@@ -248,6 +248,11 @@ export const TransactionTypeSchema = z.enum(['grant', 'settle'])
 /** 账本流水类型枚举。 */
 export type TransactionType = z.infer<typeof TransactionTypeSchema>
 
+/** 账本流水视图中的类型，新版服务端增加的类型降级为 `unknown`，只影响该条流水。 */
+export const TransactionViewTypeSchema = z.enum([...TransactionTypeSchema.options, 'unknown'])
+/** 账本流水视图中的类型。 */
+export type TransactionViewType = z.infer<typeof TransactionViewTypeSchema>
+
 /** 单项计费用量。 */
 export const UsageMeasurementSchema = z.strictObject({
   metric: PricingMetricSchema,
@@ -274,7 +279,7 @@ export type UsageQuery = z.infer<typeof UsageQuerySchema>
 export const TransactionViewSchema = z.strictObject({
   transactionId: uuidString,
   occurredAt: unixMs,
-  type: TransactionTypeSchema,
+  type: TransactionViewTypeSchema,
   refId: uuidString,
   model: nonEmptyKey.optional(),
   provider: nonEmptyKey.optional(),
@@ -527,7 +532,7 @@ const wireTransactionPageSchema = z.object({
   items: z.array(z.object({
     transaction_id: uuidString,
     occurred_at: wireUtcTimestamp,
-    type: TransactionTypeSchema,
+    type: z.string().min(1),
     ref_id: uuidString,
     model: nonEmptyKey.optional(),
     provider: nonEmptyKey.optional(),
@@ -563,6 +568,11 @@ function normalizePaymentStatus(raw: string): OrderPaymentStatus {
 
 function normalizeGrantStatus(raw: string): OrderGrantStatus {
   const parsed = KnownOrderGrantStatusSchema.safeParse(raw)
+  return parsed.success ? parsed.data : 'unknown'
+}
+
+function normalizeTransactionType(raw: string): TransactionViewType {
+  const parsed = TransactionTypeSchema.safeParse(raw)
   return parsed.success ? parsed.data : 'unknown'
 }
 
@@ -705,7 +715,7 @@ export function parseMembershipAndPlansFromWire(plansPayload: unknown, membershi
 /**
  * 将 `/v1/billing/transactions` 响应解码为 {@link TransactionPage}。
  * @param payload - 服务端账务流水响应 JSON。
- * @returns Unix 毫秒时间戳与保留十进制精度的流水页。
+ * @returns Unix 毫秒时间戳与保留十进制精度的流水页；不认识的流水类型降级为 `unknown`。
  */
 export function parseTransactionPageFromWire(payload: unknown): TransactionPage {
   const parsed = wireTransactionPageSchema.parse(payload)
@@ -713,7 +723,7 @@ export function parseTransactionPageFromWire(payload: unknown): TransactionPage 
     items: parsed.items.map(item => ({
       transactionId: item.transaction_id,
       occurredAt: item.occurred_at,
-      type: item.type,
+      type: normalizeTransactionType(item.type),
       refId: item.ref_id,
       ...(item.model === undefined ? {} : { model: item.model }),
       ...(item.provider === undefined ? {} : { provider: item.provider }),
