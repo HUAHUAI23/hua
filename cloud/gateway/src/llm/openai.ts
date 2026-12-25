@@ -14,7 +14,7 @@ export type ChatTransport = (url: URL, init: RequestInit) => Promise<Response>
 const count = z.int().nonnegative()
 /** Providers name cache hits differently, so their extra fields are kept for metering. */
 const usage = z.looseObject({ prompt_tokens: count, completion_tokens: count })
-/** Tolerates omitted and null fields. Anything the public chunk does not define is dropped here. */
+/** Tolerates omitted and null fields, and no choices next to usage. Anything the public chunk does not define is dropped here. */
 const chunk = z.object({
   error: z.null().optional(),
   id: z.string().nullish(),
@@ -30,9 +30,9 @@ const chunk = z.object({
       ...(typeof delta?.content === 'string' && { content: delta.content }),
       ...(delta?.tool_calls && { tool_calls: delta.tool_calls }),
     })),
-  })),
+  })).nullish(),
   usage: usage.nullish(),
-})
+}).refine(({ choices, usage }) => choices || usage).transform(({ choices, ...rest }) => ({ ...rest, choices: choices ?? [] }))
 export type UpstreamChunk = z.infer<typeof chunk>
 export type UpstreamUsage = z.infer<typeof usage>
 
@@ -92,7 +92,12 @@ const failureBody = z.object({ error: z.object({ code: z.unknown(), type: z.unkn
 
 async function refusal(response: Response, signal: AbortSignal) {
   let text = ''
-  if (response.body) for await (const part of read(response.body, signal, MAX_ERROR_BYTES)) text += part
+  try {
+    if (response.body) for await (const part of read(response.body, signal, MAX_ERROR_BYTES)) text += part
+  } catch (unread) {
+    // The status already states the refusal. The body only refines it.
+    void unread
+  }
   let providerCode: string | undefined
   try {
     const { code, type } = failureBody.parse(JSON.parse(text)).error
@@ -133,6 +138,11 @@ async function* frames(body: ReadableStream<Uint8Array>, signal: AbortSignal, on
       yield parse(data)
     }
     if (oversized) throw new UpstreamError('The provider sent an oversized stream frame')
+  }
+  // Some providers close without the blank line that ends the last frame, which can carry the usage.
+  parser.feed('\n\n')
+  for (const data of events) {
+    if (data.trim() !== '[DONE]') yield parse(data)
   }
 }
 
