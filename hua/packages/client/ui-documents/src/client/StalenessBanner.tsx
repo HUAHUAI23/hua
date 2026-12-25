@@ -1,6 +1,7 @@
 /** Upstream basis staleness banner and upstream-changes diff inspection dialog. */
 import { useCallback, useEffect, useState } from 'react'
 import type { BasisStaleness, DocumentId } from '@hua/documents/types'
+import { Button, Dialog, Field, Select } from '@hua/ui-kit/client'
 import type { TranslateFn } from './ConflictDialog.tsx'
 import styles from './documents.module.css'
 import { mapDocumentErrorKey, useDocumentVersionQuery, type DocumentsActions } from './queries.ts'
@@ -72,6 +73,17 @@ export function StalenessBanner({
     void basisVersionQuery.refetch()
     void latestVersionQuery.refetch()
   }, [basisVersionQuery, latestVersionQuery])
+
+  const closeDialog = useCallback((): void => { setDialogOpen(false) }, [])
+  const selectChange = useCallback((value: string): void => { setSelectedIndex(Number(value)) }, [])
+  const syncAndClose = useCallback((): void => {
+    onSyncBasis()
+    setDialogOpen(false)
+  }, [onSyncBasis])
+  const askAndClose = useCallback((): void => {
+    onAskAgent()
+    setDialogOpen(false)
+  }, [onAskAgent])
 
   if (!staleness.stale || changes.length === 0) return null
 
@@ -149,103 +161,51 @@ export function StalenessBanner({
       </div>
 
       {dialogOpen && activeChange ? (
-        <div className={styles.modalBackdrop} role="presentation">
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="hua-doc-staleness-title"
-            aria-describedby="hua-doc-staleness-desc"
-            className={styles.conflictDialog}
-            data-testid="upstream-changes-dialog"
-          >
-            <div className={styles.modalHeader}>
-              <h3 id="hua-doc-staleness-title" className={styles.modalTitle}>
-                {t('stalenessDialogTitle')}
-              </h3>
-              <p id="hua-doc-staleness-desc" className={styles.modalDescription}>
-                {`${documentTitle} · ${t('stalenessDialogDescription')}`}
-              </p>
+        <Dialog
+          description={t('stalenessDialogDescription', { title: documentTitle })}
+          footer={(
+            <>
+              <Button busy={isSyncing} onClick={syncAndClose}>{t('stalenessSyncAction')}</Button>
+              <Button busy={isAskingAgent} onClick={askAndClose} variant="primary">{t('stalenessAskAgentAction')}</Button>
+            </>
+          )}
+          onClose={closeDialog}
+          size="lg"
+          t={t}
+          testId="upstream-changes-dialog"
+          title={t('stalenessDialogTitle')}
+        >
+          {changes.length > 1 ? (
+            <Field label={t('stalenessUpstreamSelector')}>
+              <Select
+                onChange={selectChange}
+                options={changes.map((change, index) => ({ value: String(index), label: labelFor(change) }))}
+                value={String(changes.indexOf(activeChange))}
+              />
+            </Field>
+          ) : (
+            <div className={styles.stalenessChips}>
+              <span className={styles.kindBadge}>{labelFor(activeChange)}</span>
             </div>
+          )}
 
-            <div className={styles.modalBody}>
-              {changes.length > 1 ? (
-                <label className={styles.scopeLabel}>
-                  <span>{t('stalenessUpstreamSelector')}</span>
-                  <select
-                    className={styles.scopeSelect}
-                    aria-label={t('stalenessUpstreamSelector')}
-                    value={String(selectedIndex)}
-                    onChange={event => {
-                      const next = Number(event.target.value)
-                      if (Number.isSafeInteger(next) && next >= 0 && next < changes.length) {
-                        setSelectedIndex(next)
-                      }
-                    }}
-                  >
-                    {changes.map((change, index) => (
-                      <option key={`${change.documentId}-${change.version}`} value={String(index)}>
-                        {labelFor(change)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : (
-                <div className={styles.stalenessChips}>
-                  <span className={styles.kindBadge}>{labelFor(activeChange)}</span>
-                </div>
-              )}
-
-              {activeChange.currentVersion === null ? (
-                <div className={styles.stateBox} data-testid="upstream-unavailable">
-                  <p className={styles.stateDescription}>{t('stalenessUpstreamUnavailable')}</p>
-                </div>
-              ) : (
-                <VersionDiffView
-                  baseVersion={activeChange.version}
-                  targetVersion={activeChange.currentVersion}
-                  beforeContent={basisVersionQuery.data?.content}
-                  afterContent={latestVersionQuery.data?.content}
-                  isLoading={diffLoading}
-                  errorMessage={diffError}
-                  t={t}
-                  onRetry={handleRetryDiff}
-                />
-              )}
+          {activeChange.currentVersion === null ? (
+            <div className={styles.stateBox} data-testid="upstream-unavailable">
+              <p className={styles.stateDescription}>{t('stalenessUpstreamUnavailable')}</p>
             </div>
-
-            <div className={styles.modalFooter}>
-              <button
-                type="button"
-                className={styles.secondaryButton}
-                onClick={() => { setDialogOpen(false) }}
-              >
-                {t('historyClose')}
-              </button>
-              <button
-                type="button"
-                className={styles.secondaryButton}
-                disabled={isSyncing}
-                onClick={() => {
-                  onSyncBasis()
-                  setDialogOpen(false)
-                }}
-              >
-                {isSyncing ? t('stalenessSyncingAction') : t('stalenessSyncAction')}
-              </button>
-              <button
-                type="button"
-                className={styles.primaryButton}
-                disabled={isAskingAgent}
-                onClick={() => {
-                  onAskAgent()
-                  setDialogOpen(false)
-                }}
-              >
-                {isAskingAgent ? t('stalenessAskingAgentAction') : t('stalenessAskAgentAction')}
-              </button>
-            </div>
-          </div>
-        </div>
+          ) : (
+            <VersionDiffView
+              baseVersion={activeChange.version}
+              targetVersion={activeChange.currentVersion}
+              beforeContent={basisVersionQuery.data?.content}
+              afterContent={latestVersionQuery.data?.content}
+              isLoading={diffLoading}
+              errorMessage={diffError}
+              t={t}
+              onRetry={handleRetryDiff}
+            />
+          )}
+        </Dialog>
       ) : null}
     </>
   )
