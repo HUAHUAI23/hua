@@ -16,6 +16,8 @@ export type ReconciliationFindingCode =
   | 'order_grant_missing'
   | 'order_grant_status_mismatch'
   | 'order_grant_unexpected'
+  | 'grant_account_mismatch'
+  | 'grant_duplicate'
   | 'grant_amount_mismatch'
   | 'monthly_grant_missing'
   | 'monthly_grant_unexpected'

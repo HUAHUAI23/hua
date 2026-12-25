@@ -184,6 +184,7 @@ interface GrantTxRow extends Record<string, unknown> {
   ref_id: string
   month_index: number
   delta: string
+  occurred_at: Date | string
 }
 
 interface BalanceMismatchRow extends Record<string, unknown> {
@@ -244,15 +245,20 @@ interface Snapshot {
   readonly snapshotAt: Date
   readonly cutoff: Date
   readonly payments: Map<string, PaymentRow>
+  readonly locatorPaymentsByOrderId: Map<string, PaymentRow>
   readonly mismatchPaymentIds: Set<string>
   readonly membershipOrders: Map<string, OrderRow>
   readonly topUpOrders: Map<string, OrderRow>
+  readonly referenceMembershipOrders: Map<string, OrderRow>
+  readonly referenceTopUpOrders: Map<string, OrderRow>
   readonly periods: Map<string, PeriodRow>
   readonly addons: Map<string, AddonRow>
   readonly grantTransactions: GrantTxRow[]
   readonly accountsChecked: number
   readonly ledgerFindings: ReconciliationFinding[]
 }
+
+const grantTxColumns = sql`id, account_id, ref_kind, ref_id, month_index, delta::text, occurred_at`
 
 const paymentColumns = sql`id, trade_no, account_id, subject_type, subject_id, method_id, provider,
   amount_minor::text, currency, status, provider_trade_id, paid_amount_minor::text, expires_at, last_error_code`
@@ -547,11 +553,13 @@ export class DailyReconciliation {
         for (const period of periods) {
           snapshot.periods.set(period.id, period)
           const txs = await tx.execute<GrantTxRow>(sql`
-            SELECT id, account_id, ref_kind, ref_id, month_index, delta::text
+            SELECT ${grantTxColumns}
             FROM billing.billing_transactions
             WHERE type = 'grant' AND ref_kind = 'monthly' AND ref_id = ${period.id}`)
           for (const grantTx of txs) {
-            if (!snapshot.grantTransactions.some(item => item.id === grantTx.id)) {
+            const relevant = new Date(grantTx.occurred_at).getTime() <= snapshot.cutoff.getTime()
+              || isMonthlyGrantDueBy(period, grantTx.month_index, snapshot.cutoff)
+            if (relevant && !snapshot.grantTransactions.some(item => item.id === grantTx.id)) {
               snapshot.grantTransactions.push(grantTx)
             }
           }
@@ -564,7 +572,7 @@ export class DailyReconciliation {
           SELECT ${orderColumns} FROM billing.billing_top_ups WHERE id = ${fresh.subject_id}`)
         if (order) snapshot.topUpOrders.set(order.id, order)
         const txs = await tx.execute<GrantTxRow>(sql`
-          SELECT id, account_id, ref_kind, ref_id, month_index, delta::text
+          SELECT ${grantTxColumns}
           FROM billing.billing_transactions
           WHERE type = 'grant' AND ref_kind = 'top_up' AND ref_id = ${fresh.subject_id}`)
         for (const grantTx of txs) {
@@ -580,7 +588,7 @@ export class DailyReconciliation {
     const startIso = dayStart.toISOString()
     const endIso = dayEnd.toISOString()
     return this.db.transaction(async tx => {
-      const snapshotAt = now ?? await readClockTimestamp(tx)
+      const snapshotAt = now ?? await readSnapshotCeilingClock(tx)
       const cutoff = snapshotAt < dayEnd ? snapshotAt : dayEnd
       const cutoffIso = cutoff.toISOString()
 
@@ -676,53 +684,78 @@ export class DailyReconciliation {
         ${checkedMembershipOrderIds.length ? sql`OR order_id IN ${checkedMembershipOrderIds}` : sql``}`)
       for (const row of dueAddons) addons.set(row.id, row)
 
-      // Load grant transactions up to cutoff or linked to checked top-ups and periods.
+      // Load grant transactions up to cutoff, plus post-cutoff settlements/catch-ups of checked orders and due months.
       const grantRefIds = [...topUpOrders.keys(), ...periods.keys()]
-      const grantTransactions = [...await tx.execute<GrantTxRow>(sql`
-        SELECT id, account_id, ref_kind, ref_id, month_index, delta::text
+      const rawGrantTransactions = await tx.execute<GrantTxRow>(sql`
+        SELECT ${grantTxColumns}
         FROM billing.billing_transactions
         WHERE type = 'grant' AND (occurred_at <= ${cutoffIso}
           ${grantRefIds.length ? sql`OR ref_id IN ${grantRefIds}` : sql``})
-        ORDER BY occurred_at, id`)]
+        ORDER BY occurred_at, id`)
+      const grantTransactions = [...rawGrantTransactions].filter(grantTx => {
+        if (new Date(grantTx.occurred_at).getTime() <= cutoff.getTime()) return true
+        if (grantTx.ref_kind === 'top_up') return topUpOrders.has(grantTx.ref_id)
+        if (grantTx.ref_kind === 'monthly') {
+          const period = periods.get(grantTx.ref_id)
+          return period !== undefined && isMonthlyGrantDueBy(period, grantTx.month_index, cutoff)
+        }
+        return false
+      })
 
-      // Load referenced orders/periods for orphan grant verification without cross-schema joins.
-      const uncachedOrderSourceIds = [
-        ...[...periods.values()].filter(row => row.source === 'order').map(row => row.source_id),
-        ...[...addons.values()].filter(row => row.source === 'order').map(row => row.source_id),
-      ].filter(id => !membershipOrders.has(id))
+      // Load historical orders/periods referenced only by grants without adding their old payments to provider checks.
+      const referenceMembershipOrders = new Map<string, OrderRow>()
+      const uncachedOrderSourceIds = [...new Set([
+        ...[...periods.values()].flatMap(row => row.source === 'order' ? [row.source_id] : row.order_id ? [row.order_id] : []),
+        ...[...addons.values()].flatMap(row => row.source === 'order' ? [row.source_id] : row.order_id ? [row.order_id] : []),
+      ])].filter(id => !membershipOrders.has(id))
       if (uncachedOrderSourceIds.length) {
         const rows = await tx.execute<OrderRow>(sql`
           SELECT ${orderColumns} FROM growth.membership_orders WHERE id IN ${uncachedOrderSourceIds}`)
-        for (const row of rows) membershipOrders.set(row.id, row)
+        for (const row of rows) referenceMembershipOrders.set(row.id, row)
       }
 
-      const uncachedTopUpGrantIds = grantTransactions
-        .filter(row => row.ref_kind === 'top_up' && !topUpOrders.has(row.ref_id))
-        .map(row => row.ref_id)
+      const referenceTopUpOrders = new Map<string, OrderRow>()
+      const uncachedTopUpGrantIds = [...new Set(
+        grantTransactions
+          .filter(row => row.ref_kind === 'top_up' && !topUpOrders.has(row.ref_id))
+          .map(row => row.ref_id),
+      )]
       if (uncachedTopUpGrantIds.length) {
         const rows = await tx.execute<OrderRow>(sql`
           SELECT ${orderColumns} FROM billing.billing_top_ups WHERE id IN ${uncachedTopUpGrantIds}`)
-        for (const row of rows) topUpOrders.set(row.id, row)
+        for (const row of rows) referenceTopUpOrders.set(row.id, row)
       }
 
-      const uncachedMonthlyPeriodIds = grantTransactions
-        .filter(row => row.ref_kind === 'monthly' && !periods.has(row.ref_id))
-        .map(row => row.ref_id)
+      const uncachedMonthlyPeriodIds = [...new Set(
+        grantTransactions
+          .filter(row => row.ref_kind === 'monthly' && !periods.has(row.ref_id))
+          .map(row => row.ref_id),
+      )]
       if (uncachedMonthlyPeriodIds.length) {
         const rows = await tx.execute<PeriodRow>(sql`
           SELECT ${periodColumns} FROM growth.membership_periods WHERE id IN ${uncachedMonthlyPeriodIds}`)
         for (const row of rows) periods.set(row.id, row)
+        const extraPeriodOrderIds = rows
+          .flatMap(row => row.source === 'order' ? [row.source_id] : row.order_id ? [row.order_id] : [])
+          .filter(id => !membershipOrders.has(id) && !referenceMembershipOrders.has(id))
+        if (extraPeriodOrderIds.length) {
+          const orderRows = await tx.execute<OrderRow>(sql`
+            SELECT ${orderColumns} FROM growth.membership_orders WHERE id IN ${extraPeriodOrderIds}`)
+          for (const row of orderRows) referenceMembershipOrders.set(row.id, row)
+        }
       }
 
-      // 4. Ensure payments exist in snapshot for any loaded order so grant locators include `trade_no` and `missing_payment` stays accurate.
-      const newlyLoadedOrderIds = [
-        ...[...membershipOrders.keys()],
-        ...[...topUpOrders.keys()],
-      ].filter(orderId => ![...payments.values()].some(payment => payment.subject_id === orderId))
-      if (newlyLoadedOrderIds.length) {
+      // 4. Load historical payments strictly as grant finding locators (`trade_no`, `payment_id`), not provider query targets.
+      const locatorPaymentsByOrderId = new Map<string, PaymentRow>()
+      for (const payment of payments.values()) locatorPaymentsByOrderId.set(payment.subject_id, payment)
+      const referenceOrderIds = [
+        ...[...referenceMembershipOrders.keys()],
+        ...[...referenceTopUpOrders.keys()],
+      ].filter(orderId => !locatorPaymentsByOrderId.has(orderId))
+      if (referenceOrderIds.length) {
         const extraPayments = await tx.execute<PaymentRow>(sql`
-          SELECT ${paymentColumns} FROM payments.payments WHERE subject_id IN ${newlyLoadedOrderIds}`)
-        for (const row of extraPayments) payments.set(row.id, row)
+          SELECT ${paymentColumns} FROM payments.payments WHERE subject_id IN ${referenceOrderIds}`)
+        for (const row of extraPayments) locatorPaymentsByOrderId.set(row.subject_id, row)
       }
 
       // 5. Same-schema `billing` account ledger verification.
@@ -732,9 +765,12 @@ export class DailyReconciliation {
         snapshotAt,
         cutoff,
         payments,
+        locatorPaymentsByOrderId,
         mismatchPaymentIds,
         membershipOrders,
         topUpOrders,
+        referenceMembershipOrders,
+        referenceTopUpOrders,
         periods,
         addons,
         grantTransactions,
@@ -1151,34 +1187,69 @@ function paymentMatchesOrderStatus(paymentStatus: string, orderStatus: Order['st
   return false
 }
 
+function appendMultiMap<K, V>(map: Map<K, V[]>, key: K, value: V): void {
+  const bucket = map.get(key)
+  if (bucket) bucket.push(value)
+  else map.set(key, [value])
+}
+
+/**
+ * Rounds PostgreSQL `clock_timestamp()` up to the millisecond ceiling so JS `Date` millisecond
+ * precision never drops sub-millisecond rows already committed before the repeatable-read snapshot.
+ */
+async function readSnapshotCeilingClock(db: Reader): Promise<Date> {
+  const [row] = await db.execute<{ now: Date | string }>(sql`
+    SELECT date_trunc('milliseconds', clock_timestamp() + interval '999 microseconds') AS now`)
+  if (!row) throw new Error('Failed to read database clock_timestamp()')
+  const parsed = row.now instanceof Date ? new Date(row.now.getTime()) : new Date(row.now)
+  if (Number.isNaN(parsed.getTime())) throw new Error('Invalid database timestamp')
+  return parsed
+}
+
+function isMonthlyGrantDueBy(period: PeriodRow, monthIndex: number, cutoff: Date): boolean {
+  const parsed = plan.safeParse(period.snapshot)
+  if (!parsed.success || parsed.data.kind !== 'membership') return false
+  if (BigInt(parsed.data.quotas.monthly_credits) <= 0n) return false
+  const dueAt = periodGrantAt(new Date(period.starts_at), parsed.data.period_months, monthIndex)
+  const endsAt = new Date(period.ends_at)
+  return dueAt !== null && dueAt.getTime() < endsAt.getTime() && dueAt.getTime() <= cutoff.getTime()
+}
+
 function checkGrants(snapshot: Snapshot): ReconciliationFinding[] {
   const findings: ReconciliationFinding[] = []
-  const paymentByOrderId = new Map<string, PaymentRow>()
+  const paymentByOrderId = new Map<string, PaymentRow>(snapshot.locatorPaymentsByOrderId)
   for (const payment of snapshot.payments.values()) paymentByOrderId.set(payment.subject_id, payment)
 
-  const periodByOrderId = new Map<string, PeriodRow>()
+  const findMembershipOrder = (orderId: string) =>
+    snapshot.membershipOrders.get(orderId) ?? snapshot.referenceMembershipOrders.get(orderId)
+  const findTopUpOrder = (orderId: string) =>
+    snapshot.topUpOrders.get(orderId) ?? snapshot.referenceTopUpOrders.get(orderId)
+
+  const periodsByOrderId = new Map<string, PeriodRow[]>()
   for (const period of snapshot.periods.values()) {
-    if (period.source === 'order') periodByOrderId.set(period.source_id, period)
+    const orderRef = period.source === 'order' ? period.source_id : period.order_id
+    if (orderRef) appendMultiMap(periodsByOrderId, orderRef, period)
   }
 
-  const addonByOrderId = new Map<string, AddonRow>()
+  const addonsByOrderId = new Map<string, AddonRow[]>()
   for (const addon of snapshot.addons.values()) {
-    if (addon.source === 'order') addonByOrderId.set(addon.source_id, addon)
+    const orderRef = addon.source === 'order' ? addon.source_id : addon.order_id
+    if (orderRef) appendMultiMap(addonsByOrderId, orderRef, addon)
   }
 
-  const topUpGrantsByOrderId = new Map<string, GrantTxRow>()
-  const monthlyGrantsByKey = new Map<string, GrantTxRow>()
+  const topUpGrantsByOrderId = new Map<string, GrantTxRow[]>()
+  const monthlyGrantsByKey = new Map<string, GrantTxRow[]>()
   for (const tx of snapshot.grantTransactions) {
-    if (tx.ref_kind === 'top_up') topUpGrantsByOrderId.set(tx.ref_id, tx)
-    else if (tx.ref_kind === 'monthly') monthlyGrantsByKey.set(`${tx.ref_id}:${tx.month_index}`, tx)
+    if (tx.ref_kind === 'top_up') appendMultiMap(topUpGrantsByOrderId, tx.ref_id, tx)
+    else if (tx.ref_kind === 'monthly') appendMultiMap(monthlyGrantsByKey, `${tx.ref_id}:${tx.month_index}`, tx)
   }
 
-  const allOrders: { order: OrderRow; subject: PaymentSubject }[] = [
-    ...[...snapshot.membershipOrders.values()].map(order => ({ order, subject: 'membership_order' as const })),
-    ...[...snapshot.topUpOrders.values()].map(order => ({ order, subject: 'credit_top_up' as const })),
+  // 1. Verify order grant_status and ensure every paid order granted its rightful owner.
+  const checkedOrders = [
+    ...snapshot.membershipOrders.values(),
+    ...snapshot.topUpOrders.values(),
   ]
-
-  for (const { order } of allOrders) {
+  for (const order of checkedOrders) {
     const payment = paymentByOrderId.get(order.id)
     const locator = {
       ...(payment !== undefined && { trade_no: payment.trade_no, payment_id: payment.id }),
@@ -1207,50 +1278,101 @@ function checkGrants(snapshot: Snapshot): ReconciliationFinding[] {
         })
         continue
       }
-      checkPaidOrderGrant(findings, locator, order, parsedPlan.data, {
-        periodByOrderId,
-        addonByOrderId,
+      checkPaidOrderGrantPresence(findings, locator, order, parsedPlan.data, {
+        periodsByOrderId,
+        addonsByOrderId,
         topUpGrantsByOrderId,
       })
-    } else {
-      if (order.grant_status !== 'pending') {
+    } else if (order.grant_status !== 'pending') {
+      findings.push({
+        category: 'grant',
+        code: 'order_grant_status_mismatch',
+        ...locator,
+        expected: 'pending',
+        actual: order.grant_status,
+      })
+    }
+  }
+
+  // 2. Verify each membership period row and all due monthly grants up to report cutoff.
+  const seenOwnerPeriods = new Map<string, number>()
+  for (const period of snapshot.periods.values()) {
+    const orderRef = period.source === 'order' ? period.source_id : period.order_id
+    const payment = orderRef ? paymentByOrderId.get(orderRef) : undefined
+    const locator = {
+      ...(payment !== undefined && { trade_no: payment.trade_no, payment_id: payment.id }),
+      ...(orderRef !== null && { order_id: orderRef }),
+      account_id: period.account_id,
+      period_id: period.id,
+    }
+    if (orderRef !== null) {
+      const order = findMembershipOrder(orderRef)
+      if (!order) {
         findings.push({
           category: 'grant',
-          code: 'order_grant_status_mismatch',
+          code: 'orphan_grant',
           ...locator,
-          expected: 'pending',
-          actual: order.grant_status,
+          order_id: orderRef,
+          expected: 'paid_order',
+          actual: 'missing_order',
         })
-      }
-      if (periodByOrderId.has(order.id) || addonByOrderId.has(order.id) || topUpGrantsByOrderId.has(order.id)) {
+      } else if (order.status !== 'paid') {
         findings.push({
           category: 'grant',
           code: 'order_grant_unexpected',
           ...locator,
+          order_id: order.id,
           expected: 'none',
           actual: order.status,
         })
+      } else {
+        const orderPlan = plan.safeParse(order.snapshot)
+        if (orderPlan.success && orderPlan.data.kind !== 'membership') {
+          findings.push({
+            category: 'grant',
+            code: 'order_grant_unexpected',
+            ...locator,
+            order_id: order.id,
+            expected: orderPlan.data.kind,
+            actual: 'membership_period',
+          })
+        } else if (period.account_id !== order.account_id) {
+          findings.push({
+            category: 'grant',
+            code: 'grant_account_mismatch',
+            ...locator,
+            order_id: order.id,
+            expected: order.account_id,
+            actual: period.account_id,
+          })
+        } else {
+          const seen = (seenOwnerPeriods.get(order.id) ?? 0) + 1
+          seenOwnerPeriods.set(order.id, seen)
+          const ownerPeriods = (periodsByOrderId.get(order.id) ?? []).filter(row => row.account_id === order.account_id)
+          if (seen > 1) {
+            findings.push({
+              category: 'grant',
+              code: 'grant_duplicate',
+              ...locator,
+              order_id: order.id,
+              expected: '1',
+              actual: String(ownerPeriods.length),
+            })
+          } else if (orderPlan.success) {
+            const grantedPlan = plan.safeParse(period.snapshot)
+            if (!grantedPlan.success || JSON.stringify(grantedPlan.data) !== JSON.stringify(orderPlan.data)) {
+              findings.push({
+                category: 'grant',
+                code: 'grant_amount_mismatch',
+                ...locator,
+                order_id: order.id,
+                expected: orderPlan.data.price_minor,
+                actual: 'snapshot_mismatch',
+              })
+            }
+          }
+        }
       }
-    }
-  }
-
-  for (const period of snapshot.periods.values()) {
-    const payment = period.order_id ? paymentByOrderId.get(period.order_id) : undefined
-    const locator = {
-      ...(payment !== undefined && { trade_no: payment.trade_no, payment_id: payment.id }),
-      ...(period.order_id !== null && { order_id: period.order_id }),
-      account_id: period.account_id,
-      period_id: period.id,
-    }
-    if (period.source === 'order' && !snapshot.membershipOrders.has(period.source_id)) {
-      findings.push({
-        category: 'grant',
-        code: 'orphan_grant',
-        ...locator,
-        order_id: period.source_id,
-        expected: 'paid_order',
-        actual: 'missing_order',
-      })
     }
 
     const parsed = plan.safeParse(period.snapshot)
@@ -1268,11 +1390,13 @@ function checkGrants(snapshot: Snapshot): ReconciliationFinding[] {
     const monthlyCredits = parsed.data.quotas.monthly_credits
     if (BigInt(monthlyCredits) <= 0n) continue
     const startsAt = new Date(period.starts_at)
+    const endsAt = new Date(period.ends_at)
     for (let month = 1; month <= parsed.data.period_months; month++) {
       const dueAt = periodGrantAt(startsAt, parsed.data.period_months, month)
-      if (!dueAt || dueAt.getTime() > snapshot.cutoff.getTime()) break
-      const grantTx = monthlyGrantsByKey.get(`${period.id}:${month}`)
-      if (!grantTx) {
+      if (!dueAt || dueAt.getTime() >= endsAt.getTime() || dueAt.getTime() > snapshot.cutoff.getTime()) break
+      const ownerGrants = (monthlyGrantsByKey.get(`${period.id}:${month}`) ?? [])
+        .filter(tx => tx.account_id === period.account_id)
+      if (!ownerGrants.length) {
         findings.push({
           category: 'grant',
           code: 'monthly_grant_missing',
@@ -1281,77 +1405,249 @@ function checkGrants(snapshot: Snapshot): ReconciliationFinding[] {
           expected: monthlyCredits,
           actual: 'missing',
         })
-      } else if (grantTx.account_id !== period.account_id || grantTx.delta !== monthlyCredits) {
+      }
+    }
+  }
+
+  // 3. Verify each space add-on row individually.
+  const seenOwnerAddons = new Map<string, number>()
+  for (const addon of snapshot.addons.values()) {
+    const orderRef = addon.source === 'order' ? addon.source_id : addon.order_id
+    const payment = orderRef ? paymentByOrderId.get(orderRef) : undefined
+    const locator = {
+      ...(payment !== undefined && { trade_no: payment.trade_no, payment_id: payment.id }),
+      ...(orderRef !== null && { order_id: orderRef }),
+      account_id: addon.account_id,
+      addon_id: addon.id,
+    }
+    if (orderRef !== null) {
+      const order = findMembershipOrder(orderRef)
+      if (!order) {
+        findings.push({
+          category: 'grant',
+          code: 'orphan_grant',
+          ...locator,
+          order_id: orderRef,
+          expected: 'paid_order',
+          actual: 'missing_order',
+        })
+        continue
+      }
+      if (order.status !== 'paid') {
+        findings.push({
+          category: 'grant',
+          code: 'order_grant_unexpected',
+          ...locator,
+          order_id: order.id,
+          expected: 'none',
+          actual: order.status,
+        })
+        continue
+      }
+      const orderPlan = plan.safeParse(order.snapshot)
+      if (orderPlan.success && orderPlan.data.kind !== 'space_addon') {
+        findings.push({
+          category: 'grant',
+          code: 'order_grant_unexpected',
+          ...locator,
+          order_id: order.id,
+          expected: orderPlan.data.kind,
+          actual: 'space_addon',
+        })
+        continue
+      }
+      if (addon.account_id !== order.account_id) {
+        findings.push({
+          category: 'grant',
+          code: 'grant_account_mismatch',
+          ...locator,
+          order_id: order.id,
+          expected: order.account_id,
+          actual: addon.account_id,
+        })
+        continue
+      }
+      const seen = (seenOwnerAddons.get(order.id) ?? 0) + 1
+      seenOwnerAddons.set(order.id, seen)
+      const ownerAddons = (addonsByOrderId.get(order.id) ?? []).filter(row => row.account_id === order.account_id)
+      if (seen > 1) {
+        findings.push({
+          category: 'grant',
+          code: 'grant_duplicate',
+          ...locator,
+          order_id: order.id,
+          expected: '1',
+          actual: String(ownerAddons.length),
+        })
+      } else if (orderPlan.success && orderPlan.data.kind === 'space_addon') {
+        const grantedAddon = plan.safeParse(addon.snapshot)
+        if (!grantedAddon.success || JSON.stringify(grantedAddon.data) !== JSON.stringify(orderPlan.data)) {
+          findings.push({
+            category: 'grant',
+            code: 'grant_amount_mismatch',
+            ...locator,
+            order_id: order.id,
+            expected: orderPlan.data.space_quota_bytes,
+            actual: 'snapshot_mismatch',
+          })
+        }
+      }
+    } else {
+      const grantedAddon = plan.safeParse(addon.snapshot)
+      if (!grantedAddon.success || grantedAddon.data.kind !== 'space_addon') {
         findings.push({
           category: 'grant',
           code: 'grant_amount_mismatch',
           ...locator,
-          transaction_id: grantTx.id,
-          month_index: month,
-          expected: monthlyCredits,
-          actual: grantTx.delta,
+          expected: 'valid_space_addon_snapshot',
+          actual: 'invalid_snapshot',
         })
       }
     }
   }
 
-  for (const addon of snapshot.addons.values()) {
-    if (addon.source === 'order' && !snapshot.membershipOrders.has(addon.source_id)) {
-      findings.push({
-        category: 'grant',
-        code: 'orphan_grant',
-        account_id: addon.account_id,
-        addon_id: addon.id,
-        order_id: addon.source_id,
-        expected: 'paid_order',
-        actual: 'missing_order',
-      })
-    }
-  }
-
+  // 4. Verify every top-up and monthly grant ledger transaction individually (ownership, amount, timing, count).
+  const seenOwnerTopUps = new Map<string, number>()
+  const seenOwnerMonthly = new Map<string, number>()
   for (const tx of snapshot.grantTransactions) {
     if (tx.ref_kind === 'top_up') {
-      if (!snapshot.topUpOrders.has(tx.ref_id)) {
+      const order = findTopUpOrder(tx.ref_id)
+      const payment = paymentByOrderId.get(tx.ref_id)
+      const locator = {
+        ...(payment !== undefined && { trade_no: payment.trade_no, payment_id: payment.id }),
+        order_id: tx.ref_id,
+        account_id: tx.account_id,
+        transaction_id: tx.id,
+      }
+      if (!order) {
         findings.push({
           category: 'grant',
           code: 'orphan_grant',
-          account_id: tx.account_id,
-          order_id: tx.ref_id,
-          transaction_id: tx.id,
+          ...locator,
           expected: 'paid_top_up',
           actual: tx.delta,
+        })
+        continue
+      }
+      if (order.status !== 'paid') {
+        findings.push({
+          category: 'grant',
+          code: 'order_grant_unexpected',
+          ...locator,
+          expected: 'none',
+          actual: order.status,
+        })
+        continue
+      }
+      if (tx.account_id !== order.account_id) {
+        findings.push({
+          category: 'grant',
+          code: 'grant_account_mismatch',
+          ...locator,
+          expected: order.account_id,
+          actual: tx.account_id,
+        })
+        continue
+      }
+      const seen = (seenOwnerTopUps.get(order.id) ?? 0) + 1
+      seenOwnerTopUps.set(order.id, seen)
+      const ownerTxs = (topUpGrantsByOrderId.get(order.id) ?? []).filter(row => row.account_id === order.account_id)
+      const parsedOrder = plan.safeParse(order.snapshot)
+      if (parsedOrder.success && parsedOrder.data.kind === 'credit_top_up' && tx.delta !== parsedOrder.data.credits) {
+        findings.push({
+          category: 'grant',
+          code: 'grant_amount_mismatch',
+          ...locator,
+          expected: parsedOrder.data.credits,
+          actual: tx.delta,
+        })
+      }
+      if (seen > 1) {
+        findings.push({
+          category: 'grant',
+          code: 'grant_duplicate',
+          ...locator,
+          expected: '1',
+          actual: String(ownerTxs.length),
         })
       }
       continue
     }
+
     if (tx.ref_kind === 'monthly') {
       const period = snapshot.periods.get(tx.ref_id)
+      const orderRef = period ? (period.source === 'order' ? period.source_id : period.order_id) : null
+      const payment = orderRef ? paymentByOrderId.get(orderRef) : undefined
+      const locator = {
+        ...(payment !== undefined && { trade_no: payment.trade_no, payment_id: payment.id }),
+        ...(orderRef !== null && { order_id: orderRef }),
+        account_id: tx.account_id,
+        period_id: tx.ref_id,
+        transaction_id: tx.id,
+        month_index: tx.month_index,
+      }
       if (!period) {
         findings.push({
           category: 'grant',
           code: 'orphan_grant',
-          account_id: tx.account_id,
-          period_id: tx.ref_id,
-          transaction_id: tx.id,
-          month_index: tx.month_index,
+          ...locator,
           expected: 'membership_period',
           actual: tx.delta,
         })
         continue
       }
+      if (tx.account_id !== period.account_id) {
+        findings.push({
+          category: 'grant',
+          code: 'grant_account_mismatch',
+          ...locator,
+          expected: period.account_id,
+          actual: tx.account_id,
+        })
+      }
       const parsed = plan.safeParse(period.snapshot)
       if (!parsed.success || parsed.data.kind !== 'membership') continue
+      const monthlyCredits = parsed.data.quotas.monthly_credits
       const dueAt = periodGrantAt(new Date(period.starts_at), parsed.data.period_months, tx.month_index)
-      if (!dueAt || BigInt(parsed.data.quotas.monthly_credits) <= 0n || dueAt.getTime() > snapshot.cutoff.getTime()) {
+      const endsAt = new Date(period.ends_at)
+      const occurredAt = new Date(tx.occurred_at)
+      if (
+        !dueAt
+        || dueAt.getTime() >= endsAt.getTime()
+        || BigInt(monthlyCredits) <= 0n
+        || dueAt.getTime() > snapshot.cutoff.getTime()
+        || occurredAt.getTime() < dueAt.getTime()
+      ) {
         findings.push({
           category: 'grant',
           code: 'monthly_grant_unexpected',
-          account_id: tx.account_id,
-          period_id: period.id,
-          transaction_id: tx.id,
-          month_index: tx.month_index,
+          ...locator,
           expected: 'not_due',
           actual: tx.delta,
+        })
+        continue
+      }
+      if (tx.account_id !== period.account_id) continue
+      const key = `${period.id}:${tx.month_index}`
+      const seen = (seenOwnerMonthly.get(key) ?? 0) + 1
+      seenOwnerMonthly.set(key, seen)
+      const ownerTxs = (monthlyGrantsByKey.get(key) ?? []).filter(row => row.account_id === period.account_id)
+      if (tx.delta !== monthlyCredits) {
+        findings.push({
+          category: 'grant',
+          code: 'grant_amount_mismatch',
+          ...locator,
+          expected: monthlyCredits,
+          actual: tx.delta,
+        })
+      }
+      if (seen > 1) {
+        findings.push({
+          category: 'grant',
+          code: 'grant_duplicate',
+          ...locator,
+          expected: '1',
+          actual: String(ownerTxs.length),
         })
       }
     }
@@ -1360,20 +1656,20 @@ function checkGrants(snapshot: Snapshot): ReconciliationFinding[] {
   return findings
 }
 
-function checkPaidOrderGrant(
+function checkPaidOrderGrantPresence(
   findings: ReconciliationFinding[],
   locator: { trade_no?: string; payment_id?: string; order_id: string; account_id: string },
   order: OrderRow,
   product: Plan,
   maps: {
-    periodByOrderId: ReadonlyMap<string, PeriodRow>
-    addonByOrderId: ReadonlyMap<string, AddonRow>
-    topUpGrantsByOrderId: ReadonlyMap<string, GrantTxRow>
+    periodsByOrderId: ReadonlyMap<string, readonly PeriodRow[]>
+    addonsByOrderId: ReadonlyMap<string, readonly AddonRow[]>
+    topUpGrantsByOrderId: ReadonlyMap<string, readonly GrantTxRow[]>
   },
 ): void {
   if (product.kind === 'membership') {
-    const period = maps.periodByOrderId.get(order.id)
-    if (!period) {
+    const ownerPeriods = (maps.periodsByOrderId.get(order.id) ?? []).filter(row => row.account_id === order.account_id)
+    if (!ownerPeriods.length) {
       findings.push({
         category: 'grant',
         code: 'order_grant_missing',
@@ -1381,29 +1677,13 @@ function checkPaidOrderGrant(
         expected: 'membership_period',
         actual: 'missing',
       })
-      return
-    }
-    const grantedPlan = plan.safeParse(period.snapshot)
-    if (
-      period.account_id !== order.account_id
-      || !grantedPlan.success
-      || JSON.stringify(grantedPlan.data) !== JSON.stringify(product)
-    ) {
-      findings.push({
-        category: 'grant',
-        code: 'grant_amount_mismatch',
-        ...locator,
-        period_id: period.id,
-        expected: product.price_minor,
-        actual: 'snapshot_mismatch',
-      })
     }
     return
   }
 
   if (product.kind === 'space_addon') {
-    const addon = maps.addonByOrderId.get(order.id)
-    if (!addon) {
+    const ownerAddons = (maps.addonsByOrderId.get(order.id) ?? []).filter(row => row.account_id === order.account_id)
+    if (!ownerAddons.length) {
       findings.push({
         category: 'grant',
         code: 'order_grant_missing',
@@ -1411,45 +1691,18 @@ function checkPaidOrderGrant(
         expected: 'space_addon',
         actual: 'missing',
       })
-      return
-    }
-    const grantedAddon = plan.safeParse(addon.snapshot)
-    if (
-      addon.account_id !== order.account_id
-      || !grantedAddon.success
-      || JSON.stringify(grantedAddon.data) !== JSON.stringify(product)
-    ) {
-      findings.push({
-        category: 'grant',
-        code: 'grant_amount_mismatch',
-        ...locator,
-        addon_id: addon.id,
-        expected: product.space_quota_bytes,
-        actual: 'snapshot_mismatch',
-      })
     }
     return
   }
 
-  const grantTx = maps.topUpGrantsByOrderId.get(order.id)
-  if (!grantTx) {
+  const ownerTxs = (maps.topUpGrantsByOrderId.get(order.id) ?? []).filter(row => row.account_id === order.account_id)
+  if (!ownerTxs.length) {
     findings.push({
       category: 'grant',
       code: 'order_grant_missing',
       ...locator,
       expected: product.credits,
       actual: 'missing',
-    })
-    return
-  }
-  if (grantTx.account_id !== order.account_id || grantTx.delta !== product.credits) {
-    findings.push({
-      category: 'grant',
-      code: 'grant_amount_mismatch',
-      ...locator,
-      transaction_id: grantTx.id,
-      expected: product.credits,
-      actual: grantTx.delta,
     })
   }
 }
