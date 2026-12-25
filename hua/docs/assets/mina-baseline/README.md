@@ -7,12 +7,15 @@
 - **采集方式**：仅启动 `@mina/web` 前端开发服务器（未启动后端 API 或 Yjs 协作服务），通过 Playwright 拦截 `/api/**` 与 WebSocket，使用 mina 自带的 test harness 与真实路由组件（如 `/account/ai-credentials`、`/script/:scriptId`、`/chat`、`/chat/presets`、`/projects/:projectId/story-assets`、`/agents/s/:sessionId`）渲染。
 - **画布说明**：使用 `apps/web/src/test-harnesses/canvas-runtime/index.html`（该 harness 内置将模拟 HTTP 快照写入本地 Y.Doc 的逻辑，无需启动协作服务端）；深色截图同步切换了 `.react-flow` 子树上的 `.dark`/`.light` 类，并禁用过渡动画避免抓到中间帧。
 - **数据安全**：全部账号、名称、密钥占位符与预览图均为本地模拟数据（合成 SVG 占位图），不包含任何真实密钥、账号或用户内容。
-- **规格**：1440 × 900 PNG，`deviceScaleFactor: 1`，共 35 个界面状态 × 浅/深色 = **70 张**；单张最大约 169 KB（均低于 300 KB）。
+- **规格**：1440 × 900 PNG，`deviceScaleFactor: 1`，共 36 个界面状态 × 浅/深色 = **72 张**；单张最大约 169 KB（均低于 300 KB）。
 - **已核查的局限**：
-  - `script-stage-*.png` 中左侧会话区未挂载真实流式消息（显示阶段步骤指引卡与底部输入框），右侧真实 Slate 稿件编辑器与顶栏阶段导航、步骤条、底栏 `StageActionBar` 均完整渲染。
+  - `script-stage-*.png` 中左侧会话区未挂载真实流式消息（显示阶段步骤指引卡与底部输入框；阶段 4 的单集正文为模拟 Markdown 稿），右侧真实 Slate 稿件编辑器与顶栏阶段导航、步骤条、底栏 `StageActionBar` 均完整渲染。
   - `script-revision-diff-*.png` 使用 `editor` harness 的 checkpoint 视图，左侧历史列表未 mock 完整接口，因此显示「历史加载失败，重试」，右侧核心左右对照 diff 区域完整渲染。
   - `controls-form-select-*.png` 使用 `settings-controls` harness，界面为中英混排的控件测试页，用于对照通用下拉（`SelectField`）、密码显隐输入框与进度条样式。
   - `chat-attachments-*.png` 与 `chat-generation-cards-*.png` 来自同一 Agent 会话页面，区别在于右侧参考片面板的滚动位置（分别突出分镜表/附件上下文与顶部参考片开关/审批卡片）。
+  - `chat-attachments-*.png` 与 `reference-panel-*.png` 是同一画面（参考片面板逐镜拆解视图），仅计时数字不同，不是两种界面状态。
+  - 节点选中态只采集了生图节点（`canvas-node-selected`）和生视频节点（`canvas-video-*`），没有文本、上传和分组节点的选中态。
+  - `script-checkpoint-confirm-*.png` 与 `script-revision-diff-*.png` 底栏的「Current output」「Historical output」按钮和下一步名称「Archetype」是 `editor` harness 的测试文案（`test-harnesses/editor/CheckpointHarness.tsx`），不是正式界面文案。
 
 ## 索引
 
@@ -21,7 +24,7 @@
 | 状态 | 浅色 / 深色文件 | 对应 mina 源文件 | 对应 hua 任务 |
 | --- | --- | --- | --- |
 | 各类节点默认状态（分组、上传、生图、生视频、文本、底部 Dock、缩放条） | `canvas-nodes-default-{light,dark}.png` | `features/workflow-canvas/components/WorkflowCanvas.tsx`、`components/nodes/*`、`components/dock/CanvasDock.tsx` | #795、#801 |
-| 节点悬停（左右单连接点显现） | `canvas-node-hover-{light,dark}.png` | `features/workflow-canvas/components/nodes/WorkflowNodeHandles.tsx` | #795 |
+| 连接点悬停：指针停在「清晨庭院」节点右边缘外侧的连接点热区，已连接（默认隐藏）的右侧圆点显现；未连接的左侧圆点默认即显示。只悬停节点主体不会让已连接的圆点出现 | `canvas-node-hover-{light,dark}.png` | `features/workflow-canvas/components/nodes/WorkflowNodeHandles.tsx`、`styles/react-flow-overrides.css` | #795 |
 | 节点选中与生图编辑器 | `canvas-node-selected-{light,dark}.png` | `features/workflow-canvas/components/nodes/MediaGenerationNode/ImageGenerationNode.tsx`、`composer/*` | #795 |
 | 连线拖拽过程（虚线预览与吸附） | `canvas-connecting-{light,dark}.png` | `features/workflow-canvas/components/edges/WorkflowFloatingConnectionLine.tsx`、`WorkflowConnectionLine.tsx` | #795 |
 | 拖线释放后插入节点菜单 | `canvas-add-menu-{light,dark}.png` | `features/workflow-canvas/components/CanvasAddMenu.tsx` | #795、#801 |
@@ -39,6 +42,7 @@
 | 工作台 · 阶段 1（梗概） | `script-stage-synopsis-{light,dark}.png` | `features/screenwriting/components/ScriptWorkbenchPage.tsx`、`StepRail.tsx`、`SessionPanel.tsx`、`DocumentPanel.tsx`、`StageActionBar.tsx` | #800 |
 | 工作台 · 阶段 2（故事圣经） | `script-stage-bible-{light,dark}.png` | `features/screenwriting/components/ScriptWorkbenchPage.tsx`、`DocumentPanel.tsx` | #800 |
 | 工作台 · 阶段 3（分集大纲） | `script-stage-episodes-{light,dark}.png` | `features/screenwriting/components/ScriptWorkbenchPage.tsx`、`EpisodeScopePicker.tsx` | #800 |
+| 工作台 · 阶段 4（分集剧本，第 1 集单集正文） | `script-stage-screenplay-{light,dark}.png` | `features/screenwriting/components/ScriptWorkbenchPage.tsx`、`DocumentPanel.tsx`、`EpisodeScopePicker.tsx`、`StageActionBar.tsx` | #800 |
 | 检查点确认栏（待确认态） | `script-checkpoint-confirm-{light,dark}.png` | `features/screenwriting/components/StageActionBar.tsx`、`ScriptCheckpointPanel.tsx`、`test-harnesses/editor/CheckpointHarness.tsx` | #800 |
 | 改稿 / 修改记录左右对照 Diff | `script-revision-diff-{light,dark}.png` | `features/screenwriting/components/ScriptHistoryReader.tsx`、`ScriptReviewDialog.tsx` | #800 |
 
@@ -54,7 +58,7 @@
 | 测试连接 · 成功 | `models-test-success-{light,dark}.png` | `features/account/components/ai-credentials-panel.tsx` | #797、#798 |
 | 测试连接 · 失败（401） | `models-test-failure-{light,dark}.png` | `features/account/components/ai-credentials-panel.tsx` | #797、#798 |
 | 编辑连接弹窗 | `models-edit-dialog-{light,dark}.png` | `features/account/components/ai-connection-dialog.tsx` | #797 |
-| 删除连接确认弹窗 | `models-delete-confirm-{light,dark}.png` | `features/account/components/ai-credentials-panel.tsx` | #798 |
+| 删除连接确认弹窗（被删的是该用途唯一可用的连接，「确认删除」为禁用态，不是普通删除确认的样式） | `models-delete-confirm-{light,dark}.png` | `features/account/components/ai-credentials-panel.tsx` | #798 |
 
 ### 素材、预设与通用表单控件（对应 #796 UX-FIX-2）
 
