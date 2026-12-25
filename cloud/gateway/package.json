@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "db:migrate": "bun src/db/migrate.ts",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build:callers": "tsc -b ../../hua/packages/provider-callers/provider-callers && bun scripts/build-callers.ts",
+    "typecheck": "bun run build:callers && tsc --noEmit -p tsconfig.json",
     "test": "bun test"
   },
   "dependencies": {

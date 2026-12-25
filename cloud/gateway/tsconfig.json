@@ -6,5 +6,5 @@
     "typeRoots": ["../api/node_modules/@types", "../../node_modules/@types"],
     "rootDir": ".."
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "local/**/*.ts"]
+  "include": ["src/**/*.ts", "test/**/*.ts", "local/**/*.ts", "scripts/**/*.ts"]
 }
