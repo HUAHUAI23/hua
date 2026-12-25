@@ -120,6 +120,7 @@ export const en = {
   errorInvalidBasis: 'Invalid upstream basis reference.',
   errorStorage: 'Document storage operation failed.',
   errorGeneric: 'Failed to complete document request.',
+  errorRender: 'This view failed to display. Saved documents are not affected.',
 } as const
 
 /** Locale key union for `@hua/ui-documents`. */
@@ -245,4 +246,5 @@ export const zh: Record<DocumentsLocaleKey, string> = {
   errorInvalidBasis: '上游依据引用无效。',
   errorStorage: '文档存储操作失败。',
   errorGeneric: '文档请求失败，请稍后重试。',
+  errorRender: '界面显示失败，已保存的文档不受影响。',
 }
