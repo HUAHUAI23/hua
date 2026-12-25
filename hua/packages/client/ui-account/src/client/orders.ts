@@ -1,7 +1,7 @@
 /** 界面侧的订单状态：每次下单意图的幂等键，以及各处共用的最新订单。 */
 import { uuidv7 } from '@hua/ids'
 import {
-  isOrderSettled, orderPhase,
+  isOrderRegression, orderPhase,
   type OrderCheckoutView, type OrderIntent, type OrderPage, type OrderQuery, type OrderView, type PaymentMethodId, type PlanView,
 } from '@hua/entitlement/types'
 
@@ -53,12 +53,12 @@ export class OrderDesk {
     this.notify()
   }
 
-  /** 合并较新的订单。已有最终结果的订单不会被迟到的旧响应改回。 */
+  /** 迟到的待付响应不能覆盖确认中或已结束的订单。 */
   merge(orders: readonly OrderView[]): void {
     const next = new Map(this.latest)
     for (const order of orders) {
       const known = next.get(order.orderId)
-      if (known && isOrderSettled(known) && !isOrderSettled(order)) continue
+      if (known && isOrderRegression(known, order)) continue
       next.set(order.orderId, order)
     }
     this.latest = next

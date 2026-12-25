@@ -103,15 +103,23 @@ describe('buying a plan', () => {
     expect(screen.getByRole('button', { name: 'Renew Pro · Monthly' })).toBeTruthy()
   })
 
-  it('shows a cancelled order as confirming until the provider answers', async () => {
+  it('keeps the code hidden when a pending page arrives during cancellation', async () => {
     const cloud = server()
     show(cloud.desk)
     click(en.showPlans)
     click('Renew Pro · Monthly')
     click(en.placeOrder)
     await screen.findByRole('img')
+    const pending = [...cloud.orders.values()]
+    const held = Promise.withResolvers<OrderPage>()
+    cloud.commands.orders.mockReturnValueOnce(held.promise)
+    const listing = cloud.desk.list({})
     click(en.cancelOrder)
     expect(await screen.findByText(en.orderConfirming)).toBeTruthy()
+    await act(async () => {
+      held.resolve({ items: pending, nextCursor: null })
+      await listing
+    })
     expect(screen.getByText(en.cancelConfirming)).toBeTruthy()
     expect(screen.queryByRole('img')).toBeNull()
     expect(screen.queryByRole('button', { name: en.cancelOrder })).toBeNull()

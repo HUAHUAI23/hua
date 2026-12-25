@@ -83,3 +83,14 @@ export function orderPhase(order: Pick<OrderView, 'status' | 'paymentStatus' | '
 export function isOrderSettled(order: Pick<OrderView, 'status' | 'paymentStatus' | 'grantStatus'>): boolean {
   return ['granted', 'failed', 'cancelled', 'closed'].includes(orderPhase(order))
 }
+
+/**
+ * 判断同一订单的迟到响应是否会撤销确认进度或最终结果。
+ * @param current - 已接收的订单。
+ * @param incoming - 新收到的订单。
+ * @returns 为 true 时保留原订单，不再展示待付码。
+ */
+export function isOrderRegression(current: OrderView, incoming: OrderView): boolean {
+  if (isOrderSettled(current)) return !isOrderSettled(incoming)
+  return orderPhase(current) === 'confirming' && orderPhase(incoming) === 'awaiting'
+}

@@ -270,6 +270,49 @@ describe('CloudEntitlements orders', () => {
     await stream.return?.()
   })
 
+  it.each(['cancelled', 'granted'] as const)('ignores a late pending poll and finds %s after waking past the deadline', async outcome => {
+    const env = await signedIn({ orderPollIntervalMs: 1_000, orderPollTailMs: 1_000 })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { orderId, expiresAt } = await env.service.order(createIntent(), signal)
+    await env.service.checkout(orderId, signal)
+    const pending = jsonResponse(env.server.orders.get(orderId))
+    const held = Promise.withResolvers<Response>()
+    env.server.hooks.before = op => op.name === 'getOrder' ? held.promise : undefined
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(env.server.count('getOrder')).toBe(2)
+    const cancelling = await env.service.order({ kind: 'cancel', idempotencyKey: uuidv7(), orderId }, signal)
+    env.server.hooks.before = () => undefined
+    held.resolve(pending)
+    await vi.advanceTimersByTimeAsync(0)
+    const stream = env.service.watchOrders(signal)[Symbol.asyncIterator]()
+    expect((await stream.next()).value).toEqual([cancelling])
+
+    env.clock.now = expiresAt + 1_001
+    if (outcome === 'granted') env.server.grant(orderId)
+    else env.server.confirmCancel(orderId)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(env.server.count('getOrder')).toBe(3)
+    expect((await stream.next()).value).toMatchObject([
+      outcome === 'granted' ? { status: 'paid', grantStatus: 'granted' } : { status: 'cancelled' },
+    ])
+    await stream.return?.()
+    expect(env.billing).toEqual(outcome === 'granted' ? [{ operation: 'order', reference: orderId, status: 'granted' }] : [])
+    expect(env.server.count('getEntitlements')).toBe(outcome === 'granted' ? 2 : 1)
+    expect(env.server.count('getBillingOverview')).toBe(outcome === 'granted' ? 2 : 1)
+  })
+
+  it('withholds a checkout code that arrives after cancellation', async () => {
+    const env = await signedIn({ orderPollIntervalMs: 60_000 })
+    const { orderId } = await env.service.order(createIntent(), signal)
+    const pending = jsonResponse(env.server.orders.get(orderId))
+    const held = Promise.withResolvers<Response>()
+    env.server.hooks.before = op => op.name === 'getOrder' ? held.promise : undefined
+    const checkout = env.service.checkout(orderId, signal)
+    const cancelling = await env.service.order({ kind: 'cancel', idempotencyKey: uuidv7(), orderId }, signal)
+    held.resolve(pending)
+    expect(await checkout).toEqual({ order: cancelling, qr: null })
+  })
+
   it('resumes unconfirmed orders found in the list and leaves the others alone', async () => {
     const env = await signedIn()
     // 上次运行时下的单：一单已付款待发放，一单待付，一单使用不认识的支付方式。

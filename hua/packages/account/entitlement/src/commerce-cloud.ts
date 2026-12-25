@@ -27,7 +27,7 @@ import {
 import type { OrderId } from '@hua/ids'
 import { sameAccount } from './cache.ts'
 import { readJsonSafe } from './read-json.ts'
-import { isOrderSettled, orderPhase } from './types.ts'
+import { isOrderRegression, isOrderSettled, orderPhase } from './types.ts'
 
 /** 交易读写所需的账号能力，未登录浏览价格走公开请求。 */
 export type CommerceAccount = CloudAccess & { requestPublic: NonNullable<CloudAccess['requestPublic']> }
@@ -204,8 +204,7 @@ export class CloudCommerce {
       this.track(scope, view, intent.expectedAmountMinor)
       if (view.amountMinor !== intent.expectedAmountMinor) throw priceChanged()
     }
-    this.note(scope, view)
-    return view
+    return this.note(scope, view)
   }
 
   /** 按订单号或状态查询本人订单。 */
@@ -222,7 +221,7 @@ export class CloudCommerce {
         if (error instanceof CloudHttpError && error.status === 404) return { items: [], nextCursor: null }
         throw error
       }
-      this.note(scope, view)
+      view = this.note(scope, view)
       const matches = parsed.status === undefined || view.status === parsed.status
       return { items: matches ? [view] : [], nextCursor: null }
     }
@@ -233,8 +232,8 @@ export class CloudCommerce {
       ...(parsed.status === undefined ? {} : { status: parsed.status }),
     }, active)
     const page = decode(() => parseOrderPageFromWire(response.body))
-    for (const view of page.items) this.note(scope, view)
-    return page
+    const items = page.items.map(view => this.note(scope, view))
+    return { ...page, items: parsed.status === undefined ? items : items.filter(view => view.status === parsed.status) }
   }
 
   /** 取最新待付单并复核金额与有效期；订单未结束时定时查原单直到发放或关闭。 */
@@ -248,8 +247,8 @@ export class CloudCommerce {
     if (result.order.orderId !== orderId) throw invalidResponse()
     const tracked = this.track(scope, result.order, result.order.amountMinor)
     if (tracked.amountMinor !== result.order.amountMinor) throw priceChanged()
-    this.follow(scope, result.order)
-    return result
+    const order = this.follow(scope, result.order)
+    return { order, qr: orderPhase(order) === 'awaiting' ? result.qr : null }
   }
 
   /** 按时间、模型、类型查询服务端流水。 */
@@ -339,18 +338,18 @@ export class CloudCommerce {
   }
 
   /** 跟踪订单并在它结束前定时查单。 */
-  private follow(scope: AccountScope, view: OrderView): void {
+  private follow(scope: AccountScope, view: OrderView): OrderView {
     const tracked = this.track(scope, view, view.amountMinor)
-    this.observe(scope, view)
-    if (isOrderSettled(view)) return
+    const current = this.observe(scope, view)
+    if (isOrderSettled(current)) return current
     tracked.stopped = false
     this.arm(scope, view.orderId, tracked, this.options.pollIntervalMs)
+    return current
   }
 
   /** 等待确认的订单接着查到有结果，包括重启后从列表读到的；其余只更新已有记录。 */
-  private note(scope: AccountScope, view: OrderView): void {
-    if (orderPhase(view) === 'confirming') this.follow(scope, view)
-    else this.observe(scope, view)
+  private note(scope: AccountScope, view: OrderView): OrderView {
+    return orderPhase(view) === 'confirming' ? this.follow(scope, view) : this.observe(scope, view)
   }
 
   private publish(): void {
@@ -358,9 +357,10 @@ export class CloudCommerce {
     for (const wake of this.watchers) wake()
   }
 
-  private observe(scope: AccountScope, view: OrderView): void {
+  private observe(scope: AccountScope, view: OrderView): OrderView {
     const tracked = scope.orders.get(view.orderId)
-    if (!tracked) return
+    if (!tracked) return view
+    if (isOrderRegression(tracked.view, view)) return tracked.view
     if (orderPhase(view) !== 'confirming') tracked.confirmingSince = null
     else tracked.confirmingSince ??= this.options.now()
     // 解码后的字段顺序固定，可以直接比较文本。
@@ -368,11 +368,13 @@ export class CloudCommerce {
       tracked.view = view
       if (this.scope === scope) this.publish()
     }
-    if (!isOrderSettled(view)) return
+    if (!isOrderSettled(view)) return view
     this.stop(tracked)
-    if (view.grantStatus !== 'granted' || tracked.granted) return
-    tracked.granted = true
-    this.options.onOrderGranted(view.orderId)
+    if (view.grantStatus === 'granted' && !tracked.granted) {
+      tracked.granted = true
+      this.options.onOrderGranted(view.orderId)
+    }
+    return view
   }
 
   /** 等待确认的时间越长查得越慢，约为已等待时间的十分之一。 */

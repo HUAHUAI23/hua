@@ -32,7 +32,7 @@ Host 只按当前环境的公钥表选择 Ed25519 公钥，验签后核对声明
 - 建单返回 202 时可能还没有二维码。此时用原键重发 `order` 才会让服务端继续取码，只重复 `checkout` 没有作用。
 - `checkout` 打开未结束的订单后每隔 `orderPollIntervalMs`（默认 3 秒）查原单，发放、关闭、明确拒绝、退出、卸载或超过订单有效期后 `orderPollTailMs`（默认 5 分钟）停止，遵守 `Retry-After`。
 - 取消只登记请求，订单先变为 `cancel_requested`。等待确认的订单（取消中，或已付款待发放）一直查到有结果，不受上述时限约束，间隔随等待时间增加到 `maxRetryBackoffMs`。重启后从 `orders` 列表读到这类订单时接着查。`orderPhase` 把订单、支付和发放状态归纳为界面使用的一个状态。
-- `watchOrders` 先返回本会话跟踪的订单，之后在任一订单变化时返回最新全部，换号或退出后为空。
+- `watchOrders` 先返回本会话跟踪的订单，之后在任一订单变化时返回最新全部，换号或退出后为空。Host 和界面用 `isOrderRegression` 拒绝迟到的待付响应，保留确认进度或最终结果。此时 `checkout` 不再返回付款码。
 - 本会话下单或扫码过的订单首次查到已发放时发 `hua/cloud/billing-changed`（`operation: 'order'`、`status: 'granted'`），权益与余额都重读，在途请求结束后再读一次。
 - 换号或退出后，迟到的响应报 `HUA_ACCOUNT_NOT_SIGNED_IN`，不交给调用方。非 2xx 响应转为 `CloudHttpError`，无法解码的响应报 `HUA_ACCOUNT_PROTOCOL_ERROR`，不附带响应内容。
 
