@@ -3771,6 +3771,9 @@ importers:
       '@hua/prompt-packs':
         specifier: workspace:~
         version: link:../../content/prompt-packs
+      '@hua/ui-kit':
+        specifier: workspace:~
+        version: link:../ui-kit
       '@hua/usage':
         specifier: workspace:~
         version: link:../../generation/usage
@@ -3787,6 +3790,9 @@ importers:
       '@deepseek-ai/dsh-client-locale':
         specifier: workspace:^
         version: link:../../../../packages/client/locale
+      '@deepseek-ai/dsh-client-ui-primitives':
+        specifier: workspace:^
+        version: link:../../../../packages/client/ui-primitives
       '@deepseek-ai/dsh-client-ui-renderer':
         specifier: workspace:^
         version: link:../../../../packages/client/ui-renderer
@@ -3890,6 +3896,9 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/model-catalog':
+        specifier: workspace:~
+        version: link:../../model-catalog/model-catalog
       '@hua/provider-callers':
         specifier: workspace:~
         version: link:../../provider-callers/provider-callers

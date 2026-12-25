@@ -33,6 +33,15 @@ BYOK 与 cloud 是互斥来源。一次选择只返回请求来源的候选，�
 
 设置页用 Remote 流 `followSources` 订阅来源：先收到四类能力的当前来源，之后按保存顺序收到每次变化。
 
+## 厂商与模型范围
+
+连接的 `vendor` 指向 `@hua/model-catalog` 登记的厂商。Remote `vendors()` 返回每个厂商各用途的官方地址、API 格式、获取密钥的页面和模型，设置页据此新建连接，不另存一份。
+
+- `models` 为空表示该厂商的全部模型，目录新增的模型自动可用。登记表不知道模型的厂商（`compatible`）必须至少列出一个模型。
+- `modelAliases` 按模型 key 记录中转站使用的模型名，只用于图片、视频和音频。提交时由 caller 换成该名称，任务和计价仍用模型 key。
+- 早先保存、没有 `vendor` 的连接按官方域名识别，其次按 API 格式识别。视图中的 `channel` 说明地址是官方还是中转站。
+- 更新时省略 `baseUrl` 会沿用已保存的地址。换到另一个来源地址必须同时提交新密钥。
+
 ## 只读云端连接
 
 Host 调用 `provideCloudConnections(ctx, { catalog, gatewayBaseUrl })`，为 `llm`、`image`、`video` 各注册一条无 `secretRef` 的 `hua-cloud` 连接。`catalog` 传 `@hua/entitlement` 的 `CatalogCache`，`gatewayBaseUrl` 传 `ctx.huaAccount.gatewayBaseUrl`。`audio` 暂无云端连接。
@@ -52,7 +61,7 @@ Host 调用 `provideCloudConnections(ctx, { catalog, gatewayBaseUrl })`，为 `l
 
 ## LLM 连接
 
-Host 提供 `piAiProviders` 和 `credentials` 且 LLM 来源选定为 BYOK 时，选择器将启用的 BYOK LLM 连接按 `hua-<连接 ID>` 注册到 `ctx.llm`。同一上游的多个账号各自保留独立路由。模型列表填写上游模型 ID，至少一项。密钥只传 `secretRef`，由 pi-ai 在每次请求时通过凭据服务解析。支持 HTTPS 和本机回环 HTTP，地址不能包含凭据、查询串或片段。
+Host 提供 `piAiProviders` 和 `credentials` 且 LLM 来源选定为 BYOK 时，选择器将启用的 BYOK LLM 连接按 `hua-<连接 ID>` 注册到 `ctx.llm`。同一上游的多个账号各自保留独立路由。模型列表填写上游模型 ID，留空时使用该厂商目录中的全部模型。密钥只传 `secretRef`，由 pi-ai 在每次请求时通过凭据服务解析。支持 HTTPS 和本机回环 HTTP，地址不能包含凭据、查询串或片段。
 
 | 协议 | `format` | 基地址示例 |
 | --- | --- | --- |
@@ -64,7 +73,17 @@ Host 提供 `piAiProviders` 和 `credentials` 且 LLM 来源选定为 BYOK 时�
 
 ## 手动测试
 
-`await ctx.connections.test(id)` 返回 `{ ok, latencyMs, message, status? }`，其中 `status` 为收到的 HTTP 状态码。测试只检查指定 BYOK 连接能否列出模型，支持上表协议和 `openai-images`。测试不创建任务，不影响轮询或熔断状态，也不验证单个模型是否有推理权限。
+`await ctx.connections.test(id)` 返回 `{ ok, outcome, latencyMs, message, status? }`，其中 `status` 为收到的 HTTP 状态码。测试只用 GET 请求读取模型列表，不生成内容，也不产生生成费用。图片和视频连接先读取 `<地址>/models`，没有时再读取域名根部的 `/v1/models`。测试不创建任务，不影响轮询或熔断状态，也不验证单个模型是否有推理权限。界面按 `outcome` 选择文案：
+
+| `outcome` | 含义 |
+| --- | --- |
+| `ok` | 返回了模型列表，地址和密钥可用 |
+| `unverified` | 图片或视频地址可以访问，但没有模型列表，密钥未检查 |
+| `skipped` | 模拟模式，或该 API 格式没有免费的检查方式，未发送请求 |
+| `auth`、`keychain` | 密钥被拒绝或缺失；无法读取系统钥匙串 |
+| `quota`、`rate_limited` | 余额或额度不足；请求过于频繁 |
+| `unreachable`、`endpoint` | 地址没有响应；响应不是模型服务 |
+| `unavailable`、`cancelled` | 上游服务出错；连接已更改或已删除 |
 
 只有 `HUA_MODEL_MODE=real` 才会读取钥匙串并发出 GET 请求。请求禁止重定向，模型列表最多读取 4 MiB。测试时限包括钥匙串读取和响应体读取。重复测试同一连接、修改或删除连接以及卸载插件都会取消之前的测试。诊断不回传密钥、地址、响应体或底层异常。
 

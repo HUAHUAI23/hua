@@ -141,3 +141,41 @@ it('refuses unsafe addresses before reading the credential or contacting an endp
   expect(resolve).not.toHaveBeenCalled()
   expect(network).not.toHaveBeenCalled()
 })
+
+it.each([
+  [402, '{}', 'quota'],
+  [429, '{"error":{"code":"insufficient_quota"}}', 'quota'],
+  [403, '{"error":{"message":"用户余额不足"}}', 'quota'],
+  [401, '{}', 'auth'],
+  [400, '{"error":{"details":[{"reason":"API_KEY_INVALID"}]}}', 'auth'],
+  [429, '{}', 'rate_limited'],
+  [503, '{}', 'unavailable'],
+  [404, '{}', 'endpoint'],
+] as const)('classifies HTTP %d with %s as %s without repeating the provider text', async (status, body, outcome) => {
+  const { service, record, network } = await host()
+  network.mockResolvedValue(new Response(body, { status }))
+  const result = await service.test(record.id)
+  expect(result).toMatchObject({ ok: false, outcome, status })
+  if (body !== '{}') expect(result.message).not.toContain(body)
+})
+
+it('reports an unanswered address, a locked keychain and simulated mode separately', async () => {
+  const { service, record, network, resolve } = await host()
+  network.mockRejectedValueOnce(new Error(secret))
+  expect((await service.test(record.id)).outcome).toBe('unreachable')
+  resolve.mockRejectedValueOnce(new Error(secret))
+  expect((await service.test(record.id)).outcome).toBe('keychain')
+  vi.stubEnv('HUA_MODEL_MODE', 'mock')
+  expect((await service.test(record.id)).outcome).toBe('skipped')
+})
+
+it('says a media relay without a model list was reached but its key was not checked', async () => {
+  const { service, record, network } = await host()
+  service.selector.replace({ ...record, kind: 'video', format: 'volcengine-ark', baseUrl: 'https://relay.example.test/api/v3' })
+  network.mockImplementation(async () => new Response('', { status: 404 }))
+  expect(await service.test(record.id)).toMatchObject({ ok: true, outcome: 'unverified' })
+  expect(network.mock.calls.map(([url]) => url)).toEqual([
+    'https://relay.example.test/api/v3/models', 'https://relay.example.test/v1/models',
+  ])
+  expect(network.mock.calls.every(([, init]) => init?.method === 'GET')).toBe(true)
+})

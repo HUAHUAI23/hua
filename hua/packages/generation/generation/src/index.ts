@@ -296,6 +296,8 @@ export interface ConnectionRoute {
   readonly submissionToken?: string
   readonly taskId?: import('@hua/ids').GenTaskId
   readonly baseUrl?: string
+  /** The upstream's own model names by model key, from the connection. */
+  readonly modelAliases?: Readonly<Record<string, string>>
   readonly connectionId: import('@hua/ids').ConnectionId
   readonly source: ConnectionSource
   readonly format: ApiFormat
@@ -567,6 +569,7 @@ export class HuaGenerationService implements GenerationService {
       ...(route.signal === undefined ? {} : { signal: route.signal }),
       ...(route.taskId === undefined ? {} : { taskId: route.taskId }),
       ...(route.baseUrl === undefined ? {} : { baseUrl: route.baseUrl }),
+      ...(route.modelAliases === undefined ? {} : { modelAliases: route.modelAliases }),
       ...(route.cloudAccountId === undefined ? {} : { cloudAccountId: route.cloudAccountId }),
       ...(route.cloudEnvironment === undefined ? {} : { cloudEnvironment: route.cloudEnvironment }),
     }

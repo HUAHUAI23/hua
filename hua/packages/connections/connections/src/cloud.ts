@@ -192,9 +192,9 @@ export class FakeConnectionsService implements ConnectionsService {
   async test(id: ConnectionId): Promise<ConnectionTestResult> {
     const record = this.selector.list().find(item => item.id === id)
     if (this.testHandler) return this.testHandler(record)
-    if (!record) return { ok: false, latencyMs: 0, message: 'Connection not found' }
-    if (record.source === 'cloud') return { ok: false, latencyMs: 0, message: 'Cloud connections do not use BYOK probes' }
-    return { ok: true, latencyMs: 1, message: 'ok', status: 200 }
+    if (!record) return { ok: false, outcome: 'cancelled', latencyMs: 0, message: 'Connection not found' }
+    if (record.source === 'cloud') return { ok: false, outcome: 'skipped', latencyMs: 0, message: 'Cloud connections do not use BYOK probes' }
+    return { ok: true, outcome: 'ok', latencyMs: 1, message: 'ok', status: 200 }
   }
 
   list(kind?: ConnectionKind): readonly ConnectionRecord[] {

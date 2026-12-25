@@ -2,6 +2,7 @@
 export type {
   ChatModelLimitDefaults,
   ChatModelPriceEntry,
+  ConnectionChannel,
   ConnectionHealth,
   ConnectionHealthUpdate,
   ConnectionInput,
@@ -9,7 +10,9 @@ export type {
   ConnectionRecord,
   ConnectionSettingsView,
   ConnectionSourceChangedEvent,
+  ConnectionTestOutcome,
   ConnectionTestResult,
+  ConnectionVendorView,
   LlmCurrency,
   LlmModelPriceInput,
   LlmModelPriceRates,
@@ -18,4 +21,6 @@ export type {
   LlmModelPricingErrorCode,
   ResolvedChatModelLimits,
   ResolvedChatModelRoute,
+  VendorModelView,
+  VendorOfferView,
 } from './index.ts'

@@ -149,14 +149,16 @@ export class GoogleVeoCaller implements ModelCaller {
     }
   }
 
-  #validName(name: string): boolean {
+  /** A connection that renames models may have used another name when the task was submitted. */
+  #validName(name: string, context: ProviderCallContext): boolean {
     const match = /^(?:models\/([\w.-]+)\/)?operations\/[\w-]+$/.exec(name)
-    return !!match && (!match[1] || match[1] === this.#model)
+    return !!match && (!match[1] || match[1] === this.#model || context.modelAliases !== undefined)
   }
 
   async start(task: ProviderTask, context: ProviderCallContext): Promise<ProviderStart> {
     this.#check(task, context)
-    const url = endpoint(context, `models/${this.#model}:predictLongRunning`)
+    const model = encodeURIComponent(context.modelAliases?.[this.key] ?? this.#model)
+    const url = endpoint(context, `models/${model}:predictLongRunning`)
     const parsed = parameters.safeParse(task.config.params)
     if (!parsed.success) throw new ProviderCallerError('Invalid Veo parameters', 'HUA_GEN_INVALID_CONFIG')
     const { prompt, durationSeconds, ...params } = parsed.data
@@ -165,7 +167,7 @@ export class GoogleVeoCaller implements ModelCaller {
       instances: [{ prompt, ...media }],
       parameters: { ...params, durationSeconds: String(durationSeconds) },
     }))
-    if (!this.#validName(data.name)) {
+    if (!this.#validName(data.name, context)) {
       throw new ProviderCallerError('Invalid Veo submission receipt', 'HUA_GEN_PROVIDER_RETRYABLE')
     }
     return { status: 'running', providerTaskId: data.name, ...delay }
@@ -174,7 +176,7 @@ export class GoogleVeoCaller implements ModelCaller {
   async poll(task: ProviderTask, context: ProviderCallContext): Promise<ProviderPoll> {
     this.#check(task, context)
     const { providerTaskId } = context
-    if (!providerTaskId || !this.#validName(providerTaskId)) {
+    if (!providerTaskId || !this.#validName(providerTaskId, context)) {
       throw new ProviderCallerError('Invalid Veo operation name', 'HUA_GEN_INVALID_CONFIG')
     }
     const { data, delay } = await request(context, endpoint(context, providerTaskId))
