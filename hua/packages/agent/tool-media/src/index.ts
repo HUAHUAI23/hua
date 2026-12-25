@@ -10,12 +10,25 @@ import { defineHuaTool, huaToolText } from '@hua/agent-kit'
 import type {} from '@hua/canvas'
 import { MediaObjectIdSchema } from '@hua/contracts'
 import { MediaError, type MediaObject } from '@hua/media-store'
+import {
+  createCanvasExportMediaTool,
+  type CanvasExportMediaResult,
+  type CanvasMediaExportManifest,
+  type ExportedCanvasMediaItem,
+} from './export.ts'
 import { createCanvasImportMediaTool, type CanvasImportMediaResult, type ImportedCanvasMediaNode } from './import.ts'
 import type { MediaTransferProgress } from './job.ts'
 import { CanvasMediaToolError } from './sandbox.ts'
 
-export { createCanvasImportMediaTool, CanvasMediaToolError }
-export type { CanvasImportMediaResult, ImportedCanvasMediaNode, MediaTransferProgress }
+export { createCanvasExportMediaTool, createCanvasImportMediaTool, CanvasMediaToolError }
+export type {
+  CanvasExportMediaResult,
+  CanvasImportMediaResult,
+  CanvasMediaExportManifest,
+  ExportedCanvasMediaItem,
+  ImportedCanvasMediaNode,
+  MediaTransferProgress,
+}
 
 export const name = 'hua-tool-media'
 export const inject = ['huaTools', 'mediaStore', 'mediaDerive', 'attachments', 'llm']
@@ -228,6 +241,11 @@ export function apply(ctx: Context, config: Config = Config({})): void {
       mediaStore: scope.mediaStore,
       canvas: scope.canvas,
     }, config, logger)
+    const exportTool = createCanvasExportMediaTool(scope, {
+      mediaStore: scope.mediaStore,
+      canvas: scope.canvas,
+    }, config, logger)
     scope.effect(() => scope.huaTools.register(importTool), 'canvas_import_media')
+    scope.effect(() => scope.huaTools.register(exportTool), 'canvas_export_media')
   })
 }

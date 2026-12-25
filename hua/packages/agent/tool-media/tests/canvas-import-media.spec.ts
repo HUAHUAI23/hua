@@ -245,10 +245,12 @@ it('imports workspace image, video and audio files as Agent upload nodes, connec
     agent,
     callId: ToolCallId('connect-ref-video'),
     arguments: {
-      source: videoUploadNode.nodeId,
-      target: videoTarget,
-      kind: 'media',
-      targetSlot: videoUploadNode.recommendedVideoSlot,
+      edges: [{
+        kind: 'media',
+        source: videoUploadNode.nodeId,
+        target: videoTarget,
+        targetSlot: videoUploadNode.recommendedVideoSlot,
+      }],
     },
     signal: new AbortController().signal,
   })

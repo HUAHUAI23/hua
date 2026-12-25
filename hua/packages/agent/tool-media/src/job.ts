@@ -5,6 +5,7 @@ import { ReadableStream } from 'node:stream/web'
 import type { Context } from '@deepseek-ai/cordis'
 import { JobError, type JobId, type JobOutcome } from '@deepseek-ai/dsh-jobs'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
+import { CanvasMediaToolError, type VerifiedImportSource } from './sandbox.ts'
 
 declare module '@deepseek-ai/dsh-jobs' {
   interface JobKindMap {
@@ -12,6 +13,9 @@ declare module '@deepseek-ai/dsh-jobs' {
     'hua-media-export': 'hua-media-export'
   }
 }
+
+/** Node 定时器允许的最大毫秒数，用作不设上限的等待。 */
+const MAX_TIMER_MS = 2_147_483_647
 
 /** 单次导入或导出调用在流式读写过程中的实时进度快照。 */
 export interface MediaTransferProgress {
@@ -36,7 +40,7 @@ export interface MediaTransferTaskContext {
   /** 注册到 `ctx.jobs` 时分配的作业 ID。 */
   readonly jobId?: JobId
   /** 上报最新流式进度。 */
-  report(progress: MediaTransferProgress): void
+  readonly report: (progress: MediaTransferProgress) => void
 }
 
 /**
@@ -77,23 +81,18 @@ export async function runMediaTransferJob<T>(
   const signal = AbortSignal.any([exec.signal, jobAbort.signal])
   const jobs = ctx.get('jobs')
   const owner = exec.agent?.session.id
+  const runDetached = () => runTask({
+    signal,
+    report(progress) {
+      if (!signal.aborted) onProgress?.(progress)
+    },
+  })
+  if (!jobs || !owner) return runDetached()
 
-  if (!jobs || !owner) {
-    let lastLine = ''
-    return runTask({
-      signal,
-      report(progress) {
-        if (signal.aborted) return
-        const line = formatMediaTransferProgress(progress)
-        if (line !== lastLine) lastLine = line
-        onProgress?.(progress)
-      },
-    })
-  }
-
-  let executionPromise: Promise<T> | undefined
-  let resolveOutcome: ((outcome: JobOutcome) => void) | undefined
-  let jobId: JobId | undefined
+  const outcome = Promise.withResolvers<JobOutcome>()
+  // 起始函数同步执行，因此 `jobs.start` 成功返回时传输已经开始。
+  const started: { task?: Promise<T> } = {}
+  let jobId: JobId
   try {
     jobId = jobs.start({
       kind,
@@ -102,9 +101,7 @@ export async function runMediaTransferJob<T>(
       toolCall: { callId: exec.callId, rootCallId: exec.rootCallId },
       run(handle) {
         let lastLine = ''
-        const { promise: done, resolve } = Promise.withResolvers<JobOutcome>()
-        resolveOutcome = resolve
-        executionPromise = runTask({
+        started.task = runTask({
           signal,
           jobId: handle.id,
           report(progress) {
@@ -119,135 +116,90 @@ export async function runMediaTransferJob<T>(
           },
         })
         return {
-          done,
+          done: outcome.promise,
           cancel(reason) {
-            if (!jobAbort.signal.aborted) {
-              jobAbort.abort(new DOMException(reason ?? 'Media transfer cancelled', 'AbortError'))
-            }
+            jobAbort.abort(new DOMException(reason ?? 'Media transfer cancelled', 'AbortError'))
           },
         }
       },
     })
   } catch (error) {
-    if (
-      !executionPromise
-      && error instanceof JobError
-      && (error.code === 'JOB_CONTROLLER_UNAVAILABLE' || error.code === 'JOB_LIMIT_REACHED')
-    ) {
-      return runTask({
-        signal,
-        report(progress) {
-          if (!signal.aborted) onProgress?.(progress)
-        },
-      })
+    // 作业注册表不可用或已满时仍可前台传输，只是不出现在作业列表中。
+    if (error instanceof JobError
+      && (error.code === 'JOB_CONTROLLER_UNAVAILABLE' || error.code === 'JOB_LIMIT_REACHED')) {
+      return runDetached()
     }
     throw error
   }
+  if (!started.task) throw new Error('Job registry returned without starting the media transfer')
 
-  if (!executionPromise) {
-    return runTask({
-      signal,
-      ...(jobId ? { jobId } : {}),
-      report(progress) {
-        if (!signal.aborted) onProgress?.(progress)
-      },
-    })
-  }
-
-  // 注册前台等待者（若实现支持 wait），使结算事件标记 awaited=true，避免后台控制器重复发送异步完成通知。
-  const waiter = jobId && typeof jobs.wait === 'function'
-    ? jobs.wait(jobId, 2_147_483_647, owner).catch(() => undefined)
-    : undefined
-
+  // 注册前台等待者，使结算事件标记为已等待，后台控制器不再重复发送完成通知。
+  const waiter = jobs.wait(jobId, MAX_TIMER_MS, owner)
   try {
-    const value = await executionPromise
-    signal.throwIfAborted()
-    resolveOutcome?.({ status: 'completed' })
-    await waiter
+    const value = await started.task
+    // 传输已提交后到达的取消不改变结果。
+    outcome.resolve({ status: 'completed' })
     return value
   } catch (error) {
     if (signal.aborted) {
-      resolveOutcome?.({ status: 'killed', detail: '已取消' })
+      outcome.resolve({ status: 'killed', detail: '已取消' })
     } else {
       const code = error instanceof Error && 'code' in error && typeof error.code === 'string'
         ? error.code
         : 'FAILED'
-      resolveOutcome?.({ status: 'failed', detail: code })
+      outcome.resolve({ status: 'failed', detail: code })
     }
-    await waiter
     throw error
+  } finally {
+    await waiter
   }
 }
 
 /**
  * 按固定分块大小流式读取已校验的本地文件，逐块响应 `AbortSignal` 并回调已读取字节增量。
- * @param canonicalPath - 已校验的规范文件路径。
+ * 打开后核对文件仍是预检过的同一文件，读取总量不得偏离预检大小，防止校验后被替换或改写。
+ * @param source - 已通过预检的文件路径、标识与大小。
  * @param chunkBytes - 单次读取的最大块字节数。
- * @param signal - 取消信号；触发时立即关闭文件句柄。
+ * @param signal - 取消信号，触发后停止读取并关闭文件句柄。
  * @param onChunk - 每次成功读取一块非空字节时的增量回调。
+ * @param onChanged - 文件与预检结果不符时，在流出错前回调。媒体库会把流错误统一成导入失败，调用方借此保留原因。
  * @returns Web `ReadableStream<Uint8Array>`，可直接传给 `mediaStore.importStream`。
  */
 export function openProgressReadStream(
-  canonicalPath: string,
+  source: Pick<VerifiedImportSource, 'canonicalPath' | 'dev' | 'ino' | 'bytes'>,
   chunkBytes: number,
   signal: AbortSignal,
   onChunk: (bytes: number) => void,
+  onChanged?: (error: CanvasMediaToolError) => void,
 ): ReadableStream<Uint8Array> {
-  let handlePromise: ReturnType<typeof open> | undefined
-  let closed = false
+  return ReadableStream.from(readVerified(source, chunkBytes, signal, onChunk, () => {
+    const error = new CanvasMediaToolError('HUA_MEDIA_FILE_CHANGED', '文件在导入过程中发生变化，请等写入完成后重试。')
+    onChanged?.(error)
+    return error
+  }))
+}
 
-  async function closeHandle(): Promise<void> {
-    if (closed) return
-    closed = true
-    const current = handlePromise
-    if (!current) return
-    try {
-      const handle = await current
-      await handle.close()
-    } catch {
-      // 关闭清理期间忽略底层句柄重复关闭错误。
-    }
+async function* readVerified(
+  source: Pick<VerifiedImportSource, 'canonicalPath' | 'dev' | 'ino' | 'bytes'>,
+  chunkBytes: number,
+  signal: AbortSignal,
+  onChunk: (bytes: number) => void,
+  changed: () => CanvasMediaToolError,
+): AsyncGenerator<Uint8Array> {
+  signal.throwIfAborted()
+  await using handle = await open(source.canonicalPath, 'r')
+  const info = await handle.stat({ bigint: true })
+  if (info.dev !== source.dev || info.ino !== source.ino) throw changed()
+  let total = 0
+  while (true) {
+    signal.throwIfAborted()
+    const { bytesRead, buffer } = await handle.read(Buffer.allocUnsafe(chunkBytes), 0, chunkBytes, null)
+    signal.throwIfAborted()
+    if (bytesRead === 0) break
+    total += bytesRead
+    if (total > source.bytes) throw changed()
+    onChunk(bytesRead)
+    yield new Uint8Array(buffer.buffer, buffer.byteOffset, bytesRead)
   }
-
-  const onAbort = () => {
-    void closeHandle()
-  }
-  signal.addEventListener('abort', onAbort, { once: true })
-
-  return new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      try {
-        signal.throwIfAborted()
-        handlePromise ??= open(canonicalPath, 'r')
-        const handle = await handlePromise
-        if (signal.aborted) {
-          await closeHandle()
-          signal.throwIfAborted()
-        }
-        const buffer = Buffer.allocUnsafe(chunkBytes)
-        const { bytesRead } = await handle.read(buffer, 0, chunkBytes, null)
-        if (signal.aborted) {
-          await closeHandle()
-          signal.throwIfAborted()
-        }
-        if (bytesRead <= 0) {
-          signal.removeEventListener('abort', onAbort)
-          await closeHandle()
-          controller.close()
-          return
-        }
-        const slice = new Uint8Array(buffer.buffer, buffer.byteOffset, bytesRead)
-        onChunk(bytesRead)
-        controller.enqueue(slice)
-      } catch (error) {
-        signal.removeEventListener('abort', onAbort)
-        await closeHandle()
-        controller.error(error)
-      }
-    },
-    async cancel() {
-      signal.removeEventListener('abort', onAbort)
-      await closeHandle()
-    },
-  })
+  if (total !== source.bytes) throw changed()
 }

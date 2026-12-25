@@ -2352,6 +2352,16 @@
       "reason": "hua/packages/client/ui-hello is a Hua workspace package"
     },
     {
+      "name": "@hua/ui-kit",
+      "sections": [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies"
+      ],
+      "reason": "hua/packages/client/ui-kit is a Hua workspace package"
+    },
+    {
       "name": "@hua/ui-layout",
       "sections": [
         "dependencies",
@@ -2432,8 +2442,8 @@
       "reason": "hua/packages/generation/usage is a Hua workspace package"
     }
   ],
-  "workspacePackageCount": 520,
-  "reachablePackageCount": 511,
+  "workspacePackageCount": 521,
+  "reachablePackageCount": 512,
   "removablePackageCount": 0,
   "retainedSuspiciousPackageCount": 81,
   "reachablePackages": [
@@ -2596,6 +2606,10 @@
     {
       "name": "@hua/ui-hello",
       "path": "hua/packages/client/ui-hello"
+    },
+    {
+      "name": "@hua/ui-kit",
+      "path": "hua/packages/client/ui-kit"
     },
     {
       "name": "@hua/ui-layout",

@@ -10,7 +10,7 @@
 
 `@hua/tool-canvas` 将画布读取与有限的草稿变更暴露给 Agent。每个工具以 `defineHuaTool` 声明模型 schema、side effect、输出和 presentationMeta，只调用 `ctx.canvas`。工具不生成 Node ID、不复制画布校验或布局逻辑，也不直接访问 Y.Doc、SQLite、Yjs 或界面状态。
 
-工具按单个动作拆分（规则见 [AGT-TOOLS](AGT-TOOLS.md)，#802）：`canvas_read`、`canvas_add_nodes`、`canvas_update_node`、`canvas_move_nodes`、`canvas_remove_nodes`、`canvas_connect`、`canvas_disconnect`、`canvas_group`、`canvas_ungroup`、`canvas_select_output`。用户操作与工具的完整对照表、不开放的操作及理由写在 `hua/packages/agent/tool-canvas/README.md`。
+工具按单个动作拆分（规则见 [AGT-TOOLS](AGT-TOOLS.md)，#802）：`canvas_read`、`canvas_add_nodes`、`canvas_update_node`、`canvas_move_nodes`、`canvas_remove_nodes`、`canvas_connect`、`canvas_disconnect`、`canvas_group`、`canvas_ungroup`、`canvas_select_output`。文件与画布互通的 `canvas_import_media`、`canvas_export_media` 由 `@hua/tool-media` 提供，约定见其 README。用户操作与工具的完整对照表、不开放的操作及理由写在 `hua/packages/agent/tool-canvas/README.md`。
 
 实现依赖 CNV-2 的 `read`、`apply`、`Origin`、原子校验和变化 fingerprint。Node、NodePatch、Edge、CanvasError 的权威类型来自 B0 contracts 与 `@hua/canvas`，本规格不另建平行 schema。
 

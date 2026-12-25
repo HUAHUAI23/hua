@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -129,6 +129,8 @@ it('streams progress lines to ctx.jobs and cancels cleanly when the job is kille
   const payload = Buffer.alloc(32 * 1024, 0x61)
   const sampleFile = join(workspace, 'big.bin')
   await writeFile(sampleFile, payload)
+  const { dev, ino } = await stat(sampleFile, { bigint: true })
+  const source = { canonicalPath: sampleFile, dev, ino, bytes: payload.byteLength }
 
   const exec = {
     callId: ToolCallId('call-progress'),
@@ -179,7 +181,7 @@ it('streams progress lines to ctx.jobs and cancels cleanly when the job is kille
     async ({ signal, jobId, report }) => {
       expect(jobId).toBeDefined()
       let transferred = 0
-      const stream = openProgressReadStream(sampleFile, 4096, signal, chunkBytes => {
+      const stream = openProgressReadStream(source, 4096, signal, chunkBytes => {
         transferred += chunkBytes
         report({
           phase: 'importing',
@@ -201,4 +203,43 @@ it('streams progress lines to ctx.jobs and cancels cleanly when the job is kille
 
   expect(observed.length).toBeGreaterThan(0)
   expect(ctx.jobs.list(agent.session.id)[0]?.status).toBe('killed')
+})
+
+it('fails the stream when the verified file is replaced or keeps growing', async () => {
+  const { ctx, agent, workspace } = await makeFixture()
+  const { signal } = new AbortController()
+  const sandbox = await resolveSessionSandbox(ctx, agent, 'read', signal)
+  const png = await sharp({ create: { width: 8, height: 8, channels: 3, background: 'green' } }).png().toBuffer()
+  const file = join(workspace, 'render.png')
+  const drain = async (source: Awaited<ReturnType<typeof verifyImportFile>>) => {
+    const reported = vi.fn()
+    const reader = openProgressReadStream(source, 4096, signal, () => {}, reported).getReader()
+    await expect((async () => { while (!(await reader.read()).done); })()).rejects.toMatchObject({ code: 'HUA_MEDIA_FILE_CHANGED' })
+    expect(reported).toHaveBeenCalledOnce()
+  }
+
+  await writeFile(file, png)
+  const growing = await verifyImportFile('render.png', sandbox, 1024 * 1024, signal)
+  await appendFile(file, 'more')
+  await drain(growing)
+
+  const replaced = await verifyImportFile('render.png', sandbox, 1024 * 1024, signal)
+  await writeFile(join(workspace, 'other.png'), png)
+  await rename(join(workspace, 'other.png'), file)
+  await drain(replaced)
+})
+
+it('keeps the result when cancellation arrives after the transfer committed', async () => {
+  const { ctx, agent } = await makeFixture()
+  onTestFinished(ctx.jobs.attachController('test-controller'))
+  const controller = new AbortController()
+  const exec = {
+    callId: ToolCallId('late-cancel'), rootCallId: ToolCallId('late-cancel'), name: 'canvas_export_media',
+    arguments: {}, agent, token: Symbol('token') as ToolExecution['token'], signal: controller.signal,
+  } satisfies ToolExecution
+  await expect(runMediaTransferJob(ctx, { kind: 'hua-media-export', label: '导出', exec }, async () => {
+    controller.abort()
+    return 'done'
+  })).resolves.toBe('done')
+  expect(ctx.jobs.list(agent.session.id)[0]?.status).toBe('completed')
 })

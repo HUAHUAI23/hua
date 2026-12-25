@@ -163,11 +163,11 @@ function mapImportError(error: unknown, logger: Pick<Logger, 'warn'>): CanvasMed
   return new CanvasMediaToolError('HUA_MEDIA_IMPORT_FAILED', '导入媒体失败，请确认文件可读且画布可用后重试。', { cause: error })
 }
 
-function formatNodeLine(node: ImportedCanvasMediaNode): string {
+function formatNodeLine(node: Omit<ImportedCanvasMediaNode, 'nodeId'> & { readonly nodeId: string }): string {
   const details: string[] = [node.mimeType]
   if (node.width !== undefined && node.height !== undefined) details.push(`${node.width}×${node.height}`)
   if (node.durationMs !== undefined) details.push(`${node.durationMs} ms`)
-  return `${node.nodeId} [local_upload/${node.kind}] ${node.title} -> mediaId ${node.mediaId} (${details.join(', ')})；可用 canvas_connect(kind: "media", targetSlot: "${node.recommendedVideoSlot}") 连到生视频节点`
+  return `${node.nodeId} [local_upload/${node.kind}] ${node.title} -> mediaId ${node.mediaId} (${details.join(', ')})；可用 canvas_connect 以 kind=media、targetSlot=${node.recommendedVideoSlot} 连到生视频节点`
 }
 
 /**
@@ -226,14 +226,12 @@ export function createCanvasImportMediaTool(
     },
     output: {
       schema: outputSchema,
-      render(_args, value) {
-        const result = value as unknown as CanvasImportMediaResult
+      render(_args, result) {
         const target = result.sectionNodeId ? `画布分区 ${result.sectionNodeId}（seq ${result.seq}）` : `画布（seq ${result.seq}）`
         const lines = result.nodes.map(formatNodeLine)
         return huaToolText(`已导入 ${result.nodes.length} 个媒体文件到${target}：\n${lines.join('\n')}`)
       },
-      presentationMeta(_args, value) {
-        const result = value as unknown as CanvasImportMediaResult
+      presentationMeta(_args, result) {
         return {
           schema: 'hua.canvas.media-imported.v1',
           version: 1,
@@ -258,17 +256,12 @@ export function createCanvasImportMediaTool(
         }
       },
     },
-    presentCall(rawArgs): GenericCallView | undefined {
-      if (!rawArgs || typeof rawArgs !== 'object' || !('files' in rawArgs) || !Array.isArray(rawArgs.files)) {
-        return undefined
-      }
-      const paths = rawArgs.files
-        .flatMap(entry => entry && typeof entry === 'object' && 'path' in entry && typeof entry.path === 'string' ? [entry.path] : [])
+    presentCall({ files }): GenericCallView {
       return {
         card: 'generic',
         kind: 'edit',
-        title: `导入 ${paths.length} 个媒体文件到画布`,
-        ...(paths.length > 0 ? { locations: paths.map(path => ({ path })) } : {}),
+        title: `导入 ${files.length} 个媒体文件到画布`,
+        locations: files.map(({ path }) => ({ path })),
       }
     },
     async execute(args, exec: ToolExecution) {
@@ -350,7 +343,8 @@ export function createCanvasImportMediaTool(
                 currentFile: item.fileName,
               })
 
-              const stream = openProgressReadStream(item.canonicalPath, config.ioChunkBytes, signal, delta => {
+              let changed: CanvasMediaToolError | undefined
+              const stream = openProgressReadStream(item, config.ioChunkBytes, signal, delta => {
                 currentFileBytes += delta
                 report({
                   phase: 'importing',
@@ -360,9 +354,10 @@ export function createCanvasImportMediaTool(
                   totalBytes,
                   currentFile: item.fileName,
                 })
-              })
+              }, error => { changed = error })
 
               const media = await services.mediaStore.importStream(stream, { purpose: 'upload', signal })
+                .catch((error: unknown) => { throw changed ?? error })
               signal.throwIfAborted()
               const { kind, recommendedVideoSlot } = classifyMediaKind(media.mime)
               const safeName = Array.from(item.fileName.trim()).slice(0, 500).join('')

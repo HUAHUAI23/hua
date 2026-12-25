@@ -2,6 +2,7 @@
 
 import type { BigIntStats } from 'node:fs'
 import { lstat, mkdir, open, realpath, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -44,6 +45,10 @@ export interface VerifiedImportSource {
   readonly fileName: string
   /** 预检时的文件字节大小。 */
   readonly bytes: number
+  /** 预检时的设备号，与 `ino` 一起标识文件。 */
+  readonly dev: bigint
+  /** 预检时的索引节点号。 */
+  readonly ino: bigint
   /** 预检识别出的媒体大类提示。 */
   readonly family: 'image' | 'video_or_audio' | 'audio'
 }
@@ -129,22 +134,10 @@ async function isAllowedPath(
 }
 
 async function resolveProtectedRoots(): Promise<string[]> {
-  const rawHome = process.env.HUA_HOME?.trim()
-  if (!rawHome) return []
-  const resolvedHome = resolve(rawHome)
-  let canonicalHome = resolvedHome
-  try {
-    canonicalHome = await realpath(resolvedHome)
-  } catch {
-    // HUA_HOME 尚未创建时保留词法绝对路径用于保护比较。
-  }
-  const roots = new Set<string>()
-  for (const base of [resolvedHome, canonicalHome]) {
-    roots.add(join(base, 'media'))
-    roots.add(join(base, 'media-derived'))
-    roots.add(join(base, 'tmp'))
-  }
-  return [...roots]
+  // 与媒体库解析数据目录的规则一致。
+  const home = resolve(process.env.HUA_HOME ?? join(homedir(), '.hua'))
+  const homes = await statBigIntIfPresent(home) ? [home, await realpath(home)] : [home]
+  return [...new Set(homes.flatMap(base => ['media', 'media-derived', 'tmp'].map(entry => join(base, entry))))]
 }
 
 /**
@@ -389,14 +382,15 @@ export async function verifyImportFile(
     throw new CanvasMediaToolError('HUA_MEDIA_SANDBOX_DENIED', '拒绝导入会话允许目录之外或媒体库内部的文件。')
   }
 
-  const fileStat = await stat(canonicalPath)
+  const fileStat = await stat(canonicalPath, { bigint: true })
+  const bytes = Number(fileStat.size)
   if (!fileStat.isFile()) {
     throw new CanvasMediaToolError('HUA_MEDIA_UNSUPPORTED_TYPE', '只能导入普通图片、视频或音频文件，不支持目录或特殊文件。')
   }
-  if (fileStat.size <= 0) {
+  if (bytes === 0) {
     throw new CanvasMediaToolError('HUA_MEDIA_UNSUPPORTED_TYPE', '媒体文件为空，请先确认脚本已完整写入文件。')
   }
-  if (fileStat.size > maxImportFileBytes) {
+  if (bytes > maxImportFileBytes) {
     throw new CanvasMediaToolError(
       'HUA_MEDIA_TOO_LARGE',
       `文件大小超出单次导入上限（最大 ${maxImportFileBytes} 字节），请压缩或裁剪后重试。`,
@@ -435,7 +429,9 @@ export async function verifyImportFile(
     requestedPath: rawPath.trim(),
     canonicalPath,
     fileName: basename(candidate),
-    bytes: fileStat.size,
+    bytes,
+    dev: fileStat.dev,
+    ino: fileStat.ino,
     family: detected.family,
   }
 }
