@@ -83,12 +83,12 @@ interface Entitlements {
 
 启动恢复身份、登录、重连、权益到期前、用户手动刷新与支付发放后刷新。云端调用结算或释放时合并刷新余额。每次读取与定时器唤醒都按当前时间计算状态，避免休眠期间错过到期。余额和容量使用十进制整数字符串，单位分别为最小额度单位和字节。余额刷新失败时单独标记过期，已登录用户可手动重试。视图时间为 Unix 毫秒，JWT 时间按秒解析。
 
-Host 以随客户端发布的多把公钥按 `kid` 选钥，只接受 Ed25519 签名，校验受保护头与声明的一致性、`sub`、`account_id`、`plan`、`features`、`quotas`、`iat`、`exp`、`grace_until`。每次从磁盘加载都重新验签，拒绝未来签发、倒序时间和超长有效期。未知密钥、验签失败或账号不符时丢弃该份数据，不覆盖已有可信副本。
+Host 以随客户端发布的多把公钥按 `kid` 选钥，只接受 Ed25519 签名，校验受保护头与声明的一致性、`sub`、`account_id`、`plan`、`features`、`quotas`、`iat`、`exp`、`grace_until`。每次从磁盘加载都重新验签，拒绝倒序时间和超长有效期。本机时钟可能偏慢，`now ≥ iat - 5 分钟` 的令牌按有效处理，容差不延长 `exp` 与 `grace_until`。更早则拒收并报 `HUA_ENTITLEMENT_CLOCK_SKEW`，提示用户校准系统时间，不删除本地缓存。接收新令牌与读取磁盘缓存使用同一判断。未知密钥、验签失败或账号不符时丢弃该份数据，不覆盖已有可信副本。
 
 | 条件 | 本地订阅功能 | 云端 AI |
 |---|---|---|
 | 无绑定或无可信缓存 | 免费能力，空值显示「待同步」 | 未登录或离线时不可用，已登录先请求刷新 |
-| `iat ≤ now < exp`，有效期 24 小时 | 按签名功能集启用 | 在线按服务端实时权益与额度裁决 |
+| `iat - 5 分钟 ≤ now < exp`，有效期 24 小时 | 按签名功能集启用 | 在线按服务端实时权益与额度裁决 |
 | `exp ≤ now < grace_until`，最多再延 7 天 | 暂时无法刷新时保留本地订阅能力，标明截止时间 | 离线禁用，宽限不授予云端额度 |
 | `now ≥ grace_until` 或明确撤销 | 回到免费能力，保留已有作品 | 重连重新核验，撤销须重新登录 |
 
@@ -185,6 +185,7 @@ HTTP 错误按 `code, retryable, details` 映射为结构化错误，界面按�
 | `HUA_ACCOUNT_NOT_SIGNED_IN`、`AUTH_REQUIRED`、会话撤销 | 提示登录。退出或换号中止本机传输，暂停旧账号任务，原账号重新登录后才允许查回。关闭窗口、退出和断网都不代表云端已取消 |
 | `HUA_ACCOUNT_KEYCHAIN_ERROR`、`HUA_GEN_CONNECTION_MISSING` | 修复钥匙串或原连接。地址、账号、环境或连接不符时停止请求，不试其他来源 |
 | `HUA_ACCOUNT_UNAVAILABLE`、`HUA_ENTITLEMENT_INVALID`（拟增） | 网络不可用显示缓存时间。验签或格式异常提示联网刷新或升级，缺少可信副本时关闭订阅功能。缓存写失败保留本次可信内存值并提示离线缓存不可用 |
+| `HUA_ENTITLEMENT_CLOCK_SKEW` | 本机时间比签发时间早超过 5 分钟。提示校准系统时间后刷新或重启应用 |
 | `NOT_ENTITLED`、`INSUFFICIENT_CREDITS`、`HUA_PRICING_CHANGED` | 分别引导刷新会员、查看流水和购买额度、重新确认报价。发放未完成查原单，不重复购买 |
 | `RATE_LIMITED`、`ADMISSION_UNAVAILABLE`、`NO_CHANNEL` | 显示暂不可用。只读查询遵守 Retry-After 和有上限的退避，可取消。明确拒绝的新调用由用户重试 |
 | `KEY_CONFLICT`、`STREAM_NOT_REPLAYABLE`、`OUTCOME_UNKNOWN` | 禁止自动换键。对话按键查账，媒体有 ID 时查原任务。异参冲突停止并提示核对，无法确定是否受理时显示「核账中」 |

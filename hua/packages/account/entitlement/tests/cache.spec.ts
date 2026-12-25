@@ -67,6 +67,33 @@ it('reopens the database offline and checks time and local permissions without e
   expect(fresh.getState()).toMatchObject({ state: 'invalid', plan: null, error: 'HUA_ENTITLEMENT_INVALID' })
 })
 
+it('applies the issue time tolerance to new tokens and to cold starts, keeping local rows on clock skew', async () => {
+  const { account, cache, database, instance, rows, setTime } = await setup()
+  account.bind(identity)
+  const balance = { total: '5', held: '0', available: '5', usedThisMonth: '0', asOf: iat * 1000 }
+  cache.beginBalanceRefresh()?.accept(balance)
+  setTime(iat * 1000 - 300_001)
+  expect(await cache.beginRefresh()?.accept(await sign())).toBe(false)
+  expect(cache.getState()).toMatchObject({ state: 'invalid', plan: null, balance, error: 'HUA_ENTITLEMENT_CLOCK_SKEW' })
+  expect(rows().map(row => row.kind)).toEqual(['balance'])
+
+  setTime(iat * 1000 - 300_000)
+  expect(await cache.beginRefresh()?.accept(await sign())).toBe(true)
+  expect(cache.getState()).toMatchObject({ state: 'valid', plan: 'studio', error: null })
+  const stored = rows()
+  const restored = instance(database)
+  await restored.load()
+  expect(restored.getState()).toMatchObject({ state: 'valid', plan: 'studio', error: null })
+
+  setTime(iat * 1000 - 300_001)
+  expect(cache.getState()).toMatchObject({ state: 'invalid', plan: null, balance, error: 'HUA_ENTITLEMENT_CLOCK_SKEW' })
+  expect(cache.allowsLocal('preview')).toBe(false)
+  const slow = instance(database)
+  await slow.load()
+  expect(slow.getState()).toMatchObject({ state: 'invalid', plan: null, balance, error: 'HUA_ENTITLEMENT_CLOCK_SKEW' })
+  expect(rows()).toEqual(stored)
+})
+
 it('retains a trusted copy on failed verification and replaces it on a signed downgrade', async () => {
   const { account, cache, rows, setTime } = await setup()
   account.bind(identity)
