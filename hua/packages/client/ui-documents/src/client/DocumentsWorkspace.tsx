@@ -23,6 +23,7 @@ import {
   useSaveDocumentMutation,
   type DocumentsActions,
 } from './queries.ts'
+import { RenderErrorBoundary } from './RenderErrorBoundary.tsx'
 import { StalenessBanner } from './StalenessBanner.tsx'
 import { buildAgentSyncPrompt, resolveBasisRefsForSync } from './version-diff.ts'
 import { VersionHistoryDrawer } from './VersionHistoryDrawer.tsx'
@@ -613,135 +614,138 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
           </aside>
 
           <main className={styles.editorPane}>
-            {!selectedDocumentId ? (
-              <div className={styles.stateBox} data-testid="documents-empty-selection">
-                <p className={styles.stateTitle}>{t('emptySelectionTitle')}</p>
-                <p className={styles.stateDescription}>{t('emptySelectionDescription')}</p>
-              </div>
-            ) : contentQuery.isPending ? (
-              <div className={styles.stateBox} role="status" data-testid="documents-editor-loading">
-                <p className={styles.stateTitle}>{t('loadingDocument')}</p>
-              </div>
-            ) : contentQuery.isError || !loadedDoc ? (
-              <div className={styles.stateBox} role="alert" data-testid="documents-editor-error">
-                <p className={styles.stateTitle}>{t(mapDocumentErrorKey(contentQuery.error))}</p>
-                <button type="button" className={styles.secondaryButton} onClick={() => { void contentQuery.refetch() }}>
-                  {t('retry')}
-                </button>
-              </div>
-            ) : (
-              <>
-                <div>
-                  <div className={styles.editorHeader}>
-                    <div className={styles.editorTitleGroup}>
-                      <h3 className={styles.editorTitle}>{loadedDoc.document.title}</h3>
-                      <span className={styles.kindBadge}>{t(kindLocaleKey(loadedDoc.document.kind))}</span>
-                      <span className={styles.countChip} data-testid="document-version-badge">
-                        {t('versionBadge', { version: baseVersion })}
-                      </span>
-                      <span className={styles.statusText}>{t(authorLocaleKey(loadedDoc.author))}</span>
-                    </div>
+            <RenderErrorBoundary area="editor" resetKey={selectedDocumentId} message={t('errorRender')} retryLabel={t('retry')}>
+              {!selectedDocumentId ? (
+                <div className={styles.stateBox} data-testid="documents-empty-selection">
+                  <p className={styles.stateTitle}>{t('emptySelectionTitle')}</p>
+                  <p className={styles.stateDescription}>{t('emptySelectionDescription')}</p>
+                </div>
+              ) : contentQuery.isPending || (!contentQuery.isError && loadedDoc && draftDocId !== loadedDoc.documentId) ? (
+                // The draft lags the loaded document by one render; the editor must not mount with another draft.
+                <div className={styles.stateBox} role="status" data-testid="documents-editor-loading">
+                  <p className={styles.stateTitle}>{t('loadingDocument')}</p>
+                </div>
+              ) : contentQuery.isError || !loadedDoc ? (
+                <div className={styles.stateBox} role="alert" data-testid="documents-editor-error">
+                  <p className={styles.stateTitle}>{t(mapDocumentErrorKey(contentQuery.error))}</p>
+                  <button type="button" className={styles.secondaryButton} onClick={() => { void contentQuery.refetch() }}>
+                    {t('retry')}
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <div className={styles.editorHeader}>
+                      <div className={styles.editorTitleGroup}>
+                        <h3 className={styles.editorTitle}>{loadedDoc.document.title}</h3>
+                        <span className={styles.kindBadge}>{t(kindLocaleKey(loadedDoc.document.kind))}</span>
+                        <span className={styles.countChip} data-testid="document-version-badge">
+                          {t('versionBadge', { version: baseVersion })}
+                        </span>
+                        <span className={styles.statusText}>{t(authorLocaleKey(loadedDoc.author))}</span>
+                      </div>
 
-                    <div className={styles.editorControls}>
-                      <span className={isDirty ? styles.statusDirty : styles.statusText} data-testid="document-save-status">
-                        {saveMutation.isPending
-                          ? t('savingStatus')
-                          : isDirty
-                            ? t('unsavedChanges')
-                            : t('savedStatus')}
-                      </span>
-                      {actions.history ? (
+                      <div className={styles.editorControls}>
+                        <span className={isDirty ? styles.statusDirty : styles.statusText} data-testid="document-save-status">
+                          {saveMutation.isPending
+                            ? t('savingStatus')
+                            : isDirty
+                              ? t('unsavedChanges')
+                              : t('savedStatus')}
+                        </span>
+                        {actions.history ? (
+                          <button
+                            type="button"
+                            className={styles.secondaryButton}
+                            aria-expanded={historyOpen}
+                            data-testid="document-history-button"
+                            onClick={() => {
+                              setRestoreError(undefined)
+                              setRestoreNotice(undefined)
+                              setHistoryOpen(prev => !prev)
+                            }}
+                          >
+                            {t('historyButton')}
+                          </button>
+                        ) : null}
                         <button
                           type="button"
                           className={styles.secondaryButton}
-                          aria-expanded={historyOpen}
-                          data-testid="document-history-button"
-                          onClick={() => {
-                            setRestoreError(undefined)
-                            setRestoreNotice(undefined)
-                            setHistoryOpen(prev => !prev)
-                          }}
+                          disabled={contentQuery.isFetching || saveMutation.isPending}
+                          onClick={handleManualRefresh}
                         >
-                          {t('historyButton')}
+                          {t('refresh')}
                         </button>
-                      ) : null}
-                      <button
-                        type="button"
-                        className={styles.secondaryButton}
-                        disabled={contentQuery.isFetching || saveMutation.isPending}
-                        onClick={handleManualRefresh}
-                      >
-                        {t('refresh')}
-                      </button>
-                      <button
-                        type="button"
-                        className={styles.primaryButton}
-                        disabled={!isDirty || saveMutation.isPending}
-                        onClick={() => { void handleSave() }}
-                      >
-                        {t('saveButton')}
-                      </button>
+                        <button
+                          type="button"
+                          className={styles.primaryButton}
+                          disabled={!isDirty || saveMutation.isPending}
+                          onClick={() => { void handleSave() }}
+                        >
+                          {t('saveButton')}
+                        </button>
+                      </div>
                     </div>
+
+                    {stalenessQuery.data?.stale ? (
+                      <StalenessBanner
+                        documentId={loadedDoc.documentId}
+                        documentTitle={loadedDoc.document.title}
+                        staleness={stalenessQuery.data}
+                        upstreamTitles={upstreamTitles}
+                        actions={actions}
+                        isSyncing={saveMutation.isPending}
+                        isAskingAgent={askingAgent}
+                        feedbackMessage={stalenessFeedback}
+                        errorMessage={stalenessError}
+                        t={t}
+                        onSyncBasis={handleSyncBasisSync}
+                        onAskAgent={handleAskAgentSyncSync}
+                      />
+                    ) : null}
+
+                    {stalenessFeedback && !stalenessQuery.data?.stale ? (
+                      <div className={styles.bannerInfo} role="status" data-testid="staleness-synced-notice">
+                        <span>{stalenessFeedback}</span>
+                      </div>
+                    ) : null}
+
+                    {saveError ? (
+                      <div className={styles.bannerError} role="alert" data-testid="document-save-error">
+                        <span>{saveError}</span>
+                      </div>
+                    ) : null}
                   </div>
 
-                  {stalenessQuery.data?.stale ? (
-                    <StalenessBanner
-                      documentId={loadedDoc.documentId}
-                      documentTitle={loadedDoc.document.title}
-                      staleness={stalenessQuery.data}
-                      upstreamTitles={upstreamTitles}
-                      actions={actions}
-                      isSyncing={saveMutation.isPending}
-                      isAskingAgent={askingAgent}
-                      feedbackMessage={stalenessFeedback}
-                      errorMessage={stalenessError}
-                      t={t}
-                      onSyncBasis={handleSyncBasisSync}
-                      onAskAgent={handleAskAgentSyncSync}
+                  <div className={historyOpen ? styles.editorWithDrawer : styles.editorOnly}>
+                    <DocumentPlateEditor
+                      key={loadedDoc.documentId}
+                      ariaLabel={t('editorAriaLabel')}
+                      content={draftContent}
+                      format={loadedDoc.document.kind === 'text' ? 'free' : 'protocol'}
+                      labels={editorLabels}
+                      placeholder={t('editorPlaceholder')}
+                      onChange={handleEditorChange}
                     />
-                  ) : null}
 
-                  {stalenessFeedback && !stalenessQuery.data?.stale ? (
-                    <div className={styles.bannerInfo} role="status" data-testid="staleness-synced-notice">
-                      <span>{stalenessFeedback}</span>
-                    </div>
-                  ) : null}
-
-                  {saveError ? (
-                    <div className={styles.bannerError} role="alert" data-testid="document-save-error">
-                      <span>{saveError}</span>
-                    </div>
-                  ) : null}
-                </div>
-
-                <div className={historyOpen ? styles.editorWithDrawer : styles.editorOnly}>
-                  <DocumentPlateEditor
-                    key={loadedDoc.documentId}
-                    ariaLabel={t('editorAriaLabel')}
-                    content={draftContent}
-                    format={loadedDoc.document.kind === 'text' ? 'free' : 'protocol'}
-                    labels={editorLabels}
-                    placeholder={t('editorPlaceholder')}
-                    onChange={handleEditorChange}
-                  />
-
-                  {historyOpen ? (
-                    <VersionHistoryDrawer
-                      documentId={loadedDoc.documentId}
-                      documentTitle={loadedDoc.document.title}
-                      currentVersion={baseVersion}
-                      actions={actions}
-                      isRestoring={restoreMutation.isPending}
-                      restoreError={restoreError}
-                      restoreNotice={restoreNotice}
-                      t={t}
-                      onRestore={handleRestoreVersionSync}
-                      onClose={handleCloseHistory}
-                    />
-                  ) : null}
-                </div>
-              </>
-            )}
+                    {historyOpen ? (
+                      <VersionHistoryDrawer
+                        documentId={loadedDoc.documentId}
+                        documentTitle={loadedDoc.document.title}
+                        currentVersion={baseVersion}
+                        actions={actions}
+                        isRestoring={restoreMutation.isPending}
+                        restoreError={restoreError}
+                        restoreNotice={restoreNotice}
+                        t={t}
+                        onRestore={handleRestoreVersionSync}
+                        onClose={handleCloseHistory}
+                      />
+                    ) : null}
+                  </div>
+                </>
+              )}
+            </RenderErrorBoundary>
           </main>
         </div>
       )}
@@ -802,9 +806,22 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
  * @returns Rendered Documents panel.
  */
 export function DocumentsWorkspace(props: DocumentsWorkspaceProps) {
+  const { queryClient } = props
+  // Cached data that broke the render would break it again, so retry reloads it.
+  const handleRetry = useCallback(() => {
+    void queryClient.resetQueries({ queryKey: documentsKeys.all })
+  }, [queryClient])
+
   return (
     <QueryClientProvider client={props.queryClient}>
-      <DocumentsWorkspaceInner {...props} />
+      <RenderErrorBoundary
+        area="workspace"
+        message={props.t('errorRender')}
+        retryLabel={props.t('retry')}
+        onRetry={handleRetry}
+      >
+        <DocumentsWorkspaceInner {...props} />
+      </RenderErrorBoundary>
     </QueryClientProvider>
   )
 }
