@@ -26,7 +26,7 @@
     "select": 2
   },
   "hua/packages/client/ui-canvas/src/client/surface.tsx": {
-    "dialog": 2
+    "dialog": 1
   },
   "hua/packages/client/ui-canvas/src/client/viewport-controls.tsx": {
     "dialog": 1
