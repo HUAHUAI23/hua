@@ -100,6 +100,7 @@ Host 以随客户端发布的多把公钥按 `kid` 选钥，只接受 Ed25519 �
 2. Host 按可信环境与能力提供稳定的只读 cloud 连接，无 `secretRef`，用户无需填写地址或密钥。拒绝将用户编辑的连接或还原的任意地址当作网关。使用已验签模型目录和价格，启用云端服务后在启动时及每 6 小时检查 `GET /catalog/latest`，按版本、签名和制品摘要验证后原子替换，失败保留上次可信版本。高级提示词正文不下发。
    - `models` 制品为 `{ "models": [{ "id", "name", "kind" }] }`，`kind` 取 `llm`、`image`、`video`、`audio`，其余字段由各能力读取。`kind` 缺失或客户端不认识时不提供该模型。
    - 能看图的 `llm` 模型须提供 `images: { maxImages, maxEdge, maxBytes }`，取值不得大于网关对该模型的限制（[CLD-GW §3.2](CLD-GW.md#32-与-cld-api-的内部约定)）。
+   - `llm` 模型可另带 `description`、`contextWindow`、`defaultMaxTokens`，后两项为正整数。缺少 `defaultMaxTokens` 时单次输出上限按 4096 发送。任一 `llm` 模型的字段无效时，对话保留上一份模型列表。
    - 每类能力一条连接，ID 由网关地址和能力推导，重启后不变。模型下架只禁止新建调用，连接保留给在途任务查询和取消。
 3. 对新请求按 `resolveSource(kind, model)` 校验，按 `select({kind, model, source})` 只选对应连接。BYOK 继续走原 LLM 路由和钥匙串解析器，cloud 走下述 adapter。旧会话保存的模型与当前来源冲突时报 `HUA_GEN_CONNECTION_MISSING`，要求重新选模型。模型缺失、密钥失效、额度不足、超时均直接报错。
 4. 发起前展示来源、模型、发送内容范围与计费单位。云端媒体用 `POST /pricing/estimate` 按模型、类型、预计用量和影响单价的参数 `spec`（如分辨率、质量）免费询价，返回总额、分项、规则版本、截止时间和决定单价的 `spec`。报价与审批把这组参数和价格一起展示。提示词不放入 `spec`。Agent 沿用 `ctx.huaPolicy` 的审批与预算，审批摘要绑定来源、账号、模型、参数、输入与报价。变更或过期要重新估价并确认。LLM 明示按实际 token 计费，沿用调用预算。两个收费 POST 都由网关冻结并按实结算，客户端不把估价当作实扣。
@@ -109,6 +110,11 @@ Host 以随客户端发布的多把公钥按 `kid` 选钥，只接受 Ed25519 �
 `listModels(provider)` 免费返回可用模型。`prepareCall(provider, model, signal)` 固定本次来源、模型、连接与账号，返回元数据及流入口。`stream(options: GenerateOptions): AsyncIterable<StreamChunk>` 在发送前校验绑定和能力，以新 UUIDv7 为本次调用键，带 `Idempotency-Key` 与 harness 的归因头向 `POST /chat/completions` 发送本次请求的 model、messages、max_tokens、stream 和支持的选项。
 
 解析 SSE 分片，按顺序转发文本、工具调用增量、结束原因和 usage。记录 `X-Hua-Call-Id`，收到完整结束帧和 `[DONE]` 才正常收尾。取消信号关闭流，缺帧、中断或已受理的重复请求不自动重试整轮，adapter 禁用会重新发起付费调用的外层重试。按原键免费查询 `GET /chat/calls/:key` 核对用量与账务，即使没收到首帧也适用。正文不可重放，用户明确重发才创建新键。
+
+- **响应头时限**：网关收到模型首个输出后才返回响应头，对话请求单独用 `streamHeaderTimeoutMs`（默认 120 秒），不受普通请求的 10 秒超时限制。
+- **结果未知**：响应头超时、连接中断和不带网关错误码的 5xx 都报 `HUA_GW_OUTCOME_UNKNOWN`，保留原键且不重发。只有 DNS 解析或建立连接失败才能确定没有送达。
+- **内容拦截**：结束原因为 `content_filter` 时，先交付已收到的内容和用量，再报 `CONTENT_REFUSED`，界面提示修改内容后重试。费用照常结算。
+- **不支持的选项**：停止序列不在网关契约内，发送前报 `UNSUPPORTED_OPTION`，不生成调用键。
 
 **图片输入。** 目录提供 `images` 的模型声明 `text` 与 `image`，其余只声明 `text`，并在模型选择器中带「不支持看图」标签。用户向后者发送图片时，会话接口在发送前提示切换模型。历史中的图片由 `ctx.llm` 换成说明文字。
 

@@ -42,7 +42,7 @@ const image: ImageBlock = {
   },
 }
 
-function sseOf(...frames: readonly object[]): ReadableStream<Uint8Array> {
+function sseOf(...frames: readonly object[]): ReadableStream<BufferSource> {
   const base = { id: 'call-1', object: 'chat.completion.chunk', created: 1, model: 'hua-chat-v1' }
   const text = frames.map(frame => `data: ${JSON.stringify({ ...base, ...frame })}\n\n`).join('')
   return new Blob([`${text}data: [DONE]\n\n`]).stream()
