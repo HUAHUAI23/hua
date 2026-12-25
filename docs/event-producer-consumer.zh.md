@@ -63,10 +63,10 @@
 | `hua/chains/applied` | `emit` | [`hua/packages/content/chains/src/applications.ts:188`](../hua/packages/content/chains/src/applications.ts) | `chains` (`emit`) | `chains`, `playbooks` |
 | `hua/chains/progress` | `emit` | [`hua/packages/content/chains/src/jobs.ts:65`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains` |
 | `hua/chains/settled` | `emit` | [`hua/packages/content/chains/src/jobs.ts:71`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains`, `playbooks` |
-| `hua/cloud/billing-changed` | `emit` | [`hua/packages/account/entitlement/src/index.ts:129`](../hua/packages/account/entitlement/src/index.ts) | `entitlement` (`emit`), `generation-cloud` (`emit`), `llm-cloud` (`emit`) | `entitlement` |
+| `hua/cloud/billing-changed` | `emit` | [`hua/packages/account/entitlement/src/index.ts:134`](../hua/packages/account/entitlement/src/index.ts) | `entitlement` (`emit`), `generation-cloud` (`emit`), `llm-cloud` (`emit`) | `entitlement` |
 | `hua/connections/source-changed` | `emit` | [`hua/packages/connections/connections/src/index.ts:535`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | `connections` |
 | `hua/documents/updated` | `emit` | [`hua/packages/content/documents/src/index.ts:44`](../hua/packages/content/documents/src/index.ts) | `documents` (`emit`) | - |
-| `hua/entitlement/changed` | `emit` | [`hua/packages/account/entitlement/src/index.ts:123`](../hua/packages/account/entitlement/src/index.ts) | `entitlement` (`emit`) | - |
+| `hua/entitlement/changed` | `emit` | [`hua/packages/account/entitlement/src/index.ts:128`](../hua/packages/account/entitlement/src/index.ts) | `entitlement` (`emit`) | - |
 | `hua/generation/call-finished` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1294`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `usage` |
 | `hua/generation/connection-health` | `emit` | [`hua/packages/connections/connections/src/index.ts:529`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | `connections` |
 | `hua/media/availability-changed` | `emit` | [`hua/packages/media/media-store/src/index.ts:64`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
