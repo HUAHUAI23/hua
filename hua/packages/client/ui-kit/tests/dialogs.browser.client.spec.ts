@@ -110,7 +110,8 @@ function Staleness() {
 const preset = (id, builtin, name, category) => ({ id, builtin, name, category, variables: [], template: '把下面的内容改写成更有画面感的镜头描述，保留人物关系和时间顺序。' })
 const presets = [
   preset('u1', false, '快节奏剪辑', '剪辑'), preset('u2', false, '旁白改写', '文案'),
-  ...['剧本润色', '分镜拆解', '人物小传', '场景描写', '对白优化', '节奏检查'].map((name, index) => preset('b' + index, true, name, '内置')),
+  ...[['人物小传', '故事'], ['场景描写', '故事'], ['剧本润色', '剧本'], ['对白优化', '剧本'], ['分镜拆解', '分镜'], ['节奏检查', '分镜']]
+    .map(([name, category], index) => preset('b' + index, true, name, category)),
 ]
 function Presets() {
   const [open, setOpen] = useState(true)
@@ -280,6 +281,12 @@ describe.skipIf(!chromium)('migrated dialogs in a browser', () => {
         for (const [width, height] of [[1440, 900], [1100, 700]] as const) {
           await page.setViewportSize({ width, height })
           await page.screenshot({ path: resolve(directory, `${scene}-${mode}-${width}.png`) })
+        }
+        if (scene === 'asset') {
+          await page.fill('[role="dialog"] input', '旧港口')
+          // The border still fades from the error color.
+          await page.evaluate(async () => { await Promise.all(document.getAnimations().map(animation => animation.finished)) })
+          await page.screenshot({ path: resolve(directory, `asset-named-${mode}-1100.png`) })
         }
         await page.close()
       }
