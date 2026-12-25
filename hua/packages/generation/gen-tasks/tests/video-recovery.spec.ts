@@ -15,6 +15,8 @@ import { videoHost } from './video-host.ts'
 const httpsRequest = vi.hoisted(() => vi.fn())
 vi.mock('node:https', async original => ({ ...await original<typeof import('node:https')>(), request: httpsRequest }))
 
+const path = '/api/v3/contents/generations/tasks'
+
 async function crashWhileRunning(env: Awaited<ReturnType<typeof createTestEnvironment>>, endpoint: string) {
   await promisify(execFile)(process.execPath, [
     '--import', 'tsx/esm', fileURLToPath(new URL('./video-crash-host.ts', import.meta.url)), env.databasePath, env.home, endpoint,
@@ -24,7 +26,6 @@ async function crashWhileRunning(env: Awaited<ReturnType<typeof createTestEnviro
 it('reconciles offline Ark completion and resumes a broken video transfer within ten seconds', async () => {
   const env = await createTestEnvironment()
   const http = await createMockHttpServer()
-  const path = '/contents/generations/tasks'
   const id = 'cgt-offline'
   const video = Buffer.alloc(5 * 1024 ** 2, 23)
   video.write('0000ftypmp42')
@@ -108,7 +109,6 @@ it('reconciles offline Ark completion and resumes a broken video transfer within
 it('rebuilds the running video input reference before polling and releases it on settlement', async () => {
   const env = await createTestEnvironment()
   const http = await createMockHttpServer()
-  const path = '/contents/generations/tasks'
   const id = 'cgt-reference'
   http.route('POST', path, (_req, res) => { jsonResponse(res, { id }) })
   env.database.close()

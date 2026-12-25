@@ -169,6 +169,7 @@ function tradeFrom(
 }
 
 class WechatSession implements GatewaySession {
+  readonly identity: string
   readonly #client: WechatClient
   readonly #config: WechatConfig
   readonly #platformKey: KeyObject
@@ -184,6 +185,7 @@ class WechatSession implements GatewaySession {
     notifyUrl: string,
     now: () => number,
   ) {
+    this.identity = JSON.stringify([config.merchant_id, config.app_id])
     this.#client = client
     this.#config = config
     this.#platformKey = platformKey

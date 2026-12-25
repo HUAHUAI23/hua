@@ -108,7 +108,7 @@ docker compose -f cloud/deploy/compose.yaml run --rm smoke
 docker compose -f cloud/deploy/compose.yaml down --volumes
 ```
 
-`HUA_LOCAL_API_PORT`、`HUA_LOCAL_GATEWAY_PORT` 可更换本机端口。`smoke` 依次完成短信注册、购买、支付通知、worker 查单、对话计费和对象存储读写，任何一步失败都以非 0 退出。
+`HUA_LOCAL_API_PORT`、`HUA_LOCAL_GATEWAY_PORT` 可更换本机端口。`smoke` 依次完成短信注册、购买、支付通知、worker 查单、对话计费和对象存储读写，任何一步失败都以非 0 退出。只想确认环境可用时用下面的冒烟脚本，以上命令用于手工调试。
 
 验证停止时不中断对话：运行 `docker compose -f cloud/deploy/compose.yaml run --rm smoke bun smoke.js drain`，输出 `streaming` 后在另一个终端执行 `docker compose -f cloud/deploy/compose.yaml stop gateway`。
 
@@ -119,6 +119,43 @@ gateway、worker、migrate 使用正式镜像，启动时加载 `cloud/gateway/l
 - versitygw 使用路径形式的地址，OSS 要求存储桶在域名中，即 `virtualHostedStyle: true`。
 - versitygw 会拒绝类型或大小与签名不符的上传，但不核对签名地址中的 SHA-256，内容不同也返回 200。不要依赖存储端核对，网关使用输入前自己核对摘要。
 - 本机走 HTTP，没有 CDN、生命周期规则和存储桶权限策略。
+
+### 冒烟脚本
+
+```sh
+bash cloud/deploy/smoke.sh
+```
+
+需要 Docker Compose 2.24 或更高版本。一条命令依次完成：
+
+1. 构建镜像，启动，执行迁移，等全部服务就绪。
+2. 主流程：短信注册（假手机）、下单、假渠道付款、发放额度、查询余额、网关对话（模拟厂商）、结算后核对余额，以及对象存储读写。
+3. 重启：依次停启 `api`、`gateway`、`worker`，每次都留一个未支付订单和一个持有冻结的进行中回答。重启后订单只发放一次，冻结只扣费一次，重复的支付通知和重复的请求不改变余额。
+4. 每日对账：调用 worker 的每日任务（按次日 00:21 UTC 触发，当天数据才到期），结果必须无差异。
+5. 删除本次的容器、数据卷、网络和镜像标签。构建缓存和基础镜像保留。
+
+全部成功时退出码为 0。任何一步失败、或按 Ctrl-C 中断时返回非 0，同样清理环境，各步骤与各服务的日志留在 `cloud/deploy/smoke-logs/<运行编号>/`，查完自行删除。每次运行使用独立的 compose 项目和镜像标签，不发布任何端口，可以并行运行，也不影响上面手工启动的环境。
+
+重启步骤发 SIGTERM，与发布时的停启一致。它不覆盖进程被强制杀死：网关在回答中途被杀时，冻结保持 `held`，到期后进入人工核查，不会自动结算或释放。
+
+#### 内存与耗时
+
+`compose.smoke.yaml` 限制每个容器的内存，超出时容器被杀，冒烟失败，`containers.txt` 中 `oom_killed=true`。下表是 16 核、25 GiB 的开发机上实测的峰值，脚本每次运行也会打印。`migrate`、`seed`、`smoke` 运行时间短，没有单独测量。
+
+| 容器 | 峰值（MiB） | 上限（MiB） |
+|---|---:|---:|
+| `postgres` | 98–112 | 256 |
+| `redis` | 9–13 | 128 |
+| `storage` | 18–19 | 128 |
+| `fakes` | 11 | 128 |
+| `api` | 39–41 | 256 |
+| `gateway` | 34–36 | 256 |
+| `worker` | 24–25 | 256 |
+| `migrate`、`seed`、`smoke` | 未测 | 256 |
+
+- 内存：构建步骤不受上述限制。从空缓存运行一遍，Docker 守护进程与全部容器的匿名内存峰值合计约 0.9 GiB（不含页缓存）。建议至少留 2 GiB 可用内存。
+- 耗时：从空缓存、未拉取基础镜像开始约 3 分钟（取决于网络）；有缓存时约 1 分半。
+- 磁盘：基础镜像与构建缓存合计约 2 GB。
 
 ## 已知限制
 

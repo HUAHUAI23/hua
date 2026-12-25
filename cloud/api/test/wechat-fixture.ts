@@ -139,7 +139,7 @@ export interface WechatCall {
 /** Verifies every outgoing merchant signature and answers with a platform-signed response. */
 export function wechatServer(
   answer: (call: WechatCall) => Response | { status?: number; json?: Record<string, unknown> },
-  options: { now?: number; keyId?: string; signer?: KeyObject | null } = {},
+  options: { now?: number; keyId?: string; signer?: KeyObject | null; merchantKey?: KeyObject } = {},
 ) {
   const calls: WechatCall[] = []
   const fetch: WechatFetch = async (url, init) => {
@@ -153,9 +153,9 @@ export function wechatServer(
     const message = wechatSignatureMessage(method, path, authField('timestamp'), authField('nonce_str'), rawBody)
     if (
       !authorization.startsWith('WECHATPAY2-SHA256-RSA2048 ')
-      || !verifyWechatSignature(message, authField('signature'), merchant.publicKey)
+      || !verifyWechatSignature(message, authField('signature'), options.merchantKey ?? merchant.publicKey)
     ) {
-      throw new Error('Bad WeChat merchant request signature')
+      return Response.json({ code: 'SIGN_ERROR', message: 'Bad merchant signature' }, { status: 401 })
     }
     const call: WechatCall = {
       url,

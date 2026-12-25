@@ -7,7 +7,7 @@ export const hasPostgres = Boolean(adminUrl)
 export const migrationsFolder = new URL('../drizzle', import.meta.url).pathname
 
 /** Only create and drop a unique child database. Never migrate the configured database. */
-export async function withDatabase(run: (db: CloudDatabase) => Promise<void>) {
+export async function withDatabase(run: (db: CloudDatabase, url: string) => Promise<void>) {
   if (!adminUrl) throw new Error('Set HUA_CLOUD_TEST_DATABASE_URL to run PostgreSQL tests')
   const admin = createDatabase(adminUrl)
   const name = 'identity_test_' + crypto.randomUUID().replaceAll('-', '')
@@ -18,7 +18,7 @@ export async function withDatabase(run: (db: CloudDatabase) => Promise<void>) {
     try {
       const database = createDatabase(url.href)
       try {
-        await run(database.db)
+        await run(database.db, url.href)
       } finally {
         await database.close()
       }
