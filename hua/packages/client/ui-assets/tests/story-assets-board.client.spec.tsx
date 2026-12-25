@@ -326,13 +326,13 @@ describe('StoryAssetsBoard states and CRUD flows', () => {
     const nameInput = within(createDialog).getByLabelText(en.fieldName)
     fireEvent.change(nameInput, { target: { value: 'alice' } })
 
-    expect(within(createDialog).getByTestId('hua-assets-duplicate-conflict').textContent).toContain('@char_alice')
+    expect(within(createDialog).getByRole('alert').textContent).toContain('@char_alice')
     expect(within(createDialog).getByTestId('hua-assets-ref-preview').textContent).not.toContain('@char_alice-2')
     expect(within(createDialog).getByRole('button', { name: en.create }).hasAttribute('disabled')).toBe(true)
 
     // Attempt NFKC full-width equivalent "Ａｌｉｃｅ"
     fireEvent.change(nameInput, { target: { value: ' Ａｌｉｃｅ ' } })
-    expect(within(createDialog).getByTestId('hua-assets-duplicate-conflict').textContent).toContain('@char_alice')
+    expect(within(createDialog).getByRole('alert').textContent).toContain('@char_alice')
     expect(within(createDialog).getByRole('button', { name: en.create }).hasAttribute('disabled')).toBe(true)
 
     // Clicking "Edit existing asset" switches to editing Alice with her original description intact
@@ -729,11 +729,11 @@ describe('StoryAssetsBoard states and CRUD flows', () => {
     fireEvent.change(nameInput, { target: { value: 'Ghost' } })
     expect(within(dialog).getByTestId('hua-assets-ref-preview').textContent).toBe('@char_ghost-2')
     fireEvent.change(nameInput, { target: { value: 'Alice' } })
-    expect(within(dialog).getByTestId('hua-assets-duplicate-conflict').textContent).toContain('@char_alice')
+    expect(within(dialog).getByRole('alert').textContent).toContain('@char_alice')
 
     // Submit Bob: must write to A, leaving B unchanged.
     fireEvent.change(nameInput, { target: { value: 'Bob' } })
-    expect(within(dialog).queryByTestId('hua-assets-duplicate-conflict')).toBeNull()
+    expect(within(dialog).queryByRole('alert')).toBeNull()
     fireEvent.click(within(dialog).getByRole('button', { name: en.create }))
 
     await waitFor(() => {

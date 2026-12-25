@@ -1,7 +1,8 @@
 /** Modal dialog for creating or editing a story asset with live stable `@ref` preview. */
-import { useEffect, useId, useMemo, useState, type SubmitEvent } from 'react'
+import { useCallback, useMemo, useState, type ChangeEvent } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { AssetInput, AssetType, AssetView } from '@hua/story-assets/types'
+import { Button, Field, FormDialog, Notice, RadioCards, TextArea, TextInput, useField } from '@hua/ui-kit/client'
 import {
   ASSET_TYPES,
   assetTypeLocaleKey,
@@ -47,7 +48,7 @@ export interface AssetFormModalProps {
 /**
  * Create/edit modal for a story asset (name, type, description, and stable `@ref` preview).
  * @param props - Modal state and callbacks.
- * @returns Accessible dialog overlay.
+ * @returns The form dialog.
  */
 export function AssetFormModal({
   asset,
@@ -67,20 +68,7 @@ export function AssetFormModal({
   const [type, setType] = useState<AssetType>(asset?.type ?? 'character')
   const [name, setName] = useState(asset?.name ?? '')
   const [description, setDescription] = useState(asset?.description ?? '')
-  const titleId = useId()
-  const nameId = useId()
-  const descriptionId = useId()
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !submitting) {
-        event.preventDefault()
-        onClose()
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => { window.removeEventListener('keydown', onKeyDown) }
-  }, [onClose, submitting])
+  const [nameMissing, setNameMissing] = useState(false)
 
   const targetBlocked = targetStatus !== 'valid'
   const effectiveScopeState = isEdit ? 'ready' : scopeDataState
@@ -99,227 +87,124 @@ export function AssetFormModal({
   }, [asset, blocked, duplicateAsset, isEdit, name, takenRefKeys, type])
 
   const trimmedName = name.trim()
-  const canSubmit = trimmedName.length > 0 && !blocked && duplicateAsset === undefined && !submitting
+  const dirty = name !== (asset?.name ?? '') || description !== (asset?.description ?? '')
 
-  const handleSubmit = (event: SubmitEvent<HTMLFormElement>): void => {
-    event.preventDefault()
-    if (!canSubmit) return
+  const handleSubmit = useCallback((): void => {
+    if (blocked || duplicateAsset) return
+    if (!trimmedName) {
+      setNameMissing(true)
+      return
+    }
     const trimmedDescription = description.trim()
-    const input: AssetInput = {
+    onSubmit({
       ...(isEdit ? { id: asset.id } : { createOnly: true }),
       type,
       name: trimmedName,
       description: trimmedDescription.length > 0 ? trimmedDescription : null,
-    }
-    onSubmit(input)
-  }
+    })
+  }, [asset, blocked, description, duplicateAsset, isEdit, onSubmit, trimmedName, type])
+
+  const handleName = useCallback((event: ChangeEvent<HTMLInputElement>): void => {
+    setName(event.currentTarget.value)
+    setNameMissing(false)
+  }, [])
+
+  const handleDescription = useCallback((event: ChangeEvent<HTMLTextAreaElement>): void => {
+    setDescription(event.currentTarget.value)
+  }, [])
+
+  const editExisting = useCallback((): void => {
+    if (duplicateAsset) onEditExisting?.(duplicateAsset)
+  }, [duplicateAsset, onEditExisting])
+
+  const duplicateMessage = duplicateAsset && t('duplicateNameConflict', {
+    type: t(assetTypeLocaleKey(duplicateAsset.type)),
+    name: duplicateAsset.name,
+    refKey: duplicateAsset.refKey,
+  })
 
   return (
-    <div
-      className={css.backdrop}
-      data-testid="hua-assets-form-backdrop"
-      onClick={event => {
-        if (event.target === event.currentTarget && !submitting) onClose()
-      }}
+    <FormDialog
+      busy={submitting}
+      dirty={dirty}
+      error={error ? t(mapAssetErrorKey(error)) : undefined}
+      onClose={onClose}
+      onSubmit={handleSubmit}
+      submitDisabled={blocked || duplicateAsset !== undefined}
+      submitLabel={t(isEdit ? 'save' : 'create')}
+      t={t}
+      testId="hua-assets-form-dialog"
+      title={t(isEdit ? 'editTitle' : 'createTitle')}
     >
-      <div
-        aria-labelledby={titleId}
-        aria-modal="true"
-        className={css.dialog}
-        data-testid="hua-assets-form-dialog"
-        role="dialog"
+      {targetStatus === 'missing' || targetStatus === 'changed' ? (
+        <Notice
+          action={<Button disabled={submitting} onClick={onClose}>{t('reselectScope')}</Button>}
+          testId="hua-assets-form-target-invalid"
+          tone="error"
+        >
+          {t(targetStatus === 'missing' ? 'targetScopeMissing' : 'targetScopeChanged')}
+        </Notice>
+      ) : targetStatus === 'error' || effectiveScopeState === 'error' ? (
+        <Notice
+          action={onRetryScopeData ? <Button disabled={submitting} onClick={onRetryScopeData}>{t('retry')}</Button> : undefined}
+          testId="hua-assets-form-scope-error"
+          tone="error"
+        >
+          {t(targetStatus === 'error' ? 'scopeError' : 'scopeDataError')}
+        </Notice>
+      ) : effectiveScopeState === 'loading' ? (
+        <Notice testId="hua-assets-form-scope-loading">{t('scopeDataLoading')}</Notice>
+      ) : null}
+
+      <Field hint={isEdit ? t('fieldTypeLocked') : undefined} label={t('fieldType')}>
+        <RadioCards
+          disabled={submitting || isEdit}
+          layout="row"
+          onChange={setType}
+          options={ASSET_TYPES.map(value => ({ value, label: t(assetTypeLocaleKey(value)) }))}
+          value={type}
+        />
+      </Field>
+
+      <Field
+        error={nameMissing ? t('nameRequired') : duplicateMessage}
+        errorAction={!nameMissing && duplicateAsset && !isEdit && onEditExisting ? (
+          <Button disabled={submitting} onClick={editExisting}>{t('editExistingAsset')}</Button>
+        ) : undefined}
+        label={t('fieldName')}
       >
-        <div className={css.dialogHeader}>
-          <h2 className={css.dialogTitle} id={titleId}>
-            {t(isEdit ? 'editTitle' : 'createTitle')}
-          </h2>
-          <button
-            aria-label={t('closeDialog')}
-            className={css.closeButton}
-            disabled={submitting}
-            onClick={onClose}
-            type="button"
-          >
-            ×
-          </button>
-        </div>
+        <TextInput
+          data-modal-autofocus=""
+          disabled={submitting}
+          onChange={handleName}
+          placeholder={t('fieldNamePlaceholder')}
+          value={name}
+        />
+      </Field>
 
-        <form className={css.form} onSubmit={handleSubmit}>
-          {targetStatus === 'missing' || targetStatus === 'changed' ? (
-            <div className={css.conflictBox} data-testid="hua-assets-form-target-invalid" role="alert">
-              <p className={css.conflictText}>
-                {t(targetStatus === 'missing' ? 'targetScopeMissing' : 'targetScopeChanged')}
-              </p>
-              <button
-                className={css.secondaryButton}
-                disabled={submitting}
-                onClick={onClose}
-                type="button"
-              >
-                {t('reselectScope')}
-              </button>
-            </div>
-          ) : targetStatus === 'error' ? (
-            <div className={css.conflictBox} data-testid="hua-assets-form-scope-error" role="alert">
-              <p className={css.conflictText}>{t('scopeError')}</p>
-              {onRetryScopeData ? (
-                <button
-                  className={css.secondaryButton}
-                  disabled={submitting}
-                  onClick={onRetryScopeData}
-                  type="button"
-                >
-                  {t('retry')}
-                </button>
-              ) : null}
-            </div>
-          ) : effectiveScopeState === 'error' ? (
-            <div className={css.conflictBox} data-testid="hua-assets-form-scope-error" role="alert">
-              <p className={css.conflictText}>{t('scopeDataError')}</p>
-              {onRetryScopeData ? (
-                <button
-                  className={css.secondaryButton}
-                  disabled={submitting}
-                  onClick={onRetryScopeData}
-                  type="button"
-                >
-                  {t('retry')}
-                </button>
-              ) : null}
-            </div>
-          ) : effectiveScopeState === 'loading' ? (
-            <p className={css.fieldHint} data-testid="hua-assets-form-scope-loading" role="status">
-              {t('scopeDataLoading')}
-            </p>
-          ) : null}
+      <Field hint={t(isEdit ? 'fieldRefHintEdit' : 'fieldRefHintCreate')} label={t('fieldRef')}>
+        <RefPreview placeholder={t('fieldRefPlaceholder')} refKey={previewRef} />
+      </Field>
 
-          <div className={css.field}>
-            <span className={css.fieldLabel}>{t('fieldType')}</span>
-            <div aria-label={t('fieldType')} className={css.radioRow} role="radiogroup">
-              {ASSET_TYPES.map(option => (
-                <button
-                  aria-checked={type === option}
-                  className={css.radioOption}
-                  disabled={submitting || isEdit}
-                  key={option}
-                  onClick={() => { setType(option) }}
-                  role="radio"
-                  type="button"
-                >
-                  {t(assetTypeLocaleKey(option))}
-                </button>
-              ))}
-            </div>
-            {isEdit ? <p className={css.fieldHint}>{t('fieldTypeLocked')}</p> : null}
-          </div>
+      <Field label={t('fieldDescription')}>
+        <TextArea
+          disabled={submitting}
+          onChange={handleDescription}
+          placeholder={t('fieldDescriptionPlaceholder')}
+          value={description}
+        />
+      </Field>
+    </FormDialog>
+  )
+}
 
-          <div className={css.field}>
-            <label className={css.fieldLabel} htmlFor={nameId}>
-              {t('fieldName')}
-            </label>
-            <input
-              autoFocus
-              className={css.textInput}
-              disabled={submitting}
-              id={nameId}
-              onChange={event => { setName(event.currentTarget.value) }}
-              placeholder={t('fieldNamePlaceholder')}
-              required
-              type="text"
-              value={name}
-            />
-            {duplicateAsset ? (
-              <div className={css.conflictBox} data-testid="hua-assets-duplicate-conflict" role="alert">
-                <p className={css.conflictText}>
-                  {t('duplicateNameConflict', {
-                    type: t(assetTypeLocaleKey(duplicateAsset.type)),
-                    name: duplicateAsset.name,
-                    refKey: duplicateAsset.refKey,
-                  })}
-                </p>
-                {!isEdit && onEditExisting ? (
-                  <button
-                    className={css.secondaryButton}
-                    disabled={submitting}
-                    onClick={() => { onEditExisting(duplicateAsset) }}
-                    type="button"
-                  >
-                    {t('editExistingAsset')}
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-
-          <div className={css.field}>
-            <span className={css.fieldLabel}>
-              {t(isEdit ? 'fieldRefStable' : 'fieldRefPreview')}
-            </span>
-            <div className={css.refPreviewBox} data-testid="hua-assets-ref-preview">
-              {previewRef ? (
-                <code className={css.refPreviewValue}>@{previewRef}</code>
-              ) : (
-                <span className={css.refPreviewPlaceholder}>
-                  {t(
-                    targetStatus === 'missing'
-                      ? 'targetScopeMissing'
-                      : targetStatus === 'changed'
-                        ? 'targetScopeChanged'
-                        : targetStatus === 'error'
-                          ? 'scopeError'
-                          : effectiveScopeState === 'loading'
-                            ? 'scopeDataLoading'
-                            : effectiveScopeState === 'error'
-                              ? 'scopeDataError'
-                              : 'fieldRefPlaceholder',
-                  )}
-                </span>
-              )}
-            </div>
-            <p className={css.fieldHint}>
-              {t(isEdit ? 'fieldRefHintEdit' : 'fieldRefHintCreate')}
-            </p>
-          </div>
-
-          <div className={css.field}>
-            <label className={css.fieldLabel} htmlFor={descriptionId}>
-              {t('fieldDescription')}
-            </label>
-            <textarea
-              className={css.textarea}
-              disabled={submitting}
-              id={descriptionId}
-              onChange={event => { setDescription(event.currentTarget.value) }}
-              placeholder={t('fieldDescriptionPlaceholder')}
-              value={description}
-            />
-          </div>
-
-          {error ? (
-            <p className={css.errorText} role="alert">
-              {t(mapAssetErrorKey(error))}
-            </p>
-          ) : null}
-
-          <div className={css.dialogFooter}>
-            <button
-              className={css.secondaryButton}
-              disabled={submitting}
-              onClick={onClose}
-              type="button"
-            >
-              {t('cancel')}
-            </button>
-            <button
-              className={css.primaryButton}
-              disabled={!canSubmit}
-              type="submit"
-            >
-              {submitting ? t('saving') : t(isEdit ? 'save' : 'create')}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+function RefPreview({ refKey, placeholder }: { readonly refKey: string | null; readonly placeholder: string }) {
+  const field = useField()
+  return (
+    <output aria-describedby={field?.describedBy} className={css.refPreviewBox} data-testid="hua-assets-ref-preview" id={field?.controlId}>
+      {refKey
+        ? <code className={css.refPreviewValue}>@{refKey}</code>
+        : <span className={css.refPreviewPlaceholder}>{placeholder}</span>}
+    </output>
   )
 }
