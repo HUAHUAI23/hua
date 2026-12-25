@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
 /** `{"active":"2","keys":{"1":"<base64>","2":"<base64>"}}`. Each key is 32 bytes. */
-const secretKeys = z.string().transform((text, context) => {
+export const secretKeys = z.string().transform((text, context) => {
   try {
     const value: unknown = JSON.parse(text)
     return value
@@ -49,7 +49,8 @@ export interface SecretKeys {
   keys: ReadonlyMap<string, Uint8Array>
 }
 
-function toSecretKeys(value: z.infer<typeof secretKeys>): SecretKeys {
+/** Index parsed keys by version. */
+export function toSecretKeys(value: z.infer<typeof secretKeys>): SecretKeys {
   return { active: value.active, keys: new Map(Object.entries(value.keys)) }
 }
 

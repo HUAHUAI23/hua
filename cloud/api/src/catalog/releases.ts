@@ -2,11 +2,11 @@ import { createHash, type webcrypto } from 'node:crypto'
 import { uuidv7 } from '@hua/ids'
 import { sql } from 'drizzle-orm'
 import type { z } from 'zod'
-import type { CatalogManifest, platformSchemas } from '../contracts/platform.ts'
+import type { CatalogManifest, ClientRelease, platformSchemas } from '../contracts/platform.ts'
 import type { AdminOperations } from '../ops/admin.ts'
 import { OpsError, type OpsTransaction } from '../ops/commands.ts'
 import { enqueueEvent } from '../ops/events.ts'
-import { toManifest, type ReleaseRow } from './latest.ts'
+import { toManifest, type ClientReleaseRow, type ReleaseRow } from './latest.ts'
 import type { CatalogStorage } from './storage.ts'
 
 /** The desktop client refuses larger artifacts by default. */
@@ -19,6 +19,8 @@ type PublishInput = z.infer<typeof platformSchemas.PublishCatalog>
 
 interface Options {
   storage: CatalogStorage
+  /** Upper bound for an installer buffered before publication. */
+  maxClientBytes?: number
   /** Public origin and optional path that serve the release bucket. Clients must allow this origin. */
   publicBaseUrl: string
   /** Active Ed25519 key. Every supported client must already trust its `kid`. */
@@ -32,7 +34,6 @@ function unavailable(cause: unknown) {
 
 /** Accept exactly what the client accepts: strict UTF-8 JSON without a byte order mark. */
 function isPublishable(bytes: Uint8Array) {
-  if (!bytes.length || bytes.length > maxArtifactBytes) return false
   try {
     JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes))
     return true
@@ -42,12 +43,15 @@ function isPublishable(bytes: Uint8Array) {
   }
 }
 
-/** Publishes validated public artifacts as signed, globally ordered catalog releases. */
+/** Signs public catalog manifests and desktop update policies after the artifacts are available. */
 export class CatalogReleases {
   readonly #options: Options
   readonly #baseUrl: string
 
   constructor(options: Options) {
+    if (options.maxClientBytes !== undefined && (!Number.isSafeInteger(options.maxClientBytes) || options.maxClientBytes < 1)) {
+      throw new Error('Invalid client artifact size limit')
+    }
     const url = new URL(options.publicBaseUrl)
     const secure = url.protocol === 'https:' || (url.protocol === 'http:' && loopback.has(url.hostname))
     if (!secure || url.search || url.hash || url.username || url.password) {
@@ -57,19 +61,21 @@ export class CatalogReleases {
     this.#baseUrl = url.href.replace(/\/+$/, '')
   }
 
-  async #store({ kind, artifact_ref }: PublishInput) {
+  async #store({ kind, artifact_ref }: PublishInput | { kind: 'client'; artifact_ref: string }) {
+    const client = kind === 'client'
+    const limit = client ? this.#options.maxClientBytes ?? 512 * 1024 * 1024 : maxArtifactBytes
     const { storage } = this.#options
     if (!artifactName.test(artifact_ref)) throw new OpsError('HUA_API_BAD_REQUEST', 'artifact_ref')
     let bytes: Uint8Array | undefined
     try {
-      bytes = await storage.readStaged(kind, artifact_ref, maxArtifactBytes + 1)
+      bytes = await storage.readStaged(kind, artifact_ref, limit + 1)
     } catch (error) {
       throw unavailable(error)
     }
-    if (!bytes || !isPublishable(bytes)) throw new OpsError('HUA_API_BAD_REQUEST', 'artifact_ref')
+    if (!bytes?.length || bytes.length > limit || (!client && !isPublishable(bytes))) throw new OpsError('HUA_API_BAD_REQUEST', 'artifact_ref')
     const sha256 = createHash('sha256').update(bytes).digest('hex')
     // The name is the content, so retries and rollbacks never change a published object.
-    const objectKey = `catalog/${kind}/${sha256}.json`
+    const objectKey = client ? `client/${sha256}` : `catalog/${kind}/${sha256}.json`
     try {
       await storage.publish(objectKey, bytes)
     } catch (error) {
@@ -78,7 +84,7 @@ export class CatalogReleases {
     return { objectKey, sha256, length: String(bytes.length) }
   }
 
-  async #sign(tx: OpsTransaction, fields: Omit<CatalogManifest, 'kid' | 'signature'>) {
+  async #sign(tx: OpsTransaction, fields: Omit<CatalogManifest, 'kid' | 'signature'> | Omit<ClientRelease, 'kid' | 'signature'>) {
     try {
       const { kid, privateKey } = await this.#options.signingKey(tx)
       const manifest = JSON.stringify({ ...fields, kid })
@@ -87,6 +93,34 @@ export class CatalogReleases {
     } catch (error) {
       throw unavailable(error)
     }
+  }
+
+  /** Mount as `publishClient` on the private admin app. */
+  readonly publishClient: AdminOperations['publishClient'] = {
+    prepare: async ({ artifact_ref, ...policy }) => {
+      const { objectKey, sha256, length } = await this.#store({ kind: 'client', artifact_ref })
+      return async tx => {
+        // Allocate publication order only after the preceding writer has committed.
+        await tx.execute(sql`LOCK TABLE catalog.client_releases IN SHARE ROW EXCLUSIVE MODE`)
+        const published_at = (this.#options.now?.() ?? new Date()).toISOString()
+        const { manifest, signature } = await this.#sign(tx, {
+          ...policy, url: `${this.#baseUrl}/${objectKey}`, length, sha256, published_at,
+        })
+        const { platform, arch, channel, version } = policy
+        const [row] = await tx.execute<{ id: string }>(sql`
+          INSERT INTO catalog.client_releases (id, platform, arch, channel, version, object_key, manifest_json, signature)
+          VALUES (${uuidv7()}, ${platform}, ${arch}, ${channel}, ${version}, ${objectKey}, ${manifest}::json, ${signature})
+          ON CONFLICT (platform, arch, channel, version) DO NOTHING RETURNING id`)
+        if (!row) throw new OpsError('HUA_ADMIN_VERSION_CONFLICT')
+        return row.id
+      }
+    },
+    read: async (tx, ref) => {
+      const [row] = await tx.execute<ClientReleaseRow>(sql`
+        SELECT manifest_json AS manifest, signature FROM catalog.client_releases WHERE id = ${ref}`)
+      if (!row) throw new Error('Missing client release')
+      return { ...row.manifest, signature: row.signature }
+    },
   }
 
   /** Mount as `publishCatalog` on the private admin app. */

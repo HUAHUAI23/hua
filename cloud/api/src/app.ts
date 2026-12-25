@@ -4,8 +4,8 @@ import { bodyLimit } from 'hono/body-limit'
 import { getConnInfo } from 'hono/bun'
 import { z } from 'zod'
 import { commerceSchemas, order, orderQuery, type Plan } from './contracts/commerce.ts'
-import type { CatalogReader } from './catalog/latest.ts'
-import { catalogQuery } from './contracts/platform.ts'
+import type { CatalogReader, ClientReader } from './catalog/latest.ts'
+import { catalogQuery, clientQuery } from './contracts/platform.ts'
 import { GrowthError, type MembershipView } from './growth/entitlement.ts'
 import type { EntitlementTokens } from './growth/tokens.ts'
 import type { SmsService } from './auth/sms.ts'
@@ -52,6 +52,7 @@ export interface ApiDependencies {
   readonly billing?: Pick<BillingQueries, 'overview' | 'transactions'>
   readonly membership?: (accountId: string) => Promise<MembershipView>
   readonly catalog?: CatalogReader
+  readonly clientRelease?: ClientReader
   readonly entitlements?: Pick<EntitlementTokens, 'issue'>
   readonly orders?: Pick<Orders, 'create' | 'cancel' | 'get' | 'list'>
   readonly payments?: Pick<PaymentSettlement, 'notify'>
@@ -106,8 +107,6 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     console.error('Cloud API request failed')
     return context.json({ code: 'HUA_API_INTERNAL', message: 'The request could not be completed', retryable: true }, 500)
   })
-
-  app.get('/health', (context) => context.json({ status: 'ok' }))
 
   app.post('/v1/auth/device', async (context) => {
     const client = getClientMetadata(context)
@@ -204,6 +203,18 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
       }),
       items, next_cursor: rows.length > size && last ? Buffer.from(last.product_id).toString('base64url') : null,
     })
+  })
+
+  const clientRelease = dependencies.clientRelease
+  if (clientRelease) app.get('/v1/client/latest', async context => {
+    context.header('Cache-Control', 'no-store')
+    await takeRateLimit(dependencies.rateLimiter, 'client:' + clientIp(context), 60, 60)
+    getClientMetadata(context)
+    const query = clientQuery.safeParse(context.req.query())
+    if (!query.success) throw new OpsError('HUA_API_BAD_REQUEST')
+    const release = await clientRelease(query.data)
+    if (!release) throw new OpsError('HUA_CLIENT_NOT_FOUND')
+    return context.json(release)
   })
 
   const catalog = dependencies.catalog

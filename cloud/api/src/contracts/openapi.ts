@@ -167,7 +167,11 @@ const routes = {
       429: { $ref: '#/components/responses/RateLimited' }, 503: response('ApiError'),
     }),
   },
-  '/v1/client/latest': { get: latest('latestClient', 'Get the matching client release', 'ClientRelease', clientQuery) },
+  '/v1/client/latest': {
+    get: latest('latestClient', 'Get the last published release for this exact platform, architecture and channel', 'ClientRelease', clientQuery, {
+      429: { $ref: '#/components/responses/RateLimited' }, 503: response('ApiError'),
+    }),
+  },
   '/v1/admin/products/{id}': {
     put: admin('putProduct', 'Update a product at the expected version', 'ConfigurationVersion', [configId], 'PutProduct'),
   },
@@ -186,7 +190,7 @@ const routes = {
       { 503: response('ApiError') }),
   },
   '/v1/admin/client/releases': {
-    post: admin('publishClient', 'Publish a client version', 'ClientRelease', [key], 'PublishClient'),
+    post: admin('publishClient', 'Publish a client version', 'ClientRelease', [key], 'PublishClient', { 503: response('ApiError') }),
   },
 }
 

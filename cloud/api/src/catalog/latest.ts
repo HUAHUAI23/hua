@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import type { z } from 'zod'
-import type { CatalogManifest, catalogQuery } from '../contracts/platform.ts'
+import type { CatalogManifest, catalogQuery, ClientRelease, clientQuery } from '../contracts/platform.ts'
 import type { CloudDatabase } from '../db/client.ts'
 import { OpsError } from '../ops/commands.ts'
 
@@ -34,4 +34,21 @@ export async function latestCatalog(db: Pick<CloudDatabase, 'execute'>, { kinds,
     throw new OpsError('HUA_CATALOG_UNAVAILABLE', undefined, { cause: error })
   }
   return rows.map(toManifest)
+}
+
+type ClientQuery = z.infer<typeof clientQuery>
+export type ClientReader = (query: ClientQuery) => Promise<ClientRelease | undefined>
+export type ClientReleaseRow = { manifest: Omit<ClientRelease, 'signature'>; signature: string }
+
+/** Return the last committed policy for exactly this target, without falling back to another channel. */
+export async function latestClient(db: Pick<CloudDatabase, 'execute'>, { platform, arch, channel }: ClientQuery) {
+  try {
+    const [row] = await db.execute<ClientReleaseRow>(sql`
+      SELECT manifest_json AS manifest, signature FROM catalog.client_releases
+      WHERE platform = ${platform} AND arch = ${arch} AND channel = ${channel}
+      ORDER BY publication DESC LIMIT 1`)
+    return row && { ...row.manifest, signature: row.signature }
+  } catch (error) {
+    throw new OpsError('HUA_CATALOG_UNAVAILABLE', undefined, { cause: error })
+  }
 }

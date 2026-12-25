@@ -12,12 +12,6 @@ type Operator = { id: string; role: 'finance' | 'publisher' | 'operator' }
 type Configure<Input extends z.ZodType, Output extends z.ZodType> =
   (tx: OpsTransaction, id: string, input: z.infer<Input>) => Promise<z.infer<Output>>
 
-interface Publish<Input, Output> {
-  /** Store an immutable result and return its reference. */
-  execute(tx: OpsTransaction, input: Input): Promise<string>
-  read(tx: OpsTransaction, ref: string): Promise<Output>
-}
-
 /** An operation that contacts another service, such as storage or a payment provider, before its result commits. */
 interface StagedPublish<Input, Output> {
   /**
@@ -36,7 +30,7 @@ export interface AdminOperations {
   putPaymentMethod: Configure<typeof schemas.PutPaymentMethod, typeof schemas.PaymentMethodStatus>
   syncPayment: StagedPublish<z.infer<typeof paymentId>, z.infer<typeof schemas.PaymentSync>>
   publishCatalog: StagedPublish<z.infer<typeof schemas.PublishCatalog>, z.infer<typeof schemas.CatalogManifest>>
-  publishClient: Publish<z.infer<typeof schemas.PublishClient>, z.infer<typeof schemas.ClientRelease>>
+  publishClient: StagedPublish<z.infer<typeof schemas.PublishClient>, z.infer<typeof schemas.ClientRelease>>
 }
 
 type Operation = keyof AdminOperations
@@ -134,15 +128,13 @@ export function createAdminApp(
 
   function publish<T extends object, R extends object>(
     path: string, operation: 'syncPayment' | 'publishCatalog' | 'publishClient',
-    input: (c: Context<AdminEnv>) => Promise<T>, output: z.ZodType<R>, handler?: Publish<T, R> | StagedPublish<T, R>,
+    input: (c: Context<AdminEnv>) => Promise<T>, output: z.ZodType<R>, handler?: StagedPublish<T, R>,
   ) {
     if (!handler) return
     app.post('/v1/admin/' + path, guard(operation, async (c, actor) => {
       const request = await input(c)
       const command = { subjectId: actor.id, operation, key: c.req.header('Idempotency-Key'), request }
-      let execute: ((tx: OpsTransaction) => Promise<string>) | undefined
-      if ('execute' in handler) execute = tx => handler.execute(tx, request)
-      else if (!await hasResult(db, command)) execute = await handler.prepare(request)
+      const execute = await hasResult(db, command) ? undefined : await handler.prepare(request)
       return async tx => {
         const ref = await executeOnce(tx, command, async () => {
           if (!execute) throw new Error('Missing idempotency result')

@@ -99,6 +99,13 @@
       "when": 1798900000000,
       "tag": "0014_hold_patrol",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1799000000000,
+      "tag": "0015_client_releases",
+      "breakpoints": true
     }
   ]
 }

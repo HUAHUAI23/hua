@@ -56,3 +56,9 @@ it('rejects denied and stalled requests instead of reporting a missing or stored
   state.hang = true
   await expect(storage.publish('catalog/models/abc.json', Buffer.from('{}'))).rejects.toThrow('timed out')
 })
+
+it('keeps client installers binary in the release bucket', async () => {
+  const { objects, storage } = setup()
+  await storage.publish('client/abc', Buffer.from([0, 255]))
+  expect(objects.get('/release/client/abc')?.type).toStartWith('application/octet-stream')
+})
