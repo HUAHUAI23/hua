@@ -69,7 +69,8 @@ FROM build AS build-local
 COPY cloud/api/test/alipay-fixture.ts cloud/api/test/alipay-fixture.ts
 COPY cloud/gateway/local cloud/gateway/local
 RUN bun build --target=bun --root . --outdir /out \
-      cloud/gateway/local/api.ts cloud/gateway/local/fakes.ts cloud/gateway/local/seed.ts cloud/gateway/local/smoke.ts
+      cloud/gateway/local/api.ts cloud/gateway/local/fakes.ts cloud/gateway/local/seed.ts cloud/gateway/local/smoke.ts \
+      cloud/gateway/local/reconcile.ts
 
 FROM runtime AS local
 COPY --from=build-local /out/cloud/gateway/local .

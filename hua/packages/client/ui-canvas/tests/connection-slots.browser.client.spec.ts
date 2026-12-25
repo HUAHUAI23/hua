@@ -435,7 +435,7 @@ createRoot(document.getElementById('root')).render(
     <style>
       :root {
         --dsw-alias-bg-base: #ffffff;
-        --dsw-alias-bg-l2: #f1f5f9;
+        --dsw-alias-bg-layer-2: #f1f5f9;
         --dsw-alias-bg-overlay: #ffffff;
         --dsw-alias-border-l3: #cbd5e1;
         --dsw-alias-border-selected: #2563eb;
@@ -446,7 +446,7 @@ createRoot(document.getElementById('root')).render(
         --dsw-alias-label-caption: #64748b;
         --dsw-alias-label-primary-inverted: #ffffff;
         --dsw-alias-state-error-primary: #dc2626;
-        --dsw-alias-state-warning-primary: #d97706;
+        --dsw-alias-state-warn-primary: #d97706;
         --dsw-alias-interactive-bg-hover: #f8fafc;
       }
       html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f8fafc; }

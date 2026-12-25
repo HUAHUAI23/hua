@@ -111,12 +111,16 @@ const enumCases: [string, Schema, readonly string[]][] = [
   ['媒体任务状态', at(gw, 'MediaTask.status'), GatewayMediaTaskStatusSchema.options],
 ]
 
-const orderFields = 'order_id product_id product_version method_id amount_minor currency status payment_status grant_status expires_at checkout'
+const orderFields = 'order_id product_id product_version product method_id amount_minor currency status payment_status grant_status expires_at checkout'
+const orderProductVariants = at(api, 'Order.product').oneOf ?? []
 
 /** 客户端已处理的字段。服务端增删字段时同步解码器，再改这里。 */
 const fields: [string, string][] = [
   ['Order', orderFields],
   ['Orders.items.[]', orderFields],
+  ['Order.product.0', 'kind tier period_months'],
+  ['Order.product.1', 'kind space_quota_bytes period_months'],
+  ['Order.product.2', 'kind credits'],
   ['Order.checkout', 'kind content expires_at'],
   ['Orders', 'items next_cursor'],
   ['ProcessingOrder', 'order_id'],
@@ -146,6 +150,8 @@ describe('cloud OpenAPI consistency', () => {
   it('商品类型与服务端一致', () => {
     expect(planVariants.map(variant => variant.properties?.kind?.const).sort())
       .toEqual(PlanViewSchema.options.map(option => option.shape.kind.value).sort())
+    expect(orderProductVariants.map(variant => variant.properties?.kind?.const).sort())
+      .toEqual(PlanViewSchema.options.map(option => option.shape.kind.value).sort())
   })
 
   it.each(fields)('%s 的字段与客户端一致', (path, known) => {
@@ -153,8 +159,15 @@ describe('cloud OpenAPI consistency', () => {
   })
 
   it.each([['全部字段', true], ['仅必填字段', false]])('解码器接受%s的响应', (_label, full) => {
-    const order = sample(at(api, 'Order'), full)
+    const order = sample(at(api, 'Order'), full) as Record<string, unknown>
     expect(parseOrderViewFromWire(order).status).not.toBe('unknown')
+    if (full) {
+      for (const variant of orderProductVariants) {
+        const product = parseOrderViewFromWire({ ...order, product: sample(variant, full) }).product
+        expect(product).toBeDefined()
+        expect(product?.kind).not.toBe('unknown')
+      }
+    }
     expect(() => parseOrderCheckoutFromWire(order, 0)).not.toThrow()
     expect(parseOrderPageFromWire(sample(at(api, 'Orders'), full)).items).toHaveLength(1)
     expect(() => parseProcessingOrderFromWire(sample(at(api, 'ProcessingOrder'), full))).not.toThrow()

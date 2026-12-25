@@ -1,0 +1,21 @@
+# smoke.sh 叠加在 compose.yaml 上：按运行区分镜像标签、不发布端口、限制每个容器的内存。需要 Compose 2.24 或更高版本。
+x-memory:
+  small: &small { mem_limit: 128m, memswap_limit: 128m }
+  large: &large { mem_limit: 256m, memswap_limit: 256m }
+
+x-local: &local
+  <<: *large
+  image: hua-cloud-local:${HUA_SMOKE_RUN:?由 smoke.sh 设置}
+
+services:
+  postgres: *large
+  redis: *small
+  storage: *small
+  fakes: { <<: *local, mem_limit: 128m, memswap_limit: 128m }
+  migrate: { <<: *large, image: 'hua-cloud-migrate:${HUA_SMOKE_RUN}' }
+  seed: *local
+  api: { <<: *local, ports: !reset [] }
+  gateway: { <<: *large, image: 'hua-cloud-gateway:${HUA_SMOKE_RUN}', ports: !reset [] }
+  worker: { <<: *large, image: 'hua-cloud-worker:${HUA_SMOKE_RUN}' }
+  # 对账脚本在这个容器中查询假支付渠道，需要与服务相同的请求改写。
+  smoke: { <<: *local, volumes: ['../gateway/local/fetch.ts:/local/fetch.ts:ro'] }

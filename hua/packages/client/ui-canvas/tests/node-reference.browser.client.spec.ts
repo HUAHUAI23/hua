@@ -229,7 +229,7 @@ function App() {
               style: {
                 padding: '8px 10px',
                 borderRadius: 10,
-                background: 'var(--dsw-alias-bg-l2)',
+                background: 'var(--dsw-alias-bg-layer-2)',
                 fontSize: 13,
                 lineHeight: 1.5,
                 display: 'flex',
@@ -320,7 +320,7 @@ createRoot(document.getElementById('root')).render(h(App))
 <style>
   :root {
     --dsw-alias-bg-base: #ffffff;
-    --dsw-alias-bg-l2: #f4f6f9;
+    --dsw-alias-bg-layer-2: #f4f6f9;
     --dsw-alias-bg-overlay: #ffffff;
     --dsw-alias-border-l3: #d8dee6;
     --dsw-alias-border-selected: #2563eb;

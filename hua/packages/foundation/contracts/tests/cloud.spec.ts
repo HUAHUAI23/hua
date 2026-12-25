@@ -126,6 +126,39 @@ describe('cloud shared contracts', () => {
     expect(() => parseTransactionPageFromWire({ items: [{ ...base, type: '' }], next_cursor: null })).toThrow()
   })
 
+  it('decodes order product snapshots and degrades only unknown product kinds', () => {
+    const base = {
+      order_id: newOrderId(), product_id: 'credits', product_version: '1', method_id: 'alipay', amount_minor: '1000',
+      currency: 'CNY', status: 'pending', payment_status: 'unpaid', grant_status: 'pending', expires_at: '2026-12-23T19:00:00.000Z',
+    }
+    const page = parseOrderPageFromWire({
+      items: [
+        base,
+        { ...base, order_id: newOrderId(), product: { kind: 'membership', tier: 'pro', period_months: 12 } },
+        { ...base, order_id: newOrderId(), product: { kind: 'space_addon', space_quota_bytes: '9007199254740993', period_months: 3 } },
+        { ...base, order_id: newOrderId(), product: { kind: 'credit_top_up', credits: '30000' } },
+        { ...base, order_id: newOrderId(), product: { kind: 'gift_card', face_value: '100' } },
+      ],
+      next_cursor: null,
+    })
+    expect(page.items.map(item => item.product)).toEqual([
+      undefined,
+      { kind: 'membership', tier: 'pro', periodMonths: 12 },
+      { kind: 'space_addon', spaceQuotaBytes: '9007199254740993', periodMonths: 3 },
+      { kind: 'credit_top_up', credits: '30000' },
+      { kind: 'unknown' },
+    ])
+    for (const broken of [
+      { kind: 'credit_top_up' },
+      { kind: 'membership', tier: 'pro' },
+      { kind: 'space_addon', space_quota_bytes: '0', period_months: 1 },
+      { kind: 123 },
+      null,
+    ]) {
+      expect(() => parseOrderViewFromWire({ ...base, product: broken })).toThrow()
+    }
+  })
+
   it('decodes public and authenticated offers, transactions, estimates and strict order intents', () => {
     const plansWire = {
       items: [

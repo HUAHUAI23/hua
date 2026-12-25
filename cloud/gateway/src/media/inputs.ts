@@ -21,6 +21,7 @@ export type InputLimits = {
 export interface VerifiedInput {
   readonly mime: string
   readonly dataUrl: () => Promise<string>
+  readonly signedUrl: (ttlSeconds: number) => Promise<string>
 }
 
 export interface MediaInputServices {
@@ -155,6 +156,7 @@ export class GatewayMediaInputs {
     for (const row of await usableInputs(this.services.db, input)) {
       readers.set(row.id, {
         mime: row.mime,
+        signedUrl: ttlSeconds => this.services.storage.signDownload(row.object_key, ttlSeconds),
         dataUrl: async () => {
           const bytes = await this.services.storage.read(row.object_key, Number(row.bytes) + 1)
           if (!bytes || bytes.length !== Number(row.bytes) || createHash('sha256').update(bytes).digest('hex') !== row.sha256) {

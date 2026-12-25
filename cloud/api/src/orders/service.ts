@@ -2,7 +2,7 @@ import { uuidv7 } from '@hua/ids'
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { topUpOrders } from '../billing/top-ups.ts'
-import type { commerceSchemas, Order, orderQuery, Plan } from '../contracts/commerce.ts'
+import { summarizeOrderProduct, type commerceSchemas, type Order, type orderQuery, type Plan } from '../contracts/commerce.ts'
 import type { CloudDatabase } from '../db/client.ts'
 import { encodeCursor, parseCursor } from '../db/cursor.ts'
 import { admitMembershipOrder, membershipOrders } from '../growth/orders.ts'
@@ -24,6 +24,7 @@ function view(order: StoredOrder, payment: PaymentView | undefined): Order {
   const expires_at = new Date(order.expiresAt).toISOString()
   return {
     order_id: order.id, product_id: order.product.product_id, product_version: order.product.version,
+    product: summarizeOrderProduct(order.product),
     method_id: payment.provider, amount_minor: order.amountMinor, currency: order.product.currency,
     status: order.status, payment_status: payment.status, grant_status: order.grantStatus, expires_at,
     ...(order.status === 'pending' && payment.content && {

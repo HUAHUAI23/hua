@@ -173,22 +173,18 @@
   border: 1px solid var(--dsw-alias-border-l3);
 }
 .approvalBadgePending {
-  color: var(--dsw-alias-state-warning-text, #b45309);
-  background: var(--dsw-alias-state-warning-bg, rgba(245, 158, 11, 0.14));
-  border-color: var(--dsw-alias-state-warning-border, rgba(245, 158, 11, 0.35));
+  background: var(--dsw-alias-state-warn-tertiary);
+  border-color: var(--dsw-alias-state-warn-secondary);
 }
 .approvalBadgeApproved {
-  color: var(--dsw-alias-state-success-text, #15803d);
-  background: var(--dsw-alias-state-success-bg, rgba(34, 197, 94, 0.14));
-  border-color: var(--dsw-alias-state-success-border, rgba(34, 197, 94, 0.35));
+  background: var(--dsw-alias-state-success-tertiary);
+  border-color: var(--dsw-alias-state-success-secondary);
 }
 .approvalBadgeRejected {
-  color: var(--dsw-alias-state-danger-text, #b91c1c);
-  background: var(--dsw-alias-state-danger-bg, rgba(239, 68, 68, 0.14));
-  border-color: var(--dsw-alias-state-danger-border, rgba(239, 68, 68, 0.35));
+  background: var(--dsw-alias-interactive-bg-hover-danger);
+  border-color: var(--dsw-alias-state-error-secondary);
 }
 .approvalBadgeTimeout {
-  color: var(--dsw-alias-label-caption);
   background: var(--dsw-alias-interactive-bg-hover);
   border-color: var(--dsw-alias-border-l3);
 }
@@ -199,7 +195,7 @@
   margin: 0;
   padding: 8px 10px;
   border-radius: 8px;
-  background: var(--dsw-alias-bg-subtle, var(--dsw-alias-interactive-bg-hover));
+  background: var(--dsw-alias-interactive-bg-hover);
 }
 .card .approvalField {
   display: flex;
@@ -227,7 +223,7 @@
 .approvalError {
   margin: 0;
   font-size: 12px;
-  color: var(--dsw-alias-state-danger-text, #b91c1c);
+  color: var(--dsw-alias-state-error-primary);
 }
 .approvalNote {
   margin: 0;
@@ -249,8 +245,8 @@
   background: var(--dsw-alias-interactive-bg-hover);
 }
 .card .approvalSessionBtn {
-  color: var(--dsw-alias-brand-on-primary, #ffffff);
-  background: var(--dsw-alias-brand-primary, #2563eb);
+  color: var(--dsw-alias-label-primary-foreground);
+  background: var(--dsw-alias-brand-primary);
 }
 .card .approvalSessionBtn:disabled {
   color: var(--dsw-alias-label-caption);
