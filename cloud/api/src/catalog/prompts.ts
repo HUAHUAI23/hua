@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto'
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
+import { isActiveAccount } from '../auth/postgres-repository.ts'
 import { positive } from '../contracts/commerce.ts'
 import type { PromptResolver } from '../contracts/platform.ts'
 import type { CloudDatabase } from '../db/client.ts'
@@ -26,15 +27,24 @@ export function publicPrompts(value: unknown) {
     pack_key: pack.pack_key, version: pack.version,
     digest: createHash('sha256').update(JSON.stringify(pack.body)).digest('hex'),
   }))
+  const incoming = sql`jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) AS r(pack_key text, version bigint, digest text)`
   return {
     bytes,
+    async preflight(db: Pick<CloudDatabase, 'execute'>) {
+      if (!rows.length) return
+      const conflicts = await db.execute(sql`
+        SELECT 1 FROM ${incoming}
+        JOIN catalog.prompt_pack_versions p USING (pack_key, version)
+        WHERE p.kind <> 'basic' OR p.body_sha256 IS DISTINCT FROM r.digest LIMIT 1`)
+      if (conflicts.length) throw new OpsError('HUA_ADMIN_VERSION_CONFLICT')
+    },
     async record(tx: OpsTransaction) {
       if (!rows.length) return
       // Republishing a previous catalog may reuse identical basic versions.
       const saved = await tx.execute(sql`
         INSERT INTO catalog.prompt_pack_versions AS p (pack_key, version, kind, body_sha256)
-        SELECT pack_key, version, 'basic', digest FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb)
-          AS r(pack_key text, version bigint, digest text)
+        SELECT pack_key, version, 'basic', digest FROM ${incoming}
+        ORDER BY pack_key, version
         ON CONFLICT (pack_key, version) DO UPDATE SET body_sha256 = excluded.body_sha256
         WHERE p.kind = 'basic' AND p.body_sha256 = excluded.body_sha256 RETURNING pack_key`)
       if (saved.length !== rows.length) throw new OpsError('HUA_ADMIN_VERSION_CONFLICT')
@@ -66,14 +76,18 @@ export async function storeAdvancedPrompt(db: CloudDatabase, secrets: SecretBox,
 export function promptResolver(db: CloudDatabase, secrets: SecretBox): PromptResolver {
   return {
     async resolvePrompt(accountId, key, version) {
+      if (!z.uuid().safeParse(accountId).success || !packKey.safeParse(key).success || !positive.safeParse(String(version)).success) {
+        throw new OpsError('HUA_ENTITLEMENT_REQUIRED')
+      }
       try {
-        const [row] = await db.execute<{ required_feature: string; key_version: string; body_encrypted: Buffer }>(sql`
-          SELECT p.required_feature, p.key_version, p.body_encrypted
-          FROM catalog.prompt_pack_versions p
-          JOIN identity.accounts a ON a.id = ${accountId} AND a.status = 'active'
-          JOIN identity.users u ON u.id = a.owner_user_id AND u.status = 'active'
-          WHERE p.kind = 'advanced' AND p.pack_key = ${key} AND p.version = ${String(version)}`)
-        if (row && (await readAccountEntitlements(db, accountId)).features.includes(row.required_feature)) {
+        const row = await db.transaction(async tx => {
+          if (!await isActiveAccount(tx, accountId)) return
+          const [pack] = await tx.execute<{ required_feature: string; key_version: string; body_encrypted: Buffer }>(sql`
+            SELECT required_feature, key_version, body_encrypted FROM catalog.prompt_pack_versions
+            WHERE kind = 'advanced' AND pack_key = ${key} AND version = ${String(version)}`)
+          if (pack && (await readAccountEntitlements(tx, accountId)).features.includes(pack.required_feature)) return pack
+        }, { isolationLevel: 'repeatable read', accessMode: 'read only' })
+        if (row) {
           return secrets.open({ keyVersion: row.key_version, ciphertext: Buffer.from(row.body_encrypted) },
             context(key, version, row.required_feature))
         }

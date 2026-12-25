@@ -22,6 +22,7 @@ async function setup(db: CloudDatabase) {
   storage.staged.set('client/build', bytes)
   const state = { available: true }
   const releases = new CatalogReleases({
+    db,
     storage, publicBaseUrl: 'https://cdn.example.test', maxClientBytes: bytes.length,
     signingKey: async () => {
       if (!state.available) throw new Error('private detail')

@@ -27,7 +27,7 @@ async function setup(db: CloudDatabase) {
   const storage = new MemoryStorage()
   const signer: { key: SigningKey | undefined } = { key: await sampleKey() }
   const releases = new CatalogReleases({
-    storage,
+    db, storage,
     publicBaseUrl: 'https://cdn.example.test/releases/',
     signingKey: async () => {
       if (!signer.key) throw new Error('private-key-detail')
@@ -215,7 +215,9 @@ it('reports an unreadable store as retryable and rejects an insecure public addr
   const response = await app.request('/v1/catalog/latest?kinds=models&since=0', { headers: clientHeaders })
   expect(response.status).toBe(503)
   expect(await response.json()).toEqual({ code: 'HUA_CATALOG_UNAVAILABLE', message: 'Request rejected', retryable: true })
-  const create = (publicBaseUrl: string) => () => new CatalogReleases({ storage: new MemoryStorage(), publicBaseUrl, signingKey: sampleKey })
+  const create = (publicBaseUrl: string) => () => new CatalogReleases({
+    db: { execute: () => { throw new Error('Unexpected query') } }, storage: new MemoryStorage(), publicBaseUrl, signingKey: sampleKey,
+  })
   for (const url of ['http://cdn.example.test', 'https://user:pass@cdn.example.test', 'https://cdn.example.test/?token=1']) {
     expect(create(url)).toThrow('HTTPS')
   }
@@ -260,6 +262,19 @@ it.skipIf(!hasPostgres)('keeps advanced bodies out of uploads, responses, manife
   expect(JSON.stringify(records)).not.toContain(privatePack.body)
 }))
 
+it.skipIf(!hasPostgres)('rechecks versions claimed during upload and rolls back the entire batch', () => withDatabase(async db => {
+  const { storage, publish, count } = await setup(db)
+  const other = { ...basic, pack_key: 'another' }
+  storage.staged.set('prompts/first', Buffer.from(JSON.stringify({ packs: [basic, other] })))
+  storage.beforePublish = async () => {
+    await storeAdvancedPrompt(db, box(), { ...privatePack, packKey: basic.pack_key, version: 1n })
+  }
+  expect((await publish('race', 'prompts')).status).toBe(409)
+  expect(await count('catalog.catalog_releases')).toBe(0)
+  const rows = await db.execute(sql`SELECT kind FROM catalog.prompt_pack_versions`)
+  expect(rows.map(row => row.kind)).toEqual(['advanced'])
+}))
+
 it.skipIf(!hasPostgres)('resolves only the requested version with live benefits and authenticated ciphertext', () => withDatabase(async db => {
   await upgrade(db)
   const secrets = box()
@@ -276,7 +291,14 @@ it.skipIf(!hasPostgres)('resolves only the requested version with live benefits 
     accountId: owner, product: membership, source: { kind: 'order', orderId: uuidv7() },
   }))
   await expect(read()).resolves.toBe(privatePack.body)
-  await expect(read(1n)).rejects.toThrow('HUA_ENTITLEMENT_REQUIRED')
+  for (const version of [1n, 0n, -1n, 2n ** 63n]) {
+    await expect(read(version)).rejects.toThrow('HUA_ENTITLEMENT_REQUIRED')
+  }
+  await expect(resolver.resolvePrompt('invalid', privatePack.packKey, 2n)).rejects.toThrow('HUA_ENTITLEMENT_REQUIRED')
+  await expect(resolver.resolvePrompt(owner, 'bad\0key', 2n)).rejects.toThrow('HUA_ENTITLEMENT_REQUIRED')
+  await db.execute(sql`UPDATE identity.users SET status = 'disabled'`)
+  await expect(read()).rejects.toThrow('HUA_ENTITLEMENT_REQUIRED')
+  await db.execute(sql`UPDATE identity.users SET status = 'active'`)
   await db.execute(sql`UPDATE identity.accounts SET status = 'disabled'`)
   await expect(read()).rejects.toThrow('HUA_ENTITLEMENT_REQUIRED')
   await db.execute(sql`UPDATE identity.accounts SET status = 'active'`)

@@ -3,6 +3,7 @@ import { uuidv7 } from '@hua/ids'
 import { sql } from 'drizzle-orm'
 import type { z } from 'zod'
 import type { CatalogManifest, ClientRelease, platformSchemas } from '../contracts/platform.ts'
+import type { CloudDatabase } from '../db/client.ts'
 import { entitlementPublicKeys } from '../growth/signing-keys.ts'
 import type { AdminOperations } from '../ops/admin.ts'
 import { OpsError, type OpsTransaction } from '../ops/commands.ts'
@@ -20,6 +21,7 @@ const artifactName = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/
 type PublishInput = z.infer<typeof platformSchemas.PublishCatalog>
 
 interface Options {
+  db: Pick<CloudDatabase, 'execute'>
   storage: CatalogStorage
   /** Upper bound for an installer buffered before publication. */
   maxClientBytes?: number
@@ -81,15 +83,13 @@ export class CatalogReleases {
     const sha256 = createHash('sha256').update(bytes).digest('hex')
     // The name is the content, so retries and rollbacks never change a published object.
     const objectKey = client ? `client/${sha256}` : `catalog/${kind}/${sha256}.json`
-    async function upload() {
-      try {
-        await storage.publish(objectKey, bytes)
-      } catch (error) {
-        throw unavailable(error)
-      }
+    await prompts?.preflight(this.#options.db)
+    try {
+      await storage.publish(objectKey, bytes)
+    } catch (error) {
+      throw unavailable(error)
     }
-    if (!prompts) await upload()
-    return { objectKey, sha256, length: String(bytes.length), prompts, upload }
+    return { objectKey, sha256, length: String(bytes.length), prompts }
   }
 
   async #sign(tx: OpsTransaction, fields: Omit<CatalogManifest, 'kid' | 'signature'> | Omit<ClientRelease, 'kid' | 'signature'>) {
@@ -141,13 +141,9 @@ export class CatalogReleases {
   /** Mount as `publishCatalog` on the private admin app. */
   readonly publish: AdminOperations['publishCatalog'] = {
     prepare: async input => {
-      const { objectKey, sha256, length, prompts, upload } = await this.#prepare(input)
+      const { objectKey, sha256, length, prompts } = await this.#prepare(input)
       return async tx => {
-        // Reject collisions with private versions before sending any bytes to the release bucket.
-        if (prompts) {
-          await prompts.record(tx)
-          await upload()
-        }
+        await prompts?.record(tx)
         // Held until commit, so release numbers become visible in order and a client cursor never skips one.
         await tx.execute(sql`LOCK TABLE catalog.catalog_releases IN SHARE ROW EXCLUSIVE MODE`)
         const [next] = await tx.execute<{ version: string }>(sql`
