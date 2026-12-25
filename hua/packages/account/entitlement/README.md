@@ -1,8 +1,8 @@
 # @hua/entitlement
 
-Host 通过 `ctx.entitlements` 读取权益、订阅变化、请求刷新、判断本地订阅功能，并处理会员与加购商品（`offers`）、订单创建与取消（`order`）、订单列表（`orders`）、内存态扫码收款复核（`checkout`）、服务端账务流水（`transactions`）和云端免费询价（`estimate`）。界面可从 `@hua/entitlement/types` 导入只读的 `EntitlementView`。快照使用 Unix 毫秒和十进制整数字符串，余额缺失与余额为零含义不同。余额只供展示，`OrderView` 省略二维码支付链接原文。基础能力始终可用，云端请求由服务端鉴权。Cordis 事件 `hua/entitlement/changed` 与 `hua/cloud/billing-changed` 分别广播快照变化和账务更新信号。
+Host 通过 `ctx.entitlements` 读取权益、订阅变化、请求刷新、判断本地订阅功能，并处理会员与加购商品（`offers`）、订单创建与取消（`order`）、订单列表（`orders`）、内存态扫码收款复核（`checkout`）、服务端账务流水（`transactions`）、本会话订单的变化（`watchOrders`）和云端免费询价（`estimate`）。界面可从 `@hua/entitlement/types` 导入只读的 `EntitlementView`。快照使用 Unix 毫秒和十进制整数字符串，余额缺失与余额为零含义不同。余额只供展示，`OrderView` 省略二维码支付链接原文。基础能力始终可用，云端请求由服务端鉴权。Cordis 事件 `hua/entitlement/changed` 与 `hua/cloud/billing-changed` 分别广播快照变化和账务更新信号。
 
-测试用 `new FakeEntitlements({ localFeatures, now, refresh, plans, signedIn })` 注入白名单、时钟、刷新结果与商品表。默认空快照、空白名单，无网络与持久化；未登录也可调用 `offers` 浏览商品价格，建单、扫码复核、查单、流水与询价要求已登录且在线。用 `publish`、`setPlans`、`setMembership`、`seedTransactions`、`setPriceRule`、`expireOrderQr`、`grantOrder` 控制状态与发放，用 `clear` 模拟退出并隔离旧账号的内存订单和幂等键。订阅先发当前值，后续合并连续更新，取消时结束。每次读取重新判断到期与宽限截止时间，模拟定时器唤醒时可调用 `publish` 通知订阅者。
+测试用 `new FakeEntitlements({ localFeatures, now, refresh, plans, signedIn })` 注入白名单、时钟、刷新结果与商品表。默认空快照、空白名单，无网络与持久化；未登录也可调用 `offers` 浏览商品价格，建单、扫码复核、查单、流水与询价要求已登录且在线。用 `publish`、`setPlans`、`setMembership`、`seedTransactions`、`setPriceRule`、`expireOrderQr`、`confirmCancel`、`grantOrder` 控制状态与发放，用 `clear` 模拟退出并隔离旧账号的内存订单和幂等键。订阅先发当前值，后续合并连续更新，取消时结束。每次读取重新判断到期与宽限截止时间，模拟定时器唤醒时可调用 `publish` 通知订阅者。
 
 付费来源由 `ctx.connections` 按能力分别保存。权益变化不改变用户选择。
 
@@ -23,13 +23,19 @@ Host 只按当前环境的公钥表选择 Ed25519 公钥，验签后核对声明
 - 账务通知与定时器：监听 `hua/cloud/billing-changed` 按 `(operation, reference, status)` 去重并合并刷新余额（在途时标记一次尾随刷新）；在状态变更时触发 `watch` 与 `hua/entitlement/changed`；按当前时钟调度到期前主动刷新以及 `exp`/`grace_until` 边界切换；在线处于宽限或过期状态时继续刷新，服务端仍返回旧权益时每隔 `maxRetryBackoffMs` 复查。
 - 重试：网络错误、408、429 和 5xx 按接口分别退避重试，自行计算的延迟从 `retryBackoffMs` 翻倍到 `maxRetryBackoffMs`，断网、退出或卸载时取消。服务端的 `Retry-After` 不受该上限限制，期间的定时器、账务通知、重连和手动 `refresh()` 都不发请求；自行退避期间账务通知并入待发重试，手动 `refresh()` 和重连立即请求。
 
-`CloudEntitlements` 还实现 `offers/order/orders/checkout/transactions`（不含 `estimate`），账号对象需另外提供 `requestPublic`，供未登录浏览价格：
+会员周期定时刷新：每次刷新权益时另读 `GET /v1/membership`，在会员到期、容量包到期和下一次发放额度的时刻重读权益与余额。服务端 worker 到点后才入账，所以之后 5 秒、1 分钟、5 分钟各补读一次。等待期间每隔 `scheduleCheckIntervalMs`（默认 10 分钟）核对当前时间，休眠醒来后最多晚这么久。本机时钟偏快时持续补读，直到服务端也越过该时刻。读取会员周期失败不影响权益视图，瞬时故障按 `maxRetryBackoffMs` 重试。断网、换号和退出时停止计时。
+
+`CloudEntitlements` 还实现 `offers/order/orders/checkout/watchOrders/transactions`（不含 `estimate`），账号对象需另外提供 `requestPublic`，供未登录浏览价格：
 
 - 写请求不自动重试。在途幂等键按账号存在内存中，超时后调用方用原键和原参数重发；同键换参数直接报 `HUA_ORDER_KEY_CONFLICT`，不发请求。202 回执按订单号读当前状态。
 - 订单金额与建单时确认的金额不符时，`order` 和 `checkout` 报 `HUA_PRICING_CHANGED`，不返回二维码。二维码只随 `checkout` 返回值交给调用方。
-- `checkout` 返回二维码后每隔 `orderPollIntervalMs`（默认 3 秒）查原单，发放、关闭、明确拒绝、退出、卸载或超过订单有效期后 `orderPollTailMs`（默认 5 分钟）停止，遵守 `Retry-After`。本会话下单或扫码过的订单首次查到已发放时发 `hua/cloud/billing-changed`（`operation: 'order'`、`status: 'granted'`），权益与余额都重读，在途请求结束后再读一次。
+- 建单返回 202 时可能还没有二维码。此时用原键重发 `order` 才会让服务端继续取码，只重复 `checkout` 没有作用。
+- `checkout` 打开未结束的订单后每隔 `orderPollIntervalMs`（默认 3 秒）查原单，发放、关闭、明确拒绝、退出、卸载或超过订单有效期后 `orderPollTailMs`（默认 5 分钟）停止，遵守 `Retry-After`。
+- 取消只登记请求，订单先变为 `cancel_requested`。等待确认的订单（取消中，或已付款待发放）一直查到有结果，不受上述时限约束，间隔随等待时间增加到 `maxRetryBackoffMs`。重启后从 `orders` 列表读到这类订单时接着查。`orderPhase` 把订单、支付和发放状态归纳为界面使用的一个状态。
+- `watchOrders` 先返回本会话跟踪的订单，之后在任一订单变化时返回最新全部，换号或退出后为空。
+- 本会话下单或扫码过的订单首次查到已发放时发 `hua/cloud/billing-changed`（`operation: 'order'`、`status: 'granted'`），权益与余额都重读，在途请求结束后再读一次。
 - 换号或退出后，迟到的响应报 `HUA_ACCOUNT_NOT_SIGNED_IN`，不交给调用方。非 2xx 响应转为 `CloudHttpError`，无法解码的响应报 `HUA_ACCOUNT_PROTOCOL_ERROR`，不附带响应内容。
 
-产品 profile 中，插件在账号服务（`ctx.huaAccount`）存在时启动 `CloudEntitlements`，并用 `huaEntitlements` Remote 发布 `state`、`watch`、`refresh` 和 `offers`，不发布任何改变账务的命令。验签公钥来自插件配置 `publicKeys`：键为账号 API 的 origin，值是 `db:entitlement-keys` 列出的 `{ kid, x }`。没有配置公钥的环境一律验签失败（`HUA_ENTITLEMENT_INVALID`），余额与价格仍可读取。目录公钥在 `catalogPublicKeys` 中按同样格式配置，不得与权益公钥共用密钥，装配 `CatalogCache` 时用 `importCatalogKeys(config)` 取得 `keysFor`。`hua-base` 从 `HUA_ENTITLEMENT_PUBLIC_KEYS` 与 `HUA_CATALOG_PUBLIC_KEYS`（JSON）读取，默认为空；安装包由主进程按随包的云端环境设置这两个变量。此装配尚未提供 `ctx.entitlements`（`CloudEntitlements` 还没有 `estimate`）。
+产品 profile 中，插件在账号服务（`ctx.huaAccount`）存在时启动 `CloudEntitlements`，并用 `huaEntitlements` Remote 发布 `state`、`watch`、`refresh`、`offers`、`order`、`orders`、`checkout`、`watchOrders` 和 `transactions`。`offers` 合并全部商品页。`checkout` 在 Host 把支付链接编码成二维码图形，链接原文不经过 Remote。验签公钥来自插件配置 `publicKeys`：键为账号 API 的 origin，值是 `db:entitlement-keys` 列出的 `{ kid, x }`。没有配置公钥的环境一律验签失败（`HUA_ENTITLEMENT_INVALID`），余额与价格仍可读取。目录公钥在 `catalogPublicKeys` 中按同样格式配置，不得与权益公钥共用密钥，装配 `CatalogCache` 时用 `importCatalogKeys(config)` 取得 `keysFor`。`hua-base` 从 `HUA_ENTITLEMENT_PUBLIC_KEYS` 与 `HUA_CATALOG_PUBLIC_KEYS`（JSON）读取，默认为空；安装包由主进程按随包的云端环境设置这两个变量。此装配尚未提供 `ctx.entitlements`（`CloudEntitlements` 还没有 `estimate`）。
 
 `CatalogCache` 负责同步签名公共目录（`models`、`pricing`、`prompts`、`templates`），与账号权益隔离，写入 `cloud_cache` 中 `subject = ''`、`account_id = ''`、`kind = 'catalog'` 的单条记录。启动调用 `start()` 会先从磁盘加载并重新验签与核对字节长度和 SHA-256，再请求免令牌的 `GET /v1/catalog/latest?kinds=...&since=...`（仅带 `X-Hua-Device-Id`、`X-Client-Platform`、`X-Client-Version`，拒绝重定向），并按 `pollIntervalMs`（默认 6 小时）周期刷新。批次中所有清单都通过 Ed25519 验签、受信来源 URL、版本递增、流式字节长度、SHA-256 与 UTF-8 JSON 校验后才在同一 SQLite 事务中原子替换并推进游标；任何旧版本、重复/非预期类型、损坏制品、重定向、网络或写盘失败都会保留上一可信版本和游标，并发 `sync` 合并为单次在途请求。

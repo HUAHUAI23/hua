@@ -124,7 +124,7 @@ test('用支付宝和微信支付扫码购买，取消后等待确认，并核�
       await account.getByRole('radio', { name: '微信支付' }).check()
       await screenshots(page, 'purchase')
       await button('下单并扫码支付').dblclick()
-      await expect(account.getByRole('img', { name: '微信支付付款码' })).toBeVisible()
+      await expect(account.getByRole('img', { name: '微信支付付款码' })).toBeInViewport({ ratio: 1 })
       expect(cloud.createdOrders()).toBe(1)
       await screenshots(page, 'payment')
       cloud.payLatest()
@@ -150,7 +150,7 @@ test('用支付宝和微信支付扫码购买，取消后等待确认，并核�
       await expect(orders.nth(3)).toContainText('未知状态')
       cloud.confirmCancellations()
       await expect(orders.nth(0)).toContainText('已取消')
-      await orders.nth(0).scrollIntoViewIfNeeded()
+      await orders.nth(4).scrollIntoViewIfNeeded()
       await screenshots(page, 'orders')
 
       await button('额度流水').click()

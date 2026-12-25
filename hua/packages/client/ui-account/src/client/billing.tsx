@@ -1,5 +1,5 @@
 /** 会员与加购、订单、流水三个入口，同一时间展开一个。 */
-import { useCallback, useState, useSyncExternalStore, type ReactNode, type SyntheticEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type SyntheticEvent } from 'react'
 import {
   orderPhase,
   type MembershipAndPlans, type OrderQuery, type OrderView, type PlanView, type TransactionPage, type TransactionView, type UsageQuery,
@@ -45,6 +45,11 @@ export function Billing(props: BillingProps) {
   const [open, setOpen] = useState<Panel | null>(null)
   const [plan, setPlan] = useState<PlanView | null>(null)
   const [paying, setPaying] = useState<OrderView['orderId'] | null>(null)
+  const card = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    // 账单区在页面底部，滚到顶部才能完整看到付款码。
+    if (open !== null) card.current?.scrollIntoView({ block: 'start' })
+  }, [open, plan, paying])
   const nameOf = useCallback((productId: string): string => {
     const known = offers?.data?.items.find(item => item.productId === productId)
     return known ? describePlan(known, format, t).name : productId
@@ -62,7 +67,7 @@ export function Billing(props: BillingProps) {
   } else if (open === 'orders') content = <Orders desk={desk} format={format} t={t} nameOf={nameOf} onPay={setPaying} />
   else if (open === 'transactions') content = <Transactions load={props.transactions} format={format} t={t} />
 
-  return <div className={styles.card}>
+  return <div ref={card} className={styles.card}>
     <div className={styles.actions}>
       {PANELS.filter(panel => signedIn || offline || panel.id === 'plans').map(panel => <button
         key={panel.id} type="button" className={styles.button} aria-expanded={open === panel.id} aria-controls="hua-account-billing"

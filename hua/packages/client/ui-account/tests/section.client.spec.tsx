@@ -7,6 +7,7 @@ import { OrderDesk } from '../src/client/orders.ts'
 import { AccountSection, type AccountSectionInjected } from '../src/client/section.tsx'
 import { en, zh } from '../src/client/locales.ts'
 
+Element.prototype.scrollIntoView = vi.fn() // jsdom 不实现滚动
 beforeEach(() => { vi.stubEnv('TZ', 'UTC') })
 afterEach(() => { cleanup(); vi.unstubAllEnvs() })
 

@@ -12,7 +12,9 @@ import { en, zh } from '../src/client/locales.ts'
 import { OrderDesk } from '../src/client/orders.ts'
 
 const now = Date.parse('2026-12-25T08:30:00Z')
-beforeEach(() => { vi.stubEnv('TZ', 'UTC'); vi.useFakeTimers({ now, toFake: ['Date'] }) })
+const scrollIntoView = vi.fn()
+Element.prototype.scrollIntoView = scrollIntoView // jsdom 不实现滚动
+beforeEach(() => { scrollIntoView.mockClear(); vi.stubEnv('TZ', 'UTC'); vi.useFakeTimers({ now, toFake: ['Date'] }) })
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); vi.useRealTimers() })
 
 const offers: MembershipAndPlans = {
@@ -88,6 +90,8 @@ describe('buying a plan', () => {
     click(en.placeOrder)
     expect(await screen.findByRole('img', { name: `${label} payment code` })).toBeTruthy()
     expect(cloud.intents).toMatchObject([{ kind: 'create', productId: 'pro-monthly', methodId: method, expectedAmountMinor: '3900' }])
+    // 打开价格、选择商品、显示付款码各滚动一次。
+    expect(scrollIntoView).toHaveBeenCalledTimes(3)
 
     const [placed] = cloud.orders.values()
     act(() => { cloud.desk.merge([{ ...placed!, status: 'paid', paymentStatus: 'paid' }]) })
