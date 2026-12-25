@@ -212,6 +212,7 @@ it.skipIf(!hasPostgres)('posts the missed months of periods bought before the up
   const paid = await insert(annual)
   const empty = await insert(free)
   await upgrade(db)
+  await upgrade(db)
 
   await workers(db).run(at('2027-03-20T00:00:00'))
   expect(await posted(db, paid.accountId)).toEqual(months(paid.periodId, 3))
