@@ -12,6 +12,7 @@ import { readMembership } from './growth/periods.ts'
 import { saleProducts } from './growth/products.ts'
 import { SigningKeys } from './growth/signing-keys.ts'
 import { EntitlementTokens } from './growth/tokens.ts'
+import { createAlertChannel, createOperatorAlerts } from './ops/alerts.ts'
 import { createPayments } from './orders/payments.ts'
 import { Orders } from './orders/service.ts'
 import { SecretBox } from './payments/secret-box.ts'
@@ -42,7 +43,10 @@ export async function startApi(options: { sms?: (db: CloudDatabase) => NonNullab
         jwtSecret: config.jwtSecret,
       },
     )
-    const payments = config.paymentKeys && createPayments(database.db, config.paymentKeys, config.publicBaseUrl)
+    const alerts = createOperatorAlerts(createAlertChannel(config.alerts))
+    const payments = config.paymentKeys && createPayments(database.db, config.paymentKeys, config.publicBaseUrl, {
+      alert: alerts.payment,
+    })
     const entitlements = config.entitlementKeys && new EntitlementTokens(
       database.db, new SigningKeys(new SecretBox(config.entitlementKeys.active, config.entitlementKeys.keys)),
     )

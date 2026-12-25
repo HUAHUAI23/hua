@@ -64,11 +64,17 @@ interface PaymentRow extends Record<string, unknown> {
 const columns = sql`id, trade_no, account_id, subject_type, subject_id, method_id, provider, amount_minor::text,
   currency, status, provider_trade_id`
 
+export interface SettlementOptions {
+  /** Called when a provider callback or checkout replay records contradicting trade facts. */
+  alert?(paymentId: string, code: string): Promise<void>
+}
+
 export class PaymentSettlement {
   constructor(
     private readonly db: CloudDatabase,
     private readonly methods: Pick<PaymentMethods, 'open' | 'openAll' | 'acknowledge'>,
     private readonly subjects: PaymentSubjects,
+    private readonly options: SettlementOptions = {},
   ) {}
 
   /** Never throws. Only a committed outcome is acknowledged, so the provider repeats everything else. */
@@ -159,7 +165,7 @@ export class PaymentSettlement {
       throw new OpsError(code === 'HUA_PAYMENT_MISMATCH' ? code : 'HUA_PAYMENT_UNAVAILABLE', undefined, { cause: error })
     }
     if (matched) return
-    await this.#mismatched(paymentId)
+    await this.#mismatched(paymentId, evidence.source)
   }
 
   async #settle(tx: OpsTransaction, paymentId: string, outcome: Outcome, { kind, source, eventId }: Evidence) {
@@ -232,15 +238,24 @@ export class PaymentSettlement {
         if (!(error instanceof PaymentGatewayError)) throw error
         const { trade, eventId } = notification
         await this.db.transaction(tx => record(tx, payment, 'mismatch', { source: 'notify', outcome: trade, eventId }))
-        return this.#mismatched(payment.id)
+        return this.#mismatched(payment.id, 'notify')
       }
     }
     throw rejected
   }
 
-  async #mismatched(paymentId: string): Promise<never> {
+  async #mismatched(paymentId: string, source: Source): Promise<never> {
     console.error('Payment facts do not match', { paymentId })
     await this.#recordFailure(paymentId, 'HUA_PAYMENT_MISMATCH')
+    // Scheduled checks alert through `PaymentChecks`, and operator sync returns 409 directly.
+    if (source !== 'scheduler' && source !== 'admin') {
+      try {
+        await this.options.alert?.(paymentId, 'HUA_PAYMENT_MISMATCH')
+      } catch {
+        // A broken alert transport must not mask `HUA_PAYMENT_MISMATCH` after the mismatch committed.
+        console.error('Payment mismatch alert delivery failed', { paymentId })
+      }
+    }
     throw new OpsError('HUA_PAYMENT_MISMATCH')
   }
 
