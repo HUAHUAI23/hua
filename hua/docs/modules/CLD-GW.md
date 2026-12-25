@@ -145,6 +145,11 @@ CLD-GW 只处理用户明确选用 cloud 的 LLM、图片和视频请求。网�
 ### 8.1 执行与中断
 
 - **LLM** 正常路径为 `held → submitting → streaming → succeeded`。开流前失败返回 HTTP 错误，开流后不能改 HTTP 状态。客户端断开或主动停止时网关请求上游停止，在限定时间内收取最终 usage。已发生且可核实的 token 按实结算，即使流中断也保留 `interrupted` 和实扣摘要。确认未产生用量则释放。末帧丢失只查账，不自动重发消息。实现在 `cloud/gateway/src/llm/stream.ts` 的 `ChatStreams`。厂商发出首个有效片段才算受理，此前失败返回 HTTP 错误。OpenAI 兼容协议断开连接会丢失用量，因此客户端离开后网关不再转发，在 `drainMs` 内继续读取，超时才断开并转 `reconciling`。只有随结束原因或在其后到达的 usage 可用于结算。
+- **LLM 用量** 由 `cloud/gateway/src/llm/usage.ts` 的 `meterChat` 归一化，不估算也不修正。
+  - 缓存命中兼容 `prompt_tokens_details.cached_tokens`、`prompt_cache_hit_tokens`、顶层 `cached_tokens` 等写法，多处同时出现时取最大值，未报告按 0 计。
+  - 以下情况视为缺少可靠用量，转 `reconciling`，不扣费：缓存量无法识别或超过输入，`total_tokens` 与输入输出之和不符，有输出却报告零输出，有输出用量却报告零输入。思考 token 不计入 `completion_tokens` 的渠道属于第二种，接入前须先适配。
+  - 确认没有输出且用量全为零时净扣减为零：客户端仍在线则按 0 结算，已离开则释放。
+  - 结算事务失败时以同参重试一次。仍失败则尽力转 `reconciling`，数据库不可用时由租约到期接管。
 - **媒体** 正常路径为 `held → submitting → running → transferring → succeeded`。网关在请求仍在内存时提交，异步厂商返回 ID 后由 worker 轮询，同步返回的图片可直接转存。按固定槽位写入并校验全部承诺的产物后才能结算并开放下载。转存暂时失败从原回执恢复，不能再次生成。同步响应丢失且厂商无法补取时按不可交付处理。确定失败或不可交付则释放，标为 `failed`。
 - **取消竞争** 未提交时条件更新为 `cancelled` 并释放。已提交时只写取消意图，由原渠道确认。确认取消无交付则释放。厂商不支持取消或已完成时继续查结果，可交付成功仍结算。取消与成功通过同一终态条件更新裁决，迟到回执不改账。
 - **写终态** 由 `cloud/gateway/src/billing/settle.ts` 的 `GatewaySettlements` 统一执行，状态、错误码、用量、输入清理时间与 CLD-API 的结算或释放同事务提交。`succeeded` 只能结算，`failed`、`cancelled` 只能释放，`interrupted` 有可核实用量时结算，否则释放。同参重放只读返回原回执，未取得终态的一方返回 `lost` 并停止写入。CLD-API 拒绝用量时整笔回滚，记录转 `reconciling`，由租约持有者安排下次检查。以 `OUTCOME_UNKNOWN` 关闭即按未核实到期释放，冻结到期前会被拒绝。
