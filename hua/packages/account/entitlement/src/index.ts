@@ -405,8 +405,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     },
   }]), 'entitlement migrations')
 
-  let disposed = false
-  ctx.effect(() => () => { disposed = true }, 'hua-entitlement.lifecycle')
+  const lifecycle = new AbortController()
+  ctx.effect(() => () => { lifecycle.abort() }, 'hua-entitlement.lifecycle')
 
   const logger = ctx.logger('hua-entitlement')
   let catalogStatus: CatalogStatus | null = null
@@ -421,7 +421,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     logger.warn('Cloud catalog sync is disabled because no cloud API address is configured')
   } else {
     const keysFor = await importCatalogKeys(parsed)
-    if (disposed) return
+    if (lifecycle.signal.aborted) return
     const environment = new URL(parsed.catalogApiBaseUrl).origin
     const missingKeys = keysFor(environment).size === 0
     const allowedArtifactOrigins = parsed.catalogArtifactOrigins.length > 0
@@ -483,10 +483,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   }
 
   ctx.inject(['huaAccount'], async (child) => {
-    let accountDisposed = false
-    child.effect(() => () => { accountDisposed = true }, 'hua-entitlement.account-lifecycle')
+    const accountLifecycle = new AbortController()
+    child.effect(() => () => { accountLifecycle.abort() }, 'hua-entitlement.account-lifecycle')
     const keysFor = await importEntitlementKeys(parsed)
-    if (accountDisposed) return
+    if (accountLifecycle.signal.aborted) return
     const service = new CloudEntitlements(child, {
       db: child.huaDb, account: child.huaAccount, keysFor, catalogStatus,
     })

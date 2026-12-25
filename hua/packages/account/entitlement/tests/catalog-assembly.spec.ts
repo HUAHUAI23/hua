@@ -109,7 +109,12 @@ async function startCatalogServer(options: {
   return {
     origin,
     requests,
-    close: () => new Promise<void>((resolve, reject) => { server.close(err => err ? reject(err) : resolve()) }),
+    close: () => new Promise<void>((resolve, reject) => {
+      server.close((err) => {
+        if (err) reject(err)
+        else resolve()
+      })
+    }),
   }
 }
 
