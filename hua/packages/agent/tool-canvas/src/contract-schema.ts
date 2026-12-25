@@ -120,13 +120,11 @@ function convertNode(
     case 'object': {
       const enumKeys = node.propertyNames?.enum?.filter((item): item is string => typeof item === 'string')
       if (enumKeys && enumKeys.length > 0 && isSchemaRecord(node.additionalProperties)) {
-        const entrySpec = convertNode(node.additionalProperties, defs, visiting, options, depth + 1)
-        const properties: ParameterSchemaSpec = {}
-        for (const key of enumKeys) {
-          if (depth === 0 && options.omitKeys?.has(key)) continue
-          properties[key] = entrySpec
+        return {
+          type: 'object',
+          additionalProperties: true,
+          description: `可用键：${enumKeys.join(', ')}。`,
         }
-        return { type: 'object', additionalProperties: false, properties }
       }
       if (node.properties) {
         const requiredSet = new Set(node.required ?? [])

@@ -1,13 +1,16 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
-import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, LlmAdapter, ToolCallId, type GenerateOptions, type LlmResolvedModelInfo, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import * as canvas from '@hua/canvas-yjs'
+import { ModelKeySchema } from '@hua/contracts'
 import * as db from '@hua/db'
+import type { MediaInput, ModelSpec } from '@hua/generation'
 import { openAIImageSpec } from '@hua/generation-openai-images'
 import { recordUsage } from '@hua/usage'
 import { assert, expect, it, vi } from 'vitest'
+import { z } from 'zod'
 import { recordings, type Recording } from '../../../../evals/recordings.ts'
 import { Playback, replay } from '../../../../evals/run.ts'
 import { host, policyConfig, route } from './host.ts'
@@ -310,4 +313,189 @@ it('keeps the Agent image on the canvas after a failed regeneration and Host res
   } finally {
     await restarted.fiber.dispose()
   }
+})
+
+const replayVideoSpec: ModelSpec = {
+  key: ModelKeySchema.parse('video/mock/harbor-v1'),
+  kind: 'video',
+  displayName: 'Harbor Video v1',
+  paramsSchema: z.strictObject({
+    prompt: z.string().trim().min(1),
+    aspectRatio: z.enum(['16:9', '9:16']).default('16:9'),
+    resolution: z.enum(['720p', '1080p']).default('720p'),
+    durationSeconds: z.union([z.literal(4), z.literal(8)]).default(4),
+  }).refine(p => p.resolution === '720p' || p.durationSeconds === 8, {
+    message: '1080p requires durationSeconds 8',
+    path: ['durationSeconds'],
+  }),
+  capabilities: {
+    outputKind: 'video',
+    maxInputImages: 2,
+    supportsFirstFrame: true,
+    supportsLastFrame: true,
+    supportsReferenceImages: true,
+  },
+  pricingProfile: {
+    currency: 'USD',
+    billingMetric: 'duration_second',
+    estimate: input => ({
+      currency: 'USD',
+      amount: Number(input.durationSeconds ?? 4) * (input.resolution === '1080p' ? 0.05 : 0.025),
+      metrics: { durationSeconds: Number(input.durationSeconds ?? 4) },
+    }),
+  },
+  prepareConfig: ({ params, media }) => ({ ...params, media }),
+  parseConfig: config => config,
+  getTaskMode: () => 'async',
+  getPricingInput: config => ({
+    resolution: typeof config.resolution === 'string' ? config.resolution : '720p',
+    durationSeconds: typeof config.durationSeconds === 'number' ? config.durationSeconds : 4,
+  }),
+  collectInputResources: config => Array.isArray(config.media) ? (config.media as MediaInput[]) : [],
+}
+
+class ScriptedVideoWorkflowAdapter extends LlmAdapter {
+  readonly requests: GenerateOptions[] = []
+  private readonly firstFrameNodeId: string
+  private videoNodeId?: string
+
+  constructor(firstFrameNodeId: string) {
+    super()
+    this.firstFrameNodeId = firstFrameNodeId
+  }
+
+  override async resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
+    return { provider, id: model, name: model, inputModalities: ['text', 'image'] }
+  }
+
+  override async *stream(request: GenerateOptions): AsyncIterable<StreamChunk> {
+    this.requests.push(request)
+    const step = this.requests.length
+
+    for (const msg of request.messages) {
+      if (msg.role !== 'tool') continue
+      for (const block of msg.content) {
+        if (block.type !== 'text') continue
+        const match = /^([0-9a-f-]{36}) \[video_generation\]/mu.exec(block.text)
+        if (match?.[1]) this.videoNodeId = match[1]
+      }
+    }
+
+    const emitTool = (name: string, args: Record<string, unknown>): StreamChunk[] => {
+      const id = ToolCallId(`video-replay-${step}`)
+      return [
+        { type: 'block-start', index: 0, blockType: 'tool-call' },
+        { type: 'block-end', index: 0, block: { type: 'tool-call', id, name, arguments: JSON.stringify(args) } },
+        { type: 'finish', reason: { kind: 'tool-calls' } },
+      ]
+    }
+
+    if (step === 1) {
+      for (const chunk of emitTool('canvas_read', {})) yield chunk
+      return
+    }
+    if (step === 2) {
+      for (const chunk of emitTool('canvas_add_nodes', {
+        nodes: [{
+          nodeType: 'video_generation',
+          title: '雨夜启航',
+          model: String(replayVideoSpec.key),
+          prompt: '木船破雾驶离栈桥',
+          params: { aspectRatio: '16:9', resolution: '720p', durationSeconds: 4 },
+        }],
+      })) yield chunk
+      return
+    }
+    if (!this.videoNodeId) throw new Error('Expected video_generation node ID in tool output')
+    if (step === 3) {
+      for (const chunk of emitTool('canvas_connect', {
+        edges: [{ kind: 'media', source: this.firstFrameNodeId, target: this.videoNodeId, targetSlot: 'firstFrame' }],
+      })) yield chunk
+      return
+    }
+    if (step === 4) {
+      for (const chunk of emitTool('canvas_update_node', {
+        nodeId: this.videoNodeId,
+        patch: {
+          nodeType: 'video_generation',
+          params: { aspectRatio: '16:9', resolution: '1080p', durationSeconds: 8 },
+        },
+      })) yield chunk
+      return
+    }
+    if (step === 5) {
+      for (const chunk of emitTool('generate_video', { nodeId: this.videoNodeId })) yield chunk
+      return
+    }
+    yield { type: 'block-start', index: 0, blockType: 'text' }
+    yield { type: 'block-end', index: 0, block: { type: 'text', text: '已创建视频节点、接入首帧、调整参数并提交生成。' } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  }
+}
+
+it('replays creating a video_generation node, connecting firstFrame, updating params and submitting generation with spend approval', async () => {
+  const { ctx, home, open, create, attachJob } = await host({ sessionBudget: { USD: 1, CNY: 0 } })
+  ctx.generation.models.register(replayVideoSpec)
+  const framePath = join(home, 'first-frame.png')
+  await writeFile(framePath, Buffer.from(png, 'base64'))
+  const { id: firstFrameMediaId } = await ctx.mediaStore.importFile(framePath, { purpose: 'upload' })
+
+  const agent = await open('video-end-to-end-replay')
+  const { id: canvasId } = ctx.canvas.create({ title: '视频首帧回放' })
+  ctx.canvas.bindSession(canvasId, agent.session.id)
+  const { created } = ctx.canvas.apply(canvasId, [{
+    op: 'add_node',
+    tempId: 'frame',
+    node: {
+      nodeType: 'local_upload',
+      title: '首帧素材',
+      media: { mediaObjectId: firstFrameMediaId, kind: 'image', mimeType: 'image/png', width: 1, height: 1 },
+    },
+  }], { author: 'person', clientId: 'eval' })
+  const firstFrameNodeId = created.frame
+  assert.isDefined(firstFrameNodeId)
+
+  const adapter = new ScriptedVideoWorkflowAdapter(firstFrameNodeId)
+  const dispose = ctx.llm.registerAdapter([route.provider], adapter)
+  let approvalCount = 0
+  agent.ctx.on('approval/request', () => {
+    // Draft tools (add, connect, update) must never trigger generation before generate_video asks for spend approval.
+    expect(create).not.toHaveBeenCalled()
+    approvalCount += 1
+    return Promise.resolve<ApprovalOutcome>('allowed-once')
+  })
+
+  agent.followup(createUserMessage({
+    source: { kind: 'user' },
+    content: [{ type: 'text', text: '新建一个雨夜启航生视频节点，把首帧素材接上首帧，改成 1080p 8 秒后提交生成。' }],
+  }))
+  await agent.whenIdle()
+  dispose()
+
+  const events = await agent.session.readEvents()
+  const calledTools = events.flatMap(event => event.type === 'tool/call' ? [event.data.name] : [])
+  const errors = events.flatMap(event => event.type === 'tool/result' && event.data.message.isError ? [event.data.message] : [])
+  expect(errors).toEqual([])
+  expect(calledTools).toEqual([
+    'canvas_read',
+    'canvas_add_nodes',
+    'canvas_connect',
+    'canvas_update_node',
+    'generate_video',
+  ])
+  expect(approvalCount).toBe(1)
+  expect(create).toHaveBeenCalledOnce()
+  expect(attachJob).toHaveBeenCalledOnce()
+
+  const submittedDraft = create.mock.calls[0]?.[0].draft
+  expect(submittedDraft).toMatchObject({
+    model: replayVideoSpec.key,
+    params: {
+      prompt: '木船破雾驶离栈桥',
+      aspectRatio: '16:9',
+      resolution: '1080p',
+      durationSeconds: 8,
+    },
+    media: [{ mediaObjectId: firstFrameMediaId, kind: 'image', role: 'first_frame' }],
+  })
 })

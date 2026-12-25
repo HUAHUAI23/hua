@@ -24,7 +24,7 @@ export function recordings(image: string, note: string, mediaId: string) {
         { name: 'canvas_update_node', args: { nodeId: note, patch: { nodeType: 'text', text: '橘猫' } } },
         { name: 'canvas_add_nodes', args: { nodes: [
           { title: '动作', text: '午睡' },
-          { nodeType: 'image_generation', title: '分镜', prompt: '橘猫午睡', size: '1024x1024' },
+          { nodeType: 'image_generation', title: '分镜', prompt: '橘猫午睡', params: { size: '1024x1024' } },
         ] } },
         '已修改便签，新增便签和生图节点。',
       ],
