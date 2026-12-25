@@ -13,6 +13,7 @@ import {
   apply,
   en,
   formatMessage,
+  resolveToolbarDensity,
   zh,
   type FreeChatToolbarActions,
   type FreeChatTranslator,
@@ -357,5 +358,66 @@ describe('ui-free-chat plugin apply', () => {
     expect(disposeKnowledge).toHaveBeenCalledTimes(1)
     expect(disposePresets).toHaveBeenCalledTimes(1)
     await ctx.fiber.dispose()
+  })
+})
+
+describe('FreeChatToolbar responsive collapse', () => {
+  it('resolves full, icon-only, and more density from composer width and budget', () => {
+    expect(resolveToolbarDensity(0, 0, 0)).toBe('full')
+    expect(resolveToolbarDensity(600, 300, 168)).toBe('full')
+    expect(resolveToolbarDensity(600, 120, 168)).toBe('icon')
+    expect(resolveToolbarDensity(288, 96, 168)).toBe('icon')
+    expect(resolveToolbarDensity(288, 59, 168)).toBe('more')
+  })
+
+  it('collapses into the More menu when available width is too narrow for two icons and supports Escape', async () => {
+    const originalResizeObserver = globalThis.ResizeObserver
+    const ResizeObserverStub: typeof ResizeObserver = class {
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    }
+    globalThis.ResizeObserver = ResizeObserverStub
+
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.dataset.composerCard !== undefined) return new DOMRect(0, 0, 260, 100)
+      if (this.dataset.testRow !== undefined) return new DOMRect(0, 0, 240, 40)
+      if (this.dataset.testSibling !== undefined) return new DOMRect(0, 0, 195, 32)
+      return new DOMRect(0, 0, 0, 0)
+    })
+
+    try {
+      const actions = createActions()
+      render(
+        <div data-composer-card="">
+          <div data-test-row="">
+            <div data-test-tools="">
+              <span data-test-sibling="">+</span>
+              <FreeChatToolbar sessionId={sid('s-narrow')} actions={actions} t={translateZh} />
+            </div>
+          </div>
+        </div>,
+      )
+
+      const moreBtn = await screen.findByRole('button', { name: zh.moreButtonAria })
+      expect(moreBtn.getAttribute('aria-expanded')).toBe('false')
+      expect(screen.queryByRole('button', { name: zh.knowledgeButtonAria })).toBeNull()
+
+      fireEvent.click(moreBtn)
+      expect(moreBtn.getAttribute('aria-expanded')).toBe('true')
+      const menu = screen.getByRole('menu', { name: zh.morePopoverTitle })
+      fireEvent.click(within(menu).getByRole('menuitem', { name: zh.knowledgeButton }))
+      expect(await screen.findByText(zh.knowledgePopoverTitle)).toBeTruthy()
+
+      fireEvent.click(screen.getByRole('button', { name: new RegExp(zh.moreBack) }))
+      expect(screen.getByRole('menu', { name: zh.morePopoverTitle })).toBeTruthy()
+
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(document.activeElement).toBe(moreBtn)
+    } finally {
+      rectSpy.mockRestore()
+      globalThis.ResizeObserver = originalResizeObserver
+    }
   })
 })

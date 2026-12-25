@@ -16,6 +16,7 @@ export interface PresetPickerProps {
   readonly error: string | null
   readonly busy: boolean
   readonly open: boolean
+  readonly compact?: boolean
   readonly onOpenChange: (open: boolean) => void
   readonly onRetry: () => void
   readonly onApplyPreset: (selection: PresetSelection | null) => Promise<void>
@@ -37,7 +38,7 @@ export interface PresetPopoverContentProps {
   readonly t: FreeChatTranslator
 }
 
-function SparkleIcon() {
+export function SparkleIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <path
@@ -325,8 +326,9 @@ export function PresetPicker(props: PresetPickerProps) {
       <button
         ref={anchorRef}
         type="button"
-        className={`${styles.trigger} ${active ? styles.triggerActive : ''}`}
+        className={`${styles.trigger} ${active ? styles.triggerActive : ''} ${props.compact ? styles.triggerCompact : ''}`}
         aria-label={ariaLabel}
+        title={ariaLabel}
         aria-haspopup="dialog"
         aria-expanded={props.open}
         onClick={() => { onOpenChange(!props.open) }}

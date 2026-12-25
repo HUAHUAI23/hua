@@ -63,6 +63,7 @@ export function PopoverPortal({
       if (event.key === 'Escape') {
         event.stopPropagation()
         onClose()
+        anchorRef.current?.focus()
       }
     }
     const onPointerDown = (event: PointerEvent) => {
