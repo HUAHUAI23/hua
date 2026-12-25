@@ -50,12 +50,15 @@ async function status(db: CloudDatabase) {
     FROM ops.platform_settings WHERE starts_with(setting_key, 'products/')
     ORDER BY setting_key, platform_settings.version DESC`)])
   const payments = await db.execute<{
-    payment_id: string; account_id: string; subject_type: PaymentSubject; order_id: string; provider: string
-    amount_minor: string; payment: string; last_error_code: string | null; created_at: Date | string
+    payment_id: string; account_id: string; subject_type: PaymentSubject; order_id: string; trade_no: string
+    provider: string; amount_minor: string; payment: string; notified: boolean; settled_by: string | null
+    last_error_code: string | null; created_at: Date | string
   }>(sql`
-    SELECT id AS payment_id, account_id, subject_type, subject_id AS order_id, provider, amount_minor::text,
-           status AS payment, last_error_code, created_at
-    FROM payments.payments ORDER BY created_at DESC, id DESC LIMIT 10`)
+    SELECT p.id AS payment_id, p.account_id, p.subject_type, p.subject_id AS order_id, p.trade_no, p.provider,
+           p.amount_minor::text, p.status AS payment, p.last_error_code, p.created_at,
+           EXISTS (SELECT 1 FROM payments.payment_events WHERE payment_id = p.id AND kind = 'notified') AS notified,
+           (SELECT source FROM payments.payment_events WHERE payment_id = p.id AND kind = 'succeeded' LIMIT 1) AS settled_by
+    FROM payments.payments p ORDER BY p.created_at DESC, p.id DESC LIMIT 10`)
   const rows = []
   for (const { account_id, subject_type, created_at, ...payment } of payments) {
     const order = await stores[subject_type].find(db, account_id, payment.order_id)

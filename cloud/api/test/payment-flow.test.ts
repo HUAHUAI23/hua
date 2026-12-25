@@ -243,7 +243,14 @@ async function flow(provider: Provider, deployment: Deployment, db: CloudDatabas
   expect(await desktop.notify(late.tradeNo)).toBe(500)
   expect(await desktop.order(late.id)).toMatchObject({ status: 'cancelled', grant_status: 'pending' })
   expect(await desktop.credits()).toBe('1001')
-  expect((await deployment.command('src/scripts/ops.ts', 'status')).stdout).toContain('HUA_PAYMENT_MISMATCH')
+  const report = (await deployment.command('src/scripts/ops.ts', 'status')).stdout
+  expect(report).toContain('HUA_PAYMENT_MISMATCH')
+  // The columns the runbook reads after a real payment.
+  expect(report).toMatch(new RegExp(membership.tradeNo + '.*succeeded.*true.*notify.*paid.*granted'))
+  expect(report).toMatch(new RegExp(lost.tradeNo + '.*succeeded.*true.*scheduler.*paid.*granted'))
+  // The operator can ask the provider again about one payment.
+  const [row] = await db.execute<{ id: string }>(sql`SELECT id FROM payments.payments WHERE trade_no = ${lost.tradeNo}`)
+  expect((await deployment.command('src/scripts/ops.ts', 'sync', row!.id)).stdout).toContain('"status":"paid"')
 
   // Three unfinished orders, then both processes stop. One is paid while nothing is listening.
   const paidWhileDown = await desktop.buy('trial')
