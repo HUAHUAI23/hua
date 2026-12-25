@@ -450,9 +450,9 @@ def cycle(only=None):
         set_label(issues[job["number"]], "in-review" if review else "in-progress")
         start(job, job["reviewer"] if review else roster[slot])
 
-    # 先给必须回原槽位的续做和修复分配目录，再派可移动的审查。
+    # 先修复，再审查，最后续做新功能：名额少时先让写好的 PR 合并。
     queued = (j for j in tasks if j["number"] in issues and j["state"] == "queued" and j.get("after", 0) <= now)
-    for job in sorted(queued, key=lambda j: j["kind"] == "review"):
+    for job in sorted(queued, key=lambda j: {"fix": 0, "review": 1}.get(j["kind"], 2)):
         review = job["kind"] == "review"
         slot = job["slot"]
         if review:

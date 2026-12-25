@@ -10,8 +10,10 @@ import {
   type HuaApprovalStatus,
   type ParsedSpendApprovalReason,
   type SpendApprovalEstimate,
+  type SpendApprovalSpec,
   type SpendQuotaSource,
 } from './approval-definition.ts'
+import { formatCredits, formatSpec } from './cost.ts'
 import type { CanvasCardsLocaleKey } from './locales.ts'
 import css from './cards.module.css'
 
@@ -50,6 +52,7 @@ export interface SpendApprovalCardProps {
   readonly action: string
   readonly target?: string
   readonly model?: string
+  readonly spec?: SpendApprovalSpec
   readonly estimate?: SpendApprovalEstimate
   readonly sessionSpent?: SpendApprovalEstimate
   readonly quotaSource?: SpendQuotaSource
@@ -166,20 +169,21 @@ interface ApprovalMetaProps {
   readonly action: string
   readonly target?: string | undefined
   readonly model?: string | undefined
+  readonly spec?: SpendApprovalSpec | undefined
   readonly estimate?: SpendApprovalEstimate | undefined
   readonly sessionSpent?: SpendApprovalEstimate | undefined
   readonly quotaSource?: SpendQuotaSource | undefined
   readonly t: PropsLocale<'huaCards'>['t']
 }
 
-function ApprovalDetails({ action, target, model, estimate, sessionSpent, quotaSource, t }: ApprovalMetaProps) {
+function ApprovalDetails({ action, target, model, spec, estimate, sessionSpent, quotaSource, t }: ApprovalMetaProps) {
   const sourceLabel = quotaSource === 'cloud' ? t('sourceCloud') : quotaSource === 'byok' ? t('sourceByok') : undefined
   const estimateText = estimate
-    ? quotaSource === 'cloud'
+    ? formatCredits(estimate, t) ?? (quotaSource === 'cloud'
       ? t('approvalEstimateCloud').replace('{amount}', formatApprovalEstimate(estimate))
       : quotaSource === 'byok'
         ? t('approvalEstimateByok').replace('{amount}', formatApprovalEstimate(estimate))
-        : t('estimateLabel').replace('{amount}', formatApprovalEstimate(estimate))
+        : t('estimateLabel').replace('{amount}', formatApprovalEstimate(estimate)))
     : t('approvalEstimateUnknown')
 
   return (
@@ -200,6 +204,12 @@ function ApprovalDetails({ action, target, model, estimate, sessionSpent, quotaS
           <dd>{model}</dd>
         </div>
       )}
+      {spec !== undefined && (
+        <div className={css.approvalField}>
+          <dt>{t('approvalFieldSpec')}</dt>
+          <dd>{formatSpec(spec, t)}</dd>
+        </div>
+      )}
       <div className={css.approvalField}>
         <dt>{t('approvalFieldEstimate')}</dt>
         <dd className={css.approvalCost}>{estimateText}</dd>
@@ -207,7 +217,7 @@ function ApprovalDetails({ action, target, model, estimate, sessionSpent, quotaS
       {sessionSpent !== undefined && (
         <div className={css.approvalField}>
           <dt>{t('approvalFieldSessionSpent')}</dt>
-          <dd className={css.approvalCost}>{formatApprovalEstimate(sessionSpent)}</dd>
+          <dd className={css.approvalCost}>{formatCredits(sessionSpent, t) ?? formatApprovalEstimate(sessionSpent)}</dd>
         </div>
       )}
       {sourceLabel !== undefined && (
@@ -235,6 +245,7 @@ function SpendApprovalFlow({
   action,
   target,
   model,
+  spec,
   estimate,
   sessionSpent,
   quotaSource,
@@ -333,6 +344,7 @@ function SpendApprovalFlow({
         action={action}
         target={target}
         model={model}
+        spec={spec}
         estimate={estimate}
         sessionSpent={sessionSpent}
         quotaSource={quotaSource}
@@ -425,6 +437,7 @@ export function SpendApprovalComposer({ matched, useChat, t }: SpendApprovalComp
   const action = durable?.action ?? parsedReason?.action ?? approval.toolName
   const target = durable?.target ?? parsedReason?.target
   const model = durable?.model ?? parsedReason?.model
+  const spec = durable?.spec ?? parsedReason?.spec
   const estimate = durable?.estimate ?? parsedReason?.estimate
   const sessionSpent = durable?.sessionSpent ?? parsedReason?.sessionSpent
   const quotaSource = durable?.quotaSource ?? parsedReason?.quotaSource
@@ -442,6 +455,7 @@ export function SpendApprovalComposer({ matched, useChat, t }: SpendApprovalComp
       action={action}
       {...(target ? { target } : {})}
       {...(model ? { model } : {})}
+      {...(spec ? { spec } : {})}
       {...(estimate ? { estimate } : {})}
       {...(sessionSpent ? { sessionSpent } : {})}
       {...(quotaSource ? { quotaSource } : {})}
@@ -500,6 +514,7 @@ export function SpendApprovalHistoryView({
         action={data.action}
         target={data.target}
         model={data.model}
+        spec={data.spec}
         estimate={data.estimate}
         sessionSpent={data.sessionSpent}
         quotaSource={data.quotaSource}

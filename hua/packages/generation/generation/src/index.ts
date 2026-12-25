@@ -5,8 +5,8 @@ import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { CanvasError } from '@hua/canvas'
 import type { CanvasService } from '@hua/canvas'
-import type { CanvasNode, MediaSlotSource, ModelKey } from '@hua/contracts'
-import { MediaObjectIdSchema, ModelKeySchema } from '@hua/contracts'
+import type { CanvasNode, MediaSlotSource, ModelKey, PriceSpec } from '@hua/contracts'
+import { MediaObjectIdSchema, ModelKeySchema, PriceSpecSchema } from '@hua/contracts'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import { z } from 'zod'
 import {
@@ -19,6 +19,12 @@ import {
   type ProviderPoll,
   type ProviderStart,
 } from '@hua/provider-callers'
+import { submittedParams, type CloudQuoter, type CloudQuoteTerms } from './quote.ts'
+
+export {
+  CloudQuoteError, quoteExpired, quoteStillValid, quoteTerms, submittedParams, taskQuote,
+  type CloudQuoter, type CloudQuoteRequest, type CloudQuoteTerms,
+} from './quote.ts'
 
 /** Stable errors raised before or during a generation call. */
 export const HUA_GEN_ERROR_CODES = [
@@ -150,6 +156,10 @@ export interface CostEstimate {
   readonly currency: string
   readonly amount: number
   readonly metrics: Readonly<Record<string, number>>
+  /** Parameters that decided a cloud unit price. Omitted when every specification costs the same. */
+  readonly spec?: PriceSpec
+  /** Present only on cloud quotes. */
+  readonly cloud?: CloudQuoteTerms
 }
 
 /** Pricing implementation owned by a ModelSpec. */
@@ -192,6 +202,8 @@ export interface ModelSpec {
   readonly paramsSchema: z.ZodType<Readonly<Record<string, unknown>>>
   readonly capabilities: ModelCapabilities
   readonly pricingProfile: PricingProfile
+  /** Names of submitted parameters that affect the unit price, such as `resolution`. */
+  readonly priceParams?: readonly string[]
   readonly ui?: ModelParamsUi
   /**
    * @param input - Defaults-resolved parameters and validated media references.
@@ -393,6 +405,25 @@ export interface GenerationService {
   validate(draft: GenerationTaskDraft): ValidatedGeneration
   /** Estimate cost from the same parsed config passed to the caller. */
   estimate(task: ValidatedGeneration): CostEstimate
+  /**
+   * @param task - Validated task to price.
+   * @returns The price-relevant parameters read from the configuration that will be submitted, if the model declares any.
+   */
+  priceSpec(task: ValidatedGeneration): PriceSpec | undefined
+  /**
+   * Price a task for its billing source. Free, and never falls back to another source.
+   * @param task - Validated task to price.
+   * @param source - BYOK returns the local reference estimate. Cloud asks the account's price service.
+   * @param signal - Cancels the cloud request.
+   * @returns A quote that can be shown, approved and persisted.
+   * @throws CloudQuoteError when no cloud price is available.
+   */
+  quote(task: ValidatedGeneration, source: ConnectionSource, signal: AbortSignal): Promise<CostEstimate>
+  /**
+   * @param quoter - Cloud price provider for image and video tasks.
+   * @returns Disposer removing the provider.
+   */
+  registerCloudQuoter(quoter: CloudQuoter): () => void
   /** Submit one validated task through the explicitly selected route. */
   submit(task: ValidatedGeneration, route: ConnectionRoute): Promise<ProviderStart>
   /** Register an API-format/model caller. */
@@ -403,6 +434,7 @@ export interface GenerationService {
 export class HuaGenerationService implements GenerationService {
   readonly models: ModelRegistry
   readonly callers: CallerRegistry
+  #cloudQuoter: CloudQuoter | undefined
 
   /**
    * @param models - Optional registry, useful for composition and tests.
@@ -482,6 +514,38 @@ export class HuaGenerationService implements GenerationService {
     }
   }
 
+  priceSpec(task: ValidatedGeneration): PriceSpec | undefined {
+    const names = this.models.get(task.model).priceParams
+    if (!names?.length) return undefined
+    const params = submittedParams(task.parsedConfig)
+    const spec = PriceSpecSchema.safeParse(Object.fromEntries(names.map((name) => {
+      const value = params[name]
+      return [name, typeof value === 'number' || typeof value === 'boolean' ? String(value) : value]
+    })))
+    if (!spec.success) {
+      throw new GenerationError(`Missing price parameters for ${String(task.model)}`, 'HUA_GEN_INVALID_CONFIG', { cause: spec.error })
+    }
+    return spec.data
+  }
+
+  async quote(task: ValidatedGeneration, source: ConnectionSource, signal: AbortSignal): Promise<CostEstimate> {
+    signal.throwIfAborted()
+    const reference = this.estimate(task)
+    if (source === 'byok') return reference
+    if (task.kind === 'audio') throw new GenerationError('Cloud audio generation is unavailable', 'HUA_GEN_UNSUPPORTED')
+    if (!this.#cloudQuoter) throw new GenerationError('No cloud price service is available', 'HUA_GEN_CONNECTION_MISSING')
+    const spec = this.priceSpec(task)
+    return this.#cloudQuoter({ model: task.model, kind: task.kind, metrics: reference.metrics, ...(spec && { spec }) }, signal)
+  }
+
+  registerCloudQuoter(quoter: CloudQuoter): () => void {
+    if (this.#cloudQuoter) throw new GenerationError('A cloud price service is already registered', 'HUA_GEN_INVALID_REGISTRATION')
+    this.#cloudQuoter = quoter
+    return () => {
+      if (this.#cloudQuoter === quoter) this.#cloudQuoter = undefined
+    }
+  }
+
   submit(task: ValidatedGeneration, route: ConnectionRoute): Promise<ProviderStart> {
     const spec = this.models.get(task.model)
     if (spec.apiFormats !== undefined && !spec.apiFormats.includes(route.format)) {
@@ -521,6 +585,7 @@ export class HuaGenerationService implements GenerationService {
   dispose(): void {
     this.callers.clear()
     this.models.clear()
+    this.#cloudQuoter = undefined
   }
 }
 

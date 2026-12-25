@@ -91,6 +91,14 @@ export function createCommerceServer(now: () => number = () => iat * 1000) {
         }
         return jsonResponse(order)
       }
+      case 'estimatePricing': {
+        const { usage, spec } = op.body
+        const items = usage.map(({ metric, quantity }) => ({ metric, quantity, amount: quantity }))
+        return jsonResponse({
+          items, total: String(items.reduce((sum, item) => sum + BigInt(item.amount), 0n)), price_version: '3',
+          expires_at: new Date(now() + 60_000).toISOString(), ...(spec && { spec }),
+        })
+      }
       case 'listTransactions': return jsonResponse({ items: transactions, next_cursor: null })
       default: throw new Error(`Unexpected cloud operation: ${op.name}`)
     }

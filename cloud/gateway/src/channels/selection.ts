@@ -10,8 +10,8 @@ import { classifyFailure, cooldownMs, defaultCooldowns, type Cooldowns, type Sub
 import type { PlatformChannel, PlatformChannels } from './platform.ts'
 import { WeightedRotation } from './rotation.ts'
 
-/** A number is a minimum, a string must be listed by the channel, true is a required flag. */
-export type Requirements = Readonly<Record<string, string | number | true>>
+/** A number is a minimum, a string or list of strings must be listed by the channel, true is a required flag. */
+export type Requirements = Readonly<Record<string, string | readonly string[] | number | true>>
 
 export type ChannelRequest = {
   ref: CallRef
@@ -63,6 +63,7 @@ export function supports(capabilities: Readonly<Record<string, unknown>>, requir
     const have = Object.hasOwn(capabilities, name) ? capabilities[name] : undefined
     if (typeof need === 'number') return typeof have === 'number' && have >= need
     if (typeof need === 'string') return Array.isArray(have) && have.includes(need)
+    if (typeof need === 'object') return Array.isArray(have) && need.every(item => have.includes(item))
     return have === true
   })
 }

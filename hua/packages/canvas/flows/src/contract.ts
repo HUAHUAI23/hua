@@ -94,16 +94,26 @@ export interface FlowRunView extends FlowRun {
   readonly nodes: readonly NodeRunState[]
 }
 
+/** What the Host approved for one request. An Agent task on the cloud source carries the quote it was approved with. */
+export type TaskAuthorization = Pick<Parameters<GenTasks['create']>[0], 'approvalDigest' | 'quote'>
+
 /** Resolved generation request and the media used to prepare it. */
 export interface NodeTaskInput {
-  readonly request: NodeTaskRequest & { readonly approvalDigest?: string }
+  readonly request: NodeTaskRequest & TaskAuthorization
   readonly dependencies: Dependencies
   readonly continuation?: { readonly source: NodeId; readonly videoId: MediaObjectId }
 }
 
-/** flow_run 的逐成员预算，包含尚在排队或等待派生输入的节点。 */
+/** 单个流程成员获批时的预算与可选模型参数快照；省略的模型与参数由 `Flows.run` 按当前画布快照固化。 */
+export type FlowMemberApproval = Pick<GenTask['estimate'], 'amount' | 'currency' | 'spec' | 'cloud'> & {
+  readonly metrics?: GenTask['estimate']['metrics']
+  readonly model?: GenTask['draft']['model']
+  readonly params?: Readonly<Record<string, unknown>>
+}
+
+/** flow_run 的逐成员预算与报价约束，包含尚在排队或等待派生输入的节点。 */
 export interface FlowApproval {
-  readonly estimates: ReadonlyMap<NodeId, Pick<GenTask['estimate'], 'amount' | 'currency'>>
+  readonly estimates: ReadonlyMap<NodeId, FlowMemberApproval>
 }
 
 /** A single-node quote that must still match before a run is reserved. */
@@ -126,10 +136,10 @@ export interface Flows {
    * @param canvasId - canvas containing the target.
    * @param target - runnable node or group, optionally restricted to an explicit nonempty member list.
    * @param origin - initiator assigned by the Host.
-   * @param approval - Return the approved digest for a final image request or supply a prepared video quote or per-member flow estimates.
+   * @param approval - Return the approved digest and any cloud quote for a final image request, or supply a prepared video quote or per-member flow estimates.
    * @returns The newly accepted run. Flow estimates are reserved even for deferred members.
    */
-  run(canvasId: CanvasId, target: FlowRunRequest, origin: CanvasOrigin, approval?: FlowApproval | NodeApproval | ((request: NodeTaskRequest) => string | undefined)): FlowRun
+  run(canvasId: CanvasId, target: FlowRunRequest, origin: CanvasOrigin, approval?: FlowApproval | NodeApproval | ((request: NodeTaskRequest) => TaskAuthorization | undefined)): FlowRun
   /**
    * Requests cancellation of unfinished members. Repeated cancellation is safe.
    * @param runId - existing invocation.

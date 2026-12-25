@@ -3,7 +3,7 @@ import { sql, type SQL } from 'drizzle-orm'
 import { order } from '../contracts/commerce.ts'
 import type { AdminOperations } from '../ops/admin.ts'
 import { OpsError, putSetting } from '../ops/commands.ts'
-import type { GatewaySession, PaymentGateway, PaymentProvider } from './gateway.ts'
+import { PaymentGatewayError, type GatewaySession, type PaymentGateway, type PaymentProvider } from './gateway.ts'
 import type { SecretBox } from './secret-box.ts'
 
 export interface PaymentMethodReader {
@@ -94,10 +94,16 @@ export class PaymentMethods {
     return this.#session(row)
   }
 
-  /**
-   * Every version of a provider that can verify a callback, the enabled one first. Versions whose
-   * keys no longer load are skipped.
-   */
+  /** The latest readable credentials for the same trades, even after new orders were disabled. */
+  async replacement(db: PaymentMethodReader, provider: PaymentProvider, id: string, identity: string) {
+    for await (const candidate of this.openAll(db, provider)) {
+      if (candidate.id === id) break
+      if (candidate.session.identity === identity) return candidate.session
+    }
+    return undefined
+  }
+
+  /** Readable versions, enabled first and then newest first. */
   async *openAll(db: PaymentMethodReader, provider: PaymentProvider): AsyncGenerator<{ id: string; session: GatewaySession }> {
     const rows = await db.execute(sql`
       SELECT ${sessionColumns} FROM payments.payment_methods
@@ -108,7 +114,7 @@ export class PaymentMethods {
         session = this.#session(row)
       } catch (error) {
         if (!(error instanceof OpsError)) throw error
-        console.error('Payment method cannot verify notifications', { methodId: row.id, code: error.code })
+        console.error('Payment method cannot be opened', { methodId: row.id, code: error.code })
         continue
       }
       yield { id: String(row.id), session }
@@ -149,5 +155,34 @@ export class PaymentMethods {
     }
     const notifyUrl = `${this.#options.publicBaseUrl}/v1/payments/notify/${provider.data}`
     return gateway.open(parsed, notifyUrl)
+  }
+}
+
+/**
+ * Call a provider with the payment's pinned channel version. When the provider refuses those keys
+ * or signs a reply they cannot verify, retry once with the latest readable credentials for the same
+ * merchant, app and environment, including after new orders were disabled.
+ * @param db Database reader used to load sealed `payments.payment_methods` rows.
+ * @param methods Configured payment channel manager.
+ * @param payment Payment routing fields identifying its pinned channel version and trade number.
+ * @param call Provider operation to run with the opened gateway session.
+ * @returns Result of the provider operation.
+ */
+export async function callPaymentMethod<T>(
+  db: PaymentMethodReader,
+  methods: Pick<PaymentMethods, 'open' | 'replacement'>,
+  payment: { readonly methodId: string; readonly provider: PaymentProvider; readonly tradeNo: string },
+  call: (session: GatewaySession, tradeNo: string) => Promise<T>,
+): Promise<T> {
+  const pinned = await methods.open(db, payment.methodId)
+  try {
+    return await call(pinned, payment.tradeNo)
+  } catch (error) {
+    // A provider that already dropped the old keys refuses them, or signs answers they cannot verify.
+    const refused = error instanceof PaymentGatewayError && (!error.retryable || error.code.endsWith('SIGNATURE_INVALID'))
+    if (!refused) throw error
+    const current = await methods.replacement(db, payment.provider, payment.methodId, pinned.identity)
+    if (!current) throw error
+    return await call(current, payment.tradeNo)
   }
 }

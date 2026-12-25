@@ -57,6 +57,7 @@ it('publishes the entitlement snapshot and public prices once the account servic
     ctx.provide('huaAccount', fake.account as never)
     await vi.waitFor(() => { expect(ctx.get('huaEntitlements')).toBeDefined() })
     const controller = ctx.get('huaEntitlements')!
+    expect(ctx.get('entitlements')?.getState()).toEqual(controller.state())
     const signal = new AbortController().signal
     expect(controller.state().plan).toBeNull()
     await expect(controller.offers(signal)).resolves.toMatchObject({ membership: null, items: [] })

@@ -110,7 +110,7 @@ export interface Entitlements {
   checkout(id: OrderId, signal: AbortSignal): Promise<OrderCheckout>
   /** 在线按时间、模型、类型分页查询当前账号服务端账务流水。 */
   transactions(query: UsageQuery, signal: AbortSignal): Promise<TransactionPage>
-  /** 在线按模型、类型与预计用量免费询价，返回分项、总额、价格版本与截止时间。 */
+  /** 在线按模型、类型、预计用量与规格免费询价，返回分项、总额、价格版本与截止时间。 */
   estimate(input: CloudPriceEstimateRequest, signal: AbortSignal): Promise<CloudPriceEstimate>
 }
 
@@ -493,6 +493,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     const onCatalogStatus = (status: CatalogStatus | null): void => { service.setCatalogStatus(status) }
     catalogListeners.add(onCatalogStatus)
     child.effect(() => () => { catalogListeners.delete(onCatalogStatus) }, 'hua-entitlement.catalog-status')
+    child.provide('entitlements', service)
     new EntitlementsRemoteController(child, service)
   })
 }

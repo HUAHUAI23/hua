@@ -47,6 +47,17 @@ it('limits an upload URL to one object, type, size, checksum and lifetime', asyn
   expect([...store.objects.keys()]).toEqual([terms.key])
 })
 
+it('limits a signed GET to one private input and denies writes and expired reads', async () => {
+  const key = 'gateway/account/task/input/clip'
+  await store.storage.write(key, content, 'video/mp4')
+  const url = await store.storage.signDownload(key, 60)
+  expect(await store.put(url, changed, 'video/mp4')).toBe(403)
+  expect((await store.get(url.replace('/input/', '/upload/'))).status).toBe(403)
+  expect(await (await store.get(url)).bytes()).toEqual(content)
+  store.state.now = () => Date.now() + 61_000
+  expect((await store.get(url)).status).toBe(403)
+})
+
 it('reads a bounded prefix, separates a missing object from an outage and requires HTTPS for clients', async () => {
   await store.storage.write('first', content, mime)
   expect(Buffer.from(await store.storage.read('first', 4) ?? []).toString()).toBe('0123')

@@ -4,6 +4,7 @@ import type { MediaObjectId } from '@hua/ids'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { CardTaskMedia, CardTaskTarget } from '../types.ts'
 import type { TaskCardActions } from './generate-image-card.tsx'
+import { formatCredits } from './cost.ts'
 import type { CanvasCardsLocaleKey } from './locales.ts'
 import type { GenerateImageEstimate, GenerateVideoPresentation } from './router.ts'
 import { initialTaskProjection, type ProjectedTask } from './task-projection.ts'
@@ -316,7 +317,7 @@ export function GenerateVideoCard({ meta, callId, t, actions }: GenerateVideoCar
     })
   }
 
-  const estimateText = t('estimateLabel').replace('{amount}', formatEstimate(task.estimate))
+  const estimateText = t('estimateLabel').replace('{amount}', formatCredits(task.estimate, t) ?? formatEstimate(task.estimate))
   const sourceText = task.source === 'cloud' ? t('sourceCloud') : task.source === 'byok' ? t('sourceByok') : ''
   const detailText = sourceText ? `${estimateText} · ${sourceText}` : estimateText
   const errorKey = (task.errorCode && ERROR_KEYS[task.errorCode]) || 'errorGeneric'

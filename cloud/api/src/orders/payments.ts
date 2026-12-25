@@ -13,11 +13,12 @@ export function createPayments(
   keys: SecretKeys,
   publicBaseUrl: string,
   options?: SettlementOptions,
+  /** Only the operator command that configures channels needs any. */
+  credentials: ReadonlyMap<string, object> = new Map(),
 ) {
-  // Channels are configured on the private listener, so these processes need no provider credentials.
   const methods = new PaymentMethods({
     gateways: { alipay: new AlipayGateway(), wechat: new WechatGateway() },
-    credentials: new Map(),
+    credentials,
     secrets: new SecretBox(keys.active, keys.keys),
     publicBaseUrl,
   })
