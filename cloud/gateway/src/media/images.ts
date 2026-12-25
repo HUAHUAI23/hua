@@ -8,7 +8,7 @@ import type { Attempt, ChannelSelector } from '../channels/selection.ts'
 import type { GatewayCloudApi } from '../contracts/cloud-api.ts'
 import type { MediaTask } from '../contracts/http.ts'
 import {
-  beginReconciliation, recordMediaReceipt, releaseProvider, renewLease, reschedule, type WorkLease,
+  recordMediaReceipt, releaseProvider, renewLease, type WorkLease,
 } from '../db/leases.ts'
 import type { ImageSubmission, prepareSeedream } from './image-caller.ts'
 import type { GatewayMediaInputs } from './inputs.ts'
@@ -117,15 +117,19 @@ export class GatewayImageTasks {
   private async receive(lease: WorkLease, result: ProviderStart) {
     const { db, settlements, pollMs, transfer } = this.services
     const id = result.providerTaskId
-    if (result.reconciling || (id !== undefined && !/^[\w.:-]{1,128}$/.test(id))) return this.reconcile(lease)
+    if (id !== undefined && !/^[\w.:-]{1,128}$/.test(id)) return this.reconcile(lease)
+    if (result.reconciling) return this.reconcile(lease, id)
     switch (result.status) {
-      case 'running':
+      case 'running': {
         if (!id) return this.reconcile(lease)
-        await recordMediaReceipt(db, lease, id, new Date(Date.now() + Math.max(pollMs, result.retryAfterMs ?? 0)))
+        const nextCheck = new Date(Date.now() + Math.max(pollMs, result.retryAfterMs ?? 0))
+        if (!Number.isFinite(nextCheck.getTime())) return this.reconcile(lease, id)
+        await recordMediaReceipt(db, lease, { status: 'running', id, nextCheck })
         return
+      }
       case 'succeeded':
-        if (!result.outputs?.length) return this.reconcile(lease)
-        if (await recordMediaReceipt(db, lease, id ?? null, null)) {
+        if (!result.outputs?.length) return this.reconcile(lease, id)
+        if (await recordMediaReceipt(db, lease, { status: 'transferring', id: id ?? null })) {
           await transfer(lease, result.outputs)
         }
         return
@@ -139,8 +143,7 @@ export class GatewayImageTasks {
     }
   }
 
-  private async reconcile(lease: WorkLease) {
-    const { db } = this.services
-    if (await beginReconciliation(db, lease, 'submitting')) await reschedule(db, lease, new Date())
+  private async reconcile(lease: WorkLease, id: string | null = null) {
+    await recordMediaReceipt(this.services.db, lease, { status: 'reconciling', id })
   }
 }

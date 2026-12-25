@@ -258,3 +258,14 @@ live('releases the hold on a definite refusal and never retries invalid content'
     })
     expect(attempts).toHaveLength(1)
   }))
+
+live('keeps a usable receipt for reconciliation when the reported success contains no outputs', () =>
+  withImages(async ({ add, attempts, provider, rows, post }) => {
+    await add()
+    await add(0n)
+    provider.start = async () => ({ status: 'succeeded', providerTaskId: 'job-42', outputs: [] })
+    const task = await snapshot(await post())
+    expect(task.status).toBe('reconciling')
+    expect(await rows()).toMatchObject([{ provider_task_id: 'job-42', lease_until: null }])
+    expect(attempts).toHaveLength(1)
+  }))

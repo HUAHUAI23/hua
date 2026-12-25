@@ -155,9 +155,9 @@ postgres('a recovered submission rejects late receipts and yields once with the 
   const sender = winner([await beginSubmission(db, ref, route, ttl)])
   await db.execute(sql`UPDATE gateway.gateway_tasks SET lease_until = clock_timestamp()`)
   const worker = winner([await claimDue(db, ref, ttl)])
-  expect(await recordMediaReceipt(db, sender, 'late', new Date())).toBe(false)
-  expect(await recordMediaReceipt(db, worker, 'receipt', new Date())).toBe(true)
-  expect(await recordMediaReceipt(db, worker, null, null)).toBe(false)
+  expect(await recordMediaReceipt(db, sender, { status: 'running', id: 'late', nextCheck: new Date() })).toBe(false)
+  expect(await recordMediaReceipt(db, worker, { status: 'running', id: 'receipt', nextCheck: new Date() })).toBe(true)
+  expect(await recordMediaReceipt(db, worker, { status: 'transferring', id: null })).toBe(false)
   expect(await db.execute(sql`SELECT * FROM gateway.gateway_tasks`)).toMatchObject([{
     channel_id: route.channelId, submission_id: route.submissionId, provider_task_id: 'receipt',
     status: 'running', lease_until: null,
