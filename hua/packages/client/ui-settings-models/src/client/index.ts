@@ -15,7 +15,7 @@ import { PromptModulesSettingsSection, type PromptModulesSettingsActions } from 
 import { UsageSettingsSection, type UsageSettingsActions } from './UsageSettingsSection.tsx'
 import { en, zh, type ModelsSettingsLocaleKey } from './locales.ts'
 
-export { ConnectionFormModal, type ConnectionFormModalProps } from './ConnectionFormModal.tsx'
+export { ConnectionDialog, type ConnectionDialogProps } from './ConnectionDialog.tsx'
 export { DeleteConnectionDialog, type DeleteConnectionDialogProps } from './DeleteConnectionDialog.tsx'
 export { ModelPricesSection, type ModelPriceActions } from './ModelPricesSection.tsx'
 export { createPriceFocus, type PriceFocus } from './price-focus.ts'
@@ -85,24 +85,16 @@ export {
 } from './usage-domain.ts'
 export {
   CONNECTION_KINDS,
-  FORMAT_PRESETS,
   buildCatalogEntries,
-  createInitialFormValues,
+  connectionModels,
   filterCatalogEntries,
   filterConnections,
-  isMaskedBaseUrl,
   kindLocaleKey,
   mapUpsertErrorKey,
-  parseModelsText,
-  toggleModelInText,
-  validateConnectionForm,
+  toggleConnectionPayload,
   type CapabilityFilter,
   type CatalogModelEntry,
-  type ConnectionFormErrors,
-  type ConnectionFormValidationResult,
-  type ConnectionFormValues,
   type ConnectionUpsertPayload,
-  type FormatPreset,
 } from './connection-form-domain.ts'
 export {
   DEFAULT_CAPABILITY_SOURCES,
@@ -111,7 +103,6 @@ export {
   formatHealthScore,
   formatLatencyMs,
   healthLocaleKey,
-  toConnectionTestErrorState,
   toConnectionTestState,
   type CapabilitySource,
   type CapabilitySourceMap,
@@ -209,6 +200,7 @@ function registerModelsSection(ctx: Context): void {
     // The gateway counts positional arguments before omitting undefined fields on the wire.
     listModels: () => ctx.remote.generation.models(undefined).then(unwrap),
     listConnections: () => ctx.remote.connections.list(undefined).then(unwrap),
+    listVendors: () => ctx.remote.connections.vendors().then(unwrap),
     upsertConnection: input => ctx.remote.connections.upsert(input).then(unwrap),
     removeConnection: id => ctx.remote.connections.removeConnection(id).then(unwrap),
     testConnection: id => ctx.remote.connections.test(id).then(unwrap),

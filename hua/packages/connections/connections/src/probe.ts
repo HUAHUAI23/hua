@@ -8,14 +8,15 @@ import { endpoint, protocol } from './llm.ts'
  * What a test found out.
  * - `ok`: the address answered with its model list, so the key was accepted.
  * - `unverified`: the address answered but offers no model list, so the key was not checked.
- * - `skipped`: nothing was sent, because the app runs with simulated models or the format has no free request.
+ * - `skipped`: nothing was sent, because the app runs with simulated models.
+ * - `unsupported`: nothing was sent, because this kind of connection has no free request.
  * - `auth`: the key was refused, is missing or cannot be read. `keychain`: the system key storage failed.
  * - `quota`: the account has no balance or allowance. `rate_limited`: too many requests.
  * - `unreachable`: no answer from the address. `endpoint`: the answer is not a model API.
  * - `unavailable`: the service reported an error of its own. `cancelled`: the connection changed or is gone.
  */
 export type ConnectionTestOutcome =
-  | 'ok' | 'unverified' | 'skipped' | 'auth' | 'keychain' | 'quota' | 'rate_limited'
+  | 'ok' | 'unverified' | 'skipped' | 'unsupported' | 'auth' | 'keychain' | 'quota' | 'rate_limited'
   | 'unreachable' | 'endpoint' | 'unavailable' | 'cancelled'
 
 /** Settings-safe diagnostics. Messages never include provider text, URLs or credential details. */
@@ -117,10 +118,10 @@ async function listModels(
   credentials: Pick<CredentialProvider, 'resolve'> | undefined,
   signal: AbortSignal,
 ): Promise<Diagnostic> {
-  if (record.source !== 'byok') return failure('skipped', '暂不支持测试云端连接')
+  if (record.source !== 'byok') return failure('unsupported', '暂不支持测试云端连接')
   const api = record.kind !== 'llm' && LISTING_MEDIA_FORMATS.includes(record.format)
     ? 'openai-completions' : protocol(record.format)
-  if (!api) return failure('skipped', '该协议不支持列出模型')
+  if (!api) return failure('unsupported', '该协议不支持列出模型')
   if (process.env.HUA_MODEL_MODE !== 'real') return failure('skipped', '模拟模式下不会访问上游，请切换到真实模式后重试')
   let base: string
   try {

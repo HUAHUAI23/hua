@@ -79,7 +79,7 @@ Host 提供 `piAiProviders` 和 `credentials` 且 LLM 来源选定为 BYOK 时�
 | --- | --- |
 | `ok` | 返回了模型列表，地址和密钥可用 |
 | `unverified` | 图片或视频地址可以访问，但没有模型列表，密钥未检查 |
-| `skipped` | 模拟模式，或该 API 格式没有免费的检查方式，未发送请求 |
+| `skipped`、`unsupported` | 未发送请求：当前是模拟模式；这种连接没有免费的检查方式 |
 | `auth`、`keychain` | 密钥被拒绝或缺失；无法读取系统钥匙串 |
 | `quota`、`rate_limited` | 余额或额度不足；请求过于频繁 |
 | `unreachable`、`endpoint` | 地址没有响应；响应不是模型服务 |
