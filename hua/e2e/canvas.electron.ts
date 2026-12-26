@@ -1610,12 +1610,22 @@ test('从分集推进本集资产与分镜视频，产出落入两个分区且�
       return (await sections.getAttribute('data-id'))!
     }
 
-    // Workbench: open episode 1 of the script, then its assets stage.
+    /** The canvas title bar opens the episode stages. */
+    const openStage = async (kind: 'episode_assets' | 'episode_shots', name?: string) => {
+      await reopenCanvas()
+      await page.getByTestId('canvas-production').click()
+      const production = page.getByTestId('canvas-production-dialog')
+      await expect(production.locator('[data-episode-stage]')).toHaveCount(2)
+      if (name) await shot(name)
+      await production.locator(`[data-episode-stage="${kind}"]`).click()
+      await expect(production).toHaveCount(0)
+    }
+
+    // Opening the script in Writing creates the canvas session. Its episode stages open from the canvas.
     await page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ }).getByRole('button', { name: /^(Writing|文字创作)$/ }).click()
     await page.getByTestId(`playbook-script-card-${episode.scriptId}`).click()
-    await expect(detail.locator('[data-episode-stage]')).toHaveCount(2)
-    await shot('episode-workbench')
-    await detail.locator('[data-episode-stage="episode_assets"]').click()
+    await expect(detail).toBeVisible()
+    await openStage('episode_assets', 'canvas-production')
     const assetsId = await pinnedSection(/第 1 集 · 本集资产|Ep\. 1 · Episode assets/)
 
     // The Agent adds assets with the episode attribution. They land in the section opened above.
@@ -1642,7 +1652,7 @@ test('从分集推进本集资产与分镜视频，产出落入两个分区且�
     await expect(detail).toBeVisible()
 
     // Repeat every step: both sections are found again and shots are not inserted twice.
-    await detail.locator('[data-episode-stage="episode_assets"]').click()
+    await openStage('episode_assets')
     expect(await pinnedSection(/第 1 集|Ep\. 1/)).toBe(assetsId)
     await chat(addAssets)
     await expect(generationNode(page, '林岚定妆')).toHaveCount(2)

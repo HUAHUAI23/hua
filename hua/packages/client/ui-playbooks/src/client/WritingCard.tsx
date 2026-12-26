@@ -1,6 +1,6 @@
 /** 会话输入框上方的写作卡：说明这一步写什么，显示进度、候选稿和失败原因。移植 mina SessionPanel 的写作状态与 StageRunNotices。 */
 import { useId } from 'react'
-import { IconLoadingOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { extractMarkdownPlainText, IconLoadingOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { Button } from '@hua/ui-kit/client'
 import type { ScriptView } from '@hua/playbooks/types'
 import { formatMessage, type PlaybooksLocaleKey, type TranslateFn } from './locales.ts'
@@ -54,7 +54,7 @@ export function WritingCard({ view, step, writing, request, disabled, manuscript
         <div className={styles.cardRow}>
           <strong className={styles.cardTitle}>{reviewing
             ? formatMessage(t('cardReview'), { step: step.title })
-            : formatMessage(t('cardStep'), { stage: stage?.title ?? '', step: step.title })}</strong>
+            : !stage || stage.title === step.title ? step.title : formatMessage(t('cardStep'), { stage: stage.title, step: step.title })}</strong>
         </div>
       )}
 
@@ -65,7 +65,7 @@ export function WritingCard({ view, step, writing, request, disabled, manuscript
       {step.status === 'waiting' ? <p className={styles.muted}>{t('cardWaiting')}</p> : null}
       {step.status === 'unknown' ? <p className={styles.muted}>{t('cardUnknown')}</p> : null}
 
-      {candidate !== undefined ? <pre className={styles.excerpt} data-testid="candidate-excerpt">{candidate}</pre> : null}
+      {candidate !== undefined ? <pre className={styles.excerpt} data-compact={manuscriptOpen || undefined} data-testid="candidate-excerpt">{extractMarkdownPlainText(candidate)}</pre> : null}
       {reviewing && view.changes.length > 0 ? <p className={styles.muted} role="status">{t('cardOutdated')}</p> : null}
       {reviewing && candidate === undefined && !writing.disconnected ? <p className={styles.muted} role="status">{t('writingUnavailable')}</p> : null}
       {writing.disconnected ? (

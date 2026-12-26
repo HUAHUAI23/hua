@@ -183,8 +183,8 @@
 }
 
 .step[aria-current='step']:not([data-status='done']) .stepMark {
-  background: var(--dsw-alias-brand-primary);
-  color: var(--dsw-alias-label-on-color);
+  background: var(--dsw-alias-label-primary);
+  color: var(--dsw-alias-bg-base);
 }
 
 .split {
@@ -256,7 +256,9 @@
 }
 
 .conversationBody {
+  display: flex;
   flex: 1 1 0;
+  flex-direction: column;
   min-height: 0;
   overflow: hidden;
 }
@@ -269,8 +271,10 @@
 .card {
   display: grid;
   gap: 8px;
+  width: calc(100% - 2 * var(--dsh-composer-side-clearance, 12px));
+  max-width: var(--dsh-composer-card-max-width, none);
   max-height: 40vh;
-  margin: 0 0 8px;
+  margin: 0 auto 8px;
   padding: 12px;
   overflow: auto;
   box-sizing: border-box;
@@ -279,10 +283,6 @@
   background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-primary);
   font-size: 13px;
-}
-
-.conversation > .card {
-  margin: 0 12px 12px;
 }
 
 .card p {
@@ -321,7 +321,7 @@
 }
 
 .excerpt {
-  max-height: 9.6em;
+  max-height: 14.4em;
   margin: 0;
   padding: 8px 10px;
   overflow: auto;
@@ -331,6 +331,11 @@
   line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* 稿件已在右侧打开，这里只留开头。 */
+.excerpt[data-compact] {
+  max-height: 4.8em;
 }
 
 .request {
@@ -360,6 +365,7 @@
 }
 
 .manuscript {
+  container: manuscript / inline-size;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -615,5 +621,24 @@
   .splitAside {
     flex: 1 1 auto;
     padding-left: 12px;
+  }
+}
+
+/* 标题与状态放不下一行时，视图切换换到第二行。 */
+@container manuscript (max-width: 440px) {
+  .manuscriptHeader {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    padding: 8px 8px 6px 14px;
+  }
+
+  .manuscriptTitle {
+    flex: 1 1 0;
+  }
+
+  .tabs {
+    order: 1;
+    flex-basis: 100%;
+    margin-left: -8px;
   }
 }
