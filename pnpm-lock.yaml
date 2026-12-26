@@ -2321,6 +2321,9 @@ importers:
       '@deepseek-ai/dsh-tools':
         specifier: workspace:~
         version: link:../../../../packages/core/tools
+      '@deepseek-ai/dsh-user-approval':
+        specifier: workspace:~
+        version: link:../../../../packages/interaction/user-approval
       '@deepseek-ai/dsh-util-values':
         specifier: workspace:~
         version: link:../../../../packages/util/values
@@ -2385,9 +2388,6 @@ importers:
       '@deepseek-ai/dsh-tool-testkit':
         specifier: workspace:~
         version: link:../../../../packages/test-support/tool-testkit
-      '@deepseek-ai/dsh-user-approval':
-        specifier: workspace:~
-        version: link:../../../../packages/interaction/user-approval
       '@hua/canvas-yjs':
         specifier: workspace:~
         version: link:../../canvas/canvas-yjs
