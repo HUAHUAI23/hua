@@ -1,7 +1,15 @@
 import { EventEmitter } from 'node:events'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { createCuaChannel } from '../src/cua-channel.ts'
+import { createCuaChannel, cuaPlatform } from '../src/cua-channel.ts'
 import { resolveDesktopLocale } from '../src/locale.ts'
+
+it.each([
+  ['darwin', 'arm64', '14.0', 'darwin'], ['darwin', 'x64', '15.1', 'darwin'],
+  ['darwin', 'arm64', '13.6', ''], ['win32', 'x64', '10.0', 'win32'],
+  ['win32', 'arm64', '10.0', ''], ['linux', 'x64', '24.04', ''],
+])('selects the desktop helper for %s %s %s', (platform, arch, version, expected) => {
+  expect(cuaPlatform(platform, arch, version)).toBe(expected)
+})
 
 const shell = await vi.hoisted(async () => {
   const { EventEmitter } = await import('node:events')

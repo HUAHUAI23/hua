@@ -77,7 +77,7 @@ import { DesktopQuitConfirmation } from './quit-confirmation.ts'
 import { DesktopTray } from './tray.ts'
 import { DesktopBackgroundNotice } from './background-notice.ts'
 import { DesktopAccountPlatformChannel } from './account-platform-channel.ts'
-import { createCuaChannel } from './cua-channel.ts'
+import { createCuaChannel, cuaPlatform } from './cua-channel.ts'
 import { createSafeStorageChannel } from './safe-storage-channel.ts'
 import { desktopStartupFailureScript } from './startup-failure-page.ts'
 
@@ -648,7 +648,10 @@ async function main(): Promise<void> {
     const lifetime = new AbortController()
     const host = new DesktopHostProcess(resources.node, resources.dsh, activeProject, {
       inspectPort: developmentHostInspectPort(development),
-      environment: { ...hostEnvironment, DSH_CLIENT_VERSION: desktopClientVersion(), DSH_CUA_PARENT_PID: String(process.pid) },
+      environment: {
+        ...hostEnvironment, DSH_CLIENT_VERSION: desktopClientVersion(), DSH_CUA_PARENT_PID: String(process.pid),
+        HUA_CUA_PLATFORM: cuaPlatform(process.platform, process.arch, process.getSystemVersion()),
+      },
       primaryRuntime,
       packageManager: resources,
       frameReceiverPath: resources.frameReceiverPath,

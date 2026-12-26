@@ -250,12 +250,16 @@ export function installCua(ctx: Context, config: CuaConfig, backend: CuaBackend)
         catch (error) { ctx.logger.error(new AggregateError([error], 'dsh-cua helper cleanup failed')) }
       }
     }
-    if (preference && config.blockSystemInput === undefined && backend.capabilities.systemInput) {
-      const runtime = ctx.plugin((scope: Context, inputBlocked: boolean) => {
-        installCuaRuntime(scope, config, backend, native, access, !inputBlocked)
-      }, blocked())
+    if (preference && (preference.desktopSettings || (config.blockSystemInput === undefined && backend.capabilities.systemInput))) {
+      const mode = () => {
+        if (!preference.enabled.get()) return 'off'
+        return backend.capabilities.systemInput && !blocked() ? 'system' : 'window'
+      }
+      const runtime = ctx.plugin((scope: Context, value: ReturnType<typeof mode>) => {
+        if (value !== 'off') installCuaRuntime(scope, config, backend, native, access, value === 'system')
+      }, mode())
       yield runtime.dispose
-      yield preference.onChange(() => { void runtime.update(blocked(), true) })
+      yield preference.onChange(() => { void runtime.update(mode(), true) })
     } else {
       yield installCuaRuntime(ctx, config, backend, native, access, backend.capabilities.systemInput === true && !blocked())
     }
@@ -508,6 +512,8 @@ declare module '@deepseek-ai/cordis' {
   interface Context {
     /** Applied ui-cua preference for the active native provider. */
     cuaInputPreference: {
+      desktopSettings: boolean
+      enabled: Volatile<boolean>
       blocked: Volatile<boolean>
       entry: Context['fiber']['entry']
       onChange: (listener: () => void) => () => void
@@ -517,11 +523,19 @@ declare module '@deepseek-ai/cordis' {
 
 /** Settings owned by the ui-cua profile entry. */
 export interface Config {
+  /** Offer in-conversation setup and require image input for desktop operations. */
+  desktopSettings: boolean
+  /** Withdraw the tools while retaining access to the permission controls. */
+  enabled: Volatile<boolean>
   /** Hide and reject explicit requests for the system mouse or keyboard. */
   blockSystemInput: Volatile<boolean>
 }
 /** Expose the switch through the standard profile configuration form. */
-export const Config = Schema.object({ blockSystemInput: Schema.boolean().default(true).volatile() })
+export const Config = Schema.object({
+  desktopSettings: Schema.boolean().default(false),
+  enabled: Schema.boolean().default(true).volatile(),
+  blockSystemInput: Schema.boolean().default(true).volatile(),
+})
 
 /**
  * Reload dependent native tool registrations when the form changes the input policy.
@@ -530,6 +544,7 @@ export const Config = Schema.object({ blockSystemInput: Schema.boolean().default
  */
 export function apply(ctx: Context, config: Config): void {
   ctx.provide('cuaInputPreference', {
+    desktopSettings: config.desktopSettings, enabled: config.enabled,
     blocked: config.blockSystemInput, entry: ctx.fiber.entry,
     onChange: listener => ctx.on('loader/volatile-update', listener),
   })
