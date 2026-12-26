@@ -81,7 +81,10 @@ it('rejects cross-origin forms and expired devices before sending or consuming a
 
 it('retains password retry and login when SMS is absent or captcha delivery fails', async () => {
   const withoutSms = await startBrowserLogin(createAuthFixture().app)
-  expect(await (await withoutSms.page()).text()).not.toContain(sendPath)
+  const passwordOnly = await (await withoutSms.page()).text()
+  expect(passwordOnly).not.toContain(sendPath)
+  expect(passwordOnly).toContain('SMS is temporarily unavailable')
+  expect(passwordOnly).toContain('action="/auth/login"')
   let available = true
   const { app } = createAuthApp(new RouteRepository(), new Date(), {
     async send() { throw new Error('Unexpected send') },

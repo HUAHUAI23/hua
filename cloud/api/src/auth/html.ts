@@ -11,6 +11,7 @@ const copy = {
     password: 'Password',
     passwordLogin: 'Sign in with a password',
     phone: 'Phone number with country code',
+    mainlandPhone: 'Mainland China mobile number',
     captcha: 'Security verification code',
     login: 'Sign in by SMS',
     register: 'Create an account',
@@ -44,6 +45,7 @@ const copy = {
     password: '密码',
     passwordLogin: '使用密码登录',
     phone: '手机号（含国家或地区代码）',
+    mainlandPhone: '中国大陆手机号',
     captcha: '图形验证码',
     login: '短信登录',
     register: '注册账号',
@@ -87,6 +89,7 @@ function smsError(locale: Locale, error: AuthError, verifying: boolean) {
 interface LoginOptions {
   sms: boolean
   failure?: 'password' | 'unavailable' | AuthError | undefined
+  captchaId?: string
   captchaPng?: string
 }
 
@@ -108,7 +111,7 @@ window.addEventListener('pageshow', event => {
 export const sendScriptPolicy = `script-src 'sha256-${createHash('sha256').update(sendScript).digest('base64')}'`
 
 /** Offer SMS only when a provider is configured. Keep the password form usable after either method fails. */
-export function loginPage(userCode: string, acceptLanguage: string | undefined, { sms, failure, captchaPng }: LoginOptions): string {
+export function loginPage(userCode: string, acceptLanguage: string | undefined, { sms, failure, captchaId, captchaPng }: LoginOptions): string {
   const locale = language(acceptLanguage)
   const password = `<form method="post" action="/auth/login">
       <input type="hidden" name="user_code" value="${userCode}">
@@ -118,17 +121,18 @@ export function loginPage(userCode: string, acceptLanguage: string | undefined, 
     </form>`
   const message = typeof failure === 'string' ? `<p class="error" role="alert">${failure === 'password' ? locale.failed : locale.unavailable}</p>`
     : failure ? smsError(locale, failure, false) : ''
+  const fallback = failure === 'unavailable' ? password : `<p>${locale.unavailable}</p>${password}`
   const methods = sms ? `<form id="send-sms" method="post" action="/auth/sms/code">
       <input type="hidden" name="user_code" value="${userCode}">
       <label class="choice"><input type="radio" name="purpose" value="login" checked> ${locale.login}</label>
       <label class="choice"><input type="radio" name="purpose" value="register"> ${locale.register}</label>
-      <label>${locale.phone}<input name="phone" type="tel" autocomplete="tel" placeholder="+86…" pattern="[+][1-9][0-9]{7,14}" required></label>
-      ${captchaPng ? `<img alt="${locale.captcha}" src="data:image/png;base64,${captchaPng}">` : ''}
+      <label>${captchaPng ? locale.mainlandPhone : locale.phone}<input name="phone" type="tel" autocomplete="tel" placeholder="+86…" pattern="${captchaPng ? '([+]86)?1[3-9][0-9]{9}' : '[+][1-9][0-9]{7,14}'}" required></label>
+      ${captchaPng ? `<input type="hidden" name="captcha_id" value="${captchaId}"><img alt="${locale.captcha}" src="data:image/png;base64,${captchaPng}">` : ''}
       <label>${locale.captcha}<input name="captcha" autocomplete="off" required></label>
       <button type="submit" data-sending="${locale.sending}">${locale.send}</button>
     </form>
     <script>${sendScript}</script>
-    <details${failure === 'password' ? ' open' : ''}><summary>${locale.passwordLogin}</summary>${password}</details>` : password
+    <details${failure === 'password' ? ' open' : ''}><summary>${locale.passwordLogin}</summary>${password}</details>` : fallback
   return document(locale, locale.title, `<p>${locale.lead}</p>${deviceCode(locale, userCode)}${message}${methods}`)
 }
 
