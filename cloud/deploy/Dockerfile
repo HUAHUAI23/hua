@@ -46,6 +46,9 @@ HEALTHCHECK CMD ["bun", "-e", "process.exit((await fetch('http://127.0.0.1:' + (
 CMD ["bun", "cloud/api/src/index.js"]
 
 FROM runtime AS gateway
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
+USER 1000:1000
 COPY --from=build /out/cloud/gateway/src/index.js cloud/gateway/src/index.js
 EXPOSE 3101
 HEALTHCHECK CMD ["bun", "-e", "process.exit((await fetch('http://127.0.0.1:' + (process.env.HUA_CLOUD_GATEWAY_PORT ?? 3101) + '/health')).ok ? 0 : 1)"]

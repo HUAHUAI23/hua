@@ -1,0 +1,146 @@
+/** 当前步骤已采用的稿件：版本、未保存修改与写入。未保存的修改保存在本机。 */
+import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import type { BasisStaleness, DocumentContent, DocumentId, DocumentVersionMeta } from '@hua/documents/types'
+import type { Checkpoint, ScriptView } from '@hua/playbooks/types'
+import { isDocumentVersionConflict, mapPlaybookErrorKey } from './domain.ts'
+import type { PlaybooksLocaleKey } from './locales.ts'
+import type { PlaceStore } from './place.ts'
+import type { PlaybooksActions } from './queries.ts'
+
+/** 从文档服务读取的当前稿。 */
+export interface ManuscriptContent {
+  readonly current: DocumentContent
+  readonly history: readonly DocumentVersionMeta[]
+  /** 仅在当前稿尚未确认时读取其依据状态。 */
+  readonly basis: BasisStaleness | undefined
+}
+
+/** 稿件状态与操作。 */
+export interface ManuscriptState {
+  readonly saved: Checkpoint | undefined
+  readonly data: ManuscriptContent | undefined
+  readonly loading: boolean
+  readonly busy: boolean
+  readonly failure: PlaybooksLocaleKey | undefined
+  /** 编辑器中的正文，含未保存的修改。 */
+  readonly text: string
+  readonly dirty: boolean
+  /** 稿件在别处改过，保存未覆盖它。 */
+  readonly conflict: boolean
+  readonly edit: (text: string) => void
+  /** 冲突后 force 以最新版本为基础保存自己的内容。 */
+  readonly save: (force?: boolean) => Promise<boolean>
+  readonly discard: () => void
+  readonly restore: (version: number) => Promise<void>
+  /** 采用未确认的当前稿，未保存的修改先保存。 */
+  readonly amend: () => Promise<void>
+  readonly retry: () => void
+}
+
+/**
+ * @param options - Host 操作、本机记录、焦点视图和写入后的刷新。
+ * @returns 焦点步骤的稿件。尚未采用过时 `saved` 为空。
+ */
+export function useManuscript({ actions, place, view, reload }: {
+  readonly actions: PlaybooksActions
+  readonly place: PlaceStore
+  readonly view: ScriptView | undefined
+  readonly reload: () => void
+}): ManuscriptState {
+  const saved = view?.checkpoints.at(-1)
+  const id = saved?.documentId
+  const [, setEdits] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [conflict, setConflict] = useState<DocumentId>()
+  const [failure, setFailure] = useState<{ readonly id: DocumentId, readonly key: PlaybooksLocaleKey }>()
+  const query = useQuery({
+    queryKey: ['hua', 'playbooks', 'draft', id, view?.revision, view?.changes],
+    enabled: Boolean(saved),
+    // 同一份稿件刷新时保留正文，编辑器不重建。
+    placeholderData: (previous: ManuscriptContent | undefined) => previous?.current.documentId === id ? previous : undefined,
+    queryFn: async (): Promise<ManuscriptContent> => {
+      if (!saved) throw new Error('Missing checkpoint')
+      const [current, history] = await Promise.all([actions.readDraft(saved.documentId), actions.draftHistory(saved.documentId)])
+      const basis = current.version === saved.version ? undefined : await actions.draftStaleness(saved.documentId)
+      return { current, history, basis }
+    },
+  })
+  const data = query.data
+  const unsaved = id === undefined ? undefined : place.read().drafts[id]
+  const text = unsaved ? unsaved.content : data?.current.content ?? ''
+  const dirty = unsaved !== undefined && unsaved.content !== data?.current.content
+
+  function remember(content: string | undefined, base = 0) {
+    if (!id) return
+    const { [id]: _, ...others } = place.read().drafts
+    place.write({ drafts: content === undefined ? others : { ...others, [id]: { base, content } } })
+    setEdits(count => count + 1)
+  }
+
+  async function submit(operation: () => Promise<void>): Promise<boolean> {
+    if (!id) return false
+    setBusy(true)
+    setFailure(undefined)
+    try {
+      await operation()
+      return true
+    } catch (cause) {
+      if (isDocumentVersionConflict(cause)) setConflict(id)
+      else setFailure({ id, key: mapPlaybookErrorKey(cause) })
+      return false
+    } finally {
+      setBusy(false)
+      reload()
+      await query.refetch()
+    }
+  }
+
+  async function store(expected: number): Promise<number> {
+    if (!id) throw new Error('Missing checkpoint')
+    const { version } = await actions.saveSource(id, text, expected)
+    remember(undefined)
+    setConflict(undefined)
+    return version
+  }
+
+  return {
+    saved,
+    data,
+    loading: query.isLoading,
+    busy: busy || query.isFetching,
+    failure: failure && failure.id === id ? failure.key : query.isError ? 'draftError' : undefined,
+    text,
+    dirty,
+    conflict: conflict !== undefined && conflict === id,
+    edit: content => {
+      if (!data) return
+      if (content === data.current.content) remember(undefined)
+      else remember(content, unsaved ? unsaved.base : data.current.version)
+    },
+    save: async force => {
+      if (!data || !unsaved || !dirty) return true
+      return submit(async () => { await store(force ? data.current.version : unsaved.base) })
+    },
+    discard: () => {
+      remember(undefined)
+      setConflict(undefined)
+    },
+    restore: async version => {
+      if (!id || !data) return
+      await submit(async () => { await actions.restoreDraft(id, version, data.current.version) })
+    },
+    amend: async () => {
+      if (!id || !data || !view) return
+      await submit(async () => {
+        const version = unsaved && dirty ? await store(unsaved.base) : data.current.version
+        await actions.amend({ ...view.focus, scriptId: view.id, expectedRevision: view.revision }, { documentId: id, version })
+      })
+    },
+    retry: () => {
+      setFailure(undefined)
+      reload()
+      void query.refetch()
+    },
+  }
+}

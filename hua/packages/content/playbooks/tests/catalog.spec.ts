@@ -1,4 +1,5 @@
 /** Playbooks SQLite provider 的方法快照和作品目录行为。 */
+import { readFileSync } from 'node:fs'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { openTestDatabase } from '@hua/db'
@@ -45,11 +46,46 @@ function setup(legacy = false) {
   return { database, ctx, scope, other, changed, checkpoint, onCheckpoint, service, definition, unregister }
 }
 
+const legacyMethods = JSON.parse(readFileSync(new URL('./fixtures/legacy-methods.json', import.meta.url), 'utf8')) as playbooks.MethodDefinition[]
+
 describe('持久化方法与作品目录', () => {
+  it.each(legacyMethods.flatMap(legacy => [false, true].map(explicit => ({ legacy, explicit }))))(
+    '升级后 $legacy.name 仍可选，只保留主动指定的默认方法 (explicit=$explicit)', ({ legacy, explicit }) => {
+      const { database, scope, service, unregister } = setup(true)
+      const id = brandString<playbooks.MethodId>(uuidv7())
+      const json = JSON.stringify(legacy)
+      database.transaction(db => {
+        db.writeSyncable('script_methods', {
+          id, scope_kind: scope.kind, scope_id: scope.id, name: legacy.name,
+          definition_json: json, fingerprint: fingerprint(json),
+        })
+      })
+      unregister()
+      const migrations = playbooks.PLAYBOOK_MIGRATIONS
+      database.registerMigrations('playbooks', migrations.slice(0, 6))()
+      expect(service.listMethods(scope).defaultMethod?.id).toBe(id)
+      const work = service.createFromText(scope, {
+        title: '旧作', methodId: id, text: '渡口', requestId: brandString<playbooks.RequestId>(uuidv7()),
+        episodes: [{ episode: 1, title: '相遇' }],
+      }, 'person')
+      if (explicit) {
+        const personal = service.publish(scope, { ...legacy, name: '个人方法' })
+        service.setDefaultMethod(scope, personal.id)
+        service.setDefaultMethod(scope, id)
+      }
+      database.registerMigrations('playbooks', migrations)
+      const page = service.listMethods(scope)
+      expect(page.defaultMethod?.id).toBe(explicit ? id : undefined)
+      expect(page.items.map(item => item.id)).toContain(id)
+      expect(service.read(work.id).method).toMatchObject({ ...legacy, id })
+    },
+  )
+
   it('从迁移 3 升级并重新登记后可打开旧作品，简介取创建版原文', () => {
     const { database, ctx, scope, definition, service, unregister } = setup(true)
-    const method = { id: brandString<playbooks.MethodId>(uuidv7()), ...definition }
-    const json = JSON.stringify(definition)
+    const personal = { ...definition, name: '四步短剧' }
+    const method = { id: brandString<playbooks.MethodId>(uuidv7()), ...personal }
+    const json = JSON.stringify(personal)
     const source = ctx.documents.create(scope, { title: '第一版', kind: 'text', content: '# 序章', author: 'person' })
     ctx.documents.save(source.id, '第二版', { author: 'person', expectedVersion: 1 })
     const id = brandString<playbooks.ScriptId>(uuidv7())

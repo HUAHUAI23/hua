@@ -56,7 +56,7 @@ export type ContextRef =
   | ({ readonly kind: 'step' } & StepRef)
   /** 可额外读取后续已采纳的细纲。 */
   | { readonly kind: 'follows_delivery'; readonly stageId: StageId; readonly after?: number }
-  /** 指定跟随本阶段的阶段时，回看其最近已采纳的前集成果。 */
+  /** 省略阶段时要求前集齐备。指定本阶段时按集号回看，指定跟随阶段时按已有成果份数回看。 */
   | { readonly kind: 'continuity'; readonly count: number; readonly stageId?: StageId }
 
 /** 方法内按键共享的写作指导。启用条件只用于按需加载。 */
@@ -284,10 +284,36 @@ export interface EpisodeBatch {
   readonly to: number
 }
 
+/** edited 表示稿件已手改但未确认，redo 表示依据变化后需要重写，waiting 表示前置稿件未完成。 */
+export type StepState = 'done' | 'edited' | 'redo' | 'ready' | 'waiting'
+
+/** 一个位置的采纳进度，不含运行状态。 */
+export interface StepProgress {
+  readonly position: Position
+  readonly state: StepState
+}
+
 /** batch 标记首个未完成位置所属批次。全剧阶段或阶段已完成时为 null。 */
 export interface StageProgress extends Progress {
   readonly stageId: StageId
   readonly batch: EpisodeBatch | null
+  /** 阶段内还没有可写或已写的位置。 */
+  readonly locked: boolean
+  /** 任一集的稿件需要重写。 */
+  readonly redo: boolean
+  /** 首个未完成的位置，阶段完成时为末个位置。 */
+  readonly resume: Position
+  /** 所选分集的各步骤。所选位置不分集时取 resume 所在的集。 */
+  readonly steps: readonly StepProgress[]
+}
+
+/** 所选位置采纳后，同一阶段内的下一个位置。 */
+export interface FollowingStep {
+  readonly position: Position
+  /** 最早缺少的前置稿，须先写它。 */
+  readonly missing: Position | null
+  /** 待写或需重写，且可以立即发起写作。已完成或有未确认手改时为假。 */
+  readonly writable: boolean
 }
 
 /** 作品及所选位置的独立快照，历史按检查点序号升序。 */
@@ -299,6 +325,8 @@ export interface ScriptView extends ScriptSummary {
   readonly episodeKeys: readonly number[]
   readonly stages: readonly StageProgress[]
   readonly focus: Position
+  /** 阶段末为 `null`。 */
+  readonly following: FollowingStep | null
   readonly checkpoints: readonly Checkpoint[]
   readonly activeRun: RunView | null
   readonly waiting: readonly Position[]

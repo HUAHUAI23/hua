@@ -57,6 +57,7 @@ export interface CanvasMediaExportManifest {
   readonly version: 1
   readonly canvasId: CanvasId
   readonly canvasTitle: string
+  readonly subtitleFile?: 'subtitles.srt'
   readonly order: 'storyboard' | 'canvas'
   readonly exportedAt: string
   readonly totalItems: number
@@ -68,6 +69,7 @@ export interface CanvasExportMediaResult {
   readonly canvasId: CanvasId
   readonly directory: string
   readonly manifestFile: 'manifest.json'
+  readonly subtitleFile?: 'subtitles.srt'
   readonly order: 'storyboard' | 'canvas'
   readonly totalItems: number
   readonly totalBytes: number
@@ -80,6 +82,7 @@ type MediaBearingNode = Omit<CanvasNode, 'data'> & {
 }
 
 const MANIFEST_FILE_NAME = 'manifest.json'
+const SUBTITLE_FILE_NAME = 'subtitles.srt'
 const ROW_BAND_TOLERANCE_PX = 40
 
 const nullableInt = { oneOf: [{ type: 'integer' }, { type: 'null' }], required: true } as const
@@ -131,6 +134,7 @@ const outputSchema = {
     canvasId: { type: 'string', required: true },
     directory: { type: 'string', required: true },
     manifestFile: { type: 'string', required: true, const: MANIFEST_FILE_NAME },
+    subtitleFile: { type: 'string', const: SUBTITLE_FILE_NAME },
     order: { type: 'string', required: true, enum: ['storyboard', 'canvas'] },
     totalItems: { type: 'integer', required: true },
     totalBytes: { type: 'integer', required: true },
@@ -395,6 +399,26 @@ async function assertTargetAbsent(filePath: string, fileName: string): Promise<v
   )
 }
 
+function srtTime(ms: number): string {
+  const clock = [Math.floor(ms / 3600000), Math.floor(ms / 60000) % 60, Math.floor(ms / 1000) % 60]
+  return clock.map(part => String(part).padStart(2, '0')).join(':') + ',' + String(ms % 1000).padStart(3, '0')
+}
+
+function renderSrt(captions: readonly { startMs: number; endMs: number; text: string }[]): string {
+  if (!captions.length) {
+    throw new CanvasMediaToolError('HUA_MEDIA_INVALID_ARGS', '请提供至少一条字幕，或省略 captions。')
+  }
+  let previousEnd = 0
+  return captions.map(({ startMs, endMs, text }, index) => {
+    const lines = text.split(/\r\n?|\n/).map(line => line.trim()).filter(Boolean)
+    if (!Number.isSafeInteger(startMs) || !Number.isSafeInteger(endMs) || startMs < previousEnd || endMs <= startMs || !lines.length) {
+      throw new CanvasMediaToolError('HUA_MEDIA_INVALID_ARGS', `第 ${index + 1} 条字幕无效。请提供非空文本和递增、不重叠的非负毫秒区间。`)
+    }
+    previousEnd = endMs
+    return `${index + 1}\r\n${srtTime(startMs)} --> ${srtTime(endMs)}\r\n${lines.join('\r\n')}\r\n\r\n`
+  }).join('')
+}
+
 function parseNodeIds(rawNodeIds: readonly string[] | undefined): readonly NodeId[] | undefined {
   if (rawNodeIds === undefined) return undefined
   if (rawNodeIds.length === 0) {
@@ -480,7 +504,7 @@ export function createCanvasExportMediaTool(
 ): HuaToolDefinition {
   return defineHuaTool({
     name: 'canvas_export_media',
-    description: '将当前画布指定节点或整张画布选用的视频、图片、音频复制到会话允许目录内的指定文件夹。按分镜或画布顺序编号生成可读文件名，并附含节点、标题、时长、尺寸与提示词的 manifest.json 清单。仅写出独立副本，不暴露媒体库路径且不覆盖已有文件。',
+    description: '将当前画布指定节点或整张画布选用的视频、图片、音频复制到会话允许目录内的指定文件夹。按分镜或画布顺序编号生成可读文件名，并附含节点、标题、时长、尺寸与提示词的 manifest.json 清单。传入 captions 可同时导出 subtitles.srt。仅写出独立副本，不暴露媒体库路径且不覆盖已有文件。',
     hua: {
       sideEffect: 'draft',
       kind: 'instant',
@@ -498,6 +522,18 @@ export function createCanvasExportMediaTool(
         items: { type: 'string' },
         description: '可选节点 ID 列表（媒体节点或分组 ID）；省略时导出整张画布当前选用的全部媒体。',
       },
+      captions: {
+        type: 'array',
+        description: '可选字幕，按导出顺序拼接后的时间线给出，单位毫秒，从零计时，按时间排序且互不重叠。',
+        items: {
+          type: 'object', additionalProperties: false,
+          properties: {
+            startMs: { type: 'integer', required: true },
+            endMs: { type: 'integer', required: true },
+            text: { type: 'string', required: true },
+          },
+        },
+      },
       kinds: {
         type: 'array',
         items: { type: 'string', enum: ['video', 'image', 'audio'] },
@@ -514,7 +550,7 @@ export function createCanvasExportMediaTool(
           return `${item.fileName} <- ${item.nodeId} (${item.title}, ${specs.join(', ')})`
         })
         return huaToolText(
-          `已按${result.order === 'storyboard' ? '分镜' : '画布'}顺序导出 ${result.totalItems} 个媒体副本及 ${result.manifestFile} 到 ${result.directory}：\n${lines.join('\n')}`,
+          `已按${result.order === 'storyboard' ? '分镜' : '画布'}顺序导出 ${result.totalItems} 个媒体副本及 ${result.manifestFile}${result.subtitleFile ? '、' + result.subtitleFile : ''} 到 ${result.directory}：\n${lines.join('\n')}`,
         )
       },
       presentationMeta(_args, result) {
@@ -560,9 +596,10 @@ export function createCanvasExportMediaTool(
     async execute(args, exec: ToolExecution) {
       try {
         exec.signal.throwIfAborted()
-        if (Object.keys(args).some(key => key !== 'directory' && key !== 'nodeIds' && key !== 'kinds')) {
-          throw new CanvasMediaToolError('HUA_MEDIA_INVALID_ARGS', '仅支持 directory、可选 nodeIds 与可选 kinds 参数。')
+        if (Object.keys(args).some(key => key !== 'directory' && key !== 'nodeIds' && key !== 'kinds' && key !== 'captions')) {
+          throw new CanvasMediaToolError('HUA_MEDIA_INVALID_ARGS', '仅支持 directory、nodeIds、kinds 与 captions 参数。')
         }
+        const srt = args.captions === undefined ? undefined : renderSrt(args.captions)
         const requestedNodeIds = parseNodeIds(args.nodeIds)
         if (args.kinds !== undefined && args.kinds.length === 0) {
           throw new CanvasMediaToolError('HUA_MEDIA_INVALID_ARGS', '指定 kinds 时至少选择一种媒体类型，或省略以导出全部媒体类型。')
@@ -746,8 +783,11 @@ export function createCanvasExportMediaTool(
             const sandbox = await resolveSessionSandbox(ctx, agent, 'write', signal)
             const exportDir = await ensureExportDirectory(args.directory, sandbox, signal)
 
-            // 预检全部目标文件名与 manifest.json 不存在，确保绝不覆盖任何已有文件。
+            // 预检媒体文件、字幕与清单 不存在，确保绝不覆盖任何已有文件。
             await assertTargetAbsent(join(exportDir.canonicalDir, MANIFEST_FILE_NAME), MANIFEST_FILE_NAME)
+            if (srt !== undefined) {
+              await assertTargetAbsent(join(exportDir.canonicalDir, SUBTITLE_FILE_NAME), SUBTITLE_FILE_NAME)
+            }
             for (const plan of exportPlans) {
               await assertTargetAbsent(join(exportDir.canonicalDir, plan.item.fileName), plan.item.fileName)
             }
@@ -843,22 +883,25 @@ export function createCanvasExportMediaTool(
                 version: 1,
                 canvasId,
                 canvasTitle: canvasMeta.title,
+                ...(srt !== undefined ? { subtitleFile: SUBTITLE_FILE_NAME } : {}),
                 order: orderMode,
                 exportedAt: new Date().toISOString(),
                 totalItems: exportPlans.length,
                 items: exportPlans.map(plan => plan.item),
               }
-              const manifestTempPath = join(exportDir.canonicalDir, `.hua-export-${batchToken}-manifest.tmp`)
-              const manifestDestPath = join(exportDir.canonicalDir, MANIFEST_FILE_NAME)
-              stagedPairs.push({ tempPath: manifestTempPath, destPath: manifestDestPath })
-
-              const manifestHandle = await open(manifestTempPath, 'wx', 0o600)
-              try {
-                await manifestHandle.writeFile(`${JSON.stringify(manifest, null, 2)}\n`, { encoding: 'utf8', signal })
-                await manifestHandle.chmod(0o644)
-                await manifestHandle.sync()
-              } finally {
-                await manifestHandle.close()
+              const sidecars = [{ name: MANIFEST_FILE_NAME, content: `${JSON.stringify(manifest, null, 2)}\n` }]
+              if (srt !== undefined) sidecars.unshift({ name: SUBTITLE_FILE_NAME, content: srt })
+              for (const { name, content } of sidecars) {
+                const tempPath = join(exportDir.canonicalDir, `.hua-export-${batchToken}-${name}.tmp`)
+                stagedPairs.push({ tempPath, destPath: join(exportDir.canonicalDir, name) })
+                const handle = await open(tempPath, 'wx', 0o600)
+                try {
+                  await handle.writeFile(content, { encoding: 'utf8', signal })
+                  await handle.chmod(0o644)
+                  await handle.sync()
+                } finally {
+                  await handle.close()
+                }
               }
 
               signal.throwIfAborted()
@@ -888,6 +931,7 @@ export function createCanvasExportMediaTool(
                 canvasId,
                 directory: exportDir.displayDir,
                 manifestFile: MANIFEST_FILE_NAME,
+                ...(srt !== undefined ? { subtitleFile: SUBTITLE_FILE_NAME } : {}),
                 order: orderMode,
                 totalItems: exportPlans.length,
                 totalBytes,

@@ -76,6 +76,8 @@ export interface PlaybooksActions {
   publishMethod(scope: DocumentScope, definition: PublishMethodInput): Promise<MethodSnapshot>
   listSourceDocuments(scope: DocumentScope): Promise<readonly DocumentView[]>
   createFromText(scope: DocumentScope, input: CreateFromTextInput): Promise<ScriptView>
+  /** 保存作者对稿件的修改，返回新版本。 */
+  saveSource(id: DocumentId, content: string, expectedVersion: number): Promise<BasisRef>
   updateScript(edit: Edit, change: ScriptChange): Promise<ScriptView>
   removeScript(edit: Edit): Promise<void>
   /** 画布面板最近显示过的画布，本次运行还没打开过时为 `undefined`。 */

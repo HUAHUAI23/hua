@@ -85,6 +85,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
       }
     }
     'hua.canvas.conversation': { kind: 'single'; scope: 'session-maybe' }
+    /** 画布标题栏中由其他插件提供的入口。 */
+    'hua.canvas.actions': { kind: 'list'; scope: 'root'; owner: { canvasId: CanvasId } }
     /** 固定分区由打开它的宿主负责退出，宿主在此提供阶段切换与返回入口。 */
     'hua.canvas.stage': {
       kind: 'single'
@@ -219,7 +221,7 @@ function registerCanvas(ctx: Context): void {
     const release = ctx.slots.register({
       name: 'main',
       key: PANEL_ID,
-      children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
+      children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.actions': { kind: 'list', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
       locale: NS,
       inject: () => ({ actions }),
     }, CanvasHome)

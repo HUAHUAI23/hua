@@ -4,6 +4,7 @@ import type { ComposeProgress, ComposeDraft, ComposeReply } from '@hua/compose/t
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ComposeEditor } from '../src/client/ComposeEditor.tsx'
+import { createComposeSession } from '../src/client/composeSession.ts'
 import { zh } from '../src/client/locales.ts'
 import type { ComposeActions } from '../src/client/queries.ts'
 
@@ -36,7 +37,7 @@ it('从空态载入项目选版并在对应镜头下展示预检错误', async (
       { section: 'clips', index: 0, code: 'outMs' }, { section: 'clips', index: 1, code: 'mediaId' },
     ] }),
   }
-  render(<ComposeEditor actions={actions} scope={scope} t={key => zh[key]} />)
+  render(<ComposeEditor actions={actions} session={createComposeSession()} scope={scope} t={key => zh[key]} />)
   expect(screen.getByText(zh.composeEmpty)).toBeTruthy()
   click(zh.composeLoad)
   expect((await screen.findByRole('alert')).textContent).toContain('镜头 2')
@@ -58,7 +59,7 @@ it('编辑使估算失效，校验中禁止提交，已提交快照只能复制�
     plan: async () => ({ kind: 'planned', draft }), create,
     validate: vi.fn(() => pending.promise),
   }
-  render(<ComposeEditor actions={actions} scope={scope} t={key => zh[key]} />)
+  render(<ComposeEditor actions={actions} session={createComposeSession()} scope={scope} t={key => zh[key]} />)
   click(zh.composeLoad)
   await screen.findByText(zh.composeCheck)
   fireEvent.click(screen.getAllByText(zh.composeDown)[0]!)
@@ -125,7 +126,7 @@ it('重连补读并忽略旧进度，失败保留上次预览，卸载只断开�
       await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
     },
   }
-  const view = render(<ComposeEditor actions={actions} scope={scope} t={key => zh[key]} />)
+  const view = render(<ComposeEditor actions={actions} session={createComposeSession()} scope={scope} t={key => zh[key]} />)
   await screen.findByText('转码 1/2')
   const player = screen.getByLabelText(zh.composePreview, { selector: 'video' })
   expect(player.getAttribute('src')).toBe(success.previewUrl)
@@ -157,7 +158,7 @@ it('运行中关闭面板只释放订阅，不请求取消', async () => {
       await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
     },
   }
-  const view = render(<ComposeEditor actions={actions} scope={scope} t={key => zh[key]} />)
+  const view = render(<ComposeEditor actions={actions} session={createComposeSession()} scope={scope} t={key => zh[key]} />)
   await screen.findByText('混音 0/1')
   view.unmount()
   expect(closed).toHaveBeenCalledOnce()

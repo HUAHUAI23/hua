@@ -1,13 +1,16 @@
 /** 工作台成片清单。每次编辑使预检失效，提交后只允许另建副本。 */
 import { ComposeTasks } from './ComposeTasks.tsx'
-import { useState } from 'react'
+import { useSyncExternalStore } from 'react'
 import { uuidv7 } from '@hua/ids'
 import type { ComposeDraft, ComposeIssue, ComposeReply, ComposeScope } from '@hua/compose/types'
+import type { ComposeSession } from './composeSession.ts'
 import type { TranslateFn } from './locales.ts'
 import type { ComposeActions } from './queries.ts'
 import styles from './playbooks.module.css'
 
 interface Props {
+  /** 随画布保留的清单，关闭编辑器后请求结果仍写入这里。 */
+  session: ComposeSession
   scope: ComposeScope
   actions: ComposeActions
   t: TranslateFn
@@ -17,33 +20,28 @@ interface Props {
  * @param props - 当前画布、Host 操作与工作台词典。
  * @returns 按项目、画布和剧本独立挂载的清单编辑器。
  */
-export function ComposeEditor({ scope, actions, t }: Props) {
-  const [draft, setDraft] = useState<ComposeDraft>()
-  const [result, setResult] = useState<ComposeReply>()
-  const [busy, setBusy] = useState(false)
-  const [failed, setFailed] = useState(false)
+export function ComposeEditor({ session, scope, actions, t }: Props) {
+  const { draft, result, busy, failed } = useSyncExternalStore(session.subscribe, session.read)
   const submitted = result?.kind === 'submitted'
   const issues = result?.kind === 'invalid' ? result.issues : []
   const { projectId } = scope
 
   function edit(next?: ComposeDraft) {
-    setDraft(next)
-    setResult(undefined)
-    setFailed(false)
+    session.update({ draft: next, result: undefined, failed: false })
   }
 
   async function request(call: () => Promise<ComposeReply>) {
-    setBusy(true)
-    setFailed(false)
+    if (session.read().busy) return
+    session.update({ busy: true, failed: false })
     try {
       const reply = await call()
       if (reply.kind === 'planned') edit(reply.draft)
-      else setResult(reply)
+      else session.update({ result: reply })
     } catch {
       // A transport failure leaves submission uncertain. Require a new check before retrying.
-      setFailed(true)
+      session.update({ failed: true })
     } finally {
-      setBusy(false)
+      session.update({ busy: false })
     }
   }
 

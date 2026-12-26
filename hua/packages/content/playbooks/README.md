@@ -30,7 +30,7 @@ fake 在追加检查点时增加作品修订。请求重放与决定重放先核
 
 ## 本机存储
 
-Host 加载 `@hua/playbooks` 插件后通过 `ctx.huaDb` 登记 `playbooks` 迁移 1–6，并在 `canvas`、`documents`、`chains` 与 `playbookChains` 就绪后挂载唯一的 `ctx.playbooks` 实例（`recoverOnStart: true`）与 `PlaybooksController`（由 `typert-loader` 自动登记 `@hua/playbooks/typert`）。`canAccess`、`approved` 与 `origin` 分别由 Host 对照当前工具调用的会话画布绑定与花费门控，或已认证本机所有者 `Peer` 的实时画布域与单次报价台账（含会话、模型路由和额度来源一致性校验）动态解析。方法快照、作品、检查点分别通过 `writeSyncable` 写入 `script_methods`、`scripts`、`script_checkpoints`，对应的 outbox 实体为 `script_method`、`script`、`script_checkpoint`。作品只能引用同域方法。全文位置的 `episode_no` 为 0，检查点只引用 DOC 版本，父记录必须在同作品同位置。墓碑仍保留序号。
+Host 加载 `@hua/playbooks` 插件后通过 `ctx.huaDb` 登记 `playbooks` 迁移 1–7，并在 `canvas`、`documents`、`chains` 与 `playbookChains` 就绪后挂载唯一的 `ctx.playbooks` 实例（`recoverOnStart: true`）与 `PlaybooksController`（由 `typert-loader` 自动登记 `@hua/playbooks/typert`）。`canAccess`、`approved` 与 `origin` 分别由 Host 对照当前工具调用的会话画布绑定与花费门控，或已认证本机所有者 `Peer` 的实时画布域与单次报价台账（含会话、模型路由和额度来源一致性校验）动态解析。方法快照、作品、检查点分别通过 `writeSyncable` 写入 `script_methods`、`scripts`、`script_checkpoints`，对应的 outbox 实体为 `script_method`、`script`、`script_checkpoint`。作品只能引用同域方法。全文位置的 `episode_no` 为 0，检查点只引用 DOC 版本，父记录必须在同作品同位置。墓碑仍保留序号。
 
 `script_runs` 仅存本机。每部作品仅允许一条处于 `queued`、`running`、`awaiting_checkpoint`、`applying` 或 `unknown` 的记录，运行记录在迁移 2 中持久化原始 `expectedRevision`。采纳时在同一事务中写入检查点、递增作品 `revision` 并更新运行回执，备份修订 `rev` 由数据库独立维护。Host 使用 `createPlaybookCatalog` 实现方法发布、详情与分页查询，作品创建、读取和列表，以及手改确认与交接；使用 `createPlaybookRunner` 接入单步 `estimate`、`run`、`cancel`、`reconcile` 与 `decide`，并在 `read` 中恢复本机活动运行。估价将方法指令、按全文优先再按集号升序排列的承接材料（移植自 `reference/mina/apps/api/src/modules/screenwriting/engine/step-runner.ts` 的 `stableReferenceOrder`）、写入目标与 `chains.estimate` 费用上限冻结为规范摘要；启动先核对作用域、同键幂等记录、未漂移报价与 Host 审批，在 SQLite `BEGIN IMMEDIATE` 事务中登记 `queued` 占位并发出通知复核后再调用 `PlaybookChains.run`，同键并发只派发一次，异参、旧报价、输入漂移与未授权零调用。普通连接核对其他连接刚登记的占位时，按键查不到链就保留 `queued`，以便启动方继续派发。已登记链运行 ID 的记录缺失时仍冻结为 `unknown`。`cancel`、`reconcile` 与 `decide` 在判断运行状态前均复核所属作品的访问权限，撤权后统一返回 `HUA_PLY_NOT_FOUND`。`reconcile` 核对 CHN 运行与回执，按报价中的确认方式处理成功候选。采纳执行期间显示 `applying`。返回结果不明或重启后，SQLite 保留 `applying`，作品视图、同请求重放和未能确认回执的对账均返回 `unknown` 与 `HUA_PLY_OUTCOME_UNKNOWN`。工作台提供 `reconcile`，直到核实唯一文档回执并补记检查点。采纳先原子登记 `applying`，通知返回后再次核对权限、作品修订、当前运行、目标与直接和间接依据。写前复核失败时恢复待审并返回原错误，读取恢复后可重新采纳或拒绝。复核通过后由 `PlaybookChains.apply` 写入 DOC 并在 SQLite 同步记录检查点与运行回执；拒绝只结束运行而保留既有稿件。结果不明或落库失败时保持活动名额冻结等待核对，后续决定可幂等重放。
 
@@ -52,7 +52,7 @@ Host 为目录传入与 Controller 共用的 Cordis 上下文 `ctx`。方法发�
 
 分集阶段按 `batchSize` 从第 1 集连续分批，末批止于作品最后一集。首批先执行一次全文准备，每集从 `resumeStep` 开始。批次只标记进度，每次授权仍限一个位置。阶段最后一步是该集的交付稿。`follows` 按集号检查上游交付稿，只有显式选择的材料才进入 CHN。承接窗口跨批次连续取前 0–5 集，遇到未采纳的位置就列出缺口。
 
-`read` 返回的 `stages[].batch` 是该阶段首个未完成位置所在的批次，含从 1 开始的序号 `index` 和首尾集号 `from`、`to`。全文阶段或已完成阶段返回 `null`。未指定焦点且无活动运行时，工作台从各阶段首个未完成的位置中选择已就绪的最早一集，同集按阶段顺序选择。显式查看和重写不改变批次，待审或拒绝的候选不替换已采纳稿。
+`read` 返回的 `stages[].batch` 是该阶段首个未完成位置所在的批次，含从 1 开始的序号 `index` 和首尾集号 `from`、`to`。全文阶段或已完成阶段返回 `null`。`stages[].steps` 列出所选分集各步骤的状态：`done` 已采纳，`edited` 手改后未确认，`redo` 依据变化需要重写，`ready` 可以写，`waiting` 前置稿件未完成。`resume` 是该阶段首个未完成的位置，`locked` 表示阶段内还没有可写或已写的位置。`following` 是所选位置采纳后同一阶段的下一个位置：`missing` 为最早缺少的前置稿，`writable` 表示它待写或需重写且可以立即发起，阶段末为 `null`。未指定焦点且无活动运行时，工作台从各阶段首个未完成的位置中选择已就绪的最早一集，同集按阶段顺序选择。显式查看和重写不改变批次，待审或拒绝的候选不替换已采纳稿。
 
 ## 检查点追溯
 
@@ -72,4 +72,10 @@ SQLite 中 `inputs_json` 为直接材料数组。原文保存 `documentId`、`ve
 
 方法库与助手通过 `builtinSnapshot(scope, language)` 展示同一份 `defaultMethod(language)` 原文。中英文各有 23 步和 41 个模块。`builtin` 只用于定位这份原文，读取和导出不创建记录。复制时发布个人方法，直接新建作品时保存独立的内置快照。作品快照不参与个人方法分页。
 
-每个项目或独立画布有一个默认选择。`listMethods` 在每页附带默认方法摘要，未设置时新作品选用内置方法。升级时沿用此前最新的一项。重命名在同一事务内替换目录项并保留默认选择。删除和替换只从目录中移除方法，已有作品继续读原定义。复制分配独立标识。以 builtin 用途发布的原文只供作品引用，可读可复制，不能改名或删除。activate 用途在同一事务中新增个人版本和切换默认。新作品不能再选已移除的方法。
+每个项目或独立画布有一个默认选择。`listMethods` 在每页附带默认方法摘要，未设置时新作品选用内置方法。迁移 6 沿用此前最新的一项。迁移 7 将自动继承的中英文旧四步内置方法恢复为可选项，新作品默认使用 23 步方法。用户切换过的默认选择和旧作快照保留。重命名在同一事务内替换目录项并保留默认选择。删除和替换只从目录中移除方法，已有作品继续读原定义。复制分配独立标识。以 builtin 用途发布的原文只供作品引用，可读可复制，不能改名或删除。activate 用途在同一事务中新增个人版本和切换默认。新作品不能再选已移除的方法。
+
+## 内置短剧创作方法
+
+`defaultMethod(language)` 返回独立的中英文方法副本。梗概、大纲、分集细纲、分集正文分别有 5、6、6、6 步，使用 M01–M41 的执行正文。每步读取原文、前面阶段的成果和本阶段前序稿。细纲与正文每步还通过指向本阶段的 `continuity.stageId` 读取前三集内已采纳的成果，缺稿时跳过该集，不向前补足。正文的 `follows_delivery.after` 允许额外读取下一集已有的细纲，细纲的 `continuity.stageId` 选择跟随阶段最近两份有效前集正文。未指定这些字段的旧方法保留原有行为。
+
+在本包运行 `node scripts/default-method.mjs` 从只读的 `reference/mina` 重新生成。脚本用 mina 的 `source-manifest.ts` 逐项核对 `sources/zh-Hans/2026-09-05/manifest.json` 中的路径、字节数和 SHA-256，重编译并比对独立步骤正文，再提取双语模板与时间线参考。加 `--check` 仅验证。运行时不读取参考仓库。

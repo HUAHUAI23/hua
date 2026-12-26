@@ -164,6 +164,7 @@ function App() {
     React.createElement(PlaybooksWorkspace, {
       actions,
       queryClient: createPlaybooksQueryClient(),
+      documentCopy: key => key,
       t,
     }),
   )

@@ -1,4 +1,5 @@
 /** 持久单步运行服务的报价冻结、方法/承接映射、审批防篡改与同键并发去重测试。 */
+import { execFileSync } from 'node:child_process'
 import { Worker } from 'node:worker_threads'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -11,7 +12,7 @@ import { createDocumentsService, DOCUMENT_MIGRATIONS, DocumentError, type Docume
 import type { CostEstimate } from '@hua/generation'
 import { newCanvasId, newProjectId, uuidv7 } from '@hua/ids'
 import {
-  createPlaybookRunner, PLAYBOOK_MIGRATIONS, PlaybookError,
+  createPlaybookRunner, defaultMethod, PLAYBOOK_MIGRATIONS, PlaybookError,
   type Checkpoint, type MethodDefinition, type PlaybookRunEvent, type Position,
   type Quote, type QuoteId, type RequestId, type ScriptId, type ScriptView, type StageId, type Step, type StepId,
 } from '@hua/playbooks'
@@ -1210,4 +1211,103 @@ describe('持久单步写作运行与候选决策', () => {
       VALUES (?, 1, 1, ?, ?, 'hash', ?, '[]', '{}', 'unknown')`, [uuidv7(), work.id, uuidv7(), JSON.stringify(work.focus)]))
     expect(() => runner.read(work.id)).toThrow(plyError('HUA_PLY_STORAGE_FAILED'))
   })
+})
+
+it('逐文件校验 mina 来源清单、散列、编译正文和双语默认包', () => {
+  execFileSync(process.execPath, ['scripts/default-method.mjs', '--check'], { cwd: new URL('../', import.meta.url) })
+})
+
+it.each(['zh-Hans', 'en'] as const)('从故事逐步采纳 %s 默认方法的 23 份稿件', async language => {
+  const method = defaultMethod(language)
+  const { runner, work, sourceDoc, chains, execute } = setup({ method, episodes: [{ episode: 1, title: '渡口' }] })
+  const stream = vi.fn(async () => '雨夜，林舟在渡口找到了失踪的妹妹。')
+  execute.mockImplementation(request => screenplayChain.execute(request, {
+    runId: newChainRunId(), signal: new AbortController().signal, protocols: screenplayProtocols[language],
+    progress: () => {},
+    model: {
+      usage: defaultCost, limits: { maxRepairs: 1, maxInputTokens: 128000, maxTokens: 1000 },
+      context: () => ({ documents: [], media: [] }), streamChainText: stream,
+    },
+  }))
+  const finals: Checkpoint[] = []
+  for (const stage of method.stages) {
+    const earlier: Checkpoint[] = []
+    for (const definition of stage.steps) {
+      const step = stepOf(runner.read(work.id))
+      expect(step.stepId).toBe(definition.id)
+      const quote = runner.estimate(step)
+      const run = runner.run(step, quote.id, reqId())
+      await vi.waitFor(() => { expect(chains.outcome(run.chainRunId!)?.status).toBe('succeeded') }, { interval: 1 })
+      const request = execute.mock.lastCall![0]
+      if (request.chain !== 'screenplay') throw new Error(request.chain)
+      expect(request.locale).toBe(language)
+      expect(request.intent.source).toEqual({ documentId: sourceDoc.id, version: 1 })
+      expect(request.intent.continuity ?? []).toEqual([...finals, ...earlier].map(({ documentId, version }) => ({ documentId, version })))
+      expect(request.intent.step?.modules).toEqual(definition.modules!.map(key => {
+        const { name, body, version } = method.modules!.find(item => item.key === key)!
+        return { key, name, body, version }
+      }))
+      expect(request.intent.instruction).toBe(definition.instruction)
+      expect(runner.reconcile(run.id).state).toBe('awaiting_checkpoint')
+      runner.decide(step, run.id, 'adopt')
+      earlier.push(runner.read(work.id, step).checkpoints[0]!)
+    }
+    finals.push(earlier.at(-1)!)
+  }
+  expect(stream).toHaveBeenCalledTimes(23)
+  expect(runner.read(work.id).progress).toEqual({ completed: 23, total: 23 })
+  expect(runner.handoff(work.id, 1).documentId).toBe(finals.at(-1)!.documentId)
+}, 20000)
+
+it('正文预读下一集已采纳细纲，细纲回看最近两份前集正文，缺稿不阻塞', () => {
+  const method = defaultMethod('en')
+  const episodes = [1, 2, 3, 4, 5].map(episode => ({ episode, title: String(episode) }))
+  const { runner, work, seedCheckpoint } = setup({ method, episodes })
+  const [synopsis, outline, beats, script] = method.stages
+  const seed = (stage: MethodDefinition['stages'][number], episode: number | null) => {
+    seedCheckpoint(work.id, { stageId: stage.id, stepId: stage.steps.at(-1)!.id, episode }, [], '稿件', '雨夜')
+  }
+  for (const stage of [synopsis!, outline!]) {
+    for (const step of stage.steps) seedCheckpoint(work.id, { stageId: stage.id, stepId: step.id, episode: null }, [], '稿件', '雨夜')
+  }
+  const refs = (stage: MethodDefinition['stages'][number], episode: number) =>
+    runner.estimate(stepOf(runner.read(work.id), { stageId: stage.id, stepId: stage.steps[0]!.id, episode }))
+      .materials.flatMap(item => item.position?.stageId === stage.id ? [] : item.position?.episode ?? [])
+  seed(beats!, 1)
+  expect(refs(script!, 1)).toEqual([1])
+  seed(beats!, 2)
+  seed(beats!, 3)
+  expect(refs(script!, 1)).toEqual([1, 2])
+  for (const episode of [1, 2, 4]) seed(script!, episode)
+  expect(refs(beats!, 5)).toEqual([2, 4])
+})
+
+describe.each(['zh-Hans', 'en'] as const)('%s 默认方法的同阶段回看', language => {
+  it.each([[2, true], [2, false], [3, true], [3, false]] as const)(
+    '阶段索引 %i 第五集只发送第二至四集已有的采纳版本（第三集已采纳 %s）', async (index, hasThird) => {
+      const method = defaultMethod(language)
+      const episodes = [1, 2, 3, 4, 5].map(episode => ({ episode, title: String(episode) }))
+      const { runner, work, seedCheckpoint, execute, chains } = setup({ method, episodes })
+      const target = method.stages[index]!
+      const expected: Checkpoint[] = []
+      for (const stage of method.stages.slice(0, 2)) {
+        const drafts = stage.steps.map(step =>
+          seedCheckpoint(work.id, { stageId: stage.id, stepId: step.id, episode: null }, [], '稿件', '雨夜'))
+        expected.push(drafts.at(-1)!)
+      }
+      const seed = (stage: typeof target, episode: number) =>
+        seedCheckpoint(work.id, { stageId: stage.id, stepId: stage.steps.at(-1)!.id, episode }, [], '稿件', '雨夜')
+      seed(target, 1)
+      expected.push(seed(target, 2))
+      if (hasThird) expected.push(seed(target, 3))
+      expected.push(seed(target, 4))
+      if (index === 3) expected.push(seed(method.stages[2]!, 5))
+
+      const step = stepOf(runner.read(work.id), { stageId: target.id, stepId: target.steps[0]!.id, episode: 5 })
+      const run = runner.run(step, runner.estimate(step).id, reqId())
+      await vi.waitFor(() => { expect(chains.outcome(run.chainRunId!)?.status).toBe('succeeded') }, { interval: 1 })
+      const request = execute.mock.lastCall![0]
+      if (request.chain !== 'screenplay') throw new Error(request.chain)
+      expect(request.intent.continuity).toEqual(expected.map(({ documentId, version }) => ({ documentId, version })))
+    })
 })

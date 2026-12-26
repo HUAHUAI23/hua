@@ -46,6 +46,7 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
   const [checked, setChecked] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
   const dragging = useRef<number | null>(null)
+  const suspendedInputs = useRef(new Map<StepDefinition['id'], number[]>())
   const client = useQueryClient()
   const publish = useMutation({
     mutationFn: () => actions.publishMethod(scope, snapshot?.id === BUILTIN_METHOD_ID ? { ...draft, purpose: 'activate' } : draft),
@@ -103,6 +104,32 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
     const prior = stages.slice(0, i).filter(item => item.episodic)
     const broken = episodic?.follows !== undefined && !prior.some(item => item.id === episodic.follows)
 
+    function updateContinuity(continuity: number) {
+      if (!episodic) return
+      const next = steps.map(step => {
+        const context: ContextRef[] = []
+        const removed: number[] = []
+        for (const [index, ref] of step.context.entries()) {
+          if (ref.kind !== 'continuity' || (ref.stageId !== undefined && ref.stageId !== stage.id)) {
+            context.push(ref)
+          } else if (ref.stageId === stage.id && continuity === 0) {
+            removed.push(index)
+          } else {
+            context.push({ ...ref, count: continuity })
+          }
+        }
+        if (removed.length) suspendedInputs.current.set(step.id, removed)
+        if (continuity > 0 && step.scope === 'episode') {
+          for (const index of suspendedInputs.current.get(step.id) ?? []) {
+            context.splice(index, 0, { kind: 'continuity', stageId: stage.id, count: continuity })
+          }
+          suspendedInputs.current.delete(step.id)
+        }
+        return { ...step, context }
+      })
+      update({ ...stage, episodic: { ...episodic, continuity }, steps: next })
+    }
+
     function renderStep(step: StepDefinition, j: number) {
       const change = (fields: Partial<StepDefinition>) => { setSteps(steps.with(j, { ...step, ...fields })) }
       const choices = inputOptions(draft, i, j)
@@ -159,12 +186,7 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
         <label>{t('batch')}<input type="number" required min={1} max={20} value={episodic.batchSize}
           onChange={e => { update({ ...stage, episodic: { ...episodic, batchSize: Number(e.target.value) } }) }} /></label>
         <label>{t('continuity')}<input type="number" required min={0} max={5} value={episodic.continuity}
-          onChange={e => {
-            const continuity = Number(e.target.value)
-            update({ ...stage, episodic: { ...episodic, continuity }, steps: steps.map(step => ({
-              ...step, context: step.context.map(ref => ref.kind === 'continuity' ? { ...ref, count: continuity } : ref),
-            })) })
-          }} /></label>
+          onChange={e => { updateContinuity(Number(e.target.value)) }} /></label>
         <label>{t('follow')}<select value={episodic.follows ?? ''} aria-invalid={broken} onChange={e => {
           const follows = prior.find(item => item.id === e.target.value)?.id
           const { batchSize, resumeStep, continuity } = episodic

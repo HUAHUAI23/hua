@@ -13,7 +13,7 @@ import css from './panel.module.css'
 const draftCommands = ['screenplay', 'style', 'assetsExtract', 'storyboard', 'shotsCompile', 'review', 'watch'] as const
 
 type Translate = PropsLocale<'huaCanvas'>['t']
-type Props = PropsRuntime<'main'> & PropsRenderSlots<'hua.canvas.inspector' | 'hua.canvas.conversation' | 'hua.canvas.surface'> & PropsLocale<'huaCanvas'> & { readonly actions: CanvasPanelInjected }
+type Props = PropsRuntime<'main'> & PropsRenderSlots<'hua.canvas.inspector' | 'hua.canvas.actions' | 'hua.canvas.conversation' | 'hua.canvas.surface'> & PropsLocale<'huaCanvas'> & { readonly actions: CanvasPanelInjected }
 
 export interface CanvasFocus {
   readonly canvasId: CanvasId
@@ -696,6 +696,7 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
       <header className={css.canvasHeader}>
         <button disabled={sending} onClick={home}>{t('home')}</button>
         <h1>{canvas.title}</h1>
+        {renderSlot('hua.canvas.actions', { canvasId: canvas.id })}
         {!full ? layoutButtons : null}
       </header>
       <div className={css.canvasPlaceholder} aria-label={canvas.title}>{renderSlot('hua.canvas.surface', { canvasId: canvas.id, ...(focus && { focus }) })}</div>

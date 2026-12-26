@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
-import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
@@ -9,26 +7,26 @@ import type { PropsRenderSlots, SessionProviderComponent } from '@deepseek-ai/ds
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
-import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { chainDefinitions, ChainRegistry, createFakeChains, type ChainCompletion, type ChainRequest } from '@hua/chains'
-import { createFakeDocuments, type CreateDocumentInput, type DocumentId, type DocumentScope } from '@hua/documents'
-import { newCanvasId, newMediaObjectId, newNodeId, newProjectId, uuidv7, type CanvasId, type NodeId } from '@hua/ids'
-import {
-  createFakePlaybooks, defaultMethod, previewMethodImport,
-  type CreateFromTextInput, type CreateScriptInput,
-  type MethodDefinition,
-  type MethodId,
-  type Page,
-  type PageOf,
-  type MethodSummary,
-  type Position,
-  type RequestId,
-  type RunView,
-  type ScriptId,
-  type ScriptView,
-  type StageId,
-  type StepId,
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import type { CreateDocumentInput, DocumentId, DocumentScope } from '@hua/documents'
+import { newCanvasId, newNodeId, uuidv7, type NodeId } from '@hua/ids'
+import type {
+  CreateFromTextInput,
+  CreateScriptInput,
+  MethodDefinition,
+  MethodId,
+  Page,
+  PageOf,
+  MethodSummary,
+  Position,
+  RequestId,
+  ScriptId,
+  ScriptView,
+  StageId,
+  StepId,
 } from '@hua/playbooks'
+import { defaultMethod } from '@hua/playbooks'
+import { en as documentsEn, zh as documentsZh } from '@hua/ui-documents/client'
 import * as uiPlaybooks from '../src/client/index.ts'
 import {
   createPlaybooksQueryClient,
@@ -36,170 +34,16 @@ import {
   PLAYBOOKS_PANEL_ID,
   PlaybooksWorkspace,
   zh,
-  type PlaybookCanvasSummary,
-  type PlaybookNavigateTarget,
   type PlaybooksActions,
 } from '../src/client/index.ts'
+import { choose, createFakeWorkbench, createTranslator, documentCopy, SAMPLE_METHOD_DEF, stageId, stepId } from './workbench.client.ts'
 
-afterEach(cleanup)
-
-const stageId = brandString<StageId>('drafting')
-const stepId = brandString<StepId>('episode-script')
-
-const SAMPLE_METHOD_DEF: MethodDefinition = {
-  name: 'Short Episodic Method',
-  formatVersion: 1,
-  language: 'zh-Hans',
-  delivery: { stageId, stepId },
-  stages: [{
-    id: stageId,
-    title: 'Episode Drafting',
-    episodic: { batchSize: 2, resumeStep: stepId, continuity: 1 },
-    steps: [{
-      id: stepId,
-      title: 'Script Draft',
-      instruction: 'Write one episode from the source text.',
-      scope: 'episode',
-      context: [{ kind: 'source' }, { kind: 'continuity', count: 1 }],
-    }],
-  }],
-}
-
-function createTranslator(language: 'en' | 'zh' = 'en') {
-  const ctx = new Context()
-  onTestFinished(async () => { await ctx.fiber.dispose() })
-  const locale = new LocaleRuntime(ctx)
-  ctx.effect(() => locale.register('huaPlaybooks', { en, zh }), 'test: playbooks dictionaries')
-  locale.setLocale(language)
-  return locale.bind('huaPlaybooks')
-}
-
-function createFakeSessionRef(sessionId: SessionId) {
-  const release = vi.fn()
-  const ref = {
-    sessionId,
-    ready: Promise.resolve({ sessionId }),
-    release,
-  } as unknown as SessionReference
-  return { ref, release }
-}
-
-function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) {
-  const documents = createFakeDocuments()
-  const unused = (): never => { throw new Error('unused') }
-  const execute = vi.fn(async (request: ChainRequest): Promise<ChainCompletion> => {
-    if (request.chain !== 'screenplay') return unused()
-    const { source, continuity = [] } = request.intent
-    return {
-      status: 'succeeded',
-      usage: { currency: 'CNY', amount: 1, metrics: { calls: 1 } },
-      diagnostics: [],
-      candidate: { chain: 'screenplay', content: 'draft', basisRefs: [...(source ? [source] : []), ...continuity] },
-    }
-  })
-  const registry = new ChainRegistry(chainDefinitions.map(({ key }) => ({
-    key,
-    execute,
-    protocols: { en: { system: key, output: 'out' }, 'zh-Hans': { system: key, output: '输出' } },
-  })))
-  const quote = vi.fn(() => ({ currency: 'CNY', amount: 1, metrics: { calls: 1 } }))
-  const { chains, playbooks: privileged } = createFakeChains({
-    registry,
-    canAccess: () => true,
-    quote,
-    approved: () => true,
-    targets: {
-      documents,
-      storyAssets: { get: unused, manifest: unused, upsert: unused },
-      styleProfiles: { read: unused, save: unused },
-      insertPlan: unused,
-      generation: { spec: unused },
-      resolveBinding: unused,
-    },
-  })
-  const playbooks = createFakePlaybooks({
-    documents,
-    canAccess: () => true,
-    chains,
-    playbookChains: privileged,
-    approved: () => true,
-    origin: () => ({ author: 'person' }),
-  })
-
-  const openCanvas = vi.fn()
-  const openEpisodeStage = vi.fn<PlaybooksActions['openEpisodeStage']>(async () => {})
-  const openDocuments = vi.fn()
-  const retainSession = vi.fn((sessionId: SessionId) => createFakeSessionRef(sessionId).ref)
-  const ensureMainSession = vi.fn(async (canvasId: CanvasId) => ({
-    sessionId: SessionId(`sess-${canvasId}`),
-  }))
-
-  let navigateListener: ((target: PlaybookNavigateTarget) => void) | undefined
-
-  const publishMethod = vi.fn(async (scope: DocumentScope, definition: MethodDefinition) => playbooks.publish(scope, definition))
-  const actions: PlaybooksActions = {
-    listCanvases: vi.fn(async () => canvases),
-    listScripts: vi.fn(async (scope: DocumentScope, page?: Page) => playbooks.list(scope, page)),
-    readScript: vi.fn(async (id: ScriptId, focus?: Position) => playbooks.read(id, focus)),
-    createScript: vi.fn(async (scope: DocumentScope, input: CreateScriptInput) => playbooks.create(scope, input)),
-    listMethods: vi.fn(async (scope: DocumentScope, page?: Page) => playbooks.listMethods(scope, page)),
-    readMethod: vi.fn(async (id: MethodId) => playbooks.method(id)),
-    publishMethod,
-    copyMethod: async (scope, id, name) => playbooks.copyMethod(scope, id, name),
-    renameMethod: async (scope, id, name) => playbooks.renameMethod(scope, id, name),
-    deleteMethod: async (scope, id) => { playbooks.deleteMethod(scope, id) },
-    setDefaultMethod: async (scope, id) => { playbooks.setDefaultMethod(scope, id) },
-    previewMethodImport: async (_scope, json) => previewMethodImport(json),
-    listSourceDocuments: vi.fn(async (scope: DocumentScope) => documents.list(scope)),
-    createFromText: async (scope, input) => playbooks.createFromText(scope, input, 'person'),
-    updateScript: async (edit, change) => playbooks.update(edit, change),
-    removeScript: async edit => { playbooks.remove(edit) },
-    readChainOutcome: async (_session, id) => chains.outcome(id) ?? null,
-    readDraft: async (id, version) => documents.read(id, version === undefined ? undefined : { version }),
-    draftStaleness: async id => documents.staleness(id),
-    draftHistory: async id => documents.history(id),
-    restoreDraft: async (id, version, expectedVersion) => {
-      documents.restoreVersion(id, version, { expectedVersion, author: 'person' })
-    },
-    estimate: async step => playbooks.estimate(step),
-    openModelPrice: vi.fn(),
-    run: async (step, id, request) => playbooks.run(step, id, request),
-    cancel: async id => playbooks.cancel(id),
-    reconcile: async id => playbooks.reconcile(id),
-    decide: async (edit, id, action) => playbooks.decide(edit, id, action),
-    handoff: async (id, episode) => playbooks.handoff(id, episode),
-    watchChain: async function* (_, id) {
-      yield { run: chains.get(id), outcome: chains.outcome(id) ?? null }
-    },
-    amend: async (step, draft) => playbooks.amend(step, draft),
-    ensureMainSession,
-    retainSession,
-    openCanvas,
-    openEpisodeStage,
-    openDocuments,
-    onNavigate: listener => {
-      navigateListener = listener
-      return () => {
-        if (navigateListener === listener) navigateListener = undefined
-      }
-    },
-  }
-
-  return {
-    documents,
-    execute,
-    quote,
-    playbooks,
-    publishMethod,
-    actions,
-    openCanvas,
-    openEpisodeStage,
-    openDocuments,
-    retainSession,
-    ensureMainSession,
-    emitNavigate: (target: PlaybookNavigateTarget) => { navigateListener?.(target) },
-  }
-}
+// jsdom 没有实现 scrollIntoView。
+beforeEach(() => { HTMLElement.prototype.scrollIntoView = vi.fn() })
+afterEach(() => {
+  cleanup()
+  Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+})
 
 describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-trip flows', () => {
   it('卡片直接显示摘要，改名、归档、取消归档和确认删除保留原文', async () => {
@@ -212,7 +56,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       episodes: [{ episode: 1, title: 'One' }] })
     const readDraft = vi.spyOn(actions, 'readDraft')
     const readScript = vi.spyOn(actions, 'readScript')
-    render(<PlaybooksWorkspace actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
+    render(<PlaybooksWorkspace documentCopy={documentCopy} actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
     await screen.findByText('Harbor')
     expect(readScript).not.toHaveBeenCalled()
     expect(readDraft).not.toHaveBeenCalled()
@@ -243,7 +87,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     const doc = documents.create(scope, { title: 'Story', content: 'Sea', kind: 'text', author: 'person' })
     const work = playbooks.create(scope, { methodId: method.id, title: 'Ferry', source: { documentId: doc.id, version: 1 },
       episodes: [{ episode: 1, title: 'One' }] })
-    render(<PlaybooksWorkspace actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
+    render(<PlaybooksWorkspace documentCopy={documentCopy} actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
     fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
     fireEvent.click(await screen.findByText(en.manageEpisodes))
     const manager = async () => within(await screen.findByTestId('manage-episodes'))
@@ -261,456 +105,13 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     await waitFor(() => { expect(playbooks.read(work.id).episodes).toEqual([{ episode: 1, title: 'Port' }]) })
   })
 
-  async function openProjectScript() {
-    const a = { id: newCanvasId(), projectId: newProjectId(), title: 'A' }
-    const b = { id: newCanvasId(), projectId: newProjectId(), title: 'B' }
-    const canvases = [a, b]
-    const bench = createFakeWorkbench(canvases)
-    const scope: DocumentScope = { kind: 'project', id: a.projectId }
-    const method = bench.playbooks.publish(scope, SAMPLE_METHOD_DEF)
-    const source = bench.documents.create(scope, { title: 'Novel', kind: 'text', content: 'Story', author: 'person' })
-    const script = bench.playbooks.create(scope, {
-      title: 'Script A', methodId: method.id,
-      source: { documentId: source.id, version: source.currentVersion },
-      episodes: [{ episode: 1, title: 'One' }, { episode: 2, title: 'Two' }],
-    })
-    let reset: () => void
-    const compose = {
-      watch: async function* (_id: string, signal: AbortSignal) {
-        yield []
-        await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
-      },
-      onReset: vi.fn(), cancel: vi.fn(), save: vi.fn(),
-      plan: vi.fn().mockResolvedValue({ kind: 'planned', draft: {
-        version: 1, tracks: [], captions: [], output: { size: '1920x1080', format: 'mp4', fps: 30 },
-        clips: [{ mediaId: newMediaObjectId(), inMs: 0, outMs: 4000, audio: 'keep', dissolveMs: 0 }],
-      } }),
-      validate: vi.fn().mockResolvedValue({ kind: 'validated', durationMs: 3770, requiredBytes: 1024 }),
-      create: vi.fn().mockResolvedValue({ kind: 'submitted', taskId: 'receipt-A' }),
-    }
-    const actions: PlaybooksActions = {
-      ...bench.actions, compose, listCanvases: async () => [...canvases],
-      onReset: listener => { reset = listener; return () => {} },
-    }
-    render(<PlaybooksWorkspace actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('en')} />)
-    fireEvent.click(await screen.findByTestId(`playbook-script-card-${script.id}`))
-    fireEvent.click(await screen.findByText(en.composeTitle))
-    return { a, b, canvases, compose, reset: () => { reset() } }
-  }
-
-  it('切换分集保留成片草稿、任务回执和只读快照', async () => {
-    const { compose } = await openProjectScript()
-    const switchEpisode = async (value: string) => {
-      fireEvent.change(screen.getByLabelText(en.detailEpisodeLabel), { target: { value } })
-      await waitFor(() => { expect(screen.getByLabelText<HTMLSelectElement>(en.detailEpisodeLabel).value).toBe(value) })
-    }
-    fireEvent.click(screen.getByText(en.composeLoad))
-    fireEvent.change(await screen.findByLabelText(en.composeIn), { target: { value: '230' } })
-    await switchEpisode('2')
-    expect(screen.getByLabelText<HTMLInputElement>(en.composeIn).value).toBe('230')
-    fireEvent.click(screen.getByText(en.composeCheck))
-    await screen.findByText(/3770 ms/)
-    fireEvent.click(screen.getByText(en.composeCreate))
-    await screen.findByText(/receipt-A/)
-    await switchEpisode('1')
-    expect(screen.getByText(/receipt-A/)).toBeTruthy()
-    expect(screen.getByLabelText(en.composeIn).matches(':disabled')).toBe(true)
-    expect(screen.getByLabelText<HTMLInputElement>(en.composeIn).value).toBe('230')
-    expect(compose.plan).toHaveBeenCalledTimes(1)
-  })
-
-  it('重连换序后继续使用作品原画布，画布改属或移除后要求重新选择', async () => {
-    const { a, b, canvases, compose, reset } = await openProjectScript()
-    canvases.reverse()
-    act(reset)
-    expect(screen.queryByTestId('playbooks-canvas-menu')).toBeNull()
-    fireEvent.click(screen.getByText(en.composeLoad))
-    await screen.findByText(en.composeCheck)
-    expect(compose.plan).toHaveBeenCalledWith({ projectId: a.projectId, canvasId: a.id })
-    fireEvent.click(screen.getByText(en.composeCheck))
-    await screen.findByText(/3770 ms/)
-    fireEvent.click(screen.getByText(en.composeCreate))
-    await screen.findByText(/receipt-A/)
-    expect(compose.create).toHaveBeenCalledWith(expect.objectContaining({ projectId: a.projectId }), expect.any(String))
-
-    canvases[1] = { ...a, projectId: b.projectId }
-    act(reset)
-    await screen.findByText(en.canvasUnavailable)
-    expect(screen.queryByText(en.composeTitle)).toBeNull()
-    canvases.pop()
-    act(reset)
-    fireEvent.click(await screen.findByTestId('playbooks-canvas-menu'))
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'B' }))
-    await screen.findByTestId('playbooks-new-script-card')
-    expect(screen.queryByTestId('playbook-script-detail')).toBeNull()
-  })
-
-  it('reviews the focused chain candidate without consuming its checkpoint', async () => {
-    const scope = { kind: 'canvas', id: newCanvasId() } as const
-    const bench = createFakeWorkbench([{ id: scope.id, title: 'Canvas' }])
-    const { documents, playbooks, actions } = bench
-    const source = documents.create(scope, { title: 'Novel', kind: 'text', content: 'Opening', author: 'person' })
-    const method = playbooks.publish(scope, SAMPLE_METHOD_DEF)
-    const work = playbooks.create(scope, {
-      title: 'Rain', methodId: method.id, source: { documentId: source.id, version: 1 },
-      episodes: [{ episode: 1, title: 'First' }, { episode: 2, title: 'Second' }],
-    })
-    const first = { stageId, stepId, episode: 1 }
-    const step = { ...first, scriptId: work.id, expectedRevision: work.revision }
-    const run = playbooks.run(step, playbooks.estimate(step).id, brandString<RequestId>(uuidv7()))
-    await vi.waitFor(() => { expect(playbooks.reconcile(run.id).state).toBe('awaiting_checkpoint') })
-    const read = vi.spyOn(actions, 'readChainOutcome')
-    render(<PlaybooksWorkspace actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
-    fireEvent.click(await screen.findByRole('button', { name: /Continue writing: Rain/ }))
-    const toggle = await screen.findByText(en.chainDiff)
-    expect(read).not.toHaveBeenCalled()
-    fireEvent.click(toggle)
-    expect(await screen.findByText(/Used 1 CNY/)).toBeTruthy()
-    expect(screen.getByText(en.chainAfter).nextElementSibling?.textContent).toBe('draft')
-    expect(read).toHaveBeenCalledWith(SessionId(`sess-${scope.id}`), playbooks.read(work.id).activeRun?.chainRunId)
-    expect(playbooks.read(work.id, first).checkpoints).toHaveLength(0)
-    expect(playbooks.read(work.id).activeRun?.state).toBe('awaiting_checkpoint')
-  })
-
-  async function startWriting(pending = false, failure?: 'failed' | 'interrupted') {
-    const scope = { kind: 'canvas', id: newCanvasId() } as const
-    const bench = createFakeWorkbench([{ id: scope.id, title: 'Canvas' }])
-    const { actions, documents, playbooks, execute } = bench
-    const delivery = Promise.withResolvers<boolean>()
-    const settled = Promise.withResolvers<RunView>()
-    if (failure) {
-      actions.watchScript = async function* () {
-        const result = await settled.promise
-        yield { kind: 'run', epoch: 'test', sequence: 1, event: { ...result, runId: result.id } }
-      }
-      execute.mockResolvedValueOnce({
-        status: failure, errorCode: failure === 'failed' ? 'HUA_CHAIN_OUTPUT_INVALID' : 'HUA_CHAIN_INTERRUPTED',
-        usage: { currency: 'CNY', amount: 0.5, metrics: { calls: 1 } }, diagnostics: [],
-      })
-      const stream = actions.watchChain.bind(actions)
-      actions.watchChain = async function* (session, id, signal) {
-        await delivery.promise
-        yield* stream(session, id, signal)
-      }
-    }
-    if (pending) execute.mockImplementationOnce(() => new Promise<ChainCompletion>(() => {}))
-    const source = documents.create(scope, { title: 'Novel', kind: 'text', content: 'Opening', author: 'person' })
-    const work = playbooks.create(scope, {
-      title: 'Rain', methodId: playbooks.publish(scope, SAMPLE_METHOD_DEF).id,
-      source: { documentId: source.id, version: 1 }, episodes: [{ episode: 1, title: 'First' }],
-    })
-    const run = vi.spyOn(actions, 'run')
-    const open = async () => {
-      const panel = render(<PlaybooksWorkspace actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
-      fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
-      return panel
-    }
-    const panel = await open()
-    const start = await screen.findByText(en.writingStart)
-    expect(screen.getByText(`${en.basisSource} · v1`)).toBeTruthy()
-    expect(screen.queryByText(/Cost limit/)).toBeNull()
-    expect(run).not.toHaveBeenCalled()
-    fireEvent.click(start)
-    await screen.findByText(en.writingReconcile)
-    expect(screen.queryByText(en.writingAdopt)).toBeNull()
-    return { ...bench, work, panel, open, run, source, settled, delivery }
-  }
-
-  function writingPreview() {
-    const scope = { kind: 'canvas', id: newCanvasId() } as const
-    const { actions, documents, playbooks, quote } = createFakeWorkbench([{ id: scope.id, title: 'Canvas' }])
-    const source = documents.create(scope, { title: 'Novel', kind: 'text', content: 'Opening', author: 'person' })
-    const work = playbooks.create(scope, {
-      title: 'Rain', methodId: playbooks.publish(scope, SAMPLE_METHOD_DEF).id,
-      source: { documentId: source.id, version: 1 }, episodes: [{ episode: 1, title: 'First' }],
-    })
-    const run = vi.spyOn(actions, 'run')
-    render(<PlaybooksWorkspace actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
-    return { actions, playbooks, quote, run, work }
-  }
-
-  it('主会话恢复完成后才预览写作材料，不发起写作', async () => {
-    const { actions, work, run } = writingPreview()
-    const session = Promise.withResolvers<{ sessionId: SessionId }>()
-    const ensure = vi.spyOn(actions, 'ensureMainSession').mockReturnValueOnce(session.promise)
-    const estimate = vi.spyOn(actions, 'estimate')
-    fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
-    await waitFor(() => { expect(ensure).toHaveBeenCalledOnce() })
-    await screen.findByTestId('script-detail-title')
-    expect(estimate).not.toHaveBeenCalled()
-    await act(async () => { session.resolve({ sessionId: SessionId('restored') }) })
-    await screen.findByText(en.writingStart)
-    expect(estimate).toHaveBeenCalledOnce()
-    expect(run).not.toHaveBeenCalled()
-  })
-
-  it('预览因缺价失败时可打开对应模型价格，重新读取后只预览不写作', async () => {
-    const { actions, work, run } = writingPreview()
-    vi.spyOn(actions, 'estimate').mockRejectedValueOnce({
-      code: 'HUA_PLY_APPROVAL_REQUIRED', details: { model: 'local/writer', priceMissing: true },
-    })
-    fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
-    fireEvent.click(await screen.findByText(en.writingPriceSettings))
-    expect(actions.openModelPrice).toHaveBeenCalledWith('local/writer')
-    expect(screen.queryByText(en.errorApprovalRequired)).toBeNull()
-    fireEvent.click(screen.getByText(en.detailReload))
-    await screen.findByText(en.writingStart)
-    expect(screen.queryByText(en.writingPriceSettings)).toBeNull()
-    expect(run).not.toHaveBeenCalled()
-  })
-
-  it('模型缺价时按材料快照一次发起写作', async () => {
-    const { actions, playbooks, run, work } = writingPreview()
-    vi.spyOn(actions, 'estimate').mockImplementation(async step => ({
-      ...playbooks.estimate(step), ceiling: { amount: 0, currency: 'UNPRICED', metrics: {} },
-    }))
-    fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
-    fireEvent.click(await screen.findByText(en.writingStart))
-    await waitFor(() => { expect(run).toHaveBeenCalledOnce() })
-    expect(actions.openModelPrice).not.toHaveBeenCalled()
-  })
-
-  it.each([
-    ['HUA_PLY_BUDGET_EXCEEDED', en.errorBudgetExceeded],
-    ['HUA_PLY_BUDGET_UNAVAILABLE', en.errorBudgetUnavailable],
-  ])('写作被预算拦截时显示原因，重新读取前不重复派发 %s', async (code, message) => {
-    const { work, run } = writingPreview()
-    run.mockRejectedValueOnce({ code })
-    fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
-    fireEvent.click(await screen.findByText(en.writingStart))
-    await screen.findByText(message)
-    expect(screen.getByText(en.writingStart).hasAttribute('disabled')).toBe(true)
-    expect(screen.queryByText(en.errorApprovalRequired)).toBeNull()
-    expect(run).toHaveBeenCalledOnce()
-  })
-
-  it('预览后改价时按新报价一次启动写作，无需审批', async () => {
-    const { work, quote, run } = writingPreview()
-    fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
-    const start = await screen.findByText(en.writingStart)
-    quote.mockReturnValue({ currency: 'CNY', amount: 3, metrics: { calls: 1 } })
-    fireEvent.click(start)
-    await screen.findByText(en.writingReconcile)
-    expect(run).toHaveBeenCalledOnce()
-    expect(screen.queryByText(en.errorApprovalRequired)).toBeNull()
-  })
-
-  it.each(['材料', '目标', '采纳方式'])('%s变化时先更新说明，启动失败重试时重新取价', async field => {
-    const { actions, playbooks, work, run } = writingPreview()
-    const estimate = vi.spyOn(actions, 'estimate').mockImplementationOnce(async step => {
-      const initial = playbooks.estimate(step)
-      if (field === '采纳方式') return { ...initial, checkpoint: 'auto_if_ready' }
-      if (field === '目标') return { ...initial, target: { kind: 'create', title: 'Previous draft' } }
-      return { ...initial, materials: initial.materials.map(material => ({ ...material, version: 2 })) }
-    })
-    fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
-    const start = await screen.findByText(en.writingStart)
-    const previous = field === '采纳方式' ? en.writingAuto : field === '目标' ? `${en.writingTarget} · Previous draft` : `${en.basisSource} · v2`
-    expect(screen.getByText(previous)).toBeTruthy()
-    fireEvent.click(start)
-    await screen.findByText(en.writingScopeChanged)
-    expect(screen.queryByText(previous)).toBeNull()
-    expect(run).not.toHaveBeenCalled()
-    run.mockRejectedValueOnce(new Error('offline'))
-    fireEvent.click(screen.getByText(en.writingStart))
-    fireEvent.click(await screen.findByText(en.detailReload))
-    const retry = await screen.findByText(en.writingStart)
-    estimate.mockClear()
-    fireEvent.click(retry)
-    await screen.findByText(en.writingReconcile)
-    expect(run).toHaveBeenCalledTimes(2)
-    expect(estimate).toHaveBeenCalledOnce()
-  })
-
-  it.each(['failed', 'interrupted'] as const)('后台 %s 的原因和费用保留到下一次写作，无需手动核对', async status => {
-    const { work, playbooks, run, actions, settled, delivery, execute } = await startWriting(false, status)
-    const check = vi.spyOn(actions, 'reconcile')
-    const active = playbooks.read(work.id).activeRun!
-    const reason = status === 'failed' ? 'HUA_CHAIN_OUTPUT_INVALID' : 'HUA_CHAIN_INTERRUPTED'
-    if (status === 'failed') {
-      delivery.resolve(true)
-      await screen.findByText(new RegExp(reason))
-    }
-    const result = playbooks.reconcile(active.id)
-    expect(result.state).toBe(status)
-    settled.resolve(result)
-    await screen.findByText(en.writingStart)
-    delivery.resolve(true)
-    expect(await screen.findByText(new RegExp(reason))).toHaveProperty('textContent', `${en[status]} · ${reason}`)
-    expect(screen.getByText('Spent · 0.5 CNY')).toBeTruthy()
-    expect(check).not.toHaveBeenCalled()
-    expect(run).toHaveBeenCalledTimes(1)
-    expect(execute).toHaveBeenCalledTimes(1)
-    fireEvent.click(screen.getByText(en.writingStart))
-    await screen.findByText(en.writingReconcile)
-    expect(run).toHaveBeenCalledTimes(2)
-    expect(screen.queryByText(new RegExp(reason))).toBeNull()
-    expect(screen.queryByText('Spent · 0.5 CNY')).toBeNull()
-  })
-
-  it('重开核对同一运行，完整候选采纳后按确切版本交接', async () => {
-    const { panel, open, actions, run, work, playbooks } = await startWriting()
-    const active = playbooks.read(work.id).activeRun!
-    const check = vi.spyOn(actions, 'reconcile')
-    panel.unmount()
-    await open()
-    fireEvent.click(await screen.findByText(en.writingReconcile))
-    expect(check).toHaveBeenCalledWith(active.id)
-    expect(await screen.findByText('draft')).toBeTruthy()
-    expect(run).toHaveBeenCalledTimes(1)
-    fireEvent.click(screen.getByText(en.writingAdopt))
-    fireEvent.click(await screen.findByText(en.writingHandoff))
-    const ref = playbooks.handoff(work.id, 1)
-    expect(await screen.findByText(`${ref.documentId} · v1`)).toBeTruthy()
-  })
-
-  it('已进入待审但链订阅只有进度帧时，采纳保持禁用', async () => {
-    const { actions } = await startWriting()
-    const stream = actions.watchChain.bind(actions)
-    vi.spyOn(actions, 'watchChain').mockImplementation(async function* (session, id, signal) {
-      for await (const item of stream(session, id, signal)) {
-        yield { run: { ...item.run, status: 'running' as const }, outcome: null }
-      }
-    })
-    fireEvent.click(screen.getByText(en.writingReconcile))
-    await screen.findByText(en.writingDisconnected)
-    expect(screen.getByText(en.writingAdopt).hasAttribute('disabled')).toBe(true)
-    expect(screen.queryByText('draft')).toBeNull()
-  })
-
-  it('流式运行不能采纳，取消不写入稿件', async () => {
-    const { work, playbooks, actions } = await startWriting(true)
-    const cancel = vi.spyOn(actions, 'cancel')
-    fireEvent.click(screen.getByText(en.writingCancel))
-    await screen.findByText(en.cancelled)
-    expect(cancel).toHaveBeenCalledTimes(1)
-    expect(playbooks.read(work.id).checkpoints).toHaveLength(0)
-  })
-
-  it('待审时上游变化仍可查看与拒绝，禁止采纳', async () => {
-    const { work, playbooks, documents, source } = await startWriting()
-    documents.save(source.id, 'Revised', { expectedVersion: 1, author: 'person' })
-    fireEvent.click(screen.getByText(en.writingReconcile))
-    await screen.findByText('draft')
-    expect(screen.getByText(en.writingAdopt).hasAttribute('disabled')).toBe(true)
-    fireEvent.click(screen.getByText(en.writingReject))
-    await screen.findByText(en.writingStart)
-    expect(playbooks.read(work.id).checkpoints).toHaveLength(0)
-  })
-
-  async function adoptedEpisodes() {
-    const scope = { kind: 'canvas', id: newCanvasId() } as const
-    const bench = createFakeWorkbench([{ id: scope.id, title: 'Canvas' }])
-    const { documents, playbooks, actions } = bench
-    const source = documents.create(scope, { title: 'Novel', kind: 'text', content: 'Opening', author: 'person' })
-    const method = playbooks.publish(scope, SAMPLE_METHOD_DEF)
-    const work = playbooks.create(scope, {
-      title: 'Rain', methodId: method.id, source: { documentId: source.id, version: 1 },
-      episodes: [{ episode: 1, title: 'First' }, { episode: 2, title: 'Second' }],
-    })
-    const first = { stageId, stepId, episode: 1 }
-    const second = { stageId, stepId, episode: 2 }
-    for (const position of [first, second]) {
-      const step = { ...position, scriptId: work.id, expectedRevision: playbooks.read(work.id).revision }
-      const run = playbooks.run(step, playbooks.estimate(step).id, brandString<RequestId>(uuidv7()))
-      await vi.waitFor(() => { expect(playbooks.reconcile(run.id).state).toBe('awaiting_checkpoint') })
-      playbooks.decide(step, run.id, 'adopt')
-    }
-    return { playbooks, work, first, second, documents, actions, bench, scope }
-  }
-
-  it('shows a deleted input without a navigation target and allows writing from the updated inputs', async () => {
-    const { playbooks, work, actions } = await adoptedEpisodes()
-    playbooks.update({ scriptId: work.id, expectedRevision: playbooks.read(work.id).revision }, {
-      kind: 'deleteEpisode', episode: 1, confirmed: true,
-    })
-    render(<PlaybooksWorkspace actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
-    fireEvent.click(await screen.findByRole('button', { name: /Continue writing: Rain/ }))
-    fireEvent.click(await screen.findByRole('button', { name: /Basis & review/ }))
-    const deleted = await screen.findAllByRole<HTMLButtonElement>('button', { name: /Deleted episode/ })
-    expect(deleted).toHaveLength(2)
-    expect(deleted.every(button => button.disabled)).toBe(true)
-    const run = vi.spyOn(actions, 'run')
-    fireEvent.click(await screen.findByRole('button', { name: en.writingStart }))
-    await waitFor(() => { expect(run).toHaveBeenCalledOnce() })
-  })
-
-  it('locates the earliest stale episode, compares unconfirmed edits and explicitly adopts a restored DOC revision', async () => {
-    const { playbooks, work, first, second, documents, actions, bench, scope } = await adoptedEpisodes()
-    const id = playbooks.read(work.id, first).checkpoints[0]!.documentId
-    documents.save(id, 'First edit', { expectedVersion: 1, author: 'person' })
-    documents.save(playbooks.read(work.id, second).checkpoints[0]!.documentId, 'Second edit', { expectedVersion: 1, author: 'person' })
-    render(<PlaybooksWorkspace actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
-    fireEvent.click(await screen.findByRole('button', { name: /Continue writing: Rain/ }))
-    fireEvent.change(await screen.findByLabelText('Episode'), { target: { value: '2' } })
-    expect(await screen.findByText('Second edit')).toBeTruthy()
-    expect(screen.getByText(en.writingHandoff).hasAttribute('disabled')).toBe(true)
-    const steps = screen.getByRole('button', { name: 'Stages & steps' })
-    const currentStep = screen.getByRole('button', { current: 'step' })
-    const scrollIntoView = vi.fn()
-    currentStep.scrollIntoView = scrollIntoView
-    fireEvent.click(steps)
-    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'center' })
-    expect(document.activeElement?.getAttribute('aria-current')).toBe('step')
-    const basis = screen.getByRole('button', { name: /Basis & review/ })
-    fireEvent.click(basis)
-    expect(basis.getAttribute('aria-expanded')).toBe('true')
-    fireEvent.click(screen.getByRole('button', { name: /First change.*Ep 1.*v1 → v2/ }))
-    expect(await screen.findByText('First edit')).toBeTruthy()
-    expect(document.activeElement?.textContent).toContain('Ep 1')
-    expect(await screen.findByText('draft')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Edit in Documents' }))
-    expect(bench.openDocuments).toHaveBeenCalledWith(scope, id)
-    await waitFor(() => { expect(screen.getByRole('button', { name: 'Restore v1 as a new draft' }).hasAttribute('disabled')).toBe(false) })
-    fireEvent.click(screen.getByRole('button', { name: 'Restore v1 as a new draft' }))
-    expect(await screen.findByText(/Current v3 · unconfirmed/)).toBeTruthy()
-    expect(documents.read(id).content).toBe('draft')
-    expect(playbooks.read(work.id, first).checkpoints).toHaveLength(1)
-    await waitFor(() => { expect(screen.getByRole('button', { name: 'Confirm v3' }).hasAttribute('disabled')).toBe(false) })
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm v3' }))
-    expect(await screen.findByText('Adopted v3')).toBeTruthy()
-    expect(playbooks.read(work.id, first).checkpoints.map(cp => cp.version)).toEqual([1, 3])
-    expect(playbooks.read(work.id, second).checkpoints).toHaveLength(1)
-  })
-
-  it('keeps restored source references and requires DOC sync before confirmation', async () => {
-    const scope = { kind: 'canvas', id: newCanvasId() } as const
-    const { documents, playbooks, actions, openDocuments } = createFakeWorkbench([{ id: scope.id, title: 'Canvas' }])
-    const source = documents.create(scope, { title: 'Novel', kind: 'text', content: 'Opening', author: 'person' })
-    const method = playbooks.publish(scope, SAMPLE_METHOD_DEF)
-    const work = playbooks.create(scope, {
-      title: 'Rain', methodId: method.id, source: { documentId: source.id, version: 1 },
-      episodes: [{ episode: 1, title: 'First' }],
-    })
-    const first = { stageId, stepId, episode: 1 }
-    for (const version of [1, 2]) {
-      if (version === 2) documents.save(source.id, 'Updated', { expectedVersion: 1, author: 'person' })
-      const step = { ...first, scriptId: work.id, expectedRevision: playbooks.read(work.id).revision }
-      const run = playbooks.run(step, playbooks.estimate(step).id, brandString<RequestId>(uuidv7()))
-      await vi.waitFor(() => { expect(playbooks.reconcile(run.id).state).toBe('awaiting_checkpoint') })
-      playbooks.decide(step, run.id, 'adopt')
-    }
-    const id = playbooks.read(work.id, first).checkpoints[0]!.documentId
-    render(<PlaybooksWorkspace actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
-    fireEvent.click(await screen.findByRole('button', { name: /Continue writing: Rain/ }))
-    const restore = await screen.findByRole('button', { name: 'Restore v1 as a new draft' })
-    await waitFor(() => { expect(restore.hasAttribute('disabled')).toBe(false) })
-    fireEvent.click(restore)
-    expect(await screen.findByRole('button', { name: /First change.*Source.*v1 → v2/ })).toBeTruthy()
-    expect(screen.getByText('Inputs for adopted v2')).toBeTruthy()
-    expect(screen.getByText('Inputs for unconfirmed v3')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Confirm v3' }).hasAttribute('disabled')).toBe(true)
-    expect(documents.read(id).basisRefs).toEqual([{ documentId: source.id, version: 1 }])
-    fireEvent.click(screen.getByRole('button', { name: /sync basis in Documents/ }))
-    expect(openDocuments).toHaveBeenCalledWith(scope, id)
-  })
-
   it('renders empty states (no scope, empty scripts, empty methods, no source doc -> open DOC)', async () => {
     const t = createTranslator('en')
     const emptyCanvasBench = createFakeWorkbench([])
 
     render(
       <PlaybooksWorkspace
+        documentCopy={documentCopy}
         actions={emptyCanvasBench.actions}
         queryClient={createPlaybooksQueryClient()}
         t={t}
@@ -728,6 +129,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
 
     render(
       <PlaybooksWorkspace
+        documentCopy={documentCopy}
         actions={bench.actions}
         queryClient={createPlaybooksQueryClient()}
         t={t}
@@ -750,12 +152,12 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     const canvasId = newCanvasId()
     const scope: DocumentScope = { kind: 'canvas', id: canvasId }
     const bench = createFakeWorkbench([{ id: canvasId, title: '雾港' }])
-    render(<PlaybooksWorkspace actions={bench.actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('zh')} />)
+    render(<PlaybooksWorkspace documentCopy={documentCopy} actions={bench.actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('zh')} />)
 
     fireEvent.click(await screen.findByTestId('playbooks-new-script-card'))
     const modal = within(await screen.findByTestId('create-script-modal'))
     const count = () => modal.getByLabelText<HTMLInputElement>(zh.fieldEpisodes).value
-    await waitFor(() => { expect(modal.getByTestId('playbook-method-picker-trigger').textContent).toContain(defaultMethod('zh-Hans').name) })
+    await waitFor(() => { expect(modal.getByTestId('playbook-method-picker-trigger').textContent).toContain('短剧创作') })
     expect(modal.queryByRole('radiogroup')).toBeNull()
     expect(count()).toBe('5')
 
@@ -779,13 +181,59 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     expect(view.source).toEqual({ documentId: document!.id, version: 1 })
     expect(view.episodes).toEqual([{ episode: 1, title: '第 1 集' }, { episode: 2, title: '第 2 集' }])
     expect(bench.playbooks.listMethods(scope).items).toHaveLength(0)
-    expect(view.method).toMatchObject({ name: defaultMethod('zh-Hans').name, language: 'zh-Hans', stageCount: 4 })
+    expect(view.method).toMatchObject({ name: '短剧创作', language: 'zh-Hans', stageCount: 4 })
+
+    expect(view.method.stages.map(stage => stage.steps.length)).toEqual([5, 6, 6, 6])
+    expect(view.method.modules).toHaveLength(41)
 
     // 回到列表后卡片给出简介和集数。
     fireEvent.click(screen.getByTestId('script-detail-back'))
     const card = await screen.findByTestId(`playbook-script-card-${script!.id}`)
     await waitFor(() => { expect(card.textContent).toContain('第一集林岚抵达雾港') })
     expect(card.textContent).toContain('共 2 集')
+  })
+
+  it('新建默认选 23 步，旧四步作品打开后仍按原快照续写', async () => {
+    const scope: DocumentScope = { kind: 'canvas', id: newCanvasId() }
+    const { playbooks, documents, actions } = createFakeWorkbench([{ id: scope.id, title: '旧作' }])
+    const stages = ['synopsis', 'outline', 'beats', 'script'].map((key, index) => {
+      const id = brandString<StepId>(key)
+      return {
+        id: brandString<StageId>(key), title: key,
+        ...(index >= 2 && { episodic: { batchSize: 3, resumeStep: id, continuity: 1 } }),
+        steps: [{
+          id, title: key, instruction: key, scope: index >= 2 ? 'episode' as const : 'series' as const,
+          context: [{ kind: 'source' as const }],
+        }],
+      }
+    })
+    const legacy = playbooks.publish(scope, {
+      name: '四步短剧', language: 'zh-Hans', formatVersion: 1, stages,
+      delivery: { stageId: stages[3]!.id, stepId: stages[3]!.steps[0]!.id },
+    })
+    const source = documents.create(scope, { kind: 'text', title: '原文', content: '雨夜渡口', author: 'person' })
+    const work = playbooks.create(scope, {
+      title: '渡口', methodId: legacy.id, source: { documentId: source.id, version: 1 }, episodes: [{ episode: 1, title: '相遇' }],
+    })
+    playbooks.setDefaultMethod(scope, null)
+    render(<PlaybooksWorkspace documentCopy={documentCopy} actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('zh')} />)
+    fireEvent.click(await screen.findByTestId('playbooks-new-script-card'))
+    const modal = within(await screen.findByTestId('create-script-modal'))
+    await waitFor(() => { expect(modal.getByTestId('playbook-method-picker-trigger').textContent).toContain('短剧创作') })
+    const picker = modal.getByTestId('playbook-method-picker-trigger')
+    fireEvent.click(picker)
+    fireEvent.click(await modal.findByRole('button', { name: /四步短剧/ }))
+    expect(picker.textContent).toContain(legacy.name)
+    fireEvent.click(modal.getByRole('button', { name: '取消' }))
+    fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
+    await screen.findByTestId('script-detail-title')
+    const view = playbooks.read(work.id)
+    expect(view.method).toEqual(legacy)
+    const step = { scriptId: work.id, expectedRevision: view.revision, ...view.focus }
+    const run = playbooks.run(step, playbooks.estimate(step).id, brandString<RequestId>(uuidv7()))
+    await vi.waitFor(() => { expect(playbooks.reconcile(run.id).state).toBe('awaiting_checkpoint') })
+    playbooks.decide(step, run.id, 'adopt')
+    expect(playbooks.read(work.id).focus.stageId).toBe(stages[1]!.id)
   })
 
   it('hides episode controls and totals for a whole-work method even when the source mentions episodes', async () => {
@@ -799,9 +247,11 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
         steps: [{ id: stepId, title: '初稿', instruction: '根据原文写一篇随笔。', scope: 'series', context: [{ kind: 'source' }] }],
       }],
     })
-    render(<PlaybooksWorkspace actions={bench.actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('zh')} />)
+    render(<PlaybooksWorkspace documentCopy={documentCopy} actions={bench.actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('zh')} />)
     fireEvent.click(await screen.findByTestId('playbooks-new-script-card'))
     const modal = within(await screen.findByTestId('create-script-modal'))
+    fireEvent.click(modal.getByTestId('playbook-method-picker-trigger'))
+    fireEvent.click(await modal.findByRole('button', { name: /随笔写作/ }))
     fireEvent.change(modal.getByLabelText(zh.fieldTitle), { target: { value: '观后感' } })
     fireEvent.change(modal.getByLabelText(zh.fieldSource), { target: { value: '第八集的结尾' } })
     const submit = modal.getByRole<HTMLButtonElement>('button', { name: '新建作品' })
@@ -827,7 +277,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     const failure = Object.assign(new Error('disk full'), { code: 'HUA_PLY_STORAGE_FAILED' })
     createFromText.mockRejectedValueOnce(failure).mockRejectedValueOnce(failure)
     render(
-      <PlaybooksWorkspace actions={{ ...bench.actions, createFromText }} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />,
+      <PlaybooksWorkspace documentCopy={documentCopy} actions={{ ...bench.actions, createFromText }} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />,
     )
 
     fireEvent.click(await screen.findByTestId('playbooks-new-script-button'))
@@ -872,6 +322,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     createScript.mockRejectedValueOnce(Object.assign(new Error('disk full'), { code: 'HUA_PLY_STORAGE_FAILED' }))
     render(
       <PlaybooksWorkspace
+        documentCopy={documentCopy}
         actions={{ ...bench.actions, createScript, ...overrides }}
         queryClient={createPlaybooksQueryClient()}
         t={createTranslator()}
@@ -960,7 +411,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
   it('closes only the method list with Escape, then the dialog', async () => {
     const canvasId = newCanvasId()
     const bench = createFakeWorkbench([{ id: canvasId, title: 'Keys' }])
-    render(<PlaybooksWorkspace actions={bench.actions} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
+    render(<PlaybooksWorkspace documentCopy={documentCopy} actions={bench.actions} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
     fireEvent.click(await screen.findByTestId('playbooks-new-script-button'))
     const modal = await screen.findByTestId('create-script-modal')
     expect(document.activeElement).toBe(within(modal).getByLabelText(en.fieldTitle))
@@ -1009,6 +460,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     const queryClient = createPlaybooksQueryClient()
     render(
       <PlaybooksWorkspace
+        documentCopy={documentCopy}
         actions={flakyActions}
         queryClient={queryClient}
         t={t}
@@ -1043,7 +495,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     await waitFor(() => {
       expect(within(modal).getByTestId('create-script-document').textContent).toContain(source.title)
     })
-    fireEvent.change(within(modal).getByLabelText(en.fieldEpisodes), { target: { value: '2' } })
+    fireEvent.change(await within(modal).findByLabelText(en.fieldEpisodes), { target: { value: '2' } })
     fireEvent.click(within(modal).getByRole('button', { name: en.createSubmit }))
     expect((await within(modal).findByRole('alert')).textContent).toContain('Failed to save or load Writing data.')
 
@@ -1053,15 +505,14 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     await waitFor(() => {
       expect(screen.getByTestId('script-detail-title').textContent).toBe('Rainy Night')
     })
-    const episodeSelect = screen.getByLabelText<HTMLSelectElement>('Episode')
     failRead = false
     const readsBeforeFocusChange = readScript.mock.calls.length
-    fireEvent.change(episodeSelect, { target: { value: '2' } })
+    await choose('writing-episode', /^Ep 2 /)
     await waitFor(() => {
-      expect(screen.getByLabelText<HTMLSelectElement>('Episode').value).toBe('2')
+      expect(screen.getByTestId('writing-episode').dataset.value).toBe('2')
       expect(readScript.mock.calls.length).toBeGreaterThan(readsBeforeFocusChange)
       expect(screen.queryByTestId('script-detail-error')).toBeNull()
-      expect(screen.getByText(/Focused step:/)).toBeTruthy()
+      expect(screen.getByTestId('writing-primary').textContent).toBe('Go to: Ep 1 · Script Draft')
     })
     // Seed a second script directly in fake store (not cached in QueryClient) and open it while readScript fails
     bench.playbooks.create(scope, {
@@ -1087,7 +538,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     await waitFor(() => {
       expect(readScript.mock.calls.length).toBeGreaterThan(readsBeforeReload)
       expect(screen.getByTestId('script-detail-title').textContent).toBe('Uncached Script')
-      expect(screen.getByText(/Focused step:/)).toBeTruthy()
+      expect(screen.getByTestId('writing-primary').textContent).toBe('Start writing: Script Draft')
     })
   })
 
@@ -1108,6 +559,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     }
     render(
       <PlaybooksWorkspace
+        documentCopy={documentCopy}
         actions={actions}
         queryClient={createPlaybooksQueryClient()}
         t={t}
@@ -1149,6 +601,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
 
     render(
       <PlaybooksWorkspace
+        documentCopy={documentCopy}
         actions={actions}
         queryClient={createPlaybooksQueryClient()}
         t={t}
@@ -1171,7 +624,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     })
 
     // Configure 2 episodes
-    fireEvent.change(within(modal).getByLabelText(en.fieldEpisodes), { target: { value: '2' } })
+    fireEvent.change(await within(modal).findByLabelText(en.fieldEpisodes), { target: { value: '2' } })
 
     const submitButton = within(modal).getByRole<HTMLButtonElement>('button', { name: en.createSubmit })
     await waitFor(() => { expect(submitButton.disabled).toBe(false) })
@@ -1209,7 +662,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     const scope = { kind: 'canvas', id: newCanvasId() } as const
     const bench = createFakeWorkbench([{ id: scope.id, title: 'Studio' }])
     bench.playbooks.publish(scope, SAMPLE_METHOD_DEF)
-    render(<PlaybooksWorkspace actions={bench.actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('en')} />)
+    render(<PlaybooksWorkspace documentCopy={documentCopy} actions={bench.actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('en')} />)
     fireEvent.click(await screen.findByTestId('playbooks-tab-methods'))
     const menu = async (name: string) => {
       const button = await screen.findByRole('button', { name: 'More actions for ' + name })
@@ -1242,7 +695,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
   it('rejects invalid files, previews before importing, and allows cancel and retry of the same file', async () => {
     const scope = { kind: 'canvas', id: newCanvasId() } as const
     const bench = createFakeWorkbench([{ id: scope.id, title: 'Studio' }])
-    render(<PlaybooksWorkspace actions={bench.actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('en')} />)
+    render(<PlaybooksWorkspace documentCopy={documentCopy} actions={bench.actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('en')} />)
     fireEvent.click(await screen.findByTestId('playbooks-tab-methods'))
     const input = await screen.findByLabelText(en.methodImport)
     const load = (text: string) => { fireEvent.change(input, { target: { files: [{ text: async () => text }] } }) }
@@ -1281,6 +734,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
 
     render(
       <PlaybooksWorkspace
+        documentCopy={documentCopy}
         SessionProvider={MockSessionProvider}
         actions={bench.actions}
         queryClient={createPlaybooksQueryClient()}
@@ -1335,36 +789,9 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     const bench = createFakeWorkbench([first, second])
     const listScripts = vi.fn((scope: DocumentScope, page?: Page) => Promise.resolve(bench.playbooks.list(scope, page)))
     const actions: PlaybooksActions = { ...bench.actions, listScripts, currentCanvas: () => second.id }
-    render(<PlaybooksWorkspace actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
+    render(<PlaybooksWorkspace documentCopy={documentCopy} actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
     expect((await screen.findByTestId('playbooks-canvas-menu')).textContent).toBe(`${en.canvasMenu} · Second`)
         await waitFor(() => { expect(listScripts).toHaveBeenCalledWith({ kind: 'canvas', id: second.id }, undefined) })
-  })
-})
-
-describe('分集画布阶段', () => {
-  it('按当前分集打开阶段，失败时提示并可重试', async () => {
-    const canvasId = newCanvasId()
-    const scope: DocumentScope = { kind: 'canvas', id: canvasId }
-    const bench = createFakeWorkbench([{ id: canvasId, title: '雾港' }])
-    const method = bench.playbooks.publish(scope, SAMPLE_METHOD_DEF)
-    const source = bench.documents.create(scope, { title: '原文', kind: 'text', content: '雾', author: 'person' })
-    const script = bench.playbooks.create(scope, {
-      title: '雾港密信', methodId: method.id, source: { documentId: source.id, version: source.currentVersion },
-      episodes: [{ episode: 1, title: '来信' }, { episode: 2, title: '渡口' }],
-    })
-    render(<PlaybooksWorkspace actions={bench.actions} queryClient={createPlaybooksQueryClient()} t={key => zh[key]} />)
-    await waitFor(() => { expect(screen.getByTestId('playbooks-workspace')).toBeTruthy() })
-    act(() => { bench.emitNavigate({ canvasId, scope, scriptId: script.id, position: { stageId, stepId, episode: 2 } }) })
-
-    bench.openEpisodeStage.mockRejectedValueOnce(new Error('offline'))
-    fireEvent.click(await screen.findByRole('button', { name: '本集分镜视频' }))
-    expect((await screen.findByRole('alert')).textContent).toBe(zh.stageOpenFailed)
-    fireEvent.click(screen.getByRole('button', { name: '本集资产' }))
-    await waitFor(() => { expect(screen.queryByRole('alert')).toBeNull() })
-    const target = { canvasId, scope, scriptId: script.id, episodeKey: 2, scriptTitle: '雾港密信', position: { stageId, stepId, episode: 2 } }
-    expect(bench.openEpisodeStage.mock.calls).toEqual([
-      [{ ...target, kind: 'episode_shots' }], [{ ...target, kind: 'episode_assets' }],
-    ])
   })
 })
 
@@ -1374,6 +801,7 @@ describe('ui-playbooks Cordis client plugin registration', () => {
     onTestFinished(async () => { await runtime.dispose() })
     const { ctx } = runtime
     const locale = new LocaleRuntime(ctx)
+    ctx.effect(() => locale.register('huaDocuments', { en: documentsEn, zh: documentsZh }), 'test: documents dictionaries')
     ctx.provide('locale', locale)
     runtime.slots.installLocale(locale)
 
@@ -1414,6 +842,7 @@ describe('ui-playbooks Cordis client plugin registration', () => {
         create: vi.fn(async (s: DocumentScope | null, input: CreateScriptInput) => ({ ok: true as const, value: bench.playbooks.create(s ?? scope, input) })),
         listMethods: vi.fn(async (s?: DocumentScope, page?: Page) => ({ ok: true as const, value: bench.playbooks.listMethods(s ?? scope, page) })),
         method: vi.fn(async (id: MethodId) => ({ ok: true as const, value: bench.playbooks.method(id) })),
+        publish: vi.fn(async (s: DocumentScope, definition: MethodDefinition) => ({ ok: true as const, value: bench.playbooks.publish(s, definition) })),
         watch: vi.fn(() => (async function* () {})()),
       },
       canvas: {
@@ -1443,10 +872,11 @@ describe('ui-playbooks Cordis client plugin registration', () => {
       expect(target).toEqual({ canvasId, nodeId: target.nodeId, pinned: true })
       pinned = target.nodeId
     })
-    function MainHost({ renderSlot }: PropsRenderSlots<'main' | 'hua.canvas.stage'>) {
+    function MainHost({ renderSlot }: PropsRenderSlots<'main' | 'hua.canvas.actions' | 'hua.canvas.stage'>) {
       const [section, show] = useState<NodeId>()
       return <div data-testid="main-host">
         {renderSlot('main', {}, { entryKey: PLAYBOOKS_PANEL_ID })}
+        {renderSlot('hua.canvas.actions', { canvasId })}
         <button onClick={() => { show(pinned) }} type="button">refresh stage</button>
         {section && renderSlot('hua.canvas.stage', { canvasId, sectionNodeId: section })}
       </div>
@@ -1454,6 +884,7 @@ describe('ui-playbooks Cordis client plugin registration', () => {
 
     await runtime.root.declare({
       main: { kind: 'keyed', scope: 'root' },
+      'hua.canvas.actions': { kind: 'list', scope: 'root' },
       'hua.canvas.stage': { kind: 'single', scope: 'root' },
       'sidebar.panellist': { kind: 'list', scope: 'root' },
     }, MainHost)
@@ -1489,9 +920,13 @@ describe('ui-playbooks Cordis client plugin registration', () => {
     await waitFor(() => { expect(runtime.sessions.retainInfo(sessionId).getSnapshot().referenceCount).toBeGreaterThan(0) })
     fireEvent.click(view.getByTestId('script-detail-back'))
 
-    // 从分集打开分镜视频，固定进入 Host 返回的分区。
-    fireEvent.click(await view.findByRole('button', { name: /Continue writing: Plugin Seeded Script/ }))
-    fireEvent.click(await view.findByRole('button', { name: 'Episode shots' }))
+    // 从画布的「制作」打开分镜视频，固定进入 Host 返回的分区。
+    fireEvent.click(await view.findByTestId('canvas-production'))
+    const production = within(await view.findByTestId('canvas-production-dialog'))
+    await waitFor(() => { expect(production.getByTestId('production-work').textContent).toContain('Pasted') })
+    await choose('production-work', 'Plugin Seeded Script')
+    await waitFor(() => { expect(production.getByTestId('production-episode').textContent).toContain('Episode 2') })
+    fireEvent.click(production.getByRole('button', { name: 'Episode shots' }))
     await waitFor(() => { expect(pinned).toBe(sections.episode_shots) })
     expect(edit).toHaveBeenLastCalledWith({ canvasId }, {
       op: 'ensure_section', kind: 'episode_shots', scriptId: script.id, episode: 2, title: 'Ep. 1 · Episode shots',
@@ -1562,12 +997,45 @@ describe('method editor', () => {
         return () => { reset = undefined }
       },
     }
-    render(<PlaybooksWorkspace actions={actions} queryClient={createPlaybooksQueryClient()} t={t} />)
+    render(<PlaybooksWorkspace documentCopy={documentCopy} actions={actions} queryClient={createPlaybooksQueryClient()} t={t} />)
     fireEvent.click(await screen.findByTestId('playbooks-tab-methods'))
     fireEvent.click(await screen.findByText(builtin ? defaultMethod('en').name : method.name))
     fireEvent.click(await screen.findByText(en.editCopy))
     return { bench, script, method, reset: () => reset?.(), editor: within(screen.getByRole('dialog')) }
   }
+
+  it('publishes a copied built-in script stage with its own prior episodes', async () => {
+    const { bench, editor, method } = await openEditor(true)
+    fireEvent.click(editor.getAllByText(en.copyStage).at(-1)!)
+    fireEvent.click(editor.getByText(en.publish))
+    await waitFor(() => { expect(screen.queryByRole('dialog', { name: en.editorTitle })).toBeNull() })
+    const saved = bench.playbooks.listMethods(method.scope).defaultMethod!
+    const stages = bench.playbooks.method(saved.id).stages
+    expect(stages).toHaveLength(defaultMethod('en').stages.length + 1)
+    const copy = stages.at(-1)!
+    expect(copy.id).not.toBe(stages.at(-2)!.id)
+    expect(copy.steps).toHaveLength(6)
+    for (const step of copy.steps) {
+      expect(step.context).toContainEqual({ kind: 'continuity', stageId: copy.id, count: 3 })
+    }
+  })
+
+  it.each([0, 5])('publishes the built-in script after disabling continuity and setting it to %i', async count => {
+    const { bench, editor, method } = await openEditor(true)
+    const input = editor.getAllByLabelText(en.continuity).at(-1)!
+    fireEvent.change(input, { target: { value: '0' } })
+    if (count) fireEvent.change(input, { target: { value: String(count) } })
+    fireEvent.click(editor.getByText(en.publish))
+    await waitFor(() => { expect(screen.queryByRole('dialog', { name: en.editorTitle })).toBeNull() })
+    const saved = bench.playbooks.listMethods(method.scope).defaultMethod!
+    const script = bench.playbooks.method(saved.id).stages.at(-1)!
+    expect(script.episodic?.continuity).toBe(count)
+    for (const step of script.steps) {
+      expect(step.context.filter(ref => ref.kind === 'continuity')).toEqual(
+        count ? [{ kind: 'continuity', stageId: script.id, count }] : [],
+      )
+    }
+  })
 
   it('saves an edited built-in as a new default while keeping the old work and original instructions', async () => {
     const { bench, editor, method, script } = await openEditor(true)
