@@ -167,7 +167,8 @@ async function setup(content = '', fromChat = false, sessionBudget = 10) {
   let seq = 0
   async function invoke(name: string, args: object) {
     const callId = ToolCallId(`ref-${seq++}`)
-    const result = await executeModelToolFixture(ctx, { name: 'reference_' + name, agent, callId, arguments: args, signal: new AbortController().signal })
+    const tool = name.endsWith('_task') ? name : 'reference_' + name
+    const result = await executeModelToolFixture(ctx, { name: tool, agent, callId, arguments: args, signal: new AbortController().signal })
     const message = createToolResultMessage({ callId, content: result.content, isError: result.isError })
     agent.session.append('tool/result', { turn: 1, step: seq, message, ...result.meta && { meta: result.meta } }, { surfaceOp: 'append' })
     return result
@@ -239,6 +240,13 @@ it.each([false, true])('三镜录制回复，坏批=%s，不要求审批，清�
   expect(results.at(-2)?.data.meta).toEqual(submitted.meta)
   expect(results.at(-1)?.data.meta).toEqual(page.meta)
   expect(vision.calls).toBe(2)
+  expect(await invoke('check_task', { taskId: runId })).toMatchObject({
+    isError: false, value: {
+      taskId: runId, kind: 'reference', status: bad ? 'failed' : 'succeeded',
+      resultIds: [referenceId], progress: { completed: bad ? 1 : 2, total: 2 },
+      cost: { currency: 'CNY', amount: 0.0003 },
+    },
+  })
 })
 
 it.each(['failed', 'interrupted'] as const)('首批后撤权或在调用外释放作业，%s 仍只结算原会话首批', async terminal => {
@@ -291,6 +299,23 @@ it('五镜游标与按镜全文，助手读到面板保存的草稿', async () =
   expect((await invoke('read', { referenceId, shotId: shots[0]!.shotId })).meta).toMatchObject({ shots: [{ videoPrompt }] })
   expect(ctx.documents.read(doc.id).version).toBe(2)
   expect(approval).not.toHaveBeenCalled()
+})
+
+it('cancel_task 按拆解返回的 runId 取消任务并返回费用', async () => {
+  const { invoke, request, jobs, vision } = await setup()
+  const wait = Promise.withResolvers<undefined>()
+  vision.beforeReply = () => wait.promise
+  try {
+    const submitted = await invoke('analyze', request)
+    const { runId } = z.object({ runId: z.string() }).parse(submitted.meta)
+    const cancelled = await invoke('cancel_task', { taskId: runId })
+    expect(cancelled.isError).toBe(false)
+    expect(cancelled.meta).toMatchObject({ taskId: runId, cost: { currency: 'CNY', amount: 0 } })
+    expect(z.object({ status: z.string() }).parse(cancelled.meta).status).toMatch(/^cancell(ing|ed)$/)
+  } finally {
+    wait.resolve(undefined)
+  }
+  expect(await jobs[0]!.done).toMatchObject({ status: 'killed' })
 })
 
 it('通过通用作业取消未完成的拆解，不再发送下一批', async () => {
