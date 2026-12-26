@@ -1,10 +1,10 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { matchesGlob, resolve } from 'node:path'
+import { dirname, matchesGlob, resolve } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import * as yaml from 'js-yaml'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
 
 const root = resolve(import.meta.dirname, '..')
 type RecordValue = Record<string, unknown>
@@ -60,8 +60,6 @@ describe('Hua CI workflows', () => {
     expect(uploadConfig.path).toBe('${{ runner.temp }}/hua-ci-build.tar.gz')
     expect(uploadConfig['compression-level']).toBe(0)
     expect(buildText).toContain('tar --create --gzip --file "$RUNNER_TEMP/hua-ci-build.tar.gz"')
-    expect(buildText).toContain('find packages apps hua vendor -type d -name node_modules -prune')
-    expect(buildText).toContain('find native/system/packages -type d -name bin')
     expect(buildText).toContain('source hua/scripts/engineer-env.sh CI >/dev/null')
     expect(build['timeout-minutes']).toBe(30)
     const packageFilesCheck = steps(ci, 'ci-build').find(step => step.name === 'Check Hua runtime package files')
@@ -90,6 +88,40 @@ describe('Hua CI workflows', () => {
     expect(testSteps.some(step => step.name === 'Verify restored vendored package imports')).toBe(true)
     expect(testText).not.toContain('build:artifacts')
     expect(testText).not.toContain('run lint')
+  })
+
+  it.skipIf(process.platform === 'win32')('archives every built output that later jobs restore, including the native package entry', () => {
+    const archive = steps(workflow('.github/workflows/hua-pr-checks.yml'), 'ci-build')
+      .find(step => step.name === 'Archive built workspace outputs')?.run
+    if (typeof archive !== 'string') throw new TypeError('ci-build must run an archive script')
+    const temp = mkdtempSync(resolve(tmpdir(), 'hua-ci-archive-'))
+    onTestFinished(() => { rmSync(temp, { recursive: true, force: true }) })
+    const outputs = [
+      'apps/desktop/dist/main.js',
+      'hua/packages/canvas/canvas/lib/index.js',
+      'native/system/packages/entry/lib/flock.js',
+      'native/system/packages/entry/lib/index.js',
+      'native/system/packages/linux-x64/bin/landlock-run',
+      'packages/session/session-persistence-jsonl/lib/index.js',
+      'vendor/cordis/lib/index.js',
+    ]
+    const excluded = [
+      'native/system/packages/entry/node_modules/dependency/lib/index.js',
+      'native/system/packages/entry/src/index.ts',
+      'packages/session/session-persistence-jsonl/node_modules/dependency/dist/index.js',
+    ]
+    const repo = resolve(temp, 'repo')
+    for (const file of [...outputs, ...excluded]) {
+      mkdirSync(dirname(resolve(repo, file)), { recursive: true })
+      writeFileSync(resolve(repo, file), '')
+    }
+    const run = (command: string, args: string[]) => execFileSync(command, args, {
+      cwd: repo, encoding: 'utf8', timeout: 5000, env: { PATH: process.env.PATH, RUNNER_TEMP: temp },
+    })
+    run('bash', ['-e', '-c', archive])
+    const files = run('tar', ['--list', '--gzip', '--file', resolve(temp, 'hua-ci-build.tar.gz')])
+      .split('\n').filter(path => path !== '' && !path.endsWith('/'))
+    expect(files.sort()).toEqual(outputs)
   })
 
   it('checks generated files and Hua profile assembly independently of changed files', () => {
@@ -123,17 +155,19 @@ describe('Hua CI workflows', () => {
     expect(lint?.['continue-on-error']).toBeUndefined()
   })
 
-  it('keeps ci as the aggregate check for build, changed-file shards and cloud API checks', () => {
+  it('keeps ci as the aggregate check for build, changed-file shards, cloud API checks and desktop E2E', () => {
     const ci = workflow('.github/workflows/hua-pr-checks.yml')
     const summary = job(ci, 'ci')
-    expect(summary.needs).toEqual(['ci-build', 'test-changed-files', 'cloud-changes', 'cloud-api'])
+    expect(summary.needs).toEqual(['ci-build', 'test-changed-files', 'changes', 'cloud-api', 'desktop-e2e'])
     expect(summary.if).toContain('always()')
     expect(steps(ci, 'ci')[0]?.env).toEqual({
       BUILD_RESULT: '${{ needs.ci-build.result }}',
       TEST_RESULT: '${{ needs.test-changed-files.result }}',
-      CHANGES_RESULT: '${{ needs.cloud-changes.result }}',
-      CLOUD_CHANGED: '${{ needs.cloud-changes.outputs.cloud-api }}',
+      CHANGES_RESULT: '${{ needs.changes.result }}',
+      CLOUD_CHANGED: '${{ needs.changes.outputs.cloud-api }}',
       CLOUD_RESULT: '${{ needs.cloud-api.result }}',
+      DESKTOP_CHANGED: '${{ needs.changes.outputs.desktop-e2e }}',
+      DESKTOP_RESULT: '${{ needs.desktop-e2e.result }}',
     })
   })
 
@@ -142,19 +176,148 @@ describe('Hua CI workflows', () => {
     if (typeof command !== 'string') throw new TypeError('ci summary must run a script')
     const passing = {
       BUILD_RESULT: 'success', TEST_RESULT: 'success', CHANGES_RESULT: 'success',
-      CLOUD_CHANGED: 'true', CLOUD_RESULT: 'success',
+      CLOUD_CHANGED: 'true', CLOUD_RESULT: 'success', DESKTOP_CHANGED: 'true', DESKTOP_RESULT: 'success',
     }
     const exitCode = (results: Partial<typeof passing>) => spawnSync('bash', ['-e', '-c', command], {
       env: { PATH: process.env.PATH, ...passing, ...results }, timeout: 5000,
     }).status
     expect(exitCode({})).toBe(0)
     expect(exitCode({ CLOUD_CHANGED: 'false', CLOUD_RESULT: 'skipped' })).toBe(0)
+    expect(exitCode({ DESKTOP_CHANGED: 'false', DESKTOP_RESULT: 'skipped' })).toBe(0)
     for (const result of ['failure', 'cancelled', 'skipped']) {
-      for (const key of ['BUILD_RESULT', 'TEST_RESULT', 'CHANGES_RESULT', 'CLOUD_RESULT'] as const) {
+      for (const key of ['BUILD_RESULT', 'TEST_RESULT', 'CHANGES_RESULT', 'CLOUD_RESULT', 'DESKTOP_RESULT'] as const) {
         expect(exitCode({ [key]: result }), key + '=' + result).toBe(1)
       }
     }
     expect(exitCode({ CLOUD_CHANGED: '', CLOUD_RESULT: 'skipped' })).toBe(1)
+    expect(exitCode({ DESKTOP_CHANGED: '', DESKTOP_RESULT: 'skipped' })).toBe(1)
+  })
+
+  it.skipIf(process.platform === 'win32')('detects cloud API and desktop UI changes from the changed file list', () => {
+    const detect = steps(workflow('.github/workflows/hua-pr-checks.yml'), 'changes').find(step => step.id === 'detect')?.run
+    if (typeof detect !== 'string') throw new TypeError('changes must run a detect script')
+    // Run against a real repository: Git quotes non-ASCII paths unless the script asks for raw ones.
+    const temp = mkdtempSync(resolve(tmpdir(), 'hua-pr-changes-'))
+    onTestFinished(() => { rmSync(temp, { recursive: true, force: true }) })
+    const repo = resolve(temp, 'repo')
+    const run = (command: string, args: string[], env: NodeJS.ProcessEnv = {}) => execFileSync(command, args, {
+      cwd: repo, encoding: 'utf8', timeout: 5000,
+      env: {
+        PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
+        GIT_AUTHOR_NAME: 'test', GIT_AUTHOR_EMAIL: 'test@example.com',
+        GIT_COMMITTER_NAME: 'test', GIT_COMMITTER_EMAIL: 'test@example.com', ...env,
+      },
+    }).trim()
+    mkdirSync(repo)
+    run('git', ['init', '--quiet'])
+    run('git', ['commit', '--quiet', '--allow-empty', '--message', 'base'])
+    const base = run('git', ['rev-parse', 'HEAD'])
+    const outputs = (file: string) => {
+      run('git', ['checkout', '--quiet', '--detach', base])
+      mkdirSync(dirname(resolve(repo, file)), { recursive: true })
+      writeFileSync(resolve(repo, file), '')
+      run('git', ['add', '--all'])
+      run('git', ['commit', '--quiet', '--message', 'change'])
+      return run('bash', ['-e', '-c', detect], { PR_BASE_SHA: base, RUNNER_TEMP: temp, GITHUB_OUTPUT: '/dev/null' }).split('\n')
+    }
+    for (const file of [
+      'hua/packages/client/ui-canvas/src/client/surface.tsx', 'hua/packages/canvas/canvas/src/index.ts',
+      'hua/packages/agent/presets/src/index.ts', 'hua/bundle/src/index.ts', 'hua/e2e/fixtures.ts', 'apps/desktop/src/main.ts',
+      'hua/e2e/画布.electron.ts',
+    ]) expect(outputs(file), file).toEqual(['cloud-api=false', 'desktop-e2e=true'])
+    for (const file of ['hua/docs/STATUS.md', 'hua/packages/media/ffmpeg/README.md', 'apps/desktop/scripts/dev.ts']) {
+      expect(outputs(file), file).toEqual(['cloud-api=false', 'desktop-e2e=false'])
+    }
+    for (const file of ['cloud/api/src/index.ts', 'cloud/api/src/作品.ts']) {
+      expect(outputs(file), file).toEqual(['cloud-api=true', 'desktop-e2e=false'])
+    }
+  })
+
+  it('runs sharded desktop E2E and Hua replay from the ci-build outputs when the desktop UI changed', () => {
+    const ci = workflow('.github/workflows/hua-pr-checks.yml')
+    const desktop = job(ci, 'desktop-e2e')
+    expect(desktop).toMatchObject({
+      needs: ['ci-build', 'changes'],
+      if: "needs.changes.outputs.desktop-e2e == 'true'",
+      // Ubuntu 26.04 system glib crashes sharp inside the Electron-run Desktop Host (#531).
+      'runs-on': 'ubuntu-24.04',
+      strategy: { 'fail-fast': false, matrix: { shard: [1, 2, 3] } },
+    })
+    const desktopSteps = steps(ci, 'desktop-e2e')
+    const text = desktopSteps.map(step => step.run).filter((run): run is string => typeof run === 'string').join(' ')
+    expect(text).toContain('tar --extract --gzip --file "$RUNNER_TEMP/hua-ci-build/hua-ci-build.tar.gz"')
+    expect(text).toContain('pnpm --filter @hua/e2e test --fully-parallel --shard "${{ matrix.shard }}/3"')
+    expect(text).toContain('pnpm run test:snapshot --maxWorkers 2 hua/packages/')
+    expect(text).not.toMatch(/\bbuild:|\bpnpm (?:run )?build\b/)
+    expect(JSON.stringify(desktop)).not.toContain('secrets.')
+    for (const step of desktopSteps) expect(step).not.toHaveProperty('continue-on-error')
+    // A missing native entry must fail the shard before any case starts and waits for its timeout.
+    const imports = desktopSteps.findIndex(step => step.id === 'native-imports')
+    expect(desktopSteps[imports - 1]?.name).toBe('Restore built workspace outputs')
+    for (const entry of ['landlock-run', 'flock']) {
+      expect(desktopSteps[imports]?.run).toContain("await import('@deepseek-ai/node-addon-system/" + entry + "')")
+    }
+    for (const step of desktopSteps.slice(imports + 1, -1)) {
+      if (typeof step.if === 'string' && step.if.includes('cancelled()')) {
+        expect(step.if, String(step.name)).toContain("steps.native-imports.outcome == 'success'")
+      }
+    }
+    expect(desktopSteps.at(-1)).toMatchObject({
+      if: 'failure()',
+      with: { name: 'hua-e2e-results-${{ matrix.shard }}', path: 'hua/e2e/.results', 'include-hidden-files': true },
+    })
+  })
+
+  it('prepares the command sandbox and Electron before each desktop shard runs its cases', () => {
+    const desktopSteps = steps(workflow('.github/workflows/hua-pr-checks.yml'), 'desktop-e2e')
+    const position = (command: string) => desktopSteps.findIndex(step => typeof step.run === 'string' && step.run.includes(command))
+    const cases = position('pnpm --filter @hua/e2e test')
+    // The 24.04 image ships no bwrap, and an Agent bash call refuses to run unconfined.
+    const bubblewrap = position('bash scripts/prepare-ci-bubblewrap.sh')
+    expect(bubblewrap).toBeGreaterThanOrEqual(0)
+    expect(bubblewrap).toBeLessThan(cases)
+    expect(desktopSteps[bubblewrap]).not.toHaveProperty('if')
+    const electron = desktopSteps.findIndex(step => step.name === 'Prepare Electron sandbox and display')
+    expect(electron).toBeGreaterThanOrEqual(0)
+    expect(electron).toBeLessThan(cases)
+  })
+
+  // The step runs only on Linux; its stubs need POSIX executables.
+  it.skipIf(process.platform === 'win32').each([
+    { title: 'downloads Electron before setting the permissions of its chrome-sandbox', bundled: true },
+    { title: 'fails before changing permissions when Electron has no chrome-sandbox', bundled: false },
+  ])('$title', ({ bundled }) => {
+    const step = steps(workflow('.github/workflows/hua-pr-checks.yml'), 'desktop-e2e')
+      .find(({ name }) => name === 'Prepare Electron sandbox and display')
+    const temp = mkdtempSync(resolve(tmpdir(), 'hua-electron-'))
+    onTestFinished(() => { rmSync(temp, { recursive: true, force: true }) })
+    // Like the real package, this one has no dist after install and downloads it, with output, on first load.
+    const electron = resolve(temp, 'apps/desktop/node_modules/electron')
+    mkdirSync(electron, { recursive: true })
+    writeFileSync(resolve(electron, 'index.js'), `
+      const { existsSync, mkdirSync, writeFileSync } = require('node:fs')
+      const dist = require('node:path').join(__dirname, 'dist')
+      if (!existsSync(dist)) {
+        console.log('Downloading Electron binary...')
+        mkdirSync(dist)
+        if (${bundled}) writeFileSync(dist + '/chrome-sandbox', '')
+      }
+      module.exports = dist + '/electron'
+    `)
+    // Record privileged commands; chown and chmod fail on a missing file, as the real ones do.
+    const bin = resolve(temp, 'bin')
+    mkdirSync(bin)
+    writeFileSync(resolve(bin, 'sudo'), `#!/bin/sh
+      echo "$@" >> '${temp}/sudo.log'
+      case "$1" in chown|chmod) test -f "$3" ;; esac
+    `, { mode: 0o755 })
+    const result = spawnSync('bash', ['-e', '-c', String(step?.run)], {
+      cwd: temp, encoding: 'utf8', timeout: 10_000, env: { PATH: `${bin}:${dirname(process.execPath)}:${process.env.PATH}` },
+    })
+    const permissions = readFileSync(resolve(temp, 'sudo.log'), 'utf8').split('\n').filter(line => /^ch(?:own|mod) /.test(line))
+    const sandbox = resolve(realpathSync(electron), 'dist/chrome-sandbox')
+    expect(result.status, result.stderr).toBe(bundled ? 0 : 1)
+    expect(permissions).toEqual(bundled ? [`chown root:root ${sandbox}`, `chmod 4755 ${sandbox}`] : [])
   })
 
   it('runs full tests, replay, Electron smoke and desktop E2E only nightly or on demand', () => {
