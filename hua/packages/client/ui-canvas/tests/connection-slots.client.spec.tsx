@@ -470,8 +470,8 @@ describe('custom edge components (media / continuation / reference)', () => {
     expect(container.querySelector(`[data-edge-id="${contEdge.id}"]`)?.getAttribute('data-edge-kind')).toBe('continuation')
     expect(container.querySelector(`[data-edge-id="${refEdge.id}"]`)?.getAttribute('data-edge-kind')).toBe('reference')
 
-    // Continuation edge renders its persistent badge even when unselected
-    expect(container.querySelector(`[data-edge-label-id="${contEdge.id}"]`)?.textContent).toContain('edgeContinuation')
+    expect(container.querySelector(`[data-action="disconnect-edge"][data-edge-id="${contEdge.id}"]`)).toBeNull()
+    expect(container.textContent).toBe('')
 
     // Selected media & reference edges expose disconnect buttons
     const disconnectMediaBtn = container.querySelector(`[data-action="disconnect-edge"][data-edge-id="${mediaEdge.id}"]`) as HTMLButtonElement | null
@@ -485,7 +485,7 @@ describe('custom edge components (media / continuation / reference)', () => {
     expect(onDisconnect).toHaveBeenCalledWith(refEdge.id)
   })
 
-  it('shows persistent disconnect control and incompatible marker for incompatible edges', () => {
+  it('marks incompatible edges and exposes scissors only on hover', () => {
     const onDisconnect = vi.fn()
     const mediaEdge: CanvasEdge = {
       id: newEdgeId(),
@@ -510,9 +510,9 @@ describe('custom edge components (media / continuation / reference)', () => {
     )
 
     expect(container.querySelector(`[data-edge-id="${mediaEdge.id}"]`)?.getAttribute('data-incompatible')).toBe('true')
-    const label = container.querySelector(`[data-edge-label-id="${mediaEdge.id}"]`)
-    expect(label?.getAttribute('data-incompatible')).toBe('true')
-    expect(label?.textContent).toContain('slotUnsupportedBadge')
+    expect(container.querySelector('[data-action="disconnect-edge"]')).toBeNull()
+    fireEvent.mouseEnter(container.querySelector(`g[data-edge-id="${mediaEdge.id}"]`)!)
+    expect(container.textContent).toBe('')
 
     const disconnectBtn = container.querySelector(`[data-action="disconnect-edge"][data-edge-id="${mediaEdge.id}"]`) as HTMLButtonElement | null
     expect(disconnectBtn).not.toBeNull()

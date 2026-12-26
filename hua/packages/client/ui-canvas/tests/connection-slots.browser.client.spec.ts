@@ -617,17 +617,25 @@ describe('UI-CANVAS-3d browser interaction & screenshot verification', () => {
       await hint('frames_full')
       expect(await calls()).toHaveLength(4)
 
-      await page.click('[data-edge-label-id][data-edge-kind="continuation"]')
-      await page.click('[data-edge-label-id][data-edge-kind="continuation"] [data-action="disconnect-edge"]')
+      async function cutEdge(selector: string) {
+        const point = await page.evaluate(selector => {
+          const path = document.querySelector<SVGPathElement>(`g${selector} path`)!
+          const midpoint = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM()!)
+          return { x: midpoint.x, y: midpoint.y }
+        }, selector)
+        await page.mouse.move(point.x, point.y)
+        await page.click(`[data-action="disconnect-edge"]${selector}`)
+      }
+      await cutEdge('[data-edge-kind="continuation"]')
       await page.waitForFunction(() => !document.querySelector('g[data-edge-kind="continuation"]'))
       expect(await page.evaluate(() => (window as unknown as FixtureWindow).__huaConnectionFixture.disconnectCalls.length)).toBe(1)
 
-      // An edge the new model cannot use stays visible and can be removed from its label.
+      // An edge the new model cannot use stays visible and can be cut on hover.
       await page.evaluate((id: string) => {
         (window as unknown as FixtureWindow).__huaConnectionFixture.switchNodeModel(id, 'video/references-only')
       }, ids.shot1Id)
       await page.waitForSelector('g[data-edge-slot="firstFrame"][data-incompatible="true"]', { state: 'attached', timeout: 5_000 })
-      await page.click('[data-edge-label-id][data-incompatible="true"] [data-action="disconnect-edge"]')
+      await cutEdge('[data-incompatible="true"]')
       await page.waitForFunction(() => !document.querySelector('g[data-edge-slot="firstFrame"]'))
       expect(await page.evaluate((id: string) =>
         (window as unknown as FixtureWindow).__huaConnectionFixture.getNodeMediaSlots(id).firstFrame, ids.shot1Id)).toBeUndefined()

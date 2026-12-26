@@ -1693,65 +1693,39 @@
 .edgeHitArea { cursor: pointer; pointer-events: stroke; }
 .surface .edgeGroup .edgePath {
   stroke: light-dark(#c7c5c1, #615d59);
-  stroke-width: 2.2;
+  stroke-width: 1.4;
   stroke-linecap: round;
   transition: stroke 200ms ease, stroke-width 200ms ease;
 }
 .surface .edgeGroup[data-edge-kind=media] .edgePath { stroke: light-dark(#9b9a97, #78736f); }
 .edgeGroup[data-edge-kind=continuation] .edgePath { stroke-dasharray: 6 4; }
-.surface .edgeGroup[data-active=true] .edgePath { stroke: var(--ink); stroke-width: 2.8; }
+.surface .edgeGroup[data-active=true] .edgePath { stroke: var(--ink); stroke-width: 1.8; }
 .surface .edgeGroup[data-incompatible=true] .edgePath { stroke: var(--invalid); stroke-dasharray: 4 4; }
 .edgeFlow {
   pointer-events: none;
   stroke: var(--dsw-alias-bg-base);
   stroke-dasharray: 6 18;
   stroke-linecap: round;
-  stroke-width: 3.2;
+  stroke-width: 2;
 }
 .floatingLine { position: absolute; inset: 0; pointer-events: none; overflow: visible; z-index: 5; }
 .connectionShadow { stroke: color-mix(in oklch, var(--ink) 10%, transparent); stroke-width: 8; }
 .connectionCore { stroke: var(--ink); stroke-width: 2.4; stroke-dasharray: 6 6; }
 .connectionCore[data-invalid=true] { stroke: var(--invalid); }
-.edgeLabel {
+.surface .edgeDisconnectButton {
   position: absolute;
   pointer-events: all;
   z-index: 12;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 7px;
-  border-radius: 6px;
-  font-size: 11px;
-  line-height: 1.3;
-  color: var(--muted-ink);
-  font-weight: 500;
-  background: color-mix(in oklch, var(--dsw-alias-bg-base) 95%, transparent);
-  border: 1px solid var(--dsw-alias-border-l3);
-  box-shadow: 0 1px 3px #0001;
-}
-.edgeBadgeIncompatible {
-  border-style: dashed;
-  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 65%, var(--dsw-alias-border-l3));
-  background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 10%, var(--dsw-alias-bg-base));
-  color: var(--dsw-alias-state-error-primary, #b91c1c);
-}
-.edgeLabelText {
-  white-space: nowrap;
-}
-.surface .edgeDisconnectButton {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  display: grid;
+  place-items: center;
   width: 28px;
   height: 28px;
   padding: 0;
-  border: 0;
   border-radius: 6px;
-  background: transparent;
   color: var(--muted-ink);
-  font-size: 16px;
-  line-height: 1;
-  font-weight: 700;
+  background: var(--dsw-alias-bg-base);
+  border: 1px solid var(--dsw-alias-border-l3);
+  box-shadow: 0 1px 3px #0001;
   cursor: pointer;
 }
 .surface .edgeDisconnectButton:hover {

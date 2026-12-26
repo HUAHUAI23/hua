@@ -1,11 +1,7 @@
-/**
- * Visually distinct React Flow edge components for media, continuation, and reference canvas edges.
- * Interaction details (hover/selected disconnect button and continuation badge) follow mina MediaEdge.
- */
+/** Canvas edges expose mina's disconnect action on hover or selection. */
 
 import { createContext, memo, useCallback, useContext, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import { BaseEdge, EdgeLabelRenderer, getBezierPath, type ConnectionLineComponentProps, type EdgeProps, type EdgeTypes } from '@xyflow/react'
-import type { MediaSlotName } from '@hua/contracts'
 import type { EdgeId } from '@hua/ids'
 import type { CanvasEdgeKind, CanvasFlowEdge } from './connection-policy.ts'
 import type { CanvasTranslate } from './node-registry.ts'
@@ -44,17 +40,6 @@ const CanvasEdgeContext = createContext<CanvasEdgeContextValue | null>(null)
 /** Provide translator and disconnect callback to canvas edge renderers. */
 export function CanvasEdgeProvider({ value, children }: { value: CanvasEdgeContextValue; children: ReactNode }) {
   return <CanvasEdgeContext.Provider value={value}>{children}</CanvasEdgeContext.Provider>
-}
-
-function slotLabelKey(slot: MediaSlotName): Parameters<CanvasTranslate>[0] {
-  switch (slot) {
-    case 'inputImages': return 'slotInputImages'
-    case 'firstFrame': return 'slotFirstFrame'
-    case 'lastFrame': return 'slotLastFrame'
-    case 'referenceImages': return 'slotReferenceImages'
-    case 'referenceVideos': return 'slotReferenceVideos'
-    case 'referenceAudios': return 'slotReferenceAudios'
-  }
 }
 
 interface SharedEdgeRenderProps extends EdgeProps<CanvasFlowEdge> {
@@ -98,20 +83,6 @@ const SharedCanvasEdge = memo(function SharedCanvasEdge({
   const incompatible = data?.incompatible === true
   const flowing = Boolean(selected || ctx?.focusedEdges?.has(id))
   const active = flowing || hovered
-  const showLabel = kind === 'continuation' || incompatible || active
-
-  const labelText = (() => {
-    if (!ctx) return kind
-    const base = kind === 'continuation'
-      ? ctx.t('edgeContinuation')
-      : kind === 'reference'
-        ? ctx.t('edgeReference')
-        : edge?.kind === 'media'
-          ? ctx.t(slotLabelKey(edge.targetSlot))
-          : ctx.t('edgeMedia')
-    return incompatible ? `${base} · ${ctx.t('slotUnsupportedBadge')}` : base
-  })()
-
   const handleDisconnect = useCallback((event: ReactMouseEvent<HTMLButtonElement>) => {
     event.preventDefault()
     event.stopPropagation()
@@ -150,34 +121,27 @@ const SharedCanvasEdge = memo(function SharedCanvasEdge({
           className={css.edgeHitArea}
         />
       </g>
-      {showLabel && (
+      {(selected || hovered) && ctx?.onDisconnect && !ctx.disabled && (
         <EdgeLabelRenderer>
-          <div
-            className={`${css.edgeLabel} ${incompatible ? css.edgeBadgeIncompatible : ''} nodrag nopan`}
-            data-edge-label-id={id}
+          <button
+            type="button"
+            className={`${css.edgeDisconnectButton} nodrag nopan`}
+            data-action="disconnect-edge"
+            data-edge-id={id}
             data-edge-kind={kind}
             data-incompatible={incompatible ? 'true' : undefined}
-            style={{
-              transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
-            }}
+            style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}
             onMouseEnter={enter}
             onMouseLeave={leave}
+            aria-label={ctx.t('disconnectEdge')}
+            title={ctx.t('disconnectEdge')}
+            onClick={handleDisconnect}
           >
-            <span className={css.edgeLabelText}>{labelText}</span>
-            {(active || incompatible) && ctx?.onDisconnect && !ctx.disabled && (
-              <button
-                type="button"
-                className={css.edgeDisconnectButton}
-                data-action="disconnect-edge"
-                data-edge-id={id}
-                aria-label={ctx.t('disconnectEdge')}
-                title={ctx.t('disconnectEdge')}
-                onClick={handleDisconnect}
-              >
-                ×
-              </button>
-            )}
-          </div>
+            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              <circle cx="6" cy="6" r="3" /><circle cx="6" cy="18" r="3" />
+              <path d="M8 8l12 12M8 16 20 4" />
+            </svg>
+          </button>
         </EdgeLabelRenderer>
       )}
     </>
