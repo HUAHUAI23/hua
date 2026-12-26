@@ -521,7 +521,7 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
-    /** Applied ui-cua preference for the active native provider. */
+    /** Applied input preference for the active native provider. */
     cuaInputPreference: {
       desktopSettings: boolean
       enabled: Volatile<boolean>
@@ -532,7 +532,7 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-/** Settings owned by the ui-cua profile entry. */
+/** Settings owned by the Computer Use profile entry. */
 export interface Config {
   /** Offer in-conversation setup and require image input for desktop operations. */
   desktopSettings: boolean
@@ -550,7 +550,7 @@ export const Config = Schema.object({
 
 /**
  * Reload dependent native tool registrations when the form changes the input policy.
- * @param ctx The ui-cua entry context.
+ * @param ctx The Computer Use settings entry context.
  * @param config Validated profile settings.
  */
 export function apply(ctx: Context, config: Config): void {

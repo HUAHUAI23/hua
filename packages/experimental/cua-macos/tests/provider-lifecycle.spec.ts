@@ -1105,15 +1105,16 @@ async function permissionProfile(allowedApps: Array<{ id: string; name: string; 
   await writeFile(join(bundle, 'package.json'), JSON.stringify({ name: 'permission-fixture-bundle', version: '1.0.0',
     dsh: { bundle: { patch: 'cordis.patch.yml' } } }))
   const { blockSystemInput: _optIn, ...profileConfig } = config
+  const settingsId = desktopSettings ? 'hua-ui-cua' : 'ui-cua'
   await writeFile(join(bundle, 'cordis.patch.yml'), JSON.stringify([{ insert: [
-    { id: 'ui-cua', name: 'cordis:ui-cua', config: { desktopSettings } },
+    { id: settingsId, name: 'cordis:ui-cua', config: { desktopSettings } },
     { id: 'cua', name: 'cordis:cua', inject: ['cuaInputPreference'], config: { ...profileConfig, allowedApps } },
   ] }]))
   if (homeProviderConfig) await writeFile(join(home, 'cordis.patch.yml'), typeof homeProviderConfig === 'string'
     ? `- id: cua\n  config: !!js ${JSON.stringify(homeProviderConfig)}\n`
     : JSON.stringify([{ id: 'cua', config: homeProviderConfig }]))
   if (profileBlocked !== undefined) await writeFile(join(dir, 'cordis.patch.yml'), JSON.stringify([
-    { id: 'ui-cua', config: { blockSystemInput: profileBlocked } },
+    { id: settingsId, config: { blockSystemInput: profileBlocked } },
   ]))
   await writeFile(join(dir, 'cordis.yml'), '[]\n')
   const profile: ProfileContext = { name: 'test', startedBundles: ['permission-fixture-bundle'], dir,
@@ -1143,7 +1144,7 @@ async function permissionProfile(allowedApps: Array<{ id: string; name: string; 
 
 async function desktopProfile() {
   const f = await permissionProfile([], undefined, undefined, true)
-  expect(f.ctx.settings.describe().find(row => row.ns === 'ui-cua')?.value).toMatchObject({ enabled: true, blockSystemInput: true })
+  expect(f.ctx.settings.describe().find(row => row.ns === 'hua-ui-cua')?.value).toMatchObject({ enabled: true, blockSystemInput: true })
   await f.ctx.plugin(UserQuestions)
   const adapter = new ImageAdapter()
   vi.spyOn(adapter, 'providerInfo').mockReturnValue({ id: 'private-route', name: 'Fixture Cloud' })
@@ -1229,11 +1230,11 @@ it('withdraws tools from live agents while keeping desktop permissions available
   const f = await desktopProfile()
   const currentTool = () => f.ctx.tools.get('cua', f.handle.agent)
   expect(currentTool()).toBeDefined()
-  await f.ctx.settings.update('ui-cua', { enabled: false })
+  await f.ctx.settings.update('hua-ui-cua', { enabled: false })
   expect(currentTool()).toBeUndefined()
   expect(await f.ctx.cuaAccess.systemStatus()).toMatchObject({ platform: 'darwin' })
   expect(await readFile(f.profile.patchPath, 'utf8')).toContain('enabled: false')
-  await f.ctx.settings.update('ui-cua', { enabled: true })
+  await f.ctx.settings.update('hua-ui-cua', { enabled: true })
   expect(currentTool()).toBeDefined()
 })
 
