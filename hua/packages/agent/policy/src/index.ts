@@ -173,6 +173,7 @@ declare module '@deepseek-ai/cordis' {
 
 declare module '@deepseek-ai/dsh-session/types' {
   interface SessionEventMap {
+    /** Records the user's generation permission choice. sessionId limits it to the originating session. direct allows generation without prompting within budget when true and restores prompting when false. */
     'hua/generation-permission': { sessionId: HuaSessionId; direct: boolean }
     /** Durable Hua spend decision and interaction audit, excluded from model history. */
     'hua/approval': {
