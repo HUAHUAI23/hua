@@ -585,8 +585,9 @@ export function GenerationComposer(props: CanvasComposerProps) {
 
         {source && <div className={css.billing}>
           <span>{view?.failed ? t('sourceFailed') : cloud
-            ? [t('sourceCloud'), view?.cloud.summary, t('sendsMedia')].filter(Boolean).join(' · ')
+            ? [t('sourceCloud'), view?.cloud.summary].filter(Boolean).join(' · ')
             : t('sourceOwn')}</span>
+          {cloud && !blocked && <span>{t('sendsMedia')}</span>}
           {cloud && view?.cloud.blocked && <button type="button" onClick={billing?.openAccount}>{t('accountSettings')}</button>}
           {billing && <button type="button" onClick={billing.openModels}>{t('switchSource')}</button>}
           {price.error && <><span role="alert">{price.error}</span>

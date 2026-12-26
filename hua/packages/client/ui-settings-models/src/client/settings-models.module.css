@@ -1103,7 +1103,16 @@
   overflow-wrap: anywhere;
 }
 
-.chatBilling.chatBilling button {
+.chatBilling[data-dock='true'] {
+  margin-inline: 16px;
+  padding-bottom: 8px;
+}
+
+.chatBilling[data-dock] > span:first-child {
+  flex-basis: 100%;
+}
+
+.chatBilling > button[type='button'] {
   border: none;
   padding: 0;
   height: auto;

@@ -71,7 +71,7 @@ function SourceRow({ kind, source, own, cloudAvailable, saving, t, onSelect }: {
   const name = t(purposeLocaleKey(kind))
   // The explanation of a choice that cannot serve requests; the Host reports an error and keeps the choice.
   const failure: ModelsSettingsLocaleKey | undefined = source === 'byok'
-    ? own.length === 0 ? 'sourceOwnEmpty' : undefined
+    ? own.length === 0 && cloudAvailable ? 'sourceOwnEmpty' : undefined
     : cloudAvailable ? undefined : 'sourcePlatformUnavailable'
   const [first] = own
   const used = source === 'byok' && first
@@ -100,7 +100,8 @@ function SourceRow({ kind, source, own, cloudAvailable, saving, t, onSelect }: {
       </div>
       <div className={styles.rowActions}>
         <span className={styles.rowStatus} data-tone="muted">
-          {saving ? t('sourceSaving') : t(source === 'byok' ? 'billingOwn' : 'billingPlatform')}
+          {saving ? t('sourceSaving') : source === 'byok' && !own.length ? t('sourceOwnUnavailable')
+            : t(source === 'byok' ? 'billingOwn' : 'billingPlatform')}
         </span>
         <div aria-label={name} className={styles.sourceSegment} role="group">
           {option('cloud', 'sourceCloud', cloudAvailable ? undefined : 'sourcePlatformUnavailable')}

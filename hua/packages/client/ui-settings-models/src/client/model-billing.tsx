@@ -54,8 +54,9 @@ function ChatBilling({ billing, t, block }: ChatProps & { block?: (reason: strin
       <button type="button" onClick={billing.openModels}>{t('changeSource')}</button>
     </div>
   }
-  return <div className={styles.chatBilling}>
-    <span>{failed ? reason : [t('sourceCloud'), cloud.summary, t('tokenBilling')].join(' · ')}</span>
+  return <div className={styles.chatBilling} data-dock={Boolean(block)}>
+    <span>{failed ? reason : [t('sourceCloud'), cloud.summary].join(' · ')}</span>
+    {!reason && <span>{t('tokenBilling')}</span>}
     {cloud.blocked && <button type="button" onClick={billing.openAccount}>{t('accountSettings')}</button>}
     <button type="button" onClick={billing.openModels}>{t('changeSource')}</button>
   </div>

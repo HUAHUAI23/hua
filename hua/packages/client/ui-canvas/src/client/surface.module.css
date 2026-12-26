@@ -2033,7 +2033,14 @@
   overflow-wrap: anywhere;
 }
 
-.billing button {
+.billing > span:first-child:not(:only-of-type) {
+  flex-basis: 100%;
+}
+
+.canvasDock .billing button {
+  padding: 0;
+  height: auto;
+  font: inherit;
   color: var(--ink);
   text-decoration: underline;
   text-underline-offset: 3px;
