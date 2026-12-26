@@ -775,7 +775,7 @@ describe('NodeRunOverlay stale badge, clearing, and one-click rerun actions', ()
     expect(screen.getByTestId('node-run-badge').textContent).toBe('')
   })
 
-  it('withdraws the stale downstream total on a Surface parameter update and reruns only after repricing', async () => {
+  it.each(['local', 'mirror'])('withdraws the downstream total on a %s Surface edit and requires a new click after repricing', async origin => {
     const canvasId = newCanvasId()
     const doc = new Y.Doc()
     const t1 = newGenTaskId()
@@ -794,6 +794,12 @@ describe('NodeRunOverlay stale badge, clearing, and one-click rerun actions', ()
     const { billing } = prices()
     const delta = Promise.withResolvers<string>()
     const applied = Promise.withResolvers<number>()
+    const saved = Promise.withResolvers<number>()
+    const updateNode = vi.fn<CanvasGenerationBridge['updateNode']>(() => saved.promise)
+    const quoteNode = vi.fn<NonNullable<CanvasGenerationBridge['quoteNode']>>(async (_canvasId, id) => ({
+      amount: 12 * (data(id).get('params')!.durationSeconds / 5),
+      expiresAt: Date.now() + 60_000,
+    }))
     const initialUpdate = Y.encodeStateAsUpdate(doc)
     const yjsWrites = vi.fn()
     doc.on('update', yjsWrites)
@@ -813,20 +819,20 @@ describe('NodeRunOverlay stale badge, clearing, and one-click rerun actions', ()
       key: 'seedance-2.0-mini' as ModelKey,
       kind: 'video',
       displayName: 'Seedance 2.0 Mini',
-      ui: { defaults: {}, fields: [] },
+      ui: {
+        defaults: { durationSeconds: 5 },
+        fields: [{ key: 'durationSeconds', label: 'Duration', kind: 'integer', section: 'basic', min: 5, max: 10, step: 5 }],
+      },
       hasConnection: true,
     }
     const generation: CanvasGenerationBridge = {
       models: async () => [videoModel],
       reconcileParams: async (_m, p) => p as Record<string, string>,
       validateParams: async () => ({ valid: true, missingKeys: [], invalidKeys: [] }),
-      updateNode: async () => 1,
+      updateNode,
       runNode,
       runDownstream,
-      quoteNode: async (_canvasId, id) => ({
-        amount: 12 * (data(id).get('params')!.durationSeconds / 5),
-        expiresAt: Date.now() + 60_000,
-      }),
+      quoteNode,
       cancelRun: async () => {},
       nodeRunStates: async () => [
         { nodeId: shot2.id, runId: 'run-prev', status: 'succeeded', stale: true, createdAt: 1000, updatedAt: 1000 },
@@ -892,6 +898,25 @@ describe('NodeRunOverlay stale badge, clearing, and one-click rerun actions', ()
     await waitFor(() => { expect(downstream.parentElement?.textContent).toContain('预计 24 额度') })
     expect(downstream).toHaveProperty('disabled', false)
 
+    if (origin === 'local') {
+      fireEvent.click(document.querySelector(`.react-flow__node[data-id="${shot3.id}"]`)!)
+      const duration = await screen.findByLabelText('durationSeconds')
+      quoteNode.mockClear()
+      fireEvent.change(duration, { target: { value: '10' } })
+      await waitFor(() => {
+        expect(updateNode).toHaveBeenCalledWith(canvasId, shot3.id, expect.objectContaining({
+          params: { durationSeconds: 10 },
+        }), expect.anything())
+      })
+      expect(downstream.parentElement?.textContent).not.toContain('预计 24 额度')
+      expect(downstream).toHaveProperty('disabled', true)
+      // The next quote cycle can price B, but C must wait for its save.
+      await waitFor(() => { expect(quoteNode.mock.calls.some(([, id]) => id === shot2.id)).toBe(true) })
+      expect(quoteNode.mock.calls.some(([, id]) => id === shot3.id)).toBe(false)
+      expect(downstream).toHaveProperty('disabled', true)
+      fireEvent.click(downstream)
+    }
+
     const vector = Y.encodeStateVector(doc)
     data(shot3.id).set('params', { durationSeconds: 10 })
     yjsWrites.mockClear()
@@ -905,7 +930,9 @@ describe('NodeRunOverlay stale badge, clearing, and one-click rerun actions', ()
     fireEvent.click(downstream)
     expect(runDownstream).not.toHaveBeenCalled()
 
+    await act(async () => { saved.resolve(2) })
     await waitFor(() => { expect(downstream.parentElement?.textContent).toContain('预计 36 额度') })
+    expect(runDownstream).not.toHaveBeenCalled()
     expect(downstream).toHaveProperty('disabled', false)
     fireEvent.click(downstream)
     await waitFor(() => { expect(runDownstream).toHaveBeenCalledExactlyOnceWith(canvasId, shot2.id) })

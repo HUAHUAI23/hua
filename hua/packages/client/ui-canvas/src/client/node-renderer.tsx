@@ -53,6 +53,7 @@ export interface CanvasNodeContextValue extends RunPricing {
   urlFor: (id: MediaObjectId, variant?: CanvasMediaVariant) => string
   t: CanvasTranslate
   getNode?: ((id: string) => CanvasNode | undefined) | undefined
+  listNodes?: (() => readonly CanvasNode[]) | undefined
   subscribeNode?: ((id: string, listener: () => void) => () => void) | undefined
   getRuntime?: ((id: NodeId) => CanvasNodeRuntimeState | undefined) | undefined
   subscribeRuntime?: ((id: NodeId, listener: () => void) => () => void) | undefined
@@ -368,7 +369,7 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
     const { mirror } = ctx
     const stops = [mirror.subscribeStructure(listener)]
     if (ctx.billing) {
-      const nodes = mirror.listNodes()
+      const nodes = ctx.listNodes?.() ?? mirror.listNodes()
       let members: readonly NodeId[] = []
       if (isSectionNode(node)) members = collectSectionRunIds(nodes, node.id)
       else if (isGroup) members = nodes.filter(item => item.frame.parentId === node.id).map(item => item.id)
@@ -381,12 +382,14 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
         for (const item of downstreamNodes(node.id, nodes, allEdges)) watched.add(item.id)
       }
       watched.delete(node.id)
-      for (const member of watched) stops.push(mirror.subscribeNode(member, listener))
+      for (const member of watched) {
+        stops.push(ctx.subscribeNode?.(member, listener) ?? mirror.subscribeNode(member, listener))
+      }
     }
     return () => { for (const stop of stops) stop() }
   }, [ctx, node, isGroup, continuationSourceId, watchDownstream, allEdges])
   const getPlanNodes = useCallback(
-    () => ctx?.mirror.listNodes() ?? EMPTY_NODES,
+    () => ctx?.listNodes?.() ?? ctx?.mirror.listNodes() ?? EMPTY_NODES,
     [ctx],
   )
   const allNodes = useSyncExternalStore(watchPlan, getPlanNodes, getPlanNodes)
