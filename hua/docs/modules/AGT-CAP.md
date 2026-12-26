@@ -151,6 +151,12 @@
 | `compose.watch` | 纯显示状态 | — | 项目合成状态推送，项目任务发现见 T1 |
 | `compose.save` | 缺工具 | `export_movie` | C6 · 复制合成结果到允许目录，返回相对路径，系统文件选择仍由本人完成 |
 | `generation.models` | 缺工具 | `list_models` | M1 · 生成设置中的可用模型 |
+| `huaExtensions.listSkills` | 纯显示状态 | — | #859 · 技能安装位置与启停状态，可调用技能由底座目录提供 |
+| `huaExtensions.installSkill` | 本人操作 | — | #859 · 用户授权安装本机第三方技能 |
+| `huaExtensions.changeSkill` | 本人操作 | — | #859 · 授予或撤回第三方技能访问权，涉及共享目录 |
+| `huaExtensions.installServer` | 本人操作 | — | #859 · 用户安装可信服务并填写密钥，MCP 调用沿用底座权限 |
+| `huaExtensions.changeServer` | 本人操作 | — | #859 · 启停服务时注册或撤回工具，删除时清理独占密钥 |
+| `mcpManager.watch` | 纯显示状态 | — | #859 · 底座 MCP 连接状态及错误 |
 | `connections.list` | 缺工具 | `list_connections` | M2 · 脱敏连接、模型、健康状态 |
 | `connections.vendors` | 缺工具 | `list_vendors` | M2 · 厂商及支持能力 |
 | `connections.customChatModels` | 纯显示状态 | — | 仅决定连接编辑器为哪些目录外模型显示“支持看图”复选框，保存见 `connections.upsert` |

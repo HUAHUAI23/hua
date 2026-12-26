@@ -3,12 +3,13 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import {
-  IconGaugeOutlineMedium, IconLayersOutlineMedium, IconListPenOutlineMedium,
+  IconPluginPinwheelOutlineMedium, IconGaugeOutlineMedium, IconLayersOutlineMedium, IconListPenOutlineMedium,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 
 function ModelsIcon() { return <IconLayersOutlineMedium size={16} /> }
 function UsageIcon() { return <IconGaugeOutlineMedium size={16} /> }
 function PromptsIcon() { return <IconListPenOutlineMedium size={16} /> }
+function ExtensionsIcon() { return <IconPluginPinwheelOutlineMedium size={16} /> }
 function NoDocumentAction() { return null }
 
 /** Navigation icon per settings section ID. */
@@ -16,6 +17,7 @@ const SECTION_ICONS = {
   'hua-models': ModelsIcon,
   'hua-usage': UsageIcon,
   'hua-prompts': PromptsIcon,
+  'hua-extensions': ExtensionsIcon,
 } as const
 
 /**
