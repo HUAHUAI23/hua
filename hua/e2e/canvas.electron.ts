@@ -115,8 +115,7 @@ test('手动运行生图节点后显示已入库的图片', async () => {
   await withApp(async ({ openCanvas, page, requests, home, resizeWindow }) => {
     await openCanvas()
     const card = await generateImage(page, '画一只猫')
-    await expect(card).toContainText(/Completed|已完成/)
-    await expect(page.locator('.react-flow__node a[download]')).toBeVisible()
+    await expect(page.locator('[data-node-toolbar] a[download]')).toBeVisible()
     const image = card.getByRole('img')
     await expect.poll(() => image.evaluate(element => (element as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
     await generatedThumbnail(image)
@@ -125,17 +124,13 @@ test('手动运行生图节点后显示已入库的图片', async () => {
     expect(bar && zoom && bar.y + bar.height <= zoom.y).toBe(true)
     await page.screenshot({ path: test.info().outputPath('result.png') })
     await resizeWindow(1024, 677)
-    const versions = page.getByTestId('node-version-gallery').getByRole('button', { name: /Output versions|输出版本/ })
-    await expect(versions).toHaveAttribute('aria-expanded', 'false')
-    for (const expanded of [false, true]) {
-      if (expanded) await versions.click()
-      await expect.poll(async () => {
-        const picture = await image.boundingBox()
-        const dock = await page.locator('[data-canvas-dock]').boundingBox()
-        const pane = await page.locator('[data-canvas-surface]').boundingBox()
-        return picture && dock && pane && picture.y >= pane.y && picture.y + picture.height < dock.y
-      }).toBe(true)
-    }
+    await expect(card.getByTestId('node-version-gallery')).toHaveCount(0)
+    await expect.poll(async () => {
+      const picture = await image.boundingBox()
+      const dock = await page.locator('[data-canvas-dock]').boundingBox()
+      const pane = await page.locator('[data-canvas-surface]').boundingBox()
+      return picture && dock && pane && picture.y >= pane.y && picture.y + picture.height < dock.y
+    }).toBe(true)
     expect(requests).toEqual([recording.request.body])
     const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
     try {
@@ -487,7 +482,8 @@ test('拖入 PNG、MP4 并下载原件，粘贴音频后可撤销', async () => 
     }
     await expect.poll(() => page.locator('.react-flow__node-local_upload video').evaluate(video => (video as HTMLVideoElement).videoWidth)).toBe(128)
     await expect.poll(() => page.locator('.react-flow__node-local_upload img').evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
-    await page.locator('a[download="scene.png"]').click()
+    await page.locator('.react-flow__node-local_upload').filter({ hasText: 'scene.png' }).locator('footer').click()
+    await page.locator('[data-node-toolbar] a[download="scene.png"]').click()
     await expect.poll(() => readFile(join(home, 'download.png'), 'base64').catch(() => ''), { timeout: 8000 }).toEqual(files[0]!.bytes)
     await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height * 0.74)
     await page.evaluate(() => {
@@ -917,13 +913,13 @@ test('手动新建音频节点，播放原件并随撤销重做恢复媒体引�
     await audio.evaluate(el => { (el as HTMLAudioElement).pause() })
     await expect(page.locator('.react-flow__node-local_upload')).toContainText('0:04')
     await expect(page.locator('.react-flow__node-local_upload.selected')).toHaveCount(1, { timeout: 5000 })
-    await expect(page.locator('.react-flow__node a[download]')).toBeVisible()
+    await expect(page.locator('[data-node-toolbar] a[download]')).toBeVisible()
     await page.screenshot({ path: test.info().outputPath('node-audio.png') })
     await page.locator('[data-node-toolbar]').getByRole('button', { name: /fullscreen|全屏查看/i }).click()
     await expect(page.locator('dialog audio')).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(page.locator('dialog audio')).toHaveCount(0)
-    await page.locator('.react-flow__node a[download]').click()
+    await page.locator('[data-node-toolbar] a[download]').click()
     await expect(async () => {
       expect(readFileSync(join(home, 'download.wav')).equals(buffer)).toBe(true)
     }).toPass({ timeout: 5000 })
@@ -1062,10 +1058,12 @@ test('生成工具条打开全屏与任务历史，切换版本恢复提示词�
     await toolbar.getByRole('button').first().click()
     await expect(history).toContainText(/No generated versions|暂无|还没有/)
     await history.locator('header button').click()
+    const node = page.locator('.react-flow__node-image_generation')
     for (const [index, text] of ['画一只猫', '画一只狗'].entries()) {
       await prompt.fill(text)
       await page.getByTestId('node-run-button').click()
-      await expect(page.getByTestId(/^version-item-/)).toHaveCount(index + 1)
+      if (index === 0) await expect(node.getByRole('img')).toBeVisible()
+      else await expect(node.getByTestId(/^version-select-/)).toHaveCount(index + 1)
     }
     await toolbar.getByRole('button', { name: /fullscreen|全屏查看/i }).click()
     const viewer = page.getByTestId('hua-media-viewer')
@@ -1274,7 +1272,7 @@ test('多选以批量操作替换编辑器，只运行生成节点', async () =>
     const actions = page.locator('[data-canvas-selection-bar]')
     await expect(actions).toHaveAttribute('data-selected-count', '2')
     await actions.getByRole('button', { name: /Run selected nodes|运行选中节点/ }).click()
-    await expect(page.locator('.react-flow__node-image_generation')).toContainText(/Completed|已完成/)
+    await expect(page.locator('.react-flow__node-image_generation').getByRole('img')).toBeVisible()
     expect(requests).toHaveLength(1)
   })
 })
@@ -1509,8 +1507,7 @@ test('托管分区支持进入与退出隔离视图、左上角面包屑与 Esc 
     await sectionToolbar.getByRole('button', { name: /Run section \(3\)|运行本组（3）/ }).click()
 
     for (const card of [leadAssetNode, sceneFrontNode, sceneSideNode]) {
-      await expect(card).toContainText(/Completed|已完成/)
-      const img = card.locator('img').first()
+      const img = card.getByRole('img').first()
       await expect.poll(() => img.evaluate(el => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
     }
 
