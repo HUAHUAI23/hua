@@ -11,7 +11,7 @@ import type { PlaybookRunEvent, Playbooks } from './contract.ts'
 import { PlaybookError, type PlaybookErrorCode } from './errors.ts'
 import { sameBasis } from './history.ts'
 import { locate } from './positions.ts'
-import { isActiveRunState, mapRunError, quoteStep, runIdempotencyKey, samePosition } from './step-request.ts'
+import { canonicalDigest, isActiveRunState, mapRunError, quoteStep, runIdempotencyKey, samePosition } from './step-request.ts'
 import {
   findActiveRun, findRunById, findRunByRequest, insertQueuedRun, recoveryIds, toRunView, updateRunState,
   type RunRuntimeMeta, type StoredScriptRun,
@@ -109,10 +109,14 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
     }
   }
 
+  function authorRequestHash(step: Step) {
+    return step.authorRequest === undefined ? null : canonicalDigest(step.authorRequest)
+  }
+
   function matchesRequest(prior: StoredScriptRun, step: Step, quoteId: QuoteId): boolean {
     if (prior.quoteId !== quoteId || !samePosition(prior.position, step)) return false
     if (!Number.isSafeInteger(step.expectedRevision) || step.expectedRevision < 1) return false
-    if (prior.expectedRevision !== step.expectedRevision) return false
+    if (prior.expectedRevision !== step.expectedRevision || prior.authorRequestHash !== authorRequestHash(step)) return false
     const knownStep = runMeta.get(prior.id)?.step ?? quotes.get(quoteId)?.step
     if (knownStep) return isDeepStrictEqual(knownStep, step)
     return true
@@ -313,6 +317,10 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       }
       return runView(authorizedRun(run.id).run, meta)
     }
+    if (!cancel && run.state === 'running' && run.autoOrigin && !outcome.diagnostics.length) {
+      adopt(run, chain.id, run.autoOrigin)
+      return runView(authorizedRun(run.id).run, meta)
+    }
     const awaiting = run.state === 'awaiting_checkpoint' && run.chainRunId === chain.id
       ? run : updateRun(run, 'awaiting_checkpoint', { chainRunId: chain.id, errorCode: null })
     return runView(awaiting, meta)
@@ -347,13 +355,17 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       updateRun(run, 'rejected')
       return catalog.read(run.scriptId, run.position)
     }
-    const origin = options.origin()
-    const { chainRunId } = run
-    commitReceipt(run, pending => {
+    adopt(run, run.chainRunId, options.origin())
+    return catalog.read(run.scriptId, run.position)
+  }
+
+  function adopt(run: StoredScriptRun, chainRunId: ChainRun['id'], origin: TaskInitiator) {
+    const { id: runId } = run
+    commitReceipt({ ...run, chainRunId }, pending => {
       let applyStarted = false
       try {
         // 同步通知可能改变访问权限或 CHN 看不到的间接依据。
-        checkCandidate(pending, edit.expectedRevision, true)
+        checkCandidate(pending, run.expectedRevision, true)
         applyStarted = true
         return options.playbookChains.apply(run.id, chainRunId, origin)
       } catch (cause) {
@@ -369,7 +381,6 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
         throw error
       }
     })
-    return catalog.read(run.scriptId, run.position)
   }
 
   function recover(event?: Pick<ChainSettledEvent, 'scope' | 'runId'>): void {
@@ -465,6 +476,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
       }
       if (!granted) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
 
+      const autoOrigin = quote.checkpoint === 'auto_if_ready' ? options.origin() : null
       const reservation = storage(() => database.transaction(db => {
         const work = script(db, step.scriptId)
         const prior = findRunByRequest(db, step.scriptId, requestId)
@@ -479,6 +491,7 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
         work.checkQuote(currentSlot, quote)
         const id = brandString<RunId>(uuidv7())
         const stored = insertQueuedRun(db, {
+          autoOrigin, authorRequestHash: authorRequestHash(step),
           id, scriptId: work.id, requestId, quote, expectedRevision: step.expectedRevision, now: Date.now(),
         })
         return { created: true as const, stored, scope: work.method.scope }

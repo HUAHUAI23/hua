@@ -52,7 +52,7 @@ it('rejects Seedance reference videos before approving the upstream generation',
 it('approves one group quote, runs the same DAG as the canvas and reports each member without resubmitting', async () => {
   const { ctx, id, agent, a, b, groupId, create, run, invoke, jobs, start } = await setup(0, true)
   expect(ctx.huaTools.get('flow_run', agent)).toMatchObject({ sideEffect: 'spend', kind: 'job' })
-  expect(ctx.huaTools.get('flow_status', agent)).toMatchObject({ sideEffect: 'read', kind: 'instant' })
+  expect(ctx.huaTools.get('check_task', agent)).toMatchObject({ sideEffect: 'read', kind: 'instant' })
   ctx.canvas.apply(id, [{ op: 'connect', edge: { kind: 'continuation', source: a, target: b } }], person)
   const approve = vi.fn(async () => 'allowed-once' as const)
   vi.spyOn(ctx.approval, 'request').mockImplementation(approve)
@@ -74,8 +74,8 @@ it('approves one group quote, runs the same DAG as the canvas and reports each m
   expect(result).toMatchObject({ value: { runId }, meta: { runId } })
   const { nodes } = ctx.flows.status(runId)
   expect(nodes).toMatchObject([{ nodeId: a, status: 'running' }, { nodeId: b, status: 'queued' }])
-  expect(await invoke({ runId }, 'flow_status')).toMatchObject({
-    isError: false, value: { runId, groupId, status: 'running', nodeCount: 2, nodes: nodes.map(({ nodeId, status }) => ({ nodeId, status })) },
+  expect(await invoke({ taskId: runId }, 'check_task')).toMatchObject({
+    isError: false, value: { taskId: runId, groupId, status: 'running', progress: { completed: 0, total: 2 }, nodes: nodes.map(({ nodeId, status }) => ({ nodeId, status })) },
   })
   // 夹具的已绑定任务没有 SQLite 记录，只剩等待上游的第二个成员占用 2.5 CNY。
   const decision = (amount: number) => ctx.huaPolicy.evaluate(agent.session, 'flow_run', {
@@ -89,7 +89,7 @@ it('approves one group quote, runs the same DAG as the canvas and reports each m
   assert.isDefined(task)
   ctx.emit('hua/task/settled', { ...task, status: 'failed', errorDetail: 'private-provider' })
   await expect(jobs[0]!.done).resolves.toMatchObject({ status: 'failed' })
-  const failed = await invoke({ runId }, 'flow_status')
+  const failed = await invoke({ taskId: runId }, 'check_task')
   expect(failed).toMatchObject({ value: { status: 'failed', nodes: [
     { nodeId: a, status: 'failed', genTaskId: task.id }, { nodeId: b, status: 'skipped', errorCode: 'HUA_FLOW_UPSTREAM_FAILED' },
   ] } })
@@ -100,6 +100,7 @@ it('approves one group quote, runs the same DAG as the canvas and reports each m
   expect(run).toHaveBeenCalledOnce()
   expect(approve).toHaveBeenCalledOnce()
   const ui = ctx.flows.run(id, { groupId }, person)
+  expect(await invoke({ taskId: ui.id }, 'cancel_task')).toMatchObject({ isError: true, error: { info: { code: 'HUA_TASK_NOT_FOUND' } } })
   expect(ctx.flows.status(ui.id).nodes.map(n => n.status)).toEqual(nodes.map(n => n.status))
   expect(create.mock.calls[1]![0].draft).toEqual(create.mock.calls[0]![0].draft)
 })
@@ -125,9 +126,17 @@ it('submits only the chosen node and restricts run reads to the bound canvas', a
   const runId = ctx.flows.nodeState(id, a)!.runId
   const other = await open('other')
   ctx.canvas.bindSession(ctx.canvas.create({ title: '另一个画布' }).id, other.session.id)
-  expect(await invoke({ runId }, 'flow_status', other)).toMatchObject({
-    isError: true, error: { info: { code: 'HUA_FLOW_RUN_NOT_FOUND' } },
+  const cancel = vi.spyOn(ctx.flows, 'cancel').mockResolvedValue()
+  for (const tool of ['check_task', 'cancel_task']) {
+    expect(await invoke({ taskId: runId }, tool, other)).toMatchObject({
+      isError: true, error: { info: { code: 'HUA_TASK_NOT_FOUND' } },
+    })
+  }
+  expect(cancel).not.toHaveBeenCalled()
+  expect(await invoke({ taskId: runId }, 'cancel_task')).toMatchObject({
+    isError: false, value: { kind: 'flow', taskId: runId, status: 'running' },
   })
+  expect(cancel).toHaveBeenCalledExactlyOnceWith(runId)
   expect(create).toHaveBeenCalledOnce()
 })
 
@@ -358,7 +367,7 @@ it.each(['spec', 'price version', 'unchanged'] as const)(
     } else {
       await vi.waitFor(() => { expect(ctx.flows.status(runId).status).toBe('failed') })
       expect(create).toHaveBeenCalledOnce()
-      expect(await invoke({ runId }, 'flow_status')).toMatchObject({
+      expect(await invoke({ taskId: runId }, 'check_task')).toMatchObject({
         isError: false,
         value: {
           status: 'failed',

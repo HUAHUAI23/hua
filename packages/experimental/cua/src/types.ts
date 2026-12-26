@@ -8,6 +8,8 @@ import type { ActionResult, AppsResult, CapabilitiesResult, HoverResult, SystemI
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
+    /** Window activity or a user request to stop computer use. */
+    'cua-activity': { kind: 'cua-activity'; form: 'notice'; summary: string }
     'cua-held-inputs': { kind: 'cua-held-inputs' } & Extract<ContextFormed, { form: 'notice' }>
     'cua-inputs-released': { kind: 'cua-inputs-released' } & Extract<ContextFormed, { form: 'notice' }>
   }

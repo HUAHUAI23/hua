@@ -5,9 +5,11 @@ import {
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import { createFakeDocuments } from '@hua/documents'
+import type { CanvasNode } from '@hua/contracts'
 import type { CanvasService } from '@hua/canvas'
 import * as kit from '@hua/agent-kit'
-import { newCanvasId, newMediaObjectId, newProjectId } from '@hua/ids'
+import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId, newProjectId, newSlotItemId } from '@hua/ids'
 import { MediaError, type MediaObject, type MediaStoreHost } from '@hua/media-store'
 import { AssetError, createFakeStoryAssets, StoryAssetsController, type AssetScope } from '@hua/story-assets'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -47,6 +49,7 @@ async function setup(scope: AssetScope = { kind: 'canvas', id: newCanvasId() }) 
     ref: vi.fn(), unref: vi.fn(), restore: vi.fn(), urlFor: vi.fn(), registerOwnerKind: vi.fn(), pathFor: vi.fn(),
     registerOwnerScope: vi.fn(), projectAccess: vi.fn(),
   })
+  ctx.provide('documents', createFakeDocuments())
   ctx.provide('canvas', canvas)
   ctx.provide('storyAssets', storyAssets)
   const registration = ctx.plugin(plugin)
@@ -67,13 +70,98 @@ describe('story asset tools', () => {
     const { ctx, canvas, scope: actualScope, registration, agent, invoke } = await setup(scope)
     expect(ctx.huaTools.get('asset_list', agent)).toMatchObject({ sideEffect: 'read', kind: 'instant' })
     expect(ctx.huaTools.get('asset_read', agent)).toMatchObject({ sideEffect: 'read', kind: 'instant' })
-    expect(ctx.huaTools.get('asset_upsert', agent)).toMatchObject({ sideEffect: 'draft', kind: 'instant' })
+    expect(ctx.huaTools.get('update_asset', agent)).toMatchObject({ sideEffect: 'draft', kind: 'instant' })
     expect(ctx.huaTools.get('asset_attach_image', agent)).toMatchObject({ sideEffect: 'draft', kind: 'instant' })
     await invoke('asset_list', {})
     expect(canvas.get).toHaveBeenCalledWith(canvas.canvasForSession(sessionId))
     expect(actualScope).toEqual(scope)
     await registration.dispose()
     expect(ctx.tools.get('asset_list', agent)).toBeUndefined()
+  })
+
+  it('separates create-only writes from partial updates and explicit image selection', async () => {
+    const { ctx, agent, storyAssets, scope, invoke } = await setup()
+    expect(ctx.huaTools.get('asset_upsert', agent)).toBeUndefined()
+    const input = { type: 'character', name: '林花', description: '蓝衣' }
+    expect(await invoke('create_asset', input)).toMatchObject({ isError: false })
+    expect(await invoke('create_asset', { ...input, description: '红衣' })).toMatchObject({ isError: true })
+    const [asset] = storyAssets.list(scope)
+    const ref = asset!.refKey
+    await invoke('update_asset', { ref, name: '林雪' })
+    expect(storyAssets.get(asset!.id)).toMatchObject({ name: '林雪', description: '蓝衣' })
+    const first = storyAssets.addImage(asset!.defaultVariantId, newMediaObjectId())
+    const next = storyAssets.addImage(asset!.defaultVariantId, newMediaObjectId())
+    expect(await invoke('adopt_asset_image', { ref: next.refKey })).toMatchObject({ isError: false })
+    expect(storyAssets.get(asset!.id).images.map(image => image.isPrimary)).toEqual([false, true])
+    expect(await invoke('remove_asset_image', { ref: first.refKey })).toMatchObject({ isError: false })
+    expect(storyAssets.get(asset!.id).images.map(image => image.id)).toEqual([next.id])
+    expect(await invoke('remove_asset_image', { ref })).toMatchObject({ isError: true })
+  })
+
+  it('invalidates deletion when a node consumes the selected output or character voice', async () => {
+    const { scope, canvas, invoke, storyAssets } = await setup()
+    const voiceMediaId = newMediaObjectId()
+    const asset = storyAssets.upsert(scope, { name: '林花', type: 'character', voiceMediaId }, { author: 'person' })
+    const image = storyAssets.addImage(asset.defaultVariantId, newMediaObjectId())
+    const taskId = newGenTaskId()
+    const source = newNodeId()
+    const consumer = newNodeId()
+    const audio = newNodeId()
+    const versions = [
+      { taskId, mediaIds: [newMediaObjectId(), image.mediaId] },
+      { taskId: newGenTaskId(), mediaIds: [newMediaObjectId()] },
+    ]
+    const preview = async (confirmation?: string) => {
+      const result = await invoke('delete_asset', { ref: asset.refKey, ...(confirmation && { confirmation }) })
+      expect(result.value).toMatchObject({ deleted: false })
+      return result.value as { confirmation: string; references: string[] }
+    }
+    const base = { createdBy: 'person', frame: { position: { x: 0, y: 0 } } } as const
+    const data = { prompt: '', params: {}, mediaView: { versions: [] } }
+    const slot = () => ({ id: newSlotItemId(), order: 0, required: true })
+    const nodes: CanvasNode[] = [
+      { ...base, id: source, data: { ...data, nodeType: 'image_generation', title: '原图', mediaSlots: {}, mediaView: { versions } } },
+      { ...base, id: consumer, data: { ...data, nodeType: 'image_generation', title: '下游',
+        mediaSlots: { inputImages: [{ ...slot(), source: { type: 'node_output', nodeId: source } }] } } },
+    ]
+    canvas.read.mockReturnValue({ id: scope.id, nodes, edges: [], seq: 1 })
+    const initial = await preview()
+    expect(initial.references).toEqual([expect.stringContaining(source)])
+    nodes[0] = { ...base, id: source, data: { ...data, nodeType: 'image_generation', title: '原图',
+      mediaSlots: {}, mediaView: { versions, selected: { taskId, index: 1 } } } }
+    const selected = await preview(initial.confirmation)
+    expect(selected.references).toEqual([expect.stringContaining(source), expect.stringContaining(consumer)])
+    nodes.push({ ...base, id: audio, data: { ...data, nodeType: 'video_generation', title: '对白',
+      mediaSlots: { referenceAudios: [{ ...slot(), source: { type: 'media_object', mediaObjectId: voiceMediaId } }] } } })
+    const voiced = await preview(selected.confirmation)
+    expect(voiced.references).toContainEqual(expect.stringContaining(audio))
+    expect(storyAssets.list(scope)).toHaveLength(1)
+  })
+
+  it('previews project shots and nodes again if references change before deletion', async () => {
+    const { ctx, scope, canvas, invoke, storyAssets } = await setup({ kind: 'project', id: newProjectId() })
+    const asset = storyAssets.upsert(scope, { name: '林花', type: 'character' }, { author: 'person' })
+    const ref = asset.refKey
+    ctx.documents.create(scope, {
+      kind: 'storyboard', title: '渡口', author: 'person',
+      content: '#shot 1 [sh_aaaa]\nduration: 4s\n---\n@林花 抬头',
+    })
+    const id = newCanvasId()
+    canvas.list.mockReturnValue([{ ...canvas.get(id), id }])
+    canvas.read.mockReturnValue({ id, nodes: [], edges: [], seq: 0 })
+    const preview = await invoke('delete_asset', { ref })
+    expect(preview.value).toMatchObject({ deleted: false, references: [expect.stringContaining('第1镜')] })
+    const nodeId = newNodeId()
+    canvas.read.mockReturnValue({ id, seq: 1, edges: [], nodes: [{
+      id: nodeId, createdBy: 'person', frame: { position: { x: 0, y: 0 } },
+      data: { nodeType: 'text', title: '对白', text: '@' + ref },
+    }] })
+    const confirm = (value: unknown) => invoke('delete_asset', { ref, confirmation: (value as { confirmation: string }).confirmation })
+    const changed = await confirm(preview.value)
+    expect(changed.value).toMatchObject({ deleted: false, references: [expect.any(String), expect.stringContaining(nodeId)] })
+    expect(storyAssets.list(scope)).toHaveLength(1)
+    expect((await confirm(changed.value)).value).toMatchObject({ deleted: true })
+    expect(storyAssets.list(scope)).toEqual([])
   })
 
   it('lists assets and reads a matching detail using the service reference index', async () => {
@@ -126,7 +214,7 @@ describe('story asset tools', () => {
     const uiSeed = remote.upsert(scope, seed)
     const toolSeed = storyAssets.upsert(scope, seed, { author: 'person' })
     const uiResult = remote.upsert(scope, { ...input, id: uiSeed.id })
-    const write = await invoke('asset_upsert', { ...input, ref: toolSeed.refKey })
+    const write = await invoke('update_asset', { name: input.name, description: input.description, ref: toolSeed.refKey })
     expect(write.value).toMatchObject({ ref: uiResult.refKey, name: uiResult.name, type: uiResult.type })
     expect(write.meta).toEqual({
       schema: 'hua.asset.changed.v1', version: 1, action: 'upsert',
@@ -164,7 +252,7 @@ describe('story asset tools', () => {
 
   it.each([
     ['asset_read', { ref: 'missing_asset' }],
-    ['asset_upsert', { ref: 'missing_asset', type: 'prop', name: '钥匙' }],
+    ['update_asset', { ref: 'missing_asset', name: '钥匙' }],
     ['asset_attach_image', { ref: 'missing_asset', mediaId: newMediaObjectId() }],
   ])('returns corrective guidance for stale %s references', async (name, args) => {
     const { invoke } = await setup()
@@ -183,11 +271,11 @@ describe('story asset tools', () => {
     const before = storyAssets.get(item.id)
     const [state] = before.variants
     if (!state) throw new Error('Missing default state')
-    const update = { type: 'character', name: '新名字' }
+    const update = { name: '新名字' }
     for (const [tool, args, code] of [
-      ['asset_upsert', { ...update, ref: '' }, 'HUA_ASSET_REF_NOT_FOUND'],
-      ['asset_upsert', { ...update, ref: state.refKey }, 'HUA_ASSET_REF_INVALID'],
-      ['asset_upsert', { ...update, ref: image.refKey }, 'HUA_ASSET_REF_INVALID'],
+      ['update_asset', { ...update, ref: '' }, 'HUA_ASSET_REF_NOT_FOUND'],
+      ['update_asset', { ...update, ref: state.refKey }, 'HUA_ASSET_REF_INVALID'],
+      ['update_asset', { ...update, ref: image.refKey }, 'HUA_ASSET_REF_INVALID'],
       ['asset_attach_image', { ref: image.refKey, mediaId: newMediaObjectId(), isPrimary: true }, 'HUA_ASSET_REF_INVALID'],
     ] as const) {
       const result = await invoke(tool, args)

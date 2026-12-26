@@ -19,7 +19,9 @@ const context = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('follows_delivery'), stageId }),
   z.strictObject({ kind: z.literal('continuity'), count: z.int() }),
 ])
+const moduleKeys = z.array(z.string()).optional()
 const step = z.strictObject({
+  modules: moduleKeys, mayActivate: moduleKeys, checkpoint: z.enum(['required', 'auto_if_ready']).optional(),
   id: stepId, title: z.string(), instruction: z.string(), scope: z.enum(['series', 'episode']), context: z.array(context),
 })
 const episodic = z.strictObject({
@@ -27,7 +29,13 @@ const episodic = z.strictObject({
 })
 const definition = z.strictObject({
   name: z.string(), language: z.enum(['zh-Hans', 'en']), formatVersion: z.int(), delivery: stepRef,
-  stages: z.array(z.strictObject({ id: stageId, title: z.string(), steps: z.array(step), episodic: episodic.optional() })),
+  modules: z.array(z.strictObject({
+    key: z.string(), name: z.string(), body: z.string(), activateWhen: z.array(z.string()), isEnabled: z.boolean(), version: z.int(),
+  })).optional(),
+  stages: z.array(z.strictObject({
+    id: stageId, title: z.string(), steps: z.array(step), episodic: episodic.optional(),
+    instruction: z.string().optional(), openingMessage: z.string().optional(), deliverable: z.string().optional(),
+  })),
 })
 
 /**

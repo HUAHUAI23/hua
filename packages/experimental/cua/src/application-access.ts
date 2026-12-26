@@ -287,12 +287,12 @@ export class ApplicationAccess {
    * @param client Helper owning the application handle.
    * @param handle Selected application.
    * @param signal Calling tool lifetime.
-   * @param dispatch One native operation, with revocation cancellation.
+   * @param dispatch One native operation with revocation cancellation and the authorized application label.
    * @param prepare Optional interactive preparation outside the application lock. Dispatch rechecks access after it settles.
    * @returns The native result, with no implicit retry after consent or cancellation.
    */
   async run<T>(client: NativeClient, handle: CuaAppHandle, signal: AbortSignal,
-    dispatch: (signal: AbortSignal) => Promise<T>, prepare?: (signal: AbortSignal) => Promise<void>): Promise<T> {
+    dispatch: (signal: AbortSignal, name: string) => Promise<T>, prepare?: (signal: AbortSignal) => Promise<void>): Promise<T> {
     const { agent, selected, lifetime, requireAccess } = this.authorizedHandle(client, handle, signal)
     if (prepare) {
       await requireAccess()
@@ -301,7 +301,7 @@ export class ApplicationAccess {
     }
     return this.options.store.withApplication(selected.identity.id, lifetime, async () => {
       await requireAccess()
-      return this.withOperation(agent, client, selected.identity, lifetime, dispatch)
+      return this.withOperation(agent, client, selected.identity, lifetime, authorized => dispatch(authorized, selected.identity.name))
     })
   }
 

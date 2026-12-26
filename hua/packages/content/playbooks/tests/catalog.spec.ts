@@ -7,11 +7,12 @@ import { newCanvasId, uuidv7 } from '@hua/ids'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as playbooks from '@hua/playbooks'
 
-function setup() {
+function setup(legacy = false) {
   const { database, cleanup } = openTestDatabase()
   onTestFinished(cleanup)
   database.registerMigrations('documents', DOCUMENT_MIGRATIONS)
-  database.registerMigrations('playbooks', playbooks.PLAYBOOK_MIGRATIONS)
+  const migrations = playbooks.PLAYBOOK_MIGRATIONS
+  const unregister = database.registerMigrations('playbooks', legacy ? migrations.slice(0, 3) : migrations)
   for (const table of ['documents', 'document_versions']) {
     database.registerBackupTable({ table, entityType: table === 'documents' ? 'document' : 'document_version' })
   }
@@ -40,7 +41,7 @@ function setup() {
       id: stepId, title: '剧本', instruction: '按原文写全剧', scope: 'series', context: [{ kind: 'source' }],
     }] }],
   }
-  return { database, ctx, scope, other, changed, checkpoint, onCheckpoint, service, definition }
+  return { database, ctx, scope, other, changed, checkpoint, onCheckpoint, service, definition, unregister }
 }
 
 describe('持久化方法与作品目录', () => {
@@ -238,4 +239,43 @@ it('列表与焦点切换复用依据，DOC 变更和历史墓碑在作品修订
   expect(service.read(id, step).changes).toContainEqual(expect.objectContaining({ ...first, currentVersion: 2 }))
   database.transaction(db => db.run('UPDATE document_versions SET deleted_at=1 WHERE document_id=? AND version=1', [first.documentId]))
   expect(service.read(id, step).changes).toContainEqual(expect.objectContaining({ ...first, currentVersion: null }))
+})
+
+it('方法 2 保存阶段、模块与确认方式，拒绝缺失、重复和跨组重复的模块键', () => {
+  const { service, scope, definition } = setup()
+  const old = service.publish(scope, definition)
+  const stage = definition.stages[0]!
+  const module = { key: 'M01', name: '节奏', body: '动静相间', activateWhen: ['长段落'], isEnabled: true, version: 2 }
+  const step = { ...stage.steps[0]!, checkpoint: 'auto_if_ready' as const, mayActivate: ['M01'] }
+  const updated = {
+    ...definition, formatVersion: 2, modules: [module],
+    stages: [{ ...stage, instruction: '先写场景', openingMessage: '欢迎', deliverable: '正文', steps: [step] }],
+  }
+  const saved = service.publish(scope, updated)
+  expect(service.method(saved.id)).toMatchObject(updated)
+  expect(service.method(old.id)).toEqual(old)
+  for (const patch of [
+    { formatVersion: 1 }, { formatVersion: 3 }, { modules: [] }, { modules: [module, module] },
+    { modules: [{ ...module, version: 0 }] }, { modules: [{ ...module, activateWhen: [' '] }] },
+    { stages: [{ ...stage, steps: [{ ...step, modules: ['M01'] }] }] },
+    { stages: [{ ...stage, steps: [step, { ...step, id: brandString<playbooks.StepId>('later') }] }] },
+  ]) {
+    expect(() => service.publish(scope, { ...updated, ...patch })).toThrow(expect.objectContaining({ code: 'HUA_PLY_INVALID_METHOD' }))
+  }
+})
+
+it('从迁移 3 升级后沿用旧方法快照与作品位置，重复登记不改旧指纹', () => {
+  const { database, ctx, scope, service, definition, unregister } = setup(true)
+  const method = service.publish(scope, definition)
+  const source = ctx.documents.create(scope, { kind: 'text', title: '原文', content: '星夜', author: 'person' })
+  const work = service.create(scope, {
+    methodId: method.id, title: '夜', source: { documentId: source.id, version: 1 }, episodes: [{ episode: 1, title: '初遇' }],
+  })
+  const stored = () => database.read(db => db.get('SELECT fingerprint, definition_json FROM script_methods WHERE id=?', [method.id]))
+  const before = stored()
+  unregister()
+  database.registerMigrations('playbooks', playbooks.PLAYBOOK_MIGRATIONS)()
+  database.registerMigrations('playbooks', playbooks.PLAYBOOK_MIGRATIONS)
+  expect(stored()).toEqual(before)
+  expect(service.read(work.id)).toMatchObject({ method, focus: work.focus, actions: ['estimate'] })
 })

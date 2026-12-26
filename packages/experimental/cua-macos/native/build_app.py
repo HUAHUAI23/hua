@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 
 DEV_BUNDLE_SUFFIX = ".dev"
-DEV_DISPLAY_NAME = "DSH Computer Use Dev"
+DEV_DISPLAY_NAME = "Hua Computer Use Dev"
 
 
 def bundle_digest(application):
@@ -56,7 +56,7 @@ def select(output, temporary, key, name):
     receipt = Path(temporary) / "current.json"
     receipt.write_text(json.dumps({"bundle": key}) + "\n")
     os.replace(receipt, output / "current.json")
-    return output / key / name / "Contents/MacOS/dsh-cua-native"
+    return output / key / name / "Contents/MacOS/hua-cua-native"
 
 
 def publish(binary, output, identity, plist, variant="release", keychain=None):
@@ -67,16 +67,16 @@ def publish(binary, output, identity, plist, variant="release", keychain=None):
     """
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".prepare-", dir=output) as temporary:
-        name = f"{DEV_DISPLAY_NAME}.app" if variant == "dev" else "DSH Computer Use.app"
+        name = f"{DEV_DISPLAY_NAME}.app" if variant == "dev" else "Hua Computer Use.app"
         staged = Path(temporary) / name
-        executable = staged / "Contents/MacOS/dsh-cua-native"
+        executable = staged / "Contents/MacOS/hua-cua-native"
         executable.parent.mkdir(parents=True)
         shutil.copy2(binary, executable)
         (staged / "Contents/Info.plist").write_bytes(application_info(plist, variant))
         shutil.copystat(plist, staged / "Contents/Info.plist")
         resources = staged / "Contents/Resources"
         resources.mkdir()
-        for filename in ["DSHComputerUse.icns", "LICENSE.computer-use-icon", "LICENSE.cua-driver"]:
+        for filename in ["HuaComputerUse.icns", "LICENSE.computer-use-icon", "LICENSE.cua-driver"]:
             shutil.copy2(plist.with_name(filename), resources / filename)
         index = None
         # Names can resolve to a renewed certificate; only fingerprints identify a stable signing key.
@@ -130,10 +130,15 @@ def main():
     architecture = "x64" if args.arch == "x86_64" else "arm64"
     scratch = args.scratch_path or root / ".build" / f"runtime-{architecture}"
     output = args.output_directory or root / "bin" / f"darwin-{architecture}"
+    # Absolute build paths and object timestamps in debug symbols would change the ad-hoc identity.
+    flags = []
+    if args.variant == "release" and args.identity == "-":
+        flags = ["-Xswiftc", "-gnone", "-Xswiftc", "-file-prefix-map", "-Xswiftc", f"{root}=.",
+                 "-Xlinker", "-S"]
     subprocess.run(["/usr/bin/xcrun", "swift", "build", "--package-path", str(root),
                     "--scratch-path", str(scratch), "--configuration", "release",
-                    "--product", "dsh-cua-native", "--arch", args.arch], check=True)
-    executable = publish(scratch / "release/dsh-cua-native", output, args.identity, root / "Info.plist", args.variant, args.keychain)
+                    "--product", "hua-cua-native", "--arch", args.arch, *flags], check=True)
+    executable = publish(scratch / "release/hua-cua-native", output, args.identity, root / "Info.plist", args.variant, args.keychain)
     print(executable)
 
 

@@ -31,7 +31,7 @@ it('按能力注册九个创作工具和十四个提示词工具，拒绝混入�
     'compile_shots', 'extract_assets', 'review_shots', 'revise_script', 'revise_storyboard',
     'set_style', 'watch_video', 'write_script', 'write_storyboard',
   ]
-  expect(tools.map(t => t.name).sort()).toEqual([...creation, ...promptReads, ...promptDrafts].sort())
+  expect(tools.map(t => t.name).sort()).toEqual(['cancel_task', 'check_task', ...creation, ...promptReads, ...promptDrafts].sort())
   for (const name of promptReads) {
     expect(ctx.huaTools.get(name, agent)).toMatchObject({ kind: 'instant', sideEffect: 'read' })
   }
@@ -148,9 +148,9 @@ it('看片结果直接用于逐镜审阅，只返回报告', async () => {
   expect(review.value).not.toHaveProperty('receipt')
 })
 
-it('停止工具时取消尚未结束的任务，迟到结果不写入文档', async () => {
+async function pendingScript() {
   const started = Promise.withResolvers<undefined>()
-  const { ctx, openAgent, documents } = await createChainToolHost({
+  const { ctx, openAgent, documents, invoke } = await createChainToolHost({
     executors: {
       screenplay: async (_, { signal }) => {
         started.resolve(undefined)
@@ -165,12 +165,43 @@ it('停止工具时取消尚未结束的任务，迟到结果不写入文档', a
   const canvas = ctx.canvas.create({ title: '停止' })
   ctx.canvas.bindSession(canvas.id, agent.session.id)
   const scope = { kind: 'canvas', id: canvas.id } as const
+  return { agent, ctx, scope, openAgent, invoke, started: started.promise, documents }
+}
+
+it('统一任务工具只允许当前作用域查询和取消链运行', async () => {
+  const { agent, ctx, scope, openAgent, invoke, started, documents } = await pendingScript()
+  const other = await openAgent('other')
+  ctx.canvas.bindSession(ctx.canvas.create({ title: '别处' }).id, other.session.id)
+  const { id: taskId } = ctx.chains.run({
+    scope, chain: 'screenplay', locale: 'zh-Hans', idempotencyKey: 'pending',
+    intent: { instruction: scriptArgs.instruction, target: { kind: 'create', title: scriptArgs.title } },
+  }, agent, agent.session.id)
+  await started
+  const args = { taskId }
+  for (const name of ['check_task', 'cancel_task']) {
+    expect(await invoke(other, name, args)).toMatchObject({
+      isError: true, error: { info: { code: 'HUA_TASK_NOT_FOUND' } },
+    })
+  }
+  expect(await invoke(agent, 'check_task', args)).toMatchObject({
+    value: { taskId, status: 'running', cost: { unknownSpend: true } },
+  })
+  expect(await invoke(agent, 'cancel_task', args)).toMatchObject({
+    value: { taskId, status: 'cancelled', cost: { unknownSpend: false } },
+    meta: { schema: 'hua.task.v1', taskId, status: 'cancelled' },
+  })
+  expect(ctx.chains.outcome(taskId)?.status).toBe('cancelled')
+  expect(documents.list(scope)).toHaveLength(0)
+})
+
+it('停止工具时取消尚未结束的任务，迟到结果不写入文档', async () => {
+  const { agent, ctx, scope, started, documents } = await pendingScript()
   const controller = new AbortController()
   const cancel = vi.spyOn(ctx.chains, 'cancel')
   const pending = executeModelToolFixture(ctx, {
     agent, name: 'write_script', arguments: scriptArgs, callId: ToolCallId('cancel'), signal: controller.signal,
   })
-  await started.promise
+  await started
   controller.abort()
   await pending.catch((error: unknown) => {
     if (error !== controller.signal.reason) throw error

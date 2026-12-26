@@ -44,6 +44,29 @@ it('persists provider calls idempotently and summarizes a session over a time ra
   ])
 })
 
+it('按会话和生成任务合计参考费用，保留部分入账与零元回执的区别', async () => {
+  const fixture = openTestDatabase()
+  const ctx = new Context()
+  onTestFinished(async () => { await ctx.fiber.dispose(); fixture.cleanup() })
+  ctx.provide('huaDb', fixture.database)
+  await ctx.plugin(plugin)
+  const sessionId = SessionId('owner')
+  const first = newGenTaskId()
+  const second = newGenTaskId()
+  const charge = {
+    operation: 'poll', source: 'cloud', modelKey: 'video', metric: 'call', quantity: 1,
+    currency: 'CNY', costRef: 3, sessionId, latencyMs: 10, outcome: 'succeeded',
+  } as const
+  plugin.recordUsage(ctx, { ...charge, callRef: 'first', taskId: first })
+  expect(ctx.huaUsage.generationCharges(SessionId('other'), [first])).toEqual({ unknownSpend: true })
+  expect(ctx.huaUsage.generationCharges(sessionId, [first, second])).toEqual({ amount: 3, currency: 'CNY', unknownSpend: true })
+  plugin.recordUsage(ctx, { ...charge, callRef: 'second', taskId: second, costRef: 0 })
+  expect(ctx.huaUsage.generationCharges(sessionId, [second])).toEqual({ amount: 0, currency: 'CNY', unknownSpend: false })
+  expect(ctx.huaUsage.generationCharges(sessionId, [first, second, first])).toEqual({ amount: 3, currency: 'CNY', unknownSpend: false })
+  plugin.recordUsage(ctx, { ...charge, callRef: 'retry', taskId: second, currency: 'USD' })
+  expect(ctx.huaUsage.generationCharges(sessionId, [first, second])).toEqual({ unknownSpend: true })
+})
+
 it('counts cached tokens once per settled LLM attempt and includes failed attempts before a retry', async () => {
   const fixture = openTestDatabase()
   const ctx = new Context()

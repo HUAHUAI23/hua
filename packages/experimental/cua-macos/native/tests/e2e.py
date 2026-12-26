@@ -1,6 +1,6 @@
 """Opt-in macOS integration against a disposable two-window AppKit application.
 
-Build dsh-cua-native first, then run this file with Python 3. macOS Accessibility
+Build hua-cua-native first, then run this file with Python 3. macOS Accessibility
 and Screen Recording permission must already be granted to the responsible host.
 The fixture records its own received actions; native dispatch success is not the
 assertion. --artifacts saves fixture-only screenshots and a private transcript.

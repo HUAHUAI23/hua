@@ -19,7 +19,7 @@ async function fixture(status: 'running' | 'idle') {
   })
   migrate(env.database)
   const agent = {
-    status, session: { readEvents: vi.fn(async () => []) },
+    ctx, status, session: { readEvents: vi.fn(async () => []) },
     followup: vi.fn<(message: UserMessage) => void>(),
     inject: vi.fn<(message: UserMessage) => void>(),
   }
@@ -74,6 +74,21 @@ it.each(['idle', 'running'] as const)('combines same-session receipts for a %s a
   expect(body).toContain(mediaId)
   for (const { taskId } of notices) expect(body).not.toContain(taskId)
   expect(body).not.toContain('statusVersion')
+})
+
+it('delivers tool results with their own receipt and keeps unclaimed notices generic', async () => {
+  const { agent, publish, states } = await fixture('idle')
+  const result = { ref: 'char_lin', imageRef: 'img_abc', status: 'succeeded' }
+  agent.ctx.on('hua/task/describe-result', task => task.status === 'succeeded'
+    ? { summary: '林花已关联 img_abc', result } : undefined)
+  const success = publish('succeeded')
+  const unknown = publish('unknown')
+  await vi.waitFor(() => { expect(states()).toEqual(['delivered', 'delivered']) })
+  const message = agent.followup.mock.calls[0]![0]
+  if (message.source.kind !== 'hua-task-notice') throw new Error('Missing task notice source')
+  expect(message.source.notices).toEqual(expect.arrayContaining([{ ...success, result }, unknown]))
+  expect(JSON.stringify(message.content)).toContain('林花已关联 img_abc')
+  expect(JSON.stringify(message.content)).toContain('未决')
 })
 
 it.each(['false', 'throw'])('keeps an unconfirmed flush (%s) unknown', async outcome => {

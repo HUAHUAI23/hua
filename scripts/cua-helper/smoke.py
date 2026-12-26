@@ -48,10 +48,38 @@ def wait_for_exit(pid, seconds):
     return False
 
 
+def check_status(stream, key, pid, application):
+    """Only query preflight state. Both granted and denied permissions are valid."""
+    hello = {"type": "hello", "protocol": 1, "runtimeKey": key, "config": {
+        "maxRequestBytes": 1048576, "maxResponseBytes": 33554432, "axTimeoutMs": 3000,
+        "textEventIntervalMs": 0.25, "maxClickHoldMs": 5000, "screenshotTimeoutMs": 5000,
+        "timeoutMs": 30000, "graceMs": 5000, "recentActivityWindowMs": "off",
+    }}
+    stream.write((json.dumps(hello) + "\n").encode())
+    admitted = json.loads(stream.readline())
+    assert admitted["type"] == "ready" and admitted["pid"] == pid, admitted
+    for method in ["getCapabilities", "permissionStatus"]:
+        stream.write((json.dumps({"id": method, "method": method, "params": {}}) + "\n").encode())
+        response = json.loads(stream.readline())
+        assert response["id"] == method and "result" in response, response
+        result = response["result"]
+        if method == "getCapabilities":
+            assert isinstance(result["permissions"]["accessibility"], bool)
+            assert isinstance(result["permissions"]["screenRecording"], bool)
+        else:
+            assert result["platform"] == "darwin"
+            assert result["launchApplication"]["name"] == application.name
+            assert Path(result["launchApplication"]["path"]).resolve() == application.resolve()
+            assert isinstance(result["accessibility"], bool) and isinstance(result["screenRecording"], bool)
+
+
 def main():
     executable = Path(sys.argv[1]).resolve(strict=True)
     key = hashlib.sha256(executable.read_bytes()).hexdigest()
     pid = None
+    application = executable.parents[2]
+    if any(parent.suffix.lower() == ".app" for parent in application.parents):
+        application = Path.home() / "Library/Application Support/Hua/Computer Use" / key / application.name
     with tempfile.TemporaryDirectory(prefix="cua-smoke-", dir="/tmp") as directory:
         os.chmod(directory, 0o700)
         try:
@@ -64,24 +92,7 @@ def main():
                 connection.settimeout(20)
                 connection.connect(f"{directory}/{key}.sock")
                 stream = connection.makefile("rwb", buffering=0)
-                hello = {"type": "hello", "protocol": 1, "runtimeKey": key, "config": {
-                    "maxRequestBytes": 1048576, "maxResponseBytes": 33554432, "axTimeoutMs": 3000,
-                    "textEventIntervalMs": 0.25, "maxClickHoldMs": 5000, "screenshotTimeoutMs": 5000,
-                    "timeoutMs": 30000, "graceMs": 5000,
-                }}
-                stream.write((json.dumps(hello) + "\n").encode())
-                admitted = json.loads(stream.readline())
-                assert admitted["type"] == "ready" and admitted["pid"] == pid, admitted
-                for method in ["getCapabilities", "permissionStatus"]:
-                    stream.write((json.dumps({"id": method, "method": method, "params": {}}) + "\n").encode())
-                    response = json.loads(stream.readline())
-                    assert response["id"] == method and "result" in response, response
-                    result = response["result"]
-                    if method == "getCapabilities":
-                        assert result["platform"] == "macos", result
-                    else:
-                        assert result["launchApplication"]["name"] == executable.parents[2].name, result.get("launchApplication", {}).get("name")
-                        assert isinstance(result["accessibility"], bool) and isinstance(result["screenRecording"], bool)
+                check_status(stream, key, pid, application)
                 connection.shutdown(socket.SHUT_WR)
                 assert stream.read() == b"", "helper did not acknowledge connection cleanup"
                 stream.close()
@@ -99,8 +110,9 @@ def main():
                         break
                 else:
                     raise RuntimeError("failed helper did not exit during cleanup")
-            run_checked(["/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister",
-                         "-u", str(executable.parents[2])], 10)
+            if application.exists():
+                run_checked(["/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister",
+                             "-u", str(application)], 10)
 
 
 if __name__ == "__main__":

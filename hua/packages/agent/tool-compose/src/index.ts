@@ -56,11 +56,13 @@ function binding(ctx: Context, exec: ToolExecution) {
   return { sessionId: session.id, canvasId, projectId }
 }
 
-function taskForSession(ctx: Context, args: { taskId: string }, exec: ToolExecution) {
-  if (Object.keys(args).some(key => key !== 'taskId')) throw new ToolArgsError(['仅支持任务 ID。'])
-  const parsed = ComposeTaskIdSchema.safeParse(args.taskId)
-  if (!parsed.success) throw new ToolArgsError(['请传入合成任务 ID。'])
-  const { projectId, sessionId } = binding(ctx, exec)
+function taskForSession(ctx: Context, id: string, exec: ToolExecution) {
+  const parsed = ComposeTaskIdSchema.safeParse(id)
+  if (!parsed.success) return
+  const sessionId = exec.agent?.session.id
+  const canvasId = sessionId && ctx.canvas.canvasForSession(sessionId)
+  const projectId = canvasId && ctx.canvas.get(canvasId).projectId
+  if (!projectId) return
   try {
     const { initiator } = ctx.localTasks.get(projectId, parsed.data)
     if (initiator.author === 'agent' && initiator.sessionId === sessionId) {
@@ -69,7 +71,6 @@ function taskForSession(ctx: Context, args: { taskId: string }, exec: ToolExecut
   } catch (error) {
     if (!(error instanceof LocalTaskError && error.code === 'HUA_TASK_NOT_FOUND')) throw error
   }
-  throw new HarnessError('找不到当前会话发起的合成任务。', 'HUA_COMPOSE_NOT_FOUND')
 }
 
 function failure(code: string, stage: string, itemIndex?: number) {
@@ -170,45 +171,24 @@ function registerComposeTools(ctx: Context): void {
         jobId = ctx.localTasks.attachJob(projectId, task.taskId, sessionId)
       } catch (error) {
         const code = error instanceof LocalTaskError ? error.code : 'HUA_COMPOSE_JOB_BIND_FAILED'
-        throw new HarnessError(`合成任务 ${task.taskId} 已创建，但未关联后台作业。请用 compose_status 查询，切勿重新提交。`, code)
+        throw new HarnessError(`合成任务 ${task.taskId} 已创建，但未关联后台作业。请用 check_task 查询，切勿重新提交。`, code)
       }
       exec.concludeTurn()
       return { ...result(task), jobId, shotCount: list.clips.length, outputSize: list.output.size }
     },
   }))
 
-  ctx.huaTools.register(defineHuaTool({
-    name: 'compose_status',
-    description: '查询当前 Agent 会话发起的本地成片任务阶段、进度和结果媒体 ID。只读免费。',
-    parameters: { taskId: requiredString },
-    hua: { sideEffect: 'read', kind: 'instant', requires: ['compose-task'] },
-    output: {
-      schema: { type: 'object', additionalProperties: false, properties: snapshot },
-      render: (_, v) => huaToolText(`${v.taskId} [${v.status}] ${v.stage} ${v.completed}/${v.total}，${v.durationMs} ms。${v.summary}`),
-      presentationMeta: (_, value) => presentation('hua.compose.status.v1', value),
-    },
-    execute(args, exec) {
-      const { projectId, taskId } = taskForSession(ctx, args, exec)
-      return Promise.resolve(result(ctx.compose.get(projectId, taskId)))
-    },
-  }))
-
-  ctx.huaTools.register(defineHuaTool({
-    name: 'compose_cancel',
-    description: '请求取消当前 Agent 会话发起的本地成片任务。已结束任务保持原状态。',
-    parameters: { taskId: requiredString },
-    hua: { sideEffect: 'draft', kind: 'instant', requires: ['compose-task'] },
-    output: {
-      schema: { type: 'object', additionalProperties: false, properties: snapshot },
-      render: (_, v) => huaToolText(`${v.taskId} [${v.status}] ${v.summary}`),
-      presentationMeta: (_, value) => presentation('hua.compose.cancel.v1', value),
-    },
-    async execute(args, exec) {
-      const { projectId, taskId } = taskForSession(ctx, args, exec)
-      const task = await ctx.compose.cancel(projectId, taskId)
-      const value = result(task)
-      if (task.status === 'running' || task.status === 'queued') value.summary = '已请求取消合成，请稍后查询状态。'
-      return value
-    },
-  }))
+  ctx.huaTools.registerTask('compose', async (id, exec, cancel) => {
+    const owned = taskForSession(ctx, id, exec)
+    if (!owned) return
+    const { projectId, taskId } = owned
+    const task = cancel ? await ctx.compose.cancel(projectId, taskId) : ctx.compose.get(projectId, taskId)
+    const value = result(task)
+    if (cancel && (task.status === 'running' || task.status === 'queued')) value.summary = '已请求取消合成，请稍后查询状态。'
+    return {
+      ...value, kind: 'compose', progress: { ...task.progress }, cost: { amount: 0, unknownSpend: false },
+      resultIds: task.outputMediaId ? [task.outputMediaId] : [],
+      ...(task.error && { errorCode: task.error.code }),
+    }
+  })
 }

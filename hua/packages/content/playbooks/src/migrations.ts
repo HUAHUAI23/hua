@@ -121,6 +121,17 @@ export const PLAYBOOK_MIGRATIONS: readonly ModuleMigration[] = [{
       ALTER TABLE script_runs ADD COLUMN dispatch_started INTEGER NOT NULL DEFAULT 1 CHECK (dispatch_started IN (0, 1))
     `)
   },
+}, {
+  version: 4,
+  up(db) {
+    const columns = new Set(db.all('PRAGMA table_info(script_runs)').map(column => column.name))
+    if (!columns.has('author_request_hash')) {
+      db.exec('ALTER TABLE script_runs ADD COLUMN author_request_hash TEXT CHECK (length(author_request_hash) = 64)')
+    }
+    if (!columns.has('auto_origin_json')) {
+      db.exec('ALTER TABLE script_runs ADD COLUMN auto_origin_json TEXT CHECK (auto_origin_json IS NULL OR json_valid(auto_origin_json))')
+    }
+  },
 }]
 
 /** 工作台 Host 插件名。 */

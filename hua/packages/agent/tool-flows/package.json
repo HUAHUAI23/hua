@@ -33,6 +33,7 @@
     "@deepseek-ai/dsh-jobs": "workspace:~",
     "@deepseek-ai/dsh-tools": "workspace:~",
     "@hua/agent-kit": "workspace:~",
+    "@hua/usage": "workspace:~",
     "@hua/canvas": "workspace:~",
     "@hua/connections": "workspace:~",
     "@hua/contracts": "workspace:~",

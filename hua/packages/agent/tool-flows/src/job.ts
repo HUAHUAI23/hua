@@ -52,7 +52,7 @@ export function start(ctx: Context, approved: Quote, exec: ToolExecution) {
           stop()
           if (!closed) {
             closed = true
-            resolve({ status: 'failed', detail: `${run.id} 已停止跟踪，请用 flow_status 核实。` })
+            resolve({ status: 'failed', detail: `${run.id} 已停止跟踪，请用 check_task 核实。` })
           }
         }, 'hua-flow monitor')
         update(run)
@@ -64,7 +64,7 @@ export function start(ctx: Context, approved: Quote, exec: ToolExecution) {
             } else if (!closed && !cancelling) {
               cancelling = true
               void ctx.flows.cancel(run.id).catch(() => {
-                finish({ status: 'failed', detail: `${run.id} 未确认取消，请用 flow_status 核实。` })
+                finish({ status: 'failed', detail: `${run.id} 未确认取消，请用 check_task 核实。` })
               })
             }
           },

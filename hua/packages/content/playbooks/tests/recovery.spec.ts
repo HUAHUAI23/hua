@@ -23,7 +23,7 @@ function unused(): never {
   throw new Error('不应调用其他目标')
 }
 
-function setup() {
+function setup(automatic = false) {
   const { database, path, cleanup } = openTestDatabase()
   onTestFinished(cleanup)
   const scope = { kind: 'canvas', id: newCanvasId() } as const
@@ -97,8 +97,9 @@ function setup() {
 
   const first = open(database)
   const method = first.runner.publish(scope, {
-    name: '全剧', language: 'zh-Hans', formatVersion: 1, delivery: { stageId, stepId },
+    name: '全剧', language: 'zh-Hans', formatVersion: automatic ? 2 : 1, delivery: { stageId, stepId },
     stages: [{ id: stageId, title: '初稿', steps: [{
+      ...(automatic && { checkpoint: 'auto_if_ready' as const }),
       id: stepId, title: '剧本', instruction: '写全剧', scope: 'series', context: [{ kind: 'source' }],
     }] }],
   })
@@ -107,18 +108,39 @@ function setup() {
   const work = first.runner.create(scope, {
     methodId: method.id, title: '相遇', source, episodes: [{ episode: 1, title: '雨夜' }],
   })
-  const step = { scriptId: work.id, expectedRevision: work.revision, ...work.focus }
+  const step = { ...(automatic && { authorRequest: '写雨夜' }), scriptId: work.id, expectedRevision: work.revision, ...work.focus }
   const quote = first.runner.estimate(step)
   const key = brandString<RequestId>(uuidv7())
   const started = first.runner.run(step, quote.id, key)
-  function settle() {
+  function settle(diagnostics: { code: string; message: string }[] = []) {
     first.store.settle(started.chainRunId!, {
-      status: 'succeeded', usage, diagnostics: [],
+      status: 'succeeded', usage, diagnostics,
       candidate: { chain: 'screenplay', content: '雨夜相遇。', basisRefs: [source] },
     })
   }
   return { first, work, step, settle, started, dispatch, apply, checkpoint }
 }
+
+it('带诊断的成功候选仍须确认，反复核对不自动写稿', async () => {
+  const { first, settle, started, apply } = setup(true)
+  settle([{ code: 'CHECK', message: '核对结构' }])
+  const second = await first.restart()
+  expect(second.runner.reconcile(started.id).state).toBe('awaiting_checkpoint')
+  expect(apply).not.toHaveBeenCalled()
+})
+
+it('重启时只自动采纳一次，使用原授权并拒绝替换本轮要求', async () => {
+  const { first, work, step, settle, started, dispatch, apply } = setup(true)
+  settle()
+  const second = await first.restart()
+  expect(second.runner.read(work.id)).toMatchObject({ revision: 2, activeRun: null })
+  const third = await second.restart()
+  expect(third.runner.run(step, started.quoteId, started.requestId).state).toBe('adopted')
+  expect(() => third.runner.run({ ...step, authorRequest: '写晴天' }, started.quoteId, started.requestId))
+    .toThrow(expect.objectContaining({ code: 'HUA_PLY_REQUEST_CONFLICT' }))
+  expect(dispatch).toHaveBeenCalledTimes(1)
+  expect(apply).toHaveBeenCalledTimes(1)
+})
 
 it('重启前候选尚未提交，由 CHN 确认中断，原请求重放不再次派发', async () => {
   const { first, work, step, started, dispatch, apply } = setup()

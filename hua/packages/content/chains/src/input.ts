@@ -15,12 +15,18 @@ import { fingerprint, type ExtractionBasis } from './stored-input.ts'
 import { ChainError } from './errors.ts'
 import { reviewMaterials, type ReviewMaterial } from './production/review/evidence.ts'
 import { preflightWatchModalities, validateWatchSegments } from './production/watch/preflight.ts'
+import { writingProtocols } from './writing/screenplay/modules.ts'
 import { chainDefinitions, type ChainExecution } from './registry.ts'
 import { chainUserMessage, freezeChainInput, type ChainAttachmentBlock, type ChainInputSnapshot, type ChainModelRequest } from './replay.ts'
 import type { ChainIntents, ChainRequest, ChainScope, DocumentSource, StyleSource, WatchSegment } from './requests.ts'
 
 /** 在异步读取媒体前一次取得包身份和正文，包括允许留空的个人包。 */
-function capturePrompt(service: ChainInputServices['promptPacks'], { chain, locale }: ChainRequest, protocols: ChainExecution['protocols']) {
+function capturePrompt(service: ChainInputServices['promptPacks'], input: ChainRequest, registered: ChainExecution['protocols']) {
+  const { chain, locale } = input
+  const protocols = writingProtocols(input, registered)
+  if (chain === 'screenplay' && input.intent.step) {
+    return { prompt: { protocols, modules: [] }, system: assemblePromptSnapshot(locale, [], protocols), packageVersion: fingerprint(protocols) }
+  }
   const key = chainDefinitions.find(item => item.key === chain)?.promptKey
   if (!key) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
   const { pack, modules } = service.capture(key, locale)
@@ -212,11 +218,18 @@ export function resolveContext(input: ChainRequest, services: Readers) {
   function fields() {
     const { chain, intent } = input
     switch (chain) {
-      case 'screenplay':
+      case 'screenplay': {
+        const { step, authorRequest } = intent
+        if (step && intent.draft) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
         return {
           instruction: intent.instruction, source: intent.source && read(intent.source),
           draft: intent.draft && read(intent.draft), continuity: intent.continuity?.map(read),
+          ...(authorRequest !== undefined && { authorRequest }),
+          ...(step && {
+            title: step.title, stageInstruction: step.stageInstruction, episode: step.episode, result: step.result, modules: step.modules,
+          }),
         }
+      }
       case 'style':
         if (!intent.current && services.styleProfiles.read(scope)) throw new ChainError('HUA_CHAIN_STALE_INPUT')
         return {

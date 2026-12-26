@@ -20,22 +20,33 @@ const context = {
     { ...object, properties: { kind: { ...text, const: 'continuity' }, count: integer } },
   ],
 } as const
+const keys = { type: 'array', items: { type: 'string' } } as const
 const step = {
   ...object, properties: {
     id: text, title: text, instruction: text, scope: { ...text, enum: ['series', 'episode'] },
+    modules: { ...keys, description: '固定使用的模块键。' },
+    mayActivate: { ...keys, description: '仅在本次材料满足启用条件时使用的模块键。' },
+    checkpoint: { type: 'string', enum: ['required', 'auto_if_ready'], description: '默认必须确认。auto_if_ready 在检查通过后自动采纳。' },
     context: { type: 'array', required: true, items: context },
   },
 } as const
 const stage = {
   ...object, properties: {
     id: text, title: text, steps: { type: 'array', required: true, items: step },
+    instruction: { type: 'string' }, openingMessage: { type: 'string' }, deliverable: { type: 'string' },
     episodic: { ...object, properties: {
       batchSize: integer, resumeStep: text, continuity: integer, follows: { type: 'string' },
     } },
   },
 } as const
 export const publish = {
-  name: text, language: { ...text, enum: ['zh-Hans', 'en'] }, formatVersion: integer,
+  name: text, language: { ...text, enum: ['zh-Hans', 'en'] }, formatVersion: { ...integer, description: '新方法用 2，旧版 1 不支持模块。' },
+  modules: {
+    type: 'array', items: { ...object, properties: {
+      key: text, name: text, body: text, activateWhen: { ...keys, required: true },
+      isEnabled: { type: 'boolean', required: true }, version: integer,
+    } },
+  },
   stages: { type: 'array', required: true, items: stage }, delivery: { ...object, required: true, properties: ref },
 } as const
 export const create = {
@@ -74,8 +85,8 @@ export function definition(args: InferArgs<typeof publish>): MethodDefinition {
   return {
     ...args,
     delivery: { stageId: stageId(args.delivery.stageId), stepId: stepId(args.delivery.stepId) },
-    stages: args.stages.map(({ id, title, steps, episodic }) => ({
-      id: stageId(id), title,
+    stages: args.stages.map(({ id, steps, episodic, ...guidance }) => ({
+      id: stageId(id), ...guidance,
       ...(episodic && { episodic: {
         batchSize: episodic.batchSize, continuity: episodic.continuity, resumeStep: stepId(episodic.resumeStep),
         ...(episodic.follows !== undefined && { follows: stageId(episodic.follows) }),

@@ -28,6 +28,7 @@ interface Entry {
   readonly slot: Slot
   readonly quote: Quote
   readonly key: string
+  readonly autoOrigin: TaskInitiator | null
   view: RunView
   applying: boolean
 }
@@ -107,7 +108,8 @@ export function createRuns(
     script.check(step.expectedRevision)
     const id = brandString<RunId>(uuidv7())
     const view: RunView = { id, scriptId: script.id, position: slot.position, quoteId, requestId, state: 'queued' }
-    const entry: Entry = { script, slot, quote, key: runIdempotencyKey(id), view, applying: false }
+    const autoOrigin = quote.checkpoint === 'auto_if_ready' ? options.origin() : null
+    const entry: Entry = { script, slot, quote, autoOrigin, key: runIdempotencyKey(id), view, applying: false }
     runs.set(id, entry)
     requests.set(requestKey, entry)
     transition(entry, 'queued')
@@ -168,12 +170,15 @@ export function createRuns(
       const errorCode = status === 'unknown' ? 'HUA_PLY_OUTCOME_UNKNOWN' : 'HUA_PLY_CHAIN_FAILED'
       return transition(entry, status, { ...ids, usage, errorCode, chainErrorCode: outcome.errorCode })
     }
-    if (outcome.candidate.chain !== 'screenplay' || !sameBasis(outcome.candidate.basisRefs, quote.materials)) {
+    if (outcome.candidate.chain !== 'screenplay' || !outcome.candidate.content.trim() || !sameBasis(outcome.candidate.basisRefs, quote.materials)) {
       return transition(entry, 'failed', { ...ids, usage, errorCode: 'HUA_PLY_CHAIN_FAILED', chainErrorCode: 'HUA_CHAIN_OUTPUT_INVALID' })
     }
     const receipt = outcome.receipts.find(item => item.kind === 'document')
     if (receipt) return record(entry, receipt, ids)
     if (entry.applying) return uncertain(entry, ids)
+    if (!cancel && view.state === 'running' && entry.autoOrigin && !outcome.diagnostics.length) {
+      return adopt(entry, chain.id, entry.autoOrigin, { ...ids, usage })
+    }
     return transition(entry, 'awaiting_checkpoint', { ...ids, usage })
   }
 
@@ -195,14 +200,19 @@ export function createRuns(
       return result()
     }
     script.checkQuote(slot, quote)
-    const origin = options.origin()
+    adopt(entry, view.chainRunId, options.origin(), {})
+    return result()
+  }
+
+  function adopt(entry: Entry, chainRunId: ChainRun['id'], origin: TaskInitiator, update: RunUpdate) {
+    const { script, slot, quote, view: { id: runId } } = entry
     entry.applying = true
-    transition(entry, 'applying')
+    transition(entry, 'applying', update)
     let receipt
     try {
       authorize(script)
       script.checkQuote(slot, quote)
-      receipt = playbookChains.apply(runId, view.chainRunId, origin)
+      receipt = playbookChains.apply(runId, chainRunId, origin)
     } catch (cause) {
       const error = mapRunError(cause)
       if (error.code === 'HUA_PLY_OUTCOME_UNKNOWN' || error.code === 'HUA_PLY_STORAGE_FAILED') uncertain(entry, { cause })
@@ -212,8 +222,9 @@ export function createRuns(
       }
       throw error
     }
-    if (record(entry, receipt).state === 'unknown') throw new PlaybookError('HUA_PLY_OUTCOME_UNKNOWN', { runId })
-    return result()
+    const result = record(entry, receipt)
+    if (result.state === 'unknown') throw new PlaybookError('HUA_PLY_OUTCOME_UNKNOWN', { runId })
+    return result
   }
 
   return {

@@ -41,9 +41,13 @@ function page<T>(rows: readonly T[], offset: number, limit: number) {
  */
 export function preview(method: MethodSnapshot, offset = 0, limit = 2) {
   const steps = method.stages.flatMap(stage => stage.steps.map(step => ({
+    ...(method.formatVersion === 2 && {
+      modules: [...step.modules ?? []], mayActivate: [...step.mayActivate ?? []], checkpoint: step.checkpoint ?? 'required',
+      ...(stage.steps.at(-1) === step && { deliverable: stage.deliverable ?? step.title }),
+    }),
     stageId: stage.id, stage: stage.title.slice(0, 24), stepId: step.id, title: step.title.slice(0, 24), scope: step.scope,
   })))
-  return { status: 'method', methodId: method.id, stageCount: method.stageCount, ...page(steps, offset, limit) }
+  return { status: 'method', methodId: method.id, formatVersion: method.formatVersion, stageCount: method.stageCount, ...page(steps, offset, limit) }
 }
 
 /** @param cp - 已落库的检查点。

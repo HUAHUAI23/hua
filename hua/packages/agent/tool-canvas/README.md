@@ -40,7 +40,7 @@
 | 切换分组模式（流程组 ↔ 普通节点组） | `canvas_ungroup` + `canvas_group` | 与界面 `changeGroupMode` 底层一致：解组后按目标 `kind` 重新编组。 |
 | 删除普通节点及其关联连线 | `canvas_remove_nodes` | 仅删除非分组节点；对分组调用会提示改用 `canvas_ungroup`。 |
 | 在历史生成结果中选用指定版本或恢复跟随最新版本 | `canvas_select_output` | 校验目标节点的 `mediaView.versions`，不存在时列出可选 `{ taskId, index }` 范围。 |
-| 运行单节点、流程组、重跑下游或取消生成任务 | `generate_image`、`generate_video`、`flow_run`、`task_cancel` | 由 `@hua/tool-generate` 与 `@hua/tool-flows` 负责，纳入估价与花费审批；`tool-canvas` 绝不触发生成。 |
+| 运行单节点、流程组、重跑下游或取消生成任务 | `generate_image`、`generate_video`、`flow_run`、`cancel_task` | 由 `@hua/tool-generate` 与 `@hua/tool-flows` 负责，纳入估价与花费审批；`tool-canvas` 绝不触发生成。 |
 | 键盘光标区间增量输入（`replace_text_range`） | **不开放** | 预留的基于客户端 `baseSeq` 与 UTF-16 光标偏移的实时输入协议（当前 `stageOperations` 未开放执行）；Agent 通过 `canvas_update_node` 直接更新文本或提示词。 |
 | 直接写入裸 `frame.parentId` | **不开放** | 分组与托管分区归属必须通过 `canvas_group`、`canvas_ungroup`、`canvas_move_nodes(detach: true)` 或 `canvas_add_nodes(section)` 维护，防止绕过分组嵌套约束。 |
 | 剪贴板复制 / 粘贴 / 创建副本（`copy_nodes` / `paste_nodes` / `duplicate_nodes`） | **不开放独立剪贴板** | 剪贴板是客户端连接态交互；Agent 可用 `canvas_read(depth: "full")` 读取源节点后调用 `canvas_add_nodes` 无状态批量创建副本。 |

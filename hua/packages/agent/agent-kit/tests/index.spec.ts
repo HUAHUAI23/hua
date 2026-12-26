@@ -118,3 +118,28 @@ describe('Hua tool registry', () => {
     expect(execute).not.toHaveBeenCalled()
   })
 })
+
+it('按 Agent 隔离后台任务，删除模块后不再提供控制入口', async () => {
+  const ctx = await setup()
+  const harness = await mountAgentLoopTestHarness(ctx)
+  const agent = await harness.create(SessionId('owner'))
+  const other = await harness.create(SessionId('other'))
+  const registry = agent.ctx.get('huaTools')
+  assert.isDefined(registry)
+  const handle = vi.fn<kit.TaskHandler>((taskId, _, cancel) => taskId !== 'target' ? undefined : {
+    kind: 'test', taskId, status: cancel ? 'cancelled' : 'unknown',
+    progress: { completed: 1, total: 2 }, cost: { amount: 2, currency: 'CNY', unknownSpend: false }, resultIds: [],
+  })
+  const release = registry.registerTask('test', handle)
+  const second = registry.registerTask('second', () => undefined)
+  expect(ctx.huaTools.list(other)).toEqual([])
+  expect(ctx.huaTools.list(agent).map(tool => tool.name)).toEqual(['check_task', 'cancel_task'])
+  const invoke = (name: string, taskId: string) => executeModelToolFixture(ctx, { ...input, agent, name, arguments: { taskId } })
+  expect(JSON.stringify((await invoke('check_task', 'target')).content)).toContain('勿重新提交')
+  expect(JSON.stringify((await invoke('cancel_task', 'target')).content)).toContain('已发生费用：2 CNY')
+  release()
+  expect(await invoke('cancel_task', 'target')).toMatchObject({ isError: true, error: { info: { code: 'HUA_TASK_NOT_FOUND' } } })
+  expect(handle).toHaveBeenCalledTimes(2)
+  second()
+  expect(ctx.huaTools.list(agent)).toEqual([])
+})

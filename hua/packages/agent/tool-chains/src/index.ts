@@ -8,7 +8,7 @@ import { catalog, locale } from './catalog.ts'
 import { rejectExtraKeys, toChainToolError } from './errors.ts'
 import { registerPromptTools } from './prompts.ts'
 import { finish } from './read.ts'
-import { parseChainRunRequest, resolveBinding, sameScope, type BoundScope } from './request.ts'
+import { parseChainRunRequest, resolveBinding, runIdSchema, sameScope, type BoundScope } from './request.ts'
 
 export const name = 'hua-tool-chains'
 export const inject = ['huaTools', 'canvas']
@@ -109,9 +109,42 @@ function register(ctx: Context, entry: Entry) {
   ctx.effect(() => ctx.huaTools.register(tool), entry.name)
 }
 
+function registerTasks(ctx: Context): void {
+  ctx.huaTools.registerTask('chain', (id, exec, cancel) => {
+    const parsed = runIdSchema.safeParse(id)
+    if (!parsed.success) return
+    let run: ChainRun
+    try {
+      const bound = resolveBinding(ctx, exec)
+      run = ctx.chains.get(parsed.data)
+      if (!sameScope(bound.scope, run.scope) || run.application === 'playbook') return
+    } catch (error) {
+      const failure = toChainToolError(error)
+      if (failure.code === 'HUA_CHAIN_RUN_NOT_FOUND' || failure.code === 'HUA_CHAIN_FORBIDDEN') return
+      throw failure
+    }
+    try {
+      if (cancel) run = ctx.chains.cancel(run.id)
+      const outcome = ctx.chains.outcome(run.id)
+      return {
+        taskId: run.id, kind: 'chain', chain: run.chain, status: run.status,
+        progress: { ...run.progress, stage: run.stage },
+        cost: outcome && !outcome.usage.metrics.unpriced
+          ? { amount: outcome.usage.amount, currency: outcome.usage.currency, unknownSpend: outcome.status === 'unknown' }
+          : { unknownSpend: true },
+        resultIds: outcome?.status === 'succeeded' ? [run.id] : [],
+        ...(outcome && 'errorCode' in outcome && { errorCode: outcome.errorCode }),
+      }
+    } catch (error) {
+      throw toChainToolError(error)
+    }
+  })
+}
+
 /** @param ctx - Agent 或预设的工具作用域。 */
 export function apply(ctx: Context): void {
   ctx.inject(['promptPacks'], registerPromptTools)
+  ctx.inject(['chains'], registerTasks)
   for (const entry of catalog) {
     ctx.inject(['chains', entry.chain === 'shots_compile' ? 'chainPreview' : 'chainSpend'], scope => {
       register(scope, entry)

@@ -26,8 +26,22 @@ function inRange(n: number, min: number, max: number): boolean {
 export function validateMethod(method: MethodDefinition): void {
   const stages = new Map<StageId, boolean>()
   const steps = new Map<StepId, { stageId: StageId; scope: StepDefinition['scope'] }>()
-  if (!method.name.trim() || !Number.isSafeInteger(method.formatVersion) || method.formatVersion < 1) invalid()
-  for (const { id, title, episodic, steps: sequence } of method.stages) {
+  const legacy = method.formatVersion === 1
+  if (!method.name.trim() || (!legacy && method.formatVersion !== 2)) invalid()
+  if (legacy && method.modules !== undefined) invalid()
+  const keys = new Set<string>()
+  for (const module of method.modules ?? []) {
+    const { key, name, body, activateWhen, version } = module
+    if (!key || key.trim() !== key || key.length > 120 || keys.has(key) || keys.size >= 100
+      || !name.trim() || name.length > 200 || body.length > 100_000 || !Number.isSafeInteger(version) || version < 1
+      || activateWhen.length > 20 || activateWhen.some(value => !value.trim() || value.length > 1000)) invalid()
+    keys.add(key)
+  }
+  for (const { id, title, episodic, steps: sequence, instruction, openingMessage, deliverable } of method.stages) {
+    if (legacy && (instruction !== undefined || openingMessage !== undefined || deliverable !== undefined)) invalid()
+    if ((instruction?.length ?? 0) > 100_000 || (openingMessage?.length ?? 0) > 10_000
+      || (deliverable !== undefined && (!deliverable.trim() || deliverable.length > 200))) invalid()
+    if (!legacy && id === method.delivery.stageId && sequence.at(-1)?.id !== method.delivery.stepId) invalid()
     if (!id.trim() || !title.trim() || stages.has(id) || !sequence.length) invalid()
     const first = sequence.find(step => step.scope === 'episode')
     if (episodic) {
@@ -37,6 +51,9 @@ export function validateMethod(method: MethodDefinition): void {
     let perEpisode = false
     for (const step of sequence) {
       if (!step.id.trim() || !step.title.trim() || !step.instruction.trim() || steps.has(step.id)) invalid()
+      if (legacy && (step.modules || step.mayActivate || step.checkpoint)) invalid()
+      const selected = [...step.modules ?? [], ...step.mayActivate ?? []]
+      if (new Set(selected).size !== selected.length || selected.some(key => !keys.has(key))) invalid()
       if (step.scope === 'episode') perEpisode = true
       else if (perEpisode) invalid()
       for (const ref of step.context) {

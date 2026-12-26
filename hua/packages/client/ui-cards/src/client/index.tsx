@@ -478,6 +478,8 @@ function registerCards(ctx: Context): void {
     'compose_status',
     'compose_cancel',
     'flow_run',
+    'create_asset',
+    'update_asset',
     'asset_upsert',
     'asset_attach_image',
     'doc_create',

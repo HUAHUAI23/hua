@@ -1281,6 +1281,15 @@ declare module '@deepseek-ai/cordis' {
   interface Context { genTasks: GenTasks }
   interface Events {
     /**
+     * 发起工具为本会话的终态通知补充关联结果。未认领的任务沿用通用通知。
+     * @mode bail
+     * @param task 已核对会话和状态版本的生成任务。
+     */
+    'hua/task/describe-result'(task: GenTask): {
+      readonly summary: string
+      readonly result: Readonly<Record<string, string>>
+    } | undefined
+    /**
      * An unsettled task rejoined scheduling at startup.
      * @mode emit
      * @param id Local task ID.

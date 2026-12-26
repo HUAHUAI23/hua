@@ -130,10 +130,14 @@ describe('repository build steps', () => {
     expect(parseBuildArguments(['--profile', 'official', '--stage-dsh-docs'])).toMatchObject({ scope: 'complete', profile: 'official', stageDshDocs: true })
     expect(parseBuildArguments(['--scope', 'artifacts', '--stage-dsh-docs'])).toMatchObject({ scope: 'artifacts', stageDshDocs: true })
     const staging = (name: string): boolean => {
-      const args = scripts[name]?.trim().split(/\s+/u).slice(2)
+      const command = scripts[name]?.split('&&')[0]?.trim()
+      const args = command?.split(/\s+/u).slice(2)
       if (args === undefined) throw new TypeError(`package.json declares no ${name} script`)
       return parseBuildArguments(args).stageDshDocs
     }
+    // Check the entire script too, including build invocations after a chained command.
+    expect(Object.keys(scripts).filter(name => scripts[name]?.includes('--stage-dsh-docs')).sort())
+      .toEqual(['build', 'build:official'])
     expect(staging('build')).toBe(true)
     expect(staging('build:official')).toBe(true)
     for (const name of ['build:artifacts', 'build:check', 'typecheck']) expect(staging(name)).toBe(false)

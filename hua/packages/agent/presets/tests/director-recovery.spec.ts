@@ -176,6 +176,9 @@ it('reserves the fifth group member after flow_run returns and transfers it when
   const fifth = ctx.flows.status(runId).nodes.at(-1)
   expect(fifth?.status).toBe('running')
   expect(fifth?.genTaskId).toBeTypeOf('string')
+  expect(await invoke('check_task', { taskId: runId }, 'flow-charge')).toMatchObject({
+    value: { kind: 'flow', cost: { amount: 0.042, currency: 'USD', unknownSpend: true, reference: true } },
+  })
   expect(await invoke('generate_image', { nodeId: extra }, 'again')).toMatchObject(budgetDenied)
   expect(fake.submit).toHaveBeenCalledTimes(5)
 })
@@ -240,7 +243,7 @@ it('looks up an unconfirmed submission without sending the provider request agai
   const { id: taskId } = task
   expect(after.ctx.genTasks.list()).toMatchObject([{ id: taskId, status: 'unknown', attempt: 1, estimate: task.estimate }])
   after.expectRemaining(0.958)
-  expect(await after.invoke('task_status', { taskId }, 'check')).toMatchObject({ value: { taskId, status: 'unknown' } })
+  expect(await after.invoke('check_task', { taskId }, 'check')).toMatchObject({ value: { taskId, status: 'unknown' } })
   expect(await after.notices()).toEqual([{ taskId, statusVersion: task.statusVersion + 1 }])
   expect(after.requests()).toHaveLength(1)
   expect(JSON.stringify(after.requests()[0]?.messages)).toContain('请勿自动重试')
@@ -436,6 +439,9 @@ it('counts the actual charge once while the task downloads and after restart', a
   })
   after.expectRemaining(0.975)
   expect(after.usage()).toMatchObject([{ costRef: 0.025, calls: 1 }])
+  expect(await after.invoke('check_task', { taskId: task.id }, 'cost')).toMatchObject({
+    value: { cost: { amount: 0.025, currency: 'USD', unknownSpend: false, reference: true } },
+  })
   expect(fake.submit).toHaveBeenCalledOnce()
 })
 
@@ -493,8 +499,8 @@ it('deduplicates unconfirmed notices and re-quotes only the failed shot on expli
   expect(after.ask).not.toHaveBeenCalled()
   expect(fake.submit).toHaveBeenCalledTimes(2)
   for (const task of [done, failed]) {
-    expect(await after.invoke('task_status', { taskId: task.id }, 'read-' + task.id)).toMatchObject({
-      value: { taskId: task.id, status: task.status, mediaIds: task === done ? [mediaObjectId] : [] },
+    expect(await after.invoke('check_task', { taskId: task.id }, 'read-' + task.id)).toMatchObject({
+      value: { taskId: task.id, status: task.status, resultIds: task === done ? [mediaObjectId] : [] },
     })
   }
   const retry = await after.generate(before.b)
@@ -526,7 +532,7 @@ it('restores the original running task until cancellation is confirmed and notif
   expect((await before.generate(before.a)).message.isError).toBe(false)
   await vi.waitFor(() => { expect(before.ctx.genTasks.list()).toMatchObject([{ status: 'running' }]) })
   const taskId = before.ctx.genTasks.list()[0]!.id
-  const pending = before.invoke('task_cancel', { taskId }, 'cancel')
+  const pending = before.invoke('cancel_task', { taskId }, 'cancel')
   await vi.waitFor(() => { expect(fake.cancel).toHaveBeenCalledOnce() })
   expect(before.receipts()).toEqual([])
   before.expectRemaining(0.958)
@@ -539,15 +545,15 @@ it('restores the original running task until cancellation is confirmed and notif
   await before.ctx.fiber.dispose()
 
   const after = await boot(fake, saved)
-  expect(await after.invoke('task_status', { taskId }, 'read')).toMatchObject({ value: { taskId, status: 'running' } })
+  expect(await after.invoke('check_task', { taskId }, 'read')).toMatchObject({ value: { taskId, status: 'running' } })
   after.expectRemaining(0.958)
   expect(fake.cancel).toHaveBeenCalledOnce()
   expect(after.usage()).toEqual(charged)
   expect(await after.notices()).toEqual([])
-  expect(await after.invoke('task_cancel', { taskId }, 'confirm')).toMatchObject({ value: { taskId, status: 'cancelled' } })
+  expect(await after.invoke('cancel_task', { taskId }, 'confirm')).toMatchObject({ value: { taskId, status: 'cancelled' } })
   await vi.waitFor(() => { expect(after.receipts()).toEqual(['delivered']) })
   await after.agent.whenIdle()
-  expect(await after.invoke('task_cancel', { taskId }, 'repeat')).toMatchObject({
+  expect(await after.invoke('cancel_task', { taskId }, 'repeat')).toMatchObject({
     isError: true, error: { info: { code: 'HUA_TASK_STATE_CONFLICT' } },
   })
   expect(after.ctx.genTasks.list()).toMatchObject([{ id: taskId, status: 'cancelled', attempt: 1 }])

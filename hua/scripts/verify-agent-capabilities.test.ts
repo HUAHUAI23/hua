@@ -11,7 +11,7 @@ const read = '| `docs.read` | 已有工具 | `read_doc` | 正文 |'
 const watch = '| `docs.watch` | 纯显示状态 | — | 增量通知 |'
 const history = '| `docs.history` | 缺工具 | `list_versions` | 历史 |'
 
-function check(ui: string, rows: string[], base = rows, additionalTools = ''): string[] {
+function check(ui: string, rows: string[], base = rows, additionalTools: Record<string, string> = {}): string[] {
   const root = mkdtempSync(join(tmpdir(), 'hua-capabilities-'))
   function write(path: string, body: string): void {
     const file = join(root, 'hua', path)
@@ -20,7 +20,8 @@ function check(ui: string, rows: string[], base = rows, additionalTools = ''): s
   }
   try {
     write('packages/client/ui-docs/src/client/index.tsx', ui)
-    write('packages/agent/tool-docs/src/index.ts', `register({ name: 'read_doc', hua: {} }); ${additionalTools}`)
+    write('packages/agent/tool-docs/src/index.ts', "register({ name: 'read_doc', hua: {} })")
+    for (const [path, source] of Object.entries(additionalTools)) write(`packages/agent/${path}`, source)
     write('docs/modules/AGT-CAP.md', [tool, ...rows].join('\n'))
     return checkCapabilities(root, [tool, ...base].join('\n'))
   } finally {
@@ -64,9 +65,17 @@ test('compares gaps by method, including replacement at equal count and reopenin
 })
 
 test('requires the atomicity inventory even for tools without a UI entry point', () => {
-  const definition = "instant('list_methods', '方法目录')"
+  const definition = { 'tool-playbooks/src/index.ts': "instant('list_methods', '方法目录')" }
   assert.match(check('', [], [], definition).join('\n'), /未登记 list_methods/u)
   const row = '| `list_methods` | 工作台 | 是 | `list_methods` | 方法目录 |'
   assert.deepEqual(check('', [row], [], definition), [])
   assert.match(check('', [row]).join('\n'), /源码已无 list_methods/u)
+})
+
+test('checks shared agent-kit tools against both inventories', () => {
+  const definition = { 'agent-kit/src/tasks.ts': "const tools = [{ name: 'check_task', hua: {} }]" }
+  const method = '| `cardTasks.get` | 已有工具 | `check_task` | 任务进度 |'
+  const row = '| `check_task` | 任务 | 是 | `check_task` | 任务进度 |'
+  assert.match(check('', [], [], definition).join('\n'), /未登记 check_task/u)
+  assert.deepEqual(check('ctx.remote.cardTasks.get()', [method, row], [], definition), [])
 })

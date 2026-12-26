@@ -163,8 +163,8 @@ it('queries the original flow and task without resubmitting an uncertain result'
   const get = await directorGuides()
   const content = (await get('director-finish'))?.content ?? ''
   const tracking = content.split('## 跟踪原任务')[1]?.split('## 看片与审阅')[0]
-  expect(tracking).toContain('`flow_status`')
-  expect(tracking).toContain('`genTaskId` 作为 `task_status` 的 `taskId`')
+  expect(tracking).toContain('`check_task`')
+  expect(tracking).toContain('`genTaskId` 作为 `check_task` 的 `taskId`')
   expect(tracking).toContain('按原调用和任务 ID 只读查询')
   expect(tracking).toContain('「待核实」，请用户核实，禁止重发或换 ID 重试')
   expect(tracking).toContain('仅对已确认失败且获准重做的镜头重新估价')
@@ -195,7 +195,7 @@ it('withholds delivery until the same composition succeeds with an output media 
   const get = await directorGuides()
   const content = (await get('director-finish'))?.content ?? ''
   const [instructions, example = ''] = content.split('## 交接示例')
-  expect(instructions).toContain('按合成 `taskId` 用 `compose_status` 查进度')
+  expect(instructions).toContain('按合成 `taskId` 用 `check_task` 查进度')
   expect(instructions).toContain('只有本次合成状态为 `succeeded` 且回执含成片媒体引用 `outputMediaId` 时才报告交付')
   const [pending, delivered] = example.split('> C7 查询成功')
   expect(pending).toContain('任务 C7 已受理，尚无成片媒体回执，暂不能交付')

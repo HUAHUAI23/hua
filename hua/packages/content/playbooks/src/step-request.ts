@@ -157,7 +157,7 @@ export function quoteStep(
 ): PreparedStepQuote {
   script.check(step.expectedRevision)
   const slot = locate(script.slots, step)
-  const { intent, materials } = script.prepare(slot)
+  const { intent, materials } = script.prepare(slot, step.authorRequest)
   const { scope, language: locale } = script.method
   const request: ChainRequest<'screenplay'> = {
     chain: 'screenplay',
@@ -179,12 +179,15 @@ export function quoteStep(
     stageId: slot.position.stageId,
     stepId: slot.position.stepId,
     episode: slot.position.episode,
+    ...(step.authorRequest !== undefined && { authorRequest: step.authorRequest }),
   }
-  const requestDigest = canonicalDigest([edit, request, materials, ceiling])
+  const checkpoint = slot.definition.checkpoint ?? 'required'
+  const requestDigest = canonicalDigest([edit, request, materials, ceiling, checkpoint])
   const id = brandString<QuoteId>(requestDigest)
   const quote: Quote = deepFreeze(structuredClone({
     id,
     step: edit,
+    checkpoint,
     requestDigest,
     materials,
     target: intent.target,

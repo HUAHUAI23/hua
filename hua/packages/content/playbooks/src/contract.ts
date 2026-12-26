@@ -64,7 +64,7 @@ export interface Playbooks {
   cancel(runId: RunId): RunView
   /**
    * @param runId - 已登记的工作台运行。
-   * @returns 通过链 ID 或同域幂等键只读核对后的状态。绝不重新派发或应用。
+   * @returns 核对后的状态。仅自动确认步骤首次取得无诊断的成功候选时可采纳，不重新派发。
    */
   reconcile(runId: RunId): RunView
   /**

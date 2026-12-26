@@ -77,8 +77,17 @@ const context = {
   style: style.optional(),
 }
 const shots = { storyboard: source, shotIds: z.array(ShotIdSchema).min(1) }
+const writingModule = z.strictObject({
+  key: z.string().min(1).max(120), name: z.string().min(1).max(200), body: z.string().max(100_000), version: z.int().positive(),
+})
 const intents = {
   screenplay: z.strictObject({
+    authorRequest: z.string().optional(),
+    step: z.strictObject({
+      title: z.string(), stageInstruction: z.string().optional(), episode: z.int().positive().nullable(), result: z.string(),
+      modules: z.array(writingModule).max(100),
+      mayActivate: z.array(writingModule.extend({ activateWhen: z.array(z.string().min(1).max(1000)).max(20) })).max(100),
+    }).optional(),
     instruction: z.string(), target, source: source.optional(), draft: source.optional(), continuity: z.array(source).optional(),
   }),
   style: z.strictObject({ description: z.string().optional(), script: source.optional(), current: style.optional() })

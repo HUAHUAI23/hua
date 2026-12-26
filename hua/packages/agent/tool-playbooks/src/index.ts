@@ -73,7 +73,10 @@ async function authorize(ctx: Context, exec: ToolExecution, access: PlaybookTool
 
 const edit = { scriptId: text, expectedRevision: integer } as const
 const step = { ...edit, position: { ...position, required: true } } as const
-const runInput = { ...step, requestId: { ...text, description: '非空幂等键。重做换新键，结果不明先核对。' } } as const
+const runInput = {
+  ...step, authorRequest: { type: 'string', description: '只随本轮发送的写作要求。' },
+  requestId: { ...text, description: '非空幂等键。重做换新键，结果不明先核对。' },
+} as const
 
 function estimate(ctx: Context, args: InferArgs<typeof runInput>, exec: ToolExecution) {
   checkKeys(args, runInput)
@@ -83,7 +86,10 @@ function estimate(ctx: Context, args: InferArgs<typeof runInput>, exec: ToolExec
   const location = focus(args.position)
   const quote = withAccess(access, () => {
     scoped(access.scope, ctx.playbooks.read(scriptId, location))
-    return ctx.playbooks.estimate({ scriptId, expectedRevision: args.expectedRevision, ...location })
+    return ctx.playbooks.estimate({
+      scriptId, expectedRevision: args.expectedRevision, ...location,
+      ...(args.authorRequest !== undefined && { authorRequest: args.authorRequest }),
+    })
   }, undefined, exec.agent ? { owner: exec.agent } : undefined)
   const quotaSource = ctx.get('connections')?.sourceFor('llm') ?? 'byok'
   return { access, quote, quotaSource, requestId: brandString<RequestId>(args.requestId) }
@@ -147,7 +153,7 @@ function register(ctx: Context): void {
     })
   const quotes = new WeakMap<ToolExecution, ReturnType<typeof estimate>>()
   const run = defineHuaTool({
-    name: 'playbook_run', description: '估价并经审批后启动单步后台写作，返回运行与 job ID。用 playbook_reconcile 核对。付费不包含采纳，勿自动重试。',
+    name: 'playbook_run', description: '估价并经审批后启动单步后台写作，返回运行与 job ID。用 check_task 核对。按方法确认方式采纳，勿自动重试。',
     parameters: runInput, output: output('playbook_run'),
     hua: {
       kind: 'job', sideEffect: 'spend', requires: ['canvas', 'playbooks'],
@@ -168,7 +174,8 @@ function register(ctx: Context): void {
         const snapshot = quotes.get(exec)
         if (!snapshot) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
         const { scriptId, expectedRevision, stageId, stepId, episode } = snapshot.quote.step
-        const target = `作品 ${scriptId} r${expectedRevision} · ${stageId}/${stepId} · ${episode === null ? '全剧' : `第${episode}集`}`
+        const confirmation = snapshot.quote.checkpoint === 'auto_if_ready' ? ' · 检查通过后自动采纳' : ''
+        const target = `作品 ${scriptId} r${expectedRevision} · ${stageId}/${stepId} · ${episode === null ? '全剧' : `第${episode}集`}${confirmation}`
         return Promise.resolve({ target, quotaSource: snapshot.quotaSource, snapshot })
       },
     },
@@ -196,10 +203,27 @@ function register(ctx: Context): void {
   })
   ctx.effect(() => ctx.huaTools.register(run), run.name)
 
-  instant('playbook_cancel', '请求停止运行。以回执为准，已完成的候选仍可处理。', 'draft', { runId: text },
-    args => running(ctx.playbooks.cancel(brandString<RunId>(args.runId))))
-  instant('playbook_reconcile', '核对已有运行和文档回执。unknown 时保留疑点，勿再次派发。', 'draft', { runId: text },
-    args => running(ctx.playbooks.reconcile(brandString<RunId>(args.runId))))
+  ctx.huaTools.registerTask('playbook', (id, exec, cancel) => {
+    // 只读预设未开放工作台运行控制。
+    if (cancel && !ctx.huaTools.get('playbook_run', exec.agent)) return
+    try {
+      const access = binding(ctx, exec)
+      const runId = brandString<RunId>(id)
+      const run = withAccess(access, () => cancel ? ctx.playbooks.cancel(runId) : ctx.playbooks.reconcile(runId),
+        undefined, exec.agent ? { owner: exec.agent } : undefined)
+      const ready = ['awaiting_checkpoint', 'applying', 'adopted', 'rejected'].includes(run.state)
+      return {
+        ...running(run), taskId: run.id, kind: 'playbook', progress: { completed: ready ? 1 : 0, total: 1 },
+        cost: run.usage
+          ? { amount: run.usage.amount, currency: run.usage.currency, unknownSpend: run.state === 'unknown' }
+          : { unknownSpend: true },
+        resultIds: ready && run.chainRunId ? [run.chainRunId] : [],
+      }
+    } catch (error) {
+      if (error instanceof PlaybookError && error.code === 'HUA_PLY_NOT_FOUND') return
+      failure(error)
+    }
+  })
 
   instant('playbook_decide', '仅按作者明确指示采纳或拒绝待审候选，单独确认。', 'draft',
     { ...edit, runId: text, action: { ...text, enum: ['adopt', 'reject'] } }, (args, scope) => {

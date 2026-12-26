@@ -493,7 +493,7 @@ describe('M2 scripted three-shot LLM server', () => {
       assert.equal(sseRes.status, 200)
       const sseText = await sseRes.text()
       assert.ok(sseText.includes('event: message_start'))
-      assert.ok(sseText.includes('"name":"asset_upsert"'))
+      assert.ok(sseText.includes('"name":"create_asset"'))
       assert.ok(sseText.includes('event: message_stop'))
     } finally {
       await llm.close()
@@ -511,7 +511,7 @@ describe('M2 scripted three-shot LLM server', () => {
     // Asset upsert failure stops cleanly.
     const failedUpsertHistory: ScriptedMessageBlock[] = [
       { type: 'text', text: THREE_SHOT_PROMPTS.extractAssets },
-      { type: 'tool_use', id: 'tu1', name: 'asset_upsert' },
+      { type: 'tool_use', id: 'tu1', name: 'create_asset' },
       { type: 'tool_result', tool_use_id: 'tu1', is_error: true, content: 'HUA_ASSET_UNAVAILABLE' },
     ]
     const failedUpsertReply = resolveThreeShotReply(failedUpsertHistory)
@@ -519,12 +519,12 @@ describe('M2 scripted three-shot LLM server', () => {
     assert.ok(typeof failedUpsertReply === 'string' && failedUpsertReply.includes('失败'))
 
     // Full Step 3 flow: real @hua/agent-kit spend decline -> no auto-retry -> explicit confirm retries original node
-    // -> generate char -> wake -> attach char -> generate scene -> task_status -> attach scene.
+    // -> generate char -> wake -> attach char -> generate scene -> check_task -> attach scene.
     const step3BaseHistory: ScriptedMessageBlock[] = [
       { type: 'text', text: THREE_SHOT_PROMPTS.extractAssets },
-      { type: 'tool_use', id: 'tu1', name: 'asset_upsert' },
+      { type: 'tool_use', id: 'tu1', name: 'create_asset' },
       { type: 'tool_result', tool_use_id: 'tu1', content: '已保存角色 @char_linlan_01 林岚。' },
-      { type: 'tool_use', id: 'tu2', name: 'asset_upsert' },
+      { type: 'tool_use', id: 'tu2', name: 'create_asset' },
       { type: 'tool_result', tool_use_id: 'tu2', content: '已保存场景 @scene_harbor_01 雨夜老港口。' },
       { type: 'tool_use', id: 'tu3', name: 'canvas_add_nodes' },
       { type: 'tool_result', tool_use_id: 'tu3', content: `Added 2 nodes.\n${charNodeId} [image_generation] 角色资产：林岚: prompt\n${sceneNodeId} [image_generation] 场景资产：雨夜老港口: prompt` },
@@ -603,7 +603,7 @@ describe('M2 scripted three-shot LLM server', () => {
     const attachFailedReply = resolveThreeShotReply(attachFailedHistory)
     assert.ok(typeof attachFailedReply === 'string' && attachFailedReply.includes('绑定角色资产参考图失败'))
 
-    // After char attach succeeds -> generate scene -> [succeeded] without mediaId -> task_status -> attach scene -> done.
+    // After char attach succeeds -> generate scene -> [succeeded] without mediaId -> check_task -> attach scene -> done.
     const sceneNeedsStatusHistory: ScriptedMessageBlock[] = [
       ...charCompletedHistory,
       { type: 'tool_use', id: 'tu6', name: 'asset_attach_image', input: { ref: '@char_linlan_01', mediaId: charMediaId } },
@@ -612,13 +612,13 @@ describe('M2 scripted three-shot LLM server', () => {
       { type: 'tool_result', tool_use_id: 'tu7', content: `${sceneTaskId} [succeeded] 图片已生成。` },
     ]
     assert.deepEqual(resolveThreeShotReply(sceneNeedsStatusHistory), {
-      name: 'task_status',
+      name: 'check_task',
       input: { taskId: sceneTaskId },
     })
 
     const sceneStatusHistory: ScriptedMessageBlock[] = [
       ...sceneNeedsStatusHistory,
-      { type: 'tool_use', id: 'tu8', name: 'task_status', input: { taskId: sceneTaskId } },
+      { type: 'tool_use', id: 'tu8', name: 'check_task', input: { taskId: sceneTaskId } },
       { type: 'tool_result', tool_use_id: 'tu8', content: `${sceneTaskId} [succeeded] ${sceneMediaId}` },
     ]
     assert.deepEqual(resolveThreeShotReply(sceneStatusHistory), {
@@ -645,11 +645,11 @@ describe('M2 scripted three-shot LLM server', () => {
       { name: 'canvas_read', input: {} },
     )
 
-    // With canvas_read + asset_upsert refs, Step 4 calls doc_create with required scope and actual refs.
+    // With canvas_read + create_asset refs, Step 4 calls doc_create with required scope and actual refs.
     const readyHistory: ScriptedMessageBlock[] = [
-      { type: 'tool_use', id: 'a1', name: 'asset_upsert' },
+      { type: 'tool_use', id: 'a1', name: 'create_asset' },
       { type: 'tool_result', tool_use_id: 'a1', content: '已保存角色 @char_linlan_01 林岚。' },
-      { type: 'tool_use', id: 'a2', name: 'asset_upsert' },
+      { type: 'tool_use', id: 'a2', name: 'create_asset' },
       { type: 'tool_result', tool_use_id: 'a2', content: '已保存场景 @scene_harbor_01 雨夜老港口。' },
       { type: 'text', text: THREE_SHOT_PROMPTS.writeStoryboard },
       { type: 'tool_use', id: 'r1', name: 'canvas_read', input: {} },

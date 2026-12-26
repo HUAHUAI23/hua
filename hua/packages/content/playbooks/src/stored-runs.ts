@@ -1,7 +1,7 @@
 /** 读写本机 script_runs 表，确保同作品同请求 ID 幂等且至多存在一个活动运行。 */
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ChainSettledEvent, ChainErrorCode, ChainRun, ChainRunId, DocumentTarget } from '@hua/chains'
-import { DocumentIdSchema } from '@hua/contracts'
+import { DocumentIdSchema, TaskInitiatorSchema, type TaskInitiator } from '@hua/contracts'
 import type { SqliteRow, SqliteSession } from '@hua/db'
 import type { CostEstimate } from '@hua/generation'
 import { UUID_V7_PATTERN } from '@hua/ids'
@@ -44,6 +44,8 @@ const rowSchema = z.strictObject({
   script_id: scriptIdSchema,
   request_id: requestIdSchema,
   request_hash: quoteIdSchema,
+  author_request_hash: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
+  auto_origin_json: z.string().nullable(),
   expected_revision: z.int().positive(),
   position_json: z.string(),
   inputs_json: z.string(),
@@ -61,6 +63,8 @@ export interface StoredScriptRun {
   readonly scriptId: ScriptId
   readonly requestId: RequestId
   readonly quoteId: QuoteId
+  readonly authorRequestHash: string | null
+  readonly autoOrigin: TaskInitiator | null
   readonly expectedRevision: number
   readonly position: Position
   readonly materials: readonly Material[]
@@ -97,6 +101,8 @@ export function parseStoredRun(raw: SqliteRow): StoredScriptRun {
     scriptId: row.script_id,
     requestId: row.request_id,
     quoteId: row.request_hash,
+    authorRequestHash: row.author_request_hash,
+    autoOrigin: row.auto_origin_json === null ? null : TaskInitiatorSchema.parse(JSON.parse(row.auto_origin_json)),
     expectedRevision: row.expected_revision,
     position,
     materials,
@@ -193,6 +199,8 @@ export function insertQueuedRun(
     readonly scriptId: ScriptId
     readonly requestId: RequestId
     readonly quote: Quote
+    readonly authorRequestHash: string | null
+    readonly autoOrigin: TaskInitiator | null
     readonly expectedRevision: number
     readonly now: number
   },
@@ -207,10 +215,10 @@ export function insertQueuedRun(
   const targetJson = JSON.stringify(targetSchema.parse(quote.target))
   db.run(`INSERT INTO script_runs (
     id, created_at, updated_at, script_id, request_id, request_hash, expected_revision,
-    position_json, inputs_json, target_json, state, dispatch_started
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0)`, [
+    position_json, inputs_json, target_json, author_request_hash, auto_origin_json, state, dispatch_started
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0)`, [
     id, now, now, scriptId, requestId, quote.requestDigest, expectedRevision,
-    positionJson, inputsJson, targetJson,
+    positionJson, inputsJson, targetJson, entry.authorRequestHash, entry.autoOrigin && JSON.stringify(entry.autoOrigin),
   ])
   const inserted = findRunById(db, id)
   if (!inserted) throw new PlaybookError('HUA_PLY_STORAGE_FAILED')

@@ -106,7 +106,7 @@ function inventory(root: string) {
   const methods = new Map<string, string>()
   const tools = new Map<string, string>()
   const files = ts.sys.readDirectory(resolve(root, 'hua/packages'), EXTENSIONS, ['**/*.d.ts'],
-    ['client/*/src/**/*', 'agent/tool-*/src/**/*'])
+    ['client/*/src/**/*', 'agent/tool-*/src/**/*', 'agent/agent-kit/src/**/*'])
   // Keep CanvasEdit distinct from string without resolving the entire workspace.
   const canvasTypes = resolve(root, 'hua/packages/canvas/canvas-yjs/src/types.ts')
   files.push(canvasTypes)
@@ -116,7 +116,7 @@ function inventory(root: string) {
   })
   const checker = program.getTypeChecker()
   for (const file of program.getSourceFiles()) {
-    if (file.fileName.includes('/agent/tool-')) collectTools(file, tools)
+    if (file.fileName.includes('/packages/agent/')) collectTools(file, tools)
     else if (file.fileName.includes('/client/') && file.text.includes('remote')) collectMethods(file, checker, methods)
   }
   return { methods, tools }

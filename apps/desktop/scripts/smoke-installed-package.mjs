@@ -18,6 +18,8 @@ import { verifyFfmpegResources } from '../src/ffmpeg-resources.ts'
 import { removePackageFromAsar } from './asar-bundle-utils.mjs'
 import { requiredRuntimePackageFiles } from './pack-hua-runtime.ts'
 import { generateThroughRelay, startRelayVendor } from './smoke-relay.mjs'
+import { packagedMacOSCua } from './prepare-macos-cua.ts'
+import { verifyWindowsCuaHelper } from './verify-windows-cua-helper.ts'
 import { smokeRenderer } from './smoke-renderer.mjs'
 import { VIDEO_ACCEPTANCE_PATCH, verifyVideoWorkspace } from './smoke-video.mjs'
 
@@ -44,6 +46,18 @@ let mounted = false
 
 function run(file, args) {
   execFileSync(file, args, { stdio: 'inherit', timeout: 120_000, windowsHide: true })
+}
+
+function verifyInstalledComputerUse(archive) {
+  const root = join(archive + '.unpacked', 'dsh')
+  if (values.target === 'win-x64') {
+    const script = fileURLToPath(new URL('./smoke-windows-cua.ps1', import.meta.url))
+    run('pwsh', ['-NoProfile', '-NonInteractive', '-File', script, '-Executable', verifyWindowsCuaHelper(root, 'x64')])
+  } else {
+    const script = fileURLToPath(new URL('../../../scripts/cua-helper/smoke.py', import.meta.url))
+    run('python3', ['-B', script, packagedMacOSCua(root, values.target === 'mac-arm64' ? 'arm64' : 'x64')])
+  }
+  console.log(`desktop acceptance: ${values.target} installed Computer Use helper returned permission status and exited`)
 }
 
 function verifyInstalledElectronResources(target, root) {
@@ -470,6 +484,7 @@ async function verifyInstalledVideo(executable, ffmpegRoot) {
 
 try {
   const application = installedApplication()
+  verifyInstalledComputerUse(application.archive)
   await verifyHuaBundle(application.archive)
   const cloudEnvironment = await verifyInstalledCloud(application.archive)
   const ffmpegRoot = await verifyInstalledFfmpeg(application.archive)

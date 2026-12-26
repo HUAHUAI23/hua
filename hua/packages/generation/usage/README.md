@@ -8,6 +8,8 @@ Host service that stores external-call usage records in the local SQLite databas
 
 Host 可用 `recordUsage(ctx, input)` 单独写入用量，或在已有写事务中调用 `recordUsageInTransaction(db, input)`，将用量与运行终态一起提交。两者都按 `callRef` 去重。
 
+Host 通过 `huaUsage.generationCharges(sessionId, taskIds)` 读取本会话指定生成任务的入账参考费用。缺少回执时标记金额待核实，币种不同不合计。
+
 Host 的 `pendingTaskCosts(ctx, sessionId)` 读取该会话仍在途的生成估价，排除同一次提交已入账的费用，包括实际金额为零的回执。恢复时按任务 ID 和提交次数识别旧版 start、poll 已入账记录，重复回执不再收费。
 
 用量服务启动时重放未入账的生成回执，查询会话预留时也会重试该会话的回执。失败时按同一次提交的在途估价与待入账实收的较大值占用额度。调用方应在查询预留之后读取用量汇总。

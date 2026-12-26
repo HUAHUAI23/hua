@@ -570,6 +570,11 @@ final class AXAccess {
         guard let position = try attribute(element, "AXPosition") else { return nil }
         return try bounds(position: position, size: attribute(element, "AXSize"))
     }
+    func enclosingWindowInfo(_ enclosing: (element: AXUIElement, id: UInt32), owner: ProcessIdentity) throws -> WindowInfo {
+        try WindowGeometry.resolve(owner: owner, windowID: enclosing.id) {
+            try bounds(enclosing.element)
+        }
+    }
     func coordinateWindow(_ identity: ProcessIdentity, _ windowID: UInt32, budget: inout AXChildRecoveryBudget, forClick: Bool = false,
                                   trace: ScreenshotTrace? = nil) throws -> (window: WindowInfo, element: AXUIElement?) {
         var element: AXUIElement?

@@ -207,7 +207,7 @@ export function readFlowRunPresentation(value: unknown): FlowRunPresentation | n
   }
 }
 
-/** Versioned display projection for an asset_upsert or asset_attach_image tool result. */
+/** Versioned display projection for asset writes and image attachments. */
 export type AssetChangedPresentation =
   | {
       readonly schema: 'hua.asset.changed.v1'
@@ -339,6 +339,8 @@ export function routeCanvasCard(tool: string, value: unknown) {
     case 'compose_status':
     case 'compose_cancel': return readComposePresentation(tool, value)
     case 'flow_run': return readFlowRunPresentation(value)
+    case 'create_asset':
+    case 'update_asset':
     case 'asset_upsert': {
       const parsed = readAssetChangedPresentation(value)
       return parsed?.action === 'upsert' ? parsed : null
