@@ -503,27 +503,27 @@ describe('VideoGenerationCard continuation actions', () => {
   })
 })
 
-describe('Cloud prices before submission', () => {
-  function prices(video: 'cloud' | 'byok' = 'cloud') {
-    const listeners = new Set<() => void>()
-    const cloud = { summary: 'Pro', blocked: undefined, revision: 1 }
-    let state: ReturnType<import('@hua/ui-settings-models/client').ModelBilling['get']> = {
-      failed: false, sources: { image: 'cloud', video }, cloud,
-    }
-    const billing = {
-      get: () => state, DraftNotice: () => null, openModels: vi.fn(), openAccount: vi.fn(),
-      subscribe: (notify: () => void) => { listeners.add(notify); return () => { listeners.delete(notify) } },
-    }
-    const quoteNode = vi.fn(async (_id: NodeId, _signal: AbortSignal, _predecessors?: readonly NodeId[]) => ({ amount: 12, expiresAt: Date.now() + 60_000 }))
-    function offline(source: 'cloud' | 'byok') {
-      act(() => {
-        state = { ...state, sources: { image: source, video: source }, cloud: { ...cloud, blocked: '离线' } }
-        for (const notify of listeners) notify()
-      })
-    }
-    return { billing, quoteNode, offline }
+function prices(video: 'cloud' | 'byok' = 'cloud') {
+  const listeners = new Set<() => void>()
+  const cloud = { summary: 'Pro', blocked: undefined, revision: 1 }
+  let state: ReturnType<import('@hua/ui-settings-models/client').ModelBilling['get']> = {
+    failed: false, sources: { image: 'cloud', video }, cloud,
   }
+  const billing = {
+    get: () => state, DraftNotice: () => null, openModels: vi.fn(), openAccount: vi.fn(),
+    subscribe: (notify: () => void) => { listeners.add(notify); return () => { listeners.delete(notify) } },
+  }
+  const quoteNode = vi.fn(async (_id: NodeId, _signal: AbortSignal, _predecessors?: readonly NodeId[]) => ({ amount: 12, expiresAt: Date.now() + 60_000 }))
+  function offline(source: 'cloud' | 'byok') {
+    act(() => {
+      state = { ...state, sources: { image: source, video: source }, cloud: { ...cloud, blocked: '离线' } }
+      for (const notify of listeners) notify()
+    })
+  }
+  return { billing, quoteNode, offline }
+}
 
+describe('Cloud prices before submission', () => {
   it.each(['group', 'section'])('prices a single selected %s from its toolbar and blocks only cloud runs offline', async kind => {
     const group = makeFlowGroup(newNodeId(), 'Group')
     const section: CanvasNode = {
@@ -775,7 +775,7 @@ describe('NodeRunOverlay stale badge, clearing, and one-click rerun actions', ()
     expect(screen.getByTestId('node-run-badge').textContent).toBe('')
   })
 
-  it('streams stale transitions through Surface without mutating Y.Doc and routes downstream rerun to generation bridge', async () => {
+  it('withdraws the stale downstream total on a Surface parameter update and reruns only after repricing', async () => {
     const canvasId = newCanvasId()
     const doc = new Y.Doc()
     const t1 = newGenTaskId()
@@ -789,6 +789,11 @@ describe('NodeRunOverlay stale badge, clearing, and one-click rerun actions', ()
     writeEdgeToDoc(doc, { id: newEdgeId(), source: shot1.id, target: shot2.id, kind: 'continuation' })
     writeEdgeToDoc(doc, { id: newEdgeId(), source: shot2.id, target: shot3.id, kind: 'continuation' })
 
+    const data = (id: NodeId) => doc.getMap<Y.Map<Y.Map<{ durationSeconds: number }>>>('nodes').get(id)!.get('data')!
+    for (const shot of [shot1, shot2, shot3]) data(shot.id).set('params', { durationSeconds: 5 })
+    const { billing } = prices()
+    const delta = Promise.withResolvers<string>()
+    const applied = Promise.withResolvers<number>()
     const initialUpdate = Y.encodeStateAsUpdate(doc)
     const yjsWrites = vi.fn()
     doc.on('update', yjsWrites)
@@ -818,6 +823,10 @@ describe('NodeRunOverlay stale badge, clearing, and one-click rerun actions', ()
       updateNode: async () => 1,
       runNode,
       runDownstream,
+      quoteNode: async (_canvasId, id) => ({
+        amount: 12 * (data(id).get('params')!.durationSeconds / 5),
+        expiresAt: Date.now() + 60_000,
+      }),
       cancelRun: async () => {},
       nodeRunStates: async () => [
         { nodeId: shot2.id, runId: 'run-prev', status: 'succeeded', stale: true, createdAt: 1000, updatedAt: 1000 },
@@ -844,14 +853,16 @@ describe('NodeRunOverlay stale badge, clearing, and one-click rerun actions', ()
       <Surface
         canvasId={canvasId}
         t={t}
+        billing={billing}
         actions={{
           changed: () => {},
           snapshot: async () => ({ ok: true, value: { seq: 1, update: initialUpdate } }),
           follow: (_cid, _seq, signal) => ({
-            send: () => {},
+            send: ack => { applied.resolve(ack.appliedSeq) },
             end: () => {},
             dispose: () => {},
             async *[Symbol.asyncIterator]() {
+              yield { seq: 2, update: await delta.promise }
               await new Promise<void>(resolve => {
                 if (signal.aborted) resolve()
                 else signal.addEventListener('abort', () => { resolve() }, { once: true })
@@ -877,11 +888,27 @@ describe('NodeRunOverlay stale badge, clearing, and one-click rerun actions', ()
     expect(screen.getByTestId('node-stale-reason').textContent).toBe('镜头 1 已换了版本，这条视频接的还是旧版本的尾帧')
     expect(yjsWrites).not.toHaveBeenCalled()
 
-    // Trigger downstream rerun on shot2 (which continues into shot3).
-    fireEvent.click(screen.getByTestId('node-stale-rerun-downstream-button'))
-    await waitFor(() => {
-      expect(runDownstream).toHaveBeenCalledWith(canvasId, shot2.id)
+    const downstream = screen.getByTestId('node-stale-rerun-downstream-button')
+    await waitFor(() => { expect(downstream.parentElement?.textContent).toContain('预计 24 额度') })
+    expect(downstream).toHaveProperty('disabled', false)
+
+    const vector = Y.encodeStateVector(doc)
+    data(shot3.id).set('params', { durationSeconds: 10 })
+    yjsWrites.mockClear()
+    await act(async () => {
+      delta.resolve(Buffer.from(Y.encodeStateAsUpdate(doc, vector)).toString('base64'))
+      expect(await applied.promise).toBe(2)
     })
+    expect(screen.getByTestId('node-stale-rerun-button').parentElement?.textContent).toContain('预计 12 额度')
+    expect(downstream.parentElement?.textContent).not.toContain('预计 24 额度')
+    expect(downstream).toHaveProperty('disabled', true)
+    fireEvent.click(downstream)
+    expect(runDownstream).not.toHaveBeenCalled()
+
+    await waitFor(() => { expect(downstream.parentElement?.textContent).toContain('预计 36 额度') })
+    expect(downstream).toHaveProperty('disabled', false)
+    fireEvent.click(downstream)
+    await waitFor(() => { expect(runDownstream).toHaveBeenCalledExactlyOnceWith(canvasId, shot2.id) })
 
     // Host emits settled fresh state -> stale badge clears.
     act(() => {
