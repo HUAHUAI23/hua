@@ -1,5 +1,7 @@
 /** 工作台的不可变方法、作品进度、单步授权和稿件历史。 */
-import type { Branded } from '@deepseek-ai/dsh-brand'
+import { defaultMethod } from './default-method.generated.ts'
+export { defaultMethod }
+import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import type { ChainErrorCode, ChainRequest, ChainRun, DocumentTarget, PlaybookRunId } from '@hua/chains'
 import type { ScriptId as ContractScriptId } from '@hua/contracts'
 import type { BasisRef, DocumentScope } from '@hua/documents'
@@ -52,8 +54,10 @@ export type Step = Edit & Position & {
 export type ContextRef =
   | { readonly kind: 'source' }
   | ({ readonly kind: 'step' } & StepRef)
-  | { readonly kind: 'follows_delivery'; readonly stageId: StageId }
-  | { readonly kind: 'continuity'; readonly count: number }
+  /** 可额外读取后续已采纳的细纲。 */
+  | { readonly kind: 'follows_delivery'; readonly stageId: StageId; readonly after?: number }
+  /** 指定跟随本阶段的阶段时，回看其最近已采纳的前集成果。 */
+  | { readonly kind: 'continuity'; readonly count: number; readonly stageId?: StageId }
 
 /** 方法内按键共享的写作指导。启用条件只用于按需加载。 */
 export interface MethodModule {
@@ -99,6 +103,7 @@ export interface StageDefinition {
 
 /** 发布后修改方法须创建新快照。 */
 export interface MethodDefinition {
+  readonly description?: string
   readonly name: string
   readonly language: ChainRequest['locale']
   /** 版本 1 保留原步骤，版本 2 支持模块和阶段指导。 */
@@ -108,8 +113,14 @@ export interface MethodDefinition {
   readonly delivery: StepRef
 }
 
-/** 列表只公开名称和阶段数量，时间为 Unix 毫秒。 */
+/** 用内置方法创建作品时仅保留正文。用户编辑内置方法后另存并设为默认。 */
+export interface PublishMethodInput extends MethodDefinition {
+  readonly purpose?: 'builtin' | 'activate'
+}
+
+/** 目录项不包含写作指导，时间为 Unix 毫秒。 */
 export interface MethodSummary {
+  readonly description?: string
   readonly id: MethodId
   readonly scope: DocumentScope
   readonly name: string
@@ -117,8 +128,26 @@ export interface MethodSummary {
   readonly updatedAt: number
 }
 
-/** 已发布并可被作品永久引用的方法。 */
+/** 默认方法独立于分页游标。未设置时使用内置方法。 */
+export interface MethodPage extends PageOf<MethodSummary> {
+  readonly defaultMethod?: MethodSummary
+}
+
+/** 包含完整阶段与模块的方法。作品绑定发布后的快照。 */
 export interface MethodSnapshot extends MethodDefinition, MethodSummary {}
+
+/** 方法库中的内置入口，作品绑定时另存带实际 ID 的快照。 */
+export const BUILTIN_METHOD_ID = brandString<MethodId>('builtin')
+
+/**
+ * @param scope - 当前方法库所属的项目或画布。
+ * @param language - 内置原文的语言。
+ * @returns 与个人方法共用展示和导出逻辑的内置原文，不写入方法库。
+ */
+export function builtinSnapshot(scope: DocumentScope, language: MethodDefinition['language']): MethodSnapshot {
+  const method = defaultMethod(language)
+  return { ...method, id: BUILTIN_METHOD_ID, scope, stageCount: method.stages.length, updatedAt: 0 }
+}
 
 /** 单集作品也有第 1 集。 */
 export interface EpisodeSpec {
@@ -358,3 +387,12 @@ export type PlaybookWatchFrame =
   | PlaybookChangedFrame
   | PlaybookRunFrame
   | PlaybookCheckpointFrame
+
+/**
+ * @param method - 已授权的方法或内置方法。
+ * @returns 可直接重新导入的 JSON，保留旧版交付位置。
+ */
+export function exportMethod(method: MethodDefinition): string {
+  const { name, description, language, formatVersion, stages, modules, delivery } = method
+  return JSON.stringify({ format: 'hua.script-playbook.v1', definition: { name, description, language, formatVersion, stages, modules, delivery } }, null, 2)
+}

@@ -16,7 +16,8 @@ import type {
   MethodDefinition,
   MethodId,
   MethodSnapshot,
-  MethodSummary,
+  MethodPage,
+  PublishMethodInput,
   Page,
   PageOf,
   PlaybookWatchFrame,
@@ -65,9 +66,14 @@ export interface PlaybooksActions {
   listScripts(scope: DocumentScope, page?: Page): Promise<PageOf<ScriptSummary>>
   readScript(id: ScriptId, focus?: Position): Promise<ScriptView>
   createScript(scope: DocumentScope, input: CreateScriptInput): Promise<ScriptView>
-  listMethods(scope: DocumentScope, page?: Page): Promise<PageOf<MethodSummary>>
+  listMethods(scope: DocumentScope, page?: Page): Promise<MethodPage>
+  copyMethod(scope: DocumentScope, id: MethodId, name: string): Promise<MethodSnapshot>
+  renameMethod(scope: DocumentScope, id: MethodId, name: string): Promise<MethodSnapshot>
+  deleteMethod(scope: DocumentScope, id: MethodId): Promise<void>
+  setDefaultMethod(scope: DocumentScope, id: MethodId | null): Promise<void>
+  previewMethodImport(scope: DocumentScope, json: string): Promise<MethodDefinition>
   readMethod(id: MethodId): Promise<MethodSnapshot>
-  publishMethod(scope: DocumentScope, definition: MethodDefinition): Promise<MethodSnapshot>
+  publishMethod(scope: DocumentScope, definition: PublishMethodInput): Promise<MethodSnapshot>
   listSourceDocuments(scope: DocumentScope): Promise<readonly DocumentView[]>
   createFromText(scope: DocumentScope, input: CreateFromTextInput): Promise<ScriptView>
   updateScript(edit: Edit, change: ScriptChange): Promise<ScriptView>
@@ -184,7 +190,7 @@ export function useMethodsPagesQuery(
     enabled: enabled && scope !== undefined,
     initialPageParam: undefined as Page | undefined,
     queryFn: ({ pageParam }) => {
-      if (!scope) return Promise.resolve({ items: [] } as PageOf<MethodSummary>)
+      if (!scope) return Promise.resolve({ items: [] } as MethodPage)
       return actions.listMethods(scope, pageParam)
     },
     getNextPageParam: (lastPage) => lastPage.next,

@@ -63,7 +63,7 @@ export function MethodPicker({
   )
   const items = useMemo(() => {
     const published = buildMethodPickerItems(pageItems, selectedOption, debouncedSearch)
-    if (!builtin || published.some(item => item.name === builtin.name || item.id === builtin.id)) return published
+    if (!builtin || published.some(item => item.id === builtin.id)) return published
     return [...published, ...filterMethods([builtin], debouncedSearch)]
   }, [builtin, debouncedSearch, pageItems, selectedOption])
 

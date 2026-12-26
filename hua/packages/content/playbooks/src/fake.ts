@@ -8,7 +8,7 @@ import { PlaybookError } from './errors.ts'
 import { validateMethod } from './positions.ts'
 import { createRuns, type RunOptions } from './fake-runs.ts'
 import { basis, ScriptState, validateCreation, validateText } from './script.ts'
-import type { Checkpoint, MethodId, MethodSnapshot, MethodSummary, Page, PageOf, ScriptId, ScriptSummary } from './types.ts'
+import type { Checkpoint, PublishMethodInput, MethodId, MethodSnapshot, MethodSummary, Page, PageOf, ScriptId, ScriptSummary } from './types.ts'
 
 /** Host 注入的授权、共享 DOC、CHN 服务和提交后通知。 */
 export interface FakePlaybooksOptions extends RunOptions {
@@ -50,6 +50,9 @@ function pageOf<T extends MethodSummary | ScriptSummary>(rows: T[], page?: Page)
 export function createFakePlaybooks(options: FakePlaybooksOptions): Playbooks {
   const methods = new Map<MethodId, MethodSnapshot>()
   const requests = new Map<string, { id: ScriptId; payload: string }>()
+  const builtins = new Set<MethodId>()
+  const defaults = new Map<string, MethodId>()
+  const key = (scope: DocumentScope) => scope.kind + scope.id
   const scripts = new Map<ScriptId, ScriptState>()
 
   function notify<T>(listener: ((event: T) => void) | undefined, event: T): void {
@@ -90,21 +93,57 @@ export function createFakePlaybooks(options: FakePlaybooksOptions): Playbooks {
     event => { notify(options.onRun, event) },
     committed,
   )
+  function scoped(scope: DocumentScope, id: MethodId, allowBuiltin = false) {
+    if (!allowBuiltin && builtins.has(id)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+    const source = method(id)
+    if (!sameScope(scope, source.scope)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+    return source
+  }
+
+  function insert(scope: DocumentScope, { purpose, ...definition }: PublishMethodInput, replace?: MethodId) {
+    authorize(scope)
+    validateMethod(definition)
+    const id = brandString<MethodId>(uuidv7())
+    const snapshot = structuredClone({ ...definition, id, scope, stageCount: definition.stages.length, updatedAt: Date.now() })
+    if (purpose === 'builtin') builtins.add(id)
+    else if (purpose === 'activate') defaults.set(key(scope), id)
+    else if (replace) {
+      methods.delete(replace)
+      if (defaults.get(key(scope)) === replace) defaults.set(key(scope), id)
+    } else if (![...methods.values()].some(item => !builtins.has(item.id) && sameScope(scope, item.scope))) defaults.set(key(scope), id)
+    methods.set(id, snapshot)
+    notify(options.onChanged, { scope, methodId: id })
+    return structuredClone(snapshot)
+  }
+
   return {
     listMethods(scope, page) {
       authorize(scope)
-      return pageOf([...methods.values()].filter(m => sameScope(m.scope, scope))
-        .map(({ id, name, stageCount, updatedAt }) => ({ id, scope, name, stageCount, updatedAt })), page)
+      const rows = [...methods.values()].filter(m => !builtins.has(m.id) && sameScope(m.scope, scope))
+        .map(({ id, name, description, stageCount, updatedAt }) => ({ id, scope, name, stageCount, updatedAt, ...(description !== undefined && { description }) }))
+      const defaultMethod = rows.find(item => item.id === defaults.get(key(scope)))
+      return { ...pageOf(rows, page), ...(defaultMethod && { defaultMethod: structuredClone(defaultMethod) }) }
     },
     method: id => structuredClone(method(id)),
-    publish(scope, definition) {
-      authorize(scope)
-      validateMethod(definition)
-      const id = brandString<MethodId>(uuidv7())
-      const snapshot = structuredClone({ ...definition, id, scope, stageCount: definition.stages.length, updatedAt: Date.now() })
-      methods.set(id, snapshot)
+    publish: (scope, definition) => insert(scope, definition),
+    copyMethod: (scope, id, name) => insert(scope, { ...scoped(scope, id, true), name: name.trim() }),
+    renameMethod: (scope, id, name) => insert(scope, { ...scoped(scope, id), name: name.trim() }, id),
+    deleteMethod(scope, id) {
+      scoped(scope, id)
+      methods.delete(id)
+      if (defaults.get(key(scope)) === id) defaults.delete(key(scope))
       notify(options.onChanged, { scope, methodId: id })
-      return structuredClone(snapshot)
+    },
+    setDefaultMethod(scope, id) {
+      authorize(scope)
+      const old = defaults.get(key(scope))
+      if (id === old) return
+      if (id !== null) {
+        scoped(scope, id)
+        defaults.set(key(scope), id)
+      } else defaults.delete(key(scope))
+      const changed = id ?? old
+      if (changed) notify(options.onChanged, { scope, methodId: changed })
     },
     create(scope, input) {
       authorize(scope)
