@@ -76,12 +76,12 @@ export function createTranslator(language: 'en' | 'zh' = 'en') {
  * @returns 会话引用和释放记录。
  */
 export function createFakeSessionRef(sessionId: SessionId, ready = Promise.resolve()) {
-  const release = vi.fn()
+  const release = vi.fn<SessionReference['release']>()
   const ref = {
     sessionId,
     ready: ready.then(() => ({ sessionId })),
     release,
-  } as unknown as SessionReference
+  } as Partial<SessionReference> as SessionReference
   return { ref, release }
 }
 
