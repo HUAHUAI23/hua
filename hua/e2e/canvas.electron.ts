@@ -542,6 +542,8 @@ test('从生图输出拖到空白处新建生视频，首帧连线与节点一�
     await expect(page.locator('.react-flow__node.selected')).toHaveCount(0)
     const dropX = pane.x + pane.width * 0.68
     const drag = async () => {
+      expect(await page.evaluate(({ x, y }) =>
+        document.elementFromPoint(x, y)?.classList.contains('react-flow__pane'), { x: dropX, y })).toBe(true)
       await source.hover()
       await page.mouse.down()
       await page.mouse.move(dropX, y, { steps: 16 })
@@ -549,7 +551,9 @@ test('从生图输出拖到空白处新建生视频，首帧连线与节点一�
     }
     await drag()
     const menu = page.locator('[data-canvas-add-menu]')
-    await expect(menu.getByRole('menuitem')).toHaveCount(1)
+    await expect(menu.getByRole('menuitem')).toHaveCount(2)
+    await expect(menu.locator('[data-node-kind="image_generation"]')).toBeFocused()
+    await page.keyboard.press('ArrowDown')
     await expect(menu.locator('[data-node-kind="video_generation"]')).toBeFocused()
     await page.screenshot({ path: test.info().outputPath('downstream-menu.png') })
     await page.keyboard.press('Escape')
@@ -582,7 +586,7 @@ test('生视频停靠面板避开对话和视口控件，按钮下沿可命中',
     const dock = page.locator('[data-canvas-dock]')
     const toggle = page.getByRole('button', { name: /Minimap|小地图/ })
     const controls = toggle.locator('..')
-    for (const [width, height, collapse] of [[1600, 900, false], [1050, 600, false], [810, 720, false], [1440, 900, true]] as const) {
+    for (const [width, height, collapse] of [[1600, 900, false], [1050, 600, false], [810, 720, false], [810, 600, false], [1440, 900, true]] as const) {
       await resizeWindow(width, height)
       if (width === 810) {
         const handle = page.getByRole('button', { name: /^(Resize conversation|调整对话宽度)$/ })
@@ -616,7 +620,7 @@ test('生视频停靠面板避开对话和视口控件，按钮下沿可命中',
       if (!bounds) throw new Error('Missing minimap')
       expect(bounds.y + bounds.height).toBeLessThan(panel.y)
       await map.click({ trial: true })
-      await page.screenshot({ path: test.info().outputPath(`video-selection-${width}.png`) })
+      await page.screenshot({ path: test.info().outputPath(`video-selection-${width}-${height}.png`) })
       await toggle.click()
     }
   })
@@ -632,7 +636,8 @@ test('生图选中和取消选中时小地图与视口控件均可点击', async
     const dock = page.locator('[data-canvas-dock]')
     for (const selected of [true, false]) {
       if (!selected) await page.locator('.react-flow__pane').click({ position: { x: 24, y: 100 } })
-      await expect(dock).toHaveCount(selected ? 1 : 0)
+      await expect(dock.getByTestId('generation-composer')).toHaveCount(selected ? 1 : 0)
+      await expect(page.locator('[data-draft-dock]')).toHaveCount(selected ? 0 : 1)
       for (const [width, height] of [[1440, 900], [1050, 720]] as const) {
         await resizeWindow(width, height)
         await toggle.click()
@@ -641,11 +646,10 @@ test('生图选中和取消选中时小地图与视口控件均可点击', async
         const controls = await toggle.locator('..').boundingBox()
         if (!bounds || !controls) throw new Error('Missing viewport controls')
         expect(bounds.y + bounds.height).toBeLessThan(controls.y)
-        if (selected) {
-          const panel = await dock.boundingBox()
-          if (!panel) throw new Error('Missing dock')
-          expect(bounds.y + bounds.height).toBeLessThan(panel.y)
-        }
+        const panel = await dock.boundingBox()
+        if (!panel) throw new Error('Missing dock')
+        expect(bounds.y + bounds.height).toBeLessThan(panel.y)
+        expect(panel.y + panel.height).toBeLessThan(controls.y)
         await map.click({ trial: true })
         await page.screenshot({ path: test.info().outputPath(`map-${width}-${selected}.png`) })
         await toggle.click()
@@ -818,17 +822,19 @@ test('节点工具条与快捷键复制参数、错位粘贴，撤销后可再�
     await expect(run).toBeEnabled()
     const quality = page.locator('[data-param-key="quality"] select')
     await quality.selectOption('high')
-    const original = (await nodes.boundingBox())!
     await nodes.click({ position: { x: 18, y: 18 } })
     await page.keyboard.press('ControlOrMeta+c')
     await page.keyboard.press('ControlOrMeta+v')
     await expect(nodes).toHaveCount(2)
     const selected = page.locator('.react-flow__node-image_generation.selected')
-    await expect(selected).toContainText('雨后街道')
+    await expect(selected).toContainText(/No image output yet|暂无图片输出/)
     await expect(prompt).toHaveValue('雨后街道，远处有一盏暖黄色的路灯')
     await expect(quality).toHaveValue('high')
-    await expect.poll(async () => (await selected.boundingBox())?.x).toBeGreaterThan(original.x)
-    expect((await selected.boundingBox())!.y).toBeGreaterThan(original.y)
+    // Opening the copy can pan the viewport to keep it above the composer.
+    const original = (await page.locator('.react-flow__node-image_generation:not(.selected)').boundingBox())!
+    const copy = (await selected.boundingBox())!
+    expect(copy.x).toBeGreaterThan(original.x)
+    expect(copy.y).toBeGreaterThan(original.y)
     await page.screenshot({ path: test.info().outputPath('node-toolbar.png') })
     await expect(toolbar.getByRole('button', { name: /No media to preview|暂无可预览/ })).toBeDisabled()
     await page.keyboard.press('ControlOrMeta+z')
