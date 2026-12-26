@@ -479,7 +479,9 @@ def cycle(only=None):
             if not candidates:
                 continue
             if not job.get("sid") or slot not in candidates:
-                slot = next((s for s in candidates if s != job["author"]), candidates[0])
+                awaited = {j["slot"] for j in tasks if j["state"] == "queued" and j["kind"] == "fix"}
+                others = [s for s in candidates if s != job["author"]]
+                slot = next((s for s in others if s not in awaited), (others or candidates)[0])
         else:
             if slot not in free:
                 continue
