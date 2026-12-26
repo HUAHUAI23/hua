@@ -56,7 +56,15 @@ function invalid(message: string) {
   return new GatewayHttpError('HUA_GW_INVALID_REQUEST', message)
 }
 
-function objectKey(accountId: string, clientTaskId: string, purpose: 'input' | 'upload', id: string) {
+/**
+ * Key of one temporary input object.
+ * @param accountId - Owner.
+ * @param clientTaskId - Task key of the owner.
+ * @param purpose - `upload` is writable by the client URL, `input` holds the verified copy.
+ * @param id - Temporary object record.
+ * @returns Object key in the temporary bucket.
+ */
+export function temporaryObjectKey(accountId: string, clientTaskId: string, purpose: 'input' | 'upload', id: string) {
   return `gateway/${accountId}/${clientTaskId}/${purpose}/${id}`
 }
 
@@ -127,7 +135,7 @@ export class GatewayMediaInputs {
       const [row] = await tx.execute<{ id: string; expires_at: string }>(sql`
         INSERT INTO gateway.gateway_temp_objects
           (id, account_id, client_task_id, purpose, slot, object_key, kind, model_key, mime, sha256, bytes, expires_at)
-        SELECT ${id}, ${accountId}, ${key}, 'input', ${slot}, ${objectKey(accountId, key, 'input', id)},
+        SELECT ${id}, ${accountId}, ${key}, 'input', ${slot}, ${temporaryObjectKey(accountId, key, 'input', id)},
           ${kind}, ${model}, ${mime}, ${sha256}, ${request.bytes}::bigint, ${expiry}
         WHERE (SELECT count(*) FROM gateway.gateway_temp_objects
           WHERE account_id = ${accountId} AND client_task_id = ${key} AND purpose = 'input') < ${limits.maxInputs}
@@ -137,7 +145,7 @@ export class GatewayMediaInputs {
     })
     if (!reserved) throw new Error('The locked input disappeared')
     const url = await this.services.storage.signUpload({
-      key: objectKey(accountId, key, 'upload', reserved.id), mime, sha256, bytes: Number(request.bytes),
+      key: temporaryObjectKey(accountId, key, 'upload', reserved.id), mime, sha256, bytes: Number(request.bytes),
       ttlSeconds: this.services.ttlSeconds,
     })
     return { input_id: reserved.id, put_url: url, expires_at: new Date(reserved.expires_at).toISOString() }
@@ -168,7 +176,7 @@ export class GatewayMediaInputs {
       if (row.verified) continue
       if (signal.aborted) throw new GatewayClientDisconnectedError()
       const size = Number(row.bytes)
-      const upload = objectKey(accountId, request.client_task_id, 'upload', row.id)
+      const upload = temporaryObjectKey(accountId, request.client_task_id, 'upload', row.id)
       const bytes = await this.stored(this.services.storage.read(upload, size + 1))
       if (!bytes) throw invalid('A media input has not been uploaded')
       if (bytes.byteLength !== size || createHash('sha256').update(bytes).digest('hex') !== row.sha256

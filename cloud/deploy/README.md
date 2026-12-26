@@ -38,13 +38,14 @@ done
 | `HUA_CLOUD_ENTITLEMENT_KEYS` | api、密钥脚本 | 否 | 是 | 加密权益签名私钥。不设置时不提供 `GET /v1/entitlements` |
 | `HUA_CLOUD_CHANNEL_KEYS` | gateway | 是 | 是 | 加密模型渠道凭据，只交给网关 |
 | `HUA_CLOUD_GATEWAY_CONFIG` | gateway | 是 | 否 | 模型、准入档位与限额，见[网关配置](#网关配置) |
+| `HUA_CLOUD_TEMP_BUCKET` | worker | 否 | 是 | 网关临时桶，见[临时桶与数据保留](#临时桶与数据保留)。不设置时 worker 不删除对象 |
 | `HUA_CLOUD_API_HOST`、`HUA_CLOUD_GATEWAY_HOST`、`HUA_CLOUD_WORKER_HOST` | 对应服务 | 否 | 否 | 监听地址，默认 `0.0.0.0` |
 | `HUA_CLOUD_API_PORT`、`HUA_CLOUD_GATEWAY_PORT`、`HUA_CLOUD_WORKER_PORT` | 对应服务 | 否 | 否 | 监听端口，默认见上表 |
 | `HUA_CLOUD_API_DRAIN_MS`、`HUA_CLOUD_GATEWAY_DRAIN_MS`、`HUA_CLOUD_WORKER_DRAIN_MS` | 对应服务 | 否 | 否 | 停止时等待在途工作的最长毫秒数，默认 30000 |
 
 三个 `*_KEYS` 的格式相同：`{"active":"<版本>","keys":{"<版本>":"<32 字节的 base64>"}}`。各用不同的密钥。轮换时加入新版本并改 `active`，旧版本保留到没有数据使用它为止。
 
-对象存储目前没有变量：打开存储桶的目录发布和媒体任务还没有接入任何进程。
+打开存储桶的目录发布和媒体任务还没有接入任何进程。
 
 ### 网关配置
 
@@ -68,6 +69,25 @@ done
 - `images` 省略时，该模型不接受图片。
 - 可选项及默认值：`concurrency` 200（全部实例合计）、`channel_concurrency` 50（每个渠道）、`queue` `{"max_waiters":200,"max_wait_ms":10000}`、`rate_limits` 每分钟账号 60、设备 60、IP 600、`retry_window_ms` 86400000、`stream` `{"first_chunk_ms":120000,"idle_ms":120000,"total_ms":1800000,"drain_ms":30000}`。
 - `first_chunk_ms` 与 `idle_ms` 不能超过 240000。负载均衡的空闲超时要大于这两个值，并关闭对 `text/event-stream` 的缓冲。
+
+### 临时桶与数据保留
+
+`HUA_CLOUD_TEMP_BUCKET` 是一段 JSON：
+
+```json
+{
+  "endpoint": "https://<S3 兼容端点>",
+  "public_url": "https://<桌面端与厂商访问桶的地址>",
+  "bucket": "<私有桶>",
+  "region": "<地域>",
+  "access_key_id": "<访问密钥 ID>",
+  "secret_access_key": "<访问密钥>"
+}
+```
+
+可选项及默认值：`virtual_hosted_style` `false`、`timeout_ms` 30000（最大 60000）。
+
+worker 约每分钟删除一次到期的临时对象，到期后留 5 分钟余量。删除失败 5 分钟后重试，超过到期时间 1 小时仍失败则发 `cleanup` 运维告警。调用与任务记录创建满 18 个月后删除，临时对象没有确认删除的任务记录保留。桶上另配生命周期规则作兜底，删除创建超过 14 天的 `gateway/` 对象：输入在任务结束前和结束后 24 小时内、产物在交付后 72 小时内需要保留，期限不能短于这些窗口。
 
 ## 健康检查与停止
 

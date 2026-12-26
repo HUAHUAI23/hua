@@ -32,6 +32,7 @@ import { GatewayVideoTasks } from '../src/media/videos.ts'
 import { withBilling } from './billing-fixture.ts'
 import { startObjectStore } from './object-store.ts'
 import { hasRedis, withRedis, type LiveRedis } from './redis-fixture.ts'
+import { captureLogs, leaks, storedText } from './sensitive.ts'
 
 const live = it.skipIf(!hasPostgres || !hasRedis)
 const model = VOLCENGINE_SEEDANCE_2_0_KEY
@@ -378,6 +379,29 @@ live('keeps signed video URLs out of errors and task records when Ark echoes the
     expect(await response.text()).not.toContain('X-Amz-Signature')
     expect(await (await get()).text()).not.toContain('X-Amz-Signature')
     expect(JSON.stringify(await rows())).not.toContain('X-Amz-Signature')
+  }))
+
+live('keeps prompts, provider errors, keys and signed URLs out of media logs, tables and errors', () =>
+  withVideos(async ({ add, db, get, post, provider, sent, upload }) => {
+    const logs = captureLogs()
+    try {
+      await add()
+      const clip = await upload('ref-video', 'mp4')
+      const vendorError = 'canary-vendor-error-5d08'
+      provider.respond = index => Response.json({
+        error: { code: vendorError, message: `${vendorError} ${JSON.stringify(sent[index]!.body)}` },
+      }, { status: 400 })
+      const response = await post({ inputs: [clip.id] })
+      expect(response.status).toBe(502)
+      expect(JSON.stringify(sent[0]!.body)).toContain(params.prompt)
+      expect(leaks({ prompt: params.prompt, vendorError, channelKey: credential, signature: 'X-Amz-Signature' }, {
+        logs: logs.lines,
+        tables: await storedText(db),
+        errors: [await response.text(), await (await get()).text()],
+      })).toEqual([])
+    } finally {
+      logs.restore()
+    }
   }))
 
 live('two gateway instances accept 100 identical video submissions once and persist the provider receipt', () =>

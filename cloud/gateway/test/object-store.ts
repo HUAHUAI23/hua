@@ -18,6 +18,8 @@ export function startObjectStore(timeoutMs = 5_000) {
     checksums: true,
     down: false,
     reads: 0,
+    /** Keys whose DELETE fails. */
+    stuck: new Set<string>(),
   }
 
   async function checkSignature(request: Request, url: URL) {
@@ -59,6 +61,11 @@ export function startObjectStore(timeoutMs = 5_000) {
         }
         objects.set(key, body)
         return new Response(null, { headers: { ETag: '"test"' } })
+      }
+      if (request.method === 'DELETE') {
+        if (state.stuck.has(key)) return denied(500, 'InternalError')
+        objects.delete(key)
+        return new Response(null, { status: 204 })
       }
       state.reads++
       const object = objects.get(key)
