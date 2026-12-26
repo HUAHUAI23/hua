@@ -3,7 +3,8 @@ import type { ScriptSummary } from '@hua/playbooks/types'
 import { computeBookCompletedStages, formatUpdatedAt } from './domain.ts'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import { PlaybookBookCover } from './PlaybookBookCover.tsx'
-import { useScriptCardQuery, type PlaybooksActions } from './queries.ts'
+import { WorkActions } from './WorkActions.tsx'
+import type { PlaybooksActions } from './queries.ts'
 import styles from './playbooks.module.css'
 
 /** Props for `ScriptCard`. */
@@ -19,7 +20,6 @@ export interface ScriptCardProps {
  * @returns One card of the script grid.
  */
 export function ScriptCard({ actions, script, onOpen, t }: ScriptCardProps) {
-  const detail = useScriptCardQuery(actions, script).data
   return (
     <article className={styles.scriptCard}>
       <button
@@ -32,15 +32,16 @@ export function ScriptCard({ actions, script, onOpen, t }: ScriptCardProps) {
         <PlaybookBookCover completedStages={computeBookCompletedStages(script.progress)} t={t} />
         <span className={styles.scriptCardBody}>
           <span className={styles.scriptCardTitle}>{script.title}</span>
-          <span className={styles.scriptCardExcerpt}>{detail?.excerpt}</span>
+          <span className={styles.scriptCardExcerpt}>{script.excerpt}</span>
           <span className={styles.scriptCardMeta}>
-            {detail?.episodes !== undefined && <span>{formatMessage(t('episodeTotal'), { count: detail.episodes })}</span>}
+            {script.episodeCount !== null && <span>{formatMessage(t('episodeTotal'), { count: script.episodeCount })}</span>}
             <time dateTime={new Date(script.updatedAt).toISOString()}>
               {formatUpdatedAt(script.updatedAt, Date.now(), t('localeTag'))}
             </time>
           </span>
         </span>
       </button>
+      <WorkActions actions={actions} script={script} t={t} />
     </article>
   )
 }
