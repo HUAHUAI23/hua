@@ -406,11 +406,10 @@ describe('GenerationComposer & video run/cancel', () => {
 
   function expectBlocked(message: string) {
     expect(screen.getAllByText(message)).toHaveLength(2)
-    for (const id of ['node-run-button', 'video-card-run-button']) {
-      const button = screen.getByTestId<HTMLButtonElement>(id)
-      expect(button.disabled).toBe(true)
-      fireEvent.click(button)
-    }
+    const button = screen.getByTestId<HTMLButtonElement>('node-run-button')
+    expect(button.disabled).toBe(true)
+    fireEvent.click(button)
+    expect(screen.queryByTestId('video-card-run-button')).toBeNull()
   }
 
   it.each([false, true])('switches with a first frame and blocks a fixed ratio (continuation %s)', async continuation => {
@@ -437,7 +436,7 @@ describe('GenerationComposer & video run/cancel', () => {
     const switched = { ...data, model: target.key, params: { ...params, ratio: 'adaptive' } }
     await waitFor(() => { expect(onChangeNode).toHaveBeenCalledWith(switched) })
     rerender(view(switched))
-    for (const id of ['node-run-button', 'video-card-run-button']) expect(screen.getByTestId<HTMLButtonElement>(id).disabled).toBe(false)
+    expect(screen.getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
     fireEvent.change(screen.getByLabelText('ratio'), { target: { value: '16:9' } })
     const invalid = { ...switched, params }
     expect(onChangeNode).toHaveBeenLastCalledWith(invalid)
@@ -462,7 +461,7 @@ describe('GenerationComposer & video run/cancel', () => {
     expect(onChangeNode).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: seedance20Model.key, mediaSlots }))
   })
 
-  it('keeps audio while filtering mini and restores both run buttons with a reference image or video', () => {
+  it('keeps audio while filtering mini and enables submission with a reference image or video', () => {
     const mini = { ...seedance20Model, key: ModelKeySchema.parse('video/volcengine/doubao-seedance-2-0-mini-260615'),
       displayName: 'Seedance 2.0 mini' }
     const node = makeVideoNode({ model: mini.key, prompt: 'Waves', params: { durationSeconds: 6 } })
@@ -481,7 +480,7 @@ describe('GenerationComposer & video run/cancel', () => {
     for (const slot of ['referenceImages', 'referenceVideos']) {
       rerender(view({ ...audio, [slot]: [mediaItem()] }))
       expect(screen.queryByText('audioNeedsVisualReference')).toBeNull()
-      for (const id of ['node-run-button', 'video-card-run-button']) expect(screen.getByTestId<HTMLButtonElement>(id).disabled).toBe(false)
+      expect(screen.getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
     }
     rerender(view(audio, [mini, seedance20Model]))
     expect(Array.from(container.querySelectorAll('[data-model-key]'), el => el.getAttribute('data-model-key'))).toEqual([seedance20Model.key])
@@ -505,17 +504,15 @@ describe('GenerationComposer & video run/cancel', () => {
     }
     const { rerender } = render(view({}))
     expect(screen.getAllByText(message)).toHaveLength(2)
-    const buttons = ['node-run-button', 'video-card-run-button'].map(id => screen.getByTestId<HTMLButtonElement>(id))
-    for (const button of buttons) {
-      expect(button.disabled).toBe(true)
-      fireEvent.click(button)
-    }
+    const button = screen.getByTestId<HTMLButtonElement>('node-run-button')
+    expect(button.disabled).toBe(true)
+    fireEvent.click(button)
     expect(run).not.toHaveBeenCalled()
     rerender(view({ firstFrame: [mediaItem()] }))
     expect(screen.getAllByText(message)).toHaveLength(2)
     rerender(view({ [slot]: [mediaItem()] }))
     expect(screen.queryByText(message)).toBeNull()
-    for (const button of buttons) expect(button.disabled).toBe(false)
+    expect(button.disabled).toBe(false)
   })
 
   it.each(['veo-3.1-generate-preview', 'veo-3.1-fast-generate-preview'])('rechecks %s person generation when media changes', model => {
@@ -547,7 +544,7 @@ describe('GenerationComposer & video run/cancel', () => {
     fireEvent.change(select, { target: { value: '' } })
     expect(onChangeNode).toHaveBeenCalledWith({ ...data, mediaSlots: refs, params: {} })
     rerender(view(refs, {}))
-    for (const id of ['node-run-button', 'video-card-run-button']) expect(screen.getByTestId<HTMLButtonElement>(id).disabled).toBe(false)
+    expect(screen.getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
     rerender(view({}, { personGeneration: 'allow_adult' }))
     expectBlocked('veoPersonGeneration')
     expect(run).not.toHaveBeenCalled()
@@ -583,21 +580,19 @@ describe('GenerationComposer & video run/cancel', () => {
     fireEvent.click(screen.getByText('Veo'))
     await waitFor(() => { expect(onChangeNode).toHaveBeenCalledWith(switched) })
     rerender(view(switched))
-    const buttons = ['node-run-button', 'video-card-run-button'].map(id => screen.getByTestId<HTMLButtonElement>(id))
-    for (const button of buttons) expect(button.disabled).toBe(false)
+    const button = screen.getByTestId<HTMLButtonElement>('node-run-button')
+    expect(button.disabled).toBe(false)
     fireEvent.change(screen.getByLabelText('durationSeconds'), { target: { value: '6' } })
     const manual = { ...switched, params: data.params }
     expect(onChangeNode).toHaveBeenLastCalledWith(manual)
     rerender(view(manual))
     expect(screen.getAllByText('referenceImageDuration')).toHaveLength(2)
-    for (const button of buttons) {
-      expect(button.disabled).toBe(true)
-      fireEvent.click(button)
-    }
+    expect(button.disabled).toBe(true)
+    fireEvent.click(button)
     expect(run).not.toHaveBeenCalled()
     rerender(view({ ...manual, mediaSlots: { firstFrame: [mediaItem()] } }))
     expect(screen.queryByText('referenceImageDuration')).toBeNull()
-    for (const button of buttons) expect(button.disabled).toBe(false)
+    expect(button.disabled).toBe(false)
   })
 
   it('switches to a compatible connected model without removing a first frame or losing the prompt', () => {
@@ -855,7 +850,7 @@ describe('GenerationComposer & video run/cancel', () => {
     expect(localizeGenerationError('HUA_GEN_MODEL_NOT_FOUND', translate, true)).toBe('missingModel')
   })
 
-  it('enforces shared model/connection/param validation and supports quick Run and Cancel on VideoGenerationCard', async () => {
+  it('enforces shared model/connection/param validation and supports cancellation on VideoGenerationCard', async () => {
     const run = vi.fn(async () => ({ id: 'run-card-42' }))
     const cancel = vi.fn(async () => {})
     const flows: CanvasFlowActions = { run, cancel }
@@ -878,8 +873,7 @@ describe('GenerationComposer & video run/cancel', () => {
       />,
     )
     expect(screen.getByTestId('video-card-no-connection').textContent).toBe('noConnection')
-    expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(true)
-    fireEvent.click(screen.getByTestId('video-card-run-button'))
+    expect(screen.queryByTestId('video-card-run-button')).toBeNull()
     expect(run).not.toHaveBeenCalled()
 
     const invalidNode = makeVideoNode({
@@ -899,8 +893,7 @@ describe('GenerationComposer & video run/cancel', () => {
       />,
     )
     expect(screen.getByTestId('video-card-invalid-params').textContent).toBe('invalidParams')
-    expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(true)
-    fireEvent.click(screen.getByTestId('video-card-run-button'))
+    expect(screen.queryByTestId('video-card-run-button')).toBeNull()
     expect(run).not.toHaveBeenCalled()
 
     rerender(
@@ -912,15 +905,10 @@ describe('GenerationComposer & video run/cancel', () => {
         t={translate}
         models={[seedance20Model]}
         flows={flows}
+        runtime={{ runId: 'run-card-42', status: 'running' }}
       />,
     )
 
-    fireEvent.click(screen.getByTestId('video-card-run-button'))
-    await waitFor(() => {
-      expect(run).toHaveBeenCalledWith({ nodeId: node.id })
-    })
-
-    // Must stay busy and show Cancel before any external runtime update arrives.
     await waitFor(() => {
       expect(screen.queryByTestId('video-card-run-button')).toBeNull()
       expect(screen.getByTestId<HTMLButtonElement>('video-card-cancel-button').disabled).toBe(false)
@@ -948,7 +936,7 @@ describe('GenerationComposer & video run/cancel', () => {
       />,
     )
     await waitFor(() => {
-      expect(screen.getByTestId('video-card-run-button')).toBeTruthy()
+      expect(screen.queryByTestId('video-card-cancel-button')).toBeNull()
     })
   })
 

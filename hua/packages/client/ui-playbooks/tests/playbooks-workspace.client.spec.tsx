@@ -11,7 +11,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { useState } from 'react'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { chainDefinitions, ChainRegistry, createFakeChains, type ChainCompletion, type ChainRequest } from '@hua/chains'
-import { createFakeDocuments, type DocumentScope } from '@hua/documents'
+import { createFakeDocuments, type CreateDocumentInput, type DocumentId, type DocumentScope } from '@hua/documents'
 import { newCanvasId, newMediaObjectId, newNodeId, newProjectId, uuidv7, type CanvasId, type NodeId } from '@hua/ids'
 import {
   createFakePlaybooks,
@@ -145,6 +145,12 @@ function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) {
     readMethod: vi.fn(async (id: MethodId) => playbooks.method(id)),
     publishMethod,
     listSourceDocuments: vi.fn(async (scope: DocumentScope) => documents.list(scope)),
+    createSource: vi.fn(async (scope: DocumentScope, title: string, content: string) =>
+      documents.create(scope, { kind: 'text', title, content, author: 'person' })),
+    saveSource: vi.fn(async (id: DocumentId, content: string, expectedVersion: number) => {
+      const { version } = documents.save(id, content, { expectedVersion, author: 'person' })
+      return { documentId: id, version }
+    }),
     readChainOutcome: async (_session, id) => chains.outcome(id) ?? null,
     readDraft: async (id, version) => documents.read(id, version === undefined ? undefined : { version }),
     draftStaleness: async id => documents.staleness(id),
@@ -254,9 +260,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     const { a, b, canvases, compose, reset } = await openProjectScript()
     canvases.reverse()
     act(reset)
-    const select = screen.getByTestId<HTMLSelectElement>('playbooks-scope-select')
-    await waitFor(() => { expect(select.options[0]?.value).toBe(b.id) })
-    expect(select.value).toBe(a.id)
+    expect(screen.queryByTestId('playbooks-canvas-menu')).toBeNull()
     fireEvent.click(screen.getByText(en.composeLoad))
     await screen.findByText(en.composeCheck)
     expect(compose.plan).toHaveBeenCalledWith({ projectId: a.projectId, canvasId: a.id })
@@ -272,10 +276,10 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     expect(screen.queryByText(en.composeTitle)).toBeNull()
     canvases.pop()
     act(reset)
-    await waitFor(() => { expect(select.options).toHaveLength(2) })
-    expect(select.value).toBe('')
-    fireEvent.change(select, { target: { value: b.id } })
-    await screen.findByTestId('playbooks-scripts-empty')
+    fireEvent.click(await screen.findByTestId('playbooks-canvas-menu'))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'B' }))
+    await screen.findByTestId('playbooks-new-script-card')
+    expect(screen.queryByTestId('playbook-script-detail')).toBeNull()
   })
 
   it('reviews the focused chain candidate without consuming its checkpoint', async () => {
@@ -546,7 +550,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     await waitFor(() => {
       expect(screen.getByTestId('playbooks-no-scope')).toBeTruthy()
     })
-    fireEvent.click(within(screen.getByTestId('playbooks-no-scope')).getByRole('button', { name: 'Back to canvas' }))
+    fireEvent.click(within(screen.getByTestId('playbooks-no-scope')).getByRole('button', { name: 'Open canvas' }))
     expect(emptyCanvasBench.openCanvas).toHaveBeenCalledTimes(1)
     cleanup()
 
@@ -561,23 +565,263 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       />,
     )
 
-    await waitFor(() => {
-      expect(screen.getByTestId('playbooks-scripts-empty')).toBeTruthy()
-    })
+    // 空列表只有「新建剧本」卡片，没有会话栏，也不绑定会话。
+    const grid = await screen.findByTestId('playbooks-script-grid')
+    expect(grid.children).toHaveLength(1)
+    expect(screen.queryByTestId('playbooks-conversation-pane')).toBeNull()
+    expect(bench.retainSession).not.toHaveBeenCalled()
 
-    // Switch to method library -> empty state
     fireEvent.click(screen.getByTestId('playbooks-tab-methods'))
     await waitFor(() => {
       expect(screen.getByTestId('methods-empty')).toBeTruthy()
     })
+  })
 
-    // Open creation wizard with no source documents -> shows DOC navigation CTA
+  it('creates a script from a pasted story when the scope has no documents or methods', async () => {
+    const canvasId = newCanvasId()
+    const scope: DocumentScope = { kind: 'canvas', id: canvasId }
+    const bench = createFakeWorkbench([{ id: canvasId, title: '雾港' }])
+    render(<PlaybooksWorkspace actions={bench.actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('zh')} />)
+
+    fireEvent.click(await screen.findByTestId('playbooks-new-script-card'))
+    const modal = within(await screen.findByTestId('create-script-modal'))
+    const count = () => modal.getByLabelText<HTMLInputElement>(zh.fieldEpisodes).value
+    await waitFor(() => { expect(modal.getByTestId('playbook-method-picker-trigger').textContent).toContain(zh.builtinName) })
+    expect(modal.queryByRole('radiogroup')).toBeNull()
+    expect(count()).toBe('3')
+
+    // 必填项缺失时在字段上说明，不写任何数据。
+    fireEvent.click(modal.getByRole('button', { name: zh.createSubmit }))
+    expect(modal.getByText(zh.validationTitleRequired)).toBeTruthy()
+    expect(modal.getByText(zh.validationStoryRequired)).toBeTruthy()
+    expect(bench.publishMethod).not.toHaveBeenCalled()
+
+    fireEvent.change(modal.getByLabelText(zh.fieldTitle), { target: { value: '雾港密信' } })
+    fireEvent.change(modal.getByLabelText(zh.fieldSource), { target: { value: '第一集林岚抵达雾港。第二集渡船失联。' } })
+    expect(count()).toBe('2')
+    fireEvent.click(modal.getByRole('button', { name: zh.createSubmit }))
+
+    await waitFor(() => { expect(screen.getByTestId('script-detail-title').textContent).toBe('雾港密信') })
+    const [document] = bench.documents.list(scope)
+    expect(bench.documents.list(scope)).toHaveLength(1)
+    expect(document).toMatchObject({ kind: 'text', title: '雾港密信' })
+    const [script] = bench.playbooks.list(scope).items
+    const view = bench.playbooks.read(script!.id)
+    expect(view.source).toEqual({ documentId: document!.id, version: 1 })
+    expect(view.episodes).toEqual([{ episode: 1, title: '第 1 集' }, { episode: 2, title: '第 2 集' }])
+    expect(view.method).toMatchObject({ name: zh.builtinName, language: 'zh-Hans', stageCount: 4 })
+
+    // 回到列表后卡片给出简介和集数。
+    fireEvent.click(screen.getByTestId('script-detail-back'))
+    const card = await screen.findByTestId(`playbook-script-card-${script!.id}`)
+    await waitFor(() => { expect(card.textContent).toContain('第一集林岚抵达雾港') })
+    expect(card.textContent).toContain('共 2 集')
+  })
+
+  it('keeps the form after a failed creation and reuses the saved story on retry', async () => {
+    const canvasId = newCanvasId()
+    const scope: DocumentScope = { kind: 'canvas', id: canvasId }
+    const bench = createFakeWorkbench([{ id: canvasId, title: 'Retry' }])
+    const createScript = vi.fn((s: DocumentScope, input: CreateScriptInput) => Promise.resolve(bench.playbooks.create(s, input)))
+    const failure = Object.assign(new Error('disk full'), { code: 'HUA_PLY_STORAGE_FAILED' })
+    createScript.mockRejectedValueOnce(failure).mockRejectedValueOnce(failure)
+    render(
+      <PlaybooksWorkspace actions={{ ...bench.actions, createScript }} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />,
+    )
+
+    fireEvent.click(await screen.findByTestId('playbooks-new-script-button'))
+    let modal = within(await screen.findByTestId('create-script-modal'))
+    fireEvent.change(modal.getByLabelText(en.fieldTitle), { target: { value: 'Ferry' } })
+    fireEvent.change(modal.getByLabelText(en.fieldSource), { target: { value: 'A ferry is lost.' } })
+    fireEvent.change(modal.getByLabelText(en.fieldEpisodes), { target: { value: '5' } })
+    await waitFor(() => { expect(modal.getByRole('button', { name: en.createSubmit })).toHaveProperty('disabled', false) })
+    fireEvent.click(modal.getByRole('button', { name: en.createSubmit }))
+    expect((await modal.findByRole('alert')).textContent).toBe(en.errorStorageFailed)
+
+    // 关闭后再打开，内容仍在。
+    fireEvent.click(modal.getByRole('button', { name: en.kitCancel }))
     fireEvent.click(screen.getByTestId('playbooks-new-script-button'))
-    await waitFor(() => {
-      expect(screen.getByTestId('create-script-no-source')).toBeTruthy()
+    modal = within(await screen.findByTestId('create-script-modal'))
+    expect(modal.getByLabelText<HTMLInputElement>(en.fieldTitle).value).toBe('Ferry')
+    expect(modal.getByLabelText<HTMLInputElement>(en.fieldEpisodes).value).toBe('5')
+
+    const submit = async () => {
+      await waitFor(() => { expect(modal.getByRole('button', { name: en.createSubmit })).toHaveProperty('disabled', false) })
+      fireEvent.click(modal.getByRole('button', { name: en.createSubmit }))
+    }
+    await submit()
+    expect((await modal.findByRole('alert')).textContent).toBe(en.errorStorageFailed)
+    fireEvent.change(modal.getByLabelText(en.fieldSource), { target: { value: 'A ferry is found.' } })
+    await submit()
+    await waitFor(() => { expect(screen.getByTestId('script-detail-title').textContent).toBe('Ferry') })
+
+    const [document, ...extra] = bench.documents.list(scope)
+    expect(extra).toEqual([])
+    expect(bench.documents.read(document!.id)).toMatchObject({ version: 2, content: 'A ferry is found.' })
+    expect(bench.publishMethod).toHaveBeenCalledTimes(1)
+  })
+
+  /** 打开新建弹窗并填好标题；首次创建失败，之后走真实的内存服务。 */
+  async function openFailingOnce(bench: ReturnType<typeof createFakeWorkbench>, overrides: Partial<PlaybooksActions> = {}) {
+    const createScript = vi.fn((s: DocumentScope, input: CreateScriptInput) => Promise.resolve(bench.playbooks.create(s, input)))
+    createScript.mockRejectedValueOnce(Object.assign(new Error('disk full'), { code: 'HUA_PLY_STORAGE_FAILED' }))
+    render(
+      <PlaybooksWorkspace
+        actions={{ ...bench.actions, createScript, ...overrides }}
+        queryClient={createPlaybooksQueryClient()}
+        t={createTranslator()}
+      />,
+    )
+    fireEvent.click(await screen.findByTestId('playbooks-new-script-button'))
+    const modal = within(await screen.findByTestId('create-script-modal'))
+    fireEvent.change(modal.getByLabelText(en.fieldTitle), { target: { value: 'Ferry' } })
+    const submit = async () => {
+      await waitFor(() => { expect(modal.getByRole('button', { name: en.createSubmit })).toHaveProperty('disabled', false) })
+      fireEvent.click(modal.getByRole('button', { name: en.createSubmit }))
+    }
+    return { modal, submit, createScript }
+  }
+
+  it.each(['before the retry', 'while the retry is saving'])('does not overwrite a saved story changed elsewhere %s', async timing => {
+    const canvasId = newCanvasId()
+    const scope: DocumentScope = { kind: 'canvas', id: canvasId }
+    const bench = createFakeWorkbench([{ id: canvasId, title: 'Conflict' }])
+    const editElsewhere = () => {
+      const [saved] = bench.documents.list(scope)
+      bench.documents.save(saved!.id, 'Edited elsewhere', { expectedVersion: saved!.currentVersion, author: 'person' })
+    }
+    const racing = timing !== 'before the retry'
+    const saveSource = vi.fn(async (...args: Parameters<PlaybooksActions['saveSource']>) => {
+      if (racing) editElsewhere()
+      return bench.actions.saveSource(...args)
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Go to Documents' }))
-    expect(bench.openDocuments).toHaveBeenCalledWith({ kind: 'canvas', id: canvasId })
+    const { modal, submit, createScript } = await openFailingOnce(bench, { saveSource })
+    fireEvent.change(modal.getByLabelText(en.fieldSource), { target: { value: 'My story' } })
+    await submit()
+    expect((await modal.findByRole('alert')).textContent).toBe(en.errorStorageFailed)
+
+    if (racing) fireEvent.change(modal.getByLabelText(en.fieldSource), { target: { value: 'My second story' } })
+    else editElsewhere()
+    const mine = racing ? 'My second story' : 'My story'
+    await submit()
+    expect((await modal.findByTestId('create-script-source-conflict')).textContent).toContain(en.sourceConflict)
+    expect(modal.getByLabelText<HTMLTextAreaElement>(en.fieldSource).value).toBe(mine)
+    expect(createScript).toHaveBeenCalledTimes(1)
+    const [original] = bench.documents.list(scope)
+    expect(bench.documents.read(original!.id)).toMatchObject({ version: 2, content: 'Edited elsewhere' })
+
+    fireEvent.click(modal.getByRole('button', { name: en.sourceConflictSaveAsNew }))
+    await waitFor(() => { expect(screen.getByTestId('script-detail-title').textContent).toBe('Ferry') })
+    expect(bench.documents.read(original!.id)).toMatchObject({ version: 2, content: 'Edited elsewhere' })
+    const [script] = bench.playbooks.list(scope).items
+    const { source } = bench.playbooks.read(script!.id)
+    expect(source.documentId).not.toBe(original!.id)
+    expect(bench.documents.read(source.documentId).content).toBe(mine)
+  })
+
+  it('can continue with the updated document after a story conflict', async () => {
+    const canvasId = newCanvasId()
+    const scope: DocumentScope = { kind: 'canvas', id: canvasId }
+    const bench = createFakeWorkbench([{ id: canvasId, title: 'Conflict' }])
+    const { modal, submit } = await openFailingOnce(bench)
+    fireEvent.change(modal.getByLabelText(en.fieldSource), { target: { value: 'My story' } })
+    await submit()
+    await modal.findByRole('alert')
+    const [saved] = bench.documents.list(scope)
+    bench.documents.save(saved!.id, 'Edited elsewhere', { expectedVersion: 1, author: 'person' })
+    await submit()
+    fireEvent.click(await modal.findByRole('button', { name: en.sourceConflictUseUpdated }))
+    await waitFor(() => { expect(modal.getByTestId('create-script-document').dataset.value).toBe(saved!.id) })
+    await submit()
+    await waitFor(() => { expect(screen.getByTestId('script-detail-title').textContent).toBe('Ferry') })
+    const [script] = bench.playbooks.list(scope).items
+    expect(bench.playbooks.read(script!.id).source).toEqual({ documentId: saved!.id, version: 2 })
+    expect(bench.documents.list(scope)).toHaveLength(1)
+  })
+
+  it('keeps the chosen document when a refresh reorders the list, and asks again once it is gone', async () => {
+    const canvasId = newCanvasId()
+    const scope: DocumentScope = { kind: 'canvas', id: canvasId }
+    const bench = createFakeWorkbench([{ id: canvasId, title: 'Reorder' }])
+    const create = (title: string) => bench.documents.create(scope, { title, kind: 'text', content: title, author: 'person' })
+    const [a, b] = [create('Story A'), create('Story B')]
+    let listed = [a, b]
+    const { modal, submit, createScript } = await openFailingOnce(bench, { listSourceDocuments: async () => listed })
+    fireEvent.click(await modal.findByRole('radio', { name: en.sourceExisting }))
+    const chosen = () => modal.getByTestId('create-script-document')
+    expect(chosen().dataset.value).toBe(a.id)
+
+    // 提交触发的刷新把 B 排到首位。
+    listed = [b, a]
+    await submit()
+    expect((await modal.findByRole('alert')).textContent).toBe(en.errorStorageFailed)
+    expect(chosen().dataset.value).toBe(a.id)
+
+    listed = [b]
+    createScript.mockRejectedValueOnce(Object.assign(new Error('disk full'), { code: 'HUA_PLY_STORAGE_FAILED' }))
+    await submit()
+    expect(await modal.findByText(en.sourceMissing)).toBeTruthy()
+    expect(createScript.mock.calls.map(([, input]) => input.source.documentId)).toEqual([a.id, a.id])
+    await submit()
+    expect(createScript).toHaveBeenCalledTimes(2)
+
+    fireEvent.click(chosen())
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Story B' }))
+    expect(modal.queryByText(en.sourceMissing)).toBeNull()
+    await submit()
+    await waitFor(() => { expect(createScript.mock.calls.at(-1)![1].source.documentId).toBe(b.id) })
+  })
+
+  it('locks the form while a creation is pending and unlocks it after a failure', async () => {
+    const canvasId = newCanvasId()
+    const scope: DocumentScope = { kind: 'canvas', id: canvasId }
+    const bench = createFakeWorkbench([{ id: canvasId, title: 'Pending' }])
+    bench.documents.create(scope, { title: 'Treatment', kind: 'text', content: 'Act 1', author: 'person' })
+    let fail: ((error: Error) => void) | undefined
+    const createScript = vi.fn(() => new Promise<ScriptView>((_resolve, reject) => { fail = reject }))
+    const { modal, submit } = await openFailingOnce(bench, { createScript })
+    const locked = () => [
+      modal.getByLabelText(en.fieldTitle),
+      modal.getByLabelText(en.fieldEpisodes),
+      modal.getByTestId('playbook-method-picker-trigger'),
+      ...modal.getAllByRole('radio'),
+      modal.queryByTestId('create-script-story') ?? modal.getByTestId('create-script-document'),
+    ].map(control => (control as HTMLInputElement).disabled)
+
+    await modal.findByRole('radio', { name: en.sourceExisting })
+    fireEvent.change(modal.getByLabelText(en.fieldSource), { target: { value: 'My story' } })
+    for (const mode of [en.sourcePaste, en.sourceExisting]) {
+      fireEvent.click(modal.getByRole('radio', { name: mode }))
+      const calls = createScript.mock.calls.length
+      fireEvent.click(modal.getByTestId('playbook-method-picker-trigger'))
+      modal.getByTestId('playbook-method-picker-popover')
+      await submit()
+      await waitFor(() => { expect(createScript).toHaveBeenCalledTimes(calls + 1) })
+      expect(new Set(locked())).toEqual(new Set([true]))
+      expect(modal.queryByTestId('playbook-method-picker-popover')).toBeNull()
+      await act(async () => { fail?.(new Error('offline')) })
+      await modal.findByRole('alert')
+      expect(new Set(locked())).toEqual(new Set([false]))
+      expect(modal.queryByTestId('playbook-method-picker-popover')).toBeNull()
+    }
+    fireEvent.click(modal.getByTestId('playbook-method-picker-trigger'))
+    modal.getByTestId('playbook-method-picker-popover')
+    expect(modal.getByLabelText<HTMLInputElement>(en.fieldTitle).value).toBe('Ferry')
+  })
+
+  it('closes only the method list with Escape, then the dialog', async () => {
+    const canvasId = newCanvasId()
+    const bench = createFakeWorkbench([{ id: canvasId, title: 'Keys' }])
+    render(<PlaybooksWorkspace actions={bench.actions} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
+    fireEvent.click(await screen.findByTestId('playbooks-new-script-button'))
+    const modal = await screen.findByTestId('create-script-modal')
+    expect(document.activeElement).toBe(within(modal).getByLabelText(en.fieldTitle))
+    fireEvent.click(within(modal).getByTestId('playbook-method-picker-trigger'))
+    fireEvent.keyDown(await within(modal).findByRole('searchbox'), { key: 'Escape' })
+    expect(within(modal).queryByTestId('playbook-method-picker-popover')).toBeNull()
+    expect(screen.queryByTestId('create-script-modal')).toBeTruthy()
+    fireEvent.keyDown(within(modal).getByLabelText(en.fieldTitle), { key: 'Escape' })
+    await waitFor(() => { expect(screen.queryByTestId('create-script-modal')).toBeNull() })
   })
 
   it('recovers from scope, script list, method library, create, and script detail failures', async () => {
@@ -637,28 +881,27 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     failScripts = false
     fireEvent.click(within(screen.getByTestId('playbooks-scripts-error')).getByRole('button', { name: 'Retry' }))
     await waitFor(() => {
-      expect(screen.getByTestId('playbooks-scripts-empty')).toBeTruthy()
+      expect(screen.getByTestId('playbooks-new-script-card')).toBeTruthy()
     })
 
     // 3. Create script failure -> safe localized alert, modal stays open
     fireEvent.click(screen.getByTestId('playbooks-new-script-button'))
     const modal = await screen.findByTestId('create-script-modal')
-    fireEvent.change(within(modal).getByLabelText('Script title'), { target: { value: 'Rainy Night' } })
+    fireEvent.change(within(modal).getByLabelText(en.fieldTitle), { target: { value: 'Rainy Night' } })
+    fireEvent.click(await within(modal).findByRole('radio', { name: en.sourceExisting }))
     fireEvent.click(within(modal).getByTestId('playbook-method-picker-trigger'))
     const popover = await screen.findByTestId('playbook-method-picker-popover')
     fireEvent.click(await within(popover).findByRole('button', { name: new RegExp(method.name) }))
     await waitFor(() => {
-      expect(within(modal).getByLabelText<HTMLSelectElement>('Source document').value).toBe(source.id)
+      expect(within(modal).getByTestId('create-script-document').textContent).toContain(source.title)
     })
-    fireEvent.change(within(modal).getByLabelText('Episode count'), { target: { value: '2' } })
-    fireEvent.click(within(modal).getByTestId('create-script-submit'))
-    await waitFor(() => {
-      expect(screen.getByTestId('create-script-error').textContent).toContain('Failed to save or load workbench data.')
-    })
+    fireEvent.change(within(modal).getByLabelText(en.fieldEpisodes), { target: { value: '2' } })
+    fireEvent.click(within(modal).getByRole('button', { name: en.createSubmit }))
+    expect((await within(modal).findByRole('alert')).textContent).toContain('Failed to save or load workbench data.')
 
     // 4. Create succeeds -> navigate to script detail; also verify detail error + reload on an uncached script
     failCreate = false
-    fireEvent.click(within(modal).getByTestId('create-script-submit'))
+    fireEvent.click(within(modal).getByRole('button', { name: en.createSubmit }))
     await waitFor(() => {
       expect(screen.getByTestId('script-detail-title').textContent).toBe('Rainy Night')
     })
@@ -723,7 +966,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       />,
     )
     await waitFor(() => {
-      expect(screen.getByTestId('playbooks-scripts-empty')).toBeTruthy()
+      expect(screen.getByTestId('playbooks-new-script-card')).toBeTruthy()
     })
     await act(async () => {
       bench.emitNavigate({ view: 'methods', methodId: target.id })
@@ -765,28 +1008,29 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     )
 
     await waitFor(() => {
-      expect(screen.getByTestId('playbooks-scripts-empty')).toBeTruthy()
+      expect(screen.getByTestId('playbooks-new-script-card')).toBeTruthy()
     })
 
     fireEvent.click(screen.getByTestId('playbooks-new-script-button'))
     const modal = await screen.findByTestId('create-script-modal')
-    fireEvent.change(within(modal).getByLabelText('Script title'), { target: { value: 'Double Click Test' } })
+    fireEvent.change(within(modal).getByLabelText(en.fieldTitle), { target: { value: 'Double Click Test' } })
+    fireEvent.click(await within(modal).findByRole('radio', { name: en.sourceExisting }))
     fireEvent.click(within(modal).getByTestId('playbook-method-picker-trigger'))
     const popover = await screen.findByTestId('playbook-method-picker-popover')
     fireEvent.click(await within(popover).findByRole('button', { name: new RegExp(method.name) }))
     await waitFor(() => {
-      expect(within(modal).getByLabelText<HTMLSelectElement>('Source document').value).toBe(source.id)
+      expect(within(modal).getByTestId('create-script-document').textContent).toContain(source.title)
     })
 
     // Configure 2 episodes
-    fireEvent.change(within(modal).getByLabelText('Episode count'), { target: { value: '2' } })
+    fireEvent.change(within(modal).getByLabelText(en.fieldEpisodes), { target: { value: '2' } })
 
-    const submitButton = within(modal).getByTestId('create-script-submit') as HTMLButtonElement
-    const form = modal.querySelector('form')!
+    const submitButton = within(modal).getByRole<HTMLButtonElement>('button', { name: en.createSubmit })
+    await waitFor(() => { expect(submitButton.disabled).toBe(false) })
 
     // Fire rapid double-submit before the first request settles
     fireEvent.click(submitButton)
-    fireEvent.submit(form)
+    fireEvent.submit(modal)
     fireEvent.click(submitButton)
 
     await waitFor(() => {
@@ -813,7 +1057,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     })
   })
 
-  it('supports method library inspection, using a method to create, and canvas round-trip with retained right-hand conversation', async () => {
+  it('supports method library inspection, using a method to create, and conversation that appears once a script is open', async () => {
     const t = createTranslator('en')
     const canvasId = newCanvasId()
     const scope: DocumentScope = { kind: 'canvas', id: canvasId }
@@ -841,12 +1085,9 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       />,
     )
 
-    // Right-hand conversation is bound to the active canvas session immediately
-    await waitFor(() => {
-      expect(screen.getByTestId('mock-session-provider').getAttribute('data-session-bound')).toBe(sessionId)
-      expect(screen.getByTestId('embedded-conversation')).toBeTruthy()
-    })
-    expect(bench.retainSession).toHaveBeenCalledWith(sessionId)
+    await screen.findByTestId('playbooks-new-script-card')
+    expect(screen.queryByTestId('mock-session-provider')).toBeNull()
+    expect(bench.retainSession).not.toHaveBeenCalled()
 
     // Browse method library, inspect snapshot, click "Use this method"
     fireEvent.click(screen.getByTestId('playbooks-tab-methods'))
@@ -854,23 +1095,26 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       expect(screen.getByTestId('method-snapshot-detail')).toBeTruthy()
       expect(screen.getByText('Episode Drafting')).toBeTruthy()
     })
+    expect(screen.getByTestId('method-snapshot-detail').textContent).toContain('Chinese · ' + en.methodDelivery + ': Episode Drafting / Script Draft')
     fireEvent.click(screen.getByTestId('method-use-to-create'))
 
     const modal = await screen.findByTestId('create-script-modal')
     expect(within(modal).getByTestId('playbook-method-picker-trigger').textContent).toContain(method.name)
-    fireEvent.change(within(modal).getByLabelText('Script title'), { target: { value: 'Midnight Train' } })
-    fireEvent.click(within(modal).getByTestId('create-script-submit'))
+    fireEvent.change(within(modal).getByLabelText(en.fieldTitle), { target: { value: 'Midnight Train' } })
+    fireEvent.click(await within(modal).findByRole('radio', { name: en.sourceExisting }))
+    const submit = within(modal).getByRole<HTMLButtonElement>('button', { name: en.createSubmit })
+    await waitFor(() => { expect(submit.disabled).toBe(false) })
+    fireEvent.click(submit)
 
     await waitFor(() => {
       expect(screen.getByTestId('script-detail-title').textContent).toBe('Midnight Train')
     })
 
-    // Right-hand conversation remains bound across method library -> wizard -> opened script
-    expect(screen.getByTestId('mock-session-provider').getAttribute('data-session-bound')).toBe(sessionId)
-
-    // Round-trip to canvas and back via navigate event
-    fireEvent.click(screen.getByTestId('playbooks-back-to-canvas'))
-    expect(bench.openCanvas).toHaveBeenCalledWith(canvasId)
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-session-provider').getAttribute('data-session-bound')).toBe(sessionId)
+      expect(screen.getByTestId('embedded-conversation')).toBeTruthy()
+    })
+    expect(bench.retainSession).toHaveBeenCalledWith(sessionId)
 
     await act(async () => {
       bench.emitNavigate({ view: 'methods', methodId: method.id })
@@ -878,7 +1122,18 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     await waitFor(() => {
       expect(screen.getByTestId('method-library-view')).toBeTruthy()
     })
-    expect(screen.getByTestId('mock-session-provider').getAttribute('data-session-bound')).toBe(sessionId)
+    expect(screen.queryByTestId('playbooks-conversation-pane')).toBeNull()
+  })
+
+  it('starts on the canvas the canvas panel showed last', async () => {
+    const first = { id: newCanvasId(), title: 'First' }
+    const second = { id: newCanvasId(), title: 'Second' }
+    const bench = createFakeWorkbench([first, second])
+    const listScripts = vi.fn((scope: DocumentScope, page?: Page) => Promise.resolve(bench.playbooks.list(scope, page)))
+    const actions: PlaybooksActions = { ...bench.actions, listScripts, currentCanvas: () => second.id }
+    render(<PlaybooksWorkspace actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
+    expect((await screen.findByTestId('playbooks-canvas-menu')).textContent).toBe(`${en.canvasMenu} · Second`)
+        await waitFor(() => { expect(listScripts).toHaveBeenCalledWith({ kind: 'canvas', id: second.id }, undefined) })
   })
 })
 
@@ -965,6 +1220,9 @@ describe('ui-playbooks Cordis client plugin registration', () => {
           if (args.length !== 2) throw new Error(`documents/list expected 2 argument(s), got ${String(args.length)}`)
           return { ok: true as const, value: bench.documents.list(args[0]) }
         }),
+        read: vi.fn(async (id: DocumentId) => ({ ok: true as const, value: bench.documents.read(id) })),
+        create: vi.fn(async (s: DocumentScope, input: CreateDocumentInput) =>
+          ({ ok: true as const, value: bench.documents.create(s, input) })),
       },
       canvasLayout: {
         ensureMainSession: vi.fn(async () => ({ ok: true as const, value: { sessionId } })),
@@ -1001,23 +1259,29 @@ describe('ui-playbooks Cordis client plugin registration', () => {
     expect(selectedPanels).toEqual([PLAYBOOKS_PANEL_ID])
 
     const view = runtime.renderRoot()
-    await waitFor(() => {
-      expect(view.getByText('Plugin Seeded Script')).toBeTruthy()
-      expect(runtime.sessions.retainInfo(sessionId).getSnapshot().referenceCount).toBeGreaterThan(0)
-    })
+    await waitFor(() => { expect(view.getByText('Plugin Seeded Script')).toBeTruthy() })
+    expect(runtime.sessions.retainInfo(sessionId).getSnapshot().referenceCount).toBe(0)
 
-    // 新建作品的原文来自 DOC Remote。
+    // 新建作品的原文来自 DOC Remote，粘贴的内容经它存为文档。
+    const updated = vi.fn()
+    ctx.on('hua/documents/client-updated', updated)
     fireEvent.click(view.getByTestId('playbooks-new-script-button'))
     const form = within(await view.findByTestId('create-script-modal'))
-    expect(await form.findByRole('option', { name: /Plugin Source/ })).toBeTruthy()
-    fireEvent.click(form.getByRole('button', { name: 'Cancel' }))
-
-    // Round-trip back to canvas selects hua-canvas
-    fireEvent.click(view.getByTestId('playbooks-back-to-canvas'))
-    expect(selectedPanels).toEqual([PLAYBOOKS_PANEL_ID, 'hua-canvas' as MainPanelId])
+    fireEvent.click(await form.findByRole('radio', { name: 'Existing document' }))
+    expect(form.getByTestId('create-script-document').textContent).toContain('Plugin Source')
+    fireEvent.click(form.getByRole('radio', { name: 'Paste text' }))
+    fireEvent.change(form.getByLabelText('Title'), { target: { value: 'Pasted' } })
+    fireEvent.change(form.getByLabelText('Story or source text'), { target: { value: 'A new story' } })
+    const submit = form.getByRole<HTMLButtonElement>('button', { name: 'Create script' })
+    await waitFor(() => { expect(submit.disabled).toBe(false) })
+    fireEvent.click(submit)
+    await waitFor(() => { expect(view.getByTestId('script-detail-title').textContent).toBe('Pasted') })
+    expect(updated).toHaveBeenCalledTimes(1)
+    await waitFor(() => { expect(runtime.sessions.retainInfo(sessionId).getSnapshot().referenceCount).toBeGreaterThan(0) })
+    fireEvent.click(view.getByTestId('script-detail-back'))
 
     // 从分集打开分镜视频，固定进入 Host 返回的分区。
-    fireEvent.click(view.getByText('Plugin Seeded Script'))
+    fireEvent.click(await view.findByRole('button', { name: /Continue writing: Plugin Seeded Script/ }))
     fireEvent.click(await view.findByRole('button', { name: 'Episode shots' }))
     await waitFor(() => { expect(pinned).toBe(sections.episode_shots) })
     expect(edit).toHaveBeenLastCalledWith({ canvasId }, {

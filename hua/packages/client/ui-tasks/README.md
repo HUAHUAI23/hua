@@ -3,4 +3,4 @@
 底部任务条与任务队列抽屉插件（Host Remote 服务 + Client `shell.bottom` 插件）。
 
 - **Host（`src/index.ts`）**：`TaskQueueRemote`（namespace `taskQueue`）桥接 `ctx.genTasks` 与 `ctx.mediaStore`，提供 `list`、`cancel`、`retry` 以及实时流 `watch`（订阅 `hua/task/updated` 与 `hua/task/settled`），仅投影安全摘要，不暴露密钥、连接 ID 或提交回执令牌。
-- **Client（`src/client/index.ts`）**：注册到 `shell.bottom` 槽位，汇总运行中与排队中任务数，支持展开任务队列抽屉查看模型、状态、创建时间、进度、错误摘要与结果媒体，执行取消、重试（`unknown` 状态需用户显式确认）、定位到画布节点（`hua/canvas/navigate`）以及完成通知提示。
+- **Client（`src/client/index.ts`）**：注册到 `shell.bottom` 槽位，汇总运行中与排队中任务数，支持展开任务队列抽屉查看模型、状态、创建时间、进度、错误摘要与结果媒体，执行取消、重试（`unknown` 状态需用户显式确认）、定位到画布节点（`hua/canvas/navigate`）以及完成通知提示。队列和通知只显示模型名称，省略内部路径。

@@ -532,8 +532,8 @@ describe('Surface Agent origin highlight & badge lifecycle', () => {
     const updatedTextShell = view.container.querySelector(`[data-node-id="${textId}"]`)
     expect(updatedVideoShell?.getAttribute('data-agent-origin')).toBe('agent')
     expect(updatedVideoShell?.getAttribute('data-agent-highlighted')).toBe('true')
-    expect(updatedVideoShell?.textContent).toContain('Harbor Shot (Agent Cut)')
-    expect(updatedVideoShell?.textContent).toContain('Slow crane shot over misty harbor at sunrise')
+    expect(updatedVideoShell?.querySelector('article')?.getAttribute('aria-label')).toBe('Harbor Shot (Agent Cut)')
+    expect(updatedVideoShell?.textContent).not.toContain('Slow crane shot over misty harbor at sunrise')
     expect(updatedTextShell?.getAttribute('data-agent-origin')).toBeNull()
     expect(updatedTextShell?.getAttribute('data-agent-highlighted')).toBeNull()
     // Ensure RegisteredNodeView's interactive badge does not duplicate VideoGenerationCard's static badge

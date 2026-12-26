@@ -6,7 +6,7 @@ import { newSlotItemId, type MediaObjectId } from '@hua/ids'
 import { CANVAS_UPLOAD_PATH, type ModelMediaCapabilities } from '../types.ts'
 import { orderedSlotItems, supportedVideoModes, videoInputMode, type VideoFrameSlot, type VideoInputChange, type VideoInputMode } from '../video-input.ts'
 import { mediaSlotsForNodeType, remainingMediaInputs, resolveModelCapabilities, sourceMediaKindOf, type SlotMediaKind } from './connection-policy.ts'
-import { resolveContinuationPreview } from './continuation.ts'
+import { resolveContinuationPreview, videoSourceName } from './continuation.ts'
 import type { CanvasComposerProps } from './node-registry.ts'
 import { resolveEffectiveMediaId } from './version-gallery-model.ts'
 import css from './surface.module.css'
@@ -196,21 +196,32 @@ export function useMediaSlots(
       if (upstream?.data.nodeType !== 'video_generation' || !frameOptions.includes('firstFrame')
         || resolveModelCapabilities(upstream, props.models)?.supportsLastFrameOutput === false) return null
       return <button type="button" className={css.slotUse} disabled={disabled} data-action="use-continuation"
-        title={t('useContinuationHint', { node: upstream.data.title })}
+        title={t('useContinuationHint', { node: videoSourceName(upstream.id, nodes, t) })}
         onClick={() => { changeUse({ kind: 'continue', source: upstream.id }) }}>{t('useContinuation')}</button>
     }
     if (kindOf(slot) !== 'image') return null
     const options = [...new Set<MediaSlotName>([slot, ...frameOptions,
       ...(supportedVideoModes(capabilities).includes('references') ? ['referenceImages' as const] : [])])]
     if (options.length < 2) return null
-    return <select className={css.slotUse} aria-label={t('mediaUse')} value={slot} disabled={disabled}
-      onChange={event => {
-        const next = options.find(option => option === event.target.value)
-        if (next === 'referenceImages') changeUse({ kind: 'reference', itemId: item.id })
-        else if (next && isFrameSlot(next)) changeUse({ kind: 'frame', slot: next, itemId: item.id })
-      }}>
-      {options.map(option => <option key={option} value={option}>{labelOf(option)}</option>)}
-    </select>
+    const menu = `media-use-${item.id}`
+    return <>
+      <button type="button" className={css.useTrigger} aria-label={t('mediaUse')} title={t('mediaUse')}
+        disabled={disabled} popoverTarget={menu} data-action="media-use">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+          <circle cx="3" cy="8" r="1.3" /><circle cx="8" cy="8" r="1.3" /><circle cx="13" cy="8" r="1.3" />
+        </svg>
+      </button>
+      <div id={menu} popover="auto" className={css.useMenu} role="group" aria-label={t('mediaUse')}>
+        {options.map(option => <button key={option} type="button" aria-pressed={option === slot} disabled={disabled}
+          data-use={option} onClick={event => {
+            const panel = event.currentTarget.parentElement
+            if (panel && typeof panel.hidePopover === 'function') panel.hidePopover()
+            if (option === slot) return
+            if (option === 'referenceImages') changeUse({ kind: 'reference', itemId: item.id })
+            else if (isFrameSlot(option)) changeUse({ kind: 'frame', slot: option, itemId: item.id })
+          }}>{labelOf(option)}</button>)}
+      </div>
+    </>
   }
 
   function renderItems(slot: MediaSlotName): ReactNode {
@@ -285,13 +296,14 @@ export function useMediaSlots(
   function renderContinuation(): ReactNode {
     const preview = resolveContinuationPreview(props.node, id => nodes.find(node => node.id === id), edges)
     if (!preview) return null
-    const label = t('continuationOf', { node: preview.sourceTitle })
+    const name = videoSourceName(preview.sourceNodeId, nodes, t)
+    const label = t('continuationOf', { node: name })
     return <div className={css.slotList} data-compact data-media-slot="firstFrame" data-continuation-source={preview.sourceNodeId}
       role="group" aria-label={label}>
       <div className={css.slotEntry}>
         <div className={css.slotItem} title={label}>
           {preview.mediaId ? <img src={urlFor(preview.mediaId, 'tail_frame')} draggable={false} alt={t('continuationTailFrame')} />
-            : <span>{preview.sourceTitle}</span>}
+            : <span>{name}</span>}
           <button type="button" aria-label={t('remove')} title={t('remove')} disabled={disabled || !disconnect}
             onClick={() => { void disconnect?.(preview.edgeId) }}><IconCloseOutlineRegular size={12} /></button>
         </div>
@@ -324,13 +336,18 @@ export function useMediaSlots(
     </div>}
     {mode === 'frames' ? <div className={css.frameSlots}>
       {frameSlots.map(slot => <div key={slot} className={css.frameSlot} data-frame-slot={slot}>
-        <span>{labelOf(slot)}</span>
+        <span>{labelOf(slot)}
+          {slot === 'lastFrame' && slots.firstFrame?.length && last && onChangeVideoInput ? (
+            <button type="button" className={css.swapFrames} disabled={disabled} aria-label={t('swapFrames')} title={t('swapFrames')}
+              data-action="swap-frames" onClick={() => { changeUse({ kind: 'frame', slot: 'firstFrame', itemId: last.id }) }}>
+              <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M3 8h17l-4-4M21 16H4l4 4" />
+              </svg>
+            </button>
+          ) : null}
+        </span>
         {slot === 'firstFrame' && continuation ? renderContinuation() : renderList(slot)}
       </div>)}
-      {slots.firstFrame?.length && last && onChangeVideoInput ? <button type="button" className={css.slotUse} disabled={disabled}
-        data-action="swap-frames" onClick={() => { changeUse({ kind: 'frame', slot: 'firstFrame', itemId: last.id }) }}>
-        {t('swapFrames')}
-      </button> : null}
       {others.length > 0 && <div className={css.frameSlot} data-other-media>
         <span title={t('otherMediaHint')}>{t('otherMedia', { count: others.reduce((sum, item) => sum + (slots[item.slot]?.length ?? 0), 0) })}</span>
         <div className={css.slotList} data-compact role="group" aria-label={t('otherMediaHint')}>

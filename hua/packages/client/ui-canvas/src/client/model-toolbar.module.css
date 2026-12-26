@@ -90,7 +90,7 @@
 .choice svg { position: absolute; pointer-events: none; left: 10px; }
 .choice svg:last-child { left: auto; right: 10px; }
 .choice select:disabled { opacity: .5; cursor: default; }
-@container (max-width: 760px) {
+@container (max-width: 540px) {
   .popup[data-picker=models] { flex-basis: 100%; max-width: 100%; }
   .basic { flex-basis: 100%; }
 }

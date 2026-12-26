@@ -228,11 +228,6 @@ test.describe('「三镜头短片」M2 主流程端到端自动化（不登录�
         }
         await pageAfterRestart.screenshot({ path: test.info().outputPath('three-shot-step8-covers.png') })
 
-        // 节点标题在指针悬停时显示；检查器打开后会盖住节点，所以先检查标题。
-        await recoveredShot2VideoNode.hover()
-        await expect(recoveredShot2VideoNode.locator('article > header')).toHaveCSS('opacity', '1')
-        await expect(recoveredShot2VideoNode.locator('article > header strong')).toHaveText('镜头二视频')
-
         // 已完成节点与 mina 一致：点击画面选中，不打开查看器。
         const inspector = pageAfterRestart.getByTestId('generation-composer')
         await selectByPicture(await app.waitForNode('镜头一首帧'), inspector, '镜头一首帧')
