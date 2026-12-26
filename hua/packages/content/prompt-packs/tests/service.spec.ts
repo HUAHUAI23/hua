@@ -78,7 +78,7 @@ describe('persistent prompt module overrides', () => {
     const b = service.save(...key, { content: 'B', isEnabled: true }, continuity(service))
     expect(b.rev).toBe(a.rev)
     const draft = { content: 'A 草稿', isEnabled: false }
-    const conflict = expect.objectContaining({ code: 'HUA_PROMPT_PACK_REV_CONFLICT' })
+    const conflict: unknown = expect.objectContaining({ code: 'HUA_PROMPT_PACK_REV_CONFLICT' })
     expect(() => service.save(...key, draft, a)).toThrow(conflict)
     expect(() => service.reset(...key, a)).toThrow(conflict)
     expect(() => service.save(...key, draft, { ...a, activeRev: b.activeRev })).toThrow(conflict)
