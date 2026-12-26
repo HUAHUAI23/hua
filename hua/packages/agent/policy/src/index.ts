@@ -84,7 +84,11 @@ function resolveCurrencyBudget(config: Config, currency: string): number | undef
   return budget
 }
 
-function evaluateSpend(config: Config, estimate: CostEstimate, usage: UsageSummary, granted: boolean, reserved = new Big(0), direct: boolean | null = null): SpendEvaluation {
+function defaultDirect(config: Config): boolean {
+  return config.autonomy.get() === 'full_auto'
+}
+
+function evaluateSpend(config: Config, estimate: CostEstimate, usage: UsageSummary, granted: boolean, reserved = new Big(0), direct = defaultDirect(config)): SpendEvaluation {
   const currency = estimate.currency.trim()
   if (!Number.isFinite(estimate.amount) || estimate.amount < 0 || !currency) {
     throw new PolicyError('HUA_POLICY_ESTIMATE_UNAVAILABLE')
@@ -111,9 +115,7 @@ function evaluateSpend(config: Config, estimate: CostEstimate, usage: UsageSumma
       sessionSpent,
     }
   }
-  const autonomy = config.autonomy.get()
-  const automatic = autonomy === 'full_auto' || (autonomy === 'auto_within_budget' && estimate.amount < config.singleCallThreshold.get())
-  if (granted || (direct ?? automatic)) {
+  if (granted || direct) {
     return { decision: { kind: 'allow' }, sessionSpent }
   }
   return { decision: { kind: 'require_approval' }, sessionSpent }
@@ -122,7 +124,7 @@ function evaluateSpend(config: Config, estimate: CostEstimate, usage: UsageSumma
 /**
  * 评估一次 spend 调用，按估价币种独立累加本会话已用金额并与该币种上限比较。
  * 所有自主度和同类授权都受会话预算约束，其他币种花费不影响本次决策。
- * @param config - 当前自主度、单次阈值和会话预算。
+ * @param config - 当前默认权限和会话预算。
  * @param estimate - 此次调用的最新估价。
  * @param usage - 仅当前会话的用量汇总。
  * @param granted - 用户是否已在本会话授权同类操作。
@@ -213,7 +215,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       ? event.data : state,
   })
   ctx.fiber.assertActive()
-  const direct = (session: Session) => permissions.stateOf(session).direct ?? config.autonomy.get() === 'full_auto'
+  const direct = (session: Session) => permissions.stateOf(session).direct ?? defaultDirect(config)
   const grants = new WeakMap<Session, Set<string>>()
   // 审批到任务入库之间没有持久记录。由同一 Host 的同步检查和写入保护这段时间。
   const dispatching = new Map<Readonly<ToolExecution>, { currency: string; remaining: Big }>()
@@ -273,7 +275,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     } catch (cause) {
       throw new PolicyError('HUA_POLICY_USAGE_UNAVAILABLE', { cause })
     }
-    return evaluateSpend(config, estimate, usage, grants.get(session)?.has(tool) === true, reserved, permissions.stateOf(session).direct)
+    return evaluateSpend(config, estimate, usage, grants.get(session)?.has(tool) === true, reserved, direct(session))
   }
   function withReservation(exec: ToolExecution, estimate: CostEstimate, record: () => void): true {
     dispatching.set(exec, { currency: estimate.currency.trim(), remaining: new Big(estimate.amount) })

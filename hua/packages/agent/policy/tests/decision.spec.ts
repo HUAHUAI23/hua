@@ -40,9 +40,9 @@ describe('spend policy', () => {
     expect(decideSpend(config, quote(0.5), usage(), true)).toEqual({ kind: 'allow' })
   })
 
-  it('auto-approves only below the single-call threshold in budget mode', () => {
+  it('asks even below the legacy single-call threshold without a direct grant', () => {
     const config = Config({ autonomy: 'auto_within_budget', singleCallThreshold: 0.05 })
-    expect(decideSpend(config, quote(0.049), usage(), false)).toEqual({ kind: 'allow' })
+    expect(decideSpend(config, quote(0.049), usage(), false)).toEqual({ kind: 'require_approval' })
     expect(decideSpend(config, quote(0.05), usage(), false)).toEqual({ kind: 'require_approval' })
     expect(decideSpend(config, quote(0.051), usage(), false)).toEqual({ kind: 'require_approval' })
     expect(decideSpend(config, quote(0.051), usage(), true)).toEqual({ kind: 'allow' })
