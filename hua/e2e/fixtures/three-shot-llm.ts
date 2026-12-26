@@ -108,7 +108,8 @@ function isFactsBlock(block: ScriptedMessageBlock): boolean {
   return block.text.startsWith(FACTS_CHANGES_HEADER) || block.text.startsWith('Canvas overview:')
 }
 
-function collectInvocations(blocks: readonly ScriptedMessageBlock[]): ToolInvocation[] {
+/** 按调用 ID 配对会话中的工具请求与结果，供脚本应答和重启回放检查。 */
+export function collectInvocations(blocks: readonly ScriptedMessageBlock[]): ToolInvocation[] {
   const invocations: Array<{
     index: number
     name: string
@@ -683,12 +684,12 @@ export function resolveThreeShotReply(
 /**
  * Start a reusable loopback Anthropic Messages SSE server driven by a deterministic responder function.
  * @param options - Server options containing the expected `apiKey`.
- * @param responder - Pure function mapping flattened conversation blocks to the next text or tool call.
+ * @param responder - Selects the next reply from the conversation and the tools offered by this request.
  * @returns Running loopback server handle.
  */
 export async function createScriptedLlmServer(
   options: ScriptedLlmServerOptions,
-  responder: (blocks: readonly ScriptedMessageBlock[]) => ScriptedLlmReply,
+  responder: (blocks: readonly ScriptedMessageBlock[], tools: readonly string[]) => ScriptedLlmReply,
 ): Promise<ScriptedLlmServer> {
   let sequence = 0
   const server = createServer((request, response) => {
@@ -706,9 +707,10 @@ export async function createScriptedLlmServer(
       }
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
         readonly model: string
+        readonly tools?: readonly { readonly name: string }[]
         readonly messages: readonly { readonly content: string | readonly ScriptedMessageBlock[] }[]
       }
-      const answer = responder(flattenBlocks(body.messages))
+      const answer = responder(flattenBlocks(body.messages), body.tools?.map(tool => tool.name) ?? [])
       const id = String(++sequence)
       response.writeHead(200, { 'content-type': 'text/event-stream' })
       const emit = (type: string, fields: Record<string, unknown> = {}) => {

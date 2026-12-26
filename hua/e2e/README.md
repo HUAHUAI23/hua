@@ -47,6 +47,8 @@ Playwright 辅助函数按领域拆分在 `hua/e2e/helpers/`（`approval.ts`、`
 
 `canvas-files.electron.ts` 验收文件与画布互通：Agent 用 bash 调用 FFmpeg 渲染两段视频，导入画布并接为生视频节点的参考，再按镜号顺序导出副本和清单。
 
+`agent-video.electron.ts` 用脚本化对话和模拟视频厂商验证助手完成三个目标。助手用 `write` 和 `bash` 运行立方体渲染程序，接入参考视频并在批准一次花费后提交生成。顺剪用例逆序拖入两段视频，按导出清单剪辑，逐帧比对成片。剪映用例按模型实际收到的工具列表选择打开应用或说明手动导入步骤，`editor-plugin.mjs` 只模拟原生通道中的应用。各用例重启桌面端后比对会话中的工具调用和结果，连线和成片导入还按调用 ID 验证撤销与重做。运行方法同上，将文件名换成 `agent-video.electron.ts`。真实模型的自主选工具能力和真机剪映需要另行手测。
+
 `video-media.electron.ts` 用界面实际使用的媒体地址检查视频节点与版本条的封面、续接节点的尾帧，并在播放器中拖到中间继续播放。
 
 `tests/three-shot-short.spec.ts` 是 M2 三镜头主流程，同样需要 `HUA_FFMPEG_ROOT`（版本与 SHA-256 默认值在 `fixtures.ts`，可用 `HUA_FFMPEG_VERSION`、`HUA_FFMPEG_SHA256`、`HUA_FFPROBE_SHA256` 覆盖）。选中已完成节点时点击节点画面，避开视频节点中央的播放键。

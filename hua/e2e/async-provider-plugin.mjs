@@ -287,6 +287,19 @@ export function apply(ctx) {
   if (huaHome) {
     const controlServer = createServer((request, response) => {
       void (async () => {
+        if (request.headers.authorization === `Bearer ${value}` && request.method === 'POST' && request.url === '/agent-history') {
+          const { callId, action } = await readJsonBody(request)
+          const [canvas] = ctx.canvas.list()
+          if (!canvas || typeof callId !== 'string' || !['undo', 'redo'].includes(action)) {
+            response.writeHead(400).end()
+            return
+          }
+          const status = action === 'undo'
+            ? ctx.canvas.undoAgentCall(canvas.id, callId)
+            : ctx.canvas.redoAgentCall(canvas.id, callId)
+          response.writeHead(200).end(status)
+          return
+        }
         if (request.headers.authorization === `Bearer ${value}` && request.method === 'POST' && request.url === '/prepare-video-chain') {
           const body = await readJsonBody(request)
           const canvasId = typeof body.canvasId === 'string' && body.canvasId

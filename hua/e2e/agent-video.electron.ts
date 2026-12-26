@@ -1,0 +1,235 @@
+/** 唯一助手跨程序、画布、生成和电脑操作的离线验收。 */
+import { execFileSync } from 'node:child_process'
+import { existsSync, globSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { expect, test } from 'playwright/test'
+import { withApp } from './fixtures.ts'
+import { collectInvocations, createScriptedLlmServer, type ScriptedLlmReply, type ScriptedToolCall } from './fixtures/three-shot-llm.ts'
+import { loadSampleShotMp4, SAMPLE_SHOT_MP4_PATH } from './fixtures/three-shot-media.ts'
+import { THREE_SHOT_VIDEO_MODEL_KEY } from './fixtures/three-shot-video-chain.ts'
+
+type App = Parameters<Parameters<typeof withApp>[0]>[0]
+type History = ReturnType<typeof collectInvocations>
+type Step = ScriptedToolCall | ((history: History, tools: readonly string[]) => ScriptedLlmReply)
+test.setTimeout(150_000)
+
+const recap = '回顾一下刚才的操作。'
+const ffmpegRoot = process.env.HUA_FFMPEG_ROOT
+const ffmpeg = `LD_LIBRARY_PATH='${ffmpegRoot}/lib' '${ffmpegRoot}/bin/ffmpeg' -v error`
+
+/** 只根据本轮模型收到的工具结果前进，重启后从新的模型请求读回完整记录。 */
+function scenario(prompt: string, steps: Step[], done: string) {
+  let history: History = []
+  let restored: History = []
+  return {
+    llm: ({ apiKey }: { apiKey: string }) => createScriptedLlmServer({ apiKey }, (blocks, tools) => {
+      if (blocks.some(block => block.text?.includes(recap))) {
+        restored = collectInvocations(blocks)
+        return '操作记录已读回。'
+      }
+      const start = blocks.findLastIndex(block => block.text?.includes(prompt))
+      if (start < 0) return '好的'
+      history = collectInvocations(blocks.slice(start))
+      const failure = history.find(call => !call.ok)
+      if (failure) return `操作失败：${failure.text}`
+      const step = steps[history.length]
+      const reply = typeof step === 'function' ? step(history, tools) : step ?? done
+      if (typeof reply !== 'string' && !tools.includes(reply.name)) return `未提供工具 ${reply.name}`
+      return reply
+    }),
+    async completed(app: App, reply = done) {
+      await expect(app.page.getByText(reply, { exact: true }).first()).toBeVisible()
+      if (reply === done) expect(history).toHaveLength(steps.length)
+      expect(history.every(call => call.ok && call.id && call.text)).toBe(true)
+      return history
+    },
+    async replay(app: App) {
+      const original = history
+      const page = await app.restart()
+      await app.reopenCanvas()
+      await page.locator('main[data-mode] aside [data-composer-input]').fill(recap)
+      await page.keyboard.press('Enter')
+      await expect(page.getByText('操作记录已读回。', { exact: true })).toBeVisible()
+      expect(restored).toEqual(original)
+    },
+  }
+}
+
+/** 按模型请求中的调用 ID 撤销、重做，观察桌面端收到的画布变化。 */
+async function checkHistory(app: App, callId: string, selector: string, count: number) {
+  const { port, token } = JSON.parse(await readFile(join(app.home, 'e2e-control.json'), 'utf8'))
+  const items = app.page.locator(selector)
+  await expect(items).toHaveCount(count)
+  for (const action of ['undo', 'redo']) {
+    const response = await fetch(`http://127.0.0.1:${port}/agent-history`, {
+      method: 'POST', headers: { authorization: `Bearer ${token}` },
+      body: JSON.stringify({ callId, action }),
+    })
+    expect(await response.text()).toBe(action === 'undo' ? 'undone' : 'available')
+    await expect(items).toHaveCount(action === 'undo' ? count - 1 : count)
+  }
+}
+
+function nodeId(result: string) {
+  const id = /^([\da-f-]{36}) \[/m.exec(result)?.[1]
+  if (!id) throw new Error(`缺少节点 ID：${result}`)
+  return id
+}
+
+test('助手编写程序渲染旋转立方体，接为参考并经一次确认生成视频', async () => {
+  const prompt = '渲染一个旋转立方体的 3D 视频，放到画布上当参考，再生成一段视频'
+  const agent = scenario(prompt, [
+    { name: 'write', input: { file_path: 'cube.cjs', content: await readFile(new URL('./fixtures/cube.cjs', import.meta.url), 'utf8') } },
+    { name: 'bash', input: { command: `node cube.cjs | ${ffmpeg} -f rawvideo -pix_fmt rgb24 -s 320x320 -r 24 -i - -c:v libvpx -pix_fmt yuv420p cube.webm`, description: '渲染旋转立方体' } },
+    { name: 'canvas_import_media', input: { files: [{ path: 'cube.webm', title: '旋转立方体' }] } },
+    { name: 'canvas_add_nodes', input: { nodes: [{
+      nodeType: 'video_generation', title: '立方体变奏', prompt: '沿用参考中立方体的旋转轨迹', model: THREE_SHOT_VIDEO_MODEL_KEY,
+    }] } },
+    calls => ({ name: 'canvas_connect', input: { edges: [{
+      kind: 'media', targetSlot: 'referenceVideos', source: nodeId(calls[2].text), target: nodeId(calls[3].text),
+    }] } }),
+    calls => ({ name: 'generate_video', input: { nodeId: nodeId(calls[3].text) } }),
+  ], '已提交立方体视频。')
+  await withApp(async app => {
+    const { page, providerReplay } = app
+    await app.openCanvas()
+    await app.chat(prompt)
+    await app.waitForApprovalPrompt()
+    const approval = page.locator('[data-approval-card="interactive"]')
+    await expect(approval).toHaveCount(1)
+    const approvedCall = await approval.getAttribute('data-call-id')
+    await expect(page.locator('.react-flow__edge')).toHaveCount(1)
+    await expect(page.locator('.react-flow__node video').first()).toHaveJSProperty('videoWidth', 320)
+    expect(providerReplay!.videoRequests).toHaveLength(0)
+    await app.approveSpend()
+    const calls = await agent.completed(app)
+    expect(approvedCall).toBe(calls[5].id)
+    const mediaId = /mediaId (\S+)/.exec(calls[2].text)?.[1]
+    expect(mediaId).toBeTruthy()
+    await expect.poll(() => providerReplay!.videoRequests.length).toBe(1)
+    expect(providerReplay!.videoRequests[0].body.content).toContainEqual({
+      type: 'video_url', role: 'reference_video', video_url: { url: `${providerReplay!.logicalOrigin}/inputs/${mediaId}` },
+    })
+    const output = page.locator(`.react-flow__node[data-id="${nodeId(calls[3].text)}"]`)
+    await expect(output.getByRole('button', { name: '立方体变奏', exact: true })).toBeVisible()
+    await checkHistory(app, calls[4].id!, '.react-flow__edge', 1)
+    await agent.replay(app)
+    expect(providerReplay!.videoRequests).toHaveLength(1)
+  }, { mediaImport: true, asyncProviders: {}, llm: agent.llm })
+})
+
+/** 逆序放入两段画面相反的素材，画布位置和导入顺序都与镜号相反。 */
+async function dropShots(app: App) {
+  await app.resizeWindow(1440, 900)
+  await app.openCanvas()
+  for (const shot of [2, 1] as const) {
+    const name = `S0${shot}.mp4`
+    await app.page.locator('.react-flow__pane').evaluate((pane, file) => {
+      const box = pane.getBoundingClientRect()
+      const dataTransfer = new DataTransfer()
+      const bytes = Uint8Array.from(atob(file.base64), c => c.charCodeAt(0))
+      dataTransfer.items.add(new File([bytes], file.name, { type: 'video/mp4' }))
+      pane.dispatchEvent(new DragEvent('drop', {
+        bubbles: true, cancelable: true, dataTransfer,
+        clientX: box.left + box.width * file.x, clientY: box.top + box.height / 3,
+      }))
+    }, { name, base64: (await loadSampleShotMp4(shot)).toString('base64'), x: shot === 2 ? 0.2 : 0.65 })
+    const node = app.page.locator('.react-flow__node-local_upload').filter({ hasText: name })
+    await expect(node.locator('video')).toHaveJSProperty('videoWidth', 128)
+  }
+}
+
+const exportShots = { name: 'canvas_export_media', input: { directory: 'shots', kinds: ['video'] } }
+
+async function checkExports(app: App) {
+  const [manifest] = globSync('**/shots/manifest.json', { cwd: app.home })
+  const folder = join(app.home, dirname(manifest))
+  const { order, items } = JSON.parse(await readFile(join(folder, 'manifest.json'), 'utf8'))
+  expect(order).toBe('storyboard')
+  expect(items).toHaveLength(2)
+  for (const shot of [1, 2] as const) {
+    const item = items[shot - 1]
+    expect(item).toMatchObject({ title: `S0${shot}.mp4`, kind: 'video', durationMs: 2000 })
+    expect(await readFile(join(folder, item.fileName))).toEqual(await loadSampleShotMp4(shot))
+  }
+  return folder
+}
+
+test('助手按清单剪辑画布上的全部视频并将成片导回画布', async () => {
+  const prompt = '把画布上的视频都拿出来，按顺序剪成一条'
+  const agent = scenario(prompt, [
+    exportShots,
+    { name: 'bash', input: {
+      command: `cd shots && node -e 'for (const item of require("./manifest.json").items) console.log("file", item.fileName)' > list.txt && ${ffmpeg} -f concat -safe 1 -i list.txt -vf 'setpts=N/(12*TB)' -r 12 -c:v libvpx-vp9 -lossless 1 ../cut.webm`,
+      description: '按清单顺序无损拼接镜头',
+    } },
+    { name: 'canvas_import_media', input: { files: [{ path: 'cut.webm', title: '顺剪成片' }] } },
+  ], '成片已放回画布。')
+  await withApp(async app => {
+    await dropShots(app)
+    await app.chat(prompt)
+    const calls = await agent.completed(app)
+    const folder = await checkExports(app)
+    const cut = join(folder, '..', 'cut.webm')
+    const decode = (path: string) => execFileSync(join(ffmpegRoot!, 'bin/ffmpeg'), [
+      '-v', 'error', '-i', path, '-f', 'rawvideo', '-pix_fmt', 'gray', '-',
+    ], { env: { ...process.env, LD_LIBRARY_PATH: join(ffmpegRoot!, 'lib') } })
+    const frames = [SAMPLE_SHOT_MP4_PATH, join(import.meta.dirname, 'fixtures/sample-shot-2.mp4')].map(decode)
+    expect(decode(cut).equals(Buffer.concat(frames))).toBe(true)
+    expect(calls[2].text).toContain('4000 ms')
+    await expect(app.page.locator('.react-flow__node').filter({ hasText: '顺剪成片' }).locator('video')).toHaveJSProperty('videoWidth', 128)
+    await checkHistory(app, calls[2].id!, '.react-flow__node-local_upload', 3)
+    await agent.replay(app)
+    expect(app.providerReplay!.videoRequests).toEqual([])
+  }, { mediaImport: true, asyncProviders: {}, llm: agent.llm })
+})
+
+const handoff = '已打开剪映，素材和清单在 shots 文件夹。'
+const manual = '当前会话没有电脑操作工具，无法打开剪映。请把 shots 文件夹中的视频按清单顺序拖入剪映。'
+
+for (const available of [true, false]) {
+  test(`用剪映剪：${available ? '授权后打开替身应用' : '电脑操作不可用时说明原因和手动导入步骤'}`, async () => {
+    const prompt = '用剪映剪'
+    const agent = scenario(prompt, [
+      exportShots,
+      (_calls, tools) => tools.includes('cua_run_code') ? {
+        name: 'cua_run_code', input: { code: 'inspect((await cua.getApp("剪映")).appHandle)', description: '打开剪映' },
+      } : manual,
+    ], handoff)
+    const patch = `
+- id: hua-cua-macos
+  disabled: true
+- id: hua-cua-windows
+  disabled: true
+- id: hua-ui-cua
+  disabled: true
+- id: hua-cua-provider-registry
+  disabled: ${!available}
+${available ? `- insert:
+    - id: hua-editor-fixture
+      name: ${JSON.stringify(join(import.meta.dirname, 'editor-plugin.mjs'))}
+` : ''}`
+    await withApp(async app => {
+      await dropShots(app)
+      await app.chat(prompt)
+      const launches = join(app.home, 'editor-launches.txt')
+      if (available) {
+        const consent = app.page.getByRole('region', { name: /剪映/ })
+        const allow = consent.getByRole('radio', { name: /^(Allow for this session|本会话允许)$/ })
+        await expect(allow).toBeVisible()
+        await checkExports(app)
+        expect(existsSync(launches)).toBe(false)
+        await allow.click()
+        await consent.getByRole('button', { name: /^(Submit|提交)$/ }).click()
+      }
+      const calls = await agent.completed(app, available ? handoff : manual)
+      expect(calls.map(call => call.name)).toEqual(available ? ['canvas_export_media', 'cua_run_code'] : ['canvas_export_media'])
+      if (!available) await checkExports(app)
+      await agent.replay(app)
+      if (available) expect(await readFile(launches, 'utf8')).toBe('剪映\n')
+      else expect(existsSync(launches)).toBe(false)
+      expect(app.providerReplay!.videoRequests).toEqual([])
+    }, { mediaImport: true, asyncProviders: {}, llm: agent.llm, patch })
+  })
+}

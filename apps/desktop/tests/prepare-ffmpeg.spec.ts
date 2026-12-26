@@ -29,7 +29,7 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'desktop-prepare-ffmpeg-'))
   output = join(root, 'output')
   cache = join(root, 'cache')
-  download.mockReset().mockImplementation(async (url: string, sha256: string) => {
+  download.mockReset().mockImplementation(async ([url]: [string], sha256: string) => {
     expect(sha256).toMatch(/^[a-f0-9]{64}$/u)
     const path = join(cache, basename(new URL(url).pathname))
     writeFileSync(path, 'download')
@@ -51,7 +51,7 @@ it('packages the Windows programs, libraries, font and license texts without ffp
   const digest = (name: string): string => createHash('sha256').update(readFileSync(join(output, 'licenses', name))).digest('hex')
   expect(digest('GPL-3.0-referenced-by-LGPL-3.0.txt')).toBe(lock.windows.gplTextSha256)
   expect(digest('NotoSansCJK-OFL-1.1.txt')).toBe(lock.font.licenseSha256)
-  expect(download.mock.calls.map(([url]) => url as string).sort()).toEqual([lock.windows.url, lock.font.url].sort())
+  expect(download.mock.calls.map(([urls]) => urls as string[]).sort()).toEqual([[lock.windows.url], [lock.font.url]].sort())
   expect(readdirSync(cache).filter(name => name.startsWith('extract-'))).toEqual([])
 })
 
