@@ -79,7 +79,7 @@ it('reopens the migrated database with the accepted version, local receipt and o
   reopened.registerMigrations('playbooks', playbooks.PLAYBOOK_MIGRATIONS)
   reopened.transaction(db => { playbooks.PLAYBOOK_MIGRATIONS.at(-1)!.up(db) })
   reopened.read(db => {
-    expect(db.all("SELECT version FROM hua_migrations WHERE module = 'playbooks'")).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }])
+    expect(db.all("SELECT version FROM hua_migrations WHERE module = 'playbooks'")).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }])
     const common = { deleted_at: null, origin_device_id: reopened.deviceId }
     expect(db.get('SELECT * FROM script_methods')).toMatchObject({ ...method, ...common, rev: 1 })
     expect(db.get('SELECT * FROM scripts')).toMatchObject({ ...script, ...common, revision: 2, rev: 2 })

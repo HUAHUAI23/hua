@@ -57,6 +57,9 @@ interface Playbooks {
   publish(scope: DocumentScope, definition: MethodDefinition): MethodSnapshot
   create(scope: DocumentScope, input: { title: string, methodId: MethodId,
     source: BasisRef, episodes: readonly EpisodeSpec[] }): ScriptView
+  createFromText(scope: DocumentScope, input: CreateFromTextInput, author: 'person' | 'agent'): ScriptView
+  update(edit: Edit, change: ScriptChange): ScriptView
+  remove(edit: Edit): void
   list(scope: DocumentScope, page?: Page): PageOf<ScriptSummary>
   read(id: ScriptId, focus?: Position): ScriptView
   estimate(step: Step): Quote
@@ -106,7 +109,7 @@ interface Playbooks {
 | 表 | 业务字段与约束 | 云空间备份 |
 |---|---|---|
 | `script_methods` | `scope_kind, scope_id, name, definition_json, fingerprint`，按作用域、更新时间和 ID 索引。内置方法在选用时固化快照 | 是 |
-| `scripts` | `scope_kind, scope_id, title, method_id, source_document_id, source_version, episodes_json, revision`。方法外键，集目录保存集号与标题。按作用域、更新时间和 ID 索引 | 是 |
+| `scripts` | `scope_kind, scope_id, title, method_id, source_document_id, source_version, episodes_json, revision, archived, excerpt, episode_keys?, create_request?, create_hash?`。方法外键，集目录保存集号与标题。按作用域、更新时间和 ID 索引 | 是 |
 | `script_checkpoints` | `script_id, stage_id, step_id, episode_no, seq, parent_id?, document_id, version, inputs_json, author`。作品和同位置父记录外键。全剧集号落库为 0。位置四元组加正序号唯一，最大序号为当前采纳稿。按文档 ID、版本索引 | 是 |
 | `script_runs` | `script_id, request_id, request_hash, position_json, inputs_json, target_json, state, chain_run_id?, checkpoint_id?, error_code?`。作品外键，作品与请求 ID 唯一，链运行 ID 非空时唯一。按作品建活动状态部分唯一索引 | 否 |
 
