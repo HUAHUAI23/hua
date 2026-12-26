@@ -2,8 +2,8 @@
 import { readFileSync } from 'node:fs'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { createFakeDocuments } from '@hua/documents'
-import { newCanvasId } from '@hua/ids'
-import type { MethodDefinition, MethodId, QuoteId, RequestId, RunId, ScriptId, StageId, StepId } from '@hua/playbooks'
+import { newCanvasId, newProjectId } from '@hua/ids'
+import type { MethodDefinition, MethodId, Position, QuoteId, RequestId, RunId, ScriptId, StageId, StepId } from '@hua/playbooks'
 import { describe, expect, it } from 'vitest'
 import { expand, locate, validateMethod } from '../src/positions.ts'
 import { ScriptState } from '../src/script.ts'
@@ -152,5 +152,58 @@ describe('内存工作台的方法和位置', () => {
         expect(first.inputs).toEqual([])
       }
     }
+  })
+
+  it('阶段进度列出所选分集各步骤，并区分手改待确认、依据变化和前置未完成', () => {
+    const docs = createFakeDocuments()
+    const scope = { kind: 'project', id: newProjectId() } as const
+    const [outline, drafts] = [stage('outline'), stage('drafts')]
+    const [idea, plan, draft] = [step('idea'), step('plan'), step('draft')]
+    const text = { instruction: '写', context: [] }
+    const method: MethodDefinition = {
+      name: '分集', language: 'zh-Hans', formatVersion: 1, delivery: { stageId: drafts, stepId: draft },
+      stages: [
+        { id: outline, title: '大纲', steps: [
+          { ...text, id: idea, title: '构思', scope: 'series' },
+          { ...text, id: plan, title: '提纲', scope: 'series', context: [{ kind: 'step', stageId: outline, stepId: idea }] },
+        ] },
+        { id: drafts, title: '正文', episodic: { batchSize: 2, continuity: 0, resumeStep: draft }, steps: [
+          { ...text, id: draft, title: '初稿', scope: 'episode' },
+        ] },
+      ],
+    }
+    const id = brandString<MethodId>('method')
+    const source = { documentId: docs.create(scope, { title: '原文', kind: 'text', content: '', author: 'person' }).id, version: 1 }
+    const work = new ScriptState(
+      { ...method, id, scope, stageCount: 2, updatedAt: 0 },
+      { methodId: id, title: '雨夜', source, episodes: [{ episode: 1, title: '上' }, { episode: 2, title: '下' }] },
+      docs, brandString<ScriptId>('work'), 1, 0,
+    )
+    const adopt = (position: Position, version = 1) => {
+      const slot = locate(work.slots, position)
+      const inputs = work.materials(slot)
+      const refs = inputs.map(({ documentId, version }) => ({ documentId, version }))
+      const saved = slot.history.at(-1)
+      const documentId = saved?.documentId
+        ?? docs.create(scope, { title: '稿件', kind: 'script', content: '', author: 'person', basisRefs: refs }).id
+      if (saved) docs.save(documentId, '改', { expectedVersion: saved.version, author: 'person', basisRefs: refs })
+      work.append(slot, { documentId, version }, inputs)
+      return documentId
+    }
+    const states = (position?: Position) => work.view(position).stages.map(item => item.steps.map(({ state }) => state))
+    const [first, second] = [{ stageId: outline, stepId: idea, episode: null }, { stageId: outline, stepId: plan, episode: null }]
+    const episode = (n: number) => ({ stageId: drafts, stepId: draft, episode: n })
+
+    expect(states()).toEqual([['ready', 'waiting'], ['waiting']])
+    const ideaDoc = adopt(first)
+    adopt(second)
+    adopt(episode(1))
+    expect(work.view().stages.map(item => item.resume)).toEqual([second, episode(2)])
+    expect(states(episode(1))).toEqual([['done', 'done'], ['done']])
+    expect(states(episode(2))).toEqual([['done', 'done'], ['ready']])
+
+    docs.save(ideaDoc, '手改', { expectedVersion: 1, author: 'person' })
+    expect(states(episode(1))).toEqual([['edited', 'redo'], ['done']])
+    expect(work.view().stages.map(item => item.redo)).toEqual([true, false])
   })
 })

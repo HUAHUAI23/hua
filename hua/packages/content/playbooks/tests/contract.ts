@@ -390,7 +390,10 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     const pending = service.read(work.id, next)
     expect(pending.waiting).toEqual([work.focus])
     expect(pending.progress.completed).toBe(0)
-    expect(pending.stages).toEqual([{ stageId, completed: 0, total: 2, batch: { index: 1, from: 1, to: 2 } }])
+    expect(pending.stages).toEqual([{
+      stageId, completed: 0, total: 2, batch: { index: 1, from: 1, to: 2 }, redo: false, resume: work.focus,
+      steps: [{ position: next, state: 'waiting' }],
+    }])
     const rejected = service.decide(step, first.id, 'reject')
     expect(service.decide(step, first.id, 'reject')).toEqual(rejected)
     expect(() => service.decide(step, first.id, 'adopt')).toThrow(error('HUA_PLY_REQUEST_CONFLICT'))

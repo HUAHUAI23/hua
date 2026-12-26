@@ -189,8 +189,8 @@ export class ScriptState {
    */
   view(focus?: Position): ScriptView {
     const { valid, changes, versions, blocked } = this.inspect()
-    const { stages, next } = progression(this.slots, valid)
     const selected = focus ?? this.active?.view.position
+    const { stages, next } = progression(this.slots, valid, changes, selected?.episode)
     const slot = selected ? locate(this.slots, selected) : next
       ?? this.slots.find(s => s.position.stepId === this.method.delivery.stepId)
     if (!slot) throw new PlaybookError('HUA_PLY_INVALID_METHOD')

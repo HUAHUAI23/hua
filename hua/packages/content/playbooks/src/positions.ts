@@ -1,6 +1,6 @@
 /** 用稳定 ID 展开全剧和逐集位置，顺序门槛与实际送给 CHN 的材料分开。 */
 import { PlaybookError } from './errors.ts'
-import type { Checkpoint, EpisodeBatch, EpisodeSpec, MethodDefinition, Position, StageId, StageProgress, StepDefinition, StepId } from './types.ts'
+import type { BasisChange, Checkpoint, EpisodeBatch, EpisodeSpec, MethodDefinition, Position, StageId, StageProgress, StepDefinition, StepId, StepState } from './types.ts'
 
 /** 单个位置独立绑定稿件和采纳历史。 */
 export interface Slot {
@@ -158,18 +158,39 @@ export function expand(method: MethodDefinition, episodes: readonly EpisodeSpec[
   return slots
 }
 
+function stepState(slot: Slot, valid: ReadonlySet<Slot>, changes: ReadonlyMap<Slot, readonly BasisChange[]>): StepState {
+  if (valid.has(slot)) return 'done'
+  const saved = slot.history.at(-1)
+  if (saved) {
+    const edited = changes.get(slot)?.every(change => change.documentId === saved.documentId && change.currentVersion !== null)
+    return edited ? 'edited' : 'redo'
+  }
+  return slot.required.every(input => valid.has(input)) ? 'ready' : 'waiting'
+}
+
 /**
  * @param slots - 按方法顺序展开的位置。
  * @param valid - 仍然有效的检查点所在位置，不含待审候选。
- * @returns 各阶段第一处缺口所在批次，以及可继续写作的最早一集。同集按阶段顺序选择。
+ * @param changes - 已采纳稿件的依据变化。
+ * @param episode - 所选分集，决定各阶段列出哪一集的步骤。
+ * @returns 各阶段进度与第一处缺口，以及可继续写作的最早一集。同集按阶段顺序选择。
  */
-export function progression(slots: readonly Slot[], valid: ReadonlySet<Slot>) {
+export function progression(
+  slots: readonly Slot[], valid: ReadonlySet<Slot>, changes: ReadonlyMap<Slot, readonly BasisChange[]>, episode: number | null = null,
+) {
   let next: Slot | undefined
   const stages: StageProgress[] = []
   for (const [stageId, group] of Map.groupBy(slots, slot => slot.position.stageId)) {
     const first = group.find(slot => !valid.has(slot))
     const completed = group.reduce((count, slot) => count + Number(valid.has(slot)), 0)
-    stages.push({ stageId, completed, total: group.length, batch: first?.batch ?? null })
+    const resume = first ?? group.at(-1) ?? invalid()
+    const shown = episode ?? resume.position.episode ?? 1
+    const states = group.map(slot => ({ position: slot.position, state: stepState(slot, valid, changes) }))
+    stages.push({
+      stageId, completed, total: group.length, batch: first?.batch ?? null, resume: resume.position,
+      redo: states.some(({ state }) => state === 'redo'),
+      steps: states.filter(({ position }) => position.episode === null || position.episode === shown),
+    })
     if (!first || !first.required.every(input => valid.has(input))) continue
     if (!next || (first.position.episode ?? 1) < (next.position.episode ?? 1)) next = first
   }

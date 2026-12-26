@@ -284,10 +284,25 @@ export interface EpisodeBatch {
   readonly to: number
 }
 
+/** edited 表示稿件已手改但未确认，redo 表示依据变化后需要重写，waiting 表示前置稿件未完成。 */
+export type StepState = 'done' | 'edited' | 'redo' | 'ready' | 'waiting'
+
+/** 一个位置的采纳进度，不含运行状态。 */
+export interface StepProgress {
+  readonly position: Position
+  readonly state: StepState
+}
+
 /** batch 标记首个未完成位置所属批次。全剧阶段或阶段已完成时为 null。 */
 export interface StageProgress extends Progress {
   readonly stageId: StageId
   readonly batch: EpisodeBatch | null
+  /** 任一集的稿件需要重写。 */
+  readonly redo: boolean
+  /** 首个未完成的位置，阶段完成时为末个位置。 */
+  readonly resume: Position
+  /** 所选分集的各步骤。所选位置不分集时取 resume 所在的集。 */
+  readonly steps: readonly StepProgress[]
 }
 
 /** 作品及所选位置的独立快照，历史按检查点序号升序。 */
