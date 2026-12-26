@@ -2,6 +2,7 @@ import { AwsV4Signer } from 'aws4fetch'
 import { S3Client } from 'bun'
 import { z } from 'zod'
 import { isMissing, within } from '../../../api/src/catalog/storage.ts'
+import { ConfigError, isDeployed, isPublicHttpsUrl, isRemoteUrl } from '../../../api/src/environment.ts'
 
 /** Properties an upload URL is limited to. */
 export type UploadTerms = {
@@ -92,12 +93,18 @@ export function loadTemporaryBucket(env: Record<string, string | undefined> = pr
     value = JSON.parse(raw)
   } catch {
     // The parser quotes its input, which holds the secret key.
-    throw new Error('Invalid Cloud configuration for: HUA_CLOUD_TEMP_BUCKET')
+    throw new ConfigError('Cloud', ['HUA_CLOUD_TEMP_BUCKET'])
   }
   const parsed = bucketSchema.safeParse(value)
   if (!parsed.success) {
-    const fields = [...new Set(parsed.error.issues.map(({ path }) => ['HUA_CLOUD_TEMP_BUCKET', ...path].join('.')))]
-    throw new Error('Invalid Cloud configuration for: ' + fields.join(', '))
+    throw new ConfigError('Cloud', parsed.error.issues.map(({ path }) => ['HUA_CLOUD_TEMP_BUCKET', ...path].join('.')))
+  }
+  if (isDeployed(env)) {
+    const invalid = [
+      ...(isRemoteUrl(parsed.data.endpoint) ? [] : ['HUA_CLOUD_TEMP_BUCKET.endpoint']),
+      ...(isPublicHttpsUrl(parsed.data.public_url) ? [] : ['HUA_CLOUD_TEMP_BUCKET.public_url']),
+    ]
+    if (invalid.length) throw new ConfigError('Cloud', invalid)
   }
   const { data } = parsed
   return {

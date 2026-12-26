@@ -6,6 +6,7 @@ import { AuthService } from './auth/service.ts'
 import { bunPasswordHasher } from './auth/passwords.ts'
 import { PostgresAuthRepository } from './auth/postgres-repository.ts'
 import { latestCatalog, latestClient } from './catalog/latest.ts'
+import { clientIpResolver } from './client-ip.ts'
 import { loadConfig } from './config.ts'
 import { createDatabase, type CloudDatabase } from './db/client.ts'
 import { readMembership } from './growth/periods.ts'
@@ -44,7 +45,8 @@ export async function startApi(options: { sms?: (db: CloudDatabase) => NonNullab
       },
     )
     const alerts = createOperatorAlerts(createAlertChannel(config.alerts))
-    const payments = config.paymentKeys && createPayments(database.db, config.paymentKeys, config.publicBaseUrl, {
+    const { paymentKeys } = config
+    const payments = paymentKeys && createPayments(database.db, { ...config, paymentKeys }, {
       alert: alerts.payment,
     })
     const entitlements = config.entitlementKeys && new EntitlementTokens(
@@ -66,6 +68,7 @@ export async function startApi(options: { sms?: (db: CloudDatabase) => NonNullab
       rateLimiter: new RedisRateLimiter(redis),
       publicBaseUrl: config.publicBaseUrl,
       secureCookies: config.cookieSecure,
+      clientIp: clientIpResolver(config.trustedProxies),
     })
     serve({
       name: 'Cloud API',

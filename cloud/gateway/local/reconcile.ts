@@ -13,7 +13,7 @@ import { createPayments } from '../../api/src/orders/payments.ts'
 const config = loadWorkerConfig()
 const { db, close } = createDatabase(config.databaseUrl)
 const alerts = createOperatorAlerts(createAlertChannel(config.alerts))
-const { methods } = createPayments(db, config.paymentKeys, config.publicBaseUrl, { alert: alerts.payment })
+const { methods } = createPayments(db, config, { alert: alerts.payment })
 const reconciliation = new DailyReconciliation(db, {
   maxAttempts: 1, queryTrade: createMethodTradeQuery(db, methods), alerts,
 })

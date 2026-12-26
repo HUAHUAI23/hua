@@ -1,4 +1,7 @@
+import type { BlockList } from 'node:net'
 import { z } from 'zod'
+import { parseTrustedProxies } from './client-ip.ts'
+import { cloudEnvironment, ConfigError, deploymentViolations, type CloudEnvironment } from './environment.ts'
 import { assertAlertWebhookUrl, type AlertChannelConfig } from './ops/alerts.ts'
 
 /** `{"active":"2","keys":{"1":"<base64>","2":"<base64>"}}`. Each key is 32 bytes. */
@@ -17,7 +20,7 @@ export const secretKeys = z.string().transform((text, context) => {
 })).refine(({ active, keys }) => Object.hasOwn(keys, active))
 
 const configSchema = z.object({
-  HUA_CLOUD_ENV: z.literal('development'),
+  HUA_CLOUD_ENV: cloudEnvironment,
   HUA_CLOUD_DATABASE_URL: z.string().min(1),
   HUA_CLOUD_REDIS_URL: z.string().min(1),
   HUA_CLOUD_JWT_SECRET: z.string().min(32),
@@ -29,6 +32,12 @@ const configSchema = z.object({
   HUA_CLOUD_ALERT_WEBHOOK_BEARER_TOKEN: z.string().min(1).optional(),
   HUA_CLOUD_ISSUER: z.string().url().default('https://api.hua.local'),
   HUA_CLOUD_AUDIENCE: z.string().min(1).default('hua-desktop'),
+  HUA_CLOUD_TRUSTED_PROXIES: z.string().default('').transform((text, context) => {
+    const trusted = parseTrustedProxies(text)
+    if (trusted) return trusted
+    context.addIssue({ code: 'custom', message: 'Invalid proxy list' })
+    return z.NEVER
+  }),
 })
 
 const workerSchema = configSchema
@@ -42,16 +51,12 @@ const workerSchema = configSchema
   })
   .extend({ HUA_CLOUD_PAYMENT_KEYS: secretKeys })
 
-function invalid(error: z.ZodError) {
-  const keys = [...new Set(error.issues.map(issue => String(issue.path[0])))].join(', ')
-  return new Error(`Invalid Cloud API configuration for: ${keys}`)
-}
-
-function publicOrigin(value: string) {
+/** The URL when it is HTTPS, or HTTP on loopback. */
+function publicOrigin(value: string | undefined): URL | undefined {
+  if (value === undefined || !URL.canParse(value)) return undefined
   const url = new URL(value)
   const localHttp = url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
-  if (url.protocol !== 'https:' && !localHttp) throw new Error('HUA_CLOUD_PUBLIC_URL must use HTTPS except on loopback')
-  return url
+  return url.protocol === 'https:' || localHttp ? url : undefined
 }
 
 /** Versioned AES-256 keys for a `SecretBox`. */
@@ -65,31 +70,49 @@ export function toSecretKeys(value: z.infer<typeof secretKeys>): SecretKeys {
   return { active: value.active, keys: new Map(Object.entries(value.keys)) }
 }
 
-function parseAlertConfig(input: {
-  HUA_CLOUD_ALERT_CHANNEL?: 'log' | 'webhook' | undefined
-  HUA_CLOUD_ALERT_WEBHOOK_URL?: string | undefined
-  HUA_CLOUD_ALERT_WEBHOOK_BEARER_TOKEN?: string | undefined
-}): AlertChannelConfig {
+function parseAlertConfig(env: Record<string, string | undefined>): AlertChannelConfig {
   const {
     HUA_CLOUD_ALERT_CHANNEL: channel,
     HUA_CLOUD_ALERT_WEBHOOK_URL: webhookUrl,
     HUA_CLOUD_ALERT_WEBHOOK_BEARER_TOKEN: bearerToken,
-  } = input
+  } = env
   if (channel === 'log') {
     if (webhookUrl !== undefined || bearerToken !== undefined) {
-      throw new Error('Invalid Cloud API configuration for: HUA_CLOUD_ALERT_CHANNEL')
+      throw new ConfigError('Cloud API', ['HUA_CLOUD_ALERT_CHANNEL'])
     }
     return { kind: 'log' }
   }
   if (channel === 'webhook' || webhookUrl !== undefined || bearerToken !== undefined) {
-    if (!webhookUrl) throw new Error('Invalid Cloud API configuration for: HUA_CLOUD_ALERT_WEBHOOK_URL')
-    return {
-      kind: 'webhook',
-      url: assertAlertWebhookUrl(webhookUrl),
-      ...(bearerToken !== undefined && { bearerToken }),
+    const invalidUrl = new ConfigError('Cloud API', ['HUA_CLOUD_ALERT_WEBHOOK_URL'])
+    if (!webhookUrl) throw invalidUrl
+    let url: string
+    try {
+      url = assertAlertWebhookUrl(webhookUrl)
+    } catch (error) {
+      if (error instanceof Error) throw invalidUrl
+      throw error
     }
+    return { kind: 'webhook', url, ...(bearerToken !== undefined && { bearerToken }) }
   }
   return { kind: 'log' }
+}
+
+/** Collects every invalid variable before throwing, so one deployment attempt reports all of them. */
+function readSettings<Schema extends z.ZodObject>(schema: Schema, env: Record<string, string | undefined>) {
+  const parsed = schema.safeParse(env)
+  const invalid = parsed.success ? [] : parsed.error.issues.map(issue => String(issue.path[0]))
+  invalid.push(...deploymentViolations(env, Object.keys(schema.shape)))
+  const publicUrl = publicOrigin(env.HUA_CLOUD_PUBLIC_URL)
+  if (!publicUrl) invalid.push('HUA_CLOUD_PUBLIC_URL')
+  let alerts: AlertChannelConfig | undefined
+  try {
+    alerts = parseAlertConfig(env)
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error
+    invalid.push(...error.variables)
+  }
+  if (!parsed.success || !publicUrl || !alerts || invalid.length) throw new ConfigError('Cloud API', invalid)
+  return { data: parsed.data, publicUrl, alerts }
 }
 
 /**
@@ -99,28 +122,28 @@ function parseAlertConfig(input: {
  */
 export function loadEntitlementKeys(env: Record<string, string | undefined> = process.env): SecretKeys {
   const keys = secretKeys.safeParse(env.HUA_CLOUD_ENTITLEMENT_KEYS).data
-  if (!keys) throw new Error('Invalid Cloud API configuration for: HUA_CLOUD_ENTITLEMENT_KEYS')
+  if (!keys) throw new ConfigError('Cloud API', ['HUA_CLOUD_ENTITLEMENT_KEYS'])
   return toSecretKeys(keys)
 }
 
 /**
  * Validates the settings of the background worker, which serves no requests and issues no sessions.
  * @param env Process environment.
- * @returns Parsed settings. Throws without quoting values when one is missing or invalid.
+ * @returns Parsed settings. Throws a {@link ConfigError} naming every missing or invalid variable.
  */
 export function loadWorkerConfig(env: Record<string, string | undefined> = process.env) {
-  const parsed = workerSchema.safeParse(env)
-  if (!parsed.success) throw invalid(parsed.error)
-  const { HUA_CLOUD_DATABASE_URL, HUA_CLOUD_PUBLIC_URL, HUA_CLOUD_PAYMENT_KEYS } = parsed.data
+  const { data, publicUrl, alerts } = readSettings(workerSchema, env)
   return {
-    databaseUrl: HUA_CLOUD_DATABASE_URL,
-    publicBaseUrl: publicOrigin(HUA_CLOUD_PUBLIC_URL).origin,
-    paymentKeys: toSecretKeys(HUA_CLOUD_PAYMENT_KEYS),
-    alerts: parseAlertConfig(parsed.data),
+    environment: data.HUA_CLOUD_ENV,
+    databaseUrl: data.HUA_CLOUD_DATABASE_URL,
+    publicBaseUrl: publicUrl.origin,
+    paymentKeys: toSecretKeys(data.HUA_CLOUD_PAYMENT_KEYS),
+    alerts,
   }
 }
 
 export interface ApiConfig {
+  readonly environment: CloudEnvironment
   readonly databaseUrl: string
   readonly redisUrl: string
   readonly jwtSecret: Uint8Array
@@ -133,24 +156,30 @@ export interface ApiConfig {
   readonly issuer: string
   readonly audience: string
   readonly cookieSecure: boolean
+  /** Reverse proxies whose `X-Forwarded-For` names the client. */
+  readonly trustedProxies: BlockList
 }
 
-/** Validates cloud endpoint settings sourced from the role environment file. */
+/**
+ * Validates cloud endpoint settings sourced from the role environment file.
+ * @param env Process environment.
+ * @returns Parsed settings. Throws a {@link ConfigError} naming every missing or invalid variable.
+ */
 export function loadConfig(env: Record<string, string | undefined> = process.env): ApiConfig {
-  const parsed = configSchema.safeParse(env)
-  if (!parsed.success) throw invalid(parsed.error)
-  const publicUrl = publicOrigin(parsed.data.HUA_CLOUD_PUBLIC_URL)
-  const { HUA_CLOUD_PAYMENT_KEYS, HUA_CLOUD_ENTITLEMENT_KEYS } = parsed.data
+  const { data, publicUrl, alerts } = readSettings(configSchema, env)
+  const { HUA_CLOUD_PAYMENT_KEYS, HUA_CLOUD_ENTITLEMENT_KEYS } = data
   return {
-    databaseUrl: parsed.data.HUA_CLOUD_DATABASE_URL,
-    redisUrl: parsed.data.HUA_CLOUD_REDIS_URL,
-    jwtSecret: new TextEncoder().encode(parsed.data.HUA_CLOUD_JWT_SECRET),
+    environment: data.HUA_CLOUD_ENV,
+    databaseUrl: data.HUA_CLOUD_DATABASE_URL,
+    redisUrl: data.HUA_CLOUD_REDIS_URL,
+    jwtSecret: new TextEncoder().encode(data.HUA_CLOUD_JWT_SECRET),
     publicBaseUrl: publicUrl.origin,
     paymentKeys: HUA_CLOUD_PAYMENT_KEYS && toSecretKeys(HUA_CLOUD_PAYMENT_KEYS),
     entitlementKeys: HUA_CLOUD_ENTITLEMENT_KEYS && toSecretKeys(HUA_CLOUD_ENTITLEMENT_KEYS),
-    alerts: parseAlertConfig(parsed.data),
-    issuer: parsed.data.HUA_CLOUD_ISSUER,
-    audience: parsed.data.HUA_CLOUD_AUDIENCE,
+    alerts,
+    issuer: data.HUA_CLOUD_ISSUER,
+    audience: data.HUA_CLOUD_AUDIENCE,
     cookieSecure: publicUrl.protocol === 'https:',
+    trustedProxies: data.HUA_CLOUD_TRUSTED_PROXIES,
   }
 }

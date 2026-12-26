@@ -96,7 +96,7 @@ try {
       throw new Error(usage)
     }
     const credentials = await loadCredentials(process.env.HUA_CLOUD_PAYMENT_CREDENTIALS_FILE)
-    const { methods, settlement } = createPayments(database.db, config.paymentKeys, config.publicBaseUrl, undefined, credentials)
+    const { methods, settlement } = createPayments(database.db, config, undefined, credentials)
     const admin = createAdminApp(database.db, async () => ({ id: LOCAL_OPERATOR, role: 'operator' }), {
       putProduct, putPricingRule, putPaymentMethod: methods.put, syncPayment: settlement.syncPayment,
     })

@@ -174,3 +174,11 @@ it('accepts PEM and bare keys in PKCS#8 or PKCS#1 and names the unreadable field
   expect(field({ alipay_public_key: alipay.publicKey.export({ type: 'spki', format: 'pem' }).toString() })).toBeUndefined()
   expect(field({ merchant_id: 'merchant' })).toBe('merchant_id')
 })
+
+it('refuses sandbox channels when the sandbox is not allowed', () => {
+  const channel = (environment: 'production' | 'sandbox') => ({ ...credential, merchant_id, environment })
+  const { configSchema } = new AlipayGateway({ sandbox: false })
+  expect(configSchema.safeParse(channel('sandbox')).success).toBe(false)
+  expect(configSchema.safeParse(channel('production')).success).toBe(true)
+  expect(new AlipayGateway().configSchema.safeParse(channel('sandbox')).success).toBe(true)
+})

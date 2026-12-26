@@ -36,7 +36,7 @@ const bucket = loadTemporaryBucket()
 const listen = loadListen('WORKER', 3102)
 const database = createDatabase(config.databaseUrl)
 const alerts = createOperatorAlerts(createAlertChannel(config.alerts))
-const { methods, settlement } = createPayments(database.db, config.paymentKeys, config.publicBaseUrl, {
+const { methods, settlement } = createPayments(database.db, config, {
   alert: alerts.payment,
 })
 const checks = new PaymentChecks(database.db, settlement, {
