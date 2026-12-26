@@ -270,6 +270,16 @@ export function extractPlaybookErrorCode(error: unknown): PlaybookErrorCode | un
 }
 
 /**
+ * Check whether a document save failed because the document has a newer version.
+ * @param error - Thrown error or rejection reason.
+ * @returns True when the error code or message carries `HUA_DOC_VERSION_CONFLICT`.
+ */
+export function isDocumentVersionConflict(error: unknown): boolean {
+  return error instanceof Error
+    && (('code' in error && error.code === 'HUA_DOC_VERSION_CONFLICT') || error.message.includes('HUA_DOC_VERSION_CONFLICT'))
+}
+
+/**
  * Map a playbook failure to a user-facing locale key without leaking paths or stack traces.
  * @param error - Thrown error or rejection reason.
  * @returns Locale key describing the error safely.

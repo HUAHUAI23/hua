@@ -11,6 +11,7 @@ import { BUILTIN_BATCH_SIZE, BUILTIN_METHOD_ID, builtinMethod } from './builtinM
 import {
   buildInitialEpisodes,
   detectEpisodeCount,
+  isDocumentVersionConflict,
   isSourceDocumentEligible,
   mapPlaybookErrorKey,
   MAX_SCRIPT_TITLE_LENGTH,
@@ -40,8 +41,8 @@ export interface ScriptDraft {
   readonly method?: MethodSummary | undefined
   /** 用户改过的集数。缺省时由原文或方法决定。 */
   readonly episodes?: string | undefined
-  /** 本次草稿已经存过原文的文档。重试沿用它，避免留下多余文档。 */
-  readonly savedSourceId?: DocumentId | undefined
+  /** 本次草稿上次存成的原文文档及版本。重试沿用该文档，并用该版本检查外部修改。 */
+  readonly savedSource?: BasisRef | undefined
 }
 
 /**
@@ -64,6 +65,9 @@ export interface CreateScriptModalProps {
   readonly t: TranslateFn
 }
 
+/** 已存的原文在别处改过，需要用户决定如何继续。 */
+class SourceConflictError extends Error {}
+
 type FieldName = 'title' | 'source' | 'method' | 'episodes'
 
 /**
@@ -73,6 +77,7 @@ type FieldName = 'title' | 'source' | 'method' | 'episodes'
 export function CreateScriptModal({ actions, scope, draft, onDraftChange, onClose, onCreated, t }: CreateScriptModalProps) {
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<FieldName, PlaybooksLocaleKey>>>({})
   const [submitErrorKey, setSubmitErrorKey] = useState<PlaybooksLocaleKey>()
+  const [sourceConflict, setSourceConflict] = useState(false)
   const [busy, setBusy] = useState(false)
   const submittingRef = useRef(false)
   const queryClient = useQueryClient()
@@ -81,13 +86,16 @@ export function CreateScriptModal({ actions, scope, draft, onDraftChange, onClos
   const change = useCallback((patch: Partial<ScriptDraft>) => {
     setFieldErrors({})
     setSubmitErrorKey(undefined)
+    setSourceConflict(false)
     onDraftChange(current => ({ ...current, ...patch }))
   }, [onDraftChange])
 
   const sourcesQuery = useSourceDocumentsQuery(actions, scope, true)
   const documents = (sourcesQuery.data ?? []).filter(isSourceDocumentEligible)
-  const sourceMode = documents.length ? draft.sourceMode : 'paste'
-  const selectedDocument = documents.find(doc => doc.id === draft.documentId) ?? documents[0]
+  const { sourceMode } = draft
+  // 列表按更新时间排序，刷新后首项会变，因此只认草稿里记下的文档。
+  const selectedDocument = documents.find(doc => doc.id === draft.documentId)
+  const documentMissing = sourceMode === 'document' && sourcesQuery.data !== undefined && !selectedDocument
   const contentQuery = useQuery({
     queryKey: [...playbooksKeys.sources(scope), selectedDocument?.id, selectedDocument?.currentVersion],
     enabled: sourceMode === 'document' && selectedDocument !== undefined,
@@ -108,20 +116,28 @@ export function CreateScriptModal({ actions, scope, draft, onDraftChange, onClos
   const episodes = draft.episodes ?? String(detectEpisodeCount(story) ?? batchSize ?? 1)
   const loading = sourcesQuery.isLoading || methodsQuery.isLoading || snapshotQuery.isLoading || contentQuery.isLoading
 
-  /** 粘贴的内容存为文本文档。重试时沿用上次的文档，内容改过则追加版本。 */
-  const saveStory = async (title: string): Promise<BasisRef> => {
-    if (draft.savedSourceId) {
-      const saved = await actions.readDraft(draft.savedSourceId)
-      return saved.content === draft.text
-        ? { documentId: draft.savedSourceId, version: saved.version }
-        : actions.saveSource(draft.savedSourceId, draft.text, saved.version)
+  /** 粘贴的内容存为文本文档。重试时沿用上次的文档；文档在别处改过时不覆盖，抛出 `SourceConflictError`。 */
+  const saveStory = async (title: string, asNewDocument: boolean): Promise<BasisRef> => {
+    const remember = (savedSource: BasisRef) => {
+      onDraftChange(current => ({ ...current, savedSource }))
+      return savedSource
     }
-    const created = await actions.createSource(scope, title, draft.text)
-    onDraftChange(current => ({ ...current, savedSourceId: created.id }))
-    return { documentId: created.id, version: created.currentVersion }
+    const saved = asNewDocument ? undefined : draft.savedSource
+    if (!saved) {
+      const created = await actions.createSource(scope, title, draft.text)
+      return remember({ documentId: created.id, version: created.currentVersion })
+    }
+    const current = await actions.readDraft(saved.documentId)
+    if (current.content === draft.text) return remember({ documentId: saved.documentId, version: current.version })
+    if (current.version !== saved.version) throw new SourceConflictError()
+    try {
+      return remember(await actions.saveSource(saved.documentId, draft.text, saved.version))
+    } catch (error) {
+      throw isDocumentVersionConflict(error) ? new SourceConflictError() : error
+    }
   }
 
-  const create = async (title: string, chosen: MethodSummary, count: number) => {
+  const create = async (title: string, chosen: MethodSummary, count: number, asNewDocument: boolean) => {
     let methodId = chosen.id
     if (methodId === BUILTIN_METHOD_ID) {
       const summary = await actions.publishMethod(scope, builtinMethod(t))
@@ -131,7 +147,7 @@ export function CreateScriptModal({ actions, scope, draft, onDraftChange, onClos
       void queryClient.invalidateQueries({ queryKey: playbooksKeys.methods(scope) })
     }
     const source = sourceMode === 'paste'
-      ? await saveStory(title)
+      ? await saveStory(title, asNewDocument)
       : selectedDocument && { documentId: selectedDocument.id, version: selectedDocument.currentVersion }
     void queryClient.invalidateQueries({ queryKey: playbooksKeys.sources(scope) })
     const validated = validateCreateScriptForm({
@@ -148,7 +164,7 @@ export function CreateScriptModal({ actions, scope, draft, onDraftChange, onClos
     onCreated(await createMutation.mutateAsync({ scope, input }))
   }
 
-  const submit = () => {
+  const submit = (asNewDocument = false) => {
     // 加载中默认值还没确定，回车提交也要等待。
     if (submittingRef.current || loading) return
     const title = draft.title.trim()
@@ -156,16 +172,24 @@ export function CreateScriptModal({ actions, scope, draft, onDraftChange, onClos
     const errors: Partial<Record<FieldName, PlaybooksLocaleKey>> = {
       ...(!title && { title: 'validationTitleRequired' }),
       ...(sourceMode === 'paste' && !draft.text.trim() && { source: 'validationStoryRequired' }),
+      ...(sourceMode === 'document' && !selectedDocument && { source: 'validationSourceRequired' }),
       ...(!method && { method: 'validationMethodRequired' }),
       ...(count === undefined && { episodes: 'validationEpisodesRange' }),
     }
     setFieldErrors(errors)
     setSubmitErrorKey(undefined)
+    setSourceConflict(false)
     if (Object.keys(errors).length || !method || count === undefined) return
     submittingRef.current = true
     setBusy(true)
-    void create(title, method, count)
-      .catch((error: unknown) => { setSubmitErrorKey(mapPlaybookErrorKey(error)) })
+    void create(title, method, count, asNewDocument)
+      .catch((error: unknown) => {
+        if (error instanceof SourceConflictError) {
+          setSourceConflict(true)
+          // 「改用更新后的文档」要在列表里取到最新版本。
+          void queryClient.invalidateQueries({ queryKey: playbooksKeys.sources(scope) })
+        } else setSubmitErrorKey(mapPlaybookErrorKey(error))
+      })
       .finally(() => {
         submittingRef.current = false
         setBusy(false)
@@ -176,11 +200,20 @@ export function CreateScriptModal({ actions, scope, draft, onDraftChange, onClos
   const latestSubmit = useRef(submit)
   latestSubmit.current = submit
   const handleSubmit = useCallback(() => { latestSubmit.current() }, [])
+  const submitAsNewDocument = useCallback(() => { latestSubmit.current(true) }, [])
+  const savedDocumentId = draft.savedSource?.documentId
+  const switchToUpdatedDocument = useCallback(
+    () => { change({ sourceMode: 'document', documentId: savedDocumentId }) },
+    [change, savedDocumentId],
+  )
   const { refetch } = sourcesQuery
   const retrySources = useCallback(() => { void refetch() }, [refetch])
   const changeTitle = useCallback((event: ChangeEvent<HTMLInputElement>) => { change({ title: event.target.value }) }, [change])
   const changeText = useCallback((event: ChangeEvent<HTMLTextAreaElement>) => { change({ text: event.target.value }) }, [change])
-  const changeMode = useCallback((mode: ScriptDraft['sourceMode']) => { change({ sourceMode: mode }) }, [change])
+  const defaultDocumentId = draft.documentId ?? documents[0]?.id
+  const changeMode = useCallback((mode: ScriptDraft['sourceMode']) => {
+    change(mode === 'document' ? { sourceMode: mode, documentId: defaultDocumentId } : { sourceMode: mode })
+  }, [change, defaultDocumentId])
   const changeDocument = useCallback((documentId: DocumentId) => { change({ documentId }) }, [change])
   const changeMethod = useCallback((chosen: MethodSummary) => { change({ method: chosen }) }, [change])
   const changeEpisodes = useCallback(
@@ -209,6 +242,7 @@ export function CreateScriptModal({ actions, scope, draft, onDraftChange, onClos
         <TextInput
           data-modal-autofocus=""
           data-testid="create-script-title"
+          disabled={busy}
           maxLength={MAX_SCRIPT_TITLE_LENGTH}
           onChange={changeTitle}
           placeholder={t('fieldTitlePlaceholder')}
@@ -216,9 +250,10 @@ export function CreateScriptModal({ actions, scope, draft, onDraftChange, onClos
         />
       </Field>
 
-      {documents.length > 0 ? (
+      {documents.length > 0 || sourceMode === 'document' ? (
         <RadioCards
           aria-label={t('sourceModeLabel')}
+          disabled={busy}
           layout="row"
           onChange={changeMode}
           options={[{ value: 'paste', label: t('sourcePaste') }, { value: 'document', label: t('sourceExisting') }]}
@@ -236,6 +271,7 @@ export function CreateScriptModal({ actions, scope, draft, onDraftChange, onClos
         >
           <TextArea
             data-testid="create-script-story"
+            disabled={busy}
             onChange={changeText}
             placeholder={t('fieldSourcePlaceholder')}
             rows={6}
@@ -243,15 +279,31 @@ export function CreateScriptModal({ actions, scope, draft, onDraftChange, onClos
           />
         </Field>
       ) : (
-        <Field label={t('fieldDocument')}>
+        <Field error={documentMissing ? t('sourceMissing') : errorText('source')} label={t('fieldDocument')}>
           <Select
+            disabled={busy}
             onChange={changeDocument}
             options={documents.map(doc => ({ value: doc.id, label: doc.title }))}
+            placeholder={t('validationSourceRequired')}
             testId="create-script-document"
             value={selectedDocument?.id ?? ('' as DocumentId)}
           />
         </Field>
       )}
+      {sourceConflict ? (
+        <Notice
+          action={(
+            <>
+              <Button onClick={switchToUpdatedDocument}>{t('sourceConflictUseUpdated')}</Button>
+              <Button onClick={submitAsNewDocument}>{t('sourceConflictSaveAsNew')}</Button>
+            </>
+          )}
+          testId="create-script-source-conflict"
+          tone="error"
+        >
+          {t('sourceConflict')}
+        </Notice>
+      ) : null}
 
       <Field error={errorText('method')} label={t('fieldMethod')}>
         <MethodPicker
@@ -271,6 +323,7 @@ export function CreateScriptModal({ actions, scope, draft, onDraftChange, onClos
         <TextInput
           className={styles.episodeCountInput}
           data-testid="create-script-episode-count"
+          disabled={busy}
           max={MAX_WIZARD_EPISODES}
           min={1}
           onChange={changeEpisodes}

@@ -661,6 +661,148 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     expect(bench.publishMethod).toHaveBeenCalledTimes(1)
   })
 
+  /** 打开新建弹窗并填好标题；首次创建失败，之后走真实的内存服务。 */
+  async function openFailingOnce(bench: ReturnType<typeof createFakeWorkbench>, overrides: Partial<PlaybooksActions> = {}) {
+    const createScript = vi.fn((s: DocumentScope, input: CreateScriptInput) => Promise.resolve(bench.playbooks.create(s, input)))
+    createScript.mockRejectedValueOnce(Object.assign(new Error('disk full'), { code: 'HUA_PLY_STORAGE_FAILED' }))
+    render(
+      <PlaybooksWorkspace
+        actions={{ ...bench.actions, createScript, ...overrides }}
+        queryClient={createPlaybooksQueryClient()}
+        t={createTranslator()}
+      />,
+    )
+    fireEvent.click(await screen.findByTestId('playbooks-new-script-button'))
+    const modal = within(await screen.findByTestId('create-script-modal'))
+    fireEvent.change(modal.getByLabelText(en.fieldTitle), { target: { value: 'Ferry' } })
+    const submit = async () => {
+      await waitFor(() => { expect(modal.getByRole('button', { name: en.createSubmit })).toHaveProperty('disabled', false) })
+      fireEvent.click(modal.getByRole('button', { name: en.createSubmit }))
+    }
+    return { modal, submit, createScript }
+  }
+
+  it.each(['before the retry', 'while the retry is saving'])('does not overwrite a saved story changed elsewhere %s', async timing => {
+    const canvasId = newCanvasId()
+    const scope: DocumentScope = { kind: 'canvas', id: canvasId }
+    const bench = createFakeWorkbench([{ id: canvasId, title: 'Conflict' }])
+    const editElsewhere = () => {
+      const [saved] = bench.documents.list(scope)
+      bench.documents.save(saved!.id, 'Edited elsewhere', { expectedVersion: saved!.currentVersion, author: 'person' })
+    }
+    const racing = timing !== 'before the retry'
+    const saveSource = vi.fn(async (...args: Parameters<PlaybooksActions['saveSource']>) => {
+      if (racing) editElsewhere()
+      return bench.actions.saveSource(...args)
+    })
+    const { modal, submit, createScript } = await openFailingOnce(bench, { saveSource })
+    fireEvent.change(modal.getByLabelText(en.fieldSource), { target: { value: 'My story' } })
+    await submit()
+    expect((await modal.findByRole('alert')).textContent).toBe(en.errorStorageFailed)
+
+    if (racing) fireEvent.change(modal.getByLabelText(en.fieldSource), { target: { value: 'My second story' } })
+    else editElsewhere()
+    const mine = racing ? 'My second story' : 'My story'
+    await submit()
+    expect((await modal.findByTestId('create-script-source-conflict')).textContent).toContain(en.sourceConflict)
+    expect(modal.getByLabelText<HTMLTextAreaElement>(en.fieldSource).value).toBe(mine)
+    expect(createScript).toHaveBeenCalledTimes(1)
+    const [original] = bench.documents.list(scope)
+    expect(bench.documents.read(original!.id)).toMatchObject({ version: 2, content: 'Edited elsewhere' })
+
+    fireEvent.click(modal.getByRole('button', { name: en.sourceConflictSaveAsNew }))
+    await waitFor(() => { expect(screen.getByTestId('script-detail-title').textContent).toBe('Ferry') })
+    expect(bench.documents.read(original!.id)).toMatchObject({ version: 2, content: 'Edited elsewhere' })
+    const [script] = bench.playbooks.list(scope).items
+    const { source } = bench.playbooks.read(script!.id)
+    expect(source.documentId).not.toBe(original!.id)
+    expect(bench.documents.read(source.documentId).content).toBe(mine)
+  })
+
+  it('can continue with the updated document after a story conflict', async () => {
+    const canvasId = newCanvasId()
+    const scope: DocumentScope = { kind: 'canvas', id: canvasId }
+    const bench = createFakeWorkbench([{ id: canvasId, title: 'Conflict' }])
+    const { modal, submit } = await openFailingOnce(bench)
+    fireEvent.change(modal.getByLabelText(en.fieldSource), { target: { value: 'My story' } })
+    await submit()
+    await modal.findByRole('alert')
+    const [saved] = bench.documents.list(scope)
+    bench.documents.save(saved!.id, 'Edited elsewhere', { expectedVersion: 1, author: 'person' })
+    await submit()
+    fireEvent.click(await modal.findByRole('button', { name: en.sourceConflictUseUpdated }))
+    await waitFor(() => { expect(modal.getByTestId('create-script-document').dataset.value).toBe(saved!.id) })
+    await submit()
+    await waitFor(() => { expect(screen.getByTestId('script-detail-title').textContent).toBe('Ferry') })
+    const [script] = bench.playbooks.list(scope).items
+    expect(bench.playbooks.read(script!.id).source).toEqual({ documentId: saved!.id, version: 2 })
+    expect(bench.documents.list(scope)).toHaveLength(1)
+  })
+
+  it('keeps the chosen document when a refresh reorders the list, and asks again once it is gone', async () => {
+    const canvasId = newCanvasId()
+    const scope: DocumentScope = { kind: 'canvas', id: canvasId }
+    const bench = createFakeWorkbench([{ id: canvasId, title: 'Reorder' }])
+    const create = (title: string) => bench.documents.create(scope, { title, kind: 'text', content: title, author: 'person' })
+    const [a, b] = [create('Story A'), create('Story B')]
+    let listed = [a, b]
+    const { modal, submit, createScript } = await openFailingOnce(bench, { listSourceDocuments: async () => listed })
+    fireEvent.click(await modal.findByRole('radio', { name: en.sourceExisting }))
+    const chosen = () => modal.getByTestId('create-script-document')
+    expect(chosen().dataset.value).toBe(a.id)
+
+    // 提交触发的刷新把 B 排到首位。
+    listed = [b, a]
+    await submit()
+    expect((await modal.findByRole('alert')).textContent).toBe(en.errorStorageFailed)
+    expect(chosen().dataset.value).toBe(a.id)
+
+    listed = [b]
+    createScript.mockRejectedValueOnce(Object.assign(new Error('disk full'), { code: 'HUA_PLY_STORAGE_FAILED' }))
+    await submit()
+    expect(await modal.findByText(en.sourceMissing)).toBeTruthy()
+    expect(createScript.mock.calls.map(([, input]) => input.source.documentId)).toEqual([a.id, a.id])
+    await submit()
+    expect(createScript).toHaveBeenCalledTimes(2)
+
+    fireEvent.click(chosen())
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Story B' }))
+    expect(modal.queryByText(en.sourceMissing)).toBeNull()
+    await submit()
+    await waitFor(() => { expect(createScript.mock.calls.at(-1)![1].source.documentId).toBe(b.id) })
+  })
+
+  it('locks the form while a creation is pending and unlocks it after a failure', async () => {
+    const canvasId = newCanvasId()
+    const scope: DocumentScope = { kind: 'canvas', id: canvasId }
+    const bench = createFakeWorkbench([{ id: canvasId, title: 'Pending' }])
+    bench.documents.create(scope, { title: 'Treatment', kind: 'text', content: 'Act 1', author: 'person' })
+    let fail: ((error: Error) => void) | undefined
+    const createScript = vi.fn(() => new Promise<ScriptView>((_resolve, reject) => { fail = reject }))
+    const { modal, submit } = await openFailingOnce(bench, { createScript })
+    const locked = () => [
+      modal.getByLabelText(en.fieldTitle),
+      modal.getByLabelText(en.fieldEpisodes),
+      modal.getByTestId('playbook-method-picker-trigger'),
+      ...modal.getAllByRole('radio'),
+      modal.queryByTestId('create-script-story') ?? modal.getByTestId('create-script-document'),
+    ].map(control => (control as HTMLInputElement).disabled)
+
+    await modal.findByRole('radio', { name: en.sourceExisting })
+    fireEvent.change(modal.getByLabelText(en.fieldSource), { target: { value: 'My story' } })
+    for (const mode of [en.sourcePaste, en.sourceExisting]) {
+      fireEvent.click(modal.getByRole('radio', { name: mode }))
+      const calls = createScript.mock.calls.length
+      await submit()
+      await waitFor(() => { expect(createScript).toHaveBeenCalledTimes(calls + 1) })
+      expect(new Set(locked())).toEqual(new Set([true]))
+      await act(async () => { fail?.(new Error('offline')) })
+      await modal.findByRole('alert')
+      expect(new Set(locked())).toEqual(new Set([false]))
+    }
+    expect(modal.getByLabelText<HTMLInputElement>(en.fieldTitle).value).toBe('Ferry')
+  })
+
   it('closes only the method list with Escape, then the dialog', async () => {
     const canvasId = newCanvasId()
     const bench = createFakeWorkbench([{ id: canvasId, title: 'Keys' }])
