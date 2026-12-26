@@ -312,10 +312,10 @@ function workspace(
       return editDocument(handle.page, options)
     },
     listNodeVersions(node: Locator) {
-      return listNodeVersions(handle.page, node)
+      return listNodeVersions(node)
     },
     selectNodeVersion(node: Locator, target: NodeVersionTarget) {
-      return selectNodeVersion(handle.page, node, target)
+      return selectNodeVersion(node, target)
     },
     async restart() {
       handle.page = await restart()

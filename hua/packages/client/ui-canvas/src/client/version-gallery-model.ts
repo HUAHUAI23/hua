@@ -157,8 +157,8 @@ export function formatVersionLabel(item: Pick<NodeVersionGalleryItem, 'versionNu
 }
 
 /**
- * Build an `@hua/ui-media` viewer open request spanning all gallery versions
- * so users can inspect full-resolution images or Range-streamed videos and navigate siblings.
+ * Video batches can include a still frame. Without per-output MIME types,
+ * keep fullscreen on the current output for galleries containing such batches.
  * @param items - Ordered gallery items.
  * @param startIndex - Index of the clicked item in `items`.
  * @param nodeTitle - Node title shown in the viewer header.
@@ -171,6 +171,16 @@ export function buildVersionViewerRequest(
   nodeTitle: string,
   urlFor: (id: MediaObjectId, variant?: CanvasMediaVariant) => string,
 ): MediaViewerOpenRequest {
+  const clamped = items.length === 0 ? 0 : Math.max(0, Math.min(startIndex, items.length - 1))
+  const current = items[clamped]
+  if (current && items.some(item => item.kind === 'video' && item.batchSize > 1)) {
+    const { mediaId } = current
+    return {
+      source: 'canvas',
+      index: 0,
+      items: [{ mediaId, title: nodeTitle, kind: current.kind, posterSrc: urlFor(mediaId, 'poster') }],
+    }
+  }
   const viewerItems: MediaViewerItem[] = items.map(item => ({
     mediaId: item.mediaId,
     kind: item.kind,
@@ -178,7 +188,6 @@ export function buildVersionViewerRequest(
     thumbSrc: urlFor(item.mediaId, 'thumb'),
     ...(item.kind === 'video' ? { posterSrc: urlFor(item.mediaId, 'poster') } : {}),
   }))
-  const clamped = items.length === 0 ? 0 : Math.max(0, Math.min(startIndex, items.length - 1))
   return {
     items: viewerItems,
     index: clamped,

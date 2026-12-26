@@ -148,18 +148,10 @@ function renderStatusLabel(
       return summary.runnableTotal > 0
         ? `${t('queued')} · ${summary.succeeded}/${summary.runnableTotal}`
         : t('queued')
-    case 'succeeded':
-      return summary.runnableTotal > 0
-        ? `${t('groupSucceeded')} · ${summary.succeeded}/${summary.runnableTotal}`
-        : t('groupSucceeded')
     case 'failed':
       return summary.runnableTotal > 0 && summary.failed > 0
         ? `${t('groupFailed')} · ${summary.failed}/${summary.runnableTotal}`
         : t('groupFailed')
-    case 'cancelled':
-      return t('cancelled')
-    case 'unknown':
-      return t('unknown')
     default:
       return null
   }
@@ -474,7 +466,6 @@ const GroupContainerCard = memo(function GroupContainerCard({
             <span
               className={`${css.groupStatusBadge} ${
                 summary.status === 'failed' ? css.groupStatusFailed
-                  : summary.status === 'succeeded' ? css.groupStatusSucceeded
                   : isBusy ? css.groupStatusRunning
                   : css.groupStatusMuted
               }`}

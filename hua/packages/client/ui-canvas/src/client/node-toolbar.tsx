@@ -150,7 +150,7 @@ export function GroupActions({ id, flow, canRun, busy, modeDisabledReason, secti
 // Groups render behind their members. Keep their controls above the interactive pane.
 const toolbarStyle = { zIndex: 5 }
 
-interface ToolbarProps extends Pick<CanvasNodeUiProps, 't'> {
+interface ToolbarProps extends Pick<CanvasNodeUiProps, 't' | 'urlFor'> {
   node: CanvasNode
   disabled: boolean
   runSlot: (element: HTMLSpanElement | null) => void
@@ -185,9 +185,10 @@ function useToolbarPosition(id: NodeId, historyOpen: boolean) {
       const right = panel?.width ? panel.left : bounds.right
       const dx = Math.max(bounds.left + 8 - anchor.left, Math.min(0, right - 8 - anchor.right))
       const controls = entry?.getBoundingClientRect()
-      const blocked = controls && anchor.right + dx > controls.left - 8 && anchor.top < controls.bottom + 8
+      const blocked = controls?.width && anchor.right + dx > controls.left - 8 && anchor.top < controls.bottom + 8
       const below = card && (anchor.top < bounds.top + 8 || blocked)
-      const dy = below ? card.getBoundingClientRect().bottom + 10 - anchor.top : 0
+      const strip = card?.querySelector(`.${css.outputStrip}`)
+      const dy = below ? (strip ?? card).getBoundingClientRect().bottom + 10 - anchor.top : 0
       bar.style.translate = `${dx}px ${dy}px`
     }
     place()
@@ -205,7 +206,7 @@ function useToolbarPosition(id: NodeId, historyOpen: boolean) {
   return { toolbar, zoom }
 }
 
-export function CanvasNodeToolbar({ node, t, disabled, runSlot, detach, fullscreen, historyOpen, history,
+export function CanvasNodeToolbar({ node, t, urlFor, disabled, runSlot, detach, fullscreen, historyOpen, history,
   replace, save, saved, canSave, enter, leave }: ToolbarProps) {
   const { toolbar, zoom } = useToolbarPosition(node.id, historyOpen)
   const { data } = node
@@ -227,6 +228,12 @@ export function CanvasNodeToolbar({ node, t, disabled, runSlot, detach, fullscre
         <Action label={t(saved ? 'savedAsset' : 'saveAsset')} disabled={!canSave || saved || disabled} click={save}>
           <AssetIcon saved={saved} />
         </Action>
+        {media.mediaId && <Tooltip label={t('downloadMedia')} side="top" portal>
+          <a aria-label={t('downloadMedia')} href={urlFor(media.mediaId, 'original')} download={media.title}
+            onPointerDown={event => { event.stopPropagation() }} onClick={event => { event.stopPropagation() }}>
+            <Glyph path="M12 3v12m-5-5 5 5 5-5M5 21h14" />
+          </a>
+        </Tooltip>}
         {upload && <Action label={t('replaceMedia')} disabled={disabled} click={replace}><IconRefreshOutlineRegular size={15} /></Action>}
       </>}
       {!group && node.frame.parentId && <Action label={t('detachNode')} disabled={disabled} click={detach}>

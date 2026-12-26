@@ -5,11 +5,13 @@ import { resolve } from 'node:path'
 import { createServer, type Plugin } from 'vite'
 import tsconfigPaths from 'vite-tsconfig-paths'
 import { describe, expect, it } from 'vitest'
+import { browserFixture } from './browser-fixture.client.ts'
 
 interface BrowserPage {
   on?(event: 'pageerror' | 'console', listener: (arg: unknown) => void): void
   goto(url: string, options?: { waitUntil?: string }): Promise<unknown>
   waitForSelector(selector: string, options?: { timeout?: number }): Promise<unknown>
+  waitForFunction(predicate: () => boolean): Promise<unknown>
   click(selector: string): Promise<void>
   screenshot(options?: { path?: string; fullPage?: boolean }): Promise<Buffer>
   evaluate<R, A = void>(fn: (arg: A) => R, arg?: A): Promise<R>
@@ -54,36 +56,23 @@ const VIRTUAL_ENTRY_ID = '/@hua-version-gallery-fixture.ts'
 const RESOLVED_VIRTUAL_ENTRY_ID = '\0hua-version-gallery-fixture.ts'
 
 function fixturePlugin(repoRoot: string): Plugin {
-  const inspectorPath = resolve(repoRoot, 'hua/packages/client/ui-canvas/src/client/generation-composer.tsx')
-  const mirrorPath = resolve(repoRoot, 'hua/packages/client/ui-canvas/src/client/mirror.ts')
-  const uiMediaPath = resolve(repoRoot, 'hua/packages/client/ui-media/src/client/index.ts')
-
+  const surfacePath = resolve(repoRoot, 'hua/packages/client/ui-canvas/src/client/surface.tsx')
   const entrySource = `
-import React, { useMemo, useState, useSyncExternalStore } from 'react'
+import React from 'react'
 import { createRoot } from 'react-dom/client'
 import * as Y from 'yjs'
-import { newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
-import { GenerationComposer } from ${JSON.stringify(inspectorPath)}
-import { Mirror } from ${JSON.stringify(mirrorPath)}
-import { MediaViewer, en as mediaEn } from ${JSON.stringify(uiMediaPath)}
+import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
+import { Surface } from ${JSON.stringify(surfacePath)}
 
-const h = React.createElement
+import { installIconSprite } from ${JSON.stringify(resolve(repoRoot, 'packages/client/ui-theme/src/client/icon-sprite.ts'))}
 
+installIconSprite({ effect: run => { run() }, on() {} }, undefined)
 const dict = {
-  prompt: '提示词', model: '模型', run: '运行', cancel: '取消',
-  missing: '请输入提示词。', noModel: '暂无可用的图片模型。', noVideoModel: '暂无可用的视频模型。',
-  selectModel: '请选择模型', missingModel: '请先选择模型。',
-  invalidParams: '请先补全或修正模型参数。', noConnection: '暂无可用模型连接。',
-  versionGallery: '输出版本', versionEmpty: '暂无生成版本。',
-  effectiveManual: '手动选定', effectiveAuto: '自动跟随最新',
-  effectiveBadgeManual: '有效输出 · 手动', effectiveBadgeAuto: '有效输出 · 最新',
-  followLatest: '跟随最新', selectVersion: '设为有效输出',
-  openInViewer: '打开查看器', versionSelectFailed: '无法切换输出版本。',
-  thumbUnavailable: '缩略图不可用', videoOutput: '视频', imageOutput: '图片',
+  prompt: '提示词', model: '模型', run: '运行', cancel: '取消', newNode: '新建节点',
+  versions: '版本', selectVersion: '切换到', downloadMedia: '下载', planBadge: '计划',
+  upload: '上传', assetPicker: '资产', imageEmpty: '未选择输出', synced: '已同步',
+  image: '生成图片', addLocalUpload: '本地上传', succeeded: '已完成', viewHistory: '任务历史',
 }
-
-const t = (key) => dict[key] ?? key
-const tMedia = (key) => mediaEn[key] ?? key
 
 function svgDataUrl(label, bg1, bg2) {
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200">'
@@ -92,162 +81,87 @@ function svgDataUrl(label, bg1, bg2) {
     + '<stop offset="100%" stop-color="' + bg2 + '"/>'
     + '</linearGradient></defs>'
     + '<rect width="320" height="200" fill="url(#g)"/>'
-    + '<text x="160" y="108" text-anchor="middle" fill="#fff" font-family="sans-serif" font-size="24" font-weight="700">' + label + '</text>'
+    + '<circle cx="248" cy="58" r="24" fill="#fff" opacity=".2"/>'
+    + '<path d="M0 151 90 92 169 147 236 103 320 149V200H0Z" fill="#000" opacity=".28"/>'
+    + '<path d="M0 172 105 132 196 170 320 132V200H0Z" fill="#000" opacity=".36"/>'
+    + '<text x="16" y="178" fill="#fff" font-family="sans-serif" font-size="12">' + label + '</text>'
     + '</svg>'
   return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
 }
 
 const nodeId = newNodeId()
-const emptyNodeId = newNodeId()
+const pendingId = newNodeId()
 const t1 = newGenTaskId()
 const t2 = newGenTaskId()
-const t3 = newGenTaskId()
-const t4 = newGenTaskId()
 const m1 = newMediaObjectId()
 const m2 = newMediaObjectId()
-const m3 = newMediaObjectId()
-const m4 = newMediaObjectId()
-
 const thumbs = {
-  [m1]: svgDataUrl('v1 Dusk Harbor', '#2563eb', '#1e3a8a'),
-  [m2]: svgDataUrl('v2 Warm Glow', '#d97706', '#7c2d12'),
-  [m3]: svgDataUrl('v3 Neon Mist', '#7c3aed', '#312e81'),
-  [m4]: svgDataUrl('v4 Final Cut', '#059669', '#064e3b'),
+  [m1]: svgDataUrl('清晨庭院 · 薄雾', '#315265', '#10171e'),
+  [m2]: svgDataUrl('清晨庭院 · 晨光', '#774646', '#201418'),
 }
 
-const hostDoc = new Y.Doc()
-const mirror = new Mirror()
-let seq = 0
-
-function sync(snapshot = false) {
-  seq += 1
-  mirror.receive({ seq, update: Y.encodeStateAsUpdate(hostDoc) }, snapshot)
-}
-
-function addGenNode(id, nodeType, title, versions, selected) {
+const doc = new Y.Doc()
+const model = { kind: 'image', key: 'image/test/model', displayName: 'Gemini 3.1 Flash Image',
+  hasConnection: true, ui: { defaults: { size: '16:9' }, fields: [
+    { key: 'size', label: '尺寸', kind: 'select', section: 'basic', defaultValue: '16:9',
+      options: [{ label: '16:9 · 1K', value: '16:9' }, { label: '1:1 · 1K', value: '1:1' }] },
+  ] } }
+function addNode(id, title, x, versions) {
   const node = new Y.Map()
+  doc.getMap('nodes').set(id, node)
   node.set('id', id)
-  node.set('createdBy', 'person')
+  node.set('createdBy', 'plan')
   const data = new Y.Map()
-  data.set('nodeType', nodeType)
+  node.set('data', data)
+  data.set('nodeType', 'image_generation')
   data.set('title', title)
-  data.set('prompt', new Y.Text('A cinematic harbor scene at golden hour'))
+  data.set('prompt', new Y.Text('清晨薄雾中的中式庭院，青石板路泛着露水，柔和自然光，电影构图'))
+  data.set('model', model.key)
   data.set('params', {})
   data.set('mediaSlots', {})
-  data.set('mediaView', selected ? { versions, selected } : { versions })
-  node.set('data', data)
-  hostDoc.getMap('nodes').set(id, node)
+  data.set('mediaView', { versions })
   const frame = new Y.Map()
-  frame.set('position', { x: 0, y: 0 })
-  hostDoc.getMap('nodeFrames').set(id, frame)
+  doc.getMap('nodeFrames').set(id, frame)
+  frame.set('position', { x, y: 150 })
+  frame.set('size', { width: 390, height: 220 })
+  doc.getMap('nodeAttributions').set(id, { author: 'plan', action: 'created', seq: 1, planRunId: 'plan-1' })
+  return data
 }
-
-hostDoc.transact(() => {
-  addGenNode(nodeId, 'video_generation', '镜头 01 · 港口黄昏', [
-    { taskId: t1, mediaIds: [m1] },
-    { taskId: t2, mediaIds: [m2] },
-    { taskId: t3, mediaIds: [m3] },
-    { taskId: t4, mediaIds: [m4] },
-  ])
-  addGenNode(emptyNodeId, 'image_generation', '概念草图 · 空版本', [])
-})
-sync(true)
-
-window.__TEST_IDS__ = { t1, t2, t3, t4, m1, m2, m3, m4 }
-
-function App() {
-  const [viewerReq, setViewerReq] = useState(null)
-  const videoNode = useSyncExternalStore(
-    listener => mirror.subscribeNode(nodeId, listener),
-    () => mirror.getNode(nodeId),
-  )
-  const emptyNode = useSyncExternalStore(
-    listener => mirror.subscribeNode(emptyNodeId, listener),
-    () => mirror.getNode(emptyNodeId),
-  )
-  const urlFor = useMemo(() => (id) => thumbs[id] ?? '', [])
-
-  const flows = useMemo(() => ({
-    run: () => ({ id: 'run-demo' }),
-    cancel: () => {},
-    selectOutput: async ({ nodeId: targetId, selected }) => {
-      hostDoc.transact(() => {
-        const dataMap = hostDoc.getMap('nodes').get(targetId)?.get('data')
-        if (!dataMap) return
-        const current = dataMap.get('mediaView')
-        dataMap.set('mediaView', selected ? { versions: current.versions, selected } : { versions: current.versions })
-      })
-      sync(false)
+const data = addNode(nodeId, '清晨庭院', 0, [{ taskId: t1, mediaIds: [m1] }, { taskId: t2, mediaIds: [m2] }])
+addNode(pendingId, '下一镜', 460, [])
+let seq = 1
+let sendFrame
+const actions = {
+  changed() {},
+  snapshot: async () => ({ ok: true, value: { seq, update: Y.encodeStateAsUpdate(doc) } }),
+  follow: () => ({
+    send() {},
+    dispose() { sendFrame?.(null) },
+    async *[Symbol.asyncIterator]() {
+      while (true) {
+        const frame = await new Promise(resolve => { sendFrame = resolve })
+        if (!frame) return
+        yield frame
+      }
     },
-  }), [])
-
-  const openMedia = (req) => {
-    setViewerReq({
-      ...req,
-      items: req.items.map(item => ({
-        ...item,
-        kind: 'image',
-        src: thumbs[item.mediaId] ?? item.thumbSrc,
-      })),
-    })
-    return true
-  }
-
-  return h('div', {
-    style: {
-      display: 'grid',
-      gridTemplateColumns: '340px 340px',
-      gap: '20px',
-      padding: '20px',
-      minHeight: '100vh',
-      boxSizing: 'border-box',
-      background: 'var(--dsw-alias-bg-layer-2)',
-      color: 'var(--dsw-alias-label-primary)',
-    },
+  }),
+  onReset: () => () => {},
+}
+const flows = {
+  run() {}, cancel() {},
+  async selectOutput({ selected }) {
+    const before = Y.encodeStateVector(doc)
+    data.set('mediaView', { ...data.get('mediaView'), selected })
+    const update = btoa(String.fromCharCode(...Y.encodeStateAsUpdate(doc, before)))
+    sendFrame({ seq: ++seq, update })
   },
-    videoNode && h('div', {
-      style: {
-        background: 'var(--dsw-alias-bg-base)',
-        border: '1px solid var(--dsw-alias-border-l3)',
-        borderRadius: '12px',
-        overflow: 'hidden',
-      },
-    }, h(GenerationComposer, {
-      id: videoNode.id,
-      node: videoNode,
-      urlFor,
-      t,
-      flows,
-      onOpenMedia: openMedia,
-    })),
-    emptyNode && h('div', {
-      style: {
-        background: 'var(--dsw-alias-bg-base)',
-        border: '1px solid var(--dsw-alias-border-l3)',
-        borderRadius: '12px',
-        overflow: 'hidden',
-      },
-    }, h(GenerationComposer, {
-      id: emptyNode.id,
-      node: emptyNode,
-      urlFor,
-      t,
-      flows,
-      onOpenMedia: openMedia,
-    })),
-    viewerReq && h(MediaViewer, {
-      items: viewerReq.items,
-      index: viewerReq.index ?? 0,
-      source: viewerReq.source ?? 'gallery',
-      t: tMedia,
-      onIndexChange: (nextIndex) => setViewerReq(prev => prev ? { ...prev, index: nextIndex } : null),
-      onClose: () => setViewerReq(null),
-    }),
-  )
 }
-
-const root = document.getElementById('root')
-if (root) createRoot(root).render(h(App))
+const runtime = { status: 'succeeded', runId: 'run-1' }
+createRoot(document.getElementById('root')).render(React.createElement(Surface, {
+  canvasId: newCanvasId(), actions, images: { models: async () => [] }, models: [model], flows,
+  onChangeNode() {}, getRuntime: id => id === nodeId ? runtime : undefined,
+  urlFor: id => thumbs[id], t: key => dict[key] ?? key,
+}))
 `
 
   const themeHtml = (theme: 'light' | 'dark') => {
@@ -287,7 +201,7 @@ if (root) createRoot(root).render(h(App))
   <head>
     <meta charset="utf-8" />
     <style>
-      :root { ${vars} font-family: system-ui, -apple-system, sans-serif; }
+      :root { color-scheme: ${theme}; ${vars} font-family: system-ui, -apple-system, sans-serif; }
       body { margin: 0; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
     </style>
   </head>
@@ -328,7 +242,7 @@ describe('VersionGallery browser verification', () => {
   const chromium = loadChromium()
   const runIfChromium = chromium ? it : it.skip
 
-  runIfChromium('switches versions via Y.Doc mirror, opens @hua/ui-media viewer, and captures light/dark screenshots', async () => {
+  runIfChromium('switches across tasks and downloads the selected result from the toolbar', async () => {
     const repoRoot = process.cwd()
     const pkgRoot = resolve(repoRoot, 'hua/packages/client/ui-canvas')
     const screenshotDir = resolve(repoRoot, 'hua/packages/client/ui-canvas/tests/__screenshots__')
@@ -338,7 +252,7 @@ describe('VersionGallery browser verification', () => {
       root: pkgRoot,
       configFile: false,
       logLevel: 'silent',
-      plugins: [tsconfigPaths({ projects: [resolve(repoRoot, 'tsconfig.base.json')] }), fixturePlugin(repoRoot)],
+      plugins: [browserFixture('version-gallery'), tsconfigPaths({ projects: [resolve(repoRoot, 'tsconfig.base.json')] }), fixturePlugin(repoRoot)],
       server: { host: '127.0.0.1', port: 0, strictPort: false, fs: { allow: [repoRoot] } },
     })
     await server.listen()
@@ -348,31 +262,50 @@ describe('VersionGallery browser verification', () => {
 
     const browser = await chromium!.launch({ headless: true })
     try {
-      const page = await browser.newPage({ viewport: { width: 740, height: 780 } })
       const errors: string[] = []
-      page.on?.('pageerror', err => { errors.push(String(err)) })
-
-      // Light theme: verify auto-latest -> manual selection -> screenshot -> viewer.
-      await page.goto(`${baseUrl}/light`, { waitUntil: 'networkidle' })
-      await page.waitForSelector('[data-testid="node-version-gallery"]', { timeout: 15000 })
-
-      const ids = await page.evaluate(() => Reflect.get(globalThis, '__TEST_IDS__') as Record<string, string>)
-      expect(ids.t2).toBeTruthy()
-
-      // Switch to manual selection on v2.
-      await page.click(`[data-testid="version-select-task:${ids.t2}:0"]`)
-      await page.waitForSelector('[data-testid="version-follow-latest"]', { timeout: 5000 })
-      await page.screenshot({ path: resolve(screenshotDir, 'version-gallery-light.png'), fullPage: true })
-
-      // Open @hua/ui-media viewer and verify dialog mounts.
-      await page.click(`[data-testid="version-open-task:${ids.t2}:0"]`)
-      await page.waitForSelector('[role="dialog"]', { timeout: 5000 })
-
-      // Dark theme screenshot in auto-latest mode.
-      await page.goto(`${baseUrl}/dark`, { waitUntil: 'networkidle' })
-      await page.waitForSelector('[data-testid="node-version-gallery"]', { timeout: 15000 })
-      await page.screenshot({ path: resolve(screenshotDir, 'version-gallery-dark.png'), fullPage: true })
-
+      for (const width of [1440, 1024]) {
+        const page = await browser.newPage({ viewport: { width, height: width === 1440 ? 900 : 677 } })
+        page.on?.('pageerror', err => { errors.push(String(err)) })
+        for (const theme of ['light', 'dark']) {
+          await page.goto(`${baseUrl}/${theme}`, { waitUntil: 'networkidle' })
+          const card = 'article[aria-label="清晨庭院"]'
+          await page.waitForSelector(card, { timeout: 10000 })
+          expect(await page.evaluate(() => document.querySelectorAll('a[download]').length)).toBe(0)
+          await page.click(card)
+          await page.waitForSelector('[data-testid="generation-composer"]')
+          await page.waitForSelector('[data-node-toolbar] a[download]')
+          const original = await page.evaluate(() => document.querySelector('a[download]')?.getAttribute('href'))
+          await page.click('button[aria-label="切换到 v1"]')
+          await page.waitForSelector('button[aria-label="切换到 v1"][aria-pressed=true]')
+          await page.waitForFunction(() => {
+            const dock = document.querySelector('[data-canvas-dock][data-passive="false"]')
+            return Boolean(dock && getComputedStyle(dock).opacity === '1')
+          })
+          const state = await page.evaluate(() => {
+            const strip = document.querySelector('[data-testid="node-version-gallery"]')!
+            const dock = document.querySelector('[data-canvas-dock]')!
+            return {
+              href: document.querySelector('a[download]')?.getAttribute('href'),
+              src: document.querySelector('article[aria-label="清晨庭院"] img')?.getAttribute('src'),
+              overlap: strip.getBoundingClientRect().bottom > dock.getBoundingClientRect().top,
+              inDock: dock.contains(strip),
+              plans: document.querySelectorAll('button[data-author="plan"]').length,
+              completed: document.body.innerText.includes('已完成'),
+            }
+          })
+          expect(state.href).not.toBe(original)
+          expect(state.href).toBe(state.src)
+          expect(state).toMatchObject({ overlap: false, inDock: false, plans: 1, completed: false })
+          const name = width === 1440 ? 'version-gallery' : 'version-gallery-1024'
+          await page.screenshot({ path: resolve(screenshotDir, `${name}-${theme}.png`) })
+          await page.click('button[aria-label="新建节点"]')
+          await page.waitForSelector('[role="menu"][aria-label="新建节点"]')
+          expect(await page.evaluate(() => {
+            const menu = document.querySelector('[role="menu"]')!.getBoundingClientRect()
+            return menu.top >= 0 && menu.bottom <= innerHeight && menu.right <= innerWidth
+          })).toBe(true)
+        }
+      }
       expect(errors).toEqual([])
     } finally {
       await browser.close()

@@ -580,7 +580,7 @@ describe('NodeRunOverlay stale badge, clearing, and one-click rerun actions', ()
     )
     expect(screen.queryByTestId('node-stale-badge')).toBeNull()
     expect(screen.queryByTestId('node-stale-bar')).toBeNull()
-    expect(screen.getByTestId('node-run-badge').textContent).toContain('已完成')
+    expect(screen.getByTestId('node-run-badge').textContent).toBe('')
   })
 
   it('streams stale transitions through Surface without mutating Y.Doc and routes downstream rerun to generation bridge', async () => {

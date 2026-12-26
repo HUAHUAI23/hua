@@ -242,26 +242,27 @@ test.describe('「三镜头短片」M2 主流程端到端自动化（不登录�
         await switchInspector(recoveredShot2VideoNode, '镜头二视频')
         await expect(pageAfterRestart.getByRole('dialog')).toHaveCount(0)
         // Seedance 的第 0 个输出是视频，同批的尾帧图也出现在版本画廊。
-        const videoVersions = inspector.getByTestId(/^version-item-task:.*:0$/)
-        await expect(videoVersions).toHaveCount(1)
-        const originalKey = await videoVersions.getAttribute('data-version-key')
+        const videoVersions = (node: Locator) => node.getByTestId(/^version-select-task:.*:0$/)
+        await expect(videoVersions(recoveredShot2VideoNode)).toHaveCount(1)
+        const original = videoVersions(recoveredShot2VideoNode)
+        await expect(original).toHaveAttribute('aria-pressed', 'true')
+        const originalKey = (await original.getAttribute('data-testid'))?.slice('version-select-'.length)
+        if (!originalKey) throw new Error('缺少镜头二原始版本键')
         await inspector.getByTestId('node-run-button').click()
 
-        await expect(videoVersions).toHaveCount(2)
+        await expect(videoVersions(recoveredShot2VideoNode)).toHaveCount(2)
 
         // 第三镜基于新版重跑后应恢复为最新，才能区分手动切换与自动选新造成的过期。
         const stale = recoveredShot3VideoNode.getByTestId('node-stale-badge')
         await switchInspector(recoveredShot3VideoNode, '镜头三视频')
-        await expect(videoVersions).toHaveCount(1)
+        await expect(videoVersions(recoveredShot3VideoNode)).toHaveCount(1)
         await inspector.getByTestId('node-run-button').click()
-        await expect(videoVersions).toHaveCount(2)
+        await expect(videoVersions(recoveredShot3VideoNode)).toHaveCount(2)
         await expect(stale).toHaveCount(0)
         await switchInspector(recoveredShot2VideoNode, '镜头二视频')
-        const originalItem = inspector.getByTestId(`version-item-${originalKey}`)
-        await expect(originalItem).toHaveAttribute('data-effective', 'false')
-        await originalItem.getByTestId(`version-select-${originalKey}`).click()
-        await expect(originalItem).toHaveAttribute('data-effective', 'true')
-        await expect(originalItem).toHaveAttribute('data-selection-mode', 'manual')
+        const originalItem = recoveredShot2VideoNode.getByTestId(`version-select-${originalKey}`)
+        await expect(originalItem).toHaveAttribute('aria-pressed', 'false')
+        await app.selectNodeVersion(recoveredShot2VideoNode, { versionKey: originalKey })
         await expect(stale).toBeVisible()
         await expect(stale).toHaveAttribute('title', /镜头二视频 (has a new version|已?换了版本)/)
         await sendFollowUp(pageAfterRestart, THREE_SHOT_PROMPTS.verifyShot2Version)
@@ -335,7 +336,6 @@ async function expectAssetDetailHasLoadedImage(assetsBoard: Locator, assetItem: 
 }
 
 async function expectImageNodeCompleted(node: Locator): Promise<void> {
-  await expect(node).toContainText(/Completed|已完成/)
   await expect.poll(() =>
     node.getByRole('img').first().evaluate(el => (el as HTMLImageElement).naturalWidth),
   ).toBeGreaterThan(0)
