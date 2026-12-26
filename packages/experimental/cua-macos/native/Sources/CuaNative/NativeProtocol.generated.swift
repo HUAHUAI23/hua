@@ -14,6 +14,7 @@ enum NativeProtocol {
         "getCapabilities": [],
         "getHeldInputs": [],
         "getState": ["appHandle", "details", "includeMenus", "maxDepth", "maxElements", "showDiff", "windowId"],
+        "inspectTarget": ["appHandle", "elementId", "pointer", "snapshotId", "useSystemInput", "windowId", "x", "y"],
         "invoke": ["appHandle", "elementId", "snapshotId", "windowId"],
         "launchApp": ["appHandle"],
         "listActions": ["appHandle", "elementId", "snapshotId", "windowId"],

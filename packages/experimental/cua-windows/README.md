@@ -67,6 +67,8 @@ The optional [Shell resolver](native/entry/ApplicationResolver.cs) queries a sel
 
 These attributes group permissions, not authenticated publishers. An application declaring an already authorized AUMID can share that grant. Missing shared attributes still require separate consent. See the [permission matching decision](../../../.agents/notes/implemented/architecture/2026-11-26-cua-permission-attributes.md) and [upgrade guide](../../../docs/upgrade-guide/v0.2.3-alpha.2/windows-cua-identities/guide.md).
 
+The private `inspectTarget` request reads the UI Automation control name and password flag for an element, a visible window point or keyboard focus inside the selected window. An obscured point reports an unavailable name.
+
 <a id="interaction-rules"></a>
 ## Interaction rules
 

@@ -234,6 +234,7 @@ def check_clicks(helper, window, point, state_file):
     state = json.loads(state_file.read_text())
     count = len(state["events"])
     presses, menus = state["axPresses"], state["axMenus"]
+    assert helper.call("inspectTarget", target) == {"name": "Input receiver", "secure": False}
     assert {"AXPress", "AXShowMenu"}.issubset(helper.call("listActions", target))
     plain = helper.call("getActionSchema", {"action": "AXShowMenu"})
     assert plain["type"] == "object" and plain["required"] == [] and plain["additionalProperties"] is False, plain

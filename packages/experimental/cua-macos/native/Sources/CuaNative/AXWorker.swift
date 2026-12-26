@@ -385,6 +385,33 @@ actor AXWorker {
             let window = try ax().coordinateWindow(identity, params.windowID(), budget: &recovery, trace: trace).window
             trace?.mark("geometry.before.end")
             return .capture(CaptureTarget(appHandle: handle, process: identity, window: window, recovery: recovery))
+        case "inspectTarget":
+            let target: AXUIElement?
+            if params.contains("elementId") {
+                target = try element(handle, params)
+            } else if params.contains("x") || params.contains("pointer") {
+                let id = try params.windowID()
+                let window: WindowInfo
+                let point: WindowPoint
+                if params.contains("x") {
+                    try coordinateSnapshot(handle, params, id)
+                    window = try observedCoordinateWindow(handle, identity, id, budget: &recovery, forClick: true).window
+                    point = try params.point()
+                } else {
+                    window = try ax().coordinateWindow(identity, id, budget: &recovery).window
+                    guard let screen = CGEvent(source: nil)?.location else {
+                        throw NativeFailure(code: "INPUT_UNAVAILABLE", message: "Cannot locate the pointer")
+                    }
+                    point = WindowPoint(x: screen.x - window.bounds.x, y: screen.y - window.bounds.y)
+                }
+                let route = WindowRoute(owner: identity, windowID: id, bounds: window.bounds)
+                target = try await ax().hoverElement(at: point, in: route, deadline: deadline)
+            } else {
+                let system = try params.optionalBoolean("useSystemInput") ?? false
+                let recipient = system ? identity : try ax().keyboardRecipient(identity, catalog: catalog, budget: &recovery)
+                target = try ax().element(AXUIElementCreateApplication(recipient.pid), "AXFocusedUIElement")
+            }
+            return .result(try ax().inputTarget(target))
         case "listActions":
             return .result(.array(try ax().listActions(element(handle, params)).map { .string($0) }))
         case "paste":

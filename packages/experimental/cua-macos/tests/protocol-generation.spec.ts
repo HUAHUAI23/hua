@@ -12,6 +12,16 @@ describe('native protocol generation', () => {
     expect(await readFile(new URL('../native/Sources/CuaNative/NativeProtocol.generated.swift', import.meta.url), 'utf8')).toBe(generated.swift)
   })
 
+  it('keeps control inspection private and accepts only target coordinates or references from the Host', () => {
+    const validate = new Ajv2020().compile(JSON.parse(renderNativeProtocol().json))
+    for (const target of [{}, { snapshotId: 's', elementId: '0' }, { windowId: '1', x: 8, y: 10 }, { windowId: '2', pointer: true }]) {
+      const request = { method: 'inspectTarget', params: { appHandle: 'app', ...target } }
+      expect(Request.safeParse(request).success).toBe(false)
+      expect(validate({ id: 'target', ...request })).toBe(true)
+      expect(validate({ id: 'target', ...request, params: { ...request.params, name: 'Save' } })).toBe(false)
+    }
+  })
+
   it('uses the requesting connection for held-input queries and cleanup', () => {
     const validate = new Ajv2020().compile(JSON.parse(renderNativeProtocol().json))
     for (const method of ['getHeldInputs', 'releaseHeldInputs']) {

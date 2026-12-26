@@ -154,6 +154,17 @@ final class AXAccess {
         guard let value = try attribute(element, name) else { return nil }
         return try elementValue(value, name)
     }
+    // Never read a field's value to identify it for approval.
+    func inputTarget(_ target: AXUIElement?) throws -> JSONValue {
+        guard let target else { return .object(["name": .string(""), "secure": .bool(false)]) }
+        let secure = try string(target, "AXSubrole") == "AXSecureTextField"
+        for attribute in ["AXTitle", "AXDescription", "AXPlaceholderValue", "AXHelp"] {
+            if let name = try string(target, attribute), !name.isEmpty {
+                return .object(["name": .string(name), "secure": .bool(secure)])
+            }
+        }
+        return .object(["name": .string(""), "secure": .bool(secure)])
+    }
     func hoverElement(at point: WindowPoint, in route: WindowRoute, deadline: ContinuousClock.Instant,
                       isolation: isolated (any Actor)? = #isolation) async throws -> AXUIElement? {
         let app = AXUIElementCreateApplication(route.owner.pid)

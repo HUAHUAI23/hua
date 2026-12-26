@@ -1405,6 +1405,64 @@
         },
         "method": {
           "type": "string",
+          "const": "inspectTarget"
+        },
+        "params": {
+          "type": "object",
+          "properties": {
+            "appHandle": {
+              "type": "string",
+              "minLength": 1
+            },
+            "windowId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "snapshotId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "elementId": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Opaque string defined by the platform provider, valid for at least the lifetime of one snapshot."
+            },
+            "x": {
+              "type": "number",
+              "minimum": 0
+            },
+            "y": {
+              "type": "number",
+              "minimum": 0
+            },
+            "pointer": {
+              "type": "boolean"
+            },
+            "useSystemInput": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "appHandle"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string",
           "const": "permissionStatus"
         },
         "params": {

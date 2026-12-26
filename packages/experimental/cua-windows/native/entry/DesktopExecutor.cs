@@ -304,6 +304,26 @@ internal sealed class DesktopExecutor(MtaDispatcher mta, StaDispatcher sta) : IA
                         parameters.GetProperty("deltaLinesY").GetInt32(), context);
                     return ActionResult(foreground);
                 }
+                case "inspectTarget":
+                {
+                    var target = Selected(app, parameters, context);
+                    if (!target.IsCurrent) throw new NativeFailure("STALE_APP", "The window owner changed; select the application again");
+                    Win32.Point? point = null;
+                    if (parameters.TryGetProperty("x", out _))
+                    {
+                        var coordinate = Coordinate(app, parameters, context);
+                        point = WindowState.Point(target.RequireObservation(app, context), coordinate.X, coordinate.Y);
+                    }
+                    else if (Flag(parameters, "pointer"))
+                    {
+                        if (!Flag(parameters, "useSystemInput") && target.MousePosition is { } position)
+                            point = WindowState.Point(target.Geometry(app, context), position.X, position.Y);
+                        else if (Win32.GetCursorPos(out var cursor)) point = cursor;
+                        else throw new NativeFailure("INPUT_UNAVAILABLE", "Cannot locate the pointer");
+                    }
+                    return await mta.Invoke(() => Accessibility.InspectTarget(app, target, OptionalString(parameters, "snapshotId"),
+                        OptionalString(parameters, "elementId"), point, context), cancellation);
+                }
                 case "listActions":
                 {
                     var target = Selected(app, parameters, context);

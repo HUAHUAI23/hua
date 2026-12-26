@@ -198,6 +198,29 @@ internal static class Accessibility
         return "Other";
     }
 
+    internal static object InspectTarget(AppState app, WindowState window, string? snapshotId, string? elementId,
+        Win32.Point? point, RequestContext context)
+    {
+        AutomationElement? control;
+        if (elementId is not null && snapshotId is not null)
+            control = Element(app, window, snapshotId, elementId, context).Element;
+        else if (point is { } screen)
+        {
+            // FromPoint is desktop-wide. An occluding window must never supply the confirmation label.
+            control = Win32.GetAncestor(Win32.WindowFromPoint(screen), 2) == window.Handle
+                ? context.Ax(() => AutomationElement.FromPoint(new System.Windows.Point(screen.X, screen.Y)))
+                : null;
+        }
+        else
+        {
+            var root = context.Ax(() => AutomationElement.FromHandle(window.Handle));
+            control = context.Ax(() => root.FindFirst(TreeScope.Subtree,
+                new PropertyCondition(AutomationElement.HasKeyboardFocusProperty, true)));
+        }
+        if (control is null) return new { name = "", secure = false };
+        return context.Ax(() => new { name = control.Current.Name ?? "", secure = control.Current.IsPassword });
+    }
+
     internal static ElementReference Element(AppState app, WindowState window, string snapshotId, string elementId,
         RequestContext context)
     {

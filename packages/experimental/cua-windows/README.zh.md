@@ -67,6 +67,8 @@ Windows x64 的 Desktop 和 npm 安装包在 `native/bin/win-x64` 下自带 help
 
 这些属性用于权限分组，不认证发布者。声明了已授权 AUMID 的应用可以共享该授权。没有共同属性时仍需分别授权。参见[权限匹配决策](../../../.agents/notes/implemented/architecture/2026-11-26-cua-permission-attributes.zh.md)和[升级指南](../../../docs/upgrade-guide/v0.2.3-alpha.2/windows-cua-identities/guide.zh.md)。
 
+Host 专用的 `inspectTarget` 请求通过 UI Automation 读取快照元素、可见窗口坐标或选中窗口内焦点控件的名称和密码标记。坐标被遮挡时返回空名称。
+
 <a id="interaction-rules"></a>
 ## 交互规范
 

@@ -64,10 +64,10 @@ it('admits mouse-button events with explicit button and direction enums and no c
   expect(native.enums.get('toggleMouse')?.get('direction')).toEqual(new Set(['down', 'up']))
 })
 
-it('admits useSystemInput on exactly the six input methods', () => {
+it('admits useSystemInput on the six input methods and their target inspection', () => {
   const native = nativeProtocol()
   const methods = [...native.fields].filter(([, names]) => names.has('useSystemInput')).map(([method]) => method)
-  expect(methods.sort()).toEqual(['click', 'drag', 'mouseMove', 'pressKey', 'sendKeyEvent', 'toggleMouse'])
+  expect(methods.sort()).toEqual(['click', 'drag', 'inspectTarget', 'mouseMove', 'pressKey', 'sendKeyEvent', 'toggleMouse'])
 })
 
 it('accepts a parameter-free object schema without a properties dictionary', () => {
