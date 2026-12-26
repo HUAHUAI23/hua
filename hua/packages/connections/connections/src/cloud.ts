@@ -144,7 +144,7 @@ export class CloudConnectionRegistry {
         const models = uniqueModels(next)
         // 替换会重置熔断计数，列表未变时不替换。
         if (models.length === current.models.length && models.every(model => current.models.includes(model))) return
-        this.selector.replace({ ...current, models })
+        this.selector.replace({ ...current, models, visionModels: undefined })
       },
     })
   }

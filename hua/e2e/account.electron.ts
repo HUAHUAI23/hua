@@ -36,6 +36,8 @@ async function signIn(account: Locator, app: ElectronApplication) {
   await account.getByRole('button', { name: /^(Sign in|登录)$/ }).click()
   await expect.poll(() => app.evaluate(() => Reflect.get(globalThis, 'huaOpenedUrl') as string | undefined))
     .toContain('user_code=ABCD-EFGH')
+  // Wait for the renderer to apply the startSignIn response before simulating browser approval.
+  await expect(account.getByRole('button', { name: /^(Cancel sign-in|取消登录)$/ })).toBeEnabled()
   await app.evaluate(({ app: main }) => {
     main.emit('open-url', { preventDefault() {} }, `hua://auth/callback?code=${'c'.repeat(43)}`)
   })

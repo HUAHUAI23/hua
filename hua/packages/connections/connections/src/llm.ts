@@ -56,7 +56,7 @@ export class LlmRoutes {
       displayName: record.upstream,
       models: models.map(model => {
         const catalog = findBuiltInChatModelForConnection(record, model)
-        if (!catalog) return { id: model }
+        if (!catalog) return record.visionModels?.includes(model) ? { id: model, input: ['text', 'image'] } : { id: model }
         return {
           id: model,
           name: catalog.name,

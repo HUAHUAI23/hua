@@ -109,7 +109,12 @@ it('never lets the connection service edit, replace or remove a Host cloud conne
   provideCloudConnections(ctx, { catalog, gatewayBaseUrl })
   expect(ctx.connections.list()).toHaveLength(CLOUD_SUPPORTED_KINDS.length)
   for (const record of ctx.connections.list()) {
-    const input = { ...record, models: ['draw'], baseUrl: 'https://evil.invalid' }
+    const input = {
+      ...record,
+      models: ['draw'],
+      visionModels: record.visionModels?.slice(),
+      baseUrl: 'https://evil.invalid',
+    }
     expect(() => ctx.connections.upsert(input)).toThrow(readOnly)
     expect(() => ctx.connections.upsert({ ...input, source: 'byok', secretRef: 'KEY' })).toThrow(readOnly)
     expect(() => { ctx.connections.remove(record.id) }).toThrow(readOnly)

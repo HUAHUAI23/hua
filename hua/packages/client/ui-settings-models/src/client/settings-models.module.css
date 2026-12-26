@@ -438,6 +438,10 @@
   border-color: var(--dsw-alias-state-error-primary);
 }
 
+.visionModel {
+  overflow-wrap: anywhere;
+}
+
 .checkboxRow {
   display: flex;
   align-items: center;
