@@ -9,6 +9,8 @@
     { "path": "../../../../packages/util/error" },
     { "path": "../agent-kit" },
     { "path": "../../canvas/canvas" },
+    { "path": "../../content/chains" },
+    { "path": "../../content/documents" },
     { "path": "../../foundation/contracts" },
     { "path": "../../content/story-assets" },
     { "path": "../../media/media-store" }

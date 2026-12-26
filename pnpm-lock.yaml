@@ -2181,9 +2181,15 @@ importers:
       '@hua/agent-kit':
         specifier: workspace:~
         version: link:../agent-kit
+      '@hua/chains':
+        specifier: workspace:~
+        version: link:../../content/chains
       '@hua/contracts':
         specifier: workspace:~
         version: link:../../foundation/contracts
+      '@hua/documents':
+        specifier: workspace:~
+        version: link:../../content/documents
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~

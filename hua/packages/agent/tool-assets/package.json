@@ -17,6 +17,8 @@
     "@hua/story-assets": "workspace:~"
   },
   "dependencies": {
+    "@hua/documents": "workspace:~",
+    "@hua/chains": "workspace:~",
     "@hua/agent-kit": "workspace:~",
     "@hua/contracts": "workspace:~"
   },

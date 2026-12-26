@@ -208,7 +208,7 @@ function extractAssetRefs(invocations: readonly ToolInvocation[]): { readonly ch
 
   for (const inv of invocations) {
     if (!inv.ok) continue
-    if (inv.name === 'asset_upsert') {
+    if (inv.name === 'create_asset') {
       const charMatch = /已保存角色\s+([^\s。]+)/.exec(inv.text)
       if (charMatch?.[1]) charRef = charMatch[1]
       const sceneMatch = /已保存场景\s+([^\s。]+)/.exec(inv.text)
@@ -576,20 +576,20 @@ export function resolveThreeShotReply(
   // Step 2–3: extract character & scene assets, add asset image nodes, generate with approval, and attach actual media IDs.
   const storyPromptIndex = findPromptIndex(blocks, THREE_SHOT_STORY_PROMPT)
   if (storyPromptIndex !== -1) {
-    const assetUpserts = invocations.filter(inv => inv.name === 'asset_upsert')
-    if (assetUpserts.some(inv => inv.failed)) {
+    const assetCreates = invocations.filter(inv => inv.name === 'create_asset')
+    if (assetCreates.some(inv => inv.failed)) {
       return '保存故事资产失败，无法继续生成资产参考图。'
     }
-    const succeededUpserts = assetUpserts.filter(inv => inv.ok)
-    if (succeededUpserts.length === 0) {
+    const succeededCreates = assetCreates.filter(inv => inv.ok)
+    if (succeededCreates.length === 0) {
       return {
-        name: 'asset_upsert',
+        name: 'create_asset',
         input: { type: 'character', name: '林岚', description: '身穿黄色雨衣、手提发光旧铜灯笼的少女' },
       }
     }
-    if (succeededUpserts.length === 1) {
+    if (succeededCreates.length === 1) {
       return {
-        name: 'asset_upsert',
+        name: 'create_asset',
         input: { type: 'scene', name: '雨夜老港口', description: '雾气弥漫的雨夜老港口与湿润石板路、木质栈桥、暖橙色霓虹倒影' },
       }
     }

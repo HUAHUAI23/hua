@@ -251,11 +251,11 @@ it('isolates tools and services across sessions and intersects Agent restriction
   const agent = await open('general')
   const tools = () => ctx.tools.getAll(agent).map(row => row.name).sort()
   expect(tools()).toEqual([
-    'asset_attach_image', 'asset_list', 'asset_read', 'asset_upsert', 'cancel_task', 'canvas_add_nodes',
+    'adopt_asset_image', 'asset_attach_image', 'asset_list', 'asset_read', 'cancel_task', 'canvas_add_nodes',
     'canvas_connect', 'canvas_disconnect', 'canvas_export_media', 'canvas_group', 'canvas_import_media', 'canvas_move_nodes', 'canvas_read', 'canvas_remove_nodes',
-    'canvas_select_output', 'canvas_ungroup', 'canvas_update_node', 'check_task', 'doc_create', 'doc_list', 'doc_read', 'doc_save', 'flow_run', 'generate_image', 'generate_video', 'media_view',
-    'reference_analyze', 'reference_attach', 'reference_detach', 'reference_read', 'reference_sample', 'reference_save',
-    'skill', 'todo_write',
+    'canvas_select_output', 'canvas_ungroup', 'canvas_update_node', 'check_task', 'create_asset', 'delete_asset', 'doc_create', 'doc_list', 'doc_read', 'doc_save', 'flow_run', 'generate_image', 'generate_video', 'media_view',
+    'reference_analyze', 'reference_attach', 'reference_detach', 'reference_read', 'reference_sample', 'reference_save', 'remove_asset_image',
+    'skill', 'todo_write', 'update_asset',
   ])
   expect(ctx.tools.getAll()).toEqual([])
   expect(ctx.get('huaTools')).toBeDefined()
