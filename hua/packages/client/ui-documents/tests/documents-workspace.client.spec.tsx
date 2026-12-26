@@ -225,6 +225,21 @@ describe('DocumentsWorkspace list, editing, and conflict flows', () => {
     })
   })
 
+  it('shows named storyboard references and saves stable keys', async () => {
+    const t = createTranslator('en')
+    const canvas = { id: newCanvasId(), title: 'Studio' }
+    const { store, actions, saveDocument } = createFakeActions([canvas])
+    store.create({ kind: 'canvas', id: canvas.id }, { kind: 'storyboard', title: 'Opening', content: '@scene_1', author: 'person' })
+    render(<DocumentsWorkspace actions={{ ...actions, listPromptAssets: async () => [
+      { name: '旧港口', refKey: 'scene_1', type: 'scene' },
+    ] }} queryClient={createDocumentsQueryClient()} t={t} />)
+    fireEvent.click(await screen.findByText('Opening'))
+    const editor = await screen.findByDisplayValue('@旧港口')
+    fireEvent.change(editor, { target: { value: '抵达@旧港口' } })
+    fireEvent.click(screen.getByRole('button', { name: en.saveButton }))
+    await waitFor(() => expect(saveDocument).toHaveBeenCalledWith(expect.anything(), '抵达@scene_1', expect.anything()))
+  })
+
   it('lists script, storyboard, and text documents, filters by kind, creates, edits, and saves with expectedVersion', async () => {
     const t = createTranslator('en')
     const canvas = { id: newCanvasId(), title: 'Main Episode' }

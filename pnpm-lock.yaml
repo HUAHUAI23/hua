@@ -3381,6 +3381,9 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/story-assets':
+        specifier: workspace:~
+        version: link:../../content/story-assets
       '@hua/ui-kit':
         specifier: workspace:~
         version: link:../ui-kit
