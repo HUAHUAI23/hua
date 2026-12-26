@@ -95,13 +95,32 @@ it('从原会话直接打开，修改复刻范围和四项摘要，点击镜号�
   for (const key of ['cast', 'narrative', 'structure', 'style', 'replacements'] as const) {
     fireEvent.change(view.getByLabelText(zh[key]), { target: { value: zh[key] + '修改' } })
   }
-  api.saveBrief.mockImplementation(async (_, input) => ({ ...input, rev: 2 }))
+  api.saveBrief.mockImplementation(async (_, input) => ({ ...await api.readBrief('ref'), ...input, rev: 2 }))
   fireEvent.click(view.getByText(zh.saveBrief))
   await view.findByText(zh.saved)
   expect(api.saveBrief).toHaveBeenCalledWith('ref', {
     rev: 1, focus: ['structure', 'cast'], style: '画面风格修改', structure: '结构与节奏修改',
     narrative: '叙事修改', cast: '出场修改', replacements: '出场替换修改',
   })
+})
+
+it('相同绑定版本重拆后保留风格草稿，核对后仅向新候选提交风格', async () => {
+  const { panel, api } = fixture()
+  const first = { ...await api.readBrief('ref'), candidateId: 'A' }
+  const latest = { ...first, candidateId: 'B', structure: '快切', narrative: '离开', cast: '船长' }
+  api.readBrief.mockResolvedValue(first)
+  const view = render(panel)
+  fireEvent.change(await view.findByLabelText(zh.style), { target: { value: '冷色' } })
+  api.readBrief.mockResolvedValue(latest)
+  api.saveBrief.mockRejectedValueOnce(new Error('HUA_DOC_VERSION_CONFLICT'))
+    .mockResolvedValue({ ...latest, rev: 2, style: '冷色' })
+  fireEvent.click(view.getByText(zh.saveBrief))
+  fireEvent.click(await view.findByText(zh.keepChanges))
+  expect(view.getByDisplayValue('冷色')).toBeTruthy()
+  expect(view.getByDisplayValue('快切')).toBeTruthy()
+  fireEvent.click(view.getByText(zh.saveBrief))
+  await view.findByText(zh.saved)
+  expect(api.saveBrief.mock.calls).toEqual(['A', 'B'].map(candidateId => ['ref', { rev: 1, candidateId, style: '冷色' }]))
 })
 
 it('摘要冲突时保留本地和最新内容，核对后可重新读取', async () => {

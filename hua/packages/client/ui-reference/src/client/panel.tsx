@@ -1,7 +1,7 @@
 /** 卡片只打开原会话的拆解，不创建会话或选择另一份分镜。 */
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { MediaObjectIdSchema } from '@hua/contracts'
-import type { ReferenceBrief, Snapshot } from '@hua/reference-video-local/types'
+import type { BriefEdit, ReferenceBrief, Snapshot } from '@hua/reference-video-local/types'
 import { mediaOriginalUrl } from '@hua/ui-media/client'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Connection, PanelActions } from './actions.ts'
@@ -9,7 +9,8 @@ import { Editor, type DraftCache } from './editor.tsx'
 import css from './card.module.css'
 
 type Copy = Pick<PropsLocale<'huaReference'>, 't'>
-export type Target = { session: string; id: string; drafts: DraftCache; brief?: ReferenceBrief; leave?: () => boolean }
+type BriefDraft = { base: ReferenceBrief; edit: BriefEdit }
+export type Target = { session: string; id: string; drafts: DraftCache; brief?: BriefDraft; leave?: () => boolean }
 type Props = Copy & { actions: PanelActions; target: Target; close?: () => void }
 const layers = ['style', 'camera', 'structure', 'narrative', 'cast'] as const
 const fields = ['cast', 'style', 'structure', 'narrative'] as const
@@ -142,30 +143,47 @@ function Breakdown({ api, target, t }: Copy & { api: Connection; target: Target 
   </>
 }
 
+function editedFields(base: ReferenceBrief, data: ReferenceBrief): BriefDraft | undefined {
+  const edit: BriefEdit = { rev: base.rev, ...base.candidateId && { candidateId: base.candidateId } }
+  let changed = false
+  if (layers.some(key => base.focus.includes(key) !== data.focus.includes(key))) {
+    edit.focus = data.focus
+    changed = true
+  }
+  for (const key of [...fields, 'replacements' as const]) {
+    if (data[key] === base[key]) continue
+    edit[key] = data[key]
+    changed = true
+  }
+  return changed ? { base, edit } : undefined
+}
+
 function Brief({ api, value, target, disabled, t }: Copy & {
   api: Connection; value: ReferenceBrief; target: Target; disabled: boolean
 }) {
-  const [saved, setSaved] = useState(value)
+  const [saved, setSaved] = useState({ observed: value, latest: value })
   const [draft, setDraft] = useState(target.brief)
   const [busy, pending] = useState(false)
   const [failed, fail] = useState(false)
-  const current = value.rev >= saved.rev ? value : saved
-  const data = draft ?? current
-  const stale = data.rev !== current.rev
-  function change(next?: ReferenceBrief) {
+  const current = saved.observed === value || saved.latest.rev > value.rev ? saved.latest : value
+  const data = draft ? { ...draft.base, ...draft.edit } : current
+  const stale = data.rev !== current.rev || data.candidateId !== current.candidateId
+  function change(input?: ReferenceBrief, base = draft?.base ?? current) {
+    const next = input && editedFields(base, input)
     if (next) target.brief = next
     else delete target.brief
     setDraft(next)
     fail(false)
   }
   async function save() {
+    if (!draft || stale) return
     pending(true)
     try {
-      setSaved(await api.saveBrief(target.id, data))
+      setSaved({ observed: value, latest: await api.saveBrief(target.id, draft.edit) })
       change()
     } catch {
       fail(true)
-      try { setSaved(await api.readBrief(target.id)) } catch { fail(true) }
+      try { setSaved({ observed: value, latest: await api.readBrief(target.id) }) } catch { fail(true) }
     } finally { pending(false) }
   }
   return <fieldset className={css.editor} disabled={disabled || busy}>
@@ -185,14 +203,15 @@ function Brief({ api, value, target, disabled, t }: Copy & {
     </div>)}
     {failed && <p role="alert">{t('briefError')}</p>}
     {stale && <>
-      <div className={css.compare}>{[data, current].map(item => <div key={item.rev}>
+      <div className={css.compare}>{[data, current].map(item => <div key={item === data ? 'local' : 'latest'}>
         <strong>{t(item === data ? 'local' : 'latest')}</strong>
         <p>{item.focus.map(layer => t(layer)).join(' · ')}</p>
         {[...fields, 'replacements' as const].map(key => <p key={key}>{t(key)} · {item[key]}</p>)}
       </div>)}</div>
+      <button type="button" onClick={() => { change({ ...current, ...draft?.edit }, current) }}>{t('keepChanges')}</button>
       <button type="button" onClick={() => { change() }}>{t('reload')}</button>
     </>}
     {draft && <button type="button" disabled={stale} onClick={() => void save()}>{t(busy ? 'loading' : 'saveBrief')}</button>}
-    {!draft && saved.rev > value.rev && <small role="status">{t('saved')}</small>}
+    {!draft && saved.latest.rev > value.rev && <small role="status">{t('saved')}</small>}
   </fieldset>
 }

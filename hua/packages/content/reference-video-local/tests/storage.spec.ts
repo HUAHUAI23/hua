@@ -98,6 +98,29 @@ it('复刻选择和拆解手改独立于分镜，旧版与越权写入都不覆�
   expect(() => service.updateBrief(id, 2, { style: '阳光' })).toThrow(expect.objectContaining(notFound))
 })
 
+it('同版本重拆拒绝旧候选的改稿，只把确认过的字段覆盖到新观察上', async () => {
+  const { service, attach, database, run } = await setup()
+  const { referenceId: id } = attach()
+  function complete(label: string) {
+    const runId = run(id)
+    const overview = { style: label, structure: label, narrative: label, cast: label }
+    database.transaction(db => db.run('UPDATE reference_runs SET candidate_json=? WHERE id=?',
+      [JSON.stringify({ version: 1, overview, shots: candidates, limitations: [] }), runId]))
+    return runId
+  }
+  const a = complete('旧')
+  const { rev } = service.readBrief(id)
+  const b = complete('新')
+  expect(service.readBrief(id)).toMatchObject({ rev, candidateId: b, structure: '新' })
+  const patch = { style: '手改' }
+  expect(() => service.updateBrief(id, rev, patch, a)).toThrow(expect.objectContaining({ code: 'HUA_DOC_VERSION_CONFLICT' }))
+  expect(service.updateBrief(id, rev, patch, b)).toMatchObject({
+    rev: rev + 1, style: '手改', structure: '新', narrative: '新', cast: '新',
+  })
+  expect(database.read(db => db.get('SELECT brief_json FROM reference_videos WHERE id=?', [id]))?.brief_json)
+    .toBe(JSON.stringify(patch))
+})
+
 it('修改返回页不影响后续读取，DOC 更新后按新版本读取', async () => {
   const { ctx, service, doc, attach } = await setup()
   const { referenceId } = attach()
