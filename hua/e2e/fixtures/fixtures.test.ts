@@ -519,7 +519,7 @@ describe('M2 scripted three-shot LLM server', () => {
     assert.ok(typeof failedUpsertReply === 'string' && failedUpsertReply.includes('失败'))
 
     // Full Step 3 flow: real @hua/agent-kit spend decline -> no auto-retry -> explicit confirm retries original node
-    // -> generate char -> wake -> attach char -> generate scene -> task_status -> attach scene.
+    // -> generate char -> wake -> attach char -> generate scene -> check_task -> attach scene.
     const step3BaseHistory: ScriptedMessageBlock[] = [
       { type: 'text', text: THREE_SHOT_PROMPTS.extractAssets },
       { type: 'tool_use', id: 'tu1', name: 'asset_upsert' },
@@ -603,7 +603,7 @@ describe('M2 scripted three-shot LLM server', () => {
     const attachFailedReply = resolveThreeShotReply(attachFailedHistory)
     assert.ok(typeof attachFailedReply === 'string' && attachFailedReply.includes('绑定角色资产参考图失败'))
 
-    // After char attach succeeds -> generate scene -> [succeeded] without mediaId -> task_status -> attach scene -> done.
+    // After char attach succeeds -> generate scene -> [succeeded] without mediaId -> check_task -> attach scene -> done.
     const sceneNeedsStatusHistory: ScriptedMessageBlock[] = [
       ...charCompletedHistory,
       { type: 'tool_use', id: 'tu6', name: 'asset_attach_image', input: { ref: '@char_linlan_01', mediaId: charMediaId } },
@@ -612,13 +612,13 @@ describe('M2 scripted three-shot LLM server', () => {
       { type: 'tool_result', tool_use_id: 'tu7', content: `${sceneTaskId} [succeeded] 图片已生成。` },
     ]
     assert.deepEqual(resolveThreeShotReply(sceneNeedsStatusHistory), {
-      name: 'task_status',
+      name: 'check_task',
       input: { taskId: sceneTaskId },
     })
 
     const sceneStatusHistory: ScriptedMessageBlock[] = [
       ...sceneNeedsStatusHistory,
-      { type: 'tool_use', id: 'tu8', name: 'task_status', input: { taskId: sceneTaskId } },
+      { type: 'tool_use', id: 'tu8', name: 'check_task', input: { taskId: sceneTaskId } },
       { type: 'tool_result', tool_use_id: 'tu8', content: `${sceneTaskId} [succeeded] ${sceneMediaId}` },
     ]
     assert.deepEqual(resolveThreeShotReply(sceneStatusHistory), {

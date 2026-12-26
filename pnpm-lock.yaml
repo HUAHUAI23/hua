@@ -2552,6 +2552,9 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/usage':
+        specifier: workspace:~
+        version: link:../../generation/usage
       big.js:
         specifier: ^7.0.1
         version: 7.0.1
@@ -2604,6 +2607,9 @@ importers:
       '@hua/generation':
         specifier: workspace:~
         version: link:../../generation/generation
+      '@hua/usage':
+        specifier: workspace:~
+        version: link:../../generation/usage
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~

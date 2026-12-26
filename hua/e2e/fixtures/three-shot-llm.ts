@@ -260,10 +260,10 @@ function resolveGenerationOutcome(
     return { state: 'failed' }
   }
 
-  // Check task_status results for this taskId first.
+  // Read check_task results for this taskId first.
   if (taskId) {
     const statusInv = invocations.findLast(
-      item => item.name === 'task_status' && item.index > inv.index && item.input?.taskId === taskId,
+      item => item.name === 'check_task' && item.index > inv.index && item.input?.taskId === taskId,
     )
     if (statusInv?.failed) return { state: 'failed' }
     if (statusInv?.ok) {
@@ -294,7 +294,7 @@ function resolveGenerationOutcome(
   }
 
   // If generate_image/generate_video itself returned [succeeded] with media IDs inline, accept them;
-  // if it returned [succeeded] without media IDs (standard tool-generate render), query task_status.
+  // if it returned [succeeded] without media IDs (standard tool-generate render), query check_task.
   if (initialStatus === 'succeeded') {
     const rest = inv.text.slice(headerMatch?.[0].length ?? 0)
     const inlineIds = parseMediaIds(rest)
@@ -454,7 +454,7 @@ export function resolveThreeShotReply(
         return `生成${node.title}失败，已停止后续接续视频生成。`
       }
       if (outcome.state === 'needs_status') {
-        return { name: 'task_status', input: { taskId: outcome.taskId } }
+        return { name: 'check_task', input: { taskId: outcome.taskId } }
       }
       if (outcome.state === 'pending') {
         return `已提交${node.title}生成任务，等待完成后继续。`
@@ -506,7 +506,7 @@ export function resolveThreeShotReply(
         return `生成${node.title}失败，未继续后续镜头生成。`
       }
       if (outcome.state === 'needs_status') {
-        return { name: 'task_status', input: { taskId: outcome.taskId } }
+        return { name: 'check_task', input: { taskId: outcome.taskId } }
       }
       if (outcome.state === 'pending') {
         return `已提交${node.title}生成任务，等待完成后继续。`
@@ -645,7 +645,7 @@ export function resolveThreeShotReply(
         return `${target.label}资产参考图生成失败，未能完成资产图绑定。`
       }
       if (outcome.state === 'needs_status') {
-        return { name: 'task_status', input: { taskId: outcome.taskId } }
+        return { name: 'check_task', input: { taskId: outcome.taskId } }
       }
       if (outcome.state === 'pending') {
         return `已提交${target.label}资产参考图生成任务，等待完成后绑定到资产。`
