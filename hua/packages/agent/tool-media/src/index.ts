@@ -5,12 +5,41 @@ import type { Context } from '@deepseek-ai/cordis'
 import { AttachmentId, isImageAdmissionError } from '@deepseek-ai/dsh-attachment'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type {} from '@deepseek-ai/dsh-llm'
+import Schema from '@deepseek-ai/schemastery'
 import { defineHuaTool, huaToolText } from '@hua/agent-kit'
+import type {} from '@hua/canvas'
 import { MediaObjectIdSchema } from '@hua/contracts'
 import { MediaError, type MediaObject } from '@hua/media-store'
+import {
+  createCanvasExportMediaTool,
+  type CanvasExportMediaResult,
+  type CanvasMediaExportManifest,
+  type ExportedCanvasMediaItem,
+} from './export.ts'
+import { createCanvasImportMediaTool, type CanvasImportMediaResult, type ImportedCanvasMediaNode } from './import.ts'
+import type { MediaTransferProgress } from './job.ts'
+import { CanvasMediaToolError } from './sandbox.ts'
+
+export { createCanvasExportMediaTool, createCanvasImportMediaTool, CanvasMediaToolError }
+export type {
+  CanvasExportMediaResult,
+  CanvasImportMediaResult,
+  CanvasMediaExportManifest,
+  ExportedCanvasMediaItem,
+  ImportedCanvasMediaNode,
+  MediaTransferProgress,
+}
 
 export const name = 'hua-tool-media'
 export const inject = ['huaTools', 'mediaStore', 'mediaDerive', 'attachments', 'llm']
+
+/** 工作区媒体与画布互通的限额配置。 */
+export const Config = Schema.object({
+  maxImportFileBytes: Schema.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(1024 ** 3),
+  maxBatchFiles: Schema.natural().min(1).max(1000).default(100),
+  ioChunkBytes: Schema.natural().min(4096).max(16 * 1024 ** 2).default(256 * 1024),
+})
+export type Config = ReturnType<typeof Config>
 
 const dimensions = {
   width: { type: 'integer', required: true },
@@ -135,10 +164,11 @@ async function readImage(ctx: Context, media: MediaObject, signal: AbortSignal) 
 }
 
 /**
- * Register media_view for the lifetime of the Host plugin.
+ * Register media_view and, when a Host canvas is available, workspace-canvas media transfer tools.
  * @param ctx - Host with the Hua registry, media, attachment and model services.
+ * @param config - Validated import/export limits.
  */
-export function apply(ctx: Context): void {
+export function apply(ctx: Context, config: Config = Config({})): void {
   const logger = ctx.logger(name)
   const tool = defineHuaTool({
     name: 'media_view',
@@ -206,4 +236,16 @@ export function apply(ctx: Context): void {
     },
   })
   ctx.effect(() => ctx.huaTools.register(tool), 'media_view')
+  ctx.inject(['canvas'], scope => {
+    const importTool = createCanvasImportMediaTool(scope, {
+      mediaStore: scope.mediaStore,
+      canvas: scope.canvas,
+    }, config, logger)
+    const exportTool = createCanvasExportMediaTool(scope, {
+      mediaStore: scope.mediaStore,
+      canvas: scope.canvas,
+    }, config, logger)
+    scope.effect(() => scope.huaTools.register(importTool), 'canvas_import_media')
+    scope.effect(() => scope.huaTools.register(exportTool), 'canvas_export_media')
+  })
 }
