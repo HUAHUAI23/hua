@@ -8,6 +8,8 @@ import { execFileSync } from 'node:child_process'
 import { readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:https'
 import { join } from 'node:path'
+import { buffer } from 'node:stream/consumers'
+import { MOCK_PNG_BASE64 } from '../../../hua/e2e/fixtures/three-shot-media.ts'
 import { generatedThumbnail } from '../../../hua/e2e/fixtures.ts'
 import { addImageConnection, closeConnectionResult, generateImage, openModelsSettings } from '../../../hua/e2e/helpers/product-ui.ts'
 
@@ -38,6 +40,19 @@ subjectAltName = IP:127.0.0.1
   return { authority: file('ca.pem'), key: await readFile(file('server.key')), cert: await readFile(file('server.pem')) }
 }
 
+/** Only return an edited image if the client sent the original reference as a multipart file. */
+async function editImage(request, response) {
+  const body = await buffer(request)
+  const form = await new Response(body, { headers: { 'content-type': request.headers['content-type'] } }).formData()
+  const file = form.get('image[]')
+  if (!(file instanceof File) || file.type !== 'image/png' ||
+    Buffer.from(await file.arrayBuffer()).toString('base64') !== MOCK_PNG_BASE64.scene) {
+    response.writeHead(400).end()
+    return
+  }
+  response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ data: [{ b64_json: MOCK_PNG_BASE64.shot1 }] }))
+}
+
 /**
  * Start the relay stand-in, which lists one image model and answers image generations.
  * @param {string} directory Existing directory receiving the certificate files.
@@ -49,6 +64,10 @@ export async function startRelayVendor(directory) {
   const server = createServer({ key, cert }, (request, response) => {
     const { method, url: path } = request
     requests.push({ method, path, authorization: request.headers.authorization })
+    if (method === 'POST' && path === '/v1/images/edits') {
+      void editImage(request, response).catch(() => { response.writeHead(400).end() })
+      return
+    }
     request.resume()
     const body = method === 'GET' && path === '/v1/models' ? { object: 'list', data: [{ id: 'gpt-image-1' }] }
       : method === 'POST' && path === '/v1/images/generations' ? { data: [{ b64_json: PNG }] }
@@ -76,8 +95,8 @@ function requireRequest(relay, method, path, apiKey) {
 }
 
 /**
- * Save a relay image connection through AI services, require its test to pass, then generate one image on the
- * open canvas. Both must reach the relay with the entered key.
+ * Test a saved relay connection, generate an image and edit with a reference on the open canvas.
+ * Each request must reach the relay with the entered key.
  * @param {any} page Playwright page showing an empty canvas.
  * @param {Awaited<ReturnType<typeof startRelayVendor>>} relay Running relay stand-in.
  * @param {string} apiKey Disposable key.
@@ -95,4 +114,19 @@ export async function generateThroughRelay(page, relay, apiKey) {
   await image.waitFor({ state: 'visible', timeout: 60_000 })
   await generatedThumbnail(image)
   requireRequest(relay, 'POST', '/v1/images/generations', apiKey)
+
+  const original = await image.getAttribute('src')
+  const composer = page.getByTestId('generation-composer')
+  const slot = composer.locator('[data-media-slot="inputImages"]')
+  await slot.locator('input[type=file]').setInputFiles({
+    name: 'scene.png', mimeType: 'image/png', buffer: Buffer.from(MOCK_PNG_BASE64.scene, 'base64'),
+  })
+  await slot.locator('img').waitFor({ state: 'visible' })
+  await composer.getByTestId('node-run-button').click()
+  await page.waitForFunction(previous => {
+    const current = document.querySelector('.react-flow__node-image_generation img')?.getAttribute('src')
+    return current && current !== previous
+  }, original, { timeout: 60_000 })
+  await generatedThumbnail(image)
+  requireRequest(relay, 'POST', '/v1/images/edits', apiKey)
 }

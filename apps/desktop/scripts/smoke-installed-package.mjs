@@ -396,7 +396,7 @@ async function verifyGeneratedImage(executable) {
 
 /**
  * Run the installed application without `HUA_MODEL_MODE`, as a user starts it: a new relay connection must be tested and
- * used for one image through requests that reach the relay with the entered key.
+ * used for generation and a reference image edit through requests that reach the relay with the entered key.
  * @param {string} executable Installed Electron executable.
  */
 async function verifyRealModeRelay(executable) {
@@ -417,7 +417,7 @@ async function verifyRealModeRelay(executable) {
       },
     })
     if (!REAL_MODE.test(hostOutput)) throw new Error('desktop acceptance: the installed application did not start in real model mode')
-    console.log(`desktop acceptance: ${values.target} without HUA_MODEL_MODE tested a relay connection and generated an image through it`)
+    console.log(`desktop acceptance: ${values.target} without HUA_MODEL_MODE tested a relay connection and generated an image through it, then edited with a reference image`)
   } finally {
     await relay.close()
   }
