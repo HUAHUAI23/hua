@@ -23,6 +23,12 @@ PR_FIELDS = ("number,body,author,headRefName,headRefOid,commits,comments,state,i
              "baseRefName,mergeStateStatus")
 
 
+# 跨池审查无名额时，等待多久后允许同池的另一名工程师审查。
+CROSS_WAIT = 600
+# 未合并的 PR 达到此数时，只派 M0 新任务，先把写好的合并掉。
+MAX_OPEN_PRS = 7
+
+
 def alert(key, text):
     seen = LOGS / "b0-seen"
     if seen.exists() and key in seen.read_text().splitlines():
@@ -426,7 +432,7 @@ def cycle(only=None):
             return
         review = job["kind"] == "review"
         if review and pool == job["original"]:
-            reason = "跨池不可用超过 30 分钟" if enabled - {pool} else "仅启用作者池"
+            reason = "跨池不可用超过 10 分钟" if enabled - {pool} else "仅启用作者池"
             note = f"同池审查（降级）：{reason}，使用 {pool} 池的 {slot} 槽位。"
             run("gh", "pr", "comment", str(job["pr"]), "--body", note)
             print(f"#{job['number']} {note}", flush=True)
@@ -468,7 +474,7 @@ def cycle(only=None):
                 if "cross_unavailable" not in job:
                     job["cross_unavailable"] = now
                     store(job)
-                can_fallback = not (enabled - {job["original"]}) or now - job["cross_unavailable"] > 1800
+                can_fallback = not (enabled - {job["original"]}) or now - job["cross_unavailable"] > CROSS_WAIT
                 if can_fallback and not job["reviewer"].startswith(job["author"] + "-"):
                     others = [s for s in free if s != job["author"]]
                     fallback = choose(job["original"], True) if others else None
@@ -493,12 +499,15 @@ def cycle(only=None):
         if pool:
             launch(job, pool, slot)
     known = {j["number"] for j in tasks if j["state"] not in ("done", "blocked")}
+    crowded = sum(1 for j in tasks if j.get("pr") and j["state"] != "done") >= MAX_OPEN_PRS
     for issue in sorted(issues.values(), key=priority):
         if not free or len(roster) < 2:
             break
         if only is not None and issue["number"] != only:
             continue
         if issue["number"] in known or not ready(issue, merged):
+            continue
+        if crowded and (issue.get("milestone") or {}).get("title") != "M0":
             continue
         branch = recorded_branch(issue)
         # 修复和续做固定在分支所属槽位，新任务优先避开有未完成任务的槽位，避免退回的修复排队。

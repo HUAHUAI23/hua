@@ -80,7 +80,7 @@ class Dispatch(unittest.TestCase):
     def test_same_pool_waits_and_requires_another_slot(self, clock):
         self.queue_reviews(1)
         save(self.root / "health.json", dict(codex={}, agy={}, aiproxy=dict(until=2000)))
-        clock.side_effect = [100, 1900, 1901, 1902]
+        clock.side_effect = [100, 700, 701, 702]
         cycle()
         cycle()
         self.idle.side_effect = lambda slot, alert: slot == "E2"
@@ -238,6 +238,19 @@ class Dispatch(unittest.TestCase):
         self.issues.side_effect = lambda *args: [issue.copy() for issue in issues]
         cycle()
         self.assertEqual([(c.args[0]["number"], c.args[0]["slot"]) for c in self.start.call_args_list], [(1, "E3")])
+
+    def test_crowded_prs_hold_new_tasks_except_m0(self):
+        for number in range(101, 108):
+            job = new_task(dict(number=number, labels=set(), body=""), "E1", "codex", "E2-test")
+            job.update(kind="review", state="waiting", pr=number + 100, branch="e1/fix")
+            self.jobs.return_value.append(job)
+        issues = [dict(number=n, labels=[dict(name="in-review")], body="") for n in range(101, 108)]
+        issues += [dict(number=7, labels=[dict(name="ready")], body="", milestone=dict(title="M2")),
+                   dict(number=8, labels=[dict(name="ready")], body="", milestone=dict(title="M0"))]
+        self.issues.side_effect = lambda *args: [issue.copy() for issue in issues]
+        with patch("controller.reconcile"):
+            cycle()
+        self.assertEqual([c.args[0]["number"] for c in self.start.call_args_list], [8])
 
     def test_codex_reserve_stops_new_sessions_at_weekly_floor(self):
         (self.root / "pools.conf").write_text("codex 1\n")
