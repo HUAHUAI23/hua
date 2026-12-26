@@ -1,4 +1,6 @@
 import type { BlockList } from 'node:net'
+import postgres from 'postgres'
+import { createClient } from 'redis'
 import { z } from 'zod'
 import { parseTrustedProxies } from './client-ip.ts'
 import { cloudEnvironment, ConfigError, deploymentViolations, type CloudEnvironment } from './environment.ts'
@@ -19,10 +21,22 @@ export const secretKeys = z.string().transform((text, context) => {
   keys: z.record(z.string().min(1), z.base64().transform(key => Buffer.from(key, 'base64')).refine(key => key.length === 32)),
 })).refine(({ active, keys }) => Object.hasOwn(keys, active))
 
+/** Whether a client can be built from a connection string. Neither client connects before it is used. */
+function isAccepted(open: () => unknown): boolean {
+  try {
+    open()
+    return true
+  } catch (error) {
+    // The message can quote the value, which holds a password.
+    if (error instanceof Error) return false
+    throw error
+  }
+}
+
 const configSchema = z.object({
   HUA_CLOUD_ENV: cloudEnvironment,
-  HUA_CLOUD_DATABASE_URL: z.string().min(1),
-  HUA_CLOUD_REDIS_URL: z.string().min(1),
+  HUA_CLOUD_DATABASE_URL: z.string().min(1).refine(url => isAccepted(() => postgres(url))),
+  HUA_CLOUD_REDIS_URL: z.string().min(1).refine(url => isAccepted(() => createClient({ url }))),
   HUA_CLOUD_JWT_SECRET: z.string().min(32),
   HUA_CLOUD_PUBLIC_URL: z.string().url(),
   HUA_CLOUD_PAYMENT_KEYS: secretKeys.optional(),

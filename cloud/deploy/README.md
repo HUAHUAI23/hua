@@ -72,7 +72,7 @@ api 与 gateway 按客户端地址限制频率。`HUA_CLOUD_TRUSTED_PROXIES` 为
 docker run --rm --env-file <环境文件> hua-cloud-migrate bun cloud/worker/src/check-config.js
 ```
 
-末尾加 `api`、`gateway` 或 `worker` 只检查指定进程，各进程使用不同环境时分别检查。每行给出进程、变量名和 `missing` 或 `invalid`，不输出值；`HUA_CLOUD_GATEWAY_CONFIG` 与 `HUA_CLOUD_TEMP_BUCKET` 精确到字段。全部通过时退出码为 0，有问题时为 1。
+末尾加 `api`、`gateway` 或 `worker` 只检查指定进程，各进程使用不同环境时分别检查。每行给出进程、变量名和 `missing` 或 `invalid`，不输出值；`HUA_CLOUD_GATEWAY_CONFIG` 与 `HUA_CLOUD_TEMP_BUCKET` 精确到字段。全部通过时退出码为 0，有问题时为 1。数据库与 Redis 连接串按客户端的解析规则检查，启动时同样报出变量名；密码里的 `%` 等字符需做百分号编码。
 
 ### 网关配置
 

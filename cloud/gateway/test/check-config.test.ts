@@ -51,3 +51,21 @@ it('prints variable names without values from the command line', async () => {
     .toEqual({ code: 1, output: 'api: HUA_CLOUD_REDIS_URL invalid\n' })
   expect((await run(['database'], {})).code).toBe(2)
 })
+
+it('reports connection strings the clients cannot parse, without their values', async () => {
+  const child = Bun.spawn([process.execPath, new URL('../../worker/src/check-config.ts', import.meta.url).pathname, 'api', 'gateway'], {
+    env: {
+      ...env, HUA_CLOUD_DATABASE_URL: 'postgres://app:db-secret%@db.internal/hua',
+      HUA_CLOUD_REDIS_URL: 'https://:redis-secret@redis.internal:6379',
+    },
+    stdout: 'pipe', stderr: 'pipe',
+  })
+  expect(await new Response(child.stdout).text() + await new Response(child.stderr).text()).toBe(
+    'api: HUA_CLOUD_DATABASE_URL invalid\napi: HUA_CLOUD_REDIS_URL invalid\n'
+    + 'gateway: HUA_CLOUD_DATABASE_URL invalid\ngateway: HUA_CLOUD_REDIS_URL invalid\n',
+  )
+  expect(await child.exited).toBe(1)
+  // A Redis path is a database number.
+  expect(checkConfig(['api'], { ...env, HUA_CLOUD_REDIS_URL: 'redis://redis.internal/app' }))
+    .toEqual([{ service: 'api', variable: 'HUA_CLOUD_REDIS_URL', problem: 'invalid' }])
+})
