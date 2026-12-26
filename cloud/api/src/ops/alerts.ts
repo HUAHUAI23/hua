@@ -27,6 +27,14 @@ export type ReconciliationFindingCode =
   | 'hold_exceeds_balance'
   | 'hold_settlement_mismatch'
   | 'quota_usage_mismatch'
+  | 'gateway_orphan_hold'
+  | 'gateway_missing_hold'
+  | 'gateway_duplicate_settlement'
+  | 'gateway_missing_settlement'
+  | 'gateway_outcome_mismatch'
+  | 'gateway_unverified'
+  | 'gateway_overdue'
+  | 'gateway_long_hold'
 
 /** Desensitized locator for a single payment, grant, or ledger discrepancy. */
 export interface ReconciliationFinding {

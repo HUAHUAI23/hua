@@ -130,6 +130,8 @@ const systemLeaseClock: LeaseClock = {
 }
 
 export interface ReconciliationOptions {
+  /** Optional gateway checks share the ledger snapshot, including its reporting clock. */
+  readonly auditGateway?: (tx: Reader, at: Date) => Promise<ReconciliationFinding[]>
   readonly leaseClock?: LeaseClock
   readonly maxAttempts: number
   readonly settleLagMs?: number
@@ -1011,6 +1013,9 @@ export class DailyReconciliation {
 
       // 5. Same-schema `billing` account ledger verification.
       const { accountsChecked, ledgerFindings } = await readLedgerAudit(tx, startIso, endIso)
+      if (this.options.auditGateway) {
+        for (const finding of await this.options.auditGateway(tx, snapshotAt)) ledgerFindings.push(finding)
+      }
 
       return {
         snapshotAt,

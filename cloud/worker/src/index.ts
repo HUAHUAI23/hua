@@ -10,6 +10,7 @@ import { createMethodTradeQuery, DailyReconciliation } from '../../api/src/ops/r
 import { createPayments } from '../../api/src/orders/payments.ts'
 import { PaymentChecks } from '../../api/src/payments/checks.ts'
 import { loadListen, serve } from '../../api/src/serve.ts'
+import { auditGateway } from '../../gateway/src/billing/audit.ts'
 import { createCallCheck } from '../../gateway/src/billing/check.ts'
 import { GatewaySettlements } from '../../gateway/src/billing/settle.ts'
 import { GatewayCleanup } from '../../gateway/src/cleanup.ts'
@@ -59,6 +60,7 @@ const holds = new HoldPatrol(database.db, {
 })
 
 const reconciliation = new DailyReconciliation(database.db, {
+  auditGateway,
   maxAttempts: MAX_ATTEMPTS,
   queryTrade: createMethodTradeQuery(database.db, methods),
   alerts,
