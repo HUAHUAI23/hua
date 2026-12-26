@@ -28,7 +28,10 @@ import styles from './workspace.module.css'
 
 /** Props for `ScriptDetailShell`. */
 export interface ScriptDetailShellProps {
+  /** 已接通的画布主会话。写作由它执行，接通前不能开始。 */
   readonly sessionId?: SessionId | undefined
+  /** 会话未接通时的说明。 */
+  readonly sessionNotice?: string | undefined
   readonly actions: PlaybooksActions
   /** 本机记住的面板布局与未保存修改。 */
   readonly place: PlaceStore
@@ -92,7 +95,7 @@ function StageNav({ view, focus, onSelect, t }: {
  * @returns 作品工作区。
  */
 export function ScriptDetailShell({
-  actions, place, sessionId, scope, scriptId, initialFocus, initialTitle, initialView, conversation, dock,
+  actions, place, sessionId, sessionNotice, scope, scriptId, initialFocus, initialTitle, initialView, conversation, dock,
   onBackToList, onOpenMethodLibrary, onPlace, onMissing, t, documentCopy,
 }: ScriptDetailShellProps) {
   const [focus, setFocus] = useState<Position | undefined>(initialFocus ?? initialView?.focus)
@@ -215,6 +218,7 @@ export function ScriptDetailShell({
   const request = requests[requestKey] ?? ''
   const setRequest = useHandler((text: string) => { setRequests(all => ({ ...all, [requestKey]: text })) })
   const failed = syncError !== undefined
+  const connected = sessionId !== undefined
   const hasManuscript = manuscript.saved !== undefined || writing.candidate !== undefined
   // 读取下一个位置期间保持分栏，避免会话宽度来回跳动。
   const [split, setSplit] = useState(false)
@@ -296,7 +300,7 @@ export function ScriptDetailShell({
 
   const card = focused && (
     <WritingCard
-      disabled={pending || failed}
+      disabled={pending || failed || !connected}
       manuscriptOpen={!panel.closed}
       onOpenManuscript={openPanel}
       onOpenPrice={actions.openModelPrice}
@@ -394,8 +398,9 @@ export function ScriptDetailShell({
           action={action}
           busy={writing.busy || (manuscript.busy && action.kind === 'amend')}
           canHandoff={focused.actions.includes('handoff') && !activeRun}
-          canRewrite={step?.status === 'done' && focused.actions.includes('estimate') && !manuscript.dirty}
-          disabled={failed}
+          canRewrite={connected && step?.status === 'done' && focused.actions.includes('estimate') && !manuscript.dirty}
+          disabled={failed || (!connected && (action.kind === 'write' || action.kind === 'confirm'))}
+          notice={connected ? undefined : sessionNotice}
           onHandoff={handoff}
           onPrimary={runPrimary}
           onRewrite={rewrite}

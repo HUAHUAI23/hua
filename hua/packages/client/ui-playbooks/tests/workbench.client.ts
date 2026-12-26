@@ -70,11 +70,16 @@ export function createTranslator(language: 'en' | 'zh' = 'en') {
   return locale.bind('huaPlaybooks')
 }
 
-function createFakeSessionRef(sessionId: SessionId) {
+/**
+ * @param sessionId - 会话 ID。
+ * @param ready - 接通的时刻，省略时立即接通。
+ * @returns 会话引用和释放记录。
+ */
+export function createFakeSessionRef(sessionId: SessionId, ready = Promise.resolve()) {
   const release = vi.fn()
   const ref = {
     sessionId,
-    ready: Promise.resolve({ sessionId }),
+    ready: ready.then(() => ({ sessionId })),
     release,
   } as unknown as SessionReference
   return { ref, release }
@@ -145,9 +150,9 @@ export function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) 
     await announce(playbooks.reconcile(id))
   }
 
-  const openCanvas = vi.fn()
+  const openCanvas = vi.fn<PlaybooksActions['openCanvas']>()
   const openEpisodeStage = vi.fn<PlaybooksActions['openEpisodeStage']>(async () => {})
-  const openDocuments = vi.fn()
+  const openDocuments = vi.fn<NonNullable<PlaybooksActions['openDocuments']>>()
   const retainSession = vi.fn((sessionId: SessionId) => createFakeSessionRef(sessionId).ref)
   const ensureMainSession = vi.fn(async (canvasId: CanvasId) => ({
     sessionId: SessionId(`sess-${canvasId}`),

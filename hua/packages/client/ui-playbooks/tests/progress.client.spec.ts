@@ -6,7 +6,7 @@ import { expect, it, vi } from 'vitest'
 import { episodeLabel, zh } from '../src/client/locales.ts'
 import { clampPanelWidth, createPlaceStore, PANEL_WIDTH } from '../src/client/place.ts'
 import { nextPosition, primaryAction, stepItems } from '../src/client/progress.ts'
-import { at, STAGED_METHOD } from './workbench.ts'
+import { at, STAGED_METHOD } from './workbench.client.ts'
 
 function view(change: Partial<ScriptView>): ScriptView {
   const [planning, drafting] = STAGED_METHOD.stages

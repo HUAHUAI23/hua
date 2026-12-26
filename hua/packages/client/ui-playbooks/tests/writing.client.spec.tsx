@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPlaybooksQueryClient, PlaybooksWorkspace, zh, type PlaybooksActions } from '../src/client/index.ts'
 import { createConversationDock } from '../src/client/conversationDock.tsx'
 import { createPlaceStore, type PlaceStore } from '../src/client/place.ts'
-import { at, choose, createFakeWorkbench, createTranslator, documentCopy, SAMPLE_METHOD_DEF, STAGED_METHOD } from './workbench.ts'
+import { at, choose, createFakeSessionRef, createFakeWorkbench, createTranslator, documentCopy, SAMPLE_METHOD_DEF, STAGED_METHOD } from './workbench.client.ts'
 
 // jsdom 不支持编辑器所需的选区接口，这里用文本框代替，编辑器由 ui-documents 自行测试。
 vi.mock('@hua/ui-documents/client', () => ({
@@ -69,7 +69,7 @@ function setup({ method = STAGED_METHOD, episodes = 2 } = {}) {
   const open = async (place?: PlaceStore, actions?: PlaybooksActions) => {
     const panel = mount(place, actions)
     fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
-    await screen.findByTestId('writing-primary')
+    await waitFor(() => { expect(primary().disabled).toBe(false) })
     return panel
   }
   return { ...bench, canvasId, scope, source, work, adopt, mount, open }
@@ -163,6 +163,20 @@ describe('写作', () => {
     expect(primary()).toMatchObject({ textContent: '开始写作：故事梗概', disabled: false })
     fireEvent.click(primary())
     await waitFor(() => { expect(screen.queryByText(copy)).toBeNull() })
+  })
+
+  it('会话接通前不能开始写作，并说明原因', async () => {
+    const { mount, actions, canvasId, work } = setup()
+    let connect = () => {}
+    const ready = new Promise<void>(resolve => { connect = resolve })
+    vi.spyOn(actions, 'retainSession').mockImplementation(id => createFakeSessionRef(id, ready).ref)
+    const place = createPlaceStore()
+    place.write({ open: { canvasId, scriptId: work.id, title: work.title } })
+    mount(place)
+    await waitFor(() => { expect(primary().disabled).toBe(true) })
+    expect(within(screen.getByRole('toolbar', { name: zh.barLabel })).getByText(new RegExp(zh.conversationRestoring))).toBeTruthy()
+    connect()
+    await waitFor(() => { expect(primary().disabled).toBe(false) })
   })
 
   it('停止写作不写入稿件', async () => {

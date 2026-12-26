@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, expect, it, vi } from 'vitest'
 import { CanvasProduction } from '../src/client/CanvasProduction.tsx'
 import { createPlaybooksQueryClient, zh, type PlaybooksActions } from '../src/client/index.ts'
-import { at, choose, createFakeWorkbench, createTranslator, SAMPLE_METHOD_DEF, STAGED_METHOD } from './workbench.ts'
+import { at, choose, createFakeWorkbench, createTranslator, SAMPLE_METHOD_DEF, STAGED_METHOD } from './workbench.client.ts'
 
 afterEach(cleanup)
 

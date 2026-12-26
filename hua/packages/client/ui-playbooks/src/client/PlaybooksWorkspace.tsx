@@ -448,6 +448,7 @@ function PlaybooksWorkspaceInner({
             <ScriptDetailShell
               key={JSON.stringify([activeScope.kind, activeScope.id, activeCanvas?.id, openedScript.id])}
               sessionId={activeSession?.sessionId}
+              sessionNotice={t(sessionError ? 'conversationError' : 'conversationRestoring')}
               actions={actions}
               place={place}
               conversation={conversation}

@@ -33,7 +33,7 @@ import {
   zh,
   type PlaybooksActions,
 } from '../src/client/index.ts'
-import { choose, createFakeWorkbench, createTranslator, documentCopy, SAMPLE_METHOD_DEF, stageId, stepId } from './workbench.ts'
+import { choose, createFakeWorkbench, createTranslator, documentCopy, SAMPLE_METHOD_DEF, stageId, stepId } from './workbench.client.ts'
 
 // jsdom 没有实现 scrollIntoView。
 beforeEach(() => { HTMLElement.prototype.scrollIntoView = vi.fn() })

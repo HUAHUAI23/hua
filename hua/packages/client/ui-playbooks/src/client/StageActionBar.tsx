@@ -41,11 +41,13 @@ function actionCopy(action: PrimaryAction, view: ScriptView, t: TranslateFn): { 
  * @param props - 当前主操作、是否可执行，以及不与主操作竞争的次要操作。
  * @returns 固定在底部的工具条。
  */
-export function StageActionBar({ action, view, step, total, busy, disabled, canRewrite, canHandoff, onPrimary, onRewrite, onHandoff, t }: {
+export function StageActionBar({ action, view, step, total, notice, busy, disabled, canRewrite, canHandoff, onPrimary, onRewrite, onHandoff, t }: {
   readonly action: PrimaryAction
   readonly view: ScriptView
   readonly step: StepItem | undefined
   readonly total: number
+  /** 暂时不能操作的原因，代替默认说明。 */
+  readonly notice: string | undefined
   readonly busy: boolean
   readonly disabled: boolean
   /** 已采用的步骤仍可重写。 */
@@ -61,7 +63,7 @@ export function StageActionBar({ action, view, step, total, busy, disabled, canR
   return (
     <footer aria-label={t('barLabel')} className={styles.actionBar} data-action={action.kind} role="toolbar">
       <p className={styles.actionHint}>
-        {step ? <span className={styles.muted}>{formatMessage(t('stepOf'), { current: step.no, total })} · </span> : null}{hint}
+        {step ? <span className={styles.muted}>{formatMessage(t('stepOf'), { current: step.no, total })} · </span> : null}{notice ?? hint}
       </p>
       {canRewrite ? <Button disabled={disabled || busy} onClick={onRewrite} variant="ghost">{t('rewrite')}</Button> : null}
       {canHandoff && action.kind !== 'handoff'
