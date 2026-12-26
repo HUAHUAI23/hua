@@ -7,6 +7,7 @@ import { createScriptedLlmServer, type ScriptedLlmReply, type ScriptedMessageBlo
 
 const prompts = {
   publish: '发布逐集写作方法',
+  reset: '恢复内置默认写作方法',
   read: '查看作品当前进度',
   run: '续写第二集',
   chain: '归纳画面风格',
@@ -41,6 +42,7 @@ function scriptedModel(target: () => { readonly scriptId: string; readonly revis
         },
       }
     }
+    if (prompt === 'reset') return { name: 'playbook_activate', input: { methodId: null } }
     if (prompt === 'chain') {
       return {
         name: 'set_style', input: { description: '雨夜冷色调水墨风' },
@@ -133,6 +135,8 @@ function workbench(app: App, model: ReturnType<typeof scriptedModel>) {
     const published = model.tools.get('publish')!
     expect(published.failed, published.text).toBe(false)
     expect(JSON.parse(published.text)).toMatchObject({ status: 'method', stageCount: 1 })
+    await app.chat(prompts.reset)
+    await expect.poll(() => model.tools.get('reset')?.failed).toBe(false)
 
     await open()
     await app.page.getByTestId('playbooks-new-script-button').click()
@@ -140,8 +144,11 @@ function workbench(app: App, model: ReturnType<typeof scriptedModel>) {
     await form.getByTestId('create-script-title').fill(title)
     await form.getByRole('radio', { name: /^(Existing document|已有文档)$/ }).click()
     await expect(form.getByTestId('create-script-document')).toContainText('雨夜灯塔原文')
-    // 默认取最近发布的方法，集数由原文写明的两集决定。
-    await expect(form.getByTestId('playbook-method-picker-trigger')).toContainText('逐集写作')
+    const picker = form.getByTestId('playbook-method-picker-trigger')
+    await expect(picker).toContainText(/短剧创作|Short drama/)
+    await picker.click()
+    await form.getByRole('button', { name: /逐集写作/ }).click()
+    await expect(picker).toContainText('逐集写作')
     await expect(form.getByTestId('create-script-episode-count')).toHaveValue('2')
     await form.getByRole('button', { name: /^(Create work|新建作品)$/ }).click()
     await expect(app.page.getByTestId('script-detail-title')).toHaveText(title)
