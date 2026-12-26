@@ -11,3 +11,5 @@ Host 文档服务。编辑器和 Agent 共用 `ctx.documents`。调用方保存�
 ## 编辑器接入
 
 `hua-base` 加载 `@hua/documents`，Typert Loader 通过 `@hua/documents/typert` 发现端点。客户端通过 `@hua/documents/remote` 获取生成的类型，调用 `documents` 命名空间的 `list`、`read`、`create`、`save`、`history`、`restoreVersion` 和 `staleness`。这些端点由同一个 `DocumentsController` 转发给 SQLite 服务，参数与 Host 接口一致。
+
+Host 需要把新文档与作品一并提交时，在同一写事务中调用 `insertDocument`，仅在提交成功后调用 `notifyDocumentUpdated` 发布版本。

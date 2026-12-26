@@ -12,7 +12,7 @@ import { createDocumentsService } from './service.ts'
 export * from './contract.ts'
 export { createFakeDocuments } from './fake.ts'
 export { DOCUMENT_MIGRATIONS }
-export { createDocumentsService } from './service.ts'
+export { createDocumentsService, insertDocument, notifyDocumentUpdated } from './service.ts'
 
 /** 文档迁移插件名。 */
 export const name = 'hua-documents'
