@@ -1,0 +1,40 @@
+.library, .editor { color: var(--dsw-alias-label-primary); font-size: 14px; }
+.library { container-type: inline-size; }
+.library header, .error { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 16px; }
+.library header p, .intro p, .editor nav span, .status { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 20px; margin: 0; }
+.library header p { flex: 1 1 240px; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+@container (width < 1056px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container (width < 520px) { .grid { grid-template-columns: 1fr; } }
+.editor { display: grid; align-items: start; grid-template-columns: 200px minmax(0, 1fr); gap: 24px; padding-top: 20px; border-top: 1px solid var(--dsw-alias-border-l2); }
+.editor nav { display: grid; position: sticky; top: 0; gap: 16px; }
+.editor nav div { display: grid; gap: 2px; }
+.editor nav span { padding: 0 8px 4px; }
+.editor nav button, .error button, .main p button {
+  border: 0;
+  border-radius: 6px;
+  min-height: 32px;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  color: var(--dsw-alias-label-secondary);
+  padding: 4px 8px;
+  cursor: pointer;
+}
+.editor nav button:disabled { cursor: default; }
+.editor nav button[aria-current], .editor nav button:enabled:hover, .error button, .main p button {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+.main { display: grid; gap: 16px; min-width: 0; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
+.main > * { grid-column: 1 / -1; }
+.main .intro { grid-column: 1; }
+.main > :nth-child(3) { grid-column: 2; grid-row: 1; justify-self: end; }
+.intro h3 { margin: 0 0 4px; font-size: 14px; font-weight: 500; }
+.status { margin: -8px 0; }
+.error { color: var(--dsw-alias-state-error-primary); margin: 0; }
+@media (width < 760px) {
+  .editor { grid-template-columns: minmax(0, 1fr); }
+  .editor nav { position: static; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); align-items: start; }
+  .main .intro, .main > :nth-child(3) { grid-column: 1 / -1; grid-row: auto; justify-self: start; }
+}
