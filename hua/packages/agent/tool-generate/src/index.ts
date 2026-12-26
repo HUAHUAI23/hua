@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
-import { defineHuaTool, huaToolText, withoutQuote } from '@hua/agent-kit'
+import { defineHuaTool, generationQuote, huaToolText, refreshBudget } from '@hua/agent-kit'
 import type {} from '@hua/usage'
 import { CanvasError } from '@hua/canvas'
 import type {} from '@hua/connections'
@@ -36,10 +36,9 @@ async function price(ctx: Context, source: NodeTaskRequest['source'], validated:
   if (approved && approved.source !== source) {
     throw new NodeInputError('HUA_SPEND_NOT_APPROVED', '计费来源已变化，请重新估价并申请审批。')
   }
-  const direct = withoutQuote(exec)
-  const estimate = await ctx.generation.quote(validated, source, exec.signal, direct)
+  const estimate = await generationQuote(exec, ctx.generation, validated, source)
   exec.signal.throwIfAborted()
-  const spec = direct ? undefined : estimate.spec ?? ctx.generation.priceSpec(validated)
+  const spec = estimate.direct ? undefined : estimate.spec ?? ctx.generation.priceSpec(validated)
   return { estimate, source, modelName: ctx.generation.spec(validated.model).displayName, ...(spec && { spec }) }
 }
 
@@ -245,7 +244,8 @@ export function apply(ctx: Context): void {
       const previous = quotes.get(exec)?.initial
       quotes.delete(exec)
       const current = previous && await quote(ctx, args, exec, previous)
-      if (!current || !sameQuote(previous, current) || ctx.canvas.canvasForSession(previous.sessionId) !== previous.canvasId) {
+      if (!current || !sameQuote(previous, current) || !await refreshBudget(exec, current.estimate)
+        || ctx.canvas.canvasForSession(previous.sessionId) !== previous.canvasId) {
         throw approvalChanged()
       }
       const { sessionId, callId, canvasId, nodeId, modelName } = previous
@@ -320,7 +320,8 @@ export function apply(ctx: Context): void {
       const previous = videoQuotes.get(exec)
       videoQuotes.delete(exec)
       const current = previous && await quoteVideo(ctx, args, exec, previous)
-      if (!current || !sameQuote(previous, current) || ctx.canvas.canvasForSession(previous.sessionId) !== previous.canvasId) {
+      if (!current || !sameQuote(previous, current) || !await refreshBudget(exec, current.estimate)
+        || ctx.canvas.canvasForSession(previous.sessionId) !== previous.canvasId) {
         throw approvalChanged()
       }
       const { sessionId, canvasId, nodeId, modelName } = previous

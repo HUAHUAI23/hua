@@ -7,7 +7,7 @@ import type {
   DefineToolOptions, InferArgs, ParameterSchemaSpec,
   PreToolDecision, ToolDefinition, ToolExecution, ValueSchemaSpec,
 } from '@deepseek-ai/dsh-tools'
-import type { CostEstimate } from '@hua/generation'
+import type { CostEstimate, GenerationService, ValidatedGeneration } from '@hua/generation'
 import { taskTools, type TaskHandler } from './tasks.ts'
 
 export type { TaskHandler, TaskReport } from './tasks.ts'
@@ -170,10 +170,14 @@ export class HuaToolRegistry extends Service {
   }
 }
 
+type GenerationMode = 'confirm' | 'direct' | 'budgeted'
+
 /** Scoped Host policy for one spend invocation. */
 export interface HuaSpendPolicy {
   /** Host-only choice captured before preparing this invocation. */
-  withoutQuote?(exec: ToolExecution): boolean
+  generationMode?(exec: ToolExecution): GenerationMode
+  /** Replace this invocation's initial reservation before dispatch. Reject if the new total exceeds the budget. */
+  reprice?(exec: ToolExecution, estimate: CostEstimate): Promise<void>
   /**
    * @param exec - Current invocation, including caller and cancellation.
    * @param estimate - Estimated cost of the validated arguments.
@@ -192,17 +196,42 @@ declare module '@deepseek-ai/cordis' {
 export const name = 'hua-agent-kit'
 export const inject = ['tools']
 
-const unquoted = new WeakSet<ToolExecution>()
+const modes = new WeakMap<ToolExecution, GenerationMode>()
+const approved = new WeakMap<ToolExecution, HuaSpendPolicy>()
 
 /**
- * @param exec - Current Host invocation, never model-supplied arguments.
- * @returns Whether this call can proceed independently of price changes.
+ * @param exec - Current Host invocation.
+ * @returns Whether a direct call must reserve its latest total before dispatch.
  */
-export function withoutQuote(exec: ToolExecution): boolean {
-  return unquoted.has(exec)
+export function budgetedGeneration(exec: ToolExecution): boolean {
+  return modes.get(exec) === 'budgeted'
 }
 
-const approved = new WeakMap<ToolExecution, HuaSpendPolicy>()
+/**
+ * @param exec - Current Host invocation.
+ * @param generation - Host pricing service.
+ * @param task - Validated generation inputs.
+ * @param source - Resolved billing source.
+ * @returns Direct calls with a budget retain a real price for accounting without fixing a price ceiling.
+ */
+export async function generationQuote(exec: ToolExecution, generation: GenerationService, task: ValidatedGeneration, source: 'byok' | 'cloud'): Promise<CostEstimate> {
+  const mode = modes.get(exec)
+  const price = await generation.quote(task, source, exec.signal, mode === 'direct')
+  return mode === 'budgeted' ? { ...price, direct: true } : price
+}
+
+/**
+ * @param exec - Invocation that owns the reservation.
+ * @param estimate - Latest total for the same inputs and account.
+ * @returns Whether the reservation is still available for dispatch.
+ */
+export async function refreshBudget(exec: ToolExecution, estimate: CostEstimate): Promise<boolean> {
+  if (modes.get(exec) !== 'budgeted') return true
+  const policy = approved.get(exec)
+  if (!policy?.reprice) return false
+  await policy.reprice(exec, estimate)
+  return true
+}
 
 /**
  * Install the Host registry used by policy and preset assembly.
@@ -226,7 +255,7 @@ export function apply(ctx: Context): void {
     if (!policy) return denied
     try {
       exec.signal.throwIfAborted()
-      if (tool.hua.sideEffect === 'spend' && policy.withoutQuote?.(exec)) unquoted.add(exec)
+      if (tool.hua.sideEffect === 'spend') modes.set(exec, policy.generationMode?.(exec) ?? 'confirm')
       const prepare = tool.hua.sideEffect === 'model' ? tool.hua.prepare : tool.hua.estimate
       const cost = await prepare(exec.arguments, exec)
       exec.signal.throwIfAborted()

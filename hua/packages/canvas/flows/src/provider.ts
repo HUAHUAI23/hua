@@ -268,7 +268,8 @@ function reservedRequest(
   if (!isDeepStrictEqual(currentPriceSpec(ctx, validated), reserved.cloud.priceSpec)) return undefined
   if (reserved.direct) {
     return estimate.direct && cloud.accountId === reserved.cloud.accountId && cloud.environment === reserved.cloud.environment
-      ? input.request : undefined
+      ? { ...input.request, quote: { ...estimate, amount: reserved.amount, metrics: reserved.cloud.metrics ?? estimate.metrics } }
+      : undefined
   }
   const { accountId, environment, priceVersion, expiresAt } = reserved.cloud
   const approved: CostEstimate = {

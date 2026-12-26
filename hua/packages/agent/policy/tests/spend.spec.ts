@@ -151,6 +151,32 @@ it('direct mode keeps the original account but does not compare changing cloud p
   expect(create.mock.calls[0]?.[0].quote).toMatchObject({ direct: true, cloud: { accountId: 'account-1' } })
 })
 
+it.each([25, 26, 100, 101])('replaces a direct cloud reservation of 25 with %i credits at dispatch', async amount => {
+  const { ctx, agent, invoke, create } = await imageHost({ sessionBudget: { USD: 1, CNY: 1, HUA_CREDIT: 100 } })
+  const { quoter, terms } = useCloudQuotes(ctx)
+  ctx.huaPolicy.setDirect(agent.session, true)
+  const request = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  const price = quoter.getMockImplementation()!
+  quoter.mockImplementationOnce(async (...args) => {
+    const first = await price(...args)
+    terms.amount = amount
+    terms.priceVersion = '4'
+    return first
+  })
+  const result = await invoke('budgeted')
+  if (amount > 100) {
+    expect(result).toMatchObject({ isError: true, error: { info: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } } })
+    expect(request).toHaveBeenCalledOnce()
+    expect(request.mock.calls[0]?.[0].reason).toContain('101 HUA_CREDIT')
+    expect(create).not.toHaveBeenCalled()
+  } else {
+    expect(result.isError).toBe(false)
+    expect(request).not.toHaveBeenCalled()
+    expect(create).toHaveBeenCalledOnce()
+    expect(create.mock.calls[0]?.[0].quote).toMatchObject({ direct: true, amount, cloud: { priceVersion: '4' } })
+  }
+})
+
 it('shows the cloud source, model, submitted specification and price together and audits the quote without the account', async () => {
   const { ctx, agent, invoke, create, nodeId } = await imageHost()
   useCloudQuotes(ctx)

@@ -2,7 +2,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
-import { withoutQuote } from '@hua/agent-kit'
+import { budgetedGeneration, generationQuote } from '@hua/agent-kit'
 import { CanvasError, type CanvasSnapshot } from '@hua/canvas'
 import type {} from '@hua/connections'
 import { NodeIdSchema, type CanvasNode } from '@hua/contracts'
@@ -46,9 +46,8 @@ async function price(ctx: Context, snapshot: CanvasSnapshot, { id, data }: Canva
   }
   const task = ctx.generation.validate(draft)
   if (task.kind !== kind) throw new FlowError('HUA_FLOW_INPUT_UNSUPPORTED')
-  const direct = withoutQuote(exec)
-  const estimate = await ctx.generation.quote(task, source, exec.signal, direct)
-  const displaySpec = direct ? undefined : estimate.spec ?? ctx.generation.priceSpec(task)
+  const estimate = await generationQuote(exec, ctx.generation, task, source)
+  const displaySpec = estimate.direct ? undefined : estimate.spec ?? ctx.generation.priceSpec(task)
   if (!Number.isFinite(estimate.amount) || estimate.amount < 0 || !estimate.currency.trim()) {
     throw new InputError('HUA_FLOW_ESTIMATE_INVALID', '无法确认节点费用，请检查模型报价。')
   }
@@ -95,7 +94,7 @@ export async function quote(ctx: Context, args: { nodeId?: string; groupId?: str
     const mixed = items.some(item => item.estimate.currency !== currency)
     let total = new Big(0)
     for (const item of items) {
-      if (item.source !== source || (mixed && !direct)) {
+      if (item.source !== source || (mixed && (!direct || budgetedGeneration(exec)))) {
         throw new InputError('HUA_FLOW_ESTIMATE_MIXED', '一次审批只支持一种币种和额度来源，请按币种和来源分组运行。')
       }
       total = total.plus(item.estimate.amount)

@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import { z } from 'zod'
-import type { Session, SessionId as HuaSessionId } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEventMap, SessionId as HuaSessionId } from '@deepseek-ai/dsh-session'
 import { ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
 import type { ApprovalOutcome, ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
@@ -307,18 +307,51 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     },
   })
 
+  async function notifyBudget(exec: ToolExecution, fields: Omit<SessionEventMap['hua/approval'], 'stage'>) {
+    const { agent } = exec
+    if (!agent) return
+    const { amount, currency } = fields.estimate
+    agent.session.append('hua/approval', { ...fields, stage: 'request' }, { ignorable: true })
+    const reason = `本次生成预计 ${amount} ${currency}，已达到或将超过会话预算（含在途任务）。是否先调整预算，再重新发起生成？本次不会提交。`
+    try {
+      await ctx.approval.request({ agent, toolName: exec.name, callId: exec.callId, reason, signal: exec.signal }, 'confirmation')
+    } catch (_error) {
+      if (!exec.signal.aborted) ctx.logger(name).warn('Budget notice unavailable', { tool: exec.name })
+    } finally {
+      agent.session.append('hua/approval', { ...fields, stage: 'result' }, { ignorable: true })
+    }
+  }
   const spendPolicy: HuaSpendPolicy = {
-    withoutQuote(exec) {
+    generationMode(exec) {
       const session = exec.agent?.session
-      return !!session && config.sessionBudget.get() === 'unlimited'
-        && (direct(session) || grants.get(session)?.has(exec.name) === true)
+      if (!session || (!direct(session) && !grants.get(session)?.has(exec.name))) return 'confirm'
+      return config.sessionBudget.get() === 'unlimited' ? 'direct' : 'budgeted'
+    },
+    async reprice(exec, estimate) {
+      const session = exec.agent?.session
+      const hold = dispatching.get(exec)
+      if (!session || !hold || !estimate.direct || hold.currency !== estimate.currency.trim()) {
+        throw new PolicyError('HUA_POLICY_ESTIMATE_UNAVAILABLE')
+      }
+      // 同步替换自己的预留。其他并发调用的预留仍计入预算。
+      dispatching.delete(exec)
+      const { decision, sessionSpent } = evaluateWithUsage(session, exec.name, estimate)
+      if (decision.kind === 'deny_budget') {
+        const { amount, currency, metrics } = estimate
+        await notifyBudget(exec, {
+          callId: exec.callId, action: exec.name, estimate: { amount, currency, metrics }, sessionSpent,
+          quotaSource: estimate.cloud ? 'cloud' : 'byok', budgetDecision: decision.kind,
+        })
+        throw new HarnessError('最新预计费用已超过会话预算，请调整预算后重新发起。', decision.code)
+      }
+      dispatching.set(exec, { currency: hold.currency, remaining: new Big(estimate.amount) })
     },
     async approve(exec, quoted) {
       const estimate = structuredClone(quoted)
       const agent = exec.agent
       if (!agent) return false
       const metadata = ctx.huaTools.get(exec.name, agent)
-      if (estimate.direct && !spendPolicy.withoutQuote?.(exec)) return false
+      if (estimate.direct && spendPolicy.generationMode?.(exec) === 'confirm') return false
       if (metadata?.sideEffect === 'model') {
         if (estimate.currency !== 'UNPRICED' && evaluateWithUsage(agent.session, exec.name, estimate).decision.kind === 'deny_budget') {
           return 'budget-exceeded'
@@ -364,15 +397,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         budgetDecision: decision.kind,
       }
       if (decision.kind === 'deny_budget') {
-        agent.session.append('hua/approval', { ...fields, stage: 'request' }, { ignorable: true })
-        const reason = `本次生成预计 ${amount} ${currency}，已达到或将超过会话预算（含在途任务）。是否先调整预算，再重新发起生成？本次不会提交。`
-        try {
-          await ctx.approval.request({ agent, toolName: exec.name, callId: exec.callId, reason, signal: exec.signal }, 'confirmation')
-        } catch (_error) {
-          if (!exec.signal.aborted) ctx.logger(name).warn('Budget notice unavailable', { tool: exec.name })
-        } finally {
-          agent.session.append('hua/approval', { ...fields, stage: 'result' }, { ignorable: true })
-        }
+        await notifyBudget(exec, fields)
         return 'budget-exceeded'
       }
       if (decision.kind === 'allow') {
