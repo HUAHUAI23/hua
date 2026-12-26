@@ -6,7 +6,7 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { JobHandle, JobHooks, JobId, JobOutcome, JobSpec } from '@deepseek-ai/dsh-jobs'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { CostEstimate, GenerationTaskDraft, ValidatedGeneration, ConnectionRoute } from '@hua/generation'
-import { GenerationTaskDraftSchema, GenerationError, InputMediaError, RetryableSubmissionRejection, HUA_GEN_ERROR_CODES, quoteStillValid } from '@hua/generation'
+import { GenerationTaskDraftSchema, GenerationError, InputMediaError, RetryableSubmissionRejection, HUA_GEN_ERROR_CODES, quoteExpired, quoteStillValid } from '@hua/generation'
 import type { GenerationRouteResolver } from '@hua/generation-route'
 import type { ConnectionRecord } from '@hua/connections'
 import { type ConnectionId, type GenTaskId, newGenTaskId, uuidv7 } from '@hua/ids'
@@ -714,22 +714,38 @@ export class GenTasksService implements GenTasks {
     await this.#acceptReceipt(task, attempt, receipt)
   }
 
-  async #matchesApproval(task: GenTask, validated: ValidatedGeneration, route: ConnectionRoute, digest: unknown, signal: AbortSignal): Promise<boolean> {
-    if (task.origin.initiator.author !== 'agent') return true
-    if (typeof digest !== 'string') return false
+  async #checkApproval(task: GenTask, validated: ValidatedGeneration, route: ConnectionRoute, digest: unknown, signal: AbortSignal): Promise<{ quote?: CostEstimate } | undefined> {
+    if (task.origin.initiator.author !== 'agent') return {}
+    if (typeof digest !== 'string') return undefined
     const { cloud } = task.estimate
     if (route.source === 'cloud' && (!cloud
-      || route.cloudAccountId !== cloud.accountId || route.cloudEnvironment !== cloud.environment)) return false
+      || route.cloudAccountId !== cloud.accountId || route.cloudEnvironment !== cloud.environment)) return undefined
     try {
       const estimate = cloud || task.estimate.direct ? task.estimate : this.dependencies.estimate(validated)
-      if (taskApprovalDigest(task.draft, validated, estimate, route.source) !== digest) return false
-      if (!cloud || estimate.direct) return true
-      const current = await this.dependencies.quoteCloud(validated, signal)
-      return quoteStillValid(estimate, current, this.#now())
+      if (taskApprovalDigest(task.draft, validated, estimate, route.source) !== digest) return undefined
+      if (!cloud || estimate.direct) return {}
     } catch (_error) {
-      // An unavailable quote cannot authorize a provider call or connection failover.
-      return false
+      // An unavailable estimate cannot authorize a provider call or connection failover.
+      return undefined
     }
+    return this.#refreshCloudApproval(task, validated, signal)
+  }
+
+  async #refreshCloudApproval(task: GenTask, validated: ValidatedGeneration, signal: AbortSignal) {
+    try {
+      const quote = await this.dependencies.quoteCloud(validated, signal)
+      if (!quoteStillValid(task.estimate, quote, this.#now())) return undefined
+      return { quote }
+    } catch (_error) {
+      // A failed free quote requires fresh approval before any paid request.
+      return undefined
+    }
+  }
+
+  #rejectApproval(task: GenTask): void {
+    this.#transition(task, 'failed', {
+      errorCode: 'HUA_TASK_APPROVAL_REQUIRED', errorDetail: '无法确认获批的生成参数或费用，请重新估价并申请审批。',
+    })
   }
 
   async #submit(id: GenTaskId, recovering = false): Promise<void> {
@@ -793,15 +809,13 @@ export class GenTasksService implements GenTasks {
         signal.throwIfAborted()
         if (this.#cancelIfBlocked(submitting, attempt.selection)) return
         if (this.#pauseIfUnbound(submitting)) return
-        const approved = await this.#matchesApproval(task, validated, route, claimed.approvalDigest, signal)
+        const approved = await this.#checkApproval(task, validated, route, claimed.approvalDigest, signal)
         signal.throwIfAborted()
         if (this.#cancelIfBlocked(submitting, attempt.selection)) return
         if (this.#pauseIfUnbound(submitting)) return
         if (!approved) {
           if (attempt.selection) this.dependencies.releaseConnection(attempt.selection)
-          this.#transition(submitting, 'failed', {
-            errorCode: 'HUA_TASK_APPROVAL_REQUIRED', errorDetail: '无法确认获批的生成参数或费用，请重新估价并申请审批。',
-          })
+          this.#rejectApproval(submitting)
           return
         }
         const resolveMedia = process.env.HUA_MODEL_MODE === 'real' && route.source === 'byok' && validated.media.length
@@ -810,7 +824,7 @@ export class GenTasksService implements GenTasks {
         signal.throwIfAborted()
         if (this.#cancelIfBlocked(submitting, attempt.selection)) return
         const cloudInputs = route.source === 'cloud' && validated.media.length
-          ? this.#cloudInputs(submitting, attempt) : undefined
+          ? this.#cloudInputs(submitting, attempt, approved.quote) : undefined
         if (!cloudInputs) attempt.submission = 'sent'
         startedAt = this.#now()
         try {
@@ -818,6 +832,8 @@ export class GenTasksService implements GenTasks {
             ...route, ...(resolveMedia && { resolveMedia }), ...(cloudInputs && { cloudInputs }),
           })
         } catch (error) {
+          // A local cancellation or approval refusal before dispatch has no provider outcome.
+          if (attempt.submission === 'unsent' && this.#active.get(id) !== attempt) return
           this.#recordCall(submitting, 'start', startedAt, providerCallFailureOutcome(error, signal))
           throw error
         }
@@ -894,14 +910,27 @@ export class GenTasksService implements GenTasks {
     }
   }
 
-  #cloudInputs(task: GenTask, attempt: Attempt): NonNullable<ConnectionRoute['cloudInputs']> {
+  #cloudInputs(task: GenTask, attempt: Attempt, quote?: CostEstimate): NonNullable<ConnectionRoute['cloudInputs']> {
     const { token, validated, controller } = attempt
+    const checkSubmission = () => {
+      controller.signal.throwIfAborted()
+      if (this.#cancelIfBlocked(task)) throw new GenTaskError('HUA_TASK_CANCELLED')
+      if (!this.#matchingBinding(task.id)) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+    }
     return {
       prepareInput: cloudInputPreparer(this.dependencies.mediaStore, this.dependencies.canvas?.(), task, validated),
-      onInputsPrepared: (key, ids) => {
-        controller.signal.throwIfAborted()
-        if (key !== token || ids.length !== validated.media.length || !this.#matchingBinding(task.id)) {
+      onInputsPrepared: async (key, ids) => {
+        checkSubmission()
+        if (key !== token || ids.length !== validated.media.length) {
           throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+        }
+        if (quote && quoteExpired(quote, this.#now())) {
+          const renewed = await this.#refreshCloudApproval(task, validated, controller.signal)
+          checkSubmission()
+          if (!renewed) {
+            this.#rejectApproval(task)
+            throw new GenTaskError('HUA_TASK_APPROVAL_REQUIRED')
+          }
         }
         try {
           this.dependencies.database.transaction(db => {

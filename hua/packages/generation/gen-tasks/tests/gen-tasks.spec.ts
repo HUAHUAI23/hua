@@ -176,10 +176,18 @@ describe('@hua/gen-tasks', () => {
   })
 
   describe('cloud media gateway', () => {
-    async function gatewayFixture() {
+    async function gatewayFixture(afterUpload?: () => void) {
       const { deps, service, env, store, media } = await fixture()
       service.dispose()
       const { account, connections, caller, gateway, routeResolver } = createFakeCloudMediaSetup()
+      if (afterUpload) {
+        const upload = gateway.uploadTransport.request.bind(gateway.uploadTransport)
+        vi.spyOn(gateway.uploadTransport, 'request').mockImplementation(async (...args) => {
+          const response = await upload(...args)
+          if (response.ok) afterUpload()
+          return response
+        })
+      }
       const binding = account.bind({ userId: 'user', accountId: 'original', environment: 'https://api.example.test' })
       const generation = new HuaGenerationService()
       generation.models.register(openAIImageSpec)
@@ -248,6 +256,55 @@ describe('@hua/gen-tasks', () => {
       ])
       expect(JSON.stringify(stored())).not.toContain(gateway.uploadOrigin)
       expect(gateway.freezes).toEqual([{ accountId: 'original', clientTaskId: token, taskId: stored()?.provider_task_id }])
+    })
+
+    it('cancels an unsent task blocked while uploading its original', async () => {
+      const { open, input, media, request, gateway, database } = await gatewayFixture(() => {
+        database.transaction(db => { tasks.blockSubmission(db, input.idempotencyKey) })
+      })
+      const tasks = open()
+      const draft = { ...input.draft, media: [{ mediaObjectId: media.id, kind: 'image' as const }] }
+      const { id } = tasks.create({ ...input, draft })
+      await vi.waitFor(() => { expect(tasks.get(id)?.status).toBe('cancelled') })
+      expect(request.mock.calls.map(([, operation]) => operation.name)).toEqual(['prepareMediaInput'])
+      expect(gateway.freezes).toHaveLength(0)
+    })
+
+    it.each([
+      ['higher price and new version', 70_000, 35, '4', 2, 'failed'],
+      ['higher price', 70_000, 35, '3', 2, 'failed'],
+      ['new version', 70_000, 25, '4', 2, 'failed'],
+      ['quote unavailable', 70_000, 25, '3', 2, 'failed'],
+      ['blocked during renewal', 70_000, 25, '3', 2, 'cancelled'],
+      ['unchanged terms', 61_000, 25, '3', 2, 'running'],
+      ['still valid refreshed quote', 60_000, 25, '3', 1, 'running'],
+      ['direct generation', 70_000, 25, '3', 0, 'running'],
+    ] as const)('checks Agent approval after upload with %s', async (scenario, finishedAt, amount, priceVersion, quotes, status) => {
+      let now = 1_000
+      const { open, input, media, request, gateway, database } = await gatewayFixture(() => { now = finishedAt })
+      const cloud = { accountId: 'original', environment: 'https://api.example.test', priceVersion: '3', expiresAt: 60_000 }
+      const quote: CostEstimate = {
+        currency: 'HUA_CREDIT', amount: 25, metrics: { images: 1 }, cloud,
+        ...(scenario === 'direct generation' && { direct: true }),
+      }
+      const quoteCloud = vi.fn<GenTaskDependencies['quoteCloud']>(async () => {
+        if (scenario === 'quote unavailable') throw new Error('offline')
+        if (scenario === 'blocked during renewal') {
+          database.transaction(db => { tasks.blockSubmission(db, input.idempotencyKey) })
+        }
+        return { ...quote, amount, cloud: { ...cloud, priceVersion, expiresAt: now + 60_000 } }
+      }).mockResolvedValueOnce({ ...quote, cloud: { ...cloud, expiresAt: 61_000 } })
+      const callFinished = vi.fn<NonNullable<GenTaskDependencies['callFinished']>>()
+      const tasks = open({ now: () => now, quoteCloud, callFinished })
+      const draft = { ...input.draft, media: [{ mediaObjectId: media.id, kind: 'image' as const }] }
+      const { id } = tasks.create({ ...input, draft, origin: agentInput('owner').origin, quote })
+      await vi.waitFor(() => { expect(tasks.get(id)?.status).toBe(status) })
+      if (status === 'failed') expect(tasks.get(id)?.errorCode).toBe('HUA_TASK_APPROVAL_REQUIRED')
+      expect(quoteCloud).toHaveBeenCalledTimes(quotes)
+      const submissions = status === 'running' ? 1 : 0
+      expect(request.mock.calls.filter(([, operation]) => operation.name === 'submitMediaTask')).toHaveLength(submissions)
+      expect(gateway.freezes).toHaveLength(submissions)
+      if (!submissions) expect(callFinished).not.toHaveBeenCalled()
     })
 
     it('stops before the paid POST if the uploaded input IDs cannot be saved', async () => {

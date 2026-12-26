@@ -7,7 +7,7 @@ GEN 提供图片、视频和音频生成的 Host 服务定义。它维护 `Model
 - `ModelSpec` 只描述模型语义，不执行网络请求。
 - caller 通过 `@hua/provider-callers` 的注入式 HTTP transport 发起请求。
 - `submit` 将路由的 `baseUrl`、`taskId`、`submissionToken` 和 `signal` 传给 caller。任务 ID 与提交 token 不会自动写入 HTTP 请求，路由仅在 Host 内用于本次操作。
-- `hua-cloud` 网关连接使用统一的媒体协议，模型的 `apiFormats` 仍约束自备密钥连接。只有网关 caller 能收到本次提交的 `cloudInputs`，用于按槽位读取原件、保存上传 ID 或沿用原键已有的输入 ID。
+- `hua-cloud` 网关连接使用统一的媒体协议，模型的 `apiFormats` 仍约束自备密钥连接。只有网关 caller 能收到本次提交的 `cloudInputs`，用于按槽位读取原件、等待审批复核和上传 ID 落库 或沿用原键已有的输入 ID。
 - `generation` Typert namespace 暴露安全的模型列表与单模型公开能力信息，不暴露 ModelSpec 的 schema、闭包或 caller。
 - caller 仅在上游明确拒收且可重试时抛出 `RetryableSubmissionRejection`。普通 `HUA_GEN_PROVIDER_RETRYABLE` 允许重试幂等查询，提交时无法据此判断是否受理。
 - 真实模式的 BYOK 任务由 Host 按次注入 `resolveMedia`。Seedance 本地参考视频在估价审批前拒绝，提交时再次检查。手动运行节点或向下重跑时，网关保留 `HUA_GEN_REFERENCE_VIDEO_REQUIRES_HTTPS`，画布提示参考视频只接受公网 HTTPS 地址。

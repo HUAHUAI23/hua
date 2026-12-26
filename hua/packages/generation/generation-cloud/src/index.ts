@@ -54,8 +54,8 @@ export interface CloudGatewayMediaCallerOptions {
   readonly prepareInput?: CloudMediaInputPreparer
   readonly cancelPollIntervalMs?: number
   readonly onBillingChanged?: (event: CloudBillingChangedEvent) => void
-  /** 已按任务与槽位持久化的输入 ID 钩子（对应 `gen_tasks` v6 的 `cloud_inputs_json`）。 */
-  readonly onInputsPrepared?: (submissionToken: string, inputIds: readonly string[]) => void
+  /** 上传完成后复核审批并保存输入 ID，失败时禁止创建收费任务。 */
+  readonly onInputsPrepared?: (submissionToken: string, inputIds: readonly string[]) => void | Promise<void>
 }
 
 const wireMediaInputSchema = z.object({
@@ -341,8 +341,8 @@ export class CloudGatewayMediaCaller implements TaskCaller {
         inputIds.push(await uploadInput(context, origin, { client_task_id: submissionToken, kind, model }, local, this.now))
       }
       assertNotCancelled(context.signal)
-      const persist = inputs?.onInputsPrepared ?? this.onInputsPrepared
-      persist?.(submissionToken, inputIds)
+      const onInputsPrepared = inputs?.onInputsPrepared ?? this.onInputsPrepared
+      await onInputsPrepared?.(submissionToken, inputIds)
     }
 
     // 有些模型把本地素材 ID 放在顶层配置。网关只接受上传后的 ID。
@@ -758,7 +758,7 @@ export function createFakeCloudMediaSetup(options: {
   readonly cancelPollIntervalMs?: number
   readonly now?: () => number
   readonly onBillingChanged?: (event: CloudBillingChangedEvent) => void
-  readonly onInputsPrepared?: (submissionToken: string, inputIds: readonly string[]) => void
+  readonly onInputsPrepared?: CloudGatewayMediaCallerOptions['onInputsPrepared']
 } = {}) {
   const gatewayBaseUrl = options.gatewayBaseUrl ?? 'https://gw.hua.example.test'
   const gateway = new FakeCloudMediaGateway(options.now)

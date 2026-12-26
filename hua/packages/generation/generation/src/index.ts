@@ -347,7 +347,8 @@ export type CloudMediaInputPreparer = (
  */
 export type CloudMediaInputs = {
   readonly prepareInput: CloudMediaInputPreparer
-  readonly onInputsPrepared: (submissionToken: string, inputIds: readonly string[]) => void
+  /** The caller must wait for approval and ID persistence. Rejection prevents the paid request. */
+  readonly onInputsPrepared: (submissionToken: string, inputIds: readonly string[]) => void | Promise<void>
 } | { readonly inputIds: readonly string[] }
 
 /** Host-only route for one submission. Authentication stays inside the transport. */
