@@ -20,6 +20,11 @@ export type HuaToolMetadata<Args = unknown> = {
 } & (
   | { readonly sideEffect: 'read' | 'draft' }
   | {
+    readonly sideEffect: 'model'
+    /** Bind validated model inputs and return the accounting reservation, without a user approval. */
+    readonly prepare: (args: Args, exec: ToolExecution) => Promise<CostEstimate>
+  }
+  | {
     readonly sideEffect: 'spend'
     readonly estimate: (args: Args, exec: ToolExecution) => Promise<CostEstimate>
     /** Resolve details from the same validated inputs used by `estimate`. */
@@ -50,6 +55,16 @@ export function defineHuaTool<const S extends ParameterSchemaSpec, const O exten
 ): HuaToolDefinition {
   const { hua } = options
   const tool = defineTool<S, O>(options)
+  if (hua.sideEffect === 'model') {
+    return { ...tool, hua: {
+      ...hua,
+      async prepare(args, exec) {
+        const violations = validateJsonSchemaValue(tool.parameters, args, '')
+        if (violations.length) throw new ToolArgsError(violations)
+        return hua.prepare(args as InferArgs<S>, exec)
+      },
+    } }
+  }
   if (hua.sideEffect !== 'spend') return { ...tool, hua }
   return {
     ...tool,
@@ -194,12 +209,13 @@ export function apply(ctx: Context): void {
     const priorPolicy = approved.get(exec)
     if (priorPolicy && priorPolicy === ctx.get('huaSpendPolicy')) return decision
     const tool = findHuaTool(exec.definition)
-    if (tool?.hua.sideEffect !== 'spend') return decision
+    if (tool?.hua.sideEffect !== 'spend' && tool?.hua.sideEffect !== 'model') return decision
     const policy = ctx.get('huaSpendPolicy')
     if (!policy) return denied
     try {
       exec.signal.throwIfAborted()
-      const cost = await tool.hua.estimate(exec.arguments, exec)
+      const prepare = tool.hua.sideEffect === 'model' ? tool.hua.prepare : tool.hua.estimate
+      const cost = await prepare(exec.arguments, exec)
       exec.signal.throwIfAborted()
       if (policy !== ctx.get('huaSpendPolicy')) return denied
       const allowed = await policy.approve(exec, cost)
@@ -231,7 +247,7 @@ export function apply(ctx: Context): void {
 
   ctx.tools.guard(exec => {
     const tool = findHuaTool(exec.definition)
-    if (tool?.hua.sideEffect !== 'spend') return undefined
+    if (tool?.hua.sideEffect !== 'spend' && tool?.hua.sideEffect !== 'model') return undefined
     const policy = approved.get(exec)
     return policy && policy === ctx.get('huaSpendPolicy') ? undefined : denied
   })

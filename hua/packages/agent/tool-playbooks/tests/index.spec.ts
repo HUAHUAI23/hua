@@ -49,7 +49,7 @@ it('拒绝伪造作用域、跨画布访问及步骤前向引用，底层错误�
   expect(await invoke('read', { view: 'script', id: scriptId })).toMatchObject({ isError: true })
 })
 
-it('只对运行计费，拒批、超预算、调价和伪造许可均不派发', async () => {
+it('工作台写作无需审批，超预算和伪造许可不派发', async () => {
   const { invoke, ctx, agent, create, price, execute, service } = await host()
   const { step } = await create()
   const request = { ...step, requestId: 'one' }
@@ -57,15 +57,12 @@ it('只对运行计费，拒批、超预算、调价和伪造许可均不派发'
     ['cancel_task', 'instant', 'draft'], ['check_task', 'instant', 'read'], ['playbook_amend', 'instant', 'draft'],
     ['playbook_create', 'instant', 'draft'], ['playbook_decide', 'instant', 'draft'],
     ['playbook_handoff', 'instant', 'read'], ['playbook_publish', 'instant', 'draft'],
-    ['playbook_read', 'instant', 'read'], ['playbook_run', 'job', 'spend'],
+    ['playbook_read', 'instant', 'read'], ['playbook_run', 'job', 'model'],
   ])
   const run = vi.spyOn(service, 'run')
   const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('rejected')
   expect(await invoke('run', { ...request, approved: true })).toMatchObject({ isError: true })
   expect(approval).not.toHaveBeenCalled()
-  expect(await invoke('run', request)).toMatchObject({ isError: true, error: { info: { code: 'HUA_POLICY_APPROVAL_DENIED' } } })
-  approval.mockImplementationOnce(async () => { price.amount = 3; return 'allowed-once' })
-  expect(await invoke('run', request)).toMatchObject({ isError: true })
   price.amount = 51
   expect(await invoke('run', request)).toMatchObject({ isError: true, error: { info: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } } })
   expect(run).not.toHaveBeenCalled()
@@ -112,7 +109,7 @@ it('采纳与手改分别确认，重读和交接不能把历史摘要替换成�
   expect(await invoke('handoff', { scriptId, episode: 1 })).toMatchObject({ value: { document: draft } })
   expect(adopted.meta).toMatchObject({ document: original })
   expect(approval.mock.calls.map(([req]) => req.toolName)).toEqual([
-    'playbook_run', 'playbook_decide', 'playbook_decide', 'playbook_amend', 'playbook_amend',
+    'playbook_decide', 'playbook_decide', 'playbook_amend', 'playbook_amend',
   ])
   expect(execute).toHaveBeenCalledTimes(1)
 

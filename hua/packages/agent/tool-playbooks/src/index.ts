@@ -147,11 +147,11 @@ function register(ctx: Context): void {
     })
   const quotes = new WeakMap<ToolExecution, ReturnType<typeof estimate>>()
   const run = defineHuaTool({
-    name: 'playbook_run', description: '估价并经审批后启动单步后台写作，返回运行与 job ID。用 check_task 核对。付费不包含采纳，勿自动重试。',
+    name: 'playbook_run', description: '启动单步后台写作，返回运行与 job ID。用 check_task 核对。运行不会采纳结果，勿自动重试。',
     parameters: runInput, output: output('playbook_run'),
     hua: {
-      kind: 'job', sideEffect: 'spend', requires: ['canvas', 'playbooks'],
-      estimate(args, exec) {
+      kind: 'job', sideEffect: 'model', requires: ['canvas', 'playbooks'],
+      prepare(args, exec) {
         let snapshot: ReturnType<typeof estimate>
         try {
           snapshot = estimate(ctx, args, exec)
@@ -159,17 +159,8 @@ function register(ctx: Context): void {
           if (error instanceof PlaybookError && error.details.priceMissing) failure(error)
           throw error
         }
-        const prior = quotes.get(exec)
-        if (prior && !isDeepStrictEqual(prior, snapshot)) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
         quotes.set(exec, snapshot)
         return Promise.resolve(structuredClone(snapshot.quote.ceiling))
-      },
-      approvalDetails(_args, exec) {
-        const snapshot = quotes.get(exec)
-        if (!snapshot) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
-        const { scriptId, expectedRevision, stageId, stepId, episode } = snapshot.quote.step
-        const target = `作品 ${scriptId} r${expectedRevision} · ${stageId}/${stepId} · ${episode === null ? '全剧' : `第${episode}集`}`
-        return Promise.resolve({ target, quotaSource: snapshot.quotaSource, snapshot })
       },
     },
     execute(args, exec) {
