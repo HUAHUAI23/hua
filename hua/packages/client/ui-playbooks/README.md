@@ -26,6 +26,8 @@
 
 ## 移植说明
 
+- `reference/mina/apps/web/src/features/screenwriting/domain/{stage-authoring,step-authoring,module-library}.ts` 的阶段起点、用途指导、原稿引用与模块参与方式。指导使用方法的语言，改写与续写的原稿记入步骤参考。
+
 - `reference/mina/apps/web/src/features/screenwriting/components/PlaybookLibraryPage.tsx` 提供阶段封面、末尾新建卡片、常驻菜单和 JSON 下载交互。
 
 成片编辑参考 mina 的 `production/panels/EditPanel.tsx` 和 `production/editing/EditTimeline.tsx` 中的片段换序、入出点和只读交互。工作台用毫秒输入框与上下移按钮，没有移植源文件。
