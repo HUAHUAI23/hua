@@ -4,6 +4,19 @@ import type { DesktopHostChannel } from './host-process.ts'
 import type { DesktopLocale } from './locale.ts'
 import { cuaWindowDocument } from './cua-window.ts'
 
+/**
+ * Select the helper shipped for this Desktop Host.
+ * @param platform Desktop platform.
+ * @param arch Desktop executable architecture.
+ * @param version System version reported by Electron.
+ * @returns Native platform, or an empty value to disable desktop control.
+ */
+export function cuaPlatform(platform: string, arch: string, version: string): string {
+  if (platform === 'win32' && arch === 'x64') return platform
+  if (platform === 'darwin' && (arch === 'arm64' || arch === 'x64') && Number(version.split('.')[0]) >= 14) return platform
+  return ''
+}
+
 const accelerator = 'CommandOrControl+Shift+.'
 const shortcutLabel = process.platform === 'darwin' ? '⌘ + ⇧ + .' : 'Ctrl + Shift + .'
 

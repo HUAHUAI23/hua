@@ -263,6 +263,15 @@ class Dispatch(unittest.TestCase):
             cycle()
         self.assertEqual([(c.args[0]["number"], c.args[0]["slot"]) for c in self.start.call_args_list], [(42, "E1")])
 
+    def test_review_waiting_for_cross_pool_holds_new_tasks(self):
+        self.queue_reviews(1)
+        save(self.root / "health.json", dict(codex={}, agy={}, aiproxy=dict(until=2**40)))
+        issues = [dict(number=1, labels=[dict(name="in-review")], body=""),
+                  dict(number=7, labels=[dict(name="ready")], body="", milestone=dict(title="M2"))]
+        self.issues.side_effect = lambda *args: [issue.copy() for issue in issues]
+        cycle()
+        self.start.assert_not_called()
+
     def test_crowded_prs_hold_new_tasks_except_m0(self):
         for number in range(101, 108):
             job = new_task(dict(number=number, labels=set(), body=""), "E1", "codex", "E2-test")

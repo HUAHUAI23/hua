@@ -9,6 +9,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { ComposerChainProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import { desktopCopy } from '../desktop-locales.ts'
+import { DesktopSettings, DesktopSetup, DesktopIcon, selectDesktopSetup } from './DesktopSettings.tsx'
 import { ApplicationApproval, selectApplicationApproval } from './ApplicationApproval.tsx'
 import { PermissionController } from './controller.ts'
 import { readNativePlatforms } from './native-provider.ts'
@@ -55,21 +57,46 @@ export async function mountCuaPermissions(ctx: Context, contribution: TypertRemo
         return () => { unsubscribe(); controller.setChanging(false) }
       })
     })
-    const inputForm = ctx.configForms.get<{ blockSystemInput: boolean }>('ui-cua')
-    const settings = {
-      ...face,
-      hooks: { ...face.hooks, cuaInputPreference: inputForm },
-      setSystemInputBlocked: async (blocked: boolean) => {
-        const saved = await inputForm.set('blockSystemInput', blocked)
-        face.refresh()
-        return saved
-      },
+    const settingsFor = (namespace: string) => {
+      const inputForm = ctx.configForms.get<{ blockSystemInput: boolean; enabled: boolean }>(namespace)
+      return {
+        ...face,
+        hooks: { ...face.hooks, cuaInputPreference: inputForm },
+        setSystemInputBlocked: async (blocked: boolean) => {
+          const saved = await inputForm.set('blockSystemInput', blocked)
+          face.refresh()
+          return saved
+        },
+      }
+    }
+    if ('dshDesktop' in globalThis) {
+      const resolveText = (text: { en: string; zh: string }) => ctx.locale.resolveText(text)
+      ctx.effect(() => ctx.configForms.whileServed(['hua-ui-cua', 'ui-cua'], (served) => {
+        const settings = settingsFor(served.has('hua-ui-cua') ? 'hua-ui-cua' : 'ui-cua')
+        const setEnabled = (enabled: boolean) => settings.hooks.cuaInputPreference.set('enabled', enabled)
+        return ctx.slots.inject('settings.section', () => ctx.slots.register({
+          name: 'settings.section', id: 'computer-use', order: 18, locale: NS,
+          label: () => resolveText(desktopCopy.title),
+          inject: () => ({ ...settings, resolveText, setEnabled }),
+        }, DesktopSettings))
+      }))
+      ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+        name: 'settings.section.icon', id: 'computer-use',
+      }, DesktopIcon))
+      ctx.slots.inject('conversation.composer', () => ctx.slots.register({
+        name: 'conversation.composer', priority: -1,
+        select: ({ pendingInteraction }: ComposerChainProps) => selectDesktopSetup(pendingInteraction),
+        inject: () => ({ resolveText, openSection: (section: string) => { ctx.emit('settings/open-section', section) } }),
+      }, DesktopSetup))
     }
     ctx.effect(() => () => controller.dispose())
     ctx.on('connection/reset', face.refresh)
-    ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
-      name: 'plugins.bundle.config', key: '@deepseek-ai/dsh-cua-bundle', locale: NS, inject: () => settings,
-    }, PermissionPanel))
+    ctx.slots.inject('plugins.bundle.config', () => {
+      const settings = settingsFor('ui-cua')
+      return ctx.slots.register({
+        name: 'plugins.bundle.config', key: '@deepseek-ai/dsh-cua-bundle', locale: NS, inject: () => settings,
+      }, PermissionPanel)
+    })
     ctx.slots.inject('plugins.bundle.activation', () => ctx.slots.register({
       name: 'plugins.bundle.activation', key: '@deepseek-ai/dsh-cua-bundle', locale: NS, inject: () => face,
     }, PermissionSetup))

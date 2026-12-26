@@ -1093,7 +1093,7 @@ it('rejects an unsupported native host before starting preparation', async () =>
 
 
 async function permissionProfile(allowedApps: Array<{ id: string; name: string; executablePath?: string }> = [],
-  homeProviderConfig?: Record<string, unknown> | string, profileBlocked?: boolean) {
+  homeProviderConfig?: Record<string, unknown> | string, profileBlocked?: boolean, desktopSettings = false) {
   const f = await setup()
   await f.provider.dispose()
   const home = await mkdtemp(join(tmpdir(), 'cua-grant-profile-')), dir = join(home, 'profile')
@@ -1105,15 +1105,16 @@ async function permissionProfile(allowedApps: Array<{ id: string; name: string; 
   await writeFile(join(bundle, 'package.json'), JSON.stringify({ name: 'permission-fixture-bundle', version: '1.0.0',
     dsh: { bundle: { patch: 'cordis.patch.yml' } } }))
   const { blockSystemInput: _optIn, ...profileConfig } = config
+  const settingsId = desktopSettings ? 'hua-ui-cua' : 'ui-cua'
   await writeFile(join(bundle, 'cordis.patch.yml'), JSON.stringify([{ insert: [
-    { id: 'ui-cua', name: 'cordis:ui-cua' },
+    { id: settingsId, name: 'cordis:ui-cua', config: { desktopSettings } },
     { id: 'cua', name: 'cordis:cua', inject: ['cuaInputPreference'], config: { ...profileConfig, allowedApps } },
   ] }]))
   if (homeProviderConfig) await writeFile(join(home, 'cordis.patch.yml'), typeof homeProviderConfig === 'string'
     ? `- id: cua\n  config: !!js ${JSON.stringify(homeProviderConfig)}\n`
     : JSON.stringify([{ id: 'cua', config: homeProviderConfig }]))
   if (profileBlocked !== undefined) await writeFile(join(dir, 'cordis.patch.yml'), JSON.stringify([
-    { id: 'ui-cua', config: { blockSystemInput: profileBlocked } },
+    { id: settingsId, config: { blockSystemInput: profileBlocked } },
   ]))
   await writeFile(join(dir, 'cordis.yml'), '[]\n')
   const profile: ProfileContext = { name: 'test', startedBundles: ['permission-fixture-bundle'], dir,
@@ -1140,6 +1141,102 @@ async function permissionProfile(allowedApps: Array<{ id: string; name: string; 
   await f.ctx.hmr.runExclusive(async () => {})
   return { ...f, profile }
 }
+
+async function desktopProfile() {
+  const f = await permissionProfile([], undefined, undefined, true)
+  expect(f.ctx.settings.describe().find(row => row.ns === 'hua-ui-cua')?.value).toMatchObject({ enabled: true, blockSystemInput: true })
+  await f.ctx.plugin(UserQuestions)
+  const adapter = new ImageAdapter()
+  vi.spyOn(adapter, 'providerInfo').mockReturnValue({ id: 'private-route', name: 'Fixture Cloud' })
+  f.ctx.llm.registerAdapter(['private-route'], adapter)
+  Object.assign(f.handle.agent.options, { provider: 'private-route', model: 'vision' })
+  native.request.mockClear()
+  return { ...f, adapter }
+}
+
+it('guides missing macOS access on demand, rechecks on retry and discloses the service on the original application decision', async () => {
+  const f = await desktopProfile()
+  let granted = false
+  const offered: string[] = []
+  f.ctx.on('user-questions/request', async ({ questions }) => {
+    const item = questions[0]!
+    offered.push(item.id)
+    if (item.id === 'cua-system-setup') {
+      expect(item.detail).toBe('Fixture Cloud')
+      if (offered.length === 2) granted = true
+      return { answers: [{ id: item.id, selected: [granted ? 'Retry' : 'Later'] }] }
+    }
+    expect(item.detail).toContain('Fixture Cloud')
+    expect(item.intent).toMatchObject({ kind: 'approval', always: 'Always allow' })
+    if (item.intent?.kind === 'approval') expect(item.intent.display?.detail?.zh).toContain('Fixture Cloud')
+    return { answers: [{ id: item.id, selected: ['Always allow'] }] }
+  })
+  native.request.mockImplementation(async (method: string) => method === 'permissionStatus'
+    ? { platform: 'darwin', accessibility: granted, screenRecording: granted, helper: { pid: 2 }, parent: { pid: 1 } }
+    : { appHandle: 'fixture', running: true, name: 'Fixture', authorization: { id: 'b'.repeat(64), name: 'Fixture' } })
+  expect(offered).toEqual([])
+  const select = () => f.execute('getApp', { selector: 'Fixture' })
+  expect((await select()).error?.info?.code).toBe('SYSTEM_PERMISSIONS_REQUIRED')
+  expect(native.request.mock.calls.map(call => call[0])).toEqual(['permissionStatus'])
+  expect((await select()).isError).toBe(false)
+  expect((await select()).isError).toBe(false)
+  expect(offered).toEqual(['cua-system-setup', 'cua-system-setup', 'cua-app-access'])
+  expect((await f.ctx.cuaAccess.applications()).allowedApps).toMatchObject([{ name: 'Fixture' }])
+})
+
+it('reconnects after the helper exits during setup and selects the app once on the verified connection', async () => {
+  const f = await desktopProfile()
+  const offered: string[] = []
+  f.ctx.on('user-questions/request', async ({ questions }) => {
+    const item = questions[0]!
+    offered.push(item.id)
+    if (item.id === 'cua-system-setup') {
+      native.instances.at(-1)!.disposed = true
+      return { answers: [{ id: item.id, selected: ['Retry'] }] }
+    }
+    expect(item.intent).toMatchObject({ kind: 'approval' })
+    return { answers: [{ id: item.id, selected: ['Allow for this session'] }] }
+  })
+  const permissions = { platform: 'darwin', accessibility: true, helper: { pid: 2 }, parent: { pid: 1 } }
+  native.request
+    .mockResolvedValueOnce({ ...permissions, screenRecording: false })
+    .mockResolvedValueOnce({ ...permissions, screenRecording: true })
+    .mockResolvedValueOnce({ appHandle: 'fixture', running: true, name: 'Fixture', authorization: { id: 'b'.repeat(64), name: 'Fixture' } })
+  expect((await f.execute('getApp', { selector: 'Fixture' })).isError).toBe(false)
+  expect(native.request.mock.calls.map(call => call[0])).toEqual(['permissionStatus', 'permissionStatus', 'getApp'])
+  const [initial, verified, selected] = native.request.mock.contexts
+  expect(verified).not.toBe(initial)
+  expect(selected).toBe(verified)
+  expect(offered).toEqual(['cua-system-setup', 'cua-app-access'])
+})
+
+it('prompts for a model switch before any native operation and checks the replacement route', async () => {
+  const f = await desktopProfile()
+  vi.spyOn(f.adapter, 'resolveModel').mockResolvedValueOnce({
+    id: 'vision', name: 'Text only', provider: 'private-route', inputModalities: ['text'],
+  })
+  f.ctx.on('user-questions/request', async ({ questions }) => {
+    expect(questions[0]?.id).toBe('cua-choose-model')
+    return { answers: [{ id: 'cua-choose-model', selected: ['Open models'] }] }
+  })
+  expect((await f.execute('listApps')).error?.info?.code).toBe('MODEL_DOES_NOT_SUPPORT_IMAGES')
+  expect(native.request).not.toHaveBeenCalled()
+  Object.assign(f.handle.agent.options, { model: 'another' })
+  native.request.mockResolvedValue([])
+  expect((await f.execute('listApps')).isError).toBe(false)
+})
+
+it('withdraws tools from live agents while keeping desktop permissions available and restores them on demand', async () => {
+  const f = await desktopProfile()
+  const currentTool = () => f.ctx.tools.get('cua', f.handle.agent)
+  expect(currentTool()).toBeDefined()
+  await f.ctx.settings.update('hua-ui-cua', { enabled: false })
+  expect(currentTool()).toBeUndefined()
+  expect(await f.ctx.cuaAccess.systemStatus()).toMatchObject({ platform: 'darwin' })
+  expect(await readFile(f.profile.patchPath, 'utf8')).toContain('enabled: false')
+  await f.ctx.settings.update('hua-ui-cua', { enabled: true })
+  expect(currentTool()).toBeDefined()
+})
 
 it('changes the active profile input policy for an existing agent before any approval or native input', async () => {
   const f = await permissionProfile()

@@ -500,7 +500,9 @@ def cycle(only=None):
         if pool:
             launch(job, pool, slot)
     known = {j["number"] for j in tasks if j["state"] not in ("done", "blocked")}
-    crowded = sum(1 for j in tasks if j.get("pr") and j["state"] != "done") >= MAX_OPEN_PRS
+    # 有 PR 等审查时也不接新任务：跨池名额暂缺时，空闲名额留给 10 分钟后的同池审查。
+    crowded = (sum(1 for j in tasks if j.get("pr") and j["state"] != "done") >= MAX_OPEN_PRS
+               or any(j.get("kind") == "review" and j["state"] == "queued" for j in tasks))
     for issue in sorted(issues.values(), key=priority):
         if not free or len(roster) < 2:
             break

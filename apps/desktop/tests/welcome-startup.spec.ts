@@ -3,11 +3,12 @@ vi.mock('../src/web-document.ts', () => ({
 }))
 /** Welcome startup uses the Host before transitioning to the workspace. */
 
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { BrowserWindowConstructorOptions } from 'electron'
 import type { DesktopLocale } from '../src/locale.ts'
 import type { AccountView } from '@deepseek-ai/dsh-deepseek-account/types'
 import type { WelcomeOperations } from '../src/welcome-api.ts'
+import type { DesktopHostProcessOptions } from '../src/host-process.ts'
 import { DESKTOP_IPC } from '../src/ipc.ts'
 
 const state = vi.hoisted(() => ({
@@ -26,6 +27,7 @@ const state = vi.hoisted(() => ({
     status: 'signed-out', attempt: null, links: { usageUrl: '', topUpUrl: '' },
   }),
   quit: vi.fn(),
+  hostOptions: vi.fn<(options: DesktopHostProcessOptions) => void>(),
   startHost: vi.fn().mockResolvedValue({ url: 'http://127.0.0.1:3080/', injections: [], authenticationCookie: 'dsh-desktop-session=fixture' }),
   stopHost: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
   loadWorkspace: vi.fn<(url: string) => Promise<void>>().mockResolvedValue(undefined),
@@ -127,6 +129,9 @@ vi.mock('../src/project-manager.ts', () => ({ DesktopProjectManager: class {
 } }))
 vi.mock('../src/host-process.ts', () => ({
   DesktopHostProcess: class {
+    constructor(_node: string, _dsh: string, _project: string, options: DesktopHostProcessOptions) {
+      state.hostOptions(options)
+    }
     start = state.startHost
     stop = state.stopHost
     fetch() {
@@ -179,6 +184,10 @@ vi.mock('../src/welcome-window.ts', () => ({
       show: vi.fn(), focus: vi.fn(), webContents: { send: vi.fn() } }
   },
 }))
+
+beforeEach(() => {
+  vi.stubGlobal('process', { ...process, platform: 'darwin', arch: 'arm64', getSystemVersion: () => '14.0' })
+})
 
 afterEach(() => {
   vi.doUnmock('../src/account-platform-channel.ts')
@@ -259,7 +268,9 @@ it.each([false, true])('starts BYOK onboarding without carrying update focus int
   state.hasApiKey = false
   state.operations = undefined
   state.accountState.mockResolvedValue({ status: 'signed-out', attempt: null, links: { usageUrl: '', topUpUrl: '' } })
-  if (updated) vi.stubGlobal('process', { ...process, platform: 'win32', argv: ['desktop', '--updated'] })
+  if (updated) vi.stubGlobal('process', {
+    ...process, platform: 'win32', arch: 'x64', getSystemVersion: () => '10.0.22631', argv: ['desktop', '--updated'],
+  })
   vi.useFakeTimers()
   vi.stubEnv('DSH_CLIENT_VERSION', '1.2.3')
   vi.stubEnv('HUA_MODEL_MODE', 'production')
@@ -299,6 +310,9 @@ it.each([false, true])('starts BYOK onboarding without carrying update focus int
   }
   await vi.waitFor(() => { expect(state.operations).toBeDefined() })
   expect(state.startHost).toHaveBeenCalledOnce()
+  expect(state.hostOptions.mock.calls[0]![0].environment).toMatchObject({
+    HUA_CUA_PLATFORM: updated ? 'win32' : 'darwin', DSH_CUA_PARENT_PID: String(process.pid),
+  })
   expect(state.loadWorkspace).toHaveBeenCalledExactlyOnceWith('dsh-app://app/')
   expect(state.showWorkspace).not.toHaveBeenCalled()
   state.loadWorkspace.mockClear()

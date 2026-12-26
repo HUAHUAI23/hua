@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type { PluginEntryId } from '@deepseek-ai/dsh-api-remotes/client'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -26,7 +27,7 @@ function actionsOf(value: Record<string, unknown>): asserts value is Record<stri
   assert(typeof value.hooks === 'object' && value.hooks !== null)
 }
 
-async function fixture(fail = false) {
+async function fixture(fail = false, namespace = 'ui-cua') {
   const ctx = new Context(), unmount = vi.fn(async () => {})
   class Remote extends Service {
     constructor() { super(ctx, 'remote') }
@@ -45,8 +46,12 @@ async function fixture(fail = false) {
     return changes
   } })
   const setBlocked = vi.fn(async (_field: string, _value: boolean) => true)
-  const getForm = vi.fn(() => ({ set: setBlocked }))
-  ctx.provide('configForms', { get: getForm } as never)
+  const getForm = vi.fn((ns: string) => ({ ns, set: setBlocked }))
+  const whileServed = (names: readonly string[], register: (served: ReadonlySet<string>) => () => void) => {
+    expect(names).toContain(namespace)
+    return register(new Set([namespace]))
+  }
+  ctx.provide('configForms', { get: getForm, whileServed } as never)
   const status = vi.fn<() => Promise<RemoteResult<CuaApplicationState>>>().mockResolvedValue({ ok: true, value })
   const systemStatus = vi.fn<() => Promise<RemoteResult<CuaSystemPermissionState>>>().mockResolvedValue({ ok: true, value: value.system })
   const applicationIcons = vi.fn<() => Promise<RemoteResult<Record<string, string>>>>()
@@ -63,6 +68,8 @@ async function fixture(fail = false) {
   ctx.provide('locale', new LocaleRuntime(ctx))
   await ctx.plugin(SlotRegistry)
   ctx.slots.register({ name: 'root', children: {
+    'settings.section': { kind: 'list', scope: 'root' },
+    'settings.section.icon': { kind: 'list', scope: 'root' },
     'plugins.bundle.activation': { kind: 'keyed', scope: 'root' },
     'plugins.bundle.config': { kind: 'keyed', scope: 'root' }, 'shell.overlay': { kind: 'list', scope: 'root' },
     'conversation.composer': { kind: 'chain', scope: 'session' },
@@ -72,6 +79,33 @@ async function fixture(fail = false) {
     requestPermission, openSettings, revoke, retryApproval, setBlocked, getForm,
   }
 }
+
+it.each([
+  [false, 'ui-cua'], [true, 'ui-cua'], [true, 'hua-ui-cua'],
+] as const)('offers settings with desktop preload %s for %s', async (desktop, namespace) => {
+  const f = await fixture(false, namespace)
+  if (desktop) vi.stubGlobal('dshDesktop', { protocolVersion: 1 })
+  try {
+    const fiber = await f.ctx.plugin({ inject: [...inject], apply: ctx => mountCuaPermissions(ctx, contribution) })
+    const sections = f.ctx.slots.entries('settings.section')
+    expect(sections.map(entry => entry.options.id)).toEqual(desktop ? ['computer-use'] : [])
+    if (desktop) {
+      const settings = sections[0]!.inject!()
+      expect(settings.hooks).toMatchObject({ cuaInputPreference: { ns: namespace } })
+      assert(typeof settings.setEnabled === 'function')
+      const setEnabled = settings.setEnabled as (enabled: boolean) => Promise<boolean>
+      await expect(setEnabled(false)).resolves.toBe(true)
+      expect(f.setBlocked).toHaveBeenCalledExactlyOnceWith('enabled', false)
+    }
+    expect(f.systemStatus).not.toHaveBeenCalled()
+    expect(f.requestPermission).not.toHaveBeenCalled()
+    await fiber.dispose()
+    expect(f.ctx.slots.entries('settings.section')).toHaveLength(0)
+  } finally {
+    vi.unstubAllGlobals()
+    await f.ctx.fiber.dispose()
+  }
+})
 
 it('reads the Windows provider from the Host inventory when the helper cannot report permissions', async () => {
   const f = await fixture()

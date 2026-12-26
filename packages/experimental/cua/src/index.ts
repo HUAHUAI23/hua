@@ -14,6 +14,7 @@ import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { z } from 'zod'
 import { NativeClient, NativeError, type NativeClientConfig, type NativeChannelFactory } from './native-client.ts'
 import { SystemInputControl } from './system-input.ts'
+import { desktopSetup } from './desktop-setup.ts'
 import { DesktopActivity, desktopParent } from './desktop-activity.ts'
 import { CuaHeldInputs } from './held-inputs.ts'
 import { withHeldInputGuidance, withSystemInputGuidance } from './guidance.ts'
@@ -139,6 +140,7 @@ function callerCancelled(error: NativeError): Error {
 interface CuaExecution extends ToolExecution {
   agent: Agent
   nativeClient: NativeClient
+  acquireClient: () => Promise<NativeClient>
   coordinates: CuaCoordinates
 }
 
@@ -250,12 +252,16 @@ export function installCua(ctx: Context, config: CuaConfig, backend: CuaBackend)
         catch (error) { ctx.logger.error(new AggregateError([error], 'dsh-cua helper cleanup failed')) }
       }
     }
-    if (preference && config.blockSystemInput === undefined && backend.capabilities.systemInput) {
-      const runtime = ctx.plugin((scope: Context, inputBlocked: boolean) => {
-        installCuaRuntime(scope, config, backend, native, access, !inputBlocked)
-      }, blocked())
+    if (preference && (preference.desktopSettings || (config.blockSystemInput === undefined && backend.capabilities.systemInput))) {
+      const mode = () => {
+        if (!preference.enabled.get()) return 'off'
+        return backend.capabilities.systemInput && !blocked() ? 'system' : 'window'
+      }
+      const runtime = ctx.plugin((scope: Context, value: ReturnType<typeof mode>) => {
+        if (value !== 'off') installCuaRuntime(scope, config, backend, native, access, value === 'system')
+      }, mode())
       yield runtime.dispose
-      yield preference.onChange(() => { void runtime.update(blocked(), true) })
+      yield preference.onChange(() => { void runtime.update(mode(), true) })
     } else {
       yield installCuaRuntime(ctx, config, backend, native, access, backend.capabilities.systemInput === true && !blocked())
     }
@@ -264,6 +270,7 @@ export function installCua(ctx: Context, config: CuaConfig, backend: CuaBackend)
 
 function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend, native: NativeClientConfig,
   access: ReturnType<typeof installCuaAccess>, systemInput: boolean): () => void | Promise<void> {
+  const setup = ctx.get('cuaInputPreference')?.desktopSettings ? desktopSetup(ctx) : undefined
   const parent = desktopParent()
   const activity = parent && new DesktopActivity(ctx, parent)
   const heldInputs = backend.heldInputState ? new CuaHeldInputs(ctx) : undefined
@@ -330,7 +337,10 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
       const agent = execution.agent
       const signal = execution.signal
       signal.throwIfAborted()
-      const client = execution.nativeClient
+      const macSelection = method === 'getApp' && backend.capabilities.platform === 'macos'
+      const preparedSetup = await setup?.(agent, signal, execution.nativeClient, macSelection ? execution.acquireClient : undefined)
+      signal.throwIfAborted()
+      const client = preparedSetup?.client ?? execution.nativeClient
       // Earlier helpers accept an explicit false only for mouseMove.
       if (method !== 'mouseMove' && !useSystemInput) delete params.useSystemInput
       else if (useSystemInput !== undefined) params.useSystemInput = useSystemInput
@@ -397,7 +407,8 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
           authorization: ApplicationAuthorizationResult.extend({ persistable: z.boolean().optional() }),
           applicationIcon: ApplicationIcon.optional(),
         }).parse(result)
-        await access.select(agent, client, prepared.appHandle, identity, signal, applicationIcon, legacyPersistable)
+        await access.select(agent, client, prepared.appHandle, identity, signal, applicationIcon, legacyPersistable,
+          preparedSetup?.provider)
         signal.throwIfAborted()
         activity?.show(agent, identity.name)
         const selected = prepared.running
@@ -447,7 +458,7 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
           execution.signal, lifetime.signal, owner.signal, ...inputOwner ? [inputOwner.controller.signal] : [],
         ])
         signal.throwIfAborted()
-        const operation = (async () => {
+        const acquireClient = async () => {
           const previous = clients.get(agent)
           if (previous?.disposed) {
             try { await previous.dispose() } catch (error) {
@@ -472,12 +483,16 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
             clients.set(agent, client)
             owner.coordinates = new CuaCoordinates()
           }
-          const nativeClient = client
+          return client
+        }
+        const operation = (async () => {
+          const nativeClient = await acquireClient()
+          signal.throwIfAborted()
           const route = heldInputs && request.method === 'toggleMouse' && request.params.direction === 'up'
             ? undefined : systemInputControl?.resolve(agent, 'useSystemInput' in request.params && request.params.useSystemInput === true)
           if (route?.prepare) owner.coordinates.parameters(request)
           const dispatch = async (signal: AbortSignal) => {
-            const scoped = { ...execution, agent, signal, nativeClient, coordinates: owner.coordinates }
+            const scoped = { ...execution, agent, signal, nativeClient, acquireClient, coordinates: owner.coordinates }
             const result = await callNative(request, scoped, route?.useSystemInput)
             signal.throwIfAborted()
             return result
@@ -506,8 +521,10 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
-    /** Applied ui-cua preference for the active native provider. */
+    /** Applied input preference for the active native provider. */
     cuaInputPreference: {
+      desktopSettings: boolean
+      enabled: Volatile<boolean>
       blocked: Volatile<boolean>
       entry: Context['fiber']['entry']
       onChange: (listener: () => void) => () => void
@@ -515,21 +532,30 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-/** Settings owned by the ui-cua profile entry. */
+/** Settings owned by the Computer Use profile entry. */
 export interface Config {
+  /** Offer in-conversation setup and require image input for desktop operations. */
+  desktopSettings: boolean
+  /** Withdraw the tools while retaining access to the permission controls. */
+  enabled: Volatile<boolean>
   /** Hide and reject explicit requests for the system mouse or keyboard. */
   blockSystemInput: Volatile<boolean>
 }
 /** Expose the switch through the standard profile configuration form. */
-export const Config = Schema.object({ blockSystemInput: Schema.boolean().default(true).volatile() })
+export const Config = Schema.object({
+  desktopSettings: Schema.boolean().default(false),
+  enabled: Schema.boolean().default(true).volatile(),
+  blockSystemInput: Schema.boolean().default(true).volatile(),
+})
 
 /**
  * Reload dependent native tool registrations when the form changes the input policy.
- * @param ctx The ui-cua entry context.
+ * @param ctx The Computer Use settings entry context.
  * @param config Validated profile settings.
  */
 export function apply(ctx: Context, config: Config): void {
   ctx.provide('cuaInputPreference', {
+    desktopSettings: config.desktopSettings, enabled: config.enabled,
     blocked: config.blockSystemInput, entry: ctx.fiber.entry,
     onChange: listener => ctx.on('loader/volatile-update', listener),
   })

@@ -4,6 +4,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { isDeepStrictEqual } from 'node:util'
 import { UserQuestionError, type AskUserQuestionAnswer } from '@deepseek-ai/dsh-user-questions'
 import { z } from 'zod'
+import { desktopDisclosure } from './desktop-locales.ts'
 import { applicationAccessDisplay, sessionApplicationAccessDisplay } from './locales.ts'
 import { NativeError, type NativeClient } from './native-client.ts'
 import type { CuaAppHandle } from './types.ts'
@@ -165,11 +166,12 @@ export class ApplicationAccess {
    * @param signal Calling tool lifetime.
    * @param icon Native application icon for the permission card; never saved as an identity.
    * @param legacyPersistable Older helpers return false to exclude saved grants for this selection.
+   * @param provider Conversation service shown in the desktop disclosure.
    * @returns Completion after consent; refusals reject before launch, AX, screenshots, or input.
    */
   async select(agent: Agent, client: NativeClient, handle: CuaAppHandle,
     identity: z.infer<typeof ApplicationAuthorizationResult>, signal: AbortSignal, icon?: string,
-    legacyPersistable?: boolean): Promise<void> {
+    legacyPersistable?: boolean, provider?: string): Promise<void> {
     const allowSavedGrants = legacyPersistable !== false
     const observation = identity
     identity = { ...identity }
@@ -208,7 +210,8 @@ export class ApplicationAccess {
         const options = [{ label: 'Allow for this session' }, { label: 'Deny' }]
         const offerAlways = allowSavedGrants && this.options.store.persistent
         if (offerAlways) options.push({ label: 'Always allow' })
-        const display = offerAlways ? applicationAccessDisplay : sessionApplicationAccessDisplay
+        const copy = offerAlways ? applicationAccessDisplay : sessionApplicationAccessDisplay
+        const display = provider === undefined ? copy : { ...copy, detail: desktopDisclosure(provider) }
         let result: AskUserQuestionAnswer
         try {
           result = await questions.ask({ agent, signal, questions: [{ id: 'cua-app-access',

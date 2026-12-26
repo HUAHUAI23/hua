@@ -9,6 +9,7 @@
     "src/client",
     "src/css-modules.d.ts",
     "src/access-types.ts",
+    "src/desktop-locales.ts",
     "src/application-types.ts",
     "src/remote-types.ts"
   ],
