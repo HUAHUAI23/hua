@@ -462,6 +462,31 @@ it('routes history shortcuts only from the focused canvas, preserving native tex
   expect(edit).toHaveBeenNthCalledWith(2, canvasId, 'redo')
 })
 
+it('keeps undo and redo in order while earlier edits await acknowledgement', async () => {
+  stubFlowViewport()
+  const canvasId = newCanvasId()
+  const actions = createStaticActions(Y.encodeStateAsUpdate(new Y.Doc()))
+  const first = Promise.withResolvers<number>()
+  const second = Promise.withResolvers<number>()
+  const edit = vi.spyOn(actions, 'edit')
+    .mockImplementationOnce(async () => ({ ok: true, value: await first.promise }))
+    .mockImplementationOnce(async () => ({ ok: true, value: await second.promise }))
+  const view = render(<Surface canvasId={canvasId} actions={actions} images={imageService()} t={translate as never} />)
+  const button = screen.getByRole('button', { name: 'newNode' })
+  await vi.waitFor(() => { expect(button.hasAttribute('disabled')).toBe(false) })
+  const surface = view.container.querySelector('[data-canvas-surface]')!
+  const undo = { key: 'z', ctrlKey: true }
+  fireEvent.keyDown(surface, undo)
+  expect(button.hasAttribute('disabled')).toBe(true)
+  expect(fireEvent.keyDown(surface, { ...undo, shiftKey: true })).toBe(false)
+  expect(fireEvent.keyDown(surface, undo)).toBe(false)
+  expect(edit).toHaveBeenCalledTimes(1)
+  await act(async () => { first.resolve(2) })
+  expect(edit).toHaveBeenCalledTimes(2)
+  await act(async () => { second.resolve(2) })
+  expect(edit.mock.calls.map(([, operation]) => operation)).toEqual(['undo', 'redo', 'undo'])
+})
+
 it('selects visible cards and sends one removal for the whole selection', async () => {
   stubFlowViewport()
   const doc = new Y.Doc()

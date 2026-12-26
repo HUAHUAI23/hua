@@ -464,6 +464,7 @@ export function Surface({
   const handleRetryRunStateSync = useCallback(() => { reconnectRuns.current() }, [])
   const handleRefreshModels = useCallback(() => { refreshModelsRef.current() }, [])
   const [videoModes, setVideoModes] = useState<ReadonlyMap<NodeId, VideoInputMode>>(() => new Map())
+  const [historyQueue, setHistoryQueue] = useState<('undo' | 'redo')[]>([])
   const [saving, setSaving] = useState(false)
   const [initial, setInitial] = useState({ x: 24, y: 80, zoom: 1 })
   const [small, setSmall] = useState(false)
@@ -505,6 +506,7 @@ export function Surface({
   const reconnect = useRef<() => void>(() => {})
   useEffect(() => {
     activeCanvasRef.current = canvasId
+    setHistoryQueue([])
     setCopied(false)
     setDraftPrompt('')
     setPendingSelection(undefined)
@@ -1994,6 +1996,19 @@ export function Surface({
   focusPane, registry.get('local_upload')?.defaultSize)
   const disabled = blocked || mediaImport.state === 'uploading'
 
+  // The mirror can show the edit before its RPC returns. Preserve shortcuts in that interval.
+  useEffect(() => {
+    const operation = historyQueue[0]
+    if (!operation) return
+    if (offline || failed) {
+      setHistoryQueue([])
+      return
+    }
+    if (disabled) return
+    setHistoryQueue(queue => queue.slice(1))
+    void edit(operation)
+  }, [disabled, edit, failed, historyQueue, offline])
+
   useEffect(() => {
     if (!activeFocusedSectionId || sectionFocusState.sectionFocusPinned || typeof window === 'undefined') return
     const onWindowKeyDown = (event: KeyboardEvent) => {
@@ -2307,9 +2322,21 @@ export function Surface({
       void edit({ op: 'paste_nodes', ...(activeFocusedSectionId ? { sectionId: activeFocusedSectionId } : {}) })
     }}
     onKeyDown={event => {
-      if (disabled || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey) return
+      if (offline || !projectedGraph || mediaImport.state === 'uploading' || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey) return
       const key = event.key.toLowerCase()
       const modifier = event.ctrlKey || event.metaKey
+      const redo = (modifier && event.shiftKey && key === 'z') || (event.ctrlKey && key === 'y')
+      if (redo || (modifier && key === 'z')) {
+        if (!ownsShortcut(event.target)) return
+        event.preventDefault()
+        event.stopPropagation()
+        focusPane()
+        const operation = redo ? 'redo' : 'undo'
+        if (saving || historyQueue.length) setHistoryQueue(queue => [...queue, operation])
+        else void edit(operation)
+        return
+      }
+      if (saving) return
       if (key === 'escape' && historyOpen && !contextMenu && !addMenu) {
         event.preventDefault()
         closeHistory()
@@ -2339,13 +2366,12 @@ export function Surface({
       }
       const remove = !modifier && (key === 'backspace' || key === 'delete')
       const selectAll = modifier && key === 'a'
-      const redo = (modifier && event.shiftKey && key === 'z') || (event.ctrlKey && key === 'y')
       const fitView = !modifier && event.shiftKey && key === 'f'
       const zoomIn = modifier && (key === '+' || key === '=')
       const zoomOut = modifier && (key === '-' || key === '_')
       const copy = modifier && !event.shiftKey && (key === 'c' || key === 'd') && selectedNodes.length > 0
       if (copy && key === 'c' && window.getSelection()?.type === 'Range') return
-      if (!fitView && !zoomIn && !zoomOut && !copy && !remove && !selectAll && !redo && !(modifier && key === 'z')) return
+      if (!fitView && !zoomIn && !zoomOut && !copy && !remove && !selectAll) return
       if (!ownsShortcut(event.target)) return
       event.preventDefault()
       event.stopPropagation()
@@ -2361,11 +2387,7 @@ export function Surface({
         return
       }
       focusPane()
-      if (selectAll) {
-        selectNodes(new Set(visibleProjectedNodes.map(node => node.id)))
-        return
-      }
-      void edit(redo ? 'redo' : 'undo')
+      selectNodes(new Set(visibleProjectedNodes.map(node => node.id)))
     }}>
     <input hidden type="file" multiple ref={mediaImport.picker} onChange={event => {
       const files = Array.from(event.currentTarget.files ?? [])
