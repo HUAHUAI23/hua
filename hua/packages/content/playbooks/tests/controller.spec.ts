@@ -290,6 +290,15 @@ it('适配全部 Remote 查询与命令，由 Host 解析作者、绑定作用�
   expect((await harness.invoke<ReturnType<Playbooks['list']>>(peer, 'list', {})).items.map(s => s.id))
     .toEqual([created.id])
 
+  const input = { title: '新作', methodId: published.id, text: '海浪', requestId: nextRequestId(), episodes: EPISODES }
+  const pasted = await harness.invoke<ScriptView>(peer, 'createFromText', { scope: null, input })
+  expect(harness.documents.read(pasted.source.documentId)).toMatchObject({ author: 'person', content: '海浪' })
+  const edit = { scriptId: pasted.id, expectedRevision: 1 }
+  await expect(harness.invoke(peer, 'update', { edit, change: { kind: 'rename', title: '港口' } }))
+    .resolves.toMatchObject({ title: '港口', revision: 2 })
+  await harness.invoke(peer, 'remove', { edit: { ...edit, expectedRevision: 2 } })
+  await expect(harness.invoke(peer, 'read', { id: pasted.id })).rejects.toMatchObject({ code: 'HUA_PLY_NOT_FOUND' })
+
   const readBack = await harness.invoke<ScriptView>(peer, 'read', { id: created.id })
   const step = stepOf(readBack)
   const quote = await harness.invoke<Quote>(peer, 'estimate', { step })

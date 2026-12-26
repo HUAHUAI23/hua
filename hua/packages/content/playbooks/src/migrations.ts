@@ -135,11 +135,14 @@ export const PLAYBOOK_MIGRATIONS: readonly ModuleMigration[] = [{
         WHERE create_request IS NOT NULL;
     `)
     if (!db.get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='document_versions'")) return
-    for (const { id, content } of db.all(`SELECT s.id, v.content FROM scripts s
-      JOIN documents d ON d.id=s.source_document_id AND d.scope_kind=s.scope_kind AND d.scope_id=s.scope_id
-      JOIN document_versions v ON v.document_id=d.id AND v.version=s.source_version
-      WHERE s.deleted_at IS NULL AND d.deleted_at IS NULL AND v.deleted_at IS NULL`)) {
-      if (typeof id === 'string' && typeof content === 'string') db.run('UPDATE scripts SET excerpt=? WHERE id=?', [excerpt(content), id])
+    // 逐件读取，避免升级时同时把整个资料库的原文载入内存。
+    for (const { id } of db.all('SELECT id FROM scripts WHERE deleted_at IS NULL')) {
+      if (typeof id !== 'string') continue
+      const row = db.get(`SELECT v.content FROM scripts s
+        JOIN documents d ON d.id=s.source_document_id AND d.scope_kind=s.scope_kind AND d.scope_id=s.scope_id
+        JOIN document_versions v ON v.document_id=d.id AND v.version=s.source_version
+        WHERE s.id=? AND d.deleted_at IS NULL AND v.deleted_at IS NULL`, [id])
+      if (typeof row?.content === 'string') db.run('UPDATE scripts SET excerpt=? WHERE id=?', [excerpt(row.content), id])
     }
   },
 }]

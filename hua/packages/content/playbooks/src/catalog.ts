@@ -57,7 +57,9 @@ function pageOf<T extends MethodSummary | ScriptSummary>(
 
 const methodRows = `SELECT id, scope_kind, scope_id, name, updated_at,
   json_array_length(definition_json, '$.stages') AS stage_count FROM script_methods s`
-const scriptRows = `SELECT s.*, m.definition_json, m.fingerprint FROM scripts s
+const scriptRows = `SELECT s.*, m.definition_json, m.fingerprint,
+  EXISTS(SELECT 1 FROM script_checkpoints c WHERE c.script_id=s.id AND c.deleted_at IS NULL) AS has_history
+  FROM scripts s
   JOIN script_methods m ON m.id=s.method_id AND m.deleted_at IS NULL`
 
 function methodSummary(row: SqliteRow): MethodSummary {
@@ -199,9 +201,8 @@ export function createPlaybookCatalogCore(
 
   // HuaDb 的读连接独立于所有写连接。只在此连接上比较 data_version，事务和派发复核另行加载。
   let preview: { version: number; work: Pick<ScriptState, 'id' | 'listItem' | 'view'> } | undefined
-  function previewScript(db: SqliteSession, id: ScriptId): Pick<ScriptState, 'listItem' | 'view'> {
+  function previewScript(db: SqliteSession, id: ScriptId, row = scriptRow(db, id)): Pick<ScriptState, 'listItem' | 'view'> {
     const version = number(db.get('PRAGMA data_version')?.data_version)
-    const row = scriptRow(db, id)
     if (preview?.version === version && preview.work.id === id) return preview.work
     const work = load(db, row, new Map())
     // 采纳调用返回后，运行可能从 applying 转为 unknown 而没有新的 SQLite 提交。
@@ -316,7 +317,7 @@ export function createPlaybookCatalogCore(
     list(scope, page) {
       authorize(scope)
       return storage(() => database.read(db => pageOf(db, scriptRows, scope, page, row =>
-        row.revision === 1 ? scriptSummary(row) : previewScript(db, brandString<ScriptId>(text(row.id))).listItem())))
+        row.has_history === 0 ? scriptSummary(row) : previewScript(db, brandString<ScriptId>(text(row.id)), row).listItem())))
     },
     read(id, focus) {
       return storage(() => database.read(db => previewScript(db, id)).view(focus))
