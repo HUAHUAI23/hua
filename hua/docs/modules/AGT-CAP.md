@@ -1,0 +1,289 @@
+# AGT-CAP · 界面与助手能力对照
+
+[任务 #813](https://github.com/HUAHUAI23/hua/issues/813) · [总体计划 §2](../00-master-plan.md#2-不可违反的设计原则) · [原子工具规则](AGT-TOOLS.md) · [完成标准](../05-definition-of-done.md)
+
+## 1. 盘点口径
+
+基线 `f9f8f59ec`。在 `hua/packages/client/*/src` 中按 `ctx.remote.服务.方法` 去重，含别名、订阅和索引调用。共 150 个方法，已有工具 58，缺工具 69，本人操作 6，纯显示状态 17。按同一用户目标判断覆盖，部分可做的按缺口登记。一个方法可以承载多个能力，一个能力也可能对应多个界面入口。挂载描述符的 `$mount`、管理流的 `$stream` 不调用业务方法，流内的 Host 调用仍登记。HTTP、底座自带工具和客户端本地事件不计入分母。
+
+- 文档可以按版本读正文，还不能枚举版本、恢复或检查上游过期。资产基本信息能改，已有图片的说明和主图、资产状态的增删改要分别补。新增图片时选主图不能替代切换已有图片。
+- [画布工具](../../packages/agent/tool-canvas/README.md)已能断线、解组和切换历史输出。流程工具目前只接受单个节点或整组，不能指定组内子集或下游终点。创建画布和切换画布仍缺，后者还涉及主会话和客户端定位。
+- 知识库、对话预设、链提示词模块、可用模型与价格、用量与余额、账号与会员状态都缺查询入口。上下文中偶尔出现的摘要不能代替用户主动查询。价格查询只读，生成审批按 #818，不增加单独报价工具。
+- 能力按 `hua/packages/agent/tool-*/src` 的定义判断，装配见 `hua/bundle/hua-base/cordis.patch.yml`。以默认通用助手为准，服务可用性、模型模态和会话权限仍需满足。只读状态快照与业务结果可由助手查询；纯显示状态只含订阅、布局、按钮提示等交互细节。
+
+## 2. Host 方法登记
+
+已有工具列出当前名称，缺工具列出目标名称与第 5 节任务号或已有 Issue。例外必须写明理由。混合接口按可交给助手的部分登记，本人步骤保留在界面。表中的任务号不是新开的 Issue。
+
+| Host 方法 | 分类 | 工具 | 覆盖依据、例外理由或待补产出 |
+| --- | --- | --- | --- |
+| `canvas.list` | 缺工具 | `list_canvases` | C1 · 返回可访问画布的 ID、标题与当前项 |
+| `canvas.create` | 缺工具 | `create_canvas` | C1 · 用标题建空画布，返回 ID |
+| `canvasLayout.ensureMainSession` | 缺工具 | `open_canvas` | C2 · 切换还需 ui-layout 定位和保留主会话，返回目标画布与会话 ID |
+| `agentPresets.select` | 缺工具 | — | #806 移除导演与通用选择，届时删行，不开放修改自身权限的工具 |
+| `canvas.snapshot` | 已有工具 | `canvas_read` | 节点与边的当前内容，向量增量由界面同步 |
+| `canvas.follow` | 纯显示状态 | — | Y.Doc 增量订阅，断线重同步 |
+| `canvas.hasNode` | 已有工具 | `canvas_read` | 按节点 ID 查是否仍存在 |
+| `canvas.saveView` | 纯显示状态 | — | 保存个人视口与布局 |
+| `canvas.edit` | 已有工具 | `canvas_add_nodes`、`canvas_update_node`、`canvas_move_nodes`、`canvas_remove_nodes`、`canvas_connect`、`canvas_disconnect`、`canvas_group`、`canvas_ungroup` | 内容与布局编辑按操作分发，复制可读后新建，见 #802 |
+| `canvas.undo` | 缺工具 | `undo_edit` | C3 · 撤回指定可撤销事务，返回序号 |
+| `canvas.redo` | 缺工具 | `redo_edit` | C3 · 重做指定事务，返回序号 |
+| `canvas.canUndoAgentCall` | 纯显示状态 | — | 卡片按钮是否可用，执行时由 Host 重新检查 |
+| `canvas.undoAgentCall` | 缺工具 | `undo_edit` | C3 · 按 callId 撤回当前会话的操作 |
+| `canvas.redoAgentCall` | 缺工具 | `redo_edit` | C3 · 按 callId 恢复 |
+| `canvasImages.models` | 缺工具 | `list_models` | M1 · 图像模型与可用性 |
+| `canvasImages.generationModels` | 缺工具 | `list_models` | M1 · 生成模型、能力与可选参数 |
+| `canvasImages.reconcileParams` | 已有工具 | `canvas_update_node` | 换模型的参数适配归入编辑，界面草稿建议无需独立工具 |
+| `canvasImages.validateParams` | 已有工具 | `canvas_add_nodes`、`canvas_update_node` | 提交时按模型校验并返回字段错误 |
+| `canvasImages.updateNode` | 已有工具 | `canvas_update_node` | 返回变更字段 |
+| `canvasImages.selectOutput` | 已有工具 | `canvas_select_output` | taskId 和 index 选版，null 跟随最新 |
+| `canvasImages.replaceUpload` | 已有工具 | `canvas_update_node` | 修改已入库媒体引用 |
+| `canvasImages.groupNodes` | 已有工具 | `canvas_group` | 返回组 ID |
+| `canvasImages.ungroupNode` | 已有工具 | `canvas_ungroup` | 保留成员 |
+| `canvasImages.changeGroupMode` | 已有工具 | `canvas_ungroup`、`canvas_group` | 拆旧组再按目标类型编组，组 ID 会变 |
+| `canvasImages.connectEdge` | 已有工具 | `canvas_connect` | 返回边 ID |
+| `canvasImages.disconnectEdge` | 已有工具 | `canvas_disconnect` | 同步清理输入槽 |
+| `canvasImages.changeVideoInput` | 已有工具 | `canvas_update_node` | 通过 mediaSlots 同步素材用途与边 |
+| `canvasImages.run` | 已有工具 | `generate_image` | 返回生成任务 ID |
+| `canvasImages.runNode` | 已有工具 | `generate_image`、`generate_video`、`flow_run` | 单节点运行 |
+| `canvasImages.runGroup` | 缺工具 | `run_flow` | C4 · flow_run 可跑整组，缺 memberIds 子集 |
+| `canvasImages.runDownstream` | 缺工具 | `run_downstream` | C4 · 支持起点和可选终点 until，返回运行 ID |
+| `canvasImages.read` | 缺工具 | `get_task` | #816 人工发起的图片任务，task_status 仅查本会话发起的任务 |
+| `canvasImages.nodeHistory` | 缺工具 | `list_node_attempts` | T1 · 成功版本可读，缺人工失败尝试、时间和提示词 |
+| `canvasImages.nodeRunStates` | 缺工具 | `list_tasks` | T1 · 按画布列节点运行状态，含活动任务 ID |
+| `canvasImages.followRuns` | 纯显示状态 | — | 节点状态增量推送 |
+| `canvasImages.retryDownload` | 缺工具 | `retry_download` | T2 · 恢复已有产物下载，返回原运行状态 |
+| `canvasImages.retrySave` | 缺工具 | `retry_save` | T2 · 重试写回，返回原运行状态 |
+| `canvasImages.cancelRun` | 缺工具 | `cancel_task` | #816 按流程运行 ID 停止，task_cancel 只认生成任务 |
+| `cardTasks.get` | 已有工具 | `task_status` | 当前会话生成任务和结果 ID |
+| `cardTasks.watch` | 纯显示状态 | — | 任务卡实时进度 |
+| `cardTasks.cancel` | 已有工具 | `task_cancel` | 取消生成，返回最新状态 |
+| `cardTasks.retry` | 缺工具 | `retry_task` | T3 · 返回重试回执 |
+| `cardTasks.getAsset` | 已有工具 | `asset_read` | 用资产引用读卡片内容 |
+| `cardTasks.getDocument` | 已有工具 | `doc_read` | 按 ID 读正文 |
+| `cardTasks.getFlowRun` | 已有工具 | `flow_status` | 流程及逐节点状态 |
+| `cardTasks.watchFlowRun` | 纯显示状态 | — | 流程卡实时进度 |
+| `cardTasks.cancelFlowRun` | 缺工具 | `cancel_task` | #816 停止流程 |
+| `taskQueue.list` | 缺工具 | `list_tasks` | T1 · 当前可访问范围的分页队列与任务 ID |
+| `taskQueue.watch` | 纯显示状态 | — | 底栏增量更新 |
+| `taskQueue.retry` | 缺工具 | `retry_task` | T3 · 按失败原因重试，返回任务 ID |
+| `taskQueue.cancel` | 缺工具 | `cancel_task` | #816 队列含人工任务，现有 task_cancel 限会话发起 |
+| `documents.list` | 已有工具 | `doc_list` | 摘要和版本 |
+| `documents.read` | 已有工具 | `doc_read` | 可传 version 读历史正文 |
+| `documents.create` | 已有工具 | `doc_create` | 返回文档 ID 与第 1 版 |
+| `documents.save` | 已有工具 | `doc_save` | 按 expectedVersion 追加 |
+| `documents.history` | 缺工具 | `list_doc_versions` | D1 · 版本、时间、作者和上游依据 |
+| `documents.restoreVersion` | 缺工具 | `restore_doc_version` | D1 · 校验当前版本，返回恢复后的新版本 |
+| `documents.staleness` | 缺工具 | `check_doc_sources` | D1 · 上游已变更的文档和版本差异 |
+| `storyAssets.list` | 已有工具 | `asset_list` | 分类筛选，返回引用 |
+| `storyAssets.get` | 已有工具 | `asset_read` | 资产、状态与图片详情 |
+| `storyAssets.upsert` | 已有工具 | `asset_upsert` | 可新建与修改基本字段，#817 拆分 |
+| `storyAssets.reservedRefs` | 缺工具 | `list_reserved_refs` | A1 · 已占用与保留的引用名 |
+| `storyAssets.delete` | 缺工具 | `delete_asset` | #817 先说明引用影响，返回删除结果 |
+| `storyAssets.deleteVariant` | 缺工具 | `delete_variant` | A2 · 状态删除结果与受影响引用 |
+| `storyAssets.addImage` | 已有工具 | `asset_attach_image` | 已导入图片挂到状态，可在添加时设主图 |
+| `storyAssets.updateImage` | 缺工具 | `update_asset_image`、`select_asset_image` | A3 改说明，#817 切换已有主图，返回图片引用 |
+| `storyAssets.removeImage` | 缺工具 | `remove_asset_image` | #817 解除关联，返回剩余主图 |
+| `storyAssets.watch` | 纯显示状态 | — | 资产目录变动通知 |
+| `assetActions.saveVariant` | 缺工具 | `create_variant`、`update_variant` | A2 · 独立新增状态、改状态标题，返回状态引用 |
+| `assetActions.openImageNode` | 缺工具 | `prepare_asset_node` | A3 · 取或建预填节点，返回节点 ID，不触发 #817 的付费生成 |
+| `knowledge.listCollections` | 缺工具 | `list_collections` | K1 · 返回库 ID 与名称 |
+| `knowledge.createCollection` | 缺工具 | `create_collection` | K1 · 返回新库 ID |
+| `knowledge.importEntry` | 缺工具 | `import_knowledge` | K2 · 返回所属库和条目 ID |
+| `freeChat.getBinding` | 缺工具 | `read_chat_binding` | K3 · 会话当前知识库与预设 |
+| `freeChat.setCollection` | 缺工具 | `select_collection` | K3 · 选择或清除会话知识库，返回绑定 |
+| `freeChat.setPreset` | 缺工具 | `select_preset` | K3 · 选择或清除对话预设，返回绑定 |
+| `promptPresets.list` | 缺工具 | `list_presets` | P1 · 对话预设目录与内容 |
+| `promptPresets.create` | 缺工具 | `create_preset` | P1 · 新预设 ID |
+| `promptPresets.update` | 缺工具 | `update_preset` | P2 · 更新后的预设 |
+| `promptPresets.delete` | 缺工具 | `delete_preset` | P2 · 删除结果 |
+| `promptPacks.list` | 缺工具 | `list_prompt_modules` | P3 · 按链和语言读取模块、默认值与修订 |
+| `promptPacks.save` | 缺工具 | `save_prompt_module` | P3 · 按预期修订保存覆盖，返回新修订 |
+| `promptPacks.reset` | 缺工具 | `reset_prompt_module` | P3 · 恢复默认值，返回修订 |
+| `promptPacks.watch` | 纯显示状态 | — | 编辑器变更订阅 |
+| `chains.estimate` | 已有工具 | `chain_run` | 运行前的内部估算，#818 调整审批 |
+| `chains.run` | 已有工具 | `chain_run` | 发起链，返回运行 ID |
+| `chains.apply` | 已有工具 | `chain_apply` | 把候选写回画布等目标 |
+| `chains.outcome` | 已有工具 | `chain_read` | 读运行结果与诊断 |
+| `chains.cancel` | 已有工具 | `chain_cancel` | 取消并保留用量 |
+| `chains.watch` | 纯显示状态 | — | 链进度与结束通知 |
+| `playbooks.list` | 已有工具 | `playbook_read` | 作品列表 |
+| `playbooks.read` | 已有工具 | `playbook_read` | 焦点、阶段与检查点 |
+| `playbooks.listMethods` | 已有工具 | `playbook_read` | 方法列表 |
+| `playbooks.method` | 已有工具 | `playbook_read` | 方法步骤 |
+| `playbooks.publish` | 已有工具 | `playbook_publish` | 发布不可变方法 |
+| `playbooks.create` | 已有工具 | `playbook_create` | 创建作品 |
+| `playbooks.estimate` | 已有工具 | `playbook_run` | 写作前内部估算，#818 |
+| `playbooks.run` | 已有工具 | `playbook_run` | 启动单步写作 |
+| `playbooks.cancel` | 已有工具 | `playbook_cancel` | 请求取消 |
+| `playbooks.reconcile` | 已有工具 | `playbook_reconcile` | 回执核对 |
+| `playbooks.decide` | 已有工具 | `playbook_decide` | 采纳或拒绝 |
+| `playbooks.amend` | 已有工具 | `playbook_amend` | 确认手改稿 |
+| `playbooks.handoff` | 已有工具 | `playbook_handoff` | 确切采纳版本 |
+| `playbooks.watch` | 纯显示状态 | — | 工作台状态推送 |
+| `reference.list` | 已有工具 | `reference_read` | 不传 ID 列绑定 |
+| `reference.attach` | 已有工具 | `reference_attach` | 返回绑定与时长 |
+| `reference.read` | 已有工具 | `reference_read` | 当前分镜或指定候选 |
+| `reference.readEditor` | 已有工具 | `reference_read` | 分页读取分镜字段，编辑态由界面维护 |
+| `reference.previewSave` | 已有工具 | `reference_save` | 保存前的差异预览，版本检查归入保存 |
+| `reference.save` | 已有工具 | `reference_save` | 分镜编辑结果 |
+| `reference.sample` | 已有工具 | `reference_sample` | 返回帧时间和采样 ID |
+| `reference.estimate` | 已有工具 | `reference_analyze` | 模型调用前内部估算，#818 |
+| `reference.analyze` | 已有工具 | `reference_analyze` | 返回分析运行 ID |
+| `reference.cancel` | 已有工具 | `reference_cancel` | 请求停止分析 |
+| `reference.watch` | 纯显示状态 | — | 目录和进度变动通知 |
+| `compose.plan` | 缺工具 | `read_cut` | C5 · 可独立查看当前镜头选版清单或逐镜诊断 |
+| `compose.validate` | 缺工具 | `check_cut` | C5 · 不提交任务即返回时长、空间估算或错误行 |
+| `compose.create` | 已有工具 | `compose_final_cut` | 提交固定选版清单，返回任务 ID |
+| `compose.cancel` | 缺工具 | `cancel_task` | #816 工具 compose_cancel 限当前会话发起，面板按项目操作 |
+| `compose.watch` | 纯显示状态 | — | 项目合成状态推送，项目任务发现见 T1 |
+| `compose.save` | 缺工具 | `export_movie` | C6 · 复制合成结果到允许目录，返回相对路径，系统文件选择仍由本人完成 |
+| `generation.models` | 缺工具 | `list_models` | M1 · 生成设置中的可用模型 |
+| `connections.list` | 缺工具 | `list_connections` | M2 · 脱敏连接、模型、健康状态 |
+| `connections.vendors` | 缺工具 | `list_vendors` | M2 · 厂商及支持能力 |
+| `connections.upsert` | 缺工具 | `create_connection`、`update_connection` | M3 · 非密钥配置分开建改，填密钥及跨源重新授权仅本人 |
+| `connections.removeConnection` | 缺工具 | `remove_connection` | M3 · 按 ID 移除，连带清理密钥由 Host 处理 |
+| `connections.test` | 缺工具 | `test_connection` | M2 · 只返回连通性与安全错误码 |
+| `connections.sourceFor` | 缺工具 | `read_model_source` | M4 · 能力当前来源 |
+| `connections.setSourceFor` | 缺工具 | `select_model_source` | M4 · 切换云端或自带密钥来源，不授予花费权限 |
+| `connections.listChatModelPrices` | 缺工具 | `list_model_prices` | M5 · 对话模型价目 |
+| `connections.getModelPrice` | 缺工具 | `read_model_price` | M5 · 返回指定厂商与模型的价格、单位、币种 |
+| `connections.saveModelPrice` | 缺工具 | `save_model_price` | M6 · 写入本地单价，返回记录 |
+| `connections.removeModelPrice` | 缺工具 | `remove_model_price` | M6 · 删除本地单价，返回生效来源 |
+| `connections.followHealth` | 纯显示状态 | — | 连接健康变更流，当前值见 M2 |
+| `huaUsage.breakdown` | 缺工具 | `read_usage` | U1 · 按时间和模型汇总用量与费用 |
+| `huaAccount.state` | 缺工具 | `read_account` | U2 · 登录和离线状态，仅返回必要的脱敏身份 |
+| `huaAccount.watch` | 纯显示状态 | — | 账号状态订阅 |
+| `huaAccount.startSignIn` | 本人操作 | — | 本人发起浏览器登录 |
+| `huaAccount.cancelSignIn` | 本人操作 | — | 取消本人的登录流程 |
+| `huaAccount.retry` | 本人操作 | — | 使用保存的凭据恢复登录 |
+| `huaAccount.signOut` | 本人操作 | — | 退出登录并撤销本地凭据 |
+| `huaEntitlements.state` | 缺工具 | `read_membership`、`read_balance` | U2 · 分开查会员期限与可用余额，含缓存时间和过期标记 |
+| `huaEntitlements.refresh` | 缺工具 | `read_membership`、`read_balance` | U2 · 查询时可要求最新值，失败须标明过期 |
+| `huaEntitlements.offers` | 缺工具 | `list_plans` | U3 · 会员方案和公开价格 |
+| `huaEntitlements.transactions` | 缺工具 | `list_transactions` | U1 · 分页账变明细 |
+| `huaEntitlements.orders` | 缺工具 | `list_orders` | U3 · 订单状态与金额，隐藏支付链接 |
+| `huaEntitlements.order` | 本人操作 | — | 本人创建付款订单 |
+| `huaEntitlements.checkout` | 本人操作 | — | 本人进入付款 |
+| `huaEntitlements.watch` | 纯显示状态 | — | 会员与余额刷新通知 |
+| `huaEntitlements.watchOrders` | 纯显示状态 | — | 订单变化通知 |
+
+## 3. 旧工具 → 新工具
+
+按 [AGT-TOOLS §1](AGT-TOOLS.md#1-规则) 逐个判断。基线 52 个定义，28 个原子动作可保留，10 个混合动作需拆，1 个有重叠，6 个单一动作与通用任务重复，7 个属于内部步骤。目标名为建议的模型入口，同名只提供一次。单纯调整命名随所属模块迁移，旧名仅供历史卡片解析。新增工具在此登记领域、动作名和产出。
+
+| 旧工具 | 领域 | 原子性 | 目标工具 | 产出与处理 |
+| --- | --- | --- | --- | --- |
+| `canvas_read` | 画布 | 是 | `read_canvas` | 画布摘要或详情，深度是同一读取的投影 |
+| `canvas_add_nodes` | 画布 | 是 | `create_nodes` | 同一事务批量建节点，返回节点 ID |
+| `canvas_update_node` | 画布 | 是 | `update_node` | 内容变更字段，按节点类型校验 |
+| `canvas_move_nodes` | 画布 | 否 | `move_nodes`、`resize_nodes`、`detach_nodes` | 位移、改尺寸和移出组可独立请求，各返回节点 ID |
+| `canvas_remove_nodes` | 画布 | 是 | `delete_nodes` | 删除的节点 ID |
+| `canvas_connect` | 画布 | 是 | `connect_nodes` | 新边 ID |
+| `canvas_disconnect` | 画布 | 是 | `disconnect_nodes` | 断开的边 ID |
+| `canvas_group` | 画布 | 是 | `group_nodes` | 同级成员组成的新组 ID |
+| `canvas_ungroup` | 画布 | 是 | `ungroup_nodes` | 已解散组 ID |
+| `canvas_select_output` | 画布 | 是 | `select_output` | 选版后的节点 ID，含恢复跟随最新 |
+| `canvas_import_media` | 文件 | 是 | `import_media` | 上传节点和媒体 ID（#803） |
+| `canvas_export_media` | 文件 | 是 | `export_media` | 工作区副本与清单（#803） |
+| `media_view` | 看与审 | 否 | `view_image`、`watch_video` | 图片像素或视频观察，帧时间采样进服务 |
+| `asset_list` | 资产 | 是 | `list_assets` | 资产引用列表 |
+| `asset_read` | 资产 | 是 | `read_asset` | 资产及指定状态或图片详情 |
+| `asset_upsert` | 资产 | 否 | `create_asset`、`update_asset` | 新引用或修改后的引用，禁止以同名猜建改（#817） |
+| `asset_attach_image` | 资产 | 是 | `attach_asset_image` | 关联后的图片引用，独立选主图见 #817 |
+| `doc_list` | 文档 | 是 | `list_docs` | 文档摘要列表 |
+| `doc_read` | 文档 | 是 | `read_doc` | 指定版本的正文和依据 |
+| `doc_create` | 文档 | 是 | `create_doc` | 文档 ID 和首版 |
+| `doc_save` | 文档 | 是 | `save_doc` | 追加版本号 |
+| `generate_image` | 生成 | 是 | `generate_image` | 图片任务 ID |
+| `generate_video` | 生成 | 是 | `generate_video` | 视频任务 ID |
+| `flow_run` | 流程 | 有重叠 | `run_flow` | 保留一组节点的一次运行 ID，单节点交给对应生成工具 |
+| `task_status` | 任务 | 是 | `get_task` | 统一进度、费用、结果 ID、失败原因（#816） |
+| `task_cancel` | 任务 | 是 | `cancel_task` | 取消结果与已发生费用（#816） |
+| `flow_status` | 任务 | 重复 | `get_task` | 流程及逐节点进度 |
+| `compose_final_cut` | 成片 | 是 | `compose_movie` | 成片任务 ID，选版检查内置 |
+| `compose_status` | 任务 | 重复 | `get_task` | 合成进度与媒体 ID |
+| `compose_cancel` | 任务 | 重复 | `cancel_task` | 合成取消结果 |
+| `chain_list` | 写作链 | 内部 | — | 目录不再是运行前提，按领域加载可用定义 |
+| `chain_compile` | 写作链 | 内部 | `compile_shots` | 编译预览并入落画布，返回节点与镜号 |
+| `chain_run` | 写作链 | 否 | `write_script`、`revise_script`、`set_style`、`extract_assets`、`write_storyboard`、`revise_storyboard`、`compile_shots`、`watch_video`、`review_shots` | 分别产出剧本版本、风格档案、资产引用、分镜版本、节点、看片观察或审阅报告（#815） |
+| `chain_read` | 写作链 | 否 | `get_task`、`read_doc`、`read_asset` | 进度归任务，正文与资产按结果 ID 读，报告随原动作返回并支持续读 |
+| `chain_apply` | 写作链 | 内部 | — | 版本核对和应用归各写入服务，用户挑选由卡片回传 |
+| `chain_cancel` | 任务 | 重复 | `cancel_task` | 链取消结果 |
+| `playbook_read` | 工作台 | 否 | `list_methods`、`read_method`、`list_works`、`read_work`、`list_checkpoints` | 方法目录、方法步骤、作品目录、作品状态、检查点历史 |
+| `playbook_publish` | 工作台 | 是 | `publish_method` | 方法 ID 和阶段摘要 |
+| `playbook_create` | 工作台 | 是 | `create_work` | 新作品 ID |
+| `playbook_handoff` | 工作台 | 是 | `read_handoff` | 采纳版本与阻塞路径 |
+| `playbook_run` | 工作台 | 否 | `write_script`、`revise_script` | 按当前作品阶段写或改，返回作品的新版本与阶段 |
+| `playbook_cancel` | 任务 | 重复 | `cancel_task` | 工作台取消结果 |
+| `playbook_reconcile` | 工作台 | 内部 | `get_task` | 服务核对回执，返回确定状态或未知，禁止自动重派 |
+| `playbook_decide` | 工作台 | 否 | `accept_draft`、`reject_draft` | 作者明确指示后分别返回检查点或拒绝结果 |
+| `playbook_amend` | 工作台 | 是 | `confirm_revision` | 将手改版本确认为检查点 |
+| `reference_attach` | 参考片 | 内部 | `analyze_reference` | 绑定由拆解服务处理 |
+| `reference_sample` | 参考片 | 内部 | `analyze_reference` | 采样由拆解服务处理 |
+| `reference_analyze` | 参考片 | 是 | `analyze_reference` | 直接从附件或节点取得拆解 ID 与分镜 |
+| `reference_read` | 参考片 | 否 | `read_reference` | 读取拆解和镜头，绑定目录由服务定位 |
+| `reference_save` | 参考片 | 否 | `edit_reference`、`set_reference_scope` | 修改拆解返回版本，设定复刻范围返回选择 |
+| `reference_cancel` | 任务 | 重复 | `cancel_task` | 参考片取消结果 |
+| `reference_detach` | 参考片 | 内部 | — | 解除底层绑定随引用生命周期处理（#809） |
+
+另有 #817 的 `generate_asset_images`，从资产引用直接生成，返回逐项任务、节点与关联图片引用，部分失败只重试失败项。运行前估价、绑定、采样、回执核对、编译预览及候选写入由服务负责。助手可以独立查看已有剪辑清单和检查草稿，提交合成时服务自行完成检查。跨步骤使用稳定 ID，沿用现有会话和项目范围。授权范围以外的任务不可借队列发现或取消。
+
+## 4. 工具清单开销与加载
+
+估算只计模型请求中的名称、说明和输入 JSON Schema，排除工具结果、底座通用工具及历史卡片。按短说明和约 3–6 个参数的紧凑定义取每项 250 token 做规划，区间 150–400，含嵌套节点、剪辑清单的定义可能更大。以下是统一口径的预算，不是分词实测。第 2、3 节目标名去重，再加生成资产图共 114 个。第 5 节按净新增动作估算，#816 的通用任务、#817 的资产动作以及替换旧入口不重复计入。
+
+| 方案 | 估算 | 取舍 |
+| --- | --- | --- |
+| 全量常驻 | 基线 52 × 250 ≈ 13,000，目标 114 × 250 ≈ 28,500（17,100–45,600） | 跨域直接调用，前缀长，相近工具多 |
+| 按领域自动加载 | 例常驻 6 项加当前领域 12 项约 4,500，跨域再加 10 项约 7,000 | 用用户意图、当前画布、附件与上轮产出选域，误判需补载 |
+| 逐工具检索 | 例常驻 6 项加检索命中 4 项约 2,500，另计检索开销 | 节省最多，易漏后续动作，要求模型先查目录会违反原子工具规则 |
+
+建议先比较全量与自动按域。常驻画布目录、打开、读取、任务列表、进度与取消。对“抽角色并画定妆照”同时加载写作、资产与生成，低置信度时扩大领域。固定域内顺序，同一轮只追加，切换时复用稳定前缀。按需加载不能扩大权限。记录每轮实际可见工具以便 Session 重放，并用同一模型的分词器统计序列化请求增量。对抽资产、换第三镜画面、断线、恢复旧版和查余额逐条回放，比较首选正确数 / 总数、漏载率、调用轮次与缓存命中，首选正确率不得下降。
+
+## 5. 建议拆分
+
+每项为独立交付，含工具、同服务对照测试、旧卡片兼容和清单更新。新增 token 是估算，横线代表替换或测量。先由 #806 统一助手。#802 画布编辑、#803 文件互通、#807 电脑操作、#809 参考片、#815 链拆分、#816 进度与取消、#817 资产生成与管理、#818 生成权限沿用原任务。提示词包新增功能由 #844、#845 同步登记。下表只列其余工作。
+
+| 编号 | 人日 | 新增 token | 动作与验收重点 |
+| --- | --- | --- | --- |
+| C1 | 0.5 | 约 500 | 画布目录与创建，隔离无权访问的画布 |
+| C2 | 1 | 约 250 | 切换画布并交接主会话，验证旧会话不被重绑，定位失败可恢复 |
+| C3 | 1 | 约 500 | 按来源撤销与重做，验证不同作者交错编辑，禁止冒充客户端或跨来源弹栈 |
+| C4 | 1 | 约 250 | 补流程组成员筛选和下游运行，验证终点、环路与一次审批 |
+| C5 | 0.5 | 约 500 | 读取剪辑清单与独立预检，验证错误镜号、时长和空间 |
+| C6 | 0.5 | 约 250 | 成片按任务导出，复用 #803 文件范围与不覆盖规则 |
+| T1 | 1 | 约 500 | 按项目或画布发现任务和节点尝试，验证手动失败记录、分页和权限 |
+| T2 | 0.5 | 约 500 | 分别恢复下载与写回，验证不重复生成、不重复扣费 |
+| T3 | 0.5 | 约 250 | 队列与卡片共用重试，未知状态拒绝，确需新生成时沿用 #818 |
+| D1 | 1 | 约 750 | 历史、恢复与依据变化，验证并发冲突和原版本保留 |
+| A1 | 0.5 | 约 250 | 查保留引用，验证已删引用与作用域隔离 |
+| A2 | 1 | 约 750 | 状态增删改，验证重复键、默认状态和引用保护 |
+| A3 | 1 | 约 500 | 图片说明与预填节点，验证主图不变、复用已有节点且不收费 |
+| K1 | 0.5 | 约 500 | 列库、建库，验证重名和空库 |
+| K2 | 0.5 | 约 250 | 导入知识，验证内容限制与来源权限 |
+| K3 | 0.5 | 约 750 | 读绑定及分别选择库、预设，验证清除和跨会话隔离 |
+| P1 | 0.5 | 约 500 | 预设列表与创建，验证同名处理 |
+| P2 | 0.5 | 约 500 | 预设编辑与删除，验证使用中引用 |
+| P3 | 1 | 约 750 | 链提示词模块读取、保存与重置，验证修订冲突与语言隔离 |
+| M1 | 0.5 | 约 250 | 统一模型目录，验证图像、视频、对话可用性与参数 |
+| M2 | 1 | 约 750 | 连接与厂商发现、连通性测试，验证结果不含凭据和上游正文 |
+| M3 | 1 | 约 750 | 非密钥连接增删改，验证云连接只读与换源必须重新授权 |
+| M4 | 0.5 | 约 500 | 模型来源查询与切换，验证不会绕过生成审批 |
+| M5 | 0.5 | 约 500 | 价目和单价读取，验证缺价、币种与单位 |
+| M6 | 0.5 | 约 500 | 本地单价保存和移除，验证不影响云端计费 |
+| U1 | 1 | 约 500 | 用量与账变，验证时间范围、分页与金额单位 |
+| U2 | 1 | 约 750 | 账号、会员与余额，验证离线、未登录、缓存过期与脱敏 |
+| U3 | 0.5 | 约 500 | 方案与订单列表，验证只读和隐藏支付信息 |
+| W1 | 1 | — | 拆工作台目录与详情读取，验证分页与历史续读 |
+| W2 | 1 | — | 阶段接入 #815 写改工具，核对内置，验证冲突不覆盖 |
+| W3 | 0.5 | — | 分开采纳与拒绝，验证作者指令和重复决定 |
+| V1 | 0.5 | — | 图片查看独立，视频共用 #815，验证帧顺序与无视觉能力提示 |
+| L1 | 0.5 | — | 在 #802 已有基础上分离位移、尺寸与移出组，保留同动作批量 |
+| L2 | 1 | — | 比较领域加载与全量加载，记录首选命中率、增量 token 和切换次数 |
+
+## 6. 增量检查
+
+在仓库根目录加载本槽位的工程师环境后运行 `pnpm exec tsx hua/scripts/verify-agent-capabilities.ts`。PR 的 Hua verification scripts 步骤自动运行。界面首次引用一个 Host 方法时，同一 PR 在第 2 节写入现有工具或具体例外理由。补齐缺口时改为已有工具，移除入口时删行。缺工具按方法名与基线取子集，不能用消掉一个缺口换取另一个。工具名变更要同步两张表。
+
+检查按方法去重，不能判断同一方法新增的参数分支、权限范围、例外理由或产出是否等价。审查时核对同服务行为测试，尤其注意 `canvas.edit` 等复合入口和服务内部步骤。
