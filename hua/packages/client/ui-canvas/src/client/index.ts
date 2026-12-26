@@ -514,6 +514,11 @@ const en = {
   missingModel: 'Select a model to run.', noVideoModel: 'No video model available.',
   referenceVideoRequiresHttps: 'Seedance requires a public HTTPS URL for reference videos. Remove the video or use an image instead.',
   invalidParams: 'Check model parameters before running.',
+  sourceOwn: 'My connections', sourceCloud: 'Cloud AI', switchSource: 'Change source', accountSettings: 'Account settings',
+  sendsMedia: 'Sends the prompt and selected references.', fetchingPrice: 'Getting estimate…',
+  estimatedCost: 'Est. {amount} credits', priceFailed: 'Could not get an estimate.', retryPrice: 'Retry estimate',
+  priceMissing: 'No price for this model or configuration. Select another one.',
+  sourceFailed: 'Could not load the model source. Check your settings.',
   noConnection: 'No available model connection. Configure a connection in settings.',
   unknownRetryWarning: 'Previous run outcome is unconfirmed and may still be billed. Confirm before running again to avoid duplicate charges.',
   confirmUnknownRetry: 'Confirm retry risk',
@@ -766,6 +771,11 @@ const zh: Record<keyof typeof en, string> = {
   missingModel: '请先选择模型。', noVideoModel: '暂无可用的视频模型。',
   referenceVideoRequiresHttps: 'Seedance 参考视频仅支持公网 HTTPS 地址，请移除参考视频或改用图片',
   invalidParams: '请先补全或修正模型参数。',
+  sourceOwn: '我的连接', sourceCloud: '云端 AI', switchSource: '切换来源', accountSettings: '账号设置',
+  sendsMedia: '将发送提示词和所选参考素材', fetchingPrice: '正在估价…',
+  estimatedCost: '预计 {amount} 额度', priceFailed: '暂时无法获取报价', retryPrice: '重新估价',
+  priceMissing: '该模型或规格暂无价格，请更换后重试',
+  sourceFailed: '无法读取模型来源，请检查设置',
   noConnection: '暂无可用模型连接，请先在设置中配置连接。',
   unknownRetryWarning: '上次运行结果未确认，可能已产生费用。再次运行存在重复收费风险，请先确认后再重试。',
   confirmUnknownRetry: '确认重试风险',
@@ -1256,6 +1266,6 @@ function register(ctx: Context) {
   ctx.slots.inject('hua.canvas.surface', () => ctx.slots.register({
     name: 'hua.canvas.surface', locale: 'huaFlow',
     children: { 'hua.canvas.stage': { kind: 'single', scope: 'root' } },
-    inject: () => ({ actions, images, registry, generation, documents }),
+    inject: () => ({ actions, images, registry, generation, documents, billing: ctx.get('huaModelBilling') }),
   }, Surface))
 }

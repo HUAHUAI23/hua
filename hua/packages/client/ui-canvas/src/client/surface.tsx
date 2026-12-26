@@ -1,5 +1,6 @@
 import { assetNames, type AssetView } from '@hua/story-assets/types'
 import { AssetNamesContext } from './asset-names.ts'
+import type { ModelBilling } from '@hua/ui-settings-models/client'
 import { SelectionRun } from './selection-run.tsx'
 import { IconPlusOutlineRegular, IconRightUpOutlineRegular, IconTrashOutlineRegular, IconSpeakerOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Images } from './preview-host.ts'
@@ -169,6 +170,7 @@ type Props = Pick<PropsRuntime<'hua.canvas.surface'>, 'canvasId' | 'focus' | 'se
   actions: Actions
   images: Images
   registry?: NodeUiRegistry
+  billing?: ModelBilling | undefined
   generation?: CanvasGenerationBridge
   documents?: CanvasDocumentBridge
   models?: readonly GenerationModelOption[]
@@ -384,6 +386,7 @@ export function Surface({
   actions,
   registry: providedRegistry,
   generation,
+  billing,
   documents,
   models,
   flows,
@@ -635,6 +638,12 @@ export function Surface({
     }
     refreshModelsRef.current = loadModels
     const unsubscribe = actions.onReset(loadModels)
+    let sources = billing?.get().sources
+    const stopBilling = billing?.subscribe(() => {
+      const next = billing.get().sources
+      if (next.image !== sources?.image || next.video !== sources?.video) loadModels()
+      sources = next
+    })
     const onFocus = () => { loadModels() }
     if (typeof window !== 'undefined') {
       window.addEventListener('focus', onFocus)
@@ -643,12 +652,13 @@ export function Surface({
     return () => {
       disposed = true
       refreshModelsRef.current = () => {}
+      stopBilling?.()
       unsubscribe()
       if (typeof window !== 'undefined') {
         window.removeEventListener('focus', onFocus)
       }
     }
-  }, [actions, generation, models])
+  }, [actions, billing, generation, models])
 
   useEffect(() => {
     if (!generation) {
@@ -1915,6 +1925,15 @@ export function Surface({
     }
   }, [canvasId, generation])
   const names = vocabulary?.id === canvasId ? vocabulary.names : undefined
+  const quoteNode = useMemo(() => {
+    const quote = generation?.quoteNode?.bind(generation)
+    if (!quote) return undefined
+    return async (id: NodeId, signal: AbortSignal) => {
+      await pendingEdits.flush(id)
+      signal.throwIfAborted()
+      return quote(canvasId, id, signal)
+    }
+  }, [canvasId, generation, pendingEdits])
   const loadAssets = useMemo(() => generation?.listAssetImages?.bind(generation, canvasId), [canvasId, generation])
   const setMediaUploading = useMemo(() => runtimeStore.setMediaUploading.bind(runtimeStore), [runtimeStore])
   const selectedOutputs = selectedNode && 'mediaView' in selectedNode.data
@@ -2725,6 +2744,8 @@ export function Surface({
         onRetryRunStateSync={generation?.nodeRunStates ? handleRetryRunStateSync : undefined}
         onRefreshModels={generation && !models ? handleRefreshModels : undefined}
         reconcileParams={bridgeReconcileParams}
+        billing={billing}
+        quoteNode={quoteNode}
         validateParams={bridgeValidateParams}
         flows={effectiveFlows}
         onChangeNode={resolvedOnChangeNode ? handleComposerNodeChange : undefined}

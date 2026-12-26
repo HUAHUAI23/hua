@@ -414,6 +414,57 @@ describe('GenerationComposer & video run/cancel', () => {
     expect(screen.queryByTestId('video-card-run-button')).toBeNull()
   }
 
+  it('discards stale prices, retries failure and runs the current cloud estimate with one click', async () => {
+    const model = { ...seedreamImageModel, source: 'cloud' as const }
+    const node = makeImageNode({ model: model.key, prompt: 'Kite' })
+    if (node.data.nodeType !== 'image_generation') throw new Error('Expected image fixture')
+    const changed = { ...node, data: { ...node.data, params: { size: '2816x1584' } } }
+    const run = vi.fn(() => ({ id: 'generated' }))
+    const first = Promise.withResolvers<{ amount: number; expiresAt: number }>()
+    const quoteNode = vi.fn((_id: typeof node.id, _signal: AbortSignal) => first.promise)
+      .mockImplementationOnce(() => first.promise)
+      .mockRejectedValueOnce(Object.assign(new Error('private'), { code: 'HUA_PRICING_MISSING' }))
+      .mockResolvedValueOnce({ amount: 0, expiresAt: Date.now() + 60_000 })
+    const view = { sources: { image: 'cloud' as const }, failed: false,
+      cloud: { summary: 'Pro · 500', blocked: undefined, revision: 1 } }
+    const billing = { get: () => view, subscribe: () => () => {}, openAccount: vi.fn(), openModels: vi.fn() }
+    const estimate = vi.fn(async () => ({ amount: 1, currency: 'USD' }))
+    const props = { id: node.id, models: [model], flows: { run, cancel: vi.fn(), estimate }, billing, quoteNode,
+      urlFor: defaultMediaUrlFor, t: (key: string, args?: Record<string, unknown>) =>
+        key === 'estimatedCost' ? String(args?.amount) + ' credits' : key }
+    const { rerender } = render(<GenerationComposer {...props} node={node} />)
+    const button = screen.getByTestId<HTMLButtonElement>('node-run-button')
+    expect(button.disabled).toBe(true)
+    await waitFor(() => { expect(quoteNode).toHaveBeenCalledOnce() })
+    rerender(<GenerationComposer {...props} node={changed} />)
+    expect(quoteNode.mock.calls[0]![1].aborted).toBe(true)
+    first.resolve({ amount: 45, expiresAt: Date.now() + 60_000 })
+    expect(await screen.findByText('priceMissing')).toBeTruthy()
+    expect(screen.queryByText('45 credits')).toBeNull()
+    expect(button.disabled).toBe(true)
+    fireEvent.click(screen.getByText('retryPrice'))
+    expect(await screen.findByText('0 credits')).toBeTruthy()
+    expect(estimate).not.toHaveBeenCalled()
+    fireEvent.click(button)
+    expect(run).toHaveBeenCalledExactlyOnceWith({ nodeId: node.id })
+  })
+
+  it('keeps offline cloud generation disabled and does not ask for a price', () => {
+    const model = { ...seedreamImageModel, source: 'cloud' as const }
+    const node = makeImageNode({ model: model.key, prompt: 'Kite' })
+    const view = { sources: { image: 'cloud' as const }, failed: false,
+      cloud: { summary: 'Last synced · Offline', blocked: 'Offline', revision: 1 } }
+    const billing = { get: () => view, subscribe: () => () => {}, openAccount: vi.fn(), openModels: vi.fn() }
+    const quoteNode = vi.fn()
+    render(<GenerationComposer id={node.id} node={node} models={[model]} billing={billing}
+      quoteNode={quoteNode} t={translate} urlFor={defaultMediaUrlFor} flows={{ run: vi.fn(), cancel: vi.fn() }} />)
+    expect(screen.getByText(/Last synced/u)).toBeTruthy()
+    expect(screen.getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(true)
+    expect(quoteNode).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('switchSource'))
+    expect(billing.openModels).toHaveBeenCalledOnce()
+  })
+
   it.each([false, true])('switches with a first frame and blocks a fixed ratio (continuation %s)', async continuation => {
     const params = { ratio: '16:9', resolution: '720p', durationSeconds: 6 }
     const node = makeVideoNode({ model: seedance20Model.key, prompt: 'Waves', params })

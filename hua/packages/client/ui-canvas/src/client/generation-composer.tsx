@@ -3,7 +3,7 @@
 import { useAssetNames } from './asset-names.ts'
 import { IconChevronDownOutlineRegular, IconLoadingOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { GenerationModelOption } from '../types.ts'
 import type { CanvasNode } from '@hua/contracts'
 import type { CanvasComposerProps, CanvasTranslate } from './node-registry.ts'
@@ -27,6 +27,54 @@ function extractErrorCode(error: unknown): string | undefined {
     if (match) return match[0]
   }
   return undefined
+}
+
+type QuoteState = { key: string } & ({ amount: number; expiresAt: number } | { error: string })
+
+const noSubscription = () => () => {}
+const noSnapshot = () => undefined
+
+/** 报价只属于本次选择。等待编辑保存后再询价，忽略取消后才到达的响应。 */
+function useNodeQuote({ quoteNode, id, t }: CanvasComposerProps, key: string | undefined) {
+  const [result, setResult] = useState<QuoteState>()
+  const [attempt, setAttempt] = useState(0)
+  const retry = useCallback(() => { setResult(undefined); setAttempt(value => value + 1) }, [])
+  useEffect(() => {
+    if (!key || !quoteNode) {
+      setResult(undefined)
+      return
+    }
+    const controller = new AbortController()
+    const { signal } = controller
+    let expiry: ReturnType<typeof setTimeout> | undefined
+    const timer = setTimeout(() => {
+      void quoteNode(id, signal).then(quote => {
+        if (signal.aborted) return
+        const remaining = quote.expiresAt - Date.now()
+        if (remaining <= 0) {
+          setResult({ key, error: 'priceFailed' })
+          return
+        }
+        setResult({ key, ...quote })
+        expiry = setTimeout(retry, remaining)
+      }).catch((error: unknown) => {
+        if (!signal.aborted) setResult({ key, error: extractErrorCode(error) ?? 'priceFailed' })
+      })
+    }, 250)
+    return () => {
+      controller.abort()
+      clearTimeout(timer)
+      clearTimeout(expiry)
+    }
+  }, [key, attempt, id, quoteNode, retry])
+  const active = result?.key === key ? result : undefined
+  const quote = active && 'amount' in active && active.expiresAt > Date.now() ? active : undefined
+  const failed = active && 'error' in active
+  return {
+    quote, retry,
+    error: failed ? t(active.error === 'HUA_PRICING_MISSING' ? 'priceMissing' : 'priceFailed') : undefined,
+    label: quote ? t('estimatedCost', { amount: quote.amount.toLocaleString() }) : key && !failed ? t('fetchingPrice') : undefined,
+  }
 }
 
 /**
@@ -295,9 +343,19 @@ export function GenerationComposer(props: CanvasComposerProps) {
   } else if (edit && edit.before !== data?.prompt) {
     setEdit({ ...edit, before: edit.stored })
   }
+  const billing = props.billing
+  const view = useSyncExternalStore(billing?.subscribe ?? noSubscription, billing?.get ?? noSnapshot)
+  const source = view?.sources[expectedKind] ?? selectedModel?.source
+  const cloud = source === 'cloud'
+  const switching = Boolean(selectedModel?.source && source !== selectedModel.source)
+  const blocked = view?.failed || switching || (cloud && (!view || view.cloud.blocked !== undefined))
+  const key = cloud && !blocked && !busy && data && readiness?.canRun
+    ? JSON.stringify([id, view?.cloud.revision, schemaValidationKey, data.prompt, data.mediaSlots, continuation])
+    : undefined
+  const price = useNodeQuote(props, key)
   const [preview, setPreview] = useState<{ amount: number; currency: string } | null>()
   const estimate = flows?.estimate
-  const readyToPrice = !!data?.prompt.trim() && !!selectedModel && !busy
+  const readyToPrice = !cloud && !blocked && !!data?.prompt.trim() && !!selectedModel && !busy
   useEffect(() => {
     setPreview(undefined)
     if (!estimate || !readyToPrice) return
@@ -329,7 +387,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
     !busy && unknownRunKey && !runtime?.unknownConfirmed && confirmedUnknownKey !== unknownRunKey,
   )
   const mediaError = media.error ?? (readiness?.mediaIssue && t(readiness.mediaIssue))
-  const canRun = !choices.length && !controlsDisabled
+  const canRun = !choices.length && !controlsDisabled && !blocked && (!cloud || Boolean(price.quote))
     && runStateReady && !isUnknownUnconfirmed && Boolean(flows) && (readiness?.canRun ?? false)
 
   const runtimeErrorMessage = runtime?.status === 'failed' || runtime?.error || runtime?.errorCode
@@ -349,7 +407,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
   }
 
   const handleRun = async (downstream = false) => {
-    if (!canRun || !flows) return
+    if (!canRun || !flows || (price.quote && price.quote.expiresAt <= Date.now())) return
     const targetId = id
     const runtimeBeforeSubmit = runtimeRef.current
     setActionError(undefined)
@@ -525,6 +583,15 @@ export function GenerationComposer(props: CanvasComposerProps) {
           </p>
         )}
 
+        {source && <div className={css.billing}>
+          <span>{view?.failed ? t('sourceFailed') : cloud
+            ? [t('sourceCloud'), view?.cloud.summary, t('sendsMedia')].filter(Boolean).join(' · ')
+            : t('sourceOwn')}</span>
+          {cloud && view?.cloud.blocked && <button type="button" onClick={billing?.openAccount}>{t('accountSettings')}</button>}
+          {billing && <button type="button" onClick={billing.openModels}>{t('switchSource')}</button>}
+          {price.error && <><span role="alert">{price.error}</span>
+            <button type="button" onClick={price.retry}>{t('retryPrice')}</button></>}
+        </div>}
         <div className={css.composeToolbar}>
           <ModelPicker models={compatibleModels} selected={selectedModel} disabled={controlsDisabled}
             t={t} onSelect={handleModelChange} />
@@ -534,6 +601,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
           {props.sendToAgent && <button type="button" aria-label={t('sendToAgent')} title={t('sendToAgent')}
             data-action="reference-agent" onClick={props.sendToAgent}>@</button>}
           <div className={css.inspectorActions}>
+            {price.label && <span className={css.estimate} role="status">{price.label}</span>}
             {busy && <button type="button" disabled className={css.run} aria-label={t('running')}>
               <IconLoadingOutlineRegular size={18} />
             </button>}
@@ -561,8 +629,8 @@ export function GenerationComposer(props: CanvasComposerProps) {
                     {t('confirmUnknownRetry')}
                   </button>
                 )}
-                {preview === null && <small>{t('nodeUnpriced')}</small>}
-                {preview && <small>{t('nodeEstimate')} {preview.amount} {preview.currency === 'HUA_CREDIT' ? t('nodeCredits') : preview.currency}</small>}
+                {!cloud && preview === null && <small>{t('nodeUnpriced')}</small>}
+                {!cloud && preview && <small>{t('nodeEstimate')} {preview.amount} {preview.currency === 'HUA_CREDIT' ? t('nodeCredits') : preview.currency}</small>}
                 <button
                   type="submit"
                   className={css.run}

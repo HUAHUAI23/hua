@@ -95,6 +95,8 @@ export interface CanvasNodeUiProps {
 
 /** Props passed to an optional bottom composer when the node is selected. */
 export interface CanvasComposerProps {
+  billing?: import('@hua/ui-settings-models/client').ModelBilling | undefined
+  quoteNode?: ((id: NodeId, signal: AbortSignal) => Promise<{ amount: number; expiresAt: number }>) | undefined
   setMediaUploading?: (nodeId: NodeId, uploading: boolean) => void
   nodes?: readonly CanvasNode[] | undefined
   edges?: readonly CanvasEdge[] | undefined

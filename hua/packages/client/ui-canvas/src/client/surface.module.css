@@ -2022,3 +2022,25 @@
   .selectionBar[data-multi=true] { width: calc(100% - 24px); gap: 6px; }
   .selectionBar[data-multi=true] .selectionSummary { flex-basis: 100%; }
 }
+
+.billing {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: baseline;
+  font-size: 12px;
+  color: var(--muted-ink);
+  overflow-wrap: anywhere;
+}
+
+.billing button {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.estimate {
+  font-size: 12px;
+  color: var(--ink);
+  margin-inline-end: 6px;
+}
