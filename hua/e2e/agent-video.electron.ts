@@ -1,17 +1,17 @@
 /** 唯一助手跨程序、画布、生成和电脑操作的离线验收。 */
 import { execFileSync } from 'node:child_process'
-import { globSync } from 'node:fs'
+import { existsSync, globSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { expect, test } from 'playwright/test'
 import { withApp } from './fixtures.ts'
-import { collectInvocations, createScriptedLlmServer, type ScriptedToolCall } from './fixtures/three-shot-llm.ts'
+import { collectInvocations, createScriptedLlmServer, type ScriptedLlmReply, type ScriptedToolCall } from './fixtures/three-shot-llm.ts'
 import { loadSampleShotMp4, SAMPLE_SHOT_MP4_PATH } from './fixtures/three-shot-media.ts'
 import { THREE_SHOT_VIDEO_MODEL_KEY } from './fixtures/three-shot-video-chain.ts'
 
 type App = Parameters<Parameters<typeof withApp>[0]>[0]
 type History = ReturnType<typeof collectInvocations>
-type Step = ScriptedToolCall | ((history: History) => ScriptedToolCall)
+type Step = ScriptedToolCall | ((history: History, tools: readonly string[]) => ScriptedLlmReply)
 test.setTimeout(150_000)
 
 const recap = '回顾一下刚才的操作。'
@@ -23,7 +23,7 @@ function scenario(prompt: string, steps: Step[], done: string) {
   let history: History = []
   let restored: History = []
   return {
-    llm: ({ apiKey }: { apiKey: string }) => createScriptedLlmServer({ apiKey }, blocks => {
+    llm: ({ apiKey }: { apiKey: string }) => createScriptedLlmServer({ apiKey }, (blocks, tools) => {
       if (blocks.some(block => block.text?.includes(recap))) {
         restored = collectInvocations(blocks)
         return '操作记录已读回。'
@@ -34,21 +34,24 @@ function scenario(prompt: string, steps: Step[], done: string) {
       const failure = history.find(call => !call.ok)
       if (failure) return `操作失败：${failure.text}`
       const step = steps[history.length]
-      return typeof step === 'function' ? step(history) : step ?? done
+      const reply = typeof step === 'function' ? step(history, tools) : step ?? done
+      if (typeof reply !== 'string' && !tools.includes(reply.name)) return `未提供工具 ${reply.name}`
+      return reply
     }),
-    async completed(app: App) {
-      await expect(app.page.getByText(done, { exact: true }).first()).toBeVisible()
-      expect(history).toHaveLength(steps.length)
+    async completed(app: App, reply = done) {
+      await expect(app.page.getByText(reply, { exact: true }).first()).toBeVisible()
+      if (reply === done) expect(history).toHaveLength(steps.length)
       expect(history.every(call => call.ok && call.id && call.text)).toBe(true)
       return history
     },
     async replay(app: App) {
+      const original = history
       const page = await app.restart()
       await app.reopenCanvas()
       await page.locator('main[data-mode] aside [data-composer-input]').fill(recap)
       await page.keyboard.press('Enter')
       await expect(page.getByText('操作记录已读回。', { exact: true })).toBeVisible()
-      expect(restored).toEqual(history)
+      expect(restored).toEqual(original)
     },
   }
 }
@@ -93,11 +96,15 @@ test('助手编写程序渲染旋转立方体，接为参考并经一次确认�
     await app.openCanvas()
     await app.chat(prompt)
     await app.waitForApprovalPrompt()
+    const approval = page.locator('[data-approval-card="interactive"]')
+    await expect(approval).toHaveCount(1)
+    const approvedCall = await approval.getAttribute('data-call-id')
     await expect(page.locator('.react-flow__edge')).toHaveCount(1)
     await expect(page.locator('.react-flow__node video').first()).toHaveJSProperty('videoWidth', 320)
     expect(providerReplay!.videoRequests).toHaveLength(0)
     await app.approveSpend()
     const calls = await agent.completed(app)
+    expect(approvedCall).toBe(calls[5].id)
     const mediaId = /mediaId (\S+)/.exec(calls[2].text)?.[1]
     expect(mediaId).toBeTruthy()
     await expect.poll(() => providerReplay!.videoRequests.length).toBe(1)
@@ -177,3 +184,52 @@ test('助手按清单剪辑画布上的全部视频并将成片导回画布', as
     expect(app.providerReplay!.videoRequests).toEqual([])
   }, { mediaImport: true, asyncProviders: {}, llm: agent.llm })
 })
+
+const handoff = '已打开剪映，素材和清单在 shots 文件夹。'
+const manual = '当前会话没有电脑操作工具，无法打开剪映。请把 shots 文件夹中的视频按清单顺序拖入剪映。'
+
+for (const available of [true, false]) {
+  test(`用剪映剪：${available ? '授权后打开替身应用' : '电脑操作不可用时说明原因和手动导入步骤'}`, async () => {
+    const prompt = '用剪映剪'
+    const agent = scenario(prompt, [
+      exportShots,
+      (_calls, tools) => tools.includes('cua_run_code') ? {
+        name: 'cua_run_code', input: { code: 'inspect((await cua.getApp("剪映")).appHandle)', description: '打开剪映' },
+      } : manual,
+    ], handoff)
+    const patch = `
+- id: hua-cua-macos
+  disabled: true
+- id: hua-cua-windows
+  disabled: true
+- id: hua-ui-cua
+  disabled: true
+- id: hua-cua-provider-registry
+  disabled: ${!available}
+${available ? `- insert:
+    - id: hua-editor-fixture
+      name: ${JSON.stringify(join(import.meta.dirname, 'editor-plugin.mjs'))}
+` : ''}`
+    await withApp(async app => {
+      await dropShots(app)
+      await app.chat(prompt)
+      const launches = join(app.home, 'editor-launches.txt')
+      if (available) {
+        const consent = app.page.getByRole('region', { name: /剪映/ })
+        const allow = consent.getByRole('radio', { name: /^(Allow for this session|本会话允许)$/ })
+        await expect(allow).toBeVisible()
+        await checkExports(app)
+        expect(existsSync(launches)).toBe(false)
+        await allow.click()
+        await consent.getByRole('button', { name: /^(Submit|提交)$/ }).click()
+      }
+      const calls = await agent.completed(app, available ? handoff : manual)
+      expect(calls.map(call => call.name)).toEqual(available ? ['canvas_export_media', 'cua_run_code'] : ['canvas_export_media'])
+      if (!available) await checkExports(app)
+      await agent.replay(app)
+      if (available) expect(await readFile(launches, 'utf8')).toBe('剪映\n')
+      else expect(existsSync(launches)).toBe(false)
+      expect(app.providerReplay!.videoRequests).toEqual([])
+    }, { mediaImport: true, asyncProviders: {}, llm: agent.llm, patch })
+  })
+}
