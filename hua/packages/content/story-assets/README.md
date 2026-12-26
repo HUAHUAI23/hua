@@ -1,6 +1,6 @@
 # @hua/story-assets
 
-Host 通过 `ctx.storyAssets` 管理角色、场景、道具及其变体与图片。独立画布传入 `{ kind: 'canvas', id }`，同一项目内的画布共用 `{ kind: 'project', id }`。引用键只在所属作用域内解析。
+Host 通过 `ctx.storyAssets` 管理角色、场景、道具及其变体与图片。独立画布传入 `{ kind: 'canvas', id }`，同一项目内的画布共用 `{ kind: 'project', id }`。引用键只在所属作用域内解析。名称互为前缀时，编辑器用「」标出短名称的范围。例如，已有的旧港引用显示为 @「旧港」口岸，直接输入 @旧港口 则引用旧港口。
 
 接口、持久化和失败处理见 [AST 模块规格](../../../docs/modules/AST.md)。
 

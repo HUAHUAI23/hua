@@ -663,6 +663,24 @@ describe('GenerationComposer & video run/cancel', () => {
     expect(uploads().map(button => button.disabled)).toEqual([false, false])
   })
 
+  it('keeps a shorter scene reference when punctuation changes after the prompt', () => {
+    const node = makeVideoNode({ model: seedance20Model.key, prompt: '@scene_1口岸' })
+    const onChangeNode = vi.fn()
+    const names = assetNames([
+      { name: '旧港', refKey: 'scene_1', type: 'scene' },
+      { name: '旧港口', refKey: 'scene_2', type: 'scene' },
+    ])
+    render(<AssetNamesContext.Provider value={names}>
+      <GenerationComposer id={node.id} node={node} t={translate} urlFor={defaultMediaUrlFor}
+        models={[seedance20Model]} onChangeNode={onChangeNode} />
+    </AssetNamesContext.Provider>)
+    const prompt = screen.getByLabelText<HTMLTextAreaElement>('prompt')
+    expect(prompt.value).toBe('@「旧港」口岸')
+    fireEvent.change(prompt, { target: { value: prompt.value + '。' } })
+    expect(onChangeNode).toHaveBeenCalledWith(expect.objectContaining({ prompt: '@scene_1口岸。' }))
+    expect(names.encode('@旧港口岸').text).toBe('@scene_2岸')
+  })
+
   it('edits named references while retaining stored keys across renames', () => {
     const node = makeVideoNode({ model: seedance20Model.key, prompt: '@scene_1' })
     const onChangeNode = vi.fn()

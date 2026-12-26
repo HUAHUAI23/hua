@@ -229,15 +229,16 @@ describe('DocumentsWorkspace list, editing, and conflict flows', () => {
     const t = createTranslator('en')
     const canvas = { id: newCanvasId(), title: 'Studio' }
     const { store, actions, saveDocument } = createFakeActions([canvas])
-    store.create({ kind: 'canvas', id: canvas.id }, { kind: 'storyboard', title: 'Opening', content: '@scene_1', author: 'person' })
+    store.create({ kind: 'canvas', id: canvas.id }, { kind: 'storyboard', title: 'Opening', content: '@scene_1口岸', author: 'person' })
     render(<DocumentsWorkspace actions={{ ...actions, listPromptAssets: async () => [
-      { name: '旧港口', refKey: 'scene_1', type: 'scene' },
+      { name: '旧港', refKey: 'scene_1', type: 'scene' },
+      { name: '旧港口', refKey: 'scene_2', type: 'scene' },
     ] }} queryClient={createDocumentsQueryClient()} t={t} />)
     fireEvent.click(await screen.findByText('Opening'))
-    const editor = await screen.findByDisplayValue('@旧港口')
-    fireEvent.change(editor, { target: { value: '抵达@旧港口' } })
+    const editor = await screen.findByDisplayValue('@「旧港」口岸')
+    fireEvent.change(editor, { target: { value: '@「旧港」口岸。' } })
     fireEvent.click(screen.getByRole('button', { name: en.saveButton }))
-    await waitFor(() => { expect(saveDocument).toHaveBeenCalledWith(expect.anything(), '抵达@scene_1', expect.anything()) })
+    await waitFor(() => { expect(saveDocument).toHaveBeenCalledWith(expect.anything(), '@scene_1口岸。', expect.anything()) })
   })
 
   it('lists script, storyboard, and text documents, filters by kind, creates, edits, and saves with expectedVersion', async () => {

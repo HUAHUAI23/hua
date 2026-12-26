@@ -19,7 +19,7 @@ export function assetNames(assets: readonly NamedAsset[]) {
   for (const [name, group] of groups) {
     const choices: string[] = []
     for (const asset of group) {
-      const base = reserved.test(asset.name) || asset.name.startsWith('@') ? `「${asset.name}」` : asset.name
+      const base = reserved.test(asset.name) || /^[@「]/.test(asset.name) ? `「${asset.name}」` : asset.name
       const label = group.length > 1 ? `${base}（${kinds[asset.type]}）` : base
       labels.set(asset.refKey, label)
       keys.set(label, asset.refKey)
@@ -28,7 +28,17 @@ export function assetNames(assets: readonly NamedAsset[]) {
     if (group.length > 1) ambiguous.set(name, choices)
   }
 
-  const tokens = [...keys.keys(), ...assets.filter(a => ambiguous.has(identity(a.name))).map(a => a.name)]
+  // A suffix in ordinary prose must not extend a stored reference into a longer name.
+  const bare = [...keys.keys(), ...assets.filter(a => ambiguous.has(identity(a.name))).map(a => a.name)].sort()
+  for (const [index, label] of bare.entries()) {
+    const key = keys.get(label)
+    if (key && bare[index + 1]?.startsWith(label)) {
+      const quoted = `「${label}」`
+      labels.set(key, quoted)
+      keys.set(quoted, key)
+    }
+  }
+  const tokens = [...new Set([...keys.keys(), ...bare])]
     .sort((a, b) => b.length - a.length)
 
   function display(text: string) {
