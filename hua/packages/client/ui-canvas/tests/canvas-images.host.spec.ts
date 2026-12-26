@@ -2295,6 +2295,41 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
   })
 })
 
+it('checks only the requested runDownstream plan before starting the first node', async () => {
+  vi.stubEnv('HUA_MODEL_MODE', 'real')
+  onTestFinished(() => { vi.unstubAllEnvs() })
+  const ctx = new Context()
+  const { database, cleanup } = openTestDatabase()
+  onTestFinished(cleanup)
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  ctx.provide('huaDb', database)
+  await ctx.plugin(canvasYjs)
+  const model = volcengineSeedance20Spec.key
+  ctx.provide('generation', { models: { get: () => volcengineSeedance20Spec } })
+  const scheduler = createFakeFlows()
+  ctx.provide('flows', scheduler)
+  const run = vi.spyOn(scheduler, 'run')
+  const host = new CanvasImages(ctx)
+  const canvasId = ctx.canvas.create({ title: 'Downstream' }).id
+  const origin = { author: 'person', clientId: 'local' } as const
+  const video = (tempId: string): CanvasOp => ({
+    op: 'add_node', tempId, node: { nodeType: 'video_generation', title: tempId, prompt: tempId, model },
+  })
+  const { created } = ctx.canvas.apply(canvasId, [video('A'), video('B')], origin)
+  const nodeId = created.A!
+  const until = created.B!
+  ctx.canvas.apply(canvasId, [
+    { op: 'connect', edge: { kind: 'media', source: nodeId, target: until, targetSlot: 'referenceVideos' } },
+  ], origin)
+  expect(() => host.runDownstream({ canvasId, nodeId })).toThrow(/公网 HTTPS/)
+  expect(() => host.runDownstream({ canvasId, nodeId, until })).toThrow(expect.objectContaining({
+    code: 'HUA_GEN_REFERENCE_VIDEO_REQUIRES_HTTPS',
+  }))
+  expect(run).not.toHaveBeenCalled()
+  host.runDownstream({ canvasId, nodeId, until: nodeId })
+  expect(run).toHaveBeenCalledExactlyOnceWith(canvasId, { nodeId }, origin)
+})
+
 it('regroups members atomically and refuses nested conversions', async () => {
   const ctx = new Context()
   const { database, cleanup } = openTestDatabase()

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { Context } from '@deepseek-ai/cordis'
 import { ModelKeySchema } from '@hua/contracts'
 import { newCanvasId, newMediaObjectId, newNodeId } from '@hua/ids'
@@ -407,7 +408,8 @@ async function mountRegisteredSlot(options: {
   }
 
   const clientCtx = new Context()
-  clientCtx.provide('locale', { register: () => () => {} } as never)
+  const locale = new LocaleRuntime(clientCtx)
+  clientCtx.provide('locale', locale)
   clientCtx.provide('slots', {
     inject: (_name: string, fn: () => () => void) => fn(),
     register: (meta: { inject: () => Record<string, unknown> }, component: ComponentType<Record<string, unknown>>) => {
@@ -431,6 +433,7 @@ async function mountRegisteredSlot(options: {
   })
 
   return {
+    locale,
     SlotComponent: registeredSlot!.component,
     injectedProps: registeredSlot!.inject(),
     updateNodeCalls,
@@ -749,6 +752,30 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
     cleanup()
     await disposeClient()
     doc.destroy()
+  })
+
+  it('shows the public HTTPS requirement and alternatives when manual video generation is refused', async () => {
+    const nodeId = newNodeId()
+    const doc = createYVideoDoc(nodeId, {
+      title: '镜头', prompt: '海浪', model: seedance20MiniModel.key,
+      params: { durationSeconds: 5, ratio: '16:9', resolution: '720p' },
+    })
+    const harness = await mountRegisteredSlot({
+      doc,
+      onRunNode: async () => ({ ok: false, error: { code: 'HUA_GEN_REFERENCE_VIDEO_REQUIRES_HTTPS', message: 'private detail' } }),
+    })
+    try {
+      harness.locale.setLocale('zh')
+      render(<harness.SlotComponent {...harness.injectedProps} canvasId={newCanvasId()} focus={{ nodeId }}
+        t={harness.locale.bind('huaFlow')} />)
+      const run = await screen.findByTestId<HTMLButtonElement>('node-run-button')
+      await waitFor(() => { expect(run.disabled).toBe(false) })
+      fireEvent.click(run)
+      expect((await screen.findByTestId('inspector-error')).textContent)
+        .toBe('Seedance 参考视频仅支持公网 HTTPS 地址，请移除参考视频或改用图片')
+    } finally {
+      await harness.dispose()
+    }
   })
 
   it('isolates inspector state per node when switching focus before a pending runNode resolves', async () => {

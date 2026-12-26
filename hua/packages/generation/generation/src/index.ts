@@ -31,6 +31,7 @@ export const HUA_GEN_ERROR_CODES = [
   'HUA_GEN_CANVAS_UNAVAILABLE',
   'HUA_GEN_MODEL_NOT_FOUND',
   'HUA_GEN_INVALID_CONFIG',
+  'HUA_GEN_REFERENCE_VIDEO_REQUIRES_HTTPS',
   'HUA_GEN_CONNECTION_MISSING',
   'HUA_GEN_UNSUPPORTED',
   'HUA_GEN_CALLER_MISSING',
@@ -67,8 +68,8 @@ export class GenerationError extends HarnessError {
  * Local media diagnostics may be shown in task history. Never include provider data or file paths.
  */
 export class InputMediaError extends GenerationError {
-  constructor(message: string) {
-    super(message, 'HUA_GEN_INVALID_CONFIG')
+  constructor(message: string, code: 'HUA_GEN_INVALID_CONFIG' | 'HUA_GEN_REFERENCE_VIDEO_REQUIRES_HTTPS' = 'HUA_GEN_INVALID_CONFIG') {
+    super(message, code)
   }
 }
 
@@ -78,7 +79,7 @@ export class InputMediaError extends GenerationError {
  */
 export function validateLocalReferenceVideo(model: ModelKey): void {
   if (process.env.HUA_MODEL_MODE === 'real' && model.startsWith('video/volcengine/doubao-seedance-')) {
-    throw new InputMediaError('Seedance 参考视频只接受公网 HTTPS 地址，无法内联本机视频。请移除参考视频或改用图片。')
+    throw new InputMediaError('Seedance 参考视频只接受公网 HTTPS 地址，无法内联本机视频。请移除参考视频或改用图片。', 'HUA_GEN_REFERENCE_VIDEO_REQUIRES_HTTPS')
   }
 }
 
