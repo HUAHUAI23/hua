@@ -36,15 +36,6 @@ class PublicationCases:
         self.commands = self.sign.start()
         self.addCleanup(self.sign.stop)
 
-    def test_release_identity_matches_hua_desktop(self):
-        native = Path(builder.__file__).parent
-        info = plistlib.loads(builder.application_info(native / "Info.plist", "release"))
-        self.assertEqual(info["CFBundleIdentifier"], "ai.hua.desktop.computer-use")
-        self.assertEqual(info["CFBundleName"], "Hua Computer Use")
-        self.assertEqual(info["CFBundleDisplayName"], info["CFBundleName"])
-        self.assertEqual(info["CFBundleExecutable"], "hua-cua-native")
-        self.assertEqual((native / info["CFBundleIconFile"]).read_bytes()[:4], b"icns")
-
     def publish(self):
         return builder.publish(self.binary, self.output, "-", self.plist)
 
@@ -98,6 +89,15 @@ class PublicationCases:
 
 
 class ReleasePublicationTests(PublicationCases, unittest.TestCase):
+    def test_release_identity_matches_hua_desktop(self):
+        native = Path(builder.__file__).parent
+        info = plistlib.loads(builder.application_info(native / "Info.plist", "release"))
+        self.assertEqual(info["CFBundleIdentifier"], "ai.hua.desktop.computer-use")
+        self.assertEqual(info["CFBundleName"], "Hua Computer Use")
+        self.assertEqual(info["CFBundleDisplayName"], info["CFBundleName"])
+        self.assertEqual(info["CFBundleExecutable"], "hua-cua-native")
+        self.assertEqual((native / info["CFBundleIconFile"]).read_bytes()[:4], b"icns")
+
     def test_release_identity_uses_a_secure_timestamp(self):
         builder.publish(self.binary, self.output, "Developer ID Application: Example", self.plist)
         self.assertIn("--timestamp", self.commands.call_args_list[0].args[0])
@@ -202,6 +202,7 @@ class SigningOptionsTests(unittest.TestCase):
                 builder.main()
             self.assertEqual(len(run.call_args_list), 1)
             self.assertEqual(run.call_args.args[0][:3], ["/usr/bin/xcrun", "swift", "build"])
+            self.assertEqual("-gnone" in run.call_args.args[0], variant == "release")
             self.assertEqual(publish.call_args.args[2], "-")
             self.assertEqual(publish.call_args.args[4:], (variant, None))
 

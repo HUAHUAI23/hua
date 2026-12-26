@@ -130,9 +130,14 @@ def main():
     architecture = "x64" if args.arch == "x86_64" else "arm64"
     scratch = args.scratch_path or root / ".build" / f"runtime-{architecture}"
     output = args.output_directory or root / "bin" / f"darwin-{architecture}"
+    # Absolute build paths and object timestamps in debug symbols would change the ad-hoc identity.
+    flags = []
+    if args.variant == "release" and args.identity == "-":
+        flags = ["-Xswiftc", "-gnone", "-Xswiftc", "-file-prefix-map", "-Xswiftc", f"{root}=.",
+                 "-Xlinker", "-S"]
     subprocess.run(["/usr/bin/xcrun", "swift", "build", "--package-path", str(root),
                     "--scratch-path", str(scratch), "--configuration", "release",
-                    "--product", "hua-cua-native", "--arch", args.arch], check=True)
+                    "--product", "hua-cua-native", "--arch", args.arch, *flags], check=True)
     executable = publish(scratch / "release/hua-cua-native", output, args.identity, root / "Info.plist", args.variant, args.keychain)
     print(executable)
 
