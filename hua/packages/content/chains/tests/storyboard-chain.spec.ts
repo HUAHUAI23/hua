@@ -237,8 +237,8 @@ describe('storyboard 链协议、版本校验与离线回放', () => {
       target: { kind: 'create', title: '第1集分镜' },
     }, 'sb-create-zh', [
       zhStoryboardV1
-        .replaceAll('@char_lin', `@${host.lin.refKey}`)
-        .replaceAll('@scene_dock', `@${host.dock.refKey}`),
+        .replaceAll('@char_lin', '@林岚')
+        .replaceAll('@scene_dock', '@老渡口'),
     ])
 
     expect(outcome?.status).toBe('succeeded')

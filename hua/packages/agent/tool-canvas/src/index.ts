@@ -14,6 +14,7 @@ import {
   type NodeFrame,
   type NodeInit,
 } from '@hua/contracts'
+import { assetNames } from '@hua/story-assets/types'
 import type { CanvasId, NodeId } from '@hua/ids'
 import {
   deriveMergedObjectSpecFromZod,
@@ -26,13 +27,13 @@ import {
 import { graphTools } from './graph.ts'
 import { canvasToolMetadata } from './metadata.ts'
 import { createCanvasReadTool } from './read.ts'
-import { CanvasToolError, canvasFailure, canvasForAgent, requireAgent } from './tool-utils.ts'
-import type { CanvasToolLogger, CanvasToolWriter } from './tool-utils.ts'
+import { CanvasToolError, canvasFailure, canvasForAgent, promptBinder, requireAgent } from './tool-utils.ts'
+import type { CanvasNames, CanvasToolLogger, CanvasToolWriter } from './tool-utils.ts'
 import type { AddedCanvasNode } from './types.ts'
 import { createCanvasUpdateNodeTool } from './update.ts'
 
 export const name = 'hua-tool-canvas'
-export const inject = ['tools', 'canvas', 'huaTools']
+export const inject = ['tools', 'canvas', 'huaTools', 'storyAssets']
 
 export type { AddedCanvasNode, CanvasNodesAddedPresentation } from './types.ts'
 export { canvasToolMetadata } from './metadata.ts'
@@ -128,6 +129,7 @@ export function createCanvasAddNodesTool(
   canvas: CanvasToolWriter,
   logger?: CanvasToolLogger,
   getGeneration?: () => GenerationModelLookup | undefined,
+  lookup?: CanvasNames,
 ): HuaToolDefinition {
   return defineHuaTool({
     name: 'canvas_add_nodes',
@@ -165,7 +167,9 @@ export function createCanvasAddNodesTool(
         sessionId: agent.session.id,
         callId: exec.rootCallId,
       } as const
-      const result = applyNodes(canvas, canvasId, drafts, section, origin, logger)
+      const bind = promptBinder(canvasId, lookup)
+      const bound = drafts.map(draft => ({ ...draft, node: bind(draft.node) }))
+      const result = applyNodes(canvas, canvasId, bound, section, origin, logger)
       return Promise.resolve(toToolResult(canvasId, result, drafts))
     },
   })
@@ -176,10 +180,14 @@ export function apply(ctx: Context): void {
   const logger = ctx.logger('hua-tool-canvas')
   if (!scopeOf(ctx)) throw new Error('Canvas tools require an Agent scope')
   const getGeneration = () => ctx.get('generation')
+  const lookup: CanvasNames = id => {
+    const { projectId } = ctx.canvas.get(id)
+    return assetNames(ctx.storyAssets.list(projectId ? { kind: 'project', id: projectId } : { kind: 'canvas', id }))
+  }
   const tools: readonly HuaToolDefinition[] = [
     createCanvasReadTool(ctx.canvas, logger),
-    createCanvasAddNodesTool(ctx.canvas, logger, getGeneration),
-    createCanvasUpdateNodeTool(ctx.canvas, logger, getGeneration),
+    createCanvasAddNodesTool(ctx.canvas, logger, getGeneration, lookup),
+    createCanvasUpdateNodeTool(ctx.canvas, logger, getGeneration, lookup),
     ...graphTools(ctx.canvas, logger),
   ]
   for (const tool of tools) ctx.huaTools.register(tool)

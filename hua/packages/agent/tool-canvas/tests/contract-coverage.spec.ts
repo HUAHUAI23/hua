@@ -20,6 +20,7 @@ import { newGenTaskId, newMediaObjectId, newNodeId, uuidv7 } from '@hua/ids'
 import { GOOGLE_GENAI_MODEL_SPECS, VOLCENGINE_ARK_MODEL_SPECS } from '@hua/model-catalog'
 import { assert, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { z } from 'zod'
+import { createFakeStoryAssets } from '@hua/story-assets'
 import * as toolCanvas from '../src/index.ts'
 import { deriveMergedObjectSpecFromZod, extractContractFields } from '../src/index.ts'
 
@@ -103,6 +104,7 @@ async function createCanvasToolHost(sessionName = 'canvas-contract-session') {
   })
   await mountAgentLoopTestDependencies(ctx, { tools: { mode: 'native' } })
   await ctx.plugin(kit)
+  ctx.provide('storyAssets', createFakeStoryAssets())
   await ctx.plugin(canvasYjs)
   await ctx.plugin(generation)
   for (const spec of [...GOOGLE_GENAI_MODEL_SPECS, ...VOLCENGINE_ARK_MODEL_SPECS]) {
@@ -809,4 +811,28 @@ describe('moving groups with canvas_move_nodes', () => {
     }
     expect(nodes()).toEqual(before)
   })
+})
+
+it('binds generation prompts before applying a batch or patch and rejects ambiguous writes atomically', async () => {
+  const { ctx, canvasId, call } = await createCanvasToolHost('asset-prompts')
+  const scope = { kind: 'canvas', id: canvasId } as const
+  const origin = { author: 'person' } as const
+  const scene = ctx.storyAssets.upsert(scope, { type: 'scene', name: '旧港口' }, origin)
+  const image = { nodeType: 'image_generation', title: '首帧', prompt: '抵达@旧港口' }
+  const video = { ...image, nodeType: 'video_generation', title: '镜头' }
+  const read = () => ctx.canvas.read(canvasId).nodes
+  expect((await call('canvas_add_nodes', { nodes: [image, video] })).isError).toBe(false)
+  expect(read().map(n => n.data)).toMatchObject([{ prompt: '抵达@scene_1' }, { prompt: '抵达@scene_1' }])
+  const nodeId = read().find(n => n.data.nodeType === 'video_generation')?.id
+  const update = (prompt: string) => call('canvas_update_node', { nodeId, patch: { prompt } })
+  expect((await update('离开@旧港口')).isError).toBe(false)
+  ctx.storyAssets.upsert(scope, { ...scene, name: '码头' }, origin)
+  ctx.storyAssets.upsert(scope, { type: 'scene', name: '旧港口' }, origin)
+  ctx.storyAssets.upsert(scope, { type: 'prop', name: '旧港口' }, origin)
+  expect((await update('@旧港口')).error?.message).toContain('@旧港口（场景）')
+  expect((await call('canvas_add_nodes', { nodes: [{ ...image, prompt: '@码头' }, video] })).isError).toBe(true)
+  expect(read()).toHaveLength(2)
+  expect(read().find(n => n.id === nodeId)?.data).toMatchObject({ prompt: '离开@scene_1' })
+  expect((await update('@旧港口（场景）')).isError).toBe(false)
+  expect(read().find(n => n.id === nodeId)?.data).toMatchObject({ prompt: '@scene_2' })
 })

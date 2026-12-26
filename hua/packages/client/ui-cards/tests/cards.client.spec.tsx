@@ -327,7 +327,7 @@ function review(chain: string, application: string, details: object, running = f
       if (!signal.aborted) await new Promise(resolve => { signal.addEventListener('abort', resolve) })
     },
   }
-  const input = { ...props, sessionId: 'session', actions, toolName: 'chain_read', block: { meta: { presentationMeta: meta } } }
+  const input = { ...props, sessionId: 'session', actions, toolName: chain === 'assets_extract' ? 'extract_assets' : 'chain_read', block: { meta: { presentationMeta: meta } } }
   const view = render(<Card {...input as ComponentProps<typeof Card>} />)
   fireEvent.click(view.getByText(en.chainLive))
   return { view, applyChain, cancelChain, openDocument, locateAsset, runId, scope }
@@ -400,7 +400,7 @@ it('shows the insertion action for a graph with no blocking diagnostics', async 
 it('locates an applied asset by scope, reference and receipt identity', async () => {
   const receipt = { kind: 'asset', refKey: 'char_lin', assetId: 'lin', itemId: 'item' }
   const { view, locateAsset, scope } = review('assets_extract', 'direct', { items: [] }, false, [receipt])
-  const target = await view.findByText('char_lin')
+  const target = await view.findByText(en.openAssetBoard)
   await act(async () => { fireEvent.click(target) })
   expect(locateAsset).toHaveBeenCalledWith({ scope, ref: 'char_lin', assetId: 'lin' })
 })
@@ -418,6 +418,8 @@ it('shows description-only and variant-only changes before confirming an asset',
   expect(view.getByText(/winter · Snow coat/)).toBeTruthy()
   expect(view.getByText('Create · Character · Mei')).toBeTruthy()
   expect(applyChain).not.toHaveBeenCalled()
+  await act(async () => { fireEvent.click(view.getAllByText(en.chainApply)[1]!) })
+  expect(applyChain).toHaveBeenCalledWith('session', expect.any(String), { kind: 'asset', itemId: '1' })
 })
 
 it('previews both prompt pairs and cleared exclusions for a style revision', async () => {

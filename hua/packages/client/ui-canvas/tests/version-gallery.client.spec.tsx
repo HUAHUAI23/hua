@@ -5,9 +5,7 @@ import * as Y from 'yjs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CanvasNode, NodeMediaView, SelectedOutput } from '@hua/contracts'
 import { newGenTaskId, newMediaObjectId, newNodeId } from '@hua/ids'
-import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
 import { GenerationComposer } from '../src/client/generation-composer.tsx'
-import { MediaOutputStrip } from '../src/client/media-output-strip.tsx'
 import { Mirror } from '../src/client/mirror.ts'
 import { defaultMediaUrlFor, type CanvasTranslate } from '../src/client/node-registry.ts'
 import { VersionGallery } from '../src/client/version-gallery.tsx'
@@ -35,15 +33,7 @@ const dict: Record<string, string> = {
   missingModel: 'Select a model to run.',
   invalidParams: 'Check model parameters before running.',
   noConnection: 'No available model connection.',
-  versionGallery: 'Output versions',
-  versionEmpty: 'No generated versions yet.',
-  effectiveManual: 'Manual selection',
-  effectiveAuto: 'Following latest',
-  effectiveBadgeManual: 'Effective · Manual',
-  effectiveBadgeAuto: 'Effective · Latest',
-  followLatest: 'Follow latest',
-  selectVersion: 'Use as output',
-  openInViewer: 'Open in viewer',
+  selectVersion: 'Switch to',
   versionSelectFailed: 'Could not switch output version.',
   thumbUnavailable: 'Thumbnail unavailable',
   videoOutput: 'Video',
@@ -71,40 +61,6 @@ function makeGenerationNode(
     },
   }
 }
-
-describe('MediaOutputStrip', () => {
-  it('switches within the pinned batch and keeps the previous selection on failure', async () => {
-    const id = newNodeId()
-    const taskId = newGenTaskId()
-    const versions = [
-      { taskId, mediaIds: [newMediaObjectId(), newMediaObjectId()] },
-      { taskId: newGenTaskId(), mediaIds: [newMediaObjectId()] },
-    ]
-    const selectOutput = vi.fn().mockRejectedValue(new Error('offline'))
-    const props = { id, flows: { selectOutput, run: vi.fn(), cancel: vi.fn() }, t, urlFor: defaultMediaUrlFor }
-    const { rerender } = render(<MediaOutputStrip {...props} mediaView={{ versions }} />)
-    expect(screen.queryByRole('button')).toBeNull()
-    rerender(<MediaOutputStrip {...props} mediaView={{ versions, selected: { taskId, index: 1 } }} />)
-    const first = screen.getByRole('button', { name: 'Use as output 1' })
-    expect(first.querySelector('img')?.src).toContain('?v=thumb')
-    fireEvent.click(first)
-    expect(selectOutput).toHaveBeenCalledWith({ nodeId: id, selected: { taskId, index: 0 } })
-    expect((await screen.findByRole('alert')).textContent).toBe(t('versionSelectFailed'))
-    expect(screen.getByRole('button', { pressed: true }).getAttribute('aria-label')).toBe('Use as output 2')
-  })
-
-  it('shows the output number instead of an image that failed to load', () => {
-    const taskId = newGenTaskId()
-    const versions = [{ taskId, mediaIds: [newMediaObjectId(), newMediaObjectId()] }]
-    render(<MediaOutputStrip id={newNodeId()} mediaView={{ versions }} t={t} urlFor={defaultMediaUrlFor}
-      flows={{ selectOutput: vi.fn(), run: vi.fn(), cancel: vi.fn() }} />)
-    const second = screen.getByRole('button', { name: 'Use as output 2' })
-    fireEvent.error(second.querySelector('img')!)
-    expect(second.querySelector('img')).toBeNull()
-    expect(second.textContent).toBe('2')
-    expect(screen.getByRole('button', { name: 'Use as output 1' }).querySelector('img')).toBeTruthy()
-  })
-})
 
 describe('version-gallery-model', () => {
   it('retains task output identity across versions and falls back to media id', () => {
@@ -175,6 +131,20 @@ describe('version-gallery-model', () => {
     expect(resolveEffectiveMediaId(view)).toBe(m1)
   })
 
+  it('opens only the active clip when Seedance returns an MP4 and a PNG tail frame together', () => {
+    const clip = newMediaObjectId()
+    const tailFrame = newMediaObjectId()
+    const { items } = buildNodeVersionGallery({
+      versions: [{ taskId: newGenTaskId(), mediaIds: [clip, tailFrame] }],
+    }, 'video')
+    expect(items).toHaveLength(2)
+    expect(buildVersionViewerRequest(items, 0, 'Shot', defaultMediaUrlFor)).toEqual({
+      source: 'canvas',
+      index: 0,
+      items: [{ mediaId: clip, title: 'Shot', kind: 'video', posterSrc: defaultMediaUrlFor(clip, 'poster') }],
+    })
+  })
+
   it('builds a MediaViewerOpenRequest with gallery source, thumbSrc, and video posterSrc', () => {
     const t1 = newGenTaskId()
     const m1 = newMediaObjectId()
@@ -195,74 +165,7 @@ describe('version-gallery-model', () => {
 })
 
 describe('VersionGallery & GenerationComposer', () => {
-  it('renders empty version state when no outputs exist', () => {
-    const node = makeGenerationNode('image_generation', { versions: [] })
-    render(
-      <GenerationComposer
-        id={node.id}
-        node={node}
-        urlFor={defaultMediaUrlFor}
-        t={t}
-      />,
-    )
-
-    const gallery = screen.getByTestId('node-version-gallery')
-    expect(gallery.getAttribute('data-effective-mode')).toBe('none')
-    expect(screen.getByTestId('version-gallery-empty').textContent).toBe('No generated versions yet.')
-  })
-
-  it('loads thumbnails only, virtualizes long version lists, and opens @hua/ui-media viewer', () => {
-    const versions = Array.from({ length: 40 }, () => ({
-      taskId: newGenTaskId(),
-      mediaIds: [newMediaObjectId()],
-    }))
-    const node = makeGenerationNode('image_generation', { versions }, 'Concept Art')
-    const opened: MediaViewerOpenRequest[] = []
-
-    const { container } = render(
-      <VersionGallery
-        nodeId={node.id}
-        nodeTitle="Concept Art"
-        kind="image"
-        mediaView={{ versions }}
-        urlFor={defaultMediaUrlFor}
-        t={t}
-        onOpenMedia={request => {
-          opened.push(request)
-          return true
-        }}
-      />,
-    )
-
-    const renderedCards = container.querySelectorAll('[data-version-key]')
-    // Virtualizer only renders the visible window + overscan, not all 40 rows.
-    expect(renderedCards.length).toBeGreaterThan(0)
-    expect(renderedCards.length).toBeLessThan(20)
-
-    // Every rendered image uses the lightweight thumbnail URL, never original.
-    const images = Array.from(container.querySelectorAll('img'))
-    expect(images.length).toBe(renderedCards.length)
-    for (const img of images) {
-      expect(img.getAttribute('src')).toContain('?v=thumb&rev=1')
-      expect(img.getAttribute('loading')).toBe('lazy')
-    }
-    expect(container.querySelectorAll('video').length).toBe(0)
-
-    // Latest version (v40) is first and marked auto-effective.
-    const latest = versions[versions.length - 1]!
-    const latestKey = `task:${latest.taskId}:0`
-    expect(screen.getByTestId(`version-effective-badge-${latestKey}`).textContent).toBe('Effective · Latest')
-
-    // Clicking the thumbnail opens @hua/ui-media with all 40 items at index 0.
-    fireEvent.click(screen.getByTestId(`version-open-${latestKey}`))
-    expect(opened).toHaveLength(1)
-    expect(opened[0]?.source).toBe('gallery')
-    expect(opened[0]?.index).toBe(0)
-    expect(opened[0]?.items).toHaveLength(40)
-    expect(opened[0]?.items[0]?.mediaId).toBe(latest.mediaIds[0])
-  })
-
-  it('switches effective output via Host selectOutput, syncs back through Y.Doc Mirror, and resumes auto-latest', async () => {
+  it('switches between tasks through the Host and updates the strip from the mirror', async () => {
     const nodeId = newNodeId()
     const t1 = newGenTaskId()
     const t2 = newGenTaskId()
@@ -324,103 +227,49 @@ describe('VersionGallery & GenerationComposer', () => {
       syncToMirror(false)
     })
 
-    const openedViewer: MediaViewerOpenRequest[] = []
-
-    function MirrorBackedInspector() {
+    function MirrorBackedNode() {
       const node = useSyncExternalStore(
         listener => mirror.subscribeNode(nodeId, listener),
         () => mirror.getNode(nodeId),
       )
-      if (!node) return null
-      return (
-        <GenerationComposer
-          id={node.id}
-          node={node}
-          urlFor={defaultMediaUrlFor}
-          t={t}
-          flows={{
-            run: () => ({ id: 'run-1' }),
-            cancel: () => {},
-            selectOutput: hostSelectOutput,
-          }}
-          onOpenMedia={req => {
-            openedViewer.push(req)
-            return true
-          }}
-        />
-      )
+      if (!node || !('mediaView' in node.data)) return null
+      return <VersionGallery nodeId={nodeId} nodeTitle={node.data.title} kind="image" mediaView={node.data.mediaView}
+        urlFor={defaultMediaUrlFor} t={t} onSelectOutput={selected => hostSelectOutput({ nodeId, selected })} />
     }
 
-    render(<MirrorBackedInspector />)
-
-    // Initial state: auto_latest -> v3 is effective.
-    const gallery = screen.getByTestId('node-version-gallery')
-    expect(gallery.getAttribute('data-effective-mode')).toBe('auto_latest')
-    expect(screen.getByTestId('version-effective-mode').textContent).toBe('Following latest')
-    expect(screen.getByTestId(`version-item-task:${t3}:0`).getAttribute('data-effective')).toBe('true')
-    expect(screen.getByTestId(`version-item-task:${t1}:0`).getAttribute('data-effective')).toBe('false')
-    expect(screen.queryByTestId('version-follow-latest')).toBeNull()
-
-    // Click v1 to manually select it as effective output.
-    fireEvent.click(screen.getByTestId(`version-select-task:${t1}:0`))
-
-    await waitFor(() => {
-      expect(screen.getByTestId('node-version-gallery').getAttribute('data-effective-mode')).toBe('manual')
-    })
+    render(<MirrorBackedNode />)
+    expect(screen.getByRole('button', { pressed: true }).getAttribute('aria-label')).toBe('Switch to v3')
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to v1' }))
+    await waitFor(() => { expect(screen.getByRole('button', { pressed: true }).getAttribute('aria-label')).toBe('Switch to v1') })
     expect(selectCalls).toEqual([{ taskId: t1, index: 0 }])
-    expect(screen.getByTestId('version-effective-mode').textContent).toBe('Manual selection')
-    expect(screen.getByTestId(`version-item-task:${t1}:0`).getAttribute('data-effective')).toBe('true')
-    expect(screen.getByTestId(`version-item-task:${t1}:0`).getAttribute('data-selection-mode')).toBe('manual')
-    expect(screen.getByTestId(`version-item-task:${t3}:0`).getAttribute('data-effective')).toBe('false')
-    const mirroredNode = mirror.getNode(nodeId)
-    expect(mirroredNode?.data.nodeType === 'video_generation' ? mirroredNode.data.mediaView.selected : undefined)
-      .toEqual({ taskId: t1, index: 0 })
-
-    // Open v2 in @hua/ui-media viewer (index 1 in newest-first order [v3, v2, v1]).
-    fireEvent.click(screen.getByTestId(`version-viewer-task:${t2}:0`))
-    expect(openedViewer).toHaveLength(1)
-    expect(openedViewer[0]?.index).toBe(1)
-    expect(openedViewer[0]?.items[1]?.kind).toBe('video')
-    expect(openedViewer[0]?.items[1]?.mediaId).toBe(m2)
-    expect(openedViewer[0]?.items[1]?.posterSrc).toBe(`/hua/media/${encodeURIComponent(m2)}?v=poster`)
-
-    // Click "Follow latest" to clear manual selection via Host command (null).
-    fireEvent.click(screen.getByTestId('version-follow-latest'))
-
-    await waitFor(() => {
-      expect(screen.getByTestId('node-version-gallery').getAttribute('data-effective-mode')).toBe('auto_latest')
-    })
-    expect(selectCalls).toEqual([{ taskId: t1, index: 0 }, null])
-    expect(screen.getByTestId(`version-item-task:${t3}:0`).getAttribute('data-effective')).toBe('true')
-    expect(screen.getByTestId(`version-item-task:${t1}:0`).getAttribute('data-effective')).toBe('false')
-
-    mirror.dispose()
-    hostDoc.destroy()
   })
 
-  it('shows a localized alert when Host rejects a version selection command', async () => {
-    const t1 = newGenTaskId()
-    const m1 = newMediaObjectId()
-    const node = makeGenerationNode('image_generation', {
-      versions: [{ taskId: t1, mediaIds: [m1] }],
-    })
+  it('keeps a single result and the composer free of version controls', () => {
+    const versions = [{ taskId: newGenTaskId(), mediaIds: [newMediaObjectId()] }]
+    const node = makeGenerationNode('image_generation', { versions: [...versions, { ...versions[0]!, taskId: newGenTaskId() }] })
+    render(<>
+      <GenerationComposer id={node.id} node={node} urlFor={defaultMediaUrlFor} t={t} />
+      <VersionGallery nodeId={node.id} nodeTitle="Shot" kind="image" mediaView={{ versions }}
+        t={t} urlFor={defaultMediaUrlFor} onSelectOutput={vi.fn()} />
+    </>)
+    expect(screen.queryByTestId('node-version-gallery')).toBeNull()
+  })
 
-    render(
-      <VersionGallery
-        nodeId={node.id}
-        nodeTitle="Concept Art"
-        kind="image"
-        mediaView={{ versions: [{ taskId: t1, mediaIds: [m1] }] }}
-        urlFor={defaultMediaUrlFor}
-        t={t}
-        onSelectOutput={() => Promise.reject(new Error('HUA_FLOW_NO_OUTPUT'))}
-      />,
-    )
-
-    fireEvent.click(screen.getByTestId(`version-select-task:${t1}:0`))
-
-    await waitFor(() => {
-      expect(screen.getByTestId('version-select-error').textContent).toBe('Could not switch output version.')
-    })
+  it('limits long strips to visible thumbnails, retains the active image on failure and labels broken thumbnails', async () => {
+    const taskId = newGenTaskId()
+    const versions = [{ taskId, mediaIds: Array.from({ length: 40 }, () => newMediaObjectId()) }]
+    const select = vi.fn().mockRejectedValue(new Error('offline'))
+    const { container } = render(<VersionGallery nodeId={newNodeId()} nodeTitle="Shot" kind="video"
+      mediaView={{ versions }} urlFor={defaultMediaUrlFor} t={t} onSelectOutput={select} />)
+    expect(container.querySelectorAll('img').length).toBeLessThan(40)
+    const second = screen.getByTestId(`version-select-task:${taskId}:1`)
+    const thumb = second.querySelector('img')!
+    expect(thumb.src).toContain('?v=thumb')
+    fireEvent.error(thumb)
+    expect(second.textContent).toBe('v1 · #2')
+    fireEvent.click(second)
+    expect(select).toHaveBeenCalledWith({ taskId, index: 1 })
+    expect((await screen.findByRole('alert')).textContent).toBe(t('versionSelectFailed'))
+    expect(screen.getByRole('button', { pressed: true }).getAttribute('aria-label')).toBe('Switch to v1 · #1')
   })
 })

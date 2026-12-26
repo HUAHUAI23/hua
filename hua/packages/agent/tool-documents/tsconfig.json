@@ -3,6 +3,8 @@
   "compilerOptions": { "rootDir": "src", "outDir": "lib/types" },
   "include": ["src"],
   "references": [
+    { "path": "../../canvas/canvas" },
+    { "path": "../../content/story-assets" },
     { "path": "../../../../vendor/cordis" },
     { "path": "../../../../packages/core/tools" },
     { "path": "../../../../packages/util/brand" },

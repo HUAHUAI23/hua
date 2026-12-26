@@ -28,6 +28,7 @@
     "@hua/canvas-yjs": "workspace:~",
     "@hua/documents": "workspace:~",
     "@hua/ids": "workspace:~",
+    "@hua/story-assets": "workspace:~",
     "@hua/ui-kit": "workspace:~",
     "@platejs/basic-nodes": "^53.0.0",
     "@platejs/indent": "^53.0.0",

@@ -151,17 +151,20 @@ export class ChainJobs {
     if (request.chain === 'shots_compile' && !binding.compilerVersion?.trim()) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
     const approved = binding.model && { ...binding.model }
     if (approved) {
-      const { session, quote, policy } = approved
-      verifyChainQuote(quote)
+      const { session, quote } = approved
+      if (approved.conversation) approved.policy.checkRoute()
+      else {
+        verifyChainQuote(approved.quote)
+        checkChainApproval(approved.quote, approved.policy)
+      }
       if (session.id !== sessionId || (owner && owner.session !== session)) throw new ChainError('HUA_CHAIN_FORBIDDEN')
-      if (session.id !== quote.units[0].request.sessionId || currency !== quote.estimate.currency
+      if (session.id !== quote.units[0].request.sessionId || currency !== (quote.price?.currency ?? 'unknown')
         || !isDeepStrictEqual(input, quote.input) || !isDeepStrictEqual(module.protocols, quote.units[0].prompt.protocols)) {
         throw new ChainError('HUA_CHAIN_APPROVAL_REQUIRED')
       }
-      checkChainApproval(quote, policy)
     }
     const dispatch = { ...binding, ...(approved && { model: approved }) }
-    const entry = this.#store.reserve(approved?.quote.input ?? input, sessionId, currency, approved?.quote.estimate.amount)
+    const entry = this.#store.reserve(approved?.quote.input ?? input, sessionId, currency, approved?.conversation ? undefined : approved?.quote.estimate.amount)
     if (!entry.created) return entry.run
     this.#notifyProgress(entry.run)
     return this.#dispatch(entry.run.id, module, dispatch)

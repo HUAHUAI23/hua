@@ -209,7 +209,7 @@ export function resolveContext(input: ChainRequest, services: Readers) {
       case 'assets_extract':
         return { script: read(intent.script), ...manifest(intent) }
       case 'storyboard':
-        return { script: read(intent.script), draft: intent.draft && read(intent.draft), ...manifest(intent) }
+        return { instruction: intent.instruction, script: read(intent.script), draft: intent.draft && read(intent.draft), ...manifest(intent) }
       case 'shots_compile':
         media = intent.uploads?.map(mediaId => ({ mediaId })) ?? []
         return {

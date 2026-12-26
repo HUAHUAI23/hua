@@ -1,4 +1,5 @@
 /** 按稳定镜号生成制作描述，在分镜原序中编译预览。 */
+import { promptNames } from '../../asset-names.ts'
 import { compilePlanGraph, parseShotEnvelope, type PlanShot } from '@hua/compiler'
 import { extractReferences, type ShotId } from '@hua/contracts'
 import type { ChainContext } from '../../input.ts'
@@ -89,9 +90,10 @@ export async function executeShotsCompileChain(input: ChainRequest, execution: C
   if (!model) throw new ChainError('HUA_CHAIN_MODEL_UNAVAILABLE')
   const { intent, locale } = input
   const context = model.context(0)
+  const names = promptNames(context.assets)
   const storyboard = context.documents[0]
   if (!compilerVersion?.trim() || !storyboard || !context.shotReferences) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
-  const sources = selectedShots(storyboard.content, intent.shotIds)
+  const sources = selectedShots(names.encode(storyboard.content), intent.shotIds)
   const generated = new Map<ShotId, Production>()
   const diagnostics: ChainDiagnostic[] = []
   for (const [unit, shotId] of intent.shotIds.entries()) {
@@ -99,7 +101,7 @@ export async function executeShotsCompileChain(input: ChainRequest, execution: C
     if (!source) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
     const edit = intent.edits?.find(item => item.shotId === shotId)
     const output = await runChainOutput({
-      unit, model, signal, locale, parse: raw => parseShotsCompileOutput(raw, source, edit),
+      unit, model, signal, locale, parse: raw => names.parse(raw, text => parseShotsCompileOutput(text, source, edit)),
     })
     diagnostics.push(...output.diagnostics.map(item => ({ ...item, shotId })))
     if (!output.ok) return { ...toChainFailureCompletion(output, model.usage), diagnostics }
@@ -117,7 +119,7 @@ export function compileDraft(
   workUnits(input)
   const storyboard = context.documents[0]
   if (!storyboard) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
-  return compileShots(input, context, compilerVersion, selectedShots(storyboard.content, input.intent.shotIds),
+  return compileShots(input, context, compilerVersion, selectedShots(promptNames(context.assets).encode(storyboard.content), input.intent.shotIds),
     { amount: 0, currency: 'CNY', metrics: { calls: 0 } }, [])
 }
 
@@ -128,14 +130,15 @@ function compileShots(
 ): ChainCompletion {
   const { intent, locale } = input
   if (!context.shotReferences || !compilerVersion.trim()) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
+  const names = promptNames(context.assets)
   const shots: PlanShot[] = Array.from(sources, ([shotId, source]) => {
     const value = generated?.get(shotId)
     if (generated && !value) throw new ChainError('HUA_CHAIN_OUTCOME_UNKNOWN')
     const edit = intent.edits?.find(item => item.shotId === shotId)
     const firstFrame = value ? value.firstFrame : edit?.firstFrame === null ? undefined : edit?.firstFrame ?? source.firstFrame
     return {
-      shotId, ordinal: source.index, title: source.title ?? shotId, body: value?.body ?? edit?.body ?? source.body, sourceShotBody: source.body,
-      ...(firstFrame && { keyframe: { prompt: firstFrame } }),
+      shotId, ordinal: source.index, title: source.title ?? shotId, body: names.encode(value?.body ?? edit?.body ?? source.body), sourceShotBody: source.body,
+      ...(firstFrame && { keyframe: { prompt: names.encode(firstFrame) } }),
       ...(source.duration ? { sourceDuration: source.duration } : value && { duration: { kind: 'seconds', seconds: value.duration } }),
       ...(source.continues && { continuesFromShotId: source.continues.shotId }),
     }

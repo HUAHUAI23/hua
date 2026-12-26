@@ -71,7 +71,6 @@ test.describe('「画一只猫」演示脚本（第 1–8 步）', () => {
       await expect(page.getByText('黑猫已生成', { exact: true })).toBeVisible()
       await expect(cards).toHaveCount(2)
       await completed(node, home, 'agent', 2)
-      await expect(page.getByTestId(/^version-item-/)).toHaveCount(2)
       expect(requests).toMatchObject([{ prompt: orange }, { prompt: '黑猫' }])
       await page.screenshot({ path: test.info().outputPath('redraw.png') })
     }, { llm: catServer, beforeImage: () => gate.promise })
@@ -198,7 +197,7 @@ test.describe('「画一只猫」演示脚本（第 1–8 步）', () => {
 })
 
 async function completed(node: Locator, home: string, author: 'person' | 'agent', count: number) {
-  await expect(node).toContainText(/Completed|已完成/)
+  if (count > 1) await expect(node.getByTestId(/^version-select-/)).toHaveCount(count)
   await expect.poll(() => node.getByRole('img').first().evaluate(element => (element as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
   const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
   try {

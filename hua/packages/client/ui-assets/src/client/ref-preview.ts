@@ -141,7 +141,7 @@ export function filterStoryAssets(
   return assets.filter(asset => {
     if (typeFilter !== 'all' && asset.type !== typeFilter) return false
     if (!needle) return true
-    if (asset.name.toLocaleLowerCase('und').includes(needle)) return true
+    if (asset.name.toLocaleLowerCase('und').includes(bareNeedle)) return true
     if (asset.refKey.toLocaleLowerCase('und').includes(bareNeedle)) return true
     if (`@${asset.refKey}`.toLocaleLowerCase('und').includes(needle)) return true
     if (asset.description?.toLocaleLowerCase('und').includes(needle)) return true

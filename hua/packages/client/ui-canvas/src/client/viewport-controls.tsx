@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import css from './surface.module.css'
 
@@ -11,6 +11,7 @@ const icons = {
 }
 
 interface Controls {
+  children?: ReactNode
   t: PropsLocale<'huaFlow'>['t']
   zoom: number
   mapOpen: boolean
@@ -23,7 +24,7 @@ interface Controls {
 }
 
 /** Viewport actions return keyboard focus to the canvas after use. */
-export function ViewportControls({ t, zoom, mapOpen, toggleMap, zoomIn, zoomOut, zoomTo, fit, focusPane }: Controls) {
+export function ViewportControls({ children, t, zoom, mapOpen, toggleMap, zoomIn, zoomOut, zoomTo, fit, focusPane }: Controls) {
   const guide = useRef<HTMLDialogElement>(null)
   const [editing, setEditing] = useState(false)
   const percent = Math.round(zoom * 100)
@@ -94,6 +95,7 @@ export function ViewportControls({ t, zoom, mapOpen, toggleMap, zoomIn, zoomOut,
   return <div className={css.controls} onBlur={event => {
     if (!event.currentTarget.contains(event.relatedTarget)) setEditing(false)
   }}>
+    {children}
     {action('miniMap', toggleMap)}
     <span className={css.divider} />
     {action('zoomOut', zoomOut)}

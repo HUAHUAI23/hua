@@ -43,14 +43,25 @@ const cards = {
   }).refine(m => m.receipt.runId === m.runId),
 }
 
-/** Tool names registered by the chain plugin. */
-export const chainTools = Object.keys(cards)
+const actions = new Map<string, z.infer<typeof chain>>([
+  ['write_script', 'screenplay'], ['revise_script', 'screenplay'], ['set_style', 'style'],
+  ['extract_assets', 'assets_extract'], ['write_storyboard', 'storyboard'], ['revise_storyboard', 'storyboard'],
+  ['compile_shots', 'shots_compile'], ['watch_video', 'watch'], ['review_shots', 'review'],
+])
+
+/** Current actions and historical names share the persisted card projections. */
+export const chainTools = [...Object.keys(cards), ...actions.keys()]
 
 /** @param tool - Recorded name.
  * @param meta - Unwrapped presentation metadata.
  * @returns Validated historical fields or null for a generic row.
  */
 export function readChain(tool: string, meta: unknown) {
+  const expected = actions.get(tool)
+  if (expected) {
+    const parsed = cards.chain_read.safeParse(meta).data
+    return parsed?.chain === expected ? parsed : null
+  }
   if (!Object.hasOwn(cards, tool)) return null
   return cards[tool as keyof typeof cards].safeParse(meta).data ?? null
 }

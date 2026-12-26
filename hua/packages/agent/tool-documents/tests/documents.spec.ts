@@ -10,6 +10,7 @@ import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as kit from '@hua/agent-kit'
 import { openTestDatabase } from '@hua/db'
 import * as documents from '@hua/documents'
+import { createFakeStoryAssets } from '@hua/story-assets'
 import { newCanvasId, newProjectId } from '@hua/ids'
 import { assert, expect, it, onTestFinished } from 'vitest'
 import * as plugin from '../src/index.ts'
@@ -29,6 +30,8 @@ async function fixture() {
   ctx.provide('huaDb', database)
   await ctx.plugin(documents)
   await ctx.plugin(kit)
+  ctx.provide('storyAssets', createFakeStoryAssets())
+  ctx.provide('canvas', { get: () => ({ projectId: scope.id }) })
   const harness = await mountAgentLoopTestHarness(ctx)
   const agent = await harness.create(sessionId)
   const registration = agent.ctx.plugin(plugin)
@@ -162,6 +165,8 @@ it('exposes documents to hua-general and keeps other preset scopes unchanged', a
   await ctx.plugin(Loader)
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(kit)
+  ctx.provide('storyAssets', createFakeStoryAssets())
+  ctx.provide('canvas', { get: () => ({ projectId: scope.id }) })
   ctx.provide('documents', documents.createFakeDocuments())
   ctx.loader.builtins.documents = plugin
   await ctx.plugin(AgentPresets, {})
@@ -177,4 +182,27 @@ it('exposes documents to hua-general and keeps other preset scopes unchanged', a
   expect(ctx.huaTools.list(general.key).map(tool => tool.name).sort()).toEqual(['doc_create', 'doc_list', 'doc_read', 'doc_save'])
   expect(ctx.huaTools.list(other.key)).toEqual([])
   expect(ctx.huaTools.list()).toEqual([])
+})
+
+it('binds storyboard names in the owning project on create and save and rejects ambiguous edits', async () => {
+  const { ctx, remote, invoke } = await fixture()
+  const owner = { kind: 'canvas', id: newCanvasId() } as const
+  const origin = { author: 'person' } as const
+  const assets = ctx.storyAssets
+  const scene = assets.upsert(scope, { type: 'scene', name: '旧港口' }, origin)
+  const args = { scope: owner, kind: 'storyboard', title: '序幕', content: '抵达@旧港口' }
+  expect((await invoke('doc_create', args)).isError).toBe(false)
+  const [view] = remote.list(owner)
+  assert.isDefined(view)
+  expect(remote.read(view.id).content).toBe('抵达@scene_1')
+  const save = { documentId: view.id, expectedVersion: 1, content: '夜抵@旧港口' }
+  expect((await invoke('doc_save', save)).isError).toBe(false)
+  assets.upsert(scope, { ...scene, name: '码头' }, origin)
+  assets.upsert(scope, { type: 'scene', name: '旧港口' }, origin)
+  expect(remote.read(view.id).content).toBe('夜抵@scene_1')
+  assets.upsert(scope, { type: 'prop', name: '旧港口' }, origin)
+  expect((await invoke('doc_create', args)).error?.message).toContain('@旧港口（场景）')
+  expect((await invoke('doc_save', { ...save, expectedVersion: 2 })).error?.message).toContain('@旧港口（道具）')
+  expect(remote.list(owner)).toHaveLength(1)
+  expect(remote.history(view.id)).toHaveLength(2)
 })

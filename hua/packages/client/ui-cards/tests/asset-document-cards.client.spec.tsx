@@ -89,7 +89,7 @@ describe('AssetChangedCard', () => {
     expect(await view.findByText('Lin')).toBeTruthy()
     expect(view.getByText(heading)).toBeTruthy()
     expect(view.getByText(typeLabel)).toBeTruthy()
-    expect(view.getByText('@char_lin')).toBeTruthy()
+    expect(view.getByText('@Lin')).toBeTruthy()
 
     const img = await view.findByRole('img', { name: 'Lin' })
     expect(img.getAttribute('src')).toBe(`/hua/media/${mediaId}?v=thumb&rev=1`)
@@ -151,7 +151,7 @@ describe('AssetChangedCard', () => {
     const view = render(<Card {...props as ComponentProps<typeof Card>} />)
     expect(await view.findByText('Lin')).toBeTruthy()
     expect(view.getByText(en.assetImageAttached)).toBeTruthy()
-    expect(view.getByText('@char_lin')).toBeTruthy()
+    expect(view.getByText('@Lin')).toBeTruthy()
     expect(view.getByText('Image @img_lin_1')).toBeTruthy()
 
     const img = await view.findByRole('img', { name: 'Lin' })
@@ -231,11 +231,17 @@ describe('AssetChangedCard', () => {
     const ctx = new Context()
     onTestFinished(async () => { await ctx.fiber.dispose() })
     ctx.provide('layout', { selectPanel } as never)
+    let refreshNames: (() => void) | undefined
+    let name = '小林'
     Object.assign(ctx, {
       emit,
-      on: vi.fn(),
+      on: (event: string, listener: () => void) => {
+        if (event === 'hua/story-assets/changed') refreshNames = listener
+      },
       inject: (_names: readonly string[], run: (scope: Context) => void) => { run(ctx) },
-      remote: { $mount: async () => async () => {}, canvas: {}, chains: {}, cardTasks: { getAsset } },
+      remote: { $mount: async () => async () => {}, canvas: {}, chains: {}, cardTasks: { getAsset },
+        storyAssets: { list: async () => ({ ok: true, value: [{ name, refKey: 'char_lin', type: 'character' }] }) },
+       },
       effect: vi.fn(),
       slots: { inject: (_name: string, run: () => void) => { run() }, register },
     })
@@ -262,6 +268,10 @@ describe('AssetChangedCard', () => {
     }
     const view = render(<Card {...props as ComponentProps<typeof Card>} />)
     await act(async () => {})
+    expect(await view.findByText('@小林')).toBeTruthy()
+    name = '林姐'
+    await act(async () => { refreshNames?.() })
+    expect(await view.findByText('@林姐')).toBeTruthy()
     const button = view.getByRole('button', { name: en.openAssetBoard })
 
     await act(async () => { fireEvent.click(button) })

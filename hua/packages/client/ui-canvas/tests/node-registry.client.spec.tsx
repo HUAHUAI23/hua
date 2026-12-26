@@ -285,7 +285,7 @@ describe('VideoGenerationCard', () => {
     const img = screen.getByRole('img', { name: 'Midnight lantern' }) as HTMLImageElement
     expect(img.getAttribute('src')).toBe(`/hua/media/${media2}?v=poster`)
     expect(screen.getByTestId('video-duration-badge').textContent).toBe('0:08')
-    expect(screen.getByTestId('video-version-badge').textContent).toBe('versions 2')
+    expect(screen.queryByTestId('video-version-badge')).toBeNull()
     expect(screen.queryByTestId('video-model-name')).toBeNull()
     expect(screen.getByTestId('video-agent-badge').textContent).toBe('agentBadge')
     expect(card.textContent).not.toContain(longPrompt.slice(0, 20))

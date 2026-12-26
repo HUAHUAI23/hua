@@ -66,7 +66,7 @@ test('生成节点的参考图可从故事资产中选取', async () => {
   }, { mediaImport: true, asyncProviders: {} })
 })
 
-test('对话中的链卡片显示运行结果并可采纳', async () => {
+test('风格工具直接保存，卡片显示已采纳的结果', async () => {
   test.setTimeout(120_000)
   const prompt = '给这部短片提炼画面风格'
   const description = '雨夜港口，冷蓝主调，灯笼暖光点缀。'
@@ -86,17 +86,13 @@ test('对话中的链卡片显示运行结果并可采纳', async () => {
     if (start < 0) return defaultReply
     if (blocks.slice(start + 1).some(block => block.type === 'tool_result')) return '风格链已提交。'
     return {
-      name: 'chain_run',
-      input: { chain: 'style', locale: 'zh-Hans', idempotencyKey: 'e2e-style', intent: { description } },
+      name: 'set_style', input: { description },
     }
   }
-  await withApp(async ({ openCanvas, chat, page, home, resizeWindow, waitForApprovalPrompt, approveSpend }) => {
+  await withApp(async ({ openCanvas, chat, page, home, resizeWindow }) => {
     await resizeWindow(1440, 900)
     await openCanvas()
     await chat(prompt)
-    await waitForApprovalPrompt()
-    expect(styleRequests).toBe(0)
-    await approveSpend()
     await expect.poll(() => styleRequests).toBe(1)
 
     const card = page.locator('[data-card-kind="chain"]')
@@ -105,10 +101,6 @@ test('对话中的链卡片显示运行结果并可采纳', async () => {
     await card.getByRole('button', { name: /^(Review latest result|审阅最新结果)$/ }).click()
     await expect(card.getByText(summary)).toBeVisible()
     await expect(card.getByRole('alert')).toHaveCount(0)
-    await screenshots(page, 'chain-result')
-    expect(rows(home, 'SELECT id FROM style_profiles')).toHaveLength(0)
-
-    await card.getByRole('button', { name: /^(Confirm application|确认应用)$/ }).click()
     await expect(card.getByRole('button', { name: /^(Applied|已应用)$/ })).toBeDisabled()
     await expect(card.getByRole('alert')).toHaveCount(0)
     expect(rows(home, 'SELECT id FROM style_profiles')).toHaveLength(1)

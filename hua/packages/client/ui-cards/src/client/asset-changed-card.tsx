@@ -1,3 +1,4 @@
+import { useAssetNames, type NameActions } from './asset-names.ts'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { AssetType } from '@hua/story-assets/types'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
@@ -8,7 +9,7 @@ import type { AssetChangedPresentation } from './router.ts'
 import css from './cards.module.css'
 
 /** Story-asset card actions injected by the client plugin. */
-export interface AssetCardActions {
+export interface AssetCardActions extends NameActions {
   getAsset(target: CardAssetTarget): Promise<CardAssetSnapshot | null>
   locateAsset(target: CardAssetTarget): Promise<boolean>
   onReset(refresh: () => void): () => void
@@ -85,7 +86,8 @@ export function AssetChangedCard({ meta, callId, t, actions }: AssetChangedCardP
     }
   }
 
-  const displayName = snapshot?.name ?? meta.name ?? targetRef
+  const names = useAssetNames(actions, snapshot?.scope)
+  const displayName = names.labels.get(targetRef.replace(/^@/, '')) ?? snapshot?.name ?? meta.name ?? ''
   const displayType = snapshot?.type ?? meta.type
   const displayRef = snapshot?.ref ?? targetRef
   const media = snapshot?.media
@@ -151,7 +153,7 @@ export function AssetChangedCard({ meta, callId, t, actions }: AssetChangedCardP
             <span className={css.entityTitle}>{displayName}</span>
             <span className={css.entityMeta}>
               {displayType && <span>{t(ASSET_TYPE_KEYS[displayType])}</span>}
-              <code className={css.refBadge}>{displayRef}</code>
+              {displayName && <code className={css.refBadge}>@{displayName}</code>}
               {meta.action === 'attach_image' && (
                 <span>{t('assetImageSummary').replace('{ref}', meta.ref)}</span>
               )}

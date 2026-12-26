@@ -96,6 +96,12 @@ class AsyncQueue<T> {
 describe('NodeRunOverlay states and interactions', () => {
   const nodeId = newNodeId()
 
+  it.each(['cancelled', 'succeeded'] as const)('clears the overlay after %s', status => {
+    render(<NodeRunOverlay nodeId={nodeId} nodeType="image_generation" runtime={{ status }} t={t} />)
+    expect(screen.getByTestId('node-run-badge').textContent).toBe('')
+    expect(screen.queryByTestId('node-run-bar')).toBeNull()
+  })
+
   it.each<{
     status: CanvasNodeRunStatus
     expectedBadge: string
@@ -107,10 +113,9 @@ describe('NodeRunOverlay states and interactions', () => {
     { status: 'running', expectedBadge: 'running', hasProgress: true },
     { status: 'downloading', expectedBadge: 'downloading', hasProgress: true },
     { status: 'failed', expectedBadge: 'runStateFailed', hasProgress: false, barTestId: 'node-run-error-summary' },
-    { status: 'skipped', expectedBadge: 'skipped', hasProgress: false, barTestId: 'node-run-skipped-summary' },
-    { status: 'cancelled', expectedBadge: 'cancelled', hasProgress: false, barTestId: 'node-run-cancelled-summary' },
-    { status: 'unknown', expectedBadge: 'unknown', hasProgress: false, barTestId: 'node-run-unknown-summary' },
-  ])('renders corner badge and status bar for $status', ({ status, expectedBadge, hasProgress, barTestId }) => {
+    { status: 'skipped', expectedBadge: '', hasProgress: false, barTestId: 'node-run-skipped-summary' },
+    { status: 'unknown', expectedBadge: '', hasProgress: false, barTestId: 'node-run-unknown-summary' },
+  ])('shows progress or recovery actions for $status', ({ status, expectedBadge, hasProgress, barTestId }) => {
     render(
       <NodeRunOverlay
         nodeId={nodeId}

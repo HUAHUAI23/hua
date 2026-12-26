@@ -81,16 +81,16 @@ function stopped({ run, usage }: StoredChainRun, status: 'cancelled' | 'interrup
 /** 仅补记已停止运行的最后一批回执，原调用已入账时保留原结果。 */
 export function recoverChainUsage(db: SqliteSession): void {
   const rows = db.all(`SELECT id, session_id, usage_json FROM chain_runs
-    WHERE state!='running' AND reserved_amount IS NOT NULL AND json_array_length(usage_json,'$.pending')>0`)
+    WHERE state!='running' AND json_array_length(usage_json,'$.pending')>0`)
   for (const row of rows) {
     const id = runId.parse(row.id)
     const sessionId = rowSchema.shape.session_id.parse(row.session_id)
     const { pending, ...usage } = usageSchema.parse(JSON.parse(z.string().parse(row.usage_json)))
     if (!pending) continue
-    for (const { unit, attempt, ...call } of pending) {
+    for (const { unit, attempt, costRef, ...call } of pending) {
       recordUsageInTransaction(db, {
         ...call, callRef: `chain:${id}:${unit}:${attempt}`, sessionId, operation: 'llm',
-        metric: 'token', currency: usage.currency, outcome: 'unknown',
+        metric: 'token', ...(costRef !== undefined && { currency: usage.currency, costRef }), outcome: 'unknown',
       })
     }
     db.run('UPDATE chain_runs SET usage_json=?, updated_at=? WHERE id=?', [JSON.stringify(usage), Date.now(), id])

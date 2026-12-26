@@ -583,13 +583,22 @@ export function resolveLiveChatModelPrice(
   return { price: builtin, source: 'builtin' }
 }
 
-function buildResolvedChatModelRoute(
+type ChatModelRuntime = Omit<ResolvedChatModelRoute, 'price' | 'priceSource'>
+
+function withPrice(ctx: Context, runtime: ChatModelRuntime): ResolvedChatModelRoute {
+  const { provider, model, limits } = runtime
+  const rates = resolveLiveChatModelPrice(ctx, provider, model, limits.maxInputTokens)
+  if (!rates) throw new LlmModelPricingError('HUA_LLM_PRICE_UNAVAILABLE', provider, model)
+  return { ...runtime, price: rates.price, priceSource: rates.source }
+}
+
+function buildChatModelRuntime(
   ctx: Context,
   provider: string,
   model: string,
   info: LlmResolvedModelInfo,
   defaults: ChatModelLimitDefaults,
-): ResolvedChatModelRoute {
+): ChatModelRuntime {
   const byokConnections = readByokLlmConnections(ctx)
   const catalogModel = findBuiltInChatModel(provider, model, byokConnections)
   const isByokRoute = provider.startsWith('hua-')
@@ -620,18 +629,11 @@ function buildResolvedChatModelRoute(
     throw new LlmModelPricingError('HUA_LLM_LIMITS_UNAVAILABLE', provider, model)
   }
 
-  const resolvedPrice = resolveLiveChatModelPrice(ctx, provider, model, maxInputTokens)
-  if (!resolvedPrice) {
-    throw new LlmModelPricingError('HUA_LLM_PRICE_UNAVAILABLE', provider, model)
-  }
-
   return {
     provider,
     model,
     modelKey: formatChatModelKey(provider, model),
     info,
-    price: resolvedPrice.price,
-    priceSource: resolvedPrice.source,
     vision: info.inputModalities?.includes('image') === true,
     limits: {
       contextWindow,
@@ -656,6 +658,23 @@ export async function resolveChatModelRoute(
   defaults: ChatModelLimitDefaults,
   signal?: AbortSignal,
 ): Promise<ResolvedChatModelRoute> {
+  return withPrice(ctx, await resolveChatModelRuntime(ctx, selection, defaults, signal))
+}
+
+/**
+ * Resolve model capabilities and limits for calls that do not require a quote.
+ * @param ctx - Host context.
+ * @param selection - Active conversation model.
+ * @param defaults - Configured token ceilings.
+ * @param signal - Cancellation signal.
+ * @returns Validated route without a pricing requirement.
+ */
+export async function resolveChatModelRuntime(
+  ctx: Context,
+  selection: { readonly provider?: string; readonly model?: string } | undefined,
+  defaults: ChatModelLimitDefaults,
+  signal?: AbortSignal,
+): Promise<ChatModelRuntime> {
   const provider = selection?.provider?.trim() ?? ''
   const model = selection?.model?.trim() ?? ''
   if (!provider || !model) {
@@ -673,7 +692,7 @@ export async function resolveChatModelRoute(
     throw new LlmModelPricingError('HUA_LLM_MODEL_UNAVAILABLE', provider, model, { cause: error })
   }
   getModelInfoCache(ctx)?.cache.set(formatChatModelKey(provider, model), info)
-  return buildResolvedChatModelRoute(ctx, provider, model, info, defaults)
+  return buildChatModelRuntime(ctx, provider, model, info, defaults)
 }
 
 /**
@@ -733,7 +752,7 @@ export function resolveChatModelRouteSync(
     }
     warmChatModelInfo(ctx, provider, model)
   }
-  return buildResolvedChatModelRoute(ctx, provider, model, info, defaults)
+  return withPrice(ctx, buildChatModelRuntime(ctx, provider, model, info, defaults))
 }
 
 /**

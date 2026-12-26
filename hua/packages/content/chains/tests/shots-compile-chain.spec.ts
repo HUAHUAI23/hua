@@ -151,7 +151,7 @@ it('重编选中镜头沿用身份，主图、编译版本、时长范围和模�
   const [first] = items(await host.run(request, [draft(body), draft('远景。')]))
   expect(first?.nodes[0]).toMatchObject({ bindings: [{ mediaObjectId: media }] })
   const single = { ...request, shotIds: [a] }
-  const repeated = await host.run(single, [draft(body)])
+  const repeated = await host.run(single, [draft('@林岚 走上木桥。')])
   expect(items(repeated)).toEqual([first])
   const [updated] = items(await host.run(single, [draft(body)], 'v2'))
   expect(updated?.inputFingerprint).not.toBe(first?.inputFingerprint)

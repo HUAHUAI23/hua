@@ -55,7 +55,7 @@ export const segment = z.strictObject({ mediaId: MediaObjectIdSchema, fromMs: z.
 export const assetType = z.enum(['character', 'scene', 'prop'])
 const pendingCall = z.strictObject({
   unit: z.int().nonnegative(), attempt: z.int().positive(), modelKey: z.string().min(1),
-  source: z.enum(['byok', 'cloud']), quantity: z.int().nonnegative(), costRef: z.number().nonnegative(),
+  source: z.enum(['byok', 'cloud']), quantity: z.int().nonnegative(), costRef: z.number().nonnegative().optional(),
   latencyMs: z.int().nonnegative(), createdAt: z.int().nonnegative(),
 })
 
@@ -84,7 +84,7 @@ const intents = {
   style: z.strictObject({ description: z.string().optional(), script: source.optional(), current: style.optional() })
     .refine(value => value.description !== undefined || value.script !== undefined),
   assets_extract: z.strictObject({ ...context, script: source }),
-  storyboard: z.strictObject({ ...context, script: source, draft: source.optional(), target }),
+  storyboard: z.strictObject({ ...context, instruction: z.string().trim().min(1).optional(), script: source, draft: source.optional(), target }),
   shots_compile: z.strictObject({
     ...shots, ...context, canvasId: CanvasIdSchema, video: model, firstFrame: model.optional(),
     edits: z.array(z.strictObject({

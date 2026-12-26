@@ -246,8 +246,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
     : t('skippedDetail')
 
   const staleSummary = retryError ?? staleText
-  const showStatusBar = displayStatus !== undefined && displayStatus !== 'succeeded'
-  const showStatusBadge = displayStatus !== undefined && !(isStale && displayStatus === 'succeeded')
+  const showStatusBar = displayStatus !== undefined && displayStatus !== 'succeeded' && displayStatus !== 'cancelled'
   const showDownstreamButton = hasDownstream && flows !== undefined && 'runDownstream' in flows
 
   const unknownDialog = confirmOpen && displayStatus === 'unknown' ? (
@@ -307,7 +306,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
         data-run-status={displayStatus}
         data-stale={isStale ? 'true' : undefined}
       >
-        {showStatusBadge && (
+        {(active || displayStatus === 'failed') && (
           <span className={css.runBadge} data-run-status={displayStatus}>
             <span
               className={active ? css.runBadgeSpinner : css.runBadgeDot}
@@ -333,7 +332,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
 
       {(showStatusBar || isStale) && (
         <div className={css.runOverlayStack}
-          data-media-overlay={media && (active || displayStatus === 'failed' || displayStatus === 'cancelled') ? 'true' : undefined}>
+          data-media-overlay={media && (active || displayStatus === 'failed') ? 'true' : undefined}>
           {showStatusBar && (
             <div
               className={css.runStatusBar}
@@ -345,9 +344,9 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
               onClick={event => { event.stopPropagation() }}
             >
               {media && active && <span aria-hidden="true" className={css.runBadgeSpinner} />}
-              {media && (displayStatus === 'failed' || displayStatus === 'cancelled') && <>
+              {media && displayStatus === 'failed' && <>
                 {refused ? <IconShieldOutlineRegular size={18} aria-hidden="true" /> : <IconWarningOutlineRegular size={18} aria-hidden="true" />}
-                {displayStatus === 'failed' && <strong>{t(refused ?? 'generationFailed')}</strong>}
+                <strong>{t(refused ?? 'generationFailed')}</strong>
               </>}
               {active && progressValue !== undefined && (
                 <div className={css.runProgressRow}>
@@ -402,26 +401,6 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
                 <div className={css.runBarRow}>
                   <span className={css.runBarText} data-testid="node-run-skipped-summary" title={skippedSummary}>
                     {skippedSummary}
-                  </span>
-                  {flows && (
-                    <button
-                      type="button"
-                      className={css.runBarAction}
-                      data-testid="node-run-retry-button"
-                      data-action="retry-run"
-                      disabled={!canRetry}
-                      onClick={handleRetryClick}
-                    >
-                      {t('retryRun')}
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {displayStatus === 'cancelled' && (
-                <div className={css.runBarRow}>
-                  <span className={css.runBarText} data-testid="node-run-cancelled-summary">
-                    {retryError ?? t('cancelled')}
                   </span>
                   {flows && (
                     <button

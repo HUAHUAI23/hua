@@ -400,6 +400,7 @@ describe('StalenessBanner upstream inspection, sync, and Agent handoff', () => {
     ctx.provide('layout', { selectPanel(_id: MainPanelId | null) {} } as never)
     vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
     runtime.remote.provideNamespaces({
+      storyAssets: { list: async () => ({ ok: true, value: [] }) },
       documents: {
         list: vi.fn(async (s: DocumentScope, filter?: { readonly kind?: DocumentKind }) =>
           ({ ok: true as const, value: store.list(s, filter) })),

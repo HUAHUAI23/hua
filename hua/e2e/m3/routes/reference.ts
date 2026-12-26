@@ -77,10 +77,9 @@ export const REFERENCE_ROUTE_SCENARIO: M3RouteScenario = {
       phase: 'insert',
       label: '按分镜 v2 编译 PlanGraph（仅文本与用户资产）并插入画布（零自动生成）',
       actor: 'agent',
-      toolOrMethod: 'chain_run(shots_compile) -> canvas.insertPlan',
+      toolOrMethod: 'compile_shots',
       idempotencyKey: 'm3-ref:compile:1',
-      approval: 'approved',
-      billing: { category: 'llmChain', count: 1 },
+      approval: 'not_required',
       planInsertion: {
         shotIdentities: ['doc:ref-storyboard:r01', 'doc:ref-storyboard:r02', 'doc:ref-storyboard:r03'],
         converged: false,
@@ -157,14 +156,14 @@ export const REFERENCE_ROUTE_SCENARIO: M3RouteScenario = {
   ],
   expectedSelectedVersions: { r01: 1, r02: 2, r03: 1 },
   expectedBilling: {
-    llmChainCalls: 1,
+    llmChainCalls: 0,
     visionAnalysisCalls: 1,
     imageGenCalls: 0,
     videoGenCalls: 4,
     composeCalls: 0,
     rejectedOrBlockedCalls: 0,
     restartDuplicateCalls: 0,
-    totalBilledCalls: 6,
+    totalBilledCalls: 5,
   },
   expectedComposedDurationMs: 8000,
 }
@@ -194,13 +193,10 @@ export function resolveReferenceRouteReply(blocks: readonly ScriptedMessageBlock
   }
   if (toolUses.length === 1) {
     return {
-      name: 'chain_run',
+      name: 'compile_shots',
       input: {
-        chain: 'shots_compile',
-        documentId: 'doc:ref-storyboard',
-        version: 2,
-        locale: 'zh-Hans',
-        idempotencyKey: 'm3-ref:compile:1',
+        storyboard: { documentId: 'doc:ref-storyboard', version: 2 }, shotIds: ['s01', 's02', 's03'],
+        video: { model: 'video', params: {} },
       },
     }
   }

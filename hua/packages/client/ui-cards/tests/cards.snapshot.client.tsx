@@ -65,6 +65,7 @@ async function mountReplay(
   const runtime = await SlotTestRuntime.create()
   const { ctx, sessions } = runtime
   runtime.remote.provideNamespaces({
+    storyAssets: {},
     session: {},
     desktopFiles: {},
     chains: {},
@@ -553,6 +554,7 @@ it('cold-replays a session-scoped approval as approved-session without writes', 
   onTestFinished(() => runtime.dispose())
   const { ctx, sessions } = runtime
   runtime.remote.provideNamespaces({
+    storyAssets: {},
     session: {},
     desktopFiles: {},
     canvas: { canUndoAgentCall: write, undoAgentCall: write, apply: write },

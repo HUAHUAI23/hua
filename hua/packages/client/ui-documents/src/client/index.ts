@@ -1,6 +1,7 @@
 /** Client plugin registering the Hua Documents main panel and sidebar entry. */
 import { IconBrowseOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {} from '@hua/canvas-yjs/remote'
+import type {} from '@hua/story-assets/remote'
 import documentsRemote from '@hua/documents/remote'
 import type { Context } from '@deepseek-ai/cordis'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
@@ -220,7 +221,7 @@ function unwrap<T>(result: RemoteResult<T>): T {
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const disposeDocuments = await ctx.remote.$mount(documentsRemote)
   try {
-    ctx.inject(['remote.documents'], registerDocuments)
+    ctx.inject(['remote.documents', 'remote.storyAssets'], registerDocuments)
     return disposeDocuments
   } catch (error) {
     await disposeDocuments()
@@ -234,6 +235,9 @@ function registerDocuments(ctx: Context): void {
   const queryClient = createDocumentsQueryClient()
   ctx.effect(() => () => { queryClient.clear() }, 'hua-ui-documents: query client')
 
+  ctx.on('hua/story-assets/changed', () => {
+    void queryClient.invalidateQueries({ queryKey: [...documentsKeys.all, 'prompt-assets'] })
+  })
   ctx.on('connection/reset', () => {
     void queryClient.invalidateQueries({ queryKey: documentsKeys.all })
   })
@@ -248,6 +252,12 @@ function registerDocuments(ctx: Context): void {
 
   const actions: DocumentsActions = {
     deferLeave: prompt => ctx.layout.deferPanelLeave?.(DOCUMENTS_PANEL_ID, prompt) ?? (() => {}),
+    listPromptAssets: async scope => {
+      const canvas = scope.kind === 'canvas'
+        ? (await ctx.remote.canvas.list().then(unwrap)).items.find(item => item.id === scope.id)
+        : undefined
+      return ctx.remote.storyAssets.list(canvas?.projectId ? { kind: 'project', id: canvas.projectId } : scope, undefined).then(unwrap)
+    },
     listCanvases: async () => (await ctx.remote.canvas.list().then(unwrap)).items,
     listDocuments: (scope, filter) => ctx.remote.documents.list(scope, filter).then(unwrap),
     readDocument: (id, options) => ctx.remote.documents.read(id, options).then(unwrap),

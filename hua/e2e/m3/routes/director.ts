@@ -38,11 +38,11 @@ export const DIRECTOR_ROUTE_SCENARIO: M3RouteScenario = {
     {
       id: 'dir-02-screenplay',
       phase: 'chain',
-      label: '审批通过后执行 screenplay 链并应用剧本 v1',
+      label: '写剧本并保存 v1',
       actor: 'agent',
-      toolOrMethod: 'chain_run(screenplay) -> chain_apply',
+      toolOrMethod: 'write_script',
       idempotencyKey: 'm3-dir:screenplay:1',
-      approval: 'approved',
+      approval: 'not_required',
       billing: { category: 'llmChain', count: 1 },
       documentUpdates: { 'doc:script': 1 },
       payloadSample: '雨夜老港口，林岚提旧铜灯笼赴栈桥送信（3 镜头剧本 v1）。',
@@ -50,11 +50,11 @@ export const DIRECTOR_ROUTE_SCENARIO: M3RouteScenario = {
     {
       id: 'dir-03-style-and-assets',
       phase: 'chain',
-      label: '审批通过后执行 style 与 assets_extract 链，绑定稳定 @ref',
+      label: '设定风格并从剧本抽取资产，确认后绑定稳定 @ref',
       actor: 'agent',
-      toolOrMethod: 'chain_run(style) + chain_run(assets_extract)',
+      toolOrMethod: 'set_style + extract_assets',
       idempotencyKey: 'm3-dir:look:1',
-      approval: 'approved',
+      approval: 'not_required',
       billing: { category: 'llmChain', count: 2 },
       documentUpdates: { 'style:profile': 1 },
       payloadSample: '风格档案 rev=1；已确认资产引用 @char_lin、@scene_harbor、@prop_lantern。',
@@ -62,11 +62,11 @@ export const DIRECTOR_ROUTE_SCENARIO: M3RouteScenario = {
     {
       id: 'dir-04-storyboard-v1',
       phase: 'chain',
-      label: '审批通过后执行 storyboard 链并应用分镜 v1',
+      label: '写分镜表并保存 v1',
       actor: 'agent',
-      toolOrMethod: 'chain_run(storyboard) -> chain_apply',
+      toolOrMethod: 'write_storyboard',
       idempotencyKey: 'm3-dir:storyboard:1',
-      approval: 'approved',
+      approval: 'not_required',
       billing: { category: 'llmChain', count: 1 },
       documentUpdates: { 'doc:storyboard': 1 },
       payloadSample: '分镜 v1：s01（3s 远景）、s02（3s 中景接续 s01）、s03（2s 特写接续 s02）。',
@@ -76,10 +76,9 @@ export const DIRECTOR_ROUTE_SCENARIO: M3RouteScenario = {
       phase: 'insert',
       label: '编译三镜头计划并插入画布（插入后零自动生成）',
       actor: 'agent',
-      toolOrMethod: 'chain_run(shots_compile) -> canvas.insertPlan',
+      toolOrMethod: 'compile_shots',
       idempotencyKey: 'm3-dir:compile:1',
-      approval: 'approved',
-      billing: { category: 'llmChain', count: 1 },
+      approval: 'not_required',
       planInsertion: {
         shotIdentities: ['doc:storyboard:s01', 'doc:storyboard:s02', 'doc:storyboard:s03'],
         converged: false,
@@ -104,10 +103,9 @@ export const DIRECTOR_ROUTE_SCENARIO: M3RouteScenario = {
       phase: 'insert',
       label: '重编分镜 v2 并收敛插入画布，保留镜头身份与手改提示词',
       actor: 'agent',
-      toolOrMethod: 'chain_run(shots_compile) -> canvas.insertPlan(converge)',
+      toolOrMethod: 'compile_shots',
       idempotencyKey: 'm3-dir:compile:2',
-      approval: 'approved',
-      billing: { category: 'llmChain', count: 1 },
+      approval: 'not_required',
       clearedStaleTargets: ['plan:s02'],
       planInsertion: {
         shotIdentities: ['doc:storyboard:s01', 'doc:storyboard:s02', 'doc:storyboard:s03'],
@@ -173,9 +171,9 @@ export const DIRECTOR_ROUTE_SCENARIO: M3RouteScenario = {
       phase: 'review',
       label: '执行 watch 与 review 链（只出报告，不改画布）',
       actor: 'agent',
-      toolOrMethod: 'chain_run(watch) + chain_run(review)',
+      toolOrMethod: 'watch_video + review_shots',
       idempotencyKey: 'm3-dir:review:1',
-      approval: 'approved',
+      approval: 'not_required',
       billing: { category: 'llmChain', count: 2 },
       payloadSample: '看片与审片完成：三镜头构图与接续一致，可进入本地合成。',
     },
@@ -205,14 +203,14 @@ export const DIRECTOR_ROUTE_SCENARIO: M3RouteScenario = {
   expectedCanvasShotIdentities: ['doc:storyboard:s01', 'doc:storyboard:s02', 'doc:storyboard:s03'],
   expectedSelectedVersions: { s01: 1, s02: 2, s03: 1 },
   expectedBilling: {
-    llmChainCalls: 8,
+    llmChainCalls: 6,
     visionAnalysisCalls: 0,
     imageGenCalls: 0,
     videoGenCalls: 4,
     composeCalls: 0,
     rejectedOrBlockedCalls: 0,
     restartDuplicateCalls: 0,
-    totalBilledCalls: 12,
+    totalBilledCalls: 10,
   },
   expectedComposedDurationMs: 8000,
 }
@@ -237,24 +235,16 @@ export function resolveDirectorRouteReply(blocks: readonly ScriptedMessageBlock[
   }
   if (toolUses.length === 1) {
     return {
-      name: 'chain_run',
-      input: {
-        chain: 'screenplay',
-        intent: DIRECTOR_ROUTE_PROMPT,
-        locale: 'zh-Hans',
-        idempotencyKey: 'm3-dir:screenplay:1',
-      },
+      name: 'write_script',
+      input: { instruction: DIRECTOR_ROUTE_PROMPT, title: '雨夜送信' },
     }
   }
   if (texts.includes('重编')) {
     return {
-      name: 'chain_run',
+      name: 'compile_shots',
       input: {
-        chain: 'shots_compile',
-        documentId: 'doc:storyboard',
-        version: 2,
-        locale: 'zh-Hans',
-        idempotencyKey: 'm3-dir:compile:2',
+        storyboard: { documentId: 'doc:storyboard', version: 2 }, shotIds: ['s01', 's02', 's03'],
+        video: { model: 'video', params: {} },
       },
     }
   }

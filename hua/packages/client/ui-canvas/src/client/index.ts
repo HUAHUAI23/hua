@@ -434,7 +434,7 @@ const en = {
   referenceImageDuration: 'Set the duration to 8 seconds to use reference images.',
   needReference: 'Add a reference image, video or audio clip.',
 
-  assetPicker: 'Assets', noAssets: 'No matching media yet.', assetsFailed: 'Could not load assets. Try again.',
+  ambiguousAsset: 'Choose a reference for this shared name', assetPicker: 'Assets', noAssets: 'No matching media yet.', assetsFailed: 'Could not load assets. Try again.',
   batchActions: 'Batch actions', runSelected: 'Run selected nodes', reorderMedia: 'Drag to reorder or drag away to remove',
   prompt: 'Prompt', model: 'Model', run: 'Run', remove: 'Remove', cancel: 'Cancel',
   invalid: 'Choose a valid PNG, JPEG or WebP image.', submitting: 'Submitting…', cancelling: 'Cancelling…', running: 'Generating…', queued: 'Queued', downloading: 'Preparing result…', cancelled: 'Cancelled', unknown: 'Needs confirmation',
@@ -519,14 +519,10 @@ const en = {
   runStateSyncFailed: 'Could not load run state. Retry before running.',
   retrySync: 'Retry',
   recheckConnection: 'Recheck connection',
-  versionGallery: 'Output versions',
   versionEmpty: 'No generated versions yet.',
-  effectiveManual: 'Manual selection',
-  effectiveAuto: 'Following latest',
-  effectiveBadgeManual: 'Effective · Manual',
-  effectiveBadgeAuto: 'Effective · Latest',
-  followLatest: 'Follow latest',
-  selectVersion: 'Use as output',
+  effectiveAuto: 'Using latest result',
+  followLatest: 'Use latest result',
+  selectVersion: 'Switch to',
   openInViewer: 'Open in viewer',
   versionSelectFailed: 'Could not switch output version.',
   thumbUnavailable: 'Thumbnail unavailable',
@@ -544,7 +540,6 @@ const en = {
   runGroup: 'Run group',
   cancelGroupRun: 'Cancel run',
   groupRunning: 'Running',
-  groupSucceeded: 'Completed',
   groupFailed: 'Failed',
   groupNoRunnableMembers: 'Add an image or video generation node to run this group.',
   groupRunError: 'Could not start group run.',
@@ -690,7 +685,7 @@ const zh: Record<keyof typeof en, string> = {
   referenceImageDuration: '使用参考图时，请将时长设为 8 秒',
   needReference: '请添加参考图、视频或音频',
 
-  assetPicker: '资产', noAssets: '暂无可用素材', assetsFailed: '加载资产失败，请重试',
+  ambiguousAsset: '素材重名，请选用以下引用', assetPicker: '资产', noAssets: '暂无可用素材', assetsFailed: '加载资产失败，请重试',
   batchActions: '批量操作', runSelected: '运行选中节点', reorderMedia: '拖动排序，拖远移除',
   prompt: '提示词', model: '模型', run: '运行', remove: '移除', cancel: '取消',
   invalid: '请选择有效的 PNG、JPEG 或 WebP 图片。', submitting: '正在提交…', cancelling: '正在取消…', running: '生成中…', queued: '排队中', downloading: '正在准备结果…', cancelled: '已取消', unknown: '等待确认',
@@ -775,16 +770,12 @@ const zh: Record<keyof typeof en, string> = {
   runStateSyncFailed: '无法加载运行状态，请重试后再运行。',
   retrySync: '重试',
   recheckConnection: '重新检查连接',
-  versionGallery: '输出版本',
   versionEmpty: '暂无生成版本。',
-  effectiveManual: '手动选定',
-  effectiveAuto: '自动跟随最新',
-  effectiveBadgeManual: '有效输出 · 手动',
-  effectiveBadgeAuto: '有效输出 · 最新',
-  followLatest: '跟随最新',
-  selectVersion: '设为有效输出',
+  effectiveAuto: '正在使用最新结果',
+  followLatest: '使用最新结果',
+  selectVersion: '切换到',
   openInViewer: '打开查看器',
-  versionSelectFailed: '无法切换输出版本。',
+  versionSelectFailed: '无法切换版本，请重试。',
   thumbUnavailable: '缩略图不可用',
   videoOutput: '视频',
   imageOutput: '图片',
@@ -800,7 +791,6 @@ const zh: Record<keyof typeof en, string> = {
   runGroup: '运行整组',
   cancelGroupRun: '取消运行',
   groupRunning: '运行中',
-  groupSucceeded: '已完成',
   groupFailed: '运行失败',
   groupNoRunnableMembers: '流程组内需至少包含一个生图或生视频节点才能运行。',
   groupRunError: '无法启动流程组运行。',
@@ -1000,9 +990,14 @@ function register(ctx: Context) {
   }
   ctx.effect(() => ctx.locale.register('huaFlow', { en, zh }), 'canvas dictionaries')
   const reset = new Set<() => void>()
+  const assetListeners = new Set<() => void>()
+  ctx.on('hua/story-assets/changed', () => {
+    for (const refresh of assetListeners) refresh()
+  })
   const docUpdatedListeners = new Set<(documentId?: DocumentId) => void>()
   const sectionFocusListeners = new Set<(request: CanvasSectionFocusChange) => void>()
   ctx.on('connection/reset', () => {
+    for (const refresh of assetListeners) refresh()
     for (const listener of reset) listener()
     for (const listener of docUpdatedListeners) listener(undefined)
   })
@@ -1099,13 +1094,21 @@ function register(ctx: Context) {
       priority: 100,
     }, CanvasNodeReference))
   })
+  const listPromptAssets: NonNullable<CanvasGenerationBridge['listPromptAssets']> = async canvasId => {
+    const canvas = (await ctx.remote.canvas.list().then(unwrap)).items.find(item => item.id === canvasId)
+    if (!canvas) throw new Error('HUA_CANVAS_NOT_FOUND')
+    return ctx.remote.storyAssets.list(canvas.projectId
+      ? { kind: 'project', id: canvas.projectId }
+      : { kind: 'canvas', id: canvasId }, undefined).then(unwrap)
+  }
   const generation: CanvasGenerationBridge = {
+    onAssetsChanged(refresh) {
+      assetListeners.add(refresh)
+      return () => { assetListeners.delete(refresh) }
+    },
+    listPromptAssets,
     listAssetImages: async canvasId => {
-      const canvas = (await ctx.remote.canvas.list().then(unwrap)).items.find(item => item.id === canvasId)
-      if (!canvas) throw new Error('HUA_CANVAS_NOT_FOUND')
-      const assets = await ctx.remote.storyAssets.list(canvas.projectId
-        ? { kind: 'project', id: canvas.projectId }
-        : { kind: 'canvas', id: canvasId }, undefined).then(unwrap)
+      const assets = await listPromptAssets(canvasId)
       const details = await Promise.all(assets.map(asset => ctx.remote.storyAssets.get(asset.id).then(unwrap)))
       return details.flatMap(asset => asset.images.map(image => ({
         title: image.caption || asset.name, id: image.mediaId,

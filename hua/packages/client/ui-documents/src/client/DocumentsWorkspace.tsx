@@ -1,6 +1,7 @@
 /** Main Documents workspace panel combining document list, Plate editor shell, and conflict resolution. */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
+import { assetNames } from '@hua/story-assets/types'
+import { useQuery, QueryClientProvider, type QueryClient } from '@tanstack/react-query'
 import type { DocumentAuthor, DocumentContent, DocumentId, DocumentKind, DocumentScope } from '@hua/documents/types'
 import { buildDocumentConflict, type DocumentConflictState } from './conflict.ts'
 import { ConflictDialog, type TranslateFn } from './ConflictDialog.tsx'
@@ -144,6 +145,20 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
   }, [listQuery.data])
 
   const loadedDoc = contentQuery.data
+  const storyboard = loadedDoc?.document.kind === 'storyboard'
+  const promptAssets = useQuery({
+    queryKey: [...documentsKeys.all, 'prompt-assets', activeScope],
+    enabled: Boolean(storyboard && activeScope && actions.listPromptAssets),
+    queryFn: () => activeScope && actions.listPromptAssets ? actions.listPromptAssets(activeScope) : [],
+  })
+  const names = useMemo(() => assetNames(storyboard ? promptAssets.data ?? [] : []), [storyboard, promptAssets.data])
+  // Feeding a quoted prefix back to Plate would replace the editor during typing.
+  const [edit, setEdit] = useState<{ id: typeof draftDocId, names: typeof names, stored: string, shown: string }>()
+  const local = edit && edit.id === draftDocId && edit.names === names && edit.stored === draftContent
+  if (edit && !local) setEdit(undefined)
+  const shownContent = local ? edit.shown : names.display(draftContent)
+  const { choices } = names.encode(shownContent)
+  const blocked = storyboard && Boolean(actions.listPromptAssets) && (promptAssets.isPending || promptAssets.isError || choices.length > 0)
 
   // Sync loaded document into draft state when switching documents or loading initial content.
   useEffect(() => {
@@ -216,7 +231,7 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
   }, [actions, t])
 
   const handleSave = useCallback(async () => {
-    if (!loadedDoc || saveMutation.isPending) return
+    if (blocked || !loadedDoc || saveMutation.isPending) return
     setSaveError(undefined)
     try {
       const saved = await saveMutation.mutateAsync({
@@ -236,7 +251,7 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
       }
       setSaveError(t(mapDocumentErrorKey(error)))
     }
-  }, [baseVersion, draftContent, loadedDoc, openConflictFromLatest, saveMutation, t])
+  }, [baseVersion, blocked, draftContent, loadedDoc, openConflictFromLatest, saveMutation, t])
 
   // Keyboard shortcut Ctrl+S / Cmd+S to save the active document.
   useEffect(() => {
@@ -444,9 +459,11 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
   }, [])
 
   const handleEditorChange = useCallback((next: string) => {
-    setDraftContent(next)
+    const stored = names.encode(next).text
+    setEdit({ id: draftDocId, names, stored, shown: next })
+    setDraftContent(stored)
     setSaveError(undefined)
-  }, [])
+  }, [draftDocId, names])
 
   const handleCloseCreateModal = useCallback(() => {
     setCreateOpen(false)
@@ -679,7 +696,7 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
                         <button
                           type="button"
                           className={styles.primaryButton}
-                          disabled={!isDirty || saveMutation.isPending}
+                          disabled={blocked || !isDirty || saveMutation.isPending}
                           onClick={() => { void handleSave() }}
                         >
                           {t('saveButton')}
@@ -718,10 +735,12 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
                   </div>
 
                   <div className={historyOpen ? styles.editorWithDrawer : styles.editorOnly}>
+                    {storyboard && promptAssets.isError && <p role="alert">{t('assetLoadError')}</p>}
+                    {choices.length > 0 && <p role="alert">{t('ambiguousAsset')} {choices.join(' / ')}</p>}
                     <DocumentPlateEditor
                       key={loadedDoc.documentId}
                       ariaLabel={t('editorAriaLabel')}
-                      content={draftContent}
+                      content={shownContent}
                       format={loadedDoc.document.kind === 'text' ? 'free' : 'protocol'}
                       labels={editorLabels}
                       placeholder={t('editorPlaceholder')}

@@ -80,15 +80,15 @@ describe('story asset tools', () => {
     const { storyAssets, scope, invoke } = await setup()
     const created = storyAssets.upsert(scope, { type: 'character', name: '林花', description: '穿蓝色外套' }, { author: 'person' })
     const listed = await invoke('asset_list', { type: 'character' })
-    expect(listed).toMatchObject({ isError: false, value: { assets: [{ ref: created.refKey, name: '林花' }] } })
-    expect(listed.content).toEqual([{ type: 'text', text: `1 个故事资产：${created.refKey} 林花` }])
+    expect(listed).toMatchObject({ isError: false, value: { assets: [{ ref: '@林花', name: '林花' }] } })
+    expect(listed.content).toEqual([{ type: 'text', text: `1 个故事资产：@林花` }])
 
     const base = storyAssets.get(created.id).variants.find(variant => variant.stateKey === 'base')
     if (!base) throw new Error('Missing default state')
-    const read = await invoke('asset_read', { ref: created.refKey })
+    const read = await invoke('asset_read', { ref: '@林花' })
     expect(read).toMatchObject({
       isError: false,
-      value: { asset: { ref: created.refKey, name: '林花', variants: [{ ref: base.refKey, stateKey: 'base' }] } },
+      value: { asset: { ref: '@林花', name: '林花', variants: [{ ref: base.refKey, stateKey: 'base' }] } },
     })
     expect(storyAssets.resolveRef(scope, created.refKey)).toMatchObject({ kind: 'asset', assetId: created.id })
   })
@@ -103,7 +103,7 @@ describe('story asset tools', () => {
     if (!base || !rain) throw new Error('Missing test states')
     const front = storyAssets.addImage(rain.id, newMediaObjectId(), { caption: '撑伞正面' })
     const side = storyAssets.addImage(rain.id, newMediaObjectId(), { caption: '侧面' })
-    const header = `${asset.refKey} 林花（character）穿蓝色外套`
+    const header = `@林花（character）穿蓝色外套`
     const baseLine = `状态 ${base.refKey} 默认（base）`
     const rainLine = `状态 ${rain.refKey} 雨天（rain）`
     const frontLine = `主图 ${front.refKey} ${rain.refKey} ${front.mediaId} 撑伞正面`
@@ -152,7 +152,7 @@ describe('story asset tools', () => {
     const read = await invoke('asset_read', { ref: toolSeed.refKey })
     expect(read.value).toMatchObject({
       asset: {
-        ref: ui.refKey, name: ui.name, type: ui.type, description: ui.description,
+        ref: '@旧车站', name: ui.name, type: ui.type, description: ui.description,
         variants: ui.variants.map(variant => ({ ref: variant.refKey, stateKey: variant.stateKey, title: variant.title })),
         images: ui.images.map(image => ({
           ref: image.refKey, variantRef: state.refKey, mediaId: image.mediaId,

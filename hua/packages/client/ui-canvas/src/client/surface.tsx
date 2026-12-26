@@ -1,7 +1,10 @@
+import { assetNames, type AssetView } from '@hua/story-assets/types'
+import { AssetNamesContext } from './asset-names.ts'
 import { SelectionRun } from './selection-run.tsx'
 import { IconPlusOutlineRegular, IconRightUpOutlineRegular, IconTrashOutlineRegular, IconSpeakerOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Images } from './preview-host.ts'
 import { AssetIcon, NodeAssetDialog, nodeMedia, type AssetActions } from './node-asset.tsx'
+import { buildNodeVersionGallery, buildVersionViewerRequest } from './version-gallery-model.ts'
 import { NodeHistoryRail } from './node-history.tsx'
 import { hasDownstreamRunnableNodes } from './continuation.ts'
 import { SLOT_DRAG_TYPE } from './media-slots.tsx'
@@ -99,8 +102,12 @@ import { ViewportControls } from './viewport-controls.tsx'
 import { nodeSizes } from './node-size.ts'
 import css from './surface.module.css'
 
+const emptyNames = assetNames([])
+
 /** Host-backed bridge for loading generation models, editing nodes and running flows from the real canvas slot. */
 export interface CanvasGenerationBridge {
+  listPromptAssets?(canvasId: CanvasId): Promise<readonly AssetView[]>
+  onAssetsChanged?(refresh: () => void): () => void
   listAssetImages?(canvasId: CanvasId): Promise<readonly { title: string; id: MediaObjectId }[]>
   models(): Promise<readonly GenerationModelOption[]>
   reconcileParams?(
@@ -1544,6 +1551,18 @@ export function Surface({
     selectNodes(new Set([id]))
     void flow.current?.fitView({ nodes: [{ id }], padding: 0.3, maxZoom: 1, duration: REVEAL_DURATION_MS })
   }, [selectNodes])
+  const selectOutput = useCallback(async (id: NodeId, selected: SelectedOutput | null) => {
+    if (effectiveFlows?.selectOutput) {
+      await pendingEdits.flush(id)
+      await effectiveFlows.selectOutput({ nodeId: id, selected })
+      return
+    }
+    const data = effectiveGetNode(id)?.data
+    if (!data || !('mediaView' in data) || !resolvedOnChangeNode) return
+    const mediaView = selected ? { ...data.mediaView, selected } : { versions: data.mediaView.versions }
+    resolvedOnChangeNode(id, { ...data, mediaView })
+    await pendingEdits.flush(id)
+  }, [effectiveFlows, effectiveGetNode, pendingEdits, resolvedOnChangeNode])
   const nodeContext = useMemo(
     () => (mirror ? {
       mirror,
@@ -1556,6 +1575,7 @@ export function Surface({
       getRuntime: effectiveGetRuntime,
       subscribeRuntime: effectiveSubscribeRuntime,
       flows: effectiveFlows,
+      selectOutput: effectiveFlows?.selectOutput || resolvedOnChangeNode ? selectOutput : undefined,
       runStateSync,
       onRetryRunStateSync: generation?.nodeRunStates ? handleRetryRunStateSync : undefined,
       onRefreshModels: generation && !models ? handleRefreshModels : undefined,
@@ -1574,7 +1594,7 @@ export function Surface({
       ...(documents ? { documents } : {}),
       canvasId,
     } : null),
-    [mirror, registry, urlFor, t, resolvedModels, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, bridgeValidateParams, highlightStore, collapsedGroupIds, toggleGroupCollapse, handleGroupLayoutChange, activeFocusedSectionId, handleEnterSectionFocus, locateNode, hasUngroupAction, handleUngroup, locateConversation, actions.openMedia, documents, canvasId],
+    [mirror, registry, urlFor, t, resolvedModels, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, resolvedOnChangeNode, selectOutput, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, bridgeValidateParams, highlightStore, collapsedGroupIds, toggleGroupCollapse, handleGroupLayoutChange, activeFocusedSectionId, handleEnterSectionFocus, locateNode, hasUngroupAction, handleUngroup, locateConversation, actions.openMedia, documents, canvasId],
   )
   const selectedNodes = useMemo(
     () => (projectedGraph?.nodes ?? []).filter(node => node.selected && !node.hidden),
@@ -1739,10 +1759,9 @@ export function Surface({
       resolvedOnChangeNode(id, { ...data, prompt, mediaView: { ...data.mediaView, selected } })
       await pendingEdits.flush(id)
     } else {
-      await pendingEdits.flush(id)
-      await effectiveFlows?.selectOutput?.({ nodeId: id, selected })
+      await selectOutput(id, selected)
     }
-  }, [selectedNode, effectiveFlows, pendingEdits, resolvedOnChangeNode])
+  }, [selectedNode, selectOutput, pendingEdits, resolvedOnChangeNode])
 
   const contextIncludesSelection = Boolean(
     contextMenu && selectedNodes.length > 1 && selectedNodes.some(node => node.id === contextMenu.node.id),
@@ -1843,8 +1862,31 @@ export function Surface({
   }, [overview, selectNodes, focusPane])
   const startMove = useCallback(() => { closeContextMenu(); setMoving(true) }, [closeContextMenu])
   const sendSelection = useCallback(() => { void sendNodesToAgent(selectedNodes) }, [selectedNodes, sendNodesToAgent])
+  const [vocabulary, setVocabulary] = useState<{ id: CanvasId; names: ReturnType<typeof assetNames> | null }>()
+  useEffect(() => {
+    if (!generation?.listPromptAssets) return
+    const load = generation.listPromptAssets.bind(generation)
+    let revision = 0
+    function refresh() {
+      const request = ++revision
+      void load(canvasId).then(items => {
+        if (request === revision) setVocabulary({ id: canvasId, names: assetNames(items) })
+      }, () => {
+        if (request === revision) setVocabulary({ id: canvasId, names: null })
+      })
+    }
+    const dispose = generation.onAssetsChanged?.(refresh)
+    refresh()
+    return () => {
+      revision++
+      dispose?.()
+    }
+  }, [canvasId, generation])
+  const names = vocabulary?.id === canvasId ? vocabulary.names : undefined
   const loadAssets = useMemo(() => generation?.listAssetImages?.bind(generation, canvasId), [canvasId, generation])
   const setMediaUploading = useMemo(() => runtimeStore.setMediaUploading.bind(runtimeStore), [runtimeStore])
+  const selectedOutputs = selectedNode && 'mediaView' in selectedNode.data
+    ? selectedNode.data.mediaView.versions.length : 0
   const dockPassive = moving || marquee || selectedNodes.some(node => node.dragging)
   useLayoutEffect(() => {
     const surface = area.current
@@ -1853,27 +1895,29 @@ export function Surface({
     const dock = surface.querySelector('[data-canvas-dock]')
     const card = surface.querySelector(`[data-node-id="${selectedNodeId}"]`)
     if (!dock || !card) return
+    const strip = card.querySelector(`.${css.outputStrip}`)
     // Reframe on selection and layout changes only. Panning and zooming remain under user control.
     const observer = new ResizeObserver(() => {
       const bounds = surface.getBoundingClientRect()
       const panel = dock.getBoundingClientRect()
       const box = card.getBoundingClientRect()
       if (!box.height || !box.width || !panel.height || bounds.width <= 16) return
+      const height = Math.max(box.height, (strip?.getBoundingClientRect().bottom ?? box.bottom) - box.top)
       const clipped = box.left < bounds.left || box.right > bounds.right
       if (!clipped && (box.right < panel.left || box.left > panel.right)) return
       const bar = surface.querySelector('[data-node-toolbar]')?.getBoundingClientRect()
       const bottom = panel.top - 12
       const barBelow = bar && bar.top >= box.bottom
-      if (!clipped && box.bottom <= bottom && (!barBelow || bar.bottom <= bottom) && box.top >= bounds.top) return
+      if (!clipped && box.top + height <= bottom && (!barBelow || bar.bottom <= bottom) && box.top >= bounds.top) return
       const entry = surface.querySelector(`.${css.entry}`)?.getBoundingClientRect()
       const center = box.left - bounds.left + box.width / 2
-      const nextCenter = clipped || (entry && bar && bar.right > entry.left - 8) ? bounds.width / 2 : center
+      const nextCenter = clipped || (entry?.width && bar && bar.right > entry.left - 8) ? bounds.width / 2 : center
       const top = bounds.top + (bar?.height ?? 0) + 22
       const space = bottom - top
       if (space < 1) return
       const view = instance.getViewport()
-      const scale = Math.min(1, space / box.height, (bounds.width - 16) / box.width)
-      const nextTop = Math.max(top, Math.min(box.top, bottom - box.height * scale))
+      const scale = Math.min(1, space / height, (bounds.width - 16) / box.width)
+      const nextTop = Math.max(top, Math.min(box.top, bottom - height * scale))
       void instance.setViewport({
         zoom: view.zoom * scale,
         x: nextCenter - (center - view.x) * scale,
@@ -1883,8 +1927,9 @@ export function Surface({
     observer.observe(surface)
     observer.observe(dock)
     observer.observe(card)
+    if (strip) observer.observe(strip)
     return () => { observer.disconnect() }
-  }, [SelectedComposer, selectedNodeId, historyOpen, ready])
+  }, [SelectedComposer, selectedNodeId, historyOpen, ready, selectedOutputs])
   const blocked = offline || saving || !projectedGraph
   const imageModel = resolvedModels?.find(model => model.kind === 'image' && model.hasConnection !== false)
   const videoModel = resolvedModels?.find(model => model.kind === 'video' && model.hasConnection !== false)
@@ -1988,7 +2033,10 @@ export function Surface({
       if (!toolbarMedia?.mediaId || !toolbarMedia.kind) return
       const { mediaId, kind, title } = toolbarMedia
       if (kind === 'audio') setAudio({ title, mediaId })
-      else actions.openMedia?.({ source: 'canvas', items: [{ mediaId, title, kind,
+      else if (toolbarNode && 'mediaView' in toolbarNode.data && (toolbarNode.data.mediaView.versions.length > 1 || (toolbarNode.data.mediaView.versions[0]?.mediaIds.length ?? 0) > 1)) {
+        const { items, effectiveKey } = buildNodeVersionGallery(toolbarNode.data.mediaView, kind)
+        actions.openMedia?.(buildVersionViewerRequest(items, items.findIndex(item => item.key === effectiveKey), title, urlFor))
+      } else actions.openMedia?.({ source: 'canvas', items: [{ mediaId, title, kind,
         ...(kind === 'video' && { posterSrc: urlFor(mediaId, 'poster') }) }], index: 0 })
     },
     replace: () => {
@@ -2021,8 +2069,11 @@ export function Surface({
       }, () => { setFailed(true) }).finally(() => { setSaving(false) })
     },
   }
-  const createImage = (point = flowPoint(), prompt?: string) => {
-    if (!point || disabled) return
+  const encodedDraft = (names ?? emptyNames).encode(draftPrompt)
+  const needsNames = Boolean(generation?.listPromptAssets && !names && draftPrompt.includes('@'))
+  const draftBlocked = needsNames || encodedDraft.choices.length > 0
+  const createImage = (point = flowPoint(), fromDraft = false) => {
+    if (!point || disabled || (fromDraft && draftBlocked)) return
     const { w, h } = registry.get('image_generation')?.defaultSize ?? nodeSizes.image_generation
     setAddMenu(undefined)
     area.current?.focus({ preventScroll: true })
@@ -2033,7 +2084,7 @@ export function Surface({
       y: point.y - h / 2,
       ...(imageModel && { model: imageModel.key }),
       ...(activeFocusedSectionId ? { sectionId: activeFocusedSectionId } : {}),
-    }, prompt)
+    }, fromDraft ? encodedDraft.text : undefined)
   }
   const addLeaf = useCallback((kind: Exclude<CanvasAddLeaf['nodeType'], 'local_upload'>): CanvasAddLeaf => {
     switch (kind) {
@@ -2108,7 +2159,7 @@ export function Surface({
       return
     }
     if (kind === 'image_generation' && !point.drop) {
-      createImage(point.toolbar ? { ...point, y: point.y - 80 / zoom } : point, point.draft ? draftPrompt : undefined)
+      createImage(point.toolbar ? { ...point, y: point.y - 80 / zoom } : point, point.draft)
       return
     }
     const edge = point.drop && edgeForDrop(point.drop, kind)
@@ -2145,11 +2196,11 @@ export function Surface({
       : { x: event.clientX - rect.left, y: event.clientY - rect.top }
     setContextMenu(null)
     const layout = addMenuLayout(anchor, rect)
-    if (draft && button) {
+    if (toolbar && button) {
       layout.top = button.top - rect.top - 12
       layout.maxHeight = Math.min(layout.maxHeight, layout.top - ADD_MENU_MARGIN)
     }
-    setAddMenu({ ...point, ...layout, toolbar, draft, above: draft })
+    setAddMenu({ ...point, ...layout, toolbar, draft, above: toolbar })
   }, [disabled, flowPoint])
   const openAddMenuOnPane = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
     if (!isEmptyPaneTarget(event.target)) return
@@ -2183,6 +2234,7 @@ export function Surface({
     }),
     [disabled, focusedEdges, handleDisconnectEdge, hasDisconnectAction, t],
   )
+  const showDraft = !selectedNodes.length && resolvedOnChangeNode && !overview
   const syncStatus = offline ? 'disconnected' : failed ? 'unsaved' : saving || pendingWrites > 0 || !ready ? 'syncing' : 'synced'
   const focused = focus && selectedNodes.length === 1 && selectedNodes[0]?.id === focus.nodeId ? selectedNodes[0] : undefined
   const mapBounds = mapOpen && overview ? getNodesBounds(visibleProjectedNodes) : undefined
@@ -2303,6 +2355,8 @@ export function Surface({
       <button type="button" onClick={() => audioDialog.current?.close()}>{t('close')}</button>
       <audio aria-label={audio.title} src={urlFor(audio.mediaId)} controls autoPlay />
     </dialog>}
+    {names === null && ((needsNames && !selectedNodes.length && !overview) || graph?.nodes.some(({ data }) => typeof data.prompt === 'string' && data.prompt.includes('@'))) && <p className={css.notice} role="alert">{t('assetsFailed')}</p>}
+    <AssetNamesContext.Provider value={names ?? emptyNames}>
     <RunSlot.Provider value={selectedNode && runSlot ? { id: selectedNode.id, element: runSlot, disabled, ...groupActions } : null}>
     {projectedGraph && nodeContext && <CanvasNodeProvider value={nodeContext}>
       <CanvasEdgeProvider value={edgeContext}>
@@ -2336,7 +2390,7 @@ export function Surface({
           {overview && <Overview onSelect={selectNodes} nodes={visibleProjectedNodes} edges={visibleProjectedEdges} />}
           {!marquee && selectedNodes.length > 1 && <SelectionBounds nodes={selectedNodes} />}
           {!overview && !contextMenu && !addMenu && toolbarNode && selectedNodes.length <= 1 &&
-            <CanvasNodeToolbar node={toolbarNode} t={t} disabled={disabled} runSlot={setRunSlot}
+            <CanvasNodeToolbar node={toolbarNode} urlFor={urlFor} t={t} disabled={disabled} runSlot={setRunSlot}
               {...toolbarActions} />}
         </ReactFlow>
       </CanvasEdgeProvider>
@@ -2348,7 +2402,7 @@ export function Surface({
       {CANVAS_ADD_MENU_KINDS.filter(kind => !addMenu.drop || edgeForDrop(addMenu.drop, kind)).map((kind, index) => {
         const copy = addMenuCopy(kind, t)
         return <button key={kind} type="button" role="menuitem" autoFocus={index === 0} className={`${css.contextMenuItem} ${css.addMenuItem}`}
-          disabled={disabled} data-node-kind={kind} ref={element => { addMenuItems.current[index] = element }}
+          disabled={disabled || (Boolean(addMenu.draft) && kind === 'image_generation' && draftBlocked)} data-node-kind={kind} ref={element => { addMenuItems.current[index] = element }}
           onClick={() => { createFromMenu(kind, addMenu) }}>
           <span className={css.addMenuIconBox}><AddMenuIcon kind={kind} /></span>
           <span className={css.addMenuText}>
@@ -2571,23 +2625,24 @@ export function Surface({
     {historyOpen && selectedNode && <NodeHistoryRail key={selectedNode.id} node={selectedNode} canvasId={canvasId}
       runtime={selectedRuntime} load={generation?.nodeHistory} select={selectHistory} close={closeHistory}
       disabled={disabled} t={t} urlFor={urlFor} />}
-    {!selectedNodes.length && resolvedOnChangeNode && !overview && <form
+    {showDraft && <form
       className={`${css.canvasDock} ${css.draftDock}`} data-canvas-dock data-draft-dock data-passive={dockPassive}
       onSubmit={event => {
         event.preventDefault()
-        if (draftPrompt.trim()) createImage(flowPoint(), draftPrompt)
+        if (draftPrompt.trim()) createImage(flowPoint(), true)
       }}>
       <button type="button" ref={draftAdd} disabled={disabled || !ready} onClick={openAddMenu}
-        aria-label={t('draftAdd')} title={t('draftAdd')} aria-haspopup="menu" aria-expanded={Boolean(addMenu?.draft)}>
+        aria-label={t('newNode')} title={t('draftAdd')} aria-haspopup="menu" aria-expanded={Boolean(addMenu?.draft)}>
         <IconPlusOutlineRegular size={18} />
       </button>
       <input value={draftPrompt} disabled={disabled} aria-label={t('draftPrompt')} placeholder={t('draftPrompt')}
         onChange={event => { setDraftPrompt(event.target.value) }} />
-      <button type="submit" disabled={disabled || !ready || !draftPrompt.trim()} aria-label={t('image')} title={t('image')}>
+      <button type="submit" disabled={disabled || !ready || draftBlocked || !draftPrompt.trim()} aria-label={t('image')} title={t('image')}>
         <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M12 19V5M5 12l7-7 7 7" />
         </svg>
       </button>
+      {encodedDraft.choices.length > 0 && <p role="alert" className={css.inspectorAlert}>{t('ambiguousAsset')} {encodedDraft.choices.join(' / ')}</p>}
     </form>}
     {SelectedComposer && selectedNode && <div style={historyOpen ? { display: 'none' } : undefined} className={css.canvasDock} data-canvas-dock data-passive={dockPassive}>
       <SelectedComposer
@@ -2620,13 +2675,17 @@ export function Surface({
       />
     </div>}
     </RunSlot.Provider>
+    </AssetNamesContext.Provider>
     {mapBounds && <svg style={mapStyle} className={css.miniMap} aria-label={t('miniMap')} role="img"
       viewBox={[mapBounds.x, mapBounds.y, mapBounds.width, mapBounds.height].join(' ')}>
       {visibleProjectedNodes.map(node => <rect key={node.id} x={node.position.x} y={node.position.y}
         width={node.width} height={node.height} fill={miniMapColor(node)} />)}
     </svg>}
     <ViewportControls t={t} zoom={zoom} mapOpen={mapOpen} toggleMap={toggleMap}
-      zoomIn={increaseZoom} zoomOut={decreaseZoom} zoomTo={setScale} fit={fit} focusPane={focusPane} />
+      zoomIn={increaseZoom} zoomOut={decreaseZoom} zoomTo={setScale} fit={fit} focusPane={focusPane}>
+      {!showDraft && <button type="button" ref={addButton} aria-label={t('newNode')} title={t('newNode')} aria-haspopup="menu" aria-expanded={Boolean(addMenu && !addMenu.draft)}
+        disabled={disabled || !ready} onClick={openAddMenu}><IconPlusOutlineRegular size={18} /></button>}
+    </ViewportControls>
     <CanvasFocusBreadcrumb
       focusedSectionNodeId={activeFocusedSectionId}
       pinned={sectionFocusState.sectionFocusPinned}
@@ -2656,8 +2715,6 @@ export function Surface({
       {addition && <button type="button" className={css.entryButton} disabled={disabled} onClick={() => {
         void edit({ op: 'undo_add_image', seq: addition.seq })
       }}>{t('undoImage')}</button>}
-      <button type="button" className={css.entryButton} ref={addButton} aria-haspopup="menu" aria-expanded={Boolean(addMenu && !addMenu.draft)}
-        disabled={disabled || !ready} onClick={openAddMenu}>{t('newNode')}</button>
     </div>
     {offline ? <div className={css.notice} role="alert">{t('offline')} <button onClick={() => { reconnect.current() }}>{t('retry')}</button></div>
       : runStateSync === 'failed' ? <div className={css.notice} role="alert" data-testid="run-state-sync-error">{t('runStateSyncFailed')} <button type="button" data-testid="run-state-sync-retry" onClick={handleRetryRunStateSync}>{t('retrySync')}</button></div>

@@ -303,6 +303,51 @@ describe('Surface node context menu and selection floating bar', () => {
   })
 })
 
+it.each(['submit', 'menu'])('binds a draft prompt to asset keys via %s', async entry => {
+  stubFlowViewport()
+  const canvasId = newCanvasId()
+  const nodeId = newNodeId()
+  const doc = new Y.Doc()
+  const data = new Y.Map<unknown>(Object.entries({
+    nodeType: 'image_generation', title: 'image', prompt: new Y.Text(''),
+    params: {}, mediaSlots: {}, mediaView: { versions: [] },
+  }))
+  doc.getMap('nodes').set(nodeId, new Y.Map<unknown>(Object.entries({ id: nodeId, createdBy: 'person', data })))
+  doc.getMap('nodeFrames').set(nodeId, new Y.Map<unknown>([['position', { x: 0, y: 0 }]]))
+  const actions = createStaticActions(Y.encodeStateAsUpdate(doc))
+  const edit = vi.spyOn(actions, 'edit').mockResolvedValue({ ok: true, value: { seq: 1, nodeId } })
+  const updateNode = vi.fn().mockResolvedValue(2)
+  const generation = {
+    models: async () => [],
+    listPromptAssets: vi.fn().mockResolvedValue([
+      { name: '旧港口', refKey: 'scene_1', type: 'scene' },
+      { name: '灯塔', refKey: 'scene_2', type: 'scene' },
+      { name: '灯塔', refKey: 'prop_1', type: 'prop' },
+    ]),
+    updateNode,
+    runNode: vi.fn(),
+    cancelRun: vi.fn(),
+    nodeRunStates: async () => [],
+  }
+  render(<Surface canvasId={canvasId} actions={actions} images={imageService()} generation={generation} t={translate as never} />)
+  const input = await screen.findByLabelText('draftPrompt')
+  await vi.waitFor(() => { expect(screen.getByLabelText('draftAdd').hasAttribute('disabled')).toBe(false) })
+  fireEvent.change(input, { target: { value: '@灯塔' } })
+  expect((await screen.findByRole('alert')).textContent).toContain('@灯塔（场景） / @灯塔（道具）')
+  fireEvent.submit(input.closest('form')!)
+  expect(edit).not.toHaveBeenCalled()
+  fireEvent.change(input, { target: { value: '夜晚的@旧港口' } })
+  expect(screen.queryByRole('alert')).toBeNull()
+  if (entry === 'submit') {
+    fireEvent.submit(input.closest('form')!)
+  } else {
+    fireEvent.click(screen.getByLabelText('draftAdd'))
+    fireEvent.click(screen.getByRole('menuitem', { name: /^image/ }))
+  }
+  await vi.waitFor(() => { expect(updateNode).toHaveBeenCalled() })
+  expect(updateNode.mock.calls[0]?.[2]).toMatchObject({ prompt: '夜晚的@scene_1' })
+})
+
 it('opens the image menu, restores focus on Escape and submits a canvas edit from either entry', async () => {
   stubFlowViewport()
   const canvasId = newCanvasId()

@@ -74,7 +74,7 @@ export async function startAccountCloud(): Promise<AccountCloud> {
     refresh_token: `refresh-${randomUUID()}`, refresh_expires_in: 30 * 86_400,
   })
 
-  const plan = <T extends Record<string, unknown>>(productId: string, price: string, extra: T) => ({
+  const plan = <const T extends Record<string, unknown>>(productId: string, price: string, extra: T) => ({
     product_id: productId, version: '1', price_minor: price, currency: 'CNY', method_ids: ['alipay', 'wechat'], ...extra,
   })
 
