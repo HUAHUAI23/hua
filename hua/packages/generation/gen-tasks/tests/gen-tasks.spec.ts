@@ -7,7 +7,9 @@ import { Context } from '@deepseek-ai/cordis'
 import { createTestEnvironment } from '@hua/test-support'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import type { JobHooks, JobId } from '@deepseek-ai/dsh-jobs'
-import { newConnectionId, newEdgeId, newGenTaskId, newNodeId, newProjectId } from '@hua/ids'
+import { createFakeCloudAccess } from '@hua/account'
+import { FakeConnectionsService } from '@hua/connections'
+import { isUuidV7, uuidv7, newConnectionId, newEdgeId, newGenTaskId, newNodeId, newProjectId } from '@hua/ids'
 import { CanvasError, type CanvasSnapshot } from '@hua/canvas'
 import { ConnectionIdSchema, ModelKeySchema, TaskOriginSchema } from '@hua/contracts'
 import { MEDIA_MIGRATIONS, Config as MediaConfig } from '@hua/media-store'
@@ -189,10 +191,13 @@ describe('@hua/gen-tasks', () => {
         ...quote, cloud: { ...quote.cloud!, expiresAt: clock.now + 60_000 },
       }))
       const cloud = { ...binding, source: 'cloud' as const }
+      const identity = { accountId: route.cloudAccountId, environment: route.cloudEnvironment }
+      const select = vi.fn(() => cloud)
       let routeGate: Promise<undefined> | undefined
       const dependencies: GenTaskDependencies = {
         ...deps, submit, estimate, quoteCloud, releaseConnection, now: () => clock.now,
-        selectConnection: () => cloud, listConnections: () => [cloud],
+        currentCloudBinding: () => identity, createToken: uuidv7,
+        selectConnection: select, listConnections: () => [cloud],
         resolveRoute: async (...args) => {
           await routeGate
           return { ...await deps.resolveRoute(...args), ...route }
@@ -206,10 +211,70 @@ describe('@hua/gen-tasks', () => {
       }
       const setRouteGate = (gate: Promise<undefined> | undefined) => { routeGate = gate }
       return {
-        open, submit, estimate, quoteCloud, releaseConnection, setRouteGate, route, clock,
+        open, submit, estimate, quoteCloud, releaseConnection, setRouteGate, route, clock, select, identity, database: deps.database,
         input: { ...agentInput('owner'), source: 'cloud' as const },
       }
     }
+
+    it('rejects an approval for a different account before selecting any connection', async () => {
+      const { open, input, select } = await cloudFixture()
+      const service = open()
+      expect(() => service.create({ ...input, quote: { ...quote, cloud: { ...quote.cloud!, accountId: 'other' } } }))
+        .toThrow('HUA_TASK_APPROVAL_REQUIRED')
+      expect(service.list()).toHaveLength(0)
+      expect(select).not.toHaveBeenCalled()
+    })
+
+    it('refuses cross-account retry and never selects a replacement for a rejected cloud submission', async () => {
+      const { open, input, identity, submit, select } = await cloudFixture()
+      const service = open()
+      submit.mockRejectedValueOnce(new RetryableSubmissionRejection('rejected'))
+      const { id } = service.create({ ...input, quote })
+      await vi.waitFor(() => { expect(service.get(id)?.status).toBe('failed') })
+      identity.accountId = 'other'
+      expect(() => service.retry(id)).toThrow('HUA_TASK_OWNER_MISMATCH')
+      expect(() => service.create({ ...input, quote })).toThrow('HUA_TASK_OWNER_MISMATCH')
+      identity.accountId = 'account-1'
+      service.retry(id)
+      await vi.waitFor(() => { expect(service.get(id)?.status).toBe('running') })
+      expect(select).toHaveBeenCalledOnce()
+      expect(submit).toHaveBeenCalledTimes(2)
+    })
+
+    it('never infers a legacy binding from a matching quote or the signed-in account', async () => {
+      const { open, input, database, submit, quoteCloud, select } = await cloudFixture()
+      const before = open()
+      const { id } = before.create({ ...input, quote })
+      before.dispose()
+      database.transaction(db => {
+        db.run('UPDATE gen_tasks SET cloud_account_id=NULL,cloud_environment=NULL WHERE id=?', [id])
+      })
+      const after = open()
+      await new Promise(resolve => setImmediate(resolve))
+      after.resumeCloudTasks()
+      expect(after.get(id)).toMatchObject({ status: 'queued', attempt: 0 })
+      expect(select).toHaveBeenCalledOnce()
+      expect(quoteCloud).not.toHaveBeenCalled()
+      expect(submit).not.toHaveBeenCalled()
+    })
+
+    it('returns an unsent attempt to its bound queue if the account changes during approval', async () => {
+      const { open, input, identity, submit, select, quoteCloud } = await cloudFixture()
+      const service = open()
+      const pending = Promise.withResolvers<CostEstimate>()
+      quoteCloud.mockReturnValueOnce(pending.promise)
+      const { id } = service.create({ ...input, quote })
+      await vi.waitFor(() => { expect(quoteCloud).toHaveBeenCalledOnce() })
+      identity.accountId = 'other'
+      pending.resolve(quote)
+      await vi.waitFor(() => { expect(service.get(id)?.status).toBe('queued') })
+      expect(submit).not.toHaveBeenCalled()
+      identity.accountId = 'account-1'
+      service.resumeCloudTasks()
+      await vi.waitFor(() => { expect(service.get(id)?.status).toBe('running') })
+      expect(select).toHaveBeenCalledOnce()
+      expect(submit).toHaveBeenCalledOnce()
+    })
 
     it('persists the approved price terms and submits with them instead of a local estimate', async () => {
       const { open, submit, estimate, input } = await cloudFixture()
@@ -1322,6 +1387,34 @@ describe('@hua/gen-tasks', () => {
     expect(service.get(id)?.resources).toHaveLength(1)
   })
 
+  it.each([3, 5])('upgrades v%i twice without guessing cloud bindings or backing up tasks', async version => {
+    const env = await createTestEnvironment()
+    cleanup = () => env.cleanup()
+    env.database.registerMigrations('gen_tasks', GEN_TASK_MIGRATIONS.slice(0, version))
+    env.database.transaction(db => {
+      for (const source of ['byok', 'cloud']) {
+        db.run(`INSERT INTO gen_tasks(id, origin_json, idempotency_key, model_key, draft_json, config_json,
+          connection_source, connection_id, status, attempt, deadline_at, cost_estimate_json, created_at, updated_at)
+          VALUES(?,?,?,?,?,'{}',?,?,'queued',0,60000,'{}',1,1)`,
+        [newGenTaskId(), JSON.stringify(origin), source, model, JSON.stringify({ model }), source, connectionId])
+      }
+    })
+    env.database.close()
+    for (let i = 0; i < 2; i++) {
+      const db = reopen(env.databasePath, env.home)
+      try {
+        db.registerMigrations('gen_tasks', GEN_TASK_MIGRATIONS)
+        expect(db.read(session => session.all(`SELECT connection_source, connection_id, cloud_account_id,
+          cloud_environment, cloud_inputs_json, cloud_cancel_requested_at FROM gen_tasks ORDER BY connection_source`)))
+          .toEqual(['byok', 'cloud'].map(source => ({
+            connection_source: source, connection_id: connectionId, cloud_account_id: null,
+            cloud_environment: null, cloud_inputs_json: null, cloud_cancel_requested_at: null,
+          })))
+        expect(db.read(session => session.all('SELECT * FROM cloud_outbox'))).toHaveLength(0)
+      } finally { db.close() }
+    }
+  })
+
   it('applies migrations, reopens the database, and imports synchronous output with an atomic resource reference', async () => {
     const { env, media, service } = await fixture(async () => ({ status: 'succeeded', outputs: [{ mediaObjectId: media.id }] }))
     const task = service.create({ draft: { model }, origin, source: 'byok', idempotencyKey: 'sync' })
@@ -1337,6 +1430,97 @@ describe('@hua/gen-tasks', () => {
       reopened.registerMigrations('gen_tasks', GEN_TASK_MIGRATIONS)
       expect(reopened.read(db => db.get('SELECT status FROM gen_tasks WHERE id=?', [task.id])?.status)).toBe('succeeded')
     } finally { reopened.close() }
+  })
+
+  it.each([
+    ['account', 'running'], ['environment', 'running'],
+    ['account', 'submitting'], ['environment', 'submitting'],
+  ])('after switching %s, resumes a %s cloud task only with its original identity and key', async (change, status) => {
+    const { env, store, deps, service } = await fixture(undefined, false)
+    service.dispose()
+    const ctx = new Context()
+    vi.stubEnv('HUA_MODEL_MODE', 'real')
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    const gatewayBaseUrl = 'https://gateway.example.test'
+    const identity = { accountId: 'original', environment: 'https://api.example.test', userId: 'user' }
+    const send = vi.fn(async () => Response.json({}))
+    const account = createFakeCloudAccess(send)
+    account.bind(identity)
+    const registry = new FakeConnectionsService()
+    const pinnedId = newConnectionId()
+    const registration = registry.registerCloudConnection({ id: pinnedId, kind: 'image', gatewayBaseUrl, models: [model] })
+    const select = vi.spyOn(registry, 'select')
+    const credentials = vi.fn()
+    const remote = uuidv7()
+    const submit = vi.fn<GenTaskDependencies['submit']>(async () => ({ status: 'running', providerTaskId: remote }))
+    const caller: genTasksPlugin.TaskCaller = {
+      format: 'hua-cloud', key: '*', start: vi.fn(),
+      async queryByToken(_task, route) {
+        await route.transport.request(`${gatewayBaseUrl}/v1/media/tasks/by-key/${route.submissionToken}`)
+        return { status: 'cancelled', providerTaskId: remote }
+      },
+      async poll(_task, route) {
+        await route.transport.request(`${gatewayBaseUrl}/v1/media/tasks/${route.providerTaskId}`)
+        return { status: 'cancelled', providerTaskId: remote }
+      },
+    }
+    let signedIn!: () => void
+    ctx.provide('huaAccount', {
+      gatewayBaseUrl, state: () => ({ phase: 'signed-in' }), current: () => account.current(),
+      request: account.request.bind(account),
+      watch: (signal: AbortSignal) => new ReadableStream({
+        start(controller) {
+          signedIn = () => {
+            controller.enqueue({ phase: 'signed-in', accountId: identity.accountId, user: null, tier: null, login: null, error: null })
+          }
+          signal.addEventListener('abort', () => { controller.close() }, { once: true })
+        },
+      }),
+    })
+    ctx.provide('huaDb', env.database)
+    ctx.provide('mediaStore', store)
+    ctx.provide('jobs', { start: deps.startJob })
+    ctx.provide('connections', registry)
+    ctx.provide('credentials', { resolve: credentials })
+    ctx.provide('generation', { validate, estimate: deps.estimate, submit, callers: { resolve: () => caller } })
+    try {
+      await ctx.plugin(generationRoute)
+      const first = ctx.plugin(genTasksPlugin)
+      await first
+      const input = { draft: { model }, origin, source: 'cloud' as const, idempotencyKey: 'person' }
+      const task = ctx.genTasks.create(input)
+      const stored = () => env.database.read(db => db.get('SELECT * FROM gen_tasks WHERE id=?', [task.id]))
+      expect(stored()).toMatchObject({
+        status: 'queued', connection_id: pinnedId,
+        cloud_account_id: identity.accountId, cloud_environment: identity.environment,
+      })
+      await vi.waitFor(() => { expect(ctx.genTasks.get(task.id)?.status).toBe('running') })
+      const token = String(stored()?.submission_token)
+      expect(isUuidV7(token)).toBe(true)
+      await first.dispose()
+      registry.setSourceFor('image', 'byok')
+      registration.updateModels([])
+      account.bind(change === 'account' ? { ...identity, accountId: 'other' } : { ...identity, environment: 'https://other.test' })
+      env.database.transaction(db => {
+        if (status === 'submitting') {
+          db.run("UPDATE gen_tasks SET status='submitting',provider_task_id=NULL WHERE id=?", [task.id])
+          db.run("UPDATE gen_task_attempts SET state='submitting' WHERE task_id=?", [task.id])
+        } else db.run('UPDATE gen_tasks SET next_poll_at=0 WHERE id=?', [task.id])
+      })
+      await ctx.plugin(genTasksPlugin)
+      await new Promise(resolve => setImmediate(resolve))
+      expect(ctx.genTasks.get(task.id)?.status).toBe(status)
+      expect(send).not.toHaveBeenCalled()
+      account.bind(identity)
+      signedIn()
+      await vi.waitFor(() => { expect(ctx.genTasks.get(task.id)?.status).toBe('cancelled') })
+      expect(send).toHaveBeenCalledExactlyOnceWith(status === 'submitting'
+        ? { name: 'getMediaTaskByKey', clientTaskId: token }
+        : { name: 'getMediaTask', taskId: remote }, expect.any(AbortSignal))
+      expect(select).toHaveBeenCalledOnce()
+      expect(submit).toHaveBeenCalledOnce()
+      expect(credentials).not.toHaveBeenCalled()
+    } finally { await ctx.fiber.dispose() }
   })
 
   it('installs and disposes the Host plugin while preserving applied migrations', async () => {
@@ -1360,6 +1544,8 @@ describe('@hua/gen-tasks', () => {
       const { id } = context.genTasks.create({ draft: { model }, origin, source: 'byok', idempotencyKey: 'host' })
       await vi.waitFor(() => { expect(submit).toHaveBeenCalledOnce() })
       expect(resolve).toHaveBeenCalledOnce()
+      expect(env.database.read(db => db.get('SELECT cloud_account_id,cloud_environment FROM gen_tasks WHERE id=?', [id])))
+        .toEqual({ cloud_account_id: null, cloud_environment: null })
       expect(submit.mock.calls[0]?.[1].submissionToken).toBeTypeOf('string')
       expect(submit.mock.calls[0]?.[1]).toMatchObject({
         connectionId, taskId: id, baseUrl: binding.baseUrl, source: 'byok',

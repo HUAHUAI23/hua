@@ -7,7 +7,7 @@ import type { GenTaskId } from '@hua/ids'
 import type { ProviderPoll, ProviderStart, ProviderTask } from '@hua/provider-callers'
 import { GenTaskError, type TaskCaller } from './index.ts'
 
-/** 云端任务入队时固化的账号与环境绑定（对应 `gen_tasks` v4 的 `cloud_account_id` / `cloud_environment`）。 */
+/** 云端任务入队时固化的账号与环境绑定（对应 `gen_tasks` v6 的 `cloud_account_id` / `cloud_environment`）。 */
 export interface CloudTaskBinding {
   readonly accountId: string
   readonly environment: string
@@ -51,13 +51,13 @@ export type CloudTaskRecoveryOutcome =
  * @returns 不匹配或离线时返回暂停原因；匹配且在线时返回 `null`。
  */
 export function checkCloudTaskBinding(
-  current: Pick<AccountBinding, 'accountId' | 'environment'> | null,
+  current: CloudTaskBinding | null,
   online: boolean,
   expected: CloudTaskBinding,
 ): Extract<CloudTaskRecoveryOutcome, { kind: 'paused' }>['reason'] | null {
   if (!current) return 'signed_out'
   if (current.environment !== expected.environment) return 'environment_mismatch'
-  if (String(current.accountId) !== expected.accountId) return 'account_mismatch'
+  if (current.accountId !== expected.accountId) return 'account_mismatch'
   if (!online) return 'offline'
   return null
 }

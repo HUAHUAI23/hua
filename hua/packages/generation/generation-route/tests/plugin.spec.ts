@@ -1,7 +1,8 @@
 import { Context } from '@deepseek-ai/cordis'
+import { createFakeCloudAccess } from '@hua/account'
 import * as connections from '@hua/connections'
 import { openTestDatabase } from '@hua/db'
-import { newConnectionId, newGenTaskId } from '@hua/ids'
+import { newConnectionId, newGenTaskId, uuidv7 } from '@hua/ids'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import * as routes from '../src/index.ts'
 
@@ -36,4 +37,53 @@ it('keeps the default profile offline and revokes issued routes when the plugin 
   await plugin.dispose()
   expect(route.signal?.aborted).toBe(true)
   expect(ctx.get('generationRouteResolver')).toBeUndefined()
+})
+
+it('uses the signed-in Host gateway only for the pinned account, environment and submission key', async () => {
+  const ctx = new Context()
+  const lookup = vi.fn()
+  ctx.provide('credentials', { resolve: lookup })
+  const registry = new connections.FakeConnectionsService()
+  ctx.provide('connections', registry)
+  vi.stubEnv('HUA_MODEL_MODE', 'real')
+  onTestFinished(async () => {
+    vi.unstubAllEnvs()
+    await ctx.fiber.dispose()
+  })
+  await ctx.plugin(routes)
+  const gatewayBaseUrl = 'https://gateway.hua.test'
+  const model = 'image/test/demo'
+  registry.registerCloudConnection({ kind: 'image', gatewayBaseUrl, models: [model] })
+  const connection = registry.select({ kind: 'image', source: 'cloud', model })
+  const pinned = { accountId: 'original', environment: 'https://api.hua.test' }
+  const token = uuidv7()
+  const taskId = newGenTaskId()
+  const resolve = () => ctx.generationRouteResolver.resolve(connection, taskId, token, new AbortController().signal, pinned)
+  const missing = { code: 'HUA_GEN_CONNECTION_MISSING' }
+  await expect(resolve()).rejects.toMatchObject(missing)
+  const send = vi.fn(async () => Response.json({}))
+  const account = createFakeCloudAccess(send)
+  const identity = { ...pinned, userId: 'user' }
+  account.bind(identity)
+  let phase = 'offline'
+  ctx.provide('huaAccount', {
+    gatewayBaseUrl, state: () => ({ phase }), current: () => account.current(), request: account.request.bind(account),
+  })
+  await expect(resolve()).rejects.toMatchObject(missing)
+  phase = 'signed-in'
+  const route = await resolve()
+  const path = gatewayBaseUrl + '/v1/media/tasks'
+  const other = uuidv7()
+  await expect(route.transport.request(`${path}/by-key/${other}`)).rejects.toMatchObject(missing)
+  await expect(route.transport.request(path, {
+    method: 'POST', headers: { 'Idempotency-Key': token }, body: JSON.stringify({ client_task_id: other }),
+  })).rejects.toMatchObject(missing)
+  account.bind({ ...identity, environment: 'https://other.hua.test' })
+  await expect(resolve()).rejects.toMatchObject(missing)
+  account.bind(identity)
+  await expect(route.transport.request(`${path}/by-key/${token}`)).rejects.toMatchObject(missing)
+  expect(send).not.toHaveBeenCalled()
+  await (await resolve()).transport.request(`${path}/by-key/${token}`)
+  expect(send).toHaveBeenCalledOnce()
+  expect(lookup).not.toHaveBeenCalled()
 })

@@ -9,7 +9,7 @@ import type { CostEstimate, GenerationTaskDraft, ValidatedGeneration, Connection
 import { GenerationTaskDraftSchema, GenerationError, InputMediaError, RetryableSubmissionRejection, HUA_GEN_ERROR_CODES, quoteStillValid } from '@hua/generation'
 import type { GenerationRouteResolver } from '@hua/generation-route'
 import type { ConnectionRecord } from '@hua/connections'
-import { type ConnectionId, type GenTaskId, newGenTaskId } from '@hua/ids'
+import { type ConnectionId, type GenTaskId, newGenTaskId, uuidv7 } from '@hua/ids'
 import { ConnectionIdSchema, GenTaskIdSchema, MediaObjectIdSchema, TaskOriginSchema, GenTaskStatusSchema, type TaskOrigin, type GenTaskStatus } from '@hua/contracts'
 import type { MediaObjectId } from '@hua/ids'
 import {
@@ -26,6 +26,7 @@ import type { HuaDb, SqliteSession } from '@hua/db'
 import { MediaError, type MediaOwnerScope, type MediaStoreHost } from '@hua/media-store'
 import { canvasProject, type CanvasService } from '@hua/canvas'
 import { GEN_TASK_MIGRATIONS } from './schema.ts'
+import { checkCloudTaskBinding, type CloudTaskBinding } from './cloud-recovery.ts'
 import { prepareMedia } from './media.ts'
 import { Receipts, type DeliveryReceipts } from './receipts.ts'
 
@@ -114,6 +115,8 @@ export interface GenTaskDependencies {
   readonly reportConnectionFailure: (selection: ConnectionRecord, errorCode: GenerationError['code']) => void
   readonly releaseConnection: (selection: ConnectionRecord) => void
   readonly listConnections: (kind: ValidatedGeneration['kind']) => readonly ConnectionRecord[]
+  /** Online identity only. Absent in profiles without an authenticated cloud gateway. */
+  readonly currentCloudBinding?: () => CloudTaskBinding | null
   readonly resolveRoute: GenerationRouteResolver['resolve']
   readonly submit: (task: ValidatedGeneration, route: ConnectionRoute) => Promise<ProviderStart>
   readonly resolveCaller: (format: string, model: ValidatedGeneration['model']) => TaskCaller
@@ -263,9 +266,10 @@ export class GenTasksService implements GenTasks {
   readonly #jobs = new Map<GenTaskId, { id: JobId; release: () => void }>()
   #disposed = false
   readonly #now: () => number
-  readonly #token: () => string
+  readonly #token: (source: ConnectionSource) => string
   readonly #downloads = new Map<GenTaskId, AbortController>()
   readonly #active = new Map<GenTaskId, Attempt>()
+  readonly #paused = new Set<GenTaskId>()
   readonly #pollSlots: PollSlots
   readonly #config: Config
 
@@ -273,7 +277,7 @@ export class GenTasksService implements GenTasks {
     this.#config = Config(dependencies.config ?? {})
     this.#pollSlots = new PollSlots(this.#config)
     this.#now = dependencies.now ?? Date.now
-    this.#token = dependencies.createToken ?? randomUUID
+    this.#token = source => dependencies.createToken?.() ?? (source === 'cloud' ? uuidv7() : randomUUID())
     const pending = dependencies.database.transaction(db => {
       const rows = db.all(
         "SELECT id,status_version,submission_token,draft_json FROM gen_tasks WHERE status IN ('queued','submitting','running','downloading')",
@@ -314,11 +318,13 @@ export class GenTasksService implements GenTasks {
     const deadlineAt = now + this.#config.defaultDeadlineMs
     try {
       this.dependencies.database.transaction(db => {
+        const cloud = input.source === 'cloud' ? this.#pinCloud(validated, input.quote?.cloud) : undefined
         db.run(`INSERT INTO gen_tasks(id,origin_json,idempotency_key,model_key,draft_json,config_json,
-          connection_source,status,status_version,attempt,deadline_at,cost_estimate_json,approval_digest,created_at,updated_at)
-          VALUES(?,?,?,?,?,?,?,'queued',1,0,?,?,?,?,?)`, [
+          connection_source,connection_id,cloud_account_id,cloud_environment,status,status_version,attempt,deadline_at,cost_estimate_json,approval_digest,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?,'queued',1,0,?,?,?,?,?)`, [
           id, JSON.stringify(origin), idempotencyKey, String(validated.model), JSON.stringify(input.draft),
-          JSON.stringify(validated.config), input.source, deadlineAt, JSON.stringify(estimate), digest, now, now,
+          JSON.stringify(validated.config), input.source, cloud?.connectionId ?? null, cloud?.accountId ?? null,
+          cloud?.environment ?? null, deadlineAt, JSON.stringify(estimate), digest, now, now,
         ])
         inputRefs(this.dependencies.mediaStore, db, id, input.draft, 'ref')
       })
@@ -326,7 +332,8 @@ export class GenTasksService implements GenTasks {
       const existing = this.dependencies.database.read(db => db.get('SELECT id FROM gen_tasks WHERE idempotency_key=?', [idempotencyKey]))
       if (typeof existing?.id === 'string') {
         const prior = this.requireTask(existing.id)
-        if (JSON.stringify(prior.origin) !== JSON.stringify(origin)) throw new GenTaskError('HUA_TASK_OWNER_MISMATCH')
+        if (JSON.stringify(prior.origin) !== JSON.stringify(origin) || prior.source !== input.source
+          || (prior.source === 'cloud' && !this.#matchingBinding(prior.id))) throw new GenTaskError('HUA_TASK_OWNER_MISMATCH')
         return prior
       }
       throw error
@@ -335,6 +342,61 @@ export class GenTasksService implements GenTasks {
     this.#notify(task)
     this.#schedule(task)
     return task
+  }
+
+  #pinCloud(task: ValidatedGeneration, quote: CloudTaskBinding | undefined): CloudTaskBinding & { connectionId: ConnectionId } {
+    const current = this.dependencies.currentCloudBinding?.()
+    if (!current?.accountId || !current.environment) throw new GenerationError('Cloud sign-in required', 'HUA_GEN_CONNECTION_MISSING')
+    if (quote && checkCloudTaskBinding(current, true, quote)) throw new GenTaskError('HUA_TASK_APPROVAL_REQUIRED')
+    const selected = this.dependencies.selectConnection({ kind: task.kind, model: task.model, source: 'cloud' })
+    try {
+      if (!selected.enabled || selected.source !== 'cloud' || selected.kind !== task.kind || selected.secretRef !== undefined) {
+        throw new GenTaskError('HUA_TASK_ROUTE_UNAVAILABLE')
+      }
+      return { connectionId: selected.id, accountId: current.accountId, environment: current.environment }
+    } finally {
+      this.dependencies.releaseConnection(selected)
+    }
+  }
+
+  #matchingBinding(id: GenTaskId): CloudTaskBinding | undefined {
+    const row = this.dependencies.database.read(db => db.get(
+      'SELECT cloud_account_id,cloud_environment FROM gen_tasks WHERE id=?', [id],
+    ))
+    if (typeof row?.cloud_account_id !== 'string' || !row.cloud_account_id
+      || typeof row.cloud_environment !== 'string' || !row.cloud_environment) return undefined
+    const pinned = { accountId: row.cloud_account_id, environment: row.cloud_environment }
+    return checkCloudTaskBinding(this.dependencies.currentCloudBinding?.() ?? null, true, pinned) ? undefined : pinned
+  }
+
+  #pauseIfUnbound(task: GenTask): boolean {
+    if (task.source !== 'cloud' || this.#matchingBinding(task.id)) return false
+    const attempt = this.#active.get(task.id)
+    if (task.status === 'submitting' && attempt?.submission === 'unsent') {
+      // No provider call started. A later sign-in may safely recheck approval from the queue.
+      const now = this.#now()
+      this.dependencies.database.transaction(db => {
+        updateTaskState(this.dependencies.mediaStore, db, task, 'queued', now, { submissionToken: null }, attempt.token)
+        db.run(`UPDATE gen_task_attempts SET state='failed',settled_at=?,error_code='HUA_GEN_CONNECTION_MISSING'
+          WHERE task_id=? AND attempt=? AND submission_token=?`, [now, task.id, task.attempt, attempt.token])
+      })
+    }
+    this.#stop(task.id)
+    this.#paused.add(task.id)
+    if (attempt?.submission === 'unsent') this.#notify(this.requireTask(task.id), task.status)
+    return true
+  }
+
+  /** Recheck paused tasks after Host sign-in without resubmitting an existing attempt. */
+  resumeCloudTasks(): void {
+    if (this.#disposed) return
+    for (const id of [...this.#paused]) {
+      if (!this.#matchingBinding(id)) continue
+      this.#paused.delete(id)
+      const row = this.dependencies.database.read(db => db.get('SELECT status_version,submission_token FROM gen_tasks WHERE id=?', [id]))
+      if (row) void this.#recover(id, integer(row.status_version), row.submission_token)
+        .catch((error: unknown) => { this.#backgroundFailure(id, error) })
+    }
   }
 
   get(id: GenTaskId): GenTask | undefined {
@@ -366,9 +428,10 @@ export class GenTasksService implements GenTasks {
     const now = this.#now()
     const taskId = GenTaskIdSchema.parse(id)
     const changed = this.dependencies.database.transaction(db => {
-      const prior = db.get('SELECT draft_json,status,status_version,attempt,provider_result_json,error_code FROM gen_tasks WHERE id=?', [taskId])
+      const prior = db.get('SELECT draft_json,status,status_version,attempt,provider_result_json,error_code,connection_source FROM gen_tasks WHERE id=?', [taskId])
       if (!prior || typeof prior.status !== 'string') throw new GenTaskError('HUA_TASK_NOT_FOUND')
       if (prior.error_code === 'HUA_TASK_APPROVAL_REQUIRED') throw new GenTaskError('HUA_TASK_APPROVAL_REQUIRED')
+      if (prior.connection_source === 'cloud' && !this.#matchingBinding(taskId)) throw new GenTaskError('HUA_TASK_OWNER_MISMATCH')
       const retryDownload = prior.status === 'failed' && typeof prior.provider_result_json === 'string'
         && prior.error_code === 'HUA_TASK_DOWNLOAD_FAILED'
       if (!retryDownload && prior.error_code === 'HUA_TASK_DOWNLOAD_FAILED') throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
@@ -536,6 +599,7 @@ export class GenTasksService implements GenTasks {
         this.#transition(task, 'unknown', { errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' })
       } else this.#stop(id)
     }
+    this.#paused.clear()
     this.#listeners.clear()
     this.#jobs.clear()
   }
@@ -589,6 +653,7 @@ export class GenTasksService implements GenTasks {
     if (this.#disposed) return
     if (status === 'queued') return this.#submit(id, true)
     if (status === 'downloading') return this.#download(id)
+    if (this.#pauseIfUnbound(task)) return
     // 先补记已确认的费用，即使重启时任务已过期或原连接不再可用。
     if ((status === 'running' || status === 'submitting') && task.errorCode === 'HUA_TASK_PERSISTENCE_FAILED') {
       const row = this.dependencies.database.read(db => db.get('SELECT usage_json FROM gen_tasks WHERE id=?', [id]))
@@ -634,7 +699,7 @@ export class GenTasksService implements GenTasks {
         receipt = await caller.queryByToken(providerTask(attempt), { ...route, submissionToken: token })
       }
     } catch (error) {
-      if (!attempt.controller.signal.aborted) {
+      if (!attempt.controller.signal.aborted && !this.#pauseIfUnbound(task)) {
         this.#transition(task, 'unknown', { errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN', errorDetail: safeError(error) })
       }
       return
@@ -670,6 +735,11 @@ export class GenTasksService implements GenTasks {
     const task = this.get(id)
     if (!task || task.status !== 'queued') return
     if (this.#cancelIfBlocked(task)) return
+    if (task.source === 'cloud' && task.origin.initiator.author === 'agent' && !task.estimate.cloud) {
+      this.#transition(task, 'failed', { errorCode: 'HUA_TASK_APPROVAL_REQUIRED' })
+      return
+    }
+    if (this.#pauseIfUnbound(task)) return
     if (task.deadlineAt <= this.#now()) {
       this.#transition(task, 'failed', { errorCode: 'HUA_TASK_DEADLINE_EXCEEDED' })
       return
@@ -678,7 +748,7 @@ export class GenTasksService implements GenTasks {
     let connection: ConnectionRecord
     try {
       validated = this.dependencies.validate(task.draft)
-      connection = recovering && task.connectionId !== undefined
+      connection = task.source === 'cloud' || (recovering && task.connectionId !== undefined)
         ? this.#boundConnection(task, validated)
         : this.dependencies.selectConnection({ kind: validated.kind, model: validated.model, source: task.source })
       if (connection.source !== task.source) throw new GenTaskError('HUA_TASK_ROUTE_UNAVAILABLE')
@@ -689,7 +759,7 @@ export class GenTasksService implements GenTasks {
       })
       return
     }
-    const submissionToken = this.#token()
+    const submissionToken = this.#token(task.source)
     const claimed = this.dependencies.database.transaction(db => {
       const now = this.#now()
       const current = db.get('SELECT status,attempt,approval_digest FROM gen_tasks WHERE id=?', [id])
@@ -704,11 +774,11 @@ export class GenTasksService implements GenTasks {
       return { approvalDigest: current.approval_digest }
     })
     if (!claimed) {
-      this.dependencies.releaseConnection(connection)
+      if (task.source === 'byok') this.dependencies.releaseConnection(connection)
       return
     }
     let submitting = this.requireTask(id)
-    let attempt = this.#activate(submitting, submissionToken, connection, validated, 'unsent', connection)
+    let attempt = this.#activate(submitting, submissionToken, connection, validated, 'unsent', task.source === 'byok' ? connection : undefined)
     this.#notify(submitting, 'queued')
     const excluded = new Set<string>()
     while (true) {
@@ -720,9 +790,11 @@ export class GenTasksService implements GenTasks {
         const route = await this.#route(id, attempt)
         signal.throwIfAborted()
         if (this.#cancelIfBlocked(submitting, attempt.selection)) return
+        if (this.#pauseIfUnbound(submitting)) return
         const approved = await this.#matchesApproval(task, validated, route, claimed.approvalDigest, signal)
         signal.throwIfAborted()
         if (this.#cancelIfBlocked(submitting, attempt.selection)) return
+        if (this.#pauseIfUnbound(submitting)) return
         if (!approved) {
           if (attempt.selection) this.dependencies.releaseConnection(attempt.selection)
           this.#transition(submitting, 'failed', {
@@ -745,12 +817,19 @@ export class GenTasksService implements GenTasks {
         }
       } catch (error) {
         if (this.#active.get(id) !== attempt) return
+        if (this.#pauseIfUnbound(submitting)) return
         if (error instanceof InputMediaError) {
           if (attempt.selection) this.dependencies.releaseConnection(attempt.selection)
           this.#transition(submitting, 'failed', { errorCode: error.code, errorDetail: error.message })
           return
         }
         if (attempt.submission === 'unsent' || error instanceof RetryableSubmissionRejection) {
+          if (task.source === 'cloud') {
+            this.#transition(submitting, 'failed', {
+              errorCode: error instanceof GenerationError || error instanceof GenTaskError ? error.code : 'HUA_TASK_ROUTE_UNAVAILABLE',
+            })
+            return
+          }
           this.dependencies.reportConnectionFailure(attempt.selection ?? attempt.connection, error instanceof GenerationError ? error.code : 'HUA_GEN_CONNECTION_MISSING')
           if (this.#cancelIfBlocked(submitting)) return
           excluded.add(String(attempt.connection.id))
@@ -810,7 +889,7 @@ export class GenTasksService implements GenTasks {
   }
 
   #recordSubmissionSwitch(task: GenTask, connection: ConnectionRecord, error: unknown): { task: GenTask; token: string } {
-    const token = this.#token()
+    const token = this.#token(task.source)
     const now = this.#now()
     this.dependencies.database.transaction(db => {
       db.run(`UPDATE gen_task_attempts SET state='failed',settled_at=?,error_code=? WHERE task_id=? AND attempt=? AND state='submitting'`,
@@ -932,8 +1011,13 @@ export class GenTasksService implements GenTasks {
     const { signal } = attempt.controller
     signal.throwIfAborted()
     const { connection, token } = attempt
-    const route = await this.dependencies.resolveRoute(connection, id, token, signal)
+    const pinned = connection.source === 'cloud' ? this.#matchingBinding(id) : undefined
+    if (connection.source === 'cloud' && !pinned) throw new GenTaskError('HUA_TASK_ROUTE_UNAVAILABLE')
+    const route = await this.dependencies.resolveRoute(connection, id, token, signal, pinned)
     signal.throwIfAborted()
+    if (pinned && (route.cloudAccountId !== pinned.accountId || route.cloudEnvironment !== pinned.environment)) {
+      throw new GenTaskError(attempt.submission === 'unsent' ? 'HUA_TASK_APPROVAL_REQUIRED' : 'HUA_TASK_ROUTE_UNAVAILABLE')
+    }
     if (route.connectionId !== connection.id || route.source !== connection.source || route.format !== connection.format
       || (route.baseUrl !== undefined && route.baseUrl !== connection.baseUrl)) {
       throw new GenTaskError('HUA_TASK_ROUTE_UNAVAILABLE')
@@ -992,6 +1076,7 @@ export class GenTasksService implements GenTasks {
           this.#expire(id)
           return
         }
+        if (this.#pauseIfUnbound(task)) return
         if (error instanceof GenTaskError || isPermanentGenerationError(error)) {
           this.#transition(task, 'failed', { errorCode: error.code })
           return
@@ -1061,6 +1146,7 @@ export class GenTasksService implements GenTasks {
       this.#stop(id)
       return
     }
+    if (this.#pauseIfUnbound(task)) return
     const unknown = task.status === 'submitting' && attempt.submission !== 'unsent'
     this.#transition(task, unknown ? 'unknown' : 'failed', {
       errorCode: unknown ? 'HUA_TASK_SUBMISSION_UNKNOWN' : 'HUA_TASK_DEADLINE_EXCEEDED',
@@ -1080,7 +1166,7 @@ export class GenTasksService implements GenTasks {
   async #download(id: GenTaskId): Promise<void> {
     if (this.#disposed) return
     const task = this.requireTask(id)
-    if (task.status !== 'downloading') return
+    if (task.status !== 'downloading' || this.#pauseIfUnbound(task)) return
     const outputs = readOutputs(this.dependencies.database.read(db => db.get('SELECT provider_result_json FROM gen_tasks WHERE id=?', [id])?.provider_result_json))
     if (!outputs.length) {
       this.#transition(task, 'failed', { errorCode: 'HUA_TASK_DOWNLOAD_FAILED' })
@@ -1247,6 +1333,7 @@ export class GenTasksService implements GenTasks {
         to, settledAt, fields.errorCode ?? null, id, attempt,
       ])
     })
+    this.#paused.delete(id)
     if (to !== 'running') this.#stop(id)
     const updated = this.requireTask(id)
     this.#notify(updated, status)
@@ -1342,7 +1429,11 @@ export function apply(ctx: Context, config: Config): void {
     reportConnectionFailure: (selection, errorCode) => { ctx.connections.selector.reportFailure(selection, errorCode) },
     releaseConnection: selection => { ctx.connections.selector.release(selection) },
     listConnections: kind => ctx.connections.list(kind),
-    resolveRoute: (connection, taskId, token, signal) => ctx.generationRouteResolver.resolve(connection, taskId, token, signal),
+    currentCloudBinding: () => {
+      const account = ctx.get('huaAccount')
+      return account?.state().phase === 'signed-in' ? account.current() : null
+    },
+    resolveRoute: (...args) => ctx.generationRouteResolver.resolve(...args),
     submit: (task, route) => ctx.generation.submit(task, route),
     resolveCaller: (format, model) => ctx.generation.callers.resolve(format, model),
     startJob: spec => ctx.jobs.start(spec),
@@ -1354,6 +1445,18 @@ export function apply(ctx: Context, config: Config): void {
   })
   ctx.effect(() => () => { service.dispose() }, 'hua-gen-tasks.lifecycle')
   ctx.provide('genTasks', service)
+  ctx.inject(['huaAccount'], scope => {
+    const watcher = new AbortController()
+    scope.effect(() => () => { watcher.abort() }, 'hua-gen-tasks.account')
+    void (async () => {
+      for await (const state of scope.huaAccount.watch(watcher.signal)) {
+        if (watcher.signal.aborted) return
+        if (state.phase === 'signed-in') service.resumeCloudTasks()
+      }
+    })().catch((error: unknown) => {
+      if (!watcher.signal.aborted) scope.logger.warn('云端任务账号监听中断', safeError(error))
+    })
+  })
   ctx.inject(['canvas'], scope => {
     scope.effect(() => scope.mediaStore.registerOwnerScope('task', taskProjectScope(scope.huaDb, scope.canvas)), 'gen_tasks media project scope')
   })
@@ -1543,7 +1646,7 @@ function updateTaskState(store: MediaStoreHost, db: SqliteSession, task: GenTask
   const set: string[] = ['status=?', 'status_version=status_version+1', 'updated_at=?']
   const values: (string | number | null)[] = [to, now]
   for (const [key, value] of Object.entries(fields)) {
-    const column = ({ nextPollAt: 'next_poll_at', errorCode: 'error_code', errorDetail: 'error_detail', providerTaskId: 'provider_task_id',
+    const column = ({ submissionToken: 'submission_token', nextPollAt: 'next_poll_at', errorCode: 'error_code', errorDetail: 'error_detail', providerTaskId: 'provider_task_id',
       providerResultJson: 'provider_result_json', usageJson: 'usage_json', settledAt: 'settled_at' } as Record<string, string>)[key]
     if (column) {
       set.push(`${column}=?`)

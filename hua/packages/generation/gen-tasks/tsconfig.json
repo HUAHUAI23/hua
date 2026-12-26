@@ -21,6 +21,9 @@
       "path": "../../foundation/ids"
     },
     {
+      "path": "../../account/account"
+    },
+    {
       "path": "../../canvas/canvas"
     },
     {

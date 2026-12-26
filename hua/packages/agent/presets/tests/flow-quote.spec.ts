@@ -16,6 +16,10 @@ it.each([25, 24])('submits a flat-rate flow once at %i credits without adding di
     sessionBudget: { USD: 0, CNY: 0, HUA_CREDIT: 25 },
     async mountTasks(ctx) {
       ctx.provide('sessionController', { resolveAgent: vi.fn() })
+      ctx.provide('huaAccount', {
+        current: () => ({ accountId, environment }), state: () => ({ phase: 'signed-in' }),
+        watch: () => ReadableStream.from([{ phase: 'signed-in' }]),
+      })
       ctx.provide('connections', {
         resolveSource: () => connection.source, select: () => connection, list: () => [connection],
         selector: { reportSuccess: vi.fn(), reportFailure: vi.fn(), release: vi.fn() },
