@@ -17,7 +17,6 @@ import {
   formatUpdatedAt,
   parseEpisodeInput,
   resolveCanvasPlaybookScope,
-  sourceExcerpt,
   validateCreateScriptForm,
 } from '../src/client/domain.ts'
 
@@ -101,9 +100,7 @@ describe('ui-playbooks domain helpers', () => {
       .toEqual([12, undefined, undefined, undefined, undefined])
   })
 
-  it('derives the card excerpt and relative update time', () => {
-    expect(sourceExcerpt('\n\n# 雨夜灯塔\n正文')).toBe('雨夜灯塔')
-    expect(sourceExcerpt('  \n')).toBe('')
+  it('derives the relative update time', () => {
     const now = Date.UTC(2026, 0, 31)
     expect(formatUpdatedAt(now - 3 * 86_400_000, now, 'en')).toBe('3 days ago')
     expect(formatUpdatedAt(now - 10_000, now, 'en')).toBe('now')

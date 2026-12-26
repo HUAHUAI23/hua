@@ -240,7 +240,50 @@
   gap: 18px;
 }
 
+.scriptsSection > .segmented {
+  justify-self: start;
+}
+
+.cardActions {
+  display: flex;
+  position: absolute;
+  inset: 6px 6px auto auto;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l3);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.scriptCard:hover .cardActions,
+.scriptCard:focus-within .cardActions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  .cardActions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.episodeRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.episodeRow > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .scriptCard {
+  position: relative;
   overflow: hidden;
   border-radius: 10px;
   border: 1px solid var(--dsw-alias-border-l3);

@@ -6,6 +6,7 @@ import type { DocumentScope } from '@hua/documents/types'
 import { PlaybookScriptSync } from '@hua/playbooks/sync'
 import type { MethodId, Position, ScriptId, ScriptView } from '@hua/playbooks/types'
 import type { CanvasId } from '@hua/ids'
+import { EpisodeActions } from './WorkActions.tsx'
 import { WritingReview } from './WritingReview.tsx'
 import { ComposeEditor } from './ComposeEditor.tsx'
 import { isSamePlaybookScope, mapPlaybookErrorKey } from './domain.ts'
@@ -171,6 +172,13 @@ export function ScriptDetailShell({
     void sync.refresh().catch(setSyncError)
   }, [sync])
 
+  const handleEpisodesUpdated = useCallback((next: ScriptView, removed?: number) => {
+    const active = view?.focus.episode
+    setEpisode(current => Math.min(current, next.episodes.length))
+    if (view && active && removed && removed <= active && active > 1) setFocus({ ...view.focus, episode: active - 1 })
+    else handleReload()
+  }, [view, handleReload])
+
   useEffect(() => actions.onDocumentUpdate?.(handleReload), [actions, handleReload])
 
   const saved = view?.checkpoints.at(-1)
@@ -229,6 +237,7 @@ export function ScriptDetailShell({
                 ))}
               </select>
             </label>
+            <EpisodeActions actions={actions} script={view} t={t} onUpdated={handleEpisodesUpdated} />
             {canvasId && view.focus.episode !== null && (
               <EpisodeStageButtons
                 open={actions.openEpisodeStage}

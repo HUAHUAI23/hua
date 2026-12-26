@@ -41,7 +41,6 @@ import {
   formatUpdatedAt,
   parseEpisodeInput,
   resolveCanvasPlaybookScope,
-  sourceExcerpt,
   validateCreateScriptForm,
   type CreateScriptDraft,
   type CreateScriptValidationResult,
@@ -64,7 +63,6 @@ import {
   useCreateScriptMutation,
   useMethodSnapshotQuery,
   useMethodsPagesQuery,
-  useScriptCardQuery,
   useScriptsPagesQuery,
   useScriptViewQuery,
   useSourceDocumentsQuery,
@@ -103,11 +101,9 @@ export {
   formatUpdatedAt,
   parseEpisodeInput,
   resolveCanvasPlaybookScope,
-  sourceExcerpt,
   ScriptCard,
   ScriptDetailShell,
   useCanvasScopesQuery,
-  useScriptCardQuery,
   useCreateScriptMutation,
   useMethodSnapshotQuery,
   useMethodsPagesQuery,
@@ -256,16 +252,13 @@ function registerPlaybooks(ctx: Context): void {
     publishMethod: (scope, definition) => ctx.remote.playbooks.publish(scope, definition).then(unwrap),
     // Remote 按声明的参数个数校验调用，省略的可选参数也要占位。
     listSourceDocuments: (scope) => ctx.remote.documents.list(scope, undefined).then(unwrap),
-    createSource: async (scope, title, content) => {
-      const created = unwrap(await ctx.remote.documents.create(scope, { kind: 'text', title, content, author: 'person' }))
-      ctx.emit('hua/documents/client-updated', { documentId: created.id, version: created.currentVersion })
+    createFromText: async (scope, input) => {
+      const created = unwrap(await ctx.remote.playbooks.createFromText(scope, input))
+      ctx.emit('hua/documents/client-updated', created.source)
       return created
     },
-    saveSource: async (id, content, expectedVersion) => {
-      const saved = unwrap(await ctx.remote.documents.save(id, content, { expectedVersion, author: 'person' }))
-      ctx.emit('hua/documents/client-updated', { documentId: id, version: saved.version })
-      return { documentId: id, version: saved.version }
-    },
+    updateScript: (edit, change) => ctx.remote.playbooks.update(edit, change).then(unwrap),
+    removeScript: edit => ctx.remote.playbooks.remove(edit).then(unwrap),
     currentCanvas: () => currentCanvasId,
     readChainOutcome: (session, id) => ctx.remote.chains.outcome(session, id).then(unwrap),
     readDraft: (id, version) => ctx.remote.documents.read(id, version === undefined ? undefined : { version }).then(unwrap),
