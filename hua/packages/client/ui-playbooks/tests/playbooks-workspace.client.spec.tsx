@@ -9,17 +9,20 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { CreateDocumentInput, DocumentId, DocumentScope } from '@hua/documents'
-import { newCanvasId, newNodeId, type NodeId } from '@hua/ids'
+import { newCanvasId, newNodeId, uuidv7, type NodeId } from '@hua/ids'
 import type {
   CreateFromTextInput,
   CreateScriptInput,
+  MethodDefinition,
   MethodId,
   Page,
   PageOf,
   MethodSummary,
   Position,
+  RequestId,
   ScriptId,
   ScriptView,
+  StageId,
   StepId,
 } from '@hua/playbooks'
 import { defaultMethod } from '@hua/playbooks'
@@ -213,7 +216,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       title: '渡口', methodId: legacy.id, source: { documentId: source.id, version: 1 }, episodes: [{ episode: 1, title: '相遇' }],
     })
     playbooks.setDefaultMethod(scope, null)
-    render(<PlaybooksWorkspace actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('zh')} />)
+    render(<PlaybooksWorkspace documentCopy={documentCopy} actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('zh')} />)
     fireEvent.click(await screen.findByTestId('playbooks-new-script-card'))
     const modal = within(await screen.findByTestId('create-script-modal'))
     await waitFor(() => { expect(modal.getByTestId('playbook-method-picker-trigger').textContent).toContain('短剧创作') })
