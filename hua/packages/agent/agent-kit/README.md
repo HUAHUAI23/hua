@@ -7,3 +7,5 @@ Host 插件提供 Hua 工具声明与元数据查询。注册工具和查询元�
 `ctx.huaTools.get(name, agent)` 和 `list(agent)` 读取 Harness 当前根注册表中对该 Agent 可见的入口，省略 Agent 时读取全局入口。门控检查执行链捕获的定义。环境包装器未复制 `hua` 时，查询和审批均沿 `origin` 链读取元数据，列表保留包装后的工具名。
 
 `@hua/agent-kit` 在 `tools/pre-execute` 中估价，并要求 `huaSpendPolicy` 为本次调用返回放行结论；缺少策略、策略拒绝或策略在调用中卸载时，执行 guard 都会拒绝 spend 调用。`@hua/policy` 提供该策略，负责预算决策、审批交互与审计事件。仅 `true` 表示放行。`approval-denied` 和 `budget-exceeded` 分别向模型说明用户拒绝和预算不足，其他未获批准的调用返回 `HUA_SPEND_NOT_APPROVED`。全局与 preset 作用域同时装配 agent-kit 时，同一次工具执行只使用一个策略结论。每个 spend 工具提供 `estimate` 和 `approvalDetails`，后者从估价使用的输入中返回审批卡片所需的目标、模型和额度来源。
+
+后台任务模块用 `ctx.huaTools.registerTask(kind, handler)` 登记。当前作用域有登记时提供 `check_task`（只读）和 `cancel_task`（草稿操作）。参数 `taskId` 接受任务 ID、运行 ID，也可用本会话提交回执中的 jobId。模块在查询和取消前核对当前权限，未命中返回 undefined，操作失败直接报告。回执统一提供 taskId、kind、status、progress、cost、resultIds 和可选的 errorCode。cost.amount 只计已确认金额，unknownSpend 表示仍有未核实费用，估价单列。历史卡片仍按原有元数据回放。
