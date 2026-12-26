@@ -235,7 +235,7 @@ describe('generate_image', () => {
   })
 
   it.each(['unknown', 'succeeded'] as const)('replays the recorded %s result without creating or retrying a task', async status => {
-    const { ctx, agent, invoke, create, attachJob, approve, retry } = await setup(status)
+    const { ctx, agent, invoke, invokeTool, create, attachJob, approve, retry } = await setup(status)
     const result = await invoke()
     assert.isFalse(result.isError)
     assert.isDefined(result.meta)
@@ -250,6 +250,11 @@ describe('generate_image', () => {
     `)
     const message = createToolResultMessage({ callId, content: result.content, isError: false })
     agent.session.append('tool/result', { turn: 0, step: 0, message, meta: result.meta }, { surfaceOp: 'append' })
+    const checked = await invokeTool('check_task', { taskId: jobId })
+    expect(checked).toMatchObject({
+      isError: false, value: { taskId, status, resultIds: status === 'succeeded' ? [mediaId] : [] },
+    })
+    if (status === 'unknown') expect(JSON.stringify(checked.content)).toContain('勿重新提交')
     const events = structuredClone(await agent.session.readEvents())
     const fixture = ctx.isolate('sessionData')
     await fixture.plugin(MemorySessionDataService)
@@ -390,7 +395,7 @@ describe('Agent video generation tasks', () => {
   it('returns an owned task summary with media IDs while omitting provider details', async () => {
     const { invoke, invokeTool } = await setup('succeeded')
     await invoke()
-    const result = await invokeTool('task_status', { taskId })
+    const result = await invokeTool('check_task', { taskId })
     expect(result).toMatchObject({
       isError: false,
       value: { taskId, status: 'succeeded', mediaIds: [mediaId], model: openAIImageSpec.key },
@@ -403,7 +408,7 @@ describe('Agent video generation tasks', () => {
   it('cancels an owned task only through the explicit cancel tool and returns its new state', async () => {
     const { invoke, invokeTool, cancel } = await setup()
     await invoke()
-    const result = await invokeTool('task_cancel', { taskId })
+    const result = await invokeTool('cancel_task', { taskId })
     expect(cancel).toHaveBeenCalledExactlyOnceWith(taskId)
     expect(result).toMatchObject({ isError: false, value: { taskId, status: 'cancelled' } })
   })

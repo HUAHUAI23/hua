@@ -139,7 +139,7 @@ async function setup(content = '', sampleFromPanel = false, sessionBudget = 10) 
   let seq = 0
   async function invoke(name: string, args: object) {
     const callId = ToolCallId(`ref-${seq++}`)
-    const result = await executeModelToolFixture(ctx, { name: 'reference_' + name, agent, callId, arguments: args, signal: new AbortController().signal })
+    const result = await executeModelToolFixture(ctx, { name: name.endsWith('_task') ? name : 'reference_' + name, agent, callId, arguments: args, signal: new AbortController().signal })
     const message = createToolResultMessage({ callId, content: result.content, isError: result.isError })
     agent.session.append('tool/result', { turn: 1, step: seq, message, ...result.meta && { meta: result.meta } }, { surfaceOp: 'append' })
     return result
@@ -241,6 +241,13 @@ it.each([false, true])('三镜录制回复，坏批=%s，清缓存后保留审�
   expect(results.at(-2)?.data.meta).toEqual(submitted.meta)
   expect(results.at(-1)?.data.meta).toEqual(page.meta)
   expect(vision.calls).toBe(2)
+  expect(await invoke('check_task', { taskId: runId })).toMatchObject({
+    isError: false, value: {
+      taskId: runId, kind: 'reference', status: bad ? 'failed' : 'succeeded',
+      resultIds: [referenceId], progress: { completed: bad ? 1 : 2, total: 2 },
+      cost: { currency: 'CNY', amount: 0.0003 },
+    },
+  })
 })
 
 it.each(['failed', 'interrupted'] as const)('首批后撤权或在调用外释放作业，%s 仍只结算原会话首批', async terminal => {
@@ -308,9 +315,9 @@ it('获批前换帧后停止，重新审批的运行可取消且不会再请求�
   expect(start).not.toHaveBeenCalled()
   const approved = await invoke('analyze', { ...input, sampleId: replacement })
   const { runId } = z.object({ runId: z.string() }).parse(approved.meta)
-  const cancelled = await invoke('cancel', { runId })
-  expect(cancelled.meta).toMatchObject({ runId, currency: 'CNY' })
-  expect(z.object({ state: z.string() }).parse(cancelled.meta).state).toMatch(/^cancell(ing|ed)$/)
+  const cancelled = await invoke('cancel_task', { taskId: runId })
+  expect(cancelled.meta).toMatchObject({ taskId: runId, cost: { currency: 'CNY' } })
+  expect(z.object({ status: z.string() }).parse(cancelled.meta).status).toMatch(/^cancell(ing|ed)$/)
   expect(approval).toHaveBeenCalledTimes(2)
 })
 

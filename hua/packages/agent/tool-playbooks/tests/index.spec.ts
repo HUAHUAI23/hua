@@ -54,10 +54,10 @@ it('只对运行计费，拒批、超预算、调价和伪造许可均不派发'
   const { step } = await create()
   const request = { ...step, requestId: 'one' }
   expect(ctx.huaTools.list(agent).map(t => [t.name, t.hua.kind, t.hua.sideEffect]).sort()).toEqual([
-    ['playbook_amend', 'instant', 'draft'], ['playbook_cancel', 'instant', 'draft'],
+    ['cancel_task', 'instant', 'draft'], ['check_task', 'instant', 'read'], ['playbook_amend', 'instant', 'draft'],
     ['playbook_create', 'instant', 'draft'], ['playbook_decide', 'instant', 'draft'],
     ['playbook_handoff', 'instant', 'read'], ['playbook_publish', 'instant', 'draft'],
-    ['playbook_read', 'instant', 'read'], ['playbook_reconcile', 'instant', 'draft'], ['playbook_run', 'job', 'spend'],
+    ['playbook_read', 'instant', 'read'], ['playbook_run', 'job', 'spend'],
   ])
   const run = vi.spyOn(service, 'run')
   const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('rejected')
@@ -86,7 +86,7 @@ it('采纳与手改分别确认，重读和交接不能把历史摘要替换成�
   } })
   expect(getPlaybookToolAccess()).toBeUndefined()
   await vi.waitFor(async () => {
-    expect(await invoke('reconcile', { runId })).toMatchObject({ meta: { status: 'awaiting_checkpoint' } })
+    expect(await invoke('check_task', { taskId: runId })).toMatchObject({ meta: { status: 'awaiting_checkpoint' } })
   })
   const candidate = await invoke('read', { view: 'script', id: scriptId })
   expect(candidate).toMatchObject({ meta: { status: 'awaiting_checkpoint', actions: ['adopt', 'reject'] } })
@@ -143,9 +143,9 @@ it('取消不覆盖已完成候选，拒绝需作者确认且不推进', async (
   await invoke('run', { ...step, requestId: 'reject' })
   const runId = service.read(scriptId).activeRun!.id
   await vi.waitFor(async () => {
-    expect(await invoke('reconcile', { runId })).toMatchObject({ meta: { status: 'awaiting_checkpoint' } })
+    expect(await invoke('check_task', { taskId: runId })).toMatchObject({ meta: { status: 'awaiting_checkpoint' } })
   })
-  expect(await invoke('cancel', { runId })).toMatchObject({ meta: { status: 'awaiting_checkpoint' } })
+  expect(await invoke('cancel_task', { taskId: runId })).toMatchObject({ meta: { status: 'awaiting_checkpoint' } })
   const decision = { scriptId, runId, action: 'reject', expectedRevision: 1 }
   approval.mockResolvedValueOnce('rejected')
   expect(await invoke('decide', decision)).toMatchObject({ isError: true })

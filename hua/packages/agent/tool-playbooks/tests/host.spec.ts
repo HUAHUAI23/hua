@@ -110,7 +110,7 @@ async function createRealToolHost(sessionBudgetCny = 0.45) {
     let seq = 0
     const invoke = (tool: string, args: object) => executeModelToolFixture(ctx, {
       agent,
-      name: `playbook_${tool}`,
+      name: tool.endsWith('_task') ? tool : `playbook_${tool}`,
       arguments: args,
       callId: ToolCallId(`${name}-call-${++seq}`),
       signal: new AbortController().signal,
@@ -167,9 +167,9 @@ it('真实 Host 装配下 Agent 工具完成发布、建剧、紧预算单次计
   })
   const runId = ctx.playbooks.read(scriptId).activeRun!.id
 
-  await expect(outsider.invoke('reconcile', { runId })).resolves.toMatchObject({ isError: true })
+  await expect(outsider.invoke('check_task', { taskId: runId })).resolves.toMatchObject({ isError: true })
   await vi.waitFor(async () => {
-    expect(await writer.invoke('reconcile', { runId })).toMatchObject({
+    expect(await writer.invoke('check_task', { taskId: runId })).toMatchObject({
       isError: false,
       meta: { status: 'awaiting_checkpoint' },
     })
