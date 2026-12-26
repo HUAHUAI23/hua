@@ -162,7 +162,7 @@ export const PLAYBOOK_MIGRATIONS: readonly ModuleMigration[] = [{
     if (db.all('PRAGMA table_info(script_methods)').some(column => column.name === 'library_state')) return
     db.exec(`
       ALTER TABLE script_methods ADD COLUMN library_state TEXT NOT NULL DEFAULT 'available'
-        CHECK (library_state IN ('available','active','archived'));
+        CHECK (library_state IN ('available','active','archived','builtin'));
       CREATE UNIQUE INDEX script_methods_default ON script_methods(scope_kind, scope_id)
         WHERE library_state='active' AND deleted_at IS NULL;
       UPDATE script_methods SET library_state='active' WHERE id IN (

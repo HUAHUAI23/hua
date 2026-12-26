@@ -690,6 +690,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     const view = bench.playbooks.read(script!.id)
     expect(view.source).toEqual({ documentId: document!.id, version: 1 })
     expect(view.episodes).toEqual([{ episode: 1, title: '第 1 集' }, { episode: 2, title: '第 2 集' }])
+    expect(bench.playbooks.listMethods(scope).items).toHaveLength(0)
     expect(view.method).toMatchObject({ name: zh.builtinName, language: 'zh-Hans', stageCount: 4 })
 
     // 回到列表后卡片给出简介和集数。
@@ -1428,7 +1429,7 @@ describe('ui-playbooks Cordis client plugin registration', () => {
 })
 
 describe('method editor', () => {
-  async function openEditor() {
+  async function openEditor(builtin = false) {
     // jsdom has no native modal lifecycle.
     const proto = HTMLDialogElement.prototype
     const scroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
@@ -1475,10 +1476,22 @@ describe('method editor', () => {
     }
     render(<PlaybooksWorkspace actions={actions} queryClient={createPlaybooksQueryClient()} t={t} />)
     fireEvent.click(await screen.findByTestId('playbooks-tab-methods'))
-    fireEvent.click(await screen.findByText(method.name))
+    fireEvent.click(await screen.findByText(builtin ? en.builtinName : method.name))
     fireEvent.click(await screen.findByText(en.editCopy))
     return { bench, script, method, reset: () => reset?.(), editor: within(screen.getByRole('dialog')) }
   }
+
+  it('saves an edited built-in as a new default while keeping the old work and original instructions', async () => {
+    const { bench, editor, method, script } = await openEditor(true)
+    const first = editor.getAllByLabelText(en.instruction)[0]
+    if (!first) throw new Error('Missing writing instructions')
+    fireEvent.change(first, { target: { value: 'My opening' } })
+    fireEvent.click(editor.getByText(en.publish))
+    const name = en.builtinName + ' (my version)'
+    await waitFor(() => { expect(bench.playbooks.listMethods(method.scope).defaultMethod?.name).toBe(name) })
+    expect(bench.playbooks.read(script.id).method).toEqual(method)
+    expect(uiPlaybooks.builtinMethod(createTranslator()).stages[0]?.steps[0]?.instruction).toBe(en.builtinSynopsisGuide)
+  })
 
   it.each([
     ['listMethods', en.methodsError],

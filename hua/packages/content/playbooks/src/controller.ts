@@ -14,7 +14,7 @@ import {
   type ResolvedPlaybookAccess,
 } from './remote-context.ts'
 import type {
-  CreateFromTextInput, CreateScriptInput, ScriptChange, Edit, MethodDefinition, MethodId, MethodSnapshot, MethodPage, Page, PageOf,
+  CreateFromTextInput, CreateScriptInput, ScriptChange, Edit, MethodDefinition, PublishMethodInput, MethodId, MethodSnapshot, MethodPage, Page, PageOf,
   PlaybookChanged, PlaybookChangedFrame, PlaybookCheckpointEvent, PlaybookCheckpointFrame, PlaybookResetFrame,
   PlaybookResetReason, PlaybookRevisionCursor, PlaybookRunEvent, PlaybookRunFrame, PlaybookWatchFrame,
   PlaybookWatchRequest, Position, Quote, QuoteId, RequestId, RunId, RunView, ScriptId, ScriptSummary, ScriptView, Step,
@@ -182,7 +182,7 @@ export class PlaybooksController extends TypertRemoteService implements Playbook
    * @returns 新发布的方法快照。
    */
   @Remote
-  publish(scope: DocumentScope | null, definition: MethodDefinition): MethodSnapshot {
+  publish(scope: DocumentScope | null, definition: PublishMethodInput): MethodSnapshot {
     const remoteCtx = this.resolveRemoteContext()
     const target = this.resolveScope(remoteCtx, scope)
     return this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => this.service.publish(target, definition))

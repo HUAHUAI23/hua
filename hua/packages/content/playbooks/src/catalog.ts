@@ -57,7 +57,7 @@ function pageOf<T extends MethodSummary | ScriptSummary>(
 
 const methodRows = `SELECT id, scope_kind, scope_id, name, updated_at,
   json_extract(definition_json, '$.description') AS description,
-  json_array_length(definition_json, '$.stages') AS stage_count FROM (SELECT * FROM script_methods WHERE library_state!='archived') s`
+  json_array_length(definition_json, '$.stages') AS stage_count FROM (SELECT * FROM script_methods WHERE library_state IN ('active','available')) s`
 const scriptRows = `SELECT s.*, m.definition_json, m.fingerprint,
   EXISTS(SELECT 1 FROM script_checkpoints c WHERE c.script_id=s.id AND c.deleted_at IS NULL) AS has_history
   FROM scripts s
@@ -238,24 +238,30 @@ export function createPlaybookCatalogCore(
     return row && methodSummary(row)
   }
 
-  function insert(db: SqliteSession, scope: DocumentScope, definition: MethodDefinition, activate: boolean) {
+  function insert(db: SqliteSession, scope: DocumentScope, definition: MethodDefinition, state: 'builtin' | 'active' | 'available') {
     validateMethod(definition)
     const { name, description, language, formatVersion, modules, stages, delivery } = definition
     const json = JSON.stringify({ name, description, language, formatVersion, modules, stages, delivery })
     const id = brandString<MethodId>(uuidv7())
     db.writeSyncable('script_methods', {
       id, scope_kind: scope.kind, scope_id: scope.id, name, definition_json: json, fingerprint: fingerprint(json),
-      library_state: activate ? 'active' : 'available',
+      library_state: state,
     })
     return method(db, id, scope)
   }
 
+  function requirePersonal(db: SqliteSession, id: MethodId, scope: DocumentScope) {
+    const snapshot = method(db, id, scope)
+    if (db.get("SELECT id FROM script_methods WHERE id=? AND library_state='builtin'", [id])) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+    return snapshot
+  }
+
   function duplicate(scope: DocumentScope, id: MethodId, name: string, replace: boolean) {
     const result = storage(() => database.transaction(db => {
-      const source = method(db, id, scope)
+      const source = replace ? requirePersonal(db, id, scope) : method(db, id, scope)
       const activate = replace && active(db, scope)?.id === id
       if (replace) db.writeSyncable('script_methods', { id, library_state: 'archived' })
-      return insert(db, scope, { ...source, name: name.trim() }, activate)
+      return insert(db, scope, { ...source, name: name.trim() }, activate ? 'active' : 'available')
     }))
     notify({ scope, methodId: result.id })
     return result
@@ -269,8 +275,14 @@ export function createPlaybookCatalogCore(
     publish(scope, definition) {
       authorize(scope)
       const snapshot = storage(() => database.transaction(db => {
+        if (definition.purpose === 'builtin') return insert(db, scope, definition, 'builtin')
+        if (definition.purpose === 'activate') {
+          const current = active(db, scope)
+          if (current) db.writeSyncable('script_methods', { id: current.id, library_state: 'available' })
+          return insert(db, scope, definition, 'active')
+        }
         const first = !db.get(`${methodRows} WHERE scope_kind=? AND scope_id=? AND deleted_at IS NULL LIMIT 1`, [scope.kind, scope.id])
-        return insert(db, scope, definition, first)
+        return insert(db, scope, definition, first ? 'active' : 'available')
       }))
       notify({ scope, methodId: snapshot.id })
       return snapshot
@@ -278,16 +290,18 @@ export function createPlaybookCatalogCore(
     copyMethod: (scope, id, name) => duplicate(scope, id, name, false),
     renameMethod: (scope, id, name) => duplicate(scope, id, name, true),
     deleteMethod(scope, id) {
-      storage(() => { database.transaction(db => {
-        method(db, id, scope)
-        db.writeSyncable('script_methods', { id, library_state: 'archived' })
-      }) })
+      storage(() => {
+        database.transaction(db => {
+          requirePersonal(db, id, scope)
+          db.writeSyncable('script_methods', { id, library_state: 'archived' })
+        })
+      })
       notify({ scope, methodId: id })
     },
     setDefaultMethod(scope, id) {
       authorize(scope)
       const changed = storage(() => database.transaction(db => {
-        if (id !== null) method(db, id, scope)
+        if (id !== null) requirePersonal(db, id, scope)
         const current = active(db, scope)
         if (current?.id === id) return
         if (current) db.writeSyncable('script_methods', { id: current.id, library_state: 'available' })

@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { DocumentScope } from '@hua/documents/types'
 import type { ContextRef, MethodDefinition, MethodSnapshot, StageDefinition, StepDefinition } from '@hua/playbooks/types'
+import { BUILTIN_METHOD_ID } from './builtinMethod.ts'
 import { mapPlaybookErrorKey } from './domain.ts'
 import type { TranslateFn } from './locales.ts'
 import { copyStage, inputKey, inputOptions, newStage, newStep, withSteps } from './methodDraft.ts'
@@ -48,7 +49,7 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
   const dragging = useRef<number | null>(null)
   const client = useQueryClient()
   const publish = useMutation({
-    mutationFn: () => actions.publishMethod(scope, draft),
+    mutationFn: () => actions.publishMethod(scope, snapshot?.id === BUILTIN_METHOD_ID ? { ...draft, purpose: 'activate' } : draft),
     onSuccess: async result => {
       client.setQueryData(playbooksKeys.method(result.id), result)
       await client.invalidateQueries({ queryKey: playbooksKeys.methods(scope) })

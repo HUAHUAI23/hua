@@ -208,6 +208,21 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     expect(start().id).toBeTruthy()
   })
 
+  it('内置原文可用于新作但不出现在个人目录，保存我的版本与设为默认同时生效', () => {
+    const { service, method, input } = setup()
+    const builtin = service.publish(scope, { ...definition, purpose: 'builtin' })
+    const view = service.create(scope, { ...input, methodId: builtin.id })
+    expect(service.read(view.id).method).toEqual(builtin)
+    expect(service.listMethods(scope).items.map(item => item.id)).toEqual([method.id])
+    expect(() => service.renameMethod(scope, builtin.id, '其他')).toThrow(error('HUA_PLY_NOT_FOUND'))
+    expect(() => { service.deleteMethod(scope, builtin.id) }).toThrow(error('HUA_PLY_NOT_FOUND'))
+    expect(() => service.publish(scope, { ...definition, purpose: 'activate', name: '' })).toThrow(error('HUA_PLY_INVALID_METHOD'))
+    expect(service.listMethods(scope).defaultMethod?.id).toBe(method.id)
+    const personal = service.publish(scope, { ...definition, purpose: 'activate', name: '我的版本' })
+    expect(service.listMethods(scope).defaultMethod?.id).toBe(personal.id)
+    expect(service.method(builtin.id)).toEqual(builtin)
+  })
+
   it('发布产生新快照，作品固定引用原方法，分页不丢失同一时间的记录', () => {
     const { service, input, method, work } = setup()
     const clock = vi.spyOn(Date, 'now').mockReturnValue(method.updatedAt)

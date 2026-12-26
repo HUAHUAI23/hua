@@ -17,6 +17,7 @@ import type {
   MethodId,
   MethodSnapshot,
   MethodPage,
+  PublishMethodInput,
   Page,
   PageOf,
   PlaybookWatchFrame,
@@ -72,7 +73,7 @@ export interface PlaybooksActions {
   setDefaultMethod(scope: DocumentScope, id: MethodId | null): Promise<void>
   previewMethodImport(scope: DocumentScope, json: string): Promise<MethodDefinition>
   readMethod(id: MethodId): Promise<MethodSnapshot>
-  publishMethod(scope: DocumentScope, definition: MethodDefinition): Promise<MethodSnapshot>
+  publishMethod(scope: DocumentScope, definition: PublishMethodInput): Promise<MethodSnapshot>
   listSourceDocuments(scope: DocumentScope): Promise<readonly DocumentView[]>
   createFromText(scope: DocumentScope, input: CreateFromTextInput): Promise<ScriptView>
   updateScript(edit: Edit, change: ScriptChange): Promise<ScriptView>

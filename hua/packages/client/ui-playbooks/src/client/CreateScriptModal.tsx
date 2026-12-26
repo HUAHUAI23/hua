@@ -113,7 +113,7 @@ export function CreateScriptModal({ actions, scope, draft, onDraftChange, onClos
   const create = async (title: string, chosen: MethodSummary, count: number) => {
     let methodId = chosen.id
     if (methodId === BUILTIN_METHOD_ID) {
-      const summary = await actions.publishMethod(scope, builtinMethod(t))
+      const summary = await actions.publishMethod(scope, { ...builtinMethod(t), purpose: 'builtin' })
       methodId = summary.id
       queryClient.setQueryData(playbooksKeys.method(methodId), summary)
       const { id, name, stageCount, updatedAt } = summary

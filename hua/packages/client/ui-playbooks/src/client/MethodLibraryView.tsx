@@ -90,7 +90,7 @@ export function MethodLibraryView({
 
   function editCopy(snapshot: MethodSnapshot) {
     onSelectMethod(undefined)
-    setEditing({ ...snapshot, name: formatMessage(t('methodCopyName'), { name: snapshot.name }) })
+    setEditing({ ...snapshot, name: formatMessage(t(snapshot.id === BUILTIN_METHOD_ID ? 'methodPersonalName' : 'methodCopyName'), { name: snapshot.name }) })
   }
 
   const act = useCallback<ComponentProps<typeof MethodCard>['onAction']>((action, method) => {

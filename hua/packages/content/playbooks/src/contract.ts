@@ -1,7 +1,7 @@
 /** Host 向工作台、工具和事实摘要提供的同步服务。 */
 import type { BasisRef, DocumentScope } from '@hua/documents'
 import type {
-  CreateFromTextInput, CreateScriptInput, ScriptChange, Edit, MethodDefinition, MethodId, MethodSnapshot, MethodPage, Page, PageOf,
+  CreateFromTextInput, CreateScriptInput, ScriptChange, Edit, PublishMethodInput, MethodId, MethodSnapshot, MethodPage, Page, PageOf,
   PlaybookChanged, PlaybookCheckpointEvent, PlaybookRunEvent, Position, Quote, QuoteId, RequestId, RunId,
   RunView, ScriptId, ScriptSummary, ScriptView, Step,
 } from './types.ts'
@@ -23,10 +23,10 @@ export interface Playbooks {
   method(id: MethodId): MethodSnapshot
   /**
    * @param scope - 方法所属域。
-   * @param definition - 有序阶段、步骤及其引用。
+   * @param definition - 方法正文与可选用途。内置原文不进个人目录，编辑后另存可同时设为默认。
    * @returns 通过校验的新快照，已有作品继续引用原方法。
    */
-  publish(scope: DocumentScope, definition: MethodDefinition): MethodSnapshot
+  publish(scope: DocumentScope, definition: PublishMethodInput): MethodSnapshot
   /** 复制为独立方法。
    * @param scope - 项目或独立画布。
    * @param id - 当前库中的方法标识。

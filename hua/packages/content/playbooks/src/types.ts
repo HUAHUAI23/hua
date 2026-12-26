@@ -109,7 +109,12 @@ export interface MethodDefinition {
   readonly delivery: StepRef
 }
 
-/** 列表只公开名称和阶段数量，时间为 Unix 毫秒。 */
+/** 用内置方法创建作品时仅保留正文。用户编辑内置方法后另存并设为默认。 */
+export interface PublishMethodInput extends MethodDefinition {
+  readonly purpose?: 'builtin' | 'activate'
+}
+
+/** 目录项不包含写作指导，时间为 Unix 毫秒。 */
 export interface MethodSummary {
   readonly description?: string
   readonly id: MethodId
