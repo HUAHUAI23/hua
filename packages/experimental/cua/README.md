@@ -88,6 +88,8 @@ Enabling from the plugin list or detail page shows setup guidance when system pe
 
 The page lists always-allowed applications and refusals from any session. A refusal in one session does not cancel another session’s grant or prevent a new session from asking. Session-only grants remain effective within their sessions and are omitted from this page. **Revoke** removes the selected application's access and cancels affected work. Input already delivered to an application cannot be undone; observe the application before any further action. **Allow asking again** clears that application’s refusal records across all sessions; the next application selection still requires a new decision.
 
+Before asking or reading grants, the Host rejects Hua and its helpers, system settings and authorization dialogs, password managers, terminals and script editors identified by native bundle ID, executable path or Windows AUMID. Recognized browsers and chat apps require session consent even with an existing permanent grant.
+
 Platform providers can report permission attributes with each selection. A selection matches a saved decision when an attribute of the same name shares a value; the match adds the selection's values to that decision, so later selections can match through values learned from intermediate ones. Providers without attributes, including macOS, match by authorization ID alone. Matching never turns a session grant into an always-allowed grant. Decisions connected by shared attributes appear as one entry, and **Revoke** and **Allow asking again** apply to all of them. Attributes are not displayed.
 
 The Host marker has no configurable fields; platform providers own native configuration.

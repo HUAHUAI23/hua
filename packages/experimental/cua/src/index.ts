@@ -393,7 +393,8 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
           authorization: ApplicationAuthorizationResult.extend({ persistable: z.boolean().optional() }),
           applicationIcon: ApplicationIcon.optional(),
         }).parse(result)
-        await access.select(agent, client, prepared.appHandle, identity, signal, applicationIcon, legacyPersistable)
+        await access.select(agent, client, prepared.appHandle, { ...identity, bundleId: prepared.bundleId },
+          signal, applicationIcon, legacyPersistable)
         signal.throwIfAborted()
         const selected = prepared.running
           ? prepared

@@ -10,6 +10,7 @@ import type { CuaAppHandle } from './types.ts'
 import type { CuaApplicationGrant, CuaApplicationId } from './application-types.ts'
 import type { CuaApplicationState } from './access-types.ts'
 import { CuaPermissionStore, type ApplicationPermission, type PermissionTransaction } from './permission-store.ts'
+import { applicationPolicy } from './application-policy.ts'
 import { ApplicationAttributes, applicationAttributes, matchingApplications, type ApplicationIdentity } from './application-identity.ts'
 
 /** Native identity admission occurs before any application observation or input. */
@@ -161,18 +162,25 @@ export class ApplicationAccess {
    * @param agent Live agent whose session owns the decision.
    * @param client Helper that issued the handle.
    * @param handle Helper handle for a running instance or an approved pending launch.
-   * @param identity Native application identity and presentation.
+   * @param application Native application identity and presentation, including the macOS bundle identifier.
    * @param signal Calling tool lifetime.
    * @param icon Native application icon for the permission card; never saved as an identity.
    * @param legacyPersistable Older helpers return false to exclude saved grants for this selection.
    * @returns Completion after consent; refusals reject before launch, AX, screenshots, or input.
    */
   async select(agent: Agent, client: NativeClient, handle: CuaAppHandle,
-    identity: z.infer<typeof ApplicationAuthorizationResult>, signal: AbortSignal, icon?: string,
+    application: z.infer<typeof ApplicationAuthorizationResult> & { bundleId?: string | undefined }, signal: AbortSignal, icon?: string,
     legacyPersistable?: boolean): Promise<void> {
-    const allowSavedGrants = legacyPersistable !== false
-    const observation = identity
-    identity = { ...identity }
+    const policy = applicationPolicy(application)
+    if (policy === 'blocked') {
+      const selections = this.clients.get(client)?.handles
+      selections?.get(handle)?.lifetime.abort()
+      selections?.delete(handle)
+      throw new NativeError('APP_BLOCKED', 'Computer use cannot access this protected application. Ask the user to operate it directly.')
+    }
+    const allowSavedGrants = policy === 'persistent' && legacyPersistable !== false
+    const observation = application
+    const { bundleId: _bundleId, ...identity } = application
     await this.withOperation(agent, client, identity, signal, signal => this.selectInOrder(agent, observation, async () => {
       signal.throwIfAborted()
       const existing = client.disposed ? undefined : this.clients.get(client)?.handles.get(handle)
@@ -180,7 +188,7 @@ export class ApplicationAccess {
         identity.id = existing.identity.id
         const permitted = await this.options.store.withState(signal, async (transaction) => {
           const app = transaction.state.applications[identity.id]
-          if (!this.permitted(existing, app)) return false
+          if (!this.permitted(existing, app) || (!allowSavedGrants && existing.scope === 'persistent')) return false
           await this.save(transaction, identity.id, app, observation)
           return true
         })

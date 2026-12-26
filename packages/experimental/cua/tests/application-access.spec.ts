@@ -719,3 +719,34 @@ it('denies existing handles when the stored application record is removed', asyn
   await expect(f.access.run(f.client, handle, signal, dispatch)).rejects.toThrow('APP_ACCESS_REVOKED')
   expect(dispatch).not.toHaveBeenCalled()
 })
+
+it.each([
+  { bundleId: 'ai.hua.desktop.dev.123' }, { bundleId: 'com.deepseek.harness.computer-use.dev' },
+  { bundleId: 'com.apple.systempreferences' }, { bundleId: 'com.apple.SecurityAgent' },
+  { bundleId: 'com.apple.KeychainAccess' }, { bundleId: 'com.apple.Passwords' },
+  { bundleId: 'com.apple.Terminal' }, { bundleId: 'com.apple.ScriptEditor2' },
+  ...['HUA', 'dsh-cua-windows', 'consent', 'SystemSettings', '1Password', 'cmd', 'powershell_ise'].map(name =>
+    ({ attributes: { 'windows.executablePath': ['C:/alias.exe', 'C:/Apps/' + name + '.EXE'] } })),
+  { attributes: { 'windows.aumid': ['Other', 'Microsoft.WindowsTerminal_8wekyb3d8bbwe!App'] } },
+  { attributes: { 'windows.aumid': ['AI.HUA.DESKTOP'] } },
+])('blocks protected selection %j before asking or reusing a saved or retained grant', async (fields) => {
+  const f = await setup('Always allow', { initial: [identity] })
+  await f.access.select(f.agent, f.client, handle, identity, signal)
+  await expect(f.access.select(f.agent, f.client, handle, { ...identity, ...fields }, signal)).rejects.toMatchObject({ code: 'APP_BLOCKED' })
+  const approveSpending = vi.fn(async () => 'approved')
+  await expect(f.access.run(f.client, handle, signal, approveSpending)).rejects.toMatchObject({ code: 'APP_ACCESS_REQUIRED' })
+  expect(approveSpending).not.toHaveBeenCalled()
+  expect(f.answer).not.toHaveBeenCalled()
+})
+
+it.each([
+  { bundleId: 'com.google.Chrome' }, { bundleId: 'com.tencent.xinWeChat' },
+  { attributes: { 'windows.aumid': ['MSTeams_8wekyb3d8bbwe!MSTeams'] } },
+  { attributes: { 'windows.executablePath': ['C:/Apps/msedge.exe'] } },
+])('requires a session choice for %j even with an old permanent grant', async (fields) => {
+  const f = await setup('Always allow', { initial: [identity] })
+  await expect(f.access.select(f.agent, f.client, handle, { ...identity, ...fields }, signal)).rejects.toMatchObject({ code: 'APP_ACCESS_DENIED' })
+  const question = f.answer.mock.calls[0]![0].questions[0]!
+  expect(question.intent).not.toHaveProperty('always')
+  expect(question.options).toEqual([{ label: 'Allow for this session' }, { label: 'Deny' }])
+})
