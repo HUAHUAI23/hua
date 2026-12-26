@@ -269,6 +269,10 @@
 | `playbook_handoff` | 工作台 | 是 | `read_handoff` | 采纳版本与阻塞路径 |
 | `playbook_run` | 工作台 | 否 | `write_script`、`revise_script` | 按当前作品阶段写或改，返回作品的新版本与阶段 |
 | `playbook_decide` | 工作台 | 否 | `accept_draft`、`reject_draft` | 作者明确指示后分别返回检查点或拒绝结果 |
+| `playbook_revisions` | 工作台 | 是 | `playbook_revisions` | 稿件版本、作者、时间与逐处修改摘要 |
+| `playbook_rewrite_selection` | 工作台 | 是 | `playbook_rewrite_selection` | 预览并确认选区改写后返回新稿版本 |
+| `playbook_undo_change` | 工作台 | 是 | `playbook_undo_change` | 撤销指定修改的冲突或确认后的新版本 |
+| `playbook_redo_change` | 工作台 | 是 | `playbook_redo_change` | 重做指定修改的冲突或确认后的新版本 |
 | `playbook_amend` | 工作台 | 是 | `confirm_revision` | 将手改版本确认为检查点 |
 | `reference_analyze` | 参考片 | 是 | `analyze_reference` | 从附件或节点启动拆解，返回参考片、运行和作业 ID |
 | `reference_read` | 参考片 | 是 | `read_reference` | 列出参考片或读取拆解、分镜和复刻选择 |
