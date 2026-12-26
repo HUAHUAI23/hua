@@ -49,4 +49,9 @@ export const REFERENCE_VIDEO_MIGRATIONS: readonly ModuleMigration[] = [{
       CREATE INDEX reference_history ON reference_runs(reference_id,created_at DESC);
     `)
   },
+}, {
+  version: 2,
+  up(db) {
+    db.exec("ALTER TABLE reference_videos ADD COLUMN brief_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(brief_json))")
+  },
 }]

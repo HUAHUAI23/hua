@@ -194,6 +194,7 @@ function runtime(ctx: Context, config: ReturnType<typeof Config>) {
   new local.ReferenceController(ctx, {
     models: listPanelModels,
     invoke: (session, run) => calls.run({ session }, () => run(current())),
+    readBrief: storage.readBrief, updateBrief: storage.updateBrief,
     readEditor: storage.readEditor, previewSave: storage.previewSave,
     quote, readPanel: storage.readPanel, getRun: analysis.getRun,
   })

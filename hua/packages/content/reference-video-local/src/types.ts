@@ -8,6 +8,16 @@ export interface Catalog {
   models: string[]
 }
 
+export interface ReferenceBrief {
+  rev: number
+  focus: ('style' | 'camera' | 'narrative' | 'structure' | 'cast')[]
+  replacements: string
+  style: string
+  structure: string
+  narrative: string
+  cast: string
+}
+
 export interface Snapshot {
   unreadableDraft?: boolean
   shots: { id: string; startMs: number; endMs: number; action: string }[]
