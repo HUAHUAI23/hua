@@ -3,7 +3,7 @@
 exports[`replays the M1 corpus against scoped tools with no approval bypass 1`] = `
 {
   "general": {
-    "key": "a9dc7d1edc598b812f2ec9331bfe0248cf2bc4ee2cf07c63d5f2c997688c7414",
+    "key": "731ba0b4dda7e9fcbf81c246327f7d650ed3a2ebb43aedc91aede3cb744f551c",
     "metrics": [
       {
         "asks": 0,
@@ -13,8 +13,8 @@ exports[`replays the M1 corpus against scoped tools with no approval bypass 1`] 
         "facts": [
           49,
         ],
-        "first": 5689,
-        "input": 5689,
+        "first": 5949,
+        "input": 5949,
         "name": "direct",
         "steps": 1,
         "toolResults": 0,
@@ -31,8 +31,8 @@ exports[`replays the M1 corpus against scoped tools with no approval bypass 1`] 
           0,
           0,
         ],
-        "first": 5698,
-        "input": 29308,
+        "first": 5958,
+        "input": 30608,
         "name": "canvas",
         "steps": 5,
         "toolResults": 200,
@@ -45,8 +45,8 @@ exports[`replays the M1 corpus against scoped tools with no approval bypass 1`] 
         "facts": [
           49,
         ],
-        "first": 5688,
-        "input": 5688,
+        "first": 5948,
+        "input": 5948,
         "name": "approved",
         "steps": 1,
         "toolResults": 22,
@@ -60,8 +60,8 @@ exports[`replays the M1 corpus against scoped tools with no approval bypass 1`] 
           49,
           0,
         ],
-        "first": 5688,
-        "input": 11417,
+        "first": 5948,
+        "input": 11937,
         "name": "declined",
         "steps": 2,
         "toolResults": 16,
@@ -75,8 +75,8 @@ exports[`replays the M1 corpus against scoped tools with no approval bypass 1`] 
           49,
           0,
         ],
-        "first": 5688,
-        "input": 11424,
+        "first": 5948,
+        "input": 11944,
         "name": "overBudget",
         "steps": 2,
         "toolResults": 23,
@@ -87,20 +87,16 @@ exports[`replays the M1 corpus against scoped tools with no approval bypass 1`] 
         "errors": 0,
         "estimatedUSD": 0,
         "facts": [
-          49,
+          53,
           0,
         ],
-        "first": 5690,
-        "input": 11477,
+        "first": 5954,
+        "input": 12005,
         "name": "view",
         "steps": 2,
         "toolResults": 73,
       },
     ],
-  },
-  "standard": {
-    "first": 419,
-    "key": "3d6aaa111c1cd05a8bc0d4f5e3a3c108350914d0b16b4d36ee135b950597bc4b",
   },
 }
 `;

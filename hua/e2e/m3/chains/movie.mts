@@ -40,6 +40,7 @@ export async function movieHost(ctx: Context, home: string) {
     database, mediaStore: store,
     validate: draft => ({ ...validate(draft), kind: 'video', params: draft.params ?? {} }),
     estimate: () => ({ amount: 0, currency: 'CNY', metrics: {} }),
+    quoteCloud: async () => { throw new Error('离线三镜验收不使用云端报价') },
     selectConnection: () => connection, listConnections: () => [connection],
     releaseConnection() {}, reportConnectionFailure() {}, reportConnectionSuccess() {},
     resolveRoute: async ({ id, format, source }, taskId, submissionToken, signal) => ({
