@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { RefObject, SubmitEvent } from 'react'
 import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { SessionReference, ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { ComposerBlocks, ReferenceInsert } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { ReferenceInsert } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { CanvasMeta } from '@hua/canvas/types'
 import type { CanvasId, NodeId } from '@hua/ids'
@@ -57,9 +57,6 @@ export type CanvasNodeReferenceResult =
 
 /** Client actions that coordinate the Canvas service and Session Controller. */
 export interface CanvasPanelInjected {
-  readonly blocks?: ComposerBlocks | undefined
-  readonly sessions?: ISessions['list']
-  readonly selectPreset?: (id: SessionId, preset: string) => Promise<'locked' | 'presetError' | undefined>
   readonly onNavigate: (listener: (focus: CanvasFocus) => void) => () => void
   readonly onLocateConversation?: (listener: (target: ConversationLocateTarget) => Promise<ConversationLocateResult>) => () => void
   readonly onReferenceNodes?: (listener: (request: CanvasNodeReferenceRequest) => Promise<CanvasNodeReferenceResult>) => () => void
@@ -402,10 +399,6 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
   const retainRef = useRef<ReturnType<CanvasPanelInjected['retain']> | null>(null)
   const [failure, setFailure] = useState(false)
   // A reconnect can expose a binding before the first prompt has been accepted.
-  const [preset, setPreset] = useState('hua-general')
-  const [presetFailure, setPresetFailure] = useState<'locked' | 'presetError'>()
-  const changePreset = useCallback((value: string) => { setPreset(value); setPresetFailure(undefined) }, [])
-  const selected = useRef(false)
   const [boundOnOpen] = useState(canvas.sessionId !== undefined)
   const [restoring, setRestoring] = useState(boundOnOpen)
   const [retry, setRetry] = useState(0)
@@ -615,18 +608,6 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
       retainRef.current = reference
       const binding = await reference.ready
       if (!isMounted()) return
-      setPresetFailure(undefined)
-      if (preset === 'hua-director' || selected.current) {
-        selected.current = true
-        const issue = await select(actions, sessionId, preset)
-        if (!isMounted()) return
-        if (issue) {
-          setPresetFailure(issue)
-          reference.release()
-          retainRef.current = null
-          return
-        }
-      }
       const result = await binding.session.prompt([{ type: 'text', text: draft }], 'queue')
       if (!result.ok) throw new Error(result.error.message)
       if (!isMounted()) return
@@ -664,11 +645,7 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
       }
     }}
     onSubmit={event => { setCommandOpen(false); void submit(event) }}>
-    <div className={css.preset}>
-      <Picker t={t} value={preset} disabled={sending} change={changePreset} />
-      {presetFailure && <small role="alert">{t(presetFailure)}</small>}
-    </div>
-    <textarea ref={draftTextareaRef} disabled={sending} aria-label={t('message')} value={draft} onChange={event => { setDraft(event.currentTarget.value) }} placeholder={t(preset === 'hua-director' ? 'directorHint' : 'message')} />
+    <textarea ref={draftTextareaRef} disabled={sending} aria-label={t('message')} value={draft} onChange={event => { setDraft(event.currentTarget.value) }} placeholder={t('message')} />
     {commandOpen && <div className={css.commands} role="group" aria-label={t('commands')}>
       {draftCommands.map(command => <button key={command} type="button" onClick={() => {
         setDraft(current => t(command) + ' ' + current)
@@ -682,8 +659,6 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
 
   const carriedFocus = useRef<string | null>(null)
   const layoutButtons = <LayoutButtons mode={mode} collapsed={collapsed} full={full} save={save} t={t} carriedFocus={carriedFocus} />
-  const boundPreset = activeSession && actions.sessions ? <BoundPreset key={activeSession.sessionId} id={activeSession.sessionId}
-    sessions={actions.sessions} actions={actions} t={t} /> : null
 
   return <main ref={workspaceRef} className={css.workspace} data-collapsed={collapsed} data-mode={mode} onKeyDown={event => {
     if (event.defaultPrevented || event.nativeEvent.isComposing) return
@@ -699,10 +674,7 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
   }} style={widthStyle}>
     {!collapsed ? <>
       <aside className={css.conversation} ref={conversationRef} aria-label={t('conversation')}>
-        <header className={css.tools}>
-          {boundPreset}
-          {full ? layoutButtons : null}
-        </header>
+        {full && <header className={css.tools}>{layoutButtons}</header>}
         <div className={css.conversationBody}>
           <SessionProvider session={activeSession ?? undefined} empty={empty}>
             {renderSlot('hua.canvas.conversation', {})}
@@ -814,52 +786,4 @@ function LayoutButtons({ mode, collapsed, full, save, t, carriedFocus }: {
 
 function Failure({ t, retry, message }: { readonly message: CanvasLocaleKey; readonly t: Translate; readonly retry: () => void }) {
   return <p role="alert">{t(message)} <button onClick={retry}>{t('retry')}</button></p>
-}
-
-async function select(actions: CanvasPanelInjected, id: SessionId, value: string) {
-  if (!actions.selectPreset) return 'presetError'
-  try {
-    return await actions.selectPreset(id, value)
-  } catch {
-    return 'presetError'
-  }
-}
-
-function Picker({ t, value, disabled, change }: {
-  t: Translate; value: string; disabled: boolean; change: (value: string) => void
-}) {
-  return <select aria-label={t('assistant')} value={value} disabled={disabled} onChange={e => { change(e.target.value) }}>
-    <option value="hua-general">{t('general')}</option>
-    <option value="hua-director">{t('director')}</option>
-  </select>
-}
-
-function BoundPreset({ sessions, id, actions, t }: {
-  sessions: ISessions['list']; id: SessionId; actions: CanvasPanelInjected; t: Translate
-}) {
-  const subscribe = useCallback((notify: () => void) => sessions.subscribe(notify), [sessions])
-  const summary = useSyncExternalStore(subscribe, () => sessions.getSnapshot()).byId[id]
-  const value = summary?.projectionValues?.agentPreset
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<'locked' | 'presetError'>()
-  const change = useCallback((next: string) => {
-    const blocks = actions.blocks
-    if (!blocks || blocks.storeFor(id).getSnapshot()) {
-      setError('presetError')
-      return
-    }
-    const block = { reason: t('loading') }
-    blocks.set(id, block)
-    setBusy(true)
-    setError(undefined)
-    void select(actions, id, next).then(setError).finally(() => {
-      if (blocks.storeFor(id).getSnapshot() === block) blocks.set(id, undefined)
-      setBusy(false)
-    })
-  }, [actions, id, t])
-  if (!summary || (value !== 'hua-general' && value !== 'hua-director')) return null
-  return <div className={css.preset}>
-    <Picker t={t} value={value} disabled={busy || !summary.blank} change={change} />
-    {!summary.blank ? <small>{t('locked')}</small> : error && <small role="alert">{t(error)}</small>}
-  </div>
 }

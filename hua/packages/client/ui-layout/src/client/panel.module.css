@@ -30,8 +30,7 @@
 .home button:hover, .canvasHeader button:hover, .canvasArea > [role=alert] button:hover, .tools button:hover, .draft button:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .home button { height: auto; padding: 8px 12px; border-radius: 10px; font-size: inherit; }
 .draft textarea { background: var(--dsw-alias-bg-base); color: inherit; padding: 12px; border-radius: 12px; border: 1px solid var(--dsw-alias-border-l3); }
-.tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; padding: 6px 12px; border-bottom: 1px solid var(--dsw-alias-border-l3); box-sizing: border-box; }
-.tools:empty { display: none; }
+.tools { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-height: 44px; padding: 6px 12px; border-bottom: 1px solid var(--dsw-alias-border-l3); box-sizing: border-box; }
 .layoutGroup { display: inline-flex; flex: none; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 8px; background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base)); }
 .canvasHeader .layoutButton, .tools .layoutButton { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }
 .canvasHeader .layoutButton:hover, .tools .layoutButton:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
@@ -54,9 +53,4 @@
 .conversation .draft { flex: none; width: auto; margin: 0; padding: 12px; border-top: 1px solid var(--dsw-alias-border-l3); }
 .conversation .draft textarea { min-height: 88px; }
 .draft { flex-wrap: wrap; }
-.preset { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 0; }
-.presetStandalone { padding: 6px 12px; }
-.draft .preset { flex-basis: 100%; padding: 0; }
-.preset select { padding: 5px 8px; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l3); background: var(--dsw-alias-bg-base); color: inherit; }
-.preset small { color: var(--dsw-alias-label-secondary); }
 .draft textarea::placeholder { color: var(--dsw-alias-label-secondary); opacity: 1; }

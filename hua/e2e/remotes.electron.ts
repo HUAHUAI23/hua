@@ -118,17 +118,17 @@ test('对话中的链卡片显示运行结果并可采纳', async () => {
   })
 })
 
-test('新画布可选用导演助手开始对话', async () => {
+test('新画布无需选择助手即可开始对话并修改画布', async () => {
   await withApp(async ({ openCanvas, page }) => {
     await openCanvas()
     const assistant = page.getByRole('combobox', { name: /^(Assistant|助手选择)$/ })
     const conversation = page.getByRole('complementary', { name: /^(Conversation|对话)$/ })
-    await assistant.selectOption('hua-director')
+    await expect(assistant).toHaveCount(0)
     await conversation.getByRole('textbox').fill('讲一个雨夜灯塔的故事')
+    await screenshots(page, 'single-assistant-draft')
     await page.getByRole('button', { name: /^(Send|发送)$/ }).click()
-    // 本地模型只在导演助手的画布工具可用时新建节点。
     await expect(page.locator('.react-flow__node [data-author="agent"]')).toBeVisible()
-    await expect(assistant).toHaveValue('hua-director')
+    await expect(assistant).toHaveCount(0)
     await expect(conversation.getByRole('alert')).toHaveCount(0)
   })
 })
