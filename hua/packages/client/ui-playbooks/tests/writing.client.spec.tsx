@@ -147,7 +147,7 @@ describe('写作', () => {
     const run = vi.spyOn(actions, 'run')
     await open()
     fireEvent.click(stages()[3]!)
-    await waitFor(() => { expect(primary().textContent).toBe('开始写作：分集正文') })
+    await waitFor(() => { expect(primary().textContent).toBe('开始写作：分集剧本') })
     fireEvent.click(primary())
     await waitFor(() => { expect(run).toHaveBeenCalledTimes(1) })
     await settle(work.id)

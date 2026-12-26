@@ -254,15 +254,24 @@ test('粘贴一段故事新建作品，完成首阶段各步骤并确认，进�
     await confirm.click()
     await expect(failure).toHaveCount(0)
 
-    // 首阶段的其余步骤逐个确认，最后一步确认后完成阶段。
+    // 重试成功后第一步立即成为已采用版本，工作区转到第二步。
     const steps = page.getByRole('navigation', { name: /^(Steps|步骤)$/ }).getByRole('button')
     await expect(steps).toHaveCount(5)
-    for (const index of [1, 2, 3]) {
+    await expect(steps.nth(1)).toHaveAttribute('aria-current', 'step')
+    await expect(steps.nth(0)).toHaveAttribute('data-status', 'done')
+    await expect(steps.nth(1)).toHaveAttribute('data-status', 'review')
+    await steps.nth(0).click()
+    await expect(panel().getByText(/^(Adopted|已采用) v1$/)).toBeVisible()
+    await steps.nth(1).click()
+
+    // 其余步骤逐个确认，最后一步采用后才完成首阶段。
+    for (const index of [1, 2, 3, 4]) {
       await expect(steps.nth(index)).toHaveAttribute('aria-current', 'step')
-      await confirm.click()
+      await expect(steps.nth(index)).toHaveAttribute('data-status', 'review')
+      await expect(stage(1)).toBeDisabled()
+      await (index < 4 ? confirm : primary(/^(Confirm and finish|确认，完成)/)).click()
+      await expect(steps.nth(index)).toHaveAttribute('data-status', 'done')
     }
-    await expect(steps.nth(4)).toHaveAttribute('aria-current', 'step')
-    await primary(/^(Confirm and finish|确认，完成)/).click()
     await expect(panel().getByText(/^(Adopted|已采用) v1$/)).toBeVisible()
     await expect(stage(1)).toBeEnabled()
     await shotBoth('workspace-adopted')

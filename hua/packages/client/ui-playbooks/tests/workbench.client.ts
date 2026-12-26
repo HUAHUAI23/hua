@@ -250,25 +250,25 @@ const outlineAt = chained('outline')
 const beatsAt = chained('beats')
 const scriptAt = chained('script')
 
-/** 梗概、大纲之后，分集正文逐集依赖分集细纲。 */
+/** 梗概、大纲之后，分集剧本逐集依赖分集细纲。 */
 export const FOLLOWING_METHOD: MethodDefinition = {
   name: '四步短剧', formatVersion: 1, language: 'zh-Hans',
   delivery: scriptAt,
   stages: [{
-    id: synopsisAt.stageId, title: '故事梗概',
-    steps: [{ id: synopsisAt.stepId, title: '故事梗概', instruction: '写出故事梗概。', scope: 'series', context: [{ kind: 'source' }] }],
+    id: synopsisAt.stageId, title: '梗概',
+    steps: [{ id: synopsisAt.stepId, title: '梗概', instruction: '把原文整理成梗概：受众、主角、目标和核心冲突。保留作者已经写下的内容。', scope: 'series', context: [{ kind: 'source' }] }],
   }, {
-    id: outlineAt.stageId, title: '全剧大纲',
-    steps: [{ id: outlineAt.stepId, title: '全剧大纲', instruction: '写出全剧大纲。', scope: 'series',
+    id: outlineAt.stageId, title: '大纲',
+    steps: [{ id: outlineAt.stepId, title: '大纲', instruction: '把梗概扩展为完整大纲：主要事件、人物关系、因果和结局。', scope: 'series',
       context: [{ kind: 'source' }, { kind: 'step', ...synopsisAt }] }],
   }, {
     id: beatsAt.stageId, title: '分集细纲', episodic: { batchSize: 3, resumeStep: beatsAt.stepId, continuity: 1 },
-    steps: [{ id: beatsAt.stepId, title: '分集细纲', instruction: '写出本集细纲。', scope: 'episode',
+    steps: [{ id: beatsAt.stepId, title: '分集细纲', instruction: '写本集细纲：按顺序列出场次、每场发生的变化和结尾钩子，并承接上一集。', scope: 'episode',
       context: [{ kind: 'step', ...outlineAt }, { kind: 'continuity', count: 1 }] }],
   }, {
-    id: scriptAt.stageId, title: '分集正文',
+    id: scriptAt.stageId, title: '分集剧本',
     episodic: { batchSize: 3, resumeStep: scriptAt.stepId, continuity: 1, follows: beatsAt.stageId },
-    steps: [{ id: scriptAt.stepId, title: '分集正文', instruction: '写出本集正文。', scope: 'episode',
+    steps: [{ id: scriptAt.stepId, title: '分集剧本', instruction: '按本集细纲写可拍摄的剧本，包含场景标题、动作和对白，并承接上一集。', scope: 'episode',
       context: [{ kind: 'follows_delivery', stageId: beatsAt.stageId }, { kind: 'continuity', count: 1 }, { kind: 'step', ...outlineAt }] }],
   }],
 }
