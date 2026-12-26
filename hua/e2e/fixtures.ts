@@ -1,6 +1,7 @@
 import type { PreparedThreeShotVideoChain } from './fixtures/three-shot-video-chain.ts'
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
+import { appendFileSync, mkdirSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -28,7 +29,7 @@ import {
   type EditDocumentOptions,
   type NodeVersionTarget,
 } from './helpers/index.ts'
-import { _electron, expect, type ConsoleMessage, type ElectronApplication, type Locator, type Page } from 'playwright/test'
+import { _electron, expect, test, type ConsoleMessage, type ElectronApplication, type Locator, type Page } from 'playwright/test'
 import { prepareDevelopmentProject } from '../../apps/desktop/scripts/development-project.ts'
 import { resolveDesktopDevelopmentTarget } from '../../apps/desktop/scripts/desktop-build-paths.mjs'
 import { DESKTOP_HOST_PROTOCOL_VERSION } from '../../apps/desktop/src/host-protocol.ts'
@@ -363,8 +364,34 @@ function mediaImportEnv() {
   }
 }
 
+/**
+ * Append the output of Electron main, Host and renderer to `desktop.log` in the test's output directory.
+ * Lines are written as they arrive, so the log also survives a test timeout.
+ */
+function recordLogs(app: ElectronApplication, page: Page) {
+  const { outputDir } = test.info()
+  mkdirSync(outputDir, { recursive: true })
+  const write = (source: string, text: string) => {
+    appendFileSync(join(outputDir, 'desktop.log'),
+      `[${source}] ${text.trimEnd().replaceAll(/(token=)[^\s&"']+/g, '$1[redacted]')}\n`)
+  }
+  const child = app.process()
+  child.stdout?.on('data', (chunk: Buffer) => { write('main', chunk.toString()) })
+  child.stderr?.on('data', (chunk: Buffer) => { write('main', chunk.toString()) })
+  page.on('console', message => { write('renderer ' + message.type(), message.text()) })
+  page.on('pageerror', error => { write('renderer error', error.stack ?? error.message) })
+}
+
+/** Save `failure.png`. A window that already closed or stopped responding has no screenshot; the test error stays primary. */
+async function saveFailureScreenshot(page: Page) {
+  await page.screenshot({ path: test.info().outputPath('failure.png'), timeout: 5_000 }).catch((error: unknown) => {
+    console.error('Could not save the failure screenshot:', error)
+  })
+}
+
 /** Launch the real built Electron main, Host and renderer with independent profile and browser state. */
 export async function withApp(run: (app: ReturnType<typeof workspace>) => Promise<void>, options: ReplayOptions = {}) {
+  const startedAt = Date.now()
   const home = await mkdtemp(join(tmpdir(), 'hua-e2e-'))
   try {
     const executablePath: string = requireDesktop('electron')
@@ -388,11 +415,13 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
             DSH_DESKTOP_DSH_DIR: projectDir,
             DSH_DESKTOP_PRIMARY_RUNTIME_DIR: join(home, 'primary-runtime'),
             DSH_DESKTOP_OPEN_DEVTOOLS: '0',
+            DSH_DESKTOP_HOST_STDERR: '1',
             HUA_DESKTOP_PROFILE_DIR: join(home, 'profiles/hua'),
           },
         })
         try {
           const page = await app.firstWindow()
+          recordLogs(app, page)
           page.setDefaultTimeout(30_000)
           await app.evaluate(({ dialog }, expectHostExit) => {
             dialog.showMessageBox = async (first: unknown) => {
@@ -408,7 +437,10 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
               session.defaultSession.once('will-download', (_event, item) => { item.setSavePath(destination) })
             }, join(home, options.downloadFile ?? 'download.png'))
           }
-          await waitForClientActivation(page)
+          await waitForClientActivation(page).catch(async (error: unknown) => {
+            await saveFailureScreenshot(page)
+            throw error
+          })
           return { app, page }
         } catch (error) {
           await app.close()
@@ -416,6 +448,9 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
         }
       }
       let current = await launch()
+      // A timed-out test never returns to the catch below, so take its screenshot shortly before the limit.
+      const beforeTimeout = setTimeout(() => { void saveFailureScreenshot(current.page) },
+        Math.max(0, startedAt + test.info().timeout - 8_000 - Date.now()))
       try {
         await run(workspace(current.page, home, providers.requests, providers.providerReplay, async () => {
           await current.app.close()
@@ -427,7 +462,11 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
           }, { width, height })
           await expect.poll(() => current.page.evaluate(() => window.innerWidth)).toBe(width)
         }, () => current.app))
+      } catch (error) {
+        await saveFailureScreenshot(current.page)
+        throw error
       } finally {
+        clearTimeout(beforeTimeout)
         await current.app.close()
       }
     } finally {
