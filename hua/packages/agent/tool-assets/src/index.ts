@@ -286,20 +286,18 @@ export function apply(ctx: Context): void {
     },
   }))
 
-  for (const operation of ['adopt_asset_image', 'remove_asset_image'] as const) {
+  const imageWrite = { ...draft, produces: ['story-asset-image'] } as const
+  function imageChange(operation: 'adopt_asset_image' | 'remove_asset_image') {
     const adopt = operation === 'adopt_asset_image'
-    register(defineHuaTool({
-      name: operation,
-      description: adopt ? '将用户选中的已有资产图片设为所属状态的主图。' : '从所属状态移除指定图片的绑定，保留媒体原件。',
-      hua: { ...draft, produces: ['story-asset-image'] },
+    return {
       parameters: { ref: { type: 'string', required: true, description: 'asset_read 返回的图片引用。' } },
       output: {
         schema: { type: 'object', additionalProperties: false, properties: {
           ref: { type: 'string', required: true }, summary: { type: 'string', required: true },
         } },
-        render: (_args, value) => huaToolText(value.summary),
+        render: (_args: object, value: { summary: string }) => huaToolText(value.summary),
       },
-      execute(args, exec) {
+      execute(args: { ref: string }, exec: ToolExecution) {
         try {
           const target = resolve(ctx, scopeFor(ctx, agentFor(exec)), args.ref)
           if (target.kind !== 'image') throw new AssetToolError('HUA_ASSET_REF_INVALID', '请用 asset_read 获取图片引用。')
@@ -310,8 +308,21 @@ export function apply(ctx: Context): void {
           throw serviceFailure(error, operation)
         }
       },
-    }))
+    } as const
   }
+
+  register(defineHuaTool({
+    name: 'adopt_asset_image',
+    description: '将用户选中的已有资产图片设为所属状态的主图。',
+    hua: imageWrite,
+    ...imageChange('adopt_asset_image'),
+  }))
+  register(defineHuaTool({
+    name: 'remove_asset_image',
+    description: '从所属状态移除指定图片的绑定，保留媒体原件。',
+    hua: imageWrite,
+    ...imageChange('remove_asset_image'),
+  }))
 
   register(defineHuaTool({
     name: 'asset_attach_image',

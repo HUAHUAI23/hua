@@ -4,7 +4,7 @@
 
 ## 1. 盘点口径
 
-在 `hua/packages/client/*/src` 中按 `ctx.remote.服务.方法` 去重，含别名、订阅和索引调用。#806 移除助手选择后共 149 个方法，已有工具 58，缺工具 68，本人操作 6，纯显示状态 17。按同一用户目标判断覆盖，部分可做的按缺口登记。一个方法可以承载多个能力，一个能力也可能对应多个界面入口。挂载描述符的 `$mount`、管理流的 `$stream` 不调用业务方法，流内的 Host 调用仍登记。HTTP、底座自带工具和客户端本地事件不计入分母。
+在 `hua/packages/client/*/src` 中按 `ctx.remote.服务.方法` 去重，含别名、订阅和索引调用。#806 移除助手选择后共 149 个方法，已有工具 60，缺工具 66，本人操作 6，纯显示状态 17。按同一用户目标判断覆盖，部分可做的按缺口登记。一个方法可以承载多个能力，一个能力也可能对应多个界面入口。挂载描述符的 `$mount`、管理流的 `$stream` 不调用业务方法，流内的 Host 调用仍登记。HTTP、底座自带工具和客户端本地事件不计入分母。
 
 - 文档可以按版本读正文，还不能枚举版本、恢复或检查上游过期。资产基本信息能改，已有图片的说明和主图、资产状态的增删改要分别补。新增图片时选主图不能替代切换已有图片。
 - [画布工具](../../packages/agent/tool-canvas/README.md)已能断线、解组和切换历史输出。流程工具目前只接受单个节点或整组，不能指定组内子集或下游终点。创建画布和切换画布仍缺，后者还涉及主会话和客户端定位。
@@ -76,13 +76,13 @@
 | `documents.staleness` | 缺工具 | `check_doc_sources` | D1 · 上游已变更的文档和版本差异 |
 | `storyAssets.list` | 已有工具 | `asset_list` | 分类筛选，返回引用 |
 | `storyAssets.get` | 已有工具 | `asset_read` | 资产、状态与图片详情 |
-| `storyAssets.upsert` | 已有工具 | `asset_upsert` | 可新建与修改基本字段，#817 拆分 |
+| `storyAssets.upsert` | 已有工具 | `create_asset`、`update_asset` | 新建和按引用修改基本字段 |
 | `storyAssets.reservedRefs` | 缺工具 | `list_reserved_refs` | A1 · 已占用与保留的引用名 |
-| `storyAssets.delete` | 缺工具 | `delete_asset` | #817 先说明引用影响，返回删除结果 |
+| `storyAssets.delete` | 已有工具 | `delete_asset` | #817 先说明引用影响，返回删除结果 |
 | `storyAssets.deleteVariant` | 缺工具 | `delete_variant` | A2 · 状态删除结果与受影响引用 |
 | `storyAssets.addImage` | 已有工具 | `asset_attach_image` | 已导入图片挂到状态，可在添加时设主图 |
-| `storyAssets.updateImage` | 缺工具 | `update_asset_image`、`select_asset_image` | A3 改说明，#817 切换已有主图，返回图片引用 |
-| `storyAssets.removeImage` | 缺工具 | `remove_asset_image` | #817 解除关联，返回剩余主图 |
+| `storyAssets.updateImage` | 缺工具 | `update_asset_image` | A3 改说明。`adopt_asset_image` 已能切换主图并返回图片引用 |
+| `storyAssets.removeImage` | 已有工具 | `remove_asset_image` | 解除关联，返回已移除的图片引用 |
 | `storyAssets.watch` | 纯显示状态 | — | 资产目录变动通知 |
 | `assetActions.saveVariant` | 缺工具 | `create_variant`、`update_variant` | A2 · 独立新增状态、改状态标题，返回状态引用 |
 | `assetActions.openImageNode` | 缺工具 | `prepare_asset_node` | A3 · 取或建预填节点，返回节点 ID，不触发 #817 的付费生成 |
@@ -188,7 +188,12 @@
 | `media_view` | 看与审 | 否 | `view_image`、`watch_video` | 图片像素或视频观察，帧时间采样进服务 |
 | `asset_list` | 资产 | 是 | `list_assets` | 资产引用列表 |
 | `asset_read` | 资产 | 是 | `read_asset` | 资产及指定状态或图片详情 |
-| `asset_upsert` | 资产 | 否 | `create_asset`、`update_asset` | 新引用或修改后的引用，禁止以同名猜建改（#817） |
+| `create_asset` | 资产 | 是 | `create_asset` | 新资产引用 |
+| `update_asset` | 资产 | 是 | `update_asset` | 修改后的资产引用 |
+| `delete_asset` | 资产 | 是 | `delete_asset` | 引用预览与确认码，或删除结果 |
+| `adopt_asset_image` | 资产 | 是 | `adopt_asset_image` | 选用的主图引用 |
+| `remove_asset_image` | 资产 | 是 | `remove_asset_image` | 已移除的图片引用 |
+| `generate_asset_images` | 资产 | 是 | `generate_asset_images` | 逐项节点和任务，完成后回报关联图片引用 |
 | `asset_attach_image` | 资产 | 是 | `attach_asset_image` | 关联后的图片引用，独立选主图见 #817 |
 | `doc_list` | 文档 | 是 | `list_docs` | 文档摘要列表 |
 | `doc_read` | 文档 | 是 | `read_doc` | 指定版本的正文和依据 |

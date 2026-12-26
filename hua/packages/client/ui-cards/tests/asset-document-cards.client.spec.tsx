@@ -208,7 +208,7 @@ describe('AssetChangedCard', () => {
     expect(actions.getAsset).not.toHaveBeenCalled()
   })
 
-  it('verifies asset existence via Host before emitting hua/assets/navigate and selecting assets panel', async () => {
+  it.each(['create_asset', 'update_asset', 'asset_upsert'])('checks the asset before navigating from %s', async (toolName) => {
     const { t } = createBaseFixture('en')
     const assetId = newAssetId()
     const scope = { kind: 'project' as const, id: newProjectId() }
@@ -246,11 +246,11 @@ describe('AssetChangedCard', () => {
       slots: { inject: (_name: string, run: () => void) => { run() }, register },
     })
     await apply(ctx)
-    const slot = register.mock.calls.find(([entry]) => entry.key === 'asset_upsert')![0]
+    const slot = register.mock.calls.find(([entry]) => entry.key === toolName)![0]
     const props = {
       ...slot.inject(),
       callId: 'asset-nav',
-      toolName: 'asset_upsert',
+      toolName,
       phase: 'result',
       block: {
         meta: {
