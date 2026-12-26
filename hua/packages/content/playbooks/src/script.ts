@@ -190,9 +190,10 @@ export class ScriptState {
 
   /**
    * @param slot - 待写作的位置。
+   * @param authorRequest - 仅随本次请求发送的要求。
    * @returns 单步链意图与工作台独立保留的追溯信息。
    */
-  prepare(slot: Slot) {
+  prepare(slot: Slot, authorRequest?: string) {
     const status = this.inspect()
     if (status.blocked.has(slot)) throw new PlaybookError('HUA_PLY_MISSING_INPUT', { positions: [slot.position] })
     const materials = this.materials(slot, status)
@@ -206,11 +207,31 @@ export class ScriptState {
     }
     const source = materials.find(ref => ref.position === null)
     const continuity = materials.filter(ref => ref.position !== null).map(basis)
+    const stage = this.method.stages.find(item => item.id === slot.position.stageId)
+    if (!stage) throw new PlaybookError('HUA_PLY_INVALID_METHOD')
+    const { definition, position } = slot
+    const result = stage.steps.at(-1)?.id === definition.id ? stage.deliverable ?? definition.title : definition.title
+    const library = new Map(this.method.modules?.map(module => [module.key, module]))
+    const enabled = (keys: readonly string[] = []) => keys.flatMap(key => {
+      const module = library.get(key)
+      if (!module) throw new PlaybookError('HUA_PLY_INVALID_METHOD')
+      return module.isEnabled ? [module] : []
+    })
     const intent: ChainRequest<'screenplay'>['intent'] = {
-      instruction: slot.definition.instruction,
+      instruction: definition.instruction,
+      ...(authorRequest !== undefined && { authorRequest }),
+      ...(this.method.formatVersion === 2 && {
+        step: {
+          title: definition.title, episode: position.episode, result,
+          ...(stage.instruction && { stageInstruction: stage.instruction }),
+          modules: enabled(definition.modules).map(({ key, name, body, version }) => ({ key, name, body, version })),
+          mayActivate: enabled(definition.mayActivate).map(({ key, name, body, version, activateWhen }) =>
+            ({ key, name, body, version, activateWhen })),
+        },
+      }),
       target: saved
         ? { kind: 'save', documentId: saved.documentId, expectedVersion: saved.version }
-        : { kind: 'create', title: [this.input.title, slot.position.episode, slot.definition.title].filter(Boolean).join(' ') },
+        : { kind: 'create', title: [this.input.title, position.episode, result].filter(Boolean).join(' ') },
       ...(source ? { source: basis(source) } : {}),
       ...(continuity.length ? { continuity } : {}),
     }

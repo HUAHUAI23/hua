@@ -284,7 +284,7 @@ export class PlaybooksController extends TypertRemoteService implements Playbook
   }
 
   /**
-   * 只读核对工作台运行在 CHN 的持久状态。
+   * 核对 CHN 持久状态，按报价中的确认方式处理新候选。
    * @param runId - 工作台运行标识。
    * @returns 核对后的运行视图。
    */

@@ -43,7 +43,10 @@ export interface Edit {
 }
 
 /** 一次操作只指向一个位置。 */
-export type Step = Edit & Position
+export type Step = Edit & Position & {
+  /** 仅本轮发送，报价之后变更须重新估价。 */
+  readonly authorRequest?: string
+}
 
 /** 步骤只读取显式选择的材料，逐集依赖取同集的已采纳稿。 */
 export type ContextRef =
@@ -170,6 +173,7 @@ export type Material = BasisRef & (
 export interface Quote {
   readonly id: QuoteId
   readonly step: Step
+  readonly checkpoint?: StepDefinition['checkpoint']
   readonly requestDigest: string
   readonly ceiling: CostEstimate
   readonly materials: readonly Material[]
