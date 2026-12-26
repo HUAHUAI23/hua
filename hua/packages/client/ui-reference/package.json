@@ -19,6 +19,7 @@
       "platform": "web",
       "inject": [
         "@deepseek-ai/dsh-client-ui-tool",
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
         "@deepseek-ai/dsh-api-job-controller",
         "@hua/ui-media"
       ]
@@ -39,8 +40,7 @@
     "@hua/canvas-yjs": "workspace:~",
     "@hua/ui-layout": "workspace:~",
     "@hua/ui-layout-host": "workspace:~",
-    "@hua/ui-settings-models": "workspace:~",
-    "@hua/ui-canvas": "workspace:~"
+    "@hua/ui-settings-models": "workspace:~"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
@@ -55,9 +55,7 @@
     "@deepseek-ai/dsh-client-ui-tool": "workspace:~",
     "@deepseek-ai/dsh-client-ui-session": "workspace:~",
     "@deepseek-ai/dsh-jobs": "workspace:~",
-    "@deepseek-ai/dsh-client-ui-layout": "workspace:^",
-    "@deepseek-ai/dsh-client-ui-sidebar": "workspace:^",
-    "@deepseek-ai/dsh-client-ui-primitives": "workspace:^"
+    "@deepseek-ai/dsh-client-ui-sidebar-right": "workspace:^"
   },
   "files": [
     "lib/index.js",

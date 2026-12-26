@@ -3788,9 +3788,6 @@ importers:
       '@hua/reference-video-local':
         specifier: workspace:~
         version: link:../../content/reference-video-local
-      '@hua/ui-canvas':
-        specifier: workspace:~
-        version: link:../ui-canvas
       '@hua/ui-layout':
         specifier: workspace:~
         version: link:../ui-layout
@@ -3819,21 +3816,15 @@ importers:
       '@deepseek-ai/dsh-client-test-runtime':
         specifier: workspace:^
         version: link:../../../../packages/test-support/client-runtime
-      '@deepseek-ai/dsh-client-ui-layout':
-        specifier: workspace:^
-        version: link:../../../../packages/client/ui-layout
-      '@deepseek-ai/dsh-client-ui-primitives':
-        specifier: workspace:^
-        version: link:../../../../packages/client/ui-primitives
       '@deepseek-ai/dsh-client-ui-renderer':
         specifier: workspace:^
         version: link:../../../../packages/client/ui-renderer
       '@deepseek-ai/dsh-client-ui-session':
         specifier: workspace:~
         version: link:../../../../packages/client/ui-session
-      '@deepseek-ai/dsh-client-ui-sidebar':
+      '@deepseek-ai/dsh-client-ui-sidebar-right':
         specifier: workspace:^
-        version: link:../../../../packages/client/ui-sidebar
+        version: link:../../../../packages/client/ui-sidebar-right
       '@deepseek-ai/dsh-client-ui-slots':
         specifier: workspace:^
         version: link:../../../../packages/client/ui-slots

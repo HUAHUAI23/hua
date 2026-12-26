@@ -22,6 +22,7 @@ function fixture(models: string[] = []) {
   const mediaId = newMediaObjectId()
   const id = newCanvasId()
   let reset: () => void
+  const session = brandString<NonNullable<Awaited<ReturnType<PanelActions['canvases']>>[number]['sessionId']>>('original')
   const binding = { id: 'ref', documentId: 'd', mediaId, durationMs: 6000 }
   const api = {
     async *watch(signal: AbortSignal) {
@@ -30,7 +31,11 @@ function fixture(models: string[] = []) {
     },
     insert: vi.fn<Connection['insert']>(), preview: vi.fn<Connection['preview']>(),
     canvasId: id, quoteCompile: vi.fn<Connection['quoteCompile']>(), compile: vi.fn<Connection['compile']>(),
-    release: vi.fn(), upload: async () => mediaId, attach: async () => 'ref',
+    release: vi.fn(),
+    readBrief: vi.fn<Connection['readBrief']>().mockResolvedValue({
+      rev: 1, focus: ['structure'], style: '暖色', structure: '先慢后快', narrative: '回家', cast: '旅人', replacements: '',
+    }),
+    saveBrief: vi.fn<Connection['saveBrief']>(),
     list: async () => ({ videos: [{ id: mediaId, title: '视频' }], documents: [{ id: 'd', title: '分镜' }], bindings: [binding], models }),
     read: vi.fn<Connection['read']>().mockResolvedValue({
       shots: [{ id: 'R2', startMs: 4250, endMs: 5300, action: '推近' }], limitations: [],
@@ -38,17 +43,15 @@ function fixture(models: string[] = []) {
     readEditor: vi.fn<Connection['readEditor']>().mockResolvedValue({ source: 'document', version: 3, documentId: DocumentIdSchema.parse(id),
       shots: [{ shotId: ShotIdSchema.parse('R2'), startMs: 4250, endMs: 5300, action: '推近', framing: '', camera: '', transition: '', refs: [], frameMs: [], limitations: [], videoPrompt: '手动改稿' }] }),
     compare: vi.fn<Connection['compare']>(), save: vi.fn<Connection['save']>(),
-    sample: vi.fn(async () => ({ sampleId: 'sample', times: [3000, 4210], limitations: [] })),
-    estimate: vi.fn(async () => ({ source: 'byok', frameCount: 2, fingerprint: 'fp', summary: '发送静帧', amount: 2, currency: 'CNY' })),
-    analyze: vi.fn(async () => {}), cancel: vi.fn(async () => {}),
+    cancel: vi.fn(async () => {}),
     openModelPrice: vi.fn(),
   } satisfies Connection
   const actions: PanelActions = {
-    canvases: async () => [{ id, title: '我的画布', createdAt: 0, updatedAt: 0 }],
+    canvases: async () => [{ id, sessionId: session, title: '我的画布', createdAt: 0, updatedAt: 0 }],
     connect: async () => api,
     reset: listener => { reset = listener; return () => true },
   }
-  const panel = <ReferencePanel t={locale.bind('huaReference')} actions={actions} target={{}} />
+  const panel = <ReferencePanel t={locale.bind('huaReference')} actions={actions} target={{ id: 'ref', session, drafts: new Map() }} />
   return { panel, api, reconnect: () => { act(() => { reset() }) } }
 }
 
@@ -58,8 +61,8 @@ it('关闭只释放主会话引用，重连后重读同一绑定，明确取消�
   api.read.mockResolvedValue({ run, limitations: [], shots: [] })
   const first = render(panel)
   await first.findByText(/1\/3 批/)
-  expect(first.getByText(zh.reference_sample).matches(':disabled')).toBe(true)
-  expect(first.getByLabelText(/起点/).matches(':disabled')).toBe(true)
+  expect(first.queryByText(zh.reference_sample)).toBeNull()
+  expect(first.queryByLabelText(/起点/)).toBeNull()
   first.unmount()
   expect(api.release).toHaveBeenCalledOnce()
   const next = render(panel)
@@ -75,59 +78,44 @@ it('关闭只释放主会话引用，重连后重读同一绑定，明确取消�
   await waitFor(() => { expect(api.cancel).toHaveBeenCalledWith('run') })
 })
 
-it('无视觉授权仍可采样，按原片绝对时间定位帧与镜头', async () => {
+it('从原会话直接打开，修改复刻范围和四项摘要，点击镜号展开原片并定位', async () => {
   const { panel, api } = fixture()
   const view = render(panel)
   const video = await view.findByLabelText(zh.preview) as HTMLVideoElement
   vi.spyOn(video, 'pause').mockImplementation(() => {})
-  fireEvent.change(view.getByLabelText(/起点/), { target: { value: '3000' } })
-  fireEvent.click(view.getByText(zh.reference_sample))
-  fireEvent.click(await view.findByText('4.21s'))
-  expect(video.currentTime).toBe(4.21)
-  expect(api.sample).toHaveBeenCalledWith('ref', 3000, 6000)
-  fireEvent.click(view.getByText('4.25–5.3s'))
+  const play = vi.spyOn(video, 'play').mockResolvedValue(undefined)
+  fireEvent.click(view.getByText(zh.collapse))
+  expect(video.hidden).toBe(true)
+  fireEvent.click(await view.findByLabelText('播放第 1 镜'))
+  expect(video.hidden).toBe(false)
   expect(video.currentTime).toBe(4.25)
-  video.currentTime = 6
-  fireEvent.play(video)
-  expect(video.currentTime).toBe(3)
-  expect(view.getByText(zh.noModel)).toBeTruthy()
-  expect(api.estimate).not.toHaveBeenCalled()
-})
-
-it('估价不外发，改选区后丢弃报价，重新确认才送出', async () => {
-  const { panel, api } = fixture(['recorded/vision'])
-  const view = render(panel)
-  async function quote() {
-    fireEvent.click(await view.findByText(zh.reference_sample))
-    fireEvent.click(await view.findByText(zh.estimate))
-    await view.findByText(/2 CNY/)
+  expect(play).toHaveBeenCalledOnce()
+  expect(view.queryByRole('combobox')).toBeNull()
+  fireEvent.click(view.getByRole('button', { name: zh.cast }))
+  for (const key of ['cast', 'narrative', 'structure', 'style', 'replacements'] as const) {
+    fireEvent.change(view.getByLabelText(zh[key]), { target: { value: zh[key] + '修改' } })
   }
-  await quote()
-  expect(view.getByText(/发送静帧/).textContent).toContain('2 帧')
-  fireEvent.change(view.getByLabelText(/终点/), { target: { value: '5000' } })
-  expect(view.queryByText(zh.approve)).toBeNull()
-  expect(api.analyze).not.toHaveBeenCalled()
-  await quote()
-  fireEvent.click(view.getByText(zh.approve))
-  await waitFor(() => { expect(api.analyze).toHaveBeenCalledOnce() })
+  api.saveBrief.mockImplementation(async (_, input) => ({ ...input, rev: 2 }))
+  fireEvent.click(view.getByText(zh.saveBrief))
+  await view.findByText(zh.saved)
+  expect(api.saveBrief).toHaveBeenCalledWith('ref', {
+    rev: 1, focus: ['structure', 'cast'], style: '画面风格修改', structure: '结构与节奏修改',
+    narrative: '叙事修改', cast: '出场修改', replacements: '出场替换修改',
+  })
 })
 
-it('本地采样尚未返回时仍可取消另一客户端启动的作业', async () => {
+it('摘要冲突时保留本地和最新内容，核对后可重新读取', async () => {
   const { panel, api } = fixture()
-  const pending = Promise.withResolvers<Awaited<ReturnType<typeof api.sample>>>()
-  api.sample.mockReturnValueOnce(pending.promise)
-  const initial = Promise.withResolvers<Awaited<ReturnType<typeof api.read>>>()
-  api.read.mockReturnValueOnce(initial.promise)
   const view = render(panel)
-  fireEvent.click(await view.findByText(zh.reference_sample))
-  expect(api.sample).toHaveBeenCalledOnce()
-  initial.resolve({
-    run: { id: 'other', state: 'running', done: 1, total: 2, seq: 2, unknownSpend: false },
-    shots: [], limitations: [],
-  })
-  fireEvent.click(await view.findByText(zh.cancel))
-  expect(api.cancel).toHaveBeenCalledWith('other')
-  await act(async () => { pending.reject(new Error('HUA_REF_BUSY')) })
+  fireEvent.change(await view.findByLabelText(zh.style), { target: { value: '冷色' } })
+  api.readBrief.mockResolvedValue({ ...await api.readBrief('ref'), rev: 2, style: '暖橙' })
+  api.saveBrief.mockRejectedValue(new Error('HUA_DOC_VERSION_CONFLICT'))
+  fireEvent.click(view.getByText(zh.saveBrief))
+  await view.findByText(zh.briefError)
+  expect(view.getByText(/画面风格 · 冷色/)).toBeTruthy()
+  expect(view.getByText(/画面风格 · 暖橙/)).toBeTruthy()
+  fireEvent.click(view.getByText(zh.reload))
+  expect(view.getByDisplayValue('暖橙')).toBeTruthy()
 })
 
 it('离开前确认，版本冲突并排保留手改和新版', async () => {
@@ -191,7 +179,7 @@ it('只编译选中的已存手改，另行授权，报价与运行均不携带�
     }] } },
   })
   const view = render(panel)
-  fireEvent.click(await view.findByText('R2'))
+  fireEvent.click(await view.findByText('R2', { selector: 'button[aria-pressed]' }))
   fireEvent.change(view.getByLabelText(zh.videoModel), { target: { value: 'video' } })
   fireEvent.change(view.getByLabelText(zh.imageModel), { target: { value: 'image' } })
   fireEvent.click(view.getByText(zh.quoteCompile))
@@ -245,11 +233,11 @@ it('新运行清除旧差异并忽略迟到的比较，只采纳和编译重新�
   fireEvent.click(view.getByText(zh.changes))
   api.read.mockResolvedValue({ run: { ...run, id: 'B', state: 'running', seq: 1, done: 0 }, shots: [], limitations: [] })
   api.readEditor.mockResolvedValue({ ...base, shots: [] })
-  fireEvent.click(view.getByText(zh.reference_sample))
-  await view.findByText(zh.empty)
+  fireEvent.click(view.getByText(zh.refresh))
+  await view.findByText(zh.cancel)
   api.read.mockResolvedValue({ run: { ...run, id: 'B' }, shots: [], limitations: [] })
   api.readEditor.mockResolvedValue({ ...base, source: 'candidate', runId: brandString<Run>('B'), shots: [b] })
-  fireEvent.click(view.getByText(zh.cancel))
+  fireEvent.click(view.getByText(zh.refresh))
   await view.findByDisplayValue('新候选')
   await act(async () => { late.resolve(old) })
   expect(view.queryByText(zh.save)).toBeNull()
@@ -283,9 +271,9 @@ it('空分镜在第二批失败后仍可只读定位首批镜头，不能采纳'
   const view = render(panel)
   await view.findByText(/1\/2 批/)
   const video = view.getByLabelText(zh.preview) as HTMLVideoElement
-  const pause = vi.spyOn(video, 'pause').mockImplementation(() => {})
+  const play = vi.spyOn(video, 'play').mockResolvedValue(undefined)
   fireEvent.click(view.getByText('R2 · 4.25–5.3s'))
-  expect(pause).toHaveBeenCalledOnce()
+  expect(play).toHaveBeenCalledOnce()
   expect(video.currentTime).toBe(4.25)
   expect(view.getByText('推近')).toBeTruthy()
   for (const text of [zh.empty, zh.candidate, zh.changes, zh.save]) expect(view.queryByText(text)).toBeNull()
@@ -360,7 +348,7 @@ it.each(['group', 'node', 'stale', 'fingerprint', 'pending'])('确认后只按�
     }],
   })
   const view = render(panel)
-  fireEvent.click(await view.findByText('R2'))
+  fireEvent.click(await view.findByText('R2', { selector: 'button[aria-pressed]' }))
   fireEvent.change(view.getByLabelText(zh.videoModel), { target: { value: 'video' } })
   fireEvent.click(view.getByText(zh.quoteCompile))
   fireEvent.click(await view.findByText(zh.authorize))
@@ -389,20 +377,4 @@ it.each(['group', 'node', 'stale', 'fingerprint', 'pending'])('确认后只按�
   expect(api.preview).not.toHaveBeenCalled()
   fireEvent.click(view.getByText('R2 · ' + zh.goCanvas))
   expect(api.preview).toHaveBeenCalledWith(mode === 'group' ? groupId : nodeId)
-})
-
-it('缺价时指明模型并提供价格设置入口，填好返回后可重新估价', async () => {
-  const { panel, api } = fixture(['recorded/vision'])
-  api.estimate.mockRejectedValueOnce(Object.assign(new Error('HUA_REF_APPROVAL_REQUIRED'), {
-    details: { model: 'recorded/vision', priceMissing: true },
-  }))
-  const view = render(panel)
-  fireEvent.click(await view.findByText(zh.reference_sample))
-  fireEvent.click(await view.findByText(zh.estimate))
-  await view.findByText(zh.priceMissing.replace('{model}', 'vision'))
-  fireEvent.click(view.getByText(zh.priceSettings))
-  expect(api.openModelPrice).toHaveBeenCalledWith('recorded/vision')
-  fireEvent.click(view.getByText(zh.estimate))
-  await view.findByText(/2 CNY/)
-  expect(view.queryByText(zh.priceSettings)).toBeNull()
 })

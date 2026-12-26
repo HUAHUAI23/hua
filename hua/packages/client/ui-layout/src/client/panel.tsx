@@ -13,7 +13,7 @@ import css from './panel.module.css'
 const draftCommands = ['screenplay', 'style', 'assetsExtract', 'storyboard', 'shotsCompile', 'review', 'watch'] as const
 
 type Translate = PropsLocale<'huaCanvas'>['t']
-type Props = PropsRuntime<'main'> & PropsRenderSlots<'hua.canvas.conversation' | 'hua.canvas.surface'> & PropsLocale<'huaCanvas'> & { readonly actions: CanvasPanelInjected }
+type Props = PropsRuntime<'main'> & PropsRenderSlots<'hua.canvas.inspector' | 'hua.canvas.conversation' | 'hua.canvas.surface'> & PropsLocale<'huaCanvas'> & { readonly actions: CanvasPanelInjected }
 
 export interface CanvasFocus {
   readonly canvasId: CanvasId
@@ -703,6 +703,7 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
       {failure && <Failure t={t} message={boundOnOpen ? 'sessionError' : 'sendError'} retry={retrySession} />}
       {collapsed ? draftForm : null}
     </section>
+    {activeSession && renderSlot('hua.canvas.inspector', { sessionId: activeSession.sessionId })}
     {saveFailed && <Failure t={t} message="saveError" retry={retrySave} />}
   </main>
 }

@@ -45,7 +45,7 @@ it.each(['Enter', 'Send'])('sends a bound canvas draft with %s without an assist
   }
   runtime.slots.register({
     name: 'main', key: 'hua-canvas', locale: 'huaCanvas',
-    children: { 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
+    children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
     inject: (): { actions: CanvasPanelInjected } => ({ actions }),
   }, CanvasHome)
   runtime.slots.register({ name: 'hua.canvas.surface' }, () => null)
@@ -99,7 +99,7 @@ it.each(['hua-general', 'hua-director'])('retains the first draft on failure and
     renderSlot('main', {}, { entryKey: 'hua-canvas' }))
   runtime.slots.register({
     name: 'main', key: 'hua-canvas', locale: 'huaCanvas',
-    children: { 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
+    children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
     inject: (): { actions: CanvasPanelInjected } => ({ actions }),
   }, CanvasHome)
   runtime.slots.register({ name: 'hua.canvas.conversation' }, props => <span>{props.sessionId}</span>)
@@ -252,7 +252,7 @@ it('expands conversation, pages older history to locate agent calls, and reports
     renderSlot('main', {}, { entryKey: 'hua-canvas' }))
   runtime.slots.register({
     name: 'main', key: 'hua-canvas', locale: 'huaCanvas',
-    children: { 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
+    children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
     inject: (): { actions: CanvasPanelInjected } => ({ actions }),
   }, CanvasHome)
   runtime.slots.register({ name: 'hua.canvas.conversation' }, function ConversationView(props) {
@@ -390,7 +390,7 @@ it('reveals nested hidden="until-found" turn and step containers before scrollin
     renderSlot('main', {}, { entryKey: 'hua-canvas' }))
   runtime.slots.register({
     name: 'main', key: 'hua-canvas', locale: 'huaCanvas',
-    children: { 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
+    children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
     inject: (): { actions: CanvasPanelInjected } => ({ actions }),
   }, CanvasHome)
   runtime.slots.register({ name: 'hua.canvas.conversation' }, function FoldedConversation() {
@@ -490,7 +490,7 @@ it('expands a collapsed conversation sidebar and inserts single and multi-node r
     renderSlot('main', {}, { entryKey: 'hua-canvas' }))
   runtime.slots.register({
     name: 'main', key: 'hua-canvas', locale: 'huaCanvas',
-    children: { 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
+    children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
     inject: (): { actions: CanvasPanelInjected } => ({ actions }),
   }, CanvasHome)
   runtime.slots.register({ name: 'hua.canvas.conversation' }, props => <div data-testid="conv-slot">{props.sessionId ?? 'empty'}</div>)
@@ -586,7 +586,7 @@ it('preserves existing draft text on an unbound canvas even when insertReference
     renderSlot('main', {}, { entryKey: 'hua-canvas' }))
   runtime.slots.register({
     name: 'main', key: 'hua-canvas', locale: 'huaCanvas',
-    children: { 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
+    children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
     inject: (): { actions: CanvasPanelInjected } => ({ actions }),
   }, CanvasHome)
   runtime.slots.register({ name: 'hua.canvas.conversation' }, props => <div data-testid="conv-slot">{props.sessionId ?? 'empty'}</div>)
@@ -700,7 +700,7 @@ it('rejects node references while the initial draft send is pending and inserts 
     renderSlot('main', {}, { entryKey: 'hua-canvas' }))
   runtime.slots.register({
     name: 'main', key: 'hua-canvas', locale: 'huaCanvas',
-    children: { 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
+    children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
     inject: (): { actions: CanvasPanelInjected } => ({ actions }),
   }, CanvasHome)
   runtime.slots.register({ name: 'hua.canvas.conversation' }, props => <div data-testid="conv-slot">{props.sessionId ?? 'empty'}</div>)
@@ -786,7 +786,7 @@ it('renders a single unified icon group for canvas layout controls without dupli
     renderSlot('main', {}, { entryKey: 'hua-canvas' }))
   runtime.slots.register({
     name: 'main', key: 'hua-canvas', locale: 'huaCanvas',
-    children: { 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
+    children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
     inject: (): { actions: CanvasPanelInjected } => ({ actions }),
   }, CanvasHome)
   runtime.slots.register({ name: 'hua.canvas.surface' }, () => null)
@@ -840,7 +840,7 @@ it('keeps focus on the matching layout button across full screen so Escape still
     renderSlot('main', {}, { entryKey: 'hua-canvas' }))
   runtime.slots.register({
     name: 'main', key: 'hua-canvas', locale: 'huaCanvas',
-    children: { 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
+    children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
     inject: (): { actions: CanvasPanelInjected } => ({ actions }),
   }, CanvasHome)
   runtime.slots.register({ name: 'hua.canvas.surface' }, () => null)
