@@ -14,6 +14,7 @@ import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { z } from 'zod'
 import { NativeClient, NativeError, type NativeClientConfig, type NativeChannelFactory } from './native-client.ts'
 import { SystemInputControl } from './system-input.ts'
+import { desktopSetup } from './desktop-setup.ts'
 import { DesktopActivity, desktopParent } from './desktop-activity.ts'
 import { CuaHeldInputs } from './held-inputs.ts'
 import { withHeldInputGuidance, withSystemInputGuidance } from './guidance.ts'
@@ -268,6 +269,7 @@ export function installCua(ctx: Context, config: CuaConfig, backend: CuaBackend)
 
 function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend, native: NativeClientConfig,
   access: ReturnType<typeof installCuaAccess>, systemInput: boolean): () => void | Promise<void> {
+  const setup = ctx.get('cuaInputPreference')?.desktopSettings ? desktopSetup(ctx) : undefined
   const parent = desktopParent()
   const activity = parent && new DesktopActivity(ctx, parent)
   const heldInputs = backend.heldInputState ? new CuaHeldInputs(ctx) : undefined
@@ -335,6 +337,9 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
       const signal = execution.signal
       signal.throwIfAborted()
       const client = execution.nativeClient
+      const macSelection = method === 'getApp' && backend.capabilities.platform === 'macos'
+      const provider = await setup?.(agent, signal, macSelection ? client : undefined)
+      signal.throwIfAborted()
       // Earlier helpers accept an explicit false only for mouseMove.
       if (method !== 'mouseMove' && !useSystemInput) delete params.useSystemInput
       else if (useSystemInput !== undefined) params.useSystemInput = useSystemInput
@@ -401,7 +406,7 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
           authorization: ApplicationAuthorizationResult.extend({ persistable: z.boolean().optional() }),
           applicationIcon: ApplicationIcon.optional(),
         }).parse(result)
-        await access.select(agent, client, prepared.appHandle, identity, signal, applicationIcon, legacyPersistable)
+        await access.select(agent, client, prepared.appHandle, identity, signal, applicationIcon, legacyPersistable, provider)
         signal.throwIfAborted()
         activity?.show(agent, identity.name)
         const selected = prepared.running

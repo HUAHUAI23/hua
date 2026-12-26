@@ -75,6 +75,28 @@
   disabled: true
 
 - insert:
+    # Only the direct IPC child of a supported desktop shell may load the native tools.
+    - id: cua-provider-registry
+      name: '@deepseek-ai/dsh-computer-use'
+      disabled: !!js "!['darwin', 'win32'].includes(process.platform) || !process.connected || process.env.DSH_CUA_PARENT_PID !== String(process.ppid) || process.env.HUA_CUA_PLATFORM !== process.platform"
+    - id: cua-macos
+      name: '@deepseek-ai/dsh-cua-macos'
+      disabled: !!js "process.platform !== 'darwin' || !process.connected || process.env.DSH_CUA_PARENT_PID !== String(process.ppid) || process.env.HUA_CUA_PLATFORM !== process.platform"
+      inject: [cuaInputPreference]
+      config:
+        agentPreset: ptc
+    - id: cua-windows
+      name: '@deepseek-ai/dsh-cua-windows'
+      disabled: !!js "process.platform !== 'win32' || !process.connected || process.env.DSH_CUA_PARENT_PID !== String(process.ppid) || process.env.HUA_CUA_PLATFORM !== process.platform"
+      inject: [cuaInputPreference]
+      config:
+        agentPreset: ptc
+    - id: ui-cua
+      name: '@deepseek-ai/dsh-cua'
+      disabled: !!js "!['darwin', 'win32'].includes(process.platform) || !process.connected || process.env.DSH_CUA_PARENT_PID !== String(process.ppid) || process.env.HUA_CUA_PLATFORM !== process.platform"
+      config:
+        desktopSettings: true
+
     - id: credentials-keychain
       name: '@hua/credentials-keychain'
 

@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 /** Fixed decisions retain the caller's answer labels and pending-question lifetime. */
-import { cleanup, render } from '@testing-library/react'
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ApprovalCardInput } from '@deepseek-ai/dsh-client-ui-approval/client'
 import { PendingQuestion, createWaterfallRequest } from '@deepseek-ai/dsh-client-ui-user-questions/src/client/contract/slots.ts'
+import { DesktopSetup, selectDesktopSetup } from '../src/client/DesktopSettings.tsx'
+import { desktopCopy } from '../src/desktop-locales.ts'
 import { ApplicationApproval, selectApplicationApproval, type ApplicationApprovalProps } from '../src/client/ApplicationApproval.tsx'
 import { en, zh } from '../src/client/locales.ts'
 
@@ -100,4 +102,24 @@ it('shows the mouse interruption and expiry with only session approval and refus
   expect(card).toMatchObject({ title: display.question.zh, description: display.detail.zh, allowLabel: display.approve.zh })
   expect(card.onAlways).toBeUndefined()
   expect(card.warning).toBeUndefined()
+})
+
+it.each(['cua-choose-model', 'cua-system-setup'])('opens the related settings from %s without approving an app', async (id) => {
+  const pending = new PendingQuestion('s1' as SessionId, [{ id, question: 'Setup', detail: 'Example Cloud' }])
+  const request = createWaterfallRequest(undefined, undefined, () => {})
+  pending.attachWaterfall(request.channel)
+  const open = vi.fn()
+  const view = render(<DesktopSetup matched={selectDesktopSetup(pending)!} openSection={open} resolveText={text => text.zh} />)
+  if (id === 'cua-system-setup') {
+    expect(view.getByText(/Example Cloud/)).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: desktopCopy.settings.zh }))
+    expect(open).toHaveBeenCalledWith('computer-use')
+    fireEvent.click(view.getByRole('button', { name: desktopCopy.retry.zh }))
+    expect(await request.result).toEqual({ answers: [{ id, selected: ['Retry'] }] })
+  } else {
+    expect(view.getByText(desktopCopy.model.zh)).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: desktopCopy.choose.zh }))
+    await waitFor(() => { expect(open).toHaveBeenCalledWith('hua-models') })
+    expect(await request.result).toEqual({ answers: [{ id, selected: ['Open models'] }] })
+  }
 })

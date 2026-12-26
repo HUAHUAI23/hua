@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type { PluginEntryId } from '@deepseek-ai/dsh-api-remotes/client'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -63,6 +64,8 @@ async function fixture(fail = false) {
   ctx.provide('locale', new LocaleRuntime(ctx))
   await ctx.plugin(SlotRegistry)
   ctx.slots.register({ name: 'root', children: {
+    'settings.section': { kind: 'list', scope: 'root' },
+    'settings.section.icon': { kind: 'list', scope: 'root' },
     'plugins.bundle.activation': { kind: 'keyed', scope: 'root' },
     'plugins.bundle.config': { kind: 'keyed', scope: 'root' }, 'shell.overlay': { kind: 'list', scope: 'root' },
     'conversation.composer': { kind: 'chain', scope: 'session' },
@@ -72,6 +75,20 @@ async function fixture(fail = false) {
     requestPermission, openSettings, revoke, retryApproval, setBlocked, getForm,
   }
 }
+
+it.each([false, true])('offers settings only with the desktop preload (present: %s)', async (desktop) => {
+  const f = await fixture()
+  if (desktop) vi.stubGlobal('dshDesktop', { protocolVersion: 1 })
+  try {
+    await f.ctx.plugin({ inject: [...inject], apply: ctx => mountCuaPermissions(ctx, contribution) })
+    expect(f.ctx.slots.entries('settings.section').map(entry => entry.options.id)).toEqual(desktop ? ['computer-use'] : [])
+    expect(f.systemStatus).not.toHaveBeenCalled()
+    expect(f.requestPermission).not.toHaveBeenCalled()
+  } finally {
+    vi.unstubAllGlobals()
+    await f.ctx.fiber.dispose()
+  }
+})
 
 it('reads the Windows provider from the Host inventory when the helper cannot report permissions', async () => {
   const f = await fixture()

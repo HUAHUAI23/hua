@@ -1469,6 +1469,12 @@ importers:
       '@deepseek-ai/dsh-agent-preset':
         specifier: workspace:*
         version: link:../../../packages/preset/agent-preset
+      '@deepseek-ai/dsh-computer-use':
+        specifier: workspace:*
+        version: link:../../../packages/computer-use/computer-use
+      '@deepseek-ai/dsh-cua':
+        specifier: workspace:*
+        version: link:../../../packages/experimental/cua
       '@deepseek-ai/dsh-tool-skill':
         specifier: workspace:~
         version: link:../../../packages/skill/tool-skill
@@ -1661,6 +1667,13 @@ importers:
       '@hua/usage':
         specifier: workspace:~
         version: link:../../packages/generation/usage
+    optionalDependencies:
+      '@deepseek-ai/dsh-cua-macos':
+        specifier: workspace:*
+        version: link:../../../packages/experimental/cua-macos
+      '@deepseek-ai/dsh-cua-windows':
+        specifier: workspace:*
+        version: link:../../../packages/experimental/cua-windows
 
   hua/e2e:
     devDependencies:
