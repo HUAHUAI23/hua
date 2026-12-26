@@ -288,7 +288,8 @@ export async function prepareChainInput(
   model: LlmResolvedModelInfo,
   options: Pick<ChainModelRequest, 'temperature' | 'maxTokens' | 'stop' | 'reasoningEffort'> = {},
 ): Promise<ChainInputSnapshot> {
-  const [material] = await prepareChainMaterials(input, execution, services, session, model, options, false)
+  const captured = captureChainPrompt(input, execution, services, session)
+  const [material] = await prepareChainMaterials(input, captured, services, session, model, options, false)
   if (!material) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
   return freezeChainInput({ ...material, runId: execution.runId })
 }
@@ -351,21 +352,39 @@ export function prepareScreenplayMaterial(
   return deepFreeze({ ...base, attempt: 1, request: { ...base.request, messages } })
 }
 
+/**
+ * 在拆分工作项前校验调用方并固定整次请求的提示词。
+ * @param input - 完整链请求。
+ * @param execution - 协议、取消信号和工具所有者。
+ * @param services - Host 读取入口。
+ * @param session - 已绑定的会话。
+ * @returns 所有工作项共用的提示词、包摘要和取消信号。
+ */
+export function captureChainPrompt(
+  input: ChainRequest,
+  execution: Pick<ChainExecution, 'protocols' | 'signal' | 'owner'>,
+  services: ChainInputServices,
+  session: Session,
+) {
+  const { protocols, signal, owner } = execution
+  signal.throwIfAborted()
+  if (owner && owner.session !== session) throw new ChainError('HUA_CHAIN_FORBIDDEN')
+  return { ...capturePrompt(services.promptPacks, input, protocols), signal }
+}
+
 /** 报价先于 job 登记，此时还没有运行 ID。 */
 export async function prepareChainMaterials(
   input: ChainRequest,
-  execution: Pick<ChainExecution, 'protocols' | 'signal' | 'owner'>,
+  captured: ReturnType<typeof captureChainPrompt>,
   services: ChainInputServices,
   session: Session,
   model: LlmResolvedModelInfo,
   options: Pick<ChainModelRequest, 'temperature' | 'maxTokens' | 'stop' | 'reasoningEffort'>,
   splitShots: boolean,
 ): Promise<readonly Omit<ChainInputSnapshot, 'runId'>[]> {
-  const { protocols, signal, owner } = execution
+  const { packageVersion, prompt, system, signal } = captured
   signal.throwIfAborted()
-  if (owner && owner.session !== session) throw new ChainError('HUA_CHAIN_FORBIDDEN')
   const { chain, locale, scope } = input
-  const { packageVersion, prompt, system } = capturePrompt(services.promptPacks, input, protocols)
   const { context, data } = resolveContext(input, services)
   const reviews = splitShots && 'shots' in data ? data.shots : undefined
   const texts = splitShots && input.chain === 'shots_compile'
