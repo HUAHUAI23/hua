@@ -16,6 +16,10 @@ it('fills in every limit from the models alone', () => {
   })
   expect(config.channelKeys.active).toBe('1')
   expect(config.admission.rateLimits.ip).toEqual({ limit: 600, windowMs: 60_000 })
+  expect(config.delivery).toEqual({ concurrency: 2, maxBytes: 134_217_728 })
+  expect(load({ llm: {}, delivery: { concurrency: 1, max_bytes: 4096 } }).delivery)
+    .toEqual({ concurrency: 1, maxBytes: 4096 })
+  expect(() => load({ llm: {}, delivery: { concurrency: 0 } })).toThrow('delivery.concurrency')
   expect(config.stream.totalMs).toBe(1_800_000)
 })
 
