@@ -1,6 +1,7 @@
 /** Install the final platform package and verify Hua canvas home, canvas creation, and startup failure handling. */
 
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { readAsar } from 'app-builder-lib/out/asar/asar.js'
@@ -573,5 +574,6 @@ try {
     try { run('hdiutil', ['detach', mount, '-quiet']) }
     catch (error) { console.warn(`desktop acceptance: DMG detach failed: ${String(error)}`) }
   }
-  rmSync(temporary, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  // Node's asynchronous remover handles Windows EPERM on individual read-only files.
+  await rm(temporary, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 }

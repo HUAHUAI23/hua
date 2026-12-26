@@ -65,9 +65,10 @@ export function findBrandViolations(
 
 /** Verify the built client assets before publishing the desktop runtime.
  * @param modules - Node modules directory to ship.
+ * @param platform - Target OS when preparing a desktop package.
  */
-export function verifyRendererBrand(modules?: string): void {
-  const violations = findRendererViolations(modules)
+export function verifyRendererBrand(modules?: string, platform?: NodeJS.Platform): void {
+  const violations = findRendererViolations(modules, platform)
   if (violations.length) throw new Error('verify-brand: renderer violations\n'
     + violations.map(v => `${v.file}:${v.line}: ${v.text}`).join('\n'))
 }

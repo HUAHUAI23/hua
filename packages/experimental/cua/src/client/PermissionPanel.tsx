@@ -19,7 +19,7 @@ export type PermissionSetupProps = PermissionProps
 
 /** The permission page lets the user change the provider's input policy. */
 export type PermissionPanelProps = PermissionProps & InjectFace<{
-  hooks: { cuaInputPreference: ConfigForm<{ blockSystemInput: boolean }> }
+  hooks: { cuaInputPreference: ConfigForm<{ blockSystemInput: boolean; enabled: boolean }> }
   setSystemInputBlocked: (blocked: boolean) => Promise<boolean>
 }>
 
@@ -171,7 +171,8 @@ function NoticeBox({ tone, role, title, body, action }: {
   </div>
 }
 
-function WindowsGuidance({ system, error, busy, refresh, t }: Pick<PermissionProps, 'refresh' | 't'> & {
+function WindowsGuidance({ system, error, busy, refresh, t, desktop }: Pick<PermissionProps, 'refresh' | 't'> & {
+  desktop: boolean
   system: Extract<CuaSystemPermissionState, { platform: 'windows' }> | null
   error: string | null
   busy: boolean
@@ -192,7 +193,7 @@ function WindowsGuidance({ system, error, busy, refresh, t }: Pick<PermissionPro
     <NoticeBox tone="warn" role="note" title={t('previewNoticeTitle')} body={t('previewNotice')} />
     <p>{t('windowsInstructions')}</p>
     {error === null && system !== null && !system.elevated && <p>{t('standardPrivileges')}</p>}
-    <p>{t('ptcRecommendation')}</p>
+    {!desktop && <p>{t('ptcRecommendation')}</p>}
   </div>
 }
 
@@ -206,8 +207,8 @@ function systemReady(system: CuaSystemPermissionState): boolean {
 }
 
 /** @param props Host observation and explicit user actions. @returns Permission controls without automatic system prompts. */
-export function PermissionPanel(props: PermissionPanelProps) {
-  const { t, refresh } = props
+export function PermissionPanel(props: PermissionPanelProps & { desktop?: boolean }) {
+  const { t, refresh, desktop = false } = props
   const state = props.useCuaPermissions(value => value)
   const observed = state.system.value
   const windows = observed?.platform === 'windows' || (observed === null && state.windowsProvider.value === true)
@@ -230,11 +231,11 @@ export function PermissionPanel(props: PermissionPanelProps) {
     return () => { window.removeEventListener('focus', refresh) }
   }, [refresh])
   return <div className={css.panels} data-cua-settings aria-busy={transitioning || state.busy || loading}>
-    {windows ? <WindowsGuidance system={win} error={state.system.error} busy={busy} refresh={refresh} t={t} />
+    {windows ? <WindowsGuidance desktop={desktop} system={win} error={state.system.error} busy={busy} refresh={refresh} t={t} />
       : <section className={css.panel} aria-label={t('title')}>
         <div className={`${css.guidance} ${css.panelGuidance}`} data-cua-guidance>
           <NoticeBox tone="warn" role="note" title={t('previewNoticeTitle')} body={t('previewNotice')} />
-          <p>{t('ptcRecommendation')}</p>
+          {!desktop && <p>{t('ptcRecommendation')}</p>}
         </div>
         <h3>{t('title')}</h3>
         {state.system.error !== null && !platformPending && <NoticeBox tone="danger" role="alert"

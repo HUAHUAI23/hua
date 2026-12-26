@@ -29,7 +29,7 @@ export const en = {
   setupQueryFailed: 'Computer use is enabled, but system permissions could not be checked. Open the plugin details to view the error and try again.',
   allowInputTitle: 'Allow requests to use the system mouse and keyboard',
   inputNotSaved: 'The setting was not saved. Try again.',
-  allowInputBody: 'CUA can complete most tasks without using the system mouse or keyboard.',
+  allowInputBody: 'Hua can complete most tasks without taking over the mouse or keyboard.',
   openSetup: 'Open settings', later: 'Later', close: 'Close',
   accessibility: 'Accessibility', screenRecording: 'Screen Recording',
   accessibilityUse: 'Read interface content, click, and type.', screenRecordingUse: 'Capture the selected application window.',
@@ -43,7 +43,7 @@ export const en = {
   revoke: 'Revoke', revoked: 'Application access revoked', requested: 'Follow the guide at the bottom of System Settings', opened: 'System Settings opened',
   applicationsFailed: 'Could not load application access: {message}', iconsFailed: 'Could not load application icons: {message}',
   failed: 'Could not update permissions: {message}', queryFailed: 'Could not check system permissions: {message}',
-  queryFailedHint: 'Try disabling and re-enabling this plugin, or restarting Hua. If the issue persists, check whether security software blocked the helper or reinstall Hua.',
+  queryFailedHint: 'Try turning computer use off and on, or restarting Hua. If the issue persists, check whether security software blocked the helper or reinstall Hua.',
 }
 /** Keys shared by all supported locale dictionaries. */
 export type CuaPermissionLocaleKey = keyof typeof en
@@ -75,7 +75,7 @@ export const zh: Record<CuaPermissionLocaleKey, string> = {
   standardPrivileges: '当前以普通用户权限运行，以管理员等更高权限运行的应用可能无法操作。',
   allowInputTitle: '允许请求使用系统鼠标和键盘',
   inputNotSaved: '设置未保存，请重试。',
-  allowInputBody: '大多数情况下，CUA 可以在不使用系统鼠标和键盘的情况下完成工作。',
+  allowInputBody: '大多数操作无需占用系统鼠标和键盘。',
   openSetup: '前往设置', later: '稍后', close: '关闭',
   accessibility: '辅助功能', screenRecording: '屏幕录制',
   accessibilityUse: '读取界面内容，并执行点击和键盘输入。', screenRecordingUse: '截取所选应用窗口的画面。',
@@ -89,7 +89,7 @@ export const zh: Record<CuaPermissionLocaleKey, string> = {
   revoke: '撤销', revoked: '已撤销应用访问权限', requested: '请按系统设置底部的引导完成授权', opened: '已打开系统设置',
   applicationsFailed: '无法读取应用授权：{message}', iconsFailed: '无法读取应用图标：{message}',
   failed: '无法更新权限：{message}', queryFailed: '无法检查系统权限：{message}',
-  queryFailedHint: '请尝试关闭并重新启用此插件，或重启 Hua。如仍未解决，请检查安全软件是否拦截了辅助程序，或重新安装。',
+  queryFailedHint: '请尝试关闭再开启电脑操作，或重启 Hua。如仍未解决，请检查安全软件是否拦截了辅助程序，或重新安装。',
 }
 
 /** Japanese copy, checked against the English keys. */

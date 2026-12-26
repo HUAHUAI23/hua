@@ -5,6 +5,8 @@ import { bindSnapshotSelector, makeTranslate } from '@deepseek-ai/dsh-client-tes
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { CuaApplicationId, CuaApplicationState, CuaSystemPermissionState } from '../src/access-types.ts'
 import { afterEach, expect, it, vi } from 'vitest'
+import { DesktopSettings } from '../src/client/DesktopSettings.tsx'
+import { desktopCopy } from '../src/desktop-locales.ts'
 import { PermissionPanel, PermissionSetup, PermissionToast, type PermissionPanelProps } from '../src/client/PermissionPanel.tsx'
 import type { PermissionView } from '../src/client/controller.ts'
 import { en, zh } from '../src/client/locales.ts'
@@ -28,17 +30,39 @@ function fixture() {
     icons: { value: null, busy: true, error: null }, busy: true, changing: false, toast: null,
   })
   const refresh = vi.fn()
-  const input = createSnapshotStore({ status: 'ready' as const, writable: true, value: { blockSystemInput: true },
+  const input = createSnapshotStore({ status: 'ready' as const, writable: true, value: { blockSystemInput: true, enabled: true },
     base: {}, user: {}, revision: 0 })
   const props = { useCuaPermissions: bindSnapshotSelector(state), useCuaInputPreference: bindSnapshotSelector(input), t: makeTranslate(en),
     setSystemInputBlocked: vi.fn(async (_blocked: boolean) => true),
     refresh, request: vi.fn(), openSettings: vi.fn(), revoke: vi.fn(),
     retryApproval: vi.fn(), dismissToast: vi.fn(),
   } satisfies PermissionPanelProps
-  return { state, props,
+  return { state, props, input,
     publish(patch: Partial<PermissionView>) { act(() => { state.set({ ...state.getSnapshot(), ...patch }) }) },
   }
 }
+
+it('keeps the desktop switch available when disabled and only requests OS access on an explicit action', async () => {
+  const f = fixture()
+  f.publish(observe(value))
+  const setEnabled = vi.fn(async (_enabled: boolean) => false)
+  render(<DesktopSettings {...f.props} t={makeTranslate(zh)} resolveText={text => text.zh} setEnabled={setEnabled} />)
+  const toggle = screen.getByRole('switch', { name: desktopCopy.enabled.zh })
+  expect(screen.queryByText(zh.ptcRecommendation)).toBeNull()
+  expect(f.props.request).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: zh.request }))
+  expect(f.props.request).toHaveBeenCalledWith('accessibility')
+  fireEvent.click(toggle)
+  expect(setEnabled).toHaveBeenCalledWith(false)
+  expect((await screen.findByRole('alert')).textContent).toBe(zh.inputNotSaved)
+  expect(toggle.getAttribute('aria-checked')).toBe('true')
+  setEnabled.mockResolvedValue(true)
+  await act(async () => { fireEvent.click(toggle) })
+  act(() => { f.input.update((state) => { state.value.enabled = false }) })
+  expect(screen.queryByText(zh.title)).toBeNull()
+  fireEvent.click(toggle)
+  await waitFor(() => { expect(setEnabled).toHaveBeenLastCalledWith(true) })
+})
 
 it('shows whether requests are allowed and saves the inverse block policy when toggled', async () => {
   const f = fixture()
