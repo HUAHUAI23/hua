@@ -67,7 +67,7 @@ export function apply(ctx) {
   }
   ctx.effect(() => ctx.generation.models.register(openAIImageSpec), 'replay image spec')
   ctx.effect(() => ctx.generation.registerCaller(format, caller.key, caller), 'replay image caller')
-  ctx.effect(() => ctx.connections.selector.register({
+  if (process.env.HUA_MOCK_IMAGE_CONNECTION !== '0') ctx.effect(() => ctx.connections.selector.register({
     id: process.env.HUA_MOCK_CONNECTION_ID || newConnectionId(), source: 'byok', kind: 'image', upstream: 'openai', format, baseUrl,
     models: [caller.key], secretRef: 'HUA_IMAGE_FIXTURE', weight: 1, enabled: true, health: 'healthy', healthScore: 1,
   }), 'replay BYOK connection')

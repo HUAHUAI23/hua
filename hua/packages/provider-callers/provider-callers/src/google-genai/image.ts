@@ -52,7 +52,7 @@ function providerFailure(
   return new ProviderCallerError(message, code, options)
 }
 
-function endpoint(baseUrl: string | undefined, model: GoogleImageModel, operation: 'predict' | 'generateContent'): URL {
+function endpoint(baseUrl: string | undefined, model: string, operation: 'predict' | 'generateContent'): URL {
   let url: URL
   try {
     url = new URL(baseUrl ?? GOOGLE_GENAI_OFFICIAL_BASE_URL)
@@ -62,7 +62,7 @@ function endpoint(baseUrl: string | undefined, model: GoogleImageModel, operatio
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
     throw new ProviderCallerError('Invalid Google GenAI endpoint', 'HUA_GEN_CONNECTION_MISSING')
   }
-  url.pathname = `${url.pathname.replace(/\/+$/, '')}/models/${encodeURIComponent(model.split('/').at(-1) ?? '')}:${operation}`
+  url.pathname = `${url.pathname.replace(/\/+$/, '')}/models/${encodeURIComponent(model)}:${operation}`
   return url
 }
 
@@ -254,7 +254,7 @@ async function submit(task: ProviderTask, context: ProviderCallContext, model: G
     throw new ProviderCallerError('Google GenAI request exceeded maximum size', 'HUA_GEN_INVALID_CONFIG')
   }
   const imagen = model === GOOGLE_GENAI_IMAGE_MODELS[0]
-  const url = endpoint(context.baseUrl, model, imagen ? 'predict' : 'generateContent')
+  const url = endpoint(context.baseUrl, context.modelAliases?.[model] ?? model.split('/').at(-1) ?? '', imagen ? 'predict' : 'generateContent')
   const headers = new Headers(context.headers)
   headers.set('content-type', 'application/json')
   headers.set('accept', 'application/json')

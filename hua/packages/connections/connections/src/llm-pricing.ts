@@ -8,8 +8,10 @@ import { builtinProviders, getBuiltinModels } from '@earendil-works/pi-ai/provid
 import type { BuiltinProvider } from '@earendil-works/pi-ai/providers/all'
 import type { HuaDb, SqliteRow } from '@hua/db'
 import { uuidv7 } from '@hua/ids'
+import { findConnectionVendor } from '@hua/model-catalog'
 import { z } from 'zod'
 import type { ConnectionRecord } from './index.ts'
+import { chatConnectionModels, connectionServes } from './vendors.ts'
 
 /** Supported billing currencies for chat model token rates. */
 export type LlmCurrency = 'CNY' | 'USD'
@@ -145,6 +147,7 @@ const BUILTIN_UPSTREAM_ALIASES: Readonly<Record<string, string>> = {
 
 interface BuiltInCatalogIndex {
   readonly modelsByProvider: ReadonlyMap<string, ReadonlyMap<string, Model<Api>>>
+  readonly baseUrls: ReadonlyMap<string, string>
   readonly providersByHostname: ReadonlyMap<string, readonly string[]>
 }
 
@@ -154,7 +157,9 @@ function getBuiltInCatalogIndex(): BuiltInCatalogIndex {
   if (catalogIndex !== undefined) return catalogIndex
   const modelsByProvider = new Map<string, ReadonlyMap<string, Model<Api>>>()
   const providersByHostname = new Map<string, string[]>()
+  const baseUrls = new Map<string, string>()
   for (const provider of builtinProviders()) {
+    if (provider.baseUrl) baseUrls.set(provider.id, provider.baseUrl)
     const models = getBuiltinModels(provider.id as BuiltinProvider) as Model<Api>[]
     modelsByProvider.set(provider.id, new Map(models.map(item => [item.id, item])))
     const host = provider.baseUrl ? URL.parse(provider.baseUrl)?.hostname.toLowerCase() : undefined
@@ -164,8 +169,27 @@ function getBuiltInCatalogIndex(): BuiltInCatalogIndex {
       providersByHostname.set(host, bucket)
     }
   }
-  catalogIndex = { modelsByProvider, providersByHostname }
+  catalogIndex = { modelsByProvider, baseUrls, providersByHostname }
   return catalogIndex
+}
+
+/**
+ * Read one chat provider from the built-in catalog.
+ * @param id - Built-in catalog provider id.
+ * @returns Official address and models, or `undefined` when the catalog has no such provider.
+ */
+export function builtInChatProvider(id: string): {
+  readonly baseUrl?: string
+  readonly models: readonly { readonly id: string; readonly name: string }[]
+} | undefined {
+  const { modelsByProvider, baseUrls } = getBuiltInCatalogIndex()
+  const models = modelsByProvider.get(id)
+  if (!models) return undefined
+  const baseUrl = baseUrls.get(id)
+  return {
+    ...(baseUrl === undefined ? {} : { baseUrl }),
+    models: [...models.values()].map(model => ({ id: model.id, name: model.name })),
+  }
 }
 
 /**
@@ -214,16 +238,19 @@ export function parseChatModelKey(
 }
 
 /**
- * Match a BYOK connection model against the built-in catalog by upstream name or endpoint hostname.
+ * Match a BYOK connection model against the built-in catalog by vendor, upstream name or endpoint hostname.
  * @param record - Connection record describing the BYOK upstream and endpoint.
  * @param model - Wire model identifier listed on the connection.
  * @returns Matching built-in catalog model descriptor, or `undefined` when uncatalogued.
  */
 export function findBuiltInChatModelForConnection(
-  record: Pick<ConnectionRecord, 'upstream' | 'baseUrl'>,
+  record: Pick<ConnectionRecord, 'upstream' | 'baseUrl' | 'vendor'>,
   model: string,
 ): Model<Api> | undefined {
   const { modelsByProvider, providersByHostname } = getBuiltInCatalogIndex()
+  const vendorCatalog = findConnectionVendor(record.vendor)?.offers.llm?.chatCatalog
+  const vendorModel = vendorCatalog === undefined ? undefined : modelsByProvider.get(vendorCatalog)?.get(model)
+  if (vendorModel) return vendorModel
   const rawUpstream = record.upstream.trim().toLowerCase()
   const upstreamProvider = BUILTIN_UPSTREAM_ALIASES[rawUpstream] ?? rawUpstream
   if (modelsByProvider.has(upstreamProvider)) {
@@ -681,7 +708,7 @@ export function resolveChatModelRouteSync(
     const byokConnections = readByokLlmConnections(ctx)
     const catalogModel = findBuiltInChatModel(provider, model, byokConnections)
     const isByokModel = provider.startsWith('hua-')
-      && byokConnections.some(item => item.enabled && item.kind === 'llm' && `hua-${item.id}` === provider && item.models.includes(model))
+      && byokConnections.some(item => item.enabled && item.kind === 'llm' && `hua-${item.id}` === provider && connectionServes(item, model))
     if (catalogModel) {
       info = {
         provider,
@@ -758,7 +785,7 @@ export function listVisionChatModels(
     if (!record.enabled || record.kind !== 'llm') continue
     const provider = `hua-${record.id}`
     if (!registeredProviders.has(provider)) continue
-    for (const model of record.models) {
+    for (const model of chatConnectionModels(record)) {
       if (supportsVision(provider, model)) add(formatChatModelKey(provider, model))
     }
   }
@@ -805,7 +832,8 @@ export async function listChatModelPrices(
       models = (await llm?.listModels(provider.id) ?? []).map(item => item.id)
     } catch (_catalogUnavailable) {
       // _catalogUnavailable: one unreachable provider must not hide the other providers' prices.
-      models = byok.get(provider.id)?.models ?? []
+      const record = byok.get(provider.id)
+      models = record ? chatConnectionModels(record) : []
     }
     for (const model of models) add(provider.id, model)
   }))

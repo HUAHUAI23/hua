@@ -153,3 +153,15 @@ it.each(['task', 'lifetime'] as const)('aborts transport and prevents further re
   await expect(route.transport.request(endpoint)).rejects.toBe(fixture[owner].signal.reason)
   expect(fixture.send).toHaveBeenCalledOnce()
 })
+
+it('passes the connection model names on and sends a Google key only in the Google header', async () => {
+  const modelAliases = { 'image/test/demo': 'relay-demo' }
+  const { resolve, send } = setup({ format: 'google-genai', modelAliases })
+  const route = await resolve()
+  expect(route.modelAliases).toEqual(modelAliases)
+  await route.transport.request(endpoint)
+  const request = send.mock.calls[0]?.[0]
+  expect.assert(request instanceof Request)
+  expect(request.headers.get('x-goog-api-key')).toBe('mock-key')
+  expect(request.headers.has('authorization')).toBe(false)
+})

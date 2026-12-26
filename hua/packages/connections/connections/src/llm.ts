@@ -6,6 +6,7 @@ import { GenerationError } from '@hua/generation'
 import type { ConnectionId } from '@hua/ids'
 import type { ConnectionRecord } from './index.ts'
 import { findBuiltInChatModelForConnection } from './llm-pricing.ts'
+import { chatConnectionModels } from './vendors.ts'
 
 /** Resolve a connection format to a protocol supported by pi-ai. */
 export function protocol(format: string) {
@@ -44,7 +45,8 @@ export class LlmRoutes {
     if (!record.enabled || record.kind !== 'llm' || record.source !== 'byok') return undefined
     const api = protocol(record.format)
     if (!api) throw new GenerationError('Unsupported LLM protocol', 'HUA_GEN_UNSUPPORTED')
-    if (!record.secretRef || !isCredentialRefName(record.secretRef) || !record.models.length) {
+    const models = chatConnectionModels(record)
+    if (!record.secretRef || !isCredentialRefName(record.secretRef) || !models.length) {
       throw new GenerationError('Provide a credential reference and at least one model', 'HUA_GEN_INVALID_CONFIG')
     }
     return {
@@ -52,7 +54,7 @@ export class LlmRoutes {
       apiKeyEnv: record.secretRef,
       baseURL: endpoint(record.baseUrl, api),
       displayName: record.upstream,
-      models: [...new Set(record.models)].map(model => {
+      models: models.map(model => {
         const catalog = findBuiltInChatModelForConnection(record, model)
         if (!catalog) return { id: model }
         return {

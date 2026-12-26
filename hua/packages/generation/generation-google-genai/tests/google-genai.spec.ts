@@ -82,7 +82,8 @@ it('estimates Imagen and Veo and sends each request through its authenticated BY
   expect(resolve).toHaveBeenCalledTimes(2)
   expect(http.mock.calls.map(([request]) => {
     expect.assert(request instanceof Request)
-    expect(request.headers.get('authorization')).toBe(`Bearer ${secret}`)
+    expect(request.headers.get('x-goog-api-key')).toBe(secret)
+    expect(request.headers.has('authorization')).toBe(false)
     return request.url
   })).toEqual([
     `${baseUrl}/models/imagen-4.0-generate-001:predict`,

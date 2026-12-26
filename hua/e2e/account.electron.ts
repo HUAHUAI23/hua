@@ -2,6 +2,7 @@
 import { expect, test, type ElectronApplication, type Locator, type Page } from 'playwright/test'
 import { ACCESS_TOKEN_SECONDS, startAccountCloud, type AccountCloud } from './fixtures/account-cloud.ts'
 import { withApp } from './fixtures.ts'
+import { stubSafeStorage } from './helpers/safe-storage.ts'
 
 /** 浅色与深色各截一张，文件名带主题。 */
 async function screenshots(page: Page, name: string) {
@@ -15,12 +16,8 @@ async function screenshots(page: Page, name: string) {
 /** 打开中文界面的账号设置。 */
 async function openAccount(page: Page, app: ElectronApplication, resizeWindow: (width: number, height: number) => Promise<unknown>) {
   // 无桌面钥匙串的开发机：只替换系统安全存储与打开浏览器，账号、权益与界面都走产品实现。
-  await app.evaluate(({ safeStorage, shell }) => {
-    const scramble = (value: Buffer): Buffer => Buffer.from(value.map(byte => byte ^ 0x5a))
-    safeStorage.isEncryptionAvailable = () => true
-    safeStorage.getSelectedStorageBackend = () => 'gnome_libsecret'
-    safeStorage.encryptString = value => scramble(Buffer.from(value))
-    safeStorage.decryptString = value => scramble(value).toString()
+  await stubSafeStorage(app)
+  await app.evaluate(({ shell }) => {
     shell.openExternal = async (url) => { Reflect.set(globalThis, 'huaOpenedUrl', url) }
   })
   await resizeWindow(1440, 900)

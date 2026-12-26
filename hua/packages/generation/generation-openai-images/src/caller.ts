@@ -97,7 +97,7 @@ export function createCaller(resolve: (context: ProviderCallContext) => RequestT
         throw new GenerationError('BYOK image connection unavailable', 'HUA_GEN_CONNECTION_MISSING')
       }
       checkCancellation(context.signal)
-      return submit(target, JSON.stringify({ model, ...config.data, n: 1, output_format: 'png' }), context.signal)
+      return submit(target, JSON.stringify({ model: context.modelAliases?.[task.model] ?? model, ...config.data, n: 1, output_format: 'png' }), context.signal)
     },
   }
 }

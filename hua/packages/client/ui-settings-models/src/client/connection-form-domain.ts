@@ -1,6 +1,6 @@
-/** Pure domain logic for model catalog grouping and BYOK connection form validation. */
+/** Pure domain logic for model catalog grouping, connection lists, and saving connections. */
 
-import type { ConnectionKind, ConnectionSettingsView } from '@hua/connections/types'
+import type { ConnectionKind, ConnectionSettingsView, ConnectionVendorView } from '@hua/connections/types'
 import type { ModelInfo } from '@hua/generation/types'
 import type { ModelsSettingsLocaleKey } from './locales.ts'
 
@@ -9,35 +9,6 @@ export type CapabilityFilter = 'all' | ConnectionKind
 
 /** All supported connection capability kinds in display order. */
 export const CONNECTION_KINDS: readonly ConnectionKind[] = ['llm', 'image', 'video', 'audio']
-
-/** Format option displayed in the connection form. */
-export interface FormatPreset {
-  readonly value: string
-  readonly label: string
-  readonly defaultBaseUrl: string
-}
-
-/** Built-in provider format presets per capability kind. */
-export const FORMAT_PRESETS: Readonly<Record<ConnectionKind, readonly FormatPreset[]>> = {
-  llm: [
-    { value: 'openai-compatible', label: 'OpenAI Compatible (Chat Completions)', defaultBaseUrl: 'https://api.openai.com/v1' },
-    { value: 'openai-responses', label: 'OpenAI Responses', defaultBaseUrl: 'https://api.openai.com/v1' },
-    { value: 'anthropic', label: 'Anthropic Messages', defaultBaseUrl: 'https://api.anthropic.com' },
-    { value: 'google', label: 'Google Generative AI', defaultBaseUrl: 'https://generativelanguage.googleapis.com' },
-  ],
-  image: [
-    { value: 'openai-images', label: 'OpenAI Images', defaultBaseUrl: 'https://api.openai.com/v1' },
-    { value: 'volcengine-ark', label: 'Volcengine Ark (Seedream)', defaultBaseUrl: 'https://ark.cn-beijing.volces.com/api/v3' },
-    { value: 'google-genai', label: 'Google GenAI (Imagen / Gemini)', defaultBaseUrl: 'https://generativelanguage.googleapis.com' },
-  ],
-  video: [
-    { value: 'volcengine-ark', label: 'Volcengine Ark (Seedance)', defaultBaseUrl: 'https://ark.cn-beijing.volces.com/api/v3' },
-    { value: 'google-genai', label: 'Google GenAI (Veo)', defaultBaseUrl: 'https://generativelanguage.googleapis.com' },
-  ],
-  audio: [
-    { value: 'openai-compatible', label: 'OpenAI Compatible', defaultBaseUrl: 'https://api.openai.com/v1' },
-  ],
-}
 
 /** Unified model row combining registered media catalog specs and BYOK LLM models. */
 export interface CatalogModelEntry {
@@ -53,29 +24,6 @@ export interface CatalogModelEntry {
   readonly upstreams: readonly string[]
 }
 
-/** Raw controlled values held by the connection CRUD form. */
-export interface ConnectionFormValues {
-  readonly id?: string
-  readonly kind: ConnectionKind
-  readonly upstream: string
-  readonly format: string
-  readonly baseUrl: string
-  readonly secret: string
-  readonly modelsText: string
-  readonly weight: string
-  readonly enabled: boolean
-}
-
-/** Field-level localized validation error keys. */
-export interface ConnectionFormErrors {
-  readonly upstream?: ModelsSettingsLocaleKey
-  readonly format?: ModelsSettingsLocaleKey
-  readonly baseUrl?: ModelsSettingsLocaleKey
-  readonly secret?: ModelsSettingsLocaleKey
-  readonly models?: ModelsSettingsLocaleKey
-  readonly weight?: ModelsSettingsLocaleKey
-}
-
 /** Payload sent to the Host `connections.upsert` Remote endpoint. */
 export interface ConnectionUpsertPayload {
   readonly id?: string
@@ -83,185 +31,51 @@ export interface ConnectionUpsertPayload {
   readonly source: 'byok'
   readonly upstream: string
   readonly format: string
-  readonly baseUrl: string
+  /** Omitted to keep the saved address. */
+  readonly baseUrl?: string
+  readonly vendor?: string
+  /** Empty for every model of the vendor. */
   readonly models: readonly string[]
+  /** The relay's own model names by model key. */
+  readonly modelAliases?: Readonly<Record<string, string>>
   readonly weight: number
   readonly enabled: boolean
   readonly secret?: string
 }
 
-/** Result of validating {@link ConnectionFormValues}. */
-export type ConnectionFormValidationResult =
-  | { readonly ok: true; readonly payload: ConnectionUpsertPayload }
-  | { readonly ok: false; readonly errors: ConnectionFormErrors }
-
-const MASKED_BASE_URL_RE = /^https?:\/\/•+$/u
-const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
-
 /**
- * Detect whether a Base URL string is a Host-masked placeholder such as `https://••••`.
- * @param value - Base URL string from a connection view or input field.
- * @returns True when the string matches the masked placeholder pattern.
+ * List the models a saved connection serves.
+ * @param connection - Saved connection view.
+ * @param vendors - Vendor list from `connections.vendors`.
+ * @returns Its own model list, or every model of its vendor when it lists none.
  */
-export function isMaskedBaseUrl(value: string): boolean {
-  return MASKED_BASE_URL_RE.test(value.trim())
+export function connectionModels(
+  connection: ConnectionSettingsView,
+  vendors: readonly ConnectionVendorView[],
+): readonly string[] {
+  if (connection.models.length > 0) return connection.models
+  return vendors.find(vendor => vendor.id === connection.vendor)?.offers
+    .find(offer => offer.kind === connection.kind)?.models.map(model => model.id) ?? []
 }
 
 /**
- * Parse a comma- or newline-delimited list of model identifiers into deduplicated trimmed strings.
- * @param text - Raw user text input.
- * @returns Ordered unique non-empty model identifiers.
+ * Build the payload that enables or disables a saved connection and changes nothing else.
+ * @param connection - Saved connection view.
+ * @param enabled - New state.
+ * @returns Upsert payload without an address or key, so the Host keeps both.
  */
-export function parseModelsText(text: string): readonly string[] {
-  const seen = new Set<string>()
-  const models: string[] = []
-  for (const part of text.split(/[\n,]/u)) {
-    const trimmed = part.trim()
-    if (!trimmed || seen.has(trimmed)) continue
-    seen.add(trimmed)
-    models.push(trimmed)
-  }
-  return models
-}
-
-/**
- * Toggle one model identifier inside a comma/newline-separated textarea value.
- * @param text - Current raw models text.
- * @param modelId - Model identifier to add or remove.
- * @returns Updated newline-separated models text.
- */
-export function toggleModelInText(text: string, modelId: string): string {
-  const current = parseModelsText(text)
-  if (current.includes(modelId)) {
-    return current.filter(item => item !== modelId).join('\n')
-  }
-  return [...current, modelId].join('\n')
-}
-
-/**
- * Create initial form values for creating a new connection or editing an existing one.
- * @param connection - Existing connection view when editing; omitted when creating.
- * @param defaultKind - Initial capability kind for new connections.
- * @param rememberedBaseUrl - Optional session-local unmasked Base URL if previously entered.
- * @param enabledOverride - Optional enabled state override (e.g., when toggling a masked connection).
- * @returns Controlled initial form values.
- */
-export function createInitialFormValues(
-  connection?: ConnectionSettingsView,
-  defaultKind: ConnectionKind = 'image',
-  rememberedBaseUrl?: string,
-  enabledOverride?: boolean,
-): ConnectionFormValues {
-  if (!connection) {
-    const firstPreset = FORMAT_PRESETS[defaultKind][0]
-    return {
-      kind: defaultKind,
-      upstream: '',
-      format: firstPreset?.value ?? 'openai-compatible',
-      baseUrl: firstPreset?.defaultBaseUrl ?? '',
-      secret: '',
-      modelsText: '',
-      weight: '1',
-      enabled: true,
-    }
-  }
-  const baseUrl = rememberedBaseUrl ?? (isMaskedBaseUrl(connection.baseUrl) ? '' : connection.baseUrl)
+export function toggleConnectionPayload(connection: ConnectionSettingsView, enabled: boolean): ConnectionUpsertPayload {
   return {
     id: connection.id,
     kind: connection.kind,
+    source: 'byok',
     upstream: connection.upstream,
     format: connection.format,
-    baseUrl,
-    secret: '',
-    modelsText: connection.models.join('\n'),
-    weight: String(connection.weight),
-    enabled: enabledOverride ?? connection.enabled,
-  }
-}
-
-/**
- * Validate BYOK connection form inputs against the Host `ConnectionSettingsInputSchema` rules.
- * @param values - Current controlled form values.
- * @param options - Editing context (whether creating or editing an existing connection).
- * @returns Either a validated upsert payload or field-level localized error keys.
- */
-export function validateConnectionForm(
-  values: ConnectionFormValues,
-  options: { readonly isEditing: boolean; readonly hasSavedCredential: boolean },
-): ConnectionFormValidationResult {
-  const errors: {
-    upstream?: ModelsSettingsLocaleKey
-    format?: ModelsSettingsLocaleKey
-    baseUrl?: ModelsSettingsLocaleKey
-    secret?: ModelsSettingsLocaleKey
-    models?: ModelsSettingsLocaleKey
-    weight?: ModelsSettingsLocaleKey
-  } = {}
-
-  const upstream = values.upstream.trim()
-  if (!upstream) errors.upstream = 'errorUpstreamRequired'
-  else if (upstream.length > 200) errors.upstream = 'errorUpstreamTooLong'
-
-  const format = values.format.trim()
-  if (!format) errors.format = 'errorFormatRequired'
-  else if (format.length > 100) errors.format = 'errorFormatTooLong'
-
-  const baseUrl = values.baseUrl.trim()
-  if (!baseUrl) {
-    errors.baseUrl = 'errorBaseUrlRequired'
-  } else if (isMaskedBaseUrl(baseUrl)) {
-    errors.baseUrl = 'errorBaseUrlMasked'
-  } else {
-    const parsed = URL.parse(baseUrl)
-    const validScheme = parsed !== null && (parsed.protocol === 'http:' || parsed.protocol === 'https:')
-    const cleanUrl = parsed !== null && !/[?#]/u.test(baseUrl) && !parsed.username && !parsed.password
-    if (!validScheme || !cleanUrl) {
-      errors.baseUrl = 'errorBaseUrlInvalid'
-    } else if (values.kind === 'llm' && parsed.protocol !== 'https:' && !LOOPBACK_HOSTS.has(parsed.hostname)) {
-      errors.baseUrl = 'errorBaseUrlHttpsRequired'
-    }
-  }
-
-  const secret = values.secret.trim()
-  if (!options.isEditing && !secret) {
-    errors.secret = 'errorSecretRequired'
-  } else if (options.isEditing && values.kind === 'llm' && values.enabled && !options.hasSavedCredential && !secret) {
-    errors.secret = 'errorSecretRequired'
-  }
-
-  const models = parseModelsText(values.modelsText)
-  if (models.length === 0) {
-    errors.models = 'errorModelsRequired'
-  } else if (models.length > 1_000) {
-    errors.models = 'errorModelsTooMany'
-  } else if (models.some(entry => entry.length > 200)) {
-    errors.models = 'errorModelEntryTooLong'
-  }
-
-  const weightText = values.weight.trim()
-  const weight = Number(weightText)
-  if (!weightText || !Number.isInteger(weight) || weight < 1 || weight > 1_000) {
-    errors.weight = 'errorWeightInvalid'
-  }
-
-  if (Object.keys(errors).length > 0) {
-    return { ok: false, errors }
-  }
-
-  return {
-    ok: true,
-    payload: {
-      ...(values.id === undefined ? {} : { id: values.id }),
-      kind: values.kind,
-      source: 'byok',
-      upstream,
-      format,
-      baseUrl,
-      models,
-      weight,
-      enabled: values.enabled,
-      ...(secret ? { secret } : {}),
-    },
+    ...(connection.vendor === undefined ? {} : { vendor: connection.vendor }),
+    models: connection.models,
+    ...(connection.modelAliases === undefined ? {} : { modelAliases: connection.modelAliases }),
+    weight: connection.weight,
+    enabled,
   }
 }
 
@@ -269,13 +83,17 @@ export function validateConnectionForm(
  * Build the combined model catalog from registered generation models and BYOK LLM connections.
  * @param generationModels - Registered image, video, and audio models from `generation.models`.
  * @param connections - Saved user connections from `connections.list`.
+ * @param vendors - Vendor list from `connections.vendors`.
  * @returns Sorted unified catalog entries with BYOK connection coverage counts.
  */
 export function buildCatalogEntries(
   generationModels: readonly ModelInfo[],
   connections: readonly ConnectionSettingsView[],
+  vendors: readonly ConnectionVendorView[],
 ): readonly CatalogModelEntry[] {
-  const byokConnections = connections.filter(connection => connection.source === 'byok')
+  const byokConnections = connections
+    .filter(connection => connection.source === 'byok')
+    .map(connection => ({ ...connection, models: connectionModels(connection, vendors) }))
   const entries: CatalogModelEntry[] = []
 
   // Derive LLM catalog entries from registered LLM connections.
@@ -389,7 +207,7 @@ export function filterConnections(
 /**
  * Map a Host error from `connections.upsert` to a localized message key.
  * @param error - Caught error value.
- * @returns Localized message key suitable for display in the form banner.
+ * @returns Localized message key suitable for display in the connection dialog.
  */
 export function mapUpsertErrorKey(error: unknown): ModelsSettingsLocaleKey {
   const message = error instanceof Error ? error.message : String(error)

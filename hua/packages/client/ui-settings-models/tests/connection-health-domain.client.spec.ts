@@ -6,9 +6,9 @@ import {
   formatHealthScore,
   formatLatencyMs,
   healthLocaleKey,
-  toConnectionTestErrorState,
   toConnectionTestState,
 } from '../src/client/connection-health-domain.ts'
+import { zh } from '../src/client/locales.ts'
 
 const connections: readonly ConnectionSettingsView[] = [
   {
@@ -104,42 +104,21 @@ describe('connection-health-domain', () => {
     expect(updated[1]).toBe(connections[1])
   })
 
-  it('converts host test results and unexpected errors into UI test states', () => {
-    expect(toConnectionTestState({
-      ok: true,
-      latencyMs: 84,
-      status: 200,
-      message: '连接成功，已获取模型列表',
-    })).toEqual({
-      status: 'success',
-      latencyMs: 84,
-      httpStatus: 200,
-      message: '连接成功，已获取模型列表',
-    })
+  it('gives every test outcome one sentence, and marks unchecked keys as information', () => {
+    const states = (['ok', 'unverified', 'skipped', 'unsupported', 'auth', 'keychain', 'quota', 'rate_limited',
+      'unreachable', 'endpoint', 'unavailable', 'cancelled'] as const)
+      .map(outcome => toConnectionTestState({ ok: outcome === 'ok', outcome, latencyMs: 84, message: 'host text' }))
+    expect(states.map(state => state.status)).toEqual([
+      'success', 'info', 'info', 'info', ...Array.from({ length: 8 }, () => 'error'),
+    ])
+    expect(new Set(states.map(state => 'messageKey' in state && zh[state.messageKey])).size).toBe(states.length)
+    expect(JSON.stringify(states)).not.toContain('host text')
+  })
 
-    expect(toConnectionTestState({
-      ok: false,
-      latencyMs: 210,
-      status: 401,
-      message: 'HTTP 401，认证失败，请检查 API 密钥及权限',
-    })).toEqual({
-      status: 'error',
-      latencyMs: 210,
-      httpStatus: 401,
-      message: 'HTTP 401，认证失败，请检查 API 密钥及权限',
-    })
-
-    expect(toConnectionTestErrorState(new Error('gateway disconnected'))).toEqual({
-      status: 'error',
-      message: 'gateway disconnected',
-    })
-    expect(toConnectionTestErrorState(new Error('   '))).toEqual({
-      status: 'error',
-      fallbackKey: 'errorTestGeneric',
-    })
-    expect(toConnectionTestErrorState('unexpected')).toEqual({
-      status: 'error',
-      fallbackKey: 'errorTestGeneric',
-    })
+  it('shows the elapsed time only when the address answered', () => {
+    expect(toConnectionTestState({ ok: true, outcome: 'ok', latencyMs: 84, status: 200, message: '' }))
+      .toEqual({ status: 'success', messageKey: 'testOk', latencyMs: 84 })
+    expect(toConnectionTestState({ ok: false, outcome: 'skipped', latencyMs: 0, message: '' }))
+      .toEqual({ status: 'info', messageKey: 'testSkipped' })
   })
 })

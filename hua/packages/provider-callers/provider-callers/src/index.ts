@@ -70,6 +70,8 @@ export interface ProviderCallContext {
   readonly transport: HttpTransport
   /** Validated endpoint prefix for the adapter's provider-specific path. */
   readonly baseUrl?: string
+  /** The upstream's own model names by model key, for relays that rename models. */
+  readonly modelAliases?: Readonly<Record<string, string>>
   /** Local task identity, never sent automatically to a provider. */
   readonly taskId?: GenTaskId
   /** Stable for the lifetime of one paid submission. */

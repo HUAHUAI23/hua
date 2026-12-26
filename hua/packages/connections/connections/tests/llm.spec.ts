@@ -140,3 +140,14 @@ it('blocks saved BYOK LLM streams while cloud is selected and restores the edite
   )
   expect(new Headers(network.mock.calls[0]?.[1]?.headers).get('authorization')).toBe(`Bearer ${secret}`)
 })
+
+it('publishes every catalog model of the vendor when the connection lists none', async () => {
+  const { ctx, selector } = await host()
+  const record = { ...llm(), vendor: 'deepseek', baseUrl: 'https://api.deepseek.com', models: [] }
+  selector.register(record)
+  await ctx.plugin(PiAi, { providers: {} })
+  const provider = `hua-${record.id}`
+  await expect.poll(() => ctx.llm.listProviders().map(route => route.id)).toEqual([provider])
+  expect((await ctx.llm.listModels(provider)).length).toBeGreaterThan(0)
+  expect(() => { selector.register({ ...llm(), vendor: 'compatible', models: [] }) }).toThrow()
+})

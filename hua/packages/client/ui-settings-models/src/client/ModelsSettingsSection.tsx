@@ -6,9 +6,10 @@ import type {
   ConnectionKind,
   ConnectionSettingsView,
   ConnectionTestResult,
+  ConnectionVendorView,
 } from '@hua/connections/types'
 import type { ModelInfo } from '@hua/generation/types'
-import { ConnectionFormModal } from './ConnectionFormModal.tsx'
+import { ConnectionDialog } from './ConnectionDialog.tsx'
 import { DeleteConnectionDialog } from './DeleteConnectionDialog.tsx'
 import { ModelPricesSection, type ModelPriceActions } from './ModelPricesSection.tsx'
 import type { PriceFocus } from './price-focus.ts'
@@ -17,8 +18,8 @@ import {
   buildCatalogEntries,
   filterCatalogEntries,
   filterConnections,
-  isMaskedBaseUrl,
   kindLocaleKey,
+  toggleConnectionPayload,
   type CapabilityFilter,
   type CatalogModelEntry,
   type ConnectionUpsertPayload,
@@ -30,7 +31,6 @@ import {
   formatHealthScore,
   formatLatencyMs,
   healthLocaleKey,
-  toConnectionTestErrorState,
   toConnectionTestState,
   type CapabilitySource,
   type CapabilitySourceMap,
@@ -43,6 +43,7 @@ import styles from './settings-models.module.css'
 export interface ModelsSettingsActions extends ModelPriceActions {
   readonly listModels: () => Promise<readonly ModelInfo[]>
   readonly listConnections: () => Promise<readonly ConnectionSettingsView[]>
+  readonly listVendors: () => Promise<readonly ConnectionVendorView[]>
   readonly upsertConnection: (input: ConnectionUpsertPayload) => Promise<ConnectionSettingsView>
   readonly removeConnection: (id: string) => Promise<void>
   readonly testConnection: (id: string) => Promise<ConnectionTestResult>
@@ -61,9 +62,8 @@ export interface ModelsSettingsSectionProps {
 type LoadPhase = 'loading' | 'ready' | 'error'
 
 interface FormModalState {
+  /** Connection to edit; absent when adding one. */
   readonly connection?: ConnectionSettingsView
-  readonly enabledOverride?: boolean
-  readonly requireBaseUrlNotice?: boolean
 }
 
 function billingLabelKey(metric: NonNullable<ModelInfo['pricing']['billingMetric']>): ModelsSettingsLocaleKey {
@@ -104,6 +104,7 @@ export function ModelsSettingsSection({ actions, priceFocus, t }: ModelsSettings
   const [phase, setPhase] = useState<LoadPhase>('loading')
   const [models, setModels] = useState<readonly ModelInfo[]>([])
   const [connections, setConnections] = useState<readonly ConnectionSettingsView[]>([])
+  const [vendors, setVendors] = useState<readonly ConnectionVendorView[]>([])
   const [sources, setSources] = useState<CapabilitySourceMap>(DEFAULT_CAPABILITY_SOURCES)
   const [savingSourceKind, setSavingSourceKind] = useState<ConnectionKind | null>(null)
   const [testStates, setTestStates] = useState<Readonly<Record<string, ConnectionTestState>>>({})
@@ -116,8 +117,6 @@ export function ModelsSettingsSection({ actions, priceFocus, t }: ModelsSettings
   const [actionError, setActionError] = useState<ModelsSettingsLocaleKey | null>(null)
   const requestSeq = useRef(0)
   const testSeq = useRef(new Map<string, number>())
-  // Remember unmasked Base URLs entered during this session so quick enable/disable works without re-typing.
-  const sessionBaseUrls = useRef(new Map<string, string>())
 
   const clearConnectionTest = useCallback((id: string) => {
     testSeq.current.set(id, (testSeq.current.get(id) ?? 0) + 1)
@@ -133,9 +132,10 @@ export function ModelsSettingsSection({ actions, priceFocus, t }: ModelsSettings
     setPhase('loading')
     setActionError(null)
     try {
-      const [nextModels, nextConnections, sourceEntries] = await Promise.all([
+      const [nextModels, nextConnections, nextVendors, sourceEntries] = await Promise.all([
         actions.listModels(),
         actions.listConnections(),
+        actions.listVendors(),
         Promise.all(CONNECTION_KINDS.map(async kind => [kind, await actions.getCapabilitySource(kind)] as const)),
       ])
       if (seq !== requestSeq.current) return
@@ -145,6 +145,7 @@ export function ModelsSettingsSection({ actions, priceFocus, t }: ModelsSettings
       }
       setModels(nextModels)
       setConnections(nextConnections)
+      setVendors(nextVendors)
       setSources(nextSources)
       setHealthErrors(prev => {
         const next: Record<string, string> = {}
@@ -194,8 +195,8 @@ export function ModelsSettingsSection({ actions, priceFocus, t }: ModelsSettings
   }, [actions])
 
   const catalogEntries = useMemo(
-    () => buildCatalogEntries(models, connections),
-    [models, connections],
+    () => buildCatalogEntries(models, connections, vendors),
+    [models, connections, vendors],
   )
 
   const hasAudio = useMemo(
@@ -217,46 +218,23 @@ export function ModelsSettingsSection({ actions, priceFocus, t }: ModelsSettings
     [catalogEntries, filter, search],
   )
 
-  const handleSaveConnection = useCallback(async (payload: ConnectionUpsertPayload): Promise<void> => {
+  const handleSaveConnection = useCallback(async (payload: ConnectionUpsertPayload): Promise<ConnectionSettingsView> => {
     const saved = await actions.upsertConnection(payload)
-    sessionBaseUrls.current.set(saved.id, payload.baseUrl)
     clearConnectionTest(saved.id)
     setConnections(prev => {
       const exists = prev.some(item => item.id === saved.id)
       return exists ? prev.map(item => (item.id === saved.id ? saved : item)) : [...prev, saved]
     })
     setActionError(null)
+    return saved
   }, [actions, clearConnectionTest])
 
   const handleToggleEnabled = async (connection: ConnectionSettingsView): Promise<void> => {
     if (busyConnectionId !== null) return
-    const nextEnabled = !connection.enabled
-    const resolvedBaseUrl = sessionBaseUrls.current.get(connection.id)
-      ?? (isMaskedBaseUrl(connection.baseUrl) ? undefined : connection.baseUrl)
-
-    if (!resolvedBaseUrl) {
-      setFormModal({
-        connection,
-        enabledOverride: nextEnabled,
-        requireBaseUrlNotice: true,
-      })
-      return
-    }
-
     setBusyConnectionId(connection.id)
     setActionError(null)
     try {
-      const saved = await actions.upsertConnection({
-        id: connection.id,
-        kind: connection.kind,
-        source: 'byok',
-        upstream: connection.upstream,
-        format: connection.format,
-        baseUrl: resolvedBaseUrl,
-        models: connection.models,
-        weight: connection.weight,
-        enabled: nextEnabled,
-      })
+      const saved = await actions.upsertConnection(toggleConnectionPayload(connection, !connection.enabled))
       setConnections(prev => prev.map(item => (item.id === saved.id ? saved : item)))
     } catch {
       setActionError('errorToggleGeneric')
@@ -267,7 +245,6 @@ export function ModelsSettingsSection({ actions, priceFocus, t }: ModelsSettings
 
   const handleDeleteConnection = useCallback(async (id: string): Promise<void> => {
     await actions.removeConnection(id)
-    sessionBaseUrls.current.delete(id)
     clearConnectionTest(id)
     setHealthErrors(prev => {
       if (!(id in prev)) return prev
@@ -278,7 +255,7 @@ export function ModelsSettingsSection({ actions, priceFocus, t }: ModelsSettings
     setActionError(null)
   }, [actions, clearConnectionTest])
 
-  const handleSelectSource = async (kind: ConnectionKind, nextSource: CapabilitySource): Promise<void> => {
+  const handleSelectSource = useCallback(async (kind: ConnectionKind, nextSource: CapabilitySource): Promise<void> => {
     if (sources[kind] === nextSource || savingSourceKind === kind) return
     setSavingSourceKind(kind)
     setActionError(null)
@@ -290,27 +267,26 @@ export function ModelsSettingsSection({ actions, priceFocus, t }: ModelsSettings
     } finally {
       setSavingSourceKind(prev => (prev === kind ? null : prev))
     }
-  }
+  }, [actions, savingSourceKind, sources])
 
-  const handleTestConnection = async (connection: ConnectionSettingsView): Promise<void> => {
-    if (testStates[connection.id]?.status === 'testing') return
-    const seq = (testSeq.current.get(connection.id) ?? 0) + 1
-    testSeq.current.set(connection.id, seq)
-    setTestStates(prev => ({ ...prev, [connection.id]: { status: 'testing' } }))
-    try {
-      const result = await actions.testConnection(connection.id)
-      if (testSeq.current.get(connection.id) !== seq) return
-      setTestStates(prev => ({ ...prev, [connection.id]: toConnectionTestState(result) }))
-    } catch (error) {
-      if (testSeq.current.get(connection.id) !== seq) return
-      setTestStates(prev => ({ ...prev, [connection.id]: toConnectionTestErrorState(error) }))
-    }
-  }
+  const handleTestConnection = useCallback(async (id: string): Promise<ConnectionTestState> => {
+    const seq = (testSeq.current.get(id) ?? 0) + 1
+    testSeq.current.set(id, seq)
+    setTestStates(prev => ({ ...prev, [id]: { status: 'testing' } }))
+    const state = await actions.testConnection(id).then(
+      toConnectionTestState,
+      (): ConnectionTestState => ({ status: 'error', messageKey: 'errorTestGeneric' }),
+    )
+    if (testSeq.current.get(id) === seq) setTestStates(prev => ({ ...prev, [id]: state }))
+    return state
+  }, [actions])
+
+  const handleUseOwn = useCallback((kind: ConnectionKind): void => { void handleSelectSource(kind, 'byok') }, [handleSelectSource])
 
   const closeFormModal = useCallback(() => { setFormModal(null) }, [])
   const closeDeleteDialog = useCallback(() => { setDeleteTarget(null) }, [])
 
-  const defaultKind: ConnectionKind = filter === 'all' ? 'image' : filter
+  const defaultKind: ConnectionKind = filter === 'all' || filter === 'audio' ? 'image' : filter
 
   return (
     <section className={styles.root} aria-labelledby="hua-settings-models-title">
@@ -535,7 +511,7 @@ export function ModelsSettingsSection({ actions, priceFocus, t }: ModelsSettings
                             type="button"
                             className={styles.smallButton}
                             disabled={busy || isTesting}
-                            onClick={() => { void handleTestConnection(connection) }}
+                            onClick={() => { void handleTestConnection(connection.id) }}
                           >
                             {isTesting ? t('actionTesting') : t('actionTest')}
                           </button>
@@ -575,19 +551,8 @@ export function ModelsSettingsSection({ actions, priceFocus, t }: ModelsSettings
                         >
                           <div className={styles.testFeedbackMain}>
                             <span className={styles.testFeedbackLabel}>
-                              {testState.status === 'testing'
-                                ? t('actionTesting')
-                                : testState.status === 'success'
-                                  ? t('testSuccessLabel')
-                                  : t('testErrorLabel')}
+                              {t(testState.status === 'testing' ? 'actionTesting' : testState.messageKey)}
                             </span>
-                            {testState.status === 'success' ? (
-                              <span className={styles.testFeedbackMessage}>{testState.message}</span>
-                            ) : testState.status === 'error' ? (
-                              <span className={styles.testFeedbackMessage}>
-                                {testState.message ?? t(testState.fallbackKey ?? 'errorTestGeneric')}
-                              </span>
-                            ) : null}
                           </div>
                           {testState.status !== 'testing' && testState.latencyMs !== undefined ? (
                             <span className={styles.testLatency}>
@@ -625,6 +590,7 @@ export function ModelsSettingsSection({ actions, priceFocus, t }: ModelsSettings
                       <div className={styles.field}>
                         <span className={styles.metaLabel}>{t('connectionModelsLabel')}</span>
                         <div className={styles.chipList}>
+                          {connection.models.length === 0 ? <span className={styles.modelChip}>{t('modelsAll')}</span> : null}
                           {connection.models.map(modelId => (
                             <span key={modelId} className={styles.modelChip}>{modelId}</span>
                           ))}
@@ -672,24 +638,20 @@ export function ModelsSettingsSection({ actions, priceFocus, t }: ModelsSettings
         </>
       ) : null}
 
-      {formModal ? (() => {
-        const remembered = formModal.connection === undefined
-          ? undefined
-          : sessionBaseUrls.current.get(formModal.connection.id)
-        return (
-          <ConnectionFormModal
-            {...(formModal.connection === undefined ? {} : { connection: formModal.connection })}
-            defaultKind={defaultKind}
-            {...(remembered === undefined ? {} : { rememberedBaseUrl: remembered })}
-            {...(formModal.enabledOverride === undefined ? {} : { enabledOverride: formModal.enabledOverride })}
-            {...(formModal.requireBaseUrlNotice === undefined ? {} : { requireBaseUrlNotice: formModal.requireBaseUrlNotice })}
-            catalogModels={models}
-            t={t}
-            onSubmit={handleSaveConnection}
-            onClose={closeFormModal}
-          />
-        )
-      })() : null}
+      {formModal ? (
+        <ConnectionDialog
+          connection={formModal.connection}
+          connections={connections}
+          defaultKind={defaultKind}
+          onClose={closeFormModal}
+          onSave={handleSaveConnection}
+          onTest={handleTestConnection}
+          onUseOwn={handleUseOwn}
+          sources={sources}
+          t={t}
+          vendors={vendors}
+        />
+      ) : null}
 
       {deleteTarget ? (
         <DeleteConnectionDialog

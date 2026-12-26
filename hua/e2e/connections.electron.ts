@@ -1,0 +1,91 @@
+/** 新增连接向导在产品 profile 中的验收：从没有连接开始，只填密钥保存，画布随即可以选用对应模型。 */
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { expect, test } from 'playwright/test'
+import { withApp } from './fixtures.ts'
+import { stubSafeStorage } from './helpers/safe-storage.ts'
+
+const apiKey = 'e2e-connection-key-1234'
+
+test('没有连接时新增火山方舟图片连接，只填密钥，画布即可选用 Seedream', async () => {
+  test.setTimeout(150_000)
+  await withApp(async ({ page, home, electron, openCanvas, resizeWindow }) => {
+    await stubSafeStorage(electron())
+    await resizeWindow(1440, 900)
+    const shot = async (name: string) => {
+      await page.screenshot({ path: test.info().outputPath(`connection-${name}.png`), animations: 'disabled' })
+    }
+
+    await page.getByRole('button', { name: /^(Settings|设置)$/ }).click()
+    const settings = page.getByRole('dialog', { name: /^(Settings|设置)$/ })
+    await settings.getByRole('button', { name: /^(General|通用)$/ }).click()
+    await settings.getByRole('button', { name: /^English$/ }).click()
+    await page.getByRole('menuitem', { name: '中文' }).click()
+    await settings.getByRole('button', { name: '模型与连接' }).click()
+    await expect(settings.getByText('尚未配置 BYOK 连接')).toBeVisible()
+
+    // 全程只用键盘：方向键选择，回车继续。
+    await settings.getByRole('button', { name: '新增连接' }).first().click()
+    const dialog = page.getByRole('dialog', { name: '新增连接' })
+    await expect(dialog.getByRole('radio', { name: /^图片/ })).toBeFocused()
+    await shot('use')
+    await dialog.getByRole('button', { name: '继续' }).press('Enter')
+    await expect(dialog.getByRole('radio', { name: /^OpenAI/ })).toBeFocused()
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('ArrowDown')
+    await expect(dialog.getByRole('radio', { name: /^Volcengine/ })).toHaveAttribute('aria-checked', 'true')
+    await shot('vendor')
+    await dialog.getByRole('button', { name: '继续' }).press('Enter')
+
+    const key = dialog.getByLabel('API 密钥', { exact: true })
+    await expect(key).toBeFocused()
+    await expect(dialog.getByLabel('地址', { exact: true })).toHaveCount(0)
+    await expect(dialog.getByRole('link', { name: '去哪里获取密钥' })).toHaveAttribute('href', /console\.volcengine\.com/)
+    await page.keyboard.type(apiKey)
+    await shot('details')
+    await page.keyboard.press('Enter')
+
+    // 模拟模式不联网，因此结果说明没有检查，而不是报告可用。
+    await expect(dialog.getByTestId('connection-test-result')).toHaveText('当前是模拟模式，没有联网检查。')
+    await expect(dialog.getByRole('button', { name: '完成' })).toBeFocused()
+    await shot('result')
+    await page.keyboard.press('Enter')
+    await expect(dialog).toHaveCount(0)
+
+    const card = settings.getByRole('listitem').filter({ has: page.getByRole('heading', { name: /^Volcengine · 火山方舟 · 官方 · 图片$/ }) })
+    await expect(card).toContainText('••••1234')
+    await expect(card).toContainText('全部模型')
+    await expect(page.locator('body')).not.toContainText(apiKey)
+    expect(await readFile(join(home, 'hua.db'))).not.toContain(apiKey)
+
+    // 只改名称不需要密钥。
+    await card.getByRole('button', { name: '编辑' }).click()
+    const editing = page.getByRole('dialog', { name: '编辑连接' })
+    await editing.getByLabel('连接名称').fill('我的方舟')
+    await editing.getByRole('button', { name: '保存连接' }).click()
+    await editing.getByRole('button', { name: '完成' }).click()
+    await expect(settings.getByRole('heading', { name: '我的方舟', exact: true })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(settings).toHaveCount(0)
+
+    await openCanvas()
+    await page.getByRole('button', { name: '新建节点' }).click()
+    await page.getByRole('menuitem', { name: '生成图片' }).click()
+    await page.locator('.react-flow__node-image_generation').click()
+    const composer = page.getByTestId('generation-composer')
+    const missing = composer.getByTestId('inspector-no-connection')
+    const choose = async (model: string) => {
+      await composer.getByRole('button', { name: '模型', exact: true }).click()
+      await composer.locator(`[data-model-key="${model}"]`).click()
+      await expect(composer.getByRole('button', { name: '模型', exact: true })).toBeEnabled()
+    }
+    // 新节点默认使用有连接的模型；没有连接的厂商仍然提示缺少连接。
+    await expect(composer.getByRole('button', { name: '模型', exact: true })).toContainText('Seedream')
+    await expect(missing).toHaveCount(0)
+    await choose('image/google/imagen-4.0-generate-001')
+    await expect(missing).toBeVisible()
+    await choose('image/volcengine/doubao-seedream-5-5-261028')
+    await expect(missing).toHaveCount(0)
+    await shot('canvas')
+  }, { imageConnection: false })
+})
