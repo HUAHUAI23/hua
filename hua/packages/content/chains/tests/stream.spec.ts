@@ -17,7 +17,7 @@ async function* answer(text: string): AsyncGenerator<StreamChunk> {
   yield { type: 'finish', reason: { kind: 'stop' } }
 }
 
-async function host(custom?: chains.ChainExecutor) {
+async function host(custom?: chains.ChainExecutor, step?: chains.ChainIntents['screenplay']['step']) {
   const { database, open, execution, services, model } = fixture()
   const { session, ctx } = await open()
   const done = Promise.withResolvers<undefined>()
@@ -30,7 +30,13 @@ async function host(custom?: chains.ChainExecutor) {
   ctx.provide('jobs', { start })
   ctx.provide('huaDb', database)
   await ctx.plugin(chains)
-  const request: chains.ChainRequest = { ...base, chain: 'screenplay', intent: { instruction: '开场', target } }
+  const source = services.documents.create(base.scope, { kind: 'text', title: '原文', content: '井底的回声', author: 'person' })
+  const request: chains.ChainRequest = {
+    ...base, chain: 'screenplay', intent: {
+      instruction: '开场', target,
+      ...(step && { step, authorRequest: '只用一句话', source: { documentId: source.id, version: 1 } }),
+    },
+  }
   const limits = { maxRepairs: 1, maxInputTokens: 1000, maxTokens: 100 }
   const rates = { currency: 'CNY', input: 2, output: 10, cacheRead: 1, cacheWrite: 4 }
   const price = vi.fn<chains.ChainPricing['price']>(() => rates)
@@ -240,4 +246,56 @@ it('失败流报告的用量也累计，不能把截断正文交给执行器', a
     status: 'failed', errorCode: 'HUA_CHAIN_OUTPUT_INVALID', usage: { amount: 0.000352, metrics: { calls: 2, unknownCalls: 0 } },
   })
   expect(jobs.outcome(id)).not.toHaveProperty('candidate')
+})
+
+it('路由只读本轮材料，写作按白名单加载模块，修复沿用选择并逐次记录实际发送内容', async () => {
+  const fixed = { key: 'M1', name: '节奏', version: 3, body: '固定指导' }
+  const { run, jobs, done, session, stream, preview, quote, recordUsage } = await host(undefined, {
+    title: '设计', episode: null, result: '方案', stageInstruction: '阶段目标', modules: [fixed],
+    mayActivate: [
+      { ...fixed, key: 'M2', body: '声音指导', activateWhen: ['有声音'] },
+      { ...fixed, key: 'M3', body: '未选正文', activateWhen: ['有雪'] },
+      { ...fixed, key: 'M4', body: '漏判正文', activateWhen: ['有风'] },
+    ],
+  })
+  expect(quote.estimate.metrics).toMatchObject({ calls: 3, units: 1 })
+  stream.mockImplementationOnce(() => answer(JSON.stringify({ decisions: [
+    { key: 'M2', activate: true }, { key: 'M3', activate: false }, { key: 'UNKNOWN', activate: true },
+  ] }))).mockImplementationOnce(() => answer('缺标题'))
+  const { id } = run()
+  await done
+  expect(jobs.outcome(id)).toMatchObject({ status: 'succeeded', usage: { metrics: { calls: 3 } } })
+  expect(recordUsage).toHaveBeenCalledTimes(3)
+  expect(preview).toHaveBeenCalledTimes(4)
+  const logged = await chains.readChainInputSnapshots(session)
+  expect(logged).toHaveLength(3)
+  for (const [i, snapshot] of logged.entries()) {
+    const { signal: _signal, ...sent } = stream.mock.calls[i]![0]
+    expect(sent).toEqual(snapshot.request)
+    expect(snapshot.prompt.modules).toEqual([])
+    const text = JSON.stringify(sent)
+    expect(text).toContain('井底的回声')
+    expect(text).toContain('只用一句话')
+    expect(text).toContain('阶段目标')
+    expect(text).not.toMatch(/未选正文|漏判正文|UNKNOWN|写入目标/)
+    if (i === 0) {
+      expect(text).toContain('有声音')
+      expect(text).not.toMatch(/固定指导|声音指导/)
+    } else {
+      expect(text).toContain('固定指导')
+      expect(text).toContain('声音指导')
+      expect(text).not.toContain('有声音')
+    }
+  }
+})
+
+it('按需判断返回无效内容时停止，不派发正文', async () => {
+  const { run, jobs, done, stream } = await host(undefined, {
+    title: '设计', episode: 2, result: '方案', modules: [],
+    mayActivate: [{ key: 'M2', name: '结构', version: 1, body: '正文', activateWhen: ['倒叙'] }],
+  })
+  const { id } = run()
+  await done
+  expect(jobs.outcome(id)).toMatchObject({ status: 'failed', errorCode: 'HUA_CHAIN_OUTPUT_INVALID' })
+  expect(stream).toHaveBeenCalledTimes(1)
 })

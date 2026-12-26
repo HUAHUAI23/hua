@@ -1,5 +1,6 @@
 /** Host 单链 job。SQLite 持有进度和终态，Session job 只负责执行与通知。 */
 import { isDeepStrictEqual } from 'node:util'
+import { writingProtocols } from './writing/screenplay/modules.ts'
 import { checkChainApproval, verifyChainQuote } from './quote.ts'
 import { ChainModelStream, type ChainModelBinding } from './stream.ts'
 import type { Context } from '@deepseek-ai/cordis'
@@ -159,7 +160,7 @@ export class ChainJobs {
       }
       if (session.id !== sessionId || (owner && owner.session !== session)) throw new ChainError('HUA_CHAIN_FORBIDDEN')
       if (session.id !== quote.units[0].request.sessionId || currency !== (quote.price?.currency ?? 'unknown')
-        || !isDeepStrictEqual(input, quote.input) || !isDeepStrictEqual(module.protocols, quote.units[0].prompt.protocols)) {
+        || !isDeepStrictEqual(input, quote.input) || !isDeepStrictEqual(writingProtocols(request, module.protocols), quote.units[0].prompt.protocols)) {
         throw new ChainError('HUA_CHAIN_APPROVAL_REQUIRED')
       }
     }
