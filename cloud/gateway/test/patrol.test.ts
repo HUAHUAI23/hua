@@ -88,6 +88,40 @@ postgres('renews calls with a live lease or a pending poll, which then settle on
   expect(closed).toMatchObject({ outcome: 'closed', receipt: { status: 'settled', C: 13n } })
 }))
 
+postgres('renews reconciling media across hold expiry while its provider poll is scheduled or due', () =>
+  withCalls(async ({ db, account, accept, send, hold, row, ledger, check, settlements }) => {
+    const owner = await account('100')
+    const task = await accept(images(owner, uuidv7(), 2))
+    await send(task, 'reconciling')
+    await db.execute(sql`UPDATE gateway.gateway_tasks SET provider_task_id = 'p-1', lease_until = NULL,
+      next_check_at = now() + interval '5 minutes'`)
+    await db.execute(sql`UPDATE billing.billing_holds SET expires_at = now() - interval '1 second'`)
+    expect(await settlements.resolveUnverified(task, { action: 'expire', accountId: owner })).toBe(false)
+    const patrol = new HoldPatrol(db, { check, ledger, renewMs: ttl, alertAfterMs: 0, alert: async () => {} })
+    expect(await patrol.advance()).toBe(1)
+    expect(await row(task)).toMatchObject({ status: 'reconciling', provider_task_id: 'p-1' })
+    expect(await hold(task)).toMatchObject({ status: 'held', review_reason: null })
+    expect(await patrol.advance()).toBe(0)
+    await db.execute(sql`UPDATE gateway.gateway_tasks SET next_check_at = now() - interval '1 second'`)
+    expect(await createCallCheck(db)(owner, task)).toBe('running')
+    expect(await settlements.resolveUnverified(task, {
+      action: 'release', holdId: String((await row(task)).hold_id), actorId: uuidv7(),
+    })).toBe(false)
+  }))
+
+postgres('releases idle reconciling media at the 24 hour limit even with a pending provider poll', () =>
+  withCalls(async ({ db, account, accept, send, row, hold, advance }) => {
+    const task = await accept(images(await account('100'), uuidv7(), 2))
+    await send(task, 'reconciling')
+    await db.execute(sql`UPDATE gateway.gateway_tasks SET provider_task_id = 'p-1', lease_until = NULL,
+      next_check_at = now() + interval '5 minutes'`)
+    await db.execute(sql`UPDATE billing.billing_holds SET created_at = now() - interval '24 hours', expires_at = now()`)
+    expect(await advance()).toBe(1)
+    expect(await row(task)).toMatchObject({ status: 'failed', error_code: 'HUA_GW_OUTCOME_UNKNOWN' })
+    expect(await hold(task)).toMatchObject({ status: 'released', outcome: { reason: 'expired_unverified' } })
+    expect(await advance()).toBe(0)
+  }))
+
 postgres('leaves unknown calls alone before the actual ledger deadline', () => withCalls(async fixture => {
   const { db, account, accept, send, abandon, row, hold, advance } = fixture
   const owner = await account('100')

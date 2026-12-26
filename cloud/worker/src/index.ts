@@ -13,7 +13,7 @@ import { loadListen, serve } from '../../api/src/serve.ts'
 import { auditGateway } from '../../gateway/src/billing/audit.ts'
 import { createCallCheck } from '../../gateway/src/billing/check.ts'
 import { runReview } from '../../gateway/src/billing/review.ts'
-import { GatewaySettlements } from '../../gateway/src/billing/settle.ts'
+import { GatewaySettlements, MAX_HOLD_MS } from '../../gateway/src/billing/settle.ts'
 import { GatewayCleanup } from '../../gateway/src/cleanup.ts'
 import { loadTemporaryBucket, S3TemporaryStorage } from '../../gateway/src/media/storage.ts'
 import { createGatewayAdvanceClient, loadMediaWorkerConfig, MediaTaskSchedule } from './media-tasks.ts'
@@ -21,8 +21,6 @@ import { createGatewayAdvanceClient, loadMediaWorkerConfig, MediaTaskSchedule } 
 const IDLE_MS = 1000
 /** About eight minutes of failures with the backoff in `PaymentChecks` and `GrowthSchedule`. */
 const MAX_ATTEMPTS = 6
-/** Longest life of a hold. The gateway's ledger must use the same value. */
-const MAX_HOLD_MS = 24 * 60 * 60_000
 const HOLD_RENEW_MS = 60_000
 const HOLD_ALERT_AFTER_MS = 5 * 60_000
 /** A pass can wait for several slow provider calls, but not this long. */

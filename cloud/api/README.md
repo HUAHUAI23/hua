@@ -229,7 +229,8 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 |---|---|
 | 从未取得发送权的 `held` | 网关标为 `failed`（媒体任务已请求取消的标为 `cancelled`）并释放全部冻结 |
 | 在途，且租约有效或下次检查未到点 | 续期 60 秒 |
-| `reconciling`、租约和检查都已过期、查无记录 | 保持冻结，`review_reason` 记 `unverified` |
+| `reconciling` 媒体任务有厂商任务 ID 且已安排复查（含到点待认领） | 续期 60 秒，保留原轮询计划。冻结满 24 小时仍无凭证且无有效租约时释放 |
+| 其余 `reconciling`、租约和检查都已过期、查无记录 | 保持冻结，`review_reason` 记 `unverified` |
 | 查询失败 | 保持冻结，记 `check_failed` |
 | 仍在运行，但已达冻结最长时限（24 小时） | 保持冻结，记 `over_deadline` |
 

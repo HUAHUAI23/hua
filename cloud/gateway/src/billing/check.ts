@@ -6,7 +6,12 @@ import { table } from '../db/leases.ts'
 import type { RecordStatus } from './reserve.ts'
 import type { GatewaySettlements } from './settle.ts'
 
-type Row = { status: RecordStatus; unsent: boolean; active: boolean; cancelled: boolean }
+type Row = { status: RecordStatus; unsent: boolean; active: boolean; cancelled: boolean; pending: boolean }
+
+/** A due poll remains recoverable while it waits for a worker to claim it. */
+export function pendingProviderCheck(kind: CallRef['kind']) {
+  return kind === 'media' ? sql`c.provider_task_id IS NOT NULL AND c.next_check_at IS NOT NULL` : sql`false`
+}
 
 /**
  * A call that no sender ever claimed cannot have been charged, so it ends here and frees its hold.
@@ -20,8 +25,9 @@ export function createCallCheck(db: CloudDatabase, settlements?: Pick<GatewaySet
     const cancelled = ref.kind === 'media' ? sql`cancel_requested_at IS NOT NULL` : sql`false`
     const [row] = await db.execute<Row>(sql`
       SELECT status, status = 'held' AND lease_version = 0 AS unsent, ${cancelled} AS cancelled,
+        ${pendingProviderCheck(ref.kind)} AS pending,
         coalesce(lease_until > clock_timestamp() OR next_check_at > clock_timestamp(), false) AS active
-      FROM ${table(ref.kind)} WHERE id = ${ref.id} AND account_id = ${accountId}`)
+      FROM ${table(ref.kind)} c WHERE id = ${ref.id} AND account_id = ${accountId}`)
     return row
   }
   return async (accountId, ref) => {
@@ -46,7 +52,7 @@ export function createCallCheck(db: CloudDatabase, settlements?: Pick<GatewaySet
       case 'streaming':
       case 'running':
       case 'transferring': return row.active ? 'running' : 'unverified'
-      case 'reconciling': return 'unverified'
+      case 'reconciling': return row.pending ? 'running' : 'unverified'
       default: return row.status satisfies never
     }
   }

@@ -7,7 +7,11 @@ import type { CallRef, GatewayCloudApi, Hold, Release, ReleaseReason, Settlement
 import type { ErrorCode } from '../contracts/http.ts'
 import { beginReconciliation, finishUnsent, finishWork, table, terminal, type Completion, type WorkLease } from '../db/leases.ts'
 import type { ChatUsage } from '../llm/usage.ts'
+import { pendingProviderCheck } from './check.ts'
 import type { GatewayTransaction, RecordStatus } from './reserve.ts'
+
+/* Shared by the worker and gateway ledgers and the conditional expiry update. */
+export const MAX_HOLD_MS = 24 * 60 * 60_000
 
 /** Bound inputs stay readable this long after their task ends (CLD-GW §4). */
 const INPUT_RETENTION = '24 hours'
@@ -142,6 +146,8 @@ export class GatewaySettlements {
         FROM billing.billing_holds h
         WHERE c.id = ${ref.id} AND ${eligible} AND ${unknown}
           AND (c.lease_until IS NULL OR c.lease_until <= clock_timestamp())
+          AND (NOT (${pendingProviderCheck(ref.kind)})
+            OR h.created_at + ${MAX_HOLD_MS} * interval '1 millisecond' <= clock_timestamp())
           AND h.id = c.hold_id AND h.account_id = c.account_id AND h.call_kind = ${ref.kind} AND h.call_id = c.id
           AND h.status = 'held'
           AND NOT EXISTS (SELECT FROM billing.billing_transactions t WHERE t.account_id = c.account_id
