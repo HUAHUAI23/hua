@@ -6,9 +6,10 @@ import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { createFakeDocuments } from '@hua/documents'
+import type { CanvasNode } from '@hua/contracts'
 import type { CanvasService } from '@hua/canvas'
 import * as kit from '@hua/agent-kit'
-import { newCanvasId, newMediaObjectId, newNodeId, newProjectId } from '@hua/ids'
+import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId, newProjectId, newSlotItemId } from '@hua/ids'
 import { MediaError, type MediaObject, type MediaStoreHost } from '@hua/media-store'
 import { AssetError, createFakeStoryAssets, StoryAssetsController, type AssetScope } from '@hua/story-assets'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -95,6 +96,46 @@ describe('story asset tools', () => {
     expect(await invoke('remove_asset_image', { ref: first.refKey })).toMatchObject({ isError: false })
     expect(storyAssets.get(asset!.id).images.map(image => image.id)).toEqual([next.id])
     expect(await invoke('remove_asset_image', { ref })).toMatchObject({ isError: true })
+  })
+
+  it('invalidates deletion when a node consumes the selected output or character voice', async () => {
+    const { scope, canvas, invoke, storyAssets } = await setup()
+    const voiceMediaId = newMediaObjectId()
+    const asset = storyAssets.upsert(scope, { name: '林花', type: 'character', voiceMediaId }, { author: 'person' })
+    const image = storyAssets.addImage(asset.defaultVariantId, newMediaObjectId())
+    const taskId = newGenTaskId()
+    const source = newNodeId()
+    const consumer = newNodeId()
+    const audio = newNodeId()
+    const versions = [
+      { taskId, mediaIds: [newMediaObjectId(), image.mediaId] },
+      { taskId: newGenTaskId(), mediaIds: [newMediaObjectId()] },
+    ]
+    const preview = async (confirmation?: string) => {
+      const result = await invoke('delete_asset', { ref: asset.refKey, ...(confirmation && { confirmation }) })
+      expect(result.value).toMatchObject({ deleted: false })
+      return result.value as { confirmation: string; references: string[] }
+    }
+    const base = { createdBy: 'person', frame: { position: { x: 0, y: 0 } } } as const
+    const data = { prompt: '', params: {}, mediaView: { versions: [] } }
+    const slot = () => ({ id: newSlotItemId(), order: 0, required: true })
+    const nodes: CanvasNode[] = [
+      { ...base, id: source, data: { ...data, nodeType: 'image_generation', title: '原图', mediaSlots: {}, mediaView: { versions } } },
+      { ...base, id: consumer, data: { ...data, nodeType: 'image_generation', title: '下游',
+        mediaSlots: { inputImages: [{ ...slot(), source: { type: 'node_output', nodeId: source } }] } } },
+    ]
+    canvas.read.mockReturnValue({ id: scope.id, nodes, edges: [], seq: 1 })
+    const initial = await preview()
+    expect(initial.references).toEqual([expect.stringContaining(source)])
+    nodes[0] = { ...base, id: source, data: { ...data, nodeType: 'image_generation', title: '原图',
+      mediaSlots: {}, mediaView: { versions, selected: { taskId, index: 1 } } } }
+    const selected = await preview(initial.confirmation)
+    expect(selected.references).toEqual([expect.stringContaining(source), expect.stringContaining(consumer)])
+    nodes.push({ ...base, id: audio, data: { ...data, nodeType: 'video_generation', title: '对白',
+      mediaSlots: { referenceAudios: [{ ...slot(), source: { type: 'media_object', mediaObjectId: voiceMediaId } }] } } })
+    const voiced = await preview(selected.confirmation)
+    expect(voiced.references).toContainEqual(expect.stringContaining(audio))
+    expect(storyAssets.list(scope)).toHaveLength(1)
   })
 
   it('previews project shots and nodes again if references change before deletion', async () => {

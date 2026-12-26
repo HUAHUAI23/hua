@@ -10,7 +10,7 @@ Host 工具通过 `@hua/agent-kit` 注册 `asset_list`、`asset_read`、`create_
 
 挂图前工具通过 `ctx.mediaStore.get` 检查媒体可用性和图片类型。媒体缺失、不可用或类型不符时返回 `HUA_ASSET_MEDIA_INVALID`，保留原有绑定和主图。请重新选择或导入图片。
 
-`adopt_asset_image` 和 `remove_asset_image` 接受图片引用，分别选为主图和解除绑定。`delete_asset` 先列出当前作用域中的分镜和节点，用户确认后带回 confirmation。资产内容或引用列表变化会重新预览。
+`adopt_asset_image` 和 `remove_asset_image` 接受图片引用，分别选为主图和解除绑定。`delete_asset` 先列出当前作用域中的分镜和节点，用户确认后带回 confirmation。预览检查角色声音、图片、上传媒体和下游节点实际使用的上游输出。资产内容或引用列表变化会重新预览。
 
 未绑定画布、引用过期或服务错误时，按工具给出的错误码刷新信息或请用户打开正确的画布，不要猜测引用或重复未知结果的写操作。
 

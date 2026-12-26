@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { parseStoryboardDocument } from '@hua/chains'
 import type {} from '@hua/documents'
+import { effectiveOutput } from '@hua/flows'
 import type { AssetDetail } from '@hua/story-assets'
 import { assetNames } from '@hua/story-assets/types'
 
@@ -12,6 +13,7 @@ export function deletionPreview(ctx: Context, asset: AssetDetail) {
   const names = assetNames(ctx.storyAssets.list(scope))
   const keys = new Set([asset.refKey, ...asset.variants.map(v => v.refKey), ...asset.images.map(i => i.refKey)])
   const media = new Set(asset.images.map(image => image.mediaId))
+  if (asset.voiceMediaId) media.add(asset.voiceMediaId)
   function mentions(text: string) {
     const encoded = names.encode(text).text
     return [...encoded.matchAll(/(?<!@)@([\w-]+)/g)].some(match => keys.has(match[0].slice(1)))
@@ -29,14 +31,19 @@ export function deletionPreview(ctx: Context, asset: AssetDetail) {
   }
   const canvases = scope.kind === 'canvas' ? [ctx.canvas.get(scope.id)] : ctx.canvas.list({ projectId: scope.id })
   for (const canvas of canvases) {
-    for (const { id, data } of ctx.canvas.read(canvas.id).nodes) {
+    const { nodes } = ctx.canvas.read(canvas.id)
+    const sources = new Set(nodes.filter(({ data }) => {
+      if (data.nodeType === 'local_upload') return data.media && media.has(data.media.mediaObjectId)
+      return 'mediaView' in data && effectiveOutput(data.mediaView)?.some(item => media.has(item))
+    }).map(node => node.id))
+    for (const { id, data } of nodes) {
       const used = ('prompt' in data && (mentions(data.prompt)
         || Object.values(data.mediaSlots).some(items => items.some(({ source }) =>
-          source.type === 'media_object' && media.has(source.mediaObjectId)))
+          source.type === 'media_object' ? media.has(source.mediaObjectId) : sources.has(source.nodeId)))
         || data.mediaView.versions.some(version => version.mediaIds.some(item => media.has(item)))))
         || (data.nodeType === 'text' && mentions(data.text))
         || (data.nodeType === 'document_ref' && linkedDocs.has(data.documentId))
-        || (data.nodeType === 'local_upload' && data.media && media.has(data.media.mediaObjectId))
+        || sources.has(id)
       if (used) references.push(`画布《${canvas.title}》节点「${data.title}」(${id})`)
     }
   }
