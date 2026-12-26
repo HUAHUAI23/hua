@@ -218,6 +218,15 @@ class Dispatch(unittest.TestCase):
             cycle()
         self.assertEqual([(c.args[0]["number"], c.args[0]["slot"]) for c in self.start.call_args_list], [(7, "E2")])
 
+    def test_urgent_review_goes_before_lower_issue_number(self):
+        (self.root / "pools.conf").write_text("codex 0\naiproxy 1\n")
+        self.queue_reviews(2)
+        issues = [dict(number=1, labels=[dict(name="in-review")], body="", milestone=dict(title="M2")),
+                  dict(number=2, labels=[dict(name="in-review")], body="", milestone=dict(title="M0"))]
+        self.issues.side_effect = lambda *args: [issue.copy() for issue in issues]
+        cycle()
+        self.assertEqual([c.args[0]["number"] for c in self.start.call_args_list], [2])
+
     def test_codex_reserve_stops_new_sessions_at_weekly_floor(self):
         (self.root / "pools.conf").write_text("codex 1\n")
         (self.root / "models.conf").write_text("reserve codex 0 35\n")
