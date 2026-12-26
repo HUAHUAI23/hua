@@ -5,7 +5,9 @@ import {
   chainDefinitions, ChainError, ChainRegistry, createFakeChains, type ChainCompletion, type ChainRequest,
 } from '@hua/chains'
 import { createFakeDocuments, DocumentError, type DocumentScope } from '@hua/documents'
-import { newCanvasId, uuidv7, type ProjectId } from '@hua/ids'
+import { findSection } from '@hua/canvas'
+import type { CanvasNode } from '@hua/contracts'
+import { newCanvasId, newNodeId, uuidv7, type ProjectId } from '@hua/ids'
 import {
   PlaybookError, type FakePlaybooksOptions, type MethodDefinition, type PlaybookChanged, type PlaybookCheckpointEvent,
   type PlaybookRunEvent, type Playbooks, type RequestId, type ScriptView, type StageId, type Step, type StepId,
@@ -304,9 +306,36 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     const single = service.update(edit(two), { kind: 'deleteEpisode', episode: 1, confirmed: true })
     expect(single.episodes).toEqual([{ episode: 1, title: '重逢' }])
     expect(single.checkpoints.at(-1)).toMatchObject(second)
-    expect(single.changes.length).toBeGreaterThan(0)
-    service.update(edit(single), { kind: 'addEpisode', title: '新集' })
+    expect(single.changes).toMatchObject([{ position: null, deletedEpisode: true, currentVersion: null }])
+    expect(single.checkpoints.at(-1)?.inputs.at(-1)).toMatchObject({ position: null, deletedEpisode: true })
+    expect(single.actions).toEqual(['estimate'])
+    expect(() => service.handoff(work.id, 1)).toThrow(error('HUA_PLY_STALE_INPUT'))
+    const rewrite = edit(single)
+    const candidate = await ready(rewrite)
+    const adopted = service.decide(rewrite, candidate.id, 'adopt')
+    expect(service.handoff(work.id, 1)).toEqual({ ...second, version: second.version + 1 })
+    expect(adopted.changes).toEqual([])
+    service.update(edit(adopted), { kind: 'addEpisode', title: '新集' })
     expect(service.read(work.id, next).checkpoints).toEqual([])
+  })
+
+  it('删除首集并新增分集后，原第二集仍定位到自己的画布分区', () => {
+    const { service, work } = setup()
+    const nodes = work.episodeKeys.map((episode): CanvasNode => ({
+      id: newNodeId(), createdBy: 'plan', frame: { position: { x: 0, y: 0 } },
+      data: { nodeType: 'node_group', title: String(episode), config: {
+        section: { kind: 'episode_assets', episodeId: { scriptId: work.id, episode } },
+      } },
+    }))
+    const single = service.update(edit(work), { kind: 'deleteEpisode', episode: 1, confirmed: false })
+    service.update(edit(single), { kind: 'addEpisode', title: '新集' })
+    const view = service.read(work.id)
+    const section = (number: number) => findSection(nodes, {
+      kind: 'episode_assets', episodeId: { scriptId: work.id, episode: view.episodeKeys[number - 1]! },
+    })
+    expect(nodes).toHaveLength(2)
+    expect(section(1)).toEqual([nodes[1]])
+    expect(section(2)).toEqual([])
   })
 
   it('拒绝不推进，重写被拒后仍能交接原稿', async () => {

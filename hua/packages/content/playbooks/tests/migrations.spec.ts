@@ -77,7 +77,9 @@ it('reopens the migrated database with the accepted version, local receipt and o
   const reopened = HuaDatabase.open({ ...Config({}), path, backupDirectory: join(dirname(path), 'backups') })
   onTestFinished(() => { reopened.close() })
   reopened.registerMigrations('playbooks', playbooks.PLAYBOOK_MIGRATIONS)
-  reopened.transaction(db => { playbooks.PLAYBOOK_MIGRATIONS.at(-1)!.up(db) })
+  reopened.transaction(db => {
+    for (const migration of playbooks.PLAYBOOK_MIGRATIONS.slice(3)) migration.up(db)
+  })
   reopened.read(db => {
     expect(db.all("SELECT version FROM hua_migrations WHERE module = 'playbooks'")).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }])
     const common = { deleted_at: null, origin_device_id: reopened.deviceId }

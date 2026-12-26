@@ -58,10 +58,16 @@ describe('持久化方法与作品目录', () => {
         episodes_json: JSON.stringify([{ episode: 1, title: '第一集' }]),
       })
     })
+    const stored = () => database.read(db => db.get('SELECT fingerprint, definition_json FROM script_methods WHERE id=?', [method.id]))
+    const before = stored()
     unregister()
     database.registerMigrations('playbooks', playbooks.PLAYBOOK_MIGRATIONS)()
     database.registerMigrations('playbooks', playbooks.PLAYBOOK_MIGRATIONS)
-    expect(service.read(id)).toMatchObject({ title: '旧作', excerpt: '序章', archived: false, episodeCount: null })
+    expect(stored()).toEqual(before)
+    expect(service.read(id)).toMatchObject({
+      title: '旧作', excerpt: '序章', archived: false, episodeCount: null,
+      method, focus: { ...method.delivery, episode: null }, actions: ['estimate'],
+    })
     service.update({ scriptId: id, expectedRevision: 1 }, { kind: 'archive' })
     const read = vi.spyOn(ctx.documents, 'read')
     expect(service.list(scope).items).toMatchObject([{ id, archived: true, excerpt: '序章' }])
@@ -311,20 +317,4 @@ it('方法 2 保存阶段、模块与确认方式，拒绝缺失、重复和跨�
   ]) {
     expect(() => service.publish(scope, { ...updated, ...patch })).toThrow(expect.objectContaining({ code: 'HUA_PLY_INVALID_METHOD' }))
   }
-})
-
-it('从迁移 3 升级后沿用旧方法快照与作品位置，重复登记不改旧指纹', () => {
-  const { database, ctx, scope, service, definition, unregister } = setup(true)
-  const method = service.publish(scope, definition)
-  const source = ctx.documents.create(scope, { kind: 'text', title: '原文', content: '星夜', author: 'person' })
-  const work = service.create(scope, {
-    methodId: method.id, title: '夜', source: { documentId: source.id, version: 1 }, episodes: [{ episode: 1, title: '初遇' }],
-  })
-  const stored = () => database.read(db => db.get('SELECT fingerprint, definition_json FROM script_methods WHERE id=?', [method.id]))
-  const before = stored()
-  unregister()
-  database.registerMigrations('playbooks', playbooks.PLAYBOOK_MIGRATIONS)()
-  database.registerMigrations('playbooks', playbooks.PLAYBOOK_MIGRATIONS)
-  expect(stored()).toEqual(before)
-  expect(service.read(work.id)).toMatchObject({ method, focus: work.focus, actions: ['estimate'] })
 })

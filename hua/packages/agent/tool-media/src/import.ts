@@ -118,7 +118,7 @@ function parseSection(raw: RawSectionInput | undefined): CanvasSection | undefin
   if (!parsed.success) {
     throw new CanvasMediaToolError(
       'HUA_MEDIA_INVALID_ARGS',
-      '请传入有效的分集分区（kind、playbook_handoff 返回的 scriptId 及从 1 开始的集号）。',
+      '请传入有效的分集分区（kind、playbook_handoff 返回的 episodeId.scriptId 与 episodeId.episode）。',
     )
   }
   return parsed.data
@@ -220,7 +220,7 @@ export function createCanvasImportMediaTool(
         properties: {
           kind: { type: 'string', required: true, enum: ['episode_assets', 'episode_shots'], description: '资产分区或分镜分区。' },
           scriptId: { type: 'string', required: true, description: 'playbook_handoff 返回的剧本 ID。' },
-          episode: { type: 'integer', required: true, description: '从 1 开始的集号。' },
+          episode: { type: 'integer', required: true, description: '原样传入 playbook_handoff 返回的 episodeId.episode（永久集键）。' },
         },
       },
     },

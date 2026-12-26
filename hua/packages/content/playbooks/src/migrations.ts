@@ -136,15 +136,15 @@ export const PLAYBOOK_MIGRATIONS: readonly ModuleMigration[] = [{
 }, {
   version: 5,
   up(db) {
-    db.exec(`
-      ALTER TABLE scripts ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1));
-      ALTER TABLE scripts ADD COLUMN excerpt TEXT NOT NULL DEFAULT '';
-      ALTER TABLE scripts ADD COLUMN episode_keys TEXT;
-      ALTER TABLE scripts ADD COLUMN create_request TEXT;
-      ALTER TABLE scripts ADD COLUMN create_hash TEXT;
-      CREATE UNIQUE INDEX scripts_create_request ON scripts(scope_kind, scope_id, create_request)
-        WHERE create_request IS NOT NULL;
-    `)
+    const columns = new Set(db.all('PRAGMA table_info(scripts)').map(column => column.name))
+    if (!columns.has('archived')) db.exec('ALTER TABLE scripts ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1))')
+    if (!columns.has('episode_keys')) db.exec('ALTER TABLE scripts ADD COLUMN episode_keys TEXT')
+    if (!columns.has('create_request')) db.exec('ALTER TABLE scripts ADD COLUMN create_request TEXT')
+    if (!columns.has('create_hash')) db.exec('ALTER TABLE scripts ADD COLUMN create_hash TEXT')
+    db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS scripts_create_request ON scripts(scope_kind, scope_id, create_request)
+      WHERE create_request IS NOT NULL`)
+    if (columns.has('excerpt')) return
+    db.exec("ALTER TABLE scripts ADD COLUMN excerpt TEXT NOT NULL DEFAULT ''")
     if (!db.get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='document_versions'")) return
     // 逐件读取，避免升级时同时把整个资料库的原文载入内存。
     for (const { id } of db.all('SELECT id FROM scripts WHERE deleted_at IS NULL')) {

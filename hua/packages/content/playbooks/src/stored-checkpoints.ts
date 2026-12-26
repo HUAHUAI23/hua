@@ -6,7 +6,7 @@ import { UUID_V7_PATTERN } from '@hua/ids'
 import { z } from 'zod'
 import { PlaybookError } from './errors.ts'
 import type { ScriptState } from './script.ts'
-import type { Checkpoint, CheckpointId, Material, RunId, StageId, StepId } from './types.ts'
+import type { Checkpoint, CheckpointId, RunId, StageId, StepId } from './types.ts'
 
 const checkpointId = z.string().regex(UUID_V7_PATTERN).transform(id => brandString<CheckpointId>(id))
 const stageId = z.string().transform(id => brandString<StageId>(id))
@@ -74,14 +74,16 @@ function restore(work: ScriptState, rows: readonly Stored[]): void {
       || (parent && (parent.documentId !== row.document_id || parent.seq >= row.seq))) {
       throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
     }
-    const refs = materials.map((input): Material => {
+    const refs = materials.map((input): Checkpoint['inputs'][number] => {
       if (input.position === null) return input
       const { sourceSeq, ...material } = input
       const seq = sequences.get(input.checkpointId)
       if (seq !== undefined && seq !== sourceSeq) throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
       if (input.position.episode === null) return material
       const episode = work.episodeKeys.indexOf(input.position.episode) + 1
-      return episode ? { ...material, position: { ...input.position, episode } } : material
+      if (episode) return { ...material, position: { ...input.position, episode } }
+      if (seq !== undefined || input.position.episode > work.lastEpisodeKey) throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
+      return { ...material, position: null, deletedEpisode: true }
     })
     const run = row.run_id ? { runId: brandString<RunId>(row.run_id) } : {}
     slot.history.push({

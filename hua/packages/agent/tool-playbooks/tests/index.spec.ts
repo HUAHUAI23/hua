@@ -76,6 +76,24 @@ it('只对运行计费，拒批、超预算、调价和伪造许可均不派发'
   expect(execute).not.toHaveBeenCalled()
 })
 
+it('删除前一集后，交接回执区分显示集号与画布分区的永久集键', async () => {
+  const { ctx, service, invoke, create } = await host()
+  const { scriptId, step } = await create()
+  vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  await invoke('run', { ...step, position: { ...step.position, episode: 2 }, requestId: 'write-second' })
+  const runId = service.read(scriptId).activeRun!.id
+  await vi.waitFor(async () => {
+    expect(await invoke('check_task', { taskId: runId })).toMatchObject({ meta: { status: 'awaiting_checkpoint' } })
+  })
+  await invoke('decide', { scriptId, expectedRevision: 1, runId, action: 'adopt' })
+  const episodeId = { scriptId, episode: 2 }
+  expect(await invoke('handoff', episodeId)).toMatchObject({ value: { episodeId, status: 'handoff' } })
+  await invoke('episode_delete', { scriptId, expectedRevision: 2, episode: 1 })
+  expect(await invoke('handoff', { scriptId, episode: 1 })).toMatchObject({
+    value: { episodeId, status: 'handoff', position: { episode: 1 } },
+  })
+})
+
 it('采纳与手改分别确认，重读和交接不能把历史摘要替换成新稿', async () => {
   const { ctx, service, invoke, create, documents, doc, execute, canvasId } = await host()
   const { scriptId, step } = await create()

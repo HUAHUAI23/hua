@@ -506,7 +506,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     expect(playbooks.read(work.id).checkpoints).toHaveLength(0)
   })
 
-  it('locates the earliest stale episode, compares unconfirmed edits and explicitly adopts a restored DOC revision', async () => {
+  async function adoptedEpisodes() {
     const scope = { kind: 'canvas', id: newCanvasId() } as const
     const bench = createFakeWorkbench([{ id: scope.id, title: 'Canvas' }])
     const { documents, playbooks, actions } = bench
@@ -524,6 +524,26 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       await vi.waitFor(() => { expect(playbooks.reconcile(run.id).state).toBe('awaiting_checkpoint') })
       playbooks.decide(step, run.id, 'adopt')
     }
+    return { playbooks, work, first, second, documents, actions, bench, scope }
+  }
+
+  it('shows a deleted input without a navigation target and allows a new estimate', async () => {
+    const { playbooks, work, actions } = await adoptedEpisodes()
+    playbooks.update({ scriptId: work.id, expectedRevision: playbooks.read(work.id).revision }, {
+      kind: 'deleteEpisode', episode: 1, confirmed: true,
+    })
+    render(<PlaybooksWorkspace actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
+    fireEvent.click(await screen.findByRole('button', { name: /Continue writing: Rain/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /Basis & review/ }))
+    const deleted = await screen.findAllByRole<HTMLButtonElement>('button', { name: /Deleted episode/ })
+    expect(deleted).toHaveLength(2)
+    expect(deleted.every(button => button.disabled)).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: en.writingEstimate }))
+    expect(await screen.findByRole('button', { name: en.writingApprove })).toBeTruthy()
+  })
+
+  it('locates the earliest stale episode, compares unconfirmed edits and explicitly adopts a restored DOC revision', async () => {
+    const { playbooks, work, first, second, documents, actions, bench, scope } = await adoptedEpisodes()
     const id = playbooks.read(work.id, first).checkpoints[0]!.documentId
     documents.save(id, 'First edit', { expectedVersion: 1, author: 'person' })
     documents.save(playbooks.read(work.id, second).checkpoints[0]!.documentId, 'Second edit', { expectedVersion: 1, author: 'person' })
@@ -1191,7 +1211,7 @@ describe('分集画布阶段', () => {
     expect((await screen.findByRole('alert')).textContent).toBe(zh.stageOpenFailed)
     fireEvent.click(screen.getByRole('button', { name: '本集资产' }))
     await waitFor(() => { expect(screen.queryByRole('alert')).toBeNull() })
-    const target = { canvasId, scope, scriptId: script.id, scriptTitle: '雾港密信', position: { stageId, stepId, episode: 2 } }
+    const target = { canvasId, scope, scriptId: script.id, episodeKey: 2, scriptTitle: '雾港密信', position: { stageId, stepId, episode: 2 } }
     expect(bench.openEpisodeStage.mock.calls).toEqual([
       [{ ...target, kind: 'episode_shots' }], [{ ...target, kind: 'episode_assets' }],
     ])
@@ -1218,7 +1238,10 @@ describe('ui-playbooks Cordis client plugin registration', () => {
       title: 'Plugin Seeded Script',
       methodId: method.id,
       source: { documentId: source.id, version: source.currentVersion },
-      episodes: [{ episode: 1, title: 'Episode 1' }],
+      episodes: [{ episode: 1, title: 'Episode 1' }, { episode: 2, title: 'Episode 2' }],
+    })
+    bench.playbooks.update({ scriptId: script.id, expectedRevision: script.revision }, {
+      kind: 'deleteEpisode', episode: 1, confirmed: false,
     })
 
     const selectedPanels: (MainPanelId | null)[] = []
@@ -1321,13 +1344,16 @@ describe('ui-playbooks Cordis client plugin registration', () => {
     fireEvent.click(await view.findByRole('button', { name: 'Episode shots' }))
     await waitFor(() => { expect(pinned).toBe(sections.episode_shots) })
     expect(edit).toHaveBeenLastCalledWith({ canvasId }, {
-      op: 'ensure_section', kind: 'episode_shots', scriptId: script.id, episode: 1, title: 'Ep. 1 · Episode shots',
+      op: 'ensure_section', kind: 'episode_shots', scriptId: script.id, episode: 2, title: 'Ep. 1 · Episode shots',
     })
     fireEvent.click(view.getByText('refresh stage'))
     const bar = within(await view.findByTestId('episode-stage-bar'))
     expect(bar.getByRole('button', { name: 'Episode shots' }).getAttribute('aria-pressed')).toBe('true')
     fireEvent.click(bar.getByRole('button', { name: 'Episode assets' }))
     await waitFor(() => { expect(pinned).toBe(sections.episode_assets) })
+    expect(edit).toHaveBeenLastCalledWith({ canvasId }, {
+      op: 'ensure_section', kind: 'episode_assets', scriptId: script.id, episode: 2, title: 'Ep. 1 · Episode assets',
+    })
 
     // 返回文字创作，回到原作品和原分集。
     const navigated = vi.fn()

@@ -226,7 +226,12 @@ export type Checkpoint = BasisRef & {
   readonly seq: number
   readonly position: Position
   readonly parentId: CheckpointId | null
-  readonly inputs: readonly Material[]
+  /** 已删集的检查点保留版本与标识，不再提供可导航的位置。 */
+  readonly inputs: readonly (Material | (BasisRef & {
+    readonly position: null
+    readonly checkpointId: CheckpointId
+    readonly deletedEpisode: true
+  }))[]
 } & (
   | { readonly kind: 'adopt'; readonly runId?: RunId }
   | { readonly kind: 'amend' }
@@ -236,6 +241,8 @@ export type Checkpoint = BasisRef & {
 export interface BasisChange extends BasisRef {
   readonly position: Position | null
   readonly currentVersion: number | null
+  /** 已删集的依据使旧稿过期，但不阻止按当前集目录重写。 */
+  readonly deletedEpisode?: true
 }
 
 /** 可从焦点位置发起的操作。 */
@@ -259,6 +266,8 @@ export interface ScriptView extends ScriptSummary {
   readonly method: MethodSnapshot
   readonly source: BasisRef
   readonly episodes: readonly EpisodeSpec[]
+  /** 与 episodes 同序，画布分区使用永久集键，显示集号从 1 连续编号。 */
+  readonly episodeKeys: readonly number[]
   readonly stages: readonly StageProgress[]
   readonly focus: Position
   readonly checkpoints: readonly Checkpoint[]

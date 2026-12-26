@@ -18,7 +18,7 @@ description: 需要确定视觉风格、提取或绑定角色、场景和道具�
 
 - **同名待确认**。剧本只写“阿林”，清单有送信人 @char_lin 和船夫 @char_boat。列出两项及原文位置，问“这里的阿林是哪一位？”等待用户确认，不按名称合并或写入。
 - **未绑定**。渡口只有候选编号，不能当作引用。请用户在卡片上逐项确认新增或修改的候选，用 `asset_list` 查实际引用键，核对清单与 `asset_read` 返回的身份和状态。缺少绑定或引用失效时列出缺项并暂停，不得交给 `compile_shots` 编译。
-- **分集素材**。为某一集的角色、场景或道具在画布上建生图节点时，用 `canvas_add_nodes` 的 `section` 传 `episode_assets`、`scriptId` 和集号，节点会落入该集的资产分区。`scriptId` 和集号取自 `playbook_handoff`，全剧共用或来源不明的素材不传，不猜集号。
+- **分集素材**。为某一集的角色、场景或道具在画布上建生图节点时，用 `canvas_add_nodes` 的 `section` 传 `episode_assets`，将 `playbook_handoff` 返回的 `episodeId` 中的 `scriptId` 和 `episode` 原样填入分区。全剧共用或来源不明的素材不传，不猜集号。
 
 ## 交接示例
 

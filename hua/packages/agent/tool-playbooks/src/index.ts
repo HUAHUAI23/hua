@@ -177,14 +177,18 @@ function register(ctx: Context): void {
     (args, scope) => update(scope, args, { kind: 'deleteEpisode', episode: args.episode, confirmed: true }),
     args => `删除作品 ${args.scriptId} 的第 ${args.episode} 集及其采纳记录？后续集号将前移。`)
 
-  instant('playbook_handoff', '交接指定集或全剧的确切采纳版本。缺稿或过期时返回阻塞路径，不得用最新稿替代。scriptId 与 position.episode 组成分集归属，把该集素材或镜头放上画布时须带上。', 'read',
+  instant('playbook_handoff', '交接指定集或全剧的确切采纳版本。缺稿或过期时返回阻塞路径，不得用最新稿替代。分集回执的 episodeId 用于素材、镜头和画布分区，原样传递其中的 scriptId 和 episode。position.episode 仅为显示集号。', 'read',
     { scriptId: text, episode }, (args, scope) => {
       const scriptId = brandString<ScriptId>(args.scriptId)
       const work = scoped(scope, ctx.playbooks.read(scriptId))
       const position = { ...work.method.delivery, episode: args.episode }
       const key = { scriptId, revision: work.revision, position }
       try {
-        return { ...key, status: 'handoff', document: { ...ctx.playbooks.handoff(scriptId, args.episode) } }
+        const episode = args.episode === null ? null : work.episodeKeys[args.episode - 1]
+        if (episode === undefined) throw new PlaybookError('HUA_PLY_INVALID_POSITION')
+        const document = ctx.playbooks.handoff(scriptId, args.episode)
+        const episodeId = episode === null ? null : { scriptId, episode }
+        return { ...key, status: 'handoff', document: { ...document }, episodeId }
       } catch (error) {
         if (!(error instanceof PlaybookError) || (error.code !== 'HUA_PLY_STALE_INPUT' && error.code !== 'HUA_PLY_MISSING_INPUT')) throw error
         const { changes, positions } = error.details

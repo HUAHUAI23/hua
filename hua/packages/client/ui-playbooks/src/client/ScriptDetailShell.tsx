@@ -181,6 +181,7 @@ export function ScriptDetailShell({
 
   useEffect(() => actions.onDocumentUpdate?.(handleReload), [actions, handleReload])
 
+  const episodeKey = view?.focus.episode ? view.episodeKeys[view.focus.episode - 1] : undefined
   const saved = view?.checkpoints.at(-1)
   const hasError = focusPending && syncError !== undefined
   const draft = useManuscript(actions, view)
@@ -238,11 +239,14 @@ export function ScriptDetailShell({
               </select>
             </label>
             <EpisodeActions actions={actions} script={view} t={t} onUpdated={handleEpisodesUpdated} />
-            {canvasId && view.focus.episode !== null && (
+            {canvasId && view.focus.episode !== null && episodeKey !== undefined && (
               <EpisodeStageButtons
                 open={actions.openEpisodeStage}
                 t={t}
-                target={{ canvasId, scope, scriptId, scriptTitle: view.title, position: { ...view.focus, episode: view.focus.episode } }}
+                target={{
+                  canvasId, scope, scriptId, scriptTitle: view.title, episodeKey,
+                  position: { ...view.focus, episode: view.focus.episode },
+                }}
               />
             )}
           </div>

@@ -294,7 +294,7 @@ function registerPlaybooks(ctx: Context): void {
       ctx.layout.selectPanel(CANVAS_PANEL_ID)
     },
     openEpisodeStage: async target => {
-      const { canvasId, kind, scriptId, position: { episode } } = target
+      const { canvasId, kind, scriptId, episodeKey: episode } = target
       const result = unwrap(await ctx.remote.canvas.edit({ canvasId }, {
         op: 'ensure_section', kind, scriptId, episode, title: stageSectionTitle(target, ctx.locale.bind(NS)),
       }))

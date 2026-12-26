@@ -154,8 +154,12 @@ export class ScriptState {
       if (slot.position.episode === deleted || !slot.history.length) continue
       const target = locate(slots, shift(slot.position))
       for (const cp of slot.history) {
-        target.history.push({ ...cp, position: target.position, inputs: cp.inputs.map(input =>
-          input.position ? { ...input, position: shift(input.position) } : input) })
+        const inputs = cp.inputs.map((input): Checkpoint['inputs'][number] => {
+          if (!input.position) return input
+          if (input.position.episode === deleted) return { ...input, position: null, deletedEpisode: true }
+          return { ...input, position: shift(input.position) }
+        })
+        target.history.push({ ...cp, position: target.position, inputs })
       }
     }
     this.slots = slots
@@ -212,7 +216,7 @@ export class ScriptState {
       else actions.push('estimate')
     }
     return structuredClone({
-      ...this.summary(valid), method: this.method, source: this.input.source, episodes: this.input.episodes,
+      ...this.summary(valid), method: this.method, source: this.input.source, episodes: this.input.episodes, episodeKeys: this.episodeKeys,
       stages, focus: slot.position, checkpoints: slot.history, activeRun: this.active?.view ?? null, waiting,
       changes: differences, actions,
     })

@@ -147,7 +147,7 @@ export function createCanvasAddNodesTool(
         properties: {
           kind: { type: 'string', required: true, enum: ['episode_assets', 'episode_shots'], description: 'episode_assets 为角色/场景/道具资产分区，episode_shots 为镜头分区。' },
           scriptId: { type: 'string', required: true, description: 'playbook_handoff 返回的剧本 scriptId。' },
-          episode: { type: 'integer', required: true, description: '从 1 开始的集号。' },
+          episode: { type: 'integer', required: true, description: '原样传入 playbook_handoff 返回的 episodeId.episode（永久集键）。' },
         },
       },
     },
@@ -250,7 +250,7 @@ function parseAddNodeItem(
 function parseSection({ kind, scriptId, episode }: { kind: string; scriptId: string; episode: number }): CanvasSection {
   const parsed = CanvasSectionSchema.safeParse({ kind, episodeId: { scriptId, episode } })
   if (!parsed.success) {
-    throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide the section kind, the scriptId from playbook_handoff, and a positive episode number.')
+    throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Provide the section kind and both fields of episodeId from playbook_handoff.')
   }
   return parsed.data
 }

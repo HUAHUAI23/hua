@@ -15,6 +15,7 @@ export interface EpisodeStageTarget {
   readonly canvasId: CanvasId
   readonly scope: DocumentScope
   readonly scriptId: ScriptId
+  readonly episodeKey: number
   readonly scriptTitle: string
   readonly position: Position & { readonly episode: number }
   readonly kind: CanvasSection['kind']

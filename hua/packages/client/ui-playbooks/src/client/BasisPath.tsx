@@ -35,8 +35,11 @@ export function BasisPath({ view, pending, navigate, t }: {
   const stageIndex = (p: Position) => stages.findIndex(stage => stage.id === p.stageId)
   const stepIndex = (p: Position) => stages[stageIndex(p)]?.steps.findIndex(step => step.id === p.stepId) ?? -1
   const saved = view.checkpoints.at(-1)
-  const positionOf = (id: string) => saved?.inputs.find(input => input.documentId === id)?.position ?? null
-  const direct = pending?.basis?.changes.map(change => ({ ...change, position: positionOf(change.documentId) })) ?? []
+  const location = (id: string) => {
+    const input = saved?.inputs.find(item => item.documentId === id)
+    return { position: input?.position ?? null, deletedEpisode: Boolean(input && 'deletedEpisode' in input) }
+  }
+  const direct = pending?.basis?.changes.map(change => ({ ...change, ...location(change.documentId) })) ?? []
   const changes = [...direct, ...view.changes.filter(change => !direct.some(input =>
     input.documentId === change.documentId && input.version === change.version))].sort(({ position: a }, { position: b }) => {
     if (!a || !b) return Number(Boolean(a)) - Number(Boolean(b))
@@ -49,9 +52,9 @@ export function BasisPath({ view, pending, navigate, t }: {
       </p>
       {changes.map((change, index) => (
         <button type="button" key={JSON.stringify([change.documentId, change.version, change.position])}
-          className={styles.detailStepButton} onClick={() => { navigate(change.position) }}>
+          className={styles.detailStepButton} disabled={change.deletedEpisode} onClick={() => { navigate(change.position) }}>
           {index === 0 && <strong>{t('firstChanged')} · </strong>}
-          {locationLabel(view, change.position, t)} · v{change.version} → {change.currentVersion === null ? t('unavailable') : `v${change.currentVersion}`}
+          {change.deletedEpisode ? t('basisDeletedEpisode') : locationLabel(view, change.position, t)} · v{change.version} → {change.currentVersion === null ? t('unavailable') : `v${change.currentVersion}`}
         </button>
       ))}
     </>}
@@ -68,19 +71,21 @@ export function BasisPath({ view, pending, navigate, t }: {
     </button>
     {pending?.basis && <>
       <strong>{formatMessage(t('pendingBasis'), { version: pending.current.version })}</strong>
-      {pending.current.basisRefs.map(input => (
-        <button type="button" key={input.documentId} className={styles.detailStepButton} onClick={() => { navigate(positionOf(input.documentId)) }}>
-          {locationLabel(view, positionOf(input.documentId), t)} · v{input.version}
-        </button>
-      ))}
+      {pending.current.basisRefs.map(basisButton)}
     </>}
     {saved && saved.inputs.length > 0 && <>
       <strong>{formatMessage(t('savedBasis'), { version: saved.version })}</strong>
-      {saved.inputs.map(input => (
-        <button type="button" key={input.documentId} className={styles.detailStepButton} onClick={() => { navigate(input.position) }}>
-          {locationLabel(view, input.position, t)} · v{input.version}
-        </button>
-      ))}
+      {saved.inputs.map(basisButton)}
     </>}
   </>
+
+  function basisButton({ documentId, version }: { documentId: string, version: number }) {
+    const { position, deletedEpisode } = location(documentId)
+    return (
+      <button type="button" key={documentId} className={styles.detailStepButton} disabled={deletedEpisode}
+        onClick={() => { navigate(position) }}>
+        {deletedEpisode ? t('basisDeletedEpisode') : locationLabel(view, position, t)} · v{version}
+      </button>
+    )
+  }
 }
