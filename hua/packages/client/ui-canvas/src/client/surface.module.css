@@ -2000,7 +2000,9 @@
   transform: translateX(-50%);
   width: clamp(520px, 56cqw, 720px);
   max-width: calc(100% - 24px);
-  max-height: min(62dvh, 720px, 100% - var(--selection-bottom) - 64px);
+  /* Keep room above the scrolling dock for a toolbar and a legible preview, even during mode changes. */
+  --dock-limit: max(128px, 100% - var(--selection-bottom) - 196px);
+  max-height: min(62dvh, 720px, var(--dock-limit));
   box-sizing: border-box;
   padding: 8px;
   overflow: auto;
@@ -2211,10 +2213,17 @@
   .versionToggle[aria-expanded=true] svg { transform: rotate(180deg); }
   .composer .versionGalleryTitle, .composer .versionGallery[data-expanded=false] .versionScrollViewport { display: none; }
   .composeBody textarea { min-height: 72px; }
+  .composer form { gap: 4px; }
+  .composeBody { gap: 6px 12px; padding-block: 0; }
+  .frameSlot { gap: 4px; }
+  .slotList { min-height: 72px; }
+  .slotEntry, .composer .addSlot, .slotItem { width: 54px; }
+  .slotList[data-compact=true] .addSlot, .frameSlot .addSlot { height: 34px; }
+  .composer .slotTabs button { min-height: 28px; }
 }
 .composer .versionScrollViewport { max-height: 120px; }
 @container (max-width: 720px) {
-  .canvasDock { width: calc(100% - 24px); padding: 6px; max-height: min(58dvh, 540px, 100% - var(--selection-bottom) - 64px); }
+  .canvasDock { width: calc(100% - 24px); padding: 6px; max-height: min(58dvh, 540px, var(--dock-limit)); }
 }
 @container (max-width: 430px) {
   .slotTabs { flex-wrap: nowrap; }

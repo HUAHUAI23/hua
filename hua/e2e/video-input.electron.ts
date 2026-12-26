@@ -70,7 +70,13 @@ test('图片拖到生视频节点依次成为首帧和尾帧，切换到参考�
   await withApp(async ({ openCanvas, page, resizeWindow }) => {
     await resizeWindow(1440, 900)
     await openCanvas()
-    const video = await addVideo(page, 0.72, 0.3)
+    const video = await addVideo(page, 0.76, 0.23)
+    const toolbar = page.locator('[data-node-toolbar]')
+    await expect.poll(async () => {
+      const box = await video.boundingBox()
+      const actions = await toolbar.boundingBox()
+      return box && actions && actions.y >= box.y + box.height
+    }).toBe(true)
     await clearSelection(page)
     const start = await dropImage(page, 'start.png', MOCK_PNG_BASE64.scene, 0.25, 0.18)
     const end = await dropImage(page, 'end.png', MOCK_PNG_BASE64.shot1, 0.25, 0.6)
@@ -90,6 +96,7 @@ test('图片拖到生视频节点依次成为首帧和尾帧，切换到参考�
     const dock = page.getByTestId('generation-composer')
     await expect(dock.locator('[data-media-slot="firstFrame"] img')).toBeVisible()
     await expect(dock.locator('[data-media-slot="lastFrame"] img')).toBeVisible()
+    await expect(toolbar).toHaveAttribute('data-node-toolbar', (await video.getAttribute('data-id'))!)
     await screenshots(page, resizeWindow, 'frames')
 
     await dock.locator('[data-video-mode="references"]').click()

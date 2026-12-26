@@ -1858,23 +1858,25 @@ export function Surface({
       const bounds = surface.getBoundingClientRect()
       const panel = dock.getBoundingClientRect()
       const box = card.getBoundingClientRect()
-      if (!box.height || !panel.height || box.right < panel.left || box.left > panel.right) return
+      if (!box.height || !box.width || !panel.height || bounds.width <= 16) return
+      const clipped = box.left < bounds.left || box.right > bounds.right
+      if (!clipped && (box.right < panel.left || box.left > panel.right)) return
       const bar = surface.querySelector('[data-node-toolbar]')?.getBoundingClientRect()
       const bottom = panel.top - 12
       const barBelow = bar && bar.top >= box.bottom
-      if (box.bottom <= bottom && (!barBelow || bar.bottom <= bottom) && box.top >= bounds.top) return
+      if (!clipped && box.bottom <= bottom && (!barBelow || bar.bottom <= bottom) && box.top >= bounds.top) return
       const entry = surface.querySelector(`.${css.entry}`)?.getBoundingClientRect()
-      const clearTop = entry && bar && bar.right > entry.left - 8 ? entry.bottom : bounds.top
-      const top = clearTop + (bar?.height ?? 0) + 22
+      const center = box.left - bounds.left + box.width / 2
+      const nextCenter = clipped || (entry && bar && bar.right > entry.left - 8) ? bounds.width / 2 : center
+      const top = bounds.top + (bar?.height ?? 0) + 22
       const space = bottom - top
       if (space < 1) return
       const view = instance.getViewport()
-      const scale = Math.min(1, space / box.height)
-      const center = box.left - bounds.left + box.width / 2
+      const scale = Math.min(1, space / box.height, (bounds.width - 16) / box.width)
       const nextTop = Math.max(top, Math.min(box.top, bottom - box.height * scale))
       void instance.setViewport({
         zoom: view.zoom * scale,
-        x: center - (center - view.x) * scale,
+        x: nextCenter - (center - view.x) * scale,
         y: nextTop - bounds.top - (box.top - bounds.top - view.y) * scale,
       })
     })
@@ -1970,7 +1972,7 @@ export function Surface({
     enterUpload()
     setHoveredUpload(card.data.nodeId)
   }, [enterUpload])
-  const toolbarNode = hoveredUpload ? effectiveGetNode(hoveredUpload) ?? selectedNode : selectedNode
+  const toolbarNode = hoveredUpload && !SelectedComposer ? effectiveGetNode(hoveredUpload) ?? selectedNode : selectedNode
   const toolbarMedia = toolbarNode && nodeMedia(toolbarNode)
   const detachNode = (nodeId: NodeId) => {
     focusPane()

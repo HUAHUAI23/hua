@@ -176,7 +176,7 @@ function useToolbarPosition(id: NodeId, historyOpen: boolean) {
     if (!bar || !surface) return
     const historyPanel = surface.querySelector('[data-node-history]')
     const entry = surface.querySelector(`.${css.entry}`)
-    const card = surface.querySelector(`[data-node-id="${id}"]`)
+    const card = surface.querySelector(`[data-node-id="${id}"], [data-group-id="${id}"]`)
     const place = () => {
       const anchor = bar.parentElement?.getBoundingClientRect()
       if (!anchor) return
