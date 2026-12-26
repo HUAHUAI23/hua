@@ -9,7 +9,7 @@ import { defineHuaTool, huaToolText } from '@hua/agent-kit'
 import type {} from '@deepseek-ai/dsh-user-approval'
 import type {} from '@hua/connections'
 import type { DocumentScope } from '@hua/documents'
-import { PlaybookError, type MethodId, type PlaybookErrorCode, type RequestId, type RunId, type ScriptId } from '@hua/playbooks'
+import { PlaybookError, type MethodId, type PlaybookErrorCode, type RequestId, type ScriptChange, type RunId, type ScriptId } from '@hua/playbooks'
 import { checkKeys, create, definition, basis, document, episode, focus, integer, position, publish, text } from './input.ts'
 import { lookup, preview, read, receipt, running, scoped } from './read.ts'
 import { binding, withAccess, type PlaybookToolAccess } from './access.ts'
@@ -44,6 +44,9 @@ class PlaybookPriceMissingError extends ToolArgsError {
 function failure(error: unknown): never {
   if (!(error instanceof PlaybookError)) {
     throw new HarnessError('工作台结果未确认，请核对记录，勿自动重试。', 'HUA_PLY_OUTCOME_UNKNOWN')
+  }
+  if (error.code === 'HUA_PLY_BUSY') {
+    throw new HarnessError('作品有运行中、待确认或结果未核实的任务，请先处理该任务。', error.code)
   }
   if (error.details.priceMissing) throw new PlaybookPriceMissingError(error)
   const { scriptId, runId, revision, causeCode, model, positions, changes } = error.details
@@ -126,6 +129,47 @@ function register(ctx: Context): void {
       const work = ctx.playbooks.create(scope, { ...args, methodId: brandString<MethodId>(args.methodId), source: document(args.source) })
       return { status: 'created', scriptId: work.id, revision: work.revision, position: { ...work.focus } }
     })
+
+  instant('playbook_create_from_text', '把提供的原文保存为文档并创建作品，返回作品与文档 ID。重试沿用同一请求 ID。', 'draft',
+    { title: text, methodId: text, text, requestId: text, episodes: create.episodes }, (args, scope) => {
+      const work = ctx.playbooks.createFromText(scope, {
+        ...args, methodId: brandString<MethodId>(args.methodId), requestId: brandString<RequestId>(args.requestId),
+      }, 'agent')
+      return { status: 'created', scriptId: work.id, revision: work.revision, document: { ...work.source }, position: { ...work.focus } }
+    })
+
+  function target(scope: DocumentScope, args: InferArgs<typeof edit>) {
+    const scriptId = brandString<ScriptId>(args.scriptId)
+    scoped(scope, ctx.playbooks.read(scriptId))
+    return { scriptId, expectedRevision: args.expectedRevision }
+  }
+
+  function update(scope: DocumentScope, args: InferArgs<typeof edit>, change: ScriptChange) {
+    const work = ctx.playbooks.update(target(scope, args), change)
+    return { status: 'updated', scriptId: work.id, revision: work.revision, title: work.title, archived: work.archived,
+      episodeCount: work.episodeCount, position: { ...work.focus } }
+  }
+
+  instant('playbook_rename', '修改作品名称，返回作品 ID 和新修订。', 'draft', { ...edit, title: text },
+    (args, scope) => update(scope, args, { kind: 'rename', title: args.title }))
+  instant('playbook_archive', '将作品移入已归档，返回作品 ID 和新修订。', 'draft', edit,
+    (args, scope) => update(scope, args, { kind: 'archive' }))
+  instant('playbook_unarchive', '将已归档作品恢复至创作中，返回作品 ID 和新修订。', 'draft', edit,
+    (args, scope) => update(scope, args, { kind: 'unarchive' }))
+  instant('playbook_delete', '经作者确认删除作品，保留文档与画布内容，返回已删除的作品 ID。', 'draft', edit,
+    (args, scope) => {
+      const selected = target(scope, args)
+      ctx.playbooks.remove(selected)
+      return { status: 'deleted', scriptId: selected.scriptId }
+    }, args => `删除作品 ${args.scriptId}？文档和画布内容会保留。`)
+  instant('playbook_episode_add', '在分集作品末尾增加一集，返回集数、作品 ID 和新修订。', 'draft', { ...edit, title: text },
+    (args, scope) => update(scope, args, { kind: 'addEpisode', title: args.title }))
+  instant('playbook_episode_rename', '修改指定集的标题，返回作品 ID 和新修订。', 'draft', { ...edit, episode: integer, title: text },
+    (args, scope) => update(scope, args, { kind: 'renameEpisode', episode: args.episode, title: args.title }))
+  instant('playbook_episode_delete', '经作者确认删除一集，后续集号前移，返回集数、作品 ID 和新修订。', 'draft',
+    { ...edit, episode: integer },
+    (args, scope) => update(scope, args, { kind: 'deleteEpisode', episode: args.episode, confirmed: true }),
+    args => `删除作品 ${args.scriptId} 的第 ${args.episode} 集及其采纳记录？后续集号将前移。`)
 
   instant('playbook_handoff', '交接指定集或全剧的确切采纳版本。缺稿或过期时返回阻塞路径，不得用最新稿替代。scriptId 与 position.episode 组成分集归属，把该集素材或镜头放上画布时须带上。', 'read',
     { scriptId: text, episode }, (args, scope) => {

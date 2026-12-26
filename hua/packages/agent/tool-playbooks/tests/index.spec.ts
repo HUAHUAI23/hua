@@ -55,9 +55,13 @@ it('只对运行计费，拒批、超预算、调价和伪造许可均不派发'
   const request = { ...step, requestId: 'one' }
   expect(ctx.huaTools.list(agent).map(t => [t.name, t.hua.kind, t.hua.sideEffect]).sort()).toEqual([
     ['cancel_task', 'instant', 'draft'], ['check_task', 'instant', 'read'], ['playbook_amend', 'instant', 'draft'],
-    ['playbook_create', 'instant', 'draft'], ['playbook_decide', 'instant', 'draft'],
+    ['playbook_archive', 'instant', 'draft'], ['playbook_create', 'instant', 'draft'],
+    ['playbook_create_from_text', 'instant', 'draft'], ['playbook_decide', 'instant', 'draft'],
+    ['playbook_delete', 'instant', 'draft'], ['playbook_episode_add', 'instant', 'draft'],
+    ['playbook_episode_delete', 'instant', 'draft'], ['playbook_episode_rename', 'instant', 'draft'],
     ['playbook_handoff', 'instant', 'read'], ['playbook_publish', 'instant', 'draft'],
-    ['playbook_read', 'instant', 'read'], ['playbook_run', 'job', 'spend'],
+    ['playbook_read', 'instant', 'read'], ['playbook_rename', 'instant', 'draft'],
+    ['playbook_run', 'job', 'spend'], ['playbook_unarchive', 'instant', 'draft'],
   ])
   const run = vi.spyOn(service, 'run')
   const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('rejected')
@@ -167,4 +171,26 @@ it('运行估价缺价时穿透审批门控，指明模型且不申请审批', a
   expect(JSON.stringify(result.content)).toContain('缺少模型价格')
   expect(JSON.stringify(result.content)).toContain('（模型：local/unpriced）')
   expect(approval).not.toHaveBeenCalled()
+})
+
+it('从原文创建并按修订管理作品和分集，删除须单次授权', async () => {
+  const { ctx, create, invoke, service, scope } = await host()
+  const { methodId, scriptId } = await create()
+  const args = { title: '新作', methodId, text: '潮声', requestId: 'create-one', episodes: [{ episode: 1, title: '序' }] }
+  expect(await invoke('create_from_text', args)).toMatchObject({ value: { status: 'created', document: { version: 1 } } })
+  await invoke('create_from_text', args)
+  expect(service.list(scope).items).toHaveLength(2)
+  const change = (name: string, expectedRevision: number, extra = {}) => invoke(name, { scriptId, expectedRevision, ...extra })
+  expect(await change('rename', 1, { title: '日出' })).toMatchObject({ value: { title: '日出' } })
+  expect(await change('archive', 2)).toMatchObject({ value: { archived: true } })
+  expect(await change('unarchive', 3)).toMatchObject({ value: { archived: false } })
+  expect(await change('episode_add', 4, { title: '三' })).toMatchObject({ value: { episodeCount: 3 } })
+  expect(await change('episode_rename', 5, { episode: 3, title: '尾声' })).toMatchObject({ value: { revision: 6 } })
+  const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('rejected')
+  expect(await change('episode_delete', 6, { episode: 3 })).toMatchObject({ isError: true })
+  expect(service.read(scriptId).episodes.at(-1)?.title).toBe('尾声')
+  approval.mockResolvedValue('allowed-once')
+  expect(await change('episode_delete', 6, { episode: 3 })).toMatchObject({ value: { episodeCount: 2 } })
+  expect(await change('delete', 7)).toMatchObject({ value: { status: 'deleted', scriptId } })
+  expect(approval).toHaveBeenCalledTimes(3)
 })
