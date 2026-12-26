@@ -22,6 +22,7 @@ import {
   DailyReconciliation,
   dueReconciliationDate,
   parseReportDate,
+  type ReconciliationOptions,
 } from '../src/ops/reconciliation.ts'
 import { Orders } from '../src/orders/service.ts'
 import { orderSubjects } from '../src/orders/subjects.ts'
@@ -80,6 +81,7 @@ function createHarness(
   overrides?: {
     maxAttempts?: number
     settleLagMs?: number
+    leaseClock?: ReconciliationOptions['leaseClock']
     leaseMs?: number
     onQueryTrade?: (tradeNo: string) => void
     trades?: Map<string, TradeState | (() => Promise<TradeState>)>
@@ -91,6 +93,7 @@ function createHarness(
   const reconciliation = new DailyReconciliation(db, {
     maxAttempts: overrides?.maxAttempts ?? 3,
     ...(overrides?.settleLagMs !== undefined && { settleLagMs: overrides.settleLagMs }),
+    ...(overrides?.leaseClock && { leaseClock: overrides.leaseClock }),
     ...(overrides?.leaseMs !== undefined && { leaseMs: overrides.leaseMs }),
     ...((overrides?.trades || overrides?.onQueryTrade || baseQuery) && {
       queryTrade: async ref => {
@@ -833,6 +836,58 @@ it.skipIf(!hasPostgres)('backfills historical dates without misreporting subsequ
   ])
 }))
 
+function manualLeaseClock() {
+  let elapsed = 0
+  let pending: { due: number; renew: () => Promise<void> } | undefined
+  return {
+    now: () => elapsed,
+    schedule(delayMs: number, renew: () => Promise<void>) {
+      pending = { due: elapsed + delayMs, renew }
+      return () => { pending = undefined }
+    },
+    async advance(ms: number) {
+      const end = elapsed + ms
+      while (pending && pending.due <= end) {
+        const { due, renew } = pending
+        pending = undefined
+        elapsed = due
+        await renew()
+      }
+      elapsed = end
+    },
+    stall(ms: number) {
+      elapsed += ms
+    },
+  }
+}
+
+it.skipIf(!hasPostgres)('abandons an expired claim at commit and records exactly one audit on the next poll', () => withDatabase(async db => {
+  await upgrade(db)
+  const clock = manualLeaseClock()
+  const start = Date.parse('2026-12-25T00:30:00.000Z')
+  const stalled = createHarness(db, undefined, {
+    leaseMs: 60,
+    leaseClock: {
+      ...clock,
+      schedule(delayMs, renew) {
+        const cancel = clock.schedule(delayMs, renew)
+        // The worker stalls after claiming the day, before its first heartbeat.
+        clock.stall(100)
+        return cancel
+      },
+    },
+  })
+  const runs = () => db.execute(sql`
+    SELECT id FROM ops.reconciliation_runs WHERE report_date = '2026-12-24'`)
+  expect(await stalled.reconciliation.advance(new Date(start))).toBe(1)
+  expect(await runs()).toHaveLength(0)
+  const next = createHarness(db, undefined, { leaseMs: 60, leaseClock: clock })
+  expect(await next.reconciliation.advance(new Date(start + 100))).toBe(1)
+  expect(await runs()).toHaveLength(1)
+  expect(await next.reconciliation.advance(new Date(start + 200))).toBe(0)
+  expect(await runs()).toHaveLength(1)
+}))
+
 it.skipIf(!hasPostgres)('queries only report-day trades, renews leases and checkpoints progress so slow dual-instance runs persist one audit', () => withDatabase(async db => {
   const setup = await setupOrders(db)
 
@@ -873,7 +928,7 @@ it.skipIf(!hasPostgres)('queries only report-day trades, renews leases and check
   }
 
   // 2. Seed 3 trades on 2026-12-23 (with controllable preemption gates; 1 unsettled paid discrepancy)
-  //    and 2 trades on 2026-12-24 (with slow wall-clock queryTrade exceeding a 60ms lease).
+  //    and 2 trades on 2026-12-24 (with simulated queryTrade exceeding a 60ms lease).
   const day23Trades: Awaited<ReturnType<typeof buy>>[] = []
   for (let i = 0; i < 3; i++) {
     const bought = await buy(setup, db, 'credits', 'alipay', setup.otherId)
@@ -914,6 +969,10 @@ it.skipIf(!hasPostgres)('queries only report-day trades, renews leases and check
 
   const queriedTradeNos: string[] = []
   const enteredS2Round1 = deferred()
+  const clock = manualLeaseClock()
+  const t24 = Date.parse('2026-12-25T00:30:00.000Z')
+  const peer = createHarness(db, setup, { leaseMs: 60, leaseClock: manualLeaseClock() })
+  const polls: number[] = []
   const releaseS2Round1 = deferred()
   const enteredS3Round2 = deferred()
   const releaseS3Round2 = deferred()
@@ -961,7 +1020,8 @@ it.skipIf(!hasPostgres)('queries only report-day trades, renews leases and check
     }],
     ...day24Trades.map((bought, index) => [bought.trade.tradeNo, async (): Promise<TradeState> => {
       // Exceeds the 60ms lease on each call so heartbeat + progress renewal is required.
-      await Bun.sleep(90)
+      await clock.advance(90)
+      polls.push(await peer.reconciliation.advance(new Date(t24 + clock.now())))
       return {
         state: 'paid',
         providerTradeId: `ali-24-${index}`,
@@ -1022,16 +1082,11 @@ it.skipIf(!hasPostgres)('queries only report-day trades, renews leases and check
   )
   expect(alerts23).toHaveLength(1)
 
-  // Part B: Real wall-clock slow queryTrade (~180ms total > 60ms lease) with concurrent polling worker.
-  const fastLeaseA = createHarness(db, setup, { maxAttempts: 3, leaseMs: 60, trades, onQueryTrade })
-  const fastLeaseB = createHarness(db, setup, { maxAttempts: 3, leaseMs: 60, trades, onQueryTrade })
-  const t24 = Date.parse('2026-12-25T00:30:00.000Z')
+  // Part B: the peer polls inside each query, after the previous checkpoint's lease expires.
+  const fastLeaseA = createHarness(db, setup, { leaseMs: 60, leaseClock: clock, trades, onQueryTrade })
   const slowRun = fastLeaseA.reconciliation.advance(new Date(t24))
-  for (const offsetMs of [35, 75, 115, 155]) {
-    await Bun.sleep(35)
-    await fastLeaseB.reconciliation.advance(new Date(t24 + offsetMs))
-  }
   await slowRun
+  expect(polls).toEqual([0, 0])
 
   const runs24 = await db.execute<{ id: string }>(sql`
     SELECT id FROM ops.reconciliation_runs WHERE report_date = '2026-12-24'`)

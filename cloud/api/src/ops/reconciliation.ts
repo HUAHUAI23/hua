@@ -113,7 +113,24 @@ export interface ReconciliationReport {
   readonly findings: readonly ReconciliationFinding[]
 }
 
+interface LeaseClock {
+  /** Monotonic milliseconds elapsed on this worker. */
+  now(): number
+  /** Schedule one renewal and return its cancellation function. */
+  schedule(delayMs: number, renew: () => Promise<void>): () => void
+}
+
+const systemLeaseClock: LeaseClock = {
+  now: () => performance.now(),
+  schedule(delayMs, renew) {
+    const timer = setTimeout(renew, delayMs)
+    timer.unref?.()
+    return () => clearTimeout(timer)
+  },
+}
+
 export interface ReconciliationOptions {
+  readonly leaseClock?: LeaseClock
   readonly maxAttempts: number
   readonly settleLagMs?: number
   readonly leaseMs?: number
@@ -392,9 +409,10 @@ export class DailyReconciliation {
    * @returns `1` when a due day or pending alert was claimed, `0` when idle.
    */
   async advance(now?: Date): Promise<number> {
-    const startedWallMs = performance.now()
+    const clock = this.options.leaseClock ?? systemLeaseClock
+    const startedWallMs = clock.now()
     const baseAt = now ?? await readClockTimestamp(this.db)
-    const currentAt = () => new Date(baseAt.getTime() + Math.max(0, Math.round(performance.now() - startedWallMs)))
+    const currentAt = () => new Date(baseAt.getTime() + Math.max(0, Math.round(clock.now() - startedWallMs)))
     const latestDue = dueReconciliationDate(baseAt, this.#settleLagMs)
     await this.#seedDueDays(latestDue, baseAt)
 
@@ -622,12 +640,12 @@ export class DailyReconciliation {
   #startLeaseHeartbeat(reportDate: string, leaseToken: string, currentAt: () => Date): () => Promise<void> {
     const intervalMs = Math.max(MIN_HEARTBEAT_MS, Math.floor(this.#leaseMs / 3))
     let stopped = false
-    let timer: ReturnType<typeof setTimeout> | undefined
+    let cancel: (() => void) | undefined
     let inFlight: Promise<void> | null = null
 
     const schedule = () => {
       if (stopped) return
-      timer = setTimeout(() => {
+      cancel = (this.options.leaseClock ?? systemLeaseClock).schedule(intervalMs, async () => {
         if (stopped) return
         inFlight = this.#renewLease(reportDate, leaseToken, currentAt())
           .then(stillOwned => {
@@ -639,14 +657,14 @@ export class DailyReconciliation {
             inFlight = null
             if (!stopped) schedule()
           })
-      }, intervalMs)
-      timer.unref?.()
+        await inFlight
+      })
     }
     schedule()
 
     return async () => {
       stopped = true
-      if (timer !== undefined) clearTimeout(timer)
+      cancel?.()
       if (inFlight) await inFlight
     }
   }
