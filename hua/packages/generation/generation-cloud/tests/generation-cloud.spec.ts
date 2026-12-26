@@ -4,8 +4,8 @@ import type { CloudBillingChangedEvent } from '@hua/entitlement'
 import { FakeCloudTaskRecovery, type CloudTaskBinding } from '@hua/gen-tasks'
 import { newGenTaskId, uuidv7 } from '@hua/ids'
 import type { ProviderTask } from '@hua/provider-callers'
-import { describe, expect, it } from 'vitest'
-import { createFakeCloudMediaSetup } from '../src/index.ts'
+import { describe, expect, it, vi } from 'vitest'
+import { CloudGatewayMediaCaller, createFakeCloudMediaSetup } from '../src/index.ts'
 
 const apiEnvironment = 'https://api.hua.example.test'
 const imageModel = ModelKeySchema.parse('image/openai/gpt-image-1')
@@ -20,6 +20,28 @@ const imageTask: ProviderTask = {
 }
 
 describe('@hua/generation-cloud caller, FakeCloudMediaGateway and crash recovery contract', () => {
+  it('closes the original on an expired ticket and ignores IDs injected into model parameters', async () => {
+    const setup = createFakeCloudMediaSetup({ now: () => 1_000 })
+    const binding = setup.account.bind({ userId: 'user', accountId: 'account', environment: apiEnvironment })
+    const connection = setup.connections.select({ kind: 'image', model: imageModel, source: 'cloud' })
+    const route = await setup.routeResolver.resolve(connection, newGenTaskId(), uuidv7(), new AbortController().signal, binding)
+    const cancel = vi.fn()
+    const upload = vi.spyOn(setup.gateway.uploadTransport, 'request')
+    const caller = new CloudGatewayMediaCaller({
+      now: () => 61_000,
+      prepareInput: async () => ({
+        slot: '0', mime: 'image/png', bytes: '1', sha256: 'a'.repeat(64), body: new ReadableStream({ cancel }),
+      }),
+    })
+    await expect(caller.start({
+      ...imageTask, config: { ...imageTask.config, __cloudInputIds: [uuidv7()] },
+      media: [{ kind: 'image', mediaObjectId: uuidv7() }],
+    }, route)).rejects.toThrow('upload expired')
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(upload).not.toHaveBeenCalled()
+    expect(setup.gateway.freezes).toHaveLength(0)
+  })
+
   it('uploads inputs without freezing credits, enforces idempotent submit / KEY_CONFLICT and handles 202 cancel vs delivery race', async () => {
     const inputBytes = new TextEncoder().encode('fake-png-reference-bytes')
     const inputSha256 = createHash('sha256').update(inputBytes).digest('hex')
@@ -67,25 +89,22 @@ describe('@hua/generation-cloud caller, FakeCloudMediaGateway and crash recovery
     expect(setup.gateway.freezes).toHaveLength(1)
 
     // Same key + same pre-persisted input IDs replays the original task without a second credit freeze.
-    const replayTask: ProviderTask = {
-      ...videoTaskWithInput,
-      config: { ...videoTaskWithInput.config, __cloudInputIds: preparedSlots[0]!.ids },
-    }
-    const replayed = await setup.caller.start(replayTask, {
-      ...route1,
-      submissionToken: token1,
-    })
+    const replay = { ...route1, submissionToken: token1, cloudInputs: { inputIds: preparedSlots[0]!.ids } }
+    const replayed = await setup.caller.start(videoTaskWithInput, replay)
     expect(replayed.providerTaskId).toBe(started.providerTaskId)
     expect(setup.gateway.freezes).toHaveLength(1)
 
     // Same key + different parameters rejects with 409 HUA_GW_KEY_CONFLICT.
     await expect(setup.caller.start({
-      ...replayTask,
-      config: { ...replayTask.config, prompt: 'different prompt' },
-    }, {
-      ...route1,
-      submissionToken: token1,
-    })).rejects.toMatchObject({ statusCode: 409, providerCode: 'HUA_GW_KEY_CONFLICT' })
+      ...videoTaskWithInput,
+      config: { ...videoTaskWithInput.config, prompt: 'different prompt' },
+    }, replay)).rejects.toMatchObject({ statusCode: 409, providerCode: 'HUA_GW_KEY_CONFLICT' })
+
+    const wrongKey = uuidv7()
+    const unrelated = await route1.transport.request(`${setup.gatewayBaseUrl}/v1/media/tasks/by-key/${token1}`)
+    await expect(setup.caller.queryByToken(videoTaskWithInput, {
+      ...route1, submissionToken: wrongKey, transport: { request: async () => unrelated },
+    })).rejects.toMatchObject({ providerCode: 'HUA_GW_OUTCOME_UNKNOWN' })
 
     // Reconciling status stays in-flight on poll, marked reconciling: true.
     setup.gateway.setInFlightStatus(started.providerTaskId!, 'reconciling')
