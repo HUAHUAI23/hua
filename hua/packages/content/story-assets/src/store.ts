@@ -1,4 +1,5 @@
 /** SQLite story assets and transactional media references. */
+import { assetKey } from './names.ts'
 import type { HuaDb, SqliteSession } from '@hua/db'
 import { MediaError, type MediaStore, type MediaOwnerRef } from '@hua/media-store'
 import { TaskInitiatorSchema, type TaskInitiator } from '@hua/contracts'
@@ -413,7 +414,7 @@ export function createStoryAssets(
     },
     resolveRef(scope: AssetScope, ref: string, imageOptions?: ResolveImageOptions): ResolvedRef | undefined {
       if (!ref || ref.startsWith('@@')) return undefined
-      const key = ref.startsWith('@') ? ref.slice(1) : ref
+      const key = assetKey(ref, () => this.list(scope))
       return database.read(session => {
         if (imageOptions) {
           const assetRow = row(session,
