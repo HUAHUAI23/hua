@@ -89,8 +89,12 @@ export class SmsService {
     if (!valid) throw new AuthError('HUA_AUTH_BAD_REQUEST', 400, 'Complete the security verification again')
 
     const now = this.#now()
-    const cooldown = await this.#limit(phoneHash, 'sms:' + purpose, 1, 60, now)
+    // Registration and login share the same delivery budget, even on ambiguous timeouts.
+    const cooldown = await this.#limit(phoneHash, 'sms:cooldown', 1, 60, now)
     await this.#limit(phoneHash, 'sms:hour', 10, 3600, now)
+    const global = this.#digest('global')
+    await this.#limit(global, 'sms:minute', 100, 60, now)
+    await this.#limit(global, 'sms:day', 10_000, 86400, now)
     const id = uuidv7()
     const code = randomInt(1_000_000).toString().padStart(6, '0')
     const expiresAt = new Date(now.getTime() + 300_000)

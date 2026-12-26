@@ -18,7 +18,8 @@ it('declines a device without issuing a callback code or allowing approval in an
 })
 
 it('requires registration consent, keeps a failed challenge retryable and separates device approval from login', async () => {
-  const { app } = createFakeCloud()
+  const now = new Date()
+  const { app } = createFakeCloud(now)
   for (const purpose of ['register', 'login']) {
     const { user_code, post, page } = await startBrowserLogin(app)
     const login = await (await page()).text()
@@ -55,6 +56,7 @@ it('requires registration consent, keeps a failed challenge retryable and separa
     expect((await post(verifyPath, verified)).status).toBe(401)
     expect((await post('/auth/authorize', {})).status).toBe(401)
     await confirmAndExchange(app, user_code, session)
+    now.setTime(now.getTime() + 60_000)
   }
 })
 
