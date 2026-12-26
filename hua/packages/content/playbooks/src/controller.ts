@@ -235,7 +235,7 @@ export class PlaybooksController extends TypertRemoteService implements Playbook
   }
 
   /** @param edit - 待删除作品与预期修订。 */
-  @Remote
+  @Remote({ name: 'removeScript' })
   remove(edit: Edit): void {
     const remoteCtx = this.resolveRemoteContext()
     this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => {

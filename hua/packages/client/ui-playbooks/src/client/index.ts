@@ -258,7 +258,7 @@ function registerPlaybooks(ctx: Context): void {
       return created
     },
     updateScript: (edit, change) => ctx.remote.playbooks.update(edit, change).then(unwrap),
-    removeScript: edit => ctx.remote.playbooks.remove(edit).then(unwrap),
+    removeScript: edit => ctx.remote.playbooks.removeScript(edit).then(unwrap),
     currentCanvas: () => currentCanvasId,
     readChainOutcome: (session, id) => ctx.remote.chains.outcome(session, id).then(unwrap),
     readDraft: (id, version) => ctx.remote.documents.read(id, version === undefined ? undefined : { version }).then(unwrap),

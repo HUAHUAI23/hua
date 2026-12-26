@@ -114,7 +114,7 @@
 | `playbooks.create` | 已有工具 | `playbook_create` | 从已有文档的当前版本创建作品 |
 | `playbooks.createFromText` | 已有工具 | `playbook_create_from_text` | 在同一事务中保存原文与初版并创建作品，按作用域和请求 ID 去重 |
 | `playbooks.update` | 已有工具 | `playbook_rename`、`playbook_archive`、`playbook_unarchive`、`playbook_episode_add`、`playbook_episode_rename`、`playbook_episode_delete` | 校验作品修订后重命名、归档、取消归档、增集、修改集标题或确认删集 |
-| `playbooks.remove` | 已有工具 | `playbook_delete` | 经作者确认删除作品，保留文档与画布内容 |
+| `playbooks.removeScript` | 已有工具 | `playbook_delete` | 经作者确认删除作品，保留文档与画布内容 |
 | `playbooks.estimate` | 已有工具 | `playbook_run` | 写作前内部估算，#818 |
 | `playbooks.run` | 已有工具 | `playbook_run` | 启动单步写作 |
 | `playbooks.cancel` | 已有工具 | `cancel_task` | 请求取消 |
