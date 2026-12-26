@@ -2476,12 +2476,18 @@ importers:
       '@hua/agent-kit':
         specifier: workspace:~
         version: link:../agent-kit
+      '@hua/canvas':
+        specifier: workspace:~
+        version: link:../../canvas/canvas
       '@hua/documents':
         specifier: workspace:~
         version: link:../../content/documents
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/story-assets':
+        specifier: workspace:~
+        version: link:../../content/story-assets
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
