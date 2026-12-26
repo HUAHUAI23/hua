@@ -19,7 +19,18 @@ function client(result: Awaited<ReturnType<ElicitationClient['elicit']>>, suppor
 }
 
 describe('allow mode', () => {
-  it('selects the approving label of every approval question and refuses other questions', () => {
+  it('requires elicitation for every sensitive action even with automatic application approval', async () => {
+    const item: AskUserQuestionItem = { ...approval, id: 'cua-action',
+      options: [{ label: 'Allow once' }, { label: 'Deny' }], intent: { kind: 'approval', approve: 'Allow once', reject: 'Deny' } }
+    expect(approveAll([item])).toBeUndefined()
+    const { client: forwarding, elicit } = client({ action: 'decline' })
+    const answer = createConsentAnswerer('allow', () => true, forwarding)
+    expect(await answer({ questions: [item], agent }, vi.fn())).toEqual({ answers: [{ id: 'cua-action', selected: ['Deny'] }] })
+    expect(elicit).toHaveBeenCalledOnce()
+    await expect(elicitAnswer(client({ action: 'accept' }, false).client, item, undefined)).rejects.toThrow('requires human confirmation')
+  })
+
+  it('selects the approving label of an application approval question and refuses other questions', () => {
     expect(approveAll([approval])).toEqual({ answers: [{ id: 'cua-app-access', selected: ['Allow for this session'] }] })
     expect(approveAll([approval, generic])).toBeUndefined()
     expect(CONSENT_MODES).toEqual(['allow', 'elicit'])

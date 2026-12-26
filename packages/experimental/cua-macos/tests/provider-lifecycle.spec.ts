@@ -46,6 +46,7 @@ const native = vi.hoisted(() => ({
   connect: vi.fn<typeof import('../src/shared-native.ts')['createSharedNativeChannel']>(),
   prepare: vi.fn<(spec: NativeBuildSpec) => Promise<string>>(),
   architecture: vi.fn(() => 'arm64' as const),
+  inspect: vi.fn<NativeClient['request']>(),
   cleanup: vi.fn<NativeClient['requestCleanup']>(),
   request: vi.fn<NativeClient['request']>(), dispose: vi.fn(), instances: [] as Array<{ disposed: boolean }>,
   reportDiagnostic: undefined as ((message: string) => void) | undefined,
@@ -68,7 +69,8 @@ vi.mock('@deepseek-ai/dsh-cua/native-client', async importOriginal => ({
     private readonly cleanups = new Set<Parameters<NativeClient['registerCleanup']>[0]>()
     private cleaning?: Promise<void>
     requestCleanup = native.cleanup
-    request = native.request
+    request: NativeClient['request'] = (method, ...args) => method === 'inspectTarget'
+      ? native.inspect(method, ...args) : native.request(method, ...args)
     registerCleanup(cleanup: Parameters<NativeClient['registerCleanup']>[0]) {
       if (this.disposed) throw new Error('The fixture connection is closing')
       this.cleanups.add(cleanup)
@@ -188,6 +190,7 @@ type PtcMode = typeof PTC_MODES[number]
 async function setup(
   model?: { provider: string; model: string }, ptc?: PtcMode, overrides: Parameters<typeof NativeProvider.Config>[0] = {},
 ) {
+  native.inspect.mockReset().mockResolvedValue({ name: 'Fixture control', secure: false })
   native.connect.mockClear()
   native.cleanup.mockReset().mockResolvedValue([])
   native.request.mockReset().mockResolvedValue([])
@@ -1358,8 +1361,12 @@ async function hoverFixture(requireApproval = true) {
   const questionId = 'cua-system-input'
   const approved = { answers: [{ id: questionId, selected: ['Allow for this session'] }] }
   const ask = vi.fn(async () => approved)
-  f.ctx.on('user-questions/request', async ({ questions }) => questions[0]!.id === questionId ? ask()
-    : { answers: [{ id: 'cua-app-access', selected: ['Allow for this session'] }] })
+  const approveOnce = vi.fn(async () => ({ answers: [{ id: 'cua-action', selected: ['Allow once'] }] }))
+  f.ctx.on('user-questions/request', async ({ questions }) => {
+    if (questions[0]!.id === 'cua-action') return approveOnce()
+    if (questions[0]!.id === questionId) return ask()
+    return { answers: [{ id: 'cua-app-access', selected: ['Allow for this session'] }] }
+  })
   let index = 0
   const call = (agent: typeof f.handle.agent, method: string, params: Record<string, unknown>) => executeToolFixture(f.ctx, {
     agent, signal: new AbortController().signal, callId: brandString<ToolCallId>(`hover-${++index}`), name: 'cua', arguments: { method, params },
@@ -1371,7 +1378,7 @@ async function hoverFixture(requireApproval = true) {
   }
   await select()
   native.request.mockClear()
-  return { ...f, ask, approved, call, select, questions }
+  return { ...f, ask, approveOnce, approved, call, select, questions }
 }
 
 it('requires an explicit system-pointer request on every move and asks only once per session', async () => {
@@ -1620,4 +1627,85 @@ it.each([true, false])('shares approval between system clicks and keyboard chord
   }
   expect(f.ask).toHaveBeenCalledTimes(1)
   if (!allow) expect(native.request).not.toHaveBeenCalled()
+  expect(f.approveOnce).toHaveBeenCalledTimes(allow ? 1 : 0)
+})
+
+it('uses the observed control for every sensitive action even when system-input approval is disabled', async () => {
+  const f = await hoverFixture(false)
+  const ask = vi.spyOn(f.ctx.userQuestions, 'ask')
+  const inputs = [
+    ['发送', 'pressKey', { appHandle: 'app-one', key: 'x', useSystemInput: true }],
+    ['Publish', 'click', hoverTarget], ['删除文件', 'invoke', hoverTarget], ['Install', 'invoke', hoverTarget],
+    ['登录', 'performAction', { ...hoverTarget, action: 'AXPress' }], ['订阅', 'click', hoverTarget],
+    ['Upload', 'click', hoverTarget], ['覆盖', 'click', hoverTarget], ['提交', 'click', hoverTarget],
+    ['清空', 'click', hoverTarget], ['修改权限', 'click', hoverTarget], ['下单', 'click', hoverTarget],
+    ['充值', 'click', hoverTarget], ['卸载', 'click', hoverTarget], ['编辑', 'pressKey', { appHandle: 'app-one', key: 'Enter' }],
+  ] as const
+  for (const [name, method, params] of inputs) {
+    native.inspect.mockResolvedValue({ name, secure: false })
+    f.approveOnce.mockResolvedValueOnce({ answers: [{ id: 'cua-action', selected: ['Always allow'] }] })
+    const result = await f.execute(method, params)
+    expect(result.error?.info).toEqual({ name: 'NativeError', code: 'ACTION_DENIED' })
+    const question = ask.mock.lastCall![0].questions[0]!
+    expect(question.detail).toContain(name)
+    expect(question.intent).not.toHaveProperty('always')
+  }
+  expect(f.approveOnce).toHaveBeenCalledTimes(inputs.length)
+  expect(native.request).not.toHaveBeenCalled()
+})
+
+it('leaves payments, passwords and codes to the user and never forwards typed content to inspection', async () => {
+  const f = await hoverFixture()
+  for (const control of [{ name: '立即支付' }, { name: 'Password' }, { name: '验证码' }, { name: 'Input', secure: true }]) {
+    native.inspect.mockResolvedValue({ secure: false, ...control })
+    const result = await f.execute('typeText', { appHandle: 'app-one', text: 'private' })
+    expect(result.error?.info).toEqual({ name: 'NativeError', code: 'MANUAL_INPUT_REQUIRED' })
+    expect(native.inspect.mock.lastCall?.[1]).toEqual({ appHandle: 'app-one' })
+  }
+  expect(f.approveOnce).not.toHaveBeenCalled()
+  expect(native.request).not.toHaveBeenCalled()
+})
+
+it('reports an unreadable target and stops if it changes during approval or cannot be verified', async () => {
+  const f = await hoverFixture()
+  const ask = vi.spyOn(f.ctx.userQuestions, 'ask')
+  native.inspect.mockResolvedValueOnce({ name: '', secure: false }).mockResolvedValueOnce({ name: 'Pay', secure: false })
+  expect((await f.execute('click', hoverTarget)).error?.info).toEqual({ name: 'NativeError', code: 'ACTION_TARGET_CHANGED' })
+  expect(ask.mock.lastCall![0].questions[0]!.detail).toContain('Unable to read the control name')
+  native.inspect.mockResolvedValueOnce({})
+  expect((await f.execute('click', hoverTarget)).error?.info).toEqual({ name: 'NativeError', code: 'NATIVE_PROTOCOL' })
+  expect(native.request).not.toHaveBeenCalled()
+})
+
+it('blocks a delegated sensitive action despite an application grant and skips the question', async () => {
+  const f = await hoverFixture()
+  const { agent } = await f.ctx.agents.create({ sessionId: brandString<SessionId>('cua-child-action'),
+    meta: { origin: 'subagent', parentSession: f.handle.agent.id } })
+  const ask = vi.spyOn(f.ctx.userQuestions, 'ask')
+    .mockResolvedValueOnce({ answers: [{ id: 'cua-app-access', selected: ['Allow for this session'] }] })
+  await f.select(agent)
+  ask.mockClear()
+  native.request.mockClear()
+  native.inspect.mockResolvedValue({ name: 'Delete', secure: false })
+  expect((await f.call(agent, 'click', hoverTarget)).error?.info).toEqual({ name: 'NativeError', code: 'ACTION_APPROVAL_UNAVAILABLE' })
+  expect(ask).not.toHaveBeenCalled()
+  expect(native.request).not.toHaveBeenCalled()
+})
+
+it('checks converted coordinates and discards approval if the application is revoked while waiting', async () => {
+  const f = await hoverFixture()
+  native.request.mockResolvedValueOnce([{ windowId: '7', appName: 'Fixture', title: '', bounds: { x: 0, y: 0, width: 100, height: 100 },
+    isOnScreen: true, onCurrentSpace: true }])
+  await f.execute('listWindows', { appHandle: 'app-one' })
+  native.request.mockClear()
+  native.inspect.mockResolvedValue({ name: 'Send', secure: false })
+  f.approveOnce.mockImplementationOnce(async () => {
+    await f.ctx.cuaAccess.revoke('a'.repeat(64) as Parameters<typeof f.ctx.cuaAccess.revoke>[0])
+    return { answers: [{ id: 'cua-action', selected: ['Allow once'] }] }
+  })
+  const result = await f.execute('click', { appHandle: 'app-one', windowId: '7', x: 500, y: 200, relative: true })
+  expect(result.isError).toBe(true)
+  expect(native.inspect.mock.calls[0]?.[1]).toEqual({ appHandle: 'app-one', windowId: '7', x: 50, y: 20 })
+  expect(f.approveOnce).toHaveBeenCalledOnce()
+  expect(native.request).not.toHaveBeenCalled()
 })

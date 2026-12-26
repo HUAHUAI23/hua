@@ -1,23 +1,23 @@
 /** Computer Use presentation over the existing pending-question answer channel. */
-import type { PropsLocale, PropsRenderFactories, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { PropsLocale, PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ComposerChainProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-user-questions/client'
 import type {} from '@deepseek-ai/dsh-client-ui-approval/client'
 
 /**
- * Select application access and system-input questions; other interactions keep their renderer.
+ * Select application access, system input and single-action questions; other interactions keep their renderer.
  * @param pending The session's currently elected interaction.
  * @returns Its Computer Use decision, or null for another interaction.
  */
 export function selectApplicationApproval(pending: ComposerChainProps['pendingInteraction']) {
   if (pending?.kind !== 'question' || pending.questions.length !== 1) return null
   const item = pending.questions[0] as (typeof pending.questions)[number]
-  if ((item.id !== 'cua-app-access' && item.id !== 'cua-system-input') || item.intent?.kind !== 'approval') return null
+  if ((item.id !== 'cua-app-access' && item.id !== 'cua-system-input' && item.id !== 'cua-action') || item.intent?.kind !== 'approval') return null
   return { pending, item, intent: item.intent }
 }
 
 /** Composer bindings for a Computer Use decision and caller-owned localized copy. */
-export type ApplicationApprovalProps = PropsRuntime<'conversation.composer'> & PropsRenderFactories & PropsLocale<'cuaPermissions'> & {
+export type ApplicationApprovalProps = PropsRenderFactories & PropsLocale<'cuaPermissions'> & {
   matched: NonNullable<ReturnType<typeof selectApplicationApproval>>
   resolveText: (text: { en: string; [locale: string]: string }) => string
 }

@@ -97,17 +97,23 @@ it.each([false, true])('shows and dispatches explicit Windows system input only 
     authorization: { id: 'a'.repeat(64), name: 'Editor' } })
   expect((await call({ method: 'getApp', params: { selector: 'Editor' } })).isError).toBe(false)
   ask.mockClear()
-  native.request.mockClear().mockResolvedValue({ dispatched: true })
+  native.request.mockClear().mockImplementation(async method => method === 'inspectTarget'
+    ? { name: 'Editor', secure: false } : { dispatched: true })
   const key = { appHandle: 'app', windowId: '7', key: 'Tab', modifiers: [] }
   expect((await call({ method: 'pressKey', params: key })).isError).toBe(false)
-  expect(native.request).toHaveBeenCalledExactlyOnceWith('pressKey', key, expect.any(AbortSignal), expect.any(String))
+  expect(native.request).toHaveBeenCalledTimes(2)
+  expect(native.request).toHaveBeenNthCalledWith(1, 'inspectTarget', { appHandle: 'app', windowId: '7' }, expect.any(AbortSignal))
+  expect(native.request).toHaveBeenLastCalledWith('pressKey', key, expect.any(AbortSignal), expect.any(String))
   expect(ask).not.toHaveBeenCalled()
   native.request.mockClear()
   if (allow) {
     const params = { ...key, useSystemInput: true }
     expect((await call({ method: 'pressKey', params })).isError).toBe(false)
     expect(ask.mock.calls.map(([request]) => request.questions[0]?.id)).toEqual(['cua-system-input'])
-    expect(native.request).toHaveBeenCalledExactlyOnceWith('pressKey', params, expect.any(AbortSignal), expect.any(String))
+    expect(native.request).toHaveBeenCalledTimes(2)
+    expect(native.request).toHaveBeenNthCalledWith(1, 'inspectTarget',
+      { appHandle: 'app', windowId: '7', useSystemInput: true }, expect.any(AbortSignal))
+    expect(native.request).toHaveBeenLastCalledWith('pressKey', params, expect.any(AbortSignal), expect.any(String))
   } else {
     for (const useSystemInput of [false, true]) {
       const blocked = await call({ method: 'pressKey', params: { ...key, useSystemInput } })

@@ -48,6 +48,11 @@ export function createNativeFixture(selectorPid) {
       if (method === 'findApps') return [{ id: 'test.fixture', identity: null, displayName: 'Fixture', isRunning: true,
         ...(selectorPid === undefined ? {} : { pid: selectorPid }) }]
       if (method === 'getApp') {
+        if (params.selector === 'ai.hua.desktop') {
+          acquired = true
+          return { appHandle: 'fixture-app', name: 'Hua', bundleId: 'ai.hua.desktop', running: true,
+            authorization: { id: 'a'.repeat(64), name: 'Hua' } }
+        }
         if (params.selector !== 'test.fixture' && (selectorPid === undefined || params.selector !== String(selectorPid))) {
           throw new Error('Unknown fixture application selector')
         }
@@ -56,6 +61,7 @@ export function createNativeFixture(selectorPid) {
           authorization: { id: 'a'.repeat(64), name: 'Fixture', executablePath: '/fixture/app' } }
       }
       if (!acquired || params.appHandle !== 'fixture-app') throw new Error('Acquire the application before using its handle')
+      if (method === 'inspectTarget') return { name: 'Increment', secure: false }
       if (method === 'sendKeyEvent' || method === 'toggleMouse') {
         const key = params.key ?? params.mouseButton
         const index = held.findIndex(press => press.connection === connection && press.key === key)

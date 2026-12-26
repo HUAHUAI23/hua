@@ -55,6 +55,7 @@ export class CuaCoordinates {
   parameters(request: CuaOperation): Record<string, JsonValue> {
     const params = request.params
     const native = z.record(z.string(), z.json()).parse(params)
+    delete native.confirmation
     if (!('x' in params) && !('fromX' in params)) return native
     const frame = this.applications.get(params.appHandle as CuaAppHandle)?.get(params.windowId)
     if (!frame || frame.width <= 0 || frame.height <= 0) throw new NativeError('STALE_SNAPSHOT', 'Read fresh window state before coordinate input')

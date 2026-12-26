@@ -208,6 +208,12 @@ export interface CuaSurface {
  * and rejects resizing since that observation.
  */
 export interface CuaWindow extends CuaSurface {
+  /**
+   * @param action Sensitive action to explain to the user.
+   * @param object Specific recipient, file or other affected object.
+   * @returns A scoped object requesting separate confirmation for each input, without caching consent.
+   */
+  confirmAction(action: string, object: string): CuaWindow
   /** Opaque window identifier issued by the platform provider. */
   readonly windowId: string
   /**
@@ -262,6 +268,12 @@ export interface CuaWindow extends CuaSurface {
 }
 /** Application-level accessibility, window discovery and scope-dependent input operations. */
 export interface CuaApp extends CuaSurface {
+  /**
+   * @param action Sensitive action to explain to the user.
+   * @param object Specific recipient, file or other affected object.
+   * @returns A scoped object requesting separate confirmation for each input, without caching consent.
+   */
+  confirmAction(action: string, object: string): CuaApp
   readonly appHandle: CuaAppHandle
   /**
    * Request launch of a new instance of this application; the current App object keeps its selected target.

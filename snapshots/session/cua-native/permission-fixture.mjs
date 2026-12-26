@@ -12,7 +12,7 @@ export async function apply(ctx) {
   ctx.effect(() => close)
   ctx.on('user-questions/request', async (request) => ({ answers: request.questions.map(question => ({
     id: question.id,
-    selected: [question.question.includes('Denied Fixture') ? 'Deny' : 'Allow for this session'],
+    selected: [question.question.includes('Denied Fixture') ? 'Deny' : question.intent.approve],
   })) }))
   ctx.on('tools/post-execute', async (execution, _result, next) => {
     const decision = await next()

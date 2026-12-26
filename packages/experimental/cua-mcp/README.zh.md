@@ -82,6 +82,8 @@ claude mcp add-json dsh_cua '{"type":"stdio","command":"/absolute/path/to/dsh","
     helperPath: 'C:\absolute\path\to\dsh-cua-windows.exe'
 ```
 
+敏感操作每次都需要用户通过 elicitation 确认，包括 `allow` 模式。不支持 elicitation 的客户端无法批准这些操作。浏览器与聊天软件仅提供本会话授权。
+
 在 `elicit` 模式下，为 Windows 应用选择 `Always allow` 后，同一 profile 的后续连接可以沿用授权。选择 `Allow for this session` 只允许当前连接访问该应用。
 
 在其他 Host 上 profile 没有提供方也能启动：列表有 `cua_get_api_reference` 与 `cua_reset`，二者都返回指出缺少提供方的错误，调用 `cua_run_code` 以 `unknown tool` 失败。提供方行无法激活时（例如 Windows 行缺少 helper）列表相同，启动器会在 stderr 上指出失败原因。
@@ -94,7 +96,7 @@ claude mcp add-json dsh_cua '{"type":"stdio","command":"/absolute/path/to/dsh","
 
 `cua_reset` 只丢弃程序环境。程序进程结束，因此其中的变量、导入以及应用和窗口对象都不复存在；仍在运行的 `cua_run_code` 程序被取消，reset 在该程序返回之后才返回。连接的 Agent 连同其本机连接和授权决定都保留：本会话已放行的应用不会再次询问，已拒绝的应用保持拒绝，已保存的授权和 helper 的系统权限不受影响。下一个程序在新进程中启动，拥有新的 `cua` 对象，并通过 `cua.getApp` 重新选择应用；reset 期间到达的程序在它之后运行。进程清理失败的 reset 返回错误，此后程序会失败，直到后续的 `cua_reset` 成功。在环境不可用之后，或不希望保留的状态带入下一个任务时使用它。
 
-连接的 Agent 在 stdio 传输打开之前创建于工作区中，因此首次列表就带有它的注册项；客户端关闭 stdin 时销毁，进程随之退出。工作区是 `DSH_CUA_WORKSPACE`，变量未设置时为 Harness home 下的 `cua-mcp/workspace`；profile 会创建它，程序在其中启动，默认的 `workspace-write` 沙箱允许程序写入的也是这个目录，与客户端从哪个目录启动服务器无关。应用授权按该 Agent 遵循 [CUA 授权规则](../cua/README.zh.md)：`DSH_CUA_CONSENT=allow` 在无人值守下为本会话放行每个请求；默认的 `elicit` 把请求作为表单 elicitation 转发给客户端，答案即 CUA 的选项标签；被拒绝的表单为本会话记录一次拒绝，不支持 elicitation 的客户端会收到指明 `allow` 模式的错误。
+连接的 Agent 在 stdio 传输打开之前创建于工作区中，因此首次列表就带有它的注册项；客户端关闭 stdin 时销毁，进程随之退出。工作区是 `DSH_CUA_WORKSPACE`，变量未设置时为 Harness home 下的 `cua-mcp/workspace`；profile 会创建它，程序在其中启动，默认的 `workspace-write` 沙箱允许程序写入的也是这个目录，与客户端从哪个目录启动服务器无关。应用授权按该 Agent 遵循 [CUA 授权规则](../cua/README.zh.md)：`DSH_CUA_CONSENT=allow` 在无人值守下为本会话放行应用与系统输入请求；默认的 `elicit` 把请求作为表单 elicitation 转发给客户端，答案即 CUA 的选项标签；被拒绝的表单为本会话记录一次拒绝，不支持 elicitation 的客户端会收到指明 `allow` 模式的错误。
 
 -----
 
@@ -161,7 +163,7 @@ patch 还以 `screenshotTarget: { longEdge: 2048, maxBytes: 2097152 }` 挂载该
 
 - 成功结束的程序跨调用保持键盘键和鼠标按钮，并通过 system reminder 报告。程序失败、执行中的 cua_run_code 请求收到取消、重置和断连会释放所属输入。如果一次调用发送 down 后返回，客户端随后在模型思考期间暂停，服务端收不到取消：该输入可能持续按住，直到显式 up 或后续清理。
 - macOS 与原生 Windows Host 有提供方。其他 Host（包括 WSL）列出 `cua_get_api_reference` 与 `cua_reset`，二者都指出缺少提供方；调用 `cua_run_code` 以 `unknown tool` 失败。
-- Elicitation 使用 2025 版 MCP 请求模型；协商到 2026-07-28 修订版的客户端在授权请求时收到错误，应改用 `DSH_CUA_CONSENT=allow`。
+- Elicitation 使用 2025 版 MCP 请求模型；协商到 2026-07-28 修订版的客户端无法回答这类请求。`DSH_CUA_CONSENT=allow` 仅适用于应用与系统输入授权。
 - 不暴露程序沙箱提权和原始 `cua` 工具；`DSH_PERMISSION_MODE` 选择程序进程启动时的文件沙箱，工作区是它的 `workspace-write` 根。
 - `cua` API 参考只有在模型调用 `cua_get_api_reference` 时才到达模型。服务器观察不到既有连接上的新对话，也观察不到上下文压缩，因此由服务器说明和工具描述提出这一要求；不放行该工具的客户端，其模型只有执行规则可用。
 - 服务器不限制结果文本的大小。程序 inspect 一个很大的值时会原样返回全部内容，上限是程序运行时 64 MiB 的输出限制，只有客户端自己的输出上限能保护其上下文。

@@ -119,3 +119,30 @@ export const launchAccessQuestion = {
   ru: 'Разрешить запуск? Доступ к окнам запрашивается отдельно.',
   pt: 'Permitir iniciar esta entrada? O acesso às janelas é solicitado separadamente.',
 }
+
+const actionNames: Record<string, string> = {
+  click: '点击', pressKey: '按键', sendKeyEvent: '按下按键', toggleMouse: '按下鼠标', invoke: '执行默认操作',
+  performAction: '执行操作', setValue: '设置值', typeText: '输入文字', paste: '粘贴', drag: '拖动',
+}
+
+/**
+ * @param app Native application name.
+ * @param input Operation and key, independent of the assistant's description.
+ * @param name Native control name, empty when unavailable.
+ * @param action Intended action.
+ * @param object Affected object.
+ * @returns One-time approval copy including the limits of the observed target.
+ */
+export function actionDisplay(app: string, input: string, name: string, action: string, object: string) {
+  const purpose = [action, object].filter(Boolean).join(' · ')
+  const details = (operation: string) => [app, operation, purpose].filter(Boolean).join(' · ')
+  const localized = input.replace(/^\w+/u, method => actionNames[method] ?? method)
+  return {
+    question: { en: 'Allow this action once?', zh: '允许执行这一次操作吗？' },
+    approve: { en: 'Allow once', zh: '仅允许这一次' },
+    detail: {
+      en: details(input) + (name ? ` · Control “${name}”` : ' · Unable to read the control name. Check the target before allowing.'),
+      zh: details(localized) + (name ? ` · 控件「${name}」` : ' · 无法读取控件名称，请先核对操作对象。'),
+    },
+  }
+}

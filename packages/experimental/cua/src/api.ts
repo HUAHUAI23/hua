@@ -1,7 +1,7 @@
 /** Object facade over logged native operations; its caller owns evaluator persistence. */
 import type { z } from 'zod'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
-import { ActionNamesResult, ActionResult, ActionSchemaResult, AppResult, AppsResult, CapabilitiesResult, HoverResult, MouseMoveTargets, NativeAppsResult, Request, ShowResult, StateResult, WindowsResult } from './protocol.ts'
+import { ActionNamesResult, ActionResult, ActionSchemaResult, AppResult, AppsResult, CapabilitiesResult, HoverResult, inspectsTarget, MouseMoveTargets, NativeAppsResult, Request, ShowResult, StateResult, WindowsResult } from './protocol.ts'
 import type { CuaApi, CuaApp, CuaAppHandle, CuaCapabilities, CuaDispatch, CuaOperation, CuaProgramImage, CuaSurface, CuaWindow } from './types.ts'
 export type * from './types.ts'
 
@@ -74,6 +74,11 @@ export function createCuaApi(dispatch: CuaDispatch): CuaApi {
 
 type CuaScopeParams = (params: Record<string, JsonValue>) => Record<string, JsonValue>
 
+interface Confirmation {
+  action: string
+  object: string
+}
+
 function createCuaObjects(call: ReturnType<typeof validatedCall>): {
   createCuaApp(appHandle: CuaAppHandle, capabilities: CuaCapabilities): CuaApp
 } {
@@ -94,9 +99,10 @@ function createCuaObjects(call: ReturnType<typeof validatedCall>): {
     paramsFor: CuaScopeParams,
     requireAccessibility: () => void,
     requireKeyboard: () => void,
+    confirmation?: Confirmation,
   ) {
     const scopedCall = (method: CuaOperation['method'], params: Record<string, JsonValue>, options?: object) =>
-      call(method, paramsFor(params), options)
+      call(method, paramsFor(confirmation && inspectsTarget(method) ? { ...params, confirmation: { ...confirmation } } : params), options)
     const action = async (method: CuaOperation['method'], params: Record<string, JsonValue>, options?: object) =>
       ActionResult.parse(await scopedCall(method, params, options))
     function systemInputOptions(method: CuaOperation['method'], useSystemInput: boolean | undefined) {
@@ -174,16 +180,18 @@ function createCuaObjects(call: ReturnType<typeof validatedCall>): {
     }
     return { surface, call: scopedCall, action, elementParams, systemInputOptions }
   }
-  function createCuaWindow(appHandle: CuaAppHandle, windowId: string, capabilities: CuaCapabilities): CuaWindow {
+  function createCuaWindow(appHandle: CuaAppHandle, windowId: string, capabilities: CuaCapabilities,
+    confirmation?: Confirmation): CuaWindow {
     const base = createCuaSurface({ appHandle, windowId }, capabilities,
       params => ({ ...params, appHandle, windowId }), () => undefined, () => {
         if (!capabilities.keyboard.includes('window')) {
           throw new Error('Window-scoped keyboard input is not supported on current platform.')
         }
-      })
+      }, confirmation)
 
     return {
       ...base.surface, windowId,
+      confirmAction: (action, object) => createCuaWindow(appHandle, windowId, capabilities, { action, object }),
       async getScreenshot() {
         const value = await base.call('screenshot', {})
         if (value === null || typeof value !== 'object' || Array.isArray(value)
@@ -238,7 +246,7 @@ function createCuaObjects(call: ReturnType<typeof validatedCall>): {
       },
     }
   }
-  function createCuaApp(appHandle: CuaAppHandle, capabilities: CuaCapabilities): CuaApp {
+  function createCuaApp(appHandle: CuaAppHandle, capabilities: CuaCapabilities, confirmation?: Confirmation): CuaApp {
     const base = createCuaSurface({ appHandle }, capabilities, params => ({ ...params, appHandle }), () => {
       if (!capabilities.appLevelAccessibility) {
         throw new Error('Application-level accessibility is not supported on current platform; observe a window instead.')
@@ -247,9 +255,10 @@ function createCuaObjects(call: ReturnType<typeof validatedCall>): {
       if (!capabilities.keyboard.includes('app')) {
         throw new Error('App-scoped keyboard input is not supported on current platform.')
       }
-    })
+    }, confirmation)
     return {
       ...base.surface, appHandle,
+      confirmAction: (action, object) => createCuaApp(appHandle, capabilities, { action, object }),
       async launch() { return base.action('launchApp', {}) },
       async activate() { return base.action('activate', {}) },
       async getWindows() {
@@ -258,7 +267,7 @@ function createCuaObjects(call: ReturnType<typeof validatedCall>): {
       getWindow(windowId): Promise<CuaWindow> {
         const result = WindowsResult.element.shape.windowId.safeParse(windowId)
         if (!result.success) return Promise.reject(new Error(`getWindow ${requestIssueMessage(result.error.issues, ['params', 'windowId'])}`))
-        return Promise.resolve(createCuaWindow(appHandle, result.data, capabilities))
+        return Promise.resolve(createCuaWindow(appHandle, result.data, capabilities, confirmation))
       },
     }
   }

@@ -16,7 +16,11 @@ const nativeTraversalLimits = z.object({
 const app = { appHandle: z.string().min(1) }
 const pointer = { mouseButton: z.enum(['left', 'right', 'middle']).optional(),
   modifiers: z.array(z.enum(['command', 'control', 'ctrl', 'option', 'alt', 'shift', 'win', 'fn'])).optional() }
-const click = { ...pointer, clickCount: z.union([z.literal(1), z.literal(2)]).optional(),
+const confirmation = {
+  confirmation: z.object({ action: z.string().trim().min(1).max(120), object: z.string().trim().min(1).max(500) })
+    .strict().optional().describe('Ask the user about this action and object before sending this input.'),
+}
+const click = { ...confirmation, ...pointer, clickCount: z.union([z.literal(1), z.literal(2)]).optional(),
   holdMs: z.number().int().nonnegative().optional()
     .describe('Milliseconds between each mouse press and release; omitted for an ordinary click.') }
 const window = { ...app, windowId }
@@ -46,9 +50,9 @@ export const MouseMoveTargets = [
 ] as const
 
 const dragTargets = [
-  z.object({ ...window, ...pointer, snapshotId: z.string().min(1).optional(), relative: z.literal(false).optional(),
+  z.object({ ...confirmation, ...window, ...pointer, snapshotId: z.string().min(1).optional(), relative: z.literal(false).optional(),
     fromX: point, fromY: point, toX: point, toY: point }).strict(),
-  z.object({ ...window, ...pointer, snapshotId: z.string().min(1).optional(), relative: relativeCoordinate.relative,
+  z.object({ ...confirmation, ...window, ...pointer, snapshotId: z.string().min(1).optional(), relative: relativeCoordinate.relative,
     fromX: relativePoint, fromY: relativePoint, toX: relativePoint, toY: relativePoint }).strict(),
 ] as const
 
@@ -56,7 +60,7 @@ const systemInputOption = {
   useSystemInput: z.boolean().optional().describe('True sends system keyboard or mouse input and presses any requested keyboard modifiers. Omitted or false uses the provider default.'),
 }
 
-const toggle = z.object({ ...window, mouseButton: pointer.mouseButton.unwrap(), direction: z.enum(['down', 'up']) }).strict()
+const toggle = z.object({ ...confirmation, ...window, mouseButton: pointer.mouseButton.unwrap(), direction: z.enum(['down', 'up']) }).strict()
 
 function requestSchema<I extends z.ZodRawShape>(input: I) {
   return z.discriminatedUnion('method', [
@@ -76,8 +80,8 @@ function requestSchema<I extends z.ZodRawShape>(input: I) {
     }),
     operation('listActions', snapshot),
     operation('getActionSchema', { action: z.string().min(1) }),
-    operation('performAction', { ...snapshot, action: z.string().min(1), argument: jsonValue.optional() }),
-    operation('invoke', snapshot),
+    operation('performAction', { ...confirmation, ...snapshot, action: z.string().min(1), argument: jsonValue.optional() }),
+    operation('invoke', { ...confirmation, ...snapshot }),
     z.object({ method: z.literal('toggleMouse'), params: toggle.extend(input) }).strict(),
     z.object({ method: z.literal('mouseMove'), params: z.union(MouseMoveTargets.map(target => target.extend(input))) }).strict(),
     z.object({ method: z.literal('click'), params: z.union([
@@ -85,13 +89,13 @@ function requestSchema<I extends z.ZodRawShape>(input: I) {
       z.object({ ...absoluteCoordinate, ...click, ...input }).strict(),
       z.object({ ...relativeCoordinate, ...click, ...input }).strict(),
     ]) }).strict(),
-    operation('setValue', { ...snapshot, value: jsonValue }),
+    operation('setValue', { ...confirmation, ...snapshot, value: jsonValue }),
     operation('selectText', { ...snapshot, text: z.string().min(1), prefix: z.string().optional(), suffix: z.string().optional(),
       selectionType: z.enum(['text', 'cursor_before', 'cursor_after']).optional() }),
-    operation('typeText', { ...app, windowId: windowId.optional(), text: z.string() }),
-    operation('paste', { ...app, windowId: windowId.optional(), text: z.string(), format: z.enum(['text', 'html']).optional() }),
-    operation('pressKey', { ...app, ...input, windowId: windowId.optional(), key: z.string().min(1), modifiers: z.array(z.string()).optional() }),
-    operation('sendKeyEvent', { ...app, ...input, windowId: windowId.optional(), key: z.string().min(1), direction: z.enum(['down', 'up']) }),
+    operation('typeText', { ...confirmation, ...app, windowId: windowId.optional(), text: z.string() }),
+    operation('paste', { ...confirmation, ...app, windowId: windowId.optional(), text: z.string(), format: z.enum(['text', 'html']).optional() }),
+    operation('pressKey', { ...confirmation, ...app, ...input, windowId: windowId.optional(), key: z.string().min(1), modifiers: z.array(z.string()).optional() }),
+    operation('sendKeyEvent', { ...confirmation, ...app, ...input, windowId: windowId.optional(), key: z.string().min(1), direction: z.enum(['down', 'up']) }),
     z.object({ method: z.literal('scroll'), params: z.union([
       z.object({ ...absoluteCoordinate,
         deltaLinesX: z.number().int().min(-10).max(10), deltaLinesY: z.number().int().min(-10).max(10) }).strict(),
@@ -101,6 +105,14 @@ function requestSchema<I extends z.ZodRawShape>(input: I) {
     z.object({ method: z.literal('drag'), params: z.union(dragTargets.map(target => target.extend(input))) }).strict(),
     operation('screenshot', window),
   ])
+}
+
+/**
+ * @param method Requested desktop operation.
+ * @returns Whether the operation acts on an input target and can carry a confirmation request.
+ */
+export function inspectsTarget(method: string): boolean {
+  return ['performAction', 'invoke', 'click', 'toggleMouse', 'drag', 'setValue', 'typeText', 'paste', 'pressKey', 'sendKeyEvent'].includes(method)
 }
 
 /** Portable operations for providers without explicit system-input selection. */

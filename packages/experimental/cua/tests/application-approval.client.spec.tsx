@@ -7,6 +7,7 @@ import type { ApprovalCardInput } from '@deepseek-ai/dsh-client-ui-approval/clie
 import { PendingQuestion, createWaterfallRequest } from '@deepseek-ai/dsh-client-ui-user-questions/src/client/contract/slots.ts'
 import { ApplicationApproval, selectApplicationApproval, type ApplicationApprovalProps } from '../src/client/ApplicationApproval.tsx'
 import { en, zh } from '../src/client/locales.ts'
+import { actionDisplay } from '../src/locales.ts'
 
 type AskUserQuestionItem = PendingQuestion['questions'][number]
 type ApprovalIntent = Extract<NonNullable<AskUserQuestionItem['intent']>, { kind: 'approval' }>
@@ -100,4 +101,17 @@ it('shows the mouse interruption and expiry with only session approval and refus
   expect(card).toMatchObject({ title: display.question.zh, description: display.detail.zh, allowLabel: display.approve.zh })
   expect(card.onAlways).toBeUndefined()
   expect(card.warning).toBeUndefined()
+})
+
+it('shows a single-action decision with the application, affected object and missing control name', () => {
+  const display = actionDisplay('聊天', 'click (4, 10)', '', '发送消息', '小明')
+  const pending = new PendingQuestion('s1' as SessionId, [{ id: 'cua-action', question: display.question.en,
+    detail: display.detail.en, intent: { kind: 'approval', approve: display.approve.en, reject: 'Deny', display } }])
+  const factory = vi.fn((_name: string, _input: ApprovalCardInput) => null)
+  render(<ApplicationApproval {...{ matched: selectApplicationApproval(pending)!, renderFactorySlot: factory,
+    t: makeTranslate(zh), resolveText: text => text.zh } as ApplicationApprovalProps} />)
+  const card = factory.mock.calls[0]![1]
+  expect(card).toMatchObject({ title: '允许执行这一次操作吗？', allowLabel: '仅允许这一次',
+    description: '聊天 · 点击 (4, 10) · 发送消息 · 小明 · 无法读取控件名称，请先核对操作对象。' })
+  expect(card.onAlways).toBeUndefined()
 })

@@ -300,11 +300,11 @@ export class ApplicationAccess {
    * @returns The native result, with no implicit retry after consent or cancellation.
    */
   async run<T>(client: NativeClient, handle: CuaAppHandle, signal: AbortSignal,
-    dispatch: (signal: AbortSignal) => Promise<T>, prepare?: (signal: AbortSignal) => Promise<void>): Promise<T> {
+    dispatch: (signal: AbortSignal) => Promise<T>, prepare?: (signal: AbortSignal, application: string) => Promise<void>): Promise<T> {
     const { agent, selected, lifetime, requireAccess } = this.authorizedHandle(client, handle, signal)
     if (prepare) {
       await requireAccess()
-      await prepare(lifetime)
+      await prepare(lifetime, selected.identity.name)
       lifetime.throwIfAborted()
     }
     return this.options.store.withApplication(selected.identity.id, lifetime, async () => {

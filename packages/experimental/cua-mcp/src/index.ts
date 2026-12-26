@@ -24,8 +24,8 @@ export const inject = ['cmdlineArgs', 'appReady', 'appExit', 'profileContext', '
 /** Connection policy configurable from the profile patch. */
 export interface Config {
   /**
-   * Who grants application and pointer consent for the connection's Agent: `allow` grants every request for
-   * this session without a human; `elicit` forwards each request to the MCP client as a form elicitation.
+   * `allow` grants application and system-input requests for this session. `elicit` asks the client.
+   * Sensitive actions always require an explicit response through client elicitation.
    */
   consent: ConsentMode
   /**

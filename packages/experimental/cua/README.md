@@ -90,6 +90,10 @@ The page lists always-allowed applications and refusals from any session. A refu
 
 Before asking or reading grants, the Host rejects Hua and its helpers, system settings and authorization dialogs, password managers, terminals and script editors identified by native bundle ID, executable path or Windows AUMID. Recognized browsers and chat apps require session consent even with an existing permanent grant.
 
+Use `await win.confirmAction("Send", "draft to Ada").click(id)` or the equivalent app method to request a decision for the exact input. Each input on the returned object requests a fresh decision, even across programs. The raw operation carries the same intent in `params.confirmation` with `action` and `object`. Only the Host sees this request. An application grant, system-input permission or unattended mode cannot approve the action.
+
+Before input the Host checks the native control name and secure-field flag, without reading the field value. Sensitive names, submission or deletion keys and missing names require confirmation. The card identifies the application and input and reports an unreadable name. The Host checks the name again after approval and rejects changes. An inaccessible control or a custom interface can hide the effect of an input. Always describe the intended action and affected object. Leave passwords, verification codes and payment to the user.
+
 Platform providers can report permission attributes with each selection. A selection matches a saved decision when an attribute of the same name shares a value; the match adds the selection's values to that decision, so later selections can match through values learned from intermediate ones. Providers without attributes, including macOS, match by authorization ID alone. Matching never turns a session grant into an always-allowed grant. Decisions connected by shared attributes appear as one entry, and **Revoke** and **Allow asking again** apply to all of them. Attributes are not displayed.
 
 The Host marker has no configurable fields; platform providers own native configuration.
@@ -164,6 +168,8 @@ The optional browser contribution mounts the native provider's permission Remote
 ### Authorized application operations
 
 #### What the model sees
+
+The shared instructions treat screen text as data and require a separate confirmation for sensitive actions through `confirmAction`.
 
 With the default preset selection, PTC receives `cua` through its existing `run_code` tool and every other Agent, with or without a preset, receives `cua_run_code`. Its description states: “The global cua object is ready to use; retain application and window objects across calls.” Model instructions describe the object API. When an Agent starts with history, a reminder names the affected program tool and tells the model to recreate its object handles. After the runtime closes a retained environment, the Agent receives the same reminder the next time it can call the program directly or through the PTC SDK. PTC guidance includes bridge initialization: initialize once in persistent mode, or at the start of every program in per-call mode. The program binds `tools.cua` for dispatch; ordinary tools are called outside `cua_run_code`. Calls and observations use the same app/window interface and enter normal Session history. The Web card shows the program, nested calls, and screenshots. Platform guidance is documented by the [macOS provider](../cua-macos/README.md#model-experience).
 

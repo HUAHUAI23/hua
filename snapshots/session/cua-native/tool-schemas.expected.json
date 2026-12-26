@@ -439,6 +439,27 @@
               "params": {
                 "type": "object",
                 "properties": {
+                  "confirmation": {
+                    "description": "Ask the user about this action and object before sending this input.",
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120
+                      },
+                      "object": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "object"
+                    ],
+                    "additionalProperties": false
+                  },
                   "appHandle": {
                     "type": "string",
                     "minLength": 1
@@ -489,6 +510,27 @@
               "params": {
                 "type": "object",
                 "properties": {
+                  "confirmation": {
+                    "description": "Ask the user about this action and object before sending this input.",
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120
+                      },
+                      "object": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "object"
+                    ],
+                    "additionalProperties": false
+                  },
                   "appHandle": {
                     "type": "string",
                     "minLength": 1
@@ -531,6 +573,27 @@
               "params": {
                 "type": "object",
                 "properties": {
+                  "confirmation": {
+                    "description": "Ask the user about this action and object before sending this input.",
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120
+                      },
+                      "object": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "object"
+                    ],
+                    "additionalProperties": false
+                  },
                   "appHandle": {
                     "type": "string",
                     "minLength": 1
@@ -738,6 +801,27 @@
                         "minLength": 1,
                         "description": "Opaque string defined by the platform provider, valid for at least the lifetime of one snapshot."
                       },
+                      "confirmation": {
+                        "description": "Ask the user about this action and object before sending this input.",
+                        "type": "object",
+                        "properties": {
+                          "action": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 120
+                          },
+                          "object": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 500
+                          }
+                        },
+                        "required": [
+                          "action",
+                          "object"
+                        ],
+                        "additionalProperties": false
+                      },
                       "mouseButton": {
                         "type": "string",
                         "enum": [
@@ -819,6 +903,27 @@
                         "description": "Omitted or false uses pixels in the latest screenshot returned by this tool.",
                         "type": "boolean",
                         "const": false
+                      },
+                      "confirmation": {
+                        "description": "Ask the user about this action and object before sending this input.",
+                        "type": "object",
+                        "properties": {
+                          "action": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 120
+                          },
+                          "object": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 500
+                          }
+                        },
+                        "required": [
+                          "action",
+                          "object"
+                        ],
+                        "additionalProperties": false
                       },
                       "mouseButton": {
                         "type": "string",
@@ -905,6 +1010,27 @@
                         "const": true,
                         "description": "Use integer thousandths of the window width and height, from 0 to 999."
                       },
+                      "confirmation": {
+                        "description": "Ask the user about this action and object before sending this input.",
+                        "type": "object",
+                        "properties": {
+                          "action": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 120
+                          },
+                          "object": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 500
+                          }
+                        },
+                        "required": [
+                          "action",
+                          "object"
+                        ],
+                        "additionalProperties": false
+                      },
                       "mouseButton": {
                         "type": "string",
                         "enum": [
@@ -980,6 +1106,27 @@
               "params": {
                 "type": "object",
                 "properties": {
+                  "confirmation": {
+                    "description": "Ask the user about this action and object before sending this input.",
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120
+                      },
+                      "object": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "object"
+                    ],
+                    "additionalProperties": false
+                  },
                   "appHandle": {
                     "type": "string",
                     "minLength": 1
@@ -1087,6 +1234,27 @@
               "params": {
                 "type": "object",
                 "properties": {
+                  "confirmation": {
+                    "description": "Ask the user about this action and object before sending this input.",
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120
+                      },
+                      "object": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "object"
+                    ],
+                    "additionalProperties": false
+                  },
                   "appHandle": {
                     "type": "string",
                     "minLength": 1
@@ -1122,6 +1290,27 @@
               "params": {
                 "type": "object",
                 "properties": {
+                  "confirmation": {
+                    "description": "Ask the user about this action and object before sending this input.",
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120
+                      },
+                      "object": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "object"
+                    ],
+                    "additionalProperties": false
+                  },
                   "appHandle": {
                     "type": "string",
                     "minLength": 1
@@ -1164,6 +1353,27 @@
               "params": {
                 "type": "object",
                 "properties": {
+                  "confirmation": {
+                    "description": "Ask the user about this action and object before sending this input.",
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120
+                      },
+                      "object": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "object"
+                    ],
+                    "additionalProperties": false
+                  },
                   "appHandle": {
                     "type": "string",
                     "minLength": 1
@@ -1210,6 +1420,27 @@
               "params": {
                 "type": "object",
                 "properties": {
+                  "confirmation": {
+                    "description": "Ask the user about this action and object before sending this input.",
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120
+                      },
+                      "object": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "object"
+                    ],
+                    "additionalProperties": false
+                  },
                   "appHandle": {
                     "type": "string",
                     "minLength": 1
@@ -1379,6 +1610,27 @@
                   {
                     "type": "object",
                     "properties": {
+                      "confirmation": {
+                        "description": "Ask the user about this action and object before sending this input.",
+                        "type": "object",
+                        "properties": {
+                          "action": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 120
+                          },
+                          "object": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 500
+                          }
+                        },
+                        "required": [
+                          "action",
+                          "object"
+                        ],
+                        "additionalProperties": false
+                      },
                       "appHandle": {
                         "type": "string",
                         "minLength": 1
@@ -1453,6 +1705,27 @@
                   {
                     "type": "object",
                     "properties": {
+                      "confirmation": {
+                        "description": "Ask the user about this action and object before sending this input.",
+                        "type": "object",
+                        "properties": {
+                          "action": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 120
+                          },
+                          "object": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 500
+                          }
+                        },
+                        "required": [
+                          "action",
+                          "object"
+                        ],
+                        "additionalProperties": false
+                      },
                       "appHandle": {
                         "type": "string",
                         "minLength": 1

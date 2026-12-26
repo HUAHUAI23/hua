@@ -167,6 +167,7 @@ function createApplicationState(socket, record, application, captureBroker, conn
       } }
     }
     if (method === 'listWindows') return windows()
+    if (method === 'inspectTarget') return { name: 'Fixture control', secure: false }
     if (params.windowId !== undefined && !windows().some(window => window.windowId === params.windowId)) refuse('WINDOW_UNAVAILABLE', 'Window is closed or belongs to another application')
     const writableFailureFile = new URL('./fixture-ax-writability-failure', import.meta.url)
     const writableFailure = existsSync(writableFailureFile) ? readFileSync(writableFailureFile, 'utf8') : undefined

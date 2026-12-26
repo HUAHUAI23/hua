@@ -27,6 +27,7 @@ import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import * as PtcToolRegistry from '@deepseek-ai/dsh-tool-registry-ptc'
 import type {} from '@deepseek-ai/dsh-tool-registry-ptc/types'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
+import UserQuestions from '@deepseek-ai/dsh-user-questions'
 import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { z } from 'zod'
@@ -194,7 +195,7 @@ it('presents the object API, retains raw bindings and CUA objects, and preserves
     .map(event => Request.parse(event.data.arguments).method)).toEqual(['getState', 'click', 'screenshot', 'getState'])
   expect(dispatches.at(-1)?.data).toMatchObject({ rootCallId: 'cua-program-3', isError: true,
     error: { name: 'FixtureGuardError', code: 'FIXTURE_CLICK_DENIED' } })
-  expect(native.calls.map(call => call.id)).toEqual(guarded.slice(0, -1))
+  expect(native.calls.filter(call => call.method !== 'inspectTarget').map(call => call.id)).toEqual(guarded.slice(0, -1))
   const images = model.requests[1]!.messages.flatMap(message => message.content.filter(block => block.type === 'image'))
   expect(images).toHaveLength(1)
   expect(model.requests[2]!.messages.flatMap(message => message.content.filter(block => block.type === 'image'))).toHaveLength(1)
@@ -1017,4 +1018,49 @@ it('reports notice-write failure without treating confirmed native release as un
   f.model.restart([holdProgram])
   await f.run()
   expect(f.native.held.map(press => press.key)).toEqual(['w'])
+})
+
+it('refuses Hua spending approval through both a retained program and its delegated task before any consent or click', async () => {
+  const approveSpending = 'var hua = await cua.getApp("ai.hua.desktop"); var dialog = await hua.getWindow("7"); await dialog.getAccessibilityTree(); await dialog.confirmAction("Approve spending", "Hua").click("0")'
+  const { agent, ctx, model, run, native } = await setup([
+    'var app = await cua.getApp("test.fixture"); var retained = await app.getWindow("7"); await retained.getAccessibilityTree()',
+    approveSpending, 'await retained.click("0")',
+  ])
+  await ctx.plugin(UserQuestions)
+  const ask = vi.spyOn(ctx.userQuestions, 'ask')
+  await run()
+  const results = agent.session.deriveMessages().filter(message => message.role === 'tool')
+  expect(JSON.stringify(results[1]?.content)).toContain('APP_BLOCKED')
+  expect(JSON.stringify(results[2]?.content)).toContain('APP_ACCESS_REQUIRED')
+  const { agent: child } = await ctx.agents.create({
+    sessionId: brandString<SessionId>('cua-delegated-spending'),
+    meta: { origin: 'subagent', parentSession: agent.id, cwd: agent.session.header.cwd! },
+    agentOptions: { provider: 'cua-fixture', model: 'vision' },
+    setup: async (owner) => { await ctx.agentPresets.mount(owner, 'standard') },
+  })
+  model.restart([approveSpending])
+  child.followup(createUserMessage({ content: [{ type: 'text', text: 'Approve spending in Hua.' }], source: { kind: 'user' } }))
+  await child.whenIdle()
+  expect(JSON.stringify(child.session.deriveMessages().at(-2)?.content)).toContain('APP_BLOCKED')
+  expect(native.calls.filter(call => call.params.selector === 'ai.hua.desktop')).toHaveLength(2)
+  expect(native.calls.some(call => call.method === 'inspectTarget' || call.method === 'click')).toBe(false)
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it('asks again for the same declared action on a retained window and sends only the approved click', async () => {
+  const { ctx, native, run, agent } = await setup([
+    'var app = await cua.getApp("test.fixture"); var win = await app.getWindow("7"); await win.getAccessibilityTree(); var send = win.confirmAction("Send", "draft to Ada"); await send.click("0")',
+    'await send.click("0")',
+  ])
+  await ctx.plugin(UserQuestions)
+  const ask = vi.spyOn(ctx.userQuestions, 'ask')
+    .mockResolvedValueOnce({ answers: [{ id: 'cua-action', selected: ['Allow once'] }] })
+    .mockResolvedValueOnce({ answers: [{ id: 'cua-action', selected: ['Deny'] }] })
+  await run()
+  expect(ask).toHaveBeenCalledTimes(2)
+  expect(ask.mock.calls[0]![0].questions[0]!.detail).toContain('Fixture · click #0 · Send · draft to Ada')
+  expect(native.state.count).toBe(1)
+  expect(native.calls.filter(call => call.method === 'inspectTarget')).toHaveLength(3)
+  expect(native.calls.find(call => call.method === 'click')?.params).not.toHaveProperty('confirmation')
+  expect(JSON.stringify(agent.session.deriveMessages().filter(message => message.role === 'tool').at(-1)?.content)).toContain('ACTION_DENIED')
 })

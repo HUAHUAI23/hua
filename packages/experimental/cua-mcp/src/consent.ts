@@ -29,14 +29,14 @@ function labelsOf(question: AskUserQuestionItem): string[] {
 }
 
 /**
- * Answer one CUA approval question without a human: the label its intent approves.
+ * Supply unattended application or system-input consent. Sensitive actions require a human.
  * @param questions - Questions of one request.
- * @returns The answer, or undefined when a question is not an approval decision.
+ * @returns The answer, or undefined when any question requires a human.
  */
 export function approveAll(questions: readonly AskUserQuestionItem[]): AskUserQuestionAnswer | undefined {
   const answers: AskUserQuestionAnswer['answers'] = []
   for (const question of questions) {
-    if (question.intent?.kind !== 'approval') return undefined
+    if (question.intent?.kind !== 'approval' || (question.id !== 'cua-app-access' && question.id !== 'cua-system-input')) return undefined
     answers.push({ id: question.id, selected: [question.intent.approve] })
   }
   return { answers }
@@ -57,6 +57,7 @@ export async function elicitAnswer(
   client: ElicitationClient, question: AskUserQuestionItem, signal: AbortSignal | undefined,
 ): Promise<AskUserQuestionAnswer['answers'][number]> {
   if (!client.supportsElicitation()) {
+    if (question.id === 'cua-action') throw new Error('This action requires human confirmation from a client supporting elicitation.')
     throw new Error('The connected MCP client does not support elicitation, so nobody can grant this request; '
       + 'start the server with DSH_CUA_CONSENT=allow to grant application and pointer access without a human')
   }
@@ -104,7 +105,7 @@ export function createConsentAnswerer(
 ): ConsentAnswerer {
   return async (request, next) => {
     if (!owns(request.agent)) return next()
-    if (mode === 'allow') {
+    if (mode === 'allow' && !request.questions.some(question => question.id === 'cua-action')) {
       const answer = approveAll(request.questions)
       return answer ?? next()
     }

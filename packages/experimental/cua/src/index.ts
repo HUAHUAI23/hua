@@ -15,14 +15,15 @@ import { z } from 'zod'
 import { NativeClient, NativeError, type NativeClientConfig, type NativeChannelFactory } from './native-client.ts'
 import { SystemInputControl } from './system-input.ts'
 import { CuaHeldInputs } from './held-inputs.ts'
-import { withHeldInputGuidance, withSystemInputGuidance } from './guidance.ts'
+import { ACTION_GUIDANCE, withHeldInputGuidance, withSystemInputGuidance } from './guidance.ts'
 import { CuaPermissionStore } from './permission-store.ts'
 import { ApplicationAuthorizationResult, installCuaAccess } from './access.ts'
 import type { CuaApplicationGrant, CuaApplicationId, CuaSystemPermission } from './access-types.ts'
 import type { CuaAppHandle, CuaOperation, CuaStartupCapabilities } from './types.ts'
-import { ApplicationIcon, AppResult, NativeScreenshotResult, Request, SystemInputRequest, ScreenshotResult } from './protocol.ts'
+import { ApplicationIcon, AppResult, inspectsTarget, NativeScreenshotResult, Request, SystemInputRequest, ScreenshotResult } from './protocol.ts'
 import { CuaConfigFields, type CuaScreenshotTargetConfig, type CuaStandaloneRunCodeConfig } from './config.ts'
 import { fixedScreenshotTarget, installCuaTools } from './tool-registration.ts'
+import { prepareAction } from './action-approval.ts'
 import { CuaCoordinates } from './coordinates.ts'
 import { observeNativeWindows } from './native-observation.ts'
 import { ToolArgsError, ToolContextUnavailableError, type ToolDefinition, type ToolExecution } from '@deepseek-ai/dsh-tools'
@@ -269,7 +270,8 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
   const formatGuidance = (text: string): string => {
     const inputGuidance = heldInputs ? withHeldInputGuidance(text) : text
     const instructions = systemInput ? withSystemInputGuidance(inputGuidance) : inputGuidance
-    return `${instructions}\n\nAccessibility tree defaults: maxElements=${config.maxElements}, maxDepth=${config.maxDepth}.\n\nMaximum click holdMs: ${config.maxClickHoldMs} ms.`
+    return `${instructions}\n\n${ACTION_GUIDANCE}\n\n`
+      + `Accessibility tree defaults: maxElements=${config.maxElements}, maxDepth=${config.maxDepth}.\n\nMaximum click holdMs: ${config.maxClickHoldMs} ms.`
   }
   const guidance = formatGuidance(backend.getGuidance('raw', systemInput))
   const programGuidance = formatGuidance(backend.getGuidance('standalone', systemInput))
@@ -320,9 +322,10 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
       for (const result of [...results, ...releases]) if (result.status === 'rejected') errors.push(result.reason)
       if (errors.length > 0) ctx.logger.error(new AggregateError(errors, 'dsh-cua helper cleanup failed'))
     }
-    const callNative = async (request: CuaOperation, execution: Readonly<CuaExecution>, useSystemInput?: boolean) => {
+    const callNative = async (request: CuaOperation, execution: Readonly<CuaExecution>,
+      useSystemInput?: boolean, preparedInput?: Record<string, JsonValue>) => {
       const { method, params: parsedParams } = request
-      const params = execution.coordinates.parameters(request)
+      const params = preparedInput ?? execution.coordinates.parameters(request)
       const agent = execution.agent
       const signal = execution.signal
       signal.throwIfAborted()
@@ -471,15 +474,24 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
           const nativeClient = client
           const route = heldInputs && request.method === 'toggleMouse' && request.params.direction === 'up'
             ? undefined : systemInputControl?.resolve(agent, 'useSystemInput' in request.params && request.params.useSystemInput === true)
+          const inspect = inspectsTarget(request.method) && !('direction' in request.params && request.params.direction === 'up')
+          let preparedInput: Record<string, JsonValue> | undefined
+          let verify: Awaited<ReturnType<typeof prepareAction>>
+          const prepare = inspect ? async (signal: AbortSignal, application: string) => {
+            await route?.prepare?.(signal)
+            preparedInput = owner.coordinates.parameters(request)
+            verify = await prepareAction(ctx, agent, application, request, preparedInput, nativeClient, signal)
+          } : route?.prepare
           if (route?.prepare) owner.coordinates.parameters(request)
           const dispatch = async (signal: AbortSignal) => {
+            await verify?.(signal)
             const scoped = { ...execution, agent, signal, nativeClient, coordinates: owner.coordinates }
-            const result = await callNative(request, scoped, route?.useSystemInput)
+            const result = await callNative(request, scoped, route?.useSystemInput, preparedInput)
             signal.throwIfAborted()
             return result
           }
           return 'appHandle' in request.params
-            ? access.run(nativeClient, request.params.appHandle as CuaAppHandle, signal, dispatch, route?.prepare)
+            ? access.run(nativeClient, request.params.appHandle as CuaAppHandle, signal, dispatch, prepare)
             : dispatch(signal)
         })()
         pending.set(operation, agent)
