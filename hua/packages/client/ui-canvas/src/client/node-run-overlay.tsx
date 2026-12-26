@@ -153,7 +153,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
   const downstream = useMemo(() => showDownstreamButton && nodes && edges
     ? downstreamNodes(nodeId, nodes, edges) : [], [showDownstreamButton, nodeId, nodes, edges])
   const price = useRunPrice(pricing, single, t)
-  const downstreamPrice = useRunPrice(pricing, downstream, t)
+  const downstreamPrice = useRunPrice(pricing, downstream, t, edges)
 
   if ((!displayStatus && !isStale) || !runtime) return null
 

@@ -300,7 +300,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
   const price = useNodeQuote(props, key, useMemo(() => [id], [id]))
   const downstream = useMemo(() => hasDownstream && flows?.runDownstream && props.nodes && props.edges
     ? downstreamNodes(id, props.nodes, props.edges) : [], [hasDownstream, flows, id, props.nodes, props.edges])
-  const downstreamPrice = useRunPrice(props, downstream, t)
+  const downstreamPrice = useRunPrice(props, downstream, t, props.edges)
   const [preview, setPreview] = useState<{ amount: number; currency: string } | null>()
   const estimate = flows?.estimate
   const readyToPrice = !cloud && !blocked && !!data?.prompt.trim() && !!selectedModel && !busy

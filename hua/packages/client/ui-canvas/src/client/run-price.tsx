@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import type { CanvasEdge, CanvasNode } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
 import type { CanvasComposerProps, CanvasTranslate } from './node-registry.ts'
-import { collectDownstreamRunnablePlan } from './continuation.ts'
+import { collectDownstreamRunnablePlan, limitDownstreamPlan } from '../continuation.ts'
 import css from './surface.module.css'
 
 export function extractErrorCode(error: unknown): string | undefined {
@@ -20,7 +20,12 @@ export function extractErrorCode(error: unknown): string | undefined {
 type QuoteState = { key: string } & ({ amount: number; expiresAt: number } | { error: string })
 
 /** 报价只属于本次选择。等待编辑保存后再询价，忽略取消后才到达的响应。 */
-export function useNodeQuote({ quoteNode, t }: Pick<CanvasComposerProps, 'quoteNode' | 't'>, key: string | undefined, ids: readonly NodeId[]) {
+export function useNodeQuote(
+  { quoteNode, t }: Pick<CanvasComposerProps, 'quoteNode' | 't'>,
+  key: string | undefined,
+  ids: readonly NodeId[],
+  predecessors?: ReadonlyMap<NodeId, readonly NodeId[]>,
+) {
   const [result, setResult] = useState<QuoteState>()
   const [attempt, setAttempt] = useState(0)
   const retry = useCallback(() => { setResult(undefined); setAttempt(value => value + 1) }, [])
@@ -33,7 +38,7 @@ export function useNodeQuote({ quoteNode, t }: Pick<CanvasComposerProps, 'quoteN
     const { signal } = controller
     let expiry: ReturnType<typeof setTimeout> | undefined
     const timer = setTimeout(() => {
-      void Promise.all(ids.map(id => quoteNode(id, signal))).then(quotes => {
+      void Promise.all(ids.map(id => quoteNode(id, signal, predecessors?.get(id)))).then(quotes => {
         const amount = quotes.reduce((sum, quote) => sum + quote.amount, 0)
         const expiresAt = Math.min(...quotes.map(quote => quote.expiresAt))
         if (signal.aborted) return
@@ -53,7 +58,7 @@ export function useNodeQuote({ quoteNode, t }: Pick<CanvasComposerProps, 'quoteN
       clearTimeout(timer)
       clearTimeout(expiry)
     }
-  }, [key, attempt, ids, quoteNode, retry])
+  }, [key, attempt, ids, predecessors, quoteNode, retry])
   const active = result?.key === key ? result : undefined
   const quote = active && 'amount' in active && active.expiresAt > Date.now() ? active : undefined
   const failed = active && 'error' in active
@@ -64,8 +69,9 @@ export function useNodeQuote({ quoteNode, t }: Pick<CanvasComposerProps, 'quoteN
   }
 }
 
-export function downstreamNodes(id: NodeId, nodes: readonly CanvasNode[], edges: readonly CanvasEdge[]) {
-  const ids = new Set(collectDownstreamRunnablePlan(id, nodes, edges).order)
+export function downstreamNodes(id: NodeId, nodes: readonly CanvasNode[], edges: readonly CanvasEdge[], until?: NodeId) {
+  const plan = collectDownstreamRunnablePlan(id, nodes, edges)
+  const ids = new Set((until ? limitDownstreamPlan(plan, until) : plan).order)
   return nodes.filter(node => ids.has(node.id))
 }
 
@@ -75,10 +81,23 @@ const noSubscription = () => () => {}
 const noSnapshot = () => undefined
 
 /** 以最早过期的报价为准。来源、账号或生成参数改变时立即作废合计。 */
-export function useRunPrice({ billing, quoteNode }: RunPricing, nodes: readonly CanvasNode[], t: CanvasTranslate) {
+export function useRunPrice(
+  { billing, quoteNode }: RunPricing, nodes: readonly CanvasNode[], t: CanvasTranslate,
+  edges?: readonly CanvasEdge[], groups?: ReadonlyMap<NodeId, NodeId>,
+) {
   const view = useSyncExternalStore(billing?.subscribe ?? noSubscription, billing?.get ?? noSnapshot)
   const sources = view?.sources
   const plan = useMemo(() => {
+    const members = new Set(nodes.map(node => node.id))
+    const predecessors = new Map<NodeId, NodeId[]>()
+    for (const { source, target, kind } of edges ?? []) {
+      if (kind === 'reference' || !members.has(source) || !members.has(target)) continue
+      // Multiple independently submitted targets never wait for one another.
+      if (groups && (!groups.has(source) || groups.get(source) !== groups.get(target))) continue
+      const sourcesForTarget = predecessors.get(target) ?? []
+      if (!sourcesForTarget.includes(source)) sourcesForTarget.push(source)
+      predecessors.set(target, sourcesForTarget)
+    }
     const ids: NodeId[] = []
     const inputs = []
     let pending = false
@@ -89,10 +108,10 @@ export function useRunPrice({ billing, quoteNode }: RunPricing, nodes: readonly 
       if (!source) pending = true
       if (source !== 'cloud') continue
       ids.push(id)
-      inputs.push([id, data.model, data.prompt, data.params, data.mediaSlots])
+      inputs.push([id, data.model, data.prompt, data.params, data.mediaSlots, predecessors.get(id)])
     }
-    return { ids, inputs, pending }
-  }, [nodes, sources])
+    return { ids, inputs, pending, predecessors }
+  }, [nodes, sources, edges, groups])
   const cloud = plan.ids.length > 0
   let reason: string | undefined
   if (view && nodes.length) {
@@ -101,7 +120,7 @@ export function useRunPrice({ billing, quoteNode }: RunPricing, nodes: readonly 
     else if (cloud) reason = view.cloud.blocked ?? (quoteNode ? undefined : t('priceFailed'))
   }
   const key = cloud && !reason ? JSON.stringify([plan.inputs, view?.cloud.revision]) : undefined
-  const price = useNodeQuote({ quoteNode, t }, key, plan.ids)
+  const price = useNodeQuote({ quoteNode, t }, key, plan.ids, plan.predecessors)
   function ready() {
     if (reason || (cloud && (!price.quote || price.quote.expiresAt <= Date.now()))) return false
     const latest = billing?.get()

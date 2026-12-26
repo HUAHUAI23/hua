@@ -94,19 +94,24 @@ export function SelectionRun({ t, nodes, edges, selected, flows, disabled, subsc
   runtime: (id: NodeId) => CanvasNodeRuntimeState | undefined
 }) {
   const targets = useMemo(() => selectionRunTargets(nodes, new Set(selected), edges), [nodes, selected, edges])
-  const watched = useMemo(() => targets.flatMap(target => {
-    if ('nodeId' in target) return [target.nodeId]
-    const { groupId, memberIds } = target
-    const members = memberIds ?? (isSectionNode(nodes.find(node => node.id === groupId))
-      ? collectSectionRunIds(nodes, groupId)
-      : nodes.filter(node => node.frame.parentId === groupId && 'mediaView' in node.data).map(node => node.id))
-    return [groupId, ...members]
-  }), [nodes, targets])
+  const { watched, groups } = useMemo(() => {
+    const groups = new Map<NodeId, NodeId>()
+    const watched = targets.flatMap(target => {
+      if ('nodeId' in target) return [target.nodeId]
+      const { groupId, memberIds } = target
+      const members = memberIds ?? (isSectionNode(nodes.find(node => node.id === groupId))
+        ? collectSectionRunIds(nodes, groupId)
+        : nodes.filter(node => node.frame.parentId === groupId && 'mediaView' in node.data).map(node => node.id))
+      for (const id of members) groups.set(id, groupId)
+      return [groupId, ...members]
+    })
+    return { watched, groups }
+  }, [nodes, targets])
   const members = useMemo(() => {
     const ids = new Set(watched)
     return nodes.filter(node => ids.has(node.id) && 'mediaView' in node.data)
   }, [nodes, watched])
-  const price = useRunPrice(pricing, members, t)
+  const price = useRunPrice(pricing, members, t, edges, groups)
   const [error, setError] = useState<string>()
   const [submitting, setSubmitting] = useState(false)
   const watch = useCallback((listener: () => void) => {

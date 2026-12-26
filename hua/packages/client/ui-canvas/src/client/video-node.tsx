@@ -4,6 +4,7 @@ import type { MediaObjectId } from '@hua/ids'
 import { IconPlayOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { resolveNodeHandles } from './connection-policy.ts'
 import { GenerationComposer, localizeGenerationError } from './generation-composer.tsx'
+import { downstreamNodes, RunEstimate, useRunPrice } from './run-price.tsx'
 import { generationReadiness } from './generation-readiness.ts'
 import { type ModelParamValidationResult } from './model-params.ts'
 import type { CanvasNodeUiProps, NodeUiDefinition } from './node-registry.ts'
@@ -77,6 +78,8 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
   hasAttributionBadge,
   onOpenMedia,
   flows,
+  billing,
+  quoteNode,
   continuationPreview,
   continuationBusy,
   continuationStart,
@@ -168,6 +171,11 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
     [activeSchemaValidation, node, models, nodes, edges],
   )
 
+  const continuationMissing = continuationPreview && !continuationPreview.mediaId
+  const canRunTogether = continuationMissing && !continuationBusy && flows?.runDownstream && continuationStart
+  const chain = useMemo(() => canRunTogether && nodes && edges
+    ? downstreamNodes(canRunTogether, nodes, edges, id) : [], [canRunTogether, nodes, edges, id])
+  const price = useRunPrice({ billing, quoteNode }, chain, t, edges)
   if (!data || !readiness) return null
 
   const durationLabel = formatVideoDuration(data.params, runtime?.durationMs)
@@ -193,7 +201,7 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
   const isUnknownUnconfirmed = Boolean(
     !busyStatus && unknownRunKey && !runtime?.unknownConfirmed && confirmedUnknownKey !== unknownRunKey,
   )
-  const canSubmitChain = Boolean(flows) && !runtime?.uploadingMedia && runStateReady && !busyStatus && !isUnknownUnconfirmed && readiness.canRun
+  const canSubmitChain = (!billing || chain.length > 0) && price.ready() && Boolean(flows) && !runtime?.uploadingMedia && runStateReady && !busyStatus && !isUnknownUnconfirmed && readiness.canRun
   const missingConnection = Boolean(flows) && Boolean(readiness.selectedModel) && !readiness.hasConnection
   const invalidParams = Boolean(flows) && Boolean(readiness.selectedModel) && readiness.hasConnection && (!readiness.paramsValid || readiness.mediaIssue)
 
@@ -212,7 +220,7 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
   }
 
   const handleRunTogether = async () => {
-    if (!flows?.runDownstream || !continuationStart || !canSubmitChain) return
+    if (!flows?.runDownstream || !continuationStart || !canSubmitChain || !price.ready()) return
     setActionError(undefined)
     setSubmitting(true)
     try {
@@ -270,8 +278,6 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
 
   const continuationTitle = continuationPreview?.sourceTitle ?? ''
   const continuationLabel = continuationPreview ? t('continuationOf', { node: continuationTitle }) : undefined
-  const continuationMissing = continuationPreview && !continuationPreview.mediaId
-  const canRunTogether = continuationMissing && !continuationBusy && flows?.runDownstream && continuationStart
   const continuationThumb = tailFrameUrl && !tailFrameFailed ? (
     <img
       className={css.continuationThumb}
@@ -340,6 +346,7 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
             ) : continuationThumb}
           </div>
           <div className={css.continuationMeta}>
+            {canRunTogether && <RunEstimate price={price} t={t} />}
             {canRunTogether ? (
               <button type="button" className={`nodrag nopan ${css.continuationAction}`} data-testid="video-continuation-run-together"
                 title={t('continuationNoSource', { node: continuationTitle })} disabled={!canSubmitChain}

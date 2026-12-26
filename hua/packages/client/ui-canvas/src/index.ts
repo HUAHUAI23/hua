@@ -18,7 +18,7 @@ import {
   SelectedOutputSchema,
   type NodePatch,
 } from '@hua/contracts'
-import { FlowError, resolveNodeTaskInput, validatePlanReferences, type FlowErrorCode, type FlowRunId, type FlowRunView, type NodeRunState } from '@hua/flows'
+import { FlowError, resolveNodeQuoteDraft, resolveNodeTaskInput, validatePlanReferences, type FlowErrorCode, type FlowRunId, type FlowRunView, type NodeRunState } from '@hua/flows'
 import { GenTaskError, type GenTask } from '@hua/gen-tasks'
 import { GenerationError } from '@hua/generation'
 import type { CanvasId, GenTaskId, NodeId } from '@hua/ids'
@@ -51,6 +51,7 @@ import type {
   ModelParamValidationResult,
   ModelParamValue,
   ModelParamsUi,
+  QuoteCanvasNodeRequest,
   ReconcileModelParamsRequest,
   RetryCanvasNodeDownloadRequest,
   RetryCanvasNodeSaveRequest,
@@ -565,20 +566,19 @@ export class CanvasImages extends TypertRemoteService {
    * @returns 预计额度及其有效期，不作为提交凭证。
    */
   @Remote('quoteNode')
-  async quoteNode(request: RunCanvasNodeRequest, signal: AbortSignal): Promise<{ amount: number; expiresAt: number }> {
+  async quoteNode(request: QuoteCanvasNodeRequest, signal: AbortSignal): Promise<{ amount: number; expiresAt: number }> {
     signal.throwIfAborted()
     const snapshot = this.ctx.canvas.read(CanvasIdSchema.parse(request.canvasId))
     const id = NodeIdSchema.parse(request.nodeId)
     const data = snapshot.nodes.find(node => node.id === id)?.data
     if (!data || !('mediaView' in data) || !data.model) throw new FlowError('HUA_FLOW_TARGET_INVALID')
     const kind = data.nodeType === 'image_generation' ? 'image' : 'video'
-    const input = resolveNodeTaskInput(this.ctx, snapshot, id)
+    const predecessors = z.array(NodeIdSchema).optional().parse(request.predecessors)
+    const draft = resolveNodeQuoteDraft(this.ctx, snapshot, id, predecessors ?? [])
     if (this.ctx.connections.sourceFor(kind) !== 'cloud') {
       throw new GenerationError('Cloud source is no longer selected', 'HUA_GEN_CONNECTION_MISSING')
     }
-    const task = this.ctx.generation.validate(typeof input === 'function'
-      ? { model: data.model, params: { ...data.params, prompt: data.prompt } }
-      : input.request.draft)
+    const task = this.ctx.generation.validate(draft)
     if (task.kind !== kind) throw new FlowError('HUA_FLOW_INPUT_UNSUPPORTED')
     const { amount, cloud } = await this.ctx.generation.quote(task, 'cloud', signal)
     if (!cloud || this.ctx.connections.sourceFor(kind) !== 'cloud') {

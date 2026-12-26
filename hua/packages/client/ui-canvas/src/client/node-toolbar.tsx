@@ -10,6 +10,7 @@ import type { CanvasNode } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
 import type { CanvasGroupKind } from '../types.ts'
 import type { CanvasNodeUiProps, CanvasTranslate } from './node-registry.ts'
+import { RunEstimate, type useRunPrice } from './run-price.tsx'
 import { AssetIcon, nodeMedia } from './node-asset.tsx'
 import css from './surface.module.css'
 
@@ -105,9 +106,10 @@ export interface SectionToolbarActions {
   readonly onEnter?: (() => void) | undefined
 }
 
-export function GroupActions({ id, flow, canRun, busy, modeDisabledReason, section, run, ungroup, t }: {
+export function GroupActions({ id, flow, price, canRun, busy, modeDisabledReason, section, run, ungroup, t }: {
   id: NodeId
   flow: boolean
+  price: ReturnType<typeof useRunPrice>
   canRun: boolean
   busy: boolean
   modeDisabledReason?: string | undefined
@@ -123,7 +125,8 @@ export function GroupActions({ id, flow, canRun, busy, modeDisabledReason, secti
   if (!slot || slot.id !== id) return null
   if (section) {
     return createPortal(<>
-      <Action label={section.runLabel} disabled={!section.canRun || slot.disabled} click={startSectionRun}>
+      <RunEstimate price={price} t={t} />
+      <Action label={section.runLabel} disabled={!section.canRun || slot.disabled || !price.ready()} click={startSectionRun}>
         <IconPlayOutlineRegular size={15} />
       </Action>
       {!section.isFocused && section.onEnter && (
@@ -136,7 +139,8 @@ export function GroupActions({ id, flow, canRun, busy, modeDisabledReason, secti
   }
   const reason = busy || slot.disabled ? t('busyMode') : modeDisabledReason
   return createPortal(<>
-    {flow && <Action label={t('runGroup')} showLabel disabled={!canRun || slot.disabled} click={startRun}>
+    {flow && <RunEstimate price={price} t={t} />}
+    {flow && <Action label={t('runGroup')} showLabel disabled={!canRun || slot.disabled || !price.ready()} click={startRun}>
       <IconPlayOutlineRegular size={15} />
     </Action>}
     <Action label={t('fitContents')} click={slot.fit}><IconFullscreenOutlineRegular size={15} /></Action>

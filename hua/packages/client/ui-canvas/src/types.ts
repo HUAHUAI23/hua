@@ -196,6 +196,11 @@ export interface RunCanvasNodeRequest {
   readonly nodeId: NodeId
 }
 
+/** Only predecessors in the same scheduled run can supply future media. */
+export interface QuoteCanvasNodeRequest extends RunCanvasNodeRequest {
+  readonly predecessors?: readonly NodeId[]
+}
+
 /** Request payload for triggering a Host downstream flow rerun starting from a canvas node. */
 export interface RunCanvasDownstreamRequest {
   readonly canvasId: CanvasId

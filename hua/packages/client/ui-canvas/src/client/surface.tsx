@@ -113,7 +113,7 @@ export interface CanvasGenerationBridge {
   onAssetsChanged?(refresh: () => void): () => void
   listAssetImages?(canvasId: CanvasId): Promise<readonly { title: string; id: MediaObjectId }[]>
   models(): Promise<readonly GenerationModelOption[]>
-  quoteNode?(canvasId: CanvasId, nodeId: NodeId, signal: AbortSignal): Promise<{ amount: number; expiresAt: number }>
+  quoteNode?(canvasId: CanvasId, nodeId: NodeId, signal: AbortSignal, predecessors?: readonly NodeId[]): Promise<{ amount: number; expiresAt: number }>
   reconcileParams?(
     model: ModelKey,
     params: Readonly<Record<string, ModelParamJsonValue>>,
@@ -1604,10 +1604,10 @@ export function Surface({
   const quoteNode = useMemo(() => {
     const quote = generation?.quoteNode?.bind(generation)
     if (!quote) return undefined
-    return async (id: NodeId, signal: AbortSignal) => {
+    return async (id: NodeId, signal: AbortSignal, predecessors?: readonly NodeId[]) => {
       await pendingEdits.flush(id)
       signal.throwIfAborted()
-      return quote(canvasId, id, signal)
+      return quote(canvasId, id, signal, predecessors)
     }
   }, [canvasId, generation, pendingEdits])
   const nodeContext = useMemo(

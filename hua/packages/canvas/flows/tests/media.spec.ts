@@ -4,8 +4,8 @@ import {
   ModelKeySchema, type CanvasNode, type MediaSlotItem, type NodeData, type NodeMediaSlots, type NodeMediaView,
 } from '@hua/contracts'
 import type { ModelCapabilities } from '@hua/generation'
-import { newCanvasId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId, type NodeId } from '@hua/ids'
-import { resolveNodeMediaInputs } from '../src/index.ts'
+import { newCanvasId, newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId, type NodeId } from '@hua/ids'
+import { resolveNodeMediaInputs, resolveNodeQuoteDraft } from '../src/index.ts'
 
 const model = ModelKeySchema.parse('mock')
 const base = { title: 'Shot', model, prompt: '', params: {}, mediaView: { versions: [] }, mediaSlots: {} }
@@ -102,6 +102,26 @@ describe('resolveNodeMediaInputs', () => {
       expect(fixture({ inputImages: [from(source.id)] }, [source], images).resolve)
         .toThrow(expect.objectContaining({ code: 'HUA_FLOW_NO_OUTPUT' }))
     }
+  })
+
+  it('defers only scheduled inputs when another required source has no media', () => {
+    const sources = [node({ ...base, nodeType: 'image_generation' }), node({ ...base, nodeType: 'image_generation' })]
+    const inputImages = sources.map(({ id }, order) => from(id, order))
+    const target = node({ ...base, nodeType: 'image_generation', mediaSlots: { inputImages } })
+    const edges = sources.map(({ id }, index) => ({
+      id: newEdgeId(), kind: 'media' as const, source: id, target: target.id,
+      targetSlot: 'inputImages' as const, targetSlotItemId: inputImages[index]!.id,
+    }))
+    const snapshot = { id: newCanvasId(), seq: 1, nodes: [...sources, target], edges }
+    const ctx = new Context()
+    ctx.provide('generation', { spec: () => ({ kind: 'image', capabilities: images }) })
+    ctx.provide('connections', { resolveSource: () => 'cloud' })
+    const ids = sources.map(source => source.id)
+    expect(() => resolveNodeQuoteDraft(ctx, snapshot, target.id, ids.slice(0, 1)))
+      .toThrow(expect.objectContaining({ code: 'HUA_FLOW_NO_OUTPUT' }))
+    expect(resolveNodeQuoteDraft(ctx, snapshot, target.id, ids)).toMatchObject({ model, media: [] })
+    expect(() => resolveNodeMediaInputs(ctx, snapshot, target.id))
+      .toThrow(expect.objectContaining({ code: 'HUA_FLOW_NO_OUTPUT' }))
   })
 
   it('rejects incompatible uploads and unsupported model capabilities', () => {

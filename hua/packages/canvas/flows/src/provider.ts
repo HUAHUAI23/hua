@@ -80,14 +80,37 @@ export function resolveNodeTaskInput(ctx: Context, snapshot: CanvasSnapshot, nod
   return planTaskInput(ctx, snapshot, nodeId)
 }
 
-function planTaskInput(ctx: Context, snapshot: CanvasSnapshot, nodeId: NodeId, frame?: MediaInput): PlannedInput {
+/**
+ * @param ctx - Host model and connection services.
+ * @param snapshot - Saved canvas used for pricing.
+ * @param nodeId - Generation target.
+ * @param predecessors - Generators scheduled before this node in the same run.
+ * @returns A quote draft without deriving a frame or requiring future outputs.
+ */
+export function resolveNodeQuoteDraft(ctx: Context, snapshot: CanvasSnapshot, nodeId: NodeId, predecessors: readonly NodeId[]) {
+  const scheduled = new Set(predecessors)
+  const pending = new Set(snapshot.edges.filter(edge => edge.target === nodeId && edge.kind !== 'reference'
+    && scheduled.has(edge.source)).map(edge => edge.source))
+  for (const node of snapshot.nodes) {
+    if (!('mediaView' in node.data)) pending.delete(node.id)
+  }
+  const { draft, inputs } = nodeInputs(ctx, snapshot, nodeId, pending)
+  return Array.isArray(inputs) ? { ...draft, media: inputs } : draft
+}
+
+function nodeInputs(ctx: Context, snapshot: CanvasSnapshot, nodeId: NodeId, pending?: ReadonlySet<NodeId>) {
   const data = snapshot.nodes.find(node => node.id === nodeId)?.data
   if (!data || !('mediaView' in data) || !data.model) throw new FlowError('HUA_FLOW_TARGET_INVALID')
   if (data.mediaSlots.referenceVideos?.length) validateLocalReferenceVideo(data.model)
   const kind = data.nodeType === 'image_generation' ? 'image' : 'video'
   const source = ctx.connections.resolveSource(kind, data.model)
   const draft = { model: data.model, params: { ...data.params, prompt: data.prompt } }
-  const inputs = planNodeMediaInputs(ctx, snapshot, nodeId)
+  const inputs = planNodeMediaInputs(ctx, snapshot, nodeId, pending)
+  return { source, draft, inputs }
+}
+
+function planTaskInput(ctx: Context, snapshot: CanvasSnapshot, nodeId: NodeId, frame?: MediaInput): PlannedInput {
+  const { source, draft, inputs } = nodeInputs(ctx, snapshot, nodeId)
   const dependencies = dependencyLookup(snapshot)(nodeId)
   const ready = (media: MediaInput[]): NodeTaskInput => ({
     request: { source, draft: { ...draft, media } }, dependencies,

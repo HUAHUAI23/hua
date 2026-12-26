@@ -10,6 +10,7 @@ import { ConnectionSelector, type ConnectionsService } from '@hua/connections'
 import { openTestDatabase } from '@hua/db'
 import * as flows from '@hua/flows'
 import { createFakeFlows, newFlowRunId, type FlowRunView, type NodeRunState } from '@hua/flows'
+import { HuaGenerationService } from '@hua/generation'
 import { GenTaskError, type GenTask, type GenTasks } from '@hua/gen-tasks'
 
 type GenTaskCreateInput = Parameters<GenTasks['create']>[0]
@@ -391,6 +392,51 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     await host.cancelRun({ runId: handle.id })
     expect(cancelSpy).toHaveBeenCalledWith(handle.id)
     expect(events.length).toBeGreaterThan(0)
+  })
+
+  it('quotes a first continuation run without generating media and requires outputs outside that plan', async () => {
+    const ctx = new Context()
+    const { database, cleanup } = openTestDatabase()
+    onTestFinished(async () => { await ctx.fiber.dispose(); cleanup() })
+    ctx.provide('huaDb', database)
+    await ctx.plugin(canvasYjs)
+    await ctx.plugin(connections)
+    const generation = new HuaGenerationService()
+    const spec = volcengineSeedance25Spec
+    generation.models.register(spec)
+    const quote = vi.fn(async () => ({
+      amount: 24, currency: 'HUA_CREDIT', metrics: {},
+      cloud: { expiresAt: Date.now() + 60_000, accountId: 'test', environment: 'test', priceVersion: '1' },
+    }))
+    generation.registerCloudQuoter(quote)
+    ctx.provide('generation', generation)
+    ctx.connections.setSourceFor('video', 'cloud')
+    ctx.connections.registerCloudConnection({ kind: 'video', gatewayBaseUrl: 'https://gw.example.test', models: [spec.key] })
+
+    const canvasId = ctx.canvas.create({ title: 'Continuation' }).id
+    const a = newNodeId()
+    const b = newNodeId()
+    ctx.canvasYjs.transact(canvasId, { author: 'person', clientId: 'local' }, [a, b].map((id, index) => ({
+      kind: 'write_node' as const,
+      node: {
+        id, createdBy: 'person' as const, frame: { position: { x: index * 360, y: 0 } },
+        data: {
+          nodeType: 'video_generation' as const, title: 'Shot', model: spec.key, prompt: 'Red kite',
+          params: spec.ui?.defaults ?? {}, mediaSlots: {}, mediaView: { versions: [] },
+        },
+      },
+    })))
+    const host = new CanvasImages(ctx)
+    host.connectEdge({ canvasId, edge: { kind: 'continuation', source: a, target: b } })
+    const signal = new AbortController().signal
+    await expect(host.quoteNode({ canvasId, nodeId: b }, signal)).rejects.toMatchObject({ code: 'HUA_FLOW_NO_OUTPUT' })
+    const [first, second] = await Promise.all([
+      host.quoteNode({ canvasId, nodeId: a }, signal),
+      host.quoteNode({ canvasId, nodeId: b, predecessors: [a] }, signal),
+    ])
+    expect(first.amount + second.amount).toBe(48)
+    expect(quote).toHaveBeenCalledTimes(2)
+    expect(() => flows.resolveNodeTaskInput(ctx, ctx.canvas.read(canvasId), b)).toThrow(/HUA_FLOW_NO_OUTPUT/)
   })
 
   it.each([

@@ -14,7 +14,8 @@ import {
   resolveContinuationPreview,
 } from './continuation.ts'
 import { documentRefNodeDefinition, type CanvasDocumentBridge } from './document-ref-node.tsx'
-import type { RunPricing } from './run-price.tsx'
+import { collectSectionRunIds } from '@hua/canvas'
+import { downstreamNodes, type RunPricing } from './run-price.tsx'
 import { NodeRunOverlay, resolveDisplayRunStatus } from './node-run-overlay.tsx'
 import { isSectionNode } from '../sections.ts'
 import type {
@@ -289,22 +290,13 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
   }, [nodeId, selectOutput])
   const isGroup = Boolean(node && isGroupNodeType(node.data.nodeType))
   const isGeneration = node?.data.nodeType === 'video_generation' || node?.data.nodeType === 'image_generation'
-  const subscribeStructure = useCallback(
-    (listener: () => void) => (ctx && isGroup ? ctx.mirror.subscribeStructure(listener) : noopSubscribe()),
-    [ctx, isGroup],
-  )
-  const getAllNodes = useCallback(
-    () => (ctx && isGroup ? ctx.mirror.listNodes() : EMPTY_NODES),
-    [ctx, isGroup],
-  )
-  const allNodes = useSyncExternalStore(subscribeStructure, getAllNodes, getAllNodes)
   const subscribeEdges = useCallback(
-    (listener: () => void) => (ctx && isGeneration ? ctx.mirror.subscribeEdges(listener) : noopSubscribe()),
-    [ctx, isGeneration],
+    (listener: () => void) => (ctx && (isGeneration || isGroup) ? ctx.mirror.subscribeEdges(listener) : noopSubscribe()),
+    [ctx, isGeneration, isGroup],
   )
   const getAllEdges = useCallback(
-    () => (ctx && isGeneration ? ctx.mirror.listEdges() : EMPTY_EDGES),
-    [ctx, isGeneration],
+    () => (ctx && (isGeneration || isGroup) ? ctx.mirror.listEdges() : EMPTY_EDGES),
+    [ctx, isGeneration, isGroup],
   )
   const allEdges = useSyncExternalStore(subscribeEdges, getAllEdges, getAllEdges)
   const continuationSourceId = useMemo(
@@ -347,6 +339,28 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
       .join('|')
   }, [continuationSourceId, ctx, slotSourceIds])
   useSyncExternalStore(subscribeSlotSources, getSlotSourceSignature, getSlotSourceSignature)
+  const watchPlan = useCallback((listener: () => void) => {
+    if (!ctx || !node || (!isGroup && !continuationSourceId)) return noopSubscribe()
+    const { mirror } = ctx
+    const stops = [mirror.subscribeStructure(listener)]
+    if (ctx.billing) {
+      const nodes = mirror.listNodes()
+      let members: readonly NodeId[] = []
+      if (isSectionNode(node)) members = collectSectionRunIds(nodes, node.id)
+      else if (isGroup) members = nodes.filter(item => item.frame.parentId === node.id).map(item => item.id)
+      else {
+        const start = missingContinuationStart(node.id, id => mirror.getNode(id), allEdges)
+        if (start) members = downstreamNodes(start, nodes, allEdges, node.id).map(item => item.id)
+      }
+      for (const member of members) stops.push(mirror.subscribeNode(member, listener))
+    }
+    return () => { for (const stop of stops) stop() }
+  }, [ctx, node, isGroup, continuationSourceId, allEdges])
+  const getPlanNodes = useCallback(
+    () => (ctx && (isGroup || continuationSourceId) ? ctx.mirror.listNodes() : EMPTY_NODES),
+    [ctx, isGroup, continuationSourceId],
+  )
+  const allNodes = useSyncExternalStore(watchPlan, getPlanNodes, getPlanNodes)
   const groupMembers = useMemo(
     () => (isGroup && nodeId ? allNodes.filter(item => item.frame.parentId === nodeId) : EMPTY_NODES),
     [allNodes, isGroup, nodeId],
@@ -488,7 +502,9 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
         urlFor={ctx.urlFor}
         t={ctx.t}
         models={ctx.models}
-        nodes={isGroup ? allNodes : handleNodes}
+        billing={ctx.billing}
+        quoteNode={ctx.quoteNode}
+        nodes={isGroup || (continuationPreview && !continuationPreview.mediaId) ? allNodes : handleNodes}
         edges={allEdges}
         runtime={runtime}
         runStateSync={ctx.runStateSync}

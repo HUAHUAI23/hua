@@ -795,6 +795,7 @@
 }
 .continuationMeta { display: flex; gap: 4px; min-width: 0; }
 .continuationMeta > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.continuationMeta > .estimate { flex-shrink: 0; margin: 0; }
 .continuationHint { flex-shrink: 0; max-width: 45%; }
 .surface .continuationAction {
   min-width: 0;
