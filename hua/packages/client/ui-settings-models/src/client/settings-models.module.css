@@ -235,7 +235,7 @@
   color: var(--dsw-alias-label-caption);
 }
 
-/* The sentence above the connection list is read by everyone who has a connection, so it is not caption grey. */
+/* Sentences that explain the connection list and the source rows are read, so they are not caption grey. */
 .listIntro {
   margin: 0;
   font-size: 12px;

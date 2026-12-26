@@ -27,7 +27,7 @@ export function CapabilitySources({ kinds, sources, connections, cloud, savingKi
     <section aria-labelledby="hua-sources-heading" className={styles.section}>
       <div className={styles.sectionHeader}>
         <h2 className={styles.sectionTitle} id="hua-sources-heading">{t('sectionSourcesTitle')}</h2>
-        <p className={styles.sectionSubtitle}>{t('sectionSourcesSubtitle')}</p>
+        <p className={styles.listIntro}>{t('sectionSourcesSubtitle')}</p>
       </div>
       <ul className={styles.rows}>
         {kinds.map(kind => (
