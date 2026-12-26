@@ -131,6 +131,20 @@ describe('version-gallery-model', () => {
     expect(resolveEffectiveMediaId(view)).toBe(m1)
   })
 
+  it('opens only the active clip when Seedance returns an MP4 and a PNG tail frame together', () => {
+    const clip = newMediaObjectId()
+    const tailFrame = newMediaObjectId()
+    const { items } = buildNodeVersionGallery({
+      versions: [{ taskId: newGenTaskId(), mediaIds: [clip, tailFrame] }],
+    }, 'video')
+    expect(items).toHaveLength(2)
+    expect(buildVersionViewerRequest(items, 0, 'Shot', defaultMediaUrlFor)).toEqual({
+      source: 'canvas',
+      index: 0,
+      items: [{ mediaId: clip, title: 'Shot', kind: 'video', posterSrc: defaultMediaUrlFor(clip, 'poster') }],
+    })
+  })
+
   it('builds a MediaViewerOpenRequest with gallery source, thumbSrc, and video posterSrc', () => {
     const t1 = newGenTaskId()
     const m1 = newMediaObjectId()
