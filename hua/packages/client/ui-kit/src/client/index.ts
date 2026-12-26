@@ -9,6 +9,7 @@ export { AdvancedSettings, Steps, type AdvancedSettingsProps, type StepsProps } 
 export {
   RadioCards, Select, type ChoiceOption, type RadioCardOption, type RadioCardsProps, type SelectProps,
 } from './Select.tsx'
+export { LibraryCard, PromptModuleList, PromptPreview, type LibraryCardProps, type EditableModule, type ModuleListProps } from './PromptLibrary.tsx'
 export { kitEn, kitZh, type KitLocaleKey, type KitTranslate } from './copy.ts'
 
 /** Client plugin body; other bundles import the components, which need no service. */

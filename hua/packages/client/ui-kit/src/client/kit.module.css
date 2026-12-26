@@ -12,6 +12,9 @@
 .dialog.sm { width: min(384px, 100%); }
 .dialog.md { width: min(600px, 100%); }
 .dialog.lg { width: min(880px, 100%); }
+.dialog.page { width: 100dvw; height: 100dvh; max-width: 100dvw; max-height: 100dvh; border: 0; border-radius: 0; }
+.page .panel { width: min(1152px, 100%); height: 100%; margin-inline: auto; }
+.page .body { flex: 1; }
 
 .panel {
   position: relative;
