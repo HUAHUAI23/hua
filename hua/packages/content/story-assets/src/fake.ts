@@ -1,4 +1,5 @@
 /** In-memory provider for consumers that do not load a database or media store. */
+import { assetKey } from './names.ts'
 import {
   AssetError, newAssetId, newAssetImageId, newVariantId,
   type AssetDetail, type AssetFilter, type AssetId, type AssetImage, type AssetScope,
@@ -179,7 +180,7 @@ export function createFakeStoryAssets(): StoryAssets {
     },
     resolveRef(scope, ref, options) {
       if (ref.startsWith('@@')) return undefined
-      const key = ref.replace(/^@/, '')
+      const key = assetKey(ref, () => select(scope))
       if (options) {
         const asset = select(scope).find(record => record.refKey === key)
         if (asset) {

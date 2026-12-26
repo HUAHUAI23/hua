@@ -400,7 +400,7 @@ it('shows the insertion action for a graph with no blocking diagnostics', async 
 it('locates an applied asset by scope, reference and receipt identity', async () => {
   const receipt = { kind: 'asset', refKey: 'char_lin', assetId: 'lin', itemId: 'item' }
   const { view, locateAsset, scope } = review('assets_extract', 'direct', { items: [] }, false, [receipt])
-  const target = await view.findByText('char_lin')
+  const target = await view.findByText(en.openAssetBoard)
   await act(async () => { fireEvent.click(target) })
   expect(locateAsset).toHaveBeenCalledWith({ scope, ref: 'char_lin', assetId: 'lin' })
 })

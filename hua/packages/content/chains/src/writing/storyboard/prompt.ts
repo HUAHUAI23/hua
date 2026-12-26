@@ -1,27 +1,15 @@
 /** 分镜链内置系统协议与输出协议，移植自 mina writing.storyboard。 */
 import type { PromptLocale, PromptProtocols } from '@hua/prompt-packs'
-import { ASSET_MANIFEST_FORMAT } from '@hua/story-assets'
 
 const outputLanguageByLocale: Readonly<Record<PromptLocale, string>> = {
   en: 'English',
   'zh-Hans': '简体中文',
 }
 
-function referenceGrammarPrompt(locale: PromptLocale): string {
-  if (locale === 'zh-Hans') {
-    return `## 稳定引用语法
-仅引用资产清单中存在的稳定键，格式为 \`@char_<slug>\`、\`@scene_<slug>\`、\`@prop_<slug>\`、\`@var_<slug>\`、\`@img_<slug>\` 或 \`@voice_<slug>\`。不要翻译或编造清单中不存在的 \`@ref\` 键；清单没有的实体直接用自然文字描写。`
-  }
-  return `## Stable reference grammar
-Reference only keys present in the supplied asset manifest using \`@char_<slug>\`, \`@scene_<slug>\`, \`@prop_<slug>\`, \`@var_<slug>\`, \`@img_<slug>\`, or \`@voice_<slug>\`. Never translate or invent \`@ref\` keys; describe elements absent from the manifest in plain prose.`
-}
-
 function assetManifestPrompt(locale: PromptLocale): string {
-  if (locale === 'zh-Hans') {
-    return `## 可用资产清单格式\n${ASSET_MANIFEST_FORMAT}`
-  }
-  return `## Available-assets manifest format
-Leading \`@char_\`, \`@scene_\`, and \`@prop_\` lines name characters, scenes, and props. Two-space indented \`@var_\` lines list states of the asset above; four-space indented \`@img_\` lines list images of the state above, with \`*\` marking the primary image. Quoted strings hold names, descriptions, or image captions. Reference only exact leading \`@key\` tokens.`
+  return locale === 'zh-Hans'
+    ? '## 可用资产清单格式\n行首 @char_、@scene_、@prop_ 分别标记角色、场景、道具。正文用 @ 加第一段引号中的名称，如 @旧港口。跨类型重名时附上类型，如 @旧港口（场景）。没有名称时沿用原键。状态 @var_、图片 @img_ 和声音 @voice_ 保持原键。清单外的实体用自然语言描述。'
+    : '## Available-assets manifest format\n@char_, @scene_ and @prop_ mark characters, scenes and props. Refer to each by @ followed by its first quoted name, e.g. @Harbor. Qualify shared names with （角色）, （场景） or （道具） respectively. Keep the original key for unnamed entries, states, images and voices. Use plain prose outside the manifest.'
 }
 
 function buildSystemProtocol(locale: PromptLocale): string {
@@ -31,8 +19,6 @@ function buildSystemProtocol(locale: PromptLocale): string {
 
 最终面向用户的创作输出必须使用${language}。
 创意正文要自然、连续；只有输出协议要求时才使用结构。
-
-${referenceGrammarPrompt(locale)}
 
 ${assetManifestPrompt(locale)}
 
@@ -44,8 +30,6 @@ ${assetManifestPrompt(locale)}
 Write the final user-facing creative output in ${language}.
 Keep creative prose natural and continuous. Use structure only where the output protocol requires it.
 
-${referenceGrammarPrompt(locale)}
-
 ${assetManifestPrompt(locale)}
 
 ## Chain behavior
@@ -53,7 +37,7 @@ From the frozen script version, asset manifest, and optional style profile and s
 }
 
 const zhOutputProtocol = `## 输出协议
-只返回下面的固定分镜协议，不要输出 JSON、XML 标签或正文之外的解释。每个 \`---\` 后面的正文是自由分镜提示词，可以包含资产清单中存在的稳定 @ref。
+只返回下面的固定分镜协议，不要输出 JSON、XML 标签或正文之外的解释。每个 \`---\` 后面的正文是自由分镜提示词，可以包含资产清单中存在的@名称。
 每个 #shot 是一次视频生成单元：
 - 头部固定写作 \`#shot <正整数序号> [sh_xxxx]\`（可选附 \` - <简短标题>\`）。序号必须唯一且按顺序递增；稳定镜号 \`[sh_xxxx]\` 为 \`sh_\` 后 4-8 位小写字母或数字，整份分镜内不得重复。
 - \`duration: <n>s\` 必填且为正整数秒，禁止写 \`default\`。
@@ -81,7 +65,7 @@ source: 剧本第1场
 \`\`\``
 
 const enOutputProtocol = `## Output protocol
-Return only the fixed storyboard protocol below without JSON, XML wrapper tags, or commentary outside the shots. The body after each \`---\` is free storyboard prompt prose and may contain stable @refs from the asset manifest.
+Return only the fixed storyboard protocol below without JSON, XML wrapper tags, or commentary outside the shots. The body after each \`---\` is free storyboard prompt prose and may contain @names from the asset manifest.
 Each #shot is one video-generation unit:
 - Start each shot on its own line with \`#shot <positive integer> [sh_xxxx]\` (optional \` - <short title>\`). Display ordinals must be unique and ordered; each stable shot id \`[sh_xxxx]\` uses \`sh_\` plus 4-8 lowercase letters or digits and must be unique across the storyboard.
 - \`duration: <n>s\` is required as positive whole seconds; do not write \`default\`.

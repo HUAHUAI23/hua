@@ -1,6 +1,8 @@
 # @hua/tool-documents
 
-这四个即时工具使用编辑器的 `ctx.documents` 服务。读取标记为 `read`，创建和保存标记为 `draft`，均不产生费用。写入作者固定为 `agent`。插件依赖 `huaTools` 和 `documents`，在 `hua-general` preset 的作用域注册，卸载时撤销。
+这四个即时工具使用编辑器的 `ctx.documents` 服务。读取标记为 `read`，创建和保存标记为 `draft`，均不产生费用。写入作者固定为 `agent`。插件依赖 `huaTools`、`documents`、`canvas` 和 `storyAssets`，在 `hua-general` preset 的作用域注册，卸载时撤销。
+
+分镜正文中的 @名称 按文档所属项目或独立画布解析并保存为稳定键。重名时工具会列出带类型的名称供选择，选定前不写入。剧本和纯文本文档保留原文。
 
 ## Model Experience
 

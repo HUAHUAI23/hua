@@ -1,5 +1,6 @@
 /** Dynamic ModelSpec composer panel with Run and Cancel actions for video and image generation nodes. */
 
+import { useAssetNames } from './asset-names.ts'
 import { IconChevronDownOutlineRegular, IconLoadingOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -300,7 +301,23 @@ export function GenerationComposer(props: CanvasComposerProps) {
     handleModelChange(fallback)
   }, [continuation, controlsDisabled, data, fallback, handleModelChange, id, onChangeNode])
 
+  const names = useAssetNames()
+  // Keep typed prefixes unquoted while the parent echoes the encoded prompt.
+  const [edit, setEdit] = useState<{
+    id: typeof id
+    names: typeof names
+    before: string
+    stored: string
+    shown: string
+  }>()
+  if (edit && (edit.id !== id || edit.names !== names || (edit.before !== data?.prompt && edit.stored !== data?.prompt))) {
+    setEdit(undefined)
+  } else if (edit && edit.before !== data?.prompt) {
+    setEdit({ ...edit, before: edit.stored })
+  }
   if (!data) return null
+  const prompt = edit?.shown ?? names.display(data.prompt)
+  const { choices } = names.encode(prompt)
   const busyStatusLabel = isCancelling
     ? 'cancelling'
     : submitting || runtime?.submitting
@@ -316,7 +333,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
     !busy && unknownRunKey && !runtime?.unknownConfirmed && confirmedUnknownKey !== unknownRunKey,
   )
   const mediaError = media.error ?? (readiness?.mediaIssue && t(readiness.mediaIssue))
-  const canRun = !controlsDisabled
+  const canRun = !choices.length && !controlsDisabled
     && runStateReady && !isUnknownUnconfirmed && Boolean(flows) && (readiness?.canRun ?? false)
 
   const runtimeErrorMessage = runtime?.status === 'failed' || runtime?.error || runtime?.errorCode
@@ -426,7 +443,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
         <div className={css.composeBody} {...media.handlers}>
           {media.content}
           <textarea aria-label={t('prompt')} placeholder={t(isVideo ? 'composeVideo' : 'composeImage')}
-            disabled={busy || props.disabled} value={data.prompt}
+            disabled={busy || props.disabled} value={prompt}
             onKeyDown={event => {
               if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
                 event.preventDefault()
@@ -435,9 +452,13 @@ export function GenerationComposer(props: CanvasComposerProps) {
             }}
             onChange={event => {
               setActionError(undefined)
-              onChangeNode?.({ ...data, prompt: event.target.value })
+              const shown = event.target.value
+              const stored = names.encode(shown).text
+              setEdit({ id, names, before: data.prompt, stored, shown })
+              onChangeNode?.({ ...data, prompt: stored })
             }} />
         </div>
+        {choices.length > 0 && <p role="alert" className={css.inspectorAlert}>{t('ambiguousAsset')} {choices.join(' / ')}</p>}
         {media.uploading && <p className={css.inspectorStatus} role="status">{t('importingMedia')}</p>}
         {mediaError && (
           <p className={css.inspectorAlert} role="alert">{mediaError}</p>

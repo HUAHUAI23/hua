@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { PlateEditor } from 'platejs/react'
 import { Context } from '@deepseek-ai/cordis'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
@@ -28,6 +29,11 @@ import {
 } from '../src/client/index.ts'
 
 afterEach(cleanup)
+
+vi.mock('platejs/react', async importOriginal => {
+  const actual = await importOriginal<typeof import('platejs/react')>()
+  return { ...actual, usePlateEditor: vi.fn(actual.usePlateEditor) }
+})
 
 // Contents each mocked editor instance mounted with, and a switch that makes its render throw.
 const editorProbe = vi.hoisted(() => ({ mounted: [] as string[], crash: false }))
@@ -225,6 +231,64 @@ describe('DocumentsWorkspace list, editing, and conflict flows', () => {
     })
   })
 
+  it.each([['旧港', '旧港口'], ['场景1', '场景10'], ['Bob', 'Bobby']])(
+    'keeps Plate mounted while typing past @%s to bind @%s',
+    async (short, long) => {
+      const real = await vi.importActual<typeof import('../src/client/editor/DocumentPlateEditor.tsx')>(
+        '../src/client/editor/DocumentPlateEditor.tsx',
+      )
+      const component = await import('../src/client/editor/DocumentPlateEditor.tsx')
+      const renderEditor = vi.spyOn(component, 'DocumentPlateEditor').mockImplementation(real.DocumentPlateEditor)
+      const plate = vi.mocked((await import('platejs/react')).usePlateEditor)
+      onTestFinished(() => {
+        plate.mockClear()
+        renderEditor.mockRestore()
+      })
+      const canvas = { id: newCanvasId(), title: 'Studio' }
+      const { store, actions, saveDocument } = createFakeActions([canvas])
+      store.create({ kind: 'canvas', id: canvas.id }, { kind: 'storyboard', title: 'Opening', content: '@scene_1', author: 'person' })
+      render(<DocumentsWorkspace actions={{ ...actions, listPromptAssets: async () => [
+        { name: short, refKey: 'scene_1', type: 'scene' },
+        { name: long, refKey: 'scene_2', type: 'scene' },
+      ] }} queryClient={createDocumentsQueryClient()} t={createTranslator('en')} />)
+      fireEvent.click(await screen.findByText('Opening'))
+      await screen.findByText('@「' + short + '」')
+      const shell = screen.getByTestId('document-plate-editor')
+      const result = plate.mock.results.at(-1)
+      if (result?.type !== 'return' || !result.value) throw new Error('Plate editor missing')
+      const editor: PlateEditor = result.value
+      let typed = ''
+      for (const char of '@' + long) {
+        await act(async () => {
+          if (!typed) editor.tf.select([])
+          editor.tf.insertText(char)
+        })
+        typed += char
+        expect(screen.getByTestId('document-plate-editor')).toBe(shell)
+        expect(plate.mock.results.at(-1)?.value).toBe(editor)
+        expect(screen.getByText(typed)).toBeTruthy()
+      }
+      fireEvent.click(screen.getByRole('button', { name: en.saveButton }))
+      await waitFor(() => { expect(saveDocument).toHaveBeenCalledWith(expect.anything(), '@scene_2', expect.anything()) })
+    },
+  )
+
+  it('shows named storyboard references and saves stable keys', async () => {
+    const t = createTranslator('en')
+    const canvas = { id: newCanvasId(), title: 'Studio' }
+    const { store, actions, saveDocument } = createFakeActions([canvas])
+    store.create({ kind: 'canvas', id: canvas.id }, { kind: 'storyboard', title: 'Opening', content: '@scene_1口岸', author: 'person' })
+    render(<DocumentsWorkspace actions={{ ...actions, listPromptAssets: async () => [
+      { name: '旧港', refKey: 'scene_1', type: 'scene' },
+      { name: '旧港口', refKey: 'scene_2', type: 'scene' },
+    ] }} queryClient={createDocumentsQueryClient()} t={t} />)
+    fireEvent.click(await screen.findByText('Opening'))
+    const editor = await screen.findByDisplayValue('@「旧港」口岸')
+    fireEvent.change(editor, { target: { value: '@「旧港」口岸。' } })
+    fireEvent.click(screen.getByRole('button', { name: en.saveButton }))
+    await waitFor(() => { expect(saveDocument).toHaveBeenCalledWith(expect.anything(), '@scene_1口岸。', expect.anything()) })
+  })
+
   it('lists script, storyboard, and text documents, filters by kind, creates, edits, and saves with expectedVersion', async () => {
     const t = createTranslator('en')
     const canvas = { id: newCanvasId(), title: 'Main Episode' }
@@ -408,7 +472,7 @@ describe('@hua/ui-documents Cordis plugin registration', () => {
     const canvasId = newCanvasId()
     const scope: DocumentScope = { kind: 'canvas', id: canvasId }
     const store = createFakeDocuments()
-    const doc = store.create(scope, { kind: 'script', title: 'Plugin Script', content: 'Hello Plate', author: 'person' })
+    const doc = store.create(scope, { kind: 'storyboard', title: 'Plugin Board', content: '@scene_1', author: 'person' })
 
     let selectedPanel: MainPanelId | null = null
     const playbooks = 'hua-playbooks' as MainPanelId
@@ -431,6 +495,7 @@ describe('@hua/ui-documents Cordis plugin registration', () => {
 
     const mountRemote = vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
     runtime.remote.provideNamespaces({
+      storyAssets: { list: async () => ({ ok: true, value: [{ name: '旧港口', refKey: 'scene_1', type: 'scene' }] }) },
       documents: {
         list: vi.fn(async (s: DocumentScope, filter?: { readonly kind?: DocumentKind }) =>
           ({ ok: true as const, value: store.list(s, filter) })),
@@ -482,15 +547,15 @@ describe('@hua/ui-documents Cordis plugin registration', () => {
     const view = runtime.renderRoot()
     fireEvent.click(view.getByText('Edit in Documents'))
     expect(selectedPanel).toBe(DOCUMENTS_PANEL_ID)
-    fireEvent.change(await view.findByDisplayValue('Hello Plate'), { target: { value: 'Keep this' } })
+    fireEvent.change(await view.findByDisplayValue('@旧港口'), { target: { value: 'Keep this @旧港口' } })
     act(() => { ctx.layout.selectPanel(playbooks) })
     fireEvent.click(view.getByText(en.cancel))
-    expect(view.getByDisplayValue('Keep this')).toBeTruthy()
+    expect(view.getByDisplayValue('Keep this @旧港口')).toBeTruthy()
     act(() => { ctx.layout.selectPanel(playbooks) })
     fireEvent.click(view.getByText(en.saveLeave))
     fireEvent.click(await view.findByText('Edit in Documents'))
-    expect(store.read(doc.id).content).toBe('Keep this')
-    fireEvent.change(await view.findByDisplayValue('Keep this'), { target: { value: 'Discard this' } })
+    expect(store.read(doc.id).content).toBe('Keep this @scene_1')
+    fireEvent.change(await view.findByDisplayValue('Keep this @旧港口'), { target: { value: 'Discard this' } })
     act(() => { ctx.layout.selectPanel(playbooks) })
     fireEvent.click(view.getByText(en.discardLeave))
     expect(view.getByText('Edit in Documents')).toBeTruthy()

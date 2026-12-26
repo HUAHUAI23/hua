@@ -68,7 +68,7 @@ function createFakeActions(
 
 /** The `@ref` named by the hint under the asset form's name field, if the hint is shown. */
 function shownRef(dialog: HTMLElement): string | undefined {
-  return /(?:Use|在提示词中用) (@\S+) /.exec(dialog.textContent)?.[1]
+  return /(?:Use|在提示词中用) (@.+?) (?:in prompts|引用)/.exec(dialog.textContent)?.[1]
 }
 
 async function createRealHostStoryAssets() {
@@ -235,7 +235,7 @@ describe('StoryAssetsBoard states and CRUD flows', () => {
     fireEvent.click(within(createDialog).getByRole('radio', { name: zh.typeProp }))
     fireEvent.change(within(createDialog).getByLabelText(zh.fieldName), { target: { value: 'Brass Key' } })
     const described = within(createDialog).getByLabelText(zh.fieldName).getAttribute('aria-describedby') ?? ''
-    expect(document.getElementById(described)?.textContent).toBe('在提示词中用 @prop_brass-key 引用，改名后不变。')
+    expect(document.getElementById(described)?.textContent).toBe('在提示词中用 @Brass Key 引用，改名后引用会同步更新。')
     fireEvent.change(within(createDialog).getByLabelText(zh.fieldDescription), { target: { value: '灯塔铜钥匙' } })
     fireEvent.click(within(createDialog).getByRole('button', { name: zh.create }))
 
@@ -249,7 +249,7 @@ describe('StoryAssetsBoard states and CRUD flows', () => {
     fireEvent.click(within(propCard).getByRole('button', { name: zh.edit }))
     const editDialog = view.getByTestId('hua-assets-form-dialog')
     expect(within(editDialog).getByRole('radio', { name: zh.typeCharacter }).hasAttribute('disabled')).toBe(true)
-    expect(shownRef(editDialog)).toBe('@prop_brass-key')
+    expect(shownRef(editDialog)).toBe('@Brass Key')
     fireEvent.change(within(editDialog).getByLabelText(zh.fieldName), { target: { value: 'Ancient Brass Key' } })
     fireEvent.change(within(editDialog).getByLabelText(zh.fieldDescription), { target: { value: '' } })
     fireEvent.click(within(editDialog).getByRole('button', { name: zh.save }))
@@ -264,7 +264,7 @@ describe('StoryAssetsBoard states and CRUD flows', () => {
     fireEvent.click(within(view.getByTestId('hua-asset-card-prop_brass-key')).getByRole('button', { name: zh.delete }))
     const deleteDialog = view.getByTestId('hua-assets-delete-dialog')
     expect(deleteDialog.textContent).toContain('Ancient Brass Key')
-    expect(deleteDialog.textContent).toContain('@prop_brass-key')
+    expect(deleteDialog.textContent).toContain('@Ancient Brass Key')
     fireEvent.click(within(deleteDialog).getByRole('button', { name: zh.deleteConfirm }))
 
     await waitFor(() => {
@@ -332,13 +332,13 @@ describe('StoryAssetsBoard states and CRUD flows', () => {
     const nameInput = within(createDialog).getByLabelText(en.fieldName)
     fireEvent.change(nameInput, { target: { value: 'alice' } })
 
-    expect(within(createDialog).getByRole('alert').textContent).toContain('@char_alice')
+    expect(within(createDialog).getByRole('alert').textContent).toContain('@Alice')
     expect(shownRef(createDialog)).toBeUndefined()
     expect(within(createDialog).getByRole('button', { name: en.create }).hasAttribute('disabled')).toBe(true)
 
     // Attempt NFKC full-width equivalent "Ａｌｉｃｅ"
     fireEvent.change(nameInput, { target: { value: ' Ａｌｉｃｅ ' } })
-    expect(within(createDialog).getByRole('alert').textContent).toContain('@char_alice')
+    expect(within(createDialog).getByRole('alert').textContent).toContain('@Alice')
     expect(within(createDialog).getByRole('button', { name: en.create }).hasAttribute('disabled')).toBe(true)
 
     // Clicking "Edit existing asset" switches to editing Alice with her original description intact
@@ -347,7 +347,7 @@ describe('StoryAssetsBoard states and CRUD flows', () => {
     expect(within(editDialog).getByRole('heading').textContent).toBe(en.editTitle)
     expect(within(editDialog).getByLabelText<HTMLInputElement>(en.fieldName).value).toBe('Alice')
     expect(within(editDialog).getByLabelText<HTMLTextAreaElement>(en.fieldDescription).value).toBe('Red coat detective')
-    expect(shownRef(editDialog)).toBe('@char_alice')
+    expect(shownRef(editDialog)).toBe('@Alice')
 
     // Original SQLite record was never silently overwritten
     expect(upsertSpy).not.toHaveBeenCalled()
@@ -398,7 +398,7 @@ describe('StoryAssetsBoard states and CRUD flows', () => {
     fireEvent.click(reopenedView.getAllByRole('button', { name: en.newAsset })[0]!)
     const dialog = reopenedView.getByTestId('hua-assets-form-dialog')
     fireEvent.change(within(dialog).getByLabelText(en.fieldName), { target: { value: 'Alice' } })
-    expect(shownRef(dialog)).toBe('@char_alice-2')
+    expect(shownRef(dialog)).toBe('@Alice')
 
     fireEvent.click(within(dialog).getByRole('button', { name: en.create }))
     await waitFor(() => {
@@ -447,7 +447,7 @@ describe('StoryAssetsBoard states and CRUD flows', () => {
     expect(hostCtx.storyAssets.get(alice.id).description).toBe('Original')
   })
 
-  it('pauses creation with error and retry when listReservedRefs fails after soft-delete, then previews @char_alice-2 after recovery', async () => {
+  it('pauses creation with error and retry when listReservedRefs fails after soft-delete, then previews @Alice after recovery', async () => {
     const t = createTranslator('en')
     const hostCtx = await createRealHostStoryAssets()
     const scope: AssetScope = { kind: 'canvas', id: newCanvasId() }
@@ -490,7 +490,7 @@ describe('StoryAssetsBoard states and CRUD flows', () => {
     fireEvent.click(view.getAllByRole('button', { name: en.newAsset })[1]!)
     const dialog = view.getByTestId('hua-assets-form-dialog')
     fireEvent.change(within(dialog).getByLabelText(en.fieldName), { target: { value: 'Alice' } })
-    expect(shownRef(dialog)).toBe('@char_alice-2')
+    expect(shownRef(dialog)).toBe('@Alice')
     fireEvent.click(within(dialog).getByRole('button', { name: en.create }))
 
     await waitFor(() => {
@@ -526,7 +526,7 @@ describe('StoryAssetsBoard states and CRUD flows', () => {
     fireEvent.click(view.getAllByRole('button', { name: en.newAsset })[0]!)
     const dialog = view.getByTestId('hua-assets-form-dialog')
     fireEvent.change(within(dialog).getByLabelText(en.fieldName), { target: { value: 'Alice' } })
-    expect(shownRef(dialog)).toBe('@char_alice')
+    expect(shownRef(dialog)).toBe('@Alice')
 
     // Background refetch fails while the create modal is open.
     failReservedRefs = true
@@ -544,7 +544,7 @@ describe('StoryAssetsBoard states and CRUD flows', () => {
     fireEvent.click(within(within(dialog).getByTestId('hua-assets-form-scope-error')).getByRole('button', { name: en.retry }))
     await waitFor(() => {
       expect(within(dialog).queryByTestId('hua-assets-form-scope-error')).toBeNull()
-      expect(shownRef(dialog)).toBe('@char_alice')
+      expect(shownRef(dialog)).toBe('@Alice')
       expect(within(dialog).getByRole('button', { name: en.create }).hasAttribute('disabled')).toBe(false)
     })
   })
@@ -652,7 +652,7 @@ describe('StoryAssetsBoard states and CRUD flows', () => {
     fireEvent.click(view.getByRole('button', { name: en.newAsset }))
     const siblingDialog = view.getByTestId('hua-assets-form-dialog')
     fireEvent.change(within(siblingDialog).getByLabelText(en.fieldName), { target: { value: 'OldHero' } })
-    expect(shownRef(siblingDialog)).toBe('@char_oldhero-2')
+    expect(shownRef(siblingDialog)).toBe('@OldHero')
     fireEvent.click(within(siblingDialog).getByRole('button', { name: en.cancel }))
 
     // Project scope invalidation refreshes A2 (and switching back to A1 shows the same asset).
@@ -673,7 +673,7 @@ describe('StoryAssetsBoard states and CRUD flows', () => {
     fireEvent.click(view.getByRole('button', { name: en.newAsset }))
     const standaloneDialog = view.getByTestId('hua-assets-form-dialog')
     fireEvent.change(within(standaloneDialog).getByLabelText(en.fieldName), { target: { value: 'Alice' } })
-    expect(shownRef(standaloneDialog)).toBe('@char_alice')
+    expect(shownRef(standaloneDialog)).toBe('@Alice')
     fireEvent.click(within(standaloneDialog).getByRole('button', { name: en.create }))
     await waitFor(() => {
       expect(view.queryByTestId('hua-assets-form-dialog')).toBeNull()
@@ -720,7 +720,7 @@ describe('StoryAssetsBoard states and CRUD flows', () => {
     const dialog = view.getByTestId('hua-assets-form-dialog')
     const nameInput = within(dialog).getByLabelText(en.fieldName)
     fireEvent.change(nameInput, { target: { value: 'Bob' } })
-    expect(shownRef(dialog)).toBe('@char_bob')
+    expect(shownRef(dialog)).toBe('@Bob')
 
     // Reorder canvas list to [B, A] and invalidate via the connection/reset path.
     currentCanvases = [canvasB, canvasA]
@@ -733,9 +733,9 @@ describe('StoryAssetsBoard states and CRUD flows', () => {
 
     // Validation and @ref preview in the open modal still use locked scope A, not B.
     fireEvent.change(nameInput, { target: { value: 'Ghost' } })
-    expect(shownRef(dialog)).toBe('@char_ghost-2')
+    expect(shownRef(dialog)).toBe('@Ghost')
     fireEvent.change(nameInput, { target: { value: 'Alice' } })
-    expect(within(dialog).getByRole('alert').textContent).toContain('@char_alice')
+    expect(within(dialog).getByRole('alert').textContent).toContain('@Alice')
 
     // Submit Bob: must write to A, leaving B unchanged.
     fireEvent.change(nameInput, { target: { value: 'Bob' } })

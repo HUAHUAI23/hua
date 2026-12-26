@@ -1,4 +1,5 @@
-/** Modal dialog for creating or editing a story asset with live stable `@ref` preview. */
+import { assetNames } from '@hua/story-assets/types'
+/** Modal dialog for creating or editing a story asset with live `@name` preview. */
 import { useCallback, useMemo, useState, type ChangeEvent } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { AssetInput, AssetType, AssetView } from '@hua/story-assets/types'
@@ -8,7 +9,6 @@ import {
   assetTypeLocaleKey,
   findDuplicateStoryAsset,
   mapAssetErrorKey,
-  previewAssetRefKey,
 } from './ref-preview.ts'
 
 type Translate = PropsLocale<'huaAssets'>['t']
@@ -22,8 +22,6 @@ export interface AssetFormModalProps {
   readonly asset: AssetView | null
   /** Live assets in the locked target scope used to block silent duplicate-name overwrites. */
   readonly existingAssets: readonly AssetView[]
-  /** Existing `refKey` values (including soft-deleted tombstones) in the locked target scope for accurate collision previews. */
-  readonly takenRefKeys: ReadonlySet<string>
   /** Query readiness of the locked target scope's assets and reserved ref keys for create mode. */
   readonly scopeDataState?: 'ready' | 'loading' | 'error'
   /** Validity of the locked target scope after background canvas-list refreshes. */
@@ -45,14 +43,13 @@ export interface AssetFormModalProps {
 }
 
 /**
- * Create/edit modal for a story asset (name, type, description, and stable `@ref` preview).
+ * Create/edit modal for a story asset (name, type, description, and `@name` preview).
  * @param props - Modal state and callbacks.
  * @returns The form dialog.
  */
 export function AssetFormModal({
   asset,
   existingAssets,
-  takenRefKeys,
   scopeDataState = 'ready',
   targetStatus = 'valid',
   onRetryScopeData,
@@ -79,13 +76,13 @@ export function AssetFormModal({
     [asset?.id, blocked, existingAssets, name, type],
   )
 
+  const trimmedName = name.normalize('NFKC').trim()
   const previewRef = useMemo(() => {
-    if (isEdit) return asset.refKey
-    if (blocked || duplicateAsset) return null
-    return previewAssetRefKey(type, name, takenRefKeys)
-  }, [asset, blocked, duplicateAsset, isEdit, name, takenRefKeys, type])
+    if (blocked || duplicateAsset || !trimmedName) return null
+    const others = existingAssets.filter(item => item.id !== asset?.id)
+    return assetNames([...others, { type, name: trimmedName, refKey: '' }]).labels.get('')
+  }, [asset, blocked, duplicateAsset, existingAssets, trimmedName, type])
 
-  const trimmedName = name.trim()
   const dirty = name !== (asset?.name ?? '') || description !== (asset?.description ?? '')
 
   const handleSubmit = useCallback((): void => {
@@ -119,7 +116,7 @@ export function AssetFormModal({
   const duplicateMessage = duplicateAsset && t('duplicateNameConflict', {
     type: t(assetTypeLocaleKey(duplicateAsset.type)),
     name: duplicateAsset.name,
-    refKey: duplicateAsset.refKey,
+    refKey: assetNames(existingAssets).labels.get(duplicateAsset.refKey) ?? duplicateAsset.name,
   })
 
   return (

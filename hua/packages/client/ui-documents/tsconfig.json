@@ -17,6 +17,7 @@
     { "path": "../../../../packages/typert/protocol" },
     { "path": "../../canvas/canvas-yjs" },
     { "path": "../../content/documents" },
+    { "path": "../../content/story-assets" },
     { "path": "../../foundation/ids" },
     { "path": "../ui-kit" }
   ]

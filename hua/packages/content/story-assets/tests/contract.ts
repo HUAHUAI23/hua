@@ -1,4 +1,5 @@
 /** Shared behavior for the in-memory and persistent Host services. */
+import { assetNames } from '@hua/story-assets/types'
 import { isUuidV7, type CanvasId, type MediaObjectId, type ProjectId } from '@hua/ids'
 import { AssetError, newAssetId, newVariantId, type StoryAssets } from '@hua/story-assets'
 import { expect, it } from 'vitest'
@@ -19,6 +20,24 @@ const character = { type: 'character', name: 'Li' } as const
  * @param setup - creates empty scopes and distinct image and audio objects.
  */
 export function storyAssetsContract(setup: () => Fixture | Promise<Fixture>): void {
+  it('round trips old prompts through renamed and ambiguous display names', async () => {
+    const { assets, canvas } = await setup()
+    const scene = assets.upsert(canvas, { type: 'scene', name: '旧港口' }, origin)
+    const stored = `在@${scene.refKey}等候`
+    const names = () => assetNames(assets.list(canvas))
+    expect(names().display(stored)).toBe('在@旧港口等候')
+    expect(names().encode('在@旧港口等候').text).toBe(stored)
+    expect(assets.resolveRef(canvas, '@旧港口')).toEqual({ kind: 'asset', assetId: scene.id })
+    assets.upsert(canvas, { ...scene, name: '港口' }, origin)
+    assets.upsert(canvas, { type: 'prop', name: '港口' }, origin)
+    expect(names().display(stored)).toBe('在@港口（场景）等候')
+    expect(names().encode(names().display(stored)).text).toBe(stored)
+    expect(names().encode('@港口').choices.sort()).toEqual(['@港口（场景）', '@港口（道具）'].sort())
+    expect(assets.resolveRef(canvas, '@港口')).toBeUndefined()
+    expect(assets.resolveRef(canvas, '@港口（场景）')).toEqual(assets.resolveRef(canvas, scene.refKey))
+    expect(names().display('@@scene_1 @scene_10')).toBe('@@scene_1 @scene_10')
+  })
+
   it('keeps independent scopes even when the same names and keys are used', async () => {
     const { assets, canvas, project } = await setup()
     expect(assets.list(canvas)).toEqual([])

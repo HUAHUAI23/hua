@@ -4,11 +4,13 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { InferArgs, InferValue } from '@deepseek-ai/dsh-tools'
 import { defineHuaTool, huaToolText } from '@hua/agent-kit'
-import { DocumentError, type DocumentId, type DocumentScope } from '@hua/documents'
+import { DocumentError, type DocumentId, type DocumentKind, type DocumentScope } from '@hua/documents'
+import type {} from '@hua/canvas'
+import { assetNames } from '@hua/story-assets/types'
 import { isUuidV7, type CanvasId, type ProjectId } from '@hua/ids'
 
 export const name = 'hua-tool-documents'
-export const inject = ['huaTools', 'documents']
+export const inject = ['huaTools', 'documents', 'canvas', 'storyAssets']
 
 const scope = {
   type: 'object', required: true, additionalProperties: false,
@@ -133,6 +135,15 @@ const changeOutput = {
  */
 export function apply(ctx: Context): void {
   const documents = ctx.documents
+  function encodeContent(owner: DocumentScope, documentKind: DocumentKind, content: string) {
+    if (documentKind !== 'storyboard' || !content.includes('@')) return content
+    const projectId = owner.kind === 'canvas' ? ctx.canvas.get(owner.id).projectId : undefined
+    const assets = ctx.storyAssets.list(projectId ? { kind: 'project', id: projectId } : owner)
+    const { text, choices } = assetNames(assets).encode(content)
+    if (choices.length) invalid(`同名素材需要注明类型，请使用 ${choices.join('、')}。`)
+    return text
+  }
+
   ctx.huaTools.register(defineHuaTool({
     name: 'doc_list',
     description: '查找项目或独立画布中的文档。需要作用域 ID，返回标题、ID、类型和当前版本，不含正文。只读免费。',
@@ -214,8 +225,10 @@ export function apply(ctx: Context): void {
     output: changeOutput,
     execute: args => call(createParameters, args, (): Change => {
       if (!args.title.trim()) invalid('请提供非空文档标题。')
-      const input = { kind: args.kind, title: args.title, content: args.content, ...authorship(args) }
-      const view = documents.create(parseScope(args.scope), input)
+      const owner = parseScope(args.scope)
+      const content = encodeContent(owner, args.kind, args.content)
+      const input = { kind: args.kind, title: args.title, content, ...authorship(args) }
+      const view = documents.create(owner, input)
       return { action: 'created', documentId: view.id, version: view.currentVersion, basisRefs: input.basisRefs ?? [] }
     }),
   }))
@@ -228,7 +241,9 @@ export function apply(ctx: Context): void {
     output: changeOutput,
     execute: args => call(saveParameters, args, (): Change => {
       if (!positive(args.expectedVersion)) invalid('请用 doc_read 确认 expectedVersion，版本号从 1 开始。')
-      const result = documents.save(parseId(args.documentId), args.content, {
+      const id = parseId(args.documentId)
+      const { document } = documents.read(id)
+      const result = documents.save(id, encodeContent(document.scope, document.kind, args.content), {
         expectedVersion: args.expectedVersion, ...authorship(args),
       })
       return {

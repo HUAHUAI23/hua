@@ -142,3 +142,5 @@ Host 提供 `canvas` 和 `chains` 后，插件挂载 `chains` 命名空间。仅
 `hua-base` 装配风格档案与链插件。参考片面板通过 `chains.estimate/run/watch` 预览已存分镜，工具通过 `ctx.chainPreview.preview` 获取同一计划的运行 ID 和计划 ID。预览在单个 SQLite 事务内提交，费用与模型调用数为零，保留可审阅的阻塞项。仅在明确应用计划时调用 `canvas.insertPlan`，首次应用前按登记的摘要复核材料与画布指纹，旧记录缺少摘要时须重新预览。草稿与模型运行不能复用同一幂等键。
 
 Host 单独提供 `ChainPreview`、`ChainSpend` 与 `PlaybookChainHost`（`ctx.playbookChains`），三个服务均不经 Remote 暴露。`@hua/playbooks` 通过 `ctx.playbookChains` 同步估算 `screenplay` 单步上限、以工作台运行 ID 登记后台链 job 并独占确认剧本候选；冷启动提供服务前先补记证据确凿的待决应用回执。模型调用通过 `ctx.chainSpend.prepareSpend` 报价，`chain_run` 审批后用同一摘要派发。`hua-chains` 的 `routes` 保留为显式覆盖（如 mock 路由）；未命中 `routes` 时统一通过 `@hua/connections` 解析当前对话模型的单价（用户本机保存价格优先于内置目录非零价格；目录零价格视为未知，仅用户显式填 `0` 为免费）与 `ctx.llm.resolveModelInfo` 的上下文和输出上限，视觉能力取模型的 `image` 模态并使用经校验的 `vision` 默认抽帧与每图 token 预算。修改本机模型价格后旧报价立即失效，缺少价格或上限时报携带模型标识 `model` 的 `HUA_CHAIN_ESTIMATE_UNAVAILABLE`，本地预览仍可用。
+
+分镜和镜头制作链根据请求冻结的清单把模型回复中的 `@名称` 转回稳定资产键，再校验引用和编译。跨类型重名时要求补充类型。

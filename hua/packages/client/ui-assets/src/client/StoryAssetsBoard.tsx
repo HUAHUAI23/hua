@@ -1,3 +1,4 @@
+import { assetNames } from '@hua/story-assets/types'
 /** Main Story Assets board panel: category filter, search, list, create/edit, soft-delete, and asset detail panel. */
 import { useCallback, useMemo, useState } from 'react'
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
@@ -183,6 +184,7 @@ function StoryAssetsBoardContent({
   }, [formAssetsQuery, formReservedRefsQuery, formTargetStatus, scopesQuery, usesReservedRefs])
 
   const assets = assetsQuery.data ?? []
+  const { labels } = useMemo(() => assetNames(assets), [assets])
   const counts = useMemo(() => countAssetsByType(assets), [assets])
   const filteredAssets = useMemo(
     () => filterStoryAssets(assets, typeFilter, search),
@@ -199,13 +201,6 @@ function StoryAssetsBoardContent({
   }, [assets, reservedRefsQuery.data])
 
   const formAssets = formAssetsQuery.data ?? []
-  const formReservedRefs = formReservedRefsQuery.data ?? []
-  const formTakenRefKeys = useMemo(() => {
-    const keys = new Set<string>(formReservedRefs)
-    for (const asset of formAssets) keys.add(asset.refKey)
-    return keys
-  }, [formAssets, formReservedRefs])
-
   const openCreate = (): void => {
     if (activeScope === null || scopeDataState !== 'ready') return
     upsertMutation.reset()
@@ -465,7 +460,7 @@ function StoryAssetsBoardContent({
                               <span className={css.originBadge}>{t('originAgent')}</span>
                             ) : null}
                           </div>
-                          <code className={css.refBadge} title={`@${asset.refKey}`}>@{asset.refKey}</code>
+                          <code className={css.refBadge} title={`@${labels.get(asset.refKey)}`}>@{labels.get(asset.refKey)}</code>
                         </div>
 
                         {canOpenDetail ? (
@@ -536,6 +531,7 @@ function StoryAssetsBoardContent({
             actions={actions}
             activeCanvasId={activeCanvasId}
             asset={selectedAsset}
+            label={labels.get(selectedAsset.refKey) ?? selectedAsset.name}
             onClose={closeDetail}
             onEditAsset={openEdit}
             t={t}
@@ -557,7 +553,6 @@ function StoryAssetsBoardContent({
           scopeDataState={formScopeDataState}
           submitting={upsertMutation.isPending}
           t={t}
-          takenRefKeys={formTakenRefKeys}
           targetStatus={formTargetStatus}
         />
       ) : null}
@@ -565,6 +560,7 @@ function StoryAssetsBoardContent({
       {pendingDelete ? (
         <DeleteAssetDialog
           asset={pendingDelete}
+          label={labels.get(pendingDelete.refKey) ?? pendingDelete.name}
           deleting={deleteMutation.isPending}
           error={deleteMutation.error}
           onClose={closeDelete}

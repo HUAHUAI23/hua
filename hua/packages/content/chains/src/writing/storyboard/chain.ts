@@ -1,4 +1,5 @@
 /** 分镜创作链模块，基于冻结剧本、资产清单与可选草稿/风格生成固定格式分镜候选并经共享修复循环校验。 */
+import { promptNames } from '../../asset-names.ts'
 import { extractReferences } from '@hua/contracts'
 import type { BasisRef } from '@hua/documents'
 import { ChainError } from '../../errors.ts'
@@ -402,6 +403,7 @@ export const executeStoryboardChain: ChainExecutor = async (input, execution) =>
   if (!model) throw new ChainError('HUA_CHAIN_MODEL_UNAVAILABLE')
 
   const context = model.context(0)
+  const names = promptNames(context.assets)
   const knownRefs = context.assets ? new Set(Object.keys(context.assets.refs)) : undefined
 
   const output = await runChainOutput({
@@ -409,7 +411,7 @@ export const executeStoryboardChain: ChainExecutor = async (input, execution) =>
     model,
     signal,
     locale: input.locale,
-    parse: raw => parseStoryboardOutput(raw, { ...(knownRefs && { knownRefs }) }),
+    parse: raw => names.parse(raw, text => parseStoryboardOutput(text, { ...(knownRefs && { knownRefs }) })),
   })
   if (!output.ok) return toChainFailureCompletion(output, model.usage)
 

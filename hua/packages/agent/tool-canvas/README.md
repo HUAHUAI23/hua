@@ -1,6 +1,6 @@
 # @hua/tool-canvas
 
-`@hua/tool-canvas` 将当前 Agent 主会话绑定画布的读取与草稿编辑能力，按原子动作暴露为 10 个面向模型的工具。所有工具均只通过 Host `ctx.canvas`（以及可选的 `ctx.generation.models` 已登记模型目录）读写权威 `Y.Doc`，不直接访问 SQLite、Yjs 内部结构或客户端镜像，也不触发图片/视频生成或产生花费。
+`@hua/tool-canvas` 将当前 Agent 主会话绑定画布的读取与草稿编辑能力，按原子动作暴露为 10 个面向模型的工具。所有工具均只通过 Host `ctx.canvas`（以及可选的 `ctx.generation.models` 已登记模型目录）读写权威 `Y.Doc`，新增或修改生图、生视频提示词时，通过 `ctx.storyAssets` 按项目或独立画布解析 @名称 并保存稳定键；同名未注明类型时，整次写入取消并返回可选名称。工具不直接访问 SQLite、Yjs 内部结构或客户端镜像，也不触发图片/视频生成或产生花费。
 
 ## 1. 原子工具清单（10 个）
 

@@ -44,6 +44,7 @@ export interface AssetDetailPanelProps {
   readonly asset: AssetView
   /** Active canvas ID used when locating or creating an image-generation node, if available. */
   readonly activeCanvasId: CanvasId | null
+  readonly label?: string
   /** Reserved ref keys in the active scope for accurate `@var_*` previews. */
   readonly takenRefKeys: ReadonlySet<string>
   /** Remote actions injected by the plugin or test harness. */
@@ -195,6 +196,7 @@ function buildViewerItems(
 export function AssetDetailPanel({
   asset,
   activeCanvasId,
+  label,
   takenRefKeys,
   actions,
   t,
@@ -607,6 +609,7 @@ export function AssetDetailPanel({
   )
 
   const displayAsset = detail ?? asset
+  const displayRef = label ?? displayAsset.name
 
   return (
     <aside
@@ -644,13 +647,13 @@ export function AssetDetailPanel({
         <h2 className={css.detailName}>{displayAsset.name}</h2>
 
         <div className={css.detailRefRow}>
-          <code className={css.refBadge}>@{displayAsset.refKey}</code>
+          <code className={css.refBadge}>@{displayRef}</code>
           <button
             className={css.copyButton}
-            onClick={() => { void handleCopyRef(displayAsset.refKey) }}
+            onClick={() => { void handleCopyRef(displayRef) }}
             type="button"
           >
-            {copyFeedback?.key === displayAsset.refKey
+            {copyFeedback?.key === displayRef
               ? t(copyFeedback.status === 'copied' ? 'copiedRef' : 'copyFailed')
               : t('copyRef')}
           </button>
