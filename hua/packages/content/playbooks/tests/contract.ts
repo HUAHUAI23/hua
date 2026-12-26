@@ -9,7 +9,7 @@ import { findSection } from '@hua/canvas'
 import type { CanvasNode } from '@hua/contracts'
 import { newCanvasId, newNodeId, uuidv7, type ProjectId } from '@hua/ids'
 import {
-  PlaybookError, type FakePlaybooksOptions, type MethodDefinition, type PlaybookChanged, type PlaybookCheckpointEvent,
+  defaultMethod, PlaybookError, type FakePlaybooksOptions, type MethodDefinition, type PlaybookChanged, type PlaybookCheckpointEvent,
   type PlaybookRunEvent, type Playbooks, type RequestId, type ScriptView, type StageId, type Step, type StepId,
 } from '@hua/playbooks'
 import { expect, it, vi } from 'vitest'
@@ -210,7 +210,10 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
 
   it('内置原文可用于新作但不出现在个人目录，保存我的版本与设为默认同时生效', () => {
     const { service, method, input } = setup()
-    const builtin = service.publish(scope, { ...definition, purpose: 'builtin' })
+    const original = defaultMethod('zh-Hans')
+    const builtin = service.publish(scope, { ...original, purpose: 'builtin' })
+    expect(builtin.stages).toEqual(original.stages)
+    expect(builtin.modules).toEqual(original.modules)
     const view = service.create(scope, { ...input, methodId: builtin.id })
     expect(service.read(view.id).method).toEqual(builtin)
     expect(service.listMethods(scope).items.map(item => item.id)).toEqual([method.id])

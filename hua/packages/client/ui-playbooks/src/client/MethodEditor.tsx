@@ -2,8 +2,7 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { DocumentScope } from '@hua/documents/types'
-import type { ContextRef, MethodDefinition, MethodSnapshot, StageDefinition, StepDefinition } from '@hua/playbooks/types'
-import { BUILTIN_METHOD_ID } from './builtinMethod.ts'
+import { BUILTIN_METHOD_ID, type ContextRef, type MethodDefinition, type MethodSnapshot, type StageDefinition, type StepDefinition } from '@hua/playbooks/types'
 import { mapPlaybookErrorKey } from './domain.ts'
 import type { TranslateFn } from './locales.ts'
 import { copyStage, inputKey, inputOptions, newStage, newStep, withSteps } from './methodDraft.ts'
@@ -78,8 +77,14 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
     switch (ref.kind) {
       case 'source': return t('sourceText')
       case 'step': return labels.get(ref.stepId)
-      case 'continuity': return `${t('priorEpisodes')} (${ref.count})`
-      case 'follows_delivery': return t('sameEpisode')
+      case 'continuity': {
+        const stage = stages.find(item => item.id === ref.stageId)
+        const label = `${t('priorEpisodes')} (${ref.count})`
+        return stage ? `${stage.title} · ${label}` : label
+      }
+      case 'follows_delivery':
+        if (ref.after) return `${t('sameEpisode')} · ${t('followingEpisodes')} (${ref.after})`
+        return t('sameEpisode')
     }
   }
 

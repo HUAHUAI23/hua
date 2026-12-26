@@ -16,8 +16,8 @@ const stepRef = z.strictObject({ stageId, stepId })
 const context = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('source') }),
   stepRef.extend({ kind: z.literal('step') }),
-  z.strictObject({ kind: z.literal('follows_delivery'), stageId }),
-  z.strictObject({ kind: z.literal('continuity'), count: z.int() }),
+  z.strictObject({ kind: z.literal('follows_delivery'), stageId, after: z.int().optional() }),
+  z.strictObject({ kind: z.literal('continuity'), count: z.int(), stageId: stageId.optional() }),
 ])
 const moduleKeys = z.array(z.string()).optional()
 const step = z.strictObject({

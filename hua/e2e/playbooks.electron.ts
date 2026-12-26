@@ -160,9 +160,10 @@ test('没有任何文档和方法时，粘贴一段故事就能建好作品并�
     await app.resizeWindow(1440, 900)
     await shot('list-1440')
 
-    // 首次创建时内置方法随作品发布，方法库可读到它。
+    // 作品保存的原文不在方法库中重复显示。
     await page.getByTestId('playbooks-tab-methods').click()
-    await expect(page.getByTestId('method-snapshot-detail')).toContainText(/四步短剧|Four-step short drama/)
+    await page.getByRole('button', { name: /^(查看短剧创作|View Short drama)$/ }).click()
+    await expect(page.getByTestId('method-snapshot-detail')).toContainText(/短剧创作|Short drama/)
     await shot('methods-1440')
     await app.resizeWindow(1100, 800)
     await shot('methods-1100')

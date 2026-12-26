@@ -23,7 +23,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { NodeIdSchema } from '@hua/contracts'
 import type { CanvasId, NodeId } from '@hua/ids'
 import { createElement } from 'react'
-import { builtinMethod, BUILTIN_METHOD_ID } from './builtinMethod.ts'
+import { BUILTIN_METHOD_ID } from '@hua/playbooks/types'
 import { CreateScriptModal, emptyScriptDraft, type CreateScriptModalProps, type ScriptDraft } from './CreateScriptModal.tsx'
 import {
   buildInitialEpisodes,
@@ -95,7 +95,6 @@ export {
   PlaybookBookCover,
   playbooksKeys,
   PlaybooksWorkspace,
-  builtinMethod,
   BUILTIN_METHOD_ID,
   detectEpisodeCount,
   formatUpdatedAt,

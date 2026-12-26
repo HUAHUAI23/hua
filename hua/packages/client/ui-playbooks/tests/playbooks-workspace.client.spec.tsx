@@ -14,7 +14,7 @@ import { chainDefinitions, ChainRegistry, createFakeChains, type ChainCompletion
 import { createFakeDocuments, type CreateDocumentInput, type DocumentId, type DocumentScope } from '@hua/documents'
 import { newCanvasId, newMediaObjectId, newNodeId, newProjectId, uuidv7, type CanvasId, type NodeId } from '@hua/ids'
 import {
-  createFakePlaybooks, previewMethodImport,
+  createFakePlaybooks, defaultMethod, previewMethodImport,
   type CreateFromTextInput, type CreateScriptInput,
   type MethodDefinition,
   type MethodId,
@@ -654,7 +654,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
 
     fireEvent.click(screen.getByTestId('playbooks-tab-methods'))
     await waitFor(() => {
-      expect(screen.getByText(en.builtinName)).toBeTruthy()
+      expect(screen.getByText(defaultMethod('en').name)).toBeTruthy()
     })
   })
 
@@ -667,9 +667,9 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     fireEvent.click(await screen.findByTestId('playbooks-new-script-card'))
     const modal = within(await screen.findByTestId('create-script-modal'))
     const count = () => modal.getByLabelText<HTMLInputElement>(zh.fieldEpisodes).value
-    await waitFor(() => { expect(modal.getByTestId('playbook-method-picker-trigger').textContent).toContain(zh.builtinName) })
+    await waitFor(() => { expect(modal.getByTestId('playbook-method-picker-trigger').textContent).toContain(defaultMethod('zh-Hans').name) })
     expect(modal.queryByRole('radiogroup')).toBeNull()
-    expect(count()).toBe('3')
+    expect(count()).toBe('5')
 
     // 必填项缺失时在字段上说明，不写任何数据。
     fireEvent.click(modal.getByRole('button', { name: zh.createSubmit }))
@@ -691,7 +691,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     expect(view.source).toEqual({ documentId: document!.id, version: 1 })
     expect(view.episodes).toEqual([{ episode: 1, title: '第 1 集' }, { episode: 2, title: '第 2 集' }])
     expect(bench.playbooks.listMethods(scope).items).toHaveLength(0)
-    expect(view.method).toMatchObject({ name: zh.builtinName, language: 'zh-Hans', stageCount: 4 })
+    expect(view.method).toMatchObject({ name: defaultMethod('zh-Hans').name, language: 'zh-Hans', stageCount: 4 })
 
     // 回到列表后卡片给出简介和集数。
     fireEvent.click(screen.getByTestId('script-detail-back'))
@@ -1129,11 +1129,11 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       fireEvent.click(button)
     }
     const choose = async (name: string) => { fireEvent.click(await screen.findByRole('menuitem', { name })) }
-    await menu(en.builtinName)
+    await menu(defaultMethod('en').name)
     expect(screen.queryByText(en.methodDelete)).toBeNull()
     expect(screen.queryByText(en.methodRename)).toBeNull()
     await choose(en.methodCopy)
-    await menu(en.builtinName + ' (copy)')
+    await menu(defaultMethod('en').name + ' (copy)')
     await choose(en.methodRename)
     const rename = within(await screen.findByRole('dialog'))
     fireEvent.change(rename.getByLabelText(en.methodName), { target: { value: 'Custom' } })
@@ -1476,21 +1476,27 @@ describe('method editor', () => {
     }
     render(<PlaybooksWorkspace actions={actions} queryClient={createPlaybooksQueryClient()} t={t} />)
     fireEvent.click(await screen.findByTestId('playbooks-tab-methods'))
-    fireEvent.click(await screen.findByText(builtin ? en.builtinName : method.name))
+    fireEvent.click(await screen.findByText(builtin ? defaultMethod('en').name : method.name))
     fireEvent.click(await screen.findByText(en.editCopy))
     return { bench, script, method, reset: () => reset?.(), editor: within(screen.getByRole('dialog')) }
   }
 
   it('saves an edited built-in as a new default while keeping the old work and original instructions', async () => {
     const { bench, editor, method, script } = await openEditor(true)
+    const original = defaultMethod('en')
     const first = editor.getAllByLabelText(en.instruction)[0]
     if (!first) throw new Error('Missing writing instructions')
     fireEvent.change(first, { target: { value: 'My opening' } })
     fireEvent.click(editor.getByText(en.publish))
-    const name = en.builtinName + ' (my version)'
+    const name = defaultMethod('en').name + ' (my version)'
     await waitFor(() => { expect(bench.playbooks.listMethods(method.scope).defaultMethod?.name).toBe(name) })
     expect(bench.playbooks.read(script.id).method).toEqual(method)
-    expect(uiPlaybooks.builtinMethod(createTranslator()).stages[0]?.steps[0]?.instruction).toBe(en.builtinSynopsisGuide)
+    const saved = bench.playbooks.listMethods(method.scope).defaultMethod!
+    const copy = bench.playbooks.method(saved.id)
+    expect(copy.stages[0]?.steps[0]?.instruction).toBe('My opening')
+    expect(copy.stages.slice(1)).toEqual(original.stages.slice(1))
+    expect(copy.modules).toEqual(original.modules)
+    expect(defaultMethod('en')).toEqual(original)
   })
 
   it.each([
@@ -1561,7 +1567,8 @@ describe('method editor', () => {
     fireEvent.change(editor.getByLabelText(en.stepScope), { target: { value: 'episode' } })
     fireEvent.change(editor.getByLabelText(en.batch), { target: { value: '3' } })
     fireEvent.change(editor.getByLabelText(en.continuity), { target: { value: '5' } })
-    fireEvent.change(editor.getByLabelText(en.inputMaterial), { target: { value: 'continuity5' } })
+    const previous = editor.getByRole<HTMLOptionElement>('option', { name: en.priorEpisodes + ' (5)' })
+    fireEvent.change(editor.getByLabelText(en.inputMaterial), { target: { value: previous.value } })
     fireEvent.click(editor.getByText(en.publish))
     await waitFor(() => { expect(screen.queryByRole('dialog', { name: en.editorTitle })).toBeNull() })
     expect(bench.publishMethod).toHaveBeenCalledWith(method.scope, expect.objectContaining({

@@ -297,7 +297,10 @@ describe('PlaybooksWorkspace real theme browser acceptance', () => {
           return rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight
         }))).toBe(true)
         await page.click('[data-testid="method-library-view"] h2')
-        await page.click('button[aria-label="查看四步短剧"]')
+        const libraryText = await page.evaluate(() => document.querySelector('[data-testid="method-library-view"]')?.textContent)
+        expect(libraryText).toContain('内置')
+        expect(libraryText).not.toContain('只读')
+        await page.click('button[aria-label="查看短剧创作"]')
         await page.waitForSelector('[data-testid="method-snapshot-detail"]')
         expect(pageErrors).toEqual([])
         await page.close?.()

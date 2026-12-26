@@ -1,10 +1,9 @@
 /** 方法库在确认导入前只读取文件，作品始终绑定创建时选中的方法。 */
-import { type ComponentProps, type ReactNode, useCallback, useRef, useState } from 'react'
+import { type ComponentProps, type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Dialog, LibraryCard } from '@hua/ui-kit/client'
 import type { DocumentScope } from '@hua/documents/types'
-import { exportMethod, type MethodDefinition, type MethodId, type MethodSnapshot, type MethodSummary } from '@hua/playbooks/types'
-import { builtinMethod, BUILTIN_METHOD_ID } from './builtinMethod.ts'
+import { BUILTIN_METHOD_ID, builtinSnapshot, defaultMethod, exportMethod, type MethodDefinition, type MethodId, type MethodSnapshot, type MethodSummary } from '@hua/playbooks/types'
 import { filterMethods, mapPlaybookErrorKey } from './domain.ts'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import { playbooksKeys, useMethodSnapshotQuery, useMethodsPagesQuery, type PlaybooksActions } from './queries.ts'
@@ -51,12 +50,13 @@ export function MethodLibraryView({
   const [pending, setPending] = useState<Pending>()
   const [name, setName] = useState('')
   const methods = useMethodsPagesQuery(actions, scope)
-  const definition = builtinMethod(t)
-  const builtin: MethodSnapshot = { ...definition, description: definition.stages.map(stage => stage.title).join(' → '), id: BUILTIN_METHOD_ID, scope, stageCount: definition.stages.length, updatedAt: 0 }
+  const language = t('localeTag') === 'en' ? 'en' : 'zh-Hans'
+  const builtin = useMemo(() => builtinSnapshot(scope, language), [scope, language])
   const active = methods.data?.pages[0]?.defaultMethod?.id ?? BUILTIN_METHOD_ID
   const detail = useMethodSnapshotQuery(actions, selectedMethodId === BUILTIN_METHOD_ID ? undefined : selectedMethodId)
   const selected = selectedMethodId === BUILTIN_METHOD_ID ? builtin : detail.data
-  const entries = [builtin, ...(methods.data?.pages.flatMap(page => page.items) ?? [])]
+  const card = { ...builtin, description: builtin.stages.map(stage => stage.title).join(' → ') }
+  const entries = [card, ...(methods.data?.pages.flatMap(page => page.items) ?? [])]
   const visible = filterMethods(entries, searchQuery)
 
   const inspect = useMutation({
@@ -104,7 +104,7 @@ export function MethodLibraryView({
       case 'export': read.mutate({ method, edit: action === 'edit' }); break
       case 'copy': {
         const copy = formatMessage(t('methodCopyName'), { name: method.name })
-        save.mutate(() => method.id === BUILTIN_METHOD_ID ? actions.publishMethod(scope, { ...definition, name: copy })
+        save.mutate(() => method.id === BUILTIN_METHOD_ID ? actions.publishMethod(scope, { ...defaultMethod(language), name: copy })
           : actions.copyMethod(scope, method.id, copy))
         break
       }
@@ -117,7 +117,7 @@ export function MethodLibraryView({
         save.mutate(() => actions.setDefaultMethod(scope, method.id === active || method.id === BUILTIN_METHOD_ID ? null : method.id))
         break
     }
-  }, [save, inspect, read, onSelectMethod, onUseMethod, t, actions, scope, definition, active])
+  }, [save, inspect, read, onSelectMethod, onUseMethod, t, actions, scope, language, active])
 
   const confirm = useCallback(() => {
     if (!pending || save.isPending) return
