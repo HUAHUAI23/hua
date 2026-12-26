@@ -176,6 +176,7 @@ function taskSummary(task: GenTask) {
   return {
     taskId: task.id, status: task.status, model: task.model,
     createdAt: task.createdAt, updatedAt: task.updatedAt,
+    ...(task.actualAmount !== undefined && { actualAmount: task.actualAmount }),
     estimate: { amount: task.estimate.amount, currency: task.estimate.currency },
     resultIds: task.resources.filter(resource => resource.role === 'output').toSorted((a, b) => a.ordinal - b.ordinal).map(resource => resource.mediaId),
     ...(task.errorCode ? { errorCode: task.errorCode } : {}),
