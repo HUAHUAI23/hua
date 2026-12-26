@@ -164,9 +164,14 @@ function register(ctx: Context): void {
       return { status: 'exported', methodId, json: file.slice(offset, end), ...(end < file.length && { next: { offset: end, ...(language && { language }) } }) }
     })
 
-  instant('playbook_create', '用已发布方法、当前原文版本及从 1 开始的连续集目录创建作品。', 'draft', create,
+  instant('playbook_create', '用内置短剧创作方法（23 步）或已发布方法、当前原文版本及从 1 开始的连续集目录创建作品。', 'draft', create,
     (args, scope) => {
-      const work = ctx.playbooks.create(scope, { ...args, methodId: brandString<MethodId>(args.methodId), source: document(args.source) })
+      const { methodId, language, title, source, episodes } = args
+      if (methodId !== undefined && language !== undefined) throw new PlaybookError('HUA_PLY_INVALID_METHOD')
+      const id = methodId === undefined
+        ? ctx.playbooks.publish(scope, defaultMethod(language ?? 'zh-Hans')).id
+        : brandString<MethodId>(methodId)
+      const work = ctx.playbooks.create(scope, { title, episodes, methodId: id, source: document(source) })
       return { status: 'created', scriptId: work.id, revision: work.revision, position: { ...work.focus } }
     })
 

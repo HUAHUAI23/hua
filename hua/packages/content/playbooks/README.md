@@ -73,3 +73,9 @@ SQLite 中 `inputs_json` 为直接材料数组。原文保存 `documentId`、`ve
 方法库与助手通过 `builtinSnapshot(scope, language)` 展示同一份 `defaultMethod(language)` 原文。中英文各有 23 步和 41 个模块。`builtin` 只用于定位这份原文，读取和导出不创建记录。复制时发布个人方法，直接新建作品时保存独立的内置快照。作品快照不参与个人方法分页。
 
 每个项目或独立画布有一个默认选择。`listMethods` 在每页附带默认方法摘要，未设置时新作品选用内置方法。升级时沿用此前最新的一项。重命名在同一事务内替换目录项并保留默认选择。删除和替换只从目录中移除方法，已有作品继续读原定义。复制分配独立标识。以 builtin 用途发布的原文只供作品引用，可读可复制，不能改名或删除。activate 用途在同一事务中新增个人版本和切换默认。新作品不能再选已移除的方法。
+
+## 内置短剧创作方法
+
+`defaultMethod(language)` 返回独立的中英文方法副本。梗概、大纲、分集细纲、分集正文分别有 5、6、6、6 步，使用 M01–M41 的执行正文。每步读取原文、前面阶段的成果和本阶段前序稿。正文的 `follows_delivery.after` 允许额外读取下一集已有的细纲，细纲的 `continuity.stageId` 选择跟随阶段最近两份有效前集正文。未指定这些字段的旧方法保留原有行为。
+
+在本包运行 `node scripts/default-method.mjs` 从只读的 `reference/mina` 重新生成。脚本用 mina 的 `source-manifest.ts` 逐项核对 `sources/zh-Hans/2026-09-05/manifest.json` 中的路径、字节数和 SHA-256，重编译并比对独立步骤正文，再提取双语模板与时间线参考。加 `--check` 仅验证。运行时不读取参考仓库。
