@@ -6,7 +6,7 @@ import type { ChainRunId, ChainSnapshot, Selection } from '@hua/chains/types'
 import { isPlanItemBlocked } from '@hua/contracts'
 import { useEffect, useState } from 'react'
 import { ASSET_TYPE_KEYS, type AssetCardActions } from './asset-changed-card.tsx'
-import type { PromptAbility } from '@hua/ui-settings-models/client'
+import type { PromptAbility, PromptFocus } from '@hua/ui-settings-models/client'
 import type { ChainMeta } from './chain.ts'
 import type { DocumentCardActions } from './document-changed-card.tsx'
 import type { FlowRunCardActions } from './flow-run-card.tsx'
@@ -14,7 +14,7 @@ import css from './cards.module.css'
 
 /** Session-bound operations available after opening the current result. */
 export interface ChainActions extends NameActions {
-  openPrompt(ability: PromptAbility): void
+  openPrompt(ability: PromptAbility, locale: PromptFocus['locale']): void
   watchChain(session: SessionId, id: ChainRunId, signal: AbortSignal): AsyncIterable<ChainSnapshot>
   cancelChain(session: SessionId, id: ChainRunId): Promise<void>
   applyChain(session: SessionId, id: ChainRunId, selection: Selection): Promise<void>
@@ -22,6 +22,7 @@ export interface ChainActions extends NameActions {
 
 interface Props {
   meta: ChainMeta
+  locale: PromptFocus['locale']
   session: SessionId
   t: PropsLocale<'huaCards'>['t']
   actions: ChainActions & Pick<DocumentCardActions, 'openDocument' | 'onReset'>
@@ -41,7 +42,7 @@ const status = {
 /** @param props - Recorded metadata and session actions.
  * @returns Historical result with an independent live review on request.
  */
-export function ChainCard({ meta, session, actions, t }: Props) {
+export function ChainCard({ meta, locale, session, actions, t }: Props) {
   if (meta.schema === 'hua.chain.catalog.v1') return <section className={css.card}>
     {meta.chains.map(c => <p key={c.key}>{t(abilityLabels[c.key])} · {c.inputs.join(', ')} {c.available ? '' : c.reason ?? t('plyMissing')}</p>)}
   </section>
@@ -65,13 +66,13 @@ export function ChainCard({ meta, session, actions, t }: Props) {
     }</p>}
     <div className={css.playbookActions}>
       <small>{meta.runId}</small>
-      <button type="button" onClick={() => { actions.openPrompt(meta.chain) }}>{t('editPrompts')}</button>
+      <button type="button" onClick={() => { actions.openPrompt(meta.chain, locale) }}>{t('editPrompts')}</button>
     </div>
     <Review key={session + meta.runId} meta={meta} session={session} t={t} actions={actions} />
   </section>
 }
 
-function Review({ meta, session, actions, t }: Props & { meta: Exclude<ChainMeta, { chains: object }> }) {
+function Review({ meta, session, actions, t }: Omit<Props, 'locale'> & { meta: Exclude<ChainMeta, { chains: object }> }) {
   const [attempt, retry] = useState(0)
   const [snapshot, update] = useState<ChainSnapshot>()
   const names = useAssetNames(actions, snapshot?.run.scope)

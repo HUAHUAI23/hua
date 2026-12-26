@@ -1,5 +1,6 @@
 /** Promise facade for the local package service. */
-import type { PromptPacks } from '@hua/prompt-packs'
+import { vi } from 'vitest'
+import type { PromptPacks, PromptLocale } from '@hua/prompt-packs'
 import type { PromptModulesSettingsActions } from '../src/client/PromptModulesSettingsSection.tsx'
 
 /** @param packs - Local service.
@@ -19,4 +20,14 @@ export function remote(packs: PromptPacks): PromptModulesSettingsActions {
     importPackage: async (...args) => packs.importPackage(...args),
     replaceModules: async (...args) => packs.replaceModules(...args),
   }
+}
+
+/** @returns Editor actions and a local storyboard job sharing the same database. */
+export async function storyboardFixture() {
+  // Keep the Host's Cordis services out of the client TypeScript program.
+  const { storyboardHost } = await vi.importActual<{
+    storyboardHost: () => { packs: PromptPacks; runStoryboard: (locale?: PromptLocale) => Promise<string | undefined> }
+  }>('./prompt-storyboard.host.ts')
+  const { packs, runStoryboard } = storyboardHost()
+  return { packs, runStoryboard, actions: remote(packs) }
 }

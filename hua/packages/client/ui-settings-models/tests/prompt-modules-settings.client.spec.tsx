@@ -1,23 +1,17 @@
 // @vitest-environment jsdom
 /** Exercise the actual editor and local chain job with a keyless model stream. */
-import type { PromptPacks, PromptChainKey } from '@hua/prompt-packs'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { PromptModulesSettingsSection, createPriceFocus, zh, type ModelsSettingsLocaleKey } from '../src/client/index.ts'
-import { remote } from './prompt-fixture.client.ts'
+import { PromptModulesSettingsSection, createPriceFocus, zh, type ModelsSettingsLocaleKey, type PromptFocus } from '../src/client/index.ts'
+import { storyboardFixture } from './prompt-fixture.client.ts'
 
 afterEach(cleanup)
 const t = (key: ModelsSettingsLocaleKey) => zh[key]
 
 async function library(deepLink = false) {
-  // Keep the Host's Cordis services out of the client TypeScript program.
-  const { storyboardHost } = await vi.importActual<{
-    storyboardHost: () => { packs: PromptPacks; runStoryboard: () => Promise<string | undefined> }
-  }>('./prompt-storyboard.host.ts')
-  const { packs, runStoryboard } = storyboardHost()
-  const actions = remote(packs)
-  const focus = createPriceFocus<PromptChainKey>()
-  if (deepLink) focus.request('writing.storyboard')
+  const { packs, runStoryboard, actions } = await storyboardFixture()
+  const focus = createPriceFocus<PromptFocus>()
+  if (deepLink) focus.request({ ability: 'storyboard', locale: 'zh-Hans' })
   render(<PromptModulesSettingsSection actions={actions} t={t} locale="zh-Hans" focus={focus} />)
   return { runStoryboard, actions, packs }
 }

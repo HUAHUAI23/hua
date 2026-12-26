@@ -2,6 +2,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
+import type { PromptFocus, PromptModulesSettingsActions } from '@hua/ui-settings-models/client'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import type { ComponentProps } from 'react'
 import { newCanvasId, newNodeId } from '@hua/ids'
@@ -328,17 +329,52 @@ function review(chain: string, application: string, details: object, running = f
       if (!signal.aborted) await new Promise(resolve => { signal.addEventListener('abort', resolve) })
     },
   }
-  const input = { ...props, sessionId: 'session', actions, toolName: chain === 'assets_extract' ? 'extract_assets' : 'chain_read', block: { meta: { presentationMeta: meta } } }
+  const input = { ...props, sessionId: 'session', actions, toolName: chain === 'assets_extract' ? 'extract_assets' : 'chain_read', block: { args: { value: () => undefined }, meta: { presentationMeta: meta } } }
   const view = render(<Card {...input as ComponentProps<typeof Card>} />)
   fireEvent.click(view.getByText(en.chainLive))
   return { view, openPrompt, applyChain, cancelChain, openDocument, locateAsset, runId, scope }
 }
 
+it.each([undefined, 'en'] as const)('edits the storyboard result in its task language (%s) on an English UI', { timeout: 30000 }, async locale => {
+  const { PromptModulesSettingsSection, createPriceFocus, en: settingsEn } =
+    await vi.importActual<typeof import('@hua/ui-settings-models/client')>('../../ui-settings-models/src/client/index.ts')
+  const { storyboardFixture } = await vi.importActual<{
+    storyboardFixture: () => Promise<{ actions: PromptModulesSettingsActions; runStoryboard: (locale?: PromptFocus['locale']) => Promise<string | undefined> }>
+  }>('../../ui-settings-models/tests/prompt-fixture.client.ts')
+  const { actions, runStoryboard } = await storyboardFixture()
+  const focus = createPriceFocus<PromptFocus>()
+  const { props } = fixture('en')
+  const meta = {
+    schema: 'hua.chain.read.v1', version: 1, runId: newCanvasId(), chain: 'storyboard', application: 'direct',
+    stage: 'running', status: 'succeeded', progress: { completed: 1, total: 1 },
+    attempt: 1, blockedShotIds: [], diagnosticCount: 0, receiptCount: 0,
+  }
+  const input = {
+    ...props, toolName: 'write_storyboard', sessionId: 'session',
+    block: { meta: { presentationMeta: meta }, args: { value: (key: string) => key === 'locale' ? locale : undefined } },
+    actions: { ...props.actions, openPrompt: (ability: PromptFocus['ability'], language: PromptFocus['locale']) => {
+      focus.request({ ability, locale: language })
+    } },
+  }
+  const card = render(<Card {...input as ComponentProps<typeof Card>} />)
+  fireEvent.click(card.getByRole('button', { name: en.editPrompts }))
+  const editor = render(<PromptModulesSettingsSection actions={actions} locale="en" t={key => settingsEn[key]} focus={focus} />)
+  const marker = 'Keep the old brass key in frame.'
+  fireEvent.change((await editor.findAllByLabelText(/^Module content/))[0]!, { target: { value: marker } })
+  await editor.findByText(settingsEn.packMine, {}, { timeout: 5000 })
+  const active = (await actions.catalog()).packages.find(pack => pack.active)!
+  for (const lang of ['zh-Hans', 'en'] as const) {
+    const view = await actions.readPackage(active.id, 'writing.storyboard', lang)
+    expect(view.modules.some(row => row.content === marker)).toBe(lang === (locale ?? 'zh-Hans'))
+  }
+  expect(await runStoryboard(locale)).toContain(marker)
+})
+
 it('opens the prompt editor for the capability recorded on the result', async () => {
   const { view, openPrompt } = review('storyboard', 'direct', { content: 'scene', basisRefs: [], shots: [] })
   expect(await view.findByText(en.writeStoryboard)).toBeTruthy()
   fireEvent.click(view.getByRole('button', { name: en.editPrompts }))
-  expect(openPrompt).toHaveBeenCalledWith('storyboard')
+  expect(openPrompt).toHaveBeenCalledWith('storyboard', 'zh-Hans')
 })
 
 it.each([

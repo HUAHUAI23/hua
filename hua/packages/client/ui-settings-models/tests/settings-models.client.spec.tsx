@@ -27,6 +27,7 @@ import {
   type ModelsSettingsActions,
   type ModelsSettingsLocaleKey,
   type PriceFocus,
+  type PromptFocus,
   type PromptModulesSettingsActions,
 } from '../src/client/index.ts'
 
@@ -763,7 +764,10 @@ describe('plugin apply', () => {
     const promptsEntry = section(HUA_PROMPTS_SETTINGS_SECTION_ID)
     ctx.emit('hua/prompts/open', 'storyboard')
     expect(openSection).toHaveBeenLastCalledWith('hua-prompts')
-    expect((promptsEntry.inject() as { actions: unknown; focus: PriceFocus }).focus.getSnapshot()).toBe('writing.storyboard')
+    const { focus } = promptsEntry.inject() as { actions: unknown; focus: PriceFocus<PromptFocus> }
+    expect(focus.getSnapshot()).toEqual({ ability: 'storyboard', locale: 'zh-Hans' })
+    ctx.emit('hua/prompts/open', 'storyboard', 'en')
+    expect(focus.getSnapshot()).toEqual({ ability: 'storyboard', locale: 'en' })
     const { actions: promptActions } = promptsEntry.inject() as { actions: PromptModulesSettingsActions }
     expect(await promptActions.catalog()).toEqual({ activeRev: 1, packages: [] })
     await promptActions.readPackage('builtin', 'writing.storyboard', 'zh-Hans')

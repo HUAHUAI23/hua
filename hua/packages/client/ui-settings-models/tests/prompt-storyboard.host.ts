@@ -10,7 +10,7 @@ import { expect, vi } from 'vitest'
 export function storyboardHost() {
   const env = fixture()
   const packs = createPromptPacksService(env.database, (_, locale) => chains.localChains.resolve('storyboard', locale).protocols)
-  async function runStoryboard() {
+  async function runStoryboard(locale: 'zh-Hans' | 'en' = base.locale) {
     const { database, open, services, model } = env
     const { session, ctx } = await open()
     const done = Promise.withResolvers<undefined>()
@@ -23,12 +23,12 @@ export function storyboardHost() {
     ctx.provide('huaDb', database)
     await ctx.plugin(chains)
     const doc = services.documents.create(scope, { kind: 'script', title: '渡口', content: '林岚站在江边。', author: 'person' })
-    const request = { ...base, chain: 'storyboard', intent: { script: { documentId: doc.id, version: 1 }, assets: {}, target } } as const
+    const request = { ...base, locale, chain: 'storyboard', intent: { script: { documentId: doc.id, version: 1 }, assets: {}, target } } as const
     const registry = chains.localChains
     const price = () => ({ currency: 'CNY', input: 2, output: 10, cacheRead: 1, cacheWrite: 4 })
     const inputTokens = () => 600
     const quote = await chains.prepareChainQuote({ request, initiator: { author: 'person' } }, {
-      session, services, model, signal: new AbortController().signal, protocols: registry.resolve('storyboard', base.locale).protocols,
+      session, services, model, signal: new AbortController().signal, protocols: registry.resolve('storyboard', locale).protocols,
       limits: { maxRepairs: 0, maxInputTokens: 4000, maxTokens: 1000 }, price, inputTokens,
     })
     const stream = vi.spyOn(ctx.llm, 'stream').mockImplementation(async function* () {

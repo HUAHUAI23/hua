@@ -19,6 +19,11 @@ export const abilities = {
 
 /** Canvas tool result name accepted by the settings deep link. */
 export type PromptAbility = keyof typeof abilities
+/** Capability and prompt language requested by the canvas. */
+export interface PromptFocus {
+  readonly ability: PromptAbility
+  readonly locale: PromptLocale
+}
 export type Translate = (key: ModelsSettingsLocaleKey) => string
 export interface ModuleRow extends EditableModule { readonly key?: string | undefined }
 

@@ -4,7 +4,7 @@ import { IconEllipsisOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-pri
 import type { PromptCatalog, PromptChainKey, PromptLocale, PromptPackage } from '@hua/prompt-packs/types'
 import { Button, ConfirmDeleteDialog, Field, FormDialog, LibraryCard, TextArea, TextInput } from '@hua/ui-kit/client'
 import type { PriceFocus } from './price-focus.ts'
-import { type PromptModulesSettingsActions, type Translate } from './prompt-modules-domain.ts'
+import { abilities, type PromptFocus, type PromptModulesSettingsActions, type Translate } from './prompt-modules-domain.ts'
 import { PromptPackageEditor } from './PromptPackageEditor.tsx'
 import { PromptPackageGeometry } from './PromptPackageGeometry.tsx'
 import css from './prompts.module.css'
@@ -16,11 +16,11 @@ export interface PromptModulesSettingsSectionProps {
   readonly actions: PromptModulesSettingsActions
   readonly t: Translate
   readonly locale: PromptLocale
-  readonly focus: PriceFocus<PromptChainKey>
+  readonly focus: PriceFocus<PromptFocus>
 }
 
 type Form = { kind: 'new' } | { kind: 'rename' | 'delete' | 'copy' | 'restore'; pack: PromptPackage }
-type Target = { pack: PromptPackage; chain: PromptChainKey }
+type Target = { pack: PromptPackage; chain: PromptChainKey; locale: PromptLocale }
 
 function download(name: string, content: string) {
   const link = document.createElement('a')
@@ -52,7 +52,7 @@ export function PromptModulesSettingsSection({ actions, t, locale, focus }: Prom
       setCatalog(next)
       const active = next.packages.find(pack => pack.active)
       if (requested && active) {
-        setTarget({ pack: active, chain: requested })
+        setTarget({ pack: active, chain: abilities[requested.ability][0], locale: requested.locale })
         focus.consume()
       }
     }, () => { if (live) setError(t('loadError')) })
@@ -85,7 +85,7 @@ export function PromptModulesSettingsSection({ actions, t, locale, focus }: Prom
   const activate = useCallback((pack: PromptPackage) => {
     if (catalog) void run(async () => { await actions.activatePackage(pack.id, pack.rev, catalog.activeRev) })
   }, [actions, catalog, run])
-  const open = useCallback((pack: PromptPackage) => { setTarget({ pack, chain: 'writing.screenplay' }) }, [])
+  const open = useCallback((pack: PromptPackage) => { setTarget({ pack, chain: 'writing.screenplay', locale }) }, [locale])
   const exportFile = useCallback((pack: PromptPackage) => {
     void run(async () => { download(pack.name, await actions.exportPackage(pack.id)) })
   }, [actions, run])
@@ -108,7 +108,7 @@ export function PromptModulesSettingsSection({ actions, t, locale, focus }: Prom
   const restore = useCallback(() => { if (builtin) openForm({ kind: 'restore', pack: builtin }) }, [builtin, openForm])
 
   if (target && catalog) return <PromptPackageEditor actions={actions} pack={target.pack} activeRev={catalog.activeRev}
-    initialChain={target.chain} locale={locale} t={t} onClose={reload} />
+    initialChain={target.chain} locale={target.locale} t={t} onClose={reload} />
   return <section className={css.library}>
     <header>
       <p>{t('promptsSubtitle')}</p>

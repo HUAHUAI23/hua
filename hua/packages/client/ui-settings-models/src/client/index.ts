@@ -15,8 +15,8 @@ import { createConnectionTests } from './connection-tests.ts'
 import { registerSettingsChrome } from './settings-chrome.tsx'
 import { PromptModulesSettingsSection, type PromptModulesSettingsActions } from './PromptModulesSettingsSection.tsx'
 import { UsageSettingsSection, type UsageSettingsActions } from './UsageSettingsSection.tsx'
-import { abilities, type PromptAbility } from './prompt-modules-domain.ts'
-import type { PromptChainKey } from '@hua/prompt-packs/types'
+import type { PromptAbility, PromptFocus } from './prompt-modules-domain.ts'
+import type { PromptLocale } from '@hua/prompt-packs/types'
 import { en, zh, type ModelsSettingsLocaleKey } from './locales.ts'
 
 export { ConnectionDialog, type ConnectionDialogProps } from './ConnectionDialog.tsx'
@@ -61,7 +61,7 @@ export {
   type PromptModulesSettingsActions,
   type PromptModulesSettingsSectionProps,
 } from './PromptModulesSettingsSection.tsx'
-export type { PromptAbility } from './prompt-modules-domain.ts'
+export type { PromptAbility, PromptFocus } from './prompt-modules-domain.ts'
 export {
   USAGE_SOURCE_FILTERS,
   USAGE_TIME_RANGES,
@@ -109,8 +109,9 @@ declare module '@deepseek-ai/cordis' {
      * Open the active package at a canvas capability.
      * @mode emit
      * @param ability - Canvas action displayed by the assistant or its result card.
+     * @param locale - Recorded tool language. The assistant menu uses the default task language.
      */
-    'hua/prompts/open'(ability: PromptAbility): void
+    'hua/prompts/open'(ability: PromptAbility, locale?: PromptLocale): void
 
     /**
      * Open the Models & connections settings page with one chat model's price editor.
@@ -254,9 +255,9 @@ function registerUsageSection(ctx: Context): void {
 function registerPromptModulesSection(ctx: Context): void {
   const t = ctx.locale.bind(NS) as (key: ModelsSettingsLocaleKey) => string
 
-  const focus = createPriceFocus<PromptChainKey>()
-  ctx.on('hua/prompts/open', ability => {
-    focus.request(abilities[ability][0])
+  const focus = createPriceFocus<PromptFocus>()
+  ctx.on('hua/prompts/open', (ability, locale = 'zh-Hans') => {
+    focus.request({ ability, locale })
     ctx.emit('settings/open-section', HUA_PROMPTS_SETTINGS_SECTION_ID)
   })
   const actions: PromptModulesSettingsActions = {
