@@ -644,30 +644,24 @@ describe('plugin apply', () => {
     const getModelPrice = vi.fn(async () => ({ ok: true, value: {} }))
     const saveModelPrice = vi.fn(async () => ({ ok: true, value: {} }))
     const removeModelPrice = vi.fn(async () => ({ ok: true, value: {} }))
-    const listPromptModules = vi.fn(async () => ({ ok: true, value: [] }))
-    const savePromptModule = vi.fn(async () => ({
-      ok: true,
-      value: {
-        key: 'role',
-        name: 'Role',
-        content: 'Updated',
-        isEnabled: true,
-        digest: 'd1',
-        source: 'override' as const,
-        rev: 1,
-      },
-    }))
+    const role = {
+      key: 'role',
+      name: 'Role',
+      content: 'Default',
+      isEnabled: true,
+      digest: 'd0',
+      source: 'default' as const,
+      packageId: 'builtin',
+      activeRev: 0,
+      rev: null,
+    }
+    const personal = { packageId: 'personal', activeRev: 1 }
+    const savedRole = { ...role, ...personal, content: 'Updated', digest: 'd1', source: 'override' as const, rev: 1 }
+    const listPromptModules = vi.fn(async () => ({ ok: true, value: [role] }))
+    const savePromptModule = vi.fn(async () => ({ ok: true, value: savedRole }))
     const resetPromptModule = vi.fn(async () => ({
       ok: true,
-      value: {
-        key: 'role',
-        name: 'Role',
-        content: 'Default',
-        isEnabled: true,
-        digest: 'd0',
-        source: 'default' as const,
-        rev: 2,
-      },
+      value: { ...role, ...personal, rev: 2 },
     }))
 
     ctx.provide('remote', {
@@ -789,18 +783,13 @@ describe('plugin apply', () => {
 
     const promptsEntry = section(HUA_PROMPTS_SETTINGS_SECTION_ID)
     const { actions: promptActions } = promptsEntry.inject() as { actions: PromptModulesSettingsActions }
-    await promptActions.list('writing.screenplay', 'zh-Hans')
-    await promptActions.save('writing.screenplay', 'zh-Hans', 'role', { content: 'Updated', isEnabled: true }, null)
-    await promptActions.reset('writing.screenplay', 'zh-Hans', 'role', 1)
+    const [initial] = await promptActions.list('writing.screenplay', 'zh-Hans')
+    const input = { content: 'Updated', isEnabled: true }
+    const saved = await promptActions.save('writing.screenplay', 'zh-Hans', 'role', input, initial!)
+    await promptActions.reset('writing.screenplay', 'zh-Hans', 'role', saved)
     expect(listPromptModules).toHaveBeenCalledWith('writing.screenplay', 'zh-Hans')
-    expect(savePromptModule).toHaveBeenCalledWith(
-      'writing.screenplay',
-      'zh-Hans',
-      'role',
-      { content: 'Updated', isEnabled: true },
-      null,
-    )
-    expect(resetPromptModule).toHaveBeenCalledWith('writing.screenplay', 'zh-Hans', 'role', 1)
+    expect(savePromptModule).toHaveBeenCalledWith('writing.screenplay', 'zh-Hans', 'role', input, role)
+    expect(resetPromptModule).toHaveBeenCalledWith('writing.screenplay', 'zh-Hans', 'role', savedRole)
 
     await dispose()
     await ctx.fiber.dispose()

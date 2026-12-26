@@ -227,7 +227,7 @@ describe('storyboard 链协议、版本校验与离线回放', () => {
       'zh-Hans',
       customModuleKey,
       { content: '自定义连续性补充：人物始终持有旧铜钥匙。', isEnabled: true },
-      null,
+      host.services.promptPacks.list('writing.storyboard', 'zh-Hans')[0]!,
     )
 
     const { run, outcome } = await host.runStoryboard({

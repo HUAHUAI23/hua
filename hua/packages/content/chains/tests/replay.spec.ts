@@ -22,7 +22,9 @@ it('冷启动从 JSONL 重建两次实际请求，修复沿用已冻结的片段
   const asset = storyAssets.upsert(scope, { type: 'prop', name: '小船' }, { author: 'person' })
   const key = 'production.storyboard_to_video'
   const pack = getPromptPack(key, base.locale)
-  const override = promptPacks.save(key, base.locale, pack.order[0]!, { content: '原模块', isEnabled: true }, null)
+  const baseline = promptPacks.list(key, base.locale)[0]!
+  const override = promptPacks.save(key, base.locale, baseline.key, { content: '原模块', isEnabled: true }, baseline)
+  const { pack: source, modules } = promptPacks.capture(key, base.locale)
   const video = { model: ModelKeySchema.parse('video'), params: {} }
   const effort = brandString<NonNullable<ChainModelRequest['reasoningEffort']>>('medium')
   model.reasoning = { efforts: [{ id: effort, name: '中' }], defaultEffort: effort }
@@ -39,7 +41,8 @@ it('冷启动从 JSONL 重建两次实际请求，修复沿用已冻结的片段
   documents.save(storyboard.documentId, '新稿', { author: 'person', expectedVersion: 1 })
   storyAssets.delete(asset.id)
   styleProfiles.save(scope, { ...profile, summary: '晴' }, style.rev)
-  promptPacks.reset(key, base.locale, override.key, override.rev)
+  promptPacks.reset(key, base.locale, override.key, override)
+  promptPacks.activatePackage('builtin', 0, promptPacks.catalog().activeRev)
   generation.spec.mockImplementation(() => { throw new Error('模型已下架') })
   const initial = await pending
   const original = structuredClone(image)
@@ -50,8 +53,10 @@ it('冷启动从 JSONL 重建两次实际请求，修复沿用已冻结的片段
   expect(initial.context.assets?.text).toContain('小船')
   expect(Object.values(initial.context.assets!.refs)).toContainEqual({ kind: 'asset', assetId: asset.id })
   expect(initial.request).toMatchObject({ maxTokens: 1024, reasoningEffort: effort, temperature: 0 })
-  expect(initial.packageVersion).toBe(pack.digest)
-  expect(initial.prompt.modules[0]).toEqual(override)
+  expect(initial.packageVersion).not.toBe(pack.digest)
+  expect(initial.prompt.source).toEqual({ id: source.id, name: source.name, rev: source.rev })
+  expect(initial.prompt.modules[0]).toEqual(modules[0])
+  expect(initial.prompt.modules[0]).not.toHaveProperty('activeRev')
   expect(initial.request.system).toMatch(/系统[\s\S]*原模块[\s\S]*输出/)
   const content = initial.request.messages[0]?.content
   expect(content?.[0]).toHaveProperty('text', expect.stringContaining('渡口'))
@@ -77,9 +82,30 @@ it('冷启动从 JSONL 重建两次实际请求，修复沿用已冻结的片段
   const restored = await open(true)
   const attempts = await readChainInputSnapshots(restored.session)
   expect(attempts).toEqual([initial, repair])
+  expect(attempts.map(item => item.prompt.source)).toEqual([initial.prompt.source, initial.prompt.source])
   expect(attempts.map(item => item.request)).toEqual(sent)
   expect(sent.map(request => request.model)).toEqual(['mock', 'mock'])
   await restored.close()
+})
+
+it('个人包的新增模块按保存顺序发送，未填写的链保留空模块层', async () => {
+  const { open, services: { promptPacks } } = fixture()
+  const { prepare, close } = await open()
+  const { id, rev } = promptPacks.createPackage({ name: '留白', description: '' })
+  const { view } = promptPacks.replaceModules(id, 'style.bind', base.locale, [
+    { name: '先看', content: '青灰', isEnabled: true },
+    { name: '停用', content: '多云', isEnabled: false },
+    { name: '再看', content: '墨黑', isEnabled: true },
+  ], rev)
+  promptPacks.activatePackage(id, view.pack.rev, promptPacks.catalog().activeRev)
+  const style = await prepare({ ...base, chain: 'style', intent: { description: '雨' } })
+  expect(style.request.system).toMatch(/青灰[\s\S]*墨黑/)
+  expect(style.request.system).not.toContain('多云')
+  expect(style.prompt.modules.map(m => m.name)).toEqual(['先看', '再看'])
+  const script = await prepare({ ...base, chain: 'screenplay', intent: { instruction: '下雨', target } })
+  expect(script.prompt.modules).toEqual([])
+  expect(script.request.system).toContain('没有启用的用户提示词模块')
+  await close()
 })
 
 it.each(['append', 'flush', 'missing', 'cancel'] as const)('%s 阻断派发，模型零调用', async mode => {
@@ -164,7 +190,8 @@ it('跨域文档、过期风格、空附件与缺失模块都不能生成快照'
   await expect(prepare({
     ...base, chain: 'watch', intent: { segments: [{ mediaId: newMediaObjectId(), fromMs: 0, toMs: 500 }] },
   })).rejects.toMatchObject({ code: 'HUA_CHAIN_MEDIA_UNAVAILABLE' })
-  vi.spyOn(services.promptPacks, 'list').mockReturnValueOnce([])
+  const original = services.promptPacks.capture('style.bind', base.locale)
+  vi.spyOn(services.promptPacks, 'capture').mockReturnValueOnce({ ...original, modules: [] })
   await expect(prepare({ ...base, chain: 'style', intent: { description: '雨夜' } }))
     .rejects.toMatchObject({ code: 'HUA_CHAIN_PACK_INVALID' })
   await close()

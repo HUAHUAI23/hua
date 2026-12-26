@@ -19,14 +19,26 @@ async function setup(local = false) {
   return { ...host, agent, call, scope: { kind: 'canvas', id: canvas.id } as const }
 }
 
-it('按能力注册九个独立工具，拒绝混入其他动作、跨画布或自报授权', async () => {
+it('按能力注册九个创作工具和十四个提示词工具，拒绝混入其他动作、跨画布或自报授权', async () => {
   const { ctx, agent, call, openAgent, invoke, startJob } = await setup(true)
   const tools = ctx.tools.getAll(agent)
-  expect(tools.map(t => t.name).sort()).toEqual([
+  const promptReads = ['prompt_pack_export', 'prompt_pack_list', 'prompt_pack_preview', 'prompt_pack_read']
+  const promptDrafts = [
+    'prompt_module_add', 'prompt_module_delete', 'prompt_module_edit', 'prompt_module_move',
+    'prompt_pack_activate', 'prompt_pack_copy', 'prompt_pack_create', 'prompt_pack_delete', 'prompt_pack_import', 'prompt_pack_rename',
+  ]
+  const creation = [
     'compile_shots', 'extract_assets', 'review_shots', 'revise_script', 'revise_storyboard',
     'set_style', 'watch_video', 'write_script', 'write_storyboard',
-  ])
-  for (const tool of tools) {
+  ]
+  expect(tools.map(t => t.name).sort()).toEqual([...creation, ...promptReads, ...promptDrafts].sort())
+  for (const name of promptReads) {
+    expect(ctx.huaTools.get(name, agent)).toMatchObject({ kind: 'instant', sideEffect: 'read' })
+  }
+  for (const name of promptDrafts) {
+    expect(ctx.huaTools.get(name, agent)).toMatchObject({ kind: 'instant', sideEffect: 'draft' })
+  }
+  for (const tool of tools.filter(t => creation.includes(t.name))) {
     const local = tool.name === 'compile_shots'
     const readOnly = tool.name === 'watch_video' || tool.name === 'review_shots'
     expect(ctx.huaTools.get(tool.name, agent)).toEqual({

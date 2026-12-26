@@ -6,7 +6,7 @@ import type { Session } from '@deepseek-ai/dsh-session'
 import { deepFreeze, snapshotJsonValue } from '@deepseek-ai/dsh-util-values'
 import type { CostEstimate } from '@hua/generation'
 import { ChainError } from './errors.ts'
-import { prepareChainMaterials, prepareScreenplayMaterial, type ChainInputServices } from './input.ts'
+import { captureChainPrompt, prepareChainMaterials, prepareScreenplayMaterial, type ChainInputServices } from './input.ts'
 import type { ChainExecution } from './registry.ts'
 import type { ChainModelRequest } from './replay.ts'
 import type { ChainRequest } from './requests.ts'
@@ -118,9 +118,10 @@ export async function prepareConversation(
   if (!frozen) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
   deepFreeze(frozen)
   const { model, limits, protocols, options } = frozen
+  const captured = captureChainPrompt(frozen.input.request, { protocols, signal, ...(owner && { owner }) }, services, session)
   const units: Unit[] = []
   for (const part of split(frozen.input.request)) {
-    const materials = await prepareChainMaterials(part, { protocols, signal, ...(owner && { owner }) }, services, session, model, options, true)
+    const materials = await prepareChainMaterials(part, captured, services, session, model, options, true)
     for (const unit of materials) {
       checkChainTokens(binding, unit.request, limits)
       units.push(unit)
@@ -129,7 +130,7 @@ export async function prepareConversation(
   const [first, ...rest] = units
   if (!first) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
   const request: Pick<ChainQuote, 'input' | 'units' | 'limits'> = {
-    input: { ...frozen.input, packDigest: first.packageVersion }, units: [first, ...rest], limits,
+    input: { ...frozen.input, packDigest: captured.packageVersion }, units: [first, ...rest], limits,
   }
   return deepFreeze(request)
 }

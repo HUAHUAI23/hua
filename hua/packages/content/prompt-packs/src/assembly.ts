@@ -1,4 +1,4 @@
-import type { PromptAssemblyInput } from './types.ts'
+import type { PromptAssemblyInput, PromptPreview } from './types.ts'
 
 function frame(locale: PromptAssemblyInput['locale']): {
   readonly modules: string
@@ -36,14 +36,14 @@ function renderModules(input: PromptAssemblyInput, labels: ReturnType<typeof fra
  * @returns The deterministic three-layer prompt sent to a chain model.
  */
 export function assemblePrompt(input: PromptAssemblyInput): string {
+  return previewPrompt(input).prompt
+}
+
+/** 三段均包含实际标题，按空行拼接即可还原模型的 system 消息。 */
+export function previewPrompt(input: PromptAssemblyInput): PromptPreview {
   const labels = frame(input.locale)
-  return [
-    labels.rootTitle,
-    labels.systemProtocol,
-    input.protocols.system.trim(),
-    labels.modules,
-    renderModules(input, labels),
-    labels.outputProtocol,
-    input.protocols.output.trim(),
-  ].join('\n\n').trim()
+  const system = [labels.rootTitle, labels.systemProtocol, input.protocols.system.trim()].join('\n\n')
+  const modules = [labels.modules, renderModules(input, labels)].join('\n\n')
+  const output = [labels.outputProtocol, input.protocols.output.trim()].join('\n\n').trimEnd()
+  return { system, modules, output, prompt: [system, modules, output].join('\n\n') }
 }
