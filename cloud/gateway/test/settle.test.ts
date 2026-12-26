@@ -217,7 +217,7 @@ postgres('a stale lease cannot close, and an unknown result is released only aft
   expect(await credits(owner)).toEqual({ balance: '100', held: '0' })
 }))
 
-postgres('ending a task keeps its bound inputs for 24 hours and leaves other objects alone', () => withCalls(async fixture => {
+postgres('ending a task keeps inputs for 24 hours, expires unverified outputs and leaves other tasks alone', () => withCalls(async fixture => {
   const { db, settlements } = fixture
   const owner = await fixture.account('100')
   const ended = await fixture.task(owner, 1)
@@ -236,6 +236,6 @@ postgres('ending a task keeps its bound inputs for 24 hours and leaves other obj
       round(extract(epoch FROM expires_at - clock_timestamp()) / 3600)::int END AS hours
     FROM gateway.gateway_temp_objects`)
   expect(new Map(rows.map(row => [row.object_key, row.hours]))).toEqual(new Map([
-    [ended.id + 'input', 24], [ended.id + 'output', null], [running.id + 'input', null],
+    [ended.id + 'input', 24], [ended.id + 'output', 0], [running.id + 'input', null],
   ]))
 }))

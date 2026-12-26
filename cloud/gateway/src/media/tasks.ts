@@ -56,7 +56,7 @@ export interface MediaTaskServices {
   readonly timeoutMs: number
   readonly pollMs: number
   /** Transfer under the live lease. Only delivery can settle and publish verified outputs. */
-  readonly transfer: (lease: WorkLease, outputs: readonly ProviderOutput[]) => Promise<void>
+  readonly transfer: MediaPollServices['transfer']
   readonly delivered: (id: string) => Promise<MediaTask['outputs']>
 }
 
@@ -66,6 +66,29 @@ function isUniqueViolation(error: unknown): boolean {
     current = 'cause' in current ? current.cause : null
   }
   return false
+}
+
+function watchLease({ db, leaseMs }: Pick<MediaTaskServices, 'db' | 'leaseMs'>, lease: WorkLease) {
+  const controller = new AbortController()
+  let pending: Promise<void> | undefined
+  const timer = setInterval(() => {
+    if (pending) return
+    pending = renewLease(db, lease, leaseMs).then(owned => {
+      if (!owned) controller.abort(new Error('The media task lease was taken over'))
+    }, () => {
+      controller.abort(new Error('The media task lease could not be renewed'))
+    }).finally(() => {
+      pending = undefined
+      if (controller.signal.aborted) clearInterval(timer)
+    })
+  }, Math.max(10, Math.floor(leaseMs / 3)))
+  return {
+    signal: controller.signal,
+    async stop() {
+      clearInterval(timer)
+      await pending
+    },
+  }
 }
 
 /** Media task submission keeps running after acceptance even if the desktop connection closes. */
@@ -178,7 +201,15 @@ export class GatewayMediaTasks {
       case 'succeeded':
         if (!result.outputs?.length) return this.reconcile(lease, id)
         if (await this.saveReceipt(lease, { status: 'transferring', id: id ?? null })) {
-          await transfer(lease, result.outputs)
+          const { signal, stop } = watchLease(this.services, lease)
+          try {
+            await transfer(lease, result.outputs, result.usage, signal)
+          } catch (transferErr: unknown) {
+            void transferErr
+            if (!signal.aborted) await rescheduleMedia(this.services.db, lease, new Date(Date.now() + pollMs), true)
+          } finally {
+            await stop()
+          }
         }
         return
       case 'failed':
@@ -222,6 +253,7 @@ type TaskRow = {
   submission_id: string | null
   provider_task_id: string | null
   stored_outputs: number
+  all_verified: boolean
   cancel_requested: boolean
   version: string
 }
@@ -395,6 +427,11 @@ export class GatewayMediaPoller {
       WHERE id IN (SELECT id FROM locked WHERE lease_until > clock_timestamp())
       RETURNING id, kind, model_key, status, channel_id, channel_revision::text AS channel_revision,
                 submission_id, provider_task_id, cardinality(output_object_keys) AS stored_outputs,
+                cardinality(output_object_keys) > 0 AND cardinality(output_object_keys) = (
+                  SELECT count(*) FROM gateway.gateway_temp_objects o WHERE o.task_id = gateway_tasks.id
+                    AND o.object_key = ANY(gateway_tasks.output_object_keys)
+                    AND o.purpose = 'output' AND o.verified_at IS NOT NULL AND o.deleted_at IS NULL
+                ) AS all_verified,
                 cancel_requested_at IS NOT NULL AS cancel_requested, lease_version::text AS version`)
     if (!row) return
     const lease: WorkLease = { kind: 'media', id, version: BigInt(row.version) }
@@ -418,7 +455,7 @@ export class GatewayMediaPoller {
       return
     }
 
-    if (currentStatus === 'transferring' && !row.provider_task_id) {
+    if (currentStatus === 'transferring' && (!row.provider_task_id || row.all_verified)) {
       if (row.stored_outputs > 0) {
         await this.#runTransferOnly(lease)
         return
@@ -443,33 +480,9 @@ export class GatewayMediaPoller {
     await this.#pollPinnedChannel(lease, row, currentStatus, row.provider_task_id, transfer)
   }
 
-  #watchLease(lease: WorkLease) {
-    const { db, leaseMs } = this.services
-    const controller = new AbortController()
-    let pending: Promise<void> | undefined
-    const timer = setInterval(() => {
-      if (pending) return
-      pending = renewLease(db, lease, leaseMs).then(owned => {
-        if (!owned) controller.abort(new Error('The media task lease was taken over'))
-      }, () => {
-        controller.abort(new Error('The media task lease could not be renewed'))
-      }).finally(() => {
-        pending = undefined
-        if (controller.signal.aborted) clearInterval(timer)
-      })
-    }, Math.max(10, Math.floor(leaseMs / 3)))
-    return {
-      signal: controller.signal,
-      async stop() {
-        clearInterval(timer)
-        await pending
-      },
-    }
-  }
-
   async #runTransferOnly(lease: WorkLease): Promise<void> {
     const { db, transfer } = this.services
-    const { signal, stop } = this.#watchLease(lease)
+    const { signal, stop } = watchLease(this.services, lease)
     try {
       await transfer(lease, [], undefined, signal)
     } catch (transferErr: unknown) {
@@ -490,7 +503,7 @@ export class GatewayMediaPoller {
     transfer: MediaPollServices['transfer'],
   ): Promise<void> {
     const { db, channels, settlements, resolvePoller, transport } = this.services
-    const { signal, stop } = this.#watchLease(lease)
+    const { signal, stop } = watchLease(this.services, lease)
     try {
       let outcome: ChannelOutcome | null
       try {
