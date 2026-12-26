@@ -493,7 +493,7 @@ describe('M2 scripted three-shot LLM server', () => {
       assert.equal(sseRes.status, 200)
       const sseText = await sseRes.text()
       assert.ok(sseText.includes('event: message_start'))
-      assert.ok(sseText.includes('"name":"asset_upsert"'))
+      assert.ok(sseText.includes('"name":"create_asset"'))
       assert.ok(sseText.includes('event: message_stop'))
     } finally {
       await llm.close()
@@ -511,7 +511,7 @@ describe('M2 scripted three-shot LLM server', () => {
     // Asset upsert failure stops cleanly.
     const failedUpsertHistory: ScriptedMessageBlock[] = [
       { type: 'text', text: THREE_SHOT_PROMPTS.extractAssets },
-      { type: 'tool_use', id: 'tu1', name: 'asset_upsert' },
+      { type: 'tool_use', id: 'tu1', name: 'create_asset' },
       { type: 'tool_result', tool_use_id: 'tu1', is_error: true, content: 'HUA_ASSET_UNAVAILABLE' },
     ]
     const failedUpsertReply = resolveThreeShotReply(failedUpsertHistory)
@@ -522,9 +522,9 @@ describe('M2 scripted three-shot LLM server', () => {
     // -> generate char -> wake -> attach char -> generate scene -> check_task -> attach scene.
     const step3BaseHistory: ScriptedMessageBlock[] = [
       { type: 'text', text: THREE_SHOT_PROMPTS.extractAssets },
-      { type: 'tool_use', id: 'tu1', name: 'asset_upsert' },
+      { type: 'tool_use', id: 'tu1', name: 'create_asset' },
       { type: 'tool_result', tool_use_id: 'tu1', content: '已保存角色 @char_linlan_01 林岚。' },
-      { type: 'tool_use', id: 'tu2', name: 'asset_upsert' },
+      { type: 'tool_use', id: 'tu2', name: 'create_asset' },
       { type: 'tool_result', tool_use_id: 'tu2', content: '已保存场景 @scene_harbor_01 雨夜老港口。' },
       { type: 'tool_use', id: 'tu3', name: 'canvas_add_nodes' },
       { type: 'tool_result', tool_use_id: 'tu3', content: `Added 2 nodes.\n${charNodeId} [image_generation] 角色资产：林岚: prompt\n${sceneNodeId} [image_generation] 场景资产：雨夜老港口: prompt` },
@@ -645,11 +645,11 @@ describe('M2 scripted three-shot LLM server', () => {
       { name: 'canvas_read', input: {} },
     )
 
-    // With canvas_read + asset_upsert refs, Step 4 calls doc_create with required scope and actual refs.
+    // With canvas_read + create_asset refs, Step 4 calls doc_create with required scope and actual refs.
     const readyHistory: ScriptedMessageBlock[] = [
-      { type: 'tool_use', id: 'a1', name: 'asset_upsert' },
+      { type: 'tool_use', id: 'a1', name: 'create_asset' },
       { type: 'tool_result', tool_use_id: 'a1', content: '已保存角色 @char_linlan_01 林岚。' },
-      { type: 'tool_use', id: 'a2', name: 'asset_upsert' },
+      { type: 'tool_use', id: 'a2', name: 'create_asset' },
       { type: 'tool_result', tool_use_id: 'a2', content: '已保存场景 @scene_harbor_01 雨夜老港口。' },
       { type: 'text', text: THREE_SHOT_PROMPTS.writeStoryboard },
       { type: 'tool_use', id: 'r1', name: 'canvas_read', input: {} },

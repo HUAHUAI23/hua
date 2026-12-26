@@ -6,14 +6,17 @@ import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import { defineHuaTool, huaToolText } from '@hua/agent-kit'
 import { MediaObjectIdSchema } from '@hua/contracts'
 import { MediaError } from '@hua/media-store'
-import type { AssetScope, ResolvedRef } from '@hua/story-assets'
+import type { AssetInput, AssetScope, ResolvedRef } from '@hua/story-assets'
 import { assetNames } from '@hua/story-assets/types'
 import { AssetError } from '@hua/story-assets'
 
-export const name = 'hua-tool-assets'
-export const inject = ['huaTools', 'canvas', 'storyAssets', 'mediaStore']
+import { registerGeneration } from './generate.ts'
+import { deletionPreview } from './references.ts'
 
-type AssetOperation = 'asset_list' | 'asset_read' | 'asset_upsert' | 'asset_attach_image'
+export const name = 'hua-tool-assets'
+export const inject = ['huaTools', 'canvas', 'storyAssets', 'mediaStore', 'documents']
+
+type AssetOperation = 'asset_list' | 'asset_read' | 'create_asset' | 'update_asset' | 'delete_asset' | 'adopt_asset_image' | 'remove_asset_image' | 'asset_attach_image'
 
 class AssetToolError extends HarnessError {
   constructor(override readonly code: string, message: string, options?: ErrorOptions) {
@@ -87,11 +90,12 @@ function changedMeta(action: 'upsert' | 'attach_image', value: Record<string, un
 
 /** Register asset tools against the same Host service used by the UI. */
 export function apply(ctx: Context): void {
+  ctx.inject(['generation', 'connections', 'genTasks', 'flows', 'styleProfiles', 'huaDb'], registerGeneration)
   const register = (tool: Parameters<typeof ctx.huaTools.register>[0]) => ctx.effect(() => ctx.huaTools.register(tool), tool.name)
 
   register(defineHuaTool({
     name: 'asset_list',
-    description: 'List story assets in the current canvas or its project. Write prompts and storyboards with the listed @names. Use asset_read on an asset reference to find its states and images. This does not change data.',
+    description: 'List story assets in the current canvas or its project. Write prompts and storyboards with the listed @names. Use asset_read on an asset reference to find its states and images.',
     hua: { sideEffect: 'read', kind: 'instant', requires: ['canvas', 'story-assets'], produces: ['asset-list'] },
     parameters: {
       type: { type: 'string', enum: ['character', 'scene', 'prop'], description: 'Optional asset category filter.' },
@@ -183,39 +187,141 @@ export function apply(ctx: Context): void {
     },
   }))
 
-  register(defineHuaTool({
-    name: 'asset_upsert',
-    description: 'Create or update a character, scene or prop in the current canvas or project. Names match existing assets of the same type. Use only details the user supplied or approved. This creates a draft asset and does not generate media.',
-    hua: { sideEffect: 'draft', kind: 'instant', requires: ['canvas', 'story-assets'], produces: ['story-asset'] },
-    parameters: {
-      type: { type: 'string', required: true, enum: ['character', 'scene', 'prop'], description: 'Asset category.' },
-      name: { type: 'string', required: true, description: 'Asset name.' },
-      description: { type: 'string', description: 'Optional concise description. Omit to retain the existing description.' },
-      ref: { type: 'string', description: 'Optional existing asset reference to update.' },
+  const savedOutput = {
+    type: 'object', additionalProperties: false, properties: {
+      ref: { type: 'string', required: true }, name: { type: 'string', required: true },
+      type: { type: 'string', required: true }, summary: { type: 'string', required: true },
     },
+  } as const
+  function save(scope: AssetScope, input: AssetInput, exec: ToolExecution) {
+    const saved = ctx.storyAssets.upsert(scope, input, {
+      author: 'agent', sessionId: agentFor(exec).session.id, callId: exec.rootCallId,
+    })
+    const label = assetNames(ctx.storyAssets.list(scope)).display(`@${saved.refKey}`)
+    const kind = { character: '角色', scene: '场景', prop: '道具' }[saved.type]
+    return { ref: saved.refKey, name: saved.name, type: saved.type, summary: `已保存${kind} ${label}。` }
+  }
+  const draft = { sideEffect: 'draft', kind: 'instant', requires: ['canvas', 'story-assets'], produces: ['story-asset'] } as const
+  const ref = { type: 'string', required: true, description: '当前画布或项目的资产引用。' } as const
+  const output = {
+    schema: savedOutput,
+    render: (_args: object, value: ReturnType<typeof save>) => huaToolText(value.summary),
+    presentationMeta: (_args: object, value: ReturnType<typeof save>) =>
+      changedMeta('upsert', { ref: value.ref, name: value.name, type: value.type }),
+  }
+  register(defineHuaTool({
+    name: 'create_asset',
+    description: '根据用户提供或确认的资料新建角色、场景或道具，返回资产引用。同类型同名资产已存在时不会覆盖。',
+    hua: draft,
+    parameters: {
+      type: { type: 'string', required: true, enum: ['character', 'scene', 'prop'] },
+      name: { type: 'string', required: true },
+      description: { type: 'string' },
+    },
+    output,
+    execute(args, exec) {
+      try {
+        const scope = scopeFor(ctx, agentFor(exec))
+        return Promise.resolve(save(scope, {
+          type: args.type, name: args.name, createOnly: true,
+          ...(args.description !== undefined && { description: args.description }),
+        }, exec))
+      } catch (error) {
+        throw serviceFailure(error, 'create_asset')
+      }
+    },
+  }))
+
+  register(defineHuaTool({
+    name: 'update_asset',
+    description: '按资产引用修改名称或描述，返回保存后的资产引用。未提供的字段保持原值，空描述表示清除。',
+    hua: draft,
+    parameters: { ref, name: { type: 'string' }, description: { type: 'string' } },
+    output,
+    execute(args, exec) {
+      try {
+        const scope = scopeFor(ctx, agentFor(exec))
+        const asset = ctx.storyAssets.get(assetId(ctx, scope, args.ref))
+        if (args.name === undefined && args.description === undefined) {
+          throw new AssetToolError('HUA_ASSET_INVALID_INPUT', '请提供新的名称或描述。')
+        }
+        return Promise.resolve(save(scope, {
+          id: asset.id, type: asset.type, name: args.name ?? asset.name,
+          ...(args.description !== undefined && { description: args.description || null }),
+        }, exec))
+      } catch (error) {
+        throw serviceFailure(error, 'update_asset')
+      }
+    },
+  }))
+
+  register(defineHuaTool({
+    name: 'delete_asset',
+    description: '删除资产及其状态和图片绑定。先展示引用它的分镜与节点，用户确认后用返回的确认码删除。',
+    hua: draft,
+    parameters: { ref, confirmation: { type: 'string', description: '用户确认影响范围后传回的确认码。' } },
     output: {
       schema: { type: 'object', additionalProperties: false, properties: {
-        ref: { type: 'string', required: true }, name: { type: 'string', required: true },
-        type: { type: 'string', required: true }, summary: { type: 'string', required: true },
+        deleted: { type: 'boolean', required: true }, summary: { type: 'string', required: true },
+        references: { type: 'array', items: { type: 'string' }, required: true }, confirmation: { type: 'string' },
       } },
       render: (_args, value) => huaToolText(value.summary),
-      presentationMeta: (_args, value) => changedMeta('upsert', { ref: value.ref, name: value.name, type: value.type }),
     },
     execute(args, exec) {
       try {
-        const agent = agentFor(exec)
-        const scope = scopeFor(ctx, agent)
-        const input = {
-          ...(args.ref === undefined ? {} : { id: assetId(ctx, scope, args.ref) }),
-          type: args.type, name: args.name,
-          ...(args.description === undefined ? {} : { description: args.description }),
+        const scope = scopeFor(ctx, agentFor(exec))
+        const asset = ctx.storyAssets.get(assetId(ctx, scope, args.ref))
+        const { token, references } = deletionPreview(ctx, asset)
+        if (token !== args.confirmation) {
+          const summary = [`将删除「${asset.name}」及其状态和图片绑定。`,
+            ...(references.length ? references : ['未找到引用分镜或节点。']),
+            `请告知用户影响范围，确认后传入 confirmation=${token}。`].join('\n')
+          return Promise.resolve({ deleted: false, confirmation: token, references, summary })
         }
-        const saved = ctx.storyAssets.upsert(scope, input, { author: 'agent', sessionId: agent.session.id, callId: exec.rootCallId })
-        return Promise.resolve({ ref: saved.refKey, name: saved.name, type: saved.type, summary: `已保存${saved.type === 'character' ? '角色' : saved.type === 'scene' ? '场景' : '道具'} ${assetNames(ctx.storyAssets.list(scope)).display(`@${saved.refKey}`)}。` })
+        ctx.storyAssets.delete(asset.id)
+        return Promise.resolve({ deleted: true, references, summary: `已删除「${asset.name}」。` })
       } catch (error) {
-        throw serviceFailure(error, 'asset_upsert')
+        throw serviceFailure(error, 'delete_asset')
       }
     },
+  }))
+
+  const imageWrite = { ...draft, produces: ['story-asset-image'] } as const
+  function imageChange(operation: 'adopt_asset_image' | 'remove_asset_image') {
+    const adopt = operation === 'adopt_asset_image'
+    return {
+      parameters: { ref: { type: 'string', required: true, description: 'asset_read 返回的图片引用。' } },
+      output: {
+        schema: { type: 'object', additionalProperties: false, properties: {
+          ref: { type: 'string', required: true }, summary: { type: 'string', required: true },
+        } },
+        render: (_args: object, value: { summary: string }) => huaToolText(value.summary),
+      },
+      execute(args: { ref: string }, exec: ToolExecution) {
+        try {
+          const target = resolve(ctx, scopeFor(ctx, agentFor(exec)), args.ref)
+          if (target.kind !== 'image') throw new AssetToolError('HUA_ASSET_REF_INVALID', '请用 asset_read 获取图片引用。')
+          if (adopt) ctx.storyAssets.updateImage(target.imageId, { isPrimary: true })
+          else ctx.storyAssets.removeImage(target.imageId)
+          return Promise.resolve({ ref: args.ref, summary: adopt ? `已将 ${args.ref} 设为主图。` : `已移除图片 ${args.ref}。` })
+        } catch (error) {
+          throw serviceFailure(error, operation)
+        }
+      },
+    } as const
+  }
+
+  register(defineHuaTool({
+    name: 'adopt_asset_image',
+    description: '将用户选中的已有资产图片设为所属状态的主图。',
+    hua: imageWrite,
+    ...imageChange('adopt_asset_image'),
+  }))
+  register(defineHuaTool({
+    name: 'remove_asset_image',
+    description: '从所属状态移除指定图片的绑定，保留媒体原件。',
+    hua: imageWrite,
+    ...imageChange('remove_asset_image'),
   }))
 
   register(defineHuaTool({

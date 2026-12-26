@@ -6692,6 +6692,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'change', description: 'The affected asset, its scope, and the write operation.' }],
   },
   {
+    name: 'hua/task/describe-result',
+    mode: 'bail',
+    signature: '\'hua/task/describe-result\'(task: GenTask): { readonly summary: string readonly result: Readonly<Record<string, string>> } | undefined',
+    summary: '发起工具为本会话的终态通知补充关联结果。未认领的任务沿用通用通知。',
+    description: '发起工具为本会话的终态通知补充关联结果。未认领的任务沿用通用通知。',
+    parameters: [{ name: 'task', description: '已核对会话和状态版本的生成任务。' }],
+  },
+  {
     name: 'hua/task/local-recovered',
     mode: 'emit',
     signature: '\'hua/task/local-recovered\'(event: LocalTaskRecovered): void',

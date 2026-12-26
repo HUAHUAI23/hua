@@ -1,0 +1,205 @@
+/** 两次模型工具调用经过真实链工具、审批策略、画布与流程服务，替身只返回提取候选和生成回执。 */
+import { isDeepStrictEqual } from 'node:util'
+import type { ChainRunId } from '@hua/chains'
+import * as flows from '@hua/flows'
+import type { GenTask, GenTasks } from '@hua/gen-tasks'
+import * as generation from '@hua/generation'
+import { openAIImageSpec } from '@hua/generation-openai-images'
+import { newGenTaskId, newMediaObjectId } from '@hua/ids'
+import { expect, it, vi } from 'vitest'
+import { assetCandidateId, createChainToolHost } from '../../tool-chains/tests/fixture.ts'
+import * as plugin from '../src/index.ts'
+
+async function setup() {
+  const names = ['林雾', '夏舟']
+  const host = await createChainToolHost({ executors: {
+    assets_extract: async () => ({
+      status: 'succeeded', diagnostics: [], usage: { currency: 'USD', amount: 0.1, metrics: { tokens: 10 } },
+      candidate: { chain: 'assets_extract', items: names.map((name, i) => ({
+        itemId: assetCandidateId(`candidate-${i}`), evidence: name,
+        input: { type: 'character', name, description: i ? '长发' : '短发', createOnly: true },
+      })) },
+    }),
+  } })
+  const { ctx, documents, storyAssets, styleProfiles, openAgent, invoke } = host
+  ctx.provide('documents', documents)
+  ctx.provide('storyAssets', storyAssets)
+  ctx.provide('styleProfiles', styleProfiles)
+  ctx.provide('mediaStore', { get: vi.fn(), ref: vi.fn(), unref: vi.fn() })
+  ctx.provide('mediaDerive', { derive: vi.fn() })
+  Object.assign(ctx.connections, { resolveSource: () => 'byok', selector: { candidates: () => [{}] } })
+  await ctx.plugin(generation)
+  ctx.generation.models.register(openAIImageSpec)
+  const tasks = new Map<string, GenTask>()
+  const create = vi.fn<GenTasks['create']>(input => {
+    const validated = ctx.generation.validate(input.draft)
+    const task: GenTask = {
+      ...input, id: newGenTaskId(), model: validated.model, config: validated.config, status: 'queued',
+      statusVersion: 1, attempt: 0, resources: [], estimate: ctx.generation.estimate(validated),
+      createdAt: 1, updatedAt: 1, deadlineAt: 999,
+    }
+    tasks.set(task.id, task)
+    return task
+  })
+  const outcomes: GenTask['status'][] = []
+  const settle = (task: GenTask, status: GenTask['status']) => {
+    const current = { ...task, status, statusVersion: task.statusVersion + 1,
+      resources: status === 'succeeded' ? [{ role: 'output', slot: 'image', ordinal: 0, mediaId: newMediaObjectId() }] : [] }
+    tasks.set(task.id, current)
+    ctx.emit('hua/task/settled', current, task.status)
+  }
+  ctx.provide('genTasks', {
+    create, get: (id: string) => tasks.get(id),
+    list: ({ origin }: { origin: GenTask['origin'] }) => [...tasks.values()].filter(task => isDeepStrictEqual(task.origin, origin)),
+    attachJob(id: string) {
+      const task = tasks.get(id)
+      if (!task) throw new Error('Missing submitted task')
+      const status = outcomes.shift() ?? 'succeeded'
+      if (status !== 'queued') settle(task, status)
+      return id
+    },
+  })
+  await ctx.plugin(flows)
+  const agent = await openAgent('asset-images')
+  const registration = agent.ctx.plugin(plugin)
+  await registration
+  const { id } = ctx.canvas.create({ title: '渡口' })
+  ctx.canvas.bindSession(id, agent.session.id)
+  const scope = { kind: 'canvas', id } as const
+  styleProfiles.save(scope, { summary: '手绘', image: { prompt: '水墨', negativePrompt: '霓虹色' }, video: { prompt: '长镜头' } }, null)
+  const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  const calls: string[] = []
+  const call = (name: string, args: object) => {
+    calls.push(name)
+    return invoke(agent, name, args)
+  }
+  const draw = (refs = names) => call('generate_asset_images', { refs, request: '白底正面' })
+  return { ...host, registration, agent, scope, approval, names, calls, call, draw, create, outcomes, settle, tasks }
+}
+
+it('抽出剧本里的角色并给每个人画一张定妆照', async () => {
+  const { ctx, scope, names, calls, call, draw, approval, create, documents, storyAssets } = await setup()
+  const doc = documents.create(scope, { kind: 'script', title: '渡口', author: 'person', content: '短发林雾遇见长发夏舟。' })
+  const extracted = await call('extract_assets', { script: { documentId: doc.id, version: 1 } })
+  expect(extracted).toMatchObject({ isError: false })
+  const { runId } = extracted.value as { runId: ChainRunId }
+  // 用户在候选卡片上勾选角色。
+  names.forEach((_, i) => ctx.chains.apply(runId, { kind: 'asset', itemId: assetCandidateId(`candidate-${i}`) }, { author: 'person' }))
+  const result = await draw([names[0]!, '@林雾', '@夏舟'])
+  expect(result).toMatchObject({ isError: false, value: { results: [
+    { status: 'succeeded' }, { status: 'succeeded' },
+  ] } })
+  expect(calls).toEqual(['extract_assets', 'generate_asset_images'])
+  expect(approval).toHaveBeenCalledOnce()
+  expect(create).toHaveBeenCalledTimes(2)
+  const nodes = ctx.canvas.read(scope.id).nodes
+  expect(nodes).toHaveLength(2)
+  for (const [i, node] of nodes.entries()) {
+    expect(node.data).toMatchObject({ nodeType: 'image_generation', mediaView: { versions: [expect.any(Object)] } })
+    const asset = storyAssets.list(scope).find(item => item.name === names[i])!
+    const prompt = create.mock.calls[i]![0].draft.params?.prompt
+    for (const phrase of [asset.description, '水墨', '避免：霓虹色', '白底正面']) expect(prompt).toContain(phrase)
+    expect(storyAssets.get(asset.id).images).toMatchObject([{ isPrimary: true }])
+  }
+})
+
+it('未结算就返回各项节点和任务，后台回执区分已关联图片与可重试状态', async () => {
+  const { agent, scope, names, storyAssets, outcomes, draw, settle, tasks, create } = await setup()
+  const assets = names.map(name => storyAssets.upsert(scope, { name, type: 'character' }, { author: 'person' }))
+  outcomes.push('queued', 'queued')
+  const submitted = await draw()
+  const pending = [...tasks.values()]
+  expect(pending).toHaveLength(2)
+  expect(submitted.value).toMatchObject({ results: pending.map((task, i) => ({
+    ref: names[i], status: 'queued', nodeId: task.origin.nodeId, taskId: task.id, jobId: task.id,
+  })) })
+  expect((await draw()).isError).toBe(true)
+  expect(create).toHaveBeenCalledTimes(2)
+  const [first, second] = pending
+  settle(first!, 'succeeded')
+  const image = storyAssets.get(assets[0]!.id).images[0]!
+  const receipt = (task: GenTask) => agent.ctx.bail('hua/task/describe-result', tasks.get(task.id)!)
+  const success = receipt(first!)
+  expect(success?.summary).toContain(image.refKey)
+  expect(success?.result).toMatchObject({ nodeId: first!.origin.nodeId, status: 'succeeded', imageRef: image.refKey })
+  expect(tasks.get(second!.id)?.status).toBe('queued')
+  settle(second!, 'failed')
+  const variant = storyAssets.get(assets[1]!.id).variants[0]!.refKey
+  const failure = receipt(second!)
+  expect(failure?.summary).toContain('只提交失败项 ' + variant)
+  expect(failure?.result).toMatchObject({ ref: variant, nodeId: second!.origin.nodeId, status: 'failed' })
+  expect((await draw([variant])).value).toMatchObject({ results: [{ status: 'succeeded', ref: variant }] })
+  expect(create).toHaveBeenCalledTimes(3)
+})
+
+it('只补画失败项，保留已成功的任务与图片', async () => {
+  const { ctx, scope, storyAssets, names, outcomes, draw, create } = await setup()
+  const assets = names.map(name => storyAssets.upsert(scope, { name, type: 'character' }, { author: 'person' }))
+  outcomes.push('succeeded', 'failed')
+  expect((await draw()).value).toMatchObject({ results: [{ status: 'succeeded' }, { status: 'failed' }] })
+  const first = storyAssets.get(assets[0]!.id).images
+  expect((await draw()).value).toMatchObject({ results: [{ ref: names[1], status: 'succeeded' }] })
+  expect(create).toHaveBeenCalledTimes(3)
+  expect(ctx.canvas.read(scope.id).nodes).toHaveLength(3)
+  expect(storyAssets.get(assets[0]!.id).images).toEqual(first)
+  expect((await draw()).isError).toBe(true)
+  expect(create).toHaveBeenCalledTimes(3)
+})
+
+it('拒绝批准或审批时修改资产不会放置节点或提交任务', async () => {
+  const { ctx, scope, storyAssets, approval, draw, create } = await setup()
+  const input = { name: '林雾', type: 'character' } as const
+  storyAssets.upsert(scope, input, { author: 'person' })
+  approval.mockResolvedValueOnce('rejected').mockImplementationOnce(async () => {
+    storyAssets.upsert(scope, { ...input, description: '换装' }, { author: 'person' })
+    return 'allowed-once'
+  })
+  expect((await draw(['林雾'])).isError).toBe(true)
+  expect((await draw(['林雾'])).isError).toBe(true)
+  expect(approval).toHaveBeenCalledTimes(2)
+  expect(ctx.canvas.read(scope.id).nodes).toEqual([])
+  expect(create).not.toHaveBeenCalled()
+})
+
+it('会话关闭期间任务重试成功，重开只关联一次，用户移除后不重复挂图', async () => {
+  const { ctx, scope, agent, storyAssets, registration, draw, tasks, settle, outcomes, create } = await setup()
+  const asset = storyAssets.upsert(scope, { name: '阿雨', type: 'character' }, { author: 'person' })
+  outcomes.push('failed')
+  await draw([asset.refKey])
+  const [failed] = tasks.values()
+  expect(failed?.status).toBe('failed')
+  await registration.dispose()
+  settle(failed!, 'succeeded')
+  expect(storyAssets.get(asset.id).images).toEqual([])
+  const reopened = agent.ctx.plugin(plugin)
+  await reopened
+  const images = storyAssets.get(asset.id).images
+  expect(images).toHaveLength(1)
+  const receipt = () => agent.ctx.bail('hua/task/describe-result', tasks.get(failed!.id)!)
+  expect(receipt()?.result.imageRef).toBe(images[0]!.refKey)
+  storyAssets.removeImage(images[0]!.id)
+  await reopened.dispose()
+  await agent.ctx.plugin(plugin)
+  ctx.emit('hua/task/settled', tasks.get(failed!.id)!, 'running')
+  expect(receipt()?.result.imageRef).toBeUndefined()
+  expect(storyAssets.get(asset.id).images).toEqual([])
+  expect(create).toHaveBeenCalledOnce()
+})
+
+it('显式重画保留现有主图，结果不确定时不再次扣费', async () => {
+  const { scope, storyAssets, call, outcomes, create } = await setup()
+  const asset = storyAssets.upsert(scope, { name: '渡口', type: 'scene' }, { author: 'person' })
+  const primary = storyAssets.addImage(asset.defaultVariantId, newMediaObjectId())
+  const redraw = () => call('generate_asset_images', { refs: [asset.refKey], regenerate: true })
+  const redrawn = await redraw()
+  const imageRef = storyAssets.get(asset.id).images[1]!.refKey
+  expect(redrawn.value).toMatchObject({ results: [{ imageRef }] })
+  expect((redrawn.value as { summary: string }).summary).toContain(imageRef)
+  expect(storyAssets.get(asset.id).images).toMatchObject([{ id: primary.id, isPrimary: true }, { isPrimary: false }])
+  expect((await call('adopt_asset_image', { ref: imageRef })).isError).toBe(false)
+  expect(storyAssets.get(asset.id).images.find(image => image.isPrimary)?.refKey).toBe(imageRef)
+  outcomes.push('unknown')
+  expect((await redraw()).value).toMatchObject({ results: [{ status: 'unknown' }] })
+  expect((await redraw()).isError).toBe(true)
+  expect(create).toHaveBeenCalledTimes(2)
+})
