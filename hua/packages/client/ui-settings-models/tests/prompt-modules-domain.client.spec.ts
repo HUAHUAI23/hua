@@ -25,9 +25,14 @@ it('retries activation without copying twice and retains assigned keys by row id
   const writer = new ModuleWriter(actions, pack, 'writing.storyboard', 'zh-Hans', packs.catalog().activeRev, '我的版本')
   const row = { id: 'new', name: '镜头', content: '近景', isEnabled: true }
   vi.spyOn(actions, 'activatePackage').mockRejectedValueOnce(new Error('busy'))
-  await expect(writer.write([row], false)).rejects.toThrow('busy')
+  const result = await writer.write([row], false)
+  expect(result).toEqual({ kind: 'inactive', current: pack, activeRev: packs.catalog().activeRev })
+  if (typeof result === 'string' || result.kind !== 'inactive') throw new Error('Expected a pending activation')
   expect(packs.catalog().packages.find(item => item.active)).toEqual(pack)
   const key = packs.readPackage(writer.pack.id, 'writing.storyboard', 'zh-Hans').modules[0]!.key
+  const rev = writer.pack.rev
+  expect(await writer.activateCopy(result.activeRev)).toBe('saved')
+  expect(writer.pack.rev).toBe(rev)
   await writer.write([{ ...row, id: 'second' }, row], false)
   expect(packs.catalog().packages).toHaveLength(2)
   expect(packs.capture('writing.storyboard', 'zh-Hans').modules[1]!.key).toBe(key)
@@ -44,4 +49,21 @@ it('saves a conflicting draft to a separate package without replacing the active
   expect(await writer.write([row], true)).toBe('saved')
   expect(packs.capture('writing.storyboard', 'zh-Hans').modules).toHaveLength(0)
   expect(packs.readPackage(writer.pack.id, 'writing.storyboard', 'zh-Hans').modules[0]!.content).toBe('近景')
+})
+
+it('checks a lost activation response without repeating the switch or the write', async () => {
+  const { actions, packs } = setup()
+  const { pack } = packs.capture('writing.storyboard', 'zh-Hans')
+  const writer = new ModuleWriter(actions, pack, 'writing.storyboard', 'zh-Hans', packs.catalog().activeRev, '我的版本')
+  const activate = vi.spyOn(actions, 'activatePackage').mockImplementationOnce(async (...args) => {
+    packs.activatePackage(...args)
+    throw new Error('disconnected')
+  })
+  vi.spyOn(actions, 'catalog').mockRejectedValueOnce(new Error('offline'))
+  const writes = vi.spyOn(actions, 'replaceModules')
+  expect(await writer.write([], false)).toEqual({ kind: 'unknown' })
+  expect(await writer.activateCopy(undefined)).toBe('saved')
+  expect(writer.pack.active).toBe(true)
+  expect(activate).toHaveBeenCalledOnce()
+  expect(writes).toHaveBeenCalledOnce()
 })

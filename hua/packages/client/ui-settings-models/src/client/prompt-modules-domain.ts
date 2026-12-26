@@ -42,6 +42,12 @@ export interface PromptModulesSettingsActions {
   replaceModules(id: string, chain: PromptChainKey, locale: PromptLocale, items: readonly PromptModuleDraft[], rev: number): Promise<ModuleSaveResult>
 }
 
+/** The copy was saved. Only the selection still needs a decision. */
+export type ActivationNotice =
+  | { kind: 'inactive'; current: PromptPackage; activeRev: number }
+  | { kind: 'changed' }
+  | { kind: 'unknown' }
+
 /** A single writer per open capability. Keep the copy and its revision across partial failures. */
 export class ModuleWriter {
   private activate: boolean
@@ -64,7 +70,7 @@ export class ModuleWriter {
    * @param fork - Save a conflict separately, preserving the other device's content.
    * @returns The saved package or a conflict requiring the user's decision.
    */
-  async write(rows: readonly ModuleRow[], fork: boolean) {
+  async write(rows: readonly ModuleRow[], fork: boolean): Promise<'saved' | 'conflict' | ActivationNotice> {
     if (this.pack.builtin || (fork && !this.pendingFork)) {
       this.pack = await this.actions.copyPackage(this.pack.id, this.copyName, this.pack.rev)
       if (fork) {
@@ -82,10 +88,39 @@ export class ModuleWriter {
     this.pack = result.view.pack
     if (result.status === 'conflict') return 'conflict'
     result.view.modules.forEach((item, index) => { const row = rows[index]; if (row) this.keys.set(row.id, item.key) })
-    if (this.activate) {
-      this.pack = await this.actions.activatePackage(this.pack.id, this.pack.rev, this.activeRev)
-      this.activate = false
+    if (!this.activate) return 'saved'
+    this.activate = false
+    return this.activateCopy(this.activeRev)
+  }
+
+  /**
+   * @param activeRev - Selection shown to the user, or undefined to check an uncertain outcome without switching.
+   * @returns The confirmed selection or a notice requiring a new decision. Never rewrites modules.
+   */
+  async activateCopy(activeRev: number | undefined): Promise<'saved' | ActivationNotice> {
+    if (activeRev === undefined) return this.checkActivation()
+    try {
+      this.pack = await this.actions.activatePackage(this.pack.id, this.pack.rev, activeRev)
+      return 'saved'
+    } catch {
+      // A lost response can also mean activation succeeded.
+      return this.checkActivation()
     }
-    return 'saved'
+  }
+
+  private async checkActivation(): Promise<'saved' | ActivationNotice> {
+    let catalog: PromptCatalog
+    try {
+      catalog = await this.actions.catalog()
+    } catch {
+      return { kind: 'unknown' }
+    }
+    const copy = catalog.packages.find(item => item.id === this.pack.id)
+    if (copy?.rev !== this.pack.rev) return { kind: 'changed' }
+    this.pack = copy
+    if (copy.active) return 'saved'
+    const current = catalog.packages.find(item => item.active)
+    if (!current) return { kind: 'unknown' }
+    return { kind: 'inactive', current, activeRev: catalog.activeRev }
   }
 }

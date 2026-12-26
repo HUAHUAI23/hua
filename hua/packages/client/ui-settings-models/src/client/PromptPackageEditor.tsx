@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PromptChainKey, PromptLocale, PromptPackage, PromptPackageView } from '@hua/prompt-packs/types'
 import { Dialog, PromptModuleList, PromptPreview } from '@hua/ui-kit/client'
-import { abilities, ModuleWriter, type ModuleRow, type PromptModulesSettingsActions, type Translate } from './prompt-modules-domain.ts'
+import { abilities, ModuleWriter, type ActivationNotice, type ModuleRow, type PromptModulesSettingsActions, type Translate } from './prompt-modules-domain.ts'
 import css from './prompts.module.css'
 
 interface EditorProps {
@@ -17,7 +17,7 @@ interface EditorProps {
 
 const groups = ['writingGroup', 'assetGroup', 'styleGroup', 'productionGroup'] as const
 const entries = Object.values(abilities)
-type Phase = 'saved' | 'saving' | 'failed' | 'invalid' | 'conflict'
+type Phase = 'saved' | 'saving' | 'activating' | 'failed' | 'invalid' | 'conflict'
 
 /**
  * @param props - Package and first capability selected by the list or the canvas.
@@ -42,9 +42,13 @@ export function PromptPackageEditor({ actions, pack, activeRev, initialChain, lo
   }, [actions, source, chain, locale, attempt])
 
   const saved = useCallback((next: PromptPackage) => { setCurrent(next) }, [])
+  let hint = t('packInactiveHint')
+  if (current.builtin) hint = t('packBuiltInHint')
+  else if (current.active) hint = t('packActive')
+  else if (pack.builtin) hint = t('packCopyHint')
   return <Dialog size="page" t={t} title={current.builtin ? t('packDefault') : current.name}
-    busy={phase === 'saving'} dirty={phase !== 'saved'} onClose={onClose}
-    description={current.builtin ? t('packBuiltInHint') : current.active ? t('packActive') : t('packInactiveHint')}>
+    busy={phase === 'saving' || phase === 'activating'} dirty={phase !== 'saved'} onClose={onClose}
+    description={hint}>
     <div className={css.editor}>
       <nav aria-label={t('packAbilities')}>
         {groups.map(group => <div key={group}>
@@ -81,6 +85,21 @@ function Modules({ actions, chain, locale, view, activeRev, phase, setPhase, sav
   const [attempt, retry] = useState(0)
   const pending = useRef(false)
   const [fork, setFork] = useState(false)
+  const [notice, setNotice] = useState<ActivationNotice>()
+
+  const keepSelection = useCallback(() => { setNotice(undefined) }, [])
+  const confirmActivation = useCallback((activeRev: number | undefined) => {
+    if (pending.current) return
+    pending.current = true
+    setPhase('activating')
+    void writer.activateCopy(activeRev).then(result => {
+      pending.current = false
+      saved(writer.pack)
+      setNotice(result === 'saved' ? undefined : result)
+      if (rows === latest.current) setPhase('saved')
+      else retry(n => n + 1)
+    })
+  }, [rows, saved, setPhase, writer])
 
   useEffect(() => {
     if (phase !== 'saving' || pending.current) return
@@ -94,6 +113,8 @@ function Modules({ actions, chain, locale, view, activeRev, phase, setPhase, sav
         pending.current = false
         setFork(false)
         if (result === 'conflict') { setPhase('conflict'); return }
+        if (result !== 'saved') setNotice(result)
+        else if (writer.pack.active || fork) setNotice(undefined)
         saved(writer.pack)
         if (rows === latest.current) setPhase('saved')
         else retry(n => n + 1)
@@ -124,21 +145,49 @@ function Modules({ actions, chain, locale, view, activeRev, phase, setPhase, sav
       if (phase !== 'conflict') setPhase('saving')
     },
   }), [t, phase, setPhase])
-  const failed = phase === 'failed' || phase === 'conflict' || phase === 'invalid'
-  return <>
-    {failed ? <div role="alert" className={css.error}>
+  const progress = phase === 'activating' ? t('packActivating') : t('packSaving')
+  const pendingText = phase === 'saving' || phase === 'activating' ? progress : t('packFailed')
+  function feedback() {
+    if (phase === 'saving' || phase === 'activating') return <span className={css.status} role="status">{progress}</span>
+    if (phase === 'saved') {
+      if (!notice) return <span className={css.status} role="status">{t('packSaved')}</span>
+      return <ActivationFeedback notice={notice} t={t} keep={keepSelection} confirm={confirmActivation} />
+    }
+    return <div role="alert" className={css.error}>
       {t(phase === 'conflict' ? 'packConflict' : phase === 'invalid' ? 'packInvalid' : 'packFailed')}
       {phase !== 'invalid' && <button type="button" onClick={() => {
         setFork(fork || phase === 'conflict')
         setPhase('saving')
       }}>{t(phase === 'conflict' ? 'packFork' : 'retry')}</button>}
-    </div> : <span className={css.status} role="status">{t(phase === 'saving' ? 'packSaving' : 'packSaved')}</span>}
+    </div>
+  }
+  return <>
+    {feedback()}
     <PromptPreview count={rows.length} preview={preview} onPreview={show} t={t} text={
-      phase !== 'saved' ? t(phase === 'saving' ? 'packSaving' : 'packFailed')
+      phase !== 'saved' ? pendingText
         : text === '' ? <span role="alert">{t('loadError')} <button type="button" onClick={() => { setText(undefined); retry(n => n + 1) }}>{t('retry')}</button></span>
           : text ?? t('loading')
     }>
       <PromptModuleList modules={rows} editor={editor} t={t} />
     </PromptPreview>
   </>
+}
+
+function ActivationFeedback({ notice, t, keep, confirm }: {
+  notice: ActivationNotice
+  t: Translate
+  keep: () => void
+  confirm: (activeRev: number | undefined) => void
+}) {
+  if (notice.kind === 'changed') return <div role="alert" className={css.error}>{t('packCopyChanged')}</div>
+  if (notice.kind === 'unknown') return <div role="alert" className={css.error}>
+    {t('packActivationUnknown')}
+    <button type="button" onClick={() => { confirm(undefined) }}>{t('retry')}</button>
+  </div>
+  const { current, activeRev } = notice
+  return <div role="alert" className={css.error}>
+    {t('packNotActive').replace('{name}', () => current.builtin ? t('packDefault') : current.name)}
+    <button type="button" onClick={keep}>{t('packKeepActive')}</button>
+    <button type="button" onClick={() => { confirm(activeRev) }}>{t('packUseCopy')}</button>
+  </div>
 }

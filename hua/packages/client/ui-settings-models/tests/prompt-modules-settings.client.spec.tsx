@@ -68,3 +68,34 @@ it('serializes changes during a pending write and keeps newly added modules edit
   expect(packs.capture('writing.storyboard', 'zh-Hans').modules.at(-1)?.content).toBe('保持长镜头')
   expect(packs.catalog().packages).toHaveLength(2)
 })
+
+it.each(['keep', 'switch'])('preserves the saved copy when another package becomes active (%s)', async choice => {
+  const { actions, packs } = await library(true)
+  const body = (await screen.findAllByLabelText(/^模块正文/))[0]!
+  const other = packs.createPackage({ name: '另一处选择', description: '' })
+  packs.activatePackage(other.id, other.rev, packs.catalog().activeRev)
+  const writes = vi.spyOn(actions, 'replaceModules')
+  const copies = vi.spyOn(actions, 'copyPackage')
+  fireEvent.change(body, { target: { value: '保持长镜头' } })
+  await screen.findByText(zh.packNotActive.replace('{name}', other.name), {}, { timeout: 5000 })
+  const copy = packs.catalog().packages.find(pack => pack.name === zh.packMine)!
+  expect(packs.readPackage(copy.id, 'writing.storyboard', 'zh-Hans').modules[0]!.content).toBe('保持长镜头')
+  expect(packs.capture('writing.storyboard', 'zh-Hans').pack.id).toBe(other.id)
+  if (choice === 'keep') {
+    fireEvent.click(screen.getByText(zh.packKeepActive))
+    expect(packs.capture('writing.storyboard', 'zh-Hans').pack.id).toBe(other.id)
+  } else {
+    const next = packs.createPackage({ name: '再次切换', description: '' })
+    packs.activatePackage(next.id, next.rev, packs.catalog().activeRev)
+    fireEvent.click(screen.getByText(zh.packUseCopy))
+    await screen.findByText(zh.packNotActive.replace('{name}', next.name))
+    expect(packs.capture('writing.storyboard', 'zh-Hans').pack.id).toBe(next.id)
+    fireEvent.click(screen.getByText(zh.packUseCopy))
+    await screen.findByText(zh.packActive)
+    expect(packs.capture('writing.storyboard', 'zh-Hans').pack.id).toBe(copy.id)
+  }
+  await screen.findByText(zh.packSaved)
+  expect(packs.catalog().packages.find(pack => pack.id === copy.id)?.rev).toBe(copy.rev)
+  expect(writes).toHaveBeenCalledOnce()
+  expect(copies).toHaveBeenCalledOnce()
+})
