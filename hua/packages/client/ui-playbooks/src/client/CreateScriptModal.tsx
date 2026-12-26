@@ -4,20 +4,20 @@
  */
 import { useCallback, useRef, useState, type ChangeEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import type { BasisRef, DocumentId, DocumentScope } from '@hua/documents/types'
-import type { MethodSummary, ScriptView } from '@hua/playbooks/types'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import { uuidv7 } from '@hua/ids'
+import type { DocumentId, DocumentScope } from '@hua/documents/types'
+import type { MethodSummary, RequestId, ScriptView } from '@hua/playbooks/types'
 import { Button, Field, FormDialog, Notice, RadioCards, Select, TextArea, TextInput } from '@hua/ui-kit/client'
 import { BUILTIN_BATCH_SIZE, BUILTIN_METHOD_ID, builtinMethod } from './builtinMethod.ts'
 import {
   buildInitialEpisodes,
   detectEpisodeCount,
-  isDocumentVersionConflict,
   isSourceDocumentEligible,
   mapPlaybookErrorKey,
   MAX_SCRIPT_TITLE_LENGTH,
   MAX_WIZARD_EPISODES,
   parseEpisodeInput,
-  validateCreateScriptForm,
 } from './domain.ts'
 import { formatMessage, type PlaybooksLocaleKey, type TranslateFn } from './locales.ts'
 import { MethodPicker } from './MethodPicker.tsx'
@@ -41,8 +41,7 @@ export interface ScriptDraft {
   readonly method?: MethodSummary | undefined
   /** 用户改过的集数。缺省时由原文或方法决定。 */
   readonly episodes?: string | undefined
-  /** 本次草稿上次存成的原文文档及版本。重试沿用该文档，并用该版本检查外部修改。 */
-  readonly savedSource?: BasisRef | undefined
+  readonly requestId?: RequestId | undefined
 }
 
 /**
@@ -65,9 +64,6 @@ export interface CreateScriptModalProps {
   readonly t: TranslateFn
 }
 
-/** 已存的原文在别处改过，需要用户决定如何继续。 */
-class SourceConflictError extends Error {}
-
 type FieldName = 'title' | 'source' | 'method' | 'episodes'
 
 /**
@@ -77,7 +73,6 @@ type FieldName = 'title' | 'source' | 'method' | 'episodes'
 export function CreateScriptModal({ actions, scope, draft, onDraftChange, onClose, onCreated, t }: CreateScriptModalProps) {
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<FieldName, PlaybooksLocaleKey>>>({})
   const [submitErrorKey, setSubmitErrorKey] = useState<PlaybooksLocaleKey>()
-  const [sourceConflict, setSourceConflict] = useState(false)
   const [busy, setBusy] = useState(false)
   const submittingRef = useRef(false)
   const queryClient = useQueryClient()
@@ -86,8 +81,7 @@ export function CreateScriptModal({ actions, scope, draft, onDraftChange, onClos
   const change = useCallback((patch: Partial<ScriptDraft>) => {
     setFieldErrors({})
     setSubmitErrorKey(undefined)
-    setSourceConflict(false)
-    onDraftChange(current => ({ ...current, ...patch }))
+    onDraftChange(current => ({ ...current, ...patch, requestId: undefined }))
   }, [onDraftChange])
 
   const sourcesQuery = useSourceDocumentsQuery(actions, scope, true)
@@ -117,28 +111,7 @@ export function CreateScriptModal({ actions, scope, draft, onDraftChange, onClos
   const methodFailed = snapshotQuery.isError && !snapshotQuery.data
   const loading = sourcesQuery.isLoading || methodsQuery.isLoading || snapshotQuery.isLoading || contentQuery.isLoading
 
-  /** 粘贴的内容存为文本文档。重试时沿用上次的文档；文档在别处改过时不覆盖，抛出 `SourceConflictError`。 */
-  const saveStory = async (title: string, asNewDocument: boolean): Promise<BasisRef> => {
-    const remember = (savedSource: BasisRef) => {
-      onDraftChange(current => ({ ...current, savedSource }))
-      return savedSource
-    }
-    const saved = asNewDocument ? undefined : draft.savedSource
-    if (!saved) {
-      const created = await actions.createSource(scope, title, draft.text)
-      return remember({ documentId: created.id, version: created.currentVersion })
-    }
-    const current = await actions.readDraft(saved.documentId)
-    if (current.content === draft.text) return remember({ documentId: saved.documentId, version: current.version })
-    if (current.version !== saved.version) throw new SourceConflictError()
-    try {
-      return remember(await actions.saveSource(saved.documentId, draft.text, saved.version))
-    } catch (error) {
-      throw isDocumentVersionConflict(error) ? new SourceConflictError() : error
-    }
-  }
-
-  const create = async (title: string, chosen: MethodSummary, count: number, asNewDocument: boolean) => {
+  const create = async (title: string, chosen: MethodSummary, count: number) => {
     let methodId = chosen.id
     if (methodId === BUILTIN_METHOD_ID) {
       const summary = await actions.publishMethod(scope, builtinMethod(t))
@@ -148,25 +121,21 @@ export function CreateScriptModal({ actions, scope, draft, onDraftChange, onClos
       onDraftChange(current => ({ ...current, method: { id, scope: summary.scope, name, stageCount, updatedAt } }))
       void queryClient.invalidateQueries({ queryKey: playbooksKeys.methods(scope) })
     }
-    const source = sourceMode === 'paste'
-      ? await saveStory(title, asNewDocument)
-      : selectedDocument && { documentId: selectedDocument.id, version: selectedDocument.currentVersion }
-    void queryClient.invalidateQueries({ queryKey: playbooksKeys.sources(scope) })
-    const validated = validateCreateScriptForm({
-      title,
-      methodId,
-      source,
-      episodes: buildInitialEpisodes(count, episode => formatMessage(t('episodeDefaultTitle'), { episode })),
-    })
-    if (!validated.ok) {
-      setSubmitErrorKey(validated.errorKey)
-      return
+    const episodes = buildInitialEpisodes(count, episode => formatMessage(t('episodeDefaultTitle'), { episode }))
+    if (sourceMode === 'paste') {
+      const requestId = draft.requestId ?? brandString<RequestId>(uuidv7())
+      onDraftChange(current => ({ ...current, requestId }))
+      const created = await createMutation.mutateAsync({ scope, input: { title, methodId, episodes, requestId, text: draft.text } })
+      void queryClient.invalidateQueries({ queryKey: playbooksKeys.sources(scope) })
+      onCreated(created)
+    } else if (selectedDocument) {
+      void queryClient.invalidateQueries({ queryKey: playbooksKeys.sources(scope) })
+      const source = { documentId: selectedDocument.id, version: selectedDocument.currentVersion }
+      onCreated(await createMutation.mutateAsync({ scope, input: { title, methodId, episodes, source } }))
     }
-    const { ok: _ok, ...input } = validated
-    onCreated(await createMutation.mutateAsync({ scope, input }))
   }
 
-  const submit = (asNewDocument = false) => {
+  const submit = () => {
     // 加载中默认值还没确定，回车提交也要等待。
     if (submittingRef.current || loading || methodFailed) return
     const title = draft.title.trim()
@@ -181,18 +150,11 @@ export function CreateScriptModal({ actions, scope, draft, onDraftChange, onClos
     }
     setFieldErrors(errors)
     setSubmitErrorKey(undefined)
-    setSourceConflict(false)
     if (Object.keys(errors).length || !method || count === undefined) return
     submittingRef.current = true
     setBusy(true)
-    void create(title, method, count, asNewDocument)
-      .catch((error: unknown) => {
-        if (error instanceof SourceConflictError) {
-          setSourceConflict(true)
-          // 「改用更新后的文档」要在列表里取到最新版本。
-          void queryClient.invalidateQueries({ queryKey: playbooksKeys.sources(scope) })
-        } else setSubmitErrorKey(mapPlaybookErrorKey(error))
-      })
+    void create(title, method, count)
+      .catch((error: unknown) => { setSubmitErrorKey(mapPlaybookErrorKey(error)) })
       .finally(() => {
         submittingRef.current = false
         setBusy(false)
@@ -203,12 +165,6 @@ export function CreateScriptModal({ actions, scope, draft, onDraftChange, onClos
   const latestSubmit = useRef(submit)
   latestSubmit.current = submit
   const handleSubmit = useCallback(() => { latestSubmit.current() }, [])
-  const submitAsNewDocument = useCallback(() => { latestSubmit.current(true) }, [])
-  const savedDocumentId = draft.savedSource?.documentId
-  const switchToUpdatedDocument = useCallback(
-    () => { change({ sourceMode: 'document', documentId: savedDocumentId }) },
-    [change, savedDocumentId],
-  )
   const { refetch } = sourcesQuery
   const retrySources = useCallback(() => { void refetch() }, [refetch])
   const changeTitle = useCallback((event: ChangeEvent<HTMLInputElement>) => { change({ title: event.target.value }) }, [change])
@@ -293,21 +249,6 @@ export function CreateScriptModal({ actions, scope, draft, onDraftChange, onClos
           />
         </Field>
       )}
-      {sourceConflict ? (
-        <Notice
-          action={(
-            <>
-              <Button onClick={switchToUpdatedDocument}>{t('sourceConflictUseUpdated')}</Button>
-              <Button onClick={submitAsNewDocument}>{t('sourceConflictSaveAsNew')}</Button>
-            </>
-          )}
-          testId="create-script-source-conflict"
-          tone="error"
-        >
-          {t('sourceConflict')}
-        </Notice>
-      ) : null}
-
       <Field error={methodFailed ? t('methodDetailError') : errorText('method')} label={t('fieldMethod')}>
         <MethodPicker
           actions={actions}

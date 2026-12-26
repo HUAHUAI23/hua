@@ -95,7 +95,8 @@ export function lookup(service: Playbooks, scope: DocumentScope, args: InferArgs
     const result = view === 'methods' ? service.listMethods(scope, cursor) : service.list(scope, cursor)
     const items = result.items.map(item => 'name' in item
       ? { id: item.id, name: item.name.slice(0, 24), stageCount: item.stageCount }
-      : { id: item.id, title: item.title.slice(0, 24), revision: item.revision })
+      : { id: item.id, title: item.title.slice(0, 24), revision: item.revision, archived: item.archived,
+        episodeCount: item.episodeCount, excerpt: item.excerpt })
     const next = result.next?.before
     return { status: view, items, ...(next && { next: { limit, before: { ...next } } }) }
   }

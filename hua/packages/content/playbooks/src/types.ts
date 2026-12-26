@@ -112,6 +112,24 @@ export interface CreateScriptInput {
   readonly episodes: readonly EpisodeSpec[]
 }
 
+/** 原文与作品在同一事务中创建。同域重试须沿用同一请求标识。 */
+export interface CreateFromTextInput {
+  readonly title: string
+  readonly methodId: MethodId
+  readonly text: string
+  readonly requestId: RequestId
+  readonly episodes: readonly EpisodeSpec[]
+}
+
+/** 一次只提交一个动作。删除有采纳稿的集须明确确认。 */
+export type ScriptChange =
+  | { readonly kind: 'rename'; readonly title: string }
+  | { readonly kind: 'archive' }
+  | { readonly kind: 'unarchive' }
+  | { readonly kind: 'addEpisode'; readonly title: string }
+  | { readonly kind: 'renameEpisode'; readonly episode: number; readonly title: string }
+  | { readonly kind: 'deleteEpisode'; readonly episode: number; readonly confirmed: boolean }
+
 /** 完成数只计仍然有效的采纳稿。 */
 export interface Progress {
   readonly completed: number
@@ -126,6 +144,9 @@ export interface ScriptSummary {
   readonly methodId: MethodId
   readonly revision: number
   readonly progress: Progress
+  readonly excerpt: string
+  readonly episodeCount: number | null
+  readonly archived: boolean
   readonly updatedAt: number
 }
 

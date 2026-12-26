@@ -13,7 +13,7 @@ import {
   type ResolvedPlaybookAccess,
 } from './remote-context.ts'
 import type {
-  CreateScriptInput, Edit, MethodDefinition, MethodId, MethodSnapshot, MethodSummary, Page, PageOf,
+  CreateFromTextInput, CreateScriptInput, ScriptChange, Edit, MethodDefinition, MethodId, MethodSnapshot, MethodSummary, Page, PageOf,
   PlaybookChanged, PlaybookChangedFrame, PlaybookCheckpointEvent, PlaybookCheckpointFrame, PlaybookResetFrame,
   PlaybookResetReason, PlaybookRevisionCursor, PlaybookRunEvent, PlaybookRunFrame, PlaybookWatchFrame,
   PlaybookWatchRequest, Position, Quote, QuoteId, RequestId, RunId, RunView, ScriptId, ScriptSummary, ScriptView, Step,
@@ -201,6 +201,47 @@ export class PlaybooksController extends TypertRemoteService implements Playbook
       const created = this.service.create(target, input)
       this.scriptScopes.set(created.id, created.scope)
       return created
+    })
+  }
+
+  /**
+   * @param scope - 窗口绑定的目标域。
+   * @param input - 带幂等键的作品与原文。
+   * @returns 已提交作品。
+   */
+  @Remote
+  createFromText(scope: DocumentScope | null, input: CreateFromTextInput): ScriptView {
+    const remoteCtx = this.resolveRemoteContext()
+    const target = this.resolveScope(remoteCtx, scope)
+    return this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => {
+      const created = this.service.createFromText(target, input, 'person')
+      this.scriptScopes.set(created.id, created.scope)
+      return created
+    })
+  }
+
+  /**
+   * @param edit - 作品与预期修订。
+   * @param change - 本次编辑。
+   * @returns 更新后视图。
+   */
+  @Remote
+  update(edit: Edit, change: ScriptChange): ScriptView {
+    const remoteCtx = this.resolveRemoteContext()
+    return this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => {
+      this.assertScriptAccessible(remoteCtx, edit.scriptId)
+      return this.service.update(edit, change)
+    })
+  }
+
+  /** @param edit - 待删除作品与预期修订。 */
+  @Remote
+  remove(edit: Edit): void {
+    const remoteCtx = this.resolveRemoteContext()
+    this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => {
+      this.assertScriptAccessible(remoteCtx, edit.scriptId)
+      this.service.remove(edit)
+      this.scriptScopes.delete(edit.scriptId)
     })
   }
 

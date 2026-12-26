@@ -10,7 +10,9 @@ interface BrowserPage {
   on?(event: 'pageerror' | 'console', listener: (arg: unknown) => void): void
   goto(url: string, options?: { waitUntil?: string }): Promise<unknown>
   waitForSelector(selector: string, options?: { timeout?: number }): Promise<unknown>
-  screenshot(options: { path: string; fullPage?: boolean }): Promise<Buffer>
+  hover(selector: string): Promise<void>
+  click(selector: string): Promise<void>
+  screenshot(options: { path: string; animations?: 'disabled'; fullPage?: boolean }): Promise<Buffer>
   evaluate<R, A = void>(fn: (arg: A) => R, arg?: A): Promise<R>
   close?(): Promise<void>
 }
@@ -100,7 +102,7 @@ const actions = {
       {
         id: scriptId1,
         scope: { kind: 'canvas', id: canvasId },
-        title: '雨夜归客',
+        title: '雨夜归客', archived: false, episodeCount: 6, excerpt: '大雨封港的那一晚，末班渡轮载来了一位故人。',
         methodId,
         revision: 3,
         progress: { completed: 4, total: 6, stages: [] },
@@ -109,7 +111,7 @@ const actions = {
       {
         id: scriptId2,
         scope: { kind: 'canvas', id: canvasId },
-        title: '旧港档案',
+        title: '旧港档案', archived: false, episodeCount: null, excerpt: '一份旧档案，牵出三十年前的航海往事。',
         methodId,
         revision: 1,
         progress: { completed: 2, total: 6, stages: [] },
@@ -243,6 +245,8 @@ describe('PlaybooksWorkspace real theme browser acceptance', () => {
         await page.waitForSelector('main', { timeout: 10_000 })
         await page.waitForSelector('text=雨夜归客', { timeout: 10_000 })
 
+        await page.hover('article:first-child')
+        await page.waitForSelector('article:first-child button:has-text("重命名")')
         const info = await page.evaluate(() => ({
           bodyBg: getComputedStyle(document.body).backgroundColor,
           bodyFg: getComputedStyle(document.body).color,
@@ -256,6 +260,14 @@ describe('PlaybooksWorkspace real theme browser acceptance', () => {
             fullPage: false,
           })
         }
+        await page.click('article:first-child button:has-text("删除")')
+        await page.waitForSelector('[data-testid="confirm-delete"]')
+        if (process.env.CAPTURE_SCREENSHOTS === '1') {
+          await page.screenshot({ animations: 'disabled', path: resolve(screenshotDir, `delete-${theme}.png`) })
+        }
+        await page.evaluate(() => {
+          document.querySelector<HTMLButtonElement>('[data-testid="confirm-delete"] button[data-modal-autofocus]')?.click()
+        })
         await page.close?.()
       }
       expect(bgByTheme.light).not.toBe(bgByTheme.dark)

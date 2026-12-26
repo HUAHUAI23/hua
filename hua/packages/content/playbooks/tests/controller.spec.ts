@@ -255,8 +255,8 @@ it('适配全部 Remote 查询与命令，由 Host 解析作者、绑定作用�
   const peer = harness.makePeer()
 
   expect(remoteMethods(harness.ctx.playbooksRemote).map(m => m.exportName ?? m.method).sort()).toEqual([
-    'amend', 'cancel', 'create', 'decide', 'estimate', 'handoff', 'list',
-    'listMethods', 'method', 'publish', 'read', 'reconcile', 'run', 'watch',
+    'amend', 'cancel', 'create', 'createFromText', 'decide', 'estimate', 'handoff', 'list',
+    'listMethods', 'method', 'publish', 'read', 'reconcile', 'remove', 'run', 'update', 'watch',
   ])
 
   // 客户端尝试伪造 author/origin/approved 时被 Gateway 参数校验直接拒绝。
@@ -289,6 +289,15 @@ it('适配全部 Remote 查询与命令，由 Host 解析作者、绑定作用�
   expect(created.scope).toEqual(scopeA)
   expect((await harness.invoke<ReturnType<Playbooks['list']>>(peer, 'list', {})).items.map(s => s.id))
     .toEqual([created.id])
+
+  const input = { title: '新作', methodId: published.id, text: '海浪', requestId: nextRequestId(), episodes: EPISODES }
+  const pasted = await harness.invoke<ScriptView>(peer, 'createFromText', { scope: null, input })
+  expect(harness.documents.read(pasted.source.documentId)).toMatchObject({ author: 'person', content: '海浪' })
+  const edit = { scriptId: pasted.id, expectedRevision: 1 }
+  await expect(harness.invoke(peer, 'update', { edit, change: { kind: 'rename', title: '港口' } }))
+    .resolves.toMatchObject({ title: '港口', revision: 2 })
+  await harness.invoke(peer, 'remove', { edit: { ...edit, expectedRevision: 2 } })
+  await expect(harness.invoke(peer, 'read', { id: pasted.id })).rejects.toMatchObject({ code: 'HUA_PLY_NOT_FOUND' })
 
   const readBack = await harness.invoke<ScriptView>(peer, 'read', { id: created.id })
   const step = stepOf(readBack)

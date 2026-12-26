@@ -66,9 +66,9 @@ export class CheckpointReader {
 
 function restore(work: ScriptState, rows: readonly Stored[]): void {
   const sequences = new Map(rows.map(({ row }) => [row.id, row.seq]))
-  const slots = new Map(work.slots.map(slot => [JSON.stringify([slot.position.stepId, slot.position.episode]), slot]))
+  const slots = new Map(work.slots.map(slot => [JSON.stringify([slot.position.stepId, storageKey(work, slot.position.episode)]), slot]))
   for (const { row, materials } of rows) {
-    const slot = slots.get(JSON.stringify([row.step_id, row.episode_no || null]))
+    const slot = slots.get(JSON.stringify([row.step_id, row.episode_no]))
     const parent = slot?.history.at(-1)
     if (!slot || slot.position.stageId !== row.stage_id || (parent?.id ?? null) !== row.parent_id
       || (parent && (parent.documentId !== row.document_id || parent.seq >= row.seq))) {
@@ -79,7 +79,9 @@ function restore(work: ScriptState, rows: readonly Stored[]): void {
       const { sourceSeq, ...material } = input
       const seq = sequences.get(input.checkpointId)
       if (seq !== undefined && seq !== sourceSeq) throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
-      return material
+      if (input.position.episode === null) return material
+      const episode = work.episodeKeys.indexOf(input.position.episode) + 1
+      return episode ? { ...material, position: { ...input.position, episode } } : material
     })
     const run = row.run_id ? { runId: brandString<RunId>(row.run_id) } : {}
     slot.history.push({
@@ -90,6 +92,13 @@ function restore(work: ScriptState, rows: readonly Stored[]): void {
   }
 }
 
+function storageKey(work: ScriptState, episode: number | null): number {
+  if (episode === null) return 0
+  const key = work.episodeKeys[episode - 1]
+  if (!key) throw new PlaybookError('HUA_PLY_INVALID_POSITION')
+  return key
+}
+
 /**
  * @param db - 工作台采纳事务。
  * @param work - 已递增业务修订的作品。
@@ -98,10 +107,10 @@ function restore(work: ScriptState, rows: readonly Stored[]): void {
 export function saveCheckpoint(db: SqliteSession, work: ScriptState, cp: Checkpoint): void {
   const sequences = new Map(work.slots.flatMap(slot => slot.history.map(item => [item.id, item.seq] as const)))
   const materials = cp.inputs.map(input => input.position === null ? input
-    : { ...input, sourceSeq: sequences.get(input.checkpointId) })
+    : { ...input, position: { ...input.position, episode: storageKey(work, input.position.episode) || null }, sourceSeq: sequences.get(input.checkpointId) })
   db.writeSyncable('script_checkpoints', {
     id: cp.id, script_id: work.id, stage_id: cp.position.stageId, step_id: cp.position.stepId,
-    episode_no: cp.position.episode ?? 0, seq: cp.seq, parent_id: cp.parentId,
+    episode_no: storageKey(work, cp.position.episode), seq: cp.seq, parent_id: cp.parentId,
     document_id: cp.documentId, version: cp.version, inputs_json: JSON.stringify(inputs.parse(materials)),
     author: cp.kind === 'amend' ? 'person' : 'agent',
   })

@@ -1,6 +1,7 @@
 /** 工作台快照与稿件历史可备份，运行回执只保存在本机。 */
 import type { Context } from '@deepseek-ai/cordis'
 import type { ModuleMigration } from '@hua/db'
+import { excerpt } from './script.ts'
 import { mountPlaybooksHost } from './host.ts'
 
 const uuid = 'xxxxxxxx-xxxx-7xxx-[89ab]xxx-xxxxxxxxxxxx'.replaceAll('x', '[0-9a-f]')
@@ -120,6 +121,29 @@ export const PLAYBOOK_MIGRATIONS: readonly ModuleMigration[] = [{
     db.exec(`
       ALTER TABLE script_runs ADD COLUMN dispatch_started INTEGER NOT NULL DEFAULT 1 CHECK (dispatch_started IN (0, 1))
     `)
+  },
+}, {
+  version: 4,
+  up(db) {
+    db.exec(`
+      ALTER TABLE scripts ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1));
+      ALTER TABLE scripts ADD COLUMN excerpt TEXT NOT NULL DEFAULT '';
+      ALTER TABLE scripts ADD COLUMN episode_keys TEXT;
+      ALTER TABLE scripts ADD COLUMN create_request TEXT;
+      ALTER TABLE scripts ADD COLUMN create_hash TEXT;
+      CREATE UNIQUE INDEX scripts_create_request ON scripts(scope_kind, scope_id, create_request)
+        WHERE create_request IS NOT NULL;
+    `)
+    if (!db.get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='document_versions'")) return
+    // 逐件读取，避免升级时同时把整个资料库的原文载入内存。
+    for (const { id } of db.all('SELECT id FROM scripts WHERE deleted_at IS NULL')) {
+      if (typeof id !== 'string') continue
+      const row = db.get(`SELECT v.content FROM scripts s
+        JOIN documents d ON d.id=s.source_document_id AND d.scope_kind=s.scope_kind AND d.scope_id=s.scope_id
+        JOIN document_versions v ON v.document_id=d.id AND v.version=s.source_version
+        WHERE s.id=? AND d.deleted_at IS NULL AND v.deleted_at IS NULL`, [id])
+      if (typeof row?.content === 'string') db.run('UPDATE scripts SET excerpt=? WHERE id=?', [excerpt(row.content), id])
+    }
   },
 }]
 

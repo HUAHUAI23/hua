@@ -1,7 +1,7 @@
 /** Host 向工作台、工具和事实摘要提供的同步服务。 */
 import type { BasisRef, DocumentScope } from '@hua/documents'
 import type {
-  CreateScriptInput, Edit, MethodDefinition, MethodId, MethodSnapshot, MethodSummary, Page, PageOf,
+  CreateFromTextInput, CreateScriptInput, ScriptChange, Edit, MethodDefinition, MethodId, MethodSnapshot, MethodSummary, Page, PageOf,
   PlaybookChanged, PlaybookCheckpointEvent, PlaybookRunEvent, Position, Quote, QuoteId, RequestId, RunId,
   RunView, ScriptId, ScriptSummary, ScriptView, Step,
 } from './types.ts'
@@ -33,6 +33,23 @@ export interface Playbooks {
    * @returns 修订 1 的作品。
    */
   create(scope: DocumentScope, input: CreateScriptInput): ScriptView
+  /**
+   * @param scope - 已授权作用域。
+   * @param input - 含请求标识的原文与作品。
+   * @param author - 由 Host 入口确定的原文作者。
+   * @returns 新建或重放的作品。
+   */
+  createFromText(scope: DocumentScope, input: CreateFromTextInput, author: 'person' | 'agent'): ScriptView
+  /**
+   * @param edit - 作品与预期修订。
+   * @param change - 作品或集目录操作。
+   * @returns 更新后的作品。
+   */
+  update(edit: Edit, change: ScriptChange): ScriptView
+  /**
+   * @param edit - 作品与预期修订。保留 DOC 和画布内容。
+   */
+  remove(edit: Edit): void
   /**
    * @param scope - 作品所属域。
    * @param page - 可选的分页条件。

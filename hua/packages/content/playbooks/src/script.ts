@@ -9,7 +9,7 @@ import { expand, locate, progression, type Slot } from './positions.ts'
 import { stableReferenceOrder } from './step-request.ts'
 import type {
   BasisChange, Checkpoint, CheckpointId, CreateScriptInput, Material, MethodSnapshot, PlaybookAction,
-  Position, Quote, RunId, RunView, ScriptId, ScriptSummary, ScriptView, Step,
+  CreateFromTextInput, ScriptChange, Position, Quote, RunId, RunView, ScriptId, ScriptSummary, ScriptView, Step,
 } from './types.ts'
 
 /**
@@ -39,32 +39,53 @@ export function validateEpisodes(episodes: CreateScriptInput['episodes']): void 
  * @param input - 作品信息和原文起点。
  * @param docs - Host 文档服务。
  */
-export function validateCreation(scope: DocumentScope, input: CreateScriptInput, docs: Pick<Documents, 'read'>): void {
+export function validateCreation(scope: DocumentScope, input: CreateScriptInput, docs: Pick<Documents, 'read'>): string {
   const { source, title, episodes } = input
-  let doc
+  let original
   try {
-    doc = docs.read(source.documentId, { range: { from: 0, to: 0 } }).document
+    original = docs.read(source.documentId)
   } catch (cause) {
     if (!(cause instanceof DocumentError)) throw cause
     const code = cause.code === 'HUA_DOC_NOT_FOUND' ? 'HUA_PLY_NOT_FOUND' : 'HUA_PLY_STORAGE_FAILED'
     throw new PlaybookError(code, { causeCode: cause.code }, { cause })
   }
+  const doc = original.document
   if (doc.scope.kind !== scope.kind || doc.scope.id !== scope.id) throw new PlaybookError('HUA_PLY_NOT_FOUND')
   if (doc.kind === 'storyboard' || !title.trim()) throw new PlaybookError('HUA_PLY_MISSING_INPUT')
   if (doc.currentVersion !== source.version) throw new PlaybookError('HUA_PLY_STALE_INPUT', {
     changes: [{ ...basis(source), position: null, currentVersion: doc.currentVersion }],
   })
   validateEpisodes(episodes)
+  return excerpt(original.content)
 }
 
-/** 一个工作台作品及其位置，只有追加检查点时增加作品修订。 */
+/** @param text - 原文创建版本。 */
+export function excerpt(text: string): string {
+  for (const line of text.split('\n')) {
+    const value = line.replace(/^\s*#+\s*/, '').trim()
+    if (value) return value.slice(0, 200)
+  }
+  return ''
+}
+
+/** @param input - 写入 DOC 前校验作品元数据。 */
+export function validateText(input: CreateFromTextInput): void {
+  if (!input.title.trim() || !input.text.trim() || !input.requestId.trim()) throw new PlaybookError('HUA_PLY_MISSING_INPUT')
+  validateEpisodes(input.episodes)
+}
+
+/** 工作台作品，集号连续，持久化位置键在删集后保持不变。 */
 export class ScriptState {
-  readonly slots: Slot[]
+  slots: Slot[]
+  archived = false
+  excerpt = ''
+  episodeKeys: number[]
+  lastEpisodeKey: number
   active: { view: RunView; quote: Pick<Quote, 'materials' | 'target'> } | null = null
 
   constructor(
     readonly method: MethodSnapshot,
-    readonly input: CreateScriptInput,
+    public input: CreateScriptInput,
     readonly docs: Pick<Documents, 'list' | 'read'>,
     readonly id: ScriptId,
     public revision: number,
@@ -72,6 +93,8 @@ export class ScriptState {
     private readonly basisCache?: BasisCache,
   ) {
     this.slots = expand(method, input.episodes)
+    this.episodeKeys = input.episodes.map(item => item.episode)
+    this.lastEpisodeKey = input.episodes.length
   }
 
   /** @param expected - 本次编辑读取的作品修订。 */
@@ -82,6 +105,62 @@ export class ScriptState {
     if (this.active) throw new PlaybookError('HUA_PLY_BUSY', { scriptId: this.id, runId: this.active.view.id })
   }
 
+  /** @param change - 已检查修订与活动运行的单次编辑。 */
+  update(change: ScriptChange): void {
+    const title = 'title' in change ? change.title.trim() : ''
+    if ('title' in change && !title) throw new PlaybookError('HUA_PLY_MISSING_INPUT')
+    switch (change.kind) {
+      case 'rename':
+        this.input = { ...this.input, title }
+        break
+      case 'archive':
+      case 'unarchive':
+        this.archived = change.kind === 'archive'
+        break
+      case 'renameEpisode':
+      case 'addEpisode':
+      case 'deleteEpisode': {
+        if (!this.method.stages.some(stage => stage.episodic)) throw new PlaybookError('HUA_PLY_INVALID_POSITION')
+        const episodes = [...this.input.episodes]
+        if (change.kind === 'addEpisode') {
+          if (episodes.length >= 100) throw new PlaybookError('HUA_PLY_INVALID_POSITION')
+          episodes.push({ episode: episodes.length + 1, title })
+          this.episodeKeys.push(++this.lastEpisodeKey)
+        } else {
+          const index = episodes.findIndex(e => e.episode === change.episode)
+          if (index < 0) throw new PlaybookError('HUA_PLY_INVALID_POSITION')
+          if (change.kind === 'renameEpisode') episodes[index] = { episode: change.episode, title }
+          else {
+            if (episodes.length === 1) throw new PlaybookError('HUA_PLY_INVALID_POSITION')
+            if (!change.confirmed && this.slots.some(s => s.position.episode === change.episode && s.history.length)) {
+              throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED', { scriptId: this.id })
+            }
+            episodes.splice(index, 1)
+            this.episodeKeys.splice(index, 1)
+          }
+        }
+        this.input = { ...this.input, episodes: episodes.map((e, i) => ({ title: e.title, episode: i + 1 })) }
+        if (change.kind !== 'renameEpisode') this.rebuild(change.kind === 'deleteEpisode' ? change.episode : undefined)
+      }
+    }
+    this.revision++
+    this.updatedAt = Date.now()
+  }
+
+  private rebuild(deleted?: number): void {
+    const slots = expand(this.method, this.input.episodes)
+    const shift = (p: Position) => deleted && p.episode && p.episode > deleted ? { ...p, episode: p.episode - 1 } : p
+    for (const slot of this.slots) {
+      if (slot.position.episode === deleted || !slot.history.length) continue
+      const target = locate(slots, shift(slot.position))
+      for (const cp of slot.history) {
+        target.history.push({ ...cp, position: target.position, inputs: cp.inputs.map(input =>
+          input.position ? { ...input, position: shift(input.position) } : input) })
+      }
+    }
+    this.slots = slots
+  }
+
   private inspect() {
     return inspectHistory(this.slots, this.docs, this.method.scope, this.input.source, this.basisCache)
   }
@@ -89,6 +168,8 @@ export class ScriptState {
   private summary(valid: ReadonlySet<Slot>): ScriptSummary {
     return {
       id: this.id, methodId: this.method.id, scope: { ...this.method.scope }, title: this.input.title,
+      archived: this.archived, excerpt: this.excerpt,
+      episodeCount: this.method.stages.some(stage => stage.episodic) ? this.input.episodes.length : null,
       revision: this.revision, updatedAt: this.updatedAt, progress: { completed: valid.size, total: this.slots.length },
     }
   }

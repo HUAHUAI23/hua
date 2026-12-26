@@ -75,9 +75,9 @@
 | `hua/media/purged` | `emit` | [`hua/packages/media/media-store/src/index.ts:39`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
 | `hua/media/restored` | `emit` | [`hua/packages/media/media-store/src/index.ts:45`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
 | `hua/media/trashed` | `emit` | [`hua/packages/media/media-store/src/index.ts:32`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
-| `hua/playbooks/changed` | `emit` | [`hua/packages/content/playbooks/src/contract.ts:103`](../hua/packages/content/playbooks/src/contract.ts) | `playbooks` (`emit`) | `playbooks` |
-| `hua/playbooks/checkpoint` | `emit` | [`hua/packages/content/playbooks/src/contract.ts:113`](../hua/packages/content/playbooks/src/contract.ts) | `playbooks` (`emit`) | `playbooks` |
-| `hua/playbooks/run` | `emit` | [`hua/packages/content/playbooks/src/contract.ts:108`](../hua/packages/content/playbooks/src/contract.ts) | `playbooks` (`emit`) | `playbooks` |
+| `hua/playbooks/changed` | `emit` | [`hua/packages/content/playbooks/src/contract.ts:120`](../hua/packages/content/playbooks/src/contract.ts) | `playbooks` (`emit`) | `playbooks` |
+| `hua/playbooks/checkpoint` | `emit` | [`hua/packages/content/playbooks/src/contract.ts:130`](../hua/packages/content/playbooks/src/contract.ts) | `playbooks` (`emit`) | `playbooks` |
+| `hua/playbooks/run` | `emit` | [`hua/packages/content/playbooks/src/contract.ts:125`](../hua/packages/content/playbooks/src/contract.ts) | `playbooks` (`emit`) | `playbooks` |
 | `hua/reference/changed` | `emit` | [`hua/packages/content/reference-video/src/contract.ts:231`](../hua/packages/content/reference-video/src/contract.ts) | `reference-video-local` (`emit`) | `reference-video-local` |
 | `hua/reference/progress` | `emit` | [`hua/packages/content/reference-video/src/contract.ts:236`](../hua/packages/content/reference-video/src/contract.ts) | `reference-video-local` (`emit`) | `reference-video-local` |
 | `hua/story-assets/changed` | `emit` | [`hua/packages/content/story-assets/src/contract.ts:248`](../hua/packages/content/story-assets/src/contract.ts) | `story-assets` (`emit`) | `story-assets` |

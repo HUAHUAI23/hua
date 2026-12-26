@@ -7,11 +7,11 @@ import { newCanvasId, uuidv7 } from '@hua/ids'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as playbooks from '@hua/playbooks'
 
-function setup() {
+function setup(legacy = false) {
   const { database, cleanup } = openTestDatabase()
   onTestFinished(cleanup)
   database.registerMigrations('documents', DOCUMENT_MIGRATIONS)
-  database.registerMigrations('playbooks', playbooks.PLAYBOOK_MIGRATIONS)
+  const unregister = database.registerMigrations('playbooks', legacy ? playbooks.PLAYBOOK_MIGRATIONS.slice(0, 3) : playbooks.PLAYBOOK_MIGRATIONS)
   for (const table of ['documents', 'document_versions']) {
     database.registerBackupTable({ table, entityType: table === 'documents' ? 'document' : 'document_version' })
   }
@@ -40,10 +40,59 @@ function setup() {
       id: stepId, title: '剧本', instruction: '按原文写全剧', scope: 'series', context: [{ kind: 'source' }],
     }] }],
   }
-  return { database, ctx, scope, other, changed, checkpoint, onCheckpoint, service, definition }
+  return { database, ctx, scope, other, changed, checkpoint, onCheckpoint, service, definition, unregister }
 }
 
 describe('持久化方法与作品目录', () => {
+  it('从迁移 3 升级并重新登记后可打开旧作品，简介取创建版原文', () => {
+    const { database, ctx, scope, definition, service, unregister } = setup(true)
+    const method = service.publish(scope, definition)
+    const source = ctx.documents.create(scope, { title: '第一版', kind: 'text', content: '# 序章', author: 'person' })
+    ctx.documents.save(source.id, '第二版', { author: 'person', expectedVersion: 1 })
+    const id = brandString<playbooks.ScriptId>(uuidv7())
+    database.transaction(db => {
+      db.writeSyncable('scripts', {
+        id, scope_kind: scope.kind, scope_id: scope.id, title: '旧作', method_id: method.id,
+        source_document_id: source.id, source_version: 1, revision: 1,
+        episodes_json: JSON.stringify([{ episode: 1, title: '第一集' }]),
+      })
+    })
+    unregister()
+    database.registerMigrations('playbooks', playbooks.PLAYBOOK_MIGRATIONS)()
+    database.registerMigrations('playbooks', playbooks.PLAYBOOK_MIGRATIONS)
+    expect(service.read(id)).toMatchObject({ title: '旧作', excerpt: '序章', archived: false, episodeCount: null })
+    service.update({ scriptId: id, expectedRevision: 1 }, { kind: 'archive' })
+    const read = vi.spyOn(ctx.documents, 'read')
+    expect(service.list(scope).items).toMatchObject([{ id, archived: true, excerpt: '序章' }])
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it('原文、作品和备份队列原子提交，丢失回执后重放只创建一份', () => {
+    const { ctx, database, scope, service, definition, changed } = setup()
+    const methodId = service.publish(scope, definition).id
+    const input = { title: '相遇', methodId, requestId: brandString<playbooks.RequestId>(uuidv7()),
+      text: '\n# 海上。\n第二行', episodes: [{ episode: 1, title: '开始' }] }
+    const updated = vi.fn()
+    ctx.on('hua/documents/updated', updated)
+    database.transaction(db => { db.exec("CREATE TRIGGER fail_create BEFORE INSERT ON scripts BEGIN SELECT RAISE(ABORT,'disk full'); END") })
+    expect(() => service.createFromText(scope, input, 'person')).toThrow(expect.objectContaining({ code: 'HUA_PLY_STORAGE_FAILED' }))
+    expect(ctx.documents.list(scope)).toEqual([])
+    expect(database.read(db => db.all('SELECT id FROM cloud_outbox'))).toHaveLength(1)
+    expect(updated).not.toHaveBeenCalled()
+    database.transaction(db => { db.exec('DROP TRIGGER fail_create') })
+    const created = service.createFromText(scope, input, 'person')
+    const restarted = playbooks.createPlaybookCatalog({ ctx, database, documents: ctx.documents, canAccess: () => true })
+    expect(restarted.createFromText(scope, input, 'person')).toEqual(created)
+    expect(ctx.documents.list(scope)).toHaveLength(1)
+    expect(changed).toHaveBeenCalledTimes(2)
+    expect(updated).toHaveBeenCalledOnce()
+    expect(() => restarted.createFromText(scope, { ...input, text: '变更' }, 'person'))
+      .toThrow(expect.objectContaining({ code: 'HUA_PLY_REQUEST_CONFLICT' }))
+    expect(service.list(scope).items).toMatchObject([{ excerpt: '海上。', archived: false, episodeCount: null }])
+    expect(() => service.update({ scriptId: created.id, expectedRevision: 1 }, { kind: 'addEpisode', title: '二' }))
+      .toThrow(expect.objectContaining({ code: 'HUA_PLY_INVALID_POSITION' }))
+  })
+
   it('冻结已发布方法、校验原文版本、域隔离并稳定续查同毫秒分页', () => {
     const { database, ctx, scope, other, changed, service, definition } = setup()
     const method = service.publish(scope, definition)

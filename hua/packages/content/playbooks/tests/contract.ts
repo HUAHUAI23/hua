@@ -217,6 +217,42 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     expect(JSON.stringify(onRun.mock.calls)).not.toContain('海上日出')
   })
 
+  it('修改作品及分集后检查版本，删除作品保留原文', () => {
+    const { service, work, documents, source, step } = setup()
+    const renamed = service.update(step, { kind: 'rename', title: '海潮' })
+    expect(() => { service.remove(step) }).toThrow(error('HUA_PLY_REVISION_CONFLICT'))
+    const archived = service.update(edit(renamed), { kind: 'archive' })
+    expect(service.list(scope).items).toMatchObject([{ archived: true, title: '海潮', episodeCount: 2, excerpt: '海上。' }])
+    const active = service.update(edit(archived), { kind: 'unarchive' })
+    expect(active.archived).toBe(false)
+    const added = service.update(edit(active), { kind: 'addEpisode', title: '三' })
+    const titled = service.update(edit(added), { kind: 'renameEpisode', episode: 3, title: '潮落' })
+    const removed = service.update(edit(titled), { kind: 'deleteEpisode', episode: 2, confirmed: false })
+    expect(removed.episodes).toEqual([episodes[0], { episode: 2, title: '潮落' }])
+    service.remove(edit(removed))
+    expect(service.list(scope).items).toEqual([])
+    expect(() => service.read(work.id)).toThrow(error('HUA_PLY_NOT_FOUND'))
+    expect(documents.read(source.documentId).content).toBe('海上。')
+  })
+
+  it('运行中拒绝删除，删集须确认，后集稿件跟随集目录且不复用旧位置', async () => {
+    const { service, step, ready, work } = setup()
+    const pending = await ready()
+    expect(() => { service.remove(step) }).toThrow(error('HUA_PLY_BUSY'))
+    const one = service.decide(step, pending.id, 'adopt')
+    const next = { ...edit(one), episode: 2 }
+    const two = service.decide(next, (await ready(next)).id, 'adopt')
+    const second = service.handoff(work.id, 2)
+    expect(() => service.update(edit(two), { kind: 'deleteEpisode', episode: 1, confirmed: false }))
+      .toThrow(error('HUA_PLY_APPROVAL_REQUIRED'))
+    const single = service.update(edit(two), { kind: 'deleteEpisode', episode: 1, confirmed: true })
+    expect(single.episodes).toEqual([{ episode: 1, title: '重逢' }])
+    expect(single.checkpoints.at(-1)).toMatchObject(second)
+    expect(single.changes.length).toBeGreaterThan(0)
+    service.update(edit(single), { kind: 'addEpisode', title: '新集' })
+    expect(service.read(work.id, next).checkpoints).toEqual([])
+  })
+
   it('拒绝不推进，重写被拒后仍能交接原稿', async () => {
     const { service, step, ready, documents, work, onCheckpoint } = setup()
     const first = await ready()

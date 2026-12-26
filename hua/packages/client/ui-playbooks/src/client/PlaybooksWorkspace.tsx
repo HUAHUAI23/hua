@@ -51,6 +51,7 @@ function PlaybooksWorkspaceInner({
   const canvasesQuery = useCanvasScopesQuery(actions)
   const [workspace, setWorkspace] = useState<Pick<PlaybookNavigateTarget, 'canvasId' | 'scope'>>({})
   const [view, setView] = useState<PlaybooksPanelView>('scripts')
+  const [archived, setArchived] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [openedScript, setOpenedScript] = useState<{
     id: ScriptId
@@ -105,8 +106,8 @@ function PlaybooksWorkspaceInner({
     [scriptsQuery.data],
   )
   const visibleScripts = useMemo(
-    () => filterScripts(allScripts, searchQuery),
-    [allScripts, searchQuery],
+    () => filterScripts(allScripts.filter(item => item.archived === archived), searchQuery),
+    [allScripts, archived, searchQuery],
   )
   const searching = searchQuery.trim().length > 0
 
@@ -222,6 +223,7 @@ function PlaybooksWorkspaceInner({
       ...current,
       title: current.title || initialTitle,
       method: initialMethod ?? current.method,
+      requestId: initialMethod && initialMethod.id !== current.method?.id ? undefined : current.requestId,
     }))
     setCreateOpen(true)
   }, [changeDraft])
@@ -235,6 +237,7 @@ function PlaybooksWorkspaceInner({
 
   const handleScriptCreated = useCallback((created: ScriptView) => {
     setCreateOpen(false)
+    setArchived(false)
     changeDraft(() => emptyScriptDraft())
     if (activeCanvas) setWorkspace({ canvasId: activeCanvas.id, scope: created.scope })
     setOpenedScript({ id: created.id, title: created.title, snapshot: created })
@@ -437,7 +440,16 @@ function PlaybooksWorkspaceInner({
             </div>
           ) : (
             <section aria-label={t('workbenchTitle')} className={styles.scriptsSection} data-testid="playbooks-scripts-section">
-              {searching && visibleScripts.length === 0 ? (
+              <div className={styles.segmented} role="group" aria-label={t('tabScripts')}>
+                {[false, true].map(value => (
+                  <button key={String(value)} type="button" aria-pressed={archived === value}
+                    className={archived === value ? `${styles.segmentButton} ${styles.segmentButtonActive}` : styles.segmentButton}
+                    onClick={() => { setArchived(value) }}>{t(value ? 'archivedWorks' : 'activeWorks')}</button>
+                ))}
+              </div>
+              {archived && !searching && !visibleScripts.length && !scriptsQuery.hasNextPage ? (
+                <p className={styles.stateBox}>{t('archivedEmpty')}</p>
+              ) : searching && visibleScripts.length === 0 ? (
                 <div className={styles.stateBox} data-testid="playbooks-search-empty">
                   <p className={styles.stateTitle}>{t('searchEmptyTitle')}</p>
                   <p className={styles.stateDesc}>
@@ -466,7 +478,7 @@ function PlaybooksWorkspaceInner({
                     <ScriptCard actions={actions} key={script.id} onOpen={openScriptSummary} script={script} t={t} />
                   ))}
 
-                  <button
+                  {!archived && <button
                     className={styles.newScriptCard}
                     data-testid="playbooks-new-script-card"
                     onClick={() => { openCreateModal(searchQuery.trim()) }}
@@ -481,7 +493,7 @@ function PlaybooksWorkspaceInner({
                       </span>
                       <span className={styles.newScriptCardHint}>{t('newCardHint')}</span>
                     </span>
-                  </button>
+                  </button>}
                 </div>
               )}
 
