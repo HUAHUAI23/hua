@@ -28,7 +28,7 @@ const required = [
   '@hua/tool-canvas', '@hua/tool-assets', '@hua/tool-documents', '@hua/tool-media', '@hua/tool-generate', '@hua/tool-flows',
 ]
 
-/** Compose the profile's enabled general tools, preserving group isolation and conditions.
+/** Replace only the standard persona and append the Hua domain plugins.
  * @param options - Hua domain plugins and roster language.
  * @param standard - Effective standard preset plugin list from the same profile.
  * @returns A declaration owned by the Harness preset registry.
@@ -37,7 +37,7 @@ const required = [
 export function definition(options: Options, standard: Plugins): PresetDefinition {
   const problem = entryListProblem(standard) ?? entryListProblem(options.plugins)
   if (problem) throw new Error(`${presetId}: ${problem}`)
-  const general = standard.filter(row => !['persona', 'agent-instructions', 'time-context'].includes(row.id ?? ''))
+  const general = standard.filter(row => row.id !== 'persona')
   const domain = options.plugins
   const rows = [...general, ...domain]
   for (const module of [...required, '@deepseek-ai/dsh-tool-skill']) {

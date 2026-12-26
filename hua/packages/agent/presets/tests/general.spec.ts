@@ -15,7 +15,7 @@ import { Playback, replay } from '../../../../evals/run.ts'
 import { definition, persona, personaVersion, presetId } from '../src/index.ts'
 import { generalConfig, host, registry, registryConfig, route, standardConfig } from './host.ts'
 
-it('keeps the versioned identity static and inherits installed general tools', () => {
+it('keeps the versioned identity and plugin list stable across locales', () => {
   expect(generalConfig).not.toHaveProperty('sessionBudget')
   expect(registry.disabled).toBe(false)
   expect(registryConfig.default).toBe('hua-general')
@@ -28,9 +28,14 @@ it('keeps the versioned identity static and inherits installed general tools', (
   expect(createHash('sha256').update(persona).digest('hex')).toBe('d72ea33dd101f38084fa44706ad955344ed912732db551699a5f6ecdd4c625c9')
   expect(persona).not.toMatch(/\{\{|\d{4}|canvas_|generate_image|media_view|nodeId|schema|任务状态/)
   expect(zh.plugins[0]).toEqual({ id: 'persona', name: '@deepseek-ai/dsh-persona', config: { prefix: persona } })
-  expect(en.plugins[0]).toEqual(zh.plugins[0])
-  expect(zh.plugins.map(row => row.id)).toEqual(expect.arrayContaining(['tool-fs', 'tool-web', 'tool-todo', 'delegation', 'tool-skill']))
-  expect(en.plugins.map(row => row.id)).toEqual(zh.plugins.map(row => row.id))
+  expect(en.plugins).toStrictEqual(zh.plugins)
+})
+
+it('inherits every standard plugin except persona in order and appends the Hua domain', () => {
+  const inherited = standardConfig.plugins.filter(row => row.id !== 'persona')
+  const { plugins } = definition(generalConfig, standardConfig.plugins)
+  expect(plugins.slice(1, -1)).toStrictEqual(inherited)
+  expect(plugins.at(-1)).toMatchObject({ id: 'hua-domain', config: generalConfig.plugins })
 })
 
 it('requires one enabled copy of each domain plugin and the standard skill tool', () => {
