@@ -16,7 +16,7 @@ const usage = { amount: 0, currency: 'CNY', metrics: {} }
 
 /** @param ctx - 已装载参考片工具的 Host。
  * @param canvasId - 当前会话的画布。
- * @param draft - 人工修改后从 DOC 读回的版本。
+ * @param draft - 写入 DOC 的新分镜或手改版本。
  */
 export async function verifyHandoff(ctx: Context, canvasId: CanvasId, draft: EditorDraft) {
   const { documentId, version, shots } = draft
