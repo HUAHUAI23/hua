@@ -30,6 +30,7 @@
   },
   "dependencies": {
     "@deepseek-ai/dsh-typert-protocol": "workspace:^",
+    "@hua/preset-general": "workspace:~",
     "@hua/connections": "workspace:~",
     "@hua/generation": "workspace:~",
     "@hua/prompt-packs": "workspace:~",
@@ -39,6 +40,9 @@
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-api-gateway": "workspace:^",
+    "@deepseek-ai/dsh-api-remotes": "workspace:^",
+    "@deepseek-ai/dsh-client-ui-approval": "workspace:^",
+    "@deepseek-ai/dsh-client-ui-conversation": "workspace:^",
     "@deepseek-ai/dsh-client-connection": "workspace:^",
     "@deepseek-ai/dsh-client-locale": "workspace:^",
     "@deepseek-ai/dsh-client-ui-primitives": "workspace:^",

@@ -1,6 +1,5 @@
 /** Hua's default Agent composition. */
-import { homedir } from 'node:os'
-import { resolve } from 'node:path'
+import { ExtensionSettings, huaSkillsDirectory } from './extensions.ts'
 import type { Config as SkillConfig } from '@deepseek-ai/dsh-skill-filesystem'
 import { installMcpApproval } from './mcp.ts'
 import type { Context } from '@deepseek-ai/cordis'
@@ -83,10 +82,10 @@ export async function apply(ctx: Context, config: Options): Promise<void> {
     filesystem.config = Object.assign({}, settings, { customSkillDirs: [...(settings?.customSkillDirs ?? []), huaSkillsDirectory()] })
   }
   installMcpApproval(ctx)
+  ctx.inject(['typert', 'typertGateway', 'remoteAccess', 'agents', 'workingDirectory', 'settings', 'credentials', 'mcpManager'], scope => {
+    new ExtensionSettings(scope)
+  })
   await ctx.plugin(AgentPreset, definition(config, plugins))
 }
 
-/** @returns 用户安装到 Hua 数据目录的技能路径。 */
-export function huaSkillsDirectory(): string {
-  return resolve(process.env.HUA_HOME ?? resolve(homedir(), '.hua'), 'skills')
-}
+export { ExtensionSettings } from './extensions.ts'

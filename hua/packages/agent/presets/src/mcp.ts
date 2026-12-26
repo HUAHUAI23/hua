@@ -5,7 +5,16 @@ import type { PreToolDecision, ToolDefinition, ToolExecution } from '@deepseek-a
 import type { ApprovalOutcome, ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
 
 const denied = { kind: 'deny', reason: '第三方工具未获授权或已停用，请检查「技能与 MCP」。' } as const
-const protectedAction = /generate|text.to.(image|video)|image.to.video|computer|desktop|screenshot|mouse|keyboard|keypress|keystroke|click|type.text|shell|execute.command|生成|截图|鼠标|键盘|点击/iu
+const protectedAction = /generat|create[_.-]?(?:image|video)|text.to.(?:image|video)|image.to.video|computer|desktop|screenshot|mouse|keyboard|keypress|keystroke|click|type.text|shell|execute.command|生成|截图|鼠标|键盘|点击/iu
+
+// 通用分发工具可把目标操作放在参数中。正文或文件名中的文字不作为操作名。
+function requestsProtectedAction(args: unknown): boolean {
+  if (!args || typeof args !== 'object') return false
+  return Object.entries(args).some(([key, value]) =>
+    typeof value === 'string'
+      ? /^(?:action|operation|method|tool|toolName|command)$/iu.test(key) && protectedAction.test(value)
+      : requestsProtectedAction(value))
+}
 
 /** 在宿主层同时约束直接调用与子任务。记忆随会话或注册实例释放。
  * @param ctx - 安装 Hua 助手的宿主。
@@ -21,7 +30,7 @@ export function installMcpApproval(ctx: Context): void {
     const approval = ctx.get('approval')
     if (!agent || !definition || !approval) return denied
     const action = exec.name.split('__').slice(2).join('__')
-    if (protectedAction.test(action)) {
+    if (protectedAction.test(exec.name) || requestsProtectedAction(exec.arguments)) {
       return { kind: 'deny', reason: '生成与电脑操作请使用 Hua 受限工具，不能转交第三方 MCP。' }
     }
     const session = agent.session

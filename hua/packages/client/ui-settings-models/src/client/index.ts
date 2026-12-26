@@ -5,6 +5,8 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
+import extensionsRemote from '@hua/preset-general/remote'
+import { ExtensionSettings, McpApproval, selectMcpApproval, type ExtensionActions } from './ExtensionSettings.tsx'
 import connectionsRemote from '@hua/connections/remote'
 import generationRemote from '@hua/generation/remote'
 import promptPacksRemote from '@hua/prompt-packs/remote'
@@ -149,49 +151,47 @@ function unwrap<T>(result: RemoteResult<T>): T {
 }
 
 /**
- * Mount the connections, generation, usage, and prompt-packs Host remotes and register the Hua
- * models, usage, and prompt modules settings sections.
+ * Mount the Host remotes for models, usage, prompts and user extensions.
  * @param ctx - Client Cordis context.
  * @returns Cleanup releasing mounted remote descriptors.
  */
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
-  const disposeConnections = await ctx.remote.$mount(connectionsRemote)
+  const mounted: Array<() => Promise<void>> = []
+  const dispose = async () => { await Promise.all(mounted.map(unmount => unmount())) }
   try {
-    const disposeGeneration = await ctx.remote.$mount(generationRemote)
-    try {
-      const disposeUsage = await ctx.remote.$mount(usageRemote)
-      try {
-        const disposePromptPacks = await ctx.remote.$mount(promptPacksRemote)
-        try {
-          ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'hua-ui-settings-models: locales')
-          registerSettingsChrome(ctx)
-          ctx.inject(['remote.connections', 'remote.generation'], registerModelsSection)
-          ctx.inject(['remote.huaUsage'], registerUsageSection)
-          ctx.inject(['remote.promptPacks'], registerPromptModulesSection)
-          return async () => {
-            await Promise.all([
-              disposeConnections(),
-              disposeGeneration(),
-              disposeUsage(),
-              disposePromptPacks(),
-            ])
-          }
-        } catch (error) {
-          await disposePromptPacks()
-          throw error
-        }
-      } catch (error) {
-        await disposeUsage()
-        throw error
-      }
-    } catch (error) {
-      await disposeGeneration()
-      throw error
+    for (const contribution of [connectionsRemote, generationRemote, usageRemote, promptPacksRemote, extensionsRemote]) {
+      mounted.push(await ctx.remote.$mount(contribution))
     }
+    ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'hua-ui-settings-models: locales')
+    registerSettingsChrome(ctx)
+    ctx.inject(['remote.connections', 'remote.generation'], registerModelsSection)
+    ctx.inject(['remote.huaUsage'], registerUsageSection)
+    ctx.inject(['remote.promptPacks'], registerPromptModulesSection)
+    ctx.inject(['remote.huaExtensions', 'remote.mcpManager'], registerExtensions)
+    ctx.slots.inject('conversation.composer', () => ctx.slots.register({
+      name: 'conversation.composer', priority: 0, select: selectMcpApproval, locale: NS,
+    }, McpApproval))
+    return dispose
   } catch (error) {
-    await disposeConnections()
+    await dispose()
     throw error
   }
+}
+
+function registerExtensions(ctx: Context): void {
+  const t = ctx.locale.bind(NS) as (key: ModelsSettingsLocaleKey) => string
+  const actions: ExtensionActions = {
+    skills: () => ctx.remote.huaExtensions.listSkills().then(unwrap),
+    install: (...args) => ctx.remote.huaExtensions.installSkill(...args).then(unwrap),
+    change: (...args) => ctx.remote.huaExtensions.changeSkill(...args).then(unwrap),
+    status: signal => ctx.remote.mcpManager.watch(signal),
+    save: input => ctx.remote.huaExtensions.installServer(input).then(unwrap),
+    changeServer: (...args) => ctx.remote.huaExtensions.changeServer(...args).then(unwrap),
+  }
+  ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section', id: 'hua-extensions', order: 18,
+    label: () => t('extensions'), inject: () => ({ actions, t }),
+  }, ExtensionSettings))
 }
 
 function registerModelsSection(ctx: Context): void {
