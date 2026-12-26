@@ -27,7 +27,7 @@ import {
   type PromptModulesSettingsActions,
 } from '../src/client/index.ts'
 
-import { seedream, vendors } from './fixtures.ts'
+import { seedream, vendors } from './fixtures.client.ts'
 
 afterEach(() => { cleanup() })
 

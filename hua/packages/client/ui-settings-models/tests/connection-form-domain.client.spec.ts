@@ -10,7 +10,7 @@ import {
   mapUpsertErrorKey,
   toggleConnectionPayload,
 } from '../src/client/connection-form-domain.ts'
-import { vendors } from './fixtures.ts'
+import { vendors } from './fixtures.client.ts'
 
 const imageModel: ModelInfo = {
   key: ModelKeySchema.parse('image/openai/gpt-image-1'),

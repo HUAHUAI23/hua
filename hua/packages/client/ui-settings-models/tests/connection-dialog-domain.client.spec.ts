@@ -4,7 +4,7 @@ import {
   AUTO_FORMAT, CUSTOM_FORMAT, addressHost, createDraft, draftOffer, editDraft, hasAdvancedError, isCustomized, isDraftDirty,
   modelChoices, uniqueName, validateDraft, vendorsFor, type ConnectionDraft,
 } from '../src/client/connection-dialog-domain.ts'
-import { seedream, seedreamPro, vendors } from './fixtures.ts'
+import { seedream, seedreamPro, vendors } from './fixtures.client.ts'
 
 const context = { vendors, defaultName: '默认名称' }
 const saved: ConnectionSettingsView = {

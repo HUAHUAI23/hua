@@ -17,9 +17,10 @@ const callers: readonly ModelCaller[] = [
 
 it.each(callers.map(caller => [String(caller.key), caller] as const))('sends the name the relay uses for %s', async (key, caller) => {
   const service = new HuaGenerationService()
-  service.models.register(specs.find(spec => spec.key === key)!)
+  const spec = specs.find(item => item.key === key)!
+  service.models.register(spec)
   service.registerCaller(caller.format, caller.key, caller)
-  const task = service.validate({ model: caller.key, params: { prompt: '湖面' } })
+  const task = service.validate({ model: spec.key, params: { prompt: '湖面' } })
   const sent = async (modelAliases?: Readonly<Record<string, string>>): Promise<string> => {
     let text = ''
     await service.submit(task, {

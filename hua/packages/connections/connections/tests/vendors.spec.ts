@@ -5,7 +5,7 @@ import { newConnectionId } from '@hua/ids'
 import { GOOGLE_GENAI_MODEL_SPECS, VOLCENGINE_SEEDREAM_SPECS } from '@hua/model-catalog'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import * as connections from '../src/index.ts'
-import { ConnectionSettingsInputSchema, ConnectionsRemoteController } from '../src/index.ts'
+import { ConnectionSettingsInputSchema, ConnectionsRemoteController, type ConnectionInput } from '../src/index.ts'
 
 const seedream = VOLCENGINE_SEEDREAM_SPECS[0]!.key
 const imagen = GOOGLE_GENAI_MODEL_SPECS.find(spec => spec.kind === 'image')!.key
@@ -32,10 +32,10 @@ async function host() {
   return { ctx, set, controller }
 }
 
-const official = {
+const official: Parameters<ConnectionsRemoteController['upsert']>[0] = {
   kind: 'image', source: 'byok', upstream: 'Volcengine · 官方 · 图片', format: 'volcengine-ark', vendor: 'volcengine',
   baseUrl: 'https://ark.cn-beijing.volces.com/api/v3', models: [], secret: 'top-secret-value',
-} as const
+}
 
 it('lists vendors with addresses and models taken from the registries', async () => {
   const { controller } = await host()
@@ -86,10 +86,10 @@ it('requires a model list where the app cannot know the models, and no renaming 
 
 it('names the vendor and channel of connections saved before vendors were stored', async () => {
   const { ctx, controller } = await host()
-  const record = {
+  const record: Omit<ConnectionInput, 'id' | 'format' | 'baseUrl'> = {
     kind: 'image', source: 'byok', upstream: 'old', models: [seedream], weight: 1, enabled: true, health: 'healthy', healthScore: 1,
-  } as const
-  ctx.connections.upsert({ ...record, id: newConnectionId(), format: 'volcengine-ark', baseUrl: official.baseUrl })
+  }
+  ctx.connections.upsert({ ...record, id: newConnectionId(), format: 'volcengine-ark', baseUrl: 'https://ark.cn-beijing.volces.com/api/v3' })
   ctx.connections.upsert({ ...record, id: newConnectionId(), format: 'openai-images', baseUrl: 'https://relay.example.test/v1' })
   ctx.connections.upsert({
     ...record, id: newConnectionId(), kind: 'llm', format: 'openai-compatible', baseUrl: 'https://relay.example.test/v1', models: ['qwen'],
