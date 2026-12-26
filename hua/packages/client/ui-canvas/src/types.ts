@@ -106,7 +106,7 @@ export interface CanvasFlowRunHandle {
 
 /** Flow execution bridge delegating to Host ctx.flows.run({ nodeId } | { groupId }), downstream reruns, download/save recovery, ctx.flows.cancel(runId), and selectOutput. */
 export interface CanvasFlowActions {
-  estimate?(nodeId: NodeId, signal: AbortSignal): Promise<{ amount: number; currency: string }>
+  estimate?(this: void, nodeId: NodeId, signal: AbortSignal): Promise<{ amount: number; currency: string }>
   run(target: { readonly nodeId: NodeId }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
   runDownstream?(target: { readonly nodeId: NodeId; readonly until?: NodeId }): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
   runGroup?(target: CanvasGroupRunTarget): Promise<CanvasFlowRunHandle> | CanvasFlowRunHandle
