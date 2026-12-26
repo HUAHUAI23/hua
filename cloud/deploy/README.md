@@ -66,6 +66,8 @@ done
 
 - `tiers` 列出可以调用该模型的档位及排队优先级，数值大的先执行。没有列出的档位返回 403，包括 `free`。
 - `images` 省略时，该模型不接受图片。
+- 每个网关实例的提交和轮询共用一个转存队列。`delivery.concurrency` 默认 2，`delivery.max_bytes` 默认 134217728。每个任务逐份解码，同时最多占用一个临时文件。修改配置时同步设置 Compose 的 `/tmp` tmpfs 上限为单文件上限（按页向上取整）乘以并发数，默认 128 MiB × 2 = 256 MiB。
+- 容器内存预算还需加上网关和对话请求的常驻开销，以及并发数乘以单次转存的下载、回读缓冲与 FFmpeg 解码工作集。按最大分辨率压测峰值后留出余量，内存紧张时降低并发。临时空间不足时保持冻结，校验完成后才结算。
 - 可选项及默认值：`concurrency` 200（全部实例合计）、`channel_concurrency` 50（每个渠道）、`queue` `{"max_waiters":200,"max_wait_ms":10000}`、`rate_limits` 每分钟账号 60、设备 60、IP 600、`retry_window_ms` 86400000、`stream` `{"first_chunk_ms":120000,"idle_ms":120000,"total_ms":1800000,"drain_ms":30000}`。
 - `first_chunk_ms` 与 `idle_ms` 不能超过 240000。负载均衡的空闲超时要大于这两个值，并关闭对 `text/event-stream` 的缓冲。
 
