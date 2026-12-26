@@ -16,7 +16,8 @@
   },
   "dsh": {
     "client": {
-      "platform": "web"
+      "platform": "web",
+      "external": ["@hua/ui-kit/client"]
     }
   },
   "peerDependencies": {
@@ -31,6 +32,7 @@
     "@hua/documents": "workspace:~",
     "@hua/ids": "workspace:~",
     "@hua/playbooks": "workspace:~",
+    "@hua/ui-kit": "workspace:~",
     "@hua/ui-layout-host": "workspace:~",
     "@tanstack/react-query": "^5.108.7"
   },

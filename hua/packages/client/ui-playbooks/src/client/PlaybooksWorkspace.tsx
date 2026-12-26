@@ -7,9 +7,9 @@ import type { PropsRenderSlots, SessionProviderComponent } from '@deepseek-ai/ds
 import type { DocumentScope } from '@hua/documents/types'
 import type { CanvasId } from '@hua/ids'
 import type { MethodId, MethodSummary, Position, ScriptId, ScriptSummary, ScriptView } from '@hua/playbooks/types'
-import { CreateScriptModal } from './CreateScriptModal.tsx'
+import { Menu, IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { CreateScriptModal, emptyScriptDraft, type ScriptDraft } from './CreateScriptModal.tsx'
 import {
-  computeBookCompletedStages,
   filterScripts,
   isSamePlaybookScope,
   mapPlaybookErrorKey,
@@ -18,6 +18,7 @@ import {
 import { formatMessage, type TranslateFn } from './locales.ts'
 import { MethodLibraryView } from './MethodLibraryView.tsx'
 import { PlaybookBookCover } from './PlaybookBookCover.tsx'
+import { ScriptCard } from './ScriptCard.tsx'
 import {
   playbooksKeys,
   useCanvasScopesQuery,
@@ -60,11 +61,10 @@ function PlaybooksWorkspaceInner({
   const [focusedMethodId, setFocusedMethodId] = useState<MethodId | undefined>()
 
   const [createOpen, setCreateOpen] = useState(false)
-  const [createInitialTitle, setCreateInitialTitle] = useState('')
-  const [createInitialMethod, setCreateInitialMethod] = useState<MethodSummary | undefined>()
+  // 草稿随作用域保存，关闭弹窗或创建失败后内容仍在。
+  const [drafts, setDrafts] = useState<Readonly<Record<string, ScriptDraft>>>({})
+  const [canvasMenuOpen, setCanvasMenuOpen] = useState(false)
 
-  // Right-hand conversation column state (retained across list / methods / script views).
-  const [conversationCollapsed, setConversationCollapsed] = useState(false)
   const [boundSession, setBoundSession] = useState<{
     canvasId: CanvasId
     reference: SessionReference
@@ -74,16 +74,26 @@ function PlaybooksWorkspaceInner({
   const retainRef = useRef<SessionReference | null>(null)
 
   const canvases = canvasesQuery.data ?? []
-  const activeCanvas = canvases.find(canvas =>
+  const matching = canvases.filter(canvas =>
     (!workspace.canvasId || canvas.id === workspace.canvasId)
     && (!workspace.scope || isSamePlaybookScope(resolveCanvasPlaybookScope(canvas.id, canvas.projectId), workspace.scope)),
   )
+  // 没有指定画布时使用画布面板最近显示的那张。
+  const current = actions.currentCanvas?.()
+  const activeCanvas = matching.find(canvas => canvas.id === current) ?? matching[0]
   const activeScope = useMemo<DocumentScope | undefined>(
     () => activeCanvas && resolveCanvasPlaybookScope(activeCanvas.id, activeCanvas.projectId),
     [activeCanvas?.id, activeCanvas?.projectId],
   )
 
   const activeSession = boundSession && boundSession.canvasId === activeCanvas?.id ? boundSession.reference : null
+  // 列表页没有会话栏，打开作品后才绑定当前画布的主会话。
+  const sessionCanvas = view === 'script' ? activeCanvas : undefined
+  const scopeKey = activeScope ? `${activeScope.kind}:${activeScope.id}` : ''
+  const draft = drafts[scopeKey] ?? emptyScriptDraft()
+  const changeDraft = useCallback((update: (draft: ScriptDraft) => ScriptDraft) => {
+    setDrafts(all => ({ ...all, [scopeKey]: update(all[scopeKey] ?? emptyScriptDraft()) }))
+  }, [scopeKey])
   useEffect(() => {
     if (view === 'script' && activeCanvas && activeScope && !workspace.canvasId) {
       setWorkspace({ canvasId: activeCanvas.id, scope: activeScope })
@@ -100,7 +110,7 @@ function PlaybooksWorkspaceInner({
   )
   const searching = searchQuery.trim().length > 0
 
-  // Retain the active canvas's main conversation session when available.
+  // Retain the open script's canvas main conversation session when available.
   useEffect(() => {
     let disposed = false
     const releaseCurrent = () => {
@@ -109,7 +119,7 @@ function PlaybooksWorkspaceInner({
       setBoundSession(null)
     }
 
-    if (!activeCanvas || !actions.retainSession) {
+    if (!sessionCanvas || !actions.retainSession) {
       releaseCurrent()
       setSessionRestoring(false)
       setSessionError(false)
@@ -118,10 +128,10 @@ function PlaybooksWorkspaceInner({
 
     const bindSession = async () => {
       setSessionError(false)
-      let targetSessionId = activeCanvas.sessionId
+      let targetSessionId = sessionCanvas.sessionId
       if (!targetSessionId && actions.ensureMainSession) {
         setSessionRestoring(true)
-        const ensured = await actions.ensureMainSession(activeCanvas.id)
+        const ensured = await actions.ensureMainSession(sessionCanvas.id)
         if (disposed) return
         targetSessionId = ensured.sessionId
       }
@@ -145,7 +155,7 @@ function PlaybooksWorkspaceInner({
           return
         }
         if (retainRef.current === reference) {
-          setBoundSession({ canvasId: activeCanvas.id, reference })
+          setBoundSession({ canvasId: sessionCanvas.id, reference })
           if (previous && previous !== reference) previous.release()
         }
       } catch {
@@ -172,7 +182,7 @@ function PlaybooksWorkspaceInner({
       retainRef.current?.release()
       retainRef.current = null
     }
-  }, [actions, activeCanvas?.id, activeCanvas?.sessionId])
+  }, [actions, sessionCanvas?.id, sessionCanvas?.sessionId])
 
   // Subscribe to cross-panel navigation requests.
   useEffect(() => {
@@ -208,10 +218,13 @@ function PlaybooksWorkspaceInner({
   }, [actions, queryClient])
 
   const openCreateModal = useCallback((initialTitle = '', initialMethod?: MethodSummary) => {
-    setCreateInitialTitle(initialTitle)
-    setCreateInitialMethod(initialMethod)
+    changeDraft(current => ({
+      ...current,
+      title: current.title || initialTitle,
+      method: initialMethod ?? current.method,
+    }))
     setCreateOpen(true)
-  }, [])
+  }, [changeDraft])
 
   const openScriptSummary = useCallback((script: ScriptSummary) => {
     if (!activeCanvas) return
@@ -222,12 +235,23 @@ function PlaybooksWorkspaceInner({
 
   const handleScriptCreated = useCallback((created: ScriptView) => {
     setCreateOpen(false)
-    setCreateInitialTitle('')
-    setCreateInitialMethod(undefined)
+    changeDraft(() => emptyScriptDraft())
     if (activeCanvas) setWorkspace({ canvasId: activeCanvas.id, scope: created.scope })
     setOpenedScript({ id: created.id, title: created.title, snapshot: created })
     setView('script')
-  }, [activeCanvas])
+  }, [activeCanvas, changeDraft])
+
+  const closeCanvasMenu = useCallback(() => { setCanvasMenuOpen(false) }, [])
+
+  const selectCanvas = useCallback((id: string) => {
+    setCanvasMenuOpen(false)
+    const next = canvasesQuery.data?.find(canvas => canvas.id === id)
+    if (!next) return
+    setWorkspace({ canvasId: next.id })
+    setOpenedScript(undefined)
+    setFocusedMethodId(undefined)
+    setView('scripts')
+  }, [canvasesQuery.data])
 
   const handleBackToList = useCallback(() => {
     setView('scripts')
@@ -267,68 +291,65 @@ function PlaybooksWorkspaceInner({
   return (
     <main
       className={styles.shell}
-      data-conversation-collapsed={conversationCollapsed ? 'true' : 'false'}
+      data-conversation={view === 'script' ? 'true' : 'false'}
       data-testid="playbooks-workspace"
     >
       <div className={styles.mainColumn}>
         <header className={styles.header}>
-          <div className={styles.titleBlock}>
-            <div className={styles.titleRow}>
-              <h1 className={styles.title}>{t('workbenchTitle')}</h1>
-              {activeScope ? (
-                <div aria-label={t('workbenchTitle')} className={styles.segmented} role="group">
+          <div className={styles.titleRow}>
+            <h1 className={styles.title}>{t('workbenchTitle')}</h1>
+            {canvases.length > (activeScope ? 1 : 0) && (view !== 'script' || !activeScope) ? (
+              <Menu
+                anchor={(
                   <button
-                    aria-pressed={view === 'scripts' || view === 'script'}
-                    className={view === 'scripts' || view === 'script' ? `${styles.segmentButton} ${styles.segmentButtonActive}` : styles.segmentButton}
-                    data-testid="playbooks-tab-scripts"
-                    onClick={() => { setView('scripts') }}
+                    aria-expanded={canvasMenuOpen}
+                    aria-haspopup="menu"
+                    className={styles.canvasMenuButton}
+                    data-testid="playbooks-canvas-menu"
+                    onClick={() => { setCanvasMenuOpen(open => !open) }}
+                    title={t('canvasMenu')}
                     type="button"
                   >
-                    {t('tabScripts')}
+                    <span className={styles.canvasMenuText}>{t('canvasMenu')}{activeCanvas ? ` · ${activeCanvas.title}` : ''}</span>
+                    <IconChevronDownOutlineRegular aria-hidden="true" size={14} />
                   </button>
-                  <button
-                    aria-pressed={view === 'methods'}
-                    className={view === 'methods' ? `${styles.segmentButton} ${styles.segmentButtonActive}` : styles.segmentButton}
-                    data-testid="playbooks-tab-methods"
-                    onClick={() => { setView('methods') }}
-                    type="button"
-                  >
-                    {t('tabMethods')}
-                  </button>
-                </div>
-              ) : null}
-            </div>
-            <p className={styles.subtitle}>{t('workbenchSubtitle')}</p>
+                )}
+                autoFocus
+                items={canvases.map(canvas => ({ id: canvas.id, label: canvas.title }))}
+                maxVisibleRows={8}
+                onClose={closeCanvasMenu}
+                onSelect={selectCanvas}
+                open={canvasMenuOpen}
+                portal
+                {...(activeCanvas && { selectedId: activeCanvas.id })}
+              />
+            ) : null}
+            {activeScope ? (
+              <div aria-label={t('workbenchTitle')} className={styles.segmented} role="group">
+                <button
+                  aria-pressed={view !== 'methods'}
+                  className={view !== 'methods' ? `${styles.segmentButton} ${styles.segmentButtonActive}` : styles.segmentButton}
+                  data-testid="playbooks-tab-scripts"
+                  onClick={() => { setView('scripts') }}
+                  type="button"
+                >
+                  {t('tabScripts')}
+                </button>
+                <button
+                  aria-pressed={view === 'methods'}
+                  className={view === 'methods' ? `${styles.segmentButton} ${styles.segmentButtonActive}` : styles.segmentButton}
+                  data-testid="playbooks-tab-methods"
+                  onClick={() => { setView('methods') }}
+                  type="button"
+                >
+                  {t('tabMethods')}
+                </button>
+              </div>
+            ) : null}
           </div>
 
-          <div className={styles.headerActions}>
-            {canvases.length > 0 ? (
-              <label className={styles.scopeLabel}>
-                <span>{t('scopeLabel')}</span>
-                <select
-                  aria-label={t('scopeLabel')}
-                  className={styles.scopeSelect}
-                  data-testid="playbooks-scope-select"
-                  onChange={event => {
-                    const next = canvases.find(canvas => canvas.id === event.target.value)
-                    if (next) {
-                      setWorkspace({ canvasId: next.id })
-                      setOpenedScript(undefined)
-                      setFocusedMethodId(undefined)
-                      setView('scripts')
-                    }
-                  }}
-                  value={activeCanvas?.id ?? ''}
-                >
-                  {!activeCanvas && <option disabled value="">{t('noScopeTitle')}</option>}
-                  {canvases.map(canvas => (
-                    <option key={canvas.id} value={canvas.id}>{canvas.title}</option>
-                  ))}
-                </select>
-              </label>
-            ) : null}
-
-            {activeScope && view !== 'script' ? (
+          {activeScope && view !== 'script' ? (
+            <div className={styles.headerActions}>
               <input
                 aria-label={view === 'methods' ? t('searchMethodsLabel') : t('searchScriptsLabel')}
                 className={styles.searchInput}
@@ -338,38 +359,18 @@ function PlaybooksWorkspaceInner({
                 type="search"
                 value={searchQuery}
               />
-            ) : null}
-
-            <button
-              className={styles.secondaryButton}
-              data-testid="playbooks-back-to-canvas"
-              onClick={() => { actions.openCanvas(activeCanvas?.id) }}
-              type="button"
-            >
-              {t('backToCanvas')}
-            </button>
-
-            <button
-              aria-expanded={!conversationCollapsed}
-              className={styles.secondaryButton}
-              data-testid="playbooks-toggle-conversation"
-              onClick={() => { setConversationCollapsed(prev => !prev) }}
-              type="button"
-            >
-              {conversationCollapsed ? t('conversationExpand') : t('conversationCollapse')}
-            </button>
-
-            {activeScope ? (
-              <button
-                className={styles.primaryButton}
-                data-testid="playbooks-new-script-button"
-                onClick={() => { openCreateModal(view === 'scripts' ? searchQuery.trim() : '') }}
-                type="button"
-              >
-                + {t('newScript')}
-              </button>
-            ) : null}
-          </div>
+              {view === 'scripts' ? (
+                <button
+                  className={styles.primaryButton}
+                  data-testid="playbooks-new-script-button"
+                  onClick={() => { openCreateModal(searchQuery.trim()) }}
+                  type="button"
+                >
+                  + {t('newScript')}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
         </header>
 
         <div className={styles.body}>
@@ -435,36 +436,8 @@ function PlaybooksWorkspaceInner({
               </button>
             </div>
           ) : (
-            <section className={styles.scriptsSection} data-testid="playbooks-scripts-section">
-              <div className={styles.sectionHeader}>
-                <h2 className={styles.sectionTitle}>
-                  {searching ? t('searchResultsTitle') : t('scriptsSectionTitle')}
-                </h2>
-                <span className={styles.countChip}>{visibleScripts.length}</span>
-              </div>
-
-              {allScripts.length === 0 ? (
-                <div className={styles.emptyGuideBox} data-testid="playbooks-scripts-empty">
-                  <p className={styles.stateTitle}>{t('scriptsEmptyTitle')}</p>
-                  <p className={styles.stateDesc}>{t('scriptsEmptyDescription')}</p>
-                  <div className={styles.emptyActions}>
-                    <button
-                      className={styles.primaryButton}
-                      onClick={() => { openCreateModal() }}
-                      type="button"
-                    >
-                      + {t('newScript')}
-                    </button>
-                    <button
-                      className={styles.secondaryButton}
-                      onClick={() => { setView('methods') }}
-                      type="button"
-                    >
-                      {t('tabMethods')}
-                    </button>
-                  </div>
-                </div>
-              ) : searching && visibleScripts.length === 0 ? (
+            <section aria-label={t('workbenchTitle')} className={styles.scriptsSection} data-testid="playbooks-scripts-section">
+              {searching && visibleScripts.length === 0 ? (
                 <div className={styles.stateBox} data-testid="playbooks-search-empty">
                   <p className={styles.stateTitle}>{t('searchEmptyTitle')}</p>
                   <p className={styles.stateDesc}>
@@ -490,34 +463,7 @@ function PlaybooksWorkspaceInner({
               ) : (
                 <div className={styles.scriptGrid} data-testid="playbooks-script-grid">
                   {visibleScripts.map(script => (
-                    <article key={script.id} className={styles.scriptCard}>
-                      <button
-                        aria-label={formatMessage(t('openScriptLabel'), { title: script.title })}
-                        className={styles.scriptCardButton}
-                        data-testid={`playbook-script-card-${script.id}`}
-                        onClick={() => { openScriptSummary(script) }}
-                        type="button"
-                      >
-                        <PlaybookBookCover
-                          completedStages={computeBookCompletedStages(script.progress)}
-                          t={t}
-                        />
-                        <div className={styles.scriptCardBody}>
-                          <h3 className={styles.scriptCardTitle}>{script.title}</h3>
-                          <div className={styles.scriptCardMeta}>
-                            <span>
-                              {formatMessage(t('scriptProgress'), {
-                                completed: script.progress.completed,
-                                total: script.progress.total,
-                              })}
-                            </span>
-                            <span>
-                              {formatMessage(t('scriptRevision'), { revision: script.revision })}
-                            </span>
-                          </div>
-                        </div>
-                      </button>
-                    </article>
+                    <ScriptCard actions={actions} key={script.id} onOpen={openScriptSummary} script={script} t={t} />
                   ))}
 
                   <button
@@ -556,7 +502,7 @@ function PlaybooksWorkspaceInner({
         </div>
       </div>
 
-      {!conversationCollapsed ? (
+      {view === 'script' ? (
         <aside
           aria-label={t('conversationHeading')}
           className={styles.conversationPane}
@@ -589,9 +535,10 @@ function PlaybooksWorkspaceInner({
       {createOpen && activeScope ? (
         <CreateScriptModal
           actions={actions}
-          initialMethod={createInitialMethod}
-          initialTitle={createInitialTitle}
+          draft={draft}
+          key={scopeKey}
           onClose={handleCloseCreate}
+          onDraftChange={changeDraft}
           onCreated={handleScriptCreated}
           scope={activeScope}
           t={t}

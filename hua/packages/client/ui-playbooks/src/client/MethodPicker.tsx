@@ -2,7 +2,8 @@
 import { useEffect, useId, useMemo, useState } from 'react'
 import type { DocumentScope } from '@hua/documents/types'
 import type { MethodId, MethodSummary } from '@hua/playbooks/types'
-import { buildMethodPickerItems } from './domain.ts'
+import { useField } from '@hua/ui-kit/client'
+import { buildMethodPickerItems, filterMethods } from './domain.ts'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import { useMethodsPagesQuery, type PlaybooksActions } from './queries.ts'
 import styles from './playbooks.module.css'
@@ -16,6 +17,8 @@ export interface MethodPickerProps {
   readonly disabled?: boolean
   readonly id?: string
   readonly loadWhileClosed?: boolean
+  /** 尚未发布的内置方法，列在已发布方法之后。 */
+  readonly builtin?: MethodSummary | undefined
   readonly onSelect: (method: MethodSummary) => void
   readonly t: TranslateFn
 }
@@ -34,10 +37,12 @@ export function MethodPicker({
   disabled = false,
   id,
   loadWhileClosed = false,
+  builtin,
   onSelect,
   t,
 }: MethodPickerProps) {
   const listId = useId()
+  const field = useField()
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
@@ -56,10 +61,11 @@ export function MethodPicker({
     () => methodsQuery.data?.pages.flatMap(page => page.items) ?? [],
     [methodsQuery.data],
   )
-  const items = useMemo(
-    () => buildMethodPickerItems(pageItems, selectedOption, debouncedSearch),
-    [debouncedSearch, pageItems, selectedOption],
-  )
+  const items = useMemo(() => {
+    const published = buildMethodPickerItems(pageItems, selectedOption, debouncedSearch)
+    if (!builtin || published.some(item => item.name === builtin.name || item.id === builtin.id)) return published
+    return [...published, ...filterMethods([builtin], debouncedSearch)]
+  }, [builtin, debouncedSearch, pageItems, selectedOption])
 
   const selectedMethod = useMemo(() => {
     if (!selectedId) return undefined
@@ -80,6 +86,8 @@ export function MethodPicker({
       className={styles.pickerRoot}
       onKeyDown={event => {
         if (event.key === 'Escape' && open) {
+          // 弹窗监听 document 上未取消的 Esc，这里只收起列表。
+          event.preventDefault()
           event.stopPropagation()
           close()
         }
@@ -88,11 +96,13 @@ export function MethodPicker({
       <button
         aria-controls={listId}
         aria-expanded={open}
+        aria-describedby={field?.describedBy}
         aria-haspopup="listbox"
+        aria-invalid={field?.invalid || undefined}
         className={styles.pickerTrigger}
         data-testid="playbook-method-picker-trigger"
         disabled={disabled}
-        id={id}
+        id={id ?? field?.controlId}
         onClick={() => {
           if (open) close()
           else setOpen(true)

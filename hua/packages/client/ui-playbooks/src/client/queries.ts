@@ -27,6 +27,7 @@ import type {
   ScriptView,
   Step,
 } from '@hua/playbooks/types'
+import { sourceExcerpt } from './domain.ts'
 import type { EpisodeStageTarget } from './EpisodeStage.tsx'
 
 /** Minimal canvas metadata needed for workspace scope selection and conversation retention. */
@@ -69,6 +70,11 @@ export interface PlaybooksActions {
   readMethod(id: MethodId): Promise<MethodSnapshot>
   publishMethod(scope: DocumentScope, definition: MethodDefinition): Promise<MethodSnapshot>
   listSourceDocuments(scope: DocumentScope): Promise<readonly DocumentView[]>
+  /** 把粘贴的故事保存为文本文档。 */
+  createSource(scope: DocumentScope, title: string, content: string): Promise<DocumentView>
+  saveSource(id: DocumentId, content: string, expectedVersion: number): Promise<BasisRef>
+  /** 画布面板最近显示过的画布，本次运行还没打开过时为 `undefined`。 */
+  currentCanvas?(): CanvasId | undefined
   readChainOutcome(session: SessionId, id: ChainRunId): Promise<RemoteChainOutcome | null>
   readDraft(id: DocumentId, version?: number): Promise<DocumentContent>
   draftStaleness(id: DocumentId): Promise<BasisStaleness>
@@ -110,6 +116,7 @@ export const playbooksKeys = {
   script: (id: ScriptId | undefined, focusKey?: string) => ['hua', 'playbooks', 'script', id ?? 'none', focusKey ?? 'default'] as const,
   methods: (scope: DocumentScope | undefined) => ['hua', 'playbooks', 'methods', scope?.kind ?? 'none', scope?.id ?? 'none'] as const,
   method: (id: MethodId | undefined) => ['hua', 'playbooks', 'method', id ?? 'none'] as const,
+  card: (id: ScriptId, revision: number) => ['hua', 'playbooks', 'card', id, revision] as const,
   sources: (scope: DocumentScope | undefined) => ['hua', 'playbooks', 'sources', scope?.kind ?? 'none', scope?.id ?? 'none'] as const,
 }
 
@@ -244,6 +251,26 @@ export function useScriptViewQuery(
     queryFn: () => {
       if (!scriptId) throw new Error('HUA_PLY_NOT_FOUND')
       return actions.readScript(scriptId, focus)
+    },
+  })
+}
+
+/**
+ * 列表卡片需要的集数和简介。作品摘要不含这两项，逐张读取作品和原文首版。
+ * @param actions - Playbooks client actions.
+ * @param script - 列表中的作品摘要。
+ * @returns 原文读取失败时仍给出集数，简介为空。
+ */
+export function useScriptCardQuery(actions: PlaybooksActions, script: ScriptSummary) {
+  return useQuery({
+    queryKey: playbooksKeys.card(script.id, script.revision),
+    queryFn: async () => {
+      const view = await actions.readScript(script.id)
+      const source = await actions.readDraft(view.source.documentId, view.source.version).then(
+        draft => draft.content,
+        () => '',
+      )
+      return { episodes: view.episodes.length, excerpt: sourceExcerpt(source) }
     },
   })
 }

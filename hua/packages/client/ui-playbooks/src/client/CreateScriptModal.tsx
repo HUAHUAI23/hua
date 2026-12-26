@@ -1,353 +1,283 @@
-/** Script creation wizard modal binding title, method snapshot, DOC source version, and contiguous episodes. */
-import { useCallback, useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react'
+/**
+ * 新建剧本弹窗：标题、故事或原文、写作方法、集数。
+ * 字段顺序和「粘贴即可开始」的流程参考 mina `ScriptListPage` 的新建弹窗。
+ */
+import { useCallback, useRef, useState, type ChangeEvent } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { BasisRef, DocumentId, DocumentScope } from '@hua/documents/types'
-import type { EpisodeSpec, MethodSummary, ScriptView } from '@hua/playbooks/types'
+import type { MethodSummary, ScriptView } from '@hua/playbooks/types'
+import { Button, Field, FormDialog, Notice, RadioCards, Select, TextArea, TextInput } from '@hua/ui-kit/client'
+import { BUILTIN_BATCH_SIZE, BUILTIN_METHOD_ID, builtinMethod } from './builtinMethod.ts'
 import {
   buildInitialEpisodes,
+  detectEpisodeCount,
   isSourceDocumentEligible,
   mapPlaybookErrorKey,
   MAX_SCRIPT_TITLE_LENGTH,
   MAX_WIZARD_EPISODES,
-  removeEpisodeAt,
-  resizeEpisodeList,
+  parseEpisodeInput,
   validateCreateScriptForm,
 } from './domain.ts'
 import { formatMessage, type PlaybooksLocaleKey, type TranslateFn } from './locales.ts'
 import { MethodPicker } from './MethodPicker.tsx'
 import {
+  playbooksKeys,
   useCreateScriptMutation,
+  useMethodSnapshotQuery,
+  useMethodsPagesQuery,
   useSourceDocumentsQuery,
   type PlaybooksActions,
 } from './queries.ts'
 import styles from './playbooks.module.css'
 
+/** 弹窗中已填的内容。由工作台保存，关闭或创建失败后仍在。 */
+export interface ScriptDraft {
+  readonly title: string
+  readonly sourceMode: 'paste' | 'document'
+  readonly text: string
+  readonly documentId?: DocumentId | undefined
+  /** 用户选过的方法。缺省时使用最近发布的方法，没有则用内置方法。 */
+  readonly method?: MethodSummary | undefined
+  /** 用户改过的集数。缺省时由原文或方法决定。 */
+  readonly episodes?: string | undefined
+  /** 本次草稿已经存过原文的文档。重试沿用它，避免留下多余文档。 */
+  readonly savedSourceId?: DocumentId | undefined
+}
+
+/**
+ * @param title - 预填标题。
+ * @param method - 从方法库带入的方法。
+ * @returns 空白草稿。
+ */
+export function emptyScriptDraft(title = '', method?: MethodSummary): ScriptDraft {
+  return { title, sourceMode: 'paste', text: '', method }
+}
+
 /** Props for `CreateScriptModal`. */
 export interface CreateScriptModalProps {
   readonly actions: PlaybooksActions
   readonly scope: DocumentScope
-  readonly initialTitle?: string
-  readonly initialMethod?: MethodSummary | undefined
+  readonly draft: ScriptDraft
+  readonly onDraftChange: (update: (draft: ScriptDraft) => ScriptDraft) => void
   readonly onClose: () => void
   readonly onCreated: (created: ScriptView) => void
   readonly t: TranslateFn
 }
 
+type FieldName = 'title' | 'source' | 'method' | 'episodes'
+
 /**
- * Wizard dialog for creating a new playbook script with duplicate-submission protection.
- * @param props - Modal state and callbacks.
- * @returns Dialog element.
+ * @param props - Draft, scope and callbacks.
+ * @returns Dialog that saves a pasted story as a document and creates the script.
  */
-export function CreateScriptModal({
-  actions,
-  scope,
-  initialTitle = '',
-  initialMethod,
-  onClose,
-  onCreated,
-  t,
-}: CreateScriptModalProps) {
-  const defaultEpisodeTitle = useCallback(
-    (episode: number) => formatMessage(t('episodeDefaultTitle'), { episode }),
-    [t],
-  )
-
-  const [title, setTitle] = useState(initialTitle)
-  const [selectedMethod, setSelectedMethod] = useState<MethodSummary | undefined>(initialMethod)
-  const [selectedSourceId, setSelectedSourceId] = useState<DocumentId | ''>('')
-  const [episodes, setEpisodes] = useState<readonly EpisodeSpec[]>(() => buildInitialEpisodes(1, defaultEpisodeTitle))
-  const [validationErrorKey, setValidationErrorKey] = useState<PlaybooksLocaleKey | undefined>()
-  const [submitErrorKey, setSubmitErrorKey] = useState<PlaybooksLocaleKey | undefined>()
+export function CreateScriptModal({ actions, scope, draft, onDraftChange, onClose, onCreated, t }: CreateScriptModalProps) {
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<FieldName, PlaybooksLocaleKey>>>({})
+  const [submitErrorKey, setSubmitErrorKey] = useState<PlaybooksLocaleKey>()
+  const [busy, setBusy] = useState(false)
   const submittingRef = useRef(false)
-
-  const sourcesQuery = useSourceDocumentsQuery(actions, scope, true)
+  const queryClient = useQueryClient()
   const createMutation = useCreateScriptMutation(actions)
 
-  const eligibleSources = useMemo(
-    () => (sourcesQuery.data ?? []).filter(isSourceDocumentEligible),
-    [sourcesQuery.data],
-  )
+  const change = useCallback((patch: Partial<ScriptDraft>) => {
+    setFieldErrors({})
+    setSubmitErrorKey(undefined)
+    onDraftChange(current => ({ ...current, ...patch }))
+  }, [onDraftChange])
 
-  useEffect(() => {
-    if (selectedSourceId && eligibleSources.some(doc => doc.id === selectedSourceId)) return
-    const first = eligibleSources[0]
-    if (first) setSelectedSourceId(first.id)
-    else setSelectedSourceId('')
-  }, [eligibleSources, selectedSourceId])
+  const sourcesQuery = useSourceDocumentsQuery(actions, scope, true)
+  const documents = (sourcesQuery.data ?? []).filter(isSourceDocumentEligible)
+  const sourceMode = documents.length ? draft.sourceMode : 'paste'
+  const selectedDocument = documents.find(doc => doc.id === draft.documentId) ?? documents[0]
+  const contentQuery = useQuery({
+    queryKey: [...playbooksKeys.sources(scope), selectedDocument?.id, selectedDocument?.currentVersion],
+    enabled: sourceMode === 'document' && selectedDocument !== undefined,
+    queryFn: async () => selectedDocument
+      ? (await actions.readDraft(selectedDocument.id, selectedDocument.currentVersion)).content
+      : '',
+  })
 
-  const selectedSourceRef = useMemo<BasisRef | undefined>(() => {
-    const match = eligibleSources.find(doc => doc.id === selectedSourceId)
-    if (!match) return undefined
-    return { documentId: match.id, version: match.currentVersion }
-  }, [eligibleSources, selectedSourceId])
+  const methodsQuery = useMethodsPagesQuery(actions, scope, true)
+  const published = methodsQuery.data?.pages.flatMap(page => page.items) ?? []
+  const builtin: MethodSummary = { id: BUILTIN_METHOD_ID, scope, name: t('builtinName'), stageCount: 4, updatedAt: 0 }
+  const method = draft.method ?? published[0] ?? (methodsQuery.data ? builtin : undefined)
+  const snapshotQuery = useMethodSnapshotQuery(actions, method?.id === BUILTIN_METHOD_ID ? undefined : method?.id)
+  const batchSize = method?.id === BUILTIN_METHOD_ID
+    ? BUILTIN_BATCH_SIZE
+    : snapshotQuery.data?.stages.find(stage => stage.episodic)?.episodic?.batchSize
+  const story = sourceMode === 'paste' ? draft.text : contentQuery.data ?? ''
+  const episodes = draft.episodes ?? String(detectEpisodeCount(story) ?? batchSize ?? 1)
+  const loading = sourcesQuery.isLoading || methodsQuery.isLoading || snapshotQuery.isLoading || contentQuery.isLoading
 
-  const isBusy = createMutation.isPending
-
-  const handleEpisodeCountChange = (raw: string) => {
-    const parsed = Number.parseInt(raw, 10)
-    if (Number.isNaN(parsed)) return
-    setEpisodes(current => resizeEpisodeList(current, parsed, defaultEpisodeTitle))
-    setValidationErrorKey(undefined)
+  /** 粘贴的内容存为文本文档。重试时沿用上次的文档，内容改过则追加版本。 */
+  const saveStory = async (title: string): Promise<BasisRef> => {
+    if (draft.savedSourceId) {
+      const saved = await actions.readDraft(draft.savedSourceId)
+      return saved.content === draft.text
+        ? { documentId: draft.savedSourceId, version: saved.version }
+        : actions.saveSource(draft.savedSourceId, draft.text, saved.version)
+    }
+    const created = await actions.createSource(scope, title, draft.text)
+    onDraftChange(current => ({ ...current, savedSourceId: created.id }))
+    return { documentId: created.id, version: created.currentVersion }
   }
 
-  const handleEpisodeTitleChange = (index: number, nextTitle: string) => {
-    setEpisodes(current => current.map((item, idx) => (idx === index ? { ...item, title: nextTitle } : item)))
-    setValidationErrorKey(undefined)
-  }
-
-  const handleAddEpisode = () => {
-    setEpisodes(current => resizeEpisodeList(current, current.length + 1, defaultEpisodeTitle))
-    setValidationErrorKey(undefined)
-  }
-
-  const handleRemoveEpisode = (index: number) => {
-    setEpisodes(current => removeEpisodeAt(current, index))
-    setValidationErrorKey(undefined)
-  }
-
-  const handleSelectMethod = useCallback((method: MethodSummary) => {
-    setSelectedMethod(method)
-    setValidationErrorKey(undefined)
-  }, [])
-
-  const handleSubmit = async (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    if (submittingRef.current || createMutation.isPending) return
-
+  const create = async (title: string, chosen: MethodSummary, count: number) => {
+    let methodId = chosen.id
+    if (methodId === BUILTIN_METHOD_ID) {
+      const summary = await actions.publishMethod(scope, builtinMethod(t))
+      methodId = summary.id
+      const { id, name, stageCount, updatedAt } = summary
+      onDraftChange(current => ({ ...current, method: { id, scope: summary.scope, name, stageCount, updatedAt } }))
+      void queryClient.invalidateQueries({ queryKey: playbooksKeys.methods(scope) })
+    }
+    const source = sourceMode === 'paste'
+      ? await saveStory(title)
+      : selectedDocument && { documentId: selectedDocument.id, version: selectedDocument.currentVersion }
+    void queryClient.invalidateQueries({ queryKey: playbooksKeys.sources(scope) })
     const validated = validateCreateScriptForm({
       title,
-      methodId: selectedMethod?.id,
-      source: selectedSourceRef,
-      episodes,
+      methodId,
+      source,
+      episodes: buildInitialEpisodes(count, episode => formatMessage(t('episodeDefaultTitle'), { episode })),
     })
     if (!validated.ok) {
-      setValidationErrorKey(validated.errorKey)
+      setSubmitErrorKey(validated.errorKey)
       return
     }
-
-    submittingRef.current = true
-    setValidationErrorKey(undefined)
-    setSubmitErrorKey(undefined)
-    try {
-      const created = await createMutation.mutateAsync({
-        scope,
-        input: {
-          title: validated.title,
-          methodId: validated.methodId,
-          source: validated.source,
-          episodes: validated.episodes,
-        },
-      })
-      onCreated(created)
-    } catch (error) {
-      setSubmitErrorKey(mapPlaybookErrorKey(error))
-    } finally {
-      submittingRef.current = false
-    }
+    const { ok: _ok, ...input } = validated
+    onCreated(await createMutation.mutateAsync({ scope, input }))
   }
 
-  const activeErrorKey = validationErrorKey ?? submitErrorKey
+  const submit = () => {
+    // 加载中默认值还没确定，回车提交也要等待。
+    if (submittingRef.current || loading) return
+    const title = draft.title.trim()
+    const count = parseEpisodeInput(episodes)
+    const errors: Partial<Record<FieldName, PlaybooksLocaleKey>> = {
+      ...(!title && { title: 'validationTitleRequired' }),
+      ...(sourceMode === 'paste' && !draft.text.trim() && { source: 'validationStoryRequired' }),
+      ...(!method && { method: 'validationMethodRequired' }),
+      ...(count === undefined && { episodes: 'validationEpisodesRange' }),
+    }
+    setFieldErrors(errors)
+    setSubmitErrorKey(undefined)
+    if (Object.keys(errors).length || !method || count === undefined) return
+    submittingRef.current = true
+    setBusy(true)
+    void create(title, method, count)
+      .catch((error: unknown) => { setSubmitErrorKey(mapPlaybookErrorKey(error)) })
+      .finally(() => {
+        submittingRef.current = false
+        setBusy(false)
+      })
+  }
+
+  // 提交用到本次渲染的全部默认值，经 ref 提供稳定的回调。
+  const latestSubmit = useRef(submit)
+  latestSubmit.current = submit
+  const handleSubmit = useCallback(() => { latestSubmit.current() }, [])
+  const { refetch } = sourcesQuery
+  const retrySources = useCallback(() => { void refetch() }, [refetch])
+  const changeTitle = useCallback((event: ChangeEvent<HTMLInputElement>) => { change({ title: event.target.value }) }, [change])
+  const changeText = useCallback((event: ChangeEvent<HTMLTextAreaElement>) => { change({ text: event.target.value }) }, [change])
+  const changeMode = useCallback((mode: ScriptDraft['sourceMode']) => { change({ sourceMode: mode }) }, [change])
+  const changeDocument = useCallback((documentId: DocumentId) => { change({ documentId }) }, [change])
+  const changeMethod = useCallback((chosen: MethodSummary) => { change({ method: chosen }) }, [change])
+  const changeEpisodes = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => { change({ episodes: event.target.value }) },
+    [change],
+  )
+
+  const errorText = (name: FieldName) => {
+    const key = fieldErrors[name]
+    return key && t(key)
+  }
 
   return (
-    <div
-      className={styles.modalBackdrop}
-      data-testid="create-script-modal"
-      onKeyDown={event => {
-        if (event.key === 'Escape' && !isBusy) onClose()
-      }}
+    <FormDialog
+      busy={busy}
+      error={submitErrorKey && t(submitErrorKey)}
+      onClose={onClose}
+      onSubmit={handleSubmit}
+      submitDisabled={loading}
+      submitLabel={t('createSubmit')}
+      t={t}
+      testId="create-script-modal"
+      title={t('createModalTitle')}
     >
-      <div
-        aria-labelledby="create-script-modal-title"
-        aria-modal="true"
-        className={styles.modalPanel}
-        role="dialog"
-      >
-        <header className={styles.modalHeader}>
-          <div>
-            <h2 className={styles.modalTitle} id="create-script-modal-title">{t('createModalTitle')}</h2>
-            <p className={styles.modalSubtitle}>{t('createModalSubtitle')}</p>
-          </div>
-        </header>
+      <Field error={errorText('title')} label={t('fieldTitle')}>
+        <TextInput
+          data-modal-autofocus=""
+          data-testid="create-script-title"
+          maxLength={MAX_SCRIPT_TITLE_LENGTH}
+          onChange={changeTitle}
+          placeholder={t('fieldTitlePlaceholder')}
+          value={draft.title}
+        />
+      </Field>
 
-        <form
-          className={styles.modalForm}
-          id="create-script-wizard-form"
-          onSubmit={event => { void handleSubmit(event) }}
+      {documents.length > 0 ? (
+        <RadioCards
+          aria-label={t('sourceModeLabel')}
+          layout="row"
+          onChange={changeMode}
+          options={[{ value: 'paste', label: t('sourcePaste') }, { value: 'document', label: t('sourceExisting') }]}
+          value={sourceMode}
+        />
+      ) : null}
+      {sourcesQuery.isError ? (
+        <Notice action={<Button onClick={retrySources}>{t('retry')}</Button>} tone="error">{t('sourceError')}</Notice>
+      ) : null}
+      {sourceMode === 'paste' ? (
+        <Field
+          error={errorText('source')}
+          hint={draft.text ? formatMessage(t('storyCount'), { count: draft.text.length }) : undefined}
+          label={t('fieldSource')}
         >
-          <div className={styles.fieldGroup}>
-            <label className={styles.fieldLabel} htmlFor="playbook-create-title">{t('fieldTitle')}</label>
-            <input
-              autoFocus
-              className={styles.textInput}
-              disabled={isBusy}
-              id="playbook-create-title"
-              maxLength={MAX_SCRIPT_TITLE_LENGTH}
-              onChange={event => {
-                setTitle(event.target.value)
-                setValidationErrorKey(undefined)
-              }}
-              placeholder={t('fieldTitlePlaceholder')}
-              type="text"
-              value={title}
-            />
-          </div>
+          <TextArea
+            data-testid="create-script-story"
+            onChange={changeText}
+            placeholder={t('fieldSourcePlaceholder')}
+            rows={6}
+            value={draft.text}
+          />
+        </Field>
+      ) : (
+        <Field label={t('fieldDocument')}>
+          <Select
+            onChange={changeDocument}
+            options={documents.map(doc => ({ value: doc.id, label: doc.title }))}
+            testId="create-script-document"
+            value={selectedDocument?.id ?? ('' as DocumentId)}
+          />
+        </Field>
+      )}
 
-          <div className={styles.fieldGroup}>
-            <label className={styles.fieldLabel} htmlFor="playbook-create-method">{t('fieldMethod')}</label>
-            <MethodPicker
-              actions={actions}
-              disabled={isBusy}
-              id="playbook-create-method"
-              loadWhileClosed
-              onSelect={handleSelectMethod}
-              scope={scope}
-              selectedId={selectedMethod?.id}
-              selectedOption={selectedMethod}
-              t={t}
-            />
-          </div>
+      <Field error={errorText('method')} label={t('fieldMethod')}>
+        <MethodPicker
+          actions={actions}
+          builtin={methodsQuery.data ? builtin : undefined}
+          disabled={busy}
+          loadWhileClosed
+          onSelect={changeMethod}
+          scope={scope}
+          selectedId={method?.id}
+          selectedOption={method?.id === BUILTIN_METHOD_ID ? undefined : method}
+          t={t}
+        />
+      </Field>
 
-          <div className={styles.fieldGroup}>
-            <label className={styles.fieldLabel} htmlFor="playbook-create-source">{t('fieldSource')}</label>
-            {sourcesQuery.isLoading ? (
-              <p className={styles.fieldHint} role="status">{t('sourceLoading')}</p>
-            ) : sourcesQuery.isError ? (
-              <div className={styles.inlineAlert} role="alert">
-                <span>{t('sourceError')}</span>
-                <button
-                  className={styles.inlineButton}
-                  onClick={() => { void sourcesQuery.refetch() }}
-                  type="button"
-                >
-                  {t('retry')}
-                </button>
-              </div>
-            ) : eligibleSources.length === 0 ? (
-              <div className={styles.emptyInlineBox} data-testid="create-script-no-source">
-                <p className={styles.emptyInlineTitle}>{t('sourceEmptyTitle')}</p>
-                <p className={styles.emptyInlineDesc}>{t('sourceEmptyDescription')}</p>
-                {actions.openDocuments ? (
-                  <button
-                    className={styles.secondaryButton}
-                    onClick={() => {
-                      onClose()
-                      actions.openDocuments?.(scope)
-                    }}
-                    type="button"
-                  >
-                    {t('openDocuments')}
-                  </button>
-                ) : null}
-              </div>
-            ) : (
-              <select
-                className={styles.selectInput}
-                disabled={isBusy}
-                id="playbook-create-source"
-                onChange={event => {
-                  setSelectedSourceId(event.target.value as DocumentId)
-                  setValidationErrorKey(undefined)
-                }}
-                value={selectedSourceId}
-              >
-                {eligibleSources.map(doc => {
-                  const kindLabel = doc.kind === 'script' ? t('sourceKindScript') : t('sourceKindText')
-                  return (
-                    <option key={doc.id} value={doc.id}>
-                      {formatMessage(t('sourceOptionFormat'), {
-                        title: doc.title,
-                        kind: kindLabel,
-                        version: doc.currentVersion,
-                      })}
-                    </option>
-                  )
-                })}
-              </select>
-            )}
-          </div>
-
-          <div className={styles.fieldGroup}>
-            <div className={styles.episodeHeaderRow}>
-              <span className={styles.fieldLabel}>{t('fieldEpisodes')}</span>
-              <label className={styles.episodeCountControl}>
-                <span>{t('episodeCountLabel')}</span>
-                <input
-                  aria-label={t('episodeCountLabel')}
-                  className={styles.episodeCountInput}
-                  disabled={isBusy}
-                  max={MAX_WIZARD_EPISODES}
-                  min={1}
-                  onChange={event => { handleEpisodeCountChange(event.target.value) }}
-                  type="number"
-                  value={episodes.length}
-                />
-              </label>
-            </div>
-            <div className={styles.episodeRows} data-testid="create-script-episodes">
-              {episodes.map((ep, index) => (
-                <div key={ep.episode} className={styles.episodeRow}>
-                  <span className={styles.episodeBadge}>
-                    {formatMessage(t('episodeNumberLabel'), { episode: ep.episode })}
-                  </span>
-                  <input
-                    aria-label={formatMessage(t('episodeTitlePlaceholder'), { episode: ep.episode })}
-                    className={styles.textInput}
-                    disabled={isBusy}
-                    maxLength={200}
-                    onChange={event => { handleEpisodeTitleChange(index, event.target.value) }}
-                    placeholder={formatMessage(t('episodeTitlePlaceholder'), { episode: ep.episode })}
-                    type="text"
-                    value={ep.title}
-                  />
-                  <button
-                    aria-label={formatMessage(t('removeEpisode'), { episode: ep.episode })}
-                    className={styles.iconButton}
-                    disabled={isBusy || episodes.length <= 1}
-                    onClick={() => { handleRemoveEpisode(index) }}
-                    type="button"
-                  >
-                    ×
-                  </button>
-                </div>
-              ))}
-            </div>
-            <div>
-              <button
-                className={styles.secondaryButton}
-                disabled={isBusy || episodes.length >= MAX_WIZARD_EPISODES}
-                onClick={handleAddEpisode}
-                type="button"
-              >
-                + {t('addEpisode')}
-              </button>
-            </div>
-          </div>
-
-          {activeErrorKey ? (
-            <p className={styles.errorAlert} data-testid="create-script-error" role="alert">
-              {t(activeErrorKey)}
-            </p>
-          ) : null}
-
-          <footer className={styles.modalFooter}>
-            <button
-              className={styles.secondaryButton}
-              disabled={isBusy}
-              onClick={onClose}
-              type="button"
-            >
-              {t('cancel')}
-            </button>
-            <button
-              className={styles.primaryButton}
-              data-testid="create-script-submit"
-              disabled={isBusy}
-              type="submit"
-            >
-              {isBusy ? t('creating') : t('createSubmit')}
-            </button>
-          </footer>
-        </form>
-      </div>
-    </div>
+      <Field error={errorText('episodes')} label={t('fieldEpisodes')}>
+        <TextInput
+          className={styles.episodeCountInput}
+          data-testid="create-script-episode-count"
+          max={MAX_WIZARD_EPISODES}
+          min={1}
+          onChange={changeEpisodes}
+          type="number"
+          value={episodes}
+        />
+      </Field>
+    </FormDialog>
   )
 }
