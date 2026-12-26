@@ -53,7 +53,8 @@ it.skipIf(process.platform === 'win32')('reuses signed bytes by native input and
   writeFileSync(join(provider, 'package.json'), '{"version":"2.0.0"}')
   expect(readFileSync(stage('arm64'))).toEqual(original)
   expect(builds).toEqual(['arm64'])
-  expect(stage('x64')).toContain('darwin-x64')
+  const intel = stage('x64')
+  expect(intel).toContain('darwin-x64')
   expect(existsSync(first)).toBe(false)
   writeFileSync(join(native, 'Sources/Main.swift'), 'new helper')
   expect(stage('arm64')).not.toBe(first)
@@ -61,7 +62,8 @@ it.skipIf(process.platform === 'win32')('reuses signed bytes by native input and
   stage('arm64')
   expect(builds).toEqual(['arm64', 'x86_64', 'arm64', 'arm64'])
   expect(command).toHaveBeenCalledWith('/usr/bin/codesign', ['--verify', '--strict', expect.any(String)])
-  expect(command).toHaveBeenCalledWith('/usr/bin/lipo', ['-verify_arch', 'x86_64', expect.any(String)])
+  expect(command).toHaveBeenCalledWith('/usr/bin/lipo', [first, '-verify_arch', 'arm64'])
+  expect(command).toHaveBeenCalledWith('/usr/bin/lipo', [intel, '-verify_arch', 'x86_64'])
 })
 
 it.skipIf(process.platform === 'win32')('rejects missing and modified packaged executables and failed signature checks', () => {

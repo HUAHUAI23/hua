@@ -19,7 +19,7 @@ function sourceDigest(native: string): string {
 
 function verify(directory: string, arch: Arch) {
   const { application, bundle } = readCuaApplication(directory)
-  execFileSync('/usr/bin/lipo', ['-verify_arch', arch === 'x64' ? 'x86_64' : arch, join(application, 'Contents/MacOS/hua-cua-native')])
+  execFileSync('/usr/bin/lipo', [join(application, 'Contents/MacOS/hua-cua-native'), '-verify_arch', arch === 'x64' ? 'x86_64' : arch])
   execFileSync('/usr/bin/codesign', ['--verify', '--strict', application])
   return { application, bundle }
 }

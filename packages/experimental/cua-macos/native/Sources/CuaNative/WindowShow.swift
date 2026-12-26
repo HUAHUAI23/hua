@@ -355,7 +355,7 @@ private final class WindowRestoration {
     /// Unhide the app on its own Spaces and return focus if unhiding brought it in front, including after cancellation.
     func unhide(windowIDs: [UInt32], on worker: isolated AXWorker) async throws {
         try checkTarget()
-        try await withCleanup(on: worker) {
+        try await withCleanup(on: worker) { worker in
             try await ApplicationCatalog.unhideForShow(owner)
             let until = min(deadline, ContinuousClock.now + .seconds(animation))
             let spaces = WindowSpaces()
@@ -366,9 +366,9 @@ private final class WindowRestoration {
         }
     }
 
-    private func withCleanup<T>(on worker: isolated AXWorker, _ body: () async throws -> T) async throws -> T {
+    private func withCleanup<T: Sendable>(on worker: isolated AXWorker, _ body: (isolated AXWorker) async throws -> T) async throws -> T {
         do {
-            return try await body()
+            return try await body(worker)
         } catch {
             try await CancellationLatch.forCleanup {
                 await releaseHelperForeground(on: worker)
@@ -382,7 +382,7 @@ private final class WindowRestoration {
              initial: (pid: Int32?, windowID: UInt32?)) async throws -> (id: UInt32, dispatched: Bool) {
         try checkTarget()
         guard NativePlatform.foregroundAppWindow() == initial else { throw unavailable("The foreground changed before restoration.") }
-        return try await withCleanup(on: worker) {
+        return try await withCleanup(on: worker) { worker in
             let dispatched: Bool
             switch selection {
             case .window(let id, let window):

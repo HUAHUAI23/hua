@@ -40,7 +40,11 @@ vi.mock('../../apps/desktop/scripts/notarize-macos.mjs', () => ({
     })
   },
 }))
-vi.mock('execa', () => ({ execa: async (_command: string, args: string[]) => {
+vi.mock('execa', () => ({ execa: async (command: string, args: string[]) => {
+  if (command === '/usr/bin/lipo') {
+    const arch = args[0]?.includes('darwin-x64') ? 'x86_64' : 'arm64'
+    expect(args).toEqual([expect.stringContaining(join('Hua Computer Use.app', 'Contents/MacOS/hua-cua-native')), '-verify_arch', arch])
+  }
   const output = args.indexOf('--output-directory')
   if (output !== -1) await mkdir(args[output + 1]!, { recursive: true })
 } }))

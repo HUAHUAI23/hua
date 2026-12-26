@@ -55,7 +55,7 @@ async function main(): Promise<void> {
   }
   const verify = async (application: string, architecture: 'arm64' | 'x64'): Promise<void> => {
     verifyMacOSRuntimeCode(application, signing)
-    await run('/usr/bin/lipo', ['-verify_arch', architecture === 'x64' ? 'x86_64' : 'arm64', join(application, 'Contents/MacOS/hua-cua-native')])
+    await run('/usr/bin/lipo', [join(application, 'Contents/MacOS/hua-cua-native'), '-verify_arch', architecture === 'x64' ? 'x86_64' : 'arm64'])
     await run('/usr/bin/xcrun', ['stapler', 'validate', application])
     await run('/usr/sbin/spctl', ['--assess', '--type', 'execute', '--verbose=4', application])
   }
