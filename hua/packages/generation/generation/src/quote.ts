@@ -16,6 +16,8 @@ export interface CloudQuoteTerms {
 
 /** Free pricing request derived from the exact parameters that will be submitted. */
 export interface CloudQuoteRequest {
+  /** Resolve only the active account and environment, without a pricing request. */
+  readonly direct?: true
   readonly model: ModelKey
   readonly kind: 'image' | 'video'
   /** Billable quantities computed by the ModelSpec, such as `{ images: 1 }` or `{ durationSeconds: 5 }`. */
@@ -61,6 +63,11 @@ export function quoteTerms(
   readonly amount?: number
   readonly cloud?: Omit<CloudQuoteTerms, 'expiresAt'>
 } {
+  if (estimate.direct) {
+    const { cloud } = estimate
+    return { direct: true, currency: estimate.currency, metrics: {},
+      ...(cloud && { cloud: { accountId: cloud.accountId, environment: cloud.environment, priceVersion: 'unquoted' } }) }
+  }
   if (!estimate.cloud) return estimate
   const { cloud: { accountId, environment, priceVersion }, amount: _amount, ...terms } = estimate
   return { ...terms, cloud: { accountId, environment, priceVersion } }
@@ -83,6 +90,7 @@ export function quoteExpired(estimate: CostEstimate, now = Date.now()): boolean 
  * @returns Whether the fresh quote matches the approved terms and stays within the cloud spending limit.
  */
 export function quoteStillValid(approved: CostEstimate, current: CostEstimate, now = Date.now()): boolean {
+  if (approved.direct) return current.direct === true && isDeepStrictEqual(quoteTerms(approved), quoteTerms(current))
   if (approved.cloud && !(current.amount >= 0 && current.amount <= approved.amount)) return false
   return !quoteExpired(current, now) && isDeepStrictEqual(quoteTerms(approved), quoteTerms(current))
 }
@@ -94,5 +102,6 @@ export function quoteStillValid(approved: CostEstimate, current: CostEstimate, n
  * @returns The latest quote for the approved amount.
  */
 export function taskQuote(approved: CostEstimate, current: CostEstimate): CostEstimate {
+  if (approved.direct) return current
   return current.amount < approved.amount ? { ...current, amount: approved.amount } : current
 }

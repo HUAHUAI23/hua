@@ -172,6 +172,8 @@ export class HuaToolRegistry extends Service {
 
 /** Scoped Host policy for one spend invocation. */
 export interface HuaSpendPolicy {
+  /** Host-only choice captured before preparing this invocation. */
+  withoutQuote?(exec: ToolExecution): boolean
   /**
    * @param exec - Current invocation, including caller and cancellation.
    * @param estimate - Estimated cost of the validated arguments.
@@ -189,6 +191,16 @@ declare module '@deepseek-ai/cordis' {
 
 export const name = 'hua-agent-kit'
 export const inject = ['tools']
+
+const unquoted = new WeakSet<ToolExecution>()
+
+/**
+ * @param exec - Current Host invocation, never model-supplied arguments.
+ * @returns Whether this call can proceed independently of price changes.
+ */
+export function withoutQuote(exec: ToolExecution): boolean {
+  return unquoted.has(exec)
+}
 
 const approved = new WeakMap<ToolExecution, HuaSpendPolicy>()
 
@@ -214,6 +226,7 @@ export function apply(ctx: Context): void {
     if (!policy) return denied
     try {
       exec.signal.throwIfAborted()
+      if (tool.hua.sideEffect === 'spend' && policy.withoutQuote?.(exec)) unquoted.add(exec)
       const prepare = tool.hua.sideEffect === 'model' ? tool.hua.prepare : tool.hua.estimate
       const cost = await prepare(exec.arguments, exec)
       exec.signal.throwIfAborted()

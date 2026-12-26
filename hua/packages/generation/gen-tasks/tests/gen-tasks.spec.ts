@@ -211,6 +211,18 @@ describe('@hua/gen-tasks', () => {
       }
     }
 
+    it('submits a direct task once across restart without consulting expired prices', async () => {
+      const { open, submit, quoteCloud, clock, input } = await cloudFixture()
+      const before = open()
+      const { id } = before.create({ ...input, quote: { ...quote, direct: true } })
+      before.dispose()
+      clock.now += 90_000
+      const recovered = open()
+      await vi.waitFor(() => { expect(recovered.get(id)?.status).toBe('running') })
+      expect(quoteCloud).not.toHaveBeenCalled()
+      expect(submit).toHaveBeenCalledOnce()
+    })
+
     it('persists the approved price terms and submits with them instead of a local estimate', async () => {
       const { open, submit, estimate, input } = await cloudFixture()
       const service = open()

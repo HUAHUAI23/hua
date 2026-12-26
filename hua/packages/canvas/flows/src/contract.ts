@@ -105,7 +105,7 @@ export interface NodeTaskInput {
 }
 
 /** 单个流程成员获批时的预算与可选模型参数快照；省略的模型与参数由 `Flows.run` 按当前画布快照固化。 */
-export type FlowMemberApproval = Pick<GenTask['estimate'], 'amount' | 'currency' | 'spec' | 'cloud'> & {
+export type FlowMemberApproval = Pick<GenTask['estimate'], 'amount' | 'currency' | 'spec' | 'cloud' | 'direct'> & {
   readonly metrics?: GenTask['estimate']['metrics']
   readonly model?: GenTask['draft']['model']
   readonly params?: Readonly<Record<string, unknown>>

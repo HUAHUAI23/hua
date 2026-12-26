@@ -52,3 +52,5 @@ fake.settleNode(run.id, nodeId, { status: 'succeeded', genTaskId: taskId })
 Remote 的 `flows/follow({ canvasId })` 在调用时启动该画布的输入跟踪，并按提交顺序发送订阅后的 `FlowRunView`，无需客户端先查询运行状态。断开或卸载时停止订阅。历史状态通过 Host 的 `ctx.flows.status` 和 `ctx.flows.nodeState` 查询。
 
 真实模式下，单节点和流程组会在提交前检查 Seedance 参考视频槽位。若组内下游需要本地参考视频，拒绝整次运行，避免上游先产生费用。
+
+流程成员的直接生成权限随预留持久化。就绪时仍核对账号、来源与输入，但无需续报价。

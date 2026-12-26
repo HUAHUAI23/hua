@@ -133,6 +133,24 @@ it.each(['allowed-once', 'rejected'] as const)('restores the complete %s audit w
   expect(attachJob).toHaveBeenCalledTimes(Number(approved))
 })
 
+it('direct mode keeps the original account but does not compare changing cloud prices', async () => {
+  const { ctx, agent, invoke, create } = await imageHost()
+  const { quoter, terms } = useCloudQuotes(ctx)
+  ctx.huaPolicy.setDirect(agent.session, true)
+  const request = vi.spyOn(ctx.approval, 'request')
+  const provide = quoter.getMockImplementation()!
+  quoter.mockImplementation(async (input, signal) => {
+    terms.amount += 10
+    terms.validMs = -1
+    terms.priceVersion = String(terms.amount)
+    return provide(input, signal)
+  })
+  expect(await invoke('direct')).toMatchObject({ isError: false })
+  expect(request).not.toHaveBeenCalled()
+  expect(create).toHaveBeenCalledOnce()
+  expect(create.mock.calls[0]?.[0].quote).toMatchObject({ direct: true, cloud: { accountId: 'account-1' } })
+})
+
 it('shows the cloud source, model, submitted specification and price together and audits the quote without the account', async () => {
   const { ctx, agent, invoke, create, nodeId } = await imageHost()
   useCloudQuotes(ctx)

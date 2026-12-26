@@ -304,7 +304,7 @@ export class GenTasksService implements GenTasks {
     if (!idempotencyKey || idempotencyKey.length > 500) throw new GenTaskError('HUA_TASK_INVALID_INPUT')
     const origin = TaskOriginSchema.parse(input.origin)
     const validated = this.dependencies.validate(input.draft)
-    if (input.quote ? input.source !== 'cloud' || !input.quote.cloud
+    if (input.quote ? Boolean(input.quote.cloud) !== (input.source === 'cloud') || (!input.quote.cloud && !input.quote.direct)
       : input.source === 'cloud' && origin.initiator.author === 'agent') throw new GenTaskError('HUA_TASK_APPROVAL_REQUIRED')
     const estimate = input.quote ?? this.dependencies.estimate(validated)
     const digest = origin.initiator.author === 'agent' ? taskApprovalDigest(input.draft, validated, estimate, input.source) : null
@@ -654,9 +654,9 @@ export class GenTasksService implements GenTasks {
     if (route.source === 'cloud' && (!cloud
       || route.cloudAccountId !== cloud.accountId || route.cloudEnvironment !== cloud.environment)) return false
     try {
-      const estimate = cloud ? task.estimate : this.dependencies.estimate(validated)
+      const estimate = cloud || task.estimate.direct ? task.estimate : this.dependencies.estimate(validated)
       if (taskApprovalDigest(task.draft, validated, estimate, route.source) !== digest) return false
-      if (!cloud) return true
+      if (!cloud || estimate.direct) return true
       const current = await this.dependencies.quoteCloud(validated, signal)
       return quoteStillValid(estimate, current, this.#now())
     } catch (_error) {
