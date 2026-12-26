@@ -147,7 +147,7 @@ function Analysis({ target, revision, disconnected, api, binding, models, t }: A
   const [end, setEnd] = useState(durationMs)
   const [sample, setSample] = useState<Selection>()
   const [model, setModel] = useState(models[0] ?? '')
-  const [offer, setOffer] = useState<Offer>()
+  const [preview, setPreview] = useState<Pick<Offer, 'summary' | 'frameCount'>>()
   const [cancelling, setCancelling] = useState(false)
   const [snapshot, setSnapshot] = useState<Snapshot>()
   const [offline, setOffline] = useState(false)
@@ -189,7 +189,29 @@ function Analysis({ target, revision, disconnected, api, binding, models, t }: A
       refresh(n => n + 1)
     }
   }
+  async function prepare(selection: Selection, selected: string) {
+    setPreview(undefined)
+    if (!selected) return
+    const { summary, frameCount } = await api.estimate({ referenceId: id, sampleId: selection.sampleId, model: selected })
+    setPreview({ summary, frameCount })
+  }
   const proposal = sample && { referenceId: id, sampleId: sample.sampleId, model }
+  async function analyze() {
+    if (!proposal || !preview) return
+    try {
+      const latest = await api.estimate(proposal)
+      const { summary, frameCount } = latest
+      if (summary !== preview.summary || frameCount !== preview.frameCount) {
+        setPreview({ summary, frameCount })
+        setError(t('scopeChanged'))
+        return
+      }
+      await api.analyze(proposal, latest)
+    } catch (cause) {
+      setPreview(undefined)
+      throw cause
+    }
+  }
   return <section className={css.card}>
     <video ref={video} controls preload="metadata" aria-label={t('preview')} src={mediaOriginalUrl(MediaObjectIdSchema.parse(mediaId))}
       onError={() => { setError(t('unavailable')) }}
@@ -205,15 +227,17 @@ function Analysis({ target, revision, disconnected, api, binding, models, t }: A
       {(['startMs', 'endMs'] as const).map(key => <label key={key}>{t(key)} (ms)
         <input type="number" min={0} max={durationMs} value={Number.isNaN(key === 'startMs' ? start : end) ? '' : key === 'startMs' ? start : end} onChange={event => {
           const value = event.target.valueAsNumber
-          setOffer(undefined)
+          setPreview(undefined)
           setSample(undefined)
           if (key === 'startMs') { setStart(value); if (value >= 0 && value < durationMs) seek(value) }
           else setEnd(value)
         }} /></label>)}
       <button type="button" disabled={!valid} onClick={() => void perform(async () => {
-        setOffer(undefined)
+        setPreview(undefined)
         setSample(undefined)
-        setSample(await api.sample(id, start, end))
+        const selection = await api.sample(id, start, end)
+        setSample(selection)
+        await prepare(selection, model)
       })}>{t('reference_sample')}</button>
     </fieldset>
     {!valid && <p role="alert">{t('rangeError')}</p>}
@@ -230,20 +254,17 @@ function Analysis({ target, revision, disconnected, api, binding, models, t }: A
         <button type="button" key={ms} onClick={() => { seek(ms) }}>{ms / 1000}s</button>)}</div>
       <small>{sample.limitations.join(' · ')}</small>
       {models.length ? <fieldset className={css.row} disabled={busy || active || offline || disconnected || !snapshot}>
-        <select aria-label={t('model')} value={model} onChange={event => { setOffer(undefined); setUnpriced(undefined); setModel(event.target.value) }}>
+        <select aria-label={t('model')} value={model} onChange={event => {
+          const selected = event.target.value
+          setModel(selected)
+          void perform(() => prepare(sample, selected))
+        }}>
           {models.map(name => <option key={name}>{name}</option>)}
         </select>
-        <button type="button" onClick={() => void perform(async () => {
-          setOffer(undefined)
-          setOffer(await api.estimate(proposal))
-        })}>{t('estimate')}</button>
-        {offer && <>
-          <p>{t('purpose')} · {offer.summary} · {t('frames', { n: offer.frameCount })}</p>
-          <strong>{t('limit')} {offer.amount} {offer.currency} · {offer.source}</strong>
-          <button type="button" onClick={() => void perform(async () => {
-            setOffer(undefined)
-            await api.analyze(proposal, offer)
-          })}>{t('approve')}</button>
+        {!preview && !busy && <button type="button" onClick={() => void perform(() => prepare(sample, model))}>{t('retry')}</button>}
+        {preview && <>
+          <p>{t('purpose')} · {preview.summary} · {t('frames', { n: preview.frameCount })}</p>
+          <button type="button" onClick={() => void perform(analyze)}>{t('analyze')}</button>
         </>}
       </fieldset> : <small>{t('noModel')}</small>}
     </>}

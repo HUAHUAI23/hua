@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
-import { defineHuaTool, huaToolText } from '@hua/agent-kit'
+import { budgetedGeneration, defineHuaTool, huaToolText, refreshBudget } from '@hua/agent-kit'
 import type {} from '@hua/usage'
 import { FlowError, type FlowRunId } from '@hua/flows'
 import { isUuidV7 } from '@hua/ids'
@@ -98,13 +98,15 @@ export function apply(ctx: Context): void {
       }
       const { sessionId, canvasId, seq } = approved
       // 云端询价期间画布可能被编辑或改绑，另一次重入也可能已提交。
-      if (!sameQuote(approved, current) || calls.has(exec.callId) || ctx.canvas.canvasForSession(sessionId) !== canvasId
+      if (!sameQuote(approved, current) || !await refreshBudget(exec, current.estimate)
+        || calls.has(exec.callId) || ctx.canvas.canvasForSession(sessionId) !== canvasId
         || ctx.canvas.read(canvasId).seq !== seq) throw denied()
       exec.signal.throwIfAborted()
       calls.add(exec.callId)
-      const { run, jobId } = start(ctx, approved, exec)
+      const dispatch = budgetedGeneration(exec) ? current : approved
+      const { run, jobId } = start(ctx, dispatch, exec)
       exec.concludeTurn()
-      const { amount, currency } = approved.estimate
+      const { amount, currency } = dispatch.estimate
       return {
         runId: run.id, jobId, canvasId: run.canvasId, ...run.target, status: run.status,
         nodeCount: approved.items.length, estimate: { amount, currency },

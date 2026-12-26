@@ -18,23 +18,27 @@ const reservationBudgetSchema = z.object({
   currency: z.string().trim().min(1),
 })
 const jsonParamsSchema = z.record(z.string(), z.unknown())
+const reservedInputSchema = z.object({
+  model: ModelKeySchema,
+  mediaSlots: NodeMediaSlotsSchema.optional(),
+  dependencies: dependenciesSchema.optional(),
+  draftParams: jsonParamsSchema,
+  params: jsonParamsSchema,
+})
 const estimateSchema = reservationBudgetSchema.extend({
+  direct: z.literal(true).optional(),
   spec: PriceSpecSchema.optional(),
-  cloud: z.object({
+  byok: reservedInputSchema.optional(),
+  cloud: reservedInputSchema.extend({
     accountId: z.string().min(1),
     environment: z.string().min(1),
     priceVersion: z.string().min(1),
     expiresAt: z.number(),
-    model: ModelKeySchema,
     priceSpec: PriceSpecSchema.optional(),
     metrics: z.record(z.string(), z.number()).optional(),
-    mediaSlots: NodeMediaSlotsSchema.optional(),
-    dependencies: dependenciesSchema.optional(),
-    draftParams: jsonParamsSchema,
-    params: jsonParamsSchema,
   }).optional(),
 })
-/** Budget and cloud approval terms reserved for one member. */
+/** Budget, inputs and cloud approval terms reserved for one member. */
 export type ReservedEstimate = z.infer<typeof estimateSchema>
 
 /** 只统计尚未移交 TSK 的成员。排队取消、上游失败导致跳过和终态都随状态事务释放。 */
@@ -180,6 +184,14 @@ export class FlowStore {
     const now = Date.now()
     return this.write(db => !!db.run(`UPDATE flow_node_states SET status = 'running', started_at = ?, updated_at = ?
       WHERE run_id = ? AND node_id = ? AND status = 'queued'`, [now, now, id, nodeId]).changes)
+  }
+
+  /** Direct cloud members retain their permission while queued or restored. */
+  direct(id: FlowRunId, nodeId: NodeId): boolean {
+    return storage(() => this.database.read(db => db.get(
+      "SELECT json_extract(estimate_json, '$.direct') AS direct FROM flow_node_states WHERE run_id = ? AND node_id = ?",
+      [id, nodeId],
+    )?.direct === 1))
   }
 
   /** Save the resolved sources before TSK can commit a task, even if binding is interrupted. */

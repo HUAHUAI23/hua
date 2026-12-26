@@ -186,8 +186,6 @@
 
     - id: hua-policy
       name: '@hua/policy'
-      config:
-        sessionBudget: { USD: 1, CNY: 10, HUA_CREDIT: 1000 }
 
     - id: hua-documents
       name: '@hua/documents'

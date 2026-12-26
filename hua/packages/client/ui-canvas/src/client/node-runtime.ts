@@ -413,6 +413,7 @@ export function createNodeRuntimeStore(): NodeRuntimeStore {
       }
 
       return {
+        ...(flows.estimate && { estimate: flows.estimate }),
         run(target) {
           return runTarget(target.nodeId, () => flows.run(target))
         },

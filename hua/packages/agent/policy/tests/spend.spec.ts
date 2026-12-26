@@ -51,7 +51,7 @@ it.each([
   const { events, results } = await replay(agent, adapter)
   expect(events.find(event => event.type === 'tool/result')?.data.error?.code).toBe(code)
   expect(JSON.stringify(results)).not.toContain('private')
-  expect(request).toHaveBeenCalledTimes(Number(scenario === 'unanswered' || scenario === 'rejected'))
+  expect(request).toHaveBeenCalledTimes(Number(scenario === 'unanswered' || scenario === 'rejected' || scenario === 'over budget'))
   expect(create).not.toHaveBeenCalled()
   expect(attachJob).not.toHaveBeenCalled()
 })
@@ -133,6 +133,50 @@ it.each(['allowed-once', 'rejected'] as const)('restores the complete %s audit w
   expect(attachJob).toHaveBeenCalledTimes(Number(approved))
 })
 
+it('direct mode keeps the original account but does not compare changing cloud prices', async () => {
+  const { ctx, agent, invoke, create } = await imageHost()
+  const { quoter, terms } = useCloudQuotes(ctx)
+  ctx.huaPolicy.setDirect(agent.session, true)
+  const request = vi.spyOn(ctx.approval, 'request')
+  const provide = quoter.getMockImplementation()!
+  quoter.mockImplementation(async (input, signal) => {
+    terms.amount += 10
+    terms.validMs = -1
+    terms.priceVersion = String(terms.amount)
+    return provide(input, signal)
+  })
+  expect(await invoke('direct')).toMatchObject({ isError: false })
+  expect(request).not.toHaveBeenCalled()
+  expect(create).toHaveBeenCalledOnce()
+  expect(create.mock.calls[0]?.[0].quote).toMatchObject({ direct: true, cloud: { accountId: 'account-1' } })
+})
+
+it.each([25, 26, 100, 101])('replaces a direct cloud reservation of 25 with %i credits at dispatch', async amount => {
+  const { ctx, agent, invoke, create } = await imageHost({ sessionBudget: { USD: 1, CNY: 1, HUA_CREDIT: 100 } })
+  const { quoter, terms } = useCloudQuotes(ctx)
+  ctx.huaPolicy.setDirect(agent.session, true)
+  const request = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  const price = quoter.getMockImplementation()!
+  quoter.mockImplementationOnce(async (...args) => {
+    const first = await price(...args)
+    terms.amount = amount
+    terms.priceVersion = '4'
+    return first
+  })
+  const result = await invoke('budgeted')
+  if (amount > 100) {
+    expect(result).toMatchObject({ isError: true, error: { info: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } } })
+    expect(request).toHaveBeenCalledOnce()
+    expect(request.mock.calls[0]?.[0].reason).toContain('101 HUA_CREDIT')
+    expect(create).not.toHaveBeenCalled()
+  } else {
+    expect(result.isError).toBe(false)
+    expect(request).not.toHaveBeenCalled()
+    expect(create).toHaveBeenCalledOnce()
+    expect(create.mock.calls[0]?.[0].quote).toMatchObject({ direct: true, amount, cloud: { priceVersion: '4' } })
+  }
+})
+
 it('shows the cloud source, model, submitted specification and price together and audits the quote without the account', async () => {
   const { ctx, agent, invoke, create, nodeId } = await imageHost()
   useCloudQuotes(ctx)
@@ -140,7 +184,7 @@ it('shows the cloud source, model, submitted specification and price together an
   expect(await invoke('cloud')).toMatchObject({ isError: false })
   const [model] = ctx.generation.models.list('image')
   expect(request.mock.calls[0]?.[0].reason).toBe(
-    `generate_image，目标 ${nodeId}，模型 ${model?.displayName}，规格 size=1024x1024、quality=high，估算 25 HUA_CREDIT，本会话已用 0 HUA_CREDIT，额度来源：cloud。`)
+    `generate_image，目标 ${nodeId}（数量 1），模型 ${model?.displayName}，规格 size=1024x1024、quality=high，估算 25 HUA_CREDIT，本会话已用 0 HUA_CREDIT，额度来源：cloud。`)
   const audit = (await agent.session.readEvents()).filter(event => event.type === 'hua/approval')
   expect(audit.map(event => event.data)).toMatchObject(['request', 'result'].map(stage => ({
     stage, quotaSource: 'cloud', spec: { size: '1024x1024', quality: 'high' }, estimate: { amount: 25, currency: 'HUA_CREDIT' },

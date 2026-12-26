@@ -202,5 +202,5 @@ it('真实 Host 装配下 Agent 工具完成发布、建剧、紧预算单次计
     isError: false,
     meta: { status: 'handoff', revision: 2 },
   })
-  expect(approval).toHaveBeenCalledTimes(2)
+  expect(approval).toHaveBeenCalledOnce()
 })

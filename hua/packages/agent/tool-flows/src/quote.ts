@@ -2,6 +2,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
+import { budgetedGeneration, generationQuote } from '@hua/agent-kit'
 import { CanvasError, type CanvasSnapshot } from '@hua/canvas'
 import type {} from '@hua/connections'
 import { NodeIdSchema, type CanvasNode } from '@hua/contracts'
@@ -31,7 +32,7 @@ function parseTarget(args: { nodeId?: string; groupId?: string }): FlowTarget {
   return args.nodeId ? { nodeId: id.data } : { groupId: id.data }
 }
 
-async function price(ctx: Context, snapshot: CanvasSnapshot, { id, data }: CanvasNode, pending: boolean, signal: AbortSignal) {
+async function price(ctx: Context, snapshot: CanvasSnapshot, { id, data }: CanvasNode, pending: boolean, exec: ToolExecution) {
   if (!('mediaView' in data) || !data.model || !data.prompt.trim()) {
     throw new InputError('HUA_FLOW_TARGET_INVALID', '请选择已设置模型和提示词的生图或视频节点。')
   }
@@ -45,8 +46,8 @@ async function price(ctx: Context, snapshot: CanvasSnapshot, { id, data }: Canva
   }
   const task = ctx.generation.validate(draft)
   if (task.kind !== kind) throw new FlowError('HUA_FLOW_INPUT_UNSUPPORTED')
-  const estimate = await ctx.generation.quote(task, source, signal)
-  const displaySpec = estimate.spec ?? ctx.generation.priceSpec(task)
+  const estimate = await generationQuote(exec, ctx.generation, task, source)
+  const displaySpec = estimate.direct ? undefined : estimate.spec ?? ctx.generation.priceSpec(task)
   if (!Number.isFinite(estimate.amount) || estimate.amount < 0 || !estimate.currency.trim()) {
     throw new InputError('HUA_FLOW_ESTIMATE_INVALID', '无法确认节点费用，请检查模型报价。')
   }
@@ -85,21 +86,26 @@ export async function quote(ctx: Context, args: { nodeId?: string; groupId?: str
     const members = new Set(nodes.map(node => node.id))
     const pending = new Set(snapshot.edges.filter(edge => edge.kind !== 'reference' && members.has(edge.source))
       .map(edge => edge.target))
-    const items = await Promise.all(nodes.map(node => price(ctx, snapshot, node, pending.has(node.id), exec.signal)))
+    const items = await Promise.all(nodes.map(node => price(ctx, snapshot, node, pending.has(node.id), exec)))
     exec.signal.throwIfAborted()
     const first = items[0]
     if (!first) throw new FlowError('HUA_FLOW_TARGET_INVALID')
-    const { source, estimate: { currency } } = first
+    const { source, estimate: { direct, currency } } = first
+    const mixed = items.some(item => item.estimate.currency !== currency)
     let total = new Big(0)
     for (const item of items) {
-      if (item.source !== source || item.estimate.currency !== currency) {
+      if (item.source !== source || (mixed && (!direct || budgetedGeneration(exec)))) {
         throw new InputError('HUA_FLOW_ESTIMATE_MIXED', '一次审批只支持一种币种和额度来源，请按币种和来源分组运行。')
       }
       total = total.plus(item.estimate.amount)
     }
     const cloud = cloudTerms(items.map(item => item.estimate))
     const estimate: CostEstimate = items.length === 1 ? first.estimate
-      : { amount: total.toNumber(), currency, metrics: { nodes: items.length }, ...(cloud && { cloud }) }
+      : {
+        ...(direct && { direct: true }),
+        amount: mixed ? 0 : total.toNumber(), currency: mixed ? 'UNPRICED' : currency,
+        metrics: { nodes: items.length }, ...(cloud && { cloud }),
+      }
     return { ...scope, seq: snapshot.seq, target, id, source, items, estimate }
   } catch (error) {
     if (error instanceof CloudQuoteError || error instanceof InputMediaError) throw new InputError(error.code, error.message)

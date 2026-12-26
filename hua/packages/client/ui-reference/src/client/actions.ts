@@ -43,7 +43,6 @@ export function createPanelActions(ctx: Context) {
           return receipt.result
         },
         preview(nodeId: NodeId) { ctx.emit('hua/canvas/navigate', { canvasId, nodeId }) },
-        quoteCompile: (input: CompileRequest) => ctx.remote.chains.estimate(sessionId, input).then(unwrap),
         async compile(input: CompileRequest, signal: AbortSignal) {
           const chain = ctx.remote.chains
           const run = await chain.run(sessionId, input).then(unwrap)

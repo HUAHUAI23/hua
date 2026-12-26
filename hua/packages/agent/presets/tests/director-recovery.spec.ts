@@ -7,7 +7,7 @@ import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import * as jsonl from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
+import { setApprovalPolicy, type ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import * as tasks from '@hua/gen-tasks'
 import { GenerationError } from '@hua/generation'
 import { recordUsage } from '@hua/usage'
@@ -37,11 +37,11 @@ interface Snapshot {
   sessions: string
 }
 
-async function boot(fake: ReturnType<typeof provider>, saved?: Snapshot, budget = 1, defaultDeadlineMs?: number) {
+async function boot(fake: ReturnType<typeof provider>, saved?: Snapshot, budget: number | null = 1, defaultDeadlineMs?: number) {
   const ready = Promise.withResolvers<Agent | undefined>()
   if (saved) await copyFile(saved.database, join(saved.home, 'hua.db'))
   const { ctx, home } = await host({
-    filmServices: true, sessionBudget: { USD: budget, CNY: 0 },
+    filmServices: true, ...(budget !== null && { sessionBudget: { USD: budget, CNY: 0 } }),
     ...saved && { existingHome: saved.home },
     async mountTasks(ctx, home) {
       if (fake.download) vi.spyOn(ctx.mediaStore, 'importUrl').mockReturnValue(fake.download)
@@ -160,6 +160,44 @@ async function groupScene(fake: ReturnType<typeof provider>) {
   return { ...env, runId, extra }
 }
 
+it('画三张不同角度的猫，直接生成不询问，切回确认后整组只问一次', async () => {
+  const fake = provider()
+  const { ctx, agent, ask } = await boot(fake, undefined, null)
+  const person = { author: 'person', clientId: 'local' } as const
+  const { id } = ctx.canvas.create({ title: '猫的三个角度' })
+  ctx.canvas.bindSession(id, sessionId)
+  const { created } = ctx.canvas.apply(id, ['正面', '侧面', '背面'].map(angle => ({
+    op: 'add_node' as const, tempId: angle, node: {
+      nodeType: 'image_generation' as const, title: angle, prompt: '猫的' + angle, model: openAIImageSpec.key,
+    },
+  })), person)
+  ctx.canvas.apply(id, [{ op: 'group', kind: 'flow_group', nodeIds: Object.values(created) }], person)
+  const groupId = ctx.canvas.read(id).nodes.find(node => node.data.nodeType === 'flow_group')?.id
+  assert.isDefined(groupId)
+  const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+  const { id: mediaObjectId } = await ctx.mediaStore.importStream(ReadableStream.from([bytes]), { purpose: 'generation_output' })
+  fake.submit.mockResolvedValue({ status: 'succeeded', outputs: [{ mediaObjectId }], usage: { images: 1, actualAmount: 0.04 } })
+  setApprovalPolicy(agent.session, 'never')
+  for (const direct of [true, false]) {
+    ctx.huaPolicy.setDirect(agent.session, direct)
+    const offset = fake.adapter.requests.length
+    fake.adapter.recording.replies.splice(offset, 100, { name: 'flow_run', args: { groupId } }, ...Array<string>(12).fill('已完成。'))
+    agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '画三张不同角度的猫' }] }))
+    await agent.whenIdle()
+    await vi.waitFor(() => {
+      const images = ctx.canvas.read(id).nodes.filter(node => node.data.nodeType === 'image_generation')
+      expect(images).toHaveLength(3)
+      for (const { data } of images) {
+        assert(data.nodeType === 'image_generation')
+        expect(data.mediaView.versions).toHaveLength(direct ? 1 : 2)
+      }
+    })
+    expect(fake.submit).toHaveBeenCalledTimes(direct ? 3 : 6)
+    expect(ask).toHaveBeenCalledTimes(direct ? 0 : 1)
+    expect(ctx.approval.overrideOf(agent.session)).toBe('never')
+  }
+})
+
 const budgetDenied = { isError: true, error: { info: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } } }
 
 it('reserves the fifth group member after flow_run returns and transfers it when the first image settles', async () => {
@@ -168,7 +206,7 @@ it('reserves the fifth group member after flow_run returns and transfers it when
   fake.submit.mockReturnValueOnce(first.promise).mockReturnValue(new Promise<never>(() => {}))
   const { ctx, invoke, extra, runId, ask } = await groupScene(fake)
   expect(await invoke('generate_image', { nodeId: extra }, 'extra')).toMatchObject(budgetDenied)
-  expect(ask).toHaveBeenCalledOnce()
+  expect(ask).toHaveBeenCalledTimes(2)
   const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
   const { id: mediaObjectId } = await ctx.mediaStore.importStream(ReadableStream.from([bytes]), { purpose: 'generation_output' })
   first.resolve({ status: 'succeeded', outputs: [{ mediaObjectId }], usage: { images: 1 } })

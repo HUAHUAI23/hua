@@ -608,6 +608,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         return ok(target ? validateModelParams(req.params, target.ui) : { valid: true, missingKeys: [], invalidKeys: [] })
       },
       updateNode: applyUpdateNode,
+      estimateNode: () => ok({ amount: 0.36, currency: 'USD' }),
       runNode: runNodeSpy,
       cancelRun: cancelRunSpy,
       nodeRunStates: () => ok([]),
@@ -717,6 +718,9 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
       expect(paramEdit?.prompt).toBeUndefined()
       expect(paramEdit?.params?.durationSeconds).toBe(6)
     })
+
+    await waitFor(() => { expect(inspector.textContent).toContain('0.36 USD') })
+    expect(runNodeSpy).not.toHaveBeenCalled()
 
     // Clicking Run invokes Host runNode and keeps BOTH inspector and card busy before run-state events flush.
     const runButton = within(inspector).getByTestId<HTMLButtonElement>('node-run-button')

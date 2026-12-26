@@ -139,7 +139,7 @@ function runtime(ctx: Context, config: ReturnType<typeof Config>) {
         resolved = await resolveChatModelRoute(
           ctx,
           parsed,
-          { maxOutputTokens: config.maxOutputTokens },
+          { allowUnpriced: true, maxOutputTokens: config.maxOutputTokens },
           signal,
         )
       } catch (error) {

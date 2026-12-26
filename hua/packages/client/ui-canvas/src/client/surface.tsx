@@ -135,6 +135,7 @@ export interface CanvasGenerationBridge {
   connectEdge?(canvasId: CanvasId, edge: EdgeInit): Promise<number>
   changeVideoInput?(canvasId: CanvasId, nodeId: NodeId, change: VideoInputChange): Promise<number>
   disconnectEdge?(canvasId: CanvasId, edgeId: EdgeId): Promise<number>
+  estimateNode?(canvasId: CanvasId, nodeId: NodeId, signal: AbortSignal): Promise<{ amount: number; currency: string }>
   runNode(canvasId: CanvasId, nodeId: NodeId): Promise<CanvasFlowRunHandle>
   runDownstream?(canvasId: CanvasId, nodeId: NodeId, until?: NodeId): Promise<CanvasFlowRunHandle>
   runGroup?(canvasId: CanvasId, groupId: NodeId, memberIds?: readonly NodeId[]): Promise<CanvasFlowRunHandle>
@@ -1100,6 +1101,9 @@ export function Surface({
   )
   const bridgeFlows = useMemo<CanvasFlowActions | undefined>(
     () => (generation ? {
+      ...(generation.estimateNode && {
+        estimate: generation.estimateNode.bind(generation, canvasId),
+      }),
       run: async ({ nodeId }) => {
         const assertRunStateReady = (): void => {
           if (runStateSyncRef.current === 'syncing') {

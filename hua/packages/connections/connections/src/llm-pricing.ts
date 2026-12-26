@@ -61,6 +61,8 @@ export interface ChatModelPriceEntry extends LlmModelPriceView {
 
 /** Deployment-configured per-call token budget ceilings bounded by the model's own capacities. */
 export interface ChatModelLimitDefaults {
+  /** Text jobs can record tokens without a monetary rate. */
+  readonly allowUnpriced?: boolean
   readonly maxInputTokens?: number
   readonly maxOutputTokens: number
 }
@@ -79,8 +81,8 @@ export interface ResolvedChatModelRoute {
   readonly model: string
   readonly modelKey: string
   readonly info: LlmResolvedModelInfo
-  readonly price: LlmModelPriceRates
-  readonly priceSource: 'user' | 'builtin'
+  readonly price: LlmModelPriceRates | (Omit<LlmModelPriceRates, 'currency'> & { readonly currency: 'UNPRICED' })
+  readonly priceSource: 'user' | 'builtin' | 'unpriced'
   readonly vision: boolean
   readonly limits: ResolvedChatModelLimits
 }
@@ -585,9 +587,10 @@ export function resolveLiveChatModelPrice(
 
 type ChatModelRuntime = Omit<ResolvedChatModelRoute, 'price' | 'priceSource'>
 
-function withPrice(ctx: Context, runtime: ChatModelRuntime): ResolvedChatModelRoute {
+function withPrice(ctx: Context, runtime: ChatModelRuntime, allowUnpriced = false): ResolvedChatModelRoute {
   const { provider, model, limits } = runtime
   const rates = resolveLiveChatModelPrice(ctx, provider, model, limits.maxInputTokens)
+  if (!rates && allowUnpriced) return { ...runtime, price: { currency: 'UNPRICED', input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, priceSource: 'unpriced' }
   if (!rates) throw new LlmModelPricingError('HUA_LLM_PRICE_UNAVAILABLE', provider, model)
   return { ...runtime, price: rates.price, priceSource: rates.source }
 }
@@ -658,7 +661,7 @@ export async function resolveChatModelRoute(
   defaults: ChatModelLimitDefaults,
   signal?: AbortSignal,
 ): Promise<ResolvedChatModelRoute> {
-  return withPrice(ctx, await resolveChatModelRuntime(ctx, selection, defaults, signal))
+  return withPrice(ctx, await resolveChatModelRuntime(ctx, selection, defaults, signal), defaults.allowUnpriced)
 }
 
 /**

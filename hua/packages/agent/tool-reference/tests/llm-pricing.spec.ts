@@ -255,16 +255,11 @@ describe('reference video analysis without static routes', () => {
     await jobs.at(-1)?.done
   })
 
-  it('reports model identifier on missing price, zero catalog price, text-only model, and missing limits, and allows explicit 0', async () => {
+  it('allows missing prices and explicit zero while checking vision and limits', async () => {
     const { sessionId, referenceId, sampleId, jobs, invoke, panel, connectionsRemote } = await setupReferenceWithoutRoutes()
 
-    // 1. Unpriced custom vision model -> rejected with model identifier on both Remote and Tool.
     await expect(panel.estimate(sessionId, { referenceId, sampleId, model: 'local/local-vision' }))
-      .rejects.toMatchObject({
-        code: 'HUA_REF_APPROVAL_REQUIRED',
-        model: 'local/local-vision',
-        details: { model: 'local/local-vision', priceMissing: true },
-      })
+      .resolves.toMatchObject({ currency: 'UNPRICED' })
     const unpricedTool = await invoke('analyze', {
       referenceId,
       sampleId,
@@ -272,19 +267,14 @@ describe('reference video analysis without static routes', () => {
       focus: ['camera'],
       instructions: '拆解',
     })
-    expect(unpricedTool.isError).toBe(true)
-    expect(JSON.stringify(unpricedTool)).toContain('缺少模型价格')
-    expect(JSON.stringify(unpricedTool)).toContain('（模型：local/local-vision）')
+    expect(unpricedTool.isError, JSON.stringify(unpricedTool)).toBe(false)
+    await jobs.at(-1)?.done
 
-    // 2. Built-in zero price / non-vision / missing limits -> rejected with model identifier.
     await expect(panel.estimate(sessionId, {
       referenceId,
       sampleId,
       model: 'nvidia/minimaxai/minimax-m3.1-flash',
-    })).rejects.toMatchObject({
-      model: 'nvidia/minimaxai/minimax-m3.1-flash',
-      details: { model: 'nvidia/minimaxai/minimax-m3.1-flash' },
-    })
+    })).resolves.toMatchObject({ currency: 'UNPRICED' })
 
     await expect(panel.estimate(sessionId, {
       referenceId,

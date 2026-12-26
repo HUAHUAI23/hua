@@ -4,7 +4,7 @@
 
 ## 1. 盘点口径
 
-在 `hua/packages/client/*/src` 中按 `ctx.remote.服务.方法` 去重，含别名、订阅和索引调用。#806 移除助手选择后共 149 个方法，已有工具 58，缺工具 68，本人操作 6，纯显示状态 17。按同一用户目标判断覆盖，部分可做的按缺口登记。一个方法可以承载多个能力，一个能力也可能对应多个界面入口。挂载描述符的 `$mount`、管理流的 `$stream` 不调用业务方法，流内的 Host 调用仍登记。HTTP、底座自带工具和客户端本地事件不计入分母。
+在 `hua/packages/client/*/src` 中按 `ctx.remote.服务.方法` 去重，含别名、订阅和索引调用。共 150 个方法，已有工具 58，缺工具 68，本人操作 7，纯显示状态 17。按同一用户目标判断覆盖，部分可做的按缺口登记。一个方法可以承载多个能力，一个能力也可能对应多个界面入口。挂载描述符的 `$mount`、管理流的 `$stream` 不调用业务方法，流内的 Host 调用仍登记。HTTP、底座自带工具和客户端本地事件不计入分母。
 
 - 文档可以按版本读正文，还不能枚举版本、恢复或检查上游过期。资产基本信息能改，已有图片的说明和主图、资产状态的增删改要分别补。新增图片时选主图不能替代切换已有图片。
 - [画布工具](../../packages/agent/tool-canvas/README.md)已能断线、解组和切换历史输出。流程工具目前只接受单个节点或整组，不能指定组内子集或下游终点。创建画布和切换画布仍缺，后者还涉及主会话和客户端定位。
@@ -20,6 +20,7 @@
 | `canvas.list` | 缺工具 | `list_canvases` | C1 · 返回可访问画布的 ID、标题与当前项 |
 | `canvas.create` | 缺工具 | `create_canvas` | C1 · 用标题建空画布，返回 ID |
 | `canvasLayout.ensureMainSession` | 缺工具 | `open_canvas` | C2 · 切换还需 ui-layout 定位和保留主会话，返回目标画布与会话 ID |
+| `canvasLayout.generationPermission` | 本人操作 | — | 仅用户可在会话权限菜单查看和切换生成确认方式，助手不能代改 |
 | `canvas.snapshot` | 已有工具 | `canvas_read` | 节点与边的当前内容，向量增量由界面同步 |
 | `canvas.follow` | 纯显示状态 | — | Y.Doc 增量订阅，断线重同步 |
 | `canvas.hasNode` | 已有工具 | `canvas_read` | 按节点 ID 查是否仍存在 |
@@ -44,6 +45,7 @@
 | `canvasImages.disconnectEdge` | 已有工具 | `canvas_disconnect` | 同步清理输入槽 |
 | `canvasImages.changeVideoInput` | 已有工具 | `canvas_update_node` | 通过 mediaSlots 同步素材用途与边 |
 | `canvasImages.run` | 已有工具 | `generate_image` | 返回生成任务 ID |
+| `canvasImages.estimateNode` | 已有工具 | `generate_image`、`generate_video`、`flow_run` | 生成前展示预计费用，不单独审批 |
 | `canvasImages.runNode` | 已有工具 | `generate_image`、`generate_video`、`flow_run` | 单节点运行 |
 | `canvasImages.runGroup` | 缺工具 | `run_flow` | C4 · flow_run 可跑整组，缺 memberIds 子集 |
 | `canvasImages.runDownstream` | 缺工具 | `run_downstream` | C4 · 支持起点和可选终点 until，返回运行 ID |
@@ -100,7 +102,6 @@
 | `promptPacks.save` | 缺工具 | `save_prompt_module` | P3 · 按预期修订保存覆盖，返回新修订 |
 | `promptPacks.reset` | 缺工具 | `reset_prompt_module` | P3 · 恢复默认值，返回修订 |
 | `promptPacks.watch` | 纯显示状态 | — | 编辑器变更订阅 |
-| `chains.estimate` | 已有工具 | `compile_shots` | 参考片面板仅估算本地分镜编译，工具直接编译，不调用模型或启动生成 |
 | `chains.run` | 已有工具 | `compile_shots` | 界面只发起分镜编译，工具复用同一预览逻辑，返回运行 ID 和逐镜报告 |
 | `chains.apply` | 已有工具 | `write_script`、`revise_script`、`set_style`、`extract_assets`、`write_storyboard`、`revise_storyboard`、`compile_shots` | 剧本、风格和分镜校验版本后直接保存，计划无阻塞时直接插入画布。资产候选由用户在卡片中逐项采纳 |
 | `chains.outcome` | 已有工具 | `write_script`、`revise_script`、`set_style`、`extract_assets`、`write_storyboard`、`revise_storyboard`、`compile_shots`、`watch_video`、`review_shots` | 各创作工具在运行结束时直接返回结果和诊断，写入成功时附回执 |

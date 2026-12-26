@@ -85,6 +85,8 @@ export interface GenTask {
   readonly nextPollAt?: number
   readonly deadlineAt: number
   readonly estimate: CostEstimate
+  /** Amount reported by the provider on a successful receipt. An estimate is never substituted. */
+  readonly actualAmount?: number
   readonly createdAt: number
   readonly updatedAt: number
   readonly settledAt?: number
@@ -304,7 +306,7 @@ export class GenTasksService implements GenTasks {
     if (!idempotencyKey || idempotencyKey.length > 500) throw new GenTaskError('HUA_TASK_INVALID_INPUT')
     const origin = TaskOriginSchema.parse(input.origin)
     const validated = this.dependencies.validate(input.draft)
-    if (input.quote ? input.source !== 'cloud' || !input.quote.cloud
+    if (input.quote ? Boolean(input.quote.cloud) !== (input.source === 'cloud') || (!input.quote.cloud && !input.quote.direct)
       : input.source === 'cloud' && origin.initiator.author === 'agent') throw new GenTaskError('HUA_TASK_APPROVAL_REQUIRED')
     const estimate = input.quote ?? this.dependencies.estimate(validated)
     const digest = origin.initiator.author === 'agent' ? taskApprovalDigest(input.draft, validated, estimate, input.source) : null
@@ -654,9 +656,9 @@ export class GenTasksService implements GenTasks {
     if (route.source === 'cloud' && (!cloud
       || route.cloudAccountId !== cloud.accountId || route.cloudEnvironment !== cloud.environment)) return false
     try {
-      const estimate = cloud ? task.estimate : this.dependencies.estimate(validated)
+      const estimate = cloud || task.estimate.direct ? task.estimate : this.dependencies.estimate(validated)
       if (taskApprovalDigest(task.draft, validated, estimate, route.source) !== digest) return false
-      if (!cloud) return true
+      if (!cloud || estimate.direct) return true
       const current = await this.dependencies.quoteCloud(validated, signal)
       return quoteStillValid(estimate, current, this.#now())
     } catch (_error) {
@@ -798,7 +800,7 @@ export class GenTasksService implements GenTasks {
             error instanceof GenerationError || error instanceof ProviderCallerError ? error.code : 'HUA_GEN_PROVIDER_RETRYABLE')
         }
         this.#transition(submitting, permanent ? 'failed' : 'unknown', {
-          errorCode: permanent ? error.code : 'HUA_TASK_SUBMISSION_UNKNOWN',
+          errorCode: permanent ? failureCode(error, task.source) : 'HUA_TASK_SUBMISSION_UNKNOWN',
           errorDetail: safeError(error),
         })
         return
@@ -993,7 +995,7 @@ export class GenTasksService implements GenTasks {
           return
         }
         if (error instanceof GenTaskError || isPermanentGenerationError(error)) {
-          this.#transition(task, 'failed', { errorCode: error.code })
+          this.#transition(task, 'failed', { errorCode: failureCode(error, task.source) })
           return
         }
       } finally {
@@ -1501,7 +1503,10 @@ function readTask(db: SqliteSession, id: string): GenTask | undefined {
   const row = db.get('SELECT * FROM gen_tasks WHERE id=?', [id])
   if (!row) return undefined
   const origin = parseOrigin(row.origin_json)
+  const usage = row.status === 'succeeded' && row.usage_json !== null ? readReceiptUsage(row.usage_json) : undefined
+  const actualAmount = usage?.actualAmount ?? usage?.costRef
   const output = {
+    ...(actualAmount !== undefined && { actualAmount }),
     id: GenTaskIdSchema.parse(row.id), origin,
     idempotencyKey: text(row.idempotency_key), model: text(row.model_key),
     draft: parseJson(row.draft_json) as GenerationTaskDraft, config: parseJson(row.config_json) as Record<string, unknown>,
@@ -1584,6 +1589,14 @@ function readOutputs(value: unknown): readonly ProviderOutput[] {
 }
 function text(value: unknown): string { if (typeof value !== 'string') throw new GenTaskError('HUA_TASK_INVALID_INPUT'); return value }
 function integer(value: unknown): number { if (typeof value !== 'number' || !Number.isSafeInteger(value)) throw new GenTaskError('HUA_TASK_INVALID_INPUT'); return value }
+function failureCode(error: HarnessError, source: ConnectionSource): string {
+  if (error instanceof ProviderCallerError) {
+    if (error.providerCode === 'HUA_GW_INSUFFICIENT_CREDITS' || error.statusCode === 402) return 'HUA_GEN_INSUFFICIENT_BALANCE'
+    if (error.statusCode === 401) return source === 'cloud' ? 'HUA_GW_AUTH_REQUIRED' : 'HUA_GEN_INVALID_KEY'
+  }
+  return error.code
+}
+
 function safeError(error: unknown): string { return error instanceof HarnessError ? error.code : 'Provider operation failed' }
 function isPermanentGenerationError(error: unknown): error is GenerationError | ProviderCallerError {
   return (error instanceof GenerationError || error instanceof ProviderCallerError)

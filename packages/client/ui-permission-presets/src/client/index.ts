@@ -37,7 +37,7 @@ import type { ClientSessionContext } from '@deepseek-ai/dsh-client-ui-input-trig
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { PermissionCatalogDirectory } from './catalog.ts'
 import { PermissionSelect } from './PermissionSelect.tsx'
-import type { PermissionSelectInjected } from './PermissionSelect.tsx'
+import type { PermissionMenuGroup, PermissionSelectInjected } from './PermissionSelect.tsx'
 import { PermissionRow } from './PermissionRow.tsx'
 import type { PermissionRowInjected } from './PermissionRow.tsx'
 import {
@@ -50,7 +50,7 @@ import { PermissionPresetSettingsController } from './settings-store.ts'
 
 export type { PermissionRowInjected, PermissionRowProps } from './PermissionRow.tsx'
 export type { PermissionCatalogState } from './catalog.ts'
-export type { PermissionSelectInjected, PermissionSelectProps } from './PermissionSelect.tsx'
+export type { PermissionMenuGroup, PermissionSelectInjected, PermissionSelectProps } from './PermissionSelect.tsx'
 export type {
   PermissionDefaultOption, PermissionSettingsState,
 } from './settings-store.ts'
@@ -61,6 +61,13 @@ export const inject = [
   'remote.permissionPresets', 'remote.settings',
   'configForms', 'settingsSchema',
 ]
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Optional app permission choices shown alongside the preset selector. */
+    permissionMenuGroup: (sessionId: SessionId) => PermissionMenuGroup
+  }
+}
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
@@ -179,6 +186,7 @@ export function apply(ctx: ClientContext): void {
     locale: PERMISSION_ACCESS_NS,
     inject: (sessionId: SessionId): PermissionSelectInjected => ({
       hooks: { permissionCatalog: catalog.store },
+      group: ctx.get('permissionMenuGroup')?.(sessionId),
       select: preset => submit(sessionId, preset),
     }),
   }, PermissionSelect))

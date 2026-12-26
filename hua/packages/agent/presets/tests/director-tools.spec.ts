@@ -190,13 +190,13 @@ it('refuses an edited target at the same price after the approval prompt', async
   expect(create).not.toHaveBeenCalled()
 })
 
-it('stops over-budget calls without opening an approval or a job', async () => {
+it('asks about budget and stops over-budget calls before dispatch', async () => {
   const { agent, invoke, a, create, start } = await setup({ sessionBudget: { USD: 0, CNY: 0 } })
   agent.session.append('turn/start', { turn: 1 })
   expect(await invoke('generate_image', { nodeId: a })).toMatchObject({
     isError: true, error: { info: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } },
   })
-  expect((await agent.session.readEvents()).some(event => event.type === 'approval/asked')).toBe(false)
+  expect((await agent.session.readEvents()).some(event => event.type === 'approval/asked')).toBe(true)
   expect(create).not.toHaveBeenCalled()
   expect(start).not.toHaveBeenCalled()
 })
@@ -217,31 +217,21 @@ it('honors a gateway session approval for a second call of the same kind', async
     ? [event.data.userConclusion] : [])).toEqual(['allowed-session', undefined])
 })
 
-it.each([
-  [0.043, 'allow'],
-  [0.042, 'require_approval'],
-  [0.041, 'require_approval'],
-] as const)('checks the 0.042 USD quote against a %s USD automatic threshold', async (autoThreshold, decision) => {
+it.each([0.043, 0.042, 0.041])('asks before generation even with a legacy threshold of %s USD', async autoThreshold => {
   const { agent, a, invoke, create } = await setup({ autoThreshold, sessionBudget: { USD: 1, CNY: 0 } })
   agent.session.append('turn/start', { turn: 1 })
   const answer = Promise.withResolvers<'allowed-once'>()
   const ask = vi.fn(() => answer.promise)
   agent.ctx.on('approval/request', ask)
   const pending = invoke('generate_image', { nodeId: a })
-  if (decision === 'require_approval') {
-    await vi.waitFor(() => { expect(ask).toHaveBeenCalledOnce() })
-    expect(create).not.toHaveBeenCalled()
-    answer.resolve('allowed-once')
-    expect((await pending).isError).toBe(false)
-    expect(create).toHaveBeenCalledOnce()
-  } else {
-    expect((await pending).isError).toBe(false)
-    expect(ask).not.toHaveBeenCalled()
-    expect(create).toHaveBeenCalledOnce()
-  }
+  await vi.waitFor(() => { expect(ask).toHaveBeenCalledOnce() })
+  expect(create).not.toHaveBeenCalled()
+  answer.resolve('allowed-once')
+  expect((await pending).isError).toBe(false)
+  expect(create).toHaveBeenCalledOnce()
   expect((await agent.session.readEvents()).flatMap(event => event.type === 'hua/approval' ? [event.data] : []))
     .toMatchObject(['request', 'result'].map(stage => ({
-      stage, budgetDecision: decision, estimate: { currency: 'USD', amount: 0.042 }, sessionSpent: { amount: 0 },
+      stage, budgetDecision: 'require_approval', estimate: { currency: 'USD', amount: 0.042 }, sessionSpent: { amount: 0 },
     })))
 })
 

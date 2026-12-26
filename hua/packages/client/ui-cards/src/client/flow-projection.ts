@@ -11,6 +11,7 @@ export interface ProjectedFlowRun {
   readonly nodeId?: NodeId
   readonly groupId?: NodeId
   readonly nodeCount: number
+  readonly actualAmount?: number
   readonly estimate: GenerateImageEstimate
   readonly status: FlowRunStatus
   readonly updatedAt: number
@@ -175,6 +176,7 @@ export function mergeFlowRunSnapshot(current: ProjectedFlowRun, incoming: CardFl
       if (incomingRunRank === currentRunRank) {
         if (diff.regressed && !diff.advanced) return current
         const runChanged = incoming.status !== current.status
+          || incoming.actualAmount !== current.actualAmount
           || incoming.settledAt !== current.settledAt
           || incoming.updatedAt !== current.updatedAt
         if (!runChanged && !diff.changed) return current
@@ -189,6 +191,7 @@ export function mergeFlowRunSnapshot(current: ProjectedFlowRun, incoming: CardFl
     ...(current.groupId === undefined ? {} : { groupId: current.groupId }),
     nodeCount: Math.max(current.nodeCount, incoming.nodes.length),
     estimate: current.estimate,
+    ...(incoming.actualAmount !== undefined && { actualAmount: incoming.actualAmount }),
     status: incoming.status,
     updatedAt: incoming.updatedAt,
     ...(incoming.settledAt === undefined ? {} : { settledAt: incoming.settledAt }),

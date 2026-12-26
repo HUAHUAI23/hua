@@ -173,19 +173,15 @@ async function setup(content = '', sampleFromPanel = false, sessionBudget = 10) 
   return { canvasId: id, ctx, agent, invoke, input, referenceId, probe, metadata, doc, jobs, start, vision, approval, replay, readCanvas }
 }
 
-it('拒绝越权媒体、模型注入的审批与拒批，清缓存后保留拒绝摘要', async () => {
+it('拒绝越权媒体和模型注入的审批，清缓存后保留错误摘要', async () => {
   const { invoke, input, doc, start, approval, vision, replay } = await setup()
   expect((await invoke('attach', { mediaId: newMediaObjectId(), documentId: doc.id })).isError).toBe(true)
-  expect((await invoke('analyze', { ...input, approval: {} })).isError).toBe(true)
-  expect(approval).not.toHaveBeenCalled()
-  approval.mockResolvedValue('rejected')
-  const denied = await invoke('analyze', input)
+  const denied = await invoke('analyze', { ...input, approval: {} })
   expect(denied.isError).toBe(true)
-  expect(approval).toHaveBeenCalledOnce()
+  expect(approval).not.toHaveBeenCalled()
   expect(start).not.toHaveBeenCalled()
   const { results, requests } = await replay()
   expect(results.at(-1)?.data.message.content).toEqual(denied.content)
-  expect(JSON.stringify(denied.content)).toContain('拒绝')
   expect(requests).toHaveLength(0)
   expect(vision.calls).toBe(0)
 })
@@ -205,7 +201,7 @@ it('参考片工具返回后首批仍在等待，第二次超预算分析不审�
   expect(await invoke('analyze', input)).toMatchObject({
     isError: true, error: { info: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } },
   })
-  expect(approval).toHaveBeenCalledOnce()
+  expect(approval).not.toHaveBeenCalled()
   expect(start).toHaveBeenCalledOnce()
   expect(waiting).toHaveBeenCalledOnce()
   reply.resolve(undefined)
@@ -225,8 +221,7 @@ it.each([false, true])('三镜录制回复，坏批=%s，清缓存后保留审�
   const { runId, summary } = z.object({ runId: z.string(), amount: z.number(), summary: z.string() }).parse(submitted.meta)
   expect(summary).toContain('不发送原片或音轨')
   const approval = (await agent.session.readEvents()).find(event => event.type === 'hua/approval')
-  expect(approval?.data.target).toContain('5 张静帧')
-  expect(approval?.data.estimate).toMatchObject({ currency: 'CNY' })
+  expect(approval).toBeUndefined()
   await jobs[0]!.done
   expect(ctx.huaUsage.summary({ sessionId }).groups).toMatchObject([{ currency: 'CNY', costRef: 0.0003, quantity: 250 }])
   const page = await invoke('read', { referenceId, runId })
@@ -302,14 +297,10 @@ it('草稿版本、五镜游标与按镜全文，解除后保留 DOC', async () 
   expect(approval).not.toHaveBeenCalled()
 })
 
-it('获批前换帧后停止，重新审批的运行可取消且不会再请求花费', async () => {
+it('换帧后拒绝旧采样，新采样可运行与取消且不询问', async () => {
   const { invoke, referenceId, input, approval, vision, start } = await setup()
-  let replacement = ''
-  approval.mockImplementationOnce(async () => {
-    const sample = await invoke('sample', { referenceId, startMs: 0, endMs: 3000 })
-    replacement = z.object({ sampleId: z.string() }).parse(sample.meta).sampleId
-    return 'allowed-once'
-  })
+  const sample = await invoke('sample', { referenceId, startMs: 0, endMs: 3000 })
+  const replacement = z.object({ sampleId: z.string() }).parse(sample.meta).sampleId
   expect((await invoke('analyze', input)).isError).toBe(true)
   expect(vision.calls).toBe(0)
   expect(start).not.toHaveBeenCalled()
@@ -318,7 +309,7 @@ it('获批前换帧后停止，重新审批的运行可取消且不会再请求�
   const cancelled = await invoke('cancel_task', { taskId: runId })
   expect(cancelled.meta).toMatchObject({ taskId: runId, cost: { currency: 'CNY' } })
   expect(z.object({ status: z.string() }).parse(cancelled.meta).status).toMatch(/^cancell(ing|ed)$/)
-  expect(approval).toHaveBeenCalledTimes(2)
+  expect(approval).not.toHaveBeenCalled()
 })
 
 function ownerPanel(ctx: Context) {

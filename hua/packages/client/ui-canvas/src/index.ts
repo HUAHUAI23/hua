@@ -18,7 +18,7 @@ import {
   SelectedOutputSchema,
   type NodePatch,
 } from '@hua/contracts'
-import { FlowError, validatePlanReferences, type FlowErrorCode, type FlowRunId, type FlowRunView, type NodeRunState } from '@hua/flows'
+import { FlowError, resolveNodeTaskInput, validatePlanReferences, type FlowErrorCode, type FlowRunId, type FlowRunView, type NodeRunState } from '@hua/flows'
 import { GenTaskError, type GenTask } from '@hua/gen-tasks'
 import { GenerationError } from '@hua/generation'
 import type { CanvasId, GenTaskId, NodeId } from '@hua/ids'
@@ -540,6 +540,22 @@ export class CanvasImages extends TypertRemoteService {
     if (!ops.length) return seq
     const origin: CanvasOrigin = { author: 'person', clientId: this.ctx.invocation?.peer.id ?? 'local' }
     return this.ctx.canvas.apply(canvasId, ops, origin).seq
+  }
+
+  /** Preview one saved node without submitting a task or deriving new media. */
+  @Remote('estimateNode')
+  async estimateNode(request: RunCanvasNodeRequest, signal: AbortSignal): Promise<{ amount: number; currency: string }> {
+    const snapshot = this.ctx.canvas.read(CanvasIdSchema.parse(request.canvasId))
+    const nodeId = NodeIdSchema.parse(request.nodeId)
+    const input = resolveNodeTaskInput(this.ctx, snapshot, nodeId)
+    const data = snapshot.nodes.find(node => node.id === nodeId)?.data
+    if (!data || !('mediaView' in data) || !data.model) throw new FlowError('HUA_FLOW_TARGET_INVALID')
+    const { draft, source } = typeof input === 'function' ? {
+      draft: { model: data.model, params: { ...data.params, prompt: data.prompt } },
+      source: this.ctx.connections.resolveSource('video', data.model),
+    } : input.request
+    const { amount, currency } = await this.ctx.generation.quote(this.ctx.generation.validate(draft), source, signal)
+    return { amount, currency }
   }
 
   /** Start a single-node flow run under the authenticated person origin. */

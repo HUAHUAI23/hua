@@ -45,9 +45,16 @@ function quoteFailure(error: unknown): CloudQuoteError {
  */
 export function createCloudQuoter({ account, entitlements, now = Date.now }: CloudQuoterOptions): CloudQuoter {
   return async (request, signal) => {
-    const usage = billableUsage(request)
     const binding = account.current()
     if (!binding) throw signedOut()
+    if (request.direct) {
+      signal.throwIfAborted()
+      return {
+        direct: true, amount: 0, currency: CLOUD_CREDIT_CURRENCY, metrics: {},
+        cloud: { accountId: String(binding.accountId), environment: binding.environment, priceVersion: 'unquoted', expiresAt: 0 },
+      }
+    }
+    const usage = billableUsage(request)
     let price: CloudPriceEstimate
     try {
       price = await entitlements.estimate({

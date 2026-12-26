@@ -27,6 +27,7 @@
   },
   "dependencies": {
     "@deepseek-ai/dsh-session": "workspace:^",
+    "@hua/policy": "workspace:~",
     "@hua/canvas": "workspace:~",
     "@hua/ids": "workspace:~",
     "@deepseek-ai/dsh-api-session-controller": "workspace:^",

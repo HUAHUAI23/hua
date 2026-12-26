@@ -184,6 +184,8 @@ export type PricingInput = Readonly<Record<string, number | string | boolean>>
 
 /** A cost estimate returned without provider credentials. */
 export interface CostEstimate {
+  /** Host-approved direct submission. No quote or price ceiling is required. */
+  readonly direct?: true
   readonly currency: string
   readonly amount: number
   readonly metrics: Readonly<Record<string, number>>
@@ -453,7 +455,7 @@ export interface GenerationService {
    * @returns A quote that can be shown, approved and persisted.
    * @throws CloudQuoteError when no cloud price is available.
    */
-  quote(task: ValidatedGeneration, source: ConnectionSource, signal: AbortSignal): Promise<CostEstimate>
+  quote(task: ValidatedGeneration, source: ConnectionSource, signal: AbortSignal, direct?: boolean): Promise<CostEstimate>
   /**
    * @param quoter - Cloud price provider for image and video tasks.
    * @returns Disposer removing the provider.
@@ -564,8 +566,21 @@ export class HuaGenerationService implements GenerationService {
     return spec.data
   }
 
-  async quote(task: ValidatedGeneration, source: ConnectionSource, signal: AbortSignal): Promise<CostEstimate> {
+  async quote(task: ValidatedGeneration, source: ConnectionSource, signal: AbortSignal, direct?: boolean): Promise<CostEstimate> {
     signal.throwIfAborted()
+    if (direct) {
+      if (source === 'byok') {
+        try {
+          return { ...this.estimate(task), direct: true }
+        } catch (error) {
+          if (!(error instanceof GenerationError)) throw error
+          return { currency: 'UNPRICED', amount: 0, metrics: {}, direct: true }
+        }
+      }
+      if (task.kind === 'audio' || !this.#cloudQuoter) throw new GenerationError('Cloud generation is unavailable', 'HUA_GEN_CONNECTION_MISSING')
+      const binding = await this.#cloudQuoter({ model: task.model, kind: task.kind, metrics: {}, direct: true }, signal)
+      return { ...binding, direct: true }
+    }
     const reference = this.estimate(task)
     if (source === 'byok') return reference
     if (task.kind === 'audio') throw new GenerationError('Cloud audio generation is unavailable', 'HUA_GEN_UNSUPPORTED')

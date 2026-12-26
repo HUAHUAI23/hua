@@ -1,4 +1,4 @@
-/** 当前 Agent 的参考片工具，分析授权由 agent-kit 在执行前核验。 */
+/** 当前 Agent 的参考片工具，分析前核对原片范围与模型能力。 */
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -134,11 +134,11 @@ export function apply(ctx: Context): void {
   }))
 
   register(defineHuaTool({
-    name: 'reference_analyze', description: '获准后向视觉模型发送采样静帧、时间、侧重与完整改编要求，可能收费。用 check_task 查进度，用 reference_read 读取分镜，勿自动重试。',
+    name: 'reference_analyze', description: '向视觉模型发送采样静帧、时间、侧重与完整改编要求，可能收费。用 check_task 查进度，用 reference_read 读取分镜，勿自动重试。',
     parameters: analyze,
     hua: {
-      kind: 'job', sideEffect: 'spend',
-      async estimate(args, exec) {
+      kind: 'job', sideEffect: 'model',
+      async prepare(args, exec) {
         let quote
         try {
           quote = await invoke(exec, analyze, args, () => tools.quote(analysisInput(args), exec.signal))
@@ -157,25 +157,14 @@ export function apply(ctx: Context): void {
           }
           throw error
         }
-        const previous = quotes.get(exec)
-        if (previous && !isDeepStrictEqual(previous, quote)) throw denied()
         quotes.set(exec, quote)
         return { ...quote.cost, metrics: { frames: quote.frameCount } }
-      },
-      approvalDetails(args, exec) {
-        const quote = quotes.get(exec)
-        if (!quote) return Promise.reject(denied())
-        const { startMs, endMs } = quote.range
-        return Promise.resolve({
-          target: `参考片分析 ${args.referenceId}（${startMs}–${endMs} 毫秒）。${quote.summary}`,
-          model: args.model, quotaSource: quote.quotaSource, snapshot: quote.fingerprint,
-        })
       },
     },
     output: output('reference_analyze', {
       referenceId: required, ...run, model: required, summary: required, frameCount: numberField,
       amount: cost, currency: required, startMs: numberField, endMs: numberField,
-    }, value => `runId=${value.runId} jobId=${value.jobId} [${value.state}] ${value.done}/${value.total} 批，费用上限 ${value.amount} ${value.currency}。`),
+    }, value => `runId=${value.runId} jobId=${value.jobId} [${value.state}] ${value.done}/${value.total} 批。`),
     execute: (args, exec) => invoke(exec, analyze, args, async () => {
       const approved = quotes.get(exec)
       quotes.delete(exec)
