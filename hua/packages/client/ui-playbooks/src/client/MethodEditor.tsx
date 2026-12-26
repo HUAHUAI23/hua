@@ -8,6 +8,7 @@ import { Field, Select } from '@hua/ui-kit/client'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { DocumentScope } from '@hua/documents/types'
 import { BUILTIN_METHOD_ID, type ContextRef, type MethodDefinition, type MethodSnapshot, type StageDefinition, type StepDefinition, type StepRef } from '@hua/playbooks/types'
+import { MethodModules } from './MethodModules.tsx'
 import { mapPlaybookErrorKey } from './domain.ts'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import { copyStage, inputKey, inputOptions, withSteps } from './methodDraft.ts'
@@ -42,6 +43,7 @@ interface Props {
 export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClose, onPublished }: Props) {
   const [initial] = useState(() => initialDraft(t('localeTag') === 'en' ? 'en' : 'zh-Hans', snapshot))
   const [draft, setDraft] = useState(initial)
+  const [modulesOpen, setModulesOpen] = useState(false)
   const [checked, setChecked] = useState(false)
   const suspendedInputs = useRef(new Map<StepDefinition['id'], number[]>())
   const [selectedId, setSelectedId] = useState(initial.stages[0]?.id)
@@ -49,7 +51,17 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
   const [creating, setCreating] = useState<StageDefinition | 'new'>()
   const client = useQueryClient()
   const publish = useMutation({
-    mutationFn: (method: MethodDefinition) => actions.publishMethod(scope, snapshot?.id === BUILTIN_METHOD_ID ? { ...method, purpose: 'activate' } : method),
+    mutationFn: (draft: MethodDefinition) => {
+      const originals = new Map(initial.modules?.map(item => [item.key, item]))
+      const modules = draft.modules?.map(item => {
+        const old = originals.get(item.key)
+        if (!old || (old.name === item.name && old.body === item.body && old.isEnabled === item.isEnabled
+          && old.activateWhen.join('\n') === item.activateWhen.join('\n'))) return item
+        return { ...item, version: old.version + 1 }
+      })
+      const method = modules ? { ...draft, modules } : draft
+      return actions.publishMethod(scope, snapshot?.id === BUILTIN_METHOD_ID ? { ...method, purpose: 'activate' } : method)
+    },
     onSuccess: async result => {
       client.setQueryData(playbooksKeys.method(result.id), result)
       await client.invalidateQueries({ queryKey: playbooksKeys.methods(scope) })
@@ -60,6 +72,8 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
     if (!publish.isPending && (draft === initial || window.confirm(t('discardDraft')))) onClose()
   }, [publish.isPending, draft, initial, t, onClose])
 
+  const invalidModule = draft.modules?.some(item => !item.name.trim() || item.name.length > 200 || item.body.length > 100_000
+    || item.activateWhen.length > 20 || item.activateWhen.some(condition => !condition.trim() || condition.length > 1000))
   const { stages, delivery } = draft
   const active = stages.find(stage => stage.id === selectedId) ?? stages[0]
   const setStages = useCallback((next: readonly StageDefinition[], deliveryId = delivery?.stageId, upgrading = false) => {
@@ -234,7 +248,11 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
       e.preventDefault()
       if (publish.isPending) return
       const invalid = e.currentTarget.querySelector<HTMLElement>('input:invalid, textarea:invalid, [aria-invalid="true"]')
-      setChecked(!!invalid)
+      setChecked(!!invalid || !!invalidModule)
+      if (invalidModule) {
+        setModulesOpen(true)
+        return
+      }
       if (invalid) {
         const details = invalid.closest('details')
         if (details) details.open = true
@@ -246,10 +264,14 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
         if (stage?.hidden) {
           setSelectedId(stages.find(item => item.id === stage.dataset.stage)?.id)
           requestAnimationFrame(focusInvalid)
+        setModulesOpen(false)
         } else focusInvalid()
       } else if (target) publish.mutate({ ...draft, delivery: { stageId: target.stageId, stepId: target.stepId } })
     }}>
-      <fieldset disabled={publish.isPending} className={styles.editorBody} data-checked={checked}>
+      {modulesOpen && <fieldset disabled={publish.isPending} className={styles.modalForm}>
+        <MethodModules method={draft} t={t} onChange={setDraft} />
+      </fieldset>}
+      <fieldset disabled={publish.isPending} hidden={modulesOpen} className={styles.editorBody} data-checked={checked}>
         <nav className={styles.stageNav} aria-label={t('stageList')}>
           <input aria-label={t('methodName')} placeholder={t('methodName')} required pattern=".*\S.*" value={draft.name}
             onChange={e => { setDraft({ ...draft, name: e.target.value }) }} />
@@ -297,8 +319,10 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
         </div>
       </fieldset>
       <footer className={styles.modalFooter}>
+        <button type="button" className={styles.secondaryButton} disabled={publish.isPending}
+          onClick={() => { setModulesOpen(!modulesOpen) }}>{t(modulesOpen ? 'backToSteps' : 'moduleEditor')}</button>
         <p className={styles.modalSubtitle}>{t(snapshot?.id === BUILTIN_METHOD_ID ? 'builtinHint' : 'snapshotHint')}</p>
-        {checked && <span role="alert" className={styles.errorAlert}>{t('fixFields')}</span>}
+        {checked && <span role="alert" className={styles.errorAlert}>{t(invalidModule ? 'moduleInvalid' : 'fixFields')}</span>}
         {publish.isError && <span role="alert" className={styles.errorAlert}>{t(mapPlaybookErrorKey(publish.error))}</span>}
         <button className={styles.secondaryButton} disabled={publish.isPending} type="button" onClick={cancel}>{t('cancel')}</button>
         <button className={styles.primaryButton} disabled={publish.isPending} type="submit">{t(publish.isPending ? 'publishing' : 'publish')}</button>

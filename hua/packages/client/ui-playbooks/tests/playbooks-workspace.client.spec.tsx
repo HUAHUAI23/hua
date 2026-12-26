@@ -952,7 +952,7 @@ describe('ui-playbooks Cordis client plugin registration', () => {
 })
 
 describe('method editor', () => {
-  async function openEditor(builtin = false) {
+  async function openEditor(builtin = false, shared = false) {
     const scroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
     HTMLElement.prototype.scrollIntoView = vi.fn()
     onTestFinished(() => {
@@ -965,12 +965,15 @@ describe('method editor', () => {
     const delivery = brandString<StepId>('final')
     const method = bench.playbooks.publish(scope, {
       ...SAMPLE_METHOD_DEF,
+      ...(shared && { formatVersion: 2, modules: [
+        { key: 'shared', name: 'Tone', body: 'Be specific', isEnabled: true, version: 3, activateWhen: ['Dialogue'] },
+      ] }),
       delivery: { stageId, stepId: delivery },
       stages: [{
         id: stageId, title: 'Writing',
         steps: [
-          { id: stepId, title: 'Draft', instruction: 'Write', context: [{ kind: 'source' }], scope: 'series' },
-          { id: delivery, title: 'Final', instruction: 'Polish', context: [{ kind: 'step', stageId, stepId }], scope: 'series' },
+          { id: stepId, title: 'Draft', ...(shared && { modules: ['shared'] }), instruction: 'Write', context: [{ kind: 'source' }], scope: 'series' },
+          { id: delivery, title: 'Final', ...(shared && { mayActivate: ['shared'] }), instruction: 'Polish', context: [{ kind: 'step', stageId, stepId }], scope: 'series' },
         ],
       }],
     })
@@ -1027,6 +1030,43 @@ describe('method editor', () => {
         count ? [{ kind: 'continuity', stageId: script.id, count }] : [],
       )
     }
+  })
+
+  it('edits shared guidance, blocks referenced deletion and previews only enabled modules before saving', async () => {
+    const { bench, editor, method } = await openEditor(false, true)
+    const original = method
+    const first = original.modules![0]!
+    const step = original.stages[0]!.steps[0]!
+    fireEvent.click(editor.getByText(en.moduleEditor))
+    fireEvent.click(editor.getAllByLabelText(en.kitDeleteModule)[0]!)
+    expect(editor.getByRole('alert').textContent).toContain(step.title)
+    expect(editor.getByRole('alert').textContent).toContain('Final')
+    fireEvent.change(editor.getAllByLabelText(en.kitModuleName)[0]!, { target: { value: 'Voice' } })
+    fireEvent.change(editor.getByLabelText(en.kitModuleContent + ' · Voice'), { target: { value: 'Use clear verbs' } })
+    fireEvent.click(editor.getByText(en.kitFullPreview))
+    expect(editor.getByText(/Use clear verbs/).textContent).toContain(step.instruction)
+    fireEvent.click(editor.getByText(en.kitModules, { exact: false, selector: 'button' }))
+    fireEvent.click(editor.getAllByRole('switch')[0]!)
+    fireEvent.click(editor.getByText(en.kitFullPreview))
+    expect(editor.queryByText(/Use clear verbs/)).toBeNull()
+    fireEvent.click(editor.getByText(en.publish))
+    await waitFor(() => { expect(bench.playbooks.listMethods(method.scope).items).toHaveLength(2) })
+    const saved = bench.playbooks.method(bench.playbooks.listMethods(method.scope).items.find(item => item.id !== method.id)!.id)
+    expect(saved.modules?.[0]).toMatchObject({ key: first.key, body: 'Use clear verbs', isEnabled: false, version: first.version + 1 })
+    expect(bench.playbooks.method(method.id).modules?.[0]).toEqual(first)
+  })
+
+  it('adds a fixed module, changes participation and deletes it only after detaching', async () => {
+    const { editor } = await openEditor(false)
+    fireEvent.click(editor.getByText(en.moduleEditor))
+    fireEvent.click(editor.getByText(en.kitAddModule))
+    fireEvent.change(editor.getByLabelText(en.newModule), { target: { value: 'optional' } })
+    fireEvent.change(editor.getByLabelText(en.conditions), { target: { value: 'Dialogue' } })
+    fireEvent.click(editor.getByLabelText(en.kitDeleteModule))
+    expect(editor.getByRole('alert').textContent).toContain(en.newModule)
+    fireEvent.change(editor.getByLabelText(en.newModule), { target: { value: 'off' } })
+    fireEvent.click(editor.getByLabelText(en.kitDeleteModule))
+    expect(editor.queryByLabelText(en.kitModuleName)).toBeNull()
   })
 
   it('saves an edited built-in as a new default while keeping the old work and original instructions', async () => {
