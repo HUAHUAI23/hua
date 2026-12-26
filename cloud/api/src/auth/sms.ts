@@ -12,6 +12,7 @@ const MAX_ATTEMPTS = 5
 
 /** Only the delivery provider receives a plaintext code. */
 export interface SmsProvider {
+  normalizePhone?(phone: string): string
   verifyCaptcha(token: string, ip: string): Promise<boolean>
   send(phone: string, code: string): Promise<void>
 }
@@ -79,6 +80,7 @@ export class SmsService {
 
   /** Reserves the cooldown before delivery. A failed send cannot activate a challenge. */
   async send({ phone, purpose, captcha }: SendSms, ip: string) {
+    if (this.#provider.normalizePhone) phone = this.#provider.normalizePhone(phone)
     if (!/^\+[1-9]\d{7,14}$/.test(phone)) throw new AuthError('HUA_AUTH_BAD_REQUEST', 400, 'Use an international phone number')
     const ipHash = this.#digest('ip', ip)
     const phoneHash = this.#digest('phone', phone)
