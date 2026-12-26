@@ -27,11 +27,13 @@ export interface NewImageConnection {
   readonly apiKey: string
   /** Replaces the generated name. */
   readonly name?: string
+  /** Address of a relay; without it the connection uses the official channel. */
+  readonly relayUrl?: string
 }
 
 /**
- * Add an image connection through the official channel: use, vendor, then the API key. The connection is saved and
- * tested when this returns, and the dialog still shows the result.
+ * Add an image connection: use, vendor, then the API key, with the address when it goes through a relay. The
+ * connection is saved and tested when this returns, and the dialog still shows the result.
  * @param page - Main window showing AI services.
  * @param connection - Vendor, key and optional name.
  * @returns The dialog showing `connection-test-result`.
@@ -44,6 +46,10 @@ export async function addImageConnection(page: Page, connection: NewImageConnect
   await next.click()
   await dialog.getByRole('radio', { name: connection.vendor }).click()
   await next.click()
+  if (connection.relayUrl !== undefined) {
+    await dialog.getByRole('radio', { name: /^(Relay|中转站)/ }).click()
+    await dialog.getByLabel(/^(Address|地址)$/).fill(connection.relayUrl)
+  }
   await dialog.getByLabel(/^(API key|API 密钥)$/).fill(connection.apiKey)
   if (connection.name !== undefined) await dialog.getByLabel(/^(Name|连接名称)$/).fill(connection.name)
   await dialog.getByRole('button', { name: /^(Save connection|保存连接)$/ }).click()
@@ -90,16 +96,28 @@ export async function addImageNode(page: Page): Promise<void> {
  * Create an image node, select it, enter a prompt in the generation panel and send it.
  * @param page - Main window showing the editor of a canvas without image nodes.
  * @param prompt - Text to generate from.
+ * @param modelKey - Model to pick before sending; required when the node starts without a model. If the editor still
+ *   reports no connection for it, the model's connection is rechecked first.
  * @returns The new node, which shows the image once the task finishes.
  */
-export async function generateImage(page: Page, prompt: string): Promise<Locator> {
+export async function generateImage(page: Page, prompt: string, modelKey?: string): Promise<Locator> {
   await addImageNode(page)
   const node = page.locator('.react-flow__node-image_generation')
   await node.click()
   const composer = page.getByTestId('generation-composer')
+  if (modelKey !== undefined) {
+    await composer.getByRole('button', { name: /^(Model|模型)$/ }).click()
+    await composer.locator(`[data-model-key="${modelKey}"]`).click()
+  }
   await composer.getByRole('textbox', { name: /^(Prompt|提示词)$/ }).fill(prompt)
   // The node shows the prompt once the canvas accepted the edit, so sending uses it.
   await node.filter({ hasText: prompt }).waitFor()
+  if (modelKey !== undefined) {
+    // The editor read model availability when it opened, which may be before the connection was saved.
+    const recheck = composer.getByTestId('inspector-recheck-connection')
+    await recheck.or(composer.locator('[data-testid="node-run-button"]:enabled')).first().waitFor()
+    if (await recheck.isVisible()) await recheck.click()
+  }
   await composer.getByTestId('node-run-button').click()
   return node
 }

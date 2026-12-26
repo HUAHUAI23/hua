@@ -473,13 +473,18 @@ async function main(): Promise<void> {
   })
   let hostEnvironment: NodeJS.ProcessEnv = process.env
   const prepareHostEnvironment = async (): Promise<void> => {
+    const inherited = await loginShell
     hostEnvironment = {
-      ...await loginShell, HUA_HOME: process.env.HUA_HOME, DSH_HOME: process.env.DSH_HOME,
+      ...inherited, HUA_HOME: process.env.HUA_HOME, DSH_HOME: process.env.DSH_HOME,
       ...(app.isPackaged ? {
+        // Providers simulate unless the mode is `real`. An installed application calls the services the user
+        // configured; unpackaged launches keep the simulation default so development never spends money by accident.
+        HUA_MODEL_MODE: inherited.HUA_MODEL_MODE || 'real',
         ...await packagedFfmpegEnvironment(process.resourcesPath),
         ...await packagedCloudEnvironment(process.resourcesPath),
       } : {}),
     }
+    console.info(`desktop: model mode ${hostEnvironment.HUA_MODEL_MODE === 'real' ? 'real' : 'mock'}`)
   }
   let quitting = false
   let startup: Promise<void> | undefined

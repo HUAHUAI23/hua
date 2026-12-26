@@ -199,6 +199,57 @@ class Dispatch(unittest.TestCase):
         self.assertEqual((job["pool"], args[0]), ("claude", "claude"))
         self.assertEqual(args[3:7], ["--model", "claude-sonnet-5-6", "--effort", "high"])
 
+    def test_new_task_avoids_slot_awaited_by_queued_fix(self):
+        waiting = new_task(dict(number=42, labels=set(), body=""), "E1", "claude", "E2-test")
+        waiting.update(kind="fix", pr=52, branch="e1/fix", pool="claude")
+        self.jobs.return_value = [waiting]
+        self.issues.return_value = [dict(number=42, labels=[], body=""),
+                                    dict(number=7, labels=[dict(name="ready")], body="")]
+        cycle()
+        self.assertEqual([(c.args[0]["number"], c.args[0]["slot"]) for c in self.start.call_args_list], [(7, "E2")])
+
+    def test_new_task_avoids_author_slot_of_pr_in_review(self):
+        reviewing = new_task(dict(number=42, labels=set(), body=""), "E1", "codex", "E2-test")
+        reviewing.update(kind="review", state="running", slot="E3", pr=52, branch="e1/fix")
+        self.jobs.return_value = [reviewing]
+        self.issues.return_value = [dict(number=42, labels=[dict(name="in-review")], body=""),
+                                    dict(number=7, labels=[dict(name="ready")], body="")]
+        with patch("controller.reconcile"):
+            cycle()
+        self.assertEqual([(c.args[0]["number"], c.args[0]["slot"]) for c in self.start.call_args_list], [(7, "E2")])
+
+    def test_urgent_review_goes_before_lower_issue_number(self):
+        (self.root / "pools.conf").write_text("codex 0\naiproxy 1\n")
+        self.queue_reviews(2)
+        issues = [dict(number=1, labels=[dict(name="in-review")], body="", milestone=dict(title="M2")),
+                  dict(number=2, labels=[dict(name="in-review")], body="", milestone=dict(title="M0"))]
+        self.issues.side_effect = lambda *args: [issue.copy() for issue in issues]
+        cycle()
+        self.assertEqual([c.args[0]["number"] for c in self.start.call_args_list], [2])
+
+    def test_review_avoids_slot_awaited_by_queued_fix(self):
+        (self.root / "pools.conf").write_text("codex 0\naiproxy 1\n")
+        self.queue_reviews(1)
+        self.jobs.return_value[0].update(sid=None, sid_cli=None)
+        waiting = new_task(dict(number=42, labels=set(), body=""), "E1", "codex", "E2-test")
+        waiting.update(kind="fix", pr=52, branch="e1/fix", pool="codex")
+        self.jobs.return_value.append(waiting)
+        issues = [dict(number=1, labels=[dict(name="in-review")], body=""), dict(number=42, labels=[], body="")]
+        self.issues.side_effect = lambda *args: [issue.copy() for issue in issues]
+        cycle()
+        self.assertEqual([(c.args[0]["number"], c.args[0]["slot"]) for c in self.start.call_args_list], [(1, "E3")])
+
+    def test_codex_reserve_stops_new_sessions_at_weekly_floor(self):
+        (self.root / "pools.conf").write_text("codex 1\n")
+        (self.root / "models.conf").write_text("reserve codex 0 35\n")
+        for used, launched in ((65, False), (64, True)):
+            self.issues.return_value = [dict(number=7, labels=[dict(name="ready")], body="")]
+            output = f"Current session: 0% used\nCurrent week: {used}% used"
+            with patch("controller.run", side_effect=lambda *args, **kw: output if args[-1].endswith("codex_quota.py") else ""):
+                (self.root / "health.json").unlink(missing_ok=True)
+                cycle()
+            self.assertEqual(self.start.called, launched)
+
     def test_quota_switch_from_aiproxy_to_codex_keeps_session(self):
         self.issues.return_value = [dict(number=42, labels=[], body="")]
         job = new_task(dict(number=42, labels=set(), body=""), "E1", "aiproxy", "E2-test")

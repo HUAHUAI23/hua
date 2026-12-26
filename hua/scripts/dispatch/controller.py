@@ -396,11 +396,12 @@ def cycle(only=None):
             if (pool == exclude or preference not in (pool, "any", None) or config[pool] <= 0
                     or paused(pool) or h.get("until", 0) > now or h.get("disabled")):
                 continue
-            if pool in METERED:
-                query = ("agy", "usage") if pool == "agy" else ("claude", "-p", "/usage")
+            if pool in METERED or pool in reserve:
+                query = {"agy": ("agy", "usage"), "claude": ("claude", "-p", "/usage"),
+                         "codex": ("python3", "-B", str(HERE / "codex_quota.py"))}[pool]
                 try:
                     left = remaining_quota(pool, run(*query, timeout=60),
-                                           {pool_model(pool, effort)[0] for effort in EFFORTS})
+                                           {pool_model(pool, effort)[0] for effort in EFFORTS} if pool == "agy" else ())
                 except (OSError, subprocess.SubprocessError):
                     left = None
                 if left is None:
@@ -452,7 +453,8 @@ def cycle(only=None):
 
     # 先修复，再审查，最后续做新功能：名额少时先让写好的 PR 合并。
     queued = (j for j in tasks if j["number"] in issues and j["state"] == "queued" and j.get("after", 0) <= now)
-    for job in sorted(queued, key=lambda j: {"fix": 0, "review": 1}.get(j["kind"], 2)):
+    order = {number: rank for rank, number in enumerate(i["number"] for i in sorted(issues.values(), key=priority))}
+    for job in sorted(queued, key=lambda j: ({"fix": 0, "review": 1}.get(j["kind"], 2), order[j["number"]])):
         review = job["kind"] == "review"
         slot = job["slot"]
         if review:
@@ -477,7 +479,9 @@ def cycle(only=None):
             if not candidates:
                 continue
             if not job.get("sid") or slot not in candidates:
-                slot = next((s for s in candidates if s != job["author"]), candidates[0])
+                awaited = {j["slot"] for j in tasks if j["state"] == "queued" and j["kind"] == "fix"}
+                others = [s for s in candidates if s != job["author"]]
+                slot = next((s for s in others if s not in awaited), (others or candidates)[0])
         else:
             if slot not in free:
                 continue
@@ -497,7 +501,9 @@ def cycle(only=None):
         if issue["number"] in known or not ready(issue, merged):
             continue
         branch = recorded_branch(issue)
-        slot = branch_slot(issue, branch) if branch else free[0]
+        # 修复和续做固定在分支所属槽位，新任务优先避开有未完成任务的槽位，避免退回的修复排队。
+        awaited = {j["author"] for j in tasks if j["state"] not in ("done", "blocked")}
+        slot = branch_slot(issue, branch) if branch else next((s for s in free if s not in awaited), free[0])
         if slot not in free:
             continue
         pool = choose(label(issue, "pool/", "any"), "block:B5" in issue["labels"])

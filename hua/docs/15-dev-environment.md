@@ -43,10 +43,21 @@
 
 产品负责人决定（2026-12-12）：**开发阶段不调用真实模型，全部用 mock**；工程完成、灰度发布时由产品负责人用真实 key 测试。因此：
 
-- 对话（LLM）、生图、生视频的 Provider 都必须有 mock 实现：确定性的、可录制回放的假响应（流式输出、工具调用、错误、超时、取消都要能模拟），在 `HUA_MODEL_MODE=mock`（默认值）时启用；
+- 对话（LLM）、生图、生视频的 Provider 都必须有 mock 实现：确定性的、可录制回放的假响应（流式输出、工具调用、错误、超时、取消都要能模拟），在 `HUA_MODEL_MODE` 不为 `real` 时启用（开发、测试与 CI 未设置时即为模拟）；
 - 测试、CI、演示脚本、评测用例全部基于 mock 与录制回放；B6、B7 中「每周真实模型评测」推迟到灰度阶段；
 - 需要真实 key 的 harness 端到端测试（读取 `DEEPSEEK_API_KEY`）在没有 key 时跳过，这是预期行为；
-- 灰度时产品负责人在环境文件中加入 key 并设 `HUA_MODEL_MODE=real`，届时再定 key 的种类与消费上限。
+- 灰度时产品负责人用自己的真实 key 测试，届时再定 key 的种类与消费上限；在开发环境中调用真实模型须显式设 `HUA_MODEL_MODE=real`。
+
+**安装版默认真实模式**（[#834](https://github.com/HUAHUAI23/hua/issues/834)）。用户拿到安装版后用自己的密钥生图、生视频，所以桌面主进程在启动 Host 前决定模式：
+
+| 启动方式 | 未设置 `HUA_MODEL_MODE` | 显式设置 |
+|---|---|---|
+| 安装版（`app.isPackaged`） | `real` | 按设置值 |
+| 未打包（开发、测试、CI） | 模拟，避免误扣费 | 按设置值 |
+
+主进程启动日志写 `desktop: model mode real` 或 `desktop: model mode mock`。真实调用仍受用户密钥、来源选择和生成审批约束。
+
+安装包验收（`apps/desktop/scripts/smoke-installed-package.mjs`）因此分两类：不设置 `HUA_MODEL_MODE` 的步骤中，新建中转连接指向本机模拟厂商服务，要求测试连接与生图都带着所填密钥到达该服务；沿用模拟回放或保存占位密钥的步骤显式设 `HUA_MODEL_MODE=mock`。生图、生视频连接只接受 HTTPS 地址，模拟服务使用每次验收现场生成的证书，经 `NODE_EXTRA_CA_CERTS` 让应用信任（需要 `openssl` 命令）。验收不使用真实密钥，不访问真实厂商。
 
 ## 2. 多人共用一台机器：隔离规则
 

@@ -17,6 +17,7 @@ import { readPackagedCloud } from '../src/cloud-environment.ts'
 import { verifyFfmpegResources } from '../src/ffmpeg-resources.ts'
 import { removePackageFromAsar } from './asar-bundle-utils.mjs'
 import { requiredRuntimePackageFiles } from './pack-hua-runtime.ts'
+import { generateThroughRelay, startRelayVendor } from './smoke-relay.mjs'
 import { smokeRenderer } from './smoke-renderer.mjs'
 import { VIDEO_ACCEPTANCE_PATCH, verifyVideoWorkspace } from './smoke-video.mjs'
 
@@ -157,6 +158,7 @@ async function verifyHuaBundle(archivePath) {
 }
 
 const HOST_STARTED = 'dsh desktop host: profile startup completed'
+const REAL_MODE = /^desktop: model mode real$/mu
 const KEYCHAIN_ACCESS = /^(?:hua keychain: safe-storage|desktop secure storage: safeStorage|desktop account storage: (?:safeStorage|account token))/mu
 
 /**
@@ -300,8 +302,11 @@ function shareUserKeychains(home) {
  */
 async function verifyFirstSavedKey(executable, home) {
   const apiKey = `sk-hua-acceptance-${randomBytes(16).toString('hex')}`
+  // Saving tests the connection, which in real mode would send this disposable key to the vendor.
+  const simulation = { HUA_MODEL_MODE: 'mock' }
   const saved = await smokeRenderer(executable, {
     home,
+    imageReplayEnv: simulation,
     screenshotPath: join(screenshotRoot, 'canvas-home-saved-key.png'),
     diagnosticDirectory: join(screenshotRoot, 'diagnostics', 'saved-key'),
     timeoutMs: SCENARIO_TIMEOUT_MS,
@@ -320,6 +325,7 @@ async function verifyFirstSavedKey(executable, home) {
 
   const reopened = await smokeRenderer(executable, {
     home,
+    imageReplayEnv: simulation,
     screenshotPath: join(screenshotRoot, 'canvas-home-reopened-saved-key.png'),
     diagnosticDirectory: join(screenshotRoot, 'diagnostics', 'reopened-saved-key'),
     timeoutMs: SCENARIO_TIMEOUT_MS,
@@ -385,6 +391,35 @@ async function verifyGeneratedImage(executable) {
     console.log(`desktop acceptance: ${values.target} decoded the generated image and its WebP thumbnail`)
   } finally {
     await replay.close()
+  }
+}
+
+/**
+ * Run the installed application without `HUA_MODEL_MODE`, as a user starts it: a new relay connection must be tested and
+ * used for one image through requests that reach the relay with the entered key.
+ * @param {string} executable Installed Electron executable.
+ */
+async function verifyRealModeRelay(executable) {
+  const home = join(temporary, 'relay-home')
+  mkdirSync(home)
+  if (values.target.startsWith('mac-')) shareUserKeychains(home)
+  const relay = await startRelayVendor(temporary)
+  try {
+    const apiKey = `sk-hua-acceptance-${randomBytes(16).toString('hex')}`
+    const { hostOutput } = await smokeRenderer(executable, {
+      home,
+      imageReplayEnv: relay.env,
+      diagnosticDirectory: join(screenshotRoot, 'diagnostics', 'relay'),
+      timeoutMs: SCENARIO_TIMEOUT_MS,
+      workspaceAction: async page => {
+        await generateThroughRelay(page, relay, apiKey)
+        await page.screenshot({ path: join(screenshotRoot, 'relay-generated-image.png') })
+      },
+    })
+    if (!REAL_MODE.test(hostOutput)) throw new Error('desktop acceptance: the installed application did not start in real model mode')
+    console.log(`desktop acceptance: ${values.target} without HUA_MODEL_MODE tested a relay connection and generated an image through it`)
+  } finally {
+    await relay.close()
   }
 }
 
@@ -465,6 +500,7 @@ try {
     await verifyFirstSavedKey(application.executable, keyHome)
   }
 
+  await verifyRealModeRelay(application.executable)
   await verifyGeneratedImage(application.executable)
   await verifyInstalledVideo(application.executable, ffmpegRoot)
 

@@ -586,6 +586,20 @@ describe('desktop main startup', () => {
     expect(window.show).toHaveBeenCalledOnce()
   })
 
+  it.each([
+    { packaged: true, configured: undefined, host: 'real', logged: 'real' },
+    { packaged: true, configured: '', host: 'real', logged: 'real' },
+    { packaged: true, configured: 'mock', host: 'mock', logged: 'mock' },
+    { packaged: false, configured: undefined, host: undefined, logged: 'mock' },
+    { packaged: false, configured: 'real', host: 'real', logged: 'real' },
+  ])('starts the Host in $logged model mode (packaged=$packaged, HUA_MODEL_MODE=$configured)', async ({ packaged, configured, host, logged }) => {
+    harness.app.isPackaged = packaged
+    vi.stubEnv('HUA_MODEL_MODE', configured)
+    await readyForUpdate()
+    expect(harness.hosts[0]!.options.environment?.HUA_MODEL_MODE).toBe(host)
+    expect(console.info).toHaveBeenCalledWith(`desktop: model mode ${logged}`)
+  })
+
   it.each([true, false])('selects the package manager before Host startup (packaged=%s)', async (packaged) => {
     harness.app.isPackaged = packaged
     await readyForUpdate()
@@ -3187,7 +3201,7 @@ describe('desktop main startup', () => {
         profilePatchBackup: 'desktop-test-profile/cordis.patch.yml.bak-1789555200000', homePatch: 'unchanged',
       })
     } else {
-      expect(console.info).not.toHaveBeenCalled()
+      expect(console.info).not.toHaveBeenCalledWith('Desktop profile recovery completed:', expect.anything())
     }
     expect(harness.dialog.showMessageBox).toHaveBeenCalledOnce()
     expect(harness.windows[0]!.urls).toEqual(['dsh-app://app/'])
