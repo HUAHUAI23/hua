@@ -23,7 +23,7 @@
 | 路线 | 入口 | 最终文档版本 | 画布收敛节点身份 | 最终选版 | 合成时长 | LLM 链计费 | 视觉分析计费 | 视频生成计费 | 合成 / 拒批 / 重启重复计费 | 计费总计 |
 |---|---|---|---|---|---:|---:|---:|---:|---:|---:|
 | 导演（`director`） | `preset:hua-director` | `doc:script@v2`、`style:profile@v1`、`doc:storyboard@v2` | `doc:storyboard:s01..s03`（3 节点） | `s01=v1, s02=v2, s03=v1` | `8000 ms` | `8` | `0` | `4` | `0 / 0 / 0` | `12` |
-| 剧本工作台（`playbook`） | `panel:playbooks` | `doc:source@v1`、`doc:ep1-outline@v1`、`doc:ep1-script@v2`、`doc:ep2-outline@v2`、`doc:ep2-script@v4`、`doc:ep3-script@v2` | 不插画布（仅 `handoff` 交接确切版本） | — | 不合成 | `7` | `0` | `0` | `0 / 0 / 0` | `7` |
+| 文字创作（`playbook`） | `panel:playbooks` | `doc:source@v1`、`doc:ep1-outline@v1`、`doc:ep1-script@v2`、`doc:ep2-outline@v2`、`doc:ep2-script@v4`、`doc:ep3-script@v2` | 不插画布（仅 `handoff` 交接确切版本） | — | 不合成 | `7` | `0` | `0` | `0 / 0 / 0` | `7` |
 | 参考片（`reference`） | `panel:reference-video` | `doc:ref-storyboard@v2` | `doc:ref-storyboard:r01..r03`（3 节点） | `r01=v1, r02=v2, r03=v1` | `8000 ms` | `1` | `1` | `4` | `0 / 0 / 0` | `6` |
 
 关键阶段约束（由 `runner.ts` 强制断言）：

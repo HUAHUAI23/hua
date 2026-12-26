@@ -1,6 +1,6 @@
 # @hua/playbooks
 
-`ctx.playbooks` 提供 [PLY §3](../../../docs/modules/PLY.md#3-服务接口) 的 Host 单步写作服务。方法发布总是产生新 ID。作品固定引用创建时的方法快照和原文起点，估价按所选材料的当前版本、目标和费用上限生成请求摘要。位置用阶段 ID、步骤 ID 和集号定位，全剧稿使用 `null`。
+`ctx.playbooks` 提供 [PLY §3](../../../docs/modules/PLY.md#3-服务接口) 的 Host 单步写作服务。方法发布总是产生新 ID。作品固定引用创建时的方法快照和原文起点，估价按所选材料的当前版本、目标和费用上限生成请求摘要。位置用阶段 ID、步骤 ID 和集号定位，全文稿使用 `null`。
 
 SQLite 方法摘要列表只读取并校验摘要元数据。方法详情与作品查询会校验方法快照摘要、定义和引用；作品查询还会校验持久化分集的连续编号。作品列表按更新时间和 ID 降序续页。新建作品先核对同域当前原文版本，并永久保存该版本起点。只有工作台 provider 持有 CHN 的 `PlaybookChains`。派发和采纳必须使用同一个 PLY 运行 ID。普通 `ctx.chains.apply` 无权采纳工作台候选。拒绝不写文档。采纳以唯一的文档回执建立检查点，手改通过 `amend` 确认已绑定的 DOC 版本。读取时找不到稿件或存储失败分别返回 `HUA_PLY_NOT_FOUND` 或 `HUA_PLY_STORAGE_FAILED`，`details.causeCode` 保留 DOC 错误码，作品修订和检查点不变。交接只返回仍然有效的交付稿版本。
 
@@ -16,7 +16,7 @@ Host 提交变更后发送通知，消费方按载荷中的标识重新查询。
 
 `createFakePlaybooks` 接收同一个 DOC 服务、`createFakeChains` 的 `chains` 和 `playbooks`（传给 `playbookChains`），以及 Host 绑定的 `canAccess`、`approved` 和 `origin`。每个实例独立保存记录。测试可通过 `onChanged`、`onRun`、`onCheckpoint` 接收通知，使用 `reconcile` 模拟 Host 收到链终态后的回查。内存服务不建表、不启动真实 job，也不持久化记录。
 
-fake 在追加检查点时增加作品修订。请求重放与决定重放先核对已有记录。采纳中或结果不明的运行仍占用活动名额。工作台位置沿用 PLY-0 样本的稳定步骤 ID。全剧准备只展开一次，各集从准备完成处按集内顺序推进。`continuity` 为 0 时不等待前几集。阶段默认等待上一阶段完成，指定 `follows` 后按同集交付稿就绪情况开放。语言使用 CHN 的 `zh-Hans` 或 `en`。材料只传所选原文和上游版本，检查点另存对应位置和父检查点。
+fake 在追加检查点时增加作品修订。请求重放与决定重放先核对已有记录。采纳中或结果不明的运行仍占用活动名额。工作台位置沿用 PLY-0 样本的稳定步骤 ID。全文准备只展开一次，各集从准备完成处按集内顺序推进。`continuity` 为 0 时不等待前几集。阶段默认等待上一阶段完成，指定 `follows` 后按同集交付稿就绪情况开放。语言使用 CHN 的 `zh-Hans` 或 `en`。材料只传所选原文和上游版本，检查点另存对应位置和父检查点。
 
 `PlaybooksController` 通过 `playbooks` Remote 命名空间适配全部查询、命令与 `watch` 订阅流（对应 `@hua/playbooks/remote` 与 `@hua/playbooks/types`）。每次 Remote 调用均由 Host 从当前 `Peer` 解析作者（固定为 `person`）、绑定作用域、域归属与审批状态，经 `runWithPlaybookRemoteContext` / `getPlaybookRemoteContext` 传入服务；客户端不能指定作者或伪造审批，越权与不存在统一返回 `HUA_PLY_NOT_FOUND`，非预期内部异常不会泄露路径、提示词或堆栈。
 
@@ -26,25 +26,25 @@ fake 在追加检查点时增加作品修订。请求重放与决定重放先核
 
 ## 本机存储
 
-Host 加载 `@hua/playbooks` 插件后通过 `ctx.huaDb` 登记 `playbooks` 迁移 1–3，并在 `canvas`、`documents`、`chains` 与 `playbookChains` 就绪后挂载唯一的 `ctx.playbooks` 实例（`recoverOnStart: true`）与 `PlaybooksController`（由 `typert-loader` 自动登记 `@hua/playbooks/typert`）。`canAccess`、`approved` 与 `origin` 分别由 Host 对照当前工具调用的会话画布绑定与花费门控，或已认证本机所有者 `Peer` 的实时画布域与单次报价台账（含会话、模型路由和额度来源一致性校验）动态解析。方法快照、作品、检查点分别通过 `writeSyncable` 写入 `script_methods`、`scripts`、`script_checkpoints`，对应的 outbox 实体为 `script_method`、`script`、`script_checkpoint`。作品只能引用同域方法。全剧位置的 `episode_no` 为 0，检查点只引用 DOC 版本，父记录必须在同作品同位置。墓碑仍保留序号。
+Host 加载 `@hua/playbooks` 插件后通过 `ctx.huaDb` 登记 `playbooks` 迁移 1–3，并在 `canvas`、`documents`、`chains` 与 `playbookChains` 就绪后挂载唯一的 `ctx.playbooks` 实例（`recoverOnStart: true`）与 `PlaybooksController`（由 `typert-loader` 自动登记 `@hua/playbooks/typert`）。`canAccess`、`approved` 与 `origin` 分别由 Host 对照当前工具调用的会话画布绑定与花费门控，或已认证本机所有者 `Peer` 的实时画布域与单次报价台账（含会话、模型路由和额度来源一致性校验）动态解析。方法快照、作品、检查点分别通过 `writeSyncable` 写入 `script_methods`、`scripts`、`script_checkpoints`，对应的 outbox 实体为 `script_method`、`script`、`script_checkpoint`。作品只能引用同域方法。全文位置的 `episode_no` 为 0，检查点只引用 DOC 版本，父记录必须在同作品同位置。墓碑仍保留序号。
 
-`script_runs` 仅存本机。每部作品仅允许一条处于 `queued`、`running`、`awaiting_checkpoint`、`applying` 或 `unknown` 的记录，运行记录在迁移 2 中持久化原始 `expectedRevision`。采纳时在同一事务中写入检查点、递增作品 `revision` 并更新运行回执，备份修订 `rev` 由数据库独立维护。Host 使用 `createPlaybookCatalog` 实现方法发布、详情与分页查询，作品创建、读取和列表，以及手改确认与交接；使用 `createPlaybookRunner` 接入单步 `estimate`、`run`、`cancel`、`reconcile` 与 `decide`，并在 `read` 中恢复本机活动运行。估价将方法指令、按全剧优先再按集号升序排列的承接材料（移植自 `reference/mina/apps/api/src/modules/screenwriting/engine/step-runner.ts` 的 `stableReferenceOrder`）、写入目标与 `chains.estimate` 费用上限冻结为规范摘要；启动先核对作用域、同键幂等记录、未漂移报价与 Host 审批，在 SQLite `BEGIN IMMEDIATE` 事务中登记 `queued` 占位并发出通知复核后再调用 `PlaybookChains.run`，同键并发只派发一次，异参、旧报价、输入漂移与未授权零调用。普通连接核对其他连接刚登记的占位时，按键查不到链就保留 `queued`，以便启动方继续派发。已登记链运行 ID 的记录缺失时仍冻结为 `unknown`。`cancel`、`reconcile` 与 `decide` 在判断运行状态前均复核所属作品的访问权限，撤权后统一返回 `HUA_PLY_NOT_FOUND`。`reconcile` 只读 CHN 运行与回执，成功候选经依据复核后进入待审。采纳执行期间显示 `applying`。返回结果不明或重启后，SQLite 保留 `applying`，作品视图、同请求重放和未能确认回执的对账均返回 `unknown` 与 `HUA_PLY_OUTCOME_UNKNOWN`。工作台提供 `reconcile`，直到核实唯一文档回执并补记检查点。采纳先原子登记 `applying`，通知返回后再次核对权限、作品修订、当前运行、目标与直接和间接依据。写前复核失败时恢复待审并返回原错误，读取恢复后可重新采纳或拒绝。复核通过后由 `PlaybookChains.apply` 写入 DOC 并在 SQLite 同步记录检查点与运行回执；拒绝只结束运行而保留既有稿件。结果不明或落库失败时保持活动名额冻结等待核对，后续决定可幂等重放。
+`script_runs` 仅存本机。每部作品仅允许一条处于 `queued`、`running`、`awaiting_checkpoint`、`applying` 或 `unknown` 的记录，运行记录在迁移 2 中持久化原始 `expectedRevision`。采纳时在同一事务中写入检查点、递增作品 `revision` 并更新运行回执，备份修订 `rev` 由数据库独立维护。Host 使用 `createPlaybookCatalog` 实现方法发布、详情与分页查询，作品创建、读取和列表，以及手改确认与交接；使用 `createPlaybookRunner` 接入单步 `estimate`、`run`、`cancel`、`reconcile` 与 `decide`，并在 `read` 中恢复本机活动运行。估价将方法指令、按全文优先再按集号升序排列的承接材料（移植自 `reference/mina/apps/api/src/modules/screenwriting/engine/step-runner.ts` 的 `stableReferenceOrder`）、写入目标与 `chains.estimate` 费用上限冻结为规范摘要；启动先核对作用域、同键幂等记录、未漂移报价与 Host 审批，在 SQLite `BEGIN IMMEDIATE` 事务中登记 `queued` 占位并发出通知复核后再调用 `PlaybookChains.run`，同键并发只派发一次，异参、旧报价、输入漂移与未授权零调用。普通连接核对其他连接刚登记的占位时，按键查不到链就保留 `queued`，以便启动方继续派发。已登记链运行 ID 的记录缺失时仍冻结为 `unknown`。`cancel`、`reconcile` 与 `decide` 在判断运行状态前均复核所属作品的访问权限，撤权后统一返回 `HUA_PLY_NOT_FOUND`。`reconcile` 只读 CHN 运行与回执，成功候选经依据复核后进入待审。采纳执行期间显示 `applying`。返回结果不明或重启后，SQLite 保留 `applying`，作品视图、同请求重放和未能确认回执的对账均返回 `unknown` 与 `HUA_PLY_OUTCOME_UNKNOWN`。工作台提供 `reconcile`，直到核实唯一文档回执并补记检查点。采纳先原子登记 `applying`，通知返回后再次核对权限、作品修订、当前运行、目标与直接和间接依据。写前复核失败时恢复待审并返回原错误，读取恢复后可重新采纳或拒绝。复核通过后由 `PlaybookChains.apply` 写入 DOC 并在 SQLite 同步记录检查点与运行回执；拒绝只结束运行而保留既有稿件。结果不明或落库失败时保持活动名额冻结等待核对，后续决定可幂等重放。
 
 ### 取消和重启
 
 Host 在 CHN 恢复运行和应用回执后，以 `recoverOnStart: true` 创建独占冷启动的 `createPlaybookRunner` 实例。它订阅 `hua/chains/settled` 和 `hua/chains/applied`，并对有权访问的活动运行逐一执行与手动核对相同的只读查询。普通连接默认只订阅通知。通知只按域和链 ID 触发回查，状态以 CHN 持久记录为准。
 
-迁移 3 给本机 `script_runs` 增加 `dispatch_started`。新占位为 0，派发前复核通过的事务将它置为 1。冷启动时仅在按域和原键确认无链、占位仍为 0 时记为中断。旧记录默认为 1，查不到链时冻结为未知。核对期间不调用 `run` 或 `apply`。补记检查点前核对同一链的唯一回执、同域剧本稿、目标版本及该版本的正文和依据。后续手改不改变回执指向的历史版本。回执缺失、冲突或文档不可读时，写入未决的运行继续冻结。
+迁移 3 给本机 `script_runs` 增加 `dispatch_started`。新占位为 0，派发前复核通过的事务将它置为 1。冷启动时仅在按域和原键确认无链、占位仍为 0 时记为中断。旧记录默认为 1，查不到链时冻结为未知。核对期间不调用 `run` 或 `apply`。补记检查点前核对同一链的唯一回执、同域作品稿、目标版本及该版本的正文和依据。后续手改不改变回执指向的历史版本。回执缺失、冲突或文档不可读时，写入未决的运行继续冻结。
 
-取消只转交给同域仍在运行的工作台剧本链。CHN 首个持久终态决定结果，成功的候选保留待审。排队、采纳中和未知状态拒绝取消。取消响应丢失时冻结名额，核对不重发取消。
+取消只转交给同域仍在运行的文字创作链。CHN 首个持久终态决定结果，成功的候选保留待审。排队、采纳中和未知状态拒绝取消。取消响应丢失时冻结名额，核对不重发取消。
 
 Host 为目录传入与 Controller 共用的 Cordis 上下文 `ctx`。方法发布和作品创建提交后发出 `hua/playbooks/changed`。Host 收到 CHN 的文档回执后调用目录的 `commitAdoption`，核对作品修订、运行归属、链运行 ID 和 `applying` 状态。相同回执重放返回已登记检查点且不重复通知，不同回执返回冲突。事务提交后依次发出 `hua/playbooks/changed`、`hua/playbooks/checkpoint` 和 `hua/playbooks/run`，运行状态为 `adopted`。修订冲突和事务回滚均不通知。
 
 ## 分集推进
 
-分集阶段按 `batchSize` 从第 1 集连续分批，末批止于作品最后一集。首批先执行一次全剧准备，每集从 `resumeStep` 开始。批次只标记进度，每次授权仍限一个位置。阶段最后一步是该集的交付稿。`follows` 按集号检查上游交付稿，只有显式选择的材料才进入 CHN。承接窗口跨批次连续取前 0–5 集，遇到未采纳的位置就列出缺口。
+分集阶段按 `batchSize` 从第 1 集连续分批，末批止于作品最后一集。首批先执行一次全文准备，每集从 `resumeStep` 开始。批次只标记进度，每次授权仍限一个位置。阶段最后一步是该集的交付稿。`follows` 按集号检查上游交付稿，只有显式选择的材料才进入 CHN。承接窗口跨批次连续取前 0–5 集，遇到未采纳的位置就列出缺口。
 
-`read` 返回的 `stages[].batch` 是该阶段首个未完成位置所在的批次，含从 1 开始的序号 `index` 和首尾集号 `from`、`to`。全剧阶段或已完成阶段返回 `null`。未指定焦点且无活动运行时，工作台从各阶段首个未完成的位置中选择已就绪的最早一集，同集按阶段顺序选择。显式查看和重写不改变批次，待审或拒绝的候选不替换已采纳稿。
+`read` 返回的 `stages[].batch` 是该阶段首个未完成位置所在的批次，含从 1 开始的序号 `index` 和首尾集号 `from`、`to`。全文阶段或已完成阶段返回 `null`。未指定焦点且无活动运行时，工作台从各阶段首个未完成的位置中选择已就绪的最早一集，同集按阶段顺序选择。显式查看和重写不改变批次，待审或拒绝的候选不替换已采纳稿。
 
 ## 检查点追溯
 

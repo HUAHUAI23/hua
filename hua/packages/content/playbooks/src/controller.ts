@@ -1,4 +1,4 @@
-/** 剧本工作台的 Host Remote 控制器：解析连接作者与作用域，转发按域隔离的失效通知流。 */
+/** 文字创作的 Host Remote 控制器：解析连接作者与作用域，转发按域隔离的失效通知流。 */
 import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService, remoteErrorOf, type PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import type { BasisRef, DocumentScope } from '@hua/documents'
@@ -21,7 +21,7 @@ import type {
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
-    /** 经由 Typert Gateway 暴露给桌面端 UI 的剧本工作台 Remote 控制器。 */
+    /** 经由 Typert Gateway 暴露给桌面端 UI 的文字创作 Remote 控制器。 */
     playbooksRemote: PlaybooksController
   }
 }
@@ -111,7 +111,7 @@ function validateWatchRequest(request: PlaybookWatchRequest): void {
 }
 
 /**
- * 适配剧本工作台 Remote 查询、命令与重连订阅。
+ * 适配文字创作 Remote 查询、命令与重连订阅。
  * Host 按连接解析发起人与作用域，拒绝越权访问，并仅推送不含正文的失效帧。
  */
 export class PlaybooksController extends TypertRemoteService implements Playbooks {
@@ -188,7 +188,7 @@ export class PlaybooksController extends TypertRemoteService implements Playbook
   }
 
   /**
-   * 在已授权作用域内创建剧本作品。
+   * 在已授权作用域内创建作品。
    * @param scope - 目标作用域；传 null 时采用 Host 解析的绑定作用域。
    * @param input - 标题、方法、原文起点和集目录。
    * @returns 修订 1 的作品视图。
@@ -205,7 +205,7 @@ export class PlaybooksController extends TypertRemoteService implements Playbook
   }
 
   /**
-   * 列出当前可访问作用域下的剧本作品摘要。
+   * 列出当前可访问作用域下的作品摘要。
    * @param scope - 目标作用域；省略时采用 Host 解析的绑定作用域。
    * @param page - 可选分页条件。
    * @returns 按更新时间和 ID 降序排列的作品摘要页。

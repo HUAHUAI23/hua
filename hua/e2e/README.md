@@ -23,7 +23,7 @@ Linux 使用工作区的 Electron 二进制和已构建的主进程、Host、Web
 
 新用例使用 `*.electron.ts` 文件。用 `withApp(async ({ openCanvas, reopenCanvas, chat, waitForNode, approveSpend, rejectSpend, openAssetsBoard, openDocumentsPanel, editDocument, selectNodeVersion, restart }) => { ... })` 启动独立应用。`openCanvas()` 从侧栏进入并新建画布，`reopenCanvas()` 重启后从画布列表重新打开已有画布，`chat(text)` 发送画布首条消息，`waitForNode(title)` 按卡片的无障碍名称查找唯一可见的生成节点，字符串精确匹配，默认标题可用正则匹配中英文，`approveSpend()` / `rejectSpend()` 处理费用审批条，`openAssetsBoard()` 打开故事资产板，`openDocumentsPanel()` / `selectDocument()` / `editDocument()` 打开并编辑保存文档，`listNodeVersions()` / `selectNodeVersion()` 切换生成节点的生效版本，`restart()` 关闭当前 Electron 实例并用同一 `home` 与本地回环 mock 服务重新启动应用。回调还可读取 `page`、临时目录 `home` 和图片请求数组 `requests`。退出时关闭应用与服务器并清理目录。
 
-剧本工作台的服务、控制器与 Agent 工具全部来自产品 profile，夹具不挂载 `@hua/playbooks`。`playbooks.electron.ts` 先在没有文档和方法的画布上粘贴故事建剧本（输出 1440 与 1100 的浅色和深色截图），再从界面新建作品，走完估价、批准、采纳、打开「本集资产」分区和重启，并由 Agent 发布方法、读取作品和续写下一集。同一文件的缺价用例用 `withApp` 的 `patch` 选项去掉 mock 链路由价格，走完工作台缺价提示、对话链路工具卡跳转、填写价格、重启后重新估价和批准运行。链工具卡的缺价入口从失败结果文本解析模型名，修改缺价文案时须运行该用例。`asyncProviders` 模式的 `prepareEpisode()` 用产品服务在当前画布作用域创建两集作品和第 1 集分镜（`fixtures/playbook-episode.mjs`），返回对应 ID。
+文字创作的服务、控制器与 Agent 工具全部来自产品 profile，夹具不挂载 `@hua/playbooks`。`playbooks.electron.ts` 先在没有文档和方法的画布上粘贴故事创建作品（输出 1440 与 1100 的浅色和深色截图），再从界面新建作品，走完估价、批准、采纳、打开「本集资产」分区和重启，并由 Agent 发布方法、读取作品和续写下一集。同一文件的缺价用例用 `withApp` 的 `patch` 选项去掉 mock 链路由价格，走完文字创作缺价提示、对话链路工具卡跳转、填写价格、重启后重新估价和批准运行。链工具卡的缺价入口从失败结果文本解析模型名，修改缺价文案时须运行该用例。`asyncProviders` 模式的 `prepareEpisode()` 用产品服务在当前画布作用域创建两集作品和第 1 集分镜（`fixtures/playbook-episode.mjs`），返回对应 ID。
 
 M2 无外网回放夹具位于 `hua/e2e/fixtures/`：
 - `three-shot-llm.ts`：「三镜头短片」全流程脚本化 Anthropic Messages SSE 回放服务（`createThreeShotLlmServer`、`createScriptedLlmServer`）；

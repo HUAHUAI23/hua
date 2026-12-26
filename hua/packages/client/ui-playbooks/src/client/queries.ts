@@ -259,7 +259,7 @@ export function useScriptViewQuery(
  * 列表卡片需要的集数和简介。作品摘要不含这两项，逐张读取作品和原文首版。
  * @param actions - Playbooks client actions.
  * @param script - 列表中的作品摘要。
- * @returns 原文读取失败时仍给出集数，简介为空。
+ * @returns 分集作品在原文读取失败时仍给出集数，简介为空。
  */
 export function useScriptCardQuery(actions: PlaybooksActions, script: ScriptSummary) {
   return useQuery({
@@ -270,7 +270,7 @@ export function useScriptCardQuery(actions: PlaybooksActions, script: ScriptSumm
         draft => draft.content,
         () => '',
       )
-      return { episodes: view.episodes.length, excerpt: sourceExcerpt(source) }
+      return { episodes: view.method.stages.some(stage => stage.episodic) ? view.episodes.length : undefined, excerpt: sourceExcerpt(source) }
     },
   })
 }

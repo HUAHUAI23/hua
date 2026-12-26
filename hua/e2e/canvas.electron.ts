@@ -43,8 +43,8 @@ test('画布首条消息由本地模型回放', async () => {
     await draft.press('Shift+Enter')
     await expect(draft).toHaveValue('你\n')
     await draft.press('/')
-    await commands.getByRole('button', { name: /Write a screenplay|创作剧本/ }).click()
-    await expect(draft).toHaveValue(/^(Write a screenplay|创作剧本) 你\n$/)
+    await commands.getByRole('button', { name: /Start writing|开始写作/ }).click()
+    await expect(draft).toHaveValue(/^(Start writing|开始写作) 你\n$/)
     await draft.fill('你好')
     await draft.press('Enter')
     await expect(page.getByText(/已在画布上添加文本节点「(Untitled canvas 1|未命名画布 1)」。/)).toBeVisible()
@@ -1593,7 +1593,7 @@ test('从分集推进本集资产与分镜视频，产出落入两个分区且�
     }
 
     // Workbench: open episode 1 of the script, then its assets stage.
-    await page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ }).getByRole('button', { name: /^(Playbooks|剧本工作台)$/ }).click()
+    await page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ }).getByRole('button', { name: /^(Writing|文字创作)$/ }).click()
     await page.getByTestId(`playbook-script-card-${episode.scriptId}`).click()
     await expect(detail.locator('[data-episode-stage]')).toHaveCount(2)
     await shot('episode-workbench')
@@ -1620,7 +1620,7 @@ test('从分集推进本集资产与分镜视频，产出落入两个分区且�
     // Escape does not leave a pinned section. The stage bar returns to the recorded episode.
     await page.locator('.react-flow__pane').press('Escape')
     await expect(stageBar).toBeVisible()
-    await stageBar.getByRole('button', { name: /Back to workbench|返回工作台/ }).click()
+    await stageBar.getByRole('button', { name: /Back to Writing|返回文字创作/ }).click()
     await expect(detail).toBeVisible()
 
     // Repeat every step: both sections are found again and shots are not inserted twice.
@@ -1635,7 +1635,7 @@ test('从分集推进本集资产与分镜视频，产出落入两个分区且�
     await expect(videos).toHaveCount(2)
 
     // Leaving the canvas panel drops the pin. The full canvas holds exactly the two sections.
-    await stageBar.getByRole('button', { name: /Back to workbench|返回工作台/ }).click()
+    await stageBar.getByRole('button', { name: /Back to Writing|返回文字创作/ }).click()
     await reopenCanvas()
     await expect(stageBar).toHaveCount(0)
     await expect(sections).toHaveCount(2)

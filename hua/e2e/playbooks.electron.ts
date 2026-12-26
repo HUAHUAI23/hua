@@ -1,4 +1,4 @@
-/** 剧本工作台的产品装配验收。服务、Remote 与 Agent 工具来自产品 profile，只有模型回复来自本地回放。 */
+/** 文字创作的产品装配验收。服务、Remote 与 Agent 工具来自产品 profile，只有模型回复来自本地回放。 */
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { expect, test } from 'playwright/test'
@@ -85,7 +85,7 @@ function workbench(app: App, model: ReturnType<typeof scriptedModel>) {
   }
   const panel = (name: RegExp) => app.page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ })
     .getByRole('button', { name }).click()
-  const open = () => panel(/^(Playbooks|剧本工作台)$/)
+  const open = () => panel(/^(Writing|文字创作)$/)
   const button = (name: RegExp) => app.page.getByTestId('playbook-script-detail').getByRole('button', { name })
   const send = async (text: string) => {
     const composer = app.page.getByTestId('playbooks-conversation-pane').getByRole('textbox', { name: /Message or run a task|发消息或创建任务/ })
@@ -123,13 +123,13 @@ function workbench(app: App, model: ReturnType<typeof scriptedModel>) {
     // 默认取最近发布的方法，集数由原文写明的两集决定。
     await expect(form.getByTestId('playbook-method-picker-trigger')).toContainText('逐集写作')
     await expect(form.getByTestId('create-script-episode-count')).toHaveValue('2')
-    await form.getByRole('button', { name: /^(Create script|新建剧本)$/ }).click()
+    await form.getByRole('button', { name: /^(Create work|新建作品)$/ }).click()
     await expect(app.page.getByTestId('script-detail-title')).toHaveText(title)
   }
   return { shot, open, button, send, createScript }
 }
 
-test('没有任何文档和方法时，粘贴一段故事就能建好剧本并进入工作台', async () => {
+test('没有任何文档和方法时，粘贴一段故事就能建好作品并进入文字创作', async () => {
   test.setTimeout(180_000)
   const model = scriptedModel(() => ({ scriptId: '', revision: 0 }))
   await withApp(async app => {
@@ -147,7 +147,7 @@ test('没有任何文档和方法时，粘贴一段故事就能建好剧本并�
     await shot('create-1440')
     await app.resizeWindow(1100, 800)
     await shot('create-1100')
-    await form.getByRole('button', { name: /^(Create script|新建剧本)$/ }).click()
+    await form.getByRole('button', { name: /^(Create work|新建作品)$/ }).click()
     await expect(page.getByTestId('script-detail-title')).toHaveText('雾港密信')
 
     await page.getByTestId('script-detail-back').click()
