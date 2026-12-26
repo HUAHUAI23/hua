@@ -10,6 +10,8 @@ export type { PlaybookChanged, PlaybookCheckpointEvent, PlaybookRunEvent }
 
 /** 每次访问均检查 Host 授权，越域和不存在统一报 HUA_PLY_NOT_FOUND。 */
 export interface Playbooks {
+  /** 动态模型路由在同步校验写作材料之前读取模型能力。 */
+  prepareModel?(scope: DocumentScope): Promise<void>
   /**
    * @param scope - 项目或独立画布。
    * @param page - 可选的分页条件。

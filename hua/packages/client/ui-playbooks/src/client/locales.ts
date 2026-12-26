@@ -250,10 +250,13 @@ export const en = {
   writingInputs: 'Inputs',
   writingTarget: 'Target',
   writingUsage: 'Spent',
+  writingTokens: 'Unpriced · {input} input tokens · {output} output tokens',
   writingPriceMissing: 'Cannot estimate the cost: {model} has no price. Set it, then reload.',
   writingPriceSettings: 'Set model price',
   writingStart: 'Start writing',
-  writingScopeChanged: 'Review the updated inputs and target before starting.',
+  writingAuto: 'Adopt automatically if checks pass',
+  writingManual: 'Review before adopting',
+  writingScopeChanged: 'Review the updated inputs, target and adoption setting before starting.',
   writingCancel: 'Cancel writing',
   writingReconcile: 'Check result',
   writingReject: 'Reject',
@@ -548,10 +551,13 @@ export const zh: Record<PlaybooksLocaleKey, string> = {
   writingInputs: '待发送材料',
   writingTarget: '写入目标',
   writingUsage: '已用费用',
+  writingTokens: '未计价 · 输入 {input} token · 输出 {output} token',
   writingPriceMissing: '无法估价：模型 {model} 缺少价格。填写后请重新读取。',
   writingPriceSettings: '填写模型价格',
   writingStart: '开始写作',
-  writingScopeChanged: '材料或写入目标已变化，请查看后再开始写作',
+  writingAuto: '检查通过后自动采纳',
+  writingManual: '由作者审阅并采纳',
+  writingScopeChanged: '材料、写入目标或采纳方式已变化，请查看后再开始写作',
   writingCancel: '取消写作',
   writingReconcile: '核对结果',
   writingReject: '拒绝',
@@ -610,4 +616,13 @@ export function formatMessage(template: string, params?: Readonly<Record<string,
     const value = params[key]
     return value === undefined ? `{${key}}` : String(value)
   })
+}
+
+/**
+ * @param metrics - 未计价调用的累计 token 用量。
+ * @param t - 工作台字典。
+ * @returns 输入和输出用量，缺失的计数显示为未知。
+ */
+export function writingTokens(metrics: Readonly<Record<string, number>>, t: TranslateFn): string {
+  return formatMessage(t('writingTokens'), { input: metrics.inputTokens ?? '—', output: metrics.outputTokens ?? '—' })
 }

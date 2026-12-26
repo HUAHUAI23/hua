@@ -19,6 +19,7 @@ import {
   type PlaybookRemoteContext,
   type ResolvedPlaybookAccess,
 } from './remote-context.ts'
+import { mapRunError } from './step-request.ts'
 import { createPlaybookRunner } from './runner.ts'
 import type { Quote, QuoteId } from './types.ts'
 
@@ -284,6 +285,15 @@ export function mountPlaybooksHost(ctx: Context): void {
 
     const service: Playbooks = {
       ...runner,
+      async prepareModel(scope) {
+        if (!canAccess(scope)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+        const { session, owner } = resolveSessionBinding(scope)
+        try {
+          await host.playbookChains.prepareModel(session, owner)
+        } catch (cause) {
+          throw mapRunError(cause)
+        }
+      },
       estimate(step) {
         const quote = runner.estimate(step)
         if (activeRemoteCall) {

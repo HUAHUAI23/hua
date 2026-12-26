@@ -275,7 +275,26 @@ const UNPRICED_MODEL_PATCH = `
             maxTokens: 4096
 `
 
-test('缺价时对话仍能保存风格，工作台可从预览提示填写价格并在重启后直接写作', async () => {
+test('默认预算下首次打开工作台，缺价模型可直接写作并记录 token', async () => {
+  const model = scriptedModel(() => ({ scriptId: '', revision: 0 }))
+  await withApp(async app => {
+    const { shot, button, createScript } = workbench(app, model)
+    await createScript()
+    const detail = app.page.getByTestId('playbook-script-detail')
+    await expect(detail.getByText(/^(Target|写入目标) · /)).toBeVisible()
+    await button(/^(Start writing|开始写作)$/).click()
+    await expect(detail.getByText('从船夫手里接过密信')).toBeVisible()
+    await expect(detail.getByText(/^(Unpriced|未计价) · /)).toBeVisible()
+    await expect(button(/^(Adopt|采纳)$/)).toBeEnabled()
+    expect(model.writes).toHaveLength(1)
+    await shot('workbench-unpriced-candidate')
+  }, {
+    llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => model.reply(blocks, options.defaultReply)),
+    patch: UNPRICED_MODEL_PATCH,
+  })
+})
+
+test('设定会话预算后缺价时对话仍能保存风格，工作台可从预览提示填写价格并在重启后直接写作', async () => {
   test.setTimeout(180_000)
   const model = scriptedModel(() => ({ scriptId: '', revision: 0 }))
   await withApp(async app => {
@@ -336,6 +355,10 @@ test('缺价时对话仍能保存风格，工作台可从预览提示填写价�
     expect(model.writes).toHaveLength(1)
   }, {
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => model.reply(blocks, options.defaultReply)),
-    patch: UNPRICED_MODEL_PATCH,
+    patch: `${UNPRICED_MODEL_PATCH}
+- id: hua-policy
+  config:
+    sessionBudget: 50
+`,
   })
 })

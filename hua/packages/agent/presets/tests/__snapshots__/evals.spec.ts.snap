@@ -76,7 +76,7 @@ exports[`replays the M1 corpus against scoped tools with no approval bypass 1`] 
           0,
         ],
         "first": 5433,
-        "input": 10914,
+        "input": 10911,
         "name": "overBudget",
         "steps": 2,
         "toolResults": 20,

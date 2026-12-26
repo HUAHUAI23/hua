@@ -707,6 +707,20 @@ export function resolveChatModelRouteSync(
   selection: { readonly provider?: string; readonly model?: string } | undefined,
   defaults: ChatModelLimitDefaults,
 ): ResolvedChatModelRoute {
+  return withPrice(ctx, resolveChatModelRuntimeSync(ctx, selection, defaults))
+}
+
+/**
+ * @param ctx - 提供模型能力缓存的 Host。
+ * @param selection - 当前会话选择的模型。
+ * @param defaults - 链路的输入和输出上限。
+ * @returns 已解析的模型能力与 token 上限，价格由调用方单独读取。
+ */
+export function resolveChatModelRuntimeSync(
+  ctx: Context,
+  selection: { readonly provider?: string; readonly model?: string } | undefined,
+  defaults: ChatModelLimitDefaults,
+): ChatModelRuntime {
   const provider = selection?.provider?.trim() ?? ''
   const model = selection?.model?.trim() ?? ''
   if (!provider || !model) {
@@ -751,7 +765,7 @@ export function resolveChatModelRouteSync(
     }
     warmChatModelInfo(ctx, provider, model)
   }
-  return withPrice(ctx, buildChatModelRuntime(ctx, provider, model, info, defaults))
+  return buildChatModelRuntime(ctx, provider, model, info, defaults)
 }
 
 /**

@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ChainRunId } from '@hua/chains/types'
 import type { Checkpoint } from '@hua/playbooks/types'
-import type { TranslateFn } from './locales.ts'
+import { writingTokens, type TranslateFn } from './locales.ts'
 import type { PlaybooksActions } from './queries.ts'
 import styles from './playbooks.module.css'
 
@@ -49,7 +49,9 @@ export function CandidateDiff({ session, id, saved, actions, t }: {
       ? <p role="alert">{t('draftError')} <button type="button" className={styles.secondaryButton}
         onClick={() => { void query.refetch() }}>{t('detailReload')}</button></p>
       : data && <>
-        <p>{t('chainReadOnly')} · {t('chainCost')} {data.usage.amount} {data.usage.currency}</p>
+        <p>{t('chainReadOnly')} · {data.usage.metrics.unpriced
+          ? writingTokens(data.usage.metrics, t)
+          : `${t('chainCost')} ${data.usage.amount} ${data.usage.currency}`}</p>
         {data.basisRefs.map(ref => <p key={ref.documentId}>{ref.documentId} · v{ref.version}</p>)}
         {data.changes ? <div className={styles.manuscripts}>
           {saved && <article><strong>{t('chainBefore')} · v{saved.version}</strong><pre><del>{data.changes[0]}</del></pre></article>}

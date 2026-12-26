@@ -481,16 +481,17 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     expect(screen.queryByText(en.errorApprovalRequired)).toBeNull()
   })
 
-  it.each(['材料', '目标'])('%s变化时先更新说明，启动失败重试时重新取价', async field => {
+  it.each(['材料', '目标', '采纳方式'])('%s变化时先更新说明，启动失败重试时重新取价', async field => {
     const { actions, playbooks, work, run } = writingPreview()
     const estimate = vi.spyOn(actions, 'estimate').mockImplementationOnce(async step => {
       const initial = playbooks.estimate(step)
+      if (field === '采纳方式') return { ...initial, checkpoint: 'auto_if_ready' }
       if (field === '目标') return { ...initial, target: { kind: 'create', title: 'Previous draft' } }
       return { ...initial, materials: initial.materials.map(material => ({ ...material, version: 2 })) }
     })
     fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
     const start = await screen.findByText(en.writingStart)
-    const previous = field === '目标' ? `${en.writingTarget} · Previous draft` : `${en.basisSource} · v2`
+    const previous = field === '采纳方式' ? en.writingAuto : field === '目标' ? `${en.writingTarget} · Previous draft` : `${en.basisSource} · v2`
     expect(screen.getByText(previous)).toBeTruthy()
     fireEvent.click(start)
     await screen.findByText(en.writingScopeChanged)

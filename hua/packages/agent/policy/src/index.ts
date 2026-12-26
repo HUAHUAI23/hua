@@ -137,6 +137,8 @@ export function decideSpend(config: Config, estimate: CostEstimate, usage: Usage
 
 /** 仅由 Host 审批流程调用。单次批准不写入同类授权。 */
 export interface HuaPolicy {
+  /** 写作链只有在未设会话预算时才能按未计价用量派发。 */
+  hasSessionBudget(): boolean
   /** 当前会话的生成权限，与文件及程序权限独立。 */
   direct(session: Session): boolean
   /** 仅供本机用户切换，切回询问时撤销已有同类授权。 */
@@ -288,6 +290,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
   }
   ctx.provide('huaPolicy', {
+    hasSessionBudget: () => config.sessionBudget.get() !== 'unlimited',
     direct,
     setDirect(session, value) {
       session.append('hua/generation-permission', { sessionId: session.id, direct: value }, { ignorable: true })

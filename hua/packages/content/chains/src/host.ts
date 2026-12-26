@@ -42,6 +42,8 @@ export interface PlaybookChainBinding {
 
 /** 仅供 Host 的 PLY provider 调用，不注册 Remote 方法。 */
 export interface PlaybookChainHost {
+  /** 首次写作前读取当前模型能力，不要求该模型已定价。 */
+  prepareModel(session: Session, owner?: Agent): Promise<void>
   /** 按绑定会话与当前模型路由同步估算 `screenplay` 请求的费用上限。 */
   estimate(input: ChainRequest<'screenplay'>, session: Session, owner?: Agent): CostEstimate
   /** 以工作台运行标识登记并派发 `screenplay` 单链 job。 */

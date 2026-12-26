@@ -44,6 +44,7 @@
     "@hua/generation": "workspace:~",
     "@hua/ids": "workspace:~",
     "@hua/media-store": "workspace:~",
+    "@hua/policy": "workspace:~",
     "@hua/prompt-packs": "workspace:~",
     "@hua/story-assets": "workspace:~",
     "@hua/style-profiles": "workspace:~",

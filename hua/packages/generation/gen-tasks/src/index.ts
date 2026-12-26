@@ -1581,8 +1581,7 @@ function chargeRef(id: GenTaskId, attempt: number): string {
 }
 
 function chargeAmount(estimate: number, usage?: Readonly<Record<string, number>>): number {
-  const actual = usage?.actualAmount ?? usage?.costRef
-  return actual !== undefined && Number.isFinite(actual) && actual >= 0 ? actual : estimate
+  return reportedAmount(usage) ?? estimate
 }
 
 function readReceiptUsage(value: unknown): Record<string, number> {
@@ -1611,12 +1610,19 @@ function providerMeasurement(usage?: Readonly<Record<string, number>>): { metric
   return { metric: 'call', quantity: 1 }
 }
 
+// 厂商的原始用量可包含嵌套的 token 明细。只读实扣字段，待补账的回执仍按数值表严格校验。
+function reportedAmount(usage: unknown): number | undefined {
+  if (!usage || typeof usage !== 'object') return
+  const amount = 'actualAmount' in usage ? usage.actualAmount : 'costRef' in usage ? usage.costRef : undefined
+  return typeof amount === 'number' && Number.isFinite(amount) && amount >= 0 ? amount : undefined
+}
+
 function readTask(db: SqliteSession, id: string): GenTask | undefined {
   const row = db.get('SELECT * FROM gen_tasks WHERE id=?', [id])
   if (!row) return undefined
   const origin = parseOrigin(row.origin_json)
-  const usage = row.status === 'succeeded' && row.usage_json !== null ? readReceiptUsage(row.usage_json) : undefined
-  const actualAmount = usage?.actualAmount ?? usage?.costRef
+  const actualAmount = row.status === 'succeeded' && row.usage_json !== null
+    ? reportedAmount(parseJson(row.usage_json)) : undefined
   const output = {
     ...(actualAmount !== undefined && { actualAmount }),
     id: GenTaskIdSchema.parse(row.id), origin,

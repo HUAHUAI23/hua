@@ -9,7 +9,7 @@ import { uuidv7 } from '@hua/ids'
 import type { Position, Quote, RequestId, RunView, ScriptView } from '@hua/playbooks/types'
 import { locationLabel } from './BasisPath.tsx'
 import { extractUnpricedModel, mapPlaybookErrorKey } from './domain.ts'
-import { formatMessage, type TranslateFn } from './locales.ts'
+import { formatMessage, writingTokens, type TranslateFn } from './locales.ts'
 import type { PlaybooksActions } from './queries.ts'
 import styles from './playbooks.module.css'
 
@@ -27,8 +27,8 @@ function cost(value: Quote['ceiling']) {
   return `${value.amount} ${value.currency}`
 }
 
-function writingScope({ materials, target }: Quote) {
-  return { materials, target }
+function writingScope({ materials, target, checkpoint }: Quote) {
+  return { materials, target, checkpoint }
 }
 
 /**
@@ -174,7 +174,9 @@ export function WritingReview({ actions, sessionId, view, disabled, navigate, re
       {run.chainErrorCode && ` · ${run.chainErrorCode}`}
     </div>}
     {!run && !failure && terminal && <p role="status">{t(terminal.state)} {terminal.chainErrorCode}</p>}
-    {usage && <span>{t('writingUsage')} · {cost(usage)}</span>}
+    {usage && <span>{usage.metrics.unpriced
+      ? writingTokens(usage.metrics, t)
+      : `${t('writingUsage')} · ${cost(usage)}`}</span>}
     {run && (run.position.stageId !== focus.stageId || run.position.stepId !== focus.stepId || run.position.episode !== focus.episode)
       ? <button type="button" className={styles.detailStepButton} onClick={() => { navigate(run.position) }}>{t('writingLocate')}</button>
       : <>
@@ -196,6 +198,7 @@ export function WritingReview({ actions, sessionId, view, disabled, navigate, re
         {scope && <div className={styles.writingOffer}>
           {scopeChanged && <span role="status">{t('writingScopeChanged')}</span>}
           <strong>{t('writingInputs')} · {view.method.language}</strong>
+          <span>{t(scope.checkpoint === 'auto_if_ready' ? 'writingAuto' : 'writingManual')}</span>
           {scope.materials.map(material => <button type="button" key={material.documentId} className={styles.detailStepButton}
             onClick={() => { navigate(material.position) }}>{locationLabel(view, material.position, t)} · v{material.version}</button>)}
           <span>{t('writingTarget')} · {scope.target.kind === 'create' ? scope.target.title

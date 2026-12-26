@@ -1,7 +1,7 @@
 import { createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { estimateMessage } from '@deepseek-ai/dsh-token-meter/estimate'
 import { newProjectId } from '@hua/ids'
-import { defaultMethod, exportMethod, PlaybookError } from '@hua/playbooks'
+import { defaultMethod, exportMethod } from '@hua/playbooks'
 import { getPlaybookToolAccess } from '../src/index.ts'
 import { expect, it, vi } from 'vitest'
 import { host, method } from './fixture.ts'
@@ -250,17 +250,20 @@ it('取消不覆盖已完成候选，拒绝需作者确认且不推进', async (
   expect(execute).toHaveBeenCalledTimes(1)
 })
 
-it('运行估价缺价时穿透审批门控，指明模型且不申请审批', async () => {
-  const { invoke, ctx, service, create } = await host()
-  const { step } = await create()
+it('未设预算时缺价写作只派发一次，等待作者采纳且不申请生成审批', async () => {
+  const { invoke, ctx, service, create, price, execute } = await host(undefined, 'unlimited')
+  const { step, scriptId } = await create()
   const approval = vi.spyOn(ctx.approval, 'request')
-  vi.spyOn(service, 'estimate').mockImplementation(() => {
-    throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED', { model: 'local/unpriced', priceMissing: true })
-  })
+  price.currency = 'UNPRICED'
+  price.amount = 0
   const result = await invoke('run', { ...step, requestId: 'unpriced' })
-  expect(result).toMatchObject({ isError: true, error: { info: { code: 'HUA_PLY_APPROVAL_REQUIRED' } } })
-  expect(JSON.stringify(result.content)).toContain('缺少模型价格')
-  expect(JSON.stringify(result.content)).toContain('（模型：local/unpriced）')
+  expect(result).toMatchObject({ isError: false, meta: { status: 'running' } })
+  expect(result.meta).not.toHaveProperty('estimate')
+  const taskId = service.read(scriptId).activeRun!.id
+  await vi.waitFor(async () => {
+    expect(await invoke('check_task', { taskId })).toMatchObject({ meta: { status: 'awaiting_checkpoint' } })
+  })
+  expect(execute).toHaveBeenCalledOnce()
   expect(approval).not.toHaveBeenCalled()
 })
 

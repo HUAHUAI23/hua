@@ -662,6 +662,11 @@ describe('@hua/gen-tasks', () => {
     })
     onTestFinished(() => { service.dispose() })
     await vi.waitFor(() => { expect(service.get(id)?.status).toBe('succeeded') })
+    deps.database.transaction(db => {
+      db.run('UPDATE gen_tasks SET usage_json=? WHERE id=?', [
+        JSON.stringify({ actualAmount, input_tokens_details: { text_tokens: 8 } }), id,
+      ])
+    })
     expect(service.get(id)?.actualAmount).toBe(actualAmount)
     expect(submit).not.toHaveBeenCalled()
     expect(callFinished).toHaveBeenCalledOnce()

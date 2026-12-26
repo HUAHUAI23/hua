@@ -239,16 +239,20 @@ function register(ctx: Context): void {
     parameters: runInput, output: output('playbook_run'),
     hua: {
       kind: 'job', sideEffect: 'model', requires: ['canvas', 'playbooks'],
-      prepare(args, exec) {
+      async prepare(args, exec) {
         let snapshot: ReturnType<typeof estimate>
         try {
+          const access = binding(ctx, exec)
+          await withAccess(access, () => ctx.playbooks.prepareModel?.(access.scope), undefined,
+            exec.agent ? { owner: exec.agent } : undefined)
+          exec.signal.throwIfAborted()
           snapshot = estimate(ctx, args, exec)
         } catch (error) {
           if (error instanceof PlaybookError && error.details.priceMissing) failure(error)
           throw error
         }
         quotes.set(exec, snapshot)
-        return Promise.resolve(structuredClone(snapshot.quote.ceiling))
+        return structuredClone(snapshot.quote.ceiling)
       },
     },
     execute(args, exec) {
@@ -265,7 +269,7 @@ function register(ctx: Context): void {
         if (result.state === 'running' || result.state === 'queued') exec.concludeTurn()
         return Promise.resolve({
           ...running(result), scope: access.scope, canvasId: access.canvasId,
-          estimate: { amount: quote.ceiling.amount, currency: quote.ceiling.currency },
+          ...(quote.ceiling.currency !== 'UNPRICED' && { estimate: { amount: quote.ceiling.amount, currency: quote.ceiling.currency } }),
         })
       } catch (error) {
         if (exec.signal.aborted) throw error
@@ -286,7 +290,7 @@ function register(ctx: Context): void {
       const ready = ['awaiting_checkpoint', 'applying', 'adopted', 'rejected'].includes(run.state)
       return {
         ...running(run), taskId: run.id, kind: 'playbook', progress: { completed: ready ? 1 : 0, total: 1 },
-        cost: run.usage
+        cost: run.usage && !run.usage.metrics.unpriced
           ? { amount: run.usage.amount, currency: run.usage.currency, unknownSpend: run.state === 'unknown' }
           : { unknownSpend: true },
         resultIds: ready && run.chainRunId ? [run.chainRunId] : [],
