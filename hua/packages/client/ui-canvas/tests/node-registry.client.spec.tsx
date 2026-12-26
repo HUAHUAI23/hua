@@ -22,7 +22,6 @@ import {
   VideoGenerationCard,
   formatVideoDuration,
   resolveVideoMediaId,
-  summarizePrompt,
   videoNodeDefinition,
 } from '../src/client/video-node.tsx'
 
@@ -212,7 +211,7 @@ describe('Per-node Y.Map subscription and React.memo isolation', () => {
 
     expect(textRenders).toHaveBeenCalledTimes(1)
     expect(videoRenders).toHaveBeenCalledTimes(1)
-    expect(screen.getByTestId('video-prompt-summary').textContent).toBe('First draft')
+    expect(videoRenders).toHaveBeenLastCalledWith('First draft')
 
     act(() => {
       const promptText = videoData.get('prompt') as Y.Text
@@ -225,7 +224,7 @@ describe('Per-node Y.Map subscription and React.memo isolation', () => {
     expect(videoRenders).toHaveBeenCalledTimes(2)
     expect(textRenders).toHaveBeenCalledTimes(1)
     expect(textListener).not.toHaveBeenCalled()
-    expect(screen.getByTestId('video-prompt-summary').textContent).toBe('Slow crane shot over misty harbor')
+    expect(videoRenders).toHaveBeenLastCalledWith('Slow crane shot over misty harbor')
 
     unsubText()
     mirror.dispose()
@@ -234,7 +233,7 @@ describe('Per-node Y.Map subscription and React.memo isolation', () => {
 })
 
 describe('VideoGenerationCard', () => {
-  it('renders empty state with placeholder, missing model label and empty prompt hint', () => {
+  it('renders empty state with a placeholder without a title bar', () => {
     const node = makeVideoNode({ title: 'Untitled clip', prompt: '   ' })
     const urlFor = vi.fn(defaultMediaUrlFor)
 
@@ -245,16 +244,16 @@ describe('VideoGenerationCard', () => {
     const card = container.querySelector('article')!
     expect(card.dataset.state).toBe('empty')
     expect(card.dataset.agent).toBe('false')
-    expect(screen.getByText('Untitled clip')).toBeTruthy()
+    expect(card.getAttribute('aria-label')).toBe('Untitled clip')
     expect(screen.getByTestId('video-poster-placeholder').textContent).toBe('videoEmpty')
-    expect(screen.getByTestId('video-model-name').textContent).toBe('noModelSelected')
-    expect(screen.getByTestId('video-prompt-summary').textContent).toBe('videoPromptEmpty')
+    expect(screen.queryByTestId('video-model-name')).toBeNull()
+    expect(card.querySelector('header')).toBeNull()
     expect(screen.queryByTestId('video-duration-badge')).toBeNull()
     expect(screen.queryByTestId('video-agent-badge')).toBeNull()
     expect(urlFor).not.toHaveBeenCalled()
   })
 
-  it('renders result state with poster urlFor(id, poster), duration badge, model, prompt summary and Agent badge', () => {
+  it('renders result state with poster urlFor(id, poster), duration and Agent badges without a model or prompt', () => {
     const task1 = newGenTaskId()
     const task2 = newGenTaskId()
     const media1 = newMediaObjectId()
@@ -287,9 +286,9 @@ describe('VideoGenerationCard', () => {
     expect(img.getAttribute('src')).toBe(`/hua/media/${media2}?v=poster`)
     expect(screen.getByTestId('video-duration-badge').textContent).toBe('0:08')
     expect(screen.getByTestId('video-version-badge').textContent).toBe('versions 2')
-    expect(screen.getByTestId('video-model-name').textContent).toBe('doubao-seedance-1-0-pro')
+    expect(screen.queryByTestId('video-model-name')).toBeNull()
     expect(screen.getByTestId('video-agent-badge').textContent).toBe('agentBadge')
-    expect(screen.getByTestId('video-prompt-summary').textContent).toBe(summarizePrompt(longPrompt))
+    expect(card.textContent).not.toContain(longPrompt.slice(0, 20))
 
     fireEvent.error(img)
     expect(screen.getByTestId('video-poster-placeholder').textContent).toBe('videoPosterUnavailable')

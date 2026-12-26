@@ -37,6 +37,10 @@ function closePicker(element: HTMLElement) {
   if (panel && typeof panel.hidePopover === 'function') panel.hidePopover()
 }
 
+function modelName(model: GenerationModelOption) {
+  return model.displayName.replace(/^(?:video|image)\/[^/]+\//, '')
+}
+
 /** Show provider and name for every media-compatible model of this node kind. */
 export function ModelPicker({ models, selected, disabled, t, onSelect }: {
   models: readonly GenerationModelOption[]
@@ -46,7 +50,7 @@ export function ModelPicker({ models, selected, disabled, t, onSelect }: {
   onSelect: (model: GenerationModelOption) => void
 }) {
   return <Popup variant="models" label={t('model')} disabled={disabled}
-    trigger={<><IconLayersOutlineRegular size={16} /><span>{selected?.displayName ?? t('selectModel')}</span></>}>
+    trigger={<><IconLayersOutlineRegular size={16} /><span>{selected ? modelName(selected) : t('selectModel')}</span></>}>
     {models.length === 0 && <p>{t('noCompatible')}</p>}
     {models.map(model => <button key={model.key} type="button" disabled={disabled}
       data-model-key={model.key} aria-pressed={model.key === selected?.key}
@@ -55,7 +59,7 @@ export function ModelPicker({ models, selected, disabled, t, onSelect }: {
         if (model.key !== selected?.key) onSelect(model)
       }}>
       <span><IconLayersOutlineRegular size={16} /></span>
-      <span><span>{model.displayName}</span><small>{model.key.split('/')[1]}</small></span>
+      <span><span>{modelName(model)}</span><small>{model.key.split('/')[1]}</small></span>
       {model.key === selected?.key && <IconCheckOutlineRegular size={14} />}
     </button>)}
   </Popup>

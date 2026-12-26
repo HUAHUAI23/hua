@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ModelKeySchema, type CanvasEdge, type CanvasNode, type NodeMediaSlots } from '@hua/contracts'
 import { newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId, type NodeId } from '@hua/ids'
-import { missingContinuationStart } from '../src/client/continuation.ts'
+import { missingContinuationStart, videoSourceName } from '../src/client/continuation.ts'
 import { GenerationComposer } from '../src/client/generation-composer.tsx'
 import { generationReadiness } from '../src/client/generation-readiness.ts'
 import { defaultMediaUrlFor, type CanvasTranslate } from '../src/client/node-registry.ts'
@@ -56,8 +56,10 @@ describe('video media form', () => {
     expect(change).toHaveBeenLastCalledWith({ kind: 'mode', mode: 'references' })
     fireEvent.click(screen.getByRole('button', { name: 'swapFrames' }))
     expect(change).toHaveBeenLastCalledWith({ kind: 'frame', slot: 'firstFrame', itemId: last.id })
-    const use = within(screen.getByRole('group', { name: 'slotFirstFrame' })).getByRole('combobox', { name: 'mediaUse' })
-    fireEvent.change(use, { target: { value: 'referenceImages' } })
+    const frame = within(screen.getByRole('group', { name: 'slotFirstFrame' }))
+    expect(frame.queryByRole('combobox')).toBeNull()
+    fireEvent.click(frame.getByRole('button', { name: 'mediaUse' }))
+    fireEvent.click(frame.getByRole('button', { name: 'slotReferenceImages', hidden: true }))
     expect(change).toHaveBeenLastCalledWith({ kind: 'reference', itemId: first.id })
   })
 
@@ -66,6 +68,13 @@ describe('video media form', () => {
     fireEvent.click(screen.getByRole('button', { name: 'videoReferencesMode' }))
     expect(prefer).toHaveBeenCalledWith('references')
     expect(change).not.toHaveBeenCalled()
+  })
+
+  it('numbers unnamed videos across locales without exposing internal identifiers', () => {
+    const nodes = [video('生成视频'), video('Generate video'), video(' '), video('港口')]
+    expect(nodes.map(node => videoSourceName(node.id, nodes, translate))).toEqual([
+      'numberedVideo 1', 'numberedVideo 2', 'numberedVideo 3', '港口',
+    ])
   })
 
   it('names the continued video and exchanges it with a reference video', () => {
@@ -86,7 +95,8 @@ describe('video media form', () => {
     const spare = uploaded()
     const { change } = form(video('B', { firstFrame: [uploaded()], referenceImages: [spare] }))
     const others = screen.getByRole('group', { name: 'otherMediaHint' })
-    fireEvent.change(within(others).getByRole('combobox'), { target: { value: 'lastFrame' } })
+    fireEvent.click(within(others).getByRole('button', { name: 'mediaUse' }))
+    fireEvent.click(within(others).getByRole('button', { name: 'slotLastFrame', hidden: true }))
     expect(change).toHaveBeenCalledWith({ kind: 'frame', slot: 'lastFrame', itemId: spare.id })
   })
 

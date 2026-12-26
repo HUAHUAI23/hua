@@ -70,7 +70,13 @@ test('图片拖到生视频节点依次成为首帧和尾帧，切换到参考�
   await withApp(async ({ openCanvas, page, resizeWindow }) => {
     await resizeWindow(1440, 900)
     await openCanvas()
-    const video = await addVideo(page, 0.72, 0.3)
+    const video = await addVideo(page, 0.76, 0.23)
+    const toolbar = page.locator('[data-node-toolbar]')
+    await expect.poll(async () => {
+      const box = await video.boundingBox()
+      const actions = await toolbar.boundingBox()
+      return box && actions && actions.y >= box.y + box.height
+    }).toBe(true)
     await clearSelection(page)
     const start = await dropImage(page, 'start.png', MOCK_PNG_BASE64.scene, 0.25, 0.18)
     const end = await dropImage(page, 'end.png', MOCK_PNG_BASE64.shot1, 0.25, 0.6)
@@ -90,6 +96,7 @@ test('图片拖到生视频节点依次成为首帧和尾帧，切换到参考�
     const dock = page.getByTestId('generation-composer')
     await expect(dock.locator('[data-media-slot="firstFrame"] img')).toBeVisible()
     await expect(dock.locator('[data-media-slot="lastFrame"] img')).toBeVisible()
+    await expect(toolbar).toHaveAttribute('data-node-toolbar', (await video.getAttribute('data-id'))!)
     await screenshots(page, resizeWindow, 'frames')
 
     await dock.locator('[data-video-mode="references"]').click()
@@ -106,7 +113,9 @@ test('图片拖到生视频节点依次成为首帧和尾帧，切换到参考�
     await page.keyboard.press('ControlOrMeta+Shift+z')
     await expect(edge('referenceImages')).toHaveCount(2)
     await video.click({ position: { x: 32, y: 24 } })
-    await dock.locator('[data-media-slot="referenceImages"] select').first().selectOption('firstFrame')
+    const image = dock.locator('[data-media-slot="referenceImages"] [data-action="media-use"]').first()
+    await image.click()
+    await dock.locator('[popover]:popover-open [data-use="firstFrame"]').click()
     await expect(edge('firstFrame')).toHaveCount(1)
     await expect(page.locator('.react-flow__edge')).toHaveCount(2)
   }, { mediaImport: true, asyncProviders: {} })
@@ -163,8 +172,8 @@ test('视频拖到新的视频节点成为接续，一起运行时等待上一�
 
     await clearSelection(page)
     // The replay returns a different clip for the new version of the first shot.
-    await first.hover()
-    await first.getByTestId('video-card-run-button').click()
+    await first.click({ position: { x: 32, y: 24 } })
+    await dock.getByTestId('node-run-button').click()
     await expect.poll(() => providerReplay?.videoRequests.length).toBe(3)
     await expect(second.getByTestId('node-stale-badge')).toBeVisible()
     await screenshots(page, resizeWindow, 'stale')

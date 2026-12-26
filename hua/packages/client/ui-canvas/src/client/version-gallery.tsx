@@ -183,6 +183,7 @@ export function VersionGallery({
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const activeNodeIdRef = useRef<NodeId | undefined>(nodeId)
   activeNodeIdRef.current = nodeId
+  const [expanded, setExpanded] = useState(false)
   const [selectingKey, setSelectingKey] = useState<string | null>(null)
   const [selectError, setSelectError] = useState<string | undefined>(undefined)
 
@@ -250,9 +251,17 @@ export function VersionGallery({
       data-testid="node-version-gallery"
       data-effective-mode={model.mode}
       data-version-count={model.versionCount}
+      data-expanded={expanded}
     >
       <header className={css.versionGalleryHeader}>
         <div className={css.versionGalleryTitleRow}>
+          <button className={css.versionToggle} type="button" aria-expanded={expanded}
+            onClick={() => { setExpanded(value => !value) }}>
+            {t('versionGallery')} ({model.items.length})
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+              <path d="M3 6l5 5 5-5" />
+            </svg>
+          </button>
           <strong className={css.versionGalleryTitle}>
             {t('versionGallery')}
             {model.items.length > 0 && ` (${model.items.length})`}

@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { recording } from '../packages/generation/generation-openai-images/tests/fixtures/images.ts'
 import { expect, test, type Locator, type Page } from 'playwright/test'
 import { generatedThumbnail, withApp, type PreparedEpisode } from './fixtures.ts'
-import { addImageNode, generateImage } from './helpers/product-ui.ts'
+import { addImageNode, generateImage, generationNode } from './helpers/product-ui.ts'
 import { createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
 import { THREE_SHOT_VIDEO_MODEL_KEY } from './fixtures/three-shot-video-chain.ts'
 
@@ -93,8 +93,26 @@ test('菜单新建生图节点可撤销，撤销后可继续新建', async () =>
   })
 })
 
+test('空选区输入栏保留草稿，提交后打开生图面板且不自动运行', async () => {
+  await withApp(async ({ openCanvas, page, requests }) => {
+    await openCanvas()
+    const dock = page.locator('[data-draft-dock]')
+    const draft = dock.getByRole('textbox')
+    await draft.fill('穿过山谷的晨雾')
+    await dock.getByRole('button', { name: /Add to canvas|添加到画布/ }).click()
+    await expect(page.locator('[data-canvas-add-menu]')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(draft).toHaveValue('穿过山谷的晨雾')
+    await draft.press('Enter')
+    await expect(page.getByTestId('generation-composer').getByRole('textbox')).toHaveValue('穿过山谷的晨雾')
+    await expect(dock).toHaveCount(0)
+    await expect(page.locator('.react-flow__node-image_generation.selected')).toHaveCount(1)
+    expect(requests).toHaveLength(0)
+  })
+})
+
 test('手动运行生图节点后显示已入库的图片', async () => {
-  await withApp(async ({ openCanvas, page, requests, home, waitForNode }) => {
+  await withApp(async ({ openCanvas, page, requests, home, resizeWindow }) => {
     await openCanvas()
     const card = await generateImage(page, '画一只猫')
     await expect(card).toContainText(/Completed|已完成/)
@@ -106,6 +124,18 @@ test('手动运行生图节点后显示已入库的图片', async () => {
     const zoom = await page.getByRole('button', { name: /Zoom out|缩小/ }).boundingBox()
     expect(bar && zoom && bar.y + bar.height <= zoom.y).toBe(true)
     await page.screenshot({ path: test.info().outputPath('result.png') })
+    await resizeWindow(1024, 677)
+    const versions = page.getByTestId('node-version-gallery').getByRole('button', { name: /Output versions|输出版本/ })
+    await expect(versions).toHaveAttribute('aria-expanded', 'false')
+    for (const expanded of [false, true]) {
+      if (expanded) await versions.click()
+      await expect.poll(async () => {
+        const picture = await image.boundingBox()
+        const dock = await page.locator('[data-canvas-dock]').boundingBox()
+        const pane = await page.locator('[data-canvas-surface]').boundingBox()
+        return picture && dock && pane && picture.y >= pane.y && picture.y + picture.height < dock.y
+      }).toBe(true)
+    }
     expect(requests).toEqual([recording.request.body])
     const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
     try {
@@ -952,7 +982,7 @@ test('提交图片期间 Host 意外退出后显示重启提示并结束提交�
       await openCanvas()
       await addImageNode(page)
       await page.getByLabel(/^(Prompt|提示词)$/).fill('画一只猫')
-      const card = await waitForNode('画一只猫')
+      const card = await waitForNode(/^(Generate image|生成图片)$/)
       await page.getByTestId('node-run-button').click()
       await expect.poll(() => requests.length).toBe(1)
       await expect(card).toContainText(/Submitting…|正在提交…/)
@@ -1333,7 +1363,7 @@ test('模型工具条切换生图和视频模型时保留兼容字段并修正�
       await mode.selectOption(task)
       await expect(dock.getByText(hint)).toBeVisible()
       await expect(dockRun).toBeDisabled()
-      await expect(cardRun).toBeDisabled()
+      await expect(cardRun).toHaveCount(0)
     }
     await mode.selectOption('auto')
     await choose('Seedance 2.0')
@@ -1373,7 +1403,7 @@ test('模型工具条切换生图和视频模型时保留兼容字段并修正�
     const warning = dock.getByText(/8 seconds|8 秒/)
     await expect(warning).toBeVisible()
     await expect(dockRun).toBeDisabled()
-    await expect(cardRun).toBeDisabled()
+    await expect(cardRun).toHaveCount(0)
     await duration.selectOption('8')
     await expect(warning).toHaveCount(0)
     await advanced.click()
@@ -1406,7 +1436,7 @@ test('模型工具条切换生图和视频模型时保留兼容字段并修正�
     await expect(dock.getByText(/Set the aspect ratio to Auto|使用首帧时/)).toBeVisible()
     await page.screenshot({ path: test.info().outputPath('seedance-first-frame.png') })
     await expect(dockRun).toBeDisabled()
-    await expect(cardRun).toBeDisabled()
+    await expect(cardRun).toHaveCount(0)
     await choose('Veo 3.1')
     await resizeWindow(1080, 720)
     await model.click()
@@ -1535,7 +1565,6 @@ test('从分集推进本集资产与分镜视频，产出落入两个分区且�
     episode = await prepareEpisode()
 
     const sections = page.locator('.react-flow__node').filter({ has: page.locator('[data-group-header="true"]') })
-    const node = (title: string) => page.locator('.react-flow__node').filter({ hasNot: page.locator('[data-group-header]'), hasText: title })
     const videos = page.locator('.react-flow__node-video_generation')
     const stageBar = page.getByTestId('episode-stage-bar')
     const detail = page.getByTestId('playbook-script-detail')
@@ -1573,8 +1602,8 @@ test('从分集推进本集资产与分镜视频，产出落入两个分区且�
 
     // The Agent adds assets with the episode attribution. They land in the section opened above.
     await chat(addAssets)
-    await expect(node('林岚定妆')).toHaveCount(1)
-    await expect(node('雾港栈桥')).toHaveCount(1)
+    await expect(generationNode(page, '林岚定妆')).toHaveCount(1)
+    await expect(generationNode(page, '雾港栈桥')).toHaveCount(1)
     expect(await pinnedSection(/第 1 集|Ep\. 1/)).toBe(assetsId)
     await shot('episode-assets')
 
@@ -1598,7 +1627,7 @@ test('从分集推进本集资产与分镜视频，产出落入两个分区且�
     await detail.locator('[data-episode-stage="episode_assets"]').click()
     expect(await pinnedSection(/第 1 集|Ep\. 1/)).toBe(assetsId)
     await chat(addAssets)
-    await expect(node('林岚定妆')).toHaveCount(2)
+    await expect(generationNode(page, '林岚定妆')).toHaveCount(2)
     await chat(addShots)
     await expect(page.getByText('两镜已插入')).toHaveCount(2)
     await stageBar.locator('[data-episode-stage="episode_shots"]').click()

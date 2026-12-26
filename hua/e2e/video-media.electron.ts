@@ -13,9 +13,8 @@ test('视频节点与版本条显示封面，续接节点显示尾帧，播放�
     const shot = node(shot1VideoId)
     await expect(shot).toBeVisible()
     await page.getByRole('button', { name: /^(Fit view|适应视图)$/ }).click()
-    // The run button accepts clicks only while its card is hovered.
-    await shot.hover()
-    await shot.getByTestId('video-card-run-button').click()
+    await shot.click({ position: { x: 32, y: 24 } })
+    await page.getByTestId('node-run-button').click()
 
     await expectDecoded(shot.getByRole('img', { name: '镜头一视频' }), 'poster', SAMPLE_SHOT_METADATA.width)
     await expect(shot.getByTestId('video-poster-placeholder')).toHaveCount(0)
