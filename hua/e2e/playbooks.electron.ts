@@ -43,8 +43,7 @@ function scriptedModel(target: () => { readonly scriptId: string; readonly revis
     }
     if (prompt === 'chain') {
       return {
-        name: 'chain_run',
-        input: { chain: 'style', locale: 'zh-Hans', idempotencyKey: 'e2e-style', intent: { description: '雨夜冷色调水墨风' } },
+        name: 'set_style', input: { description: '雨夜冷色调水墨风' },
       }
     }
     const { scriptId, revision } = target()
@@ -55,6 +54,9 @@ function scriptedModel(target: () => { readonly scriptId: string; readonly revis
     }
   }
   function reply(blocks: readonly ScriptedMessageBlock[], defaultReply: string): ScriptedLlmReply {
+    if (blocks.some(block => block.type === 'text' && block.text?.includes('雨夜冷色调水墨风'))) {
+      return JSON.stringify({ summary: '雨夜', image: { prompt: '冷色调水墨' }, video: { prompt: '缓慢移动' } })
+    }
     if (blocks.some(block => block.type === 'text' && block.text?.includes(instruction))) {
       const text = scripts[writes.length] ?? scripts[1]
       writes.push(text)
@@ -277,7 +279,7 @@ const UNPRICED_MODEL_PATCH = `
             maxTokens: 4096
 `
 
-test('模型没有价格时，工作台与对话链路卡的提示直达价格表单，填价后可重新估价并批准运行', async () => {
+test('缺价时对话仍能保存风格，工作台可从提示填写价格后重新估价', async () => {
   test.setTimeout(180_000)
   const model = scriptedModel(() => ({ scriptId: '', revision: 0 }))
   await withApp(async app => {
@@ -299,20 +301,16 @@ test('模型没有价格时，工作台与对话链路卡的提示直达价格�
     await expect(missing).toContainText(/has no price|缺少价格/)
     await shot('workbench-price-missing')
 
-    // 对话中的链路工具卡来自真实的工具失败结果。
+    // 同一模型没有价格时，对话创作仍会返回风格回执。
     await send(prompts.chain)
     const conversation = page.getByTestId('playbooks-conversation-pane')
     await expect(conversation.getByText(`${prompts.chain}：已处理`)).toBeVisible()
     // 已完成回合的工具过程默认折叠，卡片在两层展开后可见。
     await conversation.getByRole('button', { name: /^(Completed in|已完成)/ }).last().click()
     await conversation.getByRole('button', { name: /^(Called tools|已调用工具)$/ }).click()
-    const card = conversation.locator('[data-card-kind="price-missing"]')
-    await expect(card).toContainText(/mock-model/)
-    expect(model.tools.get('chain')).toMatchObject({ failed: true })
-    await shot('chain-card-price-missing')
-    await card.getByRole('button', { name: /^(Set model price|填写模型价格)$/ }).click()
-    await expect(priceForm).toBeVisible()
-    await closeSettings()
+    await expect(conversation.locator('[data-card-kind="chain"]')).toBeVisible()
+    expect(model.tools.get('chain')).toMatchObject({ failed: false, text: expect.stringContaining('"kind":"style"') })
+    await shot('chain-card-unpriced')
 
     await open()
     await button(/^(Estimate cost|估算费用)$/).click()
