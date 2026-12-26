@@ -7,6 +7,7 @@ import { defineHuaTool, huaToolText } from '@hua/agent-kit'
 import { MediaObjectIdSchema } from '@hua/contracts'
 import { MediaError } from '@hua/media-store'
 import type { AssetScope, ResolvedRef } from '@hua/story-assets'
+import { assetNames } from '@hua/story-assets/types'
 import { AssetError } from '@hua/story-assets'
 
 export const name = 'hua-tool-assets'
@@ -90,7 +91,7 @@ export function apply(ctx: Context): void {
 
   register(defineHuaTool({
     name: 'asset_list',
-    description: 'List story assets in the current canvas or its project. Use asset_read on an asset reference to find its states and images. This does not change data.',
+    description: 'List story assets in the current canvas or its project. Write prompts and storyboards with the listed @names. Use asset_read on an asset reference to find its states and images. This does not change data.',
     hua: { sideEffect: 'read', kind: 'instant', requires: ['canvas', 'story-assets'], produces: ['asset-list'] },
     parameters: {
       type: { type: 'string', enum: ['character', 'scene', 'prop'], description: 'Optional asset category filter.' },
@@ -111,13 +112,14 @@ export function apply(ctx: Context): void {
     execute(args, exec) {
       try {
         const scope = scopeFor(ctx, agentFor(exec))
-        const filter = args.type ? { type: args.type } : undefined
-        const assets = ctx.storyAssets.list(scope, filter).map(item => ({
-          ref: item.refKey, type: item.type, name: item.name,
+        const all = ctx.storyAssets.list(scope)
+        const names = assetNames(all)
+        const assets = all.filter(item => !args.type || item.type === args.type).map(item => ({
+          ref: names.display(`@${item.refKey}`), type: item.type, name: item.name,
           ...(item.description ? { description: item.description } : {}),
         }))
         const summaryText = assets.length
-          ? `${assets.length} 个故事资产：${assets.map(item => `${item.ref} ${item.name}`).join('；')}`
+          ? `${assets.length} 个故事资产：${assets.map(item => item.ref).join('；')}`
           : '当前画布或项目没有匹配的故事资产。'
         return Promise.resolve({ assets, summary: summaryText })
       } catch (error) {
@@ -158,7 +160,7 @@ export function apply(ctx: Context): void {
         const images = target.kind === 'image' ? asset.images.filter(item => item.id === target.imageId)
           : asset.images.filter(image => variants.some(variant => variant.id === image.variantId))
         const detail = {
-          ref: asset.refKey, type: asset.type, name: asset.name,
+          ref: assetNames(ctx.storyAssets.list(scope)).display(`@${asset.refKey}`), type: asset.type, name: asset.name,
           ...(asset.description ? { description: asset.description } : {}),
           variants: variants.map(item => ({ ref: item.refKey, stateKey: item.stateKey, title: item.title })),
           images: images.map(item => ({
@@ -167,7 +169,7 @@ export function apply(ctx: Context): void {
           })),
         }
         const summary = [
-          `${detail.ref} ${summarize(detail.name)}（${detail.type}）${detail.description ? summarize(detail.description) : ''}`,
+          `${detail.ref}（${detail.type}）${detail.description ? summarize(detail.description) : ''}`,
           ...detail.variants.map(state => `状态 ${state.ref} ${summarize(state.title)}（${state.stateKey}）`),
           ...detail.images.map(image => [
             image.isPrimary ? '主图' : '图片', image.ref, image.variantRef, image.mediaId,
@@ -209,7 +211,7 @@ export function apply(ctx: Context): void {
           ...(args.description === undefined ? {} : { description: args.description }),
         }
         const saved = ctx.storyAssets.upsert(scope, input, { author: 'agent', sessionId: agent.session.id, callId: exec.rootCallId })
-        return Promise.resolve({ ref: saved.refKey, name: saved.name, type: saved.type, summary: `已保存${saved.type === 'character' ? '角色' : saved.type === 'scene' ? '场景' : '道具'} ${saved.refKey} ${summarize(saved.name)}。` })
+        return Promise.resolve({ ref: saved.refKey, name: saved.name, type: saved.type, summary: `已保存${saved.type === 'character' ? '角色' : saved.type === 'scene' ? '场景' : '道具'} ${assetNames(ctx.storyAssets.list(scope)).display(`@${saved.refKey}`)}。` })
       } catch (error) {
         throw serviceFailure(error, 'asset_upsert')
       }
@@ -251,7 +253,7 @@ export function apply(ctx: Context): void {
           ...(args.caption === undefined ? {} : { caption: args.caption }),
           ...(args.isPrimary === undefined ? {} : { isPrimary: args.isPrimary }),
         })
-        return Promise.resolve({ ref: image.refKey, assetRef: asset.refKey, mediaId: image.mediaId, summary: `已将图片 ${image.refKey} 添加到 ${asset.refKey}。` })
+        return Promise.resolve({ ref: image.refKey, assetRef: asset.refKey, mediaId: image.mediaId, summary: `已将图片 ${image.refKey} 添加到 ${assetNames(ctx.storyAssets.list(scope)).display(`@${asset.refKey}`)}。` })
       } catch (error) {
         throw serviceFailure(error, 'asset_attach_image')
       }

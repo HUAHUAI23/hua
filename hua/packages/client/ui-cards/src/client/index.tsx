@@ -1,4 +1,5 @@
 import type {} from '@hua/chains/remote'
+import type {} from '@hua/story-assets/remote'
 import { chainTools, type ChainMeta } from './chain.ts'
 import { ChainCard, type ChainActions } from './chain-card.tsx'
 import { Context } from '@deepseek-ai/cordis'
@@ -331,6 +332,10 @@ function registerCards(ctx: Context): void {
   const listeners = new Map<() => void, CanvasId>()
   const resetListeners = new Set<() => void>()
   const tasks = new TaskProjectionStore()
+  const assetListeners = new Set<() => void>()
+  ctx.on('hua/story-assets/changed', () => {
+    for (const refresh of assetListeners) refresh()
+  })
   const flows = new FlowRunProjectionStore()
   ctx.on('hua/canvas/changed', id => {
     for (const [refresh, canvasId] of listeners) if (canvasId === id) refresh()
@@ -340,6 +345,11 @@ function registerCards(ctx: Context): void {
     for (const refresh of resetListeners) refresh()
   })
   const actions: Actions = {
+    listAssets: async scope => unwrap(await ctx.remote.storyAssets.list(scope, undefined)),
+    onAssetsChanged: refresh => {
+      assetListeners.add(refresh)
+      return () => { assetListeners.delete(refresh) }
+    },
     watchChain: (session, id, signal) => ctx.remote.chains.watch(session, id, signal),
     cancelChain: async (session, id) => { unwrap(await ctx.remote.chains.cancel(session, id)) },
     applyChain: async (session, id, selection) => { unwrap(await ctx.remote.chains.apply(session, id, selection)) },

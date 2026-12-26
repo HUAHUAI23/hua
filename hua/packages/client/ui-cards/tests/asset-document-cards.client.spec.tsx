@@ -89,7 +89,7 @@ describe('AssetChangedCard', () => {
     expect(await view.findByText('Lin')).toBeTruthy()
     expect(view.getByText(heading)).toBeTruthy()
     expect(view.getByText(typeLabel)).toBeTruthy()
-    expect(view.getByText('@char_lin')).toBeTruthy()
+    expect(view.getByText('@Lin')).toBeTruthy()
 
     const img = await view.findByRole('img', { name: 'Lin' })
     expect(img.getAttribute('src')).toBe(`/hua/media/${mediaId}?v=thumb&rev=1`)
@@ -151,7 +151,7 @@ describe('AssetChangedCard', () => {
     const view = render(<Card {...props as ComponentProps<typeof Card>} />)
     expect(await view.findByText('Lin')).toBeTruthy()
     expect(view.getByText(en.assetImageAttached)).toBeTruthy()
-    expect(view.getByText('@char_lin')).toBeTruthy()
+    expect(view.getByText('@Lin')).toBeTruthy()
     expect(view.getByText('Image @img_lin_1')).toBeTruthy()
 
     const img = await view.findByRole('img', { name: 'Lin' })

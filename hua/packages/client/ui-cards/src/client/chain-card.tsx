@@ -1,3 +1,4 @@
+import { useAssetNames, type NameActions } from './asset-names.ts'
 /** Keep recorded summaries separate from explicitly requested, session-scoped snapshots. */
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -11,7 +12,7 @@ import type { FlowRunCardActions } from './flow-run-card.tsx'
 import css from './cards.module.css'
 
 /** Session-bound operations available after opening the current result. */
-export interface ChainActions {
+export interface ChainActions extends NameActions {
   watchChain(session: SessionId, id: ChainRunId, signal: AbortSignal): AsyncIterable<ChainSnapshot>
   cancelChain(session: SessionId, id: ChainRunId): Promise<void>
   applyChain(session: SessionId, id: ChainRunId, selection: Selection): Promise<void>
@@ -52,7 +53,7 @@ export function ChainCard({ meta, session, actions, t }: Props) {
     </>}
     {meta.schema === 'hua.chain.apply.v1' && <p>{meta.receipt.kind} · {
       meta.receipt.kind === 'document' ? `${meta.receipt.documentId} v${meta.receipt.version}`
-        : meta.receipt.kind === 'asset' ? meta.receipt.refKey
+        : meta.receipt.kind === 'asset' ? t('assetSaved')
           : meta.receipt.kind === 'style' ? meta.receipt.id : meta.receipt.result.canvasId
     }</p>}
     <small>{meta.runId}</small>
@@ -63,6 +64,7 @@ export function ChainCard({ meta, session, actions, t }: Props) {
 function Review({ meta, session, actions, t }: Props & { meta: Exclude<ChainMeta, { chains: object }> }) {
   const [attempt, retry] = useState(0)
   const [snapshot, update] = useState<ChainSnapshot>()
+  const names = useAssetNames(actions, snapshot?.run.scope)
   const [failed, fail] = useState(false)
   const [busy, lock] = useState(false)
   const [position, select] = useState('')
@@ -127,10 +129,10 @@ function Review({ meta, session, actions, t }: Props & { meta: Exclude<ChainMeta
     {candidate && 'content' in candidate && <>
       {candidate.basisRefs.map(ref => <button type="button" key={ref.documentId} disabled={busy}
         onClick={() => { void perform(() => actions.openDocument(ref.documentId, ref.version)) }}>{ref.documentId} v{ref.version}</button>)}
-      <p className={css.chainText}>{candidate.content}</p>
+      <p className={css.chainText}>{candidate.chain === 'storyboard' ? names.display(candidate.content) : candidate.content}</p>
     </>}
     {candidate?.chain === 'storyboard' && candidate.shots.map(shot =>
-      <small key={shot.shotId}>{shot.shotId} · {shot.durationSeconds} s · {shot.body}</small>)}
+      <small key={shot.shotId}>{shot.shotId} · {shot.durationSeconds} s · {names.display(shot.body)}</small>)}
     {style && <article>
       <strong>{style.unchanged ? t('chainSame') : t(run.styleBaseRev ? 'chainUpdate' : 'chainCreate')}
         {run.styleBaseRev && <> · v{run.styleBaseRev}</>}</strong>
@@ -176,13 +178,13 @@ function Review({ meta, session, actions, t }: Props & { meta: Exclude<ChainMeta
       {' · '}{t(isPlanItemBlocked({ report }) ? 'chainBlocked' : 'chainReady')} {report.mode}
       {report.adjustments.map((a, i) => <small key={i}>{a.code} · {String(a.before)} → {String(a.after)}</small>)}
       {report.blockedRefs.map((ref, i) => <p key={i}>{ref.reason} <button type="button" disabled={busy}
-        onClick={() => { void perform(() => actions.locateAsset({ scope: run.scope, ref: ref.refKey })) }}>{ref.refKey}</button></p>)}
+        onClick={() => { void perform(() => actions.locateAsset({ scope: run.scope, ref: ref.refKey })) }}>{names.labels.get(ref.refKey) ?? ref.refKey}</button></p>)}
       {Array.from(new Set(report.issues.map(issue => issue.message ?? issue.code)), message => <small key={message}>{message}</small>)}
     </article>)}
     {receipts.map((r, i) => r.kind === 'document' ? <button type="button" key={i} disabled={busy}
       onClick={() => { void perform(() => actions.openDocument(r.documentId, r.version)) }}>{t('openInEditor')} v{r.version}</button>
       : r.kind === 'asset' ? <button type="button" key={i} disabled={busy}
-        onClick={() => { void perform(() => actions.locateAsset({ scope: run.scope, ref: r.refKey, assetId: r.assetId })) }}>{r.refKey}</button>
+        onClick={() => { void perform(() => actions.locateAsset({ scope: run.scope, ref: r.refKey, assetId: r.assetId })) }}>{names.labels.get(r.refKey) ?? t('openAssetBoard')}</button>
         : r.kind === 'plan' ? [
           ...(r.result.sectionNodeId ? [r.result.sectionNodeId] : []).map(sectionId => <button type="button" key={sectionId} disabled={busy}
             onClick={() => { void perform(() => actions.locate(r.result.canvasId, sectionId)) }}>{t('locate')} {t('episodeSection')}</button>),
