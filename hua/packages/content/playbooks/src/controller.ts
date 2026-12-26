@@ -115,7 +115,7 @@ function validateWatchRequest(request: PlaybookWatchRequest): void {
  * 适配文字创作 Remote 查询、命令与重连订阅。
  * Host 按连接解析发起人与作用域，拒绝越权访问，并仅推送不含正文的失效帧。
  */
-export class PlaybooksController extends TypertRemoteService implements Playbooks {
+export class PlaybooksController extends TypertRemoteService implements Omit<Playbooks, 'estimate' | 'prepareModel'> {
   /** 本次 Host 控制器生命周期的唯一流代际，重启后变化。 */
   readonly epoch: string
 
@@ -346,8 +346,14 @@ export class PlaybooksController extends TypertRemoteService implements Playbook
    * @returns 锁定输入和费用上限的报价。
    */
   @Remote
-  estimate(step: Step): Quote {
+  async estimate(step: Step): Promise<Quote> {
     const remoteCtx = this.resolveRemoteContext()
+    if (this.service.prepareModel) {
+      await this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => {
+        const { scope } = this.assertScriptAccessible(remoteCtx, step.scriptId)
+        return this.service.prepareModel?.(scope)
+      })
+    }
     return this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => {
       this.assertScriptAccessible(remoteCtx, step.scriptId)
       return this.service.estimate(step)

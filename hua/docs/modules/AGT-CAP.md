@@ -20,6 +20,7 @@
 | `canvas.list` | 缺工具 | `list_canvases` | C1 · 返回可访问画布的 ID、标题与当前项 |
 | `canvas.create` | 缺工具 | `create_canvas` | C1 · 用标题建空画布，返回 ID |
 | `canvasLayout.ensureMainSession` | 缺工具 | `open_canvas` | C2 · 切换还需 ui-layout 定位和保留主会话，返回目标画布与会话 ID |
+| `canvasLayout.generationPermission` | 本人操作 | — | 仅用户可在会话权限菜单查看和切换生成确认方式，助手不能代改 |
 | `canvas.snapshot` | 已有工具 | `canvas_read` | 节点与边的当前内容，向量增量由界面同步 |
 | `canvas.follow` | 纯显示状态 | — | Y.Doc 增量订阅，断线重同步 |
 | `canvas.hasNode` | 已有工具 | `canvas_read` | 按节点 ID 查是否仍存在 |
@@ -44,6 +45,7 @@
 | `canvasImages.disconnectEdge` | 已有工具 | `canvas_disconnect` | 同步清理输入槽 |
 | `canvasImages.changeVideoInput` | 已有工具 | `canvas_update_node` | 通过 mediaSlots 同步素材用途与边 |
 | `canvasImages.run` | 已有工具 | `generate_image` | 返回生成任务 ID |
+| `canvasImages.estimateNode` | 已有工具 | `generate_image`、`generate_video`、`flow_run` | 生成前展示预计费用，不单独审批 |
 | `canvasImages.runNode` | 已有工具 | `generate_image`、`generate_video`、`flow_run` | 单节点运行 |
 | `canvasImages.runGroup` | 缺工具 | `run_flow` | C4 · flow_run 可跑整组，缺 memberIds 子集 |
 | `canvasImages.runDownstream` | 缺工具 | `run_downstream` | C4 · 支持起点和可选终点 until，返回运行 ID |
@@ -107,7 +109,6 @@
 | `promptPacks.importPackage` | 已有工具 | `prompt_pack_import` | 从 JSON 导入独立个人包 |
 | `promptPacks.exportPackage` | 已有工具 | `prompt_pack_export` | 导出双语模块为 JSON |
 | `promptPacks.replaceModules` | 已有工具 | `prompt_module_add`、`prompt_module_edit`、`prompt_module_move`、`prompt_module_delete` | 按链和语言增删、编辑、启停和排序，写入时核对包版本 |
-| `chains.estimate` | 已有工具 | `compile_shots` | 参考片面板仅估算本地分镜编译，工具直接编译，不调用模型或启动生成 |
 | `chains.run` | 已有工具 | `compile_shots` | 界面只发起分镜编译，工具复用同一预览逻辑，返回运行 ID 和逐镜报告 |
 | `chains.apply` | 已有工具 | `write_script`、`revise_script`、`set_style`、`extract_assets`、`write_storyboard`、`revise_storyboard`、`compile_shots` | 剧本、风格和分镜校验版本后直接保存，计划无阻塞时直接插入画布。资产候选由用户在卡片中逐项采纳 |
 | `chains.outcome` | 已有工具 | `write_script`、`revise_script`、`set_style`、`extract_assets`、`write_storyboard`、`revise_storyboard`、`compile_shots`、`watch_video`、`review_shots` | 各创作工具在运行结束时直接返回结果和诊断，写入成功时附回执 |

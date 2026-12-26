@@ -125,11 +125,13 @@ setPolicy(agent: Agent, policy: ApprovalPolicy): void
  * authoritative append cannot reject the request or suppress its matching
  * audit event.
  * @param req - the pending decision (agent, tool identity, reason, signal).
+ * @param scope - Permission requests follow the session preset. Independent product
+ *   confirmations use the deployment policy and cannot grant sandbox access.
  * @returns the closed outcome; `'allowed-once'` is the only grant.
  * @throws when no turn is open or either audit event fails before the session
  *   append commit point.
  */
-async request(req: ApprovalRequest): Promise<ApprovalOutcome>
+async request(req: ApprovalRequest, scope: 'permission' | 'confirmation' = 'permission'): Promise<ApprovalOutcome>
 
 /**
  * Read the session override without applying the configured default.

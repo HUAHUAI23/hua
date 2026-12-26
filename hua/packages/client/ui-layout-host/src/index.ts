@@ -2,13 +2,14 @@ import type { Context } from '@deepseek-ai/cordis'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
+import type {} from '@hua/policy'
 import { CanvasError } from '@hua/canvas'
 import { uuidv7 } from '@hua/ids'
 import type { EnsureCanvasMainSessionRequest, EnsureCanvasMainSessionValue } from './types.ts'
 
 /** UI-LAYOUT owns the first-message Session lifecycle. */
 export class CanvasSessionRemoteController extends TypertRemoteService {
-  static inject = ['canvas', 'remoteAccess', 'sessionController', 'typert', 'typertGateway']
+  static inject = ['canvas', 'huaPolicy', 'remoteAccess', 'sessionController', 'typert', 'typertGateway']
   private readonly opening = new Map<SessionId, Promise<void>>()
 
   constructor(ctx: Context) {
@@ -30,6 +31,21 @@ export class CanvasSessionRemoteController extends TypertRemoteService {
     await pending
     signal.throwIfAborted()
     return { sessionId }
+  }
+
+  /** Only the desktop owner may read or change media generation permission. */
+  @Remote
+  async generationPermission(sessionId: SessionId, direct: boolean | null): Promise<boolean> {
+    const peer = this.ctx.invocation?.peer
+    if (peer?.principal.kind !== 'owner' || peer.signal.aborted) {
+      throw new CanvasError('Only the session owner can change permissions', 'HUA_CANVAS_NOT_FOUND')
+    }
+    const result = await this.ctx.sessionController.resolveAgent(sessionId)
+    if ('error' in result) throw result.error
+    peer.signal.throwIfAborted()
+    const { session } = result.agent
+    if (direct !== null) this.ctx.huaPolicy.setDirect(session, direct)
+    return this.ctx.huaPolicy.direct(session)
   }
 
   private async openSession(sessionId: SessionId): Promise<void> {

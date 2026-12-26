@@ -418,6 +418,8 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
       },
     }])
     ctx.provide('generation', {
+      validate: (draft: object) => draft,
+      quote: async () => ({ amount: 7, currency: 'HUA_CREDIT', metrics: {}, cloud: { accountId: 'private' } }),
       spec: () => ({ kind, capabilities: spec.capabilities }),
       models: { list: (requested?: typeof kind) => requested === kind ? [spec] : [], get: () => spec },
     })
@@ -441,6 +443,9 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     })
     expect(host.generationModels()).toMatchObject([{ key: spec.key, hasConnection: true }])
     ctx.connections.upsert({ ...route, id: newConnectionId(), source: 'byok', models: [...route.models] })
+    await expect(host.estimateNode({ canvasId, nodeId }, new AbortController().signal))
+      .resolves.toEqual({ amount: 7, currency: 'HUA_CREDIT' })
+    expect(create).not.toHaveBeenCalled()
     const run = host.runNode({ canvasId, nodeId })
     expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       source: 'cloud', idempotencyKey: `${run.id}:${nodeId}`,

@@ -1,17 +1,17 @@
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { FlowErrorCode, FlowRunStatus, NodeRunStatus } from '@hua/flows'
+import type { FlowRunStatus, NodeRunStatus } from '@hua/flows'
 import type { CanvasId, NodeId } from '@hua/ids'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import type { CardFlowRunSnapshot, CardFlowRunTarget } from '../types.ts'
+import type { CardFlowNodeSnapshot, CardFlowRunSnapshot, CardFlowRunTarget } from '../types.ts'
 import {
   countFlowRunNodes,
   initialFlowRunProjection,
   type FlowRunProjectionStore,
   type ProjectedFlowRun,
 } from './flow-projection.ts'
-import { formatCredits } from './cost.ts'
+import { formatGenerationCost } from './cost.ts'
 import type { CanvasCardsLocaleKey } from './locales.ts'
-import type { FlowRunPresentation, GenerateImageEstimate } from './router.ts'
+import type { FlowRunPresentation } from './router.ts'
 import css from './cards.module.css'
 
 /** Flow-run card actions injected by the client plugin. */
@@ -53,7 +53,10 @@ const NODE_STATUS_KEYS: Readonly<Record<NodeRunStatus, CanvasCardsLocaleKey>> = 
   unknown: 'flowNodeUnknown',
 }
 
-const FLOW_ERROR_KEYS: Readonly<Partial<Record<FlowErrorCode, CanvasCardsLocaleKey>>> = {
+const FLOW_ERROR_KEYS: Readonly<Partial<Record<NonNullable<CardFlowNodeSnapshot['errorCode']>, CanvasCardsLocaleKey>>> = {
+  HUA_GEN_INSUFFICIENT_BALANCE: 'errorBalance',
+  HUA_GEN_INVALID_KEY: 'errorKey',
+  HUA_GW_AUTH_REQUIRED: 'errorLogin',
   HUA_FLOW_UPSTREAM_FAILED: 'flowErrorUpstreamFailed',
   HUA_FLOW_TASK_FAILED: 'flowErrorTaskFailed',
   HUA_FLOW_TAIL_FRAME_FAILED: 'flowErrorTailFrameFailed',
@@ -66,10 +69,6 @@ const FLOW_ERROR_KEYS: Readonly<Partial<Record<FlowErrorCode, CanvasCardsLocaleK
 }
 
 const MAX_WATCH_RECOVERY_ATTEMPTS = 1
-
-function formatEstimate(estimate: GenerateImageEstimate): string {
-  return `${estimate.currency} ${estimate.amount.toFixed(2)}`
-}
 
 /**
  * Render a persistent canvas flow progress card for hua.flow.run.v1 with per-node counts,
@@ -257,7 +256,7 @@ export function FlowRunCard({ meta, callId, t, actions }: FlowRunCardProps) {
     .replace('{failed}', String(counts.failed))
     .replace('{skipped}', String(counts.skipped))
   const totalText = t('flowTotalNodes').replace('{count}', String(counts.total))
-  const estimateText = t('estimateLabel').replace('{amount}', formatCredits(run.estimate, t) ?? formatEstimate(run.estimate))
+  const estimateText = formatGenerationCost(run.estimate, run.actualAmount, t)
   const summaryDetail = `${totalText} · ${estimateText}`
   const targetLocateId = run.groupId ?? (run.nodes.length === 0 ? run.nodeId : undefined)
 

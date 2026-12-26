@@ -12,6 +12,7 @@
     { "path": "../../../../packages/util/error" },
     { "path": "../../../../packages/llm/llm" },
     { "path": "../../../../packages/util/values" },
+    { "path": "../../agent/policy" },
     { "path": "../../generation/usage" },
     { "path": "../../connections/connections" },
     { "path": "../../media/media-store" },

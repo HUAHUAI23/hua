@@ -435,7 +435,7 @@ export function SpendApprovalComposer({ matched, useChat, t }: SpendApprovalComp
   })
 
   const action = durable?.action ?? parsedReason?.action ?? approval.toolName
-  const target = durable?.target ?? parsedReason?.target
+  const target = parsedReason?.target ?? durable?.target
   const model = durable?.model ?? parsedReason?.model
   const spec = durable?.spec ?? parsedReason?.spec
   const estimate = durable?.estimate ?? parsedReason?.estimate

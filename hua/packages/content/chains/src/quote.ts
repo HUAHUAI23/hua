@@ -65,8 +65,15 @@ function checkedPrice(price: ChainPrice | undefined): ChainPrice {
  * @returns 按最贵输入类别和全部修复调用计算的费用上限。
  */
 export function estimateChainRun(request: ChainRequest, limits: ChainLimits, rates: ChainPrice | undefined): CostEstimate {
-  const units = workUnits(request)
   const price = checkedPrice(rates)
+  const metrics = tokenCeiling(request, limits)
+  const amount = (metrics.inputTokens * Math.max(price.input, price.cacheRead, price.cacheWrite) + metrics.outputTokens * price.output) / 1e6
+  if (!Number.isFinite(amount)) throw new ChainError('HUA_CHAIN_ESTIMATE_UNAVAILABLE')
+  return { currency: price.currency, amount, metrics }
+}
+
+function tokenCeiling(request: ChainRequest, limits: ChainLimits) {
+  const units = workUnits(request)
   const { maxRepairs, maxInputTokens, maxTokens } = limits
   if (!Number.isSafeInteger(maxRepairs) || maxRepairs < 0
     || !Number.isSafeInteger(maxInputTokens) || maxInputTokens <= 0
@@ -75,11 +82,8 @@ export function estimateChainRun(request: ChainRequest, limits: ChainLimits, rat
   const calls = units * (1 + maxRepairs) + (route ? 1 : 0)
   const inputTokens = calls * maxInputTokens
   const outputTokens = calls * maxTokens
-  const amount = (inputTokens * Math.max(price.input, price.cacheRead, price.cacheWrite) + outputTokens * price.output) / 1e6
-  if (!Number.isSafeInteger(inputTokens + outputTokens) || !Number.isFinite(amount)) {
-    throw new ChainError('HUA_CHAIN_ESTIMATE_UNAVAILABLE')
-  }
-  return { currency: price.currency, amount, metrics: { units, calls, inputTokens, outputTokens } }
+  if (!Number.isSafeInteger(inputTokens + outputTokens)) throw new ChainError('HUA_CHAIN_ESTIMATE_UNAVAILABLE')
+  return { units, calls, inputTokens, outputTokens }
 }
 
 function split(request: ChainRequest): ChainRequest[] {
@@ -155,7 +159,7 @@ export async function prepareChainQuote(
  * 为无媒体附件的 `screenplay` 单链请求同步冻结报价与工作项快照。
  * @param input - Host 已授权的剧本请求、发起人及工作台运行归属。
  * @param binding - 绑定会话、同步材料读取服务、模型标识、协议与预算上限。
- * @returns 与 `verifyChainQuote` 兼容的不可变报价快照。
+ * @returns 冻结的写作材料和调用上限。有单价时附带报价摘要。
  */
 export function prepareScreenplayQuote(
   input: Omit<ChainInput, 'packDigest'> & { readonly request: ChainRequest<'screenplay'> },
@@ -166,12 +170,13 @@ export function prepareScreenplayQuote(
     readonly limits: ChainLimits
     readonly options?: Pick<ChainModelRequest, 'temperature' | 'stop' | 'reasoningEffort'>
   },
-): ChainQuote {
+): ChainQuote | (Pick<ChainQuote, 'input' | 'units' | 'limits' | 'estimate'> & { readonly price?: never }) {
   const { session, services, owner } = binding
-  const price = checkedPrice(binding.price(binding.model))
-  const estimate = estimateChainRun(input.request, binding.limits, price)
+  const price = binding.price(binding.model)
+  const estimate = price ? estimateChainRun(input.request, binding.limits, price)
+    : { currency: 'UNPRICED', amount: 0, metrics: tokenCeiling(input.request, binding.limits) }
   const frozen = snapshotJsonValue({
-    input, limits: binding.limits, model: binding.model, protocols: binding.protocols, price, estimate,
+    input, limits: binding.limits, model: binding.model, protocols: binding.protocols,
     options: { ...binding.options, maxTokens: binding.limits.maxTokens },
   })
   if (!frozen) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
@@ -186,13 +191,14 @@ export function prepareScreenplayQuote(
     options,
   )
   checkChainTokens(binding, first.request, limits)
-  const quote: Omit<ChainQuote, 'digest'> = {
+  const prepared: Pick<ChainQuote, 'input' | 'units' | 'limits' | 'estimate'> = {
     input: { ...frozen.input, packDigest: first.packageVersion },
     units: [first],
     limits,
-    price: frozen.price,
     estimate,
   }
+  if (!price) return deepFreeze(prepared)
+  const quote = { ...prepared, price: { ...price } }
   return deepFreeze({ ...quote, digest: quoteDigest(quote) })
 }
 

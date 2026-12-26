@@ -8,3 +8,5 @@
 - `cancel`：调用 `POST /v1/media/tasks/:id/cancel`。收到 `202`（取消待确认）时继续轮询直至网关确认 `cancelled` 才成功返回；若网关抢先交付 `succeeded`，抛出冲突错误以便任务服务保留并入库已付款结果。
 - 询价：`huaAccount` 与 `entitlements` 可用时注册 `createCloudQuoter`，按当前登录账号调用免费的 `POST /pricing/estimate`。请求只含模型、类型、用量和规格。规格与 `start` 提交的参数取自同一份配置，询价期间换号时放弃结果。
 - 测试与 mock 模式使用 `FakeCloudMediaGateway` 与 `createFakeCloudMediaSetup`，完整模拟输入校验、单次冻结、同键重放与 `HUA_GW_KEY_CONFLICT`、跨账号 404 隔离、取消竞争及丢失 202 恢复。
+
+直接生成仅获取登录账号和环境，不请求价格接口。实际费用取自网关结算回执。

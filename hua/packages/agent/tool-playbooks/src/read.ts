@@ -83,7 +83,8 @@ export function running(run: RunView) {
     scriptId: run.scriptId, position: { ...run.position }, runId: run.id, status: run.state,
     ...(run.jobId && { jobId: run.jobId }), ...(run.chainRunId && { chainRunId: run.chainRunId }),
     ...(run.errorCode && { errorCode: run.errorCode }), ...(run.chainErrorCode && { causeCode: run.chainErrorCode }),
-    ...(run.usage && { usage: { amount: run.usage.amount, currency: run.usage.currency } }),
+    ...(run.usage && { usage: run.usage.metrics.unpriced
+      ? { ...run.usage.metrics } : { amount: run.usage.amount, currency: run.usage.currency } }),
   }
 }
 

@@ -11,6 +11,8 @@ import { Peer } from '@deepseek-ai/dsh-client-connection'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { PeerScope, Principal } from '@deepseek-ai/dsh-typert-protocol'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
+import Approval from '@deepseek-ai/dsh-user-approval'
+import * as kit from '@hua/agent-kit'
 import type { CanvasMeta, CanvasService } from '@hua/canvas'
 import * as chains from '@hua/chains'
 import type { ModelKey } from '@hua/contracts'
@@ -29,6 +31,7 @@ import {
   type Step,
   type StepId,
 } from '@hua/playbooks'
+import * as policy from '@hua/policy'
 import * as promptPacks from '@hua/prompt-packs'
 import { createFakeStoryAssets } from '@hua/story-assets'
 import { createFakeStyleProfiles } from '@hua/style-profiles'
@@ -212,21 +215,17 @@ async function createPlaybooksHostFixture() {
   return { state, first, reopen: () => openHostInstance(state) }
 }
 
-it('按认证 Peer、实时画布域和单次报价台账执行 Remote 估价、派发与采纳', async () => {
+async function openWritingStep(sessionBudget: number) {
   const { state, first } = await createPlaybooksHostFixture()
+  await first.ctx.plugin(Approval)
+  await first.ctx.plugin(kit)
+  await first.ctx.plugin(policy, { autonomy: 'ask_every_time', singleCallThreshold: 1, sessionBudget })
   const canvas = first.ctx.canvas.create({ title: '主画布' })
   const agent = await first.openSession('ui-session')
   first.ctx.canvas.bindSession(canvas.id, agent.session.id)
   const scope = { kind: 'canvas', id: canvas.id } as const
 
   const ownerA = first.makePeer({ kind: 'owner' })
-  const ownerB = first.makePeer({ kind: 'owner' })
-  const guest = first.makePeer({ kind: 'guest' })
-
-  await expect(first.invoke(guest, 'list', { scope })).rejects.toMatchObject({ code: 'remote-access/denied' })
-  await expect(first.invoke(ownerA, 'list', { scope: { kind: 'canvas', id: newCanvasId() } }))
-    .rejects.toMatchObject({ code: 'HUA_PLY_NOT_FOUND' })
-
   const published = await first.invoke<MethodSnapshot>(ownerA, 'publish', { scope, definition: METHOD_DEF })
   const sourceDoc = first.ctx.documents.create(scope, {
     kind: 'text',
@@ -248,6 +247,66 @@ it('按认证 Peer、实时画布域和单次报价台账执行 Remote 估价、
     expectedRevision: work.revision,
     ...work.focus,
   }
+
+  return { state, first, agent, ownerA, scope, work, step }
+}
+
+it.each([false, true])('工作台有报价但会话预算为零时不派发写作，直接生成 %s', async direct => {
+  const { first, agent, ownerA, step } = await openWritingStep(0)
+  first.ctx.huaPolicy.setDirect(agent.session, direct)
+  const quote = await first.invoke<Quote>(ownerA, 'estimate', { step })
+  expect(quote.ceiling.currency).toBe('CNY')
+  expect(quote.ceiling.amount).toBeGreaterThan(0)
+  await expect(first.invoke(ownerA, 'run', {
+    step, quoteId: quote.id, requestId: brandString<RequestId>(uuidv7()),
+  })).rejects.toMatchObject({ code: 'HUA_PLY_BUDGET_EXCEEDED' })
+  expect(first.startJob).not.toHaveBeenCalled()
+  expect(first.stream).not.toHaveBeenCalled()
+})
+
+it('工作台按运行时的已用金额和在途预留核对绑定会话的剩余额度', async () => {
+  const { first, agent, ownerA, step } = await openWritingStep(1)
+  const quote = await first.invoke<Quote>(ownerA, 'estimate', { step })
+  const sessionId = agent.session.id
+  expect(quote.ceiling.amount).toBeLessThan(0.5)
+  usage.recordUsage(first.ctx, {
+    sessionId, callRef: 'prior-call', source: 'byok', modelKey: ROUTE.model, currency: 'CNY',
+    metric: 'tokens', quantity: 100, costRef: 0.5, latencyMs: 1, outcome: 'succeeded',
+  })
+  const release = first.ctx.huaUsage.registerReservations((_db, id) => id === sessionId
+    ? [{ tool: 'chain_run', amount: 0.5, currency: 'CNY' }] : [])
+  try {
+    await expect(first.invoke(ownerA, 'run', {
+      step, quoteId: quote.id, requestId: brandString<RequestId>(uuidv7()),
+    })).rejects.toMatchObject({ code: 'HUA_PLY_BUDGET_EXCEEDED' })
+    expect(first.stream).not.toHaveBeenCalled()
+  } finally {
+    release()
+  }
+  const retry = await first.invoke<Quote>(ownerA, 'estimate', { step })
+  await first.invoke(ownerA, 'run', { step, quoteId: retry.id, requestId: brandString<RequestId>(uuidv7()) })
+  await vi.waitFor(() => { expect(first.stream).toHaveBeenCalledOnce() })
+})
+
+it('工作台无法读取会话用量时停止派发并说明无法核对预算', async () => {
+  const { first, ownerA, step } = await openWritingStep(1)
+  const quote = await first.invoke<Quote>(ownerA, 'estimate', { step })
+  vi.spyOn(first.ctx.huaUsage, 'summary').mockImplementationOnce(() => { throw new Error('usage unavailable') })
+  await expect(first.invoke(ownerA, 'run', {
+    step, quoteId: quote.id, requestId: brandString<RequestId>(uuidv7()),
+  })).rejects.toMatchObject({ code: 'HUA_PLY_BUDGET_UNAVAILABLE' })
+  expect(first.stream).not.toHaveBeenCalled()
+})
+
+it('按认证 Peer、实时画布域和单次报价台账执行 Remote 估价、派发与采纳', async () => {
+  const { state, first, agent, ownerA, scope, work, step } = await openWritingStep(1)
+  const approval = vi.spyOn(first.ctx.approval, 'request').mockResolvedValue('rejected')
+  const ownerB = first.makePeer({ kind: 'owner' })
+  const guest = first.makePeer({ kind: 'guest' })
+
+  await expect(first.invoke(guest, 'list', { scope })).rejects.toMatchObject({ code: 'remote-access/denied' })
+  await expect(first.invoke(ownerA, 'list', { scope: { kind: 'canvas', id: newCanvasId() } }))
+    .rejects.toMatchObject({ code: 'HUA_PLY_NOT_FOUND' })
 
   // 直接不经 Peer 调用 Host 服务不得恒放行审批或签发发起人。
   const hostOnlyQuote = first.ctx.playbooks.estimate(step)
@@ -320,6 +379,7 @@ it('按认证 Peer、实时画布域和单次报价台账执行 Remote 估价、
     expect(view.activeRun?.state).toBe('awaiting_checkpoint')
   })
   expect(first.stream).toHaveBeenCalledTimes(2)
+  expect(approval).not.toHaveBeenCalled()
 
   const adopted = await first.invoke<ScriptView>(ownerB, 'decide', {
     edit: { scriptId: work.id, expectedRevision: 1 },
