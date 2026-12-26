@@ -51,6 +51,25 @@ describe('verify-theme-tokens', () => {
     expect(findUndefinedThemeTokenReferences(root)).toEqual([])
   })
 
+  it('accepts the overlay inset from AppFrame without exposing its private variables', () => {
+    const file = 'hua/packages/client/ui-sample/src/client/dialog.module.css'
+    const root = createFixtureRoot(':root { --dsw-alias-bg-base: white; }', {
+      'packages/client/ui-layout/src/client/AppFrame.module.css':
+        ':global(html[data-windows-titlebar]) { --dsh-frame-overlay-top: 20px; --dsh-private: 1px; }',
+      [file]: '.page { top: var(--dsh-frame-overlay-top, 0px); left: var(--dsh-private); }',
+    })
+    expect(findUndefinedThemeTokenReferences(root)).toEqual([{ file, line: 1, token: '--dsh-private' }])
+  })
+
+  it('rejects the overlay inset when its declaration is commented out, even with a fallback', () => {
+    const file = 'hua/packages/client/ui-sample/src/client/dialog.module.css'
+    const root = createFixtureRoot(':root { --dsw-alias-bg-base: white; }', {
+      'packages/client/ui-layout/src/client/AppFrame.module.css': '/* --dsh-frame-overlay-top: 20px; */',
+      [file]: '.page { top: var(--dsh-frame-overlay-top, 0px); }',
+    })
+    expect(findUndefinedThemeTokenReferences(root)).toEqual([{ file, line: 1, token: '--dsh-frame-overlay-top' }])
+  })
+
   it('rejects undefined --ds* references in CSS and TSX files', () => {
     const root = createFixtureRoot(
       'body {\n  --dsw-alias-bg-base: #fff;\n}\n',

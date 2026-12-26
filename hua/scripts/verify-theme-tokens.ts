@@ -1,4 +1,4 @@
-/** Verify that every `--ds*` CSS custom property referenced in `hua/packages` is defined in `ui-theme`. */
+/** Check Hua CSS references against ui-theme and the overlay inset published by AppFrame. */
 
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
@@ -13,6 +13,7 @@ export interface ThemeTokenViolation {
 
 const DEFAULT_ROOT = resolve(import.meta.dirname, '../..')
 const THEME_STYLES_RELATIVE_DIR = join('packages', 'client', 'ui-theme', 'src', 'styles')
+const FRAME_STYLES = join('packages', 'client', 'ui-layout', 'src', 'client', 'AppFrame.module.css')
 const HUA_PACKAGES_RELATIVE_DIR = join('hua', 'packages')
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'lib', '__screenshots__'])
 const SOURCE_EXTENSIONS = new Set(['.css', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.html', '.svg'])
@@ -35,8 +36,15 @@ function stripBlockCommentsPreservingLines(source: string): string {
   return source.replace(/\/\*[\s\S]*?\*\//gu, match => match.replace(/[^\n]/gu, ' '))
 }
 
+function* definedTokens(file: string): Iterable<string> {
+  const content = stripBlockCommentsPreservingLines(readFileSync(file, 'utf8'))
+  for (const match of content.matchAll(TOKEN_DEFINITION_PATTERN)) {
+    if (match[1]) yield match[1]
+  }
+}
+
 /**
- * Collect all `--ds*` CSS custom properties defined by the repository's `ui-theme` stylesheets.
+ * Collect ui-theme declarations and the public overlay inset when AppFrame defines it.
  * @param sourceRoot - Repository root directory.
  * @returns Set of defined `--ds*` token names.
  */
@@ -45,20 +53,22 @@ export function collectDefinedThemeTokens(sourceRoot = DEFAULT_ROOT): Set<string
   const cssFiles = walkFiles(stylesDir, new Set(['.css']))
   const tokens = new Set<string>()
   for (const file of cssFiles) {
-    const content = stripBlockCommentsPreservingLines(readFileSync(file, 'utf8'))
-    for (const match of content.matchAll(TOKEN_DEFINITION_PATTERN)) {
-      const name = match[1]
-      if (name) tokens.add(name)
-    }
+    for (const name of definedTokens(file)) tokens.add(name)
   }
   if (tokens.size === 0) {
     throw new Error(`verify-theme-tokens: no --ds* definitions found under ${THEME_STYLES_RELATIVE_DIR}`)
+  }
+  const frame = join(sourceRoot, FRAME_STYLES)
+  if (existsSync(frame)) {
+    for (const name of definedTokens(frame)) {
+      if (name === '--dsh-frame-overlay-top') tokens.add(name)
+    }
   }
   return tokens
 }
 
 /**
- * Find every `var(--ds*)` reference in `hua/packages` whose token is not defined in `ui-theme`.
+ * Find every `var(--ds*)` reference in `hua/packages` without a matching public declaration.
  * @param sourceRoot - Repository root directory.
  * @returns List of undefined token references with repository-relative paths and 1-based lines.
  */
@@ -97,7 +107,7 @@ function verifyThemeTokens(): void {
     process.exitCode = 1
     return
   }
-  console.log(`verify-theme-tokens: all --ds* references in hua/packages match ${String(defined.size)} ui-theme definitions`)
+  console.log(`verify-theme-tokens: all --ds* references in hua/packages match ${String(defined.size)} public definitions`)
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
