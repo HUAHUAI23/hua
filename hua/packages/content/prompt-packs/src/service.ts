@@ -8,7 +8,7 @@ import {
   builtinId, checkRev, copy, editable, find, insert, migrateOverrides, packages, personal, readModules, replace,
   select, selection,
 } from './store.ts'
-import { promptLocales, type PromptChainKey, type PromptLocale, type PromptModuleInput, type PromptProtocols } from './types.ts'
+import { promptLocales, type PromptChainKey, type PromptLocale, type PromptModuleInput, type PromptModuleVersion, type PromptProtocols } from './types.ts'
 
 export type ProtocolReader = (chain: PromptChainKey, locale: PromptLocale) => PromptProtocols | undefined
 
@@ -23,26 +23,30 @@ export function createPromptPacksService(database: HuaDb, protocols?: ProtocolRe
     return database.transaction(db => view(db, selection(db).id, chain, locale))
   }
 
-  // 旧设置页只有模块修订号。首次覆盖复制内置包，后续修改同一模块。
-  function edit(chain: PromptChainKey, locale: PromptLocale, key: string, expected: number | null, input?: PromptModuleInput) {
+  // 首次覆盖复制并激活个人包，返回新选择版本供后续编辑。
+  function edit(chain: PromptChainKey, locale: PromptLocale, key: string, expected: PromptModuleVersion, input?: PromptModuleInput) {
     return database.transaction(db => {
-      let { id } = selection(db)
+      let { id, rev: activeRev } = selection(db)
+      if (id !== expected.packageId || activeRev !== expected.activeRev) {
+        throw new PromptPackError('HUA_PROMPT_PACK_REV_CONFLICT')
+      }
       const modules = readModules(db, id, chain, locale)
       const index = modules.findIndex(item => item.key === key)
       const current = modules[index]
       if (!current) throw new PromptPackError('HUA_PROMPT_PACK_MODULE_NOT_FOUND')
-      checkRev(current.rev, expected)
-      if (!input && current.source === 'default') return current
+      checkRev(current.rev, expected.rev)
+      if (!input && current.source === 'default') return { ...current, packageId: id, activeRev }
       const value = input ?? promptPackIndex[locale][chain].byKey[key]
       if (!value) throw new PromptPackError('HUA_PROMPT_PACK_MODULE_NOT_FOUND')
       if (id === builtinId) {
         id = copy(db, id, personal)
         select(db, id)
+        activeRev = selection(db).rev
       }
       replace(db, id, chain, locale, modules.map(item => item.key === key ? { ...item, ...value } : item))
       const saved = readModules(db, id, chain, locale)[index]
       if (!saved) throw new PromptPackError('HUA_PROMPT_PACK_STORAGE_FAILED')
-      return saved
+      return { ...saved, packageId: id, activeRev }
     })
   }
 
@@ -132,7 +136,12 @@ export function createPromptPacksService(database: HuaDb, protocols?: ProtocolRe
       if (!pair) throw new PromptPackError('HUA_PROMPT_PACK_PROTOCOL_UNAVAILABLE')
       return previewPrompt({ modules, locale, protocols: pair })
     },
-    list: (chain, locale) => capture(chain, locale).modules,
+    list(chain, locale) {
+      return database.transaction(db => {
+        const { id, rev } = selection(db)
+        return readModules(db, id, chain, locale).map(item => ({ ...item, packageId: id, activeRev: rev }))
+      })
+    },
     save: (chain, locale, key, input, expected) => edit(chain, locale, key, expected, parse(PromptModuleInputSchema, input)),
     reset: (chain, locale, key, expected) => edit(chain, locale, key, expected),
     assemble: (chain, locale, pair) => assemblePromptSnapshot(locale, capture(chain, locale).modules, pair),

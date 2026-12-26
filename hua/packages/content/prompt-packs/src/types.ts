@@ -34,6 +34,16 @@ export interface PromptModuleState extends PromptModule, PromptModuleInput {
   readonly rev: number | null
 }
 
+/** 设置页读取模块时的生效包、选择版本和模块修订号。 */
+export interface PromptModuleVersion {
+  readonly packageId: string
+  readonly activeRev: number
+  readonly rev: number | null
+}
+
+/** 仅供编辑生效包使用，选择版本不参与链快照或内容摘要。 */
+export interface SelectedPromptModule extends PromptModuleState, PromptModuleVersion {}
+
 /** Code-owned protocol ends surrounding the user-editable module layer. */
 export interface PromptProtocols {
   readonly system: string

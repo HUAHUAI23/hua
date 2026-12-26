@@ -5,7 +5,8 @@ import type {
   PromptChainKey,
   PromptLocale,
   PromptModuleInput,
-  PromptModuleState,
+  PromptModuleVersion,
+  SelectedPromptModule,
 } from '@hua/prompt-packs/types'
 import type { ModelsSettingsLocaleKey } from './locales.ts'
 import {
@@ -17,7 +18,7 @@ import {
   draftValidationErrorKey,
   formatRevisionText,
   isDraftDirty,
-  isOlderRevision,
+  isOlderModule,
   isRevisionConflictError,
   localeLabelKey,
   mapPromptPackErrorKey,
@@ -28,27 +29,31 @@ import {
 } from './prompt-modules-domain.ts'
 import styles from './settings-models.module.css'
 
+function moduleVersion({ packageId, activeRev, rev }: SelectedPromptModule): PromptModuleVersion {
+  return { packageId, activeRev, rev }
+}
+
 /** Host remote operations consumed by {@link PromptModulesSettingsSection}. */
 export interface PromptModulesSettingsActions {
-  readonly list: (chain: PromptChainKey, locale: PromptLocale) => Promise<readonly PromptModuleState[]>
+  readonly list: (chain: PromptChainKey, locale: PromptLocale) => Promise<readonly SelectedPromptModule[]>
   readonly save: (
     chain: PromptChainKey,
     locale: PromptLocale,
     moduleKey: string,
     input: PromptModuleInput,
-    expectedRev: number | null,
-  ) => Promise<PromptModuleState>
+    expected: PromptModuleVersion,
+  ) => Promise<SelectedPromptModule>
   readonly reset: (
     chain: PromptChainKey,
     locale: PromptLocale,
     moduleKey: string,
-    expectedRev: number | null,
-  ) => Promise<PromptModuleState>
+    expected: PromptModuleVersion,
+  ) => Promise<SelectedPromptModule>
   readonly watch?: (
     chain: PromptChainKey,
     locale: PromptLocale,
     signal: AbortSignal,
-  ) => AsyncIterable<readonly PromptModuleState[]>
+  ) => AsyncIterable<readonly SelectedPromptModule[]>
 }
 
 /** Props injected into {@link PromptModulesSettingsSection} by the settings slot. */
@@ -112,7 +117,7 @@ export function PromptModulesSettingsSection({
   const readSeqRef = useRef(0)
 
   const applySnapshot = useCallback((
-    snapshot: readonly PromptModuleState[],
+    snapshot: readonly SelectedPromptModule[],
     epoch: number,
     mergeOptions?: MergePromptModulesOptions,
   ) => {
@@ -248,7 +253,7 @@ export function PromptModulesSettingsSection({
         targetLocale,
         targetKey,
         { content: item.draft.content, isEnabled: item.draft.isEnabled },
-        item.server.rev,
+        moduleVersion(item.server),
       )
       if (epochAtStart !== scopeEpochRef.current) return
       setEditor(prev => ({
@@ -256,7 +261,7 @@ export function PromptModulesSettingsSection({
         items: prev.items.map(entry => {
           if (entry.server.key !== targetKey) return entry
           const knownLatest = entry.conflict?.latestServer ?? entry.server
-          const finalServer = isOlderRevision(saved.rev, knownLatest.rev) ? knownLatest : saved
+          const finalServer = isOlderModule(saved, knownLatest) ? knownLatest : saved
           return {
             server: finalServer,
             draft: { content: finalServer.content, isEnabled: finalServer.isEnabled },
@@ -299,14 +304,14 @@ export function PromptModulesSettingsSection({
           : entry),
     }))
     try {
-      const resetState = await actions.reset(targetChain, targetLocale, targetKey, item.server.rev)
+      const resetState = await actions.reset(targetChain, targetLocale, targetKey, moduleVersion(item.server))
       if (epochAtStart !== scopeEpochRef.current) return
       setEditor(prev => ({
         ...prev,
         items: prev.items.map(entry => {
           if (entry.server.key !== targetKey) return entry
           const knownLatest = entry.conflict?.latestServer ?? entry.server
-          const finalServer = isOlderRevision(resetState.rev, knownLatest.rev) ? knownLatest : resetState
+          const finalServer = isOlderModule(resetState, knownLatest) ? knownLatest : resetState
           return {
             server: finalServer,
             draft: { content: finalServer.content, isEnabled: finalServer.isEnabled },
@@ -448,8 +453,10 @@ export function PromptModulesSettingsSection({
                     t('promptsModuleRevPrefix'),
                     t('promptsModuleRevNone'),
                   )
-                  const canReset = item.server.source === 'override' && !busy
-                  const canSave = dirty && validation === null && !busy
+                  const otherPackage = item.conflict?.missing
+                    || (item.conflict?.latestServer && item.conflict.latestServer.packageId !== item.server.packageId)
+                  const canReset = !otherPackage && item.server.source === 'override' && !busy
+                  const canSave = !otherPackage && dirty && validation === null && !busy
 
                   return (
                     <li
@@ -501,12 +508,12 @@ export function PromptModulesSettingsSection({
                       {item.conflict ? (
                         <div className={styles.promptConflictBanner} role="alert" data-testid="prompt-module-conflict">
                           <p className={styles.promptConflictTitle}>{t('promptsModuleConflictTitle')}</p>
-                          <p className={styles.promptConflictDescription}>{t('promptsModuleConflictDescription')}</p>
+                          <p className={styles.promptConflictDescription}>{t(otherPackage ? 'promptsModulePackageConflict' : 'promptsModuleConflictDescription')}</p>
                           <div className={styles.promptConflictActions}>
                             <button
                               type="button"
                               className={styles.primaryButton}
-                              disabled={busy}
+                              disabled={busy || Boolean(otherPackage)}
                               onClick={() => { handleReloadKeepDraft(item.server.key) }}
                             >
                               {t('promptsModuleConflictReloadKeepDraft')}

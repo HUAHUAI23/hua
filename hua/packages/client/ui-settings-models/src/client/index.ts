@@ -269,10 +269,10 @@ function registerPromptModulesSection(ctx: Context): void {
 
   const actions: PromptModulesSettingsActions = {
     list: (chain, locale) => ctx.remote.promptPacks.list(chain, locale).then(unwrap),
-    save: (chain, locale, moduleKey, input, expectedRev) =>
-      ctx.remote.promptPacks.save(chain, locale, moduleKey, input, expectedRev).then(unwrap),
-    reset: (chain, locale, moduleKey, expectedRev) =>
-      ctx.remote.promptPacks.reset(chain, locale, moduleKey, expectedRev).then(unwrap),
+    save: (chain, locale, moduleKey, input, expected) =>
+      ctx.remote.promptPacks.save(chain, locale, moduleKey, input, expected).then(unwrap),
+    reset: (chain, locale, moduleKey, expected) =>
+      ctx.remote.promptPacks.reset(chain, locale, moduleKey, expected).then(unwrap),
     watch: async function* (chain, locale, signal) {
       const stream = ctx.remote.promptPacks.watch(chain, locale, signal)
       for await (const snapshot of stream) {

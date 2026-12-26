@@ -22,4 +22,4 @@
 
 `readPackage(id, chain, locale)` 返回包和有序模块。用 `replaceModules(id, chain, locale, items, expectedRev)` 保存该清单，保留既有模块的 key，新增时省略 key，省略整项表示删除。每项还要传 name、content 和 isEnabled。修改清单或元数据时传包的 rev，收到 conflict 时用返回的当前版本和 draft 处理冲突。预览通过 `preview` 读取只读的系统协议、已启用模块、输出要求及完整提示词。协议来自链插件。
 
-Host 的 `capture` 一次读取生效包和指定语言的模块。旧设置页的 `list`、`save`、`reset`、`watch` 沿用模块修订号。首次覆盖内置模块会复制并激活个人包。升级时已有覆盖自动转入个人包，保留停用状态。包与模块经 `writeSyncable` 备份，生效选择保留在本机。
+Host 的 `capture` 一次读取生效包和指定语言的模块。设置页的 `list` 和 `watch` 为每项附上包 ID、选择版本和模块修订号。调用 `save`、`reset` 时把读取时的 `{ packageId, activeRev, rev }` 作为最后一个参数传回。即使切回原包也会报 `HUA_PROMPT_PACK_REV_CONFLICT`，当前内容不变，草稿留在编辑器。首次覆盖内置模块会复制并激活个人包，返回新包的版本并通知所有链与语言的订阅者。升级时已有覆盖自动转入个人包，保留停用状态。包与模块经 `writeSyncable` 备份，生效选择保留在本机。

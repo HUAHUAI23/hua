@@ -10,6 +10,8 @@ import type {
   PromptLocale,
   PromptModuleInput,
   PromptModuleState,
+  PromptModuleVersion,
+  SelectedPromptModule,
   PromptProtocols,
 } from './types.ts'
 
@@ -68,15 +70,15 @@ export interface PromptPacks {
   /**
    * @param chain - The CHN chain key.
    * @param locale - The prompt language.
-   * @returns Built-in modules merged with the locale-specific override rows.
+   * @returns 生效包中的模块和同一事务读取的选择版本。
    */
-  list(chain: PromptChainKey, locale: PromptLocale): readonly PromptModuleState[]
+  list(chain: PromptChainKey, locale: PromptLocale): readonly SelectedPromptModule[]
   /**
    * @param chain - The CHN chain key.
    * @param locale - The prompt language.
    * @param moduleKey - Stable built-in module key.
    * @param input - New user-editable content and enabled state.
-   * @param expectedRev - `null` for a new row, otherwise its current revision.
+   * @param expected - 读取草稿时的包 ID、选择版本和模块修订号，任意不符均拒绝写入。
    * @returns The saved module state.
    */
   save(
@@ -84,16 +86,16 @@ export interface PromptPacks {
     locale: PromptLocale,
     moduleKey: string,
     input: PromptModuleInput,
-    expectedRev: number | null,
-  ): PromptModuleState
+    expected: PromptModuleVersion,
+  ): SelectedPromptModule
   /**
    * @param chain - The CHN chain key.
    * @param locale - The prompt language.
    * @param moduleKey - Stable built-in module key.
-   * @param expectedRev - Current override revision, or `null` when no row exists.
+   * @param expected - 读取时的包 ID、选择版本和模块修订号，切包后重置会报冲突。
    * @returns The built-in state after removing the override.
    */
-  reset(chain: PromptChainKey, locale: PromptLocale, moduleKey: string, expectedRev: number | null): PromptModuleState
+  reset(chain: PromptChainKey, locale: PromptLocale, moduleKey: string, expected: PromptModuleVersion): SelectedPromptModule
   /**
    * @param chain - The CHN chain key.
    * @param locale - The prompt language.

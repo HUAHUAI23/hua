@@ -22,8 +22,9 @@ it('冷启动从 JSONL 重建两次实际请求，修复沿用已冻结的片段
   const asset = storyAssets.upsert(scope, { type: 'prop', name: '小船' }, { author: 'person' })
   const key = 'production.storyboard_to_video'
   const pack = getPromptPack(key, base.locale)
-  const override = promptPacks.save(key, base.locale, pack.order[0]!, { content: '原模块', isEnabled: true }, null)
-  const source = promptPacks.capture(key, base.locale).pack
+  const baseline = promptPacks.list(key, base.locale)[0]!
+  const override = promptPacks.save(key, base.locale, baseline.key, { content: '原模块', isEnabled: true }, baseline)
+  const { pack: source, modules } = promptPacks.capture(key, base.locale)
   const video = { model: ModelKeySchema.parse('video'), params: {} }
   const effort = brandString<NonNullable<ChainModelRequest['reasoningEffort']>>('medium')
   model.reasoning = { efforts: [{ id: effort, name: '中' }], defaultEffort: effort }
@@ -40,7 +41,7 @@ it('冷启动从 JSONL 重建两次实际请求，修复沿用已冻结的片段
   documents.save(storyboard.documentId, '新稿', { author: 'person', expectedVersion: 1 })
   storyAssets.delete(asset.id)
   styleProfiles.save(scope, { ...profile, summary: '晴' }, style.rev)
-  promptPacks.reset(key, base.locale, override.key, override.rev)
+  promptPacks.reset(key, base.locale, override.key, override)
   promptPacks.activatePackage('builtin', 0, promptPacks.catalog().activeRev)
   generation.spec.mockImplementation(() => { throw new Error('模型已下架') })
   const initial = await pending
@@ -54,7 +55,8 @@ it('冷启动从 JSONL 重建两次实际请求，修复沿用已冻结的片段
   expect(initial.request).toMatchObject({ maxTokens: 1024, reasoningEffort: effort, temperature: 0 })
   expect(initial.packageVersion).not.toBe(pack.digest)
   expect(initial.prompt.source).toEqual({ id: source.id, name: source.name, rev: source.rev })
-  expect(initial.prompt.modules[0]).toEqual(override)
+  expect(initial.prompt.modules[0]).toEqual(modules[0])
+  expect(initial.prompt.modules[0]).not.toHaveProperty('activeRev')
   expect(initial.request.system).toMatch(/系统[\s\S]*原模块[\s\S]*输出/)
   const content = initial.request.messages[0]?.content
   expect(content?.[0]).toHaveProperty('text', expect.stringContaining('渡口'))

@@ -212,12 +212,18 @@ it('提示词 Remote 仅允许修改模块正文和启用状态，订阅与 Host
   const iterator = stream[Symbol.asyncIterator]()
   expect((await iterator.next()).value).toEqual(await invoke('list'))
   const moduleKey = 'continuity'
+  const version = () => {
+    const { packageId, activeRev, rev } = ctx.promptPacks.list('writing.screenplay', 'en').find(item => item.key === moduleKey)!
+    return { packageId, activeRev, rev }
+  }
+  const expected = version()
   const update = { content: 'continuity', isEnabled: false }
-  await expect(invoke('save', { moduleKey, input: { ...update, system: 'forged' }, expectedRev: null }))
+  await expect(invoke('save', { moduleKey, input: { ...update, system: 'forged' }, expected }))
     .rejects.toMatchObject({ code: 'HUA_PROMPT_PACK_INVALID_INPUT' })
-  const saved = await invoke('save', { moduleKey, input: update, expectedRev: null })
+  const saved = await invoke('save', { moduleKey, input: update, expected })
   expect((await iterator.next()).value).toContainEqual(saved)
-  await expect(invoke('reset', { moduleKey, expectedRev: 1 })).resolves.toMatchObject({ source: 'default', rev: 2 })
+  await expect(invoke('reset', { moduleKey, expected })).rejects.toMatchObject({ code: 'HUA_PROMPT_PACK_REV_CONFLICT' })
+  await expect(invoke('reset', { moduleKey, expected: version() })).resolves.toMatchObject({ source: 'default', rev: 2 })
   await expect(invoke('assemble')).rejects.toThrow()
   await iterator.return?.()
 })

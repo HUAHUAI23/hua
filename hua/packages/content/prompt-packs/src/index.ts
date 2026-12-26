@@ -14,7 +14,8 @@ import type {
   PromptLocale,
   PromptModule,
   PromptModuleInput,
-  PromptModuleState,
+  PromptModuleVersion,
+  SelectedPromptModule,
   PromptPack,
   PromptProtocols,
 } from './types.ts'
@@ -138,10 +139,14 @@ export class PromptPacksController extends TypertRemoteService implements Prompt
   activatePackage(id: string, expectedRev: number, activeRev: number): PromptPackage {
     this.requireOwner()
     const pack = this.service.activatePackage(id, expectedRev, activeRev)
+    this.notifySelection()
+    return pack
+  }
+
+  private notifySelection(): void {
     for (const changed of this.changes) {
       for (const chain of promptChainKeys) for (const locale of promptLocales) changed(chain, locale)
     }
-    return pack
   }
 
   @Remote
@@ -167,26 +172,28 @@ export class PromptPacksController extends TypertRemoteService implements Prompt
   }
 
   @Remote
-  list(chain: PromptChainKey, locale: PromptLocale): readonly PromptModuleState[] {
+  list(chain: PromptChainKey, locale: PromptLocale): readonly SelectedPromptModule[] {
     this.requireOwner()
     return this.service.list(chain, locale)
   }
 
   @Remote
-  save(chain: PromptChainKey, locale: PromptLocale, moduleKey: string, input: PromptModuleInput, expectedRev: number | null): PromptModuleState {
+  save(chain: PromptChainKey, locale: PromptLocale, moduleKey: string, input: PromptModuleInput, expected: PromptModuleVersion): SelectedPromptModule {
     this.requireOwner()
-    const state = this.service.save(chain, locale, moduleKey, input, expectedRev)
-    if (state.rev !== expectedRev) {
+    const state = this.service.save(chain, locale, moduleKey, input, expected)
+    if (state.activeRev !== expected.activeRev) {
+      this.notifySelection()
+    } else if (state.rev !== expected.rev) {
       for (const changed of this.changes) changed(chain, locale)
     }
     return state
   }
 
   @Remote
-  reset(chain: PromptChainKey, locale: PromptLocale, moduleKey: string, expectedRev: number | null): PromptModuleState {
+  reset(chain: PromptChainKey, locale: PromptLocale, moduleKey: string, expected: PromptModuleVersion): SelectedPromptModule {
     this.requireOwner()
-    const state = this.service.reset(chain, locale, moduleKey, expectedRev)
-    if (state.rev !== expectedRev) {
+    const state = this.service.reset(chain, locale, moduleKey, expected)
+    if (state.rev !== expected.rev) {
       for (const changed of this.changes) changed(chain, locale)
     }
     return state
@@ -194,7 +201,7 @@ export class PromptPacksController extends TypertRemoteService implements Prompt
 
   /** 首次订阅与重连返回当前清单，后续合并同一语言、同一链的连续修改。 */
   @Remote({ mode: 'stream' })
-  async *watch(chain: PromptChainKey, locale: PromptLocale, signal: AbortSignal): AsyncIterable<readonly PromptModuleState[]> {
+  async *watch(chain: PromptChainKey, locale: PromptLocale, signal: AbortSignal): AsyncIterable<readonly SelectedPromptModule[]> {
     this.requireOwner()
     const stop = AbortSignal.any([signal, this.lifetime.signal])
     let next = Promise.withResolvers<void>()

@@ -22,10 +22,11 @@ it('重启重放迁移，重置覆盖保留个人包模块，备份只包含提�
   onTestFinished(cleanup)
   const ctx = await install(database)
   const key = ['writing.screenplay', 'en', 'continuity'] as const
-  const saved = ctx.promptPacks.save(...key, { content: 'Keep', isEnabled: true }, null)
+  const initial = ctx.promptPacks.list(key[0], key[1]).find(item => item.key === key[2])!
+  const saved = ctx.promptPacks.save(...key, { content: 'Keep', isEnabled: true }, initial)
   const scope = { kind: 'project', id: newProjectId() } as const
   const profile = ctx.styleProfiles.save(scope, { summary: '夜景', image: { prompt: '暗' }, video: { prompt: '慢' } }, null)
-  ctx.promptPacks.reset(...key, saved.rev)
+  ctx.promptPacks.reset(...key, saved)
   database.close()
 
   const reopened = HuaDatabase.open({ ...Config({}), path, backupDirectory: `${path}.backups` })
@@ -50,11 +51,12 @@ it('outbox 插入失败时回滚同一事务的模块与包版本', async () => 
   onTestFinished(cleanup)
   const ctx = await install(database)
   const key = ['writing.screenplay', 'en', 'continuity'] as const
-  const saved = ctx.promptPacks.save(...key, { content: 'Keep', isEnabled: true }, null)
+  const initial = ctx.promptPacks.list(key[0], key[1]).find(item => item.key === key[2])!
+  const saved = ctx.promptPacks.save(...key, { content: 'Keep', isEnabled: true }, initial)
   const before = database.read(db => db.all('SELECT * FROM cloud_outbox'))
   database.transaction(db => { db.exec(`CREATE TRIGGER refuse_update BEFORE INSERT ON cloud_outbox
     WHEN NEW.entity_type = 'prompt_package' BEGIN SELECT RAISE(ABORT, 'outbox failure'); END`) })
-  expect(() => ctx.promptPacks.reset(...key, saved.rev)).toThrow()
+  expect(() => ctx.promptPacks.reset(...key, saved)).toThrow()
   expect(ctx.promptPacks.list('writing.screenplay', 'en').find(m => m.key === 'continuity')).toEqual(saved)
   expect(database.read(db => db.all('SELECT * FROM cloud_outbox'))).toEqual(before)
 })
