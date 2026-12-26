@@ -1,6 +1,19 @@
+import { readFileSync } from 'node:fs'
+
 export const png = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64',
 )
+
+// ffmpeg -f lavfi -i color=c=blue:s=32x32:r=4000/4123 -frames:v 4 -c:v libx264 -threads 1 -movflags +faststart -movie_timescale 1000 blue.mp4
+export const playable = readFileSync(new URL('./blue.mp4', import.meta.url))
+
+/** Preserve the container, including the payload length, and corrupt only the encoded data. */
+export function damaged(source: Buffer, type: 'IDAT' | 'mdat') {
+  const file = Buffer.from(source)
+  const offset = file.indexOf(type)
+  const length = file.readUInt32BE(offset - 4) - (type === 'mdat' ? 8 : 0)
+  return file.fill(0, offset + 4, offset + 4 + length)
+}
 
 function box(name: string, ...parts: (string | Buffer)[]) {
   const bytes = Buffer.concat([Buffer.alloc(4), Buffer.from(name), ...parts.map(part => Buffer.from(part))])

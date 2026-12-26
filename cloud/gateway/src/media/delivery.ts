@@ -42,7 +42,9 @@ async function manifest(db: CloudDatabase, lease: WorkLease, count: number) {
 }
 
 /** Pin each digest before writing, so even an expired in-flight writer can only write the same bytes. */
-async function pin(db: CloudDatabase, lease: WorkLease, index: number, key: string, file: ReturnType<typeof inspectOutput>) {
+async function pin(
+  db: CloudDatabase, lease: WorkLease, index: number, key: string, file: Awaited<ReturnType<typeof inspectOutput>>,
+) {
   const rows = await db.execute(sql`
     WITH locked AS MATERIALIZED (${owner(lease)})
     INSERT INTO gateway.gateway_temp_objects AS o
@@ -92,7 +94,7 @@ export class GatewayMediaDelivery {
         if (!copy && !output) throw new InvalidOutput()
         const bytes = copy ? Buffer.from(copy.buffer, copy.byteOffset, copy.byteLength)
           : await downloadOutput(this.services, output!, signal)
-        const file = inspectOutput(bytes, video, output)
+        const file = await inspectOutput(bytes, video, signal, this.services.timeoutMs, output)
         if (previous && (previous.sha256 !== file.sha256 || Number(previous.bytes) !== file.bytes)) throw new InvalidOutput()
         if (video) {
           duration = file.milliseconds!

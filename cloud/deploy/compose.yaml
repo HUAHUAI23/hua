@@ -99,6 +99,7 @@ services:
   gateway:
     <<: *service
     image: hua-cloud-gateway
+    tmpfs: ['/tmp:rw,noexec,nosuid,nodev,mode=1777']
     build: { context: ../.., dockerfile: cloud/deploy/Dockerfile, target: gateway }
     command: [bun, --preload, /local/fetch.ts, cloud/gateway/src/index.js]
     volumes: *fake-providers

@@ -1,6 +1,6 @@
 import { expect, it } from 'bun:test'
-import { downloadOutput, inspectOutput, InvalidOutput } from '../src/media/output.ts'
-import { mp4, png } from './output-fixture.ts'
+import { downloadOutput, inspectOutput, InvalidOutput, videoMilliseconds } from '../src/media/output.ts'
+import { mp4, playable, png } from './output-fixture.ts'
 
 const url = 'https://outputs.example.test/a'
 const signal = new AbortController().signal
@@ -8,13 +8,25 @@ const signal = new AbortController().signal
 it('uses the MP4 video presentation duration and rejects missing tracks and incomplete boxes', () => {
   for (const version of [0, 1]) {
     const file = mp4(4123, version)
-    expect(inspectOutput(file, true)).toMatchObject({ milliseconds: 4123, mime: 'video/mp4' })
-    expect(() => inspectOutput(file.subarray(0, -1), true)).toThrow(InvalidOutput)
+    expect(videoMilliseconds(file)).toBe(4123)
+    expect(() => videoMilliseconds(file.subarray(0, -1))).toThrow(InvalidOutput)
     file.write('soun', file.indexOf('vide'))
-    expect(() => inspectOutput(file, true)).toThrow(InvalidOutput)
+    expect(() => videoMilliseconds(file)).toThrow(InvalidOutput)
   }
-  expect(() => inspectOutput(mp4(0), true)).toThrow(InvalidOutput)
-  expect(() => inspectOutput(png, true)).toThrow(InvalidOutput)
+  expect(() => videoMilliseconds(mp4(0))).toThrow(InvalidOutput)
+  expect(() => videoMilliseconds(png)).toThrow(InvalidOutput)
+})
+
+it('requires a decodable video stream even when the track has a duration', async () => {
+  await expect(inspectOutput(playable, true, signal, 2000)).resolves.toMatchObject({ milliseconds: 4123, mime: 'video/mp4' })
+  await expect(inspectOutput(mp4(4123), true, signal, 2000)).rejects.toBeInstanceOf(InvalidOutput)
+})
+
+it('rejects a corrupt final packet even when the first frames decode', async () => {
+  const damaged = Buffer.from(playable)
+  // The last H.264 packet in blue.mp4 occupies the final 12 bytes.
+  damaged.fill(0, damaged.length - 12)
+  await expect(inspectOutput(damaged, true, signal, 2000)).rejects.toBeInstanceOf(InvalidOutput)
 })
 
 it('checks type, length and digest against the content, including inline images', async () => {
@@ -25,11 +37,11 @@ it('checks type, length and digest against the content, including inline images'
   for (const bad of [inline + '=', inline.replace('png', 'jpeg'), 'data:image/png;base64,!!']) {
     await expect(downloadOutput(source, { url: bad }, signal)).rejects.toBeInstanceOf(InvalidOutput)
   }
-  expect(inspectOutput(png, false)).toMatchObject({ mime: 'image/png', bytes: png.length })
+  expect(await inspectOutput(png, false, signal, 2000)).toMatchObject({ mime: 'image/png', bytes: png.length })
   for (const claim of [{ mimeType: 'image/jpeg' }, { bytes: 3 }, { sha256: '0'.repeat(64) }]) {
-    expect(() => inspectOutput(png, false, claim)).toThrow(InvalidOutput)
+    await expect(inspectOutput(png, false, signal, 2000, claim)).rejects.toBeInstanceOf(InvalidOutput)
   }
-  expect(() => inspectOutput(png.subarray(0, -1), false)).toThrow(InvalidOutput)
+  await expect(inspectOutput(png.subarray(0, -1), false, signal, 2000)).rejects.toBeInstanceOf(InvalidOutput)
 })
 
 it('bounds streamed bytes and restricts output requests to configured HTTPS origins without redirects', async () => {

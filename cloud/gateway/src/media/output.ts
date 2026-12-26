@@ -1,5 +1,8 @@
 /** Bounded provider downloads and content checks before a private output is staged. */
 import { createHash } from 'node:crypto'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { HttpTransport, ProviderOutput } from '@hua/provider-callers'
 import { imageSize, matchesMime } from './content-type.ts'
 
@@ -79,7 +82,8 @@ function box(parent: Buffer, name: string, predicate?: (data: Buffer) => boolean
   throw new InvalidOutput()
 }
 
-function videoMilliseconds(file: Buffer) {
+/** Read the video track's presentation time. Metadata alone cannot establish deliverability. */
+export function videoMilliseconds(file: Buffer) {
   if (!matchesMime(file, 'video/mp4') || !box(file, 'mdat').length) throw new InvalidOutput()
   const movie = box(file, 'moov')
   const header = box(movie, 'mvhd')
@@ -98,8 +102,16 @@ function videoMilliseconds(file: Buffer) {
   return ms
 }
 
+const demuxers = {
+  'image/png': 'png_pipe',
+  'image/jpeg': 'jpeg_pipe',
+  'image/webp': 'webp_pipe',
+  'image/gif': 'gif',
+  'video/mp4': 'mov',
+}
+
 function imageMime(file: Buffer) {
-  for (const mime of ['image/png', 'image/jpeg', 'image/webp', 'image/gif']) {
+  for (const mime of ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const) {
     const size = imageSize(file, mime)
     if (!size?.width || !size.height) continue
     switch (mime) {
@@ -120,13 +132,50 @@ function imageMime(file: Buffer) {
   throw new InvalidOutput()
 }
 
-/** Verify actual content, including any integrity fields supplied by the provider. */
-export function inspectOutput(file: Buffer, video: boolean, output?: ProviderOutput) {
+/** Decode the entire visual stream, including MP4s whose sample table follows the media data. */
+async function decode(file: Buffer, demuxer: string, signal: AbortSignal, timeoutMs: number) {
+  signal.throwIfAborted()
+  const dir = await mkdtemp(join(tmpdir(), 'gateway-output-'))
+  try {
+    const path = join(dir, 'media')
+    await writeFile(path, file, { flag: 'wx', mode: 0o600, signal })
+    signal.throwIfAborted()
+    const child = Bun.spawn([
+      'ffmpeg', '-nostdin', '-loglevel', 'error', '-xerror', '-abort_on', 'empty_output', '-err_detect', 'explode',
+      '-max_alloc', '134217728', '-max_pixels', '33554432', '-max_streams', '8',
+      '-threads', '1', '-filter_threads', '1', '-protocol_whitelist', 'file', '-f', demuxer, '-i', path,
+      '-map', '0:v:0', '-threads', '1', '-f', 'null', '-',
+    ], {
+      env: { PATH: process.env.PATH }, stdin: 'ignore', stdout: 'ignore', stderr: 'pipe',
+      signal, timeout: timeoutMs, killSignal: 'SIGKILL',
+    })
+    // FFmpeg can report a late packet error but exit zero. Drain without retaining provider data.
+    let reportedError = false
+    try {
+      for await (const chunk of child.stderr) {
+        if (chunk.byteLength) reportedError = true
+      }
+    } finally {
+      await child.exited
+    }
+    signal.throwIfAborted()
+    if (child.signalCode) throw new Error('Media decoder interrupted')
+    if (reportedError || child.exitCode !== 0) throw new InvalidOutput()
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
+/** Verify decodability and any integrity fields supplied by the provider before staging. */
+export async function inspectOutput(
+  file: Buffer, video: boolean, signal: AbortSignal, timeoutMs: number, output?: ProviderOutput,
+) {
   const milliseconds = video ? videoMilliseconds(file) : undefined
   const mime = video ? 'video/mp4' : imageMime(file)
   const sha256 = digest(file)
   if ((output?.mimeType !== undefined && output.mimeType !== mime) ||
       (output?.bytes !== undefined && output.bytes !== file.length) ||
       (output?.sha256 !== undefined && output.sha256 !== sha256)) throw new InvalidOutput()
+  await decode(file, demuxers[mime], signal, timeoutMs)
   return { mime, sha256, bytes: file.length, milliseconds }
 }

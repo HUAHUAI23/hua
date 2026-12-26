@@ -33,7 +33,7 @@ import { createMediaTaskPoller, type MediaTaskPoller, type PinnedMediaAttempt } 
 import { GatewayMediaPoller } from '../src/media/tasks.ts'
 import { images, withBilling } from './billing-fixture.ts'
 import { startObjectStore } from './object-store.ts'
-import { mp4, png } from './output-fixture.ts'
+import { damaged, playable, png } from './output-fixture.ts'
 import { hasRedis, withRedis, type LiveRedis } from './redis-fixture.ts'
 
 const live = it.skipIf(!hasPostgres || !hasRedis)
@@ -956,31 +956,37 @@ live('resumes the missing slot on the original receipt and charges only actual i
     expect(await readCredits()).toEqual({ balance: '986', held: '0' })
   }))
 
+async function startVideo(harness: Awaited<ReturnType<typeof setupHarness>>, bytes: Buffer<ArrayBuffer>) {
+  const { account, addChannel, db, reservations, upstreamBehavior } = harness
+  const { channelId } = await addChannel('https://ark.example/v3', 'channel-secret')
+  const model = 'video/volcengine/doubao-seedance-2-0-260128'
+  const { ref } = await reservations.acceptMedia(images(account, uuidv7(), 1, {
+    kind: 'video', model, params: { durationSeconds: 6 },
+  }))
+  const lease = await beginSubmission(db, ref, { channelId, revision: 1n, submissionId: uuidv7() }, 5_000)
+  const id = 'cgt-video'
+  await recordMediaReceipt(db, lease!, { status: 'running', id, nextCheck: new Date() })
+  const video = privateOutputUrl.replace('out.png', 'movie.mp4')
+  const receipt = {
+    id, status: 'succeeded', duration: 4.123, content: { video_url: video, last_frame_url: privateOutputUrl },
+  }
+  upstreamBehavior.request = async () => Response.json(receipt)
+  upstreamBehavior.download = async url => new Response(String(url) === video ? bytes : png)
+  return { ref, receipt }
+}
+
 live('checks Seedance video duration against its receipt and delivers the last frame without billing another video', () =>
-  withMediaHarness(async ({
-    account, addChannel, db, instances, reservations, upstreamBehavior, makeDueNow, readTaskRow, sendHttp, readCredits,
-  }) => {
-    const { channelId } = await addChannel('https://ark.example/v3', 'channel-secret')
-    const model = 'video/volcengine/doubao-seedance-2-0-260128'
-    const { ref } = await reservations.acceptMedia(images(account, uuidv7(), 1, {
-      kind: 'video', model, params: { durationSeconds: 6 },
-    }))
-    const lease = await beginSubmission(db, ref, { channelId, revision: 1n, submissionId: uuidv7() }, 5_000)
-    const id = 'cgt-video'
-    await recordMediaReceipt(db, lease!, { status: 'running', id, nextCheck: new Date() })
-    const video = privateOutputUrl.replace('out.png', 'movie.mp4')
-    let duration: number | undefined
-    upstreamBehavior.request = async () => Response.json({
-      id, status: 'succeeded', duration, content: { video_url: video, last_frame_url: privateOutputUrl },
-    })
-    upstreamBehavior.download = async url => new Response(String(url) === video ? mp4(4123) : png)
-    for (duration of [undefined, 5]) {
+  withMediaHarness(async harness => {
+    const { instances, makeDueNow, readTaskRow, sendHttp, readCredits } = harness
+    const { ref, receipt } = await startVideo(harness, playable)
+    for (const duration of [undefined, 5]) {
+      harness.upstreamBehavior.request = async () => Response.json({ ...receipt, duration })
       await makeDueNow(ref.id)
       expect(await instances[0]!.worker.advance()).toBe(1)
       expect(await readTaskRow(ref.id)).toMatchObject({ status: 'reconciling', lease_until: null })
       expect(await readCredits()).toEqual({ balance: '1000', held: '6' })
     }
-    duration = 4.123
+    harness.upstreamBehavior.request = async () => Response.json(receipt)
     await makeDueNow(ref.id)
     expect(await instances[1]!.worker.advance()).toBe(1)
     const snapshot = gatewaySchemas.MediaTask.parse(await (await sendHttp(`tasks/${ref.id}`)).json())
@@ -988,6 +994,30 @@ live('checks Seedance video duration against its receipt and delivers the last f
     expect(snapshot.outputs.map(file => file.mime)).toEqual(['video/mp4', 'image/png'])
     expect(await readCredits()).toEqual({ balance: '995', held: '0' })
   }))
+
+for (const type of ['mdat', 'IDAT'] as const) {
+  live(`releases the hold without verifying or publishing an output with zeroed ${type}`, () =>
+    withMediaHarness(async harness => {
+      const { addChannel, db, instances, readCredits, sendHttp, submitTask, upstreamBehavior } = harness
+      let id: string
+      if (type === 'mdat') {
+        const { ref } = await startVideo(harness, damaged(playable, type))
+        id = ref.id
+        expect(await instances[0]!.worker.advance()).toBe(1)
+      } else {
+        await addChannel('https://ark.example/v3', 'channel-secret')
+        upstreamBehavior.onStart = async () => ({ status: 'succeeded', outputs: [{ url: privateOutputUrl }] })
+        upstreamBehavior.download = async () => new Response(damaged(png, type))
+        id = (await submitTask()).id
+      }
+      const task = gatewaySchemas.MediaTask.parse(await (await sendHttp(`tasks/${id}`)).json())
+      expect(task).toMatchObject({
+        status: 'failed', error_code: 'HUA_GW_DELIVERY_FAILED', outputs: [], billing: { state: 'released', charged_amount: '0' },
+      })
+      expect(await readCredits()).toEqual({ balance: '1000', held: '0' })
+      expect(await db.execute(sql`SELECT id FROM gateway.gateway_temp_objects WHERE verified_at IS NOT NULL`)).toHaveLength(0)
+    }))
+}
 
 live('fails without charging or publishing when storage returns different bytes', () =>
   withMediaHarness(async ({ addChannel, submitTask, upstreamBehavior, db, store, readCredits }) => {
