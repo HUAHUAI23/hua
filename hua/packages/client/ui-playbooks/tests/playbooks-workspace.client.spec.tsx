@@ -654,7 +654,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
 
     fireEvent.click(screen.getByTestId('playbooks-tab-methods'))
     await waitFor(() => {
-      expect(screen.getByTestId('methods-empty')).toBeTruthy()
+      expect(screen.getByText(en.builtinName)).toBeTruthy()
     })
   })
 
@@ -1116,6 +1116,62 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     })
   })
 
+  it('method cards keep the built-in read only, copy, rename, activate and confirm deletion', async () => {
+    const scope = { kind: 'canvas', id: newCanvasId() } as const
+    const bench = createFakeWorkbench([{ id: scope.id, title: 'Studio' }])
+    bench.playbooks.publish(scope, SAMPLE_METHOD_DEF)
+    render(<PlaybooksWorkspace actions={bench.actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('en')} />)
+    fireEvent.click(await screen.findByTestId('playbooks-tab-methods'))
+    const menu = async (name: string) => {
+      const button = await screen.findByRole('button', { name: 'More actions for ' + name })
+      await waitFor(() => { expect(button.hasAttribute('disabled')).toBe(false) })
+      fireEvent.click(button)
+    }
+    const choose = async (name: string) => { fireEvent.click(await screen.findByRole('menuitem', { name })) }
+    await menu(en.builtinName)
+    expect(screen.queryByText(en.methodDelete)).toBeNull()
+    expect(screen.queryByText(en.methodRename)).toBeNull()
+    await choose(en.methodCopy)
+    await menu(en.builtinName + ' (copy)')
+    await choose(en.methodRename)
+    const rename = within(await screen.findByRole('dialog'))
+    fireEvent.change(rename.getByLabelText(en.methodName), { target: { value: 'Custom' } })
+    fireEvent.click(rename.getByRole('button', { name: en.methodRename }))
+    await menu('Custom')
+    await choose(en.methodSetDefault)
+    await waitFor(() => { expect(bench.playbooks.listMethods(scope).defaultMethod?.name).toBe('Custom') })
+    await menu(SAMPLE_METHOD_DEF.name)
+    await choose(en.methodDelete)
+    expect(bench.playbooks.listMethods(scope).items).toHaveLength(2)
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: en.methodDelete }))
+    await waitFor(() => { expect(bench.playbooks.listMethods(scope).items).toHaveLength(1) })
+    fireEvent.click(screen.getByTestId('playbooks-tab-scripts'))
+    fireEvent.click(await screen.findByTestId('playbooks-new-script-card'))
+    await waitFor(() => { expect(screen.getByTestId('playbook-method-picker-trigger').textContent).toContain('Custom') })
+  })
+
+  it('rejects invalid files, previews before importing, and allows cancel and retry of the same file', async () => {
+    const scope = { kind: 'canvas', id: newCanvasId() } as const
+    const bench = createFakeWorkbench([{ id: scope.id, title: 'Studio' }])
+    render(<PlaybooksWorkspace actions={bench.actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('en')} />)
+    fireEvent.click(await screen.findByTestId('playbooks-tab-methods'))
+    const input = await screen.findByLabelText(en.methodImport)
+    const load = (text: string) => { fireEvent.change(input, { target: { files: [{ text: async () => text }] } }) }
+    load('{')
+    await screen.findByText(en.methodInvalidFile)
+    const json = JSON.stringify({ format: 'hua.script-playbook.v1', definition: SAMPLE_METHOD_DEF })
+    load(json)
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(dialog.getByText(SAMPLE_METHOD_DEF.name)).toBeTruthy()
+    fireEvent.click(dialog.getByText(en.cancel))
+    expect(bench.publishMethod).not.toHaveBeenCalled()
+    load(json)
+    fireEvent.click(within(await screen.findByRole('dialog')).getByText(en.methodConfirm))
+    await waitFor(() => { expect(bench.publishMethod).toHaveBeenCalledTimes(1) })
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    expect(bench.playbooks.listMethods(scope).items[0]?.name).toBe(SAMPLE_METHOD_DEF.name)
+  })
+
   it('supports method library inspection, using a method to create, and conversation that appears once a script is open', async () => {
     const t = createTranslator('en')
     const canvasId = newCanvasId()
@@ -1148,8 +1204,8 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     expect(screen.queryByTestId('mock-session-provider')).toBeNull()
     expect(bench.retainSession).not.toHaveBeenCalled()
 
-    // Browse method library, inspect snapshot, click "Use this method"
     fireEvent.click(screen.getByTestId('playbooks-tab-methods'))
+    fireEvent.click(await screen.findByText(method.name))
     await waitFor(() => {
       expect(screen.getByTestId('method-snapshot-detail')).toBeTruthy()
       expect(screen.getByText('Episode Drafting')).toBeTruthy()
@@ -1419,6 +1475,7 @@ describe('method editor', () => {
     }
     render(<PlaybooksWorkspace actions={actions} queryClient={createPlaybooksQueryClient()} t={t} />)
     fireEvent.click(await screen.findByTestId('playbooks-tab-methods'))
+    fireEvent.click(await screen.findByText(method.name))
     fireEvent.click(await screen.findByText(en.editCopy))
     return { bench, script, method, reset: () => reset?.(), editor: within(screen.getByRole('dialog')) }
   }
@@ -1466,7 +1523,7 @@ describe('method editor', () => {
     fireEvent.click(moveStage)
     fireEvent.change(editor.getByLabelText(en.methodName), { target: { value: 'Revised' } })
     fireEvent.click(editor.getByText(en.publish))
-    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    await waitFor(() => { expect(screen.queryByRole('dialog', { name: en.editorTitle })).toBeNull() })
     expect(bench.publishMethod).toHaveBeenCalledTimes(1)
     const summary = bench.playbooks.listMethods(method.scope).items.find(item => item.name === 'Revised')
     const published = summary && bench.playbooks.method(summary.id)
@@ -1493,7 +1550,7 @@ describe('method editor', () => {
     fireEvent.change(editor.getByLabelText(en.continuity), { target: { value: '5' } })
     fireEvent.change(editor.getByLabelText(en.inputMaterial), { target: { value: 'continuity5' } })
     fireEvent.click(editor.getByText(en.publish))
-    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    await waitFor(() => { expect(screen.queryByRole('dialog', { name: en.editorTitle })).toBeNull() })
     expect(bench.publishMethod).toHaveBeenCalledWith(method.scope, expect.objectContaining({
       delivery: { stageId, stepId },
       stages: [expect.objectContaining({

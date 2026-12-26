@@ -11,8 +11,8 @@ import styles from './playbooks.module.css'
 
 function initialDraft(snapshot?: MethodSnapshot): MethodDefinition {
   if (snapshot) {
-    const { name, language, formatVersion, stages, delivery } = snapshot
-    return { name, language, formatVersion, stages, delivery }
+    const { id: _id, updatedAt: _updatedAt, scope: _scope, stageCount: _count, ...definition } = snapshot
+    return definition
   }
   const stage = newStage()
   const [step] = stage.steps
@@ -199,6 +199,8 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
         </div>
         {stages.map(renderStage)}
         <button type="button" aria-invalid={!stages.length} onClick={() => { setStages([...stages, newStage()]) }}>{t('addStage')}</button>
+        <label>{t('methodDescription')}<input maxLength={2000} value={draft.description ?? ''}
+          onChange={e => { setDraft({ ...draft, description: e.target.value }) }} /></label>
         <label>{t('methodDelivery')}<select value={target?.stepId ?? ''} aria-invalid={!target} onChange={e => {
           const pos = positions.find(item => item.stepId === e.target.value)
           if (pos) setDraft({ ...draft, delivery: { stageId: pos.stageId, stepId: pos.stepId } })

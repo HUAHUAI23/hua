@@ -99,9 +99,8 @@ export function CreateScriptModal({ actions, scope, draft, onDraftChange, onClos
   })
 
   const methodsQuery = useMethodsPagesQuery(actions, scope, true)
-  const published = methodsQuery.data?.pages.flatMap(page => page.items) ?? []
   const builtin: MethodSummary = { id: BUILTIN_METHOD_ID, scope, name: t('builtinName'), stageCount: 4, updatedAt: 0 }
-  const method = draft.method ?? published[0] ?? (methodsQuery.data ? builtin : undefined)
+  const method = draft.method ?? methodsQuery.data?.pages[0]?.defaultMethod ?? (methodsQuery.data ? builtin : undefined)
   const snapshotQuery = useMethodSnapshotQuery(actions, method?.id === BUILTIN_METHOD_ID ? undefined : method?.id)
   const batchSize = method?.id === BUILTIN_METHOD_ID
     ? BUILTIN_BATCH_SIZE

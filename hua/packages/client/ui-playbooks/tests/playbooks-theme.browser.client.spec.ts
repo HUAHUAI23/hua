@@ -14,6 +14,8 @@ interface BrowserPage {
   click(selector: string): Promise<void>
   screenshot(options: { path: string; animations?: 'disabled'; fullPage?: boolean }): Promise<Buffer>
   evaluate<R, A = void>(fn: (arg: A) => R, arg?: A): Promise<R>
+  click(selector: string): Promise<void>
+  setViewportSize(size: { width: number; height: number }): Promise<void>
   close?(): Promise<void>
 }
 
@@ -124,7 +126,9 @@ const actions = {
     items: [
       {
         id: methodId,
-        name: '短剧分集法',
+        name: '悬疑谜钩子',
+        description: '每集前 15 秒建立悬念，结尾留下反转',
+        updatedAt: Date.now() - 60 * 86400000,
         version: 1,
         language: 'zh-Hans',
         stageCount: 3,
@@ -208,8 +212,9 @@ createRoot(document.getElementById('root')).render(React.createElement(App))
 }
 
 describe('PlaybooksWorkspace real theme browser acceptance', () => {
-  it.skipIf(!loadChromium())('renders script library cleanly under real light and dark themes', async () => {
-    const chromium = loadChromium()!
+  it.skipIf(!loadChromium())('renders work and method libraries under real light and dark themes', async () => {
+    const chromium = loadChromium()
+    if (!chromium) throw new Error('Chromium missing')
     const repoRoot = process.cwd()
     const pkgRoot = resolve(repoRoot, 'hua/packages/client/ui-playbooks')
     const server = await createServer({
@@ -268,6 +273,33 @@ describe('PlaybooksWorkspace real theme browser acceptance', () => {
         await page.evaluate(() => {
           document.querySelector<HTMLButtonElement>('[data-testid="confirm-delete"] button[data-modal-autofocus]')?.click()
         })
+        await page.click('[data-testid="playbooks-tab-methods"]')
+        await page.waitForSelector('text=悬疑谜钩子', { timeout: 10_000 })
+        for (const width of [1440, 1100]) {
+          await page.setViewportSize({ width, height: 900 })
+          expect(await page.evaluate(() => {
+            const library = document.querySelector('[data-testid="method-library-view"]')
+            return library && library.scrollWidth <= library.clientWidth && library.querySelectorAll('article').length === 3
+          })).toBe(true)
+          expect(await page.evaluate(() => [...document.querySelectorAll('article [aria-haspopup="menu"]')].every(button => {
+            const card = button.closest('article')?.getBoundingClientRect()
+            const rect = button.getBoundingClientRect()
+            return card && rect.left >= card.left && rect.right <= card.right && rect.bottom <= card.bottom
+          }))).toBe(true)
+          if (process.env.CAPTURE_SCREENSHOTS === '1') {
+            await page.screenshot({ path: resolve(screenshotDir, `methods-${width}-${theme}.png`) })
+          }
+        }
+        await page.click('button[aria-label="悬疑谜钩子的更多操作"]')
+        await page.waitForSelector('[role="menuitem"]', { timeout: 5000 })
+        expect(await page.evaluate(() => [...document.querySelectorAll('[role="menuitem"]')].every(item => {
+          const rect = item.getBoundingClientRect()
+          return rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight
+        }))).toBe(true)
+        await page.click('[data-testid="method-library-view"] h2')
+        await page.click('button[aria-label="查看四步短剧"]')
+        await page.waitForSelector('[data-testid="method-snapshot-detail"]')
+        expect(pageErrors).toEqual([])
         await page.close?.()
       }
       expect(bgByTheme.light).not.toBe(bgByTheme.dark)

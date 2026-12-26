@@ -1,230 +1,213 @@
-/** Method library browser showing published method summaries and snapshot details. */
-import { type ReactNode, useCallback, useMemo, useState } from 'react'
+/** 方法库在确认导入前只读取文件，作品始终绑定创建时选中的方法。 */
+import { type ComponentProps, type ReactNode, useCallback, useRef, useState } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Dialog, LibraryCard } from '@hua/ui-kit/client'
 import type { DocumentScope } from '@hua/documents/types'
-import type { MethodId, MethodSnapshot, MethodSummary } from '@hua/playbooks/types'
+import { exportMethod, type MethodDefinition, type MethodId, type MethodSnapshot, type MethodSummary } from '@hua/playbooks/types'
+import { builtinMethod, BUILTIN_METHOD_ID } from './builtinMethod.ts'
 import { filterMethods, mapPlaybookErrorKey } from './domain.ts'
 import { formatMessage, type TranslateFn } from './locales.ts'
-import {
-  useMethodSnapshotQuery,
-  useMethodsPagesQuery,
-  type PlaybooksActions,
-} from './queries.ts'
+import { playbooksKeys, useMethodSnapshotQuery, useMethodsPagesQuery, type PlaybooksActions } from './queries.ts'
+import { MethodCard, StageCover } from './MethodCard.tsx'
 import { MethodEditor } from './MethodEditor.tsx'
+import { MethodPreview } from './MethodPreview.tsx'
 import styles from './playbooks.module.css'
 
-/** Props for `MethodLibraryView`. */
+/** 调用方可以从作品直接定位到指定方法。 */
 export interface MethodLibraryViewProps {
   readonly actions: PlaybooksActions
   readonly scope: DocumentScope
   readonly scopeError: ReactNode
   readonly searchQuery: string
   readonly selectedMethodId: MethodId | undefined
-  readonly onSelectMethod: (methodId: MethodId) => void
+  readonly onSelectMethod: (methodId: MethodId | undefined) => void
   readonly onUseMethod: (method: MethodSummary) => void
   readonly t: TranslateFn
 }
 
-/** 最终交付步骤按标题显示，阶段与步骤同名时只写一次。 */
-function deliveryTitle({ stages, delivery }: MethodSnapshot): string {
-  const stage = stages.find(item => item.id === delivery.stageId)
-  const step = stage?.steps.find(item => item.id === delivery.stepId)
-  return [...new Set([stage?.title, step?.title])].filter(Boolean).join(' / ')
+type Pending =
+  | { kind: 'rename' | 'delete'; method: MethodSummary }
+  | { kind: 'import'; method: MethodDefinition; mina: boolean }
+
+function download(method: MethodDefinition) {
+  const url = URL.createObjectURL(new Blob([exportMethod(method)], { type: 'application/json' }))
+  try {
+    const anchor = document.createElement('a')
+    anchor.download = `${method.name.replaceAll(/[^\p{L}\p{N}._-]+/gu, '-') || 'script-playbook'}.json`
+    anchor.href = url
+    anchor.click()
+  } finally {
+    URL.revokeObjectURL(url)
+  }
 }
 
-/**
- * Displays published writing methods in the active scope with snapshot inspection.
- * @param props - Library state and callbacks.
- * @returns Method library section.
- */
+/** @param props - 当前项目或画布的查询、导航和新作入口。 */
 export function MethodLibraryView({
-  actions,
-  scope,
-  scopeError,
-  searchQuery,
-  selectedMethodId,
-  onSelectMethod,
-  onUseMethod,
-  t,
+  actions, scope, scopeError, searchQuery, selectedMethodId, onSelectMethod, onUseMethod, t,
 }: MethodLibraryViewProps) {
+  const client = useQueryClient()
+  const file = useRef<HTMLInputElement>(null)
   const [editing, setEditing] = useState<MethodSnapshot | 'new'>()
+  const [pending, setPending] = useState<Pending>()
+  const [name, setName] = useState('')
+  const methods = useMethodsPagesQuery(actions, scope)
+  const definition = builtinMethod(t)
+  const builtin: MethodSnapshot = { ...definition, description: definition.stages.map(stage => stage.title).join(' → '), id: BUILTIN_METHOD_ID, scope, stageCount: definition.stages.length, updatedAt: 0 }
+  const active = methods.data?.pages[0]?.defaultMethod?.id ?? BUILTIN_METHOD_ID
+  const detail = useMethodSnapshotQuery(actions, selectedMethodId === BUILTIN_METHOD_ID ? undefined : selectedMethodId)
+  const selected = selectedMethodId === BUILTIN_METHOD_ID ? builtin : detail.data
+  const entries = [builtin, ...(methods.data?.pages.flatMap(page => page.items) ?? [])]
+  const visible = filterMethods(entries, searchQuery)
+
+  const inspect = useMutation({
+    mutationFn: async (picked: File) => {
+      const json = await picked.text()
+      const method = await actions.previewMethodImport(scope, json)
+      const input: unknown = JSON.parse(json)
+      const mina = !!input && typeof input === 'object' && 'format' in input && input.format === 'mina.script-playbook.v4'
+      return { method, mina }
+    },
+    onSuccess: result => { setPending({ kind: 'import', ...result }) },
+  })
+
+  const save = useMutation({
+    mutationFn: async (operation: () => Promise<MethodSnapshot | void>) => operation(),
+    onSuccess: async result => {
+      setPending(undefined)
+      if (result) client.setQueryData(playbooksKeys.method(result.id), result)
+      await client.invalidateQueries({ queryKey: playbooksKeys.methods(scope) })
+    },
+  })
+  const read = useMutation({
+    mutationFn: async ({ method, edit }: { method: MethodSummary; edit: boolean }) => {
+      const snapshot = method.id === BUILTIN_METHOD_ID ? builtin : await actions.readMethod(method.id)
+      if (edit) return snapshot
+      download(snapshot)
+      return undefined
+    },
+    onSuccess: snapshot => { if (snapshot) editCopy(snapshot) },
+  })
+
+  function editCopy(snapshot: MethodSnapshot) {
+    onSelectMethod(undefined)
+    setEditing({ ...snapshot, name: formatMessage(t('methodCopyName'), { name: snapshot.name }) })
+  }
+
+  const act = useCallback<ComponentProps<typeof MethodCard>['onAction']>((action, method) => {
+    save.reset()
+    inspect.reset()
+    read.reset()
+    switch (action) {
+      case 'open': onSelectMethod(method.id); break
+      case 'use': onUseMethod(method); break
+      case 'edit':
+      case 'export': read.mutate({ method, edit: action === 'edit' }); break
+      case 'copy': {
+        const copy = formatMessage(t('methodCopyName'), { name: method.name })
+        save.mutate(() => method.id === BUILTIN_METHOD_ID ? actions.publishMethod(scope, { ...definition, name: copy })
+          : actions.copyMethod(scope, method.id, copy))
+        break
+      }
+      case 'rename':
+      case 'delete':
+        setName(method.name)
+        setPending({ kind: action, method })
+        break
+      case 'activate':
+        save.mutate(() => actions.setDefaultMethod(scope, method.id === active || method.id === BUILTIN_METHOD_ID ? null : method.id))
+        break
+    }
+  }, [save, inspect, read, onSelectMethod, onUseMethod, t, actions, scope, definition, active])
+
+  const confirm = useCallback(() => {
+    if (!pending || save.isPending) return
+    switch (pending.kind) {
+      case 'rename':
+        if (name.trim()) save.mutate(() => actions.renameMethod(scope, pending.method.id, name.trim()))
+        break
+      case 'delete': save.mutate(() => actions.deleteMethod(scope, pending.method.id)); break
+      case 'import': save.mutate(() => actions.publishMethod(scope, pending.method)); break
+    }
+  }, [pending, save, scope, actions, name])
+
+  const create = useCallback(() => { setEditing('new') }, [])
+  const close = useCallback(() => { save.reset(); setPending(undefined) }, [save])
+  const closeDetail = useCallback(() => { onSelectMethod(undefined) }, [onSelectMethod])
   const closeEditor = useCallback(() => { setEditing(undefined) }, [])
-  const selectPublished = useCallback((result: MethodSnapshot) => {
-    onSelectMethod(result.id)
+  const published = useCallback((result: MethodSnapshot) => {
     setEditing(undefined)
+    onSelectMethod(result.id)
   }, [onSelectMethod])
-  const create = <button type="button" className={styles.secondaryButton} onClick={() => { setEditing('new') }}>{t('newMethod')}</button>
-  const methodsQuery = useMethodsPagesQuery(actions, scope, true)
+  const refreshError = scopeError ?? (methods.isError && <div role="alert" className={styles.stateBox}>
+    <p>{t('methodsError')}</p>
+    <p>{t(mapPlaybookErrorKey(methods.error))}</p>
+    <button type="button" className={styles.secondaryButton} onClick={() => { void methods.refetch() }}>{t('retry')}</button>
+  </div>)
+  if (editing) return <MethodEditor actions={actions} scope={scope} snapshot={editing === 'new' ? undefined : editing}
+    t={t} onClose={closeEditor} refreshError={refreshError}
+    onPublished={published} />
+  if (refreshError) return refreshError
+  if (methods.isLoading) return <div data-testid="methods-loading" className={styles.stateBox} role="status">{t('methodsLoading')}</div>
 
-  const allMethods = useMemo(
-    () => methodsQuery.data?.pages.flatMap(page => page.items) ?? [],
-    [methodsQuery.data],
-  )
-  const visibleMethods = useMemo(
-    () => filterMethods(allMethods, searchQuery),
-    [allMethods, searchQuery],
-  )
-
-  const selectedId = selectedMethodId ?? visibleMethods[0]?.id
-  const detailQuery = useMethodSnapshotQuery(actions, selectedId)
-
-  if (methodsQuery.isLoading) {
-    return (
-      <div className={styles.stateBox} data-testid="methods-loading" role="status">
-        {t('methodsLoading')}
+  const busy = save.isPending || inspect.isPending || read.isPending
+  const error = save.error ?? read.error
+  const failure = error && <p role="alert" className={styles.errorAlert}>{t(mapPlaybookErrorKey(error))}</p>
+  const submitLabel = t(pending?.kind === 'import' ? 'methodConfirm' : pending?.kind === 'delete' ? 'methodDelete' : 'methodRename')
+  return <section data-testid="method-library-view" aria-busy={busy}>
+    <div className={styles.methodToolbar}>
+      <h2 className={styles.sectionTitle}>{t('methodsSectionTitle')}</h2>
+      <span className={styles.countChip}>{visible.length}{methods.hasNextPage && '+'}</span>
+      <div className={styles.methodActions}>
+        <input type="file" hidden ref={file} accept="application/json,.json" aria-label={t('methodImport')}
+          onChange={event => {
+            const input = event.target.files?.[0]
+            event.target.value = ''
+            if (input) { save.reset(); read.reset(); inspect.mutate(input) }
+          }} />
+        <button type="button" disabled={busy} className={styles.secondaryButton}
+          onClick={() => { file.current?.click() }}>{t(inspect.isPending ? 'methodChecking' : 'methodImport')}</button>
+        <button type="button" disabled={busy} className={styles.primaryButton} onClick={create}>+ {t('newMethod')}</button>
       </div>
-    )
-  }
-
-  const methodsError = methodsQuery.isError ? (
-    <div className={styles.stateBox} data-testid="methods-error" role="alert">
-      <p className={styles.stateTitle}>{t('methodsError')}</p>
-      <p className={styles.stateDesc}>{t(mapPlaybookErrorKey(methodsQuery.error))}</p>
-      <button
-        className={styles.secondaryButton}
-        onClick={() => { void methodsQuery.refetch() }}
-        type="button"
-      >
-        {t('retry')}
-      </button>
     </div>
-  ) : null
-  const refreshError = scopeError ?? methodsError
-  if (refreshError && !editing) return refreshError
-
-  const editor = editing && <MethodEditor
-    actions={actions}
-    scope={scope}
-    snapshot={editing === 'new' ? undefined : editing}
-    t={t}
-    onClose={closeEditor}
-    onPublished={selectPublished}
-    refreshError={refreshError}
-  />
-
-  if (allMethods.length === 0) {
-    return (
-      <div className={styles.stateBox} data-testid="methods-empty">
-        {editor}
-        <p className={styles.stateTitle}>{t('methodsEmptyTitle')}</p>
-        <p className={styles.stateDesc}>{t('methodsEmptyDescription')}</p>
-        {create}
-      </div>
-    )
-  }
-
-  return (
-    <div className={styles.methodLibraryLayout} data-testid="method-library-view">
-      {editor}
-      <div className={styles.methodListPane}>
-        <div className={styles.sectionHeader}>
-          <h2 className={styles.sectionTitle}>{t('methodsSectionTitle')}</h2>
-          {create}
-          <span className={styles.countChip}>{visibleMethods.length}</span>
-        </div>
-        {visibleMethods.length === 0 ? (
-          <p className={styles.stateDesc} role="status">{t('methodPickerNoMatches')}</p>
-        ) : (
-          <ul className={styles.methodList}>
-            {visibleMethods.map(method => {
-              const active = method.id === selectedId
-              return (
-                <li key={method.id}>
-                  <button
-                    aria-current={active ? 'true' : undefined}
-                    className={active ? `${styles.methodListItem} ${styles.methodListItemActive}` : styles.methodListItem}
-                    onClick={() => { onSelectMethod(method.id) }}
-                    type="button"
-                  >
-                    <span className={styles.methodItemTitle}>{method.name}</span>
-                    <span className={styles.methodItemMeta}>
-                      {formatMessage(t('methodStageCount'), { count: method.stageCount })}
-                    </span>
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
-        )}
-        {methodsQuery.hasNextPage ? (
-          <button
-            className={styles.secondaryButton}
-            disabled={methodsQuery.isFetchingNextPage}
-            onClick={() => { void methodsQuery.fetchNextPage() }}
-            type="button"
-          >
-            {methodsQuery.isFetchingNextPage ? t('loadingMore') : t('loadMore')}
-          </button>
-        ) : null}
-      </div>
-
-      <section aria-label={t('methodDetailTitle')} className={styles.methodDetailPane}>
-        {!selectedId ? (
-          <p className={styles.stateDesc}>{t('methodDetailPlaceholder')}</p>
-        ) : detailQuery.isLoading ? (
-          <p className={styles.stateDesc} role="status">{t('methodDetailLoading')}</p>
-        ) : detailQuery.isError ? (
-          <div role="alert">
-            <p className={styles.stateTitle}>{t('methodDetailError')}</p>
-            <p className={styles.stateDesc}>{t(mapPlaybookErrorKey(detailQuery.error))}</p>
-            <button
-              className={styles.secondaryButton}
-              onClick={() => { void detailQuery.refetch() }}
-              type="button"
-            >
-              {t('retry')}
-            </button>
-          </div>
-        ) : detailQuery.data ? (
-          <div className={styles.methodSnapshotCard} data-testid="method-snapshot-detail">
-            <header className={styles.methodSnapshotHeader}>
-              <div>
-                <h3 className={styles.methodSnapshotTitle}>{detailQuery.data.name}</h3>
-                <p className={styles.methodSnapshotMeta}>
-                  {t('methodLanguage')}: {t(detailQuery.data.language === 'en' ? 'languageEn' : 'languageZh')} · {t('methodDelivery')}: {deliveryTitle(detailQuery.data)}
-                </p>
-              </div>
-              <button type="button" className={styles.secondaryButton} onClick={() => { setEditing(detailQuery.data) }}>{t('editCopy')}</button>
-              <button
-                className={styles.primaryButton}
-                data-testid="method-use-to-create"
-                onClick={() => {
-                  const snapshot = detailQuery.data
-                  onUseMethod({
-                    id: snapshot.id,
-                    scope: snapshot.scope,
-                    name: snapshot.name,
-                    stageCount: snapshot.stageCount,
-                    updatedAt: snapshot.updatedAt,
-                  })
-                }}
-                type="button"
-              >
-                {t('useMethodToCreate')}
-              </button>
-            </header>
-            <ol className={styles.stageOutlineList}>
-              {detailQuery.data.stages.map(stage => (
-                <li key={stage.id} className={styles.stageOutlineItem}>
-                  <div className={styles.stageOutlineHead}>
-                    <strong>{stage.title}</strong>
-                    <span className={styles.stageBadge}>
-                      {stage.episodic
-                        ? formatMessage(t('methodEpisodic'), {
-                          batchSize: stage.episodic.batchSize,
-                          continuity: stage.episodic.continuity,
-                        })
-                        : t('methodSeriesStage')}
-                    </span>
-                  </div>
-                  <p className={styles.stageOutlineSteps}>
-                    {formatMessage(t('methodStepsCount'), { count: stage.steps.length })} · {stage.steps.map(step => step.title).join(' → ')}
-                  </p>
-                </li>
-              ))}
-            </ol>
-          </div>
-        ) : null}
-      </section>
+    {inspect.isError && <p className={styles.errorAlert} role="alert">{t('methodInvalidFile')}</p>}
+    {!pending && failure}
+    {!visible.length && <p role="status">{t('methodPickerNoMatches')}</p>}
+    <div className={styles.methodGrid}>
+      {visible.map(method => <MethodCard key={method.id} method={method} active={method.id === active} disabled={busy} t={t} onAction={act} />)}
+      <LibraryCard name={t('newMethod')} description={t('methodBlank')} cover={<StageCover draft />}
+        label={t('newMethod')} disabled={busy} onOpen={create} />
     </div>
-  )
+    {methods.hasNextPage && <div className={styles.loadMoreRow}><button type="button" className={styles.secondaryButton}
+      disabled={methods.isFetchingNextPage} onClick={() => { void methods.fetchNextPage() }}>
+      {t(methods.isFetchingNextPage ? 'loadingMore' : 'loadMore')}
+    </button></div>}
+    {pending && <Dialog title={pending.kind === 'import' ? t('methodPreview') : submitLabel}
+      size={pending.kind === 'import' ? 'lg' : 'sm'} busy={save.isPending} onClose={close} t={t} onSubmit={confirm}
+      footer={<>
+        <button type="button" className={styles.secondaryButton} disabled={busy} onClick={close}>{t('cancel')}</button>
+        <button type="submit" className={styles.primaryButton}
+          disabled={busy || (pending.kind === 'rename' && (!name.trim() || name.trim() === pending.method.name))}>{submitLabel}</button>
+      </>}>
+      {pending.kind === 'rename' && <label className={styles.methodPreview}>{t('methodName')}
+        <input data-modal-autofocus value={name} required onChange={event => { setName(event.target.value) }} /></label>}
+      {pending.kind === 'delete' && <p>{formatMessage(t('methodDeleteHint'), { name: pending.method.name })}</p>}
+      {pending.kind === 'import' && <>
+        {pending.mina && <p>{t('methodMinaNote')}</p>}
+        <MethodPreview method={pending.method} t={t} />
+      </>}
+      {failure}
+    </Dialog>}
+    {selectedMethodId && <Dialog t={t} title={t('methodDetailTitle')} size="lg" testId="method-snapshot-detail"
+      onClose={closeDetail}
+      footer={selected && <>
+        <button type="button" className={styles.secondaryButton} onClick={() => { editCopy(selected) }}>{t('editCopy')}</button>
+        <button type="button" className={styles.primaryButton} data-testid="method-use-to-create"
+          onClick={() => { onSelectMethod(undefined); onUseMethod(selected) }}>{t('useMethodToCreate')}</button>
+      </>}>
+      {selected ? <MethodPreview method={selected} t={t} /> : detail.isError ? <div role="alert">
+        <p>{t('methodDetailError')}</p>
+        <button type="button" className={styles.secondaryButton} onClick={() => { void detail.refetch() }}>{t('retry')}</button>
+      </div> : <p role="status">{t('methodDetailLoading')}</p>}
+    </Dialog>}
+  </section>
 }
