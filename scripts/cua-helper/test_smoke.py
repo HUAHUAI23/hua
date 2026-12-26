@@ -2,12 +2,36 @@
 from contextlib import redirect_stderr
 import io
 import json
+from pathlib import Path
 import subprocess
 import sys
 import unittest
 from unittest.mock import patch
 
 import smoke
+
+
+class StatusChecks(unittest.TestCase):
+    def check(self, name):
+        flags = {"accessibility": False, "screenRecording": False}
+        frames = iter([
+            {"type": "ready", "pid": 42},
+            {"id": "getCapabilities", "result": {"permissions": flags}},
+            {"id": "permissionStatus", "result": {**flags, "platform": "darwin", "launchApplication": {"name": name, "path": "/apps/" + name}}},
+        ])
+        stream = io.BytesIO()
+        stream.readline = lambda: json.dumps(next(frames))
+        smoke.check_status(stream, "digest", 42, Path("/apps/Hua Computer Use.app"))
+        return [json.loads(line) for line in stream.getvalue().splitlines()]
+
+    def test_denied_permissions_are_read_without_an_access_request(self):
+        hello, capabilities, status = self.check("Hua Computer Use.app")
+        self.assertEqual(hello["config"]["recentActivityWindowMs"], "off")
+        self.assertEqual([capabilities["method"], status["method"]], ["getCapabilities", "permissionStatus"])
+
+    def test_unexpected_responsible_application_fails(self):
+        with self.assertRaises(AssertionError):
+            self.check("Other.app")
 
 
 class SmokeDiagnostics(unittest.TestCase):

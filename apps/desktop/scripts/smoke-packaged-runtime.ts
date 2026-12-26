@@ -5,6 +5,7 @@ import { parseArgs } from 'node:util'
 import { desktopArtifactOutput, resolveDesktopBuildTarget, resolveDesktopTargetBuildPaths } from './desktop-build-paths.mjs'
 import { readDesktopRuntime, verifyDesktopRuntime } from '../src/runtime-tree.ts'
 import { verifyWindowsCode } from './windows-runtime-signature.mjs'
+import { packagedMacOSCua } from './prepare-macos-cua.ts'
 import { smokePreparedRuntime } from './smoke-prepared-runtime.ts'
 import { resolveDesktopPackageTarget } from './package-target.ts'
 
@@ -19,5 +20,6 @@ const resources = join(application, windows ? 'resources' : 'Resources')
 const executable = windows ? join(application, `${brand.productName}.exe`) : join(application, 'MacOS', brand.productName)
 const descriptor = await verifyDesktopRuntime(paths.dsh, readDesktopRuntime(paths.dsh).release.version,
   resolveDesktopPackageTarget(target))
+if (!windows) packagedMacOSCua(join(resources, 'app.asar.unpacked/dsh'), target === 'mac-arm64' ? 'arm64' : 'x64', paths.dsh)
 if (windows && !values.unsigned) await verifyWindowsCode(application)
 await smokePreparedRuntime(join(resources, 'app.asar', 'dsh'), executable, join(resources, 'runtime'), descriptor)

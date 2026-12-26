@@ -355,7 +355,7 @@ private final class WindowRestoration {
     /// Unhide the app on its own Spaces and return focus if unhiding brought it in front, including after cancellation.
     func unhide(windowIDs: [UInt32], on worker: isolated AXWorker) async throws {
         try checkTarget()
-        try await withCleanup(on: worker) {
+        do {
             try await ApplicationCatalog.unhideForShow(owner)
             let until = min(deadline, ContinuousClock.now + .seconds(animation))
             let spaces = WindowSpaces()
@@ -363,18 +363,16 @@ private final class WindowRestoration {
                 try await cancellation.pause(milliseconds: 16)
             }
             try await restoreFocus(on: worker)
+        } catch {
+            try await cleanupAfterFailure(on: worker)
+            throw error
         }
     }
 
-    private func withCleanup<T>(on worker: isolated AXWorker, _ body: () async throws -> T) async throws -> T {
-        do {
-            return try await body()
-        } catch {
-            try await CancellationLatch.forCleanup {
-                await releaseHelperForeground(on: worker)
-                if !handoffPending { try await restoreFocus(on: worker) }
-            }
-            throw error
+    private func cleanupAfterFailure(on worker: isolated AXWorker) async throws {
+        try await CancellationLatch.forCleanup {
+            await releaseHelperForeground(on: worker)
+            if !handoffPending { try await restoreFocus(on: worker) }
         }
     }
 
@@ -382,7 +380,7 @@ private final class WindowRestoration {
              initial: (pid: Int32?, windowID: UInt32?)) async throws -> (id: UInt32, dispatched: Bool) {
         try checkTarget()
         guard NativePlatform.foregroundAppWindow() == initial else { throw unavailable("The foreground changed before restoration.") }
-        return try await withCleanup(on: worker) {
+        do {
             let dispatched: Bool
             switch selection {
             case .window(let id, let window):
@@ -433,6 +431,9 @@ private final class WindowRestoration {
                 guard let id = try await visibleAppWindow(on: worker, allowGrouping: false) else { throw unavailable("The application has no visible window after reopening.") }
                 return (id, dispatched)
             }
+        } catch {
+            try await cleanupAfterFailure(on: worker)
+            throw error
         }
     }
 

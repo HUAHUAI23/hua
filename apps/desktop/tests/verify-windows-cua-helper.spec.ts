@@ -9,10 +9,10 @@ it.each(['missing', 'directory', 'file'] as const)('requires a regular Windows h
   onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
   const helper = join(root, 'node_modules/@deepseek-ai/dsh-cua-windows/native/bin/win-x64/dsh-cua-windows.exe')
   mkdirSync(dirname(helper), { recursive: true })
-  const verify = () => { verifyWindowsCuaHelper(root, 'x64') }
+  const verify = () => verifyWindowsCuaHelper(root, 'x64')
   if (kind === 'file') {
     writeFileSync(helper, 'fixture')
-    expect(verify).not.toThrow()
+    expect(verify()).toBe(helper)
   } else {
     if (kind === 'directory') mkdirSync(helper)
     expect(verify).toThrow(helper)
