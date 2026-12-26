@@ -246,18 +246,22 @@ export function createReferenceStorage(ctx: Context, access: ReferenceAccess, op
         if (!(error instanceof ReferenceVideoError && error.code === 'HUA_REF_INVALID_SHOT')) throw error
         unreadableDraft = true
       }
-      return { run, unreadableDraft, shots: candidate?.shots.length ? candidate.shots : draft }
+      if (candidate?.shots.length) return { run, unreadableDraft, shots: candidate.shots }
+      const previous = !draft.length && latestSuccess(db, id)
+      const shots = previous ? readPage(db, ref, doc, { runId: previous, limit: 100 }).shots : draft
+      return { run, unreadableDraft, shots }
     })
   }
 
   function readEditor(id: ReferenceId) {
     return withReference(id, (db, ref, doc) => {
       const all = { limit: Number.MAX_SAFE_INTEGER }
-      const { shots, run, version } = readPage(db, ref, doc, all)
+      const { shots, version } = readPage(db, ref, doc, all)
       const documentId = ref.documentId
-      if (!shots.length && run?.state === 'succeeded') {
-        const candidate = readPage(db, ref, doc, { ...all, runId: run.runId })
-        return { documentId, version, source: 'candidate' as const, runId: run.runId, shots: candidate.shots }
+      const runId = !shots.length && latestSuccess(db, id)
+      if (runId) {
+        const candidate = readPage(db, ref, doc, { ...all, runId })
+        return { documentId, version, source: 'candidate' as const, runId, shots: candidate.shots }
       }
       return { documentId, version, source: 'document' as const, shots }
     })
