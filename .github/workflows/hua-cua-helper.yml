@@ -1,0 +1,81 @@
+# Publishes the macOS Computer Use helper for the sources on the selected ref. Desktop packaging never compiles it:
+# run this after changing the helper sources, then commit the printed apps/desktop/scripts/macos-cua-lock.json on the same branch.
+name: Hua Computer Use helper
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hua-cua-helper
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-latest
+          - arch: x64
+            runner: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - uses: pnpm/action-setup@v6
+        with:
+          cache: true
+      - run: pnpm install --frozen-lockfile
+      - name: Build the release asset
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: pnpm exec tsx apps/desktop/scripts/build-macos-cua.ts --arch "$ARCH" --output "$RUNNER_TEMP/cua-helper"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hua-cua-${{ matrix.arch }}
+          path: ${{ runner.temp }}/cua-helper
+          retention-days: 14
+          if-no-files-found: error
+
+  publish:
+    name: Publish release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: hua-cua-*
+          path: cua-helper
+          merge-multiple: true
+      # A published release is never replaced: creating an existing tag's release fails, and different bytes would
+      # make users grant the macOS permissions again.
+      - name: Create the release and print the lock file
+        working-directory: cua-helper
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          jq --exit-status --slurpfile x64 x64.json '.sourceDigest == $x64[0].sourceDigest' arm64.json >/dev/null
+          digest="$(jq --raw-output .sourceDigest arm64.json)"
+          gh release create "hua-cua-$digest" --repo "$GITHUB_REPOSITORY" --prerelease --latest=false \
+            --title "Hua Computer Use helper ${digest:0:12}" \
+            --notes "Ad-hoc signed macOS helper applications for source digest $digest, built from $GITHUB_SHA by run $GITHUB_RUN_ID. Do not replace or delete the assets." \
+            hua-computer-use-darwin-arm64.tar.gz hua-computer-use-darwin-x64.tar.gz
+          jq --null-input --slurpfile arm64 arm64.json --slurpfile x64 x64.json \
+            '{sourceDigest: $arm64[0].sourceDigest, sha256: {arm64: $arm64[0].sha256, x64: $x64[0].sha256}}' > macos-cua-lock.json
+          { echo 'Commit as `apps/desktop/scripts/macos-cua-lock.json`:'; echo '```json'; cat macos-cua-lock.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-cua-lock
+          path: cua-helper/macos-cua-lock.json
+          retention-days: 14
