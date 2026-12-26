@@ -453,7 +453,7 @@ test('未设会话预算时，缺价模型可直接写作并记录 token，对�
     const manuscript = app.page.getByTestId('manuscript-panel')
     await manuscript.getByRole('tab', { name: /^(Sources|依据)$/ }).click()
     await expect(manuscript.getByText(/^(Unpriced|未计价) · /)).toBeVisible()
-    await expect(app.page.getByTestId('writing-card').getByRole('button', { name: /^(Adopt|采用)$/ })).toBeEnabled()
+    await expect(primary(/^(Confirm and |确认)/)).toBeEnabled()
     expect(model.writes).toHaveLength(1)
     await shot('workbench-unpriced-candidate')
 

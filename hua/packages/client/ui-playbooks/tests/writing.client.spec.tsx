@@ -235,6 +235,34 @@ describe('写作', () => {
     expect(screen.queryByText(zh.writingPriceSettings)).toBeNull()
   })
 
+  it.each([
+    ['HUA_PLY_BUDGET_EXCEEDED', zh.errorBudgetExceeded],
+    ['HUA_PLY_BUDGET_UNAVAILABLE', zh.errorBudgetUnavailable],
+  ])('写作被预算拦截时显示原因，不自动重复派发 %s', async (code, message) => {
+    const { open, actions } = setup()
+    const run = vi.spyOn(actions, 'run').mockRejectedValueOnce(Object.assign(new Error(code), { code }))
+    await open()
+    fireEvent.click(primary())
+    expect((await screen.findByRole('alert')).textContent).toBe(message)
+    expect(run).toHaveBeenCalledTimes(1)
+  })
+
+  it('未计价的写作在依据页显示输入和输出 token', async () => {
+    const { open, settle, work, execute, source } = setup()
+    execute.mockResolvedValueOnce({
+      status: 'succeeded', diagnostics: [],
+      usage: { currency: 'CNY', amount: 0, metrics: { calls: 1, unpriced: 1, inputTokens: 12, outputTokens: 34 } },
+      candidate: { chain: 'screenplay', content: '稿件', basisRefs: [{ documentId: source.id, version: 1 }] },
+    })
+    await open()
+    fireEvent.click(primary())
+    await waitFor(() => { expect(steps()[0]!.dataset.status).toBe('writing') })
+    await settle(work.id)
+    fireEvent.click(await screen.findByRole('tab', { name: zh.tabBasis }))
+    expect(screen.getByText(zh.writingTokens.replace('{input}', '12').replace('{output}', '34'))).toBeTruthy()
+    expect(screen.queryByText(/CNY/)).toBeNull()
+  })
+
   it.each([['failed', zh.stoppedFailed], ['interrupted', zh.stoppedInterrupted]] as const)('写作 %s 后说明原因并可再试', async (status, copy) => {
     const { open, settle, work, execute } = setup()
     execute.mockResolvedValueOnce({
