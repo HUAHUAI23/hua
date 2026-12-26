@@ -88,6 +88,8 @@ export interface ModelMediaCapabilities {
 
 /** Public generation model descriptor consumed by dynamic canvas parameter inspectors. */
 export interface GenerationModelOption {
+  /** Host 读取目录时该能力的计费来源。 */
+  readonly source?: 'byok' | 'cloud'
   readonly key: ModelKey
   readonly kind: 'image' | 'video'
   readonly displayName: string
@@ -192,6 +194,11 @@ export interface UpdateCanvasNodeRequest {
 export interface RunCanvasNodeRequest {
   readonly canvasId: CanvasId
   readonly nodeId: NodeId
+}
+
+/** Only predecessors in the same scheduled run can supply future media. */
+export interface QuoteCanvasNodeRequest extends RunCanvasNodeRequest {
+  readonly predecessors?: readonly NodeId[]
 }
 
 /** Request payload for triggering a Host downstream flow rerun starting from a canvas node. */

@@ -3,6 +3,8 @@ import type { Position } from '@xyflow/react'
 import type { CanvasEdge, CanvasNode, ModelKey } from '@hua/contracts'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@hua/ui-settings-models/client'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
 import type { ContinuationPreviewInfo } from './continuation.ts'
 import type { CanvasDocumentBridge } from './document-ref-node.tsx'
@@ -54,7 +56,7 @@ export interface CanvasNodeRuntimeState {
 }
 
 /** Props passed to a registered canvas node card renderer. */
-export interface CanvasNodeUiProps {
+export interface CanvasNodeUiProps extends Pick<CanvasComposerProps, 'billing' | 'quoteNode'> {
   nodes?: readonly CanvasNode[] | undefined
   edges?: readonly CanvasEdge[] | undefined
   id: NodeId
@@ -95,6 +97,8 @@ export interface CanvasNodeUiProps {
 
 /** Props passed to an optional bottom composer when the node is selected. */
 export interface CanvasComposerProps {
+  billing?: Context['huaModelBilling'] | undefined
+  quoteNode?: ((id: NodeId, signal: AbortSignal, predecessors?: readonly NodeId[]) => Promise<{ amount: number; expiresAt: number }>) | undefined
   setMediaUploading?: (nodeId: NodeId, uploading: boolean) => void
   nodes?: readonly CanvasNode[] | undefined
   edges?: readonly CanvasEdge[] | undefined

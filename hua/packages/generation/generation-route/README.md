@@ -7,6 +7,8 @@ TSK 调用 `ctx.generationRouteResolver.resolve(connection, taskId, submissionTo
 - `source === 'byok'`：只接受启用的 BYOK 生成连接和 `ctx.credentials.resolve` 返回的 `keychain` 凭据，不访问云端账号服务。
 - `source === 'cloud'`：要求无 `secretRef` 的只读 `hua-cloud` 连接，且任务固化的 `(accountId, environment)` 与 `ctx.huaAccount.current()` 在线绑定及可信网关源完全一致，不读取 BYOK 钥匙串。Host 仅在 real 模式按操作读取在线账号和该账号服务配置的网关。申请输入、提交与按键查询只能使用本次尝试的提交键。受限 transport 仅将 `/v1/media/*` 路径翻译为受限 `CloudOperation` 调用，可选的预签名 `PUT` 上传限定受信对象存储域名且剥离认证头，所有请求均拒绝重定向。
 
+Host 插件的 `trustedUploadOrigins` 只接受 HTTPS 源（例如 `https://objects.example.test`），默认禁止上传。部署时须显式列出网关使用的对象存储源。
+
 连接删除、来源或端点等绑定信息变化、换号/离线或钥匙串不可用均报 `HUA_GEN_CONNECTION_MISSING`（或对应账号错误），不跨来源回退。测试可用 `createFakeCloudGenerationRouteResolver` 注入内存态 `CloudAccess` 与上传桩。
 
 caller 根据 `context.baseUrl` 拼接厂商路径，通过 `context.transport.request` 发送。transport 只向绑定的 HTTPS 地址及其子路径注入 Bearer 凭据，拒绝重定向。密钥只供本次操作使用，不进入 caller 上下文、任务和错误详情。

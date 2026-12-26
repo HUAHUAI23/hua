@@ -8,6 +8,7 @@ import { isSectionNode } from '../sections.ts'
 import type { CanvasFlowActions, CanvasGroupRunTarget } from '../types.ts'
 import { localizeGenerationError } from './generation-composer.tsx'
 import type { CanvasNodeRuntimeState, CanvasTranslate } from './node-registry.ts'
+import { RunEstimate, useRunPrice, type RunPricing } from './run-price.tsx'
 import { isBusyRuntimeState } from './node-runtime.ts'
 import css from './surface.module.css'
 
@@ -82,7 +83,7 @@ export function selectionRunTargets(
 }
 
 /** Use the same runtime subscriptions and submission checks as the selected node. */
-export function SelectionRun({ t, nodes, edges, selected, flows, disabled, subscribe, runtime }: {
+export function SelectionRun({ t, nodes, edges, selected, flows, disabled, subscribe, runtime, ...pricing }: RunPricing & {
   t: CanvasTranslate
   nodes: readonly CanvasNode[]
   edges: readonly CanvasEdge[]
@@ -93,9 +94,24 @@ export function SelectionRun({ t, nodes, edges, selected, flows, disabled, subsc
   runtime: (id: NodeId) => CanvasNodeRuntimeState | undefined
 }) {
   const targets = useMemo(() => selectionRunTargets(nodes, new Set(selected), edges), [nodes, selected, edges])
-  const watched = useMemo(() => targets.flatMap(target => 'nodeId' in target
-    ? [target.nodeId]
-    : [target.groupId, ...(target.memberIds ?? collectSectionRunIds(nodes, target.groupId))]), [nodes, targets])
+  const { watched, groups } = useMemo(() => {
+    const groups = new Map<NodeId, NodeId>()
+    const watched = targets.flatMap(target => {
+      if ('nodeId' in target) return [target.nodeId]
+      const { groupId, memberIds } = target
+      const members = memberIds ?? (isSectionNode(nodes.find(node => node.id === groupId))
+        ? collectSectionRunIds(nodes, groupId)
+        : nodes.filter(node => node.frame.parentId === groupId && 'mediaView' in node.data).map(node => node.id))
+      for (const id of members) groups.set(id, groupId)
+      return [groupId, ...members]
+    })
+    return { watched, groups }
+  }, [nodes, targets])
+  const members = useMemo(() => {
+    const ids = new Set(watched)
+    return nodes.filter(node => ids.has(node.id) && 'mediaView' in node.data)
+  }, [nodes, watched])
+  const price = useRunPrice(pricing, members, t, edges, groups)
   const [error, setError] = useState<string>()
   const [submitting, setSubmitting] = useState(false)
   const watch = useCallback((listener: () => void) => {
@@ -109,6 +125,7 @@ export function SelectionRun({ t, nodes, edges, selected, flows, disabled, subsc
     setSubmitting(true)
     try {
       for (const target of targets) {
+        if (!price.ready()) return
         if ('groupId' in target) await flows.runGroup?.(target)
         else await flows.run(target)
       }
@@ -119,8 +136,9 @@ export function SelectionRun({ t, nodes, edges, selected, flows, disabled, subsc
     }
   }
   return <>
+    <RunEstimate price={price} t={t} />
     <button type="button" title={t('runSelected')} aria-label={t('runSelected')}
-      disabled={disabled || submitting || running || !targets.length || (!flows.runGroup && targets.some(target => 'groupId' in target))}
+      disabled={disabled || !price.ready() || submitting || running || !targets.length || (!flows.runGroup && targets.some(target => 'groupId' in target))}
       onClick={() => { void run() }}>
       <IconPlayOutlineRegular size={17} />
     </button>

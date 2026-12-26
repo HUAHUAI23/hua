@@ -1,5 +1,6 @@
 import { AwsV4Signer } from 'aws4fetch'
 import { S3Client } from 'bun'
+import { z } from 'zod'
 import { isMissing, within } from '../../../api/src/catalog/storage.ts'
 
 /** Properties an upload URL is limited to. */
@@ -41,6 +42,11 @@ export interface TemporaryStorage {
    * @param mime - Content type.
    */
   write(key: string, bytes: Uint8Array, mime: string): Promise<void>
+  /**
+   * Delete an object. Resolves once storage confirms that the key no longer exists, also when it never did.
+   * @param key - Object key.
+   */
+  remove(key: string): Promise<void>
 }
 
 export type TemporaryBucket = {
@@ -56,6 +62,49 @@ export type TemporaryBucket = {
   readonly virtualHostedStyle: boolean
   /** Limit for one read or write made by the gateway. */
   readonly timeoutMs: number
+}
+
+/** Longest configurable storage timeout. Cleanup waits well beyond it before deleting what a request may still write. */
+export const MAX_STORAGE_TIMEOUT_MS = 60_000
+
+const text = z.string().min(1)
+const bucketSchema = z.strictObject({
+  endpoint: z.url(),
+  public_url: z.url({ protocol: /^https$/ }),
+  bucket: text,
+  region: text,
+  access_key_id: text,
+  secret_access_key: text,
+  virtual_hosted_style: z.boolean().default(false),
+  timeout_ms: z.int().positive().max(MAX_STORAGE_TIMEOUT_MS).default(30_000),
+})
+
+/**
+ * Parse the temporary bucket from `HUA_CLOUD_TEMP_BUCKET`, a JSON document.
+ * @param env - Process environment.
+ * @returns Bucket settings, or undefined when the variable is unset. Throws without quoting values when invalid.
+ */
+export function loadTemporaryBucket(env: Record<string, string | undefined> = process.env): TemporaryBucket | undefined {
+  const raw = env.HUA_CLOUD_TEMP_BUCKET
+  if (raw === undefined) return undefined
+  let value: unknown
+  try {
+    value = JSON.parse(raw)
+  } catch {
+    // The parser quotes its input, which holds the secret key.
+    throw new Error('Invalid Cloud configuration for: HUA_CLOUD_TEMP_BUCKET')
+  }
+  const parsed = bucketSchema.safeParse(value)
+  if (!parsed.success) {
+    const fields = [...new Set(parsed.error.issues.map(({ path }) => ['HUA_CLOUD_TEMP_BUCKET', ...path].join('.')))]
+    throw new Error('Invalid Cloud configuration for: ' + fields.join(', '))
+  }
+  const { data } = parsed
+  return {
+    endpoint: data.endpoint, publicUrl: data.public_url, bucket: data.bucket, region: data.region,
+    accessKeyId: data.access_key_id, secretAccessKey: data.secret_access_key,
+    virtualHostedStyle: data.virtual_hosted_style, timeoutMs: data.timeout_ms,
+  }
 }
 
 /** S3-compatible private bucket. */
@@ -104,5 +153,14 @@ export class S3TemporaryStorage implements TemporaryStorage {
 
   async write(key: string, bytes: Uint8Array, mime: string) {
     await within(this.config.timeoutMs, this.client.write(key, bytes, { type: mime }))
+  }
+
+  async remove(key: string) {
+    try {
+      await within(this.config.timeoutMs, this.client.delete(key))
+    } catch (error) {
+      // Some compatible stores report a missing key instead of accepting the delete.
+      if (!isMissing(error)) throw error
+    }
   }
 }

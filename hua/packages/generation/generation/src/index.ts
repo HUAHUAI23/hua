@@ -18,6 +18,7 @@ import {
   type ProviderCallContext,
   type ProviderPoll,
   type ProviderStart,
+  type ProviderTaskMedia,
 } from '@hua/provider-callers'
 import { submittedParams, type CloudQuoter, type CloudQuoteTerms } from './quote.ts'
 
@@ -324,8 +325,35 @@ export interface ParsedTask {
   readonly pricingInput: PricingInput
 }
 
+/** 本地媒体库为单个输入槽位准备的预校验上传描述。 */
+export interface PreparedCloudMediaInput {
+  readonly slot: string
+  readonly mime: string
+  readonly bytes: string
+  readonly sha256: string
+  readonly body: Uint8Array | ReadableStream<Uint8Array>
+}
+
+/** 将任务的 `ProviderTaskMedia` 解析为预签名上传所需的摘要、大小与字节流。 */
+export type CloudMediaInputPreparer = (
+  media: ProviderTaskMedia,
+  index: number,
+  signal?: AbortSignal,
+) => Promise<PreparedCloudMediaInput>
+
+/**
+ * One attempt can supply verified media and commit the upload IDs, or reuse IDs already saved for that key.
+ * Restart recovery only queries the receipt and never invokes these callbacks.
+ */
+export type CloudMediaInputs = {
+  readonly prepareInput: CloudMediaInputPreparer
+  /** The caller must wait for approval and ID persistence. Rejection prevents the paid request. */
+  readonly onInputsPrepared: (submissionToken: string, inputIds: readonly string[]) => void | Promise<void>
+} | { readonly inputIds: readonly string[] }
+
 /** Host-only route for one submission. Authentication stays inside the transport. */
 export interface ConnectionRoute {
+  readonly cloudInputs?: CloudMediaInputs
   /** Host-only input lookup scoped to one approved attempt. */
   readonly resolveMedia?: NonNullable<ProviderCallContext['resolveMedia']>
   readonly submissionToken?: string
@@ -599,7 +627,9 @@ export class HuaGenerationService implements GenerationService {
 
   submit(task: ValidatedGeneration, route: ConnectionRoute): Promise<ProviderStart> {
     const spec = this.models.get(task.model)
-    if (spec.apiFormats !== undefined && !spec.apiFormats.includes(route.format)) {
+    // A pinned gateway uses its own wire format even for models with BYOK-specific callers.
+    const gateway = route.source === 'cloud' && route.format === 'hua-cloud'
+    if (!gateway && spec.apiFormats !== undefined && !spec.apiFormats.includes(route.format)) {
       throw new GenerationError(`Model ${String(task.model)} does not support ${route.format}`, 'HUA_GEN_UNSUPPORTED')
     }
     if (task.media.some(item => item.kind === 'video')) validateLocalReferenceVideo(task.model)
@@ -614,7 +644,8 @@ export class HuaGenerationService implements GenerationService {
       mode: task.mode,
       pricingInput: task.pricingInput,
     }
-    const context: ProviderCallContext = {
+    const context: ProviderCallContext & Pick<ConnectionRoute, 'cloudInputs'> = {
+      ...(gateway && route.cloudInputs && { cloudInputs: route.cloudInputs }),
       connectionId: route.connectionId,
       source: route.source,
       transport: route.transport,
