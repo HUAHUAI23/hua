@@ -1,4 +1,4 @@
-/** 导演 preset 独占的操作指南。 */
+/** 按制片阶段读取的操作指南。 */
 import { readFile } from 'node:fs/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import { scopeOf } from '@deepseek-ai/dsh-scope'
@@ -21,10 +21,10 @@ function markdownGuide(guideName: string, description: string, revision: number)
 }
 
 const guides = [
-  markdownGuide('director-brief', '需要澄清创作目标、编写或修订剧本时使用。', 2),
+  markdownGuide('director-brief', '筹备短片或编写、修订剧本时使用。', 3),
   markdownGuide('director-look', '需要确定视觉风格、提取或绑定角色、场景和道具时使用。', 3),
   markdownGuide('director-board', '需要制作、修改分镜或从现有分镜编译生成计划时使用。', 3),
-  markdownGuide('director-finish', '需要按分镜生成或重做镜头、跟踪任务、看片审阅、选版或合成成片时使用。', 2),
+  markdownGuide('director-finish', '需要按分镜生成或重做镜头、跟踪任务、看片审阅、选版或合成成片时使用。', 3),
 ]
 
 const catalog: SkillCandidate[] = guides.map(guide => ({
@@ -38,7 +38,7 @@ const catalog: SkillCandidate[] = guides.map(guide => ({
 }))
 
 /** 注册随所在作用域释放的指南提供方。
- * @param ctx - 导演 preset 的插件上下文。
+ * @param ctx - Hua 助手的插件上下文。
  */
 export function apply(ctx: Context): void {
   if (!scopeOf(ctx)) throw new Error('Director skills require a preset scope')

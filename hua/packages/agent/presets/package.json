@@ -9,9 +9,9 @@
       "default": "./lib/index.js"
     },
     "./package.json": "./package.json",
-    "./director": {
-      "types": "./lib/types/director.d.ts",
-      "default": "./lib/types/director.js"
+    "./media-access": {
+      "types": "./lib/types/media-access.d.ts",
+      "default": "./lib/types/media-access.js"
     },
     "./spend": {
       "types": "./lib/types/spend.d.ts",

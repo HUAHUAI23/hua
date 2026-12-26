@@ -22,10 +22,6 @@ it('replays the M1 corpus against scoped tools with no approval bypass', async (
   const path = join(home, 'pixel.png')
   await writeFile(path, Buffer.from(png, 'base64'))
   const { id: mediaId } = await ctx.mediaStore.importFile(path, { purpose: 'upload' })
-  const baseline = new Playback({ prompt: '给橘猫起个名字。', replies: ['叫它小橘吧。'], tools: [], errors: [] })
-  const stop = ctx.llm.registerAdapter([route.provider], baseline)
-  const before = await replay(await open('baseline', 'standard'), baseline)
-  stop()
   const metrics = []
   const keys = new Set<string>()
   for (const name of ['direct', 'canvas', 'approved', 'declined', 'overBudget', 'view'] as const) {
@@ -41,6 +37,11 @@ it('replays the M1 corpus against scoped tools with no approval bypass', async (
     ], { author: 'person', clientId: 'eval' })
     assert.isDefined(created.image)
     assert.isDefined(created.note)
+    if (name === 'view') {
+      ctx.canvas.apply(id, [{ op: 'add_node', node: {
+        nodeType: 'local_upload', title: '已导入', media: { mediaObjectId: mediaId, kind: 'image', mimeType: 'image/png' },
+      } }], { author: 'person', clientId: 'eval' })
+    }
     const recording: Recording = recordings(created.image, created.note, mediaId)[name]
     const adapter = new Playback(recording)
     const dispose = ctx.llm.registerAdapter([route.provider], adapter)
@@ -117,9 +118,7 @@ it('replays the M1 corpus against scoped tools with no approval bypass', async (
     })
   }
   expect(keys.size).toBe(1)
-  expect(keys.has(before.prefixes[0]!)).toBe(false)
   expect({
-    standard: { key: before.prefixes[0], first: before.firstTokens },
     general: { key: [...keys][0], metrics },
   }).toMatchSnapshot()
 }, 20_000)

@@ -15,7 +15,7 @@ import { openAIImageSpec } from '@hua/generation-openai-images'
 import { assert, expect, it, onTestFinished, vi } from 'vitest'
 import { Playback } from '../../../../evals/run.ts'
 import { binding, routeResolver } from '../../../generation/gen-tasks/tests/fixture.ts'
-import { directorId, presetId } from '../src/index.ts'
+import { presetId } from '../src/index.ts'
 import { host, route } from './host.ts'
 
 const sessionId = SessionId('director-recovery')
@@ -37,11 +37,11 @@ interface Snapshot {
   sessions: string
 }
 
-async function boot(fake: ReturnType<typeof provider>, saved?: Snapshot, budget = 1, preset = directorId, defaultDeadlineMs?: number) {
+async function boot(fake: ReturnType<typeof provider>, saved?: Snapshot, budget = 1, defaultDeadlineMs?: number) {
   const ready = Promise.withResolvers<Agent | undefined>()
   if (saved) await copyFile(saved.database, join(saved.home, 'hua.db'))
   const { ctx, home } = await host({
-    director: true, sessionBudget: { USD: budget, CNY: 0 },
+    filmServices: true, sessionBudget: { USD: budget, CNY: 0 },
     ...saved && { existingHome: saved.home },
     async mountTasks(ctx, home) {
       if (fake.download) vi.spyOn(ctx.mediaStore, 'importUrl').mockReturnValue(fake.download)
@@ -81,11 +81,11 @@ async function boot(fake: ReturnType<typeof provider>, saved?: Snapshot, budget 
         setup: async (scope, current) => { await ctx.agentPresets.mount(scope, ctx.agentPresets.presetForSession(current.session) ?? undefined) },
       })
     : await ctx.agents.create({
-        sessionId, meta: { agentPreset: preset }, agentOptions: route,
-        setup: async scope => { await ctx.agentPresets.mount(scope, preset) },
+        sessionId, meta: { agentPreset: presetId }, agentOptions: route,
+        setup: async scope => { await ctx.agentPresets.mount(scope, presetId) },
       })
   ready.resolve(agent)
-  expect(ctx.agentPresets.composedPreset(agent.ctx)).toBe(preset)
+  expect(ctx.agentPresets.composedPreset(agent.ctx)).toBe(presetId)
   const invoke = (name: string, args: object, call: string) => executeModelToolFixture(ctx, {
     agent, name, arguments: args, callId: ToolCallId(call), signal: new AbortController().signal,
   })
@@ -120,7 +120,7 @@ async function boot(fake: ReturnType<typeof provider>, saved?: Snapshot, budget 
 }
 
 async function scene(fake: ReturnType<typeof provider>, budget = 1, deadline?: number) {
-  const env = await boot(fake, undefined, budget, directorId, deadline)
+  const env = await boot(fake, undefined, budget, deadline)
   const { canvas } = env.ctx
   const { id } = canvas.create({ title: '恢复分镜' })
   canvas.bindSession(id, sessionId)
@@ -135,7 +135,7 @@ async function scene(fake: ReturnType<typeof provider>, budget = 1, deadline?: n
 }
 
 async function groupScene(fake: ReturnType<typeof provider>) {
-  const env = await boot(fake, undefined, 0.21, presetId)
+  const env = await boot(fake, undefined, 0.21)
   const { ctx, invoke } = env
   const person = { author: 'person', clientId: 'general' } as const
   const { id } = ctx.canvas.create({ title: '并发预算' })
@@ -189,7 +189,7 @@ it('restores the queued group reservation with four running tasks and releases i
   await vi.waitFor(() => { expect(before.ctx.genTasks.list({ statuses: ['running'] })).toHaveLength(4) })
   const saved = await before.snapshot()
   await before.ctx.fiber.dispose()
-  const after = await boot(fake, saved, 0.21, presetId)
+  const after = await boot(fake, saved, 0.21)
   expect(await after.invoke('generate_image', { nodeId: before.extra }, 'extra')).toMatchObject(budgetDenied)
   expect(fake.submit).toHaveBeenCalledTimes(4)
   await after.ctx.flows.cancel(before.runId)

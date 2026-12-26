@@ -9,7 +9,7 @@ A skill is a reusable set of task-specific instructions. The following skills ar
 
 <available_skills>
 - \`director-board\`: 需要制作、修改分镜或从现有分镜编译生成计划时使用。
-- \`director-brief\`: 需要澄清创作目标、编写或修订剧本时使用。
+- \`director-brief\`: 筹备短片或编写、修订剧本时使用。
 - \`director-finish\`: 需要按分镜生成或重做镜头、跟踪任务、看片审阅、选版或合成成片时使用。
 - \`director-look\`: 需要确定视觉风格、提取或绑定角色、场景和道具时使用。
 </available_skills>
@@ -20,6 +20,7 @@ A user may also invoke a skill directly; its <skill_content> block then appears 
       "type": "text",
     },
   ],
+  "descriptions": 1212,
   "facts": [
     [
       "Canvas overview:
@@ -41,7 +42,7 @@ Load referenced resources only as needed.
 </skill_resources>
 
 <skill_instructions>
-# director-board/v2
+# director-board/v3
 
 ## 核对分镜
 
@@ -54,7 +55,7 @@ Load referenced resources only as needed.
 
 ## 选镜与预览
 
-将用户选定的镜号映射到当前分镜的 \`shotIds\`，按约定顺序去重。缺少接续前驱时列出依赖，请用户确认范围，不擅自加镜。用 \`chain_compile\` 本地预览 \`shots_compile\`，提供已存分镜 ID 与版本、所选镜头、资产清单、风格和目标视频模型及参数。预览不写画布。确需模型补写时，另走 \`chain_run\` 的 \`shots_compile\` 审批。
+将用户选定的镜号映射到当前分镜的 \`shotIds\`，按约定顺序去重。缺少接续前驱时列出依赖，请用户确认范围，不擅自加镜。用 \`chain_compile\` 本地预览 \`shots_compile\`，提供已存分镜 ID 与版本、所选镜头、资产清单、风格和目标视频模型及参数。分镜属于某一集时，用 \`playbook_handoff\` 返回的 \`scriptId\` 和集号填写 \`episodeId\`，插入后新镜头落入该集的分镜视频分区。不属于分集就省略，不猜集号。预览不写画布。确需模型补写时，另走 \`chain_run\` 的 \`shots_compile\` 审批。
 
 记录本地返回的 PlanGraph 引用 \`planId\` 和运行 \`runId\`。用 \`chain_read\` 按运行分页读取逐镜报告，用 \`itemKey\` 指定稳定镜号。展示所选范围、就绪与阻塞数量、依赖、节点数量和诊断。只要预览就停在这里。
 
@@ -63,7 +64,7 @@ Load referenced resources only as needed.
 
 ## 确认插入
 
-仅在无阻塞、依据仍有效且用户明确确认本次预览后，用计划的 \`runId\` 调用 \`chain_apply\`，整份应用到原画布。依据回执和画布核对镜头与节点映射，报告跳过的手改节点、过期输出和孤立节点。只有计数时说明明细待核实，不强制回写、不重复插入。写入冲突时停下重读。
+仅在无阻塞、依据仍有效且用户明确确认本次预览后，用计划的 \`runId\` 调用 \`chain_apply\`，整份应用到原画布。依据回执和画布核对镜头与节点映射、\`sectionNodeId\` 指向的分区，报告跳过的手改节点、过期输出和孤立节点。只有计数时说明明细待核实，不强制回写、不重复插入。写入冲突时停下重读。
 
 插入只写画布草稿，不自动运行流程或生成视频。另有执行授权且费用审批通过后才交给流程，已提交的镜头不重复派发。取得素材 ID 和镜头映射后再交给 \`director-finish\`。
 
@@ -85,6 +86,7 @@ Load referenced resources only as needed.
       "type": "text",
     },
   ],
+  "schemas": 6636,
   "tools": [
     "skill",
     "canvas_read",

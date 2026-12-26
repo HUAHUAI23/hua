@@ -1,16 +1,15 @@
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { estimateContent, estimateMessage } from '@deepseek-ai/dsh-token-meter/estimate'
+import { estimateContent, estimateMessage, estimateToolsTokens } from '@deepseek-ai/dsh-token-meter/estimate'
 import { openAIImageSpec } from '@hua/generation-openai-images'
 import { expect, it, vi } from 'vitest'
 import { budgetRecording, edit, shots } from '../../../evals/director/rain.ts'
 import { Playback, replay } from '../../../evals/run.ts'
-import { directorId, directorPersona } from '../../../packages/agent/presets/src/index.ts'
+import { presetId, persona as prompt } from '../../../packages/agent/presets/src/index.ts'
 import { host, route } from '../../../packages/agent/presets/tests/host.ts'
 
 it('第二镜手改只注入一次，预算拒绝保留计划，更新指南后从 Session 恢复', async () => {
-  const { ctx, open, create, start } = await host({ director: true, sessionBudget: { USD: 0, CNY: 0 } })
+  const { ctx, open, create, start } = await host({ filmServices: true, sessionBudget: { USD: 0, CNY: 0 } })
   const agent = await open('rain')
-  await ctx.agentPresets.select(agent, directorId)
   const { id } = ctx.canvas.create({ title: '雨夜送信' })
   ctx.canvas.bindSession(id, agent.session.id)
   const person = { author: 'person', clientId: 'board' } as const
@@ -47,40 +46,43 @@ it('第二镜手改只注入一次，预算拒绝保留计划，更新指南后�
   expect(facts).toHaveLength(2)
   expect(JSON.stringify(facts[1]!.content)).toContain(edit)
   expect(adapter.requests.map(r => r.messages.filter(m => m.id === facts[1]!.id).length)).toEqual([0, 1, 1, 1])
-  const persona = estimateContent([{ type: 'text', text: directorPersona }])
+  const { tools = [], model, provider } = adapter.requests[0]!
+  expect(new Set(tools.map(tool => tool.name)).size).toBe(tools.length)
+  const descriptions = estimateContent(tools.map(tool => ({ type: 'text', text: tool.description })))
+  const schemas = estimateToolsTokens({ config: { model, provider }, tools })
+  const persona = estimateContent([{ type: 'text', text: prompt }])
   expect(persona).toBeLessThanOrEqual(400)
   expect(estimateMessage(catalog[0]!)).toBeLessThanOrEqual(300)
   expect(run.facts[0]!).toBeLessThanOrEqual(300)
   expect(run.facts[1]!).toBeLessThanOrEqual(200)
   expect(estimateMessage(run.results[0]!)).toBeLessThanOrEqual(1200)
   for (const summary of run.results.slice(1)) expect(estimateMessage(summary)).toBeLessThanOrEqual(400)
-  console.log({ persona, catalog: estimateMessage(catalog[0]!), facts: run.facts, results: run.results.map(estimateMessage),
+  console.log({ descriptions, schemas, persona, catalog: estimateMessage(catalog[0]!), facts: run.facts, results: run.results.map(estimateMessage),
     first: run.firstTokens, total: run.inputTokens })
-  expect({ tools: run.tools, facts: facts.map(m => m.content.map(b => b.type === 'text' ? b.text.replaceAll(nodeId, '<shot2>').replaceAll(id, '<canvas>') : b.type)),
+  expect({ descriptions, schemas, tools: run.tools, facts: facts.map(m => m.content.map(b => b.type === 'text' ? b.text.replaceAll(nodeId, '<shot2>').replaceAll(id, '<canvas>') : b.type)),
     catalog: catalog[0]!.content, guide: run.results[0]!.content, refusal: run.results[2]!.content }).toMatchSnapshot()
   const messages = agent.session.deriveMessages()
   const name = 'director-board'
-  expect(JSON.stringify(run.results[0])).toContain('# director-board/v2')
+  expect(JSON.stringify(run.results[0])).toContain('# director-board/v3')
   const replacement = vi.spyOn(ctx.skills, 'get').mockResolvedValue({
     name, description: '新版', invocation: { modelInvocable: true, userInvocable: false },
-    source: 'bundled', provider: 'replacement', content: '# director-board/v3', metadata: { version: 'director-board/v3' },
+    source: 'bundled', provider: 'replacement', content: '# director-board/v4', metadata: { version: 'director-board/v4' },
   })
   ctx.canvas.apply(id, [{ op: 'update_node', nodeId, patch: { nodeType: 'image_generation', prompt: '正午' } }], person)
-  const data = await ctx.sessionData.create(SessionId('restored'), { agentPreset: directorId }, { seed: structuredClone(run.events) })
+  const data = await ctx.sessionData.create(SessionId('restored'), { agentPreset: presetId }, { seed: structuredClone(run.events) })
   const restored = await ctx.agents.createFromData(data, {
-    mode: 'restore', setup: async scoped => { await ctx.agentPresets.mount(scoped, directorId) },
+    mode: 'restore', setup: async scoped => { await ctx.agentPresets.mount(scoped, presetId) },
   })
   expect(restored.agent.session.deriveMessages()).toEqual(messages)
   expect(replacement).not.toHaveBeenCalled()
 })
 
-it('热启动绑定导演并发现四份指南', async () => {
-  const { ctx, open } = await host({ director: true })
+it('热启动绑定 Hua 助手并发现四份指南', async () => {
+  const { ctx, open } = await host({ filmServices: true })
   const samples = []
   for (let i = 0; i <= 50; i++) {
-    const agent = await open('binding-' + i)
     const before = performance.now()
-    await ctx.agentPresets.select(agent, directorId)
+    const agent = await open('binding-' + i)
     const catalog = await ctx.skills.list({ scope: agent })
     if (i) samples.push(performance.now() - before)
     expect(catalog.map(s => s.name)).toEqual(['director-board', 'director-brief', 'director-finish', 'director-look'])

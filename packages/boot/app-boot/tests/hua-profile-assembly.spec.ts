@@ -125,11 +125,11 @@ it('mounts document tools inside hua-general only', () => {
     expect(entry).not.toHaveProperty('config.id', 'hua-general')
   }
   const preset = entries.find(entry => entry.id === 'hua-preset-general')
+  expect(preset).not.toHaveProperty('config.directorPlugins')
   expect(preset).toHaveProperty('config.plugins', expect.arrayContaining([
     expect.objectContaining({ name: '@hua/tool-documents' }),
-    expect.objectContaining({ name: '@hua/tool-playbooks' }),
-  ]))
-  expect(preset).toHaveProperty('config.directorPlugins', expect.arrayContaining([
+    expect.objectContaining({ name: '@hua/skills' }),
+    expect.objectContaining({ name: '@hua/preset-general/media-access' }),
     expect.objectContaining({ name: '@hua/tool-playbooks' }),
   ]))
 })
