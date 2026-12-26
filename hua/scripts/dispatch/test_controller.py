@@ -199,6 +199,17 @@ class Dispatch(unittest.TestCase):
         self.assertEqual((job["pool"], args[0]), ("claude", "claude"))
         self.assertEqual(args[3:7], ["--model", "claude-sonnet-5-6", "--effort", "high"])
 
+    def test_codex_reserve_stops_new_sessions_at_weekly_floor(self):
+        (self.root / "pools.conf").write_text("codex 1\n")
+        (self.root / "models.conf").write_text("reserve codex 0 35\n")
+        for used, launched in ((65, False), (64, True)):
+            self.issues.return_value = [dict(number=7, labels=[dict(name="ready")], body="")]
+            output = f"Current session: 0% used\nCurrent week: {used}% used"
+            with patch("controller.run", side_effect=lambda *args, **kw: output if args[-1].endswith("codex_quota.py") else ""):
+                (self.root / "health.json").unlink(missing_ok=True)
+                cycle()
+            self.assertEqual(self.start.called, launched)
+
     def test_quota_switch_from_aiproxy_to_codex_keeps_session(self):
         self.issues.return_value = [dict(number=42, labels=[], body="")]
         job = new_task(dict(number=42, labels=set(), body=""), "E1", "aiproxy", "E2-test")

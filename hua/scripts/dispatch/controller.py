@@ -396,11 +396,12 @@ def cycle(only=None):
             if (pool == exclude or preference not in (pool, "any", None) or config[pool] <= 0
                     or paused(pool) or h.get("until", 0) > now or h.get("disabled")):
                 continue
-            if pool in METERED:
-                query = ("agy", "usage") if pool == "agy" else ("claude", "-p", "/usage")
+            if pool in METERED or pool in reserve:
+                query = {"agy": ("agy", "usage"), "claude": ("claude", "-p", "/usage"),
+                         "codex": ("python3", "-B", str(HERE / "codex_quota.py"))}[pool]
                 try:
                     left = remaining_quota(pool, run(*query, timeout=60),
-                                           {pool_model(pool, effort)[0] for effort in EFFORTS})
+                                           {pool_model(pool, effort)[0] for effort in EFFORTS} if pool == "agy" else ())
                 except (OSError, subprocess.SubprocessError):
                     left = None
                 if left is None:

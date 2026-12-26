@@ -4,6 +4,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
+from codex_quota import report
 from common import model_config
 from policy import (decision, limits, new_task, next_stage, priority,
                     ready, remaining_quota, retry, timeout_reason)
@@ -97,6 +98,13 @@ class Policy(unittest.TestCase):
         quota = "Current session: 8% used · resets\nCurrent week (all models): 81% used\n  98%  Start fresh"
         self.assertEqual(remaining_quota("claude", quota), (92, 19))
         self.assertIsNone(remaining_quota("claude", "Not logged in"))
+        weekly = dict(usedPercent=64, windowDurationMins=10080)
+        text = report(dict(rateLimits=dict(primary=weekly, secondary=None)))
+        self.assertEqual(remaining_quota("codex", text), (100, 36))
+        text = report(dict(rateLimits=dict(primary=dict(usedPercent=30, windowDurationMins=300), secondary=weekly)))
+        self.assertEqual(remaining_quota("codex", text), (70, 36))
+        self.assertIsNone(remaining_quota("codex", report(dict(rateLimits=dict(primary=None, secondary=None)))))
+        self.assertEqual(model_config("reserve codex 0 35")[1], {"codex": (0, 35)})
         self.assertEqual(error_kind("failed to spawn code-mode host"), "host")
         self.assertEqual(usage({"usage": {"input_tokens": 7, "output_tokens": 2}}), 9)
         self.job.update(sid="abc", reason="429")

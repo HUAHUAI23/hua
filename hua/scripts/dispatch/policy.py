@@ -147,7 +147,7 @@ def remaining_quota(pool, output, models=()):
     windows = ([], [])
     groups = {"gemini" if model.startswith("gemini") else "claude" for model in models}
     for line in output.splitlines():
-        if pool == "claude":
+        if pool in ("claude", "codex"):
             match = re.match(r"Current [^:]+:\s*(\d+(?:\.\d+)?)% used", line)
             value = 100 - float(match[1]) if match else None
         else:

@@ -48,6 +48,8 @@ def command(job):
         model, thinking = pool_model(pool, effort)
         return ["claude", "-p", prompt, "--model", model, "--effort", thinking,
                 "--dangerously-skip-permissions", "--output-format", "stream-json", "--verbose",
+                # 只带改代码用得到的工具，不加载技能清单与外部 MCP，开场上下文约减半。
+                "--strict-mcp-config", "--disable-slash-commands", "--tools", "Bash,Read,Edit,Write,TaskStop",
                 *(["--resume", sid] if sid else [])]
     cli = ["codex"] if pool == "codex" else ["cxp", "aiproxy"]
     return [*cli, "exec", *(["resume"] if sid else []), "--json", "--yolo",

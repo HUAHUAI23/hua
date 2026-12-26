@@ -14,6 +14,8 @@ TASKS = LOGS / "tasks"
 POOLS = ("codex", "aiproxy", "agy", "claude")
 # 可在派发前查询剩余额度、并按任务强度选择模型的池。
 METERED = ("agy", "claude")
+# 可设停派线的池；codex 只在设了停派线时查询额度，且不在 models.conf 里配模型。
+QUOTA = (*METERED, "codex")
 EFFORTS = ("low", "medium", "high", "xhigh")
 MODELS = STATE / "models.conf"
 DEFAULT_MODELS = {
@@ -40,7 +42,7 @@ def model_config(text=None):
         parts = line.partition("#")[0].split()
         if not parts:
             continue
-        if parts[0] == "reserve" and len(parts) == 4 and parts[1] in METERED and all(p.isdigit() for p in parts[2:]):
+        if parts[0] == "reserve" and len(parts) == 4 and parts[1] in QUOTA and all(p.isdigit() for p in parts[2:]):
             reserve[parts[1]] = (int(parts[2]), int(parts[3]))
         elif (parts[0] in METERED and len(parts) == (4 if parts[0] == "claude" else 3)
               and parts[1] in EFFORTS):
