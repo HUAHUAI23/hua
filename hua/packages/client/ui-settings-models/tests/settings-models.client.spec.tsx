@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import type { ComponentType } from 'react'
+import { registerBilling } from '../src/client/model-billing.tsx'
 import { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import { ModelKeySchema } from '@hua/contracts'
@@ -676,6 +678,50 @@ describe('ModelsSettingsSection', () => {
 })
 
 describe('plugin apply', () => {
+  it('blocks a bound chat until its own source arrives and then shows cloud billing', async () => {
+    const ctx = new Context()
+    const first = Promise.withResolvers<undefined>()
+    const set = vi.fn()
+    let block: { reason: string } | undefined
+    ctx.provide('conversation', { blocks: {
+      storeFor: () => ({ getSnapshot: () => block }),
+      set: (_id: string, next: typeof block) => { block = next; set(next) },
+    } } as never)
+    ctx.provide('locale', { bind: () => translateEn } as never)
+    ctx.provide('huaCloudStatus', {
+      get: () => ({ summary: 'Pro · 123', blocked: undefined, revision: 1 }), subscribe: () => vi.fn(),
+    })
+    ctx.provide('remote', { $stream: () => ({
+      async *[Symbol.asyncIterator]() {
+        yield { value: { kind: 'image', source: 'byok' }, accept: vi.fn() }
+        await first.promise
+        yield { value: { kind: 'llm', source: 'cloud' }, accept: vi.fn() }
+      },
+      dispose: vi.fn(),
+    }) } as never)
+    let dock: React.ReactNode
+    ctx.provide('slots', {
+      inject: (_name: string, fn: () => () => void) => fn(),
+      register: (entry: { id: string; inject: (id: string) => object }, Dock: ComponentType) => {
+        if (entry.id === 'hua-chat-billing') dock = <Dock {...entry.inject('bound')} />
+        return vi.fn()
+      },
+    } as never)
+    try {
+      registerBilling(ctx)
+      await waitFor(() => { expect(dock).toBeTruthy() })
+      render(dock)
+      expect(await screen.findByText(en.sourceLoading)).toBeTruthy()
+      expect(set).toHaveBeenLastCalledWith({ reason: en.sourceLoading })
+      await act(async () => { first.resolve(undefined) })
+      expect(await screen.findByText(en.tokenBilling)).toBeTruthy()
+      expect(screen.getByText(/Pro · 123/u)).toBeTruthy()
+      expect(set).toHaveBeenLastCalledWith(undefined)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('mounts connections, generation, usage, and prompt-packs remotes and registers all settings sections', async () => {
     const ctx = new Context()
     const mount = vi.fn(async () => vi.fn(async () => {}))

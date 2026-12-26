@@ -369,7 +369,7 @@ const noSubscription = () => () => {}
 
 function Workspace({ actions, billing, t, SessionProvider, renderSlot, canvas, home, initial, focus }: Props & { focus: CanvasFocus | undefined; initial: CanvasView | undefined; canvas: CanvasMeta; home: () => void }) {
   const status = useSyncExternalStore(billing?.subscribe ?? noSubscription, billing?.get ?? noBilling)
-  const blocked = status?.failed || (status?.sources.llm === 'cloud' && Boolean(status.cloud.blocked))
+  const blocked = status && (status.failed || !status.sources.llm || (status.sources.llm === 'cloud' && Boolean(status.cloud.blocked)))
   const [activeSession, setActiveSession] = useState<SessionReference | null>(null)
   const [commandOpen, setCommandOpen] = useState(false)
   const [draft, setDraft] = useState('')
@@ -615,7 +615,7 @@ function Workspace({ actions, billing, t, SessionProvider, renderSlot, canvas, h
       const binding = await reference.ready
       if (!isMounted()) return
       const latest = billing?.get()
-      if (latest?.failed || latest?.sources.llm !== status?.sources.llm
+      if ((latest && (latest.failed || !latest.sources.llm)) || latest?.sources.llm !== status?.sources.llm
         || (latest?.sources.llm === 'cloud' && (latest.cloud.blocked || latest.cloud.revision !== status?.cloud.revision))) {
         reference.release()
         retainRef.current = null

@@ -3,15 +3,15 @@ import { useLayoutEffect, useSyncExternalStore, type ComponentType } from 'react
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-model-selection/client'
-import type { CloudStatus } from '@hua/ui-account/client'
-import type { CapabilitySourceMap } from './connection-health-domain.ts'
+import type {} from '@hua/ui-account/client'
+import type { CapabilitySource } from './connection-health-domain.ts'
 import type { ModelsSettingsLocaleKey } from './locales.ts'
 import styles from './settings-models.module.css'
 
 type Translate = (key: ModelsSettingsLocaleKey) => string
 interface BillingView {
-  readonly sources: Partial<CapabilitySourceMap>
-  readonly cloud: CloudStatus
+  readonly sources: Readonly<Partial<Record<'llm' | 'image' | 'video' | 'audio', CapabilitySource>>>
+  readonly cloud: { readonly summary: string; readonly blocked: string | undefined; readonly revision: number }
   readonly failed: boolean
 }
 
@@ -46,16 +46,20 @@ function SourceMenu({ billing, t, dismiss }: ChatProps & { dismiss: () => void }
 
 function ChatBilling({ billing, t, block }: ChatProps & { block?: (reason: string) => () => void }) {
   const { cloud, sources: { llm }, failed } = useSyncExternalStore(billing.subscribe, billing.get)
-  const reason = failed ? t('loadError') : llm === 'cloud' ? cloud.blocked : undefined
+  const pending = !llm && !failed
+  const reason = failed ? t('loadError') : pending ? t('sourceLoading') : llm === 'cloud' ? cloud.blocked : undefined
   useLayoutEffect(() => reason ? block?.(reason) : undefined, [block, reason])
-  if (llm !== 'cloud' && !failed) {
-    return block || !llm ? null : <div className={styles.chatBilling}>
+  if (pending || failed) {
+    return <div className={styles.chatBilling} role="status">{reason}</div>
+  }
+  if (llm === 'byok') {
+    return block ? null : <div className={styles.chatBilling}>
       <span>{t('sourceByok')}</span>
       <button type="button" onClick={billing.openModels}>{t('changeSource')}</button>
     </div>
   }
   return <div className={styles.chatBilling} data-dock={Boolean(block)}>
-    <span>{failed ? reason : [t('sourceCloud'), cloud.summary].join(' · ')}</span>
+    <span>{[t('sourceCloud'), cloud.summary].join(' · ')}</span>
     {!reason && <span>{t('tokenBilling')}</span>}
     {cloud.blocked && <button type="button" onClick={billing.openAccount}>{t('accountSettings')}</button>}
     <button type="button" onClick={billing.openModels}>{t('changeSource')}</button>
