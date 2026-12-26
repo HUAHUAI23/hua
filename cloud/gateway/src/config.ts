@@ -28,6 +28,9 @@ const gatewaySchema = z.strictObject({
   concurrency: count.default(200),
   /** Calls sent at once to one provider channel. */
   channel_concurrency: count.default(50),
+  delivery: z.strictObject({
+    concurrency: count.default(2), max_bytes: count.default(134_217_728),
+  }).prefault({}),
   queue: z.strictObject({ max_waiters: count, max_wait_ms: count }).prefault({ max_waiters: 200, max_wait_ms: 10_000 }),
   rate_limits: z.strictObject({ account: rule(60), device: rule(60), ip: rule(600) }).prefault({}),
   /** Oldest accepted idempotency key. A year at most, so that call records outlive every accepted key. */
@@ -73,6 +76,7 @@ export function loadGatewayConfig(env: Record<string, string | undefined> = proc
   const limit = ({ limit, window_ms }: { limit: number; window_ms: number }) => ({ limit, windowMs: window_ms })
   return {
     api,
+    delivery: { concurrency: rest.delivery.concurrency, maxBytes: rest.delivery.max_bytes },
     channelKeys: toSecretKeys(keys.data),
     models: new Map(Object.entries(llm).map(([name, { provider, context_tokens, overhead_tokens, tiers, images }]): [string, GatewayModel] => [name, {
       provider, contextTokens: context_tokens, overheadTokens: overhead_tokens, tiers: new Map(Object.entries(tiers)),
