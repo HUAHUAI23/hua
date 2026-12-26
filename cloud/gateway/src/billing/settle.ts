@@ -138,6 +138,7 @@ export class GatewaySettlements {
       const eligible = decision.action === 'expire'
         ? sql`c.account_id = ${decision.accountId} AND h.expires_at <= clock_timestamp()`
         : sql`h.id = ${decision.holdId} AND h.expires_at > clock_timestamp()`
+      const reviewed = decision.action === 'expire' ? sql`h.review_reason = 'unverified'` : sql`true`
       const unknown = ref.kind === 'llm'
         ? sql`c.status IN ('submitting', 'streaming', 'reconciling')`
         : sql`(c.status = 'reconciling' OR (c.status = 'submitting' AND c.provider_task_id IS NULL))`
@@ -146,7 +147,7 @@ export class GatewaySettlements {
         FROM billing.billing_holds h
         WHERE c.id = ${ref.id} AND ${eligible} AND ${unknown}
           AND (c.lease_until IS NULL OR c.lease_until <= clock_timestamp())
-          AND (NOT (${pendingProviderCheck(ref.kind)})
+          AND ((${reviewed} AND NOT (${pendingProviderCheck(ref.kind)}))
             OR h.created_at + ${MAX_HOLD_MS} * interval '1 millisecond' <= clock_timestamp())
           AND h.id = c.hold_id AND h.account_id = c.account_id AND h.call_kind = ${ref.kind} AND h.call_id = c.id
           AND h.status = 'held'

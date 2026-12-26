@@ -6,7 +6,7 @@ import { table } from '../db/leases.ts'
 import type { RecordStatus } from './reserve.ts'
 import type { GatewaySettlements } from './settle.ts'
 
-type Row = { status: RecordStatus; unsent: boolean; active: boolean; cancelled: boolean; pending: boolean }
+type Row = { status: RecordStatus; unsent: boolean; active: boolean; leased: boolean; cancelled: boolean; pending: boolean }
 
 /** A due poll remains recoverable while it waits for a worker to claim it. */
 export function pendingProviderCheck(kind: CallRef['kind']) {
@@ -26,6 +26,7 @@ export function createCallCheck(db: CloudDatabase, settlements?: Pick<GatewaySet
     const [row] = await db.execute<Row>(sql`
       SELECT status, status = 'held' AND lease_version = 0 AS unsent, ${cancelled} AS cancelled,
         ${pendingProviderCheck(ref.kind)} AS pending,
+        coalesce(lease_until > clock_timestamp(), false) AS leased,
         coalesce(lease_until > clock_timestamp() OR next_check_at > clock_timestamp(), false) AS active
       FROM ${table(ref.kind)} c WHERE id = ${ref.id} AND account_id = ${accountId}`)
     return row
@@ -39,7 +40,8 @@ export function createCallCheck(db: CloudDatabase, settlements?: Pick<GatewaySet
       // A sender claimed the call first.
       row = await read(accountId, ref)
     }
-    if (!row || row.unsent) return 'unverified'
+    if (!row) return 'unverified'
+    if (row.unsent) return 'unsent'
     if (settlements && (row.status === 'reconciling' || row.status === 'submitting' || row.status === 'streaming')
       && await settlements.resolveUnverified(ref, { action: 'expire', accountId })) return 'closed'
     switch (row.status) {
@@ -48,11 +50,11 @@ export function createCallCheck(db: CloudDatabase, settlements?: Pick<GatewaySet
       case 'failed':
       case 'cancelled': return 'closed'
       case 'held':
-      case 'submitting':
-      case 'streaming':
       case 'running':
       case 'transferring': return row.active ? 'running' : 'unverified'
-      case 'reconciling': return row.pending ? 'running' : 'unverified'
+      case 'submitting':
+      case 'streaming':
+      case 'reconciling': return row.leased || row.pending ? 'running' : 'review'
       default: return row.status satisfies never
     }
   }

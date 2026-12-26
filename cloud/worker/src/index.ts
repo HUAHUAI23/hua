@@ -85,6 +85,7 @@ const holds = new HoldPatrol(database.db, {
   check: createCallCheck(database.db, new GatewaySettlements({ db: database.db, api: ledger })),
   ledger,
   renewMs: HOLD_RENEW_MS,
+  reviewMs: config.holdReviewMs,
   alertAfterMs: HOLD_ALERT_AFTER_MS,
   alert: alerts.hold,
 })

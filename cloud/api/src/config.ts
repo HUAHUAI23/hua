@@ -63,7 +63,10 @@ const workerSchema = configSchema
     HUA_CLOUD_ALERT_WEBHOOK_URL: true,
     HUA_CLOUD_ALERT_WEBHOOK_BEARER_TOKEN: true,
   })
-  .extend({ HUA_CLOUD_PAYMENT_KEYS: secretKeys })
+  .extend({
+    HUA_CLOUD_PAYMENT_KEYS: secretKeys,
+    HUA_CLOUD_HOLD_REVIEW_MS: z.coerce.number().int().positive().max(86_400_000).default(86_400_000),
+  })
 
 /** The URL when it is HTTPS, or HTTP on loopback. */
 function publicOrigin(value: string | undefined): URL | undefined {
@@ -152,6 +155,7 @@ export function loadWorkerConfig(env: Record<string, string | undefined> = proce
     databaseUrl: data.HUA_CLOUD_DATABASE_URL,
     publicBaseUrl: publicUrl.origin,
     paymentKeys: toSecretKeys(data.HUA_CLOUD_PAYMENT_KEYS),
+    holdReviewMs: data.HUA_CLOUD_HOLD_REVIEW_MS,
     alerts,
   }
 }
