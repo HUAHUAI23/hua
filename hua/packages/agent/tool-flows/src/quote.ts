@@ -91,17 +91,22 @@ export async function quote(ctx: Context, args: { nodeId?: string; groupId?: str
     exec.signal.throwIfAborted()
     const first = items[0]
     if (!first) throw new FlowError('HUA_FLOW_TARGET_INVALID')
-    const { source, estimate: { currency } } = first
+    const { source, estimate: { direct, currency } } = first
+    const mixed = items.some(item => item.estimate.currency !== currency)
     let total = new Big(0)
     for (const item of items) {
-      if (item.source !== source || item.estimate.currency !== currency) {
+      if (item.source !== source || (mixed && !direct)) {
         throw new InputError('HUA_FLOW_ESTIMATE_MIXED', '一次审批只支持一种币种和额度来源，请按币种和来源分组运行。')
       }
       total = total.plus(item.estimate.amount)
     }
     const cloud = cloudTerms(items.map(item => item.estimate))
     const estimate: CostEstimate = items.length === 1 ? first.estimate
-      : { ...(first.estimate.direct && { direct: true }), amount: total.toNumber(), currency, metrics: { nodes: items.length }, ...(cloud && { cloud }) }
+      : {
+        ...(direct && { direct: true }),
+        amount: mixed ? 0 : total.toNumber(), currency: mixed ? 'UNPRICED' : currency,
+        metrics: { nodes: items.length }, ...(cloud && { cloud }),
+      }
     return { ...scope, seq: snapshot.seq, target, id, source, items, estimate }
   } catch (error) {
     if (error instanceof CloudQuoteError || error instanceof InputMediaError) throw new InputError(error.code, error.message)
