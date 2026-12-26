@@ -30,7 +30,8 @@ COPY cloud/worker/src cloud/worker/src
 # 每个入口打成一个文件，运行镜像不需要 node_modules。
 RUN bun build --target=bun --root . --outdir /out \
       cloud/api/src/index.ts cloud/api/src/db/migrate.ts cloud/api/src/scripts/entitlement-keys.ts \
-      cloud/gateway/src/index.ts cloud/gateway/src/db/migrate.ts cloud/worker/src/index.ts
+      cloud/gateway/src/index.ts cloud/gateway/src/db/migrate.ts cloud/worker/src/index.ts \
+      cloud/worker/src/check-config.ts
 
 FROM ${BUN_IMAGE} AS runtime
 ENV NODE_ENV=production
@@ -64,6 +65,7 @@ FROM runtime AS migrate
 COPY --from=build /out/cloud/api/src/db/migrate.js cloud/api/src/db/migrate.js
 COPY --from=build /out/cloud/api/src/scripts/entitlement-keys.js cloud/api/src/scripts/entitlement-keys.js
 COPY --from=build /out/cloud/gateway/src/db/migrate.js cloud/gateway/src/db/migrate.js
+COPY --from=build /out/cloud/worker/src/check-config.js cloud/worker/src/check-config.js
 COPY cloud/api/drizzle cloud/api/drizzle
 COPY cloud/gateway/drizzle cloud/gateway/drizzle
 CMD ["sh", "-c", "bun cloud/api/src/db/migrate.js && bun cloud/gateway/src/db/migrate.js"]

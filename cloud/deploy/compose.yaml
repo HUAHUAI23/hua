@@ -76,6 +76,15 @@ services:
     depends_on:
       postgres: { condition: service_healthy }
 
+  # 按服务实际使用的变量检查配置，不连接任何依赖。
+  check-config:
+    <<: *service
+    image: hua-cloud-migrate
+    build: { context: ../.., dockerfile: cloud/deploy/Dockerfile, target: migrate }
+    command: [bun, cloud/worker/src/check-config.js]
+    network_mode: none
+    profiles: [check]
+
   seed:
     <<: *local
     command: [bun, seed.js]
