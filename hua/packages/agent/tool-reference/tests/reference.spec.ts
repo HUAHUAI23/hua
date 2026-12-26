@@ -20,6 +20,7 @@ import * as kit from '@hua/agent-kit'
 import * as canvas from '@hua/canvas-yjs'
 import type {} from '@hua/connections'
 import { openTestDatabase } from '@hua/db'
+import { formatStoryboardDocument } from '@hua/chains'
 import { ShotIdSchema } from '@hua/contracts'
 import * as documents from '@hua/documents'
 import { newNodeId, uuidv7, type MediaObjectId } from '@hua/ids'
@@ -373,12 +374,42 @@ it('工具分析期间拒绝面板换区间和较早发起的采样写回，两�
   expect((await panel.sample(sessionId, input.referenceId, 1000, 6000)).sampleId).not.toBe(input.sampleId)
 })
 
-it('照这个节奏做一条新的：未绑定画布时从对话附件拆解、改稿、插入、独立运行与重编', async () => {
-  const { ctx, agent, invoke, jobs, vision, mediaId, readCanvas, approval } = await setup('', true)
+async function setupChat() {
+  const fixture = await setup('', true)
+  const { agent, mediaId, readCanvas } = fixture
   readCanvas.mockRestore()
   agent.session.append('user/message', createUserMessage({ source: { kind: 'user' },
     content: [{ type: 'text', text: `Video 原片.mp4 (media ${mediaId}); video/mp4; 6000 ms.` },
       { type: 'text', text: '照这个节奏做一条新的' }] }), { surfaceOp: 'append' })
+  return fixture
+}
+
+it('照这个节奏做一条新的：只用会话拆解附件，按镜头时间写新分镜并放入画布', async () => {
+  const { ctx, invoke, jobs, mediaId } = await setupChat()
+  const result = await invoke('analyze', { attachment: mediaId, focus: ['structure'] })
+  const { referenceId } = z.object({ referenceId: z.string() }).parse(result.meta)
+  await jobs[0]!.done
+  const page = await invoke('read', { referenceId })
+  const timing = z.object({ startMs: z.number(), endMs: z.number() })
+  const { shots: rhythm } = z.object({ shots: z.array(timing).length(3) }).parse(page.meta)
+  const shots = rhythm.map((time, i) => ({
+    ...time, shotId: ShotIdSchema.parse('sh_' + String(i).padStart(4, '0')),
+    framing: '近景', camera: '推近', transition: '切', action: '登船', limitations: [], frameMs: [],
+    refs: i === 1 ? ['@char_lin'] : [], imagePrompt: i === 1 ? '@char_lin 侧脸' : '港口',
+    videoPrompt: i === 1 ? '雨夜推近' : '渡船离港',
+  }))
+  const canvasId = ctx.canvas.canvasForSession(sessionId)!
+  const content = formatStoryboardDocument(shots.map(shot => ({
+    shotId: shot.shotId, durationSeconds: (shot.endMs - shot.startMs) / 1000,
+    body: shot.videoPrompt, firstFrame: shot.imagePrompt,
+  })))
+  const doc = ctx.documents.create({ kind: 'canvas', id: canvasId },
+    { kind: 'storyboard', title: '雨夜渡船', content, author: 'agent' })
+  await verifyHandoff(ctx, canvasId, { documentId: doc.id, version: ctx.documents.read(doc.id).version, source: 'document', shots })
+})
+
+it('未绑定画布时从对话附件拆解、改稿、插入、独立运行与重编', async () => {
+  const { ctx, invoke, jobs, vision, mediaId, approval } = await setupChat()
   expect(ctx.canvas.canvasForSession(sessionId)).toBeUndefined()
   const submitted = await invoke('analyze', { attachment: mediaId, focus: ['structure'] })
   expect(submitted.isError, JSON.stringify(submitted)).toBe(false)
