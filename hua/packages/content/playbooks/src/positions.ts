@@ -68,7 +68,9 @@ export function validateMethod(method: MethodDefinition): void {
           if (ref.stageId === undefined) {
             if (ref.count !== episodic?.continuity) invalid()
           } else if (legacy || !inRange(ref.count, 1, 5)
-            || !method.stages.some(stage => stage.id === ref.stageId && stage.episodic?.follows === id)) invalid()
+            || (ref.stageId === id
+              ? ref.count !== episodic?.continuity
+              : !method.stages.some(stage => stage.id === ref.stageId && stage.episodic?.follows === id))) invalid()
         }
       }
       steps.set(step.id, { stageId: id, scope: step.scope })

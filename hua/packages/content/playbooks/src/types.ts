@@ -56,7 +56,7 @@ export type ContextRef =
   | ({ readonly kind: 'step' } & StepRef)
   /** 可额外读取后续已采纳的细纲。 */
   | { readonly kind: 'follows_delivery'; readonly stageId: StageId; readonly after?: number }
-  /** 指定跟随本阶段的阶段时，回看其最近已采纳的前集成果。 */
+  /** 省略阶段时要求前集齐备。指定本阶段时按集号回看，指定跟随阶段时按已有成果份数回看。 */
   | { readonly kind: 'continuity'; readonly count: number; readonly stageId?: StageId }
 
 /** 方法内按键共享的写作指导。启用条件只用于按需加载。 */

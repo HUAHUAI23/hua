@@ -26,9 +26,13 @@ export function copyStage(stage: StageDefinition): StageDefinition {
   return withSteps({ ...stage, id }, stage.steps.map(step => ({
     ...step,
     id: ids.get(step.id) ?? step.id,
-    context: step.context.map(ref => ref.kind === 'step' && ref.stageId === stage.id
-      ? { ...ref, stageId: id, stepId: ids.get(ref.stepId) ?? ref.stepId }
-      : ref),
+    context: step.context.map(ref => {
+      if (ref.kind === 'continuity' && ref.stageId === stage.id) return { ...ref, stageId: id }
+      if (ref.kind === 'step' && ref.stageId === stage.id) {
+        return { ...ref, stageId: id, stepId: ids.get(ref.stepId) ?? ref.stepId }
+      }
+      return ref
+    }),
   })))
 }
 
@@ -61,8 +65,12 @@ export function inputOptions(method: MethodDefinition, stageIndex: number, stepI
     if (follows) refs.push({ kind: 'follows_delivery', stageId: follows })
     refs.push({ kind: 'continuity', count: continuity })
     for (const ref of current.context) {
-      if (ref.kind === 'continuity' && ref.stageId !== undefined
-        && method.stages.some(other => other.id === ref.stageId && other.episodic?.follows === stage.id)) refs.push(ref)
+      if (ref.kind === 'continuity' && ref.stageId !== undefined) {
+        const available = ref.stageId === stage.id
+          ? ref.count === continuity && continuity > 0
+          : method.stages.some(other => other.id === ref.stageId && other.episodic?.follows === stage.id)
+        if (available) refs.push(ref)
+      }
       if (ref.kind === 'follows_delivery' && ref.stageId === follows && ref.after) refs.push(ref)
     }
   }

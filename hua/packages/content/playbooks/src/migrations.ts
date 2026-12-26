@@ -173,6 +173,21 @@ export const PLAYBOOK_MIGRATIONS: readonly ModuleMigration[] = [{
       );
     `)
   },
+}, {
+  version: 7,
+  up(db) {
+    // 迁移 6 直接设为 active，不增加 rev。此后手动切换默认会递增 rev。
+    // 指纹取自 #890 前中英文内置方法的完整存储文本，见 tests/fixtures/legacy-methods.json。
+    db.exec(`
+      UPDATE script_methods SET library_state='available'
+      WHERE library_state='active' AND deleted_at IS NULL AND rev=1
+        AND created_at <= (SELECT applied_at FROM hua_migrations WHERE module='playbooks' AND version=6)
+        AND fingerprint IN (
+          '18439edf7471f3af103e5147854b45aa754c0d32068a1c2062dfddd358905df2',
+          '2b9137cfb07736bc577fa40ffce2204d59b2e08a6f61e2fa890bc26a31d1ee25'
+        )
+    `)
+  },
 }]
 
 /** 工作台 Host 插件名。 */

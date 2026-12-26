@@ -279,7 +279,8 @@ export class ScriptState {
         const nearby = this.slots.filter(item => {
           const number = item.position.episode
           if (item.definition !== final || number === null || !valid.has(item)) return false
-          return ref.kind === 'continuity' ? number < episode : number > episode && number <= episode + (ref.after ?? 0)
+          if (ref.kind === 'follows_delivery') return number > episode && number <= episode + (ref.after ?? 0)
+          return number < episode && (ref.stageId !== slot.position.stageId || number >= episode - ref.count)
         })
         for (const item of ref.kind === 'continuity' ? nearby.slice(-ref.count) : nearby) selected.add(item)
       }
