@@ -57,6 +57,9 @@ interface Playbooks {
   publish(scope: DocumentScope, definition: MethodDefinition): MethodSnapshot
   create(scope: DocumentScope, input: { title: string, methodId: MethodId,
     source: BasisRef, episodes: readonly EpisodeSpec[] }): ScriptView
+  createFromText(scope: DocumentScope, input: CreateFromTextInput, author: 'person' | 'agent'): ScriptView
+  update(edit: Edit, change: ScriptChange): ScriptView
+  remove(edit: Edit): void
   list(scope: DocumentScope, page?: Page): PageOf<ScriptSummary>
   read(id: ScriptId, focus?: Position): ScriptView
   estimate(step: Step): Quote
@@ -95,7 +98,7 @@ interface Playbooks {
 1. Host 从 DOC 读取指定版本，将方法指令、实际读取的版本列表、目标（新建标题或文档 ID 与 `expectedVersion`）、语言及作用域映射到 CHN 的 `screenplay` 请求。创建时的原文版本留作起点，每次估价显示并锁定所选原文的当前版本。已有稿存在未确认编辑时先处理编辑。调用 `chains.estimate`，审批只覆盖该快照和费用上限。
 2. 同作品至多一个活动运行。核对 `expectedRevision` 后持久化请求 ID、输入摘要和目标，使用稳定的幂等键调用 `chains.run`。由 `get / outcome` 对账。流式文本只作预览，只有成功且可应用的完整候选进入待审。PLY 不复制提示词包，也不另起模型重试。
 3. 采纳时再次核对输入、目标和活动运行。通过 `chains.apply` 一次性应用候选，由 CHN 调 DOC 的 `create / save` 写入正文和实际读取的上游 `basisRefs`。PLY 根据回执记录版本和父检查点，释放活动运行。拒绝不写 DOC。手改或恢复历史稿经 DOC 的 `save / restoreVersion` 追加版本，再用 `amend` 采纳，旧版本和旧依据保留。
-4. 读取时比较采纳版本与 DOC 当前版本。对每个检查点按记录的输入位置和版本追至阶段边界，再逐层检查上游。DOC 的 `staleness` 只判断当前版的直接依据，历史稿用 `read(id, { version })` 的元数据。按文档与版本去重，发现循环或缺失即阻止交接。新草稿、上游变版或采纳替换均标出受影响路径。重做从最早失效处开始，禁止静默改写旧稿依据。
+4. 读取时比较采纳版本与 DOC 当前版本。对每个检查点按记录的输入位置和版本追至阶段边界，再逐层检查上游。DOC 的 `staleness` 只判断当前版的直接依据，历史稿用 `read(id, { version })` 的元数据。按文档与版本去重，发现循环或缺失即阻止交接。新草稿、上游变版或采纳替换均标出受影响路径。重做从最早失效处开始，禁止静默改写旧稿依据。删集后，引用该集的旧稿过期，变化项标记 `deletedEpisode: true` 且位置为 `null`。按新集目录重新估价、写作和采纳后即可交接。
 
 例如第 2 集剧本 v3 使用第 2 集大纲 v1 和第 1 集剧本 v2。作者把大纲改为 v2 后，第 2 集显示“大纲 v1 → v2”。若第 3 集承接了第 2 集，也显示过期；第 1 集仍能交接。重做第 2 集并采纳 v4 后，第 3 集仍需基于 v4 重做。
 
@@ -106,8 +109,8 @@ interface Playbooks {
 | 表 | 业务字段与约束 | 云空间备份 |
 |---|---|---|
 | `script_methods` | `scope_kind, scope_id, name, definition_json, fingerprint`，按作用域、更新时间和 ID 索引。内置方法在选用时固化快照 | 是 |
-| `scripts` | `scope_kind, scope_id, title, method_id, source_document_id, source_version, episodes_json, revision`。方法外键，集目录保存集号与标题。按作用域、更新时间和 ID 索引 | 是 |
-| `script_checkpoints` | `script_id, stage_id, step_id, episode_no, seq, parent_id?, document_id, version, inputs_json, author`。作品和同位置父记录外键。全剧集号落库为 0。位置四元组加正序号唯一，最大序号为当前采纳稿。按文档 ID、版本索引 | 是 |
+| `scripts` | `scope_kind, scope_id, title, method_id, source_document_id, source_version, episodes_json, revision, archived, excerpt, episode_keys?, create_request?, create_hash?`。方法外键，集目录保存集号与标题。按作用域、更新时间和 ID 索引 | 是 |
+| `script_checkpoints` | `script_id, stage_id, step_id, episode_no, seq, parent_id?, document_id, version, inputs_json, author`。作品和同位置父记录外键。分集使用不复用的永久集键，全剧落库为 0。位置四元组加正序号唯一，最大序号为当前采纳稿。按文档 ID、版本索引 | 是 |
 | `script_runs` | `script_id, request_id, request_hash, position_json, inputs_json, target_json, state, chain_run_id?, checkpoint_id?, error_code?`。作品外键，作品与请求 ID 唯一，链运行 ID 非空时唯一。按作品建活动状态部分唯一索引 | 否 |
 
 检查点的 `inputs_json` 保存直接依据、来源位置及采纳序号，原文只记版本引用。备份表均加 `deleted_at`（可空毫秒）、`rev`（整数）、`origin_device_id`（文本），用 `huaDb.transaction` 内的 `writeSyncable` 同步写 `cloud_outbox`。业务修订与备份修订独立。活动运行的变化仅写本机表，作品修订随采纳事务递增。检查点、作品修订与运行回执同事务提交。备份恢复从方法、作品、检查点和 DOC 版本重建进度，不依赖本机运行 ID。
@@ -160,7 +163,7 @@ B6 工具和面板调用同一服务。工具估价调用 `estimate`，经 `tool
 - 空列表引导选择内置方法、原文与集数。缺原文时进入 DOC 创建。方法编辑器可复制、增删或拖动阶段，设置步骤输入、交付位置、批次与承接范围，保存前定位无效引用。新快照用于新作品。
 - 左侧按阶段和集切换，标出等待、待审、过期与完成。中间通过 DOC 编辑入口保存和比较版本，未保存切换前提示保存或放弃。右侧逐项展示待发送材料、费用、审批和依据跳转。窄窗口把阶段与依据收进可键盘开关的抽屉，保留正文和主操作。
 - 加载时保留标题与骨架，禁止对旧位置提交。运行中显示批次、当前步骤和取消入口。待审时可比较后采纳或拒绝。冲突时并排显示本地编辑与最新版本，错误栏提供重新读取或定位上游入口。交给导演只传已采纳版本，过期时禁用并显示原因。
-- 每集的资产和分镜视频是两个画布阶段，各对应一个托管分区。从作品进入阶段时找到或创建分区并固定聚焦，可在两个阶段之间切换，或返回工作台的原位置。重复进入使用同一分区。Agent 与计划凭 `playbook_handoff` 返回的作品 ID 和集号写入对应分区。
+- 每集的资产和分镜视频是两个画布阶段，各对应一个托管分区。从作品进入阶段时找到或创建分区并固定聚焦，可在两个阶段之间切换，或返回工作台的原位置。重复进入使用同一分区。工作台按显示集号从 `ScriptView.episodeKeys` 取永久集键。Agent 与计划原样使用 `playbook_handoff` 返回的 `episodeId`（作品 ID 和永久集键），删集造成的显示集号变化不改变分区归属。
 
 ## 8. 失败与恢复
 

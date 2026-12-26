@@ -59,7 +59,7 @@
 
 工具将全部节点转换成同一个 `ctx.canvas.apply(canvasId, ops, origin)` 调用。任一节点无效时不产生部分画布修改。成功结果正文包含新节点的稳定 ID、节点类型与一行摘要。
 
-节点属于剧本某一集时传 `section: { kind, scriptId, episode }`。工具在同一次 `apply` 中找到或创建该集分区并放入全部新节点，结果和 `presentationMeta` 返回 `sectionNodeId`。`kind` 为 `episode_assets` 或 `episode_shots`，`scriptId` 取自 `playbook_handoff`。画布只校验格式，不核对作品是否存在。
+节点属于剧本某一集时传 `section: { kind, scriptId, episode }`。工具在同一次 `apply` 中找到或创建该集分区并放入全部新节点，结果和 `presentationMeta` 返回 `sectionNodeId`。`kind` 为 `episode_assets` 或 `episode_shots`，`scriptId` 和 `episode` 原样取自 `playbook_handoff` 返回的 `episodeId`。画布只校验格式，不核对作品是否存在。
 
 `presentationMeta` 使用 `hua.canvas.nodes-added.v1`，保存 `canvasId`、新增的 Node ID、类型、标题和服务返回的变化 seq，供 UI 卡片展示数量并定位画布。节点完整数据只在模型之后调用 `canvas_read` 时返回。
 

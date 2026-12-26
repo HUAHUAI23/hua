@@ -1,6 +1,7 @@
 /** 工作台快照与稿件历史可备份，运行回执只保存在本机。 */
 import type { Context } from '@deepseek-ai/cordis'
 import type { ModuleMigration } from '@hua/db'
+import { excerpt } from './script.ts'
 import { mountPlaybooksHost } from './host.ts'
 
 const uuid = 'xxxxxxxx-xxxx-7xxx-[89ab]xxx-xxxxxxxxxxxx'.replaceAll('x', '[0-9a-f]')
@@ -130,6 +131,29 @@ export const PLAYBOOK_MIGRATIONS: readonly ModuleMigration[] = [{
     }
     if (!columns.has('auto_origin_json')) {
       db.exec('ALTER TABLE script_runs ADD COLUMN auto_origin_json TEXT CHECK (auto_origin_json IS NULL OR json_valid(auto_origin_json))')
+    }
+  },
+}, {
+  version: 5,
+  up(db) {
+    const columns = new Set(db.all('PRAGMA table_info(scripts)').map(column => column.name))
+    if (!columns.has('archived')) db.exec('ALTER TABLE scripts ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1))')
+    if (!columns.has('episode_keys')) db.exec('ALTER TABLE scripts ADD COLUMN episode_keys TEXT')
+    if (!columns.has('create_request')) db.exec('ALTER TABLE scripts ADD COLUMN create_request TEXT')
+    if (!columns.has('create_hash')) db.exec('ALTER TABLE scripts ADD COLUMN create_hash TEXT')
+    db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS scripts_create_request ON scripts(scope_kind, scope_id, create_request)
+      WHERE create_request IS NOT NULL`)
+    if (columns.has('excerpt')) return
+    db.exec("ALTER TABLE scripts ADD COLUMN excerpt TEXT NOT NULL DEFAULT ''")
+    if (!db.get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='document_versions'")) return
+    // 逐件读取，避免升级时同时把整个资料库的原文载入内存。
+    for (const { id } of db.all('SELECT id FROM scripts WHERE deleted_at IS NULL')) {
+      if (typeof id !== 'string') continue
+      const row = db.get(`SELECT v.content FROM scripts s
+        JOIN documents d ON d.id=s.source_document_id AND d.scope_kind=s.scope_kind AND d.scope_id=s.scope_id
+        JOIN document_versions v ON v.document_id=d.id AND v.version=s.source_version
+        WHERE s.id=? AND d.deleted_at IS NULL AND v.deleted_at IS NULL`, [id])
+      if (typeof row?.content === 'string') db.run('UPDATE scripts SET excerpt=? WHERE id=?', [excerpt(row.content), id])
     }
   },
 }]

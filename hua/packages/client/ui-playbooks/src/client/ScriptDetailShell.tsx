@@ -6,6 +6,7 @@ import type { DocumentScope } from '@hua/documents/types'
 import { PlaybookScriptSync } from '@hua/playbooks/sync'
 import type { MethodId, Position, ScriptId, ScriptView } from '@hua/playbooks/types'
 import type { CanvasId } from '@hua/ids'
+import { EpisodeActions } from './WorkActions.tsx'
 import { WritingReview } from './WritingReview.tsx'
 import { ComposeEditor } from './ComposeEditor.tsx'
 import { isSamePlaybookScope, mapPlaybookErrorKey } from './domain.ts'
@@ -171,8 +172,16 @@ export function ScriptDetailShell({
     void sync.refresh().catch(setSyncError)
   }, [sync])
 
+  const handleEpisodesUpdated = useCallback((next: ScriptView, removed?: number) => {
+    const active = view?.focus.episode
+    setEpisode(current => Math.min(current, next.episodes.length))
+    if (view && active && removed && removed <= active && active > 1) setFocus({ ...view.focus, episode: active - 1 })
+    else handleReload()
+  }, [view, handleReload])
+
   useEffect(() => actions.onDocumentUpdate?.(handleReload), [actions, handleReload])
 
+  const episodeKey = view?.focus.episode ? view.episodeKeys[view.focus.episode - 1] : undefined
   const saved = view?.checkpoints.at(-1)
   const hasError = focusPending && syncError !== undefined
   const draft = useManuscript(actions, view)
@@ -229,11 +238,15 @@ export function ScriptDetailShell({
                 ))}
               </select>
             </label>
-            {canvasId && view.focus.episode !== null && (
+            <EpisodeActions actions={actions} script={view} t={t} onUpdated={handleEpisodesUpdated} />
+            {canvasId && view.focus.episode !== null && episodeKey !== undefined && (
               <EpisodeStageButtons
                 open={actions.openEpisodeStage}
                 t={t}
-                target={{ canvasId, scope, scriptId, scriptTitle: view.title, position: { ...view.focus, episode: view.focus.episode } }}
+                target={{
+                  canvasId, scope, scriptId, scriptTitle: view.title, episodeKey,
+                  position: { ...view.focus, episode: view.focus.episode },
+                }}
               />
             )}
           </div>

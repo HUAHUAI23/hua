@@ -7,12 +7,12 @@ import type { PlaybookChanged, PlaybookCheckpointEvent, PlaybookRunEvent, Playbo
 import { PlaybookError } from './errors.ts'
 import { validateMethod } from './positions.ts'
 import { createRuns, type RunOptions } from './fake-runs.ts'
-import { basis, ScriptState, validateCreation } from './script.ts'
+import { basis, ScriptState, validateCreation, validateText } from './script.ts'
 import type { Checkpoint, MethodId, MethodSnapshot, MethodSummary, Page, PageOf, ScriptId, ScriptSummary } from './types.ts'
 
 /** Host 注入的授权、共享 DOC、CHN 服务和提交后通知。 */
 export interface FakePlaybooksOptions extends RunOptions {
-  readonly documents: Pick<Documents, 'list' | 'read'>
+  readonly documents: Pick<Documents, 'list' | 'read' | 'create'>
   readonly canAccess: (scope: DocumentScope) => boolean
   readonly onChanged?: (event: PlaybookChanged) => void
   readonly onRun?: (event: PlaybookRunEvent) => void
@@ -49,6 +49,7 @@ function pageOf<T extends MethodSummary | ScriptSummary>(rows: T[], page?: Page)
  */
 export function createFakePlaybooks(options: FakePlaybooksOptions): Playbooks {
   const methods = new Map<MethodId, MethodSnapshot>()
+  const requests = new Map<string, { id: ScriptId; payload: string }>()
   const scripts = new Map<ScriptId, ScriptState>()
 
   function notify<T>(listener: ((event: T) => void) | undefined, event: T): void {
@@ -109,11 +110,42 @@ export function createFakePlaybooks(options: FakePlaybooksOptions): Playbooks {
       authorize(scope)
       const snapshot = method(input.methodId)
       if (!sameScope(snapshot.scope, scope)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
-      validateCreation(scope, input, options.documents)
+      const description = validateCreation(scope, input, options.documents)
       const work = new ScriptState(snapshot, structuredClone(input), options.documents, brandString<ScriptId>(uuidv7()), 1, Date.now())
+      work.excerpt = description
       scripts.set(work.id, work)
       notify(options.onChanged, { scope, methodId: snapshot.id, scriptId: work.id, revision: work.revision })
       return work.view()
+    },
+    createFromText(scope, input, author) {
+      authorize(scope)
+      validateText(input)
+      const { methodId, title, text, episodes, requestId } = input
+      if (!sameScope(method(methodId).scope, scope)) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+      const key = JSON.stringify([scope.kind, scope.id, requestId])
+      const payload = JSON.stringify([title, methodId, text, episodes.map(e => [e.episode, e.title]), author])
+      const prior = requests.get(key)
+      if (prior) {
+        if (prior.payload !== payload) throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT')
+        return script(prior.id).view()
+      }
+      const doc = options.documents.create(scope, { title, kind: 'text', author, content: text })
+      const view = this.create(scope, { title, methodId, episodes, source: { documentId: doc.id, version: 1 } })
+      requests.set(key, { id: view.id, payload })
+      return view
+    },
+    update(edit, change) {
+      const work = script(edit.scriptId)
+      work.check(edit.expectedRevision)
+      work.update(change)
+      notify(options.onChanged, { scope: work.method.scope, methodId: work.method.id, scriptId: work.id, revision: work.revision })
+      return work.view()
+    },
+    remove(edit) {
+      const work = script(edit.scriptId)
+      work.check(edit.expectedRevision)
+      scripts.delete(work.id)
+      notify(options.onChanged, { scope: work.method.scope, methodId: work.method.id, scriptId: work.id, revision: work.revision + 1 })
     },
     list(scope, page) {
       authorize(scope)

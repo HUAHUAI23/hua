@@ -99,6 +99,40 @@ function rowOrThrow(row: SqliteRow | undefined, error: 'HUA_DOC_NOT_FOUND' | 'HU
   return row
 }
 
+/**
+ * 与调用方的业务记录共同写入，提交后由事务持有者发布版本事件。
+ * @param db - 调用方持有的写事务。
+ * @param scopeValue - 已授权的文档作用域。
+ * @param input - 文档与初始版本。
+ * @returns 新文档和待通知的版本。
+ */
+export function insertDocument(db: SqliteSession, scopeValue: DocumentScope, input: CreateDocumentInput): { view: DocumentView; version: DocumentVersion } {
+  const basisRefs = input.basisRefs ?? []
+  validateBasis(basisRefs)
+  const documentId = newDocumentId()
+  const versionId = newDocumentVersionId()
+  db.writeSyncable('documents', {
+    id: documentId, scope_kind: scopeValue.kind, scope_id: scopeValue.id, kind: input.kind,
+    title: input.title, current_version: 1,
+  })
+  db.writeSyncable('document_versions', {
+    id: versionId, document_id: documentId, version: 1, content: input.content,
+    author: input.author, basis_refs_json: JSON.stringify(basisRefs),
+  })
+  return {
+    view: view(rowOrThrow(db.get('SELECT * FROM documents WHERE id=?', [documentId]), 'HUA_DOC_NOT_FOUND')),
+    version: version(rowOrThrow(db.get('SELECT * FROM document_versions WHERE id=?', [versionId]), 'HUA_DOC_VERSION_NOT_FOUND')),
+  }
+}
+
+/**
+ * @param ctx - 已提交事务的 Host。
+ * @param version - 已持久化的版本。
+ */
+export function notifyDocumentUpdated(ctx: Context, version: DocumentVersion): void {
+  notify(version, item => { ctx.emit('hua/documents/updated', item) }, ctx.logger('hua-documents'))
+}
+
 /** Host service backed by the registered documents SQLite tables. */
 class DocumentsService implements Documents {
   readonly #database: HuaDb
@@ -110,21 +144,7 @@ class DocumentsService implements Documents {
   }
 
   create(scopeValue: DocumentScope, input: CreateDocumentInput): DocumentView {
-    const basisRefs = input.basisRefs ?? []
-    validateBasis(basisRefs)
-    const documentId = newDocumentId()
-    const versionId = newDocumentVersionId()
-    const result = this.#write(db => {
-      db.writeSyncable('documents', {
-        id: documentId, scope_kind: scopeValue.kind, scope_id: scopeValue.id, kind: input.kind,
-        title: input.title, current_version: 1,
-      })
-      db.writeSyncable('document_versions', {
-        id: versionId, document_id: documentId, version: 1, content: input.content,
-        author: input.author, basis_refs_json: JSON.stringify(basisRefs),
-      })
-      return this.#readCreated(db, documentId, versionId)
-    })
+    const result = this.#write(db => insertDocument(db, scopeValue, input))
     this.#notify(result.version)
     return result.view
   }
@@ -219,13 +239,6 @@ class DocumentsService implements Documents {
     return current
   }
 
-  #readCreated(db: SqliteSession, documentId: DocumentId, versionId: DocumentVersionId): { view: DocumentView; version: DocumentVersion } {
-    return {
-      view: view(rowOrThrow(db.get('SELECT * FROM documents WHERE id=?', [documentId]), 'HUA_DOC_NOT_FOUND')),
-      version: version(rowOrThrow(db.get('SELECT * FROM document_versions WHERE id=?', [versionId]), 'HUA_DOC_VERSION_NOT_FOUND')),
-    }
-  }
-
   #read<T>(callback: (db: SqliteSession) => T): T {
     try {
       return this.#database.read(callback)
@@ -247,7 +260,5 @@ class DocumentsService implements Documents {
 
 /** Build the persistent service and event sink used by the Cordis plugin. */
 export function createDocumentsService(ctx: Context): Documents {
-  const logger = ctx.logger('hua-documents')
-  const emit = (version: DocumentVersion) => { ctx.emit('hua/documents/updated', version) }
-  return new DocumentsService(ctx.huaDb, version => { notify(version, emit, logger) })
+  return new DocumentsService(ctx.huaDb, version => { notifyDocumentUpdated(ctx, version) })
 }

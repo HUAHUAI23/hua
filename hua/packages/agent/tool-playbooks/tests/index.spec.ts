@@ -55,9 +55,13 @@ it('只对运行计费，拒批、超预算、调价和伪造许可均不派发'
   const request = { ...step, requestId: 'one' }
   expect(ctx.huaTools.list(agent).map(t => [t.name, t.hua.kind, t.hua.sideEffect]).sort()).toEqual([
     ['cancel_task', 'instant', 'draft'], ['check_task', 'instant', 'read'], ['playbook_amend', 'instant', 'draft'],
-    ['playbook_create', 'instant', 'draft'], ['playbook_decide', 'instant', 'draft'],
+    ['playbook_archive', 'instant', 'draft'], ['playbook_create', 'instant', 'draft'],
+    ['playbook_create_from_text', 'instant', 'draft'], ['playbook_decide', 'instant', 'draft'],
+    ['playbook_delete', 'instant', 'draft'], ['playbook_episode_add', 'instant', 'draft'],
+    ['playbook_episode_delete', 'instant', 'draft'], ['playbook_episode_rename', 'instant', 'draft'],
     ['playbook_handoff', 'instant', 'read'], ['playbook_publish', 'instant', 'draft'],
-    ['playbook_read', 'instant', 'read'], ['playbook_run', 'job', 'spend'],
+    ['playbook_read', 'instant', 'read'], ['playbook_rename', 'instant', 'draft'],
+    ['playbook_run', 'job', 'spend'], ['playbook_unarchive', 'instant', 'draft'],
   ])
   const run = vi.spyOn(service, 'run')
   const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('rejected')
@@ -70,6 +74,24 @@ it('只对运行计费，拒批、超预算、调价和伪造许可均不派发'
   expect(await invoke('run', request)).toMatchObject({ isError: true, error: { info: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } } })
   expect(run).not.toHaveBeenCalled()
   expect(execute).not.toHaveBeenCalled()
+})
+
+it('删除前一集后，交接回执区分显示集号与画布分区的永久集键', async () => {
+  const { ctx, service, invoke, create } = await host()
+  const { scriptId, step } = await create()
+  vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  await invoke('run', { ...step, position: { ...step.position, episode: 2 }, requestId: 'write-second' })
+  const runId = service.read(scriptId).activeRun!.id
+  await vi.waitFor(async () => {
+    expect(await invoke('check_task', { taskId: runId })).toMatchObject({ meta: { status: 'awaiting_checkpoint' } })
+  })
+  await invoke('decide', { scriptId, expectedRevision: 1, runId, action: 'adopt' })
+  const episodeId = { scriptId, episode: 2 }
+  expect(await invoke('handoff', episodeId)).toMatchObject({ value: { episodeId, status: 'handoff' } })
+  await invoke('episode_delete', { scriptId, expectedRevision: 2, episode: 1 })
+  expect(await invoke('handoff', { scriptId, episode: 1 })).toMatchObject({
+    value: { episodeId, status: 'handoff', position: { episode: 1 } },
+  })
 })
 
 it('采纳与手改分别确认，重读和交接不能把历史摘要替换成新稿', async () => {
@@ -185,4 +207,26 @@ it('发布带模块的写作方法，摘要仅展示使用方式和末步成果'
     formatVersion: 2, items: [{ modules: [], mayActivate: ['M1'], checkpoint: 'auto_if_ready', deliverable: '本集正文' }],
   } })
   expect(JSON.stringify(result)).not.toContain('PRIVATE')
+})
+
+it('从原文创建并按修订管理作品和分集，删除须单次授权', async () => {
+  const { ctx, create, invoke, service, scope } = await host()
+  const { methodId, scriptId } = await create()
+  const args = { title: '新作', methodId, text: '潮声', requestId: 'create-one', episodes: [{ episode: 1, title: '序' }] }
+  expect(await invoke('create_from_text', args)).toMatchObject({ value: { status: 'created', document: { version: 1 } } })
+  await invoke('create_from_text', args)
+  expect(service.list(scope).items).toHaveLength(2)
+  const change = (name: string, expectedRevision: number, extra = {}) => invoke(name, { scriptId, expectedRevision, ...extra })
+  expect(await change('rename', 1, { title: '日出' })).toMatchObject({ value: { title: '日出' } })
+  expect(await change('archive', 2)).toMatchObject({ value: { archived: true } })
+  expect(await change('unarchive', 3)).toMatchObject({ value: { archived: false } })
+  expect(await change('episode_add', 4, { title: '三' })).toMatchObject({ value: { episodeCount: 3 } })
+  expect(await change('episode_rename', 5, { episode: 3, title: '尾声' })).toMatchObject({ value: { revision: 6 } })
+  const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('rejected')
+  expect(await change('episode_delete', 6, { episode: 3 })).toMatchObject({ isError: true })
+  expect(service.read(scriptId).episodes.at(-1)?.title).toBe('尾声')
+  approval.mockResolvedValue('allowed-once')
+  expect(await change('episode_delete', 6, { episode: 3 })).toMatchObject({ value: { episodeCount: 2 } })
+  expect(await change('delete', 7)).toMatchObject({ value: { status: 'deleted', scriptId } })
+  expect(approval).toHaveBeenCalledTimes(3)
 })
