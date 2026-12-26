@@ -20,6 +20,10 @@ export function startObjectStore(timeoutMs = 5_000) {
     reads: 0,
     /** Keys whose DELETE fails. */
     stuck: new Set<string>(),
+    /** A DELETE of these keys takes effect only once the promise resolves. */
+    held: new Map<string, Promise<void>>(),
+    /** Keys of every DELETE received. */
+    deletes: [] as string[],
   }
 
   async function checkSignature(request: Request, url: URL) {
@@ -63,6 +67,8 @@ export function startObjectStore(timeoutMs = 5_000) {
         return new Response(null, { headers: { ETag: '"test"' } })
       }
       if (request.method === 'DELETE') {
+        state.deletes.push(key)
+        await state.held.get(key)
         if (state.stuck.has(key)) return denied(500, 'InternalError')
         objects.delete(key)
         return new Response(null, { status: 204 })
@@ -78,6 +84,11 @@ export function startObjectStore(timeoutMs = 5_000) {
   })
   return {
     objects, state,
+    /** `HUA_CLOUD_TEMP_BUCKET` fields that reach this endpoint from another process. */
+    bucket: {
+      endpoint: server.url.origin, public_url: publicUrl, bucket: 'temporary', region: credentials.region,
+      access_key_id: credentials.accessKeyId, secret_access_key: credentials.secretAccessKey,
+    },
     storage: new S3TemporaryStorage({
       ...credentials, endpoint: server.url.origin, publicUrl, bucket: 'temporary', virtualHostedStyle: false, timeoutMs,
     }),

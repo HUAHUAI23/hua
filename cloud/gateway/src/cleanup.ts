@@ -4,7 +4,7 @@
  */
 import { sql } from 'drizzle-orm'
 import type { CloudDatabase } from '../../api/src/db/client.ts'
-import { temporaryObjectKey } from './media/inputs.ts'
+import { temporaryUploadKey } from './media/inputs.ts'
 import type { TemporaryStorage } from './media/storage.ts'
 
 /** Retention of call and task metadata. Accounting entries belong to CLD-API and are not touched. */
@@ -61,14 +61,16 @@ export class GatewayCleanup {
   /**
    * Run one pass unless the last one started less than `intervalMs` ago and left no full batch.
    * A failed pass also waits out the interval.
+   * @param signal - Ends the pass after the removal in progress.
    * @returns Number of removed objects and records when more work may be waiting, otherwise zero.
    */
-  async advance(): Promise<number> {
+  async advance(signal?: AbortSignal): Promise<number> {
     const now = this.clock().getTime()
     if (now < this.nextPassAt) return 0
     const { batchSize, intervalMs } = this.services.limits
     this.nextPassAt = now + intervalMs
-    const objects = await this.removeObjects()
+    const objects = await this.removeObjects(signal)
+    if (signal?.aborted) return 0
     const records = await this.purgeRecords()
     if (objects < batchSize && records < batchSize) return 0
     this.nextPassAt = 0
@@ -78,9 +80,10 @@ export class GatewayCleanup {
   /**
    * Delete due objects: inputs and outputs past `expires_at`, and outputs of failed or cancelled tasks.
    * Each row stays locked during its removal, so a renewal of the same upload slot waits for the outcome.
+   * @param signal - Stops before the next record.
    * @returns Number of records marked deleted.
    */
-  async removeObjects(): Promise<number> {
+  async removeObjects(signal?: AbortSignal): Promise<number> {
     const { db, storage, alert, limits } = this.services
     if (!storage) return 0
     const now = this.clock().getTime()
@@ -89,7 +92,7 @@ export class GatewayCleanup {
     // least() ignores the null that stands for a task without an early end.
     const due = sql`least(o.expires_at, CASE WHEN t.status IN ('failed', 'cancelled') THEN t.updated_at END)`
     let removed = 0
-    for (let handled = 0; handled < limits.batchSize; handled++) {
+    for (let handled = 0; handled < limits.batchSize && !signal?.aborted; handled++) {
       const outcome = await db.transaction(async tx => {
         const [row] = await tx.execute<Due>(sql`
           SELECT o.id, o.account_id, o.client_task_id, o.purpose, o.object_key,
@@ -101,7 +104,7 @@ export class GatewayCleanup {
           ORDER BY o.updated_at, o.id LIMIT 1 FOR UPDATE OF o SKIP LOCKED`)
         if (!row) return undefined
         const keys = [row.object_key]
-        if (row.purpose === 'input') keys.push(temporaryObjectKey(row.account_id, row.client_task_id, 'upload', row.id))
+        if (row.purpose === 'input') keys.push(temporaryUploadKey(row.account_id, row.client_task_id, row.object_key))
         let gone = true
         try {
           await Promise.all(keys.map(key => storage.remove(key)))

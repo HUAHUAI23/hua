@@ -90,11 +90,6 @@ async function run() {
       claimed += await growth.advance()
       claimed += await holds.advance()
       if (media) claimed += await media.advance()
-      // Retention can wait. Its failure must not hold back billing work.
-      claimed += await cleanup.advance().catch(() => {
-        console.error('Cloud worker could not clean up gateway data')
-        return 0
-      })
       passedAt = performance.now()
       if (!claimed) {
         claimed += await reconciliation.advance()
@@ -109,14 +104,25 @@ async function run() {
   }
 }
 
-const running = run()
+/** Retention has its own loop, because a batch of removals from slow storage can take many minutes. */
+async function clean() {
+  while (!stop.signal.aborted) {
+    const more = await cleanup.advance(stop.signal).catch(() => {
+      console.error('Cloud worker could not clean up gateway data')
+      return 0
+    })
+    if (!more) await Promise.race([Bun.sleep(IDLE_MS), stopped])
+  }
+}
+
+const running = Promise.all([run(), clean()])
 serve({
   name: 'Cloud worker',
   listen,
   async ready() {
     if (passedAt === undefined || performance.now() - passedAt > STALLED_MS) throw new Error('No recent pass')
   },
-  // The current batch still finishes. After a timeout, the leases hand its work to another instance.
+  // The current batch and object removal still finish. After a timeout, the leases hand its work to another instance.
   settled() {
     stop.abort()
     return running

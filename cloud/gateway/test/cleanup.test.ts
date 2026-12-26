@@ -3,8 +3,10 @@ import { createHash } from 'node:crypto'
 import { uuidv7 } from '@hua/ids'
 import { sql } from 'drizzle-orm'
 import type { CloudDatabase } from '../../api/src/db/client.ts'
+import { setupOrders } from '../../api/test/orders-fixture.ts'
+import { buy, payment } from '../../api/test/payments-fixture.ts'
 import { hasPostgres } from '../../api/test/postgres.ts'
-import { digestGatewayRequest, type MediaInputRequest } from '../src/app.ts'
+import { digestGatewayRequest, type AdmittedMediaTaskInput, type MediaInputRequest } from '../src/app.ts'
 import { GatewayCleanup, type CleanupLimits } from '../src/cleanup.ts'
 import { GatewayMediaInputs, temporaryObjectKey } from '../src/media/inputs.ts'
 import { loadTemporaryBucket, type TemporaryStorage } from '../src/media/storage.ts'
@@ -72,6 +74,40 @@ function withCleanup(run: (f: ReturnType<typeof fixture>, db: CloudDatabase, sto
     }
   })
 }
+
+/** One input slot of a new account, with the request that reserves, renews and verifies it. */
+function inputSlot(db: CloudDatabase, storage: TemporaryStorage) {
+  const inputs = new GatewayMediaInputs({
+    db, storage, ttlSeconds: 60, unavailableRetryAfterSeconds: 1,
+    limits: () => ({ maxBytes: 64, maxInputs: 1, mimes: ['image/png'] }),
+  })
+  const account = uuidv7()
+  const content = Buffer.from('\x89PNG\r\n\x1a\nslot', 'latin1')
+  const request: MediaInputRequest = {
+    client_task_id: uuidv7(), kind: 'image', model: 'sample', slot: 'first', mime: 'image/png',
+    bytes: String(content.length), sha256: createHash('sha256').update(content).digest('hex'),
+  }
+  const caller = {
+    client: { accountId: account, deviceId: uuidv7(), platform: 'linux' as const, clientVersion: '1' },
+    authorization: { models: ['sample'], tier: 'free' as const, concurrency: 1, priority: 1, entitlementVersion: 1n },
+    signal: new AbortController().signal,
+  }
+  const prepare = () => inputs.prepare({ ...caller, paramsHash: digestGatewayRequest(request), request })
+  const verify = (id: string) => {
+    const task = {
+      client_task_id: request.client_task_id, kind: 'image' as const, model: 'sample', prompt: 'p', inputs: [id], params: {},
+    }
+    return inputs.verify({
+      ...caller, lease: { id: 'slot' } as AdmittedMediaTaskInput['lease'], paramsHash: digestGatewayRequest(task), request: task,
+    })
+  }
+  return { content, prepare, verify }
+}
+
+/** Let the input expire long enough ago for cleanup to take it. */
+const expire = (db: CloudDatabase) => db.execute(sql`
+  UPDATE gateway.gateway_temp_objects SET expires_at = now() - interval '1 hour', updated_at = now() - interval '1 hour'
+  WHERE kind IS NOT NULL`)
 
 postgres('removes unbound uploads, ended inputs and delivered outputs only after their windows', () =>
   withCleanup(async ({ cleanup, task, object, stored, deleted, advanceClock }) => {
@@ -145,21 +181,7 @@ postgres('retries a failed removal later, keeps the others moving and alerts onc
 
 postgres('makes a renewal wait for a running removal, so the slot needs a new verified upload', () =>
   withCleanup(async ({ cleanup, advanceClock }, db, store) => {
-    const inputs = new GatewayMediaInputs({
-      db, storage: store.storage, ttlSeconds: 60, unavailableRetryAfterSeconds: 1,
-      limits: () => ({ maxBytes: 64, maxInputs: 1, mimes: ['image/png'] }),
-    })
-    const content = Buffer.from('\x89PNG\r\n\x1a\nslot', 'latin1')
-    const request: MediaInputRequest = {
-      client_task_id: uuidv7(), kind: 'image', model: 'sample', slot: 'first', mime: 'image/png',
-      bytes: String(content.length), sha256: createHash('sha256').update(content).digest('hex'),
-    }
-    const prepare = () => inputs.prepare({
-      client: { accountId: account, deviceId: uuidv7(), platform: 'linux', clientVersion: '1' },
-      authorization: { models: ['sample'], tier: 'free', concurrency: 1, priority: 1, entitlementVersion: 1n },
-      signal: new AbortController().signal, paramsHash: digestGatewayRequest(request), request,
-    })
-    const account = uuidv7()
+    const { prepare } = inputSlot(db, store.storage)
     const ticket = await prepare()
     await db.execute(sql`UPDATE gateway.gateway_temp_objects SET verified_at = now()`)
     const removing = Promise.withResolvers<void>()
@@ -177,6 +199,130 @@ postgres('makes a renewal wait for a running removal, so the slot needs a new ve
     expect([...await db.execute(sql`SELECT deleted_at, verified_at FROM gateway.gateway_temp_objects`)])
       .toEqual([{ deleted_at: null, verified_at: null }])
   }))
+
+for (const failure of ['one DELETE fails while the other is still running', 'both DELETEs outlast the storage timeout']) {
+  postgres(`keeps a renewed upload when ${failure}`, () =>
+    withCleanup(async ({ cleanup }, db) => {
+      const partial = failure.startsWith('one')
+      // Only the timeout case lets the storage client give up on a request.
+      const store = startObjectStore(partial ? 5_000 : 300)
+      const logs = captureLogs()
+      try {
+        const { content, prepare, verify } = inputSlot(db, store.storage)
+        const first = await prepare()
+        expect(await store.put(first.put_url, content, 'image/png')).toBe(200)
+        await verify(first.input_id)
+        const old = [...store.objects.keys()]
+        const upload = old.find(key => key.includes('/upload/'))!
+        const release = Promise.withResolvers<void>()
+        store.state.held.set(upload, release.promise)
+        if (partial) store.state.stuck.add(old.find(key => key.includes('/input/'))!)
+        else store.state.held.set(old.find(key => key.includes('/input/'))!, release.promise)
+        await expire(db)
+        expect(await cleanup({ storage: store.storage }).removeObjects()).toBe(0)
+
+        const second = await prepare()
+        expect(second.input_id).toBe(first.input_id)
+        expect(await store.put(second.put_url, content, 'image/png')).toBe(200)
+        await verify(second.input_id)
+        const renewed = [...store.objects.keys()].filter(key => !old.includes(key))
+        expect(renewed).toHaveLength(2)
+        release.resolve()
+        while (store.objects.has(upload)) await Bun.sleep(5)
+        expect(renewed.filter(key => store.objects.has(key))).toEqual(renewed)
+
+        // The old keys stay recorded until a later pass confirms their removal. They do not take a slot.
+        store.state.stuck.clear()
+        store.state.held.clear()
+        await db.execute(sql`UPDATE gateway.gateway_temp_objects SET updated_at = now() - interval '1 hour'
+          WHERE kind IS NULL`)
+        expect(await cleanup({ storage: store.storage }).removeObjects()).toBe(1)
+        expect([...store.objects.keys()].sort()).toEqual(renewed.sort())
+        expect((await prepare()).input_id).toBe(first.input_id)
+      } finally {
+        logs.restore()
+        await store.stop()
+      }
+    }))
+}
+
+postgres('does not mark a renewed input verified from a check of its earlier upload', () =>
+  withCleanup(async (_fixture, db, store) => {
+    const reading = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    let hold = false
+    const { content, prepare, verify } = inputSlot(db, {
+      signUpload: terms => store.storage.signUpload(terms),
+      signDownload: (key, ttl) => store.storage.signDownload(key, ttl),
+      write: (key, bytes, mime) => store.storage.write(key, bytes, mime),
+      remove: key => store.storage.remove(key),
+      read: async (key, limit) => {
+        const bytes = await store.storage.read(key, limit)
+        if (hold) {
+          reading.resolve()
+          await release.promise
+        }
+        return bytes
+      },
+    })
+    const ticket = await prepare()
+    await store.put(ticket.put_url, content, 'image/png')
+    hold = true
+    const verifying = verify(ticket.input_id)
+    await reading.promise
+    await expire(db)
+    await prepare()
+    release.resolve()
+    await verifying
+    expect([...await db.execute(sql`SELECT verified_at FROM gateway.gateway_temp_objects WHERE kind IS NOT NULL`)])
+      .toEqual([{ verified_at: null }])
+  }))
+
+postgres('keeps billing moving and finishes the removal on SIGTERM while storage is slow', () =>
+  withCleanup(async ({ object, deleted }, db, store) => {
+    const setup = await setupOrders(db)
+    const item = await object('input', -HOUR)
+    await db.execute(sql`UPDATE gateway.gateway_temp_objects SET updated_at = now() - interval '1 hour'`)
+    const release = Promise.withResolvers<void>()
+    for (const key of item.keys) store.state.held.set(key, release.promise)
+    const [row] = await db.execute<{ name: string }>(sql`SELECT current_database() AS name`)
+    const url = new URL(process.env.HUA_CLOUD_TEST_DATABASE_URL!)
+    url.pathname = '/' + row!.name
+    const child = Bun.spawn([process.execPath, new URL('../../worker/src/index.ts', import.meta.url).pathname], {
+      env: {
+        PATH: process.env.PATH, HUA_CLOUD_ENV: 'development', HUA_CLOUD_DATABASE_URL: url.href,
+        HUA_CLOUD_PUBLIC_URL: 'https://cloud.example.test', HUA_CLOUD_WORKER_HOST: '127.0.0.1', HUA_CLOUD_WORKER_PORT: '0',
+        // Another key than the channel was sealed with, so the payment check fails before it could reach the provider.
+        HUA_CLOUD_PAYMENT_KEYS: JSON.stringify({ active: '1', keys: { 1: Buffer.alloc(32, 7).toString('base64') } }),
+        HUA_CLOUD_TEMP_BUCKET: JSON.stringify({ ...store.bucket, timeout_ms: 60_000 }),
+      },
+      stdout: 'ignore', stderr: 'ignore',
+    })
+    const until = async (done: () => boolean | Promise<boolean>) => {
+      const deadline = performance.now() + 10_000
+      while (!await done()) {
+        if (child.exitCode !== null || performance.now() > deadline) throw new Error('The worker made no progress')
+        await Bun.sleep(20)
+      }
+    }
+    try {
+      await until(() => store.state.deletes.length === 2)
+      const { orderId } = await buy(setup, db, 'studio')
+      await setup.orders.cancel(setup.accountId, 'cancel', orderId)
+      await until(async () => (await payment(db, orderId)).last_error_code === 'HUA_PAYMENT_UNAVAILABLE')
+      expect(await deleted(item)).toBe(false)
+      child.kill('SIGTERM')
+      await Bun.sleep(100)
+      expect(child.exitCode).toBeNull()
+      release.resolve()
+      expect(await child.exited).toBe(0)
+      expect(await deleted(item)).toBe(true)
+    } finally {
+      release.resolve()
+      child.kill('SIGKILL')
+      await child.exited
+    }
+  }), 30_000)
 
 postgres('purges ended calls and tasks after 18 months, keeping open records and undeleted objects', () =>
   withCleanup(async ({ cleanup, task, object, ids }, db) => {
