@@ -1129,6 +1129,7 @@ function register(ctx: Context) {
       })))
     },
     models: () => ctx.remote.canvasImages.generationModels().then(unwrap),
+    quoteNode: (canvasId, nodeId, signal) => ctx.remote.canvasImages.quoteNode({ canvasId, nodeId }, signal).then(unwrap),
     reconcileParams: (model, params) => ctx.remote.canvasImages.reconcileParams({
       model,
       params: cloneJsonParams(params),

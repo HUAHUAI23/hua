@@ -46,6 +46,7 @@
 | `canvasImages.changeVideoInput` | 已有工具 | `canvas_update_node` | 通过 mediaSlots 同步素材用途与边 |
 | `canvasImages.run` | 已有工具 | `generate_image` | 返回生成任务 ID |
 | `canvasImages.estimateNode` | 已有工具 | `generate_image`、`generate_video`、`flow_run` | 生成前展示预计费用，不单独审批 |
+| `canvasImages.quoteNode` | 已有工具 | `flow_run` | 运行前免费估价，按当前节点参数与云端连接计算 |
 | `canvasImages.runNode` | 已有工具 | `generate_image`、`generate_video`、`flow_run` | 单节点运行 |
 | `canvasImages.runGroup` | 缺工具 | `run_flow` | C4 · flow_run 可跑整组，缺 memberIds 子集 |
 | `canvasImages.runDownstream` | 缺工具 | `run_downstream` | C4 · 支持起点和可选终点 until，返回运行 ID |

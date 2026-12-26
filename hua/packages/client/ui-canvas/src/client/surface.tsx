@@ -112,6 +112,7 @@ export interface CanvasGenerationBridge {
   onAssetsChanged?(refresh: () => void): () => void
   listAssetImages?(canvasId: CanvasId): Promise<readonly { title: string; id: MediaObjectId }[]>
   models(): Promise<readonly GenerationModelOption[]>
+  quoteNode?(canvasId: CanvasId, nodeId: NodeId, signal: AbortSignal): Promise<{ amount: number; expiresAt: number }>
   reconcileParams?(
     model: ModelKey,
     params: Readonly<Record<string, ModelParamJsonValue>>,

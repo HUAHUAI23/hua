@@ -88,6 +88,8 @@ export interface ModelMediaCapabilities {
 
 /** Public generation model descriptor consumed by dynamic canvas parameter inspectors. */
 export interface GenerationModelOption {
+  /** Host 读取目录时该能力的计费来源。 */
+  readonly source?: 'byok' | 'cloud'
   readonly key: ModelKey
   readonly kind: 'image' | 'video'
   readonly displayName: string

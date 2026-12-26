@@ -417,9 +417,9 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
         },
       },
     }])
+    const quote = vi.fn(async () => ({ amount: 24, currency: 'HUA_CREDIT', metrics: {}, cloud: { expiresAt: 123, accountId: 'private' } }))
     ctx.provide('generation', {
-      validate: (draft: object) => draft,
-      quote: async () => ({ amount: 7, currency: 'HUA_CREDIT', metrics: {}, cloud: { accountId: 'private' } }),
+      quote, validate: (draft: object) => ({ ...draft, kind }),
       spec: () => ({ kind, capabilities: spec.capabilities }),
       models: { list: (requested?: typeof kind) => requested === kind ? [spec] : [], get: () => spec },
     })
@@ -441,10 +441,14 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     const removeCloud = ctx.connections.registerCloudConnection({
       kind, gatewayBaseUrl: 'https://gw.example.test', models: route.models,
     })
-    expect(host.generationModels()).toMatchObject([{ key: spec.key, hasConnection: true }])
+    expect(host.generationModels()).toMatchObject([{ key: spec.key, source: 'cloud', hasConnection: true }])
+    const signal = new AbortController().signal
+    await expect(host.quoteNode({ canvasId, nodeId }, signal)).resolves.toEqual({ amount: 24, expiresAt: 123 })
+    expect(quote).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: spec.key, kind }), 'cloud', signal)
+    expect(create).not.toHaveBeenCalled()
     ctx.connections.upsert({ ...route, id: newConnectionId(), source: 'byok', models: [...route.models] })
     await expect(host.estimateNode({ canvasId, nodeId }, new AbortController().signal))
-      .resolves.toEqual({ amount: 7, currency: 'HUA_CREDIT' })
+      .resolves.toEqual({ amount: 24, currency: 'HUA_CREDIT' })
     expect(create).not.toHaveBeenCalled()
     const run = host.runNode({ canvasId, nodeId })
     expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
@@ -457,6 +461,9 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
     expect(() => host.runNode({ canvasId, nodeId })).toThrow(expect.objectContaining({ code: 'HUA_GEN_CONNECTION_MISSING' }))
     expect(create).toHaveBeenCalledTimes(1)
     expect(ctx.flows.nodeState(canvasId, nodeId)?.runId).toBe(run.id)
+    ctx.connections.setSourceFor(kind, 'byok')
+    await expect(host.quoteNode({ canvasId, nodeId }, signal)).rejects.toMatchObject({ code: 'HUA_GEN_CONNECTION_MISSING' })
+    expect(quote).toHaveBeenCalledTimes(2)
   })
 
   it('catches up a run settled before subscription and filters out superseded run updates', async () => {
