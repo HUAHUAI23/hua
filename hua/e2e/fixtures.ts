@@ -63,6 +63,8 @@ interface ReplayOptions {
   beforeImage?: () => Promise<void>
   beforePoll?: () => Promise<void>
   asyncImage?: boolean
+  /** `false` starts without any saved connection, for tests that add one themselves. */
+  imageConnection?: boolean
   mediaImport?: boolean
   downloadFile?: string
   expectHostExit?: boolean
@@ -186,6 +188,7 @@ ${useAsyncProviders ? `- id: hua-generation-volcengine-ark
       HUA_MOCK_API_KEY: apiKey,
       HUA_MOCK_CONNECTION_ID: connectionId,
       HUA_MOCK_IMAGE_ASYNC: options.asyncImage ? '1' : '0',
+      HUA_MOCK_IMAGE_CONNECTION: options.imageConnection === false ? '0' : '1',
       HUA_DESKTOP_MODEL_PATCH: patch,
       HUA_MOCK_IMAGE_URL: image.endpoint,
     },

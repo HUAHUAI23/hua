@@ -12,6 +12,7 @@
     { "path": "../../foundation/contracts" },
     { "path": "../../../../packages/typert/protocol" },
     { "path": "../../generation/generation" },
+    { "path": "../../model-catalog/model-catalog" },
     { "path": "../../foundation/db" },
     { "path": "../../provider-callers/provider-callers" }
   ]

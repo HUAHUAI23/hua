@@ -21,6 +21,7 @@
     "@earendil-works/pi-ai": "^1.8.0",
     "@hua/contracts": "workspace:~",
     "@hua/generation": "workspace:~",
+    "@hua/model-catalog": "workspace:~",
     "@hua/db": "workspace:~",
     "@hua/ids": "workspace:~",
     "@deepseek-ai/dsh-typert-protocol": "workspace:^",

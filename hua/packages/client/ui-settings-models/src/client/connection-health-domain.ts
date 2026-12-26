@@ -5,6 +5,7 @@ import type {
   ConnectionHealthUpdate,
   ConnectionKind,
   ConnectionSettingsView,
+  ConnectionTestOutcome,
   ConnectionTestResult,
 } from '@hua/connections/types'
 import type { ModelsSettingsLocaleKey } from './locales.ts'
@@ -23,21 +24,14 @@ export const DEFAULT_CAPABILITY_SOURCES: CapabilitySourceMap = {
   audio: 'byok',
 }
 
-/** Per-connection UI state for manual `connections.test(id)` probes. */
+/** UI state of a connection test. */
 export type ConnectionTestState =
   | { readonly status: 'testing' }
   | {
-    readonly status: 'success'
-    readonly latencyMs: number
-    readonly message: string
-    readonly httpStatus?: number
-  }
-  | {
-    readonly status: 'error'
+    /** `info` means nothing is wrong, but the key was not checked. */
+    readonly status: 'success' | 'info' | 'error'
+    readonly messageKey: ModelsSettingsLocaleKey
     readonly latencyMs?: number
-    readonly message?: string
-    readonly httpStatus?: number
-    readonly fallbackKey?: ModelsSettingsLocaleKey
   }
 
 /**
@@ -109,37 +103,31 @@ export function applyHealthUpdate(
   return connections.map((item, idx) => (idx === index ? { ...item, health: update.state } : item))
 }
 
-/**
- * Convert a Host `ConnectionTestResult` into a UI {@link ConnectionTestState}.
- * @param result - Result returned by `connections.test(id)`.
- * @returns Success or actionable error state preserving latency and HTTP status.
- */
-export function toConnectionTestState(result: ConnectionTestResult): ConnectionTestState {
-  if (result.ok) {
-    return {
-      status: 'success',
-      latencyMs: result.latencyMs,
-      message: result.message,
-      ...(result.status === undefined ? {} : { httpStatus: result.status }),
-    }
-  }
-  return {
-    status: 'error',
-    latencyMs: result.latencyMs,
-    message: result.message,
-    ...(result.status === undefined ? {} : { httpStatus: result.status }),
+function testMessage(outcome: ConnectionTestOutcome): Pick<Extract<ConnectionTestState, { messageKey: unknown }>, 'status' | 'messageKey'> {
+  switch (outcome) {
+    case 'ok': return { status: 'success', messageKey: 'testOk' }
+    case 'unverified': return { status: 'info', messageKey: 'testUnverified' }
+    case 'skipped': return { status: 'info', messageKey: 'testSkipped' }
+    case 'unsupported': return { status: 'info', messageKey: 'testUnsupported' }
+    case 'auth': return { status: 'error', messageKey: 'testAuth' }
+    case 'keychain': return { status: 'error', messageKey: 'testKeychain' }
+    case 'quota': return { status: 'error', messageKey: 'testQuota' }
+    case 'rate_limited': return { status: 'error', messageKey: 'testRateLimited' }
+    case 'unreachable': return { status: 'error', messageKey: 'testUnreachable' }
+    case 'endpoint': return { status: 'error', messageKey: 'testEndpoint' }
+    case 'unavailable': return { status: 'error', messageKey: 'testUnavailable' }
+    case 'cancelled': return { status: 'error', messageKey: 'testCancelled' }
   }
 }
 
 /**
- * Convert an unexpected RPC exception from `connections.test(id)` into a UI {@link ConnectionTestState}.
- * @param error - Caught error value.
- * @returns Error state with a localized fallback key when no message is available.
+ * Convert a Host `ConnectionTestResult` into a UI {@link ConnectionTestState}.
+ * @param result - Result returned by `connections.test(id)`.
+ * @returns State with one sentence for the outcome and the elapsed time when a request was sent.
  */
-export function toConnectionTestErrorState(error: unknown): ConnectionTestState {
-  const message = error instanceof Error ? error.message.trim() : ''
-  if (message) {
-    return { status: 'error', message }
+export function toConnectionTestState(result: ConnectionTestResult): ConnectionTestState {
+  return {
+    ...testMessage(result.outcome),
+    ...(result.status === undefined ? {} : { latencyMs: result.latencyMs }),
   }
-  return { status: 'error', fallbackKey: 'errorTestGeneric' }
 }

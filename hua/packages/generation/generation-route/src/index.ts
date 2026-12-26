@@ -261,6 +261,7 @@ export function createGenerationRouteResolver(
       checkBinding(connections, snapshot)
       return {
         connectionId: snapshot.id, source: snapshot.source, format: snapshot.format, baseUrl: snapshot.baseUrl,
+        ...(snapshot.modelAliases === undefined ? {} : { modelAliases: snapshot.modelAliases }),
         taskId, submissionToken, signal: operation,
         transport: {
           async request(input, init) {
@@ -273,7 +274,9 @@ export function createGenerationRouteResolver(
             const requestSignal = AbortSignal.any([operation, request.signal])
             requestSignal.throwIfAborted()
             checkBinding(connections, snapshot)
-            request.headers.set('Authorization', `Bearer ${key}`)
+            // Google accepts an API key only in its own header.
+            if (snapshot.format === 'google-genai') request.headers.set('x-goog-api-key', key)
+            else request.headers.set('Authorization', `Bearer ${key}`)
             return transport.request(request, { signal: requestSignal })
           },
         },

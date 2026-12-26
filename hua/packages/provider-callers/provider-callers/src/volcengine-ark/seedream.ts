@@ -614,7 +614,7 @@ export function createVolcengineArkSeedreamProCaller(
       const { params, media: { inputImages } } = parseSeedreamProTask(task)
       const endpoint = resolveArkEndpoint(context.baseUrl ?? options.baseUrl, VOLCENGINE_ARK_IMAGE_GENERATION_PATH)
       const resolvedImages = await resolveInputImageReferences(inputImages, context, options.resolveMedia)
-      const body = buildVolcengineSeedreamProRequest(upstreamModel, params, resolvedImages)
+      const body = buildVolcengineSeedreamProRequest(context.modelAliases?.[task.model] ?? upstreamModel, params, resolvedImages)
       const response = await sendArkJsonRequest(endpoint, body, context)
       return parseVolcengineSeedreamProResponse(response.payload, params, {
         statusCode: response.status,
@@ -642,7 +642,7 @@ export function createVolcengineArkSeedream55Caller(
       const { params, media: { inputImages } } = parseSeedream55Task(task)
       const endpoint = resolveArkEndpoint(context.baseUrl ?? options.baseUrl, VOLCENGINE_ARK_IMAGE_GENERATION_PATH)
       const resolvedImages = await resolveInputImageReferences(inputImages, context, options.resolveMedia)
-      const body = buildVolcengineSeedream55Request(upstreamModel, params, resolvedImages)
+      const body = buildVolcengineSeedream55Request(context.modelAliases?.[task.model] ?? upstreamModel, params, resolvedImages)
       const response = await sendArkJsonRequest(endpoint, body, context)
       return parseVolcengineSeedream55Response(response.payload, params, {
         statusCode: response.status,

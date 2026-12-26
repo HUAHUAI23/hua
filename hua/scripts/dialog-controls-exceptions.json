@@ -86,10 +86,6 @@
   "hua/packages/client/ui-reference/src/client/panel.tsx": {
     "select": 4
   },
-  "hua/packages/client/ui-settings-models/src/client/ConnectionFormModal.tsx": {
-    "dialog": 1,
-    "select": 2
-  },
   "hua/packages/client/ui-settings-models/src/client/DeleteConnectionDialog.tsx": {
     "dialog": 1
   },

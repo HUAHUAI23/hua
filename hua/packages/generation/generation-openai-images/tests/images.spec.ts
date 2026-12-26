@@ -45,7 +45,8 @@ async function boot(mode: 'mock' | 'real' | 'unset' = 'real') {
     if (mode !== 'real') {
       return service.submit(task, { connectionId, source: 'byok', format: connection.format, transport: { request } })
     }
-    const snapshot = { ...connection, id: options.connectionId ?? connectionId, source: options.source ?? connection.source }
+    const snapshot = { ...connection, id: options.connectionId ?? connectionId, source: options.source ?? connection.source,
+      ...(options.modelAliases === undefined ? {} : { modelAliases: options.modelAliases }) }
     const route = await ctx.generationRouteResolver.resolve(
       snapshot, newGenTaskId(), 'attempt-1', options.signal ?? new AbortController().signal,
     )
@@ -80,6 +81,15 @@ describe('OpenAI Images HTTP replay', () => {
     expect(result.outputs?.[0]?.url).toMatch(/^data:image\/png;base64,iVBORw0KGgo/)
     expect(result.usage).toEqual({ input_tokens: 8, output_tokens: 1056, total_tokens: 1064 })
     expect(JSON.stringify({ task, result })).not.toContain('fixture-only')
+  })
+
+  it('sends the name the relay uses for the model', async () => {
+    const { request, submit } = await boot()
+    request.mockResolvedValueOnce(replay('success'))
+    await submit({ modelAliases: { [model]: 'relay-image' } })
+    const sent = request.mock.calls[0]?.[0]
+    expect.assert(sent instanceof Request)
+    expect(await sent.json()).toMatchObject({ model: 'relay-image' })
   })
 
   it.each([

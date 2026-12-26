@@ -63,7 +63,7 @@ BYOK 和 cloud 是互斥来源。任务记录的来源为 BYOK 时，所有候�
 
 ## 4. 数据
 
-GEN 不拥有业务表。连接表由 `@hua/connections` 管理，字段包括 `id`、`kind`、`source`、`upstream`、`format`、`base_url`、`secret_ref`、`models_json`、`weight`、`enabled`、`health_json`、`created_at`、`updated_at`。`secret_ref` 只引用钥匙串项目。
+GEN 不拥有业务表。连接表由 `@hua/connections` 管理，字段包括 `id`、`kind`、`source`、`upstream`、`format`、`base_url`、`secret_ref`、`vendor`、`models_json`、`model_aliases`、`weight`、`enabled`、`health_json`、`created_at`、`updated_at`。`secret_ref` 只引用钥匙串项目。`models_json` 为空表示 `vendor` 的全部模型；`model_aliases` 记录中转站使用的模型名。厂商、官方地址、API 格式和获取密钥的页面登记在 `@hua/model-catalog` 的 `CONNECTION_VENDORS`，设置页通过 `connections.vendors` 读取。
 
 模型目录以内置 JSON 发布，M4 起可合并 B8 下发的带版本目录。目录只包含公开模型 key、展示信息、能力、参数 UI 描述和价格，不包含密钥或提示词正文。
 
@@ -83,7 +83,7 @@ GEN 不直接注册工具。E4 的生成工具调用 `ctx.genTasks`，先使用 
 
 ## 7. 给人的 UI
 
-GEN 提供模型目录和连接视图给 B5 的设置页。连接列表返回掩码后的地址和 key 状态，不返回密钥。连通性测试使用最便宜的模型发现请求或最小请求，不创建 TSK 任务。
+GEN 提供模型目录和连接视图给 B5 的设置页。连接列表返回掩码后的地址和 key 状态，不返回密钥。新建连接分用途、厂商、连接三步，官方渠道只需填写密钥。保存后自动测试一次：只读取模型列表，不生成内容，不创建 TSK 任务；上游不提供模型列表时说明密钥未检查。
 
 ## 8. 失败与恢复
 

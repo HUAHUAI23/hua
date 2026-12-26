@@ -13,6 +13,7 @@ import { VOLCENGINE_ARK_MODEL_SPECS } from './volcengine/index.ts'
 
 export { filterFrameSelector, foldedFrameSelector, frameOptions, splitFrameSelector } from './frame.ts'
 export * from './volcengine/index.ts'
+export * from './vendors.ts'
 export { GOOGLE_GENAI_FORMAT, type GoogleModelSpec } from './google/shared.ts'
 
 /** 内置 Google GenAI 生图和视频模型。 */

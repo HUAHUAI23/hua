@@ -41,6 +41,15 @@ import {
 } from './llm-pricing.ts'
 import { testConnection, type ConnectionTestResult } from './probe.ts'
 import {
+  connectionChannel,
+  connectionServes,
+  connectionVendorId,
+  connectionVendorViews,
+  vendorHasModels,
+  type ConnectionChannel,
+  type ConnectionVendorView,
+} from './vendors.ts'
+import {
   CloudConnectionRegistry,
   HUA_CLOUD_LLM_PROVIDER,
   type CloudConnectionRegistration,
@@ -94,7 +103,14 @@ export {
   type ResolvedChatModelLimits,
   type ResolvedChatModelRoute,
 }
-export type { ConnectionTestResult } from './probe.ts'
+export type { ConnectionTestOutcome, ConnectionTestResult } from './probe.ts'
+export {
+  connectionServes,
+  type ConnectionChannel,
+  type ConnectionVendorView,
+  type VendorModelView,
+  type VendorOfferView,
+} from './vendors.ts'
 
 /** Circuit breaker settings and deadline for a manual connection test. */
 export const Config = z.strictObject({
@@ -135,7 +151,12 @@ export interface ConnectionRecord {
   readonly format: ApiFormat
   readonly baseUrl: string
   readonly secretRef?: string
+  /** Registered vendor whose models this connection serves. Absent on records saved without one. */
+  readonly vendor?: string
+  /** Models it may serve. Empty means every model of {@link vendor}. */
   readonly models: readonly string[]
+  /** The upstream's own names for image and video models, by model key. */
+  readonly modelAliases?: Readonly<Record<string, string>>
   readonly weight: number
   readonly enabled: boolean
   readonly health: ConnectionHealth
@@ -147,6 +168,10 @@ const ConnectionBaseUrlSchema = z.url({ protocol: /^https?$/ }).refine(value => 
   return url !== null && !/[?#]/.test(value) && !url.username && !url.password
 }, 'Connection URLs cannot contain credentials, query parameters or fragments')
 
+const VendorSchema = z.string().trim().min(1).max(100)
+const ModelAliasesSchema = z.record(z.string().trim().min(1).max(200), z.string().trim().regex(/^\S+$/).max(200))
+  .refine(value => Object.keys(value).length <= 100, 'A connection can rename at most 100 models')
+
 /** Boundary schema for connection records loaded from durable storage. */
 export const ConnectionRecordSchema = z.strictObject({
   id: ConnectionIdSchema,
@@ -156,7 +181,9 @@ export const ConnectionRecordSchema = z.strictObject({
   format: z.string().trim().min(1).max(100),
   baseUrl: ConnectionBaseUrlSchema,
   secretRef: z.string().trim().min(1).max(200).optional(),
+  vendor: VendorSchema.optional(),
   models: z.array(z.string().trim().min(1).max(200)).max(1_000),
+  modelAliases: ModelAliasesSchema.optional(),
   weight: z.number().int().positive().max(1_000),
   enabled: z.boolean(),
   health: z.enum(['healthy', 'degraded', 'open', 'half_open', 'unhealthy'])
@@ -203,23 +230,34 @@ export const CONNECTION_MIGRATIONS: readonly ModuleMigration[] = [{
 /** New or updated connection input. */
 export type ConnectionInput = z.input<typeof ConnectionRecordSchema>
 
-/** Remote settings input; secrets are accepted only for the credential provider. */
+/**
+ * Remote settings input; secrets are accepted only for the credential provider. Without `baseUrl`, a saved
+ * connection keeps its address. `models` may be empty only for a vendor whose models are known.
+ */
 export const ConnectionSettingsInputSchema = z.strictObject({
   id: ConnectionIdSchema.optional(),
   kind: z.enum(['llm', 'image', 'video', 'audio']),
   source: z.enum(['byok', 'cloud']),
   upstream: z.string().trim().min(1).max(200),
   format: z.string().trim().min(1).max(100),
-  baseUrl: ConnectionBaseUrlSchema,
-  models: z.array(z.string().trim().min(1).max(200)).min(1).max(1_000),
+  baseUrl: ConnectionBaseUrlSchema.optional(),
+  vendor: VendorSchema.optional(),
+  models: z.array(z.string().trim().min(1).max(200)).max(1_000),
+  modelAliases: ModelAliasesSchema.optional(),
   weight: z.number().int().positive().max(1_000).default(1),
   enabled: z.boolean().default(true),
   secret: z.string().min(1).optional(),
+}).refine(value => value.models.length > 0 || vendorHasModels(value.kind, value.vendor), {
+  message: 'List at least one model for this vendor', path: ['models'],
+}).refine(value => value.kind !== 'llm' || value.modelAliases === undefined, {
+  message: 'Model names can only be mapped for image, video and audio connections', path: ['modelAliases'],
 })
 
-/** Public connection view with a provider-generated credential mask. */
+/** Public connection view with a provider-generated credential mask. Its `vendor` is inferred for records saved without one. */
 export interface ConnectionSettingsView extends Omit<ConnectionRecord, 'secretRef' | 'id'> {
   readonly id: string
+  /** Absent on cloud connections. */
+  readonly channel?: ConnectionChannel
   readonly credentialConfigured: boolean
   readonly maskedSecret?: string
 }
@@ -301,6 +339,14 @@ export class ConnectionSelector {
   }
 
   #resetRotation(connection: ConnectionRecord): void {
+    if (connection.models.length === 0) {
+      // Every model of the vendor may have a pool.
+      const prefix = JSON.stringify([connection.source, connection.kind]).slice(0, -1)
+      for (const key of this.#rotations.keys()) {
+        if (key.startsWith(`${prefix},`)) this.#rotations.delete(key)
+      }
+      return
+    }
     for (const model of connection.models) {
       this.#rotations.delete(poolKey({ kind: connection.kind, source: connection.source, model }))
     }
@@ -350,7 +396,7 @@ export class ConnectionSelector {
     const excluded = new Set(request.excludedConnectionIds ?? [])
     return [...this.#connections.values()]
       .filter(({ record, retryAt }) => record.enabled && record.source === request.source
-        && record.kind === request.kind && record.models.includes(request.model)
+        && record.kind === request.kind && connectionServes(record, request.model)
         && !excluded.has(record.id)
         && record.health !== 'half_open' && (record.health !== 'open' || now >= retryAt))
       .sort((left, right) => compareConnections(left.record, right.record))
@@ -486,7 +532,9 @@ function cloneConnection(connection: ConnectionRecord): ConnectionRecord {
     format: connection.format,
     baseUrl: connection.baseUrl,
     ...(connection.secretRef === undefined ? {} : { secretRef: connection.secretRef }),
+    ...(connection.vendor === undefined ? {} : { vendor: connection.vendor }),
     models: [...connection.models],
+    ...(connection.modelAliases === undefined ? {} : { modelAliases: { ...connection.modelAliases } }),
     weight: connection.weight,
     enabled: connection.enabled,
     health: connection.health,
@@ -495,8 +543,20 @@ function cloneConnection(connection: ConnectionRecord): ConnectionRecord {
 }
 
 function normalizeConnection(input: z.output<typeof ConnectionRecordSchema>): ConnectionRecord {
-  const { secretRef, ...base } = input
-  return secretRef === undefined ? base : { ...base, secretRef }
+  const { secretRef, vendor, modelAliases, ...base } = input
+  return {
+    ...base,
+    ...(secretRef === undefined ? {} : { secretRef }),
+    ...(vendor === undefined ? {} : { vendor }),
+    ...(modelAliases === undefined ? {} : { modelAliases }),
+  }
+}
+
+/** Vendor fields of a settings view. */
+function vendorView(record: ConnectionRecord): Pick<ConnectionSettingsView, 'vendor' | 'channel'> {
+  if (record.source !== 'byok') return {}
+  const vendor = connectionVendorId(record)
+  return { ...(vendor === undefined ? {} : { vendor }), channel: connectionChannel(record) }
 }
 
 function maskBaseUrl(value: string): string {
@@ -552,16 +612,21 @@ export class ConnectionsRemoteController extends TypertRemoteService {
   async list(kind?: ConnectionKind): Promise<readonly ConnectionSettingsView[]> {
     return Promise.all(this.ctx.connections.list(kind).map(async record => {
       const { secretRef, ...safe } = record
-      const baseUrl = maskBaseUrl(record.baseUrl)
-      if (record.source !== 'byok' || secretRef === undefined) return { ...safe, baseUrl, credentialConfigured: false }
+      const view = { ...safe, ...vendorView(record), baseUrl: maskBaseUrl(record.baseUrl) }
+      if (record.source !== 'byok' || secretRef === undefined) return { ...view, credentialConfigured: false }
       const info = await this.ctx.credentials.describe(credentialRef(secretRef))
       return {
-        ...safe,
-        baseUrl,
+        ...view,
         credentialConfigured: info.configured,
         ...(info.masked === undefined ? {} : { maskedSecret: info.masked }),
       }
     }))
+  }
+
+  /** List the vendors a connection can be added for, with their official addresses and models. */
+  @Remote('vendors')
+  vendors(): readonly ConnectionVendorView[] {
+    return connectionVendorViews(this.ctx.get('generation')?.listModels() ?? [])
   }
 
   /** Create or update a connection. Moving a saved BYOK key to another origin requires a new secret. */
@@ -576,11 +641,15 @@ export class ConnectionsRemoteController extends TypertRemoteService {
     if (existing?.source === 'cloud') {
       throw new GenerationError('Cloud connections are read-only and managed by the Host', 'HUA_GEN_INVALID_CONFIG')
     }
+    const baseUrl = parsed.baseUrl ?? existing?.baseUrl
+    if (baseUrl === undefined) {
+      throw new GenerationError('Enter the address of the new connection', 'HUA_GEN_INVALID_CONFIG')
+    }
     let secretRef: string | undefined
     if (parsed.secret !== undefined) {
       secretRef = `HUA_CONNECTION_${String(id).replaceAll('-', '_').toUpperCase()}_${String(newConnectionId()).replaceAll('-', '_').toUpperCase()}`
     } else if (existing?.secretRef !== undefined) {
-      if (new URL(existing.baseUrl).origin !== new URL(parsed.baseUrl).origin) {
+      if (new URL(existing.baseUrl).origin !== new URL(baseUrl).origin) {
         throw new GenerationError('Enter a new API key when changing the connection origin', 'HUA_GEN_INVALID_CONFIG')
       }
       secretRef = existing.secretRef
@@ -591,9 +660,11 @@ export class ConnectionsRemoteController extends TypertRemoteService {
       source: parsed.source,
       upstream: parsed.upstream,
       format: parsed.format,
-      baseUrl: parsed.baseUrl,
+      baseUrl,
       ...(secretRef === undefined ? {} : { secretRef }),
+      ...(parsed.vendor === undefined ? {} : { vendor: parsed.vendor }),
       models: parsed.models,
+      ...(parsed.modelAliases === undefined ? {} : { modelAliases: parsed.modelAliases }),
       weight: parsed.weight,
       enabled: parsed.enabled,
       health: existing?.health ?? 'healthy',
@@ -621,6 +692,7 @@ export class ConnectionsRemoteController extends TypertRemoteService {
       : undefined
     return {
       ...safe,
+      ...vendorView(record),
       baseUrl: maskBaseUrl(record.baseUrl),
       credentialConfigured: info?.configured ?? false,
       ...(info?.masked === undefined ? {} : { maskedSecret: info.masked }),

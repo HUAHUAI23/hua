@@ -463,7 +463,7 @@ export class VolcengineArkSeedanceCaller implements ModelCaller {
     const params = this.#parseTask(task, context)
     const media = await Promise.all(task.media.map(input => this.#media(input, context)))
     const body = JSON.stringify({
-      model: this.#model,
+      model: context.modelAliases?.[this.key] ?? this.#model,
       content: [{ type: 'text', text: params.prompt }, ...media],
       duration: params.durationSeconds,
       ratio: params.ratio,
