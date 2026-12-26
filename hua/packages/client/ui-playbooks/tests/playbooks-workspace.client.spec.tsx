@@ -343,17 +343,17 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       return panel
     }
     const panel = await open()
-    fireEvent.click(await screen.findByText(en.writingEstimate))
-    expect(await screen.findByText('Cost limit · 1 CNY')).toBeTruthy()
+    const start = await screen.findByText(en.writingStart)
     expect(screen.getByText(`${en.basisSource} · v1`)).toBeTruthy()
+    expect(screen.queryByText(/Cost limit/)).toBeNull()
     expect(run).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByText(en.writingApprove))
+    fireEvent.click(start)
     await screen.findByText(en.writingReconcile)
     expect(screen.queryByText(en.writingAdopt)).toBeNull()
     return { ...bench, work, panel, open, run, source, settled, delivery }
   }
 
-  it('缺价时指明模型并提供价格设置入口，填好返回后可直接重新估价', async () => {
+  it('模型缺价时按材料快照一次发起写作', async () => {
     const scope = { kind: 'canvas', id: newCanvasId() } as const
     const { actions, documents, playbooks } = createFakeWorkbench([{ id: scope.id, title: 'Canvas' }])
     const source = documents.create(scope, { title: 'Novel', kind: 'text', content: 'Opening', author: 'person' })
@@ -361,21 +361,18 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       title: 'Rain', methodId: playbooks.publish(scope, SAMPLE_METHOD_DEF).id,
       source: { documentId: source.id, version: 1 }, episodes: [{ episode: 1, title: 'First' }],
     })
-    vi.spyOn(actions, 'estimate').mockRejectedValueOnce(Object.assign(new Error('HUA_PLY_APPROVAL_REQUIRED'), {
-      code: 'HUA_PLY_APPROVAL_REQUIRED', details: { model: 'local/unpriced', priceMissing: true },
+    vi.spyOn(actions, 'estimate').mockImplementation(async step => ({
+      ...playbooks.estimate(step), ceiling: { amount: 0, currency: 'UNPRICED', metrics: {} },
     }))
+    const run = vi.spyOn(actions, 'run')
     render(<PlaybooksWorkspace actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
     fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
-    fireEvent.click(await screen.findByText(en.writingEstimate))
-    await screen.findByText(en.writingPriceMissing.replace('{model}', 'unpriced'), { exact: false })
-    fireEvent.click(screen.getByText(en.writingPriceSettings))
-    expect(actions.openModelPrice).toHaveBeenCalledWith('local/unpriced')
-    fireEvent.click(screen.getByText(en.writingEstimate))
-    await screen.findByText(en.writingApprove)
-    expect(screen.queryByText(en.writingPriceSettings)).toBeNull()
+    fireEvent.click(await screen.findByText(en.writingStart))
+    await waitFor(() => { expect(run).toHaveBeenCalledOnce() })
+    expect(actions.openModelPrice).not.toHaveBeenCalled()
   })
 
-  it.each(['failed', 'interrupted'] as const)('后台 %s 的原因和费用保留到下一次估价，无需手动核对', async status => {
+  it.each(['failed', 'interrupted'] as const)('后台 %s 的原因和费用保留到下一次写作，无需手动核对', async status => {
     const { work, playbooks, run, actions, settled, delivery, execute } = await startWriting(false, status)
     const check = vi.spyOn(actions, 'reconcile')
     const active = playbooks.read(work.id).activeRun!
@@ -387,15 +384,15 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     const result = playbooks.reconcile(active.id)
     expect(result.state).toBe(status)
     settled.resolve(result)
-    await screen.findByText(en.writingEstimate)
+    await screen.findByText(en.writingStart)
     delivery.resolve(true)
     expect(await screen.findByText(new RegExp(reason))).toHaveProperty('textContent', `${en[status]} · ${reason}`)
     expect(screen.getByText('Spent · 1 CNY')).toBeTruthy()
     expect(check).not.toHaveBeenCalled()
     expect(run).toHaveBeenCalledTimes(1)
     expect(execute).toHaveBeenCalledTimes(1)
-    fireEvent.click(screen.getByText(en.writingEstimate))
-    await screen.findByText(en.writingApprove)
+    fireEvent.click(screen.getByText(en.writingStart))
+    await waitFor(() => { expect(run).toHaveBeenCalledTimes(2) })
     expect(screen.queryByText(new RegExp(reason))).toBeNull()
     expect(screen.queryByText('Spent · 1 CNY')).toBeNull()
   })
@@ -446,7 +443,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     await screen.findByText('draft')
     expect(screen.getByText(en.writingAdopt).hasAttribute('disabled')).toBe(true)
     fireEvent.click(screen.getByText(en.writingReject))
-    await screen.findByText(en.writingEstimate)
+    await screen.findByText(en.writingStart)
     expect(playbooks.read(work.id).checkpoints).toHaveLength(0)
   })
 

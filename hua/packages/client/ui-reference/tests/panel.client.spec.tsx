@@ -29,7 +29,7 @@ function fixture(models: string[] = []) {
       if (!signal.aborted) await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
     },
     insert: vi.fn<Connection['insert']>(), preview: vi.fn<Connection['preview']>(),
-    canvasId: id, quoteCompile: vi.fn<Connection['quoteCompile']>(), compile: vi.fn<Connection['compile']>(),
+    canvasId: id, compile: vi.fn<Connection['compile']>(),
     release: vi.fn(), upload: async () => mediaId, attach: async () => 'ref',
     list: async () => ({ videos: [{ id: mediaId, title: '视频' }], documents: [{ id: 'd', title: '分镜' }], bindings: [binding], models }),
     read: vi.fn<Connection['read']>().mockResolvedValue({
@@ -94,22 +94,21 @@ it('无视觉授权仍可采样，按原片绝对时间定位帧与镜头', asyn
   expect(api.estimate).not.toHaveBeenCalled()
 })
 
-it('估价不外发，改选区后丢弃报价，重新确认才送出', async () => {
-  const { panel, api } = fixture(['recorded/vision'])
+it('采样后显示外发范围，改选区后重新采样，一次发起分析', async () => {
+  const { panel, api } = fixture(['recorded/vision', 'recorded/other'])
   const view = render(panel)
-  async function quote() {
-    fireEvent.click(await view.findByText(zh.reference_sample))
-    fireEvent.click(await view.findByText(zh.estimate))
-    await view.findByText(/2 CNY/)
-  }
-  await quote()
-  expect(view.getByText(/发送静帧/).textContent).toContain('2 帧')
+  fireEvent.click(await view.findByText(zh.reference_sample))
+  expect((await view.findByText(/发送静帧 ·/)).textContent).toContain('2 帧')
+  expect(view.queryByText(/2 CNY/)).toBeNull()
   fireEvent.change(view.getByLabelText(/终点/), { target: { value: '5000' } })
-  expect(view.queryByText(zh.approve)).toBeNull()
+  expect(view.queryByText(zh.analyze)).toBeNull()
   expect(api.analyze).not.toHaveBeenCalled()
-  await quote()
-  fireEvent.click(view.getByText(zh.approve))
+  fireEvent.click(view.getByText(zh.reference_sample))
+  await view.findByText(zh.analyze)
+  fireEvent.change(view.getByLabelText(zh.model), { target: { value: 'recorded/other' } })
+  fireEvent.click(await view.findByText(zh.analyze))
   await waitFor(() => { expect(api.analyze).toHaveBeenCalledOnce() })
+  expect(api.analyze).toHaveBeenCalledWith(expect.objectContaining({ model: 'recorded/other' }), expect.objectContaining({ fingerprint: 'fp' }))
 })
 
 it('本地采样尚未返回时仍可取消另一客户端启动的作业', async () => {
@@ -176,13 +175,12 @@ it('引用修改与拆合按顺序预览，确认时提交 Host 分配的镜号'
   ])
 })
 
-it('只编译选中的已存手改，另行授权，报价与运行均不携带原片或抽帧', async () => {
+it('一次编译选中的已存手改，运行不携带原片或抽帧', async () => {
   const { panel, api } = fixture()
   const base = await api.readEditor('ref')
   const shot = { ...base.shots[0]!, imagePrompt: '晨光', frameMs: [4400] }
   api.readEditor.mockResolvedValue({ ...base, shots: [shot, { ...shot, shotId: ShotIdSchema.parse('R3') }] })
   const usage = { amount: 2, currency: 'CNY', metrics: {} }
-  api.quoteCompile.mockResolvedValue(usage)
   api.compile.mockResolvedValue({
     status: 'succeeded', runId: brandString<ChainRunId>('run'), receipts: [], diagnostics: [], usage,
     candidate: { chain: 'shots_compile', graph: { items: [{
@@ -194,16 +192,13 @@ it('只编译选中的已存手改，另行授权，报价与运行均不携带�
   fireEvent.click(await view.findByText('R2'))
   fireEvent.change(view.getByLabelText(zh.videoModel), { target: { value: 'video' } })
   fireEvent.change(view.getByLabelText(zh.imageModel), { target: { value: 'image' } })
-  fireEvent.click(view.getByText(zh.quoteCompile))
-  await view.findByText(zh.authorize)
   expect(api.compile).not.toHaveBeenCalled()
   fireEvent.change(view.getByLabelText(zh.videoModel), { target: { value: 'video2' } })
-  expect(view.queryByText(zh.authorize)).toBeNull()
-  fireEvent.click(view.getByText(zh.quoteCompile))
-  fireEvent.click(await view.findByText(zh.authorize))
+  fireEvent.click(view.getByText(zh.startCompile))
+  expect(api.compile).toHaveBeenCalledOnce()
   await view.findByText(/需调整时长/)
   expect(view.getByText(zh.insert).matches(':disabled')).toBe(true)
-  const request = api.quoteCompile.mock.calls[1]![0]
+  const request = api.compile.mock.calls[0]![0]
   expect(request.intent).toEqual({
     canvasId: api.canvasId, storyboard: { documentId: base.documentId, version: 3 }, shotIds: ['R2'],
     video: { model: 'video2', params: {} }, firstFrame: { model: 'image', params: {} }, assets: { includeImages: true },
@@ -263,11 +258,9 @@ it('新运行清除旧差异并忽略迟到的比较，只采纳和编译重新�
   const edits = [{ kind: 'adopt', runId: 'B', shotId: 'R3' }]
   expect(api.compare).toHaveBeenLastCalledWith('ref', 3, edits)
   expect(api.save).toHaveBeenCalledWith('ref', 3, edits)
-  api.quoteCompile.mockResolvedValue({ amount: 2, currency: 'CNY', metrics: {} })
   fireEvent.change(view.getByLabelText(zh.videoModel), { target: { value: 'video' } })
-  fireEvent.click(view.getByText(zh.quoteCompile))
-  await view.findByText(zh.authorize)
-  expect(api.quoteCompile.mock.calls[0]![0].intent).toMatchObject({
+  fireEvent.click(view.getByText(zh.startCompile))
+  expect(api.compile.mock.calls[0]![0].intent).toMatchObject({
     storyboard: { version: 4 }, shotIds: ['R3'], edits: [{ shotId: 'R3', body: '新候选' }],
   })
 })
@@ -341,7 +334,6 @@ it.each(['group', 'node', 'stale', 'fingerprint', 'pending'])('确认后只按�
   const key = PlanNodeKeySchema.parse('R2-video')
   const nodeId = newNodeId()
   const groupId = newNodeId()
-  api.quoteCompile.mockResolvedValue(usage)
   api.compile.mockResolvedValue({
     status: 'succeeded', runId, receipts: [], diagnostics: [], usage,
     candidate: { chain: 'shots_compile', graph: { items: [{
@@ -362,8 +354,7 @@ it.each(['group', 'node', 'stale', 'fingerprint', 'pending'])('确认后只按�
   const view = render(panel)
   fireEvent.click(await view.findByText('R2'))
   fireEvent.change(view.getByLabelText(zh.videoModel), { target: { value: 'video' } })
-  fireEvent.click(view.getByText(zh.quoteCompile))
-  fireEvent.click(await view.findByText(zh.authorize))
+  fireEvent.click(view.getByText(zh.startCompile))
   await view.findByText('雨夜推近')
   expect(api.insert).not.toHaveBeenCalled()
   fireEvent.click(view.getByText(zh.insert))
@@ -391,18 +382,17 @@ it.each(['group', 'node', 'stale', 'fingerprint', 'pending'])('确认后只按�
   expect(api.preview).toHaveBeenCalledWith(mode === 'group' ? groupId : nodeId)
 })
 
-it('缺价时指明模型并提供价格设置入口，填好返回后可重新估价', async () => {
+it('缺价时指明模型并提供价格设置入口，填好返回后可重试', async () => {
   const { panel, api } = fixture(['recorded/vision'])
   api.estimate.mockRejectedValueOnce(Object.assign(new Error('HUA_REF_APPROVAL_REQUIRED'), {
     details: { model: 'recorded/vision', priceMissing: true },
   }))
   const view = render(panel)
   fireEvent.click(await view.findByText(zh.reference_sample))
-  fireEvent.click(await view.findByText(zh.estimate))
   await view.findByText(zh.priceMissing.replace('{model}', 'vision'))
   fireEvent.click(view.getByText(zh.priceSettings))
   expect(api.openModelPrice).toHaveBeenCalledWith('recorded/vision')
-  fireEvent.click(view.getByText(zh.estimate))
-  await view.findByText(/2 CNY/)
+  fireEvent.click(view.getByText(zh.retry))
+  await view.findByText(zh.analyze)
   expect(view.queryByText(zh.priceSettings)).toBeNull()
 })

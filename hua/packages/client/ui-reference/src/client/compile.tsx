@@ -1,4 +1,4 @@
-/** 报价只绑定一份已存分镜的选镜和模型，用户另行确认后才能运行。 */
+/** 编译仅使用选中的已存镜头和模型，插入画布需单独确认。 */
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { isPlanItemBlocked, ModelKeySchema, type InsertPlanResult, type ShotId } from '@hua/contracts'
 import { uuidv7 } from '@hua/ids'
@@ -8,13 +8,11 @@ import type { CompileRequest, Connection } from './actions.ts'
 import css from './card.module.css'
 
 type Props = Pick<PropsLocale<'huaReference'>, 't'> & { api: Connection; base: EditorDraft; disabled: boolean }
-type Quote = { input: CompileRequest; amount: number; currency: string }
 
 export function Compile({ api, base, t, disabled }: Props) {
   const [selected, select] = useState<ShotId[]>([])
   const [video, setVideo] = useState('')
   const [image, setImage] = useState('')
-  const [offer, quote] = useState<Quote>()
   const [outcome, finish] = useState<Awaited<ReturnType<Connection['compile']>>>()
   const [receipt, applied] = useState<InsertPlanResult>()
   const [insertError, warn] = useState<'stalePlan' | 'pendingReceipt' | 'insertError'>()
@@ -24,7 +22,7 @@ export function Compile({ api, base, t, disabled }: Props) {
   useEffect(() => () => watcher.current?.abort(), [])
   const shots = base.shots.filter(shot => selected.includes(shot.shotId))
   const needsImage = shots.some(shot => shot.imagePrompt)
-  function reset() { applied(undefined); warn(undefined); quote(undefined); finish(undefined); fail(false) }
+  function reset() { applied(undefined); warn(undefined); finish(undefined); fail(false) }
   async function insert() {
     if (!outcome) return
     pending(true)
@@ -42,12 +40,6 @@ export function Compile({ api, base, t, disabled }: Props) {
     pending(true)
     reset()
     try {
-      if (offer) {
-        const controller = new AbortController()
-        watcher.current = controller
-        finish(await api.compile(offer.input, controller.signal))
-        return
-      }
       const input: CompileRequest = {
         chain: 'shots_compile', locale: 'zh-Hans', idempotencyKey: uuidv7(),
         intent: {
@@ -59,8 +51,9 @@ export function Compile({ api, base, t, disabled }: Props) {
             ({ shotId, body: videoPrompt, firstFrame: imagePrompt ?? null })),
         },
       }
-      const { amount, currency } = await api.quoteCompile(input)
-      quote({ input, amount, currency })
+      const controller = new AbortController()
+      watcher.current = controller
+      finish(await api.compile(input, controller.signal))
     } catch { fail(true) } finally { pending(false) }
   }
   const candidate = outcome?.status === 'succeeded' ? outcome.candidate : undefined
@@ -75,9 +68,8 @@ export function Compile({ api, base, t, disabled }: Props) {
     <div className={css.row}>
       <label>{t('videoModel')}<input value={video} onChange={event => { setVideo(event.target.value) }} /></label>
       {needsImage && <label>{t('imageModel')}<input value={image} onChange={event => { setImage(event.target.value) }} /></label>}
-      {offer && <strong>{t('limit')} {offer.amount} {offer.currency}</strong>}
       <button type="button" disabled={!shots.length || !video.trim() || (needsImage && !image.trim())}
-        onClick={() => void execute()}>{t(busy ? 'loading' : offer ? 'authorize' : 'quoteCompile')}</button>
+        onClick={() => void execute()}>{t(busy ? 'loading' : 'startCompile')}</button>
     </div>
     {(error || (outcome && !candidate)) && <p role="alert">{t('compileError')} {outcome && 'errorCode' in outcome && outcome.errorCode}</p>}
     {outcome?.diagnostics.map((entry, i) => <p key={i}>{entry.shotId} · {entry.code} {entry.message}</p>)}
