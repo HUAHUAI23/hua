@@ -397,6 +397,50 @@ describe('@hua/gen-tasks', () => {
       expect(gateway.providerSubmissions).toEqual([gatewayId])
     })
 
+    it.each(['direct', 'known ID', 'lost 202'] as const)('retries %s cancellation after a 503 and Retry-After', async path => {
+      const { open, input, stored, gateway, request, database } = await gatewayFixture()
+      vi.useFakeTimers({ now: 1_000, toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+      const options = { now: () => Date.now(), config: { pollBackoffMs: [100] } }
+      let tasks = open(options)
+      const { id } = tasks.create(input)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(tasks.get(id)?.status).toBe('running')
+      const taskId = String(stored()?.provider_task_id)
+      const respond = gateway.respond.bind(gateway)
+      const cancellations: number[] = []
+      gateway.autoConfirmCancel = true
+      vi.spyOn(gateway, 'respond').mockImplementation(async (...args) => {
+        if (args[1].name === 'cancelMediaTask') {
+          cancellations.push(Date.now())
+          if (cancellations.length === 1) return new Response(null, { status: 503, headers: { 'Retry-After': '1' } })
+        }
+        return respond(...args)
+      })
+      if (path === 'direct') {
+        await expect(tasks.cancel(id)).rejects.toMatchObject({ code: 'HUA_TASK_CANCEL_UNCONFIRMED' })
+      } else {
+        tasks.dispose()
+        database.transaction(db => {
+          db.run('UPDATE gen_tasks SET cloud_cancel_requested_at=? WHERE id=?', [Date.now(), id])
+          if (path === 'lost 202') db.run("UPDATE gen_tasks SET status='submitting',provider_task_id=NULL,next_poll_at=NULL WHERE id=?", [id])
+        })
+        tasks = open(options)
+        await vi.advanceTimersByTimeAsync(path === 'known ID' ? 100 : 0)
+        expect(request.mock.calls[1]?.[1].name).toBe(path === 'known ID' ? 'getMediaTask' : 'getMediaTaskByKey')
+      }
+      const failedAt = Date.now()
+      await vi.advanceTimersByTimeAsync(999)
+      expect(cancellations).toEqual([failedAt])
+      expect(gateway.isCancelRequested(taskId)).toBe(false)
+      expect(tasks.get(id)).toMatchObject({ status: 'running', cancelRequestedAt: 1_000 })
+      await vi.advanceTimersByTimeAsync(1)
+      expect(cancellations).toEqual([failedAt, failedAt + 1_000])
+      expect(gateway.isCancelRequested(taskId)).toBe(true)
+      expect(tasks.get(id)).toMatchObject({ status: 'cancelled', providerTaskId: taskId })
+      expect(gateway.freezes).toHaveLength(1)
+      expect(gateway.providerSubmissions).toEqual([taskId])
+    })
+
     it('keeps 202 pending, coalesces cancellation and imports a winning delivery with its actual charge', async () => {
       const { open, input, stored, gateway, request, media, store } = await gatewayFixture()
       const callFinished = vi.fn<NonNullable<GenTaskDependencies['callFinished']>>()

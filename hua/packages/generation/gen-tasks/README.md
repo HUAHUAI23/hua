@@ -30,7 +30,7 @@ BYOK 提交阶段按健康与权重顺序尝试连接。只有允许新提交且
 
 云端任务发出后，Host 退出保留 submitting 与原提交键。重启按键查回原回执不受报价过期影响，已有网关 ID 的 running 任务按 ID 轮询。Host 只在原账号和环境下恢复。网关核账时仍为 running，`GenTask.reconciling` 反映本次运行最近一次在途回执，变化时发送 `hua/task/updated`。轮询的可重试错误也遵守网关的 `Retry-After`。
 
-已发送的云端任务先保存本次尝试的 `cancelRequestedAt`。还没有网关 ID 时，调用方收到 `HUA_TASK_CANCEL_UNCONFIRMED`，拿到 ID 后任务服务继续取消。重启先核对原回执，仍在途才恢复取消。重复请求共用一次在途取消，202 由 caller 继续查询，确认 cancelled 后才结算为取消。可用 `deriveCloudTaskDisplayPhase(task)` 区分取消待确认和核账中。交付抢先时保留实扣，继续导入产物，下载期间拒绝取消。短期下载地址只供本次导入使用，任务表保存网关 ID 和产物元数据。
+已发送的云端任务先保存本次尝试的 `cancelRequestedAt`。还没有网关 ID 时，调用方收到 `HUA_TASK_CANCEL_UNCONFIRMED`，拿到 ID 后任务服务继续取消。重启先核对原回执，仍在途才恢复取消。取消请求暂时失败时，调用方收到 `HUA_TASK_CANCEL_UNCONFIRMED`，任务服务按轮询退避和网关的 `Retry-After` 等待，查到原任务仍在途后自动重发取消。重复请求共用一次在途取消，202 由 caller 继续查询，确认 cancelled 后才结算为取消。可用 `deriveCloudTaskDisplayPhase(task)` 区分取消待确认和核账中。交付抢先时保留实扣，继续导入产物，下载期间拒绝取消。短期下载地址只供本次导入使用，任务表保存网关 ID 和产物元数据。
 
 Host 启动时扫描 queued、submitting、running 和 downloading 任务。每条重新纳入调度的任务发出一次 `hua/task/recovered(id, status)`，参数为任务 ID 和对账前的状态。调用方可在取消事务中用 `ctx.genTasks.blockSubmission(db, idempotencyKey)` 禁止新提交，提交事务后仍需调用 `cancel` 处理活跃任务。恢复或首次调度时，已禁止提交的 queued 任务直接进入 cancelled，其余 queued 任务进入提交检查。running 沿用原轮询时间和期限，downloading 直接复用保存的结果。地址过期时记录 `HUA_TASK_RESULT_EXPIRED` 并停止下载。
 

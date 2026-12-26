@@ -128,15 +128,24 @@ describe('@hua/generation-cloud caller, FakeCloudMediaGateway and crash recovery
       })
     }
 
-    // 202 pending cancellation resolves only after gateway confirms cancelled.
-    const cancelPromise = setup.caller.cancel(videoTaskWithInput, {
+    // A failed confirmation GET after 202 must not restart the cancellation POST.
+    const methods: string[] = []
+    await setup.caller.cancel(videoTaskWithInput, {
       ...route1,
       providerTaskId: started.providerTaskId!,
+      transport: {
+        async request(input, init) {
+          methods.push(init?.method ?? 'GET')
+          if (methods.length === 2) {
+            expect(setup.gateway.isCancelRequested(started.providerTaskId!)).toBe(true)
+            setup.gateway.settleCancelled(started.providerTaskId!)
+            return new Response(null, { status: 503 })
+          }
+          return route1.transport.request(input, init)
+        },
+      },
     })
-    await new Promise(resolve => { setTimeout(resolve, 10) })
-    expect(setup.gateway.isCancelRequested(started.providerTaskId!)).toBe(true)
-    setup.gateway.settleCancelled(started.providerTaskId!)
-    await cancelPromise
+    expect(methods).toEqual(['POST', 'GET', 'GET'])
 
     const cancelledPoll = await setup.caller.poll(videoTaskWithInput, {
       ...route1,

@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import {
+  AccountError,
   createFakeCloudAccess,
   readCloudHttpError,
   type AccountBinding,
@@ -397,6 +398,7 @@ export class CloudGatewayMediaCaller implements TaskCaller {
       },
     )
     let receipt: ProviderPoll = await this.readReceipt(response, task, context)
+    let retryAfterMs = receipt.retryAfterMs
     while (receipt.status !== 'cancelled') {
       if (receipt.status === 'succeeded') {
         throw new ProviderCallerError('Media delivery completed before cancellation settled', 'HUA_GEN_PROVIDER_FAILED', {
@@ -407,8 +409,16 @@ export class CloudGatewayMediaCaller implements TaskCaller {
       if (receipt.status === 'failed') {
         throw new ProviderCallerError(receipt.errorCode ?? 'HUA_GW_OUTCOME_UNKNOWN', 'HUA_GEN_PROVIDER_FAILED')
       }
-      await waitAbortable(Math.max(this.cancelPollIntervalMs, receipt.retryAfterMs ?? 0), context.signal)
-      receipt = await this.poll(task, context)
+      await waitAbortable(Math.max(this.cancelPollIntervalMs, retryAfterMs ?? 0), context.signal)
+      try {
+        receipt = await this.poll(task, context)
+        retryAfterMs = receipt.retryAfterMs
+      } catch (error) {
+        // 取消已受理。确认查询暂时失败时只重试 GET。
+        if (error instanceof ProviderCallerError && error.code === 'HUA_GEN_PROVIDER_RETRYABLE') retryAfterMs = error.retryAfterMs
+        else if (error instanceof AccountError && error.code === 'HUA_ACCOUNT_UNAVAILABLE') retryAfterMs = undefined
+        else throw error
+      }
     }
   }
 

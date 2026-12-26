@@ -262,6 +262,7 @@ interface Attempt {
   readonly deadline: ReturnType<typeof setTimeout>
   submission: 'unsent' | 'sent' | 'recovering'
   cancellation?: Promise<void>
+  cancelAfterPollAt?: number
   reconciling?: boolean
 }
 
@@ -513,7 +514,9 @@ export class GenTasksService implements GenTasks {
   }
 
   #cancelOnce(task: GenTask, attempt: Attempt, providerTaskId: string): Promise<void> {
-    attempt.cancellation ??= this.#cancelRemote(task, attempt, providerTaskId).finally(() => {
+    if (attempt.cancellation) return attempt.cancellation
+    delete attempt.cancelAfterPollAt
+    attempt.cancellation = this.#cancelRemote(task, attempt, providerTaskId).finally(() => {
       delete attempt.cancellation
     })
     return attempt.cancellation
@@ -556,6 +559,10 @@ export class GenTasksService implements GenTasks {
       if (signal.aborted) {
         if (task.source === 'cloud' && !this.#disposed && this.get(task.id)?.status === 'cancelled') return
         throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+      }
+      if (task.source === 'cloud' && error instanceof HarnessError
+        && (error.code === 'HUA_GEN_PROVIDER_RETRYABLE' || error.code === 'HUA_ACCOUNT_UNAVAILABLE')) {
+        attempt.cancelAfterPollAt = this.#nextPoll(task, 0, error instanceof ProviderCallerError ? error.retryAfterMs : undefined)
       }
       // Some providers only support cancellation while the remote task is queued.
       if (task.source === 'cloud' || cancellation !== 'remote' || !(error instanceof GenerationError && error.code === 'HUA_GEN_UNSUPPORTED')) {
@@ -726,7 +733,8 @@ export class GenTasksService implements GenTasks {
         this.#transition(task, 'failed', { errorCode: 'HUA_TASK_INVALID_INPUT' })
         return
       }
-      return this.#poll(task, attempt, task.providerTaskId, task.nextPollAt ?? this.#now(), task.cancelRequestedAt !== undefined)
+      if (task.cancelRequestedAt !== undefined) attempt.cancelAfterPollAt = this.#now()
+      return this.#poll(task, attempt, task.providerTaskId, task.nextPollAt ?? this.#now())
     }
 
     // The prior process may already have paid for this submission, even without a local receipt.
@@ -1140,11 +1148,12 @@ export class GenTasksService implements GenTasks {
     return Math.min(task.deadlineAt, this.#now() + Math.max(this.#delay(step), Number.isFinite(hint) ? Math.ceil(hint) : 0))
   }
 
-  async #poll(task: GenTask, attempt: Attempt, providerTaskId: string, next: number, resumeCancel = false): Promise<void> {
+  async #poll(task: GenTask, attempt: Attempt, providerTaskId: string, next: number): Promise<void> {
     const { id } = task
     const { signal } = attempt.controller
     for (let step = 1; this.#active.get(id) === attempt; step++) {
       await wait(next - this.#now(), signal)
+      const pollAt = Math.max(next, this.#now())
       // The gateway caller already polls a pending 202 cancellation.
       if (task.source === 'cloud' && attempt.cancellation) await this.#waitCloudCancel(task, attempt, attempt.cancellation)
       if (signal.aborted) return
@@ -1249,8 +1258,7 @@ export class GenTasksService implements GenTasks {
           attempt.reconciling = Boolean(poll.reconciling)
           this.#notify(this.requireTask(id), task.status)
         }
-        if (resumeCancel) {
-          resumeCancel = false
+        if (attempt.cancelAfterPollAt !== undefined && pollAt >= attempt.cancelAfterPollAt) {
           await this.#waitCloudCancel(task, attempt, this.#cancelOnce(task, attempt, providerTaskId))
         }
       }
