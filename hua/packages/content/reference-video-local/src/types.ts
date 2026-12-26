@@ -8,6 +8,23 @@ export interface Catalog {
   models: string[]
 }
 
+export interface BriefBase {
+  rev: number
+  candidateId?: string
+}
+
+export type BriefEdit = BriefBase & Partial<BriefFields>
+export type ReferenceBrief = BriefBase & BriefFields
+
+interface BriefFields {
+  focus: ('style' | 'camera' | 'narrative' | 'structure' | 'cast')[]
+  replacements: string
+  style: string
+  structure: string
+  narrative: string
+  cast: string
+}
+
 export interface Snapshot {
   unreadableDraft?: boolean
   shots: { id: string; startMs: number; endMs: number; action: string }[]

@@ -37,19 +37,21 @@
   height: 100%;
   overflow: auto;
   box-sizing: border-box;
-  padding: clamp(12px, 3vw, 32px);
+  padding: 14px 16px 28px;
   display: grid;
   align-content: start;
   grid-template-columns: minmax(0, 900px);
   justify-content: center;
-  gap: 14px;
+  gap: 12px;
   color: var(--dsw-alias-label-primary);
-  font-size: 14px;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  background: var(--dsw-alias-bg-base);
 }
-.panel h2 { margin: 0 auto 0 0; font-size: 18px; }
 .panel fieldset { border: 0; margin: 0; padding: 8px 0; min-width: 0; }
 .panel label { display: grid; gap: 4px; min-width: 0; }
-.panel input, .panel select, .panel button {
+.panel input, .panel button {
   max-width: 100%;
   min-width: 0;
   box-sizing: border-box;
@@ -71,3 +73,41 @@
 .editor textarea { min-width: 0; resize: vertical; font: inherit; color: inherit; background: inherit; border: 1px solid var(--dsw-alias-border-l3); border-radius: 6px; padding: 6px; }
 .fields label:last-child { grid-column: 1 / -1; }
 .editor button[aria-pressed=true] { border-color: currentColor; font-weight: 500; }
+.inspector {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 3;
+  width: min(640px, 52%);
+  background: var(--dsw-alias-bg-base);
+  border-inline-start: 1px solid var(--dsw-alias-border-l3);
+}
+@container (width < 720px) {
+  .inspector { width: min(420px, 100%); }
+}
+.panel h2, .panel h3, .panel strong, .panel legend { margin: 0; font-size: 14px; font-weight: 500; }
+.panel h2 { margin-inline-end: auto; }
+.panel small, .panel label { font-size: 12px; color: var(--dsw-alias-label-caption); }
+.panel progress { width: 100%; }
+.panel [role=alert] { margin: 0; color: var(--dsw-alias-label-primary); }
+.panel button { font-size: 12px; padding: 4px 8px; }
+.panel button[aria-pressed=true] { color: var(--dsw-alias-bg-base); background: var(--dsw-alias-label-primary); }
+.panel summary { cursor: pointer; }
+.player {
+  position: sticky;
+  top: -14px;
+  z-index: 1;
+  padding-block: 6px;
+  background: var(--dsw-alias-bg-base);
+  display: grid;
+  gap: 4px;
+}
+.player video { width: 100%; max-height: min(224px, 32vh); border-radius: 8px; }
+.player button { justify-self: end; border-color: transparent; }
+.editor textarea { width: 100%; box-sizing: border-box; color: var(--dsw-alias-label-primary); font-size: 13px; }
+.editor > div > label textarea { padding: 2px 0; border-color: transparent; }
+.editor > div > label textarea:hover, .editor > div > label textarea:focus { border-color: var(--dsw-alias-border-l3); }
+.shotLine { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 10px; align-items: start; }
+.shotLine > button { display: grid; text-align: start; background: var(--dsw-alias-interactive-bg-hover); border: 0; }
+.shotLine summary span { display: block; }
+.shotLine:has(details[open]) { grid-template-columns: minmax(0, 1fr); }
+.shotLine:has(details[open]) > button { grid-auto-flow: column; gap: 6px; justify-self: start; }

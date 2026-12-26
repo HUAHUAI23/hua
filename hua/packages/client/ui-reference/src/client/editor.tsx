@@ -152,8 +152,13 @@ export function Editor({ api, id, run, hasPreviewShots, t, target, seek, disable
         }
         const right = shots[index + 1]
         const cut = cuts[shotId] ?? String(Math.floor((startMs + endMs) / 2))
-        return <details key={shotId} className={css.card}>
-          <summary>{shot.shotId} · {shot.action}</summary>
+        return <div key={shotId} className={css.shotLine}>
+          <button type="button" aria-label={t('seek', { n: index + 1 })} onClick={() => { seek(startMs) }}>
+            R{index + 1}<small>{(startMs / 1000).toFixed(1)}s</small>
+          </button>
+          <details>
+          <summary><small>{[shot.framing, shot.camera, ((endMs - startMs) / 1000).toFixed(1) + 's'].filter(Boolean).join(' · ')}</small>
+            <span>{shot.action}</span></summary>
           <div className={css.row}>
             <button type="button" onClick={() => { seek(startMs) }}>{startMs / 1000}–{endMs / 1000}s</button>
             <label>{t('cut')}<input type="number" min={startMs + 1} max={endMs - 1} value={cut}
@@ -180,7 +185,8 @@ export function Editor({ api, id, run, hasPreviewShots, t, target, seek, disable
               update(patch)
             }} />
           </label>)}</div>
-        </details>
+          </details>
+        </div>
       })}
       {error && <p role="alert">{t('editError')}</p>}
       {busy && <small role="status">{t('loading')}</small>}
@@ -205,6 +211,6 @@ export function Editor({ api, id, run, hasPreviewShots, t, target, seek, disable
       </>}
     </fieldset>
     {!edits.length && base.source === 'document' &&
-      <Compile key={base.version} api={api} base={base} t={t} disabled={disabled} />}
+      <details><summary>{t('optional')}</summary><Compile key={base.version} api={api} base={base} t={t} disabled={disabled} /></details>}
   </>
 }

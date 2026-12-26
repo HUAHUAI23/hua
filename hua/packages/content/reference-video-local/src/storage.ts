@@ -13,6 +13,9 @@ import { createSampling, type SamplingOptions } from './sampling.ts'
 import { prepareSave } from './edit.ts'
 import { checkTimeline, createPageReader, selectRun } from './page.ts'
 import { readStoryboard } from './storyboard.ts'
+import { z } from 'zod'
+import { brief, briefPatch, observations, summarize } from './brief.ts'
+import type { BriefBase, BriefEdit, ReferenceBrief } from './types.ts'
 import { activeRun } from './migrations.ts'
 
 /** 媒体库按 ID 读原件，Host 另行核对其在当前项目或画布中的可见性。 */
@@ -187,6 +190,48 @@ export function createReferenceStorage(ctx: Context, access: ReferenceAccess, op
     return withReference(id, (db, ref, doc) => readPage(db, ref, doc, query))
   }
 
+  function latestSuccess(db: SqliteSession, id: ReferenceId) {
+    const row = db.get(`SELECT id FROM reference_runs WHERE reference_id=? AND state='succeeded'
+      AND candidate_json IS NOT NULL ORDER BY created_at DESC,rowid DESC LIMIT 1`, [id])
+    return row?.id as RefRunId | undefined
+  }
+
+  function readBrief(id: ReferenceId): ReferenceBrief {
+    return withReference(id, (db, ref) => {
+      const candidateId = latestSuccess(db, id)
+      const row = db.get('SELECT brief_json FROM reference_videos WHERE id=?', [id])
+      if (!row) notFound()
+      const content = candidateId && selectRun(db, ref, candidateId)?.content
+      const overview = content ? z.object({ overview: observations.optional() }).parse(JSON.parse(content)).overview : undefined
+      const saved = briefPatch.parse(JSON.parse(String(row.brief_json)))
+      return { rev: ref.rev, ...candidateId && { candidateId }, ...brief.parse({ focus: [], replacements: '', ...overview ?? summarize([]), ...saved }) }
+    })
+  }
+
+  function updateBrief(id: ReferenceId, rev: number, patch: Omit<BriefEdit, keyof BriefBase>, expectedCandidate?: string | null): ReferenceBrief {
+    const changes = briefPatch.safeParse(patch)
+    if (!changes.success || !Object.keys(changes.data).length) throw new ReferenceVideoError('HUA_REF_INVALID_OUTPUT')
+    const scope = access.current()
+    const updated = storage(() => ctx.huaDb.transaction(db => {
+      const row = db.get('SELECT * FROM reference_videos WHERE id=? AND scope_kind=? AND scope_id=? AND deleted_at IS NULL',
+        [id, scope.kind, scope.id])
+      if (!row) notFound()
+      const ref = binding(scope, row)
+      document(scope, ref.documentId)
+      if (ref.rev !== rev || (expectedCandidate !== undefined && expectedCandidate !== (latestSuccess(db, id) ?? null))) {
+        throw new DocumentError('HUA_DOC_VERSION_CONFLICT', ref.rev)
+      }
+      requireIdle(db, id)
+      const saved = briefPatch.parse(JSON.parse(String(row.brief_json)))
+      const next = { ...saved, ...changes.data }
+      if (next.focus) next.focus = [...new Set(next.focus)]
+      db.writeSyncable('reference_videos', { id, brief_json: JSON.stringify(next) })
+      return { ...ref, rev: rev + 1 }
+    }))
+    publish('update', updated)
+    return readBrief(id)
+  }
+
   function readPanel(id: ReferenceId) {
     return withReference(id, (db, ref, doc) => {
       const run = selectRun(db, ref)?.run
@@ -201,18 +246,22 @@ export function createReferenceStorage(ctx: Context, access: ReferenceAccess, op
         if (!(error instanceof ReferenceVideoError && error.code === 'HUA_REF_INVALID_SHOT')) throw error
         unreadableDraft = true
       }
-      return { run, unreadableDraft, shots: candidate?.shots.length ? candidate.shots : draft }
+      if (candidate?.shots.length) return { run, unreadableDraft, shots: candidate.shots }
+      const previous = !draft.length && latestSuccess(db, id)
+      const shots = previous ? readPage(db, ref, doc, { runId: previous, limit: 100 }).shots : draft
+      return { run, unreadableDraft, shots }
     })
   }
 
   function readEditor(id: ReferenceId) {
     return withReference(id, (db, ref, doc) => {
       const all = { limit: Number.MAX_SAFE_INTEGER }
-      const { shots, run, version } = readPage(db, ref, doc, all)
+      const { shots, version } = readPage(db, ref, doc, all)
       const documentId = ref.documentId
-      if (!shots.length && run?.state === 'succeeded') {
-        const candidate = readPage(db, ref, doc, { ...all, runId: run.runId })
-        return { documentId, version, source: 'candidate' as const, runId: run.runId, shots: candidate.shots }
+      const runId = !shots.length && latestSuccess(db, id)
+      if (runId) {
+        const candidate = readPage(db, ref, doc, { ...all, runId })
+        return { documentId, version, source: 'candidate' as const, runId, shots: candidate.shots }
       }
       return { documentId, version, source: 'document' as const, shots }
     })
@@ -285,5 +334,5 @@ export function createReferenceStorage(ctx: Context, access: ReferenceAccess, op
   const service = { attach, list, read, save, detach, sample: sampling.sample } satisfies
     Pick<ReferenceVideo, 'attach' | 'list' | 'read' | 'save' | 'detach' | 'sample'>
   const verify = (id: ReferenceId): LocalReference => withReference(id, (_, ref) => ref)
-  return { ...service, readEditor, readPanel, previewSave, findSavedVersion, preview: sampling.preview, currentSample: sampling.currentSample, verify }
+  return { ...service, readBrief, updateBrief, readEditor, readPanel, previewSave, findSavedVersion, preview: sampling.preview, currentSample: sampling.currentSample, verify }
 }

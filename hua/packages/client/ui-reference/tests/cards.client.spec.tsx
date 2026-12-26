@@ -78,9 +78,9 @@ it('取消需确认，失败时显示核对提示，不自动重试', async () =
   expect(cancel).toHaveBeenCalledExactlyOnceWith('hua-reference-0')
 })
 
-it('七个入口按调用名和版本分派，错配回退，保留差异、费用未知和解除说明', () => {
+it('旧七种卡与复刻范围卡按调用名和版本分派，错配回退，保留差异、费用未知和解除说明', () => {
   const { row } = fixture()
-  expect(names).toHaveLength(7)
+  expect(names).toHaveLength(8)
   const item = records[2]!
   const meta = { ...item.meta, schema: 'hua.reference.v1' }
   const view = render(<>
@@ -119,4 +119,14 @@ it('缺价失败保留通用行并提供价格设置入口', () => {
   expect(openModelPrice).toHaveBeenCalledWith('local/vision')
   view.rerender(row(records[0]!, failed('该视觉模型缺少计价配置。')))
   expect(view.queryByText(zh.priceSettings)).toBeNull()
+})
+
+it('复刻选择从卡片打开同一份拆解', () => {
+  const { row } = fixture()
+  const open = vi.fn()
+  const meta = { schema: 'hua.reference.v1', tool: 'reference_update', referenceId: 'original', focus: ['cast'], replacements: '旅人换成小林' }
+  const view = render(row({ ...records[0]!, meta }, { open }))
+  expect(view.getByText('旅人换成小林')).toBeTruthy()
+  fireEvent.click(view.getByText(zh.panel))
+  expect(open).toHaveBeenCalledWith('original')
 })
