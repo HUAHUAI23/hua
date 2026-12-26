@@ -10,6 +10,11 @@ import time
 from common import STATE, gh, read, run, save
 
 
+# B0 记录进度和调整派活时直接推送的路径，不参与 PR 的构建与测试。
+PROGRESS_PATHS = ("hua/docs/STATUS.md", "hua/docs/DECISIONS.md", "hua/docs/plan-overview.json",
+                  "hua/docs/16-task-dispatch.md", "hua/scripts/dispatch/")
+
+
 def record_path(pr):
     return STATE / f"rebase-{pr['number']}.json"
 
@@ -63,6 +68,12 @@ def compare_main(pr):
 def behind_main(pr, comparison):
     # 未启用严格分支保护时，落后的 PR 也可能显示 CLEAN 或 UNSTABLE。
     return pr["mergeStateStatus"] == "BEHIND" or comparison.get("behind_by", 0) > 0
+
+
+def only_progress_behind(head, base):
+    """main 多出的提交只改进度文档和派活脚本时，已通过的检查仍然有效。"""
+    changed = run("git", "diff", "--name-only", "--no-renames", "-z", f"{head}...{base}").strip("\0")
+    return bool(changed) and all(path.startswith(PROGRESS_PATHS) for path in changed.split("\0"))
 
 
 def request_fix(pr, engineer):
@@ -142,6 +153,9 @@ def ready(pr, reviewer, engineer):
         request_fix(pr, engineer)
         return False
     now = time.time()
+    if only_progress_behind(head, base):
+        save(record_path(pr), dict(sync, checked_head=head, checked_base=base))
+        return True
     if sync.get("since") == since and 0 <= now - sync.get("synced_at", 0) <= 24 * 3600:
         if not waiting_for_checks(pr, comparison):
             save(record_path(pr), dict(sync, checked_head=head, checked_base=base))

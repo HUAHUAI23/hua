@@ -7,7 +7,7 @@ import type { BasisStaleness, BasisRef, DocumentContent, DocumentId, DocumentVer
 import type { ComposeProgress, ComposeTarget, ComposeSaveResult, ComposeInput, ComposeReply, ComposeScope } from '@hua/compose/types'
 import type { CanvasId, ProjectId } from '@hua/ids'
 import type {
-  CreateScriptInput,
+  CreateScriptInput, CreateFromTextInput, ScriptChange,
   Edit,
   Quote,
   RequestId,
@@ -27,7 +27,6 @@ import type {
   ScriptView,
   Step,
 } from '@hua/playbooks/types'
-import { sourceExcerpt } from './domain.ts'
 import type { EpisodeStageTarget } from './EpisodeStage.tsx'
 
 /** Minimal canvas metadata needed for workspace scope selection and conversation retention. */
@@ -70,9 +69,9 @@ export interface PlaybooksActions {
   readMethod(id: MethodId): Promise<MethodSnapshot>
   publishMethod(scope: DocumentScope, definition: MethodDefinition): Promise<MethodSnapshot>
   listSourceDocuments(scope: DocumentScope): Promise<readonly DocumentView[]>
-  /** 把粘贴的故事保存为文本文档。 */
-  createSource(scope: DocumentScope, title: string, content: string): Promise<DocumentView>
-  saveSource(id: DocumentId, content: string, expectedVersion: number): Promise<BasisRef>
+  createFromText(scope: DocumentScope, input: CreateFromTextInput): Promise<ScriptView>
+  updateScript(edit: Edit, change: ScriptChange): Promise<ScriptView>
+  removeScript(edit: Edit): Promise<void>
   /** 画布面板最近显示过的画布，本次运行还没打开过时为 `undefined`。 */
   currentCanvas?(): CanvasId | undefined
   readChainOutcome(session: SessionId, id: ChainRunId): Promise<RemoteChainOutcome | null>
@@ -105,7 +104,7 @@ export interface PlaybooksActions {
 /** Variables for creating a new script. */
 export interface CreateScriptVariables {
   readonly scope: DocumentScope
-  readonly input: CreateScriptInput
+  readonly input: CreateScriptInput | CreateFromTextInput
 }
 
 /** Hierarchical TanStack Query keys for the Playbooks client plugin. */
@@ -116,7 +115,6 @@ export const playbooksKeys = {
   script: (id: ScriptId | undefined, focusKey?: string) => ['hua', 'playbooks', 'script', id ?? 'none', focusKey ?? 'default'] as const,
   methods: (scope: DocumentScope | undefined) => ['hua', 'playbooks', 'methods', scope?.kind ?? 'none', scope?.id ?? 'none'] as const,
   method: (id: MethodId | undefined) => ['hua', 'playbooks', 'method', id ?? 'none'] as const,
-  card: (id: ScriptId, revision: number) => ['hua', 'playbooks', 'card', id, revision] as const,
   sources: (scope: DocumentScope | undefined) => ['hua', 'playbooks', 'sources', scope?.kind ?? 'none', scope?.id ?? 'none'] as const,
 }
 
@@ -256,26 +254,6 @@ export function useScriptViewQuery(
 }
 
 /**
- * 列表卡片需要的集数和简介。作品摘要不含这两项，逐张读取作品和原文首版。
- * @param actions - Playbooks client actions.
- * @param script - 列表中的作品摘要。
- * @returns 分集作品在原文读取失败时仍给出集数，简介为空。
- */
-export function useScriptCardQuery(actions: PlaybooksActions, script: ScriptSummary) {
-  return useQuery({
-    queryKey: playbooksKeys.card(script.id, script.revision),
-    queryFn: async () => {
-      const view = await actions.readScript(script.id)
-      const source = await actions.readDraft(view.source.documentId, view.source.version).then(
-        draft => draft.content,
-        () => '',
-      )
-      return { episodes: view.method.stages.some(stage => stage.episodic) ? view.episodes.length : undefined, excerpt: sourceExcerpt(source) }
-    },
-  })
-}
-
-/**
  * Mutation creating a script and invalidating the active scope's script list.
  * @param actions - Playbooks client actions.
  * @returns TanStack mutation result.
@@ -283,7 +261,8 @@ export function useScriptCardQuery(actions: PlaybooksActions, script: ScriptSumm
 export function useCreateScriptMutation(actions: PlaybooksActions) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ scope, input }: CreateScriptVariables) => actions.createScript(scope, input),
+    mutationFn: ({ scope, input }: CreateScriptVariables) => 'text' in input
+      ? actions.createFromText(scope, input) : actions.createScript(scope, input),
     onSuccess: (created, variables) => {
       queryClient.setQueryData(playbooksKeys.script(created.id), created)
       void queryClient.invalidateQueries({ queryKey: playbooksKeys.scripts(variables.scope) })

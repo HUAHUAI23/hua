@@ -86,6 +86,10 @@ export function inspectHistory(
     else if (current !== cp.version) diffs.set(id, change(cp, current ?? null))
 
     for (const input of cp.inputs) {
+      if ('deletedEpisode' in input) {
+        diffs.set(key(input), { ...change(input, null), deletedEpisode: true })
+        continue
+      }
       const version = versions.get(input.documentId)
       if (!input.position) {
         if (input.documentId !== source.documentId || !read(input)) diffs.set(key(input), change(input, null))
@@ -116,7 +120,7 @@ export function inspectHistory(
     if (!saved) continue
     const diffs = trace(saved)
     if (!diffs.length) valid.add(slot)
-    if (diffs.some(diff => diff.currentVersion === null)) blocked.add(slot)
+    if (diffs.some(diff => diff.currentVersion === null && !diff.deletedEpisode)) blocked.add(slot)
     changes.set(slot, diffs)
   }
   return { versions, valid, changes, blocked }

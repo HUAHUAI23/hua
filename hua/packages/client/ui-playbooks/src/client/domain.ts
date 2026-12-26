@@ -156,14 +156,6 @@ export function parseEpisodeInput(raw: string): number | undefined {
 }
 
 /**
- * @param source - 原文正文。
- * @returns 卡片上的一句简介：首个非空行，过长时由样式省略。
- */
-export function sourceExcerpt(source: string): string {
-  return source.split('\n').map(line => line.replace(/^\s*#+\s*/, '').trim()).find(Boolean)?.slice(0, 200) ?? ''
-}
-
-/**
  * @param updatedAt - Unix 毫秒。
  * @param now - 当前时间。
  * @param locale - BCP 47 语言标签。
@@ -267,16 +259,6 @@ export function extractPlaybookErrorCode(error: unknown): PlaybookErrorCode | un
     return KNOWN_PLAYBOOK_ERROR_CODES.find(candidate => error.includes(candidate))
   }
   return undefined
-}
-
-/**
- * Check whether a document save failed because the document has a newer version.
- * @param error - Thrown error or rejection reason.
- * @returns True when the error code or message carries `HUA_DOC_VERSION_CONFLICT`.
- */
-export function isDocumentVersionConflict(error: unknown): boolean {
-  return error instanceof Error
-    && (('code' in error && error.code === 'HUA_DOC_VERSION_CONFLICT') || error.message.includes('HUA_DOC_VERSION_CONFLICT'))
 }
 
 /**

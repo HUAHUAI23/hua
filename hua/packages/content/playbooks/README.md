@@ -8,6 +8,8 @@ SQLite 方法摘要列表只读取并校验摘要元数据。方法详情与作�
 
 同作品同请求 ID 重试先核对参数。同决定重放不重复写入。结果不明时运行继续占用名额，只用 `get`、`outcome` 或原作用域与幂等键的 `findByKey` 核对。跨进程只传递 `PlaybookError.code` 和 `details`。
 
+粘贴原文用 `createFromText` 在同一事务中写 DOC、作品与备份队列。同域同请求 ID 重试返回原作品，内容变化报冲突。列表含创建版原文首个非空行、归档状态和集数（不分集为 null）。`update` 修改标题、归档状态或分集，`remove` 软删除作品，保留原文、稿件和画布投影。两者检查作品修订和活动运行。删集需至少保留一集，已有采纳稿时需确认。显示集号重新连续编号，`ScriptView.episodeKeys` 按集目录顺序给出检查点和画布分区使用的永久集键，删除的键不复用。
+
 Host 提交变更后发送通知，消费方按载荷中的标识重新查询。
 
 | 事件 | 载荷 | 通知内容 |
@@ -20,7 +22,7 @@ Host 提交变更后发送通知，消费方按载荷中的标识重新查询。
 
 fake 在追加检查点时增加作品修订。请求重放与决定重放先核对已有记录。采纳中或结果不明的运行仍占用活动名额。工作台位置沿用 PLY-0 样本的稳定步骤 ID。全文准备只展开一次，各集从准备完成处按集内顺序推进。`continuity` 为 0 时不等待前几集。阶段默认等待上一阶段完成，指定 `follows` 后按同集交付稿就绪情况开放。语言使用 CHN 的 `zh-Hans` 或 `en`。材料只传所选原文和上游版本，检查点另存对应位置和父检查点。
 
-`PlaybooksController` 通过 `playbooks` Remote 命名空间适配全部查询、命令与 `watch` 订阅流（对应 `@hua/playbooks/remote` 与 `@hua/playbooks/types`）。每次 Remote 调用均由 Host 从当前 `Peer` 解析作者（固定为 `person`）、绑定作用域、域归属与审批状态，经 `runWithPlaybookRemoteContext` / `getPlaybookRemoteContext` 传入服务；客户端不能指定作者或伪造审批，越权与不存在统一返回 `HUA_PLY_NOT_FOUND`，非预期内部异常不会泄露路径、提示词或堆栈。
+`PlaybooksController` 通过 `playbooks` Remote 命名空间适配全部查询、命令与 `watch` 订阅流（对应 `@hua/playbooks/remote` 与 `@hua/playbooks/types`）。客户端通过 `playbooks.removeScript` 调用服务的 `remove` 删除作品。每次 Remote 调用均由 Host 从当前 `Peer` 解析作者（固定为 `person`）、绑定作用域、域归属与审批状态，经 `runWithPlaybookRemoteContext` / `getPlaybookRemoteContext` 传入服务；客户端不能指定作者或伪造审批，越权与不存在统一返回 `HUA_PLY_NOT_FOUND`，非预期内部异常不会泄露路径、提示词或堆栈。
 
 `watch` 订阅按作用域隔离缓冲并仅推送不含文档正文的失效帧，由 `PlaybookEventStream`（移植精简自 `reference/mina/apps/api/src/modules/screenwriting/script-event-stream.ts`）驱动有界分页回放、通知折叠与背压，并在权限撤销或卸载时立即关闭。`PlaybookScriptSync` 实现先订阅再查询、断线重订、超窗/重启/遗漏事件后的 `reset` 按修订补读，以及旧选择与旧修订响应防覆盖。
 
@@ -56,7 +58,7 @@ Host 为目录传入与 Controller 共用的 Cordis 上下文 `ctx`。方法发�
 
 Host 加载作品时从当前会话读取检查点，先筛选本作已采纳的本机回执再按检查点 ID 关联。目录只保留上次加载的解析结果。检查点各字段和运行 ID 都相同时可复用单行解析，父指针、位置与来源序号仍按本次结果校验。
 
-工作台按检查点保存的来源位置和检查点 ID 回看历史版本，用 DOC 的指定版本核对直接依据。原文按读取时的版本比较。同一次检查按文档与版本去重，顺序门槛和未读取的邻集不传播过期。新草稿、替换采纳稿及上游变版会使引用该稿的位置失效。缺失记录、循环或版本依据不一致时禁止推进和交接，受阻引用的 `currentVersion` 为 `null`。手改和恢复只确认已绑定稿件的当前版本，且 DOC 依据须与当前选材一致。
+工作台按检查点保存的来源位置和检查点 ID 回看历史版本，用 DOC 的指定版本核对直接依据。原文按读取时的版本比较。同一次检查按文档与版本去重，顺序门槛和未读取的邻集不传播过期。新草稿、替换采纳稿及上游变版会使引用该稿的位置失效。已删集的依据和变化项保留文档版本，标记 `deletedEpisode: true`、`position: null`。旧稿禁止交接，可按当前集目录重写。其他缺失记录、循环或版本依据不一致仍禁止推进和交接。手改和恢复只确认已绑定稿件的当前版本，且 DOC 依据须与当前选材一致。
 
 列表与摘要只缓存最近一次预览的无活动运行作品和已读 DOC 版本的直接依据。活动运行每次重新读取，以反映采纳回执丢失后仅在内存中变化的状态。每次仍核对权限和 DOC 当前版本。只在同一只读连接上比较 SQLite `data_version`，任一写连接提交后重新加载。估价、派发、采纳、手改、交接与恢复均独立复核。
 
