@@ -370,6 +370,7 @@ export function ScriptDetailShell({
             step={step}
             t={t}
             tab={tab}
+            target={target}
             view={focused}
             writing={writing}
           />

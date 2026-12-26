@@ -397,6 +397,79 @@ describe('稿件', () => {
     await waitFor(() => { expect(playbooks.read(work.id, at.outline).checkpoints.map(item => item.version)).toEqual([1, 3]) })
   })
 
+  it('选区讨论和改写追加到同一会话，送出要求前不动原稿', async () => {
+    const { adopt, actions, work, documents, playbooks } = setup()
+    await adopt(at.outline)
+    const id = playbooks.read(work.id, at.outline).checkpoints[0]!.documentId
+    const dock = createConversationDock()
+    const append = vi.fn(() => true)
+    dock.set({ element: document.createElement('div'), append })
+    render(<PlaybooksWorkspace actions={actions} dock={dock} documentCopy={documentCopy} place={createPlaceStore()}
+      queryClient={createPlaybooksQueryClient()} t={createTranslator('zh')} />)
+    fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
+    await waitFor(() => { expect(primary().disabled).toBe(false) })
+    fireEvent.click(steps()[0]!)
+    await screen.findByTestId('editor')
+    for (const label of [zh.discussSelection, zh.rewriteSelection]) {
+      editor().focus()
+      editor().setSelectionRange(0, 2)
+      fireEvent.select(editor())
+      fireEvent.click(await screen.findByRole('button', { name: label }))
+      editor().blur()
+    }
+    expect(append).toHaveBeenNthCalledWith(1, expect.stringContaining('只讨论'))
+    expect(append).toHaveBeenNthCalledWith(2, expect.stringMatching(/playbook_rewrite_selection.*"original":"稿件","start":0/))
+    expect(documents.history(id)).toHaveLength(1)
+  })
+
+  it('时间线中预览并只撤销选中的旧改写，保留后补正文及其他改写', async () => {
+    const { open, adopt, work, playbooks, documents } = setup()
+    await adopt(at.outline)
+    const id = playbooks.read(work.id, at.outline).checkpoints[0]!.documentId
+    const before = '雨夜\n灯亮了\n尾声'
+    const after = '雪夜\n灯亮了\n离别'
+    documents.save(id, before, { expectedVersion: 1, author: 'person' })
+    documents.save(id, after, { expectedVersion: 2, author: 'agent' })
+    await open()
+    fireEvent.click(steps()[0]!)
+    await screen.findByTestId('editor')
+    fireEvent.change(editor(), { target: { value: after + '\n手动补记' } })
+    fireEvent.click(button(zh.draftSave))
+    await waitFor(() => { expect(documents.read(id).version).toBe(4) })
+    fireEvent.click(screen.getByRole('tab', { name: zh.tabVersions }))
+    fireEvent.click(await screen.findByRole('button', { name: /v3 · AI/ }))
+    fireEvent.click(button(zh.revisionFull))
+    await screen.findByText('雪夜 灯亮了 离别')
+    fireEvent.click(button(zh.compareDraft))
+    expect(screen.getByTestId('diff').textContent).toContain('v4 雪夜')
+    fireEvent.click(button(zh.revisionDiff))
+    fireEvent.click(screen.getAllByRole('checkbox')[1]!)
+    fireEvent.click(button(zh.undoDraft))
+    expect(screen.getByTestId('diff').textContent).toContain('v5 雨夜\n灯亮了\n离别\n手动补记')
+    expect(documents.history(id)).toHaveLength(4)
+    fireEvent.click(button(zh.saveRevision))
+    await waitFor(() => { expect(documents.read(id)).toMatchObject({ content: '雨夜\n灯亮了\n离别\n手动补记', version: 5 }) })
+    expect(documents.read(id, { version: 3 }).content).toBe(after)
+  })
+
+  it('重叠时先决定保留哪一版，确认后才追加', async () => {
+    const { open, adopt, work, playbooks, documents } = setup()
+    await adopt(at.outline)
+    const id = playbooks.read(work.id, at.outline).checkpoints[0]!.documentId
+    documents.save(id, '雨夜', { expectedVersion: 1, author: 'agent' })
+    documents.save(id, '清晨', { expectedVersion: 2, author: 'person' })
+    await open()
+    fireEvent.click(steps()[0]!)
+    fireEvent.click(await screen.findByRole('tab', { name: zh.tabVersions }))
+    fireEvent.click(await screen.findByRole('button', { name: /v2 · AI/ }))
+    fireEvent.click(await screen.findByRole('button', { name: zh.undoDraft }))
+    expect(button(zh.saveRevision).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('radio', { name: /使用预览内容/ }))
+    expect(documents.history(id)).toHaveLength(3)
+    fireEvent.click(button(zh.saveRevision))
+    await waitFor(() => { expect(documents.read(id)).toMatchObject({ content: '稿件 1', version: 4 }) })
+  })
+
   it('比较版本并恢复旧版为新的修改', async () => {
     const { open, adopt, work, playbooks, documents } = setup()
     await adopt(at.outline)

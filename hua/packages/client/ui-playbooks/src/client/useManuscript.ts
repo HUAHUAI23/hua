@@ -32,6 +32,8 @@ export interface ManuscriptState {
   /** 冲突后 force 以最新版本为基础保存自己的内容。 */
   readonly save: (force?: boolean) => Promise<boolean>
   readonly discard: () => void
+  /** 仅按预览时的版本追加，不能覆盖本机未保存的稿件。 */
+  readonly applyChange: (content: string, expected: number) => Promise<void>
   readonly restore: (version: number) => Promise<void>
   /** 采用未确认的当前稿，未保存的修改先保存。 */
   readonly amend: () => Promise<void>
@@ -125,6 +127,10 @@ export function useManuscript({ actions, place, view, reload }: {
     discard: () => {
       remember(undefined)
       setConflict(undefined)
+    },
+    applyChange: async (content, expected) => {
+      if (!id || dirty || expected !== data?.current.version || content === data.current.content) return
+      await submit(async () => { await actions.saveSource(id, content, expected) })
     },
     restore: async version => {
       if (!id || !data) return
