@@ -84,6 +84,20 @@ async function setup(runShots: readonly Shot[] = candidates) {
   return { ...fixture, database, doc, original: video, attach, outbox, refs, run }
 }
 
+it('复刻选择和拆解手改独立于分镜，旧版与越权写入都不覆盖新版', async () => {
+  const { service, attach, run } = await setup()
+  const { referenceId: id } = attach()
+  run(id)
+  expect(service.readBrief(id)).toMatchObject({ rev: 1, focus: [], style: '' })
+  const saved = service.updateBrief(id, 1, { focus: ['structure'], structure: '先慢后快' })
+  expect(saved).toMatchObject({ rev: 2, focus: ['structure'], structure: '先慢后快' })
+  expect(() => service.updateBrief(id, 1, { style: '雨夜' })).toThrow(expect.objectContaining({ code: 'HUA_DOC_VERSION_CONFLICT' }))
+  expect(service.readBrief(id)).toEqual(saved)
+  expect(service.read(id, { limit: 1 }).version).toBe(1)
+  service.detach(id)
+  expect(() => service.updateBrief(id, 2, { style: '阳光' })).toThrow(expect.objectContaining(notFound))
+})
+
 it('修改返回页不影响后续读取，DOC 更新后按新版本读取', async () => {
   const { ctx, service, doc, attach } = await setup()
   const { referenceId } = attach()
@@ -120,7 +134,7 @@ it('重复加载只迁移一次，同源复用，换源先解除，提交后通�
   const { ctx, database, service, doc, attach, original, changed, outbox, refs, plugin, video } = await setup()
   await plugin.dispose()
   await ctx.plugin(local)
-  expect(database.read(db => db.all("SELECT version FROM hua_migrations WHERE module='reference_video'"))).toEqual([{ version: 1 }])
+  expect(database.read(db => db.all("SELECT version FROM hua_migrations WHERE module='reference_video'"))).toEqual([{ version: 1 }, { version: 2 }])
   const counts: number[] = []
   ctx.on('hua/reference/changed', () => { counts.push(refs().length) })
   const first = attach()

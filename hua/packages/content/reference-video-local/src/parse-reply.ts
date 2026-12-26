@@ -1,5 +1,6 @@
 /** 解析单批视觉模型输出并按该批采样时间轴校验候选切点。 */
 import type { RangeMs, Sample } from '@hua/reference-video'
+import { observations } from './brief.ts'
 import { z } from 'zod'
 import { VisionCutSchema, type VisionBatchReply } from './vision-merge.ts'
 
@@ -7,7 +8,7 @@ const EDGE_NOISE = /^[\s\u200B\u200C\u200D\u2060\uFEFF]+|[\s\u200B\u200C\u200D\u
 const SINGLE_JSON_FENCE = /^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i
 
 const VisionReplySchema = z.strictObject({
-  cuts: z.array(VisionCutSchema),
+  cuts: z.array(VisionCutSchema), overview: observations.optional(),
 })
 
 /**
@@ -58,5 +59,5 @@ export function parseVisionBatchReply(
     previous = cut.timeMs
   }
 
-  return { state: 'succeeded', cuts }
+  return { state: 'succeeded', cuts, ...parsed.data.overview && { overview: parsed.data.overview } }
 }

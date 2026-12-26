@@ -1,5 +1,6 @@
 /** 校验分批视觉回复，并将成功区间合并为供预览的半开分镜。 */
 import { ShotSchema, ReferenceVideoError, type RangeMs, type Sample, type Shot } from '@hua/reference-video'
+import { observations, summarize } from './brief.ts'
 import { z } from 'zod'
 
 /** 模型对一个切点之后镜头的描述。切点必须来自对应批次的实际采样时间。 */
@@ -11,7 +12,7 @@ export const VisionCutSchema = z.strictObject({
 
 /** 单批结果保留解析失败状态，成功输出按切点时间排序。 */
 export type VisionBatchReply =
-  | { readonly state: 'succeeded'; readonly cuts: readonly z.output<typeof VisionCutSchema>[] }
+  | { readonly state: 'succeeded'; readonly overview?: z.output<typeof observations>; readonly cuts: readonly z.output<typeof VisionCutSchema>[] }
   | { readonly state: 'failed' }
 
 /** 一个未完成区间的本地预览缺口。 */
@@ -24,6 +25,7 @@ export interface VisionMerge {
   readonly shots: readonly Shot[]
   readonly gaps: readonly VisionGap[]
   readonly limitations: readonly string[]
+  readonly overview: z.output<typeof observations>
   readonly adoptable: boolean
 }
 
@@ -110,5 +112,6 @@ export function mergeVisionBatches(
     if (!result.success) throw new ReferenceVideoError('HUA_REF_INVALID_OUTPUT', { batch })
     shots.push(result.data)
   }
-  return { shots, gaps, limitations: [...limitations], adoptable: gaps.length === 0 && shots.length > 0 }
+  const overview = summarize(replies.flatMap(reply => reply.state === 'succeeded' && reply.overview ? [reply.overview] : []))
+  return { shots, gaps, overview, limitations: [...limitations], adoptable: gaps.length === 0 && shots.length > 0 }
 }

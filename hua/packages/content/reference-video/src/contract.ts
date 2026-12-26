@@ -86,7 +86,7 @@ export interface Reference {
 
 /** 绑定变化通知，仅携带定位和去重所需的信息。 */
 export interface ReferenceChanged extends Pick<Reference, 'scope' | 'referenceId' | 'documentId' | 'rev'> {
-  readonly operation: 'attach' | 'detach'
+  readonly operation: 'attach' | 'detach' | 'update'
 }
 
 /** 采样帧按实际显示时间升序去重。 */
