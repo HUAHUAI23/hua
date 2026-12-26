@@ -199,6 +199,15 @@ class Dispatch(unittest.TestCase):
         self.assertEqual((job["pool"], args[0]), ("claude", "claude"))
         self.assertEqual(args[3:7], ["--model", "claude-sonnet-5-6", "--effort", "high"])
 
+    def test_new_task_avoids_slot_awaited_by_queued_fix(self):
+        waiting = new_task(dict(number=42, labels=set(), body=""), "E1", "claude", "E2-test")
+        waiting.update(kind="fix", pr=52, branch="e1/fix", pool="claude")
+        self.jobs.return_value = [waiting]
+        self.issues.return_value = [dict(number=42, labels=[], body=""),
+                                    dict(number=7, labels=[dict(name="ready")], body="")]
+        cycle()
+        self.assertEqual([(c.args[0]["number"], c.args[0]["slot"]) for c in self.start.call_args_list], [(7, "E2")])
+
     def test_codex_reserve_stops_new_sessions_at_weekly_floor(self):
         (self.root / "pools.conf").write_text("codex 1\n")
         (self.root / "models.conf").write_text("reserve codex 0 35\n")
