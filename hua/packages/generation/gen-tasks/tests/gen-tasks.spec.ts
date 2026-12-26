@@ -28,6 +28,7 @@ import {
 } from '@hua/provider-callers'
 import type { ConnectionRoute, CostEstimate, ValidatedGeneration } from '@hua/generation'
 import { replaySeedreamResponse, seedreamRecordings } from '../../../provider-callers/provider-callers/tests/fixtures/volcengine-ark-seedream.ts'
+import { prepareMedia } from '../src/media.ts'
 import { GEN_TASK_MIGRATIONS } from '../src/schema.ts'
 import * as genTasksPlugin from '../src/index.ts'
 
@@ -1506,6 +1507,31 @@ describe('@hua/gen-tasks', () => {
     })
     expect(poll).toHaveBeenCalledOnce()
     service.dispose()
+  })
+
+  it('checks registration, task membership, original type and size before opening any file', async () => {
+    const { store, media, service } = await fixture()
+    service.dispose()
+    const projectId = newProjectId()
+    const canvas = {
+      get: () => ({ id: origin.canvasId, title: 'c', projectId, createdAt: 1, updatedAt: 1 }),
+      read: (): never => { throw new Error('unexpected standalone canvas') },
+    }
+    const item = { mediaObjectId: media.id, kind: 'image', metadata: { mimeType: 'image/png' } } as const
+    const draft = { model, media: [item] }
+    const validated = { ...validate(draft), media: draft.media }
+    const signal = new AbortController().signal
+    const open = vi.spyOn(store, 'open')
+    const access = vi.spyOn(store, 'projectAccess').mockReturnValue(true)
+    await expect(prepareMedia(undefined, canvas, { origin, draft }, validated, signal)).rejects.toThrow(/服务不可用/)
+    await expect(prepareMedia(store, canvas, { origin, draft: { model } }, validated, signal)).rejects.toThrow(/无权/)
+    expect(access).not.toHaveBeenCalled()
+    const get = vi.spyOn(store, 'get')
+    get.mockReturnValueOnce({ ...media, mime: 'image/gif' })
+    await expect(prepareMedia(store, canvas, { origin, draft }, validated, signal)).rejects.toThrow(/PNG/)
+    get.mockReturnValueOnce({ ...media, bytes: 10_000_000 })
+    await expect(prepareMedia(store, canvas, { origin, draft }, validated, signal)).rejects.toThrow(/压缩/)
+    expect(open).not.toHaveBeenCalled()
   })
 
   it('reopens originals on recovery and retry, and denies access after project ownership changes', async () => {

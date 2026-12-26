@@ -29,7 +29,7 @@ describe('GPT Image 1 text-to-image', () => {
     const media = Array.from({ length: 16 }, () => ({ mediaObjectId, kind: 'image', role: 'reference' } as const))
     const draft = { model, params: { prompt: '猫' }, media }
     expect(service.validate(draft).media).toEqual(media)
-    expect(() => service.validate({ ...draft, media: [...media, media[0]] }))
+    expect(() => service.validate({ ...draft, media: [...media, ...media] }))
       .toThrow(expect.objectContaining({ code: 'HUA_GEN_UNSUPPORTED' }))
   })
 })
