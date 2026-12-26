@@ -33,6 +33,7 @@ const denied = { kind: 'deny_budget', code: 'HUA_POLICY_BUDGET_EXCEEDED' }
 describe('spend policy', () => {
   it('asks for every spend by default, including a zero estimate, unless explicitly granted', () => {
     const config = Config({})
+    expect(decideSpend(config, quote(500), usage(), false)).toEqual({ kind: 'require_approval' })
     expect(config.autonomy.get()).toBe('ask_every_time')
     expect(decideSpend(config, quote(0), usage(), false)).toEqual({ kind: 'require_approval' })
     expect(decideSpend(config, quote(0.5), usage(), false)).toEqual({ kind: 'require_approval' })

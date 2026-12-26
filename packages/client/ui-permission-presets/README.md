@@ -94,3 +94,5 @@ These limits define the current permission surfaces. They are current package co
 None.
 
 </details>
+
+An optional `permissionMenuGroup` service supplies a second set of choices to the composer menu. It reads the current session when the menu opens and writes independently of the sandbox preset command.

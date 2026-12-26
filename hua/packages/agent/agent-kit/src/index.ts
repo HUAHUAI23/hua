@@ -226,7 +226,7 @@ export function apply(ctx: Context): void {
       }
       if (allowed === 'budget-exceeded') {
         return {
-          kind: 'deny', reason: 'Session budget exceeded. Do not retry automatically.',
+          kind: 'deny', reason: '本次预计费用将超过会话预算，或预算已用尽。请用户调整预算后再发起，勿自动重试。',
           info: { name: 'HuaSpendError', code: 'HUA_POLICY_BUDGET_EXCEEDED' },
         }
       }

@@ -10,6 +10,7 @@ import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
+import type {} from '@deepseek-ai/dsh-client-ui-permission-presets/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { CanvasId } from '@hua/ids'
@@ -118,6 +119,21 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
 
 function registerCanvas(ctx: Context): void {
   ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'hua-ui-layout: locales')
+  ctx.provide('permissionMenuGroup', sessionId => {
+    const t = ctx.locale.bind(NS)
+    const ask = 'hua-generate-ask'
+    const direct = 'hua-generate-direct'
+    return {
+      options: [{ id: ask, label: t('askGeneration') }, { id: direct, label: t('directGeneration') }],
+      failure: t('generationSettingFailed'),
+      async read() {
+        return unwrap(await ctx.remote.canvasLayout.generationPermission(sessionId, null)) ? direct : ask
+      },
+      async select(id) {
+        unwrap(await ctx.remote.canvasLayout.generationPermission(sessionId, id === direct))
+      },
+    }
+  })
   const listeners = new Set<() => void>()
   ctx.on('connection/reset', () => {
     for (const refresh of listeners) refresh()

@@ -1943,6 +1943,9 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:~
         version: link:../../../../packages/core/session
+      '@deepseek-ai/dsh-session-projection':
+        specifier: workspace:^
+        version: link:../../../../packages/session/session-projection
       '@deepseek-ai/dsh-tools':
         specifier: workspace:~
         version: link:../../../../packages/core/tools
@@ -1967,6 +1970,9 @@ importers:
       big.js:
         specifier: ^7.0.1
         version: 7.0.1
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
@@ -3572,6 +3578,9 @@ importers:
       '@deepseek-ai/dsh-client-ui-layout':
         specifier: workspace:^
         version: link:../../../../packages/client/ui-layout
+      '@deepseek-ai/dsh-client-ui-permission-presets':
+        specifier: workspace:^
+        version: link:../../../../packages/client/ui-permission-presets
       '@deepseek-ai/dsh-client-ui-primitives':
         specifier: workspace:^
         version: link:../../../../packages/client/ui-primitives
@@ -3617,6 +3626,9 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/policy':
+        specifier: workspace:~
+        version: link:../../agent/policy
       zod:
         specifier: 4.6.6
         version: 4.6.6

@@ -153,7 +153,7 @@ it.each(['budget', 'deny', 'edit', 'mixed', 'ambiguous', 'text'] as const)('bloc
   const result = await invoke(scenario === 'ambiguous' ? { nodeId: a, groupId } : scenario === 'text' ? { nodeId: note } : { groupId })
   expect(result.isError).toBe(true)
   if (scenario === 'budget') expect(result).toMatchObject({ error: { info: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } } })
-  expect(approve).toHaveBeenCalledTimes(scenario === 'deny' || scenario === 'edit' ? 1 : 0)
+  expect(approve).toHaveBeenCalledTimes(scenario === 'deny' || scenario === 'edit' || scenario === 'budget' ? 1 : 0)
   expect(start).not.toHaveBeenCalled()
   expect(run).not.toHaveBeenCalled()
   expect(create).not.toHaveBeenCalled()

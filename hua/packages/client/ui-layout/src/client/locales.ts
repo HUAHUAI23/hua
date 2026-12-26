@@ -1,4 +1,5 @@
 export const en = {
+  askGeneration: 'Ask before generating', directGeneration: 'Generate directly', generationSettingFailed: 'Could not access generation permissions. Try again.',
   fullscreen: 'Full screen', restore: 'Restore layout',
   panel: 'Canvas',
   home: 'Your canvases',
@@ -23,6 +24,7 @@ export const en = {
 } as const
 
 export const zh = {
+  askGeneration: '生成前问我', directGeneration: '直接生成', generationSettingFailed: '无法读写生成权限，请重试',
   fullscreen: '全屏对话', restore: '退出全屏',
   panel: '画布',
   home: '你的画布',
