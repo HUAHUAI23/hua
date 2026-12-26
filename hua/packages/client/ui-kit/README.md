@@ -85,3 +85,9 @@ fireEvent.click(screen.getByRole('menuitem', { name: '剧本' }))
 ## 已知限制
 
 `Select` 不支持输入文字跳到选项；选项很多、需要搜索时直接用基线 `Menu` 的 `search`。
+
+## 方法库和提示词包
+
+`LibraryCard` 接收封面、名称、说明、状态标记、统计信息和操作区。使用 `PromptPreview` 在模块列表和只读全文间切换，调用方提供完整文本和当前视图。将 `PromptModuleList` 作为子元素，传入带有稳定 `id`、`name`、`content` 和 `isEnabled` 的数组。只读时省略 `editor`，可编辑时传入 `create`、`onChange` 和可选的数量上限 `limit`。改名、开关、修改正文和调整顺序时保留每项的业务字段。保存由使用方负责。
+
+独占整个窗口的编辑器使用 `Dialog size="page"`，保留键盘焦点、关闭和未保存确认。
