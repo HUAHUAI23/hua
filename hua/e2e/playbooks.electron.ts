@@ -157,6 +157,13 @@ test('没有任何文档和方法时，粘贴一段故事就能建好剧本并�
     await shot('list-1100')
     await app.resizeWindow(1440, 900)
     await shot('list-1440')
+
+    // 首次创建时内置方法随作品发布，方法库可读到它。
+    await page.getByTestId('playbooks-tab-methods').click()
+    await expect(page.getByTestId('method-snapshot-detail')).toContainText(/四步短剧|Four-step short drama/)
+    await shot('methods-1440')
+    await app.resizeWindow(1100, 800)
+    await shot('methods-1100')
   }, {
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => model.reply(blocks, options.defaultReply)),
   })
