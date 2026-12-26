@@ -98,7 +98,8 @@ export const registry = entries.find(row => row.id === 'agent-preset-registry')!
 export const registryConfig = registry.config as { default: string; aliases: Record<string, string> }
 export const route = { provider: 'mock', model: 'recorded' }
 
-export async function host({ missing, sessionBudget, filmServices, autoThreshold, mountTasks, localSkills, existingHome }: {
+export async function host({ missing, sessionBudget, filmServices, autoThreshold, mountTasks, localSkills, existingHome, standardOnly }: {
+  standardOnly?: boolean
   localSkills?: boolean
   existingHome?: string
   mountTasks?: (ctx: Context, home: string) => Promise<void>
@@ -207,8 +208,8 @@ export async function host({ missing, sessionBudget, filmServices, autoThreshold
   }
   await ctx.loader.root.update(structuredClone([
     ...entries.filter(row => row.name === '@deepseek-ai/dsh-agent-preset' && row.id !== standard.id),
-    { ...standard, config: { id: 'standard', plugins } },
-    general,
+    { ...standard, disabled: !standardOnly, config: { id: 'standard', plugins } },
+    ...standardOnly ? [] : [general],
   ]))
   await ctx.loader.await()
   for (const entry of ctx.loader.entries()) await entry.fiber?.await()

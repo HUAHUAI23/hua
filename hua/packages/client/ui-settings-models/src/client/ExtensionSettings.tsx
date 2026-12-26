@@ -1,8 +1,7 @@
 /** 安装由用户信任的本地技能和 MCP，服务配置、凭据及重连由底座管理。 */
 import { useEffect, useState } from 'react'
 import type { McpManagedServerView } from '@deepseek-ai/dsh-api-remotes/client'
-import type { ApprovalComposerProps, PendingApproval } from '@deepseek-ai/dsh-client-ui-approval/client'
-import type { ComposerChainProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import { Select } from '@hua/ui-kit/client'
 import type { InstalledSkill, McpInstall } from '@hua/preset-general/types'
 import type { ModelsSettingsLocaleKey } from './locales.ts'
 import styles from './settings-models.module.css'
@@ -18,33 +17,15 @@ export interface ExtensionActions {
   changeServer(name: string, action: 'enable' | 'disable' | 'remove'): Promise<void>
 }
 
-/** @returns 只有受支持的 MCP 查询提供本对话记忆选项。 */
-export function selectMcpApproval({ pendingInteraction: item }: ComposerChainProps): PendingApproval | null {
-  return item?.kind === 'approval' && item.toolName.startsWith('mcp__')
-    && /^(?:list|get|read|search|lookup)(?:_|$)/iu.test(item.toolName.split('__').slice(2).join('__')) ? item : null
-}
-
-/** @returns 复用会话审批卡片，授权范围由 Host 校验。 */
-export function McpApproval({ matched, t, renderFactorySlot }: Pick<ApprovalComposerProps, 'matched' | 'renderFactorySlot'> & { t: Translate }) {
-  return renderFactorySlot('conversation.approval.card', {
-    requestKey: matched.key, title: matched.reason ?? matched.toolName, description: t('extRead'),
-    ...(matched.callId && { callId: matched.callId }),
-    canAnswer: () => matched.answerable,
-    onAllow: () => matched.answer('allowed-once'),
-    onReject: () => matched.answer('rejected'),
-    onAlways: () => matched.answer('allowed-session'),
-  })
-}
-
 function value(data: FormData, key: string) {
   const field = data.get(key)
   return typeof field === 'string' ? field.trim() : ''
 }
 
-function draft(data: FormData, http: boolean): McpInstall {
+function draft(data: FormData, transport: McpInstall['transport']): McpInstall {
   return {
-    name: value(data, 'name'), transport: http ? 'streamable-http' : 'stdio',
-    endpoint: value(data, http ? 'url' : 'command'),
+    name: value(data, 'name'), transport,
+    endpoint: value(data, transport === 'streamable-http' ? 'url' : 'command'),
     args: value(data, 'args').split(/\r?\n/u).filter(Boolean),
     variable: value(data, 'variable'), secret: value(data, 'secret'),
   }
@@ -73,7 +54,7 @@ export function ExtensionSettings({ actions, t }: Props) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
   const [panel, setPanel] = useState<Panel>()
-  const [http, setHttp] = useState(false)
+  const [transport, setTransport] = useState<McpInstall['transport']>('stdio')
   const [confirm, setConfirm] = useState<string>()
 
   useEffect(() => {
@@ -136,22 +117,26 @@ export function ExtensionSettings({ actions, t }: Props) {
       event.preventDefault()
       const data = new FormData(event.currentTarget)
       if (skill) void perform(() => actions.install(value(data, 'name'), value(data, 'description'), value(data, 'instructions')))
-      else void perform(() => actions.save(draft(data, http)))
+      else void perform(() => actions.save(draft(data, transport)))
     }}>
       <label className={styles.field}>{t('extName')}<input className={styles.textInput} name="name" required maxLength={skill ? undefined : 32} pattern="[a-z0-9]+(-[a-z0-9]+)*" /></label>
       {skill ? <>
         <label className={styles.field}>{t('extDescription')}<input className={styles.textInput} name="description" required /></label>
         <label className={styles.field}>{t('extInstructions')}<textarea name="instructions" required rows={6} /></label>
       </> : <>
-        <select className={styles.selectInput} aria-label={t('extServers')} value={http ? 'http' : 'stdio'} onChange={event => { setHttp(event.target.value === 'http') }}>
-          <option value="stdio">{t('extCommand')}</option><option value="http">HTTP</option>
-        </select>
-        {http ? <label className={styles.field}>{t('extUrl')}<input className={styles.textInput} name="url" type="url" required /></label> : <>
+        <Select
+          aria-label={t('extTransport')}
+          value={transport}
+          options={[{ value: 'stdio', label: t('extCommand') }, { value: 'streamable-http', label: 'HTTP' }]}
+          onChange={setTransport}
+          disabled={busy}
+        />
+        {transport === 'streamable-http' ? <label className={styles.field}>{t('extUrl')}<input className={styles.textInput} name="url" type="url" required /></label> : <>
           <label className={styles.field}>{t('extCommand')}<input className={styles.textInput} name="command" required /></label>
           <label className={styles.field}>{t('extArgs')}<textarea name="args" rows={3} /></label>
           <label className={styles.field}>{t('extVariable')}<input className={styles.textInput} name="variable" pattern="[A-Za-z_][A-Za-z0-9_]*" /></label>
         </>}
-        <label key={String(http)} className={styles.field}>{t('extSecret')}<input className={styles.textInput} name="secret" type="password" autoComplete="new-password" /></label>
+        <label key={transport} className={styles.field}>{t('extSecret')}<input className={styles.textInput} name="secret" type="password" autoComplete="new-password" /></label>
       </>}
       <label className={styles.checkboxRow}><input type="checkbox" required />{t('extConsent')}</label>
       <div className={styles.rowActions}>

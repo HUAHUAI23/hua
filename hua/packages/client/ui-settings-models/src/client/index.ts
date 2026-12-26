@@ -6,7 +6,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import extensionsRemote from '@hua/preset-general/remote'
-import { ExtensionSettings, McpApproval, selectMcpApproval, type ExtensionActions } from './ExtensionSettings.tsx'
+import { ExtensionSettings, type ExtensionActions } from './ExtensionSettings.tsx'
 import connectionsRemote from '@hua/connections/remote'
 import generationRemote from '@hua/generation/remote'
 import promptPacksRemote from '@hua/prompt-packs/remote'
@@ -168,9 +168,6 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
     ctx.inject(['remote.huaUsage'], registerUsageSection)
     ctx.inject(['remote.promptPacks'], registerPromptModulesSection)
     ctx.inject(['remote.huaExtensions', 'remote.mcpManager'], registerExtensions)
-    ctx.slots.inject('conversation.composer', () => ctx.slots.register({
-      name: 'conversation.composer', priority: 0, select: selectMcpApproval, locale: NS,
-    }, McpApproval))
     return dispose
   } catch (error) {
     await dispose()

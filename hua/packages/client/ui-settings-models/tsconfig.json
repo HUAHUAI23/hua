@@ -16,8 +16,6 @@
     { "path": "../../../../packages/typert/protocol" },
     { "path": "../../../../packages/client/ui-primitives" },
     { "path": "../../../../packages/api/remotes/tsconfig.client.json" },
-    { "path": "../../../../packages/client/ui-approval" },
-    { "path": "../../../../packages/client/ui-conversation/tsconfig.client.json" },
     { "path": "../ui-kit" },
     { "path": "../../connections/connections" },
     { "path": "../../content/prompt-packs" },

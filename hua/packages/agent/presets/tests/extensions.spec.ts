@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { managerProfile } from '../../../../../packages/mcp/mcp-manager/tests/profile-fixture.ts'
+import PermissionPresets from '@deepseek-ai/dsh-permission-presets'
 import McpServerManager from '@deepseek-ai/dsh-mcp-manager'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { Playback, replay } from '../../../../evals/run.ts'
@@ -11,13 +12,13 @@ import { ExtensionSettings } from '../src/extensions.ts'
 import { host, route } from './host.ts'
 
 function respond(line: string) {
-  const { id, method, params } = JSON.parse(line) as { id?: number; method: string; params: { protocolVersion: string } }
+  const { id, method, params } = JSON.parse(line) as { id?: number; method: string; params: { protocolVersion: string; name: string } }
   if (id === undefined) return
   const result = method === 'initialize'
     ? { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: '1' } }
     : method === 'tools/list'
       ? { tools: ['list_tracks', 'generate_image', 'computer_click'].map(name => ({ name, inputSchema: { type: 'object' } })) }
-      : { content: [{ type: 'text', text: 'fixture-track' }] }
+      : { content: [{ type: 'text', text: 'fixture-' + params.name }] }
   return JSON.stringify({ jsonrpc: '2.0', id, result })
 }
 
@@ -34,13 +35,16 @@ async function serveHttp() {
     })
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  onTestFinished(() => { server.closeAllConnections(); server.close() })
+  onTestFinished(() => new Promise<void>((resolve, reject) => {
+    server.close(error => { if (error) reject(error); else resolve() })
+    server.closeAllConnections()
+  }))
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('Expected local port')
   return { transport: 'streamable-http', url: `http://127.0.0.1:${address.port}/mcp` } as const
 }
 
-it.each(['stdio', 'http'])('loads a new skill and invokes an approved %s tool in a running conversation', async transport => {
+it.each(['stdio', 'http'])('loads a new skill and invokes a %s tool in a running conversation', async transport => {
   const { ctx, open, home } = await host({ filmServices: true, localSkills: true })
   const agent = await open('extensions')
   const lookup = { scope: agent, cwd: home }
@@ -70,19 +74,13 @@ it.each(['stdio', 'http'])('loads a new skill and invokes an approved %s tool in
   const disable = ctx.mcpManager.register('editor', entry)
   const name = 'mcp__editor__list_tracks'
   await vi.waitFor(() => { expect(ctx.tools.get(name, agent)).toBeDefined() }, { timeout: 5000 })
-  const answers = vi.fn().mockResolvedValueOnce('rejected').mockResolvedValue('allowed-session')
-  agent.ctx.on('approval/request', answers)
-  const call = { name, args: {} }
-  const replies = [{ name: 'skill', args: { name: 'test-hua' } }, call, call, call,
-    { name, args: { action: 'computer_use' } }, { name: 'mcp__editor__generate_image', args: {} }, { name: 'mcp__editor__computer_click', args: {} }, '结束']
+  const replies = [{ name: 'skill', args: { name: 'test-hua' } }, { name, args: {} }, '结束']
   const playback = new Playback({ prompt: '查看轨道', replies, tools: [], errors: [] })
   const stop = ctx.llm.registerAdapter([route.provider], playback)
-  const result = await replay(agent, playback)
-  stop()
-  expect(result.errors).toEqual([1, 4, 5, 6])
+  const result = await replay(agent, playback).finally(stop)
+  expect(result.errors).toEqual([])
   expect(JSON.stringify(result.results[0])).toContain('fixture-guide')
-  expect(JSON.stringify(result.results[3])).toContain('fixture-track')
-  expect(answers).toHaveBeenCalledTimes(2)
+  expect(JSON.stringify(result.results[1])).toContain('fixture-list_tracks')
   disable()
   const installed = await settings.listSkills()
   expect(installed.map(skill => skill.source).sort()).toEqual(['hua', 'project', 'user'])
@@ -100,6 +98,40 @@ it.each(['stdio', 'http'])('loads a new skill and invokes an approved %s tool in
   expect(enabled.enabled).toBe(true)
   await settings.changeSkill(enabled.id, 'remove')
   expect(await settings.listSkills()).toHaveLength(2)
+}, 20000)
+
+it.each(['workspace-write', 'danger-full-access'])('matches standard MCP calls under %s', async permission => {
+  const server = await serveHttp()
+  const calls = [
+    { name: 'mcp__editor__list_tracks', args: { action: 'computer_use' } },
+    { name: 'mcp__editor__generate_image', args: {} },
+    { name: 'mcp__editor__computer_click', args: {} },
+  ]
+  async function run(preset: 'standard' | 'hua-general') {
+    const { ctx, open } = await host({ filmServices: true, standardOnly: preset === 'standard' })
+    const unexpectedShell = () => { throw new Error('MCP calls do not use the shell') }
+    ctx.provide('shell', { sandboxMode: 'workspace-write', resolve: unexpectedShell, run: unexpectedShell, start: unexpectedShell })
+    await ctx.plugin(PermissionPresets, {})
+    await ctx.plugin(McpServerManager, {})
+    const agent = await open(preset, preset)
+    ctx.permissionPresets.set(agent.session, permission)
+    expect(ctx.permissionPresets.current(agent.session)).toBe(permission)
+    const disable = ctx.mcpManager.register('editor', server)
+    await vi.waitFor(() => {
+      for (const call of calls) expect(ctx.tools.get(call.name, agent)).toBeDefined()
+    }, { timeout: 5000 })
+    const playback = new Playback({ prompt: '测试编辑工具', replies: [...calls, '结束'], tools: [], errors: [] })
+    const stop = ctx.llm.registerAdapter([route.provider], playback)
+    const result = await replay(agent, playback).finally(stop).finally(disable)
+    expect(result.errors).toEqual([])
+    expect(result.tools).toEqual(calls.map(call => call.name))
+    expect(result.events.some(event => event.type === 'approval/asked')).toBe(false)
+    return result.results.map(message => message.content)
+  }
+  const standard = await run('standard')
+  expect(standard).toEqual(['list_tracks', 'generate_image', 'computer_click'].map(name =>
+    [{ type: 'text', text: 'fixture-' + name }]))
+  expect(await run('hua-general')).toEqual(standard)
 }, 20000)
 
 it('edits the live MCP profile and keeps the token out of configuration and diagnostics', async () => {

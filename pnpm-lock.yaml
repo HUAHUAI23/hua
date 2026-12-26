@@ -2044,9 +2044,6 @@ importers:
       '@deepseek-ai/dsh-skill-filesystem':
         specifier: workspace:~
         version: link:../../../../packages/skill/skill-filesystem
-      '@deepseek-ai/dsh-tools':
-        specifier: workspace:~
-        version: link:../../../../packages/core/tools
       '@deepseek-ai/dsh-typert-protocol':
         specifier: workspace:~
         version: link:../../../../packages/typert/protocol
@@ -2090,6 +2087,9 @@ importers:
       '@deepseek-ai/dsh-llm':
         specifier: workspace:~
         version: link:../../../../packages/llm/llm
+      '@deepseek-ai/dsh-permission-presets':
+        specifier: workspace:~
+        version: link:../../../../packages/interaction/permission-presets
       '@deepseek-ai/dsh-persona':
         specifier: workspace:~
         version: link:../../../../packages/preset/persona
@@ -3998,12 +3998,6 @@ importers:
       '@deepseek-ai/dsh-client-locale':
         specifier: workspace:^
         version: link:../../../../packages/client/locale
-      '@deepseek-ai/dsh-client-ui-approval':
-        specifier: workspace:^
-        version: link:../../../../packages/client/ui-approval
-      '@deepseek-ai/dsh-client-ui-conversation':
-        specifier: workspace:^
-        version: link:../../../../packages/client/ui-conversation
       '@deepseek-ai/dsh-client-ui-primitives':
         specifier: workspace:^
         version: link:../../../../packages/client/ui-primitives

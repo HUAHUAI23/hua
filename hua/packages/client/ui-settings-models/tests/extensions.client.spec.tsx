@@ -50,7 +50,8 @@ it.each([true, false])('stores credentials only in the secret fields (HTTP: %s)'
   fireEvent.click(screen.getByText(zh.extServer))
   fill(zh.extName, 'editor-two')
   if (http) {
-    fill(zh.extServers, 'http')
+    fireEvent.click(screen.getByRole('button', { name: `${zh.extTransport} ${zh.extCommand}` }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'HTTP' }))
     fill(zh.extUrl, 'https://example.test/mcp')
   } else {
     fill(zh.extCommand, 'node')
