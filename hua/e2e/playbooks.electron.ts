@@ -173,7 +173,7 @@ function breakWrites(home: string, write: string): () => void {
   return () => { execute('DROP TRIGGER e2e_broken_write') }
 }
 
-test('粘贴一段故事新建作品，完成一个步骤并确认，进入下一阶段后重启仍在原位置', async () => {
+test('粘贴一段故事新建作品，完成首阶段各步骤并确认，进入下一阶段后重启仍在原位置', async () => {
   test.setTimeout(180_000)
   const model = scriptedModel(() => ({ scriptId: '', revision: 0 }))
   await withApp(async app => {
@@ -231,7 +231,7 @@ test('粘贴一段故事新建作品，完成一个步骤并确认，进入下�
     await shotBoth('workspace-candidate')
 
     // 采用失败时，放大和窄窗只剩稿件一栏，也能看到原因并再试。
-    const confirm = primary(/^(Confirm and finish|确认，完成)/)
+    const confirm = primary(/^(Confirm and write: |确认并继续：)/)
     const failure = page.getByTestId('playbook-script-detail').getByRole('alert')
     const conversation = page.getByTestId('playbooks-conversation-pane')
     const repairAdoption = breakWrites(app.home, "UPDATE ON script_runs WHEN NEW.state = 'applying'")
@@ -252,8 +252,18 @@ test('粘贴一段故事新建作品，完成一个步骤并确认，进入下�
     repairAdoption()
     await app.resizeWindow(1440, 900)
     await confirm.click()
-    await expect(panel().getByText(/^(Adopted|已采用) v1$/)).toBeVisible()
     await expect(failure).toHaveCount(0)
+
+    // 首阶段的其余步骤逐个确认，最后一步确认后完成阶段。
+    const steps = page.getByRole('navigation', { name: /^(Steps|步骤)$/ }).getByRole('button')
+    await expect(steps).toHaveCount(5)
+    for (const index of [1, 2, 3]) {
+      await expect(steps.nth(index)).toHaveAttribute('aria-current', 'step')
+      await confirm.click()
+    }
+    await expect(steps.nth(4)).toHaveAttribute('aria-current', 'step')
+    await primary(/^(Confirm and finish|确认，完成)/).click()
+    await expect(panel().getByText(/^(Adopted|已采用) v1$/)).toBeVisible()
     await expect(stage(1)).toBeEnabled()
     await shotBoth('workspace-adopted')
 

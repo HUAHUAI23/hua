@@ -22,7 +22,7 @@ import type {
   ScriptView,
   StepId,
 } from '@hua/playbooks'
-import { defaultMethod, previewMethodImport } from '@hua/playbooks'
+import { defaultMethod } from '@hua/playbooks'
 import { en as documentsEn, zh as documentsZh } from '@hua/ui-documents/client'
 import * as uiPlaybooks from '../src/client/index.ts'
 import {
@@ -611,7 +611,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     const scope = { kind: 'canvas', id: newCanvasId() } as const
     const bench = createFakeWorkbench([{ id: scope.id, title: 'Studio' }])
     bench.playbooks.publish(scope, SAMPLE_METHOD_DEF)
-    render(<PlaybooksWorkspace actions={bench.actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('en')} />)
+    render(<PlaybooksWorkspace documentCopy={documentCopy} actions={bench.actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('en')} />)
     fireEvent.click(await screen.findByTestId('playbooks-tab-methods'))
     const menu = async (name: string) => {
       const button = await screen.findByRole('button', { name: 'More actions for ' + name })
@@ -644,7 +644,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
   it('rejects invalid files, previews before importing, and allows cancel and retry of the same file', async () => {
     const scope = { kind: 'canvas', id: newCanvasId() } as const
     const bench = createFakeWorkbench([{ id: scope.id, title: 'Studio' }])
-    render(<PlaybooksWorkspace actions={bench.actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('en')} />)
+    render(<PlaybooksWorkspace documentCopy={documentCopy} actions={bench.actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('en')} />)
     fireEvent.click(await screen.findByTestId('playbooks-tab-methods'))
     const input = await screen.findByLabelText(en.methodImport)
     const load = (text: string) => { fireEvent.change(input, { target: { files: [{ text: async () => text }] } }) }

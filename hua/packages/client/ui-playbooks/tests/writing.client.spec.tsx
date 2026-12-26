@@ -7,10 +7,9 @@ import type { Position, RequestId, ScriptId } from '@hua/playbooks'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPlaybooksQueryClient, PlaybooksWorkspace, zh, type PlaybooksActions } from '../src/client/index.ts'
-import { builtinMethod } from '../src/client/builtinMethod.ts'
 import { createConversationDock } from '../src/client/conversationDock.tsx'
 import { createPlaceStore, type PlaceStore } from '../src/client/place.ts'
-import { at, choose, createFakeSessionRef, createFakeWorkbench, createTranslator, documentCopy, SAMPLE_METHOD_DEF, STAGED_METHOD } from './workbench.client.ts'
+import { at, choose, createFakeSessionRef, createFakeWorkbench, createTranslator, documentCopy, FOLLOWING_METHOD, SAMPLE_METHOD_DEF, STAGED_METHOD } from './workbench.client.ts'
 
 // jsdom 不支持编辑器所需的选区接口，这里用文本框代替，编辑器由 ui-documents 自行测试。
 vi.mock('@hua/ui-documents/client', () => ({
@@ -142,20 +141,20 @@ describe('写作', () => {
   })
 
   it('下一集缺前置稿时确认后先去补，不发起写作', async () => {
-    const { open, adopt, settle, work, playbooks, actions } = setup({ method: builtinMethod(createTranslator('zh')) })
+    const { open, adopt, settle, work, playbooks, actions } = setup({ method: FOLLOWING_METHOD })
     const [synopsis, outline, beats, script] = playbooks.read(work.id).stages.map(item => item.resume)
     for (const position of [synopsis!, outline!, beats!]) await adopt(position)
     const run = vi.spyOn(actions, 'run')
     await open()
     fireEvent.click(stages()[3]!)
-    await waitFor(() => { expect(primary().textContent).toBe(`开始写作：${zh.builtinScript}`) })
+    await waitFor(() => { expect(primary().textContent).toBe('开始写作：分集正文') })
     fireEvent.click(primary())
     await waitFor(() => { expect(run).toHaveBeenCalledTimes(1) })
     await settle(work.id)
-    const missing = `第 2 集 · ${zh.builtinBeats}`
+    const missing = '第 2 集 · 分集细纲'
     fireEvent.click(await screen.findByRole('button', { name: zh.barConfirmMissing.replace('{step}', missing) }))
 
-    await waitFor(() => { expect(primary().textContent).toBe(`开始写作：${zh.builtinBeats}`) })
+    await waitFor(() => { expect(primary().textContent).toBe('开始写作：分集细纲') })
     expect(screen.getByTestId('writing-episode').dataset.value).toBe('2')
     expect(playbooks.read(work.id, script).checkpoints).toHaveLength(1)
     expect(run).toHaveBeenCalledTimes(1)

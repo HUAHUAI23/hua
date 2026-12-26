@@ -244,6 +244,35 @@ export function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) 
   }
 }
 
+const chained = (name: string) => ({ stageId: brandString<StageId>(name), stepId: brandString<StepId>(name) })
+const synopsisAt = chained('synopsis')
+const outlineAt = chained('outline')
+const beatsAt = chained('beats')
+const scriptAt = chained('script')
+
+/** 梗概、大纲之后，分集正文逐集依赖分集细纲。 */
+export const FOLLOWING_METHOD: MethodDefinition = {
+  name: '四步短剧', formatVersion: 1, language: 'zh-Hans',
+  delivery: scriptAt,
+  stages: [{
+    id: synopsisAt.stageId, title: '故事梗概',
+    steps: [{ id: synopsisAt.stepId, title: '故事梗概', instruction: '写出故事梗概。', scope: 'series', context: [{ kind: 'source' }] }],
+  }, {
+    id: outlineAt.stageId, title: '全剧大纲',
+    steps: [{ id: outlineAt.stepId, title: '全剧大纲', instruction: '写出全剧大纲。', scope: 'series',
+      context: [{ kind: 'source' }, { kind: 'step', ...synopsisAt }] }],
+  }, {
+    id: beatsAt.stageId, title: '分集细纲', episodic: { batchSize: 3, resumeStep: beatsAt.stepId, continuity: 1 },
+    steps: [{ id: beatsAt.stepId, title: '分集细纲', instruction: '写出本集细纲。', scope: 'episode',
+      context: [{ kind: 'step', ...outlineAt }, { kind: 'continuity', count: 1 }] }],
+  }, {
+    id: scriptAt.stageId, title: '分集正文',
+    episodic: { batchSize: 3, resumeStep: scriptAt.stepId, continuity: 1, follows: beatsAt.stageId },
+    steps: [{ id: scriptAt.stepId, title: '分集正文', instruction: '写出本集正文。', scope: 'episode',
+      context: [{ kind: 'follows_delivery', stageId: beatsAt.stageId }, { kind: 'continuity', count: 1 }, { kind: 'step', ...outlineAt }] }],
+  }],
+}
+
 const planning = brandString<StageId>('planning')
 const outline = brandString<StepId>('outline')
 const cast = brandString<StepId>('cast')
