@@ -1341,7 +1341,9 @@ export function apply(ctx: Context, config: Config): void {
  * @returns MED owner scope; unknown tasks and deleted or unscoped canvases grant no project.
  */
 export function taskProjectScope(database: HuaDb, canvas: Pick<CanvasService, 'get'>): MediaOwnerScope {
-  return id => {
+  return (id, role) => {
+    // Input pins keep bytes alive during a task but cannot grant the task access to them.
+    if (role !== undefined && role !== TASK_OWNER_ROLE) return undefined
     const row = database.read(db => db.get('SELECT origin_json FROM gen_tasks WHERE id=?', [id]))
     return row && canvasProject(canvas, parseOrigin(row.origin_json).canvasId)
   }

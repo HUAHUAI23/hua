@@ -4,7 +4,7 @@ Hua Host 通过 `ctx.mediaStore` 导入本地文件、Web 字节流或供应商 
 
 调用方用 `registerOwnerKind(kind, 'local' | 'backup')` 注册引用类型，在插件释放时调用返回的 disposer。任务运行时使用 local，需备份的实体使用 backup。引用包含 kind、id 和 role。将当前 SqliteSession 传给 ref、unref 或 restore 可与领域操作同事务提交。本地文件或字节流导入写满磁盘时，`MediaError` 保留 `HUA_MEDIA_IMPORT_FAILED`，并通过 `reason` 提供 `ENOSPC`，不转发底层错误消息。文件导入默认复制，move 仅在提交成功后删除源文件。
 
-媒体库按内容去重，本身不知道项目。拥有某个 owner kind 的领域插件用 `registerOwnerScope(kind, ownerId => projectId | undefined)` 把 owner 解析到项目，并通过 `ctx.effect` 释放。`projectAccess(projectId, mediaId)` 遍历该媒体在 `media_refs` 与 `media_runtime_refs` 中的有效引用，任一 owner 解析到该项目即返回 true；任一有效引用的 owner kind 没有解析器时返回 `HUA_MEDIA_OWNER_SCOPE_MISSING`，不放行也不静默拒绝。它不检查对象状态，读取素材时再调用 `get`。提交后删除失败时，可保留源文件重试，重复导入不会重复创建对象。
+媒体库按内容去重，本身不知道项目。拥有某个 owner kind 的领域插件用 `registerOwnerScope(kind, (ownerId, role) => projectId | undefined)` 把 owner 解析到项目，并通过 `ctx.effect` 释放。`projectAccess(projectId, mediaId)` 遍历该媒体在 `media_refs` 与 `media_runtime_refs` 中的有效引用，任一 owner 解析到该项目即返回 true；任一有效引用的 owner kind 没有解析器时返回 `HUA_MEDIA_OWNER_SCOPE_MISSING`，不放行也不静默拒绝。任务的 input 引用只保留文件，只有 result 引用能授予项目访问权。它不检查对象状态，读取素材时再调用 `get`。提交后删除失败时，可保留源文件重试，重复导入不会重复创建对象。
 
 `generation_output` 导入遇到纯文本、Markdown 或 PDF 时返回 `HUA_MEDIA_UNSUPPORTED_TYPE`，不会发布原件、写入媒体索引或发出 `hua/media/imported` 事件。对话附件仍可导入这三类文档。
 

@@ -53,10 +53,10 @@ export type MediaMetadata = Pick<MediaObject, 'mime' | 'width' | 'height' | 'dur
 export type MediaPurpose = MediaObject['purpose']
 export interface MediaOwnerRef { readonly kind: string; readonly id: string; readonly role: string }
 /**
- * Resolves one owner ID of a registered kind to its project. Undefined means the owner grants no project access,
+ * Resolves one owner ID and reference role of a registered kind to its project. Undefined means the owner grants no project access,
  * for example after its entity was deleted or when the owner is not project-scoped.
  */
-export type MediaOwnerScope = (ownerId: string) => ProjectId | undefined
+export type MediaOwnerScope = (ownerId: string, role?: string) => ProjectId | undefined
 /** Generation outputs reject plain text, Markdown and PDF before publication. */
 export interface ImportOptions { purpose: MediaPurpose; owner?: MediaOwnerRef; signal?: AbortSignal; maxDurationMs?: number }
 /** Inclusive byte offsets. */

@@ -37,17 +37,17 @@ export class References {
   }
 
   projectAccess(projectId: ProjectId, mediaId: MediaObjectId): boolean {
-    const owners = this.database.read(db => db.all(`SELECT owner_kind, owner_id FROM media_refs
-      WHERE media_id=? AND deleted_at IS NULL UNION SELECT owner_kind, owner_id FROM media_runtime_refs WHERE media_id=?`,
+    const owners = this.database.read(db => db.all(`SELECT owner_kind, owner_id, role FROM media_refs
+      WHERE media_id=? AND deleted_at IS NULL UNION SELECT owner_kind, owner_id, role FROM media_runtime_refs WHERE media_id=?`,
     [mediaId, mediaId]))
     // Check every kind before resolving so a missing resolver fails regardless of row order.
     const scoped = owners.map(row => {
       // STRICT TEXT columns.
       const resolve = this.#scopes.get(String(row.owner_kind))
       if (!resolve) throw new MediaError('HUA_MEDIA_OWNER_SCOPE_MISSING')
-      return { resolve, id: String(row.owner_id) }
+      return { resolve, id: String(row.owner_id), role: String(row.role) }
     })
-    return scoped.some(({ resolve, id }) => resolve(id) === projectId)
+    return scoped.some(({ resolve, id, role }) => resolve(id, role) === projectId)
   }
 
   registerOwnerKind(kind: string, persistence: 'backup' | 'local') {
