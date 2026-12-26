@@ -7,7 +7,7 @@ import { Button, Dialog, Field, Select } from '@hua/ui-kit/client'
 import { ComposeEditor, type ComposeMemory } from './ComposeEditor.tsx'
 import { mapPlaybookErrorKey, resolveCanvasPlaybookScope } from './domain.ts'
 import { EpisodeStageButtons, type EpisodeStageTarget } from './EpisodeStage.tsx'
-import { formatMessage, type TranslateFn } from './locales.ts'
+import { episodeLabel, type TranslateFn } from './locales.ts'
 import { playbooksKeys, useCanvasScopesQuery, useScriptsPagesQuery, type PlaybooksActions } from './queries.ts'
 import { useHandler } from './useHandler.ts'
 import styles from './workspace.module.css'
@@ -81,7 +81,7 @@ function EpisodeSection({ canvasId, scope, actions, close, t }: Omit<Props, 'que
             <Select
               onChange={selectEpisode}
               options={view.episodes.map(item => ({
-                value: String(item.episode), label: formatMessage(t('episodeOption'), { episode: item.episode, title: item.title }),
+                value: String(item.episode), label: episodeLabel(t, item),
               }))}
               testId="production-episode"
               value={String(episode)}

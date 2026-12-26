@@ -3,6 +3,7 @@ import { newCanvasId, uuidv7 } from '@hua/ids'
 import type { DocumentId } from '@hua/documents/types'
 import type { RunView, ScriptView } from '@hua/playbooks/types'
 import { expect, it, vi } from 'vitest'
+import { episodeLabel, zh } from '../src/client/locales.ts'
 import { clampPanelWidth, createPlaceStore, PANEL_WIDTH } from '../src/client/place.ts'
 import { nextPosition, primaryAction, stepItems } from '../src/client/progress.ts'
 import { at, STAGED_METHOD } from './workbench.ts'
@@ -65,6 +66,12 @@ it.each([
 it('候选稿未读到或手改稿依据过期时不能直接确认', () => {
   expect(primaryAction(view({ activeRun: running('awaiting_checkpoint'), actions: ['adopt'] }), { candidate: false, draftStale: false })).toEqual({ kind: 'candidate' })
   expect(primaryAction(view({ actions: ['amend'] }), { candidate: false, draftStale: true })).toEqual({ kind: 'sync' })
+})
+
+it('未命名的分集只显示集号', () => {
+  const t = (key: keyof typeof zh) => zh[key]
+  expect([{ episode: 1, title: '渡口' }, { episode: 2, title: '第 2 集' }, { episode: 3, title: '' }].map(item => episodeLabel(t, item)))
+    .toEqual(['第 1 集 · 渡口', '第 2 集', '第 3 集'])
 })
 
 it('本机记录可往返，损坏或不可用时从空记录开始', () => {

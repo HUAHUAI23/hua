@@ -94,7 +94,7 @@ function workbench(app: App, model: ReturnType<typeof scriptedModel>) {
   const candidate = () => app.page.getByTestId('candidate-excerpt')
   const chooseEpisode = async (episode: number) => {
     await app.page.getByTestId('writing-episode').click()
-    await app.page.getByRole('menuitem', { name: new RegExp(`^(Ep|第) ${String(episode)} `) }).click()
+    await app.page.getByRole('menuitem', { name: new RegExp(`^(Ep|第) ${String(episode)}\\b`) }).click()
     await expect(app.page.getByTestId('writing-episode')).toHaveAttribute('data-value', String(episode))
   }
   const send = async (text: string) => {

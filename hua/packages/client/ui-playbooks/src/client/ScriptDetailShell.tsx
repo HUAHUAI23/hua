@@ -10,7 +10,7 @@ import { PlaybookScriptSync } from '@hua/playbooks/sync'
 import type { MethodId, Position, ScriptId, ScriptView } from '@hua/playbooks/types'
 import { useConversationTarget, WRITING_CONVERSATION, type ConversationDock } from './conversationDock.tsx'
 import { extractPlaybookErrorCode, isSamePlaybookScope, mapPlaybookErrorKey } from './domain.ts'
-import { formatMessage, type TranslateFn } from './locales.ts'
+import { episodeLabel, formatMessage, type TranslateFn } from './locales.ts'
 import { ManuscriptPanel, type ManuscriptTab } from './ManuscriptPanel.tsx'
 import { MaterialsDialog } from './MaterialsDialog.tsx'
 import type { PlaceStore } from './place.ts'
@@ -329,7 +329,7 @@ export function ScriptDetailShell({
                   onChange={selectEpisode}
                   options={view.episodes.map(item => ({
                     value: String(item.episode),
-                    label: formatMessage(t('episodeOption'), { episode: item.episode, title: item.title }),
+                    label: episodeLabel(t, item),
                   }))}
                   placeholder={t('detailSeriesEpisode')}
                   testId="writing-episode"

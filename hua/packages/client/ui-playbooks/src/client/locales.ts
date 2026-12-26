@@ -748,3 +748,13 @@ export function formatMessage(template: string, params?: Readonly<Record<string,
 export function writingTokens(metrics: Readonly<Record<string, number>>, t: TranslateFn): string {
   return formatMessage(t('writingTokens'), { input: metrics.inputTokens ?? '—', output: metrics.outputTokens ?? '—' })
 }
+
+/**
+ * @param t - 工作台词典。
+ * @param item - 分集。未命名的分集标题就是集号，不重复显示。
+ * @returns 分集选项的名称。
+ */
+export function episodeLabel(t: TranslateFn, item: { readonly episode: number, readonly title: string }): string {
+  const number = formatMessage(t('episodeNumberLabel'), { episode: item.episode })
+  return !item.title || item.title === number ? number : formatMessage(t('episodeOption'), item)
+}
