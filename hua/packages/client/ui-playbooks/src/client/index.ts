@@ -25,6 +25,7 @@ import type { CanvasId, NodeId } from '@hua/ids'
 import { createElement } from 'react'
 import { BUILTIN_METHOD_ID } from '@hua/playbooks/types'
 import { CanvasProduction } from './CanvasProduction.tsx'
+import { createComposeSessions } from './composeSession.ts'
 import { ConversationDockHost, createConversationDock } from './conversationDock.tsx'
 import { createPlaceStore } from './place.ts'
 import { CreateScriptModal, emptyScriptDraft, type CreateScriptModalProps, type ScriptDraft } from './CreateScriptModal.tsx'
@@ -340,6 +341,7 @@ function registerPlaybooks(ctx: Context): void {
 
   const place = createPlaceStore(typeof localStorage === 'undefined' ? undefined : localStorage)
   const dock = createConversationDock()
+  const composeSessions = createComposeSessions()
 
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main',
@@ -370,7 +372,7 @@ function registerPlaybooks(ctx: Context): void {
     id: 'hua-production',
     order: 0,
     locale: NS,
-    inject: () => ({ actions, queryClient }),
+    inject: () => ({ actions, queryClient, composeSessions }),
   }, ({ canvasId, ...props }) => createElement(CanvasProduction, { key: canvasId, canvasId, ...props })))
 
   ctx.slots.inject('hua.canvas.stage', () => ctx.slots.register({

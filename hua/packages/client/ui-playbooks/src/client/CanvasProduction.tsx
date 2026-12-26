@@ -1,10 +1,11 @@
 /** 画布标题栏的「制作」入口：分集资产、分集分镜和成片清单。 */
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { QueryClientProvider, useQuery, type QueryClient } from '@tanstack/react-query'
 import type { CanvasId } from '@hua/ids'
 import type { ScriptId, ScriptView } from '@hua/playbooks/types'
 import { Button, Dialog, Field, Select } from '@hua/ui-kit/client'
-import { ComposeEditor, type ComposeMemory } from './ComposeEditor.tsx'
+import { ComposeEditor } from './ComposeEditor.tsx'
+import type { ComposeSessions } from './composeSession.ts'
 import { mapPlaybookErrorKey, resolveCanvasPlaybookScope } from './domain.ts'
 import { EpisodeStageButtons, type EpisodeStageTarget } from './EpisodeStage.tsx'
 import { episodeLabel, type TranslateFn } from './locales.ts'
@@ -16,6 +17,8 @@ interface Props {
   readonly canvasId: CanvasId
   readonly actions: PlaybooksActions
   readonly queryClient: QueryClient
+  /** 各画布的成片清单，关闭弹窗或离开画布后仍保留。 */
+  readonly composeSessions: ComposeSessions
   readonly t: TranslateFn
 }
 
@@ -26,7 +29,7 @@ function episodePosition(view: ScriptView, episode: number): EpisodeStageTarget[
   return stage && step && { stageId: stage.id, stepId: step.id, episode }
 }
 
-function EpisodeSection({ canvasId, scope, actions, close, t }: Omit<Props, 'queryClient'> & {
+function EpisodeSection({ canvasId, scope, actions, close, t }: Omit<Props, 'queryClient' | 'composeSessions'> & {
   readonly scope: EpisodeStageTarget['scope']
   readonly close: () => void
 }) {
@@ -101,12 +104,12 @@ function EpisodeSection({ canvasId, scope, actions, close, t }: Omit<Props, 'que
   )
 }
 
-function ProductionDialog({ canvasId, actions, memory, close, t }: Omit<Props, 'queryClient'> & {
-  readonly memory: ComposeMemory
+function ProductionDialog({ canvasId, actions, composeSessions, close, t }: Omit<Props, 'queryClient'> & {
   readonly close: () => void
 }) {
   const canvases = useCanvasScopesQuery(actions)
   const canvas = canvases.data?.find(item => item.id === canvasId)
+  const compose = canvas?.projectId && { projectId: canvas.projectId, canvasId }
   const retry = useHandler(() => { void canvases.refetch() })
   return (
     <Dialog onClose={close} size="lg" t={t} testId="canvas-production-dialog" title={t('production')}>
@@ -122,8 +125,8 @@ function ProductionDialog({ canvasId, actions, memory, close, t }: Omit<Props, '
           {actions.compose ? (
             <section aria-label={t('composeTitle')}>
               <h3>{t('composeTitle')}</h3>
-              {canvas.projectId
-                ? <ComposeEditor actions={actions.compose} key={canvas.projectId} memory={memory} scope={{ projectId: canvas.projectId, canvasId }} t={t} />
+              {compose
+                ? <ComposeEditor actions={actions.compose} scope={compose} session={composeSessions(compose)} t={t} />
                 : <p className={styles.muted}>{t('composeProject')}</p>}
             </section>
           ) : null}
@@ -134,18 +137,16 @@ function ProductionDialog({ canvasId, actions, memory, close, t }: Omit<Props, '
 }
 
 /**
- * 关闭弹窗后成片清单的草稿和提交回执仍保留，切换画布时清空。
- * @param props - 当前画布、Host 操作与词典。
+ * @param props - 当前画布、Host 操作、成片清单与词典。
  * @returns 「制作」按钮及其弹窗。
  */
-export function CanvasProduction({ canvasId, actions, queryClient, t }: Props) {
+export function CanvasProduction({ canvasId, actions, queryClient, composeSessions, t }: Props) {
   const [open, setOpen] = useState(false)
-  const memory = useRef<ComposeMemory>({})
   const close = useCallback(() => { setOpen(false) }, [])
   return (
     <QueryClientProvider client={queryClient}>
       <button aria-haspopup="dialog" data-testid="canvas-production" onClick={() => { setOpen(true) }} type="button">{t('production')}</button>
-      {open ? <ProductionDialog actions={actions} canvasId={canvasId} close={close} memory={memory.current} t={t} /> : null}
+      {open ? <ProductionDialog actions={actions} canvasId={canvasId} close={close} composeSessions={composeSessions} t={t} /> : null}
     </QueryClientProvider>
   )
 }

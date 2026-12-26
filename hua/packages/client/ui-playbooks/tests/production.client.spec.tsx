@@ -3,6 +3,7 @@ import { newCanvasId, newMediaObjectId, newProjectId } from '@hua/ids'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { CanvasProduction } from '../src/client/CanvasProduction.tsx'
+import { createComposeSessions } from '../src/client/composeSession.ts'
 import { createPlaybooksQueryClient, zh, type PlaybooksActions } from '../src/client/index.ts'
 import { at, choose, createFakeWorkbench, createTranslator, SAMPLE_METHOD_DEF, STAGED_METHOD } from './workbench.client.ts'
 
@@ -31,12 +32,19 @@ function setup(method = STAGED_METHOD) {
     create: vi.fn().mockResolvedValue({ kind: 'submitted', taskId: 'receipt-A' }),
   }
   const actions: PlaybooksActions = { ...bench.actions, compose }
-  render(<CanvasProduction actions={actions} canvasId={canvas.id} queryClient={createPlaybooksQueryClient()} t={createTranslator('zh')} />)
+  const composeSessions = createComposeSessions()
+  const mount = () => render(<CanvasProduction actions={actions} canvasId={canvas.id} composeSessions={composeSessions}
+    queryClient={createPlaybooksQueryClient()} t={createTranslator('zh')} />)
+  const panel = mount()
   const open = async () => {
     fireEvent.click(screen.getByTestId('canvas-production'))
     return within(await screen.findByTestId('canvas-production-dialog'))
   }
-  return { ...bench, actions, canvas, scope, work, compose, open }
+  const close = async () => {
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    await waitFor(() => { expect(screen.queryByTestId('canvas-production-dialog')).toBeNull() })
+  }
+  return { ...bench, actions, canvas, scope, work, compose, panel, mount, open, close }
 }
 
 it('按作品和分集打开资产与分镜阶段，失败时提示并可重试', async () => {
@@ -54,12 +62,11 @@ it('按作品和分集打开资产与分镜阶段，失败时提示并可重试'
 })
 
 it('关闭弹窗后保留成片草稿、提交回执和只读快照', async () => {
-  const { open, compose, canvas } = setup()
+  const { open, close, compose, canvas } = setup()
   let dialog = await open()
   fireEvent.click(await dialog.findByText(zh.composeLoad))
   fireEvent.change(await dialog.findByLabelText(zh.composeIn), { target: { value: '230' } })
-  fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
-  await waitFor(() => { expect(screen.queryByTestId('canvas-production-dialog')).toBeNull() })
+  await close()
 
   dialog = await open()
   expect((await dialog.findByLabelText<HTMLInputElement>(zh.composeIn)).value).toBe('230')
@@ -67,13 +74,48 @@ it('关闭弹窗后保留成片草稿、提交回执和只读快照', async () =
   await dialog.findByText(/3770 ms/)
   fireEvent.click(dialog.getByText(zh.composeCreate))
   await dialog.findByText(/receipt-A/)
-  fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
-  await waitFor(() => { expect(screen.queryByTestId('canvas-production-dialog')).toBeNull() })
+  await close()
 
   dialog = await open()
   expect(await dialog.findByText(/receipt-A/)).toBeTruthy()
   expect(dialog.getByLabelText(zh.composeIn).matches(':disabled')).toBe(true)
   expect(compose.plan).toHaveBeenCalledExactlyOnceWith({ projectId: canvas.projectId, canvasId: canvas.id })
+})
+
+it('提交期间关闭弹窗或离开画布，重开后不能重复提交，返回后显示原回执', async () => {
+  const { open, close, mount, panel, compose } = setup()
+  const pending = Promise.withResolvers<{ kind: 'submitted', taskId: string }>()
+  compose.create.mockReturnValueOnce(pending.promise)
+  let dialog = await open()
+  fireEvent.click(await dialog.findByText(zh.composeLoad))
+  fireEvent.click(await dialog.findByText(zh.composeCheck))
+  await dialog.findByText(/3770 ms/)
+  fireEvent.click(dialog.getByText(zh.composeCreate))
+  await close()
+
+  const submit = () => dialog.getByRole<HTMLButtonElement>('button', { name: zh.composeCreate })
+  dialog = await open()
+  expect(await dialog.findByText(zh.composeBusy)).toBeTruthy()
+  expect(submit().disabled).toBe(true)
+  expect(dialog.getByRole<HTMLButtonElement>('button', { name: zh.composeCheck }).disabled).toBe(true)
+  fireEvent.click(submit())
+  await close()
+  panel.unmount()
+
+  mount()
+  dialog = await open()
+  expect(await dialog.findByText(zh.composeBusy)).toBeTruthy()
+  fireEvent.click(submit())
+  await close()
+  pending.resolve({ kind: 'submitted', taskId: 'receipt-B' })
+  await pending.promise
+
+  dialog = await open()
+  expect(await dialog.findByText(/receipt-B/)).toBeTruthy()
+  expect(dialog.queryByText(zh.composeBusy)).toBeNull()
+  expect(dialog.queryByText(zh.composeCreate)).toBeNull()
+  expect(dialog.getByLabelText(zh.composeIn).matches(':disabled')).toBe(true)
+  expect(compose.create).toHaveBeenCalledTimes(1)
 })
 
 it('方法不分集时说明没有分集，没有作品时引导先写作', async () => {
@@ -87,7 +129,8 @@ it('方法不分集时说明没有分集，没有作品时引导先写作', asyn
   expect(await dialog.findByText(zh.productionNoEpisodes)).toBeTruthy()
   cleanup()
   const canvas = { id: newCanvasId(), title: '空画布' }
-  render(<CanvasProduction actions={createFakeWorkbench([canvas]).actions} canvasId={canvas.id} queryClient={createPlaybooksQueryClient()} t={createTranslator('zh')} />)
+  render(<CanvasProduction actions={createFakeWorkbench([canvas]).actions} canvasId={canvas.id} composeSessions={createComposeSessions()}
+    queryClient={createPlaybooksQueryClient()} t={createTranslator('zh')} />)
   fireEvent.click(screen.getByTestId('canvas-production'))
   expect(await screen.findByText(zh.productionNoWork)).toBeTruthy()
 })
