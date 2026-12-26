@@ -45,6 +45,29 @@ function setup(legacy = false) {
 }
 
 describe('持久化方法与作品目录', () => {
+  it('从迁移 3 升级并重新登记后可打开旧作品，简介取创建版原文', () => {
+    const { database, ctx, scope, definition, service, unregister } = setup(true)
+    const method = service.publish(scope, definition)
+    const source = ctx.documents.create(scope, { title: '第一版', kind: 'text', content: '# 序章', author: 'person' })
+    ctx.documents.save(source.id, '第二版', { author: 'person', expectedVersion: 1 })
+    const id = brandString<playbooks.ScriptId>(uuidv7())
+    database.transaction(db => {
+      db.writeSyncable('scripts', {
+        id, scope_kind: scope.kind, scope_id: scope.id, title: '旧作', method_id: method.id,
+        source_document_id: source.id, source_version: 1, revision: 1,
+        episodes_json: JSON.stringify([{ episode: 1, title: '第一集' }]),
+      })
+    })
+    unregister()
+    database.registerMigrations('playbooks', playbooks.PLAYBOOK_MIGRATIONS)()
+    database.registerMigrations('playbooks', playbooks.PLAYBOOK_MIGRATIONS)
+    expect(service.read(id)).toMatchObject({ title: '旧作', excerpt: '序章', archived: false, episodeCount: null })
+    service.update({ scriptId: id, expectedRevision: 1 }, { kind: 'archive' })
+    const read = vi.spyOn(ctx.documents, 'read')
+    expect(service.list(scope).items).toMatchObject([{ id, archived: true, excerpt: '序章' }])
+    expect(read).not.toHaveBeenCalled()
+  })
+
   it('原文、作品和备份队列原子提交，丢失回执后重放只创建一份', () => {
     const { ctx, database, scope, service, definition, changed } = setup()
     const methodId = service.publish(scope, definition).id
