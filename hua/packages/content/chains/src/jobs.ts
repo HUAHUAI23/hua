@@ -1,12 +1,14 @@
 /** Host 单链 job。SQLite 持有进度和终态，Session job 只负责执行与通知。 */
 import { isDeepStrictEqual } from 'node:util'
 import { writingProtocols } from './writing/screenplay/modules.ts'
-import { checkChainApproval, verifyChainQuote } from './quote.ts'
+import { checkChainApproval, estimateChainRun, verifyChainQuote } from './quote.ts'
 import { ChainModelStream, type ChainModelBinding } from './stream.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { JobHandle, JobOutcome, JobToolCall } from '@deepseek-ai/dsh-jobs'
 import type { SessionId } from '@deepseek-ai/dsh-session'
+import { formatChatModelKey } from '@hua/connections'
 import type { ChainDefinition } from './contract.ts'
 import { ChainError, type ChainErrorCode } from './errors.ts'
 import { classifyChainFailure } from './failure.ts'
@@ -165,10 +167,30 @@ export class ChainJobs {
       }
     }
     const dispatch = { ...binding, ...(approved && { model: approved }) }
-    const entry = this.#store.reserve(approved?.quote.input ?? input, sessionId, currency, approved?.conversation ? undefined : approved?.quote.estimate.amount)
+    const amount = approved && this.#reservation(approved)
+    const entry = this.#store.reserve(approved?.quote.input ?? input, sessionId, currency, amount)
     if (!entry.created) return entry.run
     this.#notifyProgress(entry.run)
     return this.#dispatch(entry.run.id, module, dispatch)
+  }
+
+  /** 与登记运行同步完成，后续调用才能看到尚未结算的预留。 */
+  #reservation(binding: ChainModelBinding): number | undefined {
+    if (!binding.conversation) return binding.quote.estimate.amount
+    const policy = this.ctx.get('huaPolicy')
+    if (!policy?.hasSessionBudget()) return
+
+    const { quote, session } = binding
+    if (!quote.price) {
+      const { provider, model } = quote.units[0].request
+      throw new ChainError('HUA_CHAIN_ESTIMATE_UNAVAILABLE', { model: formatChatModelKey(provider, model), priceMissing: true })
+    }
+    const ceiling = estimateChainRun(quote.input.request, quote.limits, quote.price)
+    const decision = policy.evaluate(session, 'chain_run', ceiling)
+    if (decision.kind === 'deny_budget') {
+      throw new HarnessError('会话剩余预算不足，本次创作未启动。请询问用户是否调整会话预算，勿自动重试。', decision.code)
+    }
+    return ceiling.amount
   }
 
   #dispatch(id: ChainRunId, module: ReturnType<ChainRegistry['resolve']>, binding: ChainJobBinding): ChainRun {

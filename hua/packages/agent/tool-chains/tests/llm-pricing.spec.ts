@@ -63,7 +63,7 @@ class LimitTestAdapter extends LlmAdapter {
   }
 }
 
-async function createProductChainsAssembly() {
+async function createProductChainsAssembly(sessionBudget?: { USD: number; CNY: number }) {
   const entries = composeEntries([
     loadPatch('packages/bundle/base/cordis.patch.yml'),
     loadPatch('packages/bundle/web-app/cordis.patch.yml'),
@@ -138,12 +138,10 @@ async function createProductChainsAssembly() {
 
   await ctx.plugin(kit)
   await ctx.plugin(usage)
-  // Increase session budget slightly so multi-chain runs in one test do not trip the $1 session cap,
-  // while keeping hua-chains' exact product `{ routes: [] }` configuration untouched.
   const basePolicyConfig = (policyEntry?.config ?? {}) as Record<string, unknown>
   await ctx.plugin(policy, {
     ...basePolicyConfig,
-    sessionBudget: { USD: 5, CNY: 50 },
+    ...(sessionBudget && { sessionBudget }),
   })
   await ctx.plugin(documents)
   await ctx.plugin(canvas)
@@ -230,6 +228,57 @@ async function createProductChainsAssembly() {
 }
 
 describe('product profile LLM pricing & limits resolution without static routes', () => {
+  const script = { instruction: '写开场', title: '渡口' }
+  const gpt = { provider: 'openai', model: 'gpt-4o' }
+
+  for (const direct of [false, true]) {
+    const mode = direct ? '直接生成' : '生成前问我'
+    it.each([0, 0.000001])(`${mode}时 write_script 在预算 %s USD 不足时停止派发`, async USD => {
+      const { ctx, openSession, invokeTool, stream, jobs } = await createProductChainsAssembly({ USD, CNY: 50 })
+      const { agent } = await openSession(`budget-${USD}`, gpt)
+      ctx.huaPolicy.setDirect(agent.session, direct)
+      const result = await invokeTool(agent, 'write_script', script)
+      expect(result).toMatchObject({
+        isError: true, error: { info: { name: 'HarnessError', code: 'HUA_POLICY_BUDGET_EXCEEDED' } },
+      })
+      expect(JSON.stringify(result)).toContain('调整会话预算')
+      expect(jobs).toHaveLength(0)
+      expect(stream).not.toHaveBeenCalled()
+      expect(ctx.huaUsage.summary({ sessionId: agent.session.id }).groups).toHaveLength(0)
+    })
+  }
+
+  it.each([false, true])('显式预算下缺价不能派发，补价后免审批预留上限，结算后按实扣核对余额（直接生成 %s）', async direct => {
+    const { ctx, openSession, connectionsRemote, invokeTool, stream } =
+      await createProductChainsAssembly({ USD: 0.0082, CNY: 50 })
+    const model = { provider: 'local', model: 'unknown-chat' }
+    const { agent } = await openSession('budget-reservation', model)
+    ctx.huaPolicy.setDirect(agent.session, direct)
+    const approval = vi.spyOn(ctx.approval, 'request')
+    const missing = await invokeTool(agent, 'write_script', script)
+    expect(missing).toMatchObject({ isError: true, error: { info: { code: 'HUA_CHAIN_ESTIMATE_UNAVAILABLE' } } })
+    expect(JSON.stringify(missing)).toContain('缺少模型价格')
+    expect(stream).not.toHaveBeenCalled()
+
+    // 最多两次各 4096 个输出 token。首次实扣 60 个，余额不足再次预留。
+    connectionsRemote.saveModelPrice({ ...model, currency: 'USD', input: 0, output: 1 })
+    const sessionId = agent.session.id
+    const holds: number[] = []
+    const stop = ctx.on('hua/chains/progress', () => {
+      for (const hold of ctx.huaUsage.runReservations(sessionId)) holds.push(hold.amount)
+    })
+    const first = await invokeTool(agent, 'write_script', script)
+    stop()
+    expect(first.value).toMatchObject({ receipt: { kind: 'document' } })
+    expect(holds).toContain(0.008192)
+    expect(ctx.huaUsage.runReservations(sessionId)).toHaveLength(0)
+    expect(ctx.huaUsage.summary({ sessionId }).groups).toMatchObject([{ currency: 'USD', costRef: 0.00006 }])
+    const next = await invokeTool(agent, 'write_script', script)
+    expect(next).toMatchObject({ isError: true, error: { info: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } } })
+    expect(stream).toHaveBeenCalledTimes(1)
+    expect(approval).not.toHaveBeenCalled()
+  })
+
   it('会话创作缺价时仍运行，记录 token 并区分未知费用与免费', async () => {
     const { ctx, jobs, openSession } = await createProductChainsAssembly()
     const { agent, canvasId } = await openSession('unpriced', { provider: 'local', model: 'unknown-chat' })
@@ -260,7 +309,7 @@ describe('product profile LLM pricing & limits resolution without static routes'
   })
 
   it('uses actual USD costs without approval for writing, style and video observations', async () => {
-    const { ctx, home, replyText, openSession, invokeTool } = await createProductChainsAssembly()
+    const { ctx, home, replyText, openSession, invokeTool } = await createProductChainsAssembly({ USD: 5, CNY: 50 })
     const { agent, canvasId } = await openSession('builtin-gpt4o', { provider: 'openai', model: 'gpt-4o' })
 
     const approvalRequests: ApprovalRequest[] = []
