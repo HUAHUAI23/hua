@@ -54,10 +54,27 @@ interface AssetContext {
   readonly style?: StyleSource
 }
 
+/** 已启用且被当前步骤引用的写作指导。 */
+export interface WritingModule {
+  readonly key: string
+  readonly name: string
+  readonly body: string
+  readonly version: number
+}
+
 /** 各链所需的业务输入。审批、归属和作者由 Host 独立确定。 */
 export interface ChainIntents {
   readonly screenplay: {
     readonly instruction: string
+    readonly authorRequest?: string
+    readonly step?: {
+      readonly title: string
+      readonly stageInstruction?: string
+      readonly episode: number | null
+      readonly result: string
+      readonly modules: readonly WritingModule[]
+      readonly mayActivate: readonly (WritingModule & { readonly activateWhen: readonly string[] })[]
+    }
     readonly target: DocumentTarget
     readonly source?: DocumentSource
     readonly draft?: DocumentSource

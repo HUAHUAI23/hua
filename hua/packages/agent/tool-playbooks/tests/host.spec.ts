@@ -204,3 +204,45 @@ it('真实 Host 装配下 Agent 工具完成发布、建剧、紧预算单次计
   })
   expect(approval).toHaveBeenCalledTimes(2)
 })
+
+it('真实 Host 在同一授权下按材料选择模块、记录请求并以发起助手身份自动采纳', async () => {
+  const { ctx, stream, openBoundAgent } = await createRealToolHost(0.2)
+  const { agent, invoke, scope } = await openBoundAgent('author')
+  const source = ctx.documents.create(scope, { kind: 'text', title: '原文', content: '夜里传来钟声。', author: 'person' })
+  ctx.documents.create(scope, { kind: 'text', title: '其他稿', content: '未选材料', author: 'person' })
+  const stage = method.stages[0]!
+  const module = { key: 'sound', name: '声音', activateWhen: ['有声音'], body: '描写音色', version: 4, isEnabled: true }
+  expect(await invoke('publish', {
+    ...method, formatVersion: 2, modules: [module, { ...module, key: 'off', body: '已停用', isEnabled: false }],
+    stages: [{
+      ...stage, instruction: '突出环境', openingMessage: '欢迎语', deliverable: '短文',
+      steps: [{ ...stage.steps[0], modules: ['off'], mayActivate: ['sound'], checkpoint: 'auto_if_ready' }],
+    }],
+  })).toMatchObject({ isError: false })
+  expect(await invoke('create', {
+    methodId: ctx.playbooks.listMethods(scope).items[0]!.id, title: '入夜',
+    source: { documentId: source.id, version: 1 }, episodes: [{ episode: 1, title: '夜' }],
+  })).toMatchObject({ isError: false })
+  const scriptId = ctx.playbooks.list(scope).items[0]!.id
+  const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  stream.mockImplementationOnce(async function* () {
+    yield { type: 'block-end', index: 0, block: { type: 'text', text: '{"decisions":[{"key":"sound","activate":true}]}' } }
+    yield { type: 'usage', usage: { inputTokens: 60, outputTokens: 20 } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  })
+  const result = await invoke('run', {
+    scriptId, expectedRevision: 1, position: { ...method.delivery, episode: 1 }, authorRequest: '只写一段', requestId: 'night',
+  })
+  expect(result.isError).toBe(false)
+  await vi.waitFor(() => { expect(ctx.playbooks.read(scriptId)).toMatchObject({ revision: 2, activeRun: null }) })
+  const { documentId } = ctx.playbooks.handoff(scriptId, 1)
+  expect(ctx.documents.history(documentId)[0]?.author).toBe('agent')
+  expect(approval).toHaveBeenCalledTimes(1)
+  expect(stream).toHaveBeenCalledTimes(2)
+  const snapshots = await chains.readChainInputSnapshots(agent.session)
+  expect(snapshots).toHaveLength(2)
+  expect(JSON.stringify(snapshots[0]?.request)).not.toContain('描写音色')
+  const sent = JSON.stringify(snapshots[1]?.request)
+  for (const value of ['突出环境', '钟声', '只写一段', '描写音色', '短文']) expect(sent).toContain(value)
+  expect(sent).not.toMatch(/未选材料|已停用|欢迎语/)
+})

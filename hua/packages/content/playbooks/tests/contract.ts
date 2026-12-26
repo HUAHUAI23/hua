@@ -101,6 +101,62 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     }
   }
 
+  it('按本步声明冻结可用模块与本轮要求，独立成稿并将末步直接作为阶段成果', async () => {
+    const { service, input, execute, start, apply, documents, source } = setup()
+    const first = brandString<StepId>('plan')
+    const module = { name: '节奏', key: 'fixed', version: 2, isEnabled: true, body: '动静结合', activateWhen: [] }
+    const method = service.publish(scope, {
+      ...definition, formatVersion: 2,
+      modules: [
+        module, { ...module, key: 'maybe', activateWhen: ['有人物'], body: '人物指导' },
+        { ...module, key: 'off', isEnabled: false, body: '禁用指导' },
+        { ...module, key: 'unused', body: '未选指导' },
+      ],
+      stages: [{
+        id: stageId, title: '正文', instruction: '精简', openingMessage: '开场白', deliverable: '成稿',
+        steps: [
+          {
+            id: first, title: '方案', scope: 'series', instruction: '列提纲', context: [{ kind: 'source' }],
+            modules: ['fixed', 'off'], mayActivate: ['maybe'], checkpoint: 'auto_if_ready',
+          },
+          { id: stepId, title: '整合', scope: 'series', instruction: '独立写作', context: [], checkpoint: 'required' },
+        ],
+      }],
+    })
+    const work = service.create(scope, { ...input, methodId: method.id })
+    const step = { ...edit(work), authorRequest: '本轮限制' }
+    const quote = service.estimate(step)
+    expect(quote.checkpoint).toBe('auto_if_ready')
+    expect(quote.id).not.toBe(service.estimate(edit(work)).id)
+    const run = start(step)
+    await vi.waitFor(() => { expect(service.reconcile(run.id).state).toBe('adopted') })
+    expect(service.reconcile(run.id).state).toBe('adopted')
+    expect(apply).toHaveBeenCalledExactlyOnceWith(run.id, run.chainRunId, person)
+    expect(execute).toHaveBeenCalledTimes(1)
+    const initial = execute.mock.calls[0]![0].intent
+    expect(initial).toMatchObject({
+      source, authorRequest: '本轮限制', instruction: '列提纲',
+      step: {
+        stageInstruction: '精简', result: '方案', modules: [{ key: 'fixed', version: 2, body: '动静结合' }],
+        mayActivate: [{ key: 'maybe', activateWhen: ['有人物'] }],
+      },
+    })
+    expect(JSON.stringify(initial)).not.toMatch(/开场白|禁用指导|未选指导|独立写作/)
+    const next = service.read(work.id)
+    expect(next.focus.stepId).toBe(stepId)
+    const final = start(edit(next))
+    await vi.waitFor(() => { expect(service.reconcile(final.id).state).toBe('awaiting_checkpoint') })
+    expect(execute.mock.calls[1]![0].intent).toEqual({
+      instruction: '独立写作', target: { kind: 'create', title: '潮汐 成稿' },
+      step: { title: '整合', stageInstruction: '精简', result: '成稿', episode: null, modules: [], mayActivate: [] },
+    })
+    const adopted = service.decide(edit(next), final.id, 'adopt')
+    const ref = service.handoff(work.id, null)
+    expect(ref.documentId).toBe(adopted.checkpoints[0]?.documentId)
+    expect(documents.list(scope, { kind: 'script' })).toHaveLength(2)
+    expect(documents.read(ref.documentId).basisRefs).toEqual([])
+  })
+
   it('隔离同 ID 的项目与画布，撤销权限后已有作品和运行不可见', () => {
     const { service, documents, method, input, work, policy, start, step } = setup()
     const alt = service.publish(other, definition)

@@ -76,7 +76,7 @@ it('采纳与手改分别确认，重读和交接不能把历史摘要替换成�
   const { ctx, service, invoke, create, documents, doc, execute, canvasId } = await host()
   const { scriptId, step } = await create()
   const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
-  const started = await invoke('run', { ...step, requestId: 'first' })
+  const started = await invoke('run', { ...step, requestId: 'first', authorRequest: '以雨夜开场' })
   const { id: runId, jobId, chainRunId } = service.read(scriptId).activeRun!
   expect(jobId).toBeTypeOf('string')
   expect(chainRunId).toBeTypeOf('string')
@@ -88,6 +88,7 @@ it('采纳与手改分别确认，重读和交接不能把历史摘要替换成�
   await vi.waitFor(async () => {
     expect(await invoke('check_task', { taskId: runId })).toMatchObject({ meta: { status: 'awaiting_checkpoint' } })
   })
+  expect(execute.mock.calls[0]?.[0].intent).toMatchObject({ authorRequest: '以雨夜开场' })
   const candidate = await invoke('read', { view: 'script', id: scriptId })
   expect(candidate).toMatchObject({ meta: { status: 'awaiting_checkpoint', actions: ['adopt', 'reject'] } })
   expect(estimateMessage(createToolResultMessage({
@@ -167,4 +168,21 @@ it('运行估价缺价时穿透审批门控，指明模型且不申请审批', a
   expect(JSON.stringify(result.content)).toContain('缺少模型价格')
   expect(JSON.stringify(result.content)).toContain('（模型：local/unpriced）')
   expect(approval).not.toHaveBeenCalled()
+})
+
+it('发布带模块的写作方法，摘要仅展示使用方式和末步成果', async () => {
+  const { invoke } = await host()
+  const stage = method.stages[0]!
+  const result = await invoke('publish', {
+    ...method, formatVersion: 2,
+    modules: [{ key: 'M1', name: '结构', body: 'PRIVATE-BODY', activateWhen: ['转折'], version: 1, isEnabled: true }],
+    stages: [{
+      ...stage, instruction: 'PRIVATE-GUIDE', openingMessage: '开场', deliverable: '本集正文',
+      steps: [{ ...stage.steps[0], modules: [], mayActivate: ['M1'], checkpoint: 'auto_if_ready' }],
+    }],
+  })
+  expect(result).toMatchObject({ value: {
+    formatVersion: 2, items: [{ modules: [], mayActivate: ['M1'], checkpoint: 'auto_if_ready', deliverable: '本集正文' }],
+  } })
+  expect(JSON.stringify(result)).not.toContain('PRIVATE')
 })

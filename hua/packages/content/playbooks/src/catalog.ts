@@ -203,8 +203,8 @@ export function createPlaybookCatalogCore(
     publish(scope, definition) {
       authorize(scope)
       validateMethod(definition)
-      const { name, language, formatVersion, stages, delivery } = definition
-      const json = JSON.stringify({ name, language, formatVersion, stages, delivery })
+      const { name, language, formatVersion, modules, stages, delivery } = definition
+      const json = JSON.stringify({ name, language, formatVersion, modules, stages, delivery })
       const id = brandString<MethodId>(uuidv7())
       const snapshot = storage(() => database.transaction(db => {
         db.writeSyncable('script_methods', {

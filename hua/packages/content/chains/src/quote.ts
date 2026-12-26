@@ -71,7 +71,8 @@ export function estimateChainRun(request: ChainRequest, limits: ChainLimits, rat
   if (!Number.isSafeInteger(maxRepairs) || maxRepairs < 0
     || !Number.isSafeInteger(maxInputTokens) || maxInputTokens <= 0
     || !Number.isSafeInteger(maxTokens) || maxTokens <= 0) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
-  const calls = units * (1 + maxRepairs)
+  const route = request.chain === 'screenplay' && request.intent.step?.mayActivate.length
+  const calls = units * (1 + maxRepairs) + (route ? 1 : 0)
   const inputTokens = calls * maxInputTokens
   const outputTokens = calls * maxTokens
   const amount = (inputTokens * Math.max(price.input, price.cacheRead, price.cacheWrite) + outputTokens * price.output) / 1e6

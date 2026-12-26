@@ -8,6 +8,7 @@ import type { CostEstimate } from '@hua/generation'
 import { ChainError } from './errors.ts'
 import { classifyChainFailure, classifyLlmFailure } from './failure.ts'
 import { prepareChainRepair, type ChainContext } from './input.ts'
+import { routeWritingModules } from './writing/screenplay/modules.ts'
 import { reviewSources } from './production/review/evidence.ts'
 import { checkChainApproval, checkChainTokens, type ChainLimits, type ChainPricing, type ChainQuote, type ChainSpendPolicy } from './quote.ts'
 import { callLoggedChainModel, type ChainInputSnapshot, type ChainModelRequest } from './replay.ts'
@@ -150,11 +151,19 @@ export class ChainModelStream {
       if (diagnostic !== undefined) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
       input = { ...initial, runId: this.runId }
     }
-    checkChainTokens(policy, input.request, quote.limits)
-    this.#check()
     this.#responses.set(unit, undefined)
-    const text = await callLoggedChainModel(session, this.binding.ctx.sessions, input, this.signal,
-      (request, signal) => this.#consume(unit, input.attempt, request, signal))
+    const send = (snapshot: ChainInputSnapshot, routing = false) => {
+      checkChainTokens(policy, snapshot.request, quote.limits)
+      this.#check()
+      // 路由独占正文工作项之后的用量编号，不消耗正文修复次数。
+      return callLoggedChainModel(session, this.binding.ctx.sessions, snapshot, this.signal,
+        (request, signal) => this.#consume(routing ? quote.units.length : unit, snapshot.attempt, request, signal))
+    }
+    const { request } = quote.input
+    if (!previous && request.chain === 'screenplay' && request.intent.step?.mayActivate.length) {
+      input = await routeWritingModules(input, request, snapshot => send(snapshot, true))
+    }
+    const text = await send(input)
     this.signal.throwIfAborted()
     this.#responses.set(unit, { input, text })
     return text
@@ -181,7 +190,7 @@ export class ChainModelStream {
       for await (const chunk of stream) {
         signal.throwIfAborted()
         assembler.push(chunk)
-        if (chunk.type === 'text-delta' && this.binding.preview) {
+        if (chunk.type === 'text-delta' && unit < quote.units.length && this.binding.preview) {
           preview += chunk.text
           this.binding.preview({ runId: this.runId, unit, attempt, delta: chunk.text, text: preview })
         }
