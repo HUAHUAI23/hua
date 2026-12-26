@@ -48,7 +48,7 @@ export const catalog = [
     parameters: { title: requiredText, ...writing },
   },
   {
-    name: 'revise_script', chain: 'screenplay', description: '按要求修改已有剧本、润色对白或改写剧情，保存新版本。',
+    name: 'revise_script', chain: 'screenplay', description: '按要求修改已有剧本、润色对白或调整剧情，保存新版本。',
     parameters: { draft, ...writing },
   },
   {
@@ -60,7 +60,7 @@ export const catalog = [
     parameters: { script, ...context },
   },
   {
-    name: 'write_storyboard', chain: 'storyboard', description: '根据剧本写分镜表，拆分镜头和时长，新建分镜文档并返回版本与镜号。',
+    name: 'write_storyboard', chain: 'storyboard', description: '根据剧本写分镜表，拆分镜头并标明时长，新建分镜文档并返回版本与镜号。',
     parameters: { script, title: requiredText, instruction: text, ...context },
   },
   {
@@ -76,7 +76,7 @@ export const catalog = [
     },
   },
   {
-    name: 'watch_video', chain: 'watch', description: '观看视频素材的指定时间段，返回带时间位置的画面观察、差异与未知项。',
+    name: 'watch_video', chain: 'watch', description: '观看视频素材的指定时间段，描述这段视频里发生的事，返回带时间位置的观察、差异与未知项。',
     parameters: {
       segments: {
         type: 'array', required: true,
