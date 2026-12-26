@@ -247,6 +247,11 @@
   background: var(--dsw-alias-bg-layer-1);
 }
 
+.scriptCard:hover,
+.newScriptCard:hover {
+  border-color: var(--dsw-alias-border-l4);
+}
+
 .scriptCardButton {
   display: block;
   width: 100%;
@@ -295,7 +300,8 @@
 }
 
 .newScriptCard {
-  display: block;
+  display: flex;
+  flex-direction: column;
   width: 100%;
   padding: 0;
   overflow: hidden;
@@ -351,6 +357,15 @@
 .bookPageDraft {
   border-style: dashed;
   opacity: 0.75;
+}
+
+/* border-style 会让书脊一侧重新出现 3px 边框，这里去掉。 */
+.bookPageLeft.bookPageDraft {
+  border-right-style: none;
+}
+
+.bookPageRight.bookPageDraft {
+  border-left-style: none;
 }
 
 .bookLineFull,

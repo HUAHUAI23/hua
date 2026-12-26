@@ -1607,7 +1607,6 @@ test('从分集推进本集资产与分镜视频，产出落入两个分区且�
 
     // Leaving the canvas panel drops the pin. The full canvas holds exactly the two sections.
     await stageBar.getByRole('button', { name: /Back to workbench|返回工作台/ }).click()
-    await page.getByTestId('playbooks-back-to-canvas').click()
     await reopenCanvas()
     await expect(stageBar).toHaveCount(0)
     await expect(sections).toHaveCount(2)

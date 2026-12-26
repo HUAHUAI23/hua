@@ -107,25 +107,60 @@ function workbench(app: App, model: ReturnType<typeof scriptedModel>) {
     await expect(documentForm).toHaveCount(0)
 
     // Agent 用工作台工具发布方法，界面从同一服务读到它。
-    await open()
-    await send(prompts.publish)
+    await app.reopenCanvas()
+    await app.chat(prompts.publish)
     await expect.poll(() => model.tools.get('publish')?.text ?? '').not.toBe('')
     const published = model.tools.get('publish')!
     expect(published.failed, published.text).toBe(false)
     expect(JSON.parse(published.text)).toMatchObject({ status: 'method', stageCount: 1 })
 
+    await open()
     await app.page.getByTestId('playbooks-new-script-button').click()
     const form = app.page.getByTestId('create-script-modal')
-    await form.locator('#playbook-create-title').fill(title)
-    await form.getByTestId('playbook-method-picker-trigger').click()
-    await form.getByRole('option', { name: /逐集写作/ }).getByRole('button').click()
-    await expect(form.locator('#playbook-create-source')).toContainText('雨夜灯塔原文')
-    await form.getByLabel(/^(Episode count|Episodes|集数)$/).fill('2')
-    await form.getByTestId('create-script-submit').click()
+    await form.getByTestId('create-script-title').fill(title)
+    await form.getByRole('radio', { name: /^(Existing document|已有文档)$/ }).click()
+    await expect(form.getByTestId('create-script-document')).toContainText('雨夜灯塔原文')
+    // 默认取最近发布的方法，集数由原文写明的两集决定。
+    await expect(form.getByTestId('playbook-method-picker-trigger')).toContainText('逐集写作')
+    await expect(form.getByTestId('create-script-episode-count')).toHaveValue('2')
+    await form.getByRole('button', { name: /^(Create script|新建剧本)$/ }).click()
     await expect(app.page.getByTestId('script-detail-title')).toHaveText(title)
   }
   return { shot, open, button, send, createScript }
 }
+
+test('没有任何文档和方法时，粘贴一段故事就能建好剧本并进入工作台', async () => {
+  test.setTimeout(180_000)
+  const model = scriptedModel(() => ({ scriptId: '', revision: 0 }))
+  await withApp(async app => {
+    const { page } = app
+    const { open, shot } = workbench(app, model)
+    await app.resizeWindow(1440, 900)
+    await app.openCanvas()
+    await open()
+    await shot('list-empty-1440')
+    await page.getByTestId('playbooks-new-script-card').click()
+    const form = page.getByTestId('create-script-modal')
+    await form.getByTestId('create-script-title').fill('雾港密信')
+    await form.getByTestId('create-script-story').fill('第一集林岚抵达雾港接下密信。第二集渡船失联。')
+    await expect(form.getByTestId('create-script-episode-count')).toHaveValue('2')
+    await shot('create-1440')
+    await app.resizeWindow(1100, 800)
+    await shot('create-1100')
+    await form.getByRole('button', { name: /^(Create script|新建剧本)$/ }).click()
+    await expect(page.getByTestId('script-detail-title')).toHaveText('雾港密信')
+
+    await page.getByTestId('script-detail-back').click()
+    const card = page.getByTestId(/^playbook-script-card-/)
+    await expect(card).toContainText('第一集林岚抵达雾港')
+    await expect(card).toContainText(/共 2 集|2 episodes/)
+    await shot('list-1100')
+    await app.resizeWindow(1440, 900)
+    await shot('list-1440')
+  }, {
+    llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => model.reply(blocks, options.defaultReply)),
+  })
+})
 
 test('产品 profile 中新建作品、批准单步写作并采纳，Agent 可用工作台工具，重启后作品与检查点仍在', async () => {
   test.setTimeout(180_000)
