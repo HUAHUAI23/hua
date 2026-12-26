@@ -11,6 +11,12 @@
     { "path": "../../canvas/canvas" },
     { "path": "../../content/chains" },
     { "path": "../../content/documents" },
+    { "path": "../../connections/connections" },
+    { "path": "../../content/style-profiles" },
+    { "path": "../../foundation/db" },
+    { "path": "../../generation/generation" },
+    { "path": "../../generation/gen-tasks" },
+    { "path": "../../canvas/flows" },
     { "path": "../../foundation/contracts" },
     { "path": "../../content/story-assets" },
     { "path": "../../media/media-store" }

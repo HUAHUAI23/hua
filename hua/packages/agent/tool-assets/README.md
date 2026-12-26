@@ -2,7 +2,7 @@
 
 Host 工具通过 `@hua/agent-kit` 注册 `asset_list`、`asset_read`、`create_asset`、`update_asset`、`delete_asset`、`asset_attach_image`、`adopt_asset_image` 和 `remove_asset_image`，并直接调用 `ctx.storyAssets`。工具从 Agent Session 解析绑定画布，将项目画布映射到项目资产作用域，独立画布使用画布作用域。
 
-读取工具是 `read` / `instant`，写入工具是 `draft` / `instant`。写入来源由 Host 根据 Session 与工具调用生成。参数、资产引用和图片引用错误返回稳定错误码及可执行的修正建议。新建、修改和挂图返回 `hua.asset.changed.v1` 元数据，结果正文只包含引用和简短摘要。
+读取工具是 `read` / `instant`，资产编辑工具是 `draft` / `instant`。写入来源由 Host 根据 Session 与工具调用生成。参数、资产引用和图片引用错误返回稳定错误码及可执行的修正建议。新建、修改和挂图返回 `hua.asset.changed.v1` 元数据，结果正文只包含引用和简短摘要。
 
 ## Model Experience
 
@@ -15,3 +15,11 @@ Host 工具通过 `@hua/agent-kit` 注册 `asset_list`、`asset_read`、`create_
 未绑定画布、引用过期或服务错误时，按工具给出的错误码刷新信息或请用户打开正确的画布，不要猜测引用或重复未知结果的写操作。
 
 助手在清单、详情和回执正文中使用 `@名称`。写操作的卡片元数据保留原键，便于改名后定位。
+
+## 生成资产图
+
+`generate_asset_images`（`spend` / `job`）接受已入库的资产名、资产引用或状态引用数组 `refs`。例如用户在 `extract_assets` 的候选卡片上选用林雾和夏舟后，助手可直接调用 `generate_asset_images({"refs":["林雾","夏舟"],"request":"白底正面"})`。默认使用画布首个有连接的图片模型，可用 `model` 指定。提示词包含资产类别、名称、状态、描述、已定图片风格及补充要求。
+
+同一状态只提交一次。整批经 agent-kit 授权后才用同一 Agent 来源放置节点，各节点走 flows 和 genTasks。结果逐项列出节点、任务 ID 和关联情况。已有图、生成中和结果待核实的状态会跳过。重试只传失败项，下载失败按原任务重试下载。用户明确要求另画时可传 `regenerate: true`，保留原主图，用 `adopt_asset_image` 选用新图。
+
+本机表 `asset_image_requests` 在派发前记录会话、调用、画布节点与状态。任务成功后按原状态 ID 关联输出。重新加载工具时只核对未关联的任务，已关联的回执不会恢复用户后来移除的图片。生成成功但关联失败时，先检查资产状态和任务输出，避免再次计费。

@@ -83,7 +83,7 @@ Application listeners are outside this package matrix. Desktop Host subscribes t
 | `hua/task/local-settled` | `emit` | [`hua/packages/generation/gen-tasks/src/local.ts:166`](../hua/packages/generation/gen-tasks/src/local.ts) | `gen-tasks` (`emit`) | `agent-wake`, `compose` |
 | `hua/task/local-updated` | `emit` | [`hua/packages/generation/gen-tasks/src/local.ts:160`](../hua/packages/generation/gen-tasks/src/local.ts) | `gen-tasks` (`emit`) | `compose` |
 | `hua/task/recovered` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1289`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | - |
-| `hua/task/settled` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1303`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `agent-wake`, `flows`, `ui-canvas`, `ui-cards`, `ui-tasks` |
+| `hua/task/settled` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1303`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `agent-wake`, `flows`, `tool-assets`, `ui-canvas`, `ui-cards`, `ui-tasks` |
 | `hua/task/updated` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1296`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `flows`, `policy`, `ui-canvas`, `ui-cards`, `ui-tasks` |
 | `im/activity` | `emit` | [`packages/experimental/im/src/api.ts:271`](../packages/experimental/im/src/api.ts) | [`im`](../packages/experimental/im) (`emit`) | [`im`](../packages/experimental/im) |
 | `im/before-send` | `waterfall` | [`packages/experimental/im/src/api.ts:240`](../packages/experimental/im/src/api.ts) | [`im`](../packages/experimental/im) (`waterfall`) | - |

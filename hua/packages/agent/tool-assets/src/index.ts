@@ -10,6 +10,7 @@ import type { AssetInput, AssetScope, ResolvedRef } from '@hua/story-assets'
 import { assetNames } from '@hua/story-assets/types'
 import { AssetError } from '@hua/story-assets'
 
+import { registerGeneration } from './generate.ts'
 import { deletionPreview } from './references.ts'
 
 export const name = 'hua-tool-assets'
@@ -89,6 +90,7 @@ function changedMeta(action: 'upsert' | 'attach_image', value: Record<string, un
 
 /** Register asset tools against the same Host service used by the UI. */
 export function apply(ctx: Context): void {
+  ctx.inject(['generation', 'connections', 'genTasks', 'flows', 'styleProfiles', 'huaDb'], registerGeneration)
   const register = (tool: Parameters<typeof ctx.huaTools.register>[0]) => ctx.effect(() => ctx.huaTools.register(tool), tool.name)
 
   register(defineHuaTool({
