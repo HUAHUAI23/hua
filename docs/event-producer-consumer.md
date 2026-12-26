@@ -59,8 +59,8 @@ Application listeners are outside this package matrix. Desktop Host subscribes t
 | `hmr/reload` | `emit` | [`packages/boot/hmr/src/index.ts:40`](../packages/boot/hmr/src/index.ts) | [`hmr`](../packages/boot/hmr) (`emit`) | - |
 | `hua/canvas/run-state` | `emit` | [`hua/packages/canvas/flows/src/contract.ts:190`](../hua/packages/canvas/flows/src/contract.ts) | `flows` (`emit`) | `flows`, `policy`, `tool-flows`, `ui-canvas`, `ui-cards` |
 | `hua/chains/applied` | `emit` | [`hua/packages/content/chains/src/applications.ts:188`](../hua/packages/content/chains/src/applications.ts) | `chains` (`emit`) | `chains`, `playbooks` |
-| `hua/chains/progress` | `emit` | [`hua/packages/content/chains/src/jobs.ts:65`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains` |
-| `hua/chains/settled` | `emit` | [`hua/packages/content/chains/src/jobs.ts:71`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains`, `playbooks`, `tool-chains` |
+| `hua/chains/progress` | `emit` | [`hua/packages/content/chains/src/jobs.ts:66`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains` |
+| `hua/chains/settled` | `emit` | [`hua/packages/content/chains/src/jobs.ts:72`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains`, `playbooks`, `tool-chains` |
 | `hua/cloud/billing-changed` | `emit` | [`hua/packages/account/entitlement/src/index.ts:134`](../hua/packages/account/entitlement/src/index.ts) | `entitlement` (`emit`), `generation-cloud` (`emit`), `llm-cloud` (`emit`) | `entitlement` |
 | `hua/connections/source-changed` | `emit` | [`hua/packages/connections/connections/src/index.ts:597`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | `connections` |
 | `hua/documents/updated` | `emit` | [`hua/packages/content/documents/src/index.ts:44`](../hua/packages/content/documents/src/index.ts) | `documents` (`emit`) | - |

@@ -2,6 +2,7 @@
 import { z } from 'zod'
 import type { PromptProtocols } from '@hua/prompt-packs'
 import { ChainError } from '../../errors.ts'
+import { parseJsonValue } from '../../json-output.ts'
 import { chainUserMessage, type ChainInputSnapshot } from '../../replay.ts'
 import type { ChainRequest } from '../../requests.ts'
 
@@ -65,9 +66,9 @@ export async function routeWritingModules(
 }
 
 function parseDecisions(raw: string) {
-  try {
-    return answer.parse(JSON.parse(raw))
-  } catch (cause) {
-    throw new ChainError('HUA_CHAIN_OUTPUT_INVALID', { cause })
-  }
+  const json = parseJsonValue(raw)
+  if (!json.ok) throw new ChainError('HUA_CHAIN_OUTPUT_INVALID', { cause: json.issues })
+  const result = answer.safeParse(json.value)
+  if (!result.success) throw new ChainError('HUA_CHAIN_OUTPUT_INVALID', { cause: result.error })
+  return result.data
 }

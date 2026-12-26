@@ -248,7 +248,7 @@ it('失败流报告的用量也累计，不能把截断正文交给执行器', a
   expect(jobs.outcome(id)).not.toHaveProperty('candidate')
 })
 
-it('路由只读本轮材料，写作按白名单加载模块，修复沿用选择并逐次记录实际发送内容', async () => {
+it.each(['裸 JSON', '带围栏的 JSON'])('路由返回 %s 时按白名单加载模块，修复沿用选择并逐次记录实际发送内容', async format => {
   const fixed = { key: 'M1', name: '节奏', version: 3, body: '固定指导' }
   const { run, jobs, done, session, stream, preview, quote, recordUsage } = await host(undefined, {
     title: '设计', episode: null, result: '方案', stageInstruction: '阶段目标', modules: [fixed],
@@ -259,9 +259,11 @@ it('路由只读本轮材料，写作按白名单加载模块，修复沿用选�
     ],
   })
   expect(quote.estimate.metrics).toMatchObject({ calls: 3, units: 1 })
-  stream.mockImplementationOnce(() => answer(JSON.stringify({ decisions: [
+  const json = JSON.stringify({ decisions: [
     { key: 'M2', activate: true }, { key: 'M3', activate: false }, { key: 'UNKNOWN', activate: true },
-  ] }))).mockImplementationOnce(() => answer('缺标题'))
+  ] })
+  const reply = format === '裸 JSON' ? json : ['```json', json, '```'].join('\n')
+  stream.mockImplementationOnce(() => answer(reply)).mockImplementationOnce(() => answer('缺标题'))
   const { id } = run()
   await done
   expect(jobs.outcome(id)).toMatchObject({ status: 'succeeded', usage: { metrics: { calls: 3 } } })
@@ -289,11 +291,12 @@ it('路由只读本轮材料，写作按白名单加载模块，修复沿用选�
   }
 })
 
-it('按需判断返回无效内容时停止，不派发正文', async () => {
+it.each(['非 JSON', '{"decisions":false}'])('按需判断返回无效内容 %s 时停止，不派发正文', async reply => {
   const { run, jobs, done, stream } = await host(undefined, {
     title: '设计', episode: 2, result: '方案', modules: [],
     mayActivate: [{ key: 'M2', name: '结构', version: 1, body: '正文', activateWhen: ['倒叙'] }],
   })
+  stream.mockImplementationOnce(() => answer(reply))
   const { id } = run()
   await done
   expect(jobs.outcome(id)).toMatchObject({ status: 'failed', errorCode: 'HUA_CHAIN_OUTPUT_INVALID' })
