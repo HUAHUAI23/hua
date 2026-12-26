@@ -173,7 +173,7 @@ it('records director guide gates and downstream reachability in mock model round
   expect(restrictedFailure?.content).toEqual([{ type: 'text', text: 'Error: unknown tool "skill"' }])
 })
 
-it.each([['director-board', 4], ['director-finish', 3]])('rebuilds recorded %s history without loading a replacement body', async (name, revision) => {
+it.each([['director-board', 4], ['director-finish', 4]])('rebuilds recorded %s history without loading a replacement body', async (name, revision) => {
   const { ctx, open } = await host({ filmServices: true })
   const agent = await open('director-history')
   agent.session.append('turn/start', { turn: 1 })
