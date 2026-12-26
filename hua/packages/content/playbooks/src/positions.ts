@@ -188,6 +188,7 @@ export function progression(
     const states = group.map(slot => ({ position: slot.position, state: stepState(slot, valid, changes) }))
     stages.push({
       stageId, completed, total: group.length, batch: first?.batch ?? null, resume: resume.position,
+      locked: states.every(({ state }) => state === 'waiting'),
       redo: states.some(({ state }) => state === 'redo'),
       steps: states.filter(({ position }) => position.episode === null || position.episode === shown),
     })

@@ -195,6 +195,7 @@ describe('内存工作台的方法和位置', () => {
     const episode = (n: number) => ({ stageId: drafts, stepId: draft, episode: n })
 
     expect(states()).toEqual([['ready', 'waiting'], ['waiting']])
+    expect(work.view().stages.map(item => item.locked)).toEqual([false, true])
     const ideaDoc = adopt(first)
     adopt(second)
     adopt(episode(1))

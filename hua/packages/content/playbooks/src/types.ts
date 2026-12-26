@@ -297,6 +297,8 @@ export interface StepProgress {
 export interface StageProgress extends Progress {
   readonly stageId: StageId
   readonly batch: EpisodeBatch | null
+  /** 阶段内还没有可写或已写的位置。 */
+  readonly locked: boolean
   /** 任一集的稿件需要重写。 */
   readonly redo: boolean
   /** 首个未完成的位置，阶段完成时为末个位置。 */
