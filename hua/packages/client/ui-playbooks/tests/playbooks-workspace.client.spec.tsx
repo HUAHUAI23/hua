@@ -1488,13 +1488,14 @@ describe('method editor', () => {
     if (!first) throw new Error('Missing writing instructions')
     fireEvent.change(first, { target: { value: 'My opening' } })
     fireEvent.click(editor.getByText(en.publish))
-    const name = defaultMethod('en').name + ' (my version)'
+    const name = original.name + ' (my version)'
     await waitFor(() => { expect(bench.playbooks.listMethods(method.scope).defaultMethod?.name).toBe(name) })
     expect(bench.playbooks.read(script.id).method).toEqual(method)
     const saved = bench.playbooks.listMethods(method.scope).defaultMethod!
     const copy = bench.playbooks.method(saved.id)
-    expect(copy.stages[0]?.steps[0]?.instruction).toBe('My opening')
-    expect(copy.stages.slice(1)).toEqual(original.stages.slice(1))
+    const stage = original.stages[0]!
+    const steps = stage.steps.with(0, { ...stage.steps[0]!, instruction: 'My opening' })
+    expect(copy.stages).toEqual(original.stages.with(0, { ...stage, steps }))
     expect(copy.modules).toEqual(original.modules)
     expect(defaultMethod('en')).toEqual(original)
   })

@@ -48,11 +48,16 @@ function setup(legacy = false) {
 describe('持久化方法与作品目录', () => {
   it('从迁移 3 升级并重新登记后可打开旧作品，简介取创建版原文', () => {
     const { database, ctx, scope, definition, service, unregister } = setup(true)
-    const method = service.publish(scope, definition)
+    const method = { id: brandString<playbooks.MethodId>(uuidv7()), ...definition }
+    const json = JSON.stringify(definition)
     const source = ctx.documents.create(scope, { title: '第一版', kind: 'text', content: '# 序章', author: 'person' })
     ctx.documents.save(source.id, '第二版', { author: 'person', expectedVersion: 1 })
     const id = brandString<playbooks.ScriptId>(uuidv7())
     database.transaction(db => {
+      db.writeSyncable('script_methods', {
+        id: method.id, scope_kind: scope.kind, scope_id: scope.id, name: method.name,
+        definition_json: json, fingerprint: fingerprint(json),
+      })
       db.writeSyncable('scripts', {
         id, scope_kind: scope.kind, scope_id: scope.id, title: '旧作', method_id: method.id,
         source_document_id: source.id, source_version: 1, revision: 1,
@@ -65,6 +70,7 @@ describe('持久化方法与作品目录', () => {
     database.registerMigrations('playbooks', playbooks.PLAYBOOK_MIGRATIONS)()
     database.registerMigrations('playbooks', playbooks.PLAYBOOK_MIGRATIONS)
     expect(stored()).toEqual(before)
+    expect(service.listMethods(scope).defaultMethod?.id).toBe(method.id)
     expect(service.read(id)).toMatchObject({
       title: '旧作', excerpt: '序章', archived: false, episodeCount: null,
       method, focus: { ...method.delivery, episode: null }, actions: ['estimate'],
@@ -318,28 +324,4 @@ it('方法 2 保存阶段、模块与确认方式，拒绝缺失、重复和跨�
   ]) {
     expect(() => service.publish(scope, { ...updated, ...patch })).toThrow(expect.objectContaining({ code: 'HUA_PLY_INVALID_METHOD' }))
   }
-})
-
-it('从迁移 3 升级后沿用旧方法快照与作品位置，重复登记不改旧指纹', () => {
-  const { database, ctx, scope, service, definition, unregister } = setup(true)
-  const method = { id: brandString<playbooks.MethodId>(uuidv7()), ...definition }
-  const id = brandString<playbooks.ScriptId>(uuidv7())
-  const source = ctx.documents.create(scope, { kind: 'text', title: '原文', content: '星夜', author: 'person' })
-  const json = JSON.stringify(definition)
-  database.transaction(db => {
-    const owner = { scope_kind: scope.kind, scope_id: scope.id }
-    db.writeSyncable('script_methods', { ...owner, id: method.id, name: method.name, definition_json: json, fingerprint: fingerprint(json) })
-    db.writeSyncable('scripts', {
-      ...owner, id, method_id: method.id, title: '夜', source_document_id: source.id, source_version: 1,
-      episodes_json: JSON.stringify([{ episode: 1, title: '初遇' }]), revision: 1,
-    })
-  })
-  const stored = () => database.read(db => db.get('SELECT fingerprint, definition_json FROM script_methods WHERE id=?', [method.id]))
-  const before = stored()
-  unregister()
-  database.registerMigrations('playbooks', playbooks.PLAYBOOK_MIGRATIONS)()
-  database.registerMigrations('playbooks', playbooks.PLAYBOOK_MIGRATIONS)
-  expect(stored()).toEqual(before)
-  expect(service.listMethods(scope).defaultMethod?.id).toBe(method.id)
-  expect(service.read(id)).toMatchObject({ method, focus: { ...method.delivery, episode: null }, actions: ['estimate'] })
 })

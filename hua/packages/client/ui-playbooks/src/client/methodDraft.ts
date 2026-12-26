@@ -37,12 +37,11 @@ export function copyStage(stage: StageDefinition): StageDefinition {
  * @param steps - Replacement sequence.
  * @returns Stage resuming at its first per-episode step.
  */
-export function withSteps({ id, title, episodic }: StageDefinition, steps: readonly StepDefinition[]): StageDefinition {
+export function withSteps({ episodic, ...stage }: StageDefinition, steps: readonly StepDefinition[]): StageDefinition {
   const first = steps.find(step => step.scope === 'episode')
-  const stage = { id, title, steps }
   return first
-    ? { ...stage, episodic: { batchSize: 1, continuity: 0, ...episodic, resumeStep: first.id } }
-    : stage
+    ? { ...stage, steps, episodic: { batchSize: 1, continuity: 0, ...episodic, resumeStep: first.id } }
+    : { ...stage, steps }
 }
 
 /**

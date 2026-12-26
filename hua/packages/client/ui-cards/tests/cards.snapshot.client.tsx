@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { act, fireEvent, waitFor } from '@testing-library/react'
+import { act, fireEvent, waitFor, within } from '@testing-library/react'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { parseSessionLog } from '@deepseek-ai/dsh-llm-replay'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -851,9 +851,10 @@ it('opens and reopens the 21st method from its recorded preview after a manual s
   const card = (await view.findByText('Writing · Method preview')).closest('section')!
   const openPreviewAndCreate = async () => {
     fireEvent.click(card.querySelector('button')!)
-    await view.findByRole('heading', { name: target.name })
+    const detail = within(await view.findByTestId('method-snapshot-detail'))
+    await detail.findByText(target.name)
     expect(method).toHaveBeenLastCalledWith(target.id)
-    fireEvent.click(view.getByTestId('method-use-to-create'))
+    fireEvent.click(detail.getByTestId('method-use-to-create'))
     expect((await view.findByTestId('playbook-method-picker-trigger')).textContent).toContain(target.name)
     expect(method.mock.calls.every(([id]) => id === target.id)).toBe(true)
   }
@@ -862,7 +863,9 @@ it('opens and reopens the 21st method from its recorded preview after a manual s
   fireEvent.click(view.getByRole('button', { name: 'Cancel' }))
   await view.findByText('Method 20')
   fireEvent.click(view.getByText('Method 1'))
-  await view.findByRole('heading', { name: 'Method 1' })
+  const manual = within(await view.findByTestId('method-snapshot-detail'))
+  await manual.findByText('Method 1')
+  fireEvent.click(manual.getByRole('button', { name: 'Close' }))
   method.mockClear()
   await openPreviewAndCreate()
 })
