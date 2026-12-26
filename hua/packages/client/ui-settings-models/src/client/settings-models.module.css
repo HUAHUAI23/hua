@@ -1050,3 +1050,22 @@
 .foldBody:not([hidden]) {
   padding: 8px 4px 16px;
 }
+
+.extensionForm {
+  display: grid;
+  gap: 12px;
+  font-size: 13px;
+  min-width: 0;
+}
+
+.extensionForm textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 10px;
+  resize: vertical;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+}

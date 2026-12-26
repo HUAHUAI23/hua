@@ -703,6 +703,8 @@ describe('plugin apply', () => {
       },
       promptPacks: { catalog, readPackage },
     } as never)
+    ctx.provide('remote.huaExtensions', {} as never)
+    ctx.provide('remote.mcpManager', {} as never)
     ctx.provide('remote.connections', {} as never)
     ctx.provide('remote.generation', {} as never)
     ctx.provide('remote.huaUsage', {} as never)
@@ -718,7 +720,7 @@ describe('plugin apply', () => {
     } as never)
 
     const dispose = await apply(ctx)
-    expect(mount).toHaveBeenCalledTimes(4)
+    expect(mount).toHaveBeenCalledTimes(5)
     expect(registerLocale).toHaveBeenCalledWith('settings.huaModels', { en, zh })
     expect(registerSlot).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -754,9 +756,10 @@ describe('plugin apply', () => {
     )
     const icons = registerSlot.mock.calls.filter(([slot]) => slot.name === 'settings.section.icon')
     expect(icons.map(([slot]) => slot.id)).toEqual([
-      HUA_MODELS_SETTINGS_SECTION_ID, HUA_USAGE_SETTINGS_SECTION_ID, HUA_PROMPTS_SETTINGS_SECTION_ID,
+      HUA_MODELS_SETTINGS_SECTION_ID, HUA_USAGE_SETTINGS_SECTION_ID, HUA_PROMPTS_SETTINGS_SECTION_ID, 'hua-extensions',
     ])
 
+    expect(section('hua-extensions')).toMatchObject({ order: 18 })
     const entry = section(HUA_MODELS_SETTINGS_SECTION_ID)
     const { actions } = entry.inject() as { actions: ModelsSettingsActions }
     await actions.listModels()

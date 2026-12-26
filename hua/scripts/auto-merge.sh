@@ -26,7 +26,8 @@ self_issue() {
     <<<"$current" >/dev/null
 }
 
-for n in $(gh pr list --state open --json number,isDraft --jq '.[] | select(.isDraft | not) | .number' 2>/dev/null); do
+# 每轮只合并一个，先处理最早开的 PR。否则旧 PR 总被新 PR 抢先，反复产生冲突。
+for n in $(gh pr list --state open --json number,isDraft --jq 'sort_by(.number)[] | select(.isDraft | not) | .number' 2>/dev/null); do
   if [ -n "${HUA_MERGE_ONLY_PR:-}" ] && [ "$n" != "$HUA_MERGE_ONLY_PR" ]; then continue; fi
   pr=$(gh pr view "$n" --json "$fields" 2>/dev/null) || continue
   # main 刚有新提交时 GitHub 会重新计算，先返回 UNKNOWN：稍等后再查一次

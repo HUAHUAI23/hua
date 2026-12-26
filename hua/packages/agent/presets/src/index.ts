@@ -1,4 +1,6 @@
 /** Hua's default Agent composition. */
+import { ExtensionSettings, huaSkillsDirectory } from './extensions.ts'
+import type { Config as SkillConfig } from '@deepseek-ai/dsh-skill-filesystem'
 import type { Context } from '@deepseek-ai/cordis'
 import AgentPreset from '@deepseek-ai/dsh-agent-preset'
 import { entryListProblem, type PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
@@ -73,5 +75,15 @@ export async function apply(ctx: Context, config: Options): Promise<void> {
   const standard = [...ctx.loader.entries()].find(entry => entry.options.id === 'preset-standard')
   if (!standard) throw new Error(`${presetId} requires the preset-standard template`)
   const plugins = AgentPreset.Config(standard.options.config as PresetDefinition).plugins
+  const filesystem = plugins.find(row => row.name === '@deepseek-ai/dsh-skill-filesystem')
+  if (filesystem) {
+    const settings = filesystem.config as SkillConfig | undefined
+    filesystem.config = Object.assign({}, settings, { customSkillDirs: [...(settings?.customSkillDirs ?? []), huaSkillsDirectory()] })
+  }
+  ctx.inject(['typert', 'typertGateway', 'remoteAccess', 'agents', 'workingDirectory', 'settings', 'credentials', 'mcpManager'], scope => {
+    new ExtensionSettings(scope)
+  })
   await ctx.plugin(AgentPreset, definition(config, plugins))
 }
+
+export { ExtensionSettings } from './extensions.ts'
