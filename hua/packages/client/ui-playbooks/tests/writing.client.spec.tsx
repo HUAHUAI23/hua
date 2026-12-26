@@ -177,8 +177,12 @@ describe('写作', () => {
     await waitFor(() => { expect(run).toHaveBeenCalledTimes(1) })
     await settle(work.id)
     const confirm = '确认并继续：人物设定'
+    // 放大时会话隐藏，失败提示不能放在其中。
+    fireEvent.click(await screen.findByRole('button', { name: zh.manuscriptExpand }))
     fireEvent.click(await screen.findByRole('button', { name: confirm }))
-    expect((await screen.findByRole('alert')).textContent).toBe(zh.errorStorageFailed)
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe(zh.errorStorageFailed)
+    expect(screen.getByTestId('playbooks-conversation-pane').contains(alert)).toBe(false)
     expect(steps()[0]!.getAttribute('aria-current')).toBe('step')
     expect(playbooks.read(work.id, at.outline).checkpoints).toHaveLength(0)
 
@@ -232,7 +236,7 @@ describe('写作', () => {
     expect(screen.queryByText(zh.writingPriceSettings)).toBeNull()
   })
 
-  it.each([['failed', zh.cardFailed], ['interrupted', zh.cardInterrupted]] as const)('写作 %s 后说明原因并可再试', async (status, copy) => {
+  it.each([['failed', zh.stoppedFailed], ['interrupted', zh.stoppedInterrupted]] as const)('写作 %s 后说明原因并可再试', async (status, copy) => {
     const { open, settle, work, execute } = setup()
     execute.mockResolvedValueOnce({
       status, errorCode: status === 'failed' ? 'HUA_CHAIN_OUTPUT_INVALID' : 'HUA_CHAIN_INTERRUPTED',
@@ -268,7 +272,7 @@ describe('写作', () => {
     await open()
     fireEvent.click(primary())
     fireEvent.click(await screen.findByRole('button', { name: zh.writingCancel }))
-    await screen.findByText(zh.cardCancelled)
+    await screen.findByText(zh.stoppedCancelled)
     expect(playbooks.read(work.id).checkpoints).toHaveLength(0)
   })
 
@@ -341,6 +345,29 @@ describe('稿件', () => {
     fireEvent.click(button(zh.draftKeepMine))
     await waitFor(() => { expect(screen.queryByText(zh.draftConflict)).toBeNull() })
     expect(documents.read(id)).toMatchObject({ content: '我的修改', version: 3 })
+  })
+
+  it('收起稿件后采用修改遇到冲突，提示仍在并可直接处理', async () => {
+    const { open, adopt, work, playbooks, documents } = setup()
+    await adopt(at.outline)
+    await open()
+    fireEvent.click(steps()[0]!)
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    const id = playbooks.read(work.id, at.outline).checkpoints[0]!.documentId
+    fireEvent.change(editor(), { target: { value: '我的修改' } })
+    documents.save(id, '助手的修改', { expectedVersion: 1, author: 'agent' })
+    fireEvent.click(button(zh.manuscriptClose))
+    fireEvent.click(button(zh.barAmend))
+    expect(within(await screen.findByRole('alert')).getByText(zh.draftConflict)).toBeTruthy()
+    expect(screen.queryByTestId('manuscript-panel')).toBeNull()
+    expect(playbooks.read(work.id, at.outline).checkpoints).toHaveLength(1)
+    await waitFor(() => { expect(button(zh.draftKeepMine).disabled).toBe(false) })
+    fireEvent.click(button(zh.draftKeepMine))
+    await waitFor(() => { expect(screen.queryByRole('alert')).toBeNull() })
+    expect(documents.read(id)).toMatchObject({ content: '我的修改', version: 3 })
+    await waitFor(() => { expect(button(zh.barAmend).disabled).toBe(false) })
+    fireEvent.click(button(zh.barAmend))
+    await waitFor(() => { expect(playbooks.read(work.id, at.outline).checkpoints.map(item => item.version)).toEqual([1, 3]) })
   })
 
   it('比较版本并恢复旧版为新的修改', async () => {

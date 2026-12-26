@@ -304,10 +304,6 @@
   overflow-wrap: anywhere;
 }
 
-.cardError {
-  color: var(--dsw-alias-state-error-primary);
-}
-
 .cardActions {
   display: flex;
   flex-wrap: wrap;
@@ -497,9 +493,13 @@
   gap: 8px;
   margin: 0;
   padding: 8px 14px;
-  border-bottom: 1px solid var(--dsw-alias-border-l3);
+  border-top: 1px solid var(--dsw-alias-border-l3);
   background: var(--dsw-alias-bg-layer-2);
   font-size: 13px;
+}
+
+.noticeError {
+  color: var(--dsw-alias-state-error-primary);
 }
 
 .empty {

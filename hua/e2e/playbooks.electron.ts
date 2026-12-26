@@ -158,6 +158,21 @@ const synopsis = [
   '## 结局方向\n灯是姐姐留下的信号，密信是写给林岚的求救。',
 ].join('\n\n')
 
+/**
+ * 让产品数据库的一类写入失败，模拟存储故障。
+ * @param home - 应用数据目录。
+ * @param write - 触发器匹配的写入。
+ * @returns 恢复写入的函数。
+ */
+function breakWrites(home: string, write: string): () => void {
+  const execute = (sql: string) => {
+    const db = new DatabaseSync(join(home, 'hua.db'))
+    try { db.exec(sql) } finally { db.close() }
+  }
+  execute(`CREATE TRIGGER e2e_broken_write BEFORE ${write} BEGIN SELECT RAISE(ABORT, 'e2e'); END`)
+  return () => { execute('DROP TRIGGER e2e_broken_write') }
+}
+
 test('粘贴一段故事新建作品，完成一个步骤并确认，进入下一阶段后重启仍在原位置', async () => {
   test.setTimeout(180_000)
   const model = scriptedModel(() => ({ scriptId: '', revision: 0 }))
@@ -214,8 +229,31 @@ test('粘贴一段故事新建作品，完成一个步骤并确认，进入下�
     await expect(candidate()).toContainText('从船夫手里接过一封没有落款的信')
     await expect(panel()).toContainText('失去记忆的灯塔守夜人林岚')
     await shotBoth('workspace-candidate')
-    await primary(/^(Confirm and finish|确认，完成)/).click()
+
+    // 采用失败时，放大和窄窗只剩稿件一栏，也能看到原因并再试。
+    const confirm = primary(/^(Confirm and finish|确认，完成)/)
+    const failure = page.getByTestId('playbook-script-detail').getByRole('alert')
+    const conversation = page.getByTestId('playbooks-conversation-pane')
+    const repairAdoption = breakWrites(app.home, "UPDATE ON script_runs WHEN NEW.state = 'applying'")
+    await button(/^(Expand draft|放大稿件)$/).click()
+    await expect(conversation).toBeHidden()
+    await confirm.click()
+    await expect(failure).toHaveText(/^(Failed to save or load Writing data\.|读写文字创作数据失败)/)
+    await expect(failure).toBeInViewport({ ratio: 1 })
+    await shot('failure-expanded')
+    await button(/^(Restore layout|还原布局)$/).click()
+    await expect(conversation).toBeVisible()
+    await app.resizeWindow(620, 800)
+    await expect(conversation).toBeHidden()
+    await confirm.click()
+    await expect(failure).toBeInViewport({ ratio: 1 })
+    await expect(confirm).toBeEnabled()
+    await shot('failure-narrow')
+    repairAdoption()
+    await app.resizeWindow(1440, 900)
+    await confirm.click()
     await expect(panel().getByText(/^(Adopted|已采用) v1$/)).toBeVisible()
+    await expect(failure).toHaveCount(0)
     await expect(stage(1)).toBeEnabled()
     await shotBoth('workspace-adopted')
 
@@ -228,7 +266,20 @@ test('粘贴一段故事新建作品，完成一个步骤并确认，进入下�
     await panel().getByRole('tab', { name: /^(Versions|版本)$/ }).click()
     await expect(panel()).toContainText('林岚决定出海')
     await shotBoth('workspace-versions')
-    await primary(/^(Adopt my changes|采用我的修改)$/).click()
+
+    // 收起稿件后采用失败，提示留在主操作上方，可在原处再试。
+    const amend = primary(/^(Adopt my changes|采用我的修改)$/)
+    const repairAmend = breakWrites(app.home, 'INSERT ON script_checkpoints')
+    await button(/^(Hide draft|收起稿件)$/).click()
+    await expect(panel()).toHaveCount(0)
+    await amend.click()
+    await expect(failure).toBeInViewport({ ratio: 1 })
+    await shot('failure-closed')
+    repairAmend()
+    await failure.getByRole('button', { name: /^(Retry|重试)$/ }).click()
+    await expect(failure).toHaveCount(0)
+    await amend.click()
+    await button(/^(Open draft|打开稿件)$/).click()
     await expect(panel().getByText(/^(Adopted|已采用) v2$/)).toBeVisible()
 
     // 进入下一阶段，重启后直接回到这里。
@@ -444,7 +495,7 @@ test('设定会话预算后缺价时对话和工作区均提示补价，填写�
     expect(model.writes).toHaveLength(0)
     await primary(/^(Start writing: |开始写作：)剧本$/).click()
     await expect(candidate()).toContainText('从船夫手里接过密信')
-    await expect(page.getByTestId('writing-card').getByRole('alert')).toHaveCount(0)
+    await expect(page.getByTestId('playbook-script-detail').getByRole('alert')).toHaveCount(0)
     expect(model.writes).toHaveLength(1)
   }, {
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => model.reply(blocks, options.defaultReply)),

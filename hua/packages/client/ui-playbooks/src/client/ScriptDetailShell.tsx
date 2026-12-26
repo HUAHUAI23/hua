@@ -17,6 +17,7 @@ import type { PlaceStore } from './place.ts'
 import { primaryAction, samePosition, stepItems } from './progress.ts'
 import type { PlaybooksActions } from './queries.ts'
 import { StageActionBar } from './StageActionBar.tsx'
+import { StageRunNotices } from './StageRunNotices.tsx'
 import { StepRail } from './StepRail.tsx'
 import { useHandler } from './useHandler.ts'
 import { useManuscript } from './useManuscript.ts'
@@ -303,7 +304,6 @@ export function ScriptDetailShell({
       disabled={pending || failed || !connected}
       manuscriptOpen={!panel.closed}
       onOpenManuscript={openPanel}
-      onOpenPrice={actions.openModelPrice}
       onRequest={setRequest}
       onRewrite={rewrite}
       request={request}
@@ -393,6 +393,7 @@ export function ScriptDetailShell({
         </div>
       ) : null}
       {handoffFailed ? <p className={styles.notice} role="alert">{t('handoffFailed')}</p> : null}
+      {focused ? <StageRunNotices locked={locked} manuscript={manuscript} onOpenPrice={actions.openModelPrice} t={t} writing={writing} /> : null}
       {focused && action ? (
         <StageActionBar
           action={action}

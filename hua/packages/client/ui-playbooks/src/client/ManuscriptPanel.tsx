@@ -116,7 +116,7 @@ export function ManuscriptPanel({
 }) {
   const [comparing, setComparing] = useState(false)
   const labels = useMemo(() => editorLabels(documentCopy), [documentCopy])
-  const { data, saved, dirty, conflict, failure, text } = manuscript
+  const { data, saved, dirty, text } = manuscript
   const { candidate, usage } = writing
   const adopted = useQuery({
     queryKey: ['hua', 'playbooks', 'version', saved?.documentId, saved?.version],
@@ -127,7 +127,6 @@ export function ManuscriptPanel({
     },
   })
   const retryAdopted = useHandler(() => { void adopted.refetch() })
-  const keepMine = useHandler(() => { void manuscript.save(true) })
   const save = useHandler(() => { void manuscript.save() })
   const toggleComparing = useCallback(() => { setComparing(value => !value) }, [])
   const title = step?.title ?? ''
@@ -175,17 +174,6 @@ export function ManuscriptPanel({
           <IconCloseOutlineRegular aria-hidden="true" size={16} />
         </button>
       </header>
-
-      {failure ? (
-        <div className={styles.notice} role="alert">{t(failure)} <Button onClick={manuscript.retry} variant="ghost">{t('retry')}</Button></div>
-      ) : null}
-      {conflict ? (
-        <div className={styles.notice} role="alert">
-          <span>{t('draftConflict')}</span>
-          <Button disabled={locked} onClick={manuscript.discard}>{t('draftUseLatest')}</Button>
-          <Button disabled={locked} onClick={keepMine}>{t('draftKeepMine')}</Button>
-        </div>
-      ) : null}
 
       <div className={styles.manuscriptBody} role="tabpanel">
         {tab === 'basis' ? (

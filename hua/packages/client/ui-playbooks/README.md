@@ -39,7 +39,8 @@
 - `reference/mina/apps/web/src/features/screenwriting/components/ScriptWorkbenchPage.tsx`：顶栏阶段导航、步骤条、分栏和底部工具条的排列。
 - `reference/mina/apps/web/src/features/screenwriting/components/StepRail.tsx`：步骤序号、状态标记，以及切换后把当前步骤滚动到可见处。
 - `reference/mina/apps/web/src/features/screenwriting/components/StageActionBar.tsx`：左侧说明、右侧唯一主操作，以及按运行状态划分的操作。
-- `reference/mina/apps/web/src/features/screenwriting/components/SessionPanel.tsx` 与 `StageRunNotices.tsx`：写作卡的进度、修改意见和失败原因。
+- `reference/mina/apps/web/src/features/screenwriting/components/SessionPanel.tsx`：写作卡的进度和修改意见。
+- `reference/mina/apps/web/src/features/screenwriting/components/StageRunNotices.tsx`：把运行提示放在会话与稿件分栏之外。
 - `reference/mina/apps/web/src/features/screenwriting/components/DocumentPanel.tsx`：稿件标题栏、放大与收起。
 - `reference/mina/apps/web/src/features/series-studio/components/StageSplit.tsx`：可拖动分栏。hua 增加方向键调整。
 - `reference/mina/apps/web/src/features/series-studio/components/episode/EpisodePage.tsx` 与 `domain/episode-stage.ts`：分集的资产与分镜视频阶段各对应一个托管分区，进入阶段时找到或创建分区并固定聚焦。hua 的一张画布可容纳多集，因此分区标题带集号，阶段切换放在画布左上角。
@@ -50,8 +51,9 @@
 - 第二行是当前阶段的步骤条。点击步骤查看其产出，未解锁的步骤不可点击。
 - 主区左侧是画布主会话，右侧是稿件面板。没有稿件时会话占满。面板可拖动或用方向键调整宽度，可放大、收起，Esc 退出放大。会话始终挂载，切换布局不丢失输入。
 - 底部任何时候只有一个主操作，由 `progress.ts` 的 `primaryAction` 按作品视图推导。
+- 写作、采用和保存失败的原因与处理按钮由 `StageRunNotices.tsx` 显示在主操作上方，不放在会话或稿件面板中。放大、收起稿件或窄窗只显示一栏时都能看到并处理。
 
-写作卡显示在会话输入框上方：说明这一步写什么，显示进度和失败原因，待审时可填写修改意见，「重写」或「放弃候选稿」。候选稿在稿件面板阅读，面板收起时卡片才显示摘要和打开稿件的入口。确认只在底部工具条。填写的要求只随下一次写作发送。`conversationDock.tsx` 在会话插槽中登记位置，工作区通过 portal 渲染卡片。同一会话在画布中显示时没有写作卡。
+写作卡显示在会话输入框上方：说明这一步写什么，显示进度，待审时可填写修改意见，「重写」或「放弃候选稿」。候选稿在稿件面板阅读，面板收起时卡片才显示摘要和打开稿件的入口。确认只在底部工具条。填写的要求只随下一次写作发送。`conversationDock.tsx` 在会话插槽中登记位置，工作区通过 portal 渲染卡片。同一会话在画布中显示时没有写作卡。
 
 点击主操作会先取报价再立即运行，不显示费用，也不需要批准。未设预算时，缺价模型可直接写作，稿件的「依据」页显示输入和输出 token 用量。已设预算而模型缺价时指明模型并提供设置入口，剩余额度不足时说明原因，不启动写作。重写会先放弃待审的候选稿。「放弃候选稿」只释放本次运行，保留已采用的稿件，不重新写。确认后接着写同一阶段的下一步；`view.following` 指出下一步缺前置稿时，确认后转到该前置稿，由作者发起。阶段末步确认后停下，由作者进入下一阶段。采用失败显示在原步骤，采用后的启动失败显示在下一步。助手在会话中开始写另一步时，工作区跟随过去。
 
@@ -61,7 +63,7 @@
 
 稿件面板有「正文」「版本」「依据」三个视图，编辑器和版本差异来自 `@hua/ui-documents`。候选稿只读，可与已采用的版本比较。
 
-正文按所见版本保存。稿件在别处改过时不覆盖，由作者选用最新稿或保存自己的内容。保存不等于采用：确认「采用我的修改」时以作品修订号和稿件版本调用 `amend`。恢复旧版会追加一份未采用的稿件并保留旧依据，依据过期时须先在文档中核对。依据按方法顺序标出 Host 返回的最早变化，原文变化排在步骤之前，已删集的依据标为「已删除的分集」，不能跳转。
+正文按所见版本保存。稿件在别处改过时不覆盖，由作者在底部提示中选用最新稿或保存自己的内容。保存不等于采用：确认「采用我的修改」时以作品修订号和稿件版本调用 `amend`。恢复旧版会追加一份未采用的稿件并保留旧依据，依据过期时须先在文档中核对。依据按方法顺序标出 Host 返回的最早变化，原文变化排在步骤之前，已删集的依据标为「已删除的分集」，不能跳转。
 
 ## 恢复位置
 

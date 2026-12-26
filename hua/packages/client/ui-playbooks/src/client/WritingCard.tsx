@@ -1,23 +1,18 @@
-/** 会话输入框上方的写作卡：说明这一步写什么，显示进度和失败原因，收集修改意见。确认只在底部工具条。移植 mina SessionPanel 的写作状态与 StageRunNotices。 */
+/** 会话输入框上方的写作卡：说明这一步写什么，显示进度，收集修改意见。确认与失败提示在工作区底部。移植 mina SessionPanel 的写作状态。 */
 import { useId } from 'react'
 import { extractMarkdownPlainText, IconLoadingOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { Button } from '@hua/ui-kit/client'
 import type { ScriptView } from '@hua/playbooks/types'
-import { formatMessage, type PlaybooksLocaleKey, type TranslateFn } from './locales.ts'
+import { formatMessage, type TranslateFn } from './locales.ts'
 import type { StepItem } from './progress.ts'
-import { useHandler } from './useHandler.ts'
-import type { StoppedRun, Writing } from './useWriting.ts'
+import type { Writing } from './useWriting.ts'
 import styles from './workspace.module.css'
-
-const STOPPED = {
-  failed: 'cardFailed', interrupted: 'cardInterrupted', cancelled: 'cardCancelled',
-} as const satisfies Record<StoppedRun['state'], PlaybooksLocaleKey>
 
 /**
  * @param props - 当前步骤、写作状态和本轮要求。要求只随下一次写作发送。
- * @returns 写作卡。步骤已采用且没有新情况时不显示。
+ * @returns 写作卡。步骤已采用时不显示。
  */
-export function WritingCard({ view, step, writing, request, disabled, manuscriptOpen, onRequest, onOpenManuscript, onRewrite, onOpenPrice, t }: {
+export function WritingCard({ view, step, writing, request, disabled, manuscriptOpen, onRequest, onOpenManuscript, onRewrite, t }: {
   readonly view: ScriptView
   readonly step: StepItem | undefined
   readonly writing: Writing
@@ -27,18 +22,15 @@ export function WritingCard({ view, step, writing, request, disabled, manuscript
   readonly onRequest: (request: string) => void
   readonly onOpenManuscript: () => void
   readonly onRewrite: () => void
-  readonly onOpenPrice: (model: string) => void
   readonly t: TranslateFn
 }) {
   const requestId = useId()
-  const openPrice = useHandler(() => { onOpenPrice(writing.failure?.unpriced ?? '') })
-  if (!step) return null
-  const { failure, stopped, candidate, progress } = writing
+  if (!step || step.status === 'done') return null
+  const { candidate, progress } = writing
   const stage = view.method.stages.find(item => item.id === view.focus.stageId)
   const locked = disabled || writing.busy
   const reviewing = step.status === 'review'
   const writable = view.actions.includes('estimate')
-  if (step.status === 'done' && !failure && !stopped) return null
 
   return (
     <section aria-label={t('cardLabel')} className={styles.card} data-status={step.status} data-testid="writing-card">
@@ -57,7 +49,7 @@ export function WritingCard({ view, step, writing, request, disabled, manuscript
         </div>
       )}
 
-      {step.status === 'ready' && !stopped && !failure
+      {step.status === 'ready'
         ? <p className={styles.muted}>{(step.no === 1 && stage?.openingMessage) || t('cardReady')}</p> : null}
       {step.status === 'redo' ? <p className={styles.muted}>{t('cardRedo')}</p> : null}
       {step.status === 'edited' ? <p className={styles.muted}>{t('cardEdited')}</p> : null}
@@ -67,21 +59,6 @@ export function WritingCard({ view, step, writing, request, disabled, manuscript
       {candidate !== undefined && !manuscriptOpen ? <pre className={styles.excerpt} data-testid="candidate-excerpt">{extractMarkdownPlainText(candidate)}</pre> : null}
       {reviewing && view.changes.length > 0 ? <p className={styles.muted} role="status">{t('cardOutdated')}</p> : null}
       {reviewing && candidate === undefined && !writing.disconnected ? <p className={styles.muted} role="status">{t('writingUnavailable')}</p> : null}
-      {writing.disconnected ? (
-        <div className={styles.cardRow} role="alert">
-          <span>{t('writingDisconnected')}</span>
-          <Button onClick={writing.reconnect} variant="ghost">{t('retry')}</Button>
-        </div>
-      ) : null}
-      {stopped ? <p className={styles.cardError} role="status" title={stopped.code}>{t(STOPPED[stopped.state])}</p> : null}
-      {failure ? (
-        <div className={styles.cardRow} role="alert">
-          <span className={styles.cardError}>{failure.unpriced === undefined ? t(failure.key)
-            : formatMessage(t(failure.key), { model: failure.unpriced.slice(failure.unpriced.indexOf('/') + 1) })}</span>
-          {failure.unpriced === undefined ? null
-            : <Button onClick={openPrice}>{t('writingPriceSettings')}</Button>}
-        </div>
-      ) : null}
 
       {writable || reviewing ? (
         <div className={styles.request}>
