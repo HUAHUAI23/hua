@@ -15,3 +15,5 @@ Host 插件通过 `@hua/agent-kit` 注册 `generate_image`、`generate_video`、
 任务绑定并关联 job 后立即返回 `{ taskId, jobId, status, summary }` 并结束回合，无需等待厂商生成完成。模型正文只显示任务 ID、状态和摘要。若状态为 `unknown` 或无法确认提交结果，请用户在任务界面核实，避免重复扣费。`task_status` 仅查询当前 Agent 会话发起的任务，返回状态摘要与已保存媒体 ID。`task_cancel` 仅取消当前会话发起的任务，并返回取消后的状态。关联 job 失败时使用已返回的任务 ID 查询。
 
 Session 的 `tool/result` 保存 `hua.generate-image.v1` 或 `hua.generate-video.v1` 卡片数据，包括任务与 job ID、画布与节点 ID、模型展示名、估价金额和币种、状态以及已有输出媒体 ID。回放直接使用记录，不重新提交。任务摘要仅投影任务 ID、状态、模型、时间、估价、错误码和输出媒体 ID，不返回连接 ID、提交令牌、厂商任务 ID、厂商 URL、提示词、凭据或媒体字节。
+
+真实模式下，Seedance 的本地参考视频在费用审批前拒绝。提示中说明厂商要求公网 HTTPS 地址，不上传本地视频。

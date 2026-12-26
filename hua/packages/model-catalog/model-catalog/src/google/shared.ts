@@ -90,7 +90,9 @@ export function googleSpec<P extends Record<string, unknown>>(model: GoogleModel
       }),
     },
     paramsSchema,
-    prepareConfig: input => config.parse(input),
+    prepareConfig: input => config.parse(kind === 'image' ? {
+      ...input, media: input.media.map(item => item.role === 'reference' ? { ...item, role: 'input' } : item),
+    } : input),
     parseConfig: value => config.parse(value),
     collectInputResources: value => media.parse(value.media),
     getTaskMode: () => kind === 'image' ? 'sync' : 'async',

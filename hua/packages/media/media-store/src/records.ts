@@ -1,3 +1,4 @@
+import { MediaObjectIdSchema } from '@hua/contracts'
 import type { HuaDb, SqliteSession } from '@hua/db'
 import { uuidv7, type MediaObjectId, type ProjectId } from '@hua/ids'
 import { MediaError, objectSchema, type MediaOwnerRef, type MediaOwnerScope, type MediaObject } from './types.ts'
@@ -36,18 +37,28 @@ export class References {
     }
   }
 
+  tailFrameSources(frameId: MediaObjectId): readonly MediaObjectId[] {
+    // Imports deduplicate by content, so several videos can share a frame with an earlier upload.
+    return this.database.read(db => db.all(`SELECT DISTINCT d.media_id FROM media_derivations d
+      JOIN media_objects frame ON frame.sha256=d.output_sha256
+      JOIN media_objects video ON video.id=d.media_id
+      WHERE frame.id=? AND frame.status='ready' AND frame.mime='image/png'
+        AND d.kind='tail_frame' AND d.status='ready' AND video.status='ready' AND video.mime LIKE 'video/%'`,
+    [frameId]).map(row => MediaObjectIdSchema.parse(row.media_id)))
+  }
+
   projectAccess(projectId: ProjectId, mediaId: MediaObjectId): boolean {
-    const owners = this.database.read(db => db.all(`SELECT owner_kind, owner_id FROM media_refs
-      WHERE media_id=? AND deleted_at IS NULL UNION SELECT owner_kind, owner_id FROM media_runtime_refs WHERE media_id=?`,
+    const owners = this.database.read(db => db.all(`SELECT owner_kind, owner_id, role FROM media_refs
+      WHERE media_id=? AND deleted_at IS NULL UNION SELECT owner_kind, owner_id, role FROM media_runtime_refs WHERE media_id=?`,
     [mediaId, mediaId]))
     // Check every kind before resolving so a missing resolver fails regardless of row order.
     const scoped = owners.map(row => {
       // STRICT TEXT columns.
       const resolve = this.#scopes.get(String(row.owner_kind))
       if (!resolve) throw new MediaError('HUA_MEDIA_OWNER_SCOPE_MISSING')
-      return { resolve, id: String(row.owner_id) }
+      return { resolve, id: String(row.owner_id), role: String(row.role) }
     })
-    return scoped.some(({ resolve, id }) => resolve(id) === projectId)
+    return scoped.some(({ resolve, id, role }) => resolve(id, role) === projectId)
   }
 
   registerOwnerKind(kind: string, persistence: 'backup' | 'local') {
