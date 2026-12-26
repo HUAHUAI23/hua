@@ -56,6 +56,7 @@ function pageOf<T extends MethodSummary | ScriptSummary>(
 }
 
 const methodRows = `SELECT id, scope_kind, scope_id, name, updated_at,
+  json_extract(definition_json, '$.description') AS description,
   json_array_length(definition_json, '$.stages') AS stage_count FROM script_methods s`
 const scriptRows = `SELECT s.*, m.definition_json, m.fingerprint,
   EXISTS(SELECT 1 FROM script_checkpoints c WHERE c.script_id=s.id AND c.deleted_at IS NULL) AS has_history
@@ -65,6 +66,7 @@ const scriptRows = `SELECT s.*, m.definition_json, m.fingerprint,
 function methodSummary(row: SqliteRow): MethodSummary {
   return {
     id: brandString<MethodId>(text(row.id)), scope: storedScope(row), name: text(row.name),
+    ...(row.description != null && { description: text(row.description) }),
     updatedAt: number(row.updated_at), stageCount: number(row.stage_count),
   }
 }
@@ -239,8 +241,8 @@ export function createPlaybookCatalogCore(
     publish(scope, definition) {
       authorize(scope)
       validateMethod(definition)
-      const { name, language, formatVersion, modules, stages, delivery } = definition
-      const json = JSON.stringify({ name, language, formatVersion, modules, stages, delivery })
+      const { name, description, language, formatVersion, modules, stages, delivery } = definition
+      const json = JSON.stringify({ name, description, language, formatVersion, modules, stages, delivery })
       const id = brandString<MethodId>(uuidv7())
       const snapshot = storage(() => database.transaction(db => {
         db.writeSyncable('script_methods', {

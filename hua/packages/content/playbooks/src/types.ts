@@ -99,6 +99,7 @@ export interface StageDefinition {
 
 /** 发布后修改方法须创建新快照。 */
 export interface MethodDefinition {
+  readonly description?: string
   readonly name: string
   readonly language: ChainRequest['locale']
   /** 版本 1 保留原步骤，版本 2 支持模块和阶段指导。 */
@@ -110,6 +111,7 @@ export interface MethodDefinition {
 
 /** 列表只公开名称和阶段数量，时间为 Unix 毫秒。 */
 export interface MethodSummary {
+  readonly description?: string
   readonly id: MethodId
   readonly scope: DocumentScope
   readonly name: string
