@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, matchesGlob, resolve } from 'node:path'
 import { runInNewContext } from 'node:vm'
@@ -266,6 +266,58 @@ describe('Hua CI workflows', () => {
       if: 'failure()',
       with: { name: 'hua-e2e-results-${{ matrix.shard }}', path: 'hua/e2e/.results', 'include-hidden-files': true },
     })
+  })
+
+  it('prepares the command sandbox and Electron before each desktop shard runs its cases', () => {
+    const desktopSteps = steps(workflow('.github/workflows/hua-pr-checks.yml'), 'desktop-e2e')
+    const position = (command: string) => desktopSteps.findIndex(step => typeof step.run === 'string' && step.run.includes(command))
+    const cases = position('pnpm --filter @hua/e2e test')
+    // The 24.04 image ships no bwrap, and an Agent bash call refuses to run unconfined.
+    const bubblewrap = position('bash scripts/prepare-ci-bubblewrap.sh')
+    expect(bubblewrap).toBeGreaterThanOrEqual(0)
+    expect(bubblewrap).toBeLessThan(cases)
+    expect(desktopSteps[bubblewrap]).not.toHaveProperty('if')
+    const electron = desktopSteps.findIndex(step => step.name === 'Prepare Electron sandbox and display')
+    expect(electron).toBeGreaterThanOrEqual(0)
+    expect(electron).toBeLessThan(cases)
+  })
+
+  // The step runs only on Linux; its stubs need POSIX executables.
+  it.skipIf(process.platform === 'win32').each([
+    { title: 'downloads Electron before setting the permissions of its chrome-sandbox', bundled: true },
+    { title: 'fails before changing permissions when Electron has no chrome-sandbox', bundled: false },
+  ])('$title', ({ bundled }) => {
+    const step = steps(workflow('.github/workflows/hua-pr-checks.yml'), 'desktop-e2e')
+      .find(({ name }) => name === 'Prepare Electron sandbox and display')
+    const temp = mkdtempSync(resolve(tmpdir(), 'hua-electron-'))
+    onTestFinished(() => { rmSync(temp, { recursive: true, force: true }) })
+    // Like the real package, this one has no dist after install and downloads it, with output, on first load.
+    const electron = resolve(temp, 'apps/desktop/node_modules/electron')
+    mkdirSync(electron, { recursive: true })
+    writeFileSync(resolve(electron, 'index.js'), `
+      const { existsSync, mkdirSync, writeFileSync } = require('node:fs')
+      const dist = require('node:path').join(__dirname, 'dist')
+      if (!existsSync(dist)) {
+        console.log('Downloading Electron binary...')
+        mkdirSync(dist)
+        if (${bundled}) writeFileSync(dist + '/chrome-sandbox', '')
+      }
+      module.exports = dist + '/electron'
+    `)
+    // Record privileged commands; chown and chmod fail on a missing file, as the real ones do.
+    const bin = resolve(temp, 'bin')
+    mkdirSync(bin)
+    writeFileSync(resolve(bin, 'sudo'), `#!/bin/sh
+      echo "$@" >> '${temp}/sudo.log'
+      case "$1" in chown|chmod) test -f "$3" ;; esac
+    `, { mode: 0o755 })
+    const result = spawnSync('bash', ['-e', '-c', String(step?.run)], {
+      cwd: temp, encoding: 'utf8', timeout: 10_000, env: { PATH: `${bin}:${dirname(process.execPath)}:${process.env.PATH}` },
+    })
+    const permissions = readFileSync(resolve(temp, 'sudo.log'), 'utf8').split('\n').filter(line => /^ch(?:own|mod) /.test(line))
+    const sandbox = resolve(realpathSync(electron), 'dist/chrome-sandbox')
+    expect(result.status, result.stderr).toBe(bundled ? 0 : 1)
+    expect(permissions).toEqual(bundled ? [`chown root:root ${sandbox}`, `chmod 4755 ${sandbox}`] : [])
   })
 
   it('runs full tests, replay, Electron smoke and desktop E2E only nightly or on demand', () => {
