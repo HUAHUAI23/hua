@@ -359,7 +359,7 @@ function mergeCandidate(
 }
 
 function serializeCandidate(merged: VisionMerge): string {
-  return JSON.stringify({ version: 1, shots: merged.shots, limitations: merged.limitations })
+  return JSON.stringify({ version: 1, overview: merged.overview, shots: merged.shots, limitations: merged.limitations })
 }
 
 function dbStorage<T>(operation: () => T): T {

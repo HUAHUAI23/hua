@@ -9,6 +9,7 @@
     { "path": "../../../../packages/util/error" },
     { "path": "../../../../packages/core/tools" },
     { "path": "../agent-kit" },
+    { "path": "../../media/attachments-media" },
     { "path": "../../generation/usage" },
     { "path": "../../canvas/canvas" },
     { "path": "../../connections/connections" },

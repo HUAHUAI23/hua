@@ -19,10 +19,10 @@ import {
 } from '@hua/reference-video'
 import type { LocalRefRun } from './analysis.ts'
 import { readStoryboard } from './storyboard.ts'
-import type { Comparison, EditorDraft, PanelEdit, Catalog, Offer, Proposal, Selection, Snapshot } from './types.ts'
+import type { Comparison, EditorDraft, BriefEdit, ReferenceBrief, PanelEdit, Catalog, Offer, Proposal, Selection, Snapshot } from './types.ts'
 import type { createReferenceStorage } from './storage.ts'
 
-interface PanelHost extends Pick<ReturnType<typeof createReferenceStorage>, 'readEditor' | 'previewSave'> {
+interface PanelHost extends Pick<ReturnType<typeof createReferenceStorage>, 'readEditor' | 'previewSave' | 'readBrief' | 'updateBrief'> {
   readPanel: ReturnType<typeof createReferenceStorage>['readPanel']
   models: string[] | ((session: Session) => string[])
   invoke<T>(session: Session, run: (scope: DocumentScope) => T): T
@@ -167,6 +167,17 @@ export class ReferenceController extends TypertRemoteService {
         } }),
       }
     })
+  }
+
+  @Remote
+  readBrief(sessionId: SessionId, referenceId: string): ReferenceBrief {
+    return this.invoke(sessionId, () => this.host.readBrief(brandString<ReferenceId>(referenceId)))
+  }
+
+  @Remote
+  saveBrief(sessionId: SessionId, referenceId: string, brief: BriefEdit): ReferenceBrief {
+    const { rev, candidateId, ...patch } = brief
+    return this.invoke(sessionId, () => this.host.updateBrief(brandString<ReferenceId>(referenceId), rev, patch, candidateId ?? null))
   }
 
   @Remote

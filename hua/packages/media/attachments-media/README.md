@@ -4,7 +4,7 @@
 
 `ctx.mediaAttachments.saveMedia()` 限制单个原件字节数，并由媒体库探测格式与时长。文本在导入时校验 UTF-8 并拒绝 NUL 字节。视频和音频超过各自配置的时长上限时，在发布原件、写入索引和发出导入事件前返回 `HUA_MEDIA_DURATION_LIMIT`。`ctx.mediaAttachments.toModelInput()` 转换媒体引用。支持的原件类型为 MP4/WebM 视频、MP3/WAV/MP4/Ogg 音频、纯文本、Markdown 和 PDF。
 
-桌面端上传的非图片媒体通过 `promptMedia.stage` 限量接收。Host 只向草稿返回原件摘要和当前 Session 的回执，发送时按选中的模型转换。转换失败时保留回执供重试。Session 的用户消息保存转换后的文本及图片引用，恢复历史时无需再次抽帧或提取文本。
+桌面端上传的非图片媒体通过 `promptMedia.stage` 限量接收。Host 只向草稿返回原件摘要和当前 Session 的回执，发送时按选中的模型转换。整条消息进入收件箱后才为视频登记会话引用，供参考片工具核对原片权限。转换、整条消息校验或投递失败时保留回执供重试，不影响已有引用。Session 的用户消息保存转换后的文本及图片引用，恢复历史时无需再次抽帧或提取文本。
 
 `toModelInput()` 按模型声明的输入模态生成有序内容块。图片只在模型声明支持图片时直传。视频在时长范围内按 `videoFrameIntervalMs` 和 `maxVideoFrames` 确定采样点，并以持久化图片块及媒体 ID、时长和帧时间说明组成输入；不支持图片时只返回带媒体引用的元数据。音频始终返回名称、格式、时长和媒体 ID，不发送原始音频。纯文本与 Markdown 按 `maxDocumentTokens` 的固定字符预算截断，并附截断提示。PDF 只返回元数据和媒体引用，本包不解析 PDF。
 

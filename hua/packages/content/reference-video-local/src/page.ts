@@ -1,4 +1,5 @@
 /** 分镜正文和候选独立翻页。读取正文不依赖本机候选是否完好。 */
+import { observations } from './brief.ts'
 import { readStoryboard } from './storyboard.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { JobId } from '@deepseek-ai/dsh-jobs'
@@ -11,7 +12,7 @@ import { z } from 'zod'
 import type { LocalReference } from './storage.ts'
 
 const candidate = z.strictObject({
-  version: z.literal(1), shots: ShotSchema.array(), limitations: z.array(z.string()),
+  version: z.literal(1), overview: observations.optional(), shots: ShotSchema.array(), limitations: z.array(z.string()),
 })
 const errors = z.enum(HUA_REF_ERROR_CODES)
 

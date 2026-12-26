@@ -84,6 +84,43 @@ async function setup(runShots: readonly Shot[] = candidates) {
   return { ...fixture, database, doc, original: video, attach, outbox, refs, run }
 }
 
+it('复刻选择和拆解手改独立于分镜，旧版与越权写入都不覆盖新版', async () => {
+  const { service, attach, run } = await setup()
+  const { referenceId: id } = attach()
+  run(id)
+  expect(service.readBrief(id)).toMatchObject({ rev: 1, focus: [], style: '' })
+  const saved = service.updateBrief(id, 1, { focus: ['structure'], structure: '先慢后快' })
+  expect(saved).toMatchObject({ rev: 2, focus: ['structure'], structure: '先慢后快' })
+  expect(() => service.updateBrief(id, 1, { style: '雨夜' })).toThrow(expect.objectContaining({ code: 'HUA_DOC_VERSION_CONFLICT' }))
+  expect(service.readBrief(id)).toEqual(saved)
+  expect(service.read(id, { limit: 1 }).version).toBe(1)
+  service.detach(id)
+  expect(() => service.updateBrief(id, 2, { style: '阳光' })).toThrow(expect.objectContaining(notFound))
+})
+
+it('同版本重拆拒绝旧候选的改稿，只把确认过的字段覆盖到新观察上', async () => {
+  const { service, attach, database, run } = await setup()
+  const { referenceId: id } = attach()
+  function complete(label: string) {
+    const runId = run(id)
+    const overview = { style: label, structure: label, narrative: label, cast: label }
+    database.transaction(db => db.run('UPDATE reference_runs SET candidate_json=? WHERE id=?',
+      [JSON.stringify({ version: 1, overview, shots: candidates, limitations: [] }), runId]))
+    return runId
+  }
+  const a = complete('旧')
+  const { rev } = service.readBrief(id)
+  const b = complete('新')
+  expect(service.readBrief(id)).toMatchObject({ rev, candidateId: b, structure: '新' })
+  const patch = { style: '手改' }
+  expect(() => service.updateBrief(id, rev, patch, a)).toThrow(expect.objectContaining({ code: 'HUA_DOC_VERSION_CONFLICT' }))
+  expect(service.updateBrief(id, rev, patch, b)).toMatchObject({
+    rev: rev + 1, style: '手改', structure: '新', narrative: '新', cast: '新',
+  })
+  expect(database.read(db => db.get('SELECT brief_json FROM reference_videos WHERE id=?', [id]))?.brief_json)
+    .toBe(JSON.stringify(patch))
+})
+
 it('修改返回页不影响后续读取，DOC 更新后按新版本读取', async () => {
   const { ctx, service, doc, attach } = await setup()
   const { referenceId } = attach()
@@ -120,7 +157,7 @@ it('重复加载只迁移一次，同源复用，换源先解除，提交后通�
   const { ctx, database, service, doc, attach, original, changed, outbox, refs, plugin, video } = await setup()
   await plugin.dispose()
   await ctx.plugin(local)
-  expect(database.read(db => db.all("SELECT version FROM hua_migrations WHERE module='reference_video'"))).toEqual([{ version: 1 }])
+  expect(database.read(db => db.all("SELECT version FROM hua_migrations WHERE module='reference_video'"))).toEqual([{ version: 1 }, { version: 2 }])
   const counts: number[] = []
   ctx.on('hua/reference/changed', () => { counts.push(refs().length) })
   const first = attach()
@@ -351,6 +388,24 @@ it('拆分沿用左镜，移动分界按半开区间分帧，合并保留手改�
     { shotId: left, startMs: 0, endMs: 1001, frameMs: [0, 1000], transition: '淡出', refs: ['红衣人', '白衣人'], videoPrompt: '手改节奏' },
     { shotId: second, startMs: 1001, endMs: 2000, frameMs: [] },
   ])
+})
+
+it('重拆首批前取消仍显示最近成功候选和最新状态，有手稿时优先打开手稿', async () => {
+  const { ctx, service, attach, database, run, doc } = await setup()
+  const { referenceId: id } = attach()
+  ctx.documents.save(doc.id, '', { expectedVersion: 1, author: 'person' })
+  const first = run(id)
+  const cancelled = run(id, 'cancelled')
+  database.transaction(db => db.run('UPDATE reference_runs SET candidate_json=NULL WHERE id=?', [cancelled]))
+  const latest = { runId: cancelled, state: 'cancelled' }
+  expect(service.readPanel(id)).toMatchObject({ run: latest, shots: candidates })
+  expect(service.readEditor(id)).toMatchObject({ source: 'candidate', runId: first, shots: candidates })
+  expect(service.readBrief(id).candidateId).toBe(first)
+  service.save(id, 2, [{ kind: 'adopt', runId: first, shotId: left },
+    { kind: 'update', shotId: left, fields: { videoPrompt: '我的手稿' } }], 'person')
+  const draft = [{ ...candidates[0], videoPrompt: '我的手稿' }]
+  expect(service.readPanel(id)).toMatchObject({ run: latest, shots: draft })
+  expect(service.readEditor(id)).toMatchObject({ source: 'document', shots: draft })
 })
 
 it('只插入本绑定成功候选，重复采纳不能覆盖手改，失败批次不追加版本', async () => {

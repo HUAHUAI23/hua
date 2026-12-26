@@ -26,6 +26,7 @@ import * as media from '@hua/media-store'
 import sharp from 'sharp'
 import { assert, expect, it, onTestFinished, vi } from 'vitest'
 import { managed } from '../../ffmpeg/tests/managed.ts'
+import { MediaObjectIdSchema } from '@hua/contracts'
 import MediaAttachmentStore from '../src/index.ts'
 
 const sessionId = SessionId('view-image')
@@ -228,7 +229,7 @@ async function desktopFiles(ctx: Context, home: string, real: boolean) {
   ]
 }
 
-async function desktopRoundTrip(real: boolean) {
+async function desktopUpload(real: boolean) {
   const home = await mkdtemp(join(tmpdir(), 'hua-desktop-media-'))
   vi.stubEnv('HUA_HOME', home)
   vi.stubEnv('DSH_HOME', join(home, 'dsh'))
@@ -251,13 +252,50 @@ async function desktopRoundTrip(real: boolean) {
   const uploads = new FileUploadRuntime(client)
   const { agent } = await ctx.agents.create({ sessionId, agentOptions: route })
   const commands = new SessionCommandController(ctx, new ApiSessionAgentController(ctx), home)
-  const content = []
-  for (const file of files) {
+  async function upload(file: File) {
     const result = await uploads.upload(sessionId, file, file.name, undefined, undefined, file.type)
     assert(result.ok, result.ok ? '' : result.error.message)
     expect(result.value.file).toMatchObject({ name: file.name, bytes: file.size })
-    content.push({ type: 'file' as const, receiptId: result.value.receiptId })
+    return { type: 'file' as const, receiptId: result.value.receiptId }
   }
+  return { home, files, upload, ctx, adapter, commands, agent }
+}
+
+it('grants video access only after the entire prompt is accepted and retains earlier grants on failure', async () => {
+  const { files, upload, ctx, commands, agent } = await desktopUpload(false)
+  const [video, audio] = files
+  assert(video && audio)
+  const content = [await upload(video), await upload(audio)]
+  const row = ctx.huaDb.read(db => db.get("SELECT id FROM media_objects WHERE mime='video/mp4'"))
+  const mediaId = MediaObjectIdSchema.parse(row?.id)
+  const granted = () => ctx.mediaAttachments.hasVideo(sessionId, mediaId)
+  const send = (requestId: SessionRequestId) => commands.prompt({ sessionId, requestId, mode: 'queue', content },
+    { kind: 'user', rpcId: requestId })
+  const request = 'retry' as SessionRequestId
+  const project = ctx.mediaAttachments.toModelInput.bind(ctx.mediaAttachments)
+  const rejectSecond = () => vi.spyOn(ctx.mediaAttachments, 'toModelInput')
+    .mockImplementationOnce(project).mockRejectedValueOnce(new Error('second attachment'))
+  rejectSecond()
+  await expect(send(request)).rejects.toMatchObject({ details: { reason: 'MEDIA_PROCESSING_FAILED' } })
+  expect(granted()).toBe(false)
+  vi.spyOn(ctx.attachments, 'admitPromptContent').mockRejectedValueOnce(new Error('message too large'))
+  await expect(send(request)).rejects.toThrow('message too large')
+  expect(granted()).toBe(false)
+  vi.spyOn(agent, 'followup').mockImplementationOnce(() => { throw new Error('delivery failed') })
+  await expect(send(request)).rejects.toThrow('delivery failed')
+  expect(granted()).toBe(false)
+  await expect(send(request)).resolves.toEqual({ accepted: true })
+  expect(granted()).toBe(true)
+  content.splice(0, 2, await upload(video), await upload(audio))
+  rejectSecond()
+  await expect(send('later' as SessionRequestId)).rejects.toMatchObject({ details: { reason: 'MEDIA_PROCESSING_FAILED' } })
+  expect(granted()).toBe(true)
+})
+
+async function desktopRoundTrip(real: boolean) {
+  const { home, files, upload, ctx, adapter, commands, agent } = await desktopUpload(real)
+  const content = []
+  for (const file of files) content.push(await upload(file))
   const requestId = 'desktop-round' as SessionRequestId
   const request = { sessionId, requestId, mode: 'queue' as const, content }
   const source = { kind: 'user' as const, rpcId: requestId }
@@ -294,6 +332,9 @@ async function desktopRoundTrip(real: boolean) {
   for (const file of files) {
     const row = cold.huaDb.read(db => db.get('SELECT id FROM media_objects WHERE mime=?', [file.type]))
     assert(typeof row?.id === 'string')
+    const mediaId = MediaObjectIdSchema.parse(row.id)
+    expect(cold.mediaAttachments.hasVideo(sessionId, mediaId)).toBe(file.type.startsWith('video/'))
+    expect(cold.mediaAttachments.hasVideo(SessionId('other'), mediaId)).toBe(false)
     expect(snapshot).toContain(row.id)
     snapshot = snapshot.replaceAll(row.id, `{{media:${file.name}}}`)
   }

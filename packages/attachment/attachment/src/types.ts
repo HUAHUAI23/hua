@@ -1,5 +1,6 @@
 /** Durable attachment vocabulary. @module @deepseek-ai/dsh-attachment/types */
 
+import type { Branded } from '@deepseek-ai/dsh-brand'
 import type { AttachmentId, ImageVariantId } from './brand.ts'
 
 export type { AttachmentId, ImageVariantId } from './brand.ts'
@@ -133,6 +134,11 @@ export interface StagedPromptMedia {
    * @returns ordered text and stored image parts subject to message limits.
    */
   project(images: boolean): Promise<readonly Exclude<AdmittedPromptContentPart, { type: 'file' }>[]>
+  /**
+   * Record receipt ownership only after the whole prompt enters the inbox.
+   * @param sessionId - Session that accepted the message.
+   */
+  accepted(sessionId: Branded<'SessionId'>): void
 }
 
 /** Request to validate and durably commit one image. */

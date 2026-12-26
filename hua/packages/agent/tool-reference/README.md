@@ -1,11 +1,11 @@
 # @hua/tool-reference
 
-Host 只装配一次 `@hua/tool-reference/host`。它登记本地存储，启动时对账未结束的运行，在异步作业中保留发起会话和调用 ID。每次访问重新核对会话画布及项目。原片必须是同域画布中已上传的视频或视频生成结果。不能靠传入媒体 ID 扩大访问范围。
+Host 只装配一次 `@hua/tool-reference/host`。工具从当前会话解析画布和项目。视频附件须有该会话的上传引用。节点须属于当前画布，取上传视频、已选输出或最新的唯一输出。没有画布的会话使用附件时自动创建画布，同一来源复用绑定，首次绑定时建空白分镜用于保存。指定其他会话的媒体 ID 不授予读取权。
 
-Host 的 `routes` 数组保留为显式覆盖（逐项设置 `provider`、`model`、`maxFrames`、`maxOutputTokens`、`tokensPerFrame`、`messageOverheadTokens`、`currency`、`inputPerMillion` 和 `outputPerMillion`）。未命中 `routes` 时，统一通过 `@hua/connections` 解析 `provider/model` 的单价（用户本机保存价格优先于内置目录非零价格）、`ctx.llm.resolveModelInfo` 的视觉模态与上下文/输出上限，结合经校验的默认抽帧与每帧 token 预算计价；缺价或缺少上限时拒绝外发并附带模型标识 `details.model`。
+- `reference_analyze` 接收附件的媒体 ID 或视频节点 ID，可带复刻范围。Host 选择视觉模型、采样全片并派发后台作业。首次拆解时助手说明会发送采样画面、时间和观察指令，不发送原片或音轨。无需价格审批。取消走通用 `job_kill`。
+- `reference_read` 无参数列参考片，按 ID 读手改分镜或最近成功候选，传运行 ID 读指定候选。每页最多五镜，按镜号读完整字段。摘要和复刻选择始终取当前版本。
+- `reference_update` 按 `brief.rev` 设置复刻范围和出场替换说明。选择与原片观察分开，用户没说清时集中询问一次。助手只按用户选择的方面继续创作。
 
-在通用 Agent 中注册 `@hua/tool-reference`。先 `reference_attach` 绑定分镜，`reference_sample` 本地采样。只有 `reference_analyze` 需要花费审批。Host 用 Session ID 和调用 ID 生成请求键，核对采样、报价、外发内容和额度来源后提交。将 runId 传入 taskId，用 `check_task` 查询或用 `cancel_task` 取消，按已确认金额显示用量。
+`routes` 可配置视觉路由和计价上限。未配置时从会话模型和已有视觉连接中选择，未知价格只记 token。默认选段上限 `maxDurationMs` 为 600000 毫秒。Host 用会话和调用 ID 生成请求键，派发前核对来源、帧指纹、模型与预算。每批外发写入会话，结算时按运行 ID 记录用量，失败与中断不自动重试。
 
-`reference_read` 无参数列出绑定，传绑定 ID 读取分镜，另传运行 ID 查看候选。每页最多五镜，长字段用 `truncated` 标记，按 `shotId` 读取完整一镜。`reference_save` 校验版本并一次写入编辑，`reference_detach` 解除绑定并保留分镜。
-
-Host 登记运行时保存发起会话、模型和额度来源。每批外发前仍核对原片权限。运行结束或启动对账时，按运行 ID 将已确认用量一次计入原会话预算，包含撤权或作业中断前已完成的批次，以及已发送但输出无法解析的批次。失败批次的缺口以 Host 保存的时间和批号为准。
+会话验收用例从上传回执和用户消息开始。模拟助手先说明采样画面的发送范围，启动拆解后结束本轮。通用作业完成通知唤醒同一会话，助手调用 `reference_read`、`canvas_read`、`doc_create`、`compile_shots`，按原片的镜头时长写新分镜并插入画布。用例模拟模型回复和视频解码，不调用付费生成。

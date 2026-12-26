@@ -69,6 +69,11 @@ declare module '@deepseek-ai/cordis' {
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { huaCanvas: CanvasLocaleKey }
   interface SlotMap {
+    'hua.canvas.inspector': {
+      kind: 'single'
+      scope: 'root'
+      owner: { sessionId: import('@deepseek-ai/dsh-session/types').SessionId }
+    }
     'hua.canvas.surface': {
       kind: 'single'
       scope: 'root'
@@ -198,7 +203,7 @@ function registerCanvas(ctx: Context): void {
     const release = ctx.slots.register({
       name: 'main',
       key: PANEL_ID,
-      children: { 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
+      children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
       locale: NS,
       inject: () => ({ actions }),
     }, CanvasHome)

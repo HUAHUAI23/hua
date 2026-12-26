@@ -1,17 +1,14 @@
 /** 工具 JSON 参数。审批、作者、请求键和作用域仅由 Host 提供。 */
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { ToolArgsError, type InferArgs } from '@deepseek-ai/dsh-tools'
-import { ModelKeySchema, ShotIdSchema } from '@hua/contracts'
-import { REFERENCE_FOCUS, type AnalysisInput, type ReferenceId, type SampleId, type RefCursor, type RefRunId, type ShotEdit, type ShotQuery } from '@hua/reference-video'
+import { ShotIdSchema } from '@hua/contracts'
+import { REFERENCE_FOCUS, type RefCursor, type RefRunId, type ShotQuery } from '@hua/reference-video'
 
 export const text = { type: 'string' } as const
 export const integer = { type: 'integer' } as const
 export const required = { ...text, required: true } as const
 export const numberField = { ...integer, required: true } as const
 export const strings = { type: 'array', items: text } as const
-const fields = {
-  framing: text, camera: text, action: text, transition: text, refs: strings, imagePrompt: text, videoPrompt: text,
-} as const
 export const shot = {
   type: 'object', additionalProperties: false, required: true,
   properties: {
@@ -21,23 +18,16 @@ export const shot = {
   },
 } as const
 
-const pair = { left: required, right: required }
-const closed = { type: 'object', additionalProperties: false } as const
-export const save = {
-  referenceId: required, expectedVersion: numberField,
-  edits: { type: 'array', required: true, items: { oneOf: [
-    { ...closed, properties: { kind: { ...required, const: 'adopt' }, runId: required, shotId: required } },
-    { ...closed, properties: { kind: { ...required, const: 'add' }, shot } },
-    { ...closed, properties: { kind: { ...required, const: 'update' }, shotId: required,
-      fields: { ...closed, required: true, properties: fields } } },
-    { ...closed, properties: { kind: { ...required, const: 'split' }, shotId: required, atMs: numberField } },
-    { ...closed, properties: { kind: { ...required, const: 'merge' }, ...pair } },
-    { ...closed, properties: { kind: { ...required, const: 'boundary' }, ...pair, atMs: numberField } },
-  ] } },
+const focus = { type: 'array', items: { ...text, enum: REFERENCE_FOCUS },
+  description: '只记录用户要学的方面。节奏用 structure，运镜用 camera，出场替换用 cast。只看片时留空。' } as const
+export const update = {
+  referenceId: required, rev: numberField, focus: { ...focus, required: true },
+  replacements: { ...text, description: '本片出场安排，例如把原片主角换成 @char_lin。空字符串清除。' },
 } as const
 export const analyze = {
-  referenceId: required, sampleId: required, model: { ...required, description: '已配置视觉路由 provider/model。' },
-  focus: { type: 'array', required: true, items: { ...text, enum: REFERENCE_FOCUS } }, instructions: required,
+  attachment: { ...text, description: '用户所附 Video 说明中 media 后的视频 ID。与 nodeId 二选一。' },
+  nodeId: { ...text, description: '当前画布上传视频或生视频节点 ID。' },
+  focus,
 } as const
 export const read = {
   referenceId: text, runId: text, shotId: text, cursor: text, limit: { ...integer, description: '每页 1 至 5 镜，默认 5。' },
@@ -46,14 +36,6 @@ export const read = {
 export function only(args: object, parameters: object) {
   if (Object.keys(args).some(key => !Object.hasOwn(parameters, key))) {
     throw new ToolArgsError([`只接受参数 ${Object.keys(parameters).join('、')}。`])
-  }
-}
-
-export function analysisInput(args: InferArgs<typeof analyze>): AnalysisInput {
-  only(args, analyze)
-  return {
-    referenceId: brandString<ReferenceId>(args.referenceId), sampleId: brandString<SampleId>(args.sampleId),
-    focus: args.focus, model: ModelKeySchema.parse(args.model), instructions: args.instructions,
   }
 }
 
@@ -66,15 +48,4 @@ export function query(args: InferArgs<typeof read>): ShotQuery {
   const limit = args.limit ?? 5
   if (limit < 1 || limit > 5) throw new ToolArgsError(['每页只能读取 1 至 5 镜。'])
   return { ...source, limit, ...args.cursor === undefined ? {} : { cursor: brandString<RefCursor>(args.cursor) } }
-}
-
-export function edit(item: InferArgs<typeof save>['edits'][number]): ShotEdit {
-  switch (item.kind) {
-    case 'add': return item
-    case 'adopt': return { ...item, shotId: ShotIdSchema.parse(item.shotId), runId: brandString<RefRunId>(item.runId) }
-    case 'split':
-    case 'update': return { ...item, shotId: ShotIdSchema.parse(item.shotId) }
-    case 'merge':
-    case 'boundary': return { ...item, left: ShotIdSchema.parse(item.left), right: ShotIdSchema.parse(item.right) }
-  }
 }

@@ -4,7 +4,7 @@
 
 ## 1. 盘点口径
 
-在 `hua/packages/client/*/src` 中按 `ctx.remote.服务.方法` 去重，含别名、订阅和索引调用。#806 移除助手选择后共 149 个方法，已有工具 58，缺工具 68，本人操作 6，纯显示状态 17。按同一用户目标判断覆盖，部分可做的按缺口登记。一个方法可以承载多个能力，一个能力也可能对应多个界面入口。挂载描述符的 `$mount`、管理流的 `$stream` 不调用业务方法，流内的 Host 调用仍登记。HTTP、底座自带工具和客户端本地事件不计入分母。
+在 `hua/packages/client/*/src` 中按 `ctx.remote.服务.方法` 去重，含别名、订阅和索引调用。#809 调整参考片后共 147 个方法，已有工具 54，缺工具 68，本人操作 7，纯显示状态 18。按同一用户目标判断覆盖，部分可做的按缺口登记。一个方法可以承载多个能力，一个能力也可能对应多个界面入口。挂载描述符的 `$mount`、管理流的 `$stream` 不调用业务方法，流内的 Host 调用仍登记。HTTP、底座自带工具和客户端本地事件不计入分母。
 
 - 文档可以按版本读正文，还不能枚举版本、恢复或检查上游过期。资产基本信息能改，已有图片的说明和主图、资产状态的增删改要分别补。新增图片时选主图不能替代切换已有图片。
 - [画布工具](../../packages/agent/tool-canvas/README.md)已能断线、解组和切换历史输出。流程工具目前只接受单个节点或整组，不能指定组内子集或下游终点。创建画布和切换画布仍缺，后者还涉及主会话和客户端定位。
@@ -121,15 +121,13 @@
 | `playbooks.handoff` | 已有工具 | `playbook_handoff` | 确切采纳版本 |
 | `playbooks.watch` | 纯显示状态 | — | 工作台状态推送 |
 | `reference.list` | 已有工具 | `reference_read` | 不传 ID 列绑定 |
-| `reference.attach` | 已有工具 | `reference_attach` | 返回绑定与时长 |
 | `reference.read` | 已有工具 | `reference_read` | 当前分镜或指定候选 |
 | `reference.readEditor` | 已有工具 | `reference_read` | 分页读取分镜字段，编辑态由界面维护 |
-| `reference.previewSave` | 已有工具 | `reference_save` | 保存前的差异预览，版本检查归入保存 |
-| `reference.save` | 已有工具 | `reference_save` | 分镜编辑结果 |
-| `reference.sample` | 已有工具 | `reference_sample` | 返回帧时间和采样 ID |
-| `reference.estimate` | 已有工具 | `reference_analyze` | 模型调用前内部估算，#818 |
-| `reference.analyze` | 已有工具 | `reference_analyze` | 返回分析运行 ID |
-| `reference.cancel` | 已有工具 | `cancel_task` | 请求停止分析 |
+| `reference.readBrief` | 已有工具 | `reference_read` | 读取拆解摘要、复刻范围和替换说明 |
+| `reference.saveBrief` | 已有工具 | `reference_update` | 设置复刻范围和人物替换，原片观察由本人在面板校正（#809） |
+| `reference.previewSave` | 纯显示状态 | — | 展示本人修改分镜的差异 |
+| `reference.save` | 本人操作 | — | 按 #809 保留本人对原片分镜的校正，助手读取校正结果后另写新分镜 |
+| `reference.cancel` | 已有工具 | `cancel_task` | 按运行 ID 取消，也可按作业 ID 用 `job_kill` 取消 |
 | `reference.watch` | 纯显示状态 | — | 目录和进度变动通知 |
 | `compose.plan` | 缺工具 | `read_cut` | C5 · 可独立查看当前镜头选版清单或逐镜诊断 |
 | `compose.validate` | 缺工具 | `check_cut` | C5 · 不提交任务即返回时长、空间估算或错误行 |
@@ -216,12 +214,9 @@
 | `playbook_run` | 工作台 | 否 | `write_script`、`revise_script` | 按当前作品阶段写或改，返回作品的新版本与阶段 |
 | `playbook_decide` | 工作台 | 否 | `accept_draft`、`reject_draft` | 作者明确指示后分别返回检查点或拒绝结果 |
 | `playbook_amend` | 工作台 | 是 | `confirm_revision` | 将手改版本确认为检查点 |
-| `reference_attach` | 参考片 | 内部 | `analyze_reference` | 绑定由拆解服务处理 |
-| `reference_sample` | 参考片 | 内部 | `analyze_reference` | 采样由拆解服务处理 |
-| `reference_analyze` | 参考片 | 是 | `analyze_reference` | 直接从附件或节点取得拆解 ID 与分镜 |
-| `reference_read` | 参考片 | 否 | `read_reference` | 读取拆解和镜头，绑定目录由服务定位 |
-| `reference_save` | 参考片 | 否 | `edit_reference`、`set_reference_scope` | 修改拆解返回版本，设定复刻范围返回选择 |
-| `reference_detach` | 参考片 | 内部 | — | 解除底层绑定随引用生命周期处理（#809） |
+| `reference_analyze` | 参考片 | 是 | `analyze_reference` | 从附件或节点启动拆解，返回参考片、运行和作业 ID |
+| `reference_read` | 参考片 | 是 | `read_reference` | 列出参考片或读取拆解、分镜和复刻选择 |
+| `reference_update` | 参考片 | 是 | `set_reference_scope` | 设置复刻范围和人物替换，返回新版本 |
 
 另有 #817 的 `generate_asset_images`，从资产引用直接生成，返回逐项任务、节点与关联图片引用，部分失败只重试失败项。运行前估价、绑定、采样、回执核对、编译预览及候选写入由服务负责。助手可以独立查看已有剪辑清单和检查草稿，提交合成时服务自行完成检查。跨步骤使用稳定 ID，沿用现有会话和项目范围。授权范围以外的任务不可借队列发现或取消。
 
