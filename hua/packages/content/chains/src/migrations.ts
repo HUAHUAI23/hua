@@ -2,6 +2,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { ModuleMigration } from '@hua/db'
 import { ChainsController } from './controller.ts'
+import { localChains } from './local.ts'
+import { chainDefinitions } from './registry.ts'
 import { ChainJobs } from './jobs.ts'
 import { createChains } from './provider.ts'
 import { routesSchema } from './spend.ts'
@@ -110,6 +112,10 @@ export function apply(ctx: Context, config: object = {}): void {
   const spendConfig = routesSchema.parse(config)
   const { routes } = spendConfig
   ctx.effect(() => ctx.huaDb.registerMigrations('chains', CHAIN_MIGRATIONS), 'chain migrations')
+  ctx.provide('promptProtocols', (chain, locale) => {
+    const definition = chainDefinitions.find(item => item.promptKey === chain)
+    return definition && localChains.resolve(definition.key, locale).protocols
+  })
   ctx.inject(['huaUsage'], scope => {
     scope.effect(() => scope.huaUsage.registerReservations(readChainReservations), 'chain reservations')
   })

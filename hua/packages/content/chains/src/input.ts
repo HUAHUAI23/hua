@@ -19,6 +19,23 @@ import { chainDefinitions, type ChainExecution } from './registry.ts'
 import { chainUserMessage, freezeChainInput, type ChainAttachmentBlock, type ChainInputSnapshot, type ChainModelRequest } from './replay.ts'
 import type { ChainIntents, ChainRequest, ChainScope, DocumentSource, StyleSource, WatchSegment } from './requests.ts'
 
+/** 在异步读取媒体前一次取得包身份和正文，包括允许留空的个人包。 */
+function capturePrompt(service: ChainInputServices['promptPacks'], { chain, locale }: ChainRequest, protocols: ChainExecution['protocols']) {
+  const key = chainDefinitions.find(item => item.key === chain)?.promptKey
+  if (!key) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
+  const { pack, modules } = service.capture(key, locale)
+  const builtin = getPromptPack(key, locale)
+  if (pack.builtin && (modules.length !== builtin.order.length || modules.some((item, index) => item.key !== builtin.order[index]))) {
+    throw new ChainError('HUA_CHAIN_PACK_INVALID')
+  }
+  const source = { id: pack.id, name: pack.name, rev: pack.rev }
+  return {
+    packageVersion: pack.builtin ? builtin.digest : fingerprint({ source, key, locale, modules }),
+    prompt: { source, protocols, modules: modules.filter(item => item.isEnabled) },
+    system: assemblePromptSnapshot(locale, modules, protocols),
+  }
+}
+
 /** 整份上传或一段已授权的看片区间。 */
 export type ChainMediaSource = { readonly mediaId: MediaObjectId } | WatchSegment
 
@@ -27,7 +44,7 @@ export interface ChainInputServices {
   readonly documents: Pick<Documents, 'read'>
   readonly storyAssets: Pick<StoryAssets, 'manifest' | 'get'>
   readonly styleProfiles: Pick<StyleProfiles, 'read'>
-  readonly promptPacks: Pick<PromptPacks, 'list'>
+  readonly promptPacks: Pick<PromptPacks, 'capture'>
   readonly generation: Pick<GenerationService, 'spec'>
   /** Host 按当前域给出的声音、分集绑定及可选的模型组合限制。 */
   readonly shotResources?: (scope: ChainScope, intent: ChainIntents['shots_compile']) =>
@@ -313,21 +330,13 @@ export function prepareScreenplayMaterial(
       throw new ChainError('HUA_CHAIN_WRITE_CONFLICT')
     }
   }
-  const key = chainDefinitions.find(item => item.key === chain)?.promptKey
-  if (!key) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
-  const pack = getPromptPack(key, locale)
-  const modules = services.promptPacks.list(key, locale)
-  if (modules.length !== pack.order.length || modules.some((item, index) => item.key !== pack.order[index])) {
-    throw new ChainError('HUA_CHAIN_PACK_INVALID')
-  }
-  const system = assemblePromptSnapshot(locale, modules, protocols)
+  const { packageVersion, prompt, system } = capturePrompt(services.promptPacks, input, protocols)
   const { context, data } = resolveContext(input, services)
   const {
     temperature, maxTokens = model.defaultMaxTokens, stop, reasoningEffort = model.reasoning?.defaultEffort,
   } = options
   const snapshot = snapshotJsonValue({
-    scope, chain, locale, packageVersion: pack.digest, model, context,
-    prompt: { protocols, modules: modules.filter(item => item.isEnabled) },
+    scope, chain, locale, packageVersion, model, context, prompt,
     request: {
       sessionId: session.id, provider: model.provider, model: model.id, system,
       ...(temperature !== undefined && { temperature }),
@@ -356,14 +365,7 @@ export async function prepareChainMaterials(
   signal.throwIfAborted()
   if (owner && owner.session !== session) throw new ChainError('HUA_CHAIN_FORBIDDEN')
   const { chain, locale, scope } = input
-  const key = chainDefinitions.find(item => item.key === chain)?.promptKey
-  if (!key) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
-  const pack = getPromptPack(key, locale)
-  const modules = services.promptPacks.list(key, locale)
-  if (modules.length !== pack.order.length || modules.some((item, index) => item.key !== pack.order[index])) {
-    throw new ChainError('HUA_CHAIN_PACK_INVALID')
-  }
-  const system = assemblePromptSnapshot(locale, modules, protocols)
+  const { packageVersion, prompt, system } = capturePrompt(services.promptPacks, input, protocols)
   const { context, data } = resolveContext(input, services)
   const reviews = splitShots && 'shots' in data ? data.shots : undefined
   const texts = splitShots && input.chain === 'shots_compile'
@@ -375,8 +377,7 @@ export async function prepareChainMaterials(
     temperature, maxTokens = model.defaultMaxTokens, stop, reasoningEffort = model.reasoning?.defaultEffort,
   } = options
   const snapshot = snapshotJsonValue({
-    scope, chain, locale, packageVersion: pack.digest, model, context,
-    prompt: { protocols, modules: modules.filter(item => item.isEnabled) },
+    scope, chain, locale, packageVersion, model, context, prompt,
     request: {
       sessionId: session.id, provider: model.provider, model: model.id, system,
       ...(temperature !== undefined && { temperature }),

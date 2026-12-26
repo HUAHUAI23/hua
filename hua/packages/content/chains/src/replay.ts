@@ -19,6 +19,8 @@ export interface ChainInputSnapshot {
   readonly locale: PromptLocale
   readonly packageVersion: string
   readonly prompt: {
+    /** 早期会话只记录内置包摘要与实际模块。 */
+    readonly source?: { readonly id: string; readonly name: string; readonly rev: number }
     readonly protocols: PromptProtocols
     readonly modules: readonly PromptModuleState[]
   }

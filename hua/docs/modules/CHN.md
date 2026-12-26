@@ -28,7 +28,7 @@ CHN 在 Host 上执行**单次、单条链**。人和 Agent 都可以从一句�
 |---|---|---|
 | `@hua/chains` | L2 定义、fake、Host provider 和 Remote Controller，管理目录、运行、审批后的调用与结果应用 | `ctx.chains` |
 | `@hua/compiler` | 纯函数库，消费只读输入，输出图和诊断 | 由链 provider 调用，无 ctx |
-| `@hua/prompt-packs` | 内置包构建、模块覆盖与三层组装 | `ctx.promptPacks` |
+| `@hua/prompt-packs` | 内置包构建、个人包管理与三层组装 | `ctx.promptPacks` |
 | `@hua/style-profiles` | 作用域风格档案的读取与版本检查 | `ctx.styleProfiles` |
 | `@hua/tool-chains`、`@hua/ui-cards`、`@hua/ui-playbooks` | B6 工具、B5 卡片及 PLY 阶段操作，只消费定义 | Host 工具或 `ctx.remote` |
 
@@ -66,9 +66,9 @@ interface Chains {
 
 ### 3.1 提示词与运行
 
-1. 按 `chains/prompt-pack/index.ts` 移植 `zh-Hans`、`en` 的 Markdown 源与构建流程。按链、语言、模块键生成有序清单及内容摘要，构建检查七条链的覆盖、重键和产物一致性。运行时依次组装内置系统协议、启用的有序模块、内置输出协议。用户只能编辑或停用中间层，重置恢复内置内容。缺失语言或模块明确报错。
-2. `promptPacks.list(chain, locale)` 返回模块及版本，`save`、`reset` 按模块键和预期修订号写入并返回新状态。`styleProfiles.read(scope)` 返回档案与修订号或空，`save(scope, profile, expectedRev)` 仅在版本匹配时写入，首次创建要求不存在。以上均免费，读取幂等，过期写入报冲突。
-3. 只装配链声明的输入。冻结实际文档片段、AST manifest、档案、模型能力、语言与包版本。每次调用前通过所属 Session 的日志记录实际模型输入，包括组装后的协议、模块、上下文、可回放的媒体附件引用及修复消息。UI 经绑定会话走同一路径。仅存 ID、摘要或读取最新文档无法重建请求。记录失败则停止调用。
+1. 按 `chains/prompt-pack/index.ts` 移植 `zh-Hans`、`en` 的 Markdown 源与构建流程。按链、语言、模块键生成有序清单及内容摘要，构建检查七条链的覆盖、重键和产物一致性。运行时依次组装内置系统协议、启用的有序模块、内置输出协议。内置包只读，复制后可在个人包增删、排序、改名、编辑和启停中间层模块。空清单不回退到内置内容。预览与运行通过同一链注册表取两端协议，三段按空行连接等于实际发送的系统提示词。
+2. `promptPacks.catalog()` 返回包与当前选择版本。新建、复制和导入不切换生效包。切换校验选择与目标包版本，不能删除生效包。个人包的名称、说明和按链及语言排列的模块共用包版本，冲突时原值不变并返回当前内容与草稿。导入导出只含名称、说明和七条链的双语模块。接口见[提示词包](../../packages/content/prompt-packs/README.md)。`styleProfiles.read(scope)` 返回档案与修订号或空，`save(scope, profile, expectedRev)` 仅在版本匹配时写入，首次创建要求不存在。以上均免费，读取幂等，过期写入报冲突。
+3. 只装配链声明的输入。报价取包时用 `capture` 一次读取生效包及模块，冻结实际文档片段、AST manifest、档案、模型能力、语言、包 ID、名称、版本、协议和启用的有序模块。编辑、切包和删除不改变已捕获的工作项。每次调用前通过所属 Session 的日志记录实际模型输入，包括组装后的协议、模块、上下文、可回放的媒体附件引用及修复消息。UI 经绑定会话走同一路径。仅存 ID、摘要或读取最新文档无法重建请求。记录失败则停止调用。
 4. 流式草稿仅供预览。完成后校验输出协议、镜号、引用和结构。仅格式或可修正的语义错误进入共享修复循环，附原输出和定位明确的错误，其余输入保持冻结。修复次数、超时、分段并发和输入预算由 Host Config 校验。超过获批预算前停止，重新估算并确认。所有尝试累计用量，校验完成才发布候选。
 
 ### 3.2 确定性编译与应用
@@ -93,10 +93,12 @@ interface Chains {
 | `plans` / `chains` | `run_id` 唯一外键指向运行，`canvas_id, compiler_version, status`。按画布和创建时间索引 | 本机编译结果 |
 | `plan_items` / `chains` | `plan_id` 外键、`ordinal INTEGER, identity_key, fingerprint, status, graph_json, report_json`。同计划内顺序和身份分别唯一 | 按顺序重建图，包含阻塞项 |
 | `chain_applications` / `chains` | `run_id` 外键、`item_key, state, target_json` 与可空 `receipt_json`。运行与项键联合唯一，整体用保留键 | 本机应用意图与回执 |
-| `prompt_modules` / `prompt_packs` | `chain_key, locale, module_key, content, enabled INTEGER`。启用值为 0 或 1，未删除的链、语言、模块键组合唯一 | 用户覆盖，备份 |
+| `prompt_packages` / `prompt_packs` v2 | `name, description`，每次编辑递增包版本 | 个人包，备份 |
+| `prompt_modules` / `prompt_packs` v2 | `package_id, chain_key, locale, module_key, name, ordinal INTEGER, content, enabled INTEGER, edit_rev INTEGER`。包内未删除的链、语言、模块键组合唯一 | 个人模块，备份 |
+| `prompt_selection` / `prompt_packs` v2 | 单行，`package_id` 为空表示内置包，`rev` 随切换递增 | 本机 |
 | `style_profiles` / `style_profiles` | `scope_kind, scope_id, profile_json`，每个作用域最多一份有效档案 | 用户风格，备份 |
 
-运行、计划和回执只在本机保存，终态及计划项同事务提交。两张备份表另有 `deleted_at, rev, origin_device_id`，经 `writeSyncable` 同事务写 `cloud_outbox`，重置覆盖写墓碑。内置包随应用发布。媒体原件归 MED，运行引用只保存媒体 ID，执行期间由 MED 保活。Session 日志独立存放，不与 SQLite 做跨库事务。业务表和卡片均不得保存密钥、临时签名链接或媒体字节。
+运行、计划和回执只在本机保存，终态及计划项同事务提交。备份表另有 `deleted_at, rev, origin_device_id`，经 `writeSyncable` 同事务写 `cloud_outbox`，删除写墓碑。内置包随应用发布。首次初始化选择行时，将有效旧覆盖与其余内置模块合成一个生效的个人包，同事务提交。重启保留选择。旧设置页首次保存会复制内置包，重置恢复对应模块的内置值。媒体原件归 MED，运行引用只保存媒体 ID，执行期间由 MED 保活。Session 日志独立存放，不与 SQLite 做跨库事务。业务表和卡片均不得保存密钥、临时签名链接或媒体字节。
 
 ## 5. 事件
 
@@ -206,4 +208,4 @@ M3 验收在同一台开发机上预热后测 30 次并记录机型与 p95。100
 ## 12. 未决问题
 
 - B0 与 B4 在共享接口 PR 中确定 `PlanGraph`、引用语法和插入回执的最终字段。CHN 需要逐项身份、输入指纹和跳过原因，以验证重编结果。
-- M4 的高级提示词保护和云端执行范围随 D5 确定。M3 只交付本地内置包和用户覆盖，不依赖云端目录。
+- M4 的高级提示词保护和云端执行范围随 D5 确定。本地内置包和个人包可离线使用，不依赖云端目录。
