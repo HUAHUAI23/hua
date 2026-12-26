@@ -625,6 +625,7 @@ const en = {
   tooManyMedia: 'Too many media items for this model. Remove some.',
   staleBadge: 'Stale',
   staleUpstreamUpdated: 'Upstream version updated',
+  nodeEstimate: 'Est.', nodeCredits: 'credits', nodeUnpriced: 'Estimate unavailable',
   rerunNode: 'Rerun',
   rerunDownstream: 'Rerun downstream',
 }
@@ -876,6 +877,7 @@ const zh: Record<keyof typeof en, string> = {
   tooManyMedia: '素材超过当前模型的数量上限，请移除一些。',
   staleBadge: '已过期',
   staleUpstreamUpdated: '上游版本已更新',
+  nodeEstimate: '预计', nodeCredits: '额度', nodeUnpriced: '暂无估价',
   rerunNode: '重新运行',
   rerunDownstream: '从此处向下重跑',
 }
@@ -1166,6 +1168,7 @@ function register(ctx: Context) {
     connectEdge: (canvasId, edge) => ctx.remote.canvasImages.connectEdge({ canvasId, edge }).then(unwrap),
     changeVideoInput: (canvasId, nodeId, change) => ctx.remote.canvasImages.changeVideoInput({ canvasId, nodeId, change }).then(unwrap),
     disconnectEdge: (canvasId, edgeId) => ctx.remote.canvasImages.disconnectEdge({ canvasId, edgeId }).then(unwrap),
+    estimateNode: async (canvasId, nodeId, signal) => ctx.remote.canvasImages.estimateNode({ canvasId, nodeId }, signal).then(unwrap),
     runNode: (canvasId, nodeId) => ctx.remote.canvasImages.runNode({ canvasId, nodeId }).then(unwrap),
     runDownstream: (canvasId, nodeId, until) => ctx.remote.canvasImages.runDownstream({
       canvasId, nodeId, ...(until !== undefined ? { until } : {}),

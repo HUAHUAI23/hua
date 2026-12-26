@@ -5,6 +5,27 @@ import type { CanvasCardsLocaleKey } from './locales.ts'
 
 type Translate = PropsLocale<'huaCards'>['t']
 
+/**
+ * @param estimate - Price shown before submission, with its billing currency.
+ * @param actual - Settled amount if reported, including zero.
+ * @param t - Card dictionary.
+ * @returns Cost text without labeling a missing quote as a free generation.
+ */
+export function formatGenerationCost(
+  estimate: { readonly amount: number; readonly currency: string },
+  actual: number | undefined,
+  t: Translate,
+): string {
+  const { currency } = estimate
+  if (currency === 'UNPRICED' || (actual === undefined && currency === CLOUD_CREDIT_CURRENCY && estimate.amount === 0)) {
+    return t('approvalEstimateUnknown')
+  }
+  const amount = actual ?? estimate.amount
+  const formatted = formatCredits({ currency, amount }, t)
+    ?? `${currency} ${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 10, useGrouping: false })}`
+  return t(actual === undefined ? 'estimateLabel' : 'actualLabel').replace('{amount}', formatted)
+}
+
 const SPEC_LABEL_KEYS: Readonly<Record<string, CanvasCardsLocaleKey>> = {
   resolution: 'specResolution',
   size: 'specSize',

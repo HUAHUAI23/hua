@@ -4,9 +4,9 @@ import type { MediaObjectId } from '@hua/ids'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { CardTaskMedia, CardTaskTarget } from '../types.ts'
 import type { TaskCardActions } from './generate-image-card.tsx'
-import { formatCredits } from './cost.ts'
+import { formatGenerationCost } from './cost.ts'
 import type { CanvasCardsLocaleKey } from './locales.ts'
-import type { GenerateImageEstimate, GenerateVideoPresentation } from './router.ts'
+import type { GenerateVideoPresentation } from './router.ts'
 import { initialTaskProjection, type ProjectedTask } from './task-projection.ts'
 import css from './cards.module.css'
 
@@ -41,6 +41,9 @@ const ERROR_KEYS: Readonly<Record<string, CanvasCardsLocaleKey>> = {
   HUA_TASK_RESULT_EXPIRED: 'errorResultExpired',
   HUA_TASK_DEADLINE_EXCEEDED: 'errorDeadlineExceeded',
   HUA_TASK_ROUTE_UNAVAILABLE: 'errorRouteUnavailable',
+  HUA_GEN_INSUFFICIENT_BALANCE: 'errorBalance',
+  HUA_GEN_INVALID_KEY: 'errorKey',
+  HUA_GW_AUTH_REQUIRED: 'errorLogin',
   HUA_TASK_SUBMISSION_UNKNOWN: 'errorSubmissionUnknown',
   HUA_TASK_STATE_CONFLICT: 'errorStateConflict',
   HUA_TASK_NOT_FOUND: 'errorNotFound',
@@ -55,10 +58,6 @@ function isInProgressStatus(status: GenTaskStatus): boolean {
     || status === 'submitting'
     || status === 'running'
     || status === 'downloading'
-}
-
-function formatEstimate(estimate: GenerateImageEstimate): string {
-  return `${estimate.currency} ${estimate.amount.toFixed(2)}`
 }
 
 function stageIndex(status: GenTaskStatus): number {
@@ -317,7 +316,7 @@ export function GenerateVideoCard({ meta, callId, t, actions }: GenerateVideoCar
     })
   }
 
-  const estimateText = t('estimateLabel').replace('{amount}', formatCredits(task.estimate, t) ?? formatEstimate(task.estimate))
+  const estimateText = formatGenerationCost(task.estimate, task.actualAmount, t)
   const sourceText = task.source === 'cloud' ? t('sourceCloud') : task.source === 'byok' ? t('sourceByok') : ''
   const detailText = sourceText ? `${estimateText} · ${sourceText}` : estimateText
   const errorKey = (task.errorCode && ERROR_KEYS[task.errorCode]) || 'errorGeneric'

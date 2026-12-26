@@ -28,6 +28,7 @@ export interface CardTaskMedia {
 
 /** Safe persistent task projection delivered to the Client card. */
 export interface CardTaskSnapshot {
+  readonly actualAmount?: number
   readonly taskId: GenTaskId
   readonly status: GenTaskStatus
   readonly statusVersion: number
@@ -89,12 +90,13 @@ export interface CardFlowNodeSnapshot {
   readonly title?: string
   readonly status: NodeRunStatus
   readonly stale?: boolean
-  readonly errorCode?: FlowErrorCode
+  readonly errorCode?: FlowErrorCode | 'HUA_GEN_INSUFFICIENT_BALANCE' | 'HUA_GEN_INVALID_KEY' | 'HUA_GW_AUTH_REQUIRED'
   readonly updatedAt: number
 }
 
 /** Safe persistent flow run projection delivered to the Client card. */
 export interface CardFlowRunSnapshot {
+  readonly actualAmount?: number
   readonly runId: FlowRunId
   readonly canvasId: CanvasId
   readonly status: FlowRunStatus

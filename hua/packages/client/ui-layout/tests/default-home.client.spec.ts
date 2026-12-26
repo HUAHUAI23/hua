@@ -10,6 +10,7 @@ function createContext(initialPanel: string | null) {
     remote: { $mount: vi.fn(async () => vi.fn(async () => {})) },
     inject: (_services: readonly string[], register: (ctx: Context) => void) => { register(context as never) },
     effect: vi.fn(),
+    provide: vi.fn(),
     locale: { register: vi.fn() },
     on: vi.fn(() => vi.fn()),
     layout: {
@@ -29,6 +30,7 @@ it('opens the canvas panel when no main panel is selected', async () => {
 
   await apply(context as never)
 
+  expect(context.provide).toHaveBeenCalledWith('permissionMenuGroup', expect.any(Function))
   expect(selectPanel).toHaveBeenCalledWith('hua-canvas')
 })
 

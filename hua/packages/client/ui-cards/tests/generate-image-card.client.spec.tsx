@@ -141,6 +141,7 @@ describe('GenerateImageCard', () => {
         taskId,
         status: 'succeeded',
         statusVersion: 4,
+        actualAmount: 0.13,
         source: 'cloud',
         media: [{
           id: mediaId,
@@ -151,6 +152,7 @@ describe('GenerateImageCard', () => {
     })
     expect(view.container.querySelectorAll(`[data-task-id="${taskId}"]`)).toHaveLength(1)
     expect(view.container.textContent).toContain(en.statusSucceeded)
+    expect(view.container.textContent).toContain('Actual cost USD 0.13')
     expect(view.container.textContent).toContain(en.sourceCloud)
     const img = view.container.querySelector('img')
     expect(img?.getAttribute('src')).toBe(`/hua/media/${mediaId}?v=thumb&rev=1`)

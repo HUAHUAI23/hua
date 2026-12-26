@@ -597,6 +597,7 @@ describe('@hua/gen-tasks', () => {
     })
     onTestFinished(() => { service.dispose() })
     await vi.waitFor(() => { expect(service.get(id)?.status).toBe('succeeded') })
+    expect(service.get(id)?.actualAmount).toBe(actualAmount)
     expect(submit).not.toHaveBeenCalled()
     expect(callFinished).toHaveBeenCalledOnce()
     expect(callFinished.mock.calls[0]?.[0]).toMatchObject({
@@ -1509,15 +1510,19 @@ describe('@hua/gen-tasks', () => {
     }
   })
 
-  it('fails a polling task immediately when a caller throws a permanent ProviderCallerError', async () => {
+  it.each([
+    [404, 'HUA_GEN_PROVIDER_FAILED'],
+    [401, 'HUA_GEN_INVALID_KEY'],
+    [402, 'HUA_GEN_INSUFFICIENT_BALANCE'],
+  ] as const)('reports permanent polling HTTP %i as %s without retrying', async (statusCode, errorCode) => {
     const poll = vi.fn<NonNullable<ModelCaller['poll']>>().mockRejectedValue(
-      new ProviderCallerError('Volcengine Ark returned HTTP 404', 'HUA_GEN_PROVIDER_FAILED', { statusCode: 404 }),
+      new ProviderCallerError(`Provider returned HTTP ${statusCode}`, 'HUA_GEN_PROVIDER_FAILED', { statusCode }),
     )
     const { service, id } = await remote({ poll })
     await vi.advanceTimersByTimeAsync(10)
     expect(service.get(id)).toMatchObject({
       status: 'failed',
-      errorCode: 'HUA_GEN_PROVIDER_FAILED',
+      errorCode,
     })
     expect(poll).toHaveBeenCalledOnce()
     service.dispose()

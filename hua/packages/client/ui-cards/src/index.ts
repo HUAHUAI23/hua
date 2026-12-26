@@ -277,18 +277,25 @@ export class CardTasksRemote extends TypertRemoteService {
 
   private projectFlowRun(view: FlowRunView): CardFlowRunSnapshot {
     const titles = this.readNodeTitles(view.canvasId)
+    const charges = view.status === 'succeeded' ? view.nodes.map(node =>
+      node.genTaskId ? this.ctx.genTasks.get(node.genTaskId)?.actualAmount : undefined) : []
     const nodes: CardFlowNodeSnapshot[] = view.nodes.map(node => {
       const title = titles.get(node.nodeId)
+      const failure = node.status === 'failed' && node.genTaskId ? this.ctx.genTasks.get(node.genTaskId)?.errorCode : undefined
+      const errorCode = failure === 'HUA_GEN_INSUFFICIENT_BALANCE' || failure === 'HUA_GEN_INVALID_KEY' || failure === 'HUA_GW_AUTH_REQUIRED'
+        ? failure : node.errorCode
       return {
         nodeId: node.nodeId,
         ...(title ? { title } : {}),
         status: node.status,
         ...(node.stale === undefined ? {} : { stale: node.stale }),
-        ...(node.errorCode === undefined ? {} : { errorCode: node.errorCode }),
+        ...(errorCode === undefined ? {} : { errorCode }),
         updatedAt: node.updatedAt,
       }
     })
     return {
+      ...(charges.length && charges.every(amount => amount !== undefined)
+        ? { actualAmount: charges.reduce((sum, value) => sum + value, 0) } : {}),
       runId: view.id,
       canvasId: view.canvasId,
       status: view.status,
@@ -331,6 +338,7 @@ export class CardTasksRemote extends TypertRemoteService {
       taskId: task.id,
       status: task.status,
       statusVersion: task.statusVersion,
+      ...(task.actualAmount !== undefined && { actualAmount: task.actualAmount }),
       ...(task.errorCode ? { errorCode: task.errorCode } : {}),
       source: task.source,
       media,
