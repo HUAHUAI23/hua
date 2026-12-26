@@ -1272,7 +1272,7 @@ it('正文预读下一集已采纳细纲，细纲回看最近两份前集正文�
   }
   const refs = (stage: MethodDefinition['stages'][number], episode: number) =>
     runner.estimate(stepOf(runner.read(work.id), { stageId: stage.id, stepId: stage.steps[0]!.id, episode }))
-      .materials.flatMap(item => item.position?.episode ?? [])
+      .materials.flatMap(item => item.position?.stageId === stage.id ? [] : item.position?.episode ?? [])
   seed(beats!, 1)
   expect(refs(script!, 1)).toEqual([1])
   seed(beats!, 2)
@@ -1280,4 +1280,34 @@ it('正文预读下一集已采纳细纲，细纲回看最近两份前集正文�
   expect(refs(script!, 1)).toEqual([1, 2])
   for (const episode of [1, 2, 4]) seed(script!, episode)
   expect(refs(beats!, 5)).toEqual([2, 4])
+})
+
+describe.each(['zh-Hans', 'en'] as const)('%s 默认方法的同阶段回看', language => {
+  it.each([[2, true], [2, false], [3, true], [3, false]] as const)(
+    '阶段索引 %i 第五集只发送第二至四集已有的采纳版本（第三集已采纳 %s）', async (index, hasThird) => {
+      const method = defaultMethod(language)
+      const episodes = [1, 2, 3, 4, 5].map(episode => ({ episode, title: String(episode) }))
+      const { runner, work, seedCheckpoint, execute, chains } = setup({ method, episodes })
+      const target = method.stages[index]!
+      const expected: Checkpoint[] = []
+      for (const stage of method.stages.slice(0, 2)) {
+        const drafts = stage.steps.map(step =>
+          seedCheckpoint(work.id, { stageId: stage.id, stepId: step.id, episode: null }, [], '稿件', '雨夜'))
+        expected.push(drafts.at(-1)!)
+      }
+      const seed = (stage: typeof target, episode: number) =>
+        seedCheckpoint(work.id, { stageId: stage.id, stepId: stage.steps.at(-1)!.id, episode }, [], '稿件', '雨夜')
+      seed(target, 1)
+      expected.push(seed(target, 2))
+      if (hasThird) expected.push(seed(target, 3))
+      expected.push(seed(target, 4))
+      if (index === 3) expected.push(seed(method.stages[2]!, 5))
+
+      const step = stepOf(runner.read(work.id), { stageId: target.id, stepId: target.steps[0]!.id, episode: 5 })
+      const run = runner.run(step, runner.estimate(step).id, reqId())
+      await vi.waitFor(() => { expect(chains.outcome(run.chainRunId!)?.status).toBe('succeeded') }, { interval: 1 })
+      const request = execute.mock.lastCall![0]
+      if (request.chain !== 'screenplay') throw new Error(request.chain)
+      expect(request.intent.continuity).toEqual(expected.map(({ documentId, version }) => ({ documentId, version })))
+    })
 })
