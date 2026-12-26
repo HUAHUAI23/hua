@@ -84,6 +84,18 @@ export function connectionCard(page: Page, name: string | RegExp): Locator {
 }
 
 /**
+ * Match a generation card by its own name, even when another shot mentions it in a continuation label.
+ * @param page - Main window showing the canvas editor.
+ * @param title - Exact node title or a pattern for a localized default title.
+ * @returns Matching canvas nodes, including duplicates after repeated generation.
+ */
+export function generationNode(page: Page, title: string | RegExp): Locator {
+  return page.locator('.react-flow__node').filter({
+    has: page.getByRole('article', { name: title, exact: typeof title === 'string' }),
+  })
+}
+
+/**
  * Create an image generation node from the canvas menu.
  * @param page - Main window showing the canvas editor.
  */

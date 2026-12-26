@@ -214,7 +214,8 @@ export function useMediaSlots(
       <div id={menu} popover="auto" className={css.useMenu} role="group" aria-label={t('mediaUse')}>
         {options.map(option => <button key={option} type="button" aria-pressed={option === slot} disabled={disabled}
           data-use={option} onClick={event => {
-            event.currentTarget.parentElement?.hidePopover?.()
+            const panel = event.currentTarget.parentElement
+            if (panel && typeof panel.hidePopover === 'function') panel.hidePopover()
             if (option === slot) return
             if (option === 'referenceImages') changeUse({ kind: 'reference', itemId: item.id })
             else if (isFrameSlot(option)) changeUse({ kind: 'frame', slot: option, itemId: item.id })

@@ -12,6 +12,7 @@ import {
   type AsyncProviderReplayServer,
 } from './fixtures/async-providers.ts'
 import { replayImages } from './images.ts'
+import { generationNode } from './helpers/product-ui.ts'
 import {
   approveSpend,
   editDocument,
@@ -281,8 +282,8 @@ function workspace(
       await input.fill(text)
       await handle.page.getByRole('button', { name: /^(Send|发送)$/ }).click()
     },
-    async waitForNode(text: string) {
-      const node = handle.page.locator('.react-flow__node').filter({ hasText: text }).first()
+    async waitForNode(title: string | RegExp) {
+      const node = generationNode(handle.page, title)
       await expect(node).toBeVisible()
       return node
     },

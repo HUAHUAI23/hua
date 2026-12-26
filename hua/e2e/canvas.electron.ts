@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { recording } from '../packages/generation/generation-openai-images/tests/fixtures/images.ts'
 import { expect, test, type Locator, type Page } from 'playwright/test'
 import { generatedThumbnail, withApp, type PreparedEpisode } from './fixtures.ts'
-import { addImageNode, generateImage } from './helpers/product-ui.ts'
+import { addImageNode, generateImage, generationNode } from './helpers/product-ui.ts'
 import { createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
 import { THREE_SHOT_VIDEO_MODEL_KEY } from './fixtures/three-shot-video-chain.ts'
 
@@ -112,7 +112,7 @@ test('空选区输入栏保留草稿，提交后打开生图面板且不自动�
 })
 
 test('手动运行生图节点后显示已入库的图片', async () => {
-  await withApp(async ({ openCanvas, page, requests, home, waitForNode, resizeWindow }) => {
+  await withApp(async ({ openCanvas, page, requests, home, resizeWindow }) => {
     await openCanvas()
     const card = await generateImage(page, '画一只猫')
     await expect(card).toContainText(/Completed|已完成/)
@@ -982,7 +982,7 @@ test('提交图片期间 Host 意外退出后显示重启提示并结束提交�
       await openCanvas()
       await addImageNode(page)
       await page.getByLabel(/^(Prompt|提示词)$/).fill('画一只猫')
-      const card = await waitForNode('画一只猫')
+      const card = await waitForNode(/^(Generate image|生成图片)$/)
       await page.getByTestId('node-run-button').click()
       await expect.poll(() => requests.length).toBe(1)
       await expect(card).toContainText(/Submitting…|正在提交…/)
@@ -1565,7 +1565,6 @@ test('从分集推进本集资产与分镜视频，产出落入两个分区且�
     episode = await prepareEpisode()
 
     const sections = page.locator('.react-flow__node').filter({ has: page.locator('[data-group-header="true"]') })
-    const node = (title: string) => page.locator('.react-flow__node').filter({ hasNot: page.locator('[data-group-header]'), hasText: title })
     const videos = page.locator('.react-flow__node-video_generation')
     const stageBar = page.getByTestId('episode-stage-bar')
     const detail = page.getByTestId('playbook-script-detail')
@@ -1603,8 +1602,8 @@ test('从分集推进本集资产与分镜视频，产出落入两个分区且�
 
     // The Agent adds assets with the episode attribution. They land in the section opened above.
     await chat(addAssets)
-    await expect(node('林岚定妆')).toHaveCount(1)
-    await expect(node('雾港栈桥')).toHaveCount(1)
+    await expect(generationNode(page, '林岚定妆')).toHaveCount(1)
+    await expect(generationNode(page, '雾港栈桥')).toHaveCount(1)
     expect(await pinnedSection(/第 1 集|Ep\. 1/)).toBe(assetsId)
     await shot('episode-assets')
 
@@ -1628,7 +1627,7 @@ test('从分集推进本集资产与分镜视频，产出落入两个分区且�
     await detail.locator('[data-episode-stage="episode_assets"]').click()
     expect(await pinnedSection(/第 1 集|Ep\. 1/)).toBe(assetsId)
     await chat(addAssets)
-    await expect(node('林岚定妆')).toHaveCount(2)
+    await expect(generationNode(page, '林岚定妆')).toHaveCount(2)
     await chat(addShots)
     await expect(page.getByText('两镜已插入')).toHaveCount(2)
     await stageBar.locator('[data-episode-stage="episode_shots"]').click()
