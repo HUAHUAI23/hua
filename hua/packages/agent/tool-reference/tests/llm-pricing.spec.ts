@@ -163,12 +163,13 @@ async function setupReferenceWithoutRoutes() {
   const doc = ctx.documents.create({ kind: 'canvas', id: canvasId }, {
     kind: 'storyboard', title: '分镜', content: '', author: 'person',
   })
+  const nodeId = newNodeId()
   vi.spyOn(ctx.canvas, 'read').mockReturnValue({
     id: canvasId,
     seq: 1,
     edges: [],
     nodes: [{
-      id: newNodeId(),
+      id: nodeId,
       createdBy: 'person',
       frame: { position: { x: 0, y: 0 } },
       data: { nodeType: 'local_upload', title: '原片', media: { kind: 'video', mimeType: 'video/mp4', mediaObjectId: video.id } },
@@ -185,40 +186,31 @@ async function setupReferenceWithoutRoutes() {
       signal: new AbortController().signal,
     })
 
-  const attached = await invoke('attach', { mediaId: video.id, documentId: doc.id })
-  const { referenceId } = z.object({ referenceId: z.string() }).parse(attached.meta)
-  const sampled = await invoke('sample', { referenceId, startMs: 0, endMs: 3_000 })
-  const { sampleId } = z.object({ sampleId: z.string() }).parse(sampled.meta)
-
   const panel = ctx.referenceRemote
   Object.defineProperty(Reflect.get(panel, 'ctx'), 'invocation', {
     value: { peer: { principal: { kind: 'owner' }, signal: new AbortController().signal } },
     configurable: true,
   })
 
+  const referenceId = panel.attach(sessionId, video.id, doc.id, '')
+  const { sampleId } = await panel.sample(sessionId, referenceId, 0, 3000)
   const connectionsRemote: unknown = ctx.get('connectionsRemote')
   if (!(connectionsRemote instanceof connections.ConnectionsRemoteController)) {
     throw new Error('Expected ConnectionsRemoteController')
   }
 
-  return { ctx, sessionId, referenceId, sampleId, jobs, invoke, panel, connectionsRemote }
+  return { ctx, nodeId, agent, sessionId, referenceId, sampleId, jobs, invoke, panel, connectionsRemote }
 }
 
 describe('reference video analysis without static routes', () => {
   it('analyzes reference videos with built-in catalog vision models, applies user price overrides, and invalidates stale offers', async () => {
-    const { sessionId, referenceId, sampleId, jobs, invoke, panel, connectionsRemote } = await setupReferenceWithoutRoutes()
+    const { nodeId, sessionId, referenceId, sampleId, jobs, invoke, panel, connectionsRemote } = await setupReferenceWithoutRoutes()
 
     // Active vision model appears in panel catalog even when routes is empty.
     expect(panel.list(sessionId).models).toContain('openai/gpt-4o')
 
     // 1. Agent tool reference_analyze estimates non-zero USD cost from built-in catalog and succeeds.
-    const analyzed = await invoke('analyze', {
-      referenceId,
-      sampleId,
-      model: 'openai/gpt-4o',
-      focus: ['camera'],
-      instructions: '拆解镜头',
-    })
+    const analyzed = await invoke('analyze', { nodeId })
     expect(analyzed.isError, JSON.stringify(analyzed)).toBe(false)
     const meta = z.object({ amount: z.number(), currency: z.string(), runId: z.string() }).parse(analyzed.meta)
     expect(meta.currency).toBe('USD')
@@ -256,25 +248,19 @@ describe('reference video analysis without static routes', () => {
   })
 
   it('reports model identifier on missing price, zero catalog price, text-only model, and missing limits, and allows explicit 0', async () => {
-    const { sessionId, referenceId, sampleId, jobs, invoke, panel, connectionsRemote } = await setupReferenceWithoutRoutes()
+    const { nodeId, agent, sessionId, referenceId, sampleId, jobs, invoke, panel, connectionsRemote } = await setupReferenceWithoutRoutes()
 
-    // 1. Unpriced custom vision model -> rejected with model identifier on both Remote and Tool.
+    // Legacy offers require a price. The chat tool can use a vision model without a price.
     await expect(panel.estimate(sessionId, { referenceId, sampleId, model: 'local/local-vision' }))
       .rejects.toMatchObject({
         code: 'HUA_REF_APPROVAL_REQUIRED',
         model: 'local/local-vision',
         details: { model: 'local/local-vision', priceMissing: true },
       })
-    const unpricedTool = await invoke('analyze', {
-      referenceId,
-      sampleId,
-      model: 'local/local-vision',
-      focus: ['camera'],
-      instructions: '拆解',
-    })
-    expect(unpricedTool.isError).toBe(true)
-    expect(JSON.stringify(unpricedTool)).toContain('缺少模型价格')
-    expect(JSON.stringify(unpricedTool)).toContain('（模型：local/local-vision）')
+    agent.model.select({ provider: 'local', model: 'local-vision' })
+    const unpricedTool = await invoke('analyze', { nodeId })
+    expect(unpricedTool.meta, JSON.stringify(unpricedTool)).toMatchObject({ model: 'local/local-vision', currency: 'unpriced' })
+    await jobs.at(-1)?.done
 
     // 2. Built-in zero price / non-vision / missing limits -> rejected with model identifier.
     await expect(panel.estimate(sessionId, {

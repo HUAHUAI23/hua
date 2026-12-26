@@ -130,7 +130,8 @@ export function createReferenceVision(
       if (spent.plus(amount).gt(budget.amount)) throw new ReferenceVideoError('HUA_REF_APPROVAL_REQUIRED')
       try {
         const decision = host.huaPolicy.evaluate(session, 'reference_analyze', {
-          amount, currency: budget.currency, metrics: { frames },
+          // 未标价的文字模型只记 token，沿用本地默认币种检查会话是否已耗尽。
+          amount, currency: budget.currency === 'unpriced' ? 'CNY' : budget.currency, metrics: { frames },
         }, key)
         if (decision.kind === 'deny_budget') throw new Error('会话剩余额度不足')
       } catch (cause) {

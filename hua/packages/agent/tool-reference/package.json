@@ -45,6 +45,7 @@
     "@deepseek-ai/dsh-tools": "workspace:~",
     "@deepseek-ai/schemastery": "workspace:~",
     "@hua/agent-kit": "workspace:~",
+    "@hua/attachments-media": "workspace:~",
     "@hua/canvas": "workspace:~",
     "@hua/connections": "workspace:~",
     "@hua/contracts": "workspace:~",

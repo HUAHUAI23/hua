@@ -5,7 +5,10 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
+import type {} from '@hua/attachments-media'
 import type {} from '@hua/canvas'
+import { MediaObjectIdSchema, ModelKeySchema } from '@hua/contracts'
+import type { MediaObjectId } from '@hua/ids'
 import {
   listVisionChatModels,
   LlmModelPricingError,
@@ -32,6 +35,7 @@ export const Config = Schema.object({
     currency: Schema.union(['CNY', 'USD']).required(),
     inputPerMillion: Schema.number().min(0).required(), outputPerMillion: Schema.number().min(0).required(),
   })).default([]),
+  maxDurationMs: Schema.number().min(1).step(1).default(600_000),
   maxFrames: Schema.number().min(2).step(1).default(8),
   maxOutputTokens: Schema.number().min(1).step(1).default(4_096),
   tokensPerFrame: Schema.number().min(1).step(1).default(1_024),
@@ -72,15 +76,20 @@ function runtime(ctx: Context, config: ReturnType<typeof Config>) {
     return projectId ? { kind: 'project', id: projectId } : { kind: 'canvas', id }
   }
 
+  function attached(mediaId: MediaObjectId) {
+    return ctx.get('mediaAttachments')?.hasVideo(call().session.id, mediaId) === true
+  }
+
   const storage = local.createReferenceStorage(ctx, {
     current,
     canReadMedia(scope, id) {
+      if (attached(id)) return true
       const canvases = scope.kind === 'project' ? ctx.canvas.list({ projectId: scope.id }) : [canvas()]
       return canvases.some(item => ctx.canvas.read(item.id).nodes.some(({ data }) =>
         (data.nodeType === 'local_upload' && data.media?.mediaObjectId === id)
         || (data.nodeType === 'video_generation' && data.mediaView.versions.some(version => version.mediaIds.includes(id)))))
     },
-  })
+  }, { maxDurationMs: config.maxDurationMs })
   ctx.effect(() => ctx.huaUsage.registerReservations(local.readReferenceReservations), 'reference reservations')
   const analysis = local.createReferenceAnalysis(ctx, {
     huaDb: ctx.huaDb, jobs: ctx.jobs, attachments: ctx.attachments, llm: ctx.llm,
@@ -104,7 +113,7 @@ function runtime(ctx: Context, config: ReturnType<typeof Config>) {
       record(db, { runId, sessionId, model, source, state, usage, latencyMs }) {
         recordUsageInTransaction(db, {
           callRef: `reference:${runId}`, operation: 'llm', sessionId, source, modelKey: model,
-          currency: usage.currency, costRef: usage.actualAmount, latencyMs,
+          ...usage.currency !== 'unpriced' && { currency: usage.currency, costRef: usage.actualAmount }, latencyMs,
           metric: 'token', quantity: usage.inputTokens + usage.outputTokens + usage.cacheReadTokens + usage.cacheWriteTokens,
           outcome: usage.unknownSpend || state === 'interrupted' ? 'unknown' : state,
         })
@@ -114,10 +123,47 @@ function runtime(ctx: Context, config: ReturnType<typeof Config>) {
   ctx.effect(() => () => { analysis.dispose() }, 'reference analysis jobs')
   ctx.provide('referenceVideo', { ...storage, ...analysis })
 
-  async function invoke<T>(exec: ToolExecution, run: (scope: DocumentScope) => T): Promise<Awaited<T>> {
-    if (!exec.agent) throw new ToolArgsError(['请先绑定画布会话。'])
+  async function invoke<T>(exec: ToolExecution, run: (scope: DocumentScope) => T, attachment?: string): Promise<Awaited<T>> {
+    if (!exec.agent) throw new ToolArgsError(['请在原会话中打开参考片。'])
     const { agent, callId, rootCallId } = exec
-    return await calls.run({ session: agent.session, callId, rootCallId }, () => run(current()))
+    return await calls.run({ session: agent.session, callId, rootCallId }, () => {
+      if (attachment !== undefined) {
+        const mediaId = MediaObjectIdSchema.parse(attachment)
+        if (!attached(mediaId)) throw new ToolArgsError(['请使用本次对话中上传的视频，或用 nodeId 指明画布视频。'])
+        if (!ctx.canvas.canvasForSession(agent.session.id)) {
+          const created = ctx.canvas.create({ title: '参考片创作' })
+          ctx.canvas.bindSession(created.id, agent.session.id)
+        }
+      }
+      return run(current())
+    })
+  }
+
+  function source(scope: DocumentScope, attachment?: string, nodeId?: string) {
+    let mediaId = attachment === undefined ? undefined : MediaObjectIdSchema.parse(attachment)
+    if (nodeId !== undefined) {
+      const node = ctx.canvas.read(canvas().id).nodes.find(item => item.id === nodeId)
+      const data = node?.data
+      if (data?.nodeType === 'local_upload' && data.media?.kind === 'video') mediaId = data.media.mediaObjectId
+      if (data?.nodeType === 'video_generation') {
+        const { selected, versions } = data.mediaView
+        const latest = versions.at(-1)
+        if (selected) mediaId = versions.find(v => v.taskId === selected.taskId)?.mediaIds[selected.index]
+        else if (latest?.mediaIds.length === 1) mediaId = latest.mediaIds[0]
+        else if (latest) throw new ToolArgsError(['该节点有多个视频，请确认要使用哪一个。'])
+      }
+    }
+    if (!mediaId || !ctx.mediaStore.get(mediaId)?.mime.startsWith('video/')) throw new ReferenceVideoError('HUA_REF_INVALID_SOURCE')
+    const prior = storage.list(scope).find(item => item.mediaId === mediaId)
+    if (prior) return prior
+    const doc = ctx.documents.create(scope, { kind: 'storyboard', title: '参考片拆解', content: '', author: 'agent' })
+    return storage.attach(scope, doc.id, mediaId)
+  }
+
+  function model() {
+    const key = listPanelModels(call().session)[0]
+    if (!key) throw new ToolArgsError(['当前没有可看图的模型，请在 AI 服务中配置支持图片输入的模型。'])
+    return ModelKeySchema.parse(key)
   }
 
   async function quote(input: AnalysisInput, signal: AbortSignal) {
@@ -144,20 +190,17 @@ function runtime(ctx: Context, config: ReturnType<typeof Config>) {
         )
       } catch (error) {
         signal.throwIfAborted()
-        if (error instanceof LlmModelPricingError) {
-          const code = error.code === 'HUA_LLM_PRICE_UNAVAILABLE'
-            ? 'HUA_REF_APPROVAL_REQUIRED'
-            : 'HUA_REF_INPUT_LIMIT'
-          throw new ReferenceVideoError(code, {
-            model: error.modelKey || input.model,
-            priceMissing: error.code === 'HUA_LLM_PRICE_UNAVAILABLE',
-            cause: error,
+        if (!(error instanceof LlmModelPricingError) || error.code !== 'HUA_LLM_PRICE_UNAVAILABLE' || !call().callId) {
+          throw new ReferenceVideoError(error instanceof LlmModelPricingError && error.code === 'HUA_LLM_PRICE_UNAVAILABLE'
+            ? 'HUA_REF_APPROVAL_REQUIRED' : 'HUA_REF_INPUT_LIMIT', {
+            model: input.model, priceMissing: error instanceof LlmModelPricingError && error.code === 'HUA_LLM_PRICE_UNAVAILABLE', cause: error,
           })
         }
-        throw new ReferenceVideoError('HUA_REF_INPUT_LIMIT', {
-          model: input.model,
-          cause: error,
-        })
+        // 缺价仍记录 token，账本中不写金额。旧面板的报价接口继续拒绝未知价格。
+        const info = await ctx.llm.resolveModelInfo(parsed.provider, parsed.model, signal)
+        resolved = { info, modelKey: input.model, vision: info.inputModalities?.includes('image'),
+          limits: { maxOutputTokens: Math.min(info.defaultMaxTokens ?? config.maxOutputTokens, config.maxOutputTokens) },
+          price: { currency: 'unpriced', input: 0, cacheRead: 0, cacheWrite: 0, output: 0 } }
       }
       signal.throwIfAborted()
       if (!resolved.vision) {
@@ -198,7 +241,8 @@ function runtime(ctx: Context, config: ReturnType<typeof Config>) {
     readEditor: storage.readEditor, previewSave: storage.previewSave,
     quote, readPanel: storage.readPanel, getRun: analysis.getRun,
   })
-  return { invoke, quote, currentSample: storage.currentSample, previewSave: storage.previewSave, getRun: analysis.getRun }
+  return { invoke, quote, source, model, readBrief: storage.readBrief, updateBrief: storage.updateBrief,
+    readEditor: storage.readEditor, getRun: analysis.getRun }
 }
 
 /**
