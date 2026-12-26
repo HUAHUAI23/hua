@@ -40,8 +40,8 @@ export function cloudStatus(account: AccountSnapshot, view: EntitlementView, rev
   const plan = view.state === 'expired' ? 'free' : view.state === 'invalid' ? null : view.plan
   const blocked = offline ? t('cloudUnavailableOffline') : undefined
   const summary = [
-    plan ? tierName(plan, t) : unknown,
-    t('availableCredits', { amount: balance ? format.credits(balance.available) : unknown }),
+    plan && tierName(plan, t),
+    balance ? t('availableCredits', { amount: format.credits(balance.available) }) : [t('cloudAi'), unknown].join(' · '),
     balance && t(offline || view.balanceStale ? 'lastSynced' : 'updatedAt', { time: format.dateTime(balance.asOf) }),
     blocked,
     view.graceUntil !== null && (view.state === 'grace' || (offline && view.state === 'valid'))

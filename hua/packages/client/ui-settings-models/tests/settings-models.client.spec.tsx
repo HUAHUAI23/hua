@@ -593,9 +593,13 @@ describe('ModelsSettingsSection', () => {
   it('shows the balance and explains unsupported audio without changing the saved source', async () => {
     const view = { sources: {}, failed: false, cloud: { summary: 'Pro · 0 credits available', blocked: undefined, revision: 1 } }
     const billing = { get: () => view, subscribe: () => () => {}, openModels: vi.fn(), openAccount: vi.fn() }
-    const actions = createActions({ listConnections: vi.fn(async () => [...sampleConnections, cloudConnection('image')]) })
+    const actions = createActions({ listConnections: vi.fn(async () => [
+      ...sampleConnections, cloudConnection('image'), { ...cloudConnection('video'), models: [] },
+    ]) })
     renderSection(actions, { billing })
     expect(await screen.findByText(/Pro · 0 credits available/u)).toBeTruthy()
+    const video = screen.getByRole('group', { name: en.purposeVideo })
+    expect(within(video).getByRole('button', { name: en.sourceCloud }).hasAttribute('disabled')).toBe(true)
     const audio = screen.getByRole('group', { name: en.useAudio })
     expect(within(audio).getByRole('button', { name: en.sourceCloud }).hasAttribute('disabled')).toBe(true)
     expect(audio.closest('li')?.textContent).toContain(en.cloudNotSupported)
