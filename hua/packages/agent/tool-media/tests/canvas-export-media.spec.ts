@@ -291,6 +291,35 @@ it('exports selected versions in storyboard/continuation order with manifest and
     expect(overwriteAttempt.error.info?.code).toBe('HUA_MEDIA_EXPORT_EXISTS')
   }
 
+  const captions = [
+    { startMs: 7, endMs: 4500, text: '破晓\r\n\n森林' },
+    { startMs: 4500, endMs: 8901, text: '溪流' },
+  ]
+  const exportShots = (directory: string, cues: typeof captions) => executeModelToolFixture(ctx, {
+    name: 'canvas_export_media', agent, callId: ToolCallId(`shots-${directory}`),
+    arguments: { directory, nodeIds: [nodeS2, nodeS1], kinds: ['video'], captions: cues },
+    signal: new AbortController().signal,
+  })
+  const shots = await exportShots('shots', captions)
+  if (shots.isError) throw new Error(shots.error.message)
+  expect(shots.value).toMatchObject({
+    subtitleFile: 'subtitles.srt', items: [{ nodeId: nodeS1 }, { nodeId: nodeS2 }],
+  })
+  expect(JSON.stringify(shots.content)).toContain('subtitles.srt')
+  expect(JSON.parse(await readFile(join(workspace, 'shots/manifest.json'), 'utf8'))).toMatchObject({ subtitleFile: 'subtitles.srt' })
+  expect(await readFile(join(workspace, 'shots/subtitles.srt'), 'utf8')).toBe(
+    '1\r\n00:00:00,007 --> 00:00:04,500\r\n破晓\r\n森林\r\n\r\n2\r\n00:00:04,500 --> 00:00:08,901\r\n溪流\r\n\r\n',
+  )
+  await mkdir(join(workspace, 'occupied'))
+  const existing = join(workspace, 'occupied/subtitles.srt')
+  await writeFile(existing, '原字幕')
+  expect(await exportShots('occupied', captions)).toMatchObject({ isError: true, error: { info: { code: 'HUA_MEDIA_EXPORT_EXISTS' } } })
+  expect(await readFile(existing, 'utf8')).toBe('原字幕')
+  expect(await readdir(join(workspace, 'occupied'))).toEqual(['subtitles.srt'])
+  for (const [index, cues] of [[], captions.toReversed(), [{ startMs: 0, endMs: 100, text: ' ' }]].entries()) {
+    expect(await exportShots(`invalid-${index}`, cues)).toMatchObject({ isError: true, error: { info: { code: 'HUA_MEDIA_INVALID_ARGS' } } })
+  }
+
   // Exporting specific nodeIds to a fresh directory succeeds with 1-based sequential numbering
   const subsetRes = await executeModelToolFixture(ctx, {
     name: 'canvas_export_media',
