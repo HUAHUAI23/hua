@@ -7,7 +7,7 @@ import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import * as jsonl from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
+import { setApprovalPolicy, type ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import * as tasks from '@hua/gen-tasks'
 import { GenerationError } from '@hua/generation'
 import { recordUsage } from '@hua/usage'
@@ -177,6 +177,7 @@ it('画三张不同角度的猫，直接生成不询问，切回确认后整组�
   const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
   const { id: mediaObjectId } = await ctx.mediaStore.importStream(ReadableStream.from([bytes]), { purpose: 'generation_output' })
   fake.submit.mockResolvedValue({ status: 'succeeded', outputs: [{ mediaObjectId }], usage: { images: 1, actualAmount: 0.04 } })
+  setApprovalPolicy(agent.session, 'never')
   for (const direct of [true, false]) {
     ctx.huaPolicy.setDirect(agent.session, direct)
     const offset = fake.adapter.requests.length
@@ -193,6 +194,7 @@ it('画三张不同角度的猫，直接生成不询问，切回确认后整组�
     })
     expect(fake.submit).toHaveBeenCalledTimes(direct ? 3 : 6)
     expect(ask).toHaveBeenCalledTimes(direct ? 0 : 1)
+    expect(ctx.approval.overrideOf(agent.session)).toBe('never')
   }
 })
 

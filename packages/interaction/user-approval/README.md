@@ -50,6 +50,8 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 
 ### Requesting a decision
 
+An application that owns a separate user decision, such as confirming a media purchase, can call `request(req, 'confirmation')`. This uses the deployment policy and the same answerers and audit events. Session permission presets only govern permission requests. A deployment configured with `never` rejects product confirmations too. A product confirmation grants no file or program permissions.
+
 `request(req)` names the agent, tool, optional call id and reason, and an abort signal. Optional `displayReason` supplies localized presentation text without changing the logged reason. It requires an open turn: an idle or between-turn caller throws before auditing anything. Aborting withdraws the question — the request settles `cancelled` and a late answer is discarded. A failure that prevents either audit append from committing rejects instead of returning an unlogged decision.
 
 ### What the model and user see
