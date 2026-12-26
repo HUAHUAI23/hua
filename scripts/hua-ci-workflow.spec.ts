@@ -1,10 +1,10 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { matchesGlob, resolve } from 'node:path'
+import { dirname, matchesGlob, resolve } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import * as yaml from 'js-yaml'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
 
 const root = resolve(import.meta.dirname, '..')
 type RecordValue = Record<string, unknown>
@@ -164,19 +164,41 @@ describe('Hua CI workflows', () => {
   it.skipIf(process.platform === 'win32')('detects cloud API and desktop UI changes from the changed file list', () => {
     const detect = steps(workflow('.github/workflows/hua-pr-checks.yml'), 'changes').find(step => step.id === 'detect')?.run
     if (typeof detect !== 'string') throw new TypeError('changes must run a detect script')
-    // Replace git with a function printing the file list; the output file is the script's stdout.
-    const outputs = (file: string) => execFileSync('bash', ['-e', '-c', `git() { echo "$CHANGED"; }\n${detect}`], {
-      env: { PATH: process.env.PATH, CHANGED: file, PR_BASE_SHA: 'base', GITHUB_OUTPUT: '/dev/null' },
-      encoding: 'utf8', timeout: 5000,
-    }).trim().split('\n')
+    // Run against a real repository: Git quotes non-ASCII paths unless the script asks for raw ones.
+    const temp = mkdtempSync(resolve(tmpdir(), 'hua-pr-changes-'))
+    onTestFinished(() => { rmSync(temp, { recursive: true, force: true }) })
+    const repo = resolve(temp, 'repo')
+    const run = (command: string, args: string[], env: NodeJS.ProcessEnv = {}) => execFileSync(command, args, {
+      cwd: repo, encoding: 'utf8', timeout: 5000,
+      env: {
+        PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
+        GIT_AUTHOR_NAME: 'test', GIT_AUTHOR_EMAIL: 'test@example.com',
+        GIT_COMMITTER_NAME: 'test', GIT_COMMITTER_EMAIL: 'test@example.com', ...env,
+      },
+    }).trim()
+    mkdirSync(repo)
+    run('git', ['init', '--quiet'])
+    run('git', ['commit', '--quiet', '--allow-empty', '--message', 'base'])
+    const base = run('git', ['rev-parse', 'HEAD'])
+    const outputs = (file: string) => {
+      run('git', ['checkout', '--quiet', '--detach', base])
+      mkdirSync(dirname(resolve(repo, file)), { recursive: true })
+      writeFileSync(resolve(repo, file), '')
+      run('git', ['add', '--all'])
+      run('git', ['commit', '--quiet', '--message', 'change'])
+      return run('bash', ['-e', '-c', detect], { PR_BASE_SHA: base, RUNNER_TEMP: temp, GITHUB_OUTPUT: '/dev/null' }).split('\n')
+    }
     for (const file of [
       'hua/packages/client/ui-canvas/src/client/surface.tsx', 'hua/packages/canvas/canvas/src/index.ts',
       'hua/packages/agent/presets/src/index.ts', 'hua/bundle/src/index.ts', 'hua/e2e/fixtures.ts', 'apps/desktop/src/main.ts',
+      'hua/e2e/画布.electron.ts',
     ]) expect(outputs(file), file).toEqual(['cloud-api=false', 'desktop-e2e=true'])
     for (const file of ['hua/docs/STATUS.md', 'hua/packages/media/ffmpeg/README.md', 'apps/desktop/scripts/dev.ts']) {
       expect(outputs(file), file).toEqual(['cloud-api=false', 'desktop-e2e=false'])
     }
-    expect(outputs('cloud/api/src/index.ts')).toEqual(['cloud-api=true', 'desktop-e2e=false'])
+    for (const file of ['cloud/api/src/index.ts', 'cloud/api/src/作品.ts']) {
+      expect(outputs(file), file).toEqual(['cloud-api=true', 'desktop-e2e=false'])
+    }
   })
 
   it('runs sharded desktop E2E and Hua replay from the ci-build outputs when the desktop UI changed', () => {

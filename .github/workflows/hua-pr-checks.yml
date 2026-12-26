@@ -196,12 +196,14 @@ jobs:
         run: |
           # 云端代码、它依赖的工作区包、安装与编译配置、运行它的工作流。
           paths='^(cloud/|hua/packages/foundation/ids/|packages/util/brand/|(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.base\.json|\.node-version|hua/scripts/engineer-env\.sh|\.github/workflows/hua-(cloud-api|pr-checks)\.yml)$)'
-          files=$(git diff --name-only --no-renames "$PR_BASE_SHA"...HEAD)
-          if grep -Eq "$paths" <<<"$files"; then changed=true; else changed=false; fi
+          # -z 输出原始路径；默认输出会给含中文的路径加引号并转义，行首匹配因此失效。
+          files="$RUNNER_TEMP/changed-files"
+          git diff --name-only --no-renames -z "$PR_BASE_SHA"...HEAD > "$files"
+          if grep -zEq "$paths" "$files"; then changed=true; else changed=false; fi
           echo "cloud-api=$changed" | tee -a "$GITHUB_OUTPUT"
           # 界面、画布、Agent、产品 bundle、桌面主进程与用例本身（#875）。
           paths='^(hua/packages/(client|canvas|agent)/|hua/bundle/|hua/e2e/|apps/desktop/src/)'
-          if grep -Eq "$paths" <<<"$files"; then changed=true; else changed=false; fi
+          if grep -zEq "$paths" "$files"; then changed=true; else changed=false; fi
           echo "desktop-e2e=$changed" | tee -a "$GITHUB_OUTPUT"
 
   cloud-api:
