@@ -83,7 +83,7 @@ export function connectionCard(page: Page, name: string | RegExp): Locator {
  */
 export async function addImageNode(page: Page): Promise<void> {
   await page.getByRole('button', { name: /^(New node|新建节点)$/ }).click()
-  await page.getByRole('menuitem', { name: /^(Generate image|生成图片)$/ }).click()
+  await page.getByRole('menuitem', { name: /^(Generate image|生成图片)/ }).click()
 }
 
 /**
