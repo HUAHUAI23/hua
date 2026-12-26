@@ -40,18 +40,37 @@ async function fetchAssetBytes(url: string, timeout: number): Promise<Buffer> {
   }
 }
 
+/** Request the addresses of one asset in order until one responds with a body. */
+async function fetchFirstAvailable(urls: readonly [string, ...string[]], timeout: number): Promise<{ url: string; bytes: Buffer }> {
+  const failures: Error[] = []
+  for (const [index, url] of urls.entries()) {
+    try {
+      return { url, bytes: await fetchAssetBytes(url, timeout) }
+    } catch (error) {
+      if (urls.length === 1) throw error
+      failures.push(error as Error)
+      const next = urls[index + 1]
+      if (next !== undefined) console.warn(`${(error as Error).message}; trying ${next}`)
+    }
+  }
+  throw new AggregateError(failures, failures.map(failure => failure.message).join('; '))
+}
+
 /**
  * Download or reuse an archive only when its bytes match the release lock. Transient request failures are retried a
- * bounded number of times; a digest mismatch is not.
- * @param url - Locked archive URL.
+ * bounded number of times, then the next address is requested. A digest mismatch fails without retrying or trying
+ * another address.
+ * @param url - Locked archive URL, or that URL followed by its mirrors.
  * @param sha256 - Expected hexadecimal digest for the selected algorithm.
  * @param cache - Download cache directory.
  * @param algorithm - Digest algorithm; npm archives use SHA-512.
  * @returns Verified local archive path.
  */
-export async function downloadPrimaryRuntimeAsset(url: string, sha256: string, cache: string, algorithm: 'sha256' | 'sha512' = 'sha256'): Promise<string> {
+export async function downloadPrimaryRuntimeAsset(url: string | readonly [string, ...string[]], sha256: string, cache: string, algorithm: 'sha256' | 'sha512' = 'sha256'): Promise<string> {
   mkdirSync(cache, { recursive: true })
   const destination = join(cache, sha256)
+  const urls: readonly [string, ...string[]] = typeof url === 'string' ? [url] : url
+  let source = urls[0]
   let bytes: Buffer
   let cached = true
   try { bytes = readFileSync(destination) } catch (error) {
@@ -59,11 +78,11 @@ export async function downloadPrimaryRuntimeAsset(url: string, sha256: string, c
     cached = false
     const timeout = Number(process.env.DSH_RESOURCE_DOWNLOAD_TIMEOUT_MS ?? '300000')
     if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 2_147_483_647) throw new Error('DSH_RESOURCE_DOWNLOAD_TIMEOUT_MS must be an integer from 1 to 2147483647')
-    bytes = await fetchAssetBytes(url, timeout)
+    ;({ url: source, bytes } = await fetchFirstAvailable(urls, timeout))
   }
   if (createHash(algorithm).update(bytes).digest('hex') !== sha256) {
     rmSync(destination, { force: true })
-    throw new Error(`primary runtime download: checksum mismatch for ${url}`)
+    throw new Error(`primary runtime download: checksum mismatch for ${source}`)
   }
   if (cached) return destination
   const temporary = join(cache, `.${randomUUID()}`)
@@ -133,7 +152,9 @@ export async function downloadNodeRuntime(target: PrimaryRuntimeTarget, destinat
 async function pythonArchive(target: keyof typeof lock.targets, cache: string): Promise<string> {
   const artifact = lock.targets[target]
   const filename = `cpython-${lock.pythonVersion}+${lock.pythonRelease}-${artifact.pythonTarget}-install_only_stripped.tar.gz`
-  return downloadPrimaryRuntimeAsset(`https://github.com/astral-sh/python-build-standalone/releases/download/${lock.pythonRelease}/${encodeURIComponent(filename)}`, artifact.pythonSha256, cache)
+  const release = `python-build-standalone/releases/download/${lock.pythonRelease}/${encodeURIComponent(filename)}`
+  // releases.astral.sh is the publisher's own mirror of its GitHub releases.
+  return downloadPrimaryRuntimeAsset([`https://github.com/astral-sh/${release}`, `https://releases.astral.sh/github/${release}`], artifact.pythonSha256, cache)
 }
 
 /**

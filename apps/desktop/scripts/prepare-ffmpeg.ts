@@ -25,13 +25,19 @@ export interface FfmpegPreparation {
   readonly minimumMacOS?: string
 }
 
+/** Download a locked source from its address, falling back to its mirrors. */
+function downloadLocked(source: { url: string; mirrors?: readonly string[]; sha256: string }, cache: string): Promise<string> {
+  const { url, mirrors = [], sha256 } = source
+  return downloadPrimaryRuntimeAsset([url, ...mirrors], sha256, cache)
+}
+
 function sourceList(entries: readonly { name: string; version: string; url: string; sha256: string }[]): string {
   return entries.map(({ name, version, url, sha256 }) => `${name} ${version}\n  ${url}\n  SHA-256 ${sha256}\n`).join('\n')
 }
 
 async function prepareWindows(output: string, cache: string): Promise<string> {
   const { windows } = lock
-  const archive = await downloadPrimaryRuntimeAsset(windows.url, windows.sha256, cache)
+  const archive = await downloadLocked(windows, cache)
   const extracted = mkdtempSync(join(cache, 'extract-'))
   try {
     await extractZip(archive, { dir: extracted })
@@ -71,7 +77,7 @@ async function buildMacOS(arch: string, cache: string, minimumMacOS: string): Pr
   const work = mkdtempSync(join(cache, 'build-'))
   try {
     const { sources } = lock.macos
-    const archives = await Promise.all(sources.map(source => downloadPrimaryRuntimeAsset(source.url, source.sha256, cache)))
+    const archives = await Promise.all(sources.map(source => downloadLocked(source, cache)))
     const build = join(work, 'payload')
     const licenses = join(build, 'licenses')
     mkdirSync(licenses, { recursive: true })
@@ -112,7 +118,7 @@ export async function prepareFfmpeg(options: FfmpegPreparation): Promise<void> {
     version = lock.macos.version
   }
   const { font } = lock
-  copyFileSync(await downloadPrimaryRuntimeAsset(font.url, font.sha256, cache), join(output, 'fonts', FFMPEG_CAPTION_FONT))
+  copyFileSync(await downloadLocked(font, cache), join(output, 'fonts', FFMPEG_CAPTION_FONT))
   copyFileSync(join(LICENSE_TEXTS, 'NotoSansCJK-OFL-1.1.txt'), join(output, 'licenses', 'NotoSansCJK-OFL-1.1.txt'))
   await writeFfmpegManifest(output, version, platform)
   await verifyFfmpegResources(output, platform)
