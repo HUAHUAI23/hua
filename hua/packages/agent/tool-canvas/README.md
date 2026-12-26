@@ -44,7 +44,7 @@
 | 键盘光标区间增量输入（`replace_text_range`） | **不开放** | 预留的基于客户端 `baseSeq` 与 UTF-16 光标偏移的实时输入协议（当前 `stageOperations` 未开放执行）；Agent 通过 `canvas_update_node` 直接更新文本或提示词。 |
 | 直接写入裸 `frame.parentId` | **不开放** | 分组与托管分区归属必须通过 `canvas_group`、`canvas_ungroup`、`canvas_move_nodes(detach: true)` 或 `canvas_add_nodes(section)` 维护，防止绕过分组嵌套约束。 |
 | 剪贴板复制 / 粘贴 / 创建副本（`copy_nodes` / `paste_nodes` / `duplicate_nodes`） | **不开放独立剪贴板** | 剪贴板是客户端连接态交互；Agent 可用 `canvas_read(depth: "full")` 读取源节点后调用 `canvas_add_nodes` 无状态批量创建副本。 |
-| 从本地磁盘选择文件上传（HTTP `CANVAS_UPLOAD_PATH`） | **不在本包开放** | 本地文件导入导出归属文件工具（#803）；`tool-canvas` 仅引用媒体库中已入库的 `mediaObjectId`，不直接读取宿主磁盘路径。 |
+| 从本地磁盘选择文件上传（HTTP `CANVAS_UPLOAD_PATH`） | **不在本包开放** | 由 `@hua/tool-media` 的 `canvas_import_media` 导入会话允许目录内的文件；`tool-canvas` 仅引用媒体库中已入库的 `mediaObjectId`，不直接读取宿主磁盘路径。 |
 | 撤销 / 重做（`undo` / `redo` / `undoAgentCall`） | **不向模型开放** | 每次 Agent 工具调用已按 `rootCallId` 独立记入撤销历史，由用户在画布或工具卡片上决定撤销/重做；Agent 调整内容时直接提交新草稿操作。 |
 | 画布视口缩放、平移、面板宽度与折叠（`canvas_view_state`） | **不开放** | 纯客户端个人视图状态，不属于画布创作内容且不进入撤销历史。 |
 
