@@ -54,7 +54,7 @@ export function withSteps({ episodic, ...stage }: StageDefinition, steps: readon
  * @param stepIndex - Consumer within the stage.
  * @returns Available materials in execution order, identified independently of titles.
  */
-export function inputOptions(method: MethodDefinition, stageIndex: number, stepIndex: number): ContextRef[] {
+export function inputOptions(method: Pick<MethodDefinition, 'stages'>, stageIndex: number, stepIndex: number): ContextRef[] {
   const stage = method.stages[stageIndex]
   if (!stage) return []
   const current = stage.steps[stepIndex]

@@ -825,42 +825,133 @@
   }
 }
 
-.editor {
-  width: min(720px, 94vw);
+.editor,
+.guide {
+  box-sizing: border-box;
   padding: 0;
   border: 0;
-  border-radius: 12px;
-  background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-base);
   font-size: 13px;
 }
 
-.editor::backdrop { background: rgb(0 0 0 / 45%); }
-.editor .modalPanel { margin: 0; width: 100%; box-sizing: border-box; }
-.editor .modalForm { border: 0; overscroll-behavior: contain; }
-.editor .modalFooter { flex-wrap: wrap; }
-
-.editor fieldset {
-  margin: 0;
-  min-width: 0;
-  grid-template-columns: minmax(0, 1fr);
+.editor {
+  width: 100vw;
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  padding-top: var(--dsh-frame-top-clearance, 0px);
 }
 
-.editor fieldset fieldset {
+.editor > .modalPanel {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+}
+
+.guide { width: min(560px, 94vw); border-radius: 12px; }
+.guide::backdrop { background: rgb(0 0 0 / 45%); }
+.editor .modalPanel { margin: 0; box-sizing: border-box; }
+.editor .modalFooter { flex-wrap: wrap; }
+.editor fieldset { margin: 0; min-width: 0; border: 0; }
+.editor :is(h2, h3) { font-weight: 500; }
+.editor h3 { font-size: 14px; margin: 0; }
+
+.editorBody {
   display: grid;
+  grid-template-columns: clamp(190px, 22%, 290px) minmax(0, 1fr);
+  padding: 0;
+  min-height: 0;
+}
+
+.stageNav,
+.editorContent,
+.stepFields,
+.stagePanel,
+.choices {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
-  padding: 12px;
+  align-content: start;
+}
+
+.stageNav,
+.editorContent {
+  overflow-y: auto;
+  padding: 20px;
+  overscroll-behavior: contain;
+}
+
+.stageNav {
+  border-right: 1px solid var(--dsw-alias-border-l3);
+  gap: 8px;
+}
+
+.editor .stageNav button[draggable] {
+  cursor: grab;
+  background: transparent;
+  text-align: start;
+  overflow-wrap: anywhere;
+  padding: 10px;
+}
+
+.stageNav h3 { margin-bottom: 6px; }
+.editorContent { padding-inline: max(20px, (100% - 880px) / 2); }
+.editor .stagePanel {
+  padding: 16px 0 0;
+  border-top: 1px solid var(--dsw-alias-border-l3);
+  scroll-margin-top: 18px;
+}
+
+.stepHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.editor .stepRow {
+  position: relative;
   border: 1px solid var(--dsw-alias-border-l3);
   border-radius: 10px;
+  padding: 0;
 }
 
-.editor legend {
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  font-weight: 600;
+.stepRow summary {
+  padding: 14px 220px 14px 14px;
+  cursor: grab;
+  line-height: 20px;
 }
 
-.editor legend[draggable] { cursor: grab; }
+.stepRow summary > span { overflow-wrap: anywhere; }
+.stepRow summary > span small { margin-left: 10px; }
+.editor small { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.stepRow summary > small, .stageNav small {
+  display: block;
+  margin-top: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stepActions { display: flex; gap: 4px; position: absolute; right: 12px; top: 18px; }
+.stepFields { padding: 14px; border-top: 1px solid var(--dsw-alias-border-l3); }
+.choices { grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 6px; }
+.editor .choices [aria-pressed="true"] {
+  color: var(--dsw-alias-bg-base);
+  background: var(--dsw-alias-label-primary);
+}
+
+.editor .guide .modalForm { grid-template-columns: minmax(0, 1fr); }
+.editor .guide .episodeToggle { display: flex; align-items: center; }
+@media (max-width: 840px) {
+  .editorBody { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .stageNav { display: flex; align-items: center; overflow-x: auto; padding: 8px 16px; }
+  .stageNav > * { flex: none; max-width: 190px; }
+  .stepRow summary { padding-right: 12px; }
+  .stepActions { position: static; justify-content: end; flex-wrap: wrap; padding: 0 12px 12px; }
+}
 
 .editRow {
   display: flex;
@@ -878,6 +969,7 @@
 }
 
 .editor :is(input, select, textarea, fieldset button) {
+  box-sizing: border-box;
   font: inherit;
   min-width: 0;
   min-height: 32px;
@@ -888,7 +980,8 @@
   background: var(--dsw-alias-bg-layer-2);
 }
 
-.editor textarea { resize: vertical; }
+.editor .modalSubtitle { color: var(--dsw-alias-label-secondary); }
+.editor textarea { resize: vertical; line-height: 1.55; }
 .editor fieldset button { cursor: pointer; }
 .editor button:disabled { opacity: 0.5; cursor: default; }
 .editor fieldset button:enabled:hover { border-color: currentColor; }

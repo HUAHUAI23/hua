@@ -1137,6 +1137,45 @@ describe('method editor', () => {
     }))
   })
 
+  it('requires an earlier draft and saves the continuation, result name and confirmation mode', async () => {
+    const { bench, editor, method } = await openEditor()
+    fireEvent.click(editor.getByText(en.addStep))
+    const guide = within(screen.getByRole('dialog', { name: en.choosePurpose }))
+    fireEvent.click(guide.getByText(en.continueWriting))
+    const add = guide.getByRole<HTMLButtonElement>('button', { name: en.addStep })
+    expect(add.disabled).toBe(true)
+    fireEvent.change(guide.getByLabelText(en.manuscript, { exact: false }), { target: { value: stepId } })
+    fireEvent.change(guide.getByLabelText(en.continuationMode, { exact: false }), { target: { value: 'complete' } })
+    fireEvent.click(add)
+    const row = within(editor.getByRole('group', { name: /1.3 · 续写/ }))
+    fireEvent.change(row.getByLabelText(en.resultTitle), { target: { value: 'Closing' } })
+    fireEvent.change(row.getByLabelText(en.confirmation, { exact: false }), { target: { value: 'auto_if_ready' } })
+    fireEvent.click(editor.getByText(en.publish))
+    await waitFor(() => { expect(bench.publishMethod).toHaveBeenCalledTimes(1) })
+    const copy = bench.playbooks.listMethods(method.scope).items.find(item => item.id !== method.id)
+    const saved = bench.playbooks.method(copy!.id)
+    expect(saved.stages[0]?.deliverable).toBe('Closing')
+    expect(saved.stages[0]?.steps.at(-1)?.instruction).toContain('原文加续写')
+    expect(saved.stages[0]?.steps.at(-1)).toMatchObject({
+      id: saved.delivery.stepId, checkpoint: 'auto_if_ready',
+      context: [{ kind: 'source' }, { kind: 'step', stageId, stepId }],
+    })
+  })
+
+  it('drags a step and a stage independently and keeps the reference with its consumer', async () => {
+    const { editor } = await openEditor()
+    fireEvent.click(editor.getByText(en.copyStage))
+    const from = editor.getByRole('group', { name: /1.1 · Draft/ }).querySelector('summary')!
+    const transfer = { dataTransfer: { setData: vi.fn() } }
+    fireEvent.dragStart(from, transfer)
+    fireEvent.drop(editor.getByRole('group', { name: /1.2 · Final/ }), transfer)
+    expect(editor.getByRole('group', { name: /1.1 · Final/ }).textContent).toContain(en.brokenRef)
+    const nav = within(editor.getByRole('navigation', { name: en.stageList }))
+    fireEvent.dragStart(nav.getByText('1 · Writing'), transfer)
+    fireEvent.drop(nav.getByText('2 · Writing'), transfer)
+    expect(editor.getByRole('group', { name: /2.1 · Final/ }).textContent).toContain(en.brokenRef)
+  })
+
   it('handles the native Escape cancel event without publishing', async () => {
     const { bench } = await openEditor()
     fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }))

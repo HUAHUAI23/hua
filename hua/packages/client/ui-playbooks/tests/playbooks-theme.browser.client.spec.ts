@@ -236,7 +236,7 @@ describe('PlaybooksWorkspace real theme browser acceptance', () => {
     }
 
     const browser = await chromium.launch({ headless: true })
-    const screenshotDir = resolve(pkgRoot, 'tests/__screenshots__')
+    const screenshotDir = process.env.PLAYBOOK_SCREENSHOT_DIR ?? resolve(pkgRoot, 'tests/__screenshots__')
     if (process.env.CAPTURE_SCREENSHOTS === '1') {
       mkdirSync(screenshotDir, { recursive: true })
     }
@@ -303,6 +303,19 @@ describe('PlaybooksWorkspace real theme browser acceptance', () => {
         expect(libraryText).not.toContain('只读')
         await page.click('button[aria-label="查看短剧创作"]')
         await page.waitForSelector('[data-testid="method-snapshot-detail"]')
+        await page.click('[data-testid="method-snapshot-detail"] button:has-text("编辑")')
+        await page.waitForSelector('dialog[open] summary')
+        expect(await page.evaluate(() => document.querySelectorAll('dialog details[open]').length)).toBe(0)
+        await page.click('dialog summary')
+        await page.waitForSelector('dialog details[open] textarea')
+        for (const width of [1440, 1100]) {
+          await page.setViewportSize({ width, height: 900 })
+          expect(await page.evaluate(() => [...document.querySelectorAll('dialog, dialog details[open], dialog fieldset')]
+            .every(el => el.scrollWidth <= el.clientWidth + 1))).toBe(true)
+          if (process.env.CAPTURE_SCREENSHOTS === '1') {
+            await page.screenshot({ path: resolve(screenshotDir, `editor-${width}-${theme}.png`) })
+          }
+        }
         expect(pageErrors).toEqual([])
         await page.close?.()
       }
