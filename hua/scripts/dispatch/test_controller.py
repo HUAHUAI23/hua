@@ -201,7 +201,7 @@ class Dispatch(unittest.TestCase):
 
     def test_new_task_avoids_slot_awaited_by_queued_fix(self):
         waiting = new_task(dict(number=42, labels=set(), body=""), "E1", "claude", "E2-test")
-        waiting.update(kind="fix", pr=52, branch="e1/fix", pool="claude")
+        waiting.update(kind="fix", pr=52, branch="e1/fix", pool="claude", after=2**40)
         self.jobs.return_value = [waiting]
         self.issues.return_value = [dict(number=42, labels=[], body=""),
                                     dict(number=7, labels=[dict(name="ready")], body="")]
@@ -232,12 +232,23 @@ class Dispatch(unittest.TestCase):
         self.queue_reviews(1)
         self.jobs.return_value[0].update(sid=None, sid_cli=None)
         waiting = new_task(dict(number=42, labels=set(), body=""), "E1", "codex", "E2-test")
-        waiting.update(kind="fix", pr=52, branch="e1/fix", pool="codex")
+        waiting.update(kind="fix", pr=52, branch="e1/fix", pool="codex", after=2**40)
         self.jobs.return_value.append(waiting)
         issues = [dict(number=1, labels=[dict(name="in-review")], body=""), dict(number=42, labels=[], body="")]
         self.issues.side_effect = lambda *args: [issue.copy() for issue in issues]
         cycle()
         self.assertEqual([(c.args[0]["number"], c.args[0]["slot"]) for c in self.start.call_args_list], [(1, "E3")])
+
+    def test_fix_moves_to_an_enabled_pool_when_its_pool_is_disabled(self):
+        (self.root / "pools.conf").write_text("codex 1\naiproxy 0\n")
+        job = new_task(dict(number=101, labels=set(), body=""), "E1", "aiproxy", "E2-test")
+        job.update(kind="fix", state="queued", pr=201, branch="e1/fix")
+        self.jobs.return_value.append(job)
+        self.issues.side_effect = lambda *args: [dict(number=101, labels=[dict(name="in-progress")], body="")]
+        with patch("controller.reconcile"):
+            cycle()
+        self.assertEqual([(c.args[0]["number"], c.args[0]["pool"], c.args[0]["slot"]) for c in self.start.call_args_list],
+                         [(101, "codex", "E1")])
 
     def test_crowded_prs_hold_new_tasks_except_m0(self):
         for number in range(101, 108):

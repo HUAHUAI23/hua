@@ -495,7 +495,8 @@ def cycle(only=None):
                 if len(roster) < 2:
                     continue
                 job["reviewer"] = next(name for s, name in roster.items() if s != slot)
-            pool = choose(job["pool"])
+            # 原来的池已停用时由其他池接手，否则任务会一直排队。
+            pool = choose(job["pool"] if job["pool"] in enabled else "any")
         if pool:
             launch(job, pool, slot)
     known = {j["number"] for j in tasks if j["state"] not in ("done", "blocked")}
