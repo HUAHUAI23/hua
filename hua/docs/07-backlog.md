@@ -178,7 +178,7 @@
 | REF-10 | 编辑参考分镜、比较保存并预览编译 [#421](https://github.com/HUAHUAI23/hua/issues/421) | 1 | REF-7、REF-9、CHN-5e、CHN-6b |
 | REF-11 | 确认插入并交接画布运行，验收参考片三镜复刻 [#422](https://github.com/HUAHUAI23/hua/issues/422) | 1 | REF-8、REF-10、CHN-5f、FLW-1d、FLW-1e、TSK-3c、TOOL-FLOWb、E2E-M3a |
 
-### PLY 剧本工作台
+### PLY 文字创作（原剧本工作台）
 
 | ID | 任务 | 估时 | 依赖 |
 |---|---|---:|---|

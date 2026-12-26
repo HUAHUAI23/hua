@@ -64,7 +64,7 @@
 | AST | 故事资产 | `@hua/story-assets`、`tool-assets`、`ui-assets` | E4 | M2 | L | MED |
 | DOC | 文档与版本 | `@hua/documents`、`tool-documents`、`ui-documents` | E4 | M2 | L | — |
 | CHN | 链、编译器、提示词包 | `@hua/chains`、`compiler`、`prompt-packs` | E4 + 负责人 | M3 | XL → 按链拆分 | AST、DOC、CNV |
-| PLY | 剧本工作台 | `@hua/playbooks`、`ui-playbooks` | E4 | M3 | XL → 拆分 | DOC、CHN |
+| PLY | 文字创作（原剧本工作台） | `@hua/playbooks`、`ui-playbooks` | E4 | M3 | XL → 拆分 | DOC、CHN |
 | CMP | 成片合成 | `@hua/compose`、`tool-compose` | E1 | M3 | L | MED |
 | **云端**（E5，或在 M3 之后由 E1 承担） |
 | CLD-API | 云端服务（复用 mina 后端：accounts、growth、payments、billing、pricing） | `cloud/api` | E5 | M4 | XL | D5 |

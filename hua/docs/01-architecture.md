@@ -107,7 +107,7 @@ L0  harness           @deepseek-ai/dsh-*、Cordis
 | `documents` | `@hua/documents` | 文本、剧本、分镜文档，版本，basis 依据 | 表 `documents`、`document_versions` | M2 |
 | `chains` | `@hua/chains` + `compiler` + `prompt-packs` | 链目录、提示词组装、生成–解析–修复循环、编译为 PlanGraph | 表 `plans`、`plan_items` | M3 |
 | `compose` | `@hua/compose` | ffmpeg 成片合成 | 表 `compose_jobs` | M3 |
-| `playbooks` | `@hua/playbooks` | 剧本工作台的阶段编排 | 表 `scripts*` | M3 |
+| `playbooks` | `@hua/playbooks` | 文字创作的阶段编排 | 表 `scripts*` | M3 |
 | `huaFacts` | `@hua/facts` | 每步渲染现场事实并注入（写入 Session） | Session 事件 | M1 |
 | `huaPolicy` | `@hua/policy` | `tools/pre-execute`：花钱操作的估价、审批、预算 | Session 事件 | M2 |
 | `huaAccount` / `entitlements` | `@hua/account`、`entitlement` | 云端登录、权益缓存 | 钥匙串 + 缓存文件 | M4 |

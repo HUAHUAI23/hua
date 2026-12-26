@@ -20,7 +20,7 @@
 | 首页与项目列表 | |
 | 对话中的工具卡片（按 B6 定义的 `presentationMeta` 渲染）；审批卡片 | 工具的定义与 metadata（B6） |
 | 人与 Agent 之间的交互入口：卡片定位到节点、把节点「@」给 Agent、Agent 修改的高亮 | |
-| 剧本工作台 UI（M3） | 剧本工作台引擎（B7） |
+| 文字创作 UI（M3） | 文字创作引擎（B7） |
 
 ## 3. 交付的包（全部是 harness Client 插件）
 
@@ -37,7 +37,7 @@
 | `@hua/ui-settings-models` | 模型与连接设置、用量页 | M2 |
 | `@hua/ui-assets` | 资产板 | M2 |
 | `@hua/ui-documents` | 文档编辑器 | M2 |
-| `@hua/ui-playbooks` | 剧本工作台 | M3 |
+| `@hua/ui-playbooks` | 文字创作 | M3 |
 | `@hua/ui-account` | 账号、订阅、额度 | M4 |
 
 ## 4. 架构
@@ -123,7 +123,7 @@ interface NodeUiDefinition {
 | 画布同步通道、`canvas` 与 `flows` 的 Remote API、运行态事件 | B4 |
 | 模型列表与参数描述、连接管理、任务列表与事件、用量 | B3 |
 | 媒体 URL、项目列表、存储空间统计 | B2 |
-| 资产、文档、剧本工作台的 Remote API | B7 |
+| 资产、文档、文字创作的 Remote API | B7 |
 | 工具 `presentationMeta` 的格式、审批请求的格式 | B6 |
 | 账号与权益 | B8（桌面端插件） |
 
@@ -138,7 +138,7 @@ interface NodeUiDefinition {
 |---|---|---|
 | `apps/web/src/features/workflow-canvas` + `canvas` | 41,220 | 节点组件、表单、媒体画廊、React Flow 封装：**移植 UI 组件**；数据层（TanStack Query + REST）改为 `ctx.remote`；Yjs 写入函数移到 Host（B4） |
 | `apps/web/src/features/assets`、`story-assets` | 4,912 | 资产板：移植 |
-| `apps/web/src/features/screenwriting`、`series-studio` | 25,190 | 剧本工作台 UI：M3 移植 |
+| `apps/web/src/features/screenwriting`、`series-studio` | 25,190 | 文字创作 UI：M3 移植 |
 | `apps/web/src/features/free-chat`、`chat-core` | 6,633 | 大部分被 harness 的对话界面替代；保留特色组件（例如知识库选择） |
 | `packages/ui`、`packages/editor`、`packages/i18n` | — | 共享组件、编辑器、文案：按需移植 |
 | `docs/ui-design.md`、`design/canvas-interaction-stability.md`、`workflow-canvas-performance-collaboration-refactor-guidance.md`、`agent-plaza/05-frontend.md` | — | 设计依据 |
@@ -152,7 +152,7 @@ interface NodeUiDefinition {
 | M0 | S1（与 B4 一起）：main 面板 + 侧栏会话、React Flow + Yjs 镜像、性能测试；样式方案 |
 | M1 | 布局、画布外壳、生图节点、文本节点、上传节点、媒体查看器（图片）、首页、生图与节点变更卡片 |
 | M2 | 生视频节点、分组、槽位与连线、运行态、版本选择、接续预览、资产板、文档编辑器、任务队列、设置页、审批卡片 |
-| M3 | 剧本工作台 UI、链路进度卡片、成片预览 |
+| M3 | 文字创作 UI、链路进度卡片、成片预览 |
 | M4 | 账号、订阅、额度页面 |
 
 ## 9. 验收标准
