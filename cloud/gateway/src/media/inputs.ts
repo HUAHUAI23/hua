@@ -188,7 +188,8 @@ export class GatewayMediaInputs {
    * Check size, digest and type of the uploaded inputs. Call before opening the reservation transaction,
    * because it reads object storage. Inputs verified earlier are not read again.
    * @param input - Authorized task request.
-   * @returns Private input readers keyed by upload ID. Resolve them only after the task binds its inputs.
+   * @returns Private input readers keyed by upload ID. Resolve them only after the task binds its inputs;
+   * each reads the object key that the binding froze.
    */
   async verify(input: AdmittedMediaTaskInput): Promise<ReadonlyMap<string, VerifiedInput>> {
     const { client: { accountId }, request, signal } = input
@@ -197,9 +198,9 @@ export class GatewayMediaInputs {
     for (const row of await usableInputs(this.services.db, input)) {
       readers.set(row.id, {
         mime: row.mime,
-        signedUrl: ttlSeconds => this.services.storage.signDownload(row.object_key, ttlSeconds),
+        signedUrl: async ttlSeconds => this.services.storage.signDownload(await this.boundKey(row.id), ttlSeconds),
         dataUrl: async () => {
-          const bytes = await this.services.storage.read(row.object_key, Number(row.bytes) + 1)
+          const bytes = await this.services.storage.read(await this.boundKey(row.id), Number(row.bytes) + 1)
           if (!bytes || bytes.length !== Number(row.bytes) || createHash('sha256').update(bytes).digest('hex') !== row.sha256) {
             throw new Error('Verified media is unavailable')
           }
@@ -238,6 +239,14 @@ export class GatewayMediaInputs {
     await tx.execute(sql`
       UPDATE gateway.gateway_temp_objects SET task_id = ${taskId}, expires_at = 'infinity', updated_at = clock_timestamp()
       WHERE id IN ${rows.map(row => row.id)}`)
+  }
+
+  /** Another request can renew an input between verify() and bind(), so the key verify() saw can be retired. */
+  private async boundKey(id: string): Promise<string> {
+    const [row] = await this.services.db.execute<{ object_key: string }>(sql`
+      SELECT object_key FROM gateway.gateway_temp_objects WHERE id = ${id} AND task_id IS NOT NULL`)
+    if (!row) throw new Error('Verified media is unavailable')
+    return row.object_key
   }
 
   /** Nothing is accepted or frozen yet, so a storage failure is safe to retry with the original key. */

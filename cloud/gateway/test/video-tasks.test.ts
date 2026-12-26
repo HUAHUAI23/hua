@@ -26,6 +26,7 @@ import { gatewaySchemas } from '../src/contracts/http.ts'
 import { claimDue } from '../src/db/leases.ts'
 import { prepareSeedream } from '../src/media/image-caller.ts'
 import { GatewayMediaInputs } from '../src/media/inputs.ts'
+import { GatewayCleanup } from '../src/cleanup.ts'
 import { GatewayMediaTasks } from '../src/media/tasks.ts'
 import { prepareSeedance, type VideoSubmission } from '../src/media/video-caller.ts'
 import { GatewayVideoTasks } from '../src/media/videos.ts'
@@ -364,6 +365,39 @@ live('routes multi-kind inputs to capable channels, saves provider_task_id and r
     expect((await post({ ...body, inputs: [clip.id, image.id] })).status).toBe(409)
     expect(attempts).toHaveLength(1)
     expect(await holds()).toHaveLength(1)
+  }))
+
+live('keeps the sent URL readable when another submission renews the input during verification', () =>
+  withVideos(async ({ add, db, post, sent, store, upload }) => {
+    await add()
+    const clip = await upload('ref-video', 'mp4')
+    const written = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const write = store.storage.write.bind(store.storage)
+    store.storage.write = async (...args) => {
+      store.storage.write = write
+      await write(...args)
+      written.resolve()
+      await resume.promise
+    }
+    const first = post({ inputs: [clip.id] })
+    await written.promise
+    await db.execute(sql`UPDATE gateway.gateway_temp_objects SET expires_at = clock_timestamp()`)
+    await upload('ref-video', 'mp4')
+    // Verifies the new round, then fails before any task exists.
+    expect((await post({ inputs: [clip.id], params: { ...params, durationSeconds: 99 } }, 1)).status).toBe(400)
+    resume.resolve()
+    await snapshot(await first)
+
+    const { content } = z.object({ content: z.array(z.unknown()) }).parse(sent[0]?.body)
+    const { video_url: { url } } = z.object({ video_url: z.object({ url: z.string() }) }).parse(content[1])
+    const cleanup = new GatewayCleanup({
+      db, storage: store.storage, alert: async () => {}, clock: () => new Date(Date.now() + 6 * 60_000),
+      limits: { intervalMs: 60_000, retryMs: 60_000, graceMs: 5 * 60_000, alertAfterMs: 60_000, batchSize: 10 },
+    })
+    // The retired round goes; the object the running task was given stays.
+    expect(await cleanup.removeObjects()).toBe(1)
+    expect((await store.get(url)).status).toBe(200)
   }))
 
 live('keeps signed video URLs out of errors and task records when Ark echoes the request', () =>

@@ -187,7 +187,10 @@ postgres('makes a renewal wait for a running removal, so the slot needs a new ve
     const removing = Promise.withResolvers<void>()
     const release = Promise.withResolvers<void>()
     advanceClock(HOUR)
-    const removal = cleanup({ storage: { remove: async () => { removing.resolve(); await release.promise } } }).removeObjects()
+    // One record per pass: by the advanced clock the renewed record is due again.
+    const removal = cleanup({
+      storage: { remove: async () => { removing.resolve(); await release.promise } }, limits: { batchSize: 1 },
+    }).removeObjects()
     await removing.promise
     let renewed = false
     const renewal = prepare().then(value => { renewed = true; return value })
