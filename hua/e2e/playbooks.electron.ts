@@ -91,7 +91,8 @@ function workbench(app: App, model: ReturnType<typeof scriptedModel>) {
   const button = (name: RegExp) => app.page.getByTestId('playbook-script-detail').getByRole('button', { name })
   /** 工作区任何时候只有一个主操作。 */
   const primary = (name: RegExp) => app.page.getByTestId('playbook-script-detail').getByTestId('writing-primary').and(app.page.getByRole('button', { name }))
-  const candidate = () => app.page.getByTestId('candidate-excerpt')
+  /** 候选稿在稿件面板阅读。 */
+  const candidate = () => app.page.getByTestId('manuscript-panel')
   const chooseEpisode = async (episode: number) => {
     await app.page.getByTestId('writing-episode').click()
     await app.page.getByRole('menuitem', { name: new RegExp(`^(Ep|第) ${String(episode)}\\b`) }).click()
@@ -277,7 +278,16 @@ test('产品 profile 中新建作品、写作并采用，助手可用工作台�
     expect(model.writes).toHaveLength(1)
     await expect(detail.getByText(/CNY/)).toHaveCount(0)
     await shot('workspace-candidate')
-    await detail.getByTestId('writing-card').getByRole('button', { name: /^(Adopt|采用)$/ }).click()
+    await primary(/^(Confirm and write: |确认并继续：)/).click()
+    await expect(page.getByTestId('writing-episode')).toHaveAttribute('data-value', '2')
+    await expect(candidate()).toContainText('林岚望着远处的船灯')
+    expect(model.writes).toHaveLength(2)
+
+    // 放弃第 2 集的候选稿只释放这次运行，不重新写，第 1 集的采用版本不变。
+    await detail.getByTestId('writing-card').getByRole('button', { name: /^(Discard draft|放弃候选稿)$/ }).click()
+    await expect(page.getByTestId('manuscript-panel')).toHaveCount(0)
+    await expect(primary(/^(Start writing: |开始写作：)剧本$/)).toBeEnabled()
+    await chooseEpisode(1)
     await expect(page.getByTestId('manuscript-panel').getByText(/^(Adopted|已采用) v1$/)).toBeVisible()
     await expect(primary(/^(Next step: |进入下一步：)/)).toBeEnabled()
     await shot('workspace-adopted')
@@ -288,7 +298,7 @@ test('产品 profile 中新建作品、写作并采用，助手可用工作台�
         return {
           scripts: db.prepare('SELECT id, title, revision FROM scripts').all() as { id: string; title: string; revision: number }[],
           checkpoints: db.prepare('SELECT id, script_id, episode_no, seq, author FROM script_checkpoints').all(),
-          runs: db.prepare('SELECT id, state FROM script_runs').all(),
+          runs: db.prepare('SELECT id, state FROM script_runs').all() as { id: string; state: string }[],
         }
       } finally {
         db.close()
@@ -297,14 +307,15 @@ test('产品 profile 中新建作品、写作并采用，助手可用工作台�
     const before = stored()
     expect(before.scripts).toEqual([{ id: expect.any(String), title, revision: 2 }])
     expect(before.checkpoints).toEqual([expect.objectContaining({ episode_no: 1, seq: 1 })])
-    expect(before.runs).toEqual([expect.objectContaining({ state: 'adopted' })])
+    expect(before.runs.map(({ state }) => state).sort()).toEqual(['adopted', 'rejected'])
+    expect(model.writes).toHaveLength(2)
     const [script] = before.scripts
     target = { scriptId: script!.id, revision: script!.revision }
 
     page = await app.restart()
     await app.resizeWindow(1440, 900)
     expect(stored()).toEqual(before)
-    expect(model.writes).toHaveLength(1)
+    expect(model.writes).toHaveLength(2)
     await openWorkbench()
     await expect(page.getByTestId('writing-episode')).toHaveAttribute('data-value', '1')
     await expect(page.getByTestId('manuscript-panel').getByText(/^(Adopted|已采用) v1$/)).toBeVisible()
@@ -316,7 +327,7 @@ test('产品 profile 中新建作品、写作并采用，助手可用工作台�
       status: 'script', scriptId: target.scriptId, revision: 2, checkpointId: (before.checkpoints[0] as { id: string }).id,
     })
     await send(prompts.run)
-    await expect.poll(() => model.writes.length).toBe(2)
+    await expect.poll(() => model.writes.length).toBe(3)
     await expect.poll(() => stored().runs).toContainEqual(expect.objectContaining({ state: 'awaiting_checkpoint' }))
     await expect(page.getByTestId('writing-episode')).toHaveAttribute('data-value', '2')
     await expect(candidate()).toContainText('林岚望着远处的船灯')

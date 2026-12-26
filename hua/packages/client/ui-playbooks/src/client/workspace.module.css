@@ -333,11 +333,6 @@
   overflow-wrap: anywhere;
 }
 
-/* 稿件已在右侧打开，这里只留开头。 */
-.excerpt[data-compact] {
-  max-height: 4.8em;
-}
-
 .request {
   display: grid;
   gap: 8px;

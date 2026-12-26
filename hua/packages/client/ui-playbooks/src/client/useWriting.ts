@@ -41,8 +41,8 @@ export interface Writing {
   readonly check: () => void
   /** 放弃候选稿，保留已采用的稿件，不重新写。 */
   readonly reject: () => void
-  /** 采用候选稿。提供 following 时接着写下一步，缺前置稿时转到该前置稿，由作者发起。 */
-  readonly adopt: (following?: FollowingStep | null) => void
+  /** 采用候选稿并接着写 following，缺前置稿时转到该前置稿，由作者发起。阶段末停下。 */
+  readonly adopt: (following: FollowingStep | null) => void
 }
 
 /** 链的完成状态在应用回执出现后不再是候选稿。 */

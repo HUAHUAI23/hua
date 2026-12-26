@@ -1,4 +1,4 @@
-/** 会话输入框上方的写作卡：说明这一步写什么，显示进度、候选稿和失败原因。移植 mina SessionPanel 的写作状态与 StageRunNotices。 */
+/** 会话输入框上方的写作卡：说明这一步写什么，显示进度和失败原因，收集修改意见。确认只在底部工具条。移植 mina SessionPanel 的写作状态与 StageRunNotices。 */
 import { useId } from 'react'
 import { extractMarkdownPlainText, IconLoadingOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { Button } from '@hua/ui-kit/client'
@@ -31,7 +31,6 @@ export function WritingCard({ view, step, writing, request, disabled, manuscript
   readonly t: TranslateFn
 }) {
   const requestId = useId()
-  const adopt = useHandler(() => { writing.adopt() })
   const openPrice = useHandler(() => { onOpenPrice(writing.failure?.unpriced ?? '') })
   if (!step) return null
   const { failure, stopped, candidate, progress } = writing
@@ -65,7 +64,7 @@ export function WritingCard({ view, step, writing, request, disabled, manuscript
       {step.status === 'waiting' ? <p className={styles.muted}>{t('cardWaiting')}</p> : null}
       {step.status === 'unknown' ? <p className={styles.muted}>{t('cardUnknown')}</p> : null}
 
-      {candidate !== undefined ? <pre className={styles.excerpt} data-compact={manuscriptOpen || undefined} data-testid="candidate-excerpt">{extractMarkdownPlainText(candidate)}</pre> : null}
+      {candidate !== undefined && !manuscriptOpen ? <pre className={styles.excerpt} data-testid="candidate-excerpt">{extractMarkdownPlainText(candidate)}</pre> : null}
       {reviewing && view.changes.length > 0 ? <p className={styles.muted} role="status">{t('cardOutdated')}</p> : null}
       {reviewing && candidate === undefined && !writing.disconnected ? <p className={styles.muted} role="status">{t('writingUnavailable')}</p> : null}
       {writing.disconnected ? (
@@ -103,9 +102,6 @@ export function WritingCard({ view, step, writing, request, disabled, manuscript
                 ? <Button onClick={onOpenManuscript} variant="ghost">{t('openManuscript')}</Button> : null}
               <Button disabled={locked || !view.actions.includes('reject')} onClick={writing.reject} variant="ghost">{t('discardCandidate')}</Button>
               <Button disabled={locked || !view.actions.includes('reject')} onClick={onRewrite}>{t('rewrite')}</Button>
-              <Button disabled={locked || candidate === undefined || !view.actions.includes('adopt')} onClick={adopt}>
-                {t('writingAdopt')}
-              </Button>
             </div>
           ) : null}
         </div>
