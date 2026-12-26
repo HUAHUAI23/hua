@@ -108,7 +108,8 @@ function isFactsBlock(block: ScriptedMessageBlock): boolean {
   return block.text.startsWith(FACTS_CHANGES_HEADER) || block.text.startsWith('Canvas overview:')
 }
 
-function collectInvocations(blocks: readonly ScriptedMessageBlock[]): ToolInvocation[] {
+/** 按调用 ID 配对会话中的工具请求与结果，供脚本应答和重启回放检查。 */
+export function collectInvocations(blocks: readonly ScriptedMessageBlock[]): ToolInvocation[] {
   const invocations: Array<{
     index: number
     name: string
