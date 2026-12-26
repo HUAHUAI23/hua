@@ -457,10 +457,10 @@ def cycle(only=None):
         set_label(issues[job["number"]], "in-review" if review else "in-progress")
         start(job, job["reviewer"] if review else roster[slot])
 
-    # 先修复，再审查，最后续做新功能：名额少时先让写好的 PR 合并。
+    # 先修复，再按 Issue 优先级审查和续做，最后才接新任务：续做的分支已有成果，不能一直让位给审查。
     queued = (j for j in tasks if j["number"] in issues and j["state"] == "queued" and j.get("after", 0) <= now)
     order = {number: rank for rank, number in enumerate(i["number"] for i in sorted(issues.values(), key=priority))}
-    for job in sorted(queued, key=lambda j: ({"fix": 0, "review": 1}.get(j["kind"], 2), order[j["number"]])):
+    for job in sorted(queued, key=lambda j: (j["kind"] != "fix", order[j["number"]])):
         review = job["kind"] == "review"
         slot = job["slot"]
         if review:
@@ -485,7 +485,7 @@ def cycle(only=None):
             if not candidates:
                 continue
             if not job.get("sid") or slot not in candidates:
-                awaited = {j["slot"] for j in tasks if j["state"] == "queued" and j["kind"] == "fix"}
+                awaited = {j["slot"] for j in tasks if j["state"] == "queued" and j["kind"] != "review"}
                 others = [s for s in candidates if s != job["author"]]
                 slot = next((s for s in others if s not in awaited), (others or candidates)[0])
         else:

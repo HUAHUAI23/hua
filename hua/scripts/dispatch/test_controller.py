@@ -250,6 +250,19 @@ class Dispatch(unittest.TestCase):
         self.assertEqual([(c.args[0]["number"], c.args[0]["pool"], c.args[0]["slot"]) for c in self.start.call_args_list],
                          [(101, "codex", "E1")])
 
+    def test_critical_resumed_work_goes_before_ordinary_review(self):
+        (self.root / "pools.conf").write_text("codex 0\naiproxy 1\n")
+        self.queue_reviews(1)
+        resumed = new_task(dict(number=42, labels=set(), body=""), "E1", "aiproxy", "E2-test")
+        resumed.update(kind="work", state="queued", slot="E1")
+        self.jobs.return_value.append(resumed)
+        issues = [dict(number=1, labels=[dict(name="in-review")], body=""),
+                  dict(number=42, labels=[dict(name="in-progress"), dict(name="critical-path")], body="")]
+        self.issues.side_effect = lambda *args: [issue.copy() for issue in issues]
+        with patch("controller.reconcile"):
+            cycle()
+        self.assertEqual([(c.args[0]["number"], c.args[0]["slot"]) for c in self.start.call_args_list], [(42, "E1")])
+
     def test_crowded_prs_hold_new_tasks_except_m0(self):
         for number in range(101, 108):
             job = new_task(dict(number=number, labels=set(), body=""), "E1", "codex", "E2-test")
