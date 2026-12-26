@@ -1,0 +1,167 @@
+/** Rows of the saved connections, with disabled ones folded below, following mina's connection list. */
+
+import { useCallback, useState } from 'react'
+import type { ConnectionSettingsView, ConnectionVendorView } from '@hua/connections/types'
+import {
+  IconChevronRightOutlineRegular, IconEllipsisOutlineRegular, Menu,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button } from '@hua/ui-kit/client'
+import { filterConnections, purposeLocaleKey } from './connection-form-domain.ts'
+import type { ConnectionTestState } from './connection-health-domain.ts'
+import { connectionRowStatus, healthNoticeKey, keyTail, providerLine } from './connection-list-domain.ts'
+import type { ModelsSettingsLocaleKey } from './locales.ts'
+import styles from './settings-models.module.css'
+
+type Translate = (key: ModelsSettingsLocaleKey) => string
+
+/** Actions a row can request; the owner runs them. */
+export interface ConnectionRowHandlers {
+  readonly onTest: (id: string) => void
+  readonly onManage: (connection: ConnectionSettingsView) => void
+  readonly onToggle: (connection: ConnectionSettingsView) => void
+  readonly onDelete: (connection: ConnectionSettingsView) => void
+}
+
+/** Props for {@link ConnectionList}. */
+export interface ConnectionListProps extends ConnectionRowHandlers {
+  readonly connections: readonly ConnectionSettingsView[]
+  readonly vendors: readonly ConnectionVendorView[]
+  readonly tests: Readonly<Record<string, ConnectionTestState>>
+  readonly shares: ReadonlyMap<string, number>
+  /** Connection whose enable state is being saved. */
+  readonly busyId: string | null
+  readonly t: Translate
+}
+
+/** List saved connections: enabled ones first, disabled ones in a collapsed group. */
+export function ConnectionList({ connections, vendors, tests, shares, busyId, t, ...handlers }: ConnectionListProps) {
+  const [showDisabled, setShowDisabled] = useState(false)
+  const sorted = filterConnections(connections, 'all')
+  const enabled = sorted.filter(item => item.enabled)
+  const disabled = sorted.filter(item => !item.enabled)
+  const toggleDisabled = useCallback((): void => { setShowDisabled(current => !current) }, [])
+  const row = (connection: ConnectionSettingsView) => (
+    <ConnectionRow
+      busy={busyId === connection.id}
+      connection={connection}
+      key={connection.id}
+      share={shares.get(connection.id)}
+      t={t}
+      test={tests[connection.id]}
+      vendors={vendors}
+      {...handlers}
+    />
+  )
+
+  return (
+    <>
+      {enabled.length > 0 ? <ul className={styles.rows}>{enabled.map(row)}</ul> : null}
+      {disabled.length > 0 ? (
+        <div>
+          <button aria-expanded={showDisabled} className={styles.disclosure} onClick={toggleDisabled} type="button">
+            <IconChevronRightOutlineRegular aria-hidden="true" className={styles.disclosureChevron} size={14} />
+            {t('connectionsDisabled')} · {disabled.length}
+          </button>
+          {showDisabled ? <ul className={styles.rows}>{disabled.map(row)}</ul> : null}
+        </div>
+      ) : null}
+    </>
+  )
+}
+
+interface RowProps extends ConnectionRowHandlers {
+  readonly connection: ConnectionSettingsView
+  readonly vendors: readonly ConnectionVendorView[]
+  readonly test: ConnectionTestState | undefined
+  readonly share: number | undefined
+  readonly busy: boolean
+  readonly t: Translate
+}
+
+function ConnectionRow({ connection, vendors, test, share, busy, t, onTest, onManage, onToggle, onDelete }: RowProps) {
+  const testing = test?.status === 'testing'
+  const status = connectionRowStatus(connection, test)
+  const notice = healthNoticeKey(connection)
+  const provider = providerLine(connection, vendors, { official: t('channelOfficial'), relay: t('channelRelayShort') })
+  const key = connection.maskedSecret === undefined ? undefined : keyTail(connection.maskedSecret)
+  const meta = [provider, t(purposeLocaleKey(connection.kind)), key].filter(Boolean).join(' · ')
+  const runTest = useCallback((): void => { onTest(connection.id) }, [connection.id, onTest])
+  const manage = useCallback((): void => { onManage(connection) }, [connection, onManage])
+  const enable = useCallback((): void => { onToggle(connection) }, [connection, onToggle])
+
+  return (
+    <li className={styles.row} data-enabled={connection.enabled ? 'true' : 'false'} data-health={connection.health}>
+      <div className={styles.rowIdentity}>
+        <div className={styles.rowTitle}>
+          <h3 className={styles.rowName}>{connection.upstream}</h3>
+          {share === undefined ? null : (
+            <span className={styles.shareBadge}>{share ? t('connectionShare').replace('{percent}', () => String(share)) : t('connectionStandby')}</span>
+          )}
+        </div>
+        <p className={styles.rowMeta}>{meta}</p>
+        {notice ? <p className={styles.rowWarning}>{t(notice)}</p> : null}
+      </div>
+      <div className={styles.rowActions}>
+        <span aria-live="polite" className={styles.rowStatus} data-tone={status.tone} role="status">{t(status.labelKey)}</span>
+        {connection.enabled ? (
+          <>
+            <Button busy={testing} disabled={busy} onClick={runTest}>{t('actionTest')}</Button>
+            <Button disabled={busy} onClick={manage} variant="ghost">{t('actionManage')}</Button>
+          </>
+        ) : (
+          <Button busy={busy} onClick={enable}>{t('actionEnable')}</Button>
+        )}
+        <RowMenu busy={busy} connection={connection} onDelete={onDelete} onToggle={onToggle} t={t} />
+      </div>
+      {status.detailKey ? (
+        <p className={styles.rowDetail} data-tone={status.tone} role={status.tone === 'error' ? 'alert' : undefined}>{t(status.detailKey)}</p>
+      ) : null}
+    </li>
+  )
+}
+
+function RowMenu({ connection, busy, t, onToggle, onDelete }: {
+  readonly connection: ConnectionSettingsView
+  readonly busy: boolean
+  readonly t: Translate
+  readonly onToggle: ConnectionRowHandlers['onToggle']
+  readonly onDelete: ConnectionRowHandlers['onDelete']
+}) {
+  const [open, setOpen] = useState(false)
+  const toggle = useCallback((): void => { setOpen(current => !current) }, [])
+  const close = useCallback((): void => { setOpen(false) }, [])
+  const select = useCallback((id: string): void => {
+    setOpen(false)
+    if (id === 'delete') onDelete(connection)
+    else onToggle(connection)
+  }, [connection, onDelete, onToggle])
+
+  return (
+    <Menu
+      align="end"
+      anchor={(
+        <Button
+          aria-expanded={open}
+          aria-haspopup="menu"
+          aria-label={t('actionMore').replace('{name}', () => connection.upstream)}
+          className={styles.moreButton}
+          disabled={busy}
+          onClick={toggle}
+          variant="ghost"
+        >
+          <IconEllipsisOutlineRegular aria-hidden="true" size={16} />
+        </Button>
+      )}
+      autoFocus
+      items={[
+        // A disabled row already offers enabling as its button.
+        ...(connection.enabled ? [{ id: 'disable', label: t('actionDisable') }, { type: 'separator' as const, id: 'separator' }] : []),
+        { id: 'delete', label: t('actionDelete'), danger: true },
+      ]}
+      onClose={close}
+      onSelect={select}
+      open={open}
+      portal
+    />
+  )
+}

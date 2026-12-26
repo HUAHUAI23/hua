@@ -22,8 +22,8 @@ test('没有连接时新增火山方舟图片连接，只填密钥，画布即�
     await settings.getByRole('button', { name: /^(General|通用)$/ }).click()
     await settings.getByRole('button', { name: /^English$/ }).click()
     await page.getByRole('menuitem', { name: '中文' }).click()
-    await settings.getByRole('button', { name: '模型与连接' }).click()
-    await expect(settings.getByText('尚未配置 BYOK 连接')).toBeVisible()
+    await settings.getByRole('button', { name: 'AI 服务' }).click()
+    await expect(settings.getByText('还没有连接。添加自己的密钥后即可开始生成。')).toBeVisible()
 
     // 全程只用键盘：方向键选择，回车继续。
     await settings.getByRole('button', { name: '新增连接' }).first().click()
@@ -54,13 +54,14 @@ test('没有连接时新增火山方舟图片连接，只填密钥，画布即�
     await expect(dialog).toHaveCount(0)
 
     const card = settings.getByRole('listitem').filter({ has: page.getByRole('heading', { name: /^Volcengine · 火山方舟 · 官方 · 图片$/ }) })
-    await expect(card).toContainText('••••1234')
-    await expect(card).toContainText('全部模型')
+    await expect(card).toContainText('Volcengine · 火山方舟 · 官方 · 图片生成 · ••••1234')
+    await expect(card).toContainText('占 100%')
+    await expect(card).toContainText('未检查密钥')
     await expect(page.locator('body')).not.toContainText(apiKey)
     expect(await readFile(join(home, 'hua.db'))).not.toContain(apiKey)
 
     // 只改名称不需要密钥。
-    await card.getByRole('button', { name: '编辑' }).click()
+    await card.getByRole('button', { name: '管理连接' }).click()
     const editing = page.getByRole('dialog', { name: '编辑连接' })
     await editing.getByLabel('连接名称').fill('我的方舟')
     await editing.getByRole('button', { name: '保存连接' }).click()

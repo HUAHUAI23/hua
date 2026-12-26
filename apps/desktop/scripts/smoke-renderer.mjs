@@ -288,7 +288,7 @@ export async function captureBrandPages(app, page, directory) {
   }
   await page.getByRole('button', { name: new RegExp(SETTINGS_LABEL, 'u') }).first().click({ timeout })
   const settings = page.getByRole('dialog', { name: new RegExp(SETTINGS_LABEL, 'u') })
-  await settings.getByRole('button', { name: /^(Models & connections|模型与连接)$/u }).waitFor({ state: 'visible', timeout })
+  await settings.getByRole('button', { name: /^(AI services|AI 服务)$/u }).waitFor({ state: 'visible', timeout })
   await capture('settings')
   await page.keyboard.press('Escape')
   await settings.waitFor({ state: 'hidden', timeout })

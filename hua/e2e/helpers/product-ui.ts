@@ -9,14 +9,14 @@ import type { Locator, Page } from 'playwright/test'
 const APPEAR_TIMEOUT_MS = 60_000
 
 /**
- * Open Settings > Models & connections, as a user does from the sidebar.
+ * Open Settings > AI services, as a user does from the sidebar.
  * @param page - Main window with the Settings button visible.
  * @returns The settings dialog.
  */
 export async function openModelsSettings(page: Page): Promise<Locator> {
   await page.getByRole('button', { name: /^(Settings|设置)$/ }).first().click()
   const settings = page.getByRole('dialog', { name: /^(Settings|设置)$/ })
-  await settings.getByRole('button', { name: /^(Models & connections|模型与连接)$/ }).click()
+  await settings.getByRole('button', { name: /^(AI services|AI 服务)$/ }).click()
   await settings.locator('#hua-settings-models-title').waitFor({ timeout: APPEAR_TIMEOUT_MS })
   return settings
 }
@@ -32,7 +32,7 @@ export interface NewImageConnection {
 /**
  * Add an image connection through the official channel: use, vendor, then the API key. The connection is saved and
  * tested when this returns, and the dialog still shows the result.
- * @param page - Main window showing Models & connections.
+ * @param page - Main window showing AI services.
  * @param connection - Vendor, key and optional name.
  * @returns The dialog showing `connection-test-result`.
  */
@@ -67,8 +67,8 @@ export async function closeConnectionResult(dialog: Locator): Promise<void> {
 }
 
 /**
- * The card of one saved connection in Models & connections.
- * @param page - Main window showing Models & connections.
+ * The card of one saved connection in AI services.
+ * @param page - Main window showing AI services.
  * @param name - Exact connection name, or a pattern for a generated one.
  * @returns The list item.
  */

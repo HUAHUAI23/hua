@@ -23,7 +23,7 @@ const MESSAGES: Readonly<Record<ChainErrorCode, string>> = {
   HUA_CHAIN_SESSION_LOG_FAILED: '会话日志写入失败，已停止本次模型调用。',
 }
 
-const PRICE_MISSING_MESSAGE = '缺少模型价格，无法估价。请用户在“设置 → 模型与连接”填写该模型的价格后重新估价，禁止按零元放行。'
+const PRICE_MISSING_MESSAGE = '缺少模型价格，无法估价。请用户在“设置 → AI 服务”填写该模型的价格后重新估价，禁止按零元放行。'
 
 /**
  * 可穿透 agent-kit 审批门控的参数或前置校验错误，保持精确 HUA_CHAIN_* 错误码且不触发审批。

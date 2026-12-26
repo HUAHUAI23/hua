@@ -151,7 +151,7 @@ export function apply(ctx: Context): void {
             const detail = error.code === 'HUA_REF_APPROVAL_REQUIRED'
               // “缺少模型价格”开头与“（模型：…）”结尾供对话卡片提供价格设置入口。
               ? cause?.priceMissing
-                ? `缺少模型价格，该视觉模型不能外发。请用户在“设置 → 模型与连接”填写价格后重新估价（模型：${model}）。`
+                ? `缺少模型价格，该视觉模型不能外发。请用户在“设置 → AI 服务”填写价格后重新估价（模型：${model}）。`
                 : `该视觉模型缺少计价配置，不能外发（模型：${model}）。`
               : `该视觉模型不可用、不支持图片输入或缺少有效上下文与输出上限（模型：${model}）。`
             throw new ReferenceToolInputError(error.code, detail, model, error)

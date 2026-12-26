@@ -3,9 +3,6 @@ import type { ConnectionSettingsView } from '@hua/connections/types'
 import {
   applyHealthUpdate,
   countEnabledByokConnections,
-  formatHealthScore,
-  formatLatencyMs,
-  healthLocaleKey,
   toConnectionTestState,
 } from '../src/client/connection-health-domain.ts'
 import { zh } from '../src/client/locales.ts'
@@ -57,23 +54,6 @@ const connections: readonly ConnectionSettingsView[] = [
 ]
 
 describe('connection-health-domain', () => {
-  it('maps health states to locale keys and formats scores and latencies', () => {
-    expect(healthLocaleKey('healthy')).toBe('healthHealthy')
-    expect(healthLocaleKey('degraded')).toBe('healthDegraded')
-    expect(healthLocaleKey('open')).toBe('healthOpen')
-    expect(healthLocaleKey('half_open')).toBe('healthHalfOpen')
-
-    expect(formatHealthScore(1)).toBe('100%')
-    expect(formatHealthScore(0.846)).toBe('85%')
-    expect(formatHealthScore(-0.5)).toBe('0%')
-    expect(formatHealthScore(2)).toBe('100%')
-    expect(formatHealthScore(Number.NaN)).toBe('0%')
-
-    expect(formatLatencyMs(127.6)).toBe('128 ms')
-    expect(formatLatencyMs(-4)).toBe('0 ms')
-    expect(formatLatencyMs(Number.NaN)).toBe('0 ms')
-  })
-
   it('counts only enabled BYOK connections per capability', () => {
     expect(countEnabledByokConnections(connections, 'llm')).toBe(1)
     expect(countEnabledByokConnections(connections, 'image')).toBe(0)
@@ -113,12 +93,5 @@ describe('connection-health-domain', () => {
     ])
     expect(new Set(states.map(state => 'messageKey' in state && zh[state.messageKey])).size).toBe(states.length)
     expect(JSON.stringify(states)).not.toContain('host text')
-  })
-
-  it('shows the elapsed time only when the address answered', () => {
-    expect(toConnectionTestState({ ok: true, outcome: 'ok', latencyMs: 84, status: 200, message: '' }))
-      .toEqual({ status: 'success', messageKey: 'testOk', latencyMs: 84 })
-    expect(toConnectionTestState({ ok: false, outcome: 'skipped', latencyMs: 0, message: '' }))
-      .toEqual({ status: 'info', messageKey: 'testSkipped' })
   })
 })
