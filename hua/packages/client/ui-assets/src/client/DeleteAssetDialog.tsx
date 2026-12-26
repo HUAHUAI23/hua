@@ -10,6 +10,7 @@ type Translate = PropsLocale<'huaAssets'>['t']
 export interface DeleteAssetDialogProps {
   /** Asset scheduled for soft deletion. */
   readonly asset: AssetView
+  readonly label?: string
   /** Whether the delete mutation is currently in flight. */
   readonly deleting: boolean
   /** Error returned by the delete attempt, if any. */
@@ -27,12 +28,12 @@ export interface DeleteAssetDialogProps {
  * @param props - Target asset, status, and callbacks.
  * @returns The confirmation dialog.
  */
-export function DeleteAssetDialog({ asset, deleting, error, t, onConfirm, onClose }: DeleteAssetDialogProps) {
+export function DeleteAssetDialog({ asset, label, deleting, error, t, onConfirm, onClose }: DeleteAssetDialogProps) {
   return (
     <ConfirmDeleteDialog
       busy={deleting}
       confirmLabel={t('deleteConfirm')}
-      description={t('deleteConfirmDescription', { name: asset.name, refKey: asset.refKey })}
+      description={t('deleteConfirmDescription', { name: asset.name, refKey: label ?? asset.name })}
       error={error ? t(mapAssetErrorKey(error)) : undefined}
       onClose={onClose}
       onConfirm={onConfirm}
