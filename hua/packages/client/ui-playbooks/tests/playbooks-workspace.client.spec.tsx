@@ -953,21 +953,11 @@ describe('ui-playbooks Cordis client plugin registration', () => {
 
 describe('method editor', () => {
   async function openEditor(builtin = false) {
-    // jsdom has no native modal lifecycle.
-    const proto = HTMLDialogElement.prototype
     const scroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
     HTMLElement.prototype.scrollIntoView = vi.fn()
-    const original = Object.getOwnPropertyDescriptors(proto)
-    Object.assign(proto, {
-      showModal(this: HTMLDialogElement) { this.open = true },
-      close(this: HTMLDialogElement) { this.open = false },
-    })
     onTestFinished(() => {
       if (scroll) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', scroll)
       else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
-      Reflect.deleteProperty(proto, 'showModal')
-      Reflect.deleteProperty(proto, 'close')
-      Object.defineProperties(proto, original)
     })
     const t = createTranslator()
     const scope = { kind: 'canvas', id: newCanvasId() } as const
@@ -1006,7 +996,8 @@ describe('method editor', () => {
 
   it('publishes a copied built-in script stage with its own prior episodes', async () => {
     const { bench, editor, method } = await openEditor(true)
-    fireEvent.click(editor.getAllByText(en.copyStage).at(-1)!)
+    fireEvent.click(editor.getAllByTitle(en.dragStage).at(-1)!)
+    fireEvent.click(editor.getAllByTitle(en.copyStage).at(-1)!)
     fireEvent.click(editor.getByText(en.publish))
     await waitFor(() => { expect(screen.queryByRole('dialog', { name: en.editorTitle })).toBeNull() })
     const saved = bench.playbooks.listMethods(method.scope).defaultMethod!
@@ -1022,7 +1013,8 @@ describe('method editor', () => {
 
   it.each([0, 5])('publishes the built-in script after disabling continuity and setting it to %i', async count => {
     const { bench, editor, method } = await openEditor(true)
-    const input = editor.getAllByLabelText(en.continuity).at(-1)!
+    fireEvent.click(editor.getAllByTitle(en.dragStage).at(-1)!)
+    const input = editor.getAllByText(en.continuity, { selector: 'label' }).at(-1)!.querySelector('input')!
     fireEvent.change(input, { target: { value: '0' } })
     if (count) fireEvent.change(input, { target: { value: String(count) } })
     fireEvent.click(editor.getByText(en.publish))
@@ -1040,8 +1032,7 @@ describe('method editor', () => {
   it('saves an edited built-in as a new default while keeping the old work and original instructions', async () => {
     const { bench, editor, method, script } = await openEditor(true)
     const original = defaultMethod('en')
-    const first = editor.getAllByLabelText(en.instruction)[0]
-    if (!first) throw new Error('Missing writing instructions')
+    const first = within(editor.getByRole('group', { name: /1.1 ·/ })).getByLabelText(en.instruction)
     fireEvent.change(first, { target: { value: 'My opening' } })
     fireEvent.click(editor.getByText(en.publish))
     const name = original.name + ' (my version)'
@@ -1077,24 +1068,78 @@ describe('method editor', () => {
     expect(bench.publishMethod).not.toHaveBeenCalled()
   })
 
+  function choose(button: HTMLElement, name: string | RegExp) {
+    fireEvent.click(button)
+    fireEvent.click(screen.getByRole('menuitem', { name }))
+  }
+
+  it('reads earlier drafts for a combined step and only stage results in the next stage', async () => {
+    const { editor, bench, method } = await openEditor()
+    fireEvent.click(editor.getByText(en.addStep))
+    const guide = within(screen.getByRole('dialog', { name: en.choosePurpose }))
+    fireEvent.click(guide.getByText(en.combine))
+    fireEvent.click(guide.getByText(en.addMaterial))
+    fireEvent.change(guide.getByRole('searchbox'), { target: { value: 'final' } })
+    const final = guide.getByRole<HTMLInputElement>('checkbox', { name: /Final/ })
+    expect(final.checked).toBe(true)
+    expect(guide.queryByRole('checkbox', { name: /Draft/ })).toBeNull()
+    fireEvent.click(final)
+    expect(final.checked).toBe(false)
+    fireEvent.click(final)
+    fireEvent.click(guide.getByText(en.addStep))
+    fireEvent.click(editor.getByText(en.addStage))
+    const next = within(screen.getByRole('dialog', { name: en.chooseStage }))
+    fireEvent.change(next.getByLabelText(en.stageTitle), { target: { value: 'New' } })
+    fireEvent.click(next.getByText(en.firstStep))
+    fireEvent.click(next.getByText(en.analyze))
+    fireEvent.click(next.getByText(en.addStage))
+    expect(editor.getByRole('button', { name: /New.*1 steps/ }).getAttribute('aria-current')).toBe('page')
+    fireEvent.click(editor.getByText(en.publish))
+    await waitFor(() => { expect(bench.publishMethod).toHaveBeenCalledTimes(1) })
+    const copy = bench.playbooks.listMethods(method.scope).items.find(item => item.id !== method.id)
+    const saved = bench.playbooks.method(copy!.id)
+    const combined = saved.stages[0]!.steps[2]!
+    expect(combined.context).toEqual([{ kind: 'source' }, ...method.stages[0]!.steps.map(step => ({ kind: 'step', stageId, stepId: step.id }))])
+    expect(saved.stages[1]!.steps[0]!.context).toEqual([{ kind: 'source' }, { kind: 'step', stageId, stepId: combined.id }])
+  })
+
+  it('opens module text, switches participation, removes and searches to add it again', async () => {
+    const { editor } = await openEditor(true)
+    const row = within(editor.getByRole('group', { name: /1.1 ·/ }))
+    fireEvent.click(row.getByText(defaultMethod('en').stages[0]!.steps[0]!.title))
+    const list = within(row.getByRole('region', { name: en.stepModules }))
+    const method = defaultMethod('en')
+    const key = method.stages[0]!.steps[0]!.modules![0]
+    const item = method.modules!.find(entry => entry.key === key)!
+    fireEvent.click(list.getByText(item.name))
+    expect(list.getByText(item.name).parentElement?.nextElementSibling?.textContent).toBe(item.body)
+    fireEvent.click(list.getAllByText(en.optionalModule)[0]!)
+    fireEvent.click(list.getByTitle(en.removeModule + ' · ' + item.name))
+    expect(list.queryByText(item.name)).toBeNull()
+    fireEvent.click(list.getByText(en.moduleChoice))
+    fireEvent.change(list.getByRole('searchbox'), { target: { value: item.name } })
+    fireEvent.click(list.getByText(item.name))
+    expect(list.getByTitle(item.name)).toBeTruthy()
+  })
+
   it('keeps a deleted input visible and focuses its consumer before any RPC', async () => {
     const { bench, editor } = await openEditor()
-    fireEvent.click(within(editor.getByRole('group', { name: /1.1 · Draft/ })).getByText(en.removeStep))
+    fireEvent.click(within(editor.getByRole('group', { name: /1.1 · Draft/ })).getByTitle(en.removeStep))
     fireEvent.click(editor.getByText(en.publish))
-    expect(document.activeElement).toBe(editor.getByLabelText(en.inputMaterial))
-    expect(editor.getByText(en.brokenRef)).toBeTruthy()
+    expect(document.activeElement).toBe(editor.getByTitle(en.removeMaterial + ' · ' + en.brokenRef))
+    expect(editor.getByTitle(en.removeMaterial + ' · ' + en.brokenRef)).toBeTruthy()
     expect(bench.publishMethod).not.toHaveBeenCalled()
   })
 
   it('blocks a forward reference, then publishes reordered copies without changing existing scripts', async () => {
     const { bench, method, script, editor } = await openEditor()
-    fireEvent.click(within(editor.getByRole('group', { name: /1.1 ·/ })).getByText(en.moveDown))
+    fireEvent.click(within(editor.getByRole('group', { name: /1.1 ·/ })).getByTitle(en.moveDown))
     fireEvent.click(editor.getByText(en.publish))
-    expect(editor.getByText(en.brokenRef)).toBeTruthy()
+    expect(editor.getByTitle(en.removeMaterial + ' · ' + en.brokenRef)).toBeTruthy()
     expect(bench.publishMethod).not.toHaveBeenCalled()
-    fireEvent.click(within(editor.getByRole('group', { name: /1.1 ·/ })).getByText(en.moveDown))
-    fireEvent.click(editor.getByText(en.copyStage))
-    const [moveStage] = editor.getAllByText(en.moveDown)
+    fireEvent.click(within(editor.getByRole('group', { name: /1.1 ·/ })).getByTitle(en.moveDown))
+    fireEvent.click(editor.getByTitle(en.copyStage))
+    const [moveStage] = editor.getAllByTitle(en.moveDown)
     if (!moveStage) throw new Error('Missing stage control')
     fireEvent.click(moveStage)
     fireEvent.change(editor.getByLabelText(en.methodName), { target: { value: 'Revised' } })
@@ -1116,16 +1161,17 @@ describe('method editor', () => {
 
   it('requires a replacement delivery and publishes the first episode step with its continuity window', async () => {
     const { bench, editor, method } = await openEditor()
-    fireEvent.click(within(editor.getByRole('group', { name: /1.2 · Final/ })).getByText(en.removeStep))
+    fireEvent.click(within(editor.getByRole('group', { name: /1.2 · Final/ })).getByTitle(en.removeStep))
     fireEvent.click(editor.getByText(en.publish))
     expect(document.activeElement).toBe(editor.getByLabelText(en.methodDelivery))
     expect(bench.publishMethod).not.toHaveBeenCalled()
-    fireEvent.change(editor.getByLabelText(en.methodDelivery), { target: { value: stepId } })
-    fireEvent.change(editor.getByLabelText(en.stepScope), { target: { value: 'episode' } })
+    choose(editor.getByLabelText(en.methodDelivery), /Writing \/ Draft/)
+    choose(editor.getByLabelText(en.stepScope), en.episode)
     fireEvent.change(editor.getByLabelText(en.batch), { target: { value: '3' } })
     fireEvent.change(editor.getByLabelText(en.continuity), { target: { value: '5' } })
-    const previous = editor.getByRole<HTMLOptionElement>('option', { name: en.priorEpisodes + ' (5)' })
-    fireEvent.change(editor.getByLabelText(en.inputMaterial), { target: { value: previous.value } })
+    fireEvent.click(editor.getByTitle(en.removeMaterial + ' · ' + en.sourceText))
+    fireEvent.click(editor.getByText(en.addMaterial))
+    fireEvent.click(editor.getByLabelText(en.priorEpisodes + ' (5)'))
     fireEvent.click(editor.getByText(en.publish))
     await waitFor(() => { expect(screen.queryByRole('dialog', { name: en.editorTitle })).toBeNull() })
     expect(bench.publishMethod).toHaveBeenCalledWith(method.scope, expect.objectContaining({
@@ -1144,12 +1190,14 @@ describe('method editor', () => {
     fireEvent.click(guide.getByText(en.continueWriting))
     const add = guide.getByRole<HTMLButtonElement>('button', { name: en.addStep })
     expect(add.disabled).toBe(true)
-    fireEvent.change(guide.getByLabelText(en.manuscript, { exact: false }), { target: { value: stepId } })
-    fireEvent.change(guide.getByLabelText(en.continuationMode, { exact: false }), { target: { value: 'complete' } })
+    fireEvent.click(guide.getByTitle(en.removeMaterial + ' · 1.2 · Writing / Final'))
+    choose(guide.getByLabelText(en.manuscript), /Writing \/ Draft/)
+    expect(guide.queryByTitle(en.removeMaterial + ' · 1.1 · Writing / Draft')).toBeNull()
+    choose(guide.getByLabelText(en.continuationMode), en.withOriginal)
     fireEvent.click(add)
     const row = within(editor.getByRole('group', { name: /1.3 · 续写/ }))
     fireEvent.change(row.getByLabelText(en.resultTitle), { target: { value: 'Closing' } })
-    fireEvent.change(row.getByLabelText(en.confirmation, { exact: false }), { target: { value: 'auto_if_ready' } })
+    choose(row.getByLabelText(en.confirmation), en.autoConfirm)
     fireEvent.click(editor.getByText(en.publish))
     await waitFor(() => { expect(bench.publishMethod).toHaveBeenCalledTimes(1) })
     const copy = bench.playbooks.listMethods(method.scope).items.find(item => item.id !== method.id)
@@ -1164,15 +1212,15 @@ describe('method editor', () => {
 
   it('drags a step and a stage independently and keeps the reference with its consumer', async () => {
     const { editor } = await openEditor()
-    fireEvent.click(editor.getByText(en.copyStage))
+    fireEvent.click(editor.getByTitle(en.copyStage))
     const from = editor.getByRole('group', { name: /1.1 · Draft/ }).querySelector('summary')!
     const transfer = { dataTransfer: { setData: vi.fn() } }
     fireEvent.dragStart(from, transfer)
     fireEvent.drop(editor.getByRole('group', { name: /1.2 · Final/ }), transfer)
     expect(editor.getByRole('group', { name: /1.1 · Final/ }).textContent).toContain(en.brokenRef)
     const nav = within(editor.getByRole('navigation', { name: en.stageList }))
-    fireEvent.dragStart(nav.getByText('1 · Writing'), transfer)
-    fireEvent.drop(nav.getByText('2 · Writing'), transfer)
+    fireEvent.dragStart(nav.getByRole('button', { name: /^1 · Writing/ }), transfer)
+    fireEvent.drop(nav.getByRole('button', { name: /^2 · Writing/ }), transfer)
     expect(editor.getByRole('group', { name: /2.1 · Final/ }).textContent).toContain(en.brokenRef)
   })
 
@@ -1180,15 +1228,15 @@ describe('method editor', () => {
     const { editor } = await openEditor()
     fireEvent.click(editor.getByText(en.addStage))
     const guide = screen.getByRole('dialog', { name: en.chooseStage })
-    fireEvent(guide, new Event('cancel', { cancelable: true }))
+    fireEvent.keyDown(guide, { key: 'Escape' })
     expect(screen.queryByRole('dialog', { name: en.chooseStage })).toBeNull()
     expect(editor.getByDisplayValue('Write')).toBeTruthy()
     expect(screen.getByRole('dialog', { name: en.editorTitle })).toBeTruthy()
   })
 
-  it('handles the native Escape cancel event without publishing', async () => {
+  it('handles Escape without publishing', async () => {
     const { bench } = await openEditor()
-    fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }))
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(bench.publishMethod).not.toHaveBeenCalled()
   })

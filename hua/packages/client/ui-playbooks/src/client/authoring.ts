@@ -1,5 +1,5 @@
 /** 将创建向导的选择写成普通方法字段，供作品、助手和导出共用。 */
-import type { MethodDefinition, StageDefinition, StepDefinition, StepRef } from '@hua/playbooks/types'
+import type { ContextRef, MethodDefinition, StageDefinition, StepDefinition, StepRef } from '@hua/playbooks/types'
 import { en, formatMessage, zh } from './locales.ts'
 import { newStep, withSteps } from './methodDraft.ts'
 
@@ -24,7 +24,30 @@ export function presets(language: Language) {
   } as const
 }
 
+/**
+ * @param stages - 方法中已编排的阶段。
+ * @param stage - 追加步骤的阶段，未指定时创建新阶段。
+ * @param choices - 按执行顺序排列的可读材料。
+ * @returns 原文、前面阶段的末稿和本阶段前面的步骤。
+ */
+export function timeline(stages: readonly StageDefinition[], stage: StageDefinition | undefined, choices: readonly ContextRef[]) {
+  const finals = new Set(stages.map(item => item.steps.at(-1)?.id))
+  return choices.filter(ref => ref.kind === 'source'
+    || (ref.kind === 'step' && (ref.stageId === stage?.id || finals.has(ref.stepId))))
+}
+
+/**
+ * @param context - 当前选中的材料。
+ * @param manuscript - 改写或续写指定的原稿。
+ * @returns 创建向导显示并最终保存的参考，指定原稿始终出现一次。
+ */
+export function withManuscript(context: readonly ContextRef[], manuscript?: StepRef): readonly ContextRef[] {
+  if (!manuscript || context.some(ref => ref.kind === 'step' && ref.stepId === manuscript.stepId)) return context
+  return [...context, { kind: 'step', stageId: manuscript.stageId, stepId: manuscript.stepId }]
+}
+
 interface StepPlan {
+  context: readonly ContextRef[]
   language: Language
   purpose: Purpose
   title: string
@@ -38,18 +61,17 @@ interface StepPlan {
  * @param plan - 用户选定的用途、指导和原稿。
  * @returns 缺少必填内容时不能创建。原稿用稳定引用读取，名称只写入指导。
  */
-export function authoredStep({ language, purpose, title, guidance, manuscript, complete, episodic }: StepPlan): StepDefinition | undefined {
+export function authoredStep({ context, language, purpose, title, guidance, manuscript, complete, episodic }: StepPlan): StepDefinition | undefined {
   if (!title.trim() || !guidance.trim()) return
   const m = language === 'en' ? en : zh
   const step = newStep()
   let task = ''
-  let context = step.context
   if (purpose === 'rewrite' || purpose === 'continueWriting') {
     if (!manuscript) return
-    const { stageId, stepId, title: name } = manuscript
+    const { title: name } = manuscript
     const prompt = purpose === 'rewrite' ? m.rewriteTask : complete ? m.completeTask : m.additionTask
     task = formatMessage(prompt, { name })
-    context = [...context, { kind: 'step', stageId, stepId }]
+    context = withManuscript(context, manuscript)
   }
   return {
     ...step, title: title.trim(), scope: episodic ? 'episode' : 'series', context,

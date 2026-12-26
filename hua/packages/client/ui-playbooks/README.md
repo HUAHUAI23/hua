@@ -24,11 +24,13 @@
 
 打开卡片查看阶段、步骤指导和模块正文。内置方法与助手共用同一份中英文原文，保留跨集参考，选择「编辑」后保存为「我的版本」并设为默认。修改步骤时保留阶段指导、开场白和成果名称，分集配置随步骤顺序和范围更新。直接用内置方法新建作品不会在目录里多出副本。菜单还可以直接复制、重命名、设置或恢复默认、导出和删除。默认方法需要先取消默认才能从菜单删除。删除方法不影响已有作品。选择 JSON 文件后先检查内容并展示名称、说明和步骤，确认后新增方法。卡片、模块列表和预览与画布提示词共用 ui-kit 组件。
 
-从空白方法开始，选择阶段起点、是否分集和第一步用途。改写与续写须选前面步骤的原稿。展开步骤可修改指导、参考、固定或按需使用的模块和确认方式。中间稿沿用步骤标题，末步可另填阶段成果名称。拖动左侧阶段或步骤摘要可调序，也可用上下移按钮。保存前会定位失效的参考。新版方法只从阶段末步选择最终成果。
+从空白方法开始，选择阶段起点、是否分集和第一步用途。点左侧阶段切换编辑内容，拖动阶段或步骤摘要可调序，也可用上下移按钮。展开步骤可修改指导、参考和确认方式。点模块名称查看正文，可行内切换固定或按需使用。中间稿沿用步骤标题，末步可另填阶段成果名称。方法设置中可改语言、说明和最终交付位置。升级到新版格式时，原交付阶段的末步成为交付稿。
+
+新步骤默认读取原文、前面各阶段的末稿和本阶段前面的步骤。全文步骤不读取逐集稿。向导与步骤详情都能搜索和增删参考。跟随阶段可选同集及后续几集，被跟随阶段可回看跟随方的前几集。改写与续写须选原稿，创建时不可移除该参考。重命名原稿步骤不会断开引用，已经写入指导的旧名称需手动更新。保存前会定位失效的参考。
 
 ## 移植说明
 
-- `reference/mina/apps/web/src/features/screenwriting/components/{WorkflowEditor,StageCreationGuide,StepSequenceEditor,StepCreationDialog,StepContextEditor,StepModuleList}.tsx` 的编排、折叠摘要、分步创建和模块选择交互。hua 允许移动末步，由当前末步承担阶段成果。
+- `reference/mina/apps/web/src/features/screenwriting/components/{WorkflowEditor,StageCreationGuide,StepSequenceEditor,StepCreationDialog,StepContextEditor,StepModuleList}.tsx` 的编排、折叠摘要、分步创建、参考标签和模块选择交互。默认参考按 `reference/mina/packages/contracts/src/modules/screenwriting/step-artifacts.ts` 中的 `scriptTimelineSources` 选取，在创建时保存为显式步骤引用。hua 允许移动末步，由当前末步承担阶段成果。
 
 - `reference/mina/apps/web/src/features/screenwriting/domain/{stage-authoring,step-authoring,module-library}.ts` 的阶段起点、用途指导、原稿引用与模块参与方式。指导使用方法的语言，改写与续写的原稿记入步骤参考。
 

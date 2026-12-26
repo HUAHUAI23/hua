@@ -825,25 +825,23 @@
   }
 }
 
-.editor,
-.guide {
-  box-sizing: border-box;
+.editor[role="dialog"],
+.guide[role="dialog"] {
   padding: 0;
-  border: 0;
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-bg-base);
-  font-size: 13px;
+  font-size: 14px;
 }
 
-.editor {
-  width: 100vw;
-  max-width: 100vw;
-  height: 100dvh;
-  max-height: 100dvh;
-  padding-top: var(--dsh-frame-top-clearance, 0px);
+.editor[role="dialog"] {
+  position: absolute;
+  inset: var(--dsh-frame-overlay-top, 0px) 0 0;
+  width: auto;
+  border-radius: 0;
 }
 
 .editor > .modalPanel {
+  grid-template-rows: minmax(0, 1fr) auto;
   width: 100%;
   height: 100%;
   max-height: none;
@@ -851,17 +849,72 @@
   border-radius: 0;
 }
 
-.guide { width: min(560px, 94vw); border-radius: 12px; }
-.guide::backdrop { background: rgb(0 0 0 / 45%); }
-.editor .modalPanel { margin: 0; box-sizing: border-box; }
-.editor .modalFooter { flex-wrap: wrap; }
-.editor fieldset { margin: 0; min-width: 0; border: 0; }
-.editor :is(h2, h3) { font-weight: 500; }
+.guide[role="dialog"] { width: min(560px, 100%); }
+.guide .modalForm { grid-template-columns: minmax(0, 1fr); }
+.guide .episodeToggle { display: flex; align-items: center; }
+:is(.editor, .guide) .modalPanel { margin: 0; box-sizing: border-box; }
+:is(.editor, .guide) .modalFooter { flex-wrap: wrap; align-items: center; }
+:is(.editor, .guide) fieldset { margin: 0; min-width: 0; border: 0; }
+:is(.editor, .guide) :is(h2, h3) { font-weight: 500; }
+:is(.editor, .guide) small { font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .editor h3 { font-size: 14px; margin: 0; }
+.editor .modalSubtitle { margin: 0 auto 0 0; color: var(--dsw-alias-label-secondary); }
+:is(.editor, .guide) label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+}
+
+:is(.editor, .guide) :is(input[type="search"], input[type="number"], input[required], input[maxlength], textarea, input[placeholder]) {
+  box-sizing: border-box;
+  font: inherit;
+  font-size: 14px;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 9px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-module-platform);
+}
+
+:is(.editor, .guide) textarea { resize: vertical; line-height: 1.6; }
+:is(.editor, .guide) :is(.stageNav, .actions, .materials, .choices, .stepHeading) button {
+  cursor: pointer;
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 28px;
+  padding: 4px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+:is(.editor, .guide) button:disabled { opacity: 0.4; cursor: default; }
+:is(.editor, .guide) fieldset button:enabled:hover,
+.editor .stepRow summary:hover,
+.editor .stageNav button[aria-current],
+.guide .choices button[aria-pressed="true"],
+:is(.editor, .guide) .sourceList label:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.editor [data-checked="true"] :is(input:invalid, textarea:invalid, [aria-invalid="true"]) {
+  outline: 1px solid var(--dsw-alias-state-error-primary);
+}
 
 .editorBody {
   display: grid;
-  grid-template-columns: clamp(190px, 22%, 290px) minmax(0, 1fr);
+  grid-template-columns: clamp(190px, 20%, 240px) minmax(0, 1fr);
   padding: 0;
   min-height: 0;
 }
@@ -870,123 +923,154 @@
 .editorContent,
 .stepFields,
 .stagePanel,
-.choices {
+.materials,
+.sourceList {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+  gap: 8px;
   align-content: start;
 }
 
 .stageNav,
 .editorContent {
   overflow-y: auto;
-  padding: 20px;
   overscroll-behavior: contain;
 }
 
-.stageNav {
+.editor .stageNav {
+  padding: 9px;
   border-right: 1px solid var(--dsw-alias-border-l3);
-  gap: 8px;
+  background: var(--dsw-alias-bg-layer-2);
+  gap: 2px;
 }
 
-.editor .stageNav button[draggable] {
-  cursor: grab;
+.editor .stageNav h3 { margin: 18px 8px 5px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.editor .stageNav button { justify-content: start; min-height: 32px; gap: 10px; text-align: start; }
+.editor .stageNav button[draggable] { cursor: grab; }
+.editor .stageNav button > span:first-child { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.editor .stageNav small { flex: none; margin-left: auto; }
+.editor .stageNav button > span:nth-child(2),
+.stepSummary > span,
+.stepSummary small > span,
+.editor .moduleLine > button:first-of-type,
+.chips > span > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.editor .stageNav input[required],
+.editor .stageHeading input[required] {
   background: transparent;
-  text-align: start;
-  overflow-wrap: anywhere;
-  padding: 10px;
+  font-weight: 500;
+  font-size: 16px;
 }
 
-.stageNav h3 { margin-bottom: 6px; }
-.editorContent { padding-inline: max(20px, (100% - 880px) / 2); }
-.editor .stagePanel {
-  padding: 16px 0 0;
-  border-top: 1px solid var(--dsw-alias-border-l3);
-  scroll-margin-top: 18px;
-}
-
-.stepHeading {
+.editor .stageHeading input[required] { font-size: 20px; padding-inline: 0; }
+.editor .stageHeading input:hover, .editor .stageNav input:hover { border-color: var(--dsw-alias-border-l3); }
+.editorContent { padding: 26px max(20px, (100% - 704px) / 2) 32px; gap: 22px; }
+.editor .stagePanel { padding: 0; }
+.editor .stagePanel[hidden] { display: none; }
+.stagePanel > label { margin-top: 16px; }
+.stageHeading, .stepHeading, .actions, .pickerHeading, .moduleLine, .segment, .choices, .chips, .chips > span {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
 }
 
+.stageHeading, .stepHeading, .pickerHeading { justify-content: space-between; }
+.stepHeading { margin: 10px 0 4px; }
+.editor .stepHeading button, .guide .choices button { border: 1px solid var(--dsw-alias-border-l3); font-size: 13px; }
+.choices, .chips { flex-wrap: wrap; }
 .editor .stepRow {
   position: relative;
+  padding: 5px;
   border: 1px solid var(--dsw-alias-border-l3);
-  border-radius: 10px;
-  padding: 0;
+  border-radius: 8px;
 }
 
 .stepRow summary {
-  padding: 14px 220px 14px 14px;
-  cursor: grab;
-  line-height: 20px;
-}
-
-.stepRow summary > span { overflow-wrap: anywhere; }
-.stepRow summary > span small { margin-left: 10px; }
-.editor small { font-size: 12px; color: var(--dsw-alias-label-secondary); }
-.stepRow summary > small, .stageNav small {
-  display: block;
-  margin-top: 3px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.stepActions { display: flex; gap: 4px; position: absolute; right: 12px; top: 18px; }
-.stepFields { padding: 14px; border-top: 1px solid var(--dsw-alias-border-l3); }
-.choices { grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 6px; }
-.editor .choices [aria-pressed="true"] {
-  color: var(--dsw-alias-bg-base);
-  background: var(--dsw-alias-label-primary);
-}
-
-.editor .guide .modalForm { grid-template-columns: minmax(0, 1fr); }
-.editor .guide .episodeToggle { display: flex; align-items: center; }
-@media (max-width: 840px) {
-  .editorBody { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .stageNav { display: flex; align-items: center; overflow-x: auto; padding: 8px 16px; }
-  .stageNav > * { flex: none; max-width: 190px; }
-  .stepRow summary { padding-right: 12px; }
-  .stepActions { position: static; justify-content: end; flex-wrap: wrap; padding: 0 12px 12px; }
-}
-
-.editRow {
   display: flex;
-  align-items: end;
-  flex-wrap: wrap;
-  gap: 6px;
+  gap: 10px;
+  align-items: center;
+  padding: 6px 8px;
+  margin-right: 90px;
+  border-radius: 6px;
+  cursor: grab;
 }
 
-.editor label {
+.stepRow summary::-webkit-details-marker { display: none; }
+.stepRow details[open] > summary > svg { transform: rotate(180deg); }
+.ordinal {
   display: grid;
-  flex: 1 1 144px;
-  gap: 4px;
-  min-width: 0;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  font-size: 12px;
+  background: var(--dsw-alias-bg-module-platform);
   color: var(--dsw-alias-label-secondary);
 }
-
-.editor :is(input, select, textarea, fieldset button) {
-  box-sizing: border-box;
-  font: inherit;
-  min-width: 0;
-  min-height: 32px;
-  padding: 5px 8px;
-  border: 1px solid var(--dsw-alias-border-l3);
-  border-radius: 7px;
-  color: var(--dsw-alias-label-primary);
-  background: var(--dsw-alias-bg-layer-2);
+.ordinal[data-final="true"] { background: var(--dsw-alias-label-primary); color: var(--dsw-alias-bg-base); }
+.stepSummary { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
+.stepSummary > span small { margin-left: 10px; }
+.stepSummary > small { min-width: 0; display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+.stepSummary small > span { margin-right: 8px; }
+.stepSummary svg, .stepRow summary > svg { flex: none; }
+.stepActions { position: absolute; right: 5px; top: 16px; }
+.actions { gap: 1px; color: var(--dsw-alias-label-secondary); opacity: 0.7; }
+.actions:focus-within, .actions:hover { opacity: 1; }
+.editor .actions button { width: 28px; padding: 0; }
+.stepFields { margin-top: 6px; padding: 16px 11px; border-top: 1px solid var(--dsw-alias-border-l3); gap: 18px; }
+.editRow { display: flex; align-items: start; flex-wrap: wrap; gap: 12px; }
+.editRow > * { flex: 1 1 150px; min-width: 0; }
+.settings { border-top: 1px solid var(--dsw-alias-border-l3); padding-top: 12px; }
+.settings summary { cursor: pointer; margin-bottom: 10px; }
+.settings .editRow { margin-bottom: 12px; }
+.pickerHeading { font-size: 13px; color: var(--dsw-alias-label-secondary); }
+.materials .pickerHeading button { color: var(--dsw-alias-label-primary); }
+.chips > span, .segment { background: var(--dsw-alias-bg-module-platform); border-radius: 6px; font-size: 12px; }
+.chips > span { max-width: 100%; min-height: 28px; padding-inline: 10px 4px; }
+:is(.editor, .guide) .chips button[title] { padding: 2px; min-height: 22px; color: var(--dsw-alias-label-secondary); }
+:is(.editor, .guide) .chips button[aria-haspopup] { padding-block: 1px; min-height: 24px; }
+.sourceList, .moduleRows { border-radius: 7px; border: 1px solid var(--dsw-alias-border-l3); }
+.sourceList { order: 1; padding: 8px; }
+.sourceList > div { max-height: 205px; overflow-y: auto; overscroll-behavior: contain; }
+:is(.editor, .guide) .sourceList :is(label, button) {
+  display: flex;
+  gap: 7px;
+  cursor: pointer;
+  align-items: center;
+  justify-content: start;
+  padding: 6px;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+  color: inherit;
 }
 
-.editor .modalSubtitle { color: var(--dsw-alias-label-secondary); }
-.editor textarea { resize: vertical; line-height: 1.55; }
-.editor fieldset button { cursor: pointer; }
-.editor button:disabled { opacity: 0.5; cursor: default; }
-.editor fieldset button:enabled:hover { border-color: currentColor; }
-.editor [data-checked="true"] :is(input:invalid, textarea:invalid, [aria-invalid="true"]) {
-  border-color: var(--dsw-alias-state-error-primary);
+.moduleRows > div + div { border-top: 1px solid var(--dsw-alias-border-l3); }
+.moduleRows p { white-space: pre-wrap; overflow-wrap: anywhere; padding: 0 12px; line-height: 1.6; }
+.moduleLine { padding: 4px 6px 4px 12px; color: var(--dsw-alias-label-secondary); }
+.editor .moduleLine > button:first-of-type { flex: 1; display: block; text-align: start; color: var(--dsw-alias-label-primary); }
+.segment { padding: 2px; gap: 1px; }
+.editor .segment button { min-height: 20px; padding: 2px 6px; }
+.editor .segment button[aria-pressed="true"] {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-base);
+  box-shadow: 0 0 0 1px var(--dsw-alias-border-l3);
+}
+
+@media (max-width: 760px) {
+  .editorBody { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .editor .stageNav { display: flex; align-items: center; overflow-x: auto; padding: 8px 16px; }
+  .editor .stageNav > * { flex: none; max-width: 175px; }
+  .editor .stageNav h3 { margin: 0; }
+  .stepRow summary { margin-right: 0; }
+  .stepActions { position: static; display: flex; justify-content: end; }
+  .editorContent { padding: 14px; }
+  .segment { flex-wrap: wrap; }
 }
 
 .compose {

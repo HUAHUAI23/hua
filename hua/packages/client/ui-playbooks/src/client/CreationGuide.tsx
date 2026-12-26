@@ -1,22 +1,26 @@
 /** 阶段与步骤共用的创建向导。在确认前不改动方法。 */
-import { useEffect, useRef, useState } from 'react'
-import type { MethodDefinition, StageDefinition, StepDefinition } from '@hua/playbooks/types'
-import { authoredStep, presets, purposes, stageStarts, type Purpose } from './authoring.ts'
-import { newStage, withSteps } from './methodDraft.ts'
+import { useCallback, useState } from 'react'
+import { Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Field, Select } from '@hua/ui-kit/client'
+import { References } from './StepMaterials.tsx'
+import type { ContextRef, MethodDefinition, StageDefinition } from '@hua/playbooks/types'
+import { authoredStep, presets, purposes, stageStarts, timeline, withManuscript, type Purpose } from './authoring.ts'
+import { inputOptions, newStage, withSteps } from './methodDraft.ts'
 import type { TranslateFn } from './locales.ts'
 import styles from './playbooks.module.css'
 
 interface Props {
   method: Pick<MethodDefinition, 'stages' | 'language'>
   stage?: StageDefinition | undefined
+  material: (ref: ContextRef) => string | undefined
   t: TranslateFn
   onClose: () => void
-  onAdd: (stage: StageDefinition, step: StepDefinition) => void
+  onAdd: (stage: StageDefinition) => void
 }
 
 /** @param props - 有目标阶段时追加步骤，否则先设置新阶段。 */
-export function CreationGuide({ method, stage, t, onClose, onAdd }: Props) {
-  const dialog = useRef<HTMLDialogElement>(null)
+export function CreationGuide({ method, stage, material, t, onClose, onAdd }: Props) {
+  const [selection, setSelection] = useState<readonly ContextRef[]>()
   const [configureStage, setConfigureStage] = useState(!stage)
   const [start, setStart] = useState<typeof stageStarts[number]>('customStage')
   const [stageTitle, setStageTitle] = useState('')
@@ -26,31 +30,28 @@ export function CreationGuide({ method, stage, t, onClose, onAdd }: Props) {
   const [drafts, setDrafts] = useState<Partial<Record<Purpose, readonly [string, string]>>>({})
   const [source, setSource] = useState('')
   const [complete, setComplete] = useState(false)
+  const chooseOutput = useCallback((value: string) => { setComplete(value === 'complete') }, [])
   const { language, stages } = method
   const options = presets(language)
   const [title, guidance] = purpose ? drafts[purpose] ?? options[purpose] : ['', '']
-  const manuscripts = stages.slice(0, stage ? stages.indexOf(stage) + 1 : stages.length)
-    .flatMap(item => item.steps.filter(step => episodic || step.scope === 'series').map(step => ({
-      stageId: item.id, stepId: step.id, title: step.title, stageTitle: item.title,
-    })))
+  const choices = inputOptions(method, stage ? stages.indexOf(stage) : stages.length, stage?.steps.length ?? 0, episodic)
+  const manuscripts = choices.filter(ref => ref.kind === 'step')
   const needsDraft = purpose === 'rewrite' || purpose === 'continueWriting'
   const heading = t(configureStage ? 'chooseStage' : 'choosePurpose')
-  const manuscript = manuscripts.find(item => item.stepId === source)
-  const ready = purpose && title.trim() && guidance.trim() && (!needsDraft || manuscript)
-  useEffect(() => {
-    const node = dialog.current
-    node?.showModal()
-    return () => node?.close()
-  }, [])
-  return <dialog ref={dialog} aria-label={heading} className={styles.guide} onCancel={event => { event.stopPropagation(); onClose() }}>
+  const original = needsDraft ? manuscripts.find(item => item.stepId === source) : undefined
+  const context = withManuscript(selection ?? timeline(stages, stage, choices), original)
+  const ready = purpose && title.trim() && guidance.trim() && (!needsDraft || original)
+  return <Modal open headless title={heading} className={styles.guide ?? ''} onClose={onClose}>
     <form className={styles.modalPanel} onSubmit={event => {
       event.preventDefault()
       if (configureStage) { setConfigureStage(false); return }
-      if (!purpose) return
-      const step = authoredStep({ language, purpose, title, guidance, complete, episodic, manuscript })
+      if (!purpose || !ready) return
+      const titleOfOriginal = stages.find(item => item.id === original?.stageId)?.steps.find(step => step.id === original?.stepId)?.title
+      const manuscript = original && titleOfOriginal ? { ...original, title: titleOfOriginal } : undefined
+      const step = authoredStep({ language, purpose, title, guidance, complete, episodic, manuscript, context })
       if (!step) return
       const target = stage ?? { ...newStage(), steps: [], title: stageTitle.trim(), instruction: goal.trim() }
-      onAdd(withSteps(target, [...target.steps, step]), step)
+      onAdd(withSteps(target, [...target.steps, step]))
     }}>
       <header className={styles.modalHeader}><h2 className={styles.modalTitle}>{heading}</h2></header>
       <fieldset className={styles.modalForm}>
@@ -65,20 +66,21 @@ export function CreationGuide({ method, stage, t, onClose, onAdd }: Props) {
           <label>{t('stageTitle')}<input required maxLength={200} value={stageTitle} onChange={e => { setStageTitle(e.target.value) }} /></label>
           <label>{t('stageGoal')}<textarea rows={3} maxLength={100000} value={goal} onChange={e => { setGoal(e.target.value) }} /></label>
           <label className={styles.episodeToggle}><input type="checkbox" checked={episodic}
-            onChange={e => { setEpisodic(e.target.checked) }} />{t('perEpisode')}</label>
+            onChange={e => { setEpisodic(e.target.checked); setSelection(undefined); setSource('') }} />{t('perEpisode')}</label>
         </> : <>
           <div className={styles.choices}>{purposes.map(key =>
             <button key={key} type="button" aria-pressed={key === purpose} onClick={() => { setPurpose(key) }}>{t(key)}</button>)}</div>
           {purpose && <>
-            {needsDraft && <label>{t('manuscript')}<select required value={source} onChange={e => { setSource(e.target.value) }}>
-              <option value="">{t(manuscripts.length ? 'chooseManuscript' : 'noManuscript')}</option>
-              {manuscripts.map(item => <option key={item.stepId} value={item.stepId}>{item.stageTitle} / {item.title}</option>)}
-            </select></label>}
-            {purpose === 'continueWriting' && <label>{t('continuationMode')}
-              <select value={complete ? 'complete' : 'addition'} onChange={e => { setComplete(e.target.value === 'complete') }}>
-                <option value="addition">{t('additionOnly')}</option><option value="complete">{t('withOriginal')}</option>
-              </select>
-            </label>}
+            {needsDraft && <Field label={t('manuscript')}>
+              <Select value={source} onChange={setSource} disabled={!manuscripts.length}
+                placeholder={t(manuscripts.length ? 'chooseManuscript' : 'noManuscript')}
+                options={manuscripts.map(item => ({ value: item.stepId, label: material(item) ?? t('brokenRef') }))} />
+            </Field>}
+            {purpose === 'continueWriting' && <Field label={t('continuationMode')}>
+              <Select value={complete ? 'complete' : 'addition'} onChange={chooseOutput}
+                options={[{ value: 'addition', label: t('additionOnly') }, { value: 'complete', label: t('withOriginal') }]} />
+            </Field>}
+            <References {...{ choices, context, material, t }} requiredId={original?.stepId} onChange={setSelection} />
             <label>{t('stepTitle')}<input required maxLength={200} value={title}
               onChange={e => { setDrafts({ ...drafts, [purpose]: [e.target.value, guidance] }) }} /></label>
             <label>{t('instruction')}<textarea rows={4} required value={guidance}
@@ -95,5 +97,5 @@ export function CreationGuide({ method, stage, t, onClose, onAdd }: Props) {
         </button>
       </footer>
     </form>
-  </dialog>
+  </Modal>
 }
