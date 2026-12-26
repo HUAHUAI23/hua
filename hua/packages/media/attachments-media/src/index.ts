@@ -64,12 +64,11 @@ export class MediaAttachmentStore extends AttachmentStore {
         return {
           type: 'media',
           file: { attachmentId: AttachmentId(`sha256:${object.sha256}`), name: ref.name, bytes: ref.bytes },
-          project: async (images, sessionId) => {
-            const parts = await ctx.mediaAttachments.toModelInput(ref, images ? ['text', 'image'] : ['text'])
+          project: images => ctx.mediaAttachments.toModelInput(ref, images ? ['text', 'image'] : ['text']),
+          accepted: sessionId => {
             if (ref.mediaType.startsWith('video/')) {
               ctx.mediaStore.ref(ref.mediaId, { kind: 'chat_attachment', id: sessionId, role: 'video' })
             }
-            return parts
           },
         }
       },
@@ -79,9 +78,9 @@ export class MediaAttachmentStore extends AttachmentStore {
   /**
    * @param sessionId - 对话接收上传回执时的会话。
    * @param mediaId - 已存储的视频。
-   * @returns 是否存在该会话成功转换的视频引用。
+   * @returns 是否存在该会话已接收的视频引用。
    */
-  hasVideo(sessionId: Parameters<StagedPromptMedia['project']>[1], mediaId: MediaAttachmentRef['mediaId']): boolean {
+  hasVideo(sessionId: Parameters<StagedPromptMedia['accepted']>[0], mediaId: MediaAttachmentRef['mediaId']): boolean {
     return !!this.ctx.huaDb.read(db => db.get(`SELECT 1 FROM media_refs
       WHERE media_id=? AND owner_kind='chat_attachment' AND owner_id=? AND role='video' AND deleted_at IS NULL`, [mediaId, sessionId]))
   }

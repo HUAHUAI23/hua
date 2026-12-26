@@ -186,11 +186,12 @@ describe('Session file uploads', () => {
     const project = vi.fn(async (images: boolean) => images
       ? [{ type: 'image' as const, attachment: STAGED_IMAGE }]
       : [{ type: 'text' as const, text: 'metadata' }])
+    const accepted = vi.fn()
     project.mockRejectedValueOnce(new Error('derive failed'))
     const stage = vi.fn(async () => ({
       type: 'media' as const,
       file: { attachmentId: brandString<AttachmentId>('clip'), name: 'clip.mp4', bytes: 2 },
-      project,
+      project, accepted,
     }))
     Object.defineProperty(ctx.attachments, 'promptMedia', { value: { maxBytes: 2, stage } })
     const upload = { sessionId: SESSION, name: 'clip.mp4', promptMediaType: 'video/mp4' }
@@ -207,7 +208,9 @@ describe('Session file uploads', () => {
     expect(followup).not.toHaveBeenCalled()
     expect(uploads.resolve(agent, receiptId)?.type).toBe('media')
     await controller.prompt(request, USER_SOURCE)
-    expect(project.mock.calls).toEqual([[true, SESSION], [false, SESSION]])
+    expect(project.mock.calls).toEqual([[true], [false]])
+    expect(accepted.mock.calls).toEqual([[SESSION]])
+    expect(followup).toHaveBeenCalledBefore(accepted)
     expect(stage).toHaveBeenCalledOnce()
     expect(followup).toHaveBeenCalledWith(expect.objectContaining({
       content: [{ type: 'text', text: 'metadata' }, { type: 'text', text: 'question' }],
