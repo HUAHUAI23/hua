@@ -26,6 +26,7 @@ import * as media from '@hua/media-store'
 import sharp from 'sharp'
 import { assert, expect, it, onTestFinished, vi } from 'vitest'
 import { managed } from '../../ffmpeg/tests/managed.ts'
+import { MediaObjectIdSchema } from '@hua/contracts'
 import MediaAttachmentStore from '../src/index.ts'
 
 const sessionId = SessionId('view-image')
@@ -294,6 +295,9 @@ async function desktopRoundTrip(real: boolean) {
   for (const file of files) {
     const row = cold.huaDb.read(db => db.get('SELECT id FROM media_objects WHERE mime=?', [file.type]))
     assert(typeof row?.id === 'string')
+    const mediaId = MediaObjectIdSchema.parse(row.id)
+    expect(cold.mediaAttachments.hasVideo(sessionId, mediaId)).toBe(file.type.startsWith('video/'))
+    expect(cold.mediaAttachments.hasVideo(SessionId('other'), mediaId)).toBe(false)
     expect(snapshot).toContain(row.id)
     snapshot = snapshot.replaceAll(row.id, `{{media:${file.name}}}`)
   }
