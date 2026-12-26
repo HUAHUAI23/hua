@@ -182,6 +182,32 @@ it('forwards explicit cancellation once and leaves a detached flow running on ow
   expect(ctx.flows.nodeState(id, b)).toBeUndefined()
 })
 
+it.each([26, 51])('checks the latest group total and hands off each direct reservation of %i credits', async amount => {
+  const { ctx, agent, groupId, create, invoke } = await setup()
+  ctx.huaPolicy.setDirect(agent.session, true)
+  const { quoter, terms } = useCloudQuotes(ctx)
+  const ask = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  const price = quoter.getMockImplementation()!
+  quoter.mockImplementation(async (...args) => {
+    if (quoter.mock.calls.length > 2) {
+      terms.amount = args[0].direct ? 0 : amount
+      terms.priceVersion = '4'
+    }
+    return price(...args)
+  })
+  const result = await invoke({ groupId })
+  if (amount === 51) {
+    expect(result.isError).toBe(true)
+    expect(ask).toHaveBeenCalledOnce()
+    expect(create).not.toHaveBeenCalled()
+  } else {
+    expect(result).toMatchObject({ isError: false, meta: { estimate: { amount: 52 } } })
+    expect(ask).not.toHaveBeenCalled()
+    await vi.waitFor(() => { expect(create).toHaveBeenCalledTimes(2) })
+    expect(create.mock.calls.map(([input]) => input.quote?.amount)).toEqual([26, 26])
+  }
+})
+
 it('approves one cloud total with merged specifications and submits each member with its own quote', async () => {
   const { ctx, id, a, b, groupId, create, run, invoke } = await setup()
   ctx.canvas.apply(id, [{ op: 'update_node', nodeId: b, patch: { nodeType: 'image_generation', params: { quality: 'low' } } }], person)
