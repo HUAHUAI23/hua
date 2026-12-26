@@ -719,7 +719,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
       expect(paramEdit?.params?.durationSeconds).toBe(6)
     })
 
-    await waitFor(() => expect(inspector.textContent).toContain('0.36 USD'))
+    await waitFor(() => { expect(inspector.textContent).toContain('0.36 USD') })
     expect(runNodeSpy).not.toHaveBeenCalled()
 
     // Clicking Run invokes Host runNode and keeps BOTH inspector and card busy before run-state events flush.
