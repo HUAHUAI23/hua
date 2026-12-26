@@ -210,7 +210,7 @@ export function ScriptDetailShell({
             </>
           ) : null}
         </div>
-        {!focusPending ? (
+        {!focusPending && view.method.stages.some(stage => stage.episodic) ? (
           <div className={styles.detailHeaderControls}>
             <label className={styles.scopeLabel}>
               <span>{t('detailEpisodeLabel')}</span>

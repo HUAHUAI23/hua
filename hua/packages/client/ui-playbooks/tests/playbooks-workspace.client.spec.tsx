@@ -565,7 +565,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       />,
     )
 
-    // 空列表只有「新建剧本」卡片，没有会话栏，也不绑定会话。
+    // 空列表只有「新建作品」卡片，没有会话栏，也不绑定会话。
     const grid = await screen.findByTestId('playbooks-script-grid')
     expect(grid.children).toHaveLength(1)
     expect(screen.queryByTestId('playbooks-conversation-pane')).toBeNull()
@@ -616,6 +616,36 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     const card = await screen.findByTestId(`playbook-script-card-${script!.id}`)
     await waitFor(() => { expect(card.textContent).toContain('第一集林岚抵达雾港') })
     expect(card.textContent).toContain('共 2 集')
+  })
+
+  it('hides episode controls and totals for a whole-work method even when the source mentions episodes', async () => {
+    const scope: DocumentScope = { kind: 'canvas', id: newCanvasId() }
+    const bench = createFakeWorkbench([{ id: scope.id, title: '随笔' }])
+    bench.playbooks.publish(scope, {
+      ...SAMPLE_METHOD_DEF,
+      name: '随笔写作',
+      stages: [{
+        id: stageId, title: '正文',
+        steps: [{ id: stepId, title: '初稿', instruction: '根据原文写一篇随笔。', scope: 'series', context: [{ kind: 'source' }] }],
+      }],
+    })
+    render(<PlaybooksWorkspace actions={bench.actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('zh')} />)
+    fireEvent.click(await screen.findByTestId('playbooks-new-script-card'))
+    const modal = within(await screen.findByTestId('create-script-modal'))
+    fireEvent.change(modal.getByLabelText(zh.fieldTitle), { target: { value: '观后感' } })
+    fireEvent.change(modal.getByLabelText(zh.fieldSource), { target: { value: '第八集的结尾' } })
+    const submit = modal.getByRole<HTMLButtonElement>('button', { name: '新建作品' })
+    await waitFor(() => { expect(submit.disabled).toBe(false) })
+    expect(modal.queryByLabelText(zh.fieldEpisodes)).toBeNull()
+    fireEvent.click(submit)
+    expect((await screen.findByTestId('script-detail-title')).textContent).toBe('观后感')
+    expect(screen.queryByLabelText(zh.detailEpisodeLabel)).toBeNull()
+    const [script] = bench.playbooks.list(scope).items
+    expect(bench.playbooks.read(script!.id).episodes).toHaveLength(1)
+    fireEvent.click(screen.getByTestId('script-detail-back'))
+    const card = await screen.findByTestId(`playbook-script-card-${script!.id}`)
+    await waitFor(() => { expect(card.textContent).toContain('第八集的结尾') })
+    expect(card.textContent).not.toMatch(/共 \d+ 集/)
   })
 
   it('keeps the form after a failed creation and reuses the saved story on retry', async () => {
@@ -884,7 +914,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       expect(screen.getByTestId('playbooks-new-script-card')).toBeTruthy()
     })
 
-    // 3. Create script failure -> safe localized alert, modal stays open
+    // 3. Create work failure -> safe localized alert, modal stays open
     fireEvent.click(screen.getByTestId('playbooks-new-script-button'))
     const modal = await screen.findByTestId('create-script-modal')
     fireEvent.change(within(modal).getByLabelText(en.fieldTitle), { target: { value: 'Rainy Night' } })
@@ -897,7 +927,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     })
     fireEvent.change(within(modal).getByLabelText(en.fieldEpisodes), { target: { value: '2' } })
     fireEvent.click(within(modal).getByRole('button', { name: en.createSubmit }))
-    expect((await within(modal).findByRole('alert')).textContent).toContain('Failed to save or load workbench data.')
+    expect((await within(modal).findByRole('alert')).textContent).toContain('Failed to save or load Writing data.')
 
     // 4. Create succeeds -> navigate to script detail; also verify detail error + reload on an uncached script
     failCreate = false
@@ -933,7 +963,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       expect(screen.getByTestId('script-detail-error')).toBeTruthy()
     })
     failRead = false
-    expect(screen.getByTestId('script-detail-error').textContent).toContain('Failed to save or load workbench data.')
+    expect(screen.getByTestId('script-detail-error').textContent).toContain('Failed to save or load Writing data.')
     const readsBeforeReload = readScript.mock.calls.length
     fireEvent.click(within(screen.getByTestId('script-detail-error')).getByRole('button', { name: 'Reload' }))
     await waitFor(() => {
@@ -1272,7 +1302,7 @@ describe('ui-playbooks Cordis client plugin registration', () => {
     fireEvent.click(form.getByRole('radio', { name: 'Paste text' }))
     fireEvent.change(form.getByLabelText('Title'), { target: { value: 'Pasted' } })
     fireEvent.change(form.getByLabelText('Story or source text'), { target: { value: 'A new story' } })
-    const submit = form.getByRole<HTMLButtonElement>('button', { name: 'Create script' })
+    const submit = form.getByRole<HTMLButtonElement>('button', { name: 'Create work' })
     await waitFor(() => { expect(submit.disabled).toBe(false) })
     fireEvent.click(submit)
     await waitFor(() => { expect(view.getByTestId('script-detail-title').textContent).toBe('Pasted') })
@@ -1293,12 +1323,12 @@ describe('ui-playbooks Cordis client plugin registration', () => {
     fireEvent.click(bar.getByRole('button', { name: 'Episode assets' }))
     await waitFor(() => { expect(pinned).toBe(sections.episode_assets) })
 
-    // 返回工作台，回到原作品和原分集。
+    // 返回文字创作，回到原作品和原分集。
     const navigated = vi.fn()
     ctx.on('hua/playbooks/navigate', navigated)
     fireEvent.click(view.getByText('refresh stage'))
     await waitFor(() => { expect(view.getByTestId('episode-stage-bar')).toBeTruthy() })
-    fireEvent.click(within(view.getByTestId('episode-stage-bar')).getByRole('button', { name: 'Back to workbench' }))
+    fireEvent.click(within(view.getByTestId('episode-stage-bar')).getByRole('button', { name: 'Back to Writing' }))
     expect(navigated).toHaveBeenCalledExactlyOnceWith({ canvasId, scope, scriptId: script.id, position: { stageId, stepId, episode: 1 } })
     expect(selectedPanels.at(-1)).toBe(PLAYBOOKS_PANEL_ID)
   })

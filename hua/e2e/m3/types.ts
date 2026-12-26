@@ -1,6 +1,6 @@
 /**
  * M3「一句话成片」离线验收脚本的共享类型契约。
- * 覆盖导演（director）、剧本工作台（playbook）、参考片复刻（reference）三条路线。
+ * 覆盖导演（director）、文字创作（playbook）、参考片复刻（reference）三条路线。
  */
 
 /** 三条 M3 验收路线标识。 */

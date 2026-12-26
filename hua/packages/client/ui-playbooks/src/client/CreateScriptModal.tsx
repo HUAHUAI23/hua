@@ -1,5 +1,5 @@
 /**
- * 新建剧本弹窗：标题、故事或原文、写作方法、集数。
+ * 新建作品弹窗：标题、故事或原文、写作方法和可选的集数。
  * 字段顺序和「粘贴即可开始」的流程参考 mina `ScriptListPage` 的新建弹窗。
  */
 import { useCallback, useRef, useState, type ChangeEvent } from 'react'
@@ -113,7 +113,8 @@ export function CreateScriptModal({ actions, scope, draft, onDraftChange, onClos
     ? BUILTIN_BATCH_SIZE
     : snapshotQuery.data?.stages.find(stage => stage.episodic)?.episodic?.batchSize
   const story = sourceMode === 'paste' ? draft.text : contentQuery.data ?? ''
-  const episodes = draft.episodes ?? String(detectEpisodeCount(story) ?? batchSize ?? 1)
+  const episodes = batchSize === undefined ? undefined : draft.episodes ?? String(detectEpisodeCount(story) ?? batchSize)
+  const methodFailed = snapshotQuery.isError && !snapshotQuery.data
   const loading = sourcesQuery.isLoading || methodsQuery.isLoading || snapshotQuery.isLoading || contentQuery.isLoading
 
   /** 粘贴的内容存为文本文档。重试时沿用上次的文档；文档在别处改过时不覆盖，抛出 `SourceConflictError`。 */
@@ -142,6 +143,7 @@ export function CreateScriptModal({ actions, scope, draft, onDraftChange, onClos
     if (methodId === BUILTIN_METHOD_ID) {
       const summary = await actions.publishMethod(scope, builtinMethod(t))
       methodId = summary.id
+      queryClient.setQueryData(playbooksKeys.method(methodId), summary)
       const { id, name, stageCount, updatedAt } = summary
       onDraftChange(current => ({ ...current, method: { id, scope: summary.scope, name, stageCount, updatedAt } }))
       void queryClient.invalidateQueries({ queryKey: playbooksKeys.methods(scope) })
@@ -166,9 +168,10 @@ export function CreateScriptModal({ actions, scope, draft, onDraftChange, onClos
 
   const submit = (asNewDocument = false) => {
     // 加载中默认值还没确定，回车提交也要等待。
-    if (submittingRef.current || loading) return
+    if (submittingRef.current || loading || methodFailed) return
     const title = draft.title.trim()
-    const count = parseEpisodeInput(episodes)
+    // PLY 要求目录非空，不分集的方法只保留一条记录。
+    const count = episodes === undefined ? 1 : parseEpisodeInput(episodes)
     const errors: Partial<Record<FieldName, PlaybooksLocaleKey>> = {
       ...(!title && { title: 'validationTitleRequired' }),
       ...(sourceMode === 'paste' && !draft.text.trim() && { source: 'validationStoryRequired' }),
@@ -232,7 +235,7 @@ export function CreateScriptModal({ actions, scope, draft, onDraftChange, onClos
       error={submitErrorKey && t(submitErrorKey)}
       onClose={onClose}
       onSubmit={handleSubmit}
-      submitDisabled={loading}
+      submitDisabled={loading || methodFailed}
       submitLabel={t('createSubmit')}
       t={t}
       testId="create-script-modal"
@@ -305,7 +308,7 @@ export function CreateScriptModal({ actions, scope, draft, onDraftChange, onClos
         </Notice>
       ) : null}
 
-      <Field error={errorText('method')} label={t('fieldMethod')}>
+      <Field error={methodFailed ? t('methodDetailError') : errorText('method')} label={t('fieldMethod')}>
         <MethodPicker
           actions={actions}
           builtin={methodsQuery.data ? builtin : undefined}
@@ -319,18 +322,20 @@ export function CreateScriptModal({ actions, scope, draft, onDraftChange, onClos
         />
       </Field>
 
-      <Field error={errorText('episodes')} label={t('fieldEpisodes')}>
-        <TextInput
-          className={styles.episodeCountInput}
-          data-testid="create-script-episode-count"
-          disabled={busy}
-          max={MAX_WIZARD_EPISODES}
-          min={1}
-          onChange={changeEpisodes}
-          type="number"
-          value={episodes}
-        />
-      </Field>
+      {episodes !== undefined && (
+        <Field error={errorText('episodes')} label={t('fieldEpisodes')}>
+          <TextInput
+            className={styles.episodeCountInput}
+            data-testid="create-script-episode-count"
+            disabled={busy}
+            max={MAX_WIZARD_EPISODES}
+            min={1}
+            onChange={changeEpisodes}
+            type="number"
+            value={episodes}
+          />
+        </Field>
+      )}
     </FormDialog>
   )
 }
