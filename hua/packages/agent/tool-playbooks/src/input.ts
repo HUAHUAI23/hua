@@ -16,8 +16,8 @@ const context = {
   oneOf: [
     { ...object, properties: { kind: { ...text, const: 'source' } } },
     { ...object, properties: { kind: { ...text, const: 'step' }, ...ref } },
-    { ...object, properties: { kind: { ...text, const: 'follows_delivery' }, stageId: text } },
-    { ...object, properties: { kind: { ...text, const: 'continuity' }, count: integer } },
+    { ...object, properties: { kind: { ...text, const: 'follows_delivery' }, stageId: text, after: { type: 'integer' } } },
+    { ...object, properties: { kind: { ...text, const: 'continuity' }, count: integer, stageId: { type: 'string' } } },
   ],
 } as const
 const keys = { type: 'array', items: { type: 'string' } } as const
@@ -50,7 +50,8 @@ export const publish = {
   stages: { type: 'array', required: true, items: stage }, delivery: { ...object, required: true, properties: ref },
 } as const
 export const create = {
-  title: text, methodId: text, source: basis,
+  title: text, methodId: { type: 'string', description: '省略时使用内置短剧创作方法。' },
+  language: { type: 'string', enum: ['zh-Hans', 'en'], description: '仅内置方法可用，默认 zh-Hans。' }, source: basis,
   episodes: { type: 'array', required: true, items: { ...object, properties: { episode: integer, title: text } } },
 } as const
 
@@ -96,6 +97,9 @@ export function definition(args: InferArgs<typeof publish>): MethodDefinition {
         context: item.context.map(source => {
           if (source.kind === 'step') return { ...source, stageId: stageId(source.stageId), stepId: stepId(source.stepId) }
           if (source.kind === 'follows_delivery') return { ...source, stageId: stageId(source.stageId) }
+          if (source.kind === 'continuity') return {
+            kind: source.kind, count: source.count, ...(source.stageId !== undefined && { stageId: stageId(source.stageId) }),
+          }
           return source
         }),
       })),

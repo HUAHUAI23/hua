@@ -736,6 +736,11 @@ const methods: Record<MethodDefinition['language'], MethodDefinition> = {
                 "kind": "continuity",
                 "stageId": brandString<StageId>("stage_4"),
                 "count": 2
+              },
+              {
+                "kind": "continuity",
+                "stageId": brandString<StageId>("stage_3"),
+                "count": 3
               }
             ]
           },
@@ -773,6 +778,11 @@ const methods: Record<MethodDefinition['language'], MethodDefinition> = {
                 "kind": "continuity",
                 "stageId": brandString<StageId>("stage_4"),
                 "count": 2
+              },
+              {
+                "kind": "continuity",
+                "stageId": brandString<StageId>("stage_3"),
+                "count": 3
               }
             ]
           },
@@ -814,6 +824,11 @@ const methods: Record<MethodDefinition['language'], MethodDefinition> = {
                 "kind": "continuity",
                 "stageId": brandString<StageId>("stage_4"),
                 "count": 2
+              },
+              {
+                "kind": "continuity",
+                "stageId": brandString<StageId>("stage_3"),
+                "count": 3
               }
             ]
           },
@@ -861,6 +876,11 @@ const methods: Record<MethodDefinition['language'], MethodDefinition> = {
                 "kind": "continuity",
                 "stageId": brandString<StageId>("stage_4"),
                 "count": 2
+              },
+              {
+                "kind": "continuity",
+                "stageId": brandString<StageId>("stage_3"),
+                "count": 3
               }
             ]
           },
@@ -913,6 +933,11 @@ const methods: Record<MethodDefinition['language'], MethodDefinition> = {
                 "kind": "continuity",
                 "stageId": brandString<StageId>("stage_4"),
                 "count": 2
+              },
+              {
+                "kind": "continuity",
+                "stageId": brandString<StageId>("stage_3"),
+                "count": 3
               }
             ]
           },
@@ -969,6 +994,11 @@ const methods: Record<MethodDefinition['language'], MethodDefinition> = {
                 "kind": "continuity",
                 "stageId": brandString<StageId>("stage_4"),
                 "count": 2
+              },
+              {
+                "kind": "continuity",
+                "stageId": brandString<StageId>("stage_3"),
+                "count": 3
               }
             ]
           }
@@ -1015,6 +1045,11 @@ const methods: Record<MethodDefinition['language'], MethodDefinition> = {
                 "kind": "follows_delivery",
                 "stageId": brandString<StageId>("stage_3"),
                 "after": 1
+              },
+              {
+                "kind": "continuity",
+                "stageId": brandString<StageId>("stage_4"),
+                "count": 3
               }
             ]
           },
@@ -1051,6 +1086,11 @@ const methods: Record<MethodDefinition['language'], MethodDefinition> = {
                 "kind": "step",
                 "stageId": brandString<StageId>("stage_4"),
                 "stepId": brandString<StepId>("step_4_1")
+              },
+              {
+                "kind": "continuity",
+                "stageId": brandString<StageId>("stage_4"),
+                "count": 3
               }
             ]
           },
@@ -1092,6 +1132,11 @@ const methods: Record<MethodDefinition['language'], MethodDefinition> = {
                 "kind": "step",
                 "stageId": brandString<StageId>("stage_4"),
                 "stepId": brandString<StepId>("step_4_2")
+              },
+              {
+                "kind": "continuity",
+                "stageId": brandString<StageId>("stage_4"),
+                "count": 3
               }
             ]
           },
@@ -1139,6 +1184,11 @@ const methods: Record<MethodDefinition['language'], MethodDefinition> = {
                 "kind": "step",
                 "stageId": brandString<StageId>("stage_4"),
                 "stepId": brandString<StepId>("step_4_3")
+              },
+              {
+                "kind": "continuity",
+                "stageId": brandString<StageId>("stage_4"),
+                "count": 3
               }
             ]
           },
@@ -1192,6 +1242,11 @@ const methods: Record<MethodDefinition['language'], MethodDefinition> = {
                 "kind": "step",
                 "stageId": brandString<StageId>("stage_4"),
                 "stepId": brandString<StepId>("step_4_4")
+              },
+              {
+                "kind": "continuity",
+                "stageId": brandString<StageId>("stage_4"),
+                "count": 3
               }
             ]
           },
@@ -1251,6 +1306,11 @@ const methods: Record<MethodDefinition['language'], MethodDefinition> = {
                 "kind": "step",
                 "stageId": brandString<StageId>("stage_4"),
                 "stepId": brandString<StepId>("step_4_5")
+              },
+              {
+                "kind": "continuity",
+                "stageId": brandString<StageId>("stage_4"),
+                "count": 3
               }
             ]
           }
@@ -1995,6 +2055,11 @@ const methods: Record<MethodDefinition['language'], MethodDefinition> = {
                 "kind": "continuity",
                 "stageId": brandString<StageId>("stage_4"),
                 "count": 2
+              },
+              {
+                "kind": "continuity",
+                "stageId": brandString<StageId>("stage_3"),
+                "count": 3
               }
             ]
           },
@@ -2032,6 +2097,11 @@ const methods: Record<MethodDefinition['language'], MethodDefinition> = {
                 "kind": "continuity",
                 "stageId": brandString<StageId>("stage_4"),
                 "count": 2
+              },
+              {
+                "kind": "continuity",
+                "stageId": brandString<StageId>("stage_3"),
+                "count": 3
               }
             ]
           },
@@ -2073,6 +2143,11 @@ const methods: Record<MethodDefinition['language'], MethodDefinition> = {
                 "kind": "continuity",
                 "stageId": brandString<StageId>("stage_4"),
                 "count": 2
+              },
+              {
+                "kind": "continuity",
+                "stageId": brandString<StageId>("stage_3"),
+                "count": 3
               }
             ]
           },
@@ -2120,6 +2195,11 @@ const methods: Record<MethodDefinition['language'], MethodDefinition> = {
                 "kind": "continuity",
                 "stageId": brandString<StageId>("stage_4"),
                 "count": 2
+              },
+              {
+                "kind": "continuity",
+                "stageId": brandString<StageId>("stage_3"),
+                "count": 3
               }
             ]
           },
@@ -2172,6 +2252,11 @@ const methods: Record<MethodDefinition['language'], MethodDefinition> = {
                 "kind": "continuity",
                 "stageId": brandString<StageId>("stage_4"),
                 "count": 2
+              },
+              {
+                "kind": "continuity",
+                "stageId": brandString<StageId>("stage_3"),
+                "count": 3
               }
             ]
           },
@@ -2228,6 +2313,11 @@ const methods: Record<MethodDefinition['language'], MethodDefinition> = {
                 "kind": "continuity",
                 "stageId": brandString<StageId>("stage_4"),
                 "count": 2
+              },
+              {
+                "kind": "continuity",
+                "stageId": brandString<StageId>("stage_3"),
+                "count": 3
               }
             ]
           }
@@ -2274,6 +2364,11 @@ const methods: Record<MethodDefinition['language'], MethodDefinition> = {
                 "kind": "follows_delivery",
                 "stageId": brandString<StageId>("stage_3"),
                 "after": 1
+              },
+              {
+                "kind": "continuity",
+                "stageId": brandString<StageId>("stage_4"),
+                "count": 3
               }
             ]
           },
@@ -2310,6 +2405,11 @@ const methods: Record<MethodDefinition['language'], MethodDefinition> = {
                 "kind": "step",
                 "stageId": brandString<StageId>("stage_4"),
                 "stepId": brandString<StepId>("step_4_1")
+              },
+              {
+                "kind": "continuity",
+                "stageId": brandString<StageId>("stage_4"),
+                "count": 3
               }
             ]
           },
@@ -2351,6 +2451,11 @@ const methods: Record<MethodDefinition['language'], MethodDefinition> = {
                 "kind": "step",
                 "stageId": brandString<StageId>("stage_4"),
                 "stepId": brandString<StepId>("step_4_2")
+              },
+              {
+                "kind": "continuity",
+                "stageId": brandString<StageId>("stage_4"),
+                "count": 3
               }
             ]
           },
@@ -2398,6 +2503,11 @@ const methods: Record<MethodDefinition['language'], MethodDefinition> = {
                 "kind": "step",
                 "stageId": brandString<StageId>("stage_4"),
                 "stepId": brandString<StepId>("step_4_3")
+              },
+              {
+                "kind": "continuity",
+                "stageId": brandString<StageId>("stage_4"),
+                "count": 3
               }
             ]
           },
@@ -2451,6 +2561,11 @@ const methods: Record<MethodDefinition['language'], MethodDefinition> = {
                 "kind": "step",
                 "stageId": brandString<StageId>("stage_4"),
                 "stepId": brandString<StepId>("step_4_4")
+              },
+              {
+                "kind": "continuity",
+                "stageId": brandString<StageId>("stage_4"),
+                "count": 3
               }
             ]
           },
@@ -2510,6 +2625,11 @@ const methods: Record<MethodDefinition['language'], MethodDefinition> = {
                 "kind": "step",
                 "stageId": brandString<StageId>("stage_4"),
                 "stepId": brandString<StepId>("step_4_5")
+              },
+              {
+                "kind": "continuity",
+                "stageId": brandString<StageId>("stage_4"),
+                "count": 3
               }
             ]
           }

@@ -2,6 +2,8 @@
 
 Host 提供 `ctx.playbooks` 后，插件在 Agent 会话中注册工作台工具，双向核对会话与画布并限定项目或独立画布。方法发布和作品创建由工作台校验引用、原文版本与集目录。
 
+`playbook_create` 省略 `methodId` 时发布仅供作品引用的内置短剧创作快照，不增加个人方法或改变默认选择，`language` 可选 `zh-Hans`（默认）或 `en`。指定已发布的方法时沿用该方法的语言。
+
 `playbook_publish` 用 `formatVersion: 2` 发布含阶段指导与共享模块库的方法。步骤用 `modules` 指定固定键，用 `mayActivate` 指定按需键，用 `checkpoint` 选择确认方式。方法摘要展示键、确认方式和末步成果名，省略指导与模块正文。
 
 `playbook_read` 的 `methods`、`scripts` 列表按 `next.before` 续页。指定 `id` 后，`method`、`episodes`、`history` 和 `changes` 按 `next.offset` 续页，每页默认 2 条，最多 20 条。`history` 和 `changes` 续页时请传回原读取位置，每页回执均以顶层 `position` 记录本次焦点，变化条目中的位置只标识依据来源。`script` 返回当前或指定位置的动作、检查点和阻塞摘要。交接只返回有效 DOC 版本，过期时保留阻塞路径。分集交接成功时返回 `episodeId`，包含 `scriptId` 和永久集键 `episode`，用于画布分区。全剧交接时该字段为 `null`。`position.episode` 只用于工作台定位。卡片使用工具结果中的 `hua.playbook.v1`，不读取原文、方法指令或最新稿。展示元数据保留 Host 核验的作用域与来源画布 ID，供点击后定位，模型摘要省略这两个字段。
