@@ -20,6 +20,7 @@ import { withBilling } from './billing-fixture.ts'
 import { finalUsage, hello, relay, sse, stopped, text, tools, usage as reported } from './chat-streams.ts'
 import { image, pngOf, samples } from './images.ts'
 import { hasRedis, withRedis, type LiveRedis } from './redis-fixture.ts'
+import { captureLogs, leaks, storedText } from './sensitive.ts'
 
 const live = it.skipIf(!hasPostgres || !hasRedis)
 const credential = randomBytes(32).toString('hex')
@@ -171,6 +172,44 @@ async function setup(db: CloudDatabase, billing: Parameters<Parameters<typeof wi
 function withChat(run: (fixture: Awaited<ReturnType<typeof setup>>) => Promise<void>, limits: Partial<StreamLimits> = {}) {
   return withBilling((db, billing) => withRedis(async (redis, prefix) => run(await setup(db, billing, redis, prefix, limits))))
 }
+
+live('keeps prompts, replies, provider errors and channel keys out of logs, tables and errors', () => withChat(async ({
+  upstream: { sent, replies, stream }, add, post, request, account, other, db, settled,
+}) => {
+  const logs = captureLogs()
+  try {
+    const host = await add('primary')
+    const prompt = 'canary-prompt-7f3a'
+    const reply = 'canary-reply-91c2'
+    const vendorError = 'canary-vendor-error-5d08'
+    const payload = { ...body, messages: [{ role: 'user', content: prompt }] }
+    const key = uuidv7()
+    replies.set(host, stream([sse(
+      { id: 'chatcmpl-Abc123', choices: [{ index: 0, delta: { content: reply }, finish_reason: 'stop' }] },
+      finalUsage, '[DONE]')]))
+    const answered = await post(key, payload)
+    const id = answered.headers.get('X-Hua-Call-Id')!
+    expect(await answered.text()).toContain(reply)
+    replies.set(host, status(400, { message: `${vendorError} ${prompt}`, code: vendorError }))
+    const refused = await post(uuidv7(), payload)
+    expect(refused.status).toBeGreaterThanOrEqual(400)
+    const foreign = await request(await other(), '/calls/' + key)
+    expect(foreign.status).toBe(404)
+    const errors = [await refused.text(), await (await post(key, payload)).text()]
+    await settled()
+    expect(sent).toHaveLength(2)
+    const secrets = { prompt, reply, vendorError, channelKey: credential }
+    expect(leaks(secrets, {
+      logs: logs.lines,
+      tables: await storedText(db),
+      errors,
+      lookup: [await (await request(account, '/calls/' + key)).text()],
+    })).toEqual([])
+    expect(leaks({ account, call: id }, { 'foreign lookup': [await foreign.text()] })).toEqual([])
+  } finally {
+    logs.restore()
+  }
+}))
 
 /** Every frame must match the published contract exactly, so no provider field can pass through. */
 function read(raw: string) {
