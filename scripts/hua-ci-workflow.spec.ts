@@ -60,8 +60,6 @@ describe('Hua CI workflows', () => {
     expect(uploadConfig.path).toBe('${{ runner.temp }}/hua-ci-build.tar.gz')
     expect(uploadConfig['compression-level']).toBe(0)
     expect(buildText).toContain('tar --create --gzip --file "$RUNNER_TEMP/hua-ci-build.tar.gz"')
-    expect(buildText).toContain('find packages apps hua vendor -type d -name node_modules -prune')
-    expect(buildText).toContain('find native/system/packages -type d -name bin')
     expect(buildText).toContain('source hua/scripts/engineer-env.sh CI >/dev/null')
     expect(build['timeout-minutes']).toBe(30)
     const packageFilesCheck = steps(ci, 'ci-build').find(step => step.name === 'Check Hua runtime package files')
@@ -90,6 +88,40 @@ describe('Hua CI workflows', () => {
     expect(testSteps.some(step => step.name === 'Verify restored vendored package imports')).toBe(true)
     expect(testText).not.toContain('build:artifacts')
     expect(testText).not.toContain('run lint')
+  })
+
+  it.skipIf(process.platform === 'win32')('archives every built output that later jobs restore, including the native package entry', () => {
+    const archive = steps(workflow('.github/workflows/hua-pr-checks.yml'), 'ci-build')
+      .find(step => step.name === 'Archive built workspace outputs')?.run
+    if (typeof archive !== 'string') throw new TypeError('ci-build must run an archive script')
+    const temp = mkdtempSync(resolve(tmpdir(), 'hua-ci-archive-'))
+    onTestFinished(() => { rmSync(temp, { recursive: true, force: true }) })
+    const outputs = [
+      'apps/desktop/dist/main.js',
+      'hua/packages/canvas/canvas/lib/index.js',
+      'native/system/packages/entry/lib/flock.js',
+      'native/system/packages/entry/lib/index.js',
+      'native/system/packages/linux-x64/bin/landlock-run',
+      'packages/session/session-persistence-jsonl/lib/index.js',
+      'vendor/cordis/lib/index.js',
+    ]
+    const excluded = [
+      'native/system/packages/entry/node_modules/dependency/lib/index.js',
+      'native/system/packages/entry/src/index.ts',
+      'packages/session/session-persistence-jsonl/node_modules/dependency/dist/index.js',
+    ]
+    const repo = resolve(temp, 'repo')
+    for (const file of [...outputs, ...excluded]) {
+      mkdirSync(dirname(resolve(repo, file)), { recursive: true })
+      writeFileSync(resolve(repo, file), '')
+    }
+    const run = (command: string, args: string[]) => execFileSync(command, args, {
+      cwd: repo, encoding: 'utf8', timeout: 5000, env: { PATH: process.env.PATH, RUNNER_TEMP: temp },
+    })
+    run('bash', ['-e', '-c', archive])
+    const files = run('tar', ['--list', '--gzip', '--file', resolve(temp, 'hua-ci-build.tar.gz')])
+      .split('\n').filter(path => path !== '' && !path.endsWith('/'))
+    expect(files.sort()).toEqual(outputs)
   })
 
   it('checks generated files and Hua profile assembly independently of changed files', () => {
@@ -219,6 +251,17 @@ describe('Hua CI workflows', () => {
     expect(text).not.toMatch(/\bbuild:|\bpnpm (?:run )?build\b/)
     expect(JSON.stringify(desktop)).not.toContain('secrets.')
     for (const step of desktopSteps) expect(step).not.toHaveProperty('continue-on-error')
+    // A missing native entry must fail the shard before any case starts and waits for its timeout.
+    const imports = desktopSteps.findIndex(step => step.id === 'native-imports')
+    expect(desktopSteps[imports - 1]?.name).toBe('Restore built workspace outputs')
+    for (const entry of ['landlock-run', 'flock']) {
+      expect(desktopSteps[imports]?.run).toContain("await import('@deepseek-ai/node-addon-system/" + entry + "')")
+    }
+    for (const step of desktopSteps.slice(imports + 1, -1)) {
+      if (typeof step.if === 'string' && step.if.includes('cancelled()')) {
+        expect(step.if, String(step.name)).toContain("steps.native-imports.outcome == 'success'")
+      }
+    }
     expect(desktopSteps.at(-1)).toMatchObject({
       if: 'failure()',
       with: { name: 'hua-e2e-results-${{ matrix.shard }}', path: 'hua/e2e/.results', 'include-hidden-files': true },
