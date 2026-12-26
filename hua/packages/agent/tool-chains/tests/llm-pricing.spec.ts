@@ -245,8 +245,8 @@ describe('product profile LLM pricing & limits resolution without static routes'
     })
   })
 
-  it('estimates non-zero USD cost, approves, and executes screenplay, style, watch chains, and playbooks on built-in catalog models', async () => {
-    const { ctx, home, jobs, replyText, openSession, invokeTool } = await createProductChainsAssembly()
+  it('uses actual USD costs without approval for writing, style and video observations', async () => {
+    const { ctx, home, replyText, openSession, invokeTool } = await createProductChainsAssembly()
     const { agent, canvasId } = await openSession('builtin-gpt4o', { provider: 'openai', model: 'gpt-4o' })
 
     const approvalRequests: ApprovalRequest[] = []
@@ -255,28 +255,12 @@ describe('product profile LLM pricing & limits resolution without static routes'
       return 'allowed-once'
     })
 
-    // 1. chain_run screenplay -> non-zero built-in USD estimate, approved, and runs through fake transport.
-    const screenplayRes = await invokeTool(agent, 'chain_run', {
-      chain: 'screenplay',
-      locale: 'zh-Hans',
-      idempotencyKey: 'builtin-screenplay-1',
-      intent: {
-        instruction: '写一场雨夜渡口重逢戏',
-        target: { kind: 'create', title: '第一集剧本' },
-      },
+    const screenplayRes = await invokeTool(agent, 'write_script', { instruction: '写一场雨夜渡口重逢戏', title: '第一集剧本' })
+    expect(screenplayRes.value).toMatchObject({
+      receipt: { kind: 'document', version: 1 }, result: { usage: { currency: 'USD' } },
     })
-    expect(screenplayRes.isError, JSON.stringify(screenplayRes)).toBe(false)
-    const screenplayMeta = z.object({
-      runId: z.string(),
-      estimate: z.object({ amount: z.number(), currency: z.string() }),
-    }).parse(screenplayRes.value)
-    expect(screenplayMeta.estimate.currency).toBe('USD')
-    expect(screenplayMeta.estimate.amount).toBeGreaterThan(0)
-    expect(approvalRequests).toHaveLength(1)
-    await jobs.at(-1)?.done
-    expect(ctx.chains.outcome(brandString<chains.ChainRunId>(screenplayMeta.runId))?.status).toBe('succeeded')
+    expect(z.object({ result: z.object({ usage: z.object({ amount: z.number().positive() }) }) }).safeParse(screenplayRes.value).success).toBe(true)
 
-    // 2. chain_run style on deepseek/deepseek-flash -> non-zero built-in USD estimate and succeeds.
     const dsSession = await openSession('builtin-deepseek', { provider: 'deepseek', model: 'deepseek-flash' })
     replyText.current = JSON.stringify({
       summary: '冷青霓虹雨夜',
@@ -284,23 +268,11 @@ describe('product profile LLM pricing & limits resolution without static routes'
       video: { prompt: 'slow tracking shot' },
       referenceNotes: ['高反差街灯倒影'],
     })
-    const styleRes = await invokeTool(dsSession.agent, 'chain_run', {
-      chain: 'style',
-      locale: 'zh-Hans',
-      idempotencyKey: 'builtin-style-1',
-      intent: { description: '赛博雨夜高对比电影感' },
+    const styleRes = await invokeTool(dsSession.agent, 'set_style', { description: '赛博雨夜高对比电影感' })
+    expect(styleRes.value).toMatchObject({
+      receipt: { kind: 'style', rev: 1 }, result: { usage: { currency: 'USD' } },
     })
-    expect(styleRes.isError, JSON.stringify(styleRes)).toBe(false)
-    const styleMeta = z.object({
-      runId: z.string(),
-      estimate: z.object({ amount: z.number(), currency: z.string() }),
-    }).parse(styleRes.value)
-    expect(styleMeta.estimate.currency).toBe('USD')
-    expect(styleMeta.estimate.amount).toBeGreaterThan(0)
-    await jobs.at(-1)?.done
-    expect(ctx.chains.outcome(brandString<chains.ChainRunId>(styleMeta.runId))?.status).toBe('succeeded')
 
-    // 3. chain_run watch (vision chain) using built-in vision capability + validated default frame sampling.
     const videoFile = join(home, 'watch.mp4')
     await writeFile(videoFile, '0000ftypmp42watch')
     const importedVideo = await ctx.mediaStore.importFile(videoFile, { purpose: 'upload' })
@@ -325,22 +297,11 @@ describe('product profile LLM pricing & limits resolution without static routes'
       differences: [],
       unknowns: [],
     })
-    const watchRes = await invokeTool(agent, 'chain_run', {
-      chain: 'watch',
-      locale: 'zh-Hans',
-      idempotencyKey: 'builtin-watch-1',
-      intent: {
-        segments: [{ mediaId: importedVideo.id, fromMs: 0, toMs: 2_000 }],
-      },
+    const watchRes = await invokeTool(agent, 'watch_video', {
+      segments: [{ mediaId: importedVideo.id, fromMs: 0, toMs: 2_000 }],
     })
-    expect(watchRes.isError, JSON.stringify(watchRes)).toBe(false)
-    const watchMeta = z.object({
-      runId: z.string(),
-      estimate: z.object({ amount: z.number(), currency: z.string() }),
-    }).parse(watchRes.value)
-    expect(watchMeta.estimate.amount).toBeGreaterThan(0)
-    await jobs.at(-1)?.done
-    expect(ctx.chains.outcome(brandString<chains.ChainRunId>(watchMeta.runId))?.status).toBe('succeeded')
+    expect(watchRes.value).toMatchObject({ status: 'succeeded', result: { observations: [expect.any(Object)] } })
+    expect(approvalRequests).toHaveLength(0)
 
     // 4. Playbooks workbench synchronous estimate & run without static routes.
     const pbScope = { kind: 'canvas', id: dsSession.canvasId } as const
@@ -374,7 +335,7 @@ describe('product profile LLM pricing & limits resolution without static routes'
   })
 
   it('prioritizes user-saved prices over built-in prices and invalidates existing quotes when prices change', async () => {
-    const { ctx, jobs, openSession, invokeTool, connectionsRemote } = await createProductChainsAssembly()
+    const { ctx, openSession, invokeTool, connectionsRemote } = await createProductChainsAssembly()
     const { agent, canvasId } = await openSession('override-session', { provider: 'openai', model: 'gpt-4o' })
 
     // Save a CNY override for openai/gpt-4o via Remote.
@@ -418,80 +379,23 @@ describe('product profile LLM pricing & limits resolution without static routes'
       code: 'HUA_CHAIN_APPROVAL_REQUIRED',
     }))
 
-    // 2. chain_run tool invalidates stale quote if price changes during approval wait, then succeeds on re-estimation.
-    let mutateDuringApproval = true
-    vi.spyOn(ctx.approval, 'request').mockImplementation(async () => {
-      if (mutateDuringApproval) {
-        mutateDuringApproval = false
-        connectionsRemote.saveModelPrice({
-          provider: 'openai',
-          model: 'gpt-4o',
-          currency: 'CNY',
-          input: 6,
-          output: 18,
-        })
-      }
-      return 'allowed-once'
+    const approval = vi.spyOn(ctx.approval, 'request')
+    const saved = await invokeTool(agent, 'write_script', { instruction: '写开场', title: '渡口' })
+    expect(saved.value).toMatchObject({
+      status: 'succeeded', result: { usage: { currency: 'CNY', amount: (120 * 8 + 60 * 24) / 1e6 } },
     })
-
-    const drifted = await invokeTool(agent, 'chain_run', {
-      chain: 'screenplay',
-      locale: 'zh-Hans',
-      idempotencyKey: 'tool-drift-1',
-      intent: {
-        instruction: '写第一场',
-        target: { kind: 'create', title: '剧本' },
-      },
-    })
-    expect(drifted).toMatchObject({
-      isError: true,
-      error: { info: { code: 'HUA_SPEND_NOT_APPROVED' } },
-    })
-
-    // Re-estimate with stable user price -> succeeds in CNY!
-    const retried = await invokeTool(agent, 'chain_run', {
-      chain: 'screenplay',
-      locale: 'zh-Hans',
-      idempotencyKey: 'tool-drift-2',
-      intent: {
-        instruction: '写第一场',
-        target: { kind: 'create', title: '剧本' },
-      },
-    })
-    expect(retried.isError, JSON.stringify(retried)).toBe(false)
-    expect(retried.value).toMatchObject({
-      estimate: { currency: 'CNY' },
-    })
-    await jobs.at(-1)?.done
+    expect(approval).not.toHaveBeenCalled()
   })
 
   it('covers unknown price, catalog zero price (NO_COST), explicit 0 free price, and missing model limits with model identifiers', async () => {
-    const { ctx, jobs, openSession, invokeTool, connectionsRemote } = await createProductChainsAssembly()
-    vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
-
-    const reqArgs = (key: string) => ({
-      chain: 'screenplay',
-      locale: 'zh-Hans',
-      idempotencyKey: key,
-      intent: {
-        instruction: '写开场',
-        target: { kind: 'create', title: `稿-${key}` },
-      },
-    })
-
-    // 1. Unknown model price -> rejected with HUA_CHAIN_ESTIMATE_UNAVAILABLE naming local/unknown-chat.
+    const { ctx, openSession, invokeTool, connectionsRemote } = await createProductChainsAssembly()
+    const approval = vi.spyOn(ctx.approval, 'request')
+    const reqArgs = (title: string) => ({ title, instruction: '写开场' })
     const unknownSession = await openSession('unknown-price', { provider: 'local', model: 'unknown-chat' })
-    const unknownRes = await invokeTool(unknownSession.agent, 'chain_run', reqArgs('k-unknown'))
-    expect(unknownRes).toMatchObject({
-      isError: true,
-      error: { info: { code: 'HUA_CHAIN_ESTIMATE_UNAVAILABLE' } },
-    })
-    expect(JSON.stringify(unknownRes)).toContain('local/unknown-chat')
-    // 对话卡片按这两段文字提供价格设置入口。
-    expect(JSON.stringify(unknownRes)).toContain('缺少模型价格')
-    expect(JSON.stringify(unknownRes)).toContain('（模型：local/unknown-chat）')
-
-    // Also verify ChainError carries details.model directly on Host ChainSpend.
+    const unknownRes = await invokeTool(unknownSession.agent, 'write_script', reqArgs('k-unknown'))
+    expect(unknownRes.value).toMatchObject({ status: 'succeeded', result: { usage: { metrics: { unpriced: 1 } } } })
+    expect(unknownRes.value).not.toHaveProperty('result.usage.amount')
+    // Only callers explicitly requesting a price need one.
     await expect(ctx.chainSpend.prepareSpend(
       {
         scope: { kind: 'canvas', id: unknownSession.canvasId },
@@ -509,17 +413,14 @@ describe('product profile LLM pricing & limits resolution without static routes'
       details: { model: 'local/unknown-chat', priceMissing: true },
     })
 
-    // 2. Built-in catalog zero price (NO_COST on nvidia/minimaxai/minimax-m3.1-flash) -> rejected as unknown, never free!
+    // Catalog placeholders differ from explicit user-configured zero rates.
     const zeroCatalogSession = await openSession('zero-catalog', {
       provider: 'nvidia',
       model: 'minimaxai/minimax-m3.1-flash',
     })
-    const zeroCatalogRes = await invokeTool(zeroCatalogSession.agent, 'chain_run', reqArgs('k-zero-catalog'))
-    expect(zeroCatalogRes).toMatchObject({
-      isError: true,
-      error: { info: { code: 'HUA_CHAIN_ESTIMATE_UNAVAILABLE' } },
-    })
-    expect(JSON.stringify(zeroCatalogRes)).toContain('nvidia/minimaxai/minimax-m3.1-flash')
+    const zeroCatalogRes = await invokeTool(zeroCatalogSession.agent, 'write_script', reqArgs('k-zero-catalog'))
+    expect(zeroCatalogRes.value).toMatchObject({ status: 'succeeded', result: { usage: { metrics: { unpriced: 1 } } } })
+    expect(zeroCatalogRes.value).not.toHaveProperty('result.usage.amount')
 
     // 3. Explicit user 0 price -> accepted as free (amount === 0) and runs to completion!
     connectionsRemote.saveModelPrice({
@@ -529,12 +430,9 @@ describe('product profile LLM pricing & limits resolution without static routes'
       input: 0,
       output: 0,
     })
-    const freeRes = await invokeTool(unknownSession.agent, 'chain_run', reqArgs('k-explicit-zero'))
-    expect(freeRes.isError, JSON.stringify(freeRes)).toBe(false)
-    expect(freeRes.value).toMatchObject({
-      estimate: { amount: 0, currency: 'CNY' },
-    })
-    await jobs.at(-1)?.done
+    const freeRes = await invokeTool(unknownSession.agent, 'write_script', reqArgs('k-explicit-zero'))
+    expect(freeRes.value).toMatchObject({ result: { usage: { amount: 0, currency: 'CNY' } } })
+    expect(approval).not.toHaveBeenCalled()
 
     // 4. Model missing limits (no contextWindow or no output cap) -> rejected with model identifier!
     ctx.llm.registerAdapter(['limitless'], new LimitTestAdapter((provider, model) => (
@@ -545,7 +443,7 @@ describe('product profile LLM pricing & limits resolution without static routes'
     for (const badModel of ['no-window', 'no-output-cap']) {
       connectionsRemote.saveModelPrice({ provider: 'limitless', model: badModel, currency: 'USD', input: 1, output: 2 })
       const badSession = await openSession(`bad-${badModel}`, { provider: 'limitless', model: badModel })
-      const badRes = await invokeTool(badSession.agent, 'chain_run', reqArgs(`k-${badModel}`))
+      const badRes = await invokeTool(badSession.agent, 'write_script', reqArgs(`k-${badModel}`))
       expect(badRes).toMatchObject({
         isError: true,
         error: { info: { code: 'HUA_CHAIN_ESTIMATE_UNAVAILABLE' } },

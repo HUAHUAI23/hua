@@ -171,7 +171,7 @@ export async function createChainToolHost(options: ChainTestOptions = {}) {
             status: 'succeeded',
             usage: usageEstimate,
             diagnostics: [],
-            candidate: { chain: 'screenplay', content: '# 第一场\n雨夜霓虹。', basisRefs: [] },
+            candidate: { chain: 'screenplay', content: '# 第一场\n雨夜霓虹。', basisRefs: chainHost.screenplayBasisRefs(request.intent) },
           }
         case 'style':
           return {
@@ -209,7 +209,7 @@ export async function createChainToolHost(options: ChainTestOptions = {}) {
             candidate: {
               chain: 'storyboard',
               content: 's01: 雨夜开场\ns02: 人物回眸',
-              basisRefs: [{ documentId: request.intent.script.documentId, version: request.intent.script.version }],
+              basisRefs: chainHost.storyboardBasisRefs(request.intent),
               shots: [
                 { shotId: shotId('s01'), body: '雨夜霓虹街道全景', durationSeconds: 4 },
                 { shotId: shotId('s02'), body: '林雾回眸特写', durationSeconds: 5, predecessor: shotId('s01') },

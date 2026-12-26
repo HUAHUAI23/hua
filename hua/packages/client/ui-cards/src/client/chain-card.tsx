@@ -121,7 +121,7 @@ function Review({ meta, session, actions, t }: Props & { meta: Exclude<ChainMeta
       {run.application !== 'playbook' && <button type="button" disabled={pending}
         onClick={() => { submit(() => actions.cancelChain(session, id)) }}>{t('cancelTask')}</button>}
     </>}
-    {outcome && <small>{t('plyUsed', { amount: `${outcome.usage.amount} ${outcome.usage.currency}` })}</small>}
+    {outcome && outcome.usage.currency !== 'unknown' && <small>{t('plyUsed', { amount: `${outcome.usage.amount} ${outcome.usage.currency}` })}</small>}
     {outcome && 'errorCode' in outcome && <p role="alert">{outcome.errorCode}</p>}
     {outcome?.diagnostics.map((d, i) => <p key={i}>{d.shotId} {d.code} · {d.message}</p>)}
     {candidate && 'content' in candidate && <>

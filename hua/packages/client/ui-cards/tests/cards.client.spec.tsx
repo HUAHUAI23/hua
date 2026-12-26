@@ -327,7 +327,7 @@ function review(chain: string, application: string, details: object, running = f
       if (!signal.aborted) await new Promise(resolve => { signal.addEventListener('abort', resolve) })
     },
   }
-  const input = { ...props, sessionId: 'session', actions, toolName: 'chain_read', block: { meta: { presentationMeta: meta } } }
+  const input = { ...props, sessionId: 'session', actions, toolName: chain === 'assets_extract' ? 'extract_assets' : 'chain_read', block: { meta: { presentationMeta: meta } } }
   const view = render(<Card {...input as ComponentProps<typeof Card>} />)
   fireEvent.click(view.getByText(en.chainLive))
   return { view, applyChain, cancelChain, openDocument, locateAsset, runId, scope }
@@ -418,6 +418,8 @@ it('shows description-only and variant-only changes before confirming an asset',
   expect(view.getByText(/winter · Snow coat/)).toBeTruthy()
   expect(view.getByText('Create · Character · Mei')).toBeTruthy()
   expect(applyChain).not.toHaveBeenCalled()
+  await act(async () => { fireEvent.click(view.getAllByText(en.chainApply)[1]!) })
+  expect(applyChain).toHaveBeenCalledWith('session', expect.any(String), { kind: 'asset', itemId: '1' })
 })
 
 it('previews both prompt pairs and cleared exclusions for a style revision', async () => {

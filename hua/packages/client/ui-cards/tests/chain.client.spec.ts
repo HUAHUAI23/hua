@@ -9,6 +9,10 @@ it('restores a recorded summary only for the matching tool and version', () => {
     blockedShotIds: ['s02'], receiptCount: 0, diagnosticCount: 1, usage: { currency: 'CNY', amount: 2 },
   }
   expect(readChain('chain_read', JSON.parse(JSON.stringify(meta)))).toEqual(meta)
+  expect(readChain('compile_shots', meta)).toEqual(meta)
+  expect(readChain('extract_assets', meta)).toBeNull()
+  const candidates = { ...meta, chain: 'assets_extract' }
+  expect(readChain('extract_assets', candidates)).toEqual(candidates)
   expect(readChain('chain_run', meta)).toBeNull()
   expect(readChain('chain_read', { ...meta, version: 2 })).toBeNull()
   expect(readChain('chain_read', { ...meta, blockedShotIds: [{}] })).toBeNull()
