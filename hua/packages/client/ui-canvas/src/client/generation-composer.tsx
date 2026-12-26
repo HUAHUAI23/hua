@@ -1,5 +1,6 @@
 /** Dynamic ModelSpec composer panel with Run and Cancel actions for video and image generation nodes. */
 
+import { downstreamNodes, extractErrorCode, RunEstimate, useNodeQuote, useRunPrice } from './run-price.tsx'
 import { useAssetNames } from './asset-names.ts'
 import { IconChevronDownOutlineRegular, IconLoadingOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 
@@ -18,64 +19,8 @@ import css from './surface.module.css'
 
 type GenerationNodeData = Extract<CanvasNode['data'], { nodeType: 'video_generation' | 'image_generation' }>
 
-function extractErrorCode(error: unknown): string | undefined {
-  if (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string') {
-    return error.code
-  }
-  if (error instanceof Error) {
-    const match = /\bHUA_(?:GEN|FLOW|CANVAS|TASK)_[A-Z0-9_]+\b/.exec(error.message)
-    if (match) return match[0]
-  }
-  return undefined
-}
-
-type QuoteState = { key: string } & ({ amount: number; expiresAt: number } | { error: string })
-
 const noSubscription = () => () => {}
 const noSnapshot = () => undefined
-
-/** 报价只属于本次选择。等待编辑保存后再询价，忽略取消后才到达的响应。 */
-function useNodeQuote({ quoteNode, id, t }: CanvasComposerProps, key: string | undefined) {
-  const [result, setResult] = useState<QuoteState>()
-  const [attempt, setAttempt] = useState(0)
-  const retry = useCallback(() => { setResult(undefined); setAttempt(value => value + 1) }, [])
-  useEffect(() => {
-    if (!key || !quoteNode) {
-      setResult(undefined)
-      return
-    }
-    const controller = new AbortController()
-    const { signal } = controller
-    let expiry: ReturnType<typeof setTimeout> | undefined
-    const timer = setTimeout(() => {
-      void quoteNode(id, signal).then(quote => {
-        if (signal.aborted) return
-        const remaining = quote.expiresAt - Date.now()
-        if (remaining <= 0) {
-          setResult({ key, error: 'priceFailed' })
-          return
-        }
-        setResult({ key, ...quote })
-        expiry = setTimeout(retry, remaining)
-      }).catch((error: unknown) => {
-        if (!signal.aborted) setResult({ key, error: extractErrorCode(error) ?? 'priceFailed' })
-      })
-    }, 250)
-    return () => {
-      controller.abort()
-      clearTimeout(timer)
-      clearTimeout(expiry)
-    }
-  }, [key, attempt, id, quoteNode, retry])
-  const active = result?.key === key ? result : undefined
-  const quote = active && 'amount' in active && active.expiresAt > Date.now() ? active : undefined
-  const failed = active && 'error' in active
-  return {
-    quote, retry,
-    error: failed ? t(active.error === 'HUA_PRICING_MISSING' ? 'priceMissing' : 'priceFailed') : undefined,
-    label: quote ? t('estimatedCost', { amount: quote.amount.toLocaleString() }) : key && !failed ? t('fetchingPrice') : undefined,
-  }
-}
 
 /**
  * Map a flow or generation error code to a localized user-facing message.
@@ -352,7 +297,10 @@ export function GenerationComposer(props: CanvasComposerProps) {
   const key = cloud && !blocked && !busy && data && readiness?.canRun
     ? JSON.stringify([id, view?.cloud.revision, schemaValidationKey, data.prompt, data.mediaSlots, continuation])
     : undefined
-  const price = useNodeQuote(props, key)
+  const price = useNodeQuote(props, key, useMemo(() => [id], [id]))
+  const downstream = useMemo(() => hasDownstream && flows?.runDownstream && props.nodes && props.edges
+    ? downstreamNodes(id, props.nodes, props.edges) : [], [hasDownstream, flows, id, props.nodes, props.edges])
+  const downstreamPrice = useRunPrice(props, downstream, t)
   const [preview, setPreview] = useState<{ amount: number; currency: string } | null>()
   const estimate = flows?.estimate
   const readyToPrice = !cloud && !blocked && !!data?.prompt.trim() && !!selectedModel && !busy
@@ -425,6 +373,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
           return
         }
       }
+      if (downstream && !downstreamPrice.ready()) return
       const runHandle = downstream && flows.runDownstream
         ? await flows.runDownstream({ nodeId: targetId })
         : await flows.run({ nodeId: targetId })
@@ -648,7 +597,8 @@ export function GenerationComposer(props: CanvasComposerProps) {
                   <button type="button" aria-label={t('rerunDownstream')} className={css.runOptions}
                     disabled={!canRun} popoverTarget={`run-options-${id}`}><IconChevronDownOutlineRegular size={14} /></button>
                   <div id={`run-options-${id}`} popover="auto" className={css.runMenu}>
-                    <button type="button" disabled={!canRun} onClick={event => {
+                    <RunEstimate price={downstreamPrice} t={t} />
+                    <button type="button" disabled={!canRun || !downstreamPrice.ready()} onClick={event => {
                       event.currentTarget.parentElement?.hidePopover()
                       void handleRun(true)
                     }}>{t('rerunDownstream')}</button>

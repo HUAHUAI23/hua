@@ -1601,10 +1601,20 @@ export function Surface({
     resolvedOnChangeNode(id, { ...data, mediaView })
     await pendingEdits.flush(id)
   }, [effectiveFlows, effectiveGetNode, pendingEdits, resolvedOnChangeNode])
+  const quoteNode = useMemo(() => {
+    const quote = generation?.quoteNode?.bind(generation)
+    if (!quote) return undefined
+    return async (id: NodeId, signal: AbortSignal) => {
+      await pendingEdits.flush(id)
+      signal.throwIfAborted()
+      return quote(canvasId, id, signal)
+    }
+  }, [canvasId, generation, pendingEdits])
   const nodeContext = useMemo(
     () => (mirror ? {
       mirror,
       registry,
+      billing, quoteNode,
       urlFor,
       t,
       models: resolvedModels,
@@ -1632,7 +1642,7 @@ export function Surface({
       ...(documents ? { documents } : {}),
       canvasId,
     } : null),
-    [mirror, registry, urlFor, t, resolvedModels, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, resolvedOnChangeNode, selectOutput, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, bridgeValidateParams, highlightStore, collapsedGroupIds, toggleGroupCollapse, handleGroupLayoutChange, activeFocusedSectionId, handleEnterSectionFocus, locateNode, hasUngroupAction, handleUngroup, locateConversation, actions.openMedia, documents, canvasId],
+    [mirror, registry, billing, quoteNode, urlFor, t, resolvedModels, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, resolvedOnChangeNode, selectOutput, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, bridgeValidateParams, highlightStore, collapsedGroupIds, toggleGroupCollapse, handleGroupLayoutChange, activeFocusedSectionId, handleEnterSectionFocus, locateNode, hasUngroupAction, handleUngroup, locateConversation, actions.openMedia, documents, canvasId],
   )
   const selectedNodes = useMemo(
     () => (projectedGraph?.nodes ?? []).filter(node => node.selected && !node.hidden),
@@ -1925,15 +1935,6 @@ export function Surface({
     }
   }, [canvasId, generation])
   const names = vocabulary?.id === canvasId ? vocabulary.names : undefined
-  const quoteNode = useMemo(() => {
-    const quote = generation?.quoteNode?.bind(generation)
-    if (!quote) return undefined
-    return async (id: NodeId, signal: AbortSignal) => {
-      await pendingEdits.flush(id)
-      signal.throwIfAborted()
-      return quote(canvasId, id, signal)
-    }
-  }, [canvasId, generation, pendingEdits])
   const loadAssets = useMemo(() => generation?.listAssetImages?.bind(generation, canvasId), [canvasId, generation])
   const setMediaUploading = useMemo(() => runtimeStore.setMediaUploading.bind(runtimeStore), [runtimeStore])
   const selectedOutputs = selectedNode && 'mediaView' in selectedNode.data
@@ -2504,7 +2505,7 @@ export function Surface({
             ? selectedNodes[0]?.data.title
             : <><strong>{selectedNodes.length} {t('selectedCount')}</strong><small>{t('batchActions')}</small></>}
         </span>
-        {multiple && effectiveFlows && mirror && <SelectionRun key={selectionIds.join(',')} t={t} selected={selectionIds}
+        {multiple && effectiveFlows && mirror && <SelectionRun key={selectionIds.join(',')} t={t} selected={selectionIds} billing={billing} quoteNode={quoteNode}
           nodes={mirror.listNodes()} edges={mirror.listEdges()} disabled={disabled || runStateSync !== 'ready'} flows={effectiveFlows}
           subscribe={effectiveSubscribeRuntime} runtime={effectiveGetRuntime} />}
         {canGroupFlow && (

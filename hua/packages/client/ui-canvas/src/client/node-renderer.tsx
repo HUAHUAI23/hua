@@ -14,6 +14,7 @@ import {
   resolveContinuationPreview,
 } from './continuation.ts'
 import { documentRefNodeDefinition, type CanvasDocumentBridge } from './document-ref-node.tsx'
+import type { RunPricing } from './run-price.tsx'
 import { NodeRunOverlay, resolveDisplayRunStatus } from './node-run-overlay.tsx'
 import { isSectionNode } from '../sections.ts'
 import type {
@@ -45,7 +46,7 @@ import { nodeSizes } from './node-size.ts'
 import css from './surface.module.css'
 
 /** Shared runtime context consumed by memoized node views inside React Flow. */
-export interface CanvasNodeContextValue {
+export interface CanvasNodeContextValue extends RunPricing {
   mirror: Mirror
   registry: NodeUiRegistry
   urlFor: (id: MediaObjectId, variant?: CanvasMediaVariant) => string
@@ -431,6 +432,10 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
       flows={ctx.flows}
       runStateSync={ctx.runStateSync}
       hasDownstream={hasDownstream}
+      billing={ctx.billing}
+      quoteNode={ctx.quoteNode}
+      nodes={ctx.mirror.listNodes()}
+      edges={allEdges}
       {...(continuationPreview && slotSourceIds.length === 1 ? { continuedTitle: continuationPreview.sourceTitle } : {})}
     />
   ) : null

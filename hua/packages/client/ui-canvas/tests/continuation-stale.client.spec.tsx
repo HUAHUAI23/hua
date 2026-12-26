@@ -16,6 +16,7 @@ import {
 import { Mirror } from '../src/client/mirror.ts'
 import { defaultMediaUrlFor, type CanvasNodeRuntimeState, type CanvasTranslate } from '../src/client/node-registry.ts'
 import { CanvasNodeProvider, createDefaultNodeUiRegistry, RegisteredNodeView } from '../src/client/node-renderer.tsx'
+import { SelectionRun } from '../src/client/selection-run.tsx'
 import { NodeRunOverlay } from '../src/client/node-run-overlay.tsx'
 import { createNodeRuntimeStore } from '../src/client/node-runtime.ts'
 import { Surface, type CanvasGenerationBridge } from '../src/client/surface.tsx'
@@ -83,6 +84,7 @@ const ZH_DICT: Record<string, string> = {
   continuationTailFrameUnavailable: '尾帧预览不可用',
   staleBadge: '已过期',
   staleUpstreamUpdated: '上游版本已更新',
+  estimatedCost: '预计 {amount} 额度',
   rerunNode: '重新运行',
   rerunDownstream: '从此处向下重跑',
   slotFirstFrame: '首帧',
@@ -494,6 +496,117 @@ describe('VideoGenerationCard continuation actions', () => {
     expect(screen.queryByTestId('video-continuation-run-together')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '等 镜头 1' }))
     expect(onLocateNode).toHaveBeenCalledWith(sourceNodeId)
+  })
+})
+
+describe('Cloud prices before submission', () => {
+  function prices(video: 'cloud' | 'byok' = 'cloud') {
+    const listeners = new Set<() => void>()
+    const cloud = { summary: 'Pro', blocked: undefined, revision: 1 }
+    let state: ReturnType<import('@hua/ui-settings-models/client').ModelBilling['get']> = {
+      failed: false, sources: { image: 'cloud', video }, cloud,
+    }
+    const billing = {
+      get: () => state, DraftNotice: () => null, openModels: vi.fn(), openAccount: vi.fn(),
+      subscribe: (notify: () => void) => { listeners.add(notify); return () => { listeners.delete(notify) } },
+    }
+    const quoteNode = vi.fn(async (_id: NodeId) => ({ amount: 12, expiresAt: Date.now() + 60_000 }))
+    function offline(source: 'cloud' | 'byok') {
+      act(() => {
+        state = { ...state, sources: { image: source, video: source }, cloud: { ...cloud, blocked: '离线' } }
+        for (const notify of listeners) notify()
+      })
+    }
+    return { billing, quoteNode, offline }
+  }
+
+  it.each(['free', 'group'])('prices selected images and keeps %s submissions disabled offline until BYOK', async kind => {
+    const group = makeFlowGroup(newNodeId(), 'Group')
+    const parent = kind === 'group' ? { parentId: group.id } : {}
+    const a = makeImageNode({ title: 'A', ...parent })
+    const b = makeImageNode({ title: 'B', ...parent })
+    const unrelated = makeImageNode({ title: 'Other' })
+    const { billing, quoteNode, offline } = prices()
+    const run = vi.fn()
+    const runGroup = vi.fn()
+    render(<SelectionRun t={t} nodes={[group, a, b, unrelated]} edges={[]} disabled={false}
+      selected={kind === 'group' ? [group.id, a.id] : [a.id, b.id]} flows={{ run, runGroup, cancel: vi.fn() }}
+      billing={billing} quoteNode={quoteNode} subscribe={() => vi.fn()} runtime={() => undefined} />)
+    const button = screen.getByRole('button', { name: 'runSelected' })
+    expect(button).toHaveProperty('disabled', true)
+    expect(await screen.findByText('预计 24 额度')).toBeTruthy()
+    expect(quoteNode.mock.calls.map(([id]) => id)).toEqual([a.id, b.id])
+    expect(button).toHaveProperty('disabled', false)
+    offline('cloud')
+    expect(button).toHaveProperty('disabled', true)
+    fireEvent.click(button)
+    expect(run).not.toHaveBeenCalled()
+    expect(runGroup).not.toHaveBeenCalled()
+    offline('byok')
+    fireEvent.click(button)
+    await waitFor(() => {
+      if (kind === 'group') expect(runGroup).toHaveBeenCalledWith({ groupId: group.id })
+      else expect(run.mock.calls).toEqual([[{ nodeId: a.id }], [{ nodeId: b.id }]])
+    })
+    expect(quoteNode).toHaveBeenCalledTimes(2)
+  })
+
+  it('quotes only the cloud nodes on the selected group path and requires a complete estimate', async () => {
+    const group = makeFlowGroup(newNodeId(), 'Group')
+    const a = makeImageNode({ title: 'A', parentId: group.id })
+    const b = makeImageNode({ title: 'B', parentId: group.id })
+    const c = makeVideoNode({ title: 'C', parentId: group.id })
+    const { billing, quoteNode } = prices('byok')
+    quoteNode.mockRejectedValueOnce(new Error('No quote'))
+    const runGroup = vi.fn()
+    render(<SelectionRun t={t} nodes={[group, a, b, c]} selected={[a.id, c.id]} disabled={false}
+      edges={[{ id: newEdgeId(), source: a.id, target: b.id, kind: 'media', targetSlot: 'inputImages', targetSlotItemId: newSlotItemId() },
+        { id: newEdgeId(), source: b.id, target: c.id, kind: 'media', targetSlot: 'referenceImages', targetSlotItemId: newSlotItemId() }]}
+      flows={{ run: vi.fn(), runGroup, cancel: vi.fn() }} billing={billing} quoteNode={quoteNode}
+      subscribe={() => vi.fn()} runtime={() => undefined} />)
+    const retry = await screen.findByRole('button', { name: 'retryPrice' })
+    const submit = screen.getByRole('button', { name: 'runSelected' })
+    expect(submit).toHaveProperty('disabled', true)
+    fireEvent.click(retry)
+    expect(await screen.findByText('预计 24 额度')).toBeTruthy()
+    expect(quoteNode.mock.calls.map(([id]) => id)).toEqual([a.id, b.id, a.id, b.id])
+    expect(runGroup).not.toHaveBeenCalled()
+    fireEvent.click(submit)
+    await waitFor(() => { expect(runGroup).toHaveBeenCalledWith({ groupId: group.id, memberIds: [a.id, c.id, b.id] }) })
+  })
+
+  it('shows separate single and downstream totals and blocks both stale reruns offline until BYOK', async () => {
+    const first = makeVideoNode({ title: 'A' })
+    const next = makeVideoNode({ title: 'B' })
+    const { billing, quoteNode, offline } = prices()
+    const run = vi.fn()
+    const runDownstream = vi.fn()
+    render(<NodeRunOverlay nodeId={first.id} nodeType="video_generation" hasDownstream
+      nodes={[first, next, makeVideoNode({ title: 'Other' })]}
+      edges={[{ kind: 'continuation', id: newEdgeId(), source: first.id, target: next.id }]}
+      runtime={{ stale: true, status: 'succeeded' }} t={t} flows={{ run, runDownstream, cancel: vi.fn() }}
+      billing={billing} quoteNode={quoteNode} />)
+    const single = screen.getByTestId('node-stale-rerun-button')
+    const downstream = screen.getByTestId('node-stale-rerun-downstream-button')
+    await waitFor(() => {
+      expect(single.parentElement?.textContent).toContain('预计 12 额度')
+      expect(downstream.parentElement?.textContent).toContain('预计 24 额度')
+    })
+    expect(single).toHaveProperty('disabled', false)
+    expect(downstream).toHaveProperty('disabled', false)
+    offline('cloud')
+    for (const button of [single, downstream]) {
+      expect(button).toHaveProperty('disabled', true)
+      fireEvent.click(button)
+    }
+    expect(run).not.toHaveBeenCalled()
+    expect(runDownstream).not.toHaveBeenCalled()
+    offline('byok')
+    fireEvent.click(single)
+    await waitFor(() => { expect(run).toHaveBeenCalledWith({ nodeId: first.id }) })
+    await waitFor(() => { expect(downstream).toHaveProperty('disabled', false) })
+    fireEvent.click(downstream)
+    await waitFor(() => { expect(runDownstream).toHaveBeenCalledWith({ nodeId: first.id }) })
   })
 })
 
