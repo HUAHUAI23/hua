@@ -36,6 +36,7 @@
         "name": "dav1d",
         "version": "1.5.3",
         "url": "https://downloads.videolan.org/pub/videolan/dav1d/1.5.3/dav1d-1.5.3.tar.xz",
+        "mirrors": ["https://ftp.osuosl.org/pub/videolan/dav1d/1.5.3/dav1d-1.5.3.tar.xz"],
         "sha256": "732010aa5ef461fa93355ed2c6c5fedb48ddc4b74e697eaabe8907eaeb943011",
         "licenses": ["COPYING"]
       },
@@ -43,6 +44,7 @@
         "name": "freetype",
         "version": "2.14.3",
         "url": "https://download.savannah.gnu.org/releases/freetype/freetype-2.14.3.tar.xz",
+        "mirrors": ["https://downloads.sourceforge.net/project/freetype/freetype2/2.14.3/freetype-2.14.3.tar.xz"],
         "sha256": "36bc4f1cc413335368ee656c42afca65c5a3987e8768cc28cf11ba775e785a5f",
         "licenses": ["LICENSE.TXT", "docs/FTL.TXT"]
       },
