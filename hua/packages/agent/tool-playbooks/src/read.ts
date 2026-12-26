@@ -3,7 +3,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { InferArgs } from '@deepseek-ai/dsh-tools'
 import type { DocumentScope } from '@hua/documents'
 import {
-  BUILTIN_METHOD_ID, builtinSnapshot, PlaybookError, type Checkpoint, type MethodId, type ScriptId, type MethodSnapshot, type Playbooks, type RunView, type ScriptView,
+  BUILTIN_METHOD_ID, builtinSnapshot, previewStep, PlaybookError, type Checkpoint, type MethodId, type ScriptId, type MethodSnapshot, type Playbooks, type RunView, type ScriptView,
 } from '@hua/playbooks'
 import { focus, integer, position, text } from './input.ts'
 
@@ -14,8 +14,8 @@ export const builtinLanguage = {
 
 export const read = {
   language: builtinLanguage,
-  view: { ...text, enum: ['methods', 'scripts', 'method', 'script', 'history', 'episodes', 'changes'] },
-  id: { type: 'string', description: '列表以外必填，method 传方法 ID，其余传作品 ID。' },
+  view: { ...text, enum: ['methods', 'scripts', 'method', 'prompt', 'script', 'history', 'episodes', 'changes'] },
+  id: { type: 'string', description: '列表以外必填，method 和 prompt 传方法 ID，其余传作品 ID。' },
   position,
   limit: { type: 'integer', description: '每页 1–20 条，默认 2。' },
   before: { type: 'object', additionalProperties: false, properties: { updatedAt: integer, id: text }, description: '列表续读用 next.before。' },
@@ -107,7 +107,7 @@ function summary(work: ScriptView) {
 /** @param service - 共享工作台。
  * @param scope - 会话作用域。
  * @param args - 分页和定位条件。
- * @returns 不含正文的单页。
+ * @returns 仅按要求预览时含方法指导的单页。
  */
 export function lookup(service: Playbooks, scope: DocumentScope, args: InferArgs<typeof read>) {
   const { view, id, before, limit = 2, offset = 0 } = args
@@ -140,6 +140,17 @@ export function lookup(service: Playbooks, scope: DocumentScope, args: InferArgs
     return { status: view, items, ...(next && { next: { limit, before: { ...next } } }) }
   }
   if (!id || before) invalid()
+  if (view === 'prompt') {
+    const position = args.position ?? invalid()
+    const method = libraryMethod(service, scope, id, args.language)
+    const stage = method.stages.find(item => item.id === position.stageId) ?? invalid()
+    const step = stage.steps.find(item => item.id === position.stepId) ?? invalid()
+    const content = previewStep(method, stage, step)
+    if (offset >= content.length) invalid()
+    const end = offset + 4000
+    return { status: view, methodId: method.id, text: content.slice(offset, end),
+      ...(end < content.length && { next: { offset: end, position, ...(args.language && { language: args.language }) } }) }
+  }
   if (view === 'method') {
     if (args.position) invalid()
     const result = preview(libraryMethod(service, scope, id, args.language), offset, limit)

@@ -129,7 +129,7 @@ function register(ctx: Context): void {
     ctx.effect(() => ctx.huaTools.register(entry), tool)
   }
 
-  instant('playbook_read', '读方法（含内置 builtin）或作品列表、方法步骤、作品当前状态，或按位置读检查点历史、分集与过期依据。续页传回 next 中的字段。候选在工作台查看，正文用 doc_read。', 'read', read,
+  instant('playbook_read', '读方法（含内置 builtin）或作品列表、方法步骤、作品当前状态，或按位置读检查点历史、分集与过期依据。按用户要求传 prompt 和 position 预览步骤发送内容。续页传回 next 中的字段。候选在工作台查看，正文用 doc_read。', 'read', read,
     (args, scope) => lookup(ctx.playbooks, scope, args))
 
   instant('playbook_publish', '发布新的不可变写作方法，返回方法 ID 和阶段摘要。步骤只能引用先前的输出。', 'draft', publish,
