@@ -2048,8 +2048,11 @@ export function Surface({
       }, () => { setFailed(true) }).finally(() => { setSaving(false) })
     },
   }
-  const createImage = (point = flowPoint(), prompt?: string) => {
-    if (!point || disabled) return
+  const encodedDraft = (names ?? emptyNames).encode(draftPrompt)
+  const needsNames = Boolean(generation?.listPromptAssets && !names && draftPrompt.includes('@'))
+  const draftBlocked = needsNames || encodedDraft.choices.length > 0
+  const createImage = (point = flowPoint(), fromDraft = false) => {
+    if (!point || disabled || (fromDraft && draftBlocked)) return
     const { w, h } = registry.get('image_generation')?.defaultSize ?? nodeSizes.image_generation
     setAddMenu(undefined)
     area.current?.focus({ preventScroll: true })
@@ -2060,7 +2063,7 @@ export function Surface({
       y: point.y - h / 2,
       ...(imageModel && { model: imageModel.key }),
       ...(activeFocusedSectionId ? { sectionId: activeFocusedSectionId } : {}),
-    }, prompt)
+    }, fromDraft ? encodedDraft.text : undefined)
   }
   const addLeaf = useCallback((kind: Exclude<CanvasAddLeaf['nodeType'], 'local_upload'>): CanvasAddLeaf => {
     switch (kind) {
@@ -2135,7 +2138,7 @@ export function Surface({
       return
     }
     if (kind === 'image_generation' && !point.drop) {
-      createImage(point.toolbar ? { ...point, y: point.y - 80 / zoom } : point, point.draft ? draftPrompt : undefined)
+      createImage(point.toolbar ? { ...point, y: point.y - 80 / zoom } : point, point.draft)
       return
     }
     const edge = point.drop && edgeForDrop(point.drop, kind)
@@ -2330,7 +2333,7 @@ export function Surface({
       <button type="button" onClick={() => audioDialog.current?.close()}>{t('close')}</button>
       <audio aria-label={audio.title} src={urlFor(audio.mediaId)} controls autoPlay />
     </dialog>}
-    {names === null && graph?.nodes.some(({ data }) => typeof data.prompt === 'string' && data.prompt.includes('@')) && <p className={css.notice} role="alert">{t('assetsFailed')}</p>}
+    {names === null && ((needsNames && !selectedNodes.length && !overview) || graph?.nodes.some(({ data }) => typeof data.prompt === 'string' && data.prompt.includes('@'))) && <p className={css.notice} role="alert">{t('assetsFailed')}</p>}
     <AssetNamesContext.Provider value={names ?? emptyNames}>
     <RunSlot.Provider value={selectedNode && runSlot ? { id: selectedNode.id, element: runSlot, disabled, ...groupActions } : null}>
     {projectedGraph && nodeContext && <CanvasNodeProvider value={nodeContext}>
@@ -2377,7 +2380,7 @@ export function Surface({
       {CANVAS_ADD_MENU_KINDS.filter(kind => !addMenu.drop || edgeForDrop(addMenu.drop, kind)).map((kind, index) => {
         const copy = addMenuCopy(kind, t)
         return <button key={kind} type="button" role="menuitem" autoFocus={index === 0} className={`${css.contextMenuItem} ${css.addMenuItem}`}
-          disabled={disabled} data-node-kind={kind} ref={element => { addMenuItems.current[index] = element }}
+          disabled={disabled || (Boolean(addMenu.draft) && kind === 'image_generation' && draftBlocked)} data-node-kind={kind} ref={element => { addMenuItems.current[index] = element }}
           onClick={() => { createFromMenu(kind, addMenu) }}>
           <span className={css.addMenuIconBox}><AddMenuIcon kind={kind} /></span>
           <span className={css.addMenuText}>
@@ -2604,7 +2607,7 @@ export function Surface({
       className={`${css.canvasDock} ${css.draftDock}`} data-canvas-dock data-draft-dock data-passive={dockPassive}
       onSubmit={event => {
         event.preventDefault()
-        if (draftPrompt.trim()) createImage(flowPoint(), draftPrompt)
+        if (draftPrompt.trim()) createImage(flowPoint(), true)
       }}>
       <button type="button" ref={draftAdd} disabled={disabled || !ready} onClick={openAddMenu}
         aria-label={t('draftAdd')} title={t('draftAdd')} aria-haspopup="menu" aria-expanded={Boolean(addMenu?.draft)}>
@@ -2612,11 +2615,12 @@ export function Surface({
       </button>
       <input value={draftPrompt} disabled={disabled} aria-label={t('draftPrompt')} placeholder={t('draftPrompt')}
         onChange={event => { setDraftPrompt(event.target.value) }} />
-      <button type="submit" disabled={disabled || !ready || !draftPrompt.trim()} aria-label={t('image')} title={t('image')}>
+      <button type="submit" disabled={disabled || !ready || draftBlocked || !draftPrompt.trim()} aria-label={t('image')} title={t('image')}>
         <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M12 19V5M5 12l7-7 7 7" />
         </svg>
       </button>
+      {encodedDraft.choices.length > 0 && <p role="alert" className={css.inspectorAlert}>{t('ambiguousAsset')} {encodedDraft.choices.join(' / ')}</p>}
     </form>}
     {SelectedComposer && selectedNode && <div style={historyOpen ? { display: 'none' } : undefined} className={css.canvasDock} data-canvas-dock data-passive={dockPassive}>
       <SelectedComposer

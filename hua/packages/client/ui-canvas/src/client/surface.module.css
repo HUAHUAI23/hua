@@ -2015,10 +2015,12 @@
 .draftDock {
   width: min(520px, 100% - 24px);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   padding: 16px 10px;
 }
+.draftDock .inspectorAlert { flex-basis: 100%; margin: 0; overflow-wrap: anywhere; }
 .draftDock input {
   flex: 1;
   min-width: 0;
