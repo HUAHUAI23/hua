@@ -344,6 +344,21 @@ async function setupGroup(
   return { ...fixture, groupId, id, task, succeed, submitted, runGroup }
 }
 
+it('blocks manual Seedance reference video runs before submitting any upstream member', async () => {
+  vi.stubEnv('HUA_MODEL_MODE', 'real')
+  onTestFinished(() => { vi.unstubAllEnvs() })
+  const { ctx, id, canvasId, runGroup, create } = await setupGroup(['A', 'B'], [], 2, 'video')
+  ctx.canvas.apply(canvasId, [
+    { op: 'update_node', nodeId: id('B'), patch: {
+      nodeType: 'video_generation', model: ModelKeySchema.parse('video/volcengine/doubao-seedance-2-0-260128'),
+    } },
+    { op: 'connect', edge: { kind: 'media', source: id('A'), target: id('B'), targetSlot: 'referenceVideos' } },
+  ], origin)
+  expect(runGroup).toThrow(/公网 HTTPS/)
+  expect(() => ctx.flows.run(canvasId, { nodeId: id('B') }, origin)).toThrow(/公网 HTTPS/)
+  expect(create).not.toHaveBeenCalled()
+})
+
 it('runs A before B and uses the committed output when B starts', async () => {
   const { ctx, canvasId, create, id, task, succeed, submitted, runGroup } = await setupGroup(['A', 'B'], [['A', 'B']])
   const run = runGroup()

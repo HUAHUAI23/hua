@@ -12,7 +12,7 @@ import { GenTaskIdSchema, GenTaskStatusSchema, NodeIdSchema } from '@hua/contrac
 import { FlowError, resolveNodeTaskInput, type NodeTaskRequest } from '@hua/flows'
 import { GenTaskError, taskApprovalDigest, type GenTask } from '@hua/gen-tasks'
 import {
-  CloudQuoteError, GenerationError, quoteStillValid, taskQuote, type CostEstimate, type GenerationTaskDraft, type ValidatedGeneration,
+  CloudQuoteError, GenerationError, InputMediaError, quoteStillValid, taskQuote, type CostEstimate, type GenerationTaskDraft, type ValidatedGeneration,
 } from '@hua/generation'
 
 export const name = 'hua-tool-generate'
@@ -76,7 +76,7 @@ async function quote(ctx: Context, args: { nodeId: string }, exec: ToolExecution
   } catch (error) {
     if (exec.signal.aborted) throw error
     if (error instanceof NodeInputError) throw error
-    if (error instanceof CloudQuoteError) throw new NodeInputError(error.code, error.message)
+    if (error instanceof CloudQuoteError || error instanceof InputMediaError) throw new NodeInputError(error.code, error.message)
     if (error instanceof CanvasError) {
       throw new NodeInputError(error.code, '请用 canvas_read 确认画布和生图节点仍然存在。')
     }
@@ -154,7 +154,7 @@ async function quoteVideo(ctx: Context, args: { nodeId: string }, exec: ToolExec
   } catch (error) {
     exec.signal.throwIfAborted()
     if (error instanceof NodeInputError) throw error
-    if (error instanceof CloudQuoteError) throw new NodeInputError(error.code, error.message)
+    if (error instanceof CloudQuoteError || error instanceof InputMediaError) throw new NodeInputError(error.code, error.message)
     if (error instanceof CanvasError) throw new NodeInputError(error.code, '请用 canvas_read 确认画布和视频生成节点仍然存在。')
     if (error instanceof GenerationError || error instanceof FlowError) {
       throw new NodeInputError(error.code, '请选择视频生成节点，检查模型、提示词、参数和参考媒体后重新估价。')

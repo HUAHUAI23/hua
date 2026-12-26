@@ -58,7 +58,8 @@ describe('Google images', () => {
     expect(service.validate({ ...draft, media }).media).toEqual(media)
     expect(service.validate({ ...draft, media: [input] }).media).toEqual([input])
     expect(() => service.validate({ ...draft, media: [...media, input] })).toThrow()
-    for (const role of ['first_frame', 'last_frame', 'reference'] as const) {
+    expect(service.validate({ ...draft, media: [{ ...input, role: 'reference' }] }).media).toEqual([{ ...input, role: 'input' }])
+    for (const role of ['first_frame', 'last_frame'] as const) {
       expect(() => service.validate({ ...draft, media: [{ ...input, role }] })).toThrow()
     }
   })

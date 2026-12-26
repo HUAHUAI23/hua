@@ -14,7 +14,7 @@ import * as flows from '@hua/flows'
 import { taskApprovalDigest, type GenTask, type GenTasks } from '@hua/gen-tasks'
 import * as generation from '@hua/generation'
 import { openAIImageSpec } from '@hua/generation-openai-images'
-import { newCanvasId, newEdgeId, newMediaObjectId, newNodeId } from '@hua/ids'
+import { newCanvasId, newEdgeId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
 import { volcengineSeedance20Spec } from '@hua/model-catalog'
 import { assert, describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as plugin from '../src/index.ts'
@@ -340,6 +340,19 @@ describe('Agent video generation tasks', () => {
     expect(ctx.flows.nodeState(canvasId, nodeId)).toBeUndefined()
     expect(create).not.toHaveBeenCalled()
     expect(attachJob).not.toHaveBeenCalled()
+  })
+
+  it('explains local reference video rejection before requesting approval', async () => {
+    vi.stubEnv('HUA_MODEL_MODE', 'real')
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    const { nodes, approve, create, invokeTool } = await setup('queued', 'video')
+    nodes[0] = { ...nodes[0]!, data: { ...video, mediaSlots: { referenceVideos: [{
+      id: newSlotItemId(), order: 0, required: true, source: { type: 'media_object', mediaObjectId: mediaId },
+    }] } } }
+    const result = await invokeTool('generate_video', { nodeId })
+    expect(result.error?.message).toContain('公网 HTTPS')
+    expect(approve).not.toHaveBeenCalled()
+    expect(create).not.toHaveBeenCalled()
   })
 
   it('estimates, approves, runs and attaches an asynchronous video task with safe metadata', async () => {

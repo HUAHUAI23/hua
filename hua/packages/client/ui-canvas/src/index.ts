@@ -18,7 +18,7 @@ import {
   SelectedOutputSchema,
   type NodePatch,
 } from '@hua/contracts'
-import { FlowError, type FlowErrorCode, type FlowRunId, type FlowRunView, type NodeRunState } from '@hua/flows'
+import { FlowError, validatePlanReferences, type FlowErrorCode, type FlowRunId, type FlowRunView, type NodeRunState } from '@hua/flows'
 import { GenTaskError, type GenTask } from '@hua/gen-tasks'
 import { GenerationError } from '@hua/generation'
 import type { CanvasId, GenTaskId, NodeId } from '@hua/ids'
@@ -585,6 +585,7 @@ export class CanvasImages extends TypertRemoteService {
     if (plan.order.length === 0) {
       throw new FlowError('HUA_FLOW_TARGET_INVALID')
     }
+    validatePlanReferences(snapshot, plan.order)
     const startNode = snapshot.nodes.find(item => item.id === nodeId)
     if (startNode && (startNode.data.nodeType === 'video_generation' || startNode.data.nodeType === 'image_generation')) {
       if (!startNode.data.model) {

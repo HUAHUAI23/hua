@@ -5,6 +5,7 @@
 内置目录与规格包含：
 
 - OpenAI：`image/openai/gpt-image-1`（目录条目）
+- Gemini 生图接受最多 14 张参考图，画布的 `reference` 角色在生成配置中转换为厂商的 `input`。
 - 火山 Ark Seedream 图片 `ModelSpec` 与目录条目：`doubao-seedream-5-0-pro-260628`、`doubao-seedream-5-5-261028`
 - 火山 Ark Seedance 视频 `ModelSpec` 与目录条目：`doubao-seedance-2-0-260128`、`doubao-seedance-2-0-fast-260128`、`doubao-seedance-1-5-pro-251215`、`doubao-seedance-2-0-mini-260615`、`doubao-seedance-2-5-260628`、`doubao-seedance-2-5-flash-261115`
 

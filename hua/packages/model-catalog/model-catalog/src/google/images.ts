@@ -64,7 +64,7 @@ const gemini = {
       item.kind === 'image' && (item.role === undefined || item.role === 'input')),
   usage: imageUsage,
 }
-const geminiCapabilities = { outputKind: 'image', maxInputImages, maxOutputs } as const
+const geminiCapabilities = { outputKind: 'image', supportsReferenceImages: true, maxInputImages, maxOutputs } as const
 const geminiFields = {
   prompt,
   count: geminiCount.default(1),

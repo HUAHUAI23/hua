@@ -3191,6 +3191,12 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../../vendor/cordis
+      '@deepseek-ai/dsh-api-gateway':
+        specifier: workspace:*
+        version: link:../../../../packages/api/gateway
+      '@deepseek-ai/dsh-api-remote-access':
+        specifier: workspace:*
+        version: link:../../../../packages/api/remote-access
       '@deepseek-ai/dsh-client-connection':
         specifier: workspace:^
         version: link:../../../../packages/client/connection
@@ -3212,6 +3218,9 @@ importers:
       '@deepseek-ai/dsh-client-ui-slots':
         specifier: workspace:^
         version: link:../../../../packages/client/ui-slots
+      '@deepseek-ai/dsh-typert-registry':
+        specifier: workspace:*
+        version: link:../../../../packages/typert/registry
       '@hua/db':
         specifier: workspace:~
         version: link:../../foundation/db
