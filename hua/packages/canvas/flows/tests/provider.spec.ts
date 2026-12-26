@@ -942,6 +942,39 @@ it('publishes downstream changes when recovery settles an upstream retry before 
   expect(events[1]?.nodes[1]).toMatchObject({ nodeId: id('B'), stale: true })
 })
 
+it.each(['unchanged', 'params', 'prompt', 'model', 'dependency', 'reload'] as const)(
+  'binds queued direct BYOK inputs while allowing the planned upstream output (%s)', async change => {
+    const { ctx, canvasId, groupId, id, nodeType, create, plugin, succeed, submitted } = await setupGroup(['A', 'B'], [['A', 'B']])
+    const spec = ctx.generation.spec.bind(ctx.generation)
+    ctx.set('generation', { spec, validate: (draft: unknown) => draft } as never)
+    const estimate = { direct: true, currency: 'UNPRICED', amount: 0, metrics: {} } as const
+    const agent = { author: 'agent', sessionId: 'session', callId: 'call' } as const
+    const run = ctx.flows.run(canvasId, { groupId }, agent, { estimates: new Map([[id('A'), estimate], [id('B'), estimate]]) })
+    expect(submitted()).toEqual(['A'])
+    if (change === 'reload') await plugin.dispose()
+    if (change === 'dependency') {
+      ctx.canvas.apply(canvasId, [{ op: 'disconnect', edgeId: ctx.canvas.read(canvasId).edges[0]!.id }], origin)
+    } else if (change !== 'unchanged') {
+      ctx.canvas.apply(canvasId, [{ op: 'update_node', nodeId: id('B'), patch: {
+        nodeType,
+        ...(change === 'params' && { params: { size: 'small' } }),
+        ...(change === 'model' && { model: ModelKeySchema.parse('other') }),
+        ...((change === 'prompt' || change === 'reload') && { prompt: 'edited' }),
+      } }], origin)
+    }
+    const mediaObjectId = succeed('A')
+    if (change === 'reload') await ctx.plugin(flows)
+    if (change === 'unchanged') {
+      expect(submitted()).toEqual(['A', 'B'])
+      expect(create.mock.calls[1]?.[0].draft.media).toMatchObject([{ mediaObjectId }])
+    } else {
+      expect(submitted()).toEqual(['A'])
+      expect(ctx.flows.status(run.id).nodes.find(member => member.nodeId === id('B')))
+        .toMatchObject({ status: 'failed', errorCode: 'HUA_FLOW_INPUT_CHANGED' })
+    }
+  },
+)
+
 async function setupCloudGroup(members: readonly string[], edges: readonly (readonly [string, string])[], concurrency = 2) {
   const fixture = await setupGroup(members, edges, concurrency)
   const { ctx, canvasId, groupId, id, nodeType } = fixture
