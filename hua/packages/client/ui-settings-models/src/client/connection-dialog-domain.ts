@@ -42,6 +42,7 @@ export interface ConnectionDraft {
   readonly customFormat: string
   /** Allowed models; empty for every model of the vendor. */
   readonly models: readonly string[]
+  readonly visionModels: readonly string[]
   readonly aliases: Readonly<Record<string, string>>
   readonly weight: string
 }
@@ -113,6 +114,7 @@ export function createDraft(
     format: AUTO_FORMAT,
     customFormat: '',
     models: [],
+    visionModels: [],
     aliases: {},
     weight: '1',
   }
@@ -139,6 +141,7 @@ export function editDraft(vendors: readonly ConnectionVendorView[], connection: 
     format: connection.format === automatic ? AUTO_FORMAT : listed ? connection.format : CUSTOM_FORMAT,
     customFormat: connection.format === automatic || listed ? '' : connection.format,
     models: connection.models,
+    visionModels: connection.visionModels ?? [],
     aliases: connection.modelAliases ?? {},
     weight: String(connection.weight),
   }
@@ -202,6 +205,7 @@ export function modelChoices(offer: VendorOfferView | undefined, models: readonl
  */
 export function isCustomized(draft: ConnectionDraft, offer: VendorOfferView | undefined): boolean {
   return (draft.models.length > 0 && knowsModels(offer))
+    || draft.visionModels.length > 0
     || Object.values(draft.aliases).some(name => name.trim() !== '')
     || draft.weight.trim() !== '1'
     || draft.format !== AUTO_FORMAT
@@ -323,6 +327,7 @@ export function validateDraft(draft: ConnectionDraft, context: ConnectionDraftCo
       ...(baseUrl === undefined ? {} : { baseUrl }),
       ...(draft.vendor ? { vendor: draft.vendor } : {}),
       models: draft.models,
+      ...(draft.visionModels.length > 0 && { visionModels: draft.visionModels }),
       ...(Object.keys(aliases).length > 0 ? { modelAliases: aliases } : {}),
       weight,
       enabled: connection?.enabled ?? true,
