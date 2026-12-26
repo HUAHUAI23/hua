@@ -6,7 +6,7 @@ import { ToolArgsError, type InferValue, type ParameterSchemaSpec, type ToolExec
 import { defineHuaTool, huaToolText, type HuaToolDefinition } from '@hua/agent-kit'
 import { DocumentError } from '@hua/documents'
 import {
-  ReferenceVideoError, type Reference, type ReferenceId, type RefRun, type RequestId, type Shot,
+  ReferenceVideoError, type Reference, type ReferenceId, type RefRun, type RefRunId, type RequestId, type Shot,
 } from '@hua/reference-video'
 import { ZodError } from 'zod'
 import type {} from './host.ts'
