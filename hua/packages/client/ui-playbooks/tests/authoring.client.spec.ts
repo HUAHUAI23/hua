@@ -7,7 +7,7 @@ describe('方法编排', () => {
   const manuscript = { stageId: stage.id, stepId: stage.steps[0]!.id, title: '初稿' }
   const plan = { context: [{ kind: 'source' }], language: 'zh-Hans', title: ' 定稿 ', guidance: ' 保留语气 ', complete: false, episodic: false } as const
 
-  it.each(['rewrite', 'continueWriting'] as const)('%s 必须指定原稿，引用与指导同时保存', purpose => {
+  it.each(['rewritePurpose', 'continueWriting'] as const)('%s 必须指定原稿，引用与指导同时保存', purpose => {
     expect(authoredStep({ ...plan, purpose })).toBeUndefined()
     const step = authoredStep({ ...plan, purpose, manuscript })
     expect(step?.context).toEqual([{ kind: 'source' }, { kind: 'step', stageId: manuscript.stageId, stepId: manuscript.stepId }])

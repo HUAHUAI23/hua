@@ -1191,7 +1191,7 @@ describe('method editor', () => {
     const add = guide.getByRole<HTMLButtonElement>('button', { name: en.addStep })
     expect(add.disabled).toBe(true)
     fireEvent.click(guide.getByTitle(en.removeMaterial + ' · 1.2 · Writing / Final'))
-    choose(guide.getByLabelText(en.manuscript), /Writing \/ Draft/)
+    choose(guide.getByLabelText(en.originalDraft), /Writing \/ Draft/)
     expect(guide.queryByTitle(en.removeMaterial + ' · 1.1 · Writing / Draft')).toBeNull()
     choose(guide.getByLabelText(en.continuationMode), en.withOriginal)
     fireEvent.click(add)

@@ -3,8 +3,8 @@ import type { ContextRef, MethodDefinition, StageDefinition, StepDefinition, Ste
 import { en, formatMessage, zh } from './locales.ts'
 import { newStep, withSteps } from './methodDraft.ts'
 
-export const stageStarts = ['customStage', 'characters', 'world', 'research'] as const
-export const purposes = ['freeWriting', 'analyze', 'rewrite', 'continueWriting', 'combine'] as const
+export const stageStarts = ['customStage', 'characterStage', 'world', 'research'] as const
+export const purposes = ['freeWriting', 'analyze', 'rewritePurpose', 'continueWriting', 'combine'] as const
 export type Purpose = typeof purposes[number]
 type Language = MethodDefinition['language']
 
@@ -13,12 +13,12 @@ export function presets(language: Language) {
   const m = language === 'en' ? en : zh
   return {
     customStage: ['', ''],
-    characters: [m.characters, m.charactersGuide],
+    characterStage: [m.characterStage, m.charactersGuide],
     world: [m.world, m.worldGuide],
     research: [m.research, m.researchGuide],
     freeWriting: [m.freeWriting, m.freeWritingGuide],
     analyze: [m.analyze, m.analyzeGuide],
-    rewrite: [m.rewrite, m.rewriteGuide],
+    rewritePurpose: [m.rewritePurpose, m.rewriteGuide],
     continueWriting: [m.continueWriting, m.continueGuide],
     combine: [m.combine, m.combineGuide],
   } as const
@@ -66,10 +66,10 @@ export function authoredStep({ context, language, purpose, title, guidance, manu
   const m = language === 'en' ? en : zh
   const step = newStep()
   let task = ''
-  if (purpose === 'rewrite' || purpose === 'continueWriting') {
+  if (purpose === 'rewritePurpose' || purpose === 'continueWriting') {
     if (!manuscript) return
     const { title: name } = manuscript
-    const prompt = purpose === 'rewrite' ? m.rewriteTask : complete ? m.completeTask : m.additionTask
+    const prompt = purpose === 'rewritePurpose' ? m.rewriteTask : complete ? m.completeTask : m.additionTask
     task = formatMessage(prompt, { name })
     context = withManuscript(context, manuscript)
   }

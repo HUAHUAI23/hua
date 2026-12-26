@@ -36,7 +36,7 @@ export function CreationGuide({ method, stage, material, t, onClose, onAdd }: Pr
   const [title, guidance] = purpose ? drafts[purpose] ?? options[purpose] : ['', '']
   const choices = inputOptions(method, stage ? stages.indexOf(stage) : stages.length, stage?.steps.length ?? 0, episodic)
   const manuscripts = choices.filter(ref => ref.kind === 'step')
-  const needsDraft = purpose === 'rewrite' || purpose === 'continueWriting'
+  const needsDraft = purpose === 'rewritePurpose' || purpose === 'continueWriting'
   const heading = t(configureStage ? 'chooseStage' : 'choosePurpose')
   const original = needsDraft ? manuscripts.find(item => item.stepId === source) : undefined
   const context = withManuscript(selection ?? timeline(stages, stage, choices), original)
@@ -71,7 +71,7 @@ export function CreationGuide({ method, stage, material, t, onClose, onAdd }: Pr
           <div className={styles.choices}>{purposes.map(key =>
             <button key={key} type="button" aria-pressed={key === purpose} onClick={() => { setPurpose(key) }}>{t(key)}</button>)}</div>
           {purpose && <>
-            {needsDraft && <Field label={t('manuscript')}>
+            {needsDraft && <Field label={t('originalDraft')}>
               <Select value={source} onChange={setSource} disabled={!manuscripts.length}
                 placeholder={t(manuscripts.length ? 'chooseManuscript' : 'noManuscript')}
                 options={manuscripts.map(item => ({ value: item.stepId, label: material(item) ?? t('brokenRef') }))} />
