@@ -65,7 +65,7 @@ export function quoteTerms(
 } {
   if (estimate.direct) {
     const { cloud } = estimate
-    return { direct: true, currency: estimate.currency, metrics: {},
+    return { direct: true, currency: cloud ? estimate.currency : 'UNPRICED', metrics: {},
       ...(cloud && { cloud: { accountId: cloud.accountId, environment: cloud.environment, priceVersion: 'unquoted' } }) }
   }
   if (!estimate.cloud) return estimate

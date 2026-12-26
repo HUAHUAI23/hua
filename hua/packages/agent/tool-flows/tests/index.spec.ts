@@ -9,8 +9,8 @@ import { host, route, useCloudQuotes } from '../../presets/tests/host.ts'
 
 const person = { author: 'person', clientId: 'canvas' } as const
 
-async function setup(budget = 1, video = false) {
-  const env = await host({ sessionBudget: { USD: budget, CNY: video ? 5 : 0, HUA_CREDIT: 100 } })
+async function setup(budget: number | null = 1, video = false) {
+  const env = await host(budget === null ? {} : { sessionBudget: { USD: budget, CNY: video ? 5 : 0, HUA_CREDIT: 100 } })
   const { ctx, open } = env
   const agent = await open('flow')
   const { id } = ctx.canvas.create({ title: '分镜' })
@@ -47,6 +47,16 @@ it('rejects Seedance reference videos before approving the upstream generation',
   expect(result.error?.message).toContain('公网 HTTPS')
   expect(approve).not.toHaveBeenCalled()
   expect(create).not.toHaveBeenCalled()
+})
+
+it('runs a direct group when one BYOK price is missing and becomes available before dispatch', async () => {
+  const { ctx, agent, groupId, create, invoke } = await setup(null)
+  ctx.huaPolicy.setDirect(agent.session, true)
+  const ask = vi.spyOn(ctx.approval, 'request')
+  vi.spyOn(ctx.generation, 'quote').mockResolvedValueOnce({ direct: true, amount: 0, currency: 'UNPRICED', metrics: {} })
+  expect(await invoke({ groupId })).toMatchObject({ isError: false, meta: { estimate: { currency: 'UNPRICED' } } })
+  expect(ask).not.toHaveBeenCalled()
+  expect(create).toHaveBeenCalledTimes(2)
 })
 
 it('approves one group quote, runs the same DAG as the canvas and reports each member without resubmitting', async () => {
