@@ -470,6 +470,20 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     expect(actions.openModelPrice).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['HUA_PLY_BUDGET_EXCEEDED', en.errorBudgetExceeded],
+    ['HUA_PLY_BUDGET_UNAVAILABLE', en.errorBudgetUnavailable],
+  ])('写作被预算拦截时显示原因，重新读取前不重复派发 %s', async (code, message) => {
+    const { work, run } = writingPreview()
+    run.mockRejectedValueOnce({ code })
+    fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
+    fireEvent.click(await screen.findByText(en.writingStart))
+    await screen.findByText(message)
+    expect(screen.getByText(en.writingStart).hasAttribute('disabled')).toBe(true)
+    expect(screen.queryByText(en.errorApprovalRequired)).toBeNull()
+    expect(run).toHaveBeenCalledOnce()
+  })
+
   it('预览后改价时按新报价一次启动写作，无需审批', async () => {
     const { work, quote, run } = writingPreview()
     fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
@@ -605,7 +619,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     return { playbooks, work, first, second, documents, actions, bench, scope }
   }
 
-  it('shows a deleted input without a navigation target and allows a new estimate', async () => {
+  it('shows a deleted input without a navigation target and allows writing from the updated inputs', async () => {
     const { playbooks, work, actions } = await adoptedEpisodes()
     playbooks.update({ scriptId: work.id, expectedRevision: playbooks.read(work.id).revision }, {
       kind: 'deleteEpisode', episode: 1, confirmed: true,
@@ -616,8 +630,9 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     const deleted = await screen.findAllByRole<HTMLButtonElement>('button', { name: /Deleted episode/ })
     expect(deleted).toHaveLength(2)
     expect(deleted.every(button => button.disabled)).toBe(true)
-    fireEvent.click(screen.getByRole('button', { name: en.writingEstimate }))
-    expect(await screen.findByRole('button', { name: en.writingApprove })).toBeTruthy()
+    const run = vi.spyOn(actions, 'run')
+    fireEvent.click(await screen.findByRole('button', { name: en.writingStart }))
+    await waitFor(() => { expect(run).toHaveBeenCalledOnce() })
   })
 
   it('locates the earliest stale episode, compares unconfirmed edits and explicitly adopts a restored DOC revision', async () => {

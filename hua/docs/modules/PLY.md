@@ -176,7 +176,8 @@ B6 工具和面板调用同一服务。工具估价调用 `estimate`，经 `tool
 | `NOT_FOUND / INVALID_METHOD / INVALID_POSITION` | 越域与不存在统一返回未找到。定位无效阶段、步骤或集号，修订后重试 |
 | `MISSING_INPUT / STALE_INPUT` | 缺稿、上游更新或备份尚未恢复时，显示预期与当前版本。保留候选供查看和拒绝，重新估价后才能重做 |
 | `BUSY / REVISION_CONFLICT / REQUEST_CONFLICT` | 并发操作只允许一方提交。返回活动运行或最新修订，重读后决定。DOC 版本冲突保留编辑稿，不强制覆盖 |
-| `APPROVAL_REQUIRED / CHAIN_FAILED` | 缺价、拒批、预算不足不得派发。生成失败显示 CHN 原因和已用额度，人工重试使用新请求 ID 与新授权 |
+| `BUDGET_EXCEEDED / BUDGET_UNAVAILABLE` | 工作台派发前按绑定会话核对同币种已用金额、在途预留与本次上限。剩余额度不足或无法核对时不启动写作，提示调整或检查预算后重试 |
+| `APPROVAL_REQUIRED / CHAIN_FAILED` | 写作免生成审批。已设预算但模型缺价，或单次报价与当前请求不符时，不得派发。生成失败显示 CHN 原因和已用额度，人工重试使用新请求 ID |
 | `STORAGE_FAILED / OUTCOME_UNKNOWN` | 本地事务失败整体回滚。若外部请求或 DOC 写入可能成功，冻结该运行并提供核对入口，不重复派发或新建稿件 |
 
 关闭窗口不取消 Host job。取消与成功竞争以 CHN 首个持久终态为准，已成功候选可采纳或拒绝。应用前先原子占用 `applying`，此时拒绝取消或改稿。重启和“核对结果”共用 `reconcile`。按链运行 ID 查询结果，缺 ID 时以作用域和幂等键查持久记录。已完成的候选恢复待审，已应用的按唯一回执补记检查点。仅能确认未派发或 CHN 明确中断时记中断。无法证实执行或写入结果时保持未知，提供链记录、费用与 DOC 历史供核对。禁止通过再次调用付费方法探测状态。

@@ -10,6 +10,7 @@ import type {} from '@hua/chains'
 import { resolveLiveChatModelPrice } from '@hua/connections'
 import type { TaskInitiator } from '@hua/contracts'
 import type { DocumentScope } from '@hua/documents'
+import type { SpendDecision } from '@hua/policy'
 import type { Playbooks } from './contract.ts'
 import { isOwnerPrincipal, PlaybooksController } from './controller.ts'
 import { PlaybookError } from './errors.ts'
@@ -155,7 +156,7 @@ export function mountPlaybooksHost(ctx: Context): void {
       throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
     }
 
-    function currentRouteStamp(scope: DocumentScope): RouteStamp | undefined {
+    function currentRoute(scope: DocumentScope): { session: Session; stamp: RouteStamp } | undefined {
       let binding: ResolvedSessionBinding
       try {
         binding = resolveSessionBinding(scope)
@@ -167,13 +168,14 @@ export function mountPlaybooksHost(ctx: Context): void {
       if (!selected?.provider || !selected.model) return undefined
       const quotaSource = host.get('connections')?.sourceFor('llm') ?? 'byok'
       const livePrice = resolveLiveChatModelPrice(host, selected.provider, selected.model)
-      return {
+      const stamp = {
         sessionId: binding.session.id,
         provider: selected.provider,
         model: selected.model,
         quotaSource,
         priceStamp: JSON.stringify(livePrice ?? null),
       }
+      return { session: binding.session, stamp }
     }
 
     function ensurePeerLedger(peer: PeerScope): PeerQuoteLedger {
@@ -196,14 +198,14 @@ export function mountPlaybooksHost(ctx: Context): void {
 
     function recordPeerQuote(peer: PeerScope, scope: DocumentScope, quote: Quote): void {
       if (!isLiveOwnerPeer(peer)) return
-      const stamp = currentRouteStamp(scope)
-      if (!stamp) return
+      const route = currentRoute(scope)
+      if (!route) return
       const ledger = ensurePeerLedger(peer)
       ledger.quotes.delete(quote.id)
       ledger.quotes.set(quote.id, {
         quote: structuredClone(quote),
         scope,
-        ...stamp,
+        ...route.stamp,
       })
       while (ledger.quotes.size > MAX_QUOTES_PER_PEER) {
         const oldest = ledger.quotes.keys().next().value
@@ -218,9 +220,10 @@ export function mountPlaybooksHost(ctx: Context): void {
       const recorded = ledger?.quotes.get(quote.id)
       if (!recorded || !isDeepStrictEqual(recorded.quote, quote)) return false
       if (!scopeExists(recorded.scope)) return false
-      const stamp = currentRouteStamp(recorded.scope)
-      if (!stamp
-        || stamp.sessionId !== recorded.sessionId
+      const route = currentRoute(recorded.scope)
+      if (!route) return false
+      const { session, stamp } = route
+      if (stamp.sessionId !== recorded.sessionId
         || stamp.provider !== recorded.provider
         || stamp.model !== recorded.model
         || stamp.quotaSource !== recorded.quotaSource
@@ -228,6 +231,16 @@ export function mountPlaybooksHost(ctx: Context): void {
         return false
       }
       ledger?.quotes.delete(quote.id)
+      const policy = host.get('huaPolicy')
+      if (policy?.hasSessionBudget()) {
+        let decision: SpendDecision
+        try {
+          decision = policy.evaluate(session, 'playbook_run', quote.ceiling)
+        } catch (cause) {
+          throw new PlaybookError('HUA_PLY_BUDGET_UNAVAILABLE', {}, { cause })
+        }
+        if (decision.kind === 'deny_budget') throw new PlaybookError('HUA_PLY_BUDGET_EXCEEDED')
+      }
       return true
     }
 

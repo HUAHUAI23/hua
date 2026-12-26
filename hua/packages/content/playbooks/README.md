@@ -1,6 +1,6 @@
 # @hua/playbooks
 
-`ctx.playbooks` 提供 [PLY §3](../../../docs/modules/PLY.md#3-服务接口) 的 Host 单步写作服务。方法发布总是产生新 ID。作品固定引用创建时的方法快照和原文起点，写作预览按所选材料的当前版本、目标、采纳方式和调用上限生成请求摘要。工作台和助手先等模型能力就绪，再同步复核材料。默认未设预算时，缺价不阻止写作。位置用阶段 ID、步骤 ID 和集号定位，全文稿使用 `null`。
+`ctx.playbooks` 提供 [PLY §3](../../../docs/modules/PLY.md#3-服务接口) 的 Host 单步写作服务。方法发布总是产生新 ID。作品固定引用创建时的方法快照和原文起点，写作预览按所选材料的当前版本、目标、采纳方式和调用上限生成请求摘要。工作台和助手先等模型能力就绪，再同步复核材料。默认未设预算时，缺价不阻止写作。设置预算后，工作台在消费单次报价时按绑定会话核对同币种已用费用、在途预留和本次上限。超限返回 `HUA_PLY_BUDGET_EXCEEDED`，无法核对时返回 `HUA_PLY_BUDGET_UNAVAILABLE`，两者均不创建运行。助手写作沿用工具调用的预留。位置用阶段 ID、步骤 ID 和集号定位，全文稿使用 `null`。
 
 方法格式 2 在快照中保存共享模块库 `modules`。模块由 `key`、`name`、`body`、`activateWhen`、`isEnabled` 与正整数 `version` 组成。步骤的固定键 `modules` 和按需键 `mayActivate` 不得重复或指向库外。阶段可设整体指导 `instruction`、开场说明 `openingMessage` 与末步成果名 `deliverable`。格式 1 的快照与指纹保持原样，沿用人工确认。
 

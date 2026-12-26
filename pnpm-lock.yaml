@@ -4354,6 +4354,9 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/policy':
+        specifier: workspace:~
+        version: link:../../agent/policy
       zod:
         specifier: 4.6.6
         version: 4.6.6
@@ -4379,6 +4382,12 @@ importers:
       '@deepseek-ai/dsh-typert-registry':
         specifier: workspace:^
         version: link:../../../../packages/typert/registry
+      '@deepseek-ai/dsh-user-approval':
+        specifier: workspace:~
+        version: link:../../../../packages/interaction/user-approval
+      '@hua/agent-kit':
+        specifier: workspace:~
+        version: link:../../agent/agent-kit
       '@hua/prompt-packs':
         specifier: workspace:~
         version: link:../prompt-packs
