@@ -16,7 +16,6 @@ import { registerSettingsChrome } from './settings-chrome.tsx'
 import { PromptModulesSettingsSection, type PromptModulesSettingsActions } from './PromptModulesSettingsSection.tsx'
 import { UsageSettingsSection, type UsageSettingsActions } from './UsageSettingsSection.tsx'
 import type { PromptAbility, PromptFocus } from './prompt-modules-domain.ts'
-import type { PromptLocale } from '@hua/prompt-packs/types'
 import { en, zh, type ModelsSettingsLocaleKey } from './locales.ts'
 
 export { ConnectionDialog, type ConnectionDialogProps } from './ConnectionDialog.tsx'
@@ -111,7 +110,7 @@ declare module '@deepseek-ai/cordis' {
      * @param ability - Canvas action displayed by the assistant or its result card.
      * @param locale - Recorded tool language. The assistant menu uses the default task language.
      */
-    'hua/prompts/open'(ability: PromptAbility, locale?: PromptLocale): void
+    'hua/prompts/open'(ability: PromptAbility, locale?: 'zh-Hans' | 'en'): void
 
     /**
      * Open the Models & connections settings page with one chat model's price editor.
