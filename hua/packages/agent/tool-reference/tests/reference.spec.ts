@@ -422,7 +422,7 @@ it('未绑定画布时从对话附件拆解、改稿、插入、独立运行与�
   expect(page.meta).toMatchObject({ brief: { focus: ['structure'], structure: '先慢后快', style: '低饱和', cast: '旅人' },
     shots: [{}, {}, {}] })
   const brief = panel.readBrief(sessionId, referenceId)
-  const next = panel.saveBrief(sessionId, referenceId, { ...brief, structure: '慢起，结尾加快' })
+  const next = panel.saveBrief(sessionId, referenceId, { rev: brief.rev, ...brief.candidateId && { candidateId: brief.candidateId }, structure: '慢起，结尾加快' })
   expect((await invoke('read', { referenceId })).meta).toMatchObject({ brief: next })
   const choice = { referenceId, rev: next.rev, focus: ['structure', 'cast'], replacements: '旅人换成 @char_lin' }
   expect((await invoke('update', choice)).meta).toMatchObject({ ...choice, rev: next.rev + 1 })

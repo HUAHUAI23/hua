@@ -18,7 +18,7 @@ export const inject = ['huaTools', 'referenceTools', 'referenceVideo']
 const binding = { referenceId: required, documentId: required, mediaId: required, durationMs: numberField }
 const run = { runId: required, jobId: required, state: required, done: numberField, total: numberField, errorCode: text }
 const cost = { type: 'number', required: true } as const
-const brief = { rev: numberField, focus: { ...strings, required: true }, replacements: required,
+const brief = { rev: numberField, candidateId: text, focus: { ...strings, required: true }, replacements: required,
   style: required, structure: required, narrative: required, cast: required } as const
 const details = { type: 'object', additionalProperties: false, properties: brief } as const
 

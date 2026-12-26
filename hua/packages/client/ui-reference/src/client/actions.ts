@@ -9,7 +9,7 @@ import type {} from '@hua/ui-layout/client'
 import type {} from '@hua/ui-layout-host/remote'
 import type {} from '@hua/reference-video-local/remote'
 import type {} from '@hua/ui-settings-models/client'
-import type { PanelEdit, ReferenceBrief } from '@hua/reference-video-local/types'
+import type { PanelEdit, BriefEdit } from '@hua/reference-video-local/types'
 import type { CanvasId, NodeId } from '@hua/ids'
 
 function unwrap<T>(result: RemoteResult<T>): T {
@@ -56,7 +56,7 @@ export function createPanelActions(ctx: Context) {
         watch: (signal: AbortSignal): AsyncIterable<'catalog' | 'progress'> => remote.watch(sessionId, signal),
         list: () => remote.list(sessionId).then(unwrap),
         readBrief: (id: string) => remote.readBrief(sessionId, id).then(unwrap),
-        saveBrief: (id: string, brief: ReferenceBrief) => remote.saveBrief(sessionId, id, brief).then(unwrap),
+        saveBrief: (id: string, brief: BriefEdit) => remote.saveBrief(sessionId, id, brief).then(unwrap),
         read: (id: string) => remote.read(sessionId, id).then(unwrap),
         readEditor: (id: string) => remote.readEditor(sessionId, id).then(unwrap),
         compare: (id: string, version: number, edits: PanelEdit[]) => remote.previewSave(sessionId, id, version, edits).then(unwrap),

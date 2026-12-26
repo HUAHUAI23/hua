@@ -8,8 +8,15 @@ export interface Catalog {
   models: string[]
 }
 
-export interface ReferenceBrief {
+export interface BriefBase {
   rev: number
+  candidateId?: string
+}
+
+export type BriefEdit = BriefBase & Partial<BriefFields>
+export type ReferenceBrief = BriefBase & BriefFields
+
+interface BriefFields {
   focus: ('style' | 'camera' | 'narrative' | 'structure' | 'cast')[]
   replacements: string
   style: string
