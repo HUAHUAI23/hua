@@ -16,6 +16,7 @@ import {
   chainLabelKey,
   createPromptModuleEditorItems,
   draftValidationErrorKey,
+  followSavedCopy,
   formatRevisionText,
   isDraftDirty,
   isOlderModule,
@@ -259,7 +260,7 @@ export function PromptModulesSettingsSection({
       setEditor(prev => ({
         ...prev,
         items: prev.items.map(entry => {
-          if (entry.server.key !== targetKey) return entry
+          if (entry.server.key !== targetKey) return followSavedCopy(entry, item.server, saved)
           const knownLatest = entry.conflict?.latestServer ?? entry.server
           const finalServer = isOlderModule(saved, knownLatest) ? knownLatest : saved
           return {

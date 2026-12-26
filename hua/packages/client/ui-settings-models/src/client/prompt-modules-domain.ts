@@ -172,6 +172,30 @@ function serverStateChanged(previous: SelectedPromptModule, next: SelectedPrompt
 }
 
 /**
+ * 首次保存内置包时，Host 复制其他模块并保留各自修订号。订阅可能先于保存回执到达。
+ * @param entry 同页的其他模块及草稿。
+ * @param original 保存请求使用的模块版本。
+ * @param saved 本次保存返回的模块。
+ * @returns 原选择下未被其他写入修改的模块随副本更新，其余保留原有状态。
+ */
+export function followSavedCopy(
+  entry: PromptModuleEditorItem,
+  original: SelectedPromptModule,
+  saved: SelectedPromptModule,
+): PromptModuleEditorItem {
+  const { server, conflict } = entry
+  if (saved.packageId === original.packageId
+    || server.packageId !== original.packageId
+    || server.activeRev !== original.activeRev
+    || conflict?.missing) return entry
+
+  const copy = { ...server, packageId: saved.packageId, activeRev: saved.activeRev }
+  const latest = conflict?.latestServer
+  if (latest && serverStateChanged(copy, latest)) return entry
+  return { ...entry, server: latest ?? copy, conflict: null }
+}
+
+/**
  * Merge an incoming Host module list into the current editor state without losing unsaved drafts.
  *
  * Clean items adopt the incoming Host state directly. Dirty items keep their local draft; if the

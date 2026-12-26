@@ -9,6 +9,7 @@ import {
   createPromptModuleEditorItems,
   draftValidationErrorKey,
   extractPromptPackErrorCode,
+  followSavedCopy,
   formatRevisionText,
   isDraftDirty,
   isOlderRevision,
@@ -82,6 +83,25 @@ describe('prompt-modules-domain', () => {
     expect(extractPromptPackErrorCode(messageOnlyErr)).toBe('HUA_PROMPT_PACK_FORBIDDEN')
     expect(mapPromptPackErrorKey(messageOnlyErr)).toBe('promptsErrorForbidden')
     expect(mapPromptPackErrorKey(new Error('network down'))).toBe('promptsErrorGeneric')
+  })
+
+  it('首次保存的回执不会覆盖其他模块的新正文、缺失或再次切包冲突', () => {
+    const builtin = { ...baseModule, packageId: 'builtin' }
+    const original = { ...builtin, key: 'pacing' }
+    const saved = { ...original, packageId: 'personal', activeRev: 2, rev: 1 }
+    const copy = { ...builtin, packageId: saved.packageId, activeRev: saved.activeRev }
+    const [entry] = createPromptModuleEditorItems([builtin])
+    const dirty = { ...entry!, draft: { content: '草稿', isEnabled: false } }
+    for (const snapshot of [
+      [],
+      [{ ...copy, content: '外部修改', rev: 1 }],
+      [{ ...copy, isEnabled: false }],
+      [{ ...copy, activeRev: 4 }],
+      [{ ...copy, packageId: 'other', activeRev: 3 }],
+    ]) {
+      const [conflicted] = mergeServerPromptModules([dirty], snapshot)
+      expect(followSavedCopy(conflicted!, original, saved)).toBe(conflicted)
+    }
   })
 
   it('跨包保留草稿，拒绝同步到另一个包，允许切回原包后显式同步', () => {

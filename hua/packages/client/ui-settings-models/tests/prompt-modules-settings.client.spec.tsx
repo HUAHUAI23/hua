@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { openTestDatabase } from '@hua/db'
+import { createPromptPacksService, PROMPT_PACK_MIGRATIONS } from '@hua/prompt-packs'
 import type {
   PromptChainKey,
   PromptLocale,
@@ -7,7 +9,7 @@ import type {
   SelectedPromptModule,
 } from '@hua/prompt-packs/types'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   PromptModulesSettingsSection,
   en,
@@ -304,6 +306,51 @@ describe('PromptModulesSettingsSection', () => {
     })
     expect(within(pacingCard).queryByTestId('prompt-module-conflict')).toBeNull()
     expect(within(pacingCard).getByTestId('prompt-module-rev').textContent).toBe(`${en.promptsModuleRevPrefix} 5`)
+  })
+
+  it.each(['先收到订阅', '先收到保存结果'])('%s时，依次保存内置包的两个草稿只创建一个个人包', async order => {
+    const { database, cleanup: close } = openTestDatabase()
+    onTestFinished(close)
+    database.registerBackupTable({ table: 'prompt_modules', entityType: 'prompt_module' })
+    database.registerBackupTable({ table: 'prompt_packages', entityType: 'prompt_package' })
+    database.registerMigrations('prompt_packs', PROMPT_PACK_MIGRATIONS)
+    const service = createPromptPacksService(database)
+    const channel = createWatchChannel()
+    const firstReply = Promise.withResolvers<undefined>()
+    const actions: PromptModulesSettingsActions = {
+      list: async (...args) => service.list(...args),
+      save: async (...args) => {
+        const saved = service.save(...args)
+        await firstReply.promise
+        return saved
+      },
+      reset: async (...args) => service.reset(...args),
+      watch: channel.watch,
+    }
+    render(<PromptModulesSettingsSection actions={actions} t={translateZh} />)
+    const cards = await screen.findAllByTestId('prompt-module-card')
+    const first = within(cards[0]!)
+    const second = within(cards[1]!)
+    const secondText = second.getByRole<HTMLTextAreaElement>('textbox')
+    fireEvent.change(first.getByRole('textbox'), { target: { value: '第一处修改' } })
+    fireEvent.change(secondText, { target: { value: '第二处修改' } })
+    const saveButton = { name: zh.promptsModuleActionSave }
+    fireEvent.click(first.getByRole('button', saveButton))
+    const snapshot = service.list('writing.screenplay', 'zh-Hans')
+    if (order === '先收到订阅') await act(async () => { channel.emit(snapshot) })
+    await act(async () => { firstReply.resolve(undefined) })
+    if (order === '先收到保存结果') await act(async () => { channel.emit(snapshot) })
+
+    expect(secondText.value).toBe('第二处修改')
+    expect(second.queryByRole('alert')).toBeNull()
+    const save = second.getByRole<HTMLButtonElement>('button', saveButton)
+    expect(save.disabled).toBe(false)
+    await act(async () => { fireEvent.click(save) })
+    const personal = service.catalog().packages.filter(pack => !pack.builtin)
+    expect(personal).toHaveLength(1)
+    expect(personal[0]).toMatchObject({ active: true, id: snapshot[0]!.packageId })
+    expect(service.list('writing.screenplay', 'zh-Hans').slice(0, 2).map(item => item.content))
+      .toEqual(['第一处修改', '第二处修改'])
   })
 
   it('同键同修订号切包时保留草稿，重载后只显示新包正文', async () => {
