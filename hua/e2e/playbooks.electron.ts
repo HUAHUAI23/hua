@@ -309,7 +309,7 @@ test('缺价时对话仍能保存风格，工作台可从提示填写价格后�
     await conversation.getByRole('button', { name: /^(Completed in|已完成)/ }).last().click()
     await conversation.getByRole('button', { name: /^(Called tools|已调用工具)$/ }).click()
     await expect(conversation.locator('[data-card-kind="chain"]')).toBeVisible()
-    expect(model.tools.get('chain')).toMatchObject({ failed: false, text: expect.stringContaining('"kind":"style"') })
+    expect(model.tools.get('chain')).toMatchObject({ failed: false, text: expect.stringContaining('style id=') })
     await shot('chain-card-unpriced')
 
     await open()

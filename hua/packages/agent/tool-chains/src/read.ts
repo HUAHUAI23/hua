@@ -10,6 +10,17 @@ function json(value: object): Record<string, JsonValue> {
   return JSON.parse(JSON.stringify(value)) as Record<string, JsonValue>
 }
 
+function receiptText(receipt: ApplyReceipt) {
+  // 存储解析后的字段顺序可能与首次返回不同。
+  switch (receipt.kind) {
+    case 'document': return `documentId=${receipt.documentId} version=${receipt.version}`
+    case 'style': return `style id=${receipt.id} rev=${receipt.rev}`
+    case 'plan': return JSON.stringify(receipt.result)
+    case 'asset': return `assetId=${receipt.assetId} refKey=${receipt.refKey}`
+    default: return assertNever(receipt)
+  }
+}
+
 function resultOf(candidate: ChainCandidate, planId?: string) {
   switch (candidate.chain) {
     case 'screenplay': return { content: candidate.content }
@@ -66,7 +77,7 @@ export function finish(ctx: Context, run: ChainRun, origin: TaskInitiator, planI
   const status = errorCode && candidate ? 'not_applied' : run.status
   const summary = [
     `runId=${run.id} ${status}`, errorCode && chainErrorMessage(errorCode), guidance,
-    receipt && JSON.stringify(receipt), JSON.stringify(result),
+    receipt && receiptText(receipt), JSON.stringify(result),
   ].filter(Boolean).join('\n')
   return {
     runId: run.id, status, summary, result, ...(receipt && { receipt: json(receipt) }),

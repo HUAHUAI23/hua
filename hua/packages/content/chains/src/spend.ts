@@ -21,7 +21,7 @@ import { createWatchMediaReader } from './production/watch/preflight.ts'
 import { prepareChainQuote, prepareConversation, type ChainLimits, type ChainPrice, type ChainPricing } from './quote.ts'
 import type { ChainRequest } from './requests.ts'
 import type { ChainCallUsage, ChainModelBinding } from './stream.ts'
-import { fingerprint } from './stored-input.ts'
+import { fingerprint, requestHash } from './stored-input.ts'
 
 const count = z.int().positive()
 const rate = z.number().nonnegative()
@@ -199,8 +199,21 @@ export function createSpendHandler(
     return { input, binding, dispatch, modelBinding, livePrice, checkRoute, pricing, modelKey, source }
   }
   return {
-    async run(...args) {
-      const { input, binding, dispatch, modelBinding, livePrice, checkRoute, pricing } = await prepare(...args)
+    async run(request, owner, toolCall, signal) {
+      signal.throwIfAborted()
+      authorize(request, owner.session.id)
+      // 已写入的风格可能改变当前上下文，重放必须先按原调用找回回执。
+      const prior = ctx.chainStore.findByKey(request.scope, request.idempotencyKey)
+      if (prior) {
+        if (prior.sessionId !== owner.session.id || prior.initiator.author !== 'agent'
+          || prior.initiator.callId !== toolCall.callId || prior.playbookRunId || prior.basis?.draft
+          || requestHash(prior) !== requestHash({ ...prior, request })) {
+          throw new ChainError('HUA_CHAIN_KEY_CONFLICT')
+        }
+        return prior.run
+      }
+      const { input, binding, dispatch, modelBinding, livePrice, checkRoute, pricing } =
+        await prepare(request, owner, toolCall, signal)
       const materials = await prepareConversation(input, binding)
       const price = structuredClone(livePrice())
       return dispatch({

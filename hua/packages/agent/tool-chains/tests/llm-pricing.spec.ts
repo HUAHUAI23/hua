@@ -245,6 +245,20 @@ describe('product profile LLM pricing & limits resolution without static routes'
     })
   })
 
+  it('同一调用在风格保存后恢复原回执，参数不同则拒绝，均不重复调用模型', async () => {
+    const { ctx, stream, replyText, openSession } = await createProductChainsAssembly()
+    const { agent } = await openSession('style-replay', { provider: 'local', model: 'unknown-chat' })
+    replyText.current = JSON.stringify({ summary: '冷色', image: { prompt: '蓝色' }, video: { prompt: '慢推' } })
+    const invoke = (description: string) => executeModelToolFixture(ctx, {
+      agent, name: 'set_style', arguments: { description }, callId: ToolCallId('style'), signal: new AbortController().signal,
+    })
+    const saved = await invoke('冷色')
+    expect(saved.value).toMatchObject({ receipt: { kind: 'style', rev: 1 } })
+    expect((await invoke('冷色')).value).toEqual(saved.value)
+    expect(await invoke('暖色')).toMatchObject({ isError: true, error: { info: { code: 'HUA_CHAIN_KEY_CONFLICT' } } })
+    expect(stream).toHaveBeenCalledTimes(1)
+  })
+
   it('uses actual USD costs without approval for writing, style and video observations', async () => {
     const { ctx, home, replyText, openSession, invokeTool } = await createProductChainsAssembly()
     const { agent, canvasId } = await openSession('builtin-gpt4o', { provider: 'openai', model: 'gpt-4o' })
