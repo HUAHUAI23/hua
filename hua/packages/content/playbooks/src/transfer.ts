@@ -44,12 +44,12 @@ function invalid(): never {
 }
 
 function convert(pack: z.infer<typeof mina>): MethodDefinition {
-  const prior: ContextRef[] = []
-  let references = 0
+  const deliveries: ContextRef[] = []
   const stages = pack.stages.map(stage => {
     const { stage: n, title, instruction, openingMessage, episodic } = stage
     const id = stageId(n)
     const follows = episodic?.follows && stageId(episodic.follows)
+    const prior: ContextRef[] = []
     const steps = stage.steps.map((step, index) => {
       if (step.no !== index + 1) invalid()
       const episode = !!episodic && step.no >= episodic.resumeStep
@@ -68,11 +68,15 @@ function convert(pack: z.infer<typeof mina>): MethodDefinition {
           }
         }
       } else {
+        // mina 的默认参考只读取前序阶段的成果和当前阶段的前序步骤。
+        for (const delivery of deliveries) {
+          if (delivery.kind === 'step' && delivery.stageId === follows && episode) {
+            context.push({ kind: 'follows_delivery', stageId: follows })
+          } else context.push(delivery)
+        }
         context.push(...prior)
         if (episode && episodic.continuity) context.push({ kind: 'continuity', count: episodic.continuity })
       }
-      references += context.length
-      if (references > 100_000) invalid()
       const key = stepId(n, step)
       prior.push({ kind: 'step', stageId: id, stepId: key })
       return {
@@ -81,6 +85,7 @@ function convert(pack: z.infer<typeof mina>): MethodDefinition {
         modules: step.modules, mayActivate: step.mayActivate, checkpoint: step.checkpoint,
       }
     })
+    deliveries.push({ kind: 'step', stageId: id, stepId: steps.at(-1)?.id ?? invalid() })
     return {
       id, title, instruction, ...(openingMessage !== undefined && { openingMessage }),
       deliverable: stage.deliverable[0]?.title ?? invalid(), steps,

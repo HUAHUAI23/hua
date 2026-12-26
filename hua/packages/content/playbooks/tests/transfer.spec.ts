@@ -54,3 +54,13 @@ it.each(['{', JSON.stringify({ ...pack, format: 'mina.script-playbook.v3' }), JS
 ])('预览拒绝未知格式、缺失模块和无效阶段 %#', file => {
   expect(() => previewMethodImport(file)).toThrow(expect.objectContaining({ code: 'HUA_PLY_INVALID_METHOD' }))
 })
+
+it('默认参考保留此前阶段末步和本阶段前序步骤，不重复携带前一阶段的中间稿', () => {
+  const first = { ...stage, steps: [step, { ...step, no: 2 }] }
+  const next = { ...stage, stage: 5, episodic: { ...stage.episodic, follows: 3 }, steps: [step, { ...step, no: 2 }] }
+  const method = previewMethodImport(JSON.stringify({ ...pack, stages: [first, next] }))
+  expect(method.stages[1]?.steps[1]?.context).toEqual([
+    { kind: 'source' }, { kind: 'follows_delivery', stageId: 'stage_3' },
+    { kind: 'step', stageId: 'stage_5', stepId: 'step_5_1' }, { kind: 'continuity', count: 2 },
+  ])
+})
