@@ -2,7 +2,7 @@
 
 Host 提供 `ctx.playbooks` 后，插件在 Agent 会话中注册工作台工具，双向核对会话与画布并限定项目或独立画布。方法发布和作品创建由工作台校验引用、原文版本与集目录。
 
-`playbook_create` 省略 `methodId` 时在当前域发布内置短剧创作方法并创建作品，`language` 可选 `zh-Hans`（默认）或 `en`。指定已发布的方法时沿用该方法的语言。
+`playbook_create` 省略 `methodId` 时发布仅供作品引用的内置短剧创作快照，不增加个人方法或改变默认选择，`language` 可选 `zh-Hans`（默认）或 `en`。指定已发布的方法时沿用该方法的语言。
 
 `playbook_publish` 用 `formatVersion: 2` 发布含阶段指导与共享模块库的方法。步骤用 `modules` 指定固定键，用 `mayActivate` 指定按需键，用 `checkpoint` 选择确认方式。方法摘要展示键、确认方式和末步成果名，省略指导与模块正文。
 

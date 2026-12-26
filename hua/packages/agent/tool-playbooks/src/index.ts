@@ -169,7 +169,7 @@ function register(ctx: Context): void {
       const { methodId, language, title, source, episodes } = args
       if (methodId !== undefined && language !== undefined) throw new PlaybookError('HUA_PLY_INVALID_METHOD')
       const id = methodId === undefined
-        ? ctx.playbooks.publish(scope, defaultMethod(language ?? 'zh-Hans')).id
+        ? ctx.playbooks.publish(scope, { ...defaultMethod(language ?? 'zh-Hans'), purpose: 'builtin' }).id
         : brandString<MethodId>(methodId)
       const work = ctx.playbooks.create(scope, { title, episodes, methodId: id, source: document(source) })
       return { status: 'created', scriptId: work.id, revision: work.revision, position: { ...work.focus } }
