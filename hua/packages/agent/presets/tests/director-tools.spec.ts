@@ -190,13 +190,13 @@ it('refuses an edited target at the same price after the approval prompt', async
   expect(create).not.toHaveBeenCalled()
 })
 
-it('stops over-budget calls without opening an approval or a job', async () => {
+it('asks about budget and stops over-budget calls before dispatch', async () => {
   const { agent, invoke, a, create, start } = await setup({ sessionBudget: { USD: 0, CNY: 0 } })
   agent.session.append('turn/start', { turn: 1 })
   expect(await invoke('generate_image', { nodeId: a })).toMatchObject({
     isError: true, error: { info: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } },
   })
-  expect((await agent.session.readEvents()).some(event => event.type === 'approval/asked')).toBe(false)
+  expect((await agent.session.readEvents()).some(event => event.type === 'approval/asked')).toBe(true)
   expect(create).not.toHaveBeenCalled()
   expect(start).not.toHaveBeenCalled()
 })
