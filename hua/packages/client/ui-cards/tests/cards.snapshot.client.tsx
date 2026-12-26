@@ -27,6 +27,8 @@ import type {
 } from '../src/types.ts'
 import * as cards from '../src/client/index.tsx'
 
+Element.prototype.scrollIntoView = vi.fn() // jsdom 不实现滚动
+
 function Root({ renderSlot }: PropsRenderSlots<'main'>) {
   return <>{renderSlot('main', {}, { entryKey: 'conversation' })}</>
 }
@@ -787,7 +789,12 @@ it.each(['Outdated inputs', 'Checkpoints', 'Input changes'])('opens the recorded
       method: { name: 'Episodic', stages: [{
         id: 'drafts', title: 'Drafts', episodic: true, steps: [{ id: 'write', scope: 'episode', title: 'Write' }],
       }] },
-      stages: [], checkpoints: [], changes: [], waiting: [], actions: [],
+      stages: [{
+        stageId: 'drafts', completed: 0, total: 2, batch: { index: 1, from: 1, to: 2 }, locked: false, redo: false, resume: position,
+        steps: [{ position: focus, state: 'ready' }],
+      }],
+      following: focus.episode === 1 ? { position: { ...focus, episode: 2 }, missing: null, writable: true } : null,
+      activeRun: null, checkpoints: [], changes: [], waiting: [], actions: [],
     },
   }))
   const { runtime, view } = await mountReplay('playbook.session.v4.jsonl', second.sessionId, {
@@ -804,21 +811,24 @@ it.each(['Outdated inputs', 'Checkpoints', 'Input changes'])('opens the recorded
   expect(read).not.toHaveBeenCalled()
   expect(watch).not.toHaveBeenCalled()
   fireEvent.click(card.querySelector('button')!)
-  const episode = await view.findByLabelText('Episode')
+  const episode = await view.findByLabelText('Episode Ep 1 · Arrival')
   expect(view.getByTestId('script-detail-title').textContent).toBe('Two episodes')
-  expect(view.getByTestId('playbooks-conversation-pane').textContent).toContain(second.title)
+  const shown = view.getByTestId('playbooks-conversation-pane').querySelector<HTMLElement>('[data-conversation-session]')
+  expect(shown?.dataset.conversationSession).toBe(second.sessionId)
   expect(list).toHaveBeenLastCalledWith(scope, undefined)
   expect(watch).toHaveBeenCalledWith({ scriptId, scope }, expect.anything())
   expect(read).toHaveBeenNthCalledWith(1, scriptId, position)
-  expect(episode).toHaveProperty('value', '1')
-  expect(view.getByRole('button', { name: 'Write' }).getAttribute('aria-current')).toBe('step')
+  expect(episode.dataset.value).toBe('1')
+  const steps = within(view.getByRole('navigation', { name: 'Steps' }))
+  expect(steps.getByRole('button', { name: /Write/ }).getAttribute('aria-current')).toBe('step')
   await waitFor(() => { expect(refs(second.sessionId)).toBe(before + 1) })
   expect(refs(first.sessionId)).toBe(0)
 
-  fireEvent.change(episode, { target: { value: '2' } })
-  await waitFor(() => { expect(view.getByLabelText('Episode')).toHaveProperty('value', '2') })
+  fireEvent.click(episode)
+  fireEvent.click(await view.findByRole('menuitem', { name: 'Ep 2 · Return' }))
+  await waitFor(() => { expect(view.getByLabelText('Episode Ep 2 · Return').dataset.value).toBe('2') })
   fireEvent.click(card.querySelector('button')!)
-  await waitFor(() => { expect(view.getByLabelText('Episode')).toHaveProperty('value', '1') })
+  await waitFor(() => { expect(view.getByLabelText('Episode Ep 1 · Arrival').dataset.value).toBe('1') })
   expect(watch).toHaveBeenCalledTimes(1)
   fireEvent.click(view.getByTestId('script-detail-back'))
   expect((await view.findByTestId('playbooks-canvas-menu')).textContent).toContain(second.title)

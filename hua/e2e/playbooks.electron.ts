@@ -89,6 +89,15 @@ function workbench(app: App, model: ReturnType<typeof scriptedModel>) {
     .getByRole('button', { name }).click()
   const open = () => panel(/^(Writing|文字创作)$/)
   const button = (name: RegExp) => app.page.getByTestId('playbook-script-detail').getByRole('button', { name })
+  /** 工作区任何时候只有一个主操作。 */
+  const primary = (name: RegExp) => app.page.getByTestId('playbook-script-detail').getByTestId('writing-primary').and(app.page.getByRole('button', { name }))
+  /** 候选稿在稿件面板阅读。 */
+  const candidate = () => app.page.getByTestId('manuscript-panel')
+  const chooseEpisode = async (episode: number) => {
+    await app.page.getByTestId('writing-episode').click()
+    await app.page.getByRole('menuitem', { name: new RegExp(`^(Ep|第) ${String(episode)}\\b`) }).click()
+    await expect(app.page.getByTestId('writing-episode')).toHaveAttribute('data-value', String(episode))
+  }
   const send = async (text: string) => {
     const composer = app.page.getByTestId('playbooks-conversation-pane').getByRole('textbox', { name: /Message or run a task|发消息或创建任务/ })
     await composer.fill(text)
@@ -137,15 +146,45 @@ function workbench(app: App, model: ReturnType<typeof scriptedModel>) {
     await form.getByRole('button', { name: /^(Create work|新建作品)$/ }).click()
     await expect(app.page.getByTestId('script-detail-title')).toHaveText(title)
   }
-  return { shot, open, button, send, requestStyle, createScript }
+  return { shot, open, button, primary, candidate, chooseEpisode, send, requestStyle, createScript }
 }
 
-test('没有任何文档和方法时，粘贴一段故事就能建好作品并进入文字创作', async () => {
+const story = '第一集林岚抵达雾港接下密信。第二集渡船失联。'
+const synopsis = [
+  '# 雾港密信',
+  '## 一句话故事\n失去记忆的灯塔守夜人林岚，要在渡船失联的雨夜查出一封密信的来历。',
+  '## 故事梗概\n林岚提灯踏上雾港栈桥，从船夫手里接过一封没有落款的信。信里写着她自己的名字，字迹却属于三年前失踪的姐姐。',
+  '第二天，载着船夫的渡船在雾中失联。林岚发现港口的人都在回避那盏每晚多亮一刻钟的灯。',
+  '## 结局方向\n灯是姐姐留下的信号，密信是写给林岚的求救。',
+].join('\n\n')
+
+/**
+ * 让产品数据库的一类写入失败，模拟存储故障。
+ * @param home - 应用数据目录。
+ * @param write - 触发器匹配的写入。
+ * @returns 恢复写入的函数。
+ */
+function breakWrites(home: string, write: string): () => void {
+  const execute = (sql: string) => {
+    const db = new DatabaseSync(join(home, 'hua.db'))
+    try { db.exec(sql) } finally { db.close() }
+  }
+  execute(`CREATE TRIGGER e2e_broken_write BEFORE ${write} BEGIN SELECT RAISE(ABORT, 'e2e'); END`)
+  return () => { execute('DROP TRIGGER e2e_broken_write') }
+}
+
+test('粘贴一段故事新建作品，完成首阶段各步骤并确认，进入下一阶段后重启仍在原位置', async () => {
   test.setTimeout(180_000)
   const model = scriptedModel(() => ({ scriptId: '', revision: 0 }))
   await withApp(async app => {
-    const { page } = app
-    const { open, shot } = workbench(app, model)
+    let page = app.page
+    const { open, shot, button, primary, candidate } = workbench(app, model)
+    const shotBoth = async (name: string) => {
+      await shot(`${name}-1440`)
+      await app.resizeWindow(1100, 800)
+      await shot(`${name}-1100`)
+      await app.resizeWindow(1440, 900)
+    }
     await app.resizeWindow(1440, 900)
     await app.openCanvas()
     await open()
@@ -153,7 +192,7 @@ test('没有任何文档和方法时，粘贴一段故事就能建好作品并�
     await page.getByTestId('playbooks-new-script-card').click()
     const form = page.getByTestId('create-script-modal')
     await form.getByTestId('create-script-title').fill('雾港密信')
-    await form.getByTestId('create-script-story').fill('第一集林岚抵达雾港接下密信。第二集渡船失联。')
+    await form.getByTestId('create-script-story').fill(story)
     await expect(form.getByTestId('create-script-episode-count')).toHaveValue('2')
     await shot('create-1440')
     await app.resizeWindow(1100, 800)
@@ -173,22 +212,124 @@ test('没有任何文档和方法时，粘贴一段故事就能建好作品并�
     await page.getByTestId('playbooks-tab-methods').click()
     await page.getByRole('button', { name: /^(查看短剧创作|View Short drama)$/ }).click()
     await expect(page.getByTestId('method-snapshot-detail')).toContainText(/短剧创作|Short drama/)
-    await shot('methods-1440')
-    await app.resizeWindow(1100, 800)
-    await shot('methods-1100')
+    await shotBoth('methods')
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('method-snapshot-detail')).toHaveCount(0)
+
+    // 写第一步。没有稿件时会话占满，写好后右侧出现候选稿。
+    await page.getByTestId('playbooks-tab-scripts').click()
+    await card.click()
+    const panel = () => page.getByTestId('manuscript-panel')
+    const stage = (index: number) => page.getByRole('navigation', { name: /^(Stages|阶段)$/ }).getByRole('button').nth(index)
+    await expect(primary(/^(Start writing: |开始写作：)/)).toBeEnabled()
+    await expect(panel()).toHaveCount(0)
+    await expect(stage(1)).toBeDisabled()
+    await shotBoth('workspace-ready')
+    await primary(/^(Start writing: |开始写作：)/).click()
+    await expect(candidate()).toContainText('从船夫手里接过一封没有落款的信')
+    await expect(panel()).toContainText('失去记忆的灯塔守夜人林岚')
+    await shotBoth('workspace-candidate')
+
+    // 采用失败时，放大和窄窗只剩稿件一栏，也能看到原因并再试。
+    const confirm = primary(/^(Confirm and write: |确认并继续：)/)
+    const failure = page.getByTestId('playbook-script-detail').getByRole('alert')
+    const conversation = page.getByTestId('playbooks-conversation-pane')
+    const repairAdoption = breakWrites(app.home, "UPDATE ON script_runs WHEN NEW.state = 'applying'")
+    await button(/^(Expand draft|放大稿件)$/).click()
+    await expect(conversation).toBeHidden()
+    await confirm.click()
+    await expect(failure).toHaveText(/^(Failed to save or load Writing data\.|读写文字创作数据失败)/)
+    await expect(failure).toBeInViewport({ ratio: 1 })
+    await shot('failure-expanded')
+    await button(/^(Restore layout|还原布局)$/).click()
+    await expect(conversation).toBeVisible()
+    await app.resizeWindow(620, 800)
+    await expect(conversation).toBeHidden()
+    await confirm.click()
+    await expect(failure).toBeInViewport({ ratio: 1 })
+    await expect(confirm).toBeEnabled()
+    await shot('failure-narrow')
+    repairAdoption()
+    await app.resizeWindow(1440, 900)
+    await confirm.click()
+    await expect(failure).toHaveCount(0)
+
+    // 重试成功后第一步立即成为已采用版本，工作区转到第二步。
+    const steps = page.getByRole('navigation', { name: /^(Steps|步骤)$/ }).getByRole('button')
+    await expect(steps).toHaveCount(5)
+    await expect(steps.nth(1)).toHaveAttribute('aria-current', 'step')
+    await expect(steps.nth(0)).toHaveAttribute('data-status', 'done')
+    await expect(steps.nth(1)).toHaveAttribute('data-status', 'review')
+    await steps.nth(0).click()
+    await expect(panel().getByText(/^(Adopted|已采用) v1$/)).toBeVisible()
+    await steps.nth(1).click()
+
+    // 其余步骤逐个确认，最后一步采用后才完成首阶段。
+    for (const index of [1, 2, 3, 4]) {
+      await expect(steps.nth(index)).toHaveAttribute('aria-current', 'step')
+      await expect(steps.nth(index)).toHaveAttribute('data-status', 'review')
+      await expect(stage(1)).toBeDisabled()
+      await (index < 4 ? confirm : primary(/^(Confirm and finish|确认，完成)/)).click()
+      await expect(steps.nth(index)).toHaveAttribute('data-status', 'done')
+    }
+    await expect(panel().getByText(/^(Adopted|已采用) v1$/)).toBeVisible()
+    await expect(stage(1)).toBeEnabled()
+    await shotBoth('workspace-adopted')
+
+    // 直接修改正文，保存后与已采用的版本比较，再采用。
+    await panel().locator('[contenteditable="true"]').getByText('灯是姐姐留下的信号').click()
+    await page.keyboard.press('End')
+    await page.keyboard.type('林岚决定出海。')
+    await page.keyboard.press('ControlOrMeta+s')
+    await expect(panel().getByText(/v2 · (not adopted|未采用)$/)).toBeVisible()
+    await panel().getByRole('tab', { name: /^(Versions|版本)$/ }).click()
+    await expect(panel()).toContainText('林岚决定出海')
+    await shotBoth('workspace-versions')
+
+    // 收起稿件后采用失败，提示留在主操作上方，可在原处再试。
+    const amend = primary(/^(Adopt my changes|采用我的修改)$/)
+    const repairAmend = breakWrites(app.home, 'INSERT ON script_checkpoints')
+    await button(/^(Hide draft|收起稿件)$/).click()
+    await expect(panel()).toHaveCount(0)
+    await amend.click()
+    await expect(failure).toBeInViewport({ ratio: 1 })
+    await shot('failure-closed')
+    repairAmend()
+    await failure.getByRole('button', { name: /^(Retry|重试)$/ }).click()
+    await expect(failure).toHaveCount(0)
+    await amend.click()
+    await button(/^(Open draft|打开稿件)$/).click()
+    await expect(panel().getByText(/^(Adopted|已采用) v2$/)).toBeVisible()
+
+    // 进入下一阶段，重启后直接回到这里。
+    await primary(/^(Next stage: |进入下一阶段：)/).click()
+    await expect(stage(1)).toHaveAttribute('aria-current', 'step')
+    await expect(primary(/^(Start writing: |开始写作：)/)).toBeEnabled()
+    await button(/^(Source and method|资料与设定)$/).click()
+    const materials = page.getByRole('dialog', { name: /^(Source and method|资料与设定)$/ })
+    await shot('workspace-materials')
+    await page.keyboard.press('Escape')
+    await expect(materials).toHaveCount(0)
+    page = await app.restart()
+    await app.resizeWindow(1440, 900)
+    await open()
+    await expect(page.getByTestId('script-detail-title')).toHaveText('雾港密信')
+    await expect(stage(1)).toHaveAttribute('aria-current', 'step')
+    await expect(primary(/^(Start writing: |开始写作：)/)).toBeEnabled()
   }, {
-    llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => model.reply(blocks, options.defaultReply)),
+    llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks =>
+      blocks.some(block => block.type === 'text' && block.text?.includes(story)) ? synopsis : model.reply(blocks, options.defaultReply)),
   })
 })
 
-test('产品 profile 中新建作品、启动单步写作并采纳，Agent 可用工作台工具，重启后作品与检查点仍在', async () => {
+test('产品 profile 中新建作品、写作并采用，助手可用工作台工具，重启后回到原位置', async () => {
   test.setTimeout(180_000)
   let target = { scriptId: '', revision: 0 }
   const model = scriptedModel(() => target)
   await withApp(async app => {
     const { home } = app
     let page = app.page
-    const { shot, open: openWorkbench, button, send, createScript } = workbench(app, model)
+    const { shot, open: openWorkbench, primary, candidate, chooseEpisode, send, createScript } = workbench(app, model)
     const toolResult = async (prompt: keyof typeof prompts) => {
       await expect.poll(() => model.tools.get(prompt)?.text ?? '').not.toBe('')
       const result = model.tools.get(prompt)!
@@ -199,24 +340,27 @@ test('产品 profile 中新建作品、启动单步写作并采纳，Agent 可�
     await createScript()
     const detail = page.getByTestId('playbook-script-detail')
 
-    await expect(detail.getByText(/^(Target|写入目标) · /)).toBeVisible()
-    expect(model.writes).toHaveLength(0)
-    await shot('workbench-preview')
-    await button(/^(Start writing|开始写作)$/).click()
-    await expect(detail.getByText('从船夫手里接过密信')).toBeVisible()
+    // 点击即开始写作，写好后停在候选稿等作者确认。
+    await expect(page.getByTestId('manuscript-panel')).toHaveCount(0)
+    await shot('workspace-ready')
+    await primary(/^(Start writing: |开始写作：)剧本$/).click()
+    await expect(candidate()).toContainText('从船夫手里接过密信')
     expect(model.writes).toHaveLength(1)
-    await shot('workbench-candidate')
-    await button(/^(Adopt|采纳)$/).click()
-    await expect(detail.getByText(/^(Adopted|已采纳) v1$/)).toBeVisible()
-    await shot('workbench-adopted')
+    await expect(detail.getByText(/CNY/)).toHaveCount(0)
+    await shot('workspace-candidate')
+    await primary(/^(Confirm and write: |确认并继续：)/).click()
+    await expect(page.getByTestId('writing-episode')).toHaveAttribute('data-value', '2')
+    await expect(candidate()).toContainText('林岚望着远处的船灯')
+    expect(model.writes).toHaveLength(2)
 
-    // 「本集资产」分区由工作台打开。
-    await detail.locator('[data-episode-stage="episode_assets"]').click()
-    const section = page.locator('.react-flow__node').filter({ has: page.locator('[data-group-header="true"]') })
-    await expect(page.getByTestId('episode-stage-bar')).toBeVisible()
-    await expect(section).toHaveCount(1)
-    await expect(section).toContainText(/第 1 集 · 本集资产|Ep\. 1 · Episode assets/)
-    await shot('episode-assets')
+    // 放弃第 2 集的候选稿只释放这次运行，不重新写，第 1 集的采用版本不变。
+    await detail.getByTestId('writing-card').getByRole('button', { name: /^(Discard draft|放弃候选稿)$/ }).click()
+    await expect(page.getByTestId('manuscript-panel')).toHaveCount(0)
+    await expect(primary(/^(Start writing: |开始写作：)剧本$/)).toBeEnabled()
+    await chooseEpisode(1)
+    await expect(page.getByTestId('manuscript-panel').getByText(/^(Adopted|已采用) v1$/)).toBeVisible()
+    await expect(primary(/^(Next step: |进入下一步：)/)).toBeEnabled()
+    await shot('workspace-adopted')
 
     const stored = () => {
       const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
@@ -224,7 +368,7 @@ test('产品 profile 中新建作品、启动单步写作并采纳，Agent 可�
         return {
           scripts: db.prepare('SELECT id, title, revision FROM scripts').all() as { id: string; title: string; revision: number }[],
           checkpoints: db.prepare('SELECT id, script_id, episode_no, seq, author FROM script_checkpoints').all(),
-          runs: db.prepare('SELECT id, state FROM script_runs').all(),
+          runs: db.prepare('SELECT id, state FROM script_runs').all() as { id: string; state: string }[],
         }
       } finally {
         db.close()
@@ -233,33 +377,47 @@ test('产品 profile 中新建作品、启动单步写作并采纳，Agent 可�
     const before = stored()
     expect(before.scripts).toEqual([{ id: expect.any(String), title, revision: 2 }])
     expect(before.checkpoints).toEqual([expect.objectContaining({ episode_no: 1, seq: 1 })])
-    expect(before.runs).toEqual([expect.objectContaining({ state: 'adopted' })])
+    expect(before.runs.map(({ state }) => state).sort()).toEqual(['adopted', 'rejected'])
+    expect(model.writes).toHaveLength(2)
     const [script] = before.scripts
     target = { scriptId: script!.id, revision: script!.revision }
 
     page = await app.restart()
     await app.resizeWindow(1440, 900)
     expect(stored()).toEqual(before)
-    expect(model.writes).toHaveLength(1)
+    expect(model.writes).toHaveLength(2)
     await openWorkbench()
-    await page.getByTestId(`playbook-script-card-${target.scriptId}`).click()
-    const episodes = page.getByRole('combobox', { name: /^(Episode|分集)$/ })
-    await episodes.selectOption('1')
-    await expect(page.getByTestId('playbook-script-detail').getByText(/^(Adopted|已采纳) v1$/)).toBeVisible()
+    await expect(page.getByTestId('writing-episode')).toHaveAttribute('data-value', '1')
+    await expect(page.getByTestId('manuscript-panel').getByText(/^(Adopted|已采用) v1$/)).toBeVisible()
     await shot('restarted')
 
-    // 重启后的 Agent 读到同一检查点，直接续写下一集。
+    // 重启后的助手读到同一检查点，直接续写下一集，工作区跟随到该集。
     await send(prompts.read)
     expect(await toolResult('read')).toMatchObject({
       status: 'script', scriptId: target.scriptId, revision: 2, checkpointId: (before.checkpoints[0] as { id: string }).id,
     })
     await send(prompts.run)
-    await expect.poll(() => model.writes.length).toBe(2)
+    await expect.poll(() => model.writes.length).toBe(3)
     await expect.poll(() => stored().runs).toContainEqual(expect.objectContaining({ state: 'awaiting_checkpoint' }))
-    await episodes.selectOption('2')
-    await expect(page.getByTestId('playbook-script-detail').getByText('林岚望着远处的船灯')).toBeVisible()
+    await expect(page.getByTestId('writing-episode')).toHaveAttribute('data-value', '2')
+    await expect(candidate()).toContainText('林岚望着远处的船灯')
     await shot('agent-candidate')
     expect(stored().checkpoints).toEqual(before.checkpoints)
+    await chooseEpisode(1)
+    await expect(primary(/^(Go to: |查看：)/)).toBeVisible()
+
+    // 「制作」入口在画布标题栏，按作品和分集打开「本集资产」分区。
+    await app.reopenCanvas()
+    await page.getByTestId('canvas-production').click()
+    const production = page.getByTestId('canvas-production-dialog')
+    await expect(production.getByTestId('production-work')).toContainText(title)
+    await shot('canvas-production')
+    await production.locator('[data-episode-stage="episode_assets"]').click()
+    const section = page.locator('.react-flow__node').filter({ has: page.locator('[data-group-header="true"]') })
+    await expect(page.getByTestId('episode-stage-bar')).toBeVisible()
+    await expect(section).toHaveCount(1)
+    await expect(section).toContainText(/第 \d 集 · 本集资产|Ep\. \d · Episode assets/)
+    await shot('episode-assets')
   }, {
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => model.reply(blocks, options.defaultReply)),
   })
@@ -285,16 +443,17 @@ const UNPRICED_MODEL_PATCH = `
 `
 
 test('未设会话预算时，缺价模型可直接写作并记录 token，对话可保存风格', async () => {
+  test.setTimeout(180_000)
   const model = scriptedModel(() => ({ scriptId: '', revision: 0 }))
   await withApp(async app => {
-    const { shot, button, requestStyle, createScript } = workbench(app, model)
+    const { shot, primary, candidate, requestStyle, createScript } = workbench(app, model)
     await createScript()
-    const detail = app.page.getByTestId('playbook-script-detail')
-    await expect(detail.getByText(/^(Target|写入目标) · /)).toBeVisible()
-    await button(/^(Start writing|开始写作)$/).click()
-    await expect(detail.getByText('从船夫手里接过密信')).toBeVisible()
-    await expect(detail.getByText(/^(Unpriced|未计价) · /)).toBeVisible()
-    await expect(button(/^(Adopt|采纳)$/)).toBeEnabled()
+    await primary(/^(Start writing: |开始写作：)剧本$/).click()
+    await expect(candidate()).toContainText('从船夫手里接过密信')
+    const manuscript = app.page.getByTestId('manuscript-panel')
+    await manuscript.getByRole('tab', { name: /^(Sources|依据)$/ }).click()
+    await expect(manuscript.getByText(/^(Unpriced|未计价) · /)).toBeVisible()
+    await expect(primary(/^(Confirm and |确认)/)).toBeEnabled()
     expect(model.writes).toHaveLength(1)
     await shot('workbench-unpriced-candidate')
 
@@ -308,12 +467,12 @@ test('未设会话预算时，缺价模型可直接写作并记录 token，对�
   })
 })
 
-test('设定会话预算后缺价时对话和工作台均提示补价，填写价格并重启后可直接写作', async () => {
+test('设定会话预算后缺价时对话和工作区均提示补价，填写价格并重启后可直接写作', async () => {
   test.setTimeout(180_000)
   const model = scriptedModel(() => ({ scriptId: '', revision: 0 }))
   await withApp(async app => {
     let page = app.page
-    const { shot, open, button, requestStyle, createScript } = workbench(app, model)
+    const { shot, open, primary, candidate, requestStyle, createScript } = workbench(app, model)
     const detail = page.getByTestId('playbook-script-detail')
     const settings = page.getByRole('dialog', { name: /^(Settings|设置)$/ })
     const priceForm = settings.getByRole('form', { name: /^(Price of|价格) mock-model$/ })
@@ -324,8 +483,10 @@ test('设定会话预算后缺价时对话和工作台均提示补价，填写�
 
     await createScript()
 
+    // 此前没有链运行解析过该模型，首次写作就要指明缺价的模型。
+    await primary(/^(Start writing: |开始写作：)剧本$/).click()
     const missing = detail.getByRole('alert').filter({ hasText: /mock-model/ })
-    await expect(missing).toContainText(/has no price|缺少价格/)
+    await expect(missing).toContainText(/has no price|还没有价格|没有设置价格|缺少价格/)
     await shot('workbench-price-missing')
 
     const conversation = await requestStyle()
@@ -334,6 +495,7 @@ test('设定会话预算后缺价时对话和工作台均提示补价，填写�
     await shot('chain-card-price-missing')
 
     await open()
+    await primary(/^(Start writing: |开始写作：)剧本$/).click()
     await missing.getByRole('button', { name: /^(Set model price|填写模型价格)$/ }).click()
     await expect(priceForm).toBeVisible()
     await shot('price-form')
@@ -345,21 +507,14 @@ test('设定会话预算后缺价时对话和工作台均提示补价，填写�
     await expect(row.getByRole('status')).toContainText(/Price saved|价格已保存/)
     await closeSettings()
 
-    await open()
-    await button(/^(Reload|重新读取)$/).click()
-    await expect(button(/^(Start writing|开始写作)$/)).toBeEnabled()
-    await expect(missing).toHaveCount(0)
-    expect(model.writes).toHaveLength(0)
-    await shot('workbench-preview-after-price')
-
+    // 重启后直接回到这部作品，并使用已保存的价格写作。
     page = await app.restart()
     await app.resizeWindow(1440, 900)
     await open()
-    await page.getByTestId(/^playbook-script-card-/).click()
-    await expect(button(/^(Start writing|开始写作)$/)).toBeEnabled()
-    await shot('workbench-restored-price')
-    await button(/^(Start writing|开始写作)$/).click()
-    await expect(page.getByTestId('playbook-script-detail').getByText('从船夫手里接过密信')).toBeVisible()
+    expect(model.writes).toHaveLength(0)
+    await primary(/^(Start writing: |开始写作：)剧本$/).click()
+    await expect(candidate()).toContainText('从船夫手里接过密信')
+    await expect(page.getByTestId('playbook-script-detail').getByRole('alert')).toHaveCount(0)
     expect(model.writes).toHaveLength(1)
   }, {
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => model.reply(blocks, options.defaultReply)),

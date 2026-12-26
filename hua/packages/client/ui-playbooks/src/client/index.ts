@@ -1,4 +1,4 @@
-/** Client plugin registering the Hua Playbooks workbench main panel, sidebar entry, and retained conversation slot. */
+/** Client plugin registering the Writing main panel, its conversation, the sidebar entry, and the canvas production entry. */
 import type {} from '@hua/chains/remote'
 import type {} from '@hua/ui-settings-models/client'
 import { IconListPenOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -24,6 +24,10 @@ import { NodeIdSchema } from '@hua/contracts'
 import type { CanvasId, NodeId } from '@hua/ids'
 import { createElement } from 'react'
 import { BUILTIN_METHOD_ID } from '@hua/playbooks/types'
+import { CanvasProduction } from './CanvasProduction.tsx'
+import { createComposeSessions } from './composeSession.ts'
+import { ConversationDockHost, createConversationDock } from './conversationDock.tsx'
+import { createPlaceStore } from './place.ts'
 import { CreateScriptModal, emptyScriptDraft, type CreateScriptModalProps, type ScriptDraft } from './CreateScriptModal.tsx'
 import {
   buildInitialEpisodes,
@@ -261,6 +265,11 @@ function registerPlaybooks(ctx: Context): void {
       ctx.emit('hua/documents/client-updated', created.source)
       return created
     },
+    saveSource: async (id, content, expectedVersion) => {
+      const saved = unwrap(await ctx.remote.documents.save(id, content, { expectedVersion, author: 'person' }))
+      ctx.emit('hua/documents/client-updated', { documentId: id, version: saved.version })
+      return { documentId: id, version: saved.version }
+    },
     updateScript: (edit, change) => ctx.remote.playbooks.update(edit, change).then(unwrap),
     removeScript: edit => ctx.remote.playbooks.removeScript(edit).then(unwrap),
     currentCanvas: () => currentCanvasId,
@@ -330,12 +339,16 @@ function registerPlaybooks(ctx: Context): void {
     },
   }
 
+  const place = createPlaceStore(typeof localStorage === 'undefined' ? undefined : localStorage)
+  const dock = createConversationDock()
+  const composeSessions = createComposeSessions()
+
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main',
     key: PLAYBOOKS_PANEL_ID,
     children: { 'hua.playbooks.conversation': { kind: 'single', scope: 'session-maybe' } },
     locale: NS,
-    inject: () => ({ actions, queryClient }),
+    inject: () => ({ actions, queryClient, place, dock, documentCopy: ctx.locale.bind('huaDocuments') }),
   }, PlaybooksWorkspace))
 
   ctx.slots.inject('hua.playbooks.conversation', () => ctx.slots.register({
@@ -346,6 +359,21 @@ function registerPlaybooks(ctx: Context): void {
     hero: false,
     onWorkspaceSelected: async () => {},
   })))
+
+  ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+    name: 'conversation.input.dock',
+    id: 'hua-writing',
+    order: 10,
+    inject: () => ({ dock }),
+  }, ConversationDockHost))
+
+  ctx.slots.inject('hua.canvas.actions', () => ctx.slots.register({
+    name: 'hua.canvas.actions',
+    id: 'hua-production',
+    order: 0,
+    locale: NS,
+    inject: () => ({ actions, queryClient, composeSessions }),
+  }, ({ canvasId, ...props }) => createElement(CanvasProduction, { key: canvasId, canvasId, ...props })))
 
   ctx.slots.inject('hua.canvas.stage', () => ctx.slots.register({
     name: 'hua.canvas.stage',

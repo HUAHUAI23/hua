@@ -1,6 +1,6 @@
 /** 用稳定 ID 展开全剧和逐集位置，顺序门槛与实际送给 CHN 的材料分开。 */
 import { PlaybookError } from './errors.ts'
-import type { Checkpoint, EpisodeBatch, EpisodeSpec, MethodDefinition, Position, StageId, StageProgress, StepDefinition, StepId } from './types.ts'
+import type { BasisChange, Checkpoint, EpisodeBatch, EpisodeSpec, FollowingStep, MethodDefinition, Position, StageId, StageProgress, StepDefinition, StepId, StepState } from './types.ts'
 
 /** 单个位置独立绑定稿件和采纳历史。 */
 export interface Slot {
@@ -158,20 +158,74 @@ export function expand(method: MethodDefinition, episodes: readonly EpisodeSpec[
   return slots
 }
 
+function stepState(slot: Slot, valid: ReadonlySet<Slot>, changes: ReadonlyMap<Slot, readonly BasisChange[]>): StepState {
+  if (valid.has(slot)) return 'done'
+  const saved = slot.history.at(-1)
+  if (saved) {
+    const edited = changes.get(slot)?.every(change => change.documentId === saved.documentId && change.currentVersion !== null)
+    return edited ? 'edited' : 'redo'
+  }
+  return slot.required.every(input => valid.has(input)) ? 'ready' : 'waiting'
+}
+
 /**
  * @param slots - 按方法顺序展开的位置。
  * @param valid - 仍然有效的检查点所在位置，不含待审候选。
- * @returns 各阶段第一处缺口所在批次，以及可继续写作的最早一集。同集按阶段顺序选择。
+ * @returns 可继续写作的最早一集，同集按阶段顺序选择。全部完成或都缺前置稿时为 `undefined`。
  */
-export function progression(slots: readonly Slot[], valid: ReadonlySet<Slot>) {
+export function nextSlot(slots: readonly Slot[], valid: ReadonlySet<Slot>): Slot | undefined {
   let next: Slot | undefined
+  for (const group of Map.groupBy(slots, slot => slot.position.stageId).values()) {
+    const first = group.find(slot => !valid.has(slot))
+    if (!first || !first.required.every(input => valid.has(input))) continue
+    if (!next || (first.position.episode ?? 1) < (next.position.episode ?? 1)) next = first
+  }
+  return next
+}
+
+/**
+ * 假定所选位置已采纳，判断同一阶段的下一个位置能否接着写。
+ * @param slots - 按方法顺序展开的位置。
+ * @param slot - 所选位置。
+ * @param valid - 仍然有效的检查点所在位置。
+ * @param startable - 前置稿齐全时，该位置能否发起写作。
+ * @returns 下一个位置及其最早缺少的前置稿，阶段末为 `null`。
+ */
+export function followingStep(
+  slots: readonly Slot[], slot: Slot, valid: ReadonlySet<Slot>, startable: (slot: Slot) => boolean,
+): FollowingStep | null {
+  const next = slots[slots.indexOf(slot) + 1]
+  if (next?.position.stageId !== slot.position.stageId) return null
+  const gapOf = (at: Slot) => at.required.find(input => input !== slot && !valid.has(input))
+  let missing = gapOf(next)
+  // 前置稿总在更早的位置，沿缺口向前必然终止。
+  for (let earlier = missing; earlier; earlier = gapOf(earlier)) missing = earlier
+  return { position: next.position, missing: missing?.position ?? null, writable: !missing && !valid.has(next) && startable(next) }
+}
+
+/**
+ * @param slots - 按方法顺序展开的位置。
+ * @param valid - 仍然有效的检查点所在位置，不含待审候选。
+ * @param changes - 已采纳稿件的依据变化。
+ * @param episode - 所选分集，决定各阶段列出哪一集的步骤。
+ * @returns 各阶段进度与第一处缺口。
+ */
+export function progression(
+  slots: readonly Slot[], valid: ReadonlySet<Slot>, changes: ReadonlyMap<Slot, readonly BasisChange[]>, episode: number | null,
+): StageProgress[] {
   const stages: StageProgress[] = []
   for (const [stageId, group] of Map.groupBy(slots, slot => slot.position.stageId)) {
     const first = group.find(slot => !valid.has(slot))
     const completed = group.reduce((count, slot) => count + Number(valid.has(slot)), 0)
-    stages.push({ stageId, completed, total: group.length, batch: first?.batch ?? null })
-    if (!first || !first.required.every(input => valid.has(input))) continue
-    if (!next || (first.position.episode ?? 1) < (next.position.episode ?? 1)) next = first
+    const resume = first ?? group.at(-1) ?? invalid()
+    const shown = episode ?? resume.position.episode ?? 1
+    const states = group.map(slot => ({ position: slot.position, state: stepState(slot, valid, changes) }))
+    stages.push({
+      stageId, completed, total: group.length, batch: first?.batch ?? null, resume: resume.position,
+      locked: states.every(({ state }) => state === 'waiting'),
+      redo: states.some(({ state }) => state === 'redo'),
+      steps: states.filter(({ position }) => position.episode === null || position.episode === shown),
+    })
   }
-  return { stages, next }
+  return stages
 }
