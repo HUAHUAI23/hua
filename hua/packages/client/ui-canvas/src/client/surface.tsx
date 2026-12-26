@@ -1,5 +1,6 @@
 import { assetNames, type AssetView } from '@hua/story-assets/types'
 import { AssetNamesContext } from './asset-names.ts'
+import type { ModelBilling } from '@hua/ui-settings-models/client'
 import { SelectionRun } from './selection-run.tsx'
 import { IconPlusOutlineRegular, IconRightUpOutlineRegular, IconTrashOutlineRegular, IconSpeakerOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Images } from './preview-host.ts'
@@ -112,6 +113,7 @@ export interface CanvasGenerationBridge {
   onAssetsChanged?(refresh: () => void): () => void
   listAssetImages?(canvasId: CanvasId): Promise<readonly { title: string; id: MediaObjectId }[]>
   models(): Promise<readonly GenerationModelOption[]>
+  quoteNode?(canvasId: CanvasId, nodeId: NodeId, signal: AbortSignal, predecessors?: readonly NodeId[]): Promise<{ amount: number; expiresAt: number }>
   reconcileParams?(
     model: ModelKey,
     params: Readonly<Record<string, ModelParamJsonValue>>,
@@ -168,6 +170,7 @@ type Props = Pick<PropsRuntime<'hua.canvas.surface'>, 'canvasId' | 'focus' | 'se
   actions: Actions
   images: Images
   registry?: NodeUiRegistry
+  billing?: ModelBilling | undefined
   generation?: CanvasGenerationBridge
   documents?: CanvasDocumentBridge
   models?: readonly GenerationModelOption[]
@@ -383,6 +386,7 @@ export function Surface({
   actions,
   registry: providedRegistry,
   generation,
+  billing,
   documents,
   models,
   flows,
@@ -634,6 +638,12 @@ export function Surface({
     }
     refreshModelsRef.current = loadModels
     const unsubscribe = actions.onReset(loadModels)
+    let sources = billing?.get().sources
+    const stopBilling = billing?.subscribe(() => {
+      const next = billing.get().sources
+      if (next.image !== sources?.image || next.video !== sources?.video) loadModels()
+      sources = next
+    })
     const onFocus = () => { loadModels() }
     if (typeof window !== 'undefined') {
       window.addEventListener('focus', onFocus)
@@ -642,12 +652,13 @@ export function Surface({
     return () => {
       disposed = true
       refreshModelsRef.current = () => {}
+      stopBilling?.()
       unsubscribe()
       if (typeof window !== 'undefined') {
         window.removeEventListener('focus', onFocus)
       }
     }
-  }, [actions, generation, models])
+  }, [actions, billing, generation, models])
 
   useEffect(() => {
     if (!generation) {
@@ -1590,14 +1601,25 @@ export function Surface({
     resolvedOnChangeNode(id, { ...data, mediaView })
     await pendingEdits.flush(id)
   }, [effectiveFlows, effectiveGetNode, pendingEdits, resolvedOnChangeNode])
+  const quoteNode = useMemo(() => {
+    const quote = generation?.quoteNode?.bind(generation)
+    if (!quote) return undefined
+    return async (id: NodeId, signal: AbortSignal, predecessors?: readonly NodeId[]) => {
+      await pendingEdits.flush(id)
+      signal.throwIfAborted()
+      return quote(canvasId, id, signal, predecessors)
+    }
+  }, [canvasId, generation, pendingEdits])
   const nodeContext = useMemo(
     () => (mirror ? {
       mirror,
       registry,
+      billing, quoteNode,
       urlFor,
       t,
       models: resolvedModels,
       getNode: effectiveGetNode,
+      listNodes: () => pendingEdits.mergeNodes(mirror.listNodes()),
       subscribeNode: effectiveSubscribeNode,
       getRuntime: effectiveGetRuntime,
       subscribeRuntime: effectiveSubscribeRuntime,
@@ -1621,7 +1643,7 @@ export function Surface({
       ...(documents ? { documents } : {}),
       canvasId,
     } : null),
-    [mirror, registry, urlFor, t, resolvedModels, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, resolvedOnChangeNode, selectOutput, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, bridgeValidateParams, highlightStore, collapsedGroupIds, toggleGroupCollapse, handleGroupLayoutChange, activeFocusedSectionId, handleEnterSectionFocus, locateNode, hasUngroupAction, handleUngroup, locateConversation, actions.openMedia, documents, canvasId],
+    [mirror, registry, billing, quoteNode, urlFor, t, resolvedModels, pendingEdits, effectiveGetNode, effectiveSubscribeNode, effectiveGetRuntime, effectiveSubscribeRuntime, effectiveFlows, resolvedOnChangeNode, selectOutput, runStateSync, generation, models, handleRetryRunStateSync, handleRefreshModels, bridgeValidateParams, highlightStore, collapsedGroupIds, toggleGroupCollapse, handleGroupLayoutChange, activeFocusedSectionId, handleEnterSectionFocus, locateNode, hasUngroupAction, handleUngroup, locateConversation, actions.openMedia, documents, canvasId],
   )
   const selectedNodes = useMemo(
     () => (projectedGraph?.nodes ?? []).filter(node => node.selected && !node.hidden),
@@ -2484,7 +2506,7 @@ export function Surface({
             ? selectedNodes[0]?.data.title
             : <><strong>{selectedNodes.length} {t('selectedCount')}</strong><small>{t('batchActions')}</small></>}
         </span>
-        {multiple && effectiveFlows && mirror && <SelectionRun key={selectionIds.join(',')} t={t} selected={selectionIds}
+        {multiple && effectiveFlows && mirror && <SelectionRun key={selectionIds.join(',')} t={t} selected={selectionIds} billing={billing} quoteNode={quoteNode}
           nodes={mirror.listNodes()} edges={mirror.listEdges()} disabled={disabled || runStateSync !== 'ready'} flows={effectiveFlows}
           subscribe={effectiveSubscribeRuntime} runtime={effectiveGetRuntime} />}
         {canGroupFlow && (
@@ -2724,6 +2746,8 @@ export function Surface({
         onRetryRunStateSync={generation?.nodeRunStates ? handleRetryRunStateSync : undefined}
         onRefreshModels={generation && !models ? handleRefreshModels : undefined}
         reconcileParams={bridgeReconcileParams}
+        billing={billing}
+        quoteNode={quoteNode}
         validateParams={bridgeValidateParams}
         flows={effectiveFlows}
         onChangeNode={resolvedOnChangeNode ? handleComposerNodeChange : undefined}

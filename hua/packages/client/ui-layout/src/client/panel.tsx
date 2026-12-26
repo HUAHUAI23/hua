@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import type { ModelBilling } from '@hua/ui-settings-models/client'
 import type { RefObject, SubmitEvent } from 'react'
 import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
@@ -13,7 +14,7 @@ import css from './panel.module.css'
 const draftCommands = ['screenplay', 'style', 'assetsExtract', 'storyboard', 'shotsCompile', 'review', 'watch'] as const
 
 type Translate = PropsLocale<'huaCanvas'>['t']
-type Props = PropsRuntime<'main'> & PropsRenderSlots<'hua.canvas.inspector' | 'hua.canvas.actions' | 'hua.canvas.conversation' | 'hua.canvas.surface'> & PropsLocale<'huaCanvas'> & { readonly actions: CanvasPanelInjected }
+type Props = PropsRuntime<'main'> & PropsRenderSlots<'hua.canvas.inspector' | 'hua.canvas.actions' | 'hua.canvas.conversation' | 'hua.canvas.surface'> & PropsLocale<'huaCanvas'> & { readonly actions: CanvasPanelInjected; readonly billing?: ModelBilling | undefined }
 
 export interface CanvasFocus {
   readonly canvasId: CanvasId
@@ -363,7 +364,12 @@ export function CanvasHome(props: Props) {
   </>
 }
 
-function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, initial, focus }: Props & { focus: CanvasFocus | undefined; initial: CanvasView | undefined; canvas: CanvasMeta; home: () => void }) {
+const noBilling = () => undefined
+const noSubscription = () => () => {}
+
+function Workspace({ actions, billing, t, SessionProvider, renderSlot, canvas, home, initial, focus }: Props & { focus: CanvasFocus | undefined; initial: CanvasView | undefined; canvas: CanvasMeta; home: () => void }) {
+  const status = useSyncExternalStore(billing?.subscribe ?? noSubscription, billing?.get ?? noBilling)
+  const blocked = status && (status.failed || !status.sources.llm || (status.sources.llm === 'cloud' && Boolean(status.cloud.blocked)))
   const [activeSession, setActiveSession] = useState<SessionReference | null>(null)
   const [commandOpen, setCommandOpen] = useState(false)
   const [draft, setDraft] = useState('')
@@ -597,7 +603,7 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
 
   const submit = async (event: SubmitEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
-    if (draft.trim() === '' || sendingRef.current) return
+    if (blocked || draft.trim() === '' || sendingRef.current) return
     sendingRef.current = true
     setSending(true)
     setFailure(false)
@@ -608,6 +614,13 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
       retainRef.current = reference
       const binding = await reference.ready
       if (!isMounted()) return
+      const latest = billing?.get()
+      if ((latest && (latest.failed || !latest.sources.llm)) || latest?.sources.llm !== status?.sources.llm
+        || (latest?.sources.llm === 'cloud' && (latest.cloud.blocked || latest.cloud.revision !== status?.cloud.revision))) {
+        reference.release()
+        retainRef.current = null
+        return
+      }
       const result = await binding.session.prompt([{ type: 'text', text: draft }], 'queue')
       if (!result.ok) throw new Error(result.error.message)
       if (!isMounted()) return
@@ -645,6 +658,7 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
       }
     }}
     onSubmit={event => { setCommandOpen(false); void submit(event) }}>
+    {billing && <billing.DraftNotice />}
     <textarea ref={draftTextareaRef} disabled={sending} aria-label={t('message')} value={draft} onChange={event => { setDraft(event.currentTarget.value) }} placeholder={t('message')} />
     {commandOpen && <div className={css.commands} role="group" aria-label={t('commands')}>
       {draftCommands.map(command => <button key={command} type="button" onClick={() => {
@@ -653,7 +667,7 @@ function Workspace({ actions, t, SessionProvider, renderSlot, canvas, home, init
         setDraftFocus(current => current + 1)
       }}>{t(command)}</button>)}
     </div>}
-    <button disabled={sending || draft.trim() === ''}>{sending ? t('loading') : t('send')}</button>
+    <button disabled={blocked || sending || draft.trim() === ''}>{sending ? t('loading') : t('send')}</button>
   </form> : null
   const widthStyle = conversationWidth === undefined ? undefined : { '--conversation-width': String(conversationWidth) + 'px' } as React.CSSProperties
 

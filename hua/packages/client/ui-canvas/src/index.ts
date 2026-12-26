@@ -18,7 +18,7 @@ import {
   SelectedOutputSchema,
   type NodePatch,
 } from '@hua/contracts'
-import { FlowError, resolveNodeTaskInput, validatePlanReferences, type FlowErrorCode, type FlowRunId, type FlowRunView, type NodeRunState } from '@hua/flows'
+import { FlowError, resolveNodeQuoteDraft, resolveNodeTaskInput, validatePlanReferences, type FlowErrorCode, type FlowRunId, type FlowRunView, type NodeRunState } from '@hua/flows'
 import { GenTaskError, type GenTask } from '@hua/gen-tasks'
 import { GenerationError } from '@hua/generation'
 import type { CanvasId, GenTaskId, NodeId } from '@hua/ids'
@@ -51,6 +51,7 @@ import type {
   ModelParamValidationResult,
   ModelParamValue,
   ModelParamsUi,
+  QuoteCanvasNodeRequest,
   ReconcileModelParamsRequest,
   RetryCanvasNodeDownloadRequest,
   RetryCanvasNodeSaveRequest,
@@ -385,7 +386,7 @@ export class CanvasImages extends TypertRemoteService {
         ...(spec.description !== undefined ? { description: spec.description } : {}),
         ui: resolvedUi,
         capabilities: { ...spec.capabilities },
-        hasConnection,
+        source, hasConnection,
       }
     })
   }
@@ -556,6 +557,34 @@ export class CanvasImages extends TypertRemoteService {
     } : input.request
     const { amount, currency } = await this.ctx.generation.quote(this.ctx.generation.validate(draft), source, signal)
     return { amount, currency }
+  }
+
+  /**
+   * 按当前节点与云端连接免费询价。续接视频不提前提取尾帧，账号绑定只留在 Host。
+   * @param request - 已保存的画布和节点。
+   * @param signal - 面板关闭或参数变化时取消。
+   * @returns 预计额度及其有效期，不作为提交凭证。
+   */
+  @Remote('quoteNode')
+  async quoteNode(request: QuoteCanvasNodeRequest, signal: AbortSignal): Promise<{ amount: number; expiresAt: number }> {
+    signal.throwIfAborted()
+    const snapshot = this.ctx.canvas.read(CanvasIdSchema.parse(request.canvasId))
+    const id = NodeIdSchema.parse(request.nodeId)
+    const data = snapshot.nodes.find(node => node.id === id)?.data
+    if (!data || !('mediaView' in data) || !data.model) throw new FlowError('HUA_FLOW_TARGET_INVALID')
+    const kind = data.nodeType === 'image_generation' ? 'image' : 'video'
+    const predecessors = z.array(NodeIdSchema).optional().parse(request.predecessors)
+    const draft = resolveNodeQuoteDraft(this.ctx, snapshot, id, predecessors ?? [])
+    if (this.ctx.connections.sourceFor(kind) !== 'cloud') {
+      throw new GenerationError('Cloud source is no longer selected', 'HUA_GEN_CONNECTION_MISSING')
+    }
+    const task = this.ctx.generation.validate(draft)
+    if (task.kind !== kind) throw new FlowError('HUA_FLOW_INPUT_UNSUPPORTED')
+    const { amount, cloud } = await this.ctx.generation.quote(task, 'cloud', signal)
+    if (!cloud || this.ctx.connections.sourceFor(kind) !== 'cloud') {
+      throw new GenerationError('Cloud quote unavailable', 'HUA_GEN_CONNECTION_MISSING')
+    }
+    return { amount, expiresAt: cloud.expiresAt }
   }
 
   /** Start a single-node flow run under the authenticated person origin. */

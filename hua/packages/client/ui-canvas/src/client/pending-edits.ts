@@ -292,6 +292,8 @@ function collectActivePatch(entry: PendingEntry): NodeDataPatch | undefined {
 export interface PendingNodeEditStore {
   get(nodeId: NodeId): CanvasNode['data'] | undefined
   mergeNode(node: CanvasNode | undefined): CanvasNode | undefined
+  /** Stable plan snapshot shared by node views until the mirror or a local edit changes. */
+  mergeNodes(nodes: readonly CanvasNode[]): readonly CanvasNode[]
   subscribe(nodeId: string, listener: () => void): () => void
   submit(
     nodeId: NodeId,
@@ -364,8 +366,10 @@ export function createPendingNodeEditStore(): PendingNodeEditStore {
   const entries = new Map<NodeId, PendingEntry>()
   const listeners = new Map<string, Set<() => void>>()
   const mergedCache = new Map<string, MergedNodeCache>()
+  let listCache: { base: readonly CanvasNode[]; merged: readonly CanvasNode[] } | undefined
 
   const notify = (nodeId: string): void => {
+    listCache = undefined
     mergedCache.delete(nodeId)
     const set = listeners.get(nodeId)
     if (!set) return
@@ -391,6 +395,14 @@ export function createPendingNodeEditStore(): PendingNodeEditStore {
       const merged: CanvasNode = mergedData === node.data ? node : { ...node, data: mergedData }
       mergedCache.set(node.id, { base: node, overlayVersion: pending.overlayVersion, merged })
       return merged
+    },
+
+    mergeNodes(nodes) {
+      if (!entries.size) return nodes
+      if (listCache?.base !== nodes) {
+        listCache = { base: nodes, merged: nodes.map(node => this.mergeNode(node) ?? node) }
+      }
+      return listCache.merged
     },
 
     subscribe(nodeId, listener) {

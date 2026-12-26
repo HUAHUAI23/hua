@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AccountSnapshot } from '@hua/account/types'
 import { emptyEntitlements, type EntitlementView, type MembershipAndPlans } from '@hua/entitlement/types'
+import { cloudStatus } from '../src/client/cloud-status.ts'
 import { OrderDesk } from '../src/client/orders.ts'
 import { AccountSection, type AccountSectionInjected } from '../src/client/section.tsx'
 import { en, zh } from '../src/client/locales.ts'
@@ -108,6 +109,18 @@ async function settled(offers: AccountSectionInjected['actions']['offers']): Pro
 }
 
 describe.each([['en', en], ['zh', zh]] as const)('account page snapshots in %s', (locale, copy) => {
+  it('shares localized credit and availability snapshots without using cached credit for admission', () => {
+    const t: AccountSectionInjected['t'] = (key, params) =>
+      copy[key].replace(/\{(\w+)\}/g, (match, name: string) => params?.[name] ?? match)
+    const read = (view: EntitlementView, account = signedIn) => cloudStatus(account, view, 1, locale, t)
+    const available = (amount: string) => ({ ...valid, balance: { ...valid.balance!, available: amount } })
+    expect([
+      read(valid, signedOut), read(valid, { ...signedOut, phase: 'loading' }),
+      read(emptyEntitlements), read(available('0')), read(available('999999999999999999')),
+      read({ ...valid, state: 'grace', offline: true }), read({ ...valid, state: 'expired', offline: true }),
+    ]).toMatchSnapshot()
+  })
+
   it('loading', () => {
     const test = setup({ account: { ...signedOut, phase: 'loading' }, locale })
     expect(visibleCopy(test.rendered.container)).toMatchSnapshot()

@@ -14,6 +14,7 @@
     { "path": "../../canvas/canvas" },
     { "path": "../../canvas/canvas-yjs" },
     { "path": "../ui-layout-host" },
+    { "path": "../ui-settings-models" },
     { "path": "../../foundation/ids" }
   ]
 }
