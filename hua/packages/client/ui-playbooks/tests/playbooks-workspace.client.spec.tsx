@@ -873,7 +873,7 @@ describe('ui-playbooks Cordis client plugin registration', () => {
     const production = within(await view.findByTestId('canvas-production-dialog'))
     await waitFor(() => { expect(production.getByTestId('production-work').textContent).toContain('Pasted') })
     await choose('production-work', 'Plugin Seeded Script')
-    await waitFor(() => { expect(production.getByTestId('production-episode').textContent).toContain('Episode 1') })
+    await waitFor(() => { expect(production.getByTestId('production-episode').textContent).toContain('Episode 2') })
     fireEvent.click(production.getByRole('button', { name: 'Episode shots' }))
     await waitFor(() => { expect(pinned).toBe(sections.episode_shots) })
     expect(edit).toHaveBeenLastCalledWith({ canvasId }, {
