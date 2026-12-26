@@ -97,10 +97,17 @@ it.each(['hua-general', 'hua-director'])('retains the first draft on failure and
   }
   await runtime.root.declare({ main: { kind: 'keyed', scope: 'root' } }, ({ renderSlot }) =>
     renderSlot('main', {}, { entryKey: 'hua-canvas' }))
+  const listeners = new Set<() => void>()
+  const sources: { llm?: 'byok' | 'cloud' } = {}
+  let snapshot = { sources, failed: false, cloud: { blocked: undefined, summary: '', revision: 1 } }
+  const billing = {
+    get: () => snapshot, DraftNotice: () => null, openModels: vi.fn(), openAccount: vi.fn(),
+    subscribe: (notify: () => void) => { listeners.add(notify); return () => { listeners.delete(notify) } },
+  }
   runtime.slots.register({
     name: 'main', key: 'hua-canvas', locale: 'huaCanvas',
     children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.actions': { kind: 'list', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
-    inject: (): { actions: CanvasPanelInjected } => ({ actions }),
+    inject: () => ({ actions, billing }),
   }, CanvasHome)
   runtime.slots.register({ name: 'hua.canvas.conversation' }, props => <span>{props.sessionId}</span>)
   runtime.slots.register({ name: 'hua.canvas.surface' }, ({ focus }) => <span>{focus?.nodeId}</span>)
@@ -125,6 +132,15 @@ it.each(['hua-general', 'hua-director'])('retains the first draft on failure and
   expect(view.queryByRole('combobox')).toBeNull()
   const input = view.getByRole('textbox')
   fireEvent.change(input, { target: { value: 'Draw a cat' } })
+  expect(view.getByRole('button', { name: /Send|发送/ })).toHaveProperty('disabled', true)
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(ensure).not.toHaveBeenCalled()
+  expect(send).not.toHaveBeenCalled()
+  act(() => {
+    snapshot = { ...snapshot, sources: { llm: preset === 'hua-general' ? 'cloud' : 'byok' } }
+    for (const notify of listeners) notify()
+  })
+  expect(view.getByDisplayValue('Draw a cat')).toBe(input)
   fireEvent.click(view.getByRole('button', { name: /Send|发送/ }))
   await view.findByRole('alert')
   expect(view.getByDisplayValue('Draw a cat')).toBe(input)

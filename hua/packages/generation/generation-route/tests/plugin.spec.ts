@@ -46,11 +46,14 @@ it('uses the signed-in Host gateway only for the pinned account, environment and
   const registry = new connections.FakeConnectionsService()
   ctx.provide('connections', registry)
   vi.stubEnv('HUA_MODEL_MODE', 'real')
+  const upload = vi.fn<typeof fetch>(async () => new Response(null, { status: 200 }))
+  vi.stubGlobal('fetch', upload)
   onTestFinished(async () => {
+    vi.unstubAllGlobals()
     vi.unstubAllEnvs()
     await ctx.fiber.dispose()
   })
-  await ctx.plugin(routes)
+  await ctx.plugin(routes, { trustedUploadOrigins: ['https://objects.hua.test'] })
   const gatewayBaseUrl = 'https://gateway.hua.test'
   const model = 'image/test/demo'
   registry.registerCloudConnection({ kind: 'image', gatewayBaseUrl, models: [model] })
@@ -72,6 +75,15 @@ it('uses the signed-in Host gateway only for the pinned account, environment and
   await expect(resolve()).rejects.toMatchObject(missing)
   phase = 'signed-in'
   const route = await resolve()
+  const put = { method: 'PUT', headers: { Authorization: 'blocked', Cookie: 'blocked' }, body: 'bytes' }
+  await expect(route.transport.request('https://other.hua.test/file', put)).rejects.toMatchObject(missing)
+  await route.transport.request('https://objects.hua.test/file?signature=temporary', put)
+  expect(upload).toHaveBeenCalledOnce()
+  const [uploaded, init] = upload.mock.calls[0]!
+  expect(init?.redirect).toBe('error')
+  const headers = new Request(uploaded).headers
+  expect(headers.has('Authorization')).toBe(false)
+  expect(headers.has('Cookie')).toBe(false)
   const path = gatewayBaseUrl + '/v1/media/tasks'
   const other = uuidv7()
   await expect(route.transport.request(`${path}/by-key/${other}`)).rejects.toMatchObject(missing)

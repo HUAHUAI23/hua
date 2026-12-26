@@ -94,10 +94,10 @@ export function connectionShares(
 /**
  * Uses the platform AI can serve now.
  * @param connections - Every connection the Host lists, including its read-only cloud ones.
- * @returns Kinds with an enabled cloud connection.
+ * @returns Kinds with an enabled cloud connection and at least one listed model.
  */
 export function cloudKinds(connections: readonly ConnectionSettingsView[]): ReadonlySet<ConnectionKind> {
-  return new Set(connections.filter(item => item.source === 'cloud' && item.enabled).map(item => item.kind))
+  return new Set(connections.filter(item => item.source === 'cloud' && item.enabled && item.models.length > 0).map(item => item.kind))
 }
 
 /**

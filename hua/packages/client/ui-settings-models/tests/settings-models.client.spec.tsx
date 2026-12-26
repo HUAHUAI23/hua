@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import type { ComponentType } from 'react'
+import { registerBilling } from '../src/client/model-billing.tsx'
 import { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import { ModelKeySchema } from '@hua/contracts'
@@ -193,6 +195,7 @@ const cloudConnection = (kind: ConnectionKind): ConnectionSettingsView => ({
 })
 
 function renderSection(actions: ModelsSettingsActions, options: {
+  billing?: import('../src/client/model-billing.tsx').ModelBilling
   t?: typeof translateEn
   tests?: ConnectionTests
   priceFocus?: PriceFocus
@@ -200,6 +203,7 @@ function renderSection(actions: ModelsSettingsActions, options: {
   return render(
     <ModelsSettingsSection
       actions={actions}
+      billing={options.billing}
       priceFocus={options.priceFocus ?? createPriceFocus()}
       t={options.t ?? translateEn}
       tests={options.tests ?? createConnectionTests()}
@@ -588,6 +592,24 @@ describe('ModelsSettingsSection', () => {
     })
   })
 
+  it('shows the balance and explains unsupported audio without changing the saved source', async () => {
+    const view = { sources: {}, failed: false, cloud: { summary: 'Pro · 0 credits available', blocked: undefined, revision: 1 } }
+    const billing = { DraftNotice: () => null, get: () => view, subscribe: () => () => {}, openModels: vi.fn(), openAccount: vi.fn() }
+    const actions = createActions({ listConnections: vi.fn(async () => [
+      ...sampleConnections, cloudConnection('image'), { ...cloudConnection('video'), models: [] },
+    ]) })
+    renderSection(actions, { billing })
+    expect(await screen.findByText(/Pro · 0 credits available/u)).toBeTruthy()
+    const video = screen.getByRole('group', { name: en.purposeVideo })
+    expect(within(video).getByRole('button', { name: en.sourceCloud }).hasAttribute('disabled')).toBe(true)
+    const audio = screen.getByRole('group', { name: en.useAudio })
+    expect(within(audio).getByRole('button', { name: en.sourceCloud }).hasAttribute('disabled')).toBe(true)
+    expect(audio.closest('li')?.textContent).toContain(en.cloudNotSupported)
+    fireEvent.click(screen.getByRole('button', { name: en.accountSettings }))
+    expect(billing.openAccount).toHaveBeenCalledOnce()
+    expect(actions.setCapabilitySource).not.toHaveBeenCalled()
+  })
+
   it('offers the platform AI only where it exists, and keeps the choice when saving it fails', async () => {
     const setCapabilitySource = vi.fn<ModelsSettingsActions['setCapabilitySource']>()
       .mockResolvedValueOnce(undefined)
@@ -656,6 +678,50 @@ describe('ModelsSettingsSection', () => {
 })
 
 describe('plugin apply', () => {
+  it('blocks a bound chat until its own source arrives and then shows cloud billing', async () => {
+    const ctx = new Context()
+    const first = Promise.withResolvers<undefined>()
+    const set = vi.fn()
+    let block: { reason: string } | undefined
+    ctx.provide('conversation', { blocks: {
+      storeFor: () => ({ getSnapshot: () => block }),
+      set: (_id: string, next: typeof block) => { block = next; set(next) },
+    } } as never)
+    ctx.provide('locale', { bind: () => translateEn } as never)
+    ctx.provide('huaCloudStatus', {
+      get: () => ({ summary: 'Pro · 123', blocked: undefined, revision: 1 }), subscribe: () => vi.fn(),
+    })
+    ctx.provide('remote', { $stream: () => ({
+      async *[Symbol.asyncIterator]() {
+        yield { value: { kind: 'image', source: 'byok' }, accept: vi.fn() }
+        await first.promise
+        yield { value: { kind: 'llm', source: 'cloud' }, accept: vi.fn() }
+      },
+      dispose: vi.fn(),
+    }) } as never)
+    let dock: React.ReactNode
+    ctx.provide('slots', {
+      inject: (_name: string, fn: () => () => void) => fn(),
+      register: (entry: { id: string; inject: (id: string) => object }, Dock: ComponentType) => {
+        if (entry.id === 'hua-chat-billing') dock = <Dock {...entry.inject('bound')} />
+        return vi.fn()
+      },
+    } as never)
+    try {
+      registerBilling(ctx)
+      await waitFor(() => { expect(dock).toBeTruthy() })
+      render(dock)
+      expect(await screen.findByText(en.sourceLoading)).toBeTruthy()
+      expect(set).toHaveBeenLastCalledWith({ reason: en.sourceLoading })
+      await act(async () => { first.resolve(undefined) })
+      expect(await screen.findByText(en.tokenBilling)).toBeTruthy()
+      expect(screen.getByText(/Pro · 123/u)).toBeTruthy()
+      expect(set).toHaveBeenLastCalledWith(undefined)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('mounts connections, generation, usage, and prompt-packs remotes and registers all settings sections', async () => {
     const ctx = new Context()
     const mount = vi.fn(async () => vi.fn(async () => {}))

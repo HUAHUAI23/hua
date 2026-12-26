@@ -1,6 +1,6 @@
-/** Original bytes live only for one BYOK submission. */
+/** Original bytes live only for one approved submission. */
 import type { CanvasService } from '@hua/canvas'
-import { InputMediaError, type MediaInput, type ValidatedGeneration } from '@hua/generation'
+import { InputMediaError, type CloudMediaInputPreparer, type MediaInput, type ValidatedGeneration } from '@hua/generation'
 import type { MediaObjectId } from '@hua/ids'
 import type { MediaStoreHost } from '@hua/media-store'
 import type { ProviderMediaResolver } from '@hua/provider-callers'
@@ -100,5 +100,35 @@ export async function prepareMedia(
     const match = resolved.get(item.mediaObjectId)
     if (!match || match.kind !== item.kind) throw new InputMediaError('请使用当前任务已引用的素材。')
     return match.url
+  }
+}
+
+/**
+ * Open only the approved slot and stream its original without buffering the entire file.
+ * @param store - Local originals and their verified digests.
+ * @param canvas - Live access check for this submission.
+ * @param task - Persisted owner and draft.
+ * @param validated - Model-ordered inputs.
+ * @returns A per-slot resolver for the gateway caller.
+ */
+export function cloudInputPreparer(
+  store: MediaStoreHost, canvas: Pick<CanvasService, 'get' | 'read'> | undefined,
+  task: GenTask, validated: ValidatedGeneration,
+): CloudMediaInputPreparer {
+  return async (media, index, signal) => {
+    signal?.throwIfAborted()
+    const input = validated.media[index]
+    if (!canvas || !input || input.mediaObjectId !== media.mediaObjectId || input.kind !== media.kind
+      || !canReadInput(canvas, store, task, validated.kind, input)) {
+      throw new InputMediaError('当前任务或画布无权使用此素材，请重新选择参考素材。')
+    }
+    const object = store.get(input.mediaObjectId)
+    if (!object || object.status !== 'ready' || !object.mime.startsWith(input.kind + '/') || !object.bytes) {
+      throw new InputMediaError('参考素材不可用，请重新导入。')
+    }
+    const { stream } = await store.open(object.id, undefined, signal)
+    // node:stream/web and fetch use the same stream class but declare different BYOB reader overloads.
+    const body = stream as ReadableStream<Uint8Array>
+    return { slot: String(index), mime: object.mime, bytes: String(object.bytes), sha256: object.sha256, body }
   }
 }

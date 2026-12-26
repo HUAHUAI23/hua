@@ -12,6 +12,8 @@ import { PaymentChecks } from '../../api/src/payments/checks.ts'
 import { loadListen, serve } from '../../api/src/serve.ts'
 import { createCallCheck } from '../../gateway/src/billing/check.ts'
 import { GatewaySettlements } from '../../gateway/src/billing/settle.ts'
+import { GatewayCleanup } from '../../gateway/src/cleanup.ts'
+import { loadTemporaryBucket, S3TemporaryStorage } from '../../gateway/src/media/storage.ts'
 import { createGatewayAdvanceClient, loadMediaWorkerConfig, MediaTaskSchedule } from './media-tasks.ts'
 
 const IDLE_MS = 1000
@@ -23,9 +25,14 @@ const HOLD_RENEW_MS = 60_000
 const HOLD_ALERT_AFTER_MS = 5 * 60_000
 /** A pass can wait for several slow provider calls, but not this long. */
 const STALLED_MS = 10 * 60_000
+/** The grace covers a write that started just before an object expired. */
+const CLEANUP = {
+  intervalMs: 60_000, retryMs: 5 * 60_000, graceMs: 5 * 60_000, alertAfterMs: 60 * 60_000, batchSize: 50,
+}
 
 const config = loadWorkerConfig()
 const mediaConfig = loadMediaWorkerConfig()
+const bucket = loadTemporaryBucket()
 const listen = loadListen('WORKER', 3102)
 const database = createDatabase(config.databaseUrl)
 const alerts = createOperatorAlerts(createAlertChannel(config.alerts))
@@ -62,6 +69,14 @@ const media = mediaConfig && new MediaTaskSchedule(database.db, {
   advance: createGatewayAdvanceClient({ gatewayUrl: mediaConfig.gatewayUrl, token: mediaConfig.token }),
 })
 
+if (!bucket) console.info('Cloud worker: temporary media removal is off without HUA_CLOUD_TEMP_BUCKET')
+const cleanup = new GatewayCleanup({
+  db: database.db,
+  storage: bucket && new S3TemporaryStorage(bucket),
+  alert: alerts.cleanup,
+  limits: CLEANUP,
+})
+
 const stop = new AbortController()
 const stopped = new Promise<void>(resolve => { stop.signal.addEventListener('abort', () => { resolve() }) })
 /** End of the last pass that reached the database. */
@@ -89,14 +104,25 @@ async function run() {
   }
 }
 
-const running = run()
+/** Retention has its own loop, because a batch of removals from slow storage can take many minutes. */
+async function clean() {
+  while (!stop.signal.aborted) {
+    const more = await cleanup.advance(stop.signal).catch(() => {
+      console.error('Cloud worker could not clean up gateway data')
+      return 0
+    })
+    if (!more) await Promise.race([Bun.sleep(IDLE_MS), stopped])
+  }
+}
+
+const running = Promise.all([run(), clean()])
 serve({
   name: 'Cloud worker',
   listen,
   async ready() {
     if (passedAt === undefined || performance.now() - passedAt > STALLED_MS) throw new Error('No recent pass')
   },
-  // The current batch still finishes. After a timeout, the leases hand its work to another instance.
+  // The current batch and object removal still finish. After a timeout, the leases hand its work to another instance.
   settled() {
     stop.abort()
     return running

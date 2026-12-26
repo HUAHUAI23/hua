@@ -7,3 +7,5 @@ A purchase confirms the plan, price and payment method (Alipay or WeChat Pay), p
 订单列表和付款页优先用订单快照中的商品内容生成名称；不认识的商品类型只影响该条订单，显示通用名称和订单号，不显示内部标识。旧服务端省略快照时，只匹配商品标识和版本都一致的在售商品，否则显示通用名称。
 
 The page opens the verification URL through the Desktop web view's external-navigation handler. Sign-in, retry, cancellation, and sign-out use `ctx.remote.huaAccount` and receive snapshots from its Remote stream.
+
+客户端 `ctx.huaCloudStatus` 订阅同一份账号、权益和语言状态，供模型设置、对话和画布显示会员、可用额度、同步时间与云端禁用原因。缓存余额仅供显示。

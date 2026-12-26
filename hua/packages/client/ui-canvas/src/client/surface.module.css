@@ -795,6 +795,7 @@
 }
 .continuationMeta { display: flex; gap: 4px; min-width: 0; }
 .continuationMeta > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.continuationMeta > .estimate { flex-shrink: 0; margin: 0; }
 .continuationHint { flex-shrink: 0; max-width: 45%; }
 .surface .continuationAction {
   min-width: 0;
@@ -1995,8 +1996,8 @@
 
 .selectionBar[data-multi=true] {
   box-sizing: border-box;
-  width: clamp(400px, 36cqw, 520px);
-  max-width: calc(100% - 24px);
+  min-width: min(clamp(400px, 36cqw, 520px), 100% - 24px);
+  max-width: min(520px, 100% - 24px);
   min-height: 86px;
   gap: 4px;
   padding: 12px;
@@ -2021,4 +2022,43 @@
 @container (max-width: 720px) {
   .selectionBar[data-multi=true] { width: calc(100% - 24px); gap: 6px; }
   .selectionBar[data-multi=true] .selectionSummary { flex-basis: 100%; }
+}
+
+.billing {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: baseline;
+  font-size: 12px;
+  color: var(--muted-ink);
+  overflow-wrap: anywhere;
+}
+
+.billing > span:first-child:not(:only-of-type) {
+  flex-basis: 100%;
+}
+
+.canvasDock .billing button {
+  padding: 0;
+  height: auto;
+  font: inherit;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.rerunPrice {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.surface .selectionBar[data-multi=true] .estimate button {
+  width: auto;
+  padding-inline: 6px;
+}
+.estimate {
+  font-size: 12px;
+  color: var(--ink);
+  margin-inline-end: 6px;
 }

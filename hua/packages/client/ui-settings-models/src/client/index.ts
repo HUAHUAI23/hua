@@ -14,12 +14,14 @@ import usageRemote from '@hua/usage/remote'
 import { ModelsSettingsSection, type ModelsSettingsActions } from './ModelsSettingsSection.tsx'
 import { createPriceFocus } from './price-focus.ts'
 import { createConnectionTests } from './connection-tests.ts'
+import { registerBilling } from './model-billing.tsx'
 import { registerSettingsChrome } from './settings-chrome.tsx'
 import { PromptModulesSettingsSection, type PromptModulesSettingsActions } from './PromptModulesSettingsSection.tsx'
 import { UsageSettingsSection, type UsageSettingsActions } from './UsageSettingsSection.tsx'
 import type { PromptAbility, PromptFocus } from './prompt-modules-domain.ts'
 import { en, zh, type ModelsSettingsLocaleKey } from './locales.ts'
 
+export type { ModelBilling } from './model-billing.tsx'
 export { ConnectionDialog, type ConnectionDialogProps } from './ConnectionDialog.tsx'
 export { DeleteConnectionDialog, type DeleteConnectionDialogProps } from './DeleteConnectionDialog.tsx'
 export { ModelPricesSection, type ModelPriceActions } from './ModelPricesSection.tsx'
@@ -164,6 +166,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
     }
     ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'hua-ui-settings-models: locales')
     registerSettingsChrome(ctx)
+    ctx.inject(['remote.connections', 'huaCloudStatus'], registerBilling)
     ctx.inject(['remote.connections', 'remote.generation'], registerModelsSection)
     ctx.inject(['remote.huaUsage'], registerUsageSection)
     ctx.inject(['remote.promptPacks'], registerPromptModulesSection)
@@ -229,7 +232,7 @@ function registerModelsSection(ctx: Context): void {
     id: HUA_MODELS_SETTINGS_SECTION_ID,
     order: 15,
     label: () => t('nav'),
-    inject: () => ({ actions, priceFocus, tests, t }),
+    inject: () => ({ actions, priceFocus, tests, t, billing: ctx.get('huaModelBilling') }),
   }, ModelsSettingsSection))
 }
 

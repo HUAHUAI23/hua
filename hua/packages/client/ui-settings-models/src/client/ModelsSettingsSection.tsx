@@ -11,6 +11,7 @@ import type {
 import type { ModelInfo } from '@hua/generation/types'
 import { IconChevronRightOutlineRegular, IconPlusOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { Button } from '@hua/ui-kit/client'
+import type { ModelBilling } from './model-billing.tsx'
 import { CapabilitySources } from './CapabilitySources.tsx'
 import { ConnectionDialog, type ConnectionDialogProps } from './ConnectionDialog.tsx'
 import { ConnectionList } from './ConnectionList.tsx'
@@ -53,6 +54,7 @@ export interface ModelsSettingsActions extends ModelPriceActions {
 
 /** Props injected into {@link ModelsSettingsSection} by the settings slot. */
 export interface ModelsSettingsSectionProps {
+  readonly billing?: ModelBilling | undefined
   readonly actions: ModelsSettingsActions
   readonly t: (key: ModelsSettingsLocaleKey) => string
   readonly priceFocus: PriceFocus
@@ -67,7 +69,7 @@ interface FormModalState {
 }
 
 /** Render saved connections, the per-use source choice, and the collapsed price and model lists. */
-export function ModelsSettingsSection({ actions, priceFocus, tests, t }: ModelsSettingsSectionProps) {
+export function ModelsSettingsSection({ actions, priceFocus, tests, t, billing }: ModelsSettingsSectionProps) {
   const [phase, setPhase] = useState<LoadPhase>('loading')
   const [models, setModels] = useState<readonly ModelInfo[]>([])
   const [connections, setConnections] = useState<readonly ConnectionSettingsView[]>([])
@@ -147,7 +149,7 @@ export function ModelsSettingsSection({ actions, priceFocus, tests, t }: ModelsS
     () => buildCatalogEntries(models, connections, vendors),
     [models, connections, vendors],
   )
-  const choiceKinds = CONNECTION_KINDS.filter(kind => cloud.has(kind) || sources[kind] === 'cloud')
+  const choiceKinds = billing ? CONNECTION_KINDS : CONNECTION_KINDS.filter(kind => cloud.has(kind) || sources[kind] === 'cloud')
   // With nothing connected the page only says so; a price link still needs its list.
   const showLists = saved.length > 0 || pricesOpen || requestedPrice !== undefined
 
@@ -256,6 +258,7 @@ export function ModelsSettingsSection({ actions, priceFocus, tests, t }: ModelsS
           {sourceFailed ? <div className={styles.inlineBanner} role="alert">{t('errorSourceUpdateGeneric')}</div> : null}
           {choiceKinds.length > 0 ? (
             <CapabilitySources
+              billing={billing}
               cloud={cloud}
               connections={connections}
               kinds={choiceKinds}

@@ -19,7 +19,9 @@ it('keeps the signed-in account when the device code response arrives after auth
   const register = vi.fn<(slot: { inject: () => AccountSectionInjected }) => void>()
   const context = {
     inject: (_services: string[], run: (ctx: Context) => void) => { run(context as never) },
-    locale: { register: vi.fn(), bind: vi.fn() },
+    locale: { register: vi.fn(), bind: () => (key: string) => key, getLocale: () => ({ active: 'zh' }) },
+    provide: vi.fn(),
+    on: vi.fn(),
     slots: { inject: (_name: string, run: () => void) => { run() }, register },
     effect: (run: () => void) => { run() },
     remote: {

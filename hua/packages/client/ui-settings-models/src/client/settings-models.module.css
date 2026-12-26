@@ -1069,3 +1069,57 @@
   color: var(--dsw-alias-label-primary);
   font: inherit;
 }
+
+.sourceMenu {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 8px 12px;
+  text-align: start;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.sourceMenu:hover,
+.sourceMenu:focus-visible {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.chatBilling {
+  flex-basis: 100%;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding-block: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-secondary);
+  overflow-wrap: anywhere;
+}
+
+.chatBilling[data-dock='true'] {
+  margin-inline: 16px;
+  padding-bottom: 8px;
+}
+
+.chatBilling[data-dock] > span:first-child {
+  flex-basis: 100%;
+}
+
+.chatBilling > button[type='button'] {
+  border: none;
+  padding: 0;
+  height: auto;
+  background: transparent;
+  cursor: pointer;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

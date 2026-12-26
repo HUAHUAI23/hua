@@ -14,6 +14,8 @@ import {
   resolveContinuationPreview,
 } from './continuation.ts'
 import { documentRefNodeDefinition, type CanvasDocumentBridge } from './document-ref-node.tsx'
+import { collectSectionRunIds } from '@hua/canvas'
+import { downstreamNodes, type RunPricing } from './run-price.tsx'
 import { NodeRunOverlay, resolveDisplayRunStatus } from './node-run-overlay.tsx'
 import { isSectionNode } from '../sections.ts'
 import type {
@@ -45,12 +47,13 @@ import { nodeSizes } from './node-size.ts'
 import css from './surface.module.css'
 
 /** Shared runtime context consumed by memoized node views inside React Flow. */
-export interface CanvasNodeContextValue {
+export interface CanvasNodeContextValue extends RunPricing {
   mirror: Mirror
   registry: NodeUiRegistry
   urlFor: (id: MediaObjectId, variant?: CanvasMediaVariant) => string
   t: CanvasTranslate
   getNode?: ((id: string) => CanvasNode | undefined) | undefined
+  listNodes?: (() => readonly CanvasNode[]) | undefined
   subscribeNode?: ((id: string, listener: () => void) => () => void) | undefined
   getRuntime?: ((id: NodeId) => CanvasNodeRuntimeState | undefined) | undefined
   subscribeRuntime?: ((id: NodeId, listener: () => void) => () => void) | undefined
@@ -288,22 +291,13 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
   }, [nodeId, selectOutput])
   const isGroup = Boolean(node && isGroupNodeType(node.data.nodeType))
   const isGeneration = node?.data.nodeType === 'video_generation' || node?.data.nodeType === 'image_generation'
-  const subscribeStructure = useCallback(
-    (listener: () => void) => (ctx && isGroup ? ctx.mirror.subscribeStructure(listener) : noopSubscribe()),
-    [ctx, isGroup],
-  )
-  const getAllNodes = useCallback(
-    () => (ctx && isGroup ? ctx.mirror.listNodes() : EMPTY_NODES),
-    [ctx, isGroup],
-  )
-  const allNodes = useSyncExternalStore(subscribeStructure, getAllNodes, getAllNodes)
   const subscribeEdges = useCallback(
-    (listener: () => void) => (ctx && isGeneration ? ctx.mirror.subscribeEdges(listener) : noopSubscribe()),
-    [ctx, isGeneration],
+    (listener: () => void) => (ctx && (isGeneration || isGroup) ? ctx.mirror.subscribeEdges(listener) : noopSubscribe()),
+    [ctx, isGeneration, isGroup],
   )
   const getAllEdges = useCallback(
-    () => (ctx && isGeneration ? ctx.mirror.listEdges() : EMPTY_EDGES),
-    [ctx, isGeneration],
+    () => (ctx && (isGeneration || isGroup) ? ctx.mirror.listEdges() : EMPTY_EDGES),
+    [ctx, isGeneration, isGroup],
   )
   const allEdges = useSyncExternalStore(subscribeEdges, getAllEdges, getAllEdges)
   const continuationSourceId = useMemo(
@@ -346,11 +340,6 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
       .join('|')
   }, [continuationSourceId, ctx, slotSourceIds])
   useSyncExternalStore(subscribeSlotSources, getSlotSourceSignature, getSlotSourceSignature)
-  const groupMembers = useMemo(
-    () => (isGroup && nodeId ? allNodes.filter(item => item.frame.parentId === nodeId) : EMPTY_NODES),
-    [allNodes, isGroup, nodeId],
-  )
-
   const subscribeRuntime = useCallback(
     (listener: () => void) => (ctx?.subscribeRuntime && nodeId ? ctx.subscribeRuntime(nodeId, listener) : noopSubscribe()),
     [ctx, nodeId],
@@ -360,6 +349,55 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
     [ctx, nodeId],
   )
   const runtime = useSyncExternalStore(subscribeRuntime, getRuntime, getRuntime)
+  const displayRunStatus = resolveDisplayRunStatus(runtime)
+  const isStale = Boolean(runtime?.stale) && !(
+    displayRunStatus === 'queued'
+    || displayRunStatus === 'submitting'
+    || displayRunStatus === 'running'
+    || displayRunStatus === 'downloading'
+    || displayRunStatus === 'cancelling'
+  )
+  const readNodeById = (targetId: NodeId): CanvasNode | undefined => (
+    ctx?.getNode ? ctx.getNode(targetId) : ctx?.mirror.getNode(targetId)
+  )
+  const hasDownstream = isGeneration
+    ? hasDownstreamRunnableNodes(node.id, readNodeById, allEdges)
+    : false
+  const watchDownstream = Boolean(isStale && hasDownstream && ctx?.billing && typeof ctx.flows?.runDownstream === 'function')
+  const watchPlan = useCallback((listener: () => void) => {
+    if (!ctx || !node || (!isGroup && !continuationSourceId && !watchDownstream)) return noopSubscribe()
+    const { mirror } = ctx
+    const stops = [mirror.subscribeStructure(listener)]
+    if (ctx.billing) {
+      const nodes = ctx.listNodes?.() ?? mirror.listNodes()
+      let members: readonly NodeId[] = []
+      if (isSectionNode(node)) members = collectSectionRunIds(nodes, node.id)
+      else if (isGroup) members = nodes.filter(item => item.frame.parentId === node.id).map(item => item.id)
+      else if (continuationSourceId) {
+        const start = missingContinuationStart(node.id, id => mirror.getNode(id), allEdges)
+        if (start) members = downstreamNodes(start, nodes, allEdges, node.id).map(item => item.id)
+      }
+      const watched = new Set(members)
+      if (watchDownstream) {
+        for (const item of downstreamNodes(node.id, nodes, allEdges)) watched.add(item.id)
+      }
+      watched.delete(node.id)
+      for (const member of watched) {
+        stops.push(ctx.subscribeNode?.(member, listener) ?? mirror.subscribeNode(member, listener))
+      }
+    }
+    return () => { for (const stop of stops) stop() }
+  }, [ctx, node, isGroup, continuationSourceId, watchDownstream, allEdges])
+  const getPlanNodes = useCallback(
+    () => ctx?.listNodes?.() ?? ctx?.mirror.listNodes() ?? EMPTY_NODES,
+    [ctx],
+  )
+  const allNodes = useSyncExternalStore(watchPlan, getPlanNodes, getPlanNodes)
+  const groupMembers = useMemo(
+    () => (isGroup && nodeId ? allNodes.filter(item => item.frame.parentId === nodeId) : EMPTY_NODES),
+    [allNodes, isGroup, nodeId],
+  )
+
   const subscribeContinuation = useCallback(
     (listener: () => void) => (ctx?.subscribeRuntime && continuationSourceId
       ? ctx.subscribeRuntime(continuationSourceId, listener) : noopSubscribe()),
@@ -390,7 +428,6 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
 
   if (!ctx || !node) return null
 
-  const displayRunStatus = resolveDisplayRunStatus(runtime)
   // Flow settlements also write with a plan origin, including on restored canvases.
   const pendingPlan = attribution?.author === 'plan' && node.createdBy === 'plan'
     && 'mediaView' in node.data && !node.data.mediaView.versions.length && !displayRunStatus
@@ -404,23 +441,10 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
     />
   ) : null
 
-  const readNodeById = (targetId: NodeId): CanvasNode | undefined => (
-    ctx.getNode ? ctx.getNode(targetId) : ctx.mirror.getNode(targetId)
-  )
   const preview = resolveContinuationPreview(node, readNodeById, allEdges)
   const continuationPreview = preview && {
     ...preview, sourceTitle: videoSourceName(preview.sourceNodeId, ctx.mirror.listNodes(), ctx.t),
   }
-  const hasDownstream = isGeneration
-    ? hasDownstreamRunnableNodes(node.id, readNodeById, allEdges)
-    : false
-  const isStale = Boolean(runtime?.stale) && !(
-    displayRunStatus === 'queued'
-    || displayRunStatus === 'submitting'
-    || displayRunStatus === 'running'
-    || displayRunStatus === 'downloading'
-    || displayRunStatus === 'cancelling'
-  )
   // The section's status bar would cover its title. Members show their own progress and errors.
   const runOverlay = (displayRunStatus || isStale) && !isSectionNode(node) ? (
     <NodeRunOverlay
@@ -431,6 +455,10 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
       flows={ctx.flows}
       runStateSync={ctx.runStateSync}
       hasDownstream={hasDownstream}
+      billing={ctx.billing}
+      quoteNode={ctx.quoteNode}
+      nodes={allNodes}
+      edges={allEdges}
       {...(continuationPreview && slotSourceIds.length === 1 ? { continuedTitle: continuationPreview.sourceTitle } : {})}
     />
   ) : null
@@ -483,7 +511,9 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
         urlFor={ctx.urlFor}
         t={ctx.t}
         models={ctx.models}
-        nodes={isGroup ? allNodes : handleNodes}
+        billing={ctx.billing}
+        quoteNode={ctx.quoteNode}
+        nodes={isGroup || (continuationPreview && !continuationPreview.mediaId) ? allNodes : handleNodes}
         edges={allEdges}
         runtime={runtime}
         runStateSync={ctx.runStateSync}

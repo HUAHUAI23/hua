@@ -1,13 +1,14 @@
 /** Per-node run-state corner badge, status/progress bar, error retry, and unknown confirmation dialog. */
 
-import { memo, useEffect, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import { IconShieldOutlineRegular, IconWarningOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { createPortal } from 'react-dom'
-import type { CanvasNode } from '@hua/contracts'
+import type { CanvasEdge, CanvasNode } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
 import type { CanvasFlowActions, CanvasNodeRunStatus } from '../types.ts'
 import { localizeGenerationError } from './generation-composer.tsx'
 import type { CanvasNodeRuntimeState, CanvasTranslate, RunStateSyncStatus } from './node-registry.ts'
+import { downstreamNodes, RunEstimate, useRunPrice, type RunPricing } from './run-price.tsx'
 import { isSettledNodeRunStatus } from './node-runtime.ts'
 import css from './surface.module.css'
 
@@ -15,7 +16,9 @@ import css from './surface.module.css'
 export type DisplayNodeRunStatus = CanvasNodeRunStatus | 'cancelling'
 
 /** Props for {@link NodeRunOverlay}. */
-export interface NodeRunOverlayProps {
+export interface NodeRunOverlayProps extends RunPricing {
+  readonly nodes?: readonly CanvasNode[] | undefined
+  readonly edges?: readonly CanvasEdge[] | undefined
   readonly nodeId: NodeId
   readonly nodeType: CanvasNode['data']['nodeType']
   readonly runtime: CanvasNodeRuntimeState | undefined
@@ -109,6 +112,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
   runStateSync = 'ready',
   hasDownstream = false,
   continuedTitle,
+  nodes, edges, ...pricing
 }: NodeRunOverlayProps) {
   const staleText = continuedTitle ? t('continuationStale', { node: continuedTitle }) : t('staleUpstreamUpdated')
   const [confirmOpen, setConfirmOpen] = useState(false)
@@ -137,6 +141,20 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
   const active = displayStatus !== undefined && isActiveDisplayStatus(displayStatus)
   const isStale = Boolean(runtime?.stale) && !active
 
+  const isDownloadFailure = displayStatus === 'failed' && runtime?.errorCode === 'HUA_TASK_DOWNLOAD_FAILED'
+  const isSaveFailure = displayStatus === 'failed' && runtime?.errorCode === 'HUA_FLOW_STORAGE_FAILED'
+
+  const media = isVideo || nodeType === 'image_generation'
+  const refused = media && displayStatus === 'failed' ? rejection(runtime?.errorCode) : undefined
+  const showDownstreamButton = isStale && hasDownstream && typeof flows?.runDownstream === 'function'
+  const needsQuote = flows && !isDownloadFailure && !isSaveFailure && (isStale || displayStatus === 'unknown'
+    || displayStatus === 'skipped' || (displayStatus === 'failed' && !refused))
+  const single = useMemo(() => needsQuote && nodes ? nodes.filter(node => node.id === nodeId) : [], [needsQuote, nodes, nodeId])
+  const downstream = useMemo(() => showDownstreamButton && nodes && edges
+    ? downstreamNodes(nodeId, nodes, edges) : [], [showDownstreamButton, nodeId, nodes, edges])
+  const price = useRunPrice(pricing, single, t)
+  const downstreamPrice = useRunPrice(pricing, downstream, t, edges)
+
   if ((!displayStatus && !isStale) || !runtime) return null
 
   const canRetry = Boolean(flows) && !runtime.uploadingMedia && runStateSync === 'ready' && !retrying
@@ -144,11 +162,9 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
     ? (runtime.progress !== undefined ? clampProgress(runtime.progress) : DEFAULT_STAGE_PROGRESS[displayStatus])
     : undefined
 
-  const isDownloadFailure = displayStatus === 'failed' && runtime.errorCode === 'HUA_TASK_DOWNLOAD_FAILED'
-  const isSaveFailure = displayStatus === 'failed' && runtime.errorCode === 'HUA_FLOW_STORAGE_FAILED'
-
   const triggerRetry = async (confirmUnknownFirst: boolean, mode: 'single' | 'downstream' = 'single'): Promise<void> => {
-    if (!flows || retrying) return
+    const estimate = mode === 'downstream' ? downstreamPrice : price
+    if (!flows || !canRetry || !estimate.ready()) return
     setRetryError(undefined)
     if (mode === 'single' && isDownloadFailure) {
       if (!flows.retryDownload) {
@@ -234,8 +250,6 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
     void triggerRetry(true, confirmMode)
   }
 
-  const media = isVideo || nodeType === 'image_generation'
-  const refused = media && displayStatus === 'failed' ? rejection(runtime.errorCode) : undefined
   const errorSummary = refused ? t(refused === 'personRejected' ? 'editRejectedPerson' : 'editRejectedPrompt') : retryError
     ?? (runtime.errorCode
       ? localizeGenerationError(runtime.errorCode, t, isVideo)
@@ -247,7 +261,6 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
 
   const staleSummary = retryError ?? staleText
   const showStatusBar = displayStatus !== undefined && displayStatus !== 'succeeded' && displayStatus !== 'cancelled'
-  const showDownstreamButton = hasDownstream && flows !== undefined && 'runDownstream' in flows
 
   const unknownDialog = confirmOpen && displayStatus === 'unknown' ? (
     <div
@@ -288,6 +301,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
             type="button"
             className={css.unknownDialogConfirm}
             data-testid="unknown-retry-confirm"
+            disabled={!canRetry || !(confirmMode === 'downstream' ? downstreamPrice : price).ready()}
             onClick={handleConfirmUnknownRetry}
           >
             {t('unknownConfirmAction')}
@@ -377,6 +391,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
                 </div>
               )}
 
+              {!isStale && <RunEstimate price={price} t={t} />}
               {displayStatus === 'failed' && (
                 <div className={css.runBarRow}>
                   <span className={css.runBarText} data-testid="node-run-error-summary" title={errorSummary}>
@@ -388,7 +403,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
                       className={css.runBarAction}
                       data-testid="node-run-retry-button"
                       data-action="retry-run"
-                      disabled={!canRetry}
+                      disabled={!canRetry || !price.ready()}
                       onClick={handleRetryClick}
                     >
                       {t('retryRun')}
@@ -408,7 +423,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
                       className={css.runBarAction}
                       data-testid="node-run-retry-button"
                       data-action="retry-run"
-                      disabled={!canRetry}
+                      disabled={!canRetry || !price.ready()}
                       onClick={handleRetryClick}
                     >
                       {t('retryRun')}
@@ -428,7 +443,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
                       className={css.runBarAction}
                       data-testid="node-run-unknown-retry-button"
                       data-action="open-unknown-confirm"
-                      disabled={!canRetry}
+                      disabled={!canRetry || !price.ready()}
                       onClick={handleRetryClick}
                     >
                       {t('retryRun')}
@@ -452,27 +467,33 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
               </span>
               {flows && (
                 <div className={css.staleActions}>
-                  <button
-                    type="button"
-                    className={css.staleActionPrimary}
-                    data-testid="node-stale-rerun-button"
-                    data-action="rerun-node"
-                    disabled={!canRetry}
-                    onClick={handleRetryClick}
-                  >
-                    {t('rerunNode')}
-                  </button>
-                  {showDownstreamButton && (
+                  <span className={css.rerunPrice}>
                     <button
                       type="button"
-                      className={css.staleActionSecondary}
-                      data-testid="node-stale-rerun-downstream-button"
-                      data-action="rerun-downstream"
-                      disabled={!canRetry}
-                      onClick={handleRerunDownstreamClick}
+                      className={css.staleActionPrimary}
+                      data-testid="node-stale-rerun-button"
+                      data-action="rerun-node"
+                      disabled={!canRetry || !price.ready()}
+                      onClick={handleRetryClick}
                     >
-                      {t('rerunDownstream')}
+                      {t('rerunNode')}
                     </button>
+                    <RunEstimate price={price} t={t} />
+                  </span>
+                  {showDownstreamButton && (
+                    <span className={css.rerunPrice}>
+                      <button
+                        type="button"
+                        className={css.staleActionSecondary}
+                        data-testid="node-stale-rerun-downstream-button"
+                        data-action="rerun-downstream"
+                        disabled={!canRetry || !downstreamPrice.ready()}
+                        onClick={handleRerunDownstreamClick}
+                      >
+                        {t('rerunDownstream')}
+                      </button>
+                      <RunEstimate price={downstreamPrice} t={t} />
+                    </span>
                   )}
                 </div>
               )}
