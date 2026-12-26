@@ -8,6 +8,7 @@
     { "path": "../../../../packages/core/tools" },
     { "path": "../../../../packages/core/session" },
     { "path": "../../../../packages/interaction/user-approval" },
+    { "path": "../../../../packages/session/session-projection" },
     { "path": "../../../../packages/util/error" },
     { "path": "../agent-kit" },
     { "path": "../../canvas/flows" },

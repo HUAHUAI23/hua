@@ -51,6 +51,21 @@ it('scopes explicit repeat approval to a session and tool and supports revocatio
   expect(ctx.get('huaPolicy')).toBeUndefined()
 })
 
+it('keeps generation permission on this session and clears earlier grants when switching back', async () => {
+  const { ctx, harness, session } = await setup()
+  const other = await harness.create(SessionId('unchanged'))
+  await ctx.plugin(policy)
+  const service = ctx.huaPolicy
+  expect(service.direct(session)).toBe(false)
+  service.setDirect(session, true)
+  expect(service.evaluate(session, image, { ...quote, amount: 50 }).kind).toBe('allow')
+  expect(service.direct(other.session)).toBe(false)
+  service.grant(session, image)
+  service.setDirect(session, false)
+  expect(service.evaluate(session, image, quote).kind).toBe('require_approval')
+  expect((await session.readEvents()).map(event => event.type)).not.toContain('permission/preset')
+})
+
 it('uses only this session’s recorded charges across metrics and sources, even after a grant', async () => {
   const { ctx, session } = await setup()
   await ctx.plugin(policy, { sessionBudget: 1 })
@@ -218,7 +233,7 @@ it.each(['read', 'draft'] as const)('passes %s tools through without requesting 
   expect(request).not.toHaveBeenCalled()
 })
 
-it('records an automatic budget approval and refuses a request above the session budget', async () => {
+it('asks about a depleted budget without allowing a generation or raising the limit', async () => {
   const { ctx, agent } = await setup()
   await ctx.plugin(policy, { autonomy: 'full_auto', sessionBudget: 0.49 })
   const request = vi.spyOn(ctx.approval, 'request')
@@ -235,7 +250,8 @@ it('records an automatic budget approval and refuses a request above the session
     agent, name: image, callId: ToolCallId('budget-denied'), arguments: {}, signal: new AbortController().signal,
   })
   expect(result.isError).toBe(true)
-  expect(request).not.toHaveBeenCalled()
+  expect(request).toHaveBeenCalledOnce()
+  expect(request.mock.calls[0]?.[0].reason).toContain('会话预算')
   expect(execute).not.toHaveBeenCalled()
   expect((await agent.session.readEvents()).filter(event => event.type === 'hua/approval').map(event => event.data)).toEqual([
     {
@@ -302,6 +318,7 @@ it.each(['ask_every_time', 'auto_within_budget', 'full_auto'] as const)(
       expect(execute).not.toHaveBeenCalled()
       answer.resolve('allowed-once')
     }
+    answer.resolve('allowed-once')
     await vi.waitFor(() => { expect(execute).toHaveBeenCalledTimes(2) })
     expect(ctx.huaPolicy.evaluate(session, image, quote).kind).toBe('deny_budget')
     expect(ctx.huaPolicy.evaluate(other.session, image, quote).kind).not.toBe('deny_budget')
@@ -416,25 +433,25 @@ it('allows USD image then CNY video in one session, isolates currency ceilings, 
     metric: 'second', quantity: 5, currency: 'CNY', costRef: 9, latencyMs: 1, outcome: 'succeeded',
   })
 
-  // 3. CNY over limit (9 + 2 > 10) is denied without requesting approval.
+  // 3. CNY over limit (9 + 2 > 10) is denied after a budget prompt.
   videoAmount = 2
   expect(await invoke('generate_video', 'cny-over')).toMatchObject({
     isError: true, error: { info: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } },
   })
-  expect(request).toHaveBeenCalledTimes(2)
+  expect(request).toHaveBeenCalledTimes(3)
 
   // 4. USD call is unaffected by CNY hitting its limit and reports 0.4 USD spent.
   imageAmount = 0.4
   expect((await invoke(image, 'usd-2')).isError).toBe(false)
-  expect(request).toHaveBeenCalledTimes(3)
-  expect(request.mock.calls[2]?.[0].reason).toContain('估算 0.4 USD，本会话已用 0.4 USD')
+  expect(request).toHaveBeenCalledTimes(4)
+  expect(request.mock.calls[3]?.[0].reason).toContain('估算 0.4 USD，本会话已用 0.4 USD')
 
   // 5. Unconfigured EUR currency fails loudly and never executes.
   expect(await invoke('generate_eur', 'eur-missing')).toMatchObject({
     isError: true, error: { info: { code: 'HUA_SPEND_NOT_APPROVED' } },
   })
   expect(executeEur).not.toHaveBeenCalled()
-  expect(request).toHaveBeenCalledTimes(3)
+  expect(request).toHaveBeenCalledTimes(4)
 
   const audits = (await agent.session.readEvents())
     .filter(event => event.type === 'hua/approval')

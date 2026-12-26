@@ -51,7 +51,7 @@ it.each([
   const { events, results } = await replay(agent, adapter)
   expect(events.find(event => event.type === 'tool/result')?.data.error?.code).toBe(code)
   expect(JSON.stringify(results)).not.toContain('private')
-  expect(request).toHaveBeenCalledTimes(Number(scenario === 'unanswered' || scenario === 'rejected'))
+  expect(request).toHaveBeenCalledTimes(Number(scenario === 'unanswered' || scenario === 'rejected' || scenario === 'over budget'))
   expect(create).not.toHaveBeenCalled()
   expect(attachJob).not.toHaveBeenCalled()
 })
@@ -140,7 +140,7 @@ it('shows the cloud source, model, submitted specification and price together an
   expect(await invoke('cloud')).toMatchObject({ isError: false })
   const [model] = ctx.generation.models.list('image')
   expect(request.mock.calls[0]?.[0].reason).toBe(
-    `generate_image，目标 ${nodeId}，模型 ${model?.displayName}，规格 size=1024x1024、quality=high，估算 25 HUA_CREDIT，本会话已用 0 HUA_CREDIT，额度来源：cloud。`)
+    `generate_image，目标 ${nodeId}（数量 1），模型 ${model?.displayName}，规格 size=1024x1024、quality=high，估算 25 HUA_CREDIT，本会话已用 0 HUA_CREDIT，额度来源：cloud。`)
   const audit = (await agent.session.readEvents()).filter(event => event.type === 'hua/approval')
   expect(audit.map(event => event.data)).toMatchObject(['request', 'result'].map(stage => ({
     stage, quotaSource: 'cloud', spec: { size: '1024x1024', quality: 'high' }, estimate: { amount: 25, currency: 'HUA_CREDIT' },

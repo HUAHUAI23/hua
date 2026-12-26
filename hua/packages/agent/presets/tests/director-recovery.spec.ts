@@ -168,7 +168,7 @@ it('reserves the fifth group member after flow_run returns and transfers it when
   fake.submit.mockReturnValueOnce(first.promise).mockReturnValue(new Promise<never>(() => {}))
   const { ctx, invoke, extra, runId, ask } = await groupScene(fake)
   expect(await invoke('generate_image', { nodeId: extra }, 'extra')).toMatchObject(budgetDenied)
-  expect(ask).toHaveBeenCalledOnce()
+  expect(ask).toHaveBeenCalledTimes(2)
   const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
   const { id: mediaObjectId } = await ctx.mediaStore.importStream(ReadableStream.from([bytes]), { purpose: 'generation_output' })
   first.resolve({ status: 'succeeded', outputs: [{ mediaObjectId }], usage: { images: 1 } })
