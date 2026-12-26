@@ -4,6 +4,7 @@ import { Remote, TypertRemoteService, remoteErrorOf, type PeerScope } from '@dee
 import type { BasisRef, DocumentScope } from '@hua/documents'
 import { uuidv7 } from '@hua/ids'
 import type { Playbooks } from './contract.ts'
+import { previewMethodImport } from './transfer.ts'
 import { PlaybookError, type PlaybookErrorCode } from './errors.ts'
 import { PlaybookEventStream } from './event-stream.ts'
 import {
@@ -13,7 +14,7 @@ import {
   type ResolvedPlaybookAccess,
 } from './remote-context.ts'
 import type {
-  CreateFromTextInput, CreateScriptInput, ScriptChange, Edit, MethodDefinition, MethodId, MethodSnapshot, MethodSummary, Page, PageOf,
+  CreateFromTextInput, CreateScriptInput, ScriptChange, Edit, MethodDefinition, PublishMethodInput, MethodId, MethodSnapshot, MethodPage, Page, PageOf,
   PlaybookChanged, PlaybookChangedFrame, PlaybookCheckpointEvent, PlaybookCheckpointFrame, PlaybookResetFrame,
   PlaybookResetReason, PlaybookRevisionCursor, PlaybookRunEvent, PlaybookRunFrame, PlaybookWatchFrame,
   PlaybookWatchRequest, Position, Quote, QuoteId, RequestId, RunId, RunView, ScriptId, ScriptSummary, ScriptView, Step,
@@ -153,7 +154,7 @@ export class PlaybooksController extends TypertRemoteService implements Playbook
    * @returns 按更新时间和 ID 降序排列的方法摘要页。
    */
   @Remote
-  listMethods(scope?: DocumentScope, page?: Page): PageOf<MethodSummary> {
+  listMethods(scope?: DocumentScope, page?: Page): MethodPage {
     const remoteCtx = this.resolveRemoteContext()
     const target = this.resolveScope(remoteCtx, scope)
     return this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => this.service.listMethods(target, page))
@@ -181,10 +182,70 @@ export class PlaybooksController extends TypertRemoteService implements Playbook
    * @returns 新发布的方法快照。
    */
   @Remote
-  publish(scope: DocumentScope | null, definition: MethodDefinition): MethodSnapshot {
+  publish(scope: DocumentScope | null, definition: PublishMethodInput): MethodSnapshot {
     const remoteCtx = this.resolveRemoteContext()
     const target = this.resolveScope(remoteCtx, scope)
     return this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => this.service.publish(target, definition))
+  }
+
+  /** 复制为独立方法。
+   * @param scope - 项目或独立画布。
+   * @param id - 当前库中的方法标识。
+   * @param name - 新名称。
+   * @returns 新发布的方法。
+   */
+  @Remote
+  copyMethod(scope: DocumentScope, id: MethodId, name: string): MethodSnapshot {
+    const remoteCtx = this.resolveRemoteContext()
+    const target = this.resolveScope(remoteCtx, scope)
+    return this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => this.service.copyMethod(target, id, name))
+  }
+
+  /** 换名后旧作品仍使用原方法。
+   * @param scope - 项目或独立画布。
+   * @param id - 当前库中的方法标识。
+   * @param name - 新名称。
+   * @returns 新发布的方法。
+   */
+  @Remote
+  renameMethod(scope: DocumentScope, id: MethodId, name: string): MethodSnapshot {
+    const remoteCtx = this.resolveRemoteContext()
+    const target = this.resolveScope(remoteCtx, scope)
+    return this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => this.service.renameMethod(target, id, name))
+  }
+
+  /** 从库中移除，保留旧作品。
+   * @param scope - 项目或独立画布。
+   * @param id - 当前库中的方法标识。
+   */
+  @Remote
+  deleteMethod(scope: DocumentScope, id: MethodId): void {
+    const remoteCtx = this.resolveRemoteContext()
+    const target = this.resolveScope(remoteCtx, scope)
+    this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => { this.service.deleteMethod(target, id) })
+  }
+
+  /** 设置新建作品的默认方法，传 null 恢复内置方法。
+   * @param scope - 项目或独立画布。
+   * @param id - 当前库中的方法标识。
+   */
+  @Remote
+  setDefaultMethod(scope: DocumentScope, id: MethodId | null): void {
+    const remoteCtx = this.resolveRemoteContext()
+    const target = this.resolveScope(remoteCtx, scope)
+    this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => { this.service.setDefaultMethod(target, id) })
+  }
+
+  /**
+   * @param scope - 导入目标。
+   * @param json - 选取的文件内容。
+   * @returns 校验过的写作指导，确认后调用 publish。
+   */
+  @Remote
+  previewMethodImport(scope: DocumentScope, json: string): MethodDefinition {
+    const remoteCtx = this.resolveRemoteContext()
+    this.resolveScope(remoteCtx, scope)
+    return this.execute(remoteCtx, 'HUA_PLY_INVALID_METHOD', () => previewMethodImport(json))
   }
 
   /**

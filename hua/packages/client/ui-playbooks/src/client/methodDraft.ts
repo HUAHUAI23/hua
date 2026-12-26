@@ -37,12 +37,11 @@ export function copyStage(stage: StageDefinition): StageDefinition {
  * @param steps - Replacement sequence.
  * @returns Stage resuming at its first per-episode step.
  */
-export function withSteps({ id, title, episodic }: StageDefinition, steps: readonly StepDefinition[]): StageDefinition {
+export function withSteps({ episodic, ...stage }: StageDefinition, steps: readonly StepDefinition[]): StageDefinition {
   const first = steps.find(step => step.scope === 'episode')
-  const stage = { id, title, steps }
   return first
-    ? { ...stage, episodic: { batchSize: 1, continuity: 0, ...episodic, resumeStep: first.id } }
-    : stage
+    ? { ...stage, steps, episodic: { batchSize: 1, continuity: 0, ...episodic, resumeStep: first.id } }
+    : { ...stage, steps }
 }
 
 /**
@@ -54,12 +53,18 @@ export function withSteps({ id, title, episodic }: StageDefinition, steps: reado
 export function inputOptions(method: MethodDefinition, stageIndex: number, stepIndex: number): ContextRef[] {
   const stage = method.stages[stageIndex]
   if (!stage) return []
-  const episode = stage.steps[stepIndex]?.scope === 'episode'
+  const current = stage.steps[stepIndex]
+  const episode = current?.scope === 'episode'
   const refs: ContextRef[] = [{ kind: 'source' }]
   if (episode && stage.episodic) {
     const { follows, continuity } = stage.episodic
     if (follows) refs.push({ kind: 'follows_delivery', stageId: follows })
     refs.push({ kind: 'continuity', count: continuity })
+    for (const ref of current.context) {
+      if (ref.kind === 'continuity' && ref.stageId !== undefined
+        && method.stages.some(other => other.id === ref.stageId && other.episodic?.follows === stage.id)) refs.push(ref)
+      if (ref.kind === 'follows_delivery' && ref.stageId === follows && ref.after) refs.push(ref)
+    }
   }
   for (const [i, prior] of method.stages.entries()) {
     if (i > stageIndex) break
@@ -79,7 +84,7 @@ export function inputKey(ref: ContextRef): string {
   switch (ref.kind) {
     case 'source': return ref.kind
     case 'step': return JSON.stringify([ref.stageId, ref.stepId])
-    case 'continuity': return ref.kind + String(ref.count)
-    case 'follows_delivery': return ref.kind + ref.stageId
+    case 'continuity': return JSON.stringify([ref.kind, ref.stageId, ref.count])
+    case 'follows_delivery': return JSON.stringify([ref.kind, ref.stageId, ref.after ?? 0])
   }
 }

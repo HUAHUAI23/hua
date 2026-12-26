@@ -9,7 +9,7 @@ import { findSection } from '@hua/canvas'
 import type { CanvasNode } from '@hua/contracts'
 import { newCanvasId, newNodeId, uuidv7, type ProjectId } from '@hua/ids'
 import {
-  PlaybookError, type FakePlaybooksOptions, type MethodDefinition, type PlaybookChanged, type PlaybookCheckpointEvent,
+  defaultMethod, PlaybookError, type FakePlaybooksOptions, type MethodDefinition, type PlaybookChanged, type PlaybookCheckpointEvent,
   type PlaybookRunEvent, type Playbooks, type RequestId, type ScriptView, type StageId, type Step, type StepId,
 } from '@hua/playbooks'
 import { expect, it, vi } from 'vitest'
@@ -179,6 +179,51 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
       () => service.decide(step, id, 'adopt'), () => service.handoff(work.id, 1),
     ]) expect(call).toThrow(error('HUA_PLY_NOT_FOUND'))
     expect(service.method(alt.id)).toEqual(alt)
+  })
+
+  it('跨页设置默认，换名与删除不改变已建作品，失败不移除原方法', () => {
+    const { service, method, work, input, start } = setup()
+    const copy = service.copyMethod(scope, method.id, '  副本 ')
+    expect(copy.name).toBe('副本')
+    expect(copy.id).not.toBe(method.id)
+    expect(service.listMethods(scope, { limit: 1 }).defaultMethod?.id).toBe(method.id)
+    for (const invalid of [
+      () => { service.deleteMethod(other, method.id) }, () => service.copyMethod(other, method.id, '副本'),
+      () => { service.setDefaultMethod(other, method.id) }, () => service.renameMethod(other, method.id, '跨域'),
+    ]) expect(invalid).toThrow(error('HUA_PLY_NOT_FOUND'))
+    expect(() => service.renameMethod(scope, method.id, ' ')).toThrow(error('HUA_PLY_INVALID_METHOD'))
+    expect(service.method(method.id)).toEqual(method)
+    const next = service.renameMethod(scope, method.id, '改名')
+    expect(service.listMethods(scope).defaultMethod?.id).toBe(next.id)
+    expect(() => service.create(scope, input)).toThrow(error('HUA_PLY_NOT_FOUND'))
+    service.setDefaultMethod(scope, copy.id)
+    expect(service.listMethods(scope).defaultMethod?.id).toBe(copy.id)
+    service.setDefaultMethod(scope, null)
+    expect(service.listMethods(scope).defaultMethod).toBeUndefined()
+    service.deleteMethod(scope, next.id)
+    expect(service.listMethods(scope).items.map(item => item.id)).toEqual([copy.id])
+    expect(() => service.method(next.id)).toThrow(error('HUA_PLY_NOT_FOUND'))
+    expect(service.read(work.id).method.name).toBe(method.name)
+    expect(service.list(scope).items[0]?.id).toBe(work.id)
+    expect(start().id).toBeTruthy()
+  })
+
+  it('内置原文可用于新作但不出现在个人目录，保存我的版本与设为默认同时生效', () => {
+    const { service, method, input } = setup()
+    const original = defaultMethod('zh-Hans')
+    const builtin = service.publish(scope, { ...original, purpose: 'builtin' })
+    expect(builtin.stages).toEqual(original.stages)
+    expect(builtin.modules).toEqual(original.modules)
+    const view = service.create(scope, { ...input, methodId: builtin.id })
+    expect(service.read(view.id).method).toEqual(builtin)
+    expect(service.listMethods(scope).items.map(item => item.id)).toEqual([method.id])
+    expect(() => service.renameMethod(scope, builtin.id, '其他')).toThrow(error('HUA_PLY_NOT_FOUND'))
+    expect(() => { service.deleteMethod(scope, builtin.id) }).toThrow(error('HUA_PLY_NOT_FOUND'))
+    expect(() => service.publish(scope, { ...definition, purpose: 'activate', name: '' })).toThrow(error('HUA_PLY_INVALID_METHOD'))
+    expect(service.listMethods(scope).defaultMethod?.id).toBe(method.id)
+    const personal = service.publish(scope, { ...definition, purpose: 'activate', name: '我的版本' })
+    expect(service.listMethods(scope).defaultMethod?.id).toBe(personal.id)
+    expect(service.method(builtin.id)).toEqual(builtin)
   })
 
   it('发布产生新快照，作品固定引用原方法，分页不丢失同一时间的记录', () => {

@@ -265,7 +265,23 @@ export class ScriptState {
       inputs.push({ documentId, version, position: null })
     }
     const upstream: Material[] = []
-    for (const item of slot.inputs) {
+    const selected = new Set(slot.inputs)
+    const episode = slot.position.episode
+    // 跨集参考只选择已有的有效成果，不作为进入本步的条件。
+    if (episode !== null) {
+      for (const ref of slot.definition.context) {
+        if (ref.kind !== 'continuity' && ref.kind !== 'follows_delivery') continue
+        if (ref.stageId === undefined || (ref.kind === 'follows_delivery' && !ref.after)) continue
+        const final = this.method.stages.find(stage => stage.id === ref.stageId)?.steps.at(-1)
+        const nearby = this.slots.filter(item => {
+          const number = item.position.episode
+          if (item.definition !== final || number === null || !valid.has(item)) return false
+          return ref.kind === 'continuity' ? number < episode : number > episode && number <= episode + (ref.after ?? 0)
+        })
+        for (const item of ref.kind === 'continuity' ? nearby.slice(-ref.count) : nearby) selected.add(item)
+      }
+    }
+    for (const item of selected) {
       const cp = latest(item)
       upstream.push({ ...basis(cp), position: item.position, checkpointId: cp.id })
     }

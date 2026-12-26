@@ -39,7 +39,7 @@ const recorded = z.object({
   schema: z.literal('hua.playbook.v1'), version: z.literal(1), tool: z.enum(Object.keys(statuses) as (keyof typeof statuses)[]),
   status: z.enum([...statuses.playbook_read, 'created', 'amended', 'handoff', 'blocked']),
   canvasId: canvasId.optional(), scope: scope.optional(),
-  methodId: id.optional(),
+  methodId: z.union([id, z.literal('builtin')]).optional(),
   scriptId: id.optional(),
   revision: positive.optional(), position: position.optional(), runId: id.optional(), jobId: name.optional(),
   chainRunId: id.optional(), estimate: price.optional(), usage: price.optional(),
@@ -67,6 +67,7 @@ export function readPlaybook(tool: string, value: unknown): PlaybookCardMeta | n
   if (card.scope?.kind === 'canvas' && card.scope.id !== card.canvasId) return null
   const allowed: readonly string[] = statuses[card.tool]
   if (!allowed.includes(card.status)) return null
+  if (card.methodId === 'builtin' && (tool !== 'playbook_read' || card.status !== 'method')) return null
   if (card.status === 'method') return card.methodId && card.items ? card : null
   if (card.status === 'methods' || card.status === 'scripts') return card.items ? card : null
   if (!card.scriptId) return null

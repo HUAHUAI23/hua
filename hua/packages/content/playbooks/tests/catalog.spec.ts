@@ -5,6 +5,7 @@ import { openTestDatabase } from '@hua/db'
 import { createDocumentsService, DOCUMENT_MIGRATIONS } from '@hua/documents'
 import { newCanvasId, uuidv7 } from '@hua/ids'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { fingerprint } from '../src/stored-method.ts'
 import * as playbooks from '@hua/playbooks'
 
 function setup(legacy = false) {
@@ -47,11 +48,16 @@ function setup(legacy = false) {
 describe('持久化方法与作品目录', () => {
   it('从迁移 3 升级并重新登记后可打开旧作品，简介取创建版原文', () => {
     const { database, ctx, scope, definition, service, unregister } = setup(true)
-    const method = service.publish(scope, definition)
+    const method = { id: brandString<playbooks.MethodId>(uuidv7()), ...definition }
+    const json = JSON.stringify(definition)
     const source = ctx.documents.create(scope, { title: '第一版', kind: 'text', content: '# 序章', author: 'person' })
     ctx.documents.save(source.id, '第二版', { author: 'person', expectedVersion: 1 })
     const id = brandString<playbooks.ScriptId>(uuidv7())
     database.transaction(db => {
+      db.writeSyncable('script_methods', {
+        id: method.id, scope_kind: scope.kind, scope_id: scope.id, name: method.name,
+        definition_json: json, fingerprint: fingerprint(json),
+      })
       db.writeSyncable('scripts', {
         id, scope_kind: scope.kind, scope_id: scope.id, title: '旧作', method_id: method.id,
         source_document_id: source.id, source_version: 1, revision: 1,
@@ -64,6 +70,7 @@ describe('持久化方法与作品目录', () => {
     database.registerMigrations('playbooks', playbooks.PLAYBOOK_MIGRATIONS)()
     database.registerMigrations('playbooks', playbooks.PLAYBOOK_MIGRATIONS)
     expect(stored()).toEqual(before)
+    expect(service.listMethods(scope).defaultMethod?.id).toBe(method.id)
     expect(service.read(id)).toMatchObject({
       title: '旧作', excerpt: '序章', archived: false, episodeCount: null,
       method, focus: { ...method.delivery, episode: null }, actions: ['estimate'],

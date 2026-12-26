@@ -264,6 +264,13 @@ describe('routeCanvasCard', () => {
   })
 })
 
+it('accepts the built-in method for reading but not as a published method', () => {
+  const read = { schema: 'hua.playbook.v1', version: 1, tool: 'playbook_read', status: 'method', methodId: 'builtin', items: [] }
+  expect(routeCanvasCard(read.tool, read)).toEqual(read)
+  expect(routeCanvasCard(read.tool, { ...read, methodId: 'missing' })).toBeNull()
+  expect(routeCanvasCard('playbook_publish', { ...read, tool: 'playbook_publish' })).toBeNull()
+})
+
 it('only routes matching workbench receipts and rejects incomplete versions or actions', () => {
   const receipt = {
     schema: 'hua.playbook.v1', version: 1, tool: 'playbook_handoff', scriptId: newCanvasId(),

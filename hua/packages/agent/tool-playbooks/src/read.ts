@@ -3,11 +3,17 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { InferArgs } from '@deepseek-ai/dsh-tools'
 import type { DocumentScope } from '@hua/documents'
 import {
-  PlaybookError, type Checkpoint, type MethodId, type ScriptId, type MethodSnapshot, type Playbooks, type RunView, type ScriptView,
+  BUILTIN_METHOD_ID, builtinSnapshot, PlaybookError, type Checkpoint, type MethodId, type ScriptId, type MethodSnapshot, type Playbooks, type RunView, type ScriptView,
 } from '@hua/playbooks'
 import { focus, integer, position, text } from './input.ts'
 
+/** 助手访问内置原文时可指定与界面相同的语言。 */
+export const builtinLanguage = {
+  type: 'string', enum: ['zh-Hans', 'en'], description: '仅用于内置方法 builtin，默认中文，英文传 en。',
+} as const
+
 export const read = {
+  language: builtinLanguage,
   view: { ...text, enum: ['methods', 'scripts', 'method', 'script', 'history', 'episodes', 'changes'] },
   id: { type: 'string', description: '列表以外必填，method 传方法 ID，其余传作品 ID。' },
   position,
@@ -34,7 +40,19 @@ function page<T>(rows: readonly T[], offset: number, limit: number) {
   return { items: rows.slice(offset, end), ...(end < rows.length && { next: { offset: end, limit } }) }
 }
 
-/** @param method - 已发布的方法。
+/**
+ * @param service - 工作台服务。
+ * @param scope - 会话绑定域。
+ * @param id - 方法库入口。
+ * @param language - 内置原文的语言。
+ * @returns 内置原文或域内已发布的方法。
+ */
+export function libraryMethod(service: Playbooks, scope: DocumentScope, id: string, language: MethodSnapshot['language'] = 'zh-Hans') {
+  if (id === BUILTIN_METHOD_ID) return builtinSnapshot(scope, language)
+  return scoped(scope, service.method(brandString<MethodId>(id)))
+}
+
+/** @param method - 内置原文或已发布的方法。
  * @param offset - 步骤起点。
  * @param limit - 单页步骤数。
  * @returns 阶段与步骤索引，省略写作指令。
@@ -95,19 +113,39 @@ export function lookup(service: Playbooks, scope: DocumentScope, args: InferArgs
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 20 || !Number.isSafeInteger(offset) || offset < 0) invalid()
   if (view === 'methods' || view === 'scripts') {
     if (id !== undefined || args.position || args.offset !== undefined) invalid()
-    const cursor = { limit, ...(before && { before: { updatedAt: before.updatedAt, id: brandString<MethodId | ScriptId>(before.id) } }) }
-    const result = view === 'methods' ? service.listMethods(scope, cursor) : service.list(scope, cursor)
-    const items = result.items.map(item => 'name' in item
-      ? { id: item.id, name: item.name.slice(0, 24), stageCount: item.stageCount }
-      : { id: item.id, title: item.title.slice(0, 24), revision: item.revision, archived: item.archived,
-        episodeCount: item.episodeCount, excerpt: item.excerpt })
-    const next = result.next?.before
+    if (view === 'scripts') {
+      const result = service.list(scope, { limit, ...(before && { before: { updatedAt: before.updatedAt, id: brandString<ScriptId>(before.id) } }) })
+      const items = result.items.map(item => ({ id: item.id, title: item.title.slice(0, 24), revision: item.revision,
+        archived: item.archived, episodeCount: item.episodeCount, excerpt: item.excerpt }))
+      const next = result.next?.before
+      return { status: view, items, ...(next && { next: { limit, before: { ...next } } }) }
+    }
+    const first = !before
+    const personalLimit = first ? limit - 1 : limit
+    const result = service.listMethods(scope, {
+      limit: Math.max(1, personalLimit),
+      ...(before && before.id !== BUILTIN_METHOD_ID && { before: { updatedAt: before.updatedAt, id: brandString<MethodId>(before.id) } }),
+    })
+    const active = result.defaultMethod?.id ?? BUILTIN_METHOD_ID
+    const rows = result.items.slice(0, personalLimit)
+    if (first) rows.unshift(builtinSnapshot(scope, args.language ?? 'zh-Hans'))
+    const items = rows.map(item => ({
+      id: item.id, name: item.name.slice(0, 24), stageCount: item.stageCount,
+      ...(item.id === active && { isDefault: true }), ...(item.id === BUILTIN_METHOD_ID && { builtin: true }),
+    }))
+    const next = personalLimit === 0 && result.items.length
+      ? { id: BUILTIN_METHOD_ID, updatedAt: 0 }
+      : result.next?.before
     return { status: view, items, ...(next && { next: { limit, before: { ...next } } }) }
   }
   if (!id || before) invalid()
   if (view === 'method') {
     if (args.position) invalid()
-    return preview(scoped(scope, service.method(brandString<MethodId>(id))), offset, limit)
+    const result = preview(libraryMethod(service, scope, id, args.language), offset, limit)
+    if (id === BUILTIN_METHOD_ID && args.language && result.next) {
+      return { ...result, next: { ...result.next, language: args.language } }
+    }
+    return result
   }
   const work = scoped(scope, service.read(brandString<ScriptId>(id), args.position && focus(args.position)))
   if (view === 'script') {

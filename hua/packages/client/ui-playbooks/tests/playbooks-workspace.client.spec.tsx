@@ -14,7 +14,7 @@ import { chainDefinitions, ChainRegistry, createFakeChains, type ChainCompletion
 import { createFakeDocuments, type CreateDocumentInput, type DocumentId, type DocumentScope } from '@hua/documents'
 import { newCanvasId, newMediaObjectId, newNodeId, newProjectId, uuidv7, type CanvasId, type NodeId } from '@hua/ids'
 import {
-  createFakePlaybooks,
+  createFakePlaybooks, defaultMethod, previewMethodImport,
   type CreateFromTextInput, type CreateScriptInput,
   type MethodDefinition,
   type MethodId,
@@ -144,6 +144,11 @@ function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) {
     listMethods: vi.fn(async (scope: DocumentScope, page?: Page) => playbooks.listMethods(scope, page)),
     readMethod: vi.fn(async (id: MethodId) => playbooks.method(id)),
     publishMethod,
+    copyMethod: async (scope, id, name) => playbooks.copyMethod(scope, id, name),
+    renameMethod: async (scope, id, name) => playbooks.renameMethod(scope, id, name),
+    deleteMethod: async (scope, id) => { playbooks.deleteMethod(scope, id) },
+    setDefaultMethod: async (scope, id) => { playbooks.setDefaultMethod(scope, id) },
+    previewMethodImport: async (_scope, json) => previewMethodImport(json),
     listSourceDocuments: vi.fn(async (scope: DocumentScope) => documents.list(scope)),
     createFromText: async (scope, input) => playbooks.createFromText(scope, input, 'person'),
     updateScript: async (edit, change) => playbooks.update(edit, change),
@@ -649,7 +654,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
 
     fireEvent.click(screen.getByTestId('playbooks-tab-methods'))
     await waitFor(() => {
-      expect(screen.getByTestId('methods-empty')).toBeTruthy()
+      expect(screen.getByText(defaultMethod('en').name)).toBeTruthy()
     })
   })
 
@@ -662,9 +667,9 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     fireEvent.click(await screen.findByTestId('playbooks-new-script-card'))
     const modal = within(await screen.findByTestId('create-script-modal'))
     const count = () => modal.getByLabelText<HTMLInputElement>(zh.fieldEpisodes).value
-    await waitFor(() => { expect(modal.getByTestId('playbook-method-picker-trigger').textContent).toContain(zh.builtinName) })
+    await waitFor(() => { expect(modal.getByTestId('playbook-method-picker-trigger').textContent).toContain(defaultMethod('zh-Hans').name) })
     expect(modal.queryByRole('radiogroup')).toBeNull()
-    expect(count()).toBe('3')
+    expect(count()).toBe('5')
 
     // 必填项缺失时在字段上说明，不写任何数据。
     fireEvent.click(modal.getByRole('button', { name: zh.createSubmit }))
@@ -685,7 +690,8 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     const view = bench.playbooks.read(script!.id)
     expect(view.source).toEqual({ documentId: document!.id, version: 1 })
     expect(view.episodes).toEqual([{ episode: 1, title: '第 1 集' }, { episode: 2, title: '第 2 集' }])
-    expect(view.method).toMatchObject({ name: zh.builtinName, language: 'zh-Hans', stageCount: 4 })
+    expect(bench.playbooks.listMethods(scope).items).toHaveLength(0)
+    expect(view.method).toMatchObject({ name: defaultMethod('zh-Hans').name, language: 'zh-Hans', stageCount: 4 })
 
     // 回到列表后卡片给出简介和集数。
     fireEvent.click(screen.getByTestId('script-detail-back'))
@@ -1111,6 +1117,62 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     })
   })
 
+  it('method cards keep the built-in read only, copy, rename, activate and confirm deletion', async () => {
+    const scope = { kind: 'canvas', id: newCanvasId() } as const
+    const bench = createFakeWorkbench([{ id: scope.id, title: 'Studio' }])
+    bench.playbooks.publish(scope, SAMPLE_METHOD_DEF)
+    render(<PlaybooksWorkspace actions={bench.actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('en')} />)
+    fireEvent.click(await screen.findByTestId('playbooks-tab-methods'))
+    const menu = async (name: string) => {
+      const button = await screen.findByRole('button', { name: 'More actions for ' + name })
+      await waitFor(() => { expect(button.hasAttribute('disabled')).toBe(false) })
+      fireEvent.click(button)
+    }
+    const choose = async (name: string) => { fireEvent.click(await screen.findByRole('menuitem', { name })) }
+    await menu(defaultMethod('en').name)
+    expect(screen.queryByText(en.methodDelete)).toBeNull()
+    expect(screen.queryByText(en.methodRename)).toBeNull()
+    await choose(en.methodCopy)
+    await menu(defaultMethod('en').name + ' (copy)')
+    await choose(en.methodRename)
+    const rename = within(await screen.findByRole('dialog'))
+    fireEvent.change(rename.getByLabelText(en.methodName), { target: { value: 'Custom' } })
+    fireEvent.click(rename.getByRole('button', { name: en.methodRename }))
+    await menu('Custom')
+    await choose(en.methodSetDefault)
+    await waitFor(() => { expect(bench.playbooks.listMethods(scope).defaultMethod?.name).toBe('Custom') })
+    await menu(SAMPLE_METHOD_DEF.name)
+    await choose(en.methodDelete)
+    expect(bench.playbooks.listMethods(scope).items).toHaveLength(2)
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: en.methodDelete }))
+    await waitFor(() => { expect(bench.playbooks.listMethods(scope).items).toHaveLength(1) })
+    fireEvent.click(screen.getByTestId('playbooks-tab-scripts'))
+    fireEvent.click(await screen.findByTestId('playbooks-new-script-card'))
+    await waitFor(() => { expect(screen.getByTestId('playbook-method-picker-trigger').textContent).toContain('Custom') })
+  })
+
+  it('rejects invalid files, previews before importing, and allows cancel and retry of the same file', async () => {
+    const scope = { kind: 'canvas', id: newCanvasId() } as const
+    const bench = createFakeWorkbench([{ id: scope.id, title: 'Studio' }])
+    render(<PlaybooksWorkspace actions={bench.actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('en')} />)
+    fireEvent.click(await screen.findByTestId('playbooks-tab-methods'))
+    const input = await screen.findByLabelText(en.methodImport)
+    const load = (text: string) => { fireEvent.change(input, { target: { files: [{ text: async () => text }] } }) }
+    load('{')
+    await screen.findByText(en.methodInvalidFile)
+    const json = JSON.stringify({ format: 'hua.script-playbook.v1', definition: SAMPLE_METHOD_DEF })
+    load(json)
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(dialog.getByText(SAMPLE_METHOD_DEF.name)).toBeTruthy()
+    fireEvent.click(dialog.getByText(en.cancel))
+    expect(bench.publishMethod).not.toHaveBeenCalled()
+    load(json)
+    fireEvent.click(within(await screen.findByRole('dialog')).getByText(en.methodConfirm))
+    await waitFor(() => { expect(bench.publishMethod).toHaveBeenCalledTimes(1) })
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    expect(bench.playbooks.listMethods(scope).items[0]?.name).toBe(SAMPLE_METHOD_DEF.name)
+  })
+
   it('supports method library inspection, using a method to create, and conversation that appears once a script is open', async () => {
     const t = createTranslator('en')
     const canvasId = newCanvasId()
@@ -1143,8 +1205,8 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     expect(screen.queryByTestId('mock-session-provider')).toBeNull()
     expect(bench.retainSession).not.toHaveBeenCalled()
 
-    // Browse method library, inspect snapshot, click "Use this method"
     fireEvent.click(screen.getByTestId('playbooks-tab-methods'))
+    fireEvent.click(await screen.findByText(method.name))
     await waitFor(() => {
       expect(screen.getByTestId('method-snapshot-detail')).toBeTruthy()
       expect(screen.getByText('Episode Drafting')).toBeTruthy()
@@ -1367,7 +1429,7 @@ describe('ui-playbooks Cordis client plugin registration', () => {
 })
 
 describe('method editor', () => {
-  async function openEditor() {
+  async function openEditor(builtin = false) {
     // jsdom has no native modal lifecycle.
     const proto = HTMLDialogElement.prototype
     const scroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
@@ -1414,9 +1476,29 @@ describe('method editor', () => {
     }
     render(<PlaybooksWorkspace actions={actions} queryClient={createPlaybooksQueryClient()} t={t} />)
     fireEvent.click(await screen.findByTestId('playbooks-tab-methods'))
+    fireEvent.click(await screen.findByText(builtin ? defaultMethod('en').name : method.name))
     fireEvent.click(await screen.findByText(en.editCopy))
     return { bench, script, method, reset: () => reset?.(), editor: within(screen.getByRole('dialog')) }
   }
+
+  it('saves an edited built-in as a new default while keeping the old work and original instructions', async () => {
+    const { bench, editor, method, script } = await openEditor(true)
+    const original = defaultMethod('en')
+    const first = editor.getAllByLabelText(en.instruction)[0]
+    if (!first) throw new Error('Missing writing instructions')
+    fireEvent.change(first, { target: { value: 'My opening' } })
+    fireEvent.click(editor.getByText(en.publish))
+    const name = original.name + ' (my version)'
+    await waitFor(() => { expect(bench.playbooks.listMethods(method.scope).defaultMethod?.name).toBe(name) })
+    expect(bench.playbooks.read(script.id).method).toEqual(method)
+    const saved = bench.playbooks.listMethods(method.scope).defaultMethod!
+    const copy = bench.playbooks.method(saved.id)
+    const stage = original.stages[0]!
+    const steps = stage.steps.with(0, { ...stage.steps[0]!, instruction: 'My opening' })
+    expect(copy.stages).toEqual(original.stages.with(0, { ...stage, steps }))
+    expect(copy.modules).toEqual(original.modules)
+    expect(defaultMethod('en')).toEqual(original)
+  })
 
   it.each([
     ['listMethods', en.methodsError],
@@ -1461,7 +1543,7 @@ describe('method editor', () => {
     fireEvent.click(moveStage)
     fireEvent.change(editor.getByLabelText(en.methodName), { target: { value: 'Revised' } })
     fireEvent.click(editor.getByText(en.publish))
-    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    await waitFor(() => { expect(screen.queryByRole('dialog', { name: en.editorTitle })).toBeNull() })
     expect(bench.publishMethod).toHaveBeenCalledTimes(1)
     const summary = bench.playbooks.listMethods(method.scope).items.find(item => item.name === 'Revised')
     const published = summary && bench.playbooks.method(summary.id)
@@ -1486,9 +1568,10 @@ describe('method editor', () => {
     fireEvent.change(editor.getByLabelText(en.stepScope), { target: { value: 'episode' } })
     fireEvent.change(editor.getByLabelText(en.batch), { target: { value: '3' } })
     fireEvent.change(editor.getByLabelText(en.continuity), { target: { value: '5' } })
-    fireEvent.change(editor.getByLabelText(en.inputMaterial), { target: { value: 'continuity5' } })
+    const previous = editor.getByRole<HTMLOptionElement>('option', { name: en.priorEpisodes + ' (5)' })
+    fireEvent.change(editor.getByLabelText(en.inputMaterial), { target: { value: previous.value } })
     fireEvent.click(editor.getByText(en.publish))
-    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    await waitFor(() => { expect(screen.queryByRole('dialog', { name: en.editorTitle })).toBeNull() })
     expect(bench.publishMethod).toHaveBeenCalledWith(method.scope, expect.objectContaining({
       delivery: { stageId, stepId },
       stages: [expect.objectContaining({
