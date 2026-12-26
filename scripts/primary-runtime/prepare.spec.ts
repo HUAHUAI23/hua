@@ -152,6 +152,31 @@ it('fails on a digest mismatch without retrying', async () => {
   })
 })
 
+const mirrored = ['https://unused.invalid/asset', 'https://mirror.invalid/asset'] as const
+
+it('downloads from the mirror when the first address fails', async () => {
+  await withStubbedFetch([404, 200], async ({ requests, cache }) => {
+    const hash = createHash('sha256').update('asset').digest('hex')
+    expect(await readFile(await downloadPrimaryRuntimeAsset(mirrored, hash, cache), 'utf8')).toBe('asset')
+    expect(requests()).toBe(2)
+  })
+})
+
+it('rejects mirror content that does not match the locked digest', async () => {
+  await withStubbedFetch([404, 200], async ({ cache }) => {
+    await expect(downloadPrimaryRuntimeAsset(mirrored, 'a'.repeat(64), cache))
+      .rejects.toThrow(`checksum mismatch for ${mirrored[1]}`)
+    expect(await readdir(cache)).toEqual([])
+  })
+})
+
+it('reports every address when all of them fail', async () => {
+  await withStubbedFetch([404, 403], async ({ cache }) => {
+    await expect(downloadPrimaryRuntimeAsset(mirrored, 'a'.repeat(64), cache))
+      .rejects.toThrow(`404 ${mirrored[0]}; primary runtime download: 403 ${mirrored[1]}`)
+  })
+})
+
 it('fully extracts a large deflate-compressed wheel entry', async () => {
   const root = await mkdtemp(join(tmpdir(), 'desktop-large-wheel-'))
   try {
