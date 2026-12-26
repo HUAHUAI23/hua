@@ -35,7 +35,7 @@
 | 产品名 | `hua`；界面显示 `Hua` | 中文名如果另有（例如「画」），请告诉我 |
 | 代码目录 | 仓库顶层 `hua/`（桌面端）、`cloud/`（云端） | ADR-0002、ADR-0010 |
 | 包名前缀 | `@hua/*`（私有，不发布到 npm） | |
-| appId | `ai.hua.desktop`（暂定） | **第一个对外安装包（M5 内测）之前必须定死**：发布后再改，会导致自动更新、钥匙串和 macOS 数据路径失效。买好域名后建议改为 `<反写域名>.hua` |
+| appId | `ai.hua.desktop`（Hua）、`ai.hua.desktop.computer-use`（Hua Computer Use） | 两者均已固定。更改标识会影响应用数据和系统授权。开发版辅助程序另加 `.dev` 后缀 |
 | URL 协议 | `hua://` | 登录回调 `hua://auth/callback` |
 | 数据目录 | `~/.hua`（可用环境变量 `HUA_HOME` 覆盖） | |
 | 本地数据库 | `hua.db` | |
@@ -56,7 +56,7 @@
 
 | 平台 | 用户的做法 |
 |---|---|
-| macOS | 安装包只做 ad-hoc 签名（打包工具默认行为，Apple 芯片必须至少有 ad-hoc 签名才能运行）。首次打开时右键选择「打开」，或执行 `xattr -dr com.apple.quarantine /Applications/Hua.app` |
+| macOS | 安装包只做 ad-hoc 签名（打包工具默认行为，Apple 芯片必须至少有 ad-hoc 签名才能运行）。把 Hua 拖到「应用程序」并尝试打开。若系统提示无法验证开发者，仅在确认下载来源可信后，于一小时内前往「系统设置 → 隐私与安全 → 安全性」，在 Hua 旁点「打开」，确认「仍要打开」并按提示验证身份（[Apple 说明](https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac)）。若提示含恶意软件或已损坏，停止安装。电脑操作的辅助功能与屏幕录制权限另由 Hua Computer Use 申请 |
 | Windows | SmartScreen 提示时选择「更多信息 → 仍要运行」 |
 
 **影响**：

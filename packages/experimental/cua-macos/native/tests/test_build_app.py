@@ -27,7 +27,7 @@ class PublicationCases:
         self.binary.chmod(0o755)
         self.plist = self.root / "Info.plist"
         self.plist.write_text("application identity")
-        self.icon = self.root / "DSHComputerUse.icns"
+        self.icon = self.root / "HuaComputerUse.icns"
         self.icon.write_bytes(b"computer use icon")
         for filename in ["LICENSE.computer-use-icon", "LICENSE.cua-driver"]:
             (self.root / filename).write_text("fixture license notice")
@@ -36,12 +36,21 @@ class PublicationCases:
         self.commands = self.sign.start()
         self.addCleanup(self.sign.stop)
 
+    def test_release_identity_matches_hua_desktop(self):
+        native = Path(builder.__file__).parent
+        info = plistlib.loads(builder.application_info(native / "Info.plist", "release"))
+        self.assertEqual(info["CFBundleIdentifier"], "ai.hua.desktop.computer-use")
+        self.assertEqual(info["CFBundleName"], "Hua Computer Use")
+        self.assertEqual(info["CFBundleDisplayName"], info["CFBundleName"])
+        self.assertEqual(info["CFBundleExecutable"], "hua-cua-native")
+        self.assertEqual((native / info["CFBundleIconFile"]).read_bytes()[:4], b"icns")
+
     def publish(self):
         return builder.publish(self.binary, self.output, "-", self.plist)
 
     def test_unchanged_bundles_reuse_the_inode_and_changed_bundles_leave_old_clients_intact(self):
         first = self.publish()
-        self.assertEqual((first.parents[1] / "Resources/DSHComputerUse.icns").read_bytes(), self.icon.read_bytes())
+        self.assertEqual((first.parents[1] / "Resources/HuaComputerUse.icns").read_bytes(), self.icon.read_bytes())
         inode = first.stat().st_ino
         self.assertEqual(self.publish(), first)
         self.assertEqual(first.stat().st_ino, inode)
@@ -96,7 +105,7 @@ class ReleasePublicationTests(PublicationCases, unittest.TestCase):
 
     def test_release_publication_keeps_info_plist_bytes_and_records_no_sources(self):
         first = self.publish()
-        self.assertEqual(first.parents[2].name, "DSH Computer Use.app")
+        self.assertEqual(first.parents[2].name, "Hua Computer Use.app")
         self.assertEqual((first.parents[1] / "Info.plist").read_text(), "application identity")
         self.assertEqual(sorted(path.name for path in self.output.iterdir()), sorted([first.parents[3].name, "current.json"]))
 
@@ -105,7 +114,7 @@ class DevelopmentPublicationTests(PublicationCases, unittest.TestCase):
     def setUp(self):
         super().setUp()
         self.plist.write_bytes(plistlib.dumps({"CFBundleIdentifier": "com.example.helper", "CFBundleName": "Helper",
-                                               "CFBundleDisplayName": "Helper", "CFBundleExecutable": "dsh-cua-native"}))
+                                               "CFBundleDisplayName": "Helper", "CFBundleExecutable": "hua-cua-native"}))
         # Certificate signatures embed a signing time, so each signing pass produces different bytes.
         def sign(command, check):
             if command[1] == "--force":
@@ -132,20 +141,20 @@ class DevelopmentPublicationTests(PublicationCases, unittest.TestCase):
 
     def test_development_bundle_has_its_own_identifier_and_display_name(self):
         executable = self.publish()
-        self.assertEqual(executable.parents[2].name, "DSH Computer Use Dev.app")
+        self.assertEqual(executable.parents[2].name, "Hua Computer Use Dev.app")
         info = plistlib.loads((executable.parents[1] / "Info.plist").read_bytes())
         self.assertEqual(info["CFBundleIdentifier"], "com.example.helper.dev")
-        self.assertEqual((info["CFBundleName"], info["CFBundleDisplayName"]), ("DSH Computer Use Dev", "DSH Computer Use Dev"))
-        self.assertEqual(info["CFBundleExecutable"], "dsh-cua-native")
+        self.assertEqual((info["CFBundleName"], info["CFBundleDisplayName"]), ("Hua Computer Use Dev", "Hua Computer Use Dev"))
+        self.assertEqual(info["CFBundleExecutable"], "hua-cua-native")
 
     def test_old_bundle_filename_is_republished_without_deleting_the_running_generation(self):
         first = self.publish()
-        legacy = first.parents[2].with_name("DSH Computer Use.app")
+        legacy = first.parents[2].with_name("Hua Computer Use.app")
         first.parents[2].rename(legacy)
         second = self.publish()
-        self.assertEqual(second.parents[2].name, "DSH Computer Use Dev.app")
+        self.assertEqual(second.parents[2].name, "Hua Computer Use Dev.app")
         self.assertTrue(second.is_file())
-        self.assertTrue((legacy / "Contents/MacOS/dsh-cua-native").is_file())
+        self.assertTrue((legacy / "Contents/MacOS/hua-cua-native").is_file())
         self.assertEqual(len(self.signings()), 2)
 
     def test_development_signing_uses_the_local_keychain_without_a_timestamp_server(self):
