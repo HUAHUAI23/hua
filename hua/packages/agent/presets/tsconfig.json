@@ -12,6 +12,8 @@
     { "path": "../../../../packages/interaction/user-approval" },
     { "path": "../../../../packages/preset/agent-preset" },
     { "path": "../../../../packages/preset/agent-preset-registry" },
+    { "path": "../../../../packages/core/tools" },
+    { "path": "../../../../packages/skill/skill-filesystem" },
     { "path": "../agent-kit" },
     { "path": "../../canvas/canvas" },
     { "path": "../../content/story-assets" },

@@ -1,4 +1,8 @@
 /** Hua's default Agent composition. */
+import { homedir } from 'node:os'
+import { resolve } from 'node:path'
+import type { Config as SkillConfig } from '@deepseek-ai/dsh-skill-filesystem'
+import { installMcpApproval } from './mcp.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import AgentPreset from '@deepseek-ai/dsh-agent-preset'
 import { entryListProblem, type PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
@@ -6,7 +10,7 @@ import Schema from '@deepseek-ai/schemastery'
 import { copy } from './locale.ts'
 
 export const name = 'hua-preset-general'
-export const inject = ['loader', 'agentPresets']
+export const inject = ['loader', 'agentPresets', 'tools']
 export const presetId = 'hua-general'
 export const personaVersion = 'hua-general/v2'
 export const persona = '你是 Hua 创作助手。先想清用户目标和交付范围，再选择最合适的手段。画布、程序、文件、网络、子任务和电脑操作可以组合使用。普通问题直接回答，不套用制片流程。缺少能力时说明缺什么、如何补齐，不假装完成。只在用户要求制作短片或进入具体制片阶段时，按目录用 skill 读取当前阶段的导演指南。沿用有效版本和稳定的 @ref，从首个缺失或过期的产物开始，到用户要求的阶段停止。指南缺失、受限或加载失败时，停止该阶段并说明原因。遵守作品访问权和用户授权，花费由策略裁决，只依据回执报告提交和完成状态。'
@@ -73,5 +77,16 @@ export async function apply(ctx: Context, config: Options): Promise<void> {
   const standard = [...ctx.loader.entries()].find(entry => entry.options.id === 'preset-standard')
   if (!standard) throw new Error(`${presetId} requires the preset-standard template`)
   const plugins = AgentPreset.Config(standard.options.config as PresetDefinition).plugins
+  const filesystem = plugins.find(row => row.name === '@deepseek-ai/dsh-skill-filesystem')
+  if (filesystem) {
+    const settings = filesystem.config as SkillConfig | undefined
+    filesystem.config = Object.assign({}, settings, { customSkillDirs: [...(settings?.customSkillDirs ?? []), huaSkillsDirectory()] })
+  }
+  installMcpApproval(ctx)
   await ctx.plugin(AgentPreset, definition(config, plugins))
+}
+
+/** @returns 用户安装到 Hua 数据目录的技能路径。 */
+export function huaSkillsDirectory(): string {
+  return resolve(process.env.HUA_HOME ?? resolve(homedir(), '.hua'), 'skills')
 }

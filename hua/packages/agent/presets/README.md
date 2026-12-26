@@ -11,3 +11,7 @@ Hua 只注册 `hua-general`。Host 按 `locale` 提供中英文名称和描述�
 单节点和整组执行都由 `@hua/policy` 按用户自主度、同类授权、阈值和预算裁决。它在审批后复核报价、额度来源与已入账费用，记录 `hua/approval`。超出预算返回 `HUA_POLICY_BUDGET_EXCEEDED`，报价或来源变化返回 `HUA_SPEND_NOT_APPROVED`。缺少策略时 agent-kit 拒绝花费。旧会话的 `hua/spend-authorized` 只供回放。
 
 详见 [PRE-1](../../../docs/modules/PRE-1.md) 和[短片制片指南](../../../docs/modules/DIRECTOR.md)。
+
+## 用户扩展
+
+标准预设的文件技能提供器额外扫描 `$HUA_HOME/skills`，保留项目、用户和预设的原有目录及热更新。Host 的 MCP 管理器负责工具注册和撤回。调用第三方工具需要单独审批，拒绝、关闭询问或没有审批服务时不执行。查询类工具可以在当前对话中记住同一注册实例最近一次获准的参数。更换工具或参数须重新确认。生成与电脑操作仍走 Hua 自有工具，第三方命令在本机以用户身份运行，只安装可信服务。

@@ -13,6 +13,7 @@ import Attachments from '@deepseek-ai/dsh-attachment-local'
 import { JobId, type JobHooks, type JobSpec } from '@deepseek-ai/dsh-jobs'
 import * as persona from '@deepseek-ai/dsh-persona'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import * as filesystem from '@deepseek-ai/dsh-skill-filesystem'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
 import * as toolSkill from '@deepseek-ai/dsh-tool-skill'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
@@ -50,6 +51,7 @@ import * as mediaAccess from '../src/media-access.ts'
 import * as preset from '../src/index.ts'
 
 const modules = new Map<string, unknown>([
+  ['@deepseek-ai/dsh-skill-filesystem', filesystem],
   ['cordis:group', Group], ['@hua/preset-general/media-access', mediaAccess],
   ['@deepseek-ai/dsh-agent-preset', AgentPreset], ['@deepseek-ai/dsh-persona', persona],
   ['@deepseek-ai/dsh-tool-todo', todo], ['@hua/preset-general', preset],
@@ -96,7 +98,8 @@ export const registry = entries.find(row => row.id === 'agent-preset-registry')!
 export const registryConfig = registry.config as { default: string; aliases: Record<string, string> }
 export const route = { provider: 'mock', model: 'recorded' }
 
-export async function host({ missing, sessionBudget, filmServices, autoThreshold, mountTasks, existingHome }: {
+export async function host({ missing, sessionBudget, filmServices, autoThreshold, mountTasks, localSkills, existingHome }: {
+  localSkills?: boolean
   existingHome?: string
   mountTasks?: (ctx: Context, home: string) => Promise<void>
   filmServices?: boolean
@@ -197,6 +200,11 @@ export async function host({ missing, sessionBudget, filmServices, autoThreshold
   await ctx.plugin(Registry, registryConfig)
   // Exercise standard tools without starting shell or network services.
   const plugins = standardConfig.plugins.filter(row => row.id === 'tool-todo' || row.id === 'tool-skill' || row.id === 'persona')
+  if (localSkills) {
+    vi.stubEnv('DSH_HOME', join(home, 'dsh'))
+    vi.stubEnv('DSH_AGENTS_HOME', join(home, '.agents-home'))
+    plugins.push({ id: 'skill-filesystem', name: '@deepseek-ai/dsh-skill-filesystem', config: { watchStabilityThresholdMs: 20 } })
+  }
   await ctx.loader.root.update(structuredClone([
     ...entries.filter(row => row.name === '@deepseek-ai/dsh-agent-preset' && row.id !== standard.id),
     { ...standard, config: { id: 'standard', plugins } },
