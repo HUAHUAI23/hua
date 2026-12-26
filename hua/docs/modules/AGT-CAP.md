@@ -4,11 +4,11 @@
 
 ## 1. 盘点口径
 
-在 `hua/packages/client/*/src` 中按 `ctx.remote.服务.方法` 去重，含别名、订阅和索引调用。共 150 个方法，已有工具 59，缺工具 66，本人操作 7，纯显示状态 18。按同一用户目标判断覆盖，部分可做的按缺口登记。一个方法可以承载多个能力，一个能力也可能对应多个界面入口。挂载描述符的 `$mount`、管理流的 `$stream` 不调用业务方法，流内的 Host 调用仍登记。HTTP、底座自带工具和客户端本地事件不计入分母。
+在 `hua/packages/client/*/src` 中按 `ctx.remote.服务.方法` 去重，含别名、订阅和索引调用。共 157 个方法，已有工具 70，缺工具 63，本人操作 7，纯显示状态 17。按同一用户目标判断覆盖，部分可做的按缺口登记。一个方法可以承载多个能力，一个能力也可能对应多个界面入口。挂载描述符的 `$mount`、管理流的 `$stream` 不调用业务方法，流内的 Host 调用仍登记。HTTP、底座自带工具和客户端本地事件不计入分母。
 
 - 文档可以按版本读正文，还不能枚举版本、恢复或检查上游过期。资产基本信息能改，已有图片的说明和主图、资产状态的增删改要分别补。新增图片时选主图不能替代切换已有图片。
 - [画布工具](../../packages/agent/tool-canvas/README.md)已能断线、解组和切换历史输出。流程工具目前只接受单个节点或整组，不能指定组内子集或下游终点。创建画布和切换画布仍缺，后者还涉及主会话和客户端定位。
-- 知识库、对话预设、链提示词模块、可用模型与价格、用量与余额、账号与会员状态都缺查询入口。上下文中偶尔出现的摘要不能代替用户主动查询。价格查询只读，生成审批按 #818，不增加单独报价工具。
+- 知识库、对话预设、可用模型与价格、用量与余额、账号与会员状态都缺查询入口。上下文中偶尔出现的摘要不能代替用户主动查询。价格查询只读，生成审批按 #818，不增加单独报价工具。
 - 能力按 `hua/packages/agent/tool-*/src` 和 `hua/packages/agent/agent-kit/src` 的定义判断，装配见 `hua/bundle/hua-base/cordis.patch.yml`。以默认通用助手为准，服务可用性、模型模态和会话权限仍需满足。只读状态快照与业务结果可由助手查询；纯显示状态只含订阅、布局、按钮提示等交互细节。
 
 ## 2. Host 方法登记
@@ -96,10 +96,17 @@
 | `promptPresets.create` | 缺工具 | `create_preset` | P1 · 新预设 ID |
 | `promptPresets.update` | 缺工具 | `update_preset` | P2 · 更新后的预设 |
 | `promptPresets.delete` | 缺工具 | `delete_preset` | P2 · 删除结果 |
-| `promptPacks.list` | 缺工具 | `list_prompt_modules` | P3 · 按链和语言读取模块、默认值与修订 |
-| `promptPacks.save` | 缺工具 | `save_prompt_module` | P3 · 按预期修订保存覆盖，返回新修订 |
-| `promptPacks.reset` | 缺工具 | `reset_prompt_module` | P3 · 恢复默认值，返回修订 |
-| `promptPacks.watch` | 纯显示状态 | — | 编辑器变更订阅 |
+| `promptPacks.catalog` | 已有工具 | `prompt_pack_list` | 包目录、当前选择和切换版本 |
+| `promptPacks.readPackage` | 已有工具 | `prompt_pack_read` | 按包、链和语言读取有序模块，含停用项 |
+| `promptPacks.preview` | 已有工具 | `prompt_pack_preview` | 系统协议、启用模块和输出要求 |
+| `promptPacks.createPackage` | 已有工具 | `prompt_pack_create` | 新建空白个人包 |
+| `promptPacks.copyPackage` | 已有工具 | `prompt_pack_copy` | 复制指定版本为个人包 |
+| `promptPacks.updatePackage` | 已有工具 | `prompt_pack_rename` | 修改名称和说明 |
+| `promptPacks.deletePackage` | 已有工具 | `prompt_pack_delete` | 删除未生效的个人包 |
+| `promptPacks.activatePackage` | 已有工具 | `prompt_pack_activate` | 核对包版本与切换版本后激活 |
+| `promptPacks.importPackage` | 已有工具 | `prompt_pack_import` | 从 JSON 导入独立个人包 |
+| `promptPacks.exportPackage` | 已有工具 | `prompt_pack_export` | 导出双语模块为 JSON |
+| `promptPacks.replaceModules` | 已有工具 | `prompt_module_add`、`prompt_module_edit`、`prompt_module_move`、`prompt_module_delete` | 按链和语言增删、编辑、启停和排序，写入时核对包版本 |
 | `chains.estimate` | 已有工具 | `compile_shots` | 参考片面板仅估算本地分镜编译，工具直接编译，不调用模型或启动生成 |
 | `chains.run` | 已有工具 | `compile_shots` | 界面只发起分镜编译，工具复用同一预览逻辑，返回运行 ID 和逐镜报告 |
 | `chains.apply` | 已有工具 | `write_script`、`revise_script`、`set_style`、`extract_assets`、`write_storyboard`、`revise_storyboard`、`compile_shots` | 剧本、风格和分镜校验版本后直接保存，计划无阻塞时直接插入画布。资产候选由用户在卡片中逐项采纳 |
@@ -170,7 +177,7 @@
 
 ## 3. 现有工具 → 目标工具
 
-按 [AGT-TOOLS §1](AGT-TOOLS.md#1-规则) 逐个判断。共 59 个定义，53 个原子动作可保留，5 个混合动作需拆，1 个有重叠。目标名为建议的模型入口，同名只提供一次。单纯调整命名随所属模块迁移，旧名仅供历史卡片解析。新增工具在此登记领域、动作名和产出。
+按 [AGT-TOOLS §1](AGT-TOOLS.md#1-规则) 逐个判断。共 73 个定义，67 个原子动作可保留，5 个混合动作需拆，1 个有重叠。目标名为建议的模型入口，同名只提供一次。单纯调整命名随所属模块迁移，旧名仅供历史卡片解析。新增工具在此登记领域、动作名和产出。
 
 | 当前工具 | 领域 | 原子性 | 目标工具 | 产出与处理 |
 | --- | --- | --- | --- | --- |
@@ -215,6 +222,20 @@
 | `compile_shots` | 画布 | 是 | `compile_shots` | 计划 ID、逐镜报告，插入成功时返回节点映射和跳过项 |
 | `watch_video` | 看片 | 是 | `watch_video` | 带时间位置的观察、差异与未知项 |
 | `review_shots` | 审阅 | 是 | `review_shots` | 逐镜偏差、依据与修改建议 |
+| `prompt_pack_list` | 提示词包 | 是 | `prompt_pack_list` | 包 ID、版本、生效状态和切换版本 |
+| `prompt_pack_read` | 提示词包 | 是 | `prompt_pack_read` | 包信息和有序模块 |
+| `prompt_pack_preview` | 提示词包 | 是 | `prompt_pack_preview` | 指定链和语言的三段提示词 |
+| `prompt_pack_export` | 提示词包 | 是 | `prompt_pack_export` | 可导入的 JSON 字符串 |
+| `prompt_pack_create` | 提示词包 | 是 | `prompt_pack_create` | 未激活的空白包与版本 |
+| `prompt_pack_copy` | 提示词包 | 是 | `prompt_pack_copy` | 可编辑副本与版本 |
+| `prompt_pack_import` | 提示词包 | 是 | `prompt_pack_import` | 未激活的导入包与版本 |
+| `prompt_pack_rename` | 提示词包 | 是 | `prompt_pack_rename` | 更新后的包信息与版本 |
+| `prompt_pack_delete` | 提示词包 | 是 | `prompt_pack_delete` | 已删除的包 ID |
+| `prompt_pack_activate` | 提示词包 | 是 | `prompt_pack_activate` | 后续任务使用的生效包 |
+| `prompt_module_add` | 提示词模块 | 是 | `prompt_module_add` | 追加后的模块键列表和包版本 |
+| `prompt_module_edit` | 提示词模块 | 是 | `prompt_module_edit` | 修改名称、正文或启用状态后的模块键列表和包版本 |
+| `prompt_module_move` | 提示词模块 | 是 | `prompt_module_move` | 移动后的模块顺序和包版本 |
+| `prompt_module_delete` | 提示词模块 | 是 | `prompt_module_delete` | 剩余模块键和包版本 |
 | `playbook_read` | 工作台 | 否 | `list_methods`、`read_method`、`list_works`、`read_work`、`list_checkpoints` | 方法目录、方法步骤、作品目录、作品状态、检查点历史 |
 | `playbook_publish` | 工作台 | 是 | `publish_method` | 方法 ID 和阶段摘要 |
 | `playbook_create` | 工作台 | 是 | `create_work` | 从已有文档创建的作品 ID、修订和位置 |
@@ -238,11 +259,11 @@
 
 ## 4. 工具清单开销与加载
 
-估算只计模型请求中的名称、说明和输入 JSON Schema，排除工具结果、底座通用工具及历史卡片。按短说明和约 3–6 个参数的紧凑定义取每项 250 token 做规划，区间 150–400，含嵌套节点、剪辑清单的定义可能更大。以下是统一口径的预算，不是分词实测。第 2 节缺工具的目标名与第 3 节目标名去重后共 121 个。第 5 节按净新增动作估算，#816 的通用任务、#817 的资产动作以及替换旧入口不重复计入。
+估算只计模型请求中的名称、说明和输入 JSON Schema，排除工具结果、底座通用工具及历史卡片。按短说明和约 3–6 个参数的紧凑定义取每项 250 token 做规划，区间 150–400，含嵌套节点、剪辑清单的定义可能更大。以下是统一口径的预算，不是分词实测。第 2 节缺工具的目标名与第 3 节目标名去重后共 132 个。第 5 节按净新增动作估算，#816 的通用任务、#817 的资产动作以及替换旧入口不重复计入。
 
 | 方案 | 估算 | 取舍 |
 | --- | --- | --- |
-| 全量常驻 | 现有 59 × 250 ≈ 14,750，目标 121 × 250 ≈ 30,250（18,150–48,400） | 跨域直接调用，前缀长，相近工具多 |
+| 全量常驻 | 现有 73 × 250 ≈ 18,250，目标 132 × 250 ≈ 33,000（19,800–52,800） | 跨域直接调用，前缀长，相近工具多 |
 | 按领域自动加载 | 例常驻 6 项加当前领域 12 项约 4,500，跨域再加 10 项约 7,000 | 用用户意图、当前画布、附件与上轮产出选域，误判需补载 |
 | 逐工具检索 | 例常驻 6 项加检索命中 4 项约 2,500，另计检索开销 | 节省最多，易漏后续动作，要求模型先查目录会违反原子工具规则 |
 
@@ -250,7 +271,7 @@
 
 ## 5. 建议拆分
 
-每项为独立交付，含工具、同服务对照测试、旧卡片兼容和清单更新。新增 token 是估算，横线代表替换或测量。先由 #806 统一助手。#802 画布编辑、#803 文件互通、#807 电脑操作、#809 参考片、#815 链拆分、#816 进度与取消、#817 资产生成与管理、#818 生成权限沿用原任务。提示词包新增功能由 #844、#845 同步登记。下表只列其余工作。
+每项为独立交付，含工具、同服务对照测试、旧卡片兼容和清单更新。新增 token 是估算，横线代表替换或测量。先由 #806 统一助手。#802 画布编辑、#803 文件互通、#807 电脑操作、#809 参考片、#815 链拆分、#816 进度与取消、#817 资产生成与管理、#818 生成权限沿用原任务。下表只列其余工作。
 
 | 编号 | 人日 | 新增 token | 动作与验收重点 |
 | --- | --- | --- | --- |
@@ -272,7 +293,6 @@
 | K3 | 0.5 | 约 750 | 读绑定及分别选择库、预设，验证清除和跨会话隔离 |
 | P1 | 0.5 | 约 500 | 预设列表与创建，验证同名处理 |
 | P2 | 0.5 | 约 500 | 预设编辑与删除，验证使用中引用 |
-| P3 | 1 | 约 750 | 链提示词模块读取、保存与重置，验证修订冲突与语言隔离 |
 | M1 | 0.5 | 约 250 | 统一模型目录，验证图像、视频、对话可用性与参数 |
 | M2 | 1 | 约 750 | 连接与厂商发现、连通性测试，验证结果不含凭据和上游正文 |
 | M3 | 1 | 约 750 | 非密钥连接增删改，验证云连接只读与换源必须重新授权 |
