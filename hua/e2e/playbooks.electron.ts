@@ -339,7 +339,7 @@ test('从空白新建不分集的文案方法，写出初稿并改写定稿', as
   const requests: string[] = []
   await withApp(async app => {
     const { page } = app
-    const { open, button } = workbench(app, model)
+    const { open, primary, candidate } = workbench(app, model)
     await app.resizeWindow(1440, 900)
     await app.openCanvas()
     await open()
@@ -375,19 +375,21 @@ test('从空白新建不分集的文案方法，写出初稿并改写定稿', as
     await form.getByTestId('create-script-story').fill('产品是新采的春茶，场景是雨天。')
     await form.getByRole('button', { name: /^(Create work|新建作品)$/ }).click()
     const detail = page.getByTestId('playbook-script-detail')
-    await expect(detail.getByText('广告语 / 初稿', { exact: false })).toBeVisible()
-    for (const [index, draft] of drafts.entries()) {
-      if (index === 1) {
-        const drawer = button(/^(Stages & steps|阶段与步骤)$/)
-        if (await drawer.isVisible()) await drawer.click()
-        await button(/^定稿/).click()
-        await expect(detail.getByText('广告语 / 定稿', { exact: false })).toBeVisible()
-      }
-      await button(/^(Start writing|开始写作)$/).click()
-      await expect(detail.getByText(draft, { exact: false }).first()).toBeVisible()
-      await button(/^(Adopt|采纳)$/).click()
-      await expect(detail.getByText(/^(Adopted|已采纳) v1$/)).toBeVisible()
-    }
+    const stages = detail.getByRole('navigation', { name: /^(Stages|阶段)$/ })
+    const steps = detail.getByRole('navigation', { name: /^(Steps|步骤)$/ })
+    const first = steps.getByRole('button', { name: /初稿/ })
+    const final = steps.getByRole('button', { name: /定稿/ })
+    await expect(stages.getByRole('button', { name: '广告语' })).toHaveAttribute('aria-current', 'step')
+    await expect(first).toHaveAttribute('aria-current', 'step')
+    await primary(/^(Start writing: |开始写作：)初稿$/).click()
+    await expect(candidate()).toContainText(drafts[0])
+    await primary(/^(Confirm and write: |确认并继续：)定稿$/).click()
+    await expect(first).toHaveAttribute('data-status', 'done')
+    await expect(final).toHaveAttribute('aria-current', 'step')
+    await expect(candidate()).toContainText(drafts[1])
+    await primary(/^(Confirm and finish|确认，完成)/).click()
+    await expect(final).toHaveAttribute('data-status', 'done')
+    await expect(candidate().getByText(/^(Adopted|已采用) v1$/)).toBeVisible()
     expect(requests).toHaveLength(2)
     expect(requests[1]).toContain(drafts[0])
   }, {
