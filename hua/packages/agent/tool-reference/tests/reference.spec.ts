@@ -11,7 +11,7 @@ import {
 } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { AttachmentId } from '@deepseek-ai/dsh-attachment'
 import { JobId, type JobHooks, type JobSpec } from '@deepseek-ai/dsh-jobs'
-import { createToolResultMessage, LlmAdapter, ToolCallId, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, createToolResultMessage, LlmAdapter, ToolCallId, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SESSION_FORMAT_VERSION, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import * as Jsonl from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
@@ -20,8 +20,9 @@ import * as kit from '@hua/agent-kit'
 import * as canvas from '@hua/canvas-yjs'
 import type {} from '@hua/connections'
 import { openTestDatabase } from '@hua/db'
+import { ShotIdSchema } from '@hua/contracts'
 import * as documents from '@hua/documents'
-import { newMediaObjectId, newNodeId, uuidv7, type MediaObjectId } from '@hua/ids'
+import { newNodeId, uuidv7, type MediaObjectId } from '@hua/ids'
 import * as media from '@hua/media-store'
 import * as policy from '@hua/policy'
 import { readVisionRequests, type VisionHost } from '@hua/reference-video-local'
@@ -50,13 +51,13 @@ class Vision extends LlmAdapter {
   async * stream(): AsyncIterable<StreamChunk> {
     await this.beforeReply?.()
     const cuts = this.calls++ === 0 ? [cut(0), cut(1000)] : [cut(this.bad ? 2500 : 2000)]
-    yield { type: 'text-delta', index: 0, text: JSON.stringify({ cuts }) }
+    yield { type: 'text-delta', index: 0, text: JSON.stringify({ cuts, overview: { style: '低饱和', structure: '先慢后快', narrative: '到家', cast: '旅人' } }) }
     yield { type: 'usage', usage: { inputTokens: 100, outputTokens: 25 } }
     yield { type: 'finish', reason: { kind: 'stop' } }
   }
 }
 
-async function setup(content = '', sampleFromPanel = false, sessionBudget = 10) {
+async function setup(content = '', fromChat = false, sessionBudget = 10) {
   const ctx = new Context()
   const { database, cleanup } = openTestDatabase()
   const home = await mkdtemp(join(tmpdir(), 'hua-419-'))
@@ -126,33 +127,31 @@ async function setup(content = '', sampleFromPanel = false, sessionBudget = 10) 
   ctx.on('approval/request', approval)
   agent.session.append('turn/start', { turn: 1 })
   const { id } = ctx.canvas.create({ title: '分镜' })
-  ctx.canvas.bindSession(id, sessionId)
+  if (!fromChat) ctx.canvas.bindSession(id, sessionId)
   const file = join(home, 'reference.mp4')
   await writeFile(file, '0000ftypmp42video')
   const video = await ctx.mediaStore.importFile(file, { purpose: 'upload' })
   const doc = ctx.documents.create({ kind: 'canvas', id }, { kind: 'storyboard', title: '分镜', content, author: 'person' })
   const mediaId = video.id
+  const nodeId = newNodeId()
+  ctx.provide('mediaAttachments', { hasVideo: (session: SessionId, source: MediaObjectId) => fromChat && session === sessionId && source === mediaId })
   const readCanvas = vi.spyOn(ctx.canvas, 'read').mockReturnValue({ id, seq: 1, edges: [], nodes: [{
-    id: newNodeId(), createdBy: 'person', frame: { position: { x: 0, y: 0 } },
+    id: nodeId, createdBy: 'person', frame: { position: { x: 0, y: 0 } },
     data: { nodeType: 'local_upload', title: '原片', media: { kind: 'video', mimeType: 'video/mp4', mediaObjectId: mediaId } },
   }] })
   let seq = 0
   async function invoke(name: string, args: object) {
     const callId = ToolCallId(`ref-${seq++}`)
-    const result = await executeModelToolFixture(ctx, { name: name.endsWith('_task') ? name : 'reference_' + name, agent, callId, arguments: args, signal: new AbortController().signal })
+    const result = await executeModelToolFixture(ctx, { name: 'reference_' + name, agent, callId, arguments: args, signal: new AbortController().signal })
     const message = createToolResultMessage({ callId, content: result.content, isError: result.isError })
     agent.session.append('tool/result', { turn: 1, step: seq, message, ...result.meta && { meta: result.meta } }, { surfaceOp: 'append' })
     return result
   }
-  const attached = await invoke('attach', { mediaId, documentId: doc.id })
-  expect(attached.isError, JSON.stringify(attached)).toBe(false)
-  const { referenceId } = z.object({ referenceId: z.string() }).parse(attached.meta)
-  const sampled = sampleFromPanel
-    ? { meta: await ownerPanel(ctx).sample(sessionId, referenceId, 0, 6000) }
-    : await invoke('sample', { referenceId, startMs: 0, endMs: 6000 })
-  expect(sampled.meta).toMatchObject(sampleFromPanel ? { times: [0, 1000, 2000, 3000] } : { frameCount: 4, timesMs: [0, 1000, 2000, 3000] })
-  const { sampleId } = z.object({ sampleId: z.string() }).parse(sampled.meta)
-  const input = { referenceId, sampleId, model: 'recorded/vision', focus: ['camera'], instructions: '保留节奏' }
+  const referenceId = fromChat ? '' : ownerPanel(ctx).attach(sessionId, mediaId, doc.id, '')
+  const sampleId = fromChat ? '' : (await ownerPanel(ctx).sample(sessionId, referenceId, 0, 6000)).sampleId
+  Object.defineProperty(Reflect.get(ctx.referenceRemote, 'ctx'), 'invocation', { value: undefined, configurable: true })
+  const input = { referenceId, sampleId, model: 'recorded/vision' }
+  const request = { nodeId, focus: ['camera'] }
   async function replay() {
     const events = structuredClone(await agent.session.readEvents())
     expect(cache.size).toBe(4)
@@ -170,63 +169,37 @@ async function setup(content = '', sampleFromPanel = false, sessionBudget = 10) 
     expect(cache.size).toBe(0)
     return { results, requests }
   }
-  return { canvasId: id, ctx, agent, invoke, input, referenceId, probe, metadata, doc, jobs, start, vision, approval, replay, readCanvas }
+  return { canvasId: id, ctx, agent, invoke, input, request, mediaId, referenceId, probe, metadata, doc, jobs, start, vision, approval, replay, readCanvas }
 }
 
-it('拒绝越权媒体、模型注入的审批与拒批，清缓存后保留拒绝摘要', async () => {
-  const { invoke, input, doc, start, approval, vision, replay } = await setup()
-  expect((await invoke('attach', { mediaId: newMediaObjectId(), documentId: doc.id })).isError).toBe(true)
-  expect((await invoke('analyze', { ...input, approval: {} })).isError).toBe(true)
+it('拒绝外部视频、缺少来源、伪造审批与手填模型，不发送帧', async () => {
+  const { invoke, request, mediaId, start, approval } = await setup()
+  for (const invalid of [{}, { attachment: mediaId }, { nodeId: newNodeId() }, { ...request, attachment: mediaId },
+    { ...request, approval: {} }, { ...request, model: 'foreign/model' }]) {
+    expect((await invoke('analyze', invalid)).isError).toBe(true)
+  }
   expect(approval).not.toHaveBeenCalled()
-  approval.mockResolvedValue('rejected')
-  const denied = await invoke('analyze', input)
-  expect(denied.isError).toBe(true)
-  expect(approval).toHaveBeenCalledOnce()
   expect(start).not.toHaveBeenCalled()
-  const { results, requests } = await replay()
-  expect(results.at(-1)?.data.message.content).toEqual(denied.content)
-  expect(JSON.stringify(denied.content)).toContain('拒绝')
-  expect(requests).toHaveLength(0)
-  expect(vision.calls).toBe(0)
 })
 
-it('参考片工具返回后首批仍在等待，第二次超预算分析不审批、不派发', async () => {
-  const budget = 0.004068
-  const { ctx, agent, invoke, input, jobs, vision, approval, start } = await setup('', false, budget)
-  const reply = Promise.withResolvers<undefined>()
-  const waiting = vi.fn(() => reply.promise)
-  vision.beforeReply = waiting
-  const submitted = await invoke('analyze', input)
-  expect(submitted.meta).toMatchObject({ amount: budget, currency: 'CNY' })
-  await vi.waitFor(() => { expect(waiting).toHaveBeenCalledOnce() })
-  const evaluate = (amount: number) => ctx.huaPolicy.evaluate(agent.session, 'chain_run', { amount, currency: 'CNY', metrics: {} }).kind
-  expect(evaluate(budget)).toBe('deny_budget')
-  expect(ctx.huaUsage.summary({ sessionId }).groups).toEqual([])
-  expect(await invoke('analyze', input)).toMatchObject({
-    isError: true, error: { info: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } },
-  })
-  expect(approval).toHaveBeenCalledOnce()
-  expect(start).toHaveBeenCalledOnce()
-  expect(waiting).toHaveBeenCalledOnce()
-  reply.resolve(undefined)
-  await jobs[0]!.done
-  expect(vision.calls).toBe(2)
-  expect(ctx.huaUsage.summary({ sessionId }).groups).toMatchObject([{ calls: 1, costRef: 0.0003 }])
-  expect(evaluate(0.003768)).toBe('require_approval')
-  expect(evaluate(0.003769)).toBe('deny_budget')
+it('保留会话预算检查，不弹价格审批', async () => {
+  const { invoke, request, approval, start } = await setup('', false, 0.0001)
+  expect((await invoke('analyze', request)).isError).toBe(true)
+  expect(approval).not.toHaveBeenCalled()
+  expect(start).not.toHaveBeenCalled()
 })
 
-it.each([false, true])('三镜录制回复，坏批=%s，清缓存后保留审批、请求和工具卡片', async bad => {
-  const { ctx, agent, invoke, input, referenceId, jobs, vision, replay } = await setup()
+it.each([false, true])('三镜录制回复，坏批=%s，不要求审批，清缓存后保留请求和工具卡片', async bad => {
+  const { ctx, agent, invoke, request, referenceId, jobs, vision, replay } = await setup()
   vision.bad = bad
-  const submitted = await invoke('analyze', input)
+  const submitted = await invoke('analyze', request)
   expect(submitted.isError, JSON.stringify(submitted)).toBe(false)
   expect(submitted.meta).toMatchObject({ frameCount: 5, currency: 'CNY' })
   const { runId, summary } = z.object({ runId: z.string(), amount: z.number(), summary: z.string() }).parse(submitted.meta)
   expect(summary).toContain('不发送原片或音轨')
   const approval = (await agent.session.readEvents()).find(event => event.type === 'hua/approval')
-  expect(approval?.data.target).toContain('5 张静帧')
-  expect(approval?.data.estimate).toMatchObject({ currency: 'CNY' })
+  expect(approval).toBeUndefined()
+  expect(summary).toContain('5 张静帧')
   await jobs[0]!.done
   expect(ctx.huaUsage.summary({ sessionId }).groups).toMatchObject([{ currency: 'CNY', costRef: 0.0003, quantity: 250 }])
   const page = await invoke('read', { referenceId, runId })
@@ -241,17 +214,10 @@ it.each([false, true])('三镜录制回复，坏批=%s，清缓存后保留审�
   expect(results.at(-2)?.data.meta).toEqual(submitted.meta)
   expect(results.at(-1)?.data.meta).toEqual(page.meta)
   expect(vision.calls).toBe(2)
-  expect(await invoke('check_task', { taskId: runId })).toMatchObject({
-    isError: false, value: {
-      taskId: runId, kind: 'reference', status: bad ? 'failed' : 'succeeded',
-      resultIds: [referenceId], progress: { completed: bad ? 1 : 2, total: 2 },
-      cost: { currency: 'CNY', amount: 0.0003 },
-    },
-  })
 })
 
 it.each(['failed', 'interrupted'] as const)('首批后撤权或在调用外释放作业，%s 仍只结算原会话首批', async terminal => {
-  const { ctx, invoke, input, jobs, vision, readCanvas } = await setup()
+  const { ctx, invoke, input, request, jobs, vision, readCanvas } = await setup()
   const disposeOwner = AsyncLocalStorage.bind(() => { jobs[0]!.cancel('owner disposed') })
   const states: string[] = []
   ctx.on('hua/reference/progress', ({ state, done }) => {
@@ -264,7 +230,7 @@ it.each(['failed', 'interrupted'] as const)('首批后撤权或在调用外释�
       disposeOwner()
     }
   })
-  const submitted = await invoke('analyze', input)
+  const submitted = await invoke('analyze', request)
   expect(submitted.isError).toBe(false)
   await jobs[0]!.done
   expect(states.at(-1)).toBe(terminal)
@@ -278,17 +244,18 @@ it.each(['failed', 'interrupted'] as const)('首批后撤权或在调用外释�
   ])
 })
 
-it('草稿版本、五镜游标与按镜全文，解除后保留 DOC', async () => {
+it('五镜游标与按镜全文，助手读到面板保存的草稿', async () => {
   const { invoke, referenceId, doc, ctx, approval } = await setup()
   expect((await invoke('read', {})).meta).toMatchObject({ bindings: [{ referenceId }] })
   const videoPrompt = '长提示'.repeat(500)
   const edits = Array.from({ length: 6 }, (_, i) => {
     const { timeMs, ...fields } = cut(i * 1000)
-    return { kind: 'add', shot: { ...fields, startMs: timeMs, endMs: timeMs + 1000, frameMs: [timeMs], videoPrompt } }
+    return { kind: 'add' as const, shot: { ...fields, startMs: timeMs, endMs: timeMs + 1000, frameMs: [timeMs], videoPrompt } }
   })
-  const saved = await invoke('save', { referenceId, expectedVersion: 1, edits })
-  expect(saved.meta, JSON.stringify(saved)).toMatchObject({ documentId: doc.id, version: 2 })
-  expect((await invoke('save', { referenceId, expectedVersion: 1, edits })).isError).toBe(true)
+  const saved = ctx.documents.save(doc.id, JSON.stringify(edits.map(({ shot }, i) => ({
+    ...shot, shotId: ShotIdSchema.parse('sh_' + String(i).padStart(4, '0')),
+  }))), { expectedVersion: 1, author: 'person' })
+  expect(saved.version).toBe(2)
   expect((await invoke('read', { referenceId, limit: 6 })).isError).toBe(true)
   const page = await invoke('read', { referenceId })
   const { shots, nextCursor } = z.object({ shots: z.array(z.object({ shotId: z.string(), truncated: z.literal(true) })), nextCursor: z.string() }).parse(page.meta)
@@ -297,28 +264,21 @@ it('草稿版本、五镜游标与按镜全文，解除后保留 DOC', async () 
   const last = await invoke('read', { referenceId, cursor: nextCursor })
   expect(last.meta).toMatchObject({ shots: [{ truncated: true }] })
   expect((await invoke('read', { referenceId, shotId: shots[0]!.shotId })).meta).toMatchObject({ shots: [{ videoPrompt }] })
-  expect((await invoke('detach', { referenceId })).meta).toMatchObject({ retainedDocumentId: doc.id })
   expect(ctx.documents.read(doc.id).version).toBe(2)
   expect(approval).not.toHaveBeenCalled()
 })
 
-it('获批前换帧后停止，重新审批的运行可取消且不会再请求花费', async () => {
-  const { invoke, referenceId, input, approval, vision, start } = await setup()
-  let replacement = ''
-  approval.mockImplementationOnce(async () => {
-    const sample = await invoke('sample', { referenceId, startMs: 0, endMs: 3000 })
-    replacement = z.object({ sampleId: z.string() }).parse(sample.meta).sampleId
-    return 'allowed-once'
-  })
-  expect((await invoke('analyze', input)).isError).toBe(true)
-  expect(vision.calls).toBe(0)
-  expect(start).not.toHaveBeenCalled()
-  const approved = await invoke('analyze', { ...input, sampleId: replacement })
-  const { runId } = z.object({ runId: z.string() }).parse(approved.meta)
-  const cancelled = await invoke('cancel_task', { taskId: runId })
-  expect(cancelled.meta).toMatchObject({ taskId: runId, cost: { currency: 'CNY' } })
-  expect(z.object({ status: z.string() }).parse(cancelled.meta).status).toMatch(/^cancell(ing|ed)$/)
-  expect(approval).toHaveBeenCalledTimes(2)
+it('通过通用作业取消未完成的拆解，不再发送下一批', async () => {
+  const { invoke, request, jobs, vision, approval } = await setup()
+  const wait = Promise.withResolvers<undefined>()
+  vision.beforeReply = () => wait.promise
+  const submitted = await invoke('analyze', request)
+  expect(submitted.meta).toMatchObject({ jobId: 'hua-reference-0' })
+  jobs[0]!.cancel('cancelled')
+  wait.resolve(undefined)
+  expect(await jobs[0]!.done).toMatchObject({ status: 'killed' })
+  expect(vision.calls).toBeLessThan(2)
+  expect(approval).not.toHaveBeenCalled()
 })
 
 function ownerPanel(ctx: Context) {
@@ -381,7 +341,7 @@ it('面板仅允许本机所有者复用工具采样，拒绝变价且不伪造�
 })
 
 it('工具分析期间拒绝面板换区间和较早发起的采样写回，两批仍使用已审批采样', async () => {
-  const { ctx, input, invoke, jobs, vision, probe, metadata } = await setup()
+  const { ctx, input, request, invoke, jobs, vision, probe, metadata } = await setup()
   const panel = ownerPanel(ctx)
   const probing = Promise.withResolvers<undefined>()
   const resume = Promise.withResolvers<undefined>()
@@ -396,10 +356,10 @@ it('工具分析期间拒绝面板换区间和较早发起的采样写回，两�
   const reply = Promise.withResolvers<undefined>()
   vision.beforeReply = () => { sending.resolve(undefined); return reply.promise }
   try {
-    expect((await invoke('analyze', input)).isError).toBe(false)
+    expect((await invoke('analyze', request)).isError).toBe(false)
     await sending.promise
     resume.resolve(undefined)
-    await expect(pending).rejects.toThrow('HUA_REF_BUSY')
+    await expect(pending).rejects.toThrow('HUA_REF_NOT_FOUND')
     const calls = probe.mock.calls.length
     await expect(panel.sample(sessionId, input.referenceId, 1000, 6000)).rejects.toThrow('HUA_REF_BUSY')
     expect(probe).toHaveBeenCalledTimes(calls)
@@ -413,12 +373,29 @@ it('工具分析期间拒绝面板换区间和较早发起的采样写回，两�
   expect((await panel.sample(sessionId, input.referenceId, 1000, 6000)).sampleId).not.toBe(input.sampleId)
 })
 
-it('参考片三镜从面板采样、Agent 分析到人改、插入、独立运行与重编', async () => {
-  const { ctx, canvasId, input, invoke, jobs, vision, referenceId, readCanvas } = await setup('', true)
-  const panel = ownerPanel(ctx)
-  const submitted = await invoke('analyze', input)
+it('照这个节奏做一条新的：未绑定画布时从对话附件拆解、改稿、插入、独立运行与重编', async () => {
+  const { ctx, agent, invoke, jobs, vision, mediaId, readCanvas, approval } = await setup('', true)
+  readCanvas.mockRestore()
+  agent.session.append('user/message', createUserMessage({ source: { kind: 'user' },
+    content: [{ type: 'text', text: `Video 原片.mp4 (media ${mediaId}); video/mp4; 6000 ms.` },
+      { type: 'text', text: '照这个节奏做一条新的' }] }), { surfaceOp: 'append' })
+  expect(ctx.canvas.canvasForSession(sessionId)).toBeUndefined()
+  const submitted = await invoke('analyze', { attachment: mediaId, focus: ['structure'] })
   expect(submitted.isError, JSON.stringify(submitted)).toBe(false)
+  expect(approval).not.toHaveBeenCalled()
+  const { referenceId } = z.object({ referenceId: z.string() }).parse(submitted.meta)
+  const canvasId = ctx.canvas.canvasForSession(sessionId)!
+  const panel = ownerPanel(ctx)
   await jobs[0]!.done
+  const page = await invoke('read', { referenceId })
+  expect(page.meta).toMatchObject({ brief: { focus: ['structure'], structure: '先慢后快', style: '低饱和', cast: '旅人' },
+    shots: [{}, {}, {}] })
+  const brief = panel.readBrief(sessionId, referenceId)
+  const next = panel.saveBrief(sessionId, referenceId, { ...brief, structure: '慢起，结尾加快' })
+  expect((await invoke('read', { referenceId })).meta).toMatchObject({ brief: next })
+  const choice = { referenceId, rev: next.rev, focus: ['structure', 'cast'], replacements: '旅人换成 @char_lin' }
+  expect((await invoke('update', choice)).meta).toMatchObject({ ...choice, rev: next.rev + 1 })
+  expect((await invoke('update', choice)).isError).toBe(true)
   const candidate = panel.readEditor(sessionId, referenceId)
   const { runId, shots } = candidate
   if (!runId || !shots[1]) throw new Error('未收到候选')
@@ -430,20 +407,23 @@ it('参考片三镜从面板采样、Agent 分析到人改、插入、独立运�
   ])
   const draft = panel.readEditor(sessionId, referenceId)
   expect(draft).toMatchObject({ source: 'document', version })
-  readCanvas.mockRestore()
+  const after = await invoke('read', { referenceId, shotId: shots[1].shotId })
+  expect(after.meta).toMatchObject({ shots: [{ videoPrompt: '雨夜推近' }] })
   await verifyHandoff(ctx, canvasId, draft)
   expect(jobs).toHaveLength(1)
   expect(vision.calls).toBe(2)
 })
 
 it.runIf(process.env.HUA_REF_BENCH === '1')('参考片热缓存 500 镜首屏与分析入队 P95', async () => {
-  const { ctx, jobs, invoke, referenceId, input } = await setup()
+  const { ctx, doc, jobs, invoke, referenceId, request } = await setup()
   const edits = Array.from({ length: 500 }, (_, i) => {
     const { timeMs, ...fields } = cut(i * 12)
-    return { kind: 'add', shot: { ...fields, startMs: timeMs, endMs: timeMs + 12, frameMs: [timeMs] } }
+    return { kind: 'add' as const, shot: { ...fields, startMs: timeMs, endMs: timeMs + 12, frameMs: [timeMs] } }
   })
-  const saved = await invoke('save', { referenceId, expectedVersion: 1, edits })
-  expect(saved.isError, JSON.stringify(saved)).toBe(false)
+  const saved = ctx.documents.save(doc.id, JSON.stringify(edits.map(({ shot }, i) => ({
+    ...shot, shotId: ShotIdSchema.parse('sh_' + String(i).padStart(4, '0')),
+  }))), { expectedVersion: 1, author: 'person' })
+  expect(saved.version).toBe(2)
   const reads: number[] = []
   const toolsMs: number[] = []
   const read = ctx.referenceVideo.read.bind(ctx.referenceVideo)
@@ -466,7 +446,7 @@ it.runIf(process.env.HUA_REF_BENCH === '1')('参考片热缓存 500 镜首屏与
     const page = await invoke('read', { referenceId })
     toolsMs.push(performance.now() - start)
     expect(page.meta).toMatchObject({ shots: Array.from({ length: 5 }, () => ({})) })
-    const submitted = await invoke('analyze', input)
+    const submitted = await invoke('analyze', request)
     expect(submitted.isError, JSON.stringify(submitted)).toBe(false)
     await jobs[i]!.done
   }
