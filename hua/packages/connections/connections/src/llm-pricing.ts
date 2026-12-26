@@ -726,8 +726,7 @@ export function resolveChatModelRouteSync(
     }
     const byokConnections = readByokLlmConnections(ctx)
     const catalogModel = findBuiltInChatModel(provider, model, byokConnections)
-    const isByokModel = provider.startsWith('hua-')
-      && byokConnections.some(item => item.enabled && item.kind === 'llm' && `hua-${item.id}` === provider && connectionServes(item, model))
+    const byok = byokConnections.find(item => item.enabled && item.kind === 'llm' && `hua-${item.id}` === provider && connectionServes(item, model))
     if (catalogModel) {
       info = {
         provider,
@@ -736,12 +735,12 @@ export function resolveChatModelRouteSync(
         inputModalities: [...catalogModel.input],
         context: { contextWindow: catalogModel.contextWindow },
       }
-    } else if (isByokModel) {
+    } else if (byok) {
       info = {
         provider,
         id: model,
         name: model,
-        inputModalities: ['text'],
+        inputModalities: byok.visionModels?.includes(model) ? ['text', 'image'] : ['text'],
         context: { contextWindow: 1_000_000 },
       }
     } else {
@@ -783,7 +782,8 @@ export function listVisionChatModels(
     const cached = cache?.get(formatChatModelKey(provider, model))
     if (cached) return cached.inputModalities?.includes('image') === true
     const catalog = findBuiltInChatModel(provider, model, byokConnections)
-    return catalog?.input.includes('image') === true
+    return catalog?.input.includes('image') ?? byokConnections.some(record =>
+      record.enabled && provider === `hua-${record.id}` && record.visionModels?.includes(model))
   }
 
   const selectedProvider = selected?.provider?.trim() ?? ''

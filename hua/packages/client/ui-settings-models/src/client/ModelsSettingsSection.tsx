@@ -12,7 +12,7 @@ import type { ModelInfo } from '@hua/generation/types'
 import { IconChevronRightOutlineRegular, IconPlusOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { Button } from '@hua/ui-kit/client'
 import { CapabilitySources } from './CapabilitySources.tsx'
-import { ConnectionDialog } from './ConnectionDialog.tsx'
+import { ConnectionDialog, type ConnectionDialogProps } from './ConnectionDialog.tsx'
 import { ConnectionList } from './ConnectionList.tsx'
 import { DeleteConnectionDialog } from './DeleteConnectionDialog.tsx'
 import { ModelCatalogSection } from './ModelCatalogSection.tsx'
@@ -41,6 +41,7 @@ import styles from './settings-models.module.css'
 export interface ModelsSettingsActions extends ModelPriceActions {
   readonly listModels: () => Promise<readonly ModelInfo[]>
   readonly listConnections: () => Promise<readonly ConnectionSettingsView[]>
+  readonly customChatModels: ConnectionDialogProps['customChatModels']
   readonly listVendors: () => Promise<readonly ConnectionVendorView[]>
   readonly upsertConnection: (input: ConnectionUpsertPayload) => Promise<ConnectionSettingsView>
   readonly removeConnection: (id: string) => Promise<void>
@@ -293,6 +294,7 @@ export function ModelsSettingsSection({ actions, priceFocus, tests, t }: ModelsS
 
       {formModal ? (
         <ConnectionDialog
+          customChatModels={actions.customChatModels}
           connection={formModal.connection}
           connections={connections}
           defaultKind="image"

@@ -157,6 +157,8 @@ export interface ConnectionRecord {
   readonly vendor?: string
   /** Models it may serve. Empty means every model of {@link vendor}. */
   readonly models: readonly string[]
+  /** Custom chat models explicitly enabled for image input on this connection. */
+  readonly visionModels?: readonly string[]
   /** The upstream's own names for image and video models, by model key. */
   readonly modelAliases?: Readonly<Record<string, string>>
   readonly weight: number
@@ -174,6 +176,8 @@ const VendorSchema = z.string().trim().min(1).max(100)
 const ModelAliasesSchema = z.record(z.string().trim().min(1).max(200), z.string().trim().regex(/^\S+$/).max(200))
   .refine(value => Object.keys(value).length <= 100, 'A connection can rename at most 100 models')
 
+const ModelIdsSchema = z.array(z.string().trim().min(1).max(200)).max(1_000)
+
 /** Boundary schema for connection records loaded from durable storage. */
 export const ConnectionRecordSchema = z.strictObject({
   id: ConnectionIdSchema,
@@ -184,7 +188,8 @@ export const ConnectionRecordSchema = z.strictObject({
   baseUrl: ConnectionBaseUrlSchema,
   secretRef: z.string().trim().min(1).max(200).optional(),
   vendor: VendorSchema.optional(),
-  models: z.array(z.string().trim().min(1).max(200)).max(1_000),
+  models: ModelIdsSchema,
+  visionModels: ModelIdsSchema.optional(),
   modelAliases: ModelAliasesSchema.optional(),
   weight: z.number().int().positive().max(1_000),
   enabled: z.boolean(),
@@ -244,7 +249,8 @@ export const ConnectionSettingsInputSchema = z.strictObject({
   format: z.string().trim().min(1).max(100),
   baseUrl: ConnectionBaseUrlSchema.optional(),
   vendor: VendorSchema.optional(),
-  models: z.array(z.string().trim().min(1).max(200)).max(1_000),
+  models: ModelIdsSchema,
+  visionModels: ModelIdsSchema.optional(),
   modelAliases: ModelAliasesSchema.optional(),
   weight: z.number().int().positive().max(1_000).default(1),
   enabled: z.boolean().default(true),
@@ -536,6 +542,7 @@ function cloneConnection(connection: ConnectionRecord): ConnectionRecord {
     ...(connection.secretRef === undefined ? {} : { secretRef: connection.secretRef }),
     ...(connection.vendor === undefined ? {} : { vendor: connection.vendor }),
     models: [...connection.models],
+    ...(connection.visionModels && { visionModels: [...connection.visionModels] }),
     ...(connection.modelAliases === undefined ? {} : { modelAliases: { ...connection.modelAliases } }),
     weight: connection.weight,
     enabled: connection.enabled,
@@ -545,11 +552,16 @@ function cloneConnection(connection: ConnectionRecord): ConnectionRecord {
 }
 
 function normalizeConnection(input: z.output<typeof ConnectionRecordSchema>): ConnectionRecord {
-  const { secretRef, vendor, modelAliases, ...base } = input
+  const { secretRef, vendor, modelAliases, visionModels, ...base } = input
+  const route = { ...base, ...(vendor === undefined ? {} : { vendor }) }
+  const selected = new Set(visionModels)
+  const custom = base.kind === 'llm' && base.source === 'byok' && selected.size > 0
+    ? base.models.filter(model => selected.has(model) && !findBuiltInChatModelForConnection(route, model))
+    : []
   return {
-    ...base,
+    ...route,
+    ...(custom.length > 0 && { visionModels: custom }),
     ...(secretRef === undefined ? {} : { secretRef }),
-    ...(vendor === undefined ? {} : { vendor }),
     ...(modelAliases === undefined ? {} : { modelAliases }),
   }
 }
@@ -631,6 +643,20 @@ export class ConnectionsRemoteController extends TypertRemoteService {
     return connectionVendorViews(this.ctx.get('generation')?.listModels() ?? [])
   }
 
+  /** Resolve catalog matches using the saved address when the editor only has its mask. */
+  @Remote('customChatModels')
+  customChatModels(input: {
+    id?: string
+    upstream: string
+    vendor?: string
+    baseUrl?: string
+    models: readonly string[]
+  }): readonly string[] {
+    const baseUrl = input.baseUrl ?? this.ctx.connections.list('llm').find(item => item.id === input.id)?.baseUrl ?? ''
+    const record = { ...input, baseUrl }
+    return ModelIdsSchema.parse(input.models).filter(model => !findBuiltInChatModelForConnection(record, model))
+  }
+
   /** Create or update a connection. Moving a saved BYOK key to another origin requires a new secret. */
   @Remote('upsert')
   async upsert(input: z.input<typeof ConnectionSettingsInputSchema>): Promise<ConnectionSettingsView> {
@@ -666,6 +692,7 @@ export class ConnectionsRemoteController extends TypertRemoteService {
       ...(secretRef === undefined ? {} : { secretRef }),
       ...(parsed.vendor === undefined ? {} : { vendor: parsed.vendor }),
       models: parsed.models,
+      ...(parsed.visionModels && { visionModels: parsed.visionModels }),
       ...(parsed.modelAliases === undefined ? {} : { modelAliases: parsed.modelAliases }),
       weight: parsed.weight,
       enabled: parsed.enabled,

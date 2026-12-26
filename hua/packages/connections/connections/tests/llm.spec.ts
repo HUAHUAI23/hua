@@ -1,3 +1,7 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import LocalAttachmentStore from '@deepseek-ai/dsh-attachment-local'
 import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime, { type StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { CredentialProvider } from '@deepseek-ai/dsh-credentials'
@@ -6,6 +10,20 @@ import { newConnectionId } from '@hua/ids'
 import { openTestDatabase } from '@hua/db'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import * as connections from '../src/index.ts'
+
+function mockChatStream() {
+  const network = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+    const chunk = {
+      id: 'response', object: 'chat.completion.chunk', created: 0, model: 'first',
+      choices: [{ index: 0, delta: { content: 'ok' }, finish_reason: 'stop' }],
+    }
+    return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
+      headers: { 'content-type': 'text/event-stream' },
+    })
+  })
+  onTestFinished(() => { network.mockRestore() })
+  return network
+}
 
 function llm(): connections.ConnectionInput {
   return {
@@ -94,16 +112,7 @@ it('blocks saved BYOK LLM streams while cloud is selected and restores the edite
   const { id } = await remote.upsert({ ...input, secret })
   const provider = `hua-${id}`
   const updatedUrl = new URL('edited/v1', baseUrl).href
-  const network = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
-    const chunk = {
-      id: 'response', object: 'chat.completion.chunk', created: 0, model: 'first',
-      choices: [{ index: 0, delta: { content: 'ok' }, finish_reason: 'stop' }],
-    }
-    return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
-      headers: { 'content-type': 'text/event-stream' },
-    })
-  })
-  onTestFinished(() => { network.mockRestore() })
+  const network = mockChatStream()
 
   async function finishStream(): Promise<StreamChunk | undefined> {
     let last: StreamChunk | undefined
@@ -150,4 +159,51 @@ it('publishes every catalog model of the vendor when the connection lists none',
   await expect.poll(() => ctx.llm.listProviders().map(route => route.id)).toEqual([provider])
   expect((await ctx.llm.listModels(provider)).length).toBeGreaterThan(0)
   expect(() => { selector.register({ ...llm(), vendor: 'compatible', models: [] }) }).toThrow()
+})
+
+it('sends an image through an opted-in custom chat route and restores text input on removal', async () => {
+  const { ctx, plugin } = await host({
+    resolve: async () => ({ source: 'keychain', value: 'test-key' }),
+    async set() {},
+    async describe() { return { configured: true, writable: true } },
+  })
+  const dshHome = await mkdtemp(join(tmpdir(), 'hua-custom-chat-'))
+  onTestFinished(() => rm(dshHome, { recursive: true, force: true }))
+  const attachments = new LocalAttachmentStore(ctx, { dshHome })
+  await ctx.plugin(PiAi, { providers: {} })
+  const remote: unknown = ctx.get('connectionsRemote')
+  if (!(remote instanceof connections.ConnectionsRemoteController)) throw new Error('Missing connections controller')
+  const { kind, source, format } = llm()
+  const input = {
+    kind, source, format, upstream: 'Gateway', baseUrl: 'https://api.deepseek.com/v1',
+    models: ['first', 'second', 'deepseek-v4-pro'],
+  }
+  const { id } = await remote.upsert({ ...input, secret: 'test-key' })
+  const provider = `hua-${id}`
+  const vision = () => connections.listVisionChatModels(ctx)
+  expect(vision()).toEqual([])
+  expect(remote.customChatModels({ id, upstream: input.upstream, models: input.models })).toEqual(['first', 'second'])
+  const saved = await remote.upsert({ ...input, id, visionModels: ['first', 'deepseek-v4-pro', 'removed'] })
+  expect(saved.visionModels).toEqual(['first'])
+  await plugin.dispose()
+  await ctx.plugin(connections)
+  expect(vision()).toEqual([`${provider}/first`])
+  const attachment = await attachments.saveImage({
+    mediaType: 'image/png',
+    data: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'),
+  })
+  const network = mockChatStream()
+  const messages = [{ role: 'user' as const, content: [{ type: 'image' as const, attachment }] }]
+  for await (const chunk of ctx.llm.stream({ provider, model: 'first', messages })) {
+    if (chunk.type === 'finish') expect(chunk.reason).toMatchObject({ kind: 'stop' })
+  }
+  const body = network.mock.calls[0]?.[1]?.body
+  if (typeof body !== 'string') throw new Error('Expected a JSON chat request')
+  expect(body).toContain('"type":"image_url"')
+  expect(body).toMatch(/"url":"data:image\/[^;]+;base64,[A-Za-z0-9+/]+/u)
+  const restored: unknown = ctx.get('connectionsRemote')
+  if (!(restored instanceof connections.ConnectionsRemoteController)) throw new Error('Missing connections controller')
+  await restored.upsert({ ...input, id })
+  expect(vision()).toEqual([])
+  expect((await ctx.llm.listModels(provider)).find(model => model.id === 'first')?.inputModalities).toEqual(['text'])
 })

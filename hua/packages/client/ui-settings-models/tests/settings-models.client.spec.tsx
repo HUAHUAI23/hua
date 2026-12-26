@@ -136,6 +136,7 @@ function createActions(overrides: Partial<ModelsSettingsActions> = {}): ModelsSe
   return {
     listModels: vi.fn(async () => sampleModels),
     listConnections: vi.fn(async () => sampleConnections),
+    customChatModels: vi.fn<ModelsSettingsActions['customChatModels']>(async input => input.models),
     listVendors: vi.fn(async () => vendors),
     upsertConnection: vi.fn<ModelsSettingsActions['upsertConnection']>(async input => ({
       id: input.id ?? '018f2f4e-7a50-7cc0-8a12-0d8d4ef00099',
@@ -401,9 +402,12 @@ describe('ModelsSettingsSection', () => {
     fireEvent.click(dialog.getByRole('button', { name: new RegExp(`^${en.fieldModels}`, 'u') }))
     type(screen.getByRole('searchbox', { name: en.modelsSearchOrType }), 'qwen3:8b')
     fireEvent.click(screen.getByRole('menuitem', { name: 'Add “qwen3:8b”' }))
+    fireEvent.click(dialog.getByRole('button', { name: en.kitAdvanced }))
+    const vision = await dialog.findByRole('checkbox', { name: 'qwen3:8b' })
+    fireEvent.click(vision)
     fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
     await dialog.findByTestId('connection-test-result')
-    expect(actions.upsertConnection).toHaveBeenCalledWith(expect.objectContaining({ vendor: 'compatible', models: ['qwen3:8b'] }))
+    expect(actions.upsertConnection).toHaveBeenCalledWith(expect.objectContaining({ vendor: 'compatible', models: ['qwen3:8b'], visionModels: ['qwen3:8b'] }))
   })
 
   it('goes back through the steps and asks before discarding a typed key', async () => {
@@ -537,6 +541,25 @@ describe('ModelsSettingsSection', () => {
     const dialog = within(screen.getByRole('dialog'))
     expect(dialog.getByText(en.deleteDialogLastInUse)).toBeTruthy()
     expect(dialog.getByRole('button', { name: en.deleteDialogConfirm }).hasAttribute('disabled')).toBe(true)
+  })
+
+  it('only offers image input for custom chat models and clears the last mark on save', async () => {
+    const saved = { ...sampleConnections[0]!, vendor: 'openai', models: ['gpt-4o', 'local-vl'], visionModels: ['local-vl'] }
+    const actions = createActions({
+      listConnections: async () => [saved],
+      customChatModels: async () => ['local-vl'],
+    })
+    renderSection(actions)
+    fireEvent.click(within(await row(saved.upstream)).getByRole('button', { name: en.actionManage }))
+    const dialog = within(screen.getByRole('dialog'))
+    fireEvent.click(dialog.getByRole('button', { name: new RegExp(en.kitAdvanced, 'u') }))
+    const group = within(await dialog.findByRole('group', { name: en.fieldVision }))
+    expect(group.queryByRole('checkbox', { name: 'gpt-4o' })).toBeNull()
+    fireEvent.click(group.getByRole('checkbox', { name: 'local-vl', checked: true }))
+    fireEvent.click(dialog.getByRole('button', { name: en.dialogSave }))
+    await dialog.findByTestId('connection-test-result')
+    expect(actions.upsertConnection).toHaveBeenCalledOnce()
+    expect(actions.upsertConnection).not.toHaveBeenCalledWith(expect.objectContaining({ visionModels: ['local-vl'] }))
   })
 
   it('opens a saved connection at its details, renames it without the key, and needs the key for a new address', async () => {

@@ -4002,6 +4002,9 @@ importers:
         specifier: 4.6.6
         version: 4.6.6
     devDependencies:
+      '@deepseek-ai/dsh-attachment-local':
+        specifier: workspace:*
+        version: link:../../../../packages/attachment/attachment-local
       '@deepseek-ai/dsh-llm-pi-ai':
         specifier: workspace:~
         version: link:../../../../packages/llm/llm-pi-ai
