@@ -1,6 +1,6 @@
 /** 写作前显示当前步骤的材料与目标，链订阅只读，不派发生成。 */
 import { useEffect, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ChainSnapshot } from '@hua/chains/types'
@@ -27,6 +27,10 @@ function cost(value: Quote['ceiling']) {
   return `${value.amount} ${value.currency}`
 }
 
+function writingScope({ materials, target }: Quote) {
+  return { materials, target }
+}
+
 /**
  * @param props - 当前步骤及画布主会话。
  * @returns 输入范围、运行进度、候选审阅和版本交接操作。
@@ -37,6 +41,7 @@ export function WritingReview({ actions, sessionId, view, disabled, navigate, re
   const [receipt, setReceipt] = useState<BasisRef>()
   const [result, setResult] = useState<RunView>()
   const [busy, setBusy] = useState(false)
+  const [scopeChanged, setScopeChanged] = useState(false)
   const [error, setError] = useState<string>()
   const [unpriced, setUnpriced] = useState<string>()
   const [snapshot, setSnapshot] = useState<ChainSnapshot>()
@@ -58,16 +63,19 @@ export function WritingReview({ actions, sessionId, view, disabled, navigate, re
   })
   const allowed = (action: ScriptView['actions'][number]) => view.actions.includes(action)
   const writable = !run && allowed('estimate')
+  const queryClient = useQueryClient()
+  const queryKey = ['hua', 'playbooks', 'writing', id, revision, focus]
+  const step = { scriptId: id, expectedRevision: revision, ...focus }
   const preview = useQuery({
-    queryKey: ['hua', 'playbooks', 'writing', id, revision, focus],
+    queryKey,
     enabled: writable,
-    queryFn: () => actions.estimate({ scriptId: id, expectedRevision: revision, ...focus }),
+    queryFn: async () => writingScope(await actions.estimate(step)),
   })
   const { refetch } = preview
   useEffect(() => {
     if (writable) return actions.onDocumentUpdate?.(() => { void refetch() })
   }, [actions, writable, refetch])
-  const quote = writable && !preview.isFetching && !preview.isError ? preview.data : undefined
+  const scope = writable && !preview.isFetching && !preview.isError ? preview.data : undefined
   const locked = disabled || busy || Boolean(error)
   const batch = view.stages.find(stage => stage.stageId === focus.stageId)?.batch
 
@@ -123,6 +131,21 @@ export function WritingReview({ actions, sessionId, view, disabled, navigate, re
       reload()
     })
   }
+  function startWriting() {
+    if (!scope) return
+    void submit(async () => {
+      setScopeChanged(false)
+      const latest = await actions.estimate(step)
+      const current = writingScope(latest)
+      if (JSON.stringify(current) !== JSON.stringify(scope)) {
+        queryClient.setQueryData(queryKey, current)
+        setScopeChanged(true)
+        return
+      }
+      setResult(await actions.run(latest.step, latest.id, brandString<RequestId>(uuidv7())))
+      reload()
+    })
+  }
   function decide(choice: 'adopt' | 'reject') {
     if (!run) return
     void submit(async () => {
@@ -166,16 +189,17 @@ export function WritingReview({ actions, sessionId, view, disabled, navigate, re
         {writable && preview.isError && <div role="alert">{t(mapPlaybookErrorKey(preview.error))}
           <button type="button" className={styles.secondaryButton} onClick={() => { void refetch() }}>{t('detailReload')}</button>
         </div>}
-        {quote && <div className={styles.writingOffer}>
+        {scope && <div className={styles.writingOffer}>
+          {scopeChanged && <span role="status">{t('writingScopeChanged')}</span>}
           <strong>{t('writingInputs')} · {view.method.language}</strong>
-          {quote.materials.map(material => <button type="button" key={material.documentId} className={styles.detailStepButton}
+          {scope.materials.map(material => <button type="button" key={material.documentId} className={styles.detailStepButton}
             onClick={() => { navigate(material.position) }}>{locationLabel(view, material.position, t)} · v{material.version}</button>)}
-          <span>{t('writingTarget')} · {quote.target.kind === 'create' ? quote.target.title
-            : `${quote.target.documentId} · v${quote.target.expectedVersion}`}</span>
+          <span>{t('writingTarget')} · {scope.target.kind === 'create' ? scope.target.title
+            : `${scope.target.documentId} · v${scope.target.expectedVersion}`}</span>
         </div>}
         <div className={styles.detailHeaderControls} aria-busy={busy}>
-          {quote && <button type="button" className={styles.primaryButton} disabled={locked}
-            onClick={() => { update(() => actions.run(quote.step, quote.id, brandString<RequestId>(uuidv7()))) }}>{t('writingStart')}</button>}
+          {scope && <button type="button" className={styles.primaryButton} disabled={locked}
+            onClick={startWriting}>{t('writingStart')}</button>}
           {run && allowed('cancel') && <button type="button" className={styles.secondaryButton} disabled={locked}
             onClick={() => { update(() => actions.cancel(run.id)) }}>{t('writingCancel')}</button>}
           {run && allowed('reconcile') && <button type="button" className={styles.secondaryButton} disabled={locked}
