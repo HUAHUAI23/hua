@@ -1,6 +1,6 @@
 /** Single-image generation parameters shared by validation, pricing and submission. */
 
-import { ModelKeySchema } from '@hua/contracts'
+import { MediaObjectIdSchema, ModelKeySchema } from '@hua/contracts'
 import type { ModelSpec } from '@hua/generation'
 import { z } from 'zod'
 
@@ -13,7 +13,9 @@ const dimensions = {
 }
 const pricing = z.strictObject(dimensions)
 const prompt = z.string().trim().min(1).max(32_000)
-export const imageConfig = z.strictObject({ prompt, ...dimensions })
+const maxImages = 16
+const inputIds = z.array(MediaObjectIdSchema).min(1).max(maxImages)
+export const imageConfig = z.strictObject({ prompt, ...dimensions, inputIds: inputIds.optional() })
 
 // USD per output image, excluding prompt tokens. https://developers.openai.com/api/docs/models/gpt-image-1
 const prices = {
@@ -22,22 +24,23 @@ const prices = {
   high: { square: 0.167, rectangle: 0.25 },
 }
 
-/** M1 text-only subset of the built-in GPT Image 1 catalog entry. */
+/** GPT Image 1 generates one output from a prompt and optional ordered images. */
 export const openAIImageSpec: ModelSpec = {
   key: ModelKeySchema.parse(`image/openai/${model}`),
   kind: 'image',
   displayName: 'GPT image 1',
   apiFormats: [format],
-  capabilities: { outputKind: 'image', maxOutputs: 1 },
+  capabilities: { outputKind: 'image', maxOutputs: 1, maxInputImages: maxImages, supportsReferenceImages: true },
   paramsSchema: z.strictObject({
     prompt,
     size: dimensions.size.default('1024x1024'),
     quality: dimensions.quality.default('medium'),
   }),
-  prepareConfig: ({ params }) => params,
+  prepareConfig: ({ params, media }) => media.length ? { ...params, inputIds: media.map(item => item.mediaObjectId) } : params,
   parseConfig: config => imageConfig.parse(config),
   getTaskMode: () => 'sync',
-  collectInputResources: () => [],
+  collectInputResources: config => config.inputIds === undefined ? [] : inputIds.parse(config.inputIds)
+    .map(mediaObjectId => ({ mediaObjectId, kind: 'image', role: 'reference' })),
   getPricingInput: ({ size, quality }) => pricing.parse({ size, quality }),
   priceParams: ['size', 'quality'],
   pricingProfile: {

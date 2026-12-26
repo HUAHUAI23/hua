@@ -233,7 +233,7 @@ export const BUILT_IN_CATALOG: readonly CatalogInput[] = [
     apiFormats: ['openai-images'],
     capabilities: {
       outputKind: 'image',
-      maxInputImages: 1,
+      maxInputImages: 16,
       supportsReferenceImages: true,
       maxOutputs: 1,
     },

@@ -24,9 +24,12 @@ describe('GPT Image 1 text-to-image', () => {
     },
   )
 
-  it('rejects image input before submission', () => {
+  it('preserves ordered references and rejects more than sixteen images', () => {
     const mediaObjectId = MediaObjectIdSchema.parse('018f2f4e-7a50-7cc0-8a12-0d8d4ef0b001')
-    expect(() => service.validate({ model, params: { prompt: '猫' }, media: [{ mediaObjectId, kind: 'image' }] }))
+    const media = Array.from({ length: 16 }, () => ({ mediaObjectId, kind: 'image', role: 'reference' } as const))
+    const draft = { model, params: { prompt: '猫' }, media }
+    expect(service.validate(draft).media).toEqual(media)
+    expect(() => service.validate({ ...draft, media: [...media, media[0]] }))
       .toThrow(expect.objectContaining({ code: 'HUA_GEN_UNSUPPORTED' }))
   })
 })
