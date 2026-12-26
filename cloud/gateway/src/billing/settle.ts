@@ -1,10 +1,12 @@
 import { isDeepStrictEqual } from 'node:util'
+import { uuidv7 } from '@hua/ids'
 import { sql } from 'drizzle-orm'
 import { BillingError } from '../../../api/src/billing/reserve.ts'
 import type { CloudDatabase } from '../../../api/src/db/client.ts'
 import type { CallRef, GatewayCloudApi, Hold, Release, ReleaseReason, Settlement, Usage } from '../contracts/cloud-api.ts'
 import type { ErrorCode } from '../contracts/http.ts'
 import { beginReconciliation, finishUnsent, finishWork, table, terminal, type Completion, type WorkLease } from '../db/leases.ts'
+import type { ChatUsage } from '../llm/usage.ts'
 import type { GatewayTransaction, RecordStatus } from './reserve.ts'
 
 /** Bound inputs stay readable this long after their task ends (CLD-GW §4). */
@@ -42,6 +44,11 @@ export type Closing =
   | { readonly outcome: 'reconciling' }
   /** Another writer owns the record, or already ended it differently. The caller must stop writing. */
   | { readonly outcome: 'lost'; readonly status: RecordStatus }
+
+export type ReviewDecision =
+  | { action: 'expire'; accountId: string }
+  | { action: 'release'; actorId: string; holdId: string }
+  | { action: 'settle'; actorId: string; holdId: string; usage: ChatUsage }
 
 type End = { readonly to: Completion['to']; readonly errorCode?: ErrorCode }
 /** Quantities to charge, or the reason nothing is charged. */
@@ -111,29 +118,43 @@ export class GatewaySettlements {
   }
 
   /**
-   * Close an abandoned submission or an unresolved receipt only after the ledger deadline.
-   * The conditional update competes with pollers and the ledger rechecks expiry under lock.
-   * @param accountId - Account whose hold the patrol is checking.
-   * @param ref - Gateway record of that hold.
-   * @returns Whether the patrol closed the call.
+   * Resolve an idle unknown outcome. A manual decision is bound to the original hold and
+   * audited in the closing transaction. Only media delivery can charge for verified outputs.
+   * @param ref - Gateway record of the hold.
+   * @param decision - Expiry, confirmed non-billing, or verified final chat quantities.
+   * @returns True only for the transaction that won the conditional terminal update.
    */
-  async expireUnverified(accountId: string, ref: CallRef): Promise<boolean> {
-    const end = { to: 'failed', errorCode: 'HUA_GW_OUTCOME_UNKNOWN' } as const
-    const closed = await this.close(ref, end, { reason: 'expired_unverified' }, async tx => {
+  async resolveUnverified(ref: CallRef, decision: ReviewDecision): Promise<boolean> {
+    if (decision.action === 'settle' && ref.kind !== 'llm') throw new TypeError('Media requires verified delivery')
+    const end: End = decision.action === 'settle' ? { to: 'interrupted' }
+      : { to: 'failed', errorCode: decision.action === 'expire' ? 'HUA_GW_OUTCOME_UNKNOWN' : 'HUA_GW_UPSTREAM_REJECTED' }
+    const bill: Bill = decision.action === 'settle' ? { usage: decision.usage }
+      : { reason: decision.action === 'expire' ? 'expired_unverified' : 'failed_unbilled' }
+    const closed = await this.close(ref, end, bill, async tx => {
+      const eligible = decision.action === 'expire'
+        ? sql`c.account_id = ${decision.accountId} AND h.expires_at <= clock_timestamp()`
+        : sql`h.id = ${decision.holdId} AND h.expires_at > clock_timestamp()`
       const unknown = ref.kind === 'llm'
         ? sql`c.status IN ('submitting', 'streaming', 'reconciling')`
         : sql`(c.status = 'reconciling' OR (c.status = 'submitting' AND c.provider_task_id IS NULL))`
       const rows = await tx.execute(sql`
         UPDATE ${table(ref.kind)} c SET ${terminal(end.to)}, updated_at = clock_timestamp()
         FROM billing.billing_holds h
-        WHERE c.id = ${ref.id} AND c.account_id = ${accountId} AND ${unknown}
+        WHERE c.id = ${ref.id} AND ${eligible} AND ${unknown}
           AND (c.lease_until IS NULL OR c.lease_until <= clock_timestamp())
           AND h.id = c.hold_id AND h.account_id = c.account_id AND h.call_kind = ${ref.kind} AND h.call_id = c.id
-          AND h.status = 'held' AND h.expires_at <= clock_timestamp()
+          AND h.status = 'held'
           AND NOT EXISTS (SELECT FROM billing.billing_transactions t WHERE t.account_id = c.account_id
             AND t.type = 'settle' AND t.ref_kind = h.call_kind AND t.ref_id = c.id)
         RETURNING c.id`)
-      return rows.length === 1
+      if (!rows.length) return false
+      if (decision.action !== 'expire') {
+        await tx.execute(sql`
+          INSERT INTO ops.admin_audit_events (id, actor_id, operation, target, status, fields)
+          VALUES (${uuidv7()}, ${decision.actorId}, ${'gateway.' + decision.action}, ${ref.kind + '/' + ref.id}, 200,
+            ${JSON.stringify({ hold_id: decision.holdId, ...('usage' in bill && { usage: serialize(bill.usage) }) })}::jsonb)`)
+      }
+      return true
     })
     return closed !== null
   }

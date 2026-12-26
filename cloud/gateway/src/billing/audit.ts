@@ -34,7 +34,7 @@ export async function auditGateway(tx: Pick<CloudDatabase, 'execute'>, at: Date)
     ), paired AS (
       SELECT coalesce(c.kind, h.call_kind) AS call_kind, coalesce(c.id, h.call_id) AS call_id,
         coalesce(c.account_id, h.account_id) AS account_id, coalesce(c.hold_id, h.id) AS hold_id,
-        c.channel_id, c.receipt, c.status, c.usage, h.status AS billing, h.outcome, h.created_at, h.expires_at,
+        c.channel_id, c.receipt, c.status, c.usage, h.status AS billing, h.outcome, h.created_at, h.expires_at, h.review_reason,
         CASE WHEN c.status = 'succeeded' OR (c.status = 'interrupted' AND c.usage IS NOT NULL) THEN 'settled'
           WHEN c.status IN ('failed', 'cancelled', 'interrupted') THEN 'released'
           ELSE 'held' END AS expected
@@ -59,7 +59,7 @@ export async function auditGateway(tx: Pick<CloudDatabase, 'execute'>, at: Date)
             OR usage IS DISTINCT FROM outcome->'usage' OR receipt IS DISTINCT FROM outcome->>'provider_ref'))
           THEN 'gateway_outcome_mismatch'
         WHEN billing = 'held' AND expires_at <= ${now} THEN 'gateway_overdue'
-        WHEN status = 'reconciling' THEN 'gateway_unverified'
+        WHEN status = 'reconciling' OR (billing = 'held' AND review_reason IS NOT NULL) THEN 'gateway_unverified'
         WHEN billing = 'held' AND created_at <= ${now}::timestamptz - interval '24 hours' THEN 'gateway_long_hold'
       END AS code FROM entries
     )

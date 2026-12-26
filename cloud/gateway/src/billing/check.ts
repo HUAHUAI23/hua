@@ -15,7 +15,7 @@ type Row = { status: RecordStatus; unsent: boolean; active: boolean; cancelled: 
  * @param settlements - Supply the terminal writer only for checks after expiry.
  * @returns The check to call once a hold's deadline has passed.
  */
-export function createCallCheck(db: CloudDatabase, settlements?: Pick<GatewaySettlements, 'releaseUnsent' | 'expireUnverified'>): CallCheck {
+export function createCallCheck(db: CloudDatabase, settlements?: Pick<GatewaySettlements, 'releaseUnsent' | 'resolveUnverified'>): CallCheck {
   const read = async (accountId: string, ref: CallRef) => {
     const cancelled = ref.kind === 'media' ? sql`cancel_requested_at IS NOT NULL` : sql`false`
     const [row] = await db.execute<Row>(sql`
@@ -35,7 +35,7 @@ export function createCallCheck(db: CloudDatabase, settlements?: Pick<GatewaySet
     }
     if (!row || row.unsent) return 'unverified'
     if (settlements && (row.status === 'reconciling' || row.status === 'submitting' || row.status === 'streaming')
-      && await settlements.expireUnverified(accountId, ref)) return 'closed'
+      && await settlements.resolveUnverified(ref, { action: 'expire', accountId })) return 'closed'
     switch (row.status) {
       case 'succeeded':
       case 'interrupted':

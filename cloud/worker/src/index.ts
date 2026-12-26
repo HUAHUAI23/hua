@@ -12,6 +12,7 @@ import { PaymentChecks } from '../../api/src/payments/checks.ts'
 import { loadListen, serve } from '../../api/src/serve.ts'
 import { auditGateway } from '../../gateway/src/billing/audit.ts'
 import { createCallCheck } from '../../gateway/src/billing/check.ts'
+import { runReview } from '../../gateway/src/billing/review.ts'
 import { GatewaySettlements } from '../../gateway/src/billing/settle.ts'
 import { GatewayCleanup } from '../../gateway/src/cleanup.ts'
 import { loadTemporaryBucket, S3TemporaryStorage } from '../../gateway/src/media/storage.ts'
@@ -29,6 +30,36 @@ const STALLED_MS = 10 * 60_000
 /** The grace covers a write that started just before an object expired. */
 const CLEANUP = {
   intervalMs: 60_000, retryMs: 5 * 60_000, graceMs: 5 * 60_000, alertAfterMs: 60 * 60_000, batchSize: 50,
+}
+
+// The worker image contains this entry point only. Maintenance commands never start the server.
+if (Bun.argv[2] === 'review') {
+  if (!Bun.argv[3] || Bun.argv[3] === '--help') {
+    console.info(`review list
+review release <llm|media> <call_id> <hold_id> <operator_uuid>
+review settle llm <call_id> <hold_id> <operator_uuid> <input_tokens> <cached_tokens> <output_tokens>
+
+Use release only after confirming no charge. Use final provider counts, including cache hits in input_tokens.
+Media settlement requires verified delivery through the original polling channel.
+Only idle unknown calls with an open, unexpired hold accept a decision. List again after a conflict.`)
+    process.exit(Bun.argv[3] ? 0 : 1)
+  }
+  const url = process.env.HUA_CLOUD_DATABASE_URL
+  if (!url) throw new Error('HUA_CLOUD_DATABASE_URL is required')
+  const store = createDatabase(url)
+  try {
+    const api = new BillingSettlements({ db: store.db, enqueueEvent, maxHoldMs: MAX_HOLD_MS })
+    const result = await runReview(store.db, new GatewaySettlements({ db: store.db, api }), Bun.argv.slice(3))
+    console.info(JSON.stringify(result))
+    if ('changed' in result && !result.changed) process.exitCode = 1
+  } catch {
+    // Database and parser errors may include credentials or command arguments.
+    console.error('Gateway review failed. Check the arguments and list current findings before retrying.')
+    process.exitCode = 1
+  } finally {
+    await store.close()
+  }
+  process.exit(process.exitCode ?? 0)
 }
 
 const config = loadWorkerConfig()

@@ -7,6 +7,7 @@ import type { CloudDatabase } from '../../api/src/db/client.ts'
 import { enqueueEvent } from '../../api/src/ops/events.ts'
 import { hasPostgres } from '../../api/test/postgres.ts'
 import { createCallCheck } from '../src/billing/check.ts'
+import { runReview } from '../src/billing/review.ts'
 import { GatewaySettlements } from '../src/billing/settle.ts'
 import type { CallRef } from '../src/contracts/cloud-api.ts'
 import { beginReconciliation, beginSubmission, reschedule, table } from '../src/db/leases.ts'
@@ -134,7 +135,7 @@ postgres('follows a sender that claims the call during the check', () => withCal
   const owner = await account('100')
   const call = await accept(chat(owner, uuidv7()))
   const check = createCallCheck(db, {
-    expireUnverified: async () => false,
+    resolveUnverified: async () => false,
     async releaseUnsent(ref) {
       await send(ref, 'submitting')
       return { outcome: 'lost', status: 'submitting' }
@@ -192,4 +193,45 @@ postgres('renews before expiry, alerts once for unknown usage and defers release
     expect(await hold(live)).toMatchObject({ status: 'held', renewed: true })
     expect(await hold(unknown)).toMatchObject({ status: 'held', review_reason: 'unverified' })
     expect(await row(unknown)).toMatchObject({ status: 'reconciling' })
+  }))
+
+postgres('operator decisions close and audit once, even on retries, and refused usage rolls back the audit', () =>
+  withCalls(async ({ db, account, accept, send, abandon, settlements, hold, row }) => {
+    const owner = await account('500')
+    const actor = uuidv7()
+    const call = await accept(chat(owner, uuidv7()))
+    const task = await accept(images(owner, uuidv7(), 2))
+    const review = (...args: string[]) => runReview(db, settlements, args)
+    await send(call, 'reconciling')
+    await send(task, 'reconciling')
+    const chatHold = String((await row(call)).hold_id)
+    const mediaHold = String((await row(task)).hold_id)
+    expect(await review('list')).toMatchObject([
+      { call_id: call.id, hold_id: chatHold }, { call_id: task.id, hold_id: mediaHold },
+    ])
+    const settle = ['settle', 'llm', call.id, chatHold, actor]
+    const release = ['release', 'media', task.id, mediaHold, actor]
+    expect(await review(...release)).toEqual({ changed: false })
+    await abandon(call)
+    await abandon(task)
+    expect(await review('release', 'media', task.id, chatHold, actor)).toEqual({ changed: false })
+    await expect(review(...settle, '3', '4', '1')).rejects.toThrow()
+    await expect(review(...settle, '3', '1', '999')).rejects.toThrow()
+    expect(await db.execute(sql`SELECT id FROM ops.admin_audit_events`)).toHaveLength(0)
+    expect(await hold(call)).toMatchObject({ status: 'held' })
+    const charge = () => review(...settle, '3', '1', '2')
+    expect(await Promise.all([charge(), charge()])).toEqual(expect.arrayContaining([{ changed: true }, { changed: false }]))
+    expect(await review(...release)).toEqual({ changed: true })
+    expect(await review(...release)).toEqual({ changed: false })
+    expect(await review('list')).toEqual([])
+    expect(await hold(call)).toMatchObject({ status: 'settled' })
+    expect(await hold(task)).toMatchObject({ status: 'released', outcome: { reason: 'failed_unbilled' } })
+    expect(await db.execute(sql`SELECT ref_id FROM billing.billing_transactions WHERE type = 'settle'`))
+      .toMatchObject([{ ref_id: call.id }])
+    expect(await db.execute(sql`SELECT actor_id, operation, target, fields FROM ops.admin_audit_events ORDER BY operation`))
+      .toMatchObject([
+        { actor_id: actor, operation: 'gateway.release', target: 'media/' + task.id, fields: { hold_id: mediaHold } },
+        { actor_id: actor, operation: 'gateway.settle', target: 'llm/' + call.id,
+          fields: { hold_id: chatHold, usage: { input_tokens: '3', cached_tokens: '1', output_tokens: '2' } } },
+      ])
   }))
