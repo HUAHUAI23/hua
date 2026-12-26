@@ -237,7 +237,7 @@ describe('DocumentsWorkspace list, editing, and conflict flows', () => {
     const editor = await screen.findByDisplayValue('@旧港口')
     fireEvent.change(editor, { target: { value: '抵达@旧港口' } })
     fireEvent.click(screen.getByRole('button', { name: en.saveButton }))
-    await waitFor(() => expect(saveDocument).toHaveBeenCalledWith(expect.anything(), '抵达@scene_1', expect.anything()))
+    await waitFor(() => { expect(saveDocument).toHaveBeenCalledWith(expect.anything(), '抵达@scene_1', expect.anything()) })
   })
 
   it('lists script, storyboard, and text documents, filters by kind, creates, edits, and saves with expectedVersion', async () => {
@@ -423,7 +423,7 @@ describe('@hua/ui-documents Cordis plugin registration', () => {
     const canvasId = newCanvasId()
     const scope: DocumentScope = { kind: 'canvas', id: canvasId }
     const store = createFakeDocuments()
-    const doc = store.create(scope, { kind: 'script', title: 'Plugin Script', content: 'Hello Plate', author: 'person' })
+    const doc = store.create(scope, { kind: 'storyboard', title: 'Plugin Board', content: '@scene_1', author: 'person' })
 
     let selectedPanel: MainPanelId | null = null
     const playbooks = 'hua-playbooks' as MainPanelId
@@ -446,6 +446,7 @@ describe('@hua/ui-documents Cordis plugin registration', () => {
 
     const mountRemote = vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
     runtime.remote.provideNamespaces({
+      storyAssets: { list: async () => ({ ok: true, value: [{ name: '旧港口', refKey: 'scene_1', type: 'scene' }] }) },
       documents: {
         list: vi.fn(async (s: DocumentScope, filter?: { readonly kind?: DocumentKind }) =>
           ({ ok: true as const, value: store.list(s, filter) })),
@@ -497,15 +498,15 @@ describe('@hua/ui-documents Cordis plugin registration', () => {
     const view = runtime.renderRoot()
     fireEvent.click(view.getByText('Edit in Documents'))
     expect(selectedPanel).toBe(DOCUMENTS_PANEL_ID)
-    fireEvent.change(await view.findByDisplayValue('Hello Plate'), { target: { value: 'Keep this' } })
+    fireEvent.change(await view.findByDisplayValue('@旧港口'), { target: { value: 'Keep this @旧港口' } })
     act(() => { ctx.layout.selectPanel(playbooks) })
     fireEvent.click(view.getByText(en.cancel))
-    expect(view.getByDisplayValue('Keep this')).toBeTruthy()
+    expect(view.getByDisplayValue('Keep this @旧港口')).toBeTruthy()
     act(() => { ctx.layout.selectPanel(playbooks) })
     fireEvent.click(view.getByText(en.saveLeave))
     fireEvent.click(await view.findByText('Edit in Documents'))
-    expect(store.read(doc.id).content).toBe('Keep this')
-    fireEvent.change(await view.findByDisplayValue('Keep this'), { target: { value: 'Discard this' } })
+    expect(store.read(doc.id).content).toBe('Keep this @scene_1')
+    fireEvent.change(await view.findByDisplayValue('Keep this @旧港口'), { target: { value: 'Discard this' } })
     act(() => { ctx.layout.selectPanel(playbooks) })
     fireEvent.click(view.getByText(en.discardLeave))
     expect(view.getByText('Edit in Documents')).toBeTruthy()

@@ -4,7 +4,7 @@ import { assetNames, type AssetScope, type AssetView } from '@hua/story-assets/t
 
 /** Optional live lookup for cards with a resolved scope. */
 export interface NameActions {
-  listAssets?(scope: AssetScope): Promise<readonly AssetView[]>
+  listAssets?(this: void, scope: AssetScope): Promise<readonly AssetView[]>
   onAssetsChanged?(refresh: () => void): () => void
 }
 

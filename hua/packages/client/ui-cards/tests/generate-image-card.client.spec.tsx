@@ -515,6 +515,7 @@ describe('GenerateImageCard', () => {
     ctx.provide('remote', { $mount: async () => async () => {}, cardTasks })
     ctx.provide('remote.cardTasks', cardTasks)
     ctx.provide('remote.chains', {})
+    ctx.provide('remote.storyAssets', {})
     ctx.provide('remote.canvas', {
       canUndoAgentCall: vi.fn(),
       undoAgentCall: vi.fn(),
@@ -628,6 +629,7 @@ describe('GenerateImageCard', () => {
     ctx.provide('remote', { $mount: async () => async () => {}, cardTasks })
     ctx.provide('remote.cardTasks', cardTasks)
     ctx.provide('remote.chains', {})
+    ctx.provide('remote.storyAssets', {})
     ctx.provide('remote.canvas', {
       canUndoAgentCall: vi.fn(),
       undoAgentCall: vi.fn(),
@@ -792,6 +794,7 @@ describe('GenerateImageCard', () => {
 
     vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
     runtime.remote.provideNamespaces({
+      storyAssets: {},
       chains: {},
       cardTasks: { get, retry: vi.fn(), watch },
       canvas: {

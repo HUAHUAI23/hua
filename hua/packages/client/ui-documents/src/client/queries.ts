@@ -53,7 +53,7 @@ export interface DocumentClientUpdatePayload {
 
 /** Remote document and canvas-scope operations consumed by the Documents workspace. */
 export interface DocumentsActions {
-  listPromptAssets?(scope: DocumentScope): Promise<readonly Pick<AssetView, 'name' | 'refKey' | 'type'>[]>
+  listPromptAssets?(this: void, scope: DocumentScope): Promise<readonly Pick<AssetView, 'name' | 'refKey' | 'type'>[]>
   deferLeave?(prompt: (resume: () => void) => void): () => void
   listCanvases(): Promise<readonly DocumentCanvasSummary[]>
   listDocuments(scope: DocumentScope, filter?: { readonly kind?: DocumentKind }): Promise<readonly DocumentView[]>

@@ -32,8 +32,10 @@ export function assetNames(assets: readonly NamedAsset[]) {
     .sort((a, b) => b.length - a.length)
 
   function display(text: string) {
-    return text.replace(/(?<!@)@((?:char|scene|prop)_[\w-]+)/g, (token, key: string) =>
-      labels.has(key) ? '@' + labels.get(key) : token)
+    return text.replace(/(?<!@)@((?:char|scene|prop)_[\w-]+)/g, (token, key: string) => {
+      const label = labels.get(key)
+      return label ? '@' + label : token
+    })
   }
 
   function encode(text: string) {

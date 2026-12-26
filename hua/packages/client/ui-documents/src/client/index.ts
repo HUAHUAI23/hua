@@ -221,7 +221,7 @@ function unwrap<T>(result: RemoteResult<T>): T {
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const disposeDocuments = await ctx.remote.$mount(documentsRemote)
   try {
-    ctx.inject(['remote.documents'], registerDocuments)
+    ctx.inject(['remote.documents', 'remote.storyAssets'], registerDocuments)
     return disposeDocuments
   } catch (error) {
     await disposeDocuments()

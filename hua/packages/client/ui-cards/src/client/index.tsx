@@ -533,6 +533,6 @@ function registerCards(ctx: Context): void {
  */
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const dispose = await ctx.remote.$mount(cardTasksRemote)
-  ctx.inject(['remote.cardTasks', 'remote.chains'], registerCards)
+  ctx.inject(['remote.cardTasks', 'remote.chains', 'remote.storyAssets'], registerCards)
   return dispose
 }

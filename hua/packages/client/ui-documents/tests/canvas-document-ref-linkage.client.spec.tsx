@@ -186,6 +186,7 @@ describe('Canvas document_ref <-> @hua/ui-documents linkage', () => {
       }),
     }
     runtime.remote.provideNamespaces({
+      storyAssets: { list: async () => ({ ok: true, value: [] }) },
       documents: remoteDocuments,
       canvas: {
         list: vi.fn(async () => ({
@@ -335,6 +336,7 @@ describe('Canvas document_ref <-> @hua/ui-documents linkage', () => {
 
     vi.spyOn(runtime.remote, '$mount').mockResolvedValue(async () => {})
     runtime.remote.provideNamespaces({
+      storyAssets: { list: async () => ({ ok: true, value: [] }) },
       documents: {
         list: vi.fn(async (s: DocumentScope, filter?: { readonly kind?: DocumentKind }) => ({
           ok: true as const,
