@@ -9,11 +9,20 @@ import accountRemote from '@hua/account/remote'
 import { emptyEntitlements, type EntitlementView } from '@hua/entitlement/types'
 import entitlementRemote from '@hua/entitlement/remote'
 import { AccountSection, type AccountSectionInjected } from './section.tsx'
+import { cloudStatus, type CloudStatusStore } from './cloud-status.ts'
 import { OrderDesk } from './orders.ts'
 import { en, zh, type AccountLocaleKey } from './locales.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { 'settings.account': AccountLocaleKey }
+}
+
+export type { CloudStatus, CloudStatusStore } from './cloud-status.ts'
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    huaCloudStatus: CloudStatusStore
+  }
 }
 
 const NS = 'settings.account'
@@ -81,6 +90,14 @@ function register(ctx: Context): void {
   }
   const t = ctx.locale.bind(NS) as AccountSectionInjected['t']
   const locale = (): string => ctx.locale.getLocale().active
+  let revision = 0
+  const readStatus = () => cloudStatus(account.get(), entitlements.get(), revision, locale(), t)
+  const status = store(readStatus())
+  const update = () => { status.publish(readStatus()) }
+  ctx.provide('huaCloudStatus', { get: status.get, subscribe: status.subscribe })
+  ctx.effect(() => account.subscribe(() => { revision++; update() }), 'hua-ui-account: cloud identity')
+  ctx.effect(() => entitlements.subscribe(update), 'hua-ui-account: cloud balance')
+  ctx.on('locale/change', update)
   const actions: AccountSectionInjected['actions'] = {
     getSnapshot: account.get,
     subscribe: account.subscribe,

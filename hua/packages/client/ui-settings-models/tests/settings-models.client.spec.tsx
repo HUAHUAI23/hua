@@ -193,6 +193,7 @@ const cloudConnection = (kind: ConnectionKind): ConnectionSettingsView => ({
 })
 
 function renderSection(actions: ModelsSettingsActions, options: {
+  billing?: import('../src/client/model-billing.tsx').ModelBilling
   t?: typeof translateEn
   tests?: ConnectionTests
   priceFocus?: PriceFocus
@@ -200,6 +201,7 @@ function renderSection(actions: ModelsSettingsActions, options: {
   return render(
     <ModelsSettingsSection
       actions={actions}
+      billing={options.billing}
       priceFocus={options.priceFocus ?? createPriceFocus()}
       t={options.t ?? translateEn}
       tests={options.tests ?? createConnectionTests()}
@@ -586,6 +588,20 @@ describe('ModelsSettingsSection', () => {
       id: sampleConnections[0]!.id, kind: 'llm', source: 'byok', upstream: 'OpenAI Primary', format: 'openai-compatible',
       models: ['gpt-4o', 'gpt-4.1-mini'], weight: 2, enabled: true,
     })
+  })
+
+  it('shows the balance and explains unsupported audio without changing the saved source', async () => {
+    const view = { sources: {}, failed: false, cloud: { summary: 'Pro · 0 credits available', blocked: undefined, revision: 1 } }
+    const billing = { get: () => view, subscribe: () => () => {}, openModels: vi.fn(), openAccount: vi.fn() }
+    const actions = createActions({ listConnections: vi.fn(async () => [...sampleConnections, cloudConnection('image')]) })
+    renderSection(actions, { billing })
+    expect(await screen.findByText(/Pro · 0 credits available/u)).toBeTruthy()
+    const audio = screen.getByRole('group', { name: en.useAudio })
+    expect(within(audio).getByRole('button', { name: en.sourceCloud }).hasAttribute('disabled')).toBe(true)
+    expect(audio.closest('li')?.textContent).toContain(en.cloudNotSupported)
+    fireEvent.click(screen.getByRole('button', { name: en.accountSettings }))
+    expect(billing.openAccount).toHaveBeenCalledOnce()
+    expect(actions.setCapabilitySource).not.toHaveBeenCalled()
   })
 
   it('offers the platform AI only where it exists, and keeps the choice when saving it fails', async () => {

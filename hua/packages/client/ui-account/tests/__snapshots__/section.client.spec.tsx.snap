@@ -131,6 +131,46 @@ exports[`account page snapshots in en > real zero balance and capacity 1`] = `
 ]
 `;
 
+exports[`account page snapshots in en > shares localized credit and availability snapshots without using cached credit for admission 1`] = `
+[
+  {
+    "blocked": "Sign in to see your membership and credits",
+    "revision": 1,
+    "summary": "Sign in to see your membership and credits",
+  },
+  {
+    "blocked": "Loading…",
+    "revision": 1,
+    "summary": "Loading…",
+  },
+  {
+    "blocked": undefined,
+    "revision": 1,
+    "summary": "Not synced yet · Not synced yet credits available",
+  },
+  {
+    "blocked": undefined,
+    "revision": 1,
+    "summary": "Pro · 0 credits available · Updated Dec 24, 2026, 8:30 AM",
+  },
+  {
+    "blocked": undefined,
+    "revision": 1,
+    "summary": "Pro · 999,999,999,999,999,999 credits available · Updated Dec 24, 2026, 8:30 AM",
+  },
+  {
+    "blocked": "Cloud AI is unavailable while offline.",
+    "revision": 1,
+    "summary": "Pro · 78,800 credits available · Last synced Dec 24, 2026, 8:30 AM · Cloud AI is unavailable while offline. · Plan features on this device stay available until Jan 1, 2027, 8:30 AM.",
+  },
+  {
+    "blocked": "Cloud AI is unavailable while offline.",
+    "revision": 1,
+    "summary": "Free · 78,800 credits available · Last synced Dec 24, 2026, 8:30 AM · Cloud AI is unavailable while offline. · The offline grace period has ended. Connect and refresh to restore your plan.",
+  },
+]
+`;
+
 exports[`account page snapshots in en > signed out with public prices 1`] = `
 [
   "Hua account",
@@ -281,6 +321,46 @@ exports[`account page snapshots in zh > real zero balance and capacity 1`] = `
   "查看会员与价格",
   "订单",
   "额度流水",
+]
+`;
+
+exports[`account page snapshots in zh > shares localized credit and availability snapshots without using cached credit for admission 1`] = `
+[
+  {
+    "blocked": "登录后查看会员与额度",
+    "revision": 1,
+    "summary": "登录后查看会员与额度",
+  },
+  {
+    "blocked": "加载中…",
+    "revision": 1,
+    "summary": "加载中…",
+  },
+  {
+    "blocked": undefined,
+    "revision": 1,
+    "summary": "待同步 · 可用 待同步 额度",
+  },
+  {
+    "blocked": undefined,
+    "revision": 1,
+    "summary": "专业版 · 可用 0 额度 · 更新于 2026年12月24日 08:30",
+  },
+  {
+    "blocked": undefined,
+    "revision": 1,
+    "summary": "专业版 · 可用 999,999,999,999,999,999 额度 · 更新于 2026年12月24日 08:30",
+  },
+  {
+    "blocked": "离线时无法使用云端 AI。",
+    "revision": 1,
+    "summary": "专业版 · 可用 78,800 额度 · 上次同步 2026年12月24日 08:30 · 离线时无法使用云端 AI。 · 本机订阅功能可继续使用至 2027年1月1日 08:30。",
+  },
+  {
+    "blocked": "离线时无法使用云端 AI。",
+    "revision": 1,
+    "summary": "免费版 · 可用 78,800 额度 · 上次同步 2026年12月24日 08:30 · 离线时无法使用云端 AI。 · 离线宽限期已结束。联网刷新后恢复会员权益。",
+  },
 ]
 `;
 

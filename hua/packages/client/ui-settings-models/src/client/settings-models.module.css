@@ -1069,3 +1069,39 @@
   color: var(--dsw-alias-label-primary);
   font: inherit;
 }
+
+.sourceMenu {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 8px 12px;
+  text-align: start;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.sourceMenu:hover,
+.sourceMenu:focus-visible {
+  background: var(--dsw-alias-fill-tertiary);
+}
+
+.chatBilling {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding-block: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-secondary);
+  overflow-wrap: anywhere;
+}
+
+.chatBilling button {
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

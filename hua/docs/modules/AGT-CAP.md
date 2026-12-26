@@ -171,6 +171,7 @@
 | `connections.getModelPrice` | 缺工具 | `read_model_price` | M5 · 返回指定厂商与模型的价格、单位、币种 |
 | `connections.saveModelPrice` | 缺工具 | `save_model_price` | M6 · 写入本地单价，返回记录 |
 | `connections.removeModelPrice` | 缺工具 | `remove_model_price` | M6 · 删除本地单价，返回生效来源 |
+| `connections.followSources` | 纯显示状态 | — | 各能力的计费来源变更流 |
 | `connections.followHealth` | 纯显示状态 | — | 连接健康变更流，当前值见 M2 |
 | `huaUsage.breakdown` | 缺工具 | `read_usage` | U1 · 按时间和模型汇总用量与费用 |
 | `huaAccount.state` | 缺工具 | `read_account` | U2 · 登录和离线状态，仅返回必要的脱敏身份 |

@@ -1,0 +1,116 @@
+/** 对话与画布共用 Host 推送的来源和账号摘要，切换只通过设置中的用户操作完成。 */
+import { useLayoutEffect, useSyncExternalStore } from 'react'
+import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type {} from '@deepseek-ai/dsh-client-ui-model-selection/client'
+import type { CloudStatus } from '@hua/ui-account/client'
+import type { CapabilitySourceMap } from './connection-health-domain.ts'
+import type { ModelsSettingsLocaleKey } from './locales.ts'
+import styles from './settings-models.module.css'
+
+type Translate = (key: ModelsSettingsLocaleKey) => string
+interface BillingView {
+  readonly sources: Partial<CapabilitySourceMap>
+  readonly cloud: CloudStatus
+  readonly failed: boolean
+}
+
+/** 全窗口共用一条来源订阅。尚未收到的来源不推断为自备密钥。 */
+export interface ModelBilling {
+  readonly get: () => BillingView
+  readonly subscribe: (notify: () => void) => () => void
+  readonly openModels: () => void
+  readonly openAccount: () => void
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    huaModelBilling: ModelBilling
+  }
+}
+
+interface ChatProps {
+  billing: ModelBilling
+  t: Translate
+}
+
+function SourceMenu({ billing, t, dismiss }: ChatProps & { dismiss: () => void }) {
+  const { cloud, sources: { llm }, failed } = useSyncExternalStore(billing.subscribe, billing.get)
+  return <button type="button" role="menuitem" className={styles.sourceMenu}
+    onClick={() => { dismiss(); billing.openModels() }}>
+    <span>{t('changeSource')} · {t(llm === 'cloud' ? 'sourceCloud' : llm === 'byok' ? 'sourceByok' : failed ? 'loadError' : 'loading')}</span>
+    {llm === 'cloud' && <span className={styles.listIntro}>{cloud.summary} · {t('tokenBilling')}</span>}
+  </button>
+}
+
+function ChatBilling({ billing, t, block }: ChatProps & { block: (reason: string) => () => void }) {
+  const { cloud, sources: { llm }, failed } = useSyncExternalStore(billing.subscribe, billing.get)
+  const reason = failed ? t('loadError') : llm === 'cloud' ? cloud.blocked : undefined
+  useLayoutEffect(() => reason ? block(reason) : undefined, [block, reason])
+  if (llm !== 'cloud' && !failed) return null
+  return <div className={styles.chatBilling}>
+    <span>{failed ? reason : [t('sourceCloud'), cloud.summary, t('tokenBilling')].join(' · ')}</span>
+    {cloud.blocked && <button type="button" onClick={billing.openAccount}>{t('accountSettings')}</button>}
+    <button type="button" onClick={billing.openModels}>{t('changeSource')}</button>
+  </div>
+}
+
+/**
+ * 注册来源订阅、模型菜单和发送前的额度提示。
+ * @param ctx - 已装配连接与账号摘要的客户端。
+ */
+export function registerBilling(ctx: Context): void {
+  const t = ctx.locale.bind('settings.huaModels') as Translate
+  let current: BillingView = { sources: {}, cloud: ctx.huaCloudStatus.get(), failed: false }
+  const listeners = new Set<() => void>()
+  const publish = (next: BillingView) => {
+    current = next
+    for (const notify of listeners) notify()
+  }
+  const billing: ModelBilling = {
+    get: () => current,
+    subscribe: notify => { listeners.add(notify); return () => { listeners.delete(notify) } },
+    openModels: () => { ctx.emit('settings/open-section', 'hua-models') },
+    openAccount: () => { ctx.emit('settings/open-section', 'account') },
+  }
+  ctx.provide('huaModelBilling', billing)
+  ctx.effect(() => ctx.huaCloudStatus.subscribe(() => {
+    publish({ ...current, cloud: ctx.huaCloudStatus.get() })
+  }), 'hua-models: cloud status')
+  ctx.effect(() => {
+    const stream = ctx.remote.$stream({
+      name: 'model sources', open: signal => ctx.remote.connections.followSources(signal),
+      ended: () => new Error('Model source stream ended'),
+    })
+    const controller = new AbortController()
+    void (async () => {
+      for await (const frame of stream) {
+        if (controller.signal.aborted) return
+        const { kind, source } = frame.value
+        publish({ ...current, sources: { ...current.sources, [kind]: source } })
+        frame.accept()
+      }
+    })().catch((_error: unknown) => {
+      if (!controller.signal.aborted) publish({ ...current, sources: {}, failed: true })
+    })
+    return () => { controller.abort(); void stream.dispose() }
+  }, 'hua-models: sources')
+  ctx.slots.inject('conversation.input.model.options', () => ctx.slots.register({
+    name: 'conversation.input.model.options', id: 'hua-model-source', order: 5, inject: () => ({ billing, t }),
+  }, SourceMenu))
+  ctx.inject(['conversation'], scope => {
+    scope.slots.inject('conversation.input.dock', () => scope.slots.register({
+      name: 'conversation.input.dock', id: 'hua-chat-billing', order: 90,
+      inject: sessionId => ({
+        billing, t,
+        block(reason: string) {
+          const { blocks } = scope.conversation
+          const store = blocks.storeFor(sessionId)
+          const owned = { reason }
+          if (!store.getSnapshot()) blocks.set(sessionId, owned)
+          return () => { if (store.getSnapshot() === owned) blocks.set(sessionId, undefined) }
+        },
+      }),
+    }, ChatBilling))
+  })
+}
