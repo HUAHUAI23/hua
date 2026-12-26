@@ -43,7 +43,7 @@ function makeScript(id: string, title: string, completed = 0, total = 4): Script
     title,
     methodId: brandString<MethodId>('m-1'),
     revision: 1,
-    progress: { completed, total },
+    progress: { completed, total }, excerpt: '', archived: false, episodeCount: null,
     updatedAt: 1_700_000_000_000,
   }
 }

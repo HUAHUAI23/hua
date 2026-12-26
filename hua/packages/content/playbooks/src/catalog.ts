@@ -4,14 +4,15 @@ import type { DocumentReceipt } from '@hua/chains'
 import { adoptedCheckpoint, saveAdoption } from './adoption.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { HuaDb, SqliteRow, SqliteSession } from '@hua/db'
-import type { Documents, DocumentScope } from '@hua/documents'
+import { z } from 'zod'
+import { insertDocument, notifyDocumentUpdated, type Documents, type DocumentScope } from '@hua/documents'
 import { DocumentIdSchema } from '@hua/contracts'
 import { uuidv7 } from '@hua/ids'
 import type { PlaybookChanged, PlaybookCheckpointEvent, Playbooks } from './contract.ts'
 import { PlaybookError } from './errors.ts'
 import type { BasisCache } from './history.ts'
 import { validateMethod } from './positions.ts'
-import { basis, ScriptState, validateCreation, validateEpisodes } from './script.ts'
+import { basis, excerpt, ScriptState, validateCreation, validateEpisodes, validateText } from './script.ts'
 import { CheckpointReader, saveCheckpoint } from './stored-checkpoints.ts'
 import { fingerprint, storedDefinition, storedMethod, storedScope } from './stored-method.ts'
 import type {
@@ -106,6 +107,8 @@ function scriptSummary(row: SqliteRow): ScriptSummary {
   }
   return {
     id: brandString<ScriptId>(text(row.id)), scope, methodId, title: text(row.title),
+    episodeCount: parsed.stages.some(stage => stage.episodic) ? count : null,
+    archived: row.archived === 1, excerpt: text(row.excerpt),
     revision: number(row.revision), updatedAt: number(row.updated_at), progress: { completed: 0, total },
   }
 }
@@ -162,6 +165,17 @@ export function createPlaybookCatalogCore(
     }
     const work = new ScriptState(snapshot, input, options.documents, brandString<ScriptId>(text(row.id)),
       number(row.revision), number(row.updated_at), cache)
+    work.archived = row.archived === 1
+    work.excerpt = text(row.excerpt)
+    if (row.episode_keys !== null) {
+      const { keys, last } = z.object({ keys: z.array(z.int().positive()), last: z.int().positive() })
+        .parse(JSON.parse(text(row.episode_keys)))
+      if (keys.length !== input.episodes.length || keys.some((key, i) => key > last || key <= (keys[i - 1] ?? 0))) {
+        throw new PlaybookError('HUA_PLY_STORAGE_FAILED')
+      }
+      work.episodeKeys = keys
+      work.lastEpisodeKey = last
+    }
     checkpoints.load(db, work)
     hydrateActive?.(db, work)
     return work
@@ -195,8 +209,29 @@ export function createPlaybookCatalogCore(
     return work
   }
 
+  function editable(db: SqliteSession, edit: Edit): ScriptState {
+    const work = script(db, edit.scriptId)
+    work.check(edit.expectedRevision)
+    const run = db.get(`SELECT id FROM script_runs WHERE script_id=?
+      AND state IN ('queued', 'running', 'awaiting_checkpoint', 'applying', 'unknown')`, [work.id])
+    if (run) throw new PlaybookError('HUA_PLY_BUSY', { scriptId: work.id, runId: brandString<RunId>(text(run.id)) })
+    return work
+  }
+
+  function insert(db: SqliteSession, scope: DocumentScope, input: CreateScriptInput, description: string,
+    request?: { id: string; hash: string }) {
+    const id = brandString<ScriptId>(uuidv7())
+    db.writeSyncable('scripts', {
+      id, scope_kind: scope.kind, scope_id: scope.id, title: input.title, method_id: input.methodId,
+      source_document_id: input.source.documentId, source_version: input.source.version,
+      episodes_json: JSON.stringify(input.episodes), revision: 1, excerpt: description,
+      create_request: request?.id ?? null, create_hash: request?.hash ?? null,
+    })
+    return id
+  }
+
   const catalog: Pick<Playbooks,
-    'publish' | 'listMethods' | 'method' | 'create' | 'list' | 'read' | 'handoff' | 'amend'> & {
+    'publish' | 'listMethods' | 'method' | 'create' | 'createFromText' | 'update' | 'remove' | 'list' | 'read' | 'handoff' | 'amend'> & {
       /** Host 持有 CHN 的文档回执后，提交正在采纳的运行。 */
       commitAdoption(edit: Edit, runId: RunId, receipt: DocumentReceipt): void
     } = {
@@ -223,20 +258,60 @@ export function createPlaybookCatalogCore(
     create(scope, input) {
       authorize(scope)
       const snapshot = storage(() => database.read(db => method(db, input.methodId, scope)))
-      validateCreation(scope, input, options.documents)
-      const id = brandString<ScriptId>(uuidv7())
-      const view = storage(() => database.transaction(db => {
-        db.writeSyncable('scripts', {
-          id, scope_kind: scope.kind, scope_id: scope.id, title: input.title, method_id: snapshot.id,
-          source_document_id: input.source.documentId, source_version: input.source.version,
-          episodes_json: JSON.stringify(input.episodes), revision: 1,
-        })
-        const row = db.get('SELECT updated_at FROM scripts WHERE id=?', [id])
-        const work = new ScriptState(snapshot, structuredClone(input), options.documents, id, 1, number(row?.updated_at))
-        return work.view()
-      }))
+      const description = validateCreation(scope, input, options.documents)
+      const id = storage(() => database.transaction(db => insert(db, scope, input, description)))
       notify({ scope, methodId: snapshot.id, scriptId: id, revision: 1 })
-      return view
+      return storage(() => database.read(db => script(db, id)).view())
+    },
+    createFromText(scope, input, author) {
+      authorize(scope)
+      validateText(input)
+      const { title, methodId, episodes, text: content, requestId } = input
+      const hash = fingerprint(JSON.stringify([title, methodId, content, episodes.map(e => [e.episode, e.title]), author]))
+      const result = storage(() => database.transaction(db => {
+        const prior = db.get('SELECT id, create_hash FROM scripts WHERE scope_kind=? AND scope_id=? AND create_request=?',
+          [scope.kind, scope.id, requestId])
+        if (prior) {
+          if (prior.create_hash !== hash) throw new PlaybookError('HUA_PLY_REQUEST_CONFLICT')
+          return { id: brandString<ScriptId>(text(prior.id)) }
+        }
+        method(db, methodId, scope)
+        const { version } = insertDocument(db, scope, { title, content, kind: 'text', author })
+        const id = insert(db, scope, { title, methodId, episodes, source: basis(version) }, excerpt(content), { id: requestId, hash })
+        return { id, version }
+      }))
+      if (result.version) {
+        notifyDocumentUpdated(ctx, result.version)
+        notify({ scope, methodId, scriptId: result.id, revision: 1 })
+      }
+      return catalog.read(result.id)
+    },
+    update(edit, change) {
+      const work = storage(() => database.transaction(db => {
+        const work = editable(db, edit)
+        const removed = change.kind === 'deleteEpisode' ? work.episodeKeys[change.episode - 1] : undefined
+        work.update(change)
+        if (removed !== undefined) {
+          for (const row of db.all('SELECT id FROM script_checkpoints WHERE script_id=? AND episode_no=? AND deleted_at IS NULL',
+            [work.id, removed])) db.writeSyncable('script_checkpoints', { id: text(row.id), deleted: true })
+        }
+        db.writeSyncable('scripts', {
+          id: work.id, title: work.input.title, archived: Number(work.archived), revision: work.revision,
+          episodes_json: JSON.stringify(work.input.episodes),
+          episode_keys: JSON.stringify({ keys: work.episodeKeys, last: work.lastEpisodeKey }),
+        })
+        return work
+      }))
+      notify({ scope: work.method.scope, methodId: work.method.id, scriptId: work.id, revision: work.revision })
+      return catalog.read(work.id)
+    },
+    remove(edit) {
+      const work = storage(() => database.transaction(db => {
+        const work = editable(db, edit)
+        db.writeSyncable('scripts', { id: work.id, deleted: true })
+        return work
+      }))
+      notify({ scope: work.method.scope, methodId: work.method.id, scriptId: work.id, revision: work.revision + 1 })
     },
     list(scope, page) {
       authorize(scope)
@@ -298,7 +373,7 @@ export function createPlaybookCatalogCore(
 
 /** @param options - 每次调用时复核权限，提交后才通知监听器。 */
 export function createPlaybookCatalog(options: PlaybookCatalogOptions): Pick<Playbooks,
-  'publish' | 'listMethods' | 'method' | 'create' | 'list' | 'read' | 'handoff' | 'amend'> & {
+  'publish' | 'listMethods' | 'method' | 'create' | 'createFromText' | 'update' | 'remove' | 'list' | 'read' | 'handoff' | 'amend'> & {
     /** Host 持有 CHN 的文档回执后，提交正在采纳的运行。 */
     commitAdoption(edit: Edit, runId: RunId, receipt: DocumentReceipt): void
   } {

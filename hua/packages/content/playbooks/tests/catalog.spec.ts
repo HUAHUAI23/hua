@@ -44,6 +44,32 @@ function setup() {
 }
 
 describe('持久化方法与作品目录', () => {
+  it('原文、作品和备份队列原子提交，丢失回执后重放只创建一份', () => {
+    const { ctx, database, scope, service, definition, changed } = setup()
+    const methodId = service.publish(scope, definition).id
+    const input = { title: '相遇', methodId, requestId: brandString<playbooks.RequestId>(uuidv7()),
+      text: '\n# 海上。\n第二行', episodes: [{ episode: 1, title: '开始' }] }
+    const updated = vi.fn()
+    ctx.on('hua/documents/updated', updated)
+    database.transaction(db => { db.exec("CREATE TRIGGER fail_create BEFORE INSERT ON scripts BEGIN SELECT RAISE(ABORT,'disk full'); END") })
+    expect(() => service.createFromText(scope, input, 'person')).toThrow(expect.objectContaining({ code: 'HUA_PLY_STORAGE_FAILED' }))
+    expect(ctx.documents.list(scope)).toEqual([])
+    expect(database.read(db => db.all('SELECT id FROM cloud_outbox'))).toHaveLength(1)
+    expect(updated).not.toHaveBeenCalled()
+    database.transaction(db => { db.exec('DROP TRIGGER fail_create') })
+    const created = service.createFromText(scope, input, 'person')
+    const restarted = playbooks.createPlaybookCatalog({ ctx, database, documents: ctx.documents, canAccess: () => true })
+    expect(restarted.createFromText(scope, input, 'person')).toEqual(created)
+    expect(ctx.documents.list(scope)).toHaveLength(1)
+    expect(changed).toHaveBeenCalledTimes(2)
+    expect(updated).toHaveBeenCalledOnce()
+    expect(() => restarted.createFromText(scope, { ...input, text: '变更' }, 'person'))
+      .toThrow(expect.objectContaining({ code: 'HUA_PLY_REQUEST_CONFLICT' }))
+    expect(service.list(scope).items).toMatchObject([{ excerpt: '海上。', archived: false, episodeCount: null }])
+    expect(() => service.update({ scriptId: created.id, expectedRevision: 1 }, { kind: 'addEpisode', title: '二' }))
+      .toThrow(expect.objectContaining({ code: 'HUA_PLY_INVALID_POSITION' }))
+  })
+
   it('冻结已发布方法、校验原文版本、域隔离并稳定续查同毫秒分页', () => {
     const { database, ctx, scope, other, changed, service, definition } = setup()
     const method = service.publish(scope, definition)

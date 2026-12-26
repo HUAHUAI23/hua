@@ -255,8 +255,8 @@ it('适配全部 Remote 查询与命令，由 Host 解析作者、绑定作用�
   const peer = harness.makePeer()
 
   expect(remoteMethods(harness.ctx.playbooksRemote).map(m => m.exportName ?? m.method).sort()).toEqual([
-    'amend', 'cancel', 'create', 'decide', 'estimate', 'handoff', 'list',
-    'listMethods', 'method', 'publish', 'read', 'reconcile', 'run', 'watch',
+    'amend', 'cancel', 'create', 'createFromText', 'decide', 'estimate', 'handoff', 'list',
+    'listMethods', 'method', 'publish', 'read', 'reconcile', 'remove', 'run', 'update', 'watch',
   ])
 
   // 客户端尝试伪造 author/origin/approved 时被 Gateway 参数校验直接拒绝。
