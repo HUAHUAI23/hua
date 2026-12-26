@@ -26,6 +26,9 @@ type Stage = 'form' | 'saving' | 'testing' | 'result'
 
 /** Props for {@link ConnectionDialog}. */
 export interface ConnectionDialogProps {
+  readonly customChatModels: (
+    input: Pick<ConnectionUpsertPayload, 'id' | 'vendor' | 'upstream' | 'baseUrl' | 'models'>,
+  ) => Promise<readonly string[]>
   /** Saved connection to edit; absent when adding one. */
   readonly connection?: ConnectionSettingsView | undefined
   /** Use selected first when adding a connection. */
@@ -75,7 +78,7 @@ function automaticName(draft: ConnectionDraft, vendor: ConnectionVendorView | un
  * @returns The open dialog.
  */
 export function ConnectionDialog({
-  connection, defaultKind, vendors, connections, sources, t, onSave, onTest, onUseOwn, onClose,
+  customChatModels, connection, defaultKind, vendors, connections, sources, t, onSave, onTest, onUseOwn, onClose,
 }: ConnectionDialogProps) {
   const [opened] = useState(() => connection ? editDraft(vendors, connection) : createDraft(vendors, defaultKind))
   const [draft, setDraft] = useState(opened)
@@ -245,6 +248,7 @@ export function ConnectionDialog({
               <span>{kindName(draft.kind, t)}</span>
             </p>
             <Details
+              customChatModels={customChatModels}
               change={change}
               connection={connection}
               defaultName={defaultName}
@@ -286,7 +290,52 @@ function TestResult({ kind, result, source, t, onUseOwn }: {
   )
 }
 
-function Details({ draft, errors, vendor, vendors, offer, connection, defaultName, t, change }: {
+function VisionOptions({ baseUrl, change, customChatModels, draft, id, upstream, t }: {
+  readonly change: (patch: Partial<ConnectionDraft>) => void
+  readonly customChatModels: ConnectionDialogProps['customChatModels']
+  readonly draft: ConnectionDraft
+  readonly id: string | undefined
+  readonly baseUrl: string | undefined
+  readonly upstream: string
+  readonly t: Translate
+}) {
+  const { models, vendor, visionModels } = draft
+  const [custom, setCustom] = useState<readonly string[] | null>([])
+  useEffect(() => {
+    let active = true
+    setCustom([])
+    void customChatModels({
+      ...(id && { id }), ...(vendor && { vendor }), ...(baseUrl && { baseUrl }), upstream, models,
+    }).then(
+      result => { if (active) setCustom(result) },
+      () => { if (active) setCustom(null) },
+    )
+    return () => { active = false }
+  }, [customChatModels, id, vendor, baseUrl, upstream, models])
+
+  if (custom === null) return <span role="alert">{t('fieldVisionError')}</span>
+  if (!custom.length) return null
+  return (
+    <div aria-label={t('fieldVision')} className={styles.connectionAliases} role="group">
+      <span className={styles.connectionFixedLabel}>{t('fieldVision')}</span>
+      {custom.map(model => (
+        <label className={styles.checkboxRow} key={model}>
+          <input
+            checked={visionModels.includes(model)}
+            onChange={event => {
+              change({ visionModels: event.target.checked ? [...visionModels, model] : visionModels.filter(item => item !== model) })
+            }}
+            type="checkbox"
+          />
+          <span className={styles.visionModel}>{model}</span>
+        </label>
+      ))}
+    </div>
+  )
+}
+
+function Details({ customChatModels, draft, errors, vendor, vendors, offer, connection, defaultName, t, change }: {
+  readonly customChatModels: ConnectionDialogProps['customChatModels']
   readonly draft: ConnectionDraft
   readonly errors: ConnectionDraftErrors
   readonly vendor: ConnectionVendorView | undefined
@@ -317,10 +366,12 @@ function Details({ draft, errors, vendor, vendors, offer, connection, defaultNam
       weight: text('weight'),
       customFormat: text('customFormat'),
       channel: (channel: ConnectionDraft['channel']): void => { change({ channel }) },
-      models: (models: readonly string[]): void => { change({ models }) },
+      models: (models: readonly string[]): void => {
+        change({ models, visionModels: draft.visionModels.filter(model => models.includes(model)) })
+      },
       format: (format: string): void => { change({ format }) },
     }
-  }, [change])
+  }, [change, draft.visionModels])
   const setAlias = useCallback((model: string, name: string): void => {
     change({ aliases: { ...draft.aliases, [model]: name } })
   }, [change, draft.aliases])
@@ -408,6 +459,17 @@ function Details({ draft, errors, vendor, vendors, offer, connection, defaultNam
 
       <AdvancedSettings customized={isCustomized(draft, offer)} invalid={hasAdvancedError(errors, offer)} t={t}>
         {allowAll ? modelField : null}
+        {draft.kind === 'llm' && draft.models.length > 0 ? (
+          <VisionOptions
+            baseUrl={draft.channel === 'relay' ? draft.baseUrl.trim() : connection ? undefined : offer?.baseUrl}
+            change={change}
+            customChatModels={customChatModels}
+            draft={draft}
+            id={connection?.id}
+            upstream={draft.name.trim() || defaultName}
+            t={t}
+          />
+        ) : null}
         {renamed.length > 0 ? (
           <div aria-label={t('fieldAliases')} className={styles.connectionAliases} role="group">
             <span className={styles.connectionFixedLabel}>{t('fieldAliases')}</span>

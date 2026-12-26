@@ -36,6 +36,7 @@ export interface ConnectionUpsertPayload {
   readonly vendor?: string
   /** Empty for every model of the vendor. */
   readonly models: readonly string[]
+  readonly visionModels?: readonly string[]
   /** The relay's own model names by model key. */
   readonly modelAliases?: Readonly<Record<string, string>>
   readonly weight: number
@@ -73,6 +74,7 @@ export function toggleConnectionPayload(connection: ConnectionSettingsView, enab
     format: connection.format,
     ...(connection.vendor === undefined ? {} : { vendor: connection.vendor }),
     models: connection.models,
+    ...(connection.visionModels && { visionModels: connection.visionModels }),
     ...(connection.modelAliases === undefined ? {} : { modelAliases: connection.modelAliases }),
     weight: connection.weight,
     enabled,

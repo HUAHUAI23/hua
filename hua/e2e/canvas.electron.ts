@@ -1649,8 +1649,8 @@ test('从分集推进本集资产与分镜视频，产出落入两个分区且�
     await chat(addShots)
     await expect(page.getByText('两镜已插入')).toHaveCount(2)
     await stageBar.locator('[data-episode-stage="episode_shots"]').click()
-    expect(await pinnedSection(/第 1 集|Ep\. 1/)).toBe(shotsId)
     await expect(videos).toHaveCount(2)
+    expect(await pinnedSection(/第 1 集|Ep\. 1/)).toBe(shotsId)
 
     // Leaving the canvas panel drops the pin. The full canvas holds exactly the two sections.
     await stageBar.getByRole('button', { name: /Back to Writing|返回文字创作/ }).click()
