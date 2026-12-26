@@ -793,13 +793,19 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     for (const mode of [en.sourcePaste, en.sourceExisting]) {
       fireEvent.click(modal.getByRole('radio', { name: mode }))
       const calls = createScript.mock.calls.length
+      fireEvent.click(modal.getByTestId('playbook-method-picker-trigger'))
+      modal.getByTestId('playbook-method-picker-popover')
       await submit()
       await waitFor(() => { expect(createScript).toHaveBeenCalledTimes(calls + 1) })
       expect(new Set(locked())).toEqual(new Set([true]))
+      expect(modal.queryByTestId('playbook-method-picker-popover')).toBeNull()
       await act(async () => { fail?.(new Error('offline')) })
       await modal.findByRole('alert')
       expect(new Set(locked())).toEqual(new Set([false]))
+      expect(modal.queryByTestId('playbook-method-picker-popover')).toBeNull()
     }
+    fireEvent.click(modal.getByTestId('playbook-method-picker-trigger'))
+    modal.getByTestId('playbook-method-picker-popover')
     expect(modal.getByLabelText<HTMLInputElement>(en.fieldTitle).value).toBe('Ferry')
   })
 

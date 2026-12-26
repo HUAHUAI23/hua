@@ -81,6 +81,9 @@ export function MethodPicker({
     setDebouncedSearch('')
   }
 
+  // 禁用时收起已展开的列表，避免提交期间仍能改选。
+  if (disabled && open) close()
+
   return (
     <div
       className={styles.pickerRoot}
