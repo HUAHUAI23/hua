@@ -1,7 +1,7 @@
 /** Host 向工作台、工具和事实摘要提供的同步服务。 */
 import type { BasisRef, DocumentScope } from '@hua/documents'
 import type {
-  CreateFromTextInput, CreateScriptInput, ScriptChange, Edit, MethodDefinition, MethodId, MethodSnapshot, MethodSummary, Page, PageOf,
+  CreateFromTextInput, CreateScriptInput, ScriptChange, Edit, PublishMethodInput, MethodId, MethodSnapshot, MethodPage, Page, PageOf,
   PlaybookChanged, PlaybookCheckpointEvent, PlaybookRunEvent, Position, Quote, QuoteId, RequestId, RunId,
   RunView, ScriptId, ScriptSummary, ScriptView, Step,
 } from './types.ts'
@@ -15,7 +15,7 @@ export interface Playbooks {
    * @param page - 可选的分页条件。
    * @returns 域内已发布的方法摘要。
    */
-  listMethods(scope: DocumentScope, page?: Page): PageOf<MethodSummary>
+  listMethods(scope: DocumentScope, page?: Page): MethodPage
   /**
    * @param id - 发布时分配的标识。
    * @returns 只读方法快照。
@@ -23,10 +23,34 @@ export interface Playbooks {
   method(id: MethodId): MethodSnapshot
   /**
    * @param scope - 方法所属域。
-   * @param definition - 有序阶段、步骤及其引用。
+   * @param definition - 方法正文与可选用途。内置原文不进个人目录，编辑后另存可同时设为默认。
    * @returns 通过校验的新快照，已有作品继续引用原方法。
    */
-  publish(scope: DocumentScope, definition: MethodDefinition): MethodSnapshot
+  publish(scope: DocumentScope, definition: PublishMethodInput): MethodSnapshot
+  /** 复制为独立方法。
+   * @param scope - 项目或独立画布。
+   * @param id - 当前库中的方法标识。
+   * @param name - 新名称。
+   * @returns 新发布的方法。
+   */
+  copyMethod(scope: DocumentScope, id: MethodId, name: string): MethodSnapshot
+  /** 换名后旧作品仍使用原方法。
+   * @param scope - 项目或独立画布。
+   * @param id - 当前库中的方法标识。
+   * @param name - 新名称。
+   * @returns 新发布的方法。
+   */
+  renameMethod(scope: DocumentScope, id: MethodId, name: string): MethodSnapshot
+  /** 从库中移除，保留旧作品。
+   * @param scope - 项目或独立画布。
+   * @param id - 当前库中的方法标识。
+   */
+  deleteMethod(scope: DocumentScope, id: MethodId): void
+  /** 设置新建作品的默认方法，传 null 恢复内置方法。
+   * @param scope - 项目或独立画布。
+   * @param id - 当前库中的方法标识。
+   */
+  setDefaultMethod(scope: DocumentScope, id: MethodId | null): void
   /**
    * @param scope - 作品、方法和原文的共同作用域。
    * @param input - 非空标题、方法、当前原文及连续分集目录。

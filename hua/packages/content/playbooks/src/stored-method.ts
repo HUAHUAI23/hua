@@ -16,8 +16,8 @@ const stepRef = z.strictObject({ stageId, stepId })
 const context = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('source') }),
   stepRef.extend({ kind: z.literal('step') }),
-  z.strictObject({ kind: z.literal('follows_delivery'), stageId }),
-  z.strictObject({ kind: z.literal('continuity'), count: z.int() }),
+  z.strictObject({ kind: z.literal('follows_delivery'), stageId, after: z.int().optional() }),
+  z.strictObject({ kind: z.literal('continuity'), count: z.int(), stageId: stageId.optional() }),
 ])
 const moduleKeys = z.array(z.string()).optional()
 const step = z.strictObject({
@@ -27,7 +27,9 @@ const step = z.strictObject({
 const episodic = z.strictObject({
   batchSize: z.int(), resumeStep: stepId, continuity: z.int(), follows: stageId.optional(),
 })
-const definition = z.strictObject({
+/** 存储与文件导入共用的方法字段校验。 */
+export const definition = z.strictObject({
+  description: z.string().max(2000).optional(),
   name: z.string(), language: z.enum(['zh-Hans', 'en']), formatVersion: z.int(), delivery: stepRef,
   modules: z.array(z.strictObject({
     key: z.string(), name: z.string(), body: z.string(), activateWhen: z.array(z.string()), isEnabled: z.boolean(), version: z.int(),

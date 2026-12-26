@@ -2,14 +2,13 @@
  * 新建作品弹窗：标题、故事或原文、写作方法和可选的集数。
  * 字段顺序和「粘贴即可开始」的流程参考 mina `ScriptListPage` 的新建弹窗。
  */
-import { useCallback, useRef, useState, type ChangeEvent } from 'react'
+import { useCallback, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { uuidv7 } from '@hua/ids'
 import type { DocumentId, DocumentScope } from '@hua/documents/types'
-import type { MethodSummary, RequestId, ScriptView } from '@hua/playbooks/types'
+import { BUILTIN_METHOD_ID, defaultMethod, type MethodSummary, type RequestId, type ScriptView } from '@hua/playbooks/types'
 import { Button, Field, FormDialog, Notice, RadioCards, Select, TextArea, TextInput } from '@hua/ui-kit/client'
-import { BUILTIN_BATCH_SIZE, BUILTIN_METHOD_ID, builtinMethod } from './builtinMethod.ts'
 import {
   buildInitialEpisodes,
   detectEpisodeCount,
@@ -99,13 +98,13 @@ export function CreateScriptModal({ actions, scope, draft, onDraftChange, onClos
   })
 
   const methodsQuery = useMethodsPagesQuery(actions, scope, true)
-  const published = methodsQuery.data?.pages.flatMap(page => page.items) ?? []
-  const builtin: MethodSummary = { id: BUILTIN_METHOD_ID, scope, name: t('builtinName'), stageCount: 4, updatedAt: 0 }
-  const method = draft.method ?? published[0] ?? (methodsQuery.data ? builtin : undefined)
+  const language = t('localeTag') === 'en' ? 'en' : 'zh-Hans'
+  const definition = useMemo(() => defaultMethod(language), [language])
+  const builtin: MethodSummary = { id: BUILTIN_METHOD_ID, scope, name: definition.name, stageCount: definition.stages.length, updatedAt: 0 }
+  const method = draft.method ?? methodsQuery.data?.pages[0]?.defaultMethod ?? (methodsQuery.data ? builtin : undefined)
   const snapshotQuery = useMethodSnapshotQuery(actions, method?.id === BUILTIN_METHOD_ID ? undefined : method?.id)
-  const batchSize = method?.id === BUILTIN_METHOD_ID
-    ? BUILTIN_BATCH_SIZE
-    : snapshotQuery.data?.stages.find(stage => stage.episodic)?.episodic?.batchSize
+  const selected = method?.id === BUILTIN_METHOD_ID ? definition : snapshotQuery.data
+  const batchSize = selected?.stages.find(stage => stage.episodic)?.episodic?.batchSize
   const story = sourceMode === 'paste' ? draft.text : contentQuery.data ?? ''
   const episodes = batchSize === undefined ? undefined : draft.episodes ?? String(detectEpisodeCount(story) ?? batchSize)
   const methodFailed = snapshotQuery.isError && !snapshotQuery.data
@@ -114,7 +113,7 @@ export function CreateScriptModal({ actions, scope, draft, onDraftChange, onClos
   const create = async (title: string, chosen: MethodSummary, count: number) => {
     let methodId = chosen.id
     if (methodId === BUILTIN_METHOD_ID) {
-      const summary = await actions.publishMethod(scope, builtinMethod(t))
+      const summary = await actions.publishMethod(scope, { ...definition, purpose: 'builtin' })
       methodId = summary.id
       queryClient.setQueryData(playbooksKeys.method(methodId), summary)
       const { id, name, stageCount, updatedAt } = summary

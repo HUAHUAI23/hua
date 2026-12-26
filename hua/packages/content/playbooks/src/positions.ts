@@ -61,8 +61,15 @@ export function validateMethod(method: MethodDefinition): void {
           const other = steps.get(ref.stepId)
           if (other?.stageId !== ref.stageId || (other.scope === 'episode' && !perEpisode)) invalid()
         }
-        if (ref.kind === 'follows_delivery' && (!perEpisode || ref.stageId !== episodic?.follows)) invalid()
-        if (ref.kind === 'continuity' && (!perEpisode || ref.count !== episodic?.continuity)) invalid()
+        if (ref.kind === 'follows_delivery' && (!perEpisode || ref.stageId !== episodic?.follows
+          || (ref.after !== undefined && (legacy || !inRange(ref.after, 0, 5))))) invalid()
+        if (ref.kind === 'continuity') {
+          if (!perEpisode) invalid()
+          if (ref.stageId === undefined) {
+            if (ref.count !== episodic?.continuity) invalid()
+          } else if (legacy || !inRange(ref.count, 1, 5)
+            || !method.stages.some(stage => stage.id === ref.stageId && stage.episodic?.follows === id)) invalid()
+        }
       }
       steps.set(step.id, { stageId: id, scope: step.scope })
     }
@@ -107,7 +114,7 @@ export function expand(method: MethodDefinition, episodes: readonly EpisodeSpec[
           inputs.add(source?.get(episode) ?? source?.get(null) ?? invalid())
         } else if (ref.kind === 'follows_delivery') {
           inputs.add(followed ?? invalid())
-        } else if (ref.kind === 'continuity' && episode !== null) {
+        } else if (ref.kind === 'continuity' && ref.stageId === undefined && episode !== null) {
           for (let n = Math.max(1, episode - ref.count); n < episode; n++) {
             inputs.add(delivered.get(n) ?? invalid())
           }

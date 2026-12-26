@@ -2,7 +2,7 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { DocumentScope } from '@hua/documents/types'
-import type { ContextRef, MethodDefinition, MethodSnapshot, StageDefinition, StepDefinition } from '@hua/playbooks/types'
+import { BUILTIN_METHOD_ID, type ContextRef, type MethodDefinition, type MethodSnapshot, type StageDefinition, type StepDefinition } from '@hua/playbooks/types'
 import { mapPlaybookErrorKey } from './domain.ts'
 import type { TranslateFn } from './locales.ts'
 import { copyStage, inputKey, inputOptions, newStage, newStep, withSteps } from './methodDraft.ts'
@@ -11,8 +11,8 @@ import styles from './playbooks.module.css'
 
 function initialDraft(snapshot?: MethodSnapshot): MethodDefinition {
   if (snapshot) {
-    const { name, language, formatVersion, stages, delivery } = snapshot
-    return { name, language, formatVersion, stages, delivery }
+    const { id: _id, updatedAt: _updatedAt, scope: _scope, stageCount: _count, ...definition } = snapshot
+    return definition
   }
   const stage = newStage()
   const [step] = stage.steps
@@ -48,7 +48,7 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
   const dragging = useRef<number | null>(null)
   const client = useQueryClient()
   const publish = useMutation({
-    mutationFn: () => actions.publishMethod(scope, draft),
+    mutationFn: () => actions.publishMethod(scope, snapshot?.id === BUILTIN_METHOD_ID ? { ...draft, purpose: 'activate' } : draft),
     onSuccess: async result => {
       client.setQueryData(playbooksKeys.method(result.id), result)
       await client.invalidateQueries({ queryKey: playbooksKeys.methods(scope) })
@@ -77,8 +77,14 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
     switch (ref.kind) {
       case 'source': return t('sourceText')
       case 'step': return labels.get(ref.stepId)
-      case 'continuity': return `${t('priorEpisodes')} (${ref.count})`
-      case 'follows_delivery': return t('sameEpisode')
+      case 'continuity': {
+        const stage = stages.find(item => item.id === ref.stageId)
+        const label = `${t('priorEpisodes')} (${ref.count})`
+        return stage ? `${stage.title} · ${label}` : label
+      }
+      case 'follows_delivery':
+        if (ref.after) return `${t('sameEpisode')} · ${t('followingEpisodes')} (${ref.after})`
+        return t('sameEpisode')
     }
   }
 
@@ -199,6 +205,8 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
         </div>
         {stages.map(renderStage)}
         <button type="button" aria-invalid={!stages.length} onClick={() => { setStages([...stages, newStage()]) }}>{t('addStage')}</button>
+        <label>{t('methodDescription')}<input maxLength={2000} value={draft.description ?? ''}
+          onChange={e => { setDraft({ ...draft, description: e.target.value }) }} /></label>
         <label>{t('methodDelivery')}<select value={target?.stepId ?? ''} aria-invalid={!target} onChange={e => {
           const pos = positions.find(item => item.stepId === e.target.value)
           if (pos) setDraft({ ...draft, delivery: { stageId: pos.stageId, stepId: pos.stepId } })
