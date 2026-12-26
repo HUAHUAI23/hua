@@ -1056,6 +1056,38 @@ describe('method editor', () => {
     expect(bench.playbooks.method(method.id).modules?.[0]).toEqual(first)
   })
 
+  it('requires the last delivery step when modules upgrade an earlier delivery', async () => {
+    const { bench, editor, method } = await openEditor()
+    choose(editor.getByLabelText(en.methodDelivery), /Writing \/ Draft/)
+    fireEvent.click(editor.getByText(en.moduleEditor))
+    fireEvent.click(editor.getByText(en.kitAddModule))
+    fireEvent.click(editor.getByText(en.publish))
+    const delivery = editor.getByLabelText(en.methodDelivery)
+    await waitFor(() => { expect(document.activeElement).toBe(delivery) })
+    expect(editor.getByText(en.deliveryMustBeLast)).toBeTruthy()
+    expect(bench.publishMethod).not.toHaveBeenCalled()
+    choose(delivery, /Writing \/ Final/)
+    expect(editor.queryByText(en.deliveryMustBeLast)).toBeNull()
+    fireEvent.click(editor.getByText(en.publish))
+    await waitFor(() => { expect(bench.publishMethod).toHaveBeenCalledWith(method.scope, expect.objectContaining({
+      formatVersion: 2, delivery: method.delivery, modules: [expect.anything()],
+    })) })
+  })
+
+  it('keeps delivery on the new last step when appending with modules', async () => {
+    const { bench, editor, method } = await openEditor(false, true)
+    fireEvent.click(editor.getByText(en.addStep))
+    const guide = within(screen.getByRole('dialog', { name: en.choosePurpose }))
+    fireEvent.click(guide.getByText(en.combine))
+    fireEvent.click(guide.getByText(en.addStep))
+    fireEvent.click(editor.getByText(en.publish))
+    await waitFor(() => { expect(bench.publishMethod).toHaveBeenCalledTimes(1) })
+    const copy = bench.playbooks.listMethods(method.scope).items.find(item => item.id !== method.id)
+    const saved = bench.playbooks.method(copy!.id)
+    expect(saved.stages[0]!.steps).toHaveLength(3)
+    expect(saved.delivery).toEqual({ stageId, stepId: saved.stages[0]!.steps[2]!.id })
+  })
+
   it('adds a fixed module, changes participation and deletes it only after detaching', async () => {
     const { editor } = await openEditor(false)
     fireEvent.click(editor.getByText(en.moduleEditor))

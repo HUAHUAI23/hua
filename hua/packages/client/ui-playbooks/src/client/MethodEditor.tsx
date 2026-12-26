@@ -107,6 +107,9 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
   const targets = positions.filter(p => draft.formatVersion === 1 || p.final)
   const target = targets.find(p => p.stageId === delivery?.stageId && p.stepId === delivery.stepId)
 
+  const wrongDelivery = !target && draft.formatVersion === 2 && positions.some(p =>
+    p.stageId === delivery?.stageId && p.stepId === delivery.stepId && !p.final)
+
   const chooseLanguage = useCallback((language: MethodDefinition['language']) => { setDraft(value => ({ ...value, language })) }, [])
   const chooseDelivery = useCallback((value: string) => {
     const pos = positions.find(item => item.stepId === value)
@@ -261,10 +264,10 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
           invalid?.focus()
           invalid?.scrollIntoView({ block: 'center' })
         }
-        if (stage?.hidden) {
-          setSelectedId(stages.find(item => item.id === stage.dataset.stage)?.id)
-          requestAnimationFrame(focusInvalid)
         setModulesOpen(false)
+        if (stage?.hidden || modulesOpen) {
+          if (stage?.hidden) setSelectedId(stages.find(item => item.id === stage.dataset.stage)?.id)
+          requestAnimationFrame(focusInvalid)
         } else focusInvalid()
       } else if (target) publish.mutate({ ...draft, delivery: { stageId: target.stageId, stepId: target.stepId } })
     }}>
@@ -308,7 +311,7 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
                 <Select value={draft.language} onChange={chooseLanguage}
                   options={[{ value: 'zh-Hans', label: '中文' }, { value: 'en', label: 'English' }]} />
               </Field>
-              {!!stages.length && <Field label={t('methodDelivery')} error={!target ? t('brokenRef') : undefined}>
+              {!!stages.length && <Field label={t('methodDelivery')} error={wrongDelivery ? t('deliveryMustBeLast') : !target ? t('brokenRef') : undefined}>
                 <Select value={target?.stepId ?? ''} placeholder={t('brokenRef')}
                   options={targets.map(pos => ({ value: pos.stepId, label: pos.label }))} onChange={chooseDelivery} />
               </Field>}
