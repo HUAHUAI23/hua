@@ -79,3 +79,7 @@
 | 对话中的附件与参考片分镜区 | `chat-attachments-{light,dark}.png` | `features/workflow-canvas/agent-chat/components/AgentAttachmentChip.tsx`、`agent-capabilities/production/panels/ReferencePanel.tsx` | #801、#809 |
 | 生成任务与审批卡片（含参考片顶部开关） | `chat-generation-cards-{light,dark}.png` | `features/agent-session/components/*`、`agent-capabilities/production/panels/ReferencePanel.tsx` | #801、#809 |
 | 参考片面板（逐镜拆解视图） | `reference-panel-{light,dark}.png` | `features/agent-capabilities/production/panels/ReferencePanel.tsx`、`reference-span.tsx` | #809 |
+
+### 提示词包补拍（#845）
+
+`prompts-{list,editor}-{1440,1100}-{light,dark}.png` 为高 900 像素的列表、分镜编辑器，共 8 张，另计于上方最初的 72 张。临时副本启动 mina Web 的 Vite，挂载原版 `PromptPackagesSection`、主题、中文语言与登录上下文，向查询缓存填入模拟的内置包、个人包和两个分镜模块。通过列表打开个人包，点击「分镜表创作」后拍摄。未启动 API、未使用真实账户。
