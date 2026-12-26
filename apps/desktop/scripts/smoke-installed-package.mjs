@@ -9,6 +9,9 @@ import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { configureByok, generatedThumbnail } from '../../../hua/e2e/fixtures.ts'
+import {
+  addImageConnection, closeConnectionResult, connectionCard, generateImage, openModelsSettings,
+} from '../../../hua/e2e/helpers/product-ui.ts'
 import { brand } from '../src/brand.ts'
 import { readPackagedCloud } from '../src/cloud-environment.ts'
 import { verifyFfmpegResources } from '../src/ffmpeg-resources.ts'
@@ -169,10 +172,6 @@ function assertNoKeychainAccess(output, scenario) {
 
 const ACCEPTANCE_UPSTREAM = 'Hua acceptance'
 const SETTINGS_TRIGGER = /^(Settings|设置)$/u
-const MODELS_SECTION = /^(Models & connections|模型与连接)$/u
-const ADD_CONNECTION = /^(Add connection|新增连接)$/u
-const SAVE_CONNECTION = /^(Save connection|保存连接)$/u
-const CREDENTIAL_MISSING = /No key saved|未配置密钥/u
 
 const ACCOUNT_SECTION = /^(Account|账号)$/u
 const ACCOUNT_REGION = /^(Hua account|Hua 账号)$/u
@@ -229,52 +228,29 @@ function assertHostCloud(output, environment) {
 }
 
 /**
- * Open Settings > Models & connections in the workspace window, as a user does from the sidebar.
- * @param {any} page Playwright page of the main workspace.
- */
-async function openModelsSettings(page) {
-  await page.getByRole('button', { name: SETTINGS_TRIGGER }).first().click({ timeout: 15_000 })
-  const dialog = page.getByRole('dialog').first()
-  await dialog.getByRole('button', { name: MODELS_SECTION }).click({ timeout: 15_000 })
-  await page.locator('#hua-settings-models-title').waitFor({ state: 'visible', timeout: 60_000 })
-}
-
-/**
  * Add a BYOK image connection whose API key the Host writes to the system keychain.
  * @param {any} page Playwright page of the main workspace.
  * @param {string} apiKey Disposable key.
  */
 async function saveConnectionKey(page, apiKey) {
   await openModelsSettings(page)
-  await page.getByRole('button', { name: ADD_CONNECTION }).first().click({ timeout: 15_000 })
-  const title = page.locator('#hua-connection-form-title')
-  await title.waitFor({ state: 'visible', timeout: 15_000 })
-  await page.locator('#hua-conn-kind').selectOption('image')
-  await page.locator('#hua-conn-upstream').fill(ACCEPTANCE_UPSTREAM)
-  await page.locator('#hua-conn-secret').fill(apiKey)
-  await page.locator('#hua-conn-models').fill('acceptance-image-model')
-  const form = page.getByRole('dialog', { name: /BYOK/u })
-  const closed = title.waitFor({ state: 'detached', timeout: 60_000 }).then(() => 'closed', () => 'open')
-  const failed = form.getByRole('alert').first().waitFor({ state: 'visible', timeout: 60_000 }).then(() => 'error', () => 'open')
-  await page.getByRole('button', { name: SAVE_CONNECTION }).click({ timeout: 15_000 })
-  const outcome = await Promise.race([closed, failed])
-  if (outcome !== 'closed') {
-    const message = outcome === 'error' ? await form.getByRole('alert').first().innerText().catch(() => '') : 'the form stayed open'
-    throw new Error(`desktop acceptance: Models settings could not save the connection key: ${message}`)
-  }
-  await assertConnectionKeyConfigured(page)
+  const dialog = await addImageConnection(page, { vendor: /^Volcengine/u, apiKey, name: ACCEPTANCE_UPSTREAM })
+  await closeConnectionResult(dialog)
+  await assertConnectionKeyConfigured(page, apiKey)
 }
 
 /**
- * Require the acceptance connection card to report a configured key, which the Host derives from the keychain document.
- * @param {any} page Playwright page of the main workspace.
+ * Require the acceptance connection card to show the saved key's mask, which the Host only reports for a key that
+ * its keychain document holds.
+ * @param {any} page Playwright page showing Models & connections.
+ * @param {string} apiKey Saved key.
  */
-async function assertConnectionKeyConfigured(page) {
-  const heading = page.getByRole('heading', { name: ACCEPTANCE_UPSTREAM, exact: true })
-  await heading.waitFor({ state: 'visible', timeout: 60_000 })
-  const card = page.locator('li', { has: heading })
-  const text = await card.innerText()
-  if (CREDENTIAL_MISSING.test(text)) throw new Error('desktop acceptance: the acceptance connection reports no saved key')
+async function assertConnectionKeyConfigured(page, apiKey) {
+  const card = connectionCard(page, ACCEPTANCE_UPSTREAM)
+  await card.waitFor({ state: 'visible', timeout: 60_000 })
+  if (!(await card.innerText()).includes(`••••${apiKey.slice(-4)}`)) {
+    throw new Error('desktop acceptance: the acceptance connection reports no saved key')
+  }
 }
 
 /**
@@ -349,7 +325,7 @@ async function verifyFirstSavedKey(executable, home) {
     timeoutMs: SCENARIO_TIMEOUT_MS,
     workspaceAction: async (page) => {
       await openModelsSettings(page)
-      await assertConnectionKeyConfigured(page)
+      await assertConnectionKeyConfigured(page, apiKey)
     },
   })
   if (!reopened.hostOutput.includes('hua keychain: safe-storage decrypt request completed')) {
@@ -397,11 +373,7 @@ async function verifyGeneratedImage(executable) {
       diagnosticDirectory: join(screenshotRoot, 'diagnostics', 'generated-image'),
       timeoutMs: SCENARIO_TIMEOUT_MS,
       workspaceAction: async page => {
-        await page.getByRole('button', { name: /Node preview|节点预览/ }).click()
-        await page.getByLabel(/^(Prompt|提示词)$/).fill('画一只猫')
-        const node = page.locator('.react-flow__node').filter({ hasText: '画一只猫' })
-        await node.waitFor({ state: 'visible' })
-        await page.getByRole('button', { name: /^(Run|运行)$/ }).click()
+        const node = await generateImage(page, '画一只猫')
         const image = node.getByRole('img')
         await image.waitFor({ state: 'visible', timeout: 60_000 })
         const bytes = await generatedThumbnail(image)

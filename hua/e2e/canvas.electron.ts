@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { recording } from '../packages/generation/generation-openai-images/tests/fixtures/images.ts'
 import { expect, test, type Locator, type Page } from 'playwright/test'
 import { generatedThumbnail, withApp, type PreparedEpisode } from './fixtures.ts'
+import { addImageNode, generateImage } from './helpers/product-ui.ts'
 import { createScriptedLlmServer } from './fixtures/three-shot-llm.ts'
 import { THREE_SHOT_VIDEO_MODEL_KEY } from './fixtures/three-shot-video-chain.ts'
 
@@ -21,11 +22,6 @@ async function expectInsideCanvas(page: Page, target: Locator) {
 }
 
 /** Create an image generation node through the "New node" menu, which leaves it selected with its composer open. */
-async function addImageNode(page: Page) {
-  await page.getByRole('button', { name: /New node|新建节点/ }).click()
-  await page.getByRole('menuitem', { name: /Generate image|生成图片/ }).click()
-}
-
 test('启动桌面应用并新建画布', async () => {
   await withApp(async ({ openCanvas, page }) => {
     await openCanvas()
@@ -100,11 +96,7 @@ test('菜单新建生图节点可撤销，撤销后可继续新建', async () =>
 test('手动运行生图节点后显示已入库的图片', async () => {
   await withApp(async ({ openCanvas, page, requests, home, waitForNode }) => {
     await openCanvas()
-    await addImageNode(page)
-    await page.getByLabel(/^(Prompt|提示词)$/).fill('画一只猫')
-    const card = await waitForNode('画一只猫')
-    await page.screenshot({ path: test.info().outputPath('prompt.png') })
-    await page.getByTestId('node-run-button').click()
+    const card = await generateImage(page, '画一只猫')
     await expect(card).toContainText(/Completed|已完成/)
     await expect(page.locator('.react-flow__node a[download]')).toBeVisible()
     const image = card.getByRole('img')

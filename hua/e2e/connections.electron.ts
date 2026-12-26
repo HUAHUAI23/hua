@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, test } from 'playwright/test'
 import { withApp } from './fixtures.ts'
+import { addImageConnection, closeConnectionResult, connectionCard, openModelsSettings } from './helpers/product-ui.ts'
 import { stubSafeStorage } from './helpers/safe-storage.ts'
 
 const apiKey = 'e2e-connection-key-1234'
@@ -87,5 +88,22 @@ test('没有连接时新增火山方舟图片连接，只填密钥，画布即�
     await choose('image/volcengine/doubao-seedream-5-5-261028')
     await expect(missing).toHaveCount(0)
     await shot('canvas')
+  }, { imageConnection: false })
+})
+
+// 安装包验收用同一组操作保存密钥。
+test('用向导保存的密钥在重启后仍显示已配置', async () => {
+  test.setTimeout(150_000)
+  await withApp(async ({ page, electron, restart }) => {
+    await stubSafeStorage(electron())
+    await openModelsSettings(page)
+    const dialog = await addImageConnection(page, { vendor: /^Volcengine/, apiKey, name: '验收连接' })
+    await closeConnectionResult(dialog)
+    await expect(connectionCard(page, '验收连接')).toContainText('••••1234')
+
+    const reopened = await restart()
+    await stubSafeStorage(electron())
+    await openModelsSettings(reopened)
+    await expect(connectionCard(reopened, '验收连接')).toContainText('••••1234')
   }, { imageConnection: false })
 })
