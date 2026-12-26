@@ -135,7 +135,10 @@ function workbench(app: App, model: ReturnType<typeof scriptedModel>) {
     const published = model.tools.get('publish')!
     expect(published.failed, published.text).toBe(false)
     expect(JSON.parse(published.text)).toMatchObject({ status: 'method', stageCount: 1 })
-    await app.chat(prompts.reset)
+    await expect(app.page.getByText(`${prompts.publish}：已处理`)).toBeVisible()
+    const composer = app.page.getByRole('textbox', { name: /Message or run a task|发消息或创建任务/ })
+    await composer.fill(prompts.reset)
+    await composer.press('Enter')
     await expect.poll(() => model.tools.get('reset')?.failed).toBe(false)
 
     await open()
