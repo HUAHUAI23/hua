@@ -1141,6 +1141,18 @@ async function permissionProfile(allowedApps: Array<{ id: string; name: string; 
   return { ...f, profile }
 }
 
+it('withdraws tools from live agents while keeping desktop permissions available and restores them on demand', async () => {
+  const f = await permissionProfile()
+  const currentTool = () => f.ctx.tools.get('cua', f.handle.agent)
+  expect(currentTool()).toBeDefined()
+  await f.ctx.settings.update('ui-cua', { enabled: false })
+  expect(currentTool()).toBeUndefined()
+  expect(await f.ctx.cuaAccess.systemStatus()).toMatchObject({ platform: 'darwin' })
+  expect(await readFile(f.profile.patchPath, 'utf8')).toContain('enabled: false')
+  await f.ctx.settings.update('ui-cua', { enabled: true })
+  expect(currentTool()).toBeDefined()
+})
+
 it('changes the active profile input policy for an existing agent before any approval or native input', async () => {
   const f = await permissionProfile()
   expect(f.ctx.cuaAccess.systemInputConfiguration()).toEqual({ blocked: true, writable: true })
