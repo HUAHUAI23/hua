@@ -1,6 +1,6 @@
 # Hua 桌面端端到端测试
 
-PR 的 `build:check` 会单独检查桌面用例。加载工程师环境后，可在仓库根目录运行 `pnpm exec tsc-compat -p hua/e2e/tsconfig.json` 复现这一步，无需启动 Electron。
+PR 的 `build:check` 分别检查桌面用例和 [M3 离线验收脚本](m3/README.md)。加载工程师环境并构建引用项目后，可在仓库根目录分别运行 `pnpm exec tsc-compat -p hua/e2e/tsconfig.json` 和 `pnpm exec tsc-compat -p hua/e2e/m3/tsconfig.json`，无需启动 Electron。
 
 在仓库根目录安装锁定的工作区依赖并完成桌面构建。媒体导入用例要求设置 HUA_FFMPEG_ROOT。Linux x64 首次运行时用下列脚本准备固定版本的 LGPL shared 包，后续可复用该目录。其他平台按[资源清单](../packages/media/ffmpeg/README.md)同时设置版本和两个 SHA-256。以下示例使用 E2 槽位，其他工程师替换为自己的角色。
 
