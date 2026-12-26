@@ -111,6 +111,38 @@ it('采样后显示外发范围，改选区后重新采样，一次发起分析'
   expect(api.analyze).toHaveBeenCalledWith(expect.objectContaining({ model: 'recorded/other' }), expect.objectContaining({ fingerprint: 'fp' }))
 })
 
+it('预览后改价只点一次分析，提交最新指纹和金额', async () => {
+  const { panel, api } = fixture(['recorded/vision'])
+  const view = render(panel)
+  fireEvent.click(await view.findByText(zh.reference_sample))
+  const analyze = await view.findByText(zh.analyze)
+  const latest = { source: 'byok', frameCount: 2, fingerprint: 'updated', summary: '发送静帧', amount: 3, currency: 'CNY' }
+  api.estimate.mockResolvedValue(latest)
+  fireEvent.click(analyze)
+  await waitFor(() => { expect(api.analyze).toHaveBeenCalledOnce() })
+  expect(api.analyze).toHaveBeenCalledWith({ referenceId: 'ref', sampleId: 'sample', model: 'recorded/vision' }, latest)
+  expect(view.queryByRole('alert')).toBeNull()
+})
+
+it('帧数变化时先更新说明，启动失败后可用同一采样重试', async () => {
+  const { panel, api } = fixture(['recorded/vision'])
+  const view = render(panel)
+  fireEvent.click(await view.findByText(zh.reference_sample))
+  const analyze = await view.findByText(zh.analyze)
+  api.estimate.mockResolvedValue({ source: 'byok', frameCount: 3, fingerprint: 'new', summary: '发送静帧', amount: 2, currency: 'CNY' })
+  fireEvent.click(analyze)
+  await view.findByText(/发送静帧 · 3 帧/)
+  expect(api.analyze).not.toHaveBeenCalled()
+  api.analyze.mockRejectedValueOnce(new Error('offline'))
+  fireEvent.click(view.getByText(zh.analyze))
+  const retry = await view.findByText(zh.retry)
+  expect(view.queryByText(zh.analyze)).toBeNull()
+  fireEvent.click(retry)
+  fireEvent.click(await view.findByText(zh.analyze))
+  await waitFor(() => { expect(api.analyze).toHaveBeenCalledTimes(2) })
+  expect(api.sample).toHaveBeenCalledOnce()
+})
+
 it('本地采样尚未返回时仍可取消另一客户端启动的作业', async () => {
   const { panel, api } = fixture()
   const pending = Promise.withResolvers<Awaited<ReturnType<typeof api.sample>>>()
