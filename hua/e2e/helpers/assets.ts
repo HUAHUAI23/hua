@@ -23,7 +23,8 @@ export async function openAssetsBoard(page: Page): Promise<Locator> {
 export async function expectAssetVisible(page: Page, nameOrRef: string | RegExp): Promise<Locator> {
   const board = page.getByTestId('hua-assets-board')
   await expect(board).toBeVisible()
-  const item = board.getByText(nameOrRef).first()
+  // The reference badge now contains the name too. Only the exact title opens the asset.
+  const item = board.getByTestId(/^hua-asset-card-/).getByText(nameOrRef, { exact: true })
   await expect(item).toBeVisible()
   return item
 }
