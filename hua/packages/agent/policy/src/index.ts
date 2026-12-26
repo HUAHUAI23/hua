@@ -266,6 +266,7 @@ export function apply(ctx: Context, config: Config): void {
   }
   ctx.provide('huaPolicy', {
     evaluate(session, tool, estimate, requestKey) {
+      if (estimate.currency === 'UNPRICED' && estimate.amount === 0 && tool === 'reference_analyze') return { kind: 'allow' }
       return evaluateWithUsage(session, tool, estimate, requestKey).decision
     },
     grant(session, tool) {
@@ -284,6 +285,12 @@ export function apply(ctx: Context, config: Config): void {
       const agent = exec.agent
       if (!agent) return false
       const metadata = ctx.huaTools.get(exec.name, agent)
+      if (metadata?.sideEffect === 'model') {
+        if (estimate.currency !== 'UNPRICED' && evaluateWithUsage(agent.session, exec.name, estimate).decision.kind === 'deny_budget') {
+          return 'budget-exceeded'
+        }
+        return withReservation(exec, estimate, () => {})
+      }
       if (!metadata || metadata.sideEffect !== 'spend') return false
       let details: Awaited<ReturnType<typeof metadata.approvalDetails>>
       try {

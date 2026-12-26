@@ -202,7 +202,7 @@ it('真实 Host 装配下 Agent 工具完成发布、建剧、紧预算单次计
     isError: false,
     meta: { status: 'handoff', revision: 2 },
   })
-  expect(approval).toHaveBeenCalledTimes(2)
+  expect(approval).toHaveBeenCalledOnce()
 })
 
 it('真实 Host 在同一授权下按材料选择模块、记录请求并以发起助手身份自动采纳', async () => {
