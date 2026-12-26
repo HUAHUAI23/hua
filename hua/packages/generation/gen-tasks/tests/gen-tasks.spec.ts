@@ -7,7 +7,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { createTestEnvironment } from '@hua/test-support'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import type { JobHooks, JobId } from '@deepseek-ai/dsh-jobs'
-import { createFakeCloudAccess } from '@hua/account'
+import { AccountError, createFakeCloudAccess } from '@hua/account'
 import { FakeConnectionsService } from '@hua/connections'
 import { isUuidV7, uuidv7, newConnectionId, newEdgeId, newGenTaskId, newNodeId, newProjectId } from '@hua/ids'
 import { CanvasError, type CanvasSnapshot } from '@hua/canvas'
@@ -32,6 +32,7 @@ import {
 } from '@hua/provider-callers'
 import type { ConnectionRoute, CostEstimate, ValidatedGeneration } from '@hua/generation'
 import { replaySeedreamResponse, seedreamRecordings } from '../../../provider-callers/provider-callers/tests/fixtures/volcengine-ark-seedream.ts'
+import { createFakeCloudMediaSetup } from '../../generation-cloud/src/index.ts'
 import { prepareMedia } from '../src/media.ts'
 import { GEN_TASK_MIGRATIONS } from '../src/schema.ts'
 import * as genTasksPlugin from '../src/index.ts'
@@ -172,6 +173,146 @@ describe('@hua/gen-tasks', () => {
       await vi.waitFor(() => { expect(service.get(id)?.errorCode).toBe('HUA_TASK_APPROVAL_REQUIRED') })
       expect(submit).not.toHaveBeenCalled()
     } finally { service.dispose() }
+  })
+
+  describe('cloud media gateway', () => {
+    async function gatewayFixture() {
+      const { deps, service, env, store, media } = await fixture()
+      service.dispose()
+      const { account, connections, caller, gateway, routeResolver } = createFakeCloudMediaSetup()
+      const binding = account.bind({ userId: 'user', accountId: 'original', environment: 'https://api.example.test' })
+      const generation = new HuaGenerationService()
+      generation.models.register(openAIImageSpec)
+      generation.registerCaller(caller.format, caller.key, caller)
+      const projectId = newProjectId()
+      const canvas = {
+        get: () => ({ id: origin.canvasId, title: 'c', projectId, createdAt: 1, updatedAt: 1 }),
+        read: (): never => { throw new Error('unexpected standalone canvas') },
+      }
+      store.registerOwnerScope('task', taskProjectScope(env.database, canvas))
+      store.registerOwnerKind('canvas_node', 'backup')
+      store.registerOwnerScope('canvas_node', () => projectId)
+      store.ref(media.id, { kind: 'canvas_node', id: origin.nodeId, role: 'source' })
+      const request = vi.spyOn(account, 'request')
+      const submit = vi.spyOn(generation, 'submit')
+      const instances: GenTasksService[] = []
+      cleanup = async () => {
+        for (const tasks of instances) tasks.dispose()
+        await env.cleanup()
+      }
+      const open = (overrides: Partial<GenTaskDependencies> = {}) => {
+        const tasks = new GenTasksService({
+          ...deps, canvas: () => canvas, createToken: () => uuidv7(),
+          validate: input => generation.validate(input), submit: (task, route) => generation.submit(task, route),
+          resolveCaller: (format, model) => generation.callers.resolve(format, model),
+          currentCloudBinding: () => binding, selectConnection: choice => connections.select(choice),
+          listConnections: kind => connections.list(kind), resolveRoute: (...args) => routeResolver.resolve(...args), ...overrides,
+        })
+        instances.push(tasks)
+        return tasks
+      }
+      const input = { origin, source: 'cloud' as const, idempotencyKey: 'create',
+        draft: { model: openAIImageSpec.key, params: { prompt: 'sky' } } }
+      const stored = () => env.database.read(db => db.get('SELECT * FROM gen_tasks'))
+      return { open, input, stored, media, gateway, request, submit, routeResolver, database: env.database }
+    }
+
+    it('streams each approved original and commits only ordered gateway IDs before a single paid POST', async () => {
+      const { open, input, stored, media, gateway, request } = await gatewayFixture()
+      const upload = vi.spyOn(gateway.uploadTransport, 'request')
+      const respond = gateway.respond.bind(gateway)
+      let beforeSubmit: ReturnType<typeof stored>
+      vi.spyOn(gateway, 'respond').mockImplementation((binding, operation, signal) => {
+        if (operation.name === 'submitMediaTask') beforeSubmit = stored()
+        return respond(binding, operation, signal)
+      })
+      const tasks = open()
+      const item = { mediaObjectId: media.id, kind: 'image' as const, role: 'reference' as const }
+      const { id } = tasks.create({ ...input, draft: { ...input.draft, media: [item, item] } })
+      await vi.waitFor(() => { expect(tasks.get(id)?.status).toBe('running') })
+      const token = String(stored()?.submission_token)
+      const ids = JSON.parse(String(stored()?.cloud_inputs_json)) as string[]
+      expect(new Set(ids).size).toBe(2)
+      expect(ids.every(isUuidV7)).toBe(true)
+      expect(beforeSubmit).toMatchObject({ status: 'submitting', submission_token: token, cloud_inputs_json: JSON.stringify(ids) })
+      expect(upload).toHaveBeenCalledTimes(2)
+      expect(request.mock.calls.map(([, operation]) => operation)).toEqual([
+        ...['0', '1'].map(slot => ({ name: 'prepareMediaInput', body: {
+          slot, kind: 'image', model: input.draft.model, client_task_id: token,
+          bytes: String(media.bytes), sha256: media.sha256, mime: media.mime,
+        } })),
+        { name: 'submitMediaTask', idempotencyKey: token, body: {
+          client_task_id: token, kind: 'image', model: input.draft.model, inputs: ids,
+          params: { prompt: 'sky', size: '1024x1024', quality: 'medium' },
+        } },
+      ])
+      expect(JSON.stringify(stored())).not.toContain(gateway.uploadOrigin)
+      expect(gateway.freezes).toEqual([{ accountId: 'original', clientTaskId: token, taskId: stored()?.provider_task_id }])
+    })
+
+    it('stops before the paid POST if the uploaded input IDs cannot be saved', async () => {
+      const { open, input, media, request, gateway, database, stored } = await gatewayFixture()
+      database.transaction(db => {
+        db.run(`CREATE TEMP TRIGGER fail_inputs BEFORE UPDATE OF cloud_inputs_json ON gen_tasks
+          WHEN NEW.cloud_inputs_json IS NOT NULL BEGIN SELECT RAISE(ABORT, 'write failed'); END`)
+      })
+      const tasks = open()
+      const draft = { ...input.draft, media: [{ mediaObjectId: media.id, kind: 'image' as const }] }
+      const { id } = tasks.create({ ...input, draft })
+      await vi.waitFor(() => { expect(tasks.get(id)).toMatchObject({ status: 'failed', errorCode: 'HUA_TASK_PERSISTENCE_FAILED' }) })
+      expect(stored()?.cloud_inputs_json).toBeNull()
+      expect(request.mock.calls.map(([, operation]) => operation.name)).toEqual(['prepareMediaInput'])
+      expect(gateway.freezes).toHaveLength(0)
+    })
+
+    it('rejects inaccessible media before requesting a ticket or freezing credit', async () => {
+      const { open, input, media, request, gateway } = await gatewayFixture()
+      const tasks = open({ canvas: () => undefined })
+      const draft = { ...input.draft, media: [{ mediaObjectId: media.id, kind: 'image' as const }] }
+      const { id } = tasks.create({ ...input, draft })
+      await vi.waitFor(() => { expect(tasks.get(id)).toMatchObject({ status: 'failed', errorCode: 'HUA_GEN_INVALID_CONFIG' }) })
+      expect(request).not.toHaveBeenCalled()
+      expect(gateway.freezes).toHaveLength(0)
+    })
+
+    it.each(['404', 'network failure'])('recovers a committed but unsent key by GET only after %s', async failure => {
+      const { open, input, stored, gateway, request, submit, routeResolver } = await gatewayFixture()
+      const first = open({
+        async resolveRoute(...args) {
+          const route = await routeResolver.resolve(...args)
+          first.dispose()
+          return route
+        },
+      })
+      const { id } = first.create(input)
+      await vi.waitFor(() => { expect(stored()?.status).toBe('submitting') })
+      const token = String(stored()?.submission_token)
+      expect(isUuidV7(token)).toBe(true)
+      if (failure !== '404') request.mockRejectedValueOnce(new Error('offline'))
+      const restarted = open()
+      await vi.waitFor(() => { expect(restarted.get(id)).toMatchObject({
+        status: 'unknown', errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN',
+      }) })
+      expect(request.mock.calls.map(([, operation]) => operation)).toEqual([{ name: 'getMediaTaskByKey', clientTaskId: token }])
+      expect(stored()?.submission_token).toBe(token)
+      expect(submit).not.toHaveBeenCalled()
+      expect(gateway.freezes).toHaveLength(0)
+    })
+
+    it('keeps the key and never resends after timing out waiting for submission headers', async () => {
+      const { open, input, stored, request, gateway } = await gatewayFixture()
+      request.mockRejectedValueOnce(new AccountError('HUA_ACCOUNT_UNAVAILABLE', 'timeout', {
+        cause: new DOMException('timeout', 'TimeoutError'),
+      }))
+      const tasks = open()
+      const { id } = tasks.create(input)
+      await vi.waitFor(() => { expect(tasks.get(id)).toMatchObject({
+        status: 'unknown', errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN',
+      }) })
+      expect(request).toHaveBeenCalledOnce()
+      expect(request.mock.calls[0]?.[1]).toMatchObject({ name: 'submitMediaTask', idempotencyKey: stored()?.submission_token })
+      expect(gateway.freezes).toHaveLength(0)
+    })
   })
 
   describe('cloud quotes', () => {

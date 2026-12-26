@@ -27,7 +27,7 @@ import { MediaError, type MediaOwnerScope, type MediaStoreHost } from '@hua/medi
 import { canvasProject, type CanvasService } from '@hua/canvas'
 import { GEN_TASK_MIGRATIONS } from './schema.ts'
 import { checkCloudTaskBinding, type CloudTaskBinding } from './cloud-recovery.ts'
-import { prepareMedia } from './media.ts'
+import { cloudInputPreparer, prepareMedia } from './media.ts'
 import { Receipts, type DeliveryReceipts } from './receipts.ts'
 
 export type { DeliveryLease, DeliveryReceipts, TaskNotice } from './receipts.ts'
@@ -768,7 +768,7 @@ export class GenTasksService implements GenTasks {
       if (current?.status !== 'queued') return false
       const attempt = Number(current.attempt) + 1
       const result = db.run(`UPDATE gen_tasks SET status='submitting',status_version=status_version+1,attempt=?,
-        submission_token=?,connection_id=?,updated_at=? WHERE id=? AND status='queued' AND status_version=?`,
+        submission_token=?,connection_id=?,cloud_inputs_json=NULL,updated_at=? WHERE id=? AND status='queued' AND status_version=?`,
       [attempt, submissionToken, connection.id, now, id, task.statusVersion])
       if (Number(result.changes) !== 1) return false
       db.run(`INSERT INTO gen_task_attempts(task_id,attempt,submission_token,connection_id,state,started_at)
@@ -809,10 +809,14 @@ export class GenTasksService implements GenTasks {
           : undefined
         signal.throwIfAborted()
         if (this.#cancelIfBlocked(submitting, attempt.selection)) return
-        attempt.submission = 'sent'
+        const cloudInputs = route.source === 'cloud' && validated.media.length
+          ? this.#cloudInputs(submitting, attempt) : undefined
+        if (!cloudInputs) attempt.submission = 'sent'
         startedAt = this.#now()
         try {
-          start = await this.dependencies.submit(validated, resolveMedia ? { ...route, resolveMedia } : route)
+          start = await this.dependencies.submit(validated, {
+            ...route, ...(resolveMedia && { resolveMedia }), ...(cloudInputs && { cloudInputs }),
+          })
         } catch (error) {
           this.#recordCall(submitting, 'start', startedAt, providerCallFailureOutcome(error, signal))
           throw error
@@ -887,6 +891,32 @@ export class GenTasksService implements GenTasks {
       if (attempt.selection) this.dependencies.reportConnectionSuccess(attempt.selection)
       await this.#acceptReceipt(submitting, attempt, start, startedAt)
       return
+    }
+  }
+
+  #cloudInputs(task: GenTask, attempt: Attempt): NonNullable<ConnectionRoute['cloudInputs']> {
+    const { token, validated, controller } = attempt
+    return {
+      prepareInput: cloudInputPreparer(this.dependencies.mediaStore, this.dependencies.canvas?.(), task, validated),
+      onInputsPrepared: (key, ids) => {
+        controller.signal.throwIfAborted()
+        if (key !== token || ids.length !== validated.media.length || !this.#matchingBinding(task.id)) {
+          throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+        }
+        try {
+          this.dependencies.database.transaction(db => {
+            const result = db.run(`UPDATE gen_tasks SET cloud_inputs_json=?
+              WHERE id=? AND status='submitting' AND status_version=? AND submission_token=? AND cloud_inputs_json IS NULL`,
+            [JSON.stringify(ids), task.id, task.statusVersion, token])
+            if (Number(result.changes) !== 1) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+          })
+        } catch (error) {
+          if (error instanceof GenTaskError) throw error
+          throw new GenTaskError('HUA_TASK_PERSISTENCE_FAILED', { cause: error })
+        }
+        // Uploads are free. Only the following create request can freeze credit.
+        attempt.submission = 'sent'
+      },
     }
   }
 

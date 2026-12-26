@@ -62,11 +62,24 @@ export const name = 'hua-generation-route'
 /** Require both services so a missing store cannot trigger ambient credential resolution. */
 export const inject = ['connections', 'credentials']
 
+/** Host deployment allowlist for credential-free presigned PUT requests. */
+export type Config = Pick<CloudGenerationRouteOptions, 'trustedUploadOrigins'>
+
+function uploadOrigin(value: string): string {
+  const url = new URL(value)
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || url.pathname !== '/') {
+    throw unavailable()
+  }
+  return url.origin
+}
+
 /**
  * Mount the resolver. Only explicit real mode permits outbound requests.
  * @param ctx - Host providing the connection registry and credential service.
+ * @param config - Trusted object-storage origins. Omission disables uploads.
  */
-export function apply(ctx: Context): void {
+export function apply(ctx: Context, config: Config = {}): void {
+  const trustedUploadOrigins = (config.trustedUploadOrigins ?? []).map(uploadOrigin)
   const real = process.env.HUA_MODEL_MODE === 'real'
   const transport = createHttpTransport(real ? fetch : () => {
     return Promise.reject(new GenerationError('Mock mode requires an offline generation fixture', 'HUA_GEN_UNSUPPORTED'))
@@ -76,7 +89,7 @@ export function apply(ctx: Context): void {
     const resolver = createGenerationRouteResolver(ctx.connections, ctx.credentials, transport, lifetime.signal, () => {
       const account = real ? ctx.get('huaAccount') : undefined
       if (account?.state().phase !== 'signed-in') return undefined
-      return { account, trustedGatewayOrigin: account.gatewayBaseUrl }
+      return { account, trustedGatewayOrigin: account.gatewayBaseUrl, trustedUploadOrigins, uploadTransport: transport }
     })
     ctx.provide('generationRouteResolver', resolver)
     return () => { lifetime.abort() }
@@ -180,14 +193,7 @@ function resolveCloudRoute(
   if (!isAllowedGatewayUrl(base) || !isAllowedGatewayUrl(trusted) || base.origin !== trusted.origin) {
     throw unavailable()
   }
-  const allowedUploads = new Set<string>()
-  for (const rawOrigin of cloud.trustedUploadOrigins ?? []) {
-    const uploadUrl = new URL(rawOrigin)
-    if (uploadUrl.protocol !== 'https:' || uploadUrl.username || uploadUrl.password || uploadUrl.search || uploadUrl.hash) {
-      throw unavailable()
-    }
-    allowedUploads.add(uploadUrl.origin)
-  }
+  const allowedUploads = new Set((cloud.trustedUploadOrigins ?? []).map(uploadOrigin))
   const activeBinding = resolveActiveCloudBinding(cloud.account, pinned)
   return {
     connectionId: snapshot.id,
