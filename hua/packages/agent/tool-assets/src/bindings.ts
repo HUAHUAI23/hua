@@ -40,21 +40,38 @@ export function reserveImage(ctx: Context, origin: TaskOrigin, variant: AssetVar
   ))
 }
 
-/** 重放成功回执只绑定一次，用户移除后不再恢复。 */
+function requestFor(ctx: Context, task: GenTask) {
+  if (task.origin.initiator.author !== 'agent') return undefined
+  const row = ctx.huaDb.read(db => db.get('SELECT * FROM asset_image_requests WHERE node_id=?', [task.origin.nodeId]))
+  if (!row || !isDeepStrictEqual(TaskOriginSchema.parse(JSON.parse(String(row.origin_json))), task.origin)) return undefined
+  return row
+}
+
+/** 后台通知使用提交时的状态引用，重试时仍能定位原状态。 */
+export function requestedVariant(ctx: Context, task: GenTask) {
+  const row = requestFor(ctx, task)
+  return row && String(row.variant_ref)
+}
+
+/** 返回当前仍绑定的图片引用。重放成功回执不会恢复用户已移除的图片。 */
 export function bindImage(ctx: Context, task: GenTask) {
-  if (task.status !== 'succeeded' || task.origin.initiator.author !== 'agent') return false
+  if (task.status !== 'succeeded') return undefined
+  const row = requestFor(ctx, task)
+  if (!row) return undefined
   const { canvasId, nodeId } = task.origin
-  const row = ctx.huaDb.read(db => db.get('SELECT * FROM asset_image_requests WHERE node_id=?', [nodeId]))
-  if (!row || !isDeepStrictEqual(TaskOriginSchema.parse(JSON.parse(String(row.origin_json))), task.origin)) return false
-  if (row.linked === 1) return true
   const { projectId } = ctx.canvas.get(canvasId)
   const target = ctx.storyAssets.resolveRef(projectId ? { kind: 'project', id: projectId } : { kind: 'canvas', id: canvasId }, String(row.variant_ref))
-  if (target?.kind !== 'variant' || target.variantId !== row.variant_id) return false
-  const outputs = task.resources.filter(item => item.role === 'output')
-  if (!outputs.length) return false
-  for (const item of outputs) ctx.storyAssets.addImage(target.variantId, item.mediaId)
+  if (target?.kind !== 'variant' || target.variantId !== row.variant_id) return undefined
+  const [first, ...rest] = task.resources.filter(item => item.role === 'output')
+  if (!first) return undefined
+  if (row.linked === 1) {
+    return ctx.storyAssets.get(target.assetId).images.find(image =>
+      image.variantId === target.variantId && image.mediaId === first.mediaId)?.refKey
+  }
+  const image = ctx.storyAssets.addImage(target.variantId, first.mediaId)
+  for (const item of rest) ctx.storyAssets.addImage(target.variantId, item.mediaId)
   ctx.huaDb.transaction(db => db.run('UPDATE asset_image_requests SET linked=1 WHERE node_id=?', [nodeId]))
-  return true
+  return image.refKey
 }
 
 /** 各预设共享本地任务记录，恢复只读已有任务，不发起生成。 */

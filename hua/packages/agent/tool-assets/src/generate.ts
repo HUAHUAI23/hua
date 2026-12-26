@@ -6,14 +6,14 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
 import { ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import { defineHuaTool, huaToolText } from '@hua/agent-kit'
 import type {} from '@hua/connections'
-import { isSettledGenTaskStatus, type TaskOrigin } from '@hua/contracts'
+import type { TaskOrigin } from '@hua/contracts'
 import type {} from '@hua/flows'
 import { taskApprovalDigest, type GenTask } from '@hua/gen-tasks'
 import { quoteStillValid, taskQuote, type CostEstimate } from '@hua/generation'
 import type { AssetScope } from '@hua/story-assets'
 import type {} from '@hua/style-profiles'
 import { Big } from 'big.js'
-import { bindImage, installBindings, priorImage, reserveImage } from './bindings.ts'
+import { bindImage, installBindings, priorImage, requestedVariant, reserveImage } from './bindings.ts'
 
 interface Args {
   readonly refs: readonly string[]
@@ -111,38 +111,24 @@ function submit(ctx: Context, approved: Quote, item: Item, index: number, nodeId
   return task
 }
 
-function describe(ctx: Context, task: GenTask) {
+function describe(ctx: Context, task: GenTask, ref: string) {
+  const item = { ref, nodeId: task.origin.nodeId, status: task.status }
   if (task.status === 'succeeded') {
     try {
-      if (bindImage(ctx, task)) return '生成成功，已关联资产'
+      const imageRef = bindImage(ctx, task)
+      if (imageRef) return { ...item, imageRef, detail: `生成成功，已关联图片 ${imageRef}` }
     } catch (error) {
       ctx.logger('hua-tool-assets').warn('资产关联未完成', { taskId: task.id, error })
     }
-    return '已生成，关联失败，请核对资产和任务输出，勿重新生成'
+    return { ...item, detail: '已生成，未找到关联图片，请核对资产和任务输出，勿重新生成' }
   }
-  if (task.status === 'unknown') return '结果待确认，勿重试'
-  if (task.status === 'cancelled') return '已取消'
-  if (task.status === 'failed') return `失败（${task.errorCode ?? '请查看任务详情'}）`
-  return '后台生成中'
-}
-
-async function waitForBatch(ctx: Context, tasks: GenTask[], signal: AbortSignal) {
-  const pending = new Set(tasks.map(task => task.id))
-  const done = Promise.withResolvers<void>()
-  const stop = ctx.on('hua/task/settled', task => {
-    if (pending.delete(task.id) && !pending.size) done.resolve()
-  })
-  const abort = () => { done.resolve() }
-  try {
-    signal.addEventListener('abort', abort, { once: true })
-    for (const task of tasks) {
-      if (isSettledGenTaskStatus(ctx.genTasks.get(task.id)?.status ?? task.status)) pending.delete(task.id)
-    }
-    if (pending.size && !signal.aborted) await done.promise
-  } finally {
-    signal.removeEventListener('abort', abort)
-    stop()
+  if (task.status === 'unknown') return { ...item, detail: '结果待确认，勿重试' }
+  if (task.status === 'cancelled') return { ...item, detail: '已取消' }
+  if (task.status === 'failed') {
+    if (task.errorCode === 'HUA_TASK_DOWNLOAD_FAILED') return { ...item, detail: '下载失败，只重试原任务下载，勿重新生成' }
+    return { ...item, detail: `失败（${task.errorCode ?? '请查看任务详情'}），如需重试只提交失败项 ${ref}` }
   }
+  return { ...item, detail: '后台生成中' }
 }
 
 const text = { type: 'string', required: true } as const
@@ -150,10 +136,16 @@ const text = { type: 'string', required: true } as const
 /** 生成权限沿用 agent-kit，任务归属由当前会话和调用决定。 */
 export function registerGeneration(ctx: Context) {
   installBindings(ctx)
+  ctx.on('hua/task/describe-result', task => {
+    const ref = requestedVariant(ctx, task)
+    if (!ref) return undefined
+    const result = describe(ctx, task, ref)
+    return { result, summary: `${ref}：${result.detail}，节点 ${result.nodeId}` }
+  })
   const quotes = new WeakMap<ToolExecution, Quote>()
   const tool = defineHuaTool({
     name: 'generate_asset_images',
-    description: '为一个或多个已选用的角色、场景或道具生成参考图，自动结合描述、画面风格和补充要求。每项自动放到画布并关联资产，返回逐项结果和任务 ID。只在用户要求生成时调用，部分失败时只重试失败项，默认跳过已有图片或进行中的状态。',
+    description: '为一个或多个已选用的角色、场景或道具生成参考图，自动结合描述、画面风格和补充要求。每项自动放到画布并关联资产，立即返回逐项节点和任务 ID，后台通知报告关联的图片引用。只在用户要求生成时调用，部分失败时只重试失败项，默认跳过已有图片或进行中的状态。',
     parameters: {
       refs: { type: 'array', required: true, items: { type: 'string' }, description: '已选用的资产名称、资产引用或状态引用，每项一张。' },
       request: { type: 'string', description: '用户对这批图片的补充要求。' },
@@ -185,12 +177,12 @@ export function registerGeneration(ctx: Context) {
     output: {
       schema: { type: 'object', additionalProperties: false, properties: {
         summary: text, results: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {
-          ref: text, nodeId: text, taskId: { type: 'string' }, status: text, detail: text,
+          ref: text, nodeId: text, taskId: { type: 'string' }, jobId: { type: 'string' }, imageRef: { type: 'string' }, status: text, detail: text,
         } } },
       } },
       render: (_args, value) => huaToolText(value.summary),
     },
-    async execute(args, exec) {
+    execute(args, exec) {
       const approved = quotes.get(exec)
       quotes.delete(exec)
       if (!approved || !isDeepStrictEqual(approved.input, plan(ctx, args, exec))) throw changed()
@@ -200,33 +192,28 @@ export function registerGeneration(ctx: Context) {
         op: 'add_node', tempId: `image-${index}`,
         node: { nodeType: 'image_generation', model: draft.model, title: title.slice(0, 200), prompt: draft.params.prompt },
       })), { author: 'agent', sessionId, callId })
-      const submitted = items.map((item, index) => {
+      const results = items.map((item, index) => {
         const nodeId = created[`image-${index}`]
         if (!nodeId) throw changed()
+        let task: GenTask
         try {
-          const task = submit(ctx, approved, item, index, nodeId)
-          try {
-            ctx.genTasks.attachJob(task.id, sessionId)
-          } catch (error) {
-            ctx.logger('hua-tool-assets').warn('任务已提交，未能关联后台作业', { taskId: task.id, error })
-          }
-          return { ref: item.ref, nodeId, task }
+          task = submit(ctx, approved, item, index, nodeId)
         } catch (error) {
           ctx.logger('hua-tool-assets').warn('请核对资产图生成任务', { nodeId, error })
-          return { ref: item.ref, nodeId }
+          return { ref: item.ref, nodeId, status: 'unknown', detail: '提交结果待核实，勿自动重试' }
         }
-      })
-      await waitForBatch(ctx, submitted.flatMap(row => row.task ? [row.task] : []), exec.signal)
-      const results = submitted.map(({ ref, nodeId, task }) => {
-        if (!task) return { ref, nodeId, status: 'unknown', detail: '提交结果待核实，勿自动重试' }
+        let jobId
+        try {
+          jobId = ctx.genTasks.attachJob(task.id, sessionId)
+        } catch (error) {
+          ctx.logger('hua-tool-assets').warn('任务已提交，未能关联后台作业', { taskId: task.id, error })
+        }
         const current = ctx.genTasks.get(task.id) ?? task
-        return { ref, nodeId, taskId: task.id, status: current.status, detail: describe(ctx, current) }
+        return { ...describe(ctx, current, item.ref), taskId: task.id, ...(jobId && { jobId }) }
       })
-      const failed = results.filter(row => row.status === 'failed').map(row => row.ref)
       const summary = [...skipped, ...results.map(row =>
-        `${row.ref}：${row.detail}，节点 ${row.nodeId}${row.taskId ? '，任务 ' + row.taskId : ''}`),
-      ...(failed.length ? [`如需重试，只处理失败项：${failed.join('、')}。`] : [])].join('\n')
-      return { summary, results }
+        `${row.ref}：${row.detail}，节点 ${row.nodeId}${'taskId' in row ? '，任务 ' + row.taskId : ''}`)].join('\n')
+      return Promise.resolve({ summary, results })
     },
   })
   ctx.effect(() => ctx.huaTools.register(tool), tool.name)

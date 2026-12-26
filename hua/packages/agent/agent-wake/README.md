@@ -2,7 +2,7 @@
 
 插件通过 `ctx.genTasks.deliveryReceipts(leaseMs)` 读取和更新生成与成片合成任务的通知进度。每次按会话批量领取，租约令牌只属于这次领取。过期后其他 Host 可接管，原持有人的确认无法覆盖新收据状态。
 
-消息来源 `hua-task-notice` 的 `notices` 数组记录每个任务 ID 和状态版本，合成任务附带 `kind: compose` 和项目 ID。按任务种类、ID 和版本在 Session 日志中去重，旧记录缺省为生成任务。合成通知按项目回查并核对发起 Session 和终态版本。正文不包含收据键。
+消息来源 `hua-task-notice` 的 `notices` 数组记录每个任务 ID 和状态版本，合成任务附带 `kind: compose` 和项目 ID。按任务种类、ID 和版本在 Session 日志中去重，旧记录缺省为生成任务。合成通知按项目回查并核对发起 Session 和终态版本。正文不包含收据键。核对会话与任务版本后，通过发起 Agent 的 `hua/task/describe-result` 获取工具摘要和结构化结果。匹配的结果写入对应通知的 `result`，未匹配的任务保留通用通知。
 
 启动和订阅建立后各扫描一次，后续由 `hua/task/settled` 和 `hua/task/local-settled` 触发。配置 `leaseMs` 默认 60 秒，`retryMs` 默认 30 秒，用于其他进程占用 Session 写入权时的重查。未到期的租约在到期时自动复查。
 

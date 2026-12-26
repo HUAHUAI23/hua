@@ -23,7 +23,7 @@
 |---|---|---|
 | 画布 | 读画布；新建节点；修改节点；移动节点；删除节点；连接节点；断开连接；编组；解组；选用版本 | 新建只支持文本和生图，修改只支持文本；断开、选用版本缺失；解组混在 `canvas_remove_nodes` 中 |
 | 写作 | 写剧本；改剧本；写分镜表；改分镜表 | 写剧本与写分镜藏在 `chain_run` 的参数中 |
-| 资产 | 抽取资产、列出、读取、新建、修改、删除、生成资产图、挂图、选用和移除图片 | `extract_assets` 供用户勾选候选。`create_asset`、`update_asset` 返回资产引用，`delete_asset` 先列出引用分镜和节点。`generate_asset_images` 返回逐项任务、节点和关联情况。`asset_attach_image`、`adopt_asset_image`、`remove_asset_image` 返回图片引用 |
+| 资产 | 抽取资产、列出、读取、新建、修改、删除、生成资产图、挂图、选用和移除图片 | `extract_assets` 供用户勾选候选。`create_asset`、`update_asset` 返回资产引用，`delete_asset` 先列出引用分镜和节点。`generate_asset_images` 提交后返回逐项任务和节点，后台通知报告关联图片引用及失败项。`asset_attach_image`、`adopt_asset_image`、`remove_asset_image` 返回图片引用 |
 | 提示词包 | `prompt_pack_list` 列出包和当前选择，`prompt_pack_read` 读取模块，`prompt_pack_preview` 预览三段提示词，`prompt_pack_export` 导出 JSON | 返回包 ID 与版本、模块键与内容、预览文本或可导入文件内容 |
 | 提示词包 | `prompt_pack_create` 新建、`prompt_pack_copy` 复制、`prompt_pack_import` 导入、`prompt_pack_rename` 改名与说明、`prompt_pack_activate` 激活、`prompt_pack_delete` 删除 | 单次确认后返回包与版本或已删除 ID |
 | 提示词模块 | `prompt_module_add` 追加、`prompt_module_edit` 修改名称、正文或开关、`prompt_module_move` 移动、`prompt_module_delete` 删除 | 展示差异并确认后返回包版本和有序模块键，冲突保留双方内容 |

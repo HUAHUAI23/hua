@@ -8,9 +8,11 @@ import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import Schema from '@deepseek-ai/schemastery'
 import type { TaskNotice as Notice } from '@hua/gen-tasks'
 
+type DeliveredNotice = Notice & { readonly result?: Readonly<Record<string, string>> }
+
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
-    'hua-task-notice': { readonly kind: 'hua-task-notice'; readonly notices: readonly Notice[] }
+    'hua-task-notice': { readonly kind: 'hua-task-notice'; readonly notices: readonly DeliveredNotice[] }
   }
 }
 
@@ -46,7 +48,7 @@ async function missing(session: Session, notices: readonly Notice[]) {
   return notices.filter(notice => !seen.has(key(notice)))
 }
 
-function describe(ctx: Context, session: SessionId, notice: Notice): string {
+function describe(ctx: Context, agentCtx: Context, session: SessionId, notice: Notice) {
   if (notice.kind === 'compose') {
     const task = ctx.localTasks.get(notice.projectId, notice.taskId)
     if (task.initiator.author !== 'agent' || task.initiator.sessionId !== session || task.statusVersion !== notice.statusVersion) {
@@ -65,6 +67,8 @@ function describe(ctx: Context, session: SessionId, notice: Notice): string {
   }
   // 显式重试会替换任务当前状态，不能将新产物归入旧版本。
   if (task.statusVersion > notice.statusVersion) return '此前的生成请求已重试。'
+  const receipt = agentCtx.bail('hua/task/describe-result', task)
+  if (receipt) return receipt
   switch (task.status) {
     case 'unknown': return '生成请求的提交结果未决，需用户确认，请勿自动重试。'
     case 'failed': return `生成失败${task.errorCode ? `（${task.errorCode}）` : ''}。`
@@ -119,7 +123,16 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
         schedule(Date.now() + config.retryMs)
         return
       }
-      const text = notices.map(notice => describe(ctx, id, notice)).join('\n')
+      const delivered: DeliveredNotice[] = []
+      const text = notices.map(notice => {
+        const detail = describe(ctx, agent.ctx, id, notice)
+        if (typeof detail === 'string') {
+          delivered.push(notice)
+          return detail
+        }
+        delivered.push({ ...notice, result: detail.result })
+        return detail.summary
+      }).join('\n')
       if (!receipts.renew(lease, Date.now())) {
         schedule(Date.now())
         return
@@ -127,7 +140,7 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
       state = 'unknown'
       if (notices.length) {
         const message = createUserMessage({
-          source: { kind: 'hua-task-notice', notices },
+          source: { kind: 'hua-task-notice', notices: delivered },
           content: [{ type: 'text', text }],
         })
         if (agent.status === 'idle') agent.followup(message)
