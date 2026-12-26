@@ -19,6 +19,10 @@ source hua/scripts/engineer-env.sh E2 >/dev/null && xvfb-run -a pnpm --filter @h
 
 `.github/workflows/hua-full-checks.yml` 每晚定时或按指定 ref 手动运行全部 `@hua/e2e` 用例（含「画一只猫」M1 演示脚本）。失败时上传隐藏目录 `hua/e2e/.results` 中的截图与错误上下文，产物名为 `hua-e2e-results`，保留 7 天。
 
+PR 改动 `hua/packages/client/`、`hua/packages/canvas/`、`hua/packages/agent/`、`hua/bundle/`、`hua/e2e/` 或 `apps/desktop/src/` 时，`.github/workflows/hua-pr-checks.yml` 的 `desktop-e2e` 任务使用 `ci-build` 的构建产物，分 3 片运行全部桌面用例，第 1 片还运行 `test:snapshot` 中 `hua/packages/` 下的回放。结果计入 `ci` 检查，其他 PR 跳过。失败产物名为 `hua-e2e-results-<分片>`。分片按用例划分，因此同一文件的用例不能依赖执行顺序。本地复现某一片：在上面的 `test` 命令后加 `--fully-parallel --shard 1/3`。
+
+每个用例的输出目录都有 `desktop.log`，记录主进程、Host 和渲染进程的输出。用例失败或即将超时时，`withApp` 另存 `failure.png`。
+
 Linux 使用工作区的 Electron 二进制和已构建的主进程、Host、Web 产物。首次安装 Electron 时需要预先缓存对应版本的发行包。测试运行时不下载浏览器或创作运行时，也不使用真实模型密钥。截图写入 `hua/e2e/.results/`。
 
 首次启动与重启都会等待渲染进程完成插件激活检查。任一插件未激活时，夹具会报告控制台中的插件名和原因并关闭应用。

@@ -35,6 +35,8 @@ function scriptedAgent(render: string) {
       if (turn < 0) return '好的'
       const results = blocks.slice(turn).filter(block => block.type === 'tool_result')
       failures.push(...results.filter(block => block.is_error).map(textOf))
+      // End the turn with the tool error, so the failure page shows it instead of a missing node ID answered as HTTP 500.
+      if (failures.length) return failures.join('\n')
       const texts = results.map(textOf)
       if (blocks[turn]?.text?.includes(exportPrompt)) {
         return texts.length ? '已导出' : { name: 'canvas_export_media', input: { directory: 'deliverables', kinds: ['video'] } }

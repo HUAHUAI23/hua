@@ -784,7 +784,7 @@ it.each(['Outdated inputs', 'Checkpoints', 'Input changes'])('opens the recorded
       id, scope, focus, title: 'Two episodes', revision: 2, source: { version: 1 },
       episodes: [{ episode: 1, title: 'Arrival' }, { episode: 2, title: 'Return' }],
       method: { name: 'Episodic', stages: [{
-        id: 'drafts', title: 'Drafts', steps: [{ id: 'write', scope: 'episode', title: 'Write' }],
+        id: 'drafts', title: 'Drafts', episodic: true, steps: [{ id: 'write', scope: 'episode', title: 'Write' }],
       }] },
       stages: [], checkpoints: [], changes: [], waiting: [], actions: [],
     },
