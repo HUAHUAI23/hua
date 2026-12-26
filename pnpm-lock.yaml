@@ -3658,6 +3658,9 @@ importers:
       '@hua/playbooks':
         specifier: workspace:~
         version: link:../../content/playbooks
+      '@hua/ui-kit':
+        specifier: workspace:~
+        version: link:../ui-kit
       '@hua/ui-layout-host':
         specifier: workspace:~
         version: link:../ui-layout-host

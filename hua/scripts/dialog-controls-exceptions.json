@@ -65,19 +65,12 @@
   "hua/packages/client/ui-playbooks/src/client/ComposeEditor.tsx": {
     "select": 1
   },
-  "hua/packages/client/ui-playbooks/src/client/CreateScriptModal.tsx": {
-    "dialog": 1,
-    "select": 1
-  },
   "hua/packages/client/ui-playbooks/src/client/Manuscript.tsx": {
     "select": 1
   },
   "hua/packages/client/ui-playbooks/src/client/MethodEditor.tsx": {
     "select": 5,
     "dialog": 1
-  },
-  "hua/packages/client/ui-playbooks/src/client/PlaybooksWorkspace.tsx": {
-    "select": 1
   },
   "hua/packages/client/ui-playbooks/src/client/ScriptDetailShell.tsx": {
     "select": 1

@@ -21,9 +21,10 @@ import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { NodeIdSchema } from '@hua/contracts'
-import type { NodeId } from '@hua/ids'
+import type { CanvasId, NodeId } from '@hua/ids'
 import { createElement } from 'react'
-import { CreateScriptModal, type CreateScriptModalProps } from './CreateScriptModal.tsx'
+import { builtinMethod, BUILTIN_METHOD_ID } from './builtinMethod.ts'
+import { CreateScriptModal, emptyScriptDraft, type CreateScriptModalProps, type ScriptDraft } from './CreateScriptModal.tsx'
 import {
   buildInitialEpisodes,
   buildMethodPickerItems,
@@ -36,9 +37,11 @@ import {
   mapPlaybookErrorKey,
   MAX_SCRIPT_TITLE_LENGTH,
   MAX_WIZARD_EPISODES,
-  removeEpisodeAt,
-  resizeEpisodeList,
+  detectEpisodeCount,
+  formatUpdatedAt,
+  parseEpisodeInput,
   resolveCanvasPlaybookScope,
+  sourceExcerpt,
   validateCreateScriptForm,
   type CreateScriptDraft,
   type CreateScriptValidationResult,
@@ -48,6 +51,7 @@ import { en, formatMessage, zh, type PlaybooksLocaleKey, type TranslateFn } from
 import { MethodLibraryView, type MethodLibraryViewProps } from './MethodLibraryView.tsx'
 import { MethodPicker, type MethodPickerProps } from './MethodPicker.tsx'
 import { PlaybookBookCover, type PlaybookBookCoverProps } from './PlaybookBookCover.tsx'
+import { ScriptCard, type ScriptCardProps } from './ScriptCard.tsx'
 import {
   PlaybooksWorkspace,
   type PlaybooksPanelView,
@@ -60,6 +64,7 @@ import {
   useCreateScriptMutation,
   useMethodSnapshotQuery,
   useMethodsPagesQuery,
+  useScriptCardQuery,
   useScriptsPagesQuery,
   useScriptViewQuery,
   useSourceDocumentsQuery,
@@ -76,6 +81,7 @@ export {
   computeBookCompletedStages,
   createPlaybooksQueryClient,
   CreateScriptModal,
+  emptyScriptDraft,
   en,
   extractPlaybookErrorCode,
   filterMethods,
@@ -91,11 +97,17 @@ export {
   PlaybookBookCover,
   playbooksKeys,
   PlaybooksWorkspace,
-  removeEpisodeAt,
-  resizeEpisodeList,
+  builtinMethod,
+  BUILTIN_METHOD_ID,
+  detectEpisodeCount,
+  formatUpdatedAt,
+  parseEpisodeInput,
   resolveCanvasPlaybookScope,
+  sourceExcerpt,
+  ScriptCard,
   ScriptDetailShell,
   useCanvasScopesQuery,
+  useScriptCardQuery,
   useCreateScriptMutation,
   useMethodSnapshotQuery,
   useMethodsPagesQuery,
@@ -106,6 +118,7 @@ export {
   zh,
   type CreateScriptDraft,
   type CreateScriptModalProps,
+  type ScriptDraft,
   type CreateScriptValidationResult,
   type CreateScriptVariables,
   type MethodLibraryViewProps,
@@ -117,6 +130,7 @@ export {
   type PlaybooksLocaleKey,
   type PlaybooksPanelView,
   type PlaybooksWorkspaceProps,
+  type ScriptCardProps,
   type ScriptDetailShellProps,
   type TranslateFn,
 }
@@ -213,6 +227,10 @@ function registerPlaybooks(ctx: Context): void {
     ctx.layout.selectPanel(PLAYBOOKS_PANEL_ID)
   })
 
+  // 画布面板每次呈现画面都会发出此事件，最后一次即当前画布。
+  let currentCanvasId: CanvasId | undefined
+  ctx.on('hua/canvas/changed', id => { currentCanvasId = id })
+
   // 画布只交回固定分区的节点 ID，据此判断分区是否由工作台打开。
   let opened: { readonly sectionNodeId: NodeId; readonly target: EpisodeStageTarget } | undefined
 
@@ -238,6 +256,17 @@ function registerPlaybooks(ctx: Context): void {
     publishMethod: (scope, definition) => ctx.remote.playbooks.publish(scope, definition).then(unwrap),
     // Remote 按声明的参数个数校验调用，省略的可选参数也要占位。
     listSourceDocuments: (scope) => ctx.remote.documents.list(scope, undefined).then(unwrap),
+    createSource: async (scope, title, content) => {
+      const created = unwrap(await ctx.remote.documents.create(scope, { kind: 'text', title, content, author: 'person' }))
+      ctx.emit('hua/documents/client-updated', { documentId: created.id, version: created.currentVersion })
+      return created
+    },
+    saveSource: async (id, content, expectedVersion) => {
+      const saved = unwrap(await ctx.remote.documents.save(id, content, { expectedVersion, author: 'person' }))
+      ctx.emit('hua/documents/client-updated', { documentId: id, version: saved.version })
+      return { documentId: id, version: saved.version }
+    },
+    currentCanvas: () => currentCanvasId,
     readChainOutcome: (session, id) => ctx.remote.chains.outcome(session, id).then(unwrap),
     readDraft: (id, version) => ctx.remote.documents.read(id, version === undefined ? undefined : { version }).then(unwrap),
     draftStaleness: id => ctx.remote.documents.staleness(id).then(unwrap),
