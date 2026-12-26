@@ -1,4 +1,4 @@
-/** 剧本工作台的 Host 服务、Remote 控制器、事件流与只读视图。 */
+/** 文字创作的 Host 服务、Remote 控制器、事件流与只读视图。 */
 export * from './types.ts'
 export * from './contract.ts'
 export * from './errors.ts'

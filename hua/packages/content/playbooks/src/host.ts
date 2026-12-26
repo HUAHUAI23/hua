@@ -1,4 +1,4 @@
-/** 产品 Host 剧本工作台装配：接入真实画布域、CHN 工作台链、Peer 报价台账、工具花费凭据与单实例冷启动恢复。 */
+/** 产品 Host 文字创作装配：接入真实画布域、CHN 工作台链、Peer 报价台账、工具花费凭据与单实例冷启动恢复。 */
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'

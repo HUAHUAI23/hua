@@ -418,6 +418,7 @@ export async function smokeRenderer(executablePath, options = {}) {
                 await canvasNav.click({ timeout: 15_000 })
                 await canvasHeading.waitFor({ state: 'visible', timeout: 60_000 })
               }
+              await page.getByRole('button', { name: /^(Writing|文字创作)$/u }).waitFor({ state: 'visible', timeout: 60_000 })
               const newCanvasButton = page.getByRole('button', { name: /^(New canvas|新建画布)$/u })
               await newCanvasButton.waitFor({ state: 'visible', timeout: 60_000 })
               if (typeof page.getByText === 'function') {
