@@ -1,4 +1,7 @@
 export const en = {
+  editPrompts: 'Edit prompts',
+  writeScript: 'Write a script', writeStoryboard: 'Write a storyboard', setStyle: 'Set the style', extractAssets: 'Extract assets',
+  compileShots: 'Turn shots into video', reviewShots: 'Review shots', watchVideo: 'Watch video',
   chainLoading: 'Loading result…',
   chainReceipts: 'Receipts',
   chainIssues: 'Diagnostics',
@@ -224,6 +227,9 @@ export const en = {
 export type CanvasCardsLocaleKey = keyof typeof en
 
 export const zh: Record<CanvasCardsLocaleKey, string> = {
+  editPrompts: '编辑提示词',
+  writeScript: '写剧本', writeStoryboard: '写分镜', setStyle: '绑定风格', extractAssets: '抽资产',
+  compileShots: '镜头转视频', reviewShots: '审阅', watchVideo: '看片',
   chainLoading: '正在读取结果…',
   chainReceipts: '回执',
   chainIssues: '诊断',

@@ -17,6 +17,8 @@
     "src/video-input.ts"
   ],
   "references": [
+    { "path": "../../../../packages/client/ui-layout" },
+    { "path": "../ui-settings-models" },
     { "path": "../../../../packages/client/ui-primitives" },
     {
       "path": "../../../../packages/client/ui-renderer"

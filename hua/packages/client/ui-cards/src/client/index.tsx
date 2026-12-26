@@ -350,6 +350,7 @@ function registerCards(ctx: Context): void {
       assetListeners.add(refresh)
       return () => { assetListeners.delete(refresh) }
     },
+    openPrompt: ability => { ctx.emit('hua/prompts/open', ability) },
     watchChain: (session, id, signal) => ctx.remote.chains.watch(session, id, signal),
     cancelChain: async (session, id) => { unwrap(await ctx.remote.chains.cancel(session, id)) },
     applyChain: async (session, id, selection) => { unwrap(await ctx.remote.chains.apply(session, id, selection)) },

@@ -3299,6 +3299,9 @@ importers:
       '@deepseek-ai/dsh-client-ui-input-trigger':
         specifier: workspace:^
         version: link:../../../../packages/client/ui-input-trigger
+      '@deepseek-ai/dsh-client-ui-layout':
+        specifier: workspace:^
+        version: link:../../../../packages/client/ui-layout
       '@deepseek-ai/dsh-client-ui-primitives':
         specifier: workspace:^
         version: link:../../../../packages/client/ui-primitives
@@ -3326,6 +3329,9 @@ importers:
       '@hua/ui-media':
         specifier: workspace:~
         version: link:../ui-media
+      '@hua/ui-settings-models':
+        specifier: workspace:~
+        version: link:../ui-settings-models
       '@tanstack/react-virtual':
         specifier: 3.14.10
         version: 3.14.10(react-dom@19.3.1(react@19.3.1))(react@19.3.1)

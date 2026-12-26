@@ -3,6 +3,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type {} from '@hua/ui-layout/client'
+import type { PromptAbility } from '@hua/ui-settings-models/client'
+import { PromptMenu } from './prompt-menu.tsx'
 import type {} from '@hua/ui-media/client'
 import type {} from '@hua/canvas-yjs/remote'
 import type {} from '@hua/documents/remote'
@@ -989,6 +991,16 @@ function register(ctx: Context) {
     read: target => ctx.remote.canvasImages.read(target).then(unwrap),
   }
   ctx.effect(() => ctx.locale.register('huaFlow', { en, zh }), 'canvas dictionaries')
+  const openPrompt = (ability: PromptAbility) => { ctx.emit('hua/prompts/open', ability) }
+  ctx.inject(['layout', 'slots'], scope => {
+    scope.slots.inject('conversation.input.left', () => scope.slots.register({
+      name: 'conversation.input.left',
+      id: 'hua-canvas-prompts',
+      order: 15,
+      locale: 'settings.huaModels',
+      inject: () => ({ panel: scope.layout.panelInfo, openPrompt }),
+    }, PromptMenu))
+  })
   const reset = new Set<() => void>()
   const assetListeners = new Set<() => void>()
   ctx.on('hua/story-assets/changed', () => {

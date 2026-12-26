@@ -6,6 +6,7 @@ import type { ChainRunId, ChainSnapshot, Selection } from '@hua/chains/types'
 import { isPlanItemBlocked } from '@hua/contracts'
 import { useEffect, useState } from 'react'
 import { ASSET_TYPE_KEYS, type AssetCardActions } from './asset-changed-card.tsx'
+import type { PromptAbility } from '@hua/ui-settings-models/client'
 import type { ChainMeta } from './chain.ts'
 import type { DocumentCardActions } from './document-changed-card.tsx'
 import type { FlowRunCardActions } from './flow-run-card.tsx'
@@ -13,6 +14,7 @@ import css from './cards.module.css'
 
 /** Session-bound operations available after opening the current result. */
 export interface ChainActions extends NameActions {
+  openPrompt(ability: PromptAbility): void
   watchChain(session: SessionId, id: ChainRunId, signal: AbortSignal): AsyncIterable<ChainSnapshot>
   cancelChain(session: SessionId, id: ChainRunId): Promise<void>
   applyChain(session: SessionId, id: ChainRunId, selection: Selection): Promise<void>
@@ -26,6 +28,11 @@ interface Props {
     & Pick<AssetCardActions, 'locateAsset'> & Pick<FlowRunCardActions, 'locate'>
 }
 
+const abilityLabels = {
+  screenplay: 'writeScript', storyboard: 'writeStoryboard', style: 'setStyle', assets_extract: 'extractAssets',
+  shots_compile: 'compileShots', review: 'reviewShots', watch: 'watchVideo',
+} as const satisfies Record<PromptAbility, string>
+
 const status = {
   running: 'statusRunning', succeeded: 'statusSucceeded', cancelled: 'statusCancelled',
   interrupted: 'ply_interrupted', unknown: 'ply_unknown', failed: 'ply_failed',
@@ -36,12 +43,12 @@ const status = {
  */
 export function ChainCard({ meta, session, actions, t }: Props) {
   if (meta.schema === 'hua.chain.catalog.v1') return <section className={css.card}>
-    {meta.chains.map(c => <p key={c.key}>{c.key} · {c.inputs.join(', ')} {c.available ? '' : c.reason ?? t('plyMissing')}</p>)}
+    {meta.chains.map(c => <p key={c.key}>{t(abilityLabels[c.key])} · {c.inputs.join(', ')} {c.available ? '' : c.reason ?? t('plyMissing')}</p>)}
   </section>
   const estimate = 'estimate' in meta && meta.estimate
   const usage = 'usage' in meta && meta.usage
   return <section className={css.card} data-card-kind="chain">
-    <header><strong>{meta.chain}</strong>{'status' in meta ? t(status[meta.status]) : t('chainApplied')}</header>
+    <header><strong>{t(abilityLabels[meta.chain])}</strong>{'status' in meta ? t(status[meta.status]) : t('chainApplied')}</header>
     {'progress' in meta && <small>{meta.status === 'running' && meta.stage !== 'running' && t(meta.stage === 'repair' ? 'chainRepair' : 'statusQueued') + ' · '}{meta.progress.completed}/{meta.progress.total}</small>}
     {estimate && <small>{t('estimateLabel', { amount: `${estimate.amount} ${estimate.currency}` })}</small>}
     {usage && <small>{t('plyUsed', { amount: `${usage.amount} ${usage.currency}` })}</small>}
@@ -56,7 +63,10 @@ export function ChainCard({ meta, session, actions, t }: Props) {
         : meta.receipt.kind === 'asset' ? t('assetSaved')
           : meta.receipt.kind === 'style' ? meta.receipt.id : meta.receipt.result.canvasId
     }</p>}
-    <small>{meta.runId}</small>
+    <div className={css.playbookActions}>
+      <small>{meta.runId}</small>
+      <button type="button" onClick={() => { actions.openPrompt(meta.chain) }}>{t('editPrompts')}</button>
+    </div>
     <Review key={session + meta.runId} meta={meta} session={session} t={t} actions={actions} />
   </section>
 }

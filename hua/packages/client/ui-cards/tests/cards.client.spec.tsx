@@ -310,12 +310,13 @@ function review(chain: string, application: string, details: object, running = f
     status: running ? 'running' : 'succeeded', progress: { completed: running ? 0 : 1, total: 1 },
     attempt: 1, blockedShotIds: [], diagnosticCount: 0, receiptCount: 0,
   }
+  const openPrompt = vi.fn()
   const applyChain = vi.fn()
   const cancelChain = vi.fn()
   const openDocument = vi.fn()
   const locateAsset = vi.fn()
   const actions = {
-    applyChain, cancelChain, openDocument, locateAsset, onReset: () => vi.fn(),
+    openPrompt, applyChain, cancelChain, openDocument, locateAsset, onReset: () => vi.fn(),
     async *watchChain(_session: string, _id: string, signal: AbortSignal) {
       yield {
         run: { ...meta, scope, styleBaseRev, id: runId, seq: 1 },
@@ -330,8 +331,15 @@ function review(chain: string, application: string, details: object, running = f
   const input = { ...props, sessionId: 'session', actions, toolName: chain === 'assets_extract' ? 'extract_assets' : 'chain_read', block: { meta: { presentationMeta: meta } } }
   const view = render(<Card {...input as ComponentProps<typeof Card>} />)
   fireEvent.click(view.getByText(en.chainLive))
-  return { view, applyChain, cancelChain, openDocument, locateAsset, runId, scope }
+  return { view, openPrompt, applyChain, cancelChain, openDocument, locateAsset, runId, scope }
 }
+
+it('opens the prompt editor for the capability recorded on the result', async () => {
+  const { view, openPrompt } = review('storyboard', 'direct', { content: 'scene', basisRefs: [], shots: [] })
+  expect(await view.findByText(en.writeStoryboard)).toBeTruthy()
+  fireEvent.click(view.getByRole('button', { name: en.editPrompts }))
+  expect(openPrompt).toHaveBeenCalledWith('storyboard')
+})
 
 it.each([
   ['review', 'none', { shots: [{ shotId: 's01', evidence: 'rain', deviations: ['sun'], suggestions: [], unknowns: [] }] }],
@@ -339,7 +347,7 @@ it.each([
 ] as const)('keeps %s outside direct confirmation', async (chain, mode, details) => {
   const { view, applyChain } = review(chain, mode, details)
   expect(await view.findByText(/rain/)).toBeTruthy()
-  expect(view.queryByRole('button')).toBeNull()
+  expect(view.getByRole('button').textContent).toBe(en.editPrompts)
   expect(applyChain).not.toHaveBeenCalled()
 })
 
@@ -384,7 +392,7 @@ it('locates a report entry without offering a write action', async () => {
   fireEvent.change(await view.findByRole('combobox'), { target: { value: '1' } })
   expect(view.queryByText(/s01 · rain/)).toBeNull()
   expect(view.getByText('s02 · rain')).toBeTruthy()
-  expect(view.queryByRole('button')).toBeNull()
+  expect(view.getByRole('button').textContent).toBe(en.editPrompts)
 })
 
 it('shows the insertion action for a graph with no blocking diagnostics', async () => {
@@ -451,7 +459,7 @@ it.each([
   expect(view.getByText(b).parentElement?.textContent).toContain('rain')
   expect(view.queryByText(a)).toBeNull()
   expect(view.getByText(en.chainUnknowns).parentElement?.textContent).toContain('light')
-  expect(view.queryByRole('button')).toBeNull()
+  expect(view.getByRole('button').textContent).toBe(en.editPrompts)
 })
 
 it.each([
