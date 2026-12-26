@@ -947,6 +947,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       expect(screen.getByTestId('method-snapshot-detail')).toBeTruthy()
       expect(screen.getByText('Episode Drafting')).toBeTruthy()
     })
+    expect(screen.getByTestId('method-snapshot-detail').textContent).toContain('Chinese · ' + en.methodDelivery + ': Episode Drafting / Script Draft')
     fireEvent.click(screen.getByTestId('method-use-to-create'))
 
     const modal = await screen.findByTestId('create-script-modal')
