@@ -148,6 +148,7 @@
 | `generation.models` | 缺工具 | `list_models` | M1 · 生成设置中的可用模型 |
 | `connections.list` | 缺工具 | `list_connections` | M2 · 脱敏连接、模型、健康状态 |
 | `connections.vendors` | 缺工具 | `list_vendors` | M2 · 厂商及支持能力 |
+| `connections.customChatModels` | 纯显示状态 | — | 仅决定连接编辑器为哪些目录外模型显示“支持看图”复选框，保存见 `connections.upsert` |
 | `connections.upsert` | 缺工具 | `create_connection`、`update_connection` | M3 · 非密钥配置分开建改，填密钥及跨源重新授权仅本人 |
 | `connections.removeConnection` | 缺工具 | `remove_connection` | M3 · 按 ID 移除，连带清理密钥由 Host 处理 |
 | `connections.test` | 缺工具 | `test_connection` | M2 · 只返回连通性与安全错误码 |
