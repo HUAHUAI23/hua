@@ -453,7 +453,8 @@ def cycle(only=None):
 
     # 先修复，再审查，最后续做新功能：名额少时先让写好的 PR 合并。
     queued = (j for j in tasks if j["number"] in issues and j["state"] == "queued" and j.get("after", 0) <= now)
-    for job in sorted(queued, key=lambda j: {"fix": 0, "review": 1}.get(j["kind"], 2)):
+    order = {number: rank for rank, number in enumerate(i["number"] for i in sorted(issues.values(), key=priority))}
+    for job in sorted(queued, key=lambda j: ({"fix": 0, "review": 1}.get(j["kind"], 2), order[j["number"]])):
         review = job["kind"] == "review"
         slot = job["slot"]
         if review:
@@ -498,8 +499,8 @@ def cycle(only=None):
         if issue["number"] in known or not ready(issue, merged):
             continue
         branch = recorded_branch(issue)
-        # 修复和续做固定在分支所属槽位，新任务优先用没有任务在等的槽位。
-        awaited = {j["slot"] for j in tasks if j["state"] == "queued" and j["kind"] != "review"}
+        # 修复和续做固定在分支所属槽位，新任务优先避开有未完成任务的槽位，避免退回的修复排队。
+        awaited = {j["author"] for j in tasks if j["state"] not in ("done", "blocked")}
         slot = branch_slot(issue, branch) if branch else next((s for s in free if s not in awaited), free[0])
         if slot not in free:
             continue
