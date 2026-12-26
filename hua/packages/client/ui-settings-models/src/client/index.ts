@@ -28,6 +28,7 @@ export {
   connectionShares,
   healthNoticeKey,
   isLastInUse,
+  keyTail,
   providerLine,
   sharePercents,
   type ConnectionRowStatus,

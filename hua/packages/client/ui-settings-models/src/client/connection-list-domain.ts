@@ -133,3 +133,12 @@ export function providerLine(
   const channel = connection.channel === undefined ? undefined : channelNames[connection.channel]
   return [vendor, channel].filter(Boolean).join(' · ')
 }
+
+/**
+ * Shorten the Host's key mask to its last four characters, which is what tells keys apart in a row.
+ * @param masked - Mask from the credential provider; a short key is masked entirely.
+ * @returns Four dots, followed by the last four characters when the mask reveals them.
+ */
+export function keyTail(masked: string): string {
+  return `••••${/[^•]{4}$/u.exec(masked)?.[0] ?? ''}`
+}

@@ -8,7 +8,7 @@ import {
 import { Button } from '@hua/ui-kit/client'
 import { filterConnections, purposeLocaleKey } from './connection-form-domain.ts'
 import type { ConnectionTestState } from './connection-health-domain.ts'
-import { connectionRowStatus, healthNoticeKey, providerLine } from './connection-list-domain.ts'
+import { connectionRowStatus, healthNoticeKey, keyTail, providerLine } from './connection-list-domain.ts'
 import type { ModelsSettingsLocaleKey } from './locales.ts'
 import styles from './settings-models.module.css'
 
@@ -83,7 +83,8 @@ function ConnectionRow({ connection, vendors, test, share, busy, t, onTest, onMa
   const status = connectionRowStatus(connection, test)
   const notice = healthNoticeKey(connection)
   const provider = providerLine(connection, vendors, { official: t('channelOfficial'), relay: t('channelRelayShort') })
-  const meta = [provider, t(purposeLocaleKey(connection.kind)), connection.maskedSecret].filter(Boolean).join(' · ')
+  const key = connection.maskedSecret === undefined ? undefined : keyTail(connection.maskedSecret)
+  const meta = [provider, t(purposeLocaleKey(connection.kind)), key].filter(Boolean).join(' · ')
   const runTest = useCallback((): void => { onTest(connection.id) }, [connection.id, onTest])
   const manage = useCallback((): void => { onManage(connection) }, [connection, onManage])
   const enable = useCallback((): void => { onToggle(connection) }, [connection, onToggle])

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ConnectionSettingsView } from '@hua/connections/types'
 import { DEFAULT_CAPABILITY_SOURCES } from '../src/client/connection-health-domain.ts'
 import {
-  cloudKinds, connectionRowStatus, connectionShares, healthNoticeKey, isLastInUse, providerLine, sharePercents,
+  cloudKinds, connectionRowStatus, connectionShares, healthNoticeKey, isLastInUse, keyTail, providerLine, sharePercents,
 } from '../src/client/connection-list-domain.ts'
 import { createConnectionTests } from '../src/client/connection-tests.ts'
 import { vendors } from './fixtures.client.ts'
@@ -57,6 +57,11 @@ describe('connection-list-domain', () => {
     const names = { official: 'Official', relay: 'Relay' }
     expect(providerLine({ ...base, vendor: 'openai', channel: 'relay' }, vendors, names)).toBe('OpenAI · Relay')
     expect(providerLine(base, vendors, names)).toBe('')
+  })
+
+  it('shows at most the last four characters of a key', () => {
+    expect(keyTail('sk-abcde••••••••wxyz')).toBe('••••wxyz')
+    expect(keyTail('••••••••')).toBe('••••')
   })
 
   it('drops the result of a test that the connection outlived', async () => {

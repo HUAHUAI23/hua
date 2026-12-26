@@ -225,7 +225,7 @@ describe('ModelsSettingsSection', () => {
     expect(screen.getByRole('status').textContent).toBe(en.loading)
 
     const card = await row('OpenAI Images')
-    expect(card.textContent).toContain('OpenAI · Official · Image generation · ••••')
+    expect(card.textContent).toMatch(/OpenAI · Official · Image generation · ••••/u)
     expect(card.textContent).toContain('100% of requests')
     expect(within(card).getByRole('status').textContent).toBe(en.statusUntested)
     // Neither a base address, a format, a weight, nor a health label belongs to the row.
