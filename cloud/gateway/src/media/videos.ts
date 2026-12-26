@@ -1,4 +1,4 @@
-import type { HttpTransport, ProviderOutput } from '@hua/provider-callers'
+import type { HttpTransport } from '@hua/provider-callers'
 import type { CloudDatabase } from '../../../api/src/db/client.ts'
 import type { GatewayHandlers } from '../app.ts'
 import type { GatewayReservations } from '../billing/reserve.ts'
@@ -6,9 +6,8 @@ import type { GatewaySettlements } from '../billing/settle.ts'
 import type { ChannelSelector } from '../channels/selection.ts'
 import type { GatewayCloudApi } from '../contracts/cloud-api.ts'
 import type { MediaTask } from '../contracts/http.ts'
-import type { WorkLease } from '../db/leases.ts'
 import type { GatewayMediaInputs } from './inputs.ts'
-import { GatewayMediaTasks } from './tasks.ts'
+import { GatewayMediaTasks, type MediaPollServices } from './tasks.ts'
 import type { prepareSeedance } from './video-caller.ts'
 
 export interface VideoTaskServices {
@@ -25,7 +24,7 @@ export interface VideoTaskServices {
   readonly timeoutMs: number
   readonly pollMs: number
   /** Transfer under the live lease. Only delivery can settle and publish verified outputs. */
-  readonly transfer: (lease: WorkLease, outputs: readonly ProviderOutput[]) => Promise<void>
+  readonly transfer: MediaPollServices['transfer']
   readonly delivered: (id: string) => Promise<MediaTask['outputs']>
 }
 
