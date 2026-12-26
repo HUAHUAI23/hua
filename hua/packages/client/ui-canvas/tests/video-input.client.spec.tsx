@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ModelKeySchema, type CanvasEdge, type CanvasNode, type NodeMediaSlots } from '@hua/contracts'
 import { newEdgeId, newGenTaskId, newMediaObjectId, newNodeId, newSlotItemId, type NodeId } from '@hua/ids'
-import { missingContinuationStart } from '../src/client/continuation.ts'
+import { missingContinuationStart, videoSourceName } from '../src/client/continuation.ts'
 import { GenerationComposer } from '../src/client/generation-composer.tsx'
 import { generationReadiness } from '../src/client/generation-readiness.ts'
 import { defaultMediaUrlFor, type CanvasTranslate } from '../src/client/node-registry.ts'
@@ -68,6 +68,13 @@ describe('video media form', () => {
     fireEvent.click(screen.getByRole('button', { name: 'videoReferencesMode' }))
     expect(prefer).toHaveBeenCalledWith('references')
     expect(change).not.toHaveBeenCalled()
+  })
+
+  it('numbers unnamed videos across locales without exposing internal identifiers', () => {
+    const nodes = [video('生成视频'), video('Generate video'), video(' '), video('港口')]
+    expect(nodes.map(node => videoSourceName(node.id, nodes, translate))).toEqual([
+      'numberedVideo 1', 'numberedVideo 2', 'numberedVideo 3', '港口',
+    ])
   })
 
   it('names the continued video and exchanges it with a reference video', () => {

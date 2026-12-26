@@ -33,7 +33,10 @@
 .entry, .notice { background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 12px; box-shadow: 0 3px 14px #0001; }
 .card { background: var(--dsw-alias-bg-base); border: 1px solid var(--node-border); border-radius: 6px; position: relative; box-sizing: border-box; width: 100%; height: 100%; padding: 12px; overflow: hidden; text-align: start; white-space: pre-wrap; overflow-wrap: anywhere; transition: border-color 180ms ease, box-shadow 260ms ease; }
 .card:hover { border-color: var(--node-hover); }
-.card[data-selected=true] { border-color: var(--ink); box-shadow: none; }
+.card[data-selected=true] {
+  border-color: color-mix(in srgb, var(--ink) 55%, transparent);
+  box-shadow: 0 3px 12px #0002;
+}
 .nodeShell[data-agent-highlighted=true] .card,
 .card[data-agent-highlighted=true] {
   border-color: var(--dsw-alias-brand-primary, var(--dsw-alias-button-primary-fill));
@@ -87,13 +90,9 @@
   font-size: 12px;
   color: var(--node-caption);
 }
-.nodeShell .mediaCard[data-selected=true] {
-  border-color: var(--ink);
-  outline: 2px solid var(--ink);
-  box-shadow: 0 26px 54px -38px color-mix(in oklch, var(--muted-ink) 26%, transparent),
-    0 0 0 5px color-mix(in oklch, var(--ink) 4%, transparent);
-}
-.mediaHeader, .videoActions {
+.mediaCard > .staticAgentBadge { position: absolute; top: 4px; left: 4px; z-index: 2; }
+.mediaCard[data-has-continuation=true] > .staticAgentBadge { top: 30px; }
+.videoActions {
   position: absolute;
   inset-inline: 4px;
   z-index: 2;
@@ -102,28 +101,8 @@
   gap: 6px;
   pointer-events: none;
 }
-.mediaHeader {
-  top: 4px;
-  width: fit-content;
-  max-width: calc(100% - 8px);
-  box-sizing: border-box;
-  padding: 3px 6px;
-  font-size: 11px;
-  color: var(--muted-ink);
-  background: color-mix(in srgb, var(--dsw-alias-bg-base) 95%, transparent);
-  border-radius: 4px;
-}
-.mediaCard[data-has-continuation=true] .mediaHeader { top: 30px; }
-.mediaHeader > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
-.mediaHeader strong { flex-shrink: 0; max-width: 60%; }
-.mediaHeader strong:only-child { max-width: 100%; }
 .videoActions { bottom: 4px; justify-content: center; flex-wrap: wrap; }
 .videoActions button { pointer-events: auto; }
-.mediaCard:not(:hover,:focus-within) .mediaHeader,
-.mediaCard:not(:hover,:focus-within,[data-selected=true]) .videoFooter:not(:has(.videoCancelButton)) {
-  opacity: 0;
-}
-.mediaCard:not(:hover,:focus-within,[data-selected=true]) .videoRunButton { pointer-events: none; }
 .staticAgentBadge { flex-shrink: 0; padding: 2px 6px; border-radius: 999px; font-size: 11px; line-height: 1.2; font-weight: 600; color: var(--dsw-alias-label-primary-inverted); background: var(--dsw-alias-brand-primary); }
 .videoPosterFrame, .uploadPreview {
   position: absolute;
@@ -247,7 +226,7 @@
 }
 .videoFooter { display: flex; flex-shrink: 0; justify-content: flex-end; gap: 6px; padding-top: 2px; }
 .surface .videoActions button { font-size: 12px; font-weight: 500; padding: 5px 10px; border-radius: 6px; border: 0; cursor: pointer; }
-.surface .videoRunButton { color: var(--dsw-alias-label-primary-foreground); background: var(--dsw-alias-button-primary-fill); }
+
 .surface .videoCancelButton { color: var(--dsw-alias-label-primary); background: var(--node-fill); border: 1px solid var(--node-border); }
 .controls, .entry, .notice { display: flex; position: absolute; align-items: center; gap: 6px; padding: 6px; }
 .paramsForm { display: flex; flex-direction: column; gap: 10px; }

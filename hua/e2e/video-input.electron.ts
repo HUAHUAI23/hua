@@ -165,8 +165,8 @@ test('视频拖到新的视频节点成为接续，一起运行时等待上一�
 
     await clearSelection(page)
     // The replay returns a different clip for the new version of the first shot.
-    await first.hover()
-    await first.getByTestId('video-card-run-button').click()
+    await first.click({ position: { x: 32, y: 24 } })
+    await dock.getByTestId('node-run-button').click()
     await expect.poll(() => providerReplay?.videoRequests.length).toBe(3)
     await expect(second.getByTestId('node-stale-badge')).toBeVisible()
     await screenshots(page, resizeWindow, 'stale')

@@ -34,6 +34,7 @@ import {
   type NodeUiDefinition,
   type RunStateSyncStatus,
 } from './node-registry.ts'
+import { videoSourceName } from './continuation.ts'
 import { GenerationComposer } from './generation-composer.tsx'
 import { formatVideoDuration, resolveVideoMediaId, videoNodeDefinition } from './video-node.tsx'
 import { flowGroupNodeDefinition, nodeGroupNodeDefinition } from './group-node.tsx'
@@ -172,11 +173,7 @@ function ImageCard({ node, selected, t, urlFor, models = [], nodes, edges }: Can
   if (data.nodeType !== 'image_generation') return null
   const mediaId = resolveVideoMediaId(data.mediaView)
   const issue = generationReadiness(node, models, null, nodes, edges)?.mediaIssue
-  return <article className={`${css.card} ${css.mediaCard}`} data-node-type={data.nodeType} data-selected={selected}>
-    <header className={css.mediaHeader}>
-      <strong title={data.title}>{data.title}</strong>
-      <span title={data.prompt}>{data.prompt}</span>
-    </header>
+  return <article className={`${css.card} ${css.mediaCard}`} data-node-type={data.nodeType} data-selected={selected} aria-label={data.title}>
     {/* The picture is not a button: clicking it selects the node, and the node toolbar opens the viewer. */}
     {!mediaId || failed === mediaId
       ? <div className={css.videoPlaceholder}>{t(mediaId ? 'previewFailed' : 'imageEmpty')}</div>
@@ -401,7 +398,10 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
   const readNodeById = (targetId: NodeId): CanvasNode | undefined => (
     ctx.getNode ? ctx.getNode(targetId) : ctx.mirror.getNode(targetId)
   )
-  const continuationPreview = resolveContinuationPreview(node, readNodeById, allEdges)
+  const preview = resolveContinuationPreview(node, readNodeById, allEdges)
+  const continuationPreview = preview && {
+    ...preview, sourceTitle: videoSourceName(preview.sourceNodeId, ctx.mirror.listNodes(), ctx.t),
+  }
   const hasDownstream = isGeneration
     ? hasDownstreamRunnableNodes(node.id, readNodeById, allEdges)
     : false

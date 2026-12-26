@@ -6,7 +6,7 @@ import { newSlotItemId, type MediaObjectId } from '@hua/ids'
 import { CANVAS_UPLOAD_PATH, type ModelMediaCapabilities } from '../types.ts'
 import { orderedSlotItems, supportedVideoModes, videoInputMode, type VideoFrameSlot, type VideoInputChange, type VideoInputMode } from '../video-input.ts'
 import { mediaSlotsForNodeType, remainingMediaInputs, resolveModelCapabilities, sourceMediaKindOf, type SlotMediaKind } from './connection-policy.ts'
-import { resolveContinuationPreview } from './continuation.ts'
+import { resolveContinuationPreview, videoSourceName } from './continuation.ts'
 import type { CanvasComposerProps } from './node-registry.ts'
 import { resolveEffectiveMediaId } from './version-gallery-model.ts'
 import css from './surface.module.css'
@@ -196,7 +196,7 @@ export function useMediaSlots(
       if (upstream?.data.nodeType !== 'video_generation' || !frameOptions.includes('firstFrame')
         || resolveModelCapabilities(upstream, props.models)?.supportsLastFrameOutput === false) return null
       return <button type="button" className={css.slotUse} disabled={disabled} data-action="use-continuation"
-        title={t('useContinuationHint', { node: upstream.data.title })}
+        title={t('useContinuationHint', { node: videoSourceName(upstream.id, nodes, t) })}
         onClick={() => { changeUse({ kind: 'continue', source: upstream.id }) }}>{t('useContinuation')}</button>
     }
     if (kindOf(slot) !== 'image') return null
@@ -295,13 +295,14 @@ export function useMediaSlots(
   function renderContinuation(): ReactNode {
     const preview = resolveContinuationPreview(props.node, id => nodes.find(node => node.id === id), edges)
     if (!preview) return null
-    const label = t('continuationOf', { node: preview.sourceTitle })
+    const name = videoSourceName(preview.sourceNodeId, nodes, t)
+    const label = t('continuationOf', { node: name })
     return <div className={css.slotList} data-compact data-media-slot="firstFrame" data-continuation-source={preview.sourceNodeId}
       role="group" aria-label={label}>
       <div className={css.slotEntry}>
         <div className={css.slotItem} title={label}>
           {preview.mediaId ? <img src={urlFor(preview.mediaId, 'tail_frame')} draggable={false} alt={t('continuationTailFrame')} />
-            : <span>{preview.sourceTitle}</span>}
+            : <span>{name}</span>}
           <button type="button" aria-label={t('remove')} title={t('remove')} disabled={disabled || !disconnect}
             onClick={() => { void disconnect?.(preview.edgeId) }}><IconCloseOutlineRegular size={12} /></button>
         </div>

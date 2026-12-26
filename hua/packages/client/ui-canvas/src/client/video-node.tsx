@@ -61,7 +61,7 @@ export function summarizePrompt(prompt: string, maxLength = PROMPT_SUMMARY_LIMIT
   return `${normalized.slice(0, maxLength - 1).trimEnd()}…`
 }
 
-/** Canvas card for video_generation nodes showing poster, duration, model, prompt summary and Agent badge. */
+/** Canvas card for video_generation nodes showing poster, duration and Agent badge. */
 export const VideoGenerationCard = memo(function VideoGenerationCard({
   id,
   node,
@@ -88,7 +88,6 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
   const [tailFrameFailed, setTailFrameFailed] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [cancelling, setCancelling] = useState(false)
-  const [localRunId, setLocalRunId] = useState<string | undefined>(undefined)
   const [localCancellingRunId, setLocalCancellingRunId] = useState<string | undefined>(undefined)
   const [confirmedUnknownKey, setConfirmedUnknownKey] = useState<string | undefined>(undefined)
   const [actionError, setActionError] = useState<string | undefined>(undefined)
@@ -98,9 +97,6 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
   } | undefined>(undefined)
   const activeNodeIdRef = useRef<typeof id | undefined>(id)
   activeNodeIdRef.current = id
-  const runtimeRef = useRef(runtime)
-  runtimeRef.current = runtime
-
   useEffect(() => () => {
     activeNodeIdRef.current = undefined
   }, [])
@@ -158,13 +154,6 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
     : null
 
   useEffect(() => {
-    if (localRunId) {
-      if (runtime?.runId === localRunId && runtime.status !== undefined && isSettledNodeRunStatus(runtime.status)) {
-        setLocalRunId(undefined)
-      } else if (runtime?.runId && runtime.runId !== localRunId && runtime.status !== undefined && !isSettledNodeRunStatus(runtime.status)) {
-        setLocalRunId(undefined)
-      }
-    }
     if (localCancellingRunId) {
       if (runtime?.runId === localCancellingRunId && runtime.status !== undefined && isSettledNodeRunStatus(runtime.status)) {
         setLocalCancellingRunId(undefined)
@@ -172,7 +161,7 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
         setLocalCancellingRunId(undefined)
       }
     }
-  }, [localCancellingRunId, localRunId, runtime?.runId, runtime?.status])
+  }, [localCancellingRunId, runtime?.runId, runtime?.status])
 
   const readiness = useMemo(
     () => generationReadiness(node, models, activeSchemaValidation, nodes, edges),
@@ -182,24 +171,9 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
   if (!data || !readiness) return null
 
   const durationLabel = formatVideoDuration(data.params, runtime?.durationMs)
-  const promptSummary = summarizePrompt(data.prompt)
   const isError = Boolean(actionError) || runtime?.status === 'failed' || Boolean(runtime?.error) || Boolean(runtime?.errorCode)
   const runtimeSettled = runtime?.status !== undefined && isSettledNodeRunStatus(runtime.status)
-  const runtimeSupersededLocal = Boolean(
-    localRunId !== undefined
-    && runtime?.runId
-    && runtime.runId !== localRunId
-    && runtime.status !== undefined
-    && !runtimeSettled,
-  )
-  const localRunActive = localRunId !== undefined && !runtimeSupersededLocal && !(
-    runtime !== undefined
-    && runtime.runId === localRunId
-    && runtimeSettled
-  )
-  const activeRunId = localRunActive && runtime?.runId !== localRunId
-    ? localRunId
-    : (runtime?.runId ?? localRunId)
+  const activeRunId = runtime?.runId
   const runtimeCancelling = runtime?.cancelling === true && !runtimeSettled
   const localCancelling = localCancellingRunId !== undefined
     && localCancellingRunId === activeRunId
@@ -209,11 +183,9 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
     ? 'cancelling'
     : submitting || runtime?.submitting
       ? 'submitting'
-      : runtime?.status !== undefined && !isSettledNodeRunStatus(runtime.status) && (!localRunActive || runtime.runId === localRunId)
+      : runtime?.status !== undefined && !isSettledNodeRunStatus(runtime.status)
         ? runtime.status
-        : localRunActive
-          ? 'running'
-          : undefined
+        : undefined
   const state = isError ? 'error' : posterUrl ? 'ready' : 'empty'
   const isAgent = node.createdBy === 'agent'
   const versionCount = data.mediaView.versions.length
@@ -222,7 +194,7 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
   const isUnknownUnconfirmed = Boolean(
     !busyStatus && unknownRunKey && !runtime?.unknownConfirmed && confirmedUnknownKey !== unknownRunKey,
   )
-  const canQuickRun = Boolean(flows) && !runtime?.uploadingMedia && runStateReady && !busyStatus && !isUnknownUnconfirmed && readiness.canRun
+  const canSubmitChain = Boolean(flows) && !runtime?.uploadingMedia && runStateReady && !busyStatus && !isUnknownUnconfirmed && readiness.canRun
   const missingConnection = Boolean(flows) && Boolean(readiness.selectedModel) && !readiness.hasConnection
   const invalidParams = Boolean(flows) && Boolean(readiness.selectedModel) && readiness.hasConnection && (!readiness.paramsValid || readiness.mediaIssue)
 
@@ -240,57 +212,8 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
     })
   }
 
-  const handleQuickRun = async () => {
-    if (!flows || !canQuickRun) return
-    const targetId = id
-    const runtimeBeforeSubmit = runtimeRef.current
-    setActionError(undefined)
-    setSubmitting(true)
-    try {
-      if (validateParams && readiness.selectedModel) {
-        const checked = activeSchemaValidation ?? await validateParams(readiness.selectedModel.key, data.params)
-        if (!checked.valid) {
-          if (activeNodeIdRef.current === targetId) {
-            if (schemaValidationKey) {
-              setSchemaValidation({ key: schemaValidationKey, result: checked })
-            }
-            setActionError(t('invalidParams'))
-          }
-          return
-        }
-      }
-      const handle = await flows.run({ nodeId: targetId })
-      if (activeNodeIdRef.current === targetId) {
-        const latest = runtimeRef.current
-        const supersededByLatest = Boolean(
-          latest?.runId
-          && latest.runId !== handle.id
-          && (
-            latest.runId !== runtimeBeforeSubmit?.runId
-            || (latest.status !== undefined && !isSettledNodeRunStatus(latest.status))
-            || (handle.createdAt !== undefined && latest.createdAt !== undefined && handle.createdAt <= latest.createdAt)
-          ),
-        )
-        const alreadySettled = latest?.runId === handle.id
-          && latest.status !== undefined
-          && isSettledNodeRunStatus(latest.status)
-        if (!supersededByLatest && !alreadySettled) {
-          setLocalRunId(handle.id)
-        }
-      }
-    } catch (error) {
-      if (activeNodeIdRef.current === targetId) {
-        setActionError(localizeGenerationError(error, t, true))
-      }
-    } finally {
-      if (activeNodeIdRef.current === targetId) {
-        setSubmitting(false)
-      }
-    }
-  }
-
   const handleRunTogether = async () => {
-    if (!flows?.runDownstream || !continuationStart || !canQuickRun) return
+    if (!flows?.runDownstream || !continuationStart || !canSubmitChain) return
     setActionError(undefined)
     setSubmitting(true)
     try {
@@ -371,20 +294,14 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
       className={`${css.card} ${css.mediaCard}`}
       data-node-type="video_generation"
       data-selected={selected ? 'true' : 'false'}
+      aria-label={data.title}
       data-state={state}
       data-agent={isAgent ? 'true' : 'false'}
       data-has-continuation={continuationPreview ? 'true' : 'false'}
     >
-      <header className={css.mediaHeader}>
-        <strong title={data.title}>{data.title}</strong>
-        {isAgent && !hasAttributionBadge && (
-          <span className={css.staticAgentBadge} data-testid="video-agent-badge">
-            {t('agentBadge')}
-          </span>
-        )}
-        <span data-testid="video-model-name">{data.model ?? t('noModelSelected')}</span>
-        <span title={data.prompt} data-testid="video-prompt-summary">{promptSummary ?? t('videoPromptEmpty')}</span>
-      </header>
+      {isAgent && !hasAttributionBadge && (
+        <span className={css.staticAgentBadge} data-testid="video-agent-badge">{t('agentBadge')}</span>
+      )}
 
       {continuationPreview && continuationLabel && (
         <div
@@ -426,7 +343,7 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
           <div className={css.continuationMeta}>
             {canRunTogether ? (
               <button type="button" className={`nodrag nopan ${css.continuationAction}`} data-testid="video-continuation-run-together"
-                title={t('continuationNoSource', { node: continuationTitle })} disabled={!canQuickRun}
+                title={t('continuationNoSource', { node: continuationTitle })} disabled={!canSubmitChain}
                 onClick={event => {
                   event.stopPropagation()
                   void handleRunTogether()
@@ -555,7 +472,7 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
           {t(busyStatus)}
         </div>
       )}
-      {flows && (
+      {flows && (busyStatus || isUnknownUnconfirmed) && (
         <div className={css.videoFooter}>
           {busyStatus ? (
             <button
@@ -571,33 +488,17 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
               {t('cancel')}
             </button>
           ) : (
-            <>
-              {isUnknownUnconfirmed && (
-                <button
-                  type="button"
-                  className={css.videoCancelButton}
-                  data-testid="video-card-confirm-unknown-button"
-                  onClick={event => {
-                    event.stopPropagation()
-                    handleConfirmUnknown()
-                  }}
-                >
-                  {t('confirmUnknownRetry')}
-                </button>
-              )}
-              <button
-                type="button"
-                className={css.videoRunButton}
-                data-testid="video-card-run-button"
-                disabled={!canQuickRun}
-                onClick={event => {
-                  event.stopPropagation()
-                  void handleQuickRun()
-                }}
-              >
-                {t('run')}
-              </button>
-            </>
+            <button
+              type="button"
+              className={css.videoCancelButton}
+              data-testid="video-card-confirm-unknown-button"
+              onClick={event => {
+                event.stopPropagation()
+                handleConfirmUnknown()
+              }}
+            >
+              {t('confirmUnknownRetry')}
+            </button>
           )}
         </div>
       )}

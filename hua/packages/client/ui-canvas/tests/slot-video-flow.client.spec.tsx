@@ -456,6 +456,11 @@ function ok<T>(value: T): Promise<{ ok: true; value: T }> {
   return Promise.resolve({ ok: true, value })
 }
 
+function submitPrompt(inspector: HTMLElement, click: boolean) {
+  if (click) fireEvent.click(within(inspector).getByTestId('node-run-button'))
+  else fireEvent.keyDown(within(inspector).getByLabelText('prompt'), { key: 'Enter', ctrlKey: true })
+}
+
 describe('hua.canvas.surface slot integration with generation bridge', () => {
   it('ignores a pending zoom end after the canvas and its window are gone', async () => {
     const harness = await mountRegisteredSlot({ doc: new Y.Doc() })
@@ -677,12 +682,10 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
       expect(within(inspector).getByTestId('inspector-no-connection').textContent).toBe('noConnection')
       expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(true)
       expect(screen.getByTestId('video-card-no-connection').textContent).toBe('noConnection')
-      expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(true)
     })
 
-    // Clicking either inspector or card Run button must NOT trigger a flow run.
+    expect(screen.queryByTestId('video-card-run-button')).toBeNull()
     fireEvent.click(within(inspector).getByTestId('node-run-button'))
-    fireEvent.click(screen.getByTestId('video-card-run-button'))
     expect(runNodeSpy).not.toHaveBeenCalled()
 
     // Switch back to Seedance 2.0 mini (hasConnection: true), edit prompt and select numeric 6s duration.
@@ -740,7 +743,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
 
     await waitFor(() => {
       expect(within(inspector).getByTestId('node-run-button')).toBeTruthy()
-      expect(screen.getByTestId('video-card-run-button')).toBeTruthy()
+      expect(screen.queryByTestId('video-card-cancel-button')).toBeNull()
     })
 
     cleanup()
@@ -907,7 +910,6 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
 
       await waitFor(() => {
         expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
-        expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
       })
     } finally {
       await harness.dispose()
@@ -992,7 +994,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
     }
   })
 
-  it.each([true, false])('blocks the video card until reference upload and save finish (saved=%s)', async saved => {
+  it.each([true, false])('blocks submission until reference upload and save finish (saved=%s)', async saved => {
     const nodeId = newNodeId()
     const mediaObjectId = newMediaObjectId()
     const doc = createYVideoDoc(nodeId, {
@@ -1011,23 +1013,21 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
     })
     try {
       render(<harness.SlotComponent {...harness.injectedProps} canvasId={newCanvasId()} focus={{ nodeId }} t={translate} />)
-      const card = await screen.findByTestId<HTMLButtonElement>('video-card-run-button')
       const dock = await screen.findByTestId<HTMLButtonElement>('node-run-button')
-      await waitFor(() => { expect(card.disabled || dock.disabled).toBe(false) })
+      await waitFor(() => { expect(dock.disabled).toBe(false) })
       vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(upload.promise)
       fireEvent.click(screen.getByRole('button', { name: 'videoReferencesMode' }))
       fireEvent.paste(screen.getByLabelText('prompt'), {
         clipboardData: { files: [new File(['image'], 'ref.png', { type: 'image/png' })] },
       })
-      expect(card.disabled).toBe(true)
       expect(dock.disabled).toBe(true)
-      fireEvent.click(card)
+      fireEvent.click(dock)
       expect(harness.updateNodeCalls).toHaveLength(0)
       expect(harness.runNodeSpy).not.toHaveBeenCalled()
 
       upload.resolve(Response.json({ kind: 'image', mimeType: 'image/png', mediaObjectId }))
-      await waitFor(() => { expect(card.disabled).toBe(false) })
-      fireEvent.click(card)
+      await waitFor(() => { expect(dock.disabled).toBe(false) })
+      fireEvent.click(dock)
       expect(harness.runNodeSpy).not.toHaveBeenCalled()
       save.resolve(undefined)
       if (saved) {
@@ -1044,7 +1044,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
     }
   })
 
-  it('aborts run from both inspector and card when pending save fails, then runs after a successful save', async () => {
+  it('aborts run from the composer when pending save fails, then runs after a successful save', async () => {
     for (const entry of ['inspector', 'card'] as const) {
       const canvasId = newCanvasId()
       const nodeId = newNodeId()
@@ -1097,7 +1097,6 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         const inspector = await screen.findByTestId('generation-composer')
         await waitFor(() => {
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
-          expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
         })
 
         // Edit prompt from 'original' to 'replacement' while updateNode stays in-flight.
@@ -1108,30 +1107,18 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         })
 
         // Click Run from the tested entry before updateNode settles, then fail the write.
-        fireEvent.click(
-          entry === 'inspector'
-            ? within(inspector).getByTestId('node-run-button')
-            : screen.getByTestId('video-card-run-button'),
-        )
+        submitPrompt(inspector, entry === 'inspector')
         releaseFirstWrite?.()
 
         // Run must abort with zero runNode calls and surface the save failure message.
         await waitFor(() => {
-          expect(
-            entry === 'inspector'
-              ? within(inspector).getByTestId('inspector-error').textContent
-              : screen.getByRole('alert').textContent,
-          ).toContain('failed')
+          expect(within(inspector).getByTestId('inspector-error').textContent).toContain('failed')
         })
         expect(harness.runNodeSpy).toHaveBeenCalledTimes(0)
 
         // Re-edit to 'replacement' (second write succeeds) and click Run again: now runNode runs with 'replacement'.
         fireEvent.change(promptInput, { target: { value: 'replacement' } })
-        fireEvent.click(
-          entry === 'inspector'
-            ? within(inspector).getByTestId('node-run-button')
-            : screen.getByTestId('video-card-run-button'),
-        )
+        submitPrompt(inspector, entry === 'inspector')
 
         await waitFor(() => {
           expect(harness.runNodeSpy).toHaveBeenCalledTimes(1)
@@ -1225,15 +1212,10 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         const inspector = await screen.findByTestId('generation-composer')
         await waitFor(() => {
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
-          expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
         })
 
         // Trigger initial run (call #1).
-        fireEvent.click(
-          entry === 'inspector'
-            ? within(inspector).getByTestId('node-run-button')
-            : screen.getByTestId('video-card-run-button'),
-        )
+        submitPrompt(inspector, entry === 'inspector')
         await waitFor(() => {
           expect(harness.runNodeSpy).toHaveBeenCalledTimes(1)
         })
@@ -1248,12 +1230,10 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
           expect(within(inspector).getByTestId('inspector-unknown-warning').textContent).toBe('unknownRetryWarning')
           expect(screen.getByTestId('video-card-unknown-warning').textContent).toBe('unknownRetryWarning')
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(true)
-          expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(true)
         })
 
         // Clicking Run before confirmation must not trigger a second billable call.
         fireEvent.click(within(inspector).getByTestId('node-run-button'))
-        fireEvent.click(screen.getByTestId('video-card-run-button'))
         expect(harness.runNodeSpy).toHaveBeenCalledTimes(1)
 
         // Confirm from the tested entry; both inspector and card unlock Run.
@@ -1266,15 +1246,10 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
           expect(within(inspector).queryByTestId('inspector-unknown-warning')).toBeNull()
           expect(screen.queryByTestId('video-card-unknown-warning')).toBeNull()
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
-          expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
         })
 
         // Now clicking Run submits the retry (call #2).
-        fireEvent.click(
-          entry === 'inspector'
-            ? within(inspector).getByTestId('node-run-button')
-            : screen.getByTestId('video-card-run-button'),
-        )
+        submitPrompt(inspector, entry === 'inspector')
         await waitFor(() => {
           expect(harness.runNodeSpy).toHaveBeenCalledTimes(2)
         })
@@ -1318,7 +1293,6 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         const inspector = await screen.findByTestId('generation-composer')
         await waitFor(() => {
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
-          expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
         })
 
         // Edit prompt from 'original' to 'replacement' and hold updateNode in flight.
@@ -1329,11 +1303,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         })
 
         // Click Run from the tested entry, unmount the canvas, then fail the pending save.
-        fireEvent.click(
-          entry === 'inspector'
-            ? within(inspector).getByTestId('node-run-button')
-            : screen.getByTestId('video-card-run-button'),
-        )
+        submitPrompt(inspector, entry === 'inspector')
         rendered.unmount()
         failWrite?.()
 
@@ -1381,15 +1351,10 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         await waitFor(() => {
           expect(syncCalls).toBe(1)
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(true)
-          expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(true)
         })
 
         // Clicking Run while initial nodeRunStates is still pending must not submit.
-        fireEvent.click(
-          entry === 'inspector'
-            ? within(inspector).getByTestId('node-run-button')
-            : screen.getByTestId('video-card-run-button'),
-        )
+        submitPrompt(inspector, entry === 'inspector')
         expect(harness.runNodeSpy).toHaveBeenCalledTimes(0)
 
         // When nodeRunStates fails, show localized retry prompt and keep Run disabled.
@@ -1399,7 +1364,6 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
           expect(within(inspector).getByTestId('inspector-run-state-sync-failed').textContent).toContain('runStateSyncFailed')
           expect(screen.getByTestId('video-card-run-state-sync-failed').textContent).toContain('runStateSyncFailed')
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(true)
-          expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(true)
         })
 
         // Click retry, then resolve with the prior unknown run snapshot.
@@ -1421,10 +1385,8 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
           expect(within(inspector).getByTestId('inspector-unknown-warning').textContent).toBe('unknownRetryWarning')
           expect(screen.getByTestId('video-card-unknown-warning').textContent).toBe('unknownRetryWarning')
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(true)
-          expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(true)
         })
         fireEvent.click(within(inspector).getByTestId('node-run-button'))
-        fireEvent.click(screen.getByTestId('video-card-run-button'))
         expect(harness.runNodeSpy).toHaveBeenCalledTimes(0)
 
         // Trigger reconnect while confirmed state has not yet run: Run must stay blocked until resync completes.
@@ -1432,7 +1394,6 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         await waitFor(() => {
           expect(syncCalls).toBe(3)
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(true)
-          expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(true)
         })
         resolveSync?.({
           ok: true,
@@ -1450,13 +1411,8 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         )
         await waitFor(() => {
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
-          expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
         })
-        fireEvent.click(
-          entry === 'inspector'
-            ? within(inspector).getByTestId('node-run-button')
-            : screen.getByTestId('video-card-run-button'),
-        )
+        submitPrompt(inspector, entry === 'inspector')
         await waitFor(() => {
           expect(harness.runNodeSpy).toHaveBeenCalledTimes(1)
         })
@@ -1497,7 +1453,6 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         expect(within(inspector).getByTestId('inspector-no-connection').textContent).toBe('noConnection')
         expect(screen.getByTestId('video-card-no-connection').textContent).toBe('noConnection')
         expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(true)
-        expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(true)
       })
 
       // Recover the connection and trigger recheck; both entries clear the warning and re-enable Run.
@@ -1508,7 +1463,6 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         expect(within(inspector).queryByTestId('inspector-no-connection')).toBeNull()
         expect(screen.queryByTestId('video-card-no-connection')).toBeNull()
         expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
-        expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
       })
       rendered.unmount()
     } finally {
@@ -1628,7 +1582,6 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         const inspector = await screen.findByTestId('generation-composer')
         await waitFor(() => {
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
-          expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
         })
 
         fireEvent.change(within(inspector).getByRole('textbox'), {
@@ -1638,11 +1591,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
           expect(resolveSave).toBeDefined()
         })
 
-        fireEvent.click(
-          entry === 'inspector'
-            ? within(inspector).getByTestId('node-run-button')
-            : screen.getByTestId('video-card-run-button'),
-        )
+        submitPrompt(inspector, entry === 'inspector')
 
         // While updateNode is still pending, another initiator starts run B.
         harness.pushRunUpdate({
@@ -1726,7 +1675,6 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
           const inspector = await screen.findByTestId('generation-composer')
           await waitFor(() => {
             expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
-            expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
           })
 
           fireEvent.change(within(inspector).getByRole('textbox'), {
@@ -1736,11 +1684,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
             expect(resolveSave).toBeDefined()
           })
 
-          fireEvent.click(
-            entry === 'inspector'
-              ? within(inspector).getByTestId('node-run-button')
-              : screen.getByTestId('video-card-run-button'),
-          )
+          submitPrompt(inspector, entry === 'inspector')
 
           if (source === 'live-unknown') {
             harness.pushRunUpdate({
@@ -1765,7 +1709,6 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
             expect(within(inspector).getByTestId('node-confirm-unknown-button')).toBeDefined()
             expect(screen.getByTestId('video-card-confirm-unknown-button')).toBeDefined()
             expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(true)
-            expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(true)
           })
           expect(harness.runNodeSpy).toHaveBeenCalledTimes(0)
 
@@ -1777,16 +1720,11 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
           )
           await waitFor(() => {
             expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
-            expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
           })
           expect(harness.runNodeSpy).toHaveBeenCalledTimes(0)
 
           // Explicit second run click submits once.
-          fireEvent.click(
-            entry === 'inspector'
-              ? within(inspector).getByTestId('node-run-button')
-              : screen.getByTestId('video-card-run-button'),
-          )
+          submitPrompt(inspector, entry === 'inspector')
           await waitFor(() => {
             expect(harness.runNodeSpy).toHaveBeenCalledTimes(1)
           })
@@ -1873,7 +1811,6 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         const inspector = await screen.findByTestId('generation-composer')
         await waitFor(() => {
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
-          expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
         })
 
         // Initiate A; receipt stays deferred while A running is already pushed by live updates.
@@ -1904,7 +1841,6 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
           finishFlowRun(runB.id, 'succeeded')
           await waitFor(() => {
             expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
-            expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
           })
           expect(cancelledRunIds).toEqual([])
         } else {
@@ -1921,7 +1857,6 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
           expect(runStates.get(runAId!)?.status).toBe('running')
           await waitFor(() => {
             expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
-            expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
           })
         }
 
@@ -2074,7 +2009,6 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         const inspector = await screen.findByTestId('generation-composer')
         await waitFor(() => {
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
-          expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
         })
 
         // 1. Edit prompt from 'original' to 'replacement' and hold the first write in flight.
@@ -2088,11 +2022,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         const durationSelect = inspector.querySelector<HTMLSelectElement>('[data-param-key="durationSeconds"] select')
         expect(durationSelect).toBeTruthy()
         fireEvent.change(durationSelect!, { target: { value: '6' } })
-        fireEvent.click(
-          entry === 'inspector'
-            ? within(inspector).getByTestId('node-run-button')
-            : screen.getByTestId('video-card-run-button'),
-        )
+        submitPrompt(inspector, entry === 'inspector')
 
         // 3. Fail the first prompt write; the queued second write must recompute against confirmed data
         // and include prompt: 'replacement' alongside durationSeconds: 6, so it also fails instead of
@@ -2101,11 +2031,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
 
         await waitFor(() => {
           expect(harness.updateNodeCalls.length).toBe(2)
-          expect(
-            entry === 'inspector'
-              ? within(inspector).getByTestId('inspector-error').textContent
-              : screen.getByRole('alert').textContent,
-          ).toContain('failed')
+          expect(within(inspector).getByTestId('inspector-error').textContent).toContain('failed')
         })
         expect(harness.updateNodeCalls[1]?.prompt).toBe('replacement')
         expect(harness.updateNodeCalls[1]?.params?.durationSeconds).toBe(6)
@@ -2116,11 +2042,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         failPromptWrites = false
         fireEvent.change(promptInput, { target: { value: 'replacement' } })
         fireEvent.change(durationSelect!, { target: { value: '6' } })
-        fireEvent.click(
-          entry === 'inspector'
-            ? within(inspector).getByTestId('node-run-button')
-            : screen.getByTestId('video-card-run-button'),
-        )
+        submitPrompt(inspector, entry === 'inspector')
 
         await waitFor(() => {
           expect(harness.runNodeSpy).toHaveBeenCalledTimes(1)
@@ -2135,8 +2057,8 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
     }
   })
 
-  it('preserves externally saved params during queued prompt-only edits across inspector, card and edit-only paths', async () => {
-    for (const mode of ['inspector', 'card', 'edit-only'] as const) {
+  it('preserves externally saved params during queued prompt-only edits for click, keyboard and edit-only paths', async () => {
+    for (const mode of ['inspector', 'keyboard', 'edit-only'] as const) {
       const canvasId = newCanvasId()
       const nodeId = newNodeId()
       const doc = createYVideoDoc(nodeId, {
@@ -2198,7 +2120,6 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         const inspector = await screen.findByTestId('generation-composer')
         await waitFor(() => {
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
-          expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
         })
 
         // 1. First prompt edit is applied on Host, receipt held.
@@ -2211,11 +2132,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         // 2. Second prompt edit is queued while first receipt is still in flight; optionally click Run.
         fireEvent.change(promptInput, { target: { value: 'initialab' } })
         if (mode !== 'edit-only') {
-          fireEvent.click(
-            mode === 'inspector'
-              ? within(inspector).getByTestId('node-run-button')
-              : screen.getByTestId('video-card-run-button'),
-          )
+          submitPrompt(inspector, mode === 'inspector')
         }
 
         // 3. Another writer updates durationSeconds from 5 to 6 and delivers the delta to the mirror.
@@ -2437,7 +2354,6 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         // Both inspector and card can run with the reconciled 1080p + 8s params.
         await waitFor(() => {
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
-          expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
         })
 
         // 2. User manually changes durationSeconds back to 6 while resolution is 1080p (illegal combo).
@@ -2450,7 +2366,6 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
           expect(within(inspector).getByTestId('inspector-invalid-params').textContent).toBe('invalidParams')
           expect(screen.getByTestId('video-card-invalid-params').textContent).toBe('invalidParams')
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(true)
-          expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(true)
         })
         expect(harness.runNodeSpy).not.toHaveBeenCalled()
 
@@ -2463,7 +2378,6 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
           expect(within(inspector).queryByTestId('inspector-invalid-params')).toBeNull()
           expect(screen.queryByTestId('video-card-invalid-params')).toBeNull()
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
-          expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
         })
 
         fireEvent.click(within(inspector).getByTestId('node-run-button'))
@@ -2475,7 +2389,7 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         harness.pushRunUpdate({ nodeId, runId: firstRunResult!.value.id, status: 'succeeded' })
         harness.flushRunUpdates()
 
-        // 4. Control group 2: switching back to 1080p + 8s is valid and runs from the card too.
+        // 4. Control group 2: switching back to 1080p + 8s is valid and runs from the composer.
         await waitFor(() => {
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
         })
@@ -2484,10 +2398,9 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
 
         await waitFor(() => {
           expect(within(inspector).queryByTestId('inspector-invalid-params')).toBeNull()
-          expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
         })
 
-        fireEvent.click(screen.getByTestId('video-card-run-button'))
+        fireEvent.click(within(inspector).getByTestId('node-run-button'))
         await waitFor(() => {
           expect(harness.runNodeSpy).toHaveBeenCalledTimes(2)
         })
@@ -2581,27 +2494,17 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         const inspector = await screen.findByTestId('generation-composer')
         await waitFor(() => {
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
-          expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
         })
 
         // Change duration to 6s (invalid at 1080p) and click Run immediately before the 20ms validateParams settles.
         const durationInput = inspector.querySelector<HTMLSelectElement>('[data-param-key="durationSeconds"] select')
         expect(durationInput).toBeTruthy()
         fireEvent.change(durationInput!, { target: { value: '6' } })
-        fireEvent.click(
-          trigger === 'inspector'
-            ? within(inspector).getByTestId('node-run-button')
-            : screen.getByTestId('video-card-run-button'),
-        )
+        submitPrompt(inspector, trigger === 'inspector')
 
         await waitFor(() => {
-          if (trigger === 'inspector') {
-            expect(within(inspector).getByTestId('inspector-error').textContent).toBe('invalidParams')
-          } else {
-            expect(within(inspector).getByTestId('inspector-invalid-params').textContent).toBe('invalidParams')
-          }
+          expect(within(inspector).getByTestId('inspector-error').textContent).toBe('invalidParams')
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(true)
-          expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(true)
         })
         expect(harness.runNodeSpy).not.toHaveBeenCalled()
 
@@ -2654,16 +2557,11 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         const inspector = await screen.findByTestId('generation-composer')
         await waitFor(() => {
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
-          expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
         })
 
         // Hold the pre-submit validateParams call, then click Run.
         holdNextValidation = true
-        fireEvent.click(
-          trigger === 'inspector'
-            ? within(inspector).getByTestId('node-run-button')
-            : screen.getByTestId('video-card-run-button'),
-        )
+        submitPrompt(inspector, trigger === 'inspector')
 
         await waitFor(() => {
           expect(releaseValidation).toBeDefined()
@@ -2742,16 +2640,11 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         const inspector = await screen.findByTestId('generation-composer')
         await waitFor(() => {
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
-          expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
         })
 
         // Hold the pre-submit validateParams call, then click Run.
         holdNextValidation = true
-        fireEvent.click(
-          trigger === 'inspector'
-            ? within(inspector).getByTestId('node-run-button')
-            : screen.getByTestId('video-card-run-button'),
-        )
+        submitPrompt(inspector, trigger === 'inspector')
 
         await waitFor(() => {
           expect(releaseValidation).toBeDefined()
@@ -2771,7 +2664,6 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
           expect(within(inspector).getByTestId('node-confirm-unknown-button')).toBeDefined()
           expect(screen.getByTestId('video-card-confirm-unknown-button')).toBeDefined()
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(true)
-          expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(true)
         })
         expect(harness.runNodeSpy).not.toHaveBeenCalled()
 
@@ -2783,14 +2675,9 @@ describe('hua.canvas.surface slot integration with generation bridge', () => {
         )
         await waitFor(() => {
           expect(within(inspector).getByTestId<HTMLButtonElement>('node-run-button').disabled).toBe(false)
-          expect(screen.getByTestId<HTMLButtonElement>('video-card-run-button').disabled).toBe(false)
         })
 
-        fireEvent.click(
-          trigger === 'inspector'
-            ? within(inspector).getByTestId('node-run-button')
-            : screen.getByTestId('video-card-run-button'),
-        )
+        submitPrompt(inspector, trigger === 'inspector')
         await waitFor(() => {
           expect(harness.runNodeSpy).toHaveBeenCalledTimes(1)
         })
