@@ -25,6 +25,7 @@ import { PlatformChannels } from '../src/channels/platform.ts'
 import { ChannelSelector } from '../src/channels/selection.ts'
 import { gatewaySchemas, type MediaTask } from '../src/contracts/http.ts'
 import { beginSubmission, claimDueBatch, recordMediaReceipt, type WorkLease } from '../src/db/leases.ts'
+import { GatewayMediaDelivery } from '../src/media/delivery.ts'
 import { prepareSeedream } from '../src/media/image-caller.ts'
 import { GatewayImageTasks } from '../src/media/images.ts'
 import { GatewayMediaInputs } from '../src/media/inputs.ts'
@@ -32,6 +33,7 @@ import { createMediaTaskPoller, type MediaTaskPoller, type PinnedMediaAttempt } 
 import { GatewayMediaPoller } from '../src/media/tasks.ts'
 import { images, withBilling } from './billing-fixture.ts'
 import { startObjectStore } from './object-store.ts'
+import { damaged, playable, png } from './output-fixture.ts'
 import { hasRedis, withRedis, type LiveRedis } from './redis-fixture.ts'
 
 const live = it.skipIf(!hasPostgres || !hasRedis)
@@ -120,11 +122,12 @@ async function setupHarness(
   const startCalls: { channelId: string; revision: bigint; providerTaskId: string }[] = []
   const pollCalls: { instance: number; upstream: string; revision: bigint; secret: string; model: string; taskId: string }[] = []
   const cancelCalls: { instance: number; upstream: string; revision: bigint; secret: string; taskId: string }[] = []
-  const deliveredMap = new Map<string, readonly ProviderOutput[]>()
+  const downloads: string[] = []
 
   let nextReceiptIndex = 1
   const upstreamBehavior: {
     request?: HttpTransport['request']
+    download?: HttpTransport['request']
     onStart?: (attempt: { channelId: string; revision: bigint }) => Promise<{ status: 'running' | 'succeeded'; providerTaskId?: string; outputs?: readonly ProviderOutput[] }>
     onPoll: (attempt: PinnedMediaAttempt, signal: AbortSignal, instance: number) => Promise<ProviderPoll>
     onCancel?: ((attempt: PinnedMediaAttempt, signal: AbortSignal, instance: number) => Promise<void>) | null
@@ -142,24 +145,14 @@ async function setupHarness(
   const builtinResolve = createMediaTaskPoller()
 
   function buildInstance(index: number) {
-    const defaultTransfer = async (lease: WorkLease, outputs: readonly ProviderOutput[]) => {
-      const closed = await settlements.settle(
-        lease,
-        { from: 'transferring', to: 'succeeded' },
-        { images: BigInt(Math.max(1, outputs.length)) },
-      )
-      if (closed.outcome === 'closed') {
-        deliveredMap.set(lease.id, outputs)
-      }
-    }
-
-    const delivered = async (id: string) => (deliveredMap.get(id) ?? []).map((_, slotIndex) => ({
-      mime: 'image/png',
-      bytes: '512',
-      sha256: 'b'.repeat(64),
-      expires_at: new Date(Date.now() + 3_600_000).toISOString(),
-      download_url: `https://download.gateway.example/${id}/${slotIndex}`,
-    }))
+    const { transfer: defaultTransfer, delivered } = new GatewayMediaDelivery({
+      db, settlements, storage: store.storage, maxBytes: 4096, maxOutputs: 17, ttlSeconds: 60, timeoutMs, pollMs,
+      origins: new Set([new URL(privateOutputUrl).origin]),
+      transport: { async request(url, init) {
+        downloads.push(String(url))
+        return upstreamBehavior.download ? upstreamBehavior.download(url, init) : new Response(png)
+      } },
+    })
 
     const imageSubmitter = new GatewayImageTasks({
       db,
@@ -186,9 +179,9 @@ async function setupHarness(
         }
       },
       transport: { async request() { throw new Error('Direct HTTP unused when start is stubbed') } },
-      transfer: (lease, outputs) => upstreamBehavior.onTransfer
-        ? upstreamBehavior.onTransfer(lease, outputs, undefined, index)
-        : defaultTransfer(lease, outputs),
+      transfer: (lease, outputs, usage, signal) => upstreamBehavior.onTransfer
+        ? upstreamBehavior.onTransfer(lease, outputs, signal, index)
+        : defaultTransfer(lease, outputs, usage, signal),
       delivered,
     })
 
@@ -237,9 +230,9 @@ async function setupHarness(
           }),
         }
       },
-      transfer: (lease, outputs, _usage, signal) => upstreamBehavior.onTransfer
+      transfer: (lease, outputs, usage, signal) => upstreamBehavior.onTransfer
         ? upstreamBehavior.onTransfer(lease, outputs, signal, index)
-        : defaultTransfer(lease, outputs),
+        : defaultTransfer(lease, outputs, usage, signal),
       delivered,
     })
 
@@ -357,6 +350,8 @@ async function setupHarness(
     FROM billing.credit_balances b WHERE account_id = ${owner}`))[0]!
 
   return {
+    store,
+    downloads,
     account,
     intruder,
     db,
@@ -462,7 +457,7 @@ live('polls on the original pinned channel revision after rotation and disable, 
       billing: { state: 'settled', held_amount: '7', charged_amount: '7', usage: { images: '1' } },
     })
     expect(delivered.outputs).toHaveLength(1)
-    expect(delivered.outputs[0]?.download_url).toContain(accepted.id)
+    expect(delivered.outputs[0]?.download_url).toContain(accepted.client_task_id)
     for (const secret of [secretV1, secretV2, privateOutputUrl, imageParams.prompt]) {
       expect(JSON.stringify(delivered)).not.toContain(secret)
     }
@@ -875,4 +870,200 @@ live('recovers interrupted async transfers from the receipt without regenerating
     })
     // 1000 - 7 (recoverable settled) = 993 balance, with 7 held on reconciling task.
     expect(await readCredits()).toEqual({ balance: '993', held: '7' })
+  }))
+
+live('recovers a synchronous image after a lost storage reply and signs only for the original account for 72 hours', () =>
+  withMediaHarness(async ({
+    addChannel, submitTask, upstreamBehavior, store, db, makeDueNow, instances, sendHttp,
+    intruder, readCredits, downloads, setEntitled,
+  }) => {
+    await addChannel('https://ark.example/v3', 'channel-secret')
+    let starts = 0
+    upstreamBehavior.onStart = async () => {
+      starts++
+      return { status: 'succeeded', outputs: [{ url: privateOutputUrl }] }
+    }
+    const write = store.storage.write.bind(store.storage)
+    store.storage.write = async (...args) => {
+      await write(...args)
+      throw new Error('Lost PUT reply')
+    }
+    const task = await submitTask()
+    expect(task).toMatchObject({ status: 'transferring', outputs: [], billing: { state: 'held' } })
+    expect(store.objects.size).toBe(1)
+    store.storage.write = write
+    await makeDueNow(task.id)
+    expect(await instances[1]!.worker.advance()).toBe(1)
+    const replay = await submitTask(1, task.client_task_id)
+    expect(replay).toMatchObject({ status: 'succeeded', billing: { charged_amount: '7', usage: { images: '1' } } })
+    const [output] = replay.outputs
+    expect(output!.bytes).toBe(String(png.length))
+    expect(Buffer.from(await (await store.get(output!.download_url!)).arrayBuffer())).toEqual(png)
+    store.state.now = () => Date.now() + 61_000
+    expect((await store.get(output!.download_url!)).status).toBe(403)
+    expect(await db.execute(sql`
+      SELECT o.expires_at - t.settled_at = interval '72 hours' AS retained
+      FROM gateway.gateway_temp_objects o JOIN gateway.gateway_tasks t ON o.task_id = t.id WHERE t.id = ${task.id}`))
+      .toMatchObject([{ retained: true }])
+    setEntitled(false)
+    const path = `tasks/by-key/${task.client_task_id}`
+    expect((await sendHttp(path, { owner: intruder })).status).toBe(404)
+    expect((await sendHttp(`tasks/${task.id}`, { owner: intruder })).status).toBe(404)
+    const read = async () => gatewaySchemas.MediaTask.parse(await (await sendHttp(path)).json())
+    expect((await read()).outputs[0]).toMatchObject({ expires_at: output!.expires_at, download_url: expect.any(String) })
+    await db.execute(sql`UPDATE gateway.gateway_temp_objects SET expires_at = now() + interval '15 seconds'`)
+    const ttl = new URL((await read()).outputs[0]!.download_url!).searchParams.get('X-Amz-Expires')
+    expect(Number(ttl)).toBeGreaterThan(0)
+    expect(Number(ttl)).toBeLessThanOrEqual(15)
+    await db.execute(sql`UPDATE gateway.gateway_temp_objects SET expires_at = now()`)
+    const expired = await read()
+    expect(expired.outputs[0]?.download_url).toBeUndefined()
+    expect(expired.billing).toEqual(replay.billing)
+    expect(starts).toBe(1)
+    expect(downloads).toEqual([privateOutputUrl])
+    expect(await readCredits()).toEqual({ balance: '993', held: '0' })
+  }))
+
+live('resumes the missing slot on the original receipt and charges only actual images at the frozen specification', () =>
+  withMediaHarness(async ({
+    account, addChannel, db, instances, reservations, upstreamBehavior, makeDueNow, sendHttp,
+    downloads, readCredits, readTaskRow, store, pollCalls,
+  }) => {
+    const { channelId } = await addChannel('https://ark.example/v3', 'channel-secret')
+    const { ref } = await reservations.acceptMedia(images(account, uuidv7(), 3, {
+      model: imageModel, params: { size: '2K', count: 3 },
+    }))
+    const lease = await beginSubmission(db, ref, { channelId, revision: 1n, submissionId: uuidv7() }, 5_000)
+    await recordMediaReceipt(db, lease!, { status: 'running', id: 'img-123', nextCheck: new Date() })
+    const second = privateOutputUrl.replace('out.png', 'second.png')
+    upstreamBehavior.onPoll = async attempt => ({
+      providerTaskId: attempt.providerTaskId, status: 'succeeded',
+      outputs: [{ url: privateOutputUrl }, { url: second }], usage: { images: 3 },
+    })
+    upstreamBehavior.download = async () => downloads.length === 2 ? new Response(null, { status: 503 }) : new Response(png)
+    expect(await instances[0]!.worker.advance()).toBe(1)
+    expect(await readTaskRow(ref.id)).toMatchObject({ status: 'transferring', lease_until: null })
+    expect(store.objects.size).toBe(1)
+    expect(await readCredits()).toEqual({ balance: '1000', held: '21' })
+    await makeDueNow(ref.id)
+    expect(await instances[1]!.worker.advance()).toBe(1)
+    const snapshot = gatewaySchemas.MediaTask.parse(await (await sendHttp(`tasks/${ref.id}`)).json())
+    expect(snapshot).toMatchObject({ status: 'succeeded', billing: { charged_amount: '14', usage: { images: '2' } } })
+    expect(snapshot.outputs).toHaveLength(2)
+    expect(pollCalls.map(call => call.taskId)).toEqual(['img-123', 'img-123'])
+    expect(downloads).toEqual([privateOutputUrl, second, second])
+    expect(JSON.stringify(snapshot)).not.toContain('secret-sig')
+    expect(await readCredits()).toEqual({ balance: '986', held: '0' })
+  }))
+
+async function startVideo(harness: Awaited<ReturnType<typeof setupHarness>>, bytes: Buffer<ArrayBuffer>) {
+  const { account, addChannel, db, reservations, upstreamBehavior } = harness
+  const { channelId } = await addChannel('https://ark.example/v3', 'channel-secret')
+  const model = 'video/volcengine/doubao-seedance-2-0-260128'
+  const { ref } = await reservations.acceptMedia(images(account, uuidv7(), 1, {
+    kind: 'video', model, params: { durationSeconds: 6 },
+  }))
+  const lease = await beginSubmission(db, ref, { channelId, revision: 1n, submissionId: uuidv7() }, 5_000)
+  const id = 'cgt-video'
+  await recordMediaReceipt(db, lease!, { status: 'running', id, nextCheck: new Date() })
+  const video = privateOutputUrl.replace('out.png', 'movie.mp4')
+  const receipt = {
+    id, status: 'succeeded', duration: 4.123, content: { video_url: video, last_frame_url: privateOutputUrl },
+  }
+  upstreamBehavior.request = async () => Response.json(receipt)
+  upstreamBehavior.download = async url => new Response(String(url) === video ? bytes : png)
+  return { ref, receipt }
+}
+
+live('checks Seedance video duration against its receipt and delivers the last frame without billing another video', () =>
+  withMediaHarness(async harness => {
+    const { instances, makeDueNow, readTaskRow, sendHttp, readCredits } = harness
+    const { ref, receipt } = await startVideo(harness, playable)
+    for (const duration of [undefined, 5]) {
+      harness.upstreamBehavior.request = async () => Response.json({ ...receipt, duration })
+      await makeDueNow(ref.id)
+      expect(await instances[0]!.worker.advance()).toBe(1)
+      expect(await readTaskRow(ref.id)).toMatchObject({ status: 'reconciling', lease_until: null })
+      expect(await readCredits()).toEqual({ balance: '1000', held: '6' })
+    }
+    harness.upstreamBehavior.request = async () => Response.json(receipt)
+    await makeDueNow(ref.id)
+    expect(await instances[1]!.worker.advance()).toBe(1)
+    const snapshot = gatewaySchemas.MediaTask.parse(await (await sendHttp(`tasks/${ref.id}`)).json())
+    expect(snapshot).toMatchObject({ status: 'succeeded', billing: { charged_amount: '5', usage: { milliseconds: '4123' } } })
+    expect(snapshot.outputs.map(file => file.mime)).toEqual(['video/mp4', 'image/png'])
+    expect(await readCredits()).toEqual({ balance: '995', held: '0' })
+  }))
+
+for (const type of ['mdat', 'IDAT'] as const) {
+  live(`releases the hold without verifying or publishing an output with zeroed ${type}`, () =>
+    withMediaHarness(async harness => {
+      const { addChannel, db, instances, readCredits, sendHttp, submitTask, upstreamBehavior } = harness
+      let id: string
+      if (type === 'mdat') {
+        const { ref } = await startVideo(harness, damaged(playable, type))
+        id = ref.id
+        expect(await instances[0]!.worker.advance()).toBe(1)
+      } else {
+        await addChannel('https://ark.example/v3', 'channel-secret')
+        upstreamBehavior.onStart = async () => ({ status: 'succeeded', outputs: [{ url: privateOutputUrl }] })
+        upstreamBehavior.download = async () => new Response(damaged(png, type))
+        id = (await submitTask()).id
+      }
+      const task = gatewaySchemas.MediaTask.parse(await (await sendHttp(`tasks/${id}`)).json())
+      expect(task).toMatchObject({
+        status: 'failed', error_code: 'HUA_GW_DELIVERY_FAILED', outputs: [], billing: { state: 'released', charged_amount: '0' },
+      })
+      expect(await readCredits()).toEqual({ balance: '1000', held: '0' })
+      expect(await db.execute(sql`SELECT id FROM gateway.gateway_temp_objects WHERE verified_at IS NOT NULL`)).toHaveLength(0)
+    }))
+}
+
+live('fails without charging or publishing when storage returns different bytes', () =>
+  withMediaHarness(async ({ addChannel, submitTask, upstreamBehavior, db, store, readCredits }) => {
+    await addChannel('https://ark.example/v3', 'channel-secret')
+    upstreamBehavior.onStart = async () => ({
+      status: 'succeeded', outputs: [{ url: 'data:image/png;base64,' + png.toString('base64') }],
+    })
+    const write = store.storage.write.bind(store.storage)
+    store.storage.write = (key, data, mime) => write(key, new Uint8Array(data.length), mime)
+    expect(await submitTask()).toMatchObject({
+      status: 'failed', error_code: 'HUA_GW_DELIVERY_FAILED', outputs: [], billing: { state: 'released', charged_amount: '0' },
+    })
+    expect(await readCredits()).toEqual({ balance: '1000', held: '0' })
+    expect(await db.execute(sql`SELECT expires_at <= now() AS expired FROM gateway.gateway_temp_objects`))
+      .toMatchObject([{ expired: true }])
+  }))
+
+live('takes over verified outputs without polling again and charges once despite a lost settlement reply', () =>
+  withMediaHarness(async ({
+    addChannel, submitTask, upstreamBehavior, db, makeDueNow, instances, sendHttp, settlements,
+    startCalls, pollCalls, downloads, readCredits,
+  }) => {
+    await addChannel('https://ark.example/v3', 'channel-secret')
+    const task = await submitTask()
+    upstreamBehavior.onPoll = async attempt => ({
+      status: 'succeeded', providerTaskId: attempt.providerTaskId, outputs: [{ url: privateOutputUrl }],
+    })
+    const settle = settlements.settle.bind(settlements)
+    settlements.settle = async () => { throw new Error('Stopped before settlement') }
+    await makeDueNow(task.id)
+    expect(await instances[0]!.worker.advance()).toBe(1)
+    const read = async () => gatewaySchemas.MediaTask.parse(await (await sendHttp(`tasks/${task.id}`)).json())
+    expect(await read()).toMatchObject({ status: 'transferring', outputs: [], billing: { state: 'held' } })
+    settlements.settle = async (...args) => {
+      await settle(...args)
+      throw new Error('Lost settlement reply')
+    }
+    await makeDueNow(task.id)
+    expect(await instances[1]!.worker.advance()).toBe(1)
+    expect(await instances[0]!.worker.advance()).toBe(0)
+    expect(await read()).toMatchObject({ status: 'succeeded', billing: { state: 'settled', charged_amount: '7' } })
+    expect(startCalls).toHaveLength(1)
+    expect(pollCalls).toHaveLength(1)
+    expect(downloads).toHaveLength(1)
+    expect(await readCredits()).toEqual({ balance: '993', held: '0' })
+    const charges = await db.execute(sql`
+      SELECT delta::text FROM billing.billing_transactions WHERE type = 'settle' AND ref_id = ${task.id}`)
+    expect(charges.map(row => row.delta)).toEqual(['-7'])
   }))

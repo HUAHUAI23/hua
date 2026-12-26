@@ -39,3 +39,49 @@ export function matchesMime(bytes: Uint8Array, mime: string): boolean {
   const header = bytes.subarray(0, 16)
   return signatures[mime as InputMime]({ bytes: header, text: Buffer.from(header).toString('latin1') })
 }
+
+type Size = { readonly width: number; readonly height: number }
+
+/** Start-of-frame markers carry the size. C4, C8 and CC share the range but hold other tables. */
+function isFrame(marker: number) {
+  return marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc
+}
+
+function jpegSize(file: Buffer): Size | undefined {
+  for (let at = 2; at + 9 <= file.length;) {
+    if (file[at] !== 0xff) return undefined
+    const marker = file.readUInt8(at + 1)
+    // Any number of FF bytes may pad a marker.
+    if (marker === 0xff) at += 1
+    else if (isFrame(marker)) return { height: file.readUInt16BE(at + 5), width: file.readUInt16BE(at + 7) }
+    // Image data starts here, so a frame header can no longer follow.
+    else if (marker === 0xda) return undefined
+    else at += 2 + file.readUInt16BE(at + 2)
+  }
+  return undefined
+}
+
+function webpSize(file: Buffer): Size | undefined {
+  if (file.length < 30) return undefined
+  switch (file.toString('latin1', 12, 16)) {
+    case 'VP8X': return { width: file.readUIntLE(24, 3) + 1, height: file.readUIntLE(27, 3) + 1 }
+    case 'VP8 ': return { width: file.readUInt16LE(26) & 0x3fff, height: file.readUInt16LE(28) & 0x3fff }
+    case 'VP8L': {
+      const packed = file.readUInt32LE(21)
+      return { width: (packed & 0x3fff) + 1, height: ((packed >>> 14) & 0x3fff) + 1 }
+    }
+    default: return undefined
+  }
+}
+
+/** Read the size from the header. The pixels are never decoded here. */
+export function imageSize(file: Buffer, mime: string): Size | undefined {
+  if (!matchesMime(file, mime)) return undefined
+  switch (mime) {
+    case 'image/png': return file.length < 24 ? undefined : { width: file.readUInt32BE(16), height: file.readUInt32BE(20) }
+    case 'image/gif': return file.length < 10 ? undefined : { width: file.readUInt16LE(6), height: file.readUInt16LE(8) }
+    case 'image/jpeg': return jpegSize(file)
+    case 'image/webp': return webpSize(file)
+    default: return undefined
+  }
+}

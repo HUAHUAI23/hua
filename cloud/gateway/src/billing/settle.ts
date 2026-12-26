@@ -136,10 +136,13 @@ export class GatewaySettlements {
       if (ref.kind === 'media') {
         await tx.execute(sql`
           UPDATE gateway.gateway_temp_objects AS o
-          SET expires_at = clock_timestamp() + ${INPUT_RETENTION}::interval, updated_at = clock_timestamp()
+          SET expires_at = t.settled_at + CASE
+            WHEN o.purpose = 'input' THEN ${INPUT_RETENTION}::interval
+            WHEN t.status = 'succeeded' AND o.verified_at IS NOT NULL THEN interval '72 hours'
+            ELSE interval '0' END, updated_at = clock_timestamp()
           FROM gateway.gateway_tasks t
           WHERE t.id = ${ref.id} AND o.account_id = t.account_id AND o.client_task_id = t.client_task_id
-            AND o.task_id = t.id AND o.purpose = 'input'`)
+            AND o.task_id = t.id`)
       }
       if ('reason' in bill) return { outcome: 'closed', receipt: await api.release(tx, row.hold_id, bill.reason) }
       const receipt = await api.settle(tx, row.hold_id, bill.usage, row.receipt ?? '')

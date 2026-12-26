@@ -71,6 +71,8 @@ jobs:
           }
       - name: Install Chromium
         run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm --filter @hua/cloud-api exec playwright install --with-deps chromium
+      - name: Install FFmpeg for gateway delivery tests
+        run: sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Test
         # 测试在缺少数据库、Redis 或浏览器时用 skipIf 跳过，CI 中任何跳过都算失败。
         run: |
