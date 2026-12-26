@@ -2,6 +2,17 @@
 
 /** English entries (sentence case). */
 export const kitEn = {
+  kitNoModules: 'No modules yet',
+  kitModuleName: 'Module name',
+  kitModuleOff: 'Off',
+  kitModuleEnabled: 'Enable module',
+  kitMoveUp: 'Move up',
+  kitMoveDown: 'Move down',
+  kitDeleteModule: 'Delete module',
+  kitModuleContent: 'Module content',
+  kitAddModule: 'Add module',
+  kitModules: 'Modules',
+  kitFullPreview: 'Full preview',
   kitClose: 'Close',
   kitCancel: 'Cancel',
   kitDiscardQuestion: 'Discard unsaved changes?',
@@ -19,6 +30,17 @@ export type KitLocaleKey = keyof typeof kitEn
 
 /** Simplified Chinese entries. */
 export const kitZh: Record<KitLocaleKey, string> = {
+  kitNoModules: '还没有模块',
+  kitModuleName: '模块名称',
+  kitModuleOff: '已停用',
+  kitModuleEnabled: '启用模块',
+  kitMoveUp: '上移',
+  kitMoveDown: '下移',
+  kitDeleteModule: '删除模块',
+  kitModuleContent: '模块正文',
+  kitAddModule: '添加模块',
+  kitModules: '模块',
+  kitFullPreview: '完整预览',
   kitClose: '关闭',
   kitCancel: '取消',
   kitDiscardQuestion: '放弃未保存的内容？',

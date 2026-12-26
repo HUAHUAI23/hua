@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import { ModelKeySchema } from '@hua/contracts'
 import type {
   ConnectionHealthUpdate,
@@ -26,6 +27,7 @@ import {
   type ModelsSettingsActions,
   type ModelsSettingsLocaleKey,
   type PriceFocus,
+  type PromptFocus,
   type PromptModulesSettingsActions,
 } from '../src/client/index.ts'
 
@@ -644,26 +646,8 @@ describe('plugin apply', () => {
     const getModelPrice = vi.fn(async () => ({ ok: true, value: {} }))
     const saveModelPrice = vi.fn(async () => ({ ok: true, value: {} }))
     const removeModelPrice = vi.fn(async () => ({ ok: true, value: {} }))
-    const role = {
-      key: 'role',
-      name: 'Role',
-      content: 'Default',
-      isEnabled: true,
-      digest: 'd0',
-      source: 'default' as const,
-      packageId: 'builtin',
-      activeRev: 0,
-      rev: null,
-    }
-    const personal = { packageId: 'personal', activeRev: 1 }
-    const savedRole = { ...role, ...personal, content: 'Updated', digest: 'd1', source: 'override' as const, rev: 1 }
-    const listPromptModules = vi.fn(async () => ({ ok: true, value: [role] }))
-    const savePromptModule = vi.fn(async () => ({ ok: true, value: savedRole }))
-    const resetPromptModule = vi.fn(async () => ({
-      ok: true,
-      value: { ...role, ...personal, rev: 2 },
-    }))
-
+    const catalog = vi.fn(async () => ({ ok: true, value: { activeRev: 1, packages: [] } }))
+    const readPackage = vi.fn(async () => ({ ok: true, value: { modules: [] } }))
     ctx.provide('remote', {
       $mount: mount,
       connections: {
@@ -694,12 +678,7 @@ describe('plugin apply', () => {
           },
         })),
       },
-      promptPacks: {
-        list: listPromptModules,
-        save: savePromptModule,
-        reset: resetPromptModule,
-        watch: vi.fn(async function* () {}),
-      },
+      promptPacks: { catalog, readPackage },
     } as never)
     ctx.provide('remote.connections', {} as never)
     ctx.provide('remote.generation', {} as never)
@@ -707,6 +686,7 @@ describe('plugin apply', () => {
     ctx.provide('remote.promptPacks', {} as never)
     ctx.provide('locale', {
       register: registerLocale,
+      getLocale: () => ({ active: 'zh' }),
       bind: () => (key: ModelsSettingsLocaleKey) => en[key],
     } as never)
     ctx.provide('slots', {
@@ -782,14 +762,16 @@ describe('plugin apply', () => {
     expect(priceFocus.getSnapshot()).toBe('p/m')
 
     const promptsEntry = section(HUA_PROMPTS_SETTINGS_SECTION_ID)
+    ctx.emit('hua/prompts/open', 'storyboard')
+    expect(openSection).toHaveBeenLastCalledWith('hua-prompts')
+    const { focus } = promptsEntry.inject() as { actions: unknown; focus: PriceFocus<PromptFocus> }
+    expect(focus.getSnapshot()).toEqual({ ability: 'storyboard', locale: 'zh-Hans' })
+    ctx.emit('hua/prompts/open', 'storyboard', 'en')
+    expect(focus.getSnapshot()).toEqual({ ability: 'storyboard', locale: 'en' })
     const { actions: promptActions } = promptsEntry.inject() as { actions: PromptModulesSettingsActions }
-    const [initial] = await promptActions.list('writing.screenplay', 'zh-Hans')
-    const input = { content: 'Updated', isEnabled: true }
-    const saved = await promptActions.save('writing.screenplay', 'zh-Hans', 'role', input, initial!)
-    await promptActions.reset('writing.screenplay', 'zh-Hans', 'role', saved)
-    expect(listPromptModules).toHaveBeenCalledWith('writing.screenplay', 'zh-Hans')
-    expect(savePromptModule).toHaveBeenCalledWith('writing.screenplay', 'zh-Hans', 'role', input, role)
-    expect(resetPromptModule).toHaveBeenCalledWith('writing.screenplay', 'zh-Hans', 'role', savedRole)
+    expect(await promptActions.catalog()).toEqual({ activeRev: 1, packages: [] })
+    await promptActions.readPackage('builtin', 'writing.storyboard', 'zh-Hans')
+    expect(readPackage).toHaveBeenCalledWith('builtin', 'writing.storyboard', 'zh-Hans')
 
     await dispose()
     await ctx.fiber.dispose()

@@ -1,21 +1,21 @@
-/** Holds the model a deep link asked to price until the settings page consumes it. */
+/** Holds a settings deep link until the settings page consumes it. */
 
 /** Observable single-slot request, shaped for `useSyncExternalStore`. */
-export interface PriceFocus {
+export interface PriceFocus<T = string> {
   readonly subscribe: (listener: () => void) => () => void
-  readonly getSnapshot: () => string | undefined
-  readonly request: (modelKey: string) => void
+  readonly getSnapshot: () => T | undefined
+  readonly request: (modelKey: T) => void
   readonly consume: () => void
 }
 
 /**
  * Create the request slot owned by one plugin activation.
- * @returns Slot keeping the latest requested `provider/model` key.
+ * @returns Slot keeping the latest request.
  */
-export function createPriceFocus(): PriceFocus {
-  let current: string | undefined
+export function createPriceFocus<T = string>(): PriceFocus<T> {
+  let current: T | undefined
   const listeners = new Set<() => void>()
-  const publish = (next: string | undefined): void => {
+  const publish = (next: T | undefined): void => {
     if (next === current) return
     current = next
     for (const listener of listeners) listener()

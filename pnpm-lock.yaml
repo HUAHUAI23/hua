@@ -3299,6 +3299,9 @@ importers:
       '@deepseek-ai/dsh-client-ui-input-trigger':
         specifier: workspace:^
         version: link:../../../../packages/client/ui-input-trigger
+      '@deepseek-ai/dsh-client-ui-layout':
+        specifier: workspace:^
+        version: link:../../../../packages/client/ui-layout
       '@deepseek-ai/dsh-client-ui-primitives':
         specifier: workspace:^
         version: link:../../../../packages/client/ui-primitives
@@ -3326,6 +3329,9 @@ importers:
       '@hua/ui-media':
         specifier: workspace:~
         version: link:../ui-media
+      '@hua/ui-settings-models':
+        specifier: workspace:~
+        version: link:../ui-settings-models
       '@tanstack/react-virtual':
         specifier: 3.14.10
         version: 3.14.10(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -3940,6 +3946,9 @@ importers:
       '@deepseek-ai/dsh-api-gateway':
         specifier: workspace:^
         version: link:../../../../packages/api/gateway
+      '@deepseek-ai/dsh-brand':
+        specifier: workspace:^
+        version: link:../../../../packages/util/brand
       '@deepseek-ai/dsh-client-connection':
         specifier: workspace:^
         version: link:../../../../packages/client/connection
@@ -3958,6 +3967,12 @@ importers:
       '@deepseek-ai/dsh-client-ui-slots':
         specifier: workspace:^
         version: link:../../../../packages/client/ui-slots
+      '@deepseek-ai/dsh-jobs':
+        specifier: workspace:^
+        version: link:../../../../packages/jobs/jobs
+      '@hua/chains':
+        specifier: workspace:~
+        version: link:../../content/chains
       '@hua/db':
         specifier: workspace:~
         version: link:../../foundation/db

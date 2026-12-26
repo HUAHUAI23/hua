@@ -15,6 +15,7 @@ import { createConnectionTests } from './connection-tests.ts'
 import { registerSettingsChrome } from './settings-chrome.tsx'
 import { PromptModulesSettingsSection, type PromptModulesSettingsActions } from './PromptModulesSettingsSection.tsx'
 import { UsageSettingsSection, type UsageSettingsActions } from './UsageSettingsSection.tsx'
+import type { PromptAbility, PromptFocus } from './prompt-modules-domain.ts'
 import { en, zh, type ModelsSettingsLocaleKey } from './locales.ts'
 
 export { ConnectionDialog, type ConnectionDialogProps } from './ConnectionDialog.tsx'
@@ -59,29 +60,7 @@ export {
   type PromptModulesSettingsActions,
   type PromptModulesSettingsSectionProps,
 } from './PromptModulesSettingsSection.tsx'
-export {
-  PROMPT_CHAIN_KEYS,
-  PROMPT_LOCALES,
-  PROMPT_MODULE_MAX_CONTENT_LENGTH,
-  PROMPT_PROTOCOL_LAYERS,
-  chainLabelKey,
-  createPromptModuleEditorItems,
-  draftValidationErrorKey,
-  extractPromptPackErrorCode,
-  formatRevisionText,
-  isDraftDirty,
-  isOlderRevision,
-  isRevisionConflictError,
-  localeLabelKey,
-  mapPromptPackErrorKey,
-  mergeServerPromptModules,
-  validatePromptModuleDraft,
-  type MergePromptModulesOptions,
-  type PromptModuleConflict,
-  type PromptModuleDraft,
-  type PromptModuleDraftValidationError,
-  type PromptModuleEditorItem,
-} from './prompt-modules-domain.ts'
+export type { PromptAbility, PromptFocus } from './prompt-modules-domain.ts'
 export {
   USAGE_SOURCE_FILTERS,
   USAGE_TIME_RANGES,
@@ -125,6 +104,14 @@ export { en, zh, type ModelsSettingsLocaleKey } from './locales.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
+    /**
+     * Open the active package at a canvas capability.
+     * @mode emit
+     * @param ability - Canvas action displayed by the assistant or its result card.
+     * @param locale - Recorded tool language. The assistant menu uses the default task language.
+     */
+    'hua/prompts/open'(ability: PromptAbility, locale?: 'zh-Hans' | 'en'): void
+
     /**
      * Open the Models & connections settings page with one chat model's price editor.
      * @mode emit
@@ -267,18 +254,23 @@ function registerUsageSection(ctx: Context): void {
 function registerPromptModulesSection(ctx: Context): void {
   const t = ctx.locale.bind(NS) as (key: ModelsSettingsLocaleKey) => string
 
+  const focus = createPriceFocus<PromptFocus>()
+  ctx.on('hua/prompts/open', (ability, locale = 'zh-Hans') => {
+    focus.request({ ability, locale })
+    ctx.emit('settings/open-section', HUA_PROMPTS_SETTINGS_SECTION_ID)
+  })
   const actions: PromptModulesSettingsActions = {
-    list: (chain, locale) => ctx.remote.promptPacks.list(chain, locale).then(unwrap),
-    save: (chain, locale, moduleKey, input, expected) =>
-      ctx.remote.promptPacks.save(chain, locale, moduleKey, input, expected).then(unwrap),
-    reset: (chain, locale, moduleKey, expected) =>
-      ctx.remote.promptPacks.reset(chain, locale, moduleKey, expected).then(unwrap),
-    watch: async function* (chain, locale, signal) {
-      const stream = ctx.remote.promptPacks.watch(chain, locale, signal)
-      for await (const snapshot of stream) {
-        yield snapshot
-      }
-    },
+    catalog: (...args) => ctx.remote.promptPacks.catalog(...args).then(unwrap),
+    readPackage: (...args) => ctx.remote.promptPacks.readPackage(...args).then(unwrap),
+    preview: (...args) => ctx.remote.promptPacks.preview(...args).then(unwrap),
+    createPackage: (...args) => ctx.remote.promptPacks.createPackage(...args).then(unwrap),
+    copyPackage: (...args) => ctx.remote.promptPacks.copyPackage(...args).then(unwrap),
+    updatePackage: (...args) => ctx.remote.promptPacks.updatePackage(...args).then(unwrap),
+    deletePackage: (...args) => ctx.remote.promptPacks.deletePackage(...args).then(unwrap),
+    activatePackage: (...args) => ctx.remote.promptPacks.activatePackage(...args).then(unwrap),
+    importPackage: (...args) => ctx.remote.promptPacks.importPackage(...args).then(unwrap),
+    exportPackage: (...args) => ctx.remote.promptPacks.exportPackage(...args).then(unwrap),
+    replaceModules: (...args) => ctx.remote.promptPacks.replaceModules(...args).then(unwrap),
   }
 
   ctx.slots.inject('settings.section', () => ctx.slots.register({
@@ -286,6 +278,6 @@ function registerPromptModulesSection(ctx: Context): void {
     id: HUA_PROMPTS_SETTINGS_SECTION_ID,
     order: 17,
     label: () => t('promptsNav'),
-    inject: () => ({ actions, t }),
+    inject: () => ({ actions, t, focus, locale: ctx.locale.getLocale().active.startsWith('zh') ? 'zh-Hans' as const : 'en' as const }),
   }, PromptModulesSettingsSection))
 }

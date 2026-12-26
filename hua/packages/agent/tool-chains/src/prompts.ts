@@ -53,7 +53,7 @@ function indexOf(view: PromptPackageView, key: string) {
 export function registerPromptTools(ctx: Context) {
   const packs = ctx.promptPacks
 
-  function register<const S extends ParameterSchemaSpec>(
+  function instant<const S extends ParameterSchemaSpec>(
     name: string, description: string, parameters: S,
     action: { read: (args: InferArgs<S>) => Result } | { change: (args: InferArgs<S>) => Change },
   ) {
@@ -103,33 +103,33 @@ export function registerPromptTools(ctx: Context) {
     return pack
   }
 
-  register('prompt_pack_list', '列出本机提示词包，返回包 ID、版本、当前生效状态与切换版本。', {}, {
+  instant('prompt_pack_list', '列出本机提示词包，返回包 ID、版本、当前生效状态与切换版本。', {}, {
     read() {
       const catalog = packs.catalog()
       return { status: 'ok', activeRev: catalog.activeRev, packages: catalog.packages.map(pack => ({ ...pack })) }
     },
   })
-  register('prompt_pack_read', '读取指定提示词包某条链的有序模块，含停用项、模块键与包版本。', location, {
+  instant('prompt_pack_read', '读取指定提示词包某条链的有序模块，含停用项、模块键与包版本。', location, {
     read({ id, chain, locale }) {
       const view = packs.readPackage(id, chain, locale)
       return { status: 'ok', pack: { ...view.pack }, modules: view.modules.map(draft) }
     },
   })
-  register('prompt_pack_preview', '预览指定链实际使用的系统协议、启用模块与输出要求。', location, {
+  instant('prompt_pack_preview', '预览指定链实际使用的系统协议、启用模块与输出要求。', location, {
     read({ id, chain, locale }) {
       const { system, modules, output } = packs.preview(id, chain, locale)
       return { status: 'ok', id, system, modules, output }
     },
   })
-  register('prompt_pack_export', '导出指定提示词包的双语模块为可导入的 JSON 字符串。', { id: text }, {
+  instant('prompt_pack_export', '导出指定提示词包的双语模块为可导入的 JSON 字符串。', { id: text }, {
     read: ({ id }) => ({ status: 'ok', id, data: packs.exportPackage(id) }),
   })
-  register('prompt_pack_create', '新建空白个人提示词包，返回未激活的新包。', metadata, {
+  instant('prompt_pack_create', '新建空白个人提示词包，返回未激活的新包。', metadata, {
     change: ({ name, description = '' }) => ({
       reason: `+ 空白包「${name}」\n${description}`, commit: () => saved(packs.createPackage({ name, description })),
     }),
   })
-  register('prompt_pack_copy', '复制指定版本的提示词包，返回可编辑的个人副本。', { ...target, name: text }, {
+  instant('prompt_pack_copy', '复制指定版本的提示词包，返回可编辑的个人副本。', { ...target, name: text }, {
     change(args) {
       const source = lookup(args)
       return {
@@ -138,12 +138,12 @@ export function registerPromptTools(ctx: Context) {
       }
     },
   })
-  register('prompt_pack_import', '从导出的提示词包 JSON 字符串新建个人包，返回未激活的新包。', { data: text }, {
+  instant('prompt_pack_import', '从导出的提示词包 JSON 字符串新建个人包，返回未激活的新包。', { data: text }, {
     change: ({ data }) => ({
       reason: `+ 导入新包，不改变当前选择\n${data}`, commit: () => saved(packs.importPackage(data)),
     }),
   })
-  register('prompt_pack_rename', '修改个人提示词包名称和可选说明，返回新版本。', { ...target, ...metadata }, {
+  instant('prompt_pack_rename', '修改个人提示词包名称和可选说明，返回新版本。', { ...target, ...metadata }, {
     change(args) {
       const pack = lookup(args)
       if (pack.builtin) invalid('请先复制内置包。')
@@ -158,7 +158,7 @@ export function registerPromptTools(ctx: Context) {
       }
     },
   })
-  register('prompt_pack_delete', '删除未生效的个人提示词包及其模块，返回已删除的包 ID。', target, {
+  instant('prompt_pack_delete', '删除未生效的个人提示词包及其模块，返回已删除的包 ID。', target, {
     change(args) {
       const pack = lookup(args)
       if (pack.builtin || pack.active) invalid('内置包和当前生效包不能删除。')
@@ -171,7 +171,7 @@ export function registerPromptTools(ctx: Context) {
       }
     },
   })
-  register('prompt_pack_activate', '切换本机生效的提示词包，只影响之后开始的任务。返回生效包。', { ...target, activeRev: integer }, {
+  instant('prompt_pack_activate', '切换本机生效的提示词包，只影响之后开始的任务。返回生效包。', { ...target, activeRev: integer }, {
     change(args) {
       const pack = lookup(args)
       const { activeRev, packages } = packs.catalog()
@@ -202,7 +202,7 @@ export function registerPromptTools(ctx: Context) {
     }
   }
 
-  register('prompt_module_add', '在个人包的指定链末尾添加提示词模块，返回新版本与有序模块键。', {
+  instant('prompt_module_add', '在个人包的指定链末尾添加提示词模块，返回新版本与有序模块键。', {
     ...edit, name: text, content: text, isEnabled: { type: 'boolean' },
   }, {
     change: args => modify(args, (_view, items) => {
@@ -211,7 +211,7 @@ export function registerPromptTools(ctx: Context) {
       return `+ ${describe(module)}`
     }),
   })
-  register('prompt_module_edit', '修改一个提示词模块的名称、正文或启用状态。未传字段保持原值，返回新版本与模块键。', {
+  instant('prompt_module_edit', '修改一个提示词模块的名称、正文或启用状态。未传字段保持原值，返回新版本与模块键。', {
     ...item, name: { type: 'string' }, content: { type: 'string' }, isEnabled: { type: 'boolean' },
   }, {
     change: args => modify(args, (view, items) => {
@@ -225,7 +225,7 @@ export function registerPromptTools(ctx: Context) {
       return `− ${describe(before)}\n+ ${describe(after)}`
     }),
   })
-  register('prompt_module_move', '移动一个提示词模块到指定序号（从 1 开始），返回新顺序与版本。', { ...item, position: integer }, {
+  instant('prompt_module_move', '移动一个提示词模块到指定序号（从 1 开始），返回新顺序与版本。', { ...item, position: integer }, {
     change: args => modify(args, (view, items) => {
       const index = indexOf(view, args.key)
       if (args.position < 1 || args.position > items.length) invalid('目标序号超出模块列表。')
@@ -235,7 +235,7 @@ export function registerPromptTools(ctx: Context) {
       return `「${module.name}」顺序：${index + 1} → ${args.position}`
     }),
   })
-  register('prompt_module_delete', '删除个人包中一个提示词模块，返回剩余模块键与版本。', item, {
+  instant('prompt_module_delete', '删除个人包中一个提示词模块，返回剩余模块键与版本。', item, {
     change: args => modify(args, (view, items) => {
       const [removed] = items.splice(indexOf(view, args.key), 1)
       if (!removed) invalid('未找到模块。')

@@ -15,8 +15,8 @@ export interface DialogProps {
   readonly title: string
   /** Optional sentence under the heading. */
   readonly description?: string | undefined
-  /** Width: `sm` 384px, `md` 600px, `lg` 880px, each bounded by the window. */
-  readonly size?: 'sm' | 'md' | 'lg'
+  /** Width: `sm` 384px, `md` 600px, `lg` 880px, or `page` for a full-window editor. */
+  readonly size?: 'sm' | 'md' | 'lg' | 'page'
   /** Whether an action is running; every way to close the dialog is then ignored. */
   readonly busy?: boolean
   /** Whether closing would lose input; the mask, Escape, and the close button then ask first. */

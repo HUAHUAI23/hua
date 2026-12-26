@@ -151,7 +151,8 @@ export function Card(props: Props) {
   const meta = routeCanvasCard(props.toolName, props.block.meta)
   if (!meta) return props.fallback
   if ('chains' in meta || 'chain' in meta) {
-    return <ChainCard key={props.callId} meta={meta} session={props.sessionId} t={props.t} actions={props.actions} />
+    const locale = props.block.args.value('locale') === 'en' ? 'en' : 'zh-Hans'
+    return <ChainCard key={props.callId} meta={meta} locale={locale} session={props.sessionId} t={props.t} actions={props.actions} />
   }
   if (meta.schema === 'hua.playbook.v1') {
     return <PlaybookCard key={props.callId} meta={meta} callId={props.callId} t={props.t} actions={props.actions} />
@@ -350,6 +351,7 @@ function registerCards(ctx: Context): void {
       assetListeners.add(refresh)
       return () => { assetListeners.delete(refresh) }
     },
+    openPrompt: (ability, locale) => { ctx.emit('hua/prompts/open', ability, locale) },
     watchChain: (session, id, signal) => ctx.remote.chains.watch(session, id, signal),
     cancelChain: async (session, id) => { unwrap(await ctx.remote.chains.cancel(session, id)) },
     applyChain: async (session, id, selection) => { unwrap(await ctx.remote.chains.apply(session, id, selection)) },
