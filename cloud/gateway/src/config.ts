@@ -30,8 +30,8 @@ const gatewaySchema = z.strictObject({
   channel_concurrency: count.default(50),
   queue: z.strictObject({ max_waiters: count, max_wait_ms: count }).prefault({ max_waiters: 200, max_wait_ms: 10_000 }),
   rate_limits: z.strictObject({ account: rule(60), device: rule(60), ip: rule(600) }).prefault({}),
-  /** Oldest accepted idempotency key. Must stay below the retention of call records. */
-  retry_window_ms: count.default(86_400_000),
+  /** Oldest accepted idempotency key. A year at most, so that call records outlive every accepted key. */
+  retry_window_ms: count.max(365 * 86_400_000).default(86_400_000),
   stream: z.strictObject({
     first_chunk_ms: wait.default(120_000), idle_ms: wait.default(120_000),
     total_ms: count.default(1_800_000), drain_ms: count.default(30_000),

@@ -100,6 +100,7 @@ async function tailFrame(ctx: MediaServices, videoId: MediaObjectId, signal?: Ab
  * @param ctx - Host catalog and media services.
  * @param snapshot - Validated snapshot shared with the run planner.
  * @param nodeId - Image or video generation target.
+ * @param pending - For quotes only, generators that will supply inputs before activation.
  * @returns Ordered task inputs, or a deferred derivation to start after reserving the member.
  * @throws FlowError on missing required outputs, incompatible inputs or exceeded model limits.
  */
@@ -107,6 +108,7 @@ export function planNodeMediaInputs(
   ctx: Catalog & MediaServices,
   snapshot: CanvasSnapshot,
   nodeId: NodeId,
+  pending?: ReadonlySet<NodeId>,
 ) {
   const nodes = new Map(snapshot.nodes.map(node => [node.id, node.data]))
   const target = nodes.get(nodeId)
@@ -117,24 +119,30 @@ export function planNodeMediaInputs(
   }
 
   const inputs: MediaInput[] = []
+  const deferred: Input[] = []
   for (const slot of MediaSlotNameSchema.options) {
     const items = target.mediaSlots[slot]
     if (!items) continue
     const input = slots[slot]
     for (const { source, required } of items.toSorted((a, b) => a.order - b.order || a.id.localeCompare(b.id))) {
       const ids = source.type === 'media_object' ? [source.mediaObjectId] : upstream(nodes.get(source.nodeId), input.kind)
+      if (source.type !== 'media_object' && pending?.has(source.nodeId)) {
+        deferred.push(input)
+        continue
+      }
       if (!ids?.length && required) throw new FlowError('HUA_FLOW_NO_OUTPUT')
       for (const mediaObjectId of ids ?? []) inputs.push({ ...input, mediaObjectId })
     }
   }
   const edge = snapshot.edges.find(item => item.kind === 'continuation' && item.target === nodeId)
   if (!edge) {
-    checkLimits(inputs, capabilities)
+    checkLimits([...inputs, ...deferred], capabilities)
     return inputs
   }
-  checkLimits([slots.firstFrame, ...inputs], capabilities)
+  checkLimits([slots.firstFrame, ...inputs, ...deferred], capabilities)
   const source = nodes.get(edge.source)
   if (source?.nodeType !== 'video_generation' || kind !== 'video') throw new FlowError('HUA_FLOW_TARGET_INVALID')
+  if (pending?.has(edge.source)) return inputs
   // One first frame follows the selected item, otherwise the first video of the latest success.
   const videoId = effectiveOutput(source.mediaView)?.[0]
   if (!videoId) throw new FlowError('HUA_FLOW_NO_OUTPUT')

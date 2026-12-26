@@ -22,7 +22,7 @@ const base: ConnectionSettingsView = {
   credentialConfigured: true,
   maskedSecret: '••••1234',
 }
-const cloud: ConnectionSettingsView = { ...base, id: 'c', source: 'cloud', credentialConfigured: false }
+const cloud: ConnectionSettingsView = { ...base, id: 'c', source: 'cloud', models: ['image-one'], credentialConfigured: false }
 
 describe('connection-list-domain', () => {
   it('never reports an untested connection as working', () => {
@@ -48,6 +48,7 @@ describe('connection-list-domain', () => {
   it('refuses to delete the last connection only while the platform AI can take over', () => {
     expect([...cloudKinds([base, cloud, { ...cloud, kind: 'video', enabled: false }])]).toEqual(['image'])
     expect(isLastInUse(base, [base], DEFAULT_CAPABILITY_SOURCES)).toBe(false)
+    expect(isLastInUse(base, [base, { ...cloud, models: [] }], DEFAULT_CAPABILITY_SOURCES)).toBe(false)
     expect(isLastInUse(base, [base, cloud], DEFAULT_CAPABILITY_SOURCES)).toBe(true)
     expect(isLastInUse(base, [base, { ...base, id: 'b' }, cloud], DEFAULT_CAPABILITY_SOURCES)).toBe(false)
     expect(isLastInUse(base, [base, cloud], { ...DEFAULT_CAPABILITY_SOURCES, image: 'cloud' })).toBe(false)

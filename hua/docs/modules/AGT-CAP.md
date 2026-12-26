@@ -46,6 +46,7 @@
 | `canvasImages.changeVideoInput` | 已有工具 | `canvas_update_node` | 通过 mediaSlots 同步素材用途与边 |
 | `canvasImages.run` | 已有工具 | `generate_image` | 返回生成任务 ID |
 | `canvasImages.estimateNode` | 已有工具 | `generate_image`、`generate_video`、`flow_run` | 生成前展示预计费用，不单独审批 |
+| `canvasImages.quoteNode` | 已有工具 | `flow_run` | 运行前免费估价，按当前节点参数与云端连接计算 |
 | `canvasImages.runNode` | 已有工具 | `generate_image`、`generate_video`、`flow_run` | 单节点运行 |
 | `canvasImages.runGroup` | 缺工具 | `run_flow` | C4 · flow_run 可跑整组，缺 memberIds 子集 |
 | `canvasImages.runDownstream` | 缺工具 | `run_downstream` | C4 · 支持起点和可选终点 until，返回运行 ID |
@@ -170,6 +171,7 @@
 | `connections.getModelPrice` | 缺工具 | `read_model_price` | M5 · 返回指定厂商与模型的价格、单位、币种 |
 | `connections.saveModelPrice` | 缺工具 | `save_model_price` | M6 · 写入本地单价，返回记录 |
 | `connections.removeModelPrice` | 缺工具 | `remove_model_price` | M6 · 删除本地单价，返回生效来源 |
+| `connections.followSources` | 纯显示状态 | — | 各能力的计费来源变更流 |
 | `connections.followHealth` | 纯显示状态 | — | 连接健康变更流，当前值见 M2 |
 | `huaUsage.breakdown` | 缺工具 | `read_usage` | U1 · 按时间和模型汇总用量与费用 |
 | `huaAccount.state` | 缺工具 | `read_account` | U2 · 登录和离线状态，仅返回必要的脱敏身份 |

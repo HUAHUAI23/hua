@@ -1,9 +1,10 @@
 /** Dynamic ModelSpec composer panel with Run and Cancel actions for video and image generation nodes. */
 
+import { downstreamNodes, extractErrorCode, RunEstimate, useNodeQuote, useRunPrice } from './run-price.tsx'
 import { useAssetNames } from './asset-names.ts'
 import { IconChevronDownOutlineRegular, IconLoadingOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { GenerationModelOption } from '../types.ts'
 import type { CanvasNode } from '@hua/contracts'
 import type { CanvasComposerProps, CanvasTranslate } from './node-registry.ts'
@@ -18,16 +19,8 @@ import css from './surface.module.css'
 
 type GenerationNodeData = Extract<CanvasNode['data'], { nodeType: 'video_generation' | 'image_generation' }>
 
-function extractErrorCode(error: unknown): string | undefined {
-  if (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string') {
-    return error.code
-  }
-  if (error instanceof Error) {
-    const match = /\bHUA_(?:GEN|FLOW|CANVAS|TASK)_[A-Z0-9_]+\b/.exec(error.message)
-    if (match) return match[0]
-  }
-  return undefined
-}
+const noSubscription = () => () => {}
+const noSnapshot = () => undefined
 
 /**
  * Map a flow or generation error code to a localized user-facing message.
@@ -295,9 +288,22 @@ export function GenerationComposer(props: CanvasComposerProps) {
   } else if (edit && edit.before !== data?.prompt) {
     setEdit({ ...edit, before: edit.stored })
   }
+  const billing = props.billing
+  const view = useSyncExternalStore(billing?.subscribe ?? noSubscription, billing?.get ?? noSnapshot)
+  const source = view?.sources[expectedKind] ?? selectedModel?.source
+  const cloud = source === 'cloud'
+  const switching = Boolean(selectedModel?.source && source !== selectedModel.source)
+  const blocked = view?.failed || switching || (cloud && (!view || view.cloud.blocked !== undefined))
+  const key = cloud && !blocked && !busy && data && readiness?.canRun
+    ? JSON.stringify([id, view?.cloud.revision, schemaValidationKey, data.prompt, data.mediaSlots, continuation])
+    : undefined
+  const price = useNodeQuote(props, key, useMemo(() => [id], [id]))
+  const downstream = useMemo(() => hasDownstream && flows?.runDownstream && props.nodes && props.edges
+    ? downstreamNodes(id, props.nodes, props.edges) : [], [hasDownstream, flows, id, props.nodes, props.edges])
+  const downstreamPrice = useRunPrice(props, downstream, t, props.edges)
   const [preview, setPreview] = useState<{ amount: number; currency: string } | null>()
   const estimate = flows?.estimate
-  const readyToPrice = !!data?.prompt.trim() && !!selectedModel && !busy
+  const readyToPrice = !cloud && !blocked && !!data?.prompt.trim() && !!selectedModel && !busy
   useEffect(() => {
     setPreview(undefined)
     if (!estimate || !readyToPrice) return
@@ -329,7 +335,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
     !busy && unknownRunKey && !runtime?.unknownConfirmed && confirmedUnknownKey !== unknownRunKey,
   )
   const mediaError = media.error ?? (readiness?.mediaIssue && t(readiness.mediaIssue))
-  const canRun = !choices.length && !controlsDisabled
+  const canRun = !choices.length && !controlsDisabled && !blocked && (!cloud || Boolean(price.quote))
     && runStateReady && !isUnknownUnconfirmed && Boolean(flows) && (readiness?.canRun ?? false)
 
   const runtimeErrorMessage = runtime?.status === 'failed' || runtime?.error || runtime?.errorCode
@@ -349,7 +355,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
   }
 
   const handleRun = async (downstream = false) => {
-    if (!canRun || !flows) return
+    if (!canRun || !flows || (price.quote && price.quote.expiresAt <= Date.now())) return
     const targetId = id
     const runtimeBeforeSubmit = runtimeRef.current
     setActionError(undefined)
@@ -367,6 +373,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
           return
         }
       }
+      if (downstream && !downstreamPrice.ready()) return
       const runHandle = downstream && flows.runDownstream
         ? await flows.runDownstream({ nodeId: targetId })
         : await flows.run({ nodeId: targetId })
@@ -525,6 +532,16 @@ export function GenerationComposer(props: CanvasComposerProps) {
           </p>
         )}
 
+        {source && <div className={css.billing}>
+          <span>{view?.failed ? t('sourceFailed') : cloud
+            ? [t('sourceCloud'), view?.cloud.summary].filter(Boolean).join(' · ')
+            : t('sourceOwn')}</span>
+          {cloud && !blocked && <span>{t('sendsMedia')}</span>}
+          {cloud && view?.cloud.blocked && <button type="button" onClick={billing?.openAccount}>{t('accountSettings')}</button>}
+          {billing && <button type="button" onClick={billing.openModels}>{t('switchSource')}</button>}
+          {price.error && <><span role="alert">{price.error}</span>
+            <button type="button" onClick={price.retry}>{t('retryPrice')}</button></>}
+        </div>}
         <div className={css.composeToolbar}>
           <ModelPicker models={compatibleModels} selected={selectedModel} disabled={controlsDisabled}
             t={t} onSelect={handleModelChange} />
@@ -534,6 +551,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
           {props.sendToAgent && <button type="button" aria-label={t('sendToAgent')} title={t('sendToAgent')}
             data-action="reference-agent" onClick={props.sendToAgent}>@</button>}
           <div className={css.inspectorActions}>
+            {price.label && <span className={css.estimate} role="status">{price.label}</span>}
             {busy && <button type="button" disabled className={css.run} aria-label={t('running')}>
               <IconLoadingOutlineRegular size={18} />
             </button>}
@@ -561,8 +579,8 @@ export function GenerationComposer(props: CanvasComposerProps) {
                     {t('confirmUnknownRetry')}
                   </button>
                 )}
-                {preview === null && <small>{t('nodeUnpriced')}</small>}
-                {preview && <small>{t('nodeEstimate')} {preview.amount} {preview.currency === 'HUA_CREDIT' ? t('nodeCredits') : preview.currency}</small>}
+                {!cloud && preview === null && <small>{t('nodeUnpriced')}</small>}
+                {!cloud && preview && <small>{t('nodeEstimate')} {preview.amount} {preview.currency === 'HUA_CREDIT' ? t('nodeCredits') : preview.currency}</small>}
                 <button
                   type="submit"
                   className={css.run}
@@ -579,7 +597,8 @@ export function GenerationComposer(props: CanvasComposerProps) {
                   <button type="button" aria-label={t('rerunDownstream')} className={css.runOptions}
                     disabled={!canRun} popoverTarget={`run-options-${id}`}><IconChevronDownOutlineRegular size={14} /></button>
                   <div id={`run-options-${id}`} popover="auto" className={css.runMenu}>
-                    <button type="button" disabled={!canRun} onClick={event => {
+                    <RunEstimate price={downstreamPrice} t={t} />
+                    <button type="button" disabled={!canRun || !downstreamPrice.ready()} onClick={event => {
                       event.currentTarget.parentElement?.hidePopover()
                       void handleRun(true)
                     }}>{t('rerunDownstream')}</button>

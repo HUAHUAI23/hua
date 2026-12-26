@@ -1,4 +1,5 @@
 import { collectSectionRunIds } from '@hua/canvas'
+import { RunEstimate, useRunPrice } from './run-price.tsx'
 import { isBusyRuntimeState } from './node-runtime.ts'
 import { GroupActions, MoveGlyph, RunSlot } from './node-toolbar.tsx'
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -161,6 +162,9 @@ const GroupContainerCard = memo(function GroupContainerCard({
   id,
   node,
   nodes,
+  edges,
+  billing,
+  quoteNode,
   selected,
   t,
   runtime,
@@ -198,6 +202,12 @@ const GroupContainerCard = memo(function GroupContainerCard({
     () => (isSection ? sectionRunIds : groupMembers.filter(isRunnableGroupMember).map(member => member.id)),
     [groupMembers, isSection, sectionRunIds],
   )
+  const pricedMembers = useMemo(() => {
+    if (!flows?.runGroup || !(isFlowGroup || (isSection && hasToolbar))) return []
+    const members = new Set(runnableIds)
+    return graphNodes.filter(item => members.has(item.id))
+  }, [flows, graphNodes, hasToolbar, isFlowGroup, isSection, runnableIds])
+  const price = useRunPrice({ billing, quoteNode }, pricedMembers, t, edges)
   const memberRuntimes = useMemberRuntimes(runnableIds, getMemberRuntime, subscribeMemberRuntime)
   const summary = useMemo(
     () => (isFlowGroup ? summarizeGroupRun(runtime, memberRuntimes) : {
@@ -274,7 +284,7 @@ const GroupContainerCard = memo(function GroupContainerCard({
   }, [flows, unconfirmedUnknownTargets, unknownSignature])
 
   const handleRunGroup = useCallback(async () => {
-    if (!flows?.runGroup || !canRunGroup) return
+    if (!flows?.runGroup || !canRunGroup || !price.ready()) return
     setActionError(null)
     try {
       await flows.runGroup({ groupId: id })
@@ -287,7 +297,7 @@ const GroupContainerCard = memo(function GroupContainerCard({
           : (error instanceof Error ? error.message : t('groupRunError')),
       )
     }
-  }, [canRunGroup, flows, id, t])
+  }, [canRunGroup, flows, id, price, t])
 
   const handleCancelGroup = useCallback(async () => {
     if (!flows || !summary.runId || !canCancelGroup) return
@@ -312,7 +322,7 @@ const GroupContainerCard = memo(function GroupContainerCard({
     && !sectionHasUnconfirmedUnknown,
   )
   const handleRunSection = useCallback(async () => {
-    if (!flows?.runGroup || !canRunSection) return
+    if (!flows?.runGroup || !canRunSection || !price.ready()) return
     setActionError(null)
     setSectionSubmitting(true)
     try {
@@ -328,7 +338,7 @@ const GroupContainerCard = memo(function GroupContainerCard({
     } finally {
       setSectionSubmitting(false)
     }
-  }, [canRunSection, flows, id, t])
+  }, [canRunSection, flows, id, price, t])
   const handleEnterSection = useCallback(() => {
     onEnterSectionFocus?.(id)
   }, [id, onEnterSectionFocus])
@@ -393,6 +403,7 @@ const GroupContainerCard = memo(function GroupContainerCard({
         {selected && (
           <GroupActions
             id={id}
+            price={price}
             flow={false}
             canRun={false}
             busy={sectionBusy}
@@ -436,7 +447,7 @@ const GroupContainerCard = memo(function GroupContainerCard({
       data-group-status={summary.status}
       data-selected={selected ? 'true' : 'false'}
     >
-      {selected && <GroupActions id={id} flow={isFlowGroup} canRun={canRunGroup} t={t}
+      {selected && <GroupActions price={price} id={id} flow={isFlowGroup} canRun={canRunGroup} t={t}
         busy={isBusy || memberRuntimes.some(isBusyRuntimeState)} run={handleRunGroup} ungroup={onUngroup}
         modeDisabledReason={modeDisabledReason} />}
       <div ref={chromeRef} className={css.groupChrome} data-group-chrome="true">
@@ -498,11 +509,12 @@ const GroupContainerCard = memo(function GroupContainerCard({
                     {t('confirmUnknownRetry')}
                   </button>
                 )}
+                {!hasToolbar && <RunEstimate price={price} t={t} />}
                 {!hasToolbar && <button
                   type="button"
                   className={`${css.groupActionButton} ${css.groupRunButton}`}
                   data-action="run-group"
-                  disabled={!canRunGroup}
+                  disabled={!canRunGroup || !price.ready()}
                   title={
                     needsUnknownConfirmation
                       ? t('unknownRetryWarning')
