@@ -102,10 +102,11 @@ function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) {
     execute,
     protocols: { en: { system: key, output: 'out' }, 'zh-Hans': { system: key, output: '输出' } },
   })))
+  const quote = vi.fn(() => ({ currency: 'CNY', amount: 1, metrics: { calls: 1 } }))
   const { chains, playbooks: privileged } = createFakeChains({
     registry,
     canAccess: () => true,
-    quote: () => ({ currency: 'CNY', amount: 1, metrics: { calls: 1 } }),
+    quote,
     approved: () => true,
     targets: {
       documents,
@@ -185,6 +186,7 @@ function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) {
   return {
     documents,
     execute,
+    quote,
     playbooks,
     publishMethod,
     actions,
@@ -322,7 +324,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       }
       execute.mockResolvedValueOnce({
         status: failure, errorCode: failure === 'failed' ? 'HUA_CHAIN_OUTPUT_INVALID' : 'HUA_CHAIN_INTERRUPTED',
-        usage: { currency: 'CNY', amount: 1, metrics: { calls: 1 } }, diagnostics: [],
+        usage: { currency: 'CNY', amount: 0.5, metrics: { calls: 1 } }, diagnostics: [],
       })
       const stream = actions.watchChain.bind(actions)
       actions.watchChain = async function* (session, id, signal) {
@@ -353,23 +355,65 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     return { ...bench, work, panel, open, run, source, settled, delivery }
   }
 
-  it('模型缺价时按材料快照一次发起写作', async () => {
+  function writingPreview() {
     const scope = { kind: 'canvas', id: newCanvasId() } as const
-    const { actions, documents, playbooks } = createFakeWorkbench([{ id: scope.id, title: 'Canvas' }])
+    const { actions, documents, playbooks, quote } = createFakeWorkbench([{ id: scope.id, title: 'Canvas' }])
     const source = documents.create(scope, { title: 'Novel', kind: 'text', content: 'Opening', author: 'person' })
     const work = playbooks.create(scope, {
       title: 'Rain', methodId: playbooks.publish(scope, SAMPLE_METHOD_DEF).id,
       source: { documentId: source.id, version: 1 }, episodes: [{ episode: 1, title: 'First' }],
     })
+    const run = vi.spyOn(actions, 'run')
+    render(<PlaybooksWorkspace actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
+    return { actions, playbooks, quote, run, work }
+  }
+
+  it('模型缺价时按材料快照一次发起写作', async () => {
+    const { actions, playbooks, run, work } = writingPreview()
     vi.spyOn(actions, 'estimate').mockImplementation(async step => ({
       ...playbooks.estimate(step), ceiling: { amount: 0, currency: 'UNPRICED', metrics: {} },
     }))
-    const run = vi.spyOn(actions, 'run')
-    render(<PlaybooksWorkspace actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
     fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
     fireEvent.click(await screen.findByText(en.writingStart))
     await waitFor(() => { expect(run).toHaveBeenCalledOnce() })
     expect(actions.openModelPrice).not.toHaveBeenCalled()
+  })
+
+  it('预览后改价时按新报价一次启动写作，无需审批', async () => {
+    const { work, quote, run } = writingPreview()
+    fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
+    const start = await screen.findByText(en.writingStart)
+    quote.mockReturnValue({ currency: 'CNY', amount: 3, metrics: { calls: 1 } })
+    fireEvent.click(start)
+    await screen.findByText(en.writingReconcile)
+    expect(run).toHaveBeenCalledOnce()
+    expect(screen.queryByText(en.errorApprovalRequired)).toBeNull()
+  })
+
+  it.each(['材料', '目标'])('%s变化时先更新说明，启动失败重试时重新取价', async field => {
+    const { actions, playbooks, work, run } = writingPreview()
+    const estimate = vi.spyOn(actions, 'estimate').mockImplementationOnce(async step => {
+      const initial = playbooks.estimate(step)
+      if (field === '目标') return { ...initial, target: { kind: 'create', title: 'Previous draft' } }
+      return { ...initial, materials: initial.materials.map(material => ({ ...material, version: 2 })) }
+    })
+    fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
+    const start = await screen.findByText(en.writingStart)
+    const previous = field === '目标' ? `${en.writingTarget} · Previous draft` : `${en.basisSource} · v2`
+    expect(screen.getByText(previous)).toBeTruthy()
+    fireEvent.click(start)
+    await screen.findByText(en.writingScopeChanged)
+    expect(screen.queryByText(previous)).toBeNull()
+    expect(run).not.toHaveBeenCalled()
+    run.mockRejectedValueOnce(new Error('offline'))
+    fireEvent.click(screen.getByText(en.writingStart))
+    fireEvent.click(await screen.findByText(en.detailReload))
+    const retry = await screen.findByText(en.writingStart)
+    estimate.mockClear()
+    fireEvent.click(retry)
+    await screen.findByText(en.writingReconcile)
+    expect(run).toHaveBeenCalledTimes(2)
+    expect(estimate).toHaveBeenCalledOnce()
   })
 
   it.each(['failed', 'interrupted'] as const)('后台 %s 的原因和费用保留到下一次写作，无需手动核对', async status => {
@@ -387,14 +431,15 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     await screen.findByText(en.writingStart)
     delivery.resolve(true)
     expect(await screen.findByText(new RegExp(reason))).toHaveProperty('textContent', `${en[status]} · ${reason}`)
-    expect(screen.getByText('Spent · 1 CNY')).toBeTruthy()
+    expect(screen.getByText('Spent · 0.5 CNY')).toBeTruthy()
     expect(check).not.toHaveBeenCalled()
     expect(run).toHaveBeenCalledTimes(1)
     expect(execute).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByText(en.writingStart))
-    await waitFor(() => { expect(run).toHaveBeenCalledTimes(2) })
+    await screen.findByText(en.writingReconcile)
+    expect(run).toHaveBeenCalledTimes(2)
     expect(screen.queryByText(new RegExp(reason))).toBeNull()
-    expect(screen.queryByText('Spent · 1 CNY')).toBeNull()
+    expect(screen.queryByText('Spent · 0.5 CNY')).toBeNull()
   })
 
   it('重开核对同一运行，完整候选采纳后按确切版本交接', async () => {
