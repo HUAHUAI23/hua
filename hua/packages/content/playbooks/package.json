@@ -45,6 +45,7 @@
     "@hua/generation": "workspace:~",
     "@hua/ids": "workspace:~",
     "@hua/policy": "workspace:~",
+    "diff": "^9.0.0",
     "zod": "4.6.6"
   },
   "devDependencies": {

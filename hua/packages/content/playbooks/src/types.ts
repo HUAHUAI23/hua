@@ -1,5 +1,6 @@
 /** 工作台的不可变方法、作品进度、单步授权和稿件历史。 */
 import { defaultMethod } from './default-method.generated.ts'
+export * from './revisions.ts'
 export { defaultMethod }
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import type { ChainErrorCode, ChainRequest, ChainRun, DocumentTarget, PlaybookRunId } from '@hua/chains'
