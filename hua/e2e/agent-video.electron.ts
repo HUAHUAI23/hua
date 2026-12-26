@@ -1,9 +1,12 @@
 /** 唯一助手跨程序、画布、生成和电脑操作的离线验收。 */
+import { execFileSync } from 'node:child_process'
+import { globSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { expect, test } from 'playwright/test'
 import { withApp } from './fixtures.ts'
 import { collectInvocations, createScriptedLlmServer, type ScriptedToolCall } from './fixtures/three-shot-llm.ts'
+import { loadSampleShotMp4, SAMPLE_SHOT_MP4_PATH } from './fixtures/three-shot-media.ts'
 import { THREE_SHOT_VIDEO_MODEL_KEY } from './fixtures/three-shot-video-chain.ts'
 
 type App = Parameters<Parameters<typeof withApp>[0]>[0]
@@ -106,5 +109,71 @@ test('助手编写程序渲染旋转立方体，接为参考并经一次确认�
     await checkHistory(app, calls[4].id!, '.react-flow__edge', 1)
     await agent.replay(app)
     expect(providerReplay!.videoRequests).toHaveLength(1)
+  }, { mediaImport: true, asyncProviders: {}, llm: agent.llm })
+})
+
+/** 逆序放入两段画面相反的素材，画布位置和导入顺序都与镜号相反。 */
+async function dropShots(app: App) {
+  await app.resizeWindow(1440, 900)
+  await app.openCanvas()
+  for (const shot of [2, 1] as const) {
+    const name = `S0${shot}.mp4`
+    await app.page.locator('.react-flow__pane').evaluate((pane, file) => {
+      const box = pane.getBoundingClientRect()
+      const dataTransfer = new DataTransfer()
+      const bytes = Uint8Array.from(atob(file.base64), c => c.charCodeAt(0))
+      dataTransfer.items.add(new File([bytes], file.name, { type: 'video/mp4' }))
+      pane.dispatchEvent(new DragEvent('drop', {
+        bubbles: true, cancelable: true, dataTransfer,
+        clientX: box.left + box.width * file.x, clientY: box.top + box.height / 3,
+      }))
+    }, { name, base64: (await loadSampleShotMp4(shot)).toString('base64'), x: shot === 2 ? 0.2 : 0.65 })
+    const node = app.page.locator('.react-flow__node-local_upload').filter({ hasText: name })
+    await expect(node.locator('video')).toHaveJSProperty('videoWidth', 128)
+  }
+}
+
+const exportShots = { name: 'canvas_export_media', input: { directory: 'shots', kinds: ['video'] } }
+
+async function checkExports(app: App) {
+  const [manifest] = globSync('**/shots/manifest.json', { cwd: app.home })
+  const folder = join(app.home, dirname(manifest))
+  const { order, items } = JSON.parse(await readFile(join(folder, 'manifest.json'), 'utf8'))
+  expect(order).toBe('storyboard')
+  expect(items).toHaveLength(2)
+  for (const shot of [1, 2] as const) {
+    const item = items[shot - 1]
+    expect(item).toMatchObject({ title: `S0${shot}.mp4`, kind: 'video', durationMs: 2000 })
+    expect(await readFile(join(folder, item.fileName))).toEqual(await loadSampleShotMp4(shot))
+  }
+  return folder
+}
+
+test('助手按清单剪辑画布上的全部视频并将成片导回画布', async () => {
+  const prompt = '把画布上的视频都拿出来，按顺序剪成一条'
+  const agent = scenario(prompt, [
+    exportShots,
+    { name: 'bash', input: {
+      command: `cd shots && node -e 'for (const item of require("./manifest.json").items) console.log("file", item.fileName)' > list.txt && ${ffmpeg} -f concat -safe 1 -i list.txt -vf 'setpts=N/(12*TB)' -r 12 -c:v libvpx-vp9 -lossless 1 ../cut.webm`,
+      description: '按清单顺序无损拼接镜头',
+    } },
+    { name: 'canvas_import_media', input: { files: [{ path: 'cut.webm', title: '顺剪成片' }] } },
+  ], '成片已放回画布。')
+  await withApp(async app => {
+    await dropShots(app)
+    await app.chat(prompt)
+    const calls = await agent.completed(app)
+    const folder = await checkExports(app)
+    const cut = join(folder, '..', 'cut.webm')
+    const decode = (path: string) => execFileSync(join(ffmpegRoot!, 'bin/ffmpeg'), [
+      '-v', 'error', '-i', path, '-f', 'rawvideo', '-pix_fmt', 'gray', '-',
+    ], { env: { ...process.env, LD_LIBRARY_PATH: join(ffmpegRoot!, 'lib') } })
+    const frames = [SAMPLE_SHOT_MP4_PATH, join(import.meta.dirname, 'fixtures/sample-shot-2.mp4')].map(decode)
+    expect(decode(cut).equals(Buffer.concat(frames))).toBe(true)
+    expect(calls[2].text).toContain('4000 ms')
+    await expect(app.page.locator('.react-flow__node').filter({ hasText: '顺剪成片' }).locator('video')).toHaveJSProperty('videoWidth', 128)
+    await checkHistory(app, calls[2].id!, '.react-flow__node-local_upload', 3)
+    await agent.replay(app)
+    expect(app.providerReplay!.videoRequests).toEqual([])
   }, { mediaImport: true, asyncProviders: {}, llm: agent.llm })
 })
