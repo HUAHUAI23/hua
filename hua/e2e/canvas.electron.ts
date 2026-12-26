@@ -99,7 +99,7 @@ test('空选区输入栏保留草稿，提交后打开生图面板且不自动�
     const dock = page.locator('[data-draft-dock]')
     const draft = dock.getByRole('textbox')
     await draft.fill('穿过山谷的晨雾')
-    await dock.getByRole('button', { name: /Add to canvas|添加到画布/ }).click()
+    await dock.getByRole('button', { name: /^(New node|新建节点)$/ }).click()
     await expect(page.locator('[data-canvas-add-menu]')).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(draft).toHaveValue('穿过山谷的晨雾')
