@@ -41,34 +41,49 @@ const model = {
 /** 输出语言不影响业务动作。 */
 export const locale = { type: 'string', enum: ['zh-Hans', 'en'], description: '默认简体中文。' } as const
 
+const modelDraft = {
+  kind: 'job', sideEffect: 'draft', requires: ['canvas', 'chains', 'chainSpend'], produces: ['chain-run'],
+} as const
+const modelRead = { ...modelDraft, sideEffect: 'read' } as const
+const localDraft = {
+  kind: 'instant', sideEffect: 'draft', requires: ['canvas', 'chains', 'chainPreview'], produces: ['chain-run'],
+} as const
+
 /** 每个条目对应一项用户可请求的动作。 */
 export const catalog = [
   {
-    name: 'write_script', chain: 'screenplay', description: '根据创意、故事或原文写剧本，新建剧本文档并返回版本。',
+    name: 'write_script', chain: 'screenplay', hua: modelDraft,
+    description: '根据创意、故事或原文写剧本，新建剧本文档并返回版本。',
     parameters: { title: requiredText, ...writing },
   },
   {
-    name: 'revise_script', chain: 'screenplay', description: '按要求修改已有剧本、润色对白或调整剧情，保存新版本。',
+    name: 'revise_script', chain: 'screenplay', hua: modelDraft,
+    description: '按要求修改已有剧本、润色对白或调整剧情，保存新版本。',
     parameters: { draft, ...writing },
   },
   {
-    name: 'set_style', chain: 'style', description: '根据风格描述或剧本设定画面风格，返回风格档案和修订号。更新时带上原档案 current。',
+    name: 'set_style', chain: 'style', hua: modelDraft,
+    description: '根据风格描述或剧本设定画面风格，返回风格档案和修订号。更新时带上原档案 current。',
     parameters: { description: text, script: source, current: style },
   },
   {
-    name: 'extract_assets', chain: 'assets_extract', description: '从剧本抽取角色、场景和道具，返回资产候选与原文依据，供用户在卡片中挑选。',
+    name: 'extract_assets', chain: 'assets_extract', hua: modelDraft,
+    description: '从剧本抽取角色、场景和道具，返回资产候选与原文依据，供用户在卡片中挑选。',
     parameters: { script, ...context },
   },
   {
-    name: 'write_storyboard', chain: 'storyboard', description: '根据剧本写分镜表，拆分镜头并标明时长，新建分镜文档并返回版本与镜号。',
+    name: 'write_storyboard', chain: 'storyboard', hua: modelDraft,
+    description: '根据剧本写分镜表，拆分镜头并标明时长，新建分镜文档并返回版本与镜号。',
     parameters: { script, title: requiredText, instruction: text, ...context },
   },
   {
-    name: 'revise_storyboard', chain: 'storyboard', description: '按要求修改已有分镜表的镜头画面、时长或衔接，保存新版本并返回镜号。',
+    name: 'revise_storyboard', chain: 'storyboard', hua: modelDraft,
+    description: '按要求修改已有分镜表的镜头画面、时长或衔接，保存新版本并返回镜号。',
     parameters: { script, draft, instruction: requiredText, ...context },
   },
   {
-    name: 'compile_shots', chain: 'shots_compile', description: '把分镜表的指定镜头放到当前画布，返回视频节点和逐镜报告。保留手改，不启动视频生成。',
+    name: 'compile_shots', chain: 'shots_compile', hua: localDraft,
+    description: '把分镜表的指定镜头放到当前画布，返回视频节点和逐镜报告。保留手改，不启动视频生成。',
     parameters: {
       ...shots, ...context, video: { ...model, required: true }, firstFrame: model, script: source,
       uploads: { type: 'array', items: text },
@@ -76,7 +91,8 @@ export const catalog = [
     },
   },
   {
-    name: 'watch_video', chain: 'watch', description: '观看视频素材的指定时间段，描述这段视频里发生的事，返回带时间位置的观察、差异与未知项。',
+    name: 'watch_video', chain: 'watch', hua: modelRead,
+    description: '观看视频素材的指定时间段，描述这段视频里发生的事，返回带时间位置的观察、差异与未知项。',
     parameters: {
       segments: {
         type: 'array', required: true,
@@ -86,7 +102,8 @@ export const catalog = [
     },
   },
   {
-    name: 'review_shots', chain: 'review', description: '对照分镜表审阅镜头计划或看片结果，逐镜返回偏差、依据和修改建议。',
+    name: 'review_shots', chain: 'review', hua: modelRead,
+    description: '对照分镜表审阅镜头计划或看片结果，逐镜返回偏差、依据和修改建议。',
     parameters: {
       ...shots, requirements: text,
       subject: {

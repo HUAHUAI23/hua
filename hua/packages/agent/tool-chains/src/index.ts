@@ -70,16 +70,11 @@ const output = {
 
 function register(ctx: Context, entry: Entry) {
   const local = entry.chain === 'shots_compile'
-  const requires = ['canvas', 'chains', local ? 'chainPreview' : 'chainSpend']
   const tool = defineHuaTool({
     name: entry.name,
     description: entry.description,
     parameters: { locale, ...entry.parameters },
-    hua: {
-      kind: local ? 'instant' : 'job',
-      sideEffect: entry.chain === 'review' || entry.chain === 'watch' ? 'read' : 'draft',
-      requires, produces: ['chain-run'],
-    },
+    hua: entry.hua,
     output: {
       schema: output,
       render: (_args, value) => huaToolText(value.summary),

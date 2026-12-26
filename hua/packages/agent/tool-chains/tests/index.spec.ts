@@ -27,7 +27,14 @@ it('按能力注册九个独立工具，拒绝混入其他动作、跨画布或�
     'set_style', 'watch_video', 'write_script', 'write_storyboard',
   ])
   for (const tool of tools) {
-    expect(ctx.huaTools.get(tool.name, agent)?.sideEffect).not.toBe('spend')
+    const local = tool.name === 'compile_shots'
+    const readOnly = tool.name === 'watch_video' || tool.name === 'review_shots'
+    expect(ctx.huaTools.get(tool.name, agent)).toEqual({
+      kind: local ? 'instant' : 'job',
+      sideEffect: readOnly ? 'read' : 'draft',
+      requires: ['canvas', 'chains', local ? 'chainPreview' : 'chainSpend'],
+      produces: ['chain-run'],
+    })
     expect(tool.description.split('。').filter(Boolean).length).toBeLessThanOrEqual(3)
     expect(Object.keys(tool.parameters.properties ?? {})).not.toContain('chain')
   }
