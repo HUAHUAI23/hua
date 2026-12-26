@@ -175,6 +175,8 @@ function useToolbarPosition(id: NodeId, historyOpen: boolean) {
     const surface = bar?.closest('[data-canvas-surface]')
     if (!bar || !surface) return
     const historyPanel = surface.querySelector('[data-node-history]')
+    const entry = surface.querySelector(`.${css.entry}`)
+    const card = surface.querySelector(`[data-node-id="${id}"]`)
     const place = () => {
       const anchor = bar.parentElement?.getBoundingClientRect()
       if (!anchor) return
@@ -182,7 +184,11 @@ function useToolbarPosition(id: NodeId, historyOpen: boolean) {
       const panel = historyPanel?.getBoundingClientRect()
       const right = panel?.width ? panel.left : bounds.right
       const dx = Math.max(bounds.left + 8 - anchor.left, Math.min(0, right - 8 - anchor.right))
-      bar.style.translate = `${dx}px`
+      const controls = entry?.getBoundingClientRect()
+      const blocked = controls && anchor.right + dx > controls.left - 8 && anchor.top < controls.bottom + 8
+      const below = card && (anchor.top < bounds.top + 8 || blocked)
+      const dy = below ? card.getBoundingClientRect().bottom + 10 - anchor.top : 0
+      bar.style.translate = `${dx}px ${dy}px`
     }
     place()
     if (typeof ResizeObserver === 'undefined') return
@@ -190,7 +196,11 @@ function useToolbarPosition(id: NodeId, historyOpen: boolean) {
     observer.observe(surface)
     observer.observe(bar)
     if (historyPanel) observer.observe(historyPanel)
-    return () => { observer.disconnect() }
+    if (entry) observer.observe(entry)
+    // React Flow repositions the wrapper on node drags without changing the viewport.
+    const movement = new MutationObserver(place)
+    if (bar.parentElement) movement.observe(bar.parentElement, { attributes: true, attributeFilter: ['style'] })
+    return () => { observer.disconnect(); movement.disconnect() }
   }, [id, x, y, zoom, historyOpen])
   return { toolbar, zoom }
 }

@@ -112,7 +112,7 @@ test('空选区输入栏保留草稿，提交后打开生图面板且不自动�
 })
 
 test('手动运行生图节点后显示已入库的图片', async () => {
-  await withApp(async ({ openCanvas, page, requests, home, waitForNode }) => {
+  await withApp(async ({ openCanvas, page, requests, home, waitForNode, resizeWindow }) => {
     await openCanvas()
     const card = await generateImage(page, '画一只猫')
     await expect(card).toContainText(/Completed|已完成/)
@@ -124,6 +124,18 @@ test('手动运行生图节点后显示已入库的图片', async () => {
     const zoom = await page.getByRole('button', { name: /Zoom out|缩小/ }).boundingBox()
     expect(bar && zoom && bar.y + bar.height <= zoom.y).toBe(true)
     await page.screenshot({ path: test.info().outputPath('result.png') })
+    await resizeWindow(1024, 677)
+    const versions = page.getByTestId('node-version-gallery').getByRole('button', { name: /Output versions|输出版本/ })
+    await expect(versions).toHaveAttribute('aria-expanded', 'false')
+    for (const expanded of [false, true]) {
+      if (expanded) await versions.click()
+      await expect.poll(async () => {
+        const picture = await image.boundingBox()
+        const dock = await page.locator('[data-canvas-dock]').boundingBox()
+        const pane = await page.locator('[data-canvas-surface]').boundingBox()
+        return picture && dock && pane && picture.y >= pane.y && picture.y + picture.height < dock.y
+      }).toBe(true)
+    }
     expect(requests).toEqual([recording.request.body])
     const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
     try {

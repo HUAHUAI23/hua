@@ -1846,6 +1846,43 @@ export function Surface({
   const loadAssets = useMemo(() => generation?.listAssetImages?.bind(generation, canvasId), [canvasId, generation])
   const setMediaUploading = useMemo(() => runtimeStore.setMediaUploading.bind(runtimeStore), [runtimeStore])
   const dockPassive = moving || marquee || selectedNodes.some(node => node.dragging)
+  useLayoutEffect(() => {
+    const surface = area.current
+    const instance = flow.current
+    if (!surface || !instance || !SelectedComposer || !selectedNodeId || historyOpen || typeof ResizeObserver === 'undefined') return
+    const dock = surface.querySelector('[data-canvas-dock]')
+    const card = surface.querySelector(`[data-node-id="${selectedNodeId}"]`)
+    if (!dock || !card) return
+    // Reframe on selection and layout changes only. Panning and zooming remain under user control.
+    const observer = new ResizeObserver(() => {
+      const bounds = surface.getBoundingClientRect()
+      const panel = dock.getBoundingClientRect()
+      const box = card.getBoundingClientRect()
+      if (!box.height || !panel.height || box.right < panel.left || box.left > panel.right) return
+      const bar = surface.querySelector('[data-node-toolbar]')?.getBoundingClientRect()
+      const bottom = panel.top - 12
+      const barBelow = bar && bar.top >= box.bottom
+      if (box.bottom <= bottom && (!barBelow || bar.bottom <= bottom) && box.top >= bounds.top) return
+      const entry = surface.querySelector(`.${css.entry}`)?.getBoundingClientRect()
+      const clearTop = entry && bar && bar.right > entry.left - 8 ? entry.bottom : bounds.top
+      const top = clearTop + (bar?.height ?? 0) + 22
+      const space = bottom - top
+      if (space < 1) return
+      const view = instance.getViewport()
+      const scale = Math.min(1, space / box.height)
+      const center = box.left - bounds.left + box.width / 2
+      const nextTop = Math.max(top, Math.min(box.top, bottom - box.height * scale))
+      void instance.setViewport({
+        zoom: view.zoom * scale,
+        x: center - (center - view.x) * scale,
+        y: nextTop - bounds.top - (box.top - bounds.top - view.y) * scale,
+      })
+    })
+    observer.observe(surface)
+    observer.observe(dock)
+    observer.observe(card)
+    return () => { observer.disconnect() }
+  }, [SelectedComposer, selectedNodeId, historyOpen, ready])
   const blocked = offline || saving || !projectedGraph
   const imageModel = resolvedModels?.find(model => model.kind === 'image' && model.hasConnection !== false)
   const videoModel = resolvedModels?.find(model => model.kind === 'video' && model.hasConnection !== false)

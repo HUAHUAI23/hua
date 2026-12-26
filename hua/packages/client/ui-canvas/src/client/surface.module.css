@@ -2204,6 +2204,14 @@
 }
 .composer .versionGallery[data-version-count="0"] { display: none; }
 .composer .versionGallery { margin-top: 10px; }
+.versionToggle { display: none; }
+@media (max-height: 760px) {
+  .composer .versionGallery { margin-top: 4px; padding-top: 4px; border-top: 0; }
+  .composer .versionToggle { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
+  .versionToggle[aria-expanded=true] svg { transform: rotate(180deg); }
+  .composer .versionGalleryTitle, .composer .versionGallery[data-expanded=false] .versionScrollViewport { display: none; }
+  .composeBody textarea { min-height: 72px; }
+}
 .composer .versionScrollViewport { max-height: 120px; }
 @container (max-width: 720px) {
   .canvasDock { width: calc(100% - 24px); padding: 6px; max-height: min(58dvh, 540px, 100% - var(--selection-bottom) - 64px); }
