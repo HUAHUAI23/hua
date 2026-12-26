@@ -96,6 +96,10 @@ it('applies valid user settings without replacing the service and rejects an inv
   expect(service.evaluate(session, image, quote).kind).toBe('require_approval')
   const config = { autonomy: 'auto_within_budget', sessionBudget: 2, singleCallThreshold: 1 }
   await entry.update({ config })
+  expect(service.direct(session)).toBe(false)
+  expect(service.evaluate(session, image, quote).kind).toBe('require_approval')
+  await entry.update({ config: { ...config, autonomy: 'full_auto' } })
+  expect(service.direct(session)).toBe(true)
   expect(service.evaluate(session, image, quote).kind).toBe('allow')
   await entry.update({ config: { ...config, singleCallThreshold: 0.5 } })
   expect(service.evaluate(session, image, quote).kind).toBe('require_approval')

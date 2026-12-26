@@ -20,8 +20,8 @@ Host 加载 `@hua/policy` 时需要 `huaDb`、`huaUsage`、`huaTools` 、`approv
 
 | 设置 | 默认值 | 行为 |
 | --- | --- | --- |
-| `autonomy` | `ask_every_time` | 每次询问。`auto_within_budget` 在单次费用严格低于阈值时自动放行，`full_auto` 只受预算限制。 |
-| `singleCallThreshold` | 1 | 单次费用等于或高于阈值时，预算内自动档仍需审批。 |
+| `autonomy` | `ask_every_time` | 新会话仅 `full_auto` 默认为直接生成，`ask_every_time` 与旧配置 `auto_within_budget` 均为生成前询问。菜单与调用共用此默认值。 |
+| `singleCallThreshold` | 1 | 兼容旧配置，不再根据金额自动切换生成权限。 |
 | `sessionBudget` | `unlimited`（不设上限） | 会话预算按币种独立累加：仅累加与本次估价同币种的已入账费用、在途预留并与该币种上限比较，其他币种费用不影响本次决策且不做汇率换算。已用尽或本次估价超过剩余额度时返回 `deny_budget` 和 `HUA_POLICY_BUDGET_EXCEEDED`。按币种配置时使用 `USD`、`CNY` 与云端额度 `HUA_CREDIT` 三个上限，未配置上限的币种按缺少配置拒绝放行。 |
 
 单次阈值和预算使用估价币种，支持非负金额和最多六位小数。所有自主度和同类授权都遵守对应币种的预算上限。合计同币种各计量项的 `costRef`，同一组的 `byModel` 明细不重复计费。未计价的零费用行不影响预算。非零费用缺少币种或金额异常时抛出 `PolicyError`，未配置该币种预算上限时同样抛出 `PolicyError`，调用方须停止派发。
