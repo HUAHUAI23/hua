@@ -390,6 +390,24 @@ it('拆分沿用左镜，移动分界按半开区间分帧，合并保留手改�
   ])
 })
 
+it('重拆首批前取消仍显示最近成功候选和最新状态，有手稿时优先打开手稿', async () => {
+  const { ctx, service, attach, database, run, doc } = await setup()
+  const { referenceId: id } = attach()
+  ctx.documents.save(doc.id, '', { expectedVersion: 1, author: 'person' })
+  const first = run(id)
+  const cancelled = run(id, 'cancelled')
+  database.transaction(db => db.run('UPDATE reference_runs SET candidate_json=NULL WHERE id=?', [cancelled]))
+  const latest = { runId: cancelled, state: 'cancelled' }
+  expect(service.readPanel(id)).toMatchObject({ run: latest, shots: candidates })
+  expect(service.readEditor(id)).toMatchObject({ source: 'candidate', runId: first, shots: candidates })
+  expect(service.readBrief(id).candidateId).toBe(first)
+  service.save(id, 2, [{ kind: 'adopt', runId: first, shotId: left },
+    { kind: 'update', shotId: left, fields: { videoPrompt: '我的手稿' } }], 'person')
+  const draft = [{ ...candidates[0], videoPrompt: '我的手稿' }]
+  expect(service.readPanel(id)).toMatchObject({ run: latest, shots: draft })
+  expect(service.readEditor(id)).toMatchObject({ source: 'document', shots: draft })
+})
+
 it('只插入本绑定成功候选，重复采纳不能覆盖手改，失败批次不追加版本', async () => {
   const { ctx, service, attach, run, doc, original } = await setup()
   const { referenceId: id } = attach()

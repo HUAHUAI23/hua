@@ -104,7 +104,7 @@ function Breakdown({ api, target, t }: Copy & { api: Connection; target: Target 
   const { snapshot, brief, mediaId, durationMs, title } = state
   const { run } = snapshot
   const active = !!run && ['queued', 'running', 'cancelling'].includes(run.state)
-  const partial = snapshot.unreadableDraft || (run && run.state !== 'succeeded')
+  const partial = snapshot.unreadableDraft || (run && run.done > 0 && run.state !== 'succeeded')
   return <>
     <div className={css.row}>
       <strong>{title}</strong>
@@ -137,7 +137,7 @@ function Breakdown({ api, target, t }: Copy & { api: Connection; target: Target 
       <div>{shot.action}</div>
     </div>)}
     {!snapshot.unreadableDraft && !active && <Editor api={api} id={id} t={t} target={target}
-      run={run?.state === 'succeeded' ? run.id : ''} disabled={offline}
+      run={brief.candidateId ?? run?.id ?? ''} disabled={offline}
       hasPreviewShots={!!partial && snapshot.shots.length > 0} seek={seek} />}
     <small>{t('note')}</small>
   </>

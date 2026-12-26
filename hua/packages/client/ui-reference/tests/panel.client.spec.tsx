@@ -279,6 +279,22 @@ it('新运行清除旧差异并忽略迟到的比较，只采纳和编译重新�
   })
 })
 
+it('原卡重开时显示最新取消状态和上次成功的可编辑分镜，不重复展示预览', async () => {
+  const { panel, api } = fixture()
+  const base = await api.readEditor('ref')
+  api.read.mockResolvedValue({
+    run: { id: 'B', state: 'cancelled', done: 0, total: 2, seq: 2, unknownSpend: false },
+    shots: [{ id: 'R2', startMs: 4250, endMs: 5300, action: '推近' }], limitations: [],
+  })
+  api.readBrief.mockResolvedValue({ ...await api.readBrief('ref'), candidateId: 'A' })
+  api.readEditor.mockResolvedValue({ ...base, source: 'candidate', runId: brandString<NonNullable<typeof base.runId>>('A') })
+  const view = render(panel)
+  await view.findByText(zh.candidate)
+  expect(view.getByText(/已取消 · 0\/2 批/)).toBeTruthy()
+  expect(view.getByDisplayValue('手动改稿')).toBeTruthy()
+  expect(view.queryByText('R2 · 4.25–5.3s')).toBeNull()
+})
+
 it('空分镜在第二批失败后仍可只读定位首批镜头，不能采纳', async () => {
   const { panel, api } = fixture()
   const base = await api.readEditor('ref')
