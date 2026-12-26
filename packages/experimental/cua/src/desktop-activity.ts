@@ -1,9 +1,11 @@
 /** Optional status and user cancellation over the private Desktop Host IPC connection. */
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
-import type { Agent } from '@deepseek-ai/dsh-agent'
+import { emitAgentEvent, type Agent } from '@deepseek-ai/dsh-agent'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { RUN_CODE_NAME } from '@deepseek-ai/dsh-tools'
 import type { CuaHeldInputs } from './held-inputs.ts'
+import { NativeError } from './native-client.ts'
 
 interface Activity {
   readonly id: string
@@ -65,6 +67,20 @@ export class DesktopActivity {
     try { this.parent.send(id, name, failed) } catch (error) { failed(error) }
   }
 
+  /** Queue after cancellation clears the inbox, without waking an idle Agent or awaiting native cleanup. */
+  private recordUserStop(agent: Agent): void {
+    try {
+      agent.inject(createUserMessage({
+        source: { kind: 'cua-activity', form: 'notice', summary: 'User stopped computer use' },
+        content: [{ type: 'text', text: '<system-reminder>\nThe user stopped computer use. Do not retry the interrupted actions unless the user asks you to resume.\n</system-reminder>' }],
+      }))
+    } catch (error) {
+      this.ctx.logger.error('Could not record the user stop for task %s: %s', agent.id, error)
+      emitAgentEvent(this.ctx, agent, 'agent/error', { turn: this.ctx.agents.turnBoundaryOf(agent.session).lastTurn, step: 0,
+        error: new NativeError('STOP_NOTICE_FAILED', 'Could not notify the assistant that the user stopped computer use', { cause: error }) })
+    }
+  }
+
   /** @param inputs Provider's input owner, including holds surviving an idle turn.
    * @returns Disposers for program observation and the private IPC listener.
    */
@@ -81,10 +97,11 @@ export class DesktopActivity {
         if (activity.name === undefined) continue
         if (!shutdown && !(message.type === 'cua-stop' && 'id' in message && message.id === activity.id)) continue
         try {
-          if (agent.status === 'running') agent.cancel({ kind: 'user' })
+          if (agent.status === 'running') agent.cancel({ kind: shutdown ? 'disposed' : 'user' })
         } catch (error) { this.ctx.logger.error('Desktop Computer Use cancellation failed: %s', error) }
         // close already reports native cleanup failures to the Agent and blocks further input.
         void inputs?.release(agent).catch(() => undefined)
+        if (!shutdown) this.recordUserStop(agent)
       }
     })
     yield () => {
