@@ -11,3 +11,5 @@ Host 提供 `ctx.playbooks` 后，插件在 Agent 会话中注册工作台工具
 
 
 Host 构造工作台时，在同步的 `canAccess` 中对照 `getPlaybookToolInvocation()`（以及兼容的 `getPlaybookToolAccess()`）校验会话与画布域（包括按运行 ID 取消或核对），在 `origin` 中取该调用的 `author`，在 `approved` 中对经 `agent-kit` 与 `huaPolicy` 放行的报价调用其 `approved(quote)`。凭据仅在本次同步服务调用期间有效。工具不注册第二套工作台或持有 CHN 的写入凭据。
+
+方法库支持 `playbook_copy`、`playbook_rename_method`、`playbook_delete_method` 和 `playbook_activate`。重命名返回新 ID，默认选择跟随新 ID。激活时传 null 恢复内置方法。删除和 `playbook_import` 经用户确认后才写入；导入前展示名称、阶段数和模块数。`playbook_export` 按 offset 返回可拼接的 JSON，含完整方法指导，只在用户要求导出时使用。

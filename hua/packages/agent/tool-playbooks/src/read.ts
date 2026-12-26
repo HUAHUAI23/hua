@@ -97,8 +97,9 @@ export function lookup(service: Playbooks, scope: DocumentScope, args: InferArgs
     if (id !== undefined || args.position || args.offset !== undefined) invalid()
     const cursor = { limit, ...(before && { before: { updatedAt: before.updatedAt, id: brandString<MethodId | ScriptId>(before.id) } }) }
     const result = view === 'methods' ? service.listMethods(scope, cursor) : service.list(scope, cursor)
+    const active = 'defaultMethod' in result && result.defaultMethod.id
     const items = result.items.map(item => 'name' in item
-      ? { id: item.id, name: item.name.slice(0, 24), stageCount: item.stageCount }
+      ? { id: item.id, name: item.name.slice(0, 24), stageCount: item.stageCount, ...(item.id === active && { isDefault: true }) }
       : { id: item.id, title: item.title.slice(0, 24), revision: item.revision, archived: item.archived,
         episodeCount: item.episodeCount, excerpt: item.excerpt })
     const next = result.next?.before

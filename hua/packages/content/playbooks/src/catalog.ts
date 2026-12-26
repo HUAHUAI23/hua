@@ -16,7 +16,7 @@ import { basis, excerpt, ScriptState, validateCreation, validateEpisodes, valida
 import { CheckpointReader, saveCheckpoint } from './stored-checkpoints.ts'
 import { fingerprint, storedDefinition, storedMethod, storedScope } from './stored-method.ts'
 import type {
-  CreateScriptInput, Edit, RunId, MethodId, MethodSnapshot, MethodSummary, Page, PageOf, ScriptId, ScriptSummary,
+  CreateScriptInput, Edit, RunId, MethodDefinition, MethodId, MethodSnapshot, MethodSummary, Page, PageOf, ScriptId, ScriptSummary,
 } from './types.ts'
 
 /** Host 绑定已登记迁移的数据库、同一实例的 DOC 和访问策略。 */
@@ -57,7 +57,7 @@ function pageOf<T extends MethodSummary | ScriptSummary>(
 
 const methodRows = `SELECT id, scope_kind, scope_id, name, updated_at,
   json_extract(definition_json, '$.description') AS description,
-  json_array_length(definition_json, '$.stages') AS stage_count FROM script_methods s`
+  json_array_length(definition_json, '$.stages') AS stage_count FROM (SELECT * FROM script_methods WHERE library_state!='archived') s`
 const scriptRows = `SELECT s.*, m.definition_json, m.fingerprint,
   EXISTS(SELECT 1 FROM script_checkpoints c WHERE c.script_id=s.id AND c.deleted_at IS NULL) AS has_history
   FROM scripts s
@@ -147,9 +147,9 @@ export function createPlaybookCatalogCore(
     }
   }
 
-  function method(db: SqliteSession, id: MethodId, expectedScope?: DocumentScope): MethodSnapshot {
+  function method(db: SqliteSession, id: MethodId, expectedScope?: DocumentScope, forWork = false): MethodSnapshot {
     const row = db.get('SELECT * FROM script_methods WHERE id=? AND deleted_at IS NULL', [id])
-    if (!row) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+    if (!row || (!forWork && row.library_state === 'archived')) throw new PlaybookError('HUA_PLY_NOT_FOUND')
     const scope = storedScope(row)
     if (expectedScope && (scope.kind !== expectedScope.kind || scope.id !== expectedScope.id)) {
       throw new PlaybookError('HUA_PLY_NOT_FOUND')
@@ -161,7 +161,7 @@ export function createPlaybookCatalogCore(
   function load(db: SqliteSession, row: SqliteRow, cache?: BasisCache): ScriptState {
     const scope = storedScope(row)
     authorize(scope)
-    const snapshot = method(db, brandString<MethodId>(text(row.method_id)), scope)
+    const snapshot = method(db, brandString<MethodId>(text(row.method_id)), scope, true)
     const input: CreateScriptInput = {
       title: text(row.title), methodId: snapshot.id,
       source: { documentId: DocumentIdSchema.parse(row.source_document_id), version: number(row.source_version) },
@@ -221,7 +221,7 @@ export function createPlaybookCatalogCore(
     return work
   }
 
-  function insert(db: SqliteSession, scope: DocumentScope, input: CreateScriptInput, description: string,
+  function insertScript(db: SqliteSession, scope: DocumentScope, input: CreateScriptInput, description: string,
     request?: { id: string; hash: string }) {
     const id = brandString<ScriptId>(uuidv7())
     db.writeSyncable('scripts', {
@@ -233,36 +233,82 @@ export function createPlaybookCatalogCore(
     return id
   }
 
+  function active(db: SqliteSession, scope: DocumentScope) {
+    const row = db.get(`${methodRows} WHERE scope_kind=? AND scope_id=? AND deleted_at IS NULL AND library_state='active'`, [scope.kind, scope.id])
+    return row && methodSummary(row)
+  }
+
+  function insert(db: SqliteSession, scope: DocumentScope, definition: MethodDefinition, activate: boolean) {
+    validateMethod(definition)
+    const { name, description, language, formatVersion, modules, stages, delivery } = definition
+    const json = JSON.stringify({ name, description, language, formatVersion, modules, stages, delivery })
+    const id = brandString<MethodId>(uuidv7())
+    db.writeSyncable('script_methods', {
+      id, scope_kind: scope.kind, scope_id: scope.id, name, definition_json: json, fingerprint: fingerprint(json),
+      library_state: activate ? 'active' : 'available',
+    })
+    return method(db, id, scope)
+  }
+
+  function duplicate(scope: DocumentScope, id: MethodId, name: string, replace: boolean) {
+    const result = storage(() => database.transaction(db => {
+      const source = method(db, id, scope)
+      const activate = replace && active(db, scope)?.id === id
+      if (replace) db.writeSyncable('script_methods', { id, library_state: 'archived' })
+      return insert(db, scope, { ...source, name: name.trim() }, activate)
+    }))
+    notify({ scope, methodId: result.id })
+    return result
+  }
+
   const catalog: Pick<Playbooks,
-    'publish' | 'listMethods' | 'method' | 'create' | 'createFromText' | 'update' | 'remove' | 'list' | 'read' | 'handoff' | 'amend'> & {
+    'publish' | 'copyMethod' | 'renameMethod' | 'setDefaultMethod' | 'deleteMethod' | 'listMethods' | 'method' | 'create' | 'createFromText' | 'update' | 'remove' | 'list' | 'read' | 'handoff' | 'amend'> & {
       /** Host 持有 CHN 的文档回执后，提交正在采纳的运行。 */
       commitAdoption(edit: Edit, runId: RunId, receipt: DocumentReceipt): void
     } = {
     publish(scope, definition) {
       authorize(scope)
-      validateMethod(definition)
-      const { name, description, language, formatVersion, modules, stages, delivery } = definition
-      const json = JSON.stringify({ name, description, language, formatVersion, modules, stages, delivery })
-      const id = brandString<MethodId>(uuidv7())
       const snapshot = storage(() => database.transaction(db => {
-        db.writeSyncable('script_methods', {
-          id, scope_kind: scope.kind, scope_id: scope.id, name, definition_json: json, fingerprint: fingerprint(json),
-        })
-        return method(db, id, scope)
+        const first = !db.get(`${methodRows} WHERE scope_kind=? AND scope_id=? AND deleted_at IS NULL LIMIT 1`, [scope.kind, scope.id])
+        return insert(db, scope, definition, first)
       }))
-      notify({ scope, methodId: id })
+      notify({ scope, methodId: snapshot.id })
       return snapshot
+    },
+    copyMethod: (scope, id, name) => duplicate(scope, id, name, false),
+    renameMethod: (scope, id, name) => duplicate(scope, id, name, true),
+    deleteMethod(scope, id) {
+      storage(() => { database.transaction(db => {
+        method(db, id, scope)
+        db.writeSyncable('script_methods', { id, library_state: 'archived' })
+      }) })
+      notify({ scope, methodId: id })
+    },
+    setDefaultMethod(scope, id) {
+      authorize(scope)
+      const changed = storage(() => database.transaction(db => {
+        if (id !== null) method(db, id, scope)
+        const current = active(db, scope)
+        if (current?.id === id) return
+        if (current) db.writeSyncable('script_methods', { id: current.id, library_state: 'available' })
+        if (id !== null) db.writeSyncable('script_methods', { id, library_state: 'active' })
+        return id ?? current?.id
+      }))
+      if (changed) notify({ scope, methodId: changed })
     },
     listMethods(scope, page) {
       authorize(scope)
-      return storage(() => database.read(db => pageOf(db, methodRows, scope, page, methodSummary)))
+      return storage(() => database.read(db => {
+        const defaultMethod = active(db, scope)
+        return { ...pageOf(db, methodRows, scope, page, methodSummary), ...(defaultMethod && { defaultMethod }) }
+      }))
     },
     method: id => storage(() => database.read(db => method(db, id))),
     create(scope, input) {
       authorize(scope)
       const snapshot = storage(() => database.read(db => method(db, input.methodId, scope)))
       const description = validateCreation(scope, input, options.documents)
-      const id = storage(() => database.transaction(db => insert(db, scope, input, description)))
+      const id = storage(() => database.transaction(db => insertScript(db, scope, input, description)))
       notify({ scope, methodId: snapshot.id, scriptId: id, revision: 1 })
       return storage(() => database.read(db => script(db, id)).view())
     },
@@ -280,7 +326,7 @@ export function createPlaybookCatalogCore(
         }
         method(db, methodId, scope)
         const { version } = insertDocument(db, scope, { title, content, kind: 'text', author })
-        const id = insert(db, scope, { title, methodId, episodes, source: basis(version) }, excerpt(content), { id: requestId, hash })
+        const id = insertScript(db, scope, { title, methodId, episodes, source: basis(version) }, excerpt(content), { id: requestId, hash })
         return { id, version }
       }))
       if (result.version) {
@@ -376,7 +422,7 @@ export function createPlaybookCatalogCore(
 
 /** @param options - 每次调用时复核权限，提交后才通知监听器。 */
 export function createPlaybookCatalog(options: PlaybookCatalogOptions): Pick<Playbooks,
-  'publish' | 'listMethods' | 'method' | 'create' | 'createFromText' | 'update' | 'remove' | 'list' | 'read' | 'handoff' | 'amend'> & {
+  'publish' | 'copyMethod' | 'renameMethod' | 'setDefaultMethod' | 'deleteMethod' | 'listMethods' | 'method' | 'create' | 'createFromText' | 'update' | 'remove' | 'list' | 'read' | 'handoff' | 'amend'> & {
     /** Host 持有 CHN 的文档回执后，提交正在采纳的运行。 */
     commitAdoption(edit: Edit, runId: RunId, receipt: DocumentReceipt): void
   } {

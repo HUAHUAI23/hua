@@ -112,12 +112,3 @@ export function previewMethodImport(json: string): MethodDefinition {
     throw new PlaybookError('HUA_PLY_INVALID_METHOD', {}, { cause })
   }
 }
-
-/**
- * @param method - 已授权的方法或内置方法。
- * @returns 可直接重新导入的 JSON，保留旧版交付位置。
- */
-export function exportMethod(method: MethodDefinition): string {
-  const { name, description, language, formatVersion, stages, modules, delivery } = method
-  return JSON.stringify({ format: 'hua.script-playbook.v1', definition: { name, description, language, formatVersion, stages, modules, delivery } }, null, 2)
-}

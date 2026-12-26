@@ -9,7 +9,7 @@ import { defineHuaTool, huaToolText } from '@hua/agent-kit'
 import type {} from '@deepseek-ai/dsh-user-approval'
 import type {} from '@hua/connections'
 import type { DocumentScope } from '@hua/documents'
-import { PlaybookError, type MethodId, type PlaybookErrorCode, type RequestId, type ScriptChange, type RunId, type ScriptId } from '@hua/playbooks'
+import { exportMethod, previewMethodImport, PlaybookError, type MethodId, type PlaybookErrorCode, type RequestId, type ScriptChange, type RunId, type ScriptId } from '@hua/playbooks'
 import { checkKeys, create, definition, basis, document, episode, focus, integer, position, publish, text } from './input.ts'
 import { lookup, preview, read, receipt, running, scoped } from './read.ts'
 import { binding, withAccess, type PlaybookToolAccess } from './access.ts'
@@ -129,6 +129,35 @@ function register(ctx: Context): void {
 
   instant('playbook_publish', '发布新的不可变写作方法，返回方法 ID 和阶段摘要。步骤只能引用先前的输出。', 'draft', publish,
     (args, scope) => preview(ctx.playbooks.publish(scope, definition(args))))
+
+  const namedMethod = { methodId: text, name: text } as const
+  instant('playbook_copy', '复制方法并命名，返回新方法 ID。原方法和作品不变。', 'draft', namedMethod,
+    (args, scope) => preview(ctx.playbooks.copyMethod(scope, brandString<MethodId>(args.methodId), args.name)))
+  instant('playbook_rename_method', '重命名库中的方法，返回新方法 ID。已有作品继续沿用原方法。', 'draft', namedMethod,
+    (args, scope) => preview(ctx.playbooks.renameMethod(scope, brandString<MethodId>(args.methodId), args.name)))
+  instant('playbook_delete_method', '经确认从方法库删除指定方法，保留已有作品。', 'draft', { methodId: text },
+    (args, scope) => {
+      ctx.playbooks.deleteMethod(scope, brandString<MethodId>(args.methodId))
+      return { status: 'deleted', methodId: args.methodId }
+    }, () => '从方法库删除该方法？已有作品仍可继续写。')
+  instant('playbook_activate', '设为新建作品的默认方法。传 null 恢复内置方法。', 'draft',
+    { methodId: { oneOf: [{ type: 'string' }, { type: 'null' }], required: true } }, (args, scope) => {
+      ctx.playbooks.setDefaultMethod(scope, args.methodId === null ? null : brandString<MethodId>(args.methodId))
+      return { status: 'activated', methodId: args.methodId }
+    })
+  instant('playbook_import', '导入完整的 hua 或 mina v4 方法包 JSON。先预览名称、阶段与模块数，用户确认后新增。', 'draft',
+    { json: text }, (args, scope) => preview(ctx.playbooks.publish(scope, previewMethodImport(args.json))),
+    args => {
+      const method = previewMethodImport(args.json)
+      return `导入「${method.name}」？包含 ${method.stages.length} 个阶段、${method.modules?.length ?? 0} 个模块。不会覆盖已有方法。`
+    })
+  instant('playbook_export', '按用户要求导出写作方法 JSON，含完整指导。按 next.offset 续读并顺序拼接片段。', 'read',
+    { methodId: text, offset: { type: 'integer' } }, ({ methodId, offset = 0 }, scope) => {
+      const file = exportMethod(scoped(scope, ctx.playbooks.method(brandString<MethodId>(methodId))))
+      if (!Number.isSafeInteger(offset) || offset < 0 || offset >= file.length) throw new PlaybookError('HUA_PLY_INVALID_POSITION')
+      const end = offset + 4000
+      return { status: 'exported', methodId, json: file.slice(offset, end), ...(end < file.length && { next: { offset: end } }) }
+    })
 
   instant('playbook_create', '用已发布方法、当前原文版本及从 1 开始的连续集目录创建作品。', 'draft', create,
     (args, scope) => {

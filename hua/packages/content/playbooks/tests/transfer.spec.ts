@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
-import { exportMethod, previewMethodImport } from '../src/transfer.ts'
+import { exportMethod } from '../src/types.ts'
+import { previewMethodImport } from '../src/transfer.ts'
 
 const step = { no: 1, title: '正文', modules: ['guide'], checkpoint: 'required' }
 const stage = {

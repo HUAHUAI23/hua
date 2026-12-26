@@ -118,7 +118,12 @@
 | `playbooks.listMethods` | 已有工具 | `playbook_read` | 方法列表 |
 | `playbooks.method` | 已有工具 | `playbook_read` | 方法步骤 |
 | `playbooks.publish` | 已有工具 | `playbook_publish` | 发布不可变方法 |
-| `playbooks.create` | 已有工具 | `playbook_create` | 从已有文档的当前版本创建作品 |
+| `playbooks.copyMethod` | 已有工具 | `playbook_copy` | 复制方法 |
+| `playbooks.renameMethod` | 已有工具 | `playbook_rename_method` | 重命名方法 |
+| `playbooks.deleteMethod` | 已有工具 | `playbook_delete_method` | 删除方法，保留已建作品 |
+| `playbooks.setDefaultMethod` | 已有工具 | `playbook_activate` | 设置新作默认方法 |
+| `playbooks.previewMethodImport` | 已有工具 | `playbook_import` | 导入前校验文件并预览 |
+| `playbooks.create` | 已有工具 | `playbooks.create` | 已有工具 | `playbook_create` | 从已有文档的当前版本创建作品 |
 | `playbooks.createFromText` | 已有工具 | `playbook_create_from_text` | 在同一事务中保存原文与初版并创建作品，按作用域和请求 ID 去重 |
 | `playbooks.update` | 已有工具 | `playbook_rename`、`playbook_archive`、`playbook_unarchive`、`playbook_episode_add`、`playbook_episode_rename`、`playbook_episode_delete` | 校验作品修订后重命名、归档、取消归档、增集、修改集标题或确认删集 |
 | `playbooks.removeScript` | 已有工具 | `playbook_delete` | 经作者确认删除作品，保留文档与画布内容 |
@@ -238,6 +243,12 @@
 | `prompt_module_delete` | 提示词模块 | 是 | `prompt_module_delete` | 剩余模块键和包版本 |
 | `playbook_read` | 工作台 | 否 | `list_methods`、`read_method`、`list_works`、`read_work`、`list_checkpoints` | 方法目录、方法步骤、作品目录、作品状态、检查点历史 |
 | `playbook_publish` | 工作台 | 是 | `publish_method` | 方法 ID 和阶段摘要 |
+| `playbook_copy` | 工作台 | 是 | `playbook_copy` | 副本 ID |
+| `playbook_rename_method` | 工作台 | 是 | `playbook_rename_method` | 新方法 ID |
+| `playbook_delete_method` | 工作台 | 是 | `playbook_delete_method` | 确认移除的方法 |
+| `playbook_activate` | 工作台 | 是 | `playbook_activate` | 新作默认方法 |
+| `playbook_import` | 工作台 | 是 | `playbook_import` | 校验和确认后返回方法 ID |
+| `playbook_export` | 工作台 | 是 | `playbook_export` | 可移植 JSON 片段 |
 | `playbook_create` | 工作台 | 是 | `create_work` | 从已有文档创建的作品 ID、修订和位置 |
 | `playbook_create_from_text` | 工作台 | 是 | `create_work_from_text` | 新作品 ID、修订、位置及原文文档 ID 和版本 |
 | `playbook_rename` | 工作台 | 是 | `rename_work` | 作品 ID、新名称和新修订 |

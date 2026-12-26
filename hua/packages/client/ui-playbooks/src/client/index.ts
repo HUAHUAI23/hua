@@ -248,6 +248,11 @@ function registerPlaybooks(ctx: Context): void {
     readScript: (id, focus) => ctx.remote.playbooks.read(id, focus).then(unwrap),
     createScript: (scope, input) => ctx.remote.playbooks.create(scope, input).then(unwrap),
     listMethods: (scope, page) => ctx.remote.playbooks.listMethods(scope, page).then(unwrap),
+    copyMethod: (scope, id, name) => ctx.remote.playbooks.copyMethod(scope, id, name).then(unwrap),
+    renameMethod: (scope, id, name) => ctx.remote.playbooks.renameMethod(scope, id, name).then(unwrap),
+    deleteMethod: (scope, id) => ctx.remote.playbooks.deleteMethod(scope, id).then(unwrap),
+    setDefaultMethod: (scope, id) => ctx.remote.playbooks.setDefaultMethod(scope, id).then(unwrap),
+    previewMethodImport: (scope, json) => ctx.remote.playbooks.previewMethodImport(scope, json).then(unwrap),
     readMethod: (id) => ctx.remote.playbooks.method(id).then(unwrap),
     publishMethod: (scope, definition) => ctx.remote.playbooks.publish(scope, definition).then(unwrap),
     // Remote 按声明的参数个数校验调用，省略的可选参数也要占位。

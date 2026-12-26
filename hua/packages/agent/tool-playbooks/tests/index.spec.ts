@@ -49,19 +49,49 @@ it('拒绝伪造作用域、跨画布访问及步骤前向引用，底层错误�
   expect(await invoke('read', { view: 'script', id: scriptId })).toMatchObject({ isError: true })
 })
 
+it('方法包预览拒批不写库，激活和重命名沿用新标识，删除不影响旧作品', async () => {
+  const { ctx, invoke, create, service, scope } = await host()
+  const { methodId, scriptId } = await create()
+  const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('rejected')
+  const file = await invoke('export', { methodId })
+  const result: unknown = JSON.parse(file.content[0]?.type === 'text' ? file.content[0].text : '{}')
+  const json = result && typeof result === 'object' && 'json' in result ? result.json : undefined
+  expect(json).toContain('hua.script-playbook.v1')
+  expect(await invoke('import', { json })).toMatchObject({ isError: true })
+  expect(approval.mock.calls[0]?.[0].reason).toContain('逐集写作')
+  expect(service.listMethods(scope).items).toHaveLength(1)
+  approval.mockResolvedValue('allowed-once')
+  expect(await invoke('import', { json })).toMatchObject({ isError: false })
+  expect(await invoke('copy', { methodId, name: '副本' })).toMatchObject({ isError: false })
+  expect(await invoke('rename_method', { methodId, name: '海' })).toMatchObject({ isError: false })
+  const renamed = service.listMethods(scope).items.find(item => item.name === '海')
+  expect(renamed?.id).toBeTruthy()
+  expect(await invoke('activate', { methodId: null })).toMatchObject({ isError: false })
+  expect(service.listMethods(scope).defaultMethod).toBeUndefined()
+  expect(await invoke('activate', { methodId: renamed?.id })).toMatchObject({ isError: false })
+  expect(service.listMethods(scope).defaultMethod?.id).toBe(renamed?.id)
+  expect(await invoke('delete_method', { methodId: renamed?.id })).toMatchObject({ isError: false })
+  expect(service.listMethods(scope).items).toHaveLength(2)
+  expect(service.read(scriptId).method.id).toBe(methodId)
+})
+
 it('只对运行计费，拒批、超预算、调价和伪造许可均不派发', async () => {
   const { invoke, ctx, agent, create, price, execute, service } = await host()
   const { step } = await create()
   const request = { ...step, requestId: 'one' }
   expect(ctx.huaTools.list(agent).map(t => [t.name, t.hua.kind, t.hua.sideEffect]).sort()).toEqual([
-    ['cancel_task', 'instant', 'draft'], ['check_task', 'instant', 'read'], ['playbook_amend', 'instant', 'draft'],
-    ['playbook_archive', 'instant', 'draft'], ['playbook_create', 'instant', 'draft'],
-    ['playbook_create_from_text', 'instant', 'draft'], ['playbook_decide', 'instant', 'draft'],
-    ['playbook_delete', 'instant', 'draft'], ['playbook_episode_add', 'instant', 'draft'],
+    ['cancel_task', 'instant', 'draft'], ['check_task', 'instant', 'read'],
+    ['playbook_activate', 'instant', 'draft'], ['playbook_amend', 'instant', 'draft'],
+    ['playbook_archive', 'instant', 'draft'], ['playbook_copy', 'instant', 'draft'],
+    ['playbook_create', 'instant', 'draft'], ['playbook_create_from_text', 'instant', 'draft'],
+    ['playbook_decide', 'instant', 'draft'], ['playbook_delete', 'instant', 'draft'],
+    ['playbook_delete_method', 'instant', 'draft'], ['playbook_episode_add', 'instant', 'draft'],
     ['playbook_episode_delete', 'instant', 'draft'], ['playbook_episode_rename', 'instant', 'draft'],
-    ['playbook_handoff', 'instant', 'read'], ['playbook_publish', 'instant', 'draft'],
+    ['playbook_export', 'instant', 'read'], ['playbook_handoff', 'instant', 'read'],
+    ['playbook_import', 'instant', 'draft'], ['playbook_publish', 'instant', 'draft'],
     ['playbook_read', 'instant', 'read'], ['playbook_rename', 'instant', 'draft'],
-    ['playbook_run', 'job', 'spend'], ['playbook_unarchive', 'instant', 'draft'],
+    ['playbook_rename_method', 'instant', 'draft'], ['playbook_run', 'job', 'spend'],
+    ['playbook_unarchive', 'instant', 'draft'],
   ])
   const run = vi.spyOn(service, 'run')
   const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('rejected')

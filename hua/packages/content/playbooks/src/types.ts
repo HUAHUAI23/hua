@@ -119,6 +119,11 @@ export interface MethodSummary {
   readonly updatedAt: number
 }
 
+/** 默认方法独立于分页游标。未设置时使用内置方法。 */
+export interface MethodPage extends PageOf<MethodSummary> {
+  readonly defaultMethod?: MethodSummary
+}
+
 /** 已发布并可被作品永久引用的方法。 */
 export interface MethodSnapshot extends MethodDefinition, MethodSummary {}
 
@@ -360,3 +365,12 @@ export type PlaybookWatchFrame =
   | PlaybookChangedFrame
   | PlaybookRunFrame
   | PlaybookCheckpointFrame
+
+/**
+ * @param method - 已授权的方法或内置方法。
+ * @returns 可直接重新导入的 JSON，保留旧版交付位置。
+ */
+export function exportMethod(method: MethodDefinition): string {
+  const { name, description, language, formatVersion, stages, modules, delivery } = method
+  return JSON.stringify({ format: 'hua.script-playbook.v1', definition: { name, description, language, formatVersion, stages, modules, delivery } }, null, 2)
+}

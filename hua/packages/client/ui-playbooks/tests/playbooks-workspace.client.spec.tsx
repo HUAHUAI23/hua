@@ -14,7 +14,7 @@ import { chainDefinitions, ChainRegistry, createFakeChains, type ChainCompletion
 import { createFakeDocuments, type CreateDocumentInput, type DocumentId, type DocumentScope } from '@hua/documents'
 import { newCanvasId, newMediaObjectId, newNodeId, newProjectId, uuidv7, type CanvasId, type NodeId } from '@hua/ids'
 import {
-  createFakePlaybooks,
+  createFakePlaybooks, previewMethodImport,
   type CreateFromTextInput, type CreateScriptInput,
   type MethodDefinition,
   type MethodId,
@@ -144,6 +144,11 @@ function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) {
     listMethods: vi.fn(async (scope: DocumentScope, page?: Page) => playbooks.listMethods(scope, page)),
     readMethod: vi.fn(async (id: MethodId) => playbooks.method(id)),
     publishMethod,
+    copyMethod: async (scope, id, name) => playbooks.copyMethod(scope, id, name),
+    renameMethod: async (scope, id, name) => playbooks.renameMethod(scope, id, name),
+    deleteMethod: async (scope, id) => { playbooks.deleteMethod(scope, id) },
+    setDefaultMethod: async (scope, id) => { playbooks.setDefaultMethod(scope, id) },
+    previewMethodImport: async (_scope, json) => previewMethodImport(json),
     listSourceDocuments: vi.fn(async (scope: DocumentScope) => documents.list(scope)),
     createFromText: async (scope, input) => playbooks.createFromText(scope, input, 'person'),
     updateScript: async (edit, change) => playbooks.update(edit, change),

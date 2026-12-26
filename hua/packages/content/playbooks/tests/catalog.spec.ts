@@ -5,6 +5,7 @@ import { openTestDatabase } from '@hua/db'
 import { createDocumentsService, DOCUMENT_MIGRATIONS } from '@hua/documents'
 import { newCanvasId, uuidv7 } from '@hua/ids'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { fingerprint } from '../src/stored-method.ts'
 import * as playbooks from '@hua/playbooks'
 
 function setup(legacy = false) {
@@ -317,4 +318,28 @@ it('方法 2 保存阶段、模块与确认方式，拒绝缺失、重复和跨�
   ]) {
     expect(() => service.publish(scope, { ...updated, ...patch })).toThrow(expect.objectContaining({ code: 'HUA_PLY_INVALID_METHOD' }))
   }
+})
+
+it('从迁移 3 升级后沿用旧方法快照与作品位置，重复登记不改旧指纹', () => {
+  const { database, ctx, scope, service, definition, unregister } = setup(true)
+  const method = { id: brandString<playbooks.MethodId>(uuidv7()), ...definition }
+  const id = brandString<playbooks.ScriptId>(uuidv7())
+  const source = ctx.documents.create(scope, { kind: 'text', title: '原文', content: '星夜', author: 'person' })
+  const json = JSON.stringify(definition)
+  database.transaction(db => {
+    const owner = { scope_kind: scope.kind, scope_id: scope.id }
+    db.writeSyncable('script_methods', { ...owner, id: method.id, name: method.name, definition_json: json, fingerprint: fingerprint(json) })
+    db.writeSyncable('scripts', {
+      ...owner, id, method_id: method.id, title: '夜', source_document_id: source.id, source_version: 1,
+      episodes_json: JSON.stringify([{ episode: 1, title: '初遇' }]), revision: 1,
+    })
+  })
+  const stored = () => database.read(db => db.get('SELECT fingerprint, definition_json FROM script_methods WHERE id=?', [method.id]))
+  const before = stored()
+  unregister()
+  database.registerMigrations('playbooks', playbooks.PLAYBOOK_MIGRATIONS)()
+  database.registerMigrations('playbooks', playbooks.PLAYBOOK_MIGRATIONS)
+  expect(stored()).toEqual(before)
+  expect(service.listMethods(scope).defaultMethod?.id).toBe(method.id)
+  expect(service.read(id)).toMatchObject({ method, focus: { ...method.delivery, episode: null }, actions: ['estimate'] })
 })

@@ -181,6 +181,33 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     expect(service.method(alt.id)).toEqual(alt)
   })
 
+  it('跨页设置默认，换名与删除不改变已建作品，失败不移除原方法', () => {
+    const { service, method, work, input, start } = setup()
+    const copy = service.copyMethod(scope, method.id, '  副本 ')
+    expect(copy.name).toBe('副本')
+    expect(copy.id).not.toBe(method.id)
+    expect(service.listMethods(scope, { limit: 1 }).defaultMethod?.id).toBe(method.id)
+    for (const invalid of [
+      () => { service.deleteMethod(other, method.id) }, () => service.copyMethod(other, method.id, '副本'),
+      () => { service.setDefaultMethod(other, method.id) }, () => service.renameMethod(other, method.id, '跨域'),
+    ]) expect(invalid).toThrow(error('HUA_PLY_NOT_FOUND'))
+    expect(() => service.renameMethod(scope, method.id, ' ')).toThrow(error('HUA_PLY_INVALID_METHOD'))
+    expect(service.method(method.id)).toEqual(method)
+    const next = service.renameMethod(scope, method.id, '改名')
+    expect(service.listMethods(scope).defaultMethod?.id).toBe(next.id)
+    expect(() => service.create(scope, input)).toThrow(error('HUA_PLY_NOT_FOUND'))
+    service.setDefaultMethod(scope, copy.id)
+    expect(service.listMethods(scope).defaultMethod?.id).toBe(copy.id)
+    service.setDefaultMethod(scope, null)
+    expect(service.listMethods(scope).defaultMethod).toBeUndefined()
+    service.deleteMethod(scope, next.id)
+    expect(service.listMethods(scope).items.map(item => item.id)).toEqual([copy.id])
+    expect(() => service.method(next.id)).toThrow(error('HUA_PLY_NOT_FOUND'))
+    expect(service.read(work.id).method.name).toBe(method.name)
+    expect(service.list(scope).items[0]?.id).toBe(work.id)
+    expect(start().id).toBeTruthy()
+  })
+
   it('发布产生新快照，作品固定引用原方法，分页不丢失同一时间的记录', () => {
     const { service, input, method, work } = setup()
     const clock = vi.spyOn(Date, 'now').mockReturnValue(method.updatedAt)
