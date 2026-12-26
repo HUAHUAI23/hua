@@ -309,7 +309,10 @@ test('粘贴一段故事新建作品，完成首阶段各步骤并确认，进�
     await expect(failure).toHaveCount(0)
     await amend.click()
     await button(/^(Open draft|打开稿件)$/).click()
-    await expect(panel().getByText(/^(Adopted|已采用) v2$/)).toBeVisible()
+    const adoptedV2 = /^(Adopted|已采用) v2$/
+    await expect(panel().locator('header').getByText(adoptedV2)).toBeVisible()
+    const history = panel().getByRole('navigation', { name: /^(Revision history|修改记录)$/ })
+    await expect(history.getByRole('button', { name: /^v2 ·/ }).getByText(adoptedV2)).toBeVisible()
 
     // 进入下一阶段，重启后直接回到这里。
     await primary(/^(Next stage: |进入下一阶段：)/).click()
@@ -329,6 +332,76 @@ test('粘贴一段故事新建作品，完成首阶段各步骤并确认，进�
   }, {
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks =>
       blocks.some(block => block.type === 'text' && block.text?.includes(story)) ? synopsis : model.reply(blocks, options.defaultReply)),
+  })
+})
+
+test('从空白新建不分集的文案方法，写出初稿并改写定稿', async () => {
+  test.setTimeout(180_000)
+  const model = scriptedModel(() => ({ scriptId: '', revision: 0 }))
+  const drafts = ['一盏热茶，陪你看雨。', '听雨，慢饮一杯春茶。']
+  const requests: string[] = []
+  await withApp(async app => {
+    const { page } = app
+    const { open, primary, candidate } = workbench(app, model)
+    await app.resizeWindow(1440, 900)
+    await app.openCanvas()
+    await open()
+    await page.getByTestId('playbooks-tab-methods').click()
+    await page.getByRole('button', { name: /^(New method|新建方法)$/ }).click()
+    const editor = page.getByRole('dialog', { name: /^(Writing method|写作方法)$/ })
+    await editor.getByLabel(/^(Method name|方法名称)$/).fill('文案')
+    await editor.getByRole('button', { name: /^(Add stage|添加阶段)$/ }).click()
+    const stageGuide = page.getByRole('dialog', { name: /^(Choose a starting point|选择阶段起点)$/ })
+    await stageGuide.getByLabel(/^(Stage title|阶段标题)$/).fill('广告语')
+    await expect(stageGuide.getByRole('checkbox')).not.toBeChecked()
+    await stageGuide.getByRole('button', { name: /^(Choose the first step|选择第一步用途)$/ }).click()
+    const guide = page.getByRole('dialog', { name: /^(What should this step do\?|这一步要做什么？)$/ })
+    await guide.getByRole('button', { name: /^(Free writing|自由创作)$/ }).click()
+    await guide.getByLabel(/^(Step title|步骤标题)$/).fill('初稿')
+    await guide.getByRole('textbox', { name: /Writing instructions|写作指导/ }).fill('为春茶写一句广告语')
+    await guide.getByRole('button', { name: /^(Add stage|添加阶段)$/ }).click()
+    await editor.getByRole('button', { name: /^(Add step|添加步骤)$/ }).click()
+    await guide.getByRole('button', { name: /^(Rewrite|改写)$/ }).click()
+    const add = guide.getByRole('button', { name: /^(Add step|添加步骤)$/ })
+    await expect(add).toBeDisabled()
+    await guide.getByRole('button', { name: /^(Original draft|原稿)/ }).click()
+    await page.getByRole('menuitem', { name: /广告语 \/ 初稿/ }).click()
+    await guide.getByLabel(/^(Step title|步骤标题)$/).fill('定稿')
+    await guide.getByRole('textbox', { name: /Writing instructions|写作指导/ }).fill('改用动词开头')
+    await add.click()
+    await editor.getByRole('button', { name: /^(Save method|保存方法)$/ }).click()
+    await page.getByTestId('method-use-to-create').click()
+    const form = page.getByTestId('create-script-modal')
+    await expect(form.getByTestId('playbook-method-picker-trigger')).toContainText('文案')
+    await expect(form.getByTestId('create-script-episode-count')).toHaveCount(0)
+    await form.getByTestId('create-script-title').fill('雨天的春茶')
+    await form.getByTestId('create-script-story').fill('产品是新采的春茶，场景是雨天。')
+    await form.getByRole('button', { name: /^(Create work|新建作品)$/ }).click()
+    const detail = page.getByTestId('playbook-script-detail')
+    const stages = detail.getByRole('navigation', { name: /^(Stages|阶段)$/ })
+    const steps = detail.getByRole('navigation', { name: /^(Steps|步骤)$/ })
+    const first = steps.getByRole('button', { name: /初稿/ })
+    const final = steps.getByRole('button', { name: /定稿/ })
+    await expect(stages.getByRole('button', { name: '广告语' })).toHaveAttribute('aria-current', 'step')
+    await expect(first).toHaveAttribute('aria-current', 'step')
+    await primary(/^(Start writing: |开始写作：)初稿$/).click()
+    await expect(candidate()).toContainText(drafts[0])
+    await primary(/^(Confirm and write: |确认并继续：)定稿$/).click()
+    await expect(first).toHaveAttribute('data-status', 'done')
+    await expect(final).toHaveAttribute('aria-current', 'step')
+    await expect(candidate()).toContainText(drafts[1])
+    await primary(/^(Confirm and finish|确认，完成)/).click()
+    await expect(final).toHaveAttribute('data-status', 'done')
+    await expect(candidate().getByText(/^(Adopted|已采用) v1$/)).toBeVisible()
+    expect(requests).toHaveLength(2)
+    expect(requests[1]).toContain(drafts[0])
+  }, {
+    llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
+      const text = blocks.map(block => block.text ?? '').join('\n')
+      if (!text.includes('为春茶写一句广告语') && !text.includes('改用动词开头')) return options.defaultReply
+      requests.push(text)
+      return drafts[requests.length - 1] ?? options.defaultReply
+    }),
   })
 })
 

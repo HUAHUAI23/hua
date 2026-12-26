@@ -52,26 +52,21 @@ export function withSteps({ episodic, ...stage }: StageDefinition, steps: readon
  * @param method - Current draft.
  * @param stageIndex - Stage containing the input.
  * @param stepIndex - Consumer within the stage.
+ * @param episode - Whether the new or existing step runs per episode.
  * @returns Available materials in execution order, identified independently of titles.
  */
-export function inputOptions(method: MethodDefinition, stageIndex: number, stepIndex: number): ContextRef[] {
+export function inputOptions(method: Pick<MethodDefinition, 'stages'>, stageIndex: number, stepIndex: number, episode: boolean): ContextRef[] {
   const stage = method.stages[stageIndex]
-  if (!stage) return []
-  const current = stage.steps[stepIndex]
-  const episode = current?.scope === 'episode'
   const refs: ContextRef[] = [{ kind: 'source' }]
-  if (episode && stage.episodic) {
+  if (episode && stage?.episodic) {
     const { follows, continuity } = stage.episodic
     if (follows) refs.push({ kind: 'follows_delivery', stageId: follows })
     refs.push({ kind: 'continuity', count: continuity })
-    for (const ref of current.context) {
-      if (ref.kind === 'continuity' && ref.stageId !== undefined) {
-        const available = ref.stageId === stage.id
-          ? ref.count === continuity && continuity > 0
-          : method.stages.some(other => other.id === ref.stageId && other.episodic?.follows === stage.id)
-        if (available) refs.push(ref)
-      }
-      if (ref.kind === 'follows_delivery' && ref.stageId === follows && ref.after) refs.push(ref)
+    for (const ref of stage.steps[stepIndex]?.context ?? []) {
+      if (ref.kind === 'continuity' && ref.stageId === stage.id && ref.count === continuity && continuity > 0) refs.push(ref)
+    }
+    for (const other of method.stages) {
+      if (other.episodic?.follows === stage.id) refs.push({ kind: 'continuity', stageId: other.id, count: 1 })
     }
   }
   for (const [i, prior] of method.stages.entries()) {
@@ -86,13 +81,13 @@ export function inputOptions(method: MethodDefinition, stageIndex: number, stepI
 
 /**
  * @param ref - Selected material.
- * @returns Stable select value independent of object key order.
+ * @returns Identity of a source, independent of its episode window.
  */
 export function inputKey(ref: ContextRef): string {
   switch (ref.kind) {
     case 'source': return ref.kind
     case 'step': return JSON.stringify([ref.stageId, ref.stepId])
-    case 'continuity': return JSON.stringify([ref.kind, ref.stageId, ref.count])
-    case 'follows_delivery': return JSON.stringify([ref.kind, ref.stageId, ref.after ?? 0])
+    case 'continuity': return JSON.stringify([ref.kind, ref.stageId])
+    case 'follows_delivery': return JSON.stringify([ref.kind, ref.stageId])
   }
 }

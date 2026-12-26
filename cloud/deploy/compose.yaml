@@ -13,7 +13,7 @@ x-env: &env
   HUA_CLOUD_PAYMENT_KEYS: '{"active":"1","keys":{"1":"bG9jYWwtb25seS1wYXltZW50LWtleS0zMi1ieXRlcyE="}}'
   HUA_CLOUD_CHANNEL_KEYS: '{"active":"1","keys":{"1":"bG9jYWwtb25seS1jaGFubmVsLWtleS0zMi1ieXRlcyE="}}'
   HUA_CLOUD_GATEWAY_CONFIG: >-
-    {"llm":{"chat":{"provider":"local","context_tokens":32000,"overhead_tokens":100,"tiers":{"studio":0}}}}
+    {"delivery":{"concurrency":2,"max_bytes":134217728},"llm":{"chat":{"provider":"local","context_tokens":32000,"overhead_tokens":100,"tiers":{"studio":0}}}}
   LOCAL_SMS_SECRET: local-only-local-only-local-only-local
   LOCAL_FAKES_URL: http://fakes:4000
   LOCAL_API_URL: http://api:3100
@@ -108,7 +108,7 @@ services:
   gateway:
     <<: *service
     image: hua-cloud-gateway
-    tmpfs: ['/tmp:rw,noexec,nosuid,nodev,mode=1777']
+    tmpfs: ['/tmp:rw,noexec,nosuid,nodev,mode=1777,size=256m']
     build: { context: ../.., dockerfile: cloud/deploy/Dockerfile, target: gateway }
     command: [bun, --preload, /local/fetch.ts, cloud/gateway/src/index.js]
     volumes: *fake-providers

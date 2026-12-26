@@ -91,6 +91,7 @@ export async function host(projectId?: ProjectId, sessionBudget: 'unlimited' | {
     approved: quote => tools.getPlaybookToolAccess()?.approved(quote) === true,
     origin: () => tools.getPlaybookToolAccess()?.author ?? unused(),
   })
+  ctx.provide('documents', documents)
   ctx.provide('playbooks', service)
   const doc = documents.create(scope, { kind: 'text', title: '原文', content: 'PRIVATE-SOURCE', author: 'person' })
   let seq = 0
