@@ -60,20 +60,28 @@ function render(_: object, report: TaskReport) {
  * @returns 仅在有任务模块时提供的两个入口。
  */
 export function taskTools(handlers: (exec: ToolExecution) => Iterable<TaskHandler>) {
-  return [false, true].map(cancel => defineHuaTool({
-    name: cancel ? 'cancel_task' : 'check_task',
-    description: cancel
-      ? '用户要求停止后台任务时请求取消，返回最新状态、进度、已发生费用、结果 ID 和失败原因。未知状态勿重新提交。'
-      : '查看后台任务的状态、进度、已发生费用、结果 ID 和失败原因。只读免费，未知状态勿重新提交。',
+  const tools = [
+    {
+      name: 'check_task',
+      description: '查看后台任务的状态、进度、已发生费用、结果 ID 和失败原因。只读免费，未知状态勿重新提交。',
+      hua: { sideEffect: 'read', kind: 'instant' },
+    },
+    {
+      name: 'cancel_task',
+      description: '用户要求停止后台任务时请求取消，返回最新状态、进度、已发生费用、结果 ID 和失败原因。未知状态勿重新提交。',
+      hua: { sideEffect: 'draft', kind: 'instant' },
+    },
+  ] as const
+  return tools.map(tool => defineHuaTool({
+    ...tool,
     parameters: { taskId: { ...text, description: '后台任务返回的 taskId、runId 或本会话的 jobId。' } },
-    hua: { sideEffect: cancel ? 'draft' : 'read', kind: 'instant' },
     output: { schema, render, presentationMeta: (_, value) => ({ schema: 'hua.task.v1', ...value }) },
     async execute(args, exec) {
       if (!exec.agent || !args.taskId.trim() || Object.keys(args).length !== 1) throw new TaskLookupError()
       async function dispatch(id: string) {
         for (const handle of handlers(exec)) {
           exec.signal.throwIfAborted()
-          const report = await handle(id, exec, cancel)
+          const report = await handle(id, exec, tool.name === 'cancel_task')
           if (report) return report
         }
       }
