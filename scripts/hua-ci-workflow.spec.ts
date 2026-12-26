@@ -139,6 +139,9 @@ describe('Hua CI workflows', () => {
       'scripts/gen-tsconfig-paths.spec.ts',
       // --changed does not select this spec for a workflow-only change.
       'scripts/hua-ci-workflow.spec.ts',
+      // Event declarations are discovered at runtime, outside the --changed import graph.
+      'scripts/persistence-schema.spec.ts',
+      'scripts/persistence-epoch-header.spec.ts',
       // These two read the files they check, so --changed misses dependency and acceptance-helper changes.
       'scripts/gen-third-party-notices.spec.ts',
       'scripts/desktop-smoke-page-functions.spec.ts',
