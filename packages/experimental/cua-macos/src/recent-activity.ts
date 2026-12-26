@@ -5,13 +5,6 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { CuaBackend, CuaWindowRead } from '@deepseek-ai/dsh-cua'
 import { NativeError } from '@deepseek-ai/dsh-cua/native-client'
 
-declare module '@deepseek-ai/dsh-llm' {
-  interface MessageSourceMap {
-    /** Activity detected since the Agent last observed a window. */
-    'cua-activity': { kind: 'cua-activity'; form: 'notice'; summary: string }
-  }
-}
-
 interface Watches {
   client: CuaWindowRead['client']
   access: CuaWindowRead['access']

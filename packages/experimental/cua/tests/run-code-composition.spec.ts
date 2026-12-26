@@ -31,6 +31,7 @@ import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { z } from 'zod'
 import { createNativeFixture, png } from '../../../../snapshots/session/cua-run-code/native-channel.mjs'
+import * as desktop from '../src/desktop-activity.ts'
 import { CuaConfig, installCua } from '../src/index.ts'
 import { COMMON_GUIDANCE, PLATFORM_INPUT_NOTES } from '../src/guidance.ts'
 import { Request } from '../src/protocol.ts'
@@ -708,6 +709,96 @@ it.each([
     expect(f.agent.session.snapshotEvents().some(event => event.type === 'agent/inbox/spliced'
       && event.data.inserted.some(message => message.source.kind === 'cua-inputs-released'))).toBe(false)
   }
+})
+
+function desktopFixture() {
+  const messages: { id: string; name: string | null }[] = []
+  let receive: ((message: unknown) => void) | undefined
+  const parent = vi.spyOn(desktop, 'desktopParent').mockReturnValue({
+    listen(listener) {
+      receive = listener
+      return () => { receive = undefined }
+    },
+    send(id, name) { messages.push({ id, name }) },
+  })
+  onTestFinished(() => { parent.mockRestore() })
+  return { messages, send: (message: unknown) => receive?.(message) }
+}
+
+async function nextActivityNotices(f: Awaited<ReturnType<typeof setup>>) {
+  f.model.restart([])
+  await f.run()
+  return f.model.requests[0]!.messages.flatMap(message =>
+    message.role === 'user' && message.source?.kind === 'cua-activity' ? message.content : [])
+}
+
+const userStopNotice = {
+  type: 'text',
+  text: '<system-reminder>\nThe user stopped computer use. Do not retry the interrupted actions unless the user asks you to resume.\n</system-reminder>',
+}
+
+it.each(['cua-stop', 'shutdown'])('stops the CUA program and releases both inputs on Desktop %s', async (type) => {
+  const main = desktopFixture()
+  const f = await setup([holdProgram + '; var win = await app.getWindow("7"); await win.toggleMouse("left", "down"); await app.sendKeyEvent("d", "down")'],
+    'macos', undefined, true, true)
+  const mouse = f.native.controlNext('toggleMouse', { afterDispatch: true, waitForCancellation: true })
+  const running = f.run()
+  await mouse.entered
+  const id = main.messages[0]?.id
+  expect(main.messages).toEqual([{ id, name: 'Fixture' }])
+  main.send({ type: 'cua-stop', id: 'stale' })
+  expect(f.native.events).toEqual(['w:down', 'left:down'])
+  main.send(type === 'shutdown' ? { type } : { type, id })
+  await mouse.cancelled
+  mouse.reply({ code: 'NATIVE_CANCELLED', message: 'Stopped after dispatch' })
+  await running
+  expect(f.native.held).toEqual([])
+  expect(f.native.events).not.toContain('d:down')
+  expect(f.agent.session.snapshotEvents().findLast(event => event.type === 'turn/end')?.data.reason)
+    .toEqual({ kind: 'aborted', reason: { kind: type === 'shutdown' ? 'disposed' : 'user' } })
+  expect(main.messages.at(-1)).toEqual({ id, name: null })
+  expect(await nextActivityNotices(f)).toEqual(type === 'shutdown' ? [] : [userStopNotice])
+})
+
+it('keeps the Desktop stop control while an input remains held after the turn', async () => {
+  const main = desktopFixture()
+  const f = await setup([holdProgram], 'macos', undefined, true, true)
+  await f.run()
+  expect(main.messages.map(message => message.name)).toEqual(['Fixture'])
+  const notice = nextReleaseNotice(f)
+  main.send({ type: 'cua-stop', id: main.messages[0]?.id })
+  await notice
+  expect(f.native.held).toEqual([])
+  expect(main.messages.at(-1)?.name).toBeNull()
+  expect(f.agent.status).toBe('idle')
+  expect(await nextActivityNotices(f)).toEqual([userStopNotice])
+})
+
+it('releases retained input and reports a failed Desktop stop notice', async () => {
+  const main = desktopFixture()
+  const f = await setup([holdProgram], 'macos', undefined, true, true)
+  await f.run()
+  const errors: unknown[] = []
+  f.ctx.on('agent/error', ({ error }) => { errors.push(error) })
+  const inject = vi.spyOn(f.agent, 'inject').mockImplementationOnce(() => { throw new Error('Notice write failed') })
+  onTestFinished(() => { inject.mockRestore() })
+  const released = nextReleaseNotice(f)
+  main.send({ type: 'cua-stop', id: main.messages[0]?.id })
+  await released
+  expect(errors).toEqual([expect.objectContaining({ code: 'STOP_NOTICE_FAILED' })])
+  expect(f.native.held).toEqual([])
+})
+
+it('withdraws Desktop status after the helper crashes during input', async () => {
+  const main = desktopFixture()
+  const f = await setup([holdProgram], 'macos', undefined, true, true)
+  const down = f.native.controlNext('sendKeyEvent')
+  const running = f.run()
+  await down.entered
+  down.disconnect()
+  await running
+  expect(main.messages.map(message => message.name)).toEqual(['Fixture', null])
+  expect(await nextActivityNotices(f)).toEqual([])
 })
 
 it('cancels an in-flight down before releasing input and allows later programs after confirmed cleanup', async () => {
