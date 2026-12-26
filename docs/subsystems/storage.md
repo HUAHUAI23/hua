@@ -649,6 +649,23 @@ An asset write committed.
 
 Source: [`hua/packages/content/story-assets/src/contract.ts`](../../hua/packages/content/story-assets/src/contract.ts)
 
+<a id="huataskdescribe-result--bail"></a>
+
+#### `hua/task/describe-result` — bail
+
+发起工具为本会话的终态通知补充关联结果。未认领的任务沿用通用通知。
+
+```ts cordis-catalog
+/**
+ * 发起工具为本会话的终态通知补充关联结果。未认领的任务沿用通用通知。
+ * @mode bail
+ * @param task 已核对会话和状态版本的生成任务。
+ */
+'hua/task/describe-result'(task: GenTask): { readonly summary: string readonly result: Readonly<Record<string, string>> } | undefined
+```
+
+Source: [`hua/packages/generation/gen-tasks/src/index.ts`](../../hua/packages/generation/gen-tasks/src/index.ts)
+
 <a id="huatasklocal-recovered--emit"></a>
 
 #### `hua/task/local-recovered` — emit
