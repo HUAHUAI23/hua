@@ -44,7 +44,7 @@ it('routes nine tools to versioned instructions and stops at the requested deliv
     ['director-brief', 3, '剧本', ['write_script', 'revise_script'], '剧本版本'],
     ['director-look', 4, '风格', ['set_style', 'extract_assets'], '@ref'],
     ['director-board', 4, '分镜', ['write_storyboard', 'revise_storyboard', 'compile_shots'], 'PlanGraph'],
-    ['director-finish', 3, '看片', ['watch_video', 'review_shots'], '成片媒体引用'],
+    ['director-finish', 4, '看片', ['watch_video', 'review_shots'], '成片媒体引用'],
   ] as const) {
     const guide = await get(name)
     expect(guide?.description).toContain(trigger)
@@ -202,4 +202,18 @@ it('withholds delivery until the same composition succeeds with an output media 
   expect(pending).toContain('任务 C7 已受理，尚无成片媒体回执，暂不能交付')
   expect(pending).not.toContain('M7')
   expect(delivered).toContain('状态为 succeeded，成片媒体 ID 为 M7')
+})
+
+it('distinguishes local composition from an explicit editor handoff', async () => {
+  const get = await directorGuides()
+  const guide = await get('director-finish')
+  expect(guide?.description).toContain('剪映')
+  const handoff = guide?.content.split('## 交给剪映继续编辑')[1]?.split('## 交接示例')[0]
+  expect(handoff).toContain('默认用 hua 的 `compose_final_cut`，不打开剪映')
+  expect(handoff).toContain('canvas_export_media')
+  expect(handoff).toContain('subtitles.srt')
+  expect(handoff).toContain('cua.getApp')
+  expect(handoff).toContain('直接把文件夹拖入剪映')
+  expect(handoff).toContain('会员素材的使用、开通会员和发布由用户完成')
+  expect(handoff).toContain('不读取或修改已有草稿')
 })
