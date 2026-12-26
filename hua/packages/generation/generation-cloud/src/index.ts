@@ -27,6 +27,7 @@ import { createFakeCloudGenerationRouteResolver } from '@hua/generation-route'
 import { isUuidV7, UUID_V7_PATTERN, uuidv7 } from '@hua/ids'
 import {
   assertNotCancelled,
+  parseRetryAfterMs,
   ProviderCallerError,
   type HttpTransport,
   type ProviderCallContext,
@@ -147,8 +148,10 @@ async function uploadInput(
   }
 }
 
-function checkSnapshot(snapshot: WireMediaTask, task: ProviderTask, token: string): void {
-  if (snapshot.client_task_id !== token || snapshot.kind !== inferMediaTaskKind(task) || snapshot.model !== task.model) {
+function checkSnapshot(snapshot: WireMediaTask, task: ProviderTask, context: ProviderCallContext): void {
+  if (snapshot.client_task_id !== context.submissionToken
+    || (context.providerTaskId !== undefined && snapshot.id !== context.providerTaskId)
+    || snapshot.kind !== inferMediaTaskKind(task) || snapshot.model !== task.model) {
     throw new ProviderCallerError('Unmatched cloud media receipt', 'HUA_GEN_PROVIDER_RETRYABLE', {
       providerCode: 'HUA_GW_OUTCOME_UNKNOWN',
     })
@@ -223,7 +226,7 @@ function mapUsage(billing: WireMediaTask['billing']): Readonly<Record<string, nu
   return { durationSeconds: Number(billing.usage.milliseconds) / 1000, actualAmount: charged }
 }
 
-function mapSnapshotToStart(snapshot: WireMediaTask): ProviderStart {
+function mapSnapshot(snapshot: WireMediaTask, retryAfterMs: number | undefined): ProviderStart & ProviderPoll {
   const usage = mapUsage(snapshot.billing)
   if (snapshot.status === 'succeeded') {
     return {
@@ -249,36 +252,7 @@ function mapSnapshotToStart(snapshot: WireMediaTask): ProviderStart {
   return {
     status: 'running',
     providerTaskId: snapshot.id,
-    reconciling: snapshot.status === 'reconciling',
-  }
-}
-
-function mapSnapshotToPoll(snapshot: WireMediaTask): ProviderPoll {
-  const usage = mapUsage(snapshot.billing)
-  if (snapshot.status === 'succeeded') {
-    return {
-      status: 'succeeded',
-      providerTaskId: snapshot.id,
-      outputs: mapOutputs(snapshot.outputs),
-      ...(usage === undefined ? {} : { usage }),
-    }
-  }
-  if (snapshot.status === 'cancelled') {
-    return {
-      status: 'cancelled',
-      providerTaskId: snapshot.id,
-    }
-  }
-  if (snapshot.status === 'failed') {
-    return {
-      status: 'failed',
-      providerTaskId: snapshot.id,
-      ...(snapshot.error_code === undefined ? {} : { errorCode: snapshot.error_code }),
-    }
-  }
-  return {
-    status: 'running',
-    providerTaskId: snapshot.id,
+    ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
     reconciling: snapshot.status === 'reconciling',
   }
 }
@@ -363,11 +337,16 @@ export class CloudGatewayMediaCaller implements TaskCaller {
       }),
       ...(context.signal === undefined ? {} : { signal: context.signal }),
     })
-    if (!submitRes.ok) await throwGatewayCallerError(submitRes)
-    const snapshot = wireMediaTaskSchema.parse(await submitRes.json())
-    checkSnapshot(snapshot, task, submissionToken)
+    return this.readReceipt(submitRes, task, context)
+  }
+
+  private async readReceipt(response: Response, task: ProviderTask, context: ProviderCallContext): Promise<ProviderStart & ProviderPoll> {
+    if (!response.ok) await throwGatewayCallerError(response)
+    const snapshot = wireMediaTaskSchema.parse(await response.json())
+    assertNotCancelled(context.signal)
+    checkSnapshot(snapshot, task, context)
     this.notifyBilling(snapshot)
-    return mapSnapshotToStart(snapshot)
+    return mapSnapshot(snapshot, parseRetryAfterMs(response.headers, this.now()))
   }
 
   async queryByToken(task: ProviderTask, context: ProviderCallContext & { readonly submissionToken: string }): Promise<ProviderStart | undefined> {
@@ -384,25 +363,26 @@ export class CloudGatewayMediaCaller implements TaskCaller {
       },
     )
     if (response.status === 404) return undefined
-    if (!response.ok) await throwGatewayCallerError(response)
-    const snapshot = wireMediaTaskSchema.parse(await response.json())
-    checkSnapshot(snapshot, task, context.submissionToken)
-    this.notifyBilling(snapshot)
-    return mapSnapshotToStart(snapshot)
+    return this.readReceipt(response, task, context)
   }
 
-  async poll(_task: ProviderTask, context: ProviderCallContext): Promise<ProviderPoll> {
+  async poll(task: ProviderTask, context: ProviderCallContext): Promise<ProviderPoll> {
     assertNotCancelled(context.signal)
     const origin = resolveGatewayBaseUrl(context)
     if (!context.providerTaskId || !isUuidV7(context.providerTaskId)) {
       throw new ProviderCallerError('Cloud media poll requires a UUIDv7 providerTaskId', 'HUA_GEN_INVALID_CONFIG')
     }
-    const snapshot = await this.fetchSnapshot(origin, context.providerTaskId, context)
-    this.notifyBilling(snapshot)
-    return mapSnapshotToPoll(snapshot)
+    const response = await context.transport.request(
+      `${origin}/v1/media/tasks/${encodeURIComponent(context.providerTaskId)}`,
+      {
+        method: 'GET',
+        ...(context.signal === undefined ? {} : { signal: context.signal }),
+      },
+    )
+    return this.readReceipt(response, task, context)
   }
 
-  async cancel(_task: ProviderTask, context: ProviderCallContext): Promise<void> {
+  async cancel(task: ProviderTask, context: ProviderCallContext): Promise<void> {
     assertNotCancelled(context.signal)
     const origin = resolveGatewayBaseUrl(context)
     const providerTaskId = context.providerTaskId
@@ -416,37 +396,20 @@ export class CloudGatewayMediaCaller implements TaskCaller {
         ...(context.signal === undefined ? {} : { signal: context.signal }),
       },
     )
-    if (!response.ok) await throwGatewayCallerError(response)
-    let snapshot = wireMediaTaskSchema.parse(await response.json())
-    this.notifyBilling(snapshot)
-
-    // 202 indicates cancellation is pending gateway confirmation; keep querying until terminal.
-    while (snapshot.status !== 'cancelled') {
-      if (snapshot.status === 'succeeded') {
+    let receipt: ProviderPoll = await this.readReceipt(response, task, context)
+    while (receipt.status !== 'cancelled') {
+      if (receipt.status === 'succeeded') {
         throw new ProviderCallerError('Media delivery completed before cancellation settled', 'HUA_GEN_PROVIDER_FAILED', {
           statusCode: 409,
           providerCode: 'HUA_GW_KEY_CONFLICT',
         })
       }
-      if (snapshot.status === 'failed') {
-        throw new ProviderCallerError(snapshot.error_code ?? 'HUA_GW_OUTCOME_UNKNOWN', 'HUA_GEN_PROVIDER_FAILED')
+      if (receipt.status === 'failed') {
+        throw new ProviderCallerError(receipt.errorCode ?? 'HUA_GW_OUTCOME_UNKNOWN', 'HUA_GEN_PROVIDER_FAILED')
       }
-      await waitAbortable(this.cancelPollIntervalMs, context.signal)
-      snapshot = await this.fetchSnapshot(origin, providerTaskId, context)
-      this.notifyBilling(snapshot)
+      await waitAbortable(Math.max(this.cancelPollIntervalMs, receipt.retryAfterMs ?? 0), context.signal)
+      receipt = await this.poll(task, context)
     }
-  }
-
-  private async fetchSnapshot(origin: string, providerTaskId: string, context: ProviderCallContext): Promise<WireMediaTask> {
-    const response = await context.transport.request(
-      `${origin}/v1/media/tasks/${encodeURIComponent(providerTaskId)}`,
-      {
-        method: 'GET',
-        ...(context.signal === undefined ? {} : { signal: context.signal }),
-      },
-    )
-    if (!response.ok) await throwGatewayCallerError(response)
-    return wireMediaTaskSchema.parse(await response.json())
   }
 
   private notifyBilling(snapshot: WireMediaTask): void {
@@ -500,6 +463,8 @@ export class FakeCloudMediaGateway {
   readonly uploadOrigin = 'https://upload.hua.example.test'
   readonly downloadOrigin = 'https://download.hua.example.test'
   readonly freezes: { readonly accountId: string; readonly taskId: string; readonly clientTaskId: string }[] = []
+  /** 每次模拟向厂商派发生成请求时记录原网关任务 ID。 */
+  readonly providerSubmissions: string[] = []
   /** 若为 `true`，收到 `POST /media/tasks/:id/cancel` 时自动在下一轮查询前完成取消；设为 `false` 可手动测试 202 竞争。 */
   autoConfirmCancel = false
   nextSubmitError: { readonly code: GatewayErrorCode; readonly status: number } | null = null
@@ -741,6 +706,7 @@ export class FakeCloudMediaGateway {
     }
     this.tasks.set(taskId, record)
     this.freezes.push({ accountId, taskId, clientTaskId: idempotencyKey })
+    this.providerSubmissions.push(taskId)
     return this.serializeSnapshot(record, 202)
   }
 }

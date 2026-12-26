@@ -94,6 +94,8 @@ describe('@hua/generation-cloud caller, FakeCloudMediaGateway and crash recovery
     expect(replayed.providerTaskId).toBe(started.providerTaskId)
     expect(setup.gateway.freezes).toHaveLength(1)
 
+    expect(setup.gateway.providerSubmissions).toEqual([started.providerTaskId])
+
     // Same key + different parameters rejects with 409 HUA_GW_KEY_CONFLICT.
     await expect(setup.caller.start({
       ...videoTaskWithInput,
@@ -106,17 +108,25 @@ describe('@hua/generation-cloud caller, FakeCloudMediaGateway and crash recovery
       ...route1, submissionToken: wrongKey, transport: { request: async () => unrelated },
     })).rejects.toMatchObject({ providerCode: 'HUA_GW_OUTCOME_UNKNOWN' })
 
-    // Reconciling status stays in-flight on poll, marked reconciling: true.
-    setup.gateway.setInFlightStatus(started.providerTaskId!, 'reconciling')
-    const reconcilingPoll = await setup.caller.poll(videoTaskWithInput, {
-      ...route1,
-      providerTaskId: started.providerTaskId!,
-    })
-    expect(reconcilingPoll).toEqual({
-      status: 'running',
-      providerTaskId: started.providerTaskId,
-      reconciling: true,
-    })
+    const beforeMismatch = billingEvents.length
+    for (const method of ['poll', 'cancel'] as const) {
+      const other = await route1.transport.request(`${setup.gatewayBaseUrl}/v1/media/tasks/by-key/${token1}`)
+      await expect(setup.caller[method](videoTaskWithInput, {
+        ...route1, providerTaskId: uuidv7(), transport: { request: async () => other },
+      })).rejects.toMatchObject({ providerCode: 'HUA_GW_OUTCOME_UNKNOWN' })
+    }
+    expect(billingEvents).toHaveLength(beforeMismatch)
+
+    for (const phase of ['held', 'submitting', 'running', 'transferring', 'reconciling'] as const) {
+      setup.gateway.setInFlightStatus(started.providerTaskId!, phase)
+      const response = await route1.transport.request(`${setup.gatewayBaseUrl}/v1/media/tasks/${started.providerTaskId}`)
+      response.headers.set('Retry-After', '7')
+      expect(await setup.caller.poll(videoTaskWithInput, {
+        ...route1, providerTaskId: started.providerTaskId!, transport: { request: async () => response },
+      })).toEqual({
+        status: 'running', providerTaskId: started.providerTaskId, reconciling: phase === 'reconciling', retryAfterMs: 7000,
+      })
+    }
 
     // 202 pending cancellation resolves only after gateway confirms cancelled.
     const cancelPromise = setup.caller.cancel(videoTaskWithInput, {
