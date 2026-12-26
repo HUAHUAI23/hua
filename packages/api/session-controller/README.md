@@ -29,7 +29,7 @@ Desktop analytics follows the [product collection policy](../../client/product-a
 
 Fork keeps the inclusive `atSeq` request field and the default completed-turn cut. The command forks the observation's Session data at the cut with `data.fork()` and hands the child data to `ctx.agents.createFromData()` in `create` mode. The child log holds the parent events through the cut, then the child's marker and repair events. Storage shares the parent prefix through the cut, or through a cold observation's `persistedEventCount` when that is smaller, so cold-read repairs stay in the child's suffix. A sharing backend drains the parent writer before referencing it; a parent whose stored history is shorter than the cut creates no child. See the [fork upgrade guide](../../../docs/upgrade-guide/v0.2.2-rc.3/session-fork-source/guide.md) for the creation parameters.
 
-Prompt media receipts expand in place using the selected model’s image capability. All derived images count toward message limits. Conversion failures leave the receipts available for retry, before any inbox insertion.
+Prompt media receipts expand in place with the owning Session ID and the selected model’s image capability. All derived images count toward message limits. Conversion failures leave the receipts available for retry, before any inbox insertion.
 
 Prompt retries use the request identity in the first committed inbox insertion, including after the message is claimed or removed. Admission checks again after asynchronous attachment preparation, so concurrent retries accept one input. Acceptance acknowledges insertion, not execution or completion.
 

@@ -207,7 +207,7 @@ describe('Session file uploads', () => {
     expect(followup).not.toHaveBeenCalled()
     expect(uploads.resolve(agent, receiptId)?.type).toBe('media')
     await controller.prompt(request, USER_SOURCE)
-    expect(project.mock.calls).toEqual([[true], [false]])
+    expect(project.mock.calls).toEqual([[true, SESSION], [false, SESSION]])
     expect(stage).toHaveBeenCalledOnce()
     expect(followup).toHaveBeenCalledWith(expect.objectContaining({
       content: [{ type: 'text', text: 'metadata' }, { type: 'text', text: 'question' }],

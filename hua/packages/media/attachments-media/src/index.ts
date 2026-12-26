@@ -11,6 +11,7 @@ import {
   type RequestImageAttachment,
   type SaveImageAttachment,
   type StoredImageAttachment,
+  type StagedPromptMedia,
 } from '@deepseek-ai/dsh-attachment'
 import { readRequestImageFile } from '@deepseek-ai/dsh-attachment-local'
 import { dshCachePath, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
@@ -25,7 +26,7 @@ export type { MediaAttachmentRef, SaveMediaAttachment }
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
-    mediaAttachments: Pick<MediaAttachmentStore, 'saveMedia' | 'toModelInput'>
+    mediaAttachments: Pick<MediaAttachmentStore, 'saveMedia' | 'toModelInput' | 'hasVideo'>
   }
 }
 
@@ -63,10 +64,26 @@ export class MediaAttachmentStore extends AttachmentStore {
         return {
           type: 'media',
           file: { attachmentId: AttachmentId(`sha256:${object.sha256}`), name: ref.name, bytes: ref.bytes },
-          project: images => ctx.mediaAttachments.toModelInput(ref, images ? ['text', 'image'] : ['text']),
+          project: async (images, sessionId) => {
+            const parts = await ctx.mediaAttachments.toModelInput(ref, images ? ['text', 'image'] : ['text'])
+            if (ref.mediaType.startsWith('video/')) {
+              ctx.mediaStore.ref(ref.mediaId, { kind: 'chat_attachment', id: sessionId, role: 'video' })
+            }
+            return parts
+          },
         }
       },
     }
+  }
+
+  /**
+   * @param sessionId - 对话接收上传回执时的会话。
+   * @param mediaId - 已存储的视频。
+   * @returns 是否存在该会话成功转换的视频引用。
+   */
+  hasVideo(sessionId: Parameters<StagedPromptMedia['project']>[1], mediaId: MediaAttachmentRef['mediaId']): boolean {
+    return !!this.ctx.huaDb.read(db => db.get(`SELECT 1 FROM media_refs
+      WHERE media_id=? AND owner_kind='chat_attachment' AND owner_id=? AND role='video' AND deleted_at IS NULL`, [mediaId, sessionId]))
   }
 
   async validateImage(input: SaveImageAttachment): Promise<void> {

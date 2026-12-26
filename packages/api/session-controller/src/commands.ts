@@ -391,7 +391,7 @@ export class SessionCommandController {
             continue
           }
           try {
-            for (const block of await part.project(supportsImages)) {
+            for (const block of await part.project(supportsImages, agent.session.id)) {
               parts.push(block.type === 'text' ? block : { ...block, encodedBytes: block.attachment.bytes })
             }
           } catch (cause) {

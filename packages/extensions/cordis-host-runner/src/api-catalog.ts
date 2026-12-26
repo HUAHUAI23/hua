@@ -12369,7 +12369,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'StagedPromptMedia',
-    declaration: 'export interface StagedPromptMedia {\n    readonly type: \'media\';\n    readonly file: FileAttachmentRef;\n    project(images: boolean): Promise<readonly Exclude<AdmittedPromptContentPart, {\n        type: \'file\';\n    }>[]>;\n}',
+    declaration: 'export interface StagedPromptMedia {\n    readonly type: \'media\';\n    readonly file: FileAttachmentRef;\n    project(images: boolean, sessionId: Branded<\'SessionId\'>): Promise<readonly Exclude<AdmittedPromptContentPart, {\n        type: \'file\';\n    }>[]>;\n}',
   },
   {
     name: 'StopShareRequest',
