@@ -168,3 +168,20 @@ it('运行估价缺价时穿透审批门控，指明模型且不申请审批', a
   expect(JSON.stringify(result.content)).toContain('（模型：local/unpriced）')
   expect(approval).not.toHaveBeenCalled()
 })
+
+it('发布带模块的写作方法，摘要仅展示使用方式和末步成果', async () => {
+  const { invoke } = await host()
+  const stage = method.stages[0]!
+  const result = await invoke('publish', {
+    ...method, formatVersion: 2,
+    modules: [{ key: 'M1', name: '结构', body: 'PRIVATE-BODY', activateWhen: ['转折'], version: 1, isEnabled: true }],
+    stages: [{
+      ...stage, instruction: 'PRIVATE-GUIDE', openingMessage: '开场', deliverable: '本集正文',
+      steps: [{ ...stage.steps[0], modules: [], mayActivate: ['M1'], checkpoint: 'auto_if_ready' }],
+    }],
+  })
+  expect(result).toMatchObject({ value: {
+    formatVersion: 2, items: [{ modules: [], mayActivate: ['M1'], checkpoint: 'auto_if_ready', deliverable: '本集正文' }],
+  } })
+  expect(JSON.stringify(result)).not.toContain('PRIVATE')
+})

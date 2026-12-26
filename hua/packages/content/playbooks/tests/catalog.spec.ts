@@ -239,3 +239,26 @@ it('列表与焦点切换复用依据，DOC 变更和历史墓碑在作品修订
   database.transaction(db => db.run('UPDATE document_versions SET deleted_at=1 WHERE document_id=? AND version=1', [first.documentId]))
   expect(service.read(id, step).changes).toContainEqual(expect.objectContaining({ ...first, currentVersion: null }))
 })
+
+it('方法 2 保存阶段、模块与确认方式，拒绝缺失、重复和跨组重复的模块键', () => {
+  const { service, scope, definition } = setup()
+  const old = service.publish(scope, definition)
+  const stage = definition.stages[0]!
+  const module = { key: 'M01', name: '节奏', body: '动静相间', activateWhen: ['长段落'], isEnabled: true, version: 2 }
+  const step = { ...stage.steps[0]!, checkpoint: 'auto_if_ready' as const, mayActivate: ['M01'] }
+  const updated = {
+    ...definition, formatVersion: 2, modules: [module],
+    stages: [{ ...stage, instruction: '先写场景', openingMessage: '欢迎', deliverable: '正文', steps: [step] }],
+  }
+  const saved = service.publish(scope, updated)
+  expect(service.method(saved.id)).toMatchObject(updated)
+  expect(service.method(old.id)).toEqual(old)
+  for (const patch of [
+    { formatVersion: 1 }, { formatVersion: 3 }, { modules: [] }, { modules: [module, module] },
+    { modules: [{ ...module, version: 0 }] }, { modules: [{ ...module, activateWhen: [' '] }] },
+    { stages: [{ ...stage, steps: [{ ...step, modules: ['M01'] }] }] },
+    { stages: [{ ...stage, steps: [step, { ...step, id: brandString<playbooks.StepId>('later') }] }] },
+  ]) {
+    expect(() => service.publish(scope, { ...updated, ...patch })).toThrow(expect.objectContaining({ code: 'HUA_PLY_INVALID_METHOD' }))
+  }
+})

@@ -52,13 +52,26 @@ export type ContextRef =
   | { readonly kind: 'follows_delivery'; readonly stageId: StageId }
   | { readonly kind: 'continuity'; readonly count: number }
 
-/** 每步只生成一份待人工确认的剧本。 */
+/** 方法内按键共享的写作指导。启用条件只用于按需加载。 */
+export interface MethodModule {
+  readonly key: string
+  readonly name: string
+  readonly body: string
+  readonly activateWhen: readonly string[]
+  readonly isEnabled: boolean
+  readonly version: number
+}
+
+/** 每步独立成稿。未声明确认方式时须人工采纳。 */
 export interface StepDefinition {
   readonly id: StepId
   readonly title: string
   readonly instruction: string
   readonly scope: 'series' | 'episode'
   readonly context: readonly ContextRef[]
+  readonly modules?: readonly string[]
+  readonly mayActivate?: readonly string[]
+  readonly checkpoint?: 'required' | 'auto_if_ready'
 }
 
 /** 首批包含准备步骤，之后从 resumeStep 逐集执行。 */
@@ -73,6 +86,10 @@ export interface EpisodicConfig {
 export interface StageDefinition {
   readonly id: StageId
   readonly title: string
+  readonly instruction?: string
+  readonly openingMessage?: string
+  /** 末步稿件的名称，省略时沿用末步标题。 */
+  readonly deliverable?: string
   readonly steps: readonly StepDefinition[]
   readonly episodic?: EpisodicConfig
 }
@@ -81,7 +98,9 @@ export interface StageDefinition {
 export interface MethodDefinition {
   readonly name: string
   readonly language: ChainRequest['locale']
+  /** 版本 1 保留原步骤，版本 2 支持模块和阶段指导。 */
   readonly formatVersion: number
+  readonly modules?: readonly MethodModule[]
   readonly stages: readonly StageDefinition[]
   readonly delivery: StepRef
 }
