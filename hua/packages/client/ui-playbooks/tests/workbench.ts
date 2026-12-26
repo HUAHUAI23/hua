@@ -1,0 +1,269 @@
+/** 文字创作界面测试共用的内存服务与渲染入口。 */
+import { Context } from '@deepseek-ai/cordis'
+import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
+import { SessionId } from '@deepseek-ai/dsh-session/types'
+import { chainDefinitions, ChainRegistry, createFakeChains, type ChainCompletion, type ChainRequest } from '@hua/chains'
+import { createFakeDocuments, type DocumentId, type DocumentScope } from '@hua/documents'
+import type { CanvasId } from '@hua/ids'
+import {
+  createFakePlaybooks,
+  previewMethodImport,
+  type CreateScriptInput,
+  type MethodDefinition,
+  type MethodId,
+  type Page,
+  type PlaybookWatchFrame,
+  type Position,
+  type RunView,
+  type ScriptId,
+  type StageId,
+  type StepId,
+} from '@hua/playbooks'
+import type { TranslateFn as DocumentCopy } from '@hua/ui-documents/client'
+import { act, fireEvent, screen } from '@testing-library/react'
+import { expect, onTestFinished, vi } from 'vitest'
+import { en, zh, type PlaybookCanvasSummary, type PlaybookNavigateTarget, type PlaybooksActions } from '../src/client/index.ts'
+
+/**
+ * 在 ui-kit 下拉框中选择一项。
+ * @param testId - 下拉按钮。
+ * @param name - 选项名称。
+ */
+export async function choose(testId: string, name: string | RegExp): Promise<void> {
+  fireEvent.click(screen.getByTestId(testId))
+  fireEvent.click(await screen.findByRole('menuitem', { name }))
+}
+
+/** 文档词典由 ui-documents 自行测试，这里只显示键名。 */
+export const documentCopy: DocumentCopy = (key: string) => key
+
+export const stageId = brandString<StageId>('drafting')
+export const stepId = brandString<StepId>('episode-script')
+
+export const SAMPLE_METHOD_DEF: MethodDefinition = {
+  name: 'Short Episodic Method',
+  formatVersion: 1,
+  language: 'zh-Hans',
+  delivery: { stageId, stepId },
+  stages: [{
+    id: stageId,
+    title: 'Episode Drafting',
+    episodic: { batchSize: 2, resumeStep: stepId, continuity: 1 },
+    steps: [{
+      id: stepId,
+      title: 'Script Draft',
+      instruction: 'Write one episode from the source text.',
+      scope: 'episode',
+      context: [{ kind: 'source' }, { kind: 'continuity', count: 1 }],
+    }],
+  }],
+}
+
+export function createTranslator(language: 'en' | 'zh' = 'en') {
+  const ctx = new Context()
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  const locale = new LocaleRuntime(ctx)
+  ctx.effect(() => locale.register('huaPlaybooks', { en, zh }), 'test: playbooks dictionaries')
+  locale.setLocale(language)
+  return locale.bind('huaPlaybooks')
+}
+
+function createFakeSessionRef(sessionId: SessionId) {
+  const release = vi.fn()
+  const ref = {
+    sessionId,
+    ready: Promise.resolve({ sessionId }),
+    release,
+  } as unknown as SessionReference
+  return { ref, release }
+}
+
+export function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) {
+  const documents = createFakeDocuments()
+  const unused = (): never => { throw new Error('unused') }
+  const execute = vi.fn(async (request: ChainRequest): Promise<ChainCompletion> => {
+    if (request.chain !== 'screenplay') return unused()
+    const { source, continuity = [] } = request.intent
+    return {
+      status: 'succeeded',
+      usage: { currency: 'CNY', amount: 1, metrics: { calls: 1 } },
+      diagnostics: [],
+      candidate: { chain: 'screenplay', content: 'draft', basisRefs: [...(source ? [source] : []), ...continuity] },
+    }
+  })
+  const registry = new ChainRegistry(chainDefinitions.map(({ key }) => ({
+    key,
+    execute,
+    protocols: { en: { system: key, output: 'out' }, 'zh-Hans': { system: key, output: '输出' } },
+  })))
+  const { chains, playbooks: privileged } = createFakeChains({
+    registry,
+    canAccess: () => true,
+    quote: () => ({ currency: 'CNY', amount: 1, metrics: { calls: 1 } }),
+    approved: () => true,
+    targets: {
+      documents,
+      storyAssets: { get: unused, manifest: unused, upsert: unused },
+      styleProfiles: { read: unused, save: unused },
+      insertPlan: unused,
+      generation: { spec: unused },
+      resolveBinding: unused,
+    },
+  })
+  const playbooks = createFakePlaybooks({
+    documents,
+    canAccess: () => true,
+    chains,
+    playbookChains: privileged,
+    approved: () => true,
+    origin: () => ({ author: 'person' }),
+  })
+
+  let version = 0
+  let frame: PlaybookWatchFrame | undefined
+  const waiting = new Set<() => void>()
+  const changed = async (seen: number, signal: AbortSignal) => {
+    while (version === seen && !signal.aborted) {
+      await new Promise<void>(resolve => {
+        const wake = () => { waiting.delete(wake); resolve() }
+        waiting.add(wake)
+        signal.addEventListener('abort', wake, { once: true })
+      })
+    }
+  }
+  const announce = async (run: RunView) => {
+    version += 1
+    frame = { kind: 'run', epoch: 'test', sequence: version, event: { ...run, runId: run.id } }
+    await act(async () => { for (const wake of [...waiting]) wake() })
+  }
+  /** 等运行到达指定状态，再像 Host 一样把它推送给界面。 */
+  const settle = async (scriptId: ScriptId, state: RunView['state'] = 'awaiting_checkpoint') => {
+    const id = playbooks.read(scriptId).activeRun!.id
+    await vi.waitFor(() => { expect(playbooks.reconcile(id).state).toBe(state) })
+    await announce(playbooks.reconcile(id))
+  }
+
+  const openCanvas = vi.fn()
+  const openEpisodeStage = vi.fn<PlaybooksActions['openEpisodeStage']>(async () => {})
+  const openDocuments = vi.fn()
+  const retainSession = vi.fn((sessionId: SessionId) => createFakeSessionRef(sessionId).ref)
+  const ensureMainSession = vi.fn(async (canvasId: CanvasId) => ({
+    sessionId: SessionId(`sess-${canvasId}`),
+  }))
+
+  let navigateListener: ((target: PlaybookNavigateTarget) => void) | undefined
+
+  const publishMethod = vi.fn(async (scope: DocumentScope, definition: MethodDefinition) => playbooks.publish(scope, definition))
+  const actions: PlaybooksActions = {
+    listCanvases: vi.fn(async () => canvases),
+    listScripts: vi.fn(async (scope: DocumentScope, page?: Page) => playbooks.list(scope, page)),
+    readScript: vi.fn(async (id: ScriptId, focus?: Position) => playbooks.read(id, focus)),
+    createScript: vi.fn(async (scope: DocumentScope, input: CreateScriptInput) => playbooks.create(scope, input)),
+    listMethods: vi.fn(async (scope: DocumentScope, page?: Page) => playbooks.listMethods(scope, page)),
+    readMethod: vi.fn(async (id: MethodId) => playbooks.method(id)),
+    publishMethod,
+    copyMethod: async (scope, id, name) => playbooks.copyMethod(scope, id, name),
+    renameMethod: async (scope, id, name) => playbooks.renameMethod(scope, id, name),
+    deleteMethod: async (scope, id) => { playbooks.deleteMethod(scope, id) },
+    setDefaultMethod: async (scope, id) => { playbooks.setDefaultMethod(scope, id) },
+    previewMethodImport: async (_scope, json) => previewMethodImport(json),
+    listSourceDocuments: vi.fn(async (scope: DocumentScope) => documents.list(scope)),
+    createFromText: async (scope, input) => playbooks.createFromText(scope, input, 'person'),
+    updateScript: async (edit, change) => playbooks.update(edit, change),
+    removeScript: async edit => { playbooks.remove(edit) },
+    saveSource: vi.fn(async (id: DocumentId, content: string, expectedVersion: number) => {
+      const { version } = documents.save(id, content, { expectedVersion, author: 'person' })
+      return { documentId: id, version }
+    }),
+    readChainOutcome: async (_session, id) => chains.outcome(id) ?? null,
+    readDraft: async (id, version) => documents.read(id, version === undefined ? undefined : { version }),
+    draftStaleness: async id => documents.staleness(id),
+    draftHistory: async id => documents.history(id),
+    restoreDraft: async (id, version, expectedVersion) => {
+      documents.restoreVersion(id, version, { expectedVersion, author: 'person' })
+    },
+    estimate: async step => playbooks.estimate(step),
+    openModelPrice: vi.fn(),
+    run: async (step, id, request) => playbooks.run(step, id, request),
+    cancel: async id => playbooks.cancel(id),
+    reconcile: async id => playbooks.reconcile(id),
+    decide: async (edit, id, action) => playbooks.decide(edit, id, action),
+    handoff: async (id, episode) => playbooks.handoff(id, episode),
+    watchChain: async function* (_, id, signal) {
+      for (;;) {
+        const seen = version
+        const outcome = chains.outcome(id) ?? null
+        yield { run: chains.get(id), outcome }
+        if (outcome) return
+        await changed(seen, signal)
+        if (signal.aborted) return
+      }
+    },
+    watchScript: async function* (_, signal) {
+      for (;;) {
+        const seen = version
+        await changed(seen, signal)
+        if (signal.aborted) return
+        if (frame) yield frame
+      }
+    },
+    amend: async (step, draft) => playbooks.amend(step, draft),
+    ensureMainSession,
+    retainSession,
+    openCanvas,
+    openEpisodeStage,
+    openDocuments,
+    onNavigate: listener => {
+      navigateListener = listener
+      return () => {
+        if (navigateListener === listener) navigateListener = undefined
+      }
+    },
+  }
+
+  return {
+    documents,
+    execute,
+    playbooks,
+    settle,
+    publishMethod,
+    actions,
+    openCanvas,
+    openEpisodeStage,
+    openDocuments,
+    retainSession,
+    ensureMainSession,
+    emitNavigate: (target: PlaybookNavigateTarget) => { navigateListener?.(target) },
+  }
+}
+
+const planning = brandString<StageId>('planning')
+const outline = brandString<StepId>('outline')
+const cast = brandString<StepId>('cast')
+
+/** 两个阶段：全篇的梗概与人物，之后逐集写正文。 */
+export const STAGED_METHOD: MethodDefinition = {
+  name: '短剧写作', formatVersion: 1, language: 'zh-Hans',
+  delivery: { stageId, stepId },
+  stages: [{
+    id: planning, title: '故事梳理',
+    steps: [
+      { id: outline, title: '故事梗概', instruction: '写出故事梗概。', scope: 'series', context: [{ kind: 'source' }] },
+      { id: cast, title: '人物设定', instruction: '写出主要人物。', scope: 'series',
+        context: [{ kind: 'source' }, { kind: 'step', stageId: planning, stepId: outline }] },
+    ],
+  }, {
+    id: stageId, title: '分集写作', episodic: { batchSize: 2, resumeStep: stepId, continuity: 1 },
+    steps: [{ id: stepId, title: '分集正文', instruction: '写出本集正文。', scope: 'episode',
+      context: [{ kind: 'source' }, { kind: 'step', stageId: planning, stepId: cast }] }],
+  }],
+}
+
+/** {@link STAGED_METHOD} 的位置。 */
+export const at = {
+  outline: { stageId: planning, stepId: outline, episode: null },
+  cast: { stageId: planning, stepId: cast, episode: null },
+  episode: (episode: number): Position => ({ stageId, stepId, episode }),
+} as const

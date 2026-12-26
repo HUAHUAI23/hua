@@ -264,6 +264,11 @@ function registerPlaybooks(ctx: Context): void {
       ctx.emit('hua/documents/client-updated', created.source)
       return created
     },
+    saveSource: async (id, content, expectedVersion) => {
+      const saved = unwrap(await ctx.remote.documents.save(id, content, { expectedVersion, author: 'person' }))
+      ctx.emit('hua/documents/client-updated', { documentId: id, version: saved.version })
+      return { documentId: id, version: saved.version }
+    },
     updateScript: (edit, change) => ctx.remote.playbooks.update(edit, change).then(unwrap),
     removeScript: edit => ctx.remote.playbooks.removeScript(edit).then(unwrap),
     currentCanvas: () => currentCanvasId,

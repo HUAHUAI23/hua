@@ -199,10 +199,10 @@ export function ScriptDetailShell({
   const followed = useRef<{ readonly run: string | undefined }>(undefined)
   useEffect(() => {
     if (!view) return
-    const first = followed.current === undefined
-    if (followed.current?.run === activeRun?.id) return
+    const previous = followed.current
     followed.current = { run: activeRun?.id }
-    if (!first && activeRun && !samePosition(activeRun.position, lastFocus.current)) setFocus(activeRun.position)
+    if (!previous || previous.run === activeRun?.id) return
+    if (activeRun && !samePosition(activeRun.position, lastFocus.current)) setFocus(activeRun.position)
   }, [activeRun, view])
 
   const steps = view ? stepItems(view, activeFocus) : []
