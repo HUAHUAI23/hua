@@ -6,7 +6,7 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { JobHandle, JobHooks, JobId, JobOutcome, JobSpec } from '@deepseek-ai/dsh-jobs'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { CostEstimate, GenerationTaskDraft, ValidatedGeneration, ConnectionRoute } from '@hua/generation'
-import { GenerationTaskDraftSchema, GenerationError, RetryableSubmissionRejection, HUA_GEN_ERROR_CODES, quoteStillValid } from '@hua/generation'
+import { GenerationTaskDraftSchema, GenerationError, InputMediaError, RetryableSubmissionRejection, HUA_GEN_ERROR_CODES, quoteStillValid } from '@hua/generation'
 import type { GenerationRouteResolver } from '@hua/generation-route'
 import type { ConnectionRecord } from '@hua/connections'
 import { type ConnectionId, type GenTaskId, newGenTaskId } from '@hua/ids'
@@ -26,6 +26,7 @@ import type { HuaDb, SqliteSession } from '@hua/db'
 import { MediaError, type MediaOwnerScope, type MediaStoreHost } from '@hua/media-store'
 import { canvasProject, type CanvasService } from '@hua/canvas'
 import { GEN_TASK_MIGRATIONS } from './schema.ts'
+import { prepareMedia } from './media.ts'
 import { Receipts, type DeliveryReceipts } from './receipts.ts'
 
 export type { DeliveryLease, DeliveryReceipts, TaskNotice } from './receipts.ts'
@@ -117,6 +118,7 @@ export interface GenTaskDependencies {
   readonly submit: (task: ValidatedGeneration, route: ConnectionRoute) => Promise<ProviderStart>
   readonly resolveCaller: (format: string, model: ValidatedGeneration['model']) => TaskCaller
   readonly startJob: (spec: JobSpec) => JobId
+  readonly canvas?: () => Pick<CanvasService, 'get' | 'read'> | undefined
   readonly mediaStore: MediaStoreHost
   readonly emit?: (event: 'hua/task/updated' | 'hua/task/settled', task: GenTask, previousStatus?: GenTaskStatus) => void
   readonly callFinished?: (event: GenerationCallFinishedEvent) => void
@@ -681,7 +683,10 @@ export class GenTasksService implements GenTasks {
         : this.dependencies.selectConnection({ kind: validated.kind, model: validated.model, source: task.source })
       if (connection.source !== task.source) throw new GenTaskError('HUA_TASK_ROUTE_UNAVAILABLE')
     } catch (error) {
-      this.#transition(task, 'failed', { errorCode: error instanceof GenerationError ? error.code : 'HUA_TASK_ROUTE_UNAVAILABLE' })
+      this.#transition(task, 'failed', {
+        errorCode: error instanceof GenerationError ? error.code : 'HUA_TASK_ROUTE_UNAVAILABLE',
+        ...(error instanceof InputMediaError && { errorDetail: error.message }),
+      })
       return
     }
     const submissionToken = this.#token()
@@ -725,16 +730,26 @@ export class GenTasksService implements GenTasks {
           })
           return
         }
+        const resolveMedia = process.env.HUA_MODEL_MODE === 'real' && route.source === 'byok' && validated.media.length
+          ? await prepareMedia(this.dependencies.mediaStore, this.dependencies.canvas?.(), task, validated, signal)
+          : undefined
+        signal.throwIfAborted()
+        if (this.#cancelIfBlocked(submitting, attempt.selection)) return
         attempt.submission = 'sent'
         startedAt = this.#now()
         try {
-          start = await this.dependencies.submit(validated, route)
+          start = await this.dependencies.submit(validated, resolveMedia ? { ...route, resolveMedia } : route)
         } catch (error) {
           this.#recordCall(submitting, 'start', startedAt, providerCallFailureOutcome(error, signal))
           throw error
         }
       } catch (error) {
         if (this.#active.get(id) !== attempt) return
+        if (error instanceof InputMediaError) {
+          if (attempt.selection) this.dependencies.releaseConnection(attempt.selection)
+          this.#transition(submitting, 'failed', { errorCode: error.code, errorDetail: error.message })
+          return
+        }
         if (attempt.submission === 'unsent' || error instanceof RetryableSubmissionRejection) {
           this.dependencies.reportConnectionFailure(attempt.selection ?? attempt.connection, error instanceof GenerationError ? error.code : 'HUA_GEN_CONNECTION_MISSING')
           if (this.#cancelIfBlocked(submitting)) return
@@ -1322,6 +1337,7 @@ export function apply(ctx: Context, config: Config): void {
     submit: (task, route) => ctx.generation.submit(task, route),
     resolveCaller: (format, model) => ctx.generation.callers.resolve(format, model),
     startJob: spec => ctx.jobs.start(spec),
+    canvas: () => ctx.get('canvas'),
     mediaStore: ctx.mediaStore,
     recovered: (id, status) => { ctx.emit('hua/task/recovered', id, status) },
     emit: (event, task, previous) => { ctx.emit(event, task, previous) },
@@ -1341,7 +1357,9 @@ export function apply(ctx: Context, config: Config): void {
  * @returns MED owner scope; unknown tasks and deleted or unscoped canvases grant no project.
  */
 export function taskProjectScope(database: HuaDb, canvas: Pick<CanvasService, 'get'>): MediaOwnerScope {
-  return id => {
+  return (id, role) => {
+    // Input pins keep bytes alive during a task but cannot grant the task access to them.
+    if (role !== undefined && role !== TASK_OWNER_ROLE) return undefined
     const row = database.read(db => db.get('SELECT origin_json FROM gen_tasks WHERE id=?', [id]))
     return row && canvasProject(canvas, parseOrigin(row.origin_json).canvasId)
   }

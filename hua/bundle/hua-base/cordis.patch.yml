@@ -254,35 +254,11 @@
       name: '@hua/preset-general'
       config:
         locale: zh
-        directorAutonomy: ask_every_time
-        directorPlugins:
-          - id: hua-facts
-            name: '@hua/facts'
-          - id: hua-agent-wake
-            name: '@hua/agent-wake'
+        plugins:
+          - id: hua-media-access
+            name: '@hua/preset-general/media-access'
           - id: hua-director-skills
             name: '@hua/skills'
-          - id: hua-tool-canvas
-            name: '@hua/tool-canvas'
-          - id: hua-tool-media
-            name: '@hua/tool-media'
-          - id: hua-tool-assets
-            name: '@hua/tool-assets'
-          - id: hua-tool-documents
-            name: '@hua/tool-documents'
-          - id: hua-tool-chains
-            name: '@hua/tool-chains'
-          - id: hua-tool-generate
-            name: '@hua/tool-generate'
-          - id: hua-tool-flows
-            name: '@hua/tool-flows'
-          - id: hua-tool-compose
-            name: '@hua/tool-compose'
-          - id: hua-tool-playbooks
-            name: '@hua/tool-playbooks'
-          - id: tool-skill
-            name: '@deepseek-ai/dsh-tool-skill'
-        plugins:
           - id: hua-facts
             name: '@hua/facts'
           - id: hua-agent-wake
@@ -308,6 +284,21 @@
           - id: hua-tool-playbooks
             name: '@hua/tool-playbooks'
 
+# Inherit standard's plugin rows without registering the Web assistant roster.
+- id: preset-standard
+  disabled: true
+
+- id: preset-minimal
+  disabled: true
+
+- id: preset-ptc
+  disabled: true
+
+- id: preset-cordis
+  disabled: true
+
 - id: agent-preset-registry
   config:
     default: hua-general
+    aliases:
+      hua-director: hua-general

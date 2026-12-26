@@ -11,7 +11,7 @@ import type {} from '../src/client/index.ts'
 import { CanvasHome, type CanvasPanelInjected } from '../src/client/panel.tsx'
 import { en, zh } from '../src/client/locales.ts'
 
-it.each(['Enter', 'Send'])('keeps the draft through a failed switch and allows %s only after confirmation', async trigger => {
+it.each(['Enter', 'Send'])('sends a bound canvas draft with %s without an assistant picker', async trigger => {
   Range.prototype.getBoundingClientRect = () => new DOMRect()
   onTestFinished(() => { Reflect.deleteProperty(Range.prototype, 'getBoundingClientRect') })
   Object.defineProperty(document, 'fonts', { configurable: true, value: new EventTarget() })
@@ -31,16 +31,11 @@ it.each(['Enter', 'Send'])('keeps the draft through a failed switch and allows %
   } as never)
   runtime.ctx.provide('uiWorkspace', { openSession: vi.fn() } as never)
   const id = newCanvasId()
-  const first = Promise.withResolvers<'presetError'>()
-  const retry = Promise.withResolvers<undefined>()
-  const selectPreset = vi.fn<NonNullable<CanvasPanelInjected['selectPreset']>>()
-    .mockReturnValueOnce(first.promise).mockReturnValueOnce(retry.promise)
   await runtime.root.declare({ main: { kind: 'keyed', scope: 'root' } }, ({ renderSlot }) =>
     renderSlot('main', {}, { entryKey: 'hua-canvas' }))
   await runtime.mount({ inject: [...inject], apply }, syncedConfig({ busyEnter: 'queue', maxConcurrentFileUploads: 2 }))
   const actions: CanvasPanelInjected = {
     onNavigate: () => vi.fn(), onReset: () => vi.fn(),
-    sessions: runtime.sessions.list, selectPreset, blocks: runtime.ctx.conversation.blocks,
     saveView: async () => {},
     listCanvases: async () => ({ views: [], items: [{ id, title: 'Bound', createdAt: 0, updatedAt: 0, sessionId }] }),
     createCanvas: async () => ({ id }),
@@ -59,25 +54,12 @@ it.each(['Enter', 'Send'])('keeps the draft through a failed switch and allows %
   }))
   const view = runtime.renderRoot()
   fireEvent.click(await view.findByText('Bound'))
-  const picker = await view.findByRole('combobox')
+  await vi.waitFor(() => { expect(view.container.querySelector('[data-composer-input]')).toBeTruthy() })
+  expect(view.queryByRole('combobox', { name: /Assistant|助手选择/ })).toBeNull()
   const input = runtime.ctx.conversation.input.for(runtime.sessions.scope(sessionId)!)
   await act(async () => { input.setDraft('Keep this draft') })
   const editor = view.container.querySelector('[data-composer-input]')!
   const send = view.getByRole('button', { name: /Send message|发送消息/ })
-  expect(send).toHaveProperty('disabled', false)
-  const choose = () => fireEvent.change(picker, { target: { value: 'hua-director' } })
-  choose()
-  expect(send).toHaveProperty('disabled', true)
-  fireEvent.click(send)
-  fireEvent.keyDown(editor, { key: 'Enter', code: 'Enter' })
-  await act(async () => { first.resolve('presetError') })
-  await view.findByText(/Check the assistant installation|无法切换助手/)
-  expect(prompt).not.toHaveBeenCalled()
-  expect(input.state.getSnapshot().draft).toBe('Keep this draft')
-  expect(editor.textContent).toContain('Keep this draft')
-  choose()
-  expect(send).toHaveProperty('disabled', true)
-  await act(async () => { retry.resolve(undefined) })
   expect(send).toHaveProperty('disabled', false)
   if (trigger === 'Enter') fireEvent.keyDown(editor, { key: 'Enter', code: 'Enter' })
   else fireEvent.click(send)
@@ -85,14 +67,13 @@ it.each(['Enter', 'Send'])('keeps the draft through a failed switch and allows %
   expect(prompt.mock.calls[0]?.[0]).toEqual([{ type: 'text', text: 'Keep this draft' }])
 })
 
-it.each(['hua-general', 'hua-director'])('retains the first draft on failure and restores the locked %s session', async preset => {
+it.each(['hua-general', 'hua-director'])('retains the first draft on failure and reopens a %s session without a picker', async preset => {
   const runtime = await SlotTestRuntime.create()
   onTestFinished(() => runtime.dispose())
   const sessionId = SessionId('canvas-test')
   const send = vi.fn(async () => ({ ok: true, value: { accepted: true } } as const))
   send.mockRejectedValueOnce(new Error('Prompt refused'))
   await runtime.sessions.add({ id: sessionId, summary: { projectionValues: { agentPreset: preset } }, session: { prompt: send } })
-  const selectPreset = vi.fn(async () => undefined as 'locked' | undefined).mockResolvedValueOnce('locked')
   const locale = new LocaleRuntime(runtime.ctx)
   runtime.ctx.provide('locale', locale)
   runtime.slots.installLocale(locale)
@@ -107,7 +88,6 @@ it.each(['hua-general', 'hua-director'])('retains the first draft on failure and
   const actions: CanvasPanelInjected = {
     onNavigate: listener => { navigate = listener; return vi.fn() },
     onReset: () => vi.fn(),
-    sessions: runtime.sessions.list, selectPreset,
     saveView,
     listCanvases,
     createCanvas: async () => ({ id }),
@@ -142,23 +122,13 @@ it.each(['hua-general', 'hua-director'])('retains the first draft on failure and
   expect(saveView).toHaveBeenCalledWith({ canvasId: id, mode: 'collapsed', width: 300 })
   fireEvent.click(view.getByRole('button', { name: /Show conversation|展开对话/ }))
   expect(ensure).not.toHaveBeenCalled()
-  const picker = view.getByRole('combobox')
-  expect(picker).toHaveProperty('value', 'hua-general')
-  if (preset === 'hua-director') fireEvent.change(picker, { target: { value: preset } })
+  expect(view.queryByRole('combobox')).toBeNull()
   const input = view.getByRole('textbox')
   fireEvent.change(input, { target: { value: 'Draw a cat' } })
   fireEvent.click(view.getByRole('button', { name: /Send|发送/ }))
   await view.findByRole('alert')
   expect(view.getByDisplayValue('Draw a cat')).toBe(input)
-  if (preset === 'hua-director') {
-    fireEvent.click(view.getByRole('button', { name: /Retry|重试/ }))
-    await view.findByText(/Start a new session|首轮已开始/)
-    expect(send).not.toHaveBeenCalled()
-    expect(view.getByDisplayValue('Draw a cat')).toBe(input)
-    fireEvent.click(view.getByRole('button', { name: /Send|发送/ }))
-  } else {
-    fireEvent.click(view.getByRole('button', { name: /Retry|重试/ }))
-  }
+  fireEvent.click(view.getByRole('button', { name: /Retry|重试/ }))
   await view.findByRole('alert')
   expect(view.getByDisplayValue('Draw a cat')).toBe(input)
   expect(runtime.sessions.retainInfo(sessionId).getSnapshot().referenceCount).toBe(0)
@@ -170,11 +140,9 @@ it.each(['hua-general', 'hua-director'])('retains the first draft on failure and
   fireEvent.click(view.getByRole('button', { name: /Your canvases|你的画布/ }))
   expect(runtime.sessions.retainInfo(sessionId).getSnapshot().referenceCount).toBe(0)
   expect(releaseNavigation).toHaveBeenCalledTimes(1)
-  if (preset === 'hua-general') expect(selectPreset).not.toHaveBeenCalled()
-  else expect(selectPreset).toHaveBeenCalledWith(sessionId, preset)
   fireEvent.click(await view.findByText('Storyboard'))
   await view.findByText(sessionId)
-  expect(view.getByRole('combobox')).toMatchObject({ disabled: true, value: preset })
+  expect(view.queryByRole('combobox')).toBeNull()
   expect(send).toHaveBeenCalledTimes(2)
 })
 

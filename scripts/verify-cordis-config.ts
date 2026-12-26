@@ -956,14 +956,10 @@ export function validateHuaProfileServiceProviders(repoRoot: string = root): str
       }
       if (isUnknownArray(item.insert)) collectMountedFromYaml(item.insert)
       if (isCordisGroupEntry(item)) collectMountedFromYaml(item.config)
-      if (isRecord(item.config)) {
-        for (const listKey of ['plugins', 'directorPlugins'] as const) {
-          const childList = item.config[listKey]
-          if (!isUnknownArray(childList)) continue
-          for (const child of childList) {
-            if (isRecord(child) && child.disabled !== true && typeof child.name === 'string') {
-              mountedPresetSpecifiers.add(child.name)
-            }
+      if (isRecord(item.config) && isUnknownArray(item.config.plugins)) {
+        for (const child of item.config.plugins) {
+          if (isRecord(child) && child.disabled !== true && typeof child.name === 'string') {
+            mountedPresetSpecifiers.add(child.name)
           }
         }
       }

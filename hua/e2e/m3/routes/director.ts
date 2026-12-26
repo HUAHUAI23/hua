@@ -1,7 +1,7 @@
 /**
- * 路线 A：AIGC 导演路线（`hua-director`）离线验收固定输入、脚本化回放与预期账本。
+ * 路线 A：短片制片路线（`hua-general`）离线验收固定输入、脚本化回放与预期账本。
  * 覆盖 DIRECTOR.md §1/§10、CHN.md §1/§10、CMP.md §1/§10：
- * - 预设选择与按阶段加载 skills（不修改默认 `hua-general`）
+ * - 由 Hua 助手按阶段加载制片指南
  * - screenplay → style → assets_extract → storyboard → shots_compile → canvas.insertPlan
  * - 人在审阅点改稿触发下游过期，重编收敛插入并保留手改项
  * - 预算拒绝零扣费，批准后三镜头生成、选版切换、看片审片、离线合成与重启对账
@@ -18,8 +18,8 @@ export const DIRECTOR_ROUTE_SCENARIO: M3RouteScenario = {
   id: 'director',
   title: 'AIGC 导演：一句话到雨夜送信三镜头成片',
   summary:
-    '从 hua-director 预设出发，依次完成剧本、风格、资产、分镜、确定性编译、改稿重编收敛插入、预算拒绝与批准生成、第 2 镜选版、看片审片、离线合成与重启对账。',
-  entryPoint: 'preset:hua-director',
+    '由 Hua 助手按需读取制片指南，依次完成剧本、风格、资产、分镜、确定性编译、改稿重编收敛插入、预算拒绝与批准生成、第 2 镜选版、看片审片、离线合成与重启对账。',
+  entryPoint: 'preset:hua-general',
   initialInput: {
     prompt: DIRECTOR_ROUTE_PROMPT,
     locale: 'zh-Hans',
@@ -27,13 +27,13 @@ export const DIRECTOR_ROUTE_SCENARIO: M3RouteScenario = {
   },
   steps: [
     {
-      id: 'dir-01-select-preset',
+      id: 'dir-01-load-guide',
       phase: 'setup',
-      label: '绑定 hua-director 预设并加载 director-brief 指南',
+      label: '按用户的短片需求加载 director-brief 指南',
       actor: 'agent',
       toolOrMethod: 'skill(director-brief)',
       approval: 'not_required',
-      payloadSample: '已绑定 hua-director（首轮锁定，hua-general 保持默认不变），读取 director-brief 指南。',
+      payloadSample: 'Hua 助手读取 director-brief 指南。',
     },
     {
       id: 'dir-02-screenplay',

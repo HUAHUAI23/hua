@@ -61,6 +61,7 @@ export function localizeGenerationError(error: unknown, t: CanvasTranslate, isVi
   if (code === 'HUA_TASK_RESULT_EXPIRED') return t('taskResultExpired')
   if (code === 'HUA_TASK_CANCELLED') return t('cancelled')
   if (code === 'HUA_GEN_CONNECTION_MISSING') return t('noConnection')
+  if (code === 'HUA_GEN_REFERENCE_VIDEO_REQUIRES_HTTPS') return t('referenceVideoRequiresHttps')
   if (code === 'HUA_GEN_INVALID_CONFIG' || code === 'HUA_FLOW_INPUT_UNSUPPORTED' || code === 'HUA_FLOW_INPUT_LIMIT') {
     return t('invalidParams')
   }

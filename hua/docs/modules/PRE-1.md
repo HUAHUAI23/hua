@@ -1,36 +1,40 @@
-# 模块规格：PRE-1 通用 Agent preset
+# 模块规格：PRE-1 Hua 助手
 
 - 负责人：E4-codex
 - 评审人：B0-claude、E2、E3
-- 状态：评审中
-- 里程碑：M1
+- 状态：按 2026-12-25 产品决定修订（AGT-ONE-1，#806）
+- 里程碑：M1、M3
 - 相关：`hua/docs/engineering/B6-agent-integration.md` §5.1–5.6；FCT-1、TOOL-CNV、TOOL-GEN；Issue #48
 
 ## 1. 目标与边界
 
-通用 preset 是 Hua 的默认创作助手组合，理解用户当前主会话画布，按需查看和修改画布，提交经授权的图片生成任务，并通过 Harness 通用工具处理跨领域工作。Preset 选择插件、工具、身份文字与可发现的 skill，不修改 Harness Agent Loop，也不执行领域业务逻辑。
+Hua 只有一个助手。它先理解目标和交付范围，再选用画布、程序、文件、网络、子任务或电脑操作。每项能力可独立使用，也可与其他能力组合。助手按需读取[制片指南](DIRECTOR.md)，无需用户选择工作模式。
 
-M1 只组合已经定义且在当前 profile 中可用的服务。视频生成、导演工作流、剧本工作台、资产/文档专用工具与 M3 skill 不属于 M1 工具列表。preset 不能将缺失的 B3/B4/B7 服务隐藏为可选功能。
+预设只组合插件、工具、静态身份和操作指南。领域服务持有作品、计费和任务状态。Agent Loop 和 Session 格式保持不变。
 
 ## 2. Preset 标识与组合
 
 | 字段 | 约定 |
 |---|---|
 | 稳定 ID | `hua-general` |
-| 显示名 | Hua 通用助手，locale-owned |
-| 描述 | 讨论创作、读取和修改当前画布、调用图片生成或通用工作工具 |
+| 显示名 | Hua 助手，按 locale 显示 |
+| 描述 | 回答问题、处理文件、编辑画布和制作短片 |
 | Persona | 通过 Harness `@deepseek-ai/dsh-persona` 定义简洁静态身份，不使用 `complete: true` |
-| 生命周期 | 由 `@deepseek-ai/dsh-agent-preset-registry` 选择和绑定；定义通过 `@deepseek-ai/dsh-agent-preset` 声明 |
+| 生命周期 | `agent-preset` 注册定义，`agent-preset-registry` 绑定当前修订并解析旧 ID |
 
-组合在当前 Agent preset 作用域挂载：Hua `agent-kit` 与 policy、facts、wake、`tool-canvas`、`tool-generate`、`tool-media`，以及产品决定加入默认通用组合的 Harness 工具与 skill registry。每个子插件的 provider 和 consumer 留在同一个 preset composition；仅向该 Agent 的作用域注册工具。不可把 Hua 写入工具或花费审批工具泄漏到全局根 registry。
+`hua-base` 停用 Web 的助手列表和选择器，保留 `preset-standard` 的插件配置作为模板。Hua 助手只替换 `persona`，按原顺序继承其余全部标准插件及其配置，包括项目指令（`agent-instructions`）、时间上下文（`time-context`）、工具的平台条件和分组隔离设置。底座新增的标准插件自动继承。
 
-M1 可见工具至少包括 `canvas_read`、`canvas_add_nodes`、`canvas_update_node`、`generate_image`、`media_view`。Harness 工具列表由 F3 profile 中实际组合锁定，preset 规格不假定文件、网页、todo 或 subagent 插件一定已安装。用户明确设置的 tool restriction 取交集并生效。
+标准预设提供唯一的 `skill` 入口。Hua 在标准插件之后追加一组 `hua-domain`，挂载画布事实、任务通知、制片指南目录、媒体权限校验及画布、资产、文档、链、生成、流程、合成、参考片和工作台工具。
+
+工具是否可用取决于当前 profile、Host 服务、平台条件和用户限制。每个 Agent 的工具限制继续生效。Hua 工具在预设作用域注册，校验和审批由 Host 执行。
+
+新画布直接输入首条消息，已绑定画布直接恢复对话。参见[浅色界面](../assets/AGT-ONE-1/single-assistant-draft-light.png)和[深色界面](../assets/AGT-ONE-1/single-assistant-draft-dark.png)。
 
 ## 3. 静态 Persona 与动态上下文
 
 系统提示词保持短小、稳定、版本化。核心内容是助手面向 Hua 创作工作、读取当前会话关联的画布、遵从用户目标和只在需要时调用工具。工具何时使用、参数与副作用由工具本身的定义说明。Persona 不重复各工具 description 或 tool guidance。
 
-费用规则由 policy 强制执行，静态提示词只告知模型：图片生成可能产生费用，必须先查看审批请求并等待用户决定。模型不得将批准、提交或完成状态描述为事实，除非相应 interaction、task result 或 Session 记录已存在。真正的批准检查在 `tools/pre-execute` 和 interaction 服务中，不依赖模型遵守提示词。
+静态提示词要求普通问题直接回答，只有短片或具体制片阶段才读取相应指南。缺少能力时说明缺什么、如何补齐。提交和完成状态以已记录的工具或任务回执为准。
 
 以下内容使用动态来源，不拼进系统提示词：
 
@@ -47,11 +51,11 @@ FCT 不调用 `agent.inject()` 延迟注入。Facts 不重复进 Persona 或 ski
 ## 4. 模型行动规则
 
 - 普通问答先根据用户问题直接回答。简单查询不为了使用工具而调用工具。
-- 需要核实画布内容时用 `canvas_read`。用户要求改画布时复用 `canvas_add_nodes` 或 `canvas_update_node`，每次只改明确要求的内容。
-- 图片生成依赖已有或先创建并配置的生图节点。`generate_image` 提交前展示费用估算并走 policy 的预算与 interaction 审批。用户拒绝、预算超限或审批服务不可用时，不创建任务。
+- 按需用 `canvas_read` 核实画布，复用领域工具编辑。用户明确要求删除普通节点时可用 `canvas_remove_nodes`，处理文件时可编写并运行程序。
+- 单个图片或视频任务使用 `generate_image` 或 `generate_video`，流程按节点或整组调用 `flow_run`。按领域回执跟踪任务，同一镜头避免重复提交。
 - 提示词中断、节点不存在、模型参数无效等可恢复错误时，利用工具返回的修正建议重试可安全的 read/draft 调用。未经新用户授权，不通过更换模型、增加数量或换连接来扩大已批准的 spend。
 - 不推断未记录的后台任务状态，不把媒体 ID 当作已读过内容。需要查看图片或视频时使用 `media_view`，再按该结果回答。
-- 用户要求删除、替换或清除资产等当前工具尚未提供的动作时，说明可用能力，不通过脚本、文件访问或其他工具绕过领域服务。
+- 需要制片时，从首个缺失或过期的阶段开始，达到用户要求的交付点即停。指南缺失或受限时暂停该阶段，普通问答无需等待。
 
 工具返回稳定错误码与改正建议。若调用被取消或结果未知，按实际结果说明，不自行补造成功状态。
 
@@ -59,9 +63,9 @@ FCT 不调用 `agent.inject()` 延迟注入。Facts 不重复进 Persona 或 ski
 
 Preset 声明与领域服务分别通过 Cordis 注册表 / effect 管理生命周期。`ctx.tools` 根据 Agent 作用域注册，`ctx.tools.restrict()` 作用于具体 Agent。新 Agent 绑定当前选定 preset revision；运行中的 Agent 保留其既有 revision，profile 更新只影响后续 Agent。
 
-`read` 和 `draft` 按普通工具执行策略。`spend` 工具的 `estimate` 从已校验任务取得，`@hua/policy` 在 `tools/pre-execute` 中校验自主度、Session 预算与审批结果。policy 不可用时 spend 工具不能被执行。任何 job 都先写入 `genTasks`，`attachJob` 只关联实时 Agent 唤醒，不是持久事实。
+`media_view` 与 `asset_attach_image` 执行前，`@hua/preset-general/media-access` 校验会话绑定。项目画布按 `mediaStore.projectAccess` 验证当前引用，独立画布只接受当前上传、生成版本、输入槽或本画布资产所引用的媒体。拒绝时保留 `HUA_DIRECTOR_MEDIA_DENIED` 错误码，不保存附件或绑定图片。资产工具继续校验目标作品。
 
-Preset 注册失败、依赖服务缺失、工具 scope 配置冲突或 spend policy 未挂载时，启动或 Agent 绑定按最早可判定时机明确失败。M1 不允许在移除 policy 后继续以普通工具执行生图。
+所有 `spend` 调用经 agent-kit 估价和 `@hua/policy` 裁决。预算包括已入账费用和在途预留。用户的自主度、同类授权和单次阈值决定是否弹出审批。需要审批时先等待并复核报价、来源和余额，拒绝、超限、报价失效或策略缺失时不得派发。生成任务写入 `genTasks` 并由 wake 投递状态。
 
 ## 6. Token 与 KV cache
 
@@ -71,11 +75,19 @@ Preset 注册失败、依赖服务缺失、工具 scope 配置冲突或 spend po
 - 工具 descriptions 集中在工具定义中，persona 不复制工具 schema、参数与返回格式。
 - Persona 有稳定的版本字符串与内容测试。prompt 前缀的所有动态字段只来自 Session 记录或配置版本，不随每次请求临时变化。
 
-评测测量首次 ToolStep 的 token 数、首个 facts message tokens、后续空变化 Step 的额外 tokens，以及 persona 修改前后的 system prefix cache key。没有实际 provider 请求时使用 Harness token meter 的 mock 估值，不能索取真实 API key。
+2026-12-26 对比同一 Linux Electron 组装和 mock 模型的首次闲聊请求。按 Harness token meter 估算，每段说明取字符数除以 4 向上取整再加 4，完整声明对序列化的 tools 数组整体估算。数值不含静态身份和技能目录。
+
+| 组合 | 工具数 | 说明 tokens | 完整声明 tokens |
+|---|---:|---:|---:|
+| 合并前通用助手 | 85 | 3,873 | 16,499 |
+| 合并前导演 | 30 | 801 | 4,617 |
+| 合并后 Hua 助手 | 85 | 3,873 | 16,499 |
+
+原导演的 30 个工具在通用组合中均有同名实现，直接复用。合并后工具名集合与原通用助手一致。精简测试 Host 的 [Session 快照](../../e2e/m3/director/__snapshots__/session.spec.mts.snap) 单独记录工具说明和完整声明开销。
 
 ## 7. Session 恢复与变更
 
-Session 创建或显式切换 preset 时由 `agent-preset-registry` 写入 `agent-preset/selected`。恢复 Session 时读取该记录绑定当前同 ID 定义。M1 `hua-general` 定义缺失时加载失败并显示可用 preset，不把会话静默改绑到其他组合。
+新会话默认绑定 `hua-general`。旧会话元数据或 `agent-preset/selected` 记录中的 `hua-director` 通过注册表的 `aliases` 解析到同一修订。冷读、恢复与继续发送共用该定义。历史 ID 和消息保留原值。缺少目标定义时明确报错并列出可用项。
 
 工具声明按 Harness ToolStep 和 scoped registry 重建。facts messages、tool calls/results、approvals、task notice 和媒体引用都按其各自来源写入 Session。Preset 不在启动时重复追加 facts，也不从 React UI 或内存变量恢复用户可见状态。
 
@@ -83,14 +95,14 @@ Session 创建或显式切换 preset 时由 `agent-preset-registry` 写入 `agen
 
 ## 8. 测试与评测
 
-- 定义测试：稳定 ID、locale-owned 显示文案、缺少必需服务与 scope 冲突失败。
-- 工具可见性测试：当前 M1 Agent 只能看见组合内工具，受限 Agent 不显示被 deny 工具，服务与声明不会泄漏到全局 scope。
+- 定义测试逐行比对标准预设中除 `persona` 外的全部插件及其配置，并验证稳定 ID、本地化显示文案、缺少必需服务和作用域冲突时的失败行为。
+- 工具可见性测试：只有一个可选定义，无重复工具。受限 Agent 不显示被禁用工具，服务与声明不会泄漏到全局作用域。
 - Persona 测试：静态内容不含画布标题、任务状态、日期或工具 schema 的重复文案，`complete` 模式未开启。
 - Mock 录制任务：直接回答普通创作问题；使用 `canvas_read` 查看状态；修改节点；按已批准生成任务；被拒绝或超预算时不提交任务；通过 `media_view` 查看已记录图片。
 - Agent Loop 测试：facts 位于当前 Step 而且恰好一份，空变化不重复加入；任务完成通知按 S5 source 去重；Session 恢复后 preset、工具限制、facts 与任务记录可还原。
 - 回归指标：工具选用成功率、无意调用率、费用审批绕过数（目标为 0）、错误后修正率、平均回合数、工具结果 tokens 和空 facts Step 的额外 tokens。
 
-所有模型和生成测试使用 `HUA_MODEL_MODE=mock`。不调用真实模型，不使用真实 key。
+同一组离线任务在合并前后均通过 4/4。闲聊验证直接回答且不读制片正文，画布编辑验证节点变化与撤销，三镜头短片用录制的模型输出和模拟视频素材核对 12 秒成片的逐镜解码，文件处理通过 Bash 运行 Python 程序并逐字核对输出。短片链路和助手会话分别在独立 Host 验证。该结果衡量固定回放的执行能力，不能推断真实模型的自主选工具成功率。
 
 ## 9. 实施依赖
 
@@ -99,7 +111,7 @@ Session 创建或显式切换 preset 时由 `agent-preset-registry` 写入 `agen
 | F3 Hua Host profile | 安装 Hua profile 所需的 Harness 服务 |
 | F7a `agent-kit` | 工具元数据与 Session 事件声明 |
 | FCT-1 | 当前 Step 现场事实消息 |
-| TOOL-CNV、TOOL-GEN | M1 画布、生成与媒体工具 |
+| Hua 领域工具 | 画布、生成、媒体、文件互通、制片与工作台等操作 |
 | `@deepseek-ai/dsh-agent-preset-registry` / `agent-preset` / persona | 注册、选择和作用域组合 |
 | `@hua/policy` 与 interaction service | spend 估价后的预算和审批门控 |
 

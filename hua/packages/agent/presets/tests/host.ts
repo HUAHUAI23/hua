@@ -46,11 +46,11 @@ import * as toolPlaybooks from '@hua/tool-playbooks'
 import * as usage from '@hua/usage'
 import * as policy from '../../policy/src/index.ts'
 import { onTestFinished, vi } from 'vitest'
-import * as directorTools from '../src/director.ts'
+import * as mediaAccess from '../src/media-access.ts'
 import * as preset from '../src/index.ts'
 
 const modules = new Map<string, unknown>([
-  ['cordis:group', Group], ['@hua/preset-general/director', directorTools],
+  ['cordis:group', Group], ['@hua/preset-general/media-access', mediaAccess],
   ['@deepseek-ai/dsh-agent-preset', AgentPreset], ['@deepseek-ai/dsh-persona', persona],
   ['@deepseek-ai/dsh-tool-todo', todo], ['@hua/preset-general', preset],
   ['@deepseek-ai/dsh-tool-skill', toolSkill], ['@hua/skills', skills],
@@ -83,7 +83,7 @@ export function useCloudQuotes(ctx: Context) {
 const entries = composeEntries([
   patch('packages/bundle/base/cordis.patch.yml'),
   patch('packages/bundle/web-app/cordis.patch.yml'),
-  patch('packages/bundle/web-app/presets/standard.patch.yml'),
+  ...['standard', 'ptc', 'minimal', 'cordis'].map(id => patch(`packages/bundle/web-app/presets/${id}.patch.yml`)),
   patch('hua/bundle/hua-base/cordis.patch.yml'),
 ])
 const general = entries.find(row => row.id === 'hua-preset-general')!
@@ -93,15 +93,14 @@ export const policyConfig = policyEntry.config as Parameters<typeof policy.Confi
 const standard = entries.find(row => row.id === 'preset-standard')!
 export const standardConfig = AgentPreset.Config(standard.config as Parameters<typeof AgentPreset.Config>[0])
 export const registry = entries.find(row => row.id === 'agent-preset-registry')!
-export const registryConfig = registry.config as { default: string }
+export const registryConfig = registry.config as { default: string; aliases: Record<string, string> }
 export const route = { provider: 'mock', model: 'recorded' }
 
-export async function host({ missing, sessionBudget, director, autonomy, autoThreshold, mountTasks, existingHome }: {
+export async function host({ missing, sessionBudget, filmServices, autoThreshold, mountTasks, existingHome }: {
   existingHome?: string
   mountTasks?: (ctx: Context, home: string) => Promise<void>
-  director?: boolean
+  filmServices?: boolean
   autoThreshold?: number
-  autonomy?: 'read_only' | 'ask_every_time'
   missing?: 'approval' | 'policy' | 'storyAssets'
   sessionBudget?: { USD: number; CNY: number; HUA_CREDIT?: number }
 } = {}) {
@@ -188,7 +187,7 @@ export async function host({ missing, sessionBudget, director, autonomy, autoThr
     ctx.provide('ffmpeg', { resolve: vi.fn(), run: vi.fn(), probe: vi.fn() })
     await ctx.plugin(referenceHost)
   }
-  if (director) {
+  if (filmServices) {
     ctx.provide('chains', { list: vi.fn() })
     ctx.provide('chainPreview', { compile: vi.fn() })
     ctx.provide('chainSpend', { prepareSpend: vi.fn() })
@@ -196,11 +195,12 @@ export async function host({ missing, sessionBudget, director, autonomy, autoThr
     ctx.provide('compose', { validate: vi.fn(), create: vi.fn(), get: vi.fn(), list: vi.fn(), cancel: vi.fn() })
   }
   await ctx.plugin(Registry, registryConfig)
-  // Use one real general tool without pulling in shell, networking or the Web UI.
+  // Exercise standard tools without starting shell or network services.
   const plugins = standardConfig.plugins.filter(row => row.id === 'tool-todo' || row.id === 'tool-skill' || row.id === 'persona')
   await ctx.loader.root.update(structuredClone([
+    ...entries.filter(row => row.name === '@deepseek-ai/dsh-agent-preset' && row.id !== standard.id),
     { ...standard, config: { id: 'standard', plugins } },
-    autonomy ? { ...general, config: { ...generalConfig, directorAutonomy: autonomy } } : general,
+    general,
   ]))
   await ctx.loader.await()
   for (const entry of ctx.loader.entries()) await entry.fiber?.await()

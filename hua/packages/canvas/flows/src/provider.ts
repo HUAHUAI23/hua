@@ -6,7 +6,7 @@ import type {} from '@hua/canvas-yjs'
 import type {} from '@hua/connections'
 import { TaskOriginSchema } from '@hua/contracts'
 import { GenTaskError, type GenTask } from '@hua/gen-tasks'
-import { quoteStillValid, taskQuote, type CostEstimate, type MediaInput } from '@hua/generation'
+import { quoteStillValid, taskQuote, validateLocalReferenceVideo, type CostEstimate, type MediaInput } from '@hua/generation'
 import type { CanvasId, GenTaskId, NodeId } from '@hua/ids'
 import {
   FlowError,
@@ -54,6 +54,20 @@ function appendOutput(ctx: Context, snapshot: CanvasSnapshot, runId: FlowRunId, 
   }])
 }
 
+/**
+ * Reject unsupported references before any upstream node can incur a charge.
+ * @param snapshot - Canvas state used to plan the run.
+ * @param nodeIds - Only members scheduled for this run.
+ */
+export function validatePlanReferences(snapshot: CanvasSnapshot, nodeIds: readonly NodeId[]): void {
+  const members = new Set(nodeIds)
+  for (const { id, data } of snapshot.nodes) {
+    if (members.has(id) && data.nodeType === 'video_generation' && data.model && data.mediaSlots.referenceVideos?.length) {
+      validateLocalReferenceVideo(data.model)
+    }
+  }
+}
+
 type PlannedInput = NodeTaskInput | ((signal: AbortSignal) => Promise<NodeTaskInput>)
 
 /**
@@ -69,6 +83,7 @@ export function resolveNodeTaskInput(ctx: Context, snapshot: CanvasSnapshot, nod
 function planTaskInput(ctx: Context, snapshot: CanvasSnapshot, nodeId: NodeId, frame?: MediaInput): PlannedInput {
   const data = snapshot.nodes.find(node => node.id === nodeId)?.data
   if (!data || !('mediaView' in data) || !data.model) throw new FlowError('HUA_FLOW_TARGET_INVALID')
+  if (data.mediaSlots.referenceVideos?.length) validateLocalReferenceVideo(data.model)
   const kind = data.nodeType === 'image_generation' ? 'image' : 'video'
   const source = ctx.connections.resolveSource(kind, data.model)
   const draft = { model: data.model, params: { ...data.params, prompt: data.prompt } }
@@ -452,6 +467,7 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
       }
       if (approval && !flow) throw new FlowError('HUA_FLOW_TARGET_INVALID')
       const plan = planGroup(snapshot, target.groupId, target.memberIds)
+      validatePlanReferences(snapshot, plan.map(member => member.nodeId))
       const reservations = flow ? reserveFlowApproval(ctx, snapshot, plan, flow) : undefined
       const id = store.start(canvasId, origin, { groupId: target.groupId, plan }, reservations)
       publish(id)

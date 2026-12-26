@@ -41,10 +41,10 @@ async function directorGuides() {
 it('routes seven chains to versioned instructions and stops at the requested deliverable', async () => {
   const get = await directorGuides()
   for (const [name, revision, trigger, chains, evidence] of [
-    ['director-brief', 2, '剧本', ['screenplay'], '剧本版本'],
+    ['director-brief', 3, '剧本', ['screenplay'], '剧本版本'],
     ['director-look', 3, '风格', ['style', 'assets_extract'], '@ref'],
     ['director-board', 3, '分镜', ['storyboard', 'shots_compile'], 'PlanGraph'],
-    ['director-finish', 2, '看片', ['watch', 'review'], '成片媒体引用'],
+    ['director-finish', 3, '看片', ['watch', 'review'], '成片媒体引用'],
   ] as const) {
     const guide = await get(name)
     expect(guide?.description).toContain(trigger)

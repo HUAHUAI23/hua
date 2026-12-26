@@ -37,6 +37,18 @@ async function setup(budget = 1, video = false) {
   return { ...env, id, agent, a, b, note, groupId, run, invoke }
 }
 
+it('rejects Seedance reference videos before approving the upstream generation', async () => {
+  vi.stubEnv('HUA_MODEL_MODE', 'real')
+  onTestFinished(() => { vi.unstubAllEnvs() })
+  const { ctx, id, a, b, groupId, create, invoke } = await setup(0, true)
+  ctx.canvas.apply(id, [{ op: 'connect', edge: { kind: 'media', source: a, target: b, targetSlot: 'referenceVideos' } }], person)
+  const approve = vi.spyOn(ctx.approval, 'request')
+  const result = await invoke({ groupId })
+  expect(result.error?.message).toContain('公网 HTTPS')
+  expect(approve).not.toHaveBeenCalled()
+  expect(create).not.toHaveBeenCalled()
+})
+
 it('approves one group quote, runs the same DAG as the canvas and reports each member without resubmitting', async () => {
   const { ctx, id, agent, a, b, groupId, create, run, invoke, jobs, start } = await setup(0, true)
   expect(ctx.huaTools.get('flow_run', agent)).toMatchObject({ sideEffect: 'spend', kind: 'job' })

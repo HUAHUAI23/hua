@@ -1,11 +1,11 @@
 /** Host roster copy selected by the Hua profile. */
 export const copy = {
   zh: {
-    name: 'Hua 通用助手',
-    description: '讨论创作、查看和修改当前画布、生成图片或使用通用工具。',
+    name: 'Hua 助手',
+    description: '回答问题、处理文件、编辑画布和制作短片。',
   },
   en: {
-    name: 'Hua general assistant',
-    description: 'Discuss creative work, inspect and edit the current canvas, generate images, or use general tools.',
+    name: 'Hua assistant',
+    description: 'Answer questions, process files, edit the canvas, and make short films.',
   },
 }

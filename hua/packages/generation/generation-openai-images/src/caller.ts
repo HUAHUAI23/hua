@@ -13,6 +13,7 @@ const imageResponse = z.object({
 })
 
 interface RequestTarget {
+  readonly mockImage?: string
   readonly url: URL
   readonly transport: HttpTransport
 }
@@ -29,13 +30,13 @@ function invalidResponse(): GenerationError {
   return new GenerationError('Invalid image generation response', 'HUA_GEN_PROVIDER_RETRYABLE')
 }
 
-async function submit(target: RequestTarget, body: string, signal?: AbortSignal): Promise<ProviderStart> {
+async function submit(target: RequestTarget, body: string | FormData, signal?: AbortSignal): Promise<ProviderStart> {
   let response: Response
   try {
     response = await target.transport.request(target.url, {
       method: 'POST',
       redirect: 'error',
-      headers: { 'content-type': 'application/json' },
+      ...(typeof body === 'string' && { headers: { 'content-type': 'application/json' } }),
       body,
       ...(signal === undefined ? {} : { signal }),
     })
@@ -75,7 +76,7 @@ async function submit(target: RequestTarget, body: string, signal?: AbortSignal)
  * @param resolve - Build the image endpoint using the authenticated route or offline fixture.
  * @returns The synchronous caller for the catalog model.
  */
-export function createCaller(resolve: (context: ProviderCallContext) => RequestTarget): ModelCaller {
+export function createCaller(resolve: (context: ProviderCallContext, edit: boolean) => RequestTarget): ModelCaller {
   return {
     format,
     key: openAIImageSpec.key,
@@ -84,20 +85,37 @@ export function createCaller(resolve: (context: ProviderCallContext) => RequestT
       if (context.source !== 'byok') {
         throw new GenerationError('OpenAI Images requires BYOK', 'HUA_GEN_CONNECTION_MISSING')
       }
-      if (task.mode !== 'sync' || task.media.length > 0 || task.model !== openAIImageSpec.key) {
-        throw new GenerationError('Expected a text-to-image submission', 'HUA_GEN_UNSUPPORTED')
+      if (task.mode !== 'sync' || task.model !== openAIImageSpec.key) {
+        throw new GenerationError('Expected a synchronous image submission', 'HUA_GEN_UNSUPPORTED')
       }
       const config = imageConfig.safeParse(task.config)
       if (!config.success) throw new GenerationError('Invalid image parameters', 'HUA_GEN_INVALID_CONFIG')
       let target: RequestTarget
       try {
-        target = resolve(context)
+        target = resolve(context, task.media.length > 0)
       } catch (error) {
         checkCancellation(context.signal, error)
         throw new GenerationError('BYOK image connection unavailable', 'HUA_GEN_CONNECTION_MISSING')
       }
       checkCancellation(context.signal)
-      return submit(target, JSON.stringify({ model: context.modelAliases?.[task.model] ?? model, ...config.data, n: 1, output_format: 'png' }), context.signal)
+      const { inputIds = [], ...params } = config.data
+      if (inputIds.length !== task.media.length || task.media.some((item, index) =>
+        item.kind !== 'image' || item.mediaObjectId !== inputIds[index])) {
+        throw new GenerationError('Invalid image inputs', 'HUA_GEN_INVALID_CONFIG')
+      }
+      const fields = { model: context.modelAliases?.[task.model] ?? model, ...params, n: 1, output_format: 'png' }
+      if (!inputIds.length) return submit(target, JSON.stringify(fields), context.signal)
+      const form = new FormData()
+      for (const [key, value] of Object.entries(fields)) form.set(key, String(value))
+      for (const [index, item] of task.media.entries()) {
+        const url = await context.resolveMedia?.(item, context.signal) ?? target.mockImage
+        checkCancellation(context.signal)
+        const match = url && /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(url)
+        if (!match || !match[2]) throw new GenerationError('Expected an inline PNG, JPEG or WebP image', 'HUA_GEN_INVALID_CONFIG')
+        const blob = new Blob([Buffer.from(match[2], 'base64')], { type: `image/${match[1]}` })
+        form.append('image[]', blob, `image-${index}.${match[1]}`)
+      }
+      return submit(target, form, context.signal)
     },
   }
 }

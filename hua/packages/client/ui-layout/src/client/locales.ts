@@ -1,7 +1,4 @@
 export const en = {
-  assistant: 'Assistant', general: 'General assistant', director: 'AIGC director',
-  directorHint: 'Describe your idea or name an existing work.',
-  locked: 'Start a new session to switch assistants.', presetError: 'Check the assistant installation and try again.',
   fullscreen: 'Full screen', restore: 'Restore layout',
   panel: 'Canvas',
   home: 'Your canvases',
@@ -26,9 +23,6 @@ export const en = {
 } as const
 
 export const zh = {
-  assistant: '助手选择', general: '通用助手', director: 'AIGC 导演',
-  directorHint: '用一句话描述想法，或指定已有作品。',
-  locked: '首轮已开始，请新建会话切换助手。', presetError: '无法切换助手，请检查预设安装后重试。',
   fullscreen: '全屏对话', restore: '退出全屏',
   panel: '画布',
   home: '你的画布',

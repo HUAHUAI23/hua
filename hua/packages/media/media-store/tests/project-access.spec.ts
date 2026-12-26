@@ -66,3 +66,13 @@ it('fails loud for an active owner kind without a resolver and accepts one resol
   dispose()
   expect(() => store.projectAccess(a, id)).toThrow(expect.objectContaining({ code: 'HUA_MEDIA_OWNER_SCOPE_MISSING' }))
 })
+
+it('distinguishes retention and output references for the same task', async () => {
+  const { store, id, a } = await fixture()
+  store.registerOwnerScope('task', (_, role) => role === 'result' ? a : undefined)
+  const owner = { kind: 'task', id: 'task-a' }
+  store.ref(id, { ...owner, role: 'input' })
+  expect(store.projectAccess(a, id)).toBe(false)
+  store.ref(id, { ...owner, role: 'result' })
+  expect(store.projectAccess(a, id)).toBe(true)
+})

@@ -19,6 +19,24 @@ afterEach(async () => { for (const ctx of contexts.splice(0)) await ctx.fiber.di
 async function setup() { const ctx = await harness(); contexts.push(ctx); return ctx }
 
 describe('declarative preset revisions', () => {
+  it('resolves retired IDs to one live revision and records only the current ID', async () => {
+    const ctx = await harness({ aliases: { standard: 'current', old: 'current' } })
+    contexts.push(ctx)
+    await expect(ctx.agentPresets.resolve('old')).rejects.toMatchObject({ code: 'agent-preset/not-found' })
+    await declare(ctx, contribution('current'))
+    await expect(declare(ctx, contribution('old'))).rejects.toThrow('Reserved agent preset alias')
+    expect(await ctx.agentPresets.remoteExportList()).toEqual({ presets: [{ id: 'current', isDefault: true }] })
+    expect(await ctx.agentPresets.resolve('old')).toEqual({ id: 'current' })
+    expect(await currentKey(ctx, 'old')).toBe(await currentKey(ctx))
+    expect((await ctx.agentPresets.readDocument('old')).agentPreset).toBe('current')
+    const agent = await agentOn(ctx, 'restore', 'old')
+    expect(ctx.agentPresets.composedPreset(agent.ctx)).toBe('current')
+    expect(await ctx.agentPresets.select(agent, 'old')).toBe('current')
+    await ctx.agentPresets.select(agent, 'old')
+    expect(ctx.agentPresets.presetForSession(agent.session)).toBe('current')
+    expect((await agent.session.readEvents()).filter(e => e.type === 'agent-preset/selected')).toHaveLength(1)
+  })
+
   it('eagerly scopes tool and prompt registrations and shares one revision across Agents', async () => {
     const ctx = await setup()
     await declare(ctx, contribution('standard'))
@@ -248,7 +266,7 @@ it('ignores a retired modeSelectionEnabled field in the user patch', async () =>
   expect(live.entry.options.config).toMatchObject({ selectedDefault: 'minimal', modeSelectionEnabled: false })
 })
 
-it('mounts without a default and fails only a caller that names no preset', async () => {
+async function presetDependencies() {
   const ctx = new Context()
   contexts.push(ctx)
   await ctx.plugin(Loader)
@@ -256,6 +274,17 @@ it('mounts without a default and fails only a caller that names no preset', asyn
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SessionStore)
   await ctx.plugin(AgentRegistry)
+  return ctx
+}
+
+it('rejects alias chains before mounting any definitions', async () => {
+  const ctx = await presetDependencies()
+  await expect(ctx.plugin(AgentPresets, { aliases: { first: 'second', second: 'third' } }))
+    .rejects.toThrow('Invalid agent preset alias')
+})
+
+it('mounts without a default and fails only a caller that names no preset', async () => {
+  const ctx = await presetDependencies()
   await ctx.plugin(AgentPresets, {})
 
   expect(ctx.agentPresets.defaultId).toBeUndefined()

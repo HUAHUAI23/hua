@@ -1,6 +1,6 @@
 ---
 name: director-brief
-description: 需要澄清创作目标、编写或修订剧本时使用。
+description: 筹备短片或编写、修订剧本时使用。
 ---
 
 ## 确认交付范围
