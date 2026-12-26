@@ -94,6 +94,15 @@ function workbench(app: App, model: ReturnType<typeof scriptedModel>) {
     await composer.fill(text)
     await composer.press('Enter')
   }
+  const requestStyle = async () => {
+    await send(prompts.chain)
+    const conversation = app.page.getByTestId('playbooks-conversation-pane')
+    await expect(conversation.getByText(`${prompts.chain}：已处理`)).toBeVisible()
+    // 已完成回合的工具过程默认折叠，卡片在两层展开后可见。
+    await conversation.getByRole('button', { name: /^(Completed in|已完成)/ }).last().click()
+    await conversation.getByRole('button', { name: /^(Called tools|已调用工具)$/ }).click()
+    return conversation
+  }
   /** 原文由作者在文档面板创建，方法由 Agent 发布，作品在工作台新建。 */
   const createScript = async () => {
     await app.resizeWindow(1440, 900)
@@ -128,7 +137,7 @@ function workbench(app: App, model: ReturnType<typeof scriptedModel>) {
     await form.getByRole('button', { name: /^(Create work|新建作品)$/ }).click()
     await expect(app.page.getByTestId('script-detail-title')).toHaveText(title)
   }
-  return { shot, open, button, send, createScript }
+  return { shot, open, button, send, requestStyle, createScript }
 }
 
 test('没有任何文档和方法时，粘贴一段故事就能建好作品并进入文字创作', async () => {
@@ -275,10 +284,10 @@ const UNPRICED_MODEL_PATCH = `
             maxTokens: 4096
 `
 
-test('默认预算下首次打开工作台，缺价模型可直接写作并记录 token', async () => {
+test('未设会话预算时，缺价模型可直接写作并记录 token，对话可保存风格', async () => {
   const model = scriptedModel(() => ({ scriptId: '', revision: 0 }))
   await withApp(async app => {
-    const { shot, button, createScript } = workbench(app, model)
+    const { shot, button, requestStyle, createScript } = workbench(app, model)
     await createScript()
     const detail = app.page.getByTestId('playbook-script-detail')
     await expect(detail.getByText(/^(Target|写入目标) · /)).toBeVisible()
@@ -288,18 +297,23 @@ test('默认预算下首次打开工作台，缺价模型可直接写作并记�
     await expect(button(/^(Adopt|采纳)$/)).toBeEnabled()
     expect(model.writes).toHaveLength(1)
     await shot('workbench-unpriced-candidate')
+
+    const conversation = await requestStyle()
+    expect(model.tools.get('chain')).toMatchObject({ failed: false, text: expect.stringContaining('style id=') })
+    await expect(conversation.locator('[data-card-kind="chain"]')).toBeVisible()
+    await shot('chain-card-unpriced')
   }, {
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => model.reply(blocks, options.defaultReply)),
     patch: UNPRICED_MODEL_PATCH,
   })
 })
 
-test('设定会话预算后缺价时对话仍能保存风格，工作台可从预览提示填写价格并在重启后直接写作', async () => {
+test('设定会话预算后缺价时对话和工作台均提示补价，填写价格并重启后可直接写作', async () => {
   test.setTimeout(180_000)
   const model = scriptedModel(() => ({ scriptId: '', revision: 0 }))
   await withApp(async app => {
     let page = app.page
-    const { shot, open, button, send, createScript } = workbench(app, model)
+    const { shot, open, button, requestStyle, createScript } = workbench(app, model)
     const detail = page.getByTestId('playbook-script-detail')
     const settings = page.getByRole('dialog', { name: /^(Settings|设置)$/ })
     const priceForm = settings.getByRole('form', { name: /^(Price of|价格) mock-model$/ })
@@ -314,16 +328,10 @@ test('设定会话预算后缺价时对话仍能保存风格，工作台可从�
     await expect(missing).toContainText(/has no price|缺少价格/)
     await shot('workbench-price-missing')
 
-    // 同一模型没有价格时，对话创作仍会返回风格回执。
-    await send(prompts.chain)
-    const conversation = page.getByTestId('playbooks-conversation-pane')
-    await expect(conversation.getByText(`${prompts.chain}：已处理`)).toBeVisible()
-    // 已完成回合的工具过程默认折叠，卡片在两层展开后可见。
-    await conversation.getByRole('button', { name: /^(Completed in|已完成)/ }).last().click()
-    await conversation.getByRole('button', { name: /^(Called tools|已调用工具)$/ }).click()
-    await expect(conversation.locator('[data-card-kind="chain"]')).toBeVisible()
-    expect(model.tools.get('chain')).toMatchObject({ failed: false, text: expect.stringContaining('style id=') })
-    await shot('chain-card-unpriced')
+    const conversation = await requestStyle()
+    expect(model.tools.get('chain')).toMatchObject({ failed: true, text: expect.stringContaining('缺少模型价格') })
+    await expect(conversation.locator('[data-card-kind="price-missing"]')).toContainText('mock-model')
+    await shot('chain-card-price-missing')
 
     await open()
     await missing.getByRole('button', { name: /^(Set model price|填写模型价格)$/ }).click()
