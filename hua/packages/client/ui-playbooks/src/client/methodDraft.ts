@@ -26,9 +26,13 @@ export function copyStage(stage: StageDefinition): StageDefinition {
   return withSteps({ ...stage, id }, stage.steps.map(step => ({
     ...step,
     id: ids.get(step.id) ?? step.id,
-    context: step.context.map(ref => ref.kind === 'step' && ref.stageId === stage.id
-      ? { ...ref, stageId: id, stepId: ids.get(ref.stepId) ?? ref.stepId }
-      : ref),
+    context: step.context.map(ref => {
+      if (ref.kind === 'continuity' && ref.stageId === stage.id) return { ...ref, stageId: id }
+      if (ref.kind === 'step' && ref.stageId === stage.id) {
+        return { ...ref, stageId: id, stepId: ids.get(ref.stepId) ?? ref.stepId }
+      }
+      return ref
+    }),
   })))
 }
 

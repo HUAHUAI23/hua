@@ -1001,6 +1001,39 @@ describe('method editor', () => {
     return { bench, script, method, reset: () => reset?.(), editor: within(screen.getByRole('dialog')) }
   }
 
+  it('publishes a copied built-in script stage with its own prior episodes', async () => {
+    const { bench, editor, method } = await openEditor(true)
+    fireEvent.click(editor.getAllByText(en.copyStage).at(-1)!)
+    fireEvent.click(editor.getByText(en.publish))
+    await waitFor(() => { expect(screen.queryByRole('dialog', { name: en.editorTitle })).toBeNull() })
+    const saved = bench.playbooks.listMethods(method.scope).defaultMethod!
+    const stages = bench.playbooks.method(saved.id).stages
+    expect(stages).toHaveLength(defaultMethod('en').stages.length + 1)
+    const copy = stages.at(-1)!
+    expect(copy.id).not.toBe(stages.at(-2)!.id)
+    expect(copy.steps).toHaveLength(6)
+    for (const step of copy.steps) {
+      expect(step.context).toContainEqual({ kind: 'continuity', stageId: copy.id, count: 3 })
+    }
+  })
+
+  it.each([0, 5])('publishes the built-in script after disabling continuity and setting it to %i', async count => {
+    const { bench, editor, method } = await openEditor(true)
+    const input = editor.getAllByLabelText(en.continuity).at(-1)!
+    fireEvent.change(input, { target: { value: '0' } })
+    if (count) fireEvent.change(input, { target: { value: String(count) } })
+    fireEvent.click(editor.getByText(en.publish))
+    await waitFor(() => { expect(screen.queryByRole('dialog', { name: en.editorTitle })).toBeNull() })
+    const saved = bench.playbooks.listMethods(method.scope).defaultMethod!
+    const script = bench.playbooks.method(saved.id).stages.at(-1)!
+    expect(script.episodic?.continuity).toBe(count)
+    for (const step of script.steps) {
+      expect(step.context.filter(ref => ref.kind === 'continuity')).toEqual(
+        count ? [{ kind: 'continuity', stageId: script.id, count }] : [],
+      )
+    }
+  })
+
   it('saves an edited built-in as a new default while keeping the old work and original instructions', async () => {
     const { bench, editor, method, script } = await openEditor(true)
     const original = defaultMethod('en')
