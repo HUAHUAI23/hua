@@ -86,6 +86,26 @@ it('冷启动从 JSONL 重建两次实际请求，修复沿用已冻结的片段
   await restored.close()
 })
 
+it('个人包的新增模块按保存顺序发送，未填写的链保留空模块层', async () => {
+  const { open, services: { promptPacks } } = fixture()
+  const { prepare, close } = await open()
+  const { id, rev } = promptPacks.createPackage({ name: '留白', description: '' })
+  const { view } = promptPacks.replaceModules(id, 'style.bind', base.locale, [
+    { name: '先看', content: '青灰', isEnabled: true },
+    { name: '停用', content: '多云', isEnabled: false },
+    { name: '再看', content: '墨黑', isEnabled: true },
+  ], rev)
+  promptPacks.activatePackage(id, view.pack.rev, promptPacks.catalog().activeRev)
+  const style = await prepare({ ...base, chain: 'style', intent: { description: '雨' } })
+  expect(style.request.system).toMatch(/青灰[\s\S]*墨黑/)
+  expect(style.request.system).not.toContain('多云')
+  expect(style.prompt.modules.map(m => m.name)).toEqual(['先看', '再看'])
+  const script = await prepare({ ...base, chain: 'screenplay', intent: { instruction: '下雨', target } })
+  expect(script.prompt.modules).toEqual([])
+  expect(script.request.system).toContain('没有启用的用户提示词模块')
+  await close()
+})
+
 it.each(['append', 'flush', 'missing', 'cancel'] as const)('%s 阻断派发，模型零调用', async mode => {
   const { open } = fixture()
   const { session, sessions, prepare, close } = await open()

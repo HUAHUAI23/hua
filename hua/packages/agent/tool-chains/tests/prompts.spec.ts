@@ -30,9 +30,9 @@ it('列出、复制、预览、切换和导出导入均通过工具获得可用�
     isError: false, value: { activeRev: 1, packages: [{ id: 'builtin', active: true }] },
   })
   expect(await run('prompt_pack_read', { ...location, id: 'builtin' })).toMatchObject({ isError: false })
-  expect(await run('prompt_pack_preview', { ...location, id: 'builtin' })).toMatchObject({
-    value: { system: expect.stringContaining('系统协议'), output: expect.stringContaining('输出协议') },
-  })
+  const preview = await run('prompt_pack_preview', { ...location, id: 'builtin' })
+  expect(preview).toHaveProperty('value.system', expect.stringContaining('系统协议'))
+  expect(preview).toHaveProperty('value.output', expect.stringContaining('输出协议'))
   expect(approval).not.toHaveBeenCalled()
   expect(await run('prompt_pack_copy', { id: 'builtin', expectedRev: 0, name: '个人包' })).toMatchObject({ isError: false })
   const copy = service.catalog().packages[1]!

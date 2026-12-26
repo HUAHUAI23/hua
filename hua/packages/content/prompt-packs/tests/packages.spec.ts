@@ -17,9 +17,9 @@ function setup(legacy = false) {
   database.registerBackupTable({ table: 'prompt_packages', entityType: 'prompt_package' })
   if (legacy) {
     const dispose = database.registerMigrations('prompt_packs', PROMPT_PACK_MIGRATIONS.slice(0, 1))
-    database.transaction(db => db.writeSyncable('prompt_modules', {
+    database.transaction(db => { db.writeSyncable('prompt_modules', {
       id: uuidv7(), chain_key: 'writing.screenplay', locale: 'en', module_key: 'continuity', content: '旧覆盖', enabled: 0,
-    }))
+    }) })
     dispose()
   }
   database.registerMigrations('prompt_packs', PROMPT_PACK_MIGRATIONS)
@@ -41,7 +41,7 @@ it('只读内置包可复制，修改副本不改变源，切换检查选择版�
   const { service } = setup()
   const { activeRev } = service.catalog()
   const original = service.capture(chain, locale)
-  expect(() => service.deletePackage('builtin', 0)).toThrow('FORBIDDEN')
+  expect(() => { service.deletePackage('builtin', 0) }).toThrow('FORBIDDEN')
   expect(() => service.updatePackage('builtin', info, 0)).toThrow('FORBIDDEN')
   expect(() => service.replaceModules('builtin', chain, locale, [], 0)).toThrow('FORBIDDEN')
   const copy = service.copyPackage('builtin', info.name, 0)
@@ -51,7 +51,7 @@ it('只读内置包可复制，修改副本不改变源，切换检查选择版�
   expect(() => service.activatePackage(copy.id, copy.rev, activeRev)).toThrow('REV_CONFLICT')
   service.activatePackage(copy.id, result.view.pack.rev, activeRev)
   expect(() => service.activatePackage('builtin', 0, activeRev)).toThrow('REV_CONFLICT')
-  expect(() => service.deletePackage(copy.id, result.view.pack.rev)).toThrow('ACTIVE')
+  expect(() => { service.deletePackage(copy.id, result.view.pack.rev) }).toThrow('ACTIVE')
   expect(service.catalog().packages.filter(item => item.active).map(item => item.id)).toEqual([copy.id])
   const preview = service.preview(copy.id, chain, locale)
   expect(preview.prompt).toBe([preview.system, preview.modules, preview.output].join('\n\n'))
