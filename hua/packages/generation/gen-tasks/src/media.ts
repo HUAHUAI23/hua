@@ -1,15 +1,15 @@
 /** Original bytes live only for one BYOK submission. */
 import type { CanvasService } from '@hua/canvas'
-import { InputMediaError, type ValidatedGeneration } from '@hua/generation'
+import { InputMediaError, type MediaInput, type ValidatedGeneration } from '@hua/generation'
 import type { MediaObjectId } from '@hua/ids'
-import type { MediaStore } from '@hua/media-store'
+import type { MediaStoreHost } from '@hua/media-store'
 import type { ProviderMediaResolver } from '@hua/provider-callers'
 import type { GenTask } from './index.ts'
 
 const MiB = 1024 ** 2
 
 function accessible(
-  canvas: Pick<CanvasService, 'get' | 'read'>, store: MediaStore, task: Pick<GenTask, 'origin'>, id: MediaObjectId,
+  canvas: Pick<CanvasService, 'get' | 'read'>, store: MediaStoreHost, task: Pick<GenTask, 'origin'>, id: MediaObjectId,
 ): boolean {
   const { canvasId } = task.origin
   const { projectId } = canvas.get(canvasId)
@@ -24,6 +24,21 @@ function accessible(
   })
 }
 
+function canReadInput(
+  canvas: Pick<CanvasService, 'get' | 'read'>, store: MediaStoreHost, task: Pick<GenTask, 'origin' | 'draft'>,
+  output: ValidatedGeneration['kind'], input: MediaInput,
+): boolean {
+  const { mediaObjectId: id, kind, role } = input
+  const listed = task.draft.media?.filter(item => item.mediaObjectId === id && item.kind === kind)
+  if (!listed?.length) return false
+  if (accessible(canvas, store, task, id)) return true
+
+  // Only Host-recorded tail frames inherit read access from a video, and only as a first frame.
+  if (output !== 'video' || kind !== 'image' || role !== 'first_frame') return false
+  if (!listed.some(item => item.role === 'first_frame')) return false
+  return store.tailFrameSources(id).some(video => accessible(canvas, store, task, video))
+}
+
 /**
  * Check the persisted draft and current access before opening originals, including on recovery and retry.
  * @param store - Host media service.
@@ -34,7 +49,7 @@ function accessible(
  * @returns A lookup limited to the checked inputs of this attempt.
  */
 export async function prepareMedia(
-  store: MediaStore | undefined, canvas: Pick<CanvasService, 'get' | 'read'> | undefined,
+  store: MediaStoreHost | undefined, canvas: Pick<CanvasService, 'get' | 'read'> | undefined,
   task: Pick<GenTask, 'origin' | 'draft'>, validated: ValidatedGeneration, signal: AbortSignal,
 ): Promise<ProviderMediaResolver> {
   if (!store || !canvas) throw new InputMediaError('媒体库或画布服务不可用，请重新启动应用。')
@@ -45,10 +60,10 @@ export async function prepareMedia(
   const seedream = validated.model.startsWith('image/volcengine/')
   let remaining = (google || seedream ? 16 : 64) * MiB - 256 * 1024
   try {
-    for (const { mediaObjectId: id, kind } of validated.media) {
+    for (const input of validated.media) {
       signal.throwIfAborted()
-      if (!task.draft.media?.some(item => item.mediaObjectId === id && item.kind === kind)
-        || !accessible(canvas, store, task, id)) {
+      const { mediaObjectId: id, kind } = input
+      if (!canReadInput(canvas, store, task, validated.kind, input)) {
         throw new InputMediaError('当前任务或画布无权使用此素材，请重新选择参考素材。')
       }
       const object = store.get(id)

@@ -1,3 +1,4 @@
+import { MediaObjectIdSchema } from '@hua/contracts'
 import type { HuaDb, SqliteSession } from '@hua/db'
 import { uuidv7, type MediaObjectId, type ProjectId } from '@hua/ids'
 import { MediaError, objectSchema, type MediaOwnerRef, type MediaOwnerScope, type MediaObject } from './types.ts'
@@ -34,6 +35,16 @@ export class References {
     return () => {
       if (this.#scopes.get(kind) === resolve) this.#scopes.delete(kind)
     }
+  }
+
+  tailFrameSources(frameId: MediaObjectId): readonly MediaObjectId[] {
+    // Imports deduplicate by content, so several videos can share a frame with an earlier upload.
+    return this.database.read(db => db.all(`SELECT DISTINCT d.media_id FROM media_derivations d
+      JOIN media_objects frame ON frame.sha256=d.output_sha256
+      JOIN media_objects video ON video.id=d.media_id
+      WHERE frame.id=? AND frame.status='ready' AND frame.mime='image/png'
+        AND d.kind='tail_frame' AND d.status='ready' AND video.status='ready' AND video.mime LIKE 'video/%'`,
+    [frameId]).map(row => MediaObjectIdSchema.parse(row.media_id)))
   }
 
   projectAccess(projectId: ProjectId, mediaId: MediaObjectId): boolean {

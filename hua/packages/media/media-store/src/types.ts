@@ -90,6 +90,11 @@ export interface MediaStore {
 export interface MediaStoreHost extends MediaStore {
   readonly imageRuntime?: ImageRuntime
   pathFor(id: MediaObjectId): string
+  /**
+   * @param frameId - Imported PNG original.
+   * @returns Ready videos whose completed Host tail frame matches the PNG bytes. Callers check access separately.
+   */
+  tailFrameSources(frameId: MediaObjectId): readonly MediaObjectId[]
 }
 
 export type MediaErrorCode = 'HUA_MEDIA_NOT_FOUND' | 'HUA_MEDIA_UNAVAILABLE' | 'HUA_MEDIA_FILE_MISSING'

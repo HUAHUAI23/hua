@@ -1,4 +1,4 @@
-import { readdir } from 'node:fs/promises'
+import { readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ReadableStream } from 'node:stream/web'
 import sharp from 'sharp'
@@ -7,17 +7,19 @@ import { Context } from '@deepseek-ai/cordis'
 import { createTestEnvironment } from '@hua/test-support'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import type { JobHooks, JobId } from '@deepseek-ai/dsh-jobs'
-import { newConnectionId, newGenTaskId, newProjectId } from '@hua/ids'
-import { CanvasError } from '@hua/canvas'
+import { newConnectionId, newEdgeId, newGenTaskId, newNodeId, newProjectId } from '@hua/ids'
+import { CanvasError, type CanvasSnapshot } from '@hua/canvas'
 import { ConnectionIdSchema, ModelKeySchema, TaskOriginSchema } from '@hua/contracts'
 import { MEDIA_MIGRATIONS, Config as MediaConfig } from '@hua/media-store'
 import { binding, connectionId, model, origin, reopen, validate } from './fixture.ts'
+import { resolveNodeMediaInputs } from '../../../canvas/flows/src/media.ts'
+import { Derivatives } from '../../../media/media-store/src/derive.ts'
 import { Store } from '../../../media/media-store/src/store.ts'
 import { GenTasksService, taskProjectScope, type GenTaskDependencies } from '../src/index.ts'
 import * as generationRoute from '@hua/generation-route'
 import { GenerationError, HuaGenerationService, RetryableSubmissionRejection, taskQuote } from '@hua/generation'
 import { openAIImageSpec } from '@hua/generation-openai-images'
-import { volcengineSeedreamProSpec } from '@hua/model-catalog'
+import { volcengineSeedance20Spec, volcengineSeedreamProSpec } from '@hua/model-catalog'
 import {
   ProviderCallerError,
   VOLCENGINE_ARK_FORMAT,
@@ -1578,6 +1580,90 @@ describe('@hua/gen-tasks', () => {
     await failed()
     expect(recovered.get(id)?.errorDetail).toContain('无权')
     expect(open).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['project', 'standalone'])('rechecks continuation video access on %s canvas recovery and retry', async scope => {
+    vi.stubEnv('HUA_MODEL_MODE', 'real')
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    const { deps, env, store, media: unrelated, service } = await fixture()
+    const png = await sharp({ create: { width: 40, height: 30, channels: 3, background: 'blue' } }).png().toBuffer()
+    store.ffmpeg = {
+      async probe() {
+        return { format: { format_name: 'mp4', duration: '1', start_time: '0' },
+          streams: [{ codec_type: 'video', duration: '1', width: 40, height: 30 }] }
+      },
+      async run(args) {
+        const path = args.at(-1)!
+        await writeFile(path, path.endsWith('.gray') ? Buffer.alloc(128 * 128, 128) : png)
+        return ''
+      },
+    }
+    const projectId = newProjectId()
+    const source = newNodeId()
+    let visible = true
+    store.registerOwnerKind('canvas_node', 'backup')
+    store.registerOwnerScope('canvas_node', () => visible ? projectId : undefined)
+    const video = await store.importStream(new ReadableStream({
+      start(controller) { controller.enqueue(Buffer.from('0000ftypmp42')); controller.close() },
+    }), { purpose: 'generation_output', owner: { kind: 'canvas_node', id: source, role: 'source' } })
+    const generation = new HuaGenerationService()
+    generation.models.register(volcengineSeedance20Spec)
+    onTestFinished(() => { generation.dispose() })
+    const data = { nodeType: 'video_generation' as const, title: 'Shot', prompt: '海浪', model: volcengineSeedance20Spec.key,
+      params: {}, mediaSlots: {}, mediaView: { versions: [] } }
+    const frame = { position: { x: 0, y: 0 } }
+    const snapshot: CanvasSnapshot = {
+      id: origin.canvasId, seq: 1,
+      nodes: [
+        { id: source, createdBy: 'person', frame, data: { ...data,
+          mediaView: { versions: [{ taskId: newGenTaskId(), mediaIds: [video.id] }] } } },
+        { id: origin.nodeId, createdBy: 'person', frame, data },
+      ],
+      edges: [{ id: newEdgeId(), kind: 'continuation', source, target: origin.nodeId }],
+    }
+    const canvas = {
+      get: () => ({ id: origin.canvasId, title: 'c', createdAt: 1, updatedAt: 1, ...(scope === 'project' && { projectId }) }),
+      read: () => visible ? snapshot : { ...snapshot, nodes: [], edges: [] },
+    }
+    store.registerOwnerScope('task', taskProjectScope(env.database, canvas))
+    const media = await resolveNodeMediaInputs({
+      generation, mediaStore: store, mediaDerive: new Derivatives(store, () => {}),
+    }, snapshot, origin.nodeId)
+    const item = media[0]!
+    const draft = { model: data.model, params: { prompt: data.prompt }, media }
+    const { id } = service.create({ draft, origin, source: 'byok', idempotencyKey: 'continuation' })
+    service.dispose()
+    expect(store.projectAccess(projectId, item.mediaObjectId)).toBe(false)
+    const signal = new AbortController().signal
+    const validated = generation.validate(draft)
+    const reference = { ...item, role: 'reference' as const }
+    await expect(prepareMedia(store, canvas, { origin, draft }, { ...validated, media: [reference] }, signal)).rejects.toThrow(/无权/)
+    const other = [{ ...item, mediaObjectId: unrelated.id }]
+    await expect(prepareMedia(store, canvas, { origin, draft: { ...draft, media: other } },
+      { ...validated, media: other }, signal)).rejects.toThrow(/无权/)
+
+    const urls: string[] = []
+    let token = 0
+    const recovered = new GenTasksService({
+      ...deps, canvas: () => canvas, createToken: () => String(++token),
+      validate: input => generation.validate(input),
+      async submit(_task, route) {
+        urls.push(await route.resolveMedia!(item))
+        throw new GenerationError('rejected', 'HUA_GEN_PROVIDER_FAILED')
+      },
+    })
+    onTestFinished(() => { recovered.dispose() })
+    const failed = () => vi.waitFor(() => { expect(recovered.get(id)?.status).toBe('failed') })
+    await failed()
+    recovered.retry(id)
+    await failed()
+    const url = 'data:image/png;base64,' + png.toString('base64')
+    expect(urls).toEqual([url, url])
+    visible = false
+    recovered.retry(id)
+    await failed()
+    expect(recovered.get(id)?.errorDetail).toContain('无权')
+    expect(urls).toHaveLength(2)
   })
 
   it('resolves task media owners to the project of the origin canvas', async () => {
