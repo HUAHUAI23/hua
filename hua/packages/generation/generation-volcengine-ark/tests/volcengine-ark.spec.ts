@@ -5,7 +5,7 @@ import { ConnectionIdSchema, type ModelKey } from '@hua/contracts'
 import { openTestDatabase } from '@hua/db'
 import * as generation from '@hua/generation'
 import * as routes from '@hua/generation-route'
-import { newGenTaskId } from '@hua/ids'
+import { newGenTaskId, newMediaObjectId } from '@hua/ids'
 import * as modelCatalog from '@hua/model-catalog'
 import {
   VOLCENGINE_ARK_FORMAT,
@@ -333,6 +333,18 @@ describe('@hua/generation-volcengine-ark Host BYOK integration (HUA_MODEL_MODE=r
     ])
     expect(result.usage).toMatchObject({ generated_images: 1, output_tokens: 1024, total_tokens: 1024 })
     expect(JSON.stringify({ validated, estimate, result })).not.toContain(ARK_SECRET_VALUE)
+  })
+
+  it('rejects local Seedance video before approval or transport, including previously validated submissions', async () => {
+    const { service, resolveCredential, fetchMock } = await bootHost('real')
+    const input = { model: SEEDANCE_20_KEY, params: { prompt: '海浪' } }
+    const media = [{ kind: 'video', role: 'reference', mediaObjectId: newMediaObjectId() }] as const
+    expect(() => service.validate({ ...input, media })).toThrow(/公网 HTTPS/)
+    expect(() => service.submit({ ...service.validate(input), media }, {
+      connectionId: VIDEO_CONNECTION_ID, format: VOLCENGINE_ARK_FORMAT, source: 'byok', transport: { request: fetchMock },
+    })).toThrow(/公网 HTTPS/)
+    expect(resolveCredential).not.toHaveBeenCalled()
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('validates, estimates, routes BYOK, and runs Seedance async video submit and poll', async () => {

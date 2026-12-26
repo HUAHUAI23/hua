@@ -56,3 +56,7 @@ Host 的默认实现由 `createPersistentLocalTasks` 提供，并通过 `local_t
 `tests/local-contract.ts` 导出 `localTaskContract`。夹具提供独立的 `ctx.huaDb`、`ctx.localTasks` 和手动调度入口。用例通过真实 SQLite 写事务验证回滚和提交后的可见性，通过 Host Job 注册表验证原 Session 归属、取消和卸载。
 
 `local_tasks` 迁移 v2 为既有 Agent 终态补建 `local_task_deliveries` 收据。后续每次结算都在更新任务、提交业务引用的同一事务写入原 Session 的待投递收据，唯一键为任务 ID 和终态版本。个人任务没有收据。
+
+## 参考素材
+
+真实模式的 BYOK 任务在发送前按持久化草稿和当前画布权限重新校验媒体，恢复和重试使用同一流程。项目画布通过 MED 核对归属，独立画布仅接受仍在画布使用的素材。输入引用只防止文件被回收。Host 按原件的 MIME 和大小检查格式与请求预算，逐项读取原件。内联数据只在当次调用中有效，任务历史只保留媒体 ID 和可展示的本地诊断。

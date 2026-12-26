@@ -1508,6 +1508,52 @@ describe('@hua/gen-tasks', () => {
     service.dispose()
   })
 
+  it('reopens originals on recovery and retry, and denies access after project ownership changes', async () => {
+    vi.stubEnv('HUA_MODEL_MODE', 'real')
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    const { deps, env, store, media, service } = await fixture()
+    const projectId = newProjectId()
+    const canvas = {
+      get: () => ({ id: origin.canvasId, title: 'c', projectId, createdAt: 1, updatedAt: 1 }),
+      read: (): never => { throw new Error('unexpected standalone canvas') },
+    }
+    store.registerOwnerScope('task', taskProjectScope(env.database, canvas))
+    store.registerOwnerKind('canvas_node', 'backup')
+    store.registerOwnerScope('canvas_node', () => projectId)
+    const owner = { kind: 'canvas_node', id: origin.nodeId, role: 'source' }
+    store.ref(media.id, owner)
+    const open = vi.spyOn(store, 'open')
+    const item = { mediaObjectId: media.id, kind: 'image' } as const
+    const draft = { model, media: [item] }
+    const { id } = service.create({ draft, origin, source: 'byok', idempotencyKey: 'recover-media' })
+    service.dispose()
+    const urls: string[] = []
+    let token = 0
+    const recovered = new GenTasksService({
+      ...deps, canvas: () => canvas, createToken: () => String(++token),
+      validate: input => ({ ...validate(input), media: input.media ?? [] }),
+      async submit(_task, route) {
+        const resolve = route.resolveMedia!
+        urls.push(await resolve(item))
+        expect(() => resolve({ ...item, mediaObjectId: '/tmp/arbitrary' })).toThrow()
+        expect(() => resolve({ ...item, kind: 'audio' })).toThrow()
+        throw new GenerationError('rejected', 'HUA_GEN_PROVIDER_FAILED')
+      },
+    })
+    onTestFinished(() => { recovered.dispose() })
+    const failed = () => vi.waitFor(() => { expect(recovered.get(id)?.status).toBe('failed') })
+    await failed()
+    recovered.retry(id)
+    await failed()
+    expect(urls).toEqual([expect.stringMatching(/^data:image\/png;base64,/), urls[0]])
+    expect(JSON.stringify(env.database.read(db => db.all('SELECT * FROM gen_tasks')))).not.toContain('base64')
+    store.unref(media.id, owner)
+    recovered.retry(id)
+    await failed()
+    expect(recovered.get(id)?.errorDetail).toContain('无权')
+    expect(open).toHaveBeenCalledTimes(2)
+  })
+
   it('resolves task media owners to the project of the origin canvas', async () => {
     const { env, service } = await fixture()
     const task = service.create({ draft: { model }, origin, source: 'byok', idempotencyKey: 'project-scope' })

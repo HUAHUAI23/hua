@@ -63,6 +63,22 @@ export class GenerationError extends HarnessError {
   }
 }
 
+/**
+ * Local media diagnostics may be shown in task history. Never include provider data or file paths.
+ */
+export class InputMediaError extends GenerationError {
+  constructor(message: string) {
+    super(message, 'HUA_GEN_INVALID_CONFIG')
+  }
+}
+
+function checkReferenceVideo(model: ModelKey, media: readonly MediaInput[]): void {
+  if (process.env.HUA_MODEL_MODE === 'real' && model.startsWith('video/volcengine/doubao-seedance-')
+    && media.some(item => item.kind === 'video')) {
+    throw new InputMediaError('Seedance 参考视频只接受公网 HTTPS 地址，无法内联本机视频。请移除参考视频或改用图片。')
+  }
+}
+
 /** The provider explicitly declined this submission and another connection may safely retry it. */
 export class RetryableSubmissionRejection extends GenerationError {
   constructor(message: string) {
@@ -293,6 +309,8 @@ export interface ParsedTask {
 
 /** Host-only route for one submission. Authentication stays inside the transport. */
 export interface ConnectionRoute {
+  /** Host-only input lookup scoped to one approved attempt. */
+  readonly resolveMedia?: NonNullable<ProviderCallContext['resolveMedia']>
   readonly submissionToken?: string
   readonly taskId?: import('@hua/ids').GenTaskId
   readonly baseUrl?: string
@@ -495,6 +513,7 @@ export class HuaGenerationService implements GenerationService {
     try {
       // Parse defaults before checking media capabilities so the same resolved config is used by estimate and submit.
       params = spec.paramsSchema.parse(parsedDraft.params)
+      checkReferenceVideo(parsedDraft.model, parsedDraft.media)
       validateMedia(spec.capabilities, parsedDraft.media)
       const config = spec.prepareConfig({ params, media: parsedDraft.media })
       const parsedConfig = spec.parseConfig(config)
@@ -553,6 +572,10 @@ export class HuaGenerationService implements GenerationService {
     if (spec.apiFormats !== undefined && !spec.apiFormats.includes(route.format)) {
       throw new GenerationError(`Model ${String(task.model)} does not support ${route.format}`, 'HUA_GEN_UNSUPPORTED')
     }
+    checkReferenceVideo(task.model, task.media)
+    if (process.env.HUA_MODEL_MODE === 'real' && route.source === 'byok' && task.media.length && !route.resolveMedia) {
+      throw new InputMediaError('媒体解析服务不可用，请检查媒体库是否已启用。')
+    }
     const caller = this.callers.resolve(route.format, task.model)
     const parsed: ParsedTask = {
       model: task.model,
@@ -565,6 +588,7 @@ export class HuaGenerationService implements GenerationService {
       connectionId: route.connectionId,
       source: route.source,
       transport: route.transport,
+      ...(route.resolveMedia && { resolveMedia: route.resolveMedia }),
       ...(route.submissionToken === undefined ? {} : { submissionToken: route.submissionToken }),
       ...(route.signal === undefined ? {} : { signal: route.signal }),
       ...(route.taskId === undefined ? {} : { taskId: route.taskId }),
