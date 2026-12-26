@@ -66,7 +66,9 @@ import {
   applyGroupDragChanges,
   canGroupSelection,
   getGroupDescendantIds,
+  GROUP_PADDING_BOTTOM,
   GROUP_PADDING_TOP,
+  GROUP_PADDING_X,
   isGroupNodeType,
   isSectionCard,
   projectGroupedGraph,
@@ -1509,6 +1511,25 @@ export function Surface({
       } else if (generation?.groupNodes) {
         await generation.groupNodes(canvasId, ids, kind)
       }
+      const surface = area.current
+      const instance = flow.current
+      if (!surface || !instance || activeCanvasRef.current !== canvasId) return
+      // The members can extend behind the conversation after a resize. Include the raised group header.
+      const members = getNodesBounds([...cards])
+      const header = GROUP_PADDING_TOP + 18
+      const bounds = {
+        x: members.x - GROUP_PADDING_X, y: members.y - header,
+        width: members.width + GROUP_PADDING_X * 2, height: members.height + header + GROUP_PADDING_BOTTOM,
+      }
+      const view = instance.getViewport()
+      const width = surface.clientWidth
+      const height = (surface.querySelector('[data-canvas-selection-bar]')?.getBoundingClientRect().top
+        ?? surface.getBoundingClientRect().bottom) - surface.getBoundingClientRect().top
+      const left = bounds.x * view.zoom + view.x
+      const top = bounds.y * view.zoom + view.y
+      if (left < 0 || top < 0 || left + bounds.width * view.zoom > width || top + bounds.height * view.zoom > height) {
+        void instance.setViewport(getViewportForBounds(bounds, width, height, 0.01, view.zoom, 0.08))
+      }
     } catch {
       setFailed(true)
     } finally {
@@ -1860,7 +1881,11 @@ export function Surface({
     if (overview) selectNodes(new Set())
     focusPane()
   }, [overview, selectNodes, focusPane])
-  const startMove = useCallback(() => { closeContextMenu(); setMoving(true) }, [closeContextMenu])
+  const startMove = useCallback((event: MouseEvent | TouchEvent | null) => {
+    closeContextMenu()
+    // Programmatic reframing has no pointer event. Keep the composer interactive during it.
+    if (event) setMoving(true)
+  }, [closeContextMenu])
   const sendSelection = useCallback(() => { void sendNodesToAgent(selectedNodes) }, [selectedNodes, sendNodesToAgent])
   const [vocabulary, setVocabulary] = useState<{ id: CanvasId; names: ReturnType<typeof assetNames> | null }>()
   useEffect(() => {
@@ -1909,14 +1934,19 @@ export function Surface({
       const bottom = panel.top - 12
       const barBelow = bar && bar.top >= box.bottom
       if (!clipped && box.top + height <= bottom && (!barBelow || bar.bottom <= bottom) && box.top >= bounds.top) return
-      const entry = surface.querySelector(`.${css.entry}`)?.getBoundingClientRect()
       const center = box.left - bounds.left + box.width / 2
-      const nextCenter = clipped || (entry?.width && bar && bar.right > entry.left - 8) ? bounds.width / 2 : center
       const top = bounds.top + (bar?.height ?? 0) + 22
       const space = bottom - top
       if (space < 1) return
       const view = instance.getViewport()
       const scale = Math.min(1, space / height, (bounds.width - 16) / box.width)
+      // Keep the drop area beside the card free. Pan only as far as the outer handle needs.
+      const inset = Math.min(bounds.width / 2, (box.width / 2 + 32 * view.zoom) * scale)
+      const entry = surface.querySelector(`.${css.entry}`)?.getBoundingClientRect()
+      const right = bar && entry?.width && barBelow
+        ? Math.min(bounds.width - inset, entry.left - bounds.left - bar.width / 2 - 8)
+        : bounds.width - inset
+      const nextCenter = Math.max(inset, Math.min(center, right))
       const nextTop = Math.max(top, Math.min(box.top, bottom - height * scale))
       void instance.setViewport({
         zoom: view.zoom * scale,

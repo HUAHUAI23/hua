@@ -184,6 +184,24 @@ it('跳号与重连补读最新候选，应用后刷新回执，解绑后停止�
   await expect(revoked).rejects.toMatchObject({ code: 'HUA_CHAIN_FORBIDDEN' })
 })
 
+it('个人包 Remote 的三段预览使用执行链的协议与有序模块', async () => {
+  const { ctx, peer } = await setup()
+  const invoke = (method: string, args: Record<string, unknown> = {}) =>
+    ctx.typertGateway.invoke({ namespace: 'promptPacks', method, args, peer })
+  const pack = ctx.promptPacks.createPackage({ name: '分镜', description: '' })
+  const key = { id: pack.id, chain: 'writing.storyboard', locale: 'zh-Hans' } as const
+  const items = [{ name: '个人模块', content: '只拍背影', isEnabled: true }]
+  await expect(invoke('replaceModules', { ...key, items, expectedRev: pack.rev })).resolves.toMatchObject({ status: 'saved' })
+  const { activeRev } = ctx.promptPacks.catalog()
+  await invoke('activatePackage', { id: pack.id, expectedRev: pack.rev + 1, activeRev })
+  const protocols = chains.localChains.resolve('storyboard', key.locale).protocols
+  const preview = await invoke('preview', key)
+  expect(preview).toHaveProperty('system', expect.stringContaining(protocols.system.trim()))
+  expect(preview).toHaveProperty('modules', expect.stringContaining('只拍背影'))
+  expect(preview).toHaveProperty('output', expect.stringContaining(protocols.output.trim()))
+  expect(preview).toHaveProperty('prompt', ctx.promptPacks.assemble(key.chain, key.locale, protocols))
+})
+
 it('提示词 Remote 仅允许修改模块正文和启用状态，订阅与 Host 共用修订', async () => {
   const { ctx, peer } = await setup()
   const args = { chain: 'writing.screenplay', locale: 'en' }
@@ -194,12 +212,18 @@ it('提示词 Remote 仅允许修改模块正文和启用状态，订阅与 Host
   const iterator = stream[Symbol.asyncIterator]()
   expect((await iterator.next()).value).toEqual(await invoke('list'))
   const moduleKey = 'continuity'
+  const version = () => {
+    const { packageId, activeRev, rev } = ctx.promptPacks.list('writing.screenplay', 'en').find(item => item.key === moduleKey)!
+    return { packageId, activeRev, rev }
+  }
+  const expected = version()
   const update = { content: 'continuity', isEnabled: false }
-  await expect(invoke('save', { moduleKey, input: { ...update, system: 'forged' }, expectedRev: null }))
+  await expect(invoke('save', { moduleKey, input: { ...update, system: 'forged' }, expected }))
     .rejects.toMatchObject({ code: 'HUA_PROMPT_PACK_INVALID_INPUT' })
-  const saved = await invoke('save', { moduleKey, input: update, expectedRev: null })
+  const saved = await invoke('save', { moduleKey, input: update, expected })
   expect((await iterator.next()).value).toContainEqual(saved)
-  await expect(invoke('reset', { moduleKey, expectedRev: 1 })).resolves.toMatchObject({ source: 'default', rev: 2 })
+  await expect(invoke('reset', { moduleKey, expected })).rejects.toMatchObject({ code: 'HUA_PROMPT_PACK_REV_CONFLICT' })
+  await expect(invoke('reset', { moduleKey, expected: version() })).resolves.toMatchObject({ source: 'default', rev: 2 })
   await expect(invoke('assemble')).rejects.toThrow()
   await iterator.return?.()
 })

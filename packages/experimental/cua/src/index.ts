@@ -14,6 +14,7 @@ import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { z } from 'zod'
 import { NativeClient, NativeError, type NativeClientConfig, type NativeChannelFactory } from './native-client.ts'
 import { SystemInputControl } from './system-input.ts'
+import { DesktopActivity, desktopParent } from './desktop-activity.ts'
 import { CuaHeldInputs } from './held-inputs.ts'
 import { withHeldInputGuidance, withSystemInputGuidance } from './guidance.ts'
 import { CuaPermissionStore } from './permission-store.ts'
@@ -263,6 +264,8 @@ export function installCua(ctx: Context, config: CuaConfig, backend: CuaBackend)
 
 function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend, native: NativeClientConfig,
   access: ReturnType<typeof installCuaAccess>, systemInput: boolean): () => void | Promise<void> {
+  const parent = desktopParent()
+  const activity = parent && new DesktopActivity(ctx, parent)
   const heldInputs = backend.heldInputState ? new CuaHeldInputs(ctx) : undefined
   const systemInputControl = systemInput ? new SystemInputControl(ctx, config.requireSystemInputApproval) : undefined
   const requestSchema = systemInput ? SystemInputRequest : Request
@@ -309,6 +312,7 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
     return owner
   }
   return ctx.effect(function* () {
+    if (activity) yield* activity.install(heldInputs)
     if (heldInputs) yield* heldInputs.install()
     yield async () => {
       lifetime.abort()
@@ -332,7 +336,7 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
       else if (useSystemInput !== undefined) params.useSystemInput = useSystemInput
       if (heldInputs && (method === 'sendKeyEvent' || method === 'toggleMouse') && params.direction === 'down') {
         const owner = await heldInputs.ready(agent)
-        owner.track(client, ctx.agents.turnBoundaryOf(agent.session).openTurnStartSeq !== null)
+        owner.track(client, ctx.agents.turnBoundaryOf(agent.session).openTurnStartSeq !== null, () => activity?.retain(agent))
       }
       const nativeParams = method === 'findApps'
         ? { ...params, maxAppMatches: config.maxAppMatches }
@@ -395,6 +399,7 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
         }).parse(result)
         await access.select(agent, client, prepared.appHandle, identity, signal, applicationIcon, legacyPersistable)
         signal.throwIfAborted()
+        activity?.show(agent, identity.name)
         const selected = prepared.running
           ? prepared
           : AppResult.parse(await access.run(client, prepared.appHandle, signal,
@@ -478,7 +483,10 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
             return result
           }
           return 'appHandle' in request.params
-            ? access.run(nativeClient, request.params.appHandle as CuaAppHandle, signal, dispatch, route?.prepare)
+            ? access.run(nativeClient, request.params.appHandle as CuaAppHandle, signal, (authorized, name) => {
+              activity?.show(agent, name)
+              return dispatch(authorized)
+            }, route?.prepare)
             : dispatch(signal)
         })()
         pending.set(operation, agent)

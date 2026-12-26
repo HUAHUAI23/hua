@@ -1,4 +1,4 @@
-/** 剧本卡片：书本封面、标题、一句简介、集数和更新时间。版式参考 mina `ScriptListPage` 的 `ScriptCard`。 */
+/** 作品卡片：书本封面、标题、一句简介、集数和更新时间。版式参考 mina `ScriptListPage` 的 `ScriptCard`。 */
 import type { ScriptSummary } from '@hua/playbooks/types'
 import { computeBookCompletedStages, formatUpdatedAt } from './domain.ts'
 import { formatMessage, type TranslateFn } from './locales.ts'
@@ -34,7 +34,7 @@ export function ScriptCard({ actions, script, onOpen, t }: ScriptCardProps) {
           <span className={styles.scriptCardTitle}>{script.title}</span>
           <span className={styles.scriptCardExcerpt}>{detail?.excerpt}</span>
           <span className={styles.scriptCardMeta}>
-            <span>{detail ? formatMessage(t('episodeTotal'), { count: detail.episodes }) : ''}</span>
+            {detail?.episodes !== undefined && <span>{formatMessage(t('episodeTotal'), { count: detail.episodes })}</span>}
             <time dateTime={new Date(script.updatedAt).toISOString()}>
               {formatUpdatedAt(script.updatedAt, Date.now(), t('localeTag'))}
             </time>

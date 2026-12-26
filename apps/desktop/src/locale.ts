@@ -1,6 +1,13 @@
 /** Typed shell copy for every shipped language owned by the Electron shell. */
 
 const enMessages = {
+  cuaOperating: 'Operating {app}',
+  cuaStop: 'Stop',
+  cuaStopAll: 'Stop all',
+  cuaShortcutUnavailable: 'Shortcut unavailable',
+  cuaWindowUnavailable: 'The Computer Use window could not open.',
+  cuaStopFailed: 'Could not send the stop request.',
+  cuaStopInChat: 'You can stop in the conversation.',
   cliCommandMenu: 'Manage dsh Command…',
   cliCommandTitle: 'Manage dsh Command',
   cliCommandLocation: 'Desktop command: {path}',
@@ -202,6 +209,13 @@ const enMessages = {
 export type DesktopMessages = { readonly [Key in keyof typeof enMessages]: string }
 
 const zhMessages = {
+  cuaOperating: '正在操作：{app}',
+  cuaStop: '停止',
+  cuaStopAll: '全部停止',
+  cuaShortcutUnavailable: '快捷键不可用',
+  cuaWindowUnavailable: '无法显示电脑操作小窗',
+  cuaStopFailed: '停止请求发送失败',
+  cuaStopInChat: '可在对话中停止',
   cliCommandMenu: '管理 dsh 命令…',
   cliCommandTitle: '管理 dsh 命令',
   cliCommandLocation: 'Desktop 命令：{path}',
@@ -401,6 +415,13 @@ const zhMessages = {
 
 /** Japanese copy, checked against the English keys. */
 export const ja = {
+  cuaOperating: '操作中：{app}',
+  cuaStop: '停止',
+  cuaStopAll: 'すべて停止',
+  cuaShortcutUnavailable: 'ショートカットが使えません',
+  cuaWindowUnavailable: '操作ウィンドウを表示できません。',
+  cuaStopFailed: '停止リクエストを送信できませんでした。',
+  cuaStopInChat: '会話から停止できます。',
   cliCommandMenu: 'dsh コマンドを管理…',
   cliCommandTitle: 'dsh コマンドを管理',
   cliCommandLocation: 'デスクトップコマンド: {path}',
@@ -600,6 +621,13 @@ export const ja = {
 
 /** Spanish dictionary, checked against the English keys. */
 export const es = {
+  cuaOperating: 'Controlando {app}',
+  cuaStop: 'Detener',
+  cuaStopAll: 'Detener todo',
+  cuaShortcutUnavailable: 'Atajo no disponible',
+  cuaWindowUnavailable: 'No se pudo abrir la ventana de control.',
+  cuaStopFailed: 'No se pudo enviar la solicitud de detención.',
+  cuaStopInChat: 'Puedes detener la operación en el chat.',
   cliCommandMenu: 'Administrar el comando dsh…',
   cliCommandTitle: 'Administrar el comando dsh',
   cliCommandLocation: 'Comando de escritorio: {path}',
@@ -799,6 +827,13 @@ export const es = {
 
 /** French dictionary, checked against the English keys. */
 export const fr = {
+  cuaOperating: 'Contrôle de {app}',
+  cuaStop: 'Arrêter',
+  cuaStopAll: 'Tout arrêter',
+  cuaShortcutUnavailable: 'Raccourci indisponible',
+  cuaWindowUnavailable: 'Impossible d’afficher la fenêtre de contrôle.',
+  cuaStopFailed: 'Impossible d’envoyer la demande d’arrêt.',
+  cuaStopInChat: 'Vous pouvez arrêter depuis la conversation.',
   cliCommandMenu: 'Gérer la commande dsh…',
   cliCommandTitle: 'Gérer la commande dsh',
   cliCommandLocation: 'Commande de bureau : {path}',
@@ -998,6 +1033,13 @@ export const fr = {
 
 /** German dictionary, checked against the English keys. */
 export const de = {
+  cuaOperating: 'Steuerung von {app}',
+  cuaStop: 'Stoppen',
+  cuaStopAll: 'Alle stoppen',
+  cuaShortcutUnavailable: 'Tastenkürzel nicht verfügbar',
+  cuaWindowUnavailable: 'Das Steuerungsfenster konnte nicht geöffnet werden.',
+  cuaStopFailed: 'Die Stoppanfrage konnte nicht gesendet werden.',
+  cuaStopInChat: 'Sie können den Vorgang im Chat stoppen.',
   cliCommandMenu: 'dsh-Befehl verwalten…',
   cliCommandTitle: 'dsh-Befehl verwalten',
   cliCommandLocation: 'Desktop-Befehl: {path}',
@@ -1197,6 +1239,13 @@ export const de = {
 
 /** Russian dictionary, checked against the English keys. */
 export const ru = {
+  cuaOperating: 'Управление: {app}',
+  cuaStop: 'Остановить',
+  cuaStopAll: 'Остановить все',
+  cuaShortcutUnavailable: 'Сочетание клавиш недоступно',
+  cuaWindowUnavailable: 'Не удалось открыть окно управления.',
+  cuaStopFailed: 'Не удалось отправить запрос на остановку.',
+  cuaStopInChat: 'Остановить можно в чате.',
   cliCommandMenu: 'Управление командой dsh…',
   cliCommandTitle: 'Управление командой dsh',
   cliCommandLocation: 'Команда Desktop: {path}',
@@ -1396,6 +1445,13 @@ export const ru = {
 
 /** Portuguese dictionary, checked against the English keys. */
 export const pt = {
+  cuaOperating: 'Controlando {app}',
+  cuaStop: 'Parar',
+  cuaStopAll: 'Parar tudo',
+  cuaShortcutUnavailable: 'Atalho indisponível',
+  cuaWindowUnavailable: 'Não foi possível abrir a janela de controle.',
+  cuaStopFailed: 'Não foi possível enviar o pedido de parada.',
+  cuaStopInChat: 'Você pode parar na conversa.',
   cliCommandMenu: 'Gerenciar comando dsh…',
   cliCommandTitle: 'Gerenciar comando dsh',
   cliCommandLocation: 'Comando da área de trabalho: {path}',

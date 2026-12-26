@@ -24,7 +24,7 @@ export interface BoundScope {
 }
 
 const uuidSchema = z.string().regex(UUID_V7_PATTERN)
-const runIdSchema = uuidSchema.transform(value => brandString<ChainRunId>(value))
+export const runIdSchema = uuidSchema.transform(value => brandString<ChainRunId>(value))
 const styleIdSchema = uuidSchema.transform(value => brandString<StyleProfileId>(value))
 const basisSchema = z.strictObject({ documentId: DocumentIdSchema, version: z.int().positive() })
 const sourceSchema = basisSchema.extend({

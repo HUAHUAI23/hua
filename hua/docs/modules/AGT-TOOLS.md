@@ -24,6 +24,9 @@
 | 画布 | 读画布；新建节点；修改节点；移动节点；删除节点；连接节点；断开连接；编组；解组；选用版本 | 新建只支持文本和生图，修改只支持文本；断开、选用版本缺失；解组混在 `canvas_remove_nodes` 中 |
 | 写作 | 写剧本；改剧本；写分镜表；改分镜表 | 写剧本与写分镜藏在 `chain_run` 的参数中 |
 | 资产 | 从剧本抽取资产；列出；读取；新建；修改；删除；生成资产图；为资产选用图片 | 抽取藏在 `chain_run` 中；新建与修改合在 `asset_upsert`；生成资产图需先手工建节点 |
+| 提示词包 | `prompt_pack_list` 列出包和当前选择，`prompt_pack_read` 读取模块，`prompt_pack_preview` 预览三段提示词，`prompt_pack_export` 导出 JSON | 返回包 ID 与版本、模块键与内容、预览文本或可导入文件内容 |
+| 提示词包 | `prompt_pack_create` 新建、`prompt_pack_copy` 复制、`prompt_pack_import` 导入、`prompt_pack_rename` 改名与说明、`prompt_pack_activate` 激活、`prompt_pack_delete` 删除 | 单次确认后返回包与版本或已删除 ID |
+| 提示词模块 | `prompt_module_add` 追加、`prompt_module_edit` 修改名称、正文或开关、`prompt_module_move` 移动、`prompt_module_delete` 删除 | 展示差异并确认后返回包版本和有序模块键，冲突保留双方内容 |
 | 风格 | 设定画面风格 | 藏在 `chain_run` 中 |
 | 分镜到画布 | 把分镜表放到画布 | 拆成 `chain_compile`、`chain_apply` 两步 |
 | 生成 | 生成图片；生成视频；运行一组节点 | 已有 |
@@ -32,7 +35,7 @@
 | 文档 | 列出；读取；新建；保存；查看历史；恢复旧版本 | 历史与恢复缺失 |
 | 文件 | 导入到画布；从画布导出 | 已有：`canvas_import_media`、`canvas_export_media` |
 | 成片 | 合成成片 | 已有 |
-| 后台任务 | 查询进度；取消 | `task_*`、`flow_status`、`compose_*`、`chain_*`、`reference_*`、`playbook_*` 各有一套 |
+| 后台任务 | 查询进度 `check_task`；取消 `cancel_task` | taskId 接受任务 ID、运行 ID 或本会话提交回执的 jobId。返回状态、进度、已确认费用、费用是否待核实、结果 ID 和失败码 |
 | 通用 | 运行程序；读写文件；上网；操作电脑；子任务 | 底座已有；电脑操作未启用（#807） |
 
 文字创作的阶段推进、确认和改稿沿用同一套写作工具，工作台只决定当前作品和阶段。

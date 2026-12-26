@@ -25,6 +25,7 @@ export function fixture() {
   onTestFinished(cleanup)
   database.registerMigrations('prompt_packs', PROMPT_PACK_MIGRATIONS)
   database.registerBackupTable({ table: 'prompt_modules', entityType: 'prompt_module' })
+  database.registerBackupTable({ table: 'prompt_packages', entityType: 'prompt_package' })
   const documents = createFakeDocuments()
   const doc = documents.create(scope, { kind: 'storyboard', title: '稿', content: '前渡口后', author: 'person' })
   const storyboard = { documentId: doc.id, version: 1, range: { from: 1, to: 3 } }

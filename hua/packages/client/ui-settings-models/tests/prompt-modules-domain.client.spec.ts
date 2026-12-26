@@ -1,4 +1,4 @@
-import type { PromptModuleState } from '@hua/prompt-packs/types'
+import type { SelectedPromptModule } from '@hua/prompt-packs/types'
 import { describe, expect, it } from 'vitest'
 import {
   PROMPT_CHAIN_KEYS,
@@ -9,6 +9,7 @@ import {
   createPromptModuleEditorItems,
   draftValidationErrorKey,
   extractPromptPackErrorCode,
+  followSavedCopy,
   formatRevisionText,
   isDraftDirty,
   isOlderRevision,
@@ -19,8 +20,8 @@ import {
   validatePromptModuleDraft,
 } from '../src/client/prompt-modules-domain.ts'
 
-const baseModule: PromptModuleState = {
-  key: 'role',
+const baseModule: SelectedPromptModule = {
+  key: 'role', packageId: 'A', activeRev: 1,
   name: 'Screenwriter role',
   content: 'Write a concise screenplay.',
   isEnabled: true,
@@ -29,7 +30,7 @@ const baseModule: PromptModuleState = {
   rev: null,
 }
 
-const overriddenModule: PromptModuleState = {
+const overriddenModule: SelectedPromptModule = {
   ...baseModule,
   content: 'Write a dramatic screenplay.',
   source: 'override',
@@ -84,6 +85,44 @@ describe('prompt-modules-domain', () => {
     expect(mapPromptPackErrorKey(new Error('network down'))).toBe('promptsErrorGeneric')
   })
 
+  it('首次保存的回执不会覆盖其他模块的新正文、缺失或再次切包冲突', () => {
+    const builtin = { ...baseModule, packageId: 'builtin' }
+    const original = { ...builtin, key: 'pacing' }
+    const saved = { ...original, packageId: 'personal', activeRev: 2, rev: 1 }
+    const copy = { ...builtin, packageId: saved.packageId, activeRev: saved.activeRev }
+    const [entry] = createPromptModuleEditorItems([builtin])
+    const dirty = { ...entry!, draft: { content: '草稿', isEnabled: false } }
+    for (const snapshot of [
+      [],
+      [{ ...copy, content: '外部修改', rev: 1 }],
+      [{ ...copy, isEnabled: false }],
+      [{ ...copy, activeRev: 4 }],
+      [{ ...copy, packageId: 'other', activeRev: 3 }],
+    ]) {
+      const [conflicted] = mergeServerPromptModules([dirty], snapshot)
+      expect(followSavedCopy(conflicted!, original, saved)).toBe(conflicted)
+    }
+  })
+
+  it('跨包保留草稿，拒绝同步到另一个包，允许切回原包后显式同步', () => {
+    const [initial] = createPromptModuleEditorItems([overriddenModule])
+    const draft = { content: 'A 草稿', isEnabled: true }
+    const dirty = [{ ...initial!, draft }]
+    const other = { ...overriddenModule, packageId: 'B', activeRev: 2 }
+    const sync = { adoptRevKeepDraftKey: 'role' }
+    const conflict = mergeServerPromptModules(dirty, [other], sync)
+    expect(conflict[0]).toMatchObject({ server: overriddenModule, draft, conflict: { latestServer: other } })
+    const empty = mergeServerPromptModules(conflict, [])
+    expect(empty[0]).toMatchObject({ server: overriddenModule, draft, conflict: { missing: true } })
+    expect(mergeServerPromptModules(empty, [], { forceResetKey: 'role' })).toEqual([])
+    const back = { ...overriddenModule, activeRev: 4 }
+    expect(mergeServerPromptModules(empty, [back], sync)[0]).toMatchObject({ server: back, draft, conflict: null })
+    const latest = { ...other, rev: null }
+    const clean = mergeServerPromptModules([initial!], [latest])
+    expect(clean[0]?.server).toEqual(latest)
+    expect(mergeServerPromptModules(clean, [overriddenModule])).toEqual(clean)
+  })
+
   it('merges incoming snapshots while preserving dirty drafts and flagging conflicts', () => {
     const initial = createPromptModuleEditorItems([baseModule])
     // Clean item updates seamlessly
@@ -97,7 +136,7 @@ describe('prompt-modules-domain', () => {
       ...updatedClean[0]!,
       draft: { content: 'My unsaved local draft', isEnabled: false },
     }]
-    const newerServer: PromptModuleState = { ...overriddenModule, content: 'Server v3', rev: 3 }
+    const newerServer: SelectedPromptModule = { ...overriddenModule, content: 'Server v3', rev: 3 }
     const conflicted = mergeServerPromptModules(dirtyItems, [newerServer])
     expect(conflicted[0]?.draft).toEqual({ content: 'My unsaved local draft', isEnabled: false })
     expect(conflicted[0]?.server.rev).toBe(2)
@@ -141,7 +180,7 @@ describe('prompt-modules-domain', () => {
     expect(afterStaleDirty[0]?.conflict).toBeNull()
 
     // Conflicted item with known rev 3 does not regress conflict.latestServer when rev 2 arrives
-    const rev3: PromptModuleState = { ...overriddenModule, content: 'Server v3', rev: 3 }
+    const rev3: SelectedPromptModule = { ...overriddenModule, content: 'Server v3', rev: 3 }
     const conflicted = mergeServerPromptModules(dirtyRev2, [rev3])
     const afterOlderConflict = mergeServerPromptModules(conflicted, [overriddenModule])
     expect(afterOlderConflict[0]?.conflict?.latestServer?.rev).toBe(3)

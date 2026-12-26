@@ -1,4 +1,4 @@
-/** 作品域还没有发布过方法时，新建剧本使用的内置方法。阶段划分取自 mina 默认短剧方法的骨架。 */
+/** 作品域还没有发布过方法时，新建作品使用的内置方法。阶段划分取自 mina 默认短剧方法的骨架。 */
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ContextRef, MethodDefinition, MethodId, StageId, StepDefinition, StepId } from '@hua/playbooks/types'
 import type { PlaybooksLocaleKey, TranslateFn } from './locales.ts'

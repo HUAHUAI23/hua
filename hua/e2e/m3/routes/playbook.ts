@@ -1,5 +1,5 @@
 /**
- * 路线 B：剧本工作台路线（`playbooks`）离线验收固定输入、脚本化回放与预期账本。
+ * 路线 B：文字创作路线（`playbooks`）离线验收固定输入、脚本化回放与预期账本。
  * 覆盖 PLY.md §1/§3.2/§10、CHN.md §1/§10：
  * - 发布不可变方法快照与创建三集作品
  * - UI 采纳第 1 集，Agent 续写第 2、3 集（按集承接）
@@ -19,7 +19,7 @@ export const PLAYBOOK_SOURCE_OUTLINE =
 /** 路线 B 完整离线验收规格与预期版本/计费账本。 */
 export const PLAYBOOK_ROUTE_SCENARIO: M3RouteScenario = {
   id: 'playbook',
-  title: '剧本工作台：三集按集承接、跨阶段过期传播与精确交接',
+  title: '文字创作：三集按集承接、跨阶段过期传播与精确交接',
   summary:
     '发布本地方法快照并创建三集作品，验证 UI 与 Agent 协同采纳、审批拒绝零调用、第 2 集大纲改稿后的跨阶段过期传播、重启对账去重以及向分镜链交接确切版本。',
   entryPoint: 'panel:playbooks',

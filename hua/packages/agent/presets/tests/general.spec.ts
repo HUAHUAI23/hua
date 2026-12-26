@@ -240,7 +240,7 @@ it('fails binding when storyAssets is absent', async () => {
 it('exposes local composition and chain tools when their services are available', async () => {
   const { ctx, open } = await host({ filmServices: true })
   const general = await open('general-compose')
-  for (const name of ['compose_final_cut', 'compose_status', 'compose_cancel', 'compile_shots', 'write_script']) {
+  for (const name of ['compose_final_cut', 'check_task', 'cancel_task', 'compile_shots', 'write_script']) {
     expect(ctx.huaTools.get(name, general)).toBeDefined()
   }
 })
@@ -251,11 +251,11 @@ it('isolates tools and services across sessions and intersects Agent restriction
   const agent = await open('general')
   const tools = () => ctx.tools.getAll(agent).map(row => row.name).sort()
   expect(tools()).toEqual([
-    'asset_attach_image', 'asset_list', 'asset_read', 'asset_upsert', 'canvas_add_nodes',
+    'asset_attach_image', 'asset_list', 'asset_read', 'asset_upsert', 'cancel_task', 'canvas_add_nodes',
     'canvas_connect', 'canvas_disconnect', 'canvas_export_media', 'canvas_group', 'canvas_import_media', 'canvas_move_nodes', 'canvas_read', 'canvas_remove_nodes',
-    'canvas_select_output', 'canvas_ungroup', 'canvas_update_node', 'doc_create', 'doc_list', 'doc_read', 'doc_save', 'flow_run', 'flow_status', 'generate_image', 'generate_video', 'media_view',
-    'reference_analyze', 'reference_attach', 'reference_cancel', 'reference_detach', 'reference_read', 'reference_sample', 'reference_save',
-    'skill', 'task_cancel', 'task_status', 'todo_write',
+    'canvas_select_output', 'canvas_ungroup', 'canvas_update_node', 'check_task', 'doc_create', 'doc_list', 'doc_read', 'doc_save', 'flow_run', 'generate_image', 'generate_video', 'media_view',
+    'reference_analyze', 'reference_attach', 'reference_detach', 'reference_read', 'reference_sample', 'reference_save',
+    'skill', 'todo_write',
   ])
   expect(ctx.tools.getAll()).toEqual([])
   expect(ctx.get('huaTools')).toBeDefined()
@@ -263,8 +263,8 @@ it('isolates tools and services across sessions and intersects Agent restriction
   expect(ctx.agentPresets.inspectCompositions(agent.ctx)[0]?.leakedServices).toEqual([])
   expect(ctx.huaTools.get('generate_image', agent)?.sideEffect).toBe('spend')
   expect(ctx.huaTools.get('generate_video', agent)?.sideEffect).toBe('spend')
-  expect(ctx.huaTools.get('task_status', agent)?.sideEffect).toBe('read')
-  expect(ctx.huaTools.get('task_cancel', agent)?.sideEffect).toBe('draft')
+  expect(ctx.huaTools.get('check_task', agent)?.sideEffect).toBe('read')
+  expect(ctx.huaTools.get('cancel_task', agent)?.sideEffect).toBe('draft')
   expect((await ctx.systemPrompt.assemble(assembleContextFor(agent))).sections.map(row => row.text)).toContain(persona)
   agent.ctx.tools.restrict({ deny: ['generate_image', 'canvas_add_nodes'] })
   expect(tools()).not.toContain('generate_image')

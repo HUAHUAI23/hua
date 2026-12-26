@@ -123,6 +123,7 @@ async function createWatchReplayHost(options: {
   const { database, path, cleanup } = openTestDatabase()
   onTestFinished(cleanup)
   database.registerMigrations('prompt_packs', PROMPT_PACK_MIGRATIONS)
+  database.registerBackupTable({ table: 'prompt_packages', entityType: 'prompt_package' })
   database.registerBackupTable({ table: 'prompt_modules', entityType: 'prompt_module' })
 
   const sessionRoot = join(dirname(path), 'sessions')
@@ -264,6 +265,8 @@ async function createWatchReplayHost(options: {
 
   return {
     database,
+    services,
+    promptPacks,
     ctx,
     session,
     media,
@@ -540,6 +543,38 @@ describe('watch chain unit behavior', () => {
 })
 
 describe('watch chain offline replay (out-of-order, missing modality, unauthorized, read-only)', () => {
+  it.each(['切包', '编辑'])('读取第一段媒体时%s，所有看片区间仍使用报价前捕获的提示词', async change => {
+    const host = await createWatchReplayHost()
+    const { promptPacks, services, scope } = host
+    const mediaId = host.media.addMedia({ mime: 'video/mp4', bytes: 8192, durationMs: 4000, status: 'ready' }, [scope])
+    const pack = promptPacks.copyPackage('builtin', '看片', 0)
+    promptPacks.activatePackage(pack.id, pack.rev, promptPacks.catalog().activeRev)
+    const original = promptPacks.capture('production.watch', 'zh-Hans')
+    const read = services.readMedia
+    const reader = vi.spyOn(services, 'readMedia').mockImplementationOnce((...args) => {
+      if (change === '切包') {
+        const empty = promptPacks.createPackage({ name: '空包', description: '' })
+        promptPacks.activatePackage(empty.id, empty.rev, promptPacks.catalog().activeRev)
+      } else {
+        expect(promptPacks.replaceModules(pack.id, 'production.watch', 'zh-Hans', [], pack.rev).status).toBe('saved')
+      }
+      return read(...args)
+    })
+    const quote = await host.prepareQuote({
+      scope, locale: 'zh-Hans', idempotencyKey: 'watch-snapshot', chain: 'watch',
+      intent: { segments: [{ mediaId, fromMs: 0, toMs: 2000 }, { mediaId, fromMs: 2000, toMs: 4000 }] },
+    })
+    expect(reader).toHaveBeenCalledTimes(2)
+    expect(promptPacks.capture('production.watch', 'zh-Hans').modules).toEqual([])
+    expect(quote.units).toHaveLength(2)
+    for (const unit of quote.units) {
+      expect(unit.packageVersion).toBe(quote.input.packDigest)
+      expect(unit.prompt.source).toMatchObject({ id: pack.id, rev: pack.rev })
+      expect(unit.prompt.modules).toEqual(original.modules.filter(item => item.isEnabled))
+      expect(unit.request.system).toBe(quote.units[0].request.system)
+    }
+  })
+
   it('重放乱序完成、受限并发与单段修复：严格按输入顺序返回时间/匹配/差异/未知项，冷恢复 Session 并强制报告只读', async () => {
     const host = await createWatchReplayHost({ concurrency: 2, maxRepairs: 2 })
     const videoA = host.media.addMedia({ mime: 'video/mp4', bytes: 8192, durationMs: 10_000, status: 'ready' }, [host.scope])

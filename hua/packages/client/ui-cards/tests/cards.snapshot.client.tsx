@@ -339,9 +339,9 @@ it('cold-recovers asset and document change cards from Session events without wr
 
   expect(firstTexts).toMatchInlineSnapshot(`
     [
-      "Story asset savedAgentLinCharacter@char_linLocate in assets",
-      "Asset image attachedAgentLinCharacter@char_linImage @img_lin_1Locate in assets",
-      "Story asset savedAgentOld KeyProp@prop_old_keyLocate in assetsThis story asset is unavailable or may have been deleted.",
+      "Story asset savedAgentLinCharacter@LinLocate in assets",
+      "Asset image attachedAgentLinCharacter@LinImage @img_lin_1Locate in assets",
+      "Story asset savedAgentOld KeyProp@Old KeyLocate in assetsThis story asset is unavailable or may have been deleted.",
       "Document createdAgentEpisode 1Scriptv1Open in editor",
       "Document savedAgentEpisode 1Scriptv1 → v21 upstream refOpen in editorView source versions01a28200-0000-7000-8000-000000000019 · v1",
       "Document savedAgentUntitled documentv2 → v3Open in editorThis document is unavailable or may have been deleted.",
@@ -794,17 +794,18 @@ it.each(['Outdated inputs', 'Checkpoints', 'Input changes'])('opens the recorded
     canvasLayout: {}, documents: {}, cardTasks: {}, playbooks: { list, watch, read },
   }, true)
   onTestFinished(() => runtime.dispose())
-  const workspace = await view.findByTestId('playbooks-scope-select')
-  expect(workspace).toHaveProperty('value', first.id)
+  expect((await view.findByTestId('playbooks-canvas-menu')).textContent).toContain(first.title)
+  expect(view.queryByTestId('playbooks-conversation-pane')).toBeNull()
   const refs = (id: SessionId) => runtime.sessions.retainInfo(id).getSnapshot().referenceCount
-  await waitFor(() => { expect(refs(first.sessionId)).toBeGreaterThan(0) })
+  expect(refs(first.sessionId)).toBe(0)
   const before = refs(second.sessionId)
   const card = (await view.findByText(`Writing · ${title}`)).closest('section')!
   expect(read).not.toHaveBeenCalled()
   expect(watch).not.toHaveBeenCalled()
   fireEvent.click(card.querySelector('button')!)
   const episode = await view.findByLabelText('Episode')
-  expect(workspace).toHaveProperty('value', second.id)
+  expect(view.getByTestId('script-detail-title').textContent).toBe('Two episodes')
+  expect(view.getByTestId('playbooks-conversation-pane').textContent).toContain(second.title)
   expect(list).toHaveBeenLastCalledWith(scope, undefined)
   expect(watch).toHaveBeenCalledWith({ scriptId, scope }, expect.anything())
   expect(read).toHaveBeenNthCalledWith(1, scriptId, position)
@@ -818,6 +819,9 @@ it.each(['Outdated inputs', 'Checkpoints', 'Input changes'])('opens the recorded
   fireEvent.click(card.querySelector('button')!)
   await waitFor(() => { expect(view.getByLabelText('Episode')).toHaveProperty('value', '1') })
   expect(watch).toHaveBeenCalledTimes(1)
+  fireEvent.click(view.getByTestId('script-detail-back'))
+  expect((await view.findByTestId('playbooks-canvas-menu')).textContent).toContain(second.title)
+  await waitFor(() => { expect(refs(second.sessionId)).toBe(before) })
 })
 
 it('opens and reopens the 21st method from its recorded preview after a manual selection', async () => {
@@ -847,16 +851,18 @@ it('opens and reopens the 21st method from its recorded preview after a manual s
   const openPreviewAndCreate = async () => {
     fireEvent.click(card.querySelector('button')!)
     await view.findByRole('heading', { name: target.name })
+    expect(method).toHaveBeenLastCalledWith(target.id)
     fireEvent.click(view.getByTestId('method-use-to-create'))
     expect((await view.findByTestId('playbook-method-picker-trigger')).textContent).toContain(target.name)
+    expect(method.mock.calls.every(([id]) => id === target.id)).toBe(true)
   }
   expect(method).not.toHaveBeenCalled()
   await openPreviewAndCreate()
-  expect(method.mock.calls).toEqual([[target.id]])
   fireEvent.click(view.getByRole('button', { name: 'Cancel' }))
   await view.findByText('Method 20')
   fireEvent.click(view.getByText('Method 1'))
   await view.findByRole('heading', { name: 'Method 1' })
+  method.mockClear()
   await openPreviewAndCreate()
 })
 

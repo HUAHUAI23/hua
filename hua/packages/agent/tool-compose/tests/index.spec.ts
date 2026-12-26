@@ -93,8 +93,8 @@ describe('compose tools', () => {
     const tools = await setup()
     const { ctx, agent, plan, create, attachJob, invoke } = tools
     expect(ctx.huaTools.get('compose_final_cut', agent)).toMatchObject({ sideEffect: 'draft', kind: 'job' })
-    expect(ctx.huaTools.get('compose_status', agent)).toMatchObject({ sideEffect: 'read', kind: 'instant' })
-    expect(ctx.huaTools.get('compose_cancel', agent)).toMatchObject({ sideEffect: 'draft', kind: 'instant' })
+    expect(ctx.huaTools.get('check_task', agent)).toMatchObject({ sideEffect: 'read', kind: 'instant' })
+    expect(ctx.huaTools.get('cancel_task', agent)).toMatchObject({ sideEffect: 'draft', kind: 'instant' })
     const result = await invoke('compose_final_cut', { shotIds: [shotId], requireConfirmedSeams: true })
     const taskId = tools.taskId()
     expect(plan).toHaveBeenCalledWith({ scope: { kind: 'project', id: projectId }, canvasId, shotIds: [shotId], requireConfirmedSeams: true })
@@ -128,8 +128,8 @@ describe('compose tools', () => {
     expect(result.isError).toBe(true)
     expect(JSON.stringify(result)).toContain(taskId)
     expect(JSON.stringify(result)).toContain('切勿重新提交')
-    expect(await tools.invoke('compose_status', { taskId })).toMatchObject({
-      isError: false, value: { taskId, status: 'queued', durationMs: 8000 }, meta: { schema: 'hua.compose.status.v1' },
+    expect(await tools.invoke('check_task', { taskId })).toMatchObject({
+      isError: false, value: { taskId, status: 'queued', durationMs: 8000 }, meta: { schema: 'hua.task.v1' },
     })
     expect(tools.create).toHaveBeenCalledOnce()
   })
@@ -138,14 +138,14 @@ describe('compose tools', () => {
     const own = await setup()
     await own.invoke('compose_final_cut', { edl })
     const taskId = own.taskId()
-    expect(await own.invoke('compose_cancel', { taskId })).toMatchObject({
-      isError: false, value: { taskId, status: 'cancelled' }, meta: { schema: 'hua.compose.cancel.v1' },
+    expect(await own.invoke('cancel_task', { taskId })).toMatchObject({
+      isError: false, value: { taskId, status: 'cancelled' }, meta: { schema: 'hua.task.v1' },
     })
     expect(own.cancel).toHaveBeenCalledExactlyOnceWith(projectId, taskId)
-    expect(await own.invoke('compose_status', { taskId })).toMatchObject({ value: { status: 'cancelled' } })
+    expect(await own.invoke('check_task', { taskId })).toMatchObject({ value: { status: 'cancelled' } })
   })
 
-  it.each(['compose_status', 'compose_cancel'])('%s hides whether another session owns the task', async tool => {
+  it.each(['check_task', 'cancel_task'])('%s hides whether another session owns the task', async tool => {
     const { compose, tasks, invoke, query, cancel } = await setup()
     const owner = SessionId('other-session')
     const { taskId } = await compose.create(projectId, edl, { author: 'agent', sessionId: owner, callId }, `${owner}:${callId}`)
@@ -155,7 +155,7 @@ describe('compose tools', () => {
     const foreign = await invoke(tool, { taskId })
     expect(missing).toMatchObject({
       isError: true,
-      error: { message: '找不到当前会话发起的合成任务。', info: { name: 'HarnessError', code: 'HUA_COMPOSE_NOT_FOUND' } },
+      error: { info: { code: 'HUA_TASK_NOT_FOUND' } },
     })
     expect(foreign).toEqual(missing)
     expect(query).not.toHaveBeenCalled()
@@ -163,7 +163,7 @@ describe('compose tools', () => {
     expect(compose.list(projectId, 1)).toMatchObject([{ taskId, status: 'queued' }])
   })
 
-  it.each(['compose_status', 'compose_cancel'])('%s preserves other local task errors', async tool => {
+  it.each(['check_task', 'cancel_task'])('%s preserves other local task errors', async tool => {
     const { get, invoke, query, cancel } = await setup()
     get.mockImplementationOnce(() => { throw new LocalTaskError('HUA_TASK_STATE_CONFLICT') })
     expect(await invoke(tool, { taskId: uuidv7() })).toMatchObject({
@@ -182,7 +182,7 @@ describe('compose tools', () => {
     const outcome = status === 'succeeded' ? { status, outputMediaId: newMediaObjectId() }
       : { status, error: { code: 'HUA_COMPOSE_RENDER_FAILED', stage: 'transcode', itemIndex: 0 } } as const
     tools.compose.settle(projectId, taskId, outcome)
-    for (const tool of ['compose_status', 'compose_cancel']) {
+    for (const tool of ['check_task', 'cancel_task']) {
       const response = await tools.invoke(tool, { taskId })
       expect(response).toMatchObject({ isError: false, value: outcome, meta: outcome })
       expect(JSON.stringify(response.content)).toContain(outcome.status === 'succeeded' ? outcome.outputMediaId : '条目 0')

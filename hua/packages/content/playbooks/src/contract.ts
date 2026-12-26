@@ -91,7 +91,7 @@ export interface Playbooks {
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
-    /** 剧本工作台，Host 私有的链应用凭据不会暴露给消费者。 */
+    /** 文字创作，Host 私有的链应用凭据不会暴露给消费者。 */
     playbooks: Playbooks
   }
 

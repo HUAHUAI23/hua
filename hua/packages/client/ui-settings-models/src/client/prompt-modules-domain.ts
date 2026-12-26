@@ -1,6 +1,6 @@
 /** Pure domain logic for chain prompt module editing, validation, and optimistic-revision conflict handling. */
 
-import { promptChainKeys, promptLocales, type PromptChainKey, type PromptLocale, type PromptModuleState } from '@hua/prompt-packs/types'
+import { promptChainKeys, promptLocales, type PromptChainKey, type PromptLocale, type SelectedPromptModule } from '@hua/prompt-packs/types'
 import type { ModelsSettingsLocaleKey } from './locales.ts'
 
 /** Ordered CHN chain keys shown in the prompt settings selector. */
@@ -36,12 +36,13 @@ export interface PromptModuleDraft {
 
 /** Conflict state recorded when a module changes on the Host while a local draft exists. */
 export interface PromptModuleConflict {
-  readonly latestServer?: PromptModuleState
+  readonly latestServer?: SelectedPromptModule
+  readonly missing?: boolean
 }
 
 /** Editor view model combining the latest Host state with local draft and conflict status. */
 export interface PromptModuleEditorItem {
-  readonly server: PromptModuleState
+  readonly server: SelectedPromptModule
   readonly draft: PromptModuleDraft
   readonly conflict: PromptModuleConflict | null
   readonly errorKey: ModelsSettingsLocaleKey | null
@@ -82,7 +83,7 @@ export function localeLabelKey(locale: PromptLocale): ModelsSettingsLocaleKey {
 }
 
 /** Return true when the local draft differs from the last loaded Host state. */
-export function isDraftDirty(server: PromptModuleState, draft: PromptModuleDraft): boolean {
+export function isDraftDirty(server: SelectedPromptModule, draft: PromptModuleDraft): boolean {
   return draft.content !== server.content || draft.isEnabled !== server.isEnabled
 }
 
@@ -135,7 +136,7 @@ export function mapPromptPackErrorKey(error: unknown): ModelsSettingsLocaleKey {
 }
 
 /** Create clean editor items from a fresh Host module snapshot. */
-export function createPromptModuleEditorItems(modules: readonly PromptModuleState[]): readonly PromptModuleEditorItem[] {
+export function createPromptModuleEditorItems(modules: readonly SelectedPromptModule[]): readonly PromptModuleEditorItem[] {
   return modules.map(server => ({
     server,
     draft: { content: server.content, isEnabled: server.isEnabled },
@@ -155,11 +156,43 @@ export function isOlderRevision(candidate: number | null, baseline: number | nul
   return revisionRank(candidate) < revisionRank(baseline)
 }
 
-function serverStateChanged(previous: PromptModuleState, next: PromptModuleState): boolean {
-  return previous.rev !== next.rev
+/** 新选择中的模块修订号可能低于旧包的修订号。 */
+export function isOlderModule(candidate: SelectedPromptModule, baseline: SelectedPromptModule): boolean {
+  if (candidate.activeRev !== baseline.activeRev) return candidate.activeRev < baseline.activeRev
+  return isOlderRevision(candidate.rev, baseline.rev)
+}
+
+function serverStateChanged(previous: SelectedPromptModule, next: SelectedPromptModule): boolean {
+  return previous.packageId !== next.packageId
+    || previous.activeRev !== next.activeRev
+    || previous.rev !== next.rev
     || previous.source !== next.source
     || previous.content !== next.content
     || previous.isEnabled !== next.isEnabled
+}
+
+/**
+ * 首次保存内置包时，Host 复制其他模块并保留各自修订号。订阅可能先于保存回执到达。
+ * @param entry 同页的其他模块及草稿。
+ * @param original 保存请求使用的模块版本。
+ * @param saved 本次保存返回的模块。
+ * @returns 原选择下未被其他写入修改的模块随副本更新，其余保留原有状态。
+ */
+export function followSavedCopy(
+  entry: PromptModuleEditorItem,
+  original: SelectedPromptModule,
+  saved: SelectedPromptModule,
+): PromptModuleEditorItem {
+  const { server, conflict } = entry
+  if (saved.packageId === original.packageId
+    || server.packageId !== original.packageId
+    || server.activeRev !== original.activeRev
+    || conflict?.missing) return entry
+
+  const copy = { ...server, packageId: saved.packageId, activeRev: saved.activeRev }
+  const latest = conflict?.latestServer
+  if (latest && serverStateChanged(copy, latest)) return entry
+  return { ...entry, server: latest ?? copy, conflict: null }
 }
 
 /**
@@ -176,12 +209,13 @@ function serverStateChanged(previous: PromptModuleState, next: PromptModuleState
  */
 export function mergeServerPromptModules(
   current: readonly PromptModuleEditorItem[],
-  incoming: readonly PromptModuleState[],
+  incoming: readonly SelectedPromptModule[],
   options: MergePromptModulesOptions = {},
 ): readonly PromptModuleEditorItem[] {
   const byKey = new Map(current.map(item => [item.server.key, item]))
-  return incoming.map(nextServer => {
+  const merged = incoming.map((nextServer): PromptModuleEditorItem => {
     const existing = byKey.get(nextServer.key)
+    byKey.delete(nextServer.key)
     if (!existing) {
       return {
         server: nextServer,
@@ -193,7 +227,7 @@ export function mergeServerPromptModules(
       }
     }
     const knownLatest = existing.conflict?.latestServer ?? existing.server
-    const isStale = isOlderRevision(nextServer.rev, knownLatest.rev)
+    const isStale = isOlderModule(nextServer, knownLatest)
     const freshestServer = isStale ? knownLatest : nextServer
     if (options.forceResetKey === nextServer.key) {
       return {
@@ -204,7 +238,7 @@ export function mergeServerPromptModules(
         errorKey: null,
       }
     }
-    if (options.adoptRevKeepDraftKey === nextServer.key) {
+    if (options.adoptRevKeepDraftKey === nextServer.key && existing.server.packageId === freshestServer.packageId) {
       return {
         ...existing,
         server: freshestServer,
@@ -224,7 +258,7 @@ export function mergeServerPromptModules(
         conflict: null,
       }
     }
-    if (serverStateChanged(existing.server, nextServer)) {
+    if (existing.conflict?.missing || serverStateChanged(existing.server, nextServer)) {
       return {
         ...existing,
         conflict: { latestServer: nextServer },
@@ -232,6 +266,12 @@ export function mergeServerPromptModules(
     }
     return existing
   })
+  for (const item of byKey.values()) {
+    if (options.forceResetKey !== item.server.key && (item.conflict || isDraftDirty(item.server, item.draft))) {
+      merged.push({ ...item, conflict: { missing: true } })
+    }
+  }
+  return merged
 }
 
 /** Format a module revision badge using localized prefix/fallback strings. */
