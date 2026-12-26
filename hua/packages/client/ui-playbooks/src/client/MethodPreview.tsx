@@ -1,5 +1,7 @@
 /** 详情和导入确认展示同一份方法内容。 */
-import { MethodModules } from './MethodModules.tsx'
+import { useState } from 'react'
+import { PromptModuleList, PromptPreview } from '@hua/ui-kit/client'
+import { previewStep } from '@hua/playbooks/types'
 import type { MethodDefinition } from '@hua/playbooks/types'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import styles from './playbooks.module.css'
@@ -9,6 +11,11 @@ export function MethodPreview({ method, t }: { method: MethodDefinition; t: Tran
   const stage = method.stages.find(item => item.id === method.delivery.stageId)
   const step = stage?.steps.find(item => item.id === method.delivery.stepId)
   const delivery = [...new Set([stage?.title, step?.title])].filter(Boolean).join(' / ')
+  const [preview, setPreview] = useState(false)
+  const [selected, setSelected] = useState<string>()
+  const positions = method.stages.flatMap(stage => stage.steps.map(step => ({ stage, step })))
+  const current = positions.find(item => item.step.id === selected) ?? positions[0]
+  const modules = method.modules ?? []
   return <div className={styles.methodPreview}>
     <strong>{method.name}</strong>
     {method.description && <p>{method.description}</p>}
@@ -31,6 +38,16 @@ export function MethodPreview({ method, t }: { method: MethodDefinition; t: Tran
         </details>)}
       </li>)}
     </ol>
-    <MethodModules method={method} t={t} />
+    <div className={styles.modulePanel}>
+      {current && <label>{t('moduleStep')}
+        <select value={current.step.id} onChange={e => { setSelected(e.target.value) }}>
+          {positions.map(({ step, stage }) => <option key={step.id} value={step.id}>{stage.title} / {step.title}</option>)}
+        </select>
+      </label>}
+      <PromptPreview t={t} count={modules.length} preview={preview} onPreview={setPreview}
+        text={preview && current ? previewStep(method, current.stage, current.step) : t('addStep')}>
+        <PromptModuleList modules={modules.map(item => ({ ...item, id: item.key, content: item.body }))} t={t} />
+      </PromptPreview>
+    </div>
   </div>
 }

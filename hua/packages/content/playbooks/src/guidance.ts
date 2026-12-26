@@ -7,7 +7,7 @@ import type { MethodDefinition, StageDefinition, StepDefinition } from './types.
  * @param step - 待运行或预览的步骤。
  * @returns 不含停用模块的阶段与步骤指导。
  */
-export function stepGuidance(method: MethodDefinition, stage: StageDefinition, step: StepDefinition) {
+export function stepGuidance(method: Pick<MethodDefinition, 'modules'>, stage: StageDefinition, step: StepDefinition) {
   const library = new Map(method.modules?.map(module => [module.key, module]))
   const enabled = (keys: readonly string[] = []) => keys.flatMap(key => {
     const module = library.get(key)
@@ -29,7 +29,7 @@ export function stepGuidance(method: MethodDefinition, stage: StageDefinition, s
  * @param step - 选中的步骤。
  * @returns 按方法语言显示的发送内容。作品材料与按需模块的判断留到运行时。
  */
-export function previewStep(method: MethodDefinition, stage: StageDefinition, step: StepDefinition): string {
+export function previewStep(method: Pick<MethodDefinition, 'language' | 'formatVersion' | 'stages' | 'modules'>, stage: StageDefinition, step: StepDefinition): string {
   const zh = method.language === 'zh-Hans'
   const guidance = stepGuidance(method, stage, step)
   const inputs = step.context.map(ref => {
