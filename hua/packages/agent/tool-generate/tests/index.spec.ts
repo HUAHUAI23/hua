@@ -398,7 +398,7 @@ describe('Agent video generation tasks', () => {
     const result = await invokeTool('check_task', { taskId })
     expect(result).toMatchObject({
       isError: false,
-      value: { taskId, status: 'succeeded', mediaIds: [mediaId], model: openAIImageSpec.key },
+      value: { taskId, status: 'succeeded', resultIds: [mediaId], model: openAIImageSpec.key },
     })
     expect(JSON.stringify(result)).not.toContain('private-provider-id')
     expect(JSON.stringify(result)).not.toContain('private-connection')
@@ -410,7 +410,10 @@ describe('Agent video generation tasks', () => {
     await invoke()
     const result = await invokeTool('cancel_task', { taskId })
     expect(cancel).toHaveBeenCalledExactlyOnceWith(taskId)
-    expect(result).toMatchObject({ isError: false, value: { taskId, status: 'cancelled' } })
+    expect(result).toMatchObject({ isError: false, value: { taskId, status: 'cancelled', cost: { amount: 0, unknownSpend: false } } })
+    expect(await invokeTool('check_task', { taskId })).toMatchObject({
+      value: { status: 'cancelled', cost: { amount: 0, unknownSpend: false } },
+    })
   })
 })
 

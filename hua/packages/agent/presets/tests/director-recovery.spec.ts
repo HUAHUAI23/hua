@@ -176,6 +176,9 @@ it('reserves the fifth group member after flow_run returns and transfers it when
   const fifth = ctx.flows.status(runId).nodes.at(-1)
   expect(fifth?.status).toBe('running')
   expect(fifth?.genTaskId).toBeTypeOf('string')
+  expect(await invoke('check_task', { taskId: runId }, 'flow-charge')).toMatchObject({
+    value: { kind: 'flow', cost: { amount: 0.042, currency: 'USD', unknownSpend: true, reference: true } },
+  })
   expect(await invoke('generate_image', { nodeId: extra }, 'again')).toMatchObject(budgetDenied)
   expect(fake.submit).toHaveBeenCalledTimes(5)
 })
@@ -436,6 +439,9 @@ it('counts the actual charge once while the task downloads and after restart', a
   })
   after.expectRemaining(0.975)
   expect(after.usage()).toMatchObject([{ costRef: 0.025, calls: 1 }])
+  expect(await after.invoke('check_task', { taskId: task.id }, 'cost')).toMatchObject({
+    value: { cost: { amount: 0.025, currency: 'USD', unknownSpend: false, reference: true } },
+  })
   expect(fake.submit).toHaveBeenCalledOnce()
 })
 
@@ -494,7 +500,7 @@ it('deduplicates unconfirmed notices and re-quotes only the failed shot on expli
   expect(fake.submit).toHaveBeenCalledTimes(2)
   for (const task of [done, failed]) {
     expect(await after.invoke('check_task', { taskId: task.id }, 'read-' + task.id)).toMatchObject({
-      value: { taskId: task.id, status: task.status, mediaIds: task === done ? [mediaObjectId] : [] },
+      value: { taskId: task.id, status: task.status, resultIds: task === done ? [mediaObjectId] : [] },
     })
   }
   const retry = await after.generate(before.b)

@@ -17,3 +17,5 @@ Host 插件通过 `@hua/agent-kit` 注册 `generate_image` 和 `generate_video`�
 Session 的 `tool/result` 保存 `hua.generate-image.v1` 或 `hua.generate-video.v1` 卡片数据，包括任务与 job ID、画布与节点 ID、模型展示名、估价金额和币种、状态以及已有输出媒体 ID。回放直接使用记录，不重新提交。任务摘要仅投影任务 ID、状态、模型、时间、估价、错误码和输出媒体 ID，不返回连接 ID、提交令牌、厂商任务 ID、厂商 URL、提示词、凭据或媒体字节。
 
 真实模式下，Seedance 的本地参考视频在费用审批前拒绝。提示中说明厂商要求公网 HTTPS 地址，不上传本地视频。
+
+查询和取消回执按当前会话的生成任务汇总已入账参考费用。没有费用回执或仅部分入账时提示核实，不把报价当作实收。

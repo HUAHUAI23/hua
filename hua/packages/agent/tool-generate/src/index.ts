@@ -6,6 +6,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import { defineHuaTool, huaToolText } from '@hua/agent-kit'
+import type {} from '@hua/usage'
 import { CanvasError } from '@hua/canvas'
 import type {} from '@hua/connections'
 import { GenTaskIdSchema, GenTaskStatusSchema, NodeIdSchema } from '@hua/contracts'
@@ -175,7 +176,7 @@ function taskSummary(task: GenTask) {
     taskId: task.id, status: task.status, model: task.model,
     createdAt: task.createdAt, updatedAt: task.updatedAt,
     estimate: { amount: task.estimate.amount, currency: task.estimate.currency },
-    mediaIds: task.resources.filter(resource => resource.role === 'output').toSorted((a, b) => a.ordinal - b.ordinal).map(resource => resource.mediaId),
+    resultIds: task.resources.filter(resource => resource.role === 'output').toSorted((a, b) => a.ordinal - b.ordinal).map(resource => resource.mediaId),
     ...(task.errorCode ? { errorCode: task.errorCode } : {}),
   }
 }
@@ -353,7 +354,7 @@ export function apply(ctx: Context): void {
 
   ctx.huaTools.registerTask('generation', async (id, exec, cancel) => {
     let task = taskForSession(ctx, id, exec)
-    if (!task) return
+    if (!task || !exec.agent) return
     if (cancel) {
       try {
         await ctx.genTasks.cancel(task.id)
@@ -365,10 +366,15 @@ export function apply(ctx: Context): void {
       if (!task) throw new HarnessError('取消结果未确认，请核实状态和费用，勿重新提交。', 'HUA_TASK_NOT_FOUND')
     }
     const value = taskSummary(task)
+    const charge = ctx.get('huaUsage')?.generationCharges(exec.agent.session.id, [task.id])
+    const cost = task.status === 'cancelled' && task.attempt === 0 && charge?.amount === undefined
+      ? { amount: 0, currency: task.estimate.currency, unknownSpend: false }
+      : { ...charge, unknownSpend: charge?.unknownSpend ?? true, reference: true }
     return {
-      ...value, kind: 'generation', resultIds: value.mediaIds,
+      ...value, kind: 'generation',
       progress: { completed: task.status === 'succeeded' ? 1 : 0, total: 1, stage: task.status },
-      cost: { unknownSpend: true, currency: task.estimate.currency },
+      cost,
+      ...(task.status === 'cancelled' && task.errorDetail && { summary: '本地已停止跟踪，厂商可能仍会计费，请核实。' }),
     }
   })
 }

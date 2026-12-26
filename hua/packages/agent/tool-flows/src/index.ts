@@ -4,6 +4,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import { defineHuaTool, huaToolText } from '@hua/agent-kit'
+import type {} from '@hua/usage'
 import { FlowError, type FlowRunId } from '@hua/flows'
 import { isUuidV7 } from '@hua/ids'
 import { start } from './job.ts'
@@ -127,12 +128,15 @@ export function apply(ctx: Context): void {
       const nodes = view.nodes.map(({ nodeId, status, stale, genTaskId, errorCode }) => ({
         nodeId, status, ...(stale !== undefined && { stale }), ...(genTaskId && { genTaskId }), ...(errorCode && { errorCode }),
       }))
+      const tasks = view.nodes.flatMap(node => node.genTaskId ? [node.genTaskId] : [])
+      const charge = ctx.get('huaUsage')?.generationCharges(exec.agent.session.id, tasks)
       const completed = nodes.filter(node => !['queued', 'running', 'unknown'].includes(node.status)).length
       const errorCode = nodes.find(node => node.status === 'failed' && node.errorCode)?.errorCode
         ?? nodes.find(node => node.errorCode)?.errorCode
       return {
         taskId: runId, kind: 'flow', status: view.status, ...view.target, nodes,
-        progress: { completed, total: nodes.length }, cost: { unknownSpend: true },
+        progress: { completed, total: nodes.length },
+        cost: { ...charge, unknownSpend: charge?.unknownSpend ?? true, reference: true },
         resultIds: nodes.flatMap(node => node.status === 'succeeded' && node.genTaskId ? [node.genTaskId] : []),
         ...(errorCode && { errorCode }),
       }

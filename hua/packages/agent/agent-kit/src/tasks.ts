@@ -11,14 +11,14 @@ const schema = {
       completed: number, total: number, stage: { type: 'string' },
     } },
     cost: { type: 'object', required: true, additionalProperties: false, properties: {
-      amount: { type: 'number' }, currency: { type: 'string' }, unknownSpend: { type: 'boolean', required: true },
+      amount: { type: 'number' }, currency: { type: 'string' }, reference: { type: 'boolean' }, unknownSpend: { type: 'boolean', required: true },
     } },
     resultIds: { type: 'array', required: true, items: { type: 'string' } },
     errorCode: { type: 'string' },
   },
 } as const
 
-/** amount 只计已确认费用，未结算或缺少记录时标记 unknownSpend。附加字段须可向模型公开。 */
+/** amount 只计已入账费用，reference 标识参考费用，未结算或缺少记录时标记 unknownSpend。附加字段须可向模型公开。 */
 export type TaskReport = InferValue<typeof schema>
 
 /** 仅在找不到有权访问的任务时返回 undefined。取消前须由模块验证访问权，取消失败须抛出。 */
@@ -49,9 +49,10 @@ async function submittedId(exec: ToolExecution, jobId: string) {
 function render(_: object, report: TaskReport) {
   const { taskId, status, cost, ...details } = report
   const paid = cost.amount === undefined ? '金额待核实' : `${cost.amount} ${cost.currency ?? ''}`.trim()
-  const warning = status === 'unknown' || cost.unknownSpend
-    ? '请在任务界面核实未确认的状态或费用，勿重新提交。' : ''
-  return huaToolText(`${taskId} [${status}] 已发生费用：${paid}。${warning}${JSON.stringify(details)}`)
+  const label = cost.reference ? '已入账参考费用' : '已发生费用'
+  const warning = status === 'unknown' ? '任务状态未知，请在任务界面核实，勿重新提交。'
+    : cost.unknownSpend ? '费用尚未完全确认，请核实，勿重新提交。' : ''
+  return huaToolText(`${taskId} [${status}] ${label}：${paid}。${warning}${JSON.stringify(details)}`)
 }
 
 /**
