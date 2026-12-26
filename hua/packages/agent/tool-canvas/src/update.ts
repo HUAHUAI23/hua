@@ -13,8 +13,8 @@ import {
 } from './contract-schema.ts'
 import { canvasToolMetadata } from './metadata.ts'
 import type { CanvasUpdateNodeResult } from './types.ts'
-import { CanvasToolError, canvasFailure, canvasForAgent, requireAgent } from './tool-utils.ts'
-import type { CanvasToolLogger, CanvasToolWriter } from './tool-utils.ts'
+import { CanvasToolError, canvasFailure, canvasForAgent, promptBinder, requireAgent } from './tool-utils.ts'
+import type { CanvasNames, CanvasToolLogger, CanvasToolWriter } from './tool-utils.ts'
 
 const patchParameterSpec = deriveMergedObjectSpecFromZod(NodePatchSchema, {
   discriminator: 'nodeType',
@@ -68,6 +68,7 @@ export function createCanvasUpdateNodeTool(
   canvas: CanvasToolWriter,
   logger?: CanvasToolLogger,
   getGeneration?: () => GenerationModelLookup | undefined,
+  lookup?: CanvasNames,
 ): HuaToolDefinition {
   return defineHuaTool({
     name: 'canvas_update_node',
@@ -123,7 +124,7 @@ export function createCanvasUpdateNodeTool(
       if (!parsed.success) {
         throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', `Invalid node patch: ${formatContractIssues(parsed.error)}`)
       }
-      const patch = parsed.data
+      const patch = promptBinder(canvasId, lookup)(parsed.data)
 
       // Validate only edits to model or params so other fields stay editable while an existing draft's configuration is outdated.
       if ((patch.nodeType === 'image_generation' || patch.nodeType === 'video_generation')

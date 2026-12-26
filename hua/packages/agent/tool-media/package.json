@@ -54,6 +54,7 @@
     "@deepseek-ai/dsh-util-values": "workspace:~",
     "@deepseek-ai/dsh-working-directory": "workspace:~",
     "@hua/canvas-yjs": "workspace:~",
+    "@hua/story-assets": "workspace:~",
     "@hua/db": "workspace:~",
     "@hua/documents": "workspace:~",
     "@hua/generation": "workspace:~",

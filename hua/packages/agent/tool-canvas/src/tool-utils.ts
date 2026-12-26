@@ -3,6 +3,8 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { CanvasError } from '@hua/canvas'
 import type { CanvasService } from '@hua/canvas'
+import type { NodeInit, NodePatch } from '@hua/contracts'
+import type { assetNames } from '@hua/story-assets/types'
 import type { CanvasId } from '@hua/ids'
 
 /** Canvas Service methods used by the read tool. */
@@ -66,4 +68,26 @@ export function canvasFailure(error: unknown, logger?: CanvasToolLogger, operati
           ? 'The node changed while this operation was prepared. Use canvas_read to refresh it before trying again.'
           : `${detail}The canvas rejected this operation. Check the requested node fields or frame, then try again.`
   return new CanvasToolError(error.code, guidance, { cause: error })
+}
+
+/** Resolve live names once per canvas write, only for prompts containing references. */
+export type CanvasNames = (id: CanvasId) => ReturnType<typeof assetNames>
+
+/**
+ * @param id Canvas bound to the calling session.
+ * @param lookup Scope lookup supplied by the Host plugin.
+ * @returns A converter shared by every node in this write.
+ */
+export function promptBinder(id: CanvasId, lookup?: CanvasNames) {
+  let names: ReturnType<CanvasNames> | undefined
+  return <T extends NodeInit | NodePatch>(node: T): T => {
+    if (!lookup || (node.nodeType !== 'image_generation' && node.nodeType !== 'video_generation')
+      || !node.prompt?.includes('@')) return node
+    names ??= lookup(id)
+    const { text, choices } = names.encode(node.prompt)
+    if (choices.length) {
+      throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', `同名素材需要注明类型，请使用 ${choices.join('、')}。`)
+    }
+    return { ...node, prompt: text }
+  }
 }

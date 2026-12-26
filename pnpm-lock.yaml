@@ -2245,6 +2245,9 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/story-assets':
+        specifier: workspace:~
+        version: link:../../content/story-assets
       zod:
         specifier: 4.6.6
         version: 4.6.6
@@ -2732,6 +2735,9 @@ importers:
       '@hua/media-store':
         specifier: workspace:~
         version: link:../../media/media-store
+      '@hua/story-assets':
+        specifier: workspace:~
+        version: link:../../content/story-assets
       '@hua/tool-canvas':
         specifier: workspace:~
         version: link:../tool-canvas

@@ -16,6 +16,7 @@ import { resolveNodeMediaInputs } from '@hua/flows'
 import * as generation from '@hua/generation'
 import type { ModelSpec } from '@hua/generation'
 import * as media from '@hua/media-store'
+import { createFakeStoryAssets } from '@hua/story-assets'
 import * as toolCanvas from '@hua/tool-canvas'
 import sharp from 'sharp'
 import { assert, expect, it, onTestFinished, vi } from 'vitest'
@@ -113,6 +114,7 @@ async function createHost(config?: Partial<toolMedia.Config>) {
     run: vi.fn(async () => ''),
   })
   await ctx.plugin(media)
+  ctx.provide('storyAssets', createFakeStoryAssets())
   await ctx.plugin(canvasYjs)
   await ctx.plugin(generation)
   ctx.generation.models.register(referenceVideoModelSpec)

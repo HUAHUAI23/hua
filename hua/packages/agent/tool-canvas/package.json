@@ -73,6 +73,7 @@
     "@hua/contracts": "workspace:~",
     "@hua/generation": "workspace:~",
     "@hua/ids": "workspace:~",
+    "@hua/story-assets": "workspace:~",
     "zod": "4.6.6"
   }
 }
