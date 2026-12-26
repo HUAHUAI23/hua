@@ -98,7 +98,8 @@ function register(ctx: Context): void {
     },
     desk,
     transactions: async query => unwrap(await ctx.remote.huaEntitlements.transactions(query)),
-    startSignIn: async () => { const result = await ctx.remote.huaAccount.startSignIn(); if (result.ok) publish(result.value) },
+    // The watch stream can deliver signed-in before this request returns its device code.
+    startSignIn: async () => { await ctx.remote.huaAccount.startSignIn() },
     cancelSignIn: async (id) => { const result = await ctx.remote.huaAccount.cancelSignIn(id); if (result.ok) publish(result.value) },
     retry: async () => { const result = await ctx.remote.huaAccount.retry(); if (result.ok) publish(result.value) },
     signOut: async () => { const result = await ctx.remote.huaAccount.signOut(); if (result.ok) publish(result.value) },
