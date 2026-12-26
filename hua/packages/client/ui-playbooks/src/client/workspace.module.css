@@ -268,11 +268,12 @@
   height: 100%;
 }
 
+/* 与内嵌会话的输入框同宽。 */
 .card {
   display: grid;
   gap: 8px;
-  width: calc(100% - 2 * var(--dsh-composer-side-clearance, 12px));
-  max-width: var(--dsh-composer-card-max-width, none);
+  width: calc(100% - 16px);
+  max-width: 912px;
   max-height: 40vh;
   margin: 0 auto 8px;
   padding: 12px;
