@@ -1,5 +1,5 @@
-/** 由作品视图推导步骤条、后续位置和当前唯一的主操作，不含文案与请求。 */
-import type { Position, RunView, ScriptView, StepState } from '@hua/playbooks/types'
+/** 由作品视图推导步骤条和当前唯一的主操作，不含文案与请求。 */
+import type { FollowingStep, Position, RunView, ScriptView, StepState } from '@hua/playbooks/types'
 
 /** 步骤条状态：采纳进度加上正在进行的写作。 */
 export type StepStatus = StepState | 'writing' | 'review' | 'unknown'
@@ -20,8 +20,8 @@ export type PrimaryAction =
   | { readonly kind: 'writing' }
   | { readonly kind: 'check' }
   | { readonly kind: 'candidate' }
-  /** next 仅在同一阶段内存在，确认后接着写。 */
-  | { readonly kind: 'confirm', readonly next: Position | undefined }
+  /** following 为同一阶段的下一步。缺前置稿时确认后先去补，阶段末为 `null`。 */
+  | { readonly kind: 'confirm', readonly following: FollowingStep | null }
   | { readonly kind: 'amend' }
   | { readonly kind: 'sync' }
   | { readonly kind: 'locate' | 'prerequisite' | 'next-step' | 'next-stage', readonly position: Position }
@@ -68,45 +68,26 @@ export function stepItems(view: ScriptView, focus: Position = view.focus): reado
 }
 
 /**
- * 阶段内的写作次序与服务一致：全篇步骤只写一次，之后逐集执行分集步骤。
- * @param view - 作品视图。
- * @returns 焦点之后的位置。阶段写完时为下一阶段的续写位置，最后一个阶段为 `undefined`。
- */
-export function nextPosition(view: ScriptView): { readonly position: Position, readonly sameStage: boolean } | undefined {
-  const { focus } = view
-  const index = view.method.stages.findIndex(stage => stage.id === focus.stageId)
-  const stage = view.method.stages[index]
-  if (!stage) return undefined
-  const at = (stepId: Position['stepId'], episode: number | null) => ({ position: { stageId: stage.id, stepId, episode }, sameStage: true })
-  const first = view.episodes[0]?.episode ?? 1
-  const following = stage.steps[stage.steps.findIndex(step => step.id === focus.stepId) + 1]
-  if (following) return at(following.id, following.scope === 'series' ? null : focus.episode ?? first)
-  const opening = stage.steps.find(step => step.scope === 'episode')
-  const episode = view.episodes.find(item => focus.episode !== null && item.episode > focus.episode)
-  if (opening && episode) return at(opening.id, episode.episode)
-  const next = view.stages[index + 1]
-  return next && { position: next.resume, sameStage: false }
-}
-
-/**
  * @param view - 焦点位置的作品视图。
  * @param context - 候选稿与手改稿的读取结果。
  * @returns 作者此刻应做的一件事。
  */
 export function primaryAction(view: ScriptView, context: PrimaryContext): PrimaryAction {
-  const { focus, activeRun: run, actions } = view
-  const next = nextPosition(view)
+  const { focus, activeRun: run, actions, following } = view
   if (run) {
     if (!samePosition(run.position, focus)) return { kind: 'locate', position: run.position }
     if (run.state === 'unknown') return { kind: 'check' }
     if (run.state !== 'awaiting_checkpoint') return { kind: 'writing' }
     if (!actions.includes('adopt')) return { kind: 'write', again: true }
-    return context.candidate ? { kind: 'confirm', next: next?.sameStage ? next.position : undefined } : { kind: 'candidate' }
+    return context.candidate ? { kind: 'confirm', following } : { kind: 'candidate' }
   }
   if (actions.includes('amend')) return { kind: context.draftStale ? 'sync' : 'amend' }
   const state = stepItems(view).find(item => item.current)?.status
   if (state === 'done') {
-    if (next) return { kind: next.sameStage ? 'next-step' : 'next-stage', position: next.position }
+    if (following?.missing) return { kind: 'prerequisite', position: following.missing }
+    if (following) return { kind: 'next-step', position: following.position }
+    const next = view.stages[view.stages.findIndex(stage => stage.stageId === focus.stageId) + 1]
+    if (next) return { kind: 'next-stage', position: next.resume }
     return { kind: actions.includes('handoff') ? 'handoff' : 'none' }
   }
   if (actions.includes('estimate')) return { kind: 'write', again: view.checkpoints.length > 0 }

@@ -22,8 +22,9 @@ function actionCopy(action: PrimaryAction, view: ScriptView, t: TranslateFn): { 
     case 'writing': return { label: t('barWriting'), hint: t('barWritingHint') }
     case 'check': return { label: t('writingReconcile'), hint: t('barCheckHint') }
     case 'candidate': return { label: t('barConfirm'), hint: t('writingUnavailable') }
-    case 'confirm': return action.next
-      ? { label: formatMessage(t('barConfirmNext'), { step: stepAt(action.next) }), hint: t('barConfirmHint') }
+    case 'confirm': return action.following?.missing
+      ? { label: formatMessage(t('barConfirmMissing'), { step: stepAt(action.following.missing) }), hint: t('barConfirmMissingHint') }
+      : action.following ? { label: formatMessage(t('barConfirmNext'), { step: stepAt(action.following.position) }), hint: t('barConfirmHint') }
       : { label: formatMessage(t('barConfirmStage'), { stage: stageAt(view.focus.stageId) }), hint: t('barConfirmHint') }
     case 'amend': return { label: t('barAmend'), hint: t('barAmendHint') }
     case 'sync': return { label: t('barSync'), hint: t('barSyncHint') }

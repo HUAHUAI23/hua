@@ -4,7 +4,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ChainOutcome, ChainSnapshot } from '@hua/chains/types'
 import { uuidv7 } from '@hua/ids'
-import type { Position, Quote, RequestId, RunView, ScriptView } from '@hua/playbooks/types'
+import type { FollowingStep, Position, Quote, RequestId, RunView, ScriptView } from '@hua/playbooks/types'
 import { extractUnpricedModel, mapPlaybookErrorKey } from './domain.ts'
 import type { PlaybooksLocaleKey } from './locales.ts'
 import { samePosition } from './progress.ts'
@@ -39,8 +39,10 @@ export interface Writing {
   readonly write: (request?: string) => Promise<boolean>
   readonly stop: () => void
   readonly check: () => void
-  /** 采用候选稿，提供 next 时接着写该位置。 */
-  readonly adopt: (next?: Position) => void
+  /** 放弃候选稿，保留已采用的稿件，不重新写。 */
+  readonly reject: () => void
+  /** 采用候选稿。提供 following 时接着写下一步，缺前置稿时转到该前置稿，由作者发起。 */
+  readonly adopt: (following?: FollowingStep | null) => void
 }
 
 /** 链的完成状态在应用回执出现后不再是候选稿。 */
@@ -105,15 +107,20 @@ export function useWriting({ actions, sessionId, view, reload, navigate }: {
   const state = isStopped(outcome?.status) ? outcome.status : run ? undefined : recent?.state
   const code = outcome && 'errorCode' in outcome ? outcome.errorCode : recent?.chainErrorCode
 
-  async function submit(position: Position, operation: () => Promise<void>): Promise<boolean> {
+  /** 失败记在当前位置。操作转到另一步后，用 moveTo 把之后的失败记到那一步。 */
+  async function submit(position: Position, operation: (moveTo: (position: Position) => void) => Promise<void>): Promise<boolean> {
+    let at = position
     setBusy(true)
     setFailure(undefined)
     try {
-      await operation()
+      await operation(next => {
+        at = next
+        navigate(next)
+      })
       return true
     } catch (cause) {
       const unpriced = extractUnpricedModel(cause)
-      setFailure({ position, unpriced, key: unpriced === undefined ? mapPlaybookErrorKey(cause) : 'writingPriceMissing' })
+      setFailure({ position: at, unpriced, key: unpriced === undefined ? mapPlaybookErrorKey(cause) : 'writingPriceMissing' })
       return false
     } finally {
       setBusy(false)
@@ -150,14 +157,23 @@ export function useWriting({ actions, sessionId, view, reload, navigate }: {
     },
     stop: () => { if (view && run) void submit(view.focus, async () => { setLast(await actions.cancel(run.id)) }) },
     check: () => { if (view && run) void submit(view.focus, async () => { setLast(await actions.reconcile(run.id)) }) },
-    adopt: next => {
+    reject: () => {
       if (!view || !run) return
-      void submit(next ?? view.focus, async () => {
+      void submit(view.focus, async () => {
+        await actions.decide({ scriptId: view.id, expectedRevision: view.revision }, run.id, 'reject')
+        setLast(undefined)
+      })
+    },
+    adopt: following => {
+      if (!view || !run) return
+      void submit(view.focus, async moveTo => {
         const adopted = await actions.decide({ scriptId: view.id, expectedRevision: view.revision }, run.id, 'adopt')
         setLast(undefined)
-        if (!next) return
-        navigate(next)
-        await start(adopted, next)
+        if (!following) return
+        // 以采用后的状态为准，其间前置稿可能又变了。
+        const missing = following.missing ?? adopted.following?.missing
+        moveTo(missing ?? following.position)
+        if (!missing && adopted.following?.writable) await start(adopted, following.position)
       })
     },
   }

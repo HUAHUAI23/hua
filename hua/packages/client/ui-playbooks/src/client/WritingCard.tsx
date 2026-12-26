@@ -101,6 +101,7 @@ export function WritingCard({ view, step, writing, request, disabled, manuscript
             <div className={styles.cardActions}>
               {candidate !== undefined && !manuscriptOpen
                 ? <Button onClick={onOpenManuscript} variant="ghost">{t('openManuscript')}</Button> : null}
+              <Button disabled={locked || !view.actions.includes('reject')} onClick={writing.reject} variant="ghost">{t('discardCandidate')}</Button>
               <Button disabled={locked || !view.actions.includes('reject')} onClick={onRewrite}>{t('rewrite')}</Button>
               <Button disabled={locked || candidate === undefined || !view.actions.includes('adopt')} onClick={adopt}>
                 {t('writingAdopt')}

@@ -286,7 +286,7 @@ export function ScriptDetailShell({
     switch (action.kind) {
       case 'write': rewrite(); break
       case 'check': writing.check(); break
-      case 'confirm': writing.adopt(action.next); break
+      case 'confirm': writing.adopt(action.following); break
       case 'amend': void manuscript.amend(); break
       case 'sync': openDocument(); break
       case 'locate': case 'prerequisite': case 'next-step': case 'next-stage': navigate(action.position); break

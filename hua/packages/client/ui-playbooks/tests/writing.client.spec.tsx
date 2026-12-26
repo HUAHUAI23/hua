@@ -7,6 +7,7 @@ import type { Position, RequestId, ScriptId } from '@hua/playbooks'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPlaybooksQueryClient, PlaybooksWorkspace, zh, type PlaybooksActions } from '../src/client/index.ts'
+import { builtinMethod } from '../src/client/builtinMethod.ts'
 import { createConversationDock } from '../src/client/conversationDock.tsx'
 import { createPlaceStore, type PlaceStore } from '../src/client/place.ts'
 import { at, choose, createFakeSessionRef, createFakeWorkbench, createTranslator, documentCopy, SAMPLE_METHOD_DEF, STAGED_METHOD } from './workbench.client.ts'
@@ -132,6 +133,82 @@ describe('写作', () => {
     await screen.findByRole('button', { name: zh.barNextStep.replace('{step}', '人物设定') })
     expect(run).toHaveBeenCalledTimes(2)
     await waitFor(() => { expect(editor()).toMatchObject({ value: '稿件 2', readOnly: false }) })
+  })
+
+  it('下一集缺前置稿时确认后先去补，不发起写作', async () => {
+    const { open, adopt, settle, work, playbooks, actions } = setup({ method: builtinMethod(createTranslator('zh')) })
+    const [synopsis, outline, beats, script] = playbooks.read(work.id).stages.map(item => item.resume)
+    for (const position of [synopsis!, outline!, beats!]) await adopt(position)
+    const run = vi.spyOn(actions, 'run')
+    await open()
+    fireEvent.click(stages()[3]!)
+    await waitFor(() => { expect(primary().textContent).toBe(`开始写作：${zh.builtinScript}`) })
+    fireEvent.click(primary())
+    await waitFor(() => { expect(run).toHaveBeenCalledTimes(1) })
+    await settle(work.id)
+    const missing = `第 2 集 · ${zh.builtinBeats}`
+    fireEvent.click(await screen.findByRole('button', { name: zh.barConfirmMissing.replace('{step}', missing) }))
+
+    await waitFor(() => { expect(primary().textContent).toBe(`开始写作：${zh.builtinBeats}`) })
+    expect(screen.getByTestId('writing-episode').dataset.value).toBe('2')
+    expect(playbooks.read(work.id, script).checkpoints).toHaveLength(1)
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('alert')).toBeNull()
+
+    // 回到已完成的第 1 集正文，主操作同样指向缺少的细纲。
+    fireEvent.click(stages()[3]!)
+    await choose('writing-episode', /^第 1 集/)
+    await waitFor(() => { expect(primary().textContent).toBe(zh.barPrerequisite.replace('{step}', missing)) })
+  })
+
+  it('采用失败显示在原步骤，下一步启动失败显示在下一步', async () => {
+    const { open, settle, work, playbooks, actions } = setup()
+    const failure = Object.assign(new Error('disk full'), { code: 'HUA_PLY_STORAGE_FAILED' })
+    const decide = vi.spyOn(actions, 'decide').mockRejectedValueOnce(failure)
+    const run = vi.spyOn(actions, 'run')
+    await open()
+    fireEvent.click(primary())
+    await waitFor(() => { expect(run).toHaveBeenCalledTimes(1) })
+    await settle(work.id)
+    const confirm = '确认并继续：人物设定'
+    fireEvent.click(await screen.findByRole('button', { name: confirm }))
+    expect((await screen.findByRole('alert')).textContent).toBe(zh.errorStorageFailed)
+    expect(steps()[0]!.getAttribute('aria-current')).toBe('step')
+    expect(playbooks.read(work.id, at.outline).checkpoints).toHaveLength(0)
+
+    vi.spyOn(actions, 'estimate').mockRejectedValueOnce(failure)
+    await waitFor(() => { expect(button(confirm).disabled).toBe(false) })
+    fireEvent.click(button(confirm))
+    await waitFor(() => { expect(steps()[1]!.getAttribute('aria-current')).toBe('step') })
+    expect((await screen.findByRole('alert')).textContent).toBe(zh.errorStorageFailed)
+    expect(steps().map(item => item.dataset.status)).toEqual(['done', 'ready'])
+    expect(primary()).toMatchObject({ textContent: '开始写作：人物设定', disabled: false })
+    fireEvent.click(steps()[0]!)
+    await waitFor(() => { expect(primary().textContent).toBe(zh.barNextStep.replace('{step}', '人物设定')) })
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(decide).toHaveBeenCalledTimes(2)
+    expect(run).toHaveBeenCalledTimes(1)
+  })
+
+  it('放弃候选稿后保留已采用的稿件，可继续编辑，不重新写', async () => {
+    const { open, adopt, settle, work, playbooks, actions } = setup()
+    await adopt(at.outline)
+    const saved = playbooks.read(work.id, at.outline).checkpoints
+    const run = vi.spyOn(actions, 'run')
+    await open()
+    fireEvent.click(steps()[0]!)
+    fireEvent.click(await screen.findByRole('button', { name: zh.rewrite }))
+    await waitFor(() => { expect(run).toHaveBeenCalledTimes(1) })
+    await settle(work.id)
+    await waitFor(() => { expect(editor()).toMatchObject({ value: '稿件 2', readOnly: true }) })
+
+    fireEvent.click(button(zh.discardCandidate))
+    await waitFor(() => { expect(editor()).toMatchObject({ value: '稿件 1', readOnly: false }) })
+    expect(screen.queryByTestId('writing-card')).toBeNull()
+    expect(playbooks.read(work.id, at.outline)).toMatchObject({ activeRun: null, checkpoints: saved })
+    expect(run).toHaveBeenCalledTimes(1)
+    fireEvent.click(primary())
+    await waitFor(() => { expect(primary()).toMatchObject({ textContent: '开始写作：人物设定', disabled: false }) })
   })
 
   it('缺价时指明模型并提供价格设置入口，填好后可直接再写', async () => {
@@ -291,6 +368,36 @@ describe('稿件', () => {
     fireEvent.click(screen.getByRole('tab', { name: new RegExp(zh.tabBasis) }))
     fireEvent.click(await screen.findByRole('button', { name: zh.editDraft }))
     expect(openDocuments).toHaveBeenCalledWith(scope, id)
+  })
+
+  it('已删除分集的依据不能跳转，原稿可以重写', async () => {
+    const { open, adopt, playbooks, work } = setup({ method: SAMPLE_METHOD_DEF })
+    for (const position of [at.episode(1), at.episode(2)]) await adopt(position)
+    playbooks.update({ scriptId: work.id, expectedRevision: playbooks.read(work.id).revision }, {
+      kind: 'deleteEpisode', episode: 1, confirmed: true,
+    })
+    await open()
+    expect(primary().textContent).toBe('重写：Script Draft')
+    fireEvent.click(await screen.findByRole('tab', { name: new RegExp(zh.tabBasis) }))
+    const deleted = await screen.findAllByRole<HTMLButtonElement>('button', { name: new RegExp(zh.basisDeletedEpisode) })
+    expect(deleted.every(item => item.disabled)).toBe(true)
+  })
+
+  it('删除前面的分集后仍停在原来那一集，填写的要求不丢失', async () => {
+    const { open, playbooks, work } = setup({ method: { ...SAMPLE_METHOD_DEF, stages: [{
+      ...SAMPLE_METHOD_DEF.stages[0]!, episodic: { ...SAMPLE_METHOD_DEF.stages[0]!.episodic!, continuity: 0 },
+      steps: [{ ...SAMPLE_METHOD_DEF.stages[0]!.steps[0]!, context: [{ kind: 'source' }] }],
+    }] } })
+    await open()
+    await choose('writing-episode', /^第 2 集/)
+    fireEvent.change(await screen.findByTestId('writing-request'), { target: { value: '更紧凑' } })
+    fireEvent.click(button(zh.manageEpisodes))
+    fireEvent.click(within(await screen.findByTestId('manage-episodes')).getAllByRole('button', { name: zh.deleteWork })[0]!)
+    fireEvent.click(within(await screen.findByTestId('confirm-delete')).getByRole('button', { name: zh.deleteWork }))
+    await waitFor(() => { expect(playbooks.read(work.id).episodes).toEqual([{ episode: 1, title: '标题 2' }]) })
+    await waitFor(() => { expect(screen.getByTestId('writing-episode').dataset.value).toBe('1') })
+    expect(screen.getByTestId('writing-episode').textContent).toContain('标题 2')
+    await waitFor(() => { expect(screen.getByTestId<HTMLTextAreaElement>('writing-request').value).toBe('更紧凑') })
   })
 
   it('恢复的旧稿依据已过期时先去文档核对，不能直接采用', async () => {
