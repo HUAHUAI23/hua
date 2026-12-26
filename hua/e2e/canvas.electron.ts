@@ -528,6 +528,19 @@ for (const kind of ['image_generation', 'video_generation']) {
   })
 }
 
+/** Measure the pointer or node center in canvas coordinates before the composer can pan again. */
+function canvasPoint(target: Locator, pointer?: { x: number; y: number }) {
+  return target.evaluate((element, point) => {
+    const viewport = element.closest('.react-flow__viewport')
+    if (!viewport) throw new Error('Missing canvas viewport')
+    const origin = viewport.getBoundingClientRect()
+    const zoom = new DOMMatrixReadOnly(getComputedStyle(viewport).transform).a
+    const box = element.getBoundingClientRect()
+    const { x, y } = point ?? { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    return { x: (x - origin.x) / zoom, y: (y - origin.y) / zoom }
+  }, pointer)
+}
+
 test('从生图输出拖到空白处新建生视频，首帧连线与节点一起撤销', async () => {
   await withApp(async ({ openCanvas, page }) => {
     await openCanvas()
@@ -547,7 +560,9 @@ test('从生图输出拖到空白处新建生视频，首帧连线与节点一�
       await source.hover()
       await page.mouse.down()
       await page.mouse.move(dropX, y, { steps: 16 })
+      const drop = await canvasPoint(source, { x: dropX, y })
       await page.mouse.up()
+      return drop
     }
     await drag()
     const menu = page.locator('[data-canvas-add-menu]')
@@ -559,7 +574,7 @@ test('从生图输出拖到空白处新建生视频，首帧连线与节点一�
     await page.keyboard.press('Escape')
     await expect(menu).toBeHidden()
     await expect(page.locator('.react-flow__node')).toHaveCount(1)
-    await drag()
+    const drop = await drag()
     await menu.locator('[data-node-kind="video_generation"]').click()
     const video = page.locator('.react-flow__node-video_generation')
     const edge = page.locator('[data-edge-slot="firstFrame"]')
@@ -567,9 +582,9 @@ test('从生图输出拖到空白处新建生视频，首帧连线与节点一�
     await expect(edge).toHaveCount(1)
     await page.mouse.click(pane.x + 24, pane.y + pane.height * 0.7)
     await expect(page.locator('.react-flow__node.selected')).toHaveCount(0)
-    const box = await video.boundingBox()
-    expect(box && Math.abs(box.x + box.width / 2 - dropX)).toBeLessThan(3)
-    expect(box && Math.abs(box.y + box.height / 2 - y)).toBeLessThan(3)
+    const center = await canvasPoint(video)
+    expect(Math.abs(center.x - drop.x)).toBeLessThan(3)
+    expect(Math.abs(center.y - drop.y)).toBeLessThan(3)
     await page.screenshot({ path: test.info().outputPath('downstream-video.png') })
     await page.keyboard.press('ControlOrMeta+z')
     await expect(video).toHaveCount(0)
