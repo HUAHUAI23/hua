@@ -1,4 +1,20 @@
 /** 无密钥的真实工具、审批、分批分析和 Session 回放。 */
+import { ApiSessionAgentController } from '@deepseek-ai/dsh-api-session-controller/src/agent.ts'
+import { SessionCommandController } from '@deepseek-ai/dsh-api-session-controller/src/commands.ts'
+import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller/types'
+import * as connection from '@deepseek-ai/dsh-client-connection'
+import FileUploads from '@deepseek-ai/dsh-client-file-upload'
+import CommandRuntime from '@deepseek-ai/dsh-commands'
+import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
+import * as toolJobs from '@deepseek-ai/dsh-tool-jobs'
+import MediaAttachmentStore from '@hua/attachments-media'
+import * as chains from '@hua/chains'
+import { createFakeStoryAssets } from '@hua/story-assets'
+import { createFakeStyleProfiles } from '@hua/style-profiles'
+import * as toolCanvas from '@hua/tool-canvas'
+import * as toolChains from '@hua/tool-chains'
+import * as toolDocuments from '@hua/tool-documents'
+import { Chat } from './session.ts'
 import { verifyHandoff } from './handoff.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
@@ -58,7 +74,7 @@ class Vision extends LlmAdapter {
   }
 }
 
-async function setup(content = '', fromChat = false, sessionBudget = 10) {
+async function createHost(sessionBudget: number, realAttachments = false) {
   const ctx = new Context()
   const { database, cleanup } = openTestDatabase()
   const home = await mkdtemp(join(tmpdir(), 'hua-419-'))
@@ -74,7 +90,6 @@ async function setup(content = '', fromChat = false, sessionBudget = 10) {
   const vision = new Vision()
   ctx.llm.registerAdapter([route.provider], vision)
   const harness = await mountAgentLoopTestHarness(ctx)
-  const agent = await harness.create(sessionId)
   ctx.provide('huaDb', database)
   await ctx.plugin(usage)
   await ctx.plugin(kit)
@@ -82,7 +97,8 @@ async function setup(content = '', fromChat = false, sessionBudget = 10) {
   await ctx.plugin(policy, { sessionBudget })
   await ctx.plugin(documents)
   await ctx.plugin(canvas)
-  ctx.provide('storyAssets', { resolveRef: vi.fn((_scope, token) => token === '@char_lin') })
+  if (realAttachments) ctx.provide('storyAssets', createFakeStoryAssets())
+  else ctx.provide('storyAssets', { resolveRef: vi.fn((_scope, token) => token === '@char_lin') })
   ctx.provide('connections', { sourceFor: () => 'byok', resolveSource: () => 'byok' })
   ctx.provide('ffmpeg', {
     resolve: vi.fn(),
@@ -97,7 +113,9 @@ async function setup(content = '', fromChat = false, sessionBudget = 10) {
   async function derive(id: MediaObjectId, request: media.DeriveRequest): Promise<media.MediaDerivative> {
     if (request.kind !== 'frames' || !('timesMs' in request)) throw new Error('unexpected derive')
     const frames = request.timesMs.map(timeMs => {
-      const bytes = Buffer.from(`png-${timeMs}`)
+      const bytes = realAttachments
+        ? Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+        : Buffer.from(`png-${timeMs}`)
       cache.set(timeMs, bytes)
       return { timeMs, bytes, sha256: digest(bytes) }
     })
@@ -105,6 +123,12 @@ async function setup(content = '', fromChat = false, sessionBudget = 10) {
       durationMs: 6000, width: 64, height: 32, sha256: digest(Buffer.concat(frames.map(frame => frame.bytes))) }
   }
   vi.spyOn(ctx.mediaDerive, 'derive').mockImplementation(derive)
+  return { ctx, home, harness, vision, cache, probe, metadata }
+}
+
+async function setup(content = '', fromChat = false, sessionBudget = 10) {
+  const { ctx, home, harness, vision, cache, probe, metadata } = await createHost(sessionBudget)
+  const agent = await harness.create(sessionId)
   const attachments = new Map<string, Uint8Array>()
   ctx.provide('attachments', {
     imageLimits: { maxImagesPerMessage: 8, maxImageBytes: 4096, maxMessageImageBytes: 8192,
@@ -383,6 +407,80 @@ async function setupChat() {
       { type: 'text', text: '照这个节奏做一条新的' }] }), { surfaceOp: 'append' })
   return fixture
 }
+
+it('真实回执进入会话，后台作业唤醒助手读取节奏、创建新分镜并编译到画布', { timeout: 30000 }, async () => {
+  const { ctx, home, vision } = await createHost(10, true)
+  const chat = new Chat()
+  ctx.llm.registerAdapter(['chat'], chat)
+  await ctx.plugin(MediaAttachmentStore, { dshHome: home })
+  await ctx.plugin(CommandRuntime)
+  await ctx.plugin(connection)
+  await ctx.plugin(FileUploads)
+  await ctx.plugin(LocalJobRegistry, {})
+  ctx.provide('styleProfiles', createFakeStyleProfiles())
+  ctx.provide('generation', { spec: (key: string) => ({
+    key, kind: 'video', displayName: '视频', apiFormats: [],
+    capabilities: { outputKind: 'video' }, pricing: { currency: 'CNY' },
+  }) })
+  await ctx.plugin(chains, { routes: [] })
+  await ctx.plugin(host, { routes: [route] })
+  const { agent } = await ctx.agents.create({
+    sessionId, agentOptions: { provider: 'chat', model: 'chat' },
+    setup: async scoped => {
+      await scoped.plugin(toolJobs, {})
+      await scoped.plugin(tools)
+      await scoped.plugin(toolDocuments)
+      await scoped.plugin(toolCanvas)
+      await scoped.plugin(toolChains)
+    },
+  })
+  const commands = new SessionCommandController(ctx, new ApiSessionAgentController(ctx), home)
+  const { receiptId } = await ctx.fileUploads.uploadStream({
+    sessionId, name: '原片.mp4', promptMediaType: 'video/mp4',
+    data: (async function* () { yield Buffer.from('0000ftypmp42video') })(),
+  })
+  const requestId = 'reference-prompt' as SessionRequestId
+  const release = Promise.withResolvers<undefined>()
+  vision.beforeReply = () => release.promise
+  try {
+    await commands.prompt({ sessionId, requestId, mode: 'queue', content: [
+      { type: 'file', receiptId }, { type: 'text', text: '照这个节奏做一条新的' },
+    ] }, { kind: 'user', rpcId: requestId })
+    await agent.whenIdle()
+    const first = await agent.session.readEvents()
+    const results = first.flatMap(event => event.type === 'tool/result' ? [event.data.message] : [])
+    expect(results).toHaveLength(1)
+    expect(first.flatMap(event => event.type === 'tool/call' ? [event.data.name] : [])).toEqual(['reference_analyze'])
+    expect(results[0]?.isError, JSON.stringify(results)).toBeFalsy()
+    expect(chat.requests).toHaveLength(1)
+    expect(vision.calls).toBe(0)
+  } finally {
+    release.resolve(undefined)
+  }
+  const settled = Promise.withResolvers<undefined>()
+  const stop = ctx.on('agent/status', event => {
+    if (event.agent === agent && event.status === 'idle') settled.resolve(undefined)
+  })
+  try { await settled.promise } finally { stop() }
+  const events = await agent.session.readEvents()
+  expect(events.flatMap(event => event.type === 'tool/call' ? [event.data.name] : []))
+    .toEqual(['reference_analyze', 'reference_read', 'canvas_read', 'doc_create', 'compile_shots'])
+  expect(events.filter(event => event.type === 'tool/result' && event.data.message.isError)).toEqual([])
+  expect(chat.requests).toHaveLength(6)
+  expect(vision.calls).toBe(2)
+  const id = ctx.canvas.canvasForSession(sessionId)!
+  const boards = ctx.documents.list({ kind: 'canvas', id }, { kind: 'storyboard' })
+  expect(boards).toHaveLength(2)
+  const board = boards.find(item => item.title === '雨夜渡船')!
+  const content = ctx.documents.read(board.id).content
+  expect(content).toContain('渡船离港')
+  expect(chains.parseStoryboardDocument(content).shots.map(shot => shot.duration)).toEqual(
+    [1, 1, 4].map(seconds => ({ kind: 'seconds', seconds })),
+  )
+  expect(content).not.toContain('推门')
+  const prompts = ctx.canvas.read(id).nodes.flatMap(({ data }) => data.nodeType === 'video_generation' ? [data.prompt] : [])
+  expect(prompts.sort()).toEqual(['渡船离港0', '渡船离港1', '渡船离港2'])
+})
 
 it('照这个节奏做一条新的：只用会话拆解附件，按镜头时间写新分镜并放入画布', async () => {
   const { ctx, invoke, jobs, mediaId } = await setupChat()

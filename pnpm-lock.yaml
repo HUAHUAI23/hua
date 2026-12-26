@@ -2896,12 +2896,27 @@ importers:
       '@deepseek-ai/dsh-agent-loop-testkit':
         specifier: workspace:~
         version: link:../../../../packages/test-support/agent-loop-testkit
+      '@deepseek-ai/dsh-api-session-controller':
+        specifier: workspace:~
+        version: link:../../../../packages/api/session-controller
       '@deepseek-ai/dsh-attachment':
         specifier: workspace:~
         version: link:../../../../packages/attachment/attachment
+      '@deepseek-ai/dsh-client-connection':
+        specifier: workspace:~
+        version: link:../../../../packages/client/connection
+      '@deepseek-ai/dsh-client-file-upload':
+        specifier: workspace:~
+        version: link:../../../../packages/client/file-upload
+      '@deepseek-ai/dsh-commands':
+        specifier: workspace:~
+        version: link:../../../../packages/interaction/commands
       '@deepseek-ai/dsh-jobs':
         specifier: workspace:~
         version: link:../../../../packages/jobs/jobs
+      '@deepseek-ai/dsh-jobs-local':
+        specifier: workspace:~
+        version: link:../../../../packages/jobs/jobs-local
       '@deepseek-ai/dsh-llm':
         specifier: workspace:~
         version: link:../../../../packages/llm/llm
@@ -2914,6 +2929,9 @@ importers:
       '@deepseek-ai/dsh-session-persistence-jsonl':
         specifier: workspace:~
         version: link:../../../../packages/session/session-persistence-jsonl
+      '@deepseek-ai/dsh-tool-jobs':
+        specifier: workspace:~
+        version: link:../../../../packages/jobs/tool-jobs
       '@deepseek-ai/dsh-tool-testkit':
         specifier: workspace:~
         version: link:../../../../packages/test-support/tool-testkit
@@ -2923,6 +2941,9 @@ importers:
       '@hua/canvas-yjs':
         specifier: workspace:~
         version: link:../../canvas/canvas-yjs
+      '@hua/chains':
+        specifier: workspace:~
+        version: link:../../content/chains
       '@hua/db':
         specifier: workspace:~
         version: link:../../foundation/db
@@ -2932,6 +2953,21 @@ importers:
       '@hua/policy':
         specifier: workspace:~
         version: link:../policy
+      '@hua/story-assets':
+        specifier: workspace:~
+        version: link:../../content/story-assets
+      '@hua/style-profiles':
+        specifier: workspace:~
+        version: link:../../content/style-profiles
+      '@hua/tool-canvas':
+        specifier: workspace:~
+        version: link:../tool-canvas
+      '@hua/tool-chains':
+        specifier: workspace:~
+        version: link:../tool-chains
+      '@hua/tool-documents':
+        specifier: workspace:~
+        version: link:../tool-documents
 
   hua/packages/canvas/canvas:
     dependencies:
