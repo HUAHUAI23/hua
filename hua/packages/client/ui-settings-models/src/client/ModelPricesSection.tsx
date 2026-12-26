@@ -35,6 +35,8 @@ interface Props {
   readonly focus: PriceFocus
   /** Changes whenever the connections that supply models change. */
   readonly revision: string
+  /** Called with the number of models whose price the person has to enter. */
+  readonly onMissingChange?: (count: number) => void
   readonly t: Translate
 }
 
@@ -46,7 +48,7 @@ const RATE_LABELS: Readonly<Record<PriceRateField, ModelsSettingsLocaleKey>> = {
 }
 
 /** Render every chat model with its price source and an inline editor. */
-export function ModelPricesSection({ actions, focus, revision, t }: Props) {
+export function ModelPricesSection({ actions, focus, revision, onMissingChange, t }: Props) {
   const [entries, setEntries] = useState<readonly ChatModelPriceEntry[]>()
   const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
@@ -63,6 +65,11 @@ export function ModelPricesSection({ actions, focus, revision, t }: Props) {
     )
     return () => { closed = true }
   }, [actions, attempt, revision])
+
+  const missing = entries?.filter(entry => entry.effective === undefined).length
+  useEffect(() => {
+    if (missing !== undefined) onMissingChange?.(missing)
+  }, [missing, onMissingChange])
 
   // A linked model may be missing from every provider catalog, so its row is added on demand.
   useEffect(() => {
@@ -102,11 +109,8 @@ export function ModelPricesSection({ actions, focus, revision, t }: Props) {
   const visible = entries ? filterPriceEntries(entries, search) : []
 
   return (
-    <section className={styles.section} aria-labelledby="hua-prices-heading">
-      <div className={styles.sectionHeader}>
-        <h2 id="hua-prices-heading" className={styles.sectionTitle}>{t('priceSectionTitle')}</h2>
-        <p className={styles.sectionSubtitle}>{t('priceSectionSubtitle')}</p>
-      </div>
+    <div className={styles.section}>
+      <p className={styles.sectionSubtitle}>{t('priceSectionSubtitle')}</p>
 
       {failed ? (
         <div className={styles.inlineBanner} role="alert">
@@ -150,7 +154,7 @@ export function ModelPricesSection({ actions, focus, revision, t }: Props) {
           </ul>
         </>
       )}
-    </section>
+    </div>
   )
 }
 

@@ -1,7 +1,6 @@
 /** Pure domain helpers for capability sources, connection health state, and connectivity probes. */
 
 import type {
-  ConnectionHealth,
   ConnectionHealthUpdate,
   ConnectionKind,
   ConnectionSettingsView,
@@ -31,42 +30,7 @@ export type ConnectionTestState =
     /** `info` means nothing is wrong, but the key was not checked. */
     readonly status: 'success' | 'info' | 'error'
     readonly messageKey: ModelsSettingsLocaleKey
-    readonly latencyMs?: number
   }
-
-/**
- * Return the localized label key for a connection health / circuit-breaker state.
- * @param health - Current connection health state.
- * @returns Locale key for the health badge.
- */
-export function healthLocaleKey(health: ConnectionHealth): ModelsSettingsLocaleKey {
-  switch (health) {
-    case 'healthy': return 'healthHealthy'
-    case 'degraded': return 'healthDegraded'
-    case 'open': return 'healthOpen'
-    case 'half_open': return 'healthHalfOpen'
-  }
-}
-
-/**
- * Format a normalized `[0, 1]` connection health score as a percentage string.
- * @param score - Connection health score.
- * @returns Clamped integer percentage such as `100%`.
- */
-export function formatHealthScore(score: number): string {
-  const clamped = Number.isFinite(score) ? Math.max(0, Math.min(1, score)) : 0
-  return `${Math.round(clamped * 100)}%`
-}
-
-/**
- * Format probe latency in milliseconds for display.
- * @param latencyMs - Elapsed milliseconds from `connections.test`.
- * @returns Rounded non-negative latency label such as `142 ms`.
- */
-export function formatLatencyMs(latencyMs: number): string {
-  const safe = Number.isFinite(latencyMs) ? Math.max(0, Math.round(latencyMs)) : 0
-  return `${safe} ms`
-}
 
 /**
  * Count enabled BYOK connections for a single capability kind.
@@ -123,11 +87,8 @@ function testMessage(outcome: ConnectionTestOutcome): Pick<Extract<ConnectionTes
 /**
  * Convert a Host `ConnectionTestResult` into a UI {@link ConnectionTestState}.
  * @param result - Result returned by `connections.test(id)`.
- * @returns State with one sentence for the outcome and the elapsed time when a request was sent.
+ * @returns State with one sentence for the outcome.
  */
 export function toConnectionTestState(result: ConnectionTestResult): ConnectionTestState {
-  return {
-    ...testMessage(result.outcome),
-    ...(result.status === undefined ? {} : { latencyMs: result.latencyMs }),
-  }
+  return testMessage(result.outcome)
 }

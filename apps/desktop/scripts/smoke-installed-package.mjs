@@ -242,7 +242,7 @@ async function saveConnectionKey(page, apiKey) {
 /**
  * Require the acceptance connection card to show the saved key's mask, which the Host only reports for a key that
  * its keychain document holds.
- * @param {any} page Playwright page showing Models & connections.
+ * @param {any} page Playwright page showing AI services.
  * @param {string} apiKey Saved key.
  */
 async function assertConnectionKeyConfigured(page, apiKey) {
@@ -292,9 +292,9 @@ function shareUserKeychains(home) {
 }
 
 /**
- * Save an API key through the installed Models settings into the default keychain, then read it back after a relaunch.
+ * Save an API key through the installed AI services settings into the default keychain, then read it back after a relaunch.
  * Hua has no single configurable language-model key at first launch, so the welcome window only offers to open the
- * workspace; Models & connections is where a user saves the first key.
+ * workspace; AI services is where a user saves the first key.
  * @param {string} executable Installed Electron executable.
  * @param {string} home Disposable HUA_HOME.
  */

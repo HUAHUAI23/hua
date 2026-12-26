@@ -8,7 +8,7 @@ import type { ModelsSettingsLocaleKey } from './locales.ts'
 export type CapabilityFilter = 'all' | ConnectionKind
 
 /** All supported connection capability kinds in display order. */
-export const CONNECTION_KINDS: readonly ConnectionKind[] = ['llm', 'image', 'video', 'audio']
+export const CONNECTION_KINDS: readonly ConnectionKind[] = ['image', 'video', 'llm', 'audio']
 
 /** Unified model row combining registered media catalog specs and BYOK LLM models. */
 export interface CatalogModelEntry {
@@ -232,5 +232,33 @@ export function kindLocaleKey(kind: ConnectionKind): ModelsSettingsLocaleKey {
     case 'image': return 'kindImage'
     case 'video': return 'kindVideo'
     case 'audio': return 'kindAudio'
+  }
+}
+
+/**
+ * Return the localized name of a use, as rows of the connection page call it.
+ * @param kind - Connection capability kind.
+ * @returns Locale key for the use.
+ */
+export function purposeLocaleKey(kind: ConnectionKind): ModelsSettingsLocaleKey {
+  switch (kind) {
+    case 'llm': return 'useLlm'
+    case 'image': return 'purposeImage'
+    case 'video': return 'purposeVideo'
+    case 'audio': return 'useAudio'
+  }
+}
+
+/**
+ * Return the localized sentence saying what a use covers.
+ * @param kind - Connection capability kind.
+ * @returns Locale key for the sentence.
+ */
+export function purposeHintLocaleKey(kind: ConnectionKind): ModelsSettingsLocaleKey {
+  switch (kind) {
+    case 'llm': return 'useLlmDescription'
+    case 'image': return 'useImageDescription'
+    case 'video': return 'useVideoDescription'
+    case 'audio': return 'useAudioDescription'
   }
 }

@@ -11,6 +11,8 @@ import promptPacksRemote from '@hua/prompt-packs/remote'
 import usageRemote from '@hua/usage/remote'
 import { ModelsSettingsSection, type ModelsSettingsActions } from './ModelsSettingsSection.tsx'
 import { createPriceFocus } from './price-focus.ts'
+import { createConnectionTests } from './connection-tests.ts'
+import { registerSettingsChrome } from './settings-chrome.tsx'
 import { PromptModulesSettingsSection, type PromptModulesSettingsActions } from './PromptModulesSettingsSection.tsx'
 import { UsageSettingsSection, type UsageSettingsActions } from './UsageSettingsSection.tsx'
 import { en, zh, type ModelsSettingsLocaleKey } from './locales.ts'
@@ -19,6 +21,17 @@ export { ConnectionDialog, type ConnectionDialogProps } from './ConnectionDialog
 export { DeleteConnectionDialog, type DeleteConnectionDialogProps } from './DeleteConnectionDialog.tsx'
 export { ModelPricesSection, type ModelPriceActions } from './ModelPricesSection.tsx'
 export { createPriceFocus, type PriceFocus } from './price-focus.ts'
+export { createConnectionTests, type ConnectionTests } from './connection-tests.ts'
+export {
+  cloudKinds,
+  connectionRowStatus,
+  connectionShares,
+  healthNoticeKey,
+  isLastInUse,
+  providerLine,
+  sharePercents,
+  type ConnectionRowStatus,
+} from './connection-list-domain.ts'
 export {
   PRICE_CURRENCIES,
   PRICE_RATE_FIELDS,
@@ -91,6 +104,8 @@ export {
   filterConnections,
   kindLocaleKey,
   mapUpsertErrorKey,
+  purposeHintLocaleKey,
+  purposeLocaleKey,
   toggleConnectionPayload,
   type CapabilityFilter,
   type CatalogModelEntry,
@@ -100,9 +115,6 @@ export {
   DEFAULT_CAPABILITY_SOURCES,
   applyHealthUpdate,
   countEnabledByokConnections,
-  formatHealthScore,
-  formatLatencyMs,
-  healthLocaleKey,
   toConnectionTestState,
   type CapabilitySource,
   type CapabilitySourceMap,
@@ -164,6 +176,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
         const disposePromptPacks = await ctx.remote.$mount(promptPacksRemote)
         try {
           ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'hua-ui-settings-models: locales')
+          registerSettingsChrome(ctx)
           ctx.inject(['remote.connections', 'remote.generation'], registerModelsSection)
           ctx.inject(['remote.huaUsage'], registerUsageSection)
           ctx.inject(['remote.promptPacks'], registerPromptModulesSection)
@@ -219,6 +232,7 @@ function registerModelsSection(ctx: Context): void {
   }
 
   const priceFocus = createPriceFocus()
+  const tests = createConnectionTests()
   ctx.on('hua/models/open-price', modelKey => {
     priceFocus.request(modelKey)
     ctx.emit('settings/open-section', HUA_MODELS_SETTINGS_SECTION_ID)
@@ -229,7 +243,7 @@ function registerModelsSection(ctx: Context): void {
     id: HUA_MODELS_SETTINGS_SECTION_ID,
     order: 15,
     label: () => t('nav'),
-    inject: () => ({ actions, priceFocus, t }),
+    inject: () => ({ actions, priceFocus, tests, t }),
   }, ModelsSettingsSection))
 }
 

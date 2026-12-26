@@ -34,7 +34,7 @@ class PlaybookPriceMissingError extends ToolArgsError {
   override readonly code: PlaybookErrorCode
 
   constructor(error: PlaybookError) {
-    super([`缺少模型价格，无法估价。请用户在“设置 → 模型与连接”填写该模型的价格后重新估价（模型：${error.details.model ?? ''}）`])
+    super([`缺少模型价格，无法估价。请用户在“设置 → AI 服务”填写该模型的价格后重新估价（模型：${error.details.model ?? ''}）`])
     this.name = 'PlaybookPriceMissingError'
     this.code = error.code
     this.cause = error
