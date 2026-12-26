@@ -79,3 +79,5 @@ SQLite 中 `inputs_json` 为直接材料数组。原文保存 `documentId`、`ve
 `defaultMethod(language)` 返回独立的中英文方法副本。梗概、大纲、分集细纲、分集正文分别有 5、6、6、6 步，使用 M01–M41 的执行正文。每步读取原文、前面阶段的成果和本阶段前序稿。细纲与正文每步还通过指向本阶段的 `continuity.stageId` 读取前三集内已采纳的成果，缺稿时跳过该集，不向前补足。正文的 `follows_delivery.after` 允许额外读取下一集已有的细纲，细纲的 `continuity.stageId` 选择跟随阶段最近两份有效前集正文。未指定这些字段的旧方法保留原有行为。
 
 在本包运行 `node scripts/default-method.mjs` 从只读的 `reference/mina` 重新生成。脚本用 mina 的 `source-manifest.ts` 逐项核对 `sources/zh-Hans/2026-09-05/manifest.json` 中的路径、字节数和 SHA-256，重编译并比对独立步骤正文，再提取双语模板与时间线参考。加 `--check` 仅验证。运行时不读取参考仓库。
+
+稿件修改记录沿用 DOC 的相邻版本。`draftChanges` 按行编号并缩小到实际修改范围，`reverseDraft` 在当前稿上预览撤销或重做。两版合计超过一百万个 UTF-16 码元、计算超过一秒或超过五千处修改时禁用局部操作。冲突处理完毕后，调用方仍须按预览所用版本保存。

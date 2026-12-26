@@ -309,7 +309,10 @@ test('粘贴一段故事新建作品，完成首阶段各步骤并确认，进�
     await expect(failure).toHaveCount(0)
     await amend.click()
     await button(/^(Open draft|打开稿件)$/).click()
-    await expect(panel().getByText(/^(Adopted|已采用) v2$/)).toBeVisible()
+    const adoptedV2 = /^(Adopted|已采用) v2$/
+    await expect(panel().locator('header').getByText(adoptedV2)).toBeVisible()
+    const history = panel().getByRole('navigation', { name: /^(Revision history|修改记录)$/ })
+    await expect(history.getByRole('button', { name: /^v2 ·/ }).getByText(adoptedV2)).toBeVisible()
 
     // 进入下一阶段，重启后直接回到这里。
     await primary(/^(Next stage: |进入下一阶段：)/).click()

@@ -203,6 +203,45 @@ it('真实 Host 装配下 Agent 工具完成发布、建剧、紧预算单次计
     meta: { status: 'handoff', revision: 2 },
   })
   expect(approval).toHaveBeenCalledOnce()
+
+  const { documentId } = adoptedCp
+  const target = (version: number) => ({ scriptId, position: step.position, draft: { documentId, version } })
+  const original = '渔火在雾中亮起。'
+  const replacement = '灯塔划破夜色。'
+  const rewrite = { ...target(1), original, replacement }
+  expect(await outsider.invoke('rewrite_selection', rewrite)).toMatchObject({ isError: true })
+  expect(await writer.invoke('rewrite_selection', { ...rewrite, original: '不存在' })).toMatchObject({ isError: true })
+  expect(approval).toHaveBeenCalledOnce()
+  approval.mockResolvedValueOnce('rejected')
+  expect(await writer.invoke('rewrite_selection', rewrite)).toMatchObject({ isError: true })
+  expect(approval.mock.calls.at(-1)?.[0].reason).toContain(`− ${original}\n+ ${replacement}`)
+  const first = ctx.documents.read(documentId)
+  expect(first.version).toBe(1)
+  expect(await writer.invoke('rewrite_selection', rewrite)).toMatchObject({ value: { status: 'saved', document: target(2).draft } })
+  const second = ctx.documents.read(documentId)
+  expect(second).toMatchObject({ author: 'agent', version: 2, content: first.content.replace(original, replacement) })
+  const ending = '\n\n他放下了桨。'
+  ctx.documents.save(documentId, second.content + ending, { author: 'person', expectedVersion: 2 })
+  expect(await writer.invoke('revisions', target(3))).toMatchObject({ value: {
+    items: [{ version: 3, author: 'person' }, { version: 2, author: 'agent' }, { version: 1, author: 'agent' }],
+  } })
+  expect(await writer.invoke('revisions', { ...target(3), version: 2 })).toMatchObject({ value: { items: [{ number: 1 }] } })
+  const undo = { ...target(3), version: 2, changes: [1] }
+  expect(await writer.invoke('undo_change', undo)).toMatchObject({ value: { status: 'saved', document: target(4).draft } })
+  expect(ctx.documents.read(documentId)).toMatchObject({ content: first.content + ending, basisRefs: first.basisRefs })
+  expect(await writer.invoke('undo_change', undo)).toMatchObject({ isError: true })
+  expect(await writer.invoke('redo_change', { ...target(4), version: 2 })).toMatchObject({ value: { status: 'saved' } })
+  expect(ctx.documents.read(documentId).content).toBe(second.content + ending)
+  ctx.documents.save(documentId, second.content.replace(replacement, '雾散了。') + ending, { author: 'person', expectedVersion: 5 })
+  const overlap = { ...target(6), version: 2 }
+  expect(await writer.invoke('undo_change', overlap)).toMatchObject({ value: { status: 'conflicts' } })
+  expect(await writer.invoke('undo_change', { ...overlap, choices: ['current'] })).toMatchObject({ value: { status: 'unchanged' } })
+  approval.mockImplementationOnce(async () => {
+    ctx.documents.save(documentId, '另一版', { author: 'person', expectedVersion: 6 })
+    return 'allowed-once'
+  })
+  expect(await writer.invoke('undo_change', { ...overlap, choices: ['proposed'] })).toMatchObject({ isError: true })
+  expect(ctx.documents.read(documentId)).toMatchObject({ content: '另一版', version: 7 })
 })
 
 it.each([0.2, 'unlimited'] as const)('真实 Host 按材料选择模块、写作并自动采纳，预算 %s 时不请求生成批准', async budget => {

@@ -134,9 +134,11 @@ it('工作台写作无需审批，超预算和伪造许可不派发', async () =
     ['playbook_episode_delete', 'instant', 'draft'], ['playbook_episode_rename', 'instant', 'draft'],
     ['playbook_export', 'instant', 'read'], ['playbook_handoff', 'instant', 'read'],
     ['playbook_import', 'instant', 'draft'], ['playbook_publish', 'instant', 'draft'],
-    ['playbook_read', 'instant', 'read'], ['playbook_rename', 'instant', 'draft'],
-    ['playbook_rename_method', 'instant', 'draft'], ['playbook_run', 'job', 'model'],
-    ['playbook_unarchive', 'instant', 'draft'],
+    ['playbook_read', 'instant', 'read'], ['playbook_redo_change', 'instant', 'draft'],
+    ['playbook_rename', 'instant', 'draft'],
+    ['playbook_rename_method', 'instant', 'draft'], ['playbook_revisions', 'instant', 'read'],
+    ['playbook_rewrite_selection', 'instant', 'draft'], ['playbook_run', 'job', 'model'],
+    ['playbook_unarchive', 'instant', 'draft'], ['playbook_undo_change', 'instant', 'draft'],
   ])
   const run = vi.spyOn(service, 'run')
   const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('rejected')

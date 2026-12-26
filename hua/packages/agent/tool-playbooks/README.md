@@ -16,3 +16,5 @@ Host 构造工作台时，在同步的 `canAccess` 中对照 `getPlaybookToolInv
 `playbook_read` 的 `methods` 首页包含内置入口 `builtin`，空项目也可用。用 `method` 读取步骤，`playbook_export` 导出完整原文，`playbook_copy` 新增个人副本。以上操作可传 `language` 选择内置原文，默认 `zh-Hans`，英文用 `en`。内置入口不接受重命名或删除。
 
 方法库支持 `playbook_copy`、`playbook_rename_method`、`playbook_delete_method` 和 `playbook_activate`。重命名返回新 ID，默认选择跟随新 ID。激活时传 null 恢复内置方法。删除和 `playbook_import` 经用户确认后才写入；导入前展示名称、阶段数和模块数。`playbook_export` 按 offset 返回可拼接的 JSON，含完整方法指导，只在用户要求导出时使用。
+
+稿件工具按作品、位置与当前 `draft`（文档 ID、版本）核对作用域。`playbook_revisions` 每页 10 项，指定版本后返回该次修改的序号和前后各 120 字的摘要。`playbook_rewrite_selection` 按原文精确匹配，重复时需指定 UTF-16 起点。`playbook_undo_change` 和 `playbook_redo_change` 支持整次或按序号处理。发生重叠时先返回冲突，请作者逐处选择。展示差异并单次批准后再次核对版本，追加 DOC 稿件，不自动采纳。

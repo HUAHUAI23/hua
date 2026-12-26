@@ -1,0 +1,163 @@
+/** 移植 mina 的历史时间线、逐处撤销和重叠选择，正文与版本均由 DOC 提供。 */
+import { useMemo, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { draftChanges, reverseDraft } from '@hua/playbooks/types'
+import { VersionDiffView, type TranslateFn as DocumentCopy } from '@hua/ui-documents/client'
+import { Button } from '@hua/ui-kit/client'
+import { formatMessage, type TranslateFn } from './locales.ts'
+import type { PlaybooksActions } from './queries.ts'
+import type { ManuscriptState } from './useManuscript.ts'
+import { useHandler } from './useHandler.ts'
+import styles from './workspace.module.css'
+
+interface Props {
+  readonly actions: PlaybooksActions
+  readonly manuscript: ManuscriptState
+  readonly documentCopy: DocumentCopy
+  readonly locked: boolean
+  readonly t: TranslateFn
+}
+
+type Direction = 'undo' | 'redo'
+type Decision = 'current' | 'proposed'
+
+function Changes({ before, after, version, manuscript, locked, t, documentCopy }: Omit<Props, 'actions'> & {
+  before: string, after: string, version: number
+}) {
+  const [direction, setDirection] = useState<Direction>()
+  const [choices, decide] = useState<Decision[]>([])
+  const [keep, setKeep] = useState<number[]>([])
+  const changes = useMemo(() => draftChanges(before, after), [before, after])
+  const selected = useMemo(() => changes?.map((_, i) => i + 1).filter(n => !keep.includes(n)), [changes, keep])
+  const current = manuscript.data?.current
+  const plan = useMemo(() => current && direction ? reverseDraft({
+    before, after, current: current.content, direction, choices, changes: selected,
+  }) : undefined, [current, before, after, direction, choices, selected])
+  const disabled = locked || manuscript.dirty
+  const cancel = useHandler(() => { setDirection(undefined); decide([]) })
+  const save = useHandler(() => {
+    if (current && plan && !plan.unresolved) void manuscript.applyChange(plan.content, current.version)
+  })
+  const undo = useHandler(() => { setDirection('undo') })
+  const redo = useHandler(() => { setDirection('redo') })
+  if (!current) return null
+  if (direction) return (
+    <>
+      <strong>{t(direction === 'undo' ? 'undoDraft' : 'redoDraft')} · v{version}</strong>
+      {!plan ? <p role="alert">{t('revisionLimit')}</p> : (
+        <>
+          {plan.conflicts.map((conflict, i) => (
+            <fieldset className={styles.choice} key={i}>
+              <legend>{formatMessage(t('revisionOverlap'), { number: i + 1 })}</legend>
+              {(['current', 'proposed'] as const).map(option => (
+                <label key={option}>
+                  <input checked={choices[i] === option} name={`resolution-${i}`} type="radio" onChange={() => {
+                    const next = choices.slice()
+                    next[i] = option
+                    decide(next)
+                  }} />
+                  {t(option === 'current' ? 'keepCurrent' : 'useProposed')}
+                  <div className={styles.excerpt}>{conflict[option] || t('revisionBlank')}</div>
+                </label>
+              ))}
+            </fieldset>
+          ))}
+          <VersionDiffView afterContent={plan.content} baseVersion={current.version} beforeContent={current.content}
+            t={documentCopy} targetVersion={current.version + 1} />
+        </>
+      )}
+      <div className={styles.toolbar}>
+        <Button disabled={locked} onClick={cancel}>{t('cancel')}</Button>
+        <Button disabled={disabled || !plan || plan.unresolved || plan.content === current.content}
+          onClick={save}
+          variant="primary">{t('saveRevision')}</Button>
+      </div>
+    </>
+  )
+  return (
+    <>
+      <VersionDiffView afterContent={after} baseVersion={version - 1} beforeContent={before} t={documentCopy} targetVersion={version} />
+      {!changes ? <p>{t('revisionLimit')}</p> : changes.length > 1 ? (
+        <fieldset className={styles.choice}>
+          <legend>{t('pickChanges')}</legend>
+          {changes.map((change, i) => (
+            <label className={styles.excerpt} key={i}>
+              <input type="checkbox" checked={!keep.includes(i + 1)} onChange={event => {
+                setKeep(event.target.checked ? keep.filter(n => n !== i + 1) : [...keep, i + 1])
+              }} />
+              {i + 1}. {change.beforeText || t('revisionBlank')} → {change.afterText || t('revisionBlank')}
+            </label>
+          ))}
+        </fieldset>
+      ) : null}
+      {changes?.length ? (
+        <div className={styles.toolbar}>
+          <Button disabled={disabled || !selected?.length} onClick={undo}>{t('undoDraft')}</Button>
+          <Button disabled={disabled || !selected?.length} onClick={redo}>{t('redoDraft')}</Button>
+        </div>
+      ) : null}
+    </>
+  )
+}
+
+/** @param props - 当前稿、只读版本查询和受版本保护的写入。
+ * @returns 左侧全部保存记录及所选版本的正文和差异。
+ */
+export function RevisionHistory(props: Props) {
+  const { actions, manuscript, locked, t, documentCopy } = props
+  const [selected, select] = useState<number>()
+  const [mode, setMode] = useState<'full' | 'diff' | 'current'>('diff')
+  const current = manuscript.data?.current
+  const version = selected ?? current?.version
+  const timestamp = useMemo(() => new Intl.DateTimeFormat(t('localeTag'), { dateStyle: 'short', timeStyle: 'short' }), [t])
+  const query = useQuery({
+    queryKey: ['hua', 'playbooks', 'revision', current?.documentId, version],
+    enabled: Boolean(current),
+    queryFn: async () => {
+      if (!current || !version) throw new Error('Missing draft')
+      const read = (v: number) => v === current.version ? current : actions.readDraft(current.documentId, v)
+      const [after, before] = await Promise.all([read(version), version > 1 ? read(version - 1) : undefined])
+      return { after: after.content, before: before?.content }
+    },
+  })
+  const compare = useHandler(() => { setMode('current') })
+  const showFull = useHandler(() => { setMode('full') })
+  const showDiff = useHandler(() => { setMode('diff') })
+  const retry = useHandler(() => { void query.refetch() })
+  const restore = current && version === current.version ? current.version - 1 : version
+  const restoreVersion = useHandler(() => { if (restore) void manuscript.restore(restore) })
+  if (!current || !version) return <p className={styles.empty}>{t(manuscript.loading ? 'detailLoading' : 'versionsEmpty')}</p>
+  const comparing = mode === 'current' && version !== current.version
+  const full = mode === 'full' || (version === 1 && !comparing)
+  return (
+    <div className={styles.history}>
+      <nav aria-label={t('revisionHistory')} className={styles.timeline}>
+        {manuscript.data.history.map(item => (
+          <button aria-current={item.version === version} key={item.id} type="button" onClick={() => { select(item.version) }}>
+            <span>v{item.version} · {t(item.author === 'agent' ? 'revisionAgent' : item.author === 'person' ? 'revisionPerson' : 'revisionSystem')}</span>
+            <small>{timestamp.format(item.createdAt)}</small>
+            {item.version === manuscript.saved?.version ? <small>{formatMessage(t('adoptedDraft'), { version: item.version })}</small> : null}
+          </button>
+        ))}
+      </nav>
+      <div className={styles.versions}>
+        <div className={styles.toolbar}>
+          <Button aria-pressed={full} onClick={showFull} variant="ghost">{t('revisionFull')}</Button>
+          {version > 1 ? <Button aria-pressed={!full && !comparing} onClick={showDiff} variant="ghost">{t('revisionDiff')}</Button> : null}
+          {version !== current.version ? <Button aria-pressed={comparing} onClick={compare} variant="ghost">{t('compareDraft')}</Button> : null}
+          {restore ? <Button disabled={locked || manuscript.dirty || !query.data} onClick={restoreVersion}>
+            {formatMessage(t('restoreDraft'), { version: restore })}
+          </Button> : null}
+          <Button disabled={locked} onClick={manuscript.retry} variant="ghost">{t('refreshDraft')}</Button>
+        </div>
+        {manuscript.dirty ? <p className={styles.muted}>{t('saveBeforeChange')}</p> : null}
+        {query.isError ? <p role="alert">{t('draftError')} <Button onClick={retry}>{t('retry')}</Button></p>
+          : !query.data ? <p role="status">{t('detailLoading')}</p>
+          : comparing ? <VersionDiffView afterContent={current.content} baseVersion={version}
+              beforeContent={query.data.after} t={documentCopy} targetVersion={current.version} />
+          : full || query.data.before === undefined ? <div className={styles.excerpt}>{query.data.after}</div>
+          : <Changes {...props} after={query.data.after} before={query.data.before} key={`${version}-${current.version}`} version={version} />}
+      </div>
+    </div>
+  )
+}
