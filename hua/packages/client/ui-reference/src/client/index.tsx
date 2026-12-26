@@ -5,26 +5,30 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
-import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import type { JobId } from '@deepseek-ai/dsh-jobs/types'
 import type { MediaObjectId } from '@hua/ids'
 import { mediaOriginalUrl } from '@hua/ui-media/client'
 import chains from '@hua/chains/remote'
 import remote from '@hua/reference-video-local/remote'
-import { IconBrowseOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
-import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
+import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import { createPanelActions } from './actions.ts'
 import type {} from '@hua/ui-settings-models/client'
-import { ReferencePanel } from './panel.tsx'
-import { useState } from 'react'
+import { ReferencePanel, type Target } from './panel.tsx'
+import { useCallback, useEffect, useState } from 'react'
 import { en, zh } from './locales.ts'
 import { card, names, type CardData } from './meta.ts'
 import css from './card.module.css'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { huaReference: keyof typeof zh }
+}
+
+declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
+  interface SidebarRightTabParamsMap {
+    'hua-reference': { readonly referenceId: string; readonly referenceSession: string }
+  }
 }
 
 type Actions = { open?: (id: string) => void; cancel: (jobId: string) => Promise<'requested' | 'already-finished'> }
@@ -82,11 +86,13 @@ function Body({ data, cancel, open, t }: Copy & Actions & { data: CardData }) {
       <small>{t('frames', { n: data.timesMs.length })} · {data.limitations.join(' · ')}</small>
       <div className={css.row}>{data.timesMs.map(ms => jump(data.mediaId, ms, timecode(ms)))}</div>
     </>}
+    {'focus' in data && data.focus && <small>{data.focus.map(item => t(item)).join(' · ')}</small>}
+    {data.tool === 'reference_update' && data.focus.includes('cast') && <p>{data.replacements}</p>}
     {data.tool === 'reference_analyze' && <>
       <div>{data.model} · {timecode(data.startMs)}–{timecode(data.endMs)}</div>
       <p>{data.summary}</p>
       <div className={css.row}>
-        <strong>{t('limit')} {data.amount} {data.currency}</strong>
+        {data.currency !== 'unpriced' && <strong>{t('limit')} {data.amount} {data.currency}</strong>}
         {(data.state === 'queued' || data.state === 'running') && <Stop jobId={data.jobId} cancel={cancel} t={t} />}
       </div>
     </>}
@@ -138,7 +144,29 @@ export function Card(props: Props) {
   return <Body key={props.callId} data={result.data} t={props.t} cancel={props.cancel} {...props.open && { open: props.open }} />
 }
 
-export const inject = ['locale', 'slots', 'jobs', 'layout', 'sessions', 'remote', 'remote.canvas', 'remote.canvasLayout']
+type PanelFace = {
+  actions: ReturnType<typeof createPanelActions>
+  target: (session: string, id: string) => Target
+  subscribe: (session: string, show: (id: string) => void) => () => void
+}
+
+function Tab({ useTabInfo, actions, target, t }: PropsRuntime<'sidebar.right.pane.tab'> & Copy & InjectFace<PanelFace>) {
+  const params = useTabInfo().tab.navigation.params
+  if (!params || !('referenceId' in params)) return <p role="status">{t('connectError')}</p>
+  return <ReferencePanel key={params.referenceId} t={t} actions={actions} target={target(params.referenceSession, params.referenceId)} />
+}
+
+function Inspector({ sessionId, actions, target, subscribe, t }: PropsRuntime<'hua.canvas.inspector'> & Copy & InjectFace<PanelFace>) {
+  const [current, select] = useState<Target>()
+  useEffect(() => subscribe(sessionId, id => { select(target(sessionId, id)) }), [subscribe, sessionId, target])
+  const close = useCallback(() => { select(undefined) }, [])
+  if (!current || current.session !== sessionId) return null
+  return <aside className={css.inspector}>
+    <ReferencePanel key={current.id} t={t} actions={actions} target={current} close={close} />
+  </aside>
+}
+
+export const inject = ['locale', 'slots', 'jobs', 'sidebarRight', 'sidebarRightTabs', 'sessions', 'remote', 'remote.canvas', 'remote.canvasLayout']
 
 /** @param ctx - 对话工具视图、语言和当前会话的作业控制。 */
 export async function apply(ctx: Context) {
@@ -146,26 +174,44 @@ export async function apply(ctx: Context) {
   let release
   try { release = await ctx.remote.$mount(chains) }
   catch (error) { await dispose(); throw error }
-  const panel = 'hua-reference' as MainPanelId
-  const target = {}
-  ctx.inject(['remote.reference', 'remote.chains'], scope => {
-    const actions = createPanelActions(scope)
-    scope.slots.inject('main', () => scope.slots.register({
-      name: 'main', key: panel, locale: 'huaReference', inject: () => ({ actions, target }),
-    }, ReferencePanel))
-    scope.slots.inject('sidebar.panellist', () => scope.slots.register({
-      name: 'sidebar.panellist', id: panel, order: 8, locale: 'huaReference',
-      label: () => scope.locale.bind('huaReference')('reference_read'),
-    }, IconBrowseOutlineRegular))
-  })
   ctx.effect(() => ctx.locale.register('huaReference', { en, zh }), 'reference video cards')
+  const inspector = new Map<string, (id: string) => void>()
+  const targets = new Map<string, Target>()
+  ctx.inject(['remote.reference', 'remote.chains'], scope => {
+    const face: PanelFace = {
+      actions: createPanelActions(scope),
+      target(session, id) {
+        const key = JSON.stringify([session, id])
+        const current = targets.get(key)
+        if (current) return current
+        const next = { id, session, drafts: new Map() }
+        targets.set(key, next)
+        return next
+      },
+      subscribe(session, show) {
+        inspector.set(session, show)
+        return () => { inspector.delete(session) }
+      },
+    }
+    const key = '@hua/ui-reference'
+    scope.effect(() => scope.sidebarRightTabs.register({
+      id: key, kind: 'hua-reference', priority: 'builtin', title: () => ctx.locale.bind('huaReference')('reference_read'),
+    }), 'reference breakdown')
+    scope.slots.inject('sidebar.right.pane.tab', () => scope.slots.register({
+      name: 'sidebar.right.pane.tab', key, locale: 'huaReference', inject: () => face,
+    }, Tab))
+    scope.slots.inject('hua.canvas.inspector', () => scope.slots.register({
+      name: 'hua.canvas.inspector', locale: 'huaReference', inject: () => face,
+    }, Inspector))
+  })
   for (const key of names) {
     ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
       name: 'tool.call.toolview', key, locale: 'huaReference',
       inject: sessionId => ({
         open(id: string) {
-          Object.assign(target, { session: sessionId, id })
-          ctx.layout.selectPanel(panel)
+          const show = inspector.get(sessionId)
+          if (show) show(id)
+          else ctx.sidebarRight.openContent('hua-reference', { referenceSession: sessionId, referenceId: id }, { key: id })
         },
         openModelPrice(modelKey: string) { ctx.emit('hua/models/open-price', modelKey) },
         async cancel(jobId: string) {
