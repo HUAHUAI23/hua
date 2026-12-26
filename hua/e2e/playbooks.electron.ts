@@ -172,7 +172,7 @@ test('没有任何文档和方法时，粘贴一段故事就能建好作品并�
   })
 })
 
-test('产品 profile 中新建作品、批准单步写作并采纳，Agent 可用工作台工具，重启后作品与检查点仍在', async () => {
+test('产品 profile 中新建作品、启动单步写作并采纳，Agent 可用工作台工具，重启后作品与检查点仍在', async () => {
   test.setTimeout(180_000)
   let target = { scriptId: '', revision: 0 }
   const model = scriptedModel(() => target)
@@ -190,12 +190,10 @@ test('产品 profile 中新建作品、批准单步写作并采纳，Agent 可�
     await createScript()
     const detail = page.getByTestId('playbook-script-detail')
 
-    // 估价不调用模型，批准后才写作。
-    await button(/^(Estimate cost|估算费用)$/).click()
-    await expect(detail.getByText(/(Cost limit|费用上限) · [\d.]+ CNY/)).toBeVisible()
+    await expect(detail.getByText(/^(Target|写入目标) · /)).toBeVisible()
     expect(model.writes).toHaveLength(0)
-    await shot('workbench-estimate')
-    await button(/^(Approve and write|批准并写作)$/).click()
+    await shot('workbench-preview')
+    await button(/^(Start writing|开始写作)$/).click()
     await expect(detail.getByText('从船夫手里接过密信')).toBeVisible()
     expect(model.writes).toHaveLength(1)
     await shot('workbench-candidate')
@@ -241,15 +239,12 @@ test('产品 profile 中新建作品、批准单步写作并采纳，Agent 可�
     await expect(page.getByTestId('playbook-script-detail').getByText(/^(Adopted|已采纳) v1$/)).toBeVisible()
     await shot('restarted')
 
-    // 重启后的 Agent 读到同一检查点，并经费用审批续写下一集。
+    // 重启后的 Agent 读到同一检查点，直接续写下一集。
     await send(prompts.read)
     expect(await toolResult('read')).toMatchObject({
       status: 'script', scriptId: target.scriptId, revision: 2, checkpointId: (before.checkpoints[0] as { id: string }).id,
     })
     await send(prompts.run)
-    await app.waitForApprovalPrompt()
-    expect(model.writes).toHaveLength(1)
-    await app.approveSpend()
     await expect.poll(() => model.writes.length).toBe(2)
     await expect.poll(() => stored().runs).toContainEqual(expect.objectContaining({ state: 'awaiting_checkpoint' }))
     await episodes.selectOption('2')
@@ -280,7 +275,7 @@ const UNPRICED_MODEL_PATCH = `
             maxTokens: 4096
 `
 
-test('缺价时对话仍能保存风格，工作台可从提示填写价格后重新估价', async () => {
+test('缺价时对话仍能保存风格，工作台可从预览提示填写价格并在重启后直接写作', async () => {
   test.setTimeout(180_000)
   const model = scriptedModel(() => ({ scriptId: '', revision: 0 }))
   await withApp(async app => {
@@ -296,8 +291,6 @@ test('缺价时对话仍能保存风格，工作台可从提示填写价格后�
 
     await createScript()
 
-    // 此前没有链运行解析过该模型，首次估价就要指明缺价的模型。
-    await button(/^(Estimate cost|估算费用)$/).click()
     const missing = detail.getByRole('alert').filter({ hasText: /mock-model/ })
     await expect(missing).toContainText(/has no price|缺少价格/)
     await shot('workbench-price-missing')
@@ -314,7 +307,6 @@ test('缺价时对话仍能保存风格，工作台可从提示填写价格后�
     await shot('chain-card-unpriced')
 
     await open()
-    await button(/^(Estimate cost|估算费用)$/).click()
     await missing.getByRole('button', { name: /^(Set model price|填写模型价格)$/ }).click()
     await expect(priceForm).toBeVisible()
     await shot('price-form')
@@ -327,22 +319,19 @@ test('缺价时对话仍能保存风格，工作台可从提示填写价格后�
     await closeSettings()
 
     await open()
-    await button(/^(Estimate cost|估算费用)$/).click()
-    const ceiling = detail.getByText(/(Cost limit|费用上限) · [\d.]+ CNY/)
-    await expect(ceiling).toBeVisible()
-    expect(Number(/([\d.]+) CNY/.exec(await ceiling.innerText())![1])).toBeGreaterThan(0)
+    await button(/^(Reload|重新读取)$/).click()
+    await expect(button(/^(Start writing|开始写作)$/)).toBeEnabled()
     await expect(missing).toHaveCount(0)
     expect(model.writes).toHaveLength(0)
-    await shot('workbench-estimate-after-price')
+    await shot('workbench-preview-after-price')
 
-    // 重启后首次估价直接使用已保存的价格，批准后才写作。
     page = await app.restart()
     await app.resizeWindow(1440, 900)
     await open()
     await page.getByTestId(/^playbook-script-card-/).click()
-    await button(/^(Estimate cost|估算费用)$/).click()
-    await expect(page.getByTestId('playbook-script-detail').getByText(/(Cost limit|费用上限) · [\d.]+ CNY/)).toBeVisible()
-    await button(/^(Approve and write|批准并写作)$/).click()
+    await expect(button(/^(Start writing|开始写作)$/)).toBeEnabled()
+    await shot('workbench-restored-price')
+    await button(/^(Start writing|开始写作)$/).click()
     await expect(page.getByTestId('playbook-script-detail').getByText('从船夫手里接过密信')).toBeVisible()
     expect(model.writes).toHaveLength(1)
   }, {

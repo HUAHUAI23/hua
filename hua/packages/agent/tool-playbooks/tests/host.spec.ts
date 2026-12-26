@@ -205,7 +205,7 @@ it('真实 Host 装配下 Agent 工具完成发布、建剧、紧预算单次计
   expect(approval).toHaveBeenCalledOnce()
 })
 
-it('真实 Host 在同一授权下按材料选择模块、记录请求并以发起助手身份自动采纳', async () => {
+it('真实 Host 按材料选择模块、写作并自动采纳，不请求生成批准', async () => {
   const { ctx, stream, openBoundAgent } = await createRealToolHost(0.2)
   const { agent, invoke, scope } = await openBoundAgent('author')
   const source = ctx.documents.create(scope, { kind: 'text', title: '原文', content: '夜里传来钟声。', author: 'person' })
@@ -237,7 +237,7 @@ it('真实 Host 在同一授权下按材料选择模块、记录请求并以发�
   await vi.waitFor(() => { expect(ctx.playbooks.read(scriptId)).toMatchObject({ revision: 2, activeRun: null }) })
   const { documentId } = ctx.playbooks.handoff(scriptId, 1)
   expect(ctx.documents.history(documentId)[0]?.author).toBe('agent')
-  expect(approval).toHaveBeenCalledTimes(1)
+  expect(approval).not.toHaveBeenCalled()
   expect(stream).toHaveBeenCalledTimes(2)
   const snapshots = await chains.readChainInputSnapshots(agent.session)
   expect(snapshots).toHaveLength(2)

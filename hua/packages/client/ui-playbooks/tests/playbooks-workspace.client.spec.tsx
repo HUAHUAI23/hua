@@ -429,6 +429,36 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     return { actions, playbooks, quote, run, work }
   }
 
+  it('主会话恢复完成后才预览写作材料，不发起写作', async () => {
+    const { actions, work, run } = writingPreview()
+    const session = Promise.withResolvers<{ sessionId: SessionId }>()
+    const ensure = vi.spyOn(actions, 'ensureMainSession').mockReturnValueOnce(session.promise)
+    const estimate = vi.spyOn(actions, 'estimate')
+    fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
+    await waitFor(() => { expect(ensure).toHaveBeenCalledOnce() })
+    await screen.findByTestId('script-detail-title')
+    expect(estimate).not.toHaveBeenCalled()
+    await act(async () => { session.resolve({ sessionId: SessionId('restored') }) })
+    await screen.findByText(en.writingStart)
+    expect(estimate).toHaveBeenCalledOnce()
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it('预览因缺价失败时可打开对应模型价格，重新读取后只预览不写作', async () => {
+    const { actions, work, run } = writingPreview()
+    vi.spyOn(actions, 'estimate').mockRejectedValueOnce({
+      code: 'HUA_PLY_APPROVAL_REQUIRED', details: { model: 'local/writer', priceMissing: true },
+    })
+    fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
+    fireEvent.click(await screen.findByText(en.writingPriceSettings))
+    expect(actions.openModelPrice).toHaveBeenCalledWith('local/writer')
+    expect(screen.queryByText(en.errorApprovalRequired)).toBeNull()
+    fireEvent.click(screen.getByText(en.detailReload))
+    await screen.findByText(en.writingStart)
+    expect(screen.queryByText(en.writingPriceSettings)).toBeNull()
+    expect(run).not.toHaveBeenCalled()
+  })
+
   it('模型缺价时按材料快照一次发起写作', async () => {
     const { actions, playbooks, run, work } = writingPreview()
     vi.spyOn(actions, 'estimate').mockImplementation(async step => ({

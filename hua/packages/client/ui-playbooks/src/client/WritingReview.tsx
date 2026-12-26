@@ -43,7 +43,7 @@ export function WritingReview({ actions, sessionId, view, disabled, navigate, re
   const [busy, setBusy] = useState(false)
   const [scopeChanged, setScopeChanged] = useState(false)
   const [error, setError] = useState<string>()
-  const [unpriced, setUnpriced] = useState<string>()
+  const [submitUnpriced, setUnpriced] = useState<string>()
   const [snapshot, setSnapshot] = useState<ChainSnapshot>()
   const [disconnected, setDisconnected] = useState(false)
   const [attempt, retry] = useState(0)
@@ -62,9 +62,9 @@ export function WritingReview({ actions, sessionId, view, disabled, navigate, re
     queryFn: () => saved ? actions.readDraft(saved.documentId, saved.version) : null,
   })
   const allowed = (action: ScriptView['actions'][number]) => view.actions.includes(action)
-  const writable = !run && allowed('estimate')
+  const writable = !run && allowed('estimate') && (!actions.retainSession || sessionId !== undefined)
   const queryClient = useQueryClient()
-  const queryKey = ['hua', 'playbooks', 'writing', id, revision, focus]
+  const queryKey = ['hua', 'playbooks', 'writing', sessionId, id, revision, focus]
   const step = { scriptId: id, expectedRevision: revision, ...focus }
   const preview = useQuery({
     queryKey,
@@ -76,6 +76,8 @@ export function WritingReview({ actions, sessionId, view, disabled, navigate, re
     if (writable) return actions.onDocumentUpdate?.(() => { void refetch() })
   }, [actions, writable, refetch])
   const scope = writable && !preview.isFetching && !preview.isError ? preview.data : undefined
+  const previewUnpriced = writable && preview.isError ? extractUnpricedModel(preview.error) : undefined
+  const unpriced = previewUnpriced ?? submitUnpriced
   const locked = disabled || busy || Boolean(error)
   const batch = view.stages.find(stage => stage.stageId === focus.stageId)?.batch
 
@@ -161,6 +163,8 @@ export function WritingReview({ actions, sessionId, view, disabled, navigate, re
       {formatMessage(t('writingPriceMissing'), { model: unpriced.slice(unpriced.indexOf('/') + 1) })}
       {' '}<button type="button" className={styles.secondaryButton}
         onClick={() => { actions.openModelPrice(unpriced) }}>{t('writingPriceSettings')}</button>
+      {previewUnpriced && <button type="button" className={styles.secondaryButton}
+        onClick={() => { void refetch() }}>{t('detailReload')}</button>}
     </div>}
     {batch && <span className={styles.stateDesc}>{formatMessage(t('writingBatch'), { from: batch.from, to: batch.to })}</span>}
     {failure && <p role="status">{t(failure.status)} · {failure.errorCode}</p>}
@@ -186,7 +190,7 @@ export function WritingReview({ actions, sessionId, view, disabled, navigate, re
           </article>
         </div>}
         {writable && preview.isFetching && <span role="status">{t('detailLoading')}</span>}
-        {writable && preview.isError && <div role="alert">{t(mapPlaybookErrorKey(preview.error))}
+        {writable && preview.isError && !previewUnpriced && <div role="alert">{t(mapPlaybookErrorKey(preview.error))}
           <button type="button" className={styles.secondaryButton} onClick={() => { void refetch() }}>{t('detailReload')}</button>
         </div>}
         {scope && <div className={styles.writingOffer}>
