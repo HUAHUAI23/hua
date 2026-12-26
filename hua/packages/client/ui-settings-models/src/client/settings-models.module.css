@@ -235,6 +235,13 @@
   color: var(--dsw-alias-label-caption);
 }
 
+/* The sentence above the connection list is read by everyone who has a connection, so it is not caption grey. */
+.listIntro {
+  margin: 0;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+
 .stateBox {
   display: grid;
   place-items: center;

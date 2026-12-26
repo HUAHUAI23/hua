@@ -235,7 +235,7 @@ export function ModelsSettingsSection({ actions, priceFocus, tests, t }: ModelsS
             {toggleFailed ? <div className={styles.inlineBanner} role="alert">{t('errorToggleGeneric')}</div> : null}
             {saved.length === 0 ? <p className={styles.emptyLine}>{t('connectionsEmpty')}</p> : (
               <>
-                <p className={styles.sectionSubtitle}>{t('sectionConnectionsSubtitle')}</p>
+                <p className={styles.listIntro}>{t('sectionConnectionsSubtitle')}</p>
                 <ConnectionList
                   busyId={busyConnectionId}
                   connections={saved}
