@@ -66,6 +66,10 @@ export interface UsageCostTotal {
   readonly costRef: number
 }
 
+type GenerationCharges =
+  | { readonly amount: number, readonly currency: string, readonly unknownSpend: boolean }
+  | { readonly amount?: never, readonly currency?: never, readonly unknownSpend: true }
+
 /** Aggregated usage row grouped by model, source, metric, and optional currency. */
 export interface UsageBreakdownRow extends UsageOutcomeCounts {
   readonly modelKey: string
@@ -264,6 +268,24 @@ export class UsageController extends TypertRemoteService {
           AND cost_ref IS NOT NULL`, [sessionId, hold.currency, hold.callPrefix + '*']) : []
       return { ...hold, recorded: recorded.map(row => z.number().nonnegative().parse(row.cost_ref)) }
     })))
+  }
+
+  /**
+   * @param sessionId - 调用会话，不读取其他会话或界面任务的费用。
+   * @param taskIds - 已核对访问权的生成任务。
+   * @returns 已入账的参考费用。未入账与实收零元分开，币种不一致时不合计。
+   */
+  generationCharges(sessionId: SessionId, taskIds: readonly GenTaskId[]): GenerationCharges {
+    const rows = this.ctx.huaDb.read(db => db.all(`
+      SELECT currency, SUM(cost_ref) AS amount, COUNT(DISTINCT task_id) AS charged
+      FROM usage_records WHERE session_id=? AND task_id IN (SELECT value FROM json_each(?))
+        AND cost_ref IS NOT NULL GROUP BY currency`, [sessionId, JSON.stringify(taskIds)]))
+    const row = rows[0]
+    if (rows.length !== 1 || !row || typeof row.currency !== 'string') return { unknownSpend: true }
+    return {
+      amount: z.number().nonnegative().parse(row.amount), currency: row.currency,
+      unknownSpend: row.charged !== new Set(taskIds).size,
+    }
   }
 
   /** Summarize matching calls, optionally grouped by model. */

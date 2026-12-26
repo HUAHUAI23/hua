@@ -40,7 +40,11 @@ vi.mock('../../apps/desktop/scripts/notarize-macos.mjs', () => ({
     })
   },
 }))
-vi.mock('execa', () => ({ execa: async (_command: string, args: string[]) => {
+vi.mock('execa', () => ({ execa: async (command: string, args: string[]) => {
+  if (command === '/usr/bin/lipo') {
+    const arch = args[0]?.includes('darwin-x64') ? 'x86_64' : 'arm64'
+    expect(args).toEqual([expect.stringContaining(join('Hua Computer Use.app', 'Contents/MacOS/hua-cua-native')), '-verify_arch', arch])
+  }
   const output = args.indexOf('--output-directory')
   if (output !== -1) await mkdir(args[output + 1]!, { recursive: true })
 } }))
@@ -51,7 +55,7 @@ vi.mock('tar', () => ({
 vi.mock('./build-inputs.ts', () => ({ cuaHelperSourceDigest: () => 'a'.repeat(64), cuaHelperBuildKey: () => 'b'.repeat(64) }))
 vi.mock('./payload.ts', async importOriginal => ({
   ...await importOriginal<typeof import('./payload.ts')>(),
-  readCuaApplication: (directory: string) => ({ application: join(directory, 'fixture/DSH Computer Use.app') }),
+  readCuaApplication: (directory: string) => ({ application: join(directory, 'fixture/Hua Computer Use.app') }),
   sealCuaApplication: () => 'fixture',
   verifyCuaHelperPayload: () => {},
 }))

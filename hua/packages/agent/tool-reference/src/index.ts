@@ -22,7 +22,6 @@ const run = { runId: required, jobId: required, state: required, done: numberFie
 const cost = { type: 'number', required: true } as const
 const attach = { documentId: required, mediaId: required }
 const sample = { referenceId: required, startMs: numberField, endMs: numberField }
-const cancel = { runId: required }
 const detach = { referenceId: required }
 
 function identify({ referenceId, documentId, mediaId, durationMs }: Reference) {
@@ -135,7 +134,7 @@ export function apply(ctx: Context): void {
   }))
 
   register(defineHuaTool({
-    name: 'reference_analyze', description: '获准后向视觉模型发送采样静帧、时间、侧重与完整改编要求，可能收费。后台运行，用 reference_read 查询，勿自动重试。',
+    name: 'reference_analyze', description: '获准后向视觉模型发送采样静帧、时间、侧重与完整改编要求，可能收费。用 check_task 查进度，用 reference_read 读取分镜，勿自动重试。',
     parameters: analyze,
     hua: {
       kind: 'job', sideEffect: 'spend',
@@ -232,19 +231,27 @@ export function apply(ctx: Context): void {
     }),
   }))
 
-  register(defineHuaTool({
-    name: 'reference_cancel', description: '取消当前域的参考片分析，返回最新进度和已知费用。取消不会退还已发生的费用。',
-    parameters: cancel, hua: draft,
-    output: output('reference_cancel', { ...run, referenceId: required, amount: cost, currency: required,
-      unknownSpend: { type: 'boolean', required: true } }),
-    execute: (args, exec) => invoke(exec, cancel, args, () => {
-      const runId = brandString<RefRunId>(args.runId)
-      const result = service.cancel(runId)
-      const { usage, unknownSpend, pendingBatch } = tools.getRun(runId)
-      return { ...status(result), referenceId: result.referenceId, amount: usage.actualAmount,
-        currency: usage.currency, unknownSpend: unknownSpend || pendingBatch !== null }
-    }),
-  }))
+  ctx.huaTools.registerTask('reference', async (id, exec, cancel) => {
+    try {
+      return await invoke(exec, {}, {}, () => {
+        const runId = brandString<RefRunId>(id)
+        let current = tools.getRun(runId)
+        if (cancel) {
+          service.cancel(runId)
+          current = tools.getRun(runId)
+        }
+        const { referenceId, state, done, total, errorCode, usage, unknownSpend, pendingBatch } = current
+        return {
+          taskId: runId, kind: 'reference', referenceId, status: state, progress: { completed: done, total },
+          cost: { amount: usage.actualAmount, currency: usage.currency, unknownSpend: unknownSpend || pendingBatch !== null },
+          resultIds: done ? [referenceId] : [], ...(errorCode && { errorCode }),
+        }
+      })
+    } catch (error) {
+      if (error instanceof HarnessError && error.code === 'HUA_REF_NOT_FOUND') return
+      throw error
+    }
+  })
 
   register(defineHuaTool({
     name: 'reference_detach', description: '解除参考片绑定，保留分镜文档和历史。活跃分析须先取消并等待结束。',

@@ -147,7 +147,7 @@ function register(ctx: Context): void {
     })
   const quotes = new WeakMap<ToolExecution, ReturnType<typeof estimate>>()
   const run = defineHuaTool({
-    name: 'playbook_run', description: '估价并经审批后启动单步后台写作，返回运行与 job ID。用 playbook_reconcile 核对。付费不包含采纳，勿自动重试。',
+    name: 'playbook_run', description: '估价并经审批后启动单步后台写作，返回运行与 job ID。用 check_task 核对。付费不包含采纳，勿自动重试。',
     parameters: runInput, output: output('playbook_run'),
     hua: {
       kind: 'job', sideEffect: 'spend', requires: ['canvas', 'playbooks'],
@@ -196,10 +196,27 @@ function register(ctx: Context): void {
   })
   ctx.effect(() => ctx.huaTools.register(run), run.name)
 
-  instant('playbook_cancel', '请求停止运行。以回执为准，已完成的候选仍可处理。', 'draft', { runId: text },
-    args => running(ctx.playbooks.cancel(brandString<RunId>(args.runId))))
-  instant('playbook_reconcile', '核对已有运行和文档回执。unknown 时保留疑点，勿再次派发。', 'draft', { runId: text },
-    args => running(ctx.playbooks.reconcile(brandString<RunId>(args.runId))))
+  ctx.huaTools.registerTask('playbook', (id, exec, cancel) => {
+    // 只读预设未开放工作台运行控制。
+    if (cancel && !ctx.huaTools.get('playbook_run', exec.agent)) return
+    try {
+      const access = binding(ctx, exec)
+      const runId = brandString<RunId>(id)
+      const run = withAccess(access, () => cancel ? ctx.playbooks.cancel(runId) : ctx.playbooks.reconcile(runId),
+        undefined, exec.agent ? { owner: exec.agent } : undefined)
+      const ready = ['awaiting_checkpoint', 'applying', 'adopted', 'rejected'].includes(run.state)
+      return {
+        ...running(run), taskId: run.id, kind: 'playbook', progress: { completed: ready ? 1 : 0, total: 1 },
+        cost: run.usage
+          ? { amount: run.usage.amount, currency: run.usage.currency, unknownSpend: run.state === 'unknown' }
+          : { unknownSpend: true },
+        resultIds: ready && run.chainRunId ? [run.chainRunId] : [],
+      }
+    } catch (error) {
+      if (error instanceof PlaybookError && error.code === 'HUA_PLY_NOT_FOUND') return
+      failure(error)
+    }
+  })
 
   instant('playbook_decide', '仅按作者明确指示采纳或拒绝待审候选，单独确认。', 'draft',
     { ...edit, runId: text, action: { ...text, enum: ['adopt', 'reject'] } }, (args, scope) => {

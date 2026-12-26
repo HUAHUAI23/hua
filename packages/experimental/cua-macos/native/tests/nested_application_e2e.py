@@ -34,12 +34,12 @@ def main():
         subprocess.run(['codesign', '--force', '--sign', '-', '--timestamp=none', str(application)],
                        check=True, capture_output=True, timeout=30)
         key = hashlib.sha256(helper.read_bytes()).hexdigest()
-        cache = Path.home() / 'Library/Application Support/DeepSeek Harness/Computer Use'
+        cache = Path.home() / 'Library/Application Support/Hua/Computer Use'
         generation = cache / key
         assert not generation.exists(), 'The unique signed fixture unexpectedly shares an existing generation'
         cleanup.callback(lambda: (cache / (key + '.lock')).unlink(missing_ok=True))
         cleanup.callback(lambda: shutil.rmtree(generation) if generation.exists() else None)
-        copied_helper = generation / application.name / 'Contents/MacOS/dsh-cua-native'
+        copied_helper = generation / application.name / 'Contents/MacOS/hua-cua-native'
         cleanup.callback(unregister_helper, copied_helper)
         runtime = [root / 'a', root / 'b']
 

@@ -6,6 +6,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import { defineHuaTool, huaToolText } from '@hua/agent-kit'
+import type {} from '@hua/usage'
 import { CanvasError } from '@hua/canvas'
 import type {} from '@hua/connections'
 import { GenTaskIdSchema, GenTaskStatusSchema, NodeIdSchema } from '@hua/contracts'
@@ -112,10 +113,6 @@ function videoSummary(task: GenTask): string {
   }
 }
 
-function cancellationSummary(task: GenTask): string {
-  return task.status === 'cancelled' ? '任务已取消。' : `取消后任务状态为 ${task.status}，请在任务界面确认。`
-}
-
 function card(task: GenTask, modelName: string) {
   return {
     schema: 'hua.generate-image.v1',
@@ -163,13 +160,13 @@ async function quoteVideo(ctx: Context, args: { nodeId: string }, exec: ToolExec
   }
 }
 
-function taskForSession(ctx: Context, rawTaskId: string, exec: ToolExecution): GenTask {
+function taskForSession(ctx: Context, rawTaskId: string, exec: ToolExecution): GenTask | undefined {
   const parsed = GenTaskIdSchema.safeParse(rawTaskId)
-  if (!parsed.success) throw new ToolArgsError(['请传入任务 ID。'])
+  if (!parsed.success) return
   const sessionId = exec.agent?.session.id
   const task = sessionId ? ctx.genTasks.get(parsed.data) : undefined
-  if (!task || task.origin.initiator.author !== 'agent' || task.origin.initiator.sessionId !== sessionId) {
-    throw new HarnessError('找不到当前会话发起的任务。', 'HUA_TASK_NOT_FOUND')
+  if (!task || task.id !== parsed.data || task.origin.initiator.author !== 'agent' || task.origin.initiator.sessionId !== sessionId) {
+    return
   }
   return task
 }
@@ -179,7 +176,7 @@ function taskSummary(task: GenTask) {
     taskId: task.id, status: task.status, model: task.model,
     createdAt: task.createdAt, updatedAt: task.updatedAt,
     estimate: { amount: task.estimate.amount, currency: task.estimate.currency },
-    mediaIds: task.resources.filter(resource => resource.role === 'output').toSorted((a, b) => a.ordinal - b.ordinal).map(resource => resource.mediaId),
+    resultIds: task.resources.filter(resource => resource.role === 'output').toSorted((a, b) => a.ordinal - b.ordinal).map(resource => resource.mediaId),
     ...(task.errorCode ? { errorCode: task.errorCode } : {}),
   }
 }
@@ -355,47 +352,29 @@ export function apply(ctx: Context): void {
     },
   }))
 
-  ctx.huaTools.register(defineHuaTool({
-    name: 'task_status',
-    description: '查询当前 Agent 会话发起的后台生成任务状态和已保存的媒体 ID。不会返回凭据、提交令牌或厂商地址。',
-    parameters: { taskId: { type: 'string', required: true, description: '生成工具返回的任务 ID。' } },
-    hua: { sideEffect: 'read', kind: 'instant', requires: ['gen-task'] },
-    output: { schema: { type: 'object', additionalProperties: false, properties: {
-      taskId: { type: 'string', required: true },
-      status: { type: 'string', required: true, enum: GenTaskStatusSchema.options },
-      model: { type: 'string', required: true },
-      createdAt: { type: 'number', required: true },
-      updatedAt: { type: 'number', required: true },
-      estimate: { type: 'object', additionalProperties: false, properties: {
-        amount: { type: 'number', required: true }, currency: { type: 'string', required: true },
-      } },
-      mediaIds: { type: 'array', items: { type: 'string' } }, errorCode: { type: 'string' },
-    } }, render: (_args, value) => huaToolText(`${value.taskId} [${value.status}] ${value.mediaIds?.length ? value.mediaIds.join(', ') : '暂无输出媒体'}`) },
-    execute(args, exec) { return Promise.resolve(taskSummary(taskForSession(ctx, args.taskId, exec))) },
-  }))
-
-  ctx.huaTools.register(defineHuaTool({
-    name: 'task_cancel',
-    description: '显式取消当前 Agent 会话发起且仍可取消的后台生成任务。已完成或无法确认的任务不能通过此工具改变。',
-    parameters: { taskId: { type: 'string', required: true, description: '生成工具返回的任务 ID。' } },
-    hua: { sideEffect: 'draft', kind: 'instant', requires: ['gen-task'] },
-    output: { schema: { type: 'object', additionalProperties: false, properties: {
-      taskId: { type: 'string', required: true },
-      status: { type: 'string', required: true, enum: GenTaskStatusSchema.options },
-      summary: { type: 'string', required: true },
-    } }, render: (_args, value) => huaToolText(`${value.taskId} [${value.status}] ${value.summary}`) },
-    async execute(args, exec) {
-      const task = taskForSession(ctx, args.taskId, exec)
+  ctx.huaTools.registerTask('generation', async (id, exec, cancel) => {
+    let task = taskForSession(ctx, id, exec)
+    if (!task || !exec.agent) return
+    if (cancel) {
       try {
         await ctx.genTasks.cancel(task.id)
-        const updated = ctx.genTasks.get(task.id)
-        if (!updated) throw new HarnessError('任务状态暂时不可用。', 'HUA_TASK_NOT_FOUND')
-        return { taskId: updated.id, status: updated.status, summary: cancellationSummary(updated) }
       } catch (error) {
-        if (error instanceof GenTaskError) throw new HarnessError('任务当前无法取消，请在任务界面检查状态。', error.code)
-        if (error instanceof HarnessError && error.code === 'HUA_TASK_NOT_FOUND') throw error
-        throw new HarnessError('任务当前无法取消，请在任务界面检查状态。', 'HUA_TASK_STATE_CONFLICT')
+        const code = error instanceof GenTaskError ? error.code : 'HUA_TASK_STATE_CONFLICT'
+        throw new HarnessError('任务当前无法取消，请在任务界面核实状态和费用，勿重新提交。', code)
       }
-    },
-  }))
+      task = taskForSession(ctx, id, exec)
+      if (!task) throw new HarnessError('取消结果未确认，请核实状态和费用，勿重新提交。', 'HUA_TASK_NOT_FOUND')
+    }
+    const value = taskSummary(task)
+    const charge = ctx.get('huaUsage')?.generationCharges(exec.agent.session.id, [task.id])
+    const cost = task.status === 'cancelled' && task.attempt === 0 && charge?.amount === undefined
+      ? { amount: 0, currency: task.estimate.currency, unknownSpend: false }
+      : { ...charge, unknownSpend: charge?.unknownSpend ?? true, reference: true }
+    return {
+      ...value, kind: 'generation',
+      progress: { completed: task.status === 'succeeded' ? 1 : 0, total: 1, stage: task.status },
+      cost,
+      ...(task.status === 'cancelled' && task.errorDetail && { summary: '本地已停止跟踪，厂商可能仍会计费，请核实。' }),
+    }
+  })
 }

@@ -1,13 +1,16 @@
 /** Hua tool declarations and scoped metadata on the Host. */
 
 import { Service, type Context } from '@deepseek-ai/cordis'
-import type { ScopeKey } from '@deepseek-ai/dsh-scope'
+import { NamedEntries, ScopedLayers, type ScopeKey } from '@deepseek-ai/dsh-scope'
 import { defineTool, ToolArgsError, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 import type {
   DefineToolOptions, InferArgs, ParameterSchemaSpec,
   PreToolDecision, ToolDefinition, ToolExecution, ValueSchemaSpec,
 } from '@deepseek-ai/dsh-tools'
 import type { CostEstimate } from '@hua/generation'
+import { taskTools, type TaskHandler } from './tasks.ts'
+
+export type { TaskHandler, TaskReport } from './tasks.ts'
 
 /** Host-only metadata shared by tool policy and preset assembly. */
 export type HuaToolMetadata<Args = unknown> = {
@@ -94,9 +97,29 @@ function findHuaTool(tool: ToolDefinition | undefined): HuaToolDefinition | unde
 export class HuaToolRegistry extends Service {
   private readonly tools: Context['tools']
 
+  private readonly tasks = new ScopedLayers(
+    () => new NamedEntries<TaskHandler>(kind => new Error(`后台任务类型重复登记：${kind}`)),
+    () => {},
+  )
+
   constructor(ctx: Context) {
     super(ctx, 'huaTools')
     this.tools = ctx.tools
+    const visible = (scope?: ScopeKey) => this.tasks.merge(scope, layer => layer)
+    const pair = taskTools(exec => visible(exec.agent).values())
+    ctx.tools.include({
+      get: (name, scope) => visible(scope).size ? pair.find(tool => tool.name === name) : undefined,
+      getAll: scope => visible(scope).size ? pair : [],
+    })
+  }
+
+  /**
+   * @param kind - 作用域内唯一的后台任务类型。
+   * @param handler - 负责访问检查、读取和取消的模块实现。
+   * @returns 移除该模块登记的清理函数。
+   */
+  registerTask(kind: string, handler: TaskHandler): () => void {
+    return this.tasks.effect(this.ctx, layer => layer.insert(kind, handler), { label: `hua task: ${kind}` })
   }
 
   /**

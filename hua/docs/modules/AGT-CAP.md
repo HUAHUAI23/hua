@@ -9,7 +9,7 @@
 - 文档可以按版本读正文，还不能枚举版本、恢复或检查上游过期。资产基本信息能改，已有图片的说明和主图、资产状态的增删改要分别补。新增图片时选主图不能替代切换已有图片。
 - [画布工具](../../packages/agent/tool-canvas/README.md)已能断线、解组和切换历史输出。流程工具目前只接受单个节点或整组，不能指定组内子集或下游终点。创建画布和切换画布仍缺，后者还涉及主会话和客户端定位。
 - 知识库、对话预设、链提示词模块、可用模型与价格、用量与余额、账号与会员状态都缺查询入口。上下文中偶尔出现的摘要不能代替用户主动查询。价格查询只读，生成审批按 #818，不增加单独报价工具。
-- 能力按 `hua/packages/agent/tool-*/src` 的定义判断，装配见 `hua/bundle/hua-base/cordis.patch.yml`。以默认通用助手为准，服务可用性、模型模态和会话权限仍需满足。只读状态快照与业务结果可由助手查询；纯显示状态只含订阅、布局、按钮提示等交互细节。
+- 能力按 `hua/packages/agent/tool-*/src` 和 `hua/packages/agent/agent-kit/src` 的定义判断，装配见 `hua/bundle/hua-base/cordis.patch.yml`。以默认通用助手为准，服务可用性、模型模态和会话权限仍需满足。只读状态快照与业务结果可由助手查询；纯显示状态只含订阅、布局、按钮提示等交互细节。
 
 ## 2. Host 方法登记
 
@@ -47,26 +47,26 @@
 | `canvasImages.runNode` | 已有工具 | `generate_image`、`generate_video`、`flow_run` | 单节点运行 |
 | `canvasImages.runGroup` | 缺工具 | `run_flow` | C4 · flow_run 可跑整组，缺 memberIds 子集 |
 | `canvasImages.runDownstream` | 缺工具 | `run_downstream` | C4 · 支持起点和可选终点 until，返回运行 ID |
-| `canvasImages.read` | 缺工具 | `get_task` | #816 人工发起的图片任务，task_status 仅查本会话发起的任务 |
+| `canvasImages.read` | 缺工具 | `check_task` | 人工发起的图片任务不可查，`check_task` 只查本会话发起的生成任务 |
 | `canvasImages.nodeHistory` | 缺工具 | `list_node_attempts` | T1 · 成功版本可读，缺人工失败尝试、时间和提示词 |
 | `canvasImages.nodeRunStates` | 缺工具 | `list_tasks` | T1 · 按画布列节点运行状态，含活动任务 ID |
 | `canvasImages.followRuns` | 纯显示状态 | — | 节点状态增量推送 |
 | `canvasImages.retryDownload` | 缺工具 | `retry_download` | T2 · 恢复已有产物下载，返回原运行状态 |
 | `canvasImages.retrySave` | 缺工具 | `retry_save` | T2 · 重试写回，返回原运行状态 |
-| `canvasImages.cancelRun` | 缺工具 | `cancel_task` | #816 按流程运行 ID 停止，task_cancel 只认生成任务 |
-| `cardTasks.get` | 已有工具 | `task_status` | 当前会话生成任务和结果 ID |
+| `canvasImages.cancelRun` | 缺工具 | `cancel_task` | `cancel_task` 只能停止本会话发起的流程，不能停止人工发起的流程 |
+| `cardTasks.get` | 已有工具 | `check_task` | 当前会话生成任务和结果 ID |
 | `cardTasks.watch` | 纯显示状态 | — | 任务卡实时进度 |
-| `cardTasks.cancel` | 已有工具 | `task_cancel` | 取消生成，返回最新状态 |
+| `cardTasks.cancel` | 已有工具 | `cancel_task` | 取消生成，返回最新状态 |
 | `cardTasks.retry` | 缺工具 | `retry_task` | T3 · 返回重试回执 |
 | `cardTasks.getAsset` | 已有工具 | `asset_read` | 用资产引用读卡片内容 |
 | `cardTasks.getDocument` | 已有工具 | `doc_read` | 按 ID 读正文 |
-| `cardTasks.getFlowRun` | 已有工具 | `flow_status` | 流程及逐节点状态 |
+| `cardTasks.getFlowRun` | 已有工具 | `check_task` | 当前画布内的流程及逐节点状态 |
 | `cardTasks.watchFlowRun` | 纯显示状态 | — | 流程卡实时进度 |
-| `cardTasks.cancelFlowRun` | 缺工具 | `cancel_task` | #816 停止流程 |
+| `cardTasks.cancelFlowRun` | 缺工具 | `cancel_task` | 卡片按画布和运行 ID 停止流程，`cancel_task` 还要求本会话发起 |
 | `taskQueue.list` | 缺工具 | `list_tasks` | T1 · 当前可访问范围的分页队列与任务 ID |
 | `taskQueue.watch` | 纯显示状态 | — | 底栏增量更新 |
 | `taskQueue.retry` | 缺工具 | `retry_task` | T3 · 按失败原因重试，返回任务 ID |
-| `taskQueue.cancel` | 缺工具 | `cancel_task` | #816 队列含人工任务，现有 task_cancel 限会话发起 |
+| `taskQueue.cancel` | 缺工具 | `cancel_task` | 队列包含人工发起的生成任务，`cancel_task` 只能取消本会话发起的生成任务 |
 | `documents.list` | 已有工具 | `doc_list` | 摘要和版本 |
 | `documents.read` | 已有工具 | `doc_read` | 可传 version 读历史正文 |
 | `documents.create` | 已有工具 | `doc_create` | 返回文档 ID 与第 1 版 |
@@ -104,7 +104,7 @@
 | `chains.run` | 已有工具 | `compile_shots` | 界面只发起分镜编译，工具复用同一预览逻辑，返回运行 ID 和逐镜报告 |
 | `chains.apply` | 已有工具 | `write_script`、`revise_script`、`set_style`、`extract_assets`、`write_storyboard`、`revise_storyboard`、`compile_shots` | 剧本、风格和分镜校验版本后直接保存，计划无阻塞时直接插入画布。资产候选由用户在卡片中逐项采纳 |
 | `chains.outcome` | 已有工具 | `write_script`、`revise_script`、`set_style`、`extract_assets`、`write_storyboard`、`revise_storyboard`、`compile_shots`、`watch_video`、`review_shots` | 各创作工具在运行结束时直接返回结果和诊断，写入成功时附回执 |
-| `chains.cancel` | 已有工具 | `write_script`、`revise_script`、`set_style`、`extract_assets`、`write_storyboard`、`revise_storyboard`、`watch_video`、`review_shots` | 停止工具调用会取消仍在运行的模型任务，已发生的用量保留。本地分镜编译同步完成 |
+| `chains.cancel` | 已有工具 | `cancel_task` | 取消并保留用量 |
 | `chains.watch` | 纯显示状态 | — | 链进度与结束通知 |
 | `playbooks.list` | 已有工具 | `playbook_read` | 作品列表 |
 | `playbooks.read` | 已有工具 | `playbook_read` | 焦点、阶段与检查点 |
@@ -114,8 +114,8 @@
 | `playbooks.create` | 已有工具 | `playbook_create` | 创建作品 |
 | `playbooks.estimate` | 已有工具 | `playbook_run` | 写作前内部估算，#818 |
 | `playbooks.run` | 已有工具 | `playbook_run` | 启动单步写作 |
-| `playbooks.cancel` | 已有工具 | `playbook_cancel` | 请求取消 |
-| `playbooks.reconcile` | 已有工具 | `playbook_reconcile` | 回执核对 |
+| `playbooks.cancel` | 已有工具 | `cancel_task` | 请求取消 |
+| `playbooks.reconcile` | 已有工具 | `check_task` | 回执核对 |
 | `playbooks.decide` | 已有工具 | `playbook_decide` | 采纳或拒绝 |
 | `playbooks.amend` | 已有工具 | `playbook_amend` | 确认手改稿 |
 | `playbooks.handoff` | 已有工具 | `playbook_handoff` | 确切采纳版本 |
@@ -129,12 +129,12 @@
 | `reference.sample` | 已有工具 | `reference_sample` | 返回帧时间和采样 ID |
 | `reference.estimate` | 已有工具 | `reference_analyze` | 模型调用前内部估算，#818 |
 | `reference.analyze` | 已有工具 | `reference_analyze` | 返回分析运行 ID |
-| `reference.cancel` | 已有工具 | `reference_cancel` | 请求停止分析 |
+| `reference.cancel` | 已有工具 | `cancel_task` | 请求停止分析 |
 | `reference.watch` | 纯显示状态 | — | 目录和进度变动通知 |
 | `compose.plan` | 缺工具 | `read_cut` | C5 · 可独立查看当前镜头选版清单或逐镜诊断 |
 | `compose.validate` | 缺工具 | `check_cut` | C5 · 不提交任务即返回时长、空间估算或错误行 |
 | `compose.create` | 已有工具 | `compose_final_cut` | 提交固定选版清单，返回任务 ID |
-| `compose.cancel` | 缺工具 | `cancel_task` | #816 工具 compose_cancel 限当前会话发起，面板按项目操作 |
+| `compose.cancel` | 缺工具 | `cancel_task` | 面板可取消项目内人工发起的合成，`cancel_task` 只允许取消本会话发起的合成 |
 | `compose.watch` | 纯显示状态 | — | 项目合成状态推送，项目任务发现见 T1 |
 | `compose.save` | 缺工具 | `export_movie` | C6 · 复制合成结果到允许目录，返回相对路径，系统文件选择仍由本人完成 |
 | `generation.models` | 缺工具 | `list_models` | M1 · 生成设置中的可用模型 |
@@ -167,9 +167,9 @@
 | `huaEntitlements.watch` | 纯显示状态 | — | 会员与余额刷新通知 |
 | `huaEntitlements.watchOrders` | 纯显示状态 | — | 订单变化通知 |
 
-## 3. 旧工具 → 新工具
+## 3. 现有工具 → 目标工具
 
-按 [AGT-TOOLS §1](AGT-TOOLS.md#1-规则) 逐个判断。基线 52 个定义，28 个原子动作可保留，10 个混合动作需拆，1 个有重叠，6 个单一动作与通用任务重复，7 个属于内部步骤。目标名为建议的模型入口，同名只提供一次。单纯调整命名随所属模块迁移，旧名仅供历史卡片解析。新增工具在此登记领域、动作名和产出。
+按 [AGT-TOOLS §1](AGT-TOOLS.md#1-规则) 逐个判断。统一任务查询与取消后共 49 个定义，37 个原子动作可保留，8 个混合动作需拆，1 个有重叠，3 个属于内部步骤。目标名为建议的模型入口，同名只提供一次。单纯调整命名随所属模块迁移，旧名仅供历史卡片解析。新增工具在此登记领域、动作名和产出。
 
 | 当前工具 | 领域 | 原子性 | 目标工具 | 产出与处理 |
 | --- | --- | --- | --- | --- |
@@ -197,12 +197,9 @@
 | `generate_image` | 生成 | 是 | `generate_image` | 图片任务 ID |
 | `generate_video` | 生成 | 是 | `generate_video` | 视频任务 ID |
 | `flow_run` | 流程 | 有重叠 | `run_flow` | 保留一组节点的一次运行 ID，单节点交给对应生成工具 |
-| `task_status` | 任务 | 是 | `get_task` | 统一进度、费用、结果 ID、失败原因（#816） |
-| `task_cancel` | 任务 | 是 | `cancel_task` | 取消结果与已发生费用（#816） |
-| `flow_status` | 任务 | 重复 | `get_task` | 流程及逐节点进度 |
+| `check_task` | 任务 | 是 | `check_task` | 状态、进度、费用、结果 ID 和失败原因，查询工作台任务时核对回执（#816） |
+| `cancel_task` | 任务 | 是 | `cancel_task` | 取消结果与已发生费用（#816） |
 | `compose_final_cut` | 成片 | 是 | `compose_movie` | 成片任务 ID，选版检查内置 |
-| `compose_status` | 任务 | 重复 | `get_task` | 合成进度与媒体 ID |
-| `compose_cancel` | 任务 | 重复 | `cancel_task` | 合成取消结果 |
 | `write_script` | 剧本 | 是 | `write_script` | 新剧本文档、正文与版本 |
 | `revise_script` | 剧本 | 是 | `revise_script` | 原剧本的新版本与正文 |
 | `set_style` | 风格 | 是 | `set_style` | 风格档案、ID 与修订号 |
@@ -217,8 +214,6 @@
 | `playbook_create` | 工作台 | 是 | `create_work` | 新作品 ID |
 | `playbook_handoff` | 工作台 | 是 | `read_handoff` | 采纳版本与阻塞路径 |
 | `playbook_run` | 工作台 | 否 | `write_script`、`revise_script` | 按当前作品阶段写或改，返回作品的新版本与阶段 |
-| `playbook_cancel` | 任务 | 重复 | `cancel_task` | 工作台取消结果 |
-| `playbook_reconcile` | 工作台 | 内部 | `get_task` | 服务核对回执，返回确定状态或未知，禁止自动重派 |
 | `playbook_decide` | 工作台 | 否 | `accept_draft`、`reject_draft` | 作者明确指示后分别返回检查点或拒绝结果 |
 | `playbook_amend` | 工作台 | 是 | `confirm_revision` | 将手改版本确认为检查点 |
 | `reference_attach` | 参考片 | 内部 | `analyze_reference` | 绑定由拆解服务处理 |
@@ -226,7 +221,6 @@
 | `reference_analyze` | 参考片 | 是 | `analyze_reference` | 直接从附件或节点取得拆解 ID 与分镜 |
 | `reference_read` | 参考片 | 否 | `read_reference` | 读取拆解和镜头，绑定目录由服务定位 |
 | `reference_save` | 参考片 | 否 | `edit_reference`、`set_reference_scope` | 修改拆解返回版本，设定复刻范围返回选择 |
-| `reference_cancel` | 任务 | 重复 | `cancel_task` | 参考片取消结果 |
 | `reference_detach` | 参考片 | 内部 | — | 解除底层绑定随引用生命周期处理（#809） |
 
 另有 #817 的 `generate_asset_images`，从资产引用直接生成，返回逐项任务、节点与关联图片引用，部分失败只重试失败项。运行前估价、绑定、采样、回执核对、编译预览及候选写入由服务负责。助手可以独立查看已有剪辑清单和检查草稿，提交合成时服务自行完成检查。跨步骤使用稳定 ID，沿用现有会话和项目范围。授权范围以外的任务不可借队列发现或取消。
@@ -237,7 +231,7 @@
 
 | 方案 | 估算 | 取舍 |
 | --- | --- | --- |
-| 全量常驻 | 基线 52 × 250 ≈ 13,000，目标 114 × 250 ≈ 28,500（17,100–45,600） | 跨域直接调用，前缀长，相近工具多 |
+| 全量常驻 | 现有 49 × 250 ≈ 12,250，目标 114 × 250 ≈ 28,500（17,100–45,600） | 跨域直接调用，前缀长，相近工具多 |
 | 按领域自动加载 | 例常驻 6 项加当前领域 12 项约 4,500，跨域再加 10 项约 7,000 | 用用户意图、当前画布、附件与上轮产出选域，误判需补载 |
 | 逐工具检索 | 例常驻 6 项加检索命中 4 项约 2,500，另计检索开销 | 节省最多，易漏后续动作，要求模型先查目录会违反原子工具规则 |
 

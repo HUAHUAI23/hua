@@ -95,7 +95,7 @@ export async function host(projectId?: ProjectId) {
   const doc = documents.create(scope, { kind: 'text', title: '原文', content: 'PRIVATE-SOURCE', author: 'person' })
   let seq = 0
   const invoke = (name: string, args: object) => executeModelToolFixture(ctx, {
-    agent, name: 'playbook_' + name, arguments: args,
+    agent, name: name.endsWith('_task') ? name : 'playbook_' + name, arguments: args,
     callId: ToolCallId(`call-${++seq}`), signal: new AbortController().signal,
   })
   const create = async () => {
