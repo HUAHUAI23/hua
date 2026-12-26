@@ -4,7 +4,7 @@ import { IconChevronDownOutlineRegular, IconLoadingOutlineRegular } from '@deeps
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { GenerationModelOption } from '../types.ts'
-import type { CanvasNode, SelectedOutput } from '@hua/contracts'
+import type { CanvasNode } from '@hua/contracts'
 import type { CanvasComposerProps, CanvasTranslate } from './node-registry.ts'
 import { isSettledNodeRunStatus } from './node-runtime.ts'
 import { videoMediaRules } from '../model-media.ts'
@@ -12,7 +12,6 @@ import { ModelControls, ModelPicker } from './model-toolbar.tsx'
 import type { GenerationNodeParams } from './model-params-form.tsx'
 import { generationReadiness, paramsForMedia, supportsNodeMedia } from './generation-readiness.ts'
 import { reconcileModelParams, type ModelParamValidationResult } from './model-params.ts'
-import { VersionGallery } from './version-gallery.tsx'
 import { useMediaSlots } from './media-slots.tsx'
 import css from './surface.module.css'
 
@@ -79,7 +78,6 @@ export function GenerationComposer(props: CanvasComposerProps) {
   const {
     id,
     node,
-    urlFor,
     t,
     models = [],
     runtime,
@@ -90,7 +88,6 @@ export function GenerationComposer(props: CanvasComposerProps) {
     validateParams,
     flows,
     onChangeNode,
-    onOpenMedia,
     hasDownstream,
   } = props
   const [submitting, setSubmitting] = useState(false)
@@ -199,23 +196,6 @@ export function GenerationComposer(props: CanvasComposerProps) {
     },
     [data, onChangeNode],
   )
-
-  const handleSelectOutput = useCallback(
-    async (selected: SelectedOutput | null) => {
-      if (flows?.selectOutput) {
-        await flows.selectOutput({ nodeId: id, selected })
-        return
-      }
-      const current = dataRef.current.data
-      if (!current || !onChangeNode) return
-      const nextMediaView = selected
-        ? { ...current.mediaView, selected }
-        : { versions: current.mediaView.versions }
-      onChangeNode({ ...current, mediaView: nextMediaView })
-    },
-    [flows, id, onChangeNode],
-  )
-  const canSelectOutput = flows?.selectOutput !== undefined || onChangeNode !== undefined
 
   const runtimeSettled = runtime?.status !== undefined && isSettledNodeRunStatus(runtime.status)
   const runtimeSupersededLocal = Boolean(
@@ -571,17 +551,6 @@ export function GenerationComposer(props: CanvasComposerProps) {
           </div>
         </div>
       </form>
-
-      <VersionGallery
-        nodeId={id}
-        nodeTitle={data.title}
-        kind={expectedKind}
-        mediaView={data.mediaView}
-        urlFor={urlFor}
-        t={t}
-        onSelectOutput={canSelectOutput ? handleSelectOutput : undefined}
-        onOpenMedia={onOpenMedia}
-      />
     </section>
   )
 }

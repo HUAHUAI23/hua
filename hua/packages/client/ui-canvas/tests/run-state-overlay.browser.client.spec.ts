@@ -263,7 +263,7 @@ describe.skipIf(!chromium)('NodeRunOverlay browser layout and screenshots', () =
       const errors: string[] = []
       page.on?.('pageerror', err => { errors.push(String(err)) })
       await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'networkidle' })
-      await page.waitForSelector('[data-node-run-badge="true"][data-run-status="unknown"]', { timeout: 15_000 })
+      await page.waitForSelector('[data-node-run-bar="true"][data-run-status="unknown"]', { timeout: 15_000 })
 
       const statuses = ['queued', 'submitting', 'running', 'downloading', 'failed', 'skipped', 'cancelled', 'unknown'] as const
       const metrics = await page.evaluate((list) => {
@@ -285,7 +285,12 @@ describe.skipIf(!chromium)('NodeRunOverlay browser layout and screenshots', () =
       }, statuses)
 
       for (const status of statuses) {
-        expect(metrics[status]?.badge?.width ?? 0).toBeGreaterThan(20)
+        if (status === 'cancelled') {
+          expect(metrics[status]?.bar).toBeNull()
+          continue
+        }
+        if (status === 'skipped' || status === 'unknown') expect(metrics[status]?.badge?.width).toBe(0)
+        else expect(metrics[status]?.badge?.width ?? 0).toBeGreaterThan(20)
         expect(metrics[status]?.bar?.width ?? 0).toBeGreaterThan(100)
       }
       // On the running Agent node, run badge (top-start) and AgentBadge (top-end) must not overlap horizontally.

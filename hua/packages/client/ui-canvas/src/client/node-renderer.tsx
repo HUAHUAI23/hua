@@ -1,10 +1,10 @@
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Handle, useNodeConnections, useUpdateNodeInternals, type NodeProps, type NodeTypes } from '@xyflow/react'
-import type { CanvasEdge, CanvasNode, ModelKey } from '@hua/contracts'
+import type { CanvasEdge, CanvasNode, ModelKey, SelectedOutput } from '@hua/contracts'
 import type { CanvasId, MediaObjectId, NodeId } from '@hua/ids'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
 import { IconPlayOutlineRegular, IconUploadOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { MediaOutputStrip } from './media-output-strip.tsx'
+import { VersionGallery } from './version-gallery.tsx'
 import { AgentBadge } from './agent-badge.tsx'
 import { effectiveNodeOutputCount, resolveNodeHandles } from './connection-policy.ts'
 import {
@@ -60,6 +60,7 @@ export interface CanvasNodeContextValue {
   onOpenMedia?: ((request: MediaViewerOpenRequest) => boolean) | undefined
   models?: readonly GenerationModelOption[] | undefined
   flows?: CanvasFlowActions | undefined
+  selectOutput?: ((id: NodeId, selected: SelectedOutput | null) => Promise<void>) | undefined
   runStateSync?: RunStateSyncStatus | undefined
   onRetryRunStateSync?: (() => void) | undefined
   onRefreshModels?: (() => void) | undefined
@@ -281,6 +282,10 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
 
   const updateNodeInternals = useUpdateNodeInternals()
   const nodeId = node?.id
+  const selectOutput = ctx?.selectOutput
+  const selectVersion = useCallback((selected: SelectedOutput | null) => {
+    if (nodeId && selectOutput) return selectOutput(nodeId, selected)
+  }, [nodeId, selectOutput])
   const isGroup = Boolean(node && isGroupNodeType(node.data.nodeType))
   const isGeneration = node?.data.nodeType === 'video_generation' || node?.data.nodeType === 'image_generation'
   const subscribeStructure = useCallback(
@@ -385,7 +390,11 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
 
   if (!ctx || !node) return null
 
-  const badge = attribution ? (
+  const displayRunStatus = resolveDisplayRunStatus(runtime)
+  // Flow settlements also write with a plan origin, including on restored canvases.
+  const pendingPlan = attribution?.author === 'plan' && node.createdBy === 'plan'
+    && 'mediaView' in node.data && !node.data.mediaView.versions.length && !displayRunStatus
+  const badge = attribution && (attribution.author === 'agent' || pendingPlan) ? (
     <AgentBadge
       nodeId={id}
       attribution={attribution}
@@ -405,7 +414,6 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
   const hasDownstream = isGeneration
     ? hasDownstreamRunnableNodes(node.id, readNodeById, allEdges)
     : false
-  const displayRunStatus = resolveDisplayRunStatus(runtime)
   const isStale = Boolean(runtime?.stale) && !(
     displayRunStatus === 'queued'
     || displayRunStatus === 'submitting'
@@ -455,9 +463,6 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
   }
 
   const Component = definition.render
-  const upload = node.data.nodeType === 'local_upload' ? node.data.media : undefined
-  const downloadId = 'mediaView' in node.data ? resolveVideoMediaId(node.data.mediaView) : upload?.mediaObjectId
-
   return (
     <div
       className={isGroup ? css.groupNodeShell : css.nodeShell}
@@ -506,12 +511,9 @@ export const RegisteredNodeView = memo(function RegisteredNodeView({ id, selecte
           subscribeMemberRuntime: ctx.subscribeRuntime,
         } : {})}
       />
-      {'mediaView' in node.data && <MediaOutputStrip id={node.id} mediaView={node.data.mediaView}
-        flows={ctx.flows} t={ctx.t} urlFor={ctx.urlFor} />}
-      {downloadId && <a className={`nodrag nopan ${css.downloadMedia}`} download={upload?.name ?? node.data.title}
-        href={ctx.urlFor(downloadId, 'original')} onClick={event => { event.stopPropagation() }}>
-        {ctx.t('downloadMedia')}
-      </a>}
+      {'mediaView' in node.data && <VersionGallery nodeId={node.id} nodeTitle={node.data.title}
+        kind={node.data.nodeType === 'video_generation' ? 'video' : 'image'} mediaView={node.data.mediaView}
+        t={ctx.t} urlFor={ctx.urlFor} onSelectOutput={selectOutput ? selectVersion : undefined} />}
     </div>
   )
 }, (previous, next) => previous.id === next.id && previous.selected === next.selected && previous.type === next.type)

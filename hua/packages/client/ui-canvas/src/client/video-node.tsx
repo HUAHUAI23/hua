@@ -188,7 +188,6 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
         : undefined
   const state = isError ? 'error' : posterUrl ? 'ready' : 'empty'
   const isAgent = node.createdBy === 'agent'
-  const versionCount = data.mediaView.versions.length
   const runStateReady = runStateSync === 'ready'
   const unknownRunKey = runtime?.status === 'unknown' ? `${id}:${runtime.runId ?? 'unknown'}` : undefined
   const isUnknownUnconfirmed = Boolean(
@@ -401,11 +400,6 @@ export const VideoGenerationCard = memo(function VideoGenerationCard({
         {durationLabel && (
           <span className={css.durationBadge} data-testid="video-duration-badge">
             {durationLabel}
-          </span>
-        )}
-        {versionCount > 0 && (
-          <span className={css.versionBadge} data-testid="video-version-badge">
-            {t('versions')} {versionCount}
           </span>
         )}
       </div>
