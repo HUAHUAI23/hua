@@ -663,6 +663,33 @@ describe('GenerationComposer & video run/cancel', () => {
     expect(uploads().map(button => button.disabled)).toEqual([false, false])
   })
 
+  it.each([['旧港', '旧港口'], ['场景1', '场景10'], ['Bob', 'Bobby']])(
+    'continues typing past @%s to bind @%s',
+    (short, long) => {
+      const node = makeVideoNode({ model: seedance20Model.key })
+      const names = assetNames([
+        { name: short, refKey: 'scene_1', type: 'scene' },
+        { name: long, refKey: 'scene_2', type: 'scene' },
+      ])
+      let saved = node
+      const editor = () => <AssetNamesContext.Provider value={names}>
+        <GenerationComposer id={node.id} node={saved} t={translate} urlFor={defaultMediaUrlFor}
+          models={[seedance20Model]} onChangeNode={data => { saved = { ...node, data } }} />
+      </AssetNamesContext.Provider>
+      const { rerender } = render(editor())
+      const prompt = screen.getByLabelText<HTMLTextAreaElement>('prompt')
+      let typed = ''
+      for (const char of '@' + long) {
+        typed += char
+        fireEvent.change(prompt, { target: { value: prompt.value + char } })
+        rerender(editor())
+        expect(prompt.value).toBe(typed)
+        if (typed === '@' + short) expect(saved.data).toMatchObject({ prompt: '@scene_1' })
+      }
+      expect(saved.data).toMatchObject({ prompt: '@scene_2' })
+    },
+  )
+
   it('keeps a shorter scene reference when punctuation changes after the prompt', () => {
     const node = makeVideoNode({ model: seedance20Model.key, prompt: '@scene_1口岸' })
     const onChangeNode = vi.fn()

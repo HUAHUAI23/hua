@@ -152,7 +152,11 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
     queryFn: () => activeScope && actions.listPromptAssets ? actions.listPromptAssets(activeScope) : [],
   })
   const names = useMemo(() => assetNames(storyboard ? promptAssets.data ?? [] : []), [storyboard, promptAssets.data])
-  const shownContent = names.display(draftContent)
+  // Feeding a quoted prefix back to Plate would replace the editor during typing.
+  const [edit, setEdit] = useState<{ id: typeof draftDocId, names: typeof names, stored: string, shown: string }>()
+  const local = edit && edit.id === draftDocId && edit.names === names && edit.stored === draftContent
+  if (edit && !local) setEdit(undefined)
+  const shownContent = local ? edit.shown : names.display(draftContent)
   const { choices } = names.encode(shownContent)
   const blocked = storyboard && Boolean(actions.listPromptAssets) && (promptAssets.isPending || promptAssets.isError || choices.length > 0)
 
@@ -455,9 +459,11 @@ function DocumentsWorkspaceInner({ actions, queryClient, t }: DocumentsWorkspace
   }, [])
 
   const handleEditorChange = useCallback((next: string) => {
-    setDraftContent(names.encode(next).text)
+    const stored = names.encode(next).text
+    setEdit({ id: draftDocId, names, stored, shown: next })
+    setDraftContent(stored)
     setSaveError(undefined)
-  }, [names])
+  }, [draftDocId, names])
 
   const handleCloseCreateModal = useCallback(() => {
     setCreateOpen(false)

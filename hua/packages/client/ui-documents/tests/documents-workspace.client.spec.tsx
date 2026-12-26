@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { PlateEditor } from 'platejs/react'
 import { Context } from '@deepseek-ai/cordis'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
@@ -28,6 +29,11 @@ import {
 } from '../src/client/index.ts'
 
 afterEach(cleanup)
+
+vi.mock('platejs/react', async importOriginal => {
+  const actual = await importOriginal<typeof import('platejs/react')>()
+  return { ...actual, usePlateEditor: vi.fn(actual.usePlateEditor) }
+})
 
 // Contents each mocked editor instance mounted with, and a switch that makes its render throw.
 const editorProbe = vi.hoisted(() => ({ mounted: [] as string[], crash: false }))
@@ -224,6 +230,48 @@ describe('DocumentsWorkspace list, editing, and conflict flows', () => {
       expect(screen.getByTestId('documents-empty-selection')).toBeTruthy()
     })
   })
+
+  it.each([['旧港', '旧港口'], ['场景1', '场景10'], ['Bob', 'Bobby']])(
+    'keeps Plate mounted while typing past @%s to bind @%s',
+    async (short, long) => {
+      const real = await vi.importActual<typeof import('../src/client/editor/DocumentPlateEditor.tsx')>(
+        '../src/client/editor/DocumentPlateEditor.tsx',
+      )
+      const component = await import('../src/client/editor/DocumentPlateEditor.tsx')
+      const renderEditor = vi.spyOn(component, 'DocumentPlateEditor').mockImplementation(real.DocumentPlateEditor)
+      const plate = vi.mocked((await import('platejs/react')).usePlateEditor)
+      onTestFinished(() => {
+        plate.mockClear()
+        renderEditor.mockRestore()
+      })
+      const canvas = { id: newCanvasId(), title: 'Studio' }
+      const { store, actions, saveDocument } = createFakeActions([canvas])
+      store.create({ kind: 'canvas', id: canvas.id }, { kind: 'storyboard', title: 'Opening', content: '@scene_1', author: 'person' })
+      render(<DocumentsWorkspace actions={{ ...actions, listPromptAssets: async () => [
+        { name: short, refKey: 'scene_1', type: 'scene' },
+        { name: long, refKey: 'scene_2', type: 'scene' },
+      ] }} queryClient={createDocumentsQueryClient()} t={createTranslator('en')} />)
+      fireEvent.click(await screen.findByText('Opening'))
+      await screen.findByText('@「' + short + '」')
+      const shell = screen.getByTestId('document-plate-editor')
+      const result = plate.mock.results.at(-1)
+      if (result?.type !== 'return' || !result.value) throw new Error('Plate editor missing')
+      const editor: PlateEditor = result.value
+      let typed = ''
+      for (const char of '@' + long) {
+        await act(async () => {
+          if (!typed) editor.tf.select([])
+          editor.tf.insertText(char)
+        })
+        typed += char
+        expect(screen.getByTestId('document-plate-editor')).toBe(shell)
+        expect(plate.mock.results.at(-1)?.value).toBe(editor)
+        expect(screen.getByText(typed)).toBeTruthy()
+      }
+      fireEvent.click(screen.getByRole('button', { name: en.saveButton }))
+      await waitFor(() => { expect(saveDocument).toHaveBeenCalledWith(expect.anything(), '@scene_2', expect.anything()) })
+    },
+  )
 
   it('shows named storyboard references and saves stable keys', async () => {
     const t = createTranslator('en')

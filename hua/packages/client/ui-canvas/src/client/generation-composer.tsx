@@ -302,8 +302,21 @@ export function GenerationComposer(props: CanvasComposerProps) {
   }, [continuation, controlsDisabled, data, fallback, handleModelChange, id, onChangeNode])
 
   const names = useAssetNames()
+  // Keep typed prefixes unquoted while the parent echoes the encoded prompt.
+  const [edit, setEdit] = useState<{
+    id: typeof id
+    names: typeof names
+    before: string
+    stored: string
+    shown: string
+  }>()
+  if (edit && (edit.id !== id || edit.names !== names || (edit.before !== data?.prompt && edit.stored !== data?.prompt))) {
+    setEdit(undefined)
+  } else if (edit && edit.before !== data?.prompt) {
+    setEdit({ ...edit, before: edit.stored })
+  }
   if (!data) return null
-  const prompt = names.display(data.prompt)
+  const prompt = edit?.shown ?? names.display(data.prompt)
   const { choices } = names.encode(prompt)
   const busyStatusLabel = isCancelling
     ? 'cancelling'
@@ -439,7 +452,10 @@ export function GenerationComposer(props: CanvasComposerProps) {
             }}
             onChange={event => {
               setActionError(undefined)
-              onChangeNode?.({ ...data, prompt: names.encode(event.target.value).text })
+              const shown = event.target.value
+              const stored = names.encode(shown).text
+              setEdit({ id, names, before: data.prompt, stored, shown })
+              onChangeNode?.({ ...data, prompt: stored })
             }} />
         </div>
         {choices.length > 0 && <p role="alert" className={css.inspectorAlert}>{t('ambiguousAsset')} {choices.join(' / ')}</p>}
