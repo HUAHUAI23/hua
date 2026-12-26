@@ -123,17 +123,19 @@ describe('Hua CI workflows', () => {
     expect(lint?.['continue-on-error']).toBeUndefined()
   })
 
-  it('keeps ci as the aggregate check for build, changed-file shards and cloud API checks', () => {
+  it('keeps ci as the aggregate check for build, changed-file shards, cloud API checks and desktop E2E', () => {
     const ci = workflow('.github/workflows/hua-pr-checks.yml')
     const summary = job(ci, 'ci')
-    expect(summary.needs).toEqual(['ci-build', 'test-changed-files', 'cloud-changes', 'cloud-api'])
+    expect(summary.needs).toEqual(['ci-build', 'test-changed-files', 'changes', 'cloud-api', 'desktop-e2e'])
     expect(summary.if).toContain('always()')
     expect(steps(ci, 'ci')[0]?.env).toEqual({
       BUILD_RESULT: '${{ needs.ci-build.result }}',
       TEST_RESULT: '${{ needs.test-changed-files.result }}',
-      CHANGES_RESULT: '${{ needs.cloud-changes.result }}',
-      CLOUD_CHANGED: '${{ needs.cloud-changes.outputs.cloud-api }}',
+      CHANGES_RESULT: '${{ needs.changes.result }}',
+      CLOUD_CHANGED: '${{ needs.changes.outputs.cloud-api }}',
       CLOUD_RESULT: '${{ needs.cloud-api.result }}',
+      DESKTOP_CHANGED: '${{ needs.changes.outputs.desktop-e2e }}',
+      DESKTOP_RESULT: '${{ needs.desktop-e2e.result }}',
     })
   })
 
@@ -142,19 +144,63 @@ describe('Hua CI workflows', () => {
     if (typeof command !== 'string') throw new TypeError('ci summary must run a script')
     const passing = {
       BUILD_RESULT: 'success', TEST_RESULT: 'success', CHANGES_RESULT: 'success',
-      CLOUD_CHANGED: 'true', CLOUD_RESULT: 'success',
+      CLOUD_CHANGED: 'true', CLOUD_RESULT: 'success', DESKTOP_CHANGED: 'true', DESKTOP_RESULT: 'success',
     }
     const exitCode = (results: Partial<typeof passing>) => spawnSync('bash', ['-e', '-c', command], {
       env: { PATH: process.env.PATH, ...passing, ...results }, timeout: 5000,
     }).status
     expect(exitCode({})).toBe(0)
     expect(exitCode({ CLOUD_CHANGED: 'false', CLOUD_RESULT: 'skipped' })).toBe(0)
+    expect(exitCode({ DESKTOP_CHANGED: 'false', DESKTOP_RESULT: 'skipped' })).toBe(0)
     for (const result of ['failure', 'cancelled', 'skipped']) {
-      for (const key of ['BUILD_RESULT', 'TEST_RESULT', 'CHANGES_RESULT', 'CLOUD_RESULT'] as const) {
+      for (const key of ['BUILD_RESULT', 'TEST_RESULT', 'CHANGES_RESULT', 'CLOUD_RESULT', 'DESKTOP_RESULT'] as const) {
         expect(exitCode({ [key]: result }), key + '=' + result).toBe(1)
       }
     }
     expect(exitCode({ CLOUD_CHANGED: '', CLOUD_RESULT: 'skipped' })).toBe(1)
+    expect(exitCode({ DESKTOP_CHANGED: '', DESKTOP_RESULT: 'skipped' })).toBe(1)
+  })
+
+  it.skipIf(process.platform === 'win32')('detects cloud API and desktop UI changes from the changed file list', () => {
+    const detect = steps(workflow('.github/workflows/hua-pr-checks.yml'), 'changes').find(step => step.id === 'detect')?.run
+    if (typeof detect !== 'string') throw new TypeError('changes must run a detect script')
+    // Replace git with a function printing the file list; the output file is the script's stdout.
+    const outputs = (file: string) => execFileSync('bash', ['-e', '-c', `git() { echo "$CHANGED"; }\n${detect}`], {
+      env: { PATH: process.env.PATH, CHANGED: file, PR_BASE_SHA: 'base', GITHUB_OUTPUT: '/dev/null' },
+      encoding: 'utf8', timeout: 5000,
+    }).trim().split('\n')
+    for (const file of [
+      'hua/packages/client/ui-canvas/src/client/surface.tsx', 'hua/packages/canvas/canvas/src/index.ts',
+      'hua/packages/agent/presets/src/index.ts', 'hua/bundle/src/index.ts', 'hua/e2e/fixtures.ts', 'apps/desktop/src/main.ts',
+    ]) expect(outputs(file), file).toEqual(['cloud-api=false', 'desktop-e2e=true'])
+    for (const file of ['hua/docs/STATUS.md', 'hua/packages/media/ffmpeg/README.md', 'apps/desktop/scripts/dev.ts']) {
+      expect(outputs(file), file).toEqual(['cloud-api=false', 'desktop-e2e=false'])
+    }
+    expect(outputs('cloud/api/src/index.ts')).toEqual(['cloud-api=true', 'desktop-e2e=false'])
+  })
+
+  it('runs sharded desktop E2E and Hua replay from the ci-build outputs when the desktop UI changed', () => {
+    const ci = workflow('.github/workflows/hua-pr-checks.yml')
+    const desktop = job(ci, 'desktop-e2e')
+    expect(desktop).toMatchObject({
+      needs: ['ci-build', 'changes'],
+      if: "needs.changes.outputs.desktop-e2e == 'true'",
+      // Ubuntu 26.04 system glib crashes sharp inside the Electron-run Desktop Host (#531).
+      'runs-on': 'ubuntu-24.04',
+      strategy: { 'fail-fast': false, matrix: { shard: [1, 2, 3] } },
+    })
+    const desktopSteps = steps(ci, 'desktop-e2e')
+    const text = desktopSteps.map(step => step.run).filter((run): run is string => typeof run === 'string').join(' ')
+    expect(text).toContain('tar --extract --gzip --file "$RUNNER_TEMP/hua-ci-build/hua-ci-build.tar.gz"')
+    expect(text).toContain('pnpm --filter @hua/e2e test --fully-parallel --shard "${{ matrix.shard }}/3"')
+    expect(text).toContain('pnpm run test:snapshot --maxWorkers 2 hua/packages/')
+    expect(text).not.toMatch(/\bbuild:|\bpnpm (?:run )?build\b/)
+    expect(JSON.stringify(desktop)).not.toContain('secrets.')
+    for (const step of desktopSteps) expect(step).not.toHaveProperty('continue-on-error')
+    expect(desktopSteps.at(-1)).toMatchObject({
+      if: 'failure()',
+      with: { name: 'hua-e2e-results-${{ matrix.shard }}', path: 'hua/e2e/.results', 'include-hidden-files': true },
+    })
   })
 
   it('runs full tests, replay, Electron smoke and desktop E2E only nightly or on demand', () => {

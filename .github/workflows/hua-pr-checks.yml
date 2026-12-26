@@ -175,7 +175,7 @@ jobs:
           pnpm exec vitest run --config "$config" --changed "$PR_BASE_SHA" --maxWorkers 2 --shard "${{ matrix.shard }}/3" --passWithNoTests
           }
 
-  cloud-changes:
+  changes:
     if: github.event_name == 'pull_request' && github.event.action != 'edited'
     permissions:
       contents: read
@@ -183,12 +183,13 @@ jobs:
     timeout-minutes: 5
     outputs:
       cloud-api: ${{ steps.detect.outputs.cloud-api }}
+      desktop-e2e: ${{ steps.detect.outputs.desktop-e2e }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Detect cloud API changes
+      - name: Detect cloud API and desktop UI changes
         id: detect
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -198,17 +199,85 @@ jobs:
           files=$(git diff --name-only --no-renames "$PR_BASE_SHA"...HEAD)
           if grep -Eq "$paths" <<<"$files"; then changed=true; else changed=false; fi
           echo "cloud-api=$changed" | tee -a "$GITHUB_OUTPUT"
+          # 界面、画布、Agent、产品 bundle、桌面主进程与用例本身（#875）。
+          paths='^(hua/packages/(client|canvas|agent)/|hua/bundle/|hua/e2e/|apps/desktop/src/)'
+          if grep -Eq "$paths" <<<"$files"; then changed=true; else changed=false; fi
+          echo "desktop-e2e=$changed" | tee -a "$GITHUB_OUTPUT"
 
   cloud-api:
-    needs: cloud-changes
-    if: needs.cloud-changes.outputs.cloud-api == 'true'
+    needs: changes
+    if: needs.changes.outputs.cloud-api == 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/hua-cloud-api.yml
 
+  desktop-e2e:
+    needs: [ci-build, changes]
+    if: needs.changes.outputs.desktop-e2e == 'true'
+    name: Desktop E2E (${{ matrix.shard }}/3)
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && format('ci-{0}-desktop-e2e-{1}', github.event.pull_request.number, matrix.shard) || format('ci-skipped-desktop-e2e-{0}-{1}', github.run_id, matrix.shard) }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+    # 与 hua-full-checks 相同，不用 ubuntu-latest：26.04 的系统 glib 会让 Desktop Host 调用 sharp 时段错误（#531）。
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - uses: pnpm/action-setup@v6
+        with:
+          cache: true
+      - run: pnpm install --frozen-lockfile
+      - name: Download built workspace outputs
+        uses: actions/download-artifact@v4
+        with:
+          name: hua-ci-build-${{ github.run_id }}
+          path: ${{ runner.temp }}/hua-ci-build
+      - name: Restore built workspace outputs
+        run: source hua/scripts/engineer-env.sh CI >/dev/null && tar --extract --gzip --file "$RUNNER_TEMP/hua-ci-build/hua-ci-build.tar.gz" --directory .
+      # 只需约 12 秒，放在一个分片中，不单独占用 runner。
+      - name: Replay Hua snapshots
+        if: matrix.shard == 1
+        run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run test:snapshot --maxWorkers 2 hua/packages/
+      - name: Prepare Electron sandbox and display
+        if: ${{ !cancelled() }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgtk-3-0t64 libnss3 libasound2t64
+          sudo chown root:root apps/desktop/node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 apps/desktop/node_modules/electron/dist/chrome-sandbox
+      - name: Prepare pinned FFmpeg for media import
+        if: ${{ !cancelled() }}
+        run: bash hua/scripts/prepare-e2e-ffmpeg.sh "$RUNNER_TEMP/hua-ffmpeg"
+      - name: Run desktop E2E tests
+        if: ${{ !cancelled() }}
+        env:
+          HUA_FFMPEG_ROOT: ${{ runner.temp }}/hua-ffmpeg
+        # --fully-parallel 让分片按用例而不是按文件划分；每个分片内仍只有一个 worker。
+        run: source hua/scripts/engineer-env.sh CI >/dev/null && xvfb-run -a pnpm --filter @hua/e2e test --fully-parallel --shard "${{ matrix.shard }}/3"
+      - name: Upload E2E failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hua-e2e-results-${{ matrix.shard }}
+          path: hua/e2e/.results
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: warn
+
   ci:
     if: always() && github.event_name == 'pull_request' && github.event.action != 'edited'
-    needs: [ci-build, test-changed-files, cloud-changes, cloud-api]
+    needs: [ci-build, test-changed-files, changes, cloud-api, desktop-e2e]
     concurrency:
       group: ${{ github.event_name == 'pull_request' && format('ci-{0}-summary', github.event.pull_request.number) || format('ci-skipped-summary-{0}', github.run_id) }}
       cancel-in-progress: true
@@ -220,9 +289,11 @@ jobs:
         env:
           BUILD_RESULT: ${{ needs.ci-build.result }}
           TEST_RESULT: ${{ needs.test-changed-files.result }}
-          CHANGES_RESULT: ${{ needs.cloud-changes.result }}
-          CLOUD_CHANGED: ${{ needs.cloud-changes.outputs.cloud-api }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          CLOUD_CHANGED: ${{ needs.changes.outputs.cloud-api }}
           CLOUD_RESULT: ${{ needs.cloud-api.result }}
+          DESKTOP_CHANGED: ${{ needs.changes.outputs.desktop-e2e }}
+          DESKTOP_RESULT: ${{ needs.desktop-e2e.result }}
         run: |
           if [[ "$BUILD_RESULT" != success || "$TEST_RESULT" != success ]]; then
             echo "CI failed: build=$BUILD_RESULT changed-tests=$TEST_RESULT"
@@ -232,11 +303,19 @@ jobs:
           case "$CHANGES_RESULT/$CLOUD_CHANGED/$CLOUD_RESULT" in
             success/true/success | success/false/skipped) ;;
             *)
-              echo "CI failed: cloud-changes=$CHANGES_RESULT changed=$CLOUD_CHANGED cloud-api=$CLOUD_RESULT"
+              echo "CI failed: changes=$CHANGES_RESULT changed=$CLOUD_CHANGED cloud-api=$CLOUD_RESULT"
               exit 1
               ;;
           esac
-          echo 'Build, workspace consistency, lint, Hua verification, changed-file test shards, and cloud API checks (when affected) passed.'
+          # 只有确认未改动桌面界面相关路径时，desktop-e2e 才允许是 skipped。
+          case "$DESKTOP_CHANGED/$DESKTOP_RESULT" in
+            true/success | false/skipped) ;;
+            *)
+              echo "CI failed: desktop-changed=$DESKTOP_CHANGED desktop-e2e=$DESKTOP_RESULT"
+              exit 1
+              ;;
+          esac
+          echo 'Build, workspace consistency, lint, Hua verification, changed-file test shards, and cloud API and desktop E2E checks (when affected) passed.'
 
   commit-check:
     permissions:
