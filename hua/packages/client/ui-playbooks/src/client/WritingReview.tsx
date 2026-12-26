@@ -1,4 +1,4 @@
-/** 写作审批只使用当前快照的报价，链订阅只读，不派发生成。 */
+/** 写作前显示当前步骤的材料与目标，链订阅只读，不派发生成。 */
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -29,14 +29,11 @@ function cost(value: Quote['ceiling']) {
 
 /**
  * @param props - 当前步骤及画布主会话。
- * @returns 报价、运行进度、候选审阅和版本交接操作。
+ * @returns 输入范围、运行进度、候选审阅和版本交接操作。
  */
 export function WritingReview({ actions, sessionId, view, disabled, navigate, reload, t }: Props) {
   const { focus, activeRun: run, revision, id } = view
   const saved = view.checkpoints.at(-1)
-  const [offer, setOffer] = useState<Quote>()
-  const quote = !run && offer?.step.expectedRevision === revision ? offer : undefined
-  useEffect(() => actions.onDocumentUpdate?.(() => { setOffer(undefined) }), [actions])
   const [receipt, setReceipt] = useState<BasisRef>()
   const [result, setResult] = useState<RunView>()
   const [busy, setBusy] = useState(false)
@@ -60,6 +57,17 @@ export function WritingReview({ actions, sessionId, view, disabled, navigate, re
     queryFn: () => saved ? actions.readDraft(saved.documentId, saved.version) : null,
   })
   const allowed = (action: ScriptView['actions'][number]) => view.actions.includes(action)
+  const writable = !run && allowed('estimate')
+  const preview = useQuery({
+    queryKey: ['hua', 'playbooks', 'writing', id, revision, focus],
+    enabled: writable,
+    queryFn: () => actions.estimate({ scriptId: id, expectedRevision: revision, ...focus }),
+  })
+  const { refetch } = preview
+  useEffect(() => {
+    if (writable) return actions.onDocumentUpdate?.(() => { void refetch() })
+  }, [actions, writable, refetch])
+  const quote = writable && !preview.isFetching && !preview.isError ? preview.data : undefined
   const locked = disabled || busy || Boolean(error)
   const batch = view.stages.find(stage => stage.stageId === focus.stageId)?.batch
 
@@ -95,14 +103,12 @@ export function WritingReview({ actions, sessionId, view, disabled, navigate, re
   const edit = { scriptId: id, expectedRevision: revision }
   async function submit(operation: () => Promise<void>) {
     setBusy(true)
-    setOffer(undefined)
     setReceipt(undefined)
     setResult(undefined)
     setUnpriced(undefined)
     try {
       await operation()
     } catch (cause) {
-      // 缺价不锁定步骤：填好价格返回后可直接重新估价。
       const model = extractUnpricedModel(cause)
       if (model === undefined) setError(t(mapPlaybookErrorKey(cause)))
       else setUnpriced(model)
@@ -156,21 +162,20 @@ export function WritingReview({ actions, sessionId, view, disabled, navigate, re
             {candidate ? <pre>{candidate}</pre> : <p role="status">{t('writingUnavailable')}</p>}
           </article>
         </div>}
+        {writable && preview.isFetching && <span role="status">{t('detailLoading')}</span>}
+        {writable && preview.isError && <div role="alert">{t(mapPlaybookErrorKey(preview.error))}
+          <button type="button" className={styles.secondaryButton} onClick={() => { void refetch() }}>{t('detailReload')}</button>
+        </div>}
         {quote && <div className={styles.writingOffer}>
           <strong>{t('writingInputs')} · {view.method.language}</strong>
           {quote.materials.map(material => <button type="button" key={material.documentId} className={styles.detailStepButton}
             onClick={() => { navigate(material.position) }}>{locationLabel(view, material.position, t)} · v{material.version}</button>)}
           <span>{t('writingTarget')} · {quote.target.kind === 'create' ? quote.target.title
             : `${quote.target.documentId} · v${quote.target.expectedVersion}`}</span>
-          <strong>{t('writingLimit')} · {cost(quote.ceiling)}</strong>
         </div>}
         <div className={styles.detailHeaderControls} aria-busy={busy}>
-          {!run && allowed('estimate') && (quote ? <>
-            <button type="button" className={styles.secondaryButton} disabled={busy} onClick={() => { setOffer(undefined) }}>{t('cancel')}</button>
-            <button type="button" className={styles.primaryButton} disabled={locked}
-              onClick={() => { update(() => actions.run(quote.step, quote.id, brandString<RequestId>(uuidv7()))) }}>{t('writingApprove')}</button>
-          </> : <button type="button" className={styles.primaryButton} disabled={locked}
-            onClick={() => { void submit(async () => { setOffer(await actions.estimate({ ...edit, ...focus })) }) }}>{t('writingEstimate')}</button>)}
+          {quote && <button type="button" className={styles.primaryButton} disabled={locked}
+            onClick={() => { update(() => actions.run(quote.step, quote.id, brandString<RequestId>(uuidv7()))) }}>{t('writingStart')}</button>}
           {run && allowed('cancel') && <button type="button" className={styles.secondaryButton} disabled={locked}
             onClick={() => { update(() => actions.cancel(run.id)) }}>{t('writingCancel')}</button>}
           {run && allowed('reconcile') && <button type="button" className={styles.secondaryButton} disabled={locked}
