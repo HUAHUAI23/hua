@@ -207,4 +207,65 @@ describe('内存工作台的方法和位置', () => {
     expect(states(episode(1))).toEqual([['edited', 'redo'], ['done']])
     expect(work.view().stages.map(item => item.redo)).toEqual([true, false])
   })
+
+  it('下一步缺前置稿时指出最早要补的位置，全部完成后焦点与步骤同集', () => {
+    const docs = createFakeDocuments()
+    const scope = { kind: 'project', id: newProjectId() } as const
+    const [plans, drafts] = [stage('plans'), stage('drafts')]
+    const [beat, polish, draft] = [step('beat'), step('polish'), step('draft')]
+    const text = { instruction: '写', context: [], scope: 'episode' } as const
+    const batch = { batchSize: 2, continuity: 0 }
+    const method: MethodDefinition = {
+      name: '分集', language: 'zh-Hans', formatVersion: 1, delivery: { stageId: drafts, stepId: draft },
+      stages: [
+        { id: plans, title: '细纲', episodic: { ...batch, resumeStep: beat }, steps: [
+          { ...text, id: beat, title: '场次' }, { ...text, id: polish, title: '定稿' },
+        ] },
+        { id: drafts, title: '正文', episodic: { ...batch, resumeStep: draft, follows: plans }, steps: [
+          { ...text, id: draft, title: '正文', context: [{ kind: 'follows_delivery', stageId: plans }] },
+        ] },
+      ],
+    }
+    const id = brandString<MethodId>('method')
+    const source = { documentId: docs.create(scope, { title: '原文', kind: 'text', content: '', author: 'person' }).id, version: 1 }
+    const work = new ScriptState(
+      { ...method, id, scope, stageCount: 2, updatedAt: 0 },
+      { methodId: id, title: '雨夜', source, episodes: [{ episode: 1, title: '上' }, { episode: 2, title: '下' }] },
+      docs, brandString<ScriptId>('work'), 1, 0,
+    )
+    const adopt = (position: Position) => {
+      const slot = locate(work.slots, position)
+      const inputs = work.materials(slot)
+      const basisRefs = inputs.map(({ documentId, version }) => ({ documentId, version }))
+      const documentId = docs.create(scope, { title: '稿件', kind: 'script', content: '', author: 'person', basisRefs }).id
+      work.append(slot, { documentId, version: 1 }, inputs)
+      return documentId
+    }
+    const at = (stepId: StepId, episode: number): Position => ({ stageId: stepId === draft ? drafts : plans, stepId, episode })
+
+    // 所选位置本身视为已采纳，写作前即可判断能否接着写。
+    expect(work.view(at(beat, 1)).following).toEqual({ position: at(polish, 1), missing: null, writable: true })
+    adopt(at(beat, 1))
+    adopt(at(polish, 1))
+    expect(work.view(at(draft, 1)).following).toEqual({ position: at(draft, 2), missing: at(beat, 2), writable: false })
+    adopt(at(draft, 1))
+    adopt(at(beat, 2))
+    expect(work.view(at(draft, 1)).following).toEqual({ position: at(draft, 2), missing: at(polish, 2), writable: false })
+    expect(() => work.prepare(locate(work.slots, at(draft, 2)))).toThrow(expect.objectContaining({ code: 'HUA_PLY_MISSING_INPUT' }))
+    const plan = adopt(at(polish, 2))
+    expect(work.view(at(draft, 1)).following).toEqual({ position: at(draft, 2), missing: null, writable: true })
+    expect(work.view(at(draft, 2)).following).toBeNull()
+    adopt(at(draft, 2))
+    expect(work.view(at(draft, 1)).following).toMatchObject({ position: at(draft, 2), writable: false })
+
+    const complete = work.view()
+    expect(complete.progress).toEqual({ completed: 6, total: 6 })
+    expect(complete.focus).toEqual(at(draft, 1))
+    expect(complete.stages.map(item => item.steps.map(({ position }) => position)))
+      .toEqual([[at(beat, 1), at(polish, 1)], [at(draft, 1)]])
+
+    // 手改尚未采用的下一步由作者处理，不能直接重写。
+    docs.save(plan, '手改', { expectedVersion: 1, author: 'person' })
+    expect(work.view(at(beat, 2)).following).toEqual({ position: at(polish, 2), missing: null, writable: false })
+  })
 })

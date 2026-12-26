@@ -307,6 +307,15 @@ export interface StageProgress extends Progress {
   readonly steps: readonly StepProgress[]
 }
 
+/** 所选位置采纳后，同一阶段内的下一个位置。 */
+export interface FollowingStep {
+  readonly position: Position
+  /** 最早缺少的前置稿，须先写它。 */
+  readonly missing: Position | null
+  /** 待写或需重写，且可以立即发起写作。已完成或有未确认手改时为假。 */
+  readonly writable: boolean
+}
+
 /** 作品及所选位置的独立快照，历史按检查点序号升序。 */
 export interface ScriptView extends ScriptSummary {
   readonly method: MethodSnapshot
@@ -316,6 +325,8 @@ export interface ScriptView extends ScriptSummary {
   readonly episodeKeys: readonly number[]
   readonly stages: readonly StageProgress[]
   readonly focus: Position
+  /** 阶段末为 `null`。 */
+  readonly following: FollowingStep | null
   readonly checkpoints: readonly Checkpoint[]
   readonly activeRun: RunView | null
   readonly waiting: readonly Position[]

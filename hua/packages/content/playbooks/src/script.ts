@@ -5,7 +5,7 @@ import { DocumentError, type BasisRef, type Documents, type DocumentScope } from
 import { uuidv7 } from '@hua/ids'
 import { type BasisCache, inspectHistory, sameBasis } from './history.ts'
 import { PlaybookError } from './errors.ts'
-import { expand, locate, progression, type Slot } from './positions.ts'
+import { expand, followingStep, locate, nextSlot, progression, type Slot } from './positions.ts'
 import { stableReferenceOrder } from './step-request.ts'
 import type {
   BasisChange, Checkpoint, CheckpointId, CreateScriptInput, Material, MethodSnapshot, PlaybookAction,
@@ -190,12 +190,14 @@ export class ScriptState {
   view(focus?: Position): ScriptView {
     const { valid, changes, versions, blocked } = this.inspect()
     const selected = focus ?? this.active?.view.position
-    const { stages, next } = progression(this.slots, valid, changes, selected?.episode)
-    const slot = selected ? locate(this.slots, selected) : next
+    const slot = selected ? locate(this.slots, selected) : nextSlot(this.slots, valid)
       ?? this.slots.find(s => s.position.stepId === this.method.delivery.stepId)
     if (!slot) throw new PlaybookError('HUA_PLY_INVALID_METHOD')
+    const edited = ({ history }: Slot) => {
+      const last = history.at(-1)
+      return last !== undefined && versions.get(last.documentId) !== last.version
+    }
     const waiting = slot.required.filter(s => !valid.has(s)).map(s => s.position)
-    const saved = slot.history.at(-1)
     const actions: PlaybookAction[] = []
     if (valid.has(slot) && slot.position.stepId === this.method.delivery.stepId) actions.push('handoff')
     let differences = changes.get(slot) ?? []
@@ -212,12 +214,13 @@ export class ScriptState {
         actions.push('reject')
       }
     } else if (!this.active && !waiting.length && !blocked.has(slot)) {
-      if (saved && versions.get(saved.documentId) !== saved.version) actions.push('amend')
-      else actions.push('estimate')
+      actions.push(edited(slot) ? 'amend' : 'estimate')
     }
     return structuredClone({
       ...this.summary(valid), method: this.method, source: this.input.source, episodes: this.input.episodes, episodeKeys: this.episodeKeys,
-      stages, focus: slot.position, checkpoints: slot.history, activeRun: this.active?.view ?? null, waiting,
+      stages: progression(this.slots, valid, changes, slot.position.episode), focus: slot.position,
+      following: followingStep(this.slots, slot, valid, next => !blocked.has(next) && !edited(next)),
+      checkpoints: slot.history, activeRun: this.active?.view ?? null, waiting,
       changes: differences, actions,
     })
   }
