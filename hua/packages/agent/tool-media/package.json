@@ -22,6 +22,7 @@
     "@deepseek-ai/schemastery": "workspace:~",
     "@hua/agent-kit": "workspace:~",
     "@hua/canvas": "workspace:~",
+    "@hua/chains": "workspace:~",
     "@hua/compose-planner": "workspace:~",
     "@hua/contracts": "workspace:~",
     "@hua/flows": "workspace:~",

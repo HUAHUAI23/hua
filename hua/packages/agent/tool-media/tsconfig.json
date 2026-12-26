@@ -18,6 +18,7 @@
     { "path": "../agent-kit" },
     { "path": "../../canvas/canvas" },
     { "path": "../../canvas/flows" },
+    { "path": "../../content/chains" },
     { "path": "../../content/compose-planner" },
     { "path": "../../content/documents" },
     { "path": "../../foundation/contracts" },

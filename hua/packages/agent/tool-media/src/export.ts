@@ -8,6 +8,7 @@ import type { Context, Logger } from '@deepseek-ai/cordis'
 import type { GenericCallView, ToolExecution } from '@deepseek-ai/dsh-tools'
 import { defineHuaTool, huaToolText, type HuaToolDefinition } from '@hua/agent-kit'
 import { CanvasError, type CanvasMeta, type CanvasService, type CanvasSnapshot } from '@hua/canvas'
+import { parseStoryboardDocument } from '@hua/chains'
 import { readCanvasPlanShotBindings } from '@hua/compose-planner'
 import {
   NodeIdSchema, ShotIdSchema,
@@ -161,7 +162,10 @@ interface NodeOrderHint {
   readonly sectionRank?: number
   readonly shotRank?: number
   readonly shotId?: string
-  readonly continuationRank?: number
+  /** 文件名中的镜号，省略时用 `shotId`。 */
+  readonly shotLabel?: string
+  /** 接续关系与画布位置合并后的次序，每个节点各不相同。 */
+  readonly canvasRank: number
 }
 
 function extractTitleShotHint(title: string): { readonly shotId: string; readonly shotNumber: number } | undefined {
@@ -185,13 +189,38 @@ function extractTitleShotHint(title: string): { readonly shotId: string; readonl
 
 const SHOT_TOKEN = /\b(S\d{1,4}|shot[-_]\d{1,4})\b/gi
 
-/** 按分镜文档顺序给镜头排序。节点归属优先取自画布投影记录，没有记录时按标题中的镜号匹配。 */
+interface StoryboardShot {
+  readonly shotId: ShotId
+  readonly label?: string
+}
+
+interface StoryboardPlacement extends StoryboardShot {
+  readonly rank: number
+}
+
+/** 按文档顺序列出镜头。没有结构化镜号的文档按出现顺序取 `S01` 这类镜号。 */
+function listStoryboardShots(content: string): readonly StoryboardShot[] {
+  const structured = parseStoryboardDocument(content).shots.flatMap(({ shotId, index }) =>
+    shotId ? [{ shotId, label: `S${String(index).padStart(2, '0')}` }] : [])
+  if (structured.length > 0) return structured
+  const shotIds = new Set<ShotId>()
+  for (const [token] of content.matchAll(SHOT_TOKEN)) {
+    const parsed = ShotIdSchema.safeParse(/^s\d/i.test(token) ? token.toUpperCase() : token)
+    if (parsed.success) shotIds.add(parsed.data)
+  }
+  return [...shotIds].map(shotId => ({ shotId }))
+}
+
+/**
+ * 按分镜文档顺序给镜头排序。节点归属优先取自画布投影记录，没有记录时按标题中的镜号匹配。
+ * 文档中已删除的镜头没有分镜顺序，其节点不在结果中。
+ */
 function readStoryboardShotOrder(
   ctx: Context,
   canvas: Pick<CanvasMeta, 'id' | 'projectId'>,
   nodes: readonly CanvasNode[],
-): Map<NodeId, { readonly rank: number; readonly shotId: ShotId }> {
-  const result = new Map<NodeId, { readonly rank: number; readonly shotId: ShotId }>()
+): Map<NodeId, StoryboardPlacement> {
+  const result = new Map<NodeId, StoryboardPlacement>()
   const documents = ctx.get('documents')
   if (!documents) return result
   const db = ctx.get('huaDb')
@@ -202,69 +231,46 @@ function readStoryboardShotOrder(
   let rank = 0
   for (const { id: documentId } of documents.list(scope, { kind: 'storyboard' })) {
     const bindings = db ? readCanvasPlanShotBindings(db, canvas.id, documentId) : new Map<ShotId, NodeId[]>()
-    const shotIds = new Set<ShotId>()
-    for (const [token] of documents.read(documentId).content.matchAll(SHOT_TOKEN)) {
-      const parsed = ShotIdSchema.safeParse(/^s\d/i.test(token) ? token.toUpperCase() : token)
-      if (parsed.success) shotIds.add(parsed.data)
-    }
-    for (const shotId of [...shotIds, ...bindings.keys()].filter((entry, index, all) => all.indexOf(entry) === index)) {
+    for (const shot of listStoryboardShots(documents.read(documentId).content)) {
       rank += 1
-      const bound = bindings.get(shotId)
+      const bound = bindings.get(shot.shotId)
         ?? nodes.filter(node => [...node.data.title.matchAll(SHOT_TOKEN)]
-          .some(([token]) => token.toLowerCase() === shotId.toLowerCase())).map(node => node.id)
+          .some(([token]) => token.toLowerCase() === shot.shotId.toLowerCase())).map(node => node.id)
       for (const nodeId of bound) {
-        if (present.has(nodeId) && !result.has(nodeId)) result.set(nodeId, { rank, shotId })
+        if (present.has(nodeId) && !result.has(nodeId)) result.set(nodeId, { ...shot, rank })
       }
     }
   }
   return result
 }
 
-function computeContinuationRanks(snapshot: CanvasSnapshot): Map<NodeId, number> {
-  const outgoing = new Map<NodeId, NodeId[]>()
-  const indegree = new Map<NodeId, number>()
-  const involved = new Set<NodeId>()
-
-  for (const edge of snapshot.edges) {
-    if (edge.kind !== 'continuation') continue
-    involved.add(edge.source)
-    involved.add(edge.target)
-    const list = outgoing.get(edge.source) ?? []
-    list.push(edge.target)
-    outgoing.set(edge.source, list)
-    indegree.set(edge.target, (indegree.get(edge.target) ?? 0) + 1)
-    if (!indegree.has(edge.source)) indegree.set(edge.source, 0)
+/** 按阅读顺序排列节点：先自上而下分行，行内从左到右。 */
+function readingOrder(nodes: readonly CanvasNode[]): CanvasNode[] {
+  const rows: CanvasNode[][] = []
+  for (const node of nodes.toSorted((left, right) => left.frame.position.y - right.frame.position.y)) {
+    const row = rows.at(-1)
+    if (row?.[0] && node.frame.position.y - row[0].frame.position.y <= ROW_BAND_TOLERANCE_PX) row.push(node)
+    else rows.push([node])
   }
+  return rows.flatMap(row => row.sort((left, right) =>
+    left.frame.position.x - right.frame.position.x || left.id.localeCompare(right.id)))
+}
 
-  if (involved.size === 0) return new Map()
-  const nodesById = new Map(snapshot.nodes.map(node => [node.id, node]))
-  const compareCanvasPos = (leftId: NodeId, rightId: NodeId): number => {
-    const left = nodesById.get(leftId)
-    const right = nodesById.get(rightId)
-    if (!left || !right) return leftId.localeCompare(rightId)
-    const dy = left.frame.position.y - right.frame.position.y
-    if (Math.abs(dy) > ROW_BAND_TOLERANCE_PX) return dy
-    const dx = left.frame.position.x - right.frame.position.x
-    return dx !== 0 ? dx : leftId.localeCompare(rightId)
+/** 给全部节点排出唯一次序：接续关系的上一镜在前，其余按阅读顺序。 */
+function computeCanvasRanks(
+  snapshot: CanvasSnapshot,
+  continuations: readonly CanvasSnapshot['edges'][number][],
+): Map<NodeId, number> {
+  const pending = readingOrder(snapshot.nodes).map(node => node.id)
+  const predecessors = new Map<NodeId, Set<NodeId>>()
+  for (const { source, target } of continuations) {
+    predecessors.set(target, (predecessors.get(target) ?? new Set()).add(source))
   }
-
-  const queue = [...involved].filter(id => (indegree.get(id) ?? 0) === 0).sort(compareCanvasPos)
   const ranks = new Map<NodeId, number>()
-  let step = 0
-
-  for (let current = queue.shift(); current; current = queue.shift()) {
-    if (ranks.has(current)) continue
-    step += 1
-    ranks.set(current, step)
-    const nexts = (outgoing.get(current) ?? []).toSorted(compareCanvasPos)
-    for (const target of nexts) {
-      const remaining = (indegree.get(target) ?? 1) - 1
-      indegree.set(target, remaining)
-      if (remaining <= 0) {
-        queue.push(target)
-        queue.sort(compareCanvasPos)
-      }
-    }
+  while (pending.length > 0) {
+    const ready = pending.findIndex(id => [...predecessors.get(id) ?? []].every(source => ranks.has(source)))
+    // 接续成环时没有可取的节点，按阅读顺序取第一个。
+    for (const id of pending.splice(Math.max(ready, 0), 1)) ranks.set(id, ranks.size)
   }
   return ranks
 }
@@ -276,7 +282,9 @@ function buildOrderHints(
 ): { readonly hints: Map<NodeId, NodeOrderHint>; readonly mode: 'storyboard' | 'canvas' } {
   const nodesById = new Map(snapshot.nodes.map(node => [node.id, node]))
   const storyboardOrder = readStoryboardShotOrder(ctx, canvas, snapshot.nodes)
-  const continuationRanks = computeContinuationRanks(snapshot)
+  const continuations = snapshot.edges.filter(edge => edge.kind === 'continuation')
+  const continued = new Set(continuations.flatMap(edge => [edge.source, edge.target]))
+  const canvasRanks = computeCanvasRanks(snapshot, continuations)
   const hints = new Map<NodeId, NodeOrderHint>()
   let hasStoryboardSignal = false
 
@@ -301,9 +309,8 @@ function buildOrderHints(
     const fromTitle = fromDoc ? undefined : extractTitleShotHint(node.data.title)
     const shotRank = fromDoc ? fromDoc.rank : fromTitle ? 10_000 + fromTitle.shotNumber : undefined
     const shotId = fromDoc?.shotId ?? fromTitle?.shotId
-    const continuationRank = continuationRanks.get(node.id)
 
-    if (episode !== undefined || shotRank !== undefined || continuationRank !== undefined) {
+    if (episode !== undefined || shotRank !== undefined || continued.has(node.id)) {
       hasStoryboardSignal = true
     }
 
@@ -312,7 +319,8 @@ function buildOrderHints(
       ...(sectionRank !== undefined ? { sectionRank } : {}),
       ...(shotRank !== undefined ? { shotRank } : {}),
       ...(shotId !== undefined ? { shotId } : {}),
-      ...(continuationRank !== undefined ? { continuationRank } : {}),
+      ...(fromDoc?.label !== undefined ? { shotLabel: fromDoc.label } : {}),
+      canvasRank: canvasRanks.get(node.id) ?? canvasRanks.size,
     })
   }
 
@@ -340,28 +348,23 @@ function compareExportNodes(
     if (b?.shotRank === undefined) return -1
     return a.shotRank - b.shotRank
   }
-  if (a?.continuationRank !== undefined && b?.continuationRank !== undefined && a.continuationRank !== b.continuationRank) {
-    return a.continuationRank - b.continuationRank
-  }
-
-  const dy = left.frame.position.y - right.frame.position.y
-  if (Math.abs(dy) > ROW_BAND_TOLERANCE_PX) return dy
-  const dx = left.frame.position.x - right.frame.position.x
-  if (dx !== 0) return dx
-  return left.id.localeCompare(right.id)
+  return (a?.canvasRank ?? 0) - (b?.canvasRank ?? 0)
 }
 
-function sanitizeFileStem(title: string, shotId: string | undefined, fallbackKind: ExportKind): string {
+function sanitizeFileStem(title: string, hint: NodeOrderHint | undefined, fallbackKind: ExportKind): string {
+  // 投影节点的标题可能带有随机的稳定镜号，文件名改用镜头序号。
+  const readable = hint?.shotLabel && hint.shotId ? title.replaceAll(hint.shotId, '') : title
   const cleanTitle = Array.from(
-    title
+    readable
       .normalize('NFC')
       .replace(/[^\p{L}\p{N}_-]+/gu, '-')
       .replace(/-+/g, '-')
       .replace(/^[-._]+|[-._]+$/g, ''),
   ).slice(0, 60).join('') || fallbackKind
 
-  if (!shotId) return cleanTitle
-  const cleanShot = shotId.replace(/[^\p{L}\p{N}_-]+/gu, '-').replace(/^[-._]+|[-._]+$/g, '')
+  const shot = hint?.shotLabel ?? hint?.shotId
+  if (!shot) return cleanTitle
+  const cleanShot = shot.replace(/[^\p{L}\p{N}_-]+/gu, '-').replace(/^[-._]+|[-._]+$/g, '')
   if (!cleanShot) return cleanTitle
   if (cleanTitle.toLowerCase().startsWith(cleanShot.toLowerCase())) return cleanTitle
   return `${cleanShot}-${cleanTitle}`
@@ -701,7 +704,7 @@ export function createCanvasExportMediaTool(
         const exportPlans = plannedEntries.map((entry, idx) => {
           const index = idx + 1
           const prefix = String(index).padStart(padWidth, '0')
-          const stem = sanitizeFileStem(entry.node.data.title, entry.hint?.shotId, entry.kind)
+          const stem = sanitizeFileStem(entry.node.data.title, entry.hint, entry.kind)
           const suffix = entry.variantTotal > 1 ? `-${entry.variantIndex + 1}` : ''
           const ext = extensions[entry.media.mime]
           const fileName = `${prefix}-${stem}${suffix}.${ext}`

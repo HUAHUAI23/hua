@@ -199,7 +199,7 @@ it('streams progress lines to ctx.jobs and cancels cleanly when the job is kille
       ctx.jobs.kill(jobId!, agent.session.id, 'user stopped')
       await reader.read()
     },
-  )).rejects.toThrow()
+  )).rejects.toMatchObject({ code: 'HUA_MEDIA_TRANSFER_CANCELLED' })
 
   expect(observed.length).toBeGreaterThan(0)
   expect(ctx.jobs.list(agent.session.id)[0]?.status).toBe('killed')

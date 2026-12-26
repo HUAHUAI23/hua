@@ -342,3 +342,30 @@ it('reports streaming progress and leaves zero temp files or canvas nodes when c
   const leftovers = await readdir(tempImportsDir).catch(() => [])
   expect(leftovers).toEqual([])
 })
+
+it('tells the model the import was cancelled when the job is killed from the job list', async () => {
+  const { ctx, agent, workspace } = await createHost({ ioChunkBytes: 4096 })
+  const canvasMeta = ctx.canvas.create({ title: '作业列表取消' })
+  ctx.canvas.bindSession(canvasMeta.id, agent.session.id)
+  await writeFile(join(workspace, 'long-render.mp4'), Buffer.concat([Buffer.from('\x00\x00\x00\x18ftypmp42'), Buffer.alloc(64 * 1024, 9)]))
+
+  let killed = false
+  onTestFinished(ctx.jobs.events.subscribe({ owner: agent.session.id }, event => {
+    if (event.type !== 'progress' || killed) return
+    killed = true
+    ctx.jobs.kill(event.job.id, agent.session.id, 'user stopped')
+  }))
+
+  const res = await executeModelToolFixture(ctx, {
+    name: 'canvas_import_media',
+    agent,
+    callId: ToolCallId('kill-import-job'),
+    arguments: { files: [{ path: 'long-render.mp4' }] },
+    signal: new AbortController().signal,
+  })
+
+  expect(res.isError && res.error.info?.code).toBe('HUA_MEDIA_TRANSFER_CANCELLED')
+  expect(JSON.stringify(res.content)).toContain('导入已取消')
+  expect(ctx.jobs.list(agent.session.id)[0]?.status).toBe('killed')
+  expect(ctx.canvas.read(canvasMeta.id).nodes).toEqual([])
+})

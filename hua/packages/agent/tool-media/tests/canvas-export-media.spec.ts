@@ -377,6 +377,100 @@ it('orders plain canvas nodes by 2D canvas reading order when no storyboard meta
   }
 })
 
+/** 建出绑定会话的画布和若干带视频的节点，节点按传入顺序写入。 */
+async function seedVideoNodes(
+  { ctx, agent, workspace }: Awaited<ReturnType<typeof createExportHost>>,
+  nodes: ReadonlyArray<{ readonly title: string; readonly x: number; readonly y: number }>,
+) {
+  const canvas = ctx.canvas.create({ title: '导出顺序' })
+  ctx.canvas.bindSession(canvas.id, agent.session.id)
+  const ids = nodes.map(() => newNodeId())
+  for (const [index, { title, x, y }] of nodes.entries()) {
+    const file = join(workspace, `seed-${index}.mp4`)
+    await writeFile(file, Buffer.concat([Buffer.from('\x00\x00\x00\x18ftypmp42'), Buffer.from(title)]))
+    const { id } = await ctx.mediaStore.importFile(file, { purpose: 'generation_output' })
+    ctx.canvasYjs.transact(canvas.id, { author: 'person', clientId: 'seed' }, [{
+      kind: 'write_node',
+      node: {
+        id: ids[index]!, createdBy: 'person', frame: { position: { x, y } },
+        data: {
+          nodeType: 'video_generation', title, prompt: title, params: {}, mediaSlots: {},
+          mediaView: { versions: [{ taskId: newGenTaskId(), mediaIds: [id] }] },
+        },
+      },
+    }])
+  }
+  const exportTo = async (directory: string) => {
+    const result = await executeModelToolFixture(ctx, {
+      name: 'canvas_export_media', agent, callId: ToolCallId(`export-${directory}`),
+      arguments: { directory }, signal: new AbortController().signal,
+    })
+    if (result.isError) throw new Error(result.error.message)
+    return JSON.parse(await readFile(join(workspace, directory, 'manifest.json'), 'utf8')) as toolMedia.CanvasMediaExportManifest
+  }
+  return { canvas, ids, exportTo }
+}
+
+it('follows the shot order of a structured storyboard regardless of node creation order', async () => {
+  const host = await createExportHost()
+  const { ctx } = host
+  // 第 2 镜的节点最后创建，投影记录也最后写入。已删除镜头的节点排在分镜之后。
+  const { canvas, ids, exportTo } = await seedVideoNodes(host, [
+    { title: '已删除镜头', x: -400, y: 0 },
+    { title: '画面1', x: 0, y: 0 },
+    { title: '画面3', x: 800, y: 0 },
+    { title: 'sh_zz9k1a', x: 400, y: 0 },
+  ])
+  const shot = (index: number, id: string) => `#shot ${index} [${id}]\n时长: 5\n---\n画面 ${id}\n`
+  const storyboard = ctx.documents.create({ kind: 'canvas', id: canvas.id }, {
+    kind: 'storyboard', title: '第一集分镜', author: 'person',
+    content: [shot(1, 'sh_mm3b7c'), shot(2, 'sh_zz9k1a'), shot(3, 'sh_aa2d4e')].join('\n'),
+  })
+  ctx.huaDb.transaction(tx => {
+    for (const [index, shotId] of ['sh_gone00', 'sh_mm3b7c', 'sh_aa2d4e', 'sh_zz9k1a'].entries()) {
+      tx.run(
+        'INSERT INTO canvas_plan_projections (canvas_id, projection_key, node_id, document_id, input_fingerprint) VALUES (?, ?, ?, ?, ?)',
+        [canvas.id, JSON.stringify([`shot:${storyboard.id}:${shotId}`, `${shotId}-video`]), ids[index]!, storyboard.id, 'a'.repeat(64)],
+      )
+    }
+  })
+
+  const manifest = await exportTo('structured')
+  expect(manifest.order).toBe('storyboard')
+  expect(manifest.items.map(({ fileName, shotId }) => [fileName, shotId])).toEqual([
+    ['01-S01-画面1.mp4', 'sh_mm3b7c'],
+    ['02-S02-video.mp4', 'sh_zz9k1a'],
+    ['03-S03-画面3.mp4', 'sh_aa2d4e'],
+    ['04-已删除镜头.mp4', undefined],
+  ])
+
+  // 在文档中调换镜头后，导出跟随新的顺序。
+  ctx.documents.save(storyboard.id, [shot(1, 'sh_aa2d4e'), shot(2, 'sh_mm3b7c'), shot(3, 'sh_zz9k1a')].join('\n'), {
+    author: 'person', expectedVersion: storyboard.currentVersion,
+  })
+  expect((await exportTo('reordered')).items.map(item => item.shotId)).toEqual(['sh_aa2d4e', 'sh_mm3b7c', 'sh_zz9k1a', undefined])
+})
+
+it('groups nodes into rows before ordering them, and keeps continuations in sequence', async () => {
+  const host = await createExportHost()
+  const { canvas, ids: [low, middle, high], exportTo } = await seedVideoNodes(host, [
+    { title: '下', x: 0, y: 60 },
+    { title: '中', x: 100, y: 30 },
+    { title: '上', x: 200, y: 0 },
+  ])
+  // 相邻两个节点的高度差都在同一行的容差内，首尾之差超出容差。
+  const plain = await exportTo('rows')
+  expect(plain.order).toBe('canvas')
+  expect(plain.items.map(item => item.title)).toEqual(['中', '上', '下'])
+
+  host.ctx.canvasYjs.transact(canvas.id, { author: 'person', clientId: 'seed' }, [
+    { kind: 'write_edge', edge: { id: newEdgeId(), kind: 'continuation', source: low!, target: middle! } },
+  ])
+  const continued = await exportTo('continued')
+  expect(continued.order).toBe('storyboard')
+  expect(continued.items.map(item => item.nodeId)).toEqual([high, low, middle])
+})
+
 it('rejects read-only sandbox, out-of-bounds directories, and external symlinks on export', async () => {
   const { ctx, agent, workspace, outside } = await createExportHost({ sandboxMode: 'workspace-write' })
   const canvasMeta = ctx.canvas.create({ title: '导出边界测试' })

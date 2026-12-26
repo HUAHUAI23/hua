@@ -2644,6 +2644,9 @@ importers:
       '@hua/canvas':
         specifier: workspace:~
         version: link:../../canvas/canvas
+      '@hua/chains':
+        specifier: workspace:~
+        version: link:../../content/chains
       '@hua/compose-planner':
         specifier: workspace:~
         version: link:../../content/compose-planner

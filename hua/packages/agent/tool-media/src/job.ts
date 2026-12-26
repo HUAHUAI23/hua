@@ -65,6 +65,7 @@ export function formatMediaTransferProgress(progress: MediaTransferProgress): st
  * @param options - 作业类型、标签、所属工具调用及可选进度观察回调。
  * @param runTask - 接收融合取消信号与进度回调的实际传输函数。
  * @returns `runTask` 的返回值。
+ * @throws 作业被单独取消时抛出 `HUA_MEDIA_TRANSFER_CANCELLED`，其余失败原样抛出 `runTask` 的错误。
  */
 export async function runMediaTransferJob<T>(
   ctx: Context,
@@ -148,6 +149,11 @@ export async function runMediaTransferJob<T>(
         ? error.code
         : 'FAILED'
       outcome.resolve({ status: 'failed', detail: code })
+    }
+    // 从作业列表取消时工具调用本身没有中止，需明确告诉模型这是取消，而不是可以重试的失败。
+    if (jobAbort.signal.aborted && !exec.signal.aborted) {
+      const outcomeText = kind === 'hua-media-import' ? '导入已取消，没有新建画布节点。' : '导出已取消，没有留下导出文件。'
+      throw new CanvasMediaToolError('HUA_MEDIA_TRANSFER_CANCELLED', `${outcomeText}请勿自动重试，等用户再次要求时再执行。`, { cause: error })
     }
     throw error
   } finally {
