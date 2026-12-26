@@ -56,6 +56,8 @@ jobs:
               scripts/gen-third-party-notices.spec.ts \
               scripts/desktop-smoke-page-functions.spec.ts \
               scripts/hua-ci-workflow.spec.ts \
+              scripts/persistence-schema.spec.ts \
+              scripts/persistence-epoch-header.spec.ts \
               packages/boot/app-boot/tests/hua-profile-assembly.spec.ts \
               packages/typert/generator/tests/cordis-catalog.spec.ts
           }
