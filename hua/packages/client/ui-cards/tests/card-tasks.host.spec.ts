@@ -316,6 +316,27 @@ describe('CardTasksRemote', () => {
     await expect(remote.cancel({ ...target, nodeId: newNodeId() })).rejects.toThrow(GenTaskError)
   })
 
+  it('totals settled receipts and identifies a failed node with insufficient credits', () => {
+    const canvasId = newCanvasId()
+    const runId = newFlowRunId()
+    const tasks = [0, 12].map(actualAmount => createTask({ actualAmount, status: 'succeeded' }))
+    const { ctx, remote, get } = setup()
+    get.mockImplementation(id => tasks.find(task => task.id === id))
+    const nodes = tasks.map(task => ({
+      runId, nodeId: task.origin.nodeId, genTaskId: task.id, status: 'succeeded' as const, createdAt: 1, updatedAt: 2,
+    }))
+    let view: FlowRunView = {
+      id: runId, canvasId, nodes, status: 'succeeded', target: { groupId: newNodeId() },
+      origin: { author: 'person', clientId: 'test-client' }, createdAt: 1, updatedAt: 2,
+    }
+    ctx.provide('canvas', { read: () => ({ nodes: [] }) })
+    ctx.provide('flows', { status: () => view })
+    expect(remote.getFlowRun({ canvasId, runId })?.actualAmount).toBe(12)
+    tasks[0] = { ...tasks[0]!, status: 'failed', errorCode: 'HUA_GEN_INSUFFICIENT_BALANCE' }
+    view = { ...view, status: 'failed', nodes: [{ ...nodes[0]!, status: 'failed', errorCode: 'HUA_FLOW_TASK_FAILED' }] }
+    expect(remote.getFlowRun({ canvasId, runId })?.nodes[0]?.errorCode).toBe('HUA_GEN_INSUFFICIENT_BALANCE')
+  })
+
   it('reads, cancels, and watches flow runs with optional canvas node titles', async () => {
     const { ctx, remote } = setup()
     const canvasId = newCanvasId()

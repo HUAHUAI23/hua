@@ -161,7 +161,7 @@ Host 以随客户端发布的多把公钥按 `kid` 选钥，只接受 Ed25519 �
 权益服务与任务服务分别通过 `ctx.huaDb.registerMigrations` 注册以下迁移，使用 SQLite STRICT，事务执行并按 `hua_migrations` 防重。两者均不写 `cloud_outbox`。
 
 - `entitlement` v1 建 `cloud_cache`。列为 `id TEXT PRIMARY KEY`（UUIDv7）、`environment TEXT`、`subject TEXT`、`account_id TEXT`、`kind TEXT`、`payload TEXT`、`created_at INTEGER`、`updated_at INTEGER`，均非空。唯一索引为环境、用户、账号、类型。类型限定 entitlement、balance、catalog。仅公共目录使用空用户和空账号。payload 分别为签名 JWT、已校验余额 JSON、带签名的目录与版本。只接受当前绑定且未被更新请求取代的响应。
-- `gen_tasks` v4（当前 v3）增加可空 `cloud_account_id TEXT`、`cloud_environment TEXT`、`cloud_inputs_json TEXT`。新增 cloud 任务必须有前两项，BYOK 保持空值。输入 ID 按槽位在收费提交前落盘。报价版本与截止时间随 `cost_estimate_json` 保存，取消意图用新增的 `cloud_cancel_requested_at INTEGER` 可空列记录，重启后先查原任务再恢复取消。复用主键、尝试表提交键唯一索引和 `status_version` 条件更新。旧 cloud 行缺绑定时禁止自动补绑。产物摘要与槽位写入 `provider_result_json`，短期 URL 不写入。
+- `gen_tasks` v6（v4、v5 已用于计费回执）增加可空 `cloud_account_id TEXT`、`cloud_environment TEXT`、`cloud_inputs_json TEXT`。新增 cloud 任务必须有前两项，BYOK 保持空值。输入 ID 按槽位在收费提交前落盘。报价版本与截止时间随 `cost_estimate_json` 保存，取消意图用新增的 `cloud_cancel_requested_at INTEGER` 可空列记录，重启后先查原任务再恢复取消。复用主键、尝试表提交键唯一索引和 `status_version` 条件更新。旧 cloud 行缺绑定时禁止自动补绑。产物摘要与槽位写入 `provider_result_json`，短期 URL 不写入。
 
 订单与 LLM 的在途键在 Host 内存中按账号隔离。重启后通过服务端订单列表与账务流水核对，无法关联时明确显示结果未知，不自动补单或补发。所有令牌、JWT、授权码、预签名链接和支付地址均不进入 Renderer、诊断日志、工具结果或 Session。诊断只保留安全错误码、请求标识、耗时与状态。
 

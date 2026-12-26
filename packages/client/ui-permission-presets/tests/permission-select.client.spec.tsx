@@ -34,6 +34,7 @@ function setup(options: {
   selection?: PermissionSelection | undefined
   catalog?: PermissionCatalog | null
   locked?: boolean
+  group?: PermissionSelectProps['group']
   select?: (preset: string) => Promise<boolean>
 } = {}) {
   const selection = createSnapshotStore<{ value: PermissionSelection | undefined }>({
@@ -46,6 +47,7 @@ function setup(options: {
     bindSnapshotSelector(selection)(state => (selector ?? (value => value))(state.value))
   const select = vi.fn(options.select ?? (() => Promise.resolve(true)))
   const props = {
+    group: options.group,
     locked: options.locked ?? false,
     useProjection,
     usePermissionCatalog: bindSnapshotSelector(catalog),
@@ -61,6 +63,22 @@ function trigger(): HTMLButtonElement {
 }
 
 describe('PermissionSelect', () => {
+  it('changes an independent permission without selecting a sandbox preset', async () => {
+    const write = vi.fn(async () => {})
+    const { select } = setup({ group: {
+      options: [{ id: 'ask', label: 'Ask' }, { id: 'direct', label: 'Direct' }],
+      read: async () => 'ask', select: write, failure: 'Unavailable',
+    } })
+    await act(async () => { fireEvent.click(trigger()) })
+    await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'Direct' })) })
+    expect(write).toHaveBeenCalledExactlyOnceWith('direct')
+    await act(async () => { fireEvent.click(trigger()) })
+    await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'Ask' })) })
+    expect(write).toHaveBeenLastCalledWith('ask')
+    expect(select).not.toHaveBeenCalled()
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
   it('renders only when both the Session selection and process catalog exist', () => {
     const missingSelection = setup({ selection: undefined })
     expect(missingSelection.view.container.innerHTML).toBe('')

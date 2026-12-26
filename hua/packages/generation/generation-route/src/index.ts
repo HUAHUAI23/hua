@@ -67,12 +67,18 @@ export const inject = ['connections', 'credentials']
  * @param ctx - Host providing the connection registry and credential service.
  */
 export function apply(ctx: Context): void {
-  const transport = createHttpTransport(process.env.HUA_MODEL_MODE === 'real' ? fetch : () => {
+  const real = process.env.HUA_MODEL_MODE === 'real'
+  const transport = createHttpTransport(real ? fetch : () => {
     return Promise.reject(new GenerationError('Mock mode requires an offline generation fixture', 'HUA_GEN_UNSUPPORTED'))
   })
   ctx.effect(() => {
     const lifetime = new AbortController()
-    ctx.provide('generationRouteResolver', createGenerationRouteResolver(ctx.connections, ctx.credentials, transport, lifetime.signal))
+    const resolver = createGenerationRouteResolver(ctx.connections, ctx.credentials, transport, lifetime.signal, () => {
+      const account = real ? ctx.get('huaAccount') : undefined
+      if (account?.state().phase !== 'signed-in') return undefined
+      return { account, trustedGatewayOrigin: account.gatewayBaseUrl }
+    })
+    ctx.provide('generationRouteResolver', resolver)
     return () => { lifetime.abort() }
   }, 'hua-generation-route.lifecycle')
 }
@@ -112,20 +118,23 @@ async function readKey(credentials: Pick<CredentialProvider, 'resolve'>, ref: st
   }
 }
 
-async function parseGatewayMediaOperation(request: Request, method: string, pathname: string): Promise<CloudOperation> {
+async function parseGatewayMediaOperation(request: Request, method: string, pathname: string, token: string): Promise<CloudOperation> {
   if (method === 'POST' && pathname === '/v1/media/inputs') {
-    const body = await request.json().catch(() => { throw unavailable() }) as CloudMediaInputRequestBody
+    const body = await request.json().catch(() => { throw unavailable() }) as CloudMediaInputRequestBody | null
+    if (body?.client_task_id !== token) throw unavailable()
     return { name: 'prepareMediaInput', body }
   }
   if (method === 'POST' && pathname === '/v1/media/tasks') {
     const idempotencyKey = request.headers.get('Idempotency-Key')
-    if (!idempotencyKey) throw unavailable()
-    const body = await request.json().catch(() => { throw unavailable() }) as CloudMediaTaskRequestBody
+    if (idempotencyKey !== token) throw unavailable()
+    const body = await request.json().catch(() => { throw unavailable() }) as CloudMediaTaskRequestBody | null
+    if (body?.client_task_id !== token) throw unavailable()
     return { name: 'submitMediaTask', idempotencyKey, body }
   }
   const byKey = method === 'GET' ? /^\/v1\/media\/tasks\/by-key\/([^/]+)$/.exec(pathname) : null
   if (byKey?.[1]) {
-    return { name: 'getMediaTaskByKey', clientTaskId: decodeURIComponent(byKey[1]) }
+    if (byKey[1] !== encodeURIComponent(token)) throw unavailable()
+    return { name: 'getMediaTaskByKey', clientTaskId: token }
   }
   const cancelMatch = method === 'POST' ? /^\/v1\/media\/tasks\/([^/]+)\/cancel$/.exec(pathname) : null
   if (cancelMatch?.[1]) {
@@ -201,7 +210,9 @@ function resolveCloudRoute(
         if (currentBinding !== activeBinding) throw unavailable()
         const target = new URL(request.url)
         if (target.origin === trusted.origin && !target.username && !target.password) {
-          const cloudOp = await parseGatewayMediaOperation(request, request.method.toUpperCase(), target.pathname)
+          const cloudOp = await parseGatewayMediaOperation(request, request.method.toUpperCase(), target.pathname, submissionToken)
+          requestSignal.throwIfAborted()
+          if (resolveActiveCloudBinding(cloud.account, pinned) !== activeBinding) throw unavailable()
           try {
             return await cloud.account.request(currentBinding, cloudOp, requestSignal)
           } catch (error) {
@@ -233,7 +244,7 @@ function resolveCloudRoute(
  * @param credentials - Host credential service, accepting only keychain results for BYOK.
  * @param transport - HTTP implementation supplied by the Host or a test for BYOK requests.
  * @param lifetime - Aborted when the provider is unloaded.
- * @param cloud - Optional Host account and trusted gateway configuration for `source === 'cloud'` tasks.
+ * @param cloud - Host configuration or a live lookup used only for `source === 'cloud'` tasks.
  * @returns The resolver for this Host instance.
  */
 export function createGenerationRouteResolver(
@@ -241,7 +252,7 @@ export function createGenerationRouteResolver(
   credentials: Pick<CredentialProvider, 'resolve'>,
   transport: HttpTransport,
   lifetime: AbortSignal,
-  cloud?: CloudGenerationRouteOptions,
+  cloud?: CloudGenerationRouteOptions | (() => CloudGenerationRouteOptions | undefined),
 ): GenerationRouteResolver {
   return {
     async resolve(connection, taskId, submissionToken, signal, cloudBinding) {
@@ -249,7 +260,8 @@ export function createGenerationRouteResolver(
       operation.throwIfAborted()
       const snapshot = { ...connection }
       if (snapshot.source === 'cloud') {
-        return resolveCloudRoute(connections, snapshot, taskId, submissionToken, operation, cloud, cloudBinding)
+        const options = typeof cloud === 'function' ? cloud() : cloud
+        return resolveCloudRoute(connections, snapshot, taskId, submissionToken, operation, options, cloudBinding)
       }
       if (snapshot.kind === 'llm' || !snapshot.enabled || !snapshot.secretRef) throw unavailable()
       checkBinding(connections, snapshot)

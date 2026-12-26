@@ -102,10 +102,11 @@ function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) {
     execute,
     protocols: { en: { system: key, output: 'out' }, 'zh-Hans': { system: key, output: '输出' } },
   })))
+  const quote = vi.fn(() => ({ currency: 'CNY', amount: 1, metrics: { calls: 1 } }))
   const { chains, playbooks: privileged } = createFakeChains({
     registry,
     canAccess: () => true,
-    quote: () => ({ currency: 'CNY', amount: 1, metrics: { calls: 1 } }),
+    quote,
     approved: () => true,
     targets: {
       documents,
@@ -187,6 +188,7 @@ function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) {
   return {
     documents,
     execute,
+    quote,
     playbooks,
     publishMethod,
     actions,
@@ -383,7 +385,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       }
       execute.mockResolvedValueOnce({
         status: failure, errorCode: failure === 'failed' ? 'HUA_CHAIN_OUTPUT_INVALID' : 'HUA_CHAIN_INTERRUPTED',
-        usage: { currency: 'CNY', amount: 1, metrics: { calls: 1 } }, diagnostics: [],
+        usage: { currency: 'CNY', amount: 0.5, metrics: { calls: 1 } }, diagnostics: [],
       })
       const stream = actions.watchChain.bind(actions)
       actions.watchChain = async function* (session, id, signal) {
@@ -404,39 +406,123 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
       return panel
     }
     const panel = await open()
-    fireEvent.click(await screen.findByText(en.writingEstimate))
-    expect(await screen.findByText('Cost limit · 1 CNY')).toBeTruthy()
+    const start = await screen.findByText(en.writingStart)
     expect(screen.getByText(`${en.basisSource} · v1`)).toBeTruthy()
+    expect(screen.queryByText(/Cost limit/)).toBeNull()
     expect(run).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByText(en.writingApprove))
+    fireEvent.click(start)
     await screen.findByText(en.writingReconcile)
     expect(screen.queryByText(en.writingAdopt)).toBeNull()
     return { ...bench, work, panel, open, run, source, settled, delivery }
   }
 
-  it('缺价时指明模型并提供价格设置入口，填好返回后可直接重新估价', async () => {
+  function writingPreview() {
     const scope = { kind: 'canvas', id: newCanvasId() } as const
-    const { actions, documents, playbooks } = createFakeWorkbench([{ id: scope.id, title: 'Canvas' }])
+    const { actions, documents, playbooks, quote } = createFakeWorkbench([{ id: scope.id, title: 'Canvas' }])
     const source = documents.create(scope, { title: 'Novel', kind: 'text', content: 'Opening', author: 'person' })
     const work = playbooks.create(scope, {
       title: 'Rain', methodId: playbooks.publish(scope, SAMPLE_METHOD_DEF).id,
       source: { documentId: source.id, version: 1 }, episodes: [{ episode: 1, title: 'First' }],
     })
-    vi.spyOn(actions, 'estimate').mockRejectedValueOnce(Object.assign(new Error('HUA_PLY_APPROVAL_REQUIRED'), {
-      code: 'HUA_PLY_APPROVAL_REQUIRED', details: { model: 'local/unpriced', priceMissing: true },
-    }))
+    const run = vi.spyOn(actions, 'run')
     render(<PlaybooksWorkspace actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator()} />)
+    return { actions, playbooks, quote, run, work }
+  }
+
+  it('主会话恢复完成后才预览写作材料，不发起写作', async () => {
+    const { actions, work, run } = writingPreview()
+    const session = Promise.withResolvers<{ sessionId: SessionId }>()
+    const ensure = vi.spyOn(actions, 'ensureMainSession').mockReturnValueOnce(session.promise)
+    const estimate = vi.spyOn(actions, 'estimate')
     fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
-    fireEvent.click(await screen.findByText(en.writingEstimate))
-    await screen.findByText(en.writingPriceMissing.replace('{model}', 'unpriced'), { exact: false })
-    fireEvent.click(screen.getByText(en.writingPriceSettings))
-    expect(actions.openModelPrice).toHaveBeenCalledWith('local/unpriced')
-    fireEvent.click(screen.getByText(en.writingEstimate))
-    await screen.findByText(en.writingApprove)
-    expect(screen.queryByText(en.writingPriceSettings)).toBeNull()
+    await waitFor(() => { expect(ensure).toHaveBeenCalledOnce() })
+    await screen.findByTestId('script-detail-title')
+    expect(estimate).not.toHaveBeenCalled()
+    await act(async () => { session.resolve({ sessionId: SessionId('restored') }) })
+    await screen.findByText(en.writingStart)
+    expect(estimate).toHaveBeenCalledOnce()
+    expect(run).not.toHaveBeenCalled()
   })
 
-  it.each(['failed', 'interrupted'] as const)('后台 %s 的原因和费用保留到下一次估价，无需手动核对', async status => {
+  it('预览因缺价失败时可打开对应模型价格，重新读取后只预览不写作', async () => {
+    const { actions, work, run } = writingPreview()
+    vi.spyOn(actions, 'estimate').mockRejectedValueOnce({
+      code: 'HUA_PLY_APPROVAL_REQUIRED', details: { model: 'local/writer', priceMissing: true },
+    })
+    fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
+    fireEvent.click(await screen.findByText(en.writingPriceSettings))
+    expect(actions.openModelPrice).toHaveBeenCalledWith('local/writer')
+    expect(screen.queryByText(en.errorApprovalRequired)).toBeNull()
+    fireEvent.click(screen.getByText(en.detailReload))
+    await screen.findByText(en.writingStart)
+    expect(screen.queryByText(en.writingPriceSettings)).toBeNull()
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it('模型缺价时按材料快照一次发起写作', async () => {
+    const { actions, playbooks, run, work } = writingPreview()
+    vi.spyOn(actions, 'estimate').mockImplementation(async step => ({
+      ...playbooks.estimate(step), ceiling: { amount: 0, currency: 'UNPRICED', metrics: {} },
+    }))
+    fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
+    fireEvent.click(await screen.findByText(en.writingStart))
+    await waitFor(() => { expect(run).toHaveBeenCalledOnce() })
+    expect(actions.openModelPrice).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['HUA_PLY_BUDGET_EXCEEDED', en.errorBudgetExceeded],
+    ['HUA_PLY_BUDGET_UNAVAILABLE', en.errorBudgetUnavailable],
+  ])('写作被预算拦截时显示原因，重新读取前不重复派发 %s', async (code, message) => {
+    const { work, run } = writingPreview()
+    run.mockRejectedValueOnce({ code })
+    fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
+    fireEvent.click(await screen.findByText(en.writingStart))
+    await screen.findByText(message)
+    expect(screen.getByText(en.writingStart).hasAttribute('disabled')).toBe(true)
+    expect(screen.queryByText(en.errorApprovalRequired)).toBeNull()
+    expect(run).toHaveBeenCalledOnce()
+  })
+
+  it('预览后改价时按新报价一次启动写作，无需审批', async () => {
+    const { work, quote, run } = writingPreview()
+    fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
+    const start = await screen.findByText(en.writingStart)
+    quote.mockReturnValue({ currency: 'CNY', amount: 3, metrics: { calls: 1 } })
+    fireEvent.click(start)
+    await screen.findByText(en.writingReconcile)
+    expect(run).toHaveBeenCalledOnce()
+    expect(screen.queryByText(en.errorApprovalRequired)).toBeNull()
+  })
+
+  it.each(['材料', '目标', '采纳方式'])('%s变化时先更新说明，启动失败重试时重新取价', async field => {
+    const { actions, playbooks, work, run } = writingPreview()
+    const estimate = vi.spyOn(actions, 'estimate').mockImplementationOnce(async step => {
+      const initial = playbooks.estimate(step)
+      if (field === '采纳方式') return { ...initial, checkpoint: 'auto_if_ready' }
+      if (field === '目标') return { ...initial, target: { kind: 'create', title: 'Previous draft' } }
+      return { ...initial, materials: initial.materials.map(material => ({ ...material, version: 2 })) }
+    })
+    fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
+    const start = await screen.findByText(en.writingStart)
+    const previous = field === '采纳方式' ? en.writingAuto : field === '目标' ? `${en.writingTarget} · Previous draft` : `${en.basisSource} · v2`
+    expect(screen.getByText(previous)).toBeTruthy()
+    fireEvent.click(start)
+    await screen.findByText(en.writingScopeChanged)
+    expect(screen.queryByText(previous)).toBeNull()
+    expect(run).not.toHaveBeenCalled()
+    run.mockRejectedValueOnce(new Error('offline'))
+    fireEvent.click(screen.getByText(en.writingStart))
+    fireEvent.click(await screen.findByText(en.detailReload))
+    const retry = await screen.findByText(en.writingStart)
+    estimate.mockClear()
+    fireEvent.click(retry)
+    await screen.findByText(en.writingReconcile)
+    expect(run).toHaveBeenCalledTimes(2)
+    expect(estimate).toHaveBeenCalledOnce()
+  })
+
+  it.each(['failed', 'interrupted'] as const)('后台 %s 的原因和费用保留到下一次写作，无需手动核对', async status => {
     const { work, playbooks, run, actions, settled, delivery, execute } = await startWriting(false, status)
     const check = vi.spyOn(actions, 'reconcile')
     const active = playbooks.read(work.id).activeRun!
@@ -448,17 +534,18 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     const result = playbooks.reconcile(active.id)
     expect(result.state).toBe(status)
     settled.resolve(result)
-    await screen.findByText(en.writingEstimate)
+    await screen.findByText(en.writingStart)
     delivery.resolve(true)
     expect(await screen.findByText(new RegExp(reason))).toHaveProperty('textContent', `${en[status]} · ${reason}`)
-    expect(screen.getByText('Spent · 1 CNY')).toBeTruthy()
+    expect(screen.getByText('Spent · 0.5 CNY')).toBeTruthy()
     expect(check).not.toHaveBeenCalled()
     expect(run).toHaveBeenCalledTimes(1)
     expect(execute).toHaveBeenCalledTimes(1)
-    fireEvent.click(screen.getByText(en.writingEstimate))
-    await screen.findByText(en.writingApprove)
+    fireEvent.click(screen.getByText(en.writingStart))
+    await screen.findByText(en.writingReconcile)
+    expect(run).toHaveBeenCalledTimes(2)
     expect(screen.queryByText(new RegExp(reason))).toBeNull()
-    expect(screen.queryByText('Spent · 1 CNY')).toBeNull()
+    expect(screen.queryByText('Spent · 0.5 CNY')).toBeNull()
   })
 
   it('重开核对同一运行，完整候选采纳后按确切版本交接', async () => {
@@ -507,7 +594,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     await screen.findByText('draft')
     expect(screen.getByText(en.writingAdopt).hasAttribute('disabled')).toBe(true)
     fireEvent.click(screen.getByText(en.writingReject))
-    await screen.findByText(en.writingEstimate)
+    await screen.findByText(en.writingStart)
     expect(playbooks.read(work.id).checkpoints).toHaveLength(0)
   })
 
@@ -532,7 +619,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     return { playbooks, work, first, second, documents, actions, bench, scope }
   }
 
-  it('shows a deleted input without a navigation target and allows a new estimate', async () => {
+  it('shows a deleted input without a navigation target and allows writing from the updated inputs', async () => {
     const { playbooks, work, actions } = await adoptedEpisodes()
     playbooks.update({ scriptId: work.id, expectedRevision: playbooks.read(work.id).revision }, {
       kind: 'deleteEpisode', episode: 1, confirmed: true,
@@ -543,8 +630,9 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     const deleted = await screen.findAllByRole<HTMLButtonElement>('button', { name: /Deleted episode/ })
     expect(deleted).toHaveLength(2)
     expect(deleted.every(button => button.disabled)).toBe(true)
-    fireEvent.click(screen.getByRole('button', { name: en.writingEstimate }))
-    expect(await screen.findByRole('button', { name: en.writingApprove })).toBeTruthy()
+    const run = vi.spyOn(actions, 'run')
+    fireEvent.click(await screen.findByRole('button', { name: en.writingStart }))
+    await waitFor(() => { expect(run).toHaveBeenCalledOnce() })
   })
 
   it('locates the earliest stale episode, compares unconfirmed edits and explicitly adopts a restored DOC revision', async () => {

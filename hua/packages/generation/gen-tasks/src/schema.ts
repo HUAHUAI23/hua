@@ -99,6 +99,16 @@ export const GEN_TASK_MIGRATIONS: readonly ModuleMigration[] = [{
       CREATE INDEX gen_task_late_charges ON gen_task_attempts(task_id, attempt) WHERE late_charge IS NOT NULL;
     `)
   },
+}, {
+  version: 6,
+  up(db) {
+    db.exec(`
+      ALTER TABLE gen_tasks ADD COLUMN cloud_account_id TEXT;
+      ALTER TABLE gen_tasks ADD COLUMN cloud_environment TEXT;
+      ALTER TABLE gen_tasks ADD COLUMN cloud_inputs_json TEXT CHECK(cloud_inputs_json IS NULL OR json_valid(cloud_inputs_json));
+      ALTER TABLE gen_tasks ADD COLUMN cloud_cancel_requested_at INTEGER;
+    `)
+  },
 }]
 
 /** SQLite schema for the TSK-owned local execution queue. */

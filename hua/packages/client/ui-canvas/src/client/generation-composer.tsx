@@ -295,6 +295,22 @@ export function GenerationComposer(props: CanvasComposerProps) {
   } else if (edit && edit.before !== data?.prompt) {
     setEdit({ ...edit, before: edit.stored })
   }
+  const [preview, setPreview] = useState<{ amount: number; currency: string } | null>()
+  const estimate = flows?.estimate
+  const readyToPrice = !!data?.prompt.trim() && !!selectedModel && !busy
+  useEffect(() => {
+    setPreview(undefined)
+    if (!estimate || !readyToPrice) return
+    const controller = new AbortController()
+    const timer = setTimeout(() => {
+      void estimate(id, controller.signal).then(
+        value => { if (!controller.signal.aborted) setPreview(value) },
+        () => { if (!controller.signal.aborted) setPreview(null) },
+      )
+    }, 300)
+    return () => { clearTimeout(timer); controller.abort() }
+  }, [estimate, id, readyToPrice, schemaValidationKey, data?.prompt])
+
   if (!data) return null
   const prompt = edit?.shown ?? names.display(data.prompt)
   const { choices } = names.encode(prompt)
@@ -545,6 +561,8 @@ export function GenerationComposer(props: CanvasComposerProps) {
                     {t('confirmUnknownRetry')}
                   </button>
                 )}
+                {preview === null && <small>{t('nodeUnpriced')}</small>}
+                {preview && <small>{t('nodeEstimate')} {preview.amount} {preview.currency === 'HUA_CREDIT' ? t('nodeCredits') : preview.currency}</small>}
                 <button
                   type="submit"
                   className={css.run}

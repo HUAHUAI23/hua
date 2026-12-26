@@ -1,7 +1,7 @@
 import { createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { estimateMessage } from '@deepseek-ai/dsh-token-meter/estimate'
 import { newProjectId } from '@hua/ids'
-import { defaultMethod, exportMethod, PlaybookError } from '@hua/playbooks'
+import { defaultMethod, exportMethod } from '@hua/playbooks'
 import { getPlaybookToolAccess } from '../src/index.ts'
 import { expect, it, vi } from 'vitest'
 import { host, method } from './fixture.ts'
@@ -120,7 +120,7 @@ it('方法包预览拒批不写库，激活和重命名沿用新标识，删除�
   expect(service.read(scriptId).method.id).toBe(methodId)
 })
 
-it('只对运行计费，拒批、超预算、调价和伪造许可均不派发', async () => {
+it('工作台写作无需审批，超预算和伪造许可不派发', async () => {
   const { invoke, ctx, agent, create, price, execute, service } = await host()
   const { step } = await create()
   const request = { ...step, requestId: 'one' }
@@ -135,16 +135,13 @@ it('只对运行计费，拒批、超预算、调价和伪造许可均不派发'
     ['playbook_export', 'instant', 'read'], ['playbook_handoff', 'instant', 'read'],
     ['playbook_import', 'instant', 'draft'], ['playbook_publish', 'instant', 'draft'],
     ['playbook_read', 'instant', 'read'], ['playbook_rename', 'instant', 'draft'],
-    ['playbook_rename_method', 'instant', 'draft'], ['playbook_run', 'job', 'spend'],
+    ['playbook_rename_method', 'instant', 'draft'], ['playbook_run', 'job', 'model'],
     ['playbook_unarchive', 'instant', 'draft'],
   ])
   const run = vi.spyOn(service, 'run')
   const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('rejected')
   expect(await invoke('run', { ...request, approved: true })).toMatchObject({ isError: true })
   expect(approval).not.toHaveBeenCalled()
-  expect(await invoke('run', request)).toMatchObject({ isError: true, error: { info: { code: 'HUA_POLICY_APPROVAL_DENIED' } } })
-  approval.mockImplementationOnce(async () => { price.amount = 3; return 'allowed-once' })
-  expect(await invoke('run', request)).toMatchObject({ isError: true })
   price.amount = 51
   expect(await invoke('run', request)).toMatchObject({ isError: true, error: { info: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } } })
   expect(run).not.toHaveBeenCalled()
@@ -210,7 +207,7 @@ it('采纳与手改分别确认，重读和交接不能把历史摘要替换成�
   expect(await invoke('handoff', { scriptId, episode: 1 })).toMatchObject({ value: { document: draft } })
   expect(adopted.meta).toMatchObject({ document: original })
   expect(approval.mock.calls.map(([req]) => req.toolName)).toEqual([
-    'playbook_run', 'playbook_decide', 'playbook_decide', 'playbook_amend', 'playbook_amend',
+    'playbook_decide', 'playbook_decide', 'playbook_amend', 'playbook_amend',
   ])
   expect(execute).toHaveBeenCalledTimes(1)
 
@@ -253,17 +250,20 @@ it('取消不覆盖已完成候选，拒绝需作者确认且不推进', async (
   expect(execute).toHaveBeenCalledTimes(1)
 })
 
-it('运行估价缺价时穿透审批门控，指明模型且不申请审批', async () => {
-  const { invoke, ctx, service, create } = await host()
-  const { step } = await create()
+it('未设预算时缺价写作只派发一次，等待作者采纳且不申请生成审批', async () => {
+  const { invoke, ctx, service, create, price, execute } = await host(undefined, 'unlimited')
+  const { step, scriptId } = await create()
   const approval = vi.spyOn(ctx.approval, 'request')
-  vi.spyOn(service, 'estimate').mockImplementation(() => {
-    throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED', { model: 'local/unpriced', priceMissing: true })
-  })
+  price.currency = 'UNPRICED'
+  price.amount = 0
   const result = await invoke('run', { ...step, requestId: 'unpriced' })
-  expect(result).toMatchObject({ isError: true, error: { info: { code: 'HUA_PLY_APPROVAL_REQUIRED' } } })
-  expect(JSON.stringify(result.content)).toContain('缺少模型价格')
-  expect(JSON.stringify(result.content)).toContain('（模型：local/unpriced）')
+  expect(result).toMatchObject({ isError: false, meta: { status: 'running' } })
+  expect(result.meta).not.toHaveProperty('estimate')
+  const taskId = service.read(scriptId).activeRun!.id
+  await vi.waitFor(async () => {
+    expect(await invoke('check_task', { taskId })).toMatchObject({ meta: { status: 'awaiting_checkpoint' } })
+  })
+  expect(execute).toHaveBeenCalledOnce()
   expect(approval).not.toHaveBeenCalled()
 })
 

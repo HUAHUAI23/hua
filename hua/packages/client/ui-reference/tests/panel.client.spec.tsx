@@ -30,7 +30,7 @@ function fixture(models: string[] = []) {
       if (!signal.aborted) await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
     },
     insert: vi.fn<Connection['insert']>(), preview: vi.fn<Connection['preview']>(),
-    canvasId: id, quoteCompile: vi.fn<Connection['quoteCompile']>(), compile: vi.fn<Connection['compile']>(),
+    canvasId: id, compile: vi.fn<Connection['compile']>(),
     release: vi.fn(),
     readBrief: vi.fn<Connection['readBrief']>().mockResolvedValue({
       rev: 1, focus: ['structure'], style: '暖色', structure: '先慢后快', narrative: '回家', cast: '旅人', replacements: '',
@@ -183,13 +183,12 @@ it('引用修改与拆合按顺序预览，确认时提交 Host 分配的镜号'
   ])
 })
 
-it('只编译选中的已存手改，另行授权，报价与运行均不携带原片或抽帧', async () => {
+it('一次点击只编译选中的已存手改，不携带原片或抽帧', async () => {
   const { panel, api } = fixture()
   const base = await api.readEditor('ref')
   const shot = { ...base.shots[0]!, imagePrompt: '晨光', frameMs: [4400] }
   api.readEditor.mockResolvedValue({ ...base, shots: [shot, { ...shot, shotId: ShotIdSchema.parse('R3') }] })
   const usage = { amount: 2, currency: 'CNY', metrics: {} }
-  api.quoteCompile.mockResolvedValue(usage)
   api.compile.mockResolvedValue({
     status: 'succeeded', runId: brandString<ChainRunId>('run'), receipts: [], diagnostics: [], usage,
     candidate: { chain: 'shots_compile', graph: { items: [{
@@ -201,16 +200,13 @@ it('只编译选中的已存手改，另行授权，报价与运行均不携带�
   fireEvent.click(await view.findByText('R2', { selector: 'button[aria-pressed]' }))
   fireEvent.change(view.getByLabelText(zh.videoModel), { target: { value: 'video' } })
   fireEvent.change(view.getByLabelText(zh.imageModel), { target: { value: 'image' } })
-  fireEvent.click(view.getByText(zh.quoteCompile))
-  await view.findByText(zh.authorize)
   expect(api.compile).not.toHaveBeenCalled()
   fireEvent.change(view.getByLabelText(zh.videoModel), { target: { value: 'video2' } })
-  expect(view.queryByText(zh.authorize)).toBeNull()
-  fireEvent.click(view.getByText(zh.quoteCompile))
-  fireEvent.click(await view.findByText(zh.authorize))
+  fireEvent.click(view.getByText(zh.startCompile))
+  expect(api.compile).toHaveBeenCalledOnce()
   await view.findByText(/需调整时长/)
   expect(view.getByText(zh.insert).matches(':disabled')).toBe(true)
-  const request = api.quoteCompile.mock.calls[1]![0]
+  const request = api.compile.mock.calls[0]![0]
   expect(request.intent).toEqual({
     canvasId: api.canvasId, storyboard: { documentId: base.documentId, version: 3 }, shotIds: ['R2'],
     video: { model: 'video2', params: {} }, firstFrame: { model: 'image', params: {} }, assets: { includeImages: true },
@@ -270,11 +266,9 @@ it('新运行清除旧差异并忽略迟到的比较，只采纳和编译重新�
   const edits = [{ kind: 'adopt', runId: 'B', shotId: 'R3' }]
   expect(api.compare).toHaveBeenLastCalledWith('ref', 3, edits)
   expect(api.save).toHaveBeenCalledWith('ref', 3, edits)
-  api.quoteCompile.mockResolvedValue({ amount: 2, currency: 'CNY', metrics: {} })
   fireEvent.change(view.getByLabelText(zh.videoModel), { target: { value: 'video' } })
-  fireEvent.click(view.getByText(zh.quoteCompile))
-  await view.findByText(zh.authorize)
-  expect(api.quoteCompile.mock.calls[0]![0].intent).toMatchObject({
+  fireEvent.click(view.getByText(zh.startCompile))
+  expect(api.compile.mock.calls[0]![0].intent).toMatchObject({
     storyboard: { version: 4 }, shotIds: ['R3'], edits: [{ shotId: 'R3', body: '新候选' }],
   })
 })
@@ -364,7 +358,6 @@ it.each(['group', 'node', 'stale', 'fingerprint', 'pending'])('确认后只按�
   const key = PlanNodeKeySchema.parse('R2-video')
   const nodeId = newNodeId()
   const groupId = newNodeId()
-  api.quoteCompile.mockResolvedValue(usage)
   api.compile.mockResolvedValue({
     status: 'succeeded', runId, receipts: [], diagnostics: [], usage,
     candidate: { chain: 'shots_compile', graph: { items: [{
@@ -385,8 +378,7 @@ it.each(['group', 'node', 'stale', 'fingerprint', 'pending'])('确认后只按�
   const view = render(panel)
   fireEvent.click(await view.findByText('R2', { selector: 'button[aria-pressed]' }))
   fireEvent.change(view.getByLabelText(zh.videoModel), { target: { value: 'video' } })
-  fireEvent.click(view.getByText(zh.quoteCompile))
-  fireEvent.click(await view.findByText(zh.authorize))
+  fireEvent.click(view.getByText(zh.startCompile))
   await view.findByText('雨夜推近')
   expect(api.insert).not.toHaveBeenCalled()
   fireEvent.click(view.getByText(zh.insert))

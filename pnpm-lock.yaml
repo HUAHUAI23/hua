@@ -1956,6 +1956,9 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:~
         version: link:../../../../packages/core/session
+      '@deepseek-ai/dsh-session-projection':
+        specifier: workspace:^
+        version: link:../../../../packages/session/session-projection
       '@deepseek-ai/dsh-tools':
         specifier: workspace:~
         version: link:../../../../packages/core/tools
@@ -1980,6 +1983,9 @@ importers:
       big.js:
         specifier: ^7.0.1
         version: 7.0.1
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
@@ -3687,6 +3693,9 @@ importers:
       '@deepseek-ai/dsh-client-ui-layout':
         specifier: workspace:^
         version: link:../../../../packages/client/ui-layout
+      '@deepseek-ai/dsh-client-ui-permission-presets':
+        specifier: workspace:^
+        version: link:../../../../packages/client/ui-permission-presets
       '@deepseek-ai/dsh-client-ui-primitives':
         specifier: workspace:^
         version: link:../../../../packages/client/ui-primitives
@@ -3732,6 +3741,9 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/policy':
+        specifier: workspace:~
+        version: link:../../agent/policy
       zod:
         specifier: 4.6.6
         version: 4.6.6
@@ -4186,6 +4198,9 @@ importers:
       '@hua/media-store':
         specifier: workspace:~
         version: link:../../media/media-store
+      '@hua/policy':
+        specifier: workspace:~
+        version: link:../../agent/policy
       '@hua/prompt-packs':
         specifier: workspace:~
         version: link:../prompt-packs
@@ -4339,6 +4354,9 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/policy':
+        specifier: workspace:~
+        version: link:../../agent/policy
       zod:
         specifier: 4.6.6
         version: 4.6.6
@@ -4364,6 +4382,12 @@ importers:
       '@deepseek-ai/dsh-typert-registry':
         specifier: workspace:^
         version: link:../../../../packages/typert/registry
+      '@deepseek-ai/dsh-user-approval':
+        specifier: workspace:~
+        version: link:../../../../packages/interaction/user-approval
+      '@hua/agent-kit':
+        specifier: workspace:~
+        version: link:../../agent/agent-kit
       '@hua/prompt-packs':
         specifier: workspace:~
         version: link:../prompt-packs
@@ -4653,6 +4677,9 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: link:../../../../vendor/schemastery
         version: link:../../../../vendor/schemastery
+      '@hua/account':
+        specifier: workspace:~
+        version: link:../../account/account
       '@hua/canvas':
         specifier: workspace:~
         version: link:../../canvas/canvas

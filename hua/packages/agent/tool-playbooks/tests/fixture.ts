@@ -35,7 +35,7 @@ function unused(): never {
   throw new Error('unexpected chain target')
 }
 
-export async function host(projectId?: ProjectId) {
+export async function host(projectId?: ProjectId, sessionBudget: 'unlimited' | { USD: number; CNY: number } = { USD: 5, CNY: 50 }) {
   const home = await mkdtemp(join(tmpdir(), 'hua-tool-playbooks-'))
   const ctx = new Context()
   vi.stubEnv('HUA_HOME', home)
@@ -52,7 +52,7 @@ export async function host(projectId?: ProjectId) {
   await ctx.plugin(db)
   await ctx.plugin(kit)
   await ctx.plugin(usage)
-  await ctx.plugin(policy, { autonomy: 'ask_every_time', singleCallThreshold: 1, sessionBudget: { USD: 5, CNY: 50 } })
+  await ctx.plugin(policy, { autonomy: 'ask_every_time', singleCallThreshold: 1, sessionBudget })
   await ctx.plugin(canvas)
   await mountAgentLoopTestHarness(ctx)
   const { agent } = await ctx.agents.create({

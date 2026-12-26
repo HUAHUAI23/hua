@@ -26,6 +26,11 @@ self_issue() {
     <<<"$current" >/dev/null
 }
 
+# merge-first 写入 PR 号后，该 PR 打开期间只处理它，避免其他合并使它反复冲突。PR 关闭后自动失效。
+first=$(tr -dc 0-9 2>/dev/null <<<"$(cat "$state/merge-first" 2>/dev/null)")
+if [ -n "$first" ] && [ -z "${HUA_MERGE_ONLY_PR:-}" ] &&
+  [ "$(gh pr view "$first" --json state --jq .state 2>/dev/null)" = OPEN ]; then HUA_MERGE_ONLY_PR=$first; fi
+
 # 每轮只合并一个，先处理最早开的 PR。否则旧 PR 总被新 PR 抢先，反复产生冲突。
 for n in $(gh pr list --state open --json number,isDraft --jq 'sort_by(.number)[] | select(.isDraft | not) | .number' 2>/dev/null); do
   if [ -n "${HUA_MERGE_ONLY_PR:-}" ] && [ "$n" != "$HUA_MERGE_ONLY_PR" ]; then continue; fi

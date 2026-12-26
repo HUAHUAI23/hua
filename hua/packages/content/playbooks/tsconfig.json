@@ -10,6 +10,7 @@
     { "path": "../../../../packages/typert/protocol" },
     { "path": "../../../../packages/util/brand" },
     { "path": "../../../../packages/util/error" },
+    { "path": "../../agent/policy" },
     { "path": "../../canvas/canvas" },
     { "path": "../../connections/connections" },
     { "path": "../../foundation/contracts" },

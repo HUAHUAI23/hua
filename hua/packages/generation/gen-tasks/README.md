@@ -14,19 +14,23 @@ TSK 在发布计费事件前把成功回执按提交尝试写入 `gen_task_pendi
 
 轮询成功后，任务先保存下载信息。内联图片先经 MED 暂存和导入，SQLite 只记录媒体 ID。下载中断按轮询间隔退避，`downloadRetryLimit` 默认允许重试 3 次。重试耗尽后，显式 retry 复用已保存的结果。地址过期会停止下载，再次生成可能收费。内联结果若未能暂存，retry 会拒绝重提，以免重复收费。下载期间取消会中止导入，迟到的结果不会登记为任务资源。
 
+直接生成且未设置预算时，任务持久化直接生成标记，校验输入、来源和云端账号环境，跳过下述报价核对。成功回执提供实际金额时，任务返回 `actualAmount`，包含实扣为零的情况。读取成功任务的实扣时忽略厂商附加的嵌套用量明细。
+
 Agent 任务在创建时保存草稿、完整校验结果、估价和计费来源的 SHA-256 摘要。生图工具传入的 `approvalDigest` 必须与入库摘要相同。每次调用厂商提交前，用实际校验结果、最新估价和路由来源核对摘要，包括重启后的 queued 任务。缺少历史摘要、估价不可用或摘要不符时，任务以 `HUA_TASK_APPROVAL_REQUIRED` 失败，须重新审批并创建新任务。已发送任务的回执查询、轮询和下载继续按原状态恢复。
 
-云端 Agent 任务创建时须在 `quote` 传入已获批的云端报价。TSK 将它连同规格、价格版本、账号环境与截止时间写入 `cost_estimate_json`，不再计算本地参考价。真正提交前（含并发排队或重启恢复后）核对路由的账号和环境与获批报价相同，再调用 `ctx.generation.quote` 免费重新询价并用 `quoteStillValid` 核对：账号、环境、价格版本、计量项与规格未变且新报价有效、金额不高于获批上限时沿用原审批提交；任一项变化、金额上涨、询价失败或缺少报价时以 `HUA_TASK_APPROVAL_REQUIRED` 失败，要求重新估价并确认，不改用自备密钥。
+需要报价的云端 Agent 任务创建时须在 `quote` 传入已获批的云端报价。TSK 将它连同规格、价格版本、账号环境与截止时间写入 `cost_estimate_json`，不再计算本地参考价。真正提交前（含并发排队或重启恢复后）核对路由的账号和环境与获批报价相同，再调用 `ctx.generation.quote` 免费重新询价并用 `quoteStillValid` 核对：账号、环境、价格版本、计量项与规格未变且新报价有效、金额不高于获批上限时沿用原审批提交；任一项变化、金额上涨、询价失败或缺少报价时以 `HUA_TASK_APPROVAL_REQUIRED` 失败，要求重新估价并确认，不改用自备密钥。
 
-提交阶段按所选来源在健康与权重顺序中尝试连接。只有允许新提交且请求确定未被上游接收时才排除失败连接并切换，包含发送前路由失败和调用方以 `RetryableSubmissionRejection` 表示上游明确拒收。禁止新提交后，明确拒收的任务直接进入 cancelled，已受理的任务继续按回执处理。发送后超时或连接中断导致结果未知时不切换，任务进入 unknown 并要求显式确认重试。每次尝试前在事务中更新 `connection_id` 并记录 attempt。上游受理或结果未知后连接绑定不可变，后续轮询和取消重新解析该连接的路由。
+云端任务在入队事务中按模型选择连接，保存连接 ID、在线账号和环境。Agent 的报价必须属于同一账号和环境。重试、按键查回、轮询和取消沿用原绑定，禁止切换连接。账号离线、换号或换环境时暂停，原账号在原环境重新登录后继续。旧库中没有绑定的云端任务不发送请求，也不从报价或当前登录补绑。BYOK 任务不读写账号信息。
 
-异步任务固定提交时选定的连接，每次轮询或远端取消重新解析路由。并发轮询上限由 `globalConcurrency`（默认 4）和 `perConnectionConcurrency`（每个连接默认 2）控制。等待退避和下载期间不占用轮询名额。轮询使用 `pollBackoffMs` 配置（默认 2、4、8、16、30 秒，随后保持 30 秒），厂商给出更长的 `retryAfterMs` 时以厂商要求为准。`defaultDeadlineMs` 默认 900000。已发送但尚无回执时超时记为 unknown，running 超时记为 failed 并保留远端任务 ID。请求取消 running 任务时，厂商确认后将任务改为 cancelled。厂商不提供取消接口或明确表示当前状态不支持取消时，任务在本地转为 cancelled，停止轮询并在 `errorDetail` 提示厂商可能仍会计费。远端取消结果不明时继续轮询。
+BYOK 提交阶段按健康与权重顺序尝试连接。只有允许新提交且请求确定未被上游接收时才排除失败连接并切换，包含发送前路由失败和调用方以 `RetryableSubmissionRejection` 表示上游明确拒收。禁止新提交后，明确拒收的任务直接进入 cancelled，已受理的任务继续按回执处理。发送后超时或连接中断导致结果未知时不切换，任务进入 unknown 并要求显式确认重试。每次尝试前在事务中更新 `connection_id` 并记录 attempt。上游受理或结果未知后连接绑定不可变，后续轮询和取消重新解析该连接的路由。
+
+异步任务沿用原连接，每次轮询或远端取消重新解析路由。并发轮询上限由 `globalConcurrency`（默认 4）和 `perConnectionConcurrency`（每个连接默认 2）控制。等待退避和下载期间不占用轮询名额。轮询使用 `pollBackoffMs` 配置（默认 2、4、8、16、30 秒，随后保持 30 秒），厂商给出更长的 `retryAfterMs` 时以厂商要求为准。`defaultDeadlineMs` 默认 900000。已发送但尚无回执时超时记为 unknown，running 超时记为 failed 并保留远端任务 ID。请求取消 running 任务时，厂商确认后将任务改为 cancelled。厂商不提供取消接口或明确表示当前状态不支持取消时，任务在本地转为 cancelled，停止轮询并在 `errorDetail` 提示厂商可能仍会计费。远端取消结果不明时继续轮询。
 
 Host 启动时扫描 queued、submitting、running 和 downloading 任务。每条重新纳入调度的任务发出一次 `hua/task/recovered(id, status)`，参数为任务 ID 和对账前的状态。调用方可在取消事务中用 `ctx.genTasks.blockSubmission(db, idempotencyKey)` 禁止新提交，提交事务后仍需调用 `cancel` 处理活跃任务。恢复或首次调度时，已禁止提交的 queued 任务直接进入 cancelled，其余 queued 任务进入提交检查。running 沿用原轮询时间和期限，downloading 直接复用保存的结果。地址过期时记录 `HUA_TASK_RESULT_EXPIRED` 并停止下载。
 
 submitting 只通过调用方可选的 `queryByToken(task, context)` 查询原回执。调用方使用 `context.submissionToken` 做只读查询，返回原 `ProviderStart`（含 `running`、`succeeded`、`cancelled`、`failed`）或 `undefined`。不支持查询、查不到回执或查询失败时，任务进入 unknown 并记录 `HUA_TASK_SUBMISSION_UNKNOWN`。只有用户明确确认 `retry(id, { confirmUnknown: true })` 才会再次提交。轮询或回执返回 `cancelled` 时直接将任务结算为 `cancelled`（`HUA_TASK_CANCELLED`），不把已取消当作生成失败；下载时同时校验可选的 `bytes`、`mimeType` 与 `sha256`，保留输出 `slot`。云端任务重启对账契约与可控内存协调器由 `reconcileCloudSubmittingTask`、`deriveCloudTaskDisplayPhase` 和 `FakeCloudTaskRecovery` 提供。
 
-Host 通过 ctx.generationRouteResolver 解析每次操作的凭据，任务库只记录连接 ID 和来源。恢复时按原 ID、来源和能力查找连接，禁止重新选路。路由返回的连接 ID、来源、格式及可选的 `baseUrl` 必须与连接快照一致，否则在请求发出前停止该操作。
+Host 通过 ctx.generationRouteResolver 解析每次操作的凭据，任务库记录来源、连接 ID 和云端绑定，不保存凭据。恢复时按原 ID、来源和能力查找连接，禁止重新选路。路由返回的连接 ID、来源、格式及可选的 `baseUrl` 必须与连接快照一致，否则在请求发出前停止该操作。
 
 只有任务发起 Agent 的 Session 能通过 `attachJob` 绑定 Job，个人任务不能绑定。任务运行期间复用 Job，进入结算状态后释放监听。显式重试后需重新绑定。显式调用 `ctx.jobs.kill` 会请求取消任务，取消成功对应 `killed`。LocalJobRegistry 卸载 Agent 或 jobs 服务时传入的 `owner disposed` 和 `jobs service disposed` 只结束监听。持久任务继续运行，结算后照常写入待投递收据。
 
@@ -60,3 +64,5 @@ Host 的默认实现由 `createPersistentLocalTasks` 提供，并通过 `local_t
 ## 参考素材
 
 真实模式的 BYOK 任务在发送前按持久化草稿和当前画布权限重新校验媒体，恢复和重试使用同一流程。项目画布通过 MED 核对归属，独立画布仅接受仍在画布使用的素材。接续首帧可通过媒体库的尾帧派生记录核对源视频的当前权限，草稿和提交参数均须把该图片列为首帧。输入引用只防止文件被回收。Host 按原件的 MIME 和大小检查格式与请求预算，逐项读取原件。内联数据只在当次调用中有效，任务历史只保留媒体 ID 和可展示的本地诊断。
+
+直接生成任务的授权与草稿、模型、来源及账号绑定。排队或恢复不重新询价，不改变提交令牌和结果未知时的恢复策略。

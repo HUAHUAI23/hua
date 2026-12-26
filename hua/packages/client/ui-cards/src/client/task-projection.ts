@@ -13,6 +13,7 @@ export interface ProjectedTask {
   readonly nodeId: NodeId
   readonly jobId: string
   readonly modelName: string
+  readonly actualAmount?: number
   readonly estimate: GenerateImageEstimate
   readonly status: GenTaskStatus
   readonly statusVersion: number
@@ -70,6 +71,7 @@ export function mergeTaskSnapshot(current: ProjectedTask, incoming: CardTaskSnap
     jobId: current.jobId,
     modelName: current.modelName,
     estimate: current.estimate,
+    ...(incoming.actualAmount !== undefined && { actualAmount: incoming.actualAmount }),
     status: incoming.status,
     statusVersion: incoming.statusVersion,
     fromHost: true,

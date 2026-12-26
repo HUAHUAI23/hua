@@ -34,7 +34,8 @@ class AutoMerge(unittest.TestCase):
 case "$1 $2" in
   "repo view") echo local/test ;;
   "pr list") echo 51; echo 52 ;;
-  "pr view") jq --argjson n "$3" '.number=$n' "$HOME/pr.json" ;;
+  "pr view") [[ "$*" == *"--json state "* ]] && { echo "${FIRST_STATE:-OPEN}"; exit; }
+    jq --argjson n "$3" '.number=$n' "$HOME/pr.json" ;;
   "issue view") cat "$HOME/issue.json" ;;
   "api "*/status) [[ "${GATE:-}" == failure ]] || echo "${GATE:-通过：E2-test}" ;;
   "api "*/check-runs*)
@@ -244,6 +245,16 @@ esac
         actions = self.cycle(HUA_MERGE_ONLY_PR="")
         self.assertIn("pr merge 51 --match-head-commit abc", actions)
         self.assertNotIn("pr merge 52", actions)
+
+    def test_merge_first_holds_other_prs_until_closed(self):
+        state = self.home / "pro/hua-mina/.hua-dispatch"
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "merge-first").write_text("52\n")
+        actions = self.cycle(HUA_MERGE_ONLY_PR="")
+        self.assertIn("pr merge 52", actions)
+        self.assertNotIn("pr merge 51", actions)
+        actions = self.cycle(HUA_MERGE_ONLY_PR="", FIRST_STATE="MERGED")
+        self.assertIn("pr merge 51", actions)
 
     def test_cannot_merge_without_current_main(self):
         self.comparison = {}

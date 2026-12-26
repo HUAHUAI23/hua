@@ -7,7 +7,7 @@ import type {
   DefineToolOptions, InferArgs, ParameterSchemaSpec,
   PreToolDecision, ToolDefinition, ToolExecution, ValueSchemaSpec,
 } from '@deepseek-ai/dsh-tools'
-import type { CostEstimate } from '@hua/generation'
+import type { CostEstimate, GenerationService, ValidatedGeneration } from '@hua/generation'
 import { taskTools, type TaskHandler } from './tasks.ts'
 
 export type { TaskHandler, TaskReport } from './tasks.ts'
@@ -19,6 +19,11 @@ export type HuaToolMetadata<Args = unknown> = {
   readonly produces?: readonly string[]
 } & (
   | { readonly sideEffect: 'read' | 'draft' }
+  | {
+    readonly sideEffect: 'model'
+    /** Bind validated model inputs and return the accounting reservation, without a user approval. */
+    readonly prepare: (args: Args, exec: ToolExecution) => Promise<CostEstimate>
+  }
   | {
     readonly sideEffect: 'spend'
     readonly estimate: (args: Args, exec: ToolExecution) => Promise<CostEstimate>
@@ -50,6 +55,16 @@ export function defineHuaTool<const S extends ParameterSchemaSpec, const O exten
 ): HuaToolDefinition {
   const { hua } = options
   const tool = defineTool<S, O>(options)
+  if (hua.sideEffect === 'model') {
+    return { ...tool, hua: {
+      ...hua,
+      async prepare(args, exec) {
+        const violations = validateJsonSchemaValue(tool.parameters, args, '')
+        if (violations.length) throw new ToolArgsError(violations)
+        return hua.prepare(args as InferArgs<S>, exec)
+      },
+    } }
+  }
   if (hua.sideEffect !== 'spend') return { ...tool, hua }
   return {
     ...tool,
@@ -155,8 +170,14 @@ export class HuaToolRegistry extends Service {
   }
 }
 
+type GenerationMode = 'confirm' | 'direct' | 'budgeted'
+
 /** Scoped Host policy for one spend invocation. */
 export interface HuaSpendPolicy {
+  /** Host-only choice captured before preparing this invocation. */
+  generationMode?(exec: ToolExecution): GenerationMode
+  /** Replace this invocation's initial reservation before dispatch. Reject if the new total exceeds the budget. */
+  reprice?(exec: ToolExecution, estimate: CostEstimate): Promise<void>
   /**
    * @param exec - Current invocation, including caller and cancellation.
    * @param estimate - Estimated cost of the validated arguments.
@@ -175,7 +196,42 @@ declare module '@deepseek-ai/cordis' {
 export const name = 'hua-agent-kit'
 export const inject = ['tools']
 
+const modes = new WeakMap<ToolExecution, GenerationMode>()
 const approved = new WeakMap<ToolExecution, HuaSpendPolicy>()
+
+/**
+ * @param exec - Current Host invocation.
+ * @returns Whether a direct call must reserve its latest total before dispatch.
+ */
+export function budgetedGeneration(exec: ToolExecution): boolean {
+  return modes.get(exec) === 'budgeted'
+}
+
+/**
+ * @param exec - Current Host invocation.
+ * @param generation - Host pricing service.
+ * @param task - Validated generation inputs.
+ * @param source - Resolved billing source.
+ * @returns Direct calls with a budget retain a real price for accounting without fixing a price ceiling.
+ */
+export async function generationQuote(exec: ToolExecution, generation: GenerationService, task: ValidatedGeneration, source: 'byok' | 'cloud'): Promise<CostEstimate> {
+  const mode = modes.get(exec)
+  const price = await generation.quote(task, source, exec.signal, mode === 'direct')
+  return mode === 'budgeted' ? { ...price, direct: true } : price
+}
+
+/**
+ * @param exec - Invocation that owns the reservation.
+ * @param estimate - Latest total for the same inputs and account.
+ * @returns Whether the reservation is still available for dispatch.
+ */
+export async function refreshBudget(exec: ToolExecution, estimate: CostEstimate): Promise<boolean> {
+  if (modes.get(exec) !== 'budgeted') return true
+  const policy = approved.get(exec)
+  if (!policy?.reprice) return false
+  await policy.reprice(exec, estimate)
+  return true
+}
 
 /**
  * Install the Host registry used by policy and preset assembly.
@@ -194,12 +250,14 @@ export function apply(ctx: Context): void {
     const priorPolicy = approved.get(exec)
     if (priorPolicy && priorPolicy === ctx.get('huaSpendPolicy')) return decision
     const tool = findHuaTool(exec.definition)
-    if (tool?.hua.sideEffect !== 'spend') return decision
+    if (tool?.hua.sideEffect !== 'spend' && tool?.hua.sideEffect !== 'model') return decision
     const policy = ctx.get('huaSpendPolicy')
     if (!policy) return denied
     try {
       exec.signal.throwIfAborted()
-      const cost = await tool.hua.estimate(exec.arguments, exec)
+      if (tool.hua.sideEffect === 'spend') modes.set(exec, policy.generationMode?.(exec) ?? 'confirm')
+      const prepare = tool.hua.sideEffect === 'model' ? tool.hua.prepare : tool.hua.estimate
+      const cost = await prepare(exec.arguments, exec)
       exec.signal.throwIfAborted()
       if (policy !== ctx.get('huaSpendPolicy')) return denied
       const allowed = await policy.approve(exec, cost)
@@ -210,7 +268,7 @@ export function apply(ctx: Context): void {
       }
       if (allowed === 'budget-exceeded') {
         return {
-          kind: 'deny', reason: 'Session budget exceeded. Do not retry automatically.',
+          kind: 'deny', reason: '本次预计费用将超过会话预算，或预算已用尽。请用户调整预算后再发起，勿自动重试。',
           info: { name: 'HuaSpendError', code: 'HUA_POLICY_BUDGET_EXCEEDED' },
         }
       }
@@ -231,7 +289,7 @@ export function apply(ctx: Context): void {
 
   ctx.tools.guard(exec => {
     const tool = findHuaTool(exec.definition)
-    if (tool?.hua.sideEffect !== 'spend') return undefined
+    if (tool?.hua.sideEffect !== 'spend' && tool?.hua.sideEffect !== 'model') return undefined
     const policy = approved.get(exec)
     return policy && policy === ctx.get('huaSpendPolicy') ? undefined : denied
   })
