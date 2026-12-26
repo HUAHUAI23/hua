@@ -7,7 +7,7 @@ import type { GenTaskId } from '@hua/ids'
 import type { ProviderPoll, ProviderStart, ProviderTask } from '@hua/provider-callers'
 import { GenTaskError, type TaskCaller } from './index.ts'
 
-/** 云端任务入队时固化的账号与环境绑定（对应 `gen_tasks` v4 的 `cloud_account_id` / `cloud_environment`）。 */
+/** 云端任务入队时固化的账号与环境绑定（对应 `gen_tasks` v6 的 `cloud_account_id` / `cloud_environment`）。 */
 export interface CloudTaskBinding {
   readonly accountId: string
   readonly environment: string

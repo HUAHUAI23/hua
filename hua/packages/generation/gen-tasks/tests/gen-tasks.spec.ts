@@ -1322,6 +1322,34 @@ describe('@hua/gen-tasks', () => {
     expect(service.get(id)?.resources).toHaveLength(1)
   })
 
+  it.each([3, 5])('upgrades v%i twice without guessing cloud bindings or backing up tasks', async version => {
+    const env = await createTestEnvironment()
+    cleanup = () => env.cleanup()
+    env.database.registerMigrations('gen_tasks', GEN_TASK_MIGRATIONS.slice(0, version))
+    env.database.transaction(db => {
+      for (const source of ['byok', 'cloud']) {
+        db.run(`INSERT INTO gen_tasks(id, origin_json, idempotency_key, model_key, draft_json, config_json,
+          connection_source, connection_id, status, attempt, deadline_at, cost_estimate_json, created_at, updated_at)
+          VALUES(?,?,?,?,?,'{}',?,?,'queued',0,60000,'{}',1,1)`,
+        [newGenTaskId(), JSON.stringify(origin), source, model, JSON.stringify({ model }), source, connectionId])
+      }
+    })
+    env.database.close()
+    for (let i = 0; i < 2; i++) {
+      const db = reopen(env.databasePath, env.home)
+      try {
+        db.registerMigrations('gen_tasks', GEN_TASK_MIGRATIONS)
+        expect(db.read(session => session.all(`SELECT connection_source, connection_id, cloud_account_id,
+          cloud_environment, cloud_inputs_json, cloud_cancel_requested_at FROM gen_tasks ORDER BY connection_source`)))
+          .toEqual(['byok', 'cloud'].map(source => ({
+            connection_source: source, connection_id: connectionId, cloud_account_id: null,
+            cloud_environment: null, cloud_inputs_json: null, cloud_cancel_requested_at: null,
+          })))
+        expect(db.read(session => session.all('SELECT * FROM cloud_outbox'))).toHaveLength(0)
+      } finally { db.close() }
+    }
+  })
+
   it('applies migrations, reopens the database, and imports synchronous output with an atomic resource reference', async () => {
     const { env, media, service } = await fixture(async () => ({ status: 'succeeded', outputs: [{ mediaObjectId: media.id }] }))
     const task = service.create({ draft: { model }, origin, source: 'byok', idempotencyKey: 'sync' })
