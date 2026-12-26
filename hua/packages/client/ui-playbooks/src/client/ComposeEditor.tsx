@@ -1,13 +1,20 @@
 /** 工作台成片清单。每次编辑使预检失效，提交后只允许另建副本。 */
 import { ComposeTasks } from './ComposeTasks.tsx'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { uuidv7 } from '@hua/ids'
 import type { ComposeDraft, ComposeIssue, ComposeReply, ComposeScope } from '@hua/compose/types'
 import type { TranslateFn } from './locales.ts'
 import type { ComposeActions } from './queries.ts'
 import styles from './playbooks.module.css'
 
+/** 编辑器关闭后仍保留的草稿与回执，由打开它的界面持有。 */
+export interface ComposeMemory {
+  draft?: ComposeDraft | undefined
+  result?: ComposeReply | undefined
+}
+
 interface Props {
+  memory: ComposeMemory
   scope: ComposeScope
   actions: ComposeActions
   t: TranslateFn
@@ -17,14 +24,15 @@ interface Props {
  * @param props - 当前画布、Host 操作与工作台词典。
  * @returns 按项目、画布和剧本独立挂载的清单编辑器。
  */
-export function ComposeEditor({ scope, actions, t }: Props) {
-  const [draft, setDraft] = useState<ComposeDraft>()
-  const [result, setResult] = useState<ComposeReply>()
+export function ComposeEditor({ memory, scope, actions, t }: Props) {
+  const [draft, setDraft] = useState(memory.draft)
+  const [result, setResult] = useState(memory.result)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
   const submitted = result?.kind === 'submitted'
   const issues = result?.kind === 'invalid' ? result.issues : []
   const { projectId } = scope
+  useEffect(() => { Object.assign(memory, { draft, result }) }, [memory, draft, result])
 
   function edit(next?: ComposeDraft) {
     setDraft(next)

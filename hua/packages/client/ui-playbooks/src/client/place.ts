@@ -1,0 +1,101 @@
+/** 在本机记住打开的作品、稿件面板布局和未保存的修改，切换页面或重启后恢复。 */
+import type { DocumentId } from '@hua/documents/types'
+import type { CanvasId } from '@hua/ids'
+import type { Position, ScriptId } from '@hua/playbooks/types'
+
+const STORAGE_KEY = 'hua.playbooks.place'
+
+/** 稿件面板占工作区宽度的百分比范围。 */
+export const PANEL_WIDTH = { min: 30, max: 70, initial: 46 } as const
+
+/** 离开时打开的作品与位置。 */
+export interface OpenPlace {
+  readonly canvasId: CanvasId
+  readonly scriptId: ScriptId
+  readonly title: string
+  readonly position?: Position | undefined
+}
+
+/** 尚未保存的稿件正文及其依据的版本。 */
+export interface UnsavedDraft {
+  readonly base: number
+  readonly content: string
+}
+
+/** 本机记录。 */
+export interface Place {
+  readonly open?: OpenPlace | undefined
+  readonly panel: { readonly width: number, readonly closed: boolean }
+  readonly drafts: Readonly<Record<DocumentId, UnsavedDraft>>
+}
+
+/** 同步读写的本机记录。 */
+export interface PlaceStore {
+  read(): Place
+  write(change: Partial<Place>): void
+}
+
+const EMPTY: Place = { panel: { width: PANEL_WIDTH.initial, closed: false }, drafts: {} }
+
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isPosition(value: unknown): value is Position {
+  return isRecord(value) && typeof value.stageId === 'string' && typeof value.stepId === 'string'
+    && (value.episode === null || typeof value.episode === 'number')
+}
+
+function isOpen(value: unknown): value is OpenPlace {
+  return isRecord(value) && typeof value.canvasId === 'string' && typeof value.scriptId === 'string'
+    && typeof value.title === 'string' && (value.position === undefined || isPosition(value.position))
+}
+
+function isDrafts(value: unknown): value is Place['drafts'] {
+  return isRecord(value) && Object.values(value).every(draft =>
+    isRecord(draft) && typeof draft.base === 'number' && typeof draft.content === 'string')
+}
+
+function parse(raw: string | null): Place {
+  const value: unknown = JSON.parse(raw ?? '{}')
+  if (!isRecord(value)) return EMPTY
+  const { open, panel, drafts } = value
+  return {
+    open: isOpen(open) ? open : undefined,
+    panel: isRecord(panel) && typeof panel.width === 'number' && typeof panel.closed === 'boolean'
+      ? { width: clampPanelWidth(panel.width), closed: panel.closed } : EMPTY.panel,
+    drafts: isDrafts(drafts) ? drafts : EMPTY.drafts,
+  }
+}
+
+/**
+ * @param width - 百分比。
+ * @returns 限制在可用范围内的整数百分比。
+ */
+export function clampPanelWidth(width: number): number {
+  return Math.round(Math.min(PANEL_WIDTH.max, Math.max(PANEL_WIDTH.min, width)))
+}
+
+/**
+ * @param storage - 浏览器本地存储，省略时只在内存中保留。
+ * @returns 本机记录。存储不可用或内容损坏时从空记录开始，不影响写作。
+ */
+export function createPlaceStore(storage?: Pick<Storage, 'getItem' | 'setItem'>): PlaceStore {
+  let current = EMPTY
+  try {
+    if (storage) current = parse(storage.getItem(STORAGE_KEY))
+  } catch (error) {
+    console.error('hua-ui-playbooks: 无法读取本机位置', error)
+  }
+  return {
+    read: () => current,
+    write: change => {
+      current = { ...current, ...change }
+      try {
+        storage?.setItem(STORAGE_KEY, JSON.stringify(current))
+      } catch (error) {
+        console.error('hua-ui-playbooks: 无法保存本机位置', error)
+      }
+    },
+  }
+}

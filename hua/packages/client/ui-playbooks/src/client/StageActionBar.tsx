@@ -1,0 +1,84 @@
+/** 工作区底部工具条：左侧说明此刻的情况，右侧是唯一的主操作。移植 mina StageActionBar 的布局与状态划分。 */
+import { IconChevronRightOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button } from '@hua/ui-kit/client'
+import type { Position, ScriptView } from '@hua/playbooks/types'
+import { assertNever } from '@deepseek-ai/dsh-util-values'
+import { formatMessage, type TranslateFn } from './locales.ts'
+import type { PrimaryAction, StepItem } from './progress.ts'
+import styles from './workspace.module.css'
+
+function actionCopy(action: PrimaryAction, view: ScriptView, t: TranslateFn): { readonly label: string, readonly hint: string } {
+  const stepAt = (position: Position) => {
+    const step = view.method.stages.find(stage => stage.id === position.stageId)?.steps.find(item => item.id === position.stepId)
+    const title = step?.title ?? position.stepId
+    return position.episode === null || position.episode === view.focus.episode ? title
+      : `${formatMessage(t('episodeNumberLabel'), { episode: position.episode })} · ${title}`
+  }
+  const stageAt = (id: Position['stageId']) => view.method.stages.find(stage => stage.id === id)?.title ?? id
+  switch (action.kind) {
+    case 'write': return action.again
+      ? { label: formatMessage(t('barRewrite'), { step: stepAt(view.focus) }), hint: t('barRewriteHint') }
+      : { label: formatMessage(t('barWrite'), { step: stepAt(view.focus) }), hint: t('barWriteHint') }
+    case 'writing': return { label: t('barWriting'), hint: t('barWritingHint') }
+    case 'check': return { label: t('writingReconcile'), hint: t('barCheckHint') }
+    case 'candidate': return { label: t('barConfirm'), hint: t('writingUnavailable') }
+    case 'confirm': return action.next
+      ? { label: formatMessage(t('barConfirmNext'), { step: stepAt(action.next) }), hint: t('barConfirmHint') }
+      : { label: formatMessage(t('barConfirmStage'), { stage: stageAt(view.focus.stageId) }), hint: t('barConfirmHint') }
+    case 'amend': return { label: t('barAmend'), hint: t('barAmendHint') }
+    case 'sync': return { label: t('barSync'), hint: t('barSyncHint') }
+    case 'locate': return { label: formatMessage(t('barLocate'), { step: stepAt(action.position) }), hint: t('barLocateHint') }
+    case 'prerequisite': return { label: formatMessage(t('barPrerequisite'), { step: stepAt(action.position) }), hint: t('barPrerequisiteHint') }
+    case 'next-step': return { label: formatMessage(t('barNextStep'), { step: stepAt(action.position) }), hint: t('barDoneHint') }
+    case 'next-stage': return { label: formatMessage(t('barNextStage'), { stage: stageAt(action.position.stageId) }), hint: t('barStageDoneHint') }
+    case 'handoff': return { label: t('barHandoff'), hint: t('barHandoffHint') }
+    case 'none': return { label: '', hint: t('barNoneHint') }
+    default: return assertNever(action)
+  }
+}
+
+/**
+ * @param props - 当前主操作、是否可执行，以及不与主操作竞争的次要操作。
+ * @returns 固定在底部的工具条。
+ */
+export function StageActionBar({ action, view, step, total, busy, disabled, canRewrite, canHandoff, onPrimary, onRewrite, onHandoff, t }: {
+  readonly action: PrimaryAction
+  readonly view: ScriptView
+  readonly step: StepItem | undefined
+  readonly total: number
+  readonly busy: boolean
+  readonly disabled: boolean
+  /** 已采用的步骤仍可重写。 */
+  readonly canRewrite: boolean
+  readonly canHandoff: boolean
+  readonly onPrimary: () => void
+  readonly onRewrite: () => void
+  readonly onHandoff: () => void
+  readonly t: TranslateFn
+}) {
+  const { label, hint } = actionCopy(action, view, t)
+  const working = action.kind === 'writing'
+  return (
+    <footer aria-label={t('barLabel')} className={styles.actionBar} data-action={action.kind} role="toolbar">
+      <p className={styles.actionHint}>
+        {step ? <span className={styles.muted}>{formatMessage(t('stepOf'), { current: step.no, total })} · </span> : null}{hint}
+      </p>
+      {canRewrite ? <Button disabled={disabled || busy} onClick={onRewrite} variant="ghost">{t('rewrite')}</Button> : null}
+      {canHandoff && action.kind !== 'handoff'
+        ? <Button disabled={disabled || busy} onClick={onHandoff} variant="ghost">{t('barHandoff')}</Button> : null}
+      {action.kind === 'none' ? null : (
+        <Button
+          busy={busy || working}
+          data-testid="writing-primary"
+          disabled={disabled || action.kind === 'candidate'}
+          onClick={onPrimary}
+          variant="primary"
+        >
+          {label}
+          {action.kind === 'next-step' || action.kind === 'next-stage'
+            ? <IconChevronRightOutlineRegular aria-hidden="true" size={14} /> : null}
+        </Button>
+      )}
+    </footer>
+  )
+}

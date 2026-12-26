@@ -17,7 +17,7 @@
   "dsh": {
     "client": {
       "platform": "web",
-      "external": ["@hua/ui-kit/client"]
+      "external": ["@hua/ui-documents/client", "@hua/ui-kit/client"]
     }
   },
   "peerDependencies": {
@@ -32,6 +32,7 @@
     "@hua/documents": "workspace:~",
     "@hua/ids": "workspace:~",
     "@hua/playbooks": "workspace:~",
+    "@hua/ui-documents": "workspace:~",
     "@hua/ui-kit": "workspace:~",
     "@hua/ui-layout-host": "workspace:~",
     "@tanstack/react-query": "^5.108.7"
@@ -50,8 +51,8 @@
     "@deepseek-ai/dsh-client-ui-sidebar": "workspace:^",
     "@deepseek-ai/dsh-client-ui-slots": "workspace:^",
     "@deepseek-ai/dsh-session": "workspace:^",
+    "@deepseek-ai/dsh-util-values": "workspace:~",
     "@hua/chains": "workspace:~",
-    "@hua/ui-documents": "workspace:~",
     "@hua/ui-layout": "workspace:~",
     "@hua/ui-settings-models": "workspace:~",
     "@testing-library/react": "^16.3.3",

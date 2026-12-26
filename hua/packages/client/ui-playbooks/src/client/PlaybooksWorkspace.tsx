@@ -1,4 +1,4 @@
-/** Main Playbooks workbench panel combining script library, method library, creation wizard, script detail shell, and retained right-hand conversation. */
+/** Main Playbooks panel combining work list, method library, creation wizard, and the opened work with its retained conversation. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
@@ -15,9 +15,12 @@ import {
   mapPlaybookErrorKey,
   resolveCanvasPlaybookScope,
 } from './domain.ts'
+import type { TranslateFn as DocumentCopy } from '@hua/ui-documents/client'
+import type { ConversationDock } from './conversationDock.tsx'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import { MethodLibraryView } from './MethodLibraryView.tsx'
 import { PlaybookBookCover } from './PlaybookBookCover.tsx'
+import { createPlaceStore, type PlaceStore } from './place.ts'
 import { ScriptCard } from './ScriptCard.tsx'
 import {
   playbooksKeys,
@@ -37,6 +40,11 @@ export interface PlaybooksWorkspaceProps {
   readonly actions: PlaybooksActions
   readonly queryClient: QueryClient
   readonly t: TranslateFn
+  /** 文档编辑器与版本差异使用的词典。 */
+  readonly documentCopy: DocumentCopy
+  /** 本机记住的位置，省略时只在组件存续期间有效。 */
+  readonly place?: PlaceStore
+  readonly dock?: ConversationDock
   readonly SessionProvider?: SessionProviderComponent
   readonly renderSlot?: PropsRenderSlots<'hua.playbooks.conversation'>['renderSlot']
 }
@@ -45,12 +53,20 @@ function PlaybooksWorkspaceInner({
   actions,
   queryClient,
   t,
+  documentCopy,
+  place: givenPlace,
+  dock,
   SessionProvider,
   renderSlot,
 }: PlaybooksWorkspaceProps) {
   const canvasesQuery = useCanvasScopesQuery(actions)
-  const [workspace, setWorkspace] = useState<Pick<PlaybookNavigateTarget, 'canvasId' | 'scope'>>({})
-  const [view, setView] = useState<PlaybooksPanelView>('scripts')
+  const [place] = useState(() => givenPlace ?? createPlaceStore())
+  // 上次离开时作品仍打开着，直接回到原位置。
+  const [restored, setRestored] = useState(() => place.read().open)
+  const [workspace, setWorkspace] = useState<Pick<PlaybookNavigateTarget, 'canvasId' | 'scope'>>(
+    restored ? { canvasId: restored.canvasId } : {},
+  )
+  const [view, setView] = useState<PlaybooksPanelView>(restored ? 'script' : 'scripts')
   const [archived, setArchived] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [openedScript, setOpenedScript] = useState<{
@@ -58,7 +74,9 @@ function PlaybooksWorkspaceInner({
     title?: string
     snapshot?: ScriptView
     position?: Position
-  }>()
+  } | undefined>(restored && {
+    id: restored.scriptId, title: restored.title, ...(restored.position && { position: restored.position }),
+  })
   const [focusedMethodId, setFocusedMethodId] = useState<MethodId | undefined>()
 
   const [createOpen, setCreateOpen] = useState(false)
@@ -100,6 +118,24 @@ function PlaybooksWorkspaceInner({
       setWorkspace({ canvasId: activeCanvas.id, scope: activeScope })
     }
   }, [activeCanvas, activeScope, view, workspace.canvasId])
+  // 记住的画布已删除时回到列表，不停在错误页。
+  useEffect(() => {
+    if (!restored || !canvasesQuery.data) return
+    if (canvasesQuery.data.some(canvas => canvas.id === restored.canvasId)) return
+    setRestored(undefined)
+    place.write({ open: undefined })
+    setWorkspace({})
+    setOpenedScript(undefined)
+    setView('scripts')
+  }, [canvasesQuery.data, place, restored])
+  const openScript = view === 'script' ? openedScript?.id : undefined
+  useEffect(() => {
+    if (!openScript) place.write({ open: undefined })
+  }, [openScript, place])
+  const canvasId = activeCanvas?.id
+  const rememberPlace = useCallback((title: string, position: Position) => {
+    if (canvasId && openScript) place.write({ open: { canvasId, scriptId: openScript, title, position } })
+  }, [canvasId, openScript, place])
   const scriptsQuery = useScriptsPagesQuery(actions, activeScope)
   const allScripts = useMemo(
     () => scriptsQuery.data?.pages.flatMap(page => page.items) ?? [],
@@ -189,6 +225,7 @@ function PlaybooksWorkspaceInner({
   useEffect(() => {
     if (!actions.onNavigate) return
     return actions.onNavigate(target => {
+      setRestored(undefined)
       if (target.canvasId || target.scope) {
         setWorkspace(target)
         void queryClient.invalidateQueries({ queryKey: playbooksKeys.canvases() })
@@ -291,14 +328,26 @@ function PlaybooksWorkspaceInner({
     </div>
   ) : null
 
+  const conversation = sessionRestoring ? (
+    <p className={styles.conversationEmpty} role="status">{t('conversationRestoring')}</p>
+  ) : sessionError ? (
+    <p className={styles.conversationEmpty} role="alert">{t('conversationError')}</p>
+  ) : SessionProvider && renderSlot ? (
+    <SessionProvider empty={emptyConversation} session={activeSession ?? undefined}>
+      {renderSlot('hua.playbooks.conversation', {})}
+    </SessionProvider>
+  ) : (
+    <div className={styles.conversationEmpty} data-session-id={activeSession?.sessionId ?? ''}>
+      {t('conversationEmpty')}
+    </div>
+  )
+  // 打开的作品自带顶栏。
+  const working = view === 'script' && activeScope !== undefined && openedScript !== undefined && !canvasesQuery.isError
+
   return (
-    <main
-      className={styles.shell}
-      data-conversation={view === 'script' ? 'true' : 'false'}
-      data-testid="playbooks-workspace"
-    >
+    <main className={styles.shell} data-testid="playbooks-workspace" data-view={working ? 'work' : 'library'}>
       <div className={styles.mainColumn}>
-        <header className={styles.header}>
+        {working ? null : <header className={styles.header}>
           <div className={styles.titleRow}>
             <h1 className={styles.title}>{t('workbenchTitle')}</h1>
             {canvases.length > (activeScope ? 1 : 0) && (view !== 'script' || !activeScope) ? (
@@ -374,7 +423,7 @@ function PlaybooksWorkspaceInner({
               ) : null}
             </div>
           ) : null}
-        </header>
+        </header>}
 
         <div className={styles.body}>
           {canvasesQuery.isLoading ? (
@@ -398,9 +447,14 @@ function PlaybooksWorkspaceInner({
           ) : view === 'script' && openedScript ? (
             <ScriptDetailShell
               key={JSON.stringify([activeScope.kind, activeScope.id, activeCanvas?.id, openedScript.id])}
-              canvasId={activeCanvas?.id}
               sessionId={activeSession?.sessionId}
               actions={actions}
+              place={place}
+              conversation={conversation}
+              dock={dock}
+              documentCopy={documentCopy}
+              onMissing={restored ? handleBackToList : undefined}
+              onPlace={rememberPlace}
               initialFocus={openedScript.position}
               initialTitle={openedScript.title}
               initialView={openedScript.snapshot}
@@ -513,36 +567,6 @@ function PlaybooksWorkspaceInner({
           )}
         </div>
       </div>
-
-      {view === 'script' ? (
-        <aside
-          aria-label={t('conversationHeading')}
-          className={styles.conversationPane}
-          data-testid="playbooks-conversation-pane"
-        >
-          <header className={styles.conversationHeader}>
-            <span className={styles.conversationTitle}>{t('conversationHeading')}</span>
-            {activeCanvas ? <span className={styles.countChip}>{activeCanvas.title}</span> : null}
-          </header>
-          <div className={styles.conversationBody}>
-            {!activeCanvas ? (
-              <p className={styles.conversationEmpty}>{t('conversationNoCanvas')}</p>
-            ) : sessionRestoring ? (
-              <p className={styles.conversationEmpty} role="status">{t('conversationRestoring')}</p>
-            ) : sessionError ? (
-              <p className={styles.conversationEmpty} role="alert">{t('conversationError')}</p>
-            ) : SessionProvider && renderSlot ? (
-              <SessionProvider empty={emptyConversation} session={activeSession ?? undefined}>
-                {renderSlot('hua.playbooks.conversation', {})}
-              </SessionProvider>
-            ) : (
-              <div className={styles.conversationEmpty} data-session-id={activeSession?.sessionId ?? ''}>
-                {t('conversationEmpty')}
-              </div>
-            )}
-          </div>
-        </aside>
-      ) : null}
 
       {createOpen && activeScope ? (
         <CreateScriptModal

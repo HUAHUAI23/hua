@@ -3815,6 +3815,9 @@ importers:
       '@hua/playbooks':
         specifier: workspace:~
         version: link:../../content/playbooks
+      '@hua/ui-documents':
+        specifier: workspace:~
+        version: link:../ui-documents
       '@hua/ui-kit':
         specifier: workspace:~
         version: link:../ui-kit
@@ -3867,12 +3870,12 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:^
         version: link:../../../../packages/core/session
+      '@deepseek-ai/dsh-util-values':
+        specifier: workspace:~
+        version: link:../../../../packages/util/values
       '@hua/chains':
         specifier: workspace:~
         version: link:../../content/chains
-      '@hua/ui-documents':
-        specifier: workspace:~
-        version: link:../ui-documents
       '@hua/ui-layout':
         specifier: workspace:~
         version: link:../ui-layout

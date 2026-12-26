@@ -1,72 +1,112 @@
-/** Opened script workbench shell preserving title/skeleton on load and synchronizing its focused view. */
+/** 打开的作品：顶栏阶段导航、步骤条、会话与稿件分栏、底部主操作。结构移植自 mina ScriptWorkbenchPage。 */
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { IconChevronLeftOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { CandidateDiff } from './CandidateDiff.tsx'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { DocumentScope } from '@hua/documents/types'
+import type { TranslateFn as DocumentCopy } from '@hua/ui-documents/client'
+import { Button, Select } from '@hua/ui-kit/client'
 import { PlaybookScriptSync } from '@hua/playbooks/sync'
 import type { MethodId, Position, ScriptId, ScriptView } from '@hua/playbooks/types'
-import type { CanvasId } from '@hua/ids'
-import { EpisodeActions } from './WorkActions.tsx'
-import { WritingReview } from './WritingReview.tsx'
-import { ComposeEditor } from './ComposeEditor.tsx'
-import { isSamePlaybookScope, mapPlaybookErrorKey } from './domain.ts'
-import { EpisodeStageButtons } from './EpisodeStage.tsx'
-import { BasisPath } from './BasisPath.tsx'
-import { Manuscript, useManuscript } from './Manuscript.tsx'
+import { useConversationTarget, WRITING_CONVERSATION, type ConversationDock } from './conversationDock.tsx'
+import { extractPlaybookErrorCode, isSamePlaybookScope, mapPlaybookErrorKey } from './domain.ts'
 import { formatMessage, type TranslateFn } from './locales.ts'
+import { ManuscriptPanel, type ManuscriptTab } from './ManuscriptPanel.tsx'
+import { MaterialsDialog } from './MaterialsDialog.tsx'
+import type { PlaceStore } from './place.ts'
+import { primaryAction, samePosition, stepItems } from './progress.ts'
 import type { PlaybooksActions } from './queries.ts'
-import styles from './playbooks.module.css'
-
-function sameFocus(left: Position | undefined, right: Position | undefined): boolean {
-  return left?.stageId === right?.stageId
-    && left?.stepId === right?.stepId
-    && left?.episode === right?.episode
-}
+import { StageActionBar } from './StageActionBar.tsx'
+import { StepRail } from './StepRail.tsx'
+import { useHandler } from './useHandler.ts'
+import { useManuscript } from './useManuscript.ts'
+import { useWriting } from './useWriting.ts'
+import { WorkspaceSplit } from './WorkspaceSplit.tsx'
+import { EpisodeActions } from './WorkActions.tsx'
+import { WritingCard } from './WritingCard.tsx'
+import styles from './workspace.module.css'
 
 /** Props for `ScriptDetailShell`. */
 export interface ScriptDetailShellProps {
-  readonly canvasId?: CanvasId | undefined
   readonly sessionId?: SessionId | undefined
   readonly actions: PlaybooksActions
+  /** 本机记住的面板布局与未保存修改。 */
+  readonly place: PlaceStore
   readonly scope: DocumentScope
   readonly scriptId: ScriptId
   readonly initialFocus?: Position | undefined
   readonly initialTitle?: string | undefined
   readonly initialView?: ScriptView | undefined
+  /** 画布主会话。始终挂载，切换步骤或放大稿件不重建。 */
+  readonly conversation: ReactNode
+  readonly dock?: ConversationDock | undefined
   readonly onBackToList: () => void
   readonly onOpenMethodLibrary: (methodId?: MethodId) => void
+  /** 位置或标题变化时通知，供下次打开恢复。 */
+  readonly onPlace?: ((title: string, position: Position) => void) | undefined
+  /** 作品已不存在。 */
+  readonly onMissing?: (() => void) | undefined
   readonly t: TranslateFn
+  readonly documentCopy: DocumentCopy
+}
+
+/** 顶栏的阶段分段按钮。 */
+function StageNav({ view, focus, onSelect, t }: {
+  readonly view: ScriptView
+  readonly focus: Position
+  readonly onSelect: (position: Position) => void
+  readonly t: TranslateFn
+}) {
+  const done = view.stages.filter(stage => stage.completed === stage.total).length
+  return (
+    <>
+      <nav aria-label={t('stageNav')} className={styles.stages}>
+        {view.stages.map(stage => {
+          const current = stage.stageId === focus.stageId
+          const state = stage.redo ? 'redo' : stage.locked ? 'locked' : 'open'
+          return (
+            <button
+              aria-current={current ? 'step' : undefined}
+              className={styles.stage}
+              data-stage-state={state}
+              disabled={stage.locked && !current}
+              key={stage.stageId}
+              onClick={() => { if (!current) onSelect(stage.resume) }}
+              title={state === 'open' ? undefined : t(state === 'redo' ? 'stageRedoHint' : 'stageLockedHint')}
+              type="button"
+            >
+              {view.method.stages.find(item => item.id === stage.stageId)?.title ?? stage.stageId}
+              {stage.redo ? <span className={styles.stageFlag}>{t('stepRedo')}</span> : null}
+            </button>
+          )
+        })}
+      </nav>
+      <span className={styles.stageCount}>{done} / {view.stages.length}</span>
+    </>
+  )
 }
 
 /**
- * Displays an opened script in the 3-column workbench layout shell (`PLY.md` §7),
- * keeping one live subscription while selecting and refreshing focused views.
- * @param props - Script identity, initial snapshot, and navigation callbacks.
- * @returns Script detail shell element.
+ * 一个作品只保留一个订阅，切换步骤时重新读取对应位置。
+ * @param props - 作品、会话、初始位置和导航回调。
+ * @returns 作品工作区。
  */
 export function ScriptDetailShell({
-  actions,
-  canvasId,
-  sessionId,
-  scope,
-  scriptId,
-  initialFocus,
-  initialTitle,
-  initialView,
-  onBackToList,
-  onOpenMethodLibrary,
-  t,
+  actions, place, sessionId, scope, scriptId, initialFocus, initialTitle, initialView, conversation, dock,
+  onBackToList, onOpenMethodLibrary, onPlace, onMissing, t, documentCopy,
 }: ScriptDetailShellProps) {
   const [focus, setFocus] = useState<Position | undefined>(initialFocus ?? initialView?.focus)
   const [syncedView, setSyncedView] = useState<ScriptView | undefined>(initialView)
   const [syncError, setSyncError] = useState<unknown>(undefined)
   const syncErrorRef = useRef<unknown>(undefined)
-  const [drawer, setDrawer] = useState<'steps' | 'basis' | null>(null)
-  const [episode, setEpisode] = useState(initialView?.focus.episode ?? 1)
-  const current = useRef<HTMLButtonElement>(null)
-  const summary = useRef<HTMLHeadingElement>(null)
-  const moving = useRef(false)
   const lastFocus = useRef(focus)
+  const [panel, setPanel] = useState(() => place.read().panel)
+  const [expanded, setExpanded] = useState(false)
+  const [tab, setTab] = useState<ManuscriptTab>('text')
+  const [materials, setMaterials] = useState(false)
+  const [requests, setRequests] = useState<Readonly<Record<string, string>>>({})
+  const [handoffFailed, setHandoffFailed] = useState(false)
+  const target = useConversationTarget(dock)
 
   const sync = useMemo(() => new PlaybookScriptSync({
     transport: {
@@ -116,7 +156,7 @@ export function ScriptDetailShell({
   }, [sync])
 
   useEffect(() => {
-    if (sameFocus(lastFocus.current, focus)) return
+    if (samePosition(lastFocus.current, focus)) return
     lastFocus.current = focus
     syncErrorRef.current = undefined
     setSyncError(undefined)
@@ -124,247 +164,259 @@ export function ScriptDetailShell({
   }, [focus, sync])
 
   const view = syncedView?.id === scriptId ? syncedView : initialView?.id === scriptId ? initialView : undefined
-  const focusPending = !view || (focus !== undefined && !sameFocus(view.focus, focus))
+  const pending = !view || (focus !== undefined && !samePosition(view.focus, focus))
   const displayTitle = view?.title ?? initialTitle ?? ''
-  const activeFocus = view?.focus ?? focus
+  const activeFocus = focus ?? view?.focus
 
-  useEffect(() => {
-    if (drawer === 'steps') {
-      current.current?.focus({ preventScroll: true })
-      current.current?.scrollIntoView({ block: 'nearest', inline: 'center' })
-    }
-  }, [drawer])
-
-  useEffect(() => {
-    if (activeFocus?.episode) setEpisode(activeFocus.episode)
-    if (!view) return
-    if (moving.current) {
-      moving.current = false
-      summary.current?.focus()
-    }
-  }, [view, activeFocus?.episode])
-
-  const navigate = useCallback((position: Position | null) => {
-    if (!view) return
-    if (!position) return actions.openDocuments?.(scope, view.source.documentId)
-    setDrawer(null)
-    if (sameFocus(view.focus, position)) return summary.current?.focus()
-    moving.current = true
-    setFocus(position)
-  }, [actions, scope, view])
-
-  const focusedStage = useMemo(
-    () => view?.method.stages.find(stage => stage.id === activeFocus?.stageId),
-    [activeFocus?.stageId, view?.method.stages],
-  )
-  const focusedStep = useMemo(
-    () => focusedStage?.steps.find(step => step.id === activeFocus?.stepId),
-    [activeFocus?.stepId, focusedStage?.steps],
-  )
-
-  const status = view?.changes.length ? 'outdated'
-    : view?.activeRun?.state === 'awaiting_checkpoint' && sameFocus(view.activeRun.position, activeFocus) ? 'reviewing'
-    : view?.waiting.length ? 'waiting' : view?.checkpoints.length ? 'complete' : undefined
-
-  const handleReload = useCallback(() => {
+  const reload = useCallback(() => {
     syncErrorRef.current = undefined
     setSyncError(undefined)
     void sync.refresh().catch(setSyncError)
   }, [sync])
+  useEffect(() => actions.onDocumentUpdate?.(reload), [actions, reload])
 
-  const handleEpisodesUpdated = useCallback((next: ScriptView, removed?: number) => {
-    const active = view?.focus.episode
-    setEpisode(current => Math.min(current, next.episodes.length))
-    if (view && active && removed && removed <= active && active > 1) setFocus({ ...view.focus, episode: active - 1 })
-    else handleReload()
-  }, [view, handleReload])
+  useEffect(() => {
+    if (view && !pending) onPlace?.(view.title, view.focus)
+  }, [onPlace, pending, view])
 
-  useEffect(() => actions.onDocumentUpdate?.(handleReload), [actions, handleReload])
+  const missing = !view && extractPlaybookErrorCode(syncError) === 'HUA_PLY_NOT_FOUND'
+  useEffect(() => { if (missing) onMissing?.() }, [missing, onMissing])
 
-  const episodeKey = view?.focus.episode ? view.episodeKeys[view.focus.episode - 1] : undefined
-  const saved = view?.checkpoints.at(-1)
-  const hasError = focusPending && syncError !== undefined
-  const draft = useManuscript(actions, view)
-  const activeError = syncError
+  const navigate = useCallback((position: Position | null) => {
+    if (!view) return
+    if (!position) { actions.openDocuments?.(scope, view.source.documentId); return }
+    setTab('text')
+    setHandoffFailed(false)
+    setFocus(position)
+  }, [actions, scope, view])
 
+  const focused = pending ? undefined : view
+  const writing = useWriting({ actions, sessionId, view: focused, reload, navigate })
+  const manuscript = useManuscript({ actions, place, view: focused, reload })
+
+  // 助手在会话中开始写另一步时跟随过去，未保存的修改留在原步骤。
+  const activeRun = view?.activeRun ?? undefined
+  const followed = useRef<{ readonly run: string | undefined }>(undefined)
+  useEffect(() => {
+    if (!view) return
+    const first = followed.current === undefined
+    if (followed.current?.run === activeRun?.id) return
+    followed.current = { run: activeRun?.id }
+    if (!first && activeRun && !samePosition(activeRun.position, lastFocus.current)) setFocus(activeRun.position)
+  }, [activeRun, view])
+
+  const steps = view ? stepItems(view, activeFocus) : []
+  const step = steps.find(item => item.current)
+  const stage = view?.method.stages.find(item => item.id === activeFocus?.stageId)
+  // 集号会随删集前移，按永久集键保留各步的要求。
+  const requestKey = JSON.stringify([
+    activeFocus?.stageId, activeFocus?.stepId, activeFocus?.episode ? view?.episodeKeys[activeFocus.episode - 1] : null,
+  ])
+  const request = requests[requestKey] ?? ''
+  const setRequest = useHandler((text: string) => { setRequests(all => ({ ...all, [requestKey]: text })) })
+  const failed = syncError !== undefined
+  const hasManuscript = manuscript.saved !== undefined || writing.candidate !== undefined
+  // 读取下一个位置期间保持分栏，避免会话宽度来回跳动。
+  const [split, setSplit] = useState(false)
+  if (focused && split !== hasManuscript) setSplit(hasManuscript)
+  const locked = pending || failed || writing.busy || manuscript.busy || activeRun !== undefined
+  const action = focused && primaryAction(
+    manuscript.dirty && !activeRun && step?.status === 'done'
+      ? { ...focused, actions: [...focused.actions, 'amend'] } : focused,
+    { candidate: writing.candidate !== undefined, draftStale: manuscript.data?.basis?.stale === true },
+  )
+
+  const savePanel = (next: typeof panel) => {
+    setPanel(next)
+    place.write({ panel: next })
+  }
+  const openPanel = useHandler(() => { savePanel({ ...panel, closed: false }) })
+  const closePanel = useHandler(() => {
+    setExpanded(false)
+    savePanel({ ...panel, closed: true })
+  })
+  const resizePanel = useHandler((width: number) => { savePanel({ ...panel, width }) })
+  const toggleExpanded = useCallback(() => { setExpanded(value => !value) }, [])
+  const openMaterials = useCallback(() => { setMaterials(true) }, [])
+  const closeMaterials = useCallback(() => { setMaterials(false) }, [])
+  const openSource = useCallback(() => { navigate(null) }, [navigate])
+  const openMethod = useHandler(() => { onOpenMethodLibrary(view?.method.id) })
+  const openDocument = useHandler(() => {
+    if (manuscript.saved) actions.openDocuments?.(scope, manuscript.saved.documentId)
+  })
+  const selectEpisode = useHandler((value: string) => {
+    if (!stage) return
+    const current = stage.steps.find(item => item.id === activeFocus?.stepId)
+    const next = current?.scope === 'episode' ? current : stage.steps.find(item => item.scope === 'episode')
+    if (next) navigate({ stageId: stage.id, stepId: next.id, episode: Number(value) })
+  })
+  const updateEpisodes = useHandler((next: ScriptView, removed?: number) => {
+    const episode = activeFocus?.episode
+    if (activeFocus && episode && removed && (removed < episode || episode > next.episodes.length)) {
+      navigate({ ...activeFocus, episode: episode - 1 })
+    } else reload()
+  })
+  const write = async () => {
+    if (await writing.write(request.trim() || undefined)) setRequest('')
+  }
+  const rewrite = useHandler(() => { void write() })
+  const sendHandoff = async () => {
+    if (!view) return
+    setHandoffFailed(false)
+    try {
+      const { episode } = view.focus
+      const { version } = await actions.handoff(view.id, episode)
+      const written = target?.append([
+        formatMessage(t(episode === null ? 'handoffWork' : 'handoffEpisode'), { title: view.title, episode: episode ?? 0, version }),
+        formatMessage(t('handoffReference'), { id: view.id }),
+      ].join('\n'))
+      if (!written) setHandoffFailed(true)
+      setExpanded(false)
+    } catch {
+      setHandoffFailed(true)
+    }
+  }
+  const handoff = useHandler(() => { void sendHandoff() })
+  const runPrimary = useHandler(() => {
+    if (!view || !action) return
+    switch (action.kind) {
+      case 'write': rewrite(); break
+      case 'check': writing.check(); break
+      case 'confirm': writing.adopt(action.next); break
+      case 'amend': void manuscript.amend(); break
+      case 'sync': openDocument(); break
+      case 'locate': case 'prerequisite': case 'next-step': case 'next-stage': navigate(action.position); break
+      case 'handoff': handoff(); break
+      case 'writing': case 'candidate': case 'none': break
+    }
+  })
   if (view && !isSamePlaybookScope(view.scope, scope)) {
-    return <p className={styles.stateBox} role="alert">{t('canvasUnavailable')}</p>
+    return <p className={styles.empty} role="alert">{t('canvasUnavailable')}</p>
   }
 
+  const card = focused && (
+    <WritingCard
+      disabled={pending || failed}
+      manuscriptOpen={!panel.closed}
+      onOpenManuscript={openPanel}
+      onOpenPrice={actions.openModelPrice}
+      onRequest={setRequest}
+      onRewrite={rewrite}
+      request={request}
+      step={step}
+      t={t}
+      view={focused}
+      writing={writing}
+    />
+  )
+
   return (
-    <div className={styles.detailShell} data-testid="playbook-script-detail">
-      <header className={styles.detailHeader}>
-        <div className={styles.detailBreadcrumb}>
-          <button
-            className={styles.secondaryButton}
-            data-testid="script-detail-back"
-            onClick={onBackToList}
-            type="button"
-          >
-            ← {t('detailBackToList')}
-          </button>
-          <h2 className={styles.detailTitle} data-testid="script-detail-title">{displayTitle}</h2>
-          {!focusPending ? (
-            <>
-              <button
-                className={styles.methodChipButton}
-                onClick={() => { onOpenMethodLibrary(view.method.id) }}
-                type="button"
-              >
-                {formatMessage(t('detailMethodLabel'), { name: view.method.name })}
-              </button>
-              <span className={styles.countChip}>
-                {formatMessage(t('scriptRevision'), { revision: view.revision })}
-              </span>
-            </>
-          ) : null}
-        </div>
-        {!focusPending && view.method.stages.some(stage => stage.episodic) ? (
-          <div className={styles.detailHeaderControls}>
-            <label className={styles.scopeLabel}>
-              <span>{t('detailEpisodeLabel')}</span>
-              <select
-                aria-label={t('detailEpisodeLabel')}
-                className={styles.scopeSelect}
-                onChange={event => { if (focusedStep?.scope === 'episode') navigate({ ...view.focus, episode: Number(event.target.value) }) }}
-                value={activeFocus?.episode === null || activeFocus?.episode === undefined ? 'series' : String(activeFocus.episode)}
-              >
-                {focusedStep?.scope === 'series' ? (
-                  <option value="series">{t('detailSeriesEpisode')}</option>
-                ) : view.episodes.map(ep => (
-                  <option key={ep.episode} value={String(ep.episode)}>
-                    {formatMessage(t('episodeNumberLabel'), { episode: ep.episode })} · {ep.title}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <EpisodeActions actions={actions} script={view} t={t} onUpdated={handleEpisodesUpdated} />
-            {canvasId && view.focus.episode !== null && episodeKey !== undefined && (
-              <EpisodeStageButtons
-                open={actions.openEpisodeStage}
-                t={t}
-                target={{
-                  canvasId, scope, scriptId, scriptTitle: view.title, episodeKey,
-                  position: { ...view.focus, episode: view.focus.episode },
-                }}
-              />
-            )}
-          </div>
+    <div className={styles.workspace} data-testid="playbook-script-detail">
+      <header className={styles.header}>
+        <button aria-label={t('detailBackToList')} className={styles.iconButton} data-testid="script-detail-back"
+          onClick={onBackToList} title={t('detailBackToList')} type="button">
+          <IconChevronLeftOutlineRegular aria-hidden="true" size={18} />
+        </button>
+        <h2 className={styles.title} data-testid="script-detail-title" title={displayTitle}>{displayTitle}</h2>
+        {view && activeFocus ? (
+          <>
+            <StageNav focus={activeFocus} onSelect={navigate} t={t} view={view} />
+            <div className={styles.headerTools}>
+              {stage?.episodic ? (
+                <Select
+                  aria-label={t('detailEpisodeLabel')}
+                  className={styles.episode ?? ''}
+                  onChange={selectEpisode}
+                  options={view.episodes.map(item => ({
+                    value: String(item.episode),
+                    label: formatMessage(t('episodeOption'), { episode: item.episode, title: item.title }),
+                  }))}
+                  placeholder={t('detailSeriesEpisode')}
+                  testId="writing-episode"
+                  value={activeFocus.episode === null ? '' : String(activeFocus.episode)}
+                />
+              ) : null}
+              {stage?.episodic ? <EpisodeActions actions={actions} onUpdated={updateEpisodes} script={view} t={t} /> : null}
+              <Button onClick={openMaterials} variant="ghost">{t('materials')}</Button>
+            </div>
+          </>
         ) : null}
       </header>
 
-      {hasError ? (
-        <div className={styles.stateBox} data-testid="script-detail-error" role="alert">
-          <p className={styles.stateTitle}>{t('detailError')}</p>
-          <p className={styles.stateDesc}>{t(mapPlaybookErrorKey(activeError))}</p>
-          <button className={styles.secondaryButton} onClick={handleReload} type="button">
-            {t('detailReload')}
-          </button>
-        </div>
-      ) : focusPending ? (
-        <div className={styles.detailSkeletonGrid} data-testid="script-detail-loading" role="status">
-          <div className={styles.skeletonColumn}>{t('detailLoading')}</div>
-          <div className={styles.skeletonColumn} />
-          <div className={styles.skeletonColumn} />
+      <div className={styles.rail}>
+        <StepRail onSelect={navigate} steps={steps} t={t} />
+        {hasManuscript && panel.closed
+          ? <Button onClick={openPanel} variant="ghost">{t('openManuscript')}</Button> : null}
+      </div>
+
+      <WorkspaceSplit
+        aside={!split || panel.closed ? undefined : focused ? (
+          <ManuscriptPanel
+            actions={actions}
+            documentCopy={documentCopy}
+            expanded={expanded}
+            key={requestKey}
+            locked={locked}
+            manuscript={manuscript}
+            navigate={navigate}
+            onClose={closePanel}
+            onOpenDocument={openDocument}
+            onTab={setTab}
+            onToggleExpanded={toggleExpanded}
+            step={step}
+            t={t}
+            tab={tab}
+            view={focused}
+            writing={writing}
+          />
+        ) : <p className={styles.empty} role="status">{t('detailLoading')}</p>}
+        expanded={expanded}
+        onResize={resizePanel}
+        resizeLabel={t('manuscriptResize')}
+        width={panel.width}
+      >
+        <section aria-label={t('conversationHeading')} className={styles.conversation} data-testid="playbooks-conversation-pane"
+          {...{ [WRITING_CONVERSATION]: '' }}>
+          <div className={styles.conversationBody}>{conversation}</div>
+          {card && (target ? createPortal(card, target.element) : card)}
+        </section>
+      </WorkspaceSplit>
+
+      {failed ? (
+        <div className={styles.notice} data-testid="script-detail-error" role="alert">
+          <span>{t('detailError')} {t(mapPlaybookErrorKey(syncError))}</span>
+          <Button onClick={reload}>{t('detailReload')}</Button>
         </div>
       ) : null}
-
-      {/* Keep the script's editor mounted while the next focus loads or retries. */}
-      {view && (
-        <div hidden={focusPending} className={focusPending ? undefined : styles.detailThreeColumn}>
-          <div className={styles.drawerControls}>
-            {(['steps', 'basis'] as const).map(side => (
-              <button key={side} className={styles.secondaryButton} type="button" aria-expanded={drawer === side}
-                onClick={() => { setDrawer(drawer === side ? null : side) }}>
-                {t(side === 'steps' ? 'detailStagesHeading' : 'detailBasisHeading')}
-                {side === 'basis' && view.changes.length > 0 ? ` · ${view.changes.length}` : ''}
-              </button>
-            ))}
-          </div>
-          <nav data-open={drawer === 'steps'} aria-label={t('detailStagesHeading')} className={styles.detailColumn}>
-            <h3 className={styles.detailColumnTitle}>{t('detailStagesHeading')}</h3>
-            <ul className={styles.detailStageList}>
-              {view.method.stages.map(stage => {
-                const progress = view.stages.find(item => item.stageId === stage.id)
-                return (
-                  <li key={stage.id} className={styles.detailStageItem}>
-                    <div className={styles.detailStageRow}>
-                      <strong>{stage.title}</strong>
-                      {progress ? (
-                        <span className={styles.countChip}>
-                          {progress.completed}/{progress.total}
-                        </span>
-                      ) : null}
-                    </div>
-                    <ul className={styles.detailStepList}>
-                      {stage.steps.map(step => {
-                        const isFocused = activeFocus?.stageId === stage.id && activeFocus.stepId === step.id
-                        const nextEpisode = step.scope === 'series'
-                          ? null
-                          : (activeFocus?.episode ?? episode)
-                        return (
-                          <li key={step.id}>
-                            <button
-                              ref={isFocused ? current : undefined}
-                              aria-current={isFocused ? 'step' : undefined}
-                              className={isFocused ? `${styles.detailStepButton} ${styles.detailStepButtonActive}` : styles.detailStepButton}
-                              onClick={() => {
-                                navigate({ stageId: stage.id, stepId: step.id, episode: nextEpisode })
-                              }}
-                              type="button"
-                            >
-                              {step.title}{isFocused && status ? ` · ${t(status)}` : ''}
-                            </button>
-                          </li>
-                        )
-                      })}
-                    </ul>
-                  </li>
-                )
-              })}
-            </ul>
-          </nav>
-
-          <section aria-label={t('detailWorkspaceHeading')} className={styles.detailColumn}>
-            <h3 className={styles.detailColumnTitle}>{t('detailWorkspaceHeading')}</h3>
-            <h4 className={styles.detailFocusSummary} ref={summary} tabIndex={-1}>
-              {formatMessage(t('detailFocusPosition'), { stage: focusedStage?.title ?? view.focus.stageId, step: focusedStep?.title ?? view.focus.stepId })} · {view.focus.episode === null ? t('detailSeriesEpisode') : formatMessage(t('episodeNumberLabel'), { episode: view.focus.episode })}
-              {status && <span className={styles.countChip}>{t(status)}</span>}
-            </h4>
-            <WritingReview key={JSON.stringify(view.focus)} view={view} actions={actions} sessionId={sessionId}
-              disabled={focusPending || activeError !== undefined} navigate={navigate} reload={handleReload} t={t} />
-            {actions.compose && (
-              <details>
-                <summary className={styles.detailStepButton}>{t('composeTitle')}</summary>
-                {scope.kind === 'project' && canvasId ? (
-                  <ComposeEditor
-                    key={`${scope.id}:${canvasId}:${scriptId}`}
-                    actions={actions.compose}
-                    scope={{ projectId: scope.id, canvasId }}
-                    t={t}
-                  />
-                ) : <p className={styles.stateDesc}>{t('composeProject')}</p>}
-              </details>
-            )}
-            {sessionId && view.activeRun?.state === 'awaiting_checkpoint' && sameFocus(view.activeRun.position, view.focus)
-              && view.activeRun.chainRunId && !focusPending && !activeError && <CandidateDiff
-                key={view.activeRun.id} session={sessionId} id={view.activeRun.chainRunId} saved={saved} actions={actions} t={t} />}
-            {activeError !== undefined && <div role="alert">
-              {t(mapPlaybookErrorKey(activeError))}
-              <button className={styles.secondaryButton} type="button" onClick={handleReload}>{t('detailReload')}</button>
-            </div>}
-            {saved ? (
-              <Manuscript draft={draft} key={saved.id} saved={saved} actions={actions} view={view} scope={scope}
-                reload={handleReload} disabled={activeError !== undefined} t={t} />
-            ) : <p className={styles.stateDesc}>{t('detailNoCheckpoints')}</p>}
-          </section>
-
-          <aside data-open={drawer === 'basis'} aria-label={t('detailBasisHeading')} className={styles.detailColumn}>
-            <h3 className={styles.detailColumnTitle}>{t('detailBasisHeading')}</h3>
-            <BasisPath pending={draft.data} view={view} navigate={navigate} t={t} />
-          </aside>
-        </div>
+      {handoffFailed ? <p className={styles.notice} role="alert">{t('handoffFailed')}</p> : null}
+      {focused && action ? (
+        <StageActionBar
+          action={action}
+          busy={writing.busy || (manuscript.busy && action.kind === 'amend')}
+          canHandoff={focused.actions.includes('handoff') && !activeRun}
+          canRewrite={step?.status === 'done' && focused.actions.includes('estimate') && !manuscript.dirty}
+          disabled={failed}
+          onHandoff={handoff}
+          onPrimary={runPrimary}
+          onRewrite={rewrite}
+          step={step}
+          t={t}
+          total={steps.length}
+          view={focused}
+        />
+      ) : (
+        <footer className={styles.actionBar}><p className={styles.actionHint} data-testid="script-detail-loading" role="status">{failed ? '' : t('detailLoading')}</p></footer>
       )}
+
+      {materials && view ? (
+        <MaterialsDialog
+          onClose={closeMaterials}
+          onOpenMethod={openMethod}
+          onOpenSource={openSource}
+          t={t}
+          view={view}
+        />
+      ) : null}
     </div>
   )
 }
