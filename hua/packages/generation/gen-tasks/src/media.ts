@@ -42,7 +42,8 @@ export async function prepareMedia(
   const google = validated.model.includes('/google/')
   const veo = google && validated.kind === 'video'
   // Reserve space for JSON, model options and up to 32k prompt characters after escaping.
-  let remaining = (google ? 16 : 64) * MiB - 256 * 1024
+  const seedream = validated.model.startsWith('image/volcengine/')
+  let remaining = (google || seedream ? 16 : 64) * MiB - 256 * 1024
   try {
     for (const { mediaObjectId: id, kind } of validated.media) {
       signal.throwIfAborted()

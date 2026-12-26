@@ -6,7 +6,7 @@ import { CanvasError, type CanvasSnapshot } from '@hua/canvas'
 import type {} from '@hua/connections'
 import { NodeIdSchema, type CanvasNode } from '@hua/contracts'
 import { FlowError, resolveNodeTaskInput, type FlowTarget } from '@hua/flows'
-import { CloudQuoteError, GenerationError, quoteStillValid, quoteTerms, type CloudQuoteTerms, type CostEstimate } from '@hua/generation'
+import { CloudQuoteError, GenerationError, InputMediaError, validateLocalReferenceVideo, quoteStillValid, quoteTerms, type CloudQuoteTerms, type CostEstimate } from '@hua/generation'
 import { Big } from 'big.js'
 
 class InputError extends ToolArgsError {
@@ -35,6 +35,7 @@ async function price(ctx: Context, snapshot: CanvasSnapshot, { id, data }: Canva
   if (!('mediaView' in data) || !data.model || !data.prompt.trim()) {
     throw new InputError('HUA_FLOW_TARGET_INVALID', '请选择已设置模型和提示词的生图或视频节点。')
   }
+  if (data.mediaSlots.referenceVideos?.length) validateLocalReferenceVideo(data.model)
   // 组内上游可能尚无输出，接续的尾帧也要等批准后才能派生。此时按模型参数报价。
   const input = pending ? undefined : resolveNodeTaskInput(ctx, snapshot, id)
   const kind = data.nodeType === 'image_generation' ? 'image' : 'video'
@@ -101,7 +102,7 @@ export async function quote(ctx: Context, args: { nodeId?: string; groupId?: str
       : { amount: total.toNumber(), currency, metrics: { nodes: items.length }, ...(cloud && { cloud }) }
     return { ...scope, seq: snapshot.seq, target, id, source, items, estimate }
   } catch (error) {
-    if (error instanceof CloudQuoteError) throw new InputError(error.code, error.message)
+    if (error instanceof CloudQuoteError || error instanceof InputMediaError) throw new InputError(error.code, error.message)
     if (error instanceof CanvasError || error instanceof FlowError || error instanceof GenerationError) {
       throw new InputError(error.code, '请用 canvas_read 检查目标、组内生成节点、模型、参数和上游输出。')
     }

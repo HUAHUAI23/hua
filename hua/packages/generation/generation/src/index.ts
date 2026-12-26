@@ -72,9 +72,12 @@ export class InputMediaError extends GenerationError {
   }
 }
 
-function checkReferenceVideo(model: ModelKey, media: readonly MediaInput[]): void {
-  if (process.env.HUA_MODEL_MODE === 'real' && model.startsWith('video/volcengine/doubao-seedance-')
-    && media.some(item => item.kind === 'video')) {
+/**
+ * Reject unsupported local reference videos even when an upstream node has no result yet.
+ * @param model - Target model of a video reference slot.
+ */
+export function validateLocalReferenceVideo(model: ModelKey): void {
+  if (process.env.HUA_MODEL_MODE === 'real' && model.startsWith('video/volcengine/doubao-seedance-')) {
     throw new InputMediaError('Seedance 参考视频只接受公网 HTTPS 地址，无法内联本机视频。请移除参考视频或改用图片。')
   }
 }
@@ -513,7 +516,7 @@ export class HuaGenerationService implements GenerationService {
     try {
       // Parse defaults before checking media capabilities so the same resolved config is used by estimate and submit.
       params = spec.paramsSchema.parse(parsedDraft.params)
-      checkReferenceVideo(parsedDraft.model, parsedDraft.media)
+      if (parsedDraft.media.some(item => item.kind === 'video')) validateLocalReferenceVideo(parsedDraft.model)
       validateMedia(spec.capabilities, parsedDraft.media)
       const config = spec.prepareConfig({ params, media: parsedDraft.media })
       const parsedConfig = spec.parseConfig(config)
@@ -572,7 +575,7 @@ export class HuaGenerationService implements GenerationService {
     if (spec.apiFormats !== undefined && !spec.apiFormats.includes(route.format)) {
       throw new GenerationError(`Model ${String(task.model)} does not support ${route.format}`, 'HUA_GEN_UNSUPPORTED')
     }
-    checkReferenceVideo(task.model, task.media)
+    if (task.media.some(item => item.kind === 'video')) validateLocalReferenceVideo(task.model)
     if (process.env.HUA_MODEL_MODE === 'real' && route.source === 'byok' && task.media.length && !route.resolveMedia) {
       throw new InputMediaError('媒体解析服务不可用，请检查媒体库是否已启用。')
     }
