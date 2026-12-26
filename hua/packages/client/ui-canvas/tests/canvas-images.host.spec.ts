@@ -1,4 +1,8 @@
 import { Context } from '@deepseek-ai/cordis'
+import TypertGateway from '@deepseek-ai/dsh-api-gateway'
+import RemoteAccess from '@deepseek-ai/dsh-api-remote-access'
+import { Peer, type HostConnectionRpc } from '@deepseek-ai/dsh-client-connection'
+import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import type { CanvasOp, CanvasOrigin } from '@hua/canvas'
 import * as canvasYjs from '@hua/canvas-yjs'
 import * as connections from '@hua/connections'
@@ -2295,7 +2299,7 @@ describe('Host CanvasImages dynamic params and flow orchestration', () => {
   })
 })
 
-it('checks only the requested runDownstream plan before starting the first node', async () => {
+async function seedanceReferenceCanvas() {
   vi.stubEnv('HUA_MODEL_MODE', 'real')
   onTestFinished(() => { vi.unstubAllEnvs() })
   const ctx = new Context()
@@ -2306,10 +2310,6 @@ it('checks only the requested runDownstream plan before starting the first node'
   await ctx.plugin(canvasYjs)
   const model = volcengineSeedance20Spec.key
   ctx.provide('generation', { models: { get: () => volcengineSeedance20Spec } })
-  const scheduler = createFakeFlows()
-  ctx.provide('flows', scheduler)
-  const run = vi.spyOn(scheduler, 'run')
-  const host = new CanvasImages(ctx)
   const canvasId = ctx.canvas.create({ title: 'Downstream' }).id
   const origin = { author: 'person', clientId: 'local' } as const
   const video = (tempId: string): CanvasOp => ({
@@ -2321,6 +2321,15 @@ it('checks only the requested runDownstream plan before starting the first node'
   ctx.canvas.apply(canvasId, [
     { op: 'connect', edge: { kind: 'media', source: nodeId, target: until, targetSlot: 'referenceVideos' } },
   ], origin)
+  return { ctx, canvasId, nodeId, until, origin }
+}
+
+it('checks only the requested runDownstream plan before starting the first node', async () => {
+  const { ctx, canvasId, nodeId, until, origin } = await seedanceReferenceCanvas()
+  const scheduler = createFakeFlows()
+  ctx.provide('flows', scheduler)
+  const run = vi.spyOn(scheduler, 'run')
+  const host = new CanvasImages(ctx)
   expect(() => host.runDownstream({ canvasId, nodeId })).toThrow(/公网 HTTPS/)
   expect(() => host.runDownstream({ canvasId, nodeId, until })).toThrow(expect.objectContaining({
     code: 'HUA_GEN_REFERENCE_VIDEO_REQUIRES_HTTPS',
@@ -2328,6 +2337,37 @@ it('checks only the requested runDownstream plan before starting the first node'
   expect(run).not.toHaveBeenCalled()
   host.runDownstream({ canvasId, nodeId, until: nodeId })
   expect(run).toHaveBeenCalledExactlyOnceWith(canvasId, { nodeId }, origin)
+})
+
+it('preserves the Seedance HTTPS error across the gateway for node and downstream runs', async () => {
+  const { ctx, canvasId, nodeId, until } = await seedanceReferenceCanvas()
+  const create = vi.fn()
+  ctx.provide('connections', { resolveSource: () => 'byok' })
+  ctx.provide('genTasks', { create, get: () => undefined, list: () => [] })
+  ctx.provide('mediaDerive', { derive: vi.fn() })
+  ctx.provide('mediaStore', { importStream: vi.fn() })
+  await ctx.plugin(flows)
+  const intercept = vi.fn<HostConnectionRpc['intercept']>(() => async () => {})
+  ctx.provide('connection', { rpc: { intercept } })
+  await ctx.plugin(TypertRegistry)
+  await ctx.plugin(RemoteAccess)
+  await ctx.plugin(TypertGateway)
+  await ctx.plugin(CanvasImages)
+  const peer = new Peer(ctx, { principal: { kind: 'owner' } })
+  const [channel, matches, dispatch] = intercept.mock.calls[0]!
+  expect(channel).toBe('/api')
+  for (const [endpoint, request] of [
+    ['canvasImages/runNode', { canvasId, nodeId: until }],
+    ['canvasImages/runDownstream', { canvasId, nodeId, until }],
+  ] as const) {
+    expect(matches(endpoint)).toBe(true)
+    const result = await dispatch(endpoint, { args: { request } }, new AbortController().signal, peer)
+    if (result.ok) throw new Error(`${endpoint} accepted a local Seedance reference video`)
+    expect(result.error.code).toBe('HUA_GEN_REFERENCE_VIDEO_REQUIRES_HTTPS')
+    expect(result.error.message).toContain('公网 HTTPS')
+    expect(result.error.details).toEqual({})
+  }
+  expect(create).not.toHaveBeenCalled()
 })
 
 it('regroups members atomically and refuses nested conversions', async () => {

@@ -65,11 +65,22 @@ export class GenerationError extends HarnessError {
 }
 
 /**
- * Local media diagnostics may be shown in task history. Never include provider data or file paths.
+ * Local media diagnostics reach the client over RPC and appear in task history.
+ * Never include provider data or file paths.
  */
 export class InputMediaError extends GenerationError {
+  readonly isDSHRemoteError: true = true
+  readonly details: Readonly<Record<string, never>> = {}
+
   constructor(message: string, code: 'HUA_GEN_INVALID_CONFIG' | 'HUA_GEN_REFERENCE_VIDEO_REQUIRES_HTTPS' = 'HUA_GEN_INVALID_CONFIG') {
     super(message, code)
+  }
+}
+
+declare module '@deepseek-ai/dsh-typert-protocol' {
+  interface RemoteErrorDetailsMap {
+    HUA_GEN_INVALID_CONFIG: {}
+    HUA_GEN_REFERENCE_VIDEO_REQUIRES_HTTPS: {}
   }
 }
 
