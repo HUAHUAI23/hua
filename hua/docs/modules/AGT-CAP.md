@@ -4,7 +4,7 @@
 
 ## 1. 盘点口径
 
-在 `hua/packages/client/*/src` 中按 `ctx.remote.服务.方法` 去重，含别名、订阅和索引调用。#809 调整参考片后共 147 个方法，已有工具 56，缺工具 66，本人操作 7，纯显示状态 18。按同一用户目标判断覆盖，部分可做的按缺口登记。一个方法可以承载多个能力，一个能力也可能对应多个界面入口。挂载描述符的 `$mount`、管理流的 `$stream` 不调用业务方法，流内的 Host 调用仍登记。HTTP、底座自带工具和客户端本地事件不计入分母。
+在 `hua/packages/client/*/src` 中按 `ctx.remote.服务.方法` 去重，含别名、订阅和索引调用。共 150 个方法，已有工具 59，缺工具 66，本人操作 7，纯显示状态 18。按同一用户目标判断覆盖，部分可做的按缺口登记。一个方法可以承载多个能力，一个能力也可能对应多个界面入口。挂载描述符的 `$mount`、管理流的 `$stream` 不调用业务方法，流内的 Host 调用仍登记。HTTP、底座自带工具和客户端本地事件不计入分母。
 
 - 文档可以按版本读正文，还不能枚举版本、恢复或检查上游过期。资产基本信息能改，已有图片的说明和主图、资产状态的增删改要分别补。新增图片时选主图不能替代切换已有图片。
 - [画布工具](../../packages/agent/tool-canvas/README.md)已能断线、解组和切换历史输出。流程工具目前只接受单个节点或整组，不能指定组内子集或下游终点。创建画布和切换画布仍缺，后者还涉及主会话和客户端定位。
@@ -111,7 +111,10 @@
 | `playbooks.listMethods` | 已有工具 | `playbook_read` | 方法列表 |
 | `playbooks.method` | 已有工具 | `playbook_read` | 方法步骤 |
 | `playbooks.publish` | 已有工具 | `playbook_publish` | 发布不可变方法 |
-| `playbooks.create` | 已有工具 | `playbook_create` | 创建作品 |
+| `playbooks.create` | 已有工具 | `playbook_create` | 从已有文档的当前版本创建作品 |
+| `playbooks.createFromText` | 已有工具 | `playbook_create_from_text` | 在同一事务中保存原文与初版并创建作品，按作用域和请求 ID 去重 |
+| `playbooks.update` | 已有工具 | `playbook_rename`、`playbook_archive`、`playbook_unarchive`、`playbook_episode_add`、`playbook_episode_rename`、`playbook_episode_delete` | 校验作品修订后重命名、归档、取消归档、增集、修改集标题或确认删集 |
+| `playbooks.remove` | 已有工具 | `playbook_delete` | 经作者确认删除作品，保留文档与画布内容 |
 | `playbooks.estimate` | 已有工具 | `playbook_run` | 写作前内部估算，#818 |
 | `playbooks.run` | 已有工具 | `playbook_run` | 启动单步写作 |
 | `playbooks.cancel` | 已有工具 | `cancel_task` | 请求取消 |
@@ -167,7 +170,7 @@
 
 ## 3. 现有工具 → 目标工具
 
-按 [AGT-TOOLS §1](AGT-TOOLS.md#1-规则) 逐个判断。统一任务查询与取消后共 49 个定义，37 个原子动作可保留，8 个混合动作需拆，1 个有重叠，3 个属于内部步骤。目标名为建议的模型入口，同名只提供一次。单纯调整命名随所属模块迁移，旧名仅供历史卡片解析。新增工具在此登记领域、动作名和产出。
+按 [AGT-TOOLS §1](AGT-TOOLS.md#1-规则) 逐个判断。共 59 个定义，53 个原子动作可保留，5 个混合动作需拆，1 个有重叠。目标名为建议的模型入口，同名只提供一次。单纯调整命名随所属模块迁移，旧名仅供历史卡片解析。新增工具在此登记领域、动作名和产出。
 
 | 当前工具 | 领域 | 原子性 | 目标工具 | 产出与处理 |
 | --- | --- | --- | --- | --- |
@@ -214,7 +217,15 @@
 | `review_shots` | 审阅 | 是 | `review_shots` | 逐镜偏差、依据与修改建议 |
 | `playbook_read` | 工作台 | 否 | `list_methods`、`read_method`、`list_works`、`read_work`、`list_checkpoints` | 方法目录、方法步骤、作品目录、作品状态、检查点历史 |
 | `playbook_publish` | 工作台 | 是 | `publish_method` | 方法 ID 和阶段摘要 |
-| `playbook_create` | 工作台 | 是 | `create_work` | 新作品 ID |
+| `playbook_create` | 工作台 | 是 | `create_work` | 从已有文档创建的作品 ID、修订和位置 |
+| `playbook_create_from_text` | 工作台 | 是 | `create_work_from_text` | 新作品 ID、修订、位置及原文文档 ID 和版本 |
+| `playbook_rename` | 工作台 | 是 | `rename_work` | 作品 ID、新名称和新修订 |
+| `playbook_archive` | 工作台 | 是 | `archive_work` | 作品 ID、已归档状态和新修订 |
+| `playbook_unarchive` | 工作台 | 是 | `unarchive_work` | 作品 ID、取消归档后的状态和新修订 |
+| `playbook_delete` | 工作台 | 是 | `delete_work` | 作者确认后返回已删除的作品 ID |
+| `playbook_episode_add` | 工作台 | 是 | `add_episode` | 作品 ID、末尾增集后的集数和新修订 |
+| `playbook_episode_rename` | 工作台 | 是 | `rename_episode` | 修改指定集标题后的作品 ID、集数和新修订 |
+| `playbook_episode_delete` | 工作台 | 是 | `delete_episode` | 作者确认删集后返回作品 ID、剩余集数和新修订，后续集号前移 |
 | `playbook_handoff` | 工作台 | 是 | `read_handoff` | 采纳版本与阻塞路径 |
 | `playbook_run` | 工作台 | 否 | `write_script`、`revise_script` | 按当前作品阶段写或改，返回作品的新版本与阶段 |
 | `playbook_decide` | 工作台 | 否 | `accept_draft`、`reject_draft` | 作者明确指示后分别返回检查点或拒绝结果 |
@@ -227,11 +238,11 @@
 
 ## 4. 工具清单开销与加载
 
-估算只计模型请求中的名称、说明和输入 JSON Schema，排除工具结果、底座通用工具及历史卡片。按短说明和约 3–6 个参数的紧凑定义取每项 250 token 做规划，区间 150–400，含嵌套节点、剪辑清单的定义可能更大。以下是统一口径的预算，不是分词实测。第 2、3 节目标名去重，再加生成资产图共 114 个。第 5 节按净新增动作估算，#816 的通用任务、#817 的资产动作以及替换旧入口不重复计入。
+估算只计模型请求中的名称、说明和输入 JSON Schema，排除工具结果、底座通用工具及历史卡片。按短说明和约 3–6 个参数的紧凑定义取每项 250 token 做规划，区间 150–400，含嵌套节点、剪辑清单的定义可能更大。以下是统一口径的预算，不是分词实测。第 2 节缺工具的目标名与第 3 节目标名去重后共 121 个。第 5 节按净新增动作估算，#816 的通用任务、#817 的资产动作以及替换旧入口不重复计入。
 
 | 方案 | 估算 | 取舍 |
 | --- | --- | --- |
-| 全量常驻 | 现有 49 × 250 ≈ 12,250，目标 114 × 250 ≈ 28,500（17,100–45,600） | 跨域直接调用，前缀长，相近工具多 |
+| 全量常驻 | 现有 59 × 250 ≈ 14,750，目标 121 × 250 ≈ 30,250（18,150–48,400） | 跨域直接调用，前缀长，相近工具多 |
 | 按领域自动加载 | 例常驻 6 项加当前领域 12 项约 4,500，跨域再加 10 项约 7,000 | 用用户意图、当前画布、附件与上轮产出选域，误判需补载 |
 | 逐工具检索 | 例常驻 6 项加检索命中 4 项约 2,500，另计检索开销 | 节省最多，易漏后续动作，要求模型先查目录会违反原子工具规则 |
 
