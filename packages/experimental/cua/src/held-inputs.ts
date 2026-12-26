@@ -34,11 +34,13 @@ class InputOwner {
   constructor(private readonly failed: (error: unknown) => void,
     private readonly released: (inputs: z.infer<typeof heldInputs>) => void) {}
 
-  track(client: NativeClient, inTurn: boolean): void {
+  track(client: NativeClient, inTurn: boolean, retain?: () => (() => void) | undefined): void {
     this.controller.signal.throwIfAborted()
     this.notifySessionOnRelease ||= inTurn
     if (this.client) return
-    this.removeCleanup = client.registerCleanup(async (canRequest) => { await this.close(canRequest) })
+    const unregister = client.registerCleanup(async (canRequest) => { await this.close(canRequest) })
+    const finish = retain?.()
+    this.removeCleanup = () => { unregister(); finish?.() }
     this.client = client
   }
 
