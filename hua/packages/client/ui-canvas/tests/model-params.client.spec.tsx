@@ -427,7 +427,7 @@ describe('GenerationComposer & video run/cancel', () => {
       .mockResolvedValueOnce({ amount: 0, expiresAt: Date.now() + 60_000 })
     const view = { sources: { image: 'cloud' as const }, failed: false,
       cloud: { summary: 'Pro · 500', blocked: undefined, revision: 1 } }
-    const billing = { get: () => view, subscribe: () => () => {}, openAccount: vi.fn(), openModels: vi.fn() }
+    const billing = { DraftNotice: () => null, get: () => view, subscribe: () => () => {}, openAccount: vi.fn(), openModels: vi.fn() }
     const estimate = vi.fn(async () => ({ amount: 1, currency: 'USD' }))
     const props = { id: node.id, models: [model], flows: { run, cancel: vi.fn(), estimate }, billing, quoteNode,
       urlFor: defaultMediaUrlFor, t: (key: string, args?: Record<string, unknown>) =>
@@ -454,7 +454,7 @@ describe('GenerationComposer & video run/cancel', () => {
     const node = makeImageNode({ model: model.key, prompt: 'Kite' })
     const view = { sources: { image: 'cloud' as const }, failed: false,
       cloud: { summary: 'Last synced · Offline', blocked: 'Offline', revision: 1 } }
-    const billing = { get: () => view, subscribe: () => () => {}, openAccount: vi.fn(), openModels: vi.fn() }
+    const billing = { DraftNotice: () => null, get: () => view, subscribe: () => () => {}, openAccount: vi.fn(), openModels: vi.fn() }
     const quoteNode = vi.fn()
     render(<GenerationComposer id={node.id} node={node} models={[model]} billing={billing}
       quoteNode={quoteNode} t={translate} urlFor={defaultMediaUrlFor} flows={{ run: vi.fn(), cancel: vi.fn() }} />)

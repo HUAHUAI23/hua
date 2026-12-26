@@ -1071,6 +1071,9 @@
 }
 
 .sourceMenu {
+  border: none;
+  background: transparent;
+  cursor: pointer;
   display: grid;
   gap: 4px;
   width: 100%;
@@ -1084,10 +1087,11 @@
 
 .sourceMenu:hover,
 .sourceMenu:focus-visible {
-  background: var(--dsw-alias-fill-tertiary);
+  background: var(--dsw-alias-interactive-bg-hover);
 }
 
 .chatBilling {
+  flex-basis: 100%;
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
@@ -1099,7 +1103,12 @@
   overflow-wrap: anywhere;
 }
 
-.chatBilling button {
+.chatBilling.chatBilling button {
+  border: none;
+  padding: 0;
+  height: auto;
+  background: transparent;
+  cursor: pointer;
   color: var(--dsw-alias-label-primary);
   font: inherit;
   text-decoration: underline;

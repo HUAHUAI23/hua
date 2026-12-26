@@ -1,5 +1,5 @@
 /** 对话与画布共用 Host 推送的来源和账号摘要，切换只通过设置中的用户操作完成。 */
-import { useLayoutEffect, useSyncExternalStore } from 'react'
+import { useLayoutEffect, useSyncExternalStore, type ComponentType } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-model-selection/client'
@@ -19,6 +19,7 @@ interface BillingView {
 export interface ModelBilling {
   readonly get: () => BillingView
   readonly subscribe: (notify: () => void) => () => void
+  readonly DraftNotice: ComponentType
   readonly openModels: () => void
   readonly openAccount: () => void
 }
@@ -43,11 +44,16 @@ function SourceMenu({ billing, t, dismiss }: ChatProps & { dismiss: () => void }
   </button>
 }
 
-function ChatBilling({ billing, t, block }: ChatProps & { block: (reason: string) => () => void }) {
+function ChatBilling({ billing, t, block }: ChatProps & { block?: (reason: string) => () => void }) {
   const { cloud, sources: { llm }, failed } = useSyncExternalStore(billing.subscribe, billing.get)
   const reason = failed ? t('loadError') : llm === 'cloud' ? cloud.blocked : undefined
-  useLayoutEffect(() => reason ? block(reason) : undefined, [block, reason])
-  if (llm !== 'cloud' && !failed) return null
+  useLayoutEffect(() => reason ? block?.(reason) : undefined, [block, reason])
+  if (llm !== 'cloud' && !failed) {
+    return block || !llm ? null : <div className={styles.chatBilling}>
+      <span>{t('sourceByok')}</span>
+      <button type="button" onClick={billing.openModels}>{t('changeSource')}</button>
+    </div>
+  }
   return <div className={styles.chatBilling}>
     <span>{failed ? reason : [t('sourceCloud'), cloud.summary, t('tokenBilling')].join(' · ')}</span>
     {cloud.blocked && <button type="button" onClick={billing.openAccount}>{t('accountSettings')}</button>}
@@ -69,6 +75,7 @@ export function registerBilling(ctx: Context): void {
   }
   const billing: ModelBilling = {
     get: () => current,
+    DraftNotice: () => <ChatBilling billing={billing} t={t} />,
     subscribe: notify => { listeners.add(notify); return () => { listeners.delete(notify) } },
     openModels: () => { ctx.emit('settings/open-section', 'hua-models') },
     openAccount: () => { ctx.emit('settings/open-section', 'account') },

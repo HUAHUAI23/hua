@@ -592,7 +592,7 @@ describe('ModelsSettingsSection', () => {
 
   it('shows the balance and explains unsupported audio without changing the saved source', async () => {
     const view = { sources: {}, failed: false, cloud: { summary: 'Pro · 0 credits available', blocked: undefined, revision: 1 } }
-    const billing = { get: () => view, subscribe: () => () => {}, openModels: vi.fn(), openAccount: vi.fn() }
+    const billing = { DraftNotice: () => null, get: () => view, subscribe: () => () => {}, openModels: vi.fn(), openAccount: vi.fn() }
     const actions = createActions({ listConnections: vi.fn(async () => [
       ...sampleConnections, cloudConnection('image'), { ...cloudConnection('video'), models: [] },
     ]) })

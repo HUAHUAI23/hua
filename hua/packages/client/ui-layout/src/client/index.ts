@@ -223,7 +223,7 @@ function registerCanvas(ctx: Context): void {
       key: PANEL_ID,
       children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.actions': { kind: 'list', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
       locale: NS,
-      inject: () => ({ actions }),
+      inject: () => ({ actions, billing: ctx.get('huaModelBilling') }),
     }, CanvasHome)
     if (ctx.layout.panelInfo.getSnapshot().activePanelId === null) ctx.layout.selectPanel(PANEL_ID)
     return release
