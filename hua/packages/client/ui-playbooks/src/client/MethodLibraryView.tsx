@@ -24,6 +24,13 @@ export interface MethodLibraryViewProps {
   readonly t: TranslateFn
 }
 
+/** 最终交付步骤按标题显示，阶段与步骤同名时只写一次。 */
+function deliveryTitle({ stages, delivery }: MethodSnapshot): string {
+  const stage = stages.find(item => item.id === delivery.stageId)
+  const step = stage?.steps.find(item => item.id === delivery.stepId)
+  return [...new Set([stage?.title, step?.title])].filter(Boolean).join(' / ')
+}
+
 /**
  * Displays published writing methods in the active scope with snapshot inspection.
  * @param props - Library state and callbacks.
@@ -173,7 +180,7 @@ export function MethodLibraryView({
               <div>
                 <h3 className={styles.methodSnapshotTitle}>{detailQuery.data.name}</h3>
                 <p className={styles.methodSnapshotMeta}>
-                  {t('methodLanguage')}: {detailQuery.data.language} · {t('methodDelivery')}: {detailQuery.data.delivery.stageId} / {detailQuery.data.delivery.stepId}
+                  {t('methodLanguage')}: {t(detailQuery.data.language === 'en' ? 'languageEn' : 'languageZh')} · {t('methodDelivery')}: {deliveryTitle(detailQuery.data)}
                 </p>
               </div>
               <button type="button" className={styles.secondaryButton} onClick={() => { setEditing(detailQuery.data) }}>{t('editCopy')}</button>

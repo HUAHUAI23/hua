@@ -13,9 +13,11 @@ import {
   isSamePlaybookScope,
   isSourceDocumentEligible,
   mapPlaybookErrorKey,
-  removeEpisodeAt,
-  resizeEpisodeList,
+  detectEpisodeCount,
+  formatUpdatedAt,
+  parseEpisodeInput,
   resolveCanvasPlaybookScope,
+  sourceExcerpt,
   validateCreateScriptForm,
 } from '../src/client/domain.ts'
 
@@ -88,29 +90,23 @@ describe('ui-playbooks domain helpers', () => {
     expect(isSourceDocumentEligible({ kind: 'text', currentVersion: 0 })).toBe(false)
   })
 
-  it('builds, resizes, and removes contiguous episode directories', () => {
-    const initial = buildInitialEpisodes(2, ep => `Ep ${ep}`)
-    expect(initial).toEqual([
-      { episode: 1, title: 'Ep 1' },
-      { episode: 2, title: 'Ep 2' },
-    ])
+  it('reads the episode count from the story and limits what the user types', () => {
+    expect(buildInitialEpisodes(2, ep => `Ep ${ep}`)).toEqual([{ episode: 1, title: 'Ep 1' }, { episode: 2, title: 'Ep 2' }])
+    expect(detectEpisodeCount('第一集抵达。第十二集失联。第两集返航。')).toBe(12)
+    expect(detectEpisodeCount('全剧共 8 集。')).toBe(8)
+    expect(detectEpisodeCount('第一百零五集')).toBe(100)
+    expect(detectEpisodeCount('Episode 3: The ferry')).toBe(3)
+    expect(detectEpisodeCount('她在第三天收到信。')).toBeUndefined()
+    expect([parseEpisodeInput('12'), parseEpisodeInput(''), parseEpisodeInput('0'), parseEpisodeInput('1.5'), parseEpisodeInput('101')])
+      .toEqual([12, undefined, undefined, undefined, undefined])
+  })
 
-    const edited = [{ episode: 1, title: 'Opening' }, { episode: 2, title: 'Twist' }]
-    const expanded = resizeEpisodeList(edited, 3, ep => `Ep ${ep}`)
-    expect(expanded).toEqual([
-      { episode: 1, title: 'Opening' },
-      { episode: 2, title: 'Twist' },
-      { episode: 3, title: 'Ep 3' },
-    ])
-
-    const removed = removeEpisodeAt(expanded, 0)
-    expect(removed).toEqual([
-      { episode: 1, title: 'Twist' },
-      { episode: 2, title: 'Ep 3' },
-    ])
-
-    const single = [{ episode: 1, title: 'Only One' }]
-    expect(removeEpisodeAt(single, 0)).toEqual(single)
+  it('derives the card excerpt and relative update time', () => {
+    expect(sourceExcerpt('\n\n# 雨夜灯塔\n正文')).toBe('雨夜灯塔')
+    expect(sourceExcerpt('  \n')).toBe('')
+    const now = Date.UTC(2026, 0, 31)
+    expect(formatUpdatedAt(now - 3 * 86_400_000, now, 'en')).toBe('3 days ago')
+    expect(formatUpdatedAt(now - 10_000, now, 'en')).toBe('now')
   })
 
   it('validates create script drafts against PLY creation rules', () => {

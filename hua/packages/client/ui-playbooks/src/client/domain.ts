@@ -121,42 +121,62 @@ export function buildInitialEpisodes(
   })
 }
 
-/**
- * Resize an existing episode directory to `targetCount`, preserving existing titles and contiguous 1..N numbering.
- * @param current - Current episode list.
- * @param targetCount - Desired episode count (clamped to `1..MAX_WIZARD_EPISODES`).
- * @param formatTitle - Default title formatter for newly appended episodes.
- * @returns Resized contiguous episode specifications.
- */
-export function resizeEpisodeList(
-  current: readonly EpisodeSpec[],
-  targetCount: number,
-  formatTitle: (episode: number) => string,
-): readonly EpisodeSpec[] {
-  const clamped = Math.max(1, Math.min(MAX_WIZARD_EPISODES, Math.floor(Number.isFinite(targetCount) ? targetCount : 1)))
-  const next: EpisodeSpec[] = []
-  for (let index = 0; index < clamped; index++) {
-    const episode = index + 1
-    const existing = current[index]
-    next.push({
-      episode,
-      title: existing ? existing.title : formatTitle(episode),
-    })
-  }
-  return next
+const CHINESE_DIGITS = '零一二三四五六七八九'
+
+/** 只解析 1–999 的阿拉伯数字和中文数字，其余返回 0。 */
+function parseEpisodeNumber(raw: string): number {
+  if (/^\d{1,3}$/.test(raw)) return Number(raw)
+  const match = /^(?:([一二两三四五六七八九])?(百)零?)?(?:([一二两三四五六七八九])?(十))?([一二两三四五六七八九])?$/.exec(raw)
+  if (!match) return 0
+  const digit = (value: string | undefined) => value === undefined ? 0 : value === '两' ? 2 : CHINESE_DIGITS.indexOf(value)
+  const [, hundreds, hundred, tens, ten, ones] = match
+  return (hundred ? (digit(hundreds) || 1) * 100 : 0) + (ten ? (digit(tens) || 1) * 10 : 0) + digit(ones)
 }
 
 /**
- * Remove the episode at `removeIndex` when more than one episode exists, renumbering remaining items `1..N`.
- * @param current - Current episode list.
- * @param removeIndex - Zero-based index to remove.
- * @returns Updated contiguous episode list (unchanged if only 1 episode remains).
+ * 原文写明的集数：「第 N 集」「共 N 集」或「Episode N」中的最大值。
+ * @param source - 故事或原文正文。
+ * @returns 限制在新建上限内的集数，没有写明时返回 `undefined`。
  */
-export function removeEpisodeAt(current: readonly EpisodeSpec[], removeIndex: number): readonly EpisodeSpec[] {
-  if (current.length <= 1 || removeIndex < 0 || removeIndex >= current.length) return current
-  return current
-    .filter((_item, index) => index !== removeIndex)
-    .map((item, index) => ({ episode: index + 1, title: item.title }))
+export function detectEpisodeCount(source: string): number | undefined {
+  let max = 0
+  for (const match of source.matchAll(/(?:第|共|全)\s*([0-9零一二两三四五六七八九十百]+)\s*集|\bepisode\s+(\d+)/gi)) {
+    max = Math.max(max, parseEpisodeNumber(match[1] ?? match[2] ?? ''))
+  }
+  return max ? Math.min(max, MAX_WIZARD_EPISODES) : undefined
+}
+
+/**
+ * @param raw - 用户填写的集数。
+ * @returns 1 到上限之间的整数，否则返回 `undefined`。
+ */
+export function parseEpisodeInput(raw: string): number | undefined {
+  const value = Number(raw)
+  return Number.isInteger(value) && value >= 1 && value <= MAX_WIZARD_EPISODES ? value : undefined
+}
+
+/**
+ * @param source - 原文正文。
+ * @returns 卡片上的一句简介：首个非空行，过长时由样式省略。
+ */
+export function sourceExcerpt(source: string): string {
+  return source.split('\n').map(line => line.replace(/^\s*#+\s*/, '').trim()).find(Boolean)?.slice(0, 200) ?? ''
+}
+
+/**
+ * @param updatedAt - Unix 毫秒。
+ * @param now - 当前时间。
+ * @param locale - BCP 47 语言标签。
+ * @returns 相对时间，例如「3天前」。
+ */
+export function formatUpdatedAt(updatedAt: number, now: number, locale: string): string {
+  const format = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' })
+  const seconds = Math.round((updatedAt - now) / 1000)
+  const units = [['year', 31_536_000], ['month', 2_592_000], ['day', 86_400], ['hour', 3600], ['minute', 60]] as const
+  for (const [unit, size] of units) {
+    if (Math.abs(seconds) >= size) return format.format(Math.trunc(seconds / size), unit)
+  }
+  return format.format(0, 'second')
 }
 
 /** Draft values submitted from the script creation wizard. */
@@ -247,6 +267,16 @@ export function extractPlaybookErrorCode(error: unknown): PlaybookErrorCode | un
     return KNOWN_PLAYBOOK_ERROR_CODES.find(candidate => error.includes(candidate))
   }
   return undefined
+}
+
+/**
+ * Check whether a document save failed because the document has a newer version.
+ * @param error - Thrown error or rejection reason.
+ * @returns True when the error code or message carries `HUA_DOC_VERSION_CONFLICT`.
+ */
+export function isDocumentVersionConflict(error: unknown): boolean {
+  return error instanceof Error
+    && (('code' in error && error.code === 'HUA_DOC_VERSION_CONFLICT') || error.message.includes('HUA_DOC_VERSION_CONFLICT'))
 }
 
 /**
