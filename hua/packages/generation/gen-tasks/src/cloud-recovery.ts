@@ -51,13 +51,13 @@ export type CloudTaskRecoveryOutcome =
  * @returns 不匹配或离线时返回暂停原因；匹配且在线时返回 `null`。
  */
 export function checkCloudTaskBinding(
-  current: Pick<AccountBinding, 'accountId' | 'environment'> | null,
+  current: CloudTaskBinding | null,
   online: boolean,
   expected: CloudTaskBinding,
 ): Extract<CloudTaskRecoveryOutcome, { kind: 'paused' }>['reason'] | null {
   if (!current) return 'signed_out'
   if (current.environment !== expected.environment) return 'environment_mismatch'
-  if (String(current.accountId) !== expected.accountId) return 'account_mismatch'
+  if (current.accountId !== expected.accountId) return 'account_mismatch'
   if (!online) return 'offline'
   return null
 }
