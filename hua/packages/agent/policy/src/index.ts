@@ -365,7 +365,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         agent.session.append('hua/approval', { ...fields, stage: 'request' }, { ignorable: true })
         const reason = `本次生成预计 ${amount} ${currency}，已达到或将超过会话预算（含在途任务）。是否先调整预算，再重新发起生成？本次不会提交。`
         try {
-          await ctx.approval.request({ agent, toolName: exec.name, callId: exec.callId, reason, signal: exec.signal })
+          await ctx.approval.request({ agent, toolName: exec.name, callId: exec.callId, reason, signal: exec.signal }, 'confirmation')
         } catch (_error) {
           if (!exec.signal.aborted) ctx.logger(name).warn('Budget notice unavailable', { tool: exec.name })
         } finally {
@@ -410,7 +410,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       }, { prepend: true })
       let outcome: ApprovalOutcome
       try {
-        outcome = await ctx.approval.request(approvalRequest)
+        outcome = await ctx.approval.request(approvalRequest, 'confirmation')
       } catch (_error) {
         if (exec.signal.aborted) {
           agent.session.append('hua/approval', { ...fields, stage: 'result', userConclusion: 'cancelled' }, { ignorable: true })

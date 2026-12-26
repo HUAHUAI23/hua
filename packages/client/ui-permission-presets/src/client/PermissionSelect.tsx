@@ -139,7 +139,7 @@ export function PermissionSelect({
     if (selection === undefined) return
     setOpen(false)
     if (group?.options.some(option => option.id === id)) {
-      if (id === additional || additional === undefined) return
+      if (additional === undefined) return
       setPick(id)
       void group.select(id).catch(() => { setFailed(true) }).finally(() => { setPick(null) })
       return
