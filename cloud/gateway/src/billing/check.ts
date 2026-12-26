@@ -10,12 +10,12 @@ type Row = { status: RecordStatus; unsent: boolean; active: boolean; cancelled: 
 
 /**
  * A call that no sender ever claimed cannot have been charged, so it ends here and frees its hold.
- * A call with an unknown outcome is left untouched.
+ * With no writer this is a read-only check before expiry.
  * @param db - Gateway database.
- * @param settlements - The only writer of terminal call states.
+ * @param settlements - Supply the terminal writer only for checks after expiry.
  * @returns The check to call once a hold's deadline has passed.
  */
-export function createCallCheck(db: CloudDatabase, settlements: Pick<GatewaySettlements, 'releaseUnsent'>): CallCheck {
+export function createCallCheck(db: CloudDatabase, settlements?: Pick<GatewaySettlements, 'releaseUnsent' | 'expireUnverified'>): CallCheck {
   const read = async (accountId: string, ref: CallRef) => {
     const cancelled = ref.kind === 'media' ? sql`cancel_requested_at IS NOT NULL` : sql`false`
     const [row] = await db.execute<Row>(sql`
@@ -26,14 +26,16 @@ export function createCallCheck(db: CloudDatabase, settlements: Pick<GatewaySett
   }
   return async (accountId, ref) => {
     let row = await read(accountId, ref)
-    if (row?.unsent) {
+    if (settlements && row?.unsent) {
       const { outcome } = await settlements.releaseUnsent(ref,
         row.cancelled ? { to: 'cancelled' } : { to: 'failed', errorCode: 'HUA_GW_DELIVERY_FAILED' })
       if (outcome === 'closed') return 'closed'
       // A sender claimed the call first.
       row = await read(accountId, ref)
     }
-    if (!row) return 'unverified'
+    if (!row || row.unsent) return 'unverified'
+    if (settlements && (row.status === 'reconciling' || row.status === 'submitting' || row.status === 'streaming')
+      && await settlements.expireUnverified(accountId, ref)) return 'closed'
     switch (row.status) {
       case 'succeeded':
       case 'interrupted':

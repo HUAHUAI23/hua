@@ -1,5 +1,5 @@
 /**
- * Looks at open holds whose deadline has passed. A running call keeps its hold with a new deadline.
+ * Checks open holds at expiry and optionally shortly before it. A running call keeps its hold with a new deadline.
  * A hold whose call cannot be verified stays frozen, is queued in `review_reason` and reaches an
  * operator. The patrol never settles or releases: only the gateway ends a call, together with its hold.
  */
@@ -25,6 +25,8 @@ export interface OverdueHold {
 
 interface Options {
   check: CallCheck
+  /** A read-only check for early renewal and operator notice. Never releases an unsent call. */
+  beforeExpiry?: { leadMs: number; inspect: CallCheck }
   ledger: Pick<Ledger<BillingTransaction>, 'renew'>
   /** New term of a running call, counted from the patrol. */
   renewMs: number
@@ -49,6 +51,10 @@ export class HoldPatrol {
     if (!Number.isSafeInteger(options.renewMs) || options.renewMs < 1) {
       throw new RangeError('renewMs must be a positive safe integer')
     }
+    const lead = options.beforeExpiry?.leadMs
+    if (lead !== undefined && (!Number.isSafeInteger(lead) || lead < 1 || lead >= options.renewMs)) {
+      throw new RangeError('leadMs must be positive and shorter than the renewal term')
+    }
     if (!Number.isSafeInteger(options.alertAfterMs) || options.alertAfterMs < 0) {
       throw new RangeError('alertAfterMs must be a non-negative safe integer')
     }
@@ -62,10 +68,11 @@ export class HoldPatrol {
    */
   async advance(now?: Date) {
     const at = now ?? await readClockTimestamp(this.db)
+    const through = new Date(at.getTime() + (this.options.beforeExpiry?.leadMs ?? 0))
     const claims = await this.db.execute<Claim>(sql`
       WITH due AS (
         SELECT id FROM billing.billing_holds
-        WHERE status = 'held' AND expires_at <= ${at.toISOString()}
+        WHERE status = 'held' AND expires_at <= ${through.toISOString()}
           AND (patrol_at IS NULL OR patrol_at <= ${at.toISOString()})
         ORDER BY coalesce(patrol_at, expires_at), id LIMIT ${BATCH_SIZE} FOR UPDATE SKIP LOCKED
       )
@@ -85,7 +92,9 @@ export class HoldPatrol {
   async #patrol(claim: Claim, at: Date) {
     let reason: ReviewReason
     try {
-      const state = await this.options.check(claim.account_id, { kind: claim.call_kind, id: claim.call_id })
+      const check = new Date(claim.expires_at) > at && this.options.beforeExpiry
+        ? this.options.beforeExpiry.inspect : this.options.check
+      const state = await check(claim.account_id, { kind: claim.call_kind, id: claim.call_id })
       // `closed` leaves no held row, so queueing it writes nothing unless the gateway and the ledger disagree.
       if (state !== 'running') reason = 'unverified'
       else if (await this.#renew(claim, at)) return
@@ -102,8 +111,10 @@ export class HoldPatrol {
     const until = await this.db.transaction(tx =>
       this.options.ledger.renew(tx, claim.id, new Date(at.getTime() + this.options.renewMs)))
     if (until <= at) return false
+    // A capped renewal can still fall in the early check window. Wait for its final deadline.
+    const capped = until.getTime() <= at.getTime() + (this.options.beforeExpiry?.leadMs ?? 0)
     await this.db.execute(sql`
-      UPDATE billing.billing_holds SET patrol_at = NULL, review_reason = NULL
+      UPDATE billing.billing_holds SET patrol_at = ${capped ? until.toISOString() : null}, review_reason = NULL
       WHERE id = ${claim.id} AND patrol_version = ${claim.version}`)
     return true
   }
@@ -111,12 +122,13 @@ export class HoldPatrol {
   async #queue(claim: Claim, reason: ReviewReason, at: Date) {
     const overdue = at.getTime() - new Date(claim.expires_at).getTime()
     const wait = Math.min(MAX_RECHECK_SECONDS, Math.max(MIN_RECHECK_SECONDS, Math.floor(overdue / 1000)))
+    const retry = overdue < 0 ? new Date(claim.expires_at) : new Date(at.getTime() + wait * 1000)
     const queued = await this.db.execute(sql`
       UPDATE billing.billing_holds
-      SET review_reason = ${reason}, patrol_at = ${at.toISOString()}::timestamptz + ${wait}::integer * interval '1 second'
+      SET review_reason = ${reason}, patrol_at = ${retry.toISOString()}
       WHERE id = ${claim.id} AND patrol_version = ${claim.version} AND status = 'held'
       RETURNING id`)
-    if (!queued.length || overdue < this.options.alertAfterMs) return
+    if (!queued.length || (overdue >= 0 && overdue < this.options.alertAfterMs)) return
     const ref: CallRef = { kind: claim.call_kind, id: claim.call_id }
     await this.options.alert({ holdId: claim.id, accountId: claim.account_id, ref }, reason)
   }

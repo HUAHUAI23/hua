@@ -52,6 +52,7 @@ const growth = new GrowthSchedule(database.db, {
 
 const ledger = new BillingSettlements({ db: database.db, enqueueEvent, maxHoldMs: MAX_HOLD_MS })
 const holds = new HoldPatrol(database.db, {
+  beforeExpiry: { leadMs: 15_000, inspect: createCallCheck(database.db) },
   check: createCallCheck(database.db, new GatewaySettlements({ db: database.db, api: ledger })),
   ledger,
   renewMs: HOLD_RENEW_MS,
@@ -93,10 +94,6 @@ async function run() {
       claimed += await holds.advance()
       if (media) claimed += await media.advance()
       passedAt = performance.now()
-      if (!claimed) {
-        claimed += await reconciliation.advance()
-        passedAt = performance.now()
-      }
     } catch {
       // The error may quote the connection. Every pass reads its work from the database again.
       passedAt = undefined
@@ -117,7 +114,18 @@ async function clean() {
   }
 }
 
-const running = Promise.all([run(), clean()])
+/** Daily audits must progress under sustained load without blocking the next hold renewal. */
+async function audit() {
+  while (!stop.signal.aborted) {
+    const more = await reconciliation.advance().catch(() => {
+      console.error('Cloud worker could not run daily reconciliation')
+      return 0
+    })
+    if (!more) await Promise.race([Bun.sleep(IDLE_MS), stopped])
+  }
+}
+
+const running = Promise.all([run(), clean(), audit()])
 serve({
   name: 'Cloud worker',
   listen,

@@ -4,7 +4,7 @@ import { BillingError } from '../../../api/src/billing/reserve.ts'
 import type { CloudDatabase } from '../../../api/src/db/client.ts'
 import type { CallRef, GatewayCloudApi, Hold, Release, ReleaseReason, Settlement, Usage } from '../contracts/cloud-api.ts'
 import type { ErrorCode } from '../contracts/http.ts'
-import { beginReconciliation, finishUnsent, finishWork, table, type Completion, type WorkLease } from '../db/leases.ts'
+import { beginReconciliation, finishUnsent, finishWork, table, terminal, type Completion, type WorkLease } from '../db/leases.ts'
 import type { GatewayTransaction, RecordStatus } from './reserve.ts'
 
 /** Bound inputs stay readable this long after their task ends (CLD-GW §4). */
@@ -108,6 +108,34 @@ export class GatewaySettlements {
   async releaseUnsent(ref: CallRef, end: UnsentEnd): Promise<Closing> {
     const bill = { reason: releaseReason(end) }
     return await this.close(ref, end, bill, tx => finishUnsent(tx, ref, end.to)) ?? this.replay(ref, end, bill)
+  }
+
+  /**
+   * Close an abandoned submission or an unresolved receipt only after the ledger deadline.
+   * The conditional update competes with pollers and the ledger rechecks expiry under lock.
+   * @param accountId - Account whose hold the patrol is checking.
+   * @param ref - Gateway record of that hold.
+   * @returns Whether the patrol closed the call.
+   */
+  async expireUnverified(accountId: string, ref: CallRef): Promise<boolean> {
+    const end = { to: 'failed', errorCode: 'HUA_GW_OUTCOME_UNKNOWN' } as const
+    const closed = await this.close(ref, end, { reason: 'expired_unverified' }, async tx => {
+      const unknown = ref.kind === 'llm'
+        ? sql`c.status IN ('submitting', 'streaming', 'reconciling')`
+        : sql`(c.status = 'reconciling' OR (c.status = 'submitting' AND c.provider_task_id IS NULL))`
+      const rows = await tx.execute(sql`
+        UPDATE ${table(ref.kind)} c SET ${terminal(end.to)}, updated_at = clock_timestamp()
+        FROM billing.billing_holds h
+        WHERE c.id = ${ref.id} AND c.account_id = ${accountId} AND ${unknown}
+          AND (c.lease_until IS NULL OR c.lease_until <= clock_timestamp())
+          AND h.id = c.hold_id AND h.account_id = c.account_id AND h.call_kind = ${ref.kind} AND h.call_id = c.id
+          AND h.status = 'held' AND h.expires_at <= clock_timestamp()
+          AND NOT EXISTS (SELECT FROM billing.billing_transactions t WHERE t.account_id = c.account_id
+            AND t.type = 'settle' AND t.ref_kind = h.call_kind AND t.ref_id = c.id)
+        RETURNING c.id`)
+      return rows.length === 1
+    })
+    return closed !== null
   }
 
   private async closeClaimed(lease: WorkLease, end: ChargedEnd | FreeEnd, bill: Bill): Promise<Closing> {

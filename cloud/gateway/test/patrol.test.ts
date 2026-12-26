@@ -87,7 +87,7 @@ postgres('renews calls with a live lease or a pending poll, which then settle on
   expect(closed).toMatchObject({ outcome: 'closed', receipt: { status: 'settled', C: 13n } })
 }))
 
-postgres('never frees a call whose outcome is unknown', () => withCalls(async fixture => {
+postgres('leaves unknown calls alone before the actual ledger deadline', () => withCalls(async fixture => {
   const { db, account, accept, send, abandon, row, hold, advance } = fixture
   const owner = await account('100')
   const dead = await accept(chat(owner, uuidv7()))
@@ -134,6 +134,7 @@ postgres('follows a sender that claims the call during the check', () => withCal
   const owner = await account('100')
   const call = await accept(chat(owner, uuidv7()))
   const check = createCallCheck(db, {
+    expireUnverified: async () => false,
     async releaseUnsent(ref) {
       await send(ref, 'submitting')
       return { outcome: 'lost', status: 'submitting' }
@@ -141,3 +142,54 @@ postgres('follows a sender that claims the call during the check', () => withCal
   })
   expect(await check(owner, call)).toBe('running')
 }))
+
+postgres('two patrols close expired unknown calls once and leave live leases and running media untouched', () =>
+  withCalls(async ({ db, account, accept, send, abandon, row, hold, check, ledger }) => {
+    const owner = await account('500')
+    const unknown = await accept(chat(owner, uuidv7()))
+    const media = await accept(images(owner, uuidv7(), 2))
+    const running = await accept(images(owner, uuidv7(), 2))
+    const active = await accept(chat(owner, uuidv7()))
+    await send(unknown, 'streaming')
+    await send(media, 'reconciling')
+    await send(running, 'running')
+    await send(active, 'streaming')
+    for (const ref of [unknown, media, running]) await abandon(ref)
+    await db.execute(sql`UPDATE billing.billing_holds SET expires_at = now() - interval '2 seconds'`)
+    const advance = () => new HoldPatrol(db, {
+      check, ledger, renewMs: ttl, alertAfterMs: 0, alert: async () => {},
+    }).advance()
+    const counts = await Promise.all([advance(), advance()])
+    expect(counts[0]! + counts[1]!).toBe(4)
+    expect(await advance()).toBe(0)
+    for (const ref of [unknown, media]) {
+      expect(await row(ref)).toMatchObject({ status: 'failed', error_code: 'HUA_GW_OUTCOME_UNKNOWN' })
+      expect(await hold(ref)).toMatchObject({ status: 'released', outcome: { reason: 'expired_unverified' } })
+      expect(await check(owner, ref)).toBe('closed')
+    }
+    for (const ref of [running, active]) expect(await hold(ref)).toMatchObject({ status: 'held' })
+    expect(await db.execute(sql`SELECT id FROM billing.billing_transactions WHERE type = 'settle'`)).toHaveLength(0)
+  }))
+
+postgres('renews before expiry, alerts once for unknown usage and defers release until the deadline', () =>
+  withCalls(async ({ db, account, accept, send, abandon, row, hold, check, ledger }) => {
+    const owner = await account('500')
+    const live = await accept(chat(owner, uuidv7()))
+    const unknown = await accept(images(owner, uuidv7(), 2))
+    await send(live, 'streaming')
+    await send(unknown, 'reconciling')
+    await abandon(unknown)
+    const notices: string[] = []
+    const patrol = new HoldPatrol(db, {
+      check, ledger, renewMs: ttl, alertAfterMs: 300_000,
+      beforeExpiry: { leadMs: 15_000, inspect: createCallCheck(db) },
+      alert: async item => { notices.push(item.ref.id) },
+    })
+    const early = new Date(Date.now() + 50_000)
+    expect(await patrol.advance(early)).toBe(2)
+    expect(await patrol.advance(early)).toBe(0)
+    expect(notices).toEqual([unknown.id])
+    expect(await hold(live)).toMatchObject({ status: 'held', renewed: true })
+    expect(await hold(unknown)).toMatchObject({ status: 'held', review_reason: 'unverified' })
+    expect(await row(unknown)).toMatchObject({ status: 'reconciling' })
+  }))
