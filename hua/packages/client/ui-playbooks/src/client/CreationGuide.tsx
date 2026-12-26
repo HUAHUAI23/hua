@@ -42,7 +42,7 @@ export function CreationGuide({ method, stage, t, onClose, onAdd }: Props) {
     node?.showModal()
     return () => node?.close()
   }, [])
-  return <dialog ref={dialog} aria-label={heading} className={styles.guide} onCancel={onClose}>
+  return <dialog ref={dialog} aria-label={heading} className={styles.guide} onCancel={event => { event.stopPropagation(); onClose() }}>
     <form className={styles.modalPanel} onSubmit={event => {
       event.preventDefault()
       if (configureStage) { setConfigureStage(false); return }

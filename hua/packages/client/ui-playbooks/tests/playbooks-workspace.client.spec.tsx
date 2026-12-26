@@ -1176,6 +1176,16 @@ describe('method editor', () => {
     expect(editor.getByRole('group', { name: /2.1 · Final/ }).textContent).toContain(en.brokenRef)
   })
 
+  it('keeps the editor open when Escape cancels the stage guide', async () => {
+    const { editor } = await openEditor()
+    fireEvent.click(editor.getByText(en.addStage))
+    const guide = screen.getByRole('dialog', { name: en.chooseStage })
+    fireEvent(guide, new Event('cancel', { cancelable: true }))
+    expect(screen.queryByRole('dialog', { name: en.chooseStage })).toBeNull()
+    expect(editor.getByDisplayValue('Write')).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: en.editorTitle })).toBeTruthy()
+  })
+
   it('handles the native Escape cancel event without publishing', async () => {
     const { bench } = await openEditor()
     fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }))
