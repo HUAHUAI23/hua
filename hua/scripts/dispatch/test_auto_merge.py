@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from controller import reconcile, stage
 from policy import decision, new_task
-from rebase import needs_rebase, ready, record_path
+from rebase import needs_rebase, ready, record_path, waiting_for_checks
 from test_flow import HERE, script
 from worker import command
 
@@ -113,6 +113,28 @@ esac
             stage(job, issue, self.pr)
         self.assertEqual((job["kind"], job["slot"]), ("fix", "E1"))
         self.assertIn(f"pr merge 51 --match-head-commit {head}", self.cycle())
+
+    def test_progress_only_main_commits_do_not_restart_checks(self):
+        self.behind()
+        self.git("switch", "-q", "topic")
+        self.git("merge", "-q", "--no-edit", "main")
+        head = self.git("rev-parse", "HEAD")
+        self.git("switch", "-q", "main")
+        for name in ("hua/docs/STATUS.md", "hua/scripts/dispatch/controller.py"):
+            (self.home / name).parent.mkdir(parents=True, exist_ok=True)
+            base = self.commit(name)
+        self.git("switch", "-q", "topic")
+        self.pr.update(mergeStateStatus="CLEAN", headRefOid=head)
+        self.comparison = dict(status="diverged", behind_by=2, base_commit=dict(sha=base))
+        self.assertEqual(self.cycle(SUMMARY="failure"), "")
+        with patch("rebase.gh", return_value=self.comparison):
+            self.assertTrue(waiting_for_checks(self.pr, self.comparison))
+        self.assertIn(f"pr merge 51 --match-head-commit {head}", self.cycle())
+
+        self.git("switch", "-q", "main")
+        self.comparison["base_commit"]["sha"] = self.commit("product")
+        self.git("switch", "-q", "topic")
+        self.assertEqual(self.cycle(), "pr update-branch 51\n")
 
     def test_waiting_for_checks_does_not_extend_sync_beyond_one_day(self):
         head = self.advance_after_sync()
@@ -299,7 +321,7 @@ esac
         tree = self.git("merge-tree", "--write-tree", "main", self.pr["headRefOid"])
         timeout = subprocess.TimeoutExpired("gh pr update-branch", 90)
         with (patch.dict(os.environ, DRY_RUN="0"),
-              patch("rebase.run", side_effect=["", tree, timeout, ""]) as run,
+              patch("rebase.run", side_effect=["", tree, "upstream", timeout, ""]) as run,
               patch("rebase.gh", side_effect=[self.comparison, remote]) as gh):
             self.assertFalse(ready(self.pr, "E2-test", "E1-test"))
             gh.assert_called_with("pr", "view", "51", "--json", "headRefOid")
