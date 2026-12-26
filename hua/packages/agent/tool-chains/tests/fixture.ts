@@ -313,6 +313,7 @@ export async function createChainToolHost(options: ChainTestOptions = {}) {
   } else if (options.mountChains !== false) {
     ctx.provide('chains', chains)
     ctx.provide('chainSpend', {
+      async run(request, owner) { return chains.run(request, owner, owner.session.id) },
       async prepareSpend(request, owner) {
         const estimate = chains.estimate(request, owner.session.id)
         const digest = JSON.stringify({ request, estimate })

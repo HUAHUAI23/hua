@@ -9,7 +9,7 @@ import { ChainError } from './errors.ts'
 import { classifyChainFailure, classifyLlmFailure } from './failure.ts'
 import { prepareChainRepair, type ChainContext } from './input.ts'
 import { reviewSources } from './production/review/evidence.ts'
-import { checkChainApproval, checkChainTokens, type ChainLimits, type ChainQuote, type ChainSpendPolicy } from './quote.ts'
+import { checkChainApproval, checkChainTokens, type ChainLimits, type ChainPricing, type ChainQuote, type ChainSpendPolicy } from './quote.ts'
 import { callLoggedChainModel, type ChainInputSnapshot, type ChainModelRequest } from './replay.ts'
 import type { PendingCall } from './stored-input.ts'
 import type { ChainRunId } from './requests.ts'
@@ -21,7 +21,7 @@ export interface ChainCallUsage {
   readonly sessionId: SessionId
   readonly source: 'cloud' | 'byok'
   readonly modelKey: string
-  readonly currency: string
+  readonly currency?: string
   readonly metric: 'token'
   readonly quantity: number
   readonly costRef?: number
@@ -30,11 +30,17 @@ export interface ChainCallUsage {
 }
 
 /** 仅供 Host 注入，预览按工作项和尝试隔离。 */
-export interface ChainModelBinding {
-  readonly ctx: Pick<Context, 'llm' | 'sessions'>
+export type ChainModelBinding = ({
   readonly quote: ChainQuote
-  readonly session: Session
   readonly policy: ChainSpendPolicy
+  readonly conversation?: false
+} | {
+  readonly quote: Pick<ChainQuote, 'input' | 'units' | 'limits'> & { readonly price?: ChainQuote['price'] }
+  readonly policy: ChainPricing & { checkRoute(): void }
+  readonly conversation: true
+}) & {
+  readonly ctx: Pick<Context, 'llm' | 'sessions'>
+  readonly session: Session
   readonly source?: ChainCallUsage['source']
   readonly recordUsage: (usage: ChainCallUsage) => void
   readonly preview?: (event: {
@@ -60,8 +66,9 @@ function counters(usage: TokenUsage) {
   return metrics
 }
 
-function amount(quote: ChainQuote, usage: ReturnType<typeof counters>): number {
+function amount(quote: ChainModelBinding['quote'], usage: ReturnType<typeof counters>): number | undefined {
   const { price } = quote
+  if (!price) return undefined
   return (usage.inputTokens * price.input + usage.outputTokens * price.output
     + usage.cacheReadTokens * price.cacheRead + usage.cacheWriteTokens * price.cacheWrite) / 1e6
 }
@@ -99,7 +106,10 @@ export class ChainModelStream {
   /** @returns 所有实际派发的累计用量，不把未知用量当成已确认的零费用。 */
   get usage(): CostEstimate {
     const { quote } = this.binding
-    return { currency: quote.price.currency, amount: amount(quote, this.#metrics), metrics: { ...this.#metrics } }
+    return {
+      currency: quote.price?.currency ?? 'unknown', amount: amount(quote, this.#metrics) ?? 0,
+      metrics: { ...this.#metrics, ...(!quote.price && { unpriced: 1 }) },
+    }
   }
 
   /** @returns 已收到用量但还未确认写账的各工作项最新快照。 */
@@ -187,7 +197,7 @@ export class ChainModelStream {
           this.#pending.set(unit, {
             unit, attempt, source, modelKey, createdAt, latencyMs: createdAt - started,
             quantity: next.inputTokens + next.outputTokens + next.cacheReadTokens + next.cacheWriteTokens,
-            costRef: amount(quote, next),
+            ...(quote.price && { costRef: amount(quote, next) }),
           })
           if (next.inputTokens + next.cacheReadTokens + next.cacheWriteTokens > quote.limits.maxInputTokens
             || next.outputTokens > quote.limits.maxTokens) this.#blocked = new ChainError('HUA_CHAIN_BUDGET_EXCEEDED')
@@ -259,8 +269,8 @@ export class ChainModelStream {
       const pending = this.#pending.get(unit)
       this.binding.recordUsage({
         callRef: `chain:${this.runId}:${unit}:${attempt}`, operation: 'llm', sessionId: session.id,
-        source, modelKey, metric: 'token', currency: quote.price.currency,
-        quantity: pending?.quantity ?? 0, ...(pending && { costRef: pending.costRef }),
+        source, modelKey, metric: 'token', ...(quote.price && { currency: quote.price.currency }),
+        quantity: pending?.quantity ?? 0, ...(pending?.costRef !== undefined && { costRef: pending.costRef }),
         latencyMs: Date.now() - started, outcome: signal.aborted ? 'cancelled' : outcome,
       })
       this.#pending.delete(unit)
@@ -269,7 +279,8 @@ export class ChainModelStream {
 
   #check(): void {
     if (this.#blocked) throw this.#blocked
-    checkChainApproval(this.binding.quote, this.binding.policy)
+    if (this.binding.conversation) this.binding.policy.checkRoute()
+    else checkChainApproval(this.binding.quote, this.binding.policy)
     this.signal.throwIfAborted()
   }
 }

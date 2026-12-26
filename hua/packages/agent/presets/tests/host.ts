@@ -190,7 +190,7 @@ export async function host({ missing, sessionBudget, filmServices, autoThreshold
   if (filmServices) {
     ctx.provide('chains', { list: vi.fn() })
     ctx.provide('chainPreview', { compile: vi.fn() })
-    ctx.provide('chainSpend', { prepareSpend: vi.fn() })
+    ctx.provide('chainSpend', { prepareSpend: vi.fn(), run: vi.fn() })
     ctx.provide('composePlanner', { plan: vi.fn() })
     ctx.provide('compose', { validate: vi.fn(), create: vi.fn(), get: vi.fn(), list: vi.fn(), cancel: vi.fn() })
   }

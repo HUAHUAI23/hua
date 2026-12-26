@@ -11,6 +11,8 @@ import type { ChainRun, DocumentReceipt } from './results.ts'
 
 /** 模型报价与审批后派发共用同一份输入。 */
 export interface ChainSpend {
+  /** 使用会话模型执行创作任务，价格只用于记录实际用量。 */
+  run(input: ChainRequest, owner: Agent, toolCall: JobToolCall, signal: AbortSignal): Promise<ChainRun>
   /** 仅供 Host 的 spend 工具。审批绑定报价摘要，派发前重新报价核对。 */
   prepareSpend(input: ChainRequest, owner: Agent, toolCall: JobToolCall, signal: AbortSignal): Promise<{
     readonly digest: string

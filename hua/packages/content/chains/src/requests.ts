@@ -69,6 +69,7 @@ export interface ChainIntents {
   ) & { readonly current?: StyleSource }
   readonly assets_extract: AssetContext & { readonly script: DocumentSource }
   readonly storyboard: AssetContext & {
+    readonly instruction?: string
     readonly script: DocumentSource
     readonly draft?: DocumentSource
     readonly target: DocumentTarget

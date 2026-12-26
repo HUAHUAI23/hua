@@ -97,26 +97,22 @@ export function checkChainTokens(pricing: ChainPricing, request: ChainModelReque
   if (count > limits.maxInputTokens) throw new ChainError('HUA_CHAIN_BUDGET_EXCEEDED')
 }
 
-/**
- * @param input - Host 已授权的请求、发起人及应用权限。
- * @param binding - 绑定会话、实际材料来源、模型、协议与预算。
- * @returns 与审批绑定的不可变工作项。登记 job 后只补运行 ID。
- */
-export async function prepareChainQuote(
+type MaterialBinding = Pick<ChainExecution, 'protocols' | 'signal' | 'owner'> & ChainPricing & {
+  readonly session: Session
+  readonly services: ChainInputServices
+  readonly model: LlmResolvedModelInfo
+  readonly limits: ChainLimits
+  readonly options?: Pick<ChainModelRequest, 'temperature' | 'stop' | 'reasoningEffort'>
+}
+
+/** 会话调用与工作台报价冻结同一组模型输入，前者只在已知价格时记账。 */
+export async function prepareConversation(
   input: Omit<ChainInput, 'packDigest'>,
-  binding: Pick<ChainExecution, 'protocols' | 'signal' | 'owner'> & ChainPricing & {
-    readonly session: Session
-    readonly services: ChainInputServices
-    readonly model: LlmResolvedModelInfo
-    readonly limits: ChainLimits
-    readonly options?: Pick<ChainModelRequest, 'temperature' | 'stop' | 'reasoningEffort'>
-  },
-): Promise<ChainQuote> {
+  binding: MaterialBinding,
+) {
   const { session, services, signal, owner } = binding
-  const price = checkedPrice(binding.price(binding.model))
-  const estimate = estimateChainRun(input.request, binding.limits, price)
   const frozen = snapshotJsonValue({
-    input, limits: binding.limits, model: binding.model, protocols: binding.protocols, price, estimate,
+    input, limits: binding.limits, model: binding.model, protocols: binding.protocols,
     options: { ...binding.options, maxTokens: binding.limits.maxTokens },
   })
   if (!frozen) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
@@ -132,9 +128,24 @@ export async function prepareChainQuote(
   }
   const [first, ...rest] = units
   if (!first) throw new ChainError('HUA_CHAIN_INVALID_INPUT')
-  const quote: Omit<ChainQuote, 'digest'> = {
-    input: { ...frozen.input, packDigest: first.packageVersion }, units: [first, ...rest], limits, price: frozen.price, estimate,
+  const request: Pick<ChainQuote, 'input' | 'units' | 'limits'> = {
+    input: { ...frozen.input, packDigest: first.packageVersion }, units: [first, ...rest], limits,
   }
+  return deepFreeze(request)
+}
+
+/**
+ * @param input - Host 已授权的请求、发起人及应用权限。
+ * @param binding - 绑定会话、实际材料来源、模型、协议与预算。
+ * @returns 与审批绑定的不可变工作项。登记 job 后只补运行 ID。
+ */
+export async function prepareChainQuote(
+  input: Omit<ChainInput, 'packDigest'>,
+  binding: MaterialBinding,
+): Promise<ChainQuote> {
+  const price = { ...checkedPrice(binding.price(binding.model)) }
+  const estimate = estimateChainRun(input.request, binding.limits, price)
+  const quote = { ...await prepareConversation(input, binding), price, estimate }
   return deepFreeze({ ...quote, digest: quoteDigest(quote) })
 }
 

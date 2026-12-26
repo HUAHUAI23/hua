@@ -346,10 +346,8 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
       return { run, planId: store.planId(run.id) }
     },
   }
-  const chainSpend: ChainSpend = {
-    prepareSpend: createSpendHandler(ctx, spendConfig, {
-      ...readers, chains,
-    }, compilerVersion, (request, sessionId) => authorize(ctx, request, sessionId)),
-  }
+  const chainSpend = createSpendHandler(ctx, spendConfig, {
+    ...readers, chains,
+  }, compilerVersion, (request, sessionId) => authorize(ctx, request, sessionId))
   return { chains, chainPreview, chainSpend, playbookChains }
 }

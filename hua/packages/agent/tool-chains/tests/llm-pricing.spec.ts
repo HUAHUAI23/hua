@@ -230,6 +230,21 @@ async function createProductChainsAssembly() {
 }
 
 describe('product profile LLM pricing & limits resolution without static routes', () => {
+  it('会话创作缺价时仍运行，记录 token 并区分未知费用与免费', async () => {
+    const { ctx, jobs, openSession } = await createProductChainsAssembly()
+    const { agent, canvasId } = await openSession('unpriced', { provider: 'local', model: 'unknown-chat' })
+    const callId = ToolCallId('create')
+    const run = await ctx.chainSpend.run({
+      scope: { kind: 'canvas', id: canvasId }, chain: 'screenplay', locale: 'zh-Hans', idempotencyKey: callId,
+      intent: { instruction: '写开场', target: { kind: 'create', title: '开场' } },
+    }, agent, { callId, rootCallId: callId }, new AbortController().signal)
+    await jobs.at(-1)?.done
+    expect(ctx.chains.outcome(run.id)).toMatchObject({
+      status: 'succeeded',
+      usage: { currency: 'unknown', metrics: { inputTokens: 120, outputTokens: 60, unpriced: 1 } },
+    })
+  })
+
   it('estimates non-zero USD cost, approves, and executes screenplay, style, watch chains, and playbooks on built-in catalog models', async () => {
     const { ctx, home, jobs, replyText, openSession, invokeTool } = await createProductChainsAssembly()
     const { agent, canvasId } = await openSession('builtin-gpt4o', { provider: 'openai', model: 'gpt-4o' })

@@ -7,7 +7,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import {
   formatChatModelKey,
   LlmModelPricingError,
-  resolveChatModelRoute,
+  resolveChatModelRuntime,
   resolveLiveChatModelPrice,
 } from '@hua/connections'
 import type {} from '@hua/media-store'
@@ -18,8 +18,9 @@ import { ChainError } from './errors.ts'
 import { extractionSourceHash, resolveContext, type ChainInputServices } from './input.ts'
 import { localChains } from './local.ts'
 import { createWatchMediaReader } from './production/watch/preflight.ts'
-import { prepareChainQuote, type ChainLimits, type ChainPrice, type ChainPricing } from './quote.ts'
+import { prepareChainQuote, prepareConversation, type ChainLimits, type ChainPrice, type ChainPricing } from './quote.ts'
 import type { ChainRequest } from './requests.ts'
+import type { ChainCallUsage, ChainModelBinding } from './stream.ts'
 import { fingerprint } from './stored-input.ts'
 
 const count = z.int().positive()
@@ -51,16 +52,16 @@ export function normalizeChainSpendConfig(input: Routes | ChainSpendConfig = [])
   return Array.isArray(input) ? routesSchema.parse({ routes: input }) : routesSchema.parse(input)
 }
 
-/** 生成一次报价和对应的派发函数。只有 spend 审批通过后工具才调用派发函数。 */
+/** 创作工具直接运行会话模型，保留显式报价入口供已有 Host 调用方使用。 */
 export function createSpendHandler(
   ctx: Context,
   routesOrConfig: Routes | ChainSpendConfig,
   services: Omit<ChainInputServices, 'readMedia' | 'promptPacks'>,
   compilerVersion: string,
   authorize: (request: ChainRequest, sessionId: SessionId) => void,
-): ChainSpend['prepareSpend'] {
+): ChainSpend {
   const spendConfig = normalizeChainSpendConfig(routesOrConfig)
-  return async (request, owner, toolCall, signal) => {
+  async function prepare(...[request, owner, toolCall, signal]: Parameters<ChainSpend['run']>) {
     const { session } = owner
     authorize(request, session.id)
     const current = () => session.requestHeader()?.config ?? owner.model.current()
@@ -70,7 +71,6 @@ export function createSpendHandler(
     let provider: string
     let model: string
     let info: LlmResolvedModelInfo
-    let price: ChainPrice
     let livePrice: () => ChainPrice | undefined
     let limits: ChainLimits
     let vision: { readonly tokensPerImage: number; readonly maxFramesPerSegment: number; readonly frameIntervalMs: number } | undefined
@@ -84,7 +84,6 @@ export function createSpendHandler(
         throw new ChainError('HUA_CHAIN_ESTIMATE_UNAVAILABLE', { model: formatChatModelKey(provider, model) })
       }
       info = await llm.resolveModelInfo(provider, model, signal)
-      price = explicit.price
       livePrice = () => explicit.price
       limits = explicit.limits
       vision = explicit.vision
@@ -92,7 +91,7 @@ export function createSpendHandler(
     } else {
       let resolved
       try {
-        resolved = await resolveChatModelRoute(
+        resolved = await resolveChatModelRuntime(
           ctx,
           selected,
           { maxInputTokens: spendConfig.maxInputTokens, maxOutputTokens: spendConfig.maxTokens },
@@ -112,7 +111,6 @@ export function createSpendHandler(
       provider = resolved.provider
       model = resolved.model
       info = resolved.info
-      price = resolved.price
       limits = {
         maxRepairs: spendConfig.maxRepairs,
         maxInputTokens: resolved.limits.maxInputTokens,
@@ -168,43 +166,70 @@ export function createSpendHandler(
       }),
       ...(request.chain === 'shots_compile' && { canvasFingerprint: ctx.canvas.fingerprint(request.intent.canvasId) }),
     }
-    const quote = await prepareChainQuote({ request, initiator, basis }, {
+    const input = { request, initiator, basis }
+    const binding = {
       ...pricing, session, owner, signal, limits, model: info,
       protocols: localChains.resolve(request.chain, request.locale).protocols,
       services: { ...services, promptPacks, readMedia },
-    })
-    return {
-      digest: quote.digest, estimate: quote.estimate, model: modelKey, source,
-      dispatch(approvedDigest) {
-        authorize(request, session.id)
-        if (approvedDigest !== quote.digest || !isDeepStrictEqual(livePrice(), price)) {
-          throw new ChainError('HUA_CHAIN_APPROVAL_REQUIRED')
-        }
-        const llm = ctx.get('llm')
-        const sessions = ctx.get('sessions')
-        if (!llm || !sessions || !ctx.get('huaUsage')) {
-          throw new ChainError('HUA_CHAIN_MODEL_UNAVAILABLE', { model: modelKey })
-        }
-        if (basis.contextHash !== fingerprint(resolveContext(request, services).context)
-          || (request.chain === 'shots_compile' && basis.canvasFingerprint !== ctx.canvas.fingerprint(request.intent.canvasId))) {
-          throw new ChainError('HUA_CHAIN_STALE_INPUT')
-        }
-        return ctx.chainJobs.run(quote.input, {
-          sessionId: session.id, owner, toolCall, registry: localChains, currency: price.currency, compilerVersion,
-          model: {
-            ctx: { llm, sessions }, session, quote, source,
-            recordUsage: usage => { recordUsage(ctx, usage) },
+    }
+    const checkRoute = () => {
+      const active = current()
+      if (active?.provider !== provider || active.model !== model || connections.sourceFor('llm') !== source) {
+        throw new ChainError('HUA_CHAIN_MODEL_UNAVAILABLE', { model: modelKey })
+      }
+    }
+    function dispatch(modelInput: ChainModelBinding) {
+      signal.throwIfAborted()
+      authorize(request, session.id)
+      if (basis.contextHash !== fingerprint(resolveContext(request, services).context)
+        || (request.chain === 'shots_compile' && basis.canvasFingerprint !== ctx.canvas.fingerprint(request.intent.canvasId))) {
+        throw new ChainError('HUA_CHAIN_STALE_INPUT')
+      }
+      return ctx.chainJobs.run(modelInput.quote.input, {
+        sessionId: session.id, owner, toolCall, registry: localChains, compilerVersion,
+        currency: modelInput.quote.price?.currency ?? 'unknown', model: modelInput,
+      })
+    }
+    function modelBinding() {
+      const llm = ctx.get('llm')
+      const sessions = ctx.get('sessions')
+      if (!llm || !sessions || !ctx.get('huaUsage')) throw new ChainError('HUA_CHAIN_MODEL_UNAVAILABLE', { model: modelKey })
+      return { ctx: { llm, sessions }, session, source, recordUsage: (usage: ChainCallUsage) => { recordUsage(ctx, usage) } }
+    }
+    return { input, binding, dispatch, modelBinding, livePrice, checkRoute, pricing, modelKey, source }
+  }
+  return {
+    async run(...args) {
+      const { input, binding, dispatch, modelBinding, livePrice, checkRoute, pricing } = await prepare(...args)
+      const materials = await prepareConversation(input, binding)
+      const price = structuredClone(livePrice())
+      return dispatch({
+        ...modelBinding(), conversation: true, quote: { ...materials, ...(price && { price }) },
+        policy: { ...pricing, checkRoute },
+      })
+    },
+    async prepareSpend(...args) {
+      const { input, binding, dispatch, modelBinding, livePrice, checkRoute, pricing, modelKey, source } = await prepare(...args)
+      if (!livePrice()) throw new ChainError('HUA_CHAIN_ESTIMATE_UNAVAILABLE', { model: modelKey, priceMissing: true })
+      const quote = await prepareChainQuote(input, binding)
+      return {
+        digest: quote.digest, estimate: quote.estimate, model: modelKey, source,
+        dispatch(approvedDigest) {
+          if (approvedDigest !== quote.digest || !isDeepStrictEqual(livePrice(), quote.price)) {
+            throw new ChainError('HUA_CHAIN_APPROVAL_REQUIRED')
+          }
+          return dispatch({
+            ...modelBinding(), quote,
             policy: {
               ...pricing,
               approval() {
-                const active = current()
-                if (active?.provider !== provider || active.model !== model || connections.sourceFor('llm') !== source) return
+                checkRoute()
                 return { digest: approvedDigest, ...quote.estimate }
               },
             },
-          },
-        })
-      },
-    }
+          })
+        },
+      }
+    },
   }
 }
