@@ -391,7 +391,7 @@ export class SessionCommandController {
             continue
           }
           try {
-            for (const block of await part.project(supportsImages, agent.session.id)) {
+            for (const block of await part.project(supportsImages)) {
               parts.push(block.type === 'text' ? block : { ...block, encodedBytes: block.attachment.bytes })
             }
           } catch (cause) {
@@ -411,9 +411,21 @@ export class SessionCommandController {
           )
         }
         using binding = this.ctx.fileUploads.bindPrompt(agent, admission.receiptIds, request.requestId)
-        if (request.mode === 'steer') agent.steer(message)
-        else agent.followup(message)
+        try {
+          if (request.mode === 'steer') agent.steer(message)
+          else agent.followup(message)
+        } catch (error) {
+          if (!this.hasPromptRequest(agent.session, request.requestId)) throw error
+        }
         binding.commit()
+        for (const part of admission.content) {
+          if (part.type !== 'media') continue
+          try {
+            part.accepted(agent.session.id)
+          } catch (error) {
+            this.ctx.logger.warn(`session-controller: prompt accepted but media registration failed: ${String(error)}`)
+          }
+        }
       } catch (error) {
         if (this.hasPromptRequest(agent.session, request.requestId)) return { accepted: true }
         if (remoteErrorOf(error) !== undefined) throw error

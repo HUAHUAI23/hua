@@ -131,10 +131,14 @@ export interface StagedPromptMedia {
   /**
    * Expand this receipt before message admission, using the active model's capabilities.
    * @param images - whether the model explicitly accepts images.
-   * @param sessionId - Session owning the validated upload receipt.
    * @returns ordered text and stored image parts subject to message limits.
    */
-  project(images: boolean, sessionId: Branded<'SessionId'>): Promise<readonly Exclude<AdmittedPromptContentPart, { type: 'file' }>[]>
+  project(images: boolean): Promise<readonly Exclude<AdmittedPromptContentPart, { type: 'file' }>[]>
+  /**
+   * Record receipt ownership only after the whole prompt enters the inbox.
+   * @param sessionId - Session that accepted the message.
+   */
+  accepted(sessionId: Branded<'SessionId'>): void
 }
 
 /** Request to validate and durably commit one image. */
