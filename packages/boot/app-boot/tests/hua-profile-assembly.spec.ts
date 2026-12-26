@@ -18,6 +18,10 @@ it('composes and mounts the generation services from the Hua base profile', asyn
   const patches = loadOverlayPatches('hua-profile-test', HUA_BASE_PATCH)
   const entries = composeEntries([patches])
   expect(entries.filter(entry => entry.id?.startsWith('hua-')).map(entry => [entry.id, entry.name])).toEqual([
+    ['hua-cua-provider-registry', '@deepseek-ai/dsh-computer-use'],
+    ['hua-cua-macos', '@deepseek-ai/dsh-cua-macos'],
+    ['hua-cua-windows', '@deepseek-ai/dsh-cua-windows'],
+    ['hua-ui-cua', '@deepseek-ai/dsh-cua'],
     ['hua-db', '@hua/db'],
     ['hua-ffmpeg', '@hua/ffmpeg'],
     ['hua-media-store', '@hua/media-store'],
