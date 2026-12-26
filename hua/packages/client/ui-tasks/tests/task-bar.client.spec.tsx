@@ -185,7 +185,7 @@ describe('TaskBar component states and interactions', () => {
     await waitFor(() => {
       expect(view.container.querySelector('[data-hua-tasks-state="ready"]')).toBeTruthy()
     })
-    expect(view.getByText('google/veo-3')).toBeTruthy()
+    expect(view.getByText('Veo 3')).toBeTruthy()
   })
 
   it('summarizes running/queued counts, expands drawer, cancels, retries, and locates nodes', async () => {
@@ -263,7 +263,7 @@ describe('TaskBar component states and interactions', () => {
   })
 
   it('shows completion toast on settled events and fires system notification when window is hidden', async () => {
-    const active = makeItem({ model: 'volcengine/seedance-1.0-pro', status: 'running', statusVersion: 1 })
+    const active = makeItem({ model: 'video/volcengine/seedance-1.0-pro', status: 'running', statusVersion: 1 })
     const mock = createMockActions([active])
     const t = createLocale('zh')
     Object.defineProperty(document, 'hidden', { configurable: true, value: true })
@@ -281,7 +281,9 @@ describe('TaskBar component states and interactions', () => {
     const toast = view.container.querySelector('[data-hua-tasks-toast="true"]')
     expect(toast).toBeTruthy()
     expect(toast?.getAttribute('data-notice-status')).toBe('succeeded')
-    expect(mock.notifySystem).toHaveBeenCalledWith(zh.toastSucceededTitle, active.model)
+    expect(toast?.textContent).not.toContain(active.model)
+    expect(toast?.textContent).toContain('Seedance 1.0 pro')
+    expect(mock.notifySystem).toHaveBeenCalledWith(zh.toastSucceededTitle, 'Seedance 1.0 pro')
 
     fireEvent.click(view.container.querySelector('[data-action="toast-locate"]')!)
     expect(mock.locateNode).toHaveBeenCalledWith({ canvasId: active.canvasId, nodeId: active.nodeId })
@@ -301,7 +303,7 @@ describe('TaskBar component states and interactions', () => {
     })
     expect(view.container.querySelector('[data-hua-tasks-bar="true"]')).toBeNull()
 
-    const active = makeItem({ model: 'volcengine/seedance-1.0-pro', status: 'running', statusVersion: 1 })
+    const active = makeItem({ model: 'video/volcengine/seedance-1.0-pro', status: 'running', statusVersion: 1 })
     act(() => {
       mock.emitTask({ kind: 'updated', task: active })
     })

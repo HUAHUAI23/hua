@@ -25,6 +25,13 @@ import css from './tasks.module.css'
 
 type Translate = PropsLocale<'huaTasks'>['t']
 
+// Saved tasks can carry either provider/model or kind/provider/model.
+function taskModelName(model: string) {
+  if (!model.includes('/')) return model
+  return model.slice(model.lastIndexOf('/') + 1).replace(/[-_]+/g, ' ')
+    .replace(/^gpt\b/i, 'GPT').replace(/^[a-z]/, letter => letter.toUpperCase())
+}
+
 /** Host-backed actions injected into the bottom task bar component. */
 export interface TaskBarActions {
   readonly listTasks: () => Promise<readonly TaskQueueItem[]>
@@ -136,11 +143,12 @@ export function TaskBar({ actions, t, initialExpanded = false }: TaskBarProps) {
         const nextNotice = buildSettlementNotice(event.task)
         if (nextNotice && !seenNoticesRef.current.has(nextNotice.key)) {
           seenNoticesRef.current.add(nextNotice.key)
-          setNotice(nextNotice)
+          const model = taskModelName(nextNotice.model)
+          setNotice({ ...nextNotice, model })
           const title = t(noticeTitleKey(nextNotice.status))
           const body = nextNotice.errorCode
-            ? `${nextNotice.model} — ${t(mapTaskErrorLocaleKey(nextNotice.errorCode))}`
-            : nextNotice.model
+            ? `${model} — ${t(mapTaskErrorLocaleKey(nextNotice.errorCode))}`
+            : model
           dispatchSystemNotification(title, body, actions.notifySystem)
         }
       }
@@ -462,7 +470,7 @@ function TaskRow({ task, t, busy, onCancel, onRetry, onLocate }: TaskRowProps) {
     <li className={css.row} data-task-id={task.taskId} data-task-status={task.status}>
       <div className={css.rowTop}>
         <div className={css.rowMeta}>
-          <span className={css.modelName}>{task.model}</span>
+          <span className={css.modelName}>{taskModelName(task.model)}</span>
           <span className={statusBadgeClass(task.status)}>{t(mapTaskStatusLocaleKey(task.status))}</span>
           <span className={`${css.badge} ${css.badgeNeutral}`}>
             {task.source === 'byok' ? t('sourceByok') : t('sourceCloud')}
