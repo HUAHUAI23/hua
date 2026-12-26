@@ -13,6 +13,10 @@ async function install(database: HuaDb): Promise<{ ctx: Context; service: Prompt
   return { ctx, service: ctx.promptPacks }
 }
 
+function continuity(service: PromptPacks, locale: 'en' | 'zh-Hans' = 'en') {
+  return service.list('writing.screenplay', locale).find(item => item.key === 'continuity')!
+}
+
 describe('persistent prompt module overrides', () => {
   it('lists built-ins, saves a disabled override, and resets it', async () => {
     const { database, cleanup } = openTestDatabase()
@@ -24,11 +28,11 @@ describe('persistent prompt module overrides', () => {
 
     const saved = service.save('writing.screenplay', 'en', 'continuity', {
       content: 'User continuity rule', isEnabled: false,
-    }, null)
+    }, initial)
     expect(saved).toMatchObject({ key: 'continuity', content: 'User continuity rule', isEnabled: false, source: 'override', rev: 1 })
     expect(service.list('writing.screenplay', 'en').find(item => item.key === 'continuity')).toEqual(saved)
 
-    const reset = service.reset('writing.screenplay', 'en', 'continuity', saved.rev)
+    const reset = service.reset('writing.screenplay', 'en', 'continuity', saved)
     expect(reset).toMatchObject({ ...builtin, source: 'default', rev: 2 })
     expect(service.list('writing.screenplay', 'en').find(item => item.key === 'continuity')).toEqual(reset)
   })
@@ -39,7 +43,7 @@ describe('persistent prompt module overrides', () => {
     const { service } = await install(database)
     const saved = service.save('writing.screenplay', 'en', 'continuity', {
       content: 'English override', isEnabled: true,
-    }, null)
+    }, continuity(service))
     expect(service.list('writing.screenplay', 'zh-Hans').find(item => item.key === 'continuity')).toMatchObject({ source: 'default', rev: null })
     const assembled = service.assemble('writing.screenplay', 'en', { system: 'SYSTEM', output: 'OUTPUT' })
     expect(assembled).toContain('SYSTEM')
@@ -53,21 +57,44 @@ describe('persistent prompt module overrides', () => {
     const { database, cleanup } = openTestDatabase()
     onTestFinished(cleanup)
     const { service } = await install(database)
-    expect(() => service.save('writing.screenplay', 'en', 'missing', { content: 'x', isEnabled: true }, null))
+    expect(() => service.save('writing.screenplay', 'en', 'missing', { content: 'x', isEnabled: true }, continuity(service)))
       .toThrow(expect.objectContaining({ code: 'HUA_PROMPT_PACK_MODULE_NOT_FOUND' }))
-    const saved = service.save('writing.screenplay', 'en', 'continuity', { content: 'v1', isEnabled: true }, null)
-    expect(() => service.save('writing.screenplay', 'en', 'continuity', { content: 'v2', isEnabled: true }, null))
+    const saved = service.save('writing.screenplay', 'en', 'continuity', { content: 'v1', isEnabled: true }, continuity(service))
+    expect(() => service.save('writing.screenplay', 'en', 'continuity', { content: 'v2', isEnabled: true }, { ...saved, rev: null }))
       .toThrow(expect.objectContaining({ code: 'HUA_PROMPT_PACK_REV_CONFLICT', currentRev: saved.rev }))
-    const second = service.save('writing.screenplay', 'en', 'continuity', { content: 'v2', isEnabled: true }, saved.rev)
-    expect(() => service.reset('writing.screenplay', 'en', 'continuity', saved.rev))
+    const second = service.save('writing.screenplay', 'en', 'continuity', { content: 'v2', isEnabled: true }, saved)
+    expect(() => service.reset('writing.screenplay', 'en', 'continuity', saved))
       .toThrow(expect.objectContaining({ code: 'HUA_PROMPT_PACK_REV_CONFLICT', currentRev: second.rev }))
+  })
+
+  it('同键同修订号切包及切回原包后，旧草稿和重置均不能覆盖当前内容', async () => {
+    const { database, cleanup } = openTestDatabase()
+    onTestFinished(cleanup)
+    const { service } = await install(database)
+    const key = ['writing.screenplay', 'en', 'continuity'] as const
+    const a = service.save(...key, { content: 'A', isEnabled: true }, continuity(service))
+    const bPack = service.copyPackage('builtin', 'B', 0)
+    service.activatePackage(bPack.id, bPack.rev, a.activeRev)
+    const b = service.save(...key, { content: 'B', isEnabled: true }, continuity(service))
+    expect(b.rev).toBe(a.rev)
+    const draft = { content: 'A 草稿', isEnabled: false }
+    const conflict: unknown = expect.objectContaining({ code: 'HUA_PROMPT_PACK_REV_CONFLICT' })
+    expect(() => service.save(...key, draft, a)).toThrow(conflict)
+    expect(() => service.reset(...key, a)).toThrow(conflict)
+    expect(() => service.save(...key, draft, { ...a, activeRev: b.activeRev })).toThrow(conflict)
+    expect(continuity(service)).toEqual(b)
+    const original = service.readPackage(a.packageId, key[0], key[1])
+    service.activatePackage(a.packageId, original.pack.rev, b.activeRev)
+    expect(() => service.save(...key, draft, a)).toThrow(conflict)
+    expect(() => service.reset(...key, a)).toThrow(conflict)
+    expect(continuity(service)).toEqual({ ...a, activeRev: service.catalog().activeRev })
   })
 
   it('reopens the migration and preserves override revisions', async () => {
     const { database, path, cleanup } = openTestDatabase()
     onTestFinished(cleanup)
     const { service } = await install(database)
-    const saved = service.save('writing.screenplay', 'en', 'continuity', { content: 'persisted', isEnabled: true }, null)
+    const saved = service.save('writing.screenplay', 'en', 'continuity', { content: 'persisted', isEnabled: true }, continuity(service))
     database.close()
     const reopened = HuaDatabase.open({ ...Config({}), path, backupDirectory: `${path}.backups` })
     onTestFinished(() => { reopened.close() })
@@ -86,18 +113,21 @@ it('streams only committed changes to the selected language and reads back on re
   const abort = new AbortController()
   const iterator = service.watch(chain, 'en', abort.signal)[Symbol.asyncIterator]()
   expect((await iterator.next()).value).toEqual(service.list(chain, 'en'))
-  const pending = iterator.next()
+  const switched = iterator.next()
   const input = { content: 'Other', isEnabled: false }
-  service.save(chain, 'zh-Hans', 'continuity', input, null)
+  const copy = service.save(chain, 'zh-Hans', 'continuity', input, continuity(service, 'zh-Hans'))
+  expect((await switched).value).toContainEqual(expect.objectContaining({ packageId: copy.packageId, activeRev: copy.activeRev }))
+  const pending = iterator.next()
+  service.save(chain, 'zh-Hans', 'continuity', { ...input, content: 'Other locale' }, copy)
   const forged = { ...input, approved: true }
-  expect(() => service.save(chain, 'en', 'continuity', forged, null)).toThrow('HUA_PROMPT_PACK_INVALID_INPUT')
+  expect(() => service.save(chain, 'en', 'continuity', forged, continuity(service))).toThrow('HUA_PROMPT_PACK_INVALID_INPUT')
   await Promise.resolve()
-  const saved = service.save(chain, 'en', 'continuity', input, null)
+  const saved = service.save(chain, 'en', 'continuity', input, continuity(service))
   expect((await pending).value).toContainEqual(saved)
   const closed = iterator.next()
   abort.abort()
   expect((await closed).done).toBe(true)
-  const reset = service.reset(chain, 'en', 'continuity', saved.rev)
+  const reset = service.reset(chain, 'en', 'continuity', saved)
   const resumed = service.watch(chain, 'en', new AbortController().signal)[Symbol.asyncIterator]()
   expect((await resumed.next()).value).toContainEqual(reset)
   await resumed.return?.()

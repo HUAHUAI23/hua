@@ -2321,6 +2321,9 @@ importers:
       '@deepseek-ai/dsh-tools':
         specifier: workspace:~
         version: link:../../../../packages/core/tools
+      '@deepseek-ai/dsh-user-approval':
+        specifier: workspace:~
+        version: link:../../../../packages/interaction/user-approval
       '@deepseek-ai/dsh-util-values':
         specifier: workspace:~
         version: link:../../../../packages/util/values
@@ -2385,9 +2388,6 @@ importers:
       '@deepseek-ai/dsh-tool-testkit':
         specifier: workspace:~
         version: link:../../../../packages/test-support/tool-testkit
-      '@deepseek-ai/dsh-user-approval':
-        specifier: workspace:~
-        version: link:../../../../packages/interaction/user-approval
       '@hua/canvas-yjs':
         specifier: workspace:~
         version: link:../../canvas/canvas-yjs
@@ -3889,6 +3889,9 @@ importers:
       '@deepseek-ai/dsh-client-ui-slots':
         specifier: workspace:^
         version: link:../../../../packages/client/ui-slots
+      '@hua/db':
+        specifier: workspace:~
+        version: link:../../foundation/db
       '@testing-library/react':
         specifier: ^16.3.3
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.2))(@types/react@19.3.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)

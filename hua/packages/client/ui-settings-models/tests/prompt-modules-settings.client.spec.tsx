@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
+import { openTestDatabase } from '@hua/db'
+import { createPromptPacksService, PROMPT_PACK_MIGRATIONS } from '@hua/prompt-packs'
 import type {
   PromptChainKey,
   PromptLocale,
   PromptModuleInput,
-  PromptModuleState,
+  PromptModuleVersion,
+  SelectedPromptModule,
 } from '@hua/prompt-packs/types'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   PromptModulesSettingsSection,
   en,
@@ -17,8 +20,9 @@ import {
 
 afterEach(() => { cleanup() })
 
-const screenplayZhModules: readonly PromptModuleState[] = [
+const screenplayZhModules: readonly SelectedPromptModule[] = [
   {
+    packageId: 'A', activeRev: 1,
     key: 'role',
     name: '编剧角色',
     content: '你是一名专业影视编剧。',
@@ -28,6 +32,7 @@ const screenplayZhModules: readonly PromptModuleState[] = [
     rev: null,
   },
   {
+    packageId: 'A', activeRev: 1,
     key: 'pacing',
     name: '节奏控制',
     content: '保持紧凑叙事节奏。',
@@ -38,8 +43,9 @@ const screenplayZhModules: readonly PromptModuleState[] = [
   },
 ]
 
-const styleEnModules: readonly PromptModuleState[] = [
+const styleEnModules: readonly SelectedPromptModule[] = [
   {
+    packageId: 'A', activeRev: 1,
     key: 'visual_tone',
     name: 'Visual tone',
     content: 'Describe concrete lighting, palette, and lens texture.',
@@ -54,7 +60,7 @@ const translateEn = (key: ModelsSettingsLocaleKey): string => en[key]
 const translateZh = (key: ModelsSettingsLocaleKey): string => zh[key]
 
 function createWatchChannel() {
-  const queue: (readonly PromptModuleState[])[] = []
+  const queue: (readonly SelectedPromptModule[])[] = []
   let ready = Promise.withResolvers<undefined>()
   let aborted = false
   const watch: NonNullable<PromptModulesSettingsActions['watch']> = async function* (_chain, _locale, signal) {
@@ -78,7 +84,7 @@ function createWatchChannel() {
   }
   return {
     isAborted: () => aborted,
-    emit(snapshot: readonly PromptModuleState[]) {
+    emit(snapshot: readonly SelectedPromptModule[]) {
       queue.push(snapshot)
       ready.resolve(undefined)
     },
@@ -88,8 +94,8 @@ function createWatchChannel() {
 
 describe('PromptModulesSettingsSection', () => {
   it('renders loading state and then editable modules with revision badges and locked system/output protocols', async () => {
-    let resolveList!: (value: readonly PromptModuleState[]) => void
-    const list = vi.fn(() => new Promise<readonly PromptModuleState[]>(resolve => { resolveList = resolve }))
+    let resolveList!: (value: readonly SelectedPromptModule[]) => void
+    const list = vi.fn(() => new Promise<readonly SelectedPromptModule[]>(resolve => { resolveList = resolve }))
     const actions: PromptModulesSettingsActions = {
       list,
       save: vi.fn(),
@@ -149,14 +155,14 @@ describe('PromptModulesSettingsSection', () => {
   })
 
   it('edits content, toggles disabled state, saves override, and resets back to built-in default', async () => {
-    const savedState: PromptModuleState = {
+    const savedState: SelectedPromptModule = {
       ...screenplayZhModules[0]!,
       content: '你是一名电影编剧，偏重写实风格。',
       isEnabled: false,
       source: 'override',
       rev: 1,
     }
-    const resetState: PromptModuleState = {
+    const resetState: SelectedPromptModule = {
       ...screenplayZhModules[0]!,
       source: 'default',
       rev: 2,
@@ -192,7 +198,7 @@ describe('PromptModulesSettingsSection', () => {
         'zh-Hans',
         'role',
         { content: savedState.content, isEnabled: false },
-        null,
+        { packageId: 'A', activeRev: 1, rev: null },
       )
     })
 
@@ -205,7 +211,7 @@ describe('PromptModulesSettingsSection', () => {
     fireEvent.click(enabledResetBtn)
 
     await waitFor(() => {
-      expect(reset).toHaveBeenCalledWith('writing.screenplay', 'zh-Hans', 'role', 1)
+      expect(reset).toHaveBeenCalledWith('writing.screenplay', 'zh-Hans', 'role', { packageId: 'A', activeRev: 1, rev: 1 })
     })
     expect(await within(firstCard).findByText(`${en.promptsModuleRevPrefix} 2`)).toBeTruthy()
     expect(within(firstCard).getByText(en.promptsModuleSourceDefault)).toBeTruthy()
@@ -213,26 +219,26 @@ describe('PromptModulesSettingsSection', () => {
   })
 
   it('preserves unsaved draft on revision conflict and supports both syncing revision and reloading latest', async () => {
-    const serverRev3: PromptModuleState = {
+    const serverRev3: SelectedPromptModule = {
       ...screenplayZhModules[1]!,
       content: '来自其他窗口的修订 v3。',
       isEnabled: true,
       source: 'override',
       rev: 3,
     }
-    const serverRev4: PromptModuleState = {
+    const serverRev4: SelectedPromptModule = {
       ...serverRev3,
       content: '我的本地草稿（合并后保存）。',
       isEnabled: false,
       rev: 4,
     }
-    const serverRev5: PromptModuleState = {
+    const serverRev5: SelectedPromptModule = {
       ...serverRev3,
       content: '来自其他窗口的修订 v5。',
       isEnabled: true,
       rev: 5,
     }
-    const list = vi.fn<() => Promise<readonly PromptModuleState[]>>()
+    const list = vi.fn<() => Promise<readonly SelectedPromptModule[]>>()
       .mockResolvedValueOnce(screenplayZhModules)
       .mockResolvedValueOnce([screenplayZhModules[0]!, serverRev3])
       .mockResolvedValueOnce([screenplayZhModules[0]!, serverRev5])
@@ -244,8 +250,8 @@ describe('PromptModulesSettingsSection', () => {
       locale: PromptLocale,
       moduleKey: string,
       input: PromptModuleInput,
-      expectedRev: number | null,
-    ) => Promise<PromptModuleState>>()
+      expected: PromptModuleVersion,
+    ) => Promise<SelectedPromptModule>>()
       .mockRejectedValueOnce(conflictError)
       .mockResolvedValueOnce(serverRev4)
       .mockRejectedValueOnce(conflictError)
@@ -283,7 +289,7 @@ describe('PromptModulesSettingsSection', () => {
         'zh-Hans',
         'pacing',
         { content: serverRev4.content, isEnabled: false },
-        3,
+        { packageId: 'A', activeRev: 1, rev: 3 },
       )
     })
     expect(await within(pacingCard).findByText(`${en.promptsModuleRevPrefix} 4`)).toBeTruthy()
@@ -300,6 +306,69 @@ describe('PromptModulesSettingsSection', () => {
     })
     expect(within(pacingCard).queryByTestId('prompt-module-conflict')).toBeNull()
     expect(within(pacingCard).getByTestId('prompt-module-rev').textContent).toBe(`${en.promptsModuleRevPrefix} 5`)
+  })
+
+  it.each(['先收到订阅', '先收到保存结果'])('%s时，依次保存内置包的两个草稿只创建一个个人包', async order => {
+    const { database, cleanup: close } = openTestDatabase()
+    onTestFinished(close)
+    database.registerBackupTable({ table: 'prompt_modules', entityType: 'prompt_module' })
+    database.registerBackupTable({ table: 'prompt_packages', entityType: 'prompt_package' })
+    database.registerMigrations('prompt_packs', PROMPT_PACK_MIGRATIONS)
+    const service = createPromptPacksService(database)
+    const channel = createWatchChannel()
+    const firstReply = Promise.withResolvers<undefined>()
+    const actions: PromptModulesSettingsActions = {
+      list: async (...args) => service.list(...args),
+      save: async (...args) => {
+        const saved = service.save(...args)
+        await firstReply.promise
+        return saved
+      },
+      reset: async (...args) => service.reset(...args),
+      watch: channel.watch,
+    }
+    render(<PromptModulesSettingsSection actions={actions} t={translateZh} />)
+    const cards = await screen.findAllByTestId('prompt-module-card')
+    const first = within(cards[0]!)
+    const second = within(cards[1]!)
+    const secondText = second.getByRole<HTMLTextAreaElement>('textbox')
+    fireEvent.change(first.getByRole('textbox'), { target: { value: '第一处修改' } })
+    fireEvent.change(secondText, { target: { value: '第二处修改' } })
+    const saveButton = { name: zh.promptsModuleActionSave }
+    fireEvent.click(first.getByRole('button', saveButton))
+    const snapshot = service.list('writing.screenplay', 'zh-Hans')
+    if (order === '先收到订阅') await act(async () => { channel.emit(snapshot) })
+    await act(async () => { firstReply.resolve(undefined) })
+    if (order === '先收到保存结果') await act(async () => { channel.emit(snapshot) })
+
+    expect(secondText.value).toBe('第二处修改')
+    expect(second.queryByRole('alert')).toBeNull()
+    const save = second.getByRole<HTMLButtonElement>('button', saveButton)
+    expect(save.disabled).toBe(false)
+    await act(async () => { fireEvent.click(save) })
+    const personal = service.catalog().packages.filter(pack => !pack.builtin)
+    expect(personal).toHaveLength(1)
+    expect(personal[0]).toMatchObject({ active: true, id: snapshot[0]!.packageId })
+    expect(service.list('writing.screenplay', 'zh-Hans').slice(0, 2).map(item => item.content))
+      .toEqual(['第一处修改', '第二处修改'])
+  })
+
+  it('同键同修订号切包时保留草稿，重载后只显示新包正文', async () => {
+    const channel = createWatchChannel()
+    const original = screenplayZhModules[1]!
+    const other = { ...original, packageId: 'B', activeRev: 2, content: 'B 正文' }
+    const list = vi.fn().mockResolvedValueOnce([original]).mockResolvedValue([other])
+    render(<PromptModulesSettingsSection actions={{ list, save: vi.fn(), reset: vi.fn(), watch: channel.watch }} t={translateZh} />)
+    const textarea = await screen.findByRole<HTMLTextAreaElement>('textbox')
+    fireEvent.change(textarea, { target: { value: 'A 草稿' } })
+    await act(async () => { channel.emit([other]) })
+    expect(await screen.findByText(zh.promptsModulePackageConflict)).toBeTruthy()
+    expect(textarea.value).toBe('A 草稿')
+    for (const name of [zh.promptsModuleConflictReloadKeepDraft, zh.promptsModuleActionSave, zh.promptsModuleActionReset]) {
+      expect(screen.getByRole<HTMLButtonElement>('button', { name }).disabled).toBe(true)
+    }
+    fireEvent.click(screen.getByRole('button', { name: zh.promptsModuleConflictReloadLatest }))
+    await waitFor(() => { expect(textarea.value).toBe('B 正文') })
   })
 
   it('preserves dirty draft and raises conflict when watch stream delivers a newer server revision', async () => {
@@ -321,13 +390,13 @@ describe('PromptModulesSettingsSection', () => {
     const pacingTextarea = within(pacingCard).getByRole('textbox') as HTMLTextAreaElement
     fireEvent.change(pacingTextarea, { target: { value: '本地未保存的节奏草稿' } })
 
-    const updatedRole: PromptModuleState = {
+    const updatedRole: SelectedPromptModule = {
       ...screenplayZhModules[0]!,
       content: '远端更新后的编剧角色。',
       source: 'override',
       rev: 1,
     }
-    const updatedPacing: PromptModuleState = {
+    const updatedPacing: SelectedPromptModule = {
       ...screenplayZhModules[1]!,
       content: '远端更新后的节奏控制。',
       source: 'override',
@@ -353,7 +422,7 @@ describe('PromptModulesSettingsSection', () => {
   })
 
   it('validates empty content, supports load error retry, and renders Chinese copy', async () => {
-    const list = vi.fn<() => Promise<readonly PromptModuleState[]>>()
+    const list = vi.fn<() => Promise<readonly SelectedPromptModule[]>>()
       .mockRejectedValueOnce(new Error('host offline'))
       .mockResolvedValueOnce(screenplayZhModules)
 
@@ -376,30 +445,30 @@ describe('PromptModulesSettingsSection', () => {
   })
 
   it('clears saving and resetting busy states even when manual refresh completes while a write is in flight', async () => {
-    const rev1: PromptModuleState = {
+    const rev1: SelectedPromptModule = {
       ...screenplayZhModules[0]!,
       content: '初始覆盖内容 v1。',
       source: 'override',
       rev: 1,
     }
-    const rev2: PromptModuleState = {
+    const rev2: SelectedPromptModule = {
       ...rev1,
       content: '保存后的内容 v2。',
       rev: 2,
     }
-    const rev3Reset: PromptModuleState = {
+    const rev3Reset: SelectedPromptModule = {
       ...screenplayZhModules[0]!,
       source: 'default',
       rev: 3,
     }
-    let resolveSave!: (value: PromptModuleState) => void
+    let resolveSave!: (value: SelectedPromptModule) => void
     let rejectReset!: (error: Error) => void
-    const list = vi.fn<() => Promise<readonly PromptModuleState[]>>()
+    const list = vi.fn<() => Promise<readonly SelectedPromptModule[]>>()
       .mockResolvedValueOnce([rev1])
       .mockResolvedValueOnce([rev2])
       .mockResolvedValueOnce([rev3Reset])
-    const save = vi.fn(() => new Promise<PromptModuleState>(resolve => { resolveSave = resolve }))
-    const reset = vi.fn(() => new Promise<PromptModuleState>((_resolve, reject) => { rejectReset = reject }))
+    const save = vi.fn(() => new Promise<SelectedPromptModule>(resolve => { resolveSave = resolve }))
+    const reset = vi.fn(() => new Promise<SelectedPromptModule>((_resolve, reject) => { rejectReset = reject }))
 
     render(<PromptModulesSettingsSection actions={{ list, save, reset }} t={translateEn} />)
 
@@ -447,14 +516,14 @@ describe('PromptModulesSettingsSection', () => {
 
   it('preserves local draft when watch initializes before initial list resolves and ignores stale snapshots', async () => {
     const channel = createWatchChannel()
-    const rev1: PromptModuleState = {
+    const rev1: SelectedPromptModule = {
       ...screenplayZhModules[0]!,
       content: '首帧修订 v1。',
       source: 'override',
       rev: 1,
     }
-    let resolveInitialList!: (value: readonly PromptModuleState[]) => void
-    const list = vi.fn(() => new Promise<readonly PromptModuleState[]>(resolve => { resolveInitialList = resolve }))
+    let resolveInitialList!: (value: readonly SelectedPromptModule[]) => void
+    const list = vi.fn(() => new Promise<readonly SelectedPromptModule[]>(resolve => { resolveInitialList = resolve }))
 
     const { unmount } = render(
       <PromptModulesSettingsSection
@@ -494,23 +563,23 @@ describe('PromptModulesSettingsSection', () => {
 
   it('adopts known latest revision or reloads from Host when discarding draft after conflict', async () => {
     const channel = createWatchChannel()
-    const rev1: PromptModuleState = {
+    const rev1: SelectedPromptModule = {
       ...screenplayZhModules[0]!,
       content: '修订 v1。',
       source: 'override',
       rev: 1,
     }
-    const rev2: PromptModuleState = {
+    const rev2: SelectedPromptModule = {
       ...rev1,
       content: '远端最新修订 v2。',
       rev: 2,
     }
-    const rev3: PromptModuleState = {
+    const rev3: SelectedPromptModule = {
       ...rev1,
       content: '远端最新修订 v3。',
       rev: 3,
     }
-    const list = vi.fn<() => Promise<readonly PromptModuleState[]>>()
+    const list = vi.fn<() => Promise<readonly SelectedPromptModule[]>>()
       .mockResolvedValueOnce([rev1])
       .mockResolvedValueOnce([rev3])
     const save = vi.fn().mockRejectedValueOnce(

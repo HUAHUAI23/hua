@@ -28,6 +28,37 @@ export const PROMPT_PACK_MIGRATIONS: readonly ModuleMigration[] = [{
         ON prompt_modules(chain_key, locale, updated_at DESC, id DESC);
     `)
   },
+}, {
+  version: 2,
+  up(db) {
+    db.exec(`
+      CREATE TABLE prompt_packages (
+        id TEXT PRIMARY KEY NOT NULL CHECK (id GLOB '${uuidV7}'),
+        name TEXT NOT NULL,
+        description TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        deleted_at INTEGER,
+        rev INTEGER NOT NULL CHECK (rev > 0),
+        origin_device_id TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE prompt_selection (
+        id TEXT PRIMARY KEY NOT NULL CHECK (id GLOB '${uuidV7}'),
+        singleton INTEGER NOT NULL UNIQUE CHECK (singleton = 1),
+        package_id TEXT REFERENCES prompt_packages(id),
+        rev INTEGER NOT NULL CHECK (rev > 0),
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      ) STRICT;
+      DROP INDEX prompt_modules_scope;
+      ALTER TABLE prompt_modules ADD COLUMN package_id TEXT REFERENCES prompt_packages(id);
+      ALTER TABLE prompt_modules ADD COLUMN name TEXT;
+      ALTER TABLE prompt_modules ADD COLUMN ordinal INTEGER;
+      ALTER TABLE prompt_modules ADD COLUMN edit_rev INTEGER;
+      CREATE UNIQUE INDEX prompt_modules_scope
+        ON prompt_modules(package_id, chain_key, locale, module_key) WHERE deleted_at IS NULL;
+    `)
+  },
 }]
 
 /** Host migration plugin name. */

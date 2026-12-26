@@ -6,6 +6,7 @@ import { defineHuaTool, huaToolText } from '@hua/agent-kit'
 import type { ChainRequest, ChainRun } from '@hua/chains'
 import { catalog, locale } from './catalog.ts'
 import { rejectExtraKeys, toChainToolError } from './errors.ts'
+import { registerPromptTools } from './prompts.ts'
 import { finish } from './read.ts'
 import { parseChainRunRequest, resolveBinding, sameScope, type BoundScope } from './request.ts'
 
@@ -110,6 +111,7 @@ function register(ctx: Context, entry: Entry) {
 
 /** @param ctx - Agent 或预设的工具作用域。 */
 export function apply(ctx: Context): void {
+  ctx.inject(['promptPacks'], registerPromptTools)
   for (const entry of catalog) {
     ctx.inject(['chains', entry.chain === 'shots_compile' ? 'chainPreview' : 'chainSpend'], scope => {
       register(scope, entry)

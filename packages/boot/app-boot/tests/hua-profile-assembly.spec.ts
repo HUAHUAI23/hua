@@ -97,10 +97,10 @@ it('composes and mounts the generation services from the Hua base profile', asyn
     'zh-Hans',
     targetModule.key,
     { content: `${targetModule.content}\n自定义补充`, isEnabled: false },
-    targetModule.rev,
+    targetModule,
   )
   expect(savedModule).toMatchObject({ key: targetModule.key, source: 'override', isEnabled: false, rev: 1 })
-  const resetModule = context.promptPacks.reset('writing.screenplay', 'zh-Hans', targetModule.key, savedModule.rev)
+  const resetModule = context.promptPacks.reset('writing.screenplay', 'zh-Hans', targetModule.key, savedModule)
   expect(resetModule).toMatchObject({ key: targetModule.key, source: 'default', content: targetModule.content, rev: 2 })
   for (const kind of ['image', 'video'] as const) {
     const expectedKeys = modelCatalog.BUILT_IN_CATALOG

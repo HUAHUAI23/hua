@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
 import { newCanvasId, newMediaObjectId, newNodeId } from '@hua/ids'
@@ -331,17 +331,19 @@ it.each(['submit', 'menu'])('binds a draft prompt to asset keys via %s', async e
   }
   render(<Surface canvasId={canvasId} actions={actions} images={imageService()} generation={generation} t={translate as never} />)
   const input = await screen.findByLabelText('draftPrompt')
-  await vi.waitFor(() => { expect(screen.getByLabelText('draftAdd').hasAttribute('disabled')).toBe(false) })
+  const draft = input.closest('form')!
+  const addButton = () => within(draft).getByRole('button', { name: 'newNode' })
+  await vi.waitFor(() => { expect(addButton().hasAttribute('disabled')).toBe(false) })
   fireEvent.change(input, { target: { value: '@灯塔' } })
   expect((await screen.findByRole('alert')).textContent).toContain('@灯塔（场景） / @灯塔（道具）')
-  fireEvent.submit(input.closest('form')!)
+  fireEvent.submit(draft)
   expect(edit).not.toHaveBeenCalled()
   fireEvent.change(input, { target: { value: '夜晚的@旧港口' } })
   expect(screen.queryByRole('alert')).toBeNull()
   if (entry === 'submit') {
-    fireEvent.submit(input.closest('form')!)
+    fireEvent.submit(draft)
   } else {
-    fireEvent.click(screen.getByLabelText('draftAdd'))
+    fireEvent.click(addButton())
     fireEvent.click(screen.getByRole('menuitem', { name: /^image/ }))
   }
   await vi.waitFor(() => { expect(updateNode).toHaveBeenCalled() })
