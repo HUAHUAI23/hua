@@ -305,3 +305,20 @@ it('从原文创建并按修订管理作品和分集，删除须单次授权', a
   expect(await change('delete', 7)).toMatchObject({ value: { status: 'deleted', scriptId } })
   expect(approval).toHaveBeenCalledTimes(3)
 })
+
+it('未指定方法时使用内置方法创建作品，回执不含模块正文', async () => {
+  const { invoke, service, scope, doc } = await host()
+  const before = service.listMethods(scope)
+  const args = {
+    title: '渡口', source: { documentId: doc.id, version: 1 }, episodes: [{ episode: 1, title: '相遇' }],
+  }
+  const result = await invoke('create', args)
+  expect(result.isError).toBe(false)
+  expect((await invoke('create', args)).isError).toBe(false)
+  expect(service.list(scope).items).toHaveLength(2)
+  expect(service.listMethods(scope)).toEqual(before)
+  const work = service.read(service.list(scope).items[0]!.id)
+  expect(work.method.modules).toHaveLength(41)
+  expect(work.method.stages.map(stage => stage.steps.length)).toEqual([5, 6, 6, 6])
+  expect(JSON.stringify(result)).not.toContain('method_reference')
+})

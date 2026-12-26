@@ -9,17 +9,20 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { CreateDocumentInput, DocumentId, DocumentScope } from '@hua/documents'
-import { newCanvasId, newNodeId, type NodeId } from '@hua/ids'
+import { newCanvasId, newNodeId, uuidv7, type NodeId } from '@hua/ids'
 import type {
   CreateFromTextInput,
   CreateScriptInput,
+  MethodDefinition,
   MethodId,
   Page,
   PageOf,
   MethodSummary,
   Position,
+  RequestId,
   ScriptId,
   ScriptView,
+  StageId,
   StepId,
 } from '@hua/playbooks'
 import { defaultMethod } from '@hua/playbooks'
@@ -154,7 +157,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     fireEvent.click(await screen.findByTestId('playbooks-new-script-card'))
     const modal = within(await screen.findByTestId('create-script-modal'))
     const count = () => modal.getByLabelText<HTMLInputElement>(zh.fieldEpisodes).value
-    await waitFor(() => { expect(modal.getByTestId('playbook-method-picker-trigger').textContent).toContain(defaultMethod('zh-Hans').name) })
+    await waitFor(() => { expect(modal.getByTestId('playbook-method-picker-trigger').textContent).toContain('短剧创作') })
     expect(modal.queryByRole('radiogroup')).toBeNull()
     expect(count()).toBe('5')
 
@@ -178,13 +181,59 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     expect(view.source).toEqual({ documentId: document!.id, version: 1 })
     expect(view.episodes).toEqual([{ episode: 1, title: '第 1 集' }, { episode: 2, title: '第 2 集' }])
     expect(bench.playbooks.listMethods(scope).items).toHaveLength(0)
-    expect(view.method).toMatchObject({ name: defaultMethod('zh-Hans').name, language: 'zh-Hans', stageCount: 4 })
+    expect(view.method).toMatchObject({ name: '短剧创作', language: 'zh-Hans', stageCount: 4 })
+
+    expect(view.method.stages.map(stage => stage.steps.length)).toEqual([5, 6, 6, 6])
+    expect(view.method.modules).toHaveLength(41)
 
     // 回到列表后卡片给出简介和集数。
     fireEvent.click(screen.getByTestId('script-detail-back'))
     const card = await screen.findByTestId(`playbook-script-card-${script!.id}`)
     await waitFor(() => { expect(card.textContent).toContain('第一集林岚抵达雾港') })
     expect(card.textContent).toContain('共 2 集')
+  })
+
+  it('新建默认选 23 步，旧四步作品打开后仍按原快照续写', async () => {
+    const scope: DocumentScope = { kind: 'canvas', id: newCanvasId() }
+    const { playbooks, documents, actions } = createFakeWorkbench([{ id: scope.id, title: '旧作' }])
+    const stages = ['synopsis', 'outline', 'beats', 'script'].map((key, index) => {
+      const id = brandString<StepId>(key)
+      return {
+        id: brandString<StageId>(key), title: key,
+        ...(index >= 2 && { episodic: { batchSize: 3, resumeStep: id, continuity: 1 } }),
+        steps: [{
+          id, title: key, instruction: key, scope: index >= 2 ? 'episode' as const : 'series' as const,
+          context: [{ kind: 'source' as const }],
+        }],
+      }
+    })
+    const legacy = playbooks.publish(scope, {
+      name: '四步短剧', language: 'zh-Hans', formatVersion: 1, stages,
+      delivery: { stageId: stages[3]!.id, stepId: stages[3]!.steps[0]!.id },
+    })
+    const source = documents.create(scope, { kind: 'text', title: '原文', content: '雨夜渡口', author: 'person' })
+    const work = playbooks.create(scope, {
+      title: '渡口', methodId: legacy.id, source: { documentId: source.id, version: 1 }, episodes: [{ episode: 1, title: '相遇' }],
+    })
+    playbooks.setDefaultMethod(scope, null)
+    render(<PlaybooksWorkspace documentCopy={documentCopy} actions={actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('zh')} />)
+    fireEvent.click(await screen.findByTestId('playbooks-new-script-card'))
+    const modal = within(await screen.findByTestId('create-script-modal'))
+    await waitFor(() => { expect(modal.getByTestId('playbook-method-picker-trigger').textContent).toContain('短剧创作') })
+    const picker = modal.getByTestId('playbook-method-picker-trigger')
+    fireEvent.click(picker)
+    fireEvent.click(await modal.findByRole('button', { name: /四步短剧/ }))
+    expect(picker.textContent).toContain(legacy.name)
+    fireEvent.click(modal.getByRole('button', { name: '取消' }))
+    fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
+    await screen.findByTestId('script-detail-title')
+    const view = playbooks.read(work.id)
+    expect(view.method).toEqual(legacy)
+    const step = { scriptId: work.id, expectedRevision: view.revision, ...view.focus }
+    const run = playbooks.run(step, playbooks.estimate(step).id, brandString<RequestId>(uuidv7()))
+    await vi.waitFor(() => { expect(playbooks.reconcile(run.id).state).toBe('awaiting_checkpoint') })
+    playbooks.decide(step, run.id, 'adopt')
+    expect(playbooks.read(work.id).focus.stageId).toBe(stages[1]!.id)
   })
 
   it('hides episode controls and totals for a whole-work method even when the source mentions episodes', async () => {
@@ -201,6 +250,8 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     render(<PlaybooksWorkspace documentCopy={documentCopy} actions={bench.actions} queryClient={createPlaybooksQueryClient()} t={createTranslator('zh')} />)
     fireEvent.click(await screen.findByTestId('playbooks-new-script-card'))
     const modal = within(await screen.findByTestId('create-script-modal'))
+    fireEvent.click(modal.getByTestId('playbook-method-picker-trigger'))
+    fireEvent.click(await modal.findByRole('button', { name: /随笔写作/ }))
     fireEvent.change(modal.getByLabelText(zh.fieldTitle), { target: { value: '观后感' } })
     fireEvent.change(modal.getByLabelText(zh.fieldSource), { target: { value: '第八集的结尾' } })
     const submit = modal.getByRole<HTMLButtonElement>('button', { name: '新建作品' })
@@ -444,7 +495,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     await waitFor(() => {
       expect(within(modal).getByTestId('create-script-document').textContent).toContain(source.title)
     })
-    fireEvent.change(within(modal).getByLabelText(en.fieldEpisodes), { target: { value: '2' } })
+    fireEvent.change(await within(modal).findByLabelText(en.fieldEpisodes), { target: { value: '2' } })
     fireEvent.click(within(modal).getByRole('button', { name: en.createSubmit }))
     expect((await within(modal).findByRole('alert')).textContent).toContain('Failed to save or load Writing data.')
 
@@ -573,7 +624,7 @@ describe('PlaybooksWorkspace empty, error, duplicate-submit, wizard, and round-t
     })
 
     // Configure 2 episodes
-    fireEvent.change(within(modal).getByLabelText(en.fieldEpisodes), { target: { value: '2' } })
+    fireEvent.change(await within(modal).findByLabelText(en.fieldEpisodes), { target: { value: '2' } })
 
     const submitButton = within(modal).getByRole<HTMLButtonElement>('button', { name: en.createSubmit })
     await waitFor(() => { expect(submitButton.disabled).toBe(false) })
@@ -791,6 +842,7 @@ describe('ui-playbooks Cordis client plugin registration', () => {
         create: vi.fn(async (s: DocumentScope | null, input: CreateScriptInput) => ({ ok: true as const, value: bench.playbooks.create(s ?? scope, input) })),
         listMethods: vi.fn(async (s?: DocumentScope, page?: Page) => ({ ok: true as const, value: bench.playbooks.listMethods(s ?? scope, page) })),
         method: vi.fn(async (id: MethodId) => ({ ok: true as const, value: bench.playbooks.method(id) })),
+        publish: vi.fn(async (s: DocumentScope, definition: MethodDefinition) => ({ ok: true as const, value: bench.playbooks.publish(s, definition) })),
         watch: vi.fn(() => (async function* () {})()),
       },
       canvas: {
@@ -951,6 +1003,39 @@ describe('method editor', () => {
     fireEvent.click(await screen.findByText(en.editCopy))
     return { bench, script, method, reset: () => reset?.(), editor: within(screen.getByRole('dialog')) }
   }
+
+  it('publishes a copied built-in script stage with its own prior episodes', async () => {
+    const { bench, editor, method } = await openEditor(true)
+    fireEvent.click(editor.getAllByText(en.copyStage).at(-1)!)
+    fireEvent.click(editor.getByText(en.publish))
+    await waitFor(() => { expect(screen.queryByRole('dialog', { name: en.editorTitle })).toBeNull() })
+    const saved = bench.playbooks.listMethods(method.scope).defaultMethod!
+    const stages = bench.playbooks.method(saved.id).stages
+    expect(stages).toHaveLength(defaultMethod('en').stages.length + 1)
+    const copy = stages.at(-1)!
+    expect(copy.id).not.toBe(stages.at(-2)!.id)
+    expect(copy.steps).toHaveLength(6)
+    for (const step of copy.steps) {
+      expect(step.context).toContainEqual({ kind: 'continuity', stageId: copy.id, count: 3 })
+    }
+  })
+
+  it.each([0, 5])('publishes the built-in script after disabling continuity and setting it to %i', async count => {
+    const { bench, editor, method } = await openEditor(true)
+    const input = editor.getAllByLabelText(en.continuity).at(-1)!
+    fireEvent.change(input, { target: { value: '0' } })
+    if (count) fireEvent.change(input, { target: { value: String(count) } })
+    fireEvent.click(editor.getByText(en.publish))
+    await waitFor(() => { expect(screen.queryByRole('dialog', { name: en.editorTitle })).toBeNull() })
+    const saved = bench.playbooks.listMethods(method.scope).defaultMethod!
+    const script = bench.playbooks.method(saved.id).stages.at(-1)!
+    expect(script.episodic?.continuity).toBe(count)
+    for (const step of script.steps) {
+      expect(step.context.filter(ref => ref.kind === 'continuity')).toEqual(
+        count ? [{ kind: 'continuity', stageId: script.id, count }] : [],
+      )
+    }
+  })
 
   it('saves an edited built-in as a new default while keeping the old work and original instructions', async () => {
     const { bench, editor, method, script } = await openEditor(true)
