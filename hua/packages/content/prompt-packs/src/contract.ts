@@ -3,6 +3,8 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
 import { z } from 'zod'
 import { assemblePrompt } from './assembly.ts'
 import type {
+  ModuleSaveResult, PackageSaveResult, PromptCatalog, PromptModuleDraft, PromptPackage,
+  PromptPackageInfo, PromptPackageView, PromptPreview,
   PromptAssemblyInput,
   PromptChainKey,
   PromptLocale,
@@ -26,6 +28,9 @@ export function parsePromptModuleInput(value: unknown): PromptModuleInput {
 /** Stable failures raised by prompt module reads and writes. */
 export const HUA_PROMPT_PACK_ERROR_CODES = [
   'HUA_PROMPT_PACK_INVALID_INPUT',
+  'HUA_PROMPT_PACK_NOT_FOUND',
+  'HUA_PROMPT_PACK_ACTIVE',
+  'HUA_PROMPT_PACK_PROTOCOL_UNAVAILABLE',
   'HUA_PROMPT_PACK_FORBIDDEN',
   'HUA_PROMPT_PACK_MODULE_NOT_FOUND',
   'HUA_PROMPT_PACK_REV_CONFLICT',
@@ -48,6 +53,18 @@ export class PromptPackError extends HarnessError {
 
 /** Host service for built-in modules and local user overrides. */
 export interface PromptPacks {
+  catalog(): PromptCatalog
+  readPackage(id: string, chain: PromptChainKey, locale: PromptLocale): PromptPackageView
+  capture(chain: PromptChainKey, locale: PromptLocale): PromptPackageView
+  createPackage(info: PromptPackageInfo): PromptPackage
+  copyPackage(id: string, name: string, expectedRev: number): PromptPackage
+  updatePackage(id: string, info: PromptPackageInfo, expectedRev: number): PackageSaveResult
+  deletePackage(id: string, expectedRev: number): void
+  activatePackage(id: string, expectedRev: number, activeRev: number): PromptPackage
+  exportPackage(id: string): string
+  importPackage(data: string): PromptPackage
+  replaceModules(id: string, chain: PromptChainKey, locale: PromptLocale, items: readonly PromptModuleDraft[], expectedRev: number): ModuleSaveResult
+  preview(id: string, chain: PromptChainKey, locale: PromptLocale): PromptPreview
   /**
    * @param chain - The CHN chain key.
    * @param locale - The prompt language.

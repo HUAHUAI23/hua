@@ -1,4 +1,4 @@
-# CHN 内置提示词包
+# CHN 提示词包
 
 `prompts/<语言>/<mina 入口键>.md` 保存每条链的可编辑默认模块。用 `## [key] 显示名称` 开始一个模块，正文按文件顺序组装。模块键以小写字母开头，后续可用小写字母、数字和连字符。改名或移动时保留原键，便于后续按键应用用户覆盖。键和显示名称各自在文件内唯一。
 
@@ -16,6 +16,10 @@
 
 `getPromptPack('writing.screenplay', 'zh-Hans')` 按 [CHN §1](../../../docs/modules/CHN.md) 的 mina 入口键和语言读取静态索引。按 `order` 遍历键，从 `byKey` 读取模块。中英文各自保留源文件顺序。包的 `digest` 是有序模块数组 JSON 的 SHA-256，改顺序、标题、默认启用状态或正文都会更新。单个模块用 `getPromptModule(chain, locale, key)` 读取，键不存在时抛错。
 
-本包提供 `ctx.promptPacks` Host 服务。用户覆盖保存在 `prompt_modules`，按链、语言和模块键隔离，并使用预期修订号检查并发写入。`list` 按内置顺序返回覆盖或默认内容，`reset` 写墓碑后恢复对应默认模块。`assemble` 只把系统协议、启用的中间层模块和输出协议按固定顺序拼接，协议两端不进入用户可编辑数据。
+## 个人包
 
-迁移和 Host 服务由 `hua-prompt-packs` 插件注册。本机所有者通过 `promptPacks` Remote 调用 `list`、`save` 和 `reset`，保存时仅接收正文与启用状态。`watch(chain, locale)` 在首次连接、重连和该清单修订后返回当前模块，连续修改可合并。`assemble` 仅供 Host 使用。内置包随应用发布，数据库只保存用户覆盖。
+本机所有者通过 `ctx.promptPacks` 或同名 Remote 的 `catalog` 查看包、模块总数及生效状态。内置包 ID 为 `builtin`，只读。用 `createPackage` 建空包、`copyPackage` 复制指定版本、`updatePackage` 修改名称与说明、`activatePackage` 切换、`deletePackage` 删除未生效的个人包。激活时还要提供目录中的 `activeRev`。导出和导入通过 `exportPackage` 与 `importPackage` 传递 `hua.prompt-package.v1` JSON 字符串。导入生成独立的未激活包。
+
+`readPackage(id, chain, locale)` 返回包和有序模块。用 `replaceModules(id, chain, locale, items, expectedRev)` 保存该清单，保留既有模块的 key，新增时省略 key，省略整项表示删除。每项还要传 name、content 和 isEnabled。修改清单或元数据时传包的 rev，收到 conflict 时用返回的当前版本和 draft 处理冲突。预览通过 `preview` 读取只读的系统协议、已启用模块、输出要求及完整提示词。协议来自链插件。
+
+Host 的 `capture` 一次读取生效包和指定语言的模块。旧设置页的 `list`、`save`、`reset`、`watch` 沿用模块修订号。首次覆盖内置模块会复制并激活个人包。升级时已有覆盖自动转入个人包，保留停用状态。包与模块经 `writeSyncable` 备份，生效选择保留在本机。

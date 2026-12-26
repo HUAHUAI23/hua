@@ -55,3 +55,49 @@ export interface PromptPack {
 }
 
 export type PromptPackIndex = Readonly<Record<PromptLocale, Readonly<Record<PromptChainKey, PromptPack>>>>
+
+/** 可移植的模块，省略 key 表示新增。 */
+export interface PromptModuleDraft extends PromptModuleInput {
+  readonly key?: string | undefined
+  readonly name: string
+}
+
+export interface PromptPackageInfo {
+  readonly name: string
+  readonly description: string
+}
+
+export interface PromptPackage extends PromptPackageInfo {
+  readonly id: string
+  readonly rev: number
+  readonly builtin: boolean
+  readonly active: boolean
+  readonly moduleCount: number
+}
+
+/** 切包与修改正文各自比较版本。 */
+export interface PromptCatalog {
+  readonly activeRev: number
+  readonly packages: readonly PromptPackage[]
+}
+
+export interface PromptPackageView {
+  readonly pack: PromptPackage
+  readonly modules: readonly PromptModuleState[]
+}
+
+export interface PromptPreview {
+  readonly system: string
+  readonly modules: string
+  readonly output: string
+  readonly prompt: string
+}
+
+/** 冲突时不写库，保留提交的草稿和当前内容。 */
+export type ModuleSaveResult =
+  | { readonly status: 'saved'; readonly view: PromptPackageView }
+  | { readonly status: 'conflict'; readonly view: PromptPackageView; readonly draft: readonly PromptModuleDraft[] }
+
+export type PackageSaveResult =
+  | { readonly status: 'saved'; readonly pack: PromptPackage }
+  | { readonly status: 'conflict'; readonly pack: PromptPackage; readonly draft: PromptPackageInfo }
