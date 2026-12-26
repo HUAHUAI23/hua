@@ -44,7 +44,7 @@ Agent 新建或修改的节点高亮显示；这些节点不在视野内时，�
 
 收到画布定位请求后，以 100% 缩放居中并选中目标节点。镜像确认更新后发出 `hua/canvas/changed`，让卡片重新查询撤销状态。
 
-画布节点通过 `NodeUiRegistry`（`NodeUiDefinition`）注册，内置 `text` 与 `video_generation` 节点定义，并通过 Client 服务 `ctx.canvasNodeUi` 开放给 B7 等后续扩展插件使用。节点视图通过 `Mirror.subscribeNode(id, listener)` 按节点 ID 粒度订阅 Y.Map 变更，并由 `React.memo` 隔离无关节点的重渲染。`video_generation` 卡片展示封面缩略图（`urlFor(id, 'poster')`）、时长角标与 Agent 标记，并覆盖空态、有结果态、运行态与错误态。选中图片或视频生成节点后，在底部面板查看模型和提示词，点击右下角发送按钮运行。未命名的接续来源按画布上的视频节点顺序编号。点击已完成生成节点的画面选中节点；只有视频节点中央的播放键打开查看器，图片节点的全屏查看在节点工具条上。输出版本条的缩略图加载失败时显示输出序号。
+画布节点通过 `NodeUiRegistry`（`NodeUiDefinition`）注册，内置 `text` 与 `video_generation` 节点定义，并通过 Client 服务 `ctx.canvasNodeUi` 开放给 B7 等后续扩展插件使用。节点视图通过 `Mirror.subscribeNode(id, listener)` 按节点 ID 粒度订阅 Y.Map 变更，并由 `React.memo` 隔离无关节点的重渲染。`video_generation` 卡片展示封面缩略图（`urlFor(id, 'poster')`）、时长角标与 Agent 标记，并覆盖空态、有结果态、运行态与错误态。未选中节点时，底部输入栏可创建带提示词的图片节点，加号可打开添加菜单。创建节点不会自动生成。选中图片或视频生成节点后，在底部面板查看模型和提示词，点击右下角发送按钮运行。未命名的接续来源按画布上的视频节点顺序编号。点击已完成生成节点的画面选中节点；只有视频节点中央的播放键打开查看器，图片节点的全屏查看在节点工具条上。输出版本条的缩略图加载失败时显示输出序号。
 
 生成节点的媒体槽位和提示词共用节点编辑队列。只在槽位变化时向 `canvasImages.updateNode` 传 `mediaSlots`，Host 校验后按人员来源写入画布。运行前等待队列保存。
 

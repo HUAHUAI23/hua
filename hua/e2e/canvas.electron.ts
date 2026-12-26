@@ -93,6 +93,24 @@ test('菜单新建生图节点可撤销，撤销后可继续新建', async () =>
   })
 })
 
+test('空选区输入栏保留草稿，提交后打开生图面板且不自动运行', async () => {
+  await withApp(async ({ openCanvas, page, requests }) => {
+    await openCanvas()
+    const dock = page.locator('[data-draft-dock]')
+    const draft = dock.getByRole('textbox')
+    await draft.fill('穿过山谷的晨雾')
+    await dock.getByRole('button', { name: /Add to canvas|添加到画布/ }).click()
+    await expect(page.locator('[data-canvas-add-menu]')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(draft).toHaveValue('穿过山谷的晨雾')
+    await draft.press('Enter')
+    await expect(page.getByTestId('generation-composer').getByRole('textbox')).toHaveValue('穿过山谷的晨雾')
+    await expect(dock).toHaveCount(0)
+    await expect(page.locator('.react-flow__node-image_generation.selected')).toHaveCount(1)
+    expect(requests).toHaveLength(0)
+  })
+})
+
 test('手动运行生图节点后显示已入库的图片', async () => {
   await withApp(async ({ openCanvas, page, requests, home, waitForNode }) => {
     await openCanvas()

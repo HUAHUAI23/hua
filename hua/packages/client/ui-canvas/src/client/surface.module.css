@@ -2010,6 +2010,25 @@
   border-radius: 6px;
   box-shadow: 0 2px 5px #00000008, 0 10px 30px -12px #0003;
 }
+.draftDock {
+  width: min(520px, 100% - 24px);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 10px;
+}
+.draftDock input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 2px;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+}
+.draftDock input::placeholder { color: var(--muted-ink); }
+.draftDock button { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border-radius: 6px; background: var(--node-fill); }
+.draftDock button[type=submit] { color: var(--dsw-alias-bg-base); background: var(--ink); }
 .canvasDock, .selectionBar { transition: opacity 150ms ease-out, translate 150ms ease-out; }
 .canvasDock[data-passive=true], .selectionBar[data-passive=true] { opacity: 0; pointer-events: none; translate: 0 8px; }
 .composer form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }

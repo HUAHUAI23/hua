@@ -1,5 +1,5 @@
 import { SelectionRun } from './selection-run.tsx'
-import { IconRightUpOutlineRegular, IconTrashOutlineRegular, IconSpeakerOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { IconPlusOutlineRegular, IconRightUpOutlineRegular, IconTrashOutlineRegular, IconSpeakerOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Images } from './preview-host.ts'
 import { AssetIcon, NodeAssetDialog, nodeMedia, type AssetActions } from './node-asset.tsx'
 import { NodeHistoryRail } from './node-history.tsx'
@@ -402,7 +402,9 @@ export function Surface({
     }
   }, [registry, registryVersion])
 
-  const [pendingSelection, setPendingSelection] = useState<{ nodeId: string; seq: number }>()
+  const [pendingSelection, setPendingSelection] = useState<{ nodeId: string; seq: number; prompt?: string }>()
+  const [draftPrompt, setDraftPrompt] = useState('')
+  const draftAdd = useRef<HTMLButtonElement>(null)
   const [historyId, setHistoryId] = useState<NodeId>()
   const [marquee, setMarquee] = useState(false)
   const [hoveredUpload, setHoveredUpload] = useState<NodeId>()
@@ -427,7 +429,7 @@ export function Surface({
   }, [copied])
   const [removalSeq, setRemovalSeq] = useState<number>()
   const [addition, setAddition] = useState<{ nodeId: string; seq: number }>()
-  const [addMenu, setAddMenu] = useState<{ left: number; top: number; width: number; maxHeight: number; x: number; y: number; toolbar: boolean; above?: boolean; drop?: ConnectionDrop }>()
+  const [addMenu, setAddMenu] = useState<{ left: number; top: number; width: number; maxHeight: number; x: number; y: number; toolbar: boolean; draft?: boolean; above?: boolean; drop?: ConnectionDrop }>()
   const addButton = useRef<HTMLButtonElement>(null)
   const [mirror, setMirror] = useState<Mirror>()
   const [graph, setGraph] = useState<Graph>()
@@ -495,6 +497,7 @@ export function Surface({
   useEffect(() => {
     activeCanvasRef.current = canvasId
     setCopied(false)
+    setDraftPrompt('')
     setPendingSelection(undefined)
     setRebuiltGroupId(undefined)
     setRemovalSeq(undefined)
@@ -777,20 +780,6 @@ export function Surface({
   }, [graph, ready, reveal])
 
   useEffect(() => {
-    if (addition && mirror && mirror.seq > addition.seq) setAddition(undefined)
-    if (!pendingSelection || !mirror || mirror.seq < pendingSelection.seq) return
-    const target = graph?.nodes.find(node => node.id === pendingSelection.nodeId)
-    if (!target && mirror.getNode(pendingSelection.nodeId)) return
-    if (!target || target.selected) {
-      setPendingSelection(undefined)
-      return
-    }
-    setGraph(current => current && {
-      ...current, nodes: current.nodes.map(item => ({ ...item, selected: item.id === target.id })),
-    })
-  }, [addition, graph, mirror, pendingSelection])
-
-  useEffect(() => {
     if (removalSeq === undefined) return
     const timer = setTimeout(() => { setRemovalSeq(undefined) }, 5000)
     return () => { clearTimeout(timer) }
@@ -998,7 +987,7 @@ export function Surface({
     })
   }, [])
 
-  const edit = useCallback(async (operation: Parameters<Actions['edit']>[1]) => {
+  const edit = useCallback(async (operation: Parameters<Actions['edit']>[1], prompt?: string) => {
     setSaving(true)
     setFailed(false)
     try {
@@ -1015,7 +1004,7 @@ export function Surface({
       if (activeCanvasRef.current !== canvasId || typeof operation === 'string') return true
       if (operation.op === 'remove_nodes' && typeof result.value === 'number') setRemovalSeq(result.value)
       if (typeof result.value === 'object') {
-        setPendingSelection(result.value)
+        setPendingSelection(prompt ? { ...result.value, prompt } : result.value)
         if (operation.op === 'add_image' || operation.op === 'add_node') setAddition(result.value)
       }
       if (operation.op === 'undo_add_image') setAddition(undefined)
@@ -1336,6 +1325,27 @@ export function Surface({
     [canvasId, generation, mirror, pendingEdits],
   )
   const resolvedOnChangeNode = onChangeNode ?? (generation ? handleBridgeNodeChange : undefined)
+  useEffect(() => {
+    if (addition && mirror && mirror.seq > addition.seq) setAddition(undefined)
+    if (!pendingSelection || !mirror || mirror.seq < pendingSelection.seq) return
+    const target = graph?.nodes.find(node => node.id === pendingSelection.nodeId)
+    if (!target && mirror.getNode(pendingSelection.nodeId)) return
+    if (target?.selected && pendingSelection.prompt && resolvedOnChangeNode) {
+      const created = mirror.getNode(target.id)
+      if (created?.data.nodeType === 'image_generation') {
+        resolvedOnChangeNode(created.id, { ...created.data, prompt: pendingSelection.prompt })
+        setDraftPrompt('')
+      }
+    }
+    if (!target || target.selected) {
+      setPendingSelection(undefined)
+      return
+    }
+    setGraph(current => current && {
+      ...current, nodes: current.nodes.map(item => ({ ...item, selected: item.id === target.id })),
+    })
+  }, [addition, graph, mirror, pendingSelection, resolvedOnChangeNode])
+
   const effectiveGetRuntime = useCallback(
     (id: NodeId) => runtimeStore.getMerged(id, getRuntime ? getRuntime(id) : undefined),
     [getRuntime, runtimeStore],
@@ -1614,7 +1624,7 @@ export function Surface({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault()
-        if (addMenu?.toolbar) addButton.current?.focus()
+        if (addMenu?.toolbar) (addMenu.draft ? draftAdd : addButton).current?.focus()
         setAddMenu(undefined)
         setContextMenu(null)
       }
@@ -1972,7 +1982,7 @@ export function Surface({
       }, () => { setFailed(true) }).finally(() => { setSaving(false) })
     },
   }
-  const createImage = (point = flowPoint()) => {
+  const createImage = (point = flowPoint(), prompt?: string) => {
     if (!point || disabled) return
     const { w, h } = registry.get('image_generation')?.defaultSize ?? nodeSizes.image_generation
     setAddMenu(undefined)
@@ -1984,7 +1994,7 @@ export function Surface({
       y: point.y - h / 2,
       ...(imageModel && { model: imageModel.key }),
       ...(activeFocusedSectionId ? { sectionId: activeFocusedSectionId } : {}),
-    })
+    }, prompt)
   }
   const addLeaf = useCallback((kind: Exclude<CanvasAddLeaf['nodeType'], 'local_upload'>): CanvasAddLeaf => {
     switch (kind) {
@@ -2059,7 +2069,7 @@ export function Surface({
       return
     }
     if (kind === 'image_generation' && !point.drop) {
-      createImage(point.toolbar ? { ...point, y: point.y - 80 / zoom } : point)
+      createImage(point.toolbar ? { ...point, y: point.y - 80 / zoom } : point, point.draft ? draftPrompt : undefined)
       return
     }
     const edge = point.drop && edgeForDrop(point.drop, kind)
@@ -2084,17 +2094,23 @@ export function Surface({
     })
   }
   const openAddMenu = useCallback((event: ReactMouseEvent | MouseEvent) => {
-    const toolbar = event.currentTarget === addButton.current
+    const draft = event.currentTarget === draftAdd.current
+    const toolbar = draft || event.currentTarget === addButton.current
     event.preventDefault()
     const rect = area.current?.getBoundingClientRect()
     const point = toolbar ? flowPoint() : flowPoint(event.clientX, event.clientY)
     if (!rect || !point || disabled) return
-    const button = toolbar ? addButton.current?.getBoundingClientRect() : undefined
+    const button = toolbar ? (draft ? draftAdd : addButton).current?.getBoundingClientRect() : undefined
     const anchor = button
       ? { x: button.left - rect.left, y: button.bottom - rect.top + 6 }
       : { x: event.clientX - rect.left, y: event.clientY - rect.top }
     setContextMenu(null)
-    setAddMenu({ ...point, ...addMenuLayout(anchor, rect), toolbar })
+    const layout = addMenuLayout(anchor, rect)
+    if (draft && button) {
+      layout.top = button.top - rect.top - 12
+      layout.maxHeight = Math.min(layout.maxHeight, layout.top - ADD_MENU_MARGIN)
+    }
+    setAddMenu({ ...point, ...layout, toolbar, draft, above: draft })
   }, [disabled, flowPoint])
   const openAddMenuOnPane = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
     if (!isEmptyPaneTarget(event.target)) return
@@ -2516,6 +2532,24 @@ export function Surface({
     {historyOpen && selectedNode && <NodeHistoryRail key={selectedNode.id} node={selectedNode} canvasId={canvasId}
       runtime={selectedRuntime} load={generation?.nodeHistory} select={selectHistory} close={closeHistory}
       disabled={disabled} t={t} urlFor={urlFor} />}
+    {!selectedNodes.length && resolvedOnChangeNode && !overview && <form
+      className={`${css.canvasDock} ${css.draftDock}`} data-canvas-dock data-draft-dock data-passive={dockPassive}
+      onSubmit={event => {
+        event.preventDefault()
+        if (draftPrompt.trim()) createImage(flowPoint(), draftPrompt)
+      }}>
+      <button type="button" ref={draftAdd} disabled={disabled || !ready} onClick={openAddMenu}
+        aria-label={t('draftAdd')} title={t('draftAdd')} aria-haspopup="menu" aria-expanded={Boolean(addMenu?.draft)}>
+        <IconPlusOutlineRegular size={18} />
+      </button>
+      <input value={draftPrompt} disabled={disabled} aria-label={t('draftPrompt')} placeholder={t('draftPrompt')}
+        onChange={event => { setDraftPrompt(event.target.value) }} />
+      <button type="submit" disabled={disabled || !ready || !draftPrompt.trim()} aria-label={t('image')} title={t('image')}>
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M12 19V5M5 12l7-7 7 7" />
+        </svg>
+      </button>
+    </form>}
     {SelectedComposer && selectedNode && <div style={historyOpen ? { display: 'none' } : undefined} className={css.canvasDock} data-canvas-dock data-passive={dockPassive}>
       <SelectedComposer
         key={selectedNode.id}
@@ -2583,7 +2617,7 @@ export function Surface({
       {addition && <button type="button" className={css.entryButton} disabled={disabled} onClick={() => {
         void edit({ op: 'undo_add_image', seq: addition.seq })
       }}>{t('undoImage')}</button>}
-      <button type="button" className={css.entryButton} ref={addButton} aria-haspopup="menu" aria-expanded={Boolean(addMenu)}
+      <button type="button" className={css.entryButton} ref={addButton} aria-haspopup="menu" aria-expanded={Boolean(addMenu && !addMenu.draft)}
         disabled={disabled || !ready} onClick={openAddMenu}>{t('newNode')}</button>
     </div>
     {offline ? <div className={css.notice} role="alert">{t('offline')} <button onClick={() => { reconnect.current() }}>{t('retry')}</button></div>
