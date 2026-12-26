@@ -54,10 +54,12 @@ export class AgentPresetRegistry extends TypertRemoteService {
   static inject = ['loader', 'sessionProjections', 'agents']
   static Config = z.object({
     default: z.string(),
+    aliases: z.dict(z.string()),
     selectedDefault: z.string().volatile(),
   })
   private agentPresetProjectionHandle!: ProjectionHandle<string | null>
   private readonly owner: Context
+  private readonly aliases: ReadonlyMap<string, string>
   private readonly definitions = new Map<string, Definition>()
   private readonly generations = new Map<ScopeKey, Generation>()
   private readonly bindings = new WeakMap<ScopeKey, Binding>()
@@ -65,6 +67,12 @@ export class AgentPresetRegistry extends TypertRemoteService {
 
   constructor(ctx: Context, public config: Config) {
     super(ctx, 'agentPresets')
+    this.aliases = new Map(Object.entries(config.aliases ?? {}))
+    for (const [alias, target] of this.aliases) {
+      if (!alias.trim() || !target.trim() || this.aliases.has(target)) {
+        throw new Error(`Invalid agent preset alias: ${alias} -> ${target}`)
+      }
+    }
     this.owner = ctx
   }
 
@@ -78,7 +86,14 @@ export class AgentPresetRegistry extends TypertRemoteService {
   }
 
   /** Default preset for a subsequently created session; undefined when the deployment configures none. */
-  get defaultId(): string | undefined { return this.config.selectedDefault.get() ?? this.config.default }
+  get defaultId(): string | undefined {
+    const id = this.config.selectedDefault.get() ?? this.config.default
+    return id === undefined ? undefined : this.canonicalId(id)
+  }
+
+  private canonicalId(id: string): string {
+    return this.aliases.get(id) ?? id
+  }
 
   /** The requested preset, or the default for a caller that names none. */
   private requested(id: string | undefined): string {
@@ -88,7 +103,7 @@ export class AgentPresetRegistry extends TypertRemoteService {
         available: [...this.definitions.keys()],
       })
     }
-    return wanted
+    return this.canonicalId(wanted)
   }
 
   /**
@@ -107,6 +122,7 @@ export class AgentPresetRegistry extends TypertRemoteService {
   async register(definition: PresetDefinition): Promise<() => Promise<void>> {
     const context = this.ctx
     if (!definition.id.trim()) throw new Error('Preset id must not be empty')
+    if (this.aliases.has(definition.id)) throw new Error(`Reserved agent preset alias: ${definition.id}`)
     if (this.definitions.has(definition.id)) throw new Error(`Duplicate agent preset: ${definition.id}`)
     const record: Definition = { config: definition, context, ready: Promise.resolve() }
     this.definitions.set(definition.id, record)
@@ -243,7 +259,7 @@ export class AgentPresetRegistry extends TypertRemoteService {
    */
   @Remote('read')
   readDocument(agentPreset: string): Promise<AgentPresetDocument> {
-    const record = this.definitions.get(agentPreset)
+    const record = this.definitions.get(this.canonicalId(agentPreset))
     if (record === undefined) {
       return Promise.reject(new RemoteError('agent-preset/not-found', `Unknown agent preset: ${agentPreset}`,
         { agentPreset, available: [...this.definitions.keys()] }))
@@ -379,10 +395,11 @@ export class AgentPresetRegistry extends TypertRemoteService {
       if (boundary.openTurnStartSeq !== null || boundary.lastTurn > 0) {
         throw new RemoteError('agent-preset/locked', 'This session has already started', { sessionId: agent.id, agentPreset })
       }
-      const current = this.definitions.get(agentPreset)?.generation
+      const id = this.canonicalId(agentPreset)
+      const current = this.definitions.get(id)?.generation
       if (current !== undefined && this.generationFor(agent.ctx) === current
-        && this.agentPresetProjectionHandle.stateOf(agent.session) === agentPreset) return agentPreset
-      const preset = await this.recompose(agent.ctx, agentPreset)
+        && this.agentPresetProjectionHandle.stateOf(agent.session) === id) return id
+      const preset = await this.recompose(agent.ctx, id)
       agent.session.append('agent-preset/selected', { agentPreset: preset.id })
       return preset.id
     })

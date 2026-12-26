@@ -13,6 +13,8 @@ export interface AgentPreset {
 export interface Config {
   /** Deployment default when the caller omits a preset. Without one, such a caller fails. */
   default?: string
+  /** Retired IDs mapped directly to current declarations. */
+  aliases?: Record<string, string>
   /** User-selected default; edited through Settings. */
   selectedDefault: Volatile<string | undefined>
 }
