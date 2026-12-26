@@ -1,3 +1,5 @@
+import { assetNames, type AssetView } from '@hua/story-assets/types'
+import { AssetNamesContext } from './asset-names.ts'
 import { SelectionRun } from './selection-run.tsx'
 import { IconPlusOutlineRegular, IconRightUpOutlineRegular, IconTrashOutlineRegular, IconSpeakerOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Images } from './preview-host.ts'
@@ -99,8 +101,12 @@ import { ViewportControls } from './viewport-controls.tsx'
 import { nodeSizes } from './node-size.ts'
 import css from './surface.module.css'
 
+const emptyNames = assetNames([])
+
 /** Host-backed bridge for loading generation models, editing nodes and running flows from the real canvas slot. */
 export interface CanvasGenerationBridge {
+  listPromptAssets?(canvasId: CanvasId): Promise<readonly AssetView[]>
+  onAssetsChanged?(refresh: () => void): () => void
   listAssetImages?(canvasId: CanvasId): Promise<readonly { title: string; id: MediaObjectId }[]>
   models(): Promise<readonly GenerationModelOption[]>
   reconcileParams?(
@@ -1843,6 +1849,27 @@ export function Surface({
   }, [overview, selectNodes, focusPane])
   const startMove = useCallback(() => { closeContextMenu(); setMoving(true) }, [closeContextMenu])
   const sendSelection = useCallback(() => { void sendNodesToAgent(selectedNodes) }, [selectedNodes, sendNodesToAgent])
+  const [vocabulary, setVocabulary] = useState<{ id: CanvasId; names: ReturnType<typeof assetNames> | null }>()
+  useEffect(() => {
+    if (!generation?.listPromptAssets) return
+    const load = generation.listPromptAssets.bind(generation)
+    let revision = 0
+    function refresh() {
+      const request = ++revision
+      void load(canvasId).then(items => {
+        if (request === revision) setVocabulary({ id: canvasId, names: assetNames(items) })
+      }, () => {
+        if (request === revision) setVocabulary({ id: canvasId, names: null })
+      })
+    }
+    const dispose = generation.onAssetsChanged?.(refresh)
+    refresh()
+    return () => {
+      revision++
+      dispose?.()
+    }
+  }, [canvasId, generation])
+  const names = vocabulary?.id === canvasId ? vocabulary.names : undefined
   const loadAssets = useMemo(() => generation?.listAssetImages?.bind(generation, canvasId), [canvasId, generation])
   const setMediaUploading = useMemo(() => runtimeStore.setMediaUploading.bind(runtimeStore), [runtimeStore])
   const dockPassive = moving || marquee || selectedNodes.some(node => node.dragging)
@@ -2303,6 +2330,8 @@ export function Surface({
       <button type="button" onClick={() => audioDialog.current?.close()}>{t('close')}</button>
       <audio aria-label={audio.title} src={urlFor(audio.mediaId)} controls autoPlay />
     </dialog>}
+    {names === null && graph?.nodes.some(({ data }) => typeof data.prompt === 'string' && data.prompt.includes('@')) && <p className={css.notice} role="alert">{t('assetsFailed')}</p>}
+    <AssetNamesContext.Provider value={names ?? emptyNames}>
     <RunSlot.Provider value={selectedNode && runSlot ? { id: selectedNode.id, element: runSlot, disabled, ...groupActions } : null}>
     {projectedGraph && nodeContext && <CanvasNodeProvider value={nodeContext}>
       <CanvasEdgeProvider value={edgeContext}>
@@ -2620,6 +2649,7 @@ export function Surface({
       />
     </div>}
     </RunSlot.Provider>
+    </AssetNamesContext.Provider>
     {mapBounds && <svg style={mapStyle} className={css.miniMap} aria-label={t('miniMap')} role="img"
       viewBox={[mapBounds.x, mapBounds.y, mapBounds.width, mapBounds.height].join(' ')}>
       {visibleProjectedNodes.map(node => <rect key={node.id} x={node.position.x} y={node.position.y}

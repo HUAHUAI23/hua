@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { assetNames } from '@hua/story-assets/types'
+import { AssetNamesContext } from '../src/client/asset-names.ts'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ModelKeySchema, type CanvasNode, type NodeMediaSlots } from '@hua/contracts'
@@ -659,6 +661,22 @@ describe('GenerationComposer & video run/cancel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'remove' }))
     rerender(composer(onChangeNode.mock.calls[1]![0]))
     expect(uploads().map(button => button.disabled)).toEqual([false, false])
+  })
+
+  it('edits named references while retaining stored keys across renames', () => {
+    const node = makeVideoNode({ model: seedance20Model.key, prompt: '@scene_1' })
+    const onChangeNode = vi.fn()
+    const editor = (name: string) => <AssetNamesContext.Provider value={assetNames([{ name, refKey: 'scene_1', type: 'scene' }])}>
+      <GenerationComposer id={node.id} node={node} t={translate} urlFor={defaultMediaUrlFor}
+        models={[seedance20Model]} onChangeNode={onChangeNode} />
+    </AssetNamesContext.Provider>
+    const { rerender } = render(editor('旧港口'))
+    const prompt = screen.getByLabelText<HTMLTextAreaElement>('prompt')
+    expect(prompt.value).toBe('@旧港口')
+    fireEvent.change(prompt, { target: { value: '夜幕中的@旧港口' } })
+    expect(onChangeNode).toHaveBeenCalledWith(expect.objectContaining({ prompt: '夜幕中的@scene_1' }))
+    rerender(editor('码头'))
+    expect(prompt.value).toBe('@码头')
   })
 
   it('blocks submission while pasting and leaves the draft intact after an upload failure', async () => {
