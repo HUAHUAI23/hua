@@ -112,15 +112,19 @@ Host 提交后才发事件，Controller 按作用域转发。序号在运行内�
 
 | 工具 | kind | sideEffect | 参数 | 返回 | 卡片 |
 |---|---|---|---|---|---|
-| `chain_list` | instant | read | 无 | 可用链与输入要求 | 目录 |
-| `chain_run` | job | spend | 链键、意图、输入版本及选择、语言、幂等键 | 运行与 job ID、阶段 | 估价、审批、进度、取消 |
-| `chain_read` | instant | read | 运行 ID，可选项键、分页 | 状态、摘要或指定候选片段、用量、诊断 | 审阅与定位 |
-| `chain_apply` | instant | draft | 运行 ID、确认项 | 回执、跳过项 | 打开目标 |
-| `chain_cancel` | instant | draft | 运行 ID | 当前状态 | 停止进度 |
+| `write_script` | job | draft | 标题、创作要求，可附原文 | 剧本正文、文档 ID 与版本 | 打开剧本 |
+| `revise_script` | job | draft | 原稿版本、修改要求 | 新版剧本与版本号 | 查看改稿或冲突 |
+| `set_style` | job | draft | 描述或剧本，更新时附原档案版本 | 风格档案、ID 与修订号 | 查看风格 |
+| `extract_assets` | job | draft | 剧本，可附风格和筛选条件 | 资产候选与原文依据 | 逐项采纳 |
+| `write_storyboard` | job | draft | 剧本、标题，可附风格和要求 | 分镜正文、文档 ID、版本与镜号 | 打开分镜 |
+| `revise_storyboard` | job | draft | 剧本、原分镜版本、修改要求 | 新版分镜、版本号与镜号 | 查看改稿或冲突 |
+| `compile_shots` | instant | draft | 分镜、镜号、视频模型与参数 | 计划 ID、逐镜报告、节点映射与跳过项 | 定位节点或阻塞项 |
+| `watch_video` | job | read | 授权媒体 ID、毫秒区间，可附对照文本 | 观察、差异与未知项 | 查看时间位置 |
+| `review_shots` | job | read | 分镜、镜号、计划或看片运行 ID | 逐镜偏差、依据与建议 | 查看审阅报告 |
 
-B6 用 `defineHuaTool` 注册，`chain_run` 的 `estimate` 与 UI 共用服务估算。Agent 经 `tools/pre-execute` 审批，UI 显示同一预算并显式确认。审批绑定输入快照与额度，缺失、撤销或超额均不得发起新调用。看视频前列出将发送给所选模型的媒体与区间。无可用模型时保留本地草稿，不切换其他付费渠道。
+[创作工具](../../packages/agent/tool-chains/README.md)从会话和调用 ID 派生幂等键。模型任务使用会话模型，按实际用量记账，缺价时记录 token 并省略金额。停止调用会取消尚未完成的任务。`compile_shots` 在本地编译，整图无阻塞时直接插入画布，不启动视频生成。
 
-模型默认只看到稳定键、版本、进度和可操作的诊断，目录约 300 tokens，单次结果摘要目标在 200 tokens 内。长正文和逐镜报告通过 `chain_read` 分页读取。固定工具描述与可变结果分开，进度不逐帧注入上下文。
+工具直接返回运行 ID、状态、结果和诊断。剧本、分镜和风格校验版本后保存，写入成功时附回执。版本冲突或计划有阻塞时返回 `not_applied`，保留手改和候选。资产由用户在卡片中逐项采纳，助手通过 `asset_list` 核对实际引用键。
 
 ## 7. 给人的 UI
 

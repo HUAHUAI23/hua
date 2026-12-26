@@ -100,11 +100,11 @@
 | `promptPacks.save` | 缺工具 | `save_prompt_module` | P3 · 按预期修订保存覆盖，返回新修订 |
 | `promptPacks.reset` | 缺工具 | `reset_prompt_module` | P3 · 恢复默认值，返回修订 |
 | `promptPacks.watch` | 纯显示状态 | — | 编辑器变更订阅 |
-| `chains.estimate` | 已有工具 | `chain_run` | 运行前的内部估算，#818 调整审批 |
-| `chains.run` | 已有工具 | `chain_run` | 发起链，返回运行 ID |
-| `chains.apply` | 已有工具 | `chain_apply` | 把候选写回画布等目标 |
-| `chains.outcome` | 已有工具 | `chain_read` | 读运行结果与诊断 |
-| `chains.cancel` | 已有工具 | `chain_cancel` | 取消并保留用量 |
+| `chains.estimate` | 已有工具 | `compile_shots` | 参考片面板仅估算本地分镜编译，工具直接编译，不调用模型或启动生成 |
+| `chains.run` | 已有工具 | `compile_shots` | 界面只发起分镜编译，工具复用同一预览逻辑，返回运行 ID 和逐镜报告 |
+| `chains.apply` | 已有工具 | `write_script`、`revise_script`、`set_style`、`extract_assets`、`write_storyboard`、`revise_storyboard`、`compile_shots` | 剧本、风格和分镜校验版本后直接保存，计划无阻塞时直接插入画布。资产候选由用户在卡片中逐项采纳 |
+| `chains.outcome` | 已有工具 | `write_script`、`revise_script`、`set_style`、`extract_assets`、`write_storyboard`、`revise_storyboard`、`compile_shots`、`watch_video`、`review_shots` | 各创作工具在运行结束时直接返回结果和诊断，写入成功时附回执 |
+| `chains.cancel` | 已有工具 | `write_script`、`revise_script`、`set_style`、`extract_assets`、`write_storyboard`、`revise_storyboard`、`watch_video`、`review_shots` | 停止工具调用会取消仍在运行的模型任务，已发生的用量保留。本地分镜编译同步完成 |
 | `chains.watch` | 纯显示状态 | — | 链进度与结束通知 |
 | `playbooks.list` | 已有工具 | `playbook_read` | 作品列表 |
 | `playbooks.read` | 已有工具 | `playbook_read` | 焦点、阶段与检查点 |
@@ -171,7 +171,7 @@
 
 按 [AGT-TOOLS §1](AGT-TOOLS.md#1-规则) 逐个判断。基线 52 个定义，28 个原子动作可保留，10 个混合动作需拆，1 个有重叠，6 个单一动作与通用任务重复，7 个属于内部步骤。目标名为建议的模型入口，同名只提供一次。单纯调整命名随所属模块迁移，旧名仅供历史卡片解析。新增工具在此登记领域、动作名和产出。
 
-| 旧工具 | 领域 | 原子性 | 目标工具 | 产出与处理 |
+| 当前工具 | 领域 | 原子性 | 目标工具 | 产出与处理 |
 | --- | --- | --- | --- | --- |
 | `canvas_read` | 画布 | 是 | `read_canvas` | 画布摘要或详情，深度是同一读取的投影 |
 | `canvas_add_nodes` | 画布 | 是 | `create_nodes` | 同一事务批量建节点，返回节点 ID |
@@ -203,12 +203,15 @@
 | `compose_final_cut` | 成片 | 是 | `compose_movie` | 成片任务 ID，选版检查内置 |
 | `compose_status` | 任务 | 重复 | `get_task` | 合成进度与媒体 ID |
 | `compose_cancel` | 任务 | 重复 | `cancel_task` | 合成取消结果 |
-| `chain_list` | 写作链 | 内部 | — | 目录不再是运行前提，按领域加载可用定义 |
-| `chain_compile` | 写作链 | 内部 | `compile_shots` | 编译预览并入落画布，返回节点与镜号 |
-| `chain_run` | 写作链 | 否 | `write_script`、`revise_script`、`set_style`、`extract_assets`、`write_storyboard`、`revise_storyboard`、`compile_shots`、`watch_video`、`review_shots` | 分别产出剧本版本、风格档案、资产引用、分镜版本、节点、看片观察或审阅报告（#815） |
-| `chain_read` | 写作链 | 否 | `get_task`、`read_doc`、`read_asset` | 进度归任务，正文与资产按结果 ID 读，报告随原动作返回并支持续读 |
-| `chain_apply` | 写作链 | 内部 | — | 版本核对和应用归各写入服务，用户挑选由卡片回传 |
-| `chain_cancel` | 任务 | 重复 | `cancel_task` | 链取消结果 |
+| `write_script` | 剧本 | 是 | `write_script` | 新剧本文档、正文与版本 |
+| `revise_script` | 剧本 | 是 | `revise_script` | 原剧本的新版本与正文 |
+| `set_style` | 风格 | 是 | `set_style` | 风格档案、ID 与修订号 |
+| `extract_assets` | 资产 | 是 | `extract_assets` | 带原文依据的角色、场景与道具候选，供用户逐项采纳 |
+| `write_storyboard` | 分镜 | 是 | `write_storyboard` | 新分镜文档、正文、版本与镜号 |
+| `revise_storyboard` | 分镜 | 是 | `revise_storyboard` | 原分镜的新版本、正文与镜号 |
+| `compile_shots` | 画布 | 是 | `compile_shots` | 计划 ID、逐镜报告，插入成功时返回节点映射和跳过项 |
+| `watch_video` | 看片 | 是 | `watch_video` | 带时间位置的观察、差异与未知项 |
+| `review_shots` | 审阅 | 是 | `review_shots` | 逐镜偏差、依据与修改建议 |
 | `playbook_read` | 工作台 | 否 | `list_methods`、`read_method`、`list_works`、`read_work`、`list_checkpoints` | 方法目录、方法步骤、作品目录、作品状态、检查点历史 |
 | `playbook_publish` | 工作台 | 是 | `publish_method` | 方法 ID 和阶段摘要 |
 | `playbook_create` | 工作台 | 是 | `create_work` | 新作品 ID |

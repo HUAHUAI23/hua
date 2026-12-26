@@ -32,10 +32,10 @@ async function setup(options: Parameters<typeof host>[0] = {}) {
 
 it('shares canvas edits and late registrations while respecting user tool restrictions', async () => {
   const { ctx, agent, tools, invoke, id, a, open } = await setup()
-  agent.ctx.tools.restrict({ deny: ['asset_read', 'chain_run'] })
-  expect(tools()).toEqual(expect.arrayContaining(['chain_compile', 'todo_write', 'reference_analyze']))
+  agent.ctx.tools.restrict({ deny: ['asset_read', 'write_script'] })
+  expect(tools()).toEqual(expect.arrayContaining(['compile_shots', 'todo_write', 'reference_analyze']))
   expect(ctx.tools.get('asset_read', await open('another'))).toBeDefined()
-  for (const name of ['asset_read', 'chain_run']) {
+  for (const name of ['asset_read', 'write_script']) {
     expect(tools()).not.toContain(name)
     expect((await invoke(name, {})).isError).toBe(true)
   }

@@ -1660,17 +1660,13 @@ test('从分集推进本集资产与分镜视频，产出落入两个分区且�
       }
       if (results.length === 0) {
         return {
-          name: 'chain_compile',
+          name: 'compile_shots',
           input: {
-            locale: 'zh-Hans',
-            intent: {
-              storyboard: { documentId: episode.storyboardId, version: 1 }, shotIds: ['sh_dock', 'sh_note'], assets: {},
-              video: { model: THREE_SHOT_VIDEO_MODEL_KEY, params: {} }, episodeId,
-            },
+            storyboard: { documentId: episode.storyboardId, version: 1 }, shotIds: ['sh_dock', 'sh_note'],
+            video: { model: THREE_SHOT_VIDEO_MODEL_KEY, params: {} }, episodeId,
           },
         }
       }
-      if (results.length === 1) return { name: 'chain_apply', input: { runId: /查询运行 ([\w-]+)/.exec(results[0]!)?.[1] } }
       return '两镜已插入'
     }),
   })

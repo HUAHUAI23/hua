@@ -107,7 +107,7 @@ it('loads versioned guides through the shared skill tool and respects user restr
     arguments: { name: 'director-board' }, signal: new AbortController().signal,
   })
   expect(loaded.isError).toBe(false)
-  expect(JSON.stringify(loaded.content)).toContain('# director-board/v3')
+  expect(JSON.stringify(loaded.content)).toContain('# director-board/v4')
   agent.ctx.tools.restrict({ deny: ['skill'] })
   const restricted = await executeModelToolFixture(ctx, {
     agent, name: 'skill', callId: ToolCallId('restricted-guide'),
@@ -121,7 +121,7 @@ it('loads versioned guides through the shared skill tool and respects user restr
   if (!restricted.isError) await downstream()
   expect(downstream).not.toHaveBeenCalled()
   await expect(ctx.skills.get('director-board', { scope: agent })).resolves.toMatchObject({
-    metadata: { version: 'director-board/v3' },
+    metadata: { version: 'director-board/v4' },
   })
 })
 
@@ -147,7 +147,7 @@ it('records director guide gates and downstream reachability in mock model round
   expect(JSON.stringify(successPlayback.requests[0]?.messages)).toContain('指南缺失、受限或加载失败时，停止该阶段并说明原因')
   const instructions = successPlayback.requests[1]?.messages.find(message => message.role === 'tool')
   expect(instructions?.content).toEqual(success.results[0]?.content)
-  expect(JSON.stringify(instructions?.content)).toContain('# director-board/v3')
+  expect(JSON.stringify(instructions?.content)).toContain('# director-board/v4')
   expect(JSON.stringify(instructions?.content)).toContain('只要分镜时交付并停止，不编译或生成')
   expect(success.events.some(event => event.type === 'tool/call' && event.data.name === 'canvas_read')).toBe(true)
 
@@ -173,7 +173,7 @@ it('records director guide gates and downstream reachability in mock model round
   expect(restrictedFailure?.content).toEqual([{ type: 'text', text: 'Error: unknown tool "skill"' }])
 })
 
-it.each([['director-board', 3], ['director-finish', 3]])('rebuilds recorded %s history without loading a replacement body', async (name, revision) => {
+it.each([['director-board', 4], ['director-finish', 3]])('rebuilds recorded %s history without loading a replacement body', async (name, revision) => {
   const { ctx, open } = await host({ filmServices: true })
   const agent = await open('director-history')
   agent.session.append('turn/start', { turn: 1 })
@@ -240,7 +240,7 @@ it('fails binding when storyAssets is absent', async () => {
 it('exposes local composition and chain tools when their services are available', async () => {
   const { ctx, open } = await host({ filmServices: true })
   const general = await open('general-compose')
-  for (const name of ['compose_final_cut', 'compose_status', 'compose_cancel', 'chain_compile', 'chain_run']) {
+  for (const name of ['compose_final_cut', 'compose_status', 'compose_cancel', 'compile_shots', 'write_script']) {
     expect(ctx.huaTools.get(name, general)).toBeDefined()
   }
 })

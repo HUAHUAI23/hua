@@ -144,7 +144,7 @@ export function executeRouteScenario(scenario: M3RouteScenario): M3RouteExecutio
         assert.equal(step.billing.count, 0, `${scenario.id}:${step.id} 本地合成必须免费`)
         composeCalls += step.billing.count
       } else {
-        assert.equal(step.approval, 'approved', `${scenario.id}:${step.id} 计费步骤必须先获批准`)
+        assert.equal(step.approval, step.billing.category === 'llmChain' && scenario.id === 'director' ? 'not_required' : 'approved', `${scenario.id}:${step.id} 步骤审批状态与动作不符`)
         switch (step.billing.category) {
           case 'llmChain':
             llmChainCalls += step.billing.count

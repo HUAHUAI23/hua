@@ -48,40 +48,24 @@ it('雨夜送信从剧本、分镜、可编辑计划到能逐镜解码的 12 秒
   vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
   vi.spyOn(ctx.sessions, 'flush').mockResolvedValue(true)
   const stream = vi.spyOn(ctx.llm, 'stream').mockImplementation(() => { throw new Error('没有录制') })
-  const locale = 'zh-Hans'
-  async function run<K extends chains.ChainKey>(chain: K, intent: chains.ChainIntents[K], texts: string[]) {
+  async function run(name: string, args: object, texts: string[]) {
     for (const text of texts) stream.mockImplementationOnce(() => reply(text))
-    const input = { chain, intent, locale, idempotencyKey: chain }
-    const response = await invoke(agent, 'chain_run', input)
-    expect(response, JSON.stringify(response)).toMatchObject({ isError: false })
-    const runId = panel.findByKey(sessionId, chain)!.id
-    expect(response.value).toMatchObject({ runId })
-    await vi.waitFor(() => expect(panel.outcome(sessionId, runId)).toMatchObject({
-      status: 'succeeded', candidate: { chain },
-    }), { timeout: 10000 })
-    return runId
+    const response = await invoke(agent, name, args)
+    expect(response, JSON.stringify(response)).toMatchObject({ isError: false, value: { status: 'succeeded' } })
+    return response.value as { runId: chains.ChainRunId; receipt?: chains.ApplyReceipt }
   }
 
-  async function apply(runId: chains.ChainRunId) {
-    const result = await invoke(agent, 'chain_apply', { runId })
-    expect(result, JSON.stringify(result)).toMatchObject({ isError: false })
-    const outcome = panel.outcome(sessionId, runId)
-    if (outcome?.status !== 'succeeded') throw new Error('缺少成功回执')
-    return outcome.receipts[0]!
-  }
-
-  const target = { kind: 'create', title: '雨夜送信' } as const
-  const script = await apply(await run('screenplay', { instruction, target }, [scriptText]))
-  if (script.kind !== 'document') throw new Error('缺少剧本')
+  const { receipt: script } = await run('write_script', { instruction, title: '雨夜送信' }, [scriptText])
+  if (script?.kind !== 'document') throw new Error('缺少剧本')
   const source = { documentId: script.documentId, version: script.version }
-  const storyboard = await apply(await run('storyboard', {
-    script: source, target: { ...target, title: '雨夜送信分镜' }, assets: {},
-  }, [board]))
-  if (storyboard.kind !== 'document') throw new Error('缺少分镜')
-  const selection = { storyboard: { documentId: storyboard.documentId, version: storyboard.version }, shotIds }
-  const intent = { ...selection, canvasId, script: source, assets: {}, video }
-  const receipt = await apply(await run('shots_compile', intent, drafts))
-  if (receipt.kind !== 'plan') throw new Error('缺少插入回执')
+  const { receipt: storyboard } = await run('write_storyboard', {
+    script: source, title: '雨夜送信分镜',
+  }, [board])
+  if (storyboard?.kind !== 'document') throw new Error('缺少分镜')
+  const { receipt } = await run('compile_shots', {
+    storyboard: { documentId: storyboard.documentId, version: storyboard.version }, shotIds, script: source, video,
+  }, [])
+  if (receipt?.kind !== 'plan') throw new Error('缺少插入回执')
   const nodes = receipt.result.items.flatMap(item => item.nodes.map(node => node.nodeId))
   expect(nodes).toHaveLength(3)
   expect(ctx.genTasks.list()).toHaveLength(0)
@@ -91,7 +75,7 @@ it('雨夜送信从剧本、分镜、可编辑计划到能逐镜解码的 12 秒
   const observations = ['红', '绿', '蓝'].map(color => JSON.stringify({
     observation: color + '色样片', matches: [], differences: [], unknowns: ['声音不明'],
   }))
-  const watch = await run('watch', { segments }, observations)
+  const { runId: watch } = await run('watch_video', { segments }, observations)
   const frames = (await chains.readChainInputSnapshots(agent.session))
     .filter(item => item.runId === watch)
     .flatMap(item => item.request.messages[0]!.content)

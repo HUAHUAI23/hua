@@ -51,7 +51,7 @@
 ## 3. 何时使用高层工具，何时直接编辑画布
 
 - **优先使用高层工具**：
-  - **整集剧本/分镜落画布**：使用分镜编译与应用工具（`chain_compile`、`chain_apply`），由 Host `insertPlan` 按稳定映射收敛插入、保留已生成版本与手改提示词。
+  - **整集剧本/分镜落画布**：用 `compile_shots` 编译分镜并在无阻塞时插入画布，由 Host `insertPlan` 按稳定映射收敛插入、保留已生成版本与手改提示词。
   - **提交生成与按拓扑顺序批量运行**：使用 `generate_image`、`generate_video` 或 `flow_run`，自动完成依赖解析、尾帧派生、费用估算与预算审批。
   - **多镜头成片拼接导出**：使用 `compose_final_cut`。
 - **使用 `@hua/tool-canvas` 直接编辑画布**：
