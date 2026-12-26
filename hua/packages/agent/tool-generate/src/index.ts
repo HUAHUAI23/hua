@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
-import { defineHuaTool, huaToolText } from '@hua/agent-kit'
+import { defineHuaTool, huaToolText, withoutQuote } from '@hua/agent-kit'
 import type {} from '@hua/usage'
 import { CanvasError } from '@hua/canvas'
 import type {} from '@hua/connections'
@@ -32,13 +32,14 @@ function inputDigest(draft: GenerationTaskDraft, validated: ValidatedGeneration,
   return createHash('sha256').update(JSON.stringify({ draft, validated, source })).digest('hex')
 }
 
-async function price(ctx: Context, source: NodeTaskRequest['source'], validated: ValidatedGeneration, signal: AbortSignal, approved?: { readonly source: NodeTaskRequest['source'] }) {
+async function price(ctx: Context, source: NodeTaskRequest['source'], validated: ValidatedGeneration, exec: ToolExecution, approved?: { readonly source: NodeTaskRequest['source'] }) {
   if (approved && approved.source !== source) {
     throw new NodeInputError('HUA_SPEND_NOT_APPROVED', '计费来源已变化，请重新估价并申请审批。')
   }
-  const estimate = await ctx.generation.quote(validated, source, signal)
-  signal.throwIfAborted()
-  const spec = estimate.spec ?? ctx.generation.priceSpec(validated)
+  const direct = withoutQuote(exec)
+  const estimate = await ctx.generation.quote(validated, source, exec.signal, direct)
+  exec.signal.throwIfAborted()
+  const spec = direct ? undefined : estimate.spec ?? ctx.generation.priceSpec(validated)
   return { estimate, source, modelName: ctx.generation.spec(validated.model).displayName, ...(spec && { spec }) }
 }
 
@@ -72,7 +73,7 @@ async function quote(ctx: Context, args: { nodeId: string }, exec: ToolExecution
     if (typeof input === 'function') throw new FlowError('HUA_FLOW_TARGET_INVALID')
     const { draft, source } = input.request
     const validated = ctx.generation.validate(draft)
-    const priced = await price(ctx, input.request.source, validated, exec.signal, approved)
+    const priced = await price(ctx, input.request.source, validated, exec, approved)
     return { sessionId, callId: exec.callId, canvasId, nodeId, digest: inputDigest(draft, validated, source), ...priced }
   } catch (error) {
     if (exec.signal.aborted) throw error
@@ -147,7 +148,7 @@ async function quoteVideo(ctx: Context, args: { nodeId: string }, exec: ToolExec
     if (validated.kind !== 'video' || validated.mode !== 'async') {
       throw new NodeInputError('HUA_GEN_UNSUPPORTED', '请选择支持异步生成的视频模型。')
     }
-    return { sessionId, canvasId, nodeId, input, config: validated.config, ...await price(ctx, input.request.source, validated, exec.signal, approved) }
+    return { sessionId, canvasId, nodeId, input, config: validated.config, ...await price(ctx, input.request.source, validated, exec, approved) }
   } catch (error) {
     exec.signal.throwIfAborted()
     if (error instanceof NodeInputError) throw error
@@ -257,10 +258,10 @@ export function apply(ctx: Context): void {
           const run = ctx.flows.run(canvasId, { nodeId }, initiator, ({ draft, source }) => {
             const validated = ctx.generation.validate(draft)
             if (inputDigest(draft, validated, source) !== previous.digest) return undefined
-            const latest = current.estimate.cloud ? current.estimate : ctx.generation.estimate(validated)
+            const latest = current.estimate.cloud || current.estimate.direct ? current.estimate : ctx.generation.estimate(validated)
             if (!quoteStillValid(previous.estimate, latest)) return undefined
             const estimate = taskQuote(previous.estimate, latest)
-            return { approvalDigest: taskApprovalDigest(draft, validated, estimate, source), ...(estimate.cloud && { quote: estimate }) }
+            return { approvalDigest: taskApprovalDigest(draft, validated, estimate, source), ...((estimate.cloud || estimate.direct) && { quote: estimate }) }
           })
           const member = ctx.flows.status(run.id).nodes.find(node => node.nodeId === nodeId)
           task = member?.genTaskId ? ctx.genTasks.get(member.genTaskId) : undefined

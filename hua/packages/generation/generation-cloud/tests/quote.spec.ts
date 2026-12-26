@@ -32,6 +32,17 @@ function setup() {
   return { account, binding, entitlements, quote: plugin.createCloudQuoter({ account, entitlements, now: () => now }) }
 }
 
+it('binds direct generation to the account without calling pricing', async () => {
+  const { quote, entitlements, account } = setup()
+  const pricing = vi.spyOn(entitlements, 'estimate')
+  await expect(quote({ ...clip, direct: true }, signal)).resolves.toMatchObject({
+    direct: true, cloud: { accountId: 'account-1', environment },
+  })
+  account.clear()
+  await expect(quote({ ...clip, direct: true }, signal)).rejects.toMatchObject({ code: 'HUA_ACCOUNT_NOT_SIGNED_IN' })
+  expect(pricing).not.toHaveBeenCalled()
+})
+
 it('binds the price and its specification to the account, environment and price version', async () => {
   const { quote, entitlements } = setup()
   const request = vi.spyOn(entitlements, 'estimate')

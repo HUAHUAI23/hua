@@ -30,3 +30,5 @@ GEN 提供图片、视频和音频生成的 Host 服务定义。它维护 `Model
 ## 扩展
 
 模型 adapter 注册 `ModelSpec` 与 `ModelCaller`，公共目录由 `@hua/model-catalog` 提供。`ctx.generation.validate` 的结果可直接交给 TSK 保存和提交。
+
+直接模式的云端请求只取得账号绑定。未报价记录带有 direct 标记，金额占位值不表示免费或实际费用。

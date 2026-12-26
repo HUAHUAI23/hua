@@ -19,6 +19,7 @@ const reservationBudgetSchema = z.object({
 })
 const jsonParamsSchema = z.record(z.string(), z.unknown())
 const estimateSchema = reservationBudgetSchema.extend({
+  direct: z.literal(true).optional(),
   spec: PriceSpecSchema.optional(),
   cloud: z.object({
     accountId: z.string().min(1),
@@ -180,6 +181,14 @@ export class FlowStore {
     const now = Date.now()
     return this.write(db => !!db.run(`UPDATE flow_node_states SET status = 'running', started_at = ?, updated_at = ?
       WHERE run_id = ? AND node_id = ? AND status = 'queued'`, [now, now, id, nodeId]).changes)
+  }
+
+  /** Direct cloud members retain their permission while queued or restored. */
+  direct(id: FlowRunId, nodeId: NodeId): boolean {
+    return storage(() => this.database.read(db => db.get(
+      "SELECT json_extract(estimate_json, '$.direct') AS direct FROM flow_node_states WHERE run_id = ? AND node_id = ?",
+      [id, nodeId],
+    )?.direct === 1))
   }
 
   /** Save the resolved sources before TSK can commit a task, even if binding is interrupted. */

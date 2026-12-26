@@ -306,11 +306,17 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   })
 
   const spendPolicy: HuaSpendPolicy = {
+    withoutQuote(exec) {
+      const session = exec.agent?.session
+      return !!session && config.sessionBudget.get() === 'unlimited'
+        && (direct(session) || grants.get(session)?.has(exec.name) === true)
+    },
     async approve(exec, quoted) {
       const estimate = structuredClone(quoted)
       const agent = exec.agent
       if (!agent) return false
       const metadata = ctx.huaTools.get(exec.name, agent)
+      if (estimate.direct && !spendPolicy.withoutQuote?.(exec)) return false
       if (metadata?.sideEffect === 'model') {
         if (estimate.currency !== 'UNPRICED' && evaluateWithUsage(agent.session, exec.name, estimate).decision.kind === 'deny_budget') {
           return 'budget-exceeded'
@@ -350,7 +356,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         ...details.model ? { model: details.model } : {},
         ...details.spec ? { spec: details.spec } : {},
         estimate: { currency, amount, metrics },
-        ...cloud ? { quote: { priceVersion: cloud.priceVersion, expiresAt: cloud.expiresAt } } : {},
+        ...cloud && !estimate.direct ? { quote: { priceVersion: cloud.priceVersion, expiresAt: cloud.expiresAt } } : {},
         sessionSpent,
         quotaSource: details.quotaSource,
         budgetDecision: decision.kind,
