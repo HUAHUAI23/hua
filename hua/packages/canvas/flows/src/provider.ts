@@ -107,9 +107,9 @@ function approvedInput(ctx: Context, snapshot: CanvasSnapshot, nodeId: NodeId, a
     if (typeof current === 'function' || !isDeepStrictEqual(current, input)) throw new FlowError('HUA_FLOW_INPUT_CHANGED')
     const validated = ctx.generation.validate(current.request.draft)
     const cloud = current.request.source === 'cloud'
-    const priced = cloud ? estimate.cloud : isDeepStrictEqual(ctx.generation.estimate(validated), estimate)
+    const priced = cloud ? estimate.cloud : estimate.direct || isDeepStrictEqual(ctx.generation.estimate(validated), estimate)
     if (!isDeepStrictEqual(validated.config, config) || !priced) throw new FlowError('HUA_FLOW_INPUT_CHANGED')
-    return cloud ? { ...current, request: { ...current.request, quote: estimate } } : current
+    return cloud || estimate.direct ? { ...current, request: { ...current.request, quote: estimate } } : current
   } catch (cause) {
     if (cause instanceof FlowError && cause.code === 'HUA_FLOW_INPUT_CHANGED') throw cause
     throw new FlowError('HUA_FLOW_INPUT_CHANGED', { cause })
@@ -170,14 +170,6 @@ function reserveFlowApproval(
       throw new FlowError('HUA_FLOW_INPUT_CHANGED')
     }
     const currency = approved.currency.trim()
-    if (!approved.cloud) {
-      reservations.set(nodeId, {
-        amount: approved.amount,
-        currency,
-        ...(approved.spec && { spec: approved.spec }),
-      })
-      continue
-    }
     const draftParams = stripUndefinedRecord({ ...data.params, prompt: data.prompt })
     const planned = predecessors.length === 0 ? (singleInput ?? resolveNodeTaskInput(ctx, snapshot, nodeId)) : undefined
     const draft = planned && typeof planned !== 'function'
@@ -188,26 +180,34 @@ function reserveFlowApproval(
     if (approved.params !== undefined && !isDeepStrictEqual(stripUndefinedRecord(approved.params), params)) {
       throw new FlowError('HUA_FLOW_INPUT_CHANGED')
     }
+    const input = {
+      model: data.model,
+      mediaSlots: data.mediaSlots,
+      dependencies: approvedDependencies(dependencies(nodeId), generating),
+      draftParams,
+      params,
+    }
+    const budget = {
+      ...(approved.direct && { direct: true as const }),
+      amount: approved.amount,
+      currency,
+      ...(approved.spec && { spec: approved.spec }),
+    }
+    if (!approved.cloud) {
+      reservations.set(nodeId, { ...budget, byok: input })
+      continue
+    }
     const modelSpec = currentPriceSpec(ctx, validated)
     if (approved.spec && modelSpec && Object.entries(approved.spec).some(([key, value]) => modelSpec[key] !== value)) {
       throw new FlowError('HUA_FLOW_INPUT_CHANGED')
     }
     reservations.set(nodeId, {
-      amount: approved.amount,
-      currency,
-      ...(approved.spec && { spec: approved.spec }),
+      ...budget,
       cloud: {
-        accountId: approved.cloud.accountId,
-        environment: approved.cloud.environment,
-        priceVersion: approved.cloud.priceVersion,
-        expiresAt: approved.cloud.expiresAt,
-        model: data.model,
+        ...input,
+        ...approved.cloud,
         ...(modelSpec && { priceSpec: modelSpec }),
-        mediaSlots: data.mediaSlots,
-        dependencies: approvedDependencies(dependencies(nodeId), generating),
         metrics: approved.metrics,
-        draftParams,
-        params,
       },
     })
   }
@@ -215,12 +215,12 @@ function reserveFlowApproval(
 }
 
 // Re-quote each ready cloud member before comparing it with the approved terms.
-function withCloudQuote(ctx: Context, origin: CanvasOrigin, input: PlannedInput): PlannedInput {
+function withCloudQuote(ctx: Context, origin: CanvasOrigin, input: PlannedInput, direct: () => boolean): PlannedInput {
   if (origin.author !== 'agent') return input
   const quoted = async (ready: NodeTaskInput, signal: AbortSignal): Promise<NodeTaskInput> => {
     if (ready.request.source !== 'cloud') return ready
     try {
-      const quote = await ctx.generation.quote(ctx.generation.validate(ready.request.draft), 'cloud', signal)
+      const quote = await ctx.generation.quote(ctx.generation.validate(ready.request.draft), 'cloud', signal, direct())
       return { ...ready, request: { ...ready.request, quote } }
     } catch (cause) {
       throw new FlowError('HUA_FLOW_TASK_FAILED', { cause })
@@ -238,6 +238,26 @@ function reservedRequest(
   nodeId: NodeId,
 ): NodeTaskInput['request'] | undefined {
   const validated = ctx.generation.validate(input.request.draft)
+  const expected = reserved.cloud ?? reserved.byok
+  if (!expected) return undefined
+  const snapshot = ctx.canvas.read(run.canvasId)
+  const data = snapshot.nodes.find(node => node.id === nodeId)?.data
+  if (!data || !('mediaSlots' in data) || data.model !== expected.model
+    || !isDeepStrictEqual(data.mediaSlots, expected.mediaSlots)
+    || !isDeepStrictEqual(stripUndefinedRecord({ ...data.params, prompt: data.prompt }), expected.draftParams)
+    || !isDeepStrictEqual(dependencyLookup(snapshot)(nodeId), input.dependencies)) return undefined
+  const generating = new Set(run.nodes.map(node => node.nodeId))
+  const dependencies = approvedDependencies(input.dependencies, generating)
+  if (!isDeepStrictEqual(dependencies, expected.dependencies)) return undefined
+  if (input.request.draft.model !== expected.model || validated.model !== expected.model) return undefined
+  const draftParams = stripUndefinedRecord(input.request.draft.params ?? {})
+  const resolvedParams = stripUndefinedRecord(validated.params)
+  if (!isDeepStrictEqual(draftParams, expected.draftParams)
+    || !isDeepStrictEqual(resolvedParams, expected.params)) return undefined
+  if (reserved.direct && !reserved.cloud) {
+    if (input.request.source !== 'byok') return undefined
+    return { ...input.request, quote: { direct: true, currency: reserved.currency, amount: reserved.amount, metrics: {} } }
+  }
   const estimate = input.request.quote ?? ctx.generation.estimate(validated)
   if (estimate.currency.trim() !== reserved.currency) return undefined
   if (!reserved.cloud) {
@@ -245,21 +265,12 @@ function reservedRequest(
   }
   const { cloud } = estimate
   if (input.request.source !== 'cloud' || !cloud) return undefined
-  const snapshot = ctx.canvas.read(run.canvasId)
-  const data = snapshot.nodes.find(node => node.id === nodeId)?.data
-  if (!data || !('mediaSlots' in data) || data.model !== reserved.cloud.model
-    || !isDeepStrictEqual(data.mediaSlots, reserved.cloud.mediaSlots)
-    || !isDeepStrictEqual(stripUndefinedRecord({ ...data.params, prompt: data.prompt }), reserved.cloud.draftParams)
-    || !isDeepStrictEqual(dependencyLookup(snapshot)(nodeId), input.dependencies)) return undefined
-  const generating = new Set(run.nodes.map(node => node.nodeId))
-  const dependencies = approvedDependencies(input.dependencies, generating)
-  if (!isDeepStrictEqual(dependencies, reserved.cloud.dependencies)) return undefined
-  if (input.request.draft.model !== reserved.cloud.model || validated.model !== reserved.cloud.model) return undefined
-  const draftParams = stripUndefinedRecord(input.request.draft.params ?? {})
-  const resolvedParams = stripUndefinedRecord(validated.params)
-  if (!isDeepStrictEqual(draftParams, reserved.cloud.draftParams)
-    || !isDeepStrictEqual(resolvedParams, reserved.cloud.params)) return undefined
   if (!isDeepStrictEqual(currentPriceSpec(ctx, validated), reserved.cloud.priceSpec)) return undefined
+  if (reserved.direct) {
+    return estimate.direct && cloud.accountId === reserved.cloud.accountId && cloud.environment === reserved.cloud.environment
+      ? { ...input.request, quote: { ...estimate, amount: reserved.amount, metrics: reserved.cloud.metrics ?? estimate.metrics } }
+      : undefined
+  }
   const { accountId, environment, priceVersion, expiresAt } = reserved.cloud
   const approved: CostEstimate = {
     amount: reserved.amount, currency: reserved.currency, metrics: reserved.cloud.metrics ?? estimate.metrics,
@@ -327,7 +338,7 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
   function submit(run: FlowRunView, nodeId: NodeId, initial?: PlannedInput): void {
     let input: PlannedInput
     try {
-      input = initial ?? withCloudQuote(ctx, run.origin, resolveNodeTaskInput(ctx, ctx.canvas.read(run.canvasId), nodeId))
+      input = initial ?? withCloudQuote(ctx, run.origin, resolveNodeTaskInput(ctx, ctx.canvas.read(run.canvasId), nodeId), () => store.direct(run.id, nodeId))
     } catch (error) {
       finish(run, nodeId, 'failed', error instanceof FlowError ? error.code : 'HUA_FLOW_TASK_FAILED')
       return
@@ -458,7 +469,7 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
           input = { ...input, request: { ...input.request, ...authorization } }
         }
         const reservations = flow ? reserveFlowApproval(ctx, snapshot, [{ nodeId, predecessors: [] }], flow, input) : undefined
-        input = withCloudQuote(ctx, origin, input)
+        input = withCloudQuote(ctx, origin, input, () => reservations?.get(nodeId)?.direct === true)
         prepared?.signal.throwIfAborted()
         const id = store.start(canvasId, origin, target, reservations)
         submit(store.status(id), nodeId, input)

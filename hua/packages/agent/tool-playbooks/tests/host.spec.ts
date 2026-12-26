@@ -29,7 +29,7 @@ import { method } from './fixture.ts'
 
 const ROUTE = { provider: 'hua-mock', model: 'mock-model' } as const
 
-async function createRealToolHost(sessionBudgetCny = 0.45) {
+async function createRealToolHost(sessionBudgetCny: number | 'unlimited' = 0.45) {
   const home = await mkdtemp(join(tmpdir(), 'hua-tool-playbooks-host-'))
   const ctx = new Context()
   vi.stubEnv('HUA_HOME', home)
@@ -52,7 +52,7 @@ async function createRealToolHost(sessionBudgetCny = 0.45) {
   await ctx.plugin(policy, {
     autonomy: 'ask_every_time',
     singleCallThreshold: 1,
-    sessionBudget: { USD: 5, CNY: sessionBudgetCny },
+    sessionBudget: sessionBudgetCny === 'unlimited' ? 'unlimited' : { USD: 5, CNY: sessionBudgetCny },
   })
   await ctx.plugin(canvas)
   ctx.provide('connections', { sourceFor: () => 'byok' })
@@ -89,7 +89,7 @@ async function createRealToolHost(sessionBudgetCny = 0.45) {
   await ctx.plugin(promptPacks)
   // maxInputTokens=50000, maxTokens=4096, maxRepairs=1 -> 每次调用上限 (0.05*1 + 0.004096*2)*2 ≈ 0.116384 CNY
   await ctx.plugin(chains, {
-    routes: [{
+    routes: sessionBudgetCny === 'unlimited' ? [] : [{
       ...ROUTE,
       price: { currency: 'CNY', input: 1, output: 2, cacheRead: 1, cacheWrite: 1 },
       limits: { maxRepairs: 1, maxInputTokens: 50000, maxTokens: 4096 },
@@ -202,11 +202,17 @@ it('真实 Host 装配下 Agent 工具完成发布、建剧、紧预算单次计
     isError: false,
     meta: { status: 'handoff', revision: 2 },
   })
-  expect(approval).toHaveBeenCalledTimes(2)
+  expect(approval).toHaveBeenCalledOnce()
 })
 
-it('真实 Host 在同一授权下按材料选择模块、记录请求并以发起助手身份自动采纳', async () => {
-  const { ctx, stream, openBoundAgent } = await createRealToolHost(0.2)
+it.each([0.2, 'unlimited'] as const)('真实 Host 按材料选择模块、写作并自动采纳，预算 %s 时不请求生成批准', async budget => {
+  const { ctx, stream, openBoundAgent } = await createRealToolHost(budget)
+  if (budget === 'unlimited') {
+    vi.spyOn(ctx.llm, 'resolveModelInfo').mockResolvedValue({
+      provider: ROUTE.provider, id: ROUTE.model, name: ROUTE.model, inputModalities: ['text'],
+      context: { contextWindow: 65536 }, defaultMaxTokens: 4096,
+    })
+  }
   const { agent, invoke, scope } = await openBoundAgent('author')
   const source = ctx.documents.create(scope, { kind: 'text', title: '原文', content: '夜里传来钟声。', author: 'person' })
   ctx.documents.create(scope, { kind: 'text', title: '其他稿', content: '未选材料', author: 'person' })
@@ -237,8 +243,17 @@ it('真实 Host 在同一授权下按材料选择模块、记录请求并以发�
   await vi.waitFor(() => { expect(ctx.playbooks.read(scriptId)).toMatchObject({ revision: 2, activeRun: null }) })
   const { documentId } = ctx.playbooks.handoff(scriptId, 1)
   expect(ctx.documents.history(documentId)[0]?.author).toBe('agent')
-  expect(approval).toHaveBeenCalledTimes(1)
+  expect(approval).not.toHaveBeenCalled()
   expect(stream).toHaveBeenCalledTimes(2)
+  if (budget === 'unlimited') {
+    const usageRows = ctx.huaDb.read(db => db.all(
+      "SELECT quantity, currency, cost_ref FROM usage_records WHERE call_ref GLOB 'chain:*' AND metric='token' ORDER BY quantity",
+    ))
+    expect(usageRows).toEqual([
+      { quantity: 80, currency: null, cost_ref: null },
+      { quantity: 150, currency: null, cost_ref: null },
+    ])
+  }
   const snapshots = await chains.readChainInputSnapshots(agent.session)
   expect(snapshots).toHaveLength(2)
   expect(JSON.stringify(snapshots[0]?.request)).not.toContain('描写音色')

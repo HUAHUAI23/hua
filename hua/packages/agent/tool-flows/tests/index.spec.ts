@@ -9,8 +9,8 @@ import { host, route, useCloudQuotes } from '../../presets/tests/host.ts'
 
 const person = { author: 'person', clientId: 'canvas' } as const
 
-async function setup(budget = 1, video = false) {
-  const env = await host({ sessionBudget: { USD: budget, CNY: video ? 5 : 0, HUA_CREDIT: 100 } })
+async function setup(budget: number | null = 1, video = false) {
+  const env = await host(budget === null ? {} : { sessionBudget: { USD: budget, CNY: video ? 5 : 0, HUA_CREDIT: 100 } })
   const { ctx, open } = env
   const agent = await open('flow')
   const { id } = ctx.canvas.create({ title: '分镜' })
@@ -47,6 +47,16 @@ it('rejects Seedance reference videos before approving the upstream generation',
   expect(result.error?.message).toContain('公网 HTTPS')
   expect(approve).not.toHaveBeenCalled()
   expect(create).not.toHaveBeenCalled()
+})
+
+it('runs a direct group when one BYOK price is missing and becomes available before dispatch', async () => {
+  const { ctx, agent, groupId, create, invoke } = await setup(null)
+  ctx.huaPolicy.setDirect(agent.session, true)
+  const ask = vi.spyOn(ctx.approval, 'request')
+  vi.spyOn(ctx.generation, 'quote').mockResolvedValueOnce({ direct: true, amount: 0, currency: 'UNPRICED', metrics: {} })
+  expect(await invoke({ groupId })).toMatchObject({ isError: false, meta: { estimate: { currency: 'UNPRICED' } } })
+  expect(ask).not.toHaveBeenCalled()
+  expect(create).toHaveBeenCalledTimes(2)
 })
 
 it('approves one group quote, runs the same DAG as the canvas and reports each member without resubmitting', async () => {
@@ -153,7 +163,7 @@ it.each(['budget', 'deny', 'edit', 'mixed', 'ambiguous', 'text'] as const)('bloc
   const result = await invoke(scenario === 'ambiguous' ? { nodeId: a, groupId } : scenario === 'text' ? { nodeId: note } : { groupId })
   expect(result.isError).toBe(true)
   if (scenario === 'budget') expect(result).toMatchObject({ error: { info: { code: 'HUA_POLICY_BUDGET_EXCEEDED' } } })
-  expect(approve).toHaveBeenCalledTimes(scenario === 'deny' || scenario === 'edit' ? 1 : 0)
+  expect(approve).toHaveBeenCalledTimes(scenario === 'deny' || scenario === 'edit' || scenario === 'budget' ? 1 : 0)
   expect(start).not.toHaveBeenCalled()
   expect(run).not.toHaveBeenCalled()
   expect(create).not.toHaveBeenCalled()
@@ -170,6 +180,32 @@ it('forwards explicit cancellation once and leaves a detached flow running on ow
   jobs[0]!.cancel('owner disposed')
   await expect(jobs[0]!.done).resolves.toMatchObject({ status: 'failed' })
   expect(ctx.flows.nodeState(id, b)).toBeUndefined()
+})
+
+it.each([26, 51])('checks the latest group total and hands off each direct reservation of %i credits', async amount => {
+  const { ctx, agent, groupId, create, invoke } = await setup()
+  ctx.huaPolicy.setDirect(agent.session, true)
+  const { quoter, terms } = useCloudQuotes(ctx)
+  const ask = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  const price = quoter.getMockImplementation()!
+  quoter.mockImplementation(async (...args) => {
+    if (quoter.mock.calls.length > 2) {
+      terms.amount = args[0].direct ? 0 : amount
+      terms.priceVersion = '4'
+    }
+    return price(...args)
+  })
+  const result = await invoke({ groupId })
+  if (amount === 51) {
+    expect(result.isError).toBe(true)
+    expect(ask).toHaveBeenCalledOnce()
+    expect(create).not.toHaveBeenCalled()
+  } else {
+    expect(result).toMatchObject({ isError: false, meta: { estimate: { amount: 52 } } })
+    expect(ask).not.toHaveBeenCalled()
+    await vi.waitFor(() => { expect(create).toHaveBeenCalledTimes(2) })
+    expect(create.mock.calls.map(([input]) => input.quote?.amount)).toEqual([26, 26])
+  }
 })
 
 it('approves one cloud total with merged specifications and submits each member with its own quote', async () => {

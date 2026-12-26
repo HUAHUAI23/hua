@@ -61,33 +61,33 @@
 | `hmr/reload` | `emit` | [`packages/boot/hmr/src/index.ts:40`](../packages/boot/hmr/src/index.ts) | [`hmr`](../packages/boot/hmr) (`emit`) | - |
 | `hua/canvas/run-state` | `emit` | [`hua/packages/canvas/flows/src/contract.ts:190`](../hua/packages/canvas/flows/src/contract.ts) | `flows` (`emit`) | `flows`, `policy`, `tool-flows`, `ui-canvas`, `ui-cards` |
 | `hua/chains/applied` | `emit` | [`hua/packages/content/chains/src/applications.ts:188`](../hua/packages/content/chains/src/applications.ts) | `chains` (`emit`) | `chains`, `playbooks` |
-| `hua/chains/progress` | `emit` | [`hua/packages/content/chains/src/jobs.ts:66`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains` |
-| `hua/chains/settled` | `emit` | [`hua/packages/content/chains/src/jobs.ts:72`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains`, `playbooks`, `tool-chains` |
+| `hua/chains/progress` | `emit` | [`hua/packages/content/chains/src/jobs.ts:68`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains` |
+| `hua/chains/settled` | `emit` | [`hua/packages/content/chains/src/jobs.ts:74`](../hua/packages/content/chains/src/jobs.ts) | `chains` (`emit`) | `chains`, `playbooks`, `tool-chains` |
 | `hua/cloud/billing-changed` | `emit` | [`hua/packages/account/entitlement/src/index.ts:134`](../hua/packages/account/entitlement/src/index.ts) | `entitlement` (`emit`), `generation-cloud` (`emit`), `llm-cloud` (`emit`) | `entitlement` |
-| `hua/connections/source-changed` | `emit` | [`hua/packages/connections/connections/src/index.ts:609`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | `connections` |
+| `hua/connections/source-changed` | `emit` | [`hua/packages/connections/connections/src/index.ts:611`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | `connections` |
 | `hua/documents/updated` | `emit` | [`hua/packages/content/documents/src/index.ts:44`](../hua/packages/content/documents/src/index.ts) | `documents` (`emit`) | - |
 | `hua/entitlement/changed` | `emit` | [`hua/packages/account/entitlement/src/index.ts:128`](../hua/packages/account/entitlement/src/index.ts) | `entitlement` (`emit`) | - |
-| `hua/generation/call-finished` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1405`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `usage` |
-| `hua/generation/connection-health` | `emit` | [`hua/packages/connections/connections/src/index.ts:603`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | `connections` |
+| `hua/generation/call-finished` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1407`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `usage` |
+| `hua/generation/connection-health` | `emit` | [`hua/packages/connections/connections/src/index.ts:605`](../hua/packages/connections/connections/src/index.ts) | `connections` (`emit`) | `connections` |
 | `hua/media/availability-changed` | `emit` | [`hua/packages/media/media-store/src/index.ts:64`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
 | `hua/media/derived` | `emit` | [`hua/packages/media/media-store/src/index.ts:51`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
 | `hua/media/imported` | `emit` | [`hua/packages/media/media-store/src/index.ts:57`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
 | `hua/media/purged` | `emit` | [`hua/packages/media/media-store/src/index.ts:39`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
 | `hua/media/restored` | `emit` | [`hua/packages/media/media-store/src/index.ts:45`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
 | `hua/media/trashed` | `emit` | [`hua/packages/media/media-store/src/index.ts:32`](../hua/packages/media/media-store/src/index.ts) | `media-store` (`emit`) | - |
-| `hua/playbooks/changed` | `emit` | [`hua/packages/content/playbooks/src/contract.ts:144`](../hua/packages/content/playbooks/src/contract.ts) | `playbooks` (`emit`) | `playbooks` |
-| `hua/playbooks/checkpoint` | `emit` | [`hua/packages/content/playbooks/src/contract.ts:154`](../hua/packages/content/playbooks/src/contract.ts) | `playbooks` (`emit`) | `playbooks` |
-| `hua/playbooks/run` | `emit` | [`hua/packages/content/playbooks/src/contract.ts:149`](../hua/packages/content/playbooks/src/contract.ts) | `playbooks` (`emit`) | `playbooks` |
+| `hua/playbooks/changed` | `emit` | [`hua/packages/content/playbooks/src/contract.ts:146`](../hua/packages/content/playbooks/src/contract.ts) | `playbooks` (`emit`) | `playbooks` |
+| `hua/playbooks/checkpoint` | `emit` | [`hua/packages/content/playbooks/src/contract.ts:156`](../hua/packages/content/playbooks/src/contract.ts) | `playbooks` (`emit`) | `playbooks` |
+| `hua/playbooks/run` | `emit` | [`hua/packages/content/playbooks/src/contract.ts:151`](../hua/packages/content/playbooks/src/contract.ts) | `playbooks` (`emit`) | `playbooks` |
 | `hua/reference/changed` | `emit` | [`hua/packages/content/reference-video/src/contract.ts:231`](../hua/packages/content/reference-video/src/contract.ts) | `reference-video-local` (`emit`) | `reference-video-local` |
 | `hua/reference/progress` | `emit` | [`hua/packages/content/reference-video/src/contract.ts:236`](../hua/packages/content/reference-video/src/contract.ts) | `reference-video-local` (`emit`) | `reference-video-local` |
 | `hua/story-assets/changed` | `emit` | [`hua/packages/content/story-assets/src/contract.ts:248`](../hua/packages/content/story-assets/src/contract.ts) | `story-assets` (`emit`) | `story-assets` |
-| `hua/task/describe-result` | `bail` | [`hua/packages/generation/gen-tasks/src/index.ts:1375`](../hua/packages/generation/gen-tasks/src/index.ts) | `agent-wake` (`bail`) | `tool-assets` |
+| `hua/task/describe-result` | `bail` | [`hua/packages/generation/gen-tasks/src/index.ts:1377`](../hua/packages/generation/gen-tasks/src/index.ts) | `agent-wake` (`bail`) | `tool-assets` |
 | `hua/task/local-recovered` | `emit` | [`hua/packages/generation/gen-tasks/src/local.ts:172`](../hua/packages/generation/gen-tasks/src/local.ts) | `gen-tasks` (`emit`) | `compose` |
 | `hua/task/local-settled` | `emit` | [`hua/packages/generation/gen-tasks/src/local.ts:166`](../hua/packages/generation/gen-tasks/src/local.ts) | `gen-tasks` (`emit`) | `agent-wake`, `compose` |
 | `hua/task/local-updated` | `emit` | [`hua/packages/generation/gen-tasks/src/local.ts:160`](../hua/packages/generation/gen-tasks/src/local.ts) | `gen-tasks` (`emit`) | `compose` |
-| `hua/task/recovered` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1385`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | - |
-| `hua/task/settled` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1399`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `agent-wake`, `flows`, `tool-assets`, `ui-canvas`, `ui-cards`, `ui-tasks` |
-| `hua/task/updated` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1392`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `flows`, `policy`, `ui-canvas`, `ui-cards`, `ui-tasks` |
+| `hua/task/recovered` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1387`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | - |
+| `hua/task/settled` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1401`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `agent-wake`, `flows`, `tool-assets`, `ui-canvas`, `ui-cards`, `ui-tasks` |
+| `hua/task/updated` | `emit` | [`hua/packages/generation/gen-tasks/src/index.ts:1394`](../hua/packages/generation/gen-tasks/src/index.ts) | `gen-tasks` (`emit`) | `flows`, `policy`, `ui-canvas`, `ui-cards`, `ui-tasks` |
 | `im/activity` | `emit` | [`packages/experimental/im/src/api.ts:271`](../packages/experimental/im/src/api.ts) | [`im`](../packages/experimental/im) (`emit`) | [`im`](../packages/experimental/im) |
 | `im/before-send` | `waterfall` | [`packages/experimental/im/src/api.ts:240`](../packages/experimental/im/src/api.ts) | [`im`](../packages/experimental/im) (`waterfall`) | - |
 | `im/button` | `emit` | [`packages/experimental/im/src/api.ts:246`](../packages/experimental/im/src/api.ts) | [`im`](../packages/experimental/im) (`emit`) | - |

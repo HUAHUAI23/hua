@@ -16,6 +16,8 @@ Web 插件在 `tool.call.toolview` 注册 `canvas_add_nodes`、`canvas_update_no
 
 花钱操作审批卡接入 Harness `conversation.composer` 链（`priority: 0`，仅在能关联到当前未决 Hua 花费请求时接管，同名工具的其他审批交回默认审批面板），展示动作名称、目标节点/分组、模型展示名、影响价格的规格、预估费用（BYOK 参考价或云端额度）、当前币种本会话已用金额与当前额度来源，提供「本次同意」（`allowed-once`）、「本会话内同意」（通过同一条 `approval/request` 瀑布流与 Gateway `$events/result` 通道回传 `allowed-session`，确保已转交或断开的投递无法结算审批）与「拒绝」（`rejected`）操作。60 秒云端报价过期不在卡片上显示为需用户处理的异常状态，提交前由 Host 自动免费重新询价并复核条款。同时通过 `uiConversation.events.register` 投影持久化 `hua/approval` Session 事件并在 `conversation.chat.node`（`key: 'hua-approval'`）渲染只读结论态（待审批、已同意（本次）、已同意（本会话）、已自动放行、已拒绝、超出预算、已超时、审批不可用、已取消），Session 冷恢复回放不显示交互按钮、不触发写操作。
 
+生成结果卡优先显示回执中的实际费用。整组成功且各任务均有实扣时汇总显示。无实扣时保留估价标识，缺价时标记为暂不可用。
+
 ## Session 回放测试
 
 在仓库根目录运行 `pnpm run test:snapshot hua/packages/client/ui-cards/tests/cards.snapshot.client.tsx`。用例读取 `tests/session.v4.jsonl`、`tests/generate-image.session.v4.jsonl`、`tests/asset-document.session.v4.jsonl`、`tests/approval.session.v4.jsonl`、`tests/approval-cloud.session.v4.jsonl`、`tests/video-flow.session.v4.jsonl` 和 `tests/compose.session.v4.jsonl`，通过 Harness 的 `parseSessionLog` 恢复事件，再由 Conversation、Chat 和 Tool 插件配对调用与结果并选择卡片。冷恢复回放仅通过 `ctx.remote` 读取撤销状态、持久任务/流程快照以及资产/文档只读摘要，不触发画布写入、资产或文档写入、任务创建、流程启动、取消、重试、审批授权或媒体派生。成片卡仅使用记录的结果元数据，不需要外部服务。

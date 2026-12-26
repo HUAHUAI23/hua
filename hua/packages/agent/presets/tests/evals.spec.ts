@@ -64,10 +64,10 @@ it('replays the M1 corpus against scoped tools with no approval bypass', async (
     expect(facts.slice(1).every(value => value === 0)).toBe(true)
     expect(events.filter(event => event.type === 'hua/facts-injected')).toHaveLength(1)
     const asks = events.filter(event => event.type === 'approval/asked')
-    expect(asks).toHaveLength(approved || recording.spend === 'reject' ? 1 : 0)
+    expect(asks).toHaveLength(recording.spend ? 1 : 0)
     if (asks.length) {
-      expect(asks[0]?.data.reason).toContain('0.167 USD')
-      expect(events.find(event => event.type === 'approval/decided')?.data.outcome).toBe(approved ? 'allowed-once' : 'rejected')
+      expect(asks[0]?.data.reason).toContain(recording.spend === 'budget' ? '会话预算' : '0.167 USD')
+      expect(events.find(event => event.type === 'approval/decided')?.data.outcome).toBe(recording.spend === 'reject' ? 'rejected' : 'allowed-once')
     }
     if (recording.spend === 'reject') {
       expect(events.find(event => event.type === 'tool/result')?.data.error?.code).toBe('HUA_POLICY_APPROVAL_DENIED')
@@ -160,8 +160,8 @@ it('asks once and refuses submission when quota source changes during approval',
 })
 
 it('rechecks the real session budget after the default preset approval wait', async () => {
-  expect(policyConfig).toMatchObject({ sessionBudget: { USD: 1, CNY: 10 } })
-  const { ctx, open, create } = await host()
+  expect(policyConfig).toBeUndefined()
+  const { ctx, open, create } = await host({ sessionBudget: { USD: 1, CNY: 10 } })
   const agent = await open('budget-change')
   const { id: canvasId } = ctx.canvas.create({ title: '审批期间入账' })
   ctx.canvas.bindSession(canvasId, agent.session.id)

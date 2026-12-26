@@ -419,6 +419,8 @@ describe('approval policy (the approval/policy fold)', () => {
     // The audit pair still lands on the session log.
     expect(session.snapshotEvents().filter(e => e.type === 'approval/asked')).toHaveLength(1)
     expect(session.snapshotEvents().filter(e => e.type === 'approval/decided')).toHaveLength(1)
+    await expect(ctx.approval.request({ agent, toolName: 'purchase' }, 'confirmation')).resolves.toBe('rejected')
+    expect(consulted).not.toHaveBeenCalled()
   })
 
   it('the gate decides FIRST even against an answerer registered before the service (prepend)', async () => {

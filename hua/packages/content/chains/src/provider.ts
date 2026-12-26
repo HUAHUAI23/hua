@@ -7,10 +7,12 @@ import { episodeSectionTitle } from '@hua/canvas'
 import {
   formatChatModelKey,
   LlmModelPricingError,
-  resolveChatModelRouteSync,
+  resolveChatModelRuntime,
+  resolveChatModelRuntimeSync,
   resolveLiveChatModelPrice,
 } from '@hua/connections'
 import type { TaskInitiator } from '@hua/contracts'
+import type {} from '@hua/policy'
 import { recordUsage } from '@hua/usage'
 import { applyStoredCandidate, recoverStoredApplications, type ChainApplicationHost } from './apply.ts'
 import { compileDraft } from './chains/shots-compile/chain.ts'
@@ -189,16 +191,21 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
       ctx.logger('hua-chains').warn('冷启动补记待确认链应用回执失败', { runId: pendingId, cause })
     }
   }
-  function selectScreenplayRoute(session: Session, owner?: Agent) {
+  const modelLimits = { maxInputTokens: spendConfig.maxInputTokens, maxOutputTokens: spendConfig.maxTokens }
+  function screenplaySelection(session: Session, owner?: Agent) {
     const current = () => (owner ?? ctx.get('agents')?.get(session.id))?.model.current()
       ?? session.requestHeader()?.config
     const selected = current()
-    const promptPacks = ctx.get('promptPacks')
     const explicit = spendConfig.routes.find(row => row.provider === selected?.provider && row.model === selected.model)
 
+    return { current, selected, explicit }
+  }
+
+  function selectScreenplayRoute(session: Session, owner?: Agent) {
+    const { current, selected, explicit } = screenplaySelection(session, owner)
+    const promptPacks = ctx.get('promptPacks')
     let provider: string
     let modelId: string
-    let price: ChainPrice
     let livePrice: () => ChainPrice | undefined
     let limits: ChainLimits
     let model: LlmResolvedModelInfo
@@ -212,7 +219,6 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
       }
       provider = explicit.provider
       modelId = explicit.model
-      price = explicit.price
       livePrice = () => explicit.price
       limits = explicit.limits
       messageOverheadTokens = explicit.messageOverheadTokens
@@ -225,11 +231,7 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
     } else {
       let resolved
       try {
-        resolved = resolveChatModelRouteSync(
-          ctx,
-          selected,
-          { maxInputTokens: spendConfig.maxInputTokens, maxOutputTokens: spendConfig.maxTokens },
-        )
+        resolved = resolveChatModelRuntimeSync(ctx, selected, modelLimits)
       } catch (error) {
         if (error instanceof LlmModelPricingError) {
           throw new ChainError('HUA_CHAIN_ESTIMATE_UNAVAILABLE', {
@@ -245,7 +247,6 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
       }
       provider = resolved.provider
       modelId = resolved.model
-      price = resolved.price
       limits = {
         maxRepairs: spendConfig.maxRepairs,
         maxInputTokens: resolved.limits.maxInputTokens,
@@ -256,15 +257,27 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
       livePrice = () => resolveLiveChatModelPrice(ctx, provider, modelId, limits.maxInputTokens)?.price
     }
 
+    if (!livePrice() && ctx.get('huaPolicy')?.hasSessionBudget()) {
+      throw new ChainError('HUA_CHAIN_ESTIMATE_UNAVAILABLE', { model: formatChatModelKey(provider, modelId), priceMissing: true })
+    }
     const pricing: ChainPricing = {
       price: item => item.provider === provider && item.id === modelId ? livePrice() : undefined,
       inputTokens(input) {
         return Buffer.byteLength(JSON.stringify(input)) + (input.messages.length + 1) * messageOverheadTokens
       },
     }
-    return { provider, modelId, price, limits, pricing, model, promptPacks, current }
+    return { provider, modelId, limits, pricing, model, promptPacks, current }
   }
   const playbookChains: PlaybookChainHost = {
+    async prepareModel(session, owner) {
+      const { selected, explicit } = screenplaySelection(session, owner)
+      if (explicit) return
+      try {
+        await resolveChatModelRuntime(ctx, selected, modelLimits)
+      } catch (cause) {
+        throw new ChainError('HUA_CHAIN_ESTIMATE_UNAVAILABLE', { cause })
+      }
+    },
     estimate(request, session, owner) {
       authorize(ctx, request, session.id)
       const { limits, pricing, model, promptPacks } = selectScreenplayRoute(session, owner)
@@ -293,7 +306,7 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
       if (!llm || !sessions || !connections || !ctx.get('huaUsage')) {
         throw new ChainError('HUA_CHAIN_MODEL_UNAVAILABLE')
       }
-      const { provider, modelId, price, limits, pricing, model, promptPacks, current } = selectScreenplayRoute(session, owner)
+      const { provider, modelId, limits, pricing, model, promptPacks, current } = selectScreenplayRoute(session, owner)
       const source = connections.sourceFor('llm')
       const { context } = resolveContext(request, { ...readers, chains })
       const basis = { contextHash: fingerprint(context) }
@@ -306,28 +319,37 @@ export function createChains(ctx: Context, routesOrConfig: Routes | ChainSpendCo
         protocols: localChains.resolve('screenplay', request.locale).protocols,
         services: { ...readers, promptPacks, chains },
       })
+      const checkRoute = () => {
+        const active = current()
+        if (active?.provider !== provider || active.model !== modelId || connections.sourceFor('llm') !== source) {
+          throw new ChainError('HUA_CHAIN_APPROVAL_REQUIRED')
+        }
+      }
       return jobs.run(quote.input, {
         sessionId: session.id,
         ...(owner && { owner }),
         ...(toolCall && { toolCall }),
         registry: localChains,
-        currency: price.currency,
+        currency: quote.price?.currency ?? 'unknown',
         model: {
           ctx: { llm, sessions },
           session,
-          quote,
           source,
           recordUsage: usage => { recordUsage(ctx, usage) },
-          policy: {
-            ...pricing,
-            approval() {
-              const active = current()
-              if (active?.provider !== provider || active.model !== modelId || connections.sourceFor('llm') !== source) {
-                return undefined
-              }
-              return { digest: quote.digest, ...quote.estimate }
+          ...(quote.price ? {
+            quote,
+            policy: {
+              ...pricing,
+              approval() {
+                checkRoute()
+                return { digest: quote.digest, ...quote.estimate }
+              },
             },
-          },
+          } : {
+            conversation: true,
+            quote,
+            policy: { ...pricing, checkRoute },
+          }),
         },
       })
     },

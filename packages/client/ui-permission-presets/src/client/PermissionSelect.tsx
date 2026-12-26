@@ -60,8 +60,17 @@ function optionDescription(
   return option.value === AUTO_REVIEW ? t('auto.description') : option.description
 }
 
+/* Additional permissions use their own writer, independent of the sandbox preset command. */
+export interface PermissionMenuGroup {
+  readonly options: readonly { id: string; label: string }[]
+  readonly failure: string
+  read(): Promise<string>
+  select(id: string): Promise<void>
+}
+
 /** Business face injected by the permission package's slot registration. */
 export interface PermissionSelectInjected {
+  readonly group?: PermissionMenuGroup | undefined
   hooks: {
     /** One process catalog shared with the slash popup. */
     permissionCatalog: HostObservable<PermissionCatalogState>
@@ -77,12 +86,22 @@ export type PermissionSelectProps =
   & PropsLocale<typeof PERMISSION_ACCESS_NS>
 
 export function PermissionSelect({
-  locked, select, usePermissionCatalog, useProjection, t,
+  locked, select, group, usePermissionCatalog, useProjection, t,
 }: PermissionSelectProps) {
   const selection = useProjection('permissions')
   const catalog = usePermissionCatalog(state => state.value)
   const [pick, setPick] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
+  const [additional, setAdditional] = useState<string>()
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    if (!open || !group) return
+    let active = true
+    setAdditional(undefined)
+    setFailed(false)
+    void group.read().then((id) => { if (active) setAdditional(id) }, () => { if (active) setFailed(true) })
+    return () => { active = false }
+  }, [open, group])
   const [confirmation, setConfirmation] = useState<string | null>(null)
   const [acknowledged, setAcknowledged] = useState(false)
 
@@ -119,6 +138,12 @@ export function PermissionSelect({
     /* v8 ignore next -- the menu renders only after the selection and catalog load */
     if (selection === undefined) return
     setOpen(false)
+    if (group?.options.some(option => option.id === id)) {
+      if (additional === undefined) return
+      setPick(id)
+      void group.select(id).catch(() => { setFailed(true) }).finally(() => { setPick(null) })
+      return
+    }
     if (id === selection.currentValue) return
     if (id === FULL_ACCESS || id === AUTO_REVIEW) {
       setAcknowledged(false)
@@ -126,7 +151,7 @@ export function PermissionSelect({
       return
     }
     submit(id)
-  }, [selection, submit])
+  }, [additional, group, selection, submit])
   if (selection === undefined || catalog === null) return null
 
   const currentValue = pick !== null && catalog.options.some(option => option.value === pick)
@@ -155,6 +180,10 @@ export function PermissionSelect({
     }
   })
 
+  if (group) {
+    items.push({ type: 'separator', id: 'other-permissions' })
+    for (const option of group.options) items.push({ ...option, disabled: additional === undefined })
+  }
 
   const confirmationTitle = confirmation === AUTO_REVIEW
     ? t('auto.confirm.title')
@@ -174,7 +203,7 @@ export function PermissionSelect({
       <Menu
         open={open}
         items={items}
-        selectedId={currentValue}
+        selectedIds={additional === undefined ? [currentValue] : [currentValue, additional]}
         onSelect={choose}
         onClose={closeMenu}
         side="top"
@@ -198,6 +227,7 @@ export function PermissionSelect({
           </button>
         }
       />
+      {failed && group && <span role="alert">{group.failure}</span>}
       {confirmation !== null && (
         <RiskConfirmation
           open

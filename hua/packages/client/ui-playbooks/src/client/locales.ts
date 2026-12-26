@@ -249,12 +249,14 @@ export const en = {
   detailWaitingWarning: 'Waiting on {count} prerequisite positions.',
   writingInputs: 'Inputs',
   writingTarget: 'Target',
-  writingLimit: 'Cost limit',
   writingUsage: 'Spent',
-  writingEstimate: 'Estimate cost',
-  writingPriceMissing: 'Cannot estimate the cost: {model} has no price. Set it, then estimate again.',
+  writingTokens: 'Unpriced · {input} input tokens · {output} output tokens',
+  writingPriceMissing: 'Cannot estimate the cost: {model} has no price. Set it, then reload.',
   writingPriceSettings: 'Set model price',
-  writingApprove: 'Approve and write',
+  writingStart: 'Start writing',
+  writingAuto: 'Adopt automatically if checks pass',
+  writingManual: 'Review before adopting',
+  writingScopeChanged: 'Review the updated inputs, target and adoption setting before starting.',
   writingCancel: 'Cancel writing',
   writingReconcile: 'Check result',
   writingReject: 'Reject',
@@ -291,6 +293,8 @@ export const en = {
   errorBusy: 'Another run is currently active for this work.',
   errorRevisionConflict: 'The work was updated elsewhere. Reload to view the latest revision.',
   errorRequestConflict: 'A duplicate request with conflicting parameters was rejected.',
+  errorBudgetExceeded: 'Writing would exceed the remaining session budget, including pending charges. Adjust the budget and try again.',
+  errorBudgetUnavailable: 'Could not check the session budget. Check your settings and try again.',
   errorApprovalRequired: 'Explicit approval is required before running this step.',
   errorChainFailed: 'Generation failed. Inspect the error and retry.',
   errorStorageFailed: 'Failed to save or load Writing data.',
@@ -548,12 +552,14 @@ export const zh: Record<PlaybooksLocaleKey, string> = {
   detailWaitingWarning: '等待 {count} 处前置位置完成。',
   writingInputs: '待发送材料',
   writingTarget: '写入目标',
-  writingLimit: '费用上限',
   writingUsage: '已用费用',
-  writingEstimate: '估算费用',
-  writingPriceMissing: '无法估价：模型 {model} 缺少价格。填写后请重新估价。',
+  writingTokens: '未计价 · 输入 {input} token · 输出 {output} token',
+  writingPriceMissing: '无法估价：模型 {model} 缺少价格。填写后请重新读取。',
   writingPriceSettings: '填写模型价格',
-  writingApprove: '批准并写作',
+  writingStart: '开始写作',
+  writingAuto: '检查通过后自动采纳',
+  writingManual: '由作者审阅并采纳',
+  writingScopeChanged: '材料、写入目标或采纳方式已变化，请查看后再开始写作',
   writingCancel: '取消写作',
   writingReconcile: '核对结果',
   writingReject: '拒绝',
@@ -590,6 +596,8 @@ export const zh: Record<PlaybooksLocaleKey, string> = {
   errorBusy: '作品有正在运行、待确认或结果未核实的任务，请先处理该任务。',
   errorRevisionConflict: '作品已在其他位置更新，请重新读取最新修订。',
   errorRequestConflict: '重复请求参数不一致，已拒绝提交。',
+  errorBudgetExceeded: '扣除已用和在途费用后，会话预算不足以启动本次写作。请调整预算后重试',
+  errorBudgetUnavailable: '无法核对会话预算，写作未启动。请检查预算设置后重试',
   errorApprovalRequired: '需要明确审批后才能启动该步骤。',
   errorChainFailed: '生成失败，请查看原因后重试。',
   errorStorageFailed: '读写文字创作数据失败，请稍后重试。',
@@ -612,4 +620,13 @@ export function formatMessage(template: string, params?: Readonly<Record<string,
     const value = params[key]
     return value === undefined ? `{${key}}` : String(value)
   })
+}
+
+/**
+ * @param metrics - 未计价调用的累计 token 用量。
+ * @param t - 工作台字典。
+ * @returns 输入和输出用量，缺失的计数显示为未知。
+ */
+export function writingTokens(metrics: Readonly<Record<string, number>>, t: TranslateFn): string {
+  return formatMessage(t('writingTokens'), { input: metrics.inputTokens ?? '—', output: metrics.outputTokens ?? '—' })
 }

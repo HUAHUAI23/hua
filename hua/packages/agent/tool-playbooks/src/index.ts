@@ -235,30 +235,24 @@ function register(ctx: Context): void {
     })
   const quotes = new WeakMap<ToolExecution, ReturnType<typeof estimate>>()
   const run = defineHuaTool({
-    name: 'playbook_run', description: '估价并经审批后启动单步后台写作，返回运行与 job ID。用 check_task 核对。按方法确认方式采纳，勿自动重试。',
+    name: 'playbook_run', description: '启动单步后台写作，返回运行与 job ID。用 check_task 核对。按方法确认方式采纳，勿自动重试。',
     parameters: runInput, output: output('playbook_run'),
     hua: {
-      kind: 'job', sideEffect: 'spend', requires: ['canvas', 'playbooks'],
-      estimate(args, exec) {
+      kind: 'job', sideEffect: 'model', requires: ['canvas', 'playbooks'],
+      async prepare(args, exec) {
         let snapshot: ReturnType<typeof estimate>
         try {
+          const access = binding(ctx, exec)
+          await withAccess(access, () => ctx.playbooks.prepareModel?.(access.scope), undefined,
+            exec.agent ? { owner: exec.agent } : undefined)
+          exec.signal.throwIfAborted()
           snapshot = estimate(ctx, args, exec)
         } catch (error) {
           if (error instanceof PlaybookError && error.details.priceMissing) failure(error)
           throw error
         }
-        const prior = quotes.get(exec)
-        if (prior && !isDeepStrictEqual(prior, snapshot)) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
         quotes.set(exec, snapshot)
-        return Promise.resolve(structuredClone(snapshot.quote.ceiling))
-      },
-      approvalDetails(_args, exec) {
-        const snapshot = quotes.get(exec)
-        if (!snapshot) throw new PlaybookError('HUA_PLY_APPROVAL_REQUIRED')
-        const { scriptId, expectedRevision, stageId, stepId, episode } = snapshot.quote.step
-        const confirmation = snapshot.quote.checkpoint === 'auto_if_ready' ? ' · 检查通过后自动采纳' : ''
-        const target = `作品 ${scriptId} r${expectedRevision} · ${stageId}/${stepId} · ${episode === null ? '全剧' : `第${episode}集`}${confirmation}`
-        return Promise.resolve({ target, quotaSource: snapshot.quotaSource, snapshot })
+        return structuredClone(snapshot.quote.ceiling)
       },
     },
     execute(args, exec) {
@@ -275,7 +269,7 @@ function register(ctx: Context): void {
         if (result.state === 'running' || result.state === 'queued') exec.concludeTurn()
         return Promise.resolve({
           ...running(result), scope: access.scope, canvasId: access.canvasId,
-          estimate: { amount: quote.ceiling.amount, currency: quote.ceiling.currency },
+          ...(quote.ceiling.currency !== 'UNPRICED' && { estimate: { amount: quote.ceiling.amount, currency: quote.ceiling.currency } }),
         })
       } catch (error) {
         if (exec.signal.aborted) throw error
@@ -296,7 +290,7 @@ function register(ctx: Context): void {
       const ready = ['awaiting_checkpoint', 'applying', 'adopted', 'rejected'].includes(run.state)
       return {
         ...running(run), taskId: run.id, kind: 'playbook', progress: { completed: ready ? 1 : 0, total: 1 },
-        cost: run.usage
+        cost: run.usage && !run.usage.metrics.unpriced
           ? { amount: run.usage.amount, currency: run.usage.currency, unknownSpend: run.state === 'unknown' }
           : { unknownSpend: true },
         resultIds: ready && run.chainRunId ? [run.chainRunId] : [],

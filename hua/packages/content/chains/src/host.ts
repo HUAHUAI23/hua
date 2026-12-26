@@ -11,7 +11,7 @@ import type { ChainRun, DocumentReceipt } from './results.ts'
 
 /** 模型报价与审批后派发共用同一份输入。 */
 export interface ChainSpend {
-  /** 使用会话模型执行创作任务，价格只用于记录实际用量。 */
+  /** 会话创作免审批。显式设置预算时，派发前须核对并预留本次费用上限。 */
   run(input: ChainRequest, owner: Agent, toolCall: JobToolCall, signal: AbortSignal): Promise<ChainRun>
   /** 仅供 Host 的 spend 工具。审批绑定报价摘要，派发前重新报价核对。 */
   prepareSpend(input: ChainRequest, owner: Agent, toolCall: JobToolCall, signal: AbortSignal): Promise<{
@@ -42,6 +42,8 @@ export interface PlaybookChainBinding {
 
 /** 仅供 Host 的 PLY provider 调用，不注册 Remote 方法。 */
 export interface PlaybookChainHost {
+  /** 首次写作前读取当前模型能力，不要求该模型已定价。 */
+  prepareModel(session: Session, owner?: Agent): Promise<void>
   /** 按绑定会话与当前模型路由同步估算 `screenplay` 请求的费用上限。 */
   estimate(input: ChainRequest<'screenplay'>, session: Session, owner?: Agent): CostEstimate
   /** 以工作台运行标识登记并派发 `screenplay` 单链 job。 */
