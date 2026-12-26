@@ -77,9 +77,12 @@ it('生成期间手改，保留当前版本和运行中的新稿并告知冲突'
     return apply(...args)
   })
   const answer = await call('revise_script', { draft: { documentId: doc.id, version: 1 }, instruction: '改写开场' })
-  expect(answer.value).toMatchObject({ status: 'not_applied', summary: expect.stringContaining('手改已保留') })
+  expect(answer.value).toHaveProperty('status', 'not_applied')
+  expect(answer.value).toHaveProperty('summary', expect.stringContaining('手改已保留'))
   const { runId } = answer.value as { runId: ChainRunId }
-  expect(ctx.chains.outcome(runId)).toMatchObject({ candidate: { content: expect.stringContaining('雨夜') }, receipts: [] })
+  const outcome = ctx.chains.outcome(runId)
+  expect(outcome).toHaveProperty('candidate.content', expect.stringContaining('雨夜'))
+  expect(outcome?.receipts).toEqual([])
   expect(documents.read(doc.id)).toMatchObject({ version: 2, content: '手改内容' })
 })
 
@@ -108,7 +111,8 @@ it('本地编译遇到阻塞时返回逐镜原因，成功时直接插入画布�
   expect(ctx.canvas.read(scope.id).nodes).toHaveLength(0)
   documents.save(doc.id, content + '渡口空镜', { expectedVersion: 1, author: 'person' })
   const ready = await compile(2)
-  expect(ready.value).toMatchObject({ receipt: { kind: 'plan' }, result: { planId: expect.any(String) } })
+  expect(ready.value).toHaveProperty('receipt.kind', 'plan')
+  expect(ready.value).toHaveProperty('result.planId', expect.any(String))
   expect(ctx.canvas.read(scope.id).nodes).toHaveLength(1)
   expect(startJob).not.toHaveBeenCalled()
 })
@@ -131,7 +135,9 @@ it('停止工具时取消尚未结束的任务，迟到结果不写入文档', a
     executors: {
       screenplay: async (_, { signal }) => {
         started.resolve(undefined)
-        await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
+        await new Promise<void>(resolve => {
+          signal.addEventListener('abort', () => { resolve() }, { once: true })
+        })
         return { status: 'cancelled', usage: { amount: 0, currency: 'CNY', metrics: {} }, diagnostics: [] }
       },
     },
@@ -147,7 +153,9 @@ it('停止工具时取消尚未结束的任务，迟到结果不写入文档', a
   })
   await started.promise
   controller.abort()
-  await pending.catch(error => { if (error !== controller.signal.reason) throw error })
+  await pending.catch((error: unknown) => {
+    if (error !== controller.signal.reason) throw error
+  })
   expect(cancel).toHaveBeenCalledTimes(1)
   expect(documents.list(scope)).toHaveLength(0)
 })

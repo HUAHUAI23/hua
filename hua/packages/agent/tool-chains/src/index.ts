@@ -116,6 +116,8 @@ function register(ctx: Context, entry: Entry) {
 /** @param ctx - Agent 或预设的工具作用域。 */
 export function apply(ctx: Context): void {
   for (const entry of catalog) {
-    ctx.inject(['chains', entry.chain === 'shots_compile' ? 'chainPreview' : 'chainSpend'], scope => register(scope, entry))
+    ctx.inject(['chains', entry.chain === 'shots_compile' ? 'chainPreview' : 'chainSpend'], scope => {
+      register(scope, entry)
+    })
   }
 }
