@@ -1183,6 +1183,32 @@ it('guides missing macOS access on demand, rechecks on retry and discloses the s
   expect((await f.ctx.cuaAccess.applications()).allowedApps).toMatchObject([{ name: 'Fixture' }])
 })
 
+it('reconnects after the helper exits during setup and selects the app once on the verified connection', async () => {
+  const f = await desktopProfile()
+  const offered: string[] = []
+  f.ctx.on('user-questions/request', async ({ questions }) => {
+    const item = questions[0]!
+    offered.push(item.id)
+    if (item.id === 'cua-system-setup') {
+      native.instances.at(-1)!.disposed = true
+      return { answers: [{ id: item.id, selected: ['Retry'] }] }
+    }
+    expect(item.intent).toMatchObject({ kind: 'approval' })
+    return { answers: [{ id: item.id, selected: ['Allow for this session'] }] }
+  })
+  const permissions = { platform: 'darwin', accessibility: true, helper: { pid: 2 }, parent: { pid: 1 } }
+  native.request
+    .mockResolvedValueOnce({ ...permissions, screenRecording: false })
+    .mockResolvedValueOnce({ ...permissions, screenRecording: true })
+    .mockResolvedValueOnce({ appHandle: 'fixture', running: true, name: 'Fixture', authorization: { id: 'b'.repeat(64), name: 'Fixture' } })
+  expect((await f.execute('getApp', { selector: 'Fixture' })).isError).toBe(false)
+  expect(native.request.mock.calls.map(call => call[0])).toEqual(['permissionStatus', 'permissionStatus', 'getApp'])
+  const [initial, verified, selected] = native.request.mock.contexts
+  expect(verified).not.toBe(initial)
+  expect(selected).toBe(verified)
+  expect(offered).toEqual(['cua-system-setup', 'cua-app-access'])
+})
+
 it('prompts for a model switch before any native operation and checks the replacement route', async () => {
   const f = await desktopProfile()
   vi.spyOn(f.adapter, 'resolveModel').mockResolvedValueOnce({

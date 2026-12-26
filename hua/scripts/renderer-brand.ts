@@ -48,11 +48,25 @@ export function inspectRendererAsset(file: string, source: string, definitions =
 }
 
 /**
+ * Resolve a profile plugin to the package whose client manifest needs inspection.
+ * @param plugin - Cordis plugin name, possibly with an export subpath.
+ * @param platform - Target OS of the desktop runtime.
+ * @returns Package name, or undefined for a native provider excluded from this target.
+ */
+export function rendererPackageName(plugin: string, platform: NodeJS.Platform): string | undefined {
+  const name = plugin.split('/').slice(0, plugin.startsWith('@') ? 2 : 1).join('/')
+  if (name === '@deepseek-ai/dsh-cua-macos' && platform !== 'darwin') return undefined
+  if (name === '@deepseek-ai/dsh-cua-windows' && platform !== 'win32') return undefined
+  return name
+}
+
+/**
  * Scan the Web shell and every enabled browser entry in the installed profile.
  * @param modules - Materialized runtime node_modules, or the workspace dependency tree for local verification.
+ * @param platform - Target OS, defaulting to the current OS for local verification.
  * @returns Renderer violations. Missing required artifacts abort verification.
  */
-export function findRendererViolations(modules = join(root, 'node_modules/.pnpm/node_modules')): BrandViolation[] {
+export function findRendererViolations(modules = join(root, 'node_modules/.pnpm/node_modules'), platform = process.platform): BrandViolation[] {
   const require = createRequire(join(root, 'packages/boot/app-boot/package.json'))
   const boot: typeof import('@deepseek-ai/dsh-app-boot') = require('@deepseek-ai/dsh-app-boot')
   const layers = bundles.flatMap(name => {
@@ -63,7 +77,8 @@ export function findRendererViolations(modules = join(root, 'node_modules/.pnpm/
   const clients = new Map<string, string>()
   for (const entry of boot.composeEntries(layers)) {
     if (entry.disabled === true) continue
-    const name = entry.name.split('/').slice(0, entry.name.startsWith('@') ? 2 : 1).join('/')
+    const name = rendererPackageName(entry.name, platform)
+    if (name === undefined) continue
     const manifest = JSON.parse(readFileSync(join(modules, name, 'package.json'), 'utf8'))
     if (manifest.dsh?.client) clients.set(name, basename(manifest.exports['./client'].default))
   }

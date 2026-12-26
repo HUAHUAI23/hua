@@ -140,6 +140,7 @@ function callerCancelled(error: NativeError): Error {
 interface CuaExecution extends ToolExecution {
   agent: Agent
   nativeClient: NativeClient
+  acquireClient: () => Promise<NativeClient>
   coordinates: CuaCoordinates
 }
 
@@ -336,10 +337,10 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
       const agent = execution.agent
       const signal = execution.signal
       signal.throwIfAborted()
-      const client = execution.nativeClient
       const macSelection = method === 'getApp' && backend.capabilities.platform === 'macos'
-      const provider = await setup?.(agent, signal, macSelection ? client : undefined)
+      const preparedSetup = await setup?.(agent, signal, execution.nativeClient, macSelection ? execution.acquireClient : undefined)
       signal.throwIfAborted()
+      const client = preparedSetup?.client ?? execution.nativeClient
       // Earlier helpers accept an explicit false only for mouseMove.
       if (method !== 'mouseMove' && !useSystemInput) delete params.useSystemInput
       else if (useSystemInput !== undefined) params.useSystemInput = useSystemInput
@@ -406,7 +407,8 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
           authorization: ApplicationAuthorizationResult.extend({ persistable: z.boolean().optional() }),
           applicationIcon: ApplicationIcon.optional(),
         }).parse(result)
-        await access.select(agent, client, prepared.appHandle, identity, signal, applicationIcon, legacyPersistable, provider)
+        await access.select(agent, client, prepared.appHandle, identity, signal, applicationIcon, legacyPersistable,
+          preparedSetup?.provider)
         signal.throwIfAborted()
         activity?.show(agent, identity.name)
         const selected = prepared.running
@@ -456,7 +458,7 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
           execution.signal, lifetime.signal, owner.signal, ...inputOwner ? [inputOwner.controller.signal] : [],
         ])
         signal.throwIfAborted()
-        const operation = (async () => {
+        const acquireClient = async () => {
           const previous = clients.get(agent)
           if (previous?.disposed) {
             try { await previous.dispose() } catch (error) {
@@ -481,12 +483,16 @@ function installCuaRuntime(ctx: Context, config: CuaConfig, backend: CuaBackend,
             clients.set(agent, client)
             owner.coordinates = new CuaCoordinates()
           }
-          const nativeClient = client
+          return client
+        }
+        const operation = (async () => {
+          const nativeClient = await acquireClient()
+          signal.throwIfAborted()
           const route = heldInputs && request.method === 'toggleMouse' && request.params.direction === 'up'
             ? undefined : systemInputControl?.resolve(agent, 'useSystemInput' in request.params && request.params.useSystemInput === true)
           if (route?.prepare) owner.coordinates.parameters(request)
           const dispatch = async (signal: AbortSignal) => {
-            const scoped = { ...execution, agent, signal, nativeClient, coordinates: owner.coordinates }
+            const scoped = { ...execution, agent, signal, nativeClient, acquireClient, coordinates: owner.coordinates }
             const result = await callNative(request, scoped, route?.useSystemInput)
             signal.throwIfAborted()
             return result

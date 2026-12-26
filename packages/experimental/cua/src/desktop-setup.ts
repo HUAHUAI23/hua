@@ -29,11 +29,11 @@ async function offerSetup(ctx: Context, agent: Agent, signal: AbortSignal, provi
 /**
  * Resolve image support before dispatching any native operation. A route change invalidates the last observation.
  * @param ctx Active computer-use runtime.
- * @returns Request-scoped setup checks shared by operations of each Agent.
+ * @returns A check that supplies the provider and the connection to use for this operation.
  */
 export function desktopSetup(ctx: Context) {
   const verified = new WeakMap<Agent, { provider: string; model: string; name: string }>()
-  return async (agent: Agent, signal: AbortSignal, macClient?: NativeClient) => {
+  return async (agent: Agent, signal: AbortSignal, client: NativeClient, acquireMacClient?: () => Promise<NativeClient>) => {
     const routed = agent.session.requestHeader()?.config
     const provider = routed?.provider ?? agent.options.provider
     const model = routed?.model ?? agent.options.model
@@ -52,18 +52,23 @@ export function desktopSetup(ctx: Context) {
       route = { provider, model, name }
       verified.set(agent, route)
     }
-    if (macClient) {
-      const ready = async () => {
-        const state = await macClient.request('permissionStatus', {}, signal)
+    if (acquireMacClient) {
+      const ready = async (connection: NativeClient) => {
+        const state = await connection.request('permissionStatus', {}, signal)
         signal.throwIfAborted()
         const permissions = CapabilitiesResult.shape.permissions.parse(state)
         return permissions.accessibility && permissions.screenRecording
       }
-      if (!await ready() && (!await offerSetup(ctx, agent, signal, route.name, false) || !await ready())) {
+      if (!await ready(client)) {
+        if (await offerSetup(ctx, agent, signal, route.name, false)) {
+          // macOS may require quitting the helper to apply Screen Recording access.
+          const current = await acquireMacClient()
+          if (await ready(current)) return { provider: route.name, client: current }
+        }
         throw new NativeError('SYSTEM_PERMISSIONS_REQUIRED',
           'Computer control needs Accessibility and Screen Recording in Hua settings. Continue without it. Do not retry unless requested.')
       }
     }
-    return route.name
+    return { provider: route.name, client }
   }
 }

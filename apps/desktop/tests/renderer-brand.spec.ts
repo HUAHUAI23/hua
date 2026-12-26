@@ -1,7 +1,16 @@
 /** Desktop artifact checks distinguish visible branding from internal module names. */
 import { expect, it } from 'vitest'
-import { inspectRendererAsset } from '../../../hua/scripts/renderer-brand.ts'
+import { inspectRendererAsset, rendererPackageName } from '../../../hua/scripts/renderer-brand.ts'
 import { findBrandViolations } from '../../../hua/scripts/verify-brand.ts'
+
+it.each(['darwin', 'win32'] as const)('checks the shared client and only the native provider packaged for %s', (platform) => {
+  const mac = '@deepseek-ai/dsh-cua-macos'
+  const windows = '@deepseek-ai/dsh-cua-windows'
+  const client = '@deepseek-ai/dsh-cua'
+  expect(rendererPackageName(mac, platform)).toBe(platform === 'darwin' ? mac : undefined)
+  expect(rendererPackageName(windows, platform)).toBe(platform === 'win32' ? windows : undefined)
+  expect(rendererPackageName(client, platform)).toBe(client)
+})
 
 it('retains only the declared license notice in the desktop identity sources', () => {
   expect(findBrandViolations()).toEqual([])

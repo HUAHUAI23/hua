@@ -156,7 +156,7 @@ async function main(): Promise<void> {
         filter: source => desktopRuntimeFileExclusion(relative(modules, source), target, officeEngine) === undefined,
       })
     })
-    verifyRendererBrand(join(DSH_OUTPUT_ROOT, 'node_modules'))
+    verifyRendererBrand(join(DSH_OUTPUT_ROOT, 'node_modules'), target.platform)
     writeFileSync(join(DSH_OUTPUT_ROOT, 'package.json'), `${JSON.stringify({
       name: '@deepseek-ai/dsh-desktop-runtime', private: true, version: release.version, type: 'module',
       dependencies: Object.fromEntries(packageSet.packages.map(entry => [entry.name, entry.version])),
