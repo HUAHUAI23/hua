@@ -2184,6 +2184,12 @@ importers:
       '@hua/media-store':
         specifier: workspace:~
         version: link:../../media/media-store
+      '@hua/model-catalog':
+        specifier: workspace:~
+        version: link:../../model-catalog/model-catalog
+      '@hua/provider-callers':
+        specifier: workspace:~
+        version: link:../../provider-callers/provider-callers
       '@hua/skills':
         specifier: workspace:~
         version: link:../skills
@@ -2726,6 +2732,9 @@ importers:
       '@hua/canvas':
         specifier: workspace:~
         version: link:../../canvas/canvas
+      '@hua/canvas-yjs':
+        specifier: workspace:~
+        version: link:../../canvas/canvas-yjs
       '@hua/connections':
         specifier: workspace:~
         version: link:../../connections/connections

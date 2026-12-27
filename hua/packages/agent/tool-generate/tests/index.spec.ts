@@ -14,7 +14,7 @@ import * as flows from '@hua/flows'
 import { taskApprovalDigest, type GenTask, type GenTasks } from '@hua/gen-tasks'
 import * as generation from '@hua/generation'
 import { openAIImageSpec } from '@hua/generation-openai-images'
-import { newCanvasId, newEdgeId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
+import { newCanvasId, newEdgeId, newGenTaskId, newProjectId, newMediaObjectId, newNodeId, newSlotItemId } from '@hua/ids'
 import { volcengineSeedance20Spec } from '@hua/model-catalog'
 import { assert, describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as plugin from '../src/index.ts'
@@ -42,7 +42,8 @@ async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' =
     try { await ctx.fiber.dispose() } finally { cleanup() }
   })
   ctx.provide('huaDb', database)
-  ctx.provide('canvasYjs', { transact: vi.fn() })
+  const transact = vi.fn()
+  ctx.provide('canvasYjs', { transact })
   const derive = vi.fn(async () => ({ bytes: Buffer.from('tail') }))
   const importStream = vi.fn(async () => ({ id: mediaId }))
   // Provide media services from a sibling plugin (matching real Host) so missing inject fails loud.
@@ -60,10 +61,10 @@ async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' =
   }]
   const edges: CanvasEdge[] = []
   const canvasForSession = vi.fn<CanvasService['canvasForSession']>(() => canvasId)
+  const canvases = [{ id: canvasId, title: '画布', projectId: newProjectId(), createdAt: 1, updatedAt: 1 }]
   ctx.provide('canvas', {
     canvasForSession, read: id => ({ id, seq: 1, nodes, edges }),
-    get: vi.fn<CanvasService['get']>(id => ({ id, title: '画布', createdAt: 1, updatedAt: 1 })),
-    apply: vi.fn(), create: vi.fn(), list: vi.fn(), bindSession: vi.fn(),
+    apply: vi.fn(), get: id => ({ ...canvases[0]!, id }), create: vi.fn(), list: () => canvases, bindSession: vi.fn(),
     undo: vi.fn(), redo: vi.fn(), canUndoAgentCall: vi.fn(), undoAgentCall: vi.fn(), redoAgentCall: vi.fn(),
     fingerprint: vi.fn(), describeChanges: vi.fn(),
   } satisfies CanvasService)
@@ -104,7 +105,7 @@ async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' =
   const invokeTool = (name: string, args: unknown) => executeModelToolFixture(ctx, {
     name, agent, callId, arguments: args, signal: controller.signal,
   })
-  return { ctx, agent, registration, nodes, edges, derive, canvasForSession, create, attachJob, retry, cancel, approve, removePolicy, controller, invoke, invokeTool, resolveSource }
+  return { ctx, agent, registration, canvases, transact, nodes, edges, derive, canvasForSession, create, attachJob, retry, cancel, approve, removePolicy, controller, invoke, invokeTool, resolveSource }
 }
 
 describe('generate_image', () => {
@@ -517,4 +518,171 @@ describe.each(['image', 'video'] as const)('cloud %s generation', kind => {
     expect(approve).not.toHaveBeenCalled()
     expect(create).not.toHaveBeenCalled()
   })
+})
+
+async function manualTasks(status: GenTaskStatus = 'failed') {
+  const env = await setup()
+  const { ctx } = env
+  const draft = ctx.generation.fromCanvasNode(canvasId, nodeId)
+  const validated = ctx.generation.validate(draft)
+  const task: GenTask = {
+    id: taskId, status, draft, model: validated.model, config: validated.config,
+    origin: { kind: 'canvas_node', canvasId, nodeId, initiator: { author: 'person' } },
+    idempotencyKey: 'private-key', source: 'byok', estimate: ctx.generation.estimate(validated),
+    attempt: 1, statusVersion: 2, createdAt: 2, updatedAt: 3, deadlineAt: 999, resources: [],
+    errorDetail: 'private-url', ...(status === 'failed' && { errorCode: 'HUA_TASK_PROVIDER_FAILED' }),
+  }
+  const tasks = new Map([[taskId, task]])
+  vi.spyOn(ctx.genTasks, 'list').mockImplementation(() => [...tasks.values()])
+  vi.spyOn(ctx.genTasks, 'get').mockImplementation(id => tasks.get(id))
+  env.cancel.mockImplementation(async id => { tasks.set(id, { ...task, id, status: 'cancelled' }) })
+  return { ...env, task, tasks }
+}
+
+it('pages manual failures and discloses saved prompts only for the selected node', async () => {
+  const { invokeTool, task, tasks, canvases, cancel, canvasForSession } = await manualTasks()
+  const sibling = newCanvasId()
+  canvases.push({ ...canvases[0]!, id: sibling })
+  const projectTask = newGenTaskId()
+  tasks.set(projectTask, { ...task, id: projectTask, origin: { ...task.origin, canvasId: sibling } })
+  const older = newGenTaskId()
+  tasks.set(older, { ...task, id: older, createdAt: 1 })
+  const outside = newGenTaskId()
+  tasks.set(outside, { ...task, id: outside, origin: { ...task.origin, canvasId: newCanvasId() } })
+  const foreign = newGenTaskId()
+  tasks.set(foreign, { ...task, id: foreign, origin: {
+    ...task.origin, initiator: { author: 'agent', sessionId: SessionId('other'), callId },
+  } })
+  const first = await invokeTool('list_tasks', { limit: 1, status: 'failed' })
+  expect(first).toMatchObject({ value: { items: [{ taskId, author: 'person', errorCode: task.errorCode }], nextCursor: taskId } })
+  expect(JSON.stringify(first)).not.toContain('private')
+  expect(await invokeTool('list_tasks', { cursor: taskId })).toMatchObject({ value: { items: [{ taskId: older }] } })
+  const project = await invokeTool('list_tasks', { scope: 'project' })
+  expect(JSON.stringify(project.value)).toContain(projectTask)
+  expect(await invokeTool('list_tasks', { cursor: outside })).toMatchObject({ isError: true })
+  expect(await invokeTool('list_tasks', { limit: 0 })).toMatchObject({ isError: true })
+  const history = await invokeTool('list_node_attempts', { nodeId })
+  expect(history).toMatchObject({ value: { items: [
+    { taskId, createdAt: 2, prompt: 'private prompt', status: 'failed' }, { taskId: older },
+  ] } })
+  expect(JSON.stringify(history)).not.toContain('private-url')
+  expect(await invokeTool('check_task', { taskId: projectTask })).toMatchObject({ value: { taskId: projectTask } })
+  for (const id of [outside, foreign]) {
+    expect(await invokeTool('cancel_task', { taskId: id })).toMatchObject({ error: { info: { code: 'HUA_TASK_NOT_FOUND' } } })
+  }
+  canvasForSession.mockReturnValue(undefined)
+  expect(await invokeTool('list_tasks', {})).toMatchObject({ isError: true })
+  expect(await invokeTool('cancel_task', { taskId })).toMatchObject({ isError: true })
+  expect(cancel).not.toHaveBeenCalled()
+})
+
+it('reports the latest state after cancelling a manual generation', async () => {
+  const { invokeTool, cancel } = await manualTasks('running')
+  expect(await invokeTool('cancel_task', { taskId })).toMatchObject({
+    value: { taskId, status: 'cancelled', cost: { unknownSpend: true } }, meta: { schema: 'hua.task.v1' },
+  })
+  expect(cancel).toHaveBeenCalledExactlyOnceWith(taskId)
+})
+
+it('resumes only the original download and refuses an expired result or a stale run', async () => {
+  const { ctx, invokeTool, task, tasks, retry, approve, create } = await manualTasks()
+  const runId = flows.newFlowRunId()
+  vi.spyOn(ctx.flows, 'nodeState').mockReturnValue({
+    nodeId, runId, genTaskId: taskId, status: 'failed', errorCode: 'HUA_FLOW_TASK_FAILED', createdAt: 1, updatedAt: 3,
+  })
+  tasks.set(taskId, { ...task, errorCode: 'HUA_TASK_DOWNLOAD_FAILED' })
+  retry.mockReturnValue({ ...task, status: 'downloading' })
+  expect(await invokeTool('retry_download', { taskId, runId: flows.newFlowRunId() })).toMatchObject({ isError: true })
+  expect(await invokeTool('retry_download', { taskId, runId })).toMatchObject({
+    value: { taskId, runId, nodeId, status: 'downloading' },
+  })
+  tasks.set(taskId, { ...task, errorCode: 'HUA_TASK_RESULT_EXPIRED' })
+  expect(await invokeTool('retry_download', { taskId })).toMatchObject({ error: { info: { code: 'HUA_TASK_RESULT_EXPIRED' } } })
+  expect(retry).toHaveBeenCalledExactlyOnceWith(taskId, { downloadOnly: true })
+  expect(approve).not.toHaveBeenCalled()
+  expect(create).not.toHaveBeenCalled()
+})
+
+it('writes only the missing version for the latest failed run without starting another attempt', async () => {
+  const { ctx, invokeTool, task, tasks, retry, approve, create, nodes, transact } = await manualTasks('succeeded')
+  const runId = flows.newFlowRunId()
+  const state = {
+    nodeId, runId, genTaskId: taskId, status: 'failed', errorCode: 'HUA_FLOW_STORAGE_FAILED', createdAt: 1, updatedAt: 3,
+  } as const
+  const latest = vi.spyOn(ctx.flows, 'nodeState').mockReturnValue(state)
+  const second = newMediaObjectId()
+  tasks.set(taskId, { ...task, resources: [
+    { role: 'output', ordinal: 1, slot: 'image', mediaId: second },
+    { role: 'input', ordinal: 0, slot: 'image', mediaId: newMediaObjectId() },
+    { role: 'output', ordinal: 0, slot: 'image', mediaId },
+  ] })
+  const version = { taskId, mediaIds: [mediaId, second] }
+  const saved = { ...nodes[0]!, data: { ...image, mediaView: { versions: [version] } } }
+  const save = () => invokeTool('retry_save', { taskId, runId })
+  expect(await save()).toMatchObject({ value: { taskId, runId, nodeId, status: 'succeeded' } })
+  nodes[0] = saved
+  expect(await save()).toMatchObject({ isError: false })
+  latest.mockReturnValue({ ...state, genTaskId: newGenTaskId() })
+  expect(await save()).toMatchObject({ isError: true })
+  expect(transact).toHaveBeenCalledExactlyOnceWith(canvasId, { author: 'plan', planRunId: runId }, [
+    { kind: 'write_node', node: saved },
+  ])
+  expect(retry).not.toHaveBeenCalled()
+  expect(approve).not.toHaveBeenCalled()
+  expect(create).not.toHaveBeenCalled()
+})
+
+it('prices the persisted manual draft and retries a provider-confirmed failure only after approval', async () => {
+  const { ctx, task, tasks, invokeTool, approve, retry, create, nodes } = await manualTasks()
+  tasks.set(taskId, { ...task, providerTaskId: 'remote', providerFailureConfirmed: true, errorCode: 'HUA_GEN_PROVIDER_FAILED' })
+  nodes[0] = { ...nodes[0]!, data: { ...image, prompt: 'later edits' } }
+  retry.mockReturnValue({ ...task, status: 'queued', statusVersion: 3 })
+  const result = await invokeTool('retry_task', { taskId })
+  expect(result).toMatchObject({ concludesTurn: true, value: { taskId, status: 'queued', statusVersion: 3 } })
+  expect(approve).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: 'retry_task' }), task.estimate)
+  expect(retry).toHaveBeenCalledExactlyOnceWith(taskId, { approval: {
+    initiator: { author: 'agent', sessionId, callId }, estimate: task.estimate,
+    digest: taskApprovalDigest(task.draft, ctx.generation.validate(task.draft), task.estimate, task.source),
+  } })
+  expect(create).not.toHaveBeenCalled()
+  expect(JSON.stringify(result)).not.toContain('private')
+})
+
+it.each([true, false])('requires a failure receipt before quoting an older attempt with provider ID present = %s', async hasId => {
+  const { ctx, task, tasks, invokeTool, approve, retry } = await manualTasks()
+  tasks.set(taskId, { ...task, ...(hasId && { providerTaskId: 'remote' }), errorCode: 'HUA_GEN_PROVIDER_FAILED' })
+  const estimate = vi.spyOn(ctx.generation, 'estimate')
+  expect(await invokeTool('retry_task', { taskId })).toMatchObject({ isError: true })
+  expect(estimate).not.toHaveBeenCalled()
+  expect(approve).not.toHaveBeenCalled()
+  expect(retry).not.toHaveBeenCalled()
+})
+
+it.each(['denied', 'changed', 'unbound', 'unconfirmed'] as const)('prevents retry when approval is %s', async reason => {
+  const { task, invokeTool, approve, retry, tasks, canvasForSession } = await manualTasks()
+  tasks.set(taskId, { ...task, providerFailureConfirmed: true })
+  approve.mockImplementation(async () => {
+    if (reason === 'changed') tasks.set(taskId, { ...task, providerFailureConfirmed: true, statusVersion: 4 })
+    if (reason === 'unbound') canvasForSession.mockReturnValue(undefined)
+    if (reason === 'unconfirmed') tasks.set(taskId, { ...task, providerTaskId: 'remote' })
+    return reason !== 'denied'
+  })
+  expect(await invokeTool('retry_task', { taskId })).toMatchObject({ isError: true })
+  expect(approve).toHaveBeenCalledOnce()
+  expect(retry).not.toHaveBeenCalled()
+})
+
+it.each(['unknown', 'download', 'expired', 'reconciling', 'succeeded'] as const)('does not requeue a %s result for generation', async reason => {
+  const { task, tasks, invokeTool, approve, retry } = await manualTasks()
+  tasks.set(taskId, {
+    ...task, status: reason === 'unknown' || reason === 'succeeded' ? reason : 'failed', reconciling: reason === 'reconciling',
+    errorCode: reason === 'download' ? 'HUA_TASK_DOWNLOAD_FAILED' : reason === 'expired' ? 'HUA_TASK_RESULT_EXPIRED' : 'HUA_GEN_PROVIDER_FAILED',
+  })
+  expect(await invokeTool('retry_task', { taskId })).toMatchObject({ isError: true })
+  if (reason === 'unknown') {
+    expect(await invokeTool('retry_download', { taskId })).toMatchObject({ isError: true })
+    expect(await invokeTool('retry_task', { taskId, confirmUnknown: true })).toMatchObject({ isError: true })
+  }
+  expect(approve).not.toHaveBeenCalled()
+  expect(retry).not.toHaveBeenCalled()
 })

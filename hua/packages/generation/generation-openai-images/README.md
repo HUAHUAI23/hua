@@ -8,4 +8,4 @@
 
 有参考图时调用 [Images 编辑接口](https://developers.openai.com/api/reference/resources/images/methods/edit)，按输入顺序提交 multipart 的 `image[]`，文件名不含本地路径或对象 ID。无参考图时仍用 JSON 提交。
 
-[Images 接口](https://developers.openai.com/api/reference/resources/images/methods/generate)的 `b64_json` 作为 PNG data URL 返回给 TSK。消费方应将解码后的流交给 MED 的 `importStream`，避免在日志或 Session 中保存图片正文。只有 HTTP 429 限流明确拒收，可切换同来源连接。HTTP 408、5xx、传输故障和无法读取或解析的成功响应都保留为未知结果，需要确认后重试。取消抛出 `AbortError`，其余 HTTP 错误按永久失败处理。
+[Images 接口](https://developers.openai.com/api/reference/resources/images/methods/generate)的 `b64_json` 作为 PNG data URL 返回给 TSK。消费方应将解码后的流交给 MED 的 `importStream`，避免在日志或 Session 中保存图片正文。只有完整的请求级错误与 HTTP 状态一致才能确认拒收，其中 HTTP 429 限流可切换同来源连接。错误与图片、任务号或用量并存，回执不完整，或发生传输故障时，提交结果保持未知，须先核实结果和费用。取消抛出 `AbortError`。

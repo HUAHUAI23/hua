@@ -9,15 +9,17 @@ import { defineHuaTool, generationQuote, huaToolText, refreshBudget } from '@hua
 import type {} from '@hua/usage'
 import { CanvasError } from '@hua/canvas'
 import type {} from '@hua/connections'
-import { GenTaskIdSchema, GenTaskStatusSchema, NodeIdSchema } from '@hua/contracts'
+import { GenTaskStatusSchema, NodeIdSchema } from '@hua/contracts'
 import { FlowError, resolveNodeTaskInput, type NodeTaskRequest } from '@hua/flows'
 import { GenTaskError, taskApprovalDigest, type GenTask } from '@hua/gen-tasks'
 import {
   CloudQuoteError, GenerationError, InputMediaError, quoteStillValid, taskQuote, type CostEstimate, type GenerationTaskDraft, type ValidatedGeneration,
 } from '@hua/generation'
+import { registerRecovery } from './recovery.ts'
+import { accessibleTask, registerDiscovery } from './tasks.ts'
 
 export const name = 'hua-tool-generate'
-export const inject = ['huaTools', 'canvasSelection', 'canvas', 'generation', 'connections', 'genTasks', 'flows', 'mediaDerive', 'mediaStore']
+export const inject = ['huaTools', 'canvasSelection', 'canvas', 'canvasYjs', 'generation', 'connections', 'genTasks', 'flows', 'mediaDerive', 'mediaStore']
 
 // agent-kit 允许可修正的参数错误穿过审批门控，其他估价异常一律拒绝。
 class NodeInputError extends ToolArgsError {
@@ -156,17 +158,6 @@ async function quoteVideo(ctx: Context, args: { nodeId: string }, exec: ToolExec
     }
     throw new HarnessError('无法确认视频生成费用，请检查画布和模型配置。', 'HUA_GEN_ESTIMATE_UNAVAILABLE')
   }
-}
-
-function taskForSession(ctx: Context, rawTaskId: string, exec: ToolExecution): GenTask | undefined {
-  const parsed = GenTaskIdSchema.safeParse(rawTaskId)
-  if (!parsed.success) return
-  const sessionId = exec.agent?.session.id
-  const task = sessionId ? ctx.genTasks.get(parsed.data) : undefined
-  if (!task || task.id !== parsed.data || task.origin.initiator.author !== 'agent' || task.origin.initiator.sessionId !== sessionId) {
-    return
-  }
-  return task
 }
 
 function taskSummary(task: GenTask) {
@@ -353,8 +344,11 @@ export function apply(ctx: Context): void {
     },
   }))
 
+  registerDiscovery(ctx)
+  registerRecovery(ctx)
+  registerRetry(ctx)
   ctx.huaTools.registerTask('generation', async (id, exec, cancel) => {
-    let task = taskForSession(ctx, id, exec)
+    let task = accessibleTask(ctx, id, exec)
     if (!task || !exec.agent) return
     if (cancel) {
       try {
@@ -363,7 +357,7 @@ export function apply(ctx: Context): void {
         const code = error instanceof GenTaskError ? error.code : 'HUA_TASK_STATE_CONFLICT'
         throw new HarnessError('任务当前无法取消，请在任务界面核实状态和费用，勿重新提交。', code)
       }
-      task = taskForSession(ctx, id, exec)
+      task = accessibleTask(ctx, id, exec)
       if (!task) throw new HarnessError('取消结果未确认，请核实状态和费用，勿重新提交。', 'HUA_TASK_NOT_FOUND')
     }
     const value = taskSummary(task)
@@ -378,4 +372,98 @@ export function apply(ctx: Context): void {
       ...(task.status === 'cancelled' && task.errorDetail && { summary: '本地已停止跟踪，厂商可能仍会计费，请核实。' }),
     }
   })
+}
+
+function failedTask(ctx: Context, id: string, exec: ToolExecution) {
+  const task = accessibleTask(ctx, id, exec)
+  if (!task) throw new NodeInputError('HUA_TASK_NOT_FOUND', '找不到可访问的生成任务。')
+  if (task.status === 'unknown' || task.errorCode === 'HUA_TASK_SUBMISSION_UNKNOWN') {
+    throw new NodeInputError('HUA_TASK_STATE_CONFLICT', '生成结果未知，可能已扣费。请告知用户并先核实结果和费用，由用户决定是否重新生成，勿自动重试。')
+  }
+  if (task.status !== 'failed' || task.reconciling ||
+    task.errorCode === 'HUA_TASK_CANCEL_UNCONFIRMED' || task.resources.some(resource => resource.role === 'output')) {
+    throw new NodeInputError('HUA_TASK_STATE_CONFLICT', '仅能重试已确认失败且没有产物的任务。')
+  }
+  if (task.errorCode === 'HUA_TASK_RESULT_EXPIRED' || task.cloudDisplay?.phase === 'expired') {
+    throw new NodeInputError('HUA_TASK_RESULT_EXPIRED', '原产物已过期，勿重试生成。')
+  }
+  if (task.errorCode === 'HUA_TASK_DOWNLOAD_FAILED' || task.cloudDisplay?.phase === 'download_failed') {
+    throw new NodeInputError('HUA_TASK_DOWNLOAD_FAILED', '已有产物，请用 retry_download 恢复下载，勿重新生成。')
+  }
+  if (task.errorCode === 'HUA_TASK_APPROVAL_REQUIRED') {
+    throw new NodeInputError(task.errorCode, '原审批不可用，请核实节点后重新申请生成。')
+  }
+  if ((task.attempt > 0 || task.providerTaskId !== undefined) && !task.providerFailureConfirmed) {
+    throw new NodeInputError('HUA_TASK_STATE_CONFLICT', '尚未确认原任务失败，可能已扣费。请先核实原任务的结果和费用，勿重新提交。')
+  }
+  return task
+}
+
+async function retryQuote(ctx: Context, id: string, exec: ToolExecution) {
+  const task = failedTask(ctx, id, exec)
+  const validated = ctx.generation.validate(task.draft)
+  const digest = inputDigest(task.draft, validated, task.source)
+  const quoted = await price(ctx, task.source, validated, exec)
+  return { taskId: task.id, statusVersion: task.statusVersion, digest, ...quoted }
+}
+
+function registerRetry(ctx: Context) {
+  type Quote = Awaited<ReturnType<typeof retryQuote>>
+  const quotes = new WeakMap<ToolExecution, Quote>()
+  ctx.huaTools.register(defineHuaTool({
+    name: 'retry_task',
+    description: '用户明确要求重试已确认失败的生成任务时，按原参数和来源重新估价、审批并入队，可能收费。未知结果勿重试。恢复产物请用 retry_download 或 retry_save。',
+    parameters: { taskId: { type: 'string', required: true } },
+    hua: {
+      sideEffect: 'spend', kind: 'job',
+      async estimate(args, exec) {
+        const current = await retryQuote(ctx, args.taskId, exec)
+        const initial = quotes.get(exec)
+        if (initial && !sameQuote(initial, current)) throw approvalChanged()
+        if (!initial) quotes.set(exec, current)
+        return current.estimate
+      },
+      approvalDetails(_args, exec) {
+        const quote = quotes.get(exec)
+        if (!quote) throw approvalChanged()
+        return Promise.resolve({
+          target: quote.taskId, model: quote.modelName, quotaSource: quote.source,
+          ...(quote.spec && { spec: quote.spec }),
+          snapshot: { statusVersion: quote.statusVersion, digest: quote.digest },
+        })
+      },
+    },
+    output: {
+      schema: {
+        type: 'object', additionalProperties: false, properties: {
+          taskId: { type: 'string', required: true }, status: { type: 'string', required: true },
+          statusVersion: { type: 'integer', required: true },
+        },
+      },
+      render: (_args, result) => huaToolText(`${result.taskId} [${result.status}] 已接受重试，请用 check_task 核实进度，勿重复提交。`),
+    },
+    async execute(args, exec) {
+      const initial = quotes.get(exec)
+      quotes.delete(exec)
+      const current = initial && await retryQuote(ctx, args.taskId, exec)
+      if (!current || !sameQuote(initial, current) || !await refreshBudget(exec, current.estimate)) throw approvalChanged()
+      exec.signal.throwIfAborted()
+      const task = failedTask(ctx, args.taskId, exec)
+      const validated = ctx.generation.validate(task.draft)
+      if (!exec.agent || task.statusVersion !== initial.statusVersion || task.source !== initial.source ||
+        inputDigest(task.draft, validated, task.source) !== initial.digest) throw approvalChanged()
+      const estimate = taskQuote(initial.estimate, current.estimate)
+      try {
+        const updated = ctx.genTasks.retry(task.id, { approval: {
+          initiator: { author: 'agent', sessionId: exec.agent.session.id, callId: exec.callId },
+          estimate, digest: taskApprovalDigest(task.draft, validated, estimate, task.source),
+        } })
+        exec.concludeTurn()
+        return { taskId: updated.id, status: updated.status, statusVersion: updated.statusVersion }
+      } catch (cause) {
+        throw new HarnessError('重试结果未确认，请用 check_task 核实，勿重复提交。',
+          cause instanceof GenTaskError ? cause.code : 'HUA_TASK_SUBMISSION_UNKNOWN', { cause })
+      }
+    },
+  }))
 }

@@ -233,9 +233,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       }
     }
   })
-  ctx.on('hua/task/updated', task => {
-    const { initiator } = task.origin
-    if (task.statusVersion !== 1 || initiator.author !== 'agent') return
+  ctx.on('hua/task/updated', (task, previous) => {
+    const initiator = task.statusVersion === 1 ? task.origin.initiator : task.retryInitiator
+    if (initiator?.author !== 'agent' || task.status !== 'queued' || (task.statusVersion !== 1 && previous !== 'failed')) return
     // TSK 已提交 queued 记录。批量工具每落库一个任务，只移交该任务的估价。
     for (const [exec, hold] of dispatching) {
       if (exec.agent?.session.id !== initiator.sessionId || exec.callId !== initiator.callId

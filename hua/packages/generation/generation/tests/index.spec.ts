@@ -104,23 +104,28 @@ describe('HuaGenerationService', () => {
     expect(start.mock.calls[0]?.[1]).toMatchObject({ connectionId: selected.connectionId, source })
   })
 
-  it('classifies only provider HTTP 429 as an explicit submission rejection', async () => {
-    for (const statusCode of [408, 429, 500]) {
-      const service = new HuaGenerationService()
-      service.models.register(spec())
-      service.registerCaller('test-images', modelKey, {
-        format: 'test-images', key: modelKey,
-        start: async () => {
-          throw new ProviderCallerError('Transient upstream failure', 'HUA_GEN_PROVIDER_RETRYABLE', { statusCode })
-        },
-      })
-      const result = service.submit(service.validate({ model: modelKey }), route())
-      if (statusCode === 429) {
-        await expect(result).rejects.toBeInstanceOf(RetryableSubmissionRejection)
-      } else {
-        await expect(result).rejects.toMatchObject({ code: 'HUA_GEN_PROVIDER_RETRYABLE' })
-        await expect(result).rejects.not.toBeInstanceOf(RetryableSubmissionRejection)
-      }
+  it.each([
+    { statusCode: 408, rejected: false },
+    { statusCode: 429, rejected: false },
+    { statusCode: 429, rejected: true },
+    { statusCode: 500, rejected: false },
+  ])('checks HTTP $statusCode and explicit rejection = $rejected before switching routes', async ({ statusCode, rejected }) => {
+    const service = new HuaGenerationService()
+    service.models.register(spec())
+    service.registerCaller('test-images', modelKey, {
+      format: 'test-images', key: modelKey,
+      start: async () => {
+        throw new ProviderCallerError('Transient upstream failure', 'HUA_GEN_PROVIDER_RETRYABLE', {
+          statusCode, ...(rejected && { submissionRejected: true }),
+        })
+      },
+    })
+    const result = service.submit(service.validate({ model: modelKey }), route())
+    if (rejected) {
+      await expect(result).rejects.toBeInstanceOf(RetryableSubmissionRejection)
+    } else {
+      await expect(result).rejects.toMatchObject({ code: 'HUA_GEN_PROVIDER_RETRYABLE' })
+      await expect(result).rejects.not.toBeInstanceOf(RetryableSubmissionRejection)
     }
   })
 

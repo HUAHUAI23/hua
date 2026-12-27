@@ -10,7 +10,7 @@ import { GenerationTaskDraftSchema, GenerationError, InputMediaError, RetryableS
 import type { GenerationRouteResolver } from '@hua/generation-route'
 import type { ConnectionRecord } from '@hua/connections'
 import { type ConnectionId, type GenTaskId, newGenTaskId, uuidv7 } from '@hua/ids'
-import { ConnectionIdSchema, GenTaskIdSchema, MediaObjectIdSchema, TaskOriginSchema, GenTaskStatusSchema, type TaskOrigin, type GenTaskStatus } from '@hua/contracts'
+import { ConnectionIdSchema, GenTaskIdSchema, MediaObjectIdSchema, TaskInitiatorSchema, TaskOriginSchema, GenTaskStatusSchema, type TaskOrigin, type GenTaskStatus } from '@hua/contracts'
 import type { MediaObjectId } from '@hua/ids'
 import {
   ProviderCallerError,
@@ -75,10 +75,25 @@ export interface CloudTaskDisplay {
   readonly pause?: NonNullable<ReturnType<typeof checkCloudTaskBinding>>
 }
 
+type AgentInitiator = Extract<TaskOrigin['initiator'], { author: 'agent' }>
+
+interface RetryOptions {
+  readonly confirmUnknown?: boolean
+  readonly downloadOnly?: boolean
+  /** 重新生成时由助手提供。界面重试使用原任务审批，恢复下载沿用已提交尝试。 */
+  readonly approval?: {
+    readonly initiator: AgentInitiator
+    readonly estimate: CostEstimate
+    readonly digest: string
+  }
+}
+
 /** Safe task projection. Credentials, submission tokens and provider response bodies are omitted. */
 export interface GenTask {
   readonly id: GenTaskId
   readonly origin: TaskOrigin
+  /** 本次重试的审批会话与调用。任务归属和写回仍沿用 origin。 */
+  readonly retryInitiator?: AgentInitiator
   readonly idempotencyKey: string
   readonly model: string
   readonly draft: GenerationTaskDraft
@@ -86,6 +101,8 @@ export interface GenTask {
   readonly source: ConnectionSource
   readonly connectionId?: string
   readonly providerTaskId?: string
+  /** 仅当前尝试被明确整单拒绝，或轮询原任务确认失败且无产物时为真。 */
+  readonly providerFailureConfirmed?: boolean
   readonly status: GenTaskStatus
   readonly statusVersion: number
   readonly attempt: number
@@ -190,7 +207,7 @@ export interface GenTasks {
   }): GenTask
   get(id: GenTaskId): GenTask | undefined
   list(filter?: GenTaskFilter): readonly GenTask[]
-  retry(id: GenTaskId, options?: { readonly confirmUnknown?: boolean; readonly downloadOnly?: boolean }): GenTask
+  retry(id: GenTaskId, options?: RetryOptions): GenTask
   /**
    * Prevent new submissions without interrupting receipt reconciliation.
    * @param db - The caller's cancellation transaction.
@@ -279,6 +296,7 @@ interface TransitionFields {
   readonly errorCode?: string | null
   readonly errorDetail?: string
   readonly providerTaskId?: string
+  readonly providerFailureConfirmed?: 1
   readonly usageJson?: string
   readonly nextPollAt?: number
   readonly providerResultJson?: string | null
@@ -484,12 +502,13 @@ export class GenTasksService implements GenTasks {
     ).flatMap(row => typeof row.id === 'string' ? [readTask(db, row.id, this.#active, this.dependencies, this.#displayRevision, this.#offline)].filter((task): task is GenTask => task !== undefined) : []))
   }
 
-  retry(id: GenTaskId, options: { readonly confirmUnknown?: boolean; readonly downloadOnly?: boolean } = {}): GenTask {
+  retry(id: GenTaskId, options: RetryOptions = {}): GenTask {
     if (this.#disposed) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
     const now = this.#now()
     const taskId = GenTaskIdSchema.parse(id)
     const changed = this.dependencies.database.transaction(db => {
-      const prior = db.get('SELECT draft_json,status,status_version,attempt,provider_result_json,error_code,connection_source FROM gen_tasks WHERE id=?', [taskId])
+      const prior = db.get(`SELECT draft_json,status,status_version,attempt,provider_result_json,error_code,connection_source,
+        provider_task_id,provider_failure_confirmed FROM gen_tasks WHERE id=?`, [taskId])
       if (!prior || typeof prior.status !== 'string') throw new GenTaskError('HUA_TASK_NOT_FOUND')
       if (prior.error_code === 'HUA_TASK_APPROVAL_REQUIRED') throw new GenTaskError('HUA_TASK_APPROVAL_REQUIRED')
       if (prior.connection_source === 'cloud' && !this.#matchingBinding(taskId)) throw new GenTaskError('HUA_TASK_OWNER_MISMATCH')
@@ -499,13 +518,19 @@ export class GenTasksService implements GenTasks {
       if (!retryDownload && prior.status !== 'failed' && !(prior.status === 'unknown' && options.confirmUnknown === true)) {
         throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
       }
+      if (options.approval && (retryDownload || prior.status !== 'failed' ||
+        ((integer(prior.attempt) > 0 || prior.provider_task_id !== null) && prior.provider_failure_confirmed !== 1))) {
+        throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+      }
       const target = retryDownload ? 'downloading' : 'queued'
       const update = db.run(`UPDATE gen_tasks SET status=?,status_version=status_version+1,
+        retry_approval_json=CASE WHEN ?='downloading' THEN retry_approval_json ELSE ? END,
         submission_token=CASE WHEN ?='downloading' THEN submission_token ELSE NULL END,
-        provider_task_id=CASE WHEN ?='downloading' THEN provider_task_id ELSE NULL END,
+        provider_task_id=CASE WHEN ?='downloading' THEN provider_task_id ELSE NULL END,provider_failure_confirmed=0,
         provider_result_json=CASE WHEN ?='downloading' THEN provider_result_json ELSE NULL END,
         cloud_cancel_requested_at=NULL,submission_blocked=0,error_code=NULL,error_detail=NULL,settled_at=NULL,next_poll_at=NULL,deadline_at=?,updated_at=? WHERE id=? AND status=? AND status_version=?`,
-      [target, target, target, target, now + this.#config.defaultDeadlineMs, now, taskId, prior.status, integer(prior.status_version)])
+      [target, target, options.approval ? JSON.stringify(options.approval) : null,
+        target, target, target, now + this.#config.defaultDeadlineMs, now, taskId, prior.status, integer(prior.status_version)])
       if (Number(update.changes) !== 1) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
       const draft = GenerationTaskDraftSchema.parse(parseJson(prior.draft_json))
       inputRefs(this.dependencies.mediaStore, db, taskId, draft, 'ref')
@@ -816,7 +841,7 @@ export class GenTasksService implements GenTasks {
   }
 
   async #checkApproval(task: GenTask, validated: ValidatedGeneration, route: ConnectionRoute, digest: unknown, signal: AbortSignal): Promise<{ quote?: CostEstimate } | undefined> {
-    if (task.origin.initiator.author !== 'agent') return {}
+    if (!task.retryInitiator && task.origin.initiator.author !== 'agent') return {}
     if (typeof digest !== 'string') return undefined
     const { cloud } = task.estimate
     if (route.source === 'cloud' && (!cloud
@@ -854,7 +879,7 @@ export class GenTasksService implements GenTasks {
     const task = this.get(id)
     if (!task || task.status !== 'queued') return
     if (this.#cancelIfBlocked(task)) return
-    if (task.source === 'cloud' && task.origin.initiator.author === 'agent' && !task.estimate.cloud) {
+    if (task.source === 'cloud' && (task.retryInitiator || task.origin.initiator.author === 'agent') && !task.estimate.cloud) {
       this.#transition(task, 'failed', { errorCode: 'HUA_TASK_APPROVAL_REQUIRED' })
       return
     }
@@ -881,15 +906,16 @@ export class GenTasksService implements GenTasks {
     const submissionToken = this.#token(task.source)
     const claimed = this.dependencies.database.transaction(db => {
       const now = this.#now()
-      const current = db.get('SELECT status,attempt,approval_digest FROM gen_tasks WHERE id=?', [id])
+      const current = db.get(`SELECT status,attempt,
+        CASE WHEN retry_approval_json IS NULL THEN approval_digest ELSE json_extract(retry_approval_json,'$.digest') END AS approval_digest
+        FROM gen_tasks WHERE id=?`, [id])
       if (current?.status !== 'queued') return false
       const attempt = Number(current.attempt) + 1
       const result = db.run(`UPDATE gen_tasks SET status='submitting',status_version=status_version+1,attempt=?,
         submission_token=?,connection_id=?,cloud_inputs_json=NULL,updated_at=? WHERE id=? AND status='queued' AND status_version=?`,
       [attempt, submissionToken, connection.id, now, id, task.statusVersion])
       if (Number(result.changes) !== 1) return false
-      db.run(`INSERT INTO gen_task_attempts(task_id,attempt,submission_token,connection_id,state,started_at)
-        VALUES(?,?,?,?,'submitting',?)`, [id, attempt, submissionToken, connection.id, now])
+      recordSubmission(db, id, now)
       return { approvalDigest: current.approval_digest }
     })
     if (!claimed) {
@@ -935,21 +961,23 @@ export class GenTasksService implements GenTasks {
         } catch (error) {
           // A local cancellation or approval refusal before dispatch has no provider outcome.
           if (attempt.submission === 'unsent' && this.#active.get(id) !== attempt) return
-          this.#recordCall(submitting, 'start', startedAt, providerCallFailureOutcome(error, signal))
+          this.#recordCall(submitting, 'start', startedAt, providerCallFailureOutcome(error, signal, attempt.submission))
           throw error
         }
       } catch (error) {
         if (this.#active.get(id) !== attempt) return
         if (this.#pauseIfUnbound(submitting)) return
-        if (error instanceof InputMediaError) {
+        if (attempt.submission === 'unsent' && error instanceof InputMediaError) {
           if (attempt.selection) this.dependencies.releaseConnection(attempt.selection)
           this.#transition(submitting, 'failed', { errorCode: error.code, errorDetail: error.message })
           return
         }
+        const rejected = isSubmissionRejection(error)
+        const rejection = rejected ? { providerFailureConfirmed: 1 as const } : {}
         if (attempt.submission === 'unsent' || error instanceof RetryableSubmissionRejection) {
           if (task.source === 'cloud') {
             this.#transition(submitting, 'failed', {
-              errorCode: error instanceof GenerationError || error instanceof GenTaskError ? error.code : 'HUA_TASK_ROUTE_UNAVAILABLE',
+              ...rejection, errorCode: error instanceof GenerationError || error instanceof GenTaskError ? error.code : 'HUA_TASK_ROUTE_UNAVAILABLE',
             })
             return
           }
@@ -962,13 +990,13 @@ export class GenTasksService implements GenTasks {
               excludedConnectionIds: [...excluded] as ConnectionRecord['id'][] })
             if (next.source !== task.source || next.kind !== validated.kind || excluded.has(String(next.id))) {
               this.dependencies.releaseConnection(next)
-              this.#transition(submitting, 'failed', { errorCode: 'HUA_TASK_ROUTE_UNAVAILABLE' })
+              this.#transition(submitting, 'failed', { ...rejection, errorCode: 'HUA_TASK_ROUTE_UNAVAILABLE' })
               return
             }
           } catch {
             const finalError = error
             this.#transition(submitting, 'failed', {
-              errorCode: finalError instanceof GenerationError ? finalError.code : 'HUA_TASK_ROUTE_UNAVAILABLE',
+              ...rejection, errorCode: finalError instanceof GenerationError ? finalError.code : 'HUA_TASK_ROUTE_UNAVAILABLE',
               errorDetail: safeError(finalError),
             })
             return
@@ -994,13 +1022,12 @@ export class GenTasksService implements GenTasks {
             return
           }
         }
-        const permanent = isPermanentGenerationError(error)
         if (attempt.selection) {
           this.dependencies.reportConnectionFailure(attempt.selection,
             error instanceof GenerationError || error instanceof ProviderCallerError ? error.code : 'HUA_GEN_PROVIDER_RETRYABLE')
         }
-        this.#transition(submitting, permanent ? 'failed' : 'unknown', {
-          errorCode: permanent ? failureCode(error, task.source) : 'HUA_TASK_SUBMISSION_UNKNOWN',
+        this.#transition(submitting, rejected ? 'failed' : 'unknown', {
+          ...rejection, errorCode: rejected ? failureCode(error, task.source) : 'HUA_TASK_SUBMISSION_UNKNOWN',
           errorDetail: safeError(error),
         })
         return
@@ -1060,8 +1087,7 @@ export class GenTasksService implements GenTasks {
         status_version=status_version+1,updated_at=? WHERE id=? AND status='submitting' AND attempt=? AND status_version=?`,
       [connection.id, token, now, task.id, task.attempt, task.statusVersion])
       if (Number(changed.changes) !== 1) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
-      db.run(`INSERT INTO gen_task_attempts(task_id,attempt,submission_token,connection_id,state,started_at)
-        VALUES(?,?,?,?,'submitting',?)`, [task.id, task.attempt + 1, token, connection.id, now])
+      recordSubmission(db, task.id, now)
     })
     return { task: this.requireTask(task.id), token }
   }
@@ -1096,7 +1122,7 @@ export class GenTasksService implements GenTasks {
       const startOutcome = start.status === 'cancelled'
         ? 'cancelled'
         : start.status === 'failed'
-          ? 'failed'
+          ? 'unknown'
           : 'succeeded'
       this.#recordCall(task, 'start', startedAt, startOutcome, start.usage)
     }
@@ -1110,10 +1136,9 @@ export class GenTasksService implements GenTasks {
       return
     }
     if (start.status === 'failed') {
-      const errorCode = HUA_GEN_ERROR_CODES.find(code => code === start.errorCode) ?? 'HUA_GEN_PROVIDER_FAILED'
-      this.#transition(task, 'failed', {
+      this.#transition(task, 'unknown', {
         ...(start.providerTaskId === undefined ? {} : { providerTaskId: start.providerTaskId }),
-        errorCode,
+        errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN',
       })
       return
     }
@@ -1143,7 +1168,7 @@ export class GenTasksService implements GenTasks {
   #recordCall(task: GenTask, operation: 'start' | 'poll' | 'cancel', startedAt: number, outcome: GenerationCallFinishedEvent['outcome'], usage?: Readonly<Record<string, number>>, billable = false): void {
     const measured = providerMeasurement(usage)
     const costRef = chargeAmount(task.estimate.amount, usage)
-    const initiator = task.origin.initiator
+    const initiator = task.retryInitiator ?? task.origin.initiator
     const event: GenerationCallFinishedEvent = {
       // 进程可能在费用入账后、保存结果前退出。恢复同一回执只能结算一次。
       callRef: billable ? chargeRef(task.id, task.attempt) : `generation:${task.id}:${task.attempt}:${operation}:${randomUUID()}`,
@@ -1294,8 +1319,10 @@ export class GenTasksService implements GenTasks {
         return
       }
       if (poll?.status === 'failed') {
-        const errorCode = HUA_GEN_ERROR_CODES.find(code => code === poll.errorCode) ?? 'HUA_GEN_PROVIDER_FAILED'
-        this.#transition(task, 'failed', { errorCode })
+        this.#transition(task, 'failed', {
+          errorCode: HUA_GEN_ERROR_CODES.find(code => code === poll.errorCode) ?? 'HUA_GEN_PROVIDER_FAILED',
+          ...(!poll.outputs?.length && { providerFailureConfirmed: 1 }),
+        })
         return
       }
       next = this.#nextPoll(task, step, poll?.retryAfterMs ?? retryAfterMs)
@@ -1773,6 +1800,19 @@ export function taskProjectScope(database: HuaDb, canvas: Pick<CanvasService, 'g
   }
 }
 
+// 用量服务可能在任务表迁移前恢复旧回执。旧提交的发起人和估价始终来自原任务。
+function billingFields(db: SqliteSession) {
+  const migrated = db.get("SELECT 1 FROM pragma_table_info('gen_task_attempts') WHERE name='retry_approval_json'")
+  function fields(alias: 't' | 'a') {
+    const approval = migrated ? `${alias}.retry_approval_json` : 'NULL'
+    return {
+      payer: `coalesce(${approval}, t.origin_json)`,
+      estimate: `CASE WHEN ${approval} IS NULL THEN t.cost_estimate_json ELSE json_extract(${approval},'$.estimate') END`,
+    }
+  }
+  return { current: fields('t'), attempt: fields('a') }
+}
+
 /**
  * 按会话读取待结算的生成预留，不受任务列表分页限制。显式重试也不能抹掉旧的未决提交。
  * @param db - Host 本地只读连接。
@@ -1782,19 +1822,21 @@ export function taskProjectScope(database: HuaDb, canvas: Pick<CanvasService, 'g
 export function readTaskReservations(db: SqliteSession, sessionId: SessionId) {
   // 只有文本工具的 Host 可以不安装 TSK。
   if (!db.get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gen_tasks'")) return []
+  const { current, attempt } = billingFields(db)
   const rows = db.all(`
-    SELECT id, origin_json, cost_estimate_json, attempt + (status='queued') AS attempt,
+    SELECT id, json_extract(${current.payer},'$.initiator') AS initiator, ${current.estimate} AS cost_estimate_json,
+      attempt + (status='queued') AS attempt,
       CASE WHEN status IN ('running','submitting') AND error_code='HUA_TASK_PERSISTENCE_FAILED' THEN usage_json END AS receipt
-    FROM gen_tasks
+    FROM gen_tasks t
     WHERE status IN ('queued','submitting','running','downloading','unknown')
-      AND json_extract(origin_json,'$.initiator.sessionId')=?
+      AND json_extract(${current.payer},'$.initiator.sessionId')=?
     UNION ALL
-    SELECT t.id, t.origin_json, t.cost_estimate_json, a.attempt, NULL
+    SELECT t.id, json_extract(${attempt.payer},'$.initiator'), ${attempt.estimate}, a.attempt, NULL
     FROM gen_task_attempts a JOIN gen_tasks t ON a.task_id=t.id
     WHERE a.state='unknown' AND (a.attempt<t.attempt OR t.status<>'unknown')
-      AND json_extract(t.origin_json,'$.initiator.sessionId')=?`, [sessionId, sessionId])
+      AND json_extract(${attempt.payer},'$.initiator.sessionId')=?`, [sessionId, sessionId])
   return rows.map(row => {
-    const { initiator } = parseOrigin(row.origin_json)
+    const initiator = TaskInitiatorSchema.parse(parseJson(row.initiator))
     const estimate = parseJson(row.cost_estimate_json)
     if (initiator.author !== 'agent' || !estimate || typeof estimate !== 'object'
       || !('amount' in estimate) || typeof estimate.amount !== 'number' || !Number.isFinite(estimate.amount) || estimate.amount < 0
@@ -1826,27 +1868,28 @@ function hasLateCharges(db: SqliteSession): boolean {
 /** 用量服务可先于 TSK 加载。按原提交尝试恢复回执，不读取当前重试的连接。 */
 export function readPendingCharges(db: SqliteSession, sessionId?: SessionId) {
   if (!hasPendingChargesTable(db)) return []
+  const { attempt } = billingFields(db)
   const filter = [sessionId ?? null, sessionId ?? null]
   const rows = db.all(`
-    SELECT p.*, t.origin_json, t.model_key, t.connection_source, a.connection_id
+    SELECT p.*, json_extract(${attempt.payer},'$.initiator') AS initiator, t.model_key, t.connection_source, a.connection_id
     FROM gen_task_pending_charges p JOIN gen_tasks t ON t.id=p.task_id
     JOIN gen_task_attempts a ON a.task_id=p.task_id AND a.attempt=p.attempt
-    WHERE ? IS NULL OR json_extract(t.origin_json,'$.initiator.sessionId')=?`,
+    WHERE ? IS NULL OR json_extract(${attempt.payer},'$.initiator.sessionId')=?`,
   filter)
   if (hasLateCharges(db)) {
     rows.push(...db.all(`
       SELECT a.task_id, a.attempt, 'generation:' || a.task_id || ':' || a.attempt || ':charge' AS call_ref,
-        t.origin_json, t.model_key, t.connection_source, a.connection_id,
+        json_extract(${attempt.payer},'$.initiator') AS initiator, t.model_key, t.connection_source, a.connection_id,
         json_extract(late_charge,'$.operation') AS operation, json_extract(late_charge,'$.currency') AS currency,
         json_extract(late_charge,'$.costRef') AS cost_ref, json_extract(late_charge,'$.metric') AS metric,
         json_extract(late_charge,'$.quantity') AS quantity, json_extract(late_charge,'$.latencyMs') AS latency_ms,
         json_extract(late_charge,'$.createdAt') AS created_at
       FROM gen_task_attempts a JOIN gen_tasks t ON t.id=a.task_id
-      WHERE a.late_charge IS NOT NULL AND (? IS NULL OR json_extract(t.origin_json,'$.initiator.sessionId')=?)`, filter))
+      WHERE a.late_charge IS NOT NULL AND (? IS NULL OR json_extract(${attempt.payer},'$.initiator.sessionId')=?)`, filter))
   }
   return rows.map(row => {
     const taskId = GenTaskIdSchema.parse(row.task_id)
-    const { initiator } = parseOrigin(row.origin_json)
+    const initiator = TaskInitiatorSchema.parse(parseJson(row.initiator))
     const { operation, connection_source: source, cost_ref: costRef, quantity } = row
     if (row.call_ref !== chargeRef(taskId, integer(row.attempt)) || (operation !== 'start' && operation !== 'poll')
       || (source !== 'byok' && source !== 'cloud') || typeof costRef !== 'number' || !Number.isFinite(costRef)
@@ -1911,10 +1954,18 @@ function reportedAmount(usage: unknown): number | undefined {
   return typeof amount === 'number' && Number.isFinite(amount) && amount >= 0 ? amount : undefined
 }
 
+function recordSubmission(db: SqliteSession, id: GenTaskId, now: number) {
+  db.run(`INSERT INTO gen_task_attempts(task_id,attempt,submission_token,connection_id,state,started_at,retry_approval_json)
+    SELECT id,attempt,submission_token,connection_id,'submitting',?,retry_approval_json FROM gen_tasks WHERE id=?`, [now, id])
+}
+
 function readTask(db: SqliteSession, id: string, active: ReadonlyMap<GenTaskId, Attempt>, dependencies: GenTaskDependencies, revision: number, offline: boolean): GenTask | undefined {
-  const row = db.get('SELECT * FROM gen_tasks WHERE id=?', [id])
+  const row = db.get(`SELECT *,json_extract(retry_approval_json,'$.initiator') AS retry_initiator,
+    json_extract(retry_approval_json,'$.estimate') AS retry_estimate FROM gen_tasks WHERE id=?`, [id])
   if (!row) return undefined
   const origin = parseOrigin(row.origin_json)
+  const retryInitiator = row.retry_approval_json === null ? undefined : TaskInitiatorSchema.parse(parseJson(row.retry_initiator))
+  if (retryInitiator?.author === 'person') throw new GenTaskError('HUA_TASK_INVALID_INPUT')
   const taskId = GenTaskIdSchema.parse(row.id)
   const delivered = row.status === 'succeeded' || (row.connection_source === 'cloud'
     && (row.status === 'downloading' || row.error_code === 'HUA_TASK_DOWNLOAD_FAILED' || row.error_code === 'HUA_TASK_RESULT_EXPIRED'))
@@ -1922,7 +1973,7 @@ function readTask(db: SqliteSession, id: string, active: ReadonlyMap<GenTaskId, 
     ? reportedAmount(parseJson(row.usage_json)) : undefined
   const output = {
     ...(actualAmount !== undefined && { actualAmount }),
-    id: taskId, origin,
+    id: taskId, origin, ...(retryInitiator && { retryInitiator }),
     ...(typeof row.cloud_cancel_requested_at === 'number' && { cancelRequestedAt: row.cloud_cancel_requested_at }),
     ...(active.get(taskId)?.reconciling && { reconciling: true }),
     idempotencyKey: text(row.idempotency_key), model: text(row.model_key),
@@ -1930,11 +1981,12 @@ function readTask(db: SqliteSession, id: string, active: ReadonlyMap<GenTaskId, 
     source: row.connection_source === 'cloud' ? 'cloud' as const : 'byok' as const,
     ...(typeof row.connection_id === 'string' ? { connectionId: row.connection_id } : {}),
     ...(typeof row.provider_task_id === 'string' ? { providerTaskId: row.provider_task_id } : {}),
+    ...(row.provider_failure_confirmed === 1 && { providerFailureConfirmed: true }),
     status: GenTaskStatusSchema.parse(row.status), statusVersion: integer(row.status_version), attempt: integer(row.attempt),
     ...(typeof row.error_code === 'string' ? { errorCode: row.error_code } : {}),
     ...(typeof row.error_detail === 'string' ? { errorDetail: row.error_detail } : {}),
     ...(row.next_poll_at === null ? {} : { nextPollAt: integer(row.next_poll_at) }),
-    deadlineAt: integer(row.deadline_at), estimate: parseJson(row.cost_estimate_json) as CostEstimate,
+    deadlineAt: integer(row.deadline_at), estimate: parseJson(retryInitiator ? row.retry_estimate : row.cost_estimate_json) as CostEstimate,
     createdAt: integer(row.created_at), updatedAt: integer(row.updated_at),
     ...(row.settled_at === null ? {} : { settledAt: integer(row.settled_at) }),
     resources: db.all('SELECT role,slot,media_id AS mediaId,ordinal FROM gen_task_resources WHERE task_id=? ORDER BY ordinal', [id]).map(resource => ({
@@ -1964,7 +2016,8 @@ function updateTaskState(store: MediaStoreHost, db: SqliteSession, task: GenTask
   const values: (string | number | null)[] = [to, now]
   for (const [key, value] of Object.entries(fields)) {
     const column = ({ submissionToken: 'submission_token', nextPollAt: 'next_poll_at', errorCode: 'error_code', errorDetail: 'error_detail', providerTaskId: 'provider_task_id',
-      providerResultJson: 'provider_result_json', usageJson: 'usage_json', settledAt: 'settled_at' } as Record<string, string>)[key]
+      providerFailureConfirmed: 'provider_failure_confirmed', providerResultJson: 'provider_result_json',
+      usageJson: 'usage_json', settledAt: 'settled_at' } as Record<string, string>)[key]
     if (column) {
       set.push(`${column}=?`)
       values.push(value === undefined ? null : value as string | number | null)
@@ -2030,8 +2083,11 @@ function isPermanentGenerationError(error: unknown): error is GenerationError | 
   return (error instanceof GenerationError || error instanceof ProviderCallerError)
     && error.code !== 'HUA_GEN_PROVIDER_RETRYABLE'
 }
-function providerCallFailureOutcome(error: unknown, signal: AbortSignal): 'failed' | 'cancelled' | 'unknown' {
-  if (error instanceof RetryableSubmissionRejection || isPermanentGenerationError(error)) return 'failed'
+function isSubmissionRejection(error: unknown): error is (GenerationError | ProviderCallerError) & { submissionRejected: true } {
+  return (error instanceof GenerationError || error instanceof ProviderCallerError) && error.submissionRejected === true
+}
+function providerCallFailureOutcome(error: unknown, signal: AbortSignal, submission?: Attempt['submission']): 'failed' | 'cancelled' | 'unknown' {
+  if (isSubmissionRejection(error) || (submission !== 'sent' && isPermanentGenerationError(error))) return 'failed'
   return signal.aborted ? 'cancelled' : 'unknown'
 }
 function isSettled(status: GenTaskStatus): boolean { return status === 'succeeded' || status === 'failed' || status === 'cancelled' || status === 'unknown' }

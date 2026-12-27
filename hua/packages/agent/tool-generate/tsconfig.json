@@ -10,6 +10,7 @@
     { "path": "../agent-kit" },
     { "path": "../../generation/usage" },
     { "path": "../../canvas/canvas" },
+    { "path": "../../canvas/canvas-yjs" },
     { "path": "../../canvas/flows" },
     { "path": "../../foundation/contracts" },
     { "path": "../../generation/gen-tasks" },
