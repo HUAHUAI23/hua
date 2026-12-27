@@ -133,11 +133,13 @@ async function expectCloudOnly(page: Page) {
   expect(await response.json()).toBe(0)
 }
 
-async function expectRefusal(page: Page, prompt: string, code: string) {
+async function expectRefusal(page: Page, prompt: string, code: string, reason: string, recovery: string) {
   await page.getByRole('button', { name: '新建会话', exact: true }).first().click()
   await sendCloudChat(page, prompt)
-  const error = page.getByRole('status').filter({ hasText: code })
+  const error = page.locator('[data-conversation-content]').getByRole('status').filter({ hasText: code })
   await expect(error).toBeVisible()
+  await expect(error.getByText(reason)).toBeVisible()
+  await expect(error.getByText(recovery)).toBeVisible()
   await test.info().attach(code, { body: await error.innerText(), contentType: 'text/plain' })
   await expectCloudOnly(page)
 }
@@ -220,10 +222,12 @@ test('隔离云端逐笔核对对话和生成费用，重启取回视频，余�
     await addByok(restored)
     await expectCloudOnly(restored)
     await control('hold')
-    await expectRefusal(restored, '再写一句湖边的景色', 'HUA_GW_INSUFFICIENT_CREDITS')
+    await expectRefusal(restored, '再写一句湖边的景色', 'HUA_GW_INSUFFICIENT_CREDITS',
+      '云端额度不足', '在「设置」的「账号」中查看额度流水或购买额度')
     await control('release')
     await control('gateway-offline')
-    await expectRefusal(restored, '描写湖上的清风', 'HUA_ACCOUNT_UNAVAILABLE')
+    await expectRefusal(restored, '描写湖上的清风', 'HUA_ACCOUNT_UNAVAILABLE',
+      '无法连接云端网关', '检查网络连接后重新发送消息')
     await checkBilling(restored, 4)
     await restored.getByRole('button', { name: '设置', exact: true }).click()
     const panel = restored.getByRole('dialog', { name: '设置' })
