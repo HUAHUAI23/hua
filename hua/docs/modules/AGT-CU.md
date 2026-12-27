@@ -20,6 +20,8 @@
 
 `prepare-dsh.ts` 组装 Hua 运行时的阶段调用 `prepare-macos-cua.ts`。ad-hoc 签名后的完整应用按源码摘要长期保存在仓库的 Release 附件中（标签 `hua-cua-<源码摘要>`，每个架构一个 `tar.gz`），摘要覆盖 Swift 源码、包定义、构建脚本、Info.plist、图标和许可文件，不含 Hua 版本。测试包、正式包和本机打包都按 `apps/desktop/scripts/macos-cua-lock.json` 下载同一份附件并校验 SHA-256。打包从不编译辅助程序：源码摘要与锁文件不符、附件缺失、SHA-256、架构或签名校验失败都停止打包。
 
+macOS arm64 和 x64 的「电脑操作」辅助程序使用四格花图标。更新应用图标后，运行 `node packages/experimental/cua-macos/native/generate_icon.mjs` 从 `hua/brand/assets/hua-icon.png` 生成 11 帧 `HuaComputerUse.icns`，同步更新 `hua/scripts/renderer-brand.ts` 的图标摘要并按下文发布。品牌检查核对源码图标，打包时还会逐字节比对下载的应用中 `Contents/Resources/HuaComputerUse.icns` 和源码图标。
+
 修改辅助程序源码时，在该分支上运行手动工作流「Hua Computer Use helper」（`gh workflow run hua-cua-helper.yml --ref <分支>`），它编译两个架构、创建 Release 并在运行摘要中给出新的锁文件，把锁文件提交到同一分支。已发布的附件不替换、不删除，否则用户要重新授权。首个 Release（摘要 `eeec60da…`）取自 Actions 运行 52002502751 的 macOS 测试包，字节与已发出的安装包一致。
 
 安装包验收从三种安装包各自的 `app.asar.unpacked/dsh` 启动辅助程序，读取权限状态后退出，不申请权限。

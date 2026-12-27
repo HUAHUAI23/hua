@@ -113,6 +113,10 @@ html body [data-composer-chip] {
   outline: 1px solid var(--hua-reference);
 }
 
+body[data-ds-dark-theme] [data-hua-mark] {
+  content: url('/favicon-dark.svg');
+}
+
 [data-hua-brand] {
   display: flex;
   align-items: baseline;

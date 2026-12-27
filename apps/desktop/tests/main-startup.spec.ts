@@ -1967,7 +1967,8 @@ describe('desktop main startup', () => {
     await harness.quitCompleted.promise
   })
 
-  it('asks once for the same optional version and allows a subsequent explicit download', async () => {
+  it('asks once per local day for the same optional version and allows a subsequent explicit download', async () => {
+    vi.setSystemTime(new Date(2026, 11, 27, 9))
     await readyWorkspace()
     const { UpdateState } = await import('../src/update-state.ts')
     const claims = vi.spyOn(UpdateState.prototype, 'claimPrompt')
