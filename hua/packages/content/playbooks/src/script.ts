@@ -10,11 +10,13 @@ import { expand, followingStep, locate, nextSlot, progression, type Slot } from 
 import { stepGuidance } from './guidance.ts'
 import { currentRevision, type AdoptedRevision, type CandidateNotes, type Revision } from './author-edits.ts'
 import { samePosition, stableReferenceOrder } from './step-request.ts'
+import { MAX_CREATIVE_NOTES_LENGTH } from './types.ts'
 import type {
   WorkExport, WorkExportOptions,
   BasisChange, Checkpoint, CheckpointId, CreateScriptInput, Material, MethodSnapshot, PlaybookAction,
   CreateFromTextInput, ScriptChange, Position, Quote, ReopenTarget, RunId, RunView, ScriptId, ScriptSummary, ScriptView, Step,
 } from './types.ts'
+
 
 export { excerpt }
 
@@ -81,6 +83,7 @@ interface Supplement {
 export class ScriptState {
   slots: Slot[]
   supplements: Supplement[] = []
+  creativeNotes = ''
   archived = false
   excerpt = ''
   episodeKeys: number[]
@@ -191,6 +194,12 @@ export class ScriptState {
         }
         break
       }
+      case 'setCreativeNotes':
+        if (typeof change.text !== 'string' || change.text.length > MAX_CREATIVE_NOTES_LENGTH) {
+          throw new PlaybookError('HUA_PLY_MISSING_INPUT')
+        }
+        this.creativeNotes = change.text.trim()
+        break
       case 'rename':
         this.input = { ...this.input, title }
         break
@@ -341,6 +350,7 @@ export class ScriptState {
     }
     return structuredClone({
       ...this.summary(valid), method: this.method, source: this.input.source, episodes: this.input.episodes, episodeKeys: this.episodeKeys,
+      ...(this.creativeNotes && { creativeNotes: this.creativeNotes }),
       supplements: this.supplements.map(item => ({
         documentId: item.documentId, title: item.title, version: versions.get(item.documentId) ?? 0,
         selected: this.selected(item, slot.position),
@@ -469,6 +479,7 @@ export class ScriptState {
       : undefined
     const intent: ChainRequest<'screenplay'>['intent'] = {
       instruction: definition.instruction,
+      ...(this.creativeNotes && { creativeNotes: this.creativeNotes }),
       ...(authorRequest !== undefined && { authorRequest }),
       ...((this.method.formatVersion === 2 || current) && {
         step: {

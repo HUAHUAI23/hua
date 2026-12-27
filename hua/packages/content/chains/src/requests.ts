@@ -83,6 +83,7 @@ export interface WritingRevision {
 export interface ChainIntents {
   readonly screenplay: {
     readonly instruction: string
+    readonly creativeNotes?: string
     readonly authorRequest?: string
     readonly step?: {
       readonly title: string

@@ -126,10 +126,12 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
       }],
     })
     const work = service.create(scope, { ...input, methodId: method.id })
-    const step = { ...edit(work), authorRequest: '本轮限制' }
+    expect(work.creativeNotes).toBeUndefined()
+    const updated = service.update(edit(work), { kind: 'setCreativeNotes', text: '  不用旁白  ' })
+    const step = { ...edit(updated), authorRequest: '本轮限制' }
     const quote = service.estimate(step)
     expect(quote.checkpoint).toBe('auto_if_ready')
-    expect(quote.id).not.toBe(service.estimate(edit(work)).id)
+    expect(quote.id).not.toBe(service.estimate(edit(updated)).id)
     const run = start(step)
     await vi.waitFor(() => { expect(service.reconcile(run.id).state).toBe('adopted') })
     expect(service.reconcile(run.id).state).toBe('adopted')
@@ -137,7 +139,7 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     expect(execute).toHaveBeenCalledTimes(1)
     const initial = execute.mock.calls[0]![0].intent
     expect(initial).toMatchObject({
-      source, authorRequest: '本轮限制', instruction: '列提纲',
+      source, creativeNotes: '不用旁白', authorRequest: '本轮限制', instruction: '列提纲',
       step: {
         isLast: false, work: { title: '潮汐' }, references: [],
         stageInstruction: '精简', result: '方案', modules: [{ key: 'fixed', version: 2, body: '动静结合' }],
@@ -150,7 +152,7 @@ export function playbooksContract(create: (options: FakePlaybooksOptions) => Pla
     const final = start(edit(next))
     await vi.waitFor(() => { expect(service.reconcile(final.id).state).toBe('awaiting_checkpoint') })
     expect(execute.mock.calls[1]![0].intent).toEqual({
-      instruction: '独立写作', target: { kind: 'create', title: '潮汐 成稿' },
+      creativeNotes: '不用旁白', instruction: '独立写作', target: { kind: 'create', title: '潮汐 成稿' },
       step: {
         title: '整合', stageInstruction: '精简', result: '成稿', episode: null, modules: [], mayActivate: [],
         isLast: true, work: { title: '潮汐' }, references: [],
