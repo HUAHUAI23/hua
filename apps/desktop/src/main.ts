@@ -3,10 +3,11 @@
 import { installFileActions } from './file-actions.ts'
 import { configurationFailure, channelSaveFailure, configurationMessage } from './update-configuration.ts'
 import type { DesktopChannelState, DesktopChannelChangeResult } from '@deepseek-ai/dsh-client-ui-settings-general/types'
-import { DesktopUpdateSettings, type DesktopUpdateConfigVersion } from './update-settings.ts'
+import { DesktopUpdateSettings } from './update-settings.ts'
 import { isDesktopUpdateChannel } from './settings-file.ts'
 import type { ProductEventMap, ProductEvent } from '@deepseek-ai/dsh-client-product-analytics/types'
 import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
+import { existsSync } from 'node:fs'
 import { access, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -63,15 +64,12 @@ import { DesktopUpdateSchedule, resolveDesktopUpdateScheduleConfig } from './upd
 import { desktopUpdateErrorSummary, presentDesktopUpdate } from './update-presentation.ts'
 import { desktopErrorState } from './startup-error.ts'
 import { readDesktopLoginShellEnvironment, resolveDesktopLoginShellConfig } from './login-shell-environment.ts'
-import { DesktopMandatoryUpdatePolicy, resolveDesktopPolicyConfig, type DesktopPolicyState } from './mandatory-update-policy.ts'
 import { desktopClientMetadata, desktopClientVersion } from './client-metadata.ts'
 import { DesktopMandatoryUpdateWindow } from './mandatory-update-window.ts'
-import { DesktopPolicyTestAuth } from './policy-test-auth.ts'
 import { readDesktopSettings } from './settings.ts'
 import { readDesktopLocaleCache, writeDesktopLocaleCache } from './locale-cache.ts'
 import { brand } from './brand.ts'
 import { DesktopUpdateDialog, type UpdateDialogOptions } from './update-dialog.ts'
-import { readDesktopRuntime } from './runtime-tree.ts'
 import { DesktopBrowserGuests } from './browser-guests.ts'
 import { installDesktopShortcuts } from './keyboard.ts'
 import { DesktopUpdateOverlays } from './update-overlay.ts'
@@ -459,7 +457,7 @@ function desktopPaths() {
 }
 
 async function main(): Promise<void> {
-  const desktopSettings = await readDesktopSettings(app.getPath('userData'))
+  await readDesktopSettings(app.getPath('userData'))
   void pruneCrashReports(app.getPath('logs'))
   const journalDirectory = process.env.DSH_DESKTOP_UPDATE_JOURNAL_DIR
   const updateJournal = journalDirectory === undefined ? undefined : new DesktopUpdateJournal(journalDirectory, app.getVersion())
@@ -539,9 +537,8 @@ async function main(): Promise<void> {
   let locale = windowsLanguage === undefined
     ? resolveDesktopStartupLocale(null, systemLanguages, brand.productName) : resolveDesktopLocale(windowsLanguage, brand.productName)
   windowsLanguage = locale.id
-  let mandatoryPolicy: DesktopMandatoryUpdatePolicy | undefined
+  let blocking = false
   let mandatoryUI: DesktopMandatoryUpdateWindow | undefined
-  let policyAuth: DesktopPolicyTestAuth | undefined
   let tray: DesktopTray | undefined
   /**
    * The operating system is ending the session: the quit skips its confirmation. Windows sets it
@@ -555,7 +552,7 @@ async function main(): Promise<void> {
   const currentDialogWindow = (): BrowserWindow | undefined => welcomeWindow ?? mainWindow
   const updateOverlays = new DesktopUpdateOverlays()
   const updateDialog = new DesktopUpdateDialog(fileURLToPath(new URL('./preload-update-dialog.cjs', import.meta.url)), () => locale, updateOverlays)
-  const isMandatory = (): boolean => mandatoryPolicy?.state.blocking === true
+  const isMandatory = (): boolean => blocking
   const ordinaryMessageBox = async (options: UpdateDialogOptions,
     parent = currentDialogWindow()): Promise<Electron.MessageBoxReturnValue> => {
     const controller = new AbortController()
@@ -796,6 +793,14 @@ async function main(): Promise<void> {
   const publishUpdate = (state: DesktopUpdateState): DesktopUpdateState => {
     updateJournal?.state(state)
     updateState = state
+    if (mandatoryUI !== undefined && blocking !== updates.mandatory) {
+      blocking = updates.mandatory
+      if (blocking) {
+        for (const controller of ordinaryDialogs) controller.abort()
+        updateDialog.cancel()
+      }
+      refreshApplicationMenu()
+    }
     mandatoryUI?.sync()
     for (const window of BrowserWindow.getAllWindows()) {
       window.webContents.send(DESKTOP_IPC.updatesPresentation, updatePresentation(state))
@@ -866,7 +871,6 @@ async function main(): Promise<void> {
     && 'dshDesktopUpdateChannel' in manifest && manifest.dshDesktopUpdateChannel === 'develop' ? 'develop' : 'stable'
   const channelSettings = new DesktopUpdateSettings(app.getPath('userData'), defaultChannel)
   const initialChannel = await channelSettings.load()
-  let configVersion: DesktopUpdateConfigVersion = initialChannel.kind === 'ready' ? initialChannel.configVersion : '0'
   channelState = {
     channel: initialChannel.kind === 'ready' ? initialChannel.channel : null,
     unlocked: initialChannel.kind === 'ready' ? initialChannel.unlocked : false,
@@ -874,12 +878,9 @@ async function main(): Promise<void> {
     ...(initialChannel.kind === 'error' ? { error: configurationFailure(initialChannel.error) } : {}),
   }
   const updateChannel = initialChannel.kind === 'ready' ? initialChannel.channel : 'stable'
-  let cachedBundledDshVersion: string | undefined
-  const readBundledDshVersion = (): string =>
-    cachedBundledDshVersion ??= app.isPackaged ? readDesktopRuntime(resources.dsh).release.version : app.getVersion()
   const updates = new DesktopUpdateCoordinator(
     publishUpdate,
-    async () => {
+    async (verify) => {
       await commandManager.idle()
       await workspaceRecovery
       await startup?.catch(() => undefined)
@@ -917,6 +918,7 @@ async function main(): Promise<void> {
         if (result.response !== 0 || isMandatory()) return false
       }
       if (active) return false
+      await verify()
       // The update lock rejects new HTTP requests, including analytics intake.
       await track('desktop_upgrade_install_restart_click', {})
       try {
@@ -946,11 +948,12 @@ async function main(): Promise<void> {
       }
       return true
     },
-    undefined, undefined, undefined,
+    undefined,
+    () => brand.updatesEnabled && app.isPackaged && process.platform === 'win32' && process.arch === 'x64'
+      && existsSync(join(process.resourcesPath, 'app-update.yml')),
+    undefined,
     (success, reason) => { void track('desktop_upgrade_download_result', { is_success: success, ...reason === undefined ? {} : { error_reason: reason } }) },
     updateChannel,
-    undefined,
-    () => ({ configVersion, unlocked: channelState?.unlocked ?? false, bundledDshVersion: readBundledDshVersion() }),
   )
 
   if (initialChannel.kind === 'error') updates.suspendConfiguration(initialChannel.error.path)
@@ -1118,11 +1121,9 @@ async function main(): Promise<void> {
         try {
           const unlocked = channelState?.unlocked === true || unlock
           await channelSettings.save(channel, unlocked)
-          configVersion = '1'
           if (channelState !== undefined) channelState = { ...channelState, unlocked }
         } catch (error) {
           if (channelSaveFailure(error) === 'uncertain') {
-            configVersion = '0'
             updates.suspendConfiguration('desktop update: settings save outcome is unknown')
             publishChannel({
               channel: updates.selectedChannel,
@@ -1134,7 +1135,6 @@ async function main(): Promise<void> {
           throw error
         }
       })
-      if (kind === 'applied') void mandatoryPolicy?.check('channel-change', true).catch((error: unknown) => { console.error(error) })
       return {
         kind,
         state: publishChannel({
@@ -1213,11 +1213,9 @@ async function main(): Promise<void> {
               try {
                 const loaded = await channelSettings.load()
                 if (loaded.kind === 'error') {
-                  configVersion = '0'
                   publishChannel({ ...channelState, changing: true, error: configurationFailure(loaded.error) })
                   return false
                 }
-                configVersion = loaded.configVersion
                 channelState = { ...channelState, unlocked: loaded.unlocked }
                 await updates.switchChannel(loaded.channel, async () => {})
                 publishChannel({
@@ -1243,15 +1241,11 @@ async function main(): Promise<void> {
   }
 
   let promptOperation: Promise<void> | undefined
-  let policyAuthenticationQueued = false
   /** Present check results only while their captured channel revision remains current. */
   const openUpdatePrompt = (manual = false): Promise<void> => {
     if (!brand.updatesEnabled) return Promise.resolve()
     if (channelState?.error !== undefined) {
       return showConfigurationError()
-    }
-    if (authenticationOperation !== undefined) {
-      policyAuth?.focus(); updateDialog.focus()
     }
     if (!isMandatory() && (updates.state.phase === 'downloading' || updates.state.phase === 'verifying')) {
       if (updateDialog.isOpen) {
@@ -1271,11 +1265,9 @@ async function main(): Promise<void> {
     let failedOperation: 'check' | 'download' | 'install' = 'check'
     promptOperation ??= Promise.resolve().then(async () => {
       if (manual) updateJournal?.action('check-requested')
-      const joinedPolicyAuthentication = authenticationOperation !== undefined
-      if (joinedPolicyAuthentication) await authenticatePolicy()
       if (isMandatory()) {
         mandatoryUI?.focus()
-        if (manual) await Promise.all([checkPolicyManually(), updateSchedule.check(true)])
+        if (manual) await updateSchedule.check(true)
         return
       }
       let controller: AbortController | undefined
@@ -1289,9 +1281,6 @@ async function main(): Promise<void> {
           const parent = currentDialogWindow()
           progress = parent === undefined ? Promise.resolve() : updateDialog.show(parent, { type: 'info', title: locale.messages.updateCheckTitle,
             message: locale.messages.updateChecking, buttons: [locale.messages.later], cancelId: 0, signal: controller.signal })
-          if (!joinedPolicyAuthentication) {
-            void checkPolicyManually('deferred').catch((error: unknown) => { console.error(error) })
-          }
           state = await updateSchedule.check(true)
         }
         if (revision !== updates.revision) return
@@ -1330,64 +1319,12 @@ async function main(): Promise<void> {
       }
     }).catch((error: unknown) => showUpdateFailure({ phase: 'error', failedOperation,
       message: desktopErrorState(error).message }))
-      .finally(() => { promptOperation = undefined; flushQueuedPolicyAuthentication() })
+      .finally(() => { promptOperation = undefined })
     return promptOperation
-  }
-
-  let authenticationOperation: Promise<DesktopPolicyState | undefined> | undefined
-  const authenticatePolicy = () => {
-    if (authenticationOperation !== undefined) { policyAuth?.focus(); updateDialog.focus() }
-    authenticationOperation ??= runPolicyAuthentication().finally(() => { authenticationOperation = undefined })
-    return authenticationOperation
-  }
-  const flushQueuedPolicyAuthentication = (): void => {
-    if (!policyAuthenticationQueued || promptOperation !== undefined || authenticationOperation !== undefined
-      || isMandatory() || quitting) return
-    policyAuthenticationQueued = false
-    void authenticatePolicy().catch((error: unknown) => { console.error(error) })
-  }
-  const queuePolicyAuthentication = (): void => {
-    if (!desktopSettings.updates.allowTestAuthPopupWindow) return
-    if (authenticationOperation !== undefined) {
-      policyAuth?.focus(); updateDialog.focus()
-      return
-    }
-    policyAuthenticationQueued = true
-    flushQueuedPolicyAuthentication()
-  }
-  const runPolicyAuthentication = async () => {
-    if (!desktopSettings.updates.allowTestAuthPopupWindow
-      || policyAuth === undefined || mandatoryPolicy === undefined || quitting) return undefined
-    const parent = mandatoryUI?.confirmationWindow ?? currentDialogWindow()
-    if (parent === undefined) return undefined
-    const consent = await updateDialog.show(parent, { type: 'info', title: locale.messages.policyLoginTitle,
-      message: locale.messages.policyLoginRequired, buttons: [locale.messages.policyLogin, locale.messages.later], cancelId: 1 })
-    if (consent.response !== 0 || isQuitting()) return undefined
-    const outcome = await policyAuth.login()
-    if (isQuitting() || outcome === 'cancelled') return undefined
-    if (outcome === 'failed') {
-      await updateDialog.show(parent, { type: 'error', title: locale.messages.policyLoginTitle,
-        message: locale.messages.policyLoginFailed, buttons: [locale.messages.updateAcknowledge], cancelId: 0 })
-      return undefined
-    }
-    // Drain a pre-login request before asking the server to evaluate the new cookies.
-    await mandatoryPolicy.check('login-return')
-    if (isQuitting()) return undefined
-    return mandatoryPolicy.check('login-return', true)
-  }
-
-  const checkPolicyManually = async (authentication: 'immediate' | 'deferred' = 'immediate') => {
-    if (authenticationOperation !== undefined) return authenticatePolicy()
-    const policy = await mandatoryPolicy?.check('manual', true)
-    if (policy?.error !== 'authentication-required' || !desktopSettings.updates.allowTestAuthPopupWindow) return policy
-    if (authentication === 'immediate') return authenticatePolicy()
-    queuePolicyAuthentication()
-    return policy
   }
 
   const automaticCheck = (): void => {
     if (!brand.updatesEnabled) return
-    if (!quitting) void mandatoryPolicy?.check('foreground-or-resume').catch((error: unknown) => { console.error(error) })
     if (!quitting) void updateSchedule.check().catch((error: unknown) => { console.error(error) })
   }
   powerMonitor.on('resume', automaticCheck)
@@ -1770,7 +1707,7 @@ async function main(): Promise<void> {
     updateSchedule.dispose()
     updateDialog.dispose()
     mandatoryUI?.dispose()
-    void Promise.all([stopOperationReports(), Promise.resolve(mandatoryPolicy?.dispose()).then(() => policyAuth?.dispose()),
+    void Promise.all([stopOperationReports(),
       backend.close().then(async () => { await operationJournal?.drain(500) }, async (error: unknown) => {
         await operationJournal?.drain(500)
         throw error
@@ -1805,52 +1742,18 @@ async function main(): Promise<void> {
   })
 
   mainWindow = createMainWindow()
-  if (typeof manifest !== 'object' || manifest === null) throw new Error('desktop policy: invalid application manifest')
-  const developmentPolicy = app.isPackaged ? undefined : process.env.DSH_DESKTOP_MANDATORY_UPDATE_CONFIG
-  const policyInput: unknown = !brand.updatesEnabled ? undefined : app.isPackaged
-    ? ('dshMandatoryUpdatePolicy' in manifest ? manifest.dshMandatoryUpdatePolicy : undefined)
-    : developmentPolicy === undefined ? undefined : JSON.parse(developmentPolicy) as unknown
-  const policyConfig = resolveDesktopPolicyConfig(policyInput, !app.isPackaged)
-  if (policyConfig !== undefined) {
-    if (policyConfig.authentication === 'feishu-test') {
-      policyAuth = new DesktopPolicyTestAuth(policyConfig.origin, policyConfig.allowedAuthOrigins, locale,
-        () => mandatoryUI?.confirmationWindow ?? currentDialogWindow(),
-        (event) => { console.info(`desktop policy authentication: ${event}`); updateJournal?.action(`policy-login-${event}`) })
-    }
-    if (!['win32', 'darwin'].includes(process.platform) || !['x64', 'arm64'].includes(process.arch)) throw new Error('desktop policy: unsupported platform')
-    let wasBlocking = false
-    mandatoryPolicy = new DesktopMandatoryUpdatePolicy(policyConfig, {
-      platform: process.platform as 'win32' | 'darwin', arch: process.arch as 'x64' | 'arm64',
-      get channel() { return updates.selectedChannel },
-      bundledDshVersion: readBundledDshVersion(),
-    }, (state) => {
-      if (state.error !== 'authentication-required') policyAuthenticationQueued = false
-      if (state.blocking) {
-        for (const controller of ordinaryDialogs) controller.abort()
-        if (!wasBlocking) updateDialog.cancel()
-      }
-      mandatoryUI?.sync()
-      if (state.blocking && !wasBlocking) void updateSchedule.check(false, true).catch((error: unknown) => { console.error(error) })
-      if (state.blocking !== wasBlocking) {
-        wasBlocking = state.blocking
-        refreshApplicationMenu()
-      }
-    }, policyAuth?.request, () => desktopClientMetadata(locale.id))
-    const policy = mandatoryPolicy
+  if (brand.updatesEnabled) {
     mandatoryUI = new DesktopMandatoryUpdateWindow({
       overlays: updateOverlays,
       preload: fileURLToPath(new URL('./preload-mandatory.cjs', import.meta.url)), locale,
-      allowedPageOrigins: policyConfig.allowedPageOrigins, parent: () => mainWindow,
-      policy: () => policy.state, update: () => updates.state,
+      allowedPageOrigins: [], parent: () => mainWindow,
+      policy: () => ({ blocking, checking: updates.state.phase === 'checking' }), update: () => updates.state,
       refresh: async () => {
         if (channelState?.error !== undefined) await showConfigurationError()
-        if (channelState?.error === undefined) await Promise.all([checkPolicyManually(), updateSchedule.check(true)])
+        if (channelState?.error === undefined) await updateSchedule.check(true)
       },
       download: downloadUpdate, install: version => updates.install(version),
     })
-    void mandatoryPolicy.check('launch').then((state) => {
-      if (app.isPackaged && state.error === 'authentication-required' && !isQuitting()) queuePolicyAuthentication()
-    }).catch((error: unknown) => { console.error(error) })
   }
   automaticCheck()
   await reconcileBackend().catch(() => undefined)

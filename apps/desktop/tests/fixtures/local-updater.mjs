@@ -13,7 +13,6 @@ import { DesktopUpdateCoordinator } from '../../lib/types/update-coordinator.js'
 import { presentDesktopUpdate } from '../../lib/types/update-presentation.js'
 import { resolveDesktopLocale } from '../../lib/types/locale.js'
 import { createUpdateServer } from './update-server.mjs'
-import { DesktopMandatoryUpdatePolicy, resolveDesktopPolicyConfig } from '../../lib/types/mandatory-update-policy.js'
 import { DesktopMandatoryUpdateWindow } from '../../lib/types/mandatory-update-window.js'
 import { DesktopUpdatePreparationError } from '../../lib/types/update-error.js'
 import { DesktopUpdateHttpExecutor } from '../../lib/types/updates/electron-updater/http-executor.js'
@@ -53,15 +52,13 @@ async function main() {
     })
     updater.logger = null
     updater.httpExecutor = new DesktopUpdateHttpExecutor(timeoutMs)
-    updater.disableDifferentialDownload = true
-    updater.disableWebInstaller = true
-    updater.setFeedURL({ provider: 'generic', url: server.url, channel: 'nightly' })
+    const checkRelease = server.source(updater, directory, '1.0.0', timeoutMs)
     const installations = []
     const states = []
     let restart = async () => true
     updater.quitAndInstall = (...args) => { installations.push(args) }
     const coordinator = new DesktopUpdateCoordinator(state => { states.push(state); return state },
-      () => restart(), updater, () => true, () => '1.0.0')
+      verify => restart(verify), updater, () => true, () => '1.0.0', undefined, 'nightly', undefined, checkRelease)
     const result = { updater, coordinator, installations, states, directory, restart: handler => { restart = handler } }
     fixtures.push(result)
     return result
@@ -78,7 +75,21 @@ async function main() {
       server.select('healthy', '0.9.0')
       assert.equal((await f.coordinator.check(true)).phase, 'idle')
     })
-    for (const mode of ['feed-404', 'feed-408', 'invalid-yaml']) {
+    await scenario('empty-channel-and-minimum-version', async () => {
+      const f = await fixture('feed-404')
+      assert.equal((await f.coordinator.check()).phase, 'idle')
+      server.select('minimum')
+      assert.equal((await f.coordinator.check()).phase, 'available')
+      assert.equal(f.coordinator.mandatory, true)
+      server.select('invalid-manifest')
+      assert.equal((await f.coordinator.check()).failedOperation, 'check')
+      assert.equal(f.coordinator.mandatory, true)
+      assert.equal(f.coordinator.state.phase, 'available')
+      server.select('healthy')
+      await f.coordinator.check()
+      assert.equal(f.coordinator.mandatory, false)
+    })
+    for (const mode of ['feed-429', 'invalid-manifest']) {
       await scenario(`${mode}-silent-auto-visible-manual-recovery`, async () => {
         const f = await fixture(mode)
         assert.equal((await f.coordinator.check()).failedOperation, 'check')
@@ -93,7 +104,7 @@ async function main() {
       const f = await fixture('feed-stall', 1000)
       const failure = await f.coordinator.check(true)
       assert.equal(failure.failedOperation, 'check')
-      assert.match(failure.message, /timed out/)
+      assert.match(failure.message, /timeout/i)
       server.select('healthy')
       assert.equal((await f.coordinator.check(true)).phase, 'available')
     })
@@ -130,12 +141,13 @@ async function main() {
         assert.equal(f.installations.length, 0)
       } finally { server.release() }
       assert.ok((await Promise.all(downloads)).every(state => state.phase === 'ready'))
+      assert.ok(f.updater.installerPath.endsWith('Hua-1.0.1-nightly.1-win-x64.exe'))
       assert.deepEqual(await readFile(f.updater.installerPath), server.payload)
       assert.equal(f.installations.length, 0)
       assert.ok(f.states.some(state => state.phase === 'verifying'))
       const readyRequests = server.requests.length
       server.select('healthy', '1.0.1-nightly.2')
-      await f.coordinator.check(true)
+      await f.coordinator.check()
       await f.coordinator.download(available.version)
       assert.equal(server.requests.length, readyRequests)
       assert.equal(f.coordinator.state.version, '1.0.1-nightly.1')
@@ -149,6 +161,56 @@ async function main() {
       assert.equal((await f.coordinator.install(available.version)).phase, 'installing')
       assert.deepEqual(f.installations, [[true, true]])
       presentations.push(...f.states.map(state => ({ phase: state.phase, ...presentDesktopUpdate(state) })))
+    })
+    await scenario('refresh-mandatory-policy-on-staged-bytes', async () => {
+      const f = await fixture()
+      const { version } = await f.coordinator.check()
+      await f.coordinator.download(version)
+      const before = server.requests.length
+      server.policy('force')
+      assert.equal((await f.coordinator.check(true)).phase, 'ready')
+      assert.equal(f.coordinator.mandatory, true)
+      server.policy('failure')
+      assert.equal((await f.coordinator.check(true)).failedOperation, 'check')
+      assert.deepEqual(f.coordinator.state, { phase: 'ready', version })
+      assert.equal(f.coordinator.mandatory, true)
+      server.policy('clear')
+      assert.equal((await f.coordinator.check(true)).phase, 'ready')
+      assert.equal(f.coordinator.mandatory, false)
+      assert.deepEqual(server.requests.slice(before), Array(3).fill('/v1/client/latest'))
+      server.select('healthy', '1.0.2')
+      assert.equal((await f.coordinator.check(true)).phase, 'available')
+      await assert.rejects(f.coordinator.install(version), /not ready/)
+    })
+    await scenario('length-mismatch-clears-pending-installer', async () => {
+      const f = await fixture('wrong-length')
+      const { version } = await f.coordinator.check()
+      const failure = await f.coordinator.download(version)
+      assert.match(failure.technicalDetails, /HUA_UPDATE_ARTIFACT_INVALID/)
+      assert.equal(f.updater.installerPath, null)
+      assert.ok(!(await readdir(join(f.directory, 'cache', 'pending'))).some(file => file.endsWith('.exe')))
+      await assert.rejects(f.coordinator.install(version), /not ready/)
+    })
+    await scenario('replaced-installer-requires-fresh-download', async () => {
+      const f = await fixture()
+      const { version } = await f.coordinator.check()
+      await f.coordinator.download(version)
+      const file = f.updater.installerPath
+      let stopped = false
+      f.restart(async verify => {
+        await writeFile(file, Buffer.alloc(server.payload.length))
+        await verify()
+        stopped = true
+        return true
+      })
+      const failure = await f.coordinator.install(version)
+      assert.match(failure.technicalDetails, /HUA_UPDATE_ARTIFACT_INVALID/)
+      assert.equal(failure.failedOperation, 'download')
+      assert.equal(stopped, false)
+      assert.equal(f.installations.length, 0)
+      await assert.rejects(readFile(file), { code: 'ENOENT' })
+      await assert.rejects(f.coordinator.install(version), /not ready/)
+      assert.equal((await f.coordinator.download(version)).phase, 'ready')
     })
     for (const mode of ['download-404', 'corrupt', 'disconnect', 'download-stall']) {
       await scenario(`${mode}-explicit-retry`, async () => {
@@ -210,7 +272,7 @@ async function main() {
       assert.ok(!cache.some(file => file.endsWith('.exe') || file.endsWith('update-info.json')), 'Partial bytes must not remain installable')
       const presentation = presentDesktopUpdate(f.coordinator.state)
       assert.equal(presentation.phase, 'error')
-      assert.equal(presentation.failure, 'download')
+      assert.equal(presentation.failure, 'download-space')
       assert.equal((await f.coordinator.download(available.version)).phase, 'ready')
       assert.deepEqual(await readFile(f.updater.installerPath), server.payload)
       assert.equal(f.installations.length, 0)
@@ -238,18 +300,15 @@ async function main() {
       const parent = new BrowserWindow({ show: true, width: 900, height: 650, webPreferences: { preload: fileURLToPath(new URL('../../lib/preload-app.cjs', import.meta.url)), sandbox: true, contextIsolation: true } })
       await parent.loadURL('dsh-app://app/')
       const f = await fixture('hold-download')
-      const config = resolveDesktopPolicyConfig({ origin: server.url, allowedPageOrigins: ['https://downloads.example.com'],
-        intervalMs: 600_000, timeoutMs: 1000 }, true)
+      const policy = () => ({ blocking: f.coordinator.mandatory, checking: false,
+        page: 'https://downloads.example.com/desktop' })
       let modal
-      const policy = new DesktopMandatoryUpdatePolicy(config, { platform: 'win32', arch: 'x64', bundledDshVersion: '1.0.0' },
-        () => { modal?.sync() }, undefined,
-        () => ({ version: '1.0.0', locale: 'zh-CN', timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60 }))
       modal = new DesktopMandatoryUpdateWindow({
         overlays: new DesktopUpdateOverlays(),
         preload: fileURLToPath(new URL('../../lib/preload-mandatory.cjs', import.meta.url)),
-        locale: resolveDesktopLocale('zh-CN'), allowedPageOrigins: config.allowedPageOrigins,
-        parent: () => parent, policy: () => policy.state, update: () => f.coordinator.state,
-        refresh: async () => { await Promise.all([policy.check('manual', true), f.coordinator.check(true)]); modal.sync() },
+        locale: resolveDesktopLocale('zh-CN'), allowedPageOrigins: ['https://downloads.example.com'],
+        parent: () => parent, policy, update: () => f.coordinator.state,
+        refresh: async () => { await f.coordinator.check(true); modal.sync() },
         download: async version => { const pending = f.coordinator.download(version); await Promise.resolve(); modal.sync();
           const state = await pending; modal.sync();
           return state.phase === 'ready' ? f.coordinator.install(version) : state },
@@ -267,7 +326,12 @@ async function main() {
       clipboard.readText = async () => copied.at(-1)
       try {
         server.policy('force')
-        await policy.check('launch')
+        await f.coordinator.check()
+        assert.equal(f.coordinator.mandatory, true)
+        server.policy('failure')
+        await f.coordinator.check(true)
+        assert.equal(f.coordinator.mandatory, true)
+        modal.sync()
         const window = modal.confirmationWindow
         assert.ok(window)
         const contents = process.platform === 'win32' ? await mandatoryFrame(parent)
@@ -287,7 +351,7 @@ async function main() {
             throw error
           }
         }
-        await until("document.getElementById('title')?.textContent === '需要更新'")
+        await until("document.getElementById('title')?.textContent === '请更新后继续使用'")
         assert.equal(await contents.executeJavaScript("document.querySelector('#title b') === null"), true)
         if (process.platform === 'win32') {
           assert.equal(window, parent)
@@ -303,6 +367,7 @@ async function main() {
         await copyComplete.promise
         await until("document.getElementById('copy').textContent === '已复制链接'")
         assert.deepEqual(copied, opened)
+        server.policy('force')
         await f.coordinator.check()
         modal.sync()
         await until("!document.getElementById('update').hidden")
@@ -314,8 +379,6 @@ async function main() {
         await until("document.getElementById('update').hidden && !document.getElementById('later').hidden")
         assert.equal(f.installations.length, 0)
         assert.equal(modal.confirmationWindow, window)
-        server.policy('stall')
-        await policy.check('manual', true)
         assert.equal(window.isDestroyed(), false)
         assert.equal(await contents.executeJavaScript("document.getElementById('error').hidden"), true)
         const snapshot = await contents.executeJavaScript(`({
@@ -340,7 +403,7 @@ async function main() {
         await restartRequested.promise
         await until("!document.getElementById('update').disabled")
         assert.equal(f.installations.length, 0)
-        assert.equal(policy.state.blocking, true)
+        assert.equal(f.coordinator.mandatory, true)
         f.restart(async () => { throw new DesktopUpdatePreparationError('stop-failed', resolveDesktopLocale('zh-CN').messages.updateStopFailed,
           'exit 0; shutdown acknowledged false') })
         await contents.executeJavaScript("document.getElementById('update').click()")
@@ -354,11 +417,13 @@ async function main() {
           await writeFile(join(root, name), (await contents.capturePage()).toPNG())
           dialogScreenshots.push(name)
         }
-        assert.equal(policy.state.blocking, true)
+        assert.equal(f.coordinator.mandatory, true)
         assert.equal(f.installations.length, 0)
         server.policy('clear')
         const closed = process.platform === 'win32' ? undefined : once(contents, 'destroyed')
-        await policy.check('manual', true)
+        await f.coordinator.check(true)
+        assert.equal(f.coordinator.mandatory, false)
+        modal.sync()
         if (closed) { await closed; assert.equal(contents.isDestroyed(), true) }
         else {
           const deadline = Date.now() + 10000
@@ -370,7 +435,6 @@ async function main() {
         server.release()
         parent.destroy()
         modal.dispose()
-        await policy.dispose()
         shell.openExternal = originalOpen
         clipboard.writeText = originalCopy
         clipboard.readText = originalRead
@@ -378,6 +442,7 @@ async function main() {
       }
     })
     assert.deepEqual(server.failures, [])
+    assert.ok(server.requests.every(path => path === '/v1/client/latest' || path === server.artifact))
     console.log(`LOCAL_UPDATER_RESULT=${JSON.stringify({ cases, presentations, actualElectron: process.versions.electron,
       actualTransport: 'DesktopUpdateHttpExecutor (ElectronHttpExecutor)', installerExecuted: false, screenshot, requests: server.requests.length })}`)
     await writeFile(join(root, 'result.json'), `${JSON.stringify({ cases, presentations, installerExecuted: false, screenshot, dialogScreenshots }, null, 2)}\n`)

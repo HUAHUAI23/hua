@@ -7,7 +7,7 @@ export { DesktopUpdatePreparationError } from '../../lib/types/update-error.js'
 export const fixture = { updater: undefined, coordinator: undefined, host: undefined, ready: Promise.withResolvers(), readyHosts: new WeakSet(), states: [], installations: [], taskQueries: [] }
 export class DesktopUpdateCoordinator extends Coordinator {
   constructor(publish, beforeRestart) {
-    super(state => { fixture.states.push(state); return publish(state) }, beforeRestart, fixture.updater, () => true, () => '0.1.5-rc.1')
+    super(state => { fixture.states.push(state); return publish(state) }, beforeRestart, fixture.updater, () => true, () => '0.1.5-rc.1', undefined, 'nightly', undefined, fixture.checkRelease)
     fixture.coordinator = this
   }
 }

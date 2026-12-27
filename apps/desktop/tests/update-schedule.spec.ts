@@ -1,7 +1,11 @@
+import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
+import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AppUpdater } from 'electron-updater'
 import type { DesktopUpdateState } from '../src/ipc.ts'
+import { ClientReleaseError, type ReleaseDecision } from '../src/client-release.ts'
+import type { DesktopUpdateProvider } from '../src/updates/electron-updater/provider.ts'
 import { DesktopUpdateSchedule, resolveDesktopUpdateScheduleConfig } from '../src/update-schedule.ts'
 
 vi.mock('electron', () => ({ app: { isPackaged: false } }))
@@ -72,6 +76,26 @@ describe('ordinary update polling', () => {
       expect(f.checkForUpdates).toHaveBeenCalledTimes(5)
     },
   )
+
+  it.each([
+    [429, '30', 30_000],
+    [503, 'Thu, 01 Jan 2026 00:00:35 GMT', 35_000],
+    [429, 'invalid', 20_000],
+    [503, '900', 40_000],
+    [408, '30', 20_000],
+  ] as const)('bounds automatic retry for HTTP %i with Retry-After %s', async (status, header, delay) => {
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+    const f = fixture()
+    f.checkForUpdates.mockRejectedValueOnce(new ClientReleaseError('HUA_UPDATE_UNAVAILABLE', status, header))
+    await f.schedule.check()
+    expect(f.states).toEqual([])
+    await vi.advanceTimersByTimeAsync(delay - 1)
+    expect(f.checkForUpdates).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(f.checkForUpdates).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(f.checkForUpdates).toHaveBeenCalledTimes(3)
+  })
 
   it('starts the delay at completion and joins a manual caller without hiding its failure', async () => {
     const f = fixture()
@@ -158,6 +182,82 @@ describe('ordinary update polling', () => {
   })
 })
 
+function manifestFixture(mandatory = false) {
+  const file = import.meta.filename
+  const bytes = readFileSync(file)
+  const release = {
+    version: '2.0.0', minimumVersion: '1.0.0', mandatory, notes: '', publishedAt: '2026-12-01T00:00:00Z',
+    url: 'https://downloads.example.com/client', length: bytes.length,
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+  }
+  const check = vi.fn<() => Promise<ReleaseDecision>>()
+    .mockResolvedValue({ kind: mandatory ? 'mandatory' : 'optional', release })
+  class Updater extends EventEmitter {
+    clientPromise!: Promise<DesktopUpdateProvider>
+    downloadedUpdateHelper = { file, clear: vi.fn() }
+    createProviderRuntimeOptions() { return { platform: 'win32', isUseMultipleRangeRequest: false } }
+    async checkForUpdates() {
+      return { isUpdateAvailable: true, updateInfo: await (await this.clientPromise).getLatestVersion() }
+    }
+
+    downloadUpdate = vi.fn(async () => { this.emit('update-downloaded', release) })
+    quitAndInstall = vi.fn()
+  }
+  const updater = new Updater()
+  const publish = vi.fn((state: DesktopUpdateState) => state)
+  const coordinator = new DesktopUpdateCoordinator(publish, async () => true, updater as object as AppUpdater,
+    () => true, () => '1.0.0', undefined, 'stable', undefined, check)
+  const schedule = new DesktopUpdateSchedule(coordinator, { intervalMs: 10_000, maxBackoffMs: 40_000, jitter: 0 })
+  cleanup.push(() => { schedule.dispose(); coordinator.dispose() })
+  return { schedule, coordinator, updater, check, release, publish }
+}
+
+describe('signed manifest polling after a download attempt', () => {
+  it.each(['ready', 'error'] as const)('detects a newer mandatory release after %s without downloading it', async (phase) => {
+    const { schedule, coordinator, updater, check, release } = manifestFixture()
+    await schedule.check()
+    if (phase === 'error') updater.downloadUpdate.mockRejectedValueOnce(new Error('disk full'))
+    const state = await coordinator.download(release.version)
+    expect(state.phase).toBe(phase)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(check).toHaveBeenCalledTimes(2)
+    expect(coordinator.state).toEqual(state)
+    expect(coordinator.mandatory).toBe(false)
+    check.mockResolvedValue({ kind: 'mandatory', release: { ...release, version: '2.0.1', mandatory: true } })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(coordinator.mandatory).toBe(true)
+    expect(coordinator.state).toEqual({ phase: 'available', version: '2.0.1' })
+    expect(updater.downloadUpdate).toHaveBeenCalledOnce()
+    await expect(coordinator.install(release.version)).rejects.toThrow('not ready')
+  })
+
+  it('lifts the mandatory flag and keeps the same installer ready on the next poll', async () => {
+    const { schedule, coordinator, updater, check, release, publish } = manifestFixture(true)
+    await schedule.check()
+    await coordinator.download(release.version)
+    expect(coordinator.mandatory).toBe(true)
+    publish.mockClear()
+    check.mockResolvedValue({ kind: 'optional', release: { ...release, mandatory: false } })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(coordinator.mandatory).toBe(false)
+    expect(publish).toHaveBeenCalledWith({ phase: 'ready', version: release.version })
+    expect(updater.downloadUpdate).toHaveBeenCalledOnce()
+    expect((await coordinator.install(release.version)).phase).toBe('installing')
+  })
+
+  it('returns a manual check failure while keeping the staged installer usable offline', async () => {
+    const { schedule, coordinator, check, release, publish } = manifestFixture()
+    await schedule.check()
+    await coordinator.download(release.version)
+    publish.mockClear()
+    check.mockRejectedValue(new Error('offline'))
+    expect(await schedule.check(true)).toMatchObject({ phase: 'error', failedOperation: 'check', message: 'offline' })
+    expect(publish).not.toHaveBeenCalled()
+    expect(coordinator.state).toEqual({ phase: 'ready', version: release.version })
+    expect((await coordinator.install(release.version)).phase).toBe('installing')
+  })
+})
+
 describe('ordinary update polling disposal', () => {
   it('does not start queued network work after disposal', async () => {
     const f = fixture()
@@ -171,9 +271,9 @@ describe('ordinary update polling disposal', () => {
 
 describe('ordinary update polling configuration', () => {
   it('resolves defaults and supports an explicit interval longer than the default backoff cap', () => {
-    expect(resolveDesktopUpdateScheduleConfig({})).toEqual({ intervalMs: 600_000, maxBackoffMs: 3_600_000, jitter: 0.2 })
-    expect(resolveDesktopUpdateScheduleConfig({ DSH_DESKTOP_UPDATE_CHECK_INTERVAL_MS: '7200000' }))
-      .toEqual({ intervalMs: 7_200_000, maxBackoffMs: 7_200_000, jitter: 0.2 })
+    expect(resolveDesktopUpdateScheduleConfig({})).toEqual({ intervalMs: 600_000, maxBackoffMs: 21_600_000, jitter: 0.2 })
+    expect(resolveDesktopUpdateScheduleConfig({ DSH_DESKTOP_UPDATE_CHECK_INTERVAL_MS: '28800000' }))
+      .toEqual({ intervalMs: 28_800_000, maxBackoffMs: 28_800_000, jitter: 0.2 })
   })
 
   it.each([
