@@ -356,15 +356,18 @@ describe('Hua CI workflows', () => {
     // Steps up to the build keep the default success() condition, so a failed build runs no check.
     for (const step of fullSteps.slice(0, build + 1)) expect(step).not.toHaveProperty('if')
     const checks = fullSteps.slice(build + 1).filter(step => step.uses !== 'actions/upload-artifact@v4')
-    expect(checks.map(step => step.name)).toEqual([
-      'Test',
-      'Replay sessions',
-      'Prepare Electron sandbox and display',
-      'Smoke test Electron',
-      'Prepare pinned FFmpeg for media import',
-      'Run desktop E2E tests except the M2 demo',
-      'Run M2 three-shot restart and version switch',
+    expect(checks).toMatchObject([
+      { name: 'Test' },
+      { name: 'Replay sessions' },
+      { name: 'Prepare Electron sandbox and display' },
+      { name: 'Smoke test Electron' },
+      { name: 'Prepare pinned FFmpeg for media import' },
+      { name: 'Run desktop E2E tests except the M2 demo' },
+      { name: 'Run M2 three-shot restart and version switch' },
+      { uses: 'oven-sh/setup-bun@v2' },
+      { name: 'Test desktop membership and billing against the isolated cloud' },
     ])
+    expect(checks.at(-1)?.run).toContain('xvfb-run -a bash hua/e2e/cloud/run.sh')
     for (const step of checks) expect(step.if).toBe("${{ !cancelled() && steps.build.outcome == 'success' }}")
     for (const step of fullSteps) expect(step).not.toHaveProperty('continue-on-error')
   })
