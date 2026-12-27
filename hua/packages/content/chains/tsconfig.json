@@ -20,6 +20,7 @@
     { "path": "../../canvas/canvas" },
     { "path": "../../foundation/contracts" },
     { "path": "../../foundation/db" },
+    { "path": "../../foundation/restart-guard" },
     { "path": "../../foundation/ids" },
     { "path": "../../generation/generation" },
     { "path": "../compiler" },

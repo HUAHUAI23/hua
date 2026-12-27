@@ -1,6 +1,8 @@
 /** Host 参考片持久化插件。 */
 import type { Context } from '@deepseek-ai/cordis'
-import { REFERENCE_VIDEO_MIGRATIONS } from './migrations.ts'
+import { registerRestartProbe } from '@hua/restart-guard'
+import { z } from 'zod'
+import { activeRun, REFERENCE_VIDEO_MIGRATIONS } from './migrations.ts'
 import { referenceProjectScope } from './scope.ts'
 
 export { REFERENCE_VIDEO_MIGRATIONS }
@@ -18,6 +20,9 @@ export const inject = ['huaDb', 'mediaStore']
 /** @param ctx - 管理迁移、备份和媒体引用注册的 Host。 */
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.huaDb.registerMigrations('reference_video', REFERENCE_VIDEO_MIGRATIONS), 'reference video migrations')
+  registerRestartProbe(ctx, 'compose', () => ctx.huaDb.read(db => ({
+    count: z.int().parse(db.get(`SELECT COUNT(*) AS count FROM reference_runs WHERE ${activeRun}`)?.count),
+  })))
   ctx.effect(() => ctx.huaDb.registerBackupTable({ table: 'reference_videos', entityType: 'reference_video' }), 'reference videos')
   ctx.effect(() => ctx.mediaStore.registerOwnerKind('reference_video', 'backup'), 'reference video originals')
   ctx.inject(['canvas'], scope => {

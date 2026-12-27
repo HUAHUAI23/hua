@@ -1,5 +1,7 @@
 /** 注册模块迁移和 Host 服务。 */
 import type { Context } from '@deepseek-ai/cordis'
+import { registerRestartProbe } from '@hua/restart-guard'
+import { z } from 'zod'
 import { CHAIN_MIGRATIONS } from './migrations.ts'
 import { ChainsController } from './controller.ts'
 import { localChains } from './local.ts'
@@ -26,6 +28,9 @@ export function apply(ctx: Context, config: object = {}): void {
   const spendConfig = routesSchema.parse(config)
   const { routes } = spendConfig
   ctx.effect(() => ctx.huaDb.registerMigrations('chains', CHAIN_MIGRATIONS), 'chain migrations')
+  registerRestartProbe(ctx, 'chain', () => ctx.huaDb.read(db => ({
+    count: z.int().parse(db.get("SELECT COUNT(*) AS count FROM chain_runs WHERE state='running'")?.count),
+  })))
   ctx.provide('promptProtocols', (chain, locale) => {
     const definition = chainDefinitions.find(item => item.promptKey === chain)
     return definition && localChains.resolve(definition.key, locale).protocols
