@@ -17,9 +17,9 @@ export interface DesktopUpdateScheduleConfig {
  * @returns Validated durations and fractional jitter.
  */
 export function resolveDesktopUpdateScheduleConfig(env: NodeJS.ProcessEnv): DesktopUpdateScheduleConfig {
-  const intervalMs = resolveDurationMs(env, 'DSH_DESKTOP_UPDATE_CHECK_INTERVAL_MS', 600_000)
+  const intervalMs = resolveDurationMs(env, 'DSH_DESKTOP_UPDATE_CHECK_INTERVAL_MS', 21_600_000)
   const maxBackoffMs = resolveDurationMs(env, 'DSH_DESKTOP_UPDATE_CHECK_MAX_BACKOFF_MS', Math.max(intervalMs, 21_600_000))
-  const jitter = Number(env.DSH_DESKTOP_UPDATE_CHECK_JITTER ?? 0.2)
+  const jitter = Number(env.DSH_DESKTOP_UPDATE_CHECK_JITTER ?? 0)
   if (!Number.isFinite(jitter) || jitter < 0 || jitter > 1 || maxBackoffMs < intervalMs) {
     throw new Error('desktop update: check jitter must be in [0, 1] and max backoff must cover the check interval')
   }
@@ -39,6 +39,7 @@ export class DesktopUpdateSchedule {
   private pending: Promise<DesktopUpdateState> | undefined
   private activeChecks = 0
   private disposed = false
+  private resumeDeadline = -Infinity
   private nextCheck = -Infinity
   private delay: number
 
@@ -55,6 +56,11 @@ export class DesktopUpdateSchedule {
     private readonly now: () => number = () => performance.now(),
   ) {
     this.delay = config.intervalMs
+  }
+
+  /** Arm the initial deadline before any foreground or resume events. */
+  start(): void {
+    this.arm(30_000)
   }
 
   /**
@@ -83,6 +89,11 @@ export class DesktopUpdateSchedule {
     return this.pending
   }
 
+  /** @returns A due check even on platforms where the monotonic clock stops during sleep. */
+  resume(): Promise<DesktopUpdateState> {
+    return this.check(false, Date.now() >= this.resumeDeadline)
+  }
+
   /** Stop timers and prevent late completion from rearming; the coordinator owns pending network teardown. */
   dispose(): void {
     this.disposed = true
@@ -106,6 +117,11 @@ export class DesktopUpdateSchedule {
     const randomized = Math.round(lower + (upper - lower) * this.random())
     const requested = failed ? retryDelay(this.updates.retryAfter) : 0
     const delay = Math.min(maxBackoffMs, Math.max(randomized, requested))
+    this.arm(delay)
+  }
+
+  private arm(delay: number): void {
+    this.resumeDeadline = Date.now() + delay
     this.nextCheck = this.now() + delay
     this.timer = setTimeout(() => {
       void this.check(false, true).catch((error: unknown) => { console.error(error) })

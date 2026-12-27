@@ -1,0 +1,93 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`offers a download, restart or deferred restart in en 1`] = `
+{
+  "download": {
+    "buttons": [
+      "Download update (385 MiB)",
+      "Later",
+    ],
+    "cancelId": 1,
+    "detail": "Smoother canvas zoom and a fix for display issues during export.
+
+Once the download is complete, you can install the update and restart the app.",
+    "message": "New version available: 0.5.0",
+    "title": "Check for Updates",
+  },
+  "ready": {
+    "buttons": [
+      "Restart and update",
+      "Later",
+    ],
+    "cancelId": 1,
+    "defaultId": 1,
+    "detail": "The app will close temporarily during the update and reopen automatically when it is complete.
+
+The update may take some time. Please wait and do not launch the app again during installation.",
+    "message": "Version 0.5.0 is ready to install",
+    "title": "Hua Update",
+    "type": "info",
+  },
+  "waiting": {
+    "buttons": [
+      "Update after tasks finish",
+      "Later",
+    ],
+    "cancelId": 1,
+    "defaultId": 1,
+    "detail": "Tasks are still in progress
+Generation × 2 · Payment × 1
+
+After one minute without active tasks, a 60-second restart countdown will begin.",
+    "message": "Version 0.5.0 is ready to install",
+    "title": "Hua Update",
+    "type": "warning",
+  },
+}
+`;
+
+exports[`offers a download, restart or deferred restart in zh-CN 1`] = `
+{
+  "download": {
+    "buttons": [
+      "下载更新 (385 MiB)",
+      "稍后",
+    ],
+    "cancelId": 1,
+    "detail": "改进了画布缩放体验，修复了导出时的显示问题。
+
+下载完成后，可安装并重启应用。",
+    "message": "发现新版本 0.5.0",
+    "title": "检查更新",
+  },
+  "ready": {
+    "buttons": [
+      "重启并更新",
+      "稍后",
+    ],
+    "cancelId": 1,
+    "defaultId": 1,
+    "detail": "更新期间应用将暂时关闭，完成后会自动打开。
+
+更新可能需要一些时间，请耐心等待，期间请勿重复启动应用。",
+    "message": "新版本 0.5.0 已准备就绪",
+    "title": "Hua 更新",
+    "type": "info",
+  },
+  "waiting": {
+    "buttons": [
+      "任务完成后更新",
+      "稍后",
+    ],
+    "cancelId": 1,
+    "defaultId": 1,
+    "detail": "仍有进行中的任务
+生成 × 2 · 付款 × 1
+
+连续 1 分钟没有进行中的任务后，将开始 60 秒重启倒计时。",
+    "message": "新版本 0.5.0 已准备就绪",
+    "title": "Hua 更新",
+    "type": "warning",
+  },
+}
+`;

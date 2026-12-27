@@ -15,6 +15,7 @@ const schema = z.object({
   publishedAt: z.record(z.string(), z.iso.datetime()),
   installation: installation.optional(),
   failed: z.object({ version: z.string().min(1), count: z.number().int().positive() }).optional(),
+  prompted: z.object({ day: z.string(), versions: z.array(z.string()) }).optional(),
 })
 type State = z.infer<typeof schema>
 
@@ -72,6 +73,21 @@ export class UpdateState {
       const after = JSON.stringify(state)
       if (before !== after) await writeFileAtomic(this.#path, after + '\n', { mode: 0o600 })
       return result
+    })
+  }
+
+  /**
+   * @param version - Confirmed optional release version across all channels.
+   * @param now - Local calendar date at the time of presentation.
+   * @returns Whether this is the first prompt for this version today.
+   */
+  claimPrompt(version: string, now = new Date()): Promise<boolean> {
+    const day = now.toDateString()
+    return this.#change((state) => {
+      if (state.prompted?.day !== day) state.prompted = { day, versions: [] }
+      if (state.prompted.versions.includes(version)) return false
+      state.prompted.versions.push(version)
+      return true
     })
   }
 
