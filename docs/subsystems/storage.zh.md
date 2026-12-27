@@ -556,10 +556,10 @@ Source: [`hua/packages/media/media-store/src/index.ts`](../../hua/packages/media
 
 #### `hua/playbooks/changed` — emit
 
-方法发布、作品创建或修订已提交。
+方法发布、作品创建、修订或资料替换已提交。替换资料只递增文档版本，通知带作品 ID 并省略作品修订。
 
 ```ts cordis-catalog
-/** 方法发布、作品创建或修订已提交。
+/** 方法发布、作品创建、修订或资料替换已提交。替换资料只递增文档版本，通知带作品 ID 并省略作品修订。
  * @mode emit
  * @param event - 需刷新的域和记录。
  */

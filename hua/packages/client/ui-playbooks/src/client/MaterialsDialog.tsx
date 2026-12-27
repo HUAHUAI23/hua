@@ -1,26 +1,39 @@
-/** 从作品和故事资产读取资料与设定。 */
+/** 参考 mina ScriptMaterialsPanel 的正文与参考列表，以及 ScriptMessageAttachments 的附件预览。 */
+import { useRef, useState, type ChangeEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { Button, Dialog, Field, Notice, TextArea, TextInput } from '@hua/ui-kit/client'
+import type { Position, ScriptChange, ScriptView, WorkMaterial } from '@hua/playbooks/types'
+import { mapPlaybookErrorKey, MAX_SCRIPT_TITLE_LENGTH } from './domain.ts'
+import { episodeLabel, formatMessage, type TranslateFn } from './locales.ts'
 import type { PlaybooksActions } from './queries.ts'
 import { useHandler } from './useHandler.ts'
-import { Button, Dialog } from '@hua/ui-kit/client'
-import type { Position, ScriptView } from '@hua/playbooks/types'
-import { episodeLabel, formatMessage, type TranslateFn } from './locales.ts'
 import styles from './workspace.module.css'
 
+interface Draft {
+  readonly item?: WorkMaterial
+  readonly original: string
+  readonly text: string
+  readonly title: string
+  readonly fileName?: string
+}
+
+const empty: Draft = { original: '', text: '', title: '' }
+
 /**
- * @param props - 作品，以及打开原文、方法库和关闭弹窗的操作。
- * @returns 资料与设定弹窗。
+ * @param props - 当前步骤、文档读写与工作区导航。
+ * @returns 按作品管理资料，按步骤选择参考的弹窗。
  */
-export function MaterialsDialog({ actions, navigate, view, onOpenSource, onOpenMethod, onClose, t }: {
-  readonly actions: PlaybooksActions
+export function MaterialsDialog({ view, actions, navigate, locked, reload, onOpenSource, onOpenMethod, onClose, t }: {
   readonly navigate: (target: Position) => void
   readonly view: ScriptView
+  readonly actions: PlaybooksActions
+  readonly locked: boolean
+  readonly reload: () => void
   readonly onOpenSource: () => void
   readonly onOpenMethod: () => void
   readonly onClose: () => void
   readonly t: TranslateFn
 }) {
-  const steps = view.method.stages.reduce((count, stage) => count + stage.steps.length, 0)
   const episodic = view.method.stages.filter(stage => stage.episodic)
   const assets = useQuery({
     queryKey: ['hua', 'playbooks', 'materials', view.scope],
@@ -40,42 +53,185 @@ export function MaterialsDialog({ actions, navigate, view, onOpenSource, onOpenM
     </details>
   }
   const retry = useHandler(() => { void assets.refetch() })
+  const steps = view.method.stages.flatMap(stage => stage.steps)
+  const step = steps.find(s => s.id === view.focus.stepId)
+  const items = view.supplements ?? []
+  const file = useRef<HTMLInputElement>(null)
+  const [draft, setDraft] = useState<Draft>(empty)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [removing, setRemoving] = useState(false)
+  const { item, title, text, original, fileName } = draft
+  const renamed = title !== (item?.title ?? '')
+  const edited = text !== original || fileName !== undefined
+  const dirty = renamed || edited
+  const disabled = locked || busy
+  const saveDisabled = disabled || !dirty || !title.trim() || !text.trim()
+  const reset = useHandler(() => {
+    setDraft(empty)
+    setRemoving(false)
+    setError('')
+  })
+
+  async function preview(material: WorkMaterial) {
+    setBusy(true)
+    setError('')
+    try {
+      const doc = await actions.readDraft(material.documentId, material.version)
+      setDraft({ item: material, title: material.title, original: doc.content, text: doc.content })
+      setRemoving(false)
+    } catch (cause) {
+      setError(t(mapPlaybookErrorKey(cause)))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function attach(event: ChangeEvent<HTMLInputElement>) {
+    const source = event.target.files?.[0]
+    event.target.value = ''
+    if (!source) return
+    setBusy(true)
+    setError('')
+    try {
+      if (!/\.(txt|md|markdown)$/i.test(source.name)) {
+        setError(t('errorAttachment'))
+        return
+      }
+      const content = new TextDecoder('utf-8', { fatal: true }).decode(await source.arrayBuffer())
+      if (!content.trim() || content.includes('\0')) {
+        setError(t('errorAttachment'))
+        return
+      }
+      setDraft({ ...draft, title: title || source.name, text: content, fileName: source.name })
+    } catch (_unreadableFile) {
+      setError(t('errorAttachment'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function update(change: ScriptChange) {
+    setBusy(true)
+    setError('')
+    try {
+      await actions.updateScript({ scriptId: view.id, expectedRevision: view.revision }, change)
+      if (change.kind !== 'selectMaterials') reset()
+      reload()
+    } catch (cause) {
+      setError(t(mapPlaybookErrorKey(cause)))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const save = useHandler(() => {
+    if (saveDisabled || removing) return
+    const attachment = fileName === undefined ? {} : { fileName }
+    if (!item) void update({ kind: 'addMaterial', title, text, ...attachment })
+    else if (renamed) void update({ kind: 'renameMaterial', documentId: item.documentId, title })
+    else void update({ kind: 'replaceMaterial', target: { documentId: item.documentId, version: item.version }, text, ...attachment })
+  })
+
+  const askRemove = useHandler(() => { setRemoving(true) })
+  const keep = useHandler(() => { setRemoving(false) })
+  const remove = useHandler(() => {
+    if (item) void update({ kind: 'removeMaterial', documentId: item.documentId })
+  })
+  const changeTitle = useHandler((event: ChangeEvent<HTMLInputElement>) => { setDraft({ ...draft, title: event.target.value }) })
+  const changeText = useHandler((event: ChangeEvent<HTMLTextAreaElement>) => { setDraft({ ...draft, text: event.target.value }) })
+  const chooseFile = useHandler(() => { file.current?.click() })
+
+  function toggle(material: WorkMaterial) {
+    const selected = items.filter(s => s === material ? !s.selected : s.selected)
+    void update({ kind: 'selectMaterials', position: view.focus, documentIds: selected.map(s => s.documentId) })
+  }
+
   return (
-    <Dialog onClose={onClose} size="sm" t={t} testId="writing-materials" title={t('materials')}>
-      <ul className={styles.materials}>
-        <li>
-          <div><strong>{t('basisSource')}</strong><p className={styles.muted}>{t('materialsSource')}</p></div>
-          <Button data-modal-autofocus onClick={onOpenSource}>{t('materialsOpen')}</Button>
-        </li>
-        <li>
-          <div>
-            <strong>{view.method.name}</strong>
-            <p className={styles.muted}>{formatMessage(t('materialsMethod'), { stages: view.method.stages.length, steps })}</p>
+    <Dialog busy={busy} dirty={dirty} onClose={onClose} onSubmit={save} size="lg" t={t} testId="writing-materials"
+      title={t('materials')} description={t('supplementHint')}
+      footer={removing && item ? <>
+        <span className={styles.muted}>{t('supplementRemoveHint')}</span>
+        <Button disabled={busy} onClick={keep}>{t('kitCancel')}</Button>
+        <Button disabled={disabled} variant="danger" onClick={remove}>
+          {t('supplementConfirm')}
+        </Button>
+      </> : <>
+        {item && <Button disabled={disabled || dirty} onClick={askRemove} variant="ghost">{t('composeRemove')}</Button>}
+        {(dirty || item) && <Button disabled={busy} onClick={reset}>{t('kitCancel')}</Button>}
+        <Button disabled={saveDisabled} type="submit" variant="primary">{item ? t('saveTitle') : t('supplementAdd')}</Button>
+      </>}>
+      {error && <Notice tone="error">{error}</Notice>}
+      <div className={styles.materialLayout}>
+        <section className={styles.materialEditor}>
+          <Field label={t('supplementTitle')}>
+            <TextInput data-modal-autofocus="" disabled={disabled || removing || Boolean(item && edited)}
+              maxLength={MAX_SCRIPT_TITLE_LENGTH} value={title} onChange={changeTitle} />
+          </Field>
+          <Field label={t('supplementBody')}>
+            <TextArea className={styles.materialText} disabled={disabled || removing || Boolean(item && renamed)}
+              readOnly={fileName !== undefined} value={text} placeholder={t('supplementPlaceholder')}
+              onChange={changeText} />
+          </Field>
+          <div className={styles.materialUpload}>
+            <input type="file" hidden ref={file} accept=".txt,.md,.markdown" aria-label={t('supplementFile')}
+              onChange={event => { void attach(event) }} />
+            <Button disabled={disabled || removing || Boolean(item && renamed) || (edited && !fileName)}
+              onClick={chooseFile}>{item || fileName ? t('supplementReplace') : t('supplementFile')}</Button>
+            <span className={styles.muted}>{fileName ?? t('supplementFormats')}</span>
+            <span className={styles.muted}>{formatMessage(t('supplementCount'), { count: text.trim().length })}</span>
           </div>
-          <Button onClick={onOpenMethod}>{t('materialsView')}</Button>
-        </li>
-      </ul>
-      {episodic.length > 0 && <details className={styles.materialGroup}>
-        <summary>{t('episodeStructure')}</summary>
-        {view.episodes.map(item => <div key={item.episode}>
-          <strong>{episodeLabel(t, item)}</strong>
-          <div className={styles.toolbar}>
-            {episodic.map(stage => {
-              const step = stage.steps.findLast(entry => entry.scope === 'episode')
-              if (!step) return null
-              const locked = view.stages.find(progress => progress.stageId === stage.id)?.locked
-              return <button key={stage.id} type="button" className={styles.tab} disabled={locked} onClick={() => {
-                navigate({ stageId: stage.id, stepId: step.id, episode: item.episode })
-                onClose()
-              }}>{stage.title}</button>
-            })}
-          </div>
-        </div>)}
-      </details>}
-      {assets.isLoading && <p role="status">{t('detailLoading')}</p>}
-      {assets.isError && <p role="alert">{t('materialsError')} <Button onClick={retry}>{t('retry')}</Button></p>}
-      {collection(true)}
-      {collection(false)}
+        </section>
+        <aside className={styles.materialLibrary}>
+          <strong>{formatMessage(t('supplementStep'), { step: step?.title ?? '' })}</strong>
+          <p className={styles.muted}>{t(items.length ? 'supplementChoice' : 'supplementEmpty')}</p>
+          <ul className={styles.materials}>
+            {items.map(material => (
+              <li key={material.documentId}>
+                <input type="checkbox" aria-label={material.title} disabled={disabled || dirty || removing}
+                  checked={material.selected} onChange={() => { toggle(material) }} />
+                <button type="button" className={styles.materialName} aria-pressed={material.documentId === item?.documentId}
+                  disabled={busy || dirty || removing} onClick={() => { void preview(material) }}>
+                  {material.title}
+                </button>
+                <span className={styles.muted}>{material.version ? `v${String(material.version)}` : t('unavailable')}</span>
+              </li>
+            ))}
+            <li>
+              <div><strong>{t('basisSource')}</strong><p className={styles.muted}>{t('materialsSource')}</p></div>
+              <Button disabled={busy || dirty || removing} onClick={onOpenSource}>{t('materialsOpen')}</Button>
+            </li>
+            <li>
+              <div>
+                <strong>{view.method.name}</strong>
+                <p className={styles.muted}>{formatMessage(t('materialsMethod'), { stages: view.method.stages.length, steps: steps.length })}</p>
+              </div>
+              <Button disabled={busy || dirty || removing} onClick={onOpenMethod}>{t('materialsView')}</Button>
+            </li>
+          </ul>
+          {episodic.length > 0 && <details className={styles.materialGroup}>
+            <summary>{t('episodeStructure')}</summary>
+            {view.episodes.map(item => <div key={item.episode}>
+              <strong>{episodeLabel(t, item)}</strong>
+              <div className={styles.toolbar}>
+                {episodic.map(stage => {
+                  const step = stage.steps.findLast(entry => entry.scope === 'episode')
+                  if (!step) return null
+                  const stageLocked = view.stages.find(progress => progress.stageId === stage.id)?.locked
+                  return <button key={stage.id} type="button" className={styles.tab} disabled={busy || dirty || removing || stageLocked} onClick={() => {
+                    navigate({ stageId: stage.id, stepId: step.id, episode: item.episode })
+                    onClose()
+                  }}>{stage.title}</button>
+                })}
+              </div>
+            </div>)}
+          </details>}
+          {assets.isLoading && <p role="status">{t('detailLoading')}</p>}
+          {assets.isError && <p role="alert">{t('materialsError')} <Button onClick={retry}>{t('retry')}</Button></p>}
+          {collection(true)}
+          {collection(false)}
+        </aside>
+      </div>
     </Dialog>
   )
 }

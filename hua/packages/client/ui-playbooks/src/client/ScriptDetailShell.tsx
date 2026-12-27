@@ -442,6 +442,8 @@ export function ScriptDetailShell({
         <MaterialsDialog
           actions={actions}
           navigate={navigate}
+          locked={locked}
+          reload={reload}
           onClose={closeMaterials}
           onOpenMethod={openMethod}
           onOpenSource={openSource}

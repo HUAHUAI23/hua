@@ -17,19 +17,26 @@ import { basis, excerpt, ScriptState, validateCreation, validateEpisodes, valida
 import { CheckpointReader, saveCheckpoint } from './stored-checkpoints.ts'
 import { fingerprint, storedDefinition, storedMethod, storedScope } from './stored-method.ts'
 import type {
-  CreateScriptInput, Edit, RunId, MethodDefinition, MethodId, MethodSnapshot, MethodSummary, Page, PageOf, ScriptId, ScriptSummary,
+  CreateScriptInput, Edit, RunId, StepId, MethodDefinition, MethodId, MethodSnapshot, MethodSummary, Page, PageOf, ScriptId, ScriptSummary,
 } from './types.ts'
 
 /** Host 绑定已登记迁移的数据库、同一实例的 DOC 和访问策略。 */
 export interface PlaybookCatalogOptions {
   readonly ctx: Context
   readonly database: HuaDb
-  readonly documents: Pick<Documents, 'read' | 'list'>
+  readonly documents: Pick<Documents, 'read' | 'list' | 'save'>
   readonly canAccess: (scope: DocumentScope) => boolean
   readonly onChanged?: (event: PlaybookChanged) => void
   readonly onCheckpoint?: (event: PlaybookCheckpointEvent) => void
   readonly logger?: Logger
 }
+
+const supplements = z.array(z.strictObject({
+  documentId: DocumentIdSchema, title: z.string().trim().min(1),
+  selections: z.array(z.strictObject({
+    stepId: z.string().min(1).transform(id => brandString<StepId>(id)), episodeKey: z.int().positive().nullable(),
+  })),
+}))
 
 function storage<T>(action: () => T): T {
   try {
@@ -170,6 +177,7 @@ export function createPlaybookCatalogCore(
     }
     const work = new ScriptState(snapshot, input, options.documents, brandString<ScriptId>(text(row.id)),
       number(row.revision), number(row.updated_at), cache)
+    if (row.supplements_json != null) work.supplements = supplements.parse(JSON.parse(text(row.supplements_json)))
     work.archived = row.archived === 1
     work.excerpt = text(row.excerpt)
     if (row.episode_keys !== null) {
@@ -350,22 +358,34 @@ export function createPlaybookCatalogCore(
       }
       return catalog.read(result.id)
     },
-    update(edit, change) {
+    update(edit, change, author = 'person') {
+      if (change.kind === 'replaceMaterial') {
+        const work = storage(() => database.read(db => editable(db, edit)))
+        work.replaceMaterial(change, options.documents, author)
+        notify({ scope: work.method.scope, methodId: work.method.id, scriptId: work.id })
+        return catalog.read(work.id)
+      }
+      let created: ReturnType<typeof insertDocument> | undefined
       const work = storage(() => database.transaction(db => {
         const work = editable(db, edit)
         const removed = change.kind === 'deleteEpisode' ? work.episodeKeys[change.episode - 1] : undefined
-        work.update(change)
+        work.update(change, (title, content) => {
+          created = insertDocument(db, work.method.scope, { title, content, author, kind: 'text' })
+          return created.view.id
+        })
         if (removed !== undefined) {
           for (const row of db.all('SELECT id FROM script_checkpoints WHERE script_id=? AND episode_no=? AND deleted_at IS NULL',
             [work.id, removed])) db.writeSyncable('script_checkpoints', { id: text(row.id), deleted: true })
         }
         db.writeSyncable('scripts', {
           id: work.id, title: work.input.title, archived: Number(work.archived), revision: work.revision,
+          supplements_json: JSON.stringify(work.supplements),
           episodes_json: JSON.stringify(work.input.episodes),
           episode_keys: JSON.stringify({ keys: work.episodeKeys, last: work.lastEpisodeKey }),
         })
         return work
       }))
+      if (created) notifyDocumentUpdated(ctx, created.version)
       notify({ scope: work.method.scope, methodId: work.method.id, scriptId: work.id, revision: work.revision })
       return catalog.read(work.id)
     },

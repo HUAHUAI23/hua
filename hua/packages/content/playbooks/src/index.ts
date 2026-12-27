@@ -1,5 +1,6 @@
 /** 文字创作的 Host 服务、Remote 控制器、事件流与只读视图。 */
 export * from './types.ts'
+export { admitMaterialAttachment } from './material-attachment.ts'
 export { previewMethodImport } from './transfer.ts'
 export * from './contract.ts'
 export * from './errors.ts'

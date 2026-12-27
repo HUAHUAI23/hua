@@ -8,8 +8,8 @@ import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { defineHuaTool, huaToolText } from '@hua/agent-kit'
 import type {} from '@deepseek-ai/dsh-user-approval'
 import type {} from '@hua/connections'
-import type { DocumentScope } from '@hua/documents'
-import { BUILTIN_METHOD_ID, defaultMethod, exportMethod, previewMethodImport, PlaybookError, type CheckpointId, type ReopenManuscript, type ReopenTarget, type MethodId, type PlaybookErrorCode, type RequestId, type ScriptChange, type RunId, type ScriptId } from '@hua/playbooks'
+import type { BasisRef, DocumentScope } from '@hua/documents'
+import { admitMaterialAttachment, BUILTIN_METHOD_ID, defaultMethod, exportMethod, previewMethodImport, PlaybookError, type CheckpointId, type ReopenManuscript, type ReopenTarget, type MethodId, type PlaybookErrorCode, type RequestId, type ScriptChange, type RunId, type ScriptId } from '@hua/playbooks'
 import { checkKeys, create, definition, basis, document, episode, focus, integer, position, publish, text } from './input.ts'
 import { builtinLanguage, libraryMethod, lookup, preview, read, receipt, running, scoped } from './read.ts'
 import { listRevisions, prepareRevision, reverse, revisions, rewrite } from './draft.ts'
@@ -46,6 +46,9 @@ class PlaybookPriceMissingError extends ToolArgsError {
 function failure(error: unknown): never {
   if (!(error instanceof PlaybookError)) {
     throw new HarnessError('工作台结果未确认，请核对记录，勿自动重试。', 'HUA_PLY_OUTCOME_UNKNOWN')
+  }
+  if (error.code === 'HUA_PLY_UNREADABLE_ATTACHMENT') {
+    throw new HarnessError('附件无法完整读取。请使用较短、有文字的 UTF-8 文本或 Markdown 文件。', error.code)
   }
   if (error.code === 'HUA_PLY_BUSY') {
     throw new HarnessError('作品有运行中、待确认或结果未核实的任务，请先处理该任务。', error.code)
@@ -103,7 +106,7 @@ function estimate(ctx: Context, args: InferArgs<typeof runInput>, exec: ToolExec
 function register(ctx: Context): void {
   function instant<const S extends ParameterSchemaSpec>(
     tool: string, description: string, sideEffect: 'read' | 'draft', parameters: S,
-    execute: (args: InferArgs<S>, scope: DocumentScope) => Result | { reason: string, commit(exec: ToolExecution): Result | Promise<Result> },
+    execute: (args: InferArgs<S>, scope: DocumentScope) => Result | { reason: string, commit(exec: ToolExecution): Result | Promise<Result> } | { prepare(): Promise<void>, commit(): Result },
     confirm?: (args: InferArgs<S>) => string,
   ) {
     const entry = defineHuaTool({
@@ -118,7 +121,11 @@ function register(ctx: Context): void {
           const owner = exec.agent ? { owner: exec.agent } : undefined
           const planned = withAccess(access, () => execute(input, access.scope), undefined, owner)
           if ('status' in planned) return { ...planned, scope: access.scope, canvasId: access.canvasId }
-          await authorize(ctx, exec, access, planned.reason)
+          if ('prepare' in planned) {
+            await planned.prepare()
+            exec.signal.throwIfAborted()
+            if (!isDeepStrictEqual(access, binding(ctx, exec))) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+          } else await authorize(ctx, exec, access, planned.reason)
           const result = await withAccess(access, () => planned.commit(exec), undefined, owner)
           return { ...result, scope: access.scope, canvasId: access.canvasId }
         } catch (error) {
@@ -137,7 +144,7 @@ function register(ctx: Context): void {
     ctx.effect(() => ctx.huaTools.register(entry), tool)
   }
 
-  instant('playbook_read', '读方法（含内置 builtin）或作品列表、方法步骤、作品当前状态，或按位置读检查点历史、分集与过期依据。按用户要求传 prompt 和 position 预览步骤发送内容。续页传回 next 中的字段。候选在工作台查看，正文用 doc_read。', 'read', read,
+  instant('playbook_read', '读方法（含内置 builtin）或作品列表、方法步骤、作品当前状态，或按位置读检查点历史、分集、作品资料（materials）与过期依据。按用户要求传 prompt 和 position 预览步骤发送内容。续页传回 next 中的字段。候选在工作台查看，正文用 doc_read。', 'read', read,
     (args, scope) => lookup(ctx.playbooks, scope, args))
 
   instant('playbook_publish', '发布新的不可变写作方法，返回方法 ID 和阶段摘要。步骤只能引用先前的输出。', 'draft', publish,
@@ -206,10 +213,44 @@ function register(ctx: Context): void {
   }
 
   function update(scope: DocumentScope, args: InferArgs<typeof edit>, change: ScriptChange) {
-    const work = ctx.playbooks.update(target(scope, args), change)
+    const work = ctx.playbooks.update(target(scope, args), change, 'agent')
+    const material = change.kind === 'addMaterial' ? work.supplements?.at(-1)
+      : change.kind === 'replaceMaterial' ? work.supplements?.find(item => item.documentId === change.target.documentId) : undefined
     return { status: 'updated', scriptId: work.id, revision: work.revision, title: work.title, archived: work.archived,
+      ...(material && { documentId: material.documentId, version: material.version }),
       episodeCount: work.episodeCount, position: { ...work.focus } }
   }
+
+  function writeMaterial(scope: DocumentScope, args: InferArgs<typeof edit>,
+    change: Extract<ScriptChange, { kind: 'addMaterial' | 'replaceMaterial' }>) {
+    const commit = () => update(scope, args, change)
+    if (change.fileName === undefined) return commit()
+    const view = scoped(scope, ctx.playbooks.read(brandString<ScriptId>(args.scriptId)))
+    return { prepare: () => admitMaterialAttachment(ctx, view, args.expectedRevision, change), commit }
+  }
+
+  const content = { ...edit, text, fileName: { type: 'string', description: '来自文字附件时传原文件名，text 须为完整正文。' } } as const
+  const materialId = (id: string) => brandString<BasisRef['documentId']>(id)
+  instant('playbook_material_add', '为作品添加一份文字或附件资料，返回文档 ID 和版本。默认不选入步骤。', 'draft',
+    { ...content, title: text }, (args, scope) => writeMaterial(scope, args, {
+      kind: 'addMaterial', title: args.title, text: args.text, ...(args.fileName !== undefined && { fileName: args.fileName }),
+    }))
+  instant('playbook_material_replace', '用文字或附件替换作品资料的指定版本，返回新版本。不会重写稿件。', 'draft',
+    { ...content, target: basis }, (args, scope) => writeMaterial(scope, args, {
+      kind: 'replaceMaterial', target: document(args.target), text: args.text, ...(args.fileName !== undefined && { fileName: args.fileName }),
+    }))
+  instant('playbook_material_rename', '修改作品内的资料名称，返回作品修订。', 'draft',
+    { ...edit, documentId: text, title: text }, (args, scope) => update(scope, args, {
+      kind: 'renameMaterial', documentId: materialId(args.documentId), title: args.title,
+    }))
+  instant('playbook_material_remove', '从作品移除一份资料，保留文档和原有稿件，返回作品修订。', 'draft',
+    { ...edit, documentId: text }, (args, scope) => update(scope, args, {
+      kind: 'removeMaterial', documentId: materialId(args.documentId),
+    }))
+  instant('playbook_material_select', '指定本步骤下次写作要参考的全部作品资料，传空列表清除选择。返回作品修订。', 'draft',
+    { ...step, documentIds: { type: 'array', required: true, items: { type: 'string' } } }, (args, scope) => update(scope, args, {
+      kind: 'selectMaterials', position: focus(args.position), documentIds: args.documentIds.map(materialId),
+    }))
 
   instant('playbook_rename', '修改作品名称，返回作品 ID 和新修订。', 'draft', { ...edit, title: text },
     (args, scope) => update(scope, args, { kind: 'rename', title: args.title }))
