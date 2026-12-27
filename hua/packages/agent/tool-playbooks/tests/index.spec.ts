@@ -127,16 +127,18 @@ it('工作台写作无需审批，超预算和伪造许可不派发', async () =
   expect(ctx.huaTools.list(agent).map(t => [t.name, t.hua.kind, t.hua.sideEffect]).sort()).toEqual([
     ['cancel_task', 'instant', 'draft'], ['check_task', 'instant', 'read'],
     ['playbook_activate', 'instant', 'draft'], ['playbook_amend', 'instant', 'draft'],
-    ['playbook_archive', 'instant', 'draft'], ['playbook_copy', 'instant', 'draft'],
+    ['playbook_archive', 'instant', 'draft'], ['playbook_continue', 'instant', 'draft'], ['playbook_copy', 'instant', 'draft'],
     ['playbook_create', 'instant', 'draft'], ['playbook_create_from_text', 'instant', 'draft'],
     ['playbook_decide', 'instant', 'draft'], ['playbook_delete', 'instant', 'draft'],
     ['playbook_delete_method', 'instant', 'draft'], ['playbook_episode_add', 'instant', 'draft'],
     ['playbook_episode_delete', 'instant', 'draft'], ['playbook_episode_rename', 'instant', 'draft'],
     ['playbook_export', 'instant', 'read'], ['playbook_handoff', 'instant', 'read'],
     ['playbook_import', 'instant', 'draft'], ['playbook_publish', 'instant', 'draft'],
-    ['playbook_read', 'instant', 'read'], ['playbook_rename', 'instant', 'draft'],
-    ['playbook_rename_method', 'instant', 'draft'], ['playbook_run', 'job', 'model'],
-    ['playbook_unarchive', 'instant', 'draft'],
+    ['playbook_read', 'instant', 'read'], ['playbook_redo_change', 'instant', 'draft'],
+    ['playbook_redo_step', 'instant', 'draft'], ['playbook_rename', 'instant', 'draft'],
+    ['playbook_rename_method', 'instant', 'draft'], ['playbook_revisions', 'instant', 'read'],
+    ['playbook_rewrite_selection', 'instant', 'draft'], ['playbook_run', 'job', 'model'],
+    ['playbook_unarchive', 'instant', 'draft'], ['playbook_undo_change', 'instant', 'draft'],
   ])
   const run = vi.spyOn(service, 'run')
   const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('rejected')
@@ -231,6 +233,31 @@ it('采纳与手改分别确认，重读和交接不能把历史摘要替换成�
   })
 })
 
+it('切换历史结果需单次确认，审批期间的手改优先，重做不派发模型', async () => {
+  const { ctx, service, invoke, create, documents, execute } = await host()
+  const { scriptId, step } = await create()
+  const approval = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  const position = service.read(scriptId).focus
+  await invoke('run', { ...step, requestId: 'history' })
+  const runId = service.read(scriptId).activeRun!.id
+  await vi.waitFor(() => { expect(service.reconcile(runId).state).toBe('awaiting_checkpoint') })
+  expect(await invoke('decide', { scriptId, expectedRevision: 1, runId, action: 'adopt' })).toMatchObject({ isError: false })
+  const cp = service.read(scriptId, position).checkpoints[0]!
+  const args = { ...step, checkpointId: cp.id, expectedRevision: 2 }
+  approval.mockResolvedValueOnce('rejected')
+  expect(await invoke('redo_step', args)).toMatchObject({ isError: true })
+  expect(approval.mock.calls.at(-1)?.[0].reason).toContain('重做这一步')
+  approval.mockImplementationOnce(async () => {
+    documents.save(cp.documentId, '最新手改', { author: 'person', expectedVersion: 1 })
+    return 'allowed-once'
+  })
+  expect(await invoke('continue', args)).toMatchObject({ isError: true })
+  expect(documents.read(cp.documentId).content).toBe('最新手改')
+  expect(await invoke('redo_step', args)).toMatchObject({ meta: { status: 'reopened', revision: 3, position: step.position } })
+  expect(await invoke('continue', { ...args, expectedRevision: 3 })).toMatchObject({ meta: { revision: 4, document: { version: 4 } } })
+  expect(execute).toHaveBeenCalledTimes(1)
+})
+
 it('取消不覆盖已完成候选，拒绝需作者确认且不推进', async () => {
   const { ctx, service, invoke, create, execute } = await host()
   const { scriptId, step } = await create()
@@ -321,4 +348,26 @@ it('未指定方法时使用内置方法创建作品，回执不含模块正文'
   expect(work.method.modules).toHaveLength(41)
   expect(work.method.stages.map(stage => stage.steps.length)).toEqual([5, 6, 6, 6])
   expect(JSON.stringify(result)).not.toContain('method_reference')
+})
+
+it('按位置预览个人版本的固定和按需指导，停用的模块不参与', async () => {
+  const { invoke, service, scope } = await host()
+  const stage = method.stages[0]!
+  const step = stage.steps[0]!
+  const modules = ['固定正文', '候选正文', '停用正文'].map((body, i) => ({
+    key: String(i), name: body, body, version: 1, activateWhen: ['有伏笔'], isEnabled: i !== 2,
+  }))
+  const draft = { ...method, purpose: 'activate', formatVersion: 2, modules,
+    stages: [{ ...stage, steps: [{ ...step, modules: ['0', '2'], mayActivate: ['1'] }] }] }
+  await invoke('publish', draft)
+  const id = service.listMethods(scope).defaultMethod?.id
+  const args = { view: 'prompt', id, position: { ...method.delivery, episode: 1 } }
+  const result = await invoke('read', args)
+  expect(JSON.stringify(result.value)).toContain('固定正文')
+  expect(JSON.stringify(result.value)).toContain('候选正文')
+  expect(JSON.stringify(result.value)).toContain('有伏笔')
+  expect(JSON.stringify(result.value)).not.toContain('停用正文')
+  expect(await invoke('read', { ...args, offset: 99999 })).toMatchObject({ isError: true })
+  expect(await invoke('publish', { ...draft, modules: modules.slice(1) })).toMatchObject({ isError: true })
+  expect(service.listMethods(scope).defaultMethod?.id).toBe(id)
 })

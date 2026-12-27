@@ -2,7 +2,7 @@
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { InferArgs, ParameterSchemaSpec } from '@deepseek-ai/dsh-tools'
 import type { BasisRef } from '@hua/documents'
-import { PlaybookError, type MethodDefinition, type Position, type StageId, type StepId } from '@hua/playbooks'
+import { PlaybookError, type PublishMethodInput, type Position, type StageId, type StepId } from '@hua/playbooks'
 
 export const text = { type: 'string', required: true } as const
 export const integer = { type: 'integer', required: true } as const
@@ -40,6 +40,8 @@ const stage = {
   },
 } as const
 export const publish = {
+  purpose: { type: 'string', enum: ['activate'], description: '修改内置方法时另存为我的版本并设为默认。' },
+  description: { type: 'string' },
   name: text, language: { ...text, enum: ['zh-Hans', 'en'] }, formatVersion: { ...integer, description: '新方法用 2，旧版 1 不支持模块。' },
   modules: {
     type: 'array', items: { ...object, properties: {
@@ -82,7 +84,7 @@ export function document(value: InferArgs<typeof basis.properties>): BasisRef {
 /** @param args - 结构已由工具参数校验，引用关系由 PLY 检查。
  * @returns 含稳定标识的写作方法。
  */
-export function definition(args: InferArgs<typeof publish>): MethodDefinition {
+export function definition(args: InferArgs<typeof publish>): PublishMethodInput {
   return {
     ...args,
     delivery: { stageId: stageId(args.delivery.stageId), stepId: stepId(args.delivery.stepId) },

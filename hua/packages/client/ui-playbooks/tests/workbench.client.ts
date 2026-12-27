@@ -214,6 +214,8 @@ export function createFakeWorkbench(canvases: readonly PlaybookCanvasSummary[]) 
         if (frame) yield frame
       }
     },
+    previewReopen: async target => playbooks.previewReopen(target),
+    reopen: async (target, fingerprint) => playbooks.reopen(target, fingerprint, 'person'),
     amend: async (step, draft) => playbooks.amend(step, draft),
     ensureMainSession,
     retainSession,

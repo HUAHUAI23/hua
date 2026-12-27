@@ -12,6 +12,7 @@ const MAX_ATTEMPTS = 5
 
 /** Only the delivery provider receives a plaintext code. */
 export interface SmsProvider {
+  normalizePhone?(phone: string): string
   verifyCaptcha(token: string, ip: string): Promise<boolean>
   send(phone: string, code: string): Promise<void>
 }
@@ -79,6 +80,7 @@ export class SmsService {
 
   /** Reserves the cooldown before delivery. A failed send cannot activate a challenge. */
   async send({ phone, purpose, captcha }: SendSms, ip: string) {
+    if (this.#provider.normalizePhone) phone = this.#provider.normalizePhone(phone)
     if (!/^\+[1-9]\d{7,14}$/.test(phone)) throw new AuthError('HUA_AUTH_BAD_REQUEST', 400, 'Use an international phone number')
     const ipHash = this.#digest('ip', ip)
     const phoneHash = this.#digest('phone', phone)
@@ -89,8 +91,12 @@ export class SmsService {
     if (!valid) throw new AuthError('HUA_AUTH_BAD_REQUEST', 400, 'Complete the security verification again')
 
     const now = this.#now()
-    const cooldown = await this.#limit(phoneHash, 'sms:' + purpose, 1, 60, now)
+    // Registration and login share the same delivery budget, even on ambiguous timeouts.
+    const cooldown = await this.#limit(phoneHash, 'sms:cooldown', 1, 60, now)
     await this.#limit(phoneHash, 'sms:hour', 10, 3600, now)
+    const global = this.#digest('global')
+    await this.#limit(global, 'sms:minute', 100, 60, now)
+    await this.#limit(global, 'sms:day', 10_000, 86400, now)
     const id = uuidv7()
     const code = randomInt(1_000_000).toString().padStart(6, '0')
     const expiresAt = new Date(now.getTime() + 300_000)

@@ -1,6 +1,6 @@
 # Hua 桌面端端到端测试
 
-PR 的 `build:check` 会单独检查桌面用例。加载工程师环境后，可在仓库根目录运行 `pnpm exec tsc-compat -p hua/e2e/tsconfig.json` 复现这一步，无需启动 Electron。
+PR 的 `build:check` 分别检查桌面用例和 [M3 离线验收脚本](m3/README.md)。加载工程师环境并构建引用项目后，可在仓库根目录分别运行 `pnpm exec tsc-compat -p hua/e2e/tsconfig.json` 和 `pnpm exec tsc-compat -p hua/e2e/m3/tsconfig.json`，无需启动 Electron。
 
 在仓库根目录安装锁定的工作区依赖并完成桌面构建。媒体导入用例要求设置 HUA_FFMPEG_ROOT。Linux x64 首次运行时用下列脚本准备固定版本的 LGPL shared 包，后续可复用该目录。其他平台按[资源清单](../packages/media/ffmpeg/README.md)同时设置版本和两个 SHA-256。以下示例使用 E2 槽位，其他工程师替换为自己的角色。
 
@@ -28,6 +28,8 @@ Linux 使用工作区的 Electron 二进制和已构建的主进程、Host、Web
 首次启动与重启都会等待渲染进程完成插件激活检查。任一插件未激活时，夹具会报告控制台中的插件名和原因并关闭应用。
 
 新用例使用 `*.electron.ts` 文件。用 `withApp(async ({ openCanvas, reopenCanvas, chat, waitForNode, approveSpend, rejectSpend, openAssetsBoard, openDocumentsPanel, editDocument, selectNodeVersion, restart }) => { ... })` 启动独立应用。`openCanvas()` 从侧栏进入并新建画布，`reopenCanvas()` 重启后从画布列表重新打开已有画布，`chat(text)` 发送画布首条消息，`waitForNode(title)` 按卡片的无障碍名称查找唯一可见的生成节点，字符串精确匹配，默认标题可用正则匹配中英文，`approveSpend()` / `rejectSpend()` 处理费用审批条，`openAssetsBoard()` 打开故事资产板，`openDocumentsPanel()` / `selectDocument()` / `editDocument()` 打开并编辑保存文档，`listNodeVersions()` / `selectNodeVersion()` 切换生成节点的生效版本，`restart()` 关闭当前 Electron 实例并用同一 `home` 与本地回环 mock 服务重新启动应用。回调还可读取 `page`、临时目录 `home` 和图片请求数组 `requests`。退出时关闭应用与服务器并清理目录。
+
+`playbooks.electron.ts` 的「文案方法」用例从空白开始创建不分集的方法，在作品里采纳初稿和改写稿，并检查第二步模型请求包含第一步的正文。
 
 文字创作的服务、控制器与 Agent 工具全部来自产品 profile，夹具不挂载 `@hua/playbooks`。`playbooks.electron.ts` 先在没有文档和方法的画布上粘贴故事创建作品，逐步确认首阶段的稿件、修改稿件、进入下一阶段，重启后仍在原位置（输出 1440 与 1100 的浅色和深色截图），期间让写库失败，检查稿件放大、窄窗和收起时都能看到失败提示并再试；再由助手发布方法，从界面写作并确认，放弃下一集的候选稿，重启后由助手读取作品和续写下一集，最后从画布的「制作」打开「本集资产」分区。缺价用例用 `withApp` 的 `patch` 选项移除 mock 链路由价格，验证未设会话预算时可直接写作并显示 token 用量，对话也能保存风格。设置会话预算后，同一缺价模型在工作台和对话中均提示补价，填写价格并重启后可直接写作。`asyncProviders` 模式的 `prepareEpisode()` 用产品服务在当前画布作用域创建两集作品和第 1 集分镜（`fixtures/playbook-episode.mjs`），返回对应 ID。
 

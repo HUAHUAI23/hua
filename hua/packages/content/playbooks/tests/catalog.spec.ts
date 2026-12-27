@@ -287,19 +287,64 @@ it('无运行记录时按采纳版本交接，第二集改稿和恢复均追加�
   expect(service.read(id, { ...step, episode: 3 }).changes).toEqual([{ ...second, position: original.position, currentVersion: 3 }])
 })
 
+it('从旧检查点重做后重新加载，跨集传递失效，仍能切回手改稿继续', () => {
+  const { docs, service, id, step, draft } = restored()
+  const amended = service.amend(step, draft)
+  const [original, manual] = amended.checkpoints
+  const target = { scriptId: id, position: amended.focus, expectedRevision: amended.revision, checkpointId: original!.id, mode: 'redo' } as const
+  const plan = service.previewReopen(target)
+  expect(plan.affected.map(item => item.position.episode)).toEqual([3])
+  expect(() => service.reopen({ ...target, mode: 'continue' }, plan.fingerprint, 'person'))
+    .toThrow(expect.objectContaining({ code: 'HUA_PLY_STALE_INPUT' }))
+  const reopened = service.reopen(target, plan.fingerprint, 'person')
+  expect(reopened.progress.completed).toBe(1)
+  expect(reopened.actions).toContain('estimate')
+  expect(reopened.checkpoints.at(-1)).toMatchObject({ kind: 'reopen', mode: 'redo', sourceId: original!.id, version: 3 })
+  expect(() => service.handoff(id, 2)).toThrow(expect.objectContaining({ code: 'HUA_PLY_STALE_INPUT' }))
+  expect(docs.read(draft.documentId).content).toBe('2')
+  expect(docs.read(draft.documentId, { version: 2 }).content).toBe('手改')
+  expect(() => service.reopen(target, plan.fingerprint, 'person'))
+    .toThrow(expect.objectContaining({ code: 'HUA_PLY_REVISION_CONFLICT' }))
+  const back = { ...target, checkpointId: manual!.id, expectedRevision: reopened.revision, mode: 'continue' } as const
+  const next = service.reopen(back, service.previewReopen(back).fingerprint, 'person')
+  expect(next.focus.episode).toBe(3)
+  expect(next.progress.completed).toBe(2)
+  expect(docs.read(draft.documentId).content).toBe('手改')
+  expect(service.handoff(id, 2).version).toBe(4)
+})
+
+it('预览沿实际引用传递到第三集，确认期间下游稿变化则不写入', () => {
+  const { docs, service, id, step } = restored()
+  const first = service.read(id, { ...step, episode: 1 })
+  const cp = first.checkpoints[0]!
+  const target = { scriptId: id, position: first.focus, expectedRevision: first.revision, checkpointId: cp.id, mode: 'redo' } as const
+  const plan = service.previewReopen(target)
+  expect(plan.affected.map(item => [item.position.episode, item.version])).toEqual([[2, 2], [3, 1]])
+  docs.save(plan.affected[1]!.documentId, '第三集新稿', { author: 'person', expectedVersion: 1 })
+  expect(() => service.reopen(target, plan.fingerprint, 'person')).toThrow(expect.objectContaining({ code: 'HUA_PLY_STALE_INPUT' }))
+  expect(docs.read(cp.documentId).version).toBe(1)
+})
+
 it('活动运行阻止手改，写作品失败则同时回滚检查点、修订和 outbox', () => {
   const { database, id, step, draft, service, checkpoint, changed } = restored()
+  const original = service.read(id, step).checkpoints[0]!
+  const target = { scriptId: id, position: original.position, expectedRevision: 4, checkpointId: original.id, mode: 'redo' } as const
+  const { fingerprint } = service.previewReopen(target)
   const run = uuidv7()
   database.transaction(db => db.run(`INSERT INTO script_runs
     (id, created_at, updated_at, script_id, request_id, request_hash, position_json, inputs_json, target_json, state)
     VALUES (?, 1, 1, ?, ?, 'hash', ?, '[]', '{}', 'unknown')`, [run, id, uuidv7(), JSON.stringify(step)]))
   expect(() => service.amend(step, draft)).toThrow(expect.objectContaining({ code: 'HUA_PLY_BUSY' }))
+  expect(() => service.previewReopen(target)).toThrow(expect.objectContaining({ code: 'HUA_PLY_BUSY' }))
+  expect(() => service.reopen(target, fingerprint, 'person')).toThrow(expect.objectContaining({ code: 'HUA_PLY_BUSY' }))
   database.transaction(db => {
     db.run("UPDATE script_runs SET state='failed' WHERE id=?", [run])
     db.exec("CREATE TRIGGER prevent_edit BEFORE UPDATE ON scripts BEGIN SELECT RAISE(ABORT, 'rollback'); END")
   })
   const before = database.read(db => db.all('SELECT * FROM cloud_outbox'))
   expect(() => service.amend(step, draft)).toThrow(expect.objectContaining({ code: 'HUA_PLY_STORAGE_FAILED' }))
+  expect(() => service.reopen(target, fingerprint, 'person')).toThrow(expect.objectContaining({ code: 'HUA_PLY_STORAGE_FAILED' }))
+  expect(database.read(db => db.get('SELECT current_version FROM documents WHERE id=?', [draft.documentId]))).toEqual({ current_version: 2 })
   expect(database.read(db => db.all('SELECT * FROM cloud_outbox'))).toEqual(before)
   expect(service.read(id, step)).toMatchObject({ revision: 4, checkpoints: [{ seq: 1 }] })
   expect(changed).not.toHaveBeenCalled()

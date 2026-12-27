@@ -6,7 +6,7 @@ import { createFakeCloud } from './fake.ts'
 authContract('Cloud fake', () => createFakeCloud().app)
 cloudContract('Cloud fake', createFakeCloud)
 
-it('limits SMS per phone and purpose until the original cooldown ends', async () => {
+it('limits SMS per phone across purposes until the original cooldown ends', async () => {
   const now = new Date()
   const { app } = createFakeCloud(now)
   const send = (phone: string, purpose: string) => app.request('/auth/sms/code', {
@@ -16,7 +16,7 @@ it('limits SMS per phone and purpose until the original cooldown ends', async ()
   })
   const phone = '+12025550123'
   expect((await send(phone, 'register')).status).toBe(200)
-  expect((await send(phone, 'login')).status).toBe(200)
+  expect((await send(phone, 'login')).status).toBe(429)
   expect((await send('+12025550124', 'register')).status).toBe(200)
   now.setTime(now.getTime() + 59_999)
   const limited = await send(phone, 'register')

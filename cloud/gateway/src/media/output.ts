@@ -1,6 +1,6 @@
 /** Bounded provider downloads and content checks before a private output is staged. */
 import { createHash } from 'node:crypto'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import fs, { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { HttpTransport, ProviderOutput } from '@hua/provider-callers'
@@ -8,6 +8,11 @@ import { imageSize, matchesMime } from './content-type.ts'
 
 /** Invalid content or an unavailable result, as distinct from a retryable transport failure. */
 export class InvalidOutput extends Error {}
+
+/** Local capacity errors leave the provider result unverified and retryable. */
+export function isSpaceError(error: unknown) {
+  return error instanceof Error && 'code' in error && (error.code === 'ENOSPC' || error.code === 'EDQUOT')
+}
 
 export interface OutputSource {
   readonly transport: HttpTransport
@@ -138,7 +143,7 @@ async function decode(file: Buffer, demuxer: string, signal: AbortSignal, timeou
   const dir = await mkdtemp(join(tmpdir(), 'gateway-output-'))
   try {
     const path = join(dir, 'media')
-    await writeFile(path, file, { flag: 'wx', mode: 0o600, signal })
+    await fs.writeFile(path, file, { flag: 'wx', mode: 0o600, signal })
     signal.throwIfAborted()
     const child = Bun.spawn([
       'ffmpeg', '-nostdin', '-loglevel', 'error', '-xerror', '-abort_on', 'empty_output', '-err_detect', 'explode',

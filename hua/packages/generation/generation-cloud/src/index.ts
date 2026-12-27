@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import {
+  AccountError,
   createFakeCloudAccess,
   readCloudHttpError,
   type AccountBinding,
@@ -22,11 +23,12 @@ import {
 } from '@hua/contracts'
 import type { CloudBillingChangedEvent } from '@hua/entitlement'
 import type { TaskCaller } from '@hua/gen-tasks'
-import { submittedParams } from '@hua/generation'
+import { submittedParams, type CloudMediaInputPreparer, type ConnectionRoute, type PreparedCloudMediaInput } from '@hua/generation'
 import { createFakeCloudGenerationRouteResolver } from '@hua/generation-route'
 import { isUuidV7, UUID_V7_PATTERN, uuidv7 } from '@hua/ids'
 import {
   assertNotCancelled,
+  parseRetryAfterMs,
   ProviderCallerError,
   type HttpTransport,
   type ProviderCallContext,
@@ -34,7 +36,6 @@ import {
   type ProviderPoll,
   type ProviderStart,
   type ProviderTask,
-  type ProviderTaskMedia,
 } from '@hua/provider-callers'
 import { z } from 'zod'
 import { createCloudQuoter } from './quote.ts'
@@ -46,29 +47,17 @@ export const HUA_CLOUD_GENERATION_FORMAT = HUA_CLOUD_CONNECTION_FORMAT
 
 const DEFAULT_CANCEL_POLL_INTERVAL_MS = 250
 
-/** 本地媒体库为单个输入槽位准备的预校验上传描述。 */
-export interface PreparedCloudMediaInput {
-  readonly slot: string
-  readonly mime: string
-  readonly bytes: string
-  readonly sha256: string
-  readonly body: Uint8Array | ReadableStream<Uint8Array>
-}
-
-/** 将任务的 `ProviderTaskMedia` 解析为预签名上传所需的摘要、大小与字节流。 */
-export type CloudMediaInputPreparer = (
-  media: ProviderTaskMedia,
-  index: number,
-  signal?: AbortSignal,
-) => Promise<PreparedCloudMediaInput>
+export type { CloudMediaInputPreparer, PreparedCloudMediaInput } from '@hua/generation'
 
 /** `CloudGatewayMediaCaller` 构造配置。 */
 export interface CloudGatewayMediaCallerOptions {
+  /** Clock used to reject expired upload tickets before streaming any bytes. */
+  readonly now?: () => number
   readonly prepareInput?: CloudMediaInputPreparer
   readonly cancelPollIntervalMs?: number
   readonly onBillingChanged?: (event: CloudBillingChangedEvent) => void
-  /** 已按任务与槽位持久化的输入 ID 钩子（对应 `gen_tasks` v4 的 `cloud_inputs_json`）。 */
-  readonly onInputsPrepared?: (submissionToken: string, inputIds: readonly string[]) => void
+  /** 上传完成后复核审批并保存输入 ID，失败时禁止创建收费任务。 */
+  readonly onInputsPrepared?: (submissionToken: string, inputIds: readonly string[]) => void | Promise<void>
 }
 
 const wireMediaInputSchema = z.object({
@@ -124,6 +113,51 @@ const wireMediaTaskSchema = z.object({
 })
 
 type WireMediaTask = z.infer<typeof wireMediaTaskSchema>
+
+async function uploadInput(
+  context: ProviderCallContext, origin: string,
+  task: Pick<CloudMediaInputRequestBody, 'client_task_id' | 'kind' | 'model'>,
+  { slot, mime, bytes, sha256, body }: PreparedCloudMediaInput, now: () => number,
+): Promise<string> {
+  const signal = context.signal
+  try {
+    assertNotCancelled(signal)
+    const response = await context.transport.request(`${origin}/v1/media/inputs`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...task, slot, mime, bytes, sha256 }),
+      ...(signal && { signal }),
+    })
+    if (!response.ok) await throwGatewayCallerError(response)
+    const ticket = wireMediaInputSchema.parse(await response.json())
+    assertNotCancelled(signal)
+    if (Date.parse(ticket.expires_at) <= now()) {
+      throw new ProviderCallerError('Cloud media upload expired', 'HUA_GEN_PROVIDER_FAILED')
+    }
+    const init: RequestInit & { duplex?: 'half' } = {
+      method: 'PUT', headers: { 'Content-Type': mime, 'Content-Length': bytes }, redirect: 'error',
+      ...(body instanceof Uint8Array ? { body: new Blob([Uint8Array.from(body)]) } : { body, duplex: 'half' }),
+      ...(signal && { signal }),
+    }
+    const uploaded = await context.transport.request(ticket.put_url, init)
+    if (!uploaded.ok) {
+      throw new ProviderCallerError('Cloud media input upload failed', 'HUA_GEN_PROVIDER_FAILED', { statusCode: uploaded.status })
+    }
+    return ticket.input_id
+  } finally {
+    // 预签名失败或路由在 PUT 前失效时，释放尚未接管的原件文件流。
+    if (!(body instanceof Uint8Array) && !body.locked) await body.cancel()
+  }
+}
+
+function checkSnapshot(snapshot: WireMediaTask, task: ProviderTask, context: ProviderCallContext): void {
+  if (snapshot.client_task_id !== context.submissionToken
+    || (context.providerTaskId !== undefined && snapshot.id !== context.providerTaskId)
+    || snapshot.kind !== inferMediaTaskKind(task) || snapshot.model !== task.model) {
+    throw new ProviderCallerError('Unmatched cloud media receipt', 'HUA_GEN_PROVIDER_RETRYABLE', {
+      providerCode: 'HUA_GW_OUTCOME_UNKNOWN',
+    })
+  }
+}
 
 function inferMediaTaskKind(task: ProviderTask): 'image' | 'video' {
   const modelKey = String(task.model)
@@ -193,7 +227,7 @@ function mapUsage(billing: WireMediaTask['billing']): Readonly<Record<string, nu
   return { durationSeconds: Number(billing.usage.milliseconds) / 1000, actualAmount: charged }
 }
 
-function mapSnapshotToStart(snapshot: WireMediaTask): ProviderStart {
+function mapSnapshot(snapshot: WireMediaTask, retryAfterMs: number | undefined): ProviderStart & ProviderPoll {
   const usage = mapUsage(snapshot.billing)
   if (snapshot.status === 'succeeded') {
     return {
@@ -219,36 +253,7 @@ function mapSnapshotToStart(snapshot: WireMediaTask): ProviderStart {
   return {
     status: 'running',
     providerTaskId: snapshot.id,
-    reconciling: snapshot.status === 'reconciling',
-  }
-}
-
-function mapSnapshotToPoll(snapshot: WireMediaTask): ProviderPoll {
-  const usage = mapUsage(snapshot.billing)
-  if (snapshot.status === 'succeeded') {
-    return {
-      status: 'succeeded',
-      providerTaskId: snapshot.id,
-      outputs: mapOutputs(snapshot.outputs),
-      ...(usage === undefined ? {} : { usage }),
-    }
-  }
-  if (snapshot.status === 'cancelled') {
-    return {
-      status: 'cancelled',
-      providerTaskId: snapshot.id,
-    }
-  }
-  if (snapshot.status === 'failed') {
-    return {
-      status: 'failed',
-      providerTaskId: snapshot.id,
-      ...(snapshot.error_code === undefined ? {} : { errorCode: snapshot.error_code }),
-    }
-  }
-  return {
-    status: 'running',
-    providerTaskId: snapshot.id,
+    ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
     reconciling: snapshot.status === 'reconciling',
   }
 }
@@ -269,19 +274,21 @@ async function waitAbortable(ms: number, signal?: AbortSignal): Promise<void> {
 export class CloudGatewayMediaCaller implements TaskCaller {
   readonly format = HUA_CLOUD_GENERATION_FORMAT
   readonly key = '*' as const
+  private readonly now: () => number
   private readonly prepareInput: CloudGatewayMediaCallerOptions['prepareInput']
   private readonly cancelPollIntervalMs: number
   private readonly onBillingChanged: CloudGatewayMediaCallerOptions['onBillingChanged']
   private readonly onInputsPrepared: CloudGatewayMediaCallerOptions['onInputsPrepared']
 
   constructor(options: CloudGatewayMediaCallerOptions = {}) {
+    this.now = options.now ?? Date.now
     this.prepareInput = options.prepareInput
     this.cancelPollIntervalMs = Math.max(1, options.cancelPollIntervalMs ?? DEFAULT_CANCEL_POLL_INTERVAL_MS)
     this.onBillingChanged = options.onBillingChanged
     this.onInputsPrepared = options.onInputsPrepared
   }
 
-  async start(task: ProviderTask, context: ProviderCallContext): Promise<ProviderStart> {
+  async start(task: ProviderTask, context: ProviderCallContext & Pick<ConnectionRoute, 'cloudInputs'>): Promise<ProviderStart> {
     assertNotCancelled(context.signal)
     const origin = resolveGatewayBaseUrl(context)
     const submissionToken = context.submissionToken
@@ -291,60 +298,31 @@ export class CloudGatewayMediaCaller implements TaskCaller {
     const kind = inferMediaTaskKind(task)
     const model = String(task.model)
 
-    const prePreparedIds = Array.isArray(task.config.__cloudInputIds)
-      ? (task.config.__cloudInputIds as unknown[]).filter((item): item is string => typeof item === 'string' && isUuidV7(item))
-      : undefined
-
-    let inputIds: string[] = []
-    if (prePreparedIds && prePreparedIds.length === task.media.length) {
-      inputIds = [...prePreparedIds]
-    } else if (task.media.length > 0) {
-      if (!this.prepareInput) {
+    const inputs = context.cloudInputs
+    const inputIds: string[] = []
+    if (inputs && 'inputIds' in inputs) {
+      if (inputs.inputIds.length !== task.media.length || !inputs.inputIds.every(id => isUuidV7(id))) {
+        throw new ProviderCallerError('Invalid stored cloud inputs', 'HUA_GEN_INVALID_CONFIG')
+      }
+      inputIds.push(...inputs.inputIds)
+    } else if (task.media.length) {
+      const prepare = inputs?.prepareInput ?? this.prepareInput
+      if (!prepare) {
         throw new ProviderCallerError('Cloud media inputs require a local media input preparer', 'HUA_GEN_INVALID_CONFIG')
       }
       for (const [index, item] of task.media.entries()) {
         assertNotCancelled(context.signal)
-        const local = await this.prepareInput(item, index, context.signal)
-        assertNotCancelled(context.signal)
-        const prepareRes = await context.transport.request(`${origin}/v1/media/inputs`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            client_task_id: submissionToken,
-            kind,
-            model,
-            slot: local.slot,
-            mime: local.mime,
-            bytes: local.bytes,
-            sha256: local.sha256,
-          }),
-          ...(context.signal === undefined ? {} : { signal: context.signal }),
-        })
-        if (!prepareRes.ok) await throwGatewayCallerError(prepareRes)
-        const ticket = wireMediaInputSchema.parse(await prepareRes.json())
-        const putInit: RequestInit & { duplex?: 'half' } = {
-          method: 'PUT',
-          headers: { 'Content-Type': local.mime },
-          body: local.body instanceof Uint8Array ? new Blob([Uint8Array.from(local.body)]) : local.body,
-          redirect: 'error',
-          ...(local.body instanceof Uint8Array ? {} : { duplex: 'half' }),
-          ...(context.signal === undefined ? {} : { signal: context.signal }),
-        }
-        const uploadRes = await context.transport.request(ticket.put_url, putInit)
-        if (!uploadRes.ok) {
-          throw new ProviderCallerError('Cloud media input upload failed', 'HUA_GEN_PROVIDER_RETRYABLE', {
-            statusCode: uploadRes.status,
-          })
-        }
-        inputIds.push(ticket.input_id)
+        const local = await prepare(item, index, context.signal)
+        inputIds.push(await uploadInput(context, origin, { client_task_id: submissionToken, kind, model }, local, this.now))
       }
-      this.onInputsPrepared?.(submissionToken, inputIds)
+      assertNotCancelled(context.signal)
+      const onInputsPrepared = inputs?.onInputsPrepared ?? this.onInputsPrepared
+      await onInputsPrepared?.(submissionToken, inputIds)
     }
 
-    // 报价的规格取自同一份参数。参考素材只以输入 ID 提交，不发送本机媒体 ID。
-    const cleanParams = Object.fromEntries(
-      Object.entries(submittedParams(task.config)).filter(([paramKey]) => paramKey !== '__cloudInputIds'),
-    )
+    // 有些模型把本地素材 ID 放在顶层配置。网关只接受上传后的 ID。
+    const { inputIds: _localIds, __cloudInputIds: _legacyIds, ...cleanParams } = submittedParams(task.config)
+    assertNotCancelled(context.signal)
     const submitRes = await context.transport.request(`${origin}/v1/media/tasks`, {
       method: 'POST',
       headers: {
@@ -360,13 +338,19 @@ export class CloudGatewayMediaCaller implements TaskCaller {
       }),
       ...(context.signal === undefined ? {} : { signal: context.signal }),
     })
-    if (!submitRes.ok) await throwGatewayCallerError(submitRes)
-    const snapshot = wireMediaTaskSchema.parse(await submitRes.json())
-    this.notifyBilling(snapshot)
-    return mapSnapshotToStart(snapshot)
+    return this.readReceipt(submitRes, task, context)
   }
 
-  async queryByToken(_task: ProviderTask, context: ProviderCallContext & { readonly submissionToken: string }): Promise<ProviderStart | undefined> {
+  private async readReceipt(response: Response, task: ProviderTask, context: ProviderCallContext): Promise<ProviderStart & ProviderPoll> {
+    if (!response.ok) await throwGatewayCallerError(response)
+    const snapshot = wireMediaTaskSchema.parse(await response.json())
+    assertNotCancelled(context.signal)
+    checkSnapshot(snapshot, task, context)
+    this.notifyBilling(snapshot)
+    return mapSnapshot(snapshot, parseRetryAfterMs(response.headers, this.now()))
+  }
+
+  async queryByToken(task: ProviderTask, context: ProviderCallContext & { readonly submissionToken: string }): Promise<ProviderStart | undefined> {
     assertNotCancelled(context.signal)
     const origin = resolveGatewayBaseUrl(context)
     if (!isUuidV7(context.submissionToken)) {
@@ -380,24 +364,26 @@ export class CloudGatewayMediaCaller implements TaskCaller {
       },
     )
     if (response.status === 404) return undefined
-    if (!response.ok) await throwGatewayCallerError(response)
-    const snapshot = wireMediaTaskSchema.parse(await response.json())
-    this.notifyBilling(snapshot)
-    return mapSnapshotToStart(snapshot)
+    return this.readReceipt(response, task, context)
   }
 
-  async poll(_task: ProviderTask, context: ProviderCallContext): Promise<ProviderPoll> {
+  async poll(task: ProviderTask, context: ProviderCallContext): Promise<ProviderPoll> {
     assertNotCancelled(context.signal)
     const origin = resolveGatewayBaseUrl(context)
     if (!context.providerTaskId || !isUuidV7(context.providerTaskId)) {
       throw new ProviderCallerError('Cloud media poll requires a UUIDv7 providerTaskId', 'HUA_GEN_INVALID_CONFIG')
     }
-    const snapshot = await this.fetchSnapshot(origin, context.providerTaskId, context)
-    this.notifyBilling(snapshot)
-    return mapSnapshotToPoll(snapshot)
+    const response = await context.transport.request(
+      `${origin}/v1/media/tasks/${encodeURIComponent(context.providerTaskId)}`,
+      {
+        method: 'GET',
+        ...(context.signal === undefined ? {} : { signal: context.signal }),
+      },
+    )
+    return this.readReceipt(response, task, context)
   }
 
-  async cancel(_task: ProviderTask, context: ProviderCallContext): Promise<void> {
+  async cancel(task: ProviderTask, context: ProviderCallContext): Promise<void> {
     assertNotCancelled(context.signal)
     const origin = resolveGatewayBaseUrl(context)
     const providerTaskId = context.providerTaskId
@@ -411,37 +397,29 @@ export class CloudGatewayMediaCaller implements TaskCaller {
         ...(context.signal === undefined ? {} : { signal: context.signal }),
       },
     )
-    if (!response.ok) await throwGatewayCallerError(response)
-    let snapshot = wireMediaTaskSchema.parse(await response.json())
-    this.notifyBilling(snapshot)
-
-    // 202 indicates cancellation is pending gateway confirmation; keep querying until terminal.
-    while (snapshot.status !== 'cancelled') {
-      if (snapshot.status === 'succeeded') {
+    let receipt: ProviderPoll = await this.readReceipt(response, task, context)
+    let retryAfterMs = receipt.retryAfterMs
+    while (receipt.status !== 'cancelled') {
+      if (receipt.status === 'succeeded') {
         throw new ProviderCallerError('Media delivery completed before cancellation settled', 'HUA_GEN_PROVIDER_FAILED', {
           statusCode: 409,
           providerCode: 'HUA_GW_KEY_CONFLICT',
         })
       }
-      if (snapshot.status === 'failed') {
-        throw new ProviderCallerError(snapshot.error_code ?? 'HUA_GW_OUTCOME_UNKNOWN', 'HUA_GEN_PROVIDER_FAILED')
+      if (receipt.status === 'failed') {
+        throw new ProviderCallerError(receipt.errorCode ?? 'HUA_GW_OUTCOME_UNKNOWN', 'HUA_GEN_PROVIDER_FAILED')
       }
-      await waitAbortable(this.cancelPollIntervalMs, context.signal)
-      snapshot = await this.fetchSnapshot(origin, providerTaskId, context)
-      this.notifyBilling(snapshot)
+      await waitAbortable(Math.max(this.cancelPollIntervalMs, retryAfterMs ?? 0), context.signal)
+      try {
+        receipt = await this.poll(task, context)
+        retryAfterMs = receipt.retryAfterMs
+      } catch (error) {
+        // 取消已受理。确认查询暂时失败时只重试 GET。
+        if (error instanceof ProviderCallerError && error.code === 'HUA_GEN_PROVIDER_RETRYABLE') retryAfterMs = error.retryAfterMs
+        else if (error instanceof AccountError && error.code === 'HUA_ACCOUNT_UNAVAILABLE') retryAfterMs = undefined
+        else throw error
+      }
     }
-  }
-
-  private async fetchSnapshot(origin: string, providerTaskId: string, context: ProviderCallContext): Promise<WireMediaTask> {
-    const response = await context.transport.request(
-      `${origin}/v1/media/tasks/${encodeURIComponent(providerTaskId)}`,
-      {
-        method: 'GET',
-        ...(context.signal === undefined ? {} : { signal: context.signal }),
-      },
-    )
-    if (!response.ok) await throwGatewayCallerError(response)
-    return wireMediaTaskSchema.parse(await response.json())
   }
 
   private notifyBilling(snapshot: WireMediaTask): void {
@@ -495,8 +473,12 @@ export class FakeCloudMediaGateway {
   readonly uploadOrigin = 'https://upload.hua.example.test'
   readonly downloadOrigin = 'https://download.hua.example.test'
   readonly freezes: { readonly accountId: string; readonly taskId: string; readonly clientTaskId: string }[] = []
+  /** 每次模拟向厂商派发生成请求时记录原网关任务 ID。 */
+  readonly providerSubmissions: string[] = []
   /** 若为 `true`，收到 `POST /media/tasks/:id/cancel` 时自动在下一轮查询前完成取消；设为 `false` 可手动测试 202 竞争。 */
   autoConfirmCancel = false
+  /** 每次读取快照都换发新签名，用于核对续签。 */
+  signatures = 0
   nextSubmitError: { readonly code: GatewayErrorCode; readonly status: number } | null = null
 
   private readonly inputs = new Map<string, StoredFakeMediaInput>()
@@ -609,12 +591,11 @@ export class FakeCloudMediaGateway {
   /** 模拟网关成功交付产物并按实结算额度（支持与 202 取消请求竞争）。 */
   settleSucceeded(
     taskId: string,
-    output: { readonly mime?: string; readonly bytes?: number; readonly sha256?: string; readonly ttlMs?: number } = {},
+    ...outputs: readonly { readonly mime?: string; readonly bytes?: number; readonly sha256?: string; readonly ttlMs?: number }[]
   ): void {
     const entry = this.tasks.get(taskId)
     if (!entry || entry.snapshot.billing.state !== 'held') throw new Error(`Expected active task ${taskId}`)
     const isImage = entry.snapshot.kind === 'image'
-    const expiresAt = new Date(this.now() + (output.ttlMs ?? 72 * 3_600_000)).toISOString()
     entry.snapshot = {
       ...entry.snapshot,
       status: 'succeeded',
@@ -624,12 +605,12 @@ export class FakeCloudMediaGateway {
         charged_amount: isImage ? '100' : '500',
         usage: isImage ? { images: '1' } : { milliseconds: '5000' },
       },
-      outputs: [{
+      outputs: (outputs.length ? outputs : [{}]).map(output => ({
         mime: output.mime ?? (isImage ? 'image/png' : 'video/mp4'),
         bytes: String(output.bytes ?? 1024),
         sha256: output.sha256 ?? 'a'.repeat(64),
-        expires_at: expiresAt,
-      }],
+        expires_at: new Date(this.now() + (output.ttlMs ?? 72 * 3_600_000)).toISOString(),
+      })),
     }
   }
 
@@ -645,10 +626,11 @@ export class FakeCloudMediaGateway {
 
   private serializeSnapshot(task: StoredFakeMediaTask, status: number): Response {
     const now = this.now()
+    const signature = task.snapshot.outputs.length ? ++this.signatures : 0
     const outputs = task.snapshot.outputs.map((item, idx) => (
       Date.parse(item.expires_at) <= now
         ? item
-        : { ...item, download_url: `${this.downloadOrigin}/${task.snapshot.id}/${idx}` }
+        : { ...item, download_url: `${this.downloadOrigin}/${task.snapshot.id}/${idx}?signature=${signature}` }
     ))
     return Response.json({ ...task.snapshot, outputs }, { status })
   }
@@ -736,6 +718,7 @@ export class FakeCloudMediaGateway {
     }
     this.tasks.set(taskId, record)
     this.freezes.push({ accountId, taskId, clientTaskId: idempotencyKey })
+    this.providerSubmissions.push(taskId)
     return this.serializeSnapshot(record, 202)
   }
 }
@@ -753,7 +736,7 @@ export function createFakeCloudMediaSetup(options: {
   readonly cancelPollIntervalMs?: number
   readonly now?: () => number
   readonly onBillingChanged?: (event: CloudBillingChangedEvent) => void
-  readonly onInputsPrepared?: (submissionToken: string, inputIds: readonly string[]) => void
+  readonly onInputsPrepared?: CloudGatewayMediaCallerOptions['onInputsPrepared']
 } = {}) {
   const gatewayBaseUrl = options.gatewayBaseUrl ?? 'https://gw.hua.example.test'
   const gateway = new FakeCloudMediaGateway(options.now)
@@ -784,11 +767,12 @@ export function createFakeCloudMediaSetup(options: {
     connections,
     account,
     trustedGatewayOrigin: gatewayBaseUrl,
-    trustedUploadOrigins: [gateway.uploadOrigin],
+    trustedUploadOrigins: [gateway.uploadOrigin, gateway.downloadOrigin],
     uploadTransport: gateway.uploadTransport,
   })
 
   const caller = new CloudGatewayMediaCaller({
+    now: options.now ?? Date.now,
     cancelPollIntervalMs: options.cancelPollIntervalMs ?? 5,
     ...(options.prepareInput === undefined ? {} : { prepareInput: options.prepareInput }),
     ...(options.onBillingChanged === undefined ? {} : { onBillingChanged: options.onBillingChanged }),

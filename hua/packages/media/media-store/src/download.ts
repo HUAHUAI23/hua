@@ -7,7 +7,7 @@ import ipaddr from 'ipaddr.js'
 import { MediaError, type Config } from './types.ts'
 
 const blocked = () => new MediaError('HUA_MEDIA_REMOTE_URL_BLOCKED')
-const failed = () => new MediaError('HUA_MEDIA_REMOTE_FETCH_FAILED')
+const failed = (reason?: 'LINK_REJECTED') => new MediaError('HUA_MEDIA_REMOTE_FETCH_FAILED', reason)
 
 /** Only globally routed unicast targets are eligible for a provider download. */
 function publicAddress(address: string) {
@@ -109,6 +109,8 @@ export async function download(input: string, supplied: Readonly<Record<string, 
       return { response, target, total, validator: validatorOf(response), partial: status === 206 }
     }
     response.destroy()
+    // Signed links answer this way once they expire. Retrying the same URL cannot succeed.
+    if ([401, 403, 404, 410].includes(status ?? 0)) throw failed('LINK_REJECTED')
     if (![301, 302, 303, 307, 308].includes(status ?? 0) || !response.headers.location) throw failed()
     const next = URL.parse(response.headers.location, url)
     if (!next || redirects++ >= config.maxRedirects) throw blocked()

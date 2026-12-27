@@ -22,6 +22,9 @@
 | 领域 | 工具 | 现状 |
 |---|---|---|
 | 画布 | 读画布；新建节点；修改节点；移动节点；删除节点；连接节点；断开连接；编组；解组；选用版本 | 新建只支持文本和生图，修改只支持文本；断开、选用版本缺失；解组混在 `canvas_remove_nodes` 中 |
+| 文字创作 | `playbook_continue` 从旧结果继续，`playbook_redo_step` 重做历史步骤 | 展示受影响的步骤与稿件，经作者确认返回位置、检查点和新版本 |
+| 文字创作 | `playbook_revisions` 查稿件版本和修改明细，`playbook_rewrite_selection` 改写选区 | 版本、作者、时间和修改序号，确认差异后返回文档 ID 和版本 |
+| 文字创作 | `playbook_undo_change` 撤销指定修改，`playbook_redo_change` 重做指定修改 | 逐处冲突或确认后的稿件新版本，保留后续编辑 |
 | 文字创作 | `playbook_create_from_text` 原文建作品，`playbook_create` 从已有文档建作品 | 返回作品 ID、位置和修订，新建原文同时返回文档 ID 和版本 |
 | 文字创作 | `playbook_rename` 重命名、`playbook_archive` 归档、`playbook_unarchive` 取消归档、`playbook_delete` 删除 | 返回作品 ID 和新修订，删除经确认返回已删 ID |
 | 文字创作 | `playbook_episode_add` 增集、`playbook_episode_rename` 改集标题、`playbook_episode_delete` 确认后删集 | 返回作品 ID、新修订和集数 |

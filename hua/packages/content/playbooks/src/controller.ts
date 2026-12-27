@@ -17,7 +17,7 @@ import type {
   CreateFromTextInput, CreateScriptInput, ScriptChange, Edit, MethodDefinition, PublishMethodInput, MethodId, MethodSnapshot, MethodPage, Page, PageOf,
   PlaybookChanged, PlaybookChangedFrame, PlaybookCheckpointEvent, PlaybookCheckpointFrame, PlaybookResetFrame,
   PlaybookResetReason, PlaybookRevisionCursor, PlaybookRunEvent, PlaybookRunFrame, PlaybookWatchFrame,
-  PlaybookWatchRequest, Position, Quote, QuoteId, RequestId, RunId, RunView, ScriptId, ScriptSummary, ScriptView, Step,
+  PlaybookWatchRequest, ReopenPreview, ReopenTarget, Position, Quote, QuoteId, RequestId, RunId, RunView, ScriptId, ScriptSummary, ScriptView, Step,
 } from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -434,6 +434,31 @@ export class PlaybooksController extends TypertRemoteService implements Omit<Pla
     return this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => {
       this.assertScriptAccessible(remoteCtx, step.scriptId)
       return this.service.amend(step, draft)
+    })
+  }
+
+  /** @param target - 所选历史结果。
+   * @returns 对当前稿件及后续步骤的影响。
+   */
+  @Remote
+  previewReopen(target: ReopenTarget): ReopenPreview {
+    const remoteCtx = this.resolveRemoteContext()
+    return this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => {
+      this.assertScriptAccessible(remoteCtx, target.scriptId)
+      return this.service.previewReopen(target)
+    })
+  }
+
+  /** @param target - 作者确认的历史结果。
+   * @param fingerprint - 同一预览返回的摘要。
+   * @returns 切换后的写作位置。
+   */
+  @Remote
+  reopen(target: ReopenTarget, fingerprint: string): ScriptView {
+    const remoteCtx = this.resolveRemoteContext()
+    return this.execute(remoteCtx, 'HUA_PLY_OUTCOME_UNKNOWN', () => {
+      this.assertScriptAccessible(remoteCtx, target.scriptId)
+      return this.service.reopen(target, fingerprint, 'person')
     })
   }
 

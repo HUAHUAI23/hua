@@ -39,12 +39,18 @@ it('needs only the database, public origin and payment keys for the worker', () 
     publicBaseUrl: HUA_CLOUD_PUBLIC_URL,
     paymentKeys: { active: '1' },
     alerts: { kind: 'log' },
+    holdReviewMs: 86_400_000,
   })
+  expect(loadWorkerConfig({ ...worker, HUA_CLOUD_HOLD_REVIEW_MS: '3600000' }).holdReviewMs).toBe(3_600_000)
+  for (const value of ['0', '1.5', '86400001', 'bad']) {
+    expect(() => loadWorkerConfig({ ...worker, HUA_CLOUD_HOLD_REVIEW_MS: value }))
+      .toThrow('HUA_CLOUD_HOLD_REVIEW_MS')
+  }
   for (const value of [undefined, 'secret-text']) {
     expect(() => loadWorkerConfig({ ...worker, HUA_CLOUD_PAYMENT_KEYS: value }))
       .toThrow(/^Invalid Cloud API configuration for: HUA_CLOUD_PAYMENT_KEYS$/)
   }
-  expect(() => loadWorkerConfig({ ...worker, HUA_CLOUD_PUBLIC_URL: 'http://cloud.example.test' })).toThrow('must use HTTPS')
+  expect(() => loadWorkerConfig({ ...worker, HUA_CLOUD_PUBLIC_URL: 'http://cloud.example.test' })).toThrow(/^Invalid Cloud API configuration for: HUA_CLOUD_PUBLIC_URL$/)
 })
 
 it('validates configurable alert delivery channels for both API and worker without leaking tokens', () => {
@@ -76,7 +82,57 @@ it('validates configurable alert delivery channels for both API and worker witho
   expect(() => loadWorkerConfig({ ...worker, HUA_CLOUD_ALERT_CHANNEL: 'email' }))
     .toThrow(/^Invalid Cloud API configuration for: HUA_CLOUD_ALERT_CHANNEL$/)
   expect(() => loadWorkerConfig({ ...worker, HUA_CLOUD_ALERT_WEBHOOK_URL: 'http://alerts.example.test/hook' }))
-    .toThrow('HUA_CLOUD_ALERT_WEBHOOK_URL must use HTTPS except on loopback')
+    .toThrow(/^Invalid Cloud API configuration for: HUA_CLOUD_ALERT_WEBHOOK_URL$/)
   expect(() => loadWorkerConfig({ ...worker, HUA_CLOUD_ALERT_WEBHOOK_URL: 'https://user:private-pass@alerts.example.test/hook' }))
-    .toThrow('HUA_CLOUD_ALERT_WEBHOOK_URL must not embed credentials')
+    .toThrow(/^Invalid Cloud API configuration for: HUA_CLOUD_ALERT_WEBHOOK_URL$/)
+})
+
+const deployed = {
+  ...env,
+  HUA_CLOUD_DATABASE_URL: 'postgres://app:secret@db.internal:5432/hua',
+  HUA_CLOUD_REDIS_URL: 'rediss://:secret@10.0.0.9:6379',
+  HUA_CLOUD_PUBLIC_URL: 'https://api.example.com',
+}
+
+it.each(['staging', 'production'])('accepts private dependencies behind a public address in %s', name => {
+  expect(loadConfig({ ...deployed, HUA_CLOUD_ENV: name })).toMatchObject({ environment: name, cookieSecure: true })
+})
+
+it.each([
+  ['HUA_CLOUD_PUBLIC_URL', [
+    'http://localhost:3100', 'https://localhost', 'https://127.1', 'https://[::1]', 'https://[::ffff:127.0.0.1]',
+    'https://10.0.0.1', 'https://192.168.1.2', 'https://169.254.0.1', 'https://[fd00::1]', 'https://api',
+    'https://api.internal', 'https://cloud.example.test', 'http://api.example.com', 'https://user:pass@api.example.com',
+    'https://api.example.com/path', 'https://api.example.com?a=1',
+  ]],
+  ['HUA_CLOUD_DATABASE_URL', [
+    'postgres://localhost/hua', 'postgres:///hua', 'postgres://app:p@127.0.0.2:5432/hua', 'postgres://db.internal,127.0.0.1/hua',
+    'postgres://%2Fvar%2Frun%2Fpostgresql/hua', 'db.internal:5432',
+  ]],
+  ['HUA_CLOUD_REDIS_URL', ['redis://localhost', 'redis://127.1:6379', 'redis://[::1]:6379', 'redis://0.0.0.0', 'redis://']],
+  ['HUA_CLOUD_ISSUER', ['http://localhost:3100']],
+  ['HUA_CLOUD_ALERT_WEBHOOK_URL', ['http://localhost/hook', 'https://127.0.0.1/hook']],
+  ['LOCAL_FAKES_URL', ['http://fakes:4000', '']],
+  ['LOCAL_SMS_SECRET', ['local-only-local-only-local-only-local']],
+])('refuses %s outside development and names only the variable', (name, values) => {
+  for (const value of values) {
+    for (const environment of ['staging', 'production']) {
+      expect(() => loadConfig({ ...deployed, HUA_CLOUD_ENV: environment, [name]: value }))
+        .toThrow(new RegExp('^Invalid Cloud API configuration for: ' + name + '$'))
+    }
+  }
+})
+
+it('reports every problem of one environment at once', () => {
+  expect(() => loadConfig({ HUA_CLOUD_ENV: 'production', HUA_CLOUD_REDIS_URL: 'redis://localhost' })).toThrow(
+    'Invalid Cloud API configuration for: HUA_CLOUD_DATABASE_URL, HUA_CLOUD_JWT_SECRET, HUA_CLOUD_PUBLIC_URL, HUA_CLOUD_REDIS_URL')
+  expect(() => loadConfig({ ...env, HUA_CLOUD_ENV: 'prod' })).toThrow(/for: HUA_CLOUD_ENV$/)
+})
+
+it('reads trusted proxies and refuses entries that are not addresses or ranges', () => {
+  expect(loadConfig(env).trustedProxies.check('10.0.0.1')).toBe(false)
+  expect(loadConfig({ ...env, HUA_CLOUD_TRUSTED_PROXIES: '10.0.0.0/8, 2001:db8::1' }).trustedProxies.check('10.2.3.4')).toBe(true)
+  for (const invalid of ['proxy', '10.0.0.0/0', '0.0.0.0/0', '10.0.0.0/33', '10.0.0.0/8/1', '10.0.0.1,', '::/129']) {
+    expect(() => loadConfig({ ...env, HUA_CLOUD_TRUSTED_PROXIES: invalid })).toThrow(/for: HUA_CLOUD_TRUSTED_PROXIES$/)
+  }
 })

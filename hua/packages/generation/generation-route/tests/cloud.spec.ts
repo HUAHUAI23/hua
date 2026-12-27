@@ -68,6 +68,11 @@ describe('cloud generation route resolver contract', () => {
     }))
     expect(uploadSend).toHaveBeenCalledOnce()
 
+    expect(route.acceptsDownload?.(`${uploadOrigin}/output?signature=1`)).toBe(true)
+    for (const url of ['https://evil.invalid/output', uploadOrigin.replace('https:', 'http:'), `${gwOrigin}/output`, 'not a url']) {
+      expect(route.acceptsDownload?.(url)).toBe(false)
+    }
+
     // Gateway task submission translates into a named submitMediaTask CloudOperation.
     await route.transport.request(new Request(`${gwOrigin}/v1/media/tasks`, {
       method: 'POST',

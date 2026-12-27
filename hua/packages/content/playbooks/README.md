@@ -2,6 +2,8 @@
 
 `ctx.playbooks` 提供 [PLY §3](../../../docs/modules/PLY.md#3-服务接口) 的 Host 单步写作服务。方法发布总是产生新 ID。作品固定引用创建时的方法快照和原文起点，写作预览按所选材料的当前版本、目标、采纳方式和调用上限生成请求摘要。工作台和助手先等模型能力就绪，再同步复核材料。默认未设预算时，缺价不阻止写作。设置预算后，工作台在消费单次报价时按绑定会话核对同币种已用费用、在途预留和本次上限。超限返回 `HUA_PLY_BUDGET_EXCEEDED`，无法核对时返回 `HUA_PLY_BUDGET_UNAVAILABLE`，两者均不创建运行。助手写作沿用工具调用的预留。位置用阶段 ID、步骤 ID 和集号定位，全文稿使用 `null`。
 
+`previewStep` 和实际写作共用步骤指导，保留引用顺序，排除停用模块。预览无需先指定最终交付位置，列出运行时填入的材料，以及需要判断条件的候选正文。
+
 方法格式 2 在快照中保存共享模块库 `modules`。模块由 `key`、`name`、`body`、`activateWhen`、`isEnabled` 与正整数 `version` 组成。步骤的固定键 `modules` 和按需键 `mayActivate` 不得重复或指向库外。阶段可设整体指导 `instruction`、开场说明 `openingMessage` 与末步成果名 `deliverable`。格式 1 的快照与指纹保持原样，沿用人工确认。
 
 SQLite 方法摘要列表只读取并校验摘要元数据。方法详情与作品查询会校验方法快照摘要、定义和引用；作品查询还会校验持久化分集的连续编号。作品列表按更新时间和 ID 降序续页。新建作品先核对同域当前原文版本，并永久保存该版本起点。只有工作台 provider 持有 CHN 的 `PlaybookChains`。派发和采纳必须使用同一个 PLY 运行 ID。普通 `ctx.chains.apply` 无权采纳工作台候选。拒绝不写文档。采纳以唯一的文档回执建立检查点，手改通过 `amend` 确认已绑定的 DOC 版本。读取时找不到稿件或存储失败分别返回 `HUA_PLY_NOT_FOUND` 或 `HUA_PLY_STORAGE_FAILED`，`details.causeCode` 保留 DOC 错误码，作品修订和检查点不变。交接只返回仍然有效的交付稿版本。
@@ -10,13 +12,15 @@ SQLite 方法摘要列表只读取并校验摘要元数据。方法详情与作�
 
 粘贴原文用 `createFromText` 在同一事务中写 DOC、作品与备份队列。同域同请求 ID 重试返回原作品，内容变化报冲突。列表含创建版原文首个非空行、归档状态和集数（不分集为 null）。`update` 修改标题、归档状态或分集，`remove` 软删除作品，保留原文、稿件和画布投影。两者检查作品修订和活动运行。删集需至少保留一集，已有采纳稿时需确认。显示集号重新连续编号，`ScriptView.episodeKeys` 按集目录顺序给出检查点和画布分区使用的永久集键，删除的键不复用。
 
+从历史结果继续或重做时，`previewReopen` 沿已保存的检查点引用追踪当前稿，忽略只约束顺序的前置步骤。`reopen` 在写事务中重算预览，作品修订、原文或稿件版本发生变化、存在活动任务时拒绝执行。确认后将所选版本及原依据追加到 DOC，同时追加检查点、递增作品修订。重做时本步保持待写，重新生成仍需走单步写作流程。继续时若原依据已经过期，仍提示更新。后续旧稿原样保留。
+
 Host 提交变更后发送通知，消费方按载荷中的标识重新查询。
 
 | 事件 | 载荷 | 通知内容 |
 | --- | --- | --- |
 | `hua/playbooks/changed` | `PlaybookChanged` | 方法发布、作品创建或修订涉及的作用域和记录 |
 | `hua/playbooks/run` | `PlaybookRunEvent` | 单步运行的位置、状态、链运行 ID 和错误码。首次找回链运行 ID 时即使仍为 `unknown` 也通知一次 |
-| `hua/playbooks/checkpoint` | `PlaybookCheckpointEvent` | 采纳或手改后的作品修订、位置、检查点序号和文档版本 |
+| `hua/playbooks/checkpoint` | `PlaybookCheckpointEvent` | 采纳、手改或切换历史结果后的作品修订、位置、检查点序号和文档版本 |
 
 `createFakePlaybooks` 接收同一个 DOC 服务、`createFakeChains` 的 `chains` 和 `playbooks`（传给 `playbookChains`），以及 Host 绑定的 `canAccess`、`approved` 和 `origin`。每个实例独立保存记录。测试可通过 `onChanged`、`onRun`、`onCheckpoint` 接收通知，使用 `reconcile` 模拟 Host 收到链终态后的回查。内存服务不建表、不启动真实 job，也不持久化记录。
 
@@ -79,3 +83,5 @@ SQLite 中 `inputs_json` 为直接材料数组。原文保存 `documentId`、`ve
 `defaultMethod(language)` 返回独立的中英文方法副本。梗概、大纲、分集细纲、分集正文分别有 5、6、6、6 步，使用 M01–M41 的执行正文。每步读取原文、前面阶段的成果和本阶段前序稿。细纲与正文每步还通过指向本阶段的 `continuity.stageId` 读取前三集内已采纳的成果，缺稿时跳过该集，不向前补足。正文的 `follows_delivery.after` 允许额外读取下一集已有的细纲，细纲的 `continuity.stageId` 选择跟随阶段最近两份有效前集正文。未指定这些字段的旧方法保留原有行为。
 
 在本包运行 `node scripts/default-method.mjs` 从只读的 `reference/mina` 重新生成。脚本用 mina 的 `source-manifest.ts` 逐项核对 `sources/zh-Hans/2026-09-05/manifest.json` 中的路径、字节数和 SHA-256，重编译并比对独立步骤正文，再提取双语模板与时间线参考。加 `--check` 仅验证。运行时不读取参考仓库。
+
+稿件修改记录沿用 DOC 的相邻版本。`draftChanges` 按行编号并缩小到实际修改范围，`reverseDraft` 在当前稿上预览撤销或重做。两版合计超过一百万个 UTF-16 码元、计算超过一秒或超过五千处修改时禁用局部操作。冲突处理完毕后，调用方仍须按预览所用版本保存。

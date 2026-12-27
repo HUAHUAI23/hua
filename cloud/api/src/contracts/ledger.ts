@@ -30,10 +30,11 @@ export type Grant = { transactionId: string; balance: bigint }
 /**
  * What the gateway reports about the call behind an overdue hold. The gateway ends a call and its hold
  * in one transaction, so `closed` means the hold is no longer open. `running` needs verifiable progress:
- * a live lease or a check that is not yet due.
+ * a live lease or a scheduled provider check. Only sent calls with an idle, unknown outcome enter
+ * `review`. An early inspection reports `unsent` so the patrol can wait without alerting.
  */
-export type CallState = 'closed' | 'running' | 'unverified'
-/** Implemented by the gateway. Call it only for a hold whose deadline has passed: it frees a call never sent. */
+export type CallState = 'closed' | 'running' | 'review' | 'unsent' | 'unverified'
+/** Implemented by the gateway. Only the expiry check may close a call. Early inspection is read-only. */
 export type CallCheck = (accountId: string, ref: CallRef) => Promise<CallState>
 
 /** Tx belongs to the caller's gateway transaction. Only verified usage and grant sources may cross this interface. */

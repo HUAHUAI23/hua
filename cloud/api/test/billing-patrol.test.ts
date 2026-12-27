@@ -43,6 +43,7 @@ async function setup(db: CloudDatabase) {
     },
     ledger,
     renewMs: 60_000,
+    reviewMs: 600_000,
     alertAfterMs: 120_000,
     alert: async ({ holdId }, reason) => { alerts.push({ holdId, reason }) },
   })
@@ -82,6 +83,17 @@ describe.skipIf(!hasPostgres)('hold patrol', () => {
     expect(await row(hold.holdId)).toMatchObject({ status: 'held', review_reason: null })
     expect(alerts).toEqual([])
   }))
+
+  it('caps a review at the maximum hold age and waits until that deadline after notifying the operator', () =>
+    withPatrol(async fixture => {
+      const { gateway, advance, expiry, alerts } = fixture
+      const hold = await fixture.reserve()
+      gateway.state = async () => 'review'
+      expect(await advance(61)).toBe(1)
+      expect(await expiry(hold.holdId)).toEqual(after(600))
+      expect(alerts).toEqual([{ holdId: hold.holdId, reason: 'unverified' }])
+      expect(await advance(599)).toBe(0)
+    }))
 
   it('keeps an unverified hold frozen, backs off and alerts once it has waited too long', () => withPatrol(async fixture => {
     const { account, ledger, gateway, advance, expiry, row, alerts } = fixture
@@ -182,8 +194,8 @@ describe.skipIf(!hasPostgres)('hold patrol', () => {
 })
 
 it.each([
-  { renewMs: 0, alertAfterMs: 0 }, { renewMs: 1.5, alertAfterMs: 0 }, { renewMs: 1, alertAfterMs: -1 },
+  { renewMs: 1, reviewMs: 0, alertAfterMs: 0 }, { renewMs: 0, alertAfterMs: 0 }, { renewMs: 1.5, alertAfterMs: 0 }, { renewMs: 1, alertAfterMs: -1 },
 ])('rejects invalid patrol timing %o', timing => {
-  const options = { check: async () => 'closed' as const, ledger: { renew: async () => new Date() }, alert: async () => {} }
+  const options = { reviewMs: 600_000, check: async () => 'closed' as const, ledger: { renew: async () => new Date() }, alert: async () => {} }
   expect(() => new HoldPatrol(undefined as never, { ...options, ...timing })).toThrow(RangeError)
 })

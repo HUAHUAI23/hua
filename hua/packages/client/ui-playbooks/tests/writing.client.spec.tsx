@@ -330,6 +330,89 @@ describe('写作', () => {
   })
 })
 
+describe('步骤历史', () => {
+  it('完成三步后从第一步旧结果重做，后两步需更新，旧稿可读且能切回继续', async () => {
+    const { mount, canvasId, work, playbooks, adopt, documents, execute } = setup({ episodes: 1 })
+    await adopt(at.outline)
+    await adopt(at.outline)
+    await adopt(at.cast)
+    await adopt(at.episode(1))
+    const completed = playbooks.read(work.id, at.outline)
+    expect(completed.progress).toEqual({ completed: 3, total: 3 })
+    const last = playbooks.handoff(work.id, 1)
+    const place = createPlaceStore()
+    place.write({ open: { canvasId, scriptId: work.id, title: work.title, position: at.outline } })
+    mount(place)
+    await waitFor(() => { expect(editor().value).toBe('稿件 2') })
+    fireEvent.click(button(zh.stepHistory))
+    fireEvent.click(button(/v1 ·/))
+    await screen.findByText('稿件 1')
+    fireEvent.click(button(zh.redoStep))
+    const dialog = within(await screen.findByTestId('writing-checkpoints'))
+    await dialog.findByText(zh.affectedSteps)
+    expect(dialog.getByText('人物设定')).toBeTruthy()
+    expect(dialog.getByText(/第 1 集 · 分集正文/)).toBeTruthy()
+    expect(playbooks.read(work.id).revision).toBe(completed.revision)
+    fireEvent.click(button(zh.confirmRedo))
+    await waitFor(() => { expect(steps().map(item => item.dataset.status)).toEqual(['redo', 'redo']) })
+    expect(stages()[1]!.dataset.stageState).toBe('redo')
+    expect(execute).toHaveBeenCalledTimes(4)
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    fireEvent.click(steps()[1]!)
+    await waitFor(() => { expect(editor().value).toBe('稿件 3') })
+    expect(documents.read(last.documentId, { version: last.version }).content).toBe('稿件 4')
+    fireEvent.click(steps()[0]!)
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    fireEvent.click(button(zh.stepHistory))
+    fireEvent.click(button(/v2 ·/))
+    await screen.findByText('稿件 2')
+    fireEvent.click(button(zh.continueHere))
+    fireEvent.click(await screen.findByRole('button', { name: zh.confirmContinue }))
+    await waitFor(() => { expect(steps()[1]!.getAttribute('aria-current')).toBe('step') })
+    expect(steps()[0]!.dataset.status).toBe('done')
+    const latest = playbooks.read(work.id, at.outline).checkpoints.at(-1)!
+    expect(documents.read(latest.documentId).content).toBe('稿件 2')
+  })
+
+  it('只按实际引用列出影响，不包含仅按顺序解锁的后续步骤', async () => {
+    const planning = STAGED_METHOD.stages[0]!
+    const independent = { ...planning.steps[1]!, context: [{ kind: 'source' as const }] }
+    const method = { ...STAGED_METHOD, stages: [{ ...planning, steps: [planning.steps[0]!, independent] }, STAGED_METHOD.stages[1]!] }
+    const { work, playbooks, adopt } = setup({ episodes: 1, method })
+    await adopt(at.outline)
+    await adopt(at.cast)
+    await adopt(at.episode(1))
+    const view = playbooks.read(work.id, at.outline)
+    const target = { scriptId: work.id, expectedRevision: view.revision, position: at.outline, checkpointId: view.checkpoints[0]!.id, mode: 'redo' } as const
+    const plan = playbooks.previewReopen(target)
+    expect(plan.affected).toEqual([])
+    expect(playbooks.reopen(target, plan.fingerprint, 'person').progress.completed).toBe(2)
+  })
+
+  it('确认期间有人改稿，提示重新预览，保留新内容', async () => {
+    const { open, work, playbooks, adopt, documents, actions } = setup()
+    const preview = vi.spyOn(actions, 'previewReopen')
+    await adopt(at.outline)
+    await open()
+    fireEvent.click(steps()[0]!)
+    fireEvent.click(await screen.findByRole('button', { name: zh.stepHistory }))
+    await waitFor(() => { expect(button(zh.redoStep).disabled).toBe(false) })
+    fireEvent.click(button(zh.redoStep))
+    await screen.findByText(zh.noAffectedSteps)
+    const cp = playbooks.read(work.id, at.outline).checkpoints[0]!
+    documents.save(cp.documentId, '另一端的新稿', { author: 'person', expectedVersion: 1 })
+    fireEvent.click(button(zh.confirmRedo))
+    await screen.findByText(zh.reopenChanged)
+    expect(button(zh.confirmRedo).disabled).toBe(true)
+    expect(documents.read(cp.documentId).content).toBe('另一端的新稿')
+    await waitFor(() => { expect(button(zh.refreshImpact).disabled).toBe(false) })
+    fireEvent.click(button(zh.refreshImpact))
+    expect(preview).toHaveBeenCalledTimes(2)
+    await waitFor(() => { expect(button(zh.confirmRedo).disabled).toBe(false) })
+    expect(screen.getByText(/另存为 v3/)).toBeTruthy()
+  })
+})
+
 describe('稿件', () => {
   it('直接修改并保存，采用后才用于后续步骤', async () => {
     const { open, adopt, work, playbooks, documents } = setup()
@@ -395,6 +478,79 @@ describe('稿件', () => {
     await waitFor(() => { expect(button(zh.barAmend).disabled).toBe(false) })
     fireEvent.click(button(zh.barAmend))
     await waitFor(() => { expect(playbooks.read(work.id, at.outline).checkpoints.map(item => item.version)).toEqual([1, 3]) })
+  })
+
+  it('选区讨论和改写追加到同一会话，送出要求前不动原稿', async () => {
+    const { adopt, actions, work, documents, playbooks } = setup()
+    await adopt(at.outline)
+    const id = playbooks.read(work.id, at.outline).checkpoints[0]!.documentId
+    const dock = createConversationDock()
+    const append = vi.fn(() => true)
+    dock.set({ element: document.createElement('div'), append })
+    render(<PlaybooksWorkspace actions={actions} dock={dock} documentCopy={documentCopy} place={createPlaceStore()}
+      queryClient={createPlaybooksQueryClient()} t={createTranslator('zh')} />)
+    fireEvent.click(await screen.findByTestId(`playbook-script-card-${work.id}`))
+    await waitFor(() => { expect(primary().disabled).toBe(false) })
+    fireEvent.click(steps()[0]!)
+    await screen.findByTestId('editor')
+    for (const label of [zh.discussSelection, zh.rewriteSelection]) {
+      editor().focus()
+      editor().setSelectionRange(0, 2)
+      fireEvent.select(editor())
+      fireEvent.click(await screen.findByRole('button', { name: label }))
+      editor().blur()
+    }
+    expect(append).toHaveBeenNthCalledWith(1, expect.stringContaining('只讨论'))
+    expect(append).toHaveBeenNthCalledWith(2, expect.stringMatching(/playbook_rewrite_selection.*"original":"稿件","start":0/))
+    expect(documents.history(id)).toHaveLength(1)
+  })
+
+  it('时间线中预览并只撤销选中的旧改写，保留后补正文及其他改写', async () => {
+    const { open, adopt, work, playbooks, documents } = setup()
+    await adopt(at.outline)
+    const id = playbooks.read(work.id, at.outline).checkpoints[0]!.documentId
+    const before = '雨夜\n灯亮了\n尾声'
+    const after = '雪夜\n灯亮了\n离别'
+    documents.save(id, before, { expectedVersion: 1, author: 'person' })
+    documents.save(id, after, { expectedVersion: 2, author: 'agent' })
+    await open()
+    fireEvent.click(steps()[0]!)
+    await screen.findByTestId('editor')
+    fireEvent.change(editor(), { target: { value: after + '\n手动补记' } })
+    fireEvent.click(button(zh.draftSave))
+    await waitFor(() => { expect(documents.read(id).version).toBe(4) })
+    fireEvent.click(screen.getByRole('tab', { name: zh.tabVersions }))
+    fireEvent.click(await screen.findByRole('button', { name: /v3 · AI/ }))
+    fireEvent.click(button(zh.revisionFull))
+    await screen.findByText('雪夜 灯亮了 离别')
+    fireEvent.click(button(zh.compareDraft))
+    expect(screen.getByTestId('diff').textContent).toContain('v4 雪夜')
+    fireEvent.click(button(zh.revisionDiff))
+    fireEvent.click(screen.getAllByRole('checkbox')[1]!)
+    fireEvent.click(button(zh.undoDraft))
+    expect(screen.getByTestId('diff').textContent).toContain('v5 雨夜\n灯亮了\n离别\n手动补记')
+    expect(documents.history(id)).toHaveLength(4)
+    fireEvent.click(button(zh.saveRevision))
+    await waitFor(() => { expect(documents.read(id)).toMatchObject({ content: '雨夜\n灯亮了\n离别\n手动补记', version: 5 }) })
+    expect(documents.read(id, { version: 3 }).content).toBe(after)
+  })
+
+  it('重叠时先决定保留哪一版，确认后才追加', async () => {
+    const { open, adopt, work, playbooks, documents } = setup()
+    await adopt(at.outline)
+    const id = playbooks.read(work.id, at.outline).checkpoints[0]!.documentId
+    documents.save(id, '雨夜', { expectedVersion: 1, author: 'agent' })
+    documents.save(id, '清晨', { expectedVersion: 2, author: 'person' })
+    await open()
+    fireEvent.click(steps()[0]!)
+    fireEvent.click(await screen.findByRole('tab', { name: zh.tabVersions }))
+    fireEvent.click(await screen.findByRole('button', { name: /v2 · AI/ }))
+    fireEvent.click(await screen.findByRole('button', { name: zh.undoDraft }))
+    expect(button(zh.saveRevision).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('radio', { name: /使用预览内容/ }))
+    expect(documents.history(id)).toHaveLength(3)
+    fireEvent.click(button(zh.saveRevision))
+    await waitFor(() => { expect(documents.read(id)).toMatchObject({ content: '稿件 1', version: 4 }) })
   })
 
   it('比较版本并恢复旧版为新的修改', async () => {

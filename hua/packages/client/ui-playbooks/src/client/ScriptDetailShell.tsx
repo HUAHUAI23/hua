@@ -12,6 +12,7 @@ import { useConversationTarget, WRITING_CONVERSATION, type ConversationDock } fr
 import { extractPlaybookErrorCode, isSamePlaybookScope, mapPlaybookErrorKey } from './domain.ts'
 import { episodeLabel, formatMessage, type TranslateFn } from './locales.ts'
 import { ManuscriptPanel, type ManuscriptTab } from './ManuscriptPanel.tsx'
+import { CheckpointDialog } from './CheckpointDialog.tsx'
 import { MaterialsDialog } from './MaterialsDialog.tsx'
 import type { PlaceStore } from './place.ts'
 import { primaryAction, samePosition, stepItems } from './progress.ts'
@@ -106,6 +107,7 @@ export function ScriptDetailShell({
   const lastFocus = useRef(focus)
   const [panel, setPanel] = useState(() => place.read().panel)
   const [expanded, setExpanded] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
   const [tab, setTab] = useState<ManuscriptTab>('text')
   const [materials, setMaterials] = useState(false)
   const [requests, setRequests] = useState<Readonly<Record<string, string>>>({})
@@ -206,8 +208,11 @@ export function ScriptDetailShell({
     const previous = followed.current
     followed.current = { run: activeRun?.id }
     if (!previous || previous.run === activeRun?.id) return
-    if (activeRun && !samePosition(activeRun.position, lastFocus.current)) setFocus(activeRun.position)
-  }, [activeRun, view])
+    if (activeRun && !samePosition(activeRun.position, lastFocus.current)) {
+      if (historyOpen) return
+      setFocus(activeRun.position)
+    }
+  }, [activeRun, historyOpen, view])
 
   const steps = view ? stepItems(view, activeFocus) : []
   const step = steps.find(item => item.current)
@@ -242,6 +247,15 @@ export function ScriptDetailShell({
   })
   const resizePanel = useHandler((width: number) => { savePanel({ ...panel, width }) })
   const toggleExpanded = useCallback(() => { setExpanded(value => !value) }, [])
+  const showHistory = useHandler(() => { setHistoryOpen(true) })
+  const closeHistory = useHandler(() => { setHistoryOpen(false) })
+  const reopened = useHandler((next: ScriptView) => {
+    setHistoryOpen(false)
+    setSyncedView(next)
+    navigate(next.focus)
+    openPanel()
+    reload()
+  })
   const openMaterials = useCallback(() => { setMaterials(true) }, [])
   const closeMaterials = useCallback(() => { setMaterials(false) }, [])
   const openSource = useCallback(() => { navigate(null) }, [navigate])
@@ -349,6 +363,7 @@ export function ScriptDetailShell({
 
       <div className={styles.rail}>
         <StepRail onSelect={navigate} steps={steps} t={t} />
+        {manuscript.saved ? <Button onClick={showHistory} variant="ghost">{t('stepHistory')}</Button> : null}
         {hasManuscript && panel.closed
           ? <Button onClick={openPanel} variant="ghost">{t('openManuscript')}</Button> : null}
       </div>
@@ -370,6 +385,7 @@ export function ScriptDetailShell({
             step={step}
             t={t}
             tab={tab}
+            target={target}
             view={focused}
             writing={writing}
           />
@@ -414,6 +430,11 @@ export function ScriptDetailShell({
         <footer className={styles.actionBar}><p className={styles.actionHint} data-testid="script-detail-loading" role="status">{failed ? '' : t('detailLoading')}</p></footer>
       )}
 
+      {historyOpen && focused && manuscript.saved && step ? (
+        <CheckpointDialog actions={actions} key={requestKey} latest={manuscript.saved} manuscript={manuscript}
+          locked={locked} onClose={closeHistory} onReopened={reopened} reload={reload}
+          t={t} title={[stage?.title, step.title].filter(Boolean).join(' · ')} view={focused} />
+      ) : null}
       {materials && view ? (
         <MaterialsDialog
           onClose={closeMaterials}

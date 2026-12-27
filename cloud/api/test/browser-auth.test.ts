@@ -18,7 +18,8 @@ it('declines a device without issuing a callback code or allowing approval in an
 })
 
 it('requires registration consent, keeps a failed challenge retryable and separates device approval from login', async () => {
-  const { app } = createFakeCloud()
+  const now = new Date()
+  const { app } = createFakeCloud(now)
   for (const purpose of ['register', 'login']) {
     const { user_code, post, page } = await startBrowserLogin(app)
     const login = await (await page()).text()
@@ -55,6 +56,7 @@ it('requires registration consent, keeps a failed challenge retryable and separa
     expect((await post(verifyPath, verified)).status).toBe(401)
     expect((await post('/auth/authorize', {})).status).toBe(401)
     await confirmAndExchange(app, user_code, session)
+    now.setTime(now.getTime() + 60_000)
   }
 })
 
@@ -79,7 +81,10 @@ it('rejects cross-origin forms and expired devices before sending or consuming a
 
 it('retains password retry and login when SMS is absent or captcha delivery fails', async () => {
   const withoutSms = await startBrowserLogin(createAuthFixture().app)
-  expect(await (await withoutSms.page()).text()).not.toContain(sendPath)
+  const passwordOnly = await (await withoutSms.page()).text()
+  expect(passwordOnly).not.toContain(sendPath)
+  expect(passwordOnly).toContain('SMS is temporarily unavailable')
+  expect(passwordOnly).toContain('action="/auth/login"')
   let available = true
   const { app } = createAuthApp(new RouteRepository(), new Date(), {
     async send() { throw new Error('Unexpected send') },

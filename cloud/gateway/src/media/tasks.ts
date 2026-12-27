@@ -626,7 +626,7 @@ export class GatewayMediaPoller {
     switch (poll.status) {
       case 'queued':
       case 'running':
-        await rescheduleMedia(db, lease, this.#nextCheck(poll.retryAfterMs), row.cancel_requested)
+        await rescheduleMedia(db, lease, this.#nextCheck(poll.retryAfterMs), row.cancel_requested, true)
         return
       case 'cancelled': {
         const closed = await settlements.release(lease, { from: currentStatus, to: 'cancelled' })

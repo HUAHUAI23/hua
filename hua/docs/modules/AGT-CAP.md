@@ -46,6 +46,7 @@
 | `canvasImages.changeVideoInput` | 已有工具 | `canvas_update_node` | 通过 mediaSlots 同步素材用途与边 |
 | `canvasImages.run` | 已有工具 | `generate_image` | 返回生成任务 ID |
 | `canvasImages.estimateNode` | 已有工具 | `generate_image`、`generate_video`、`flow_run` | 生成前展示预计费用，不单独审批 |
+| `canvasImages.quoteNode` | 已有工具 | `flow_run` | 运行前免费估价，按当前节点参数与云端连接计算 |
 | `canvasImages.runNode` | 已有工具 | `generate_image`、`generate_video`、`flow_run` | 单节点运行 |
 | `canvasImages.runGroup` | 缺工具 | `run_flow` | C4 · flow_run 可跑整组，缺 memberIds 子集 |
 | `canvasImages.runDownstream` | 缺工具 | `run_downstream` | C4 · 支持起点和可选终点 until，返回运行 ID |
@@ -117,7 +118,7 @@
 | `playbooks.list` | 已有工具 | `playbook_read` | 作品列表 |
 | `playbooks.read` | 已有工具 | `playbook_read` | 焦点、阶段与检查点 |
 | `playbooks.listMethods` | 已有工具 | `playbook_read` | 方法列表 |
-| `playbooks.method` | 已有工具 | `playbook_read` | 方法步骤 |
+| `playbooks.method` | 已有工具 | `playbook_read` | 方法步骤与发送内容预览 |
 | `playbooks.publish` | 已有工具 | `playbook_publish` | 发布不可变方法 |
 | `playbooks.copyMethod` | 已有工具 | `playbook_copy` | 复制方法 |
 | `playbooks.renameMethod` | 已有工具 | `playbook_rename_method` | 重命名方法 |
@@ -133,6 +134,8 @@
 | `playbooks.cancel` | 已有工具 | `cancel_task` | 请求取消 |
 | `playbooks.reconcile` | 已有工具 | `check_task` | 回执核对 |
 | `playbooks.decide` | 已有工具 | `playbook_decide` | 采纳或拒绝 |
+| `playbooks.previewReopen` | 已有工具 | `playbook_continue`、`playbook_redo_step` | 确认前展示受影响的步骤和稿件 |
+| `playbooks.reopen` | 已有工具 | `playbook_continue`、`playbook_redo_step` | 按预览切换历史检查点 |
 | `playbooks.amend` | 已有工具 | `playbook_amend` | 确认手改稿 |
 | `playbooks.handoff` | 已有工具 | `playbook_handoff` | 确切采纳版本 |
 | `playbooks.watch` | 纯显示状态 | — | 工作台状态推送 |
@@ -170,6 +173,7 @@
 | `connections.getModelPrice` | 缺工具 | `read_model_price` | M5 · 返回指定厂商与模型的价格、单位、币种 |
 | `connections.saveModelPrice` | 缺工具 | `save_model_price` | M6 · 写入本地单价，返回记录 |
 | `connections.removeModelPrice` | 缺工具 | `remove_model_price` | M6 · 删除本地单价，返回生效来源 |
+| `connections.followSources` | 纯显示状态 | — | 各能力的计费来源变更流 |
 | `connections.followHealth` | 纯显示状态 | — | 连接健康变更流，当前值见 M2 |
 | `huaUsage.breakdown` | 缺工具 | `read_usage` | U1 · 按时间和模型汇总用量与费用 |
 | `huaAccount.state` | 缺工具 | `read_account` | U2 · 登录和离线状态，仅返回必要的脱敏身份 |
@@ -269,6 +273,12 @@
 | `playbook_handoff` | 工作台 | 是 | `read_handoff` | 采纳版本与阻塞路径 |
 | `playbook_run` | 工作台 | 否 | `write_script`、`revise_script` | 按当前作品阶段写或改，返回作品的新版本与阶段 |
 | `playbook_decide` | 工作台 | 否 | `accept_draft`、`reject_draft` | 作者明确指示后分别返回检查点或拒绝结果 |
+| `playbook_revisions` | 工作台 | 是 | `playbook_revisions` | 稿件版本、作者、时间与逐处修改摘要 |
+| `playbook_rewrite_selection` | 工作台 | 是 | `playbook_rewrite_selection` | 预览并确认选区改写后返回新稿版本 |
+| `playbook_undo_change` | 工作台 | 是 | `playbook_undo_change` | 撤销指定修改的冲突或确认后的新版本 |
+| `playbook_redo_change` | 工作台 | 是 | `playbook_redo_change` | 重做指定修改的冲突或确认后的新版本 |
+| `playbook_continue` | 工作台 | 是 | `playbook_continue` | 从旧结果继续，返回新版本和下一位置 |
+| `playbook_redo_step` | 工作台 | 是 | `playbook_redo_step` | 回到历史步骤，返回待写位置和新版本 |
 | `playbook_amend` | 工作台 | 是 | `confirm_revision` | 将手改版本确认为检查点 |
 | `reference_analyze` | 参考片 | 是 | `analyze_reference` | 从附件或节点启动拆解，返回参考片、运行和作业 ID |
 | `reference_read` | 参考片 | 是 | `read_reference` | 列出参考片或读取拆解、分镜和复刻选择 |

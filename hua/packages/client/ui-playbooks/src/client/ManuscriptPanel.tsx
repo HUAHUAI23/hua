@@ -5,8 +5,10 @@ import {
   IconCloseOutlineRegular, IconFullscreenOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { DocumentPlateEditor, VersionDiffView, type DocumentEditorLabels, type TranslateFn as DocumentCopy } from '@hua/ui-documents/client'
-import { Button, Select } from '@hua/ui-kit/client'
+import { Button } from '@hua/ui-kit/client'
 import type { Position, ScriptView } from '@hua/playbooks/types'
+import { RevisionHistory } from './RevisionHistory.tsx'
+import type { ConversationTarget } from './conversationDock.tsx'
 import { BasisPath } from './BasisPath.tsx'
 import { formatMessage, type TranslateFn, writingTokens } from './locales.ts'
 import type { StepItem } from './progress.ts'
@@ -33,70 +35,14 @@ function editorLabels(t: DocumentCopy): DocumentEditorLabels {
   }
 }
 
-/** 选择较早的版本与当前稿比较，可恢复为新的修改。 */
-function Versions({ actions, manuscript, documentCopy, locked, t }: {
-  readonly actions: PlaybooksActions
-  readonly manuscript: ManuscriptState
-  readonly documentCopy: DocumentCopy
-  readonly locked: boolean
-  readonly t: TranslateFn
-}) {
-  const { data, saved } = manuscript
-  const [selected, select] = useState<number>()
-  const current = data?.current
-  const older = data?.history.filter(item => item.version < data.current.version) ?? []
-  // 有未确认的修改时，默认与已采用的版本比较。
-  const initial = current?.version === saved?.version ? older[0]?.version : saved?.version
-  const base = older.some(item => item.version === selected) ? selected : initial
-  const comparison = useQuery({
-    queryKey: ['hua', 'playbooks', 'version', saved?.documentId, base],
-    enabled: saved !== undefined && base !== undefined,
-    queryFn: () => {
-      if (!saved) throw new Error('Missing checkpoint')
-      return actions.readDraft(saved.documentId, base)
-    },
-  })
-  const choose = useCallback((value: string) => { select(Number(value)) }, [])
-  const restore = useHandler(() => { if (base !== undefined) void manuscript.restore(base) })
-  const retry = useHandler(() => { void comparison.refetch() })
-  if (!current || base === undefined) return <p className={styles.empty}>{t('versionsEmpty')}</p>
-  return (
-    <div className={styles.versions}>
-      <div className={styles.toolbar}>
-        <Select
-          aria-label={t('compareDraft')}
-          onChange={choose}
-          options={older.map(item => ({
-            value: String(item.version),
-            label: item.version === saved?.version ? formatMessage(t('adoptedDraft'), { version: item.version }) : `v${String(item.version)}`,
-          }))}
-          value={String(base)}
-        />
-        <Button disabled={locked || manuscript.dirty || !comparison.data} onClick={restore}>
-          {formatMessage(t('restoreDraft'), { version: base })}
-        </Button>
-      </div>
-      <VersionDiffView
-        afterContent={current.content}
-        baseVersion={base}
-        beforeContent={comparison.data?.content}
-        errorMessage={comparison.isError ? t('draftError') : undefined}
-        isLoading={comparison.isLoading}
-        onRetry={retry}
-        t={documentCopy}
-        targetVersion={current.version}
-      />
-    </div>
-  )
-}
-
 /**
  * @param props - 焦点步骤的稿件、候选稿、当前视图与面板布局操作。
  * @returns 稿件面板。候选稿只读，采用后才可编辑。
  */
 export function ManuscriptPanel({
-  view, step, actions, manuscript, writing, tab, expanded, locked, documentCopy, navigate, onTab, onOpenDocument, onToggleExpanded, onClose, t,
+  view, step, target, actions, manuscript, writing, tab, expanded, locked, documentCopy, navigate, onTab, onOpenDocument, onToggleExpanded, onClose, t,
 }: {
+  readonly target: ConversationTarget | undefined
   readonly view: ScriptView
   readonly step: StepItem | undefined
   readonly actions: PlaybooksActions
@@ -115,6 +61,8 @@ export function ManuscriptPanel({
   readonly t: TranslateFn
 }) {
   const [comparing, setComparing] = useState(false)
+  const [selection, select] = useState<{ text: string, source: string, version: number, start?: number }>()
+  const [failed, setFailed] = useState(false)
   const labels = useMemo(() => editorLabels(documentCopy), [documentCopy])
   const { data, saved, dirty, text } = manuscript
   const { candidate, usage } = writing
@@ -131,6 +79,20 @@ export function ManuscriptPanel({
   const toggleComparing = useCallback(() => { setComparing(value => !value) }, [])
   const title = step?.title ?? ''
   const version = data?.current.version
+  const selected = tab === 'text' && candidate === undefined && selection?.source === text && selection.version === version ? selection : undefined
+  const ask = (rewrite: boolean) => {
+    if (!selected || !data) return
+    const context = {
+      scriptId: view.id, position: view.focus, draft: { documentId: data.current.documentId, version },
+      original: selected.text, start: selected.start,
+    }
+    const appended = target?.append(formatMessage(t(rewrite ? 'rewritePrompt' : 'discussPrompt'), { selection: JSON.stringify(context) }))
+    setFailed(!appended)
+    if (appended) select(undefined)
+  }
+  const discuss = useHandler(() => { ask(false) })
+  const rewrite = useHandler(() => { ask(true) })
+  const cancel = useHandler(() => { select(undefined) })
   const chip = candidate !== undefined ? t('writingCandidate')
     : dirty ? t('draftUnsaved')
     : version === undefined || !saved ? undefined
@@ -158,7 +120,11 @@ export function ManuscriptPanel({
               aria-selected={tab === id}
               className={styles.tab}
               key={id}
-              onClick={() => { onTab(id) }}
+              onClick={() => {
+                select(undefined)
+                if (id === 'versions' && !manuscript.busy) manuscript.retry()
+                onTab(id)
+              }}
               role="tab"
               type="button"
             >
@@ -175,7 +141,20 @@ export function ManuscriptPanel({
         </button>
       </header>
 
-      <div className={styles.manuscriptBody} role="tabpanel">
+      <div className={styles.manuscriptBody} role="tabpanel" onSelect={event => {
+        if (tab !== 'text' || candidate !== undefined || version === undefined) return
+        const field = event.target
+        const range = window.getSelection()
+        const value = field instanceof HTMLTextAreaElement
+          ? field.value.slice(field.selectionStart, field.selectionEnd)
+          : range && event.currentTarget.contains(range.anchorNode) && event.currentTarget.contains(range.focusNode)
+            ? range.toString() : ''
+        setFailed(false)
+        if (!value.trim()) { select(undefined); return }
+        const start = field instanceof HTMLTextAreaElement ? field.selectionStart : text.indexOf(value)
+        const unique = start >= 0 && (field instanceof HTMLTextAreaElement || start === text.lastIndexOf(value))
+        select({ text: value, source: text, version, ...(unique && { start }) })
+      }}>
         {tab === 'basis' ? (
           <div className={styles.basis}>
             <BasisPath navigate={navigate} pending={data} t={t} view={view} />
@@ -185,7 +164,7 @@ export function ManuscriptPanel({
             {saved ? <Button onClick={onOpenDocument}>{t(data?.basis?.stale ? 'syncDraft' : 'editDraft')}</Button> : null}
           </div>
         ) : tab === 'versions' ? (
-          <Versions actions={actions} documentCopy={documentCopy} key={saved?.documentId} locked={locked} manuscript={manuscript} t={t} />
+          <RevisionHistory actions={actions} documentCopy={documentCopy} key={saved?.documentId} locked={locked} manuscript={manuscript} t={t} />
         ) : candidate !== undefined ? (
           comparing && saved ? (
             <VersionDiffView
@@ -215,6 +194,20 @@ export function ManuscriptPanel({
         ) : <p className={styles.empty} role="status">{t(manuscript.loading ? 'detailLoading' : 'manuscriptEmpty')}</p>}
       </div>
 
+      {selected ? (
+        <div className={styles.selection}>
+          <div className={styles.selectionText} title={selected.text}>{selected.text}</div>
+          <div className={styles.toolbar}>
+            <Button onClick={discuss}>{t('discussSelection')}</Button>
+            <Button disabled={locked || dirty || selected.start === undefined} onClick={rewrite} variant="primary">
+              {t('rewriteSelection')}
+            </Button>
+            <Button onClick={cancel} variant="ghost">{t('cancel')}</Button>
+          </div>
+          {dirty || selected.start === undefined ? <span className={styles.muted}>{t(dirty ? 'saveBeforeChange' : 'selectionAmbiguous')}</span> : null}
+          {failed ? <span role="alert">{t('selectionFailed')}</span> : null}
+        </div>
+      ) : null}
       {tab === 'text' && (candidate !== undefined ? saved !== undefined : data !== undefined) ? (
         <footer className={styles.manuscriptFooter}>
           {candidate !== undefined ? (
@@ -225,6 +218,7 @@ export function ManuscriptPanel({
             <>
               <span className={styles.muted}>{formatMessage(t('characters'), { count: text.length })}</span>
               <span className={styles.muted} role="status">{t(dirty ? 'draftUnsavedHint' : 'draftSaved')}</span>
+              <Button disabled={locked} onClick={manuscript.retry} variant="ghost">{t('refreshDraft')}</Button>
               <Button busy={manuscript.busy && dirty} disabled={!dirty || locked} onClick={save}>{t('draftSave')}</Button>
             </>
           )}

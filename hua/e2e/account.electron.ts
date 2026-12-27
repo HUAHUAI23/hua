@@ -1,4 +1,5 @@
 /** 账号设置在产品 profile 中的验收：公开价格、登录后的会员与额度、购买与账单、离线与重连。 */
+import { join } from 'node:path'
 import { expect, test, type ElectronApplication, type Locator, type Page } from 'playwright/test'
 import { ACCESS_TOKEN_SECONDS, startAccountCloud, type AccountCloud } from './fixtures/account-cloud.ts'
 import { withApp } from './fixtures.ts'
@@ -53,6 +54,110 @@ function cloudPatch(cloud: AccountCloud): string {
     publicKeys: ${JSON.stringify({ [cloud.origin]: [cloud.publicKey] })}
 `
 }
+
+test('模型设置显式切换来源，对话和画布显示云端额度与报价', async () => {
+  test.setTimeout(150_000)
+  const cloud = await startAccountCloud()
+  try {
+    await withApp(async ({ page, electron, resizeWindow, openCanvas, chat: sendFirst }) => {
+      const account = await openAccount(page, electron(), resizeWindow)
+      await signIn(account, electron())
+      await expect(account.getByText('78,800')).toBeVisible()
+      const settings = page.getByRole('dialog', { name: '设置' })
+      await settings.getByRole('button', { name: 'AI 服务' }).click()
+      const source = (kind: string, name: string) =>
+        settings.locator(`[data-capability="${kind}"]`).getByRole('button', { name, exact: true })
+      await expect(settings.getByText(/专业版 · 可用 78,800 额度/u)).toBeVisible()
+      await expect(source('audio', '云端 AI')).toBeDisabled()
+      await expect(source('image', '我的连接')).toHaveAttribute('aria-pressed', 'true')
+      await source('image', '云端 AI').click()
+      await expect(source('image', '云端 AI')).toHaveAttribute('aria-pressed', 'true')
+      await page.keyboard.press('Escape')
+      await expect(settings).toHaveCount(0)
+      await openCanvas()
+      const chat = page.getByRole('complementary', { name: '对话' })
+      await expect(chat.getByText('我的连接')).toBeVisible()
+      await sendFirst('在画布上添加文本节点：清晨的湖泊')
+      await expect(chat.getByText(/已在画布上添加文本节点/u)).toBeVisible()
+      const selector = chat.getByRole('button', { name: /选择模型/u })
+      await expect(selector).toBeEnabled()
+      await selector.click()
+      await page.getByRole('menuitem', { name: /切换来源.*我的连接/u }).click()
+      await source('llm', '云端 AI').click()
+      await expect(source('llm', '云端 AI')).toHaveAttribute('aria-pressed', 'true')
+      await settings.getByText(/专业版 · 可用 78,800 额度/u).scrollIntoViewIfNeeded()
+      await screenshots(page, 'model-sources')
+      await page.keyboard.press('Escape')
+      await expect(settings).toHaveCount(0)
+      await expect(chat.getByText(/按实际 token 用量计费/u)).toBeVisible()
+      await page.getByRole('button', { name: '新建节点' }).click()
+      await page.getByRole('menuitem', { name: '生成图片' }).click()
+      await page.locator('.react-flow__node-image_generation').click()
+      const composer = page.getByTestId('generation-composer')
+      await composer.locator('textarea').fill('清晨，薄雾下的山间湖泊，湖边停着一艘木船')
+      await expect(composer.getByText('预计 24 额度')).toBeVisible()
+      await expect(composer.getByTestId('node-run-button')).toBeEnabled()
+      await expect(composer.getByText(/专业版 · 可用 78,800 额度/u)).toBeVisible()
+      await screenshots(page, 'cloud-estimate')
+      await selector.click()
+      await expect(page.getByRole('menuitem', { name: /切换来源.*78,800/u })).toBeVisible()
+      await screenshots(page, 'chat-source')
+      await page.keyboard.press('Escape')
+      await expect(selector).toHaveAttribute('aria-expanded', 'false')
+      await resizeWindow(1100, 760)
+      await expect(composer.getByTestId('node-run-button')).toBeInViewport()
+      await expect(composer.getByText('预计 24 额度')).toBeInViewport()
+      await resizeWindow(1440, 900)
+      const images = page.locator('.react-flow__node-image_generation')
+      await images.click({ position: { x: 18, y: 18 } })
+      await page.keyboard.press('ControlOrMeta+d')
+      await expect(images).toHaveCount(2)
+      const original = page.locator('.react-flow__node-image_generation:not(.selected)')
+      await original.click({ position: { x: 18, y: 18 }, modifiers: ['Shift'] })
+      const runSelected = page.getByRole('button', { name: '运行选中节点' })
+      await expect(page.getByText('预计 48 额度')).toBeInViewport()
+      await expect(runSelected).toBeEnabled()
+      await screenshots(page, 'cloud-selection')
+      await resizeWindow(1100, 760)
+      await expect(runSelected).toBeInViewport()
+      await expect(page.getByText('预计 48 额度')).toBeInViewport()
+      await resizeWindow(1440, 900)
+      await page.keyboard.press('ControlOrMeta+z')
+      await expect(images).toHaveCount(1)
+      await expect(runSelected).toHaveCount(0)
+      await images.click({ position: { x: 18, y: 18 } })
+      await composer.getByRole('button', { name: '切换来源' }).click()
+      await source('image', '我的连接').click()
+      await expect(source('image', '我的连接')).toHaveAttribute('aria-pressed', 'true')
+      await page.keyboard.press('Escape')
+      await expect(composer.getByText('我的连接')).toBeVisible()
+      await expect(composer.getByText('预计 24 额度')).toHaveCount(0)
+      await expect(composer.getByTestId('node-run-button')).toBeEnabled()
+      await page.getByRole('button', { name: '你的画布', exact: true }).click()
+      await page.getByRole('button', { name: '新建画布' }).click()
+      const draft = chat.getByPlaceholder('描述你想创作的内容')
+      await expect(draft).toBeVisible()
+      await expect(chat.getByText(/按实际 token 用量计费/u)).toBeVisible()
+      await draft.fill('保留这份草稿')
+      await expect(chat.getByRole('button', { name: '发送', exact: true })).toBeEnabled()
+      await chat.getByRole('button', { name: '切换来源' }).click()
+      await settings.getByRole('button', { name: '账号设置' }).click()
+      await account.getByRole('button', { name: '退出登录' }).click()
+      await expect(account.getByText('登录后查看会员与额度')).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(chat.getByText(/登录后查看会员与额度/u)).toBeVisible()
+      await expect(chat.getByText(/78,800/u)).toHaveCount(0)
+      await expect(draft).toHaveValue('保留这份草稿')
+      await expect(chat.getByRole('button', { name: '发送', exact: true })).toBeDisabled()
+    }, { patch: cloudPatch(cloud) + `
+- insert:
+    - id: hua-model-pricing-replay
+      name: ${JSON.stringify(join(import.meta.dirname, 'fixtures/model-pricing.mjs'))}
+` })
+  } finally {
+    await cloud.stop()
+  }
+})
 
 test('账号设置展示公开价格、会员额度和离线状态，并能重连与退出', async () => {
   test.setTimeout(150_000)

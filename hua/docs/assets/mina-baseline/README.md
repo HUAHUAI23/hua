@@ -83,3 +83,7 @@
 ### 提示词包补拍（#845）
 
 `prompts-{list,editor}-{1440,1100}-{light,dark}.png` 为高 900 像素的列表、分镜编辑器，共 8 张，另计于上方最初的 72 张。临时副本启动 mina Web 的 Vite，挂载原版 `PromptPackagesSection`、主题、中文语言与登录上下文，向查询缓存填入模拟的内置包、个人包和两个分镜模块。通过列表打开个人包，点击「分镜表创作」后拍摄。未启动 API、未使用真实账户。
+
+### 写作方法编辑页补拍（#847）
+
+`script-editor-{collapsed,expanded,references,modules}-{light,dark}.png` 为 1440 × 900 的步骤折叠、展开、选择参考和选择模块，共 8 张。在临时副本中通过 Vite 挂载原版 `PlaybookEditorPage`、中文语言与主题，把 mina 内置「短剧创作」的阶段和模块作为可编辑副本填入查询缓存。展开「梗概」的第二步后，分别点击「添加参考」和「添加模块」。未连接后端或模型。

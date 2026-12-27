@@ -165,6 +165,7 @@ function stepState(slot: Slot, valid: ReadonlySet<Slot>, changes: ReadonlyMap<Sl
   const saved = slot.history.at(-1)
   if (saved) {
     const edited = changes.get(slot)?.every(change => change.documentId === saved.documentId && change.currentVersion !== null)
+    if (saved.kind === 'reopen' && saved.mode === 'redo' && !changes.get(slot)?.length) return 'redo'
     return edited ? 'edited' : 'redo'
   }
   return slot.required.every(input => valid.has(input)) ? 'ready' : 'waiting'

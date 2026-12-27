@@ -8,7 +8,7 @@
 - 在 `conversation.input.dock` 登记写作卡的位置，在 `hua.canvas.actions` 登记画布标题栏的「制作」入口。
 - 提供作品列表（书本卡片、末尾的「新建作品」卡片、搜索、分页、失败重试）、方法库浏览、新建作品弹窗和文字创作工作区。
 - 编辑内置方法时，细纲和正文中明确指定本阶段的回看引用会保留在输入材料里，回看集数须与本阶段的承接集数一致且大于零。
-- 画布列表或方法列表刷新失败时，只要当前画布未变，方法编辑弹窗保留草稿并提供重试。重试不会发布方法。
+- 画布列表或方法列表刷新失败时，只要当前画布未变，方法编辑器保留草稿并提供重试。重试不会发布方法。
 - 经 `hua/playbooks/navigate` 打开指定视图或作品。没有指定画布时使用画布面板最近显示的那张（`hua/canvas/changed`），可从标题旁的「所属画布」切换。打开作品后才显示会话并绑定该画布的主会话，列表和作品订阅使用对应项目或独立画布作用域。作品首次读取使用回执的阶段、步骤和集号。每次打开方法卡片都按回执 ID 显示详情并预选创建方法，即使列表尚未加载到该页，或用户已手动改选其他方法。
 - 复用 `@hua/playbooks` 的 `PlaybooksController`（`@hua/playbooks/remote`）与 `PlaybookScriptSync`，不重复挂载 `canvasRemote` / `documentsRemote` / `layoutRemote`，候选正文与进度依赖 `@hua/ui-reference` 挂载的 `remote.chains`。
 
@@ -22,9 +22,19 @@
 
 ## 方法库
 
-打开卡片查看阶段、步骤指导和模块正文。内置方法与助手共用同一份中英文原文，保留跨集参考，选择「复制后修改」后保存为「我的版本」并设为默认。修改步骤时保留阶段指导、开场白和成果名称，分集配置随步骤顺序和范围更新。直接用内置方法新建作品不会在目录里多出副本。菜单还可以直接复制、重命名、设置或恢复默认、导出和删除。默认方法需要先取消默认才能从菜单删除。删除方法不影响已有作品。选择 JSON 文件后先检查内容并展示名称、说明和步骤，确认后新增方法。卡片、模块列表和预览与画布提示词共用 ui-kit 组件。
+打开卡片查看阶段、步骤指导和模块正文。内置方法与助手共用同一份中英文原文，保留跨集参考，选择「编辑」后保存为「我的版本」并设为默认。修改步骤时保留阶段指导、开场白和成果名称，分集配置随步骤顺序和范围更新。直接用内置方法新建作品不会在目录里多出副本。菜单还可以直接复制、重命名、设置或恢复默认、导出和删除。默认方法需要先取消默认才能从菜单删除。删除方法不影响已有作品。选择 JSON 文件后先检查内容并展示名称、说明和步骤，确认后新增方法。卡片、模块列表和预览与画布提示词共用 ui-kit 组件。
+
+从空白方法开始，选择阶段起点、是否分集和第一步用途。点左侧阶段切换编辑内容，拖动阶段或步骤摘要可调序，也可用上下移按钮。展开步骤可修改指导、参考和确认方式。点模块名称查看正文，可行内切换固定或按需使用。中间稿沿用步骤标题，末步可另填阶段成果名称。方法设置中可改语言、说明和最终交付位置。升级到新版格式时，原交付阶段的末步成为交付稿。
+
+新步骤默认读取原文、前面各阶段的末稿和本阶段前面的步骤。全文步骤不读取逐集稿。向导与步骤详情都能搜索和增删参考。跟随阶段可选同集及后续几集，被跟随阶段可回看跟随方的前几集。改写与续写须选原稿，创建时不可移除该参考。重命名原稿步骤不会断开引用，已经写入指导的旧名称需手动更新。保存前会定位失效的参考。
+
+左栏「模块库」显示模块数量，可增改共享正文和按需启用条件。新模块从步骤中搜索添加，展开步骤点「预览」查看发送内容。添加模块后，最终交付位置须选交付阶段的最后一步。停用保留引用，删除前须从列出的全部步骤移除。预览随草稿更新，写作时才有的材料按名称列出。
 
 ## 移植说明
+
+- `reference/mina/apps/web/src/features/screenwriting/components/{WorkflowEditor,StageCreationGuide,StepSequenceEditor,StepCreationDialog,StepContextEditor,StepModuleList}.tsx` 的编排、折叠摘要、分步创建、参考标签和模块选择交互。默认参考按 `reference/mina/packages/contracts/src/modules/screenwriting/step-artifacts.ts` 中的 `scriptTimelineSources` 选取，在创建时保存为显式步骤引用。hua 允许移动末步，由当前末步承担阶段成果。
+
+- `reference/mina/apps/web/src/features/screenwriting/domain/{stage-authoring,step-authoring,module-library}.ts` 的阶段起点、用途指导、原稿引用与模块参与方式。指导使用方法的语言，改写与续写的原稿记入步骤参考。
 
 - `reference/mina/apps/web/src/features/screenwriting/components/PlaybookLibraryPage.tsx` 提供阶段封面、末尾新建卡片、常驻菜单和 JSON 下载交互。
 
@@ -35,7 +45,7 @@
 - `reference/mina/apps/web/src/features/screenwriting/components/ScriptListPage.tsx`：书本封面几何（`PlaybookBookCover`）、卡片版式、归档切换与悬停操作、搜索空态、新建作品卡片，以及新建弹窗的字段顺序和草稿保留。
 - `reference/mina/apps/api/src/modules/screenwriting/method-pack/free-creation.ts`：内置方法的梗概、大纲、细纲、正文阶段划分。指令文字为 hua 重写。
 - `reference/mina/apps/web/src/features/screenwriting/components/ScriptMethodPicker.tsx`：方法选择器的防抖搜索、已选项置顶去重与分页加载更多逻辑。
-- `reference/mina/apps/web/src/features/screenwriting/components/method-editor-ui.tsx`：方法编辑弹窗保留标题和发布操作，正文独立滚动。
+- `reference/mina/apps/web/src/features/screenwriting/components/method-editor-ui.tsx`：方法编辑器保留标题和发布操作，正文独立滚动。
 - `reference/mina/apps/web/src/features/screenwriting/components/StepSequenceEditor.tsx`：步骤增删、上下移及首尾禁用。阶段也可拖动标题调序。第一个逐集步骤决定后续批次的起点。删除和调序保留失效引用，发布时聚焦首个问题。通过 Host 发布独立快照，已有作品继续绑定原快照。
 - `reference/mina/apps/web/src/features/screenwriting/components/ScriptWorkbenchPage.tsx`：顶栏阶段导航、步骤条、分栏和底部工具条的排列。
 - `reference/mina/apps/web/src/features/screenwriting/components/StepRail.tsx`：步骤序号、状态标记，以及切换后把当前步骤滚动到可见处。
@@ -64,6 +74,10 @@
 
 稿件面板有「正文」「版本」「依据」三个视图，编辑器和版本差异来自 `@hua/ui-documents`。候选稿只读，可与已采用的版本比较。
 
+在正文选中文字，点「讨论选区」或「改写选区」将选区与版本追加到当前会话，补充要求后发送。讨论不写稿。改写需先保存手动编辑，选区须能唯一对应原文。助手展示差异，经确认后追加新版本。点「刷新」或打开「版本」读取助手保存的新稿。
+
+「版本」左侧按时间列出 DOC 保存记录，右侧可看全文、与前一版的差异或与当前稿对比。勾选要处理的修改，预览撤销或重做，逐处决定重叠内容。确认时按预览所用的当前版本保存为新稿。未勾选的修改与不重叠的后续编辑保留，旧版本不变。
+
 正文按所见版本保存。稿件在别处改过时不覆盖，由作者在底部提示中选用最新稿或保存自己的内容。保存不等于采用：确认「采用我的修改」时以作品修订号和稿件版本调用 `amend`。恢复旧版会追加一份未采用的稿件并保留旧依据，依据过期时须先在文档中核对。依据按方法顺序标出 Host 返回的最早变化，原文变化排在步骤之前，已删集的依据标为「已删除的分集」，不能跳转。
 
 ## 恢复位置
@@ -81,3 +95,5 @@
 ## 交给助手制作
 
 定稿后，「交给助手制作」调用 PLY 的 `handoff` 核对采纳版本，再把作品名、集号、版本和作品 ID 追加到会话输入框，由作者发送。稿件不是最新时不写入并说明原因。
+
+在有采纳稿的步骤右侧打开「步骤历史」，可查看历次确认的正文。选择「从这里继续」或「重做这一步」后，先核对当前稿件与后续受影响的步骤，再确认。重做不会自动调用模型。未保存的编辑需先保存，作品有活动任务或内容变化时需重新预览。普通稿件「版本」页仍只处理文档修改。

@@ -22,6 +22,8 @@ The role file at `~/.config/hua/E1.env` supplies `HUA_CLOUD_ENV=development`, `H
 
 ## 浏览器授权
 
+正式入口通过 `HUA_CLOUD_SMS` 启用中国大陆手机号注册与登录。未配置时页面提示短信暂不可用并保留密码登录。配置字段、密钥保管、发送限额和实机验证步骤见[短信联调手册](../../hua/docs/runbooks/sms.md)。
+
 启用短信后，发送表单通过浏览器校验才会锁定提交。失败页可重新发送，返回登录页也可重试。登录页的 CSP 仅允许与发送脚本摘要匹配的脚本。安装 Playwright 对应的 Chromium 后，`bun test test/sms-submit.test.ts` 验证慢发送期间重复点击和回车只产生一次请求，并检查验证码可输入。
 
 设备核对页的拒绝按钮向同源 `/auth/deny` 提交设备码。拒绝会让本次待确认的设备码立即过期，保留网页登录状态，提示用户返回桌面端，不发出桌面回调。
@@ -134,7 +136,7 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 内网通过 `createAdminApp(db, lookup, { putPaymentMethod: methods.put })` 挂载 `PUT /v1/admin/payment-methods/{id}`，`methods` 是 `new PaymentMethods({ gateways, credentials, secrets, publicBaseUrl })`。
 
 - `gateways` 只登记已实现的渠道，目前为 `{ alipay: new AlipayGateway(), wechat: new WechatGateway() }`。未登记的渠道返回 503 `HUA_PAYMENT_UNAVAILABLE`，源码中没有模拟渠道可回退。
-- `credentials` 是启动时从部署密钥库读入的凭据，按 `key_ref` 取用。支付宝凭据含 `app_id`、`environment`（`production` 或 `sandbox`）、`private_key`、`alipay_public_key`，密钥可用 PEM 或裸 Base64，`merchant_id` 填 2088 开头的商户号。微信支付凭据含 `app_id`、`private_key`、`certificate_serial_number`、`api_v3_key`、`platform_public_key`、`platform_key_id`（可选 `environment: 'production'`，不支持 `sandbox`），私钥与微信支付公钥支持 PEM 或裸 Base64，`platform_public_key` 也支持平台证书 PEM，`merchant_id` 填微信支付商户号。
+- `credentials` 是启动时从部署密钥库读入的凭据，按 `key_ref` 取用。支付宝凭据含 `app_id`、`environment`（`production` 或 `sandbox`，`HUA_CLOUD_ENV=production` 时拒绝 `sandbox`）、`private_key`、`alipay_public_key`，密钥可用 PEM 或裸 Base64，`merchant_id` 填 2088 开头的商户号。微信支付凭据含 `app_id`、`private_key`、`certificate_serial_number`、`api_v3_key`、`platform_public_key`、`platform_key_id`（可选 `environment: 'production'`，不支持 `sandbox`），私钥与微信支付公钥支持 PEM 或裸 Base64，`platform_public_key` 也支持平台证书 PEM，`merchant_id` 填微信支付商户号。
 - `secrets` 是 `new SecretBox(当前版本, 各版本的 32 字节密钥)`。轮换时保留旧版本，直到重新启用渠道前下的订单全部完成，并且这些订单最后有变动那天的日对账也已完成（`clean` 或 `discrepancy`）；日对账打开下单时的渠道版本需要它。
 
 内网运营监听器尚未接入任何进程。在此之前用 `pnpm --filter @hua/cloud-api db:ops` 在服务器上配置渠道、商品和价格规则（`put`）、补查支付（`sync`）、查看现状（`status`），写操作经由同一套运营路由，带校验和审计。环境变量与 worker 相同，启用渠道时另需 `HUA_CLOUD_PAYMENT_CREDENTIALS_FILE` 指向按 `key_ref` 分段的凭据 JSON。`status` 按渠道统计所有版本的未决支付（`creating` 和 `pending`）和最近一次支付活动的 UTC 日期（`last_activity_date`），另列最近 10 笔支付明细和最近 10 个 UTC 日的对账状态（`Daily reconciliation`）。真实渠道的接入步骤见[支付联调手册](../../hua/docs/runbooks/payments.md)。
@@ -223,17 +225,21 @@ Apply the forward-only Drizzle migration before starting the API. Auth codes and
 
 ## 冻结巡检
 
-同一个 worker 进程每轮由 `src/billing/patrol.ts` 的 `HoldPatrol` 领取最多 20 笔已过截止时间的 `held` 冻结，时间以数据库时钟为准，多个实例不会同时处理同一笔。巡检通过 `CallCheck`（`src/contracts/ledger.ts`）向网关查调用状态，网关实现是 `cloud/gateway/src/billing/check.ts`。巡检只续租和排队，从不结算或释放，调用的终态与冻结只由网关在同一事务里写入。
+同一个 worker 进程每轮由 `src/billing/patrol.ts` 的 `HoldPatrol` 领取最多 20 笔将在 15 秒内到期或已经到期的 `held` 冻结，时间以数据库时钟为准，多个实例不会同时处理同一笔。巡检通过 `CallCheck`（`src/contracts/ledger.ts`）向网关查调用状态，网关实现是 `cloud/gateway/src/billing/check.ts`。巡检只续租和排队，从不结算或释放，调用的终态与冻结只由网关在同一事务里写入。
 
 | 网关记录 | 处理 |
 |---|---|
-| 从未取得发送权的 `held` | 网关标为 `failed`（媒体任务已请求取消的标为 `cancelled`）并释放全部冻结 |
+| 从未取得发送权的 `held` | 到期前不告警。到期时网关标为 `failed`（媒体任务已请求取消的标为 `cancelled`）并释放全部冻结 |
 | 在途，且租约有效或下次检查未到点 | 续期 60 秒 |
-| `reconciling`、租约和检查都已过期、查无记录 | 保持冻结，`review_reason` 记 `unverified` |
+| `reconciling` 媒体任务有厂商任务 ID 且已安排复查（含到点待认领） | 续期 60 秒，保留原轮询计划。冻结满 24 小时仍无凭证且无有效租约时释放 |
+| 已发送但结果未知，租约失效且无法按厂商任务 ID 复查 | 进入人工核查，记 `unverified`，立即告警。核查截止时仍无凭证且没有有效租约，网关关闭调用并以 `expired_unverified` 释放 |
+| 查无记录或运行中任务失去进展 | 保持冻结，`review_reason` 记 `unverified` |
 | 查询失败 | 保持冻结，记 `check_failed` |
 | 仍在运行，但已达冻结最长时限（24 小时） | 保持冻结，记 `over_deadline` |
 
-排队的冻结按过期时长复查，间隔 15 秒到 5 分钟。过期满 5 分钟仍在队列时通过告警渠道投递，之后每次复查再次投递，接收方按冻结 ID 去重。恢复运行后自动移出队列。待核查队列即 `status = 'held' AND review_reason IS NOT NULL`。
+人工核查从首次发现结果未知时开始，即使首次巡检已晚于原冻结期限。worker 的 `HUA_CLOUD_HOLD_REVIEW_MS` 默认 86400000 毫秒，冻结最多到创建后 24 小时。核查期内不会重复续期。用 `bun cloud/worker/src/index.js review list` 列出待核查项，按 `review --help` 的参数在截止前执行 `review release` 确认未计费，或用 `review settle llm` 按厂商核实的用量结算。仍有厂商复查计划的媒体任务不能人工释放。
+
+其余排队的冻结按过期时长复查，间隔 15 秒到 5 分钟。过期满 5 分钟仍在队列时通过告警渠道投递，之后每次复查再次投递，接收方按冻结 ID 去重。恢复运行后自动移出队列。待核查队列即 `status = 'held' AND review_reason IS NOT NULL`。
 
 worker 读取网关表，数据库须同时执行过 `pnpm --filter @hua/cloud-gateway db:migrate`。网关组装账本时须使用同一个 `maxHoldMs`（24 小时）。0014 为 `billing.billing_holds` 增加 `patrol_at`、`patrol_version` 和 `review_reason`。
 

@@ -1,4 +1,5 @@
-import { expect, it } from 'bun:test'
+import { expect, it, spyOn } from 'bun:test'
+import fs from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
 import { uuidv7 } from '@hua/ids'
 import {
@@ -146,7 +147,7 @@ async function setupHarness(
 
   function buildInstance(index: number) {
     const { transfer: defaultTransfer, delivered } = new GatewayMediaDelivery({
-      db, settlements, storage: store.storage, maxBytes: 4096, maxOutputs: 17, ttlSeconds: 60, timeoutMs, pollMs,
+      db, settlements, storage: store.storage, concurrency: 1, maxBytes: 4096, maxOutputs: 17, ttlSeconds: 60, timeoutMs, pollMs,
       origins: new Set([new URL(privateOutputUrl).origin]),
       transport: { async request(url, init) {
         downloads.push(String(url))
@@ -799,6 +800,53 @@ live('handles unsent and submitted cancellations, wakes mid-poll cancellations, 
     }
   }))
 
+live('queues synchronous transfers across lease terms without a second worker taking over', () =>
+  withMediaHarness(async ({ addChannel, submitTask, upstreamBehavior, downloads, instances, readCredits }) => {
+    await addChannel('https://ark.example/v3', 'channel-secret')
+    upstreamBehavior.onStart = async () => ({ status: 'succeeded', outputs: [{ url: privateOutputUrl }] })
+    const entered = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<void>()
+    upstreamBehavior.download = async () => {
+      entered.resolve()
+      await finish.promise
+      return new Response(png)
+    }
+    const first = submitTask()
+    await entered.promise
+    const second = submitTask()
+    try {
+      await Bun.sleep(1000)
+      expect(await readCredits()).toEqual({ balance: '1000', held: '14' })
+      expect(await instances[1]!.worker.advance()).toBe(0)
+      expect(downloads).toHaveLength(1)
+    } finally {
+      finish.resolve()
+      await Promise.all([first, second])
+    }
+    expect((await first).status).toBe('succeeded')
+    expect((await second).status).toBe('succeeded')
+    expect(downloads).toHaveLength(2)
+    expect(await readCredits()).toEqual({ balance: '986', held: '0' })
+  }, { leaseMs: 600, timeoutMs: 5000 }))
+
+live('retries a full decoder volume without charging or losing the synchronous result', () =>
+  withMediaHarness(async ({ addChannel, submitTask, upstreamBehavior, downloads, readCredits }) => {
+    await addChannel('https://ark.example/v3', 'channel-secret')
+    upstreamBehavior.onStart = async () => ({ status: 'succeeded', outputs: [{ url: privateOutputUrl }] })
+    const write = spyOn(fs, 'writeFile').mockImplementationOnce(async () => {
+      expect(await readCredits()).toEqual({ balance: '1000', held: '7' })
+      throw Object.assign(new Error('No space'), { code: 'ENOSPC' })
+    })
+    try {
+      expect((await submitTask()).status).toBe('succeeded')
+      expect(write).toHaveBeenCalledTimes(2)
+      expect(downloads).toHaveLength(1)
+      expect(await readCredits()).toEqual({ balance: '993', held: '0' })
+    } finally {
+      write.mockRestore()
+    }
+  }))
+
 live('recovers interrupted async transfers from the receipt without regenerating, fails lost sync transfers, and reconciles lost submissions', () =>
   withMediaHarness(async ({
     account, addChannel, db, reservations, submitTask, makeDueNow, expireLeaseNow,
@@ -1066,4 +1114,15 @@ live('takes over verified outputs without polling again and charges once despite
     const charges = await db.execute(sql`
       SELECT delta::text FROM billing.billing_transactions WHERE type = 'settle' AND ref_id = ${task.id}`)
     expect(charges.map(row => row.delta)).toEqual(['-7'])
+  }))
+
+live('a fresh running receipt takes a task out of reconciliation before the next hold patrol', () =>
+  withMediaHarness(async ({ addChannel, submitTask, db, instances, makeDueNow, readTaskRow, readCredits }) => {
+    await addChannel('https://ark.example/v3', 'channel-secret')
+    const task = await submitTask(0)
+    await db.execute(sql`UPDATE gateway.gateway_tasks SET status = 'reconciling' WHERE id = ${task.id}`)
+    await makeDueNow(task.id)
+    expect(await instances[0]!.worker.advance()).toBe(1)
+    expect(await readTaskRow(task.id)).toMatchObject({ status: 'running', lease_until: null })
+    expect(await readCredits()).toEqual({ balance: '1000', held: '7' })
   }))

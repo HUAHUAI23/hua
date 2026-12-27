@@ -27,6 +27,14 @@ export type ReconciliationFindingCode =
   | 'hold_exceeds_balance'
   | 'hold_settlement_mismatch'
   | 'quota_usage_mismatch'
+  | 'gateway_orphan_hold'
+  | 'gateway_missing_hold'
+  | 'gateway_duplicate_settlement'
+  | 'gateway_missing_settlement'
+  | 'gateway_outcome_mismatch'
+  | 'gateway_unverified'
+  | 'gateway_overdue'
+  | 'gateway_long_hold'
 
 /** Desensitized locator for a single payment, grant, or ledger discrepancy. */
 export interface ReconciliationFinding {
@@ -85,6 +93,14 @@ export type OperatorAlert =
     readonly call_kind: 'llm' | 'media'
     readonly call_id: string
     readonly reason: ReviewReason
+  }
+  | {
+    readonly kind: 'cleanup'
+    readonly dedupe_key: string
+    readonly occurred_at: string
+    readonly object_id: string
+    readonly account_id: string
+    readonly code: 'HUA_GW_CLEANUP_FAILED'
   }
   | {
     readonly kind: 'domain_event'
@@ -240,6 +256,8 @@ export interface OperatorAlerts {
   growth(work: FailedWork, code: string): Promise<void>
   /** Contained alert for `HoldPatrol` (rechecked while the hold stays in the review queue). */
   hold(hold: OverdueHold, reason: ReviewReason): Promise<void>
+  /** Contained alert for `GatewayCleanup` (re-emitted while removal of the expired object keeps failing). */
+  cleanup(objectId: string, accountId: string): Promise<void>
   /** Contained alert when a daily reconciliation pass repeatedly fails before completing. */
   reconciliationFailed(reportDate: string, code: string, attempts: number): Promise<void>
   /** Propagates transport errors so `createEventWorker` keeps `alert_pending` until acknowledged. */
@@ -301,6 +319,19 @@ export function createOperatorAlerts(channel: AlertChannel, clock: () => Date = 
       },
       'Credit hold needs an operator',
       { ...hold, reason },
+    ),
+
+    cleanup: (objectId, accountId) => sendContained(
+      {
+        kind: 'cleanup',
+        dedupe_key: 'cleanup:' + objectId,
+        occurred_at: now(),
+        object_id: objectId,
+        account_id: accountId,
+        code: 'HUA_GW_CLEANUP_FAILED',
+      },
+      'Temporary object removal needs an operator',
+      { objectId, accountId },
     ),
 
     reconciliationFailed: (reportDate, code, attempts) => sendContained(

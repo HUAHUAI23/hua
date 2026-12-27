@@ -1,5 +1,7 @@
 /** 工作台的不可变方法、作品进度、单步授权和稿件历史。 */
 import { defaultMethod } from './default-method.generated.ts'
+export * from './revisions.ts'
+export { previewStep } from './guidance.ts'
 export { defaultMethod }
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import type { ChainErrorCode, ChainRequest, ChainRun, DocumentTarget, PlaybookRunId } from '@hua/chains'
@@ -264,7 +266,33 @@ export type Checkpoint = BasisRef & {
 } & (
   | { readonly kind: 'adopt'; readonly runId?: RunId }
   | { readonly kind: 'amend' }
+  | { readonly kind: 'reopen'; readonly mode: 'continue' | 'redo'; readonly sourceId: CheckpointId }
 )
+
+/** 选择同一作品、同一位置上的历史结果。 */
+export interface ReopenTarget extends Edit {
+  readonly position: Position
+  readonly checkpointId: CheckpointId
+  readonly mode: 'continue' | 'redo'
+}
+
+/** 预览列出当前稿件版本，包括尚未确认为检查点的手改。 */
+export interface ReopenManuscript extends BasisRef {
+  readonly position: Position
+  readonly stepTitle: string
+  readonly title: string
+}
+
+/** 仅当预览时的作品、检查点和稿件仍一致，才能确认。 */
+export interface ReopenPreview {
+  readonly fingerprint: string
+  readonly target: ReopenManuscript
+  readonly sourceVersion: number
+  readonly affected: readonly ReopenManuscript[]
+  readonly resume: Position
+  readonly staleInputs: boolean
+}
+
 
 /** 读时发现的稿件或依据变化，无法取得当前版本时为 null。 */
 export interface BasisChange extends BasisRef {

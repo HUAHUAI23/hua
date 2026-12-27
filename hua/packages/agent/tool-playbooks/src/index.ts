@@ -9,9 +9,10 @@ import { defineHuaTool, huaToolText } from '@hua/agent-kit'
 import type {} from '@deepseek-ai/dsh-user-approval'
 import type {} from '@hua/connections'
 import type { DocumentScope } from '@hua/documents'
-import { BUILTIN_METHOD_ID, defaultMethod, exportMethod, previewMethodImport, PlaybookError, type MethodId, type PlaybookErrorCode, type RequestId, type ScriptChange, type RunId, type ScriptId } from '@hua/playbooks'
+import { BUILTIN_METHOD_ID, defaultMethod, exportMethod, previewMethodImport, PlaybookError, type CheckpointId, type ReopenManuscript, type ReopenTarget, type MethodId, type PlaybookErrorCode, type RequestId, type ScriptChange, type RunId, type ScriptId } from '@hua/playbooks'
 import { checkKeys, create, definition, basis, document, episode, focus, integer, position, publish, text } from './input.ts'
 import { builtinLanguage, libraryMethod, lookup, preview, read, receipt, running, scoped } from './read.ts'
+import { listRevisions, prepareRevision, reverse, revisions, rewrite } from './draft.ts'
 import { binding, withAccess, type PlaybookToolAccess } from './access.ts'
 
 export { getPlaybookToolAccess, type PlaybookToolAccess, type PlaybookToolAccessOptions } from './access.ts'
@@ -101,7 +102,7 @@ function estimate(ctx: Context, args: InferArgs<typeof runInput>, exec: ToolExec
 function register(ctx: Context): void {
   function instant<const S extends ParameterSchemaSpec>(
     tool: string, description: string, sideEffect: 'read' | 'draft', parameters: S,
-    execute: (args: InferArgs<S>, scope: DocumentScope) => Result,
+    execute: (args: InferArgs<S>, scope: DocumentScope) => Result | { reason: string, commit(): Result },
     confirm?: (args: InferArgs<S>) => string,
   ) {
     const entry = defineHuaTool({
@@ -113,10 +114,20 @@ function register(ctx: Context): void {
           const access = binding(ctx, exec)
           const input = structuredClone(args)
           if (confirm) await authorize(ctx, exec, access, confirm(input))
-          const result = withAccess(access, () => execute(input, access.scope), undefined, exec.agent ? { owner: exec.agent } : undefined)
+          const owner = exec.agent ? { owner: exec.agent } : undefined
+          const planned = withAccess(access, () => execute(input, access.scope), undefined, owner)
+          if ('status' in planned) return { ...planned, scope: access.scope, canvasId: access.canvasId }
+          await authorize(ctx, exec, access, planned.reason)
+          const result = withAccess(access, () => planned.commit(), undefined, owner)
           return { ...result, scope: access.scope, canvasId: access.canvasId }
         } catch (error) {
           if (exec.signal.aborted) throw error
+          if ((tool === 'playbook_continue' || tool === 'playbook_redo_step') && error instanceof PlaybookError) {
+            if (error.code === 'HUA_PLY_BUSY') throw new HarnessError('作品有未结束的任务，请处理后重新预览。', error.code)
+            if (error.code === 'HUA_PLY_STALE_INPUT' || error.code === 'HUA_PLY_REVISION_CONFLICT') {
+              throw new HarnessError('作品或稿件已变化，请重新读取和预览，勿自动重试。', error.code)
+            }
+          }
           failure(error)
         }
       },
@@ -124,7 +135,7 @@ function register(ctx: Context): void {
     ctx.effect(() => ctx.huaTools.register(entry), tool)
   }
 
-  instant('playbook_read', '读方法（含内置 builtin）或作品列表、方法步骤、作品当前状态，或按位置读检查点历史、分集与过期依据。续页传回 next 中的字段。候选在工作台查看，正文用 doc_read。', 'read', read,
+  instant('playbook_read', '读方法（含内置 builtin）或作品列表、方法步骤、作品当前状态，或按位置读检查点历史、分集与过期依据。按用户要求传 prompt 和 position 预览步骤发送内容。续页传回 next 中的字段。候选在工作台查看，正文用 doc_read。', 'read', read,
     (args, scope) => lookup(ctx.playbooks, scope, args))
 
   instant('playbook_publish', '发布新的不可变写作方法，返回方法 ID 和阶段摘要。步骤只能引用先前的输出。', 'draft', publish,
@@ -319,6 +330,46 @@ function register(ctx: Context): void {
       }
     }, args => `${args.action === 'adopt' ? '采纳' : '拒绝'}候选 ${args.runId}，作品 ${args.scriptId} r${args.expectedRevision}。`)
 
+  instant('playbook_revisions', '查看指定步骤稿件的修改记录，按版本查看逐处修改的序号和摘要。draft 传当前稿版本，全文用 doc_read。', 'read',
+    revisions, (args, scope) => listRevisions(ctx, scope, args))
+  instant('playbook_rewrite_selection', '仅改写作者选中的原文。展示差异并经确认后保存新版本，返回文档 ID 和版本。', 'draft',
+    rewrite, (args, scope) => prepareRevision(ctx, scope, args))
+  instant('playbook_undo_change', '撤销稿件某一版的全部或指定修改，保留后续编辑。重叠时返回冲突供作者逐处决定，确认后返回新版本。', 'draft',
+    reverse, (args, scope) => prepareRevision(ctx, scope, args, 'undo'))
+  instant('playbook_redo_change', '重做稿件某一版的全部或指定修改，保留后续编辑。重叠时返回冲突供作者逐处决定，确认后返回新版本。', 'draft',
+    reverse, (args, scope) => prepareRevision(ctx, scope, args, 'redo'))
+
+  const checkpoint = { ...step, checkpointId: text } as const
+  function reopen(args: InferArgs<typeof checkpoint>, scope: DocumentScope, mode: ReopenTarget['mode']) {
+    const scriptId = brandString<ScriptId>(args.scriptId)
+    const position = focus(args.position)
+    const work = scoped(scope, ctx.playbooks.read(scriptId, position))
+    const target = { scriptId, position, expectedRevision: args.expectedRevision, checkpointId: brandString<CheckpointId>(args.checkpointId), mode }
+    const plan = ctx.playbooks.previewReopen(target)
+    const label = (item: ReopenManuscript) =>
+      `${item.position.episode ? `第${item.position.episode}集 · ` : ''}${item.stepTitle}《${item.title}》v${item.version}`
+    const action = mode === 'redo' ? '重做这一步' : '从这里继续'
+    const reason = [
+      `《${work.title}》${action}：${label(plan.target)}，取 v${plan.sourceVersion} 另存为新版本。旧稿保留，不会自动生成。`,
+      plan.staleInputs ? '旧结果的依据已变化，本步仍需更新。' : '',
+      plan.affected.length ? '以下步骤和稿件需更新：' : '没有受影响的后续稿件。',
+      ...plan.affected.map(label),
+    ].filter(Boolean).join('\n')
+    return {
+      reason,
+      commit() {
+        const view = ctx.playbooks.reopen(target, plan.fingerprint, 'agent')
+        const saved = ctx.playbooks.read(scriptId, position).checkpoints.at(-1)
+        if (!saved) throw new PlaybookError('HUA_PLY_OUTCOME_UNKNOWN')
+        return { status: 'reopened', scriptId, revision: view.revision, position: { ...view.focus }, ...receipt(saved) }
+      },
+    }
+  }
+  instant('playbook_continue', '从指定检查点的旧结果继续写作。展示受影响的步骤与稿件，经作者确认后返回下一位置和新版本。', 'draft',
+    checkpoint, (args, scope) => reopen(args, scope, 'continue'))
+  instant('playbook_redo_step', '回到指定检查点重做这一步，保留旧稿。展示影响并经作者确认后返回待写位置，不自动生成。', 'draft',
+    checkpoint, (args, scope) => reopen(args, scope, 'redo'))
+
   instant('playbook_amend', '仅按作者明确指示将手改稿的确切 DOC 版本确认为检查点。', 'draft',
     { ...step, draft: basis }, (args, scope) => {
       const scriptId = brandString<ScriptId>(args.scriptId)
@@ -334,5 +385,5 @@ function register(ctx: Context): void {
 
 /** @param ctx - 工具随 Host 工作台服务挂载和移除。 */
 export function apply(ctx: Context): void {
-  ctx.inject(['playbooks'], register)
+  ctx.inject(['playbooks', 'documents'], register)
 }

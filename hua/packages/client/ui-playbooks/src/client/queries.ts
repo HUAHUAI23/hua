@@ -25,6 +25,8 @@ import type {
   Position,
   ScriptId,
   ScriptSummary,
+  ReopenPreview,
+  ReopenTarget,
   ScriptView,
   Step,
 } from '@hua/playbooks/types'
@@ -97,6 +99,8 @@ export interface PlaybooksActions {
   handoff(id: ScriptId, episode: number | null): Promise<BasisRef>
   watchChain(sessionId: SessionId, id: ChainRunId, signal: AbortSignal): AsyncIterable<ChainSnapshot>
   amend(step: Step, draft: BasisRef): Promise<ScriptView>
+  previewReopen(target: ReopenTarget): Promise<ReopenPreview>
+  reopen(target: ReopenTarget, fingerprint: string): Promise<ScriptView>
   onDocumentUpdate?(listener: (id: DocumentId) => void): () => void
   watchScript?(request: PlaybookWatchRequest, signal: AbortSignal): AsyncIterable<PlaybookWatchFrame>
   ensureMainSession?(canvasId: CanvasId): Promise<{ readonly sessionId: SessionId }>
