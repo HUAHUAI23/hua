@@ -88,6 +88,7 @@ services:
   seed:
     <<: *local
     command: [bun, seed.js]
+    tmpfs: ['/tmp:size=2m,mode=1777']
     depends_on:
       migrate: { condition: service_completed_successfully }
       fakes: { condition: service_healthy }

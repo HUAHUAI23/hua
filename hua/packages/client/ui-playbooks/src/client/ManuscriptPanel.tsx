@@ -88,6 +88,7 @@ export function ManuscriptPanel({
       return actions.readDraft(saved.documentId, saved.version)
     },
   })
+  const openMaterial = useHandler((id: ScriptView['source']['documentId']) => { actions.openDocuments?.(view.scope, id) })
   const retryAdopted = useHandler(() => { void adopted.refetch() })
   const save = useHandler(() => { void manuscript.save() })
   const toggleComparing = useCallback(() => { setComparing(value => !value) }, [])
@@ -171,7 +172,7 @@ export function ManuscriptPanel({
       }}>
         {tab === 'basis' ? (
           <div className={styles.basis}>
-            <BasisPath navigate={navigate} pending={data} t={t} view={view} />
+            <BasisPath openMaterial={openMaterial} navigate={navigate} pending={data} t={t} view={view} />
             {usage ? <p className={styles.muted}>{usage.metrics.unpriced
               ? writingTokens(usage.metrics, t)
               : `${t('writingUsage')} · ${usage.amount} ${usage.currency}`}</p> : null}

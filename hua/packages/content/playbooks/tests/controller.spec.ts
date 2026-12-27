@@ -299,6 +299,20 @@ it('适配全部 Remote 查询与命令，由 Host 解析作者、绑定作用�
   await harness.invoke(peer, 'removeScript', { edit: { ...edit, expectedRevision: 2 } })
   await expect(harness.invoke(peer, 'read', { id: pasted.id })).rejects.toMatchObject({ code: 'HUA_PLY_NOT_FOUND' })
 
+  const stage = vi.fn(async ({ data }: { data: Uint8Array }) => ({
+    project: async () => [{ type: 'text', text: 'Document 港口.md\n' + new TextDecoder().decode(data).slice(0, 4) }],
+  }))
+  harness.ctx.provide('attachments', { promptMedia: { maxBytes: 128, stage } })
+  const change = { kind: 'addMaterial', title: '渡口', fileName: '港口.md', text: '灯塔在岸边' }
+  const attachmentWork = await harness.invoke<ScriptView>(peer, 'createFromText', { scope: null, input: { ...input, requestId: nextRequestId() } })
+  const materialEdit = { scriptId: attachmentWork.id, expectedRevision: attachmentWork.revision }
+  await expect(harness.invoke(peer, 'update', { edit: materialEdit, change })).rejects.toMatchObject({ code: 'HUA_PLY_UNREADABLE_ATTACHMENT' })
+  const attached = await harness.invoke<ScriptView>(peer, 'update', {
+    edit: materialEdit, change: { ...change, text: '蓝灯' },
+  })
+  expect(stage).toHaveBeenCalledWith(expect.objectContaining({ mediaType: 'text/markdown', name: '港口.md' }))
+  expect(harness.documents.read(attached.supplements![0]!.documentId)).toMatchObject({ content: '蓝灯', author: 'person' })
+
   const readBack = await harness.invoke<ScriptView>(peer, 'read', { id: created.id })
   const step = stepOf(readBack)
   const quote = await harness.invoke<Quote>(peer, 'estimate', { step })

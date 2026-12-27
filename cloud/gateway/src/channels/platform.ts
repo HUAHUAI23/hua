@@ -33,12 +33,33 @@ function channel(row: Row): PlatformChannel {
   }
 }
 
-async function retire(db: Connection, expected: Revision) {
+export async function retire(db: Connection, expected: Revision) {
   const [row] = await db.execute<{ channel_id: string }>(sql`
     UPDATE gateway.platform_ai_channels SET enabled = false, updated_at = clock_timestamp()
     WHERE channel_id = ${expected.channelId} AND revision = ${expected.revision} AND enabled
     RETURNING channel_id`)
   return row?.channel_id
+}
+
+/** Caller retires the prior revision and commits both changes together. */
+export async function insertRevision(
+  db: Connection, keys: ChannelKeyring, ref: Revision, config: Config, credential: Uint8Array, keyRef?: string,
+) {
+  const { upstream, format, modelAliases, weight } = config
+  const { channelId, revision } = ref
+  const { keyVersion, ciphertext } = keys.seal({ channelId, revision, upstream, format }, credential)
+  await db.execute(sql`
+    INSERT INTO gateway.platform_ai_channels
+      (id, channel_id, revision, upstream, format, model_aliases, weight, key_version, key_ciphertext, credential_ref, enabled)
+    VALUES (${uuidv7()}, ${channelId}, ${revision}, ${upstream}, ${format}, ${JSON.stringify(modelAliases)}::jsonb,
+      ${weight}, ${keyVersion}, ${ciphertext}, ${keyRef ?? null}, true)`)
+  if (revision > 1n) {
+    // The replacement may fix the fault. Later reports about the retired revision cannot cool it again.
+    await db.execute(sql`
+      UPDATE gateway.ai_route_protocol_stats SET cooldown_until = NULL, updated_at = clock_timestamp()
+      WHERE channel_id = ${channelId} AND cooldown_until IS NOT NULL`)
+  }
+  return { channelId, revision }
 }
 
 /** The gateway owns the keyring. Workers can request work by lease but cannot load credentials. */
@@ -51,21 +72,9 @@ export class PlatformChannels {
     this.#keys = keys
   }
 
-  async #insert(db: Connection, ref: Revision, config: Config, credential: Uint8Array) {
-    const { upstream, format, modelAliases, weight } = config
-    const { channelId, revision } = ref
-    const { keyVersion, ciphertext } = this.#keys.seal({ channelId, revision, upstream, format }, credential)
-    await db.execute(sql`
-      INSERT INTO gateway.platform_ai_channels
-        (id, channel_id, revision, upstream, format, model_aliases, weight, key_version, key_ciphertext, enabled)
-      VALUES (${uuidv7()}, ${channelId}, ${revision}, ${upstream}, ${format}, ${JSON.stringify(modelAliases)}::jsonb,
-        ${weight}, ${keyVersion}, ${ciphertext}, true)`)
-    return { channelId, revision }
-  }
-
   /** Publish the first revision using a new stable channel ID. */
   create(config: Config, credential: Uint8Array) {
-    return this.#insert(this.#db, { channelId: uuidv7(), revision: 1n }, config, credential)
+    return insertRevision(this.#db, this.#keys, { channelId: uuidv7(), revision: 1n }, config, credential)
   }
 
   /** Only one rotation or disable can win. An insert failure rolls back the retirement. */
@@ -75,11 +84,7 @@ export class PlatformChannels {
       // Bind the envelope to PostgreSQL's canonical UUID spelling, as read back on recovery.
       const channelId = await retire(tx, expected)
       if (!channelId) return null
-      // The replacement may fix the fault. Later reports about the retired revision cannot cool it again.
-      await tx.execute(sql`
-        UPDATE gateway.ai_route_protocol_stats SET cooldown_until = NULL, updated_at = clock_timestamp()
-        WHERE channel_id = ${channelId} AND cooldown_until IS NOT NULL`)
-      return this.#insert(tx, { channelId, revision }, config, credential)
+      return insertRevision(tx, this.#keys, { channelId, revision }, config, credential)
     })
   }
 

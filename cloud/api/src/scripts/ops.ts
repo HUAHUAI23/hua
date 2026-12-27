@@ -1,11 +1,11 @@
 /**
- * Operator commands, run on the server itself. Writes go through the private admin routes in this
- * process, with their validation and audit, so no admin port is exposed.
+ * Operator commands, run on the server itself. Single writes and configuration batches share
+ * the private admin writers and audit trail. No admin port is exposed.
  */
 import { readFile } from 'node:fs/promises'
 import { uuidv7 } from '@hua/ids'
 import { sql } from 'drizzle-orm'
-import { loadWorkerConfig } from '../config.ts'
+import { loadOpsDatabaseUrl, loadWorkerConfig } from '../config.ts'
 import { createDatabase, type CloudDatabase } from '../db/client.ts'
 import { putProduct } from '../growth/products.ts'
 import { createAdminApp } from '../ops/admin.ts'
@@ -13,8 +13,11 @@ import { createPayments } from '../orders/payments.ts'
 import { stores } from '../orders/subjects.ts'
 import type { PaymentSubject } from '../payments/checkout.ts'
 import { putPricingRule } from '../pricing/admin.ts'
+import { runConfiguration } from './configuration.ts'
 
 const usage = `Usage:
+  db:ops config show
+  db:ops config <check|apply> <config.json> [keys.json|-]
   db:ops status
   db:ops put <payment-methods | products | pricing-rules>/<id> <body.json>
   db:ops sync <payment_id>`
@@ -81,10 +84,11 @@ async function status(db: CloudDatabase) {
 }
 
 const [command, target, file] = process.argv.slice(2)
-const config = loadWorkerConfig()
-const database = createDatabase(config.databaseUrl)
+const database = createDatabase(loadOpsDatabaseUrl())
 try {
-  if (command === 'status' && !target) {
+  if (command === 'config') {
+    await runConfiguration(database.db, LOCAL_OPERATOR, process.argv.slice(3))
+  } else if (command === 'status' && !target) {
     await status(database.db)
   } else {
     let request: { method: string; path: string; body?: string }
@@ -95,6 +99,7 @@ try {
     } else {
       throw new Error(usage)
     }
+    const config = loadWorkerConfig()
     const credentials = await loadCredentials(process.env.HUA_CLOUD_PAYMENT_CREDENTIALS_FILE)
     const { methods, settlement } = createPayments(database.db, config, undefined, credentials)
     const admin = createAdminApp(database.db, async () => ({ id: LOCAL_OPERATOR, role: 'operator' }), {

@@ -1,0 +1,50 @@
+{
+  "products": {
+    "studio": {
+      "enabled": true,
+      "product": {
+        "kind": "membership", "tier": "studio", "period_months": 1,
+        "price_minor": "由产品负责人填写（分）", "currency": "CNY", "method_ids": ["alipay"],
+        "features": [], "quotas": { "monthly_credits": "100000", "concurrency": 3, "space_quota_bytes": "0" }
+      }
+    },
+    "credits": {
+      "enabled": true,
+      "product": {
+        "kind": "credit_top_up", "credits": "5000",
+        "price_minor": "由产品负责人填写（分）", "currency": "CNY", "method_ids": ["alipay"]
+      }
+    },
+    "space": {
+      "enabled": true,
+      "product": {
+        "kind": "space_addon", "period_months": 1, "space_quota_bytes": "1073741824",
+        "price_minor": "由产品负责人填写（分）", "currency": "CNY", "method_ids": ["alipay"]
+      }
+    }
+  },
+  "pricing_rules": {
+    "chat-input": {
+      "task_kind": "llm", "metric": "input_tokens", "provider": "example", "model": "chat", "tier": "studio",
+      "unit": "1000", "unit_price": "由产品负责人填写（额度）", "starts_at": "2026-01-01T00:00:00Z", "ends_at": null
+    },
+    "chat-cached": {
+      "task_kind": "llm", "metric": "cached_tokens", "provider": "example", "model": "chat", "tier": "studio",
+      "unit": "1000", "unit_price": "由产品负责人填写（额度）", "starts_at": "2026-01-01T00:00:00Z", "ends_at": null
+    },
+    "chat-output": {
+      "task_kind": "llm", "metric": "output_tokens", "provider": "example", "model": "chat", "tier": "studio",
+      "unit": "1000", "unit_price": "由产品负责人填写（额度）", "starts_at": "2026-01-01T00:00:00Z", "ends_at": null
+    }
+  },
+  "channels": {
+    "019c0000-0000-7000-8000-000000000001": {
+      "enabled": true, "format": "openai-chat", "upstream": "https://provider.example/v1",
+      "key_ref": "primary-v1", "weight": "1",
+      "models": {
+        "chat": { "alias": "vendor-chat", "capabilities": { "max_output_tokens": 4096, "tools": true } }
+      }
+    }
+  },
+  "models": [{ "id": "chat", "name": "示例模型", "kind": "llm" }]
+}
