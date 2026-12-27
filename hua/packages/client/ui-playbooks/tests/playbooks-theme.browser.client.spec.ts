@@ -73,6 +73,8 @@ import ${JSON.stringify(baseCssPath)}
 import { PlaybooksWorkspace } from ${JSON.stringify(workspacePath)}
 import { createPlaybooksQueryClient } from ${JSON.stringify(queriesPath)}
 import { zh } from ${JSON.stringify(localesPath)}
+import { zh as docs } from ${JSON.stringify(resolve(repoRoot, 'hua/packages/client/ui-documents/src/client/locales.ts'))}
+import { builtinSnapshot } from ${JSON.stringify(resolve(repoRoot, 'hua/packages/content/playbooks/src/types.ts'))}
 
 import { installIconSprite } from ${JSON.stringify(resolve(repoRoot, 'packages/client/ui-theme/src/client/icon-sprite.ts'))}
 installIconSprite({ effect: run => { run() }, on() {} }, undefined)
@@ -100,8 +102,21 @@ const scriptId2 = uuidv7()
 const methodId = uuidv7()
 const unused = () => { throw new Error('unused') }
 
+const scope = { kind: 'canvas', id: canvasId }
+const method = builtinSnapshot(scope, 'zh-Hans')
+const stage = method.stages[0]
+const focus = { stageId: stage.id, stepId: stage.steps[0].id, episode: null }
+const documentId = uuidv7()
+const source = { documentId: uuidv7(), version: 1 }
+const checkpoint = { id: uuidv7(), kind: 'adopt', seq: 1, position: focus, documentId, version: 1, runId: uuidv7(), inputs: [] }
+const result = '大雨封港的那一晚，末班渡轮载来了一位故人。\\n\\n灯塔守夜人林澈在码头认出了失踪多年的妹妹。她递过一封写给十年前的信，信封上的邮戳却是明天。'
 const actions = {
-  listCanvases: async () => [{ id: canvasId, title: '主画布 · 第一集' }],
+  listStoryAssets: async () => [
+    { type: 'character', name: '林澈', description: '守夜人，十年来每晚都去码头等最后一班船。', refKey: 'c1' },
+    { type: 'scene', name: '旧港灯塔', description: '入夜后，灯塔的光扫过停航的渡口。', refKey: 's1' },
+  ],
+  retainSession: sessionId => ({ sessionId, ready: Promise.resolve(), release() {} }),
+  listCanvases: async () => [{ id: canvasId, title: '主画布 · 第一集', sessionId: 'writing' }],
   listScripts: async () => ({
     items: [
       {
@@ -140,27 +155,26 @@ const actions = {
     nextCursor: null,
   }),
   ensureMainSession: async () => ({ sessionId: 'session' }),
-  retainSession: sessionId => ({ sessionId, ready: Promise.resolve(), release() {} }),
-  readScript: async () => {
-    const focus = { stageId: 'draft', stepId: 'write', episode: 1 }
-    const episodes = ['归客', '旧事', '启航'].map((title, i) => ({ episode: i + 1, title }))
-    const steps = [{ id: 'write', title: '分集正文', instruction: '完成本集正文', context: [], scope: 'episode' }]
-    return {
-      ...(await actions.listScripts()).items[0], episodeCount: 3, episodes, episodeKeys: [1, 2, 3], focus,
-      method: { name: '短剧创作', delivery: focus, stages: [{ id: 'draft', title: '分集正文', episodic: { batchSize: 1 }, steps }] },
-      stages: [{ stageId: 'draft', completed: 3, total: 3, resume: focus, steps: [{ position: focus, state: 'done' }] }],
-      source: { documentId: 'source', version: 1 }, following: null, activeRun: null, waiting: [], changes: [],
-      checkpoints: [{ position: focus, documentId: 'draft', version: 1, inputs: [] }], actions: ['handoff', 'estimate'],
-    }
-  },
+  readScript: async () => ({
+    ...(await actions.listScripts()).items[0], method, focus, source, checkpoints: [checkpoint],
+    stages: method.stages.map((item, i) => ({
+      stageId: item.id, total: item.steps.length, completed: i ? 0 : 1, locked: i > 0, redo: false, batch: null,
+      resume: focus, steps: item.steps.map((step, j) => ({
+        position: { stageId: item.id, stepId: step.id, episode: null }, state: i || j > 1 ? 'waiting' : j ? 'ready' : 'done',
+      })),
+    })),
+    episodes: ['夜渡', '旧信', '灯塔', '归途', '风暴', '清晨'].map((title, i) => ({ title, episode: i + 1 })),
+    episodeKeys: [1, 2, 3, 4, 5, 6], activeRun: null, waiting: [], changes: [], actions: ['estimate'],
+    following: { position: { ...focus, stepId: stage.steps[1].id }, missing: null },
+  }),
   createScript: unused,
   readMethod: unused,
   publishMethod: unused,
   listSourceDocuments: async () => [],
   readChainOutcome: async () => null,
-  readDraft: async () => ({ document: { kind: 'script', id: 'draft' }, version: 1, content: '大雨封港的那一晚，末班渡轮载来了一位故人。', basisRefs: [] }),
+  readDraft: async () => ({ documentId, version: 1, content: result, document: { kind: 'text' } }),
   draftStaleness: unused,
-  draftHistory: async () => [],
+  draftHistory: async () => [{ id: documentId, version: 1, author: 'agent', createdAt: Date.UTC(2026, 11, 21, 9, 15) }],
   restoreDraft: unused,
   estimate: unused,
   openModelPrice: () => undefined,
@@ -183,7 +197,7 @@ function App() {
     React.createElement(PlaybooksWorkspace, {
       actions,
       queryClient: createPlaybooksQueryClient(),
-      documentCopy: key => key,
+      documentCopy: key => docs[key],
       t,
     }),
   )
@@ -232,7 +246,7 @@ createRoot(document.getElementById('root')).render(React.createElement(App))
 }
 
 describe('PlaybooksWorkspace real theme browser acceptance', () => {
-  it.skipIf(!loadChromium())('renders work and method libraries under real light and dark themes', async () => {
+  it.skipIf(!loadChromium())('renders writing, materials, history and method libraries under real light and dark themes', async () => {
     const chromium = loadChromium()
     if (!chromium) throw new Error('Chromium missing')
     const repoRoot = process.cwd()
@@ -267,9 +281,38 @@ describe('PlaybooksWorkspace real theme browser acceptance', () => {
         const pageErrors: string[] = []
         page.on?.('pageerror', error => { pageErrors.push(String(error)) })
         await page.goto(`http://127.0.0.1:${address.port}/?theme=${theme}`, { waitUntil: 'networkidle' })
+        expect(pageErrors).toEqual([])
         await page.waitForSelector('main', { timeout: 10_000 })
         await page.waitForSelector('text=雨夜归客', { timeout: 10_000 })
 
+        await page.click('[data-testid^="playbook-script-card-"]')
+        await page.waitForSelector('[data-testid="document-plate-editor"]', { timeout: 6000 })
+        for (const width of [1440, 1100]) {
+          await page.setViewportSize({ width, height: 900 })
+          const captureWriting = async (state: string) => {
+            expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+            if (process.env.CAPTURE_SCREENSHOTS === '1') {
+              await page.screenshot({ animations: 'disabled', path: resolve(screenshotDir, `writing-${state}-${width}-${theme}.png`) })
+            }
+          }
+          await page.click('button[aria-label="增大字号"]')
+          await page.waitForSelector('button[aria-label="重置字号"]:text-is("14")')
+          await captureWriting('text')
+          await page.click('button[aria-label="重置字号"]')
+          await page.click('[role="tab"]:text-is("版本")')
+          await page.waitForSelector('text=运行编号')
+          await captureWriting('history')
+          await page.click('[role="tab"]:text-is("正文")')
+          await page.click('button:text-is("资料与设定")')
+          for (const title of ['分集结构', '人物', '设定集']) await page.click(`summary:text-is("${title}")`)
+          await page.waitForSelector('text=旧港灯塔')
+          await captureWriting('materials')
+          await page.click('summary:text-is("分集结构")')
+          await captureWriting('assets')
+          await page.click('[role="dialog"] button[aria-label="关闭"]')
+        }
+        await page.click('[data-testid="script-detail-back"]')
+        await page.setViewportSize({ width: 1440, height: 900 })
         await page.hover('article:first-child')
         await page.waitForSelector('article:first-child button:has-text("重命名")')
         const info = await page.evaluate(() => ({

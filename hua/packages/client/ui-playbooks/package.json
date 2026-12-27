@@ -32,6 +32,7 @@
     "@hua/documents": "workspace:~",
     "@hua/ids": "workspace:~",
     "@hua/playbooks": "workspace:~",
+    "@hua/story-assets": "workspace:~",
     "@hua/ui-documents": "workspace:~",
     "@hua/ui-kit": "workspace:~",
     "@hua/ui-layout-host": "workspace:~",

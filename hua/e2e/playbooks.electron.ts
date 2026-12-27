@@ -318,8 +318,10 @@ test('粘贴一段故事新建作品，完成首阶段各步骤并确认，进�
     await primary(/^(Next stage: |进入下一阶段：)/).click()
     await expect(stage(1)).toHaveAttribute('aria-current', 'step')
     await expect(primary(/^(Start writing: |开始写作：)/)).toBeEnabled()
-    await button(/^(Source and method|资料与设定)$/).click()
-    const materials = page.getByRole('dialog', { name: /^(Source and method|资料与设定)$/ })
+    const materialsName = /^(Materials and settings|资料与设定)$/
+    await button(materialsName).click()
+    const materials = page.getByRole('dialog', { name: materialsName })
+    await expect(materials).toBeVisible()
     await shot('workspace-materials')
     await page.keyboard.press('Escape')
     await expect(materials).toHaveCount(0)

@@ -454,6 +454,58 @@ describe('步骤历史', () => {
 })
 
 describe('稿件', () => {
+  it('连续输入合并保存，失败保留正文并可重试', async () => {
+    const { actions, adopt, open, documents, playbooks, work } = setup()
+    await adopt(at.outline)
+    const id = playbooks.read(work.id, at.outline).checkpoints[0]!.documentId
+    const saveSource = vi.spyOn(actions, 'saveSource').mockRejectedValueOnce(new Error('offline'))
+    await open()
+    fireEvent.click(steps()[0]!)
+    await screen.findByTestId('editor')
+    fireEvent.change(editor(), { target: { value: '第一句' } })
+    fireEvent.change(editor(), { target: { value: '第一句。第二句。' } })
+    await screen.findByText(zh.draftSaveFailed, {}, { timeout: 6000 })
+    expect(editor().value).toBe('第一句。第二句。')
+    expect(documents.read(id).version).toBe(1)
+    fireEvent.click(within(screen.getByRole('alert')).getByText(zh.retry))
+    await screen.findByText(zh.draftSaved)
+    expect(documents.read(id)).toMatchObject({ content: '第一句。第二句。', version: 2 })
+    expect(saveSource).toHaveBeenCalledTimes(2)
+  }, 10000)
+
+  it('自动保存和刷新期间保持正文可编辑，继续输入按新版本保存', async () => {
+    const { actions, adopt, open, documents, playbooks, work } = setup()
+    await adopt(at.outline)
+    const id = playbooks.read(work.id, at.outline).checkpoints[0]!.documentId
+    await open()
+    fireEvent.click(steps()[0]!)
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    const write = Promise.withResolvers<undefined>()
+    const refresh = Promise.withResolvers<undefined>()
+    const saveSource = actions.saveSource.bind(actions)
+    const readDraft = actions.readDraft.bind(actions)
+    const save = vi.spyOn(actions, 'saveSource').mockImplementationOnce(async (...args) => {
+      await write.promise
+      return saveSource(...args)
+    })
+    const read = vi.spyOn(actions, 'readDraft').mockImplementation(async (...args) => {
+      await refresh.promise
+      return readDraft(...args)
+    })
+    fireEvent.change(editor(), { target: { value: '第一句' } })
+    await waitFor(() => { expect(save).toHaveBeenCalledWith(id, '第一句', 1) }, { timeout: 6000 })
+    expect(editor()).toMatchObject({ value: '第一句', readOnly: false })
+    fireEvent.change(editor(), { target: { value: '第二句' } })
+    write.resolve(undefined)
+    await waitFor(() => { expect(read).toHaveBeenCalledWith(id) })
+    expect(editor()).toMatchObject({ value: '第二句', readOnly: false })
+    fireEvent.change(editor(), { target: { value: '第三句' } })
+    refresh.resolve(undefined)
+    await waitFor(() => { expect(documents.read(id)).toMatchObject({ content: '第三句', version: 3 }) }, { timeout: 6000 })
+    expect(save).toHaveBeenLastCalledWith(id, '第三句', 2)
+    expect(editor()).toMatchObject({ value: '第三句', readOnly: false })
+  }, 16000)
+
   it('直接修改并保存，采用后才用于后续步骤', async () => {
     const { open, adopt, work, playbooks, documents } = setup()
     await adopt(at.outline)
@@ -487,7 +539,7 @@ describe('稿件', () => {
     const id = playbooks.read(work.id, at.outline).checkpoints[0]!.documentId
     fireEvent.change(editor(), { target: { value: '我的修改' } })
     documents.save(id, '助手的修改', { expectedVersion: 1, author: 'agent' })
-    fireEvent.click(button(zh.draftSave))
+    fireEvent.keyDown(editor(), { key: 's', ctrlKey: true })
     await screen.findByText(zh.draftConflict)
     expect(documents.read(id).content).toBe('助手的修改')
     expect(editor().value).toBe('我的修改')
@@ -545,6 +597,28 @@ describe('稿件', () => {
     expect(documents.history(id)).toHaveLength(1)
   })
 
+  it('连续保存折叠展示，已采用的手改稿独立显示，展开可看每版', async () => {
+    const { open, adopt, work, playbooks, documents } = setup()
+    await adopt(at.outline)
+    const view = playbooks.read(work.id, at.outline)
+    const id = view.checkpoints[0]!.documentId
+    documents.save(id, '手改稿', { expectedVersion: 1, author: 'person' })
+    playbooks.amend({ ...at.outline, scriptId: work.id, expectedRevision: view.revision }, { documentId: id, version: 2 })
+    documents.save(id, '第三版', { expectedVersion: 2, author: 'person' })
+    documents.save(id, '第四版', { expectedVersion: 3, author: 'person' })
+    await open()
+    fireEvent.click(steps()[0]!)
+    fireEvent.click(await screen.findByRole('tab', { name: zh.tabVersions }))
+    const summary = await screen.findByText('连续保存 v3–v4')
+    const group = summary.closest('details')!
+    expect(group.open).toBe(false)
+    expect(button(/v2 · 手动/).closest('details')).toBeNull()
+    fireEvent.click(summary)
+    expect(group.open).toBe(true)
+    fireEvent.click(within(group).getByRole('button', { name: /v3 · 手动/ }))
+    await waitFor(() => { expect(screen.getByTestId('diff').textContent).toContain('第三版') })
+  })
+
   it('时间线中预览并只撤销选中的旧改写，保留后补正文及其他改写', async () => {
     const { open, adopt, work, playbooks, documents } = setup()
     await adopt(at.outline)
@@ -557,7 +631,7 @@ describe('稿件', () => {
     fireEvent.click(steps()[0]!)
     await screen.findByTestId('editor')
     fireEvent.change(editor(), { target: { value: after + '\n手动补记' } })
-    fireEvent.click(button(zh.draftSave))
+    fireEvent.keyDown(editor(), { key: 's', ctrlKey: true })
     await waitFor(() => { expect(documents.read(id).version).toBe(4) })
     fireEvent.click(screen.getByRole('tab', { name: zh.tabVersions }))
     fireEvent.click(await screen.findByRole('button', { name: /v3 · AI/ }))
@@ -704,11 +778,15 @@ describe('位置与资料', () => {
     const panel = await open(store())
     fireEvent.click(steps()[0]!)
     await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    fireEvent.click(button(zh.fontLarger))
     fireEvent.change(editor(), { target: { value: '没写完' } })
     panel.unmount()
 
     mount(store())
     await waitFor(() => { expect(editor().value).toBe('没写完') })
+    expect(button(zh.fontReset).textContent).toBe('14')
+    fireEvent.click(button(zh.fontReset))
+    expect(button(zh.fontReset).textContent).toBe('13')
     expect(screen.getByTestId('script-detail-title').textContent).toBe('雾港密信')
     expect(steps()[0]!.getAttribute('aria-current')).toBe('step')
     fireEvent.click(screen.getByTestId('script-detail-back'))
@@ -728,6 +806,63 @@ describe('位置与资料', () => {
     place.write({ open: { canvasId: newCanvasId(), scriptId: brandString<ScriptId>(uuidv7()), title: '已删除' } })
     mount(place)
     expect(await screen.findByTestId(`playbook-script-card-${work.id}`)).toBeTruthy()
+  })
+
+  it('旧版方法按作品分集和故事资产展示资料，沿用原有写作记录', async () => {
+    const { open, actions, adopt, work, playbooks, scope } = setup()
+    await adopt(at.outline)
+    const listStoryAssets = vi.spyOn(actions, 'listStoryAssets').mockResolvedValue([
+      { type: 'character', name: '阿明', refKey: 'char-1', description: '信使' },
+      { type: 'scene', name: '灯塔', refKey: 'scene-1', description: null },
+    ])
+    await open()
+    fireEvent.click(button(zh.materials))
+    const dialog = within(await screen.findByRole('dialog', { name: zh.materials }))
+    fireEvent.click(dialog.getByText(zh.episodeStructure))
+    expect(dialog.getByText(/标题 2/)).toBeTruthy()
+    fireEvent.click(await dialog.findByText(zh.characterStage))
+    expect(await dialog.findByText('信使')).toBeTruthy()
+    fireEvent.click(dialog.getByText(zh.storyBible))
+    expect(dialog.getByText('灯塔')).toBeTruthy()
+    expect(listStoryAssets).toHaveBeenCalledWith(scope)
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    fireEvent.click(steps()[0]!)
+    await screen.findByTestId('editor')
+    fireEvent.click(screen.getByRole('tab', { name: zh.tabVersions }))
+    const record = playbooks.read(work.id, at.outline).checkpoints[0]!
+    expect(record.kind).toBe('adopt')
+    if (record.kind !== 'adopt' || !record.runId) throw new Error('Missing run')
+    expect(await screen.findByText(record.runId)).toBeTruthy()
+    expect(await screen.findByText('稿件 1')).toBeTruthy()
+  })
+
+  it('方法未提人物时也按故事资产展示人物入口', async () => {
+    const step = STAGED_METHOD.stages[0]!.steps[0]!
+    const method = { ...STAGED_METHOD, stages: [{ ...STAGED_METHOD.stages[0]!, steps: [step] }], delivery: at.outline }
+    const { open, actions } = setup({ method, episodes: 1 })
+    vi.spyOn(actions, 'listStoryAssets').mockResolvedValue([
+      { type: 'character', name: '阿明', refKey: 'char-1', description: null },
+    ])
+    await open()
+    fireEvent.click(button(zh.materials))
+    const dialog = within(await screen.findByRole('dialog', { name: zh.materials }))
+    expect(await dialog.findByText(zh.characterStage)).toBeTruthy()
+    expect(dialog.queryByText(zh.episodeStructure)).toBeNull()
+    expect(dialog.queryByText(zh.storyBible)).toBeNull()
+  })
+
+  it('方法提及人物但故事资产为空时隐藏两个入口', async () => {
+    const { open, actions } = setup()
+    const list = vi.spyOn(actions, 'listStoryAssets')
+    await open()
+    fireEvent.click(button(zh.materials))
+    const dialog = within(await screen.findByRole('dialog', { name: zh.materials }))
+    await waitFor(() => {
+      expect(list).toHaveBeenCalled()
+      expect(dialog.queryByText(zh.detailLoading)).toBeNull()
+    })
+    expect(dialog.queryByText(zh.characterStage)).toBeNull()
+    expect(dialog.queryByText(zh.storyBible)).toBeNull()
   })
 
   it('资料与设定列出原文和方法，Esc 关闭', async () => {

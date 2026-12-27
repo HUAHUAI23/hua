@@ -26,6 +26,7 @@ export interface UnsavedDraft {
 export interface Place {
   readonly open?: OpenPlace | undefined
   readonly panel: { readonly width: number, readonly closed: boolean }
+  readonly fontSize?: number | undefined
   readonly drafts: Readonly<Record<DocumentId, UnsavedDraft>>
 }
 
@@ -64,6 +65,7 @@ function parse(raw: string | null): Place {
     open: isOpen(open) ? open : undefined,
     panel: isRecord(panel) && typeof panel.width === 'number' && typeof panel.closed === 'boolean'
       ? { width: clampPanelWidth(panel.width), closed: panel.closed } : EMPTY.panel,
+    fontSize: typeof value.fontSize === 'number' ? value.fontSize : undefined,
     drafts: isDrafts(drafts) ? drafts : EMPTY.drafts,
   }
 }

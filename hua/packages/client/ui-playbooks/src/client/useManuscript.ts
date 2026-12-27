@@ -1,10 +1,11 @@
 /** 当前步骤已采用的稿件：版本、未保存修改与写入。未保存的修改保存在本机。 */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { BasisStaleness, DocumentContent, DocumentId, DocumentVersionMeta } from '@hua/documents/types'
 import type { Checkpoint, ScriptView } from '@hua/playbooks/types'
 import { isDocumentVersionConflict, mapPlaybookErrorKey } from './domain.ts'
 import type { PlaybooksLocaleKey } from './locales.ts'
+import { useHandler } from './useHandler.ts'
 import type { PlaceStore } from './place.ts'
 import type { PlaybooksActions } from './queries.ts'
 
@@ -22,6 +23,7 @@ export interface ManuscriptState {
   readonly data: ManuscriptContent | undefined
   readonly loading: boolean
   readonly busy: boolean
+  readonly editorLocked: boolean
   readonly failure: PlaybooksLocaleKey | undefined
   /** 编辑器中的正文，含未保存的修改。 */
   readonly text: string
@@ -44,16 +46,18 @@ export interface ManuscriptState {
  * @param options - Host 操作、本机记录、焦点视图和写入后的刷新。
  * @returns 焦点步骤的稿件。尚未采用过时 `saved` 为空。
  */
-export function useManuscript({ actions, place, view, reload }: {
+export function useManuscript({ actions, place, view, reload, paused }: {
   readonly actions: PlaybooksActions
   readonly place: PlaceStore
   readonly view: ScriptView | undefined
   readonly reload: () => void
+  readonly paused: boolean
 }): ManuscriptState {
   const saved = view?.checkpoints.at(-1)
   const id = saved?.documentId
   const [, setEdits] = useState(0)
-  const [busy, setBusy] = useState(false)
+  const [operation, setOperation] = useState<'save' | 'exclusive'>()
+  const busy = operation !== undefined
   const [conflict, setConflict] = useState<DocumentId>()
   const [failure, setFailure] = useState<{ readonly id: DocumentId, readonly key: PlaybooksLocaleKey }>()
   const query = useQuery({
@@ -80,50 +84,73 @@ export function useManuscript({ actions, place, view, reload }: {
     setEdits(count => count + 1)
   }
 
-  async function submit(operation: () => Promise<void>): Promise<boolean> {
+  // 等查询读到写入的版本再移除本机副本，避免刷新期间编辑器收到旧正文。
+  useEffect(() => {
+    if (!id || !unsaved || dirty || busy || data?.current.version !== unsaved.base) return
+    const drafts = place.read().drafts
+    if (drafts[id] !== unsaved) return
+    const { [id]: _, ...others } = drafts
+    place.write({ drafts: others })
+    setEdits(count => count + 1)
+  }, [id, unsaved, dirty, busy, data, place])
+
+  async function submit(write: () => Promise<void>, mode: 'save' | 'exclusive' = 'exclusive'): Promise<boolean> {
     if (!id) return false
-    setBusy(true)
+    setOperation(mode)
     setFailure(undefined)
     try {
-      await operation()
+      await write()
       return true
     } catch (cause) {
       if (isDocumentVersionConflict(cause)) setConflict(id)
       else setFailure({ id, key: mapPlaybookErrorKey(cause) })
       return false
     } finally {
-      setBusy(false)
       reload()
       await query.refetch()
+      setOperation(undefined)
     }
   }
 
   async function store(expected: number): Promise<number> {
     if (!id) throw new Error('Missing checkpoint')
     const { version } = await actions.saveSource(id, text, expected)
-    remember(undefined)
+    const latest = place.read().drafts[id]
+    if (latest && latest.base === unsaved?.base) remember(latest.content, version)
     setConflict(undefined)
     return version
   }
+
+  const save = useHandler(async (force = false) => {
+    if (!data || !unsaved || !dirty) return true
+    return submit(async () => { await store(force ? data.current.version : unsaved.base) }, 'save')
+  })
+  const blocked = paused || busy || query.isFetching || !data || query.isError
+    || (id !== undefined && (conflict === id || failure?.id === id))
+  useEffect(() => {
+    if (blocked || !dirty) return
+    // 本机草稿随输入更新。等短暂停顿结束后再向 DOC 追加不可变版本。
+    const timer = setTimeout(() => { void save() }, 4000)
+    return () => { clearTimeout(timer) }
+  }, [blocked, dirty, id, text, save])
 
   return {
     saved,
     data,
     loading: query.isLoading,
     busy: busy || query.isFetching,
+    editorLocked: paused || operation === 'exclusive',
     failure: failure && failure.id === id ? failure.key : query.isError ? 'draftError' : undefined,
     text,
     dirty,
     conflict: conflict !== undefined && conflict === id,
     edit: content => {
       if (!data) return
-      if (content === data.current.content) remember(undefined)
+      setFailure(undefined)
+      if (operation !== 'save' && content === data.current.content) remember(undefined)
       else remember(content, unsaved ? unsaved.base : data.current.version)
     },
-    save: async force => {
-      if (!data || !unsaved || !dirty) return true
-      return submit(async () => { await store(force ? data.current.version : unsaved.base) })
-    },
+    save,
     discard: () => {
       remember(undefined)
       setConflict(undefined)
@@ -144,6 +171,10 @@ export function useManuscript({ actions, place, view, reload }: {
       })
     },
     retry: () => {
+      if (dirty && failure?.id === id && data && !busy && !paused && !query.isError) {
+        void save()
+        return
+      }
       setFailure(undefined)
       reload()
       void query.refetch()

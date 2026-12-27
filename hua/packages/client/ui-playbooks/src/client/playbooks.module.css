@@ -882,7 +882,7 @@
 }
 
 :is(.editor, .guide) textarea { resize: vertical; line-height: 1.6; }
-:is(.editor, .guide) :is(.stageNav, .actions, .materials, .choices, .stepHeading) button {
+:is(.editor, .guide) :is(.stageNav, .actions, .materials, .choices, .stepHeading, .segment) button {
   cursor: pointer;
   display: inline-flex;
   gap: 5px;
@@ -1027,7 +1027,10 @@
 .editRow { display: flex; align-items: start; flex-wrap: wrap; gap: 12px; }
 .editRow > * { flex: 1 1 150px; min-width: 0; }
 .settings { border-top: 1px solid var(--dsw-alias-border-l3); padding-top: 12px; }
-.settings summary { cursor: pointer; margin-bottom: 10px; }
+.settings summary { display: flex; align-items: center; gap: 6px; cursor: pointer; margin-bottom: 10px; list-style: none; }
+.settings summary::-webkit-details-marker { display: none; }
+.settings:not([open]) > summary > svg { transform: rotate(-90deg); }
+.sourceList h4 { margin: 8px 6px 2px; font-size: 12px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
 .settings .editRow { margin-bottom: 12px; }
 .pickerHeading { font-size: 13px; color: var(--dsw-alias-label-secondary); }
 .materials .pickerHeading button { color: var(--dsw-alias-label-primary); }
@@ -1055,6 +1058,7 @@
 .moduleLine { padding: 4px 6px 4px 12px; color: var(--dsw-alias-label-secondary); }
 .editor .moduleLine > button:first-of-type { flex: 1; display: block; text-align: start; color: var(--dsw-alias-label-primary); }
 .segment { padding: 2px; gap: 1px; }
+.editor .editRow .segment button { flex: 1; min-height: 28px; }
 .editor .segment button { min-height: 20px; padding: 2px 6px; }
 .editor .segment button[aria-pressed="true"] {
   color: var(--dsw-alias-label-primary);

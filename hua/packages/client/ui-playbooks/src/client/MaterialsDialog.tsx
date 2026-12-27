@@ -1,14 +1,19 @@
-/** 作品的原文与写作方法入口。 */
+/** 从作品和故事资产读取资料与设定。 */
+import { useQuery } from '@tanstack/react-query'
+import type { PlaybooksActions } from './queries.ts'
+import { useHandler } from './useHandler.ts'
 import { Button, Dialog } from '@hua/ui-kit/client'
-import type { ScriptView } from '@hua/playbooks/types'
-import { formatMessage, type TranslateFn } from './locales.ts'
+import type { Position, ScriptView } from '@hua/playbooks/types'
+import { episodeLabel, formatMessage, type TranslateFn } from './locales.ts'
 import styles from './workspace.module.css'
 
 /**
  * @param props - 作品，以及打开原文、方法库和关闭弹窗的操作。
  * @returns 资料与设定弹窗。
  */
-export function MaterialsDialog({ view, onOpenSource, onOpenMethod, onClose, t }: {
+export function MaterialsDialog({ actions, navigate, view, onOpenSource, onOpenMethod, onClose, t }: {
+  readonly actions: PlaybooksActions
+  readonly navigate: (target: Position) => void
   readonly view: ScriptView
   readonly onOpenSource: () => void
   readonly onOpenMethod: () => void
@@ -16,6 +21,25 @@ export function MaterialsDialog({ view, onOpenSource, onOpenMethod, onClose, t }
   readonly t: TranslateFn
 }) {
   const steps = view.method.stages.reduce((count, stage) => count + stage.steps.length, 0)
+  const episodic = view.method.stages.filter(stage => stage.episodic)
+  const assets = useQuery({
+    queryKey: ['hua', 'playbooks', 'materials', view.scope],
+    refetchOnMount: 'always',
+    queryFn: () => actions.listStoryAssets(view.scope),
+  })
+  function collection(people: boolean) {
+    const entries = assets.data?.filter(item => (item.type === 'character') === people)
+    if (!entries?.length) return null
+    return <details className={styles.materialGroup}>
+      <summary>{t(people ? 'characterStage' : 'storyBible')}</summary>
+      {entries.map(item => <div key={item.refKey}>
+          <strong>{item.name}</strong>
+          {item.type !== 'character' && <small> · {t(item.type === 'scene' ? 'storyScene' : 'storyProp')}</small>}
+          {item.description && <p>{item.description}</p>}
+        </div>)}
+    </details>
+  }
+  const retry = useHandler(() => { void assets.refetch() })
   return (
     <Dialog onClose={onClose} size="sm" t={t} testId="writing-materials" title={t('materials')}>
       <ul className={styles.materials}>
@@ -31,6 +55,27 @@ export function MaterialsDialog({ view, onOpenSource, onOpenMethod, onClose, t }
           <Button onClick={onOpenMethod}>{t('materialsView')}</Button>
         </li>
       </ul>
+      {episodic.length > 0 && <details className={styles.materialGroup}>
+        <summary>{t('episodeStructure')}</summary>
+        {view.episodes.map(item => <div key={item.episode}>
+          <strong>{episodeLabel(t, item)}</strong>
+          <div className={styles.toolbar}>
+            {episodic.map(stage => {
+              const step = stage.steps.findLast(entry => entry.scope === 'episode')
+              if (!step) return null
+              const locked = view.stages.find(progress => progress.stageId === stage.id)?.locked
+              return <button key={stage.id} type="button" className={styles.tab} disabled={locked} onClick={() => {
+                navigate({ stageId: stage.id, stepId: step.id, episode: item.episode })
+                onClose()
+              }}>{stage.title}</button>
+            })}
+          </div>
+        </div>)}
+      </details>}
+      {assets.isLoading && <p role="status">{t('detailLoading')}</p>}
+      {assets.isError && <p role="alert">{t('materialsError')} <Button onClick={retry}>{t('retry')}</Button></p>}
+      {collection(true)}
+      {collection(false)}
     </Dialog>
   )
 }
