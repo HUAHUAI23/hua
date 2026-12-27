@@ -101,7 +101,7 @@ export interface GenTask {
   readonly source: ConnectionSource
   readonly connectionId?: string
   readonly providerTaskId?: string
-  /** 仅当前尝试收到供应商明确失败回执时为真。旧记录和轮询异常均未确认。 */
+  /** 仅当前尝试被明确整单拒绝，或轮询原任务确认失败且无产物时为真。 */
   readonly providerFailureConfirmed?: boolean
   readonly status: GenTaskStatus
   readonly statusVersion: number
@@ -961,19 +961,19 @@ export class GenTasksService implements GenTasks {
         } catch (error) {
           // A local cancellation or approval refusal before dispatch has no provider outcome.
           if (attempt.submission === 'unsent' && this.#active.get(id) !== attempt) return
-          this.#recordCall(submitting, 'start', startedAt, providerCallFailureOutcome(error, signal))
+          this.#recordCall(submitting, 'start', startedAt, providerCallFailureOutcome(error, signal, attempt.submission))
           throw error
         }
       } catch (error) {
         if (this.#active.get(id) !== attempt) return
         if (this.#pauseIfUnbound(submitting)) return
-        if (error instanceof InputMediaError) {
+        if (attempt.submission === 'unsent' && error instanceof InputMediaError) {
           if (attempt.selection) this.dependencies.releaseConnection(attempt.selection)
           this.#transition(submitting, 'failed', { errorCode: error.code, errorDetail: error.message })
           return
         }
-        const rejection = (error instanceof GenerationError || error instanceof ProviderCallerError) && error.submissionRejected
-          ? { providerFailureConfirmed: 1 as const } : {}
+        const rejected = isSubmissionRejection(error)
+        const rejection = rejected ? { providerFailureConfirmed: 1 as const } : {}
         if (attempt.submission === 'unsent' || error instanceof RetryableSubmissionRejection) {
           if (task.source === 'cloud') {
             this.#transition(submitting, 'failed', {
@@ -1022,13 +1022,12 @@ export class GenTasksService implements GenTasks {
             return
           }
         }
-        const permanent = isPermanentGenerationError(error)
         if (attempt.selection) {
           this.dependencies.reportConnectionFailure(attempt.selection,
             error instanceof GenerationError || error instanceof ProviderCallerError ? error.code : 'HUA_GEN_PROVIDER_RETRYABLE')
         }
-        this.#transition(submitting, permanent ? 'failed' : 'unknown', {
-          ...rejection, errorCode: permanent ? failureCode(error, task.source) : 'HUA_TASK_SUBMISSION_UNKNOWN',
+        this.#transition(submitting, rejected ? 'failed' : 'unknown', {
+          ...rejection, errorCode: rejected ? failureCode(error, task.source) : 'HUA_TASK_SUBMISSION_UNKNOWN',
           errorDetail: safeError(error),
         })
         return
@@ -1123,7 +1122,7 @@ export class GenTasksService implements GenTasks {
       const startOutcome = start.status === 'cancelled'
         ? 'cancelled'
         : start.status === 'failed'
-          ? 'failed'
+          ? 'unknown'
           : 'succeeded'
       this.#recordCall(task, 'start', startedAt, startOutcome, start.usage)
     }
@@ -1137,7 +1136,10 @@ export class GenTasksService implements GenTasks {
       return
     }
     if (start.status === 'failed') {
-      this.#confirmProviderFailure(task, start)
+      this.#transition(task, 'unknown', {
+        ...(start.providerTaskId === undefined ? {} : { providerTaskId: start.providerTaskId }),
+        errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN',
+      })
       return
     }
     if (this.#now() >= task.deadlineAt && start.status === 'running' && start.providerTaskId) {
@@ -1223,14 +1225,6 @@ export class GenTasksService implements GenTasks {
 
   #nextPoll(task: GenTask, step: number, hint = 0): number {
     return Math.min(task.deadlineAt, this.#now() + Math.max(this.#delay(step), Number.isFinite(hint) ? Math.ceil(hint) : 0))
-  }
-
-  #confirmProviderFailure(task: GenTask, receipt: ProviderStart | ProviderPoll): void {
-    const errorCode = HUA_GEN_ERROR_CODES.find(code => code === receipt.errorCode) ?? 'HUA_GEN_PROVIDER_FAILED'
-    this.#transition(task, 'failed', {
-      ...(receipt.providerTaskId === undefined ? {} : { providerTaskId: receipt.providerTaskId }),
-      errorCode, ...(!receipt.outputs?.length && { providerFailureConfirmed: 1 }),
-    })
   }
 
   async #poll(task: GenTask, attempt: Attempt, providerTaskId: string, next: number): Promise<void> {
@@ -1325,7 +1319,10 @@ export class GenTasksService implements GenTasks {
         return
       }
       if (poll?.status === 'failed') {
-        this.#confirmProviderFailure(task, poll)
+        this.#transition(task, 'failed', {
+          errorCode: HUA_GEN_ERROR_CODES.find(code => code === poll.errorCode) ?? 'HUA_GEN_PROVIDER_FAILED',
+          ...(!poll.outputs?.length && { providerFailureConfirmed: 1 }),
+        })
         return
       }
       next = this.#nextPoll(task, step, poll?.retryAfterMs ?? retryAfterMs)
@@ -2086,8 +2083,11 @@ function isPermanentGenerationError(error: unknown): error is GenerationError | 
   return (error instanceof GenerationError || error instanceof ProviderCallerError)
     && error.code !== 'HUA_GEN_PROVIDER_RETRYABLE'
 }
-function providerCallFailureOutcome(error: unknown, signal: AbortSignal): 'failed' | 'cancelled' | 'unknown' {
-  if (error instanceof RetryableSubmissionRejection || isPermanentGenerationError(error)) return 'failed'
+function isSubmissionRejection(error: unknown): error is (GenerationError | ProviderCallerError) & { submissionRejected: true } {
+  return (error instanceof GenerationError || error instanceof ProviderCallerError) && error.submissionRejected === true
+}
+function providerCallFailureOutcome(error: unknown, signal: AbortSignal, submission?: Attempt['submission']): 'failed' | 'cancelled' | 'unknown' {
+  if (isSubmissionRejection(error) || (submission !== 'sent' && isPermanentGenerationError(error))) return 'failed'
   return signal.aborted ? 'cancelled' : 'unknown'
 }
 function isSettled(status: GenTaskStatus): boolean { return status === 'succeeded' || status === 'failed' || status === 'cancelled' || status === 'unknown' }

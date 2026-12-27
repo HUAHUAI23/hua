@@ -534,7 +534,7 @@ it('deduplicates unconfirmed notices and re-quotes only the failed shot on expli
     return false
   })
   first.resolve(success)
-  second.reject(new GenerationError('rejected', 'HUA_GEN_PROVIDER_FAILED'))
+  second.reject(new GenerationError('rejected', 'HUA_GEN_PROVIDER_FAILED', { submissionRejected: true }))
   await vi.waitFor(() => { expect(before.receipts()).toEqual(['unknown', 'unknown']) })
   await before.agent.whenIdle()
   unconfirmed.mockRestore()
@@ -777,6 +777,19 @@ it.each([
   await checkHttpRetry(openAIImageSpec, openAICaller, JSON.stringify(receipt), retry, { status, backup })
 })
 
+it.each(['failed', 'failed with task ID', 'exception', 'HTTP 429'])('blocks both retry paths after an unmarked first POST returns %s', async outcome => {
+  const caller: ModelCaller = {
+    format: openAICaller.format, key: openAIImageSpec.key,
+    async start(_task, { transport }) {
+      const response = await transport.request('https://fake.invalid/generate', { method: 'POST' })
+      if (response.status === 429) throw new ProviderCallerError('limited', 'HUA_GEN_PROVIDER_RETRYABLE', { statusCode: 429 })
+      if (outcome === 'exception') throw new GenerationError('failed', 'HUA_GEN_PROVIDER_FAILED')
+      return { status: 'failed', ...(outcome === 'failed with task ID' && { providerTaskId: 'remote' }) }
+    },
+  }
+  await checkHttpRetry(openAIImageSpec, caller, '{}', false, { backup: true, status: outcome === 'HTTP 429' ? 429 : 200 })
+})
+
 it('switches once on an explicit OpenAI rate limit and stops on a conflicting backup response', async () => {
   await checkHttpRetry(openAIImageSpec, openAICaller, JSON.stringify(openAIOutput), false, {
     status: 429, backup: true, limitedFirst: true,
@@ -830,7 +843,10 @@ async function checkHttpRetry(
     expect(methods()).toEqual([...sequence, ...sequence])
   } else {
     expect(result).toMatchObject({ isError: true, error: { info: { code: 'HUA_TASK_STATE_CONFLICT' } } })
-    if (!poll) expect(JSON.stringify(result.content)).toContain('可能已扣费')
+    if (!poll) {
+      expect(JSON.stringify(result.content)).toContain('可能已扣费')
+      expect(() => ctx.genTasks.retry(taskId)).toThrow('HUA_TASK_STATE_CONFLICT')
+    }
     expect(ask).not.toHaveBeenCalled()
     expect(ctx.genTasks.get(taskId)).toMatchObject({ attempt, ...receipt })
     expect(methods()).toEqual(sequence)
