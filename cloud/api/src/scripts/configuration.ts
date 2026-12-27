@@ -16,7 +16,7 @@ const catalog = z.strictObject({
   storage: z.strictObject({
     endpoint: z.url().refine(value => value.startsWith('https://')
       || process.env.HUA_CLOUD_ENV === 'development' && value.startsWith('http://')),
-    region: z.string().min(1), bucket: z.string().min(1), virtualHostedStyle: z.boolean().optional(),
+    region: z.string().min(1), bucket: z.string().min(1), virtualHostedStyle: z.boolean().default(false),
     accessKeyId: z.string().min(1), secretAccessKey: z.string().min(1),
   }),
 })
