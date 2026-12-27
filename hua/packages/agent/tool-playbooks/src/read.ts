@@ -59,6 +59,7 @@ export function libraryMethod(service: Playbooks, scope: DocumentScope, id: stri
  */
 export function preview(method: MethodSnapshot, offset = 0, limit = 2) {
   const steps = method.stages.flatMap(stage => stage.steps.map(step => ({
+    ...(step.model && { model: { ...step.model } }),
     ...(method.formatVersion === 2 && {
       modules: [...step.modules ?? []], mayActivate: [...step.mayActivate ?? []], checkpoint: step.checkpoint ?? 'required',
       ...(stage.steps.at(-1) === step && { deliverable: stage.deliverable ?? step.title }),

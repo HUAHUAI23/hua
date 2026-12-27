@@ -7,7 +7,7 @@ import type { DocumentScope } from '@hua/documents'
 import { UUID_V7_PATTERN } from '@hua/ids'
 import { z } from 'zod'
 import { PlaybookError } from './errors.ts'
-import { validateMethod } from './positions.ts'
+import { stepModel, validateMethod } from './positions.ts'
 import type { MethodDefinition, MethodId, MethodSnapshot, MethodSummary, StageId, StepId } from './types.ts'
 
 const stageId = z.string().transform(id => brandString<StageId>(id))
@@ -21,6 +21,7 @@ const context = z.discriminatedUnion('kind', [
 ])
 const moduleKeys = z.array(z.string()).optional()
 const step = z.strictObject({
+  model: stepModel.optional(),
   modules: moduleKeys, mayActivate: moduleKeys, checkpoint: z.enum(['required', 'auto_if_ready']).optional(),
   id: stepId, title: z.string(), instruction: z.string(), scope: z.enum(['series', 'episode']), context: z.array(context),
 })

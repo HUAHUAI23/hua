@@ -6,7 +6,7 @@ Host 提供 `ctx.playbooks` 后，插件在 Agent 会话中注册工作台工具
 
 `playbook_create` 省略 `methodId` 时发布仅供作品引用的内置短剧创作快照，不增加个人方法或改变默认选择，`language` 可选 `zh-Hans`（默认）或 `en`。指定已发布的方法时沿用该方法的语言。
 
-`playbook_publish` 用 `formatVersion: 2` 发布含阶段指导与共享模块库的方法。步骤用 `modules` 指定固定键，用 `mayActivate` 指定按需键，用 `checkpoint` 选择确认方式。方法摘要展示键、确认方式和末步成果名，省略指导与模块正文。
+`playbook_publish` 用 `formatVersion: 2` 发布含阶段指导与共享模块库的方法。步骤用 `modules` 指定固定键，用 `mayActivate` 指定按需键，用 `checkpoint` 选择确认方式，用 `model: { provider, model }` 指定模型，省略时跟随作品。方法摘要展示键、确认方式和末步成果名，省略指导与模块正文。
 
 用 `playbook_read` 的 `prompt` 视图传方法 ID 和步骤位置，按 offset 续读本步指导与运行时材料清单。修改内置方法时用 `playbook_publish` 提交完整个人版本并传 `purpose: "activate"`。仍有步骤引用的模块须先从步骤移除。
 

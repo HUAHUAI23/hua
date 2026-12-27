@@ -73,6 +73,8 @@ export interface MethodModule {
 
 /** 每步独立成稿。未声明确认方式时须人工采纳。 */
 export interface StepDefinition {
+  /** 只保存模型标识。省略时跟随作品。 */
+  readonly model?: { readonly provider: string; readonly model: string }
   readonly id: StepId
   readonly title: string
   readonly instruction: string
