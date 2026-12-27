@@ -80,7 +80,7 @@ export function CreationGuide({ method, stage, material, t, onClose, onAdd }: Pr
               <Select value={complete ? 'complete' : 'addition'} onChange={chooseOutput}
                 options={[{ value: 'addition', label: t('additionOnly') }, { value: 'complete', label: t('withOriginal') }]} />
             </Field>}
-            <References {...{ choices, context, material, t }} requiredId={original?.stepId} onChange={setSelection} />
+            <References {...{ choices, context, material, stages, stage, t }} requiredId={original?.stepId} onChange={setSelection} />
             <label>{t('stepTitle')}<input required maxLength={200} value={title}
               onChange={e => { setDrafts({ ...drafts, [purpose]: [e.target.value, guidance] }) }} /></label>
             <label>{t('instruction')}<textarea rows={4} required value={guidance}
