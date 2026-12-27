@@ -230,7 +230,7 @@ function upgradeDatabase(database: HuaDatabase, modules: readonly ModuleMigratio
 confirmAppVersion(version: string, retention: { count: number; maxAgeMs: number }): void
 ```
 
-全新的数据库没有迁移记录，也没有用户数据，不做更新前备份。迁移中不得自行执行 `BEGIN`、`COMMIT` 或 `ROLLBACK`。保留份数与天数由调用方从配置传入。
+全新的数据库没有迁移记录，也没有用户数据，不做更新前备份。迁移中不得自行执行 `BEGIN`、`COMMIT` 或 `ROLLBACK`。SQLite 因约束冲突等原因提前结束事务后，写会话拒绝后续操作和版本登记（`HUA_DB_TRANSACTION_ENDED`），本次升级按失败处理。保留份数与天数由调用方从配置传入。
 
 任一步失败，Host 都不加载插件，通过现有的 `fatal` 消息返回 `failureKind: 'hua-data'`、错误码、模块名和版本号。主进程显示恢复窗口（§7.3），不进入工作区，因此任务调度不会启动，也不会产生新的费用。
 

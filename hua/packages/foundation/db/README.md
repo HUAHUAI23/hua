@@ -4,7 +4,7 @@ Host SQLite provider for synchronous reads and transactions, ordered module migr
 
 ## Database and transactions
 
-The provider owns one `DatabaseSync` writer and one read-only connection. The writer uses WAL and `synchronous=NORMAL`. Writes use `BEGIN IMMEDIATE` and execute synchronously. Transaction callbacks must not perform network or filesystem work. Nested transactions throw. A callback error rolls the transaction back before it is rethrown.
+The provider owns one `DatabaseSync` writer and one read-only connection. The writer uses WAL and `synchronous=NORMAL`. Writes use `BEGIN IMMEDIATE` and execute synchronously. Transaction callbacks must not perform network or filesystem work. Nested transactions throw. A callback error rolls the transaction back before it is rethrown. SQLite can also end the transaction itself, for example on an `INSERT OR ROLLBACK` conflict; every later session call then throws `HUA_DB_TRANSACTION_ENDED`, even if the callback caught the original error.
 
 Kysely 0.29.9 builds SQLite query builders and compiles them with its SQLite compiler components plus `DummyDriver`. `compileQuery` returns SQL and checked parameters without exposing Kysely execution methods. Pass compiled SELECT SQL to `read` or pass compiled SQL to a synchronous session in `transaction`.
 

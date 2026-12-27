@@ -39,6 +39,18 @@ function next(failing?: string): readonly ModuleMigrations[] {
   }))
 }
 
+/** A module that catches an `OR ROLLBACK` conflict on `alpha_data`, which has already ended the transaction. */
+function conflicting(writesAfterwards: boolean): ModuleMigrations {
+  return { module: 'bad', migrations: [{
+    version: 1,
+    up(session) {
+      session.exec('CREATE TABLE bad_data (id TEXT)')
+      expect(() => session.run("INSERT OR ROLLBACK INTO alpha_data (id) VALUES ('alpha-1')")).toThrow(/UNIQUE constraint/)
+      if (writesAfterwards) session.run("INSERT INTO alpha_data (id) VALUES ('alpha-2')")
+    },
+  }] }
+}
+
 describe('database upgrade', () => {
   let directory: string
   let backups: string
@@ -127,8 +139,17 @@ describe('database upgrade', () => {
       })
       expect(dump(database)).toEqual(before)
       expect(capture(() => migrateAll(database, bad((session) => { session.exec('ROLLBACK') }))))
-        .toMatchObject({ code: 'HUA_DB_MIGRATION_FAILED' })
-      expect(dump(database).schema).toEqual(before.schema)
+        .toMatchObject({ code: 'HUA_DB_MIGRATION_FAILED', migration: { module: 'bad', version: 1 }, cause: { code: 'HUA_DB_TRANSACTION_ENDED' } })
+      expect(dump(database)).toEqual(before)
+    })
+
+    it.each([true, false])('undoes every module when a migration hides an OR ROLLBACK conflict (writes afterwards: %s)', (writesAfterwards) => {
+      migrateAll(database, previous)
+      const before = dump(database)
+      expect(capture(() => migrateAll(database, [...next(), conflicting(writesAfterwards)]))).toMatchObject({
+        code: 'HUA_DB_MIGRATION_FAILED', migration: { module: 'bad', version: 1 }, cause: { code: 'HUA_DB_TRANSACTION_ENDED' },
+      })
+      expect(dump(database)).toEqual(before)
     })
 
     it('reports a commit failure as a migration failure', () => {
@@ -162,12 +183,7 @@ describe('database upgrade', () => {
       expect(basename(report.backupFile!)).toBe('pre-update-1.0.0-1.1.0-beta.1.db')
       expect(report.applied).toHaveLength(6)
       expect(await readdir(backups)).toEqual(['pre-update-1.0.0-1.1.0-beta.1.db'])
-      const backup = new DatabaseSync(report.backupFile!, { readOnly: true })
-      try {
-        expect(dumpWith((sql) => backup.prepare(sql).all())).toEqual(before)
-      } finally {
-        backup.close()
-      }
+      expect(dumpFile(report.backupFile!)).toEqual(before)
     })
 
     it('uses "unknown" when no earlier version was confirmed', () => {
@@ -190,6 +206,26 @@ describe('database upgrade', () => {
 
       expect(upgradeDatabase(database, next(), '1.1.1').applied).toHaveLength(6)
       expect(await updateBackups()).toEqual(['pre-update-1.0.0-1.1.0.db', 'pre-update-1.0.0-1.1.1.db'])
+    })
+
+    it('runs a module again after SQLite rolled it back, and keeps the original data in the backup', () => {
+      upgradeDatabase(database, previous, '1.0.0')
+      database.confirmAppVersion('1.0.0', RETENTION)
+      const before = dump(database)
+      const backupFile = join(backups, 'pre-update-1.0.0-1.1.0.db')
+      for (let start = 0; start < 2; start++) {
+        reopen()
+        expect(capture(() => upgradeDatabase(database, [...next(), conflicting(true)], '1.1.0')))
+          .toMatchObject({ code: 'HUA_DB_MIGRATION_FAILED', migration: { module: 'bad', version: 1 } })
+        expect(dump(database)).toEqual(before)
+        expect(dumpFile(backupFile)).toEqual(before)
+      }
+
+      const fixed: ModuleMigrations = { module: 'bad', migrations: [{ version: 1, up: (session) => { session.exec('CREATE TABLE bad_data (id TEXT)') } }] }
+      const report = upgradeDatabase(database, [...next(), fixed], '1.1.0')
+      expect(report.applied).toContainEqual({ module: 'bad', version: 1 })
+      expect(dump(database).rows).toHaveProperty('bad_data', [])
+      expect(dumpFile(report.backupFile!)).toEqual(before)
     })
 
     it('does not migrate when the backup fails', async () => {
@@ -248,6 +284,15 @@ async function writeAged(path: string, days: number): Promise<void> {
 /** Schema and rows of every table, for comparing the database before and after an operation. */
 function dump(database: HuaDatabase) {
   return database.read((session) => dumpWith((sql) => session.all(sql)))
+}
+
+function dumpFile(path: string) {
+  const file = new DatabaseSync(path, { readOnly: true })
+  try {
+    return dumpWith((sql) => file.prepare(sql).all())
+  } finally {
+    file.close()
+  }
 }
 
 function dumpWith(all: (sql: string) => Record<string, unknown>[]) {

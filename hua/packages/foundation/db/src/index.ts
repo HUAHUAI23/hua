@@ -17,6 +17,7 @@ export const HUA_DB_ERROR_CODES = [
   'HUA_DB_MIGRATION_FAILED',
   'HUA_DB_BACKUP_FAILED',
   'HUA_DB_NESTED_TRANSACTION',
+  'HUA_DB_TRANSACTION_ENDED',
   'HUA_DB_ASYNC_CALLBACK',
   'HUA_DB_TABLE_NOT_SYNCABLE',
   'HUA_DB_SYNCABLE_FIELD_MANAGED',
@@ -279,23 +280,28 @@ export class HuaDatabase implements HuaDb {
 
   /** Runs a synchronous read callback on the read-only connection. */
   read<T>(query: (session: SqliteSession) => T): T {
-    return query(createSession(this.#reader, false, () => true, this.#backupTables, this.#deviceId))
+    return query(createSession(this.#reader, false, () => undefined, this.#backupTables, this.#deviceId))
   }
 
   /** Stable per-database device identifier generated on first open. */
   get deviceId(): string { return this.#deviceId }
 
-  /** Whether the write connection currently has an open transaction. */
-  get isTransaction(): boolean { return this.#writer.isTransaction }
-
-  /** Runs a synchronous write callback inside an immediate transaction. */
+  /**
+   * Runs a synchronous write callback inside an immediate transaction.
+   * SQLite can end the transaction early, for example on an `OR ROLLBACK` conflict. Every later session
+   * call then throws `HUA_DB_TRANSACTION_ENDED`, because its write would commit on its own.
+   */
   transaction<T>(callback: (session: SqliteSession) => T): T {
     if (this.#inTransaction) throw new HuaDbError('Nested database transactions are not supported', 'HUA_DB_NESTED_TRANSACTION')
     this.#writer.exec('BEGIN IMMEDIATE')
     this.#inTransaction = true
     let active = true
+    const assertUsable = () => {
+      if (!active) throw new HuaDbError('Database transaction session is no longer active', 'HUA_DB_ASYNC_CALLBACK')
+      if (!this.#writer.isTransaction) throw new HuaDbError('SQLite has already ended this transaction', 'HUA_DB_TRANSACTION_ENDED')
+    }
     try {
-      const result = callback(createSession(this.#writer, true, () => active, this.#backupTables, this.#deviceId))
+      const result = callback(createSession(this.#writer, true, assertUsable, this.#backupTables, this.#deviceId))
       assertSynchronous(result, 'Database transaction callbacks must be synchronous')
       this.#writer.exec('COMMIT')
       return result
@@ -507,8 +513,6 @@ export function migrateAll(database: HuaDatabase, modules: readonly ModuleMigrat
         const reference: MigrationRef = { module, version: migration.version }
         try {
           applyMigration(session, module, migration)
-          // Without this check, later modules would commit statement by statement.
-          if (!database.isTransaction) throw new Error('The migration ended the shared transaction')
         } catch (error) {
           throw new HuaDbError(`Migration ${module}@${migration.version} failed`, 'HUA_DB_MIGRATION_FAILED', { cause: error }, undefined, reference)
         }
@@ -573,32 +577,32 @@ export function openTestDatabase(options: { readonly backupRetention?: number } 
 function createSession(
   database: DatabaseSync,
   writable: boolean,
-  isActive: () => boolean,
+  assertUsable: () => void,
   backupTables: ReadonlyMap<string, string>,
   deviceId: string,
 ): SqliteSession {
   return {
     run(sql, parameters = []) {
-      assertActive(isActive)
+      assertUsable()
       const statement = database.prepare(sql)
       return isParameterList(parameters) ? statement.run(...parameters) : statement.run({ ...parameters })
     },
     all(sql, parameters = []) {
-      assertActive(isActive)
+      assertUsable()
       const statement = database.prepare(sql)
       return isParameterList(parameters) ? statement.all(...parameters) : statement.all({ ...parameters })
     },
     get(sql, parameters = []) {
-      assertActive(isActive)
+      assertUsable()
       const statement = database.prepare(sql)
       return isParameterList(parameters) ? statement.get(...parameters) : statement.get({ ...parameters })
     },
     exec(sql) {
-      assertActive(isActive)
+      assertUsable()
       database.exec(sql)
     },
     writeSyncable(table, row) {
-      assertActive(isActive)
+      assertUsable()
       if (!writable) throw new HuaDbError('Syncable writes require a write transaction', 'HUA_DB_READ_ONLY')
       const entityType = backupTables.get(table)
       if (!entityType) throw new HuaDbError(`Table ${table} is not registered for backup writes`, 'HUA_DB_TABLE_NOT_SYNCABLE')
@@ -780,10 +784,6 @@ function assertSynchronous(result: unknown, message: string): void {
   if (!isPromiseLike(result)) return
   void Promise.resolve(result).catch((callbackError: unknown) => { void callbackError })
   throw new HuaDbError(message, 'HUA_DB_ASYNC_CALLBACK')
-}
-
-function assertActive(isActive: () => boolean): void {
-  if (!isActive()) throw new HuaDbError('Database transaction session is no longer active', 'HUA_DB_ASYNC_CALLBACK')
 }
 
 function isParameterList(parameters: SqliteParameters): parameters is readonly SQLInputValue[] {
