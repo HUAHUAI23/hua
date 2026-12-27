@@ -5,7 +5,7 @@ import {
   CanvasIdSchema, DocumentIdSchema, EpisodeIdSchema, MediaObjectIdSchema, ModelKeySchema, ModelParamsSchema,
   ProjectIdSchema, ShotIdSchema, TaskInitiatorSchema, type TaskInitiator,
 } from '@hua/contracts'
-import { UUID_V7_PATTERN } from '@hua/ids'
+import { UUID_V7_PATTERN, type CanvasId } from '@hua/ids'
 import { z } from 'zod'
 import type { PlaybookRunId } from './contract.ts'
 import { ChainError } from './errors.ts'
@@ -25,6 +25,8 @@ export interface ChainInput {
   /** Host 保存输入摘要，应用时对照当前快照。旧记录没有摘要时禁止首次应用。 */
   readonly basis?: {
     readonly contextHash: string
+    /** 项目作用域不含画布 ID，工具运行另存当时的操作画布。 */
+    readonly canvasId?: CanvasId
     readonly canvasFingerprint?: string
     readonly draft?: true
     readonly extraction?: ExtractionBasis
@@ -127,6 +129,7 @@ const inputSchema = z.strictObject({
     locale: z.enum(['zh-Hans', 'en']), idempotencyKey: z.string().min(1), intent: z.unknown(),
   }),
   basis: z.strictObject({
+    canvasId: CanvasIdSchema.optional(),
     contextHash: digest, canvasFingerprint: z.string().optional(), draft: z.literal(true).optional(),
     extraction: z.strictObject({ sourceHash: digest, fingerprints: z.record(uuid, digest) }).optional(),
   }).optional(),

@@ -25,6 +25,17 @@ export type ChainDescriptor = ChainDefinition & (
 
 /** 所有查询均复核当前访问权。只读查询不启动 job。 */
 export interface Chains {
+  /**
+   * 持久化服务按工具运行记录核对卡片。非工具运行仍须按主会话授权。
+   * @param sessionId - 卡片所在的会话。
+   * @param runId - 卡片记录的运行。
+   * @returns 仅供本次读取或用户采纳的操作，非工具运行返回 undefined。
+   */
+  agentCard?(sessionId: SessionId, runId: ChainRunId): {
+    readonly run: ChainRun
+    outcome(): ChainOutcome | undefined
+    apply(selection: Selection): ApplyReceipt
+  } | undefined
   /** @returns 按注册顺序排列的七链目录。 */
   list(): readonly ChainDescriptor[]
   /**
