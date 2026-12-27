@@ -10,7 +10,7 @@ import type { EnsureCanvasMainSessionRequest, EnsureCanvasMainSessionValue, Sess
 
 /** UI-LAYOUT owns the first-message Session lifecycle. */
 export class CanvasSessionRemoteController extends TypertRemoteService {
-  static inject = ['canvas', 'huaPolicy', 'remoteAccess', 'sessionController', 'typert', 'typertGateway']
+  static inject = ['canvas', 'canvasSelection', 'huaPolicy', 'remoteAccess', 'sessionController', 'typert', 'typertGateway']
   private readonly opening = new Map<SessionId, Promise<void>>()
 
   constructor(ctx: Context) {
@@ -38,7 +38,7 @@ export class CanvasSessionRemoteController extends TypertRemoteService {
   @Remote
   async openSessionCanvas(sessionId: SessionId): Promise<SessionCanvasValue> {
     const agent = await this.ownerAgent(sessionId)
-    return { canvasId: agent.ctx.canvasSelection.target(this.ctx.canvas, agent.session) }
+    return { canvasId: this.ctx.canvasSelection.target(this.ctx.canvas, agent.session) }
   }
 
   /** Only the desktop owner may read or change media generation permission. */

@@ -56,7 +56,8 @@ it('opens the owner’s session target without binding a new main session and st
     uplink: () => (async function* () {})(),
   }
   ctx.provide('canvas', canvas)
-  const resolveAgent = vi.fn(async () => ({ agent: { ctx: { canvasSelection: { target } }, session } }))
+  ctx.provide('canvasSelection', { target })
+  const resolveAgent = vi.fn(async () => ({ agent: { session } }))
   ctx.provide('sessionController', { resolveAgent })
   const remote = new CanvasSessionRemoteController(ctx.extend({ invocation }))
   await expect(remote.openSessionCanvas(session.id)).resolves.toEqual({ canvasId: id })

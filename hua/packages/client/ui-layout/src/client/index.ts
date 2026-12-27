@@ -16,6 +16,9 @@ import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { CanvasId } from '@hua/ids'
 import {
   CanvasHome,
+  SessionCanvas,
+  CanvasPane,
+  type PaneInput,
   type CanvasFocus,
   type CanvasNodeReferenceItem,
   type CanvasNodeReferenceRequest,
@@ -69,6 +72,17 @@ declare module '@deepseek-ai/cordis' {
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { huaCanvas: CanvasLocaleKey }
+  interface SlotFactoryMap {
+    'hua.canvas.pane': {
+      scope: 'root'
+      props: PaneInput
+      locale: 'huaCanvas'
+      children: {
+        'hua.canvas.surface': { kind: 'single'; scope: 'root' }
+        'hua.canvas.actions': { kind: 'list'; scope: 'root' }
+      }
+    }
+  }
   interface SlotMap {
     'hua.canvas.inspector': {
       kind: 'single'
@@ -80,7 +94,10 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
       scope: 'root'
       owner: {
         canvasId: CanvasId
+        /** The host keeps an assistant composer available, including when the transcript is hidden. */
         conversationVisible?: boolean
+        /** Publish the same undo command the canvas uses for keyboard shortcuts. */
+        onUndoChange?: (undo: (() => void) | undefined) => void
         focus?: CanvasFocus
         sectionFocus?: { readonly sectionNodeId: import('@hua/ids').NodeId; readonly pinned?: boolean | undefined }
       }
@@ -151,8 +168,10 @@ function registerCanvas(ctx: Context): void {
   let locateConversation: ((target: ConversationLocateTarget) => Promise<ConversationLocateResult>) | undefined
   let referenceNodes: ((request: CanvasNodeReferenceRequest) => Promise<CanvasNodeReferenceResult>) | undefined
   ctx.on('hua/canvas/navigate', target => {
-    if (navigate) navigate(target)
-    else queued = target
+    if (navigate) {
+      navigate(target)
+      if (ctx.layout.panelInfo.getSnapshot().activePanelId === null) return
+    } else queued = target
     ctx.layout.selectPanel(PANEL_ID)
   })
   ctx.on('hua/canvas/locate-conversation', target => {
@@ -169,7 +188,7 @@ function registerCanvas(ctx: Context): void {
       navigate = listener
       if (queued) listener(queued)
       queued = undefined
-      return () => { navigate = undefined }
+      return () => { if (navigate === listener) navigate = undefined }
     },
     onLocateConversation: listener => {
       locateConversation = listener
@@ -217,13 +236,18 @@ function registerCanvas(ctx: Context): void {
       source: 'huaCanvas',
       facets: { conversation: true },
     }),
+    settings: () => { ctx.emit('settings/open-section', 'hua-generation-models') },
     collapseNavigation: () => ctx.layout.collapseSidebar(),
   }
+  ctx.effect(() => registerPane(ctx.slots), 'hua canvas pane')
+  ctx.slots.inject('conversation.hero.frame', () => ctx.slots.register({
+    name: 'conversation.hero.frame', id: 'hua-canvas', locale: NS,
+    inject: () => ({ actions }),
+  }, SessionCanvas))
   ctx.slots.inject('main', () => {
     const release = ctx.slots.register({
-      name: 'main',
-      key: PANEL_ID,
-      children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.actions': { kind: 'list', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
+      name: 'main', key: PANEL_ID,
+      children: { 'hua.canvas.inspector': { kind: 'single', scope: 'root' }, 'hua.canvas.conversation': { kind: 'single', scope: 'session-maybe' } },
       locale: NS,
       inject: () => ({ actions, billing: ctx.get('huaModelBilling') }),
     }, CanvasHome)
@@ -242,4 +266,12 @@ function registerCanvas(ctx: Context): void {
     locale: NS,
     label: () => ctx.locale.bind(NS)('panel'),
   }, IconHubOutlineRegular))
+}
+
+/** The two hosts share the canvas outlets without replacing the conversation's own factory context. */
+export function registerPane(slots: Context['slots']) {
+  return slots.registerFactory({
+    name: 'hua.canvas.pane', scope: 'root', locale: NS,
+    children: { 'hua.canvas.surface': { kind: 'single', scope: 'root' }, 'hua.canvas.actions': { kind: 'list', scope: 'root' } },
+  }, CanvasPane)
 }
