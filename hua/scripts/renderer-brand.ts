@@ -16,6 +16,7 @@ const icons = {
 } as const
 const desktopIcons = {
   [brand.assets.icon]: '9a3a1254b2b1894899f07927b8ebb2bbaf732b495738dc37d08c2c16b3723914',
+  'packages/experimental/cua-macos/native/HuaComputerUse.icns': '6f1a0bf410e810a865cfb06eb2898d24f8c69d782f510337a753e785da0cf96a',
   [brand.assets.tray]: 'e6400f603f35d6fa71b91f4e81aa0f3e80a99827635f95c41f1a35ba3736a9a1',
   'apps/desktop/installer/assets/brand-2x.png': '2ed6eb13d27bc4cbdf3b4ed2d3040b7feef3649063b23d386a385c73502cdb21',
   'apps/desktop/installer/assets/brand-dark-2x.png': '09f99101a7011e55de04cce4b08727cf0638b2246a097a92a57c86e1b4d9de8c',

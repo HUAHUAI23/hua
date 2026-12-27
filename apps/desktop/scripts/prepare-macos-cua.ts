@@ -88,7 +88,11 @@ export async function prepareMacOSCua(
   const destination = join(bin, `darwin-${arch}`)
   mkdirSync(destination, { recursive: true })
   await extractTar({ file: archive, cwd: destination, strict: true })
-  const { bundle } = verifyMacOSCua(destination, arch)
+  const { application, bundle } = verifyMacOSCua(destination, arch)
+  const icon = readFileSync(join(application, 'Contents/Resources/HuaComputerUse.icns'))
+  if (!icon.equals(readFileSync(join(native, 'HuaComputerUse.icns')))) {
+    throw new Error(`Computer Use ${arch} icon differs from the pinned source artwork`)
+  }
   console.log(`Hua Computer Use ${arch}: source ${digest}, bundle ${bundle}`)
 }
 
