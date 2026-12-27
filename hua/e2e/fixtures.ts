@@ -60,7 +60,11 @@ interface ReplayLlmServer {
   readonly close: () => Promise<void>
 }
 
+type ModelMode = 'product' | 'replay'
+
 interface ReplayOptions {
+  /** Use the unpatched product model plugins with the isolated cloud. */
+  models?: ModelMode
   llm?: (options: { readonly apiKey: string; readonly defaultReply: string }) => Promise<ReplayLlmServer>
   beforeImage?: () => Promise<void>
   beforePoll?: () => Promise<void>
@@ -221,7 +225,7 @@ function workspace(
   home: string,
   requests: unknown[],
   providerReplay: AsyncProviderReplayServer | undefined,
-  restart: () => Promise<Page>,
+  restart: (models?: ModelMode) => Promise<Page>,
   resize: (width: number, height: number) => Promise<void>,
   electron: () => ElectronApplication,
 ) {
@@ -318,8 +322,8 @@ function workspace(
     selectNodeVersion(node: Locator, target: NodeVersionTarget) {
       return selectNodeVersion(node, target)
     },
-    async restart() {
-      handle.page = await restart()
+    async restart(models?: ModelMode) {
+      handle.page = await restart(models)
       return handle.page
     },
     /** Resize the main window's content area, for screenshots at a fixed width. */
@@ -399,13 +403,14 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
     const providers = await configureByok(home, options)
     try {
       const userData = join(home, 'electron')
-      const launch = async () => {
+      const launch = async (models = options.models) => {
         const app = await _electron.launch({
           executablePath,
           args: ['--disable-gpu', '--disable-background-networking', '--user-data-dir=' + userData, desktop],
           cwd: desktop,
           env: {
-            ...process.env, ...providers.env,
+            ...process.env,
+            ...(models === 'product' ? { HUA_MODEL_MODE: 'real', HUA_DESKTOP_MODEL_PATCH: '' } : providers.env),
             ...(options.mediaImport && mediaImportEnv()),
             HOME: home,
             HUA_IMAGE_NODE: process.execPath,
@@ -437,6 +442,15 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
               session.defaultSession.once('will-download', (_event, item) => { item.setSavePath(destination) })
             }, join(home, options.downloadFile ?? 'download.png'))
           }
+          if (models === 'product') {
+            const welcome = () => app.windows().find(window => window.url().endsWith('/welcome.html'))
+            await expect.poll(() => Boolean(welcome())).toBe(true)
+            const onboarding = welcome()!
+            await onboarding.locator('#api-key:visible, #skip-key:visible').waitFor()
+            if (await onboarding.locator('#api-key').isVisible()) await onboarding.locator('#api-key').click()
+            await onboarding.locator('#skip-key').click()
+            await expect.poll(() => onboarding.isClosed()).toBe(true)
+          }
           await waitForClientActivation(page).catch(async (error: unknown) => {
             await saveFailureScreenshot(page)
             throw error
@@ -452,9 +466,9 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
       const beforeTimeout = setTimeout(() => { void saveFailureScreenshot(current.page) },
         Math.max(0, startedAt + test.info().timeout - 8_000 - Date.now()))
       try {
-        await run(workspace(current.page, home, providers.requests, providers.providerReplay, async () => {
+        await run(workspace(current.page, home, providers.requests, providers.providerReplay, async models => {
           await current.app.close()
-          current = await launch()
+          current = await launch(models)
           return current.page
         }, async (width, height) => {
           await current.app.evaluate(({ BrowserWindow }, size) => {
