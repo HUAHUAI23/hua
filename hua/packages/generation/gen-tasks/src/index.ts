@@ -84,6 +84,10 @@ export interface GenTask {
   readonly errorCode?: string
   readonly errorDetail?: string
   readonly nextPollAt?: number
+  /** Durable cloud cancellation intent for this attempt, independent of gateway confirmation. */
+  readonly cancelRequestedAt?: number
+  /** Last in-flight gateway receipt reports an unresolved billing or provider outcome. */
+  readonly reconciling?: boolean
   readonly deadlineAt: number
   readonly estimate: CostEstimate
   /** Amount reported by the provider on a successful receipt. An estimate is never substituted. */
@@ -184,7 +188,7 @@ export interface GenTasks {
    * @param idempotencyKey - Identifies the task even before the caller has bound its ID.
    */
   blockSubmission(db: SqliteSession, idempotencyKey: string): void
-  /** Unsupported remote cancellation stops local polling and records a billing warning in errorDetail. */
+  /** Cloud cancellation requires confirmation. Only unsupported BYOK cancellation stops polling locally. */
   cancel(id: GenTaskId): Promise<void>
   /** Monitor a task for its initiating Session. Only an explicit kill requests task cancellation. */
   attachJob(id: GenTaskId, owner: SessionId): JobId
@@ -258,6 +262,8 @@ interface Attempt {
   readonly deadline: ReturnType<typeof setTimeout>
   submission: 'unsent' | 'sent' | 'recovering'
   cancellation?: Promise<void>
+  cancelAfterPollAt?: number
+  reconciling?: boolean
 }
 
 const TASK_OWNER_ROLE = 'result'
@@ -403,7 +409,7 @@ export class GenTasksService implements GenTasks {
 
   get(id: GenTaskId): GenTask | undefined {
     const parsedId = GenTaskIdSchema.parse(id)
-    return this.dependencies.database.read(db => readTask(db, parsedId))
+    return this.dependencies.database.read(db => readTask(db, parsedId, this.#active))
   }
 
   list(filter: GenTaskFilter = {}): readonly GenTask[] {
@@ -422,7 +428,7 @@ export class GenTasksService implements GenTasks {
     params.push(limit)
     return this.dependencies.database.read(db => db.all(
       `SELECT id FROM gen_tasks ${clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT ?`, params,
-    ).flatMap(row => typeof row.id === 'string' ? [readTask(db, row.id)].filter((task): task is GenTask => task !== undefined) : []))
+    ).flatMap(row => typeof row.id === 'string' ? [readTask(db, row.id, this.#active)].filter((task): task is GenTask => task !== undefined) : []))
   }
 
   retry(id: GenTaskId, options: { readonly confirmUnknown?: boolean } = {}): GenTask {
@@ -445,7 +451,7 @@ export class GenTasksService implements GenTasks {
         submission_token=CASE WHEN ?='downloading' THEN submission_token ELSE NULL END,
         provider_task_id=CASE WHEN ?='downloading' THEN provider_task_id ELSE NULL END,
         provider_result_json=CASE WHEN ?='downloading' THEN provider_result_json ELSE NULL END,
-        submission_blocked=0,error_code=NULL,error_detail=NULL,settled_at=NULL,next_poll_at=NULL,deadline_at=?,updated_at=? WHERE id=? AND status=? AND status_version=?`,
+        cloud_cancel_requested_at=NULL,submission_blocked=0,error_code=NULL,error_detail=NULL,settled_at=NULL,next_poll_at=NULL,deadline_at=?,updated_at=? WHERE id=? AND status=? AND status_version=?`,
       [target, target, target, target, now + this.#config.defaultDeadlineMs, now, taskId, prior.status, integer(prior.status_version)])
       if (Number(update.changes) !== 1) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
       const draft = GenerationTaskDraftSchema.parse(parseJson(prior.draft_json))
@@ -480,6 +486,7 @@ export class GenTasksService implements GenTasks {
     const task = this.requireTask(GenTaskIdSchema.parse(id))
     const attempt = this.#active.get(id)
     if (task.status === 'downloading') {
+      if (task.source === 'cloud') throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
       this.#transition(task, 'cancelled', { errorCode: 'HUA_TASK_CANCELLED', providerResultJson: null })
       return
     }
@@ -488,11 +495,41 @@ export class GenTasksService implements GenTasks {
       this.#transition(task, 'cancelled', { errorCode: 'HUA_TASK_CANCELLED' })
       return
     }
+    if (task.source === 'cloud' && (task.status === 'submitting' || task.status === 'running')) {
+      if (!this.#matchingBinding(id)) throw new GenTaskError('HUA_TASK_OWNER_MISMATCH')
+      if (task.cancelRequestedAt === undefined) {
+        const now = this.#now()
+        const result = this.dependencies.database.transaction(db => db.run(
+          `UPDATE gen_tasks SET cloud_cancel_requested_at=?,updated_at=?
+           WHERE id=? AND status=? AND status_version=? AND attempt=? AND cloud_cancel_requested_at IS NULL`,
+          [now, now, id, task.status, task.statusVersion, task.attempt],
+        ))
+        if (!Number(result.changes)) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+        this.#notify(this.requireTask(id), task.status)
+      }
+      if (!attempt || !task.providerTaskId || task.status === 'submitting') throw new GenTaskError('HUA_TASK_CANCEL_UNCONFIRMED')
+    }
     if (task.status !== 'running' || !attempt || !task.providerTaskId) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
-    attempt.cancellation ??= this.#cancelRemote(task, attempt, task.providerTaskId).finally(() => {
+    return this.#cancelOnce(task, attempt, task.providerTaskId)
+  }
+
+  #cancelOnce(task: GenTask, attempt: Attempt, providerTaskId: string): Promise<void> {
+    if (attempt.cancellation) return attempt.cancellation
+    delete attempt.cancelAfterPollAt
+    attempt.cancellation = this.#cancelRemote(task, attempt, providerTaskId).finally(() => {
       delete attempt.cancellation
     })
     return attempt.cancellation
+  }
+
+  async #waitCloudCancel(task: GenTask, attempt: Attempt, cancellation: Promise<void>): Promise<void> {
+    try {
+      await cancellation
+    } catch (error) {
+      if (attempt.controller.signal.aborted || this.#pauseIfUnbound(task)) return
+      // Delivery can win the race. Only a terminal receipt may stop the regular poll.
+      if (!(error instanceof GenTaskError && error.code === 'HUA_TASK_CANCEL_UNCONFIRMED')) throw error
+    }
   }
 
   async #cancelRemote(task: GenTask, attempt: Attempt, providerTaskId: string): Promise<void> {
@@ -503,6 +540,7 @@ export class GenTasksService implements GenTasks {
     let cancellation: 'local' | 'remote' = 'local'
     try {
       const caller = this.dependencies.resolveCaller(attempt.connection.format, attempt.validated.model)
+      if (task.source === 'cloud' && !caller.cancel) throw new GenTaskError('HUA_TASK_CANCEL_UNCONFIRMED')
       if (caller.cancel) {
         const route = await Promise.race([this.#route(task.id, attempt), interrupted.promise])
         signal.throwIfAborted()
@@ -518,9 +556,16 @@ export class GenTasksService implements GenTasks {
         signal.throwIfAborted()
       }
     } catch (error) {
-      if (signal.aborted) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+      if (signal.aborted) {
+        if (task.source === 'cloud' && !this.#disposed && this.get(task.id)?.status === 'cancelled') return
+        throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+      }
+      if (task.source === 'cloud' && error instanceof HarnessError
+        && (error.code === 'HUA_GEN_PROVIDER_RETRYABLE' || error.code === 'HUA_ACCOUNT_UNAVAILABLE')) {
+        attempt.cancelAfterPollAt = this.#nextPoll(task, 0, error instanceof ProviderCallerError ? error.retryAfterMs : undefined)
+      }
       // Some providers only support cancellation while the remote task is queued.
-      if (cancellation !== 'remote' || !(error instanceof GenerationError && error.code === 'HUA_GEN_UNSUPPORTED')) {
+      if (task.source === 'cloud' || cancellation !== 'remote' || !(error instanceof GenerationError && error.code === 'HUA_GEN_UNSUPPORTED')) {
         throw new GenTaskError('HUA_TASK_CANCEL_UNCONFIRMED', { cause: error })
       }
       cancellation = 'local'
@@ -597,7 +642,7 @@ export class GenTasksService implements GenTasks {
     this.#downloads.clear()
     for (const [id, attempt] of this.#active) {
       const task = this.requireTask(id)
-      if (task.status === 'submitting' && attempt.submission === 'sent') {
+      if (task.source !== 'cloud' && task.status === 'submitting' && attempt.submission === 'sent') {
         this.#transition(task, 'unknown', { errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' })
       } else this.#stop(id)
     }
@@ -688,6 +733,7 @@ export class GenTasksService implements GenTasks {
         this.#transition(task, 'failed', { errorCode: 'HUA_TASK_INVALID_INPUT' })
         return
       }
+      if (task.cancelRequestedAt !== undefined) attempt.cancelAfterPollAt = this.#now()
       return this.#poll(task, attempt, task.providerTaskId, task.nextPollAt ?? this.#now())
     }
 
@@ -707,6 +753,7 @@ export class GenTasksService implements GenTasks {
       return
     }
     if (attempt.controller.signal.aborted && receipt?.status !== 'succeeded') return
+    if (!attempt.controller.signal.aborted && this.#pauseIfUnbound(task)) return
     if (!receipt) {
       this.#transition(task, 'unknown', { errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' })
       return
@@ -1029,9 +1076,13 @@ export class GenTasksService implements GenTasks {
       return
     }
     const nextPollAt = this.#nextPoll(task, 0, start.retryAfterMs)
+    if (task.source === 'cloud') attempt.reconciling = start.reconciling === true
     const running = this.#transition(task, 'running', {
       providerTaskId: start.providerTaskId, nextPollAt, ...(start.usage && { usageJson: JSON.stringify(start.usage) }),
     })
+    if (running.cancelRequestedAt !== undefined) {
+      await this.#waitCloudCancel(running, attempt, this.#cancelOnce(running, attempt, start.providerTaskId))
+    }
     await this.#poll(running, attempt, start.providerTaskId, nextPollAt)
   }
 
@@ -1102,9 +1153,13 @@ export class GenTasksService implements GenTasks {
     const { signal } = attempt.controller
     for (let step = 1; this.#active.get(id) === attempt; step++) {
       await wait(next - this.#now(), signal)
+      const pollAt = Math.max(next, this.#now())
+      // The gateway caller already polls a pending 202 cancellation.
+      if (task.source === 'cloud' && attempt.cancellation) await this.#waitCloudCancel(task, attempt, attempt.cancellation)
       if (signal.aborted) return
       const release = await this.#pollSlots.acquire(attempt.connection.id, signal)
       if (!release) return
+      let retryAfterMs: number | undefined
       let completed: { poll: ProviderPoll; startedAt: number } | undefined
       try {
         signal.throwIfAborted()
@@ -1138,6 +1193,7 @@ export class GenTasksService implements GenTasks {
           return
         }
         if (this.#pauseIfUnbound(task)) return
+        if (error instanceof ProviderCallerError) retryAfterMs = error.retryAfterMs
         if (error instanceof GenTaskError || isPermanentGenerationError(error)) {
           this.#transition(task, 'failed', { errorCode: failureCode(error, task.source) })
           return
@@ -1145,6 +1201,7 @@ export class GenTasksService implements GenTasks {
       } finally {
         release()
       }
+      if (this.#active.get(id) === attempt && this.#pauseIfUnbound(task)) return
       if (completed) {
         const { poll, startedAt } = completed
         try {
@@ -1187,7 +1244,7 @@ export class GenTasksService implements GenTasks {
         this.#transition(task, 'failed', { errorCode })
         return
       }
-      next = this.#nextPoll(task, step, poll?.retryAfterMs)
+      next = this.#nextPoll(task, step, poll?.retryAfterMs ?? retryAfterMs)
       const updated = this.dependencies.database.transaction(db => db.run(
         "UPDATE gen_tasks SET next_poll_at=? WHERE id=? AND status='running' AND status_version=? AND submission_token=?",
         [next, id, task.statusVersion, attempt.token],
@@ -1195,6 +1252,15 @@ export class GenTasksService implements GenTasks {
       if (!Number(updated.changes)) {
         this.#stop(id)
         return
+      }
+      if (poll && task.source === 'cloud') {
+        if (Boolean(attempt.reconciling) !== Boolean(poll.reconciling)) {
+          attempt.reconciling = Boolean(poll.reconciling)
+          this.#notify(this.requireTask(id), task.status)
+        }
+        if (attempt.cancelAfterPollAt !== undefined && pollAt >= attempt.cancelAfterPollAt) {
+          await this.#waitCloudCancel(task, attempt, this.#cancelOnce(task, attempt, providerTaskId))
+        }
       }
     }
   }
@@ -1224,11 +1290,11 @@ export class GenTasksService implements GenTasks {
     attempt.controller.abort()
   }
 
-  async #download(id: GenTaskId): Promise<void> {
+  async #download(id: GenTaskId, liveOutputs?: readonly ProviderOutput[]): Promise<void> {
     if (this.#disposed) return
     const task = this.requireTask(id)
     if (task.status !== 'downloading' || this.#pauseIfUnbound(task)) return
-    const outputs = readOutputs(this.dependencies.database.read(db => db.get('SELECT provider_result_json FROM gen_tasks WHERE id=?', [id])?.provider_result_json))
+    const outputs = liveOutputs ?? readOutputs(this.dependencies.database.read(db => db.get('SELECT provider_result_json FROM gen_tasks WHERE id=?', [id])?.provider_result_json))
     if (!outputs.length) {
       this.#transition(task, 'failed', { errorCode: 'HUA_TASK_DOWNLOAD_FAILED' })
       return
@@ -1325,7 +1391,8 @@ export class GenTasksService implements GenTasks {
     // 先保存实收并停止提交计时器。内联输出暂存中断时，重启仍先补账再报告下载失败。
     const pending = this.#transition(task, 'submitting', {
       errorCode: 'HUA_TASK_PERSISTENCE_FAILED', usageJson: JSON.stringify(validMetrics(start.usage)),
-      providerResultJson: JSON.stringify(inline ? [] : outputs),
+      ...(start.providerTaskId && { providerTaskId: start.providerTaskId }),
+      providerResultJson: persistOutputs(task, inline ? [] : outputs),
     })
     if (!inline) return
     const controller = new AbortController()
@@ -1334,7 +1401,7 @@ export class GenTasksService implements GenTasks {
       const staged = await this.#stageOutputs(outputs, controller.signal)
       controller.signal.throwIfAborted()
       this.#transition(pending, 'submitting', {
-        errorCode: 'HUA_TASK_PERSISTENCE_FAILED', providerResultJson: JSON.stringify(staged),
+        errorCode: 'HUA_TASK_PERSISTENCE_FAILED', providerResultJson: persistOutputs(task, staged),
       })
     } finally {
       this.#downloads.delete(task.id)
@@ -1374,10 +1441,11 @@ export class GenTasksService implements GenTasks {
       return
     }
     this.#transition(task, 'downloading', {
-      providerResultJson: JSON.stringify(outputs),
+      ...(result.providerTaskId && { providerTaskId: result.providerTaskId }),
+      providerResultJson: persistOutputs(task, outputs),
       ...(result.usage && { usageJson: JSON.stringify(result.usage) }),
     })
-    await this.#download(task.id)
+    await this.#download(task.id, task.source === 'cloud' ? outputs : undefined)
   }
 
   #transition(task: GenTask, to: GenTaskStatus, fields: {
@@ -1402,7 +1470,7 @@ export class GenTasksService implements GenTasks {
   }
 
   requireTask(id: string): GenTask {
-    const task = this.dependencies.database.read(db => readTask(db, GenTaskIdSchema.parse(id)))
+    const task = this.dependencies.database.read(db => readTask(db, GenTaskIdSchema.parse(id), this.#active))
     if (!task) throw new GenTaskError('HUA_TASK_NOT_FOUND')
     return task
   }
@@ -1676,15 +1744,20 @@ function reportedAmount(usage: unknown): number | undefined {
   return typeof amount === 'number' && Number.isFinite(amount) && amount >= 0 ? amount : undefined
 }
 
-function readTask(db: SqliteSession, id: string): GenTask | undefined {
+function readTask(db: SqliteSession, id: string, active: ReadonlyMap<GenTaskId, Attempt>): GenTask | undefined {
   const row = db.get('SELECT * FROM gen_tasks WHERE id=?', [id])
   if (!row) return undefined
   const origin = parseOrigin(row.origin_json)
-  const actualAmount = row.status === 'succeeded' && row.usage_json !== null
+  const taskId = GenTaskIdSchema.parse(row.id)
+  const delivered = row.status === 'succeeded' || (row.connection_source === 'cloud'
+    && (row.status === 'downloading' || row.error_code === 'HUA_TASK_DOWNLOAD_FAILED' || row.error_code === 'HUA_TASK_RESULT_EXPIRED'))
+  const actualAmount = delivered && row.usage_json !== null
     ? reportedAmount(parseJson(row.usage_json)) : undefined
   const output = {
     ...(actualAmount !== undefined && { actualAmount }),
-    id: GenTaskIdSchema.parse(row.id), origin,
+    id: taskId, origin,
+    ...(typeof row.cloud_cancel_requested_at === 'number' && { cancelRequestedAt: row.cloud_cancel_requested_at }),
+    ...(active.get(taskId)?.reconciling && { reconciling: true }),
     idempotencyKey: text(row.idempotency_key), model: text(row.model_key),
     draft: parseJson(row.draft_json) as GenerationTaskDraft, config: parseJson(row.config_json) as Record<string, unknown>,
     source: row.connection_source === 'cloud' ? 'cloud' as const : 'byok' as const,
@@ -1747,6 +1820,10 @@ function parseJson(value: unknown): unknown {
 function isInlineOutput(output: ProviderOutput): output is ProviderOutput & { url: string } {
   return typeof output.url === 'string' && /^data:/i.test(output.url.trimStart())
 }
+function persistOutputs(task: GenTask, outputs: readonly ProviderOutput[]): string {
+  return JSON.stringify(task.source === 'cloud' ? outputs.map(({ url: _url, ...metadata }) => metadata) : outputs)
+}
+
 function readOutputs(value: unknown): readonly ProviderOutput[] {
   const parsed = parseJson(value)
   if (!Array.isArray(parsed)) throw new GenTaskError('HUA_TASK_DOWNLOAD_FAILED')
