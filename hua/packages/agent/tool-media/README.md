@@ -1,6 +1,6 @@
 # @hua/tool-media
 
-Host 插件通过 `ctx.huaTools` 注册 `media_view`、`canvas_import_media` 和 `canvas_export_media`。后两个工具在 Host 提供画布服务时才注册，让 Agent 程序产出的文件进入画布，也让画布上的媒体交给其他程序处理。
+Host 插件通过 `ctx.huaTools` 注册 `media_view`、`canvas_import_media` 和 `canvas_export_media`。媒体导入与导出使用调用时选中的画布，保留会话目录与媒体访问限制。后两个工具在 Host 提供画布服务时才注册，让 Agent 程序产出的文件进入画布，也让画布上的媒体交给其他程序处理。
 
 ## `media_view`
 

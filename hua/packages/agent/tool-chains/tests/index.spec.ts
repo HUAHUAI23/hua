@@ -20,7 +20,7 @@ async function setup(local = false) {
 }
 
 it('按能力注册九个创作工具和十四个提示词工具，拒绝混入其他动作、跨画布或自报授权', async () => {
-  const { ctx, agent, call, openAgent, invoke, startJob } = await setup(true)
+  const { ctx, agent, call, startJob } = await setup(true)
   const tools = ctx.tools.getAll(agent)
   const promptReads = ['prompt_pack_export', 'prompt_pack_list', 'prompt_pack_preview', 'prompt_pack_read']
   const promptDrafts = [
@@ -55,8 +55,19 @@ it('按能力注册九个创作工具和十四个提示词工具，拒绝混入�
   }
   expect((await call('watch_video', { segments: [] })).isError).toBe(true)
   expect((await call('revise_script', scriptArgs)).isError).toBe(true)
-  expect((await invoke(await openAgent('unbound'), 'write_script', scriptArgs)).isError).toBe(true)
   expect(startJob).not.toHaveBeenCalled()
+})
+
+it('普通会话可在自动创建的画布中写剧本，不占用主会话', async () => {
+  const { ctx, openAgent, invoke } = await createChainToolHost({ local: 'priced' })
+  ctx.llm.registerAdapter([route.provider], new Playback({
+    prompt: scriptArgs.instruction, replies: ['# 第一场 雨夜\n\n久别的朋友在雨里重逢。'], tools: [], errors: [],
+  }))
+  const chat = await openAgent('unbound')
+  const result = await invoke(chat, 'write_script', scriptArgs)
+  expect(result.isError, JSON.stringify(result)).toBe(false)
+  expect(ctx.canvasSelection.current(ctx.canvas, chat.session)).toBeDefined()
+  expect(ctx.canvas.canvasForSession(chat.session.id)).toBeUndefined()
 })
 
 it('新建与改稿返回文档版本和镜号，原稿保留，跨域读取被拒绝', async () => {

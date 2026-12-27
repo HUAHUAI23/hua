@@ -866,7 +866,9 @@ describe('会话操作画布', () => {
     const data = await fresh.sessionData.create(session.id, {}, { seed: structuredClone(events) })
     const { agent: restored } = await fresh.agents.createFromData(data, { mode: 'restore' })
     expect(fresh.canvasSelection.current(ctx.canvas, restored.session)).toBe(canvasId)
-    for (const rows of [{}, checkpoint, { ...checkpoint, huaCanvas: { ...checkpoint.huaCanvas, ver: 99 } }]) {
+    const saved = checkpoint.huaCanvas
+    assert.isDefined(saved)
+    for (const rows of [{}, checkpoint, { ...checkpoint, huaCanvas: { ...saved, ver: 99 } }]) {
       const { snapshot } = fresh.sessionProjections.restore(rows, events, SessionLogOffset(0), session.header, session.inheritedEventCount)
       expect(snapshot.values.huaCanvas).toBe(canvasId)
     }

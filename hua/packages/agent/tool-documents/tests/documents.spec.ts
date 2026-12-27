@@ -31,7 +31,8 @@ async function fixture() {
   await ctx.plugin(documents)
   await ctx.plugin(kit)
   ctx.provide('storyAssets', createFakeStoryAssets())
-  ctx.provide('canvas', { get: () => ({ projectId: scope.id }) })
+  const canvasId = newCanvasId()
+  ctx.provide('canvas', { get: () => ({ id: canvasId, projectId: scope.id }), canvasForSession: () => canvasId })
   const harness = await mountAgentLoopTestHarness(ctx)
   const agent = await harness.create(sessionId)
   const registration = agent.ctx.plugin(plugin)
@@ -225,4 +226,12 @@ it('matches Remote history and source changes, restoring only onto the observed 
   const history = remote.history(documentId)
   expect((await invoke('list_doc_versions', { documentId, limit: 1 })).value).toEqual({ versions: history.slice(0, 1), nextOffset: 1 })
   expect((await invoke('list_doc_versions', { documentId, offset: 1 })).value).toEqual({ versions: history.slice(1) })
+})
+
+it('文档列表和新建省略范围时使用操作画布所属的项目', async () => {
+  const { invoke, remote } = await fixture()
+  expect(await invoke('doc_create', draft)).toMatchObject({ isError: false })
+  const [created] = remote.list(scope)
+  assert.isDefined(created)
+  expect(await invoke('doc_list', {})).toMatchObject({ value: { documents: [{ id: created.id }] } })
 })

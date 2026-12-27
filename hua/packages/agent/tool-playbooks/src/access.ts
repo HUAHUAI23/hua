@@ -31,15 +31,15 @@ export function getPlaybookToolAccess() {
 
 /** @param ctx - Host 画布服务。
  * @param exec - 本次工具调用。
- * @returns 双向核对后的会话绑定。
+ * @returns 当前调用固定的画布与所属范围。
  */
 export function binding(ctx: Context, exec: ToolExecution): PlaybookToolAccess {
   exec.signal.throwIfAborted()
-  const sessionId = exec.agent?.session.id
-  const id = sessionId && ctx.canvas.canvasForSession(sessionId)
-  if (!id || !sessionId) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+  if (!exec.agent) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+  const sessionId = exec.agent.session.id
+  const id = ctx.canvasSelection.target(ctx.canvas, exec.agent.session, exec)
   const canvas = ctx.canvas.get(id)
-  if (canvas.id !== id || canvas.sessionId !== sessionId) throw new PlaybookError('HUA_PLY_NOT_FOUND')
+  if (canvas.id !== id) throw new PlaybookError('HUA_PLY_NOT_FOUND')
   return {
     author: { author: 'agent', sessionId, callId: exec.callId }, canvasId: id,
     scope: canvas.projectId ? { kind: 'project', id: canvas.projectId } : { kind: 'canvas', id },

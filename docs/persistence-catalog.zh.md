@@ -46,7 +46,7 @@
 | `event:goal/change` | event | `763c8a20af487263a0080548274f7437ef4a86e0ba8769127d1ced10a72c664d` | [`{ type: "goal/change" }`](#persistence-type-sha256-763c8a20af487263a0080548274f7437ef4a86e0ba8769127d1ced10a72c664d) |
 | `event:hook/invoked` | event | `8a6e1ec9e8db346b0e02f027db73c07a94f067a26d40c1aef1abd09c47ce7ba0` | [`{ type: "hook/invoked" }`](#persistence-type-sha256-8a6e1ec9e8db346b0e02f027db73c07a94f067a26d40c1aef1abd09c47ce7ba0) |
 | `event:hook/result` | event | `e75916628f3f10c2d50658bd143052a46285fbf1a9a700ba54947614603d26b4` | [`{ type: "hook/result" }`](#persistence-type-sha256-e75916628f3f10c2d50658bd143052a46285fbf1a9a700ba54947614603d26b4) |
-| `event:hua/approval` | event | `ab0e32fe0d5fedf6de5be98c7bf893daec73aac12f4ce6ef6b240e0cda90b877` | [`{ type: "hua/approval" }`](#persistence-type-sha256-ab0e32fe0d5fedf6de5be98c7bf893daec73aac12f4ce6ef6b240e0cda90b877) |
+| `event:hua/approval` | event | `dd23d00c843fc790bbed850bc96cffbfb2496c0d2f1da171c33be445a12fcc5a` | [`{ type: "hua/approval" }`](#persistence-type-sha256-dd23d00c843fc790bbed850bc96cffbfb2496c0d2f1da171c33be445a12fcc5a) |
 | `event:hua/canvas-selected` | event | `fdf19d3ba73a5b2fda161144b4202c70de858a052ba837d1b5a8ecb5de4320a9` | [`{ type: "hua/canvas-selected" }`](#persistence-type-sha256-fdf19d3ba73a5b2fda161144b4202c70de858a052ba837d1b5a8ecb5de4320a9) |
 | `event:hua/chain-request` | event | `624cfd9096d43db762c6b03d3c84ff7834b72bd0d4d9de71d57174fac2ab921f` | [`{ type: "hua/chain-request" }`](#persistence-type-sha256-624cfd9096d43db762c6b03d3c84ff7834b72bd0d4d9de71d57174fac2ab921f) |
 | `event:hua/facts-injected` | event | `d602bcf60df7fad35f6cde538f23b2010a27de300b51002323d0c95fe3d5edf6` | [`{ type: "hua/facts-injected" }`](#persistence-type-sha256-d602bcf60df7fad35f6cde538f23b2010a27de300b51002323d0c95fe3d5edf6) |
@@ -652,6 +652,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
   callId: string
   stage: 'request' | 'result'
   action: string
+  canvasId?: string
   target?: string
   model?: string
   /** Submitted parameters that decide the price, such as `resolution`. */
@@ -7119,17 +7120,18 @@ SHA-256: `b1664fa89f8eab49a14e7e3168d8bc4da4aa9fd76332f6c4a053d839e5276ae7`
 
 `unknown`（不透明） 的数组。
 
-<a id="persistence-type-sha256-f2d8b923346868dd452ae39eeb906277ea3ffeb3a564b6360d91a371a8e3f70f"></a>
+<a id="persistence-type-sha256-0a6d96a05d311f6aa4b68fdc52be212c04e8c4da7a5b0662f53f7d2abded4717"></a>
 
-### `{ action, budgetDecision, callId, estimate, … }`
+### `{ action, budgetDecision, callId, canvasId?, … }`
 
-SHA-256: `f2d8b923346868dd452ae39eeb906277ea3ffeb3a564b6360d91a371a8e3f70f`
+SHA-256: `0a6d96a05d311f6aa4b68fdc52be212c04e8c4da7a5b0662f53f7d2abded4717`
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
 | `action` | 必需 | `string` |
 | `budgetDecision` | 必需 | [`union (3 variants)`](#persistence-type-sha256-2135c7bfa3bec33963e3fc02fdc33c0c59ad64570cfde8a43c0e721ec6a46f41) |
 | `callId` | 必需 | `string` |
+| `canvasId` | 可选 | `string` |
 | `estimate` | 必需 | [`{ amount, currency, metrics }`](#persistence-type-sha256-c5eb5d7605ddc6a36da5b87e375f5be6320f68cc6904346dfb90341584b6f186) |
 | `model` | 可选 | `string` |
 | `quotaSource` | 必需 | [`union (2 variants)`](#persistence-type-sha256-c462efe69ee0d7b25da79b008182456a516f3e546a81384a813f1d6c5d7675f1) |
@@ -10993,17 +10995,17 @@ SHA-256: `e75916628f3f10c2d50658bd143052a46285fbf1a9a700ba54947614603d26b4`
 | `time` | 必需 | `number` |
 | `type` | 必需 | `"hook/result"` |
 
-<a id="persistence-type-sha256-ab0e32fe0d5fedf6de5be98c7bf893daec73aac12f4ce6ef6b240e0cda90b877"></a>
+<a id="persistence-type-sha256-dd23d00c843fc790bbed850bc96cffbfb2496c0d2f1da171c33be445a12fcc5a"></a>
 
 <a id="persistence-type-eventhuaapproval"></a>
 
 ### `{ type: "hua/approval" }`
 
-SHA-256: `ab0e32fe0d5fedf6de5be98c7bf893daec73aac12f4ce6ef6b240e0cda90b877`
+SHA-256: `dd23d00c843fc790bbed850bc96cffbfb2496c0d2f1da171c33be445a12fcc5a`
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
-| `data` | 必需 | [`{ action, budgetDecision, callId, estimate, … }`](#persistence-type-sha256-f2d8b923346868dd452ae39eeb906277ea3ffeb3a564b6360d91a371a8e3f70f) |
+| `data` | 必需 | [`{ action, budgetDecision, callId, canvasId?, … }`](#persistence-type-sha256-0a6d96a05d311f6aa4b68fdc52be212c04e8c4da7a5b0662f53f7d2abded4717) |
 | `ignorable` | 可选 | `true` |
 | `seq` | 必需 | `number` |
 | `time` | 必需 | `number` |

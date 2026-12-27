@@ -307,3 +307,15 @@ it.each([0.2, 'unlimited'] as const)('真实 Host 按材料选择模块、写作
   for (const value of ['突出环境', '钟声', '只写一段', '描写音色', '短文']) expect(sent).toContain(value)
   expect(sent).not.toMatch(/未选材料|已停用|欢迎语/)
 })
+
+it('会话选中已有画布后可以写作，原有主会话与本会话主画布保持不变', async () => {
+  const { ctx, openBoundAgent } = await createRealToolHost('unlimited')
+  const original = await openBoundAgent('original')
+  const writer = await openBoundAgent('guest')
+  ctx.canvasSelection.select(ctx.canvas, writer.agent.session, original.canvasId, 'open')
+  expect(await writer.invoke('publish', method)).toMatchObject({ isError: false })
+  expect(ctx.playbooks.listMethods(original.scope).items).toHaveLength(1)
+  expect(ctx.playbooks.listMethods(writer.scope).items).toHaveLength(0)
+  expect(ctx.canvas.get(original.canvasId).sessionId).toBe(original.agent.session.id)
+  expect(ctx.canvas.canvasForSession(writer.agent.session.id)).toBe(writer.canvasId)
+})

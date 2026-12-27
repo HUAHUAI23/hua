@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { expect, test } from 'playwright/test'
 import { withApp } from './fixtures.ts'
-import { collectInvocations, createScriptedLlmServer, type ScriptedLlmReply, type ScriptedToolCall } from './fixtures/three-shot-llm.ts'
+import { collectInvocations, createScriptedLlmServer, resolveGenerationOutcome, type ScriptedLlmReply, type ScriptedToolCall } from './fixtures/three-shot-llm.ts'
 import { loadSampleShotMp4, SAMPLE_SHOT_MP4_PATH } from './fixtures/three-shot-media.ts'
 import { THREE_SHOT_VIDEO_MODEL_KEY } from './fixtures/three-shot-video-chain.ts'
 
@@ -233,3 +233,70 @@ ${available ? `- insert:
     }, { mediaImport: true, asyncProviders: {}, llm: agent.llm, patch })
   })
 }
+
+test('普通新会话生图、修改并生成视频，全程保留对话页面', async () => {
+  const draw = '画一只坐在窗边的猫'
+  const edit = '把这只猫改成黑猫，再用这张图片做一段视频'
+  const imageDone = '窗边的猫已画好。'
+  const videoDone = '黑猫视频已生成。'
+  let history: History = []
+  const llm = ({ apiKey }: { apiKey: string }) => createScriptedLlmServer({ apiKey }, blocks => {
+    if (!blocks.some(block => block.text === draw)) return '好的'
+    history = collectInvocations(blocks)
+    const failure = history.find(call => call.failed)
+    if (failure) return failure.text
+    const editing = blocks.some(block => block.text === edit)
+    const image = history.find(call => call.name === 'canvas_add_nodes')
+    if (!image) return { name: 'canvas_add_nodes', input: { nodes: [{
+      nodeType: 'image_generation', title: '窗边', prompt: '窗边的橘猫', model: 'image/openai/gpt-image-1',
+    }] } }
+    const source = nodeId(image.text)
+    const images = history.filter(call => call.name === 'generate_image')
+    const video = history.find(call => call.name === 'generate_video')
+    const latest = video ?? images.at(-1)
+    if (latest) {
+      const outcome = resolveGenerationOutcome(latest, blocks, history, blocks.length)
+      if (outcome.state === 'needs_status') return { name: 'check_task', input: { taskId: outcome.taskId } }
+      if (outcome.state !== 'succeeded') return '等待生成结果。'
+      if (video) return videoDone
+      if (!editing) return imageDone
+    }
+    if (editing && !history.some(call => call.name === 'canvas_update_node')) {
+      return { name: 'canvas_update_node', input: { nodeId: source, patch: { prompt: '窗边的黑猫' } } }
+    }
+    if (images.length < (editing ? 2 : 1)) return { name: 'generate_image', input: { nodeId: source } }
+    const target = history.filter(call => call.name === 'canvas_add_nodes')[1]
+    if (!target) return { name: 'canvas_add_nodes', input: { nodes: [{
+      nodeType: 'video_generation', title: '黑猫视频', prompt: '黑猫在窗边转头', model: THREE_SHOT_VIDEO_MODEL_KEY,
+    }] } }
+    const id = nodeId(target.text)
+    if (!history.some(call => call.name === 'canvas_connect')) {
+      return { name: 'canvas_connect', input: { edges: [{ kind: 'media', targetSlot: 'firstFrame', source, target: id }] } }
+    }
+    return { name: 'generate_video', input: { nodeId: id } }
+  })
+  await withApp(async app => {
+    const { page, providerReplay } = app
+    await page.getByRole('button', { name: /^(新建会话|New session)$/ }).first().click()
+    const input = page.locator('[data-composer-input][contenteditable="true"]')
+    await expect(input).toBeVisible()
+    const surface = page.locator('[data-canvas-surface="true"]')
+    for (const [prompt, count, reply] of [[draw, 1, imageDone], [edit, 2, videoDone]] as const) {
+      await input.fill(prompt)
+      await input.press('Enter')
+      for (let i = 0; i < count; ++i) {
+        await app.waitForApprovalPrompt()
+        await expect(surface).toHaveCount(0)
+        await app.approveSpend()
+      }
+      await expect(page.getByText(reply, { exact: true }).first()).toBeVisible()
+      await expect(surface).toHaveCount(0)
+    }
+    expect(history.filter(call => call.name !== 'check_task').map(call => call.name)).toEqual([
+      'canvas_add_nodes', 'generate_image', 'canvas_update_node', 'generate_image', 'canvas_add_nodes', 'canvas_connect', 'generate_video',
+    ])
+    expect(providerReplay!.imageRequests.map(request => request.prompt)).toEqual(['窗边的橘猫', '窗边的黑猫'])
+    expect(providerReplay!.videoRequests).toHaveLength(1)
+    expect(JSON.stringify(providerReplay!.videoRequests[0].body.content)).toContain('first_frame')
+  }, { mediaImport: true, asyncProviders: { videoPollsBeforeSuccess: 1 }, llm })
+})

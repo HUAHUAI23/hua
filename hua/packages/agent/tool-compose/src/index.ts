@@ -3,13 +3,14 @@ import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { ToolArgsError, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import { defineHuaTool, huaToolText } from '@hua/agent-kit'
+import { canvasProject } from '@hua/canvas'
 import { ComposeError, ComposeTaskIdSchema, EditListSchema, type ComposeView, type EditList } from '@hua/compose'
 import { ComposePlannerError } from '@hua/compose-planner'
 import { ShotIdSchema } from '@hua/contracts'
 import { LocalTaskError } from '@hua/gen-tasks'
 
 export const name = 'hua-tool-compose'
-export const inject = ['huaTools', 'canvas']
+export const inject = ['huaTools', 'canvasSelection', 'canvas']
 
 const requiredString = { type: 'string', required: true } as const
 const integer = { type: 'integer', required: true } as const
@@ -49,10 +50,10 @@ const snapshot = {
 
 function binding(ctx: Context, exec: ToolExecution) {
   const session = exec.agent?.session
-  if (!session) throw new ToolArgsError(['请在绑定项目画布的 Agent 会话中调用。'])
-  const canvasId = ctx.canvas.canvasForSession(session.id)
-  const projectId = canvasId && ctx.canvas.get(canvasId).projectId
-  if (!canvasId || !projectId) throw new HarnessError('请先打开项目画布。', 'HUA_COMPOSE_NOT_FOUND')
+  if (!session) throw new ToolArgsError(['请在对话中调用。'])
+  const canvasId = ctx.canvasSelection.current(ctx.canvas, session)
+  const projectId = canvasId && canvasProject(ctx.canvas, canvasId)
+  if (!canvasId || !projectId) throw new HarnessError('成片需要项目画布。用 list_canvases 查看项目，按对话目标用 open_canvas 选中后重试。仅当无法确定项目时询问。', 'HUA_COMPOSE_NOT_FOUND')
   return { sessionId: session.id, canvasId, projectId }
 }
 
@@ -60,8 +61,8 @@ function taskForSession(ctx: Context, id: string, exec: ToolExecution) {
   const parsed = ComposeTaskIdSchema.safeParse(id)
   if (!parsed.success) return
   const sessionId = exec.agent?.session.id
-  const canvasId = sessionId && ctx.canvas.canvasForSession(sessionId)
-  const projectId = canvasId && ctx.canvas.get(canvasId).projectId
+  const canvasId = exec.agent && ctx.canvasSelection.current(ctx.canvas, exec.agent.session)
+  const projectId = canvasId && canvasProject(ctx.canvas, canvasId)
   if (!projectId) return
   try {
     const { initiator } = ctx.localTasks.get(projectId, parsed.data)

@@ -493,7 +493,7 @@ it('真实回执进入会话，后台作业唤醒助手读取节奏、创建新�
   expect(events.filter(event => event.type === 'tool/result' && event.data.message.isError)).toEqual([])
   expect(chat.requests).toHaveLength(6)
   expect(vision.calls).toBe(2)
-  const id = ctx.canvas.canvasForSession(sessionId)!
+  const id = ctx.canvasSelection.current(ctx.canvas, agent.session)!
   const boards = ctx.documents.list({ kind: 'canvas', id }, { kind: 'storyboard' })
   expect(boards).toHaveLength(2)
   const board = boards.find(item => item.title === '雨夜渡船')!
@@ -508,7 +508,7 @@ it('真实回执进入会话，后台作业唤醒助手读取节奏、创建新�
 })
 
 it('照这个节奏做一条新的：只用会话拆解附件，按镜头时间写新分镜并放入画布', async () => {
-  const { ctx, invoke, jobs, mediaId } = await setupChat()
+  const { ctx, agent, invoke, jobs, mediaId } = await setupChat()
   const result = await invoke('analyze', { attachment: mediaId, focus: ['structure'] })
   const { referenceId } = z.object({ referenceId: z.string() }).parse(result.meta)
   await jobs[0]!.done
@@ -521,7 +521,7 @@ it('照这个节奏做一条新的：只用会话拆解附件，按镜头时间�
     refs: i === 1 ? ['@char_lin'] : [], imagePrompt: i === 1 ? '@char_lin 侧脸' : '港口',
     videoPrompt: i === 1 ? '雨夜推近' : '渡船离港',
   }))
-  const canvasId = ctx.canvas.canvasForSession(sessionId)!
+  const canvasId = ctx.canvasSelection.current(ctx.canvas, agent.session)!
   const content = formatStoryboardDocument(shots.map(shot => ({
     shotId: shot.shotId, durationSeconds: (shot.endMs - shot.startMs) / 1000,
     body: shot.videoPrompt, firstFrame: shot.imagePrompt,
@@ -532,13 +532,13 @@ it('照这个节奏做一条新的：只用会话拆解附件，按镜头时间�
 })
 
 it('未绑定画布时从对话附件拆解、改稿、插入、独立运行与重编', async () => {
-  const { ctx, invoke, jobs, vision, mediaId, approval } = await setupChat()
+  const { ctx, agent, invoke, jobs, vision, mediaId, approval } = await setupChat()
   expect(ctx.canvas.canvasForSession(sessionId)).toBeUndefined()
   const submitted = await invoke('analyze', { attachment: mediaId, focus: ['structure'] })
   expect(submitted.isError, JSON.stringify(submitted)).toBe(false)
   expect(approval).not.toHaveBeenCalled()
   const { referenceId } = z.object({ referenceId: z.string() }).parse(submitted.meta)
-  const canvasId = ctx.canvas.canvasForSession(sessionId)!
+  const canvasId = ctx.canvasSelection.current(ctx.canvas, agent.session)!
   const panel = ownerPanel(ctx)
   await jobs[0]!.done
   const page = await invoke('read', { referenceId })

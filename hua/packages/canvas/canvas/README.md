@@ -1,5 +1,7 @@
 # @hua/canvas
 
+`CanvasSelection` 管理助手会话的操作目标。主会话绑定与会话内选择互相独立，见 [CNV §3](../../../docs/modules/CNV.md#3-服务接口)。
+
 Host Canvas Service Definition shared by the Client Remote Controller, Agent tools and canvas provider. The Host assigns each call origin and owns validation and mutation of canvas data. The Client receives snapshots and submits operations without direct Y.Doc writes.
 
 `connect` 可用 `incoming` 和 `targetTempId` 引用同批次前面新建的目标节点。临时 ID 仅在本批次有效，引用失败时整批回滚。`media` 连线可带 `order` 指定素材在槽位中的次序，省略时排在末尾。

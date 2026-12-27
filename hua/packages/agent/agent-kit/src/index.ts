@@ -11,6 +11,7 @@ import type { CostEstimate, GenerationService, ValidatedGeneration } from '@hua/
 import { installCanvasSelection } from './canvas-selection.ts'
 import { taskTools, type TaskHandler } from './tasks.ts'
 
+export type { CanvasSelectionEvent } from './canvas-selection.ts'
 export type { TaskHandler, TaskReport } from './tasks.ts'
 
 /** Host-only metadata shared by tool policy and preset assembly. */
@@ -30,6 +31,7 @@ export type HuaToolMetadata<Args = unknown> = {
     readonly estimate: (args: Args, exec: ToolExecution) => Promise<CostEstimate>
     /** Resolve details from the same validated inputs used by `estimate`. */
     readonly approvalDetails: (args: Args, exec: ToolExecution) => Promise<{
+      readonly canvasId?: string
       readonly target?: string
       readonly model?: string
       /** Submitted parameters that decide the price, such as `resolution`. Shown with the estimate and kept in the audit log. */
@@ -55,14 +57,23 @@ export function defineHuaTool<const S extends ParameterSchemaSpec, const O exten
   options: DefineToolOptions<S, O> & { readonly hua: HuaToolMetadata<InferArgs<S>> },
 ): HuaToolDefinition {
   const { hua } = options
-  const tool = defineTool<S, O>(options)
+  const tool = defineTool<S, O>({
+    ...options,
+    execute(args, exec) {
+      const selection = exec.agent?.ctx.get('canvasSelection')
+      const run = () => options.execute(args, exec)
+      return selection ? selection.run(exec, run) : run()
+    },
+  })
   if (hua.sideEffect === 'model') {
     return { ...tool, hua: {
       ...hua,
       async prepare(args, exec) {
         const violations = validateJsonSchemaValue(tool.parameters, args, '')
         if (violations.length) throw new ToolArgsError(violations)
-        return hua.prepare(args as InferArgs<S>, exec)
+        const selection = exec.agent?.ctx.get('canvasSelection')
+        const prepare = () => hua.prepare(args as InferArgs<S>, exec)
+        return selection ? selection.run(exec, prepare) : prepare()
       },
     } }
   }

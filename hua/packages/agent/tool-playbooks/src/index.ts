@@ -19,7 +19,7 @@ import { binding, withAccess, type PlaybookToolAccess } from './access.ts'
 export { getPlaybookToolAccess, type PlaybookToolAccess, type PlaybookToolAccessOptions } from './access.ts'
 
 export const name = 'hua-tool-playbooks'
-export const inject = ['huaTools', 'canvas']
+export const inject = ['huaTools', 'canvasSelection', 'canvas']
 
 type Result = { status: string } & Record<string, JsonValue>
 

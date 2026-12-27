@@ -11,7 +11,7 @@ import { finish } from './read.ts'
 import { parseChainRunRequest, resolveBinding, runIdSchema, sameScope, type BoundScope } from './request.ts'
 
 export const name = 'hua-tool-chains'
-export const inject = ['huaTools', 'canvas']
+export const inject = ['huaTools', 'canvasSelection', 'canvas']
 
 type Entry = typeof catalog[number]
 

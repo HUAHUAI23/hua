@@ -2,7 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-error'
-import type { InferArgs, InferValue } from '@deepseek-ai/dsh-tools'
+import type { InferArgs, InferValue, ToolExecution } from '@deepseek-ai/dsh-tools'
 import { defineHuaTool, huaToolText } from '@hua/agent-kit'
 import { DocumentError, type DocumentId, type DocumentKind, type DocumentScope } from '@hua/documents'
 import type {} from '@hua/canvas'
@@ -10,11 +10,11 @@ import { assetNames } from '@hua/story-assets/types'
 import { isUuidV7, type CanvasId, type ProjectId } from '@hua/ids'
 
 export const name = 'hua-tool-documents'
-export const inject = ['huaTools', 'documents', 'canvas', 'storyAssets']
+export const inject = ['huaTools', 'documents', 'canvasSelection', 'canvas', 'storyAssets']
 
 const scope = {
-  type: 'object', required: true, additionalProperties: false,
-  description: '文档所属项目或独立画布及其 UUIDv7。',
+  type: 'object', additionalProperties: false,
+  description: '文档所属项目或独立画布及其 UUIDv7。省略时使用当前会话的操作画布或所属项目。',
   properties: {
     kind: { type: 'string', required: true, enum: ['project', 'canvas'] },
     id: { type: 'string', required: true },
@@ -56,7 +56,13 @@ function invalid(message: string): never {
   throw new HarnessError(message, 'HUA_DOC_INVALID_ARGS')
 }
 
-function parseScope(value: InferArgs<typeof listParameters>['scope']): DocumentScope {
+function parseScope(ctx: Context, exec: ToolExecution, value: InferArgs<typeof listParameters>['scope']): DocumentScope {
+  if (!value) {
+    if (!exec.agent) return invalid('请在对话中调用，或指定文档所属项目或独立画布。')
+    const id = ctx.canvasSelection.target(ctx.canvas, exec.agent.session, exec)
+    const { projectId } = ctx.canvas.get(id)
+    return projectId ? { kind: 'project', id: projectId } : { kind: 'canvas', id }
+  }
   if (!isUuidV7(value.id)) invalid('请提供项目或独立画布的小写 UUIDv7。')
   return value.kind === 'project'
     ? { kind: 'project', id: brandString<ProjectId>(value.id) }
@@ -170,9 +176,9 @@ export function apply(ctx: Context): void {
       },
       render: (_args, value) => huaToolText(JSON.stringify(value)),
     },
-    execute: args => call(listParameters, args, () => {
+    execute: (args, exec) => call(listParameters, args, () => {
       const { offset, limit } = page(args, maxList)
-      const views = documents.list(parseScope(args.scope), args.kind ? { kind: args.kind } : undefined)
+      const views = documents.list(parseScope(ctx, exec, args.scope), args.kind ? { kind: args.kind } : undefined)
       return {
         documents: views.slice(offset, offset + limit).map(({ id, title, kind, currentVersion }) => ({ id, title, kind, currentVersion })),
         ...(offset + limit < views.length ? { nextOffset: offset + limit } : {}),
@@ -298,13 +304,13 @@ export function apply(ctx: Context): void {
 
   ctx.huaTools.register(defineHuaTool({
     name: 'doc_create',
-    description: '需要新文档时，提供项目或独立画布、类型、标题和全文，创建第 1 版并返回文档 ID。免费写入草稿。',
+    description: '需要新文档时，提供类型、标题和全文，默认使用当前画布或项目，创建第 1 版并返回文档 ID。免费写入草稿。',
     parameters: createParameters,
     hua: { sideEffect: 'draft', kind: 'instant', produces: ['document'] },
     output: changeOutput,
-    execute: args => call(createParameters, args, (): Change => {
+    execute: (args, exec) => call(createParameters, args, (): Change => {
       if (!args.title.trim()) invalid('请提供非空文档标题。')
-      const owner = parseScope(args.scope)
+      const owner = parseScope(ctx, exec, args.scope)
       const content = encodeContent(owner, args.kind, args.content)
       const input = { kind: args.kind, title: args.title, content, ...authorship(args) }
       const view = documents.create(owner, input)

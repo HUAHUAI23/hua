@@ -22,7 +22,7 @@ import { recordUsageInTransaction } from '@hua/usage'
 
 export const name = 'hua-reference-host'
 export const inject = [
-  'canvas', 'documents', 'mediaStore', 'mediaDerive', 'ffmpeg', 'storyAssets', 'huaDb',
+  'canvas', 'canvasSelection', 'documents', 'mediaStore', 'mediaDerive', 'ffmpeg', 'storyAssets', 'huaDb',
   'jobs', 'attachments', 'llm', 'sessions', 'huaPolicy', 'huaUsage', 'connections',
 ]
 
@@ -44,6 +44,7 @@ export const Config = Schema.object({
 
 type Invocation = Partial<Pick<ToolExecution, 'callId' | 'rootCallId'>> & {
   session: NonNullable<ToolExecution['agent']>['session']
+  tool?: ToolExecution
   route?: local.VisionRoute
   quotaSource?: 'byok' | 'cloud'
 }
@@ -63,11 +64,11 @@ function runtime(ctx: Context, config: ReturnType<typeof Config>) {
   }
 
   function canvas() {
-    const { session } = call()
-    const id = ctx.canvas.canvasForSession(session.id)
+    const { session, tool } = call()
+    const id = tool ? ctx.canvasSelection.target(ctx.canvas, session, tool) : ctx.canvasSelection.current(ctx.canvas, session)
     if (!id) throw new ReferenceVideoError('HUA_REF_NOT_FOUND')
     const meta = ctx.canvas.get(id)
-    if (meta.id !== id || meta.sessionId !== session.id) throw new ReferenceVideoError('HUA_REF_NOT_FOUND')
+    if (meta.id !== id) throw new ReferenceVideoError('HUA_REF_NOT_FOUND')
     return meta
   }
 
@@ -126,14 +127,10 @@ function runtime(ctx: Context, config: ReturnType<typeof Config>) {
   async function invoke<T>(exec: ToolExecution, run: (scope: DocumentScope) => T, attachment?: string): Promise<Awaited<T>> {
     if (!exec.agent) throw new ToolArgsError(['请在原会话中打开参考片。'])
     const { agent, callId, rootCallId } = exec
-    return await calls.run({ session: agent.session, callId, rootCallId }, () => {
+    return await calls.run({ session: agent.session, callId, rootCallId, tool: exec }, () => {
       if (attachment !== undefined) {
         const mediaId = MediaObjectIdSchema.parse(attachment)
         if (!attached(mediaId)) throw new ToolArgsError(['请使用本次对话中上传的视频，或用 nodeId 指明画布视频。'])
-        if (!ctx.canvas.canvasForSession(agent.session.id)) {
-          const created = ctx.canvas.create({ title: '参考片创作' })
-          ctx.canvas.bindSession(created.id, agent.session.id)
-        }
       }
       return run(current())
     })

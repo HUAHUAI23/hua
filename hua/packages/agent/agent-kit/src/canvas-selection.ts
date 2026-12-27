@@ -11,7 +11,9 @@ import { CanvasIdSchema } from '@hua/contracts'
 import { z } from 'zod'
 
 type Id = CanvasMeta['id']
-type Choice = { sessionId: SessionId; canvasId: Id; source: 'create' | 'open' | 'automatic' }
+
+/** 会话选中操作画布时写入日志的事件数据。 */
+export type CanvasSelectionEvent = { sessionId: SessionId; canvasId: Id; source: 'create' | 'open' | 'automatic' }
 
 declare module '@deepseek-ai/dsh-session/types' {
   interface IgnorableSessionEventMap {
@@ -19,7 +21,7 @@ declare module '@deepseek-ai/dsh-session/types' {
   }
   interface SessionEventMap {
     /** 完整替换当前操作画布，不改变画布主会话。 */
-    'hua/canvas-selected': Choice
+    'hua/canvas-selected': CanvasSelectionEvent
   }
 }
 
@@ -67,7 +69,7 @@ export async function installCanvasSelection(ctx: Context): Promise<void> {
   ctx.fiber.assertActive()
   const targets = new WeakMap<object, { sessionId: SessionId; canvasId: Id }>()
   const calls = new AsyncLocalStorage<object>()
-  function select(session: Session, canvasId: Id, source: Choice['source']) {
+  function select(session: Session, canvasId: Id, source: CanvasSelectionEvent['source']) {
     session.append('hua/canvas-selected', { sessionId: session.id, canvasId, source }, { ignorable: true })
   }
   ctx.provide('canvasSelection', {
@@ -81,7 +83,7 @@ export async function installCanvasSelection(ctx: Context): Promise<void> {
     },
     target(canvas, session, call) {
       const pinned = call && targets.get(call)
-      if (pinned && pinned.sessionId === session.id) return pinned.canvasId
+      if (pinned && pinned.sessionId === session.id) return available(canvas, pinned.canvasId).id
       const { canvasId, topic } = projection.stateOf(session)
       let id = canvasId ? available(canvas, canvasId).id : canvas.canvasForSession(session.id)
       if (!id) {

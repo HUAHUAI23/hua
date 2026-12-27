@@ -31,11 +31,12 @@ import { workUnits } from './work-units.ts'
 const compilerVersion = 'hua-1'
 
 function authorize(ctx: Context, request: ChainRequest, sessionId: SessionId | undefined) {
-  const id = sessionId && ctx.canvas.canvasForSession(sessionId)
+  const target = sessionId && ctx.get('canvasSelection')?.active(sessionId)
+  const id = target || (sessionId && ctx.canvas.canvasForSession(sessionId))
   if (!id) throw new ChainError('HUA_CHAIN_FORBIDDEN')
   const canvas = ctx.canvas.get(id)
   const { scope } = request
-  if (canvas.id !== id || canvas.sessionId !== sessionId
+  if (canvas.id !== id || (!target && canvas.sessionId !== sessionId)
     || (canvas.projectId ? scope.kind !== 'project' || scope.id !== canvas.projectId : scope.kind !== 'canvas' || scope.id !== id)
     || (request.chain === 'shots_compile' && request.intent.canvasId !== id)) throw new ChainError('HUA_CHAIN_FORBIDDEN')
   return canvas
