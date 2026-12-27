@@ -2,11 +2,13 @@
 const api = window.dshMandatoryUpdate
 let current
 let busy = false
+let countdown
 let localError
 const element = id => document.getElementById(id)
 const format = (message, values) => message.replaceAll(/\{([^{}]+)\}/gu, (match, key) => values[key] ?? match)
 
 function render(view) {
+  clearInterval(countdown)
   document.body.classList.toggle('visible', view.policy.blocking)
   if (!view.policy.blocking) return
   const wasConfirming = current?.confirmation !== undefined
@@ -35,11 +37,25 @@ function render(view) {
   if (update.phase === 'verifying') status = messages.updateVerifying
   if (update.phase === 'installing') status = messages.mandatoryInspecting
   if (update.phase === 'checking' || (policy.checking && ['idle', 'error'].includes(update.phase))) status = messages.updateChecking
+  if (view.waiting && ready) {
+    detail = messages.updateWaiting
+    primary = messages.mandatoryContinue
+  }
   if (confirming) {
     title = confirmation.active ? messages.updateActiveTasks : messages.mandatoryReady
-    detail = confirmation.active ? messages.updateActiveTasksDetail : messages.mandatoryReadyDetail
-    primary = confirmation.active ? '' : messages.installAndRestart
-    action = 'install'; status = ''
+    detail = confirmation.active ? messages.updateWaiting : messages.mandatoryReadyDetail
+    primary = confirmation.active ? messages.updateAfterTasks : messages.installAndRestart
+    action = confirmation.active ? 'wait' : 'install'
+    status = ''
+    if (confirmation.deadline !== undefined) {
+      const countdownTitle = () => {
+        const seconds = Math.max(0, Math.ceil((confirmation.deadline - Date.now()) / 1000))
+        return format(messages.updateCountdown, { seconds })
+      }
+      countdown = setInterval(() => { element('title').textContent = countdownTitle() }, 1000)
+      primary = messages.updateNow
+      title = countdownTitle()
+    }
   }
   if (view.restart !== undefined) {
     title = messages.updateInstalling
@@ -58,7 +74,7 @@ function render(view) {
   document.title = messages.mandatoryTitle
   element('title').textContent = title
   element('detail').textContent = detail
-  element('status').textContent = status
+  element('status').textContent = [status, view.taskStatus].filter(Boolean).join(' · ')
   element('version').textContent = update.version === undefined ? '' : format(messages.mandatoryVersion, { version: update.version })
   element('progress').hidden = update.phase !== 'downloading'
   element('progress').value = update.percent ?? 0
@@ -73,8 +89,8 @@ function render(view) {
   element('update').textContent = primary
   element('update').dataset.action = action
   element('update').disabled = busy && !confirming
-  element('later').textContent = messages.updateLater
-  element('later').hidden = !confirmation?.active
+  element('later').textContent = confirmation?.deadline === undefined ? messages.updateLater : messages.updatePostpone
+  element('later').hidden = !confirmation?.active && confirmation?.deadline === undefined
   element('refresh').textContent = configurationError ? messages.updateConfigurationDetails
     : authenticationRequired ? messages.policyLogin : messages.mandatoryRefresh
   element('refresh').hidden = confirming || view.restart !== undefined || (!authenticationRequired && (!!primary || !fallback))
@@ -95,7 +111,7 @@ function render(view) {
 
 async function act(action) {
   const navigation = ['page', 'copy'].includes(action)
-  const confirmation = current?.confirmation !== undefined && ['install', 'later'].includes(action)
+  const confirmation = current?.confirmation !== undefined && ['install', 'wait', 'later'].includes(action)
   if (current === undefined || (busy && !navigation && !confirmation)) return
   if (!navigation) busy = true
   localError = undefined
@@ -114,5 +130,5 @@ document.addEventListener('keydown', event => {
 })
 let changed = false
 const unsubscribe = api.subscribe(view => { changed = true; render(view) })
-window.addEventListener('pagehide', unsubscribe, { once: true })
+window.addEventListener('pagehide', () => { clearInterval(countdown); unsubscribe() }, { once: true })
 void api.status().then(view => { if (!changed) render(view) })

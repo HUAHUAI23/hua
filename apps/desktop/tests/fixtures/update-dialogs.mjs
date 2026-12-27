@@ -46,8 +46,8 @@ export async function qualifyUpdateDialogs(root, fixture) {
       const options = {
         title: messages.updateTitle,
         message: active ? messages.updateActiveTasks : ready.message,
-        detail: active ? messages.updateActiveTasksDetail : ready.detail,
-        buttons: active ? [messages.updateLater] : [messages.installAndRestart], cancelId: 1,
+        detail: active ? messages.updateWaiting : ready.detail,
+        buttons: active ? [messages.updateAfterTasks, messages.updateLater] : [messages.installAndRestart], cancelId: 1,
       }
       f.restart(async () => (await dialogs.show(parent, options)).response === 0 && !active)
       const created = once(app, 'web-contents-created', { signal: AbortSignal.timeout(10_000) })
@@ -81,7 +81,7 @@ export async function qualifyUpdateDialogs(root, fixture) {
       screenshots.push(name)
       const closed = once(window.webContents, 'destroyed', { signal: AbortSignal.timeout(10_000) })
       if (active) {
-        await window.webContents.executeJavaScript("setTimeout(() => document.querySelector('.primary').click(), 0); undefined")
+        await window.webContents.executeJavaScript("setTimeout(() => document.querySelector('.secondary').click(), 0); undefined")
       } else {
         window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' })
       }
@@ -147,7 +147,7 @@ export async function qualifyUpdateDialogs(root, fixture) {
           await noticeWindow.webContents.executeJavaScript(`Promise.all(document.getAnimations().map(animation => animation.finished))`)
           await writeFile(join(root, name), (await noticeWindow.webContents.capturePage()).toPNG())
           screenshots.push(name)
-          await noticeWindow.webContents.executeJavaScript("setTimeout(() => document.querySelector('.primary').click(), 0); undefined")
+          await noticeWindow.webContents.executeJavaScript("setTimeout(() => document.querySelector('.secondary').click(), 0); undefined")
           await hidden.promise
         } else noticeWindow.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' })
         await closedNotice

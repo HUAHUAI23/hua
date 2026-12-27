@@ -12,9 +12,24 @@
     "update": "Install and Restart"
   },
   {
-    "title": "Tasks are still in progress",
-    "detail": "Wait for tasks to finish, then try updating again.",
+    "title": "Update to continue",
+    "detail": "After one minute without active tasks, a 60-second restart countdown will begin.",
     "version": "New version: 0.1.7-alpha.2",
+    "status": "Generation × 2 · Workflows × 1",
+    "update": "Continue update"
+  },
+  {
+    "title": "Restarting in 60 seconds",
+    "detail": "The app will close during the update and reopen automatically when it is complete.",
+    "version": "New version: 0.1.7-alpha.2",
+    "update": "Update now",
+    "later": "Postpone"
+  },
+  {
+    "title": "Tasks are still in progress",
+    "detail": "After one minute without active tasks, a 60-second restart countdown will begin.",
+    "version": "New version: 0.1.7-alpha.2",
+    "update": "Update after tasks finish",
     "later": "Update later"
   },
   {

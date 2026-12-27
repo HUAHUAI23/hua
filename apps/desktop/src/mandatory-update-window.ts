@@ -9,7 +9,7 @@ import type { DesktopUpdateOverlay, DesktopUpdateOverlays } from './update-overl
 import { DesktopUpdateAttention } from './update-attention.ts'
 
 /** A renderer action never carries a URL or authorizes a different version. */
-export type MandatoryUpdateAction = 'refresh' | 'download' | 'install' | 'later' | 'page' | 'copy'
+export type MandatoryUpdateAction = 'refresh' | 'download' | 'install' | 'wait' | 'later' | 'page' | 'copy'
 
 /** Combined view rendered as text by the shell-owned page. */
 export interface MandatoryUpdateView {
@@ -17,7 +17,9 @@ export interface MandatoryUpdateView {
   readonly policy: DesktopPolicyState
   readonly update: DesktopUpdateState
   readonly error?: string
-  readonly confirmation?: { readonly version: string; readonly active: boolean; readonly revision: number }
+  readonly confirmation?: { readonly version: string; readonly active: boolean; readonly deadline?: number; readonly revision: number }
+  readonly taskStatus?: string
+  readonly waiting?: boolean
   readonly deferred: boolean
   readonly restart?: 'preparing'
   readonly navigation?: { readonly page: 'requested' | 'failed'; readonly copy?: 'copied' | 'failed' }
@@ -39,6 +41,7 @@ export interface MandatoryUpdateWindowOptions {
   readonly parent: () => BrowserWindow | undefined
   readonly policy: () => DesktopPolicyState
   readonly update: () => DesktopUpdateState
+  readonly taskStatus?: () => { taskStatus: string; waiting: boolean }
   readonly refresh: () => Promise<void>
   readonly download: (version: string) => Promise<DesktopUpdateState>
   readonly install: (version: string) => Promise<DesktopUpdateState>
@@ -60,7 +63,13 @@ export class DesktopMandatoryUpdateWindow {
   private disposed = false
   private error: string | undefined
   private action: Promise<void> | undefined
-  private confirmation: { version: string; active: boolean; revision: number; resolve: (approved: boolean) => void } | undefined
+  private confirmation: {
+    version: string
+    active: boolean
+    deadline?: number
+    revision: number
+    resolve: (approved: boolean) => void
+  } | undefined
   private confirmationRevision = 0
   private deferred = false
   private restart: MandatoryUpdateView['restart']
@@ -78,21 +87,22 @@ export class DesktopMandatoryUpdateWindow {
     ipcMain.handle(MANDATORY_IPC.action, (event, action: unknown, version: unknown, confirmationRevision: unknown) => {
       this.assertSender(event)
       if (!this.options.policy().blocking) throw new Error('desktop policy: no mandatory decision is active')
-      if (typeof action !== 'string' || !['refresh', 'download', 'install', 'later', 'page', 'copy'].includes(action)) throw new Error('desktop policy: invalid action')
-      if (['download', 'install', 'later'].includes(action) && typeof version !== 'string') throw new Error('desktop policy: missing confirmed version')
+      if (typeof action !== 'string' || !['refresh', 'download', 'install', 'wait', 'later', 'page', 'copy'].includes(action)) throw new Error('desktop policy: invalid action')
+      if (['download', 'install', 'wait', 'later'].includes(action) && typeof version !== 'string') throw new Error('desktop policy: missing confirmed version')
       if (action === 'page' || action === 'copy') return this.navigate(action)
-      if (this.confirmation !== undefined && (action === 'install' || action === 'later')) {
+      if (this.confirmation !== undefined && (action === 'install' || action === 'wait' || action === 'later')) {
         if (version !== this.confirmation.version || confirmationRevision !== this.confirmation.revision) {
           throw new Error('desktop policy: stale installation confirmation')
         }
-        if (action === 'later' && !this.confirmation.active) throw new Error('desktop policy: no task deferral is offered')
+        if (action === 'later' && !this.confirmation.active && this.confirmation.deadline === undefined) throw new Error('desktop policy: no task deferral is offered')
         if (action === 'install' && this.confirmation.active) throw new Error('desktop policy: tasks are still active')
+        if (action === 'wait' && !this.confirmation.active) throw new Error('desktop policy: no pending tasks')
         this.deferred = action === 'later'
-        this.finishConfirmation(action === 'install')
+        this.finishConfirmation(action !== 'later')
         this.sync()
         return Promise.resolve()
       }
-      if (action === 'later') throw new Error('desktop policy: no installation confirmation')
+      if (action === 'later' || action === 'wait' || confirmationRevision !== undefined) throw new Error('desktop policy: no installation confirmation')
       this.action ??= Promise.resolve().then(async () => {
         this.error = undefined
         this.restart = undefined
@@ -118,15 +128,23 @@ export class DesktopMandatoryUpdateWindow {
   /**
    * @param version - Updater-owned target, already downloaded and verified.
    * @param active - Fresh Host task inspection; unknown state must fail before calling.
-   * @returns Explicit approval from this same modal, or false on deferral, policy clearance, or disposal.
+   * @param countdown - A pending automatic restart, cancelled by renewed work or disposal.
+   * @returns Approval for the displayed action (wait or install), or false on dismissal.
    */
-  confirm(version: string, active: boolean): Promise<boolean> {
+  confirm(version: string, active: boolean, countdown?: { deadline: number; signal: AbortSignal }): Promise<boolean> {
     if (this.disposed || !this.options.policy().blocking) return Promise.resolve(false)
     this.finishConfirmation(false)
     this.deferred = false
     this.restart = undefined
     return new Promise((resolve) => {
-      this.confirmation = { version, active, revision: ++this.confirmationRevision, resolve }
+      const cancel = (): void => { this.finishConfirmation(false); this.sync() }
+      countdown?.signal.addEventListener('abort', cancel, { once: true })
+      this.confirmation = { version, active, revision: ++this.confirmationRevision,
+        ...(countdown === undefined ? {} : { deadline: countdown.deadline }),
+        resolve: (approved) => {
+          countdown?.signal.removeEventListener('abort', cancel)
+          resolve(approved)
+        } }
       this.sync()
       const parent = this.options.parent()
       const owner = this.confirmationWindow
@@ -348,9 +366,11 @@ export class DesktopMandatoryUpdateWindow {
         mandatoryReadyDetail: this.options.locale.messages.updateDownloadedDetailWindows } }
       : this.options.locale
     return { locale, policy: this.options.policy(), update: this.options.update(),
+      ...this.options.taskStatus?.(),
       deferred: this.deferred,
       ...(this.confirmation === undefined ? {}
-        : { confirmation: { version: this.confirmation.version, active: this.confirmation.active, revision: this.confirmation.revision } }),
+        : { confirmation: { version: this.confirmation.version, active: this.confirmation.active, revision: this.confirmation.revision,
+          ...(this.confirmation.deadline === undefined ? {} : { deadline: this.confirmation.deadline }) } }),
       ...(this.restart === undefined ? {} : { restart: this.restart }),
       ...(this.navigation === undefined ? {} : { navigation: this.navigation }),
       ...(this.error === undefined ? {} : { error: this.error }) }
