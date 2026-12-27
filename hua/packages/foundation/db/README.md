@@ -12,6 +12,8 @@ SQLite integers are returned as JavaScript numbers. `node:sqlite` rejects intege
 
 ## Migrations and backups
 
+桌面 hua profile 的迁移清单由 `@hua/hua-base/migrations` 导出。新增模块时导出独立的 `./migrations` 入口，在 `HUA_MIGRATIONS` 中按依赖顺序登记，并在插件的 `registerMigrations` 中复用同一组迁移。迁移只能使用传入的 SQLite 会话，不能依赖插件已启动。首次创建助手会话时才加载的模块也要登记。
+
 Each module registers contiguous migration versions with `ctx.huaDb.registerMigrations(module, migrations)`. Registration immediately applies that module's pending migrations. DDL and its migration record commit in the same transaction. Only registered modules are checked, so disabled modules retain their schema and migration records. A registered module with a newer stored version fails with `HUA_DB_MODULE_TOO_NEW`.
 
 `migrateAll(database, modules)` applies the pending migrations of all listed modules in one transaction, in list order. Any failure undoes every module and throws `HuaDbError`; `HUA_DB_MIGRATION_FAILED` carries the failing `migration` (`module` and `version`) and the original error as `cause`. Migrations must not execute `BEGIN`, `COMMIT` or `ROLLBACK`: a `COMMIT` would persist the earlier modules.

@@ -9,49 +9,15 @@ import type { PreparedImageFile } from '@deepseek-ai/dsh-attachment-local'
 import { readImageFile } from '@deepseek-ai/dsh-attachment-local'
 import { type attachmentDecoder, results } from './decoder.ts'
 import { MediaObjectIdSchema } from '@hua/contracts'
-import type { ModuleMigration } from '@hua/db'
+import { ATTACHMENT_IMAGE_MIGRATIONS, imageOwner, ownerKind } from './migrations.ts'
 import { MediaError, type MediaObject } from '@hua/media-store'
-
-const ownerKind = 'chat_attachment'
-const imageIndex: ModuleMigration = {
-  version: 1,
-  up(db) {
-    db.exec(`CREATE TABLE attachment_images (
-      media_id TEXT PRIMARY KEY NOT NULL,
-      attachment_id TEXT UNIQUE NOT NULL,
-      created_at INTEGER NOT NULL,
-      updated_at INTEGER NOT NULL
-    ) STRICT`)
-  },
-}
-
-// fork 和恢复只复制附件 ID。单个 Session 的关闭或删除不能释放这个共享所有者。
-function imageOwner(id: string) {
-  return { kind: ownerKind, id, role: 'image' }
-}
 
 /** 卸载只撤销所有者类型注册。明确的附件释放信号到来前保留引用。 */
 export function registerImages(ctx: Context): void {
   ctx.effect(() => ctx.mediaStore.registerOwnerKind(ownerKind, 'backup'), 'attachment image owner')
   // 附件按内容寻址并跨 Session 共享，不属于任何项目。
   ctx.effect(() => ctx.mediaStore.registerOwnerScope(ownerKind, () => undefined), 'attachment image project scope')
-  const migrations: readonly ModuleMigration[] = [imageIndex, {
-    version: 2,
-    up(db) {
-      // 在同一事务中接管 v1 的本机引用，避免旧附件在升级后失去 GC 保护。
-      const rows = db.all(`SELECT r.id, r.media_id, r.owner_id FROM media_runtime_refs r
-        JOIN attachment_images a ON a.media_id=r.media_id AND a.attachment_id=r.owner_id
-        WHERE r.owner_kind=? AND r.role='image'`, [ownerKind])
-      for (const row of rows) {
-        if (typeof row.owner_id !== 'string' || typeof row.id !== 'string') {
-          throw new AttachmentError('图片附件引用无效。', 'INVALID_ATTACHMENT_REF')
-        }
-        ctx.mediaStore.ref(MediaObjectIdSchema.parse(row.media_id), imageOwner(row.owner_id), db)
-        db.run('DELETE FROM media_runtime_refs WHERE id=?', [row.id])
-      }
-    },
-  }]
-  ctx.effect(() => ctx.huaDb.registerMigrations('attachment_images', migrations), 'attachment image index')
+  ctx.effect(() => ctx.huaDb.registerMigrations('attachment_images', ATTACHMENT_IMAGE_MIGRATIONS), 'attachment image index')
 }
 
 function matches(object: MediaObject, ref: ImageAttachmentRef): boolean {

@@ -1,0 +1,26 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": { "rootDir": "src", "outDir": "lib/types" },
+  "include": ["src"],
+  "references": [
+    { "path": "../../packages/foundation/db" },
+    { "path": "../../packages/media/media-store" },
+    { "path": "../../packages/media/attachments-media" },
+    { "path": "../../packages/content/story-assets" },
+    { "path": "../../packages/account/entitlement" },
+    { "path": "../../packages/canvas/canvas-yjs" },
+    { "path": "../../packages/agent/prompt-presets" },
+    { "path": "../../packages/content/prompt-packs" },
+    { "path": "../../packages/content/documents" },
+    { "path": "../../packages/agent/knowledge" },
+    { "path": "../../packages/connections/connections" },
+    { "path": "../../packages/generation/gen-tasks" },
+    { "path": "../../packages/generation/usage" },
+    { "path": "../../packages/canvas/flows" },
+    { "path": "../../packages/media/compose" },
+    { "path": "../../packages/content/style-profiles" },
+    { "path": "../../packages/content/chains" },
+    { "path": "../../packages/content/playbooks" },
+    { "path": "../../packages/agent/tool-assets" }
+  ]
+}

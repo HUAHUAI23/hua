@@ -12,6 +12,7 @@ import { Session } from '@deepseek-ai/dsh-session-store'
 import { MediaObjectIdSchema } from '@hua/contracts'
 import { newProjectId, uuidv7 } from '@hua/ids'
 import * as Database from '@hua/db'
+import { upgradeHuaDatabase } from '@hua/hua-base/migrations'
 import * as Media from '@hua/media-store'
 import sharp from 'sharp'
 import { expect, it, onTestFinished, vi } from 'vitest'
@@ -178,7 +179,7 @@ it.each(['text/plain', 'text/markdown'] as const)('validates %s before import an
   ])
 })
 
-it('upgrades v1 image owners once and preserves unrelated runtime owners', async () => {
+it.each(['profile', 'plugin'])('upgrades v1 image owners once and preserves other owners via %s', async mode => {
   const { ctx, input, home, start } = await fixture({}, 'v1')
   const file = join(home, 'legacy.png')
   await writeFile(file, input.data)
@@ -192,6 +193,12 @@ it('upgrades v1 image owners once and preserves unrelated runtime owners', async
   })
   await ctx.fiber.dispose()
 
+  if (mode === 'profile') {
+    const report = upgradeHuaDatabase('0.5.0-beta.1')
+    expect(report.applied).toContainEqual({ module: 'attachment_images', version: 2 })
+    expect(report.backupFile).toBe(join(home, 'backups', 'pre-update-unknown-0.5.0-beta.1.db'))
+    expect(upgradeHuaDatabase('0.5.0-beta.1')).toEqual({ applied: [] })
+  }
   for (let attempt = 0; attempt < 2; attempt++) {
     const cold = await start()
     expect(cold.huaDb.read(db => db.all('SELECT owner_kind FROM media_runtime_refs'))).toEqual([{ owner_kind: 'task' }])

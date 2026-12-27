@@ -1,4 +1,5 @@
 /** 作品按 DOC 当前版本推导进度，保留每个位置的历次采纳依据。 */
+import { excerpt } from './excerpt.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ChainRequest } from '@hua/chains'
 import { DocumentError, type BasisRef, type Documents, type DocumentScope } from '@hua/documents'
@@ -13,6 +14,8 @@ import type {
   BasisChange, Checkpoint, CheckpointId, CreateScriptInput, Material, MethodSnapshot, PlaybookAction,
   CreateFromTextInput, ScriptChange, Position, Quote, ReopenTarget, RunId, RunView, ScriptId, ScriptSummary, ScriptView, Step,
 } from './types.ts'
+
+export { excerpt }
 
 /**
  * @param ref - 原文、已采纳稿或应用回执。
@@ -59,15 +62,6 @@ export function validateCreation(scope: DocumentScope, input: CreateScriptInput,
   })
   validateEpisodes(episodes)
   return excerpt(original.content)
-}
-
-/** @param text - 原文创建版本。 */
-export function excerpt(text: string): string {
-  for (const line of text.split('\n')) {
-    const value = line.replace(/^\s*#+\s*/, '').trim()
-    if (value) return value.slice(0, 200)
-  }
-  return ''
 }
 
 /** @param input - 写入 DOC 前校验作品元数据。 */

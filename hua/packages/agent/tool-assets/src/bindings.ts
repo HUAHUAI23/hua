@@ -1,4 +1,5 @@
 /** 会话关闭或任务重试后，仍按提交时的状态 ID 绑定结果。 */
+import { ASSET_IMAGE_REQUEST_MIGRATIONS } from './migrations.ts'
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { TaskOriginSchema, type TaskOrigin } from '@hua/contracts'
@@ -77,16 +78,7 @@ export function bindImage(ctx: Context, task: GenTask) {
 /** 各预设共享本地任务记录，恢复只读已有任务，不发起生成。 */
 export function installBindings(ctx: Context) {
   // 迁移同步完成即释放注册，其他会话可在同一个 HuaDb 上加载本插件。
-  const release = ctx.huaDb.registerMigrations('asset_image_requests', [{
-    version: 1,
-    up(db) {
-      db.exec(`CREATE TABLE asset_image_requests (
-        node_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, call_id TEXT NOT NULL,
-        variant_id TEXT NOT NULL, variant_ref TEXT NOT NULL, origin_json TEXT NOT NULL,
-        linked INTEGER NOT NULL DEFAULT 0, UNIQUE(variant_id, session_id, call_id)
-      ) STRICT`)
-    },
-  }])
+  const release = ctx.huaDb.registerMigrations('asset_image_requests', ASSET_IMAGE_REQUEST_MIGRATIONS)
   release()
   function settle(task: GenTask) {
     try {

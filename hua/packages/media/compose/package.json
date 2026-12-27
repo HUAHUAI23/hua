@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./migrations": {
+      "types": "./lib/types/schema.d.ts",
+      "default": "./lib/types/schema.js"
+    },
     ".": {
       "types": "./lib/types/index.d.ts",
       "default": "./lib/index.js"
