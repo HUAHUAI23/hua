@@ -206,6 +206,13 @@ export function AssetDetailPanel({
   onClose,
 }: AssetDetailPanelProps) {
   const detailQuery = useStoryAssetDetailQuery(actions, asset.id)
+  const videoMutation = useMutation({
+    mutationFn: async (mediaId: MediaObjectId) => {
+      if (!actions.removeVideo) throw new Error('HUA_ASSET_STORAGE_FAILED')
+      await actions.removeVideo(asset.id, mediaId)
+    },
+    onSuccess: () => detailQuery.refetch(),
+  })
   const voiceMutation = useMutation({
     mutationFn: async ({ mediaId, action }: { mediaId: MediaObjectId; action: 'primary' | 'remove' }) => {
       if (!actions.changeVoice) throw new Error('HUA_ASSET_STORAGE_FAILED')
@@ -724,6 +731,22 @@ export function AssetDetailPanel({
           </div>
         ) : (
           <>
+            {detail.videos.length > 0 && <section className={css.detailSection} data-testid="asset-videos">
+              <h3 className={css.sectionTitle}>{t('videosTitle')}</h3>
+              {detail.videos.map(clip => {
+                const src = ASSET_MEDIA_ROUTE_PREFIX + '/' + clip.mediaId
+                return <div key={clip.mediaId} className={css.recording}>
+                  <video controls preload="metadata" src={src} poster={src + '?v=' + clip.poster} />
+                  <div className={css.variantItemActions}>
+                    <span className={css.typeBadge}>{clip.mime.slice(6).toUpperCase()}</span>
+                    <span>{t('clipDuration', { seconds: (clip.durationMs / 1000).toFixed(2) })}</span>
+                    <button type="button" className={css.secondaryButton} disabled={videoMutation.isPending}
+                      onClick={() => { videoMutation.mutate(clip.mediaId) }}>{t('removeVideo')}</button>
+                  </div>
+                </div>
+              })}
+              {videoMutation.isError && <p role="alert" className={css.errorText}>{t('videoError')}</p>}
+            </section>}
             {detail.voices.length > 0 && <section className={css.detailSection} data-testid="asset-voices">
               <h3 className={css.sectionTitle}>{t('voicesTitle')}</h3>
               {detail.voices.map((mediaId, index) => (

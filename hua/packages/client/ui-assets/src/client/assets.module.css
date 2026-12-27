@@ -962,7 +962,12 @@
   min-width: 0;
 }
 
-.recording audio {
+.recording video {
+  max-height: 220px;
+  object-fit: contain;
+}
+
+.recording :is(audio, video) {
   width: 100%;
   min-width: 0;
 }

@@ -1015,6 +1015,71 @@ test('提交图片期间 Host 意外退出后显示重启提示并结束提交�
   }, { expectHostExit: true, beforeImage: () => pending.promise })
 })
 
+test('从画布保存视频片段，在对话中引用并在素材库预览', async () => {
+  await withApp(async ({ openCanvas, page, resizeWindow, chat, openAssetsBoard, home }) => {
+    await resizeWindow(1100, 780)
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await openCanvas()
+    await page.getByRole('button', { name: /New node|新建节点/ }).click()
+    const picker = page.waitForEvent('filechooser')
+    await page.locator('[data-node-kind="local_upload"]').click()
+    const buffer = await readFile(SAMPLE_SHOT_MP4_PATH)
+    await (await picker).setFiles({ name: 'clip.mp4', mimeType: 'video/mp4', buffer })
+    const node = page.locator('.react-flow__node-local_upload')
+    await expect(node.locator('video')).toBeVisible()
+    await node.click({ button: 'right', position: { x: 12, y: 12 } })
+    await page.locator('[data-action="save-asset"]').click()
+    const dialog = page.getByRole('dialog', { name: /Save video clip|保存视频片段/ })
+    await dialog.locator('select').first().selectOption('scene')
+    await dialog.locator('input').fill('旧港')
+    await dialog.locator('video').evaluate(async element => {
+      const player = element as HTMLVideoElement
+      const poster = new Image()
+      poster.src = player.poster
+      await poster.decode()
+    })
+    await page.screenshot({ path: test.info().outputPath('video-save.png') })
+    await dialog.locator('[type="submit"]').click()
+    await expect(dialog).toHaveCount(0)
+    const db = new DatabaseSync(join(home, 'hua.db'), { readOnly: true })
+    try {
+      const row = db.prepare(`SELECT m.bytes, m.duration_ms, m.mime, m.id FROM media_objects m
+        JOIN media_refs r ON m.id=r.media_id JOIN story_assets a ON a.id=r.owner_id
+        WHERE r.owner_kind='story_asset_video' AND r.deleted_at IS NULL AND a.name='旧港'
+        AND json_extract(a.videos_json, '$[0].mediaId')=m.id`).get()
+      expect(row).toMatchObject({ bytes: buffer.length, duration_ms: 2000, mime: 'video/mp4' })
+      expect(db.prepare('SELECT rev FROM cloud_outbox WHERE entity_id=?').get(row!.id!)).toBeDefined()
+    } finally {
+      db.close()
+    }
+    await chat('查看画布')
+    const composer = page.locator('aside [data-composer-input]')
+    await composer.press('@')
+    const option = page.getByRole('option').filter({ hasText: '旧港' })
+    await expect(option).toBeVisible()
+    await page.screenshot({ path: test.info().outputPath('video-mention.png') })
+    await option.click()
+    await expect(page.locator('[data-composer-chip="storyMedia"]')).toContainText('旧港')
+    const board = await openAssetsBoard()
+    await board.getByRole('heading', { name: '旧港' }).click()
+    const clips = board.getByTestId('asset-videos')
+    await expect(clips).toContainText('MP4')
+    const player = clips.locator('video')
+    await expect(player).toHaveAttribute('poster', /v=poster/)
+    await expect.poll(() => player.evaluate(el => (el as HTMLVideoElement).videoWidth)).toBe(128)
+    await player.evaluate(async element => {
+      const video = element as HTMLVideoElement
+      video.muted = true
+      await video.play()
+    })
+    await expect.poll(() => player.evaluate(el => (el as HTMLVideoElement).currentTime)).toBeGreaterThan(0)
+    await player.evaluate(el => { (el as HTMLVideoElement).pause() })
+    await page.screenshot({ path: test.info().outputPath('video-preview.png') })
+    await clips.getByRole('button', { name: /Remove clip|移除片段/ }).click()
+    await expect(clips).toHaveCount(0)
+  }, { mediaImport: true })
+})
+
 test('从画布存为角色声音，在对话中引用并在素材库试听', async () => {
   await withApp(async ({ openCanvas, page, resizeWindow, chat, openAssetsBoard, home }) => {
     await resizeWindow(1440, 900)

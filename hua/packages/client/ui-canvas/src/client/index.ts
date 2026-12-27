@@ -419,7 +419,8 @@ const en = {
   saveAsset: 'Save to story assets', savedAsset: 'Saved to story assets', assetHint: 'Save this image for reuse in this canvas or project.',
   saveVoice: 'Save as character voice', newCharacter: 'New character', voiceLabel: 'Voice', primaryVoice: 'Primary voice',
   recordingFailed: 'Could not save the recording. Check the asset and try again.',
-  imageOnly: 'Video clips are not supported yet.', assetName: 'Name', assetType: 'Category', assetDescription: 'Description',
+  saveVideo: 'Save video clip', videoLabel: 'Video', newAsset: 'New asset',
+  videoHint: 'For preview and chat references only.', videoSaveFailed: 'Could not save this video. Check the asset and try again.', assetName: 'Name', assetType: 'Category', assetDescription: 'Description',
   assetCharacter: 'Character', assetScene: 'Scene', assetProp: 'Prop', saveImage: 'Save', savingImage: 'Saving…',
   assetFailed: 'Could not save the image. Check the name and try again.', assetPartial: 'Asset created. Retry to attach the image.',
   fitContents: 'Fit to contents', runMode: 'Run mode', flowMode: 'Follow connections', manualMode: 'Run individually',
@@ -701,7 +702,8 @@ const zh: Record<keyof typeof en, string> = {
   saveAsset: '保存到故事资产', savedAsset: '已保存到故事资产', assetHint: '保存当前图片，供本画布或所属项目复用',
   saveVoice: '存为角色声音', newCharacter: '新建角色', voiceLabel: '声音', primaryVoice: '主声音',
   recordingFailed: '无法保存录音，请检查角色后重试',
-  imageOnly: '暂不支持视频片段', assetName: '名称', assetType: '类别', assetDescription: '描述',
+  saveVideo: '保存视频片段', videoLabel: '视频', newAsset: '新建资产',
+  videoHint: '仅用于预览和对话引用', videoSaveFailed: '无法保存视频，请检查资产后重试', assetName: '名称', assetType: '类别', assetDescription: '描述',
   assetCharacter: '角色', assetScene: '场景', assetProp: '道具', saveImage: '保存', savingImage: '保存中…',
   assetFailed: '无法保存图片，请检查名称后重试', assetPartial: '已创建资产，请重试以添加图片',
   fitContents: '适应内容', runMode: '运行方式', flowMode: '按连线运行', manualMode: '单独运行',
@@ -1166,13 +1168,19 @@ function register(ctx: Context) {
         const assets = await ctx.remote.storyAssets.list(canvas.projectId
           ? { kind: 'project', id: canvas.projectId } : { kind: 'canvas', id: canvas.id }, undefined).then(unwrap)
         const t = ctx.locale.bind('huaFlow')
-        const matches = assets.filter(item => item.voiceMediaId && item.type === 'character')
+        const matches = assets.filter(item => item.voiceMediaId || item.videoCount > 0)
         const details = await Promise.all(matches.map(item => ctx.remote.storyAssets.get(item.id).then(unwrap)))
-        return details.flatMap(asset => asset.voices.map((mediaId, index) => {
-          const kind = index === 0 ? t('primaryVoice') : t('voiceLabel') + ' ' + String(index + 1)
-          const name = asset.name + ' · ' + kind
-          return { name, section: t('assetPicker'), value: '@[' + name.replace(/[\r\n[\]]/g, ' ') + '](asset:' + asset.refKey + ',media:' + mediaId + ')' }
-        })).filter(item => item.name.toLowerCase().includes(query.toLowerCase()))
+        return details.flatMap(asset => {
+          function reference(mediaId: string, kind: string) {
+            const name = asset.name + ' · ' + kind
+            const label = name.replace(/[\r\n[\]]/g, ' ')
+            return { name, section: t('assetPicker'), value: '@[' + label + '](asset:' + asset.refKey + ',media:' + mediaId + ')' }
+          }
+          return [
+            ...asset.voices.map((id, i) => reference(id, i === 0 ? t('primaryVoice') : t('voiceLabel') + ' ' + String(i + 1))),
+            ...asset.videos.map((video, i) => reference(video.mediaId, t('videoLabel') + ' ' + String(i + 1))),
+          ]
+        }).filter(item => item.name.toLowerCase().includes(query.toLowerCase()))
       },
       onPick({ candidate }) {
         const ref = candidate.value
@@ -1248,16 +1256,18 @@ function register(ctx: Context) {
     },
     assets: {
       list: listPromptAssets,
-      async saveVoice(canvasId, mediaId, target, name) {
+      async saveRecording(canvasId, mediaId, target, name, type, kind) {
         if (target) {
-          await ctx.remote.storyAssets.changeVoice(target, { mediaId, action: 'bind' }).then(unwrap)
+          const input = { mediaId, action: 'bind' } as const
+          if (kind === 'video') await ctx.remote.storyAssets.changeVideo(target, input).then(unwrap)
+          else await ctx.remote.storyAssets.changeVoice(target, input).then(unwrap)
           return
         }
         const canvas = (await ctx.remote.canvas.list().then(unwrap)).items.find(item => item.id === canvasId)
         if (!canvas) throw new Error('HUA_CANVAS_NOT_FOUND')
         await ctx.remote.storyAssets.upsert(
           canvas.projectId ? { kind: 'project', id: canvas.projectId } : { kind: 'canvas', id: canvasId },
-          { type: 'character', name, createOnly: true, voiceMediaId: mediaId },
+          { type, name, createOnly: true, ...(kind === 'video' ? { videoMediaId: mediaId } : { voiceMediaId: mediaId }) },
         ).then(unwrap)
       },
       async create(canvasId, type, name, description) {
