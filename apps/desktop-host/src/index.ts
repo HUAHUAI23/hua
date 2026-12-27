@@ -5,8 +5,8 @@ import { parseArgs } from 'node:util'
 import { randomUUID } from 'node:crypto'
 import type { PluginOperationRunId } from '@deepseek-ai/dsh-plugin-manager/diagnostic'
 import { formatFatalDiagnostic } from './fatal-diagnostic.ts'
-import { assertHuaProfileReady, formatProfileStartupDiagnostic, HuaProfileStartupError } from './hua-profile.ts'
-import { loadLayeredEnv, loadProfileDirectory, reportSkippedBundles } from '@deepseek-ai/dsh-app-boot'
+import { assertHuaProfileReady, formatProfileStartupDiagnostic, HuaDataStartupError, HuaProfileStartupError, loadDesktopProfile } from './hua-profile.ts'
+import { loadLayeredEnv, reportSkippedBundles } from '@deepseek-ai/dsh-app-boot'
 import { runProfile } from '@deepseek-ai/dsh/profile-boot'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-host-webserver'
@@ -54,7 +54,7 @@ async function main(): Promise<void> {
   process.env.DSH_PRIMARY_RUNTIME = process.argv[4] || join(runtimeDir, '..', 'runtime', 'primary-runtime')
   const installAnchor = join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh', 'package.json')
   if (process.env.DSH_DESKTOP_HOST_STDERR === '1') process.stderr.write('dsh desktop host: profile load started\n')
-  const profile = loadProfileDirectory('dsh', projectDir, installAnchor)
+  const profile = await loadDesktopProfile(projectDir, installAnchor)
   if (process.env.DSH_DESKTOP_HOST_STDERR === '1') {
     process.stderr.write(formatProfileStartupDiagnostic(profile, installAnchor))
   }
@@ -204,6 +204,7 @@ if (import.meta.main) {
     // failure it sees.
     const diagnostic = formatFatalDiagnostic(error)
     if (process.connected) process.send?.({ type: 'fatal', message, diagnostic,
+      ...(error instanceof HuaDataStartupError ? error.failure : {}),
       ...(error instanceof HuaProfileStartupError ? { failureKind: error.failureKind } : {}),
     }, (error) => { if (error !== null) console.error(error) })
     console.error(error)

@@ -87,6 +87,14 @@ const intents = {
       title: z.string(), stageInstruction: z.string().optional(), episode: z.int().positive().nullable(), result: z.string(),
       modules: z.array(writingModule).max(100),
       mayActivate: z.array(writingModule.extend({ activateWhen: z.array(z.string().min(1).max(1000)).max(20) })).max(100),
+      isLast: z.boolean().optional(),
+      work: z.strictObject({ title: z.string(), episodeCount: z.int().positive().optional() }).optional(),
+      references: z.array(z.strictObject({
+        title: z.string(), stageNumber: z.int().positive().optional(), stage: z.string().optional(), episode: z.int().positive().optional(),
+      })).optional(),
+      current: z.strictObject({
+        text: z.string(), authorEdits: z.array(z.string()), previousRequests: z.array(z.string()),
+      }).optional(),
     }).optional(),
     instruction: z.string(), target, source: source.optional(), draft: source.optional(), continuity: z.array(source).optional(),
   }),

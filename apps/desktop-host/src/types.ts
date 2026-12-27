@@ -44,3 +44,11 @@ export interface SharedTextureMainReply {
   value?: unknown
   error?: string
 }
+
+/** SQLite startup failure sent before any profile plugins run. */
+export interface HuaDataFailure {
+  readonly failureKind: 'hua-data'
+  readonly code: string
+  readonly module?: string
+  readonly version?: number
+}

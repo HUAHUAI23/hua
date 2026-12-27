@@ -1,4 +1,5 @@
 /** Host 权益、交易与询价服务定义及可控的内存实现。 */
+import { ENTITLEMENT_MIGRATIONS } from './migrations.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@hua/db'
 import {
@@ -376,34 +377,12 @@ export class FakeEntitlements implements Entitlements {
 export const name = 'hua-entitlement'
 export const inject = ['huaDb']
 
-/** 权益模块的最高 SQLite 迁移版本。 */
-export const SCHEMA_VERSION = 1
+export { SCHEMA_VERSION } from './migrations.ts'
 
 /** 注册本机缓存迁移并装配公共目录缓存；账号服务存在时启动权益同步，卸载插件时一并释放。 */
 export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   const parsed = Config.parse(config)
-  ctx.effect(() => ctx.huaDb.registerMigrations('entitlement', [{
-    version: SCHEMA_VERSION,
-    up(session) {
-      session.exec(`
-        CREATE TABLE cloud_cache (
-          id TEXT PRIMARY KEY NOT NULL,
-          environment TEXT NOT NULL CHECK (environment <> ''),
-          subject TEXT NOT NULL,
-          account_id TEXT NOT NULL,
-          kind TEXT NOT NULL CHECK (kind IN ('entitlement', 'balance', 'catalog')),
-          payload TEXT NOT NULL,
-          created_at INTEGER NOT NULL,
-          updated_at INTEGER NOT NULL,
-          CHECK (
-            (kind = 'catalog' AND subject = '' AND account_id = '') OR
-            (kind <> 'catalog' AND subject <> '' AND account_id <> '')
-          ),
-          UNIQUE (environment, subject, account_id, kind)
-        ) STRICT
-      `)
-    },
-  }]), 'entitlement migrations')
+  ctx.effect(() => ctx.huaDb.registerMigrations('entitlement', ENTITLEMENT_MIGRATIONS), 'entitlement migrations')
 
   const lifecycle = new AbortController()
   ctx.effect(() => () => { lifecycle.abort() }, 'hua-entitlement.lifecycle')

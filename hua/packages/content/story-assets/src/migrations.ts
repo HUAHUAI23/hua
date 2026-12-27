@@ -1,10 +1,5 @@
 /** Backup-aware schema for scoped story assets, states and media bindings. */
-import type { Context } from '@deepseek-ai/cordis'
 import type { ModuleMigration } from '@hua/db'
-import type { StoryAssetsChange } from './contract.ts'
-import { StoryAssetsController } from './controller.ts'
-import { storyAssetProjectScope } from './scope.ts'
-import { createStoryAssets } from './store.ts'
 
 const uuid = 'xxxxxxxx-xxxx-7xxx-[89ab]xxx-xxxxxxxxxxxx'.replaceAll('x', '[0-9a-f]')
 const entity = `
@@ -97,39 +92,3 @@ export const STORY_ASSET_MIGRATIONS: readonly ModuleMigration[] = [{
     }
   },
 }]
-
-/** Host migration plugin name. */
-export const name = 'hua-story-assets'
-
-/** The schema owns only story asset tables. */
-export const inject = ['huaDb', 'mediaStore']
-
-/**
- * Registers migrations and atomic outbox writes for the lifetime of this plugin.
- * @param ctx - Host context with the local database.
- */
-export function apply(ctx: Context): void {
-  ctx.effect(() => ctx.huaDb.registerMigrations('story_assets', STORY_ASSET_MIGRATIONS), 'story asset migrations')
-  for (const entityType of ['story_asset', 'story_asset_variant', 'story_asset_image']) {
-    const table = `${entityType}s`
-    ctx.effect(() => ctx.huaDb.registerBackupTable({ table, entityType }), table)
-  }
-  ctx.effect(() => ctx.mediaStore.registerOwnerKind('story_asset_image', 'backup'), 'story asset image references')
-  ctx.effect(() => ctx.mediaStore.registerOwnerKind('story_asset_voice', 'backup'), 'story asset voice references')
-  ctx.inject(['canvas'], scope => {
-    for (const kind of ['story_asset_image', 'story_asset_voice'] as const) {
-      scope.effect(() => scope.mediaStore.registerOwnerScope(kind, storyAssetProjectScope(scope.huaDb, scope.canvas, kind)), `${kind} project scope`)
-    }
-  })
-  function publish(change: StoryAssetsChange): void {
-    try {
-      ctx.emit('hua/story-assets/changed', change)
-    } catch (error) {
-      // A failed subscriber cannot roll back the committed change.
-      ctx.logger.error(error)
-    }
-  }
-  const assets = createStoryAssets(ctx.huaDb, ctx.mediaStore, publish)
-  ctx.provide('storyAssets', assets)
-  new StoryAssetsController(ctx, assets)
-}

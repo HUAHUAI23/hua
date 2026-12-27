@@ -1,4 +1,5 @@
 /** 自由对话预设使用同一组本地服务方法和 Typert Remote 端点。 */
+import { PROMPT_PRESET_MIGRATIONS } from './migrations.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
@@ -66,24 +67,7 @@ function save(tx: SqliteSession, id: PromptPresetId, input: PromptPresetInput): 
 
 /** 注册预设表和备份实体，卸载时释放两项注册。 */
 export function apply(ctx: Context): void {
-  ctx.effect(() => ctx.huaDb.registerMigrations('prompt_presets', [{
-    version: 1,
-    up: tx => {
-      tx.exec(`
-        CREATE TABLE prompt_presets (
-          id TEXT PRIMARY KEY NOT NULL,
-          name TEXT NOT NULL,
-          category TEXT NOT NULL,
-          template TEXT NOT NULL,
-          created_at INTEGER NOT NULL,
-          updated_at INTEGER NOT NULL,
-          deleted_at INTEGER,
-          rev INTEGER NOT NULL,
-          origin_device_id TEXT NOT NULL
-        ) STRICT
-      `)
-    },
-  }]))
+  ctx.effect(() => ctx.huaDb.registerMigrations('prompt_presets', PROMPT_PRESET_MIGRATIONS))
   ctx.effect(() => ctx.huaDb.registerBackupTable({ table: 'prompt_presets', entityType: 'prompt_preset' }))
   new PromptPresetsController(ctx)
 }

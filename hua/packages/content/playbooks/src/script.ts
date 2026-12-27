@@ -1,4 +1,5 @@
 /** 作品按 DOC 当前版本推导进度，保留每个位置的历次采纳依据。 */
+import { excerpt } from './excerpt.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ChainRequest } from '@hua/chains'
 import { DocumentError, type BasisRef, type Documents, type DocumentScope } from '@hua/documents'
@@ -7,12 +8,15 @@ import { type BasisCache, inspectHistory, sameBasis } from './history.ts'
 import { PlaybookError } from './errors.ts'
 import { expand, followingStep, locate, nextSlot, progression, type Slot } from './positions.ts'
 import { stepGuidance } from './guidance.ts'
+import { currentRevision } from './author-edits.ts'
 import { stableReferenceOrder } from './step-request.ts'
 import type {
   WorkExport, WorkExportOptions,
   BasisChange, Checkpoint, CheckpointId, CreateScriptInput, Material, MethodSnapshot, PlaybookAction,
   CreateFromTextInput, ScriptChange, Position, Quote, ReopenTarget, RunId, RunView, ScriptId, ScriptSummary, ScriptView, Step,
 } from './types.ts'
+
+export { excerpt }
 
 /**
  * @param ref - 原文、已采纳稿或应用回执。
@@ -61,15 +65,6 @@ export function validateCreation(scope: DocumentScope, input: CreateScriptInput,
   return excerpt(original.content)
 }
 
-/** @param text - 原文创建版本。 */
-export function excerpt(text: string): string {
-  for (const line of text.split('\n')) {
-    const value = line.replace(/^\s*#+\s*/, '').trim()
-    if (value) return value.slice(0, 200)
-  }
-  return ''
-}
-
 /** @param input - 写入 DOC 前校验作品元数据。 */
 export function validateText(input: CreateFromTextInput): void {
   if (!input.title.trim() || !input.text.trim() || !input.requestId.trim()) throw new PlaybookError('HUA_PLY_MISSING_INPUT')
@@ -90,6 +85,8 @@ export class ScriptState {
   excerpt = ''
   episodeKeys: number[]
   lastEpisodeKey: number
+  /** 已采纳运行的作者要求，仅在准备写作时加载。 */
+  requests = new Map<CheckpointId, string>()
   active: { view: RunView; quote: Pick<Quote, 'materials' | 'target'> } | null = null
 
   constructor(
@@ -413,6 +410,19 @@ export class ScriptState {
     return inputs
   }
 
+  private reference({ documentId, position }: Material) {
+    if (!position) return { title: this.supplement(documentId).title }
+    const index = this.method.stages.findIndex(item => item.id === position.stageId)
+    const stage = this.method.stages[index]
+    if (!stage) throw new PlaybookError('HUA_PLY_INVALID_METHOD')
+    const { definition } = locate(this.slots, position)
+    return {
+      title: stage.steps.at(-1) === definition ? stage.deliverable ?? definition.title : definition.title,
+      stageNumber: index + 1, stage: stage.title,
+      ...(position.episode !== null && { episode: position.episode }),
+    }
+  }
+
   /**
    * @param slot - 待写作的位置。
    * @param authorRequest - 仅随本次请求发送的要求。
@@ -431,16 +441,28 @@ export class ScriptState {
       })
     }
     const source = materials.find(ref => ref.documentId === this.input.source.documentId)
-    const continuity = materials.filter(ref => ref !== source).map(basis)
+    const references = materials.filter(ref => ref !== source)
+    const continuity = references.map(basis)
     const stage = this.method.stages.find(item => item.id === slot.position.stageId)
     if (!stage) throw new PlaybookError('HUA_PLY_INVALID_METHOD')
     const { definition, position } = slot
     const guidance = stepGuidance(this.method, stage, definition)
+    const current = this.method.formatVersion === 2
+      ? currentRevision(slot.history, ref => this.docs.read(ref.documentId, { version: ref.version }).content, this.requests, authorRequest)
+      : undefined
     const intent: ChainRequest<'screenplay'>['intent'] = {
       instruction: definition.instruction,
       ...(authorRequest !== undefined && { authorRequest }),
       ...(this.method.formatVersion === 2 && {
-        step: { ...guidance, episode: position.episode },
+        step: {
+          ...guidance, episode: position.episode,
+          work: {
+            title: this.input.title,
+            ...(this.method.stages.some(item => item.episodic) && { episodeCount: this.input.episodes.length }),
+          },
+          references: references.map(ref => this.reference(ref)),
+          ...(current && { current }),
+        },
       }),
       target: saved
         ? { kind: 'save', documentId: saved.documentId, expectedVersion: saved.version }

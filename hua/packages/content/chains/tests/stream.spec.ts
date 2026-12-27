@@ -4,6 +4,7 @@ import type { JobId, JobSpec } from '@deepseek-ai/dsh-jobs'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm/types'
 import * as chains from '@hua/chains'
 import { expect, it, vi } from 'vitest'
+import { writingRules } from '../src/types.ts'
 import { base, fixture, target } from './model-fixture.ts'
 
 const tokens = { inputTokens: 30, outputTokens: 10, cacheReadTokens: 8, cacheWriteTokens: 2, reasoningTokens: 5 }
@@ -289,6 +290,31 @@ it.each(['裸 JSON', '带围栏的 JSON'])('路由返回 %s 时按白名单加�
       expect(text).not.toContain('有声音')
     }
   }
+})
+
+it.each([true, false])('平台规则与规则引用的数据一起发送，末步标记为 %s', async isLast => {
+  const { run, done, stream, session } = await host(undefined, {
+    title: '设计', episode: 2, result: '方案', modules: [], mayActivate: [], isLast,
+    work: { title: '潮汐', episodeCount: 12 }, references: [],
+    current: { text: '# 当前稿', authorEdits: ['作者改过的话'], previousRequests: ['以往要求'] },
+  })
+  run()
+  await done
+  const { system, messages } = stream.mock.calls[0]![0]
+  const rules = writingRules('zh-Hans', { title: '设计', isLast })
+  for (const part of Object.values(rules)) expect(system).toContain(part)
+  const [block] = messages[0]!.content
+  const data: unknown = JSON.parse(block?.type === 'text' ? block.text : '')
+  expect(data).toHaveProperty('instruction')
+  expect(data).toMatchObject({
+    work: { title: '潮汐', episodeCount: 12 }, references: [], episode: 2, result: '方案',
+    currentText: '# 当前稿', authorEdits: ['作者改过的话'], previousRequests: ['以往要求'],
+  })
+  // 会话日志可还原发送的规则与数据，快照用于审阅规则改动。
+  const [logged] = await chains.readChainInputSnapshots(session)
+  expect(logged?.request.system).toBe(system)
+  expect(logged?.request.messages).toEqual(messages)
+  expect(system).toMatchSnapshot()
 })
 
 it.each(['非 JSON', '{"decisions":false}'])('按需判断返回无效内容 %s 时停止，不派发正文', async reply => {

@@ -1,8 +1,6 @@
 /** 工作台快照与稿件历史可备份，运行回执只保存在本机。 */
-import type { Context } from '@deepseek-ai/cordis'
 import type { ModuleMigration } from '@hua/db'
-import { excerpt } from './script.ts'
-import { mountPlaybooksHost } from './host.ts'
+import { excerpt } from './excerpt.ts'
 
 const uuid = 'xxxxxxxx-xxxx-7xxx-[89ab]xxx-xxxxxxxxxxxx'.replaceAll('x', '[0-9a-f]')
 const record = `
@@ -195,19 +193,12 @@ export const PLAYBOOK_MIGRATIONS: readonly ModuleMigration[] = [{
       db.exec("ALTER TABLE scripts ADD COLUMN supplements_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(supplements_json) AND json_type(supplements_json)='array')")
     }
   },
+}, {
+  version: 9,
+  up(db) {
+    // 只有哈希的旧运行无法还原要求原文。
+    if (!db.all('PRAGMA table_info(script_runs)').some(column => column.name === 'author_request')) {
+      db.exec('ALTER TABLE script_runs ADD COLUMN author_request TEXT')
+    }
+  },
 }]
-
-/** 工作台 Host 插件名。 */
-export const name = 'hua-playbooks'
-/** 迁移与备份登记依赖本机数据库。 */
-export const inject = ['huaDb']
-
-/** @param ctx - 提供 huaDb 的 Host 上下文。 */
-export function apply(ctx: Context): void {
-  ctx.effect(() => ctx.huaDb.registerMigrations('playbooks', PLAYBOOK_MIGRATIONS), 'playbook migrations')
-  for (const entityType of ['script_method', 'script', 'script_checkpoint']) {
-    const table = `${entityType}s`
-    ctx.effect(() => ctx.huaDb.registerBackupTable({ table, entityType }), table)
-  }
-  mountPlaybooksHost(ctx)
-}

@@ -30,8 +30,6 @@ const hooks = registerHooks({ resolve(specifier, context, next) {
 const server = await createUpdateServer()
 server.select('healthy', '0.1.6-nightly.1')
 process.env.DSH_DESKTOP_APP_ID = 'com.deepseek.qualification'
-process.env.DSH_DESKTOP_MANDATORY_UPDATE_CONFIG = JSON.stringify({ origin: new URL(server.url).origin,
-  allowedPageOrigins: ['https://downloads.example.com'], intervalMs: 600_000, timeoutMs: 5000, maxBackoffMs: 600_000, jitter: 0 })
 const config = join(root, 'app-update.yml')
 await writeFile(config, 'updaterCacheDirName: private-workspace-cache\n')
 const forbidden = () => { throw new Error('Qualification must not quit or relaunch through updater') }
@@ -44,7 +42,7 @@ updater.logger = null
 updater.httpExecutor = new DesktopUpdateHttpExecutor(interactive ? 600_000 : 10_000)
 updater.disableDifferentialDownload = true
 updater.disableWebInstaller = true
-updater.setFeedURL({ provider: 'generic', url: server.url, channel: 'nightly' })
+fixture.checkRelease = server.source(updater, root, '0.1.5-rc.1')
 updater.quitAndInstall = (...args) => { fixture.installations.push(args) }
 fixture.updater = updater
 
@@ -234,7 +232,7 @@ async function qualify() {
     const current = await dialogWith(messages.updateCurrent)
     assert.equal(current, checking)
     await clickText(current, messages.updateAcknowledge)
-    assert.equal(server.requests.filter(path => path === '/payload.exe').length, 0)
+    assert.equal(server.requests.filter(path => path === server.artifact).length, 0)
     cases.push('native-menu-checking-and-current-without-download')
     console.log('workspace qualification: manual no-update feedback complete')
 
@@ -297,7 +295,7 @@ async function qualify() {
     console.log('workspace qualification: mandatory check dispatched')
     const mandatory = await windowAt('dsh-app://shell/mandatory-update.html')
     console.log('workspace qualification: mandatory window loaded')
-    await documentReady(mandatory, `document.getElementById('title')?.textContent === '需要更新'`)
+    await documentReady(mandatory, `document.getElementById('title')?.textContent === ${JSON.stringify(messages.mandatoryTitle)}`)
     console.log('workspace qualification: mandatory title rendered')
     assert.equal(await mandatory.webContents.executeJavaScript(`document.getElementById('title').children.length`), 0)
     assert.equal(mandatory.isModal(), false)
@@ -321,8 +319,8 @@ async function qualify() {
     await screenshot(mandatory, 'mandatory-block.png')
     server.policy('failure')
     checkMenu.click()
-    await waitFor(async () => (await mandatory.webContents.executeJavaScript('window.dshMandatoryUpdate.status()')).policy.error === 'unavailable', 'retained policy failure')
-    assert.equal(await mandatory.webContents.executeJavaScript("document.getElementById('error').hidden"), true)
+    await waitFor(async () => (await mandatory.webContents.executeJavaScript('window.dshMandatoryUpdate.status()')).update.failedOperation === 'check', 'retained policy failure')
+    assert.equal(await mandatory.webContents.executeJavaScript("document.getElementById('error').hidden"), false)
     assert.equal((await control('status')).queued, 1)
     await screenshot(mandatory, 'mandatory-retained-error.png')
     server.policy('clear')

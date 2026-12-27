@@ -10,14 +10,10 @@ import updaterModule from 'electron-updater'
 import { selectUpdateChannel } from '../../../lib/types/updates/electron-updater/channel.js'
 import { discardDesktopUpdate } from '../../../lib/types/updates/electron-updater/discard.js'
 import { DesktopUpdateHttpExecutor } from '../../../lib/types/updates/electron-updater/http-executor.js'
-import {
-  installDesktopUpdateProvider,
-  resolveDesktopFeedArch,
-  resolveDesktopFeedPlatform,
-} from '../../../lib/types/updates/electron-updater/provider.js'
+import { installDesktopUpdateProvider } from '../../../lib/types/updates/electron-updater/provider.js'
 
 const FEED_HEADER_NAMES = [
-  'x-dsh-config-version',
+  'x-hua-device-id',
   'x-client-update-channel',
   'x-client-channel-source',
   'x-client-version',
@@ -32,10 +28,8 @@ async function main() {
   const root = process.env.DSH_CHANNEL_TEST_ROOT
   assert.ok(root)
   const requests = []
-  let percentage
   let version = '2.0.0'
   let payload = Buffer.from('inert channel-switch qualification payload')
-  let sha512 = createHash('sha512').update(payload).digest('base64')
   const server = createServer((request, response) => {
     const path = request.url.split('?')[0]
     requests.push({ path, headers: request.headers })
@@ -44,8 +38,7 @@ async function main() {
       response.end(payload)
       return
     }
-    response.end(JSON.stringify({ version, stagingPercentage: percentage,
-      files: ['inert.exe', 'inert.zip'].map(url => ({ url, sha512, size: payload.length })) }))
+    response.writeHead(404).end()
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -61,53 +54,31 @@ async function main() {
     const Target = process.platform === 'darwin' ? updaterModule.MacUpdater : updaterModule.NsisUpdater
     const target = new Target(undefined, adapter)
     ownedUpdater = target
-    let channel = 'stable'
-    let channelSource = 'default'
-    let configVersion = '1'
+    const channels = []
+    const provide = updater => installDesktopUpdateProvider(updater, () => adapter.version, async () => {
+      channels.push(updater.channel)
+      return { kind: 'optional', release: {
+        version, length: payload.length, sha256: createHash('sha256').update(payload).digest('hex'),
+        url: origin + (process.platform === 'darwin' ? 'inert.zip' : 'inert.exe'),
+        publishedAt: '2026-12-01T00:00:00Z', minimumVersion: '1.0.0', mandatory: false, notes: '',
+      } }
+    })
     target.logger = null
     target.autoDownload = false
     target.autoInstallOnAppQuit = false
     target.disableDifferentialDownload = true
     target.httpExecutor = new DesktopUpdateHttpExecutor(5000)
-    installDesktopUpdateProvider(target, () => ({
-      configVersion,
-      channel,
-      channelSource,
-      clientVersion: adapter.version,
-      bundledDshVersion: '0.2.3-alpha.2',
-    }))
+    provide(target)
     target.quitAndInstall = forbidden
     target.on('error', () => {}) // Awaited check/download promises report failures.
 
     selectUpdateChannel(target, 'stable')
     assert.ok((await target.checkForUpdates()).updateInfo)
-    const updaterId = (await readFile(join(root, '.updaterId'), 'utf8')).trim()
-    assert.ok(updaterId.length > 0)
-    const firstFeedRequest = requests.at(-1)
-    assert.equal(firstFeedRequest.path, `/stable${process.platform === 'darwin' ? '-mac' : ''}.yml`)
-    assert.equal(firstFeedRequest.headers['x-dsh-config-version'], '1')
-    assert.equal(firstFeedRequest.headers['x-client-update-channel'], 'stable')
-    assert.equal(firstFeedRequest.headers['x-client-channel-source'], 'default')
-    assert.equal(firstFeedRequest.headers['x-client-version'], '1.0.0')
-    assert.equal(firstFeedRequest.headers['x-client-bundled-dsh-version'], '0.2.3-alpha.2')
-    assert.equal(firstFeedRequest.headers['x-client-platform'], resolveDesktopFeedPlatform())
-    assert.equal(firstFeedRequest.headers['x-client-arch'], resolveDesktopFeedArch())
-    assert.equal(firstFeedRequest.headers['x-client-device-id'], updaterId)
-    assert.equal(firstFeedRequest.headers['x-user-staging-id'], updaterId)
-
-    channel = 'nightly'
-    channelSource = 'explicit'
     selectUpdateChannel(target, 'nightly')
     await discardDesktopUpdate(target)
     await target.checkForUpdates()
-    const nightlyFeedRequest = requests.at(-1)
-    assert.equal(nightlyFeedRequest.path, `/nightly${process.platform === 'darwin' ? '-mac' : ''}.yml`)
-    assert.equal(nightlyFeedRequest.headers['x-dsh-config-version'], '1')
-    assert.equal(nightlyFeedRequest.headers['x-client-update-channel'], 'nightly')
-    assert.equal(nightlyFeedRequest.headers['x-client-channel-source'], 'explicit')
-    assert.equal(nightlyFeedRequest.headers['x-client-device-id'], updaterId)
-
-    channel = 'stable'
+    assert.deepEqual(channels, ['stable', 'nightly'])
+    assert.deepEqual(requests, [])
     selectUpdateChannel(target, 'stable')
     assert.equal(target.allowDowngrade, false)
     assert.equal(target.allowPrerelease, true)
@@ -124,12 +95,7 @@ async function main() {
       assert.equal(target.updateInfoAndProvider, null)
     }
     version = '2.0.0'
-    percentage = 0
     await discardDesktopUpdate(target)
-    await target.checkForUpdates()
-    assert.equal(target.updateInfoAndProvider, null)
-    percentage = 100
-    channel = 'nightly'
     selectUpdateChannel(target, 'nightly')
     await target.checkForUpdates()
     assert.ok(target.updateInfoAndProvider)
@@ -152,7 +118,6 @@ async function main() {
     const proxy = target.server
     if (process.platform === 'darwin') assert.equal(proxy.listening, true)
     await discardDesktopUpdate(target)
-    channel = 'stable'
     selectUpdateChannel(target, 'stable')
     if (proxy) assert.equal(proxy.listening, false)
     assert.equal(helper.file, null)
@@ -165,7 +130,6 @@ async function main() {
     await writeFile(join(pending, 'update-info.json'), cachedInfo)
     version = '2.1.0-rc.1'
     payload = Buffer.from('different release after obsolete cache survived')
-    sha512 = createHash('sha512').update(payload).digest('base64')
     const recovered = new Target(undefined, adapter)
     ownedUpdater = recovered
     recovered.logger = null
@@ -173,18 +137,12 @@ async function main() {
     recovered.autoInstallOnAppQuit = false
     recovered.disableDifferentialDownload = true
     recovered.httpExecutor = new DesktopUpdateHttpExecutor(5000)
-    installDesktopUpdateProvider(recovered, () => ({
-      configVersion: '1',
-      channel: 'stable',
-      channelSource: 'default',
-      clientVersion: adapter.version,
-      bundledDshVersion: '0.2.3-alpha.2',
-    }))
+    provide(recovered)
     recovered.quitAndInstall = forbidden
     recovered.on('error', () => {})
     selectUpdateChannel(recovered, 'stable')
     await recovered.checkForUpdates()
-    assert.equal(requests.at(-1).headers['x-client-device-id'], updaterId)
+    assert.equal(requests.length, 1)
     await recovered.downloadUpdate()
     for (const header of FEED_HEADER_NAMES) {
       assert.equal(requests.at(-1).headers[header], undefined, `Recovered binary download must not carry ${header}`)
@@ -192,7 +150,7 @@ async function main() {
     assert.deepEqual(await readFile(recovered.downloadedUpdateHelper.file), payload)
     assert.equal(recovered.downloadedUpdateHelper.versionInfo.version, '2.1.0-rc.1')
     console.log('PASS: obsolete cache rejected by a new updater instance; current payload verified')
-    console.log('PASS: real provider channel switching, feed headers, header-free downloads, rollout eligibility, and proxy retirement')
+    console.log('PASS: real provider channel switching, manifest selection, header-free downloads, rollout eligibility, and proxy retirement')
   } finally {
     try {
       if (ownedUpdater) await discardDesktopUpdate(ownedUpdater)

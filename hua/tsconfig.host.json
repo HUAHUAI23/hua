@@ -4,6 +4,7 @@
   },
   "files": [],
   "references": [
+    { "path": "bundle/hua-base" },
     { "path": "packages/media/attachments-media" },
     { "path": "packages/media/compose" },
     { "path": "packages/media/ffmpeg" },

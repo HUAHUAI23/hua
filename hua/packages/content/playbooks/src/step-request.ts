@@ -159,7 +159,13 @@ export function quoteStep(
 ): PreparedStepQuote {
   script.check(step.expectedRevision)
   const slot = locate(script.slots, step)
-  const { intent, materials } = script.prepare(slot, step.authorRequest)
+  let prepared: ReturnType<ScriptState['prepare']>
+  try {
+    prepared = script.prepare(slot, step.authorRequest)
+  } catch (cause) {
+    throw mapRunError(cause)
+  }
+  const { intent, materials } = prepared
   const { scope, language: locale } = script.method
   const request: ChainRequest<'screenplay'> = {
     chain: 'screenplay',

@@ -1030,6 +1030,9 @@ importers:
       '@deepseek-ai/dsh-workspace':
         specifier: workspace:*
         version: link:../../packages/workspace/workspace
+      '@hua/hua-base':
+        specifier: workspace:*
+        version: link:../../hua/bundle/hua-base
       koffi:
         specifier: 3.1.1
         version: 3.1.1
@@ -1586,6 +1589,9 @@ importers:
       '@hua/prompt-presets':
         specifier: workspace:~
         version: link:../../packages/agent/prompt-presets
+      '@hua/reference-video-local':
+        specifier: workspace:~
+        version: link:../../packages/content/reference-video-local
       '@hua/skills':
         specifier: workspace:~
         version: link:../../packages/agent/skills

@@ -1,5 +1,6 @@
 /** BYOK/cloud connection records and strict same-source selection. */
 
+import { CONNECTION_MIGRATIONS } from './migrations.ts'
 import { GenerationError, type GenerationErrorCode } from '@hua/generation'
 import type { ApiFormat } from '@hua/provider-callers'
 import { newConnectionId, type ConnectionId } from '@hua/ids'
@@ -8,7 +9,6 @@ import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { LlmError, type StreamChunk } from '@deepseek-ai/dsh-llm'
-import type { ModuleMigration } from '@hua/db'
 import type {} from '@hua/db'
 import { z } from 'zod'
 import { LlmRoutes } from './llm.ts'
@@ -200,41 +200,7 @@ export const ConnectionRecordSchema = z.strictObject({
   healthScore: z.number().min(0).max(1),
 })
 
-/** Local connection records, capability source selection, and user chat model pricing overrides. */
-export const CONNECTION_MIGRATIONS: readonly ModuleMigration[] = [{
-  version: 1,
-  up(db) {
-    db.exec(`
-      CREATE TABLE hua_connections (
-        id TEXT PRIMARY KEY NOT NULL,
-        record_json TEXT NOT NULL
-      ) STRICT;
-      CREATE TABLE hua_connection_sources (
-        kind TEXT PRIMARY KEY NOT NULL CHECK (kind IN ('llm','image','video','audio')),
-        source TEXT NOT NULL CHECK (source IN ('byok','cloud'))
-      ) STRICT;
-    `)
-  },
-}, {
-  version: 2,
-  up(db) {
-    db.exec(`
-      CREATE TABLE hua_llm_model_prices (
-        id TEXT PRIMARY KEY NOT NULL,
-        provider TEXT NOT NULL CHECK (length(trim(provider)) > 0),
-        model TEXT NOT NULL CHECK (length(trim(model)) > 0),
-        currency TEXT NOT NULL CHECK (currency IN ('CNY', 'USD')),
-        input_per_million REAL NOT NULL CHECK (input_per_million >= 0),
-        output_per_million REAL NOT NULL CHECK (output_per_million >= 0),
-        cache_read_per_million REAL NOT NULL CHECK (cache_read_per_million >= 0),
-        cache_write_per_million REAL NOT NULL CHECK (cache_write_per_million >= 0),
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL,
-        UNIQUE (provider, model)
-      ) STRICT;
-    `)
-  },
-}]
+export { CONNECTION_MIGRATIONS }
 
 /** New or updated connection input. */
 export type ConnectionInput = z.input<typeof ConnectionRecordSchema>

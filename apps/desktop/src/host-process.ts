@@ -1,9 +1,11 @@
 /** Electron Node-mode child lifecycle for the shared Web application. */
 
 import { spawn, type ChildProcess, type Serializable } from 'node:child_process'
+import { ProcessExitError } from './diagnostics/record.ts'
 import { DesktopParentAuthentication } from './parent-authentication.ts'
 import { join } from 'node:path'
 import { z } from 'zod'
+import type { HuaDataFailure } from '@deepseek-ai/dsh-desktop-host/types'
 import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import { desktopNodeEnvironment } from './node-environment.ts'
 import { parsePluginOperationRecord, type PluginOperationRecord, type PluginOperationRunId } from '@deepseek-ai/dsh-plugin-manager/diagnostic'
@@ -37,13 +39,19 @@ interface ReadyEvent {
   readonly injections?: readonly unknown[] | undefined
 }
 
-interface FatalEvent {
+type FatalEvent = {
   readonly type: 'fatal'
   readonly message: string
   /** The Host's complete inspected error: stack, enumerable properties, cause chain. */
   readonly diagnostic?: string
-  readonly failureKind?: 'hua-profile'
-}
+} & (HuaDataFailure | { readonly failureKind?: 'hua-profile' })
+
+const dataFailureSchema = z.object({
+  failureKind: z.literal('hua-data'),
+  code: z.string().min(1),
+  module: z.string().min(1).optional(),
+  version: z.number().int().positive().optional(),
+}).refine(value => (value.module === undefined) === (value.version === undefined))
 
 interface PlatformSessionEvent {
   readonly type: 'platform-session'
@@ -129,7 +137,7 @@ function isDesktopHostEvent(message: unknown): message is DesktopHostEvent {
     }
     case 'fatal':
       return typeof candidate.message === 'string' && (candidate.diagnostic === undefined || typeof candidate.diagnostic === 'string')
-        && (candidate.failureKind === undefined || candidate.failureKind === 'hua-profile')
+        && (candidate.failureKind === undefined || candidate.failureKind === 'hua-profile' || dataFailureSchema.safeParse(candidate).success)
     case 'update-tasks':
       return Number.isSafeInteger(candidate.requestId) && typeof candidate.active === 'boolean'
         && (candidate.error === undefined || typeof candidate.error === 'string')
@@ -181,16 +189,22 @@ export class DesktopHostUncleanExitError extends Error {}
 export class DesktopHostFatalError extends Error {
   readonly #diagnostic: string | undefined
   readonly failureKind: FatalEvent['failureKind']
+  readonly dataFailure?: HuaDataFailure
 
   /**
    * @param message - The Host's failure message.
    * @param diagnostic - The Host's inspected error, when the Host supplied one.
-   * @param failureKind - Stable classification for a failure with a dedicated startup page.
+   * @param failure - Profile failure or database recovery details reported by the Host.
    */
-  constructor(message: string, diagnostic: string | undefined, failureKind?: FatalEvent['failureKind']) {
+  constructor(message: string, diagnostic: string | undefined, failure?: 'hua-profile' | HuaDataFailure) {
     super(message)
     this.#diagnostic = diagnostic
-    this.failureKind = failureKind
+    if (typeof failure === 'object') {
+      this.failureKind = failure.failureKind
+      this.dataFailure = failure
+    } else {
+      this.failureKind = failure
+    }
   }
 
   /** The Host's inspected error; a getter so `util.inspect` of this error does not repeat it as an escaped property. */
@@ -329,7 +343,11 @@ export class DesktopHostProcess {
         if (this.stopping) this.shutdownCompleted = true
         else this.fail(new Error('dsh desktop host acknowledged an unrequested shutdown'))
       }
-      else if (message.type === 'fatal') this.fail(new DesktopHostFatalError(message.message, message.diagnostic, message.failureKind))
+      else if (message.type === 'fatal') {
+        const { message: summary, diagnostic, type: _type, ...failure } = message
+        this.fail(new DesktopHostFatalError(summary, diagnostic,
+          failure.failureKind === 'hua-data' ? failure : failure.failureKind))
+      }
       else {
         const request = this.controlRequests.get(message.requestId)
         if (message.error === undefined) request?.resolve(message)
@@ -340,9 +358,9 @@ export class DesktopHostProcess {
     // Descendants can keep stdout or stderr open after the Host has died.
     child.once('exit', (code, signal) => {
       const suffix = this.stderr.trim() === '' ? '' : `: ${this.stderr.trim()}`
-      if (signal !== null) this.fail(new Error(`dsh desktop host stopped by ${signal}${suffix}`))
-      else if (code !== 0) this.fail(new Error(`dsh desktop host exited with ${String(code)}${suffix}`))
-      else this.fail(new Error(`dsh desktop host stopped${suffix}`))
+      if (signal !== null) this.fail(new ProcessExitError(`dsh desktop host stopped by ${signal}${suffix}`, code))
+      else if (code !== 0) this.fail(new ProcessExitError(`dsh desktop host exited with ${String(code)}${suffix}`, code))
+      else this.fail(new ProcessExitError(`dsh desktop host stopped${suffix}`, code))
     })
     this.exitPromise = new Promise<void>((resolve) => { child.once('close', () => { resolve() }) })
     return this.readyPromise

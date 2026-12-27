@@ -1,4 +1,4 @@
-/** Ordinary feed polling; policy queries and user-authorized transfers keep their own lifetimes. */
+/** One polling deadline for optional and mandatory release decisions. */
 
 import { resolveDurationMs } from './duration-env.ts'
 import type { DesktopUpdateCoordinator } from './update-coordinator.ts'
@@ -12,18 +12,25 @@ export interface DesktopUpdateScheduleConfig {
 }
 
 /**
- * Resolve ordinary-update polling settings without changing mandatory-policy scheduling.
+ * Resolve the interval and maximum backoff for release checks.
  * @param env - Desktop process environment.
  * @returns Validated durations and fractional jitter.
  */
 export function resolveDesktopUpdateScheduleConfig(env: NodeJS.ProcessEnv): DesktopUpdateScheduleConfig {
   const intervalMs = resolveDurationMs(env, 'DSH_DESKTOP_UPDATE_CHECK_INTERVAL_MS', 600_000)
-  const maxBackoffMs = resolveDurationMs(env, 'DSH_DESKTOP_UPDATE_CHECK_MAX_BACKOFF_MS', Math.max(intervalMs, 3_600_000))
+  const maxBackoffMs = resolveDurationMs(env, 'DSH_DESKTOP_UPDATE_CHECK_MAX_BACKOFF_MS', Math.max(intervalMs, 21_600_000))
   const jitter = Number(env.DSH_DESKTOP_UPDATE_CHECK_JITTER ?? 0.2)
   if (!Number.isFinite(jitter) || jitter < 0 || jitter > 1 || maxBackoffMs < intervalMs) {
     throw new Error('desktop update: check jitter must be in [0, 1] and max backoff must cover the check interval')
   }
   return { intervalMs, maxBackoffMs, jitter }
+}
+
+function retryDelay(header: string | undefined): number {
+  if (!header) return 0
+  if (/^\d+$/u.test(header)) return Number(header) * 1000
+  const date = Date.parse(header)
+  return Number.isFinite(date) ? Math.max(0, date - Date.now()) : 0
 }
 
 /** One completion-based deadline shared by periodic, foreground, resume, and explicit checks. */
@@ -42,7 +49,7 @@ export class DesktopUpdateSchedule {
    * @param now - Monotonic milliseconds, independent of wall-clock corrections.
    */
   constructor(
-    private readonly updates: Pick<DesktopUpdateCoordinator, 'check' | 'state'>,
+    private readonly updates: Pick<DesktopUpdateCoordinator, 'check' | 'state' | 'retryAfter'>,
     private readonly config: DesktopUpdateScheduleConfig,
     private readonly random: () => number = Math.random,
     private readonly now: () => number = () => performance.now(),
@@ -53,7 +60,7 @@ export class DesktopUpdateSchedule {
   /**
    * Start immediately when due; explicit requests bypass the deadline and share in-flight work.
    * @param manual - Whether a check failure must be visible, including when joining an automatic request.
-   * @param force - Whether policy arrival or explicit intent bypasses the automatic deadline.
+   * @param force - Whether an explicit request or elapsed timer bypasses the automatic deadline.
    * @returns Current state when not due, otherwise the coordinator result. Disposal rejects new work.
    */
   async check(manual = false, force = manual): Promise<DesktopUpdateState> {
@@ -96,7 +103,9 @@ export class DesktopUpdateSchedule {
     this.delay = failed ? Math.min(maxBackoffMs, this.delay * 2) : intervalMs
     const lower = Math.max(1_000, this.delay * (1 - jitter))
     const upper = Math.min(maxBackoffMs, this.delay * (1 + jitter))
-    const delay = Math.round(lower + (upper - lower) * this.random())
+    const randomized = Math.round(lower + (upper - lower) * this.random())
+    const requested = failed ? retryDelay(this.updates.retryAfter) : 0
+    const delay = Math.min(maxBackoffMs, Math.max(randomized, requested))
     this.nextCheck = this.now() + delay
     this.timer = setTimeout(() => {
       void this.check(false, true).catch((error: unknown) => { console.error(error) })

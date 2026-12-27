@@ -14,7 +14,7 @@ import { sameBasis } from './history.ts'
 import { locate } from './positions.ts'
 import { canonicalDigest, isActiveRunState, mapRunError, quoteStep, runIdempotencyKey, samePosition } from './step-request.ts'
 import {
-  findActiveRun, findRunById, findRunByRequest, insertQueuedRun, recoveryIds, toRunView, updateRunState,
+  adoptedRequests, findActiveRun, findRunById, findRunByRequest, insertQueuedRun, recoveryIds, toRunView, updateRunState,
   type RunRuntimeMeta, type StoredScriptRun,
 } from './stored-runs.ts'
 import type { Quote, QuoteId, RunId, RunState, RunView, Step, StepDefinition } from './types.ts'
@@ -130,7 +130,11 @@ export function createPlaybookRunner(options: PlaybookRunnerOptions): PlaybookRu
   }
 
   function prepareStep(step: Step) {
-    const work = storage(() => database.read(db => script(db, step.scriptId)))
+    const work = storage(() => database.read(db => {
+      const loaded = script(db, step.scriptId)
+      loaded.requests = adoptedRequests(db, loaded.id)
+      return loaded
+    }))
     const route = options.resolveRoute?.(work.method.scope, locate(work.slots, step).definition.model)
     if (route?.mode !== 'step') return quoteStep(work, step, options.chains, route)
     const model = { provider: route.provider, model: route.model }
