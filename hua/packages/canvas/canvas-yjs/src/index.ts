@@ -34,6 +34,8 @@ import { placePlan, planChangesForWrites, planResult, projectPlan, validatePlanI
 
 /** Provider settings for update-log compaction. */
 export interface Config {
+  /** Active hua desktop profile directory, absent outside desktop. */
+  readonly desktopProfileDir?: string
   /** Merge interval for consecutive edits to the same text field. */
   readonly captureTimeout?: number
   /** Number of un-compacted updates that triggers a snapshot. */
@@ -48,6 +50,7 @@ export interface Config {
 
 /** Schemastery configuration for the Host canvas provider. */
 export const Config = Schema.object({
+  desktopProfileDir: Schema.string(),
   captureTimeout: Schema.natural().default(500),
   snapshotUpdateThreshold: Schema.natural().min(1).default(500),
   ackTimeoutMs: Schema.natural().min(1).max(2_147_483_647).default(30_000),
@@ -139,7 +142,7 @@ export function apply(ctx: Context, config: Config): void {
   })
   new CanvasServiceController(ctx, provider)
   new CanvasYjsService(ctx, provider)
-  ctx.plugin(CanvasRemoteController, { maxFrameBytes: config.maxFrameBytes, ackTimeoutMs: config.ackTimeoutMs })
+  ctx.plugin(CanvasRemoteController, config)
   ctx.effect(() => {
     const timer = setInterval(() => { provider.compactIdle() }, config.snapshotIdleMs)
     timer.unref()
@@ -220,7 +223,7 @@ export class CanvasRemoteController extends TypertRemoteService {
 
   static inject = ['huaDb', 'canvasYjs', 'canvas', 'remoteAccess', 'typert', 'typertGateway']
 
-  constructor(ctx: Context, private readonly limits: Pick<Config, 'maxFrameBytes' | 'ackTimeoutMs'>) {
+  constructor(ctx: Context, private readonly limits: Pick<Config, 'maxFrameBytes' | 'ackTimeoutMs' | 'desktopProfileDir'>) {
     super(ctx, 'canvasRemote', { namespace: 'canvas' })
   }
 
@@ -447,7 +450,8 @@ export class CanvasRemoteController extends TypertRemoteService {
       }
       views.push({ canvasId: id, width, mode })
     }
-    return { items, views }
+    const { desktopProfileDir } = this.limits
+    return { items, views, ...(desktopProfileDir && { desktopProfileDir }) }
   }
 
   /** Save the layout without changing the canvas modification date. */

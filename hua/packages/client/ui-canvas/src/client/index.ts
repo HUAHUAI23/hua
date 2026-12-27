@@ -3,7 +3,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import type {} from '@deepseek-ai/dsh-client-ui-reference/client'
 import { Mirror } from './mirror.ts'
-import { arrangeReferences } from './mention-menu.ts'
+import { arrangeReferences, listMentionDocuments } from './mention-menu.ts'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type {} from '@hua/ui-layout/client'
 import { kitEn, kitZh } from '@hua/ui-kit/client'
@@ -1173,7 +1173,7 @@ function register(ctx: Context) {
     scope.effect(() => scope.referenceCandidates.register(async (rows, session, workspace, query) => {
       const result = await ctx.remote.canvas.list()
       const bound = result.ok && result.value.items.some(item => item.sessionId === session.sessionId)
-      return arrangeReferences(rows, workspace, query, bound)
+      return arrangeReferences(rows, workspace, query, bound, result.ok ? result.value.desktopProfileDir : undefined)
     }), 'ui-canvas: session and file suggestions')
   })
   ctx.inject(['inputTriggers'], scope => {
@@ -1209,9 +1209,9 @@ function register(ctx: Context) {
         if (quoted || drilled) return []
         const canvas = await boundCanvas(session.sessionId, signal)
         if (!canvas || signal.aborted) return []
-        const docs = await ctx.remote.documents.list(canvas.projectId
-          ? { kind: 'project', id: canvas.projectId } : { kind: 'canvas', id: canvas.id }, undefined).then(unwrap)
-        return docs.filter(doc => doc.title.toLowerCase().includes(query.toLowerCase())).map(doc => ({
+        const docs = await listMentionDocuments(canvas, query, scope =>
+          ctx.remote.documents.list(scope, undefined).then(unwrap))
+        return docs.map(doc => ({
           name: doc.title, section: t('documentSection'), value: '@[' + doc.title.replace(/[\r\n[\]]/g, ' ') + '](document:' + doc.id + ')',
         }))
       },

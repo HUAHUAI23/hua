@@ -161,6 +161,8 @@
 
     - id: hua-canvas-yjs
       name: '@hua/canvas-yjs'
+      config:
+        desktopProfileDir: !!js "process.connected && process.env.DSH_PRIMARY_RUNTIME && ctx.get('profileContext')?.name === 'hua' ? ctx.get('profileContext').dir : ''"
 
     - id: hua-ui-layout-host
       name: '@hua/ui-layout-host'

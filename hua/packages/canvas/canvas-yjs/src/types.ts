@@ -23,6 +23,8 @@ export interface CanvasCreateRequest {
 
 /** Canvas metadata returned from the Home canvas list. */
 export interface CanvasListValue {
+  /** Desktop profile used to identify generated workspace files. */
+  readonly desktopProfileDir?: string
   readonly views: readonly CanvasView[]
   readonly items: readonly CanvasMeta[]
 }
