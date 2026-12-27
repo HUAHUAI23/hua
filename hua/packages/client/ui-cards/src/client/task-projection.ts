@@ -26,6 +26,25 @@ export interface ProjectedTask {
 }
 
 /**
+ * @param status - Current generation task status.
+ * @returns Whether generation is still in progress.
+ */
+export function isInProgressStatus(status: GenTaskStatus): boolean {
+  return status === 'queued'
+    || status === 'submitting'
+    || status === 'running'
+    || status === 'downloading'
+}
+
+/**
+ * @param task - Latest task state after reconciliation.
+ * @returns Whether progress or account changes can still update the card.
+ */
+export function needsTaskWatch(task: Pick<ProjectedTask, 'status' | 'cloudDisplay'>): boolean {
+  return isInProgressStatus(task.status) || task.cloudDisplay?.phase === 'download_failed'
+}
+
+/**
  * Construct initial task card state purely from persisted Session metadata.
  * @param meta - validated hua.generate-image.v1 or hua.generate-video.v1 presentation payload.
  * @returns Initial projected task state prior to Host reconciliation.

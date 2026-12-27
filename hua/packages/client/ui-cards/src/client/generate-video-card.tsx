@@ -7,7 +7,7 @@ import type { TaskCardActions } from './generate-image-card.tsx'
 import { formatGenerationCost } from './cost.ts'
 import type { CanvasCardsLocaleKey } from './locales.ts'
 import type { GenerateVideoPresentation } from './router.ts'
-import { initialTaskProjection, type ProjectedTask } from './task-projection.ts'
+import { initialTaskProjection, isInProgressStatus, needsTaskWatch, type ProjectedTask } from './task-projection.ts'
 import css from './cards.module.css'
 
 interface GenerateVideoCardProps {
@@ -52,13 +52,6 @@ const ERROR_KEYS: Readonly<Record<string, CanvasCardsLocaleKey>> = {
 }
 
 const MAX_WATCH_RECOVERY_ATTEMPTS = 1
-
-function isInProgressStatus(status: GenTaskStatus): boolean {
-  return status === 'queued'
-    || status === 'submitting'
-    || status === 'running'
-    || status === 'downloading'
-}
 
 function stageIndex(status: GenTaskStatus): number {
   return VIDEO_STAGES.findIndex(stage => stage.status === status)
@@ -134,8 +127,8 @@ export function GenerateVideoCard({ meta, callId, t, actions }: GenerateVideoCar
       watchingRef.current = false
     }
 
-    const latestStatus = (): GenTaskStatus => (
-      actions.tasks.get(currentMeta.taskId)?.status ?? currentMeta.status
+    const latestTask = () => (
+      actions.tasks.get(currentMeta.taskId) ?? currentMeta
     )
 
     const fetchLatest = async (options: { resubscribe: boolean }): Promise<void> => {
@@ -145,8 +138,8 @@ export function GenerateVideoCard({ meta, callId, t, actions }: GenerateVideoCar
         if (disposed || generation.current !== current) return
         const merged = snapshot ? actions.tasks.apply(snapshot) : undefined
         if (merged) setTask(merged)
-        const status = merged?.status ?? snapshot?.status ?? latestStatus()
-        if (options.resubscribe && isInProgressStatus(status)) {
+        const latest = merged ?? snapshot ?? latestTask()
+        if (options.resubscribe && needsTaskWatch(latest)) {
           if (watchFailures <= MAX_WATCH_RECOVERY_ATTEMPTS) {
             setSyncError(false)
             startWatch()
@@ -182,7 +175,7 @@ export function GenerateVideoCard({ meta, callId, t, actions }: GenerateVideoCar
           stopWatch()
           watchFailures += 1
           if (watchFailures > MAX_WATCH_RECOVERY_ATTEMPTS) {
-            if (isInProgressStatus(latestStatus())) setSyncError(true)
+            if (needsTaskWatch(latestTask())) setSyncError(true)
             return
           }
           void fetchLatest({ resubscribe: true })
