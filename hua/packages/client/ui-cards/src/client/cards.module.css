@@ -262,16 +262,18 @@
   padding: 5px 10px;
   color: inherit;
   background: var(--dsw-alias-interactive-bg-hover);
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-sm);
   text-decoration: none;
 }
-.resultActions a:hover { text-decoration: underline; }
+@media (hover: hover) {
+  .resultActions a:hover { text-decoration: underline; }
+}
 .assetForm {
   flex-basis: 100%;
   min-width: 0;
   padding: 10px 0;
   padding-inline-end: 24px;
-  border-top: 1px solid var(--dsw-alias-border-l3);
+  border-top: 0.5px solid var(--dsw-alias-border-l3);
   align-items: end;
 }
 .assetForm > div {
