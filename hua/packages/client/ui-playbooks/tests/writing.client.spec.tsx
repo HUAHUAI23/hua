@@ -77,14 +77,22 @@ function setup({ method = STAGED_METHOD, episodes = 2 } = {}) {
 }
 
 describe('写作', () => {
-  it('本机缺少步骤模型时在开写前提示并保持写作入口可用', async () => {
+  it.each([
+    { provider: 'elsewhere', expected: 'writer' },
+    { provider: 'local', expected: 'test-model' },
+  ])('本机只有 $provider 提供 writer 时，写作输入框显示 $expected', async ({ provider, expected }) => {
     const model = { provider: 'elsewhere', model: 'writer' }
     const { open, actions } = setup({ method: {
       ...STAGED_METHOD,
       stages: STAGED_METHOD.stages.map(stage => ({ ...stage, steps: stage.steps.map(step => ({ ...step, model })) })),
     } })
-    await open(undefined, { ...actions, listModels: async () => [] })
-    expect(await screen.findByText('writer · ' + zh.missingModel)).toBeTruthy()
+    await open(undefined, { ...actions, listModels: async () => [
+      { provider, providerName: 'Provider', model: 'writer', name: 'Writer' },
+    ] })
+    const notice = 'writer · ' + zh.missingModel
+    if (expected === 'test-model') expect(await screen.findByText(notice)).toBeTruthy()
+    expect((await screen.findByTitle(expected)).textContent).toBe(expected)
+    if (expected === 'writer') expect(screen.queryByText(notice)).toBeNull()
     expect(primary().disabled).toBe(false)
   })
 

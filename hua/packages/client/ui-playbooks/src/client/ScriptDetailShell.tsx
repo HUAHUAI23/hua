@@ -100,7 +100,7 @@ function StageNav({ view, focus, onSelect, t }: {
  * @returns 作品工作区。
  */
 export function ScriptDetailShell({
-  actions, place, model, sessionId, sessionNotice, scope, scriptId, initialFocus, initialTitle, initialView, conversation, dock,
+  actions, place, model: sessionModel, sessionId, sessionNotice, scope, scriptId, initialFocus, initialTitle, initialView, conversation, dock,
   onBackToList, onOpenMethodLibrary, onPlace, onMissing, t, documentCopy,
 }: ScriptDetailShellProps) {
   const [focus, setFocus] = useState<Position | undefined>(initialFocus ?? initialView?.focus)
@@ -226,10 +226,11 @@ export function ScriptDetailShell({
   const steps = view ? stepItems(view, activeFocus) : []
   const step = steps.find(item => item.current)
   const stage = view?.method.stages.find(item => item.id === activeFocus?.stageId)
-  const model = stage?.steps.find(item => item.id === activeFocus?.stepId)?.model
-  const models = useWritingModels(actions, model ? focused?.scope : undefined)
-  const missingModel = model && models.data && !models.data.some(item =>
-    item.provider === model.provider && item.model === model.model)
+  const stepModel = stage?.steps.find(item => item.id === activeFocus?.stepId)?.model
+  const models = useWritingModels(actions, stepModel ? focused?.scope : undefined)
+  const availableModel = stepModel && models.data?.find(item =>
+    item.provider === stepModel.provider && item.model === stepModel.model)
+  const missingModel = stepModel && models.data && !availableModel
   // 集号会随删集前移，按永久集键保留各步的要求。
   const requestKey = JSON.stringify([
     activeFocus?.stageId, activeFocus?.stepId, activeFocus?.episode ? view?.episodeKeys[activeFocus.episode - 1] : null,
@@ -340,7 +341,7 @@ export function ScriptDetailShell({
   const card = focused && (
     <WritingCard
       key={requestKey}
-      model={model}
+      model={availableModel?.model ?? sessionModel}
       disabled={pending || failed || !connected || (step?.status === 'done' && manuscript.dirty)}
       manuscriptOpen={!panel.closed}
       onOpenManuscript={openPanel}
@@ -443,7 +444,7 @@ export function ScriptDetailShell({
         </div>
       ) : null}
       {handoffFailed ? <p className={styles.notice} role="alert">{t('handoffFailed')}</p> : null}
-      {missingModel && <div className={styles.notice} role="status">{model.model} · {t('missingModel')}</div>}
+      {missingModel && <div className={styles.notice} role="status">{stepModel.model} · {t('missingModel')}</div>}
       {focused ? <StageRunNotices locked={locked} manuscript={manuscript} onOpenPrice={actions.openModelPrice} t={t} writing={writing} /> : null}
       {focused && action ? (
         <StageActionBar
