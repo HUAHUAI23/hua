@@ -5,6 +5,7 @@ import { IconChevronLeftOutlineRegular } from '@deepseek-ai/dsh-client-ui-primit
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { DocumentScope } from '@hua/documents/types'
 import type { TranslateFn as DocumentCopy } from '@hua/ui-documents/client'
+import { WorkExportButton } from './WorkExportButton.tsx'
 import { Button, Select } from '@hua/ui-kit/client'
 import { PlaybookScriptSync } from '@hua/playbooks/sync'
 import type { MethodId, Position, ScriptId, ScriptView } from '@hua/playbooks/types'
@@ -417,6 +418,7 @@ export function ScriptDetailShell({
           canHandoff={focused.actions.includes('handoff') && !activeRun}
           canRewrite={connected && step?.status === 'done' && focused.actions.includes('estimate') && !manuscript.dirty}
           disabled={failed || (!connected && (action.kind === 'write' || action.kind === 'confirm'))}
+          exportButton={<WorkExportButton actions={actions} key={focused.id} script={focused} t={t} />}
           notice={connected ? undefined : sessionNotice}
           onHandoff={handoff}
           onPrimary={runPrimary}

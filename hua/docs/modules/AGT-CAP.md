@@ -137,6 +137,7 @@
 | `playbooks.previewReopen` | 已有工具 | `playbook_continue`、`playbook_redo_step` | 确认前展示受影响的步骤和稿件 |
 | `playbooks.reopen` | 已有工具 | `playbook_continue`、`playbook_redo_step` | 按预览切换历史检查点 |
 | `playbooks.amend` | 已有工具 | `playbook_amend` | 确认手改稿 |
+| `playbooks.exportWork` | 已有工具 | `playbook_export_work` | 已采用的作品正文和缺稿提示 |
 | `playbooks.handoff` | 已有工具 | `playbook_handoff` | 确切采纳版本 |
 | `playbooks.watch` | 纯显示状态 | — | 工作台状态推送 |
 | `reference.list` | 已有工具 | `reference_read` | 不传 ID 列绑定 |
@@ -261,6 +262,7 @@
 | `playbook_activate` | 工作台 | 是 | `playbook_activate` | 新作默认方法 |
 | `playbook_import` | 工作台 | 是 | `playbook_import` | 校验和确认后返回方法 ID |
 | `playbook_export` | 工作台 | 是 | `playbook_export` | 可移植 JSON 片段 |
+| `playbook_export_work` | 工作台 | 是 | `playbook_export_work` | 作品 TXT 或 Markdown 文件和跳过的稿件 |
 | `playbook_create` | 工作台 | 是 | `create_work` | 从已有文档创建的作品 ID、修订和位置 |
 | `playbook_create_from_text` | 工作台 | 是 | `create_work_from_text` | 新作品 ID、修订、位置及原文文档 ID 和版本 |
 | `playbook_rename` | 工作台 | 是 | `rename_work` | 作品 ID、新名称和新修订 |

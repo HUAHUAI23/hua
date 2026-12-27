@@ -2,6 +2,8 @@
 
 文字创作客户端插件（`hua-playbooks` 主面板与侧栏入口）。
 
+作品底栏的「导出作品」支持 TXT 和 Markdown，默认只导出最终正文。选择「含各阶段成果」可带上其他阶段的末步稿件。缺稿、过期或有未采用候选时，先列出位置，再由作者确认是否下载有效稿件。
+
 ## 职责
 
 - 通过 `ctx.slots` 注册 `main` 面板（`PLAYBOOKS_PANEL_ID = 'hua-playbooks'`）与 `sidebar.panellist` 入口，打开作品后嵌入画布主会话（`hua.playbooks.conversation`）。

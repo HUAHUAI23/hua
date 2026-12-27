@@ -1,5 +1,9 @@
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import SandboxPolicy, { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
 import { estimateMessage } from '@deepseek-ai/dsh-token-meter/estimate'
+import { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 import { newProjectId } from '@hua/ids'
 import { defaultMethod, exportMethod } from '@hua/playbooks'
 import { getPlaybookToolAccess } from '../src/index.ts'
@@ -132,7 +136,7 @@ it('工作台写作无需审批，超预算和伪造许可不派发', async () =
     ['playbook_decide', 'instant', 'draft'], ['playbook_delete', 'instant', 'draft'],
     ['playbook_delete_method', 'instant', 'draft'], ['playbook_episode_add', 'instant', 'draft'],
     ['playbook_episode_delete', 'instant', 'draft'], ['playbook_episode_rename', 'instant', 'draft'],
-    ['playbook_export', 'instant', 'read'], ['playbook_handoff', 'instant', 'read'],
+    ['playbook_export', 'instant', 'read'], ['playbook_export_work', 'instant', 'draft'], ['playbook_handoff', 'instant', 'read'],
     ['playbook_import', 'instant', 'draft'], ['playbook_publish', 'instant', 'draft'],
     ['playbook_read', 'instant', 'read'], ['playbook_redo_change', 'instant', 'draft'],
     ['playbook_redo_step', 'instant', 'draft'], ['playbook_rename', 'instant', 'draft'],
@@ -370,4 +374,73 @@ it('按位置预览个人版本的固定和按需指导，停用的模块不参�
   expect(await invoke('read', { ...args, offset: 99999 })).toMatchObject({ isError: true })
   expect(await invoke('publish', { ...draft, modules: modules.slice(1) })).toMatchObject({ isError: true })
   expect(service.listMethods(scope).defaultMethod?.id).toBe(id)
+})
+
+it('三集作品按集号导出已采用稿，先确认缺稿，拒绝越界与覆盖', async () => {
+  const { home, ctx, service, invoke, create, execute } = await host()
+  const { scriptId, step } = await create()
+  const approve = vi.spyOn(ctx.approval, 'request').mockResolvedValue('allowed-once')
+  await invoke('episode_add', { scriptId, expectedRevision: 1, title: '启航' })
+  const path = '海上.md'
+  expect(await invoke('export_work', { scriptId, path })).toMatchObject({ value: { status: 'blocked' } })
+  for (const episode of [3, 1, 2]) {
+    const expectedRevision = service.read(scriptId).revision
+    execute.mockImplementationOnce(async request => {
+      if (request.chain !== 'screenplay') throw new Error('应调用写作链')
+      return { status: 'succeeded', usage: { currency: 'CNY', amount: 2, metrics: { calls: 1 } }, diagnostics: [],
+        candidate: { chain: 'screenplay', content: '正文' + String(episode), basisRefs: request.intent.source ? [request.intent.source] : [] } }
+    })
+    await invoke('run', { ...step, expectedRevision, position: { ...step.position, episode }, requestId: 'write-' + String(episode) })
+    const runId = service.read(scriptId).activeRun!.id
+    await vi.waitFor(async () => {
+      expect(await invoke('check_task', { taskId: runId })).toMatchObject({ meta: { status: 'awaiting_checkpoint' } })
+    })
+    if (episode === 2) {
+      approve.mockResolvedValueOnce('rejected')
+      expect(await invoke('export_work', { scriptId, path })).toMatchObject({ isError: true })
+      expect(approve.mock.calls.at(-1)?.[0].reason).toContain('第 2 集 · 重逢：候选未采用')
+      await expect(readFile(join(home, path))).rejects.toMatchObject({ code: 'ENOENT' })
+    }
+    await invoke('decide', { scriptId, expectedRevision, runId, action: 'adopt' })
+    if (episode === 1) {
+      expect(await invoke('export_work', { scriptId, path: '部分.txt' })).toMatchObject({
+        value: { status: 'exported', warnings: ['初稿 / 第 2 集 · 重逢：缺稿'] },
+      })
+      expect(await readFile(join(home, '部分.txt'), 'utf8')).toBe('海上\n\n初稿\n\n第 1 集 · 相遇\n\n正文1\n\n第 3 集 · 启航\n\n正文3\n')
+    }
+  }
+  expect(await invoke('export_work', { scriptId, path })).toMatchObject({ value: { status: 'exported', warnings: [] } })
+  expect(await invoke('export_work', { scriptId, path })).toMatchObject({ error: { info: { code: 'HUA_PLY_EXPORT_EXISTS' } } })
+  expect(await readFile(join(home, path), 'utf8')).toBe('# 海上\n\n## 初稿\n\n### 第 1 集 · 相遇\n\n正文1\n\n### 第 2 集 · 重逢\n\n正文2\n\n### 第 3 集 · 启航\n\n正文3\n')
+  expect(await invoke('export_work', { scriptId, path: '../海上.md' })).toMatchObject({ error: { info: { code: 'HUA_PLY_EXPORT_DENIED' } } })
+})
+
+it('完全权限下仍询问缺稿，拒绝不写文件，同意只导出已采用稿', async () => {
+  const { home, ctx, agent, service, invoke, create } = await host()
+  await ctx.plugin(SandboxPolicy, { workspaceRoot: home })
+  const { scriptId, step } = await create()
+  const prompts: string[] = []
+  ctx.on('approval/request', async request => {
+    if (request.toolName !== 'playbook_export_work') return 'allowed-once'
+    prompts.push(request.reason ?? '')
+    return prompts.length === 1 ? 'rejected' : 'allowed-once'
+  })
+  agent.session.append('turn/start', { turn: 1 })
+  await invoke('run', { ...step, requestId: 'write-first' })
+  const runId = service.read(scriptId).activeRun!.id
+  await vi.waitFor(async () => {
+    expect(await invoke('check_task', { taskId: runId })).toMatchObject({ meta: { status: 'awaiting_checkpoint' } })
+  })
+  await invoke('decide', { scriptId, expectedRevision: 1, runId, action: 'adopt' })
+
+  setSandboxMode(agent.session, 'danger-full-access')
+  setApprovalPolicy(agent.session, 'never')
+  const path = '海上.md'
+  const warning = '初稿 / 第 2 集 · 重逢：缺稿'
+  expect(await invoke('export_work', { scriptId, path })).toMatchObject({ isError: true })
+  expect(prompts).toEqual([expect.stringContaining(warning)])
+  await expect(readFile(join(home, path))).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(await invoke('export_work', { scriptId, path })).toMatchObject({ value: { status: 'exported', warnings: [warning] } })
+  expect(prompts).toEqual([prompts[0], prompts[0]])
+  expect(await readFile(join(home, path), 'utf8')).toBe('# 海上\n\n## 初稿\n\n### 第 1 集 · 相遇\n\nPRIVATE-DRAFT\n')
 })
