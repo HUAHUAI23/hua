@@ -1,7 +1,7 @@
 // @vitest-environment node
 /** Layout, focus, and discard behavior of the migrated dialogs in a real browser with the product theme. */
-import { existsSync, mkdirSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { mkdirSync } from 'node:fs'
+import { loadChromium } from './chromium.client.ts'
 import { resolve } from 'node:path'
 import { createServer, type Plugin, type ViteDevServer } from 'vite'
 import tsconfigPaths from 'vite-tsconfig-paths'
@@ -27,34 +27,12 @@ interface BrowserInstance {
   close(): Promise<void>
 }
 
-interface ChromiumLauncher {
-  executablePath(): string
-  launch(options?: { headless?: boolean }): Promise<BrowserInstance>
-}
-
 type Scene = 'asset' | 'document' | 'staleness' | 'presets'
 
 const SCENES: readonly Scene[] = ['asset', 'document', 'staleness', 'presets']
 const ROOT = process.cwd()
 const CLIENT = resolve(ROOT, 'hua/packages/client')
 const ENTRY = '/@hua-ui-kit-dialogs-fixture.tsx'
-
-function loadChromium(): ChromiumLauncher | null {
-  for (const anchor of ['hua/benchmarks/canvas-render', 'hua/e2e', 'apps/web', '.']) {
-    const manifest = resolve(ROOT, anchor, 'package.json')
-    if (!existsSync(manifest)) continue
-    const load = createRequire(manifest)
-    for (const name of ['playwright-core', 'playwright']) {
-      try {
-        const { chromium } = load(name) as { chromium?: ChromiumLauncher }
-        if (chromium && existsSync(chromium.executablePath())) return chromium
-      } catch (_error) {
-        // This workspace does not install the package; the next anchor may.
-      }
-    }
-  }
-  return null
-}
 
 const source = (path: string): string => JSON.stringify(resolve(CLIENT, path))
 const theme = (name: string): string => JSON.stringify(resolve(ROOT, `packages/client/ui-theme/src/styles/${name}.css`))
@@ -163,7 +141,7 @@ function measure(): { top: number; bottom: number; right: number; footerBottom: 
   }
 }
 
-const chromium = loadChromium()
+const chromium = loadChromium<BrowserInstance>()
 
 describe.skipIf(!chromium)('migrated dialogs in a browser', () => {
   let server: ViteDevServer

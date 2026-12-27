@@ -171,7 +171,20 @@ jobs:
           config=$(mktemp .hua-pr-XXXXXXXX.config.ts)
           trap 'rm -f "$config"' EXIT
           cat > "$config" <<'EOF'
+          import { execFileSync } from 'node:child_process'
+          import { BaseSequencer, type TestSpecification } from 'vitest/node'
           import config from './vitest.config.ts'
+          // Inspect Vitest's selected shard after --changed resolves transitive imports.
+          class BrowserSequencer extends BaseSequencer {
+            override async shard(files: TestSpecification[]) {
+              const selected = await super.shard(files)
+              if (selected.some(file => file.moduleId.endsWith('.browser.client.spec.ts'))) {
+                execFileSync('pnpm', ['--filter', '@hua/e2e', 'exec', 'playwright', 'install', '--with-deps', 'chromium'], { stdio: 'inherit' })
+              }
+              return selected
+            }
+          }
+          config.test.sequence = { ...config.test.sequence, sequencer: BrowserSequencer }
           config.test.forceRerunTriggers = ['**/{vitest,vite}.config.*', 'tsconfig*.json']
           export default config
           EOF

@@ -1,6 +1,5 @@
 // @vitest-environment node
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { loadChromium } from '../../ui-kit/tests/chromium.client.ts'
 import { resolve } from 'node:path'
 import { createServer, type Plugin } from 'vite'
 import tsconfigPaths from 'vite-tsconfig-paths'
@@ -17,36 +16,6 @@ interface BrowserPage {
 interface BrowserInstance {
   newPage(options?: { viewport?: { width: number; height: number } }): Promise<BrowserPage>
   close(): Promise<void>
-}
-
-interface ChromiumLauncher {
-  executablePath(): string
-  launch(options?: { headless?: boolean }): Promise<BrowserInstance>
-}
-
-function loadChromium(): ChromiumLauncher | null {
-  const repoRoot = process.cwd()
-  const candidates = [
-    resolve(repoRoot, 'hua/benchmarks/canvas-render/package.json'),
-    resolve(repoRoot, 'hua/e2e/package.json'),
-    resolve(repoRoot, 'apps/web/package.json'),
-    resolve(repoRoot, 'package.json'),
-  ]
-  for (const anchor of candidates) {
-    if (!existsSync(anchor)) continue
-    const req = createRequire(anchor)
-    for (const pkg of ['playwright-core', 'playwright']) {
-      try {
-        const mod = req(pkg) as { chromium?: ChromiumLauncher }
-        if (mod.chromium && existsSync(mod.chromium.executablePath())) {
-          return mod.chromium
-        }
-      } catch (_error) {
-        // Try next candidate resolver when playwright is not installed at this anchor.
-      }
-    }
-  }
-  return null
 }
 
 const VIRTUAL_ENTRY_ID = '/@hua-canvas-1000-perf.tsx'
@@ -363,7 +332,7 @@ function percentile(values: readonly number[], p: number): number {
   return sorted[Math.max(0, Math.ceil(sorted.length * p) - 1)] ?? 0
 }
 
-const chromium = loadChromium()
+const chromium = loadChromium<BrowserInstance>()
 
 describe.skipIf(!chromium)('1000-node M2 canvas performance regression (video_generation + groups + edges)', () => {
   it('opens in < 1s and maintains >= 50fps during pan and zoom', async () => {

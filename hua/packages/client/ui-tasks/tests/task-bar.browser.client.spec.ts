@@ -1,6 +1,6 @@
 // @vitest-environment node
-import { existsSync, mkdirSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { mkdirSync } from 'node:fs'
+import { loadChromium } from '../../ui-kit/tests/chromium.client.ts'
 import { resolve } from 'node:path'
 import { createServer, type Plugin } from 'vite'
 import tsconfigPaths from 'vite-tsconfig-paths'
@@ -18,36 +18,6 @@ interface BrowserPage {
 interface BrowserInstance {
   newPage(options?: { viewport?: { width: number; height: number } }): Promise<BrowserPage>
   close(): Promise<void>
-}
-
-interface ChromiumLauncher {
-  executablePath(): string
-  launch(options?: { headless?: boolean }): Promise<BrowserInstance>
-}
-
-function loadChromium(): ChromiumLauncher | null {
-  const repoRoot = process.cwd()
-  const candidates = [
-    resolve(repoRoot, 'hua/benchmarks/canvas-render/package.json'),
-    resolve(repoRoot, 'hua/e2e/package.json'),
-    resolve(repoRoot, 'apps/web/package.json'),
-    resolve(repoRoot, 'package.json'),
-  ]
-  for (const anchor of candidates) {
-    if (!existsSync(anchor)) continue
-    const req = createRequire(anchor)
-    for (const pkg of ['playwright-core', 'playwright']) {
-      try {
-        const mod = req(pkg) as { chromium?: ChromiumLauncher }
-        if (mod.chromium && existsSync(mod.chromium.executablePath())) {
-          return mod.chromium
-        }
-      } catch (_error) {
-        // Try the next workspace resolver when playwright is not installed at this anchor.
-      }
-    }
-  }
-  return null
 }
 
 const VIRTUAL_ENTRY_ID = '/@hua-ui-tasks-fixture.tsx'
@@ -229,11 +199,10 @@ createRoot(rootEl).render(
   }
 }
 
-describe('TaskBar browser screenshots (empty, loading, error, queue)', () => {
-  it('captures screenshots for empty, loading, error, and populated task queue states', async () => {
-    const chromium = loadChromium()
-    if (!chromium) return
+const chromium = loadChromium<BrowserInstance>()
 
+describe.skipIf(!chromium)('TaskBar browser screenshots (empty, loading, error, queue)', () => {
+  it('captures screenshots for empty, loading, error, and populated task queue states', async () => {
     const repoRoot = process.cwd()
     const pkgRoot = resolve(repoRoot, 'hua/packages/client/ui-tasks')
     const screenshotDir = resolve(pkgRoot, 'tests/__screenshots__')
@@ -250,7 +219,7 @@ describe('TaskBar browser screenshots (empty, loading, error, queue)', () => {
     const address = server.httpServer?.address()
     const port = typeof address === 'object' && address ? address.port : 0
     const baseUrl = `http://127.0.0.1:${port}`
-    const browser = await chromium.launch({ headless: true })
+    const browser = await chromium!.launch({ headless: true })
 
     try {
       const errors: string[] = []

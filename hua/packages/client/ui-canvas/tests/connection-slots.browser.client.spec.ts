@@ -1,6 +1,5 @@
 // @vitest-environment node
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { loadChromium } from '../../ui-kit/tests/chromium.client.ts'
 import { resolve } from 'node:path'
 import { createServer, type Plugin } from 'vite'
 import tsconfigPaths from 'vite-tsconfig-paths'
@@ -30,36 +29,6 @@ interface BrowserPage {
 interface BrowserInstance {
   newPage(options?: { viewport?: { width: number; height: number } }): Promise<BrowserPage>
   close(): Promise<void>
-}
-
-interface ChromiumLauncher {
-  executablePath(): string
-  launch(options?: { headless?: boolean }): Promise<BrowserInstance>
-}
-
-function loadChromium(): ChromiumLauncher | null {
-  const repoRoot = process.cwd()
-  const candidates = [
-    resolve(repoRoot, 'hua/benchmarks/canvas-render/package.json'),
-    resolve(repoRoot, 'hua/e2e/package.json'),
-    resolve(repoRoot, 'apps/web/package.json'),
-    resolve(repoRoot, 'package.json'),
-  ]
-  for (const anchor of candidates) {
-    if (!existsSync(anchor)) continue
-    const req = createRequire(anchor)
-    for (const pkg of ['playwright-core', 'playwright']) {
-      try {
-        const mod = req(pkg) as { chromium?: ChromiumLauncher }
-        if (mod.chromium && existsSync(mod.chromium.executablePath())) {
-          return mod.chromium
-        }
-      } catch {
-        // Try the next workspace resolver when playwright is not installed at this anchor.
-      }
-    }
-  }
-  return null
 }
 
 interface FixtureWindow {
@@ -499,11 +468,10 @@ async function dragOutput(page: BrowserPage, source: string, target: string, at 
   await page.mouse.up()
 }
 
-describe('UI-CANVAS-3d browser interaction & screenshot verification', () => {
-  async function withCanvas(check: (page: BrowserPage) => Promise<void>, snapshot?: Uint8Array) {
-    const chromium = loadChromium()
-    if (!chromium) return
+const chromium = loadChromium<BrowserInstance>()
 
+describe.skipIf(!chromium)('UI-CANVAS-3d browser interaction & screenshot verification', () => {
+  async function withCanvas(check: (page: BrowserPage) => Promise<void>, snapshot?: Uint8Array) {
     const repoRoot = process.cwd()
     const pkgRoot = resolve(repoRoot, 'hua/packages/client/ui-canvas')
     const server = await createServer({
@@ -521,7 +489,7 @@ describe('UI-CANVAS-3d browser interaction & screenshot verification', () => {
       const port = typeof address === 'object' && address ? address.port : 0
       const url = `http://127.0.0.1:${port}/`
 
-      browser = await chromium.launch({ headless: true })
+      browser = await chromium!.launch({ headless: true })
       const page = await browser.newPage({ viewport: { width: 1280, height: 640 } })
       await page.goto(url, { waitUntil: 'networkidle' })
       await check(page)
