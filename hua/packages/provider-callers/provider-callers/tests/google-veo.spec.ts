@@ -107,6 +107,27 @@ describe('Veo HTTP replay', () => {
     })
   })
 
+  it('forwards a confirmed submission rate limit and its retry delay', async () => {
+    const { context } = replay(Response.json({ error: { code: 429, status: 'RESOURCE_EXHAUSTED' } }, {
+      status: 429, headers: { 'Retry-After': '3' },
+    }))
+    await expect(caller.start(task, context)).rejects.toMatchObject({
+      code: 'HUA_GEN_PROVIDER_RETRYABLE', statusCode: 429, retryAfterMs: 3000,
+    })
+  })
+
+  it.each([
+    { status: 429, body: 'busy' },
+    { status: 429, body: JSON.stringify(denied) },
+    { status: 400, body: '{"error":{"code":400}}' },
+    { status: 200, body: JSON.stringify({ ...denied, usage: { videos: 1 } }) },
+  ])('keeps ambiguous HTTP $status submissions unresolved for $body', async ({ status, body }) => {
+    const { context } = replay(new Response(body, { status }))
+    const pending = caller.start(task, context)
+    await expect(pending).rejects.toMatchObject({ code: 'HUA_GEN_PROVIDER_RETRYABLE' })
+    await expect(pending).rejects.not.toMatchObject({ statusCode: 429 })
+  })
+
   it('propagates throttling delays to the scheduler', async () => {
     const { bound } = replay(new Response('busy', { status: 429, headers: { 'Retry-After': '3' } }))
     await expect(caller.poll(task, bound)).rejects.toMatchObject({ code: 'HUA_GEN_PROVIDER_RETRYABLE', retryAfterMs: 3000 })

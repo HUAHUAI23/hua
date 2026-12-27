@@ -5,7 +5,7 @@ import type { ModelKey } from '@hua/contracts'
 import { z } from 'zod'
 import { assertNotCancelled, parseRetryAfterMs, ProviderCallerError, sanitizeProviderCode } from '../errors.ts'
 import type { ModelCaller, ProviderCallContext, ProviderMediaResolver, ProviderOutput, ProviderPoll, ProviderStart, ProviderTask } from '../index.ts'
-import { hasGoogleFailure } from './error.ts'
+import { hasGoogleFailure, isGoogleRequestRejection } from './error.ts'
 
 const parameters = z.object({
   prompt: z.string().trim().min(1),
@@ -74,12 +74,15 @@ async function request(context: ProviderCallContext, url: URL, body?: string) {
     payload = await response.json()
   } catch (error) {
     assertNotCancelled(signal, error)
-    // 非 JSON 的错误页仍按 HTTP 状态分类。成功响应缺少回执时无法判断是否已计费。
-    if (response.ok) throw new ProviderCallerError('Unreadable Veo response', 'HUA_GEN_PROVIDER_RETRYABLE')
+    if (body !== undefined || response.ok) throw new ProviderCallerError('Unreadable Veo response', 'HUA_GEN_PROVIDER_RETRYABLE')
   }
   assertNotCancelled(signal)
   const parsed = operation.safeParse(payload)
   if (response.ok && parsed.success) return { data: parsed.data, delay }
+  // 队列把带 HTTP 429 的提交错误视作可换线重提，未确认整单拒绝时不能转发该状态码。
+  if (body !== undefined && !isGoogleRequestRejection(response, payload)) {
+    throw new ProviderCallerError('Unconfirmed Veo submission', 'HUA_GEN_PROVIDER_RETRYABLE')
+  }
   const error = errorEnvelope.safeParse(payload).data?.error
   if (!response.ok || (error && hasGoogleFailure(error))) {
     const status = response.ok ? error?.code : response.status

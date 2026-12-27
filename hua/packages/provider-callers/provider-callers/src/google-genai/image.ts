@@ -12,6 +12,7 @@ import {
   sanitizeRequestId,
 } from '../errors.ts'
 import type { ModelCaller, ProviderCallContext, ProviderOutput, ProviderStart, ProviderTask } from '../index.ts'
+import { isGoogleRequestRejection } from './error.ts'
 
 /** Google GenAI API format for image-generation models. */
 export const GOOGLE_GENAI_FORMAT = 'google-genai'
@@ -33,10 +34,6 @@ const MAX_REQUEST_BYTES = 16 * 1024 * 1024
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 const MAX_ERROR_BYTES = 64 * 1024
 const MAX_GEMINI_INPUT_IMAGES = 14
-// Only a complete request-level rejection can rule out a billed image.
-const requestError = z.strictObject({
-  error: z.strictObject({ code: z.number(), status: z.string(), message: z.string().optional() }),
-})
 const promptRejection = z.strictObject({
   promptFeedback: z.strictObject({ blockReason: z.enum(['SAFETY', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'IMAGE_SAFETY']) }),
   candidates: z.tuple([]).optional(),
@@ -173,17 +170,6 @@ function unconfirmedStatus(response: Response): { statusCode?: number } {
   return response.status === 429 ? {} : { statusCode: response.status }
 }
 
-function isRequestRejection(response: Response, payload: unknown): boolean {
-  const parsed = requestError.safeParse(payload)
-  if (!parsed.success) return false
-  const { code, status } = parsed.data.error
-  if (!response.ok && response.status !== code) return false
-  return (code === 400 && status === 'INVALID_ARGUMENT')
-    || (code === 401 && status === 'UNAUTHENTICATED')
-    || (code === 403 && status === 'PERMISSION_DENIED')
-    || (code === 429 && status === 'RESOURCE_EXHAUSTED')
-}
-
 async function geminiImageParts(media: ProviderTask['media'], context: ProviderCallContext): Promise<JsonRecord[]> {
   if (media.length === 0) return []
   if (media.length > MAX_GEMINI_INPUT_IMAGES || media.some(item =>
@@ -308,7 +294,7 @@ async function submit(task: ProviderTask, context: ProviderCallContext, model: G
   const feedback = isRecord(record?.promptFeedback) ? record.promptFeedback : undefined
   if (!response.ok || !record || 'error' in record || feedback?.blockReason !== undefined) {
     const prompt = promptRejection.safeParse(record)
-    const rejected = (response.ok && prompt.success) || isRequestRejection(response, record)
+    const rejected = (response.ok && prompt.success) || isGoogleRequestRejection(response, record)
     const providerCode = sanitizeProviderCode(feedback?.blockReason)
       ?? sanitizeProviderCode(error?.status) ?? sanitizeProviderCode(error?.code)
     const statusCode = response.status

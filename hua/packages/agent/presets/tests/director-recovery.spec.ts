@@ -625,7 +625,11 @@ it('restores the original running task until cancellation is confirmed and notif
   after.expectRemaining(1)
 })
 
-const imagenError = { code: 400, status: 'INVALID_ARGUMENT' }
+const googleError = { code: 400, status: 'INVALID_ARGUMENT' }
+const veoModel = 'video/google/veo-3.1-generate-preview'
+const videoResponse = {
+  generateVideoResponse: { generatedSamples: [{ video: { uri: 'https://example.test/video.mp4' } }] },
+}
 const imagenOutput = {
   bytesBase64Encoded: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
   mimeType: 'image/png',
@@ -635,18 +639,31 @@ it.each([
   { kind: 'video', body: '{"name":"operations/B","done":false}', retry: false },
   { kind: 'video', body: '{"name":"operations/A","done":true,"response":{}}', retry: false },
   { kind: 'image', body: '{"predictions":', retry: false },
-  { kind: 'image', body: JSON.stringify({ error: imagenError, predictions: [imagenOutput] }), retry: false },
-  { kind: 'image', body: JSON.stringify({ error: imagenError }), retry: true },
+  { kind: 'image', body: JSON.stringify({ error: googleError, predictions: [imagenOutput] }), retry: false },
+  { kind: 'image', body: JSON.stringify({ error: googleError }), retry: true },
   { kind: 'video', body: '{"name":"operations/A","done":true,"error":{"code":3}}', retry: true },
 ])('checks the Google HTTP receipt before approving retry_task for $body', async ({ kind, body, retry }) => {
   const imagen = kind === 'image'
-  const model = imagen ? 'image/google/imagen-4.0-generate-001' : 'video/google/veo-3.1-generate-preview'
+  const model = imagen ? 'image/google/imagen-4.0-generate-001' : veoModel
   const spec = GOOGLE_GENAI_MODEL_SPECS.find(item => item.key === model)
   assert.isDefined(spec)
   const caller = imagen ? createGoogleGenaiImageCallers().find(item => item.key === spec.key)
     : new GoogleVeoCaller(spec.key)
   assert.isDefined(caller)
-  await checkHttpRetry(spec, caller, body, retry)
+  await checkHttpRetry(spec, caller, body, retry, { poll: !imagen })
+})
+
+it.each([
+  { status: 400, receipt: { name: 'operations/A', done: false }, retry: false },
+  { status: 429, receipt: { name: 'operations/A', done: false }, retry: false },
+  { status: 400, receipt: { name: 'operations/A', done: true, response: videoResponse }, retry: false },
+  { status: 200, receipt: { error: googleError, response: videoResponse }, retry: false },
+  { status: 429, receipt: { error: { code: 429, status: 'RESOURCE_EXHAUSTED' }, name: 'operations/A' }, retry: false },
+  { status: 400, receipt: { error: googleError }, retry: true },
+])('checks the Veo POST receipt before approving retry_task for HTTP $status $receipt', async ({ status, receipt, retry }) => {
+  const spec = GOOGLE_GENAI_MODEL_SPECS.find(item => item.key === veoModel)
+  assert.isDefined(spec)
+  await checkHttpRetry(spec, new GoogleVeoCaller(spec.key), JSON.stringify(receipt), retry, { status })
 })
 
 for (const caller of createGoogleGenaiImageCallers()) {
@@ -671,7 +688,7 @@ for (const caller of createGoogleGenaiImageCallers()) {
     await checkHttpRetry(spec, caller, JSON.stringify({ [results]: entries }), false, { count: entries.length })
   })
   it(`allows approval for a whole-request rejection from ${spec.displayName}`, async () => {
-    const rejection = imagen ? { error: imagenError } : { promptFeedback: { blockReason: 'SAFETY' } }
+    const rejection = imagen ? { error: googleError } : { promptFeedback: { blockReason: 'SAFETY' } }
     await checkHttpRetry(spec, caller, JSON.stringify(rejection), true, { count: 2 })
   })
 }
@@ -724,11 +741,11 @@ for (const spec of VOLCENGINE_SEEDREAM_SPECS) {
 
 async function checkHttpRetry(
   spec: ModelSpec, caller: ModelCaller, body: string, retry: boolean,
-  { count, status = 200 }: { count?: number; status?: number } = {},
+  { count, status = 200, poll = false }: { count?: number; status?: number; poll?: boolean } = {},
 ) {
   const video = spec.kind === 'video'
   const request = vi.fn<HttpTransport['request']>(async (_, init) =>
-    video && init?.method === 'POST' ? Response.json({ name: 'operations/A' }) : new Response(body, { status }))
+    poll && init?.method === 'POST' ? Response.json({ name: 'operations/A' }) : new Response(body, { status }))
   const { ctx, invoke, ask, agent } = await boot(provider(undefined, { spec, caller, transport: { request } }), undefined, null)
   agent.session.append('turn/start', { turn: 1 })
   const { id: canvasId } = ctx.canvas.create({ title: spec.displayName })
@@ -745,13 +762,13 @@ async function checkHttpRetry(
     origin: { kind: 'canvas_node', canvasId, nodeId: a, initiator: { author: 'person' } },
   })
   const rejection = caller.format === GOOGLE_GENAI_FORMAT ? 'HUA_GEN_PROVIDER_FAILED' : 'HUA_GEN_CONTENT_REJECTED'
-  const imageReceipt = retry
+  const submission = retry
     ? { status: 'failed', errorCode: rejection }
     : { status: 'unknown', errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' }
-  const receipt = video ? { status: 'failed', providerTaskId: 'operations/A' } : imageReceipt
+  const receipt = poll ? { status: 'failed', providerTaskId: 'operations/A' } : submission
   await vi.waitFor(() => { expect(ctx.genTasks.get(taskId)).toMatchObject({ attempt: 1, ...receipt }) })
-  if (video) expect(ctx.genTasks.get(taskId)?.providerFailureConfirmed === true).toBe(retry)
-  const sequence = video ? ['POST', 'GET'] : ['POST']
+  if (poll) expect(ctx.genTasks.get(taskId)?.providerFailureConfirmed === true).toBe(retry)
+  const sequence = poll ? ['POST', 'GET'] : ['POST']
   const methods = () => request.mock.calls.map(([, init]) => init?.method)
   expect(methods()).toEqual(sequence)
   const result = await invoke('retry_task', { taskId }, 'retry')
@@ -762,7 +779,7 @@ async function checkHttpRetry(
     expect(methods()).toEqual([...sequence, ...sequence])
   } else {
     expect(result).toMatchObject({ isError: true, error: { info: { code: 'HUA_TASK_STATE_CONFLICT' } } })
-    if (!video) expect(JSON.stringify(result.content)).toContain('可能已扣费')
+    if (!poll) expect(JSON.stringify(result.content)).toContain('可能已扣费')
     expect(ask).not.toHaveBeenCalled()
     expect(ctx.genTasks.get(taskId)).toMatchObject({ attempt: 1, ...receipt })
     expect(methods()).toEqual(sequence)
