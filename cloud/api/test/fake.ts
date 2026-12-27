@@ -52,13 +52,12 @@ export function createFakeCloud(now = new Date()) {
 
   const { app, auth } = createAuthApp(repository, now, {
     async send({ phone, purpose }) {
-      const key = purpose + ':' + phone
-      const retryAt = nextSmsAt.get(key)
+      const retryAt = nextSmsAt.get(phone)
       if (retryAt !== undefined && retryAt > now.getTime()) {
         const seconds = Math.ceil((retryAt - now.getTime()) / 1000)
         throw new AuthError('HUA_AUTH_RATE_LIMITED', 429, 'Wait before requesting another code', true, seconds)
       }
-      nextSmsAt.set(key, now.getTime() + 60_000)
+      nextSmsAt.set(phone, now.getTime() + 60_000)
       const challenge_id = uuidv7()
       const expires = now.getTime() + 300_000
       challenges.set(challenge_id, { phone, purpose, expires })

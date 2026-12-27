@@ -2,6 +2,9 @@ import { sql } from 'drizzle-orm'
 import { createClient } from 'redis'
 import { createApiApp, type ApiDependencies } from './app.ts'
 import { BillingQueries } from './billing/queries.ts'
+import { aliyunSms } from './auth/aliyun-sms.ts'
+import { smsCaptcha } from './auth/sms-captcha.ts'
+import { SmsService } from './auth/sms.ts'
 import { AuthService } from './auth/service.ts'
 import { bunPasswordHasher } from './auth/passwords.ts'
 import { PostgresAuthRepository } from './auth/postgres-repository.ts'
@@ -23,7 +26,7 @@ import { loadListen, serve } from './serve.ts'
 
 /**
  * Connect the public Cloud API to PostgreSQL and Redis and listen until a stop signal.
- * @param options `sms` mounts SMS sign-in. No delivery provider is implemented yet, so the shipped entry omits it.
+ * @param options Local simulations can inject a delivery service without cloud credentials.
  */
 export async function startApi(options: { sms?: (db: CloudDatabase) => NonNullable<ApiDependencies['sms']> } = {}): Promise<void> {
   const config = loadConfig()
@@ -52,6 +55,16 @@ export async function startApi(options: { sms?: (db: CloudDatabase) => NonNullab
     const entitlements = config.entitlementKeys && new EntitlementTokens(
       database.db, new SigningKeys(new SecretBox(config.entitlementKeys.active, config.entitlementKeys.keys)),
     )
+    let smsOptions: Pick<ApiDependencies, 'sms' | 'smsCaptchaPng'> = {}
+    if (options.sms) {
+      smsOptions = { sms: options.sms(database.db) }
+    } else if (config.sms) {
+      const captcha = smsCaptcha(redis, config.sms.secret)
+      smsOptions = {
+        sms: new SmsService(database.db, aliyunSms(config.sms, captcha.verify), config.sms.secret),
+        smsCaptchaPng: captcha.issue,
+      }
+    }
     const app = createApiApp({
       auth,
       listPlans: (after, limit) => saleProducts(database.db, { after, limit }),
@@ -60,7 +73,7 @@ export async function startApi(options: { sms?: (db: CloudDatabase) => NonNullab
       membership: accountId => readMembership(database.db, accountId),
       clientRelease: query => latestClient(database.db, query),
       catalog: query => latestCatalog(database.db, query),
-      ...(options.sms && { sms: options.sms(database.db) }),
+      ...smsOptions,
       ...(entitlements && { entitlements }),
       ...(payments && {
         orders: new Orders(database.db, payments.methods, payments.settlement), payments: payments.settlement,
