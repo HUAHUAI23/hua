@@ -242,6 +242,9 @@
 
     - id: hua-generation-route
       name: '@hua/generation-route'
+      config:
+        trustedUploadOrigins: !!js "process.env.HUA_CLOUD_ENVIRONMENT === 'none' || process.env.HUA_ACCOUNT_API_BASE_URL === '' ? [] : JSON.parse(process.env.HUA_MEDIA_ORIGINS || '[]')"
+        allowLoopback: !!js "(process.env.HUA_CLOUD_ENVIRONMENT ?? 'development') === 'development'"
 
     - id: hua-gen-tasks
       name: '@hua/gen-tasks'

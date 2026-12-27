@@ -1442,8 +1442,11 @@ export class GenTasksService implements GenTasks {
         // 对象是否到期以网关为准，避免本机时钟偏差误判已付款的结果。
         if (url === undefined) throw new GenTaskError('HUA_TASK_RESULT_EXPIRED')
         if (!route.acceptsDownload?.(url)) throw new GenTaskError('HUA_TASK_DOWNLOAD_FAILED')
+        const target = new URL(url)
+        const local = ['localhost', '127.0.0.1', '[::1]'].includes(target.hostname)
         return await mediaStore.importUrl(url, {
           purpose: 'generation_output', signal, maxRedirects: 0, onCommit,
+          ...(local && { cloudLoopbackOrigin: target.origin }),
           expected: { ...(sha256 !== undefined && { sha256 }), ...(bytes !== undefined && { bytes }), ...(mime !== undefined && { mime }) },
         })
       } catch (error) {
