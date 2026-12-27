@@ -10,7 +10,7 @@ type HuaBrandMarkProps = SidebarBrandMarkOwnerProps | HeroBrandMarkOwnerProps
  * @returns Decorative Hua brand artwork.
  */
 export function HuaBrandMark({ size }: HuaBrandMarkProps) {
-  return <img aria-hidden="true" width={size} height={size} src="./favicon.svg" alt="" />
+  return <img data-hua-mark="" aria-hidden="true" width={size} height={size} src="./favicon.svg" alt="" />
 }
 
 /**
@@ -22,7 +22,7 @@ export function HuaBrandName() {
   const version = desktop?.productVersion ?? process.env.DSH_CLIENT_VERSION
   return (
     <span data-hua-brand="">
-      Hua{version && (
+      hua{version && (
         <small data-hua-version="" title={version}>{version}</small>
       )}
     </span>

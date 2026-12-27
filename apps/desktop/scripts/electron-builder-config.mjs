@@ -181,7 +181,10 @@ export function createElectronBuilderConfig(
       { from: buildPaths.cloud, to: 'cloud.json' },
       { from: brandAsset('icon'), to: 'icon.png' },
       { from: fileURLToPath(new URL('../../../LICENSE', import.meta.url)), to: 'licenses/harness-MIT.txt' },
-      // Windows tray bitmaps; macOS keeps the Dock and ships no menu bar icon.
+      ...(packagesMacOS ? [
+        { from: brandAsset('menu'), to: 'huaTemplate.png' },
+        { from: brandAsset('menuRetina'), to: 'huaTemplate@2x.png' },
+      ] : []),
       ...(packagesWindows ? [{ from: brandAsset('tray'), to: 'tray.ico' }] : []),
     ],
     mac: {
@@ -275,6 +278,7 @@ export function createElectronBuilderConfig(
       target: ['nsis'],
     },
     linux: {
+      icon: brandAsset('icon'),
       category: 'Development',
       target: ['AppImage'],
     },

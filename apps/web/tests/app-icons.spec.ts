@@ -15,6 +15,9 @@ describe('web install icons', () => {
       expect(pngSize(png)).toEqual([variant.size, variant.size])
       expect(png).toEqual(await readFile(join(ICON_OUTPUT_DIRECTORY, variant.file)))
     }
-    expect(await readFile(join(ICON_OUTPUT_DIRECTORY, 'favicon.svg'), 'utf8')).toBe(source)
+    for (const suffix of ['', '-dark']) {
+      expect(await readFile(join(ICON_OUTPUT_DIRECTORY, `favicon${suffix}.svg`)))
+        .toEqual(await readFile(join(import.meta.dirname, '../../../hua/docs/design/logo', `mark${suffix}.svg`)))
+    }
   })
 })

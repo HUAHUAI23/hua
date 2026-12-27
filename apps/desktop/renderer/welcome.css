@@ -93,6 +93,10 @@ body {
   grid-column: 1;
 }
 
+@media (prefers-color-scheme: dark) {
+  .brand { content: url("assets/welcome-brand-dark.svg"); }
+}
+
 .brand {
   display: block;
   flex: none;

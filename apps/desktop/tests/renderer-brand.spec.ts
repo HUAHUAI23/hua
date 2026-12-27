@@ -17,6 +17,7 @@ it('retains only the declared license notice in the desktop identity sources', (
 })
 
 it.each([
+  '<g id="tray-glyph" fill="url(#petal)">', '<path d="M20 1c4.2 3.9"/>',
   'title:"DSH 本地构建"', 'message:"无法登录 DeepSeek 账号"', 'error:"dsh"', 'title:"DsH"',
   'message:"\\u0044SH"', 'title:"深度求索"', 'icon:ui.FishLogo', 'children:BrandWordmark',
   '<path d="M22.9168 1.43018C22.6713"/>', 'url("running-whale.png")',
