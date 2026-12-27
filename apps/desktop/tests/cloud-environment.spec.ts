@@ -5,6 +5,8 @@ import { readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { load } from 'js-yaml'
+import { writeWindowsUpdateConfig } from '../scripts/electron-builder-config.mjs'
 import environments from '../packaging/cloud-environments.json' with { type: 'json' }
 import { selectPackagedCloud, writePackagedCloud } from '../scripts/prepare-cloud-environment.ts'
 import { CLOUD_RESOURCE, CloudKeyReuseError, packagedCloudEnvironment, readPackagedCloud, resolvePackagedCloud } from '../src/cloud-environment.ts'
@@ -84,6 +86,26 @@ describe('cloud environment selection', () => {
 })
 
 describe('packaged cloud settings', () => {
+  it.each(['stable', 'nightly'] as const)('writes the unsigned Windows cache configuration for %s', async (channel) => {
+    const cloud = selectPackagedCloud({ ...unsigned, cloud: 'staging' }, undefined, { staging: complete })
+    writePackagedCloud(join(resources, CLOUD_RESOURCE), cloud)
+    const packaged = await readPackagedCloud(resources)
+    expect(packaged).toEqual(cloud)
+    await writeWindowsUpdateConfig(resources, packaged, true, channel, 'hua-updater')
+    expect(load(await readFile(join(resources, 'app-update.yml'), 'utf8'))).toEqual({
+      provider: 'generic', url: complete.apiBaseUrl, channel, updaterCacheDirName: 'hua-updater',
+    })
+  })
+
+  it('omits disabled and disconnected feeds and rejects unsupported connected channels', async () => {
+    const connected = resolvePackagedCloud('production', complete)
+    const offline = resolvePackagedCloud('none', complete)
+    await writeWindowsUpdateConfig(resources, connected, false, 'stable', 'hua-updater')
+    await writeWindowsUpdateConfig(resources, offline, true, 'stable', 'hua-updater')
+    await expect(writeWindowsUpdateConfig(resources, connected, true, 'develop', 'hua-updater')).rejects.toThrow('stable or nightly')
+    await expect(readFile(join(resources, 'app-update.yml'))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
   it('configures the Host from the selected environment', async () => {
     const path = join(resources, CLOUD_RESOURCE)
     writePackagedCloud(path, selectPackagedCloud({ ...release, cloud: 'staging' }, 'test', { staging: complete }))

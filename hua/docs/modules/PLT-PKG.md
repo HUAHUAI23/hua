@@ -152,6 +152,8 @@ Windows 不配置 `publisherName`，因此 electron-updater 不检查安装包�
 
 `app-update.yml` 仍要写入未签名的 Windows 包，因为 electron-updater 从中读取缓存目录名。其中的 `url` 填 `apiBaseUrl`，不参与下载决定。
 
+打包默认保持 `hua/brand/brand.json` 的 `updatesEnabled: false`。启用后，Windows x64 在 `afterPack` 从已校验的 `cloud.json` 写入更新配置，签名与未签名包共用此步骤。只接受 `stable` 和 `nightly`。选择 `--cloud none` 时不写更新配置，也不发起更新请求。选择 `staging` 或 `production` 时，必须在 `apps/desktop/packaging/cloud-environments.json` 配齐该环境的 API、网关、两组公钥和 HTTPS 下载页，缺项会中止打包。
+
 清单中的服务端大小上限默认 512 MiB。发布流水线在安装包超过 480 MiB 时报警。
 
 ### 3.4 何时允许重启
