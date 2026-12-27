@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>对话与画布</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#1f1e1b}a:hover{color:#4176e6}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid #4176e6;outline-offset:2px}
+.q{background:transparent;border:0}.q:hover{background:#ebe9e3}
+.o{background:#fff;border:1px solid #dedbd3}.o:hover{background:#f6f5f1}
+@keyframes br{50%{opacity:.45}}
+.w{animation:br 1.2s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){.w{animation:none}}
+</style>
+</helmet>
+<div style="height: 100vh; min-height: 680px; display: flex; background: #faf9f6; color: #1f1e1b; font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif; font-size: 14px; line-height: 1.6; overflow: hidden">
+
+<nav aria-label="主导航" style="flex: none; width: 204px; box-sizing: border-box; padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; background: #f3f1ec">
+<div style="display: flex; align-items: center; gap: 8px; padding: 0 8px 14px; font-size: 16px; font-weight: 600"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 18 18"><g fill="#d9552b"><ellipse cx="9" cy="4.5" rx="2.2" ry="3.6"/><ellipse cx="9" cy="13.5" rx="2.2" ry="3.6"/><ellipse cx="4.5" cy="9" rx="3.6" ry="2.2"/><ellipse cx="13.5" cy="9" rx="3.6" ry="2.2"/></g></svg>hua</div>
+<sc-for list="{{nav}}" as="n" hint-placeholder-count="4">
+<button class="q" onClick="{{n.go}}" style="height: 36px; padding: 0 8px; border-radius: 8px; display: flex; align-items: center; gap: 10px; text-align: left"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="{{n.d}}"/></svg>{{n.label}}</button>
+</sc-for>
+<div style="padding: 18px 8px 6px; font-size: 13px; color: #66635b">最近</div>
+<button class="q" style="height: 36px; padding: 0 8px; border-radius: 8px; text-align: left; background: #e6e3db">山谷短片</button>
+<button class="q" style="height: 36px; padding: 0 8px; border-radius: 8px; text-align: left">产品海报三版</button>
+<button class="q" style="height: 36px; padding: 0 8px; border-radius: 8px; text-align: left">雨夜分镜</button>
+<div style="flex: 1"></div>
+<button class="q" style="height: 36px; padding: 0 8px; border-radius: 8px; text-align: left">设置</button>
+</nav>
+
+<sc-if value="{{showChat}}" hint-placeholder-val="{{true}}">
+<section aria-label="助手对话" style="flex: {{chatFlex}}; min-width: 0; display: flex; flex-direction: column; background: #faf9f6">
+<header style="flex: none; height: 56px; box-sizing: border-box; padding: 0 12px 0 20px; display: flex; align-items: center; gap: 8px">
+<h1 style="margin: 0; font-size: 15px; font-weight: 600; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">山谷短片</h1>
+<sc-if value="{{canvasClosed}}" hint-placeholder-val="{{false}}">
+<button class="o" onClick="{{openCanvas}}" style="height: 36px; padding: 0 14px; border-radius: 8px">打开画布</button>
+</sc-if>
+</header>
+<div style="flex: 1; min-height: 0; overflow-y: auto; padding: 12px 20px 20px">
+<div style="max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px">
+<sc-for list="{{msgs}}" as="m" hint-placeholder-count="2">
+<div style="display: flex; flex-direction: column; gap: 10px; align-items: {{m.align}}">
+<div style="max-width: 100%; padding: {{m.pad}}; border-radius: 14px; background: {{m.bg}}">{{m.text}}</div>
+<sc-if value="{{m.has}}" hint-placeholder-val="{{true}}">
+<div style="width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px">
+<sc-for list="{{m.shots}}" as="s" hint-placeholder-count="3">
+<button class="q" onClick="{{s.open}}" aria-label="{{s.aria}}" style="padding: 0; border-radius: 10px; overflow: hidden; text-align: left; box-shadow: {{s.ring}}">
+<svg aria-hidden="true" viewBox="0 0 240 150" style="display: block; width: 100%"><rect width="240" height="150" fill="{{s.sky}}"/><circle cx="{{s.sx}}" cy="{{s.sy}}" r="17" fill="{{s.sun}}"/><path d="{{s.far}}" fill="{{s.c1}}"/><path d="{{s.near}}" fill="{{s.c2}}"/><path d="{{s.obj}}" fill="{{s.c3}}"/></svg>
+<span style="display: block; padding: 6px 8px; font-size: 13px; color: #55524a">{{s.title}}</span>
+</button>
+</sc-for>
+</div>
+</sc-if>
+<sc-if value="{{m.undo}}" hint-placeholder-val="{{false}}">
+<div style="display: flex; gap: 8px"><button class="o" onClick="{{m.undo}}" style="height: 36px; padding: 0 14px; border-radius: 8px; font-size: 13px">撤销这次修改</button></div>
+</sc-if>
+</div>
+</sc-for>
+<sc-if value="{{busy}}" hint-placeholder-val="{{false}}">
+<div class="w" style="color: #66635b">{{busyText}}</div>
+</sc-if>
+</div>
+</div>
+<div style="flex: none; padding: 0 20px 20px">
+<form onSubmit="{{send}}" style="max-width: 720px; margin: 0 auto; box-sizing: border-box; padding: 10px; border: 1px solid #dedbd3; border-radius: 16px; background: #ffffff; box-shadow: 0 4px 16px rgba(20,22,26,.06); display: flex; flex-direction: column; gap: 8px">
+<sc-if value="{{hasSel}}" hint-placeholder-val="{{true}}">
+<div style="display: flex"><button type="button" class="q" onClick="{{clearSel}}" aria-label="取消引用" style="min-height: 30px; padding: 0 10px; border-radius: 8px; background: #edf2fd; color: #2a56b4; font-size: 13px">正在说：{{selTitle}} ×</button></div>
+</sc-if>
+<label style="display: block"><span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%)">对助手说</span><input id="say" value="{{draft}}" onChange="{{type}}" placeholder="{{hint}}" autocomplete="off" style="width: 100%; box-sizing: border-box; border: 0; padding: 6px 8px; background: transparent; font-size: 15px"></label>
+<div style="display: flex; align-items: center; gap: 6px">
+<button type="button" class="q" aria-label="添加附件" style="width: 36px; height: 36px; border-radius: 10px; font-size: 20px; line-height: 1">+</button>
+<span style="flex: 1; color: #66635b; font-size: 13px">生成前问我</span>
+<button type="submit" aria-label="发送" style="width: 40px; height: 40px; border: 0; border-radius: 12px; background: #1f1e1b; color: #ffffff; display: grid; place-items: center"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 15V3M4 8l5-5 5 5"/></svg></button>
+</div>
+</form>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{split}}" hint-placeholder-val="{{true}}">
+<button aria-label="拖动调整宽度，拖到边缘收起一侧" title="拖动调宽，拖到边缘收起" onPointerDown="{{down}}" onPointerMove="{{move}}" onPointerUp="{{up}}" style="flex: none; width: 13px; margin: 0 -6px; padding: 0; border: 0; background: transparent; cursor: col-resize; z-index: 3; display: grid; place-items: center; touch-action: none"><span style="width: 1px; height: 100%; background: #e0e3e8"></span></button>
+</sc-if>
+
+<sc-if value="{{showCanvas}}" hint-placeholder-val="{{true}}">
+<section aria-label="画布" style="flex: 1; min-width: 0; margin: 8px 8px 8px 0; position: relative; overflow: hidden; border: 1px solid #e2dfd7; border-radius: 14px; background: #ffffff; background-image: radial-gradient(#e2dfd7 1px, transparent 1px); background-size: 22px 22px; background-position: {{panPos}}">
+<div onPointerDown="{{panDown}}" onPointerMove="{{panMove}}" onPointerUp="{{panUp}}" style="position: absolute; inset: 0; cursor: grab; touch-action: none"></div>
+<header style="position: absolute; z-index: 2; inset: 10px 10px auto 16px; display: flex; align-items: center; gap: 4px">
+<div style="flex: 1; font-weight: 600">山谷短片</div>
+<button class="q" onClick="{{undo}}" disabled="{{noUndo}}" style="height: 36px; padding: 0 10px; border-radius: 8px; color: {{undoInk}}">撤销</button>
+<button class="q" style="height: 36px; padding: 0 10px; border-radius: 8px">画布设置</button>
+<button class="q" onClick="{{toggleFocus}}" style="height: 36px; padding: 0 10px; border-radius: 8px">{{focusLabel}}</button>
+<button class="q" onClick="{{closeCanvas}}" aria-label="关闭画布，回到对话" title="关闭画布，回到对话" style="width: 36px; height: 36px; border-radius: 8px; font-size: 18px; line-height: 1">×</button>
+</header>
+<div style="position: absolute; left: {{stageX}}; top: {{stageY}}; width: 0; height: 0">
+<svg aria-hidden="true" width="10" height="10" style="position: absolute; overflow: visible; pointer-events: none" fill="none" stroke="#b9b5aa" stroke-width="1.5"><path d="{{wires}}"/></svg>
+<div style="position: absolute; left: -110px; top: 350px; width: 220px; box-sizing: border-box; padding: 14px 16px; border-radius: 12px; background: #ffffff; box-shadow: 0 0 0 1px #dedbd3"><div style="font-weight: 600">成片</div><div style="font-size: 13px; color: #66635b">3 个镜头，15 秒</div><button class="o" style="margin-top: 10px; height: 36px; padding: 0 14px; border-radius: 8px">合成成片</button></div>
+<sc-for list="{{shots}}" as="s" hint-placeholder-count="3">
+<button onPointerDown="{{s.down}}" onPointerMove="{{s.move}}" onPointerUp="{{s.up}}" onClick="{{s.pick}}" aria-label="{{s.aria}}" style="position: absolute; left: {{s.left}}; top: {{s.top}}; z-index: {{s.z}}; width: 200px; padding: 0; border: 0; border-radius: 12px; background: #ffffff; text-align: left; overflow: hidden; touch-action: none; cursor: grab; box-shadow: {{s.ring}}">
+<svg aria-hidden="true" viewBox="0 0 240 150" style="display: block; width: 100%; pointer-events: none"><rect width="240" height="150" fill="{{s.sky}}"/><circle cx="{{s.sx}}" cy="{{s.sy}}" r="17" fill="{{s.sun}}"/><path d="{{s.far}}" fill="{{s.c1}}"/><path d="{{s.near}}" fill="{{s.c2}}"/><path d="{{s.obj}}" fill="{{s.c3}}"/></svg>
+<span style="display: flex; padding: 8px 12px; font-size: 13px"><span style="flex: 1">{{s.title}}</span><span style="color: #2a56b4">{{s.state}}</span></span>
+</button>
+</sc-for>
+<sc-if value="{{showEdit}}" hint-placeholder-val="{{true}}">
+<div role="group" aria-label="手动修改" style="position: absolute; z-index: 6; left: {{editX}}; top: {{editY}}; width: 300px; box-sizing: border-box; padding: 10px; border-radius: 12px; background: #ffffff; border: 1px solid #dedbd3; box-shadow: 0 8px 24px rgba(31,30,27,.12); display: flex; flex-direction: column; gap: 8px">
+<label style="display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #66635b">提示词<textarea id="prompt" rows="2" value="{{prompt}}" onChange="{{typePrompt}}" style="box-sizing: border-box; width: 100%; resize: none; padding: 6px 8px; border: 1px solid #dedbd3; border-radius: 8px; color: #1f1e1b; font-size: 14px; line-height: 1.5; background: #ffffff"></textarea></label>
+<div style="display: flex; align-items: center; gap: 4px"><button class="q" style="height: 36px; padding: 0 8px; border-radius: 8px; font-size: 13px">模型与参数</button><span style="flex: 1"></span><button onClick="{{manual}}" style="height: 36px; padding: 0 16px; border: 0; border-radius: 8px; background: #1f1e1b; color: #ffffff">生成</button></div>
+</div>
+</sc-if>
+</div>
+<button class="o" onClick="{{add}}" style="position: absolute; z-index: 2; left: 14px; bottom: 14px; height: 40px; padding: 0 14px; border-radius: 10px">+ 添加节点</button>
+<sc-if value="{{focus}}" hint-placeholder-val="{{false}}">
+<form onSubmit="{{send}}" aria-label="助手" style="position: absolute; z-index: 2; left: 50%; bottom: 14px; width: min(560px, calc(100% - 320px)); transform: translateX(-50%); box-sizing: border-box; display: flex; align-items: center; gap: 8px; padding: 8px; border: 1px solid #dedbd3; border-radius: 16px; background: #ffffff; box-shadow: 0 8px 28px rgba(20,22,26,.12)">
+<button type="button" class="q" onClick="{{toggleFocus}}" style="height: 40px; padding: 0 12px; border-radius: 10px; white-space: nowrap; color: #2a56b4">{{barLabel}}</button>
+<input aria-label="对助手说" value="{{draft}}" onChange="{{type}}" placeholder="{{hint}}" autocomplete="off" style="flex: 1; min-width: 0; border: 0; padding: 8px; background: transparent; font-size: 15px">
+<button type="submit" aria-label="发送" style="flex: none; width: 40px; height: 40px; border: 0; border-radius: 12px; background: #1f1e1b; color: #ffffff; display: grid; place-items: center"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 15V3M4 8l5-5 5 5"/></svg></button>
+</form>
+</sc-if>
+</section>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1360,"height":840}}'>
+const DAY = { sky: '#cfe3ec', sun: '#fff6d8', c1: '#93b3bb', c2: '#4f7a72', c3: '#23413f' };
+const DUSK = { sky: '#f3a37c', sun: '#ffe3a1', c1: '#b0637a', c2: '#5d3a5e', c3: '#2a1f3a' };
+const NIGHT = { sky: '#26324f', sun: '#f3efdc', c1: '#3f5177', c2: '#24304a', c3: '#111827' };
+const BLANK = { sky: '#f1efe9', sun: '#f1efe9', c1: '#e9e6de', c2: '#e2dfd6', c3: '#e2dfd6' };
+const LOOK = { day: DAY, dusk: DUSK, night: NIGHT, blank: BLANK };
+const read = (t) => /夜|星/.test(t) ? 'night' : /晨|白天|中午/.test(t) ? 'day' : 'dusk';
+const BASE = [
+  { id: 1, title: '镜头 1 · 山谷', sx: 178, sy: 42, far: 'M0 98 60 48 104 84 156 36 240 100V150H0Z', near: 'M0 118Q70 92 132 116T240 110V150H0Z', obj: 'M30 150 42 112 54 150ZM52 150 62 122 72 150Z' },
+  { id: 2, title: '镜头 2 · 木屋', sx: 56, sy: 40, far: 'M0 88 74 54 130 90 196 44 240 82V150H0Z', near: 'M0 124Q120 98 240 122V150H0Z', obj: 'M120 118V92L148 72 176 92V118Z' },
+  { id: 3, title: '镜头 3 · 小路', sx: 120, sy: 52, far: 'M0 74 54 96 98 60 120 92 158 56 240 98V150H0Z', near: 'M0 108Q60 104 104 150H0ZM240 102Q170 108 146 150H240Z', obj: 'M196 150 208 104 220 150ZM20 150 30 116 40 150Z' },
+  { id: 4, title: '新镜头', sx: 120, sy: 48, far: 'M0 90 70 58 130 88 190 50 240 86V150H0Z', near: 'M0 120Q120 92 240 120V150H0Z', obj: 'M104 150 118 104 132 150Z' }
+];
+class Component extends DCLogic {
+  state = { mode: 'split', chatW: 384, sel: 2, ids: [1, 2, 3], look: { 1: 'day', 2: 'day', 3: 'day' }, ver: {}, pos: { 1: [-324, 0], 2: [-100, 0], 3: [124, 0], 4: [-324, 350] }, pan: [0, 0],
+    prompts: { 1: '清晨的山谷，薄雾', 2: '清晨的木屋，远山', 3: '清晨的林间小路', 4: '' }, back: [], busy: 0, who: '', draft: '改成黄昏', log: [] };
+  componentWillUnmount() { clearTimeout(this.timer); }
+  run(id, text, who) {
+    const S = this.state; if (S.busy) return;
+    const n = S.log.length;
+    this.setState({ busy: id, who, draft: who === 'bot' ? '' : S.draft, log: who === 'bot' ? [...S.log, { text, id, who, done: false }] : S.log });
+    this.timer = setTimeout(() => this.setState((s) => {
+      const prev = { id, look: s.look[id], ver: s.ver[id] || 1, n };
+      const v = prev.look === 'blank' ? 1 : prev.ver + 1, look = read(text);
+      return { busy: 0, look: { ...s.look, [id]: look }, ver: { ...s.ver, [id]: v }, back: [...s.back, prev],
+        log: who === 'bot' ? s.log.map((l, j) => j === n ? { ...l, done: true, look } : l) : [...s.log, { id, who, done: true, look }] };
+    }), 1600);
+  }
+  undo() {
+    const S = this.state, p = S.back[S.back.length - 1]; if (!p || S.busy) return;
+    this.setState({ look: { ...S.look, [p.id]: p.look }, ver: { ...S.ver, [p.id]: p.ver }, back: S.back.slice(0, -1), log: S.log.map((l, j) => j === p.n ? { ...l, undone: true } : l) });
+  }
+  renderVals() {
+    const S = this.state, set = (v) => this.setState(v);
+    const ring = (id) => S.busy === id ? '0 0 0 2px #4176e6, 0 0 0 7px rgba(65,118,230,.18)' : S.sel === id ? '0 0 0 2px #1f1e1b' : '0 0 0 1px #dedbd3';
+    const name = (id) => BASE[id - 1].title;
+    const card = (id, look) => ({ ...BASE[id - 1], ...LOOK[look], aria: '在画布中查看' + name(id), ring: S.sel === id ? '0 0 0 2px #1f1e1b' : '0 0 0 1px #dedbd3', open: () => set({ sel: id, mode: S.mode === 'chat' ? 'split' : S.mode }) });
+    const user = (text) => ({ text, align: 'flex-end', pad: '9px 14px', bg: '#eeebe3', has: false, undo: null });
+    const bot = (text, shots, undo) => ({ text, align: 'flex-start', pad: '0', bg: 'transparent', has: shots.length > 0, shots, undo });
+    const msgs = [user('做三个清晨山谷的镜头，合成一条短片'), bot('三个镜头都好了。你可以点开在画布里自己改，也可以直接告诉我。', [1, 2, 3].map((i) => card(i, 'day')), null)];
+    S.log.forEach((l, i) => {
+      if (l.who === 'bot') msgs.push(user(l.text));
+      if (!l.done) return;
+      const last = S.back.length && S.back[S.back.length - 1].n === i;
+      msgs.push(l.undone ? bot('已撤销，' + name(l.id) + ' 恢复到上一版。', [], null)
+        : l.who === 'bot' ? bot(name(l.id) + ' 改好了，其他镜头没动。', [card(l.id, l.look)], last ? () => this.undo() : null)
+        : bot('你在画布上重做了' + name(l.id) + '，我会按新的画面继续。', [], null));
+    });
+    const send = (e) => { e.preventDefault(); const t = S.draft.trim(); if (t) this.run(S.sel || 2, t, 'bot'); };
+    const icon = (label, d, go) => ({ label, d, go });
+    const mid = (id) => { const [x, y] = S.pos[id]; return `M${x + 100} ${y + 160}C${x + 100} ${y + 260} ${(id - 2) * 40} 270 ${(id - 2) * 40} 350`; };
+    const grab = (e, from) => { e.currentTarget.setPointerCapture(e.pointerId); this.g = { x: e.clientX, y: e.clientY, from, moved: false }; };
+    const pull = (e, put) => { const g = this.g; if (!g) return; const dx = e.clientX - g.x, dy = e.clientY - g.y; if (!g.moved && Math.hypot(dx, dy) < 4) return; g.moved = true; put([g.from[0] + dx, g.from[1] + dy]); };
+    const drop = () => { this.was = this.g && this.g.moved; this.g = null; };
+    const at = S.sel ? S.pos[S.sel] : [0, 0];
+    return {
+      msgs, send,
+      nav: [
+        icon('新会话', 'M10 4v12M4 10h12', () => set({ mode: 'chat', sel: 0 })),
+        icon('画布', 'M7 4h6v4H7zM3 13h5v4H3zM12 13h5v4h-5zM10 8v2M5.5 13v-3h9v3', () => set({ mode: 'split' })),
+        icon('文字创作', 'M5 3h10v14H5zM8 7h4M8 10h4M8 13h2', null),
+        icon('素材库', 'M3 7l7-4 7 4-7 4zM3 10.5l7 4 7-4M3 14l7 4 7-4', null)
+      ],
+      showChat: S.mode !== 'focus', showCanvas: S.mode !== 'chat', split: S.mode === 'split', focus: S.mode === 'focus', canvasClosed: S.mode === 'chat',
+      chatFlex: S.mode === 'chat' ? '1 1 auto' : '0 0 ' + S.chatW + 'px',
+      openCanvas: () => set({ mode: 'split' }), closeCanvas: () => set({ mode: 'chat' }),
+      toggleFocus: () => set({ mode: S.mode === 'focus' ? 'split' : 'focus' }),
+      focusLabel: S.mode === 'focus' ? '展开对话' : '放大',
+      barLabel: S.busy ? '正在改…' : S.sel ? name(S.sel).slice(0, 4) : '展开对话',
+      panPos: S.pan[0] + 'px ' + S.pan[1] + 'px', stageX: 'calc(50% + ' + S.pan[0] + 'px)', stageY: 76 + S.pan[1] + 'px',
+      panDown: (e) => grab(e, S.pan), panMove: (e) => pull(e, (pan) => set({ pan })), panUp: () => { drop(); if (!this.was) set({ sel: 0 }); },
+      wires: [1, 2, 3].map(mid).join(''),
+      shots: S.ids.map((id) => ({ ...BASE[id - 1], ...LOOK[S.look[id]], aria: '选择' + name(id), ring: ring(id), left: S.pos[id][0] + 'px', top: S.pos[id][1] + 'px', z: S.sel === id ? 2 : 1,
+        state: S.busy === id ? (S.who === 'bot' ? '助手正在改' : '生成中') : S.ver[id] > 1 ? '第 ' + S.ver[id] + ' 版' : '',
+        down: (e) => grab(e, S.pos[id]), move: (e) => pull(e, (p) => this.setState((s) => ({ pos: { ...s.pos, [id]: p } }))), up: drop,
+        pick: () => { if (!this.was) set({ sel: S.sel === id ? 0 : id }); this.was = false; } })),
+      showEdit: S.sel > 0 && S.busy !== S.sel, editX: at[0] - 50 + 'px', editY: at[1] + 172 + 'px',
+      prompt: S.sel ? S.prompts[S.sel] : '', typePrompt: (e) => set({ prompts: { ...S.prompts, [S.sel]: e.target.value } }),
+      manual: () => { const t = S.prompts[S.sel].trim(); if (t) this.run(S.sel, t, 'me'); },
+      add: () => set({ ids: [1, 2, 3, 4], sel: 4, look: S.look[4] ? S.look : { ...S.look, 4: 'blank' } }),
+      undo: () => this.undo(), noUndo: !S.back.length, undoInk: S.back.length ? '#1f1e1b' : '#8f8b81',
+      hasSel: S.sel > 0, selTitle: S.sel ? name(S.sel) : '', clearSel: () => set({ sel: 0 }),
+      busy: S.busy > 0 && S.who === 'bot', busyText: S.busy ? '正在修改 ' + name(S.busy) : '',
+      draft: S.draft, type: (e) => set({ draft: e.target.value }), hint: S.sel ? '想怎么改这个镜头？' : '说说你想做什么',
+      down: (e) => { e.currentTarget.setPointerCapture(e.pointerId); this.drag = { x: e.clientX, w: S.chatW }; },
+      move: (e) => {
+        if (!this.drag) return;
+        const w = this.drag.w + e.clientX - this.drag.x;
+        if (w < 240) { this.drag = null; set({ mode: 'focus', chatW: 384 }); }
+        else if (w > 760) { this.drag = null; set({ mode: 'chat', chatW: 384 }); }
+        else set({ chatW: Math.min(600, Math.max(320, w)) });
+      },
+      up: () => { this.drag = null; }
+    };
+  }
+}
+</script>
+</body>
+</html>
