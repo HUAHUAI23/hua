@@ -604,6 +604,44 @@ it('restores the original running task until cancellation is confirmed and notif
   after.expectRemaining(1)
 })
 
+it.each(['pending', 'charged'] as const)('blocks retry after local polling expires with the provider receipt %s', async state => {
+  const fake = provider()
+  const receipt = Promise.withResolvers<Awaited<ReturnType<typeof fake.poll>>>()
+  fake.submit.mockResolvedValue({ status: 'running', providerTaskId: 'remote' })
+  fake.poll.mockReturnValue(receipt.promise)
+  const { ctx, invoke, ask, a, agent } = await scene(fake, 1, 500)
+  agent.session.append('turn/start', { turn: 1 })
+  const canvasId = ctx.canvas.canvasForSession(sessionId)
+  assert.isDefined(canvasId)
+  const run = ctx.flows.run(canvasId, { nodeId: a }, { author: 'person', clientId: 'ui' })
+  await vi.waitFor(() => { expect(fake.poll).toHaveBeenCalledOnce() })
+  await vi.waitFor(() => { expect(ctx.flows.status(run.id).status).toBe('failed') })
+  const taskId = ctx.flows.nodeState(canvasId, a)?.genTaskId
+  assert.isDefined(taskId)
+  const charges = () => ctx.huaDb.read(db => db.all('SELECT call_ref, cost_ref FROM usage_records WHERE cost_ref IS NOT NULL'))
+  const firstCharge = [{ call_ref: `generation:${taskId}:1:charge`, cost_ref: 0.025 }]
+  const succeed = async () => {
+    receipt.resolve({
+      status: 'succeeded', providerTaskId: 'remote', outputs: [{ url: 'https://fake.invalid/late.png' }],
+      usage: { images: 1, actualAmount: 0.025 },
+    })
+    await vi.waitFor(() => { expect(charges()).toEqual(firstCharge) })
+  }
+  if (state === 'charged') await succeed()
+  else expect(charges()).toEqual([])
+  expect(ctx.genTasks.get(taskId)).toMatchObject({
+    status: 'failed', providerTaskId: 'remote', errorCode: 'HUA_TASK_DEADLINE_EXCEEDED', resources: [],
+  })
+  expect(await invoke('retry_task', { taskId }, 'retry')).toMatchObject({
+    isError: true, error: { info: { code: 'HUA_TASK_STATE_CONFLICT' } },
+  })
+  if (state === 'pending') await succeed()
+  expect(ask).not.toHaveBeenCalled()
+  expect(ctx.genTasks.get(taskId)).toMatchObject({ status: 'failed', attempt: 1 })
+  expect(fake.submit).toHaveBeenCalledOnce()
+  expect(charges()).toEqual(firstCharge)
+})
+
 it('reserves and settles an approved retry of a manual task against the retrying session', async () => {
   const fake = provider()
   const receipt = Promise.withResolvers<Awaited<ReturnType<typeof fake.poll>>>()

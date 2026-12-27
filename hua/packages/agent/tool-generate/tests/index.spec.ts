@@ -632,8 +632,9 @@ it('writes only the missing version for the latest failed run without starting a
   expect(create).not.toHaveBeenCalled()
 })
 
-it('prices the persisted manual draft and retries the original task only after approval', async () => {
-  const { ctx, task, invokeTool, approve, retry, create, nodes } = await manualTasks()
+it('prices the persisted manual draft and retries a provider-confirmed failure only after approval', async () => {
+  const { ctx, task, tasks, invokeTool, approve, retry, create, nodes } = await manualTasks()
+  tasks.set(taskId, { ...task, providerTaskId: 'remote', errorCode: 'HUA_GEN_PROVIDER_FAILED' })
   nodes[0] = { ...nodes[0]!, data: { ...image, prompt: 'later edits' } }
   retry.mockReturnValue({ ...task, status: 'queued', statusVersion: 3 })
   const result = await invokeTool('retry_task', { taskId })
