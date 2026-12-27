@@ -51,4 +51,6 @@ export interface HuaDataFailure {
   readonly code: string
   readonly module?: string
   readonly version?: number
+  /** Estimated disk space for a pre-update backup, in bytes. */
+  readonly requiredBytes?: number
 }

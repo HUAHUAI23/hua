@@ -3,6 +3,9 @@ import { randomBytes } from 'node:crypto'
 import { mkdtemp, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { BillingReserves } from '../../../cloud/api/src/billing/reserve.ts'
+import { BillingSettlements } from '../../../cloud/api/src/billing/settle.ts'
+import { enqueueEvent } from '../../../cloud/api/src/ops/events.ts'
 import { CatalogReleases } from '../../../cloud/api/src/catalog/releases.ts'
 import { createDatabase } from '../../../cloud/api/src/db/client.ts'
 import { startObjectStore } from '../../../cloud/gateway/test/object-store.ts'
@@ -95,13 +98,41 @@ try {
   const [{ publicKey: { kid, x } }] = JSON.parse(await run(keys, ['stage'], { stdout: 'pipe' }))
   await run(keys, ['activate', kid], { stdout: 'pipe' })
   let api = await service('API', 'gateway/local/api.ts')
-  await service('GATEWAY', 'gateway/src/index.ts')
+  const gateway = await service('GATEWAY', 'gateway/src/index.ts')
   await service('WORKER', 'worker/src/index.ts')
+  // The S3 fixture verifies the original signed host. Route its public URL to its private listener.
+  const mediaTypes = new Map()
+  const edge = Bun.serve({
+    hostname: host, port: 0,
+    async fetch(request) {
+      const { pathname, search } = new URL(request.url)
+      if (!pathname.startsWith('/v1/')) return new Response(null, { status: 404 })
+      const response = await fetch(env.LOCAL_GATEWAY_URL + pathname + search, {
+        method: request.method, headers: request.headers, body: request.body, redirect: 'error',
+      })
+      if (!pathname.startsWith('/v1/media/') || !response.ok) return response
+      const body = await response.json()
+      for (const output of body.outputs ?? []) {
+        if (!output.download_url?.startsWith(store.bucket.public_url + '/')) continue
+        const url = new URL(output.download_url)
+        mediaTypes.set(url.pathname, output.mime)
+        output.download_url = control.url.origin + url.pathname + url.search
+      }
+      return Response.json(body, { status: response.status })
+    },
+  })
   const token = randomBytes(32).toString('hex')
+  const database = createDatabase(env.HUA_CLOUD_DATABASE_URL)
+  let holdId
   const control = Bun.serve({
     hostname: host, port: 0,
     async fetch(request) {
       const path = new URL(request.url).pathname
+      if (request.method === 'GET' && mediaTypes.has(path)) {
+        const response = await store.get(request.url)
+        if (!response.ok) return response
+        return new Response(response.body, { headers: { 'Content-Type': mediaTypes.get(path) } })
+      }
       if (path.startsWith('/catalog/')) {
         const bytes = store.objects.get('/release' + path)
         return bytes ? new Response(bytes) : new Response(null, { status: 404 })
@@ -117,7 +148,24 @@ try {
           method: 'POST', body: JSON.stringify({ content: 'https://qr.invalid/' + trade, notify: true }),
         })
       }
-      if (path === '/offline') {
+      if (path === '/hold') {
+        // Freeze the remaining grant as a concurrent call. Do not overwrite the balance or ledger.
+        const [{ account_id, balance }] = await database.db.execute('SELECT account_id, balance FROM billing.credit_balances')
+        const reserves = new BillingReserves({
+          entitlement: async () => ({ tier: 'studio', version: 1n }), enqueueEvent, holdTtlMs: 180_000,
+        })
+        const hold = await database.db.transaction(tx => reserves.reserve(tx, account_id,
+          { kind: 'llm', id: Bun.randomUUIDv7() }, 1n, { model: 'chat', taskKind: 'llm', provider: 'local' },
+          { input_tokens: BigInt(balance) - 2n, output_tokens: 1n }))
+        holdId = hold.holdId
+      } else if (path === '/release') {
+        const settlements = new BillingSettlements({ db: database.db, enqueueEvent, maxHoldMs: 600_000 })
+        await database.db.transaction(tx => settlements.release(tx, holdId, 'cancelled_unbilled'))
+      } else if (path === '/gateway-offline') {
+        gateway.kill()
+        await gateway.exited
+        await edge.stop(true)
+      } else if (path === '/offline') {
         api.kill()
         await api.exited
       } else if (path === '/online') api = await service('API', 'gateway/local/api.ts')
@@ -131,26 +179,25 @@ try {
     const models = Object.keys({ ...llm, ...media }).map(id => ({
       id, name: id === 'chat' ? 'Local chat' : id, kind: id === 'chat' ? 'llm' : id.split('/')[0],
     }))
-    const database = createDatabase(env.HUA_CLOUD_DATABASE_URL)
-    try {
-      const releases = new CatalogReleases({
-        db: database.db, publicBaseUrl: control.url.origin,
-        signingKey: async () => ({ kid: 'desktop', privateKey }),
-        storage: {
-          readStaged: async () => Buffer.from(JSON.stringify({ models })),
-          publish: async (key, bytes) => { store.objects.set('/release/' + key, bytes) },
-        },
-      })
-      const publish = await releases.publish.prepare({ kind: 'models', artifact_ref: 'models.json' })
-      await database.db.transaction(publish)
-    } finally {
-      await database.close()
-    }
+    // Product conversations send tool definitions. The compose smoke only asks for plain text.
+    await database.db.execute(`UPDATE gateway.ai_model_capabilities
+      SET capabilities = capabilities || '{"tools":true}'::jsonb WHERE model_key = 'chat'`)
+    const releases = new CatalogReleases({
+      db: database.db, publicBaseUrl: control.url.origin,
+      signingKey: async () => ({ kid: 'desktop', privateKey }),
+      storage: {
+        readStaged: async () => Buffer.from(JSON.stringify({ models })),
+        publish: async (key, bytes) => { store.objects.set('/release/' + key, bytes) },
+      },
+    })
+    const publish = await releases.publish.prepare({ kind: 'models', artifact_ref: 'models.json' })
+    await database.db.transaction(publish)
     const origin = env.LOCAL_API_URL
     const desktop = start(['pnpm', '--filter', '@hua/e2e', 'exec', 'playwright', 'test', '-c', 'playwright.cloud.config.ts'], {
       env: {
         ...process.env, TMPDIR: home, PGPASSWORD: '', DEEPSEEK_API_KEY: '',
-        HUA_CLOUD_ENVIRONMENT: 'development', HUA_ACCOUNT_API_BASE_URL: origin, HUA_AI_GATEWAY_BASE_URL: env.LOCAL_GATEWAY_URL,
+        HUA_CLOUD_ENVIRONMENT: 'development', HUA_ACCOUNT_API_BASE_URL: origin, HUA_AI_GATEWAY_BASE_URL: edge.url.origin,
+        HUA_MEDIA_ORIGINS: JSON.stringify([control.url.origin]),
         HUA_ENTITLEMENT_PUBLIC_KEYS: JSON.stringify({ [origin]: [{ kid, x }] }),
         HUA_CATALOG_PUBLIC_KEYS: JSON.stringify({ [origin]: [{ kid: 'desktop', x: (await crypto.subtle.exportKey('jwk', publicKey)).x }] }),
         HUA_CATALOG_ARTIFACT_ORIGINS: JSON.stringify([control.url.origin]),
@@ -159,7 +206,9 @@ try {
     })
     process.exitCode = await desktop.exited
   } finally {
+    await database.close()
     await control.stop(true)
+    await edge.stop(true)
   }
 } finally {
   stop()

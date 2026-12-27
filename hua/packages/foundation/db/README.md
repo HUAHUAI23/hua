@@ -18,7 +18,7 @@ Each module registers contiguous migration versions with `ctx.huaDb.registerMigr
 
 `migrateAll(database, modules)` applies the pending migrations of all listed modules in one transaction, in list order. Any failure undoes every module and throws `HuaDbError`; `HUA_DB_MIGRATION_FAILED` carries the failing `migration` (`module` and `version`) and the original error as `cause`. Migrations must not execute `BEGIN`, `COMMIT` or `ROLLBACK`: a `COMMIT` would persist the earlier modules.
 
-`upgradeDatabase(database, modules, appVersion)` is the entry point for use before plugins start. It writes a pre-update backup and then calls `migrateAll`. Nothing pending means no backup and no write, and a new database without migration history is migrated without a backup. A failed backup throws `HUA_DB_BACKUP_FAILED` and prevents migration.
+`upgradeDatabase(database, modules, appVersion)` is the entry point for use before plugins start. It writes a pre-update backup and then calls `migrateAll`. Nothing pending means no backup and no write, and a new database without migration history is migrated without a backup. 备份失败时抛出 `HUA_DB_BACKUP_FAILED` 并停止迁移。可读取页信息时，`requiredBytes` 按当前数据库页数乘以页大小估算临时备份所需空间，包含尚未写回主文件的页。
 
 Pre-update backups are named `pre-update-{from}-{to}.db`, and a retry replaces the file of the same name. `from` is the version last recorded by `confirmAppVersion(version, retention)`, or `unknown`. Only `confirmAppVersion` removes pre-update backups, so call it after a successful start; daily retention ignores them.
 
