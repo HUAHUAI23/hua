@@ -70,7 +70,8 @@ B5 可按画布过滤事件，重新打开时通过查询恢复节点状态。�
 
 - `FlowError` 继承 `HarnessError`。查询或取消未知运行返回 `HUA_FLOW_RUN_NOT_FOUND`。无效目标、图中有环、缺少必需的上游输出分别用 `HUA_FLOW_TARGET_INVALID`、`HUA_FLOW_CYCLE_DETECTED`、`HUA_FLOW_NO_OUTPUT`。
 - 生成失败用 `HUA_FLOW_TASK_FAILED`，依赖该节点的下游以 `HUA_FLOW_UPSTREAM_FAILED` 跳过，其他分支继续。结果待确认时保留 `unknown`，不能自动重新扣费。
-- 持久化失败用 `HUA_FLOW_STORAGE_FAILED`，停止依赖该写入的操作。真实 provider 重启时按成员记录及任务幂等键与 TSK 核对。fake 仅在实例存活期间保留状态。
+- 持久化失败用 `HUA_FLOW_STORAGE_FAILED`，停止依赖该写入的操作。真实 provider 普通重启时按成员记录及任务幂等键与 TSK 核对。fake 仅在实例存活期间保留状态。
+- 从备份恢复时，FLW 在启动对账前独立消费恢复标记，将排队及已开始但尚未绑定任务的成员设为 `unknown`，并在同一事务中更新运行状态。事务失败则保留标记并停止调度。已绑定成员按任务 ID 与 TSK 对账。首次启动及后续重启均不自动补建或派发待确认成员。
 
 ## 9. 性能预算
 

@@ -36,7 +36,9 @@ BYOK 提交阶段按健康与权重顺序尝试连接。只有允许新提交且
 
 云端产物按槽位逐个下载，只接受路由的 `acceptsDownload` 认可的对象存储源，不跟随重定向。媒体库在发布原件前核对大小、MIME 和 SHA-256。每个槽位的原件记录与任务表中的本地媒体 ID 在同一事务中提交，崩溃重启只下载缺少的槽位，已入库的槽位不受远端到期影响。已入库的原件被回收或本地文件缺失时重新下载该槽位，原件损坏或被隔离时记为下载失败。全部槽位到齐后在同一事务中交付。没有可用地址（重启、签名被拒）时，按网关 ID 免费重查快照，换取新地址。网络中断先用原地址续传。对象是否到期以网关为准，快照不再给出地址时记录 `HUA_TASK_RESULT_EXPIRED` 并保留实扣。其他失败都记为 `HUA_TASK_DOWNLOAD_FAILED`，显式 retry 只继续下载。下载中离线、换号或换环境会中止传输，任务保持 downloading，原账号重新登录后继续。
 
-Host 启动时扫描 queued、submitting、running 和 downloading 任务。每条重新纳入调度的任务发出一次 `hua/task/recovered(id, status)`，参数为任务 ID 和对账前的状态。调用方可在取消事务中用 `ctx.genTasks.blockSubmission(db, idempotencyKey)` 禁止新提交，提交事务后仍需调用 `cancel` 处理活跃任务。恢复或首次调度时，已禁止提交的 queued 任务直接进入 cancelled，其余 queued 任务进入提交检查。running 沿用原轮询时间和期限，downloading 直接复用保存的结果，云端任务重新取下载地址。BYOK 地址过期时记录 `HUA_TASK_RESULT_EXPIRED` 并停止下载。
+从数据库备份恢复后，首次启动先在同一事务内消费恢复标记，将 queued、submitting、running 和 downloading 的生成任务转为 unknown，保留已有提交键和回执。事务失败时标记仍在，服务启动失败。恢复成功后不自动调用厂商，用户明确确认可能重复收费后才能重试。
+
+Host 普通启动时扫描 queued、submitting、running 和 downloading 任务。每条重新纳入调度的任务发出一次 `hua/task/recovered(id, status)`，参数为任务 ID 和对账前的状态。调用方可在取消事务中用 `ctx.genTasks.blockSubmission(db, idempotencyKey)` 禁止新提交，提交事务后仍需调用 `cancel` 处理活跃任务。恢复或首次调度时，已禁止提交的 queued 任务直接进入 cancelled，其余 queued 任务进入提交检查。running 沿用原轮询时间和期限，downloading 直接复用保存的结果，云端任务重新取下载地址。BYOK 地址过期时记录 `HUA_TASK_RESULT_EXPIRED` 并停止下载。
 
 submitting 只通过调用方可选的 `queryByToken(task, context)` 查询原回执。调用方使用 `context.submissionToken` 做只读查询，返回原 `ProviderStart`（含 `running`、`succeeded`、`cancelled`、`failed`）或 `undefined`。不支持查询、查不到回执或查询失败时，任务进入 unknown 并记录 `HUA_TASK_SUBMISSION_UNKNOWN`。只有用户明确确认 `retry(id, { confirmUnknown: true })` 才会再次提交。轮询或回执返回 `cancelled` 时直接将任务结算为 `cancelled`（`HUA_TASK_CANCELLED`），不把已取消当作生成失败；下载时同时校验可选的 `bytes`、`mimeType` 与 `sha256`，保留输出 `slot`。云端任务重启对账契约与可控内存协调器由 `reconcileCloudSubmittingTask`、`deriveCloudTaskDisplayPhase` 和 `FakeCloudTaskRecovery` 提供。
 

@@ -309,6 +309,7 @@ function reservedRequest(
  */
 export function installFlows(ctx: Context, groupConcurrency: number): void {
   const store = new FlowStore(ctx.huaDb)
+  const restored = store.settleRestoredReservations()
   const pumping = new Set<FlowRunId>()
   const cancelling = new Map<FlowRunId, Promise<void>>()
 
@@ -567,6 +568,7 @@ export function installFlows(ctx: Context, groupConcurrency: number): void {
     }
   })
 
+  for (const id of restored) publish(id)
   for (const run of store.active()) {
     for (const member of run.nodes) {
       if (member.status !== 'running') continue

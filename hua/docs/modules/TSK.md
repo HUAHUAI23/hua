@@ -128,6 +128,7 @@ gen_task_deliveries(
 | `downloading` | 下载重试耗尽或结果地址过期 | `failed` | 记录稳定任务错误；不得重新调用生成接口 |
 | `downloading` | 用户取消 | `cancelled` | 停止下载并清理未提交的临时文件 |
 | `failed` | 用户显式 retry | `queued` | 增加 attempt；重试会创建新的外部生成调用并可能再次收费 |
+| `queued`、`submitting`、`running`、`downloading` | 从数据库备份恢复后首次启动 | `unknown` | 保留已有提交键、连接绑定和厂商回执，禁止自动调度 |
 | `unknown` | 用户显式 `retry({ confirmUnknown: true })` | `queued` | 用户确认可能重复收费后创建新的 submission token |
 
 `succeeded`、`failed`、`cancelled` 没有出边。`unknown` 不是任务终态，而是外部提交结果需要人确认的状态。它触发 `settled` 通知是为了报告“结果未决”，B6 收到后不得将它当作失败或完成，且不得据此自动重提。
@@ -154,7 +155,8 @@ gen_task_deliveries(
 | 下载中断 | `HUA_TASK_DOWNLOAD_FAILED` | 在 downloading 重试下载，不重新生成 |
 | BYOK 结果地址过期，或云端网关确认对象已到期 | `HUA_TASK_RESULT_EXPIRED` | 停止下载并 failed；用户可显式 retry，retry 会重新生成并可能再次收费 |
 | 用户取消 | `HUA_TASK_CANCELLED` | 调用 caller cancel，随后迁移 cancelled |
-| Host 重启 | 无 | queued、submitting、running、downloading 由启动对账重新调度 |
+| 从备份恢复（PLT-PKG §3.5） | `HUA_TASK_SUBMISSION_UNKNOWN` | 启动扫描在同一事务中消费 TSK 自己的恢复标记、更新未结束的生成任务及当前尝试、释放输入引用并写入 Agent 投递收据。任一步失败则回滚并停止调度。已结束或已为 unknown 的任务保持原状。尚未创建任务的流程成员由 [FLW](FLW.md#8-失败与恢复) 独立处理 |
+| Host 普通重启 | 无 | queued、submitting、running、downloading 由启动对账重新调度 |
 
 轮询和并发由 `@hua/gen-tasks` 的 `Config` 提供，默认 `globalConcurrency = 4`、`perConnectionConcurrency = 2`、`pollBackoffMs = [2000, 4000, 8000, 16000, 30000]`、`defaultDeadlineMs = 900000`、`downloadRetryLimit = 3`。轮询服从 caller 的更长建议间隔，且每个任务有 `deadline_at`。下载使用 B2 的临时文件和 sha256 校验，入库成功后才把任务迁移到 succeeded。下载重试复用持久化的 provider result。云端任务按网关 ID 免费重查快照，换取新地址，已入库的槽位不再下载。BYOK 的 URL 过期后不能从它继续下载，只能报 `HUA_TASK_RESULT_EXPIRED`，用户显式 retry 才会重新生成。
 
@@ -178,6 +180,7 @@ TSK 不直接注册工具。E4 的 `generate_image` 和 `generate_video` 调用 
 - 幂等测试并发调用同一 key，只保留一个任务和一个提交意图。
 - 崩溃恢复集成测试在提交前、HTTP 返回后和结果写入前终止 Host，验证不重复提交、不丢结果，未知结果进入 unknown。
 - 使用录制回放 fixture 测试 OpenAI Images 的同步结果、HTTP 错误、过期 URL 和下载重试。
+- 从备份恢复测试覆盖四种未结束的生成任务，验证厂商零提交、不查询回执、不轮询、不下载，投递失败回滚后仍须用户确认才能重试。
 - 重启测试从真实 SQLite 恢复 submitting、running、downloading，验证连接绑定保持不变。
 - `ctx.jobs` 契约测试覆盖 Agent 在线、Session 恢复和 Agent 不在线时的 settled 事件。
 - 投递收据测试覆盖终态迁移时原子插入、租约竞争、过期租约恢复、重复通知幂等和投递结果未知后的恢复。

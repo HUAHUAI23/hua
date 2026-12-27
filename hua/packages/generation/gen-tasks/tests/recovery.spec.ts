@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import { Config as DbConfig, resolveConfig, restoreDatabase } from '@hua/db'
 import { createTestEnvironment, createMockHttpServer, jsonResponse } from '@hua/test-support'
 import { Config as MediaConfig, MEDIA_MIGRATIONS } from '@hua/media-store'
 import type { ProviderStart } from '@hua/provider-callers'
@@ -12,7 +13,7 @@ import { Store } from '../../../media/media-store/src/store.ts'
 import * as tasks from '../src/index.ts'
 import { binding, connectionId, reopen, routeResolver, validate } from './fixture.ts'
 
-it('reopens a crashed Host, reconciles the HTTP receipt and imports all four results with one submission apiece', async () => {
+it.each(['restart', 'restore'])('handles four interrupted tasks on Host %s without duplicate submissions', async mode => {
   const env = await createTestEnvironment()
   const http = await createMockHttpServer()
   const ctx = new Context()
@@ -35,6 +36,16 @@ it('reopens a crashed Host, reconciles the HTTP receipt and imports all four res
     await promisify(execFile)(process.execPath, [
       '--import', 'tsx/esm', fileURLToPath(new URL('./crash-host.ts', import.meta.url)), env.databasePath, env.home, http.baseUrl,
     ], { timeout: 15_000 })
+    if (mode === 'restore') {
+      const source = reopen(env.databasePath, env.home)
+      let backup: string
+      try {
+        backup = source.backupBeforeUpdate('1.0.0')
+      } finally {
+        source.close()
+      }
+      restoreDatabase(resolveConfig(DbConfig({ path: env.databasePath }), { HUA_HOME: env.home }), backup)
+    }
     const db = reopen(env.databasePath, env.home)
     try {
       db.registerMigrations('media', MEDIA_MIGRATIONS)
@@ -66,6 +77,17 @@ it('reopens a crashed Host, reconciles the HTTP receipt and imports all four res
       ctx.provide('generationRouteResolver', routeResolver)
       ctx.provide('generation', { validate, submit, callers: { resolve: () => ({ queryByToken, poll }) } })
       await ctx.plugin(tasks)
+      if (mode === 'restore') {
+        await new Promise(resolve => setImmediate(resolve))
+        expect(ctx.genTasks.list({ statuses: ['unknown'] })).toHaveLength(4)
+        expect(recovered).not.toHaveBeenCalled()
+        expect(select).not.toHaveBeenCalled()
+        expect(submit).not.toHaveBeenCalled()
+        expect(queryByToken).not.toHaveBeenCalled()
+        expect(poll).not.toHaveBeenCalled()
+        expect(download).not.toHaveBeenCalled()
+        return
+      }
       await vi.waitFor(() => { expect(ctx.genTasks.list({ statuses: ['succeeded'] })).toHaveLength(4) })
       expect(recovered).toHaveBeenCalledTimes(4)
       for (const task of before) expect(recovered).toHaveBeenCalledWith(task.id, task.status)
