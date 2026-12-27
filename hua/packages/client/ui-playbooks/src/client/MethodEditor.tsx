@@ -7,7 +7,8 @@ import {
 import { Field, Select } from '@hua/ui-kit/client'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { DocumentScope } from '@hua/documents/types'
-import { BUILTIN_METHOD_ID, type ContextRef, type MethodDefinition, type MethodSnapshot, type StageDefinition, type StepDefinition, type StepRef } from '@hua/playbooks/types'
+import { BUILTIN_METHOD_ID, previewStep, type ContextRef, type MethodDefinition, type MethodModule, type MethodSnapshot, type StageDefinition, type StepDefinition, type StepRef } from '@hua/playbooks/types'
+import { MethodModules } from './MethodModules.tsx'
 import { mapPlaybookErrorKey } from './domain.ts'
 import { formatMessage, type TranslateFn } from './locales.ts'
 import { copyStage, inputKey, inputOptions, withSteps } from './methodDraft.ts'
@@ -42,6 +43,8 @@ interface Props {
 export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClose, onPublished }: Props) {
   const [initial] = useState(() => initialDraft(t('localeTag') === 'en' ? 'en' : 'zh-Hans', snapshot))
   const [draft, setDraft] = useState(initial)
+  const [previewId, setPreviewId] = useState<StepDefinition['id']>()
+  const [modulesOpen, setModulesOpen] = useState(false)
   const [checked, setChecked] = useState(false)
   const suspendedInputs = useRef(new Map<StepDefinition['id'], number[]>())
   const [selectedId, setSelectedId] = useState(initial.stages[0]?.id)
@@ -49,7 +52,17 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
   const [creating, setCreating] = useState<StageDefinition | 'new'>()
   const client = useQueryClient()
   const publish = useMutation({
-    mutationFn: (method: MethodDefinition) => actions.publishMethod(scope, snapshot?.id === BUILTIN_METHOD_ID ? { ...method, purpose: 'activate' } : method),
+    mutationFn: (draft: MethodDefinition) => {
+      const originals = new Map(initial.modules?.map(item => [item.key, item]))
+      const modules = draft.modules?.map(item => {
+        const old = originals.get(item.key)
+        if (!old || (old.name === item.name && old.body === item.body && old.isEnabled === item.isEnabled
+          && old.activateWhen.join('\n') === item.activateWhen.join('\n'))) return item
+        return { ...item, version: old.version + 1 }
+      })
+      const method = modules ? { ...draft, modules } : draft
+      return actions.publishMethod(scope, snapshot?.id === BUILTIN_METHOD_ID ? { ...method, purpose: 'activate' } : method)
+    },
     onSuccess: async result => {
       client.setQueryData(playbooksKeys.method(result.id), result)
       await client.invalidateQueries({ queryKey: playbooksKeys.methods(scope) })
@@ -60,6 +73,8 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
     if (!publish.isPending && (draft === initial || window.confirm(t('discardDraft')))) onClose()
   }, [publish.isPending, draft, initial, t, onClose])
 
+  const invalidModule = draft.modules?.some(item => !item.name.trim() || item.name.length > 200 || item.body.length > 100_000
+    || item.activateWhen.length > 20 || item.activateWhen.some(condition => !condition.trim() || condition.length > 1000))
   const { stages, delivery } = draft
   const active = stages.find(stage => stage.id === selectedId) ?? stages[0]
   const setStages = useCallback((next: readonly StageDefinition[], deliveryId = delivery?.stageId, upgrading = false) => {
@@ -80,6 +95,7 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
     const next = creating === 'new' ? [...stages, stage] : stages.with(stages.indexOf(creating), stage)
     const wasLast = !delivery || !stages.some(item => item.id === delivery.stageId) || stages.at(-1)?.id === delivery.stageId
     setStages(next, creating === 'new' && wasLast ? stage.id : delivery?.stageId, true)
+    setModulesOpen(false)
     setSelectedId(stage.id)
     setCreating(undefined)
   }, [creating, stages, delivery, setStages])
@@ -93,6 +109,12 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
   const targets = positions.filter(p => draft.formatVersion === 1 || p.final)
   const target = targets.find(p => p.stageId === delivery?.stageId && p.stepId === delivery.stepId)
 
+  const wrongDelivery = !target && draft.formatVersion === 2 && positions.some(p =>
+    p.stageId === delivery?.stageId && p.stepId === delivery.stepId && !p.final)
+
+  const changeModules = useCallback((modules: readonly MethodModule[]) => {
+    setDraft(value => ({ ...value, formatVersion: 2, modules }))
+  }, [])
   const chooseLanguage = useCallback((language: MethodDefinition['language']) => { setDraft(value => ({ ...value, language })) }, [])
   const chooseDelivery = useCallback((value: string) => {
     const pos = positions.find(item => item.stepId === value)
@@ -195,6 +217,11 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
             </span>
             <IconChevronDownOutlineRegular size={16} />
           </summary>
+          <div className={styles.stepHeading}>
+            <button type="button" aria-expanded={previewId === step.id}
+              onClick={() => { setPreviewId(previewId === step.id ? undefined : step.id) }}>{t('stepPreview')}</button>
+          </div>
+          {previewId === step.id && <pre className={styles.stepPreview}>{previewStep(draft, stage, step)}</pre>}
           <StepFields {...{ t, step, change, material, choices, result, wrongOrder }} modules={draft.modules ?? []} />
         </details>
         <div className={styles.stepActions}>
@@ -234,7 +261,11 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
       e.preventDefault()
       if (publish.isPending) return
       const invalid = e.currentTarget.querySelector<HTMLElement>('input:invalid, textarea:invalid, [aria-invalid="true"]')
-      setChecked(!!invalid)
+      setChecked(!!invalid || !!invalidModule)
+      if (invalidModule) {
+        setModulesOpen(true)
+        return
+      }
       if (invalid) {
         const details = invalid.closest('details')
         if (details) details.open = true
@@ -243,8 +274,9 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
           invalid?.focus()
           invalid?.scrollIntoView({ block: 'center' })
         }
-        if (stage?.hidden) {
-          setSelectedId(stages.find(item => item.id === stage.dataset.stage)?.id)
+        setModulesOpen(false)
+        if (stage?.hidden || modulesOpen) {
+          if (stage?.hidden) setSelectedId(stages.find(item => item.id === stage.dataset.stage)?.id)
           requestAnimationFrame(focusInvalid)
         } else focusInvalid()
       } else if (target) publish.mutate({ ...draft, delivery: { stageId: target.stageId, stepId: target.stepId } })
@@ -268,16 +300,24 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
               dragging.current = null
             }}
             aria-label={`${i + 1} · ${stage.title || t('missingTitle')} · ${formatMessage(t('methodStepsCount'), { count: stage.steps.length })}`}
-            aria-current={stage === active ? 'page' : undefined} onClick={() => { setSelectedId(stage.id) }}>
+            aria-current={!modulesOpen && stage === active ? 'page' : undefined}
+            onClick={() => { setModulesOpen(false); setSelectedId(stage.id) }}>
             <span>{i + 1}</span><span>{stage.title || t('missingTitle')}</span>
             <small>{formatMessage(t('methodStepsCount'), { count: stage.steps.length })}</small>
           </button>)}
           <button type="button" aria-invalid={!stages.length} onClick={() => { setCreating('new') }}>
             <IconPlusOutlineRegular size={14} />{t('addStage')}
           </button>
+          <button type="button" aria-current={modulesOpen ? 'page' : undefined} onClick={() => { setModulesOpen(true) }}>
+            <IconLayersOutlineRegular size={16} /><span>{t('moduleEditor')}</span><small>{draft.modules?.length ?? 0}</small>
+          </button>
         </nav>
-        <div className={styles.editorContent}>
+        {modulesOpen && <div className={styles.editorContent}>
           {refreshError}
+          <MethodModules method={draft} t={t} onChange={changeModules} />
+        </div>}
+        <div hidden={modulesOpen} className={styles.editorContent}>
+          {!modulesOpen && refreshError}
           {stages.map(renderStage)}
           <details className={styles.settings} open={!stages.length || !target}>
             <summary>{t('methodSettings')}</summary>
@@ -286,7 +326,7 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
                 <Select value={draft.language} onChange={chooseLanguage}
                   options={[{ value: 'zh-Hans', label: '中文' }, { value: 'en', label: 'English' }]} />
               </Field>
-              {!!stages.length && <Field label={t('methodDelivery')} error={!target ? t('brokenRef') : undefined}>
+              {!!stages.length && <Field label={t('methodDelivery')} error={wrongDelivery ? t('deliveryMustBeLast') : !target ? t('brokenRef') : undefined}>
                 <Select value={target?.stepId ?? ''} placeholder={t('brokenRef')}
                   options={targets.map(pos => ({ value: pos.stepId, label: pos.label }))} onChange={chooseDelivery} />
               </Field>}
@@ -298,7 +338,7 @@ export function MethodEditor({ refreshError, snapshot, actions, scope, t, onClos
       </fieldset>
       <footer className={styles.modalFooter}>
         <p className={styles.modalSubtitle}>{t(snapshot?.id === BUILTIN_METHOD_ID ? 'builtinHint' : 'snapshotHint')}</p>
-        {checked && <span role="alert" className={styles.errorAlert}>{t('fixFields')}</span>}
+        {checked && <span role="alert" className={styles.errorAlert}>{t(invalidModule ? 'moduleInvalid' : 'fixFields')}</span>}
         {publish.isError && <span role="alert" className={styles.errorAlert}>{t(mapPlaybookErrorKey(publish.error))}</span>}
         <button className={styles.secondaryButton} disabled={publish.isPending} type="button" onClick={cancel}>{t('cancel')}</button>
         <button className={styles.primaryButton} disabled={publish.isPending} type="submit">{t(publish.isPending ? 'publishing' : 'publish')}</button>

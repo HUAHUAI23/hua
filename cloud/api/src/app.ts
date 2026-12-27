@@ -35,7 +35,7 @@ import type { RateLimiter } from './rate-limit.ts'
 /** Callbacks are small forms (Alipay) or encrypted JSON (WeChat Pay). */
 const notificationLimit = bodyLimit({ maxSize: 64 * 1024, onError: context => context.text('Payload Too Large', 413) })
 
-const sendForm = accountSchemas.SendSmsCode.extend(authorizeFormSchema.shape)
+const sendForm = accountSchemas.SendSmsCode.extend({ ...authorizeFormSchema.shape, captcha_id: z.uuid().optional() })
 const verifyForm = accountSchemas.VerifySms.extend({
   purpose: accountSchemas.SendSmsCode.shape.purpose,
   confirm_registration: z.literal('true').optional(),
@@ -58,7 +58,7 @@ export interface ApiDependencies {
   readonly payments?: Pick<PaymentSettlement, 'notify'>
   readonly sms?: Pick<SmsService, 'send' | 'verify'>
   /** Optional image issued by the same provider that verifies the answer for this IP. */
-  readonly smsCaptchaPng?: (ip: string) => Promise<Uint8Array>
+  readonly smsCaptchaPng?: (ip: string, id: string) => Promise<Uint8Array>
   readonly clientIp?: (context: Context) => string | undefined
   readonly rateLimiter: RateLimiter
   readonly publicBaseUrl: string
@@ -343,15 +343,18 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
       context.header('Content-Security-Policy', loginPolicy)
       return loginPage(userCode, language, { sms: true, failure })
     }
+    const captchaId = crypto.randomUUID()
     let image: Uint8Array
     try {
-      image = await dependencies.smsCaptchaPng(clientIp(context))
+      const ip = clientIp(context)
+      await takeRateLimit(dependencies.rateLimiter, 'sms:image:' + hashOpaqueToken(ip), 30, 60)
+      image = await dependencies.smsCaptchaPng(ip, captchaId)
     } catch (error) {
       if (!(error instanceof Error)) throw error
       return loginPage(userCode, language, { sms: false, failure: failure ?? 'unavailable' })
     }
     context.header('Content-Security-Policy', loginPolicy + '; img-src data:')
-    return loginPage(userCode, language, { sms: true, failure, captchaPng: Buffer.from(image).toString('base64') })
+    return loginPage(userCode, language, { sms: true, failure, captchaId, captchaPng: Buffer.from(image).toString('base64') })
   }
 
   app.get('/auth/authorize', async (context) => {
@@ -400,10 +403,11 @@ export function createApiApp(dependencies: ApiDependencies): Hono {
     if (isForm(context)) {
       const form = sendForm.safeParse(await context.req.parseBody())
       if (!form.success) throw badRequest()
-      const { user_code, ...request } = form.data
+      const { user_code, captcha_id, ...request } = form.data
       const language = context.req.header('Accept-Language')
       try {
         await dependencies.auth.assertPendingDevice(user_code)
+        if (captcha_id) request.captcha = captcha_id + '.' + request.captcha
         const challenge = await sms.send(request, ip)
         return context.html(smsPage(user_code, language, challenge.challenge_id, request.purpose))
       } catch (error) {

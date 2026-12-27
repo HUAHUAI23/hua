@@ -28,6 +28,8 @@
 
 新步骤默认读取原文、前面各阶段的末稿和本阶段前面的步骤。全文步骤不读取逐集稿。向导与步骤详情都能搜索和增删参考。跟随阶段可选同集及后续几集，被跟随阶段可回看跟随方的前几集。改写与续写须选原稿，创建时不可移除该参考。重命名原稿步骤不会断开引用，已经写入指导的旧名称需手动更新。保存前会定位失效的参考。
 
+左栏「模块库」显示模块数量，可增改共享正文和按需启用条件。新模块从步骤中搜索添加，展开步骤点「预览」查看发送内容。添加模块后，最终交付位置须选交付阶段的最后一步。停用保留引用，删除前须从列出的全部步骤移除。预览随草稿更新，写作时才有的材料按名称列出。
+
 ## 移植说明
 
 - `reference/mina/apps/web/src/features/screenwriting/components/{WorkflowEditor,StageCreationGuide,StepSequenceEditor,StepCreationDialog,StepContextEditor,StepModuleList}.tsx` 的编排、折叠摘要、分步创建、参考标签和模块选择交互。默认参考按 `reference/mina/packages/contracts/src/modules/screenwriting/step-artifacts.ts` 中的 `scriptTimelineSources` 选取，在创建时保存为显式步骤引用。hua 允许移动末步，由当前末步承担阶段成果。

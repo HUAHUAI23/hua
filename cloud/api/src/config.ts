@@ -6,8 +6,7 @@ import { parseTrustedProxies } from './client-ip.ts'
 import { cloudEnvironment, ConfigError, deploymentViolations, type CloudEnvironment } from './environment.ts'
 import { assertAlertWebhookUrl, type AlertChannelConfig } from './ops/alerts.ts'
 
-/** `{"active":"2","keys":{"1":"<base64>","2":"<base64>"}}`. Each key is 32 bytes. */
-export const secretKeys = z.string().transform((text, context) => {
+const secretJson = z.string().transform((text, context) => {
   try {
     const value: unknown = JSON.parse(text)
     return value
@@ -16,7 +15,20 @@ export const secretKeys = z.string().transform((text, context) => {
     context.addIssue({ code: 'custom', message: 'Invalid JSON' })
     return z.NEVER
   }
-}).pipe(z.strictObject({
+})
+
+const smsConfig = secretJson.pipe(z.strictObject({
+  provider: z.literal('aliyun'),
+  region: z.enum(['cn-hangzhou', 'cn-shanghai']),
+  accessKeyId: z.string().regex(/^[A-Za-z0-9]+$/),
+  accessKeySecret: z.string().trim().min(1),
+  signName: z.string().trim().min(1),
+  templateCode: z.string().regex(/^SMS_[0-9]+$/),
+  secret: z.base64().transform(value => Buffer.from(value, 'base64')).refine(key => key.length === 32),
+}))
+
+/** `{"active":"2","keys":{"1":"<base64>","2":"<base64>"}}`. Each key is 32 bytes. */
+export const secretKeys = secretJson.pipe(z.strictObject({
   active: z.string().min(1),
   keys: z.record(z.string().min(1), z.base64().transform(key => Buffer.from(key, 'base64')).refine(key => key.length === 32)),
 })).refine(({ active, keys }) => Object.hasOwn(keys, active))
@@ -39,6 +51,7 @@ const configSchema = z.object({
   HUA_CLOUD_REDIS_URL: z.string().min(1).refine(url => isAccepted(() => createClient({ url }))),
   HUA_CLOUD_JWT_SECRET: z.string().min(32),
   HUA_CLOUD_PUBLIC_URL: z.string().url(),
+  HUA_CLOUD_SMS: smsConfig.optional(),
   HUA_CLOUD_PAYMENT_KEYS: secretKeys.optional(),
   HUA_CLOUD_ENTITLEMENT_KEYS: secretKeys.optional(),
   HUA_CLOUD_ALERT_CHANNEL: z.enum(['log', 'webhook']).optional(),
@@ -165,6 +178,7 @@ export interface ApiConfig {
   readonly databaseUrl: string
   readonly redisUrl: string
   readonly jwtSecret: Uint8Array
+  readonly sms: z.infer<typeof smsConfig> | undefined
   readonly publicBaseUrl: string
   /** Decrypts stored payment channel configuration. Orders stay unmounted without it. */
   readonly paymentKeys: SecretKeys | undefined
@@ -190,6 +204,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     environment: data.HUA_CLOUD_ENV,
     databaseUrl: data.HUA_CLOUD_DATABASE_URL,
     redisUrl: data.HUA_CLOUD_REDIS_URL,
+    sms: data.HUA_CLOUD_SMS,
     jwtSecret: new TextEncoder().encode(data.HUA_CLOUD_JWT_SECRET),
     publicBaseUrl: publicUrl.origin,
     paymentKeys: HUA_CLOUD_PAYMENT_KEYS && toSecretKeys(HUA_CLOUD_PAYMENT_KEYS),
