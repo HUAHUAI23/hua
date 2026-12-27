@@ -60,9 +60,16 @@ export interface CloudGatewayMediaCallerOptions {
   readonly onInputsPrepared?: (submissionToken: string, inputIds: readonly string[]) => void | Promise<void>
 }
 
+const signedMediaUrl = z.url().refine(value => {
+  const url = URL.parse(value)
+  if (!url) return false
+  const local = url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+  return (url.protocol === 'https:' || local) && !url.username && !url.password
+})
+
 const wireMediaInputSchema = z.object({
   input_id: z.string().regex(UUID_V7_PATTERN),
-  put_url: z.url({ protocol: /^https$/ }),
+  put_url: signedMediaUrl,
   expires_at: z.iso.datetime(),
 })
 
@@ -71,7 +78,7 @@ const wireMediaOutputSchema = z.object({
   bytes: CloudPositiveAmountSchema,
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
   expires_at: z.iso.datetime(),
-  download_url: z.url({ protocol: /^https$/ }).optional(),
+  download_url: signedMediaUrl.optional(),
 })
 
 const wireMediaBillingSchema = z.discriminatedUnion('state', [

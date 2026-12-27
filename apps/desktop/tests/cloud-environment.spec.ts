@@ -17,6 +17,7 @@ const complete = {
   downloadPageUrl: 'https://www.example.test/download',
   artifactOrigins: ['https://cdn.example.test'],
   apiBaseUrl: 'https://api.example.test/base', gatewayBaseUrl: 'https://gw.example.test',
+  mediaOrigins: ['https://objects.example.test:8443'],
   entitlementPublicKeys: [entitlementKey], catalogPublicKeys: [catalogKey],
 }
 const release = { unsigned: false, skipNotarization: false }
@@ -49,7 +50,7 @@ describe('cloud environment selection', () => {
     expect(selectPackagedCloud({ ...release, cloud: 'production' }, 'production', settings).environment).toBe('production')
   })
 
-  it.each(['apiBaseUrl', 'gatewayBaseUrl', 'entitlementPublicKeys', 'catalogPublicKeys', 'downloadPageUrl'] as const)(
+  it.each(['apiBaseUrl', 'gatewayBaseUrl', 'mediaOrigins', 'entitlementPublicKeys', 'catalogPublicKeys', 'downloadPageUrl'] as const)(
     'names a missing %s', (field) => {
       const { [field]: _omitted, ...settings } = complete
       expect(() => selectPackagedCloud({ ...release, cloud: 'staging' }, 'test', { staging: settings }))
@@ -58,7 +59,7 @@ describe('cloud environment selection', () => {
 
   it('names every missing setting of an unknown environment', () => {
     expect(() => selectPackagedCloud({ ...release, cloud: 'production' }, 'production', {}))
-      .toThrow('apiBaseUrl is missing; gatewayBaseUrl is missing; entitlementPublicKeys is missing; catalogPublicKeys is missing')
+      .toThrow('apiBaseUrl is missing; gatewayBaseUrl is missing; mediaOrigins is missing; entitlementPublicKeys is missing; catalogPublicKeys is missing')
   })
 
   it.each([
@@ -75,6 +76,14 @@ describe('cloud environment selection', () => {
   ])('rejects %j', (override, message) => {
     expect(() => resolvePackagedCloud('staging', { ...complete, ...override })).toThrow(message)
   })
+
+  it.each(['http://objects.test', 'https://localhost', 'https://127.0.0.1', 'https://*.test',
+    'https://user@objects.test', 'https://objects.test/path', 'https://objects.test?x', 'https://objects.test#x'])(
+    'rejects a non-public or inexact media origin %s', (value) => {
+      expect(() => resolvePackagedCloud('production', { ...complete, mediaOrigins: [...complete.mediaOrigins, value] }))
+        .toThrow('mediaOrigins must contain exact public HTTPS origins')
+    },
+  )
 
   it('keeps every checked-in environment complete or entirely unfilled', () => {
     for (const name of ['staging', 'production'] as const) {
@@ -114,6 +123,7 @@ describe('packaged cloud settings', () => {
       HUA_CLOUD_ENVIRONMENT: 'staging',
       HUA_ACCOUNT_API_BASE_URL: complete.apiBaseUrl,
       HUA_AI_GATEWAY_BASE_URL: complete.gatewayBaseUrl,
+      HUA_MEDIA_ORIGINS: JSON.stringify(complete.mediaOrigins),
       HUA_ENTITLEMENT_PUBLIC_KEYS: JSON.stringify({ 'https://api.example.test': [entitlementKey] }),
       HUA_CATALOG_PUBLIC_KEYS: JSON.stringify({ 'https://api.example.test': [catalogKey] }),
       HUA_CATALOG_ARTIFACT_ORIGINS: '[]',
@@ -123,11 +133,12 @@ describe('packaged cloud settings', () => {
   it('overrides inherited artifact origins even when malformed', async () => {
     const path = join(resources, CLOUD_RESOURCE)
     writePackagedCloud(path, selectPackagedCloud({ ...release, cloud: 'production' }, 'production', { production: complete }))
-    const inherited = { HUA_CATALOG_ARTIFACT_ORIGINS: '["https://dev.example"]' }
+    const inherited = { HUA_MEDIA_ORIGINS: 'invalid', HUA_CATALOG_ARTIFACT_ORIGINS: '["https://dev.example"]' }
     expect({ ...inherited, ...await packagedCloudEnvironment(resources) }).toEqual({
       HUA_CLOUD_ENVIRONMENT: 'production',
       HUA_ACCOUNT_API_BASE_URL: complete.apiBaseUrl,
       HUA_AI_GATEWAY_BASE_URL: complete.gatewayBaseUrl,
+      HUA_MEDIA_ORIGINS: JSON.stringify(complete.mediaOrigins),
       HUA_ENTITLEMENT_PUBLIC_KEYS: JSON.stringify({ 'https://api.example.test': [entitlementKey] }),
       HUA_CATALOG_PUBLIC_KEYS: JSON.stringify({ 'https://api.example.test': [catalogKey] }),
       HUA_CATALOG_ARTIFACT_ORIGINS: '[]',
@@ -161,11 +172,12 @@ describe('packaged cloud settings', () => {
     const inherited = {
       HUA_ACCOUNT_API_BASE_URL: 'https://attacker.example',
       HUA_CLOUD_ENVIRONMENT: 'production',
+      HUA_MEDIA_ORIGINS: 'invalid',
       HUA_CATALOG_ARTIFACT_ORIGINS: '{invalid-json',
     }
     expect({ ...inherited, ...await packagedCloudEnvironment(resources) }).toEqual({
       HUA_CLOUD_ENVIRONMENT: 'none', HUA_ACCOUNT_API_BASE_URL: '', HUA_AI_GATEWAY_BASE_URL: '',
-      HUA_ENTITLEMENT_PUBLIC_KEYS: '{}', HUA_CATALOG_PUBLIC_KEYS: '{}', HUA_CATALOG_ARTIFACT_ORIGINS: '[]',
+      HUA_MEDIA_ORIGINS: '[]', HUA_ENTITLEMENT_PUBLIC_KEYS: '{}', HUA_CATALOG_PUBLIC_KEYS: '{}', HUA_CATALOG_ARTIFACT_ORIGINS: '[]',
     })
     expect(warn).toHaveBeenCalledTimes(warns ? 1 : 0)
   })

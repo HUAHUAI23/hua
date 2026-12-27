@@ -25,6 +25,8 @@ export interface PinnedCloudTaskBinding {
 export interface CloudGenerationRouteOptions {
   readonly account: CloudAccess
   readonly trustedGatewayOrigin: string
+  /** Permit loopback media endpoints in development only. */
+  readonly allowLoopback?: boolean
   /** HTTPS object-storage origins permitted for presigned input uploads and output downloads without auth headers. */
   readonly trustedUploadOrigins?: readonly string[]
   /** Optional transport used exclusively for presigned PUT uploads when `trustedUploadOrigins` matches. */
@@ -63,11 +65,12 @@ export const name = 'hua-generation-route'
 export const inject = ['connections', 'credentials']
 
 /** Host deployment allowlist for credential-free presigned object-storage requests. */
-export type Config = Pick<CloudGenerationRouteOptions, 'trustedUploadOrigins'>
+export type Config = Pick<CloudGenerationRouteOptions, 'trustedUploadOrigins' | 'allowLoopback'>
 
-function uploadOrigin(value: string): string {
+function uploadOrigin(value: string, allowLoopback = false): string {
   const url = new URL(value)
-  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || url.pathname !== '/') {
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+  if (value !== url.origin || url.hostname.includes('*') || !isAllowedGatewayUrl(url) || (local && !allowLoopback)) {
     throw unavailable()
   }
   return url.origin
@@ -76,10 +79,11 @@ function uploadOrigin(value: string): string {
 /**
  * Mount the resolver. Only explicit real mode permits outbound requests.
  * @param ctx - Host providing the connection registry and credential service.
- * @param config - Trusted object-storage origins. Omission disables uploads and output downloads.
+ * @param config - Trusted object-storage origins. Only development may explicitly enable loopback origins.
  */
 export function apply(ctx: Context, config: Config = {}): void {
-  const trustedUploadOrigins = (config.trustedUploadOrigins ?? []).map(uploadOrigin)
+  const { allowLoopback = false } = config
+  const trustedUploadOrigins = (config.trustedUploadOrigins ?? []).map(value => uploadOrigin(value, allowLoopback))
   const real = process.env.HUA_MODEL_MODE === 'real'
   const transport = createHttpTransport(real ? fetch : () => {
     return Promise.reject(new GenerationError('Mock mode requires an offline generation fixture', 'HUA_GEN_UNSUPPORTED'))
@@ -89,7 +93,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     const resolver = createGenerationRouteResolver(ctx.connections, ctx.credentials, transport, lifetime.signal, () => {
       const account = real ? ctx.get('huaAccount') : undefined
       if (account?.state().phase !== 'signed-in') return undefined
-      return { account, trustedGatewayOrigin: account.gatewayBaseUrl, trustedUploadOrigins, uploadTransport: transport }
+      return { account, trustedGatewayOrigin: account.gatewayBaseUrl, trustedUploadOrigins, allowLoopback, uploadTransport: transport }
     })
     ctx.provide('generationRouteResolver', resolver)
     return () => { lifetime.abort() }
@@ -193,7 +197,10 @@ function resolveCloudRoute(
   if (!isAllowedGatewayUrl(base) || !isAllowedGatewayUrl(trusted) || base.origin !== trusted.origin) {
     throw unavailable()
   }
-  const allowedUploads = new Set((cloud.trustedUploadOrigins ?? []).map(uploadOrigin))
+  const allowedUploads = new Set((cloud.trustedUploadOrigins ?? []).map(value => uploadOrigin(value, cloud.allowLoopback)))
+  allowedUploads.add(trusted.origin)
+  const acceptsMedia = (url: URL) => (url.protocol === 'https:' || url.protocol === 'http:')
+    && allowedUploads.has(url.origin) && !url.username && !url.password
   const activeBinding = resolveActiveCloudBinding(cloud.account, pinned)
   return {
     connectionId: snapshot.id,
@@ -207,7 +214,7 @@ function resolveCloudRoute(
     signal: operation,
     acceptsDownload(value) {
       const url = URL.parse(value)
-      return url !== null && allowedUploads.has(url.origin) && !url.username && !url.password
+      return url !== null && acceptsMedia(url)
     },
     transport: {
       async request(input, init) {
@@ -219,7 +226,7 @@ function resolveCloudRoute(
         const currentBinding = resolveActiveCloudBinding(cloud.account, pinned)
         if (currentBinding !== activeBinding) throw unavailable()
         const target = new URL(request.url)
-        if (target.origin === trusted.origin && !target.username && !target.password) {
+        if (request.method !== 'PUT' && target.origin === trusted.origin && acceptsMedia(target)) {
           const cloudOp = await parseGatewayMediaOperation(request, request.method.toUpperCase(), target.pathname, submissionToken)
           requestSignal.throwIfAborted()
           if (resolveActiveCloudBinding(cloud.account, pinned) !== activeBinding) throw unavailable()
@@ -232,8 +239,7 @@ function resolveCloudRoute(
             throw error
           }
         }
-        if (request.method.toUpperCase() === 'PUT' && allowedUploads.has(target.origin)
-          && !target.username && !target.password && cloud.uploadTransport) {
+        if (request.method === 'PUT' && acceptsMedia(target) && cloud.uploadTransport) {
           request.headers.delete('Authorization')
           request.headers.delete('Cookie')
           const response = await cloud.uploadTransport.request(request, { signal: requestSignal, redirect: 'error' })

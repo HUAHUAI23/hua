@@ -4,7 +4,7 @@
 
 - `providerRetryPolicy('hua-cloud')` 固定返回 `maxRetries: 0`，禁止外层重试插件在缺帧、中断或已受理后自动重发整轮付费调用。
 - `listModels('hua-cloud')` 免费读取已验签目录中的对话模型；`prepareCall` 固化本次请求时的付费来源（必须为 `cloud`）、模型、只读云端连接和在线 `AccountBinding`。
-- 真实模式（`HUA_MODEL_MODE=real`）由装配方执行 `ctx.plugin(llmCloud, { catalog })`，`catalog` 与 `provideCloudConnections` 使用同一份已验签目录，缺少时启动失败。目录更新后替换模型列表并发出 `llm/models-updated`。对话模型的字段见 `src/catalog.ts`，内容不符时保留上一份列表并记录警告。其他模式使用内存 fake，不访问网关。
+- 产品 profile 在真实模式（`HUA_MODEL_MODE=real`）启用 `useHostCatalog`，由 `huaCatalog` 和登录状态更新三类只读连接。只有选择云端对话时才向助手和界面列出云端对话模型。独立装配时执行 `ctx.plugin(llmCloud, { catalog })`，`catalog` 与 `provideCloudConnections` 使用同一份已验签目录，缺少时启动失败。目录更新后替换模型列表并发出 `llm/models-updated`。对话模型的字段见 `src/catalog.ts`，内容不符时保留上一份列表并记录警告。其他模式使用内存 fake，不访问网关。
 - 目录条目带 `images`（`maxImages`、`maxEdge`、`maxBytes`）的模型声明图片输入，其余模型只声明文字，并带「不支持看图」标签供选择器显示。纯文字模型的图片由 `ctx.llm` 替换为文字说明。
 - 图片经 `ctx.attachments` 按模型上限缩放后以 `image_url` 内联发送，保持图文顺序。工具结果中的图片集中放在这组结果之后的一条 user 消息中。张数超限时抛出 `IMAGE_OFFLOAD_REQUIRED`，由 `dsh-compaction-image-offload` 移出旧图后重试。
 - 无法发送的内容、缺少附件服务或图片读取失败都在生成调用键之前报错，不发出付费请求。

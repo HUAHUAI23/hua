@@ -15,10 +15,11 @@ function publicAddress(address: string) {
   return ip.range() === 'unicast' && (ip.kind() === 'ipv4' || ((ip.toByteArray()[0] ?? 0) & 224) === 32)
 }
 
-async function request(url: URL, headers: Record<string, string>, signal: AbortSignal): Promise<IncomingMessage> {
+async function request(url: URL, headers: Record<string, string>, signal: AbortSignal, cloudLoopbackOrigin?: string): Promise<IncomingMessage> {
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw blocked()
   const host = url.hostname.replace(/^\[|\]$/g, '')
-  if (isIP(host) && !publicAddress(host)) throw blocked()
+  const local = url.origin === cloudLoopbackOrigin && ['localhost', '127.0.0.1', '::1'].includes(host)
+  if (isIP(host) && !local && !publicAddress(host)) throw blocked()
   signal.throwIfAborted()
   return new Promise((resolve, reject) => {
     const send = url.protocol === 'https:' ? https : http
@@ -26,6 +27,10 @@ async function request(url: URL, headers: Record<string, string>, signal: AbortS
     const req = send(url, {
       signal, headers, agent: false, ...options,
       lookup(name, _options, callback) {
+        if (local) {
+          callback(null, '127.0.0.1', 4)
+          return
+        }
         void lookup(name, { all: true }).then(records => {
           const first = records[0]
           if (!first || records.some(record => !publicAddress(record.address))) {
@@ -40,6 +45,8 @@ async function request(url: URL, headers: Record<string, string>, signal: AbortS
     req.end()
   })
 }
+
+export type DownloadConfig = Config & { cloudLoopbackOrigin?: string | undefined }
 
 export interface Resume {
   readonly target: string
@@ -73,7 +80,8 @@ function rangeTotal(response: IncomingMessage, resume: Resume) {
 }
 
 /** A validator belongs to the exact final URL. Never send it to a different redirect target. */
-export async function download(input: string, supplied: Readonly<Record<string, string>> | undefined, config: Config,
+export async function download(input: string, supplied: Readonly<Record<string, string>> | undefined,
+  config: DownloadConfig,
   signal: AbortSignal, resume?: Resume) {
   let url = URL.parse(input)
   if (!url) throw blocked()
@@ -85,7 +93,7 @@ export async function download(input: string, supplied: Readonly<Record<string, 
     const part = resume?.target === target ? resume : undefined
     const response = await request(url, part
       ? { ...headers, range: `bytes=${part.offset}-`, 'if-range': part.validator }
-      : headers, signal)
+      : headers, signal, config.cloudLoopbackOrigin)
     const status = response.statusCode
     const range = status === 206 && part ? rangeTotal(response, part) : undefined
     if (part && (status === 416 || status === 400 || status === 501 || (status === 206 && range === undefined))) {

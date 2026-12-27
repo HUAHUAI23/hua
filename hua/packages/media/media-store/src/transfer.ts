@@ -3,9 +3,9 @@ import { constants, createReadStream } from 'node:fs'
 import { copyFile, link, lstat, mkdir, open, readFile, readdir, rename, rm, truncate, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { download, httpDate, strongTag } from './download.ts'
+import { download, httpDate, strongTag, type DownloadConfig } from './download.ts'
 import { byteStream, checkLocation, errno, verify } from './files.ts'
-import { MediaError, type Config } from './types.ts'
+import { MediaError } from './types.ts'
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/)
 const checkpoint = z.object({
@@ -67,7 +67,7 @@ async function persist(base: string, state: Checkpoint) {
 
 /** A failed read keeps the verified prefix. Storage failures and rejected responses never publish bytes. */
 export async function transfer<T>(home: string, url: string, headers: Readonly<Record<string, string>> | undefined,
-  config: Config, signal: AbortSignal, consume: (path: string, sha256: string, bytes: number, hint?: string) => Promise<T>) {
+  config: DownloadConfig, signal: AbortSignal, consume: (path: string, sha256: string, bytes: number, hint?: string) => Promise<T>) {
   const folder = join(home, 'tmp', 'media-imports')
   await mkdir(folder, { recursive: true })
   checkLocation(home, folder)
