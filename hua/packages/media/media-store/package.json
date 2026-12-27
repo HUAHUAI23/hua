@@ -26,6 +26,7 @@
     "@deepseek-ai/dsh-host-webserver": "workspace:^"
   },
   "dependencies": {
+    "@hua/restart-guard": "workspace:~",
     "@deepseek-ai/schemastery": "workspace:~",
     "@hua/ffmpeg": "workspace:~",
     "@hua/media-derive": "workspace:~",

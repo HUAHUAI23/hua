@@ -2768,6 +2768,9 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/restart-guard':
+        specifier: workspace:~
+        version: link:../../foundation/restart-guard
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
@@ -2898,6 +2901,9 @@ importers:
       '@hua/playbooks':
         specifier: workspace:~
         version: link:../../content/playbooks
+      '@hua/restart-guard':
+        specifier: workspace:~
+        version: link:../../foundation/restart-guard
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
@@ -5186,6 +5192,9 @@ importers:
       '@hua/media-store':
         specifier: workspace:~
         version: link:../media-store
+      '@hua/restart-guard':
+        specifier: workspace:~
+        version: link:../../foundation/restart-guard
       zod:
         specifier: 4.6.6
         version: 4.6.6
@@ -5270,6 +5279,9 @@ importers:
       '@hua/media-derive':
         specifier: workspace:~
         version: link:../media-derive
+      '@hua/restart-guard':
+        specifier: workspace:~
+        version: link:../../foundation/restart-guard
       ipaddr.js:
         specifier: 2.5.0
         version: 2.5.0

@@ -1,5 +1,6 @@
 /** 将画布指定节点或整张画布选用的媒体按分镜或画布顺序导出到会话工作区文件夹，并生成清单。 */
 
+import { beginTransfer } from '@hua/restart-guard'
 import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { copyFile, link, lstat, open, rm } from 'node:fs/promises'
@@ -803,6 +804,7 @@ export function createCanvasExportMediaTool(
               totalBytes,
             })
 
+            await using _transfer = beginTransfer(ctx)
             const batchToken = randomUUID()
             const stagedPairs: Array<{ readonly tempPath: string; readonly destPath: string }> = []
             const publishedPaths: string[] = []

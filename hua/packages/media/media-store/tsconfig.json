@@ -8,6 +8,7 @@
     "src"
   ],
   "references": [
+    { "path": "../../foundation/restart-guard" },
     { "path": "../ffmpeg" },
     { "path": "../media-derive" },
     {

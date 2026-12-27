@@ -1,4 +1,6 @@
 /** 仅 Host 接触本机目标路径。 */
+import type { Context } from '@deepseek-ai/cordis'
+import { beginTransfer } from '@hua/restart-guard'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
@@ -44,13 +46,15 @@ async function chooseTarget(signal: AbortSignal) {
  * @param bytes - MED 登记的完整长度。
  * @param signal - 客户端断开时中断复制。
  * @param choose - 返回用户确认的路径，取消时返回空串。
+ * @param ctx - 复制成片期间注册重启检查的 Host 上下文。
  * @returns 对话框取消或原子替换成功。
  */
-export async function exportMovie(source: string, bytes: number, signal: AbortSignal, choose = chooseTarget): Promise<'saved' | 'cancelled'> {
+export async function exportMovie(source: string, bytes: number, signal: AbortSignal, choose = chooseTarget, ctx?: Context): Promise<'saved' | 'cancelled'> {
   try {
     const target = await choose(signal)
     if (!target) return 'cancelled'
     if (!isAbsolute(target)) throw new ComposeError('HUA_COMPOSE_EXPORT_FAILED')
+    await using _transfer = ctx && beginTransfer(ctx)
     const temporary = join(dirname(target), `.hua-${randomUUID()}.tmp`)
     const file = await open(temporary, 'wx', 0o600)
     try {

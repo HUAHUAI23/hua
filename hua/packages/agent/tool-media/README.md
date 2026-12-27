@@ -48,3 +48,5 @@ Host 插件通过 `ctx.huaTools` 注册 `media_view`、`canvas_import_media` 和
 | `maxImportFileBytes` | 1 GiB | 单个导入文件的上限，媒体库自身的上限同时有效 |
 | `maxBatchFiles` | 100 | 一次导入或导出的文件数上限 |
 | `ioChunkBytes` | 256 KiB | 每次读写的块大小，也是进度更新的粒度 |
+
+画布媒体导出从批量写入开始到临时文件清理结束阻止更新重启。

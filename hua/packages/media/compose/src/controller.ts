@@ -146,7 +146,7 @@ export class ComposeController extends TypertRemoteService {
     const store = this.ctx.mediaStore
     const object = store.get(task.outputMediaId)
     if (!object) throw new ComposeError('HUA_COMPOSE_MEDIA_UNAVAILABLE')
-    return exportMovie(store.pathFor(task.outputMediaId), object.bytes, signal)
+    return exportMovie(store.pathFor(task.outputMediaId), object.bytes, signal, undefined, this.ctx)
   }
 
   private async check(projectId: ProjectId, draft: ComposeDraft,
