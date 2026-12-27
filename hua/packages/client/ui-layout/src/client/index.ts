@@ -8,7 +8,6 @@ import type { CanvasLocaleKey } from './locales.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
-import type { ReferenceInsert } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-permission-presets/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -20,6 +19,7 @@ import {
   CanvasPane,
   CanvasTopicDock,
   type PaneInput,
+  type CanvasTopic,
   type CanvasFocus,
   type CanvasNodeReferenceItem,
   type CanvasNodeReferenceRequest,
@@ -108,7 +108,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
         /** Present settings while the toolbar supplies a close action. */
         closeSettings?: () => void
         /** Only a single selected node can be the implicit subject of a message. */
-        onTopicChange?: (topic: ReferenceInsert | undefined) => void
+        onTopicChange?: (topic: CanvasTopic | undefined) => void
         focus?: CanvasFocus
         sectionFocus?: { readonly sectionNodeId: import('@hua/ids').NodeId; readonly pinned?: boolean | undefined }
       }

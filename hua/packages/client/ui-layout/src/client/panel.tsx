@@ -12,8 +12,14 @@ import type { CanvasLocaleKey } from './locales.ts'
 import { Divider, useCanvasSplit, useComposerHeight } from './split.tsx'
 import css from './panel.module.css'
 
-interface Topic {
+/** The selected node owns the recognition of explicit mentions, including earlier titles. */
+export interface CanvasTopic {
+  readonly nodeId: NodeId
   readonly reference: ReferenceInsert
+  readonly mentionedIn: (draft: string) => boolean
+}
+
+interface Topic extends CanvasTopic {
   readonly dismiss: () => void
 }
 
@@ -36,7 +42,7 @@ export function CanvasTopicDock({ input, inputActions, t }: PropsRuntime<'conver
   const topic = useContext(TopicContext)
   const host = useRef<HTMLDivElement>(null)
   const token = topic?.reference.clipboardText
-  const implicit = token && !input.draft.includes(token) && input.phase === 'plain'
+  const implicit = topic && input.phase === 'plain' && !topic.mentionedIn(input.draft)
   useLayoutEffect(() => {
     const seat = host.current?.closest<HTMLElement>('[data-composer-seat]')
     if (!seat || !implicit || !token || (!input.draft.trim() && !input.attachmentIds.length)) return
@@ -485,20 +491,20 @@ function Workspace(props: (Props | (SharedProps & { standalone: Standalone })) &
   const [activeSession, setActiveSession] = useState<SessionReference | null>(null)
   const [commandOpen, setCommandOpen] = useState(false)
   const [draft, setDraft] = useState('')
-  const [subject, setSubject] = useState<ReferenceInsert>()
-  const [dismissed, setDismissed] = useState<string>()
-  const onTopicChange = useCallback((next: ReferenceInsert | undefined) => {
+  const [subject, setSubject] = useState<CanvasTopic>()
+  const [dismissed, setDismissed] = useState<NodeId>()
+  const onTopicChange = useCallback((next: CanvasTopic | undefined) => {
     setSubject(next)
-    setDismissed(undefined)
+    setDismissed(id => id === next?.nodeId ? id : undefined)
   }, [])
   const [sending, setSending] = useState(false)
   const split = useCanvasSplit(actions, canvas?.id, initial)
   const { mode, save, reveal, conversation: conversationRef, showCanvas, retrySave } = split
   const collapsed = mode === 'canvas'
   const closed = mode === 'closed'
-  const topic = !closed && subject && subject.ref !== dismissed
-    ? { reference: subject, dismiss: () => { setDismissed(subject.ref) } } : undefined
-  const prefix = topic && !draft.includes(topic.reference.clipboardText) ? topic.reference.clipboardText + ' ' : ''
+  const topic = !closed && subject && subject.nodeId !== dismissed
+    ? { ...subject, dismiss: () => { setDismissed(subject.nodeId) } } : undefined
+  const prefix = topic && !topic.mentionedIn(draft) ? topic.reference.clipboardText + ' ' : ''
   const session = standalone?.sessionId
   useComposerHeight(split.workspace, collapsed, !!session || !!activeSession)
   useEffect(() => home ? actions.collapseNavigation?.() : undefined, [actions, home])
@@ -823,7 +829,7 @@ export interface PaneInput {
   readonly focus: CanvasFocus | undefined
   readonly home: (() => void) | undefined
   readonly sending: boolean
-  readonly onTopicChange: (topic: ReferenceInsert | undefined) => void
+  readonly onTopicChange: (topic: CanvasTopic | undefined) => void
   readonly split: ReturnType<typeof useCanvasSplit>
 }
 

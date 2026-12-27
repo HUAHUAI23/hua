@@ -89,7 +89,7 @@ import {
 } from './section-focus.tsx'
 import { CanvasNodeToolbar, RunSlot } from './node-toolbar.tsx'
 import { Mirror, type Card, type Graph } from './mirror.ts'
-import { toCanvasNodeReferenceInsert } from './node-reference.tsx'
+import { extractCanvasNodeMentions, toCanvasNodeReferenceInsert } from './node-reference.tsx'
 import {
   defaultMediaUrlFor,
   type CanvasMediaVariant,
@@ -1639,8 +1639,11 @@ export function Surface({
   const selectedNodeId = selectedNode?.id
   const selectedTitle = selectedNode?.data.title
   useLayoutEffect(() => {
-    onTopicChange?.(selectedNodeId && selectedTitle !== undefined
-      ? toCanvasNodeReferenceInsert({ nodeId: selectedNodeId, title: selectedTitle }) : undefined)
+    onTopicChange?.(selectedNodeId && selectedTitle !== undefined ? {
+      nodeId: selectedNodeId,
+      reference: toCanvasNodeReferenceInsert({ nodeId: selectedNodeId, title: selectedTitle }),
+      mentionedIn: draft => extractCanvasNodeMentions(draft).some(mention => mention.nodeId === selectedNodeId),
+    } : undefined)
   }, [onTopicChange, selectedNodeId, selectedTitle])
   const changeSelectedVideoInput = useCallback(async (change: VideoInputChange) => {
     if (selectedNodeId) await changeVideoInput(selectedNodeId, change)
