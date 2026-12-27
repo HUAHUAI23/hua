@@ -25,3 +25,5 @@ Hua Host 通过 `ctx.mediaStore` 导入本地文件、Web 字节流或供应商 
 Host 在回环地址提供同源 `GET` 和 `HEAD /hua/media/<UUIDv7>`。用 `urlFor(id)` 取原件，用 `urlFor(id, 'thumb')`、`'poster'` 或 `'tail_frame'` 取派生图。`thumb` 适用于图片和视频，返回 WebP；`poster` 与 `tail_frame` 只适用于视频，返回原分辨率 PNG。首次请求时生成，并发请求共用一次派生。Desktop 由主进程注入 Cookie，非回环监听器拒绝访问。只接受单段 bytes Range，支持 If-Range 与 If-None-Match。原件和带 rev 的派生图允许私有长期缓存，不带 rev 时每次重验证，ETag 匹配即返回 304，不读取文件。FFmpeg 不可用时返回 503，视频无法解码等派生失败时返回 500，两者的 JSON 正文含错误码 `code` 且不缓存；原件的读取与播放不受影响。媒体不存在、字节缺失或类型不支持该派生时返回 404。不能把文件名、路径或凭据传进 URL。
 
 视频通过同一 `ctx.mediaDerive.derive` 服务请求 [poster、tail_frame 和 frames](../media-derive/README.md)。单图返回 bytes，多图返回 frames。视频抽帧默认最多 32 帧、视频最长 600000 毫秒，单项 PNG 总量最多 64 MiB，分别由 maxFrames、maxFrameDurationMs、maxFrameBytes 配置。媒体库迁移 v3 仅在本地索引保存抽帧时间序列，用于重启校验和重新生成。
+
+媒体入库期间按并发导入数阻止更新重启，完成或失败后解除。

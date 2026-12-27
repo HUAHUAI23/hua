@@ -17,6 +17,7 @@
     "src"
   ],
   "dependencies": {
+    "@hua/restart-guard": "workspace:~",
     "@deepseek-ai/dsh-jobs": "workspace:~",
     "@deepseek-ai/dsh-tools": "workspace:~",
     "@deepseek-ai/schemastery": "workspace:~",
