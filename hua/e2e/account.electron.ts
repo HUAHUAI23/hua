@@ -92,9 +92,13 @@ test('模型设置显式切换来源，对话和画布显示云端额度与报�
       await resizeWindow(1440, 900)
       const images = page.locator('.react-flow__node-image_generation')
       await images.click({ position: { x: 18, y: 18 } })
+      const originalId = await images.getAttribute('data-id')
+      if (!originalId) throw new Error('Missing image node id')
       await page.keyboard.press('ControlOrMeta+d')
       await expect(images).toHaveCount(2)
       const original = page.locator('.react-flow__node-image_generation:not(.selected)')
+      // The mirror can expose both nodes before the duplicate becomes selected.
+      await expect(original).toHaveAttribute('data-id', originalId)
       await original.click({ position: { x: 18, y: 18 }, modifiers: ['Shift'] })
       const runSelected = page.getByRole('button', { name: '运行选中节点' })
       await expect(page.getByText('预计 48 额度')).toBeInViewport()

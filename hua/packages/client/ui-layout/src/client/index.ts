@@ -80,6 +80,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
       scope: 'root'
       owner: {
         canvasId: CanvasId
+        conversationVisible?: boolean
         focus?: CanvasFocus
         sectionFocus?: { readonly sectionNodeId: import('@hua/ids').NodeId; readonly pinned?: boolean | undefined }
       }
