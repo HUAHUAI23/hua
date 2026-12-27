@@ -844,13 +844,18 @@ describe('会话操作画布', () => {
     session.append('user/message', createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '画一只猫' }] }), { surfaceOp: 'append' })
     expect(await call('list_canvases', {})).toMatchObject({ value: [{ canvasId, current: false }] })
     expect(ctx.canvas.list()).toHaveLength(1)
-    const results = await Promise.all([call('canvas_read', {}), call('canvas_add_nodes', { nodes: [{ title: '猫', text: '小猫' }] })])
+    const results = await Promise.all([call('canvas_read', {}), call('canvas_add_nodes', { nodes: [{ title: '猫', text: '小猫' }] }, 'cat')])
     for (const result of results) expect(result.isError).toBeFalsy()
     const id = ctx.sessionProjections.snapshot(session).values.huaCanvas
     assert(id)
     expect(ctx.canvas.get(id).title).toBe('画一只猫')
     expect(ctx.canvas.read(id).nodes).toHaveLength(1)
     expect(ctx.canvas.canvasForSession(session.id)).toBeUndefined()
+    const seq = ctx.canvas.read(id).seq
+    expect(ctx.canvas.undoAgentCall(id, 'cat', seq)).toBe('undone')
+    expect(ctx.canvas.read(id).nodes).toHaveLength(0)
+    expect(ctx.canvas.redoAgentCall(id, 'cat', seq)).toBe('available')
+    expect(ctx.canvas.read(id).nodes).toHaveLength(1)
     const checkpoint = ctx.sessionProjections.checkpoint(session)
     expect(await call('open_canvas', { canvasId })).toMatchObject({ value: { canvasId, current: true } })
     const events = await session.readEvents()
@@ -875,6 +880,31 @@ describe('会话操作画布', () => {
     expect(ctx.canvas.list()).toHaveLength(2)
   })
 
+  it('同名调用按卡片的写入序号撤销和重做，不借用主会话', async () => {
+    const { ctx, call, canvasId } = await createCanvasToolHost()
+    const other = await ctx.agentLoop.create(SessionId('other-chat'))
+    await other.ctx.plugin(toolCanvas)
+    ctx.canvasSelection.select(ctx.canvas, other.session, canvasId, 'open')
+    const name = 'canvas_add_nodes'
+    const callId = ToolCallId('same')
+    const args = (title: string) => ({ nodes: [{ title, text: title }] })
+    expect(await call(name, args('A'), callId)).toMatchObject({ value: { seq: 1 } })
+    const result = await executeModelToolFixture(ctx, {
+      agent: other, name, callId, arguments: args('B'), signal: new AbortController().signal,
+    })
+    expect(result).toMatchObject({ value: { seq: 2 } })
+    const titles = () => ctx.canvas.read(canvasId).nodes.map(node => node.data.title).sort()
+    expect(ctx.canvas.undoAgentCall(canvasId, callId)).toBe('unknown-call')
+    expect(ctx.canvas.undoAgentCall(canvasId, callId, 2)).toBe('undone')
+    expect(titles()).toEqual(['A'])
+    expect(ctx.canvas.redoAgentCall(canvasId, callId, 2)).toBe('available')
+    expect(titles()).toEqual(['A', 'B'])
+    expect(ctx.canvas.undoAgentCall(canvasId, callId, 1)).toBe('undone')
+    expect(titles()).toEqual(['B'])
+    expect(ctx.canvas.redoAgentCall(canvasId, callId, 1)).toBe('available')
+    expect(titles()).toEqual(['A', 'B'])
+  })
+
   it('两会话编辑同一张画布，保留主会话及各自的撤销来源，失效选择不能回写主画布', async () => {
     const { ctx, agent, call, canvasId } = await createCanvasToolHost()
     const other = await ctx.agentLoop.create(SessionId('second-chat'))
@@ -891,6 +921,12 @@ describe('会话操作画布', () => {
       { author: 'agent', sessionId: agent.session.id, callId: 'first' },
       { author: 'agent', sessionId: other.session.id, callId: 'canvas_add_nodes' },
     ]))
+    const otherSeq = ctx.canvas.describeChanges(canvasId, 0).find(change =>
+      change.origin.author === 'agent' && change.origin.sessionId === other.session.id)?.seq
+    assert.isDefined(otherSeq)
+    expect(ctx.canvas.undoAgentCall(canvasId, 'canvas_add_nodes', otherSeq)).toBe('undone')
+    expect(ctx.canvas.read(canvasId).nodes).toHaveLength(1)
+    expect(ctx.canvas.redoAgentCall(canvasId, 'canvas_add_nodes', otherSeq)).toBe('available')
     agent.session.append('hua/canvas-selected', { sessionId: agent.session.id, canvasId: newCanvasId(), source: 'open' }, { ignorable: true })
     const missing = await call('canvas_add_nodes', args)
     assert(missing.isError)

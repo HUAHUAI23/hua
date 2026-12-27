@@ -37,7 +37,7 @@ M1 范围包含节点变更卡、生图任务/结果卡和定位到画布。批�
 
 导航使用 metadata 中记录的 `canvasId` 和稳定 `nodeId`。点击后切换到对应画布并聚焦节点。若目标画布已删除或节点不存在，保持当前对话位置并显示可理解的不可定位状态，不静默跳到其他画布。
 
-新增与修改工具调用提供「撤销」动作。卡片先调用 CNV 的 `canUndoAgentCall(canvasId, callId)` 查询状态；可撤销时调用独立授权命令 `undoAgentCall(canvasId, callId)`。这两个命令不走 Remote `canvas.undo`，参数不接受 `author`、`sessionId` 或撤销范围。Host 从 `canvasId` 解析主会话，并验证 `callId` 对应该主会话中已记录的 Agent 工具调用，再撤销该调用对应的 Agent 撤销单元。
+新增与修改卡片用画布 ID、调用 ID 和工具回执的写入序号查询 `canUndoAgentCall`，用户点击时以相同参数调用 `undoAgentCall` 或 `redoAgentCall`。Host 核对序号对应的 Agent 写入和调用 ID，按真实发起会话与调用 ID 定位撤销组。参数不接受 `author`、`sessionId` 或撤销范围。
 
 撤销状态由 CNV 返回，卡片不从 Session 事件自行推断。UndoManager 历史在 Host 内存中，Host 重启后对应调用返回不可撤销状态 `history-cleared`；调用的变更被后续编辑覆盖时返回 `superseded`；调用已撤销时返回 `already-undone`。卡片在这三种状态下禁用按钮并显示对应原因，并在画布状态变化后重新查询。任务生成卡不显示撤销，因为生成和费用不能由画布撤销回滚。
 
@@ -80,7 +80,7 @@ M1 范围包含节点变更卡、生图任务/结果卡和定位到画布。批�
 - 重启后仅以相同 Session 事件与 `ctx.remote` 状态重建卡片，不触发 `canvas.apply`、`genTasks.create` 或 `mediaDerive`。
 - 状态事件乱序与重复测试确认任务卡只显示一次，采用服务端/持久记录的最新 `statusVersion`。
 - 路由测试覆盖定位成功、画布不存在、节点不存在、回到当前会话画布和焦点节点。
-- 撤销测试确认 CNV 验证主会话中的已记录 Agent tool call，并且独立授权命令只撤销对应调用；卡片查询 CNV 状态，在 Host 重启、后续编辑覆盖和已撤销时禁用按钮并显示原因。生成任务卡没有撤销动作。
+- 撤销测试确认 CNV 验证实际发起会话的 Agent 写入，并且独立授权命令只撤销对应调用；卡片查询 CNV 状态，在 Host 重启、后续编辑覆盖和已撤销时禁用按钮并显示原因。生成任务卡没有撤销动作。
 - 评测记录重复卡片率、unknown/error 回退可理解性、定位成功率和 Session 回放一致率。
 
 ## 7. 依赖与实施
