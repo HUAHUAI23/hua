@@ -4,9 +4,11 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 /** Input for first-message Session creation on a canvas. */
 export interface EnsureCanvasMainSessionRequest {
   readonly canvasId: CanvasId
+  /** Defer the main binding until a user message enters the inbox. */
+  readonly draft?: boolean
 }
 
-/** Bound Session identity ready for the caller to retain and open. */
+/** Session identity ready for the caller to retain and open. */
 export interface EnsureCanvasMainSessionValue {
   readonly sessionId: SessionId
 }

@@ -1,6 +1,6 @@
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type {} from '@deepseek-ai/dsh-client-ui-input-trigger/client'
+import type { ClientSessionContext } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import type {} from '@deepseek-ai/dsh-client-ui-reference/client'
 import { Mirror } from './mirror.ts'
 import { arrangeReferences, listMentionDocuments } from './mention-menu.ts'
@@ -1183,10 +1183,13 @@ function register(ctx: Context) {
       return { ok: false, reason: 'no-handler' }
     },
   }
-  const findCanvas = async (sessionId: string) =>
-    (await ctx.remote.canvas.list().then(unwrap)).items.find(item => item.sessionId === sessionId)
+  const findCanvas = async (sessionId: ClientSessionContext['sessionId']) => {
+    const draft = ctx.bail('hua/canvas/draft-target', sessionId)
+    return (await ctx.remote.canvas.list().then(unwrap)).items.find(item =>
+      item.sessionId === sessionId || (!item.sessionId && item.id === draft))
+  }
   const lookups = new WeakMap<AbortSignal, ReturnType<typeof findCanvas>>()
-  function boundCanvas(sessionId: string, signal: AbortSignal) {
+  function boundCanvas(sessionId: ClientSessionContext['sessionId'], signal: AbortSignal) {
     const current = lookups.get(signal)
     if (current) return current
     const lookup = findCanvas(sessionId)
@@ -1196,7 +1199,8 @@ function register(ctx: Context) {
   ctx.inject(['referenceCandidates'], scope => {
     scope.effect(() => scope.referenceCandidates.register(async (rows, session, workspace, query) => {
       const result = await ctx.remote.canvas.list()
-      const bound = result.ok && result.value.items.some(item => item.sessionId === session.sessionId)
+      const bound = result.ok && (ctx.bail('hua/canvas/draft-target', session.sessionId) !== undefined
+        || result.value.items.some(item => item.sessionId === session.sessionId))
       return arrangeReferences(rows, workspace, query, bound, result.ok ? result.value.desktopProfileDir : undefined)
     }), 'ui-canvas: session and file suggestions')
   })

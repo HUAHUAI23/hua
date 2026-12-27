@@ -4,21 +4,36 @@
 .homeHeader h1 { flex: 1; font-size: 20px; font-weight: 600; }
 .canvasList { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; padding: 0; list-style: none; }
 .canvasCard { display: flex; width: 100%; min-height: 88px; flex-direction: column; align-items: flex-start; justify-content: space-between; padding: 16px; text-align: left; }
-.commands { position: absolute; bottom: 100%; left: 12px; z-index: 2; display: grid; padding: 6px; max-height: 45vh; overflow: auto; background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 12px; box-shadow: var(--dsw-elevation-prominent); }
-.draft .commands button { border: none; text-align: left; }
-.draft { position: relative; display: flex; gap: 8px; width: min(760px, calc(100% - 32px)); margin: 16px auto; }
-.draft textarea { min-width: 0; flex: 1; min-height: 72px; resize: vertical; }
 .conversationBody { display: flex; flex: 1; min-height: 0; flex-direction: column; }
 .conversationBody > * { width: 100%; height: 100%; }
-.conversationEmpty { display: grid; height: 100%; place-items: center; color: var(--dsw-alias-label-secondary); }
+.guide {
+  position: absolute;
+  inset: 0 0 var(--dsh-composer-height, 152px);
+  display: flex;
+  overflow: auto;
+  padding: 20px;
+}
+.guide section { margin: auto; display: grid; gap: 8px; width: min(100%, 300px); }
+.guide h2 { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
+.guide button {
+  padding: 10px 12px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-1);
+  color: inherit;
+  font-size: 14px;
+  text-align: start;
+  cursor: pointer;
+}
+.guide button:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.guide button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .canvasPlaceholder { background: radial-gradient(var(--dsw-alias-border-l3) 1px, transparent 1px) 0 0 / 20px 20px; }
-.home button, .canvasHeader button, .workspace > [role=alert] button, .chatHeader button, .draft button { padding: 0 10px; height: 28px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 8px; background: var(--dsw-alias-bg-base); color: inherit; font-size: 13px; font-weight: 400; cursor: pointer; }
-.home button:hover, .canvasHeader button:hover, .workspace > [role=alert] button:hover, .chatHeader button:hover, .draft button:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.home button, .canvasHeader button, .workspace > [role=alert] button, .chatHeader button { padding: 0 10px; height: 28px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 8px; background: var(--dsw-alias-bg-base); color: inherit; font-size: 13px; font-weight: 400; cursor: pointer; }
+.home button:hover, .canvasHeader button:hover, .workspace > [role=alert] button:hover, .chatHeader button:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .home button { height: auto; padding: 8px 12px; border-radius: 8px; font-size: inherit; }
 .home .canvasCard { padding: 16px; border-radius: 12px; background: var(--dsw-alias-bg-layer-1); }
-.homeHeader button, .draft > button { background: var(--dsw-alias-button-primary-fill); border-color: transparent; color: var(--dsw-alias-label-primary-foreground); font-weight: 600; }
-.homeHeader button:hover, .draft > button:hover { background: var(--dsw-alias-button-primary-hover); }
-.draft textarea { background: var(--dsw-specific-input-major); color: inherit; padding: 12px; border-radius: 16px; border: 1px solid var(--dsw-alias-border-l3); }
+.homeHeader button { background: var(--dsw-alias-button-primary-fill); border-color: transparent; color: var(--dsw-alias-label-primary-foreground); font-weight: 600; }
+.homeHeader button:hover { background: var(--dsw-alias-button-primary-hover); }
 
 .workspace {
   position: relative;
@@ -81,14 +96,12 @@
 .workspace[data-mode=canvas] .canvasArea { grid-column: 1 / -1; margin: 12px 12px var(--composer-height, 140px); }
 /* The scroll body stays mounted. Only its resident composer remains interactive below the enlarged canvas. */
 .workspace[data-mode=canvas] .conversation { grid-column: 1 / -1; visibility: hidden; }
-.workspace[data-mode=canvas] .conversation :is([data-composer-seat], .draft) { visibility: visible; }
+.workspace[data-mode=canvas] .conversation [data-composer-seat] { visibility: visible; }
 .workspace > [role=alert], .workspace > [role=status] { position: absolute; z-index: 10; inset: 8px 16px auto; background: var(--dsw-alias-bg-base); padding: 12px; }
-.conversation .draft { flex: none; flex-wrap: wrap; box-sizing: border-box; width: min(100%, 820px); margin: 0 auto; padding: 12px; }
-.conversation .draft textarea { min-height: 80px; max-height: 35vh; }
 .topicSeat { padding-inline: var(--dsh-composer-side-clearance); }
 .topicSeat .topic { max-width: var(--dsh-composer-card-max-width); margin-inline: auto; }
 .topic { display: flex; flex-basis: 100%; min-width: 0; max-width: 100%; }
-.topic button, .draft .topic button {
+.topic button {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -102,9 +115,8 @@
   border-radius: 8px;
   cursor: pointer;
 }
-.topic button:hover, .draft .topic button:hover { border-color: var(--hua-reference); background: var(--hua-reference-bg); }
+.topic button:hover { border-color: var(--hua-reference); background: var(--hua-reference-bg); }
 .topic span:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.draft textarea::placeholder { color: var(--dsw-alias-label-secondary); opacity: 1; }
 @container (max-width: 560px) {
   .canvasHeader { padding: 6px; }
   .canvasHeader h1 { min-width: 100px; }

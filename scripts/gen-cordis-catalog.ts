@@ -341,6 +341,7 @@ export const EVENT_WALK_EXEMPTIONS: Record<string, string> = {
   'hua/assets/navigate': 'client-face asset board navigation signal — hua/packages/client/ui-cards/README.md owns the API',
   'hua/canvas/agent-edit': 'client-face canvas node edit activity signal — hua/packages/client/ui-layout/README.md owns the API',
   'hua/canvas/changed': 'client-face canvas update refresh signal — hua/packages/client/ui-layout/README.md owns the API',
+  'hua/canvas/draft-target': 'client-face canvas lookup by draft session ID — hua/packages/client/ui-layout/README.md owns the API',
   'hua/canvas/locate-conversation': 'client-face canvas-to-conversation message focus request — hua/packages/client/ui-layout/README.md owns the API',
   'hua/canvas/navigate': 'client-face canvas navigation signal — hua/packages/client/ui-layout/README.md owns the API',
   'hua/canvas/reference-nodes': 'client-face canvas-to-conversation node reference insertion request — hua/packages/client/ui-layout/README.md owns the API',

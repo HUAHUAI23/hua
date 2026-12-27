@@ -22,7 +22,7 @@ test.describe('「画一只猫」演示脚本（第 1–8 步）', () => {
       const conversation = workspace.locator('> aside')
       await expect(surface).toBeVisible()
       await expect(conversation).toBeVisible()
-      await expect(page.getByPlaceholder(/Describe what you want to create|描述你想创作的内容/)).toBeVisible()
+      await expect(page.locator('main[data-mode] aside [data-composer-input][contenteditable=true]')).toBeVisible()
 
       const surfaceBox = await surface.boundingBox()
       const conversationBox = await conversation.boundingBox()

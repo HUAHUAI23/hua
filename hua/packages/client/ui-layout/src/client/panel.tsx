@@ -1,6 +1,6 @@
-import { createContext, useContext, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import type { ModelBilling } from '@hua/ui-settings-models/client'
-import type { KeyboardEvent, ReactNode, SubmitEvent } from 'react'
+import { createContext, useContext, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import type { KeyboardEvent, ReactNode } from 'react'
 import type { PropsLocale, PropsRenderSlots, PropsRenderFactories, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ReferenceInsert } from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -23,12 +23,12 @@ interface Topic extends CanvasTopic {
   readonly dismiss: () => void
 }
 
-const TopicContext = createContext<Topic | undefined>(undefined)
+const TopicContext = createContext<{ topic: Topic | undefined; embedded: boolean }>({ topic: undefined, embedded: false })
 
-function TopicButton({ topic, t, disabled }: { topic: Topic; disabled: boolean } & PropsLocale<'huaCanvas'>) {
+function TopicButton({ topic, t }: { topic: Topic } & PropsLocale<'huaCanvas'>) {
   const label = t('topic') + topic.reference.label
   return <div className={css.topic}>
-    <button type="button" disabled={disabled} onClick={topic.dismiss} aria-label={t('removeTopic')} title={label}>
+    <button type="button" onClick={topic.dismiss} aria-label={t('removeTopic')} title={label}>
       <span>{label}</span><span aria-hidden="true">×</span>
     </button>
   </div>
@@ -38,9 +38,14 @@ function TopicButton({ topic, t, disabled }: { topic: Topic; disabled: boolean }
  * @param props - Input state and commands for the mounted conversation.
  * @returns A removable subject above the message field.
  */
-export function CanvasTopicDock({ input, inputActions, t }: PropsRuntime<'conversation.input.dock'> & PropsLocale<'huaCanvas'>) {
-  const topic = useContext(TopicContext)
+export function CanvasTopicDock({ session, input, inputActions, t }: PropsRuntime<'conversation.input.dock'> & PropsLocale<'huaCanvas'>) {
+  const { topic, embedded } = useContext(TopicContext)
+  const blank = embedded && session.blank && !session.promptAttempted && !session.running
+  const [scroll, setScroll] = useState<HTMLElement | null>(null)
   const host = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (blank) setScroll(host.current?.closest<HTMLElement>('[data-conversation-scroll]') ?? null)
+  }, [blank])
   const token = topic?.reference.clipboardText
   const implicit = topic && input.phase === 'plain' && !topic.mentionedIn(input.draft)
   useLayoutEffect(() => {
@@ -68,14 +73,30 @@ export function CanvasTopicDock({ input, inputActions, t }: PropsRuntime<'conver
       seat.removeEventListener('click', click, true)
     }
   }, [implicit, token, input, inputActions])
-  if (!topic || !implicit) return null
-  return <div ref={host} className={css.topicSeat}><TopicButton topic={topic} t={t} disabled={false} /></div>
+  if (!blank && !implicit) return null
+  const append = (text: string) => {
+    const end = input.draft.length
+    const addition = input.draft.trim() ? '\n' + text : text
+    if (inputActions.insertText(addition, { start: end, end, draftRev: input.draftRev })) {
+      scroll?.querySelector<HTMLElement>('[data-composer-input]')?.focus()
+    }
+  }
+  return <>
+    <div ref={host} className={css.topicSeat} hidden={!implicit}>
+      {implicit && <TopicButton topic={topic} t={t} />}
+    </div>
+    {blank && scroll && createPortal(<div className={css.guide}>
+      <section>
+        <h2>{t('guide')}</h2>
+        {(['scene', 'shots', 'style'] as const).map(key => <button key={key} type="button"
+          disabled={input.phase !== 'plain'} onClick={() => { append(t(key)) }}>{t(key)}</button>)}
+      </section>
+    </div>, scroll)}
+  </>
 }
 
-const draftCommands = ['screenplay', 'style', 'assetsExtract', 'storyboard', 'shotsCompile', 'review', 'watch'] as const
-
 type Translate = PropsLocale<'huaCanvas'>['t']
-type SharedProps = PropsRenderFactories & PropsLocale<'huaCanvas'> & { readonly actions: CanvasPanelInjected; readonly billing?: ModelBilling | undefined }
+type SharedProps = PropsRenderFactories & PropsLocale<'huaCanvas'> & { readonly actions: CanvasPanelInjected }
 type Props = SharedProps & PropsRenderSlots<'hua.canvas.inspector' | 'hua.canvas.conversation'>
 
 export interface CanvasFocus {
@@ -131,6 +152,7 @@ export interface CanvasPanelInjected {
   readonly saveView: (view: CanvasView) => Promise<void>
   readonly createCanvas: (title: string) => Promise<{ readonly id: CanvasId }>
   readonly ensureMainSession: (canvasId: CanvasId) => Promise<{ readonly sessionId: SessionId }>
+  readonly trackDraft?: (sessionId: SessionId, canvasId: CanvasId) => () => void
   readonly openSessionCanvas?: (sessionId: SessionId) => Promise<CanvasId>
   readonly retain: (sessionId: SessionId) => SessionReference
   /** Collapse the app navigation sidebar to its rail while the editor is open; returns the release function. */
@@ -474,9 +496,6 @@ function SessionWorkspace({ standalone, ...props }: SharedProps & { standalone: 
     open={requestOpen} opening={loading} openFailed={failed} />
 }
 
-const noBilling = () => undefined
-const noSubscription = () => () => {}
-
 function Workspace(props: (Props | (SharedProps & { standalone: Standalone })) & {
   canvas: CanvasMeta | undefined
   initial: CanvasView | undefined
@@ -486,38 +505,32 @@ function Workspace(props: (Props | (SharedProps & { standalone: Standalone })) &
   opening?: boolean
   openFailed?: boolean
 }) {
-  const { actions, billing, t, renderFactorySlot, canvas, home, initial, focus, open, opening } = props
+  const { actions, t, renderFactorySlot, canvas, home, initial, focus, open, opening } = props
   const standalone = 'standalone' in props ? props.standalone : undefined
-  const status = useSyncExternalStore(billing?.subscribe ?? noSubscription, billing?.get ?? noBilling)
-  const blocked = status && (status.failed || !status.sources.llm || (status.sources.llm === 'cloud' && Boolean(status.cloud.blocked)))
   const [activeSession, setActiveSession] = useState<SessionReference | null>(null)
-  const [commandOpen, setCommandOpen] = useState(false)
-  const [draft, setDraft] = useState('')
   const [subject, setSubject] = useState<CanvasTopic>()
   const [dismissed, setDismissed] = useState<NodeId>()
   const onTopicChange = useCallback((next: CanvasTopic | undefined) => {
     setSubject(next)
     setDismissed(id => id === next?.nodeId ? id : undefined)
   }, [])
-  const [sending, setSending] = useState(false)
   const split = useCanvasSplit(actions, canvas?.id, initial)
   const { mode, save, reveal, conversation: conversationRef, showCanvas, retrySave } = split
   const collapsed = mode === 'canvas'
   const closed = mode === 'closed'
   const topic = !closed && subject && subject.nodeId !== dismissed
     ? { ...subject, dismiss: () => { setDismissed(subject.nodeId) } } : undefined
-  const prefix = topic && !topic.mentionedIn(draft) ? topic.reference.clipboardText + ' ' : ''
   const session = standalone?.sessionId
   useComposerHeight(split.workspace, collapsed, !!session || !!activeSession)
   useEffect(() => home ? actions.collapseNavigation?.() : undefined, [actions, home])
   useLayoutEffect(() => {
     if (focus) showCanvas()
   }, [focus, showCanvas])
+  const openingSession = useRef<Promise<void> | null>(null)
   const retainRef = useRef<ReturnType<CanvasPanelInjected['retain']> | null>(null)
   const [failure, setFailure] = useState(false)
-  // A reconnect can expose a binding before the first prompt has been accepted.
-  const boundOnOpen = !!standalone || canvas?.sessionId !== undefined
-  const [restoring, setRestoring] = useState(boundOnOpen && !standalone)
+  const embedded = !standalone
+  const [restoring, setRestoring] = useState(embedded)
   const [retry, setRetry] = useState(0)
   const mounted = useRef(false)
   const isMounted = () => mounted.current
@@ -525,39 +538,25 @@ function Workspace(props: (Props | (SharedProps & { standalone: Standalone })) &
   modeRef.current = mode
   const activeSessionRef = useRef(activeSession)
   activeSessionRef.current = activeSession
-  const sendingRef = useRef(sending)
-  sendingRef.current = sending
-  const form = useRef<HTMLFormElement>(null)
-  const draftTextareaRef = useRef<HTMLTextAreaElement>(null)
-  const [draftFocus, setDraftFocus] = useState(0)
-  useEffect(() => {
-    const textarea = draftTextareaRef.current
-    if (draftFocus === 0 || !textarea || textarea.disabled) return
-    textarea.focus()
-    const end = textarea.value.length
-    textarea.setSelectionRange(end, end)
-  }, [draftFocus])
   const retrySession = useCallback(() => {
-    if (form.current) {
-      form.current.requestSubmit()
-      return
-    }
     setFailure(false)
     setRetry(value => value + 1)
   }, [])
-  const empty = useCallback(() => <div className={css.conversationEmpty}>{t('conversation')}</div>, [t])
   useEffect(() => {
     mounted.current = true
     let disposed = false
-    if (session) setActiveSession(null)
-    if (boundOnOpen && canvas && !session) {
+    let releaseDraft: (() => void) | undefined
+    if (embedded && canvas) {
       setRestoring(true)
-      void actions.ensureMainSession(canvas.id).then(async ({ sessionId }) => {
-        if (disposed) return
+      openingSession.current = actions.ensureMainSession(canvas.id).then(async ({ sessionId }) => {
+        if (disposed || retainRef.current) return
+        if (!canvas.sessionId) releaseDraft = actions.trackDraft?.(sessionId, canvas.id)
         const reference = actions.retain(sessionId)
         retainRef.current = reference
         await reference.ready
-        if (retainRef.current === reference) setActiveSession(reference)
+        if (retainRef.current !== reference) return
+        activeSessionRef.current = reference
+        setActiveSession(reference)
       }).catch(() => {
         if (!disposed) setFailure(true)
       }).finally(() => {
@@ -567,10 +566,12 @@ function Workspace(props: (Props | (SharedProps & { standalone: Standalone })) &
     return () => {
       disposed = true
       mounted.current = false
+      openingSession.current = null
+      releaseDraft?.()
       retainRef.current?.release()
       retainRef.current = null
     }
-  }, [actions, boundOnOpen, canvas?.id, session, retry])
+  }, [actions, canvas?.id, embedded, retry])
 
   useEffect(() => {
     if (!actions.onLocateConversation || !canvas) return
@@ -656,132 +657,19 @@ function Workspace(props: (Props | (SharedProps & { standalone: Standalone })) &
         return inserted ? { ok: true, count: request.nodes.length, expanded: false } : { ok: false, reason: 'insert-unavailable' }
       }
       if (!canvas || request.canvasId !== canvas.id) return { ok: false, reason: 'canvas-mismatch' }
-      if (activeSessionRef.current === null && !boundOnOpen && sendingRef.current) {
-        return { ok: false, reason: 'insert-unavailable' }
-      }
       const inserts = request.nodes.map(toFallbackNodeReference)
       const expanded = modeRef.current === 'canvas'
       if (expanded) reveal()
 
-      if (activeSessionRef.current === null && !boundOnOpen) {
-        const text = inserts.map(item => item.clipboardText).join(' ')
-        setDraft(previous => (previous.trim().length > 0 ? `${previous.trimEnd()} ${text} ` : `${text} `))
-        setDraftFocus(value => value + 1)
-        return { ok: true, count: inserts.length, expanded }
-      }
-
-      if (actions.insertReferences) {
-        let targetSessionId: SessionId
-        if (session) {
-          targetSessionId = session
-        } else if (activeSessionRef.current) {
-          try {
-            await activeSessionRef.current.ready
-            if (!isMounted()) return { ok: false, reason: 'session-failed' }
-            targetSessionId = activeSessionRef.current.sessionId
-          } catch {
-            return { ok: false, reason: 'session-failed' }
-          }
-        } else {
-          let reference: SessionReference | null = null
-          try {
-            const ensured = await actions.ensureMainSession(canvas.id)
-            if (!isMounted()) return { ok: false, reason: 'session-failed' }
-            reference = actions.retain(ensured.sessionId)
-            await reference.ready
-            if (!isMounted()) {
-              reference.release()
-              return { ok: false, reason: 'session-failed' }
-            }
-            const previous = retainRef.current
-            retainRef.current = reference
-            activeSessionRef.current = reference
-            setActiveSession(reference)
-            if (previous && previous !== reference) previous.release()
-            targetSessionId = ensured.sessionId
-          } catch {
-            reference?.release()
-            return { ok: false, reason: 'session-failed' }
-          }
-        }
-        const inserted = actions.insertReferences(targetSessionId, inserts)
-        if (!inserted) return { ok: false, reason: 'insert-unavailable' }
-        return { ok: true, count: inserts.length, expanded }
-      }
-
-      return { ok: false, reason: 'insert-unavailable' }
+      if (!session && !activeSessionRef.current) await openingSession.current
+      if (!isMounted()) return { ok: false, reason: 'session-failed' }
+      const target = session ?? activeSessionRef.current?.sessionId
+      if (!target) return { ok: false, reason: 'session-failed' }
+      if (!actions.insertReferences?.(target, inserts)) return { ok: false, reason: 'insert-unavailable' }
+      return { ok: true, count: inserts.length, expanded }
     })
-  }, [actions, boundOnOpen, canvas, session, reveal])
+  }, [actions, canvas, session, reveal])
 
-  const submit = async (event: SubmitEvent<HTMLFormElement>): Promise<void> => {
-    event.preventDefault()
-    if (!canvas || blocked || draft.trim() === '' || sendingRef.current) return
-    sendingRef.current = true
-    setSending(true)
-    setFailure(false)
-    try {
-      const { sessionId } = await actions.ensureMainSession(canvas.id)
-      if (!isMounted()) return
-      const reference = actions.retain(sessionId)
-      retainRef.current = reference
-      const binding = await reference.ready
-      if (!isMounted()) return
-      const latest = billing?.get()
-      if ((latest && (latest.failed || !latest.sources.llm)) || latest?.sources.llm !== status?.sources.llm
-        || (latest?.sources.llm === 'cloud' && (latest.cloud.blocked || latest.cloud.revision !== status?.cloud.revision))) {
-        reference.release()
-        retainRef.current = null
-        return
-      }
-      const result = await binding.session.prompt([{ type: 'text', text: prefix + draft }], 'queue')
-      if (!result.ok) throw new Error(result.error.message)
-      if (!isMounted()) return
-      activeSessionRef.current = reference
-      setActiveSession(reference)
-      setDraft('')
-    } catch {
-      if (!isMounted()) return
-      retainRef.current?.release()
-      retainRef.current = null
-      setFailure(true)
-    } finally {
-      sendingRef.current = false
-      if (mounted.current) setSending(false)
-    }
-  }
-
-  const draftForm = activeSession === null && !boundOnOpen ? <form data-first-message ref={form} className={css.draft}
-    onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setCommandOpen(false) }}
-    onKeyDown={event => {
-      if (event.nativeEvent.isComposing || event.defaultPrevented) return
-      if (event.key === 'Escape' && commandOpen) {
-        event.preventDefault()
-        event.stopPropagation()
-        setCommandOpen(false)
-        draftTextareaRef.current?.focus()
-      }
-      if (event.target !== draftTextareaRef.current || event.altKey || event.ctrlKey || event.metaKey) return
-      if (event.key === '/') {
-        event.preventDefault()
-        setCommandOpen(true)
-      } else if (event.key === 'Enter' && !event.shiftKey) {
-        event.preventDefault()
-        event.currentTarget.requestSubmit()
-      }
-    }}
-    onSubmit={event => { setCommandOpen(false); void submit(event) }}>
-    {billing && <billing.DraftNotice />}
-    {topic && prefix && <TopicButton t={t} topic={topic} disabled={sending} />}
-    <textarea ref={draftTextareaRef} disabled={sending} aria-label={t('message')} value={draft} onChange={event => { setDraft(event.currentTarget.value) }} placeholder={t('message')} />
-    {commandOpen && <div className={css.commands} role="group" aria-label={t('commands')}>
-      {draftCommands.map(command => <button key={command} type="button" onClick={() => {
-        setDraft(current => t(command) + ' ' + current)
-        setCommandOpen(false)
-        setDraftFocus(current => current + 1)
-      }}>{t(command)}</button>)}
-    </div>}
-    <button disabled={blocked || sending || draft.trim() === ''}>{sending ? t('loading') : t('send')}</button>
-  </form> : null
   const onKeyDown = useCallback((event: KeyboardEvent<HTMLElement>) => {
     if (event.defaultPrevented || event.nativeEvent.isComposing) return
     if (event.target instanceof Element && event.target.closest('[role="dialog"]')) return
@@ -809,23 +697,22 @@ function Workspace(props: (Props | (SharedProps & { standalone: Standalone })) &
     style={split.style} onKeyDown={onKeyDown}>
     <aside className={css.conversation} ref={conversationRef} aria-label={t('conversation')}>
       {closed && (home || (session && !standalone.hero)) && <header className={css.chatHeader}>
-        {home && <button type="button" disabled={sending} onClick={home}>{t('home')}</button>}
+        {home && <button type="button" onClick={home}>{t('home')}</button>}
         <button type="button" ref={split.openButton} disabled={opening} onClick={openCanvas}>{t('open')}</button>
       </header>}
-      <TopicContext.Provider value={topic}>
+      <TopicContext.Provider value={{ topic, embedded }}>
         {'standalone' in props ? props.standalone.content : <div className={css.conversationBody}>
-          <props.SessionProvider session={activeSession ?? undefined} empty={empty}>
+          <props.SessionProvider session={activeSession ?? undefined}>
             {props.renderSlot('hua.canvas.conversation', {})}
           </props.SessionProvider>
         </div>}
-        {draftForm}
       </TopicContext.Provider>
     </aside>
     {mode === 'docked' && <Divider split={split} label={t('resize')} />}
-    {canvas && renderFactorySlot('hua.canvas.pane', { canvas, focus, home, sending, split, onTopicChange })}
+    {canvas && renderFactorySlot('hua.canvas.pane', { canvas, focus, home, split, onTopicChange })}
     {props.openFailed && <Failure message="error" retry={openCanvas} t={t} />}
     {restoring && <p role="status">{t('loading')}</p>}
-    {failure && <Failure t={t} message={boundOnOpen ? 'sessionError' : 'sendError'} retry={retrySession} />}
+    {failure && <Failure t={t} message="sessionError" retry={retrySession} />}
     {activeSession && 'renderSlot' in props && props.renderSlot('hua.canvas.inspector', { sessionId: activeSession.sessionId })}
     {split.saveFailed && <Failure t={t} message="saveError" retry={retrySave} />}
   </Container>
@@ -835,13 +722,12 @@ export interface PaneInput {
   readonly canvas: CanvasMeta
   readonly focus: CanvasFocus | undefined
   readonly home: (() => void) | undefined
-  readonly sending: boolean
   readonly onTopicChange: (topic: CanvasTopic | undefined) => void
   readonly split: ReturnType<typeof useCanvasSplit>
 }
 
 /** The surface stays mounted and inert when the user closes the canvas. */
-export function CanvasPane({ canvas, focus, home, sending, split, onTopicChange, t, renderSlot }: PaneInput & PropsLocale<'huaCanvas'> & PropsRenderSlots<'hua.canvas.actions' | 'hua.canvas.surface'>) {
+export function CanvasPane({ canvas, focus, home, split, onTopicChange, t, renderSlot }: PaneInput & PropsLocale<'huaCanvas'> & PropsRenderSlots<'hua.canvas.actions' | 'hua.canvas.surface'>) {
   const { save, reveal } = split
   const collapsed = split.mode === 'canvas'
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -849,7 +735,7 @@ export function CanvasPane({ canvas, focus, home, sending, split, onTopicChange,
   const onUndoChange = useCallback((command: (() => void) | undefined) => { setUndo(() => command) }, [])
   return <section className={css.canvasArea} inert={split.mode === 'closed'}>
     <header className={css.canvasHeader}>
-      {home && <button type="button" disabled={sending} onClick={home}>{t('home')}</button>}
+      {home && <button type="button" onClick={home}>{t('home')}</button>}
       {renderSlot('hua.canvas.actions', { canvasId: canvas.id })}
       <h1 title={canvas.title}>{canvas.title}</h1>
       <div className={css.layoutGroup} role="group" aria-label={t('layoutControls')} data-layout-controls="true">
