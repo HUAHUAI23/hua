@@ -21,7 +21,7 @@ UI-LAYOUT 按[界面升级 §2](../design/ui-refresh.md#2-布局)组合左侧对
 
 ## 3. 服务接口
 
-`@hua/ui-layout-host` 注册 `canvasLayout.ensureMainSession({ canvasId }, signal?)`。Client 通过 `ctx.remote.canvasLayout` 调用，结果为 `RemoteResult<{ sessionId: SessionId }>`。Host 通过 CNV 读取和原子绑定会话 ID，使用 harness 的 `sessionController.resolveAgent` 打开会话。仅当返回 `session/not-found` 时调用 `sessionController.create`，其他错误直接返回给调用方。
+`@hua/ui-layout-host` 注册 `canvasLayout.ensureMainSession({ canvasId, draft? }, signal?)`。Client 通过 `ctx.remote.canvasLayout` 调用，结果为 `RemoteResult<{ sessionId: SessionId }>`。Host 通过 CNV 读取和原子绑定会话 ID，使用 harness 的 `sessionController.resolveAgent` 打开会话。仅当返回 `session/not-found` 时调用 `sessionController.create`，其他错误直接返回给调用方。
 
 普通会话点击「打开画布」时，`canvasLayout.openSessionCanvas(sessionId)` 校验本机所有者，解析已有会话并调用 `canvasSelection.target`。助手已选画布优先，其次是绑定的主画布，均不存在才按会话主题创建。打开结果节点时按事件给出的画布与节点定位，不改绑主会话。
 
@@ -32,9 +32,9 @@ Client 导航使用 harness 的 `ctx.layout.selectPanel(panelId)`，数据读取
 | `openCanvas(canvasId)` | 加载元信息，选择画布 keyed main panel，恢复已有主会话或显示未发消息的输入区 |
 | `openHome()` | 选择首页 main panel |
 | 关闭画布 | 隐藏画布并保留当前会话和视口。重新打开时，画布页恢复原画布，普通会话重新确认助手的目标，目标未变时复用原实例和视口 |
-| 首次发送消息 | Client 调用 `canvasLayout.ensureMainSession({ canvasId })`；Host 先读 `canvases.session_id`，为空时生成 UUIDv7 候选 ID 并调用 CNV `bindSession`，随后用最终绑定 ID 打开或创建 Session。Client 取得该会话引用后调用 `session.prompt` 发送消息 |
+| 首次发送消息 | 画布页以 `draft: true` 打开会话。首条用户消息入队时 Host 用 CNV `bindSession` 固定主会话，输入框继续使用原会话 |
 
-M1 一张画布只有一个主会话，`canvases.session_id` 可为空。打开画布不创建会话，第一次发送消息时才创建。`ensureMainSession` 可并发重试；CNV `bindSession` 在单个 SQLite 事务中只设置空绑定并返回最终绑定值。绑定可能指向尚未创建的 Session。并发调用和创建失败后的重试复用同一绑定 ID，已存在时直接打开。导航参数不放进 Session 历史。助手的 `open_canvas` 只写入会话操作目标，不调用面板导航或 `ensureMainSession`，详见 [CNV §3](CNV.md#3-服务接口)。
+M1 一张画布只有一个主会话，`canvases.session_id` 可为空。打开未绑定画布时，与普通新会话一样使用空白 Session，按画布 ID 隔离并在重开时复用，不写入画布绑定，也不列入最近会话。文字创作等未传 `draft` 的调用立即绑定同一候选 ID。`ensureMainSession` 可并发重试；CNV `bindSession` 在单个 SQLite 事务中只设置空绑定并返回最终绑定值。绑定可能指向尚未创建的 Session。并发调用和创建失败后的重试复用同一绑定 ID，已存在时直接打开。导航参数不放进 Session 历史。助手的 `open_canvas` 只写入会话操作目标，不调用面板导航或 `ensureMainSession`，详见 [CNV §3](CNV.md#3-服务接口)。
 
 ## 4. 数据
 
@@ -75,7 +75,7 @@ M1 一张画布只有一个主会话，`canvases.session_id` 可为空。打开�
 
 - 插件 slot 注册、画布/home/conversation 导航及插件卸载 disposer。
 - keyed panel 不存在、Remote 失败、Host 重连与 Session 恢复失败。
-- 打开无主会话的画布不创建 Session，首次消息与并发重试只绑定一个主会话。
+- 打开无主会话的画布不写入主会话绑定，首次消息与并发重试只绑定一个主会话。
 - 画布切换恢复对应主会话，插件卸载清理 SessionProvider 与订阅。
 - Playwright 覆盖新建画布、首条消息、画布间切换、分隔线操作、单栏切换和普通会话打开画布。
 

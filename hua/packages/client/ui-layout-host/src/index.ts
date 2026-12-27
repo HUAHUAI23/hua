@@ -5,7 +5,7 @@ import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type {} from '@hua/policy'
 import { CanvasError } from '@hua/canvas'
 import type {} from '@hua/canvas/selection'
-import { uuidv7 } from '@hua/ids'
+import type { CanvasId } from '@hua/ids'
 import type { EnsureCanvasMainSessionRequest, EnsureCanvasMainSessionValue, SessionCanvasValue } from './types.ts'
 
 /** UI-LAYOUT owns the first-message Session lifecycle. */
@@ -13,17 +13,32 @@ export class CanvasSessionRemoteController extends TypertRemoteService {
   static inject = ['canvas', 'canvasSelection', 'huaPolicy', 'remoteAccess', 'sessionController', 'typert', 'typertGateway']
   private readonly opening = new Map<SessionId, Promise<void>>()
 
+  private readonly drafts = new Map<SessionId, CanvasId>()
+
   constructor(ctx: Context) {
     super(ctx, 'canvasSessionRemote', { namespace: 'canvasLayout' })
+    this.ctx.on('agent/inbox/inserted', ({ agent, message }) => {
+      if (message.source.kind !== 'user') return
+      const id = agent.session.id
+      const canvasId = this.drafts.get(id)
+      if (!canvasId) return
+      const bound = this.ctx.canvas.bindSession(canvasId, id)
+      if (bound !== id) throw new CanvasError('Canvas session changed', 'HUA_CANVAS_STORAGE_FAILED')
+      this.drafts.delete(id)
+    })
   }
 
-  /** Bind a candidate Session identity before creating it, making concurrent calls idempotent. */
+  /** Reuse the same blank Session on reopen, including after a Host restart. Explicit consumers bind immediately. */
   @Remote('ensureMainSession')
   async ensureMainSession(request: EnsureCanvasMainSessionRequest, signal: AbortSignal): Promise<EnsureCanvasMainSessionValue> {
     signal.throwIfAborted()
     const meta = this.ctx.canvas.list().find(canvas => canvas.id === request.canvasId)
     if (meta === undefined) throw new CanvasError('Canvas was not found', 'HUA_CANVAS_NOT_FOUND')
-    const sessionId = meta.sessionId ?? this.ctx.canvas.bindSession(request.canvasId, SessionId(uuidv7()))
+    const candidate = SessionId(`canvas-${meta.id}`)
+    const draft = !meta.sessionId && request.draft
+    const sessionId = meta.sessionId ?? (draft ? candidate : this.ctx.canvas.bindSession(meta.id, candidate))
+    if (draft) this.drafts.set(sessionId, meta.id)
+    else this.drafts.delete(sessionId)
     let pending = this.opening.get(sessionId)
     if (pending === undefined) {
       pending = this.openSession(sessionId).finally(() => { this.opening.delete(sessionId) })
