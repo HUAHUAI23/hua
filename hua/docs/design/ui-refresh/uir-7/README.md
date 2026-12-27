@@ -17,6 +17,15 @@
 | 生成模型 · 已统一 | ![生成模型改前亮色](before-generation-light.png) | ![生成模型改后亮色](generation-light.png) | ![生成模型改前暗色](before-generation-dark.png) | ![生成模型改后暗色](generation-dark.png) |
 | 对话与画布 · 已统一 | ![对话与画布改前亮色](before-split-light.png) | ![对话与画布改后亮色](split-light.png) | ![对话与画布改前暗色](before-split-dark.png) | ![对话与画布改后暗色](split-dark.png) |
 
+## macOS 设置侧栏回归
+
+在 Linux Electron 的 1440 × 900 窗口中设置 `html[data-platform="darwin"]`，对比本次修复前后同一通用页。两种主题均只有左上角 220 × 48 像素发生变化。修复后，横坐标 100 处的第 16 和 56 像素行底色一致，亮色为 `#f3f1ec`，暗色为 `#1f1e1b`。返回按钮保留 48 像素的系统窗口按钮避让区。此验证未覆盖原生 macOS 窗口按钮。
+
+| 主题 | 修复前 | 修复后 |
+| --- | --- | --- |
+| 亮色 | ![亮色侧栏顶部断开](before-darwin-light.png) | ![亮色侧栏延伸到窗口顶部](darwin-light.png) |
+| 暗色 | ![暗色侧栏顶部断开](before-darwin-dark.png) | ![暗色侧栏延伸到窗口顶部](darwin-dark.png) |
+
 ## 其他完整窗口
 
 | 页面或弹窗 | 亮色 | 暗色 |

@@ -49,7 +49,7 @@
 .surface [data-node-id][data-agent-highlighted=true] {
   outline: 2px solid var(--hua-reference);
   outline-offset: 2px;
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md);
 }
 .versionLabel {
   position: absolute;
@@ -57,7 +57,7 @@
   padding: 2px 6px;
   background: var(--dsw-alias-bg-base);
   color: var(--ink);
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md);
   font-size: 13px;
   line-height: 18px;
   pointer-events: none;
@@ -1860,8 +1860,8 @@
   overflow: auto;
   overscroll-behavior: contain;
   background: var(--dsw-alias-bg-base);
-  border: 1px solid var(--dsw-alias-border-l3);
-  border-radius: 12px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-lg);
   box-shadow: 0 2px 5px #00000008, 0 10px 30px -12px #0003;
 }
 .draftDock {
@@ -1893,11 +1893,11 @@
 .promptHeading span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .promptConflict > :not(q) { flex: none; }
 .promptConflict q { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.promptConflict button { background: var(--dsw-alias-bg-layer-2); color: var(--ink); border: 1px solid var(--dsw-alias-border-l3); height: 30px; padding-inline: 8px; font-size: 13px; border-radius: 8px; cursor: pointer; }
-.composer .run[type=submit] { width: auto; padding-inline: 14px; border-radius: 8px; font-size: 13px; }
+.promptConflict button { background: var(--dsw-alias-bg-layer-1); color: var(--ink); border: 0.5px solid var(--dsw-alias-border-l3); height: 30px; padding-inline: 8px; font-size: 13px; border-radius: var(--dsw-radius-md); cursor: pointer; }
+.composer .run[type=submit] { width: auto; padding-inline: 14px; border-radius: var(--dsw-radius-md); font-size: 13px; }
 .composeBody {
-  border: 1px solid var(--dsw-alias-border-l3);
-  border-radius: 8px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
   display: grid;
   grid-template-columns: fit-content(45%) minmax(0, 1fr);
   gap: 12px;

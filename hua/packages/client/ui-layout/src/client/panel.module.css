@@ -133,10 +133,12 @@
   color: var(--hua-reference-text);
   background: var(--hua-reference-bg);
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md);
   cursor: pointer;
 }
-.topic button:hover { border-color: var(--hua-reference); background: var(--hua-reference-bg); }
+@media (hover: hover) {
+  .topic button:hover { border-color: var(--hua-reference); background: var(--hua-reference-bg); }
+}
 .topic span:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 @container (max-width: 560px) {
   .canvasHeader { padding: 6px; }

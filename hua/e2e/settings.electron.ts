@@ -2,6 +2,39 @@
 import { expect, test } from 'playwright/test'
 import { withApp } from './fixtures.ts'
 
+test('macOS 设置导航在亮暗主题下延伸到窗口顶部，返回按钮避开系统按钮', async () => {
+  await withApp(async ({ page, resizeWindow }) => {
+    await resizeWindow(1440, 900)
+    await page.evaluate(() => {
+      document.documentElement.dataset.platform = 'darwin'
+      delete document.documentElement.dataset.windowsTitlebar
+    })
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    const settings = page.getByRole('dialog')
+    const button = (name: string) => settings.getByRole('button', { name, exact: true })
+    await button('General').click()
+    await button('English').click()
+    await page.getByRole('menuitem', { name: '中文' }).click()
+    const nav = settings.getByRole('navigation')
+    await expect(nav).toHaveCSS('width', '220px')
+    for (const [mode, label, fill] of [
+      ['light', '浅色', 'rgb(243, 241, 236)'],
+      ['dark', '深色', 'rgb(31, 30, 27)'],
+    ] as const) {
+      await button(label).click()
+      await expect(nav).toHaveCSS('background-color', fill)
+      await page.mouse.move(1, 1)
+      await page.screenshot({ path: test.info().outputPath(`darwin-${mode}.png`), animations: 'disabled' })
+      const colors = await page.evaluate(() => [16, 56].map(y => {
+        const element = document.elementFromPoint(100, y)
+        return element && getComputedStyle(element).backgroundColor
+      }))
+      expect.soft(colors).toEqual([fill, fill])
+      expect(await button('返回').evaluate(el => el.getBoundingClientRect().top)).toBeGreaterThanOrEqual(48)
+    }
+  })
+})
+
 test('设置按用途分组，切换主题和模型分类后返回原会话', async () => {
   await withApp(async ({ page, resizeWindow }) => {
     await resizeWindow(1440, 900)
