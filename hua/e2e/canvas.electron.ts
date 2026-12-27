@@ -1277,6 +1277,7 @@ test('从画布保存视频片段，在对话中引用并在素材库预览', as
     }
     await chat('查看画布')
     const composer = page.locator('aside [data-composer-input]')
+    await expect(composer).toHaveText('')
     await composer.press('@')
     const clipName = /旧港 · (Video|视频) 1/
     const option = page.getByRole('option').filter({ hasText: clipName })
@@ -1343,6 +1344,7 @@ test('从画布存为角色声音，在对话中引用并在素材库试听', as
     await expect(dialog).toHaveCount(0)
     await chat('查看画布')
     const composer = page.locator('aside [data-composer-input]')
+    await expect(composer).toHaveText('')
     await composer.press('@')
     const option = page.getByRole('option').filter({ hasText: /林岚.*(Primary voice|主声音)/ })
     await expect(option).toBeVisible()
