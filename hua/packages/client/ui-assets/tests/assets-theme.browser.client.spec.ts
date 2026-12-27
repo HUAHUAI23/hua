@@ -163,6 +163,8 @@ const actions = {
         },
       ],
       images: [],
+      videos: [],
+      voices: [],
     }
   },
   upsertAsset: async () => { throw new Error('unused') },

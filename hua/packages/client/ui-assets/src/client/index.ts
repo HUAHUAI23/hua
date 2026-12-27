@@ -182,6 +182,8 @@ function registerAssets(ctx: Context): void {
     saveVariant: (request) => ctx.remote.assetActions.saveVariant(request).then(unwrap),
     deleteAsset: (id) => ctx.remote.storyAssets.delete(id).then(unwrap),
     deleteVariant: (id) => ctx.remote.storyAssets.deleteVariant(id).then(unwrap),
+    removeVideo: (id, mediaId) => ctx.remote.storyAssets.changeVideo(id, { mediaId, action: 'remove' }).then(unwrap),
+    changeVoice: (id, mediaId, action) => ctx.remote.storyAssets.changeVoice(id, { mediaId, action }).then(unwrap),
     addImage: (variantId, input) => ctx.remote.storyAssets.addImage(variantId, input).then(unwrap),
     updateImage: (id, input) => ctx.remote.storyAssets.updateImage(id, input).then(unwrap),
     removeImage: (imageId) => ctx.remote.storyAssets.removeImage(imageId).then(unwrap),

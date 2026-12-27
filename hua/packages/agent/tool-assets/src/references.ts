@@ -13,7 +13,8 @@ export function deletionPreview(ctx: Context, asset: AssetDetail) {
   const names = assetNames(ctx.storyAssets.list(scope))
   const keys = new Set([asset.refKey, ...asset.variants.map(v => v.refKey), ...asset.images.map(i => i.refKey)])
   const media = new Set(asset.images.map(image => image.mediaId))
-  if (asset.voiceMediaId) media.add(asset.voiceMediaId)
+  for (const video of asset.videos) media.add(video.mediaId)
+  for (const voice of asset.voices) media.add(voice)
   function mentions(text: string) {
     const encoded = names.encode(text).text
     return [...encoded.matchAll(/(?<!@)@([\w-]+)/g)].some(match => keys.has(match[0].slice(1)))

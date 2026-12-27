@@ -947,7 +947,7 @@ export const zh: Record<PlaybooksLocaleKey, string> = {
   exportStale: '稿件或依据已变更',
   exportWarning: '只导出有效的已采用稿件。跳过以下稿件并继续吗？',
   exportEmpty: '当前范围内没有可导出的已采用稿件。',
-  creativeNotes: '剧本创作备注',
+  creativeNotes: '创作备注',
   notesConflict: '备注已在别处更新，自动保存已暂停。请对照最新备注，选择要保留的内容。',
   notesLatest: '最新备注',
   notesReplace: '用我的输入替换最新备注',

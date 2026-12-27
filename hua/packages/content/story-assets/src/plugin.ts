@@ -23,9 +23,10 @@ export function apply(ctx: Context): void {
     ctx.effect(() => ctx.huaDb.registerBackupTable({ table, entityType }), table)
   }
   ctx.effect(() => ctx.mediaStore.registerOwnerKind('story_asset_image', 'backup'), 'story asset image references')
+  ctx.effect(() => ctx.mediaStore.registerOwnerKind('story_asset_video', 'backup'), 'story asset video references')
   ctx.effect(() => ctx.mediaStore.registerOwnerKind('story_asset_voice', 'backup'), 'story asset voice references')
   ctx.inject(['canvas'], scope => {
-    for (const kind of ['story_asset_image', 'story_asset_voice'] as const) {
+    for (const kind of ['story_asset_image', 'story_asset_voice', 'story_asset_video'] as const) {
       scope.effect(() => scope.mediaStore.registerOwnerScope(kind, storyAssetProjectScope(scope.huaDb, scope.canvas, kind)), `${kind} project scope`)
     }
   })

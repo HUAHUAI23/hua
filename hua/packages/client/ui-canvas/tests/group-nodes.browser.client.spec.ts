@@ -176,6 +176,7 @@ let wakeRuns
 let nextRunGroupError = null
 
 window.__groupTestBridge = {
+  cancelRequests: [],
   pushRunUpdate: update => {
     runQueue.push(update)
     wakeRuns?.()
@@ -223,8 +224,12 @@ const generation = {
     }, 20)
     return { id: runId, createdAt: 1000 }
   },
-  cancelRun: async () => {
-    runQueue.push({ nodeId: flowGroupId, runId: 'flow-group-run-1', status: 'cancelled', createdAt: 1000, updatedAt: 1020 })
+  cancelRun: async runId => {
+    window.__groupTestBridge.cancelRequests.push(runId)
+    runQueue.push(
+      { nodeId: flowGroupId, runId, status: 'cancelled', createdAt: 1000, updatedAt: 1020 },
+      { nodeId: shot2, runId, status: 'cancelled', createdAt: 1000, updatedAt: 1020 },
+    )
     wakeRuns?.()
   },
   nodeRunStates: async () => [],
@@ -361,9 +366,19 @@ describe('canvas flow_group and node_group browser flow', () => {
       await page.screenshot({ path: screenshotPath })
       expect(existsSync(screenshotPath)).toBe(true)
 
-      // Cancel group run and verify cancelled badge.
-      await page.click(`[data-group-id="${ids.flowGroupId}"] [data-action="cancel-group-run"]`)
-      await page.waitForSelector(`[data-group-id="${ids.flowGroupId}"] [data-group-run-status="cancelled"]`, { timeout: 5000 })
+      // Cancellation clears the badge and allows a new run once the last member stops.
+      const group = `[data-group-id="${ids.flowGroupId}"]`
+      await page.click(`${group} [data-action="cancel-group-run"]`)
+      await page.waitForSelector(`${group}[data-group-status="cancelled"]`, { timeout: 5000 })
+      await page.waitForSelector(`[data-node-toolbar="${ids.flowGroupId}"] button[aria-label="运行整组"]:enabled`, { timeout: 5000 })
+      expect(await page.evaluate(selector => {
+        const bridge = Reflect.get(window, '__groupTestBridge') as { cancelRequests: string[] }
+        return {
+          cancelRequests: bridge.cancelRequests,
+          badges: document.querySelectorAll(`${selector} [data-group-run-status]`).length,
+          cancelButtons: document.querySelectorAll(`${selector} [data-action="cancel-group-run"]`).length,
+        }
+      }, group)).toEqual({ cancelRequests: ['flow-group-run-1'], badges: 0, cancelButtons: 0 })
 
       // Collapse node_group and verify its collapsed attribute flips.
       await page.click(`[data-group-id="${ids.nodeGroupId}"] [data-action="toggle-collapse"]`)

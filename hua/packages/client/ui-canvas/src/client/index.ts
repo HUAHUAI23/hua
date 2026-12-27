@@ -3,6 +3,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type {} from '@hua/ui-layout/client'
+import { kitEn, kitZh } from '@hua/ui-kit/client'
 import type { PromptAbility } from '@hua/ui-settings-models/client'
 import { PromptMenu } from './prompt-menu.tsx'
 import type {} from '@hua/ui-media/client'
@@ -380,6 +381,7 @@ export type {
 }
 
 const en = {
+  ...kitEn,
   cloud_queued: 'Queued',
   cloud_running: 'Generating',
   cloud_cancel_pending: 'Cancelling',
@@ -417,7 +419,10 @@ const en = {
   historyHint: 'Show the latest successful output automatically.', historyFailed: 'Could not load task history.',
   fullscreen: 'View fullscreen', noPreview: 'No media to preview', replaceMedia: 'Replace media',
   saveAsset: 'Save to story assets', savedAsset: 'Saved to story assets', assetHint: 'Save this image for reuse in this canvas or project.',
-  imageOnly: 'Story assets support images only.', assetName: 'Name', assetType: 'Category', assetDescription: 'Description',
+  saveVoice: 'Save as character voice', newCharacter: 'New character', voiceLabel: 'Voice', primaryVoice: 'Primary voice',
+  recordingFailed: 'Could not save the recording. Check the asset and try again.',
+  saveVideo: 'Save video clip', videoLabel: 'Video', newAsset: 'New asset',
+  videoHint: 'For preview and chat references only.', videoSaveFailed: 'Could not save this video. Check the asset and try again.', assetName: 'Name', assetType: 'Category', assetDescription: 'Description',
   assetCharacter: 'Character', assetScene: 'Scene', assetProp: 'Prop', saveImage: 'Save', savingImage: 'Saving…',
   assetFailed: 'Could not save the image. Check the name and try again.', assetPartial: 'Asset created. Retry to attach the image.',
   fitContents: 'Fit to contents', runMode: 'Run mode', flowMode: 'Follow connections', manualMode: 'Run individually',
@@ -660,6 +665,7 @@ const en = {
   rerunDownstream: 'Rerun downstream',
 }
 const zh: Record<keyof typeof en, string> = {
+  ...kitZh,
   cloud_queued: '排队中',
   cloud_running: '生成中',
   cloud_cancel_pending: '取消中',
@@ -697,7 +703,10 @@ const zh: Record<keyof typeof en, string> = {
   historyHint: '自动显示最近一次成功生成的结果', historyFailed: '无法读取任务历史',
   fullscreen: '全屏查看', noPreview: '暂无可预览的媒体', replaceMedia: '替换媒体',
   saveAsset: '保存到故事资产', savedAsset: '已保存到故事资产', assetHint: '保存当前图片，供本画布或所属项目复用',
-  imageOnly: '故事资产仅支持保存图片', assetName: '名称', assetType: '类别', assetDescription: '描述',
+  saveVoice: '存为角色声音', newCharacter: '新建角色', voiceLabel: '声音', primaryVoice: '主声音',
+  recordingFailed: '无法保存录音，请检查角色后重试',
+  saveVideo: '保存视频片段', videoLabel: '视频', newAsset: '新建资产',
+  videoHint: '仅用于预览和对话引用', videoSaveFailed: '无法保存视频，请检查资产后重试', assetName: '名称', assetType: '类别', assetDescription: '描述',
   assetCharacter: '角色', assetScene: '场景', assetProp: '道具', saveImage: '保存', savingImage: '保存中…',
   assetFailed: '无法保存图片，请检查名称后重试', assetPartial: '已创建资产，请重试以添加图片',
   fitContents: '适应内容', runMode: '运行方式', flowMode: '按连线运行', manualMode: '单独运行',
@@ -1152,6 +1161,37 @@ function register(ctx: Context) {
       () => scope.inputTriggers.registerSource(createCanvasNodeTriggerSource()),
       'ui-canvas: @ canvas node reference source',
     )
+    scope.effect(() => scope.inputTriggers.registerSource({
+      name: 'storyMedia',
+      trigger: '@',
+      showGroupTitle: false,
+      async candidates(session, { query, signal }) {
+        const canvas = (await ctx.remote.canvas.list().then(unwrap)).items.find(item => item.sessionId === session.sessionId)
+        if (!canvas || signal.aborted) return []
+        const assets = await ctx.remote.storyAssets.list(canvas.projectId
+          ? { kind: 'project', id: canvas.projectId } : { kind: 'canvas', id: canvas.id }, undefined).then(unwrap)
+        const t = ctx.locale.bind('huaFlow')
+        const matches = assets.filter(item => item.voiceMediaId || item.videoCount > 0)
+        const details = await Promise.all(matches.map(item => ctx.remote.storyAssets.get(item.id).then(unwrap)))
+        return details.flatMap(asset => {
+          function reference(mediaId: string, kind: string) {
+            const name = asset.name + ' · ' + kind
+            const label = name.replace(/[\r\n[\]]/g, ' ')
+            return { name, section: t('assetPicker'), value: '@[' + label + '](asset:' + asset.refKey + ',media:' + mediaId + ')' }
+          }
+          return [
+            ...asset.voices.map((id, i) => reference(id, i === 0 ? t('primaryVoice') : t('voiceLabel') + ' ' + String(i + 1))),
+            ...asset.videos.map((video, i) => reference(video.mediaId, t('videoLabel') + ' ' + String(i + 1))),
+          ]
+        }).filter(item => item.name.toLowerCase().includes(query.toLowerCase()))
+      },
+      onPick({ candidate }) {
+        const ref = candidate.value
+        if (!ref) return
+        return { insert: { source: 'storyMedia', label: candidate.name, ref, clipboardText: ref } }
+      },
+      codec: { clipboardText: ref => ref, serialize: ref => Promise.resolve(ref) },
+    }), 'ui-canvas: @ story asset recordings')
   })
   ctx.inject(['uiConversation', 'slots'], scope => {
     scope.effect(
@@ -1218,6 +1258,21 @@ function register(ctx: Context) {
       }).then(unwrap)
     },
     assets: {
+      list: listPromptAssets,
+      async saveRecording(canvasId, mediaId, target, name, type, kind) {
+        if (target) {
+          const input = { mediaId, action: 'bind' } as const
+          if (kind === 'video') await ctx.remote.storyAssets.changeVideo(target, input).then(unwrap)
+          else await ctx.remote.storyAssets.changeVoice(target, input).then(unwrap)
+          return
+        }
+        const canvas = (await ctx.remote.canvas.list().then(unwrap)).items.find(item => item.id === canvasId)
+        if (!canvas) throw new Error('HUA_CANVAS_NOT_FOUND')
+        await ctx.remote.storyAssets.upsert(
+          canvas.projectId ? { kind: 'project', id: canvas.projectId } : { kind: 'canvas', id: canvasId },
+          { type, name, createOnly: true, ...(kind === 'video' ? { videoMediaId: mediaId } : { voiceMediaId: mediaId }) },
+        ).then(unwrap)
+      },
       async create(canvasId, type, name, description) {
         const canvas = (await ctx.remote.canvas.list().then(unwrap)).items.find(item => item.id === canvasId)
         if (!canvas) throw new Error('HUA_CANVAS_NOT_FOUND')

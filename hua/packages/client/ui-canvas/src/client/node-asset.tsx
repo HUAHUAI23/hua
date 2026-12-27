@@ -1,14 +1,17 @@
 /** Canvas media targets are captured when the dialog opens, even if a new run finishes. */
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { IconCheckOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { CanvasNode } from '@hua/contracts'
 import type { CanvasId, MediaObjectId } from '@hua/ids'
-import type { AssetType, VariantId } from '@hua/story-assets/types'
+import type { AssetId, AssetType, AssetView, VariantId } from '@hua/story-assets/types'
+import { Button, Dialog, Field, Notice, Select, TextInput } from '@hua/ui-kit/client'
 import type { CanvasNodeUiProps } from './node-registry.ts'
 import { resolveEffectiveMediaId } from './version-gallery-model.ts'
 import css from './surface.module.css'
 
 export interface AssetActions {
+  list(canvasId: CanvasId): Promise<readonly AssetView[]>
+  saveRecording(canvasId: CanvasId, mediaId: MediaObjectId, target: AssetId | undefined, name: string, type: AssetType, kind: 'audio' | 'video'): Promise<void>
   create(canvasId: CanvasId, type: AssetType, name: string, description: string): Promise<VariantId>
   attach(variantId: VariantId, mediaId: MediaObjectId): Promise<void>
 }
@@ -33,9 +36,98 @@ export function AssetIcon({ saved }: { saved: boolean }) {
     </svg>
 }
 
-export function NodeAssetDialog({ canvasId, mediaId, title, urlFor, t, actions, close }: Pick<CanvasNodeUiProps, 'urlFor' | 't'> & {
+type DialogProps = Pick<CanvasNodeUiProps, 'urlFor' | 't'> & {
   canvasId: CanvasId; mediaId: MediaObjectId; title: string; actions: AssetActions; close: (saved: boolean) => void
-}) {
+}
+
+export function NodeAssetDialog({ kind, ...props }: DialogProps & { kind: 'image' | 'audio' | 'video' }) {
+  return kind === 'image' ? <ImageDialog {...props} /> : <RecordingDialog {...props} kind={kind} />
+}
+
+function RecordingDialog({ canvasId, mediaId, urlFor, t, actions, close, kind }: DialogProps & { kind: 'audio' | 'video' }) {
+  const video = kind === 'video'
+  const heading = video ? 'saveVideo' : 'saveVoice'
+  const [type, setType] = useState<AssetType>('character')
+  const [assets, setAssets] = useState<readonly AssetView[]>()
+  const [target, setTarget] = useState<AssetId>()
+  const [name, setName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let active = true
+    void actions.list(canvasId).then(items => {
+      if (active) setAssets(items)
+    }, () => { if (active) setFailed(true) })
+    return () => { active = false }
+  }, [actions, canvasId])
+  const fieldsDisabled = busy || !assets
+  const disabled = fieldsDisabled || (!target && !name.trim())
+  const cancel = useCallback(() => { close(false) }, [close])
+  const changeType = useCallback((value: AssetType) => {
+    setType(value)
+    setTarget(undefined)
+  }, [])
+  const changeTarget = useCallback((id: AssetId | '') => { setTarget(id || undefined) }, [])
+  const changeName = useCallback((event: ChangeEvent<HTMLInputElement>) => { setName(event.target.value) }, [])
+  const save = useCallback(() => {
+    if (disabled) return
+    setBusy(true)
+    setFailed(false)
+    void actions.saveRecording(canvasId, mediaId, target, name.trim(), type, kind).then(() => {
+      close(true)
+    }, () => {
+      setFailed(true)
+      setBusy(false)
+    })
+  }, [actions, canvasId, close, disabled, kind, mediaId, name, target, type])
+  return (
+    <Dialog
+      title={t(heading)}
+      description={video ? t('videoHint') : undefined}
+      t={t}
+      busy={busy}
+      onClose={cancel}
+      onSubmit={save}
+      footer={<>
+        <Button disabled={busy} onClick={cancel}>{t('cancel')}</Button>
+        <Button type="submit" variant="primary" disabled={disabled}>{t(busy ? 'savingImage' : heading)}</Button>
+      </>}
+    >
+      {video
+        ? <video className={css.recordingVideo} controls src={urlFor(mediaId)} poster={urlFor(mediaId, 'poster')} />
+        : <audio className={css.recordingAudio} controls src={urlFor(mediaId)} />}
+      {video && <Field label={t('assetType')}>
+        <Select<AssetType>
+          value={type}
+          disabled={fieldsDisabled}
+          options={[
+            { value: 'character', label: t('assetCharacter') },
+            { value: 'scene', label: t('assetScene') },
+            { value: 'prop', label: t('assetProp') },
+          ]}
+          onChange={changeType}
+        />
+      </Field>}
+      <Field label={t(video ? 'assetPicker' : 'assetCharacter')}>
+        <Select<AssetId | ''>
+          value={target ?? ''}
+          disabled={fieldsDisabled}
+          options={[
+            { value: '', label: t(video ? 'newAsset' : 'newCharacter') },
+            ...(assets ?? []).filter(item => item.type === type).map(item => ({ value: item.id, label: item.name })),
+          ]}
+          onChange={changeTarget}
+        />
+      </Field>
+      {!target && <Field label={t('assetName')}>
+        <TextInput required disabled={fieldsDisabled} maxLength={160} value={name} onChange={changeName} />
+      </Field>}
+      {failed && <Notice tone="error">{t(!assets ? 'assetsFailed' : video ? 'videoSaveFailed' : 'recordingFailed')}</Notice>}
+    </Dialog>
+  )
+}
+
+function ImageDialog({ canvasId, mediaId, title, urlFor, t, actions, close }: DialogProps) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [name, setName] = useState(title.slice(0, 160))
   const [type, setType] = useState<AssetType>('prop')

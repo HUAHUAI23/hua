@@ -1,5 +1,6 @@
 /** TanStack Query keys, hooks, and invalidation helpers for `@hua/ui-assets`. */
 import { QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { MediaObjectId } from '@hua/ids'
 import type { CanvasMeta } from '@hua/canvas/types'
 import type {
   AddImageRequest,
@@ -14,7 +15,7 @@ import type {
   AssetView,
   StoryAssetsChange,
   UpdateImageInput,
-  VariantId,
+  VariantId, VoiceAction,
 } from '@hua/story-assets/types'
 import type { CanvasFocus } from '@hua/ui-layout/client'
 import type { MediaViewerOpenRequest } from '@hua/ui-media/client'
@@ -76,6 +77,8 @@ export interface StoryAssetsActions {
   readonly deleteAsset: (id: AssetId) => Promise<void>
   /** Soft-delete a non-default variant and its image bindings. */
   readonly deleteVariant?: (id: VariantId) => Promise<void>
+  readonly removeVideo?: (id: AssetId, mediaId: MediaObjectId) => Promise<void>
+  readonly changeVoice?: (id: AssetId, mediaId: MediaObjectId, action: VoiceAction) => Promise<void>
   /** Bind an existing media object to a variant. */
   readonly addImage?: (variantId: VariantId, input: AddImageRequest) => Promise<AssetImage>
   /** Upload a local image to `@hua/media-store` and bind it to a variant. */
