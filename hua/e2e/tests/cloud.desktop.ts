@@ -43,9 +43,12 @@ const imageModel = 'image/volcengine/doubao-seedream-5-0-pro-260628'
 const videoModel = 'video/volcengine/doubao-seedance-2-0-260128'
 
 async function sendCloudChat(page: Page, prompt: string) {
-  await expect(page.getByRole('button', { name: /选择模型/u })).toContainText('Local chat')
-  const input = page.locator('[data-composer-input][contenteditable="true"]')
+  // The previous session can still have the same model and an editable composer during navigation.
+  const session = page.locator('[data-phase="hero"]')
+  await expect(session.getByRole('button', { name: /选择模型/u })).toContainText('Local chat')
+  const input = session.locator('[data-composer-input][contenteditable="true"]')
   await input.fill(prompt)
+  await expect(session.getByRole('button', { name: '发送消息', exact: true })).toBeEnabled()
   await input.press('Enter')
 }
 
