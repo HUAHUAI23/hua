@@ -9,7 +9,7 @@ import { transfer } from './transfer.ts'
 import { byteStream, checkLocation, errno, original, publish, stage } from './files.ts'
 import { probe, type FfmpegProbe } from './probe.ts'
 import { byHash, lookup, ready, References } from './records.ts'
-import { MediaError, THUMB_REV, type ByteRange, type Config, type ImportOptions, type MediaObject, type MediaOwnerRef,
+import { MediaError, THUMB_REV, type ByteRange, type Config, type ImportOptions, type ImportUrlOptions, type MediaObject, type MediaOwnerRef,
   type MediaStoreHost, type MediaVariant, type OpenedMedia } from './types.ts'
 
 function failure(error: unknown, remote = false): never {
@@ -59,12 +59,13 @@ export class Store extends References implements MediaStoreHost {
     } catch (error) { return failure(error) }
   }
 
-  async importUrl(url: string, options: ImportOptions & { headers?: Readonly<Record<string, string>> }): Promise<MediaObject> {
+  async importUrl(url: string, options: ImportUrlOptions): Promise<MediaObject> {
+    const { expected, maxRedirects = this.config.maxRedirects } = options
     const timeout = AbortSignal.timeout(this.config.remoteFetchTimeoutMs)
     const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout
     try {
-      return await this.runImport(() => transfer(this.home, url, options.headers, this.config, signal,
-        (path, sha256, bytes, hint) => this.commit(path, sha256, bytes, options, 'url', signal, hint)))
+      return await this.runImport(() => transfer(this.home, url, options.headers, { ...this.config, maxRedirects }, signal,
+        (path, sha256, bytes, hint) => this.commit(path, sha256, bytes, options, 'url', signal, hint, expected)))
     } catch (error) { return failure(error, true) }
   }
 
@@ -88,7 +89,7 @@ export class Store extends References implements MediaStoreHost {
   }
 
   private async commit(path: string, sha256: string, bytes: number, options: ImportOptions,
-    source: MediaObject['sourceKind'], signal: AbortSignal, hint?: string) {
+    source: MediaObject['sourceKind'], signal: AbortSignal, hint?: string, expected: ImportUrlOptions['expected'] = {}) {
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(this.config.deriveTimeoutMs)])
     const meta = await probe(path, hint, this.ffmpeg, deadline, this.imageRuntime)
     if (options.purpose === 'generation_output'
@@ -99,6 +100,8 @@ export class Store extends References implements MediaStoreHost {
       throw new MediaError('HUA_MEDIA_DURATION_LIMIT')
     }
     const identity = { ...meta, sha256, bytes }
+    if ((expected.sha256 !== undefined && expected.sha256 !== sha256) || (expected.bytes !== undefined && expected.bytes !== bytes)
+      || (expected.mime !== undefined && expected.mime !== meta.mime)) throw new MediaError('HUA_MEDIA_REMOTE_FETCH_FAILED')
     const target = original(this.home, identity)
     const existing = this.database.read(db => byHash(db, sha256))
     if (existing && existing.mime !== meta.mime) throw new MediaError('HUA_MEDIA_UNAVAILABLE')
@@ -132,7 +135,9 @@ export class Store extends References implements MediaStoreHost {
         unreferenced_since=CASE WHEN unreferenced_since IS NOT NULL THEN excluded.unreferenced_since END,
         last_verified_at=excluded.last_verified_at, updated_at=excluded.updated_at`, [id,now,now,now,now])
       if (options.owner) this.ref(id, options.owner, db)
-      return { object: ready(db, id), restored: prior?.status === 'trashed' }
+      const object = ready(db, id)
+      options.onCommit?.(object, db)
+      return { object, restored: prior?.status === 'trashed' }
     })
   }
 

@@ -58,7 +58,21 @@ export interface MediaOwnerRef { readonly kind: string; readonly id: string; rea
  */
 export type MediaOwnerScope = (ownerId: string, role?: string) => ProjectId | undefined
 /** Generation outputs reject plain text, Markdown and PDF before publication. */
-export interface ImportOptions { purpose: MediaPurpose; owner?: MediaOwnerRef; signal?: AbortSignal; maxDurationMs?: number }
+export interface ImportOptions {
+  purpose: MediaPurpose
+  owner?: MediaOwnerRef
+  signal?: AbortSignal
+  maxDurationMs?: number
+  /** Joins the transaction that makes the object ready. A throw rolls the media record back and fails the import. */
+  onCommit?: (object: MediaObject, session: SqliteSession) => void
+}
+export interface ImportUrlOptions extends ImportOptions {
+  headers?: Readonly<Record<string, string>>
+  /** Overrides the Host redirect limit. Zero keeps the request on the supplied host. */
+  maxRedirects?: number
+  /** Promised content. A mismatch fails as HUA_MEDIA_REMOTE_FETCH_FAILED before anything is published. */
+  expected?: Readonly<{ sha256?: string; bytes?: number; mime?: string }>
+}
 /** Inclusive byte offsets. */
 export interface ByteRange { start: number; end: number }
 export interface OpenedMedia { object: MediaObject; range: ByteRange; stream: ReadableStream<Uint8Array> }
@@ -69,7 +83,7 @@ export type MediaVariant = 'original' | 'thumb' | 'poster' | 'tail_frame'
 export interface MediaStore {
   importFile(path: string, options: ImportOptions & { move?: boolean }): Promise<MediaObject>
   importStream(stream: ReadableStream<Uint8Array>, options: ImportOptions & { mimeHint?: string }): Promise<MediaObject>
-  importUrl(url: string, options: ImportOptions & { headers?: Readonly<Record<string, string>> }): Promise<MediaObject>
+  importUrl(url: string, options: ImportUrlOptions): Promise<MediaObject>
   get(id: MediaObjectId): MediaObject | undefined
   open(id: MediaObjectId, range?: ByteRange, signal?: AbortSignal): Promise<OpenedMedia>
   ref(id: MediaObjectId, owner: MediaOwnerRef, session?: SqliteSession): void
@@ -104,7 +118,7 @@ export type MediaErrorCode = 'HUA_MEDIA_NOT_FOUND' | 'HUA_MEDIA_UNAVAILABLE' | '
 
 /** Foreign error messages may contain paths, signed URLs or HTTP headers. */
 export class MediaError extends HarnessError {
-  constructor(override readonly code: MediaErrorCode, readonly reason?: 'ENOSPC' | 'FFMPEG_UNAVAILABLE') {
+  constructor(override readonly code: MediaErrorCode, readonly reason?: 'ENOSPC' | 'FFMPEG_UNAVAILABLE' | 'LINK_REJECTED') {
     super(code, code)
     this.name = 'MediaError'
   }

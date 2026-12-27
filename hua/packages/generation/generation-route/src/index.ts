@@ -25,7 +25,7 @@ export interface PinnedCloudTaskBinding {
 export interface CloudGenerationRouteOptions {
   readonly account: CloudAccess
   readonly trustedGatewayOrigin: string
-  /** Optional HTTPS object-storage origins permitted for presigned input PUT uploads without auth headers. */
+  /** HTTPS object-storage origins permitted for presigned input uploads and output downloads without auth headers. */
   readonly trustedUploadOrigins?: readonly string[]
   /** Optional transport used exclusively for presigned PUT uploads when `trustedUploadOrigins` matches. */
   readonly uploadTransport?: HttpTransport
@@ -62,7 +62,7 @@ export const name = 'hua-generation-route'
 /** Require both services so a missing store cannot trigger ambient credential resolution. */
 export const inject = ['connections', 'credentials']
 
-/** Host deployment allowlist for credential-free presigned PUT requests. */
+/** Host deployment allowlist for credential-free presigned object-storage requests. */
 export type Config = Pick<CloudGenerationRouteOptions, 'trustedUploadOrigins'>
 
 function uploadOrigin(value: string): string {
@@ -76,7 +76,7 @@ function uploadOrigin(value: string): string {
 /**
  * Mount the resolver. Only explicit real mode permits outbound requests.
  * @param ctx - Host providing the connection registry and credential service.
- * @param config - Trusted object-storage origins. Omission disables uploads.
+ * @param config - Trusted object-storage origins. Omission disables uploads and output downloads.
  */
 export function apply(ctx: Context, config: Config = {}): void {
   const trustedUploadOrigins = (config.trustedUploadOrigins ?? []).map(uploadOrigin)
@@ -205,6 +205,10 @@ function resolveCloudRoute(
     cloudAccountId: pinned.accountId,
     cloudEnvironment: pinned.environment,
     signal: operation,
+    acceptsDownload(value) {
+      const url = URL.parse(value)
+      return url !== null && allowedUploads.has(url.origin) && !url.username && !url.password
+    },
     transport: {
       async request(input, init) {
         operation.throwIfAborted()
