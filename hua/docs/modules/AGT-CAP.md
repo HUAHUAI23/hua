@@ -54,8 +54,8 @@
 | `canvasImages.nodeHistory` | 已有工具 | `list_node_attempts` | 节点尝试含手动失败记录、时间和提示词 |
 | `canvasImages.nodeRunStates` | 已有工具 | `list_tasks` | 按画布列流程和节点状态、关联任务 ID |
 | `canvasImages.followRuns` | 纯显示状态 | — | 节点状态增量推送 |
-| `canvasImages.retryDownload` | 缺工具 | `retry_download` | T2 · 恢复已有产物下载，返回原运行状态 |
-| `canvasImages.retrySave` | 缺工具 | `retry_save` | T2 · 重试写回，返回原运行状态 |
+| `canvasImages.retryDownload` | 已有工具 | `retry_download` | 仅恢复原任务下载，返回任务状态及对应运行 ID |
+| `canvasImages.retrySave` | 已有工具 | `retry_save` | 原运行产物去重写回，返回任务状态与运行 ID |
 | `canvasImages.cancelRun` | 已有工具 | `cancel_task` | 按运行 ID 停止流程，也可用生成任务 ID 停止下载 |
 | `cardTasks.get` | 已有工具 | `check_task` | 手动和本会话生成任务及结果 ID |
 | `cardTasks.watch` | 纯显示状态 | — | 任务卡实时进度 |
@@ -248,6 +248,8 @@
 | `flow_run` | 流程 | 有重叠 | `run_flow` | 保留一组节点的一次运行 ID，单节点交给对应生成工具 |
 | `list_tasks` | 任务 | 是 | `list_tasks` | 当前画布或项目的分页任务、流程与节点状态 |
 | `list_node_attempts` | 任务 | 是 | `list_node_attempts` | 当前节点的生成尝试、时间、提示词与错误码 |
+| `retry_download` | 任务 | 是 | `retry_download` | 沿用任务恢复原产物下载 |
+| `retry_save` | 任务 | 是 | `retry_save` | 去重写回原节点版本 |
 | `check_task` | 任务 | 是 | `check_task` | 状态、进度、费用、结果 ID 和失败原因，查询工作台任务时核对回执（#816） |
 | `cancel_task` | 任务 | 是 | `cancel_task` | 取消结果与已发生费用（#816） |
 | `compose_final_cut` | 成片 | 是 | `compose_movie` | 成片任务 ID，选版检查内置 |

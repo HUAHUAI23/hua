@@ -42,7 +42,8 @@ async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' =
     try { await ctx.fiber.dispose() } finally { cleanup() }
   })
   ctx.provide('huaDb', database)
-  ctx.provide('canvasYjs', { transact: vi.fn() })
+  const transact = vi.fn()
+  ctx.provide('canvasYjs', { transact })
   const derive = vi.fn(async () => ({ bytes: Buffer.from('tail') }))
   const importStream = vi.fn(async () => ({ id: mediaId }))
   // Provide media services from a sibling plugin (matching real Host) so missing inject fails loud.
@@ -104,7 +105,7 @@ async function setup(status: GenTaskStatus = 'queued', kind: 'image' | 'video' =
   const invokeTool = (name: string, args: unknown) => executeModelToolFixture(ctx, {
     name, agent, callId, arguments: args, signal: controller.signal,
   })
-  return { ctx, agent, registration, canvases, nodes, edges, derive, canvasForSession, create, attachJob, retry, cancel, approve, removePolicy, controller, invoke, invokeTool, resolveSource }
+  return { ctx, agent, registration, canvases, transact, nodes, edges, derive, canvasForSession, create, attachJob, retry, cancel, approve, removePolicy, controller, invoke, invokeTool, resolveSource }
 }
 
 describe('generate_image', () => {
@@ -581,4 +582,52 @@ it('reports the latest state after cancelling a manual generation', async () => 
     value: { taskId, status: 'cancelled', cost: { unknownSpend: true } }, meta: { schema: 'hua.task.v1' },
   })
   expect(cancel).toHaveBeenCalledExactlyOnceWith(taskId)
+})
+
+it('resumes only the original download and refuses an expired result or a stale run', async () => {
+  const { ctx, invokeTool, task, tasks, retry, approve, create } = await manualTasks()
+  const runId = flows.newFlowRunId()
+  vi.spyOn(ctx.flows, 'nodeState').mockReturnValue({
+    nodeId, runId, genTaskId: taskId, status: 'failed', errorCode: 'HUA_FLOW_TASK_FAILED', createdAt: 1, updatedAt: 3,
+  })
+  tasks.set(taskId, { ...task, errorCode: 'HUA_TASK_DOWNLOAD_FAILED' })
+  retry.mockReturnValue({ ...task, status: 'downloading' })
+  expect(await invokeTool('retry_download', { taskId, runId: flows.newFlowRunId() })).toMatchObject({ isError: true })
+  expect(await invokeTool('retry_download', { taskId, runId })).toMatchObject({
+    value: { taskId, runId, nodeId, status: 'downloading' },
+  })
+  tasks.set(taskId, { ...task, errorCode: 'HUA_TASK_RESULT_EXPIRED' })
+  expect(await invokeTool('retry_download', { taskId })).toMatchObject({ error: { info: { code: 'HUA_TASK_RESULT_EXPIRED' } } })
+  expect(retry).toHaveBeenCalledExactlyOnceWith(taskId, { downloadOnly: true })
+  expect(approve).not.toHaveBeenCalled()
+  expect(create).not.toHaveBeenCalled()
+})
+
+it('writes only the missing version for the latest failed run without starting another attempt', async () => {
+  const { ctx, invokeTool, task, tasks, retry, approve, create, nodes, transact } = await manualTasks('succeeded')
+  const runId = flows.newFlowRunId()
+  const state = {
+    nodeId, runId, genTaskId: taskId, status: 'failed', errorCode: 'HUA_FLOW_STORAGE_FAILED', createdAt: 1, updatedAt: 3,
+  } as const
+  const latest = vi.spyOn(ctx.flows, 'nodeState').mockReturnValue(state)
+  const second = newMediaObjectId()
+  tasks.set(taskId, { ...task, resources: [
+    { role: 'output', ordinal: 1, slot: 'image', mediaId: second },
+    { role: 'input', ordinal: 0, slot: 'image', mediaId: newMediaObjectId() },
+    { role: 'output', ordinal: 0, slot: 'image', mediaId },
+  ] })
+  const version = { taskId, mediaIds: [mediaId, second] }
+  const saved = { ...nodes[0]!, data: { ...image, mediaView: { versions: [version] } } }
+  const save = () => invokeTool('retry_save', { taskId, runId })
+  expect(await save()).toMatchObject({ value: { taskId, runId, nodeId, status: 'succeeded' } })
+  nodes[0] = saved
+  expect(await save()).toMatchObject({ isError: false })
+  latest.mockReturnValue({ ...state, genTaskId: newGenTaskId() })
+  expect(await save()).toMatchObject({ isError: true })
+  expect(transact).toHaveBeenCalledExactlyOnceWith(canvasId, { author: 'plan', planRunId: runId }, [
+    { kind: 'write_node', node: saved },
+  ])
+  expect(retry).not.toHaveBeenCalled()
+  expect(approve).not.toHaveBeenCalled()
+  expect(create).not.toHaveBeenCalled()
 })
