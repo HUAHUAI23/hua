@@ -371,6 +371,8 @@ export interface ConnectionRoute {
   readonly cloudEnvironment?: string
   /** Cancels this submission without changing the persisted task. */
   readonly signal?: AbortSignal
+  /** Whether a signed output link points at a trusted object-storage host. Cloud downloads require it. */
+  readonly acceptsDownload?: (url: string) => boolean
 }
 
 /** Caller contract re-exported from GEN for adapter authors. */

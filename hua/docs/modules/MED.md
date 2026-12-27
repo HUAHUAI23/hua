@@ -29,9 +29,9 @@ M1 提供媒体对象、引用、图片/视频缩略图、基本元数据和同�
 
 ```ts
 interface MediaStore {
-  importFile(path: string, options: { purpose: MediaPurpose; owner?: MediaOwnerRef; move?: boolean; signal?: AbortSignal }): Promise<MediaObject>
-  importStream(stream: ReadableStream<Uint8Array>, options: { purpose: MediaPurpose; owner?: MediaOwnerRef; mimeHint?: string; signal?: AbortSignal }): Promise<MediaObject>
-  importUrl(url: string, options: { purpose: MediaPurpose; owner?: MediaOwnerRef; headers?: Readonly<Record<string, string>>; signal?: AbortSignal }): Promise<MediaObject>
+  importFile(path: string, options: { purpose: MediaPurpose; owner?: MediaOwnerRef; move?: boolean; signal?: AbortSignal; onCommit?: (object: MediaObject, session: SqliteSession) => void }): Promise<MediaObject>
+  importStream(stream: ReadableStream<Uint8Array>, options: { purpose: MediaPurpose; owner?: MediaOwnerRef; mimeHint?: string; signal?: AbortSignal; onCommit?: (object: MediaObject, session: SqliteSession) => void }): Promise<MediaObject>
+  importUrl(url: string, options: { purpose: MediaPurpose; owner?: MediaOwnerRef; headers?: Readonly<Record<string, string>>; signal?: AbortSignal; onCommit?: (object: MediaObject, session: SqliteSession) => void; maxRedirects?: number; expected?: { sha256?: string; bytes?: number; mime?: string } }): Promise<MediaObject>
   get(id: MediaObjectId): MediaObject | undefined
   open(id: MediaObjectId, range?: ByteRange, signal?: AbortSignal): Promise<OpenedMedia>
   ref(id: MediaObjectId, owner: MediaOwnerRef, session?: SqliteSession): void
@@ -70,7 +70,7 @@ interface MediaDerive {
 
 当前解析器：`canvas_node`（canvas-yjs，从 `<canvasId>:<nodeId>` 取画布所属项目）、`task`（gen-tasks，经任务来源画布）、`compose_job`（compose，`compose_jobs.project_id`）、`story_asset_image` 与 `story_asset_voice`（story-assets）、`reference_video`（reference-video-local），三者按 `project` 作用域或画布所属项目解析；`chat_attachment`（attachments-media）恒为 `undefined`。
 
-`importFile` 默认复制文件。`move: true` 时，只能在媒体文件与数据库记录均提交后删除源文件；遇到已存在的相同对象时，也在确认复用记录和引用提交成功后删除源文件。失败时保留调用方源文件。`importStream` 消费单个流并施加背压。`importUrl` 遵守 §5 的约束，且只有在正文校验和提交后才返回。每种导入方法都接收用途与可选的媒体引用。相同字节再次导入时复用现有 ready 对象，并至多添加一条相同的引用。`media_objects.purpose` 与 `source_kind` 记录首次提交的来源分类，后续用途与所有者由 `media_refs.role` 表达，内容寻址对象不会因复用改写来源分类。
+`importFile` 默认复制文件。`move: true` 时，只能在媒体文件与数据库记录均提交后删除源文件；遇到已存在的相同对象时，也在确认复用记录和引用提交成功后删除源文件。失败时保留调用方源文件。`importStream` 消费单个流并施加背压。`importUrl` 遵守 §5 的约束，且只有在正文校验和提交后才返回。每种导入方法都接收用途与可选的媒体引用。`onCommit` 在写入 ready 记录的同一事务中执行，供调用方同时保存自己的状态，抛错时媒体记录一并回滚，导入失败。相同字节再次导入时复用现有 ready 对象，并至多添加一条相同的引用。`media_objects.purpose` 与 `source_kind` 记录首次提交的来源分类，后续用途与所有者由 `media_refs.role` 表达，内容寻址对象不会因复用改写来源分类。
 
 同一 `(media_id, owner_kind, owner_id, role)` 元组的 `ref` 与 `unref` 具备幂等性。再次添加软删除过的相同引用时恢复原记录并递增 `rev`。领域服务将当前 `SqliteSession` 传给 `ref` 与 `unref`，使领域实体与引用在同一事务提交；省略 session 时，媒体服务创建短事务。`restore` 在同一事务内恢复被回收对象并添加引用。只有 `deleted_at IS NULL` 的引用才计入使用中数量。存在使用中引用的媒体对象不能移入回收站或永久清理。
 
@@ -103,7 +103,7 @@ interface MediaDerive {
 
 文件系统和 SQLite 不能原子提交。临时文件、内容寻址名称和启动核对使中断状态可检测。导入不会暴露部分写入的目标文件或指向未校验字节的 ready 记录。`move: true` 只在引用和记录提交成功后删除调用方源文件。`hua/media/imported` 事件是提交后的通知，不是持久任务队列；缩略图和其他派生任务以 `media_derivations` 状态和启动核对恢复，消费方也可按稳定 ID 幂等重试。
 
-远程 URL 导入供厂商输出及明确授权的 Host 流程使用。只接受不含内嵌凭据的 HTTP 或 HTTPS URL；解析 DNS 后拒绝回环、链路本地、私有、IPv4-mapped 非公网地址及其他非全球单播地址。请求绑定到本次校验通过的地址，同时 TLS 仍以原 hostname 验证证书。HTTP 客户端逐个处理重定向，每次重新解析、校验并固定目标地址，超过 `maxRedirects` 后拒绝。调用方可传入一次性下载 header，header 只用于当前 Host 请求，不写入媒体记录、迁移、日志或错误消息。重定向到其他 origin 时移除 `authorization`、`cookie`、`proxy-authorization`，禁止把上游凭据转给新 origin。调用方只从系统钥匙串读取凭据，不经 Renderer、URL 或持久化配置传递。操作遵守 Config 中的 `remoteFetchMaxBytes` 与 `remoteFetchTimeoutMs`，响应 `AbortSignal`，拒绝其他 scheme。HTTP Content-Type 只是提示，必须与检测出的媒体类型一致。可续传 Range 下载属于 M2，临时传输记录保存校验器与字节偏移。导入提交前仍须校验完整 SHA-256。`source_ref` 只保存允许恢复来源关系的稳定 ID，不保存原始 URL、请求 header、路径或凭据。
+远程 URL 导入供厂商输出及明确授权的 Host 流程使用。调用方可用 `maxRedirects: 0` 禁止重定向，用 `expected` 声明应得的 SHA-256、大小和 MIME，不符时不发布原件并返回 `HUA_MEDIA_REMOTE_FETCH_FAILED`。远端以 401、403、404 或 410 拒绝地址时，该错误的 `reason` 为 `LINK_REJECTED`，调用方应换新地址再试。只接受不含内嵌凭据的 HTTP 或 HTTPS URL；解析 DNS 后拒绝回环、链路本地、私有、IPv4-mapped 非公网地址及其他非全球单播地址。请求绑定到本次校验通过的地址，同时 TLS 仍以原 hostname 验证证书。HTTP 客户端逐个处理重定向，每次重新解析、校验并固定目标地址，超过 `maxRedirects` 后拒绝。调用方可传入一次性下载 header，header 只用于当前 Host 请求，不写入媒体记录、迁移、日志或错误消息。重定向到其他 origin 时移除 `authorization`、`cookie`、`proxy-authorization`，禁止把上游凭据转给新 origin。调用方只从系统钥匙串读取凭据，不经 Renderer、URL 或持久化配置传递。操作遵守 Config 中的 `remoteFetchMaxBytes` 与 `remoteFetchTimeoutMs`，响应 `AbortSignal`，拒绝其他 scheme。HTTP Content-Type 只是提示，必须与检测出的媒体类型一致。可续传 Range 下载属于 M2，临时传输记录保存校验器与字节偏移。导入提交前仍须校验完整 SHA-256。`source_ref` 只保存允许恢复来源关系的稳定 ID，不保存原始 URL、请求 header、路径或凭据。
 
 ## 6. 派生文件与 HTTP 路由
 

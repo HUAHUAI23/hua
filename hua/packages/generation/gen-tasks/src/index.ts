@@ -23,7 +23,7 @@ import {
   type ProviderTask,
 } from '@hua/provider-callers'
 import type { HuaDb, SqliteSession } from '@hua/db'
-import { MediaError, type MediaOwnerScope, type MediaStoreHost } from '@hua/media-store'
+import { MediaError, type ImportOptions, type MediaOwnerScope, type MediaStoreHost } from '@hua/media-store'
 import { canvasProject, type CanvasService } from '@hua/canvas'
 import { GEN_TASK_MIGRATIONS } from './schema.ts'
 import { checkCloudTaskBinding, type CloudTaskBinding } from './cloud-recovery.ts'
@@ -405,6 +405,11 @@ export class GenTasksService implements GenTasks {
       if (row) void this.#recover(id, integer(row.status_version), row.submission_token)
         .catch((error: unknown) => { this.#backgroundFailure(id, error) })
     }
+  }
+
+  /** Stop cloud downloads whose original account is no longer online. {@link resumeCloudTasks} restarts them. */
+  pauseCloudDownloads(): void {
+    for (const id of [...this.#downloads.keys()]) this.#pauseIfUnbound(this.requireTask(id))
   }
 
   get(id: GenTaskId): GenTask | undefined {
@@ -1119,7 +1124,7 @@ export class GenTasksService implements GenTasks {
     }
   }
 
-  async #route(id: GenTaskId, attempt: Attempt): Promise<ConnectionRoute> {
+  async #route(id: GenTaskId, attempt: Pick<Attempt, 'controller' | 'connection' | 'token' | 'submission'>): Promise<ConnectionRoute> {
     const { signal } = attempt.controller
     signal.throwIfAborted()
     const { connection, token } = attempt
@@ -1294,7 +1299,7 @@ export class GenTasksService implements GenTasks {
     if (this.#disposed) return
     const task = this.requireTask(id)
     if (task.status !== 'downloading' || this.#pauseIfUnbound(task)) return
-    const outputs = liveOutputs ?? readOutputs(this.dependencies.database.read(db => db.get('SELECT provider_result_json FROM gen_tasks WHERE id=?', [id])?.provider_result_json))
+    let outputs = liveOutputs ?? readOutputs(this.dependencies.database.read(db => db.get('SELECT provider_result_json FROM gen_tasks WHERE id=?', [id])?.provider_result_json))
     if (!outputs.length) {
       this.#transition(task, 'failed', { errorCode: 'HUA_TASK_DOWNLOAD_FAILED' })
       return
@@ -1303,11 +1308,20 @@ export class GenTasksService implements GenTasks {
     const { signal } = controller
     this.#downloads.set(id, controller)
     const resources: GenTaskResource[] = []
+    // 短期地址只在本次下载中使用。重启或签名失效后按网关 ID 重新取。
+    const links = new Map(outputs.flatMap(({ slot = 'default', url }) => url === undefined ? [] : [[slot, url] as const]))
     try {
       for (let ordinal = 0; ordinal < outputs.length; ordinal += 1) {
         const output = outputs[ordinal]
         if (!output) continue
-        const media = await this.#importOutput(output, signal)
+        const media = task.source === 'cloud'
+          // 未交付的原件可能已被媒体库回收，此时重新下载。
+          ? this.#importedMedia(output) ?? await this.#importCloudOutput(task, output, links, controller, ({ id: mediaObjectId }, db) => {
+            const saved = outputs.with(ordinal, { ...output, mediaObjectId })
+            this.#saveImported(db, task, saved)
+            outputs = saved
+          })
+          : await this.#importOutput(output, signal)
         signal.throwIfAborted()
         if (!media || (output.bytes !== undefined && output.bytes !== media.bytes)
           || (output.mimeType !== undefined && output.mimeType !== media.mime)
@@ -1326,8 +1340,9 @@ export class GenTasksService implements GenTasks {
         db.run("UPDATE gen_task_attempts SET state='succeeded',settled_at=? WHERE task_id=? AND attempt=?", [now, id, task.attempt])
       })
     } catch (error) {
-      if (signal.aborted) return
-      const code = error instanceof GenTaskError ? error.code : 'HUA_TASK_DOWNLOAD_FAILED'
+      if (signal.aborted || this.#pauseIfUnbound(task)) return
+      // 其他错误码会让重试重新生成，已付款的结果只能按下载失败保留。
+      const code = error instanceof GenTaskError && error.code === 'HUA_TASK_RESULT_EXPIRED' ? error.code : 'HUA_TASK_DOWNLOAD_FAILED'
       this.#transition(task, 'failed', {
         errorCode: code, errorDetail: safeError(error),
         ...(code === 'HUA_TASK_RESULT_EXPIRED' && { providerResultJson: null }),
@@ -1337,6 +1352,88 @@ export class GenTasksService implements GenTasks {
       if (this.#downloads.get(id) === controller) this.#downloads.delete(id)
     }
     this.#notify(this.requireTask(id), 'downloading')
+  }
+
+  /** 与原件在同一事务中记下媒体 ID，崩溃后该槽位不再依赖远端对象。 */
+  #saveImported(db: SqliteSession, task: GenTask, outputs: readonly ProviderOutput[]): void {
+    const result = db.run(`UPDATE gen_tasks SET provider_result_json=?
+      WHERE id=? AND status='downloading' AND status_version=? AND attempt=?`,
+    [persistOutputs(task, outputs), task.id, task.statusVersion, task.attempt])
+    if (Number(result.changes) !== 1) throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
+  }
+
+  /** 只有文件确实缺失才算没有原件。损坏或隔离的原件仍然报错。 */
+  #importedMedia(output: ProviderOutput) {
+    if (!output.mediaObjectId) return
+    try {
+      return this.dependencies.mediaStore.get(MediaObjectIdSchema.parse(output.mediaObjectId))
+    } catch (error) {
+      if (error instanceof MediaError && error.code === 'HUA_MEDIA_FILE_MISSING') return
+      throw error
+    }
+  }
+
+  async #importCloudOutput(
+    task: GenTask, output: ProviderOutput, links: Map<string, string>, controller: AbortController,
+    onCommit: NonNullable<ImportOptions['onCommit']>,
+  ) {
+    const { mediaStore } = this.dependencies
+    const { signal } = controller
+    const { slot = 'default', sha256, bytes, mimeType: mime } = output
+    for (let retry = 0; ; retry++) {
+      let retryAfterMs: number | undefined
+      try {
+        const validated = this.dependencies.validate(task.draft)
+        const token = this.dependencies.database.read(db => db.get('SELECT submission_token FROM gen_tasks WHERE id=?', [task.id])?.submission_token)
+        const attempt = { controller, validated, connection: this.#boundConnection(task, validated), token: text(token), submission: 'recovering' as const }
+        const route = await this.#route(task.id, attempt)
+        if (!links.has(slot)) await this.#renewLinks(task, attempt, route, links)
+        const url = links.get(slot)
+        // 对象是否到期以网关为准，避免本机时钟偏差误判已付款的结果。
+        if (url === undefined) throw new GenTaskError('HUA_TASK_RESULT_EXPIRED')
+        if (!route.acceptsDownload?.(url)) throw new GenTaskError('HUA_TASK_DOWNLOAD_FAILED')
+        return await mediaStore.importUrl(url, {
+          purpose: 'generation_output', signal, maxRedirects: 0, onCommit,
+          expected: { ...(sha256 !== undefined && { sha256 }), ...(bytes !== undefined && { bytes }), ...(mime !== undefined && { mime }) },
+        })
+      } catch (error) {
+        signal.throwIfAborted()
+        if (retry >= this.#config.downloadRetryLimit || error instanceof GenTaskError || isPermanentGenerationError(error)
+          || (error instanceof MediaError && error.code !== 'HUA_MEDIA_REMOTE_FETCH_FAILED')) throw error
+        // 网络中断时保留原地址，媒体库可从断点继续。
+        if (error instanceof MediaError && error.reason === 'LINK_REJECTED') links.clear()
+        if (error instanceof ProviderCallerError) retryAfterMs = error.retryAfterMs
+      }
+      await wait(Math.max(this.#delay(retry), retryAfterMs ?? 0), signal)
+      signal.throwIfAborted()
+    }
+  }
+
+  /** 按网关 ID 免费重查快照，为全部槽位换取新的下载地址。 */
+  async #renewLinks(
+    task: GenTask, attempt: Pick<Attempt, 'controller' | 'connection' | 'validated'>, route: ConnectionRoute, links: Map<string, string>,
+  ): Promise<void> {
+    const { providerTaskId } = task
+    const { signal } = attempt.controller
+    const caller = this.dependencies.resolveCaller(route.format, attempt.validated.model)
+    if (!providerTaskId || !caller.poll) throw new GenTaskError('HUA_TASK_DOWNLOAD_FAILED')
+    const release = await this.#pollSlots.acquire(attempt.connection.id, signal)
+    if (!release) return
+    const startedAt = this.#now()
+    let receipt: ProviderPoll
+    try {
+      receipt = await caller.poll(providerTask(attempt), { ...route, providerTaskId })
+    } catch (error) {
+      this.#recordCall(task, 'poll', startedAt, providerCallFailureOutcome(error, signal))
+      throw error
+    } finally {
+      release()
+    }
+    this.#recordCall(task, 'poll', startedAt, 'succeeded')
+    signal.throwIfAborted()
+    if (receipt.status !== 'succeeded' || receipt.providerTaskId !== providerTaskId) throw new GenTaskError('HUA_TASK_DOWNLOAD_FAILED')
+    links.clear()
+    for (const { slot = 'default', url } of receipt.outputs ?? []) if (url !== undefined) links.set(slot, url)
   }
 
   async #importOutput(output: ProviderOutput, signal: AbortSignal) {
@@ -1580,6 +1677,7 @@ export function apply(ctx: Context, config: Config): void {
     void (async () => {
       for await (const state of scope.huaAccount.watch(watcher.signal)) {
         if (watcher.signal.aborted) return
+        service.pauseCloudDownloads()
         if (state.phase === 'signed-in') service.resumeCloudTasks()
       }
     })().catch((error: unknown) => {
@@ -1862,7 +1960,7 @@ function providerCallFailureOutcome(error: unknown, signal: AbortSignal): 'faile
 }
 function isSettled(status: GenTaskStatus): boolean { return status === 'succeeded' || status === 'failed' || status === 'cancelled' || status === 'unknown' }
 
-function providerTask({ validated }: Attempt) {
+function providerTask({ validated }: Pick<Attempt, 'validated'>) {
   const { model, parsedConfig, media, mode, pricingInput } = validated
   return { model, config: parsedConfig, media, mode, pricingInput }
 }
