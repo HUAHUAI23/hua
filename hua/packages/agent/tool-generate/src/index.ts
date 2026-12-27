@@ -17,6 +17,7 @@ import {
 } from '@hua/generation'
 import { registerRecovery } from './recovery.ts'
 import { accessibleTask, registerDiscovery } from './tasks.ts'
+import { registerConnectionTools } from './connections.ts'
 import { registerModelTools } from './models.ts'
 
 export const name = 'hua-tool-generate'
@@ -187,6 +188,7 @@ function videoCard(task: GenTask, modelName: string) {
  */
 export function apply(ctx: Context): void {
   registerModelTools(ctx)
+  registerConnectionTools(ctx)
   type Quote = Awaited<ReturnType<typeof quote>>
   const quotes = new WeakMap<ToolExecution, { initial: Quote; current: Quote }>()
   // Harness 为每次调用快照参数，execute 和 presentationMeta 共享该参数对象。
