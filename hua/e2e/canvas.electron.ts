@@ -109,13 +109,26 @@ test('浮动对话与工具栏、缩放条和空画布提示互不遮挡', async
     const rail = page.locator('[data-sidebar-rail]')
     for (const width of [1440, 1024]) {
       await resizeWindow(width, 900)
-      for (const expanded of [false, true]) {
-        if (expanded) await page.keyboard.press('ControlOrMeta+b')
-        await expect(rail).toHaveCount(expanded ? 0 : 1)
+      for (const sidebar of width === 1024 ? [0, 280, 320, 420] : [0, 280]) {
+        if (sidebar === 280) await page.keyboard.press('ControlOrMeta+b')
+        await expect(rail).toHaveCount(sidebar ? 0 : 1)
+        if (sidebar > 280) {
+          const handle = page.locator('[data-side="sidebar"]')
+          await handle.hover()
+          await page.mouse.down()
+          await page.mouse.move(sidebar, 450)
+          await page.mouse.up()
+        }
+        if (sidebar) await expect(editor).toHaveCSS('width', `${width - sidebar}px`)
         await expect(conversation.locator('[data-composer-input]')).toBeVisible()
         await expect(editor.locator('[data-draft-dock]')).toHaveCount(0)
-        await page.screenshot({ animations: 'disabled', path: test.info().outputPath(`floating-${width}-${expanded ? 'expanded' : 'rail'}.png`) })
-        await controls.getByRole('button', { name: /New node|新建节点/ }).click({ trial: true })
+        await page.screenshot({ animations: 'disabled', path: test.info().outputPath(`floating-${width}-${sidebar || 'rail'}.png`) })
+        for (const button of [
+          toolbar.getByRole('button', { name: /Your canvases|你的画布/ }),
+          toolbar.getByRole('button', { name: /Hide conversation|收起对话/ }),
+          controls.getByRole('button', { name: /New node|新建节点/ }),
+          controls.getByRole('button', { name: /Keyboard shortcuts|快捷键说明/ }),
+        ]) await button.click({ trial: true })
         for (const part of [conversation, toolbar, controls, hint]) await expect(part).toBeInViewport({ ratio: 1 })
         const [panel, bar, zoom, notice] = await Promise.all([conversation, toolbar, controls, hint].map(part => part.boundingBox()))
         if (!panel || !bar || !zoom || !notice) throw new Error('Missing floating canvas controls')
@@ -123,8 +136,8 @@ test('浮动对话与工具栏、缩放条和空画布提示互不遮挡', async
         expect(panel.x + panel.width).toBeLessThan(Math.min(zoom.x, notice.x))
         expect(bar.y + bar.height).toBeLessThan(notice.y)
         expect(notice.y + notice.height).toBeLessThan(zoom.y)
-        if (expanded) await page.keyboard.press('ControlOrMeta+b')
       }
+      await page.keyboard.press('ControlOrMeta+b')
     }
   }, {
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey ?? '' }, () => '你希望画面中有哪些细节？'),
@@ -237,11 +250,12 @@ test('右键、双击空白处与「新建节点」按钮打开同一新建菜�
     await expect(items).toHaveCount(kinds.length)
     await menu.getByRole('menuitem', { name: /Local upload|本地上传/ }).click()
     await (await picker).setFiles({ name: 'scene.png', mimeType: 'image/png', buffer: Buffer.from(MOCK_PNG_BASE64.scene, 'base64') })
-    await expect(page.locator('.react-flow__node-local_upload')).toHaveCount(1)
+    const upload = page.locator('.react-flow__node-local_upload.selected')
+    await expect(upload).toHaveCount(1)
+    await expect.poll(() => upload.locator('img').evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
 
     // Keep the double click clear of both the square upload preview and its selection bar.
-    const flow = point(0.16, 0.83)
-    await page.mouse.dblclick(flow.x, flow.y)
+    await pane.dblclick({ position: { x: box.width * 0.08, y: box.height * 0.83 } })
     await menu.getByRole('menuitem', { name: /Flow group|流程组/ }).click()
     await expect(page.locator('.react-flow__node-flow_group')).toHaveCount(1)
     await expect(page.locator('.react-flow__node-image_generation')).toHaveCount(1)
