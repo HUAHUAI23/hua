@@ -120,7 +120,7 @@ export function AgentBadge({ nodeId, attribution, highlighted = false, t, onLoca
     })
   }, [attribution, locateState, nodeId, onLocateConversation])
 
-  const badgeLabel = t(attribution.author === 'plan' ? 'planBadge' : 'agentBadge')
+  const badgeLabel = t(attribution.author === 'plan' ? 'planBadge' : highlighted ? 'agentEditing' : 'agentBadge')
 
   return <div
     ref={anchorRef}

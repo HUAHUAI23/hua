@@ -527,7 +527,7 @@ const en = {
   keyboard_guide_chat_escape: "Close the command menu",
   keyboard_guide_note: "Shortcuts stay out of the way while you are typing: nothing here fires when the focus is in a text field, a menu, or a panel.",
   failed: 'Could not save the change.', zoomIn: 'Zoom in', zoomOut: 'Zoom out',
-  agentBadge: 'Agent', planBadge: 'Plan',
+  agentBadge: 'Agent', agentEditing: 'Assistant editing', planBadge: 'Plan',
   agentCreated: 'Created by Agent', agentModified: 'Modified by Agent',
   planCreated: 'Created by Plan', planModified: 'Modified by Plan',
   sourceConversation: 'Conversation', sourceToolCall: 'Tool call', sourcePlanRun: 'Plan run',
@@ -816,7 +816,7 @@ const zh: Record<keyof typeof en, string> = {
   keyboard_guide_chat_escape: "关闭命令菜单",
   keyboard_guide_note: "打字时快捷键会让路：焦点在文本框、菜单或面板里时，这里的任何一条都不会触发。",
   failed: '无法保存更改。', zoomIn: '放大', zoomOut: '缩小',
-  agentBadge: 'Agent', planBadge: '计划',
+  agentBadge: '助手', agentEditing: '助手正在改', planBadge: '计划',
   agentCreated: '由 Agent 创建', agentModified: '由 Agent 修改',
   planCreated: '由计划创建', planModified: '由计划修改',
   sourceConversation: '对话', sourceToolCall: '工具调用', sourcePlanRun: '计划运行',
@@ -1099,7 +1099,19 @@ function register(ctx: Context) {
   ctx.on('hua/canvas/section-focus', request => {
     for (const listener of sectionFocusListeners) listener(request)
   })
+  const edits = new Map<string, string>()
+  const editingListeners = new Set<(ids: Iterable<string>) => void>()
+  ctx.on('hua/canvas/agent-edit', ({ key, nodeId }) => {
+    if (nodeId) edits.set(key, nodeId)
+    else edits.delete(key)
+    for (const listener of editingListeners) listener(edits.values())
+  })
   const actions: Actions = {
+    onAgentEdits(listener) {
+      editingListeners.add(listener)
+      listener(edits.values())
+      return () => { editingListeners.delete(listener) }
+    },
     changed: id => { ctx.emit('hua/canvas/changed', id) },
     snapshot: (canvasId, vector) => ctx.remote.canvas.snapshot({ canvasId }, vector),
     follow: (canvasId, seq, signal) => ctx.remote.canvas.follow({ canvasId }, seq, signal),

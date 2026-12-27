@@ -177,7 +177,7 @@ test.describe('「画一只猫」演示脚本（第 1–8 步）', () => {
       const agentCard = page.locator('section[data-call-id]').first()
       const stepActivity = page.locator('[data-step-process]').filter({ has: agentCard }).locator('button[data-process-activity]')
       if (await stepActivity.count()) await stepActivity.click()
-      const undoButton = agentCard.getByRole('button', { name: /^(Undo|撤销)$/ })
+      const undoButton = agentCard.getByRole('button', { name: /^(Undo this change|撤销这次修改)$/ })
       await expect(undoButton).toBeEnabled()
       await undoButton.click()
 

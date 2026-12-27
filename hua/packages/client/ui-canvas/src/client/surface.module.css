@@ -38,26 +38,21 @@
   border-color: color-mix(in srgb, var(--ink) 55%, transparent);
   box-shadow: 0 3px 12px #0002;
 }
-.nodeShell[data-agent-highlighted=true] .card,
-.card[data-agent-highlighted=true] {
-  border-color: var(--dsw-alias-brand-primary, var(--dsw-alias-button-primary-fill));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary, var(--dsw-alias-button-primary-fill)) 28%, transparent), 0 8px 24px color-mix(in srgb, var(--dsw-alias-brand-primary, var(--dsw-alias-button-primary-fill)) 18%, transparent);
-  animation: agentHighlight 2.6s ease-out;
+.surface [data-node-id][data-agent-highlighted=true] {
+  outline: 2px solid var(--hua-reference);
+  outline-offset: 2px;
+  border-radius: 8px;
 }
-@keyframes agentHighlight {
-  0% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--dsw-alias-brand-primary, var(--dsw-alias-button-primary-fill)) 46%, transparent), 0 8px 24px color-mix(in srgb, var(--dsw-alias-brand-primary, var(--dsw-alias-button-primary-fill)) 24%, transparent);
-  }
-  25% {
-    box-shadow: 0 0 0 5px color-mix(in srgb, var(--dsw-alias-brand-primary, var(--dsw-alias-button-primary-fill)) 32%, transparent), 0 10px 28px color-mix(in srgb, var(--dsw-alias-brand-primary, var(--dsw-alias-button-primary-fill)) 22%, transparent);
-  }
-  100% {
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-brand-primary, var(--dsw-alias-button-primary-fill)) 14%, transparent), 0 3px 14px #0001;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .nodeShell[data-agent-highlighted=true] .card,
-  .card[data-agent-highlighted=true] { animation: none; }
+.versionLabel {
+  position: absolute;
+  inset: 8px 8px auto auto;
+  padding: 2px 6px;
+  background: var(--dsw-alias-bg-base);
+  color: var(--ink);
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 18px;
+  pointer-events: none;
 }
 .textCard { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 8px; }
 .textCard header { display: flex; align-items: center; gap: 6px; min-width: 0; padding-inline: 4px; font-size: 11px; font-weight: 500; }
@@ -157,9 +152,10 @@
   background: color-mix(in srgb, var(--dsw-alias-brand-primary, var(--dsw-alias-button-primary-fill)) 12%, var(--dsw-alias-bg-base));
 }
 .surface .agentBadge[data-highlighted=true], .agentBadge[data-highlighted=true] {
-  background: var(--dsw-alias-button-primary-fill);
-  border-color: var(--dsw-alias-button-primary-fill);
-  color: var(--dsw-alias-label-primary-foreground);
+  background: var(--hua-reference-bg);
+  border-color: var(--hua-reference);
+  color: var(--hua-reference-text);
+  font-size: 13px;
 }
 .badgeIcon { flex: none; }
 .badgePopoverSlot {

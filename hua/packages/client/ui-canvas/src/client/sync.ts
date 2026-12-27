@@ -28,6 +28,7 @@ export interface CanvasSectionFocusChange {
 
 export interface Actions {
   changed(id: CanvasId): void
+  onAgentEdits?(listener: (ids: Iterable<string>) => void): () => void
   snapshot(id: CanvasId, vector: string): Promise<RemoteResult<CanvasDelta>>
   follow(id: CanvasId, seq: number, signal: AbortSignal): RemoteStreamHandle<CanvasFrame, CanvasAck>
   edit(id: CanvasId, edit: CanvasEdit | 'undo' | 'redo'): Promise<RemoteResult<void | number | { seq: number; nodeId: string }>>

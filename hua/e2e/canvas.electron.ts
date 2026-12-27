@@ -402,7 +402,7 @@ test('右键、双击空白处与「新建节点」按钮打开同一新建菜�
   })
 })
 
-test('画布编辑页左侧对话、右侧画布：导航收成图标栏，宽度可拖动并在重启后保留，Agent 新建的节点自动居中高亮', async () => {
+test('画布编辑页左侧对话、右侧画布：导航收成图标栏，宽度可拖动并在重启后保留，助手写入时保留视口', async () => {
   await withApp(async ({ openCanvas, reopenCanvas, chat, page, resizeWindow, restart }) => {
     await resizeWindow(1440, 900)
     const frame = page.locator('[data-sidebar-collapsed]')
@@ -438,32 +438,12 @@ test('画布编辑页左侧对话、右侧画布：导航收成图标栏，宽�
     await page.mouse.up({ button: 'middle' })
     const viewport = canvas.locator('.react-flow__viewport')
     await expect.poll(async () => (await viewport.boundingBox())!.x).toBeLessThan(canvasBox.x - 700)
-    let capturing = true
-    let frameIndex = 0
-    const capture = (async () => {
-      while (capturing) {
-        await page.screenshot({ path: test.info().outputPath(`focus-${String(frameIndex++).padStart(3, '0')}.png`) })
-        await page.waitForTimeout(100)
-      }
-    })()
-    const node = canvas.locator('.react-flow__node').filter({ hasText: '黄昏街景' })
-    try {
-      await chat('在画布上添加文本节点「黄昏街景」')
-      await expect(node.locator('[data-agent-highlighted="true"]')).toHaveCount(1)
-      await expect(async () => {
-        const box = (await node.boundingBox())!
-        const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
-        expect(center.x).toBeGreaterThan(canvasBox.x + canvasBox.width * 0.3)
-        expect(center.x).toBeLessThan(canvasBox.x + canvasBox.width * 0.7)
-        expect(center.y).toBeGreaterThan(canvasBox.y + canvasBox.height * 0.3)
-        expect(center.y).toBeLessThan(canvasBox.y + canvasBox.height * 0.7)
-      }).toPass({ timeout: 10_000 })
-      await page.waitForTimeout(800)
-    } finally {
-      capturing = false
-      await capture
-    }
-    await page.screenshot({ path: test.info().outputPath('agent-node-focused.png') })
+    const transform = await viewport.evaluate(element => element.style.transform)
+    await chat('在画布上添加文本节点「黄昏街景」')
+    await expect(page.getByText(/已在画布上添加文本节点/).first()).toBeVisible()
+    expect(await viewport.evaluate(element => element.style.transform)).toBe(transform)
+    await editor.getByRole('button', { name: /^(Fit view|适应视图)$/ }).click()
+    await expectInsideCanvas(page, canvas.locator('.react-flow__node').filter({ hasText: '黄昏街景' }))
 
     const input = editor.locator('[data-composer-input]')
     await input.fill('在街角加一盏灯')
@@ -1465,8 +1445,7 @@ test('先引用再切换组运行方式会提示重新引用，撤销恢复草�
     await page.getByRole('button', { name: /^(Send|发送)$/ }).click()
     const sent = page.locator(`[data-canvas-node-ref="${id}"]`)
     await expect(sent).toHaveAttribute('title', mention)
-    // The mock Agent adds a text node beyond the right edge, and the canvas centres it, which pans the group out of view.
-    await expectInsideCanvas(page, page.locator('.react-flow__node-text').filter({ hasText: /Untitled canvas 1|未命名画布 1/ }))
+    await expect(page.getByText(/已在画布上添加文本节点/).first()).toBeVisible()
     await page.locator('.react-flow__pane').click({ position: { x: 30, y: 140 } })
     await page.keyboard.press('ControlOrMeta+Shift+z')
     await expect(group).toHaveCount(0)

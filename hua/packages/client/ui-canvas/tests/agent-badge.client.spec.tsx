@@ -23,7 +23,7 @@ const dict: Record<string, string> = {
   loading: 'Opening canvas…', empty: 'Add a text node to begin.',
   offline: 'Canvas disconnected.', retry: 'Reconnect', failed: 'Could not save the change.',
   input: 'Text for a new node', zoomIn: 'Zoom in', zoomOut: 'Zoom out',
-  agentBadge: 'Agent', planBadge: 'Plan',
+  agentBadge: 'Agent', agentEditing: 'Assistant editing', planBadge: 'Plan',
   agentCreated: 'Created by Agent', agentModified: 'Modified by Agent',
   planCreated: 'Created by Plan', planModified: 'Modified by Plan',
   sourceConversation: 'Conversation', sourceToolCall: 'Tool call', sourcePlanRun: 'Plan run',
@@ -149,7 +149,7 @@ describe('AgentBadge', () => {
       onLocateConversation={locate}
     />)
 
-    const badge = screen.getByRole('button', { name: 'Agent' })
+    const badge = screen.getByRole('button', { name: 'Assistant editing' })
     expect(badge.getAttribute('data-highlighted')).toBe('true')
     expect(screen.queryByRole('tooltip')).toBeNull()
 
@@ -387,6 +387,7 @@ describe('Surface Agent origin highlight & badge lifecycle', () => {
       vi.advanceTimersByTime(AGENT_HIGHLIGHT_DURATION_MS)
     })
     expect(agentCard?.getAttribute('data-agent-highlighted')).toBeNull()
+    expect(agentBadge.textContent).toBe('Agent')
     expect(agentCard?.getAttribute('data-agent-origin')).toBe('agent')
 
     // 4. Plan-origin live modification highlights the node, and a subsequent person edit clears its highlight

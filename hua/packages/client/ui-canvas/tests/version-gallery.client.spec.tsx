@@ -252,6 +252,7 @@ describe('VersionGallery & GenerationComposer', () => {
       <VersionGallery nodeId={node.id} nodeTitle="Shot" kind="image" mediaView={{ versions }}
         t={t} urlFor={defaultMediaUrlFor} onSelectOutput={vi.fn()} />
     </>)
+    expect(screen.getByText('v1')).toBeTruthy()
     expect(screen.queryByTestId('node-version-gallery')).toBeNull()
   })
 

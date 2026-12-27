@@ -53,6 +53,12 @@ declare module '@deepseek-ai/cordis' {
      */
     'hua/canvas/changed'(id: CanvasId): void
     /**
+     * Track a live tool call targeting an existing canvas node.
+     * @mode emit
+     * @param call - Stable call identity and target, removed when the call settles.
+     */
+    'hua/canvas/agent-edit'(call: { key: string; nodeId?: string }): void
+    /**
      * Focus the conversation message or tool call that produced a canvas node change.
      * @mode bail
      * @param target - canvas, node, and origin identifiers recorded on the node.
