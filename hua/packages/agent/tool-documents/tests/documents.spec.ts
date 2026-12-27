@@ -179,7 +179,7 @@ it('exposes documents to hua-general and keeps other preset scopes unchanged', a
   })
   await using general = await ctx.agentPresets.acquireScope('hua-general')
   await using other = await ctx.agentPresets.acquireScope('other')
-  expect(ctx.huaTools.list(general.key).map(tool => tool.name).sort()).toEqual(['doc_create', 'doc_list', 'doc_read', 'doc_save'])
+  expect(ctx.huaTools.list(general.key).map(tool => tool.name).sort()).toEqual(['check_doc_sources', 'doc_create', 'doc_list', 'doc_read', 'doc_save', 'list_doc_versions', 'restore_doc_version'])
   expect(ctx.huaTools.list(other.key)).toEqual([])
   expect(ctx.huaTools.list()).toEqual([])
 })
@@ -205,4 +205,24 @@ it('binds storyboard names in the owning project on create and save and rejects 
   expect((await invoke('doc_save', { ...save, expectedVersion: 2 })).error?.message).toContain('@旧港口（道具）')
   expect(remote.list(owner)).toHaveLength(1)
   expect(remote.history(view.id)).toHaveLength(2)
+})
+
+it('matches Remote history and source changes, restoring only onto the observed version', async () => {
+  const { remote, invoke } = await fixture()
+  const source = remote.create(scope, input)
+  const basisRefs = [{ documentId: source.id, version: 1 }]
+  const { id: documentId } = remote.create(scope, { ...input, basisRefs })
+  const options = { expectedVersion: 1, author: 'person' } as const
+  remote.save(source.id, '上游新版', options)
+  expect((await invoke('check_doc_sources', { documentId })).value).toEqual(remote.staleness(documentId))
+  remote.save(documentId, '并发编辑', { ...options, basisRefs: [] })
+  const restore = { documentId, version: 1, expectedVersion: 1 }
+  expect((await invoke('restore_doc_version', restore)).error?.info?.code).toBe('HUA_DOC_VERSION_CONFLICT')
+  expect(remote.read(documentId).content).toBe('并发编辑')
+  expect((await invoke('restore_doc_version', { ...restore, expectedVersion: 2 })).value).toMatchObject({ version: 3, basisRefs })
+  expect(remote.read(documentId)).toMatchObject({ author: 'agent', content: input.content, basisRefs })
+  expect(remote.read(documentId, { version: 2 }).content).toBe('并发编辑')
+  const history = remote.history(documentId)
+  expect((await invoke('list_doc_versions', { documentId, limit: 1 })).value).toEqual({ versions: history.slice(0, 1), nextOffset: 1 })
+  expect((await invoke('list_doc_versions', { documentId, offset: 1 })).value).toEqual({ versions: history.slice(1) })
 })

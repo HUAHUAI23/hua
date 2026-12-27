@@ -6,7 +6,7 @@
 
 在 `hua/packages/client/*/src` 中按 `ctx.remote.服务.方法` 去重，含别名、订阅和索引调用。每个方法登记为已有工具、缺工具、本人操作或纯显示状态。按同一用户目标判断覆盖，部分可做的按缺口登记。一个方法可以承载多个能力，一个能力也可能对应多个界面入口。挂载描述符的 `$mount`、管理流的 `$stream` 不调用业务方法，流内的 Host 调用仍登记。HTTP、底座自带工具和客户端本地事件不计入分母。
 
-- 文档可以按版本读正文，还不能枚举版本、恢复或检查上游过期。资产基本信息能改，已有图片的说明和主图、资产状态的增删改要分别补。新增图片时选主图不能替代切换已有图片。
+- 文档可枚举历史、读指定版本、检查上游变化并按当前版本号恢复。资产基本信息能改，已有图片的说明和主图、资产状态的增删改要分别补。新增图片时选主图不能替代切换已有图片。
 - [画布工具](../../packages/agent/tool-canvas/README.md)已能断线、解组和切换历史输出。流程工具目前只接受单个节点或整组，不能指定组内子集或下游终点。创建画布和切换画布仍缺，后者还涉及主会话和客户端定位。
 - 知识库、对话预设、可用模型与价格、用量与余额、账号与会员状态都缺查询入口。上下文中偶尔出现的摘要不能代替用户主动查询。价格查询只读，生成审批按 #818，不增加单独报价工具。
 - 能力按 `hua/packages/agent/tool-*/src` 和 `hua/packages/agent/agent-kit/src` 的定义判断，装配见 `hua/bundle/hua-base/cordis.patch.yml`。以默认通用助手为准，服务可用性、模型模态和会话权限仍需满足。只读状态快照与业务结果可由助手查询；纯显示状态只含订阅、布局、按钮提示等交互细节。
@@ -74,9 +74,9 @@
 | `documents.read` | 已有工具 | `doc_read` | 可传 version 读历史正文 |
 | `documents.create` | 已有工具 | `doc_create` | 返回文档 ID 与第 1 版 |
 | `documents.save` | 已有工具 | `doc_save` | 按 expectedVersion 追加 |
-| `documents.history` | 缺工具 | `list_doc_versions` | D1 · 版本、时间、作者和上游依据 |
-| `documents.restoreVersion` | 缺工具 | `restore_doc_version` | D1 · 校验当前版本，返回恢复后的新版本 |
-| `documents.staleness` | 缺工具 | `check_doc_sources` | D1 · 上游已变更的文档和版本差异 |
+| `documents.history` | 已有工具 | `list_doc_versions` | D1 · 版本、时间、作者和上游依据 |
+| `documents.restoreVersion` | 已有工具 | `restore_doc_version` | D1 · 校验当前版本，返回恢复后的新版本 |
+| `documents.staleness` | 已有工具 | `check_doc_sources` | D1 · 上游已变更的文档和版本差异 |
 | `storyAssets.list` | 已有工具 | `asset_list` | 分类筛选，返回引用 |
 | `storyAssets.get` | 已有工具 | `asset_read` | 资产、状态与图片详情 |
 | `storyAssets.upsert` | 已有工具 | `create_asset`、`update_asset` | 新建和按引用修改基本字段 |
@@ -227,6 +227,9 @@
 | `asset_video` | 资产 | 是 | `asset_video` | 已关联或解除关联的视频 ID |
 | `asset_voice` | 资产 | 是 | `asset_voice` | 角色声音媒体 ID，主声音在前 |
 | `asset_attach_image` | 资产 | 是 | `attach_asset_image` | 关联后的图片引用，独立选主图见 #817 |
+| `list_doc_versions` | 文档 | 是 | `list_doc_versions` | 历史版本及依据 |
+| `restore_doc_version` | 文档 | 是 | `restore_doc_version` | 追加的版本号与依据 |
+| `check_doc_sources` | 文档 | 是 | `check_doc_sources` | 上游版本差异 |
 | `doc_list` | 文档 | 是 | `list_docs` | 文档摘要列表 |
 | `doc_read` | 文档 | 是 | `read_doc` | 指定版本的正文和依据 |
 | `doc_create` | 文档 | 是 | `create_doc` | 文档 ID 和首版 |

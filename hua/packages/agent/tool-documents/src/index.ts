@@ -34,6 +34,8 @@ const offset = { type: 'integer', description: '从 0 开始，续读时使用 n
 const maxRead = 4096
 const maxList = 50
 const listParameters = { scope, kind, offset, limit: { type: 'integer', description: '每页 1–50 条，默认 50。' } } as const
+const historyParameters = { documentId, offset, limit: listParameters.limit } as const
+const restoreParameters = { documentId, version, expectedVersion: version } as const
 const readParameters = {
   documentId, version: { type: 'integer', description: '省略读取最新版，续读应指定首段返回的版本。' },
   offset, limit: { type: 'integer', description: '每页 1–4096 个 UTF-16 单元，默认 4096。' },
@@ -214,6 +216,83 @@ export function apply(ctx: Context): void {
         basisRefs: result.basisRefs.map(ref => ({ ...ref })), content: content.slice(offset, end),
         ...(end < content.length ? { nextOffset: end } : {}),
       }
+    }),
+  }))
+
+  ctx.huaTools.register(defineHuaTool({
+    name: 'list_doc_versions',
+    description: '分页查看文档版本、时间、作者与上游依据。用 doc_read 读取指定版本正文。只读免费。',
+    parameters: historyParameters,
+    hua: { sideEffect: 'read', kind: 'instant' },
+    output: {
+      schema: {
+        type: 'object', additionalProperties: false,
+        properties: {
+          versions: {
+            type: 'array', required: true,
+            items: {
+              type: 'object', additionalProperties: false,
+              properties: {
+                id: { type: 'string', required: true }, documentId, version,
+                author: { type: 'string', required: true }, createdAt: { type: 'integer', required: true },
+                basisRefs: { ...body.basisRefs, required: true },
+              },
+            },
+          },
+          nextOffset: { type: 'integer' },
+        },
+      },
+      render: (_args, value) => huaToolText(JSON.stringify(value)),
+    },
+    execute: args => call(historyParameters, args, () => {
+      const { offset, limit } = page(args, maxList)
+      const history = documents.history(parseId(args.documentId))
+      return {
+        versions: history.slice(offset, offset + limit).map(row => ({ ...row, basisRefs: [...row.basisRefs] })),
+        ...(offset + limit < history.length ? { nextOffset: offset + limit } : {}),
+      }
+    }),
+  }))
+
+  ctx.huaTools.register(defineHuaTool({
+    name: 'check_doc_sources',
+    description: '检查当前文档的上游依据是否已变更，返回引用版本和最新版本（缺失时为 null）。只读免费。',
+    parameters: { documentId },
+    hua: { sideEffect: 'read', kind: 'instant' },
+    output: {
+      schema: {
+        type: 'object', additionalProperties: false,
+        properties: {
+          stale: { type: 'boolean', required: true },
+          changes: {
+            type: 'array', required: true,
+            items: {
+              type: 'object', additionalProperties: false,
+              properties: { documentId, version, currentVersion: { required: true, oneOf: [{ type: 'integer' }, { type: 'null' }] } },
+            },
+          },
+        },
+      },
+      render: (_args, value) => huaToolText(JSON.stringify(value)),
+    },
+    execute: args => call({ documentId }, args, () => {
+      const { stale, changes } = documents.staleness(parseId(args.documentId))
+      return { stale, changes: [...changes] }
+    }),
+  }))
+
+  ctx.huaTools.register(defineHuaTool({
+    name: 'restore_doc_version',
+    description: '把历史 version 的正文和依据追加为新版。expectedVersion 必须是已核对的当前版本，冲突后请重新核对。免费写入草稿。',
+    parameters: restoreParameters,
+    hua: { sideEffect: 'draft', kind: 'instant', requires: ['document'], produces: ['document'] },
+    output: changeOutput,
+    execute: args => call(restoreParameters, args, (): Change => {
+      if (!positive(args.version) || !positive(args.expectedVersion)) invalid('历史版本和当前版本必须是正整数。')
+      const result = documents.restoreVersion(parseId(args.documentId), args.version, {
+        expectedVersion: args.expectedVersion, author: 'agent',
+      })
+      return { action: 'saved', documentId: result.documentId, version: result.version, basisRefs: [...result.basisRefs] }
     }),
   }))
 
