@@ -909,6 +909,27 @@ describe('位置与资料', () => {
     expect(await screen.findByText('稿件 1')).toBeTruthy()
   })
 
+  it('首次读稿失败后后台重试不锁定故事资料', async () => {
+    const { open, actions, adopt } = setup()
+    await adopt(at.outline)
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const read = vi.spyOn(actions, 'readDraft').mockRejectedValueOnce(new Error('offline'))
+    await open()
+    fireEvent.click(steps()[0]!)
+    await screen.findByText(zh.draftError)
+    fireEvent.click(button(zh.materials))
+    const body = await screen.findByPlaceholderText<HTMLTextAreaElement>(zh.supplementPlaceholder)
+    body.focus()
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof actions.readDraft>>>()
+    read.mockClear().mockReturnValueOnce(pending.promise)
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    expect(read).toHaveBeenCalled()
+    expect(body.disabled).toBe(false)
+    expect(document.activeElement).toBe(body)
+    pending.resolve(actions.readDraft(read.mock.calls[0]![0]))
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+  })
+
   it.each([false, true])('稿件轮询期间故事资料保持焦点，读取完成后显示助手保存的新稿（前次失败 %s）', async failed => {
     const { open, actions, adopt, playbooks, work } = setup()
     await adopt(at.outline)
