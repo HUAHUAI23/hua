@@ -47,9 +47,9 @@ export async function qualifyUpdateDialogs(root, fixture) {
         title: messages.updateTitle,
         message: active ? messages.updateActiveTasks : ready.message,
         detail: active ? messages.updateActiveTasksDetail : ready.detail,
-        buttons: active ? [messages.updateStopTasks, messages.updateLater] : [messages.installAndRestart], cancelId: 1,
+        buttons: active ? [messages.updateLater] : [messages.installAndRestart], cancelId: 1,
       }
-      f.restart(async () => (await dialogs.show(parent, options)).response === 0)
+      f.restart(async () => (await dialogs.show(parent, options)).response === 0 && !active)
       const created = once(app, 'web-contents-created', { signal: AbortSignal.timeout(10_000) })
       const pending = f.coordinator.install(available.version)
       const [, contents] = await created
@@ -88,10 +88,10 @@ export async function qualifyUpdateDialogs(root, fixture) {
       const result = await pending
       await closed
       assert.equal(window.isDestroyed(), true)
-      assert.equal(result.phase, active ? 'installing' : 'ready')
-      assert.equal(f.installations.length, active ? 1 : 0)
+      assert.equal(result.phase, 'ready')
+      assert.equal(f.installations.length, 0)
     }
-    assert.deepEqual(f.installations, [[true, true]])
+    assert.deepEqual(f.installations, [])
     const created = once(app, 'web-contents-created', { signal: AbortSignal.timeout(10_000) })
     const diagnostics = 'exit 0; shutdown acknowledged false\n' + 'at internal/diagnostic/path\n'.repeat(1000)
     const pending = dialogs.show(parent, { title: messages.updateFailedTitle, message: messages.updateStopFailed,
@@ -116,7 +116,7 @@ export async function qualifyUpdateDialogs(root, fixture) {
       await writeFile(join(root, name), (await errorWindow.webContents.capturePage()).toPNG())
       screenshots.push(name)
     }
-    assert.deepEqual(f.installations, [[true, true]])
+    assert.deepEqual(f.installations, [])
     errorWindow.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' })
     assert.equal((await pending).response, 0)
     dialogs.cancel()

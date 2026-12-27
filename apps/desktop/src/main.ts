@@ -884,8 +884,22 @@ async function main(): Promise<void> {
       await workspaceRecovery
       await startup?.catch(() => undefined)
       const host = backend.host
-      if (host === undefined) throw new DesktopUpdatePreparationError('tasks-unavailable', locale.messages.updateTasksUnavailable)
-      const active = await host.updateTasks('inspect')
+      const checkHost = (): void => {
+        if (backend.host !== host || (host === undefined && !backend.stopped)) {
+          throw new DesktopUpdatePreparationError('tasks-unavailable', locale.messages.updateTasksUnavailable)
+        }
+      }
+      const inspect = async (action: 'inspect' | 'lock'): Promise<boolean> => {
+        checkHost()
+        if (host === undefined) return false
+        try {
+          return await host.updateTasks(action)
+        } catch (error) {
+          throw new DesktopUpdatePreparationError('tasks-unavailable', locale.messages.updateTasksUnavailable,
+            error instanceof Error ? error.message : String(error))
+        }
+      }
+      const active = await inspect('inspect')
       const parent = currentDialogWindow()
       if (parent === undefined || !await prepareDesktopUpdateWindow(parent, locale.messages.updateFullscreenTimeout)) return false
       const ready = desktopUpdateReadyConfirmation(locale.messages, updates.state.version ?? '', process.platform)
@@ -893,7 +907,7 @@ async function main(): Promise<void> {
         type: active ? 'warning' : 'info', title: locale.messages.updateTitle,
         message: active ? locale.messages.updateActiveTasks : ready.message,
         detail: active ? locale.messages.updateActiveTasksDetail : ready.detail,
-        buttons: active ? [locale.messages.updateStopTasks, locale.messages.updateLater] : [locale.messages.installAndRestart],
+        buttons: active ? [locale.messages.updateLater] : [locale.messages.installAndRestart],
         defaultId: 1, cancelId: 1,
       }
       if (isMandatory()) {
@@ -902,20 +916,20 @@ async function main(): Promise<void> {
         const result = await updateDialog.show(parent, confirmation)
         if (result.response !== 0 || isMandatory()) return false
       }
+      if (active) return false
       // The update lock rejects new HTTP requests, including analytics intake.
       await track('desktop_upgrade_install_restart_click', {})
-      if (backend.host !== host) throw new DesktopUpdatePreparationError('tasks-unavailable', locale.messages.updateTasksUnavailable)
       try {
-        const stillActive = await host.updateTasks('lock')
-        if (stillActive && !active) throw new DesktopUpdatePreparationError('tasks-changed', locale.messages.updateTasksChanged)
-        mandatoryUI?.preparingRestart(stillActive)
+        if (await inspect('lock')) throw new DesktopUpdatePreparationError('tasks-changed', locale.messages.updateTasksChanged)
+        mandatoryUI?.preparingRestart()
         // The embedded Platform document holds credentials issued by the Host that is about to stop.
         await platformView.closeAndWait()
         await disposeFileDrag().catch((error: unknown) => { console.error(error) })
+        checkHost()
         requireCleanStop = true
         updateStopFailure = undefined
         await Promise.all([backend.stop(), stopOperationReports()])
-        updateStoppedHost = true
+        updateStoppedHost = host !== undefined
         // The backend's async cleanup callback can assign this after the reset above.
         const stopFailure = updateStopFailure as DesktopHostUncleanExitError | undefined
         if (stopFailure !== undefined) throw new DesktopUpdatePreparationError('stop-failed', locale.messages.updateStopFailed, stopFailure.message)
@@ -925,7 +939,7 @@ async function main(): Promise<void> {
       } catch (error) {
         operationReportsStopping = shuttingDown
         operationReportStop = undefined
-        if (!updateStoppedHost) await host.updateTasks('unlock').catch((unlockError: unknown) => { console.error(unlockError) })
+        if (!updateStoppedHost && host !== undefined) await host.updateTasks('unlock').catch((unlockError: unknown) => { console.error(unlockError) })
         throw error
       } finally {
         requireCleanStop = false

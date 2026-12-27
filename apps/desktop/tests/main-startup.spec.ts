@@ -2562,30 +2562,45 @@ describe('desktop main startup', () => {
     const host = await readyForUpdate()
     host.updateTasks.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
     harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 0 })
-    await expect(harness.prepareUpdate()).rejects.toThrow(/New tasks/u)
+    await expect(harness.prepareUpdate()).rejects.toMatchObject({ kind: 'tasks-changed' })
     expect(host.updateTasks.mock.calls).toEqual([['inspect'], ['lock'], ['unlock']])
     expect(host.stop).not.toHaveBeenCalled()
   })
 
-  it('warns about active tasks and waits for a graceful Host exit after approval', async () => {
+  it('offers only deferral when tasks are active', async () => {
     const host = await readyForUpdate()
     host.updateTasks.mockResolvedValue(true)
     harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 0 })
-    const preparing = harness.prepareUpdate()
-    await host.stopping.promise
+    await expect(harness.prepareUpdate()).resolves.toBe(false)
     expect(harness.dialog.showMessageBox).toHaveBeenCalledWith(expect.objectContaining({
-      message: 'Tasks are still in progress', buttons: ['Stop tasks and update', 'Update later'],
+      message: 'Tasks are still in progress', buttons: ['Update later'],
     }))
-    expect(host.stop).toHaveBeenCalledWith(true)
+    expect(host.updateTasks.mock.calls).toEqual([['inspect']])
+    expect(host.stop).not.toHaveBeenCalled()
+  })
+
+  it('allows repair installation after a failed Host has exited', async () => {
+    const host = await readyForUpdate()
+    host.options.onFailure!(new Error('Host exited'))
     host.exited.resolve()
-    await expect(preparing).resolves.toBe(true)
+    await vi.advanceTimersByTimeAsync(0)
+    harness.dialog.showMessageBox.mockResolvedValue({ response: 0 })
+    await expect(harness.prepareUpdate()).resolves.toBe(true)
+    expect(host.updateTasks).not.toHaveBeenCalled()
+  })
+
+  it('blocks installation when inspection fails', async () => {
+    const host = await readyForUpdate()
+    host.updateTasks.mockRejectedValueOnce(new Error('unknown task state'))
+    await expect(harness.prepareUpdate()).rejects.toMatchObject({ kind: 'tasks-unavailable' })
+    expect(host.stop).not.toHaveBeenCalled()
   })
 
   it('unlocks admission without stopping the Host when request draining fails', async () => {
     const host = await readyForUpdate()
     host.updateTasks.mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('task inspection timed out'))
     harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 0 })
-    await expect(harness.prepareUpdate()).rejects.toThrow('task inspection timed out')
+    await expect(harness.prepareUpdate()).rejects.toMatchObject({ kind: 'tasks-unavailable', technicalDetails: 'task inspection timed out' })
     expect(host.updateTasks.mock.calls).toEqual([['inspect'], ['lock'], ['unlock']])
     expect(host.stop).not.toHaveBeenCalled()
   })

@@ -19,7 +19,7 @@ export interface MandatoryUpdateView {
   readonly error?: string
   readonly confirmation?: { readonly version: string; readonly active: boolean; readonly revision: number }
   readonly deferred: boolean
-  readonly restart?: 'stopping-tasks' | 'preparing'
+  readonly restart?: 'preparing'
   readonly navigation?: { readonly page: 'requested' | 'failed'; readonly copy?: 'copied' | 'failed' }
 }
 
@@ -86,6 +86,7 @@ export class DesktopMandatoryUpdateWindow {
           throw new Error('desktop policy: stale installation confirmation')
         }
         if (action === 'later' && !this.confirmation.active) throw new Error('desktop policy: no task deferral is offered')
+        if (action === 'install' && this.confirmation.active) throw new Error('desktop policy: tasks are still active')
         this.deferred = action === 'later'
         this.finishConfirmation(action === 'install')
         this.sync()
@@ -137,9 +138,9 @@ export class DesktopMandatoryUpdateWindow {
     })
   }
 
-  /** @param active - Whether admitted tasks are actually being stopped after installation approval. */
-  preparingRestart(active: boolean): void {
-    this.restart = active ? 'stopping-tasks' : 'preparing'
+  /** Announce restart after the final task check passes. */
+  preparingRestart(): void {
+    this.restart = 'preparing'
     this.attention.clear()
     this.sync()
   }
