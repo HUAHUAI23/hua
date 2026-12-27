@@ -29,7 +29,7 @@ import type { FlowMotionRows } from '../chat/flow-motion.ts'
 import type { ToolCallId } from './store.ts'
 import type { ChatConversationViewNode, ChatNode, ChatNodeKind } from './chat-nodes.ts'
 import type {
-  ChatNodeProcessSource, ChatNodeSource, ChatSnapshot, ChatTurnProcessPresentation,
+  ChatNodeProcessSource, ChatNodeSource, ChatNodeStore, ChatSnapshot, ChatTurnProcessPresentation,
 } from './snapshot.ts'
 import type { TurnProcessSpec } from './turn-process.ts'
 import type { PerformanceUsageMode } from '../../chat-settings.ts'
@@ -390,7 +390,7 @@ export interface ChatFlowOwnerProps extends Pick<ChatNodeOwnerProps,
 /** Full props of the Chat-owned flow renderer. */
 export type ChatFlowSlotProps =
   PropsRuntime<'conversation.chat.flow'>
-  & PropsRenderSlots<'conversation.chat.node'>
+  & PropsRenderSlots<'conversation.chat.node' | 'conversation.chat.presentation'>
   & PropsRenderFactories
   & PropsStore<ChatStore>
   & InjectFace<ChatFlowDataInjected>
@@ -462,6 +462,12 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
       owner: ChatFlowOwnerProps
       hookContext: ChatFlowHookContext
       inject: ChatFlowInjected
+    }
+    /** Optional presentation around the keyed renderer. Dispatch by node kind, preserving the original row as children. */
+    'conversation.chat.presentation': {
+      kind: 'hoc'
+      scope: 'session'
+      owner: { readonly node: ChatNode; readonly nodes: ChatNodeStore }
     }
     /**
      * Final Chat node renderer, keyed by `ChatNodeKind`. The component receives

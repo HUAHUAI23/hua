@@ -1,4 +1,5 @@
 /** Client plugin registering the Writing main panel, its conversation, the sidebar entry, and the canvas production entry. */
+import { WritingPresentation } from './WritingPresentation.tsx'
 import type {} from '@hua/chains/remote'
 import type {} from '@hua/ui-settings-models/client'
 import { IconListPenOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -369,6 +370,12 @@ function registerPlaybooks(ctx: Context): void {
     hero: false,
     onWorkspaceSelected: async () => {},
   })))
+
+  ctx.slots.inject('conversation.chat.presentation', function* () {
+    for (const key of ['turn-trigger', 'context', 'assistant-step', 'turn-process', 'turn-tail']) {
+      yield ctx.slots.register({ name: 'conversation.chat.presentation', id: 'hua-writing', key }, WritingPresentation)
+    }
+  })
 
   ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
     name: 'conversation.input.dock',
