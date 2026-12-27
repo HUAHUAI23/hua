@@ -13,6 +13,7 @@ import {
   type AsyncProviderReplayServer,
 } from './fixtures/async-providers.ts'
 import { replayImages } from './images.ts'
+import { stubSafeStorage } from './helpers/safe-storage.ts'
 import { generationNode } from './helpers/product-ui.ts'
 import {
   approveSpend,
@@ -403,7 +404,7 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
     const providers = await configureByok(home, options)
     try {
       const userData = join(home, 'electron')
-      const launch = async (models = options.models) => {
+      const launch = async (models = options.models, restarting = false) => {
         const app = await _electron.launch({
           executablePath,
           args: ['--disable-gpu', '--disable-background-networking', '--user-data-dir=' + userData, desktop],
@@ -425,6 +426,8 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
           },
         })
         try {
+          // The saved login is read during Host startup, before the first renderer is ready.
+          if (models === 'product') await stubSafeStorage(app)
           const page = await app.firstWindow()
           recordLogs(app, page)
           page.setDefaultTimeout(30_000)
@@ -442,7 +445,7 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
               session.defaultSession.once('will-download', (_event, item) => { item.setSavePath(destination) })
             }, join(home, options.downloadFile ?? 'download.png'))
           }
-          if (models === 'product') {
+          if (models === 'product' && !restarting) {
             const welcome = () => app.windows().find(window => window.url().endsWith('/welcome.html'))
             await expect.poll(() => Boolean(welcome())).toBe(true)
             const onboarding = welcome()!
@@ -468,7 +471,7 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
       try {
         await run(workspace(current.page, home, providers.requests, providers.providerReplay, async models => {
           await current.app.close()
-          current = await launch(models)
+          current = await launch(models, true)
           return current.page
         }, async (width, height) => {
           await current.app.evaluate(({ BrowserWindow }, size) => {
