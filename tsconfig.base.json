@@ -59,6 +59,7 @@
       "@hua/knowledge": ["./hua/packages/agent/knowledge/src/index.ts"],
       "@hua/knowledge/types": ["./hua/packages/agent/knowledge/src/types.ts"],
       "@hua/story-assets/types": ["./hua/packages/content/story-assets/src/types.ts"],
+      "@hua/chains/types": ["./hua/packages/content/chains/src/types.ts"],
       "@hua/documents/types": ["./hua/packages/content/documents/src/types.ts"],
       "@hua/entitlement/types": ["./hua/packages/account/entitlement/src/types.ts"],
       "@hua/contracts/cloud": ["./hua/packages/foundation/contracts/src/cloud.ts"],
