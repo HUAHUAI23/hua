@@ -429,6 +429,7 @@ it('handles packaged production env, inherited artifact origins, none, empty URL
       apiBaseUrl: 'https://api.example.test',
       gatewayBaseUrl: 'https://gw.example.test',
       downloadPageUrl: 'https://api.example.test/download',
+      mediaOrigins: ['https://objects.example.test'],
       entitlementPublicKeys: [{ kid: entitlementKey.kid, x: entitlementKey.x }],
       catalogPublicKeys: [{ kid: catalogKey.kid, x: catalogKey.x }],
     }))
@@ -497,6 +498,7 @@ it('handles packaged production env, inherited artifact origins, none, empty URL
       apiBaseUrl: 'https://api.example.test',
       gatewayBaseUrl: 'https://gw.example.test',
       downloadPageUrl: 'https://api.example.test/download',
+      mediaOrigins: ['https://objects.example.test'],
       entitlementPublicKeys: [{ kid: 'e1', x: entitlementKey.x }],
       catalogPublicKeys: [{ kid: 'c1', x: entitlementKey.x }],
     }))

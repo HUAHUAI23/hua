@@ -20,6 +20,7 @@ export interface CloudSettings {
   readonly downloadPageUrl: string
   /** Installer origins only. An absent or empty list limits downloads to the API origin. */
   readonly artifactOrigins?: readonly string[]
+  readonly mediaOrigins: readonly string[]
   readonly entitlementPublicKeys: readonly CloudPublicKey[]
   readonly catalogPublicKeys: readonly CloudPublicKey[]
 }
@@ -65,6 +66,23 @@ function readArtifactOrigins(value: unknown, problems: string[]): string[] {
     origins.push(url.origin)
   }
   return origins
+}
+
+function readMediaOrigins(value: unknown, problems: string[]): string[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    problems.push('mediaOrigins is missing')
+    return []
+  }
+  const origins = new Set<string>()
+  for (const item of value) {
+    const url = typeof item === 'string' ? URL.parse(item) : null
+    if (!url || url.protocol !== 'https:' || url.origin !== item || LOOPBACK.test(url.hostname) || url.hostname.includes('*')) {
+      problems.push('mediaOrigins must contain exact public HTTPS origins')
+      return []
+    }
+    origins.add(url.origin)
+  }
+  return [...origins]
 }
 
 function readKeys(
@@ -113,6 +131,7 @@ export function resolvePackagedCloud(environment: CloudEnvironmentName, settings
     environment,
     apiBaseUrl: readUrl(source, 'apiBaseUrl', problems),
     gatewayBaseUrl: readUrl(source, 'gatewayBaseUrl', problems),
+    mediaOrigins: readMediaOrigins(source.mediaOrigins, problems),
     entitlementPublicKeys: readKeys(source, 'entitlementPublicKeys', problems),
     catalogPublicKeys: readKeys(source, 'catalogPublicKeys', problems),
     artifactOrigins: readArtifactOrigins(source.artifactOrigins, problems),
@@ -143,11 +162,12 @@ export async function readPackagedCloud(resources: string): Promise<PackagedClou
   return resolvePackagedCloud(environment, value)
 }
 
-/** Host variables read by the `hua-account` and `hua-entitlement` entries of `@hua/hua-base`. */
+/** Host variables read by the account, catalog, and media entries of `@hua/hua-base`. */
 export interface CloudHostEnvironment {
   readonly HUA_CLOUD_ENVIRONMENT: CloudEnvironmentName
   readonly HUA_ACCOUNT_API_BASE_URL: string
   readonly HUA_AI_GATEWAY_BASE_URL: string
+  readonly HUA_MEDIA_ORIGINS: string
   readonly HUA_ENTITLEMENT_PUBLIC_KEYS: string
   readonly HUA_CATALOG_PUBLIC_KEYS: string
   readonly HUA_CATALOG_ARTIFACT_ORIGINS: string
@@ -172,7 +192,7 @@ export async function packagedCloudEnvironment(resources: string): Promise<Cloud
   if (cloud.environment === 'none') {
     return {
       HUA_CLOUD_ENVIRONMENT: 'none', HUA_ACCOUNT_API_BASE_URL: '', HUA_AI_GATEWAY_BASE_URL: '',
-      HUA_ENTITLEMENT_PUBLIC_KEYS: '{}', HUA_CATALOG_PUBLIC_KEYS: '{}', HUA_CATALOG_ARTIFACT_ORIGINS: '[]',
+      HUA_MEDIA_ORIGINS: '[]', HUA_ENTITLEMENT_PUBLIC_KEYS: '{}', HUA_CATALOG_PUBLIC_KEYS: '{}', HUA_CATALOG_ARTIFACT_ORIGINS: '[]',
     }
   }
   const { origin } = new URL(cloud.apiBaseUrl)
@@ -180,6 +200,7 @@ export async function packagedCloudEnvironment(resources: string): Promise<Cloud
     HUA_CLOUD_ENVIRONMENT: cloud.environment,
     HUA_ACCOUNT_API_BASE_URL: cloud.apiBaseUrl,
     HUA_AI_GATEWAY_BASE_URL: cloud.gatewayBaseUrl,
+    HUA_MEDIA_ORIGINS: JSON.stringify(cloud.mediaOrigins),
     HUA_ENTITLEMENT_PUBLIC_KEYS: JSON.stringify({ [origin]: cloud.entitlementPublicKeys }),
     HUA_CATALOG_PUBLIC_KEYS: JSON.stringify({ [origin]: cloud.catalogPublicKeys }),
     HUA_CATALOG_ARTIFACT_ORIGINS: '[]',

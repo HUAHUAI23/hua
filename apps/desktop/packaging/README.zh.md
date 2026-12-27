@@ -89,7 +89,7 @@ pnpm --dir apps/desktop run check:package --cloud production
 pnpm run package:desktop --cloud production
 ```
 
-每条生成应用的命令都需要指定云端环境：`--cloud staging`、`production` 或 `none`。未签名脚本预设 `none`，后写的 `--cloud` 会替换它。[cloud-environments.json](cloud-environments.json) 中所选环境缺少地址或公钥时，打包失败。正式发布的打包拒绝 `none`，正式更新通道要求 `production`。
+每条生成应用的命令都需要指定云端环境：`--cloud staging`、`production` 或 `none`。未签名脚本预设 `none`，后写的 `--cloud` 会替换它。[cloud-environments.json](cloud-environments.json) 中所选环境缺少地址、媒体来源列表 `mediaOrigins` 或公钥时，打包失败。正式发布的打包拒绝 `none`，正式更新通道要求 `production`。
 
 发布自动化使用固定目标命令，确保运行时准备、dsh 准备与 electron-builder 接收相同的平台和架构：
 

@@ -59,6 +59,12 @@ done
 
 `production` 另外不使用 `environment` 为 `sandbox` 的支付宝渠道：写入时拒绝，库中已有的按渠道不可用处理。`staging` 可以用沙箱渠道验证支付。
 
+### 桌面端媒体来源
+
+打包前在 `apps/desktop/packaging/cloud-environments.json` 的目标环境填写 `mediaOrigins`，例如 `["https://bucket.oss.example.com"]`。列出临时桶预签名上传和产物下载地址实际使用的全部 HTTPS origin，含非默认端口。不要填写路径、通配符、签名参数或存储凭据。除 `none` 外，列表缺失或为空会阻止打包。安装包只信任随包配置。切换桶域名前先发布包含新旧来源的客户端。
+
+开发时可设置 `HUA_MEDIA_ORIGINS='["http://127.0.0.1:9000"]'`，端口需与本机签名地址一致。目录制品来源单独配置。
+
 ### 客户端地址
 
 api 与 gateway 按客户端地址限制频率。`HUA_CLOUD_TRUSTED_PROXIES` 为空时使用连接地址，`X-Forwarded-For` 不起作用。经过七层负载均衡时，把它和其他反向代理到达服务时使用的网段填进去，例如 `10.0.0.0/24,fd00:1::/64`。
