@@ -14,7 +14,7 @@ done
 
 | 目标 | 作用 | 端口 | 实例数 |
 |---|---|---:|---|
-| `migrate` | 依次执行 API 与网关的数据库迁移，成功后以 0 退出 | 无 | 每次发布运行一次，不要并行运行 |
+| `migrate` | 依次执行 API 与网关的数据库迁移，成功后以 0 退出；也用于配置检查 | 无 | 每次发布运行一次，不要并行运行 |
 | `api` | 账号、会员、订单、余额接口与浏览器登录页 | 3100 | 初始 2 |
 | `gateway` | AI 网关 | 3101 | 初始 2，按并发连接数扩容 |
 | `worker` | 查单、关单、月度发放与到期 | 3102，仅健康检查 | **至少 1**，可以多个 |
@@ -23,15 +23,15 @@ done
 
 ## 环境变量
 
-密钥从部署环境的密钥管理注入，不写进镜像、仓库或命令行。变量无效时进程启动失败，错误只给出变量名。
+密钥从部署环境的密钥管理注入，不写进镜像、仓库或命令行。变量缺失或无效时进程启动失败，错误只给出变量名。部署前先运行[配置检查](#配置检查)。
 
 | 变量 | 用于 | 必填 | 密钥 | 用途 |
 |---|---|---|---|---|
-| `HUA_CLOUD_ENV` | api、gateway、worker | 是 | 否 | 环境名，目前只接受 `development`，见[已知限制](#已知限制) |
+| `HUA_CLOUD_ENV` | api、gateway、worker | 是 | 否 | 环境名：`development`、`staging` 或 `production`，见[预发布与正式环境](#预发布与正式环境) |
 | `HUA_CLOUD_DATABASE_URL` | 全部 | 是 | 是 | PostgreSQL 16 连接串，各服务使用同一个数据库 |
 | `HUA_CLOUD_REDIS_URL` | api、gateway | 是 | 是 | Redis 7 连接串，用于限流与并发 |
 | `HUA_CLOUD_JWT_SECRET` | api、gateway | 是 | 是 | 访问令牌签名密钥，至少 32 字节，两个服务必须相同 |
-| `HUA_CLOUD_PUBLIC_URL` | api、gateway、worker | 是 | 否 | API 的公网地址，除本机回环外必须是 HTTPS。支付通知地址由它生成 |
+| `HUA_CLOUD_PUBLIC_URL` | api、gateway、worker | 是 | 否 | API 的公网地址，开发环境的本机回环地址以外必须是 HTTPS。支付通知地址由它生成 |
 | `HUA_CLOUD_ISSUER` | api、gateway | 否 | 否 | 令牌签发者，两个服务必须相同 |
 | `HUA_CLOUD_AUDIENCE` | api、gateway | 否 | 否 | 令牌受众，默认 `hua-desktop`，两个服务必须相同 |
 | `HUA_CLOUD_PAYMENT_KEYS` | api、worker | worker 必填 | 是 | 加密支付渠道配置，两个服务必须相同。api 不设置时不提供下单和支付通知 |
@@ -39,6 +39,7 @@ done
 | `HUA_CLOUD_CHANNEL_KEYS` | gateway | 是 | 是 | 加密模型渠道凭据，只交给网关 |
 | `HUA_CLOUD_GATEWAY_CONFIG` | gateway | 是 | 否 | 模型、准入档位与限额，见[网关配置](#网关配置) |
 | `HUA_CLOUD_TEMP_BUCKET` | worker | 否 | 是 | 网关临时桶，见[临时桶与数据保留](#临时桶与数据保留)。不设置时 worker 不删除对象 |
+| `HUA_CLOUD_TRUSTED_PROXIES` | api、gateway | 否 | 否 | 可信反向代理的地址或 CIDR 网段，逗号分隔，见[客户端地址](#客户端地址)。api 与 gateway 经过同一组代理时填相同的值 |
 | `HUA_CLOUD_API_HOST`、`HUA_CLOUD_GATEWAY_HOST`、`HUA_CLOUD_WORKER_HOST` | 对应服务 | 否 | 否 | 监听地址，默认 `0.0.0.0` |
 | `HUA_CLOUD_API_PORT`、`HUA_CLOUD_GATEWAY_PORT`、`HUA_CLOUD_WORKER_PORT` | 对应服务 | 否 | 否 | 监听端口，默认见上表 |
 | `HUA_CLOUD_API_DRAIN_MS`、`HUA_CLOUD_GATEWAY_DRAIN_MS`、`HUA_CLOUD_WORKER_DRAIN_MS` | 对应服务 | 否 | 否 | 停止时等待在途工作的最长毫秒数，默认 30000 |
@@ -46,6 +47,32 @@ done
 三个 `*_KEYS` 的格式相同：`{"active":"<版本>","keys":{"<版本>":"<32 字节的 base64>"}}`。各用不同的密钥。轮换时加入新版本并改 `active`，旧版本保留到没有数据使用它为止。
 
 打开存储桶的目录发布和媒体任务还没有接入任何进程。
+
+### 预发布与正式环境
+
+`staging` 与 `production` 在启动时拒绝以下设置，`development` 不检查：
+
+- `LOCAL_FAKES_URL`、`LOCAL_SMS_SECRET`，它们只用于本机的假短信、假支付和假模型。
+- `HUA_CLOUD_DATABASE_URL`、`HUA_CLOUD_REDIS_URL`、`HUA_CLOUD_ISSUER`、`HUA_CLOUD_ALERT_WEBHOOK_URL`、`HUA_CLOUD_GATEWAY_URL` 和临时桶 `endpoint` 指向本机：回环地址、`0.0.0.0`、`localhost`，没有主机名或本地套接字。连接数据库的本机代理也会被拒绝。内网地址可以使用。
+- `HUA_CLOUD_PUBLIC_URL` 和临时桶 `public_url` 不是公开的 HTTPS 地址：私有、链路本地或保留网段，单段主机名，`.local`、`.internal`、`.lan`、`.home.arpa`、`.test`、`.invalid` 等后缀，或带账号、查询串、片段。`HUA_CLOUD_PUBLIC_URL` 还不能带路径。检查只看地址本身，不解析 DNS。
+
+`production` 另外不使用 `environment` 为 `sandbox` 的支付宝渠道：写入时拒绝，库中已有的按渠道不可用处理。`staging` 可以用沙箱渠道验证支付。
+
+### 客户端地址
+
+api 与 gateway 按客户端地址限制频率。`HUA_CLOUD_TRUSTED_PROXIES` 为空时使用连接地址，`X-Forwarded-For` 不起作用。经过七层负载均衡时，把它和其他反向代理到达服务时使用的网段填进去，例如 `10.0.0.0/24,fd00:1::/64`。
+
+连接来自这些网段时，服务从 `X-Forwarded-For` 末尾向前取第一个不在网段内的地址；其他来源的该请求头一律忽略。代理必须把客户端地址追加到该请求头末尾，只写地址，不带端口。网段只填代理实际使用的范围：范围内的任何主机都能指定客户端地址。前缀长度 0 视为无效。
+
+### 配置检查
+
+部署前用要注入的环境运行，不连接任何服务：
+
+```sh
+docker run --rm --env-file <环境文件> hua-cloud-migrate bun cloud/worker/src/check-config.js
+```
+
+末尾加 `api`、`gateway` 或 `worker` 只检查指定进程，各进程使用不同环境时分别检查。每行给出进程、变量名和 `missing` 或 `invalid`，不输出值；`HUA_CLOUD_GATEWAY_CONFIG` 与 `HUA_CLOUD_TEMP_BUCKET` 精确到字段。全部通过时退出码为 0，有问题时为 1。数据库与 Redis 连接串按客户端的解析规则检查，启动时同样报出变量名；密码里的 `%` 等字符需做百分号编码。
 
 ### 网关配置
 
@@ -109,7 +136,7 @@ worker 约每分钟删除一次到期的临时对象，到期后留 5 分钟余�
 ## 发布
 
 1. 确认 PostgreSQL、Redis 可用，并完成数据库备份。首次发布需要能创建 `btree_gist` 扩展的数据库角色。
-2. 运行 `migrate`。退出码不是 0 就停止发布，旧版本继续服务，不要启动新版本。API 与网关的迁移各在一个事务内，失败的一方整体回滚，修复后重新运行即可，已完成的部分会跳过。
+2. 对目标环境运行[配置检查](#配置检查)，全部通过后运行 `migrate`。退出码不是 0 就停止发布，旧版本继续服务，不要启动新版本。API 与网关的迁移各在一个事务内，失败的一方整体回滚，修复后重新运行即可，已完成的部分会跳过。
 3. 更新 `worker`、`api`、`gateway`，每次更新一部分实例，等新实例 `/ready` 返回 200 再继续。
 4. 首次启用权益签发时，在 `migrate` 镜像中运行 `bun cloud/api/src/scripts/entitlement-keys.js stage`，之后的步骤见 [API 说明](../api/README.md#权益签发)。
 
@@ -129,6 +156,8 @@ docker compose -f cloud/deploy/compose.yaml up --build --wait
 docker compose -f cloud/deploy/compose.yaml run --rm smoke
 docker compose -f cloud/deploy/compose.yaml down --volumes
 ```
+
+`docker compose -f cloud/deploy/compose.yaml run --rm --build check-config` 用本机环境运行配置检查。
 
 `HUA_LOCAL_API_PORT`、`HUA_LOCAL_GATEWAY_PORT` 可更换本机端口。`smoke` 依次完成短信注册、购买、支付通知、worker 查单、对话计费和对象存储读写，任何一步失败都以非 0 退出。只想确认环境可用时用下面的冒烟脚本，以上命令用于手工调试。
 
@@ -181,8 +210,6 @@ bash cloud/deploy/smoke.sh
 
 ## 已知限制
 
-- `HUA_CLOUD_ENV` 目前只接受 `development`，预发布环境也要填这个值。它不改变任何行为。
 - 正式 api 入口没有短信渠道，也没有注册入口，只能用预先写入数据库的账号密码登录。
 - 商品、价格、支付渠道和目录发布的运营接口没有监听进程，模型渠道也没有写入接口。部署后还不能通过接口完成这些配置。
 - 网关只提供对话。图片和视频请求返回 403。
-- 进程按连接地址限制 IP 频率，不读取 `X-Forwarded-For`。经过七层负载均衡时，所有用户共用同一个地址的额度。请使用保留客户端地址的四层转发，否则登录和网关会误报 429。

@@ -6,6 +6,7 @@ import { PostgresAuthRepository } from '../../api/src/auth/postgres-repository.t
 import { AuthService } from '../../api/src/auth/service.ts'
 import { BillingReserves } from '../../api/src/billing/reserve.ts'
 import { BillingSettlements } from '../../api/src/billing/settle.ts'
+import { clientIpResolver } from '../../api/src/client-ip.ts'
 import { createDatabase } from '../../api/src/db/client.ts'
 import { enqueueEvent } from '../../api/src/ops/events.ts'
 import { loadListen, serve } from '../../api/src/serve.ts'
@@ -64,6 +65,7 @@ const app = createGatewayApp({
   },
   admission: new RedisAdmission(redis, config.admission),
   retryWindowMs: config.retryWindowMs,
+  clientIp: clientIpResolver(config.api.trustedProxies),
   handlers: {
     findChatCall: (account, key) => findChatCall(db, ledger, account, key),
     streamChat: input => streams.open(input),

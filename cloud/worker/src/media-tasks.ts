@@ -4,6 +4,7 @@
  * task ID and lease version to the gateway's internal processor.
  */
 import type { CloudDatabase } from '../../api/src/db/client.ts'
+import { ConfigError, deploymentViolations } from '../../api/src/environment.ts'
 import { claimDueBatch, type ClaimedLease } from '../../gateway/src/db/leases.ts'
 
 const DEFAULT_BATCH_SIZE = 20
@@ -75,6 +76,9 @@ export function loadMediaWorkerConfig(
   } else {
     try {
       gatewayUrl = validateGatewayOrigin(rawUrl)
+      if (deploymentViolations(env, ['HUA_CLOUD_GATEWAY_URL']).includes('HUA_CLOUD_GATEWAY_URL')) {
+        bad.push('HUA_CLOUD_GATEWAY_URL')
+      }
     } catch {
       bad.push('HUA_CLOUD_GATEWAY_URL')
     }
@@ -83,7 +87,7 @@ export function loadMediaWorkerConfig(
     bad.push('HUA_CLOUD_WORKER_TOKEN')
   }
   if (bad.length > 0) {
-    throw new Error(`Invalid Cloud worker configuration for: ${bad.join(', ')}`)
+    throw new ConfigError('Cloud worker', bad)
   }
   return { gatewayUrl, token: rawToken!, leaseMs: DEFAULT_LEASE_MS }
 }

@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import { loadConfig, secretKeys, toSecretKeys } from '../../api/src/config.ts'
+import { loadConfig, secretKeys, toSecretKeys, type ApiConfig } from '../../api/src/config.ts'
+import { ConfigError } from '../../api/src/environment.ts'
 import type { AdmissionConfig } from './admission/redis.ts'
 import type { LlmBilling } from './billing/limits.ts'
 import type { StreamLimits } from './llm/stream.ts'
@@ -61,17 +62,24 @@ export type GatewayModel = LlmBilling & {
 /**
  * Validates the gateway settings. Sessions are verified with the same database, Redis and JWT settings as the API.
  * @param env Process environment.
- * @returns Parsed settings. Throws naming the variable, or the field of the JSON document, without quoting values.
+ * @returns Parsed settings. Throws naming every invalid variable, or field of the JSON document, without quoting values.
  */
 export function loadGatewayConfig(env: Record<string, string | undefined> = process.env) {
-  const api = loadConfig(env)
+  const invalid: string[] = []
+  let api: ApiConfig | undefined
+  try {
+    api = loadConfig(env)
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error
+    invalid.push(...error.variables)
+  }
   const keys = secretKeys.safeParse(env.HUA_CLOUD_CHANNEL_KEYS)
-  if (!keys.success) throw new Error('Invalid Cloud gateway configuration for: HUA_CLOUD_CHANNEL_KEYS')
+  if (!keys.success) invalid.push('HUA_CLOUD_CHANNEL_KEYS')
   const parsed = json.pipe(gatewaySchema).safeParse(env.HUA_CLOUD_GATEWAY_CONFIG)
   if (!parsed.success) {
-    const fields = [...new Set(parsed.error.issues.map(({ path }) => ['HUA_CLOUD_GATEWAY_CONFIG', ...path].join('.')))]
-    throw new Error('Invalid Cloud gateway configuration for: ' + fields.join(', '))
+    invalid.push(...parsed.error.issues.map(({ path }) => ['HUA_CLOUD_GATEWAY_CONFIG', ...path].join('.')))
   }
+  if (!api || !keys.success || !parsed.success) throw new ConfigError('Cloud gateway', invalid)
   const { llm, queue, rate_limits, stream, ...rest } = parsed.data
   const limit = ({ limit, window_ms }: { limit: number; window_ms: number }) => ({ limit, windowMs: window_ms })
   return {

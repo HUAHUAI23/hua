@@ -158,11 +158,13 @@ class AlipaySession implements GatewaySession {
 }
 
 export class AlipayGateway implements PaymentGateway<AlipayConfig> {
-  readonly configSchema = alipayConfig
+  readonly configSchema: typeof alipayConfig
   readonly #fetch: AlipayFetch | undefined
   readonly #now: () => number
 
-  constructor({ fetch, now = Date.now }: { fetch?: AlipayFetch; now?: () => number } = {}) {
+  /** `sandbox: false` refuses channels of the sandbox, whose payments move no money. */
+  constructor({ fetch, now = Date.now, sandbox = true }: { fetch?: AlipayFetch; now?: () => number; sandbox?: boolean } = {}) {
+    this.configSchema = sandbox ? alipayConfig : alipayConfig.refine(config => config.environment === 'production')
     this.#fetch = fetch
     this.#now = now
   }

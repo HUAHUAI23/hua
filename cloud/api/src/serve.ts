@@ -1,5 +1,6 @@
 /** Listener, probes and graceful stop shared by the API, gateway and worker processes. */
 import { z } from 'zod'
+import { ConfigError } from './environment.ts'
 
 const PROBE_TIMEOUT_MS = 2000
 /** Longest silence Bun allows on a connection, in seconds. Model streams can pause for minutes. */
@@ -28,9 +29,10 @@ export function loadListen(service: 'API' | 'GATEWAY' | 'WORKER', defaultPort: n
   const portName = `HUA_CLOUD_${service}_PORT`
   const drainName = `HUA_CLOUD_${service}_DRAIN_MS`
   const listenPort = port.safeParse(env[portName] ?? defaultPort)
-  if (!listenPort.success) throw new Error(`${portName} must be a valid TCP port`)
   const drainMs = drain.safeParse(env[drainName])
-  if (!drainMs.success) throw new Error(`${drainName} must be a whole number of milliseconds`)
+  if (!listenPort.success || !drainMs.success) {
+    throw new ConfigError('Cloud listener', [...(listenPort.success ? [] : [portName]), ...(drainMs.success ? [] : [drainName])])
+  }
   return { hostname: env[`HUA_CLOUD_${service}_HOST`] ?? '0.0.0.0', port: listenPort.data, drainMs: drainMs.data }
 }
 
