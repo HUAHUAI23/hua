@@ -18,6 +18,7 @@ import {
 import type { TranslateFn as DocumentCopy } from '@hua/ui-documents/client'
 import type { ConversationDock } from './conversationDock.tsx'
 import { formatMessage, type TranslateFn } from './locales.ts'
+import { EpisodeLibrary } from './EpisodeLibrary.tsx'
 import { MethodLibraryView } from './MethodLibraryView.tsx'
 import { PlaybookBookCover } from './PlaybookBookCover.tsx'
 import { createPlaceStore, type PlaceStore } from './place.ts'
@@ -393,6 +394,13 @@ function PlaybooksWorkspaceInner({
 
           {activeScope && view !== 'script' ? (
             <div className={styles.headerActions}>
+              {actions.openDocuments ? (
+                <button className={styles.secondaryButton} data-testid="writing-documents"
+                  onClick={() => { actions.openDocuments?.(activeScope) }} type="button">{documentCopy('panel')}</button>
+              ) : null}
+              {view === 'scripts' && canvasId ? (
+                <EpisodeLibrary actions={actions} canvasId={canvasId} key={canvasId} scope={activeScope} t={t} />
+              ) : null}
               <input
                 aria-label={view === 'methods' ? t('searchMethodsLabel') : t('searchScriptsLabel')}
                 className={styles.searchInput}

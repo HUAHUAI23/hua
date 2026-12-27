@@ -1,6 +1,5 @@
 import { expect, type Locator, type Page } from 'playwright/test'
 
-const DOCUMENTS_SIDEBAR_PATTERN = /^(Documents|文档)$/
 const SAVE_BUTTON_PATTERN = /^(Save|保存)$/
 const SAVED_STATUS_PATTERN = /^(Saved|已保存)$/
 
@@ -17,12 +16,16 @@ export interface EditDocumentOptions {
 }
 
 /**
- * Open the Documents workspace from the left sidebar and wait for the document list container.
+ * Open the Documents workspace from the Writing library and wait for the document list container.
  * @param page - Active Electron renderer page.
  * @returns Locator for the document list container.
  */
 export async function openDocumentsPanel(page: Page): Promise<Locator> {
-  await page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ }).getByRole('button', { name: DOCUMENTS_SIDEBAR_PATTERN }).click()
+  await page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ }).getByRole('button', { name: /^(Writing|文字创作)$/ }).click()
+  const workspace = page.getByTestId('playbooks-workspace')
+  await expect(workspace).toBeVisible()
+  if (await workspace.getAttribute('data-view') === 'work') await page.getByTestId('script-detail-back').click()
+  await page.getByTestId('writing-documents').click()
   const list = page.getByTestId('documents-list')
   await expect(list).toBeVisible()
   return list

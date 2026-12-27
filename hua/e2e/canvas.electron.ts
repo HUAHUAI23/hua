@@ -1929,22 +1929,22 @@ test('从分集推进本集资产与分镜视频，产出落入两个分区且�
       return (await sections.getAttribute('data-id'))!
     }
 
-    /** The canvas title bar opens the episode stages. */
+    /** The Writing library opens the episode stages. */
     const openStage = async (kind: 'episode_assets' | 'episode_shots', name?: string) => {
-      await reopenCanvas()
-      await page.getByTestId('canvas-production').click()
-      const production = page.getByTestId('canvas-production-dialog')
+      await page.getByTestId('script-detail-back').click()
+      await page.getByTestId('writing-episodes').click()
+      const production = page.getByTestId('writing-episodes-dialog')
       await expect(production.locator('[data-episode-stage]')).toHaveCount(2)
       if (name) await shot(name)
       await production.locator(`[data-episode-stage="${kind}"]`).click()
       await expect(production).toHaveCount(0)
     }
 
-    // Opening the script in Writing creates the canvas session. Its episode stages open from the canvas.
+    // Opening the script in Writing creates the canvas session. Its episode stages share that session.
     await page.getByRole('navigation', { name: /^(Global panels|全局面板)$/ }).getByRole('button', { name: /^(Writing|文字创作)$/ }).click()
     await page.getByTestId(`playbook-script-card-${episode.scriptId}`).click()
     await expect(detail).toBeVisible()
-    await openStage('episode_assets', 'canvas-production')
+    await openStage('episode_assets', 'writing-episodes')
     const assetsId = await pinnedSection(/第 1 集 · 本集资产|Ep\. 1 · Episode assets/)
 
     // The Agent adds assets with the episode attribution. They land in the section opened above.
@@ -1989,6 +1989,13 @@ test('从分集推进本集资产与分镜视频，产出落入两个分区且�
     await page.getByRole('button', { name: /^(Fit view|适应视图)$/ }).click()
     await page.waitForTimeout(300)
     await shot('episode-canvas')
+    await page.getByTestId('canvas-compose').click()
+    const compose = page.getByTestId('canvas-compose-dialog')
+    await expect(compose).toBeVisible()
+    await expect(compose.locator('[data-episode-stage]')).toHaveCount(0)
+    await shot('canvas-compose')
+    await page.keyboard.press('Escape')
+    await expect(compose).toHaveCount(0)
   }, {
     asyncProviders: {},
     llm: options => createScriptedLlmServer({ apiKey: options.apiKey ?? '' }, blocks => {

@@ -631,19 +631,7 @@
 
 .production {
   display: grid;
-  gap: 24px;
-}
-
-.production > section {
-  display: grid;
-  justify-items: start;
   gap: 12px;
-}
-
-.production h3 {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
 }
 
 .productionFields {
