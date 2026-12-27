@@ -814,6 +814,7 @@
       "@hua/provider-callers": ["./hua/packages/provider-callers/provider-callers/src"],
       "@hua/reference-video": ["./hua/packages/content/reference-video/src"],
       "@hua/reference-video-local": ["./hua/packages/content/reference-video-local/src"],
+      "@hua/restart-guard": ["./hua/packages/foundation/restart-guard/src"],
       "@hua/story-assets": ["./hua/packages/content/story-assets/src"],
       "@hua/style-profiles": ["./hua/packages/content/style-profiles/src"],
       "@hua/test-support": ["./hua/packages/test-support/test-support/src"],

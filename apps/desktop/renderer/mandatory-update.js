@@ -38,12 +38,12 @@ function render(view) {
   if (confirming) {
     title = confirmation.active ? messages.updateActiveTasks : messages.mandatoryReady
     detail = confirmation.active ? messages.updateActiveTasksDetail : messages.mandatoryReadyDetail
-    primary = confirmation.active ? messages.updateStopTasks : messages.installAndRestart
+    primary = confirmation.active ? '' : messages.installAndRestart
     action = 'install'; status = ''
   }
   if (view.restart !== undefined) {
     title = messages.updateInstalling
-    detail = view.restart === 'stopping-tasks' ? messages.mandatoryStopping : messages.mandatoryRestarting
+    detail = messages.mandatoryRestarting
     status = ''; primary = ''; action = ''
   }
   const error = localError ?? view.error ?? (configurationError ? messages.updateConfigurationRead

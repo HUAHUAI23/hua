@@ -1,6 +1,7 @@
 /** Desktop installation admission and task inspection for the shared Web Host. */
 
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@hua/restart-guard'
 import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-jobs'
 import type {} from '@deepseek-ai/dsh-client-connection'
@@ -57,6 +58,9 @@ export function installDesktopUpdateTaskControl(ctx: Context): (action: 'inspect
       if (stopped) throw new Error('desktop update: Host is stopping')
       if (generation !== lockGeneration) throw new Error('desktop update: admission lock was superseded')
     }
-    return hasDesktopActiveTasks(agents.list(), jobs)
+    // Profiles without hua-base only have the built-in Agent and Job registries.
+    const blockers = ctx.get('restartGuard')?.inspect() ?? []
+    if (blockers.some(blocker => blocker.kind === 'unknown')) throw new Error('desktop update: task status is unknown')
+    return blockers.length > 0 || hasDesktopActiveTasks(agents.list(), jobs)
   }
 }

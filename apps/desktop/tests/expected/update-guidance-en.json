@@ -13,9 +13,8 @@
   },
   {
     "title": "Tasks are still in progress",
-    "detail": "Updating will stop the tasks in progress and restart the app. Continue?",
+    "detail": "Wait for tasks to finish, then try updating again.",
     "version": "New version: 0.1.7-alpha.2",
-    "update": "Stop tasks and update",
     "later": "Update later"
   },
   {
@@ -26,7 +25,7 @@
   },
   {
     "title": "Preparing to restart…",
-    "detail": "Stopping tasks…",
+    "detail": "The app will restart shortly. Please wait.",
     "version": "New version: 0.1.7-alpha.2"
   },
   {
