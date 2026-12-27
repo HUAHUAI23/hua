@@ -1,5 +1,9 @@
 /** Fail Desktop startup when the Hua profile's product bundle was skipped. */
 
+import { basename } from 'node:path'
+import { loadProfileDirectory } from '@deepseek-ai/dsh-app-boot'
+import type { HuaDataFailure } from './types.ts'
+
 const HUA_BUNDLE = '@hua/hua-base'
 
 /** Stable Host-to-Desktop classification for an unavailable Hua profile bundle. */
@@ -45,4 +49,41 @@ export function assertHuaProfileReady(profile: DesktopLoadedProfile): void {
   if (skipped !== undefined) {
     throw new HuaProfileStartupError(HUA_BUNDLE, skipped.reason)
   }
+}
+
+/** The shell receives only recovery fields outside the private diagnostic. */
+export class HuaDataStartupError extends Error {
+  /**
+   * @param failure - Database error code and migration identity when available.
+   * @param cause - Original failure for the Host diagnostic.
+   */
+  constructor(readonly failure: HuaDataFailure, cause: unknown) {
+    super('Hua database startup failed', { cause })
+    this.name = 'HuaDataStartupError'
+  }
+}
+
+/**
+ * Upgrade the Hua database before reading any profile patches or starting plugins.
+ * @param projectDir - Profile directory whose basename identifies the profile.
+ * @param installAnchor - Installed CLI manifest used to resolve profile bundles.
+ * @returns The loaded profile after the database connection has closed.
+ */
+export async function loadDesktopProfile(projectDir: string, installAnchor: string) {
+  if (basename(projectDir) === 'hua') {
+    const { upgradeHuaDatabase, HuaDbError } = await import('@hua/hua-base/migrations')
+    try {
+      const version = process.env.DSH_CLIENT_VERSION
+      if (!version) throw new Error('Missing Desktop client version')
+      upgradeHuaDatabase(version)
+    } catch (cause) {
+      if (cause instanceof HuaDbError) {
+        throw new HuaDataStartupError({ failureKind: 'hua-data', code: cause.code, ...cause.migration }, cause)
+      }
+      // SQLite can reject a corrupt file while enabling WAL, before quick_check.
+      const corrupt = cause instanceof Error && 'errcode' in cause && (cause.errcode === 11 || cause.errcode === 26)
+      throw new HuaDataStartupError({ failureKind: 'hua-data', code: corrupt ? 'HUA_DB_CORRUPT' : 'HUA_DB_OPEN_FAILED' }, cause)
+    }
+  }
+  return loadProfileDirectory('dsh', projectDir, installAnchor)
 }

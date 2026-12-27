@@ -516,6 +516,14 @@ process.send({ type: 'starting', runId: randomUUID() })
     await expect(host.start()).rejects.toThrow(message)
   })
 
+  it('delivers database recovery details to Main on startup failure', async () => {
+    const dataFailure = { failureKind: 'hua-data', code: 'HUA_DB_MIGRATION_FAILED', module: 'media', version: 2 }
+    const host = hostProcess(projectWithHost(
+      `process.send(${JSON.stringify({ type: 'fatal', message: 'startup failed', ...dataFailure })}); process.disconnect()`,
+    ))
+    await expect(host.start()).rejects.toMatchObject({ failureKind: 'hua-data', dataFailure })
+  })
+
   it('keeps the Host\'s inspected error separate from the message it reports', async () => {
     const diagnostic = "Error: startup failed\\n    at boot (lib/index.js:3:9) {\\n  code: 'ENOENT',\\n  path: '/profile/cordis.yml'\\n}"
     const failures: Error[] = []

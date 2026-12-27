@@ -562,6 +562,7 @@
       "@hua/playbooks/migrations": ["./hua/packages/content/playbooks/src/migrations.ts"],
       "@hua/prompt-packs/migrations": ["./hua/packages/content/prompt-packs/src/migrations.ts"],
       "@hua/prompt-presets/migrations": ["./hua/packages/agent/prompt-presets/src/migrations.ts"],
+      "@hua/reference-video-local/migrations": ["./hua/packages/content/reference-video-local/src/migrations.ts"],
       "@hua/story-assets/migrations": ["./hua/packages/content/story-assets/src/migrations.ts"],
       "@hua/style-profiles/migrations": ["./hua/packages/content/style-profiles/src/migrations.ts"],
       "@hua/tool-assets/migrations": ["./hua/packages/agent/tool-assets/src/migrations.ts"],

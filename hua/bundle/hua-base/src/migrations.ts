@@ -8,6 +8,7 @@ import { CANVAS_MIGRATIONS } from '@hua/canvas-yjs/migrations'
 import { PROMPT_PRESET_MIGRATIONS } from '@hua/prompt-presets/migrations'
 import { PROMPT_PACK_MIGRATIONS } from '@hua/prompt-packs/migrations'
 import { DOCUMENT_MIGRATIONS } from '@hua/documents/migrations'
+import { REFERENCE_VIDEO_MIGRATIONS } from '@hua/reference-video-local/migrations'
 import { migrations as KNOWLEDGE_MIGRATIONS } from '@hua/knowledge/migrations'
 import { CONNECTION_MIGRATIONS } from '@hua/connections/migrations'
 import { GEN_TASK_MIGRATIONS, LOCAL_TASK_MIGRATIONS } from '@hua/gen-tasks/migrations'
@@ -31,6 +32,7 @@ export const HUA_MIGRATIONS: readonly ModuleMigrations[] = [
   { module: 'prompt_presets', migrations: PROMPT_PRESET_MIGRATIONS },
   { module: 'prompt_packs', migrations: PROMPT_PACK_MIGRATIONS },
   { module: 'documents', migrations: DOCUMENT_MIGRATIONS },
+  { module: 'reference_video', migrations: REFERENCE_VIDEO_MIGRATIONS },
   { module: 'knowledge', migrations: KNOWLEDGE_MIGRATIONS },
   { module: 'connections', migrations: CONNECTION_MIGRATIONS },
   { module: 'gen_tasks', migrations: GEN_TASK_MIGRATIONS },

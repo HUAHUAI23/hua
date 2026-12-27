@@ -12,6 +12,7 @@
     { "path": "../../packages/agent/prompt-presets" },
     { "path": "../../packages/content/prompt-packs" },
     { "path": "../../packages/content/documents" },
+    { "path": "../../packages/content/reference-video-local" },
     { "path": "../../packages/agent/knowledge" },
     { "path": "../../packages/connections/connections" },
     { "path": "../../packages/generation/gen-tasks" },
