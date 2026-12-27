@@ -1,10 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="472" height="40" viewBox="0 0 472 40" fill="none">
-  <g fill="#D97959">
-    <path d="M20 1c4.2 3.9 6.2 7.7 0 13.5C13.8 8.7 15.8 4.9 20 1Z"/>
-    <path d="M33.5 20c-3.9 4.2-7.7 6.2-13.5 0 5.8-6.2 9.6-4.2 13.5 0Z"/>
-    <path d="M20 39c-4.2-3.9-6.2-7.7 0-13.5 6.2 5.8 4.2 9.6 0 13.5Z"/>
-    <path d="M.5 20c3.9-4.2 7.7-6.2 13.5 0C8.2 26.2 4.4 24.2.5 20Z"/>
-  </g>
-  <circle cx="20" cy="20" r="2.5" fill="#F4A261"/>
-  <text x="49" y="31" fill="#B44E39" font-family="Inter, Arial, sans-serif" font-size="30" font-weight="600" letter-spacing=".2">Hua</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="472" height="40" viewBox="0 0 472 40">
+  <svg width="40" height="40" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <path fill="#1f1e1b" transform="rotate(0 50 50)" d="M26 6a20 20 0 0 1 20 20v20H26a20 20 0 0 1 0-40Z"/>
+  <path fill="#e0452c" transform="translate(5 -5) rotate(90 50 50)" d="M26 6a20 20 0 0 1 20 20v20H26a20 20 0 0 1 0-40Z"/>
+  <path fill="#1f1e1b" transform="rotate(180 50 50)" d="M26 6a20 20 0 0 1 20 20v20H26a20 20 0 0 1 0-40Z"/>
+  <path fill="#1f1e1b" transform="rotate(270 50 50)" d="M26 6a20 20 0 0 1 20 20v20H26a20 20 0 0 1 0-40Z"/>
+</svg>
+  <text x="50" y="31" fill="#1f1e1b" font-family="Arial, sans-serif" font-size="30" font-weight="600">hua</text>
 </svg>

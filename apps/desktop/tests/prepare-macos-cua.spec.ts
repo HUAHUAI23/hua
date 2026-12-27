@@ -13,7 +13,7 @@ import { macOSCuaSourceDigest, packagedMacOSCua, prepareMacOSCua, type MacOSCuaA
 vi.mock('node:child_process', () => ({ execFileSync: vi.fn() }))
 
 /** A fake toolchain: xcrun writes an application, and the release assets are published by the real build step. */
-async function fixture() {
+async function fixture(icon = 'HuaComputerUse.icns') {
   const root = mkdtempSync(join(tmpdir(), 'hua-cua-'))
   onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
   const provider = join(root, 'node_modules/@deepseek-ai/dsh-cua-macos')
@@ -36,7 +36,8 @@ async function fixture() {
       for (const name of ['Info.plist', 'MacOS/hua-cua-native', 'Resources/HuaComputerUse.icns', '_CodeSignature/CodeResources']) {
         const file = join(app, 'Contents', name)
         mkdirSync(dirname(file), { recursive: true })
-        writeFileSync(file, `${String(args[args.indexOf('--arch') + 1])} ${name}`)
+        if (name === 'Resources/HuaComputerUse.icns') writeFileSync(file, icon)
+        else writeFileSync(file, `${String(args[args.indexOf('--arch') + 1])} ${name}`)
       }
       chmodSync(join(app, 'Contents/MacOS/hua-cua-native'), 0o755)
       sealCuaApplication(output, app)
@@ -61,6 +62,11 @@ async function fixture() {
   }
   return { root, native, provider, downloads, pinned, stage, command }
 }
+
+it.skipIf(process.platform === 'win32')('rejects a signed helper with stale artwork even when its archive matches the lock', async () => {
+  const { stage } = await fixture('old icon')
+  await expect(stage('arm64')).rejects.toThrow('icon differs from the pinned source artwork')
+})
 
 it.skipIf(process.platform === 'win32')('stages the published bytes for each architecture across Desktop updates without compiling', async () => {
   const { provider, stage, command } = await fixture()
