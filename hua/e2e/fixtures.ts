@@ -13,6 +13,7 @@ import {
   type AsyncProviderReplayServer,
 } from './fixtures/async-providers.ts'
 import { replayImages } from './images.ts'
+import { stubSafeStorage } from './helpers/safe-storage.ts'
 import { generationNode } from './helpers/product-ui.ts'
 import {
   approveSpend,
@@ -425,6 +426,8 @@ export async function withApp(run: (app: ReturnType<typeof workspace>) => Promis
           },
         })
         try {
+          // The saved login is read during Host startup, before the first renderer is ready.
+          if (options.models === 'product') await stubSafeStorage(app)
           const page = await app.firstWindow()
           recordLogs(app, page)
           page.setDefaultTimeout(30_000)
