@@ -15,7 +15,7 @@ import { GenTaskError, taskApprovalDigest, type GenTask } from '@hua/gen-tasks'
 import {
   CloudQuoteError, GenerationError, InputMediaError, quoteStillValid, taskQuote, type CostEstimate, type GenerationTaskDraft, type ValidatedGeneration,
 } from '@hua/generation'
-
+import { registerRecovery } from './recovery.ts'
 import { accessibleTask, registerDiscovery } from './tasks.ts'
 
 export const name = 'hua-tool-generate'
@@ -345,6 +345,8 @@ export function apply(ctx: Context): void {
   }))
 
   registerDiscovery(ctx)
+  registerRecovery(ctx)
+  registerRetry(ctx)
   ctx.huaTools.registerTask('generation', async (id, exec, cancel) => {
     let task = accessibleTask(ctx, id, exec)
     if (!task || !exec.agent) return
@@ -370,4 +372,87 @@ export function apply(ctx: Context): void {
       ...(task.status === 'cancelled' && task.errorDetail && { summary: '本地已停止跟踪，厂商可能仍会计费，请核实。' }),
     }
   })
+}
+
+function failedTask(ctx: Context, id: string, exec: ToolExecution) {
+  const task = accessibleTask(ctx, id, exec)
+  if (!task) throw new NodeInputError('HUA_TASK_NOT_FOUND', '找不到可访问的生成任务。')
+  if (task.status !== 'failed' || task.reconciling || task.errorCode === 'HUA_TASK_SUBMISSION_UNKNOWN' ||
+    task.errorCode === 'HUA_TASK_CANCEL_UNCONFIRMED' || task.resources.some(resource => resource.role === 'output')) {
+    throw new NodeInputError('HUA_TASK_STATE_CONFLICT', '仅能重试已确认失败且没有产物的任务。结果未知时请先核实，勿重新提交。')
+  }
+  if (task.errorCode === 'HUA_TASK_RESULT_EXPIRED' || task.cloudDisplay?.phase === 'expired') {
+    throw new NodeInputError('HUA_TASK_RESULT_EXPIRED', '原产物已过期，勿重试生成。')
+  }
+  if (task.errorCode === 'HUA_TASK_DOWNLOAD_FAILED' || task.cloudDisplay?.phase === 'download_failed') {
+    throw new NodeInputError('HUA_TASK_DOWNLOAD_FAILED', '已有产物，请用 retry_download 恢复下载，勿重新生成。')
+  }
+  if (task.errorCode === 'HUA_TASK_APPROVAL_REQUIRED') {
+    throw new NodeInputError(task.errorCode, '原审批不可用，请核实节点后重新申请生成。')
+  }
+  return task
+}
+
+async function retryQuote(ctx: Context, id: string, exec: ToolExecution) {
+  const task = failedTask(ctx, id, exec)
+  const validated = ctx.generation.validate(task.draft)
+  const digest = inputDigest(task.draft, validated, task.source)
+  const quoted = await price(ctx, task.source, validated, exec)
+  return { taskId: task.id, statusVersion: task.statusVersion, digest, ...quoted }
+}
+
+function registerRetry(ctx: Context) {
+  type Quote = Awaited<ReturnType<typeof retryQuote>>
+  const quotes = new WeakMap<ToolExecution, Quote>()
+  ctx.huaTools.register(defineHuaTool({
+    name: 'retry_task',
+    description: '用户明确要求重试已确认失败的生成任务时，按原参数和来源重新估价、审批并入队，可能收费。未知结果勿重试。恢复产物请用 retry_download 或 retry_save。',
+    parameters: { taskId: { type: 'string', required: true } },
+    hua: {
+      sideEffect: 'spend', kind: 'job',
+      async estimate(args, exec) {
+        const current = await retryQuote(ctx, args.taskId, exec)
+        const initial = quotes.get(exec)
+        if (initial && !sameQuote(initial, current)) throw approvalChanged()
+        if (!initial) quotes.set(exec, current)
+        return current.estimate
+      },
+      approvalDetails(_args, exec) {
+        const quote = quotes.get(exec)
+        if (!quote) throw approvalChanged()
+        return Promise.resolve({
+          target: quote.taskId, model: quote.modelName, quotaSource: quote.source,
+          ...(quote.spec && { spec: quote.spec }),
+          snapshot: { statusVersion: quote.statusVersion, digest: quote.digest },
+        })
+      },
+    },
+    output: {
+      schema: {
+        type: 'object', additionalProperties: false, properties: {
+          taskId: { type: 'string', required: true }, status: { type: 'string', required: true },
+          statusVersion: { type: 'integer', required: true },
+        },
+      },
+      render: (_args, result) => huaToolText(`${result.taskId} [${result.status}] 已接受重试，请用 check_task 核实进度，勿重复提交。`),
+    },
+    async execute(args, exec) {
+      const initial = quotes.get(exec)
+      quotes.delete(exec)
+      const current = initial && await retryQuote(ctx, args.taskId, exec)
+      if (!current || !sameQuote(initial, current) || !await refreshBudget(exec, current.estimate)) throw approvalChanged()
+      exec.signal.throwIfAborted()
+      const task = failedTask(ctx, args.taskId, exec)
+      if (task.statusVersion !== initial.statusVersion || task.source !== initial.source ||
+        inputDigest(task.draft, ctx.generation.validate(task.draft), task.source) !== initial.digest) throw approvalChanged()
+      try {
+        const updated = ctx.genTasks.retry(task.id)
+        exec.concludeTurn()
+        return { taskId: updated.id, status: updated.status, statusVersion: updated.statusVersion }
+      } catch (cause) {
+        throw new HarnessError('重试结果未确认，请用 check_task 核实，勿重复提交。',
+          cause instanceof GenTaskError ? cause.code : 'HUA_TASK_SUBMISSION_UNKNOWN', { cause })
+      }
+    },
+  }))
 }

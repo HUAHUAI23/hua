@@ -60,7 +60,7 @@
 | `cardTasks.get` | 已有工具 | `check_task` | 手动和本会话生成任务及结果 ID |
 | `cardTasks.watch` | 纯显示状态 | — | 任务卡实时进度 |
 | `cardTasks.cancel` | 已有工具 | `cancel_task` | 取消生成，返回最新状态 |
-| `cardTasks.retry` | 缺工具 | `retry_task` | T3 · 返回重试回执 |
+| `cardTasks.retry` | 已有工具 | `retry_task` | 确认失败后按原任务重试并返回状态版本 |
 | `cardTasks.getAsset` | 已有工具 | `asset_read` | 用资产引用读卡片内容 |
 | `cardTasks.getDocument` | 已有工具 | `doc_read` | 按 ID 读正文 |
 | `cardTasks.getFlowRun` | 已有工具 | `check_task` | 当前画布内的流程及逐节点状态 |
@@ -68,7 +68,7 @@
 | `cardTasks.cancelFlowRun` | 已有工具 | `cancel_task` | 停止可访问的手动或本会话流程 |
 | `taskQueue.list` | 已有工具 | `list_tasks` | 当前画布或项目的近期任务分页与任务 ID |
 | `taskQueue.watch` | 纯显示状态 | — | 底栏增量更新 |
-| `taskQueue.retry` | 缺工具 | `retry_task` | T3 · 按失败原因重试，返回任务 ID |
+| `taskQueue.retry` | 已有工具 | `retry_task` | 重新生成须经花费策略，下载失败用 retry_download，未知结果拒绝重试 |
 | `taskQueue.cancel` | 已有工具 | `cancel_task` | 取消可访问的生成任务，含手动任务 |
 | `documents.list` | 已有工具 | `doc_list` | 摘要和版本 |
 | `documents.read` | 已有工具 | `doc_read` | 可传 version 读历史正文 |
@@ -250,6 +250,7 @@
 | `list_node_attempts` | 任务 | 是 | `list_node_attempts` | 当前节点的生成尝试、时间、提示词与错误码 |
 | `retry_download` | 任务 | 是 | `retry_download` | 沿用任务恢复原产物下载 |
 | `retry_save` | 任务 | 是 | `retry_save` | 去重写回原节点版本 |
+| `retry_task` | 任务 | 是 | `retry_task` | 失败任务重新估价审批后返回原任务 ID 和状态版本 |
 | `check_task` | 任务 | 是 | `check_task` | 状态、进度、费用、结果 ID 和失败原因，查询工作台任务时核对回执（#816） |
 | `cancel_task` | 任务 | 是 | `cancel_task` | 取消结果与已发生费用（#816） |
 | `compose_final_cut` | 成片 | 是 | `compose_movie` | 成片任务 ID，选版检查内置 |

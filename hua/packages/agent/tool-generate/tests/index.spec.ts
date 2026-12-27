@@ -631,3 +631,42 @@ it('writes only the missing version for the latest failed run without starting a
   expect(approve).not.toHaveBeenCalled()
   expect(create).not.toHaveBeenCalled()
 })
+
+it('prices the persisted manual draft and retries the original task only after approval', async () => {
+  const { task, invokeTool, approve, retry, create, nodes } = await manualTasks()
+  nodes[0] = { ...nodes[0]!, data: { ...image, prompt: 'later edits' } }
+  retry.mockReturnValue({ ...task, status: 'queued', statusVersion: 3 })
+  const result = await invokeTool('retry_task', { taskId })
+  expect(result).toMatchObject({ concludesTurn: true, value: { taskId, status: 'queued', statusVersion: 3 } })
+  expect(approve).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: 'retry_task' }), task.estimate)
+  expect(retry).toHaveBeenCalledExactlyOnceWith(taskId)
+  expect(create).not.toHaveBeenCalled()
+  expect(JSON.stringify(result)).not.toContain('private')
+})
+
+it.each(['denied', 'changed', 'unbound'] as const)('prevents retry when approval is %s', async reason => {
+  const { task, invokeTool, approve, retry, tasks, canvasForSession } = await manualTasks()
+  approve.mockImplementation(async () => {
+    if (reason === 'changed') tasks.set(taskId, { ...task, statusVersion: 4 })
+    if (reason === 'unbound') canvasForSession.mockReturnValue(undefined)
+    return reason !== 'denied'
+  })
+  expect(await invokeTool('retry_task', { taskId })).toMatchObject({ isError: true })
+  expect(approve).toHaveBeenCalledOnce()
+  expect(retry).not.toHaveBeenCalled()
+})
+
+it.each(['unknown', 'download', 'expired', 'reconciling', 'succeeded'] as const)('does not requeue a %s result for generation', async reason => {
+  const { task, tasks, invokeTool, approve, retry } = await manualTasks()
+  tasks.set(taskId, {
+    ...task, status: reason === 'unknown' || reason === 'succeeded' ? reason : 'failed', reconciling: reason === 'reconciling',
+    errorCode: reason === 'download' ? 'HUA_TASK_DOWNLOAD_FAILED' : reason === 'expired' ? 'HUA_TASK_RESULT_EXPIRED' : 'HUA_GEN_PROVIDER_FAILED',
+  })
+  expect(await invokeTool('retry_task', { taskId })).toMatchObject({ isError: true })
+  if (reason === 'unknown') {
+    expect(await invokeTool('retry_download', { taskId })).toMatchObject({ isError: true })
+    expect(await invokeTool('retry_task', { taskId, confirmUnknown: true })).toMatchObject({ isError: true })
+  }
+  expect(approve).not.toHaveBeenCalled()
+  expect(retry).not.toHaveBeenCalled()
+})

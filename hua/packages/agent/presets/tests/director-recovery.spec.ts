@@ -603,3 +603,58 @@ it('restores the original running task until cancellation is confirmed and notif
   expect(after.usage()).toMatchObject([{ calls: 2, costRef: 0 }])
   after.expectRemaining(1)
 })
+
+it('retries a failed canvas submission on the same queue record after a fresh approval', async () => {
+  const fake = provider()
+  fake.submit.mockRejectedValueOnce(new GenerationError('rejected', 'HUA_GEN_PROVIDER_FAILED'))
+    .mockResolvedValueOnce({ status: 'running', providerTaskId: 'remote', retryAfterMs: 60_000 })
+  const { ctx, invoke, ask, a, agent } = await scene(fake)
+  agent.session.append('turn/start', { turn: 1 })
+  const canvasId = ctx.canvas.canvasForSession(sessionId)
+  assert.isDefined(canvasId)
+  const run = ctx.flows.run(canvasId, { nodeId: a }, { author: 'person', clientId: 'ui' })
+  await vi.waitFor(() => { expect(ctx.flows.status(run.id).status).toBe('failed') })
+  const taskId = ctx.flows.nodeState(canvasId, a)?.genTaskId
+  assert.isDefined(taskId)
+  expect(await invoke('list_node_attempts', { nodeId: a }, 'history')).toMatchObject({
+    value: { items: [{ taskId, status: 'failed', author: 'person', prompt: 'a' }] },
+  })
+  expect(await invoke('retry_task', { taskId }, 'retry')).toMatchObject({ value: { taskId, status: 'queued' } })
+  await vi.waitFor(() => { expect(ctx.genTasks.list()).toMatchObject([{ id: taskId, status: 'running', attempt: 2 }]) })
+  expect(await invoke('retry_task', { taskId }, 'duplicate')).toMatchObject({ isError: true })
+  expect(ask).toHaveBeenCalledOnce()
+  expect(fake.submit).toHaveBeenCalledTimes(2)
+})
+
+it('downloads and writes back one paid result without another submission, approval or charge', async () => {
+  const fake = provider()
+  const { ctx, agent, generate, invoke, ask, a, usage } = await scene(fake)
+  const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+  const media = await ctx.mediaStore.importStream(ReadableStream.from([bytes]), { purpose: 'generation_output' })
+  const download = vi.spyOn(ctx.mediaStore, 'importUrl').mockRejectedValue(new Error('offline'))
+  fake.submit.mockResolvedValueOnce({
+    status: 'succeeded', outputs: [{ url: 'https://fake.invalid/result.png' }], usage: { images: 1, actualAmount: 0.025 },
+  })
+  await generate(a)
+  await vi.waitFor(() => { expect(ctx.genTasks.list()).toMatchObject([{ status: 'failed', errorCode: 'HUA_TASK_DOWNLOAD_FAILED' }]) })
+  await agent.whenIdle()
+  const canvasId = ctx.canvas.canvasForSession(sessionId)
+  assert.isDefined(canvasId)
+  const state = ctx.flows.nodeState(canvasId, a)
+  assert.isDefined(state?.genTaskId)
+  const target = { taskId: state.genTaskId, runId: state.runId }
+  download.mockClear().mockResolvedValue(media)
+  expect(await invoke('retry_task', { taskId: target.taskId }, 'paid')).toMatchObject({ isError: true })
+  expect(await invoke('retry_download', target, 'download')).toMatchObject({ value: { ...target, status: 'downloading' } })
+  await vi.waitFor(() => { expect(ctx.genTasks.list()).toMatchObject([{ status: 'succeeded', attempt: 1 }]) })
+  for (const call of ['save', 'repeat']) {
+    expect(await invoke('retry_save', target, call)).toMatchObject({ value: { ...target, status: 'succeeded' } })
+  }
+  expect(ctx.canvas.read(canvasId).nodes.find(node => node.id === a)?.data).toMatchObject({
+    mediaView: { versions: [{ taskId: target.taskId, mediaIds: [media.id] }] },
+  })
+  expect(download).toHaveBeenCalledOnce()
+  expect(fake.submit).toHaveBeenCalledOnce()
+  expect(ask).toHaveBeenCalledOnce()
+  expect(usage()).toMatchObject([{ costRef: 0.025 }])
+})
