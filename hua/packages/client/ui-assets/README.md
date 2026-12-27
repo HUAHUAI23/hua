@@ -13,3 +13,5 @@ Hua 的客户端故事资产板插件，注册为 `main` 面板（`hua-assets`�
 - **图片画廊与 `@hua/ui-media` 联动**：自有与继承图片画廊使用 `@tanstack/react-virtual` 虚拟滚动，缩略图通过 `/hua/media/:id?v=thumb&rev=1` 按需加载；本地图片上传通过客户端前置 20 MiB 校验与受认证二进制流式路由 `POST /api/hua.assets.upload` 直接导入 `@hua/media-store` 并绑定到当前变体，支持设为主图、移除图片、子变体继承图预览，点击缩略图打开 `@hua/ui-media` 媒体查看器。
 - **画布生图节点一键定位 / 发起**：从资产详情一键定位当前画布中关联该资产/变体的 `image_generation` 节点（选中非默认态变体时严格按该变体匹配，不回退到默认态节点；未命中时新建预填 `@ref` / `@var_*` 提示词的生图节点），并通过 `hua/canvas/navigate` 跳转居中。
 - **主题与多语言**：样式使用包级隔离的 CSS Modules 并完全映射到 `--dsw-alias-*` 语义 token（ADR-0008），无颜色字面量；所有文案走 `en` / `zh` 字典（英文 sentence case）。
+
+角色详情可试听全部声音、设置主声音和解除绑定。移除主声音后，下一条成为主声音。

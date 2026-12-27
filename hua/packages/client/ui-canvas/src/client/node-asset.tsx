@@ -3,12 +3,14 @@ import { useEffect, useRef, useState } from 'react'
 import { IconCheckOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { CanvasNode } from '@hua/contracts'
 import type { CanvasId, MediaObjectId } from '@hua/ids'
-import type { AssetType, VariantId } from '@hua/story-assets/types'
+import type { AssetId, AssetType, AssetView, VariantId } from '@hua/story-assets/types'
 import type { CanvasNodeUiProps } from './node-registry.ts'
 import { resolveEffectiveMediaId } from './version-gallery-model.ts'
 import css from './surface.module.css'
 
 export interface AssetActions {
+  list(canvasId: CanvasId): Promise<readonly AssetView[]>
+  saveVoice(canvasId: CanvasId, mediaId: MediaObjectId, target: AssetId | undefined, name: string): Promise<void>
   create(canvasId: CanvasId, type: AssetType, name: string, description: string): Promise<VariantId>
   attach(variantId: VariantId, mediaId: MediaObjectId): Promise<void>
 }
@@ -33,9 +35,69 @@ export function AssetIcon({ saved }: { saved: boolean }) {
     </svg>
 }
 
-export function NodeAssetDialog({ canvasId, mediaId, title, urlFor, t, actions, close }: Pick<CanvasNodeUiProps, 'urlFor' | 't'> & {
+type DialogProps = Pick<CanvasNodeUiProps, 'urlFor' | 't'> & {
   canvasId: CanvasId; mediaId: MediaObjectId; title: string; actions: AssetActions; close: (saved: boolean) => void
-}) {
+}
+
+export function NodeAssetDialog({ kind, ...props }: DialogProps & { kind: 'image' | 'audio' }) {
+  return kind === 'audio' ? <RecordingDialog {...props} /> : <ImageDialog {...props} />
+}
+
+function RecordingDialog({ canvasId, mediaId, urlFor, t, actions, close }: DialogProps) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [assets, setAssets] = useState<readonly AssetView[]>()
+  const [target, setTarget] = useState<AssetId>()
+  const [name, setName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    const element = dialog.current
+    element?.showModal()
+    let active = true
+    void actions.list(canvasId).then(items => {
+      if (active) setAssets(items.filter(asset => asset.type === 'character'))
+    }, () => { if (active) setFailed(true) })
+    return () => { active = false; element?.close() }
+  }, [actions, canvasId])
+  const disabled = busy || !assets || (!target && !name.trim())
+  async function save() {
+    if (disabled) return
+    setBusy(true)
+    setFailed(false)
+    try {
+      await actions.saveVoice(canvasId, mediaId, target, name.trim())
+      close(true)
+    } catch {
+      setFailed(true)
+      setBusy(false)
+    }
+  }
+  return <dialog ref={dialog} className={css.assetDialog} aria-label={t('saveVoice')}
+    onCancel={event => { event.preventDefault(); if (!busy) close(false) }}>
+    <form onSubmit={event => { event.preventDefault(); void save() }}>
+      <strong>{t('saveVoice')}</strong>
+      <audio controls src={urlFor(mediaId)} />
+      <fieldset disabled={busy || !assets}>
+        <label>{t('assetCharacter')}<select value={target ?? ''} onChange={event => {
+          const id = event.target.value
+          setTarget(assets?.find(item => item.id === id)?.id)
+        }}>
+          <option value="">{t('newCharacter')}</option>
+          {assets?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </select></label>
+        {!target && <label>{t('assetName')}<input required maxLength={160} value={name}
+          onChange={event => { setName(event.target.value) }} /></label>}
+      </fieldset>
+      {failed && <div role="alert">{t(!assets ? 'assetsFailed' : 'recordingFailed')}</div>}
+      <footer>
+        <button type="button" disabled={busy} onClick={() => { close(false) }}>{t('cancel')}</button>
+        <button type="submit" disabled={disabled}>{t(busy ? 'savingImage' : 'saveVoice')}</button>
+      </footer>
+    </form>
+  </dialog>
+}
+
+function ImageDialog({ canvasId, mediaId, title, urlFor, t, actions, close }: DialogProps) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [name, setName] = useState(title.slice(0, 160))
   const [type, setType] = useState<AssetType>('prop')
