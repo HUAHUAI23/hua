@@ -109,5 +109,5 @@ export async function host(projectId?: ProjectId, sessionBudget: 'unlimited' | {
     const scriptId = service.list(scope).items[0]!.id
     return { result, methodId, scriptId, step: { scriptId, expectedRevision: 1, position } }
   }
-  return { ctx, agent, service, scope, canvasId, invoke, create, price, execute, documents, doc }
+  return { home, ctx, agent, service, scope, canvasId, invoke, create, price, execute, documents, doc }
 }

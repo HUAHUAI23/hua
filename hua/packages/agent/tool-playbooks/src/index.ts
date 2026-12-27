@@ -13,6 +13,7 @@ import { BUILTIN_METHOD_ID, defaultMethod, exportMethod, previewMethodImport, Pl
 import { checkKeys, create, definition, basis, document, episode, focus, integer, position, publish, text } from './input.ts'
 import { builtinLanguage, libraryMethod, lookup, preview, read, receipt, running, scoped } from './read.ts'
 import { listRevisions, prepareRevision, reverse, revisions, rewrite } from './draft.ts'
+import { exportWork, planExport } from './export-work.ts'
 import { binding, withAccess, type PlaybookToolAccess } from './access.ts'
 
 export { getPlaybookToolAccess, type PlaybookToolAccess, type PlaybookToolAccessOptions } from './access.ts'
@@ -102,7 +103,7 @@ function estimate(ctx: Context, args: InferArgs<typeof runInput>, exec: ToolExec
 function register(ctx: Context): void {
   function instant<const S extends ParameterSchemaSpec>(
     tool: string, description: string, sideEffect: 'read' | 'draft', parameters: S,
-    execute: (args: InferArgs<S>, scope: DocumentScope) => Result | { reason: string, commit(): Result },
+    execute: (args: InferArgs<S>, scope: DocumentScope) => Result | { reason: string, commit(exec: ToolExecution): Result | Promise<Result> },
     confirm?: (args: InferArgs<S>) => string,
   ) {
     const entry = defineHuaTool({
@@ -118,7 +119,7 @@ function register(ctx: Context): void {
           const planned = withAccess(access, () => execute(input, access.scope), undefined, owner)
           if ('status' in planned) return { ...planned, scope: access.scope, canvasId: access.canvasId }
           await authorize(ctx, exec, access, planned.reason)
-          const result = withAccess(access, () => planned.commit(), undefined, owner)
+          const result = await withAccess(access, () => planned.commit(exec), undefined, owner)
           return { ...result, scope: access.scope, canvasId: access.canvasId }
         } catch (error) {
           if (exec.signal.aborted) throw error
@@ -128,6 +129,7 @@ function register(ctx: Context): void {
               throw new HarnessError('作品或稿件已变化，请重新读取和预览，勿自动重试。', error.code)
             }
           }
+          if (error instanceof HarnessError && !(error instanceof PlaybookError)) throw error
           failure(error)
         }
       },
@@ -167,6 +169,9 @@ function register(ctx: Context): void {
       const method = previewMethodImport(args.json)
       return `导入「${method.name}」？包含 ${method.stages.length} 个阶段、${method.modules?.length ?? 0} 个模块。不会覆盖已有方法。`
     })
+  instant('playbook_export_work', '把作品已采用的正文或各阶段成果导出为 TXT 或 Markdown 文件。确认缺稿和目标路径后新建文件，返回路径。', 'draft',
+    exportWork, (args, scope) => planExport(ctx, scope, args))
+
   instant('playbook_export', '按用户要求导出写作方法 JSON，含完整指导。按 next.offset 续读并顺序拼接片段。', 'read',
     { methodId: text, language: builtinLanguage, offset: { type: 'integer' } }, ({ methodId, language, offset = 0 }, scope) => {
       const file = exportMethod(libraryMethod(ctx.playbooks, scope, methodId, language))

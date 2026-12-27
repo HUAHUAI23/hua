@@ -452,3 +452,18 @@ export function exportMethod(method: MethodDefinition): string {
   const { name, description, language, formatVersion, stages, modules, delivery } = method
   return JSON.stringify({ format: 'hua.script-playbook.v1', definition: { name, description, language, formatVersion, stages, modules, delivery } }, null, 2)
 }
+
+/** 最终交付步骤或各阶段末步的已采用稿件。 */
+export interface WorkExportOptions {
+  readonly format: 'txt' | 'md'
+  readonly range: 'final' | 'all'
+}
+
+/** 正文和提醒取自同一次读取，确认后保存这份内容。 */
+export interface WorkExport {
+  readonly content: string
+  readonly warnings: readonly {
+    readonly title: string
+    readonly reason: 'missing' | 'pending' | 'stale'
+  }[]
+}

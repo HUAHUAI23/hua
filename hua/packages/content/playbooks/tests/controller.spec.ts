@@ -255,7 +255,7 @@ it('适配全部 Remote 查询与命令，由 Host 解析作者、绑定作用�
   const peer = harness.makePeer()
 
   expect(remoteMethods(harness.ctx.playbooksRemote).map(m => m.exportName ?? m.method).sort()).toEqual([
-    'amend', 'cancel', 'copyMethod', 'create', 'createFromText', 'decide', 'deleteMethod', 'estimate', 'handoff', 'list',
+    'amend', 'cancel', 'copyMethod', 'create', 'createFromText', 'decide', 'deleteMethod', 'estimate', 'exportWork', 'handoff', 'list',
     'listMethods', 'method', 'previewMethodImport', 'previewReopen', 'publish', 'read', 'reconcile', 'removeScript', 'renameMethod', 'reopen', 'run', 'setDefaultMethod', 'update', 'watch',
   ])
 
@@ -465,6 +465,7 @@ it('拦截越权访问、同 ID 跨类型作用域、非授权 Peer，且订阅�
       step: stepB,
       draft: { documentId: inB.sourceDoc.id, version: 1 },
     }),
+    () => harness.invoke(peerA, 'exportWork', { id: inB.work.id, options: { format: 'md', range: 'all' } }),
     () => harness.invoke(peerA, 'handoff', { id: inB.work.id, episode: 1 }),
   ]) {
     await expect(call()).rejects.toMatchObject({ code: 'HUA_PLY_NOT_FOUND' })

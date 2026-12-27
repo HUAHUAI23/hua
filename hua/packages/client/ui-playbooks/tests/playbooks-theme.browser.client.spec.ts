@@ -154,6 +154,7 @@ const actions = {
   cancel: unused,
   reconcile: unused,
   decide: unused,
+  exportWork: unused,
   handoff: unused,
   watchChain: unused,
   amend: unused,

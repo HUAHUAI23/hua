@@ -8,6 +8,8 @@
     { "path": "../../../../packages/core/tools" },
     { "path": "../../../../packages/interaction/user-approval" },
     { "path": "../../../../packages/jobs/jobs" },
+    { "path": "../../../../packages/sandbox/sandbox-policy" },
+    { "path": "../../../../packages/session/working-directory" },
     { "path": "../../../../packages/util/brand" },
     { "path": "../../../../packages/util/error" },
     { "path": "../../../../packages/util/values" },

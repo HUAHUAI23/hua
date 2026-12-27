@@ -4,6 +4,8 @@
 
 `previewStep` 和实际写作共用步骤指导，保留引用顺序，排除停用模块。预览无需先指定最终交付位置，列出运行时填入的材料，以及需要判断条件的候选正文。
 
+`exportWork` 按作品绑定的方法和集号导出 TXT 或 Markdown。默认选交付步骤，也可包含其他阶段末步。只读有效检查点对应的文档版本。界面和工具在保存前展示缺稿、待采用候选和过期稿件，全部缺失时不生成空文件。
+
 方法格式 2 在快照中保存共享模块库 `modules`。模块由 `key`、`name`、`body`、`activateWhen`、`isEnabled` 与正整数 `version` 组成。步骤的固定键 `modules` 和按需键 `mayActivate` 不得重复或指向库外。阶段可设整体指导 `instruction`、开场说明 `openingMessage` 与末步成果名 `deliverable`。格式 1 的快照与指纹保持原样，沿用人工确认。
 
 SQLite 方法摘要列表只读取并校验摘要元数据。方法详情与作品查询会校验方法快照摘要、定义和引用；作品查询还会校验持久化分集的连续编号。作品列表按更新时间和 ID 降序续页。新建作品先核对同域当前原文版本，并永久保存该版本起点。只有工作台 provider 持有 CHN 的 `PlaybookChains`。派发和采纳必须使用同一个 PLY 运行 ID。普通 `ctx.chains.apply` 无权采纳工作台候选。拒绝不写文档。采纳以唯一的文档回执建立检查点，手改通过 `amend` 确认已绑定的 DOC 版本。读取时找不到稿件或存储失败分别返回 `HUA_PLY_NOT_FOUND` 或 `HUA_PLY_STORAGE_FAILED`，`details.causeCode` 保留 DOC 错误码，作品修订和检查点不变。交接只返回仍然有效的交付稿版本。

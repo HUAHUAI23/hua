@@ -14,6 +14,7 @@ import {
   type ResolvedPlaybookAccess,
 } from './remote-context.ts'
 import type {
+  WorkExport, WorkExportOptions,
   CreateFromTextInput, CreateScriptInput, ScriptChange, Edit, MethodDefinition, PublishMethodInput, MethodId, MethodSnapshot, MethodPage, Page, PageOf,
   PlaybookChanged, PlaybookChangedFrame, PlaybookCheckpointEvent, PlaybookCheckpointFrame, PlaybookResetFrame,
   PlaybookResetReason, PlaybookRevisionCursor, PlaybookRunEvent, PlaybookRunFrame, PlaybookWatchFrame,
@@ -462,6 +463,19 @@ export class PlaybooksController extends TypertRemoteService implements Omit<Pla
     })
   }
 
+  /**
+   * @param id - 作品标识。
+   * @param options - 文件格式与阶段范围。
+   * @returns 已采用稿件及导出前需确认的问题。
+   */
+  @Remote
+  exportWork(id: ScriptId, options: WorkExportOptions): WorkExport {
+    const remoteCtx = this.resolveRemoteContext()
+    return this.execute(remoteCtx, 'HUA_PLY_STORAGE_FAILED', () => {
+      this.assertScriptAccessible(remoteCtx, id)
+      return this.service.exportWork(id, options)
+    })
+  }
   /**
    * 获取指定分集或全剧的有效交付稿版本引用。
    * @param id - 作品标识。
