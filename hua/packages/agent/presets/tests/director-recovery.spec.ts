@@ -8,24 +8,26 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import * as jsonl from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { setApprovalPolicy, type ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
+import { ConnectionIdSchema } from '@hua/contracts'
 import * as tasks from '@hua/gen-tasks'
 import { GenerationError, type ModelSpec } from '@hua/generation'
 import { recordUsage } from '@hua/usage'
 import { openAIImageSpec } from '@hua/generation-openai-images'
-import { GOOGLE_GENAI_MODEL_SPECS, VOLCENGINE_SEEDREAM_SPECS } from '@hua/model-catalog'
+import { GOOGLE_GENAI_MODEL_SPECS, VOLCENGINE_SEEDREAM_SPECS, volcengineSeedance20Spec } from '@hua/model-catalog'
 import {
-  createGoogleGenaiImageCallers, createVolcengineArkSeedreamCallers, GOOGLE_GENAI_FORMAT, GoogleVeoCaller, ProviderCallerError,
+  createGoogleGenaiImageCallers, createVolcengineArkSeedreamCallers, GoogleVeoCaller, ProviderCallerError, VolcengineArkSeedanceCaller,
   type HttpTransport, type ModelCaller,
 } from '@hua/provider-callers'
 import { assert, expect, it, onTestFinished, vi } from 'vitest'
 import { Playback } from '../../../../evals/run.ts'
+import { createCaller } from '../../../generation/generation-openai-images/src/caller.ts'
 import { binding, routeResolver } from '../../../generation/gen-tasks/tests/fixture.ts'
 import { presetId } from '../src/index.ts'
 import { host, route } from './host.ts'
 
 const sessionId = SessionId('director-recovery')
 
-function provider(download?: Promise<never>, http?: { spec: ModelSpec; caller: ModelCaller; transport: HttpTransport }) {
+function provider(download?: Promise<never>, http?: { spec: ModelSpec; caller: ModelCaller; transport: HttpTransport; backup?: boolean }) {
   return {
     http,
     adapter: new Playback({ prompt: '', replies: [], tools: [], errors: [] }),
@@ -63,18 +65,22 @@ async function boot(fake: ReturnType<typeof provider>, saved?: Snapshot, budget:
       const connection = http
         ? { ...binding, format: http.caller.format, kind: http.spec.kind, models: [http.spec.key] }
         : binding
+      const backup = { ...connection, id: ConnectionIdSchema.parse('018f2f4e-7a50-7cc0-8a12-0d8d4ef0b003') }
+      const routes = http?.backup ? [connection, backup] : [connection]
       ctx.provide('connections', {
-        resolveSource: () => 'byok', select: () => connection, list: () => [connection],
+        resolveSource: () => 'byok', list: () => routes,
+        select: ({ excludedConnectionIds }: Parameters<tasks.GenTaskDependencies['selectConnection']>[0]) =>
+          routes.find(route => !excludedConnectionIds?.includes(route.id)) ?? connection,
         selector: { reportSuccess: vi.fn(), reportFailure: vi.fn(), release: vi.fn() },
       })
       if (http) {
         const { spec, caller, transport } = http
         ctx.provide('generationRouteResolver', {
-          resolve: (...args: Parameters<typeof routeResolver.resolve>) => ({
-            ...routeResolver.resolve(...args), format: connection.format, baseUrl: connection.baseUrl, transport,
+          resolve: (record: typeof connection, taskId: string, token: string) => ({
+            ...routeResolver.resolve(record, taskId, token), connectionId: record.id, format: record.format, baseUrl: record.baseUrl, transport,
           }),
         })
-        ctx.generation.models.register(spec)
+        if (spec.key !== openAIImageSpec.key) ctx.generation.models.register(spec)
         ctx.generation.registerCaller(caller.format, spec.key, caller)
       } else {
         ctx.provide('generationRouteResolver', routeResolver)
@@ -739,14 +745,57 @@ for (const spec of VOLCENGINE_SEEDREAM_SPECS) {
   })
 }
 
+const arkId = 'cgt-fixture-001'
+const arkVideo = { id: arkId, status: 'succeeded', content: { video_url: 'https://media.example.test/video.mp4' } }
+const arkError = { code: 'InvalidParameter', message: 'invalid' }
+
+it.each([
+  { status: 400, receipt: arkVideo, retry: false },
+  { status: 200, receipt: { ...arkVideo, error: arkError }, retry: false },
+  { status: 429, receipt: { id: arkId, error: { code: 'RateLimitExceeded' } }, retry: false },
+  { status: 400, receipt: { error: arkError }, retry: true },
+])('checks Seedance HTTP $status before allowing a new submission', async ({ status, receipt, retry }) => {
+  const caller = new VolcengineArkSeedanceCaller(volcengineSeedance20Spec.key, { GenerationError })
+  await checkHttpRetry(volcengineSeedance20Spec, caller, JSON.stringify(receipt), retry, { status, backup: true })
+})
+
+it.each([true, false])('checks a failed Seedance poll with output present = %s', async output => {
+  const caller = new VolcengineArkSeedanceCaller(volcengineSeedance20Spec.key)
+  const receipt = { id: arkId, status: 'failed', error: arkError, ...(output && { content: arkVideo.content }) }
+  await checkHttpRetry(volcengineSeedance20Spec, caller, JSON.stringify(receipt), !output, { poll: true })
+})
+
+const openAICaller = createCaller(({ transport }) => ({ transport, url: new URL('https://fake.invalid/v1/images/generations') }))
+const openAIOutput = { data: [{ b64_json: imagenOutput.bytesBase64Encoded }] }
+it.each([
+  { status: 400, receipt: openAIOutput, backup: false, retry: false },
+  { status: 429, receipt: openAIOutput, backup: false, retry: false },
+  { status: 429, receipt: openAIOutput, backup: true, retry: false },
+  { status: 429, receipt: { ...openAIOutput, error: { type: 'rate_limit_error' } }, backup: true, retry: false },
+  { status: 400, receipt: { error: { type: 'invalid_request_error' } }, backup: false, retry: true },
+])('checks OpenAI Images HTTP $status with backup = $backup and retry = $retry', async ({ status, receipt, backup, retry }) => {
+  await checkHttpRetry(openAIImageSpec, openAICaller, JSON.stringify(receipt), retry, { status, backup })
+})
+
+it('switches once on an explicit OpenAI rate limit and stops on a conflicting backup response', async () => {
+  await checkHttpRetry(openAIImageSpec, openAICaller, JSON.stringify(openAIOutput), false, {
+    status: 429, backup: true, limitedFirst: true,
+  })
+})
+
 async function checkHttpRetry(
   spec: ModelSpec, caller: ModelCaller, body: string, retry: boolean,
-  { count, status = 200, poll = false }: { count?: number; status?: number; poll?: boolean } = {},
+  { count, status = 200, poll = false, backup = false, limitedFirst = false }: {
+    count?: number; status?: number; poll?: boolean; backup?: boolean; limitedFirst?: boolean
+  } = {},
 ) {
   const video = spec.kind === 'video'
+  const seedance = spec.key === volcengineSeedance20Spec.key
+  const accepted = seedance ? { id: arkId } : { name: 'operations/A' }
   const request = vi.fn<HttpTransport['request']>(async (_, init) =>
-    poll && init?.method === 'POST' ? Response.json({ name: 'operations/A' }) : new Response(body, { status }))
-  const { ctx, invoke, ask, agent } = await boot(provider(undefined, { spec, caller, transport: { request } }), undefined, null)
+    poll && init?.method === 'POST' ? Response.json(accepted) : new Response(body, { status }))
+  if (limitedFirst) request.mockResolvedValueOnce(Response.json({ error: { type: 'rate_limit_error' } }, { status: 429 }))
+  const { ctx, invoke, ask, agent } = await boot(provider(undefined, { spec, caller, transport: { request }, backup }), undefined, null)
   agent.session.append('turn/start', { turn: 1 })
   const { id: canvasId } = ctx.canvas.create({ title: spec.displayName })
   ctx.canvas.bindSession(canvasId, sessionId)
@@ -761,14 +810,16 @@ async function checkHttpRetry(
     source: 'byok', idempotencyKey: 'manual',
     origin: { kind: 'canvas_node', canvasId, nodeId: a, initiator: { author: 'person' } },
   })
-  const rejection = caller.format === GOOGLE_GENAI_FORMAT ? 'HUA_GEN_PROVIDER_FAILED' : 'HUA_GEN_CONTENT_REJECTED'
+  const rejection = VOLCENGINE_SEEDREAM_SPECS.some(item => item.key === spec.key) ? 'HUA_GEN_CONTENT_REJECTED' : 'HUA_GEN_PROVIDER_FAILED'
   const submission = retry
     ? { status: 'failed', errorCode: rejection }
     : { status: 'unknown', errorCode: 'HUA_TASK_SUBMISSION_UNKNOWN' }
-  const receipt = poll ? { status: 'failed', providerTaskId: 'operations/A' } : submission
-  await vi.waitFor(() => { expect(ctx.genTasks.get(taskId)).toMatchObject({ attempt: 1, ...receipt }) })
-  if (poll) expect(ctx.genTasks.get(taskId)?.providerFailureConfirmed === true).toBe(retry)
+  const receipt = poll ? { status: 'failed', providerTaskId: seedance ? arkId : 'operations/A' } : submission
+  const attempt = limitedFirst ? 2 : 1
+  await vi.waitFor(() => { expect(ctx.genTasks.get(taskId)).toMatchObject({ attempt, ...receipt }) })
+  expect(ctx.genTasks.get(taskId)?.providerFailureConfirmed === true).toBe(retry)
   const sequence = poll ? ['POST', 'GET'] : ['POST']
+  if (limitedFirst) sequence.unshift('POST')
   const methods = () => request.mock.calls.map(([, init]) => init?.method)
   expect(methods()).toEqual(sequence)
   const result = await invoke('retry_task', { taskId }, 'retry')
@@ -781,7 +832,7 @@ async function checkHttpRetry(
     expect(result).toMatchObject({ isError: true, error: { info: { code: 'HUA_TASK_STATE_CONFLICT' } } })
     if (!poll) expect(JSON.stringify(result.content)).toContain('可能已扣费')
     expect(ask).not.toHaveBeenCalled()
-    expect(ctx.genTasks.get(taskId)).toMatchObject({ attempt: 1, ...receipt })
+    expect(ctx.genTasks.get(taskId)).toMatchObject({ attempt, ...receipt })
     expect(methods()).toEqual(sequence)
   }
 }
@@ -865,7 +916,7 @@ it('reserves and settles an approved retry of a manual task against the retrying
   const fake = provider()
   const receipt = Promise.withResolvers<Awaited<ReturnType<typeof fake.poll>>>()
   fake.poll.mockReturnValue(receipt.promise)
-  fake.submit.mockRejectedValueOnce(new GenerationError('rejected', 'HUA_GEN_PROVIDER_FAILED'))
+  fake.submit.mockRejectedValueOnce(new GenerationError('rejected', 'HUA_GEN_PROVIDER_FAILED', { submissionRejected: true }))
     .mockResolvedValueOnce({ status: 'running', providerTaskId: 'remote' })
   const { ctx, invoke, ask, a, b, agent, usage, expectRemaining } = await scene(fake, 0.042)
   agent.session.append('turn/start', { turn: 1 })

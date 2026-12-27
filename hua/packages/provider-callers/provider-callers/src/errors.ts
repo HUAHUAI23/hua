@@ -18,6 +18,8 @@ export type ProviderErrorCode = typeof PROVIDER_ERROR_CODES[number]
 
 /** Structured diagnostic metadata attached to {@link ProviderCallerError}. */
 export interface ProviderCallerErrorOptions extends ErrorOptions {
+  /** The complete response explicitly declined the entire submission. */
+  readonly submissionRejected?: true
   /** HTTP status code returned by the upstream endpoint, when available. */
   readonly statusCode?: number
   /** Safe, identifier-only upstream error code (never free-form body text). */
@@ -31,6 +33,7 @@ export interface ProviderCallerErrorOptions extends ErrorOptions {
 /** Provider call failure with a stable `HUA_GEN_*` code and secret-free diagnostics. */
 export class ProviderCallerError extends HarnessError {
   override readonly code: ProviderErrorCode
+  readonly submissionRejected?: true
   readonly statusCode?: number
   readonly providerCode?: string
   readonly requestId?: string
@@ -45,6 +48,7 @@ export class ProviderCallerError extends HarnessError {
     super(message, code, options?.cause === undefined ? undefined : { cause: options.cause })
     this.name = 'ProviderCallerError'
     this.code = code
+    if (options?.submissionRejected) this.submissionRejected = true
     if (options?.statusCode !== undefined) this.statusCode = options.statusCode
     if (options?.providerCode !== undefined) this.providerCode = options.providerCode
     if (options?.requestId !== undefined) this.requestId = options.requestId

@@ -216,6 +216,22 @@ describe('@hua/gen-tasks', () => {
     },
   )
 
+  it.each(['permanent error', 'failure with output'])('blocks approved retry without a task ID after a %s', async reason => {
+    const submit = vi.fn<GenTaskDependencies['submit']>()
+    if (reason === 'permanent error') submit.mockRejectedValue(new GenerationError('Invalid response', 'HUA_GEN_PROVIDER_FAILED'))
+    else submit.mockResolvedValue({ status: 'failed', outputs: [{ url: 'https://media.example.test/video.mp4' }] })
+    const { service } = await fixture(submit)
+    const { draft, origin: { initiator } } = agentInput('retry-session')
+    const { id } = service.create({ draft, origin, source: 'byok', idempotencyKey: 'manual' })
+    await vi.waitFor(() => { expect(service.get(id)).toMatchObject({ status: 'failed', attempt: 1 }) })
+    expect(service.get(id)?.providerFailureConfirmed).toBeUndefined()
+    const estimate = { amount: 2, currency: 'USD', metrics: {} }
+    const digest = genTasksPlugin.taskApprovalDigest(draft, validate(draft), estimate, 'byok')
+    expect(() => service.retry(id, { approval: { initiator, estimate, digest } })).toThrow('HUA_TASK_STATE_CONFLICT')
+    expect(submit).toHaveBeenCalledOnce()
+    service.dispose()
+  })
+
   it('restores the retry quote and rechecks its price before resubmitting a manual task', async () => {
     const submit = vi.fn<GenTaskDependencies['submit']>().mockResolvedValueOnce({ status: 'failed', providerTaskId: 'remote' })
     const { service, deps, env } = await fixture(submit)

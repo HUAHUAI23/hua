@@ -18,7 +18,7 @@ import type {
   ProviderTask,
   ProviderTaskMedia,
 } from '../index.ts'
-import { VOLCENGINE_ARK_FORMAT, arkFailureCode, readArkFailure } from './http.ts'
+import { VOLCENGINE_ARK_FORMAT, arkFailureCode, isArkRequestRejection, readArkFailure } from './http.ts'
 
 type FailureCode = ReturnType<typeof arkFailureCode> | 'HUA_GEN_PROVIDER_RETRYABLE' | 'HUA_GEN_INVALID_CONFIG' | 'HUA_GEN_UNSUPPORTED'
 
@@ -428,11 +428,13 @@ export class VolcengineArkSeedanceCaller implements ModelCaller {
     signal?.throwIfAborted()
     if (!response.ok) {
       const { status } = response
-      const retryable = status === 408 || status === 429 || status >= 500
+      const { code: failure, providerCode, rejected } = await readArkFailure(response, signal)
+      const submissionRejected = method === 'POST' && rejected
+      const retryable = (method === 'POST' && !rejected) || status === 408 || status === 429 || status >= 500
       const retryAfterMs = retryable ? parseRetryAfterMs(response.headers) : undefined
-      const { code: failure, providerCode } = await readArkFailure(response, signal)
       throw this.#error(`Ark returned HTTP ${status}`, retryable ? 'HUA_GEN_PROVIDER_RETRYABLE' : failure, {
-        statusCode: status,
+        ...(submissionRejected && { submissionRejected: true }),
+        ...(method !== 'POST' || status !== 429 || rejected ? { statusCode: status } : {}),
         ...(providerCode === undefined ? {} : { providerCode }),
         ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
       })
@@ -447,6 +449,15 @@ export class VolcengineArkSeedanceCaller implements ModelCaller {
     }
     signal?.throwIfAborted()
     if (!record(data)) throw this.#error('Missing Ark response', 'HUA_GEN_PROVIDER_RETRYABLE')
+    if (method === 'POST' && ('error' in data || 'code' in data)) {
+      if (!isArkRequestRejection(response, data, 'video')) {
+        throw this.#error('Unconfirmed Ark submission', 'HUA_GEN_PROVIDER_RETRYABLE')
+      }
+      const providerCode = sanitizeProviderCode(record(data.error) ? data.error.code : data.code)
+      throw this.#error('Ark rejected the submission', arkFailureCode(providerCode), {
+        submissionRejected: true, statusCode: response.status, ...(providerCode && { providerCode }),
+      })
+    }
     // Terminal tasks may carry error details in a successful GET.
     if (data.error && !(method === 'GET' && (data.status === 'cancelled' || terminalFailure(data.status)))) {
       const rawCode = record(data.error) ? (data.error.code ?? data.error.type) : undefined
@@ -512,6 +523,9 @@ export class VolcengineArkSeedanceCaller implements ModelCaller {
     const { status, content } = data
     if (status === 'queued' || status === 'running' || status === 'cancelled') return { status, providerTaskId }
     if (terminalFailure(status)) {
+      if (content != null && (!record(content) || Object.keys(content).length > 0)) {
+        throw this.#error('Conflicting Ark task result', 'HUA_GEN_PROVIDER_FAILED')
+      }
       const errorCode = arkFailureCode(record(data.error) ? data.error.code : undefined)
       return { providerTaskId, status: 'failed', errorCode, errorMessage: `Ark task ${status}` }
     }

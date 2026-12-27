@@ -648,9 +648,9 @@ it('prices the persisted manual draft and retries a provider-confirmed failure o
   expect(JSON.stringify(result)).not.toContain('private')
 })
 
-it('requires a failure receipt before quoting an accepted task even for older records', async () => {
+it.each([true, false])('requires a failure receipt before quoting an older attempt with provider ID present = %s', async hasId => {
   const { ctx, task, tasks, invokeTool, approve, retry } = await manualTasks()
-  tasks.set(taskId, { ...task, providerTaskId: 'remote', errorCode: 'HUA_GEN_PROVIDER_FAILED' })
+  tasks.set(taskId, { ...task, ...(hasId && { providerTaskId: 'remote' }), errorCode: 'HUA_GEN_PROVIDER_FAILED' })
   const estimate = vi.spyOn(ctx.generation, 'estimate')
   expect(await invokeTool('retry_task', { taskId })).toMatchObject({ isError: true })
   expect(estimate).not.toHaveBeenCalled()
@@ -660,8 +660,9 @@ it('requires a failure receipt before quoting an accepted task even for older re
 
 it.each(['denied', 'changed', 'unbound', 'unconfirmed'] as const)('prevents retry when approval is %s', async reason => {
   const { task, invokeTool, approve, retry, tasks, canvasForSession } = await manualTasks()
+  tasks.set(taskId, { ...task, providerFailureConfirmed: true })
   approve.mockImplementation(async () => {
-    if (reason === 'changed') tasks.set(taskId, { ...task, statusVersion: 4 })
+    if (reason === 'changed') tasks.set(taskId, { ...task, providerFailureConfirmed: true, statusVersion: 4 })
     if (reason === 'unbound') canvasForSession.mockReturnValue(undefined)
     if (reason === 'unconfirmed') tasks.set(taskId, { ...task, providerTaskId: 'remote' })
     return reason !== 'denied'

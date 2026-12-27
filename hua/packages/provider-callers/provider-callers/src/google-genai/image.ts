@@ -165,7 +165,7 @@ async function readText(response: Response, signal?: AbortSignal): Promise<strin
   return decoder.decode(bytes)
 }
 
-// Generation treats a forwarded HTTP 429 as a confirmed rate-limit rejection.
+// Suppress ambiguous rate-limit diagnostics when the response is incomplete.
 function unconfirmedStatus(response: Response): { statusCode?: number } {
   return response.status === 429 ? {} : { statusCode: response.status }
 }
@@ -303,7 +303,7 @@ async function submit(task: ProviderTask, context: ProviderCallContext, model: G
       `Google GenAI returned HTTP ${statusCode}${providerCode === undefined ? '' : ` (${providerCode})`}`,
       code,
       {
-        ...(rejected ? { statusCode } : unconfirmedStatus(response)),
+        ...(rejected ? { statusCode, submissionRejected: true } : unconfirmedStatus(response)),
         ...(providerCode === undefined ? {} : { providerCode }),
         ...(requestId === undefined ? {} : { requestId }),
         ...(code === 'HUA_GEN_PROVIDER_RETRYABLE' && retryAfterMs !== undefined ? { retryAfterMs } : {}),

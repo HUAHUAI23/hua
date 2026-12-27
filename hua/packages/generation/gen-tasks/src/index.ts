@@ -519,7 +519,7 @@ export class GenTasksService implements GenTasks {
         throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
       }
       if (options.approval && (retryDownload || prior.status !== 'failed' ||
-        (prior.provider_task_id !== null && prior.provider_failure_confirmed !== 1))) {
+        ((integer(prior.attempt) > 0 || prior.provider_task_id !== null) && prior.provider_failure_confirmed !== 1))) {
         throw new GenTaskError('HUA_TASK_STATE_CONFLICT')
       }
       const target = retryDownload ? 'downloading' : 'queued'
@@ -972,10 +972,12 @@ export class GenTasksService implements GenTasks {
           this.#transition(submitting, 'failed', { errorCode: error.code, errorDetail: error.message })
           return
         }
+        const rejection = (error instanceof GenerationError || error instanceof ProviderCallerError) && error.submissionRejected
+          ? { providerFailureConfirmed: 1 as const } : {}
         if (attempt.submission === 'unsent' || error instanceof RetryableSubmissionRejection) {
           if (task.source === 'cloud') {
             this.#transition(submitting, 'failed', {
-              errorCode: error instanceof GenerationError || error instanceof GenTaskError ? error.code : 'HUA_TASK_ROUTE_UNAVAILABLE',
+              ...rejection, errorCode: error instanceof GenerationError || error instanceof GenTaskError ? error.code : 'HUA_TASK_ROUTE_UNAVAILABLE',
             })
             return
           }
@@ -988,13 +990,13 @@ export class GenTasksService implements GenTasks {
               excludedConnectionIds: [...excluded] as ConnectionRecord['id'][] })
             if (next.source !== task.source || next.kind !== validated.kind || excluded.has(String(next.id))) {
               this.dependencies.releaseConnection(next)
-              this.#transition(submitting, 'failed', { errorCode: 'HUA_TASK_ROUTE_UNAVAILABLE' })
+              this.#transition(submitting, 'failed', { ...rejection, errorCode: 'HUA_TASK_ROUTE_UNAVAILABLE' })
               return
             }
           } catch {
             const finalError = error
             this.#transition(submitting, 'failed', {
-              errorCode: finalError instanceof GenerationError ? finalError.code : 'HUA_TASK_ROUTE_UNAVAILABLE',
+              ...rejection, errorCode: finalError instanceof GenerationError ? finalError.code : 'HUA_TASK_ROUTE_UNAVAILABLE',
               errorDetail: safeError(finalError),
             })
             return
@@ -1026,7 +1028,7 @@ export class GenTasksService implements GenTasks {
             error instanceof GenerationError || error instanceof ProviderCallerError ? error.code : 'HUA_GEN_PROVIDER_RETRYABLE')
         }
         this.#transition(submitting, permanent ? 'failed' : 'unknown', {
-          errorCode: permanent ? failureCode(error, task.source) : 'HUA_TASK_SUBMISSION_UNKNOWN',
+          ...rejection, errorCode: permanent ? failureCode(error, task.source) : 'HUA_TASK_SUBMISSION_UNKNOWN',
           errorDetail: safeError(error),
         })
         return
@@ -1227,7 +1229,7 @@ export class GenTasksService implements GenTasks {
     const errorCode = HUA_GEN_ERROR_CODES.find(code => code === receipt.errorCode) ?? 'HUA_GEN_PROVIDER_FAILED'
     this.#transition(task, 'failed', {
       ...(receipt.providerTaskId === undefined ? {} : { providerTaskId: receipt.providerTaskId }),
-      errorCode, providerFailureConfirmed: 1,
+      errorCode, ...(!receipt.outputs?.length && { providerFailureConfirmed: 1 }),
     })
   }
 

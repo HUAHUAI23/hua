@@ -52,16 +52,19 @@ export type GenerationErrorCode = typeof HUA_GEN_ERROR_CODES[number]
 /** A generation failure with a machine-readable code. */
 export class GenerationError extends HarnessError {
   override readonly code: GenerationErrorCode
+  /** Only a provider rejection of the entire request permits another submission. */
+  readonly submissionRejected?: true
 
   /**
    * @param message - Safe diagnostic without secrets or request bodies.
    * @param code - Stable generation failure code.
    * @param options - Optional chained cause.
    */
-  constructor(message: string, code: GenerationErrorCode, options?: ErrorOptions) {
+  constructor(message: string, code: GenerationErrorCode, options?: ErrorOptions & { readonly submissionRejected?: true }) {
     super(message, code, options)
     this.name = 'GenerationError'
     this.code = code
+    if (options?.submissionRejected) this.submissionRejected = true
   }
 }
 
@@ -98,7 +101,7 @@ export function validateLocalReferenceVideo(model: ModelKey): void {
 /** The provider explicitly declined this submission and another connection may safely retry it. */
 export class RetryableSubmissionRejection extends GenerationError {
   constructor(message: string) {
-    super(message, 'HUA_GEN_PROVIDER_RETRYABLE')
+    super(message, 'HUA_GEN_PROVIDER_RETRYABLE', { submissionRejected: true })
     this.name = 'RetryableSubmissionRejection'
   }
 }
@@ -736,11 +739,14 @@ function parseModelKey(value: ModelKey): ModelKey {
 }
 
 function normalizeCallerError(error: unknown): never {
+  if ((error instanceof ProviderCallerError || error instanceof GenerationError) && error.submissionRejected &&
+    error.code === 'HUA_GEN_PROVIDER_RETRYABLE' && 'statusCode' in error && error.statusCode === 429) {
+    throw new RetryableSubmissionRejection(error.message)
+  }
   if (error instanceof ProviderCallerError) {
-    if (error.code === 'HUA_GEN_PROVIDER_RETRYABLE' && error.statusCode === 429) {
-      throw new RetryableSubmissionRejection(error.message)
-    }
-    throw new GenerationError(error.message, error.code, { cause: error })
+    throw new GenerationError(error.message, error.code, {
+      cause: error, ...(error.submissionRejected && { submissionRejected: true }),
+    })
   }
   throw error
 }

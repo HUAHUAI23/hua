@@ -79,7 +79,6 @@ async function request(context: ProviderCallContext, url: URL, body?: string) {
   assertNotCancelled(signal)
   const parsed = operation.safeParse(payload)
   if (response.ok && parsed.success) return { data: parsed.data, delay }
-  // 队列把带 HTTP 429 的提交错误视作可换线重提，未确认整单拒绝时不能转发该状态码。
   if (body !== undefined && !isGoogleRequestRejection(response, payload)) {
     throw new ProviderCallerError('Unconfirmed Veo submission', 'HUA_GEN_PROVIDER_RETRYABLE')
   }
@@ -91,6 +90,7 @@ async function request(context: ProviderCallContext, url: URL, body?: string) {
     const providerCode = sanitizeProviderCode(error?.status ?? error?.code)
     throw new ProviderCallerError(response.ok ? 'Veo rejected the request' : `Veo returned HTTP ${status}`,
       retryable ? 'HUA_GEN_PROVIDER_RETRYABLE' : 'HUA_GEN_PROVIDER_FAILED', {
+        ...(body !== undefined && { submissionRejected: true }),
         statusCode: response.status, ...(providerCode && { providerCode }), ...(retryable && delay),
       })
   }

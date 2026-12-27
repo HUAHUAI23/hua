@@ -393,8 +393,8 @@ function failedTask(ctx: Context, id: string, exec: ToolExecution) {
   if (task.errorCode === 'HUA_TASK_APPROVAL_REQUIRED') {
     throw new NodeInputError(task.errorCode, '原审批不可用，请核实节点后重新申请生成。')
   }
-  if (task.providerTaskId !== undefined && !task.providerFailureConfirmed) {
-    throw new NodeInputError('HUA_TASK_STATE_CONFLICT', '供应商已接单，尚未确认原任务失败。请先核实原任务的结果和费用，勿重新提交。')
+  if ((task.attempt > 0 || task.providerTaskId !== undefined) && !task.providerFailureConfirmed) {
+    throw new NodeInputError('HUA_TASK_STATE_CONFLICT', '尚未确认原任务失败，可能已扣费。请先核实原任务的结果和费用，勿重新提交。')
   }
   return task
 }
