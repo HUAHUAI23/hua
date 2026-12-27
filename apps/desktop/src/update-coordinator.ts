@@ -15,7 +15,7 @@ import { UpdateSpaceError, updateSpaceCheck } from './update-space.ts'
 import { UpdateState } from './update-state.ts'
 import { InvalidArtifactError, verifyDesktopArtifact } from './updates/electron-updater/artifact.ts'
 import { selectUpdateChannel } from './updates/electron-updater/channel.ts'
-import { discardDesktopUpdate } from './updates/electron-updater/discard.ts'
+import { cancelDesktopDownload, discardDesktopUpdate } from './updates/electron-updater/discard.ts'
 
 const { autoUpdater } = electronUpdater
 
@@ -255,6 +255,7 @@ export class DesktopUpdateCoordinator {
         if (generation !== this.generation || this.disposed) return this.current
         if (!this.downloaded) throw new Error('desktop update: platform preparation did not report readiness')
         await this.verifyArtifact()
+        if (token?.cancelled) return await this.finishCancellation(version, generation)
         if (generation !== this.generation) return this.current
         this.downloadResult?.(true)
         return this.setState({ phase: 'ready', version })
@@ -328,9 +329,8 @@ export class DesktopUpdateCoordinator {
 
   private async finishCancellation(version: string, generation: number): Promise<DesktopUpdateState> {
     // A cache hit or final rename can complete after cancellation. Retire the file but keep the provider.
-    const owner = this.updater as object as { downloadedUpdateHelper?: { clear(): Promise<void> } }
     try {
-      await owner.downloadedUpdateHelper?.clear()
+      await cancelDesktopDownload(this.updater)
     } catch (error) {
       if (generation !== this.generation || this.disposed) return this.current
       this.release = { kind: 'checked', version }

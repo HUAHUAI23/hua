@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AppUpdater } from 'electron-updater'
 import type { DesktopUpdateState } from '../src/ipc.ts'
@@ -9,6 +12,10 @@ import { ClientReleaseError, type ReleaseDecision } from '../src/client-release.
 import type { DesktopUpdateProvider } from '../src/updates/electron-updater/provider.ts'
 import { DesktopUpdateSchedule, resolveDesktopUpdateScheduleConfig } from '../src/update-schedule.ts'
 
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return { ...actual, rm: vi.fn(actual.rm) }
+})
 vi.mock('electron', () => ({ app: { isPackaged: false } }))
 vi.mock('electron-updater', () => ({ default: { autoUpdater: {} } }))
 const { DesktopUpdateCoordinator } = await import('../src/update-coordinator.ts')
@@ -184,6 +191,8 @@ describe('ordinary update polling', () => {
 })
 
 function manifestFixture(mandatory = false) {
+  const pending = mkdtempSync(join(tmpdir(), 'hua-update-pending-'))
+  cleanup.push(() => { rmSync(pending, { recursive: true, force: true }) })
   const file = import.meta.filename
   const bytes = readFileSync(file)
   const release = {
@@ -201,7 +210,7 @@ function manifestFixture(mandatory = false) {
   const space = vi.fn<(operation: number | 'install') => Promise<void>>().mockResolvedValue(undefined)
   class Updater extends EventEmitter {
     clientPromise!: Promise<DesktopUpdateProvider>
-    downloadedUpdateHelper = { file, clear: vi.fn() }
+    downloadedUpdateHelper = { get file() { return file }, cacheDirForPendingUpdate: pending, clear: vi.fn() }
     createProviderRuntimeOptions() { return { platform: 'win32', isUseMultipleRangeRequest: false } }
     async checkForUpdates() {
       return { cancellationToken: token, isUpdateAvailable: true, updateInfo: await (await this.clientPromise).getLatestVersion() }
@@ -302,6 +311,46 @@ it('keeps the last signed decision and reports a rejected manifest only to the c
     expect(f.coordinator.mandatory).toBe(true)
   }
   expect(f.publish).toHaveBeenCalledOnce()
+})
+
+it('honors cancellation during artifact verification without progress events', async () => {
+  const f = manifestFixture(true)
+  const { version } = f.release
+  await f.coordinator.check()
+  const helper = f.updater.downloadedUpdateHelper
+  const path = join(helper.cacheDirForPendingUpdate, 'installer.exe')
+  writeFileSync(path, 'installer')
+  vi.spyOn(helper, 'file', 'get').mockImplementationOnce(() => {
+    f.coordinator.cancelDownload(version)
+    return import.meta.filename
+  })
+  expect(await f.coordinator.download(version)).toEqual({ phase: 'available', version })
+  expect(f.token.cancelled).toBe(true)
+  expect(helper.clear).toHaveBeenCalledOnce()
+  expect(existsSync(path)).toBe(false)
+  expect(f.publish).not.toHaveBeenCalledWith(expect.objectContaining({ phase: 'ready' }))
+  await expect(f.coordinator.install(version)).rejects.toThrow('not ready')
+})
+
+it('reports a locked pending file after silent helper cleanup and retains the checked release', async () => {
+  const f = manifestFixture(true)
+  const { version } = f.release
+  const helper = f.updater.downloadedUpdateHelper
+  const path = join(helper.cacheDirForPendingUpdate, 'partial.exe')
+  await f.coordinator.check()
+  f.updater.downloadUpdate.mockImplementationOnce(async () => {
+    writeFileSync(path, 'partial')
+    f.coordinator.cancelDownload(version)
+  })
+  vi.mocked(rm).mockRejectedValueOnce(Object.assign(new Error('locked'), { code: 'EPERM', path }))
+  const state = await f.coordinator.download(version)
+  expect(state).toMatchObject({ phase: 'error', version, failedOperation: 'download', downloadFailure: 'permission' })
+  expect(state.technicalDetails).toContain(path)
+  expect(helper.clear).toHaveBeenCalledOnce()
+  expect(readFileSync(path, 'utf8')).toBe('partial')
+  expect(f.coordinator.mandatory).toBe(true)
+  expect((await f.coordinator.download(version)).phase).toBe('ready')
+  expect(f.check).toHaveBeenCalledOnce()
 })
 
 it('cancels a transfer, clears pending bytes and retries with a fresh token', async () => {

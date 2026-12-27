@@ -45,10 +45,28 @@ export async function discardDesktopUpdate(updater: AppUpdater): Promise<void> {
   helper.versionInfo = null
   helper.fileInfo = null
   helper._downloadedFileInfo = null
-  const directory = helper.cacheDirForPendingUpdate
+  await removePendingFiles(helper.cacheDirForPendingUpdate, false)
+}
+
+/**
+ * @param updater - Settled download whose checked provider must remain available for retry.
+ * @returns After clearing the helper and removing any files its best-effort cleanup left behind.
+ */
+export async function cancelDesktopDownload(updater: AppUpdater): Promise<void> {
+  const owner = updater as object as {
+    downloadedUpdateHelper?: { cacheDirForPendingUpdate: string; clear(): Promise<void> } | null
+  }
+  const helper = owner.downloadedUpdateHelper
+  if (!helper) return
+  await helper.clear()
+  await removePendingFiles(helper.cacheDirForPendingUpdate, true)
+}
+
+async function removePendingFiles(directory: string, failOnError: boolean): Promise<void> {
   let names: string[]
   try { names = await readdir(directory) } catch (error) {
     if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
+      if (failOnError) throw error
       recordUpdateCleanupFailure(app.getPath('logs'), { operation: 'list', path: directory, error })
     }
     return
@@ -56,6 +74,7 @@ export async function discardDesktopUpdate(updater: AppUpdater): Promise<void> {
   for (const name of names) {
     const path = join(directory, name)
     try { await rm(path, { recursive: true, force: true }) } catch (error) {
+      if (failOnError) throw error
       recordUpdateCleanupFailure(app.getPath('logs'), { operation: 'remove', path, error })
     }
   }
