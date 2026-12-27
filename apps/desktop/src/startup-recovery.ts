@@ -1,6 +1,7 @@
 /** Main-owned recovery choices. The renderer only receives localized text and button indices. */
 import type { MessageBoxOptions } from 'electron'
-import type { DesktopMessages } from './locale.ts'
+import type { HuaDataFailure } from '@deepseek-ai/dsh-desktop-host/types'
+import { formatDesktopMessage, type DesktopMessages } from './locale.ts'
 import type { InstallationStartup } from './update-state.ts'
 
 type Action = 'retry' | 'check' | 'page' | 'restore' | 'previous' | 'folder' | 'export' | 'exit' | 'continue' | number
@@ -23,19 +24,26 @@ function choices(messages: DesktopMessages, message: string, actions: Action[], 
 
 /**
  * @param messages - Current shell dictionary.
- * @param code - Host data startup failure, if any.
+ * @param failure - Validated Host data startup failure, if any.
  * @param original - Existing recovery actions and bounded failure description.
  * @param repeated - This is at least the second failed start of the installed target.
  * @returns Actions in presentation order, with the original native indices preserved.
  */
-export function recoveryDialog(messages: DesktopMessages, code: string | undefined, original: MessageBoxOptions,
+export function recoveryDialog(messages: DesktopMessages, failure: HuaDataFailure | undefined, original: MessageBoxOptions,
   repeated: boolean): RecoveryDialog {
   let message: string
   let actions: Action[]
-  switch (code) {
+  switch (failure?.code) {
     case 'HUA_DB_BACKUP_FAILED':
+      message = messages.recoveryBackup
+      if (failure.requiredBytes !== undefined) {
+        const size = Math.ceil(failure.requiredBytes / (1024 * 1024))
+        message = formatDesktopMessage(messages.recoveryBackupSpace, { size: String(size) })
+      }
+      actions = ['retry', 'check', 'page', 'export']
+      break
     case 'HUA_DB_MIGRATION_FAILED':
-      message = code === 'HUA_DB_BACKUP_FAILED' ? messages.recoveryBackup : messages.recoveryUpgrade
+      message = messages.recoveryUpgrade
       actions = ['retry', 'check', 'page', 'export']
       break
     case 'HUA_DB_CORRUPT':

@@ -40,6 +40,26 @@ it('reports a missing Hua bundle as a profile failure before loading the profile
   }
 })
 
+it('reports the required backup space before loading plugins when the disk is full', async () => {
+  const { HuaDbError } = await import('@hua/hua-base/migrations')
+  const requiredBytes = 513 * 1024 * 1024
+  const cause = Object.assign(new Error('disk full'), { code: 'ENOSPC' })
+  vi.doMock('@hua/hua-base/migrations', () => ({
+    HuaDbError,
+    upgradeHuaDatabase() {
+      throw new HuaDbError('backup failed', 'HUA_DB_BACKUP_FAILED', { cause }, undefined, undefined, requiredBytes)
+    },
+  }))
+  try {
+    await expect(loadDesktopProfile(join(home, 'hua'), 'anchor')).rejects.toMatchObject({
+      failure: { failureKind: 'hua-data', code: 'HUA_DB_BACKUP_FAILED', requiredBytes },
+    })
+    expect(loadProfileDirectory).not.toHaveBeenCalled()
+  } finally {
+    vi.doUnmock('@hua/hua-base/migrations')
+  }
+})
+
 it('rolls back earlier modules and stops before loading the profile on migration failure', async () => {
   const db = new DatabaseSync(file)
   db.exec('CREATE TABLE asset_image_requests (original TEXT)')

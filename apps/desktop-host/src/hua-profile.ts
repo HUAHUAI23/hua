@@ -55,7 +55,7 @@ export function assertHuaProfileReady(profile: DesktopLoadedProfile): void {
 /** The shell receives only recovery fields outside the private diagnostic. */
 export class HuaDataStartupError extends Error {
   /**
-   * @param failure - Database error code and migration identity when available.
+   * @param failure - Database error code with migration identity or estimated backup size when available.
    * @param cause - Original failure for the Host diagnostic.
    */
   constructor(readonly failure: HuaDataFailure, cause: unknown) {
@@ -83,7 +83,10 @@ export async function loadDesktopProfile(projectDir: string, installAnchor: stri
       upgradeHuaDatabase(version, backupFile)
     } catch (cause) {
       if (cause instanceof HuaDbError) {
-        throw new HuaDataStartupError({ failureKind: 'hua-data', code: cause.code, ...cause.migration }, cause)
+        throw new HuaDataStartupError({
+          failureKind: 'hua-data', code: cause.code, ...cause.migration,
+          ...(cause.requiredBytes === undefined ? {} : { requiredBytes: cause.requiredBytes }),
+        }, cause)
       }
       // SQLite can reject a corrupt file while enabling WAL, before quick_check.
       const corrupt = cause instanceof Error && 'errcode' in cause && (cause.errcode === 11 || cause.errcode === 26)

@@ -1898,7 +1898,7 @@ async function main(): Promise<void> {
     if (failure?.failureKind === 'hua-profile') original.detail = messages.startupHuaBundleUnavailable
     blocking = false
     mandatoryUI?.sync()
-    const { options, actions } = recoveryDialog(messages, failure?.dataFailure?.code, original, repeated)
+    const { options, actions } = recoveryDialog(messages, failure?.dataFailure, original, repeated)
     for (;;) {
       const result = await ordinaryMessageBox(options, parent)
       const action = actions[result.response]

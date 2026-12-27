@@ -234,7 +234,10 @@ describe('database upgrade', () => {
       // A directory at the target path makes the final rename fail on every platform.
       mkdirSync(join(backups, 'pre-update-unknown-1.1.0.db', 'occupied'), { recursive: true })
       const error = capture(() => upgradeDatabase(database, next(), '1.1.0'))
-      expect(error).toMatchObject({ code: 'HUA_DB_BACKUP_FAILED' })
+      const requiredBytes = database.read(session =>
+        Number(session.get('PRAGMA page_count')?.page_count) * Number(session.get('PRAGMA page_size')?.page_size))
+      expect(requiredBytes).toBeGreaterThan(0)
+      expect(error).toMatchObject({ code: 'HUA_DB_BACKUP_FAILED', requiredBytes })
       expect((error as HuaDbError).cause).toBeInstanceOf(Error)
       expect(dump(database)).toEqual(before)
     })

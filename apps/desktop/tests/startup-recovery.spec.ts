@@ -7,7 +7,8 @@ const installation = { from: '1.0.0', to: '2.0.0', sha256: 'a'.repeat(64), start
 it.each(['zh-CN', 'en'])('offers only the applicable actions and keeps cancellation safe in %s', (locale) => {
   const m = resolveDesktopLocale(locale).messages
   const original = { message: m.fatalSummary, detail: 'startup error', buttons: [m.exitApplication, m.restartApplication, m.disableThirdPartyPlugins] }
-  const dialog = (code?: string, repeated = false) => recoveryDialog(m, code, original, repeated).options
+  const dialog = (code?: string, repeated = false) => recoveryDialog(m,
+    code === undefined ? undefined : { failureKind: 'hua-data', code }, original, repeated).options
   for (const code of ['HUA_DB_MIGRATION_FAILED', 'HUA_DB_BACKUP_FAILED']) {
     expect(dialog(code)).toMatchObject({
       detail: code === 'HUA_DB_BACKUP_FAILED' ? m.recoveryBackup : m.recoveryUpgrade,
@@ -15,6 +16,13 @@ it.each(['zh-CN', 'en'])('offers only the applicable actions and keeps cancellat
     })
     expect(dialog(code).message).toBe(m.startupFailed)
   }
+  const backup = recoveryDialog(m, {
+    failureKind: 'hua-data', code: 'HUA_DB_BACKUP_FAILED', requiredBytes: 512 * 1024 * 1024 + 1,
+  }, original, false)
+  expect(backup.options.detail).toBe(locale === 'zh-CN'
+    ? '无法备份数据，暂未升级。备份预计需要 513 MiB 可用空间，请清理磁盘后重试。'
+    : 'Could not back up your data. No upgrade was applied. The backup needs about 513 MiB of free space. Free up space and retry.')
+  expect(backup.options.buttons).toEqual(dialog('HUA_DB_BACKUP_FAILED').buttons)
   expect(dialog('HUA_DB_CORRUPT')).toMatchObject({
     detail: m.recoveryCorrupt, buttons: [m.recoveryRestore, m.recoveryFolder, m.recoveryExport, m.exitApplication], cancelId: 3,
   })
