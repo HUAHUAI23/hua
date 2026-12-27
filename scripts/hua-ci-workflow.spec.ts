@@ -357,6 +357,7 @@ describe('Hua CI workflows', () => {
     for (const step of fullSteps.slice(0, build + 1)) expect(step).not.toHaveProperty('if')
     const checks = fullSteps.slice(build + 1).filter(step => step.uses !== 'actions/upload-artifact@v4')
     expect(checks).toMatchObject([
+      { name: 'Install Chromium for canvas browser tests' },
       { name: 'Test' },
       { name: 'Replay sessions' },
       { name: 'Prepare Electron sandbox and display' },

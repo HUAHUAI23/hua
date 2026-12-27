@@ -40,6 +40,9 @@ jobs:
           source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run build:check
           source hua/scripts/engineer-env.sh CI >/dev/null && pnpm run build:native-system
       # 构建成功后的步骤各自运行：前一项检查失败不跳过后面的验收，作业结果仍为失败。
+      - name: Install Chromium for canvas browser tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: source hua/scripts/engineer-env.sh CI >/dev/null && pnpm --filter @hua/e2e exec playwright install --with-deps chromium
       - name: Test
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
