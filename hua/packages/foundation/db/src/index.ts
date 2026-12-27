@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto'
-import { mkdirSync, readdirSync, rmSync } from 'node:fs'
+import { closeSync, fsyncSync, mkdirSync, openSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue, type StatementResultingChanges } from 'node:sqlite'
@@ -14,6 +14,8 @@ export const HUA_DB_ERROR_CODES = [
   'HUA_DB_CORRUPT',
   'HUA_DB_MODULE_TOO_NEW',
   'HUA_DB_MIGRATION_INVALID',
+  'HUA_DB_MIGRATION_FAILED',
+  'HUA_DB_BACKUP_FAILED',
   'HUA_DB_NESTED_TRANSACTION',
   'HUA_DB_ASYNC_CALLBACK',
   'HUA_DB_TABLE_NOT_SYNCABLE',
@@ -26,11 +28,23 @@ export const HUA_DB_ERROR_CODES = [
 /** Stable database failure code. */
 export type HuaDbErrorCode = typeof HUA_DB_ERROR_CODES[number]
 
-/** Failure with a stable code and optional backup paths for recovery UI. */
+/** One module version, identifying an applied migration or the migration that failed. */
+export interface MigrationRef {
+  readonly module: string
+  readonly version: number
+}
+
+/** Failure with a stable code, plus backup paths and the affected module version when known. */
 export class HuaDbError extends HarnessError {
   override readonly code: HuaDbErrorCode
 
-  constructor(message: string, code: HuaDbErrorCode, options?: ErrorOptions, readonly backupFiles?: readonly string[]) {
+  constructor(
+    message: string,
+    code: HuaDbErrorCode,
+    options?: ErrorOptions,
+    readonly backupFiles?: readonly string[],
+    readonly migration?: MigrationRef,
+  ) {
     super(message, code, options)
     this.name = 'HuaDbError'
     this.code = code
@@ -70,6 +84,28 @@ export interface SqliteSession {
 export interface ModuleMigration {
   readonly version: number
   readonly up: (session: SqliteSession) => unknown
+}
+
+/** Every migration of one module, as listed for `migrateAll`. */
+export interface ModuleMigrations {
+  readonly module: string
+  readonly migrations: readonly ModuleMigration[]
+}
+
+/** Migrations committed by one `migrateAll` call, in execution order. */
+export interface MigrationReport {
+  readonly applied: readonly MigrationRef[]
+}
+
+/** Result of `upgradeDatabase`; `backupFile` is absent when no backup was needed. */
+export interface UpgradeReport extends MigrationReport {
+  readonly backupFile?: string
+}
+
+/** Limits applied to pre-update backups once a version is confirmed; a backup must satisfy both to be kept. */
+export interface UpdateBackupRetention {
+  readonly count: number
+  readonly maxAgeMs: number
 }
 
 /** A table registered for cloud-space backup and outbox tracking. */
@@ -249,6 +285,9 @@ export class HuaDatabase implements HuaDb {
   /** Stable per-database device identifier generated on first open. */
   get deviceId(): string { return this.#deviceId }
 
+  /** Whether the write connection currently has an open transaction. */
+  get isTransaction(): boolean { return this.#writer.isTransaction }
+
   /** Runs a synchronous write callback inside an immediate transaction. */
   transaction<T>(callback: (session: SqliteSession) => T): T {
     if (this.#inTransaction) throw new HuaDbError('Nested database transactions are not supported', 'HUA_DB_NESTED_TRANSACTION')
@@ -257,10 +296,7 @@ export class HuaDatabase implements HuaDb {
     let active = true
     try {
       const result = callback(createSession(this.#writer, true, () => active, this.#backupTables, this.#deviceId))
-      if (isPromiseLike(result)) {
-        void Promise.resolve(result).catch((callbackError: unknown) => { void callbackError })
-        throw new HuaDbError('Database transaction callbacks must be synchronous', 'HUA_DB_ASYNC_CALLBACK')
-      }
+      assertSynchronous(result, 'Database transaction callbacks must be synchronous')
       this.#writer.exec('COMMIT')
       return result
     } catch (error) {
@@ -286,24 +322,14 @@ export class HuaDatabase implements HuaDb {
     if (this.#registeredMigrations.has(module)) {
       throw migrationError(`Migrations for ${module} are already registered`)
     }
-    const appliedVersion = Number(this.#writer.prepare('SELECT MAX(version) AS version FROM hua_migrations WHERE module = ?').get(module)?.version ?? 0)
-    const latestVersion = migrations.at(-1)?.version ?? 0
-    if (appliedVersion > latestVersion) {
-      throw new HuaDbError(`Database module ${module} version ${appliedVersion} is newer than supported`, 'HUA_DB_MODULE_TOO_NEW')
-    }
-    const pending = migrations.filter((migration) => migration.version > appliedVersion)
+    const { appliedVersion, pending } = this.read((session) => planModule(session, module, migrations))
     if (pending.length && appliedVersion > 0 && !this.#migrationBackupCreated) {
       this.backup()
       this.#migrationBackupCreated = true
     }
     for (const migration of pending) {
       this.transaction((session) => {
-        const result = migration.up(session)
-        if (isPromiseLike(result)) {
-          void Promise.resolve(result).catch((migrationError: unknown) => { void migrationError })
-          throw new HuaDbError('Database migration callbacks must be synchronous', 'HUA_DB_ASYNC_CALLBACK')
-        }
-        session.run('INSERT INTO hua_migrations (module, version, applied_at) VALUES (?, ?, ?)', [module, migration.version, Date.now()])
+        applyMigration(session, module, migration)
       })
     }
     this.#registeredMigrations.add(module)
@@ -327,22 +353,48 @@ export class HuaDatabase implements HuaDb {
   /** Creates a consistent `VACUUM INTO` backup, checks it and applies retention. */
   backup(): string {
     const filename = join(this.#config.backupDirectory, `hua-${new Date().toISOString().replaceAll(':', '-')}-${randomUUID()}.db`)
-    this.#writer.prepare('VACUUM INTO ?').run(filename)
-    const backup = new DatabaseSync(filename, { readOnly: true })
-    try {
-      const result = backup.prepare('PRAGMA quick_check').get()
-      if (result?.quick_check !== 'ok') {
-        throw new HuaDbError(`SQLite backup quick_check failed: ${String(result?.quick_check)}`, 'HUA_DB_CORRUPT', undefined,
-          listRecentBackups(this.#config.backupDirectory, this.#config.backupRetention))
-      }
-    } catch (error) {
-      backup.close()
-      rmSync(filename, { force: true })
-      throw error
-    }
-    backup.close()
+    this.#writeCheckedBackup(filename)
     pruneBackups(this.#config.backupDirectory, this.#config.backupRetention, filename)
     return filename
+  }
+
+  /**
+   * Writes `pre-update-{from}-{to}.db`, replacing a backup of the same name from an earlier attempt.
+   * `from` is the last confirmed version, or `unknown`. Daily retention never removes this file.
+   * @param toVersion - application version about to migrate the database.
+   * @returns path of the checked backup.
+   * @throws HuaDbError `HUA_DB_BACKUP_FAILED`; an existing backup of the same name is left untouched.
+   */
+  backupBeforeUpdate(toVersion: string): string {
+    assertAppVersion(toVersion)
+    const stored = this.read((session) => session.get('SELECT value FROM hua_meta WHERE key = ?', [APP_VERSION_KEY])?.value)
+    const fromVersion = typeof stored === 'string' && APP_VERSION_PATTERN.test(stored) ? stored : 'unknown'
+    const filename = join(this.#config.backupDirectory, `${UPDATE_BACKUP_PREFIX}${fromVersion}-${toVersion}.db`)
+    const temporary = `${filename}.tmp`
+    try {
+      rmSync(temporary, { force: true })
+      this.#writeCheckedBackup(temporary)
+      renameSync(temporary, filename)
+    } catch (error) {
+      throw new HuaDbError('Pre-update SQLite backup failed', 'HUA_DB_BACKUP_FAILED', { cause: error })
+    }
+    return filename
+  }
+
+  /**
+   * Records the version that started successfully, then prunes pre-update backups. Call it only after
+   * a successful start: failed updates must keep their backups.
+   * @param version - running application version, used as `from` in the next pre-update backup.
+   * @param retention - limits applied to the existing pre-update backups.
+   */
+  confirmAppVersion(version: string, retention: UpdateBackupRetention): void {
+    assertAppVersion(version)
+    if (!Number.isSafeInteger(retention.count) || retention.count < 1) throw new RangeError('retention.count must be a positive integer')
+    if (!Number.isSafeInteger(retention.maxAgeMs) || retention.maxAgeMs < 0) throw new RangeError('retention.maxAgeMs must be a non-negative integer')
+    this.transaction((session) => {
+      session.run('INSERT INTO hua_meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', [APP_VERSION_KEY, version])
+    })
+    pruneUpdateBackups(this.#config.backupDirectory, retention)
   }
 
   /** Creates a daily backup when the database has data and no backup exists today. */
@@ -359,6 +411,27 @@ export class HuaDatabase implements HuaDb {
     this.#closed = true
     this.#reader.close()
     this.#writer.close()
+  }
+
+  /** Writes and checks a backup at an unused path; removes the partial file on failure. */
+  #writeCheckedBackup(filename: string): void {
+    try {
+      this.#writer.prepare('VACUUM INTO ?').run(filename)
+      const backup = new DatabaseSync(filename, { readOnly: true })
+      try {
+        const result = backup.prepare('PRAGMA quick_check').get()
+        if (result?.quick_check !== 'ok') {
+          throw new HuaDbError(`SQLite backup quick_check failed: ${String(result?.quick_check)}`, 'HUA_DB_CORRUPT', undefined,
+            listRecentBackups(this.#config.backupDirectory, this.#config.backupRetention))
+        }
+      } finally {
+        backup.close()
+      }
+      syncFile(filename)
+    } catch (error) {
+      rmSync(filename, { force: true })
+      throw error
+    }
   }
 
   #createMetadataTables(): void {
@@ -414,6 +487,60 @@ export class HuaDbService extends Service implements HuaDb {
   backup(): string { return this.database.backup() }
   /** Creates a daily backup when due. */
   backupIfDue(): string | undefined { return this.database.backupIfDue() }
+}
+
+/**
+ * Applies the pending migrations of every listed module in one transaction, in list order.
+ * Modules that are stored in the database but not listed are left alone. Repeated calls have no effect.
+ * It does not create a backup; `upgradeDatabase` does.
+ * @param database - open host database without an active transaction.
+ * @param modules - complete migration list of every module, each module once.
+ * @returns the committed migrations, empty when nothing was pending.
+ * @throws HuaDbError with the database unchanged. `HUA_DB_MIGRATION_FAILED` carries the failing
+ * `migration`, except when SQLite fails outside a migration, for example while committing.
+ */
+export function migrateAll(database: HuaDatabase, modules: readonly ModuleMigrations[]): MigrationReport {
+  try {
+    return database.transaction((session) => {
+      const applied: MigrationRef[] = []
+      for (const { module, migration } of planMigrations(session, modules)) {
+        const reference: MigrationRef = { module, version: migration.version }
+        try {
+          applyMigration(session, module, migration)
+          // Without this check, later modules would commit statement by statement.
+          if (!database.isTransaction) throw new Error('The migration ended the shared transaction')
+        } catch (error) {
+          throw new HuaDbError(`Migration ${module}@${migration.version} failed`, 'HUA_DB_MIGRATION_FAILED', { cause: error }, undefined, reference)
+        }
+        applied.push(reference)
+      }
+      return { applied }
+    })
+  } catch (error) {
+    if (error instanceof HuaDbError) throw error
+    throw new HuaDbError('Database migration failed', 'HUA_DB_MIGRATION_FAILED', { cause: error })
+  }
+}
+
+/**
+ * Backs up and migrates the database before plugins start. The backup is skipped when nothing is
+ * pending and for a new database without migration history. A failed backup prevents migration.
+ * @param database - open host database without an active transaction.
+ * @param modules - complete migration list of every module, each module once.
+ * @param appVersion - running application version, used in the backup file name.
+ * @returns the committed migrations and the backup path, if one was written.
+ * @throws HuaDbError with the database unchanged.
+ */
+export function upgradeDatabase(database: HuaDatabase, modules: readonly ModuleMigrations[], appVersion: string): UpgradeReport {
+  assertAppVersion(appVersion)
+  const { pending, hasHistory } = database.read((session) => ({
+    pending: planMigrations(session, modules).length > 0,
+    hasHistory: session.get('SELECT 1 AS found FROM hua_migrations LIMIT 1') !== undefined,
+  }))
+  if (!pending) return { applied: [] }
+  if (!hasHistory) return migrateAll(database, modules)
+  const backupFile = database.backupBeforeUpdate(appVersion)
+  return { ...migrateAll(database, modules), backupFile }
 }
 
 /** Opens an isolated temporary database for package and integration tests. */
@@ -554,6 +681,35 @@ function validateMigrations(module: string, migrations: readonly ModuleMigration
   }
 }
 
+/** Compares one module with its stored version; throws `HUA_DB_MODULE_TOO_NEW` when the database is ahead. */
+function planModule(session: SqliteSession, module: string, migrations: readonly ModuleMigration[]): {
+  readonly appliedVersion: number
+  readonly pending: readonly ModuleMigration[]
+} {
+  const appliedVersion = Number(session.get('SELECT MAX(version) AS version FROM hua_migrations WHERE module = ?', [module])?.version ?? 0)
+  if (appliedVersion > (migrations.at(-1)?.version ?? 0)) {
+    throw new HuaDbError(`Database module ${module} version ${appliedVersion} is newer than supported`, 'HUA_DB_MODULE_TOO_NEW',
+      undefined, undefined, { module, version: appliedVersion })
+  }
+  return { appliedVersion, pending: migrations.filter((migration) => migration.version > appliedVersion) }
+}
+
+function planMigrations(session: SqliteSession, modules: readonly ModuleMigrations[]): { module: string; migration: ModuleMigration }[] {
+  const seen = new Set<string>()
+  for (const { module, migrations } of modules) {
+    validateMigrations(module, migrations)
+    if (seen.has(module)) throw migrationError(`Migrations for ${module} are listed more than once`)
+    seen.add(module)
+  }
+  return modules.flatMap(({ module, migrations }) =>
+    planModule(session, module, migrations).pending.map((migration) => ({ module, migration })))
+}
+
+function applyMigration(session: SqliteSession, module: string, migration: ModuleMigration): void {
+  assertSynchronous(migration.up(session), 'Database migration callbacks must be synchronous')
+  session.run('INSERT INTO hua_migrations (module, version, applied_at) VALUES (?, ?, ?)', [module, migration.version, Date.now()])
+}
+
 function migrationError(message: string): HuaDbError {
   return new HuaDbError(message, 'HUA_DB_MIGRATION_INVALID')
 }
@@ -586,6 +742,44 @@ function pruneBackups(directory: string, retention: number, newest: string): voi
   const files = listBackupNames(directory).map((file) => join(directory, file))
   const keep = new Set([newest, ...files.filter((file) => file !== newest).slice(0, retention - 1)])
   for (const file of files) if (!keep.has(file)) rmSync(file, { force: true })
+}
+
+const APP_VERSION_KEY = 'app_version'
+const UPDATE_BACKUP_PREFIX = 'pre-update-'
+/** Accepts semver characters only, so a version is always safe inside a file name. */
+const APP_VERSION_PATTERN = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/
+
+function assertAppVersion(version: string): void {
+  if (!APP_VERSION_PATTERN.test(version)) throw new TypeError('Application version must contain only semver characters')
+}
+
+function pruneUpdateBackups(directory: string, retention: UpdateBackupRetention): void {
+  const names = readdirSync(directory).filter((file) => file.startsWith(UPDATE_BACKUP_PREFIX))
+  // An interrupted backup can leave its temporary file behind.
+  for (const file of names) if (file.endsWith('.db.tmp')) rmSync(join(directory, file), { force: true })
+  const oldest = Date.now() - retention.maxAgeMs
+  const backups = names.filter((file) => file.endsWith('.db'))
+    .map((file) => join(directory, file))
+    .map((path) => ({ path, modifiedAt: statSync(path).mtimeMs }))
+    .sort((left, right) => right.modifiedAt - left.modifiedAt)
+  for (const [index, backup] of backups.entries()) {
+    if (index >= retention.count || backup.modifiedAt < oldest) rmSync(backup.path, { force: true })
+  }
+}
+
+function syncFile(path: string): void {
+  const descriptor = openSync(path, 'r+')
+  try {
+    fsyncSync(descriptor)
+  } finally {
+    closeSync(descriptor)
+  }
+}
+
+function assertSynchronous(result: unknown, message: string): void {
+  if (!isPromiseLike(result)) return
+  void Promise.resolve(result).catch((callbackError: unknown) => { void callbackError })
+  throw new HuaDbError(message, 'HUA_DB_ASYNC_CALLBACK')
 }
 
 function assertActive(isActive: () => boolean): void {
