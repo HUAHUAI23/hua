@@ -226,3 +226,5 @@
 | UIR-7 | 其余页面统一新样式 [#1017](https://github.com/HUAHUAI23/hua/issues/1017) | 3 | UIR-1、UIR-6 |
 | UIR-8 | 替换为新标志「四格花」 [#1021](https://github.com/HUAHUAI23/hua/issues/1021) | 1.5 | UIR-1 |
 | UIR-9 | 画布空会话与普通会话用同一个输入框 [#1039](https://github.com/HUAHUAI23/hua/issues/1039) | 1.5 | UIR-3 |
+| UIR-10 | 创作主线从头走查 [#1041](https://github.com/HUAHUAI23/hua/issues/1041) | 2 | AGT-CAP-2、UIR-3、UIR-7、UIR-9 |
+| UIR-11 | 首次使用与出错场景走查 [#1042](https://github.com/HUAHUAI23/hua/issues/1042) | 2 | UIR-7、UIR-9 |
