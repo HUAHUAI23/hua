@@ -5,6 +5,7 @@ import { sql } from 'drizzle-orm'
 import { hasPostgres } from '../../api/test/postgres.ts'
 import { ChannelKeyring } from '../src/channels/keyring.ts'
 import { PlatformChannels } from '../src/channels/platform.ts'
+import { channelSetting, channelSettings, putChannel } from '../src/channels/settings.ts'
 import { beginSubmission, claimDue, reschedule } from '../src/db/leases.ts'
 import { insertCall, insertTask, record, waitForBlockedClaim, withGateway } from './gateway-db.ts'
 
@@ -117,4 +118,25 @@ postgres('a sender racing an uncommitted disable rechecks the channel before bin
   expect(await pending).toBeNull()
   expect(await db.execute(sql`SELECT status, channel_id FROM gateway.gateway_tasks WHERE id = ${task.id}`))
     .toMatchObject([{ status: 'held', channel_id: null }])
+}))
+
+postgres('operator settings round-trip routing metadata and resume on a new revision', () => withGateway(async db => {
+  const id = uuidv7()
+  const value = channelSetting.parse({
+    enabled: true, upstream: 'https://primary.invalid/v1', format: 'openai-chat', key_ref: 'primary-1', weight: '5',
+    models: { sample: { alias: 'vendor', weight: '0', capabilities: { max_output_tokens: 100, tools: true } } },
+  })
+  const bytes = Buffer.from(original)
+  const credential = () => ({ keys: new ChannelKeyring('first', keys), bytes: Buffer.from(original) })
+  await db.transaction(async tx => {
+    await putChannel(tx, id, undefined, value, () => ({ ...credential(), bytes }))
+    expect(bytes.every(byte => byte === 0)).toBe(true)
+    const [first] = await channelSettings(tx)
+    expect(first).toEqual({ id, version: '1', value })
+    await putChannel(tx, id, first, { enabled: false }, credential)
+    const [disabled] = await channelSettings(tx)
+    expect(disabled).toEqual({ id, version: '1', value: { enabled: false } })
+    await putChannel(tx, id, disabled, value, credential)
+    expect([...(await channelSettings(tx))]).toEqual([{ id, version: '2', value }])
+  })
 }))

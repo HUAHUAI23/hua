@@ -14,7 +14,7 @@ done
 
 | 目标 | 作用 | 端口 | 实例数 |
 |---|---|---:|---|
-| `migrate` | 依次执行 API 与网关的数据库迁移，成功后以 0 退出；也用于配置检查 | 无 | 每次发布运行一次，不要并行运行 |
+| `migrate` | 依次执行 API 与网关的数据库迁移，成功后以 0 退出；也用于配置检查和运营命令 | 无 | 每次发布运行一次，不要并行运行 |
 | `api` | 账号、会员、订单、余额接口与浏览器登录页 | 3100 | 初始 2 |
 | `gateway` | AI 网关 | 3101 | 初始 2，按并发连接数扩容 |
 | `worker` | 查单、关单、月度发放与到期 | 3102，仅健康检查 | **至少 1**，可以多个 |
@@ -36,7 +36,7 @@ done
 | `HUA_CLOUD_AUDIENCE` | api、gateway | 否 | 否 | 令牌受众，默认 `hua-desktop`，两个服务必须相同 |
 | `HUA_CLOUD_PAYMENT_KEYS` | api、worker | worker 必填 | 是 | 加密支付渠道配置，两个服务必须相同。api 不设置时不提供下单和支付通知 |
 | `HUA_CLOUD_ENTITLEMENT_KEYS` | api、密钥脚本 | 否 | 是 | 加密权益签名私钥。不设置时不提供 `GET /v1/entitlements` |
-| `HUA_CLOUD_CHANNEL_KEYS` | gateway | 是 | 是 | 加密模型渠道凭据，只交给网关 |
+| `HUA_CLOUD_CHANNEL_KEYS` | gateway、配置渠道的运营命令 | 写入启用渠道时必填 | 是 | 加密模型渠道凭据，网关保留在途任务引用的旧版本 |
 | `HUA_CLOUD_GATEWAY_CONFIG` | gateway | 是 | 否 | 模型、准入档位与限额，见[网关配置](#网关配置) |
 | `HUA_CLOUD_TEMP_BUCKET` | worker | 否 | 是 | 网关临时桶，见[临时桶与数据保留](#临时桶与数据保留)。不设置时 worker 不删除对象 |
 | `HUA_CLOUD_TRUSTED_PROXIES` | api、gateway | 否 | 否 | 可信反向代理的地址或 CIDR 网段，逗号分隔，见[客户端地址](#客户端地址)。api 与 gateway 经过同一组代理时填相同的值 |
@@ -141,6 +141,24 @@ worker 约每分钟删除一次到期的临时对象，到期后留 5 分钟余�
 3. 更新 `worker`、`api`、`gateway`，每次更新一部分实例，等新实例 `/ready` 返回 200 再继续。
 4. 首次启用权益签发时，在 `migrate` 镜像中运行 `bun cloud/api/src/scripts/entitlement-keys.js stage`，之后的步骤见 [API 说明](../api/README.md#权益签发)。
 
+## 运营配置
+
+在服务器上完成两个数据库迁移后，用 `migrate` 镜像运行以下命令。源码下可把 `bun cloud/api/src/scripts/ops.js` 换成 `pnpm --filter @hua/cloud-api db:ops`。配置命令需要 `HUA_CLOUD_ENV` 和 `HUA_CLOUD_DATABASE_URL`。只给有运营权限的操作者开放执行环境。
+
+复制[示例配置](ops.example.json)，由产品负责人将每处价格占位改为十进制整数字符串。商品以分计价，规则按每 `unit` 个计量单位收取 `unit_price` 额度。示例中的权益、渠道 UUID、模型与厂商地址也要换成实际值。逻辑模型、厂商和准入档位与[网关配置](#网关配置)保持一致。支付渠道另用 [db:ops put](../api/README.md#支付渠道) 配置。
+
+```sh
+bun cloud/api/src/scripts/ops.js config show
+bun cloud/api/src/scripts/ops.js config check /config/ops.json /run/secrets/channels.json
+bun cloud/api/src/scripts/ops.js config apply /config/ops.json - < /run/secrets/channels.json
+```
+
+- `show` 输出当前版本、商品、规则、渠道和已签名的模型清单。按清单的 `url` 下载公开模型列表。
+- `check` 打印差异，运行写入校验和签名后回滚，不上传制品，不检查存储桶写权限。`apply` 重新读取当前版本，打印差异后直接执行。两次执行间若有人改过配置，以应用时的差异为准。数据库写入和逐项审计一起提交，失败一起回滚。上传后提交失败可能留下未发布的按摘要命名的对象。
+- 只更新列出的商品、规则和渠道，每一项填写完整。重复应用输出空差异。商品下架用 `enabled: false`，价格规则到期填 `ends_at`。改价保留旧版，已下单和已冻结的交易沿用原快照。
+- 渠道用固定的小写 UUID，`models` 中可按模型指定别名和权重。渠道密钥文件是从公开版本名 `key_ref` 到厂商密钥字符串的 JSON 对象。最后一个参数为 `-` 时从标准输入读取。新增或改动启用的渠道时，提供该文件及网关同款 `HUA_CLOUD_CHANNEL_KEYS`。轮换时更换 `key_ref` 并提供新密钥，仅改变密钥文件不会触发写入。停用时把该 UUID 的值替换成 `{"enabled":false}`，无需密钥，旧任务仍按原版本查询。密钥文件只读挂载，不写入公开配置。
+- 顶层 `models` 是完整公开目录，省略时保留上一版，空数组发布空目录。只允许 `id`、`name` 和 `kind`（`llm`、`image`、`video`）。内容变化时需要 `HUA_CLOUD_CATALOG_FILE` 指向独立的受限 JSON 文件，包含发布桶公网前缀 `public_url`、客户端已信任的 `kid`、独立于权益密钥的 Ed25519 PKCS#8 DER 私钥的 Base64 字符串 `private_key` 和 `storage` 对象。后者填写 `endpoint`、`region`、`bucket`、`accessKeyId`、`secretAccessKey`，OSS 另设 `virtualHostedStyle: true`。发布后通过 `GET /v1/catalog/latest?kinds=models&since=0` 检查清单。
+
 ## 回滚
 
 1. 把 `gateway`、`api`、`worker` 换回上一版本的镜像，同样等 `/ready` 成功。
@@ -180,8 +198,8 @@ bash cloud/deploy/smoke.sh
 
 需要 Docker Compose 2.24 或更高版本。一条命令依次完成：
 
-1. 构建镜像，启动，执行迁移，等全部服务就绪。
-2. 主流程：短信注册（假手机）、下单、假渠道付款、发放额度、查询余额、网关对话（模拟厂商）、结算后核对余额，以及对象存储读写。
+1. 构建镜像，启动，执行迁移。seed 用运营命令预检、应用和重复应用配置，配置模拟支付渠道，等全部服务就绪。
+2. 主流程：短信注册（假手机）、下单、假渠道付款、发放额度、查询余额、网关对话（模拟厂商）、结算后核对余额，以及模型目录摘要核对和对象存储读写。
 3. 重启：依次停启 `api`、`gateway`、`worker`，每次都留一个未支付订单和一个持有冻结的进行中回答。重启后订单只发放一次，冻结只扣费一次，重复的支付通知和重复的请求不改变余额。
 4. 每日对账：调用 worker 的每日任务（按次日 00:21 UTC 触发，当天数据才到期），结果必须无差异。
 5. 删除本次的容器、数据卷、网络和镜像标签。构建缓存和基础镜像保留。
@@ -212,5 +230,5 @@ bash cloud/deploy/smoke.sh
 ## 已知限制
 
 - 正式 api 入口没有短信渠道，也没有注册入口，只能用预先写入数据库的账号密码登录。
-- 商品、价格、支付渠道和目录发布的运营接口没有监听进程，模型渠道也没有写入接口。部署后还不能通过接口完成这些配置。
+- 运营配置只提供[服务器命令](#运营配置)，没有管理网页。
 - 网关只提供对话。图片和视频请求返回 403。

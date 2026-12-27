@@ -127,7 +127,7 @@
 | `playbooks.previewMethodImport` | 已有工具 | `playbook_import` | 导入前校验文件并预览 |
 | `playbooks.create` | 已有工具 | `playbook_create` | 从已有文档的当前版本创建作品 |
 | `playbooks.createFromText` | 已有工具 | `playbook_create_from_text` | 在同一事务中保存原文与初版并创建作品，按作用域和请求 ID 去重 |
-| `playbooks.update` | 已有工具 | `playbook_rename`、`playbook_archive`、`playbook_unarchive`、`playbook_episode_add`、`playbook_episode_rename`、`playbook_episode_delete` | 校验作品修订后重命名、归档、取消归档、增集、修改集标题或确认删集 |
+| `playbooks.update` | 已有工具 | `playbook_rename`、`playbook_archive`、`playbook_unarchive`、`playbook_episode_add`、`playbook_episode_rename`、`playbook_episode_delete`、`playbook_material_add`、`playbook_material_replace`、`playbook_material_rename`、`playbook_material_remove`、`playbook_material_select` | 校验修订后管理作品、分集、文字和附件资料，按步骤选择参考 |
 | `playbooks.removeScript` | 已有工具 | `playbook_delete` | 经作者确认删除作品，保留文档与画布内容 |
 | `playbooks.estimate` | 已有工具 | `playbook_run` | 写作前内部估算，#818 |
 | `playbooks.run` | 已有工具 | `playbook_run` | 启动单步写作 |
@@ -272,6 +272,11 @@
 | `playbook_episode_add` | 工作台 | 是 | `add_episode` | 作品 ID、末尾增集后的集数和新修订 |
 | `playbook_episode_rename` | 工作台 | 是 | `rename_episode` | 修改指定集标题后的作品 ID、集数和新修订 |
 | `playbook_episode_delete` | 工作台 | 是 | `delete_episode` | 作者确认删集后返回作品 ID、剩余集数和新修订，后续集号前移 |
+| `playbook_material_add` | 工作台 | 是 | `playbook_material_add` | 新资料的文档 ID、版本和作品修订 |
+| `playbook_material_replace` | 工作台 | 是 | `playbook_material_replace` | 替换正文后的文档 ID 和新版本 |
+| `playbook_material_rename` | 工作台 | 是 | `playbook_material_rename` | 改名后的作品修订 |
+| `playbook_material_remove` | 工作台 | 是 | `playbook_material_remove` | 移除资料后的作品修订，保留原文档 |
+| `playbook_material_select` | 工作台 | 是 | `playbook_material_select` | 指定步骤参考资料后的作品修订 |
 | `playbook_handoff` | 工作台 | 是 | `read_handoff` | 采纳版本与阻塞路径 |
 | `playbook_run` | 工作台 | 否 | `write_script`、`revise_script` | 按当前作品阶段写或改，返回作品的新版本与阶段 |
 | `playbook_decide` | 工作台 | 否 | `accept_draft`、`reject_draft` | 作者明确指示后分别返回检查点或拒绝结果 |

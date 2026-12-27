@@ -188,6 +188,13 @@ export const PLAYBOOK_MIGRATIONS: readonly ModuleMigration[] = [{
         )
     `)
   },
+}, {
+  version: 8,
+  up(db) {
+    if (!db.all('PRAGMA table_info(scripts)').some(column => column.name === 'supplements_json')) {
+      db.exec("ALTER TABLE scripts ADD COLUMN supplements_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(supplements_json) AND json_type(supplements_json)='array')")
+    }
+  },
 }]
 
 /** 工作台 Host 插件名。 */

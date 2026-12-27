@@ -47,7 +47,7 @@ const setting = z.union([
 type Reader = Pick<CloudDatabase, 'execute'>
 
 /** Batch-load immutable growth references without joining across schemas. */
-async function loadReferences(db: Reader, refs: string[]) {
+async function loadReferences(db: Reader, refs: string[], includeDisabled = false) {
   const products = new Map<string, Plan>()
   if (!refs.length) return products
   const rows = await db.execute<{ id: string; product: unknown }>(sql`
@@ -59,15 +59,33 @@ async function loadReferences(db: Reader, refs: string[]) {
         'concurrency', t.concurrency, 'space_quota_bytes', t.bytes::text)
     ) AS product
     FROM growth.membership_plans p JOIN growth.membership_tiers t USING (product_key, version)
-    WHERE p.id IN ${refs} AND p.status = 'enabled'
+    WHERE p.id IN ${refs} AND (${includeDisabled} OR p.status = 'enabled')
     UNION ALL
     SELECT id, jsonb_build_object(
       'kind', 'space_addon', 'product_id', product_key, 'version', version::text,
       'price_minor', price_minor::text, 'currency', currency, 'method_ids', method_ids,
       'period_months', period_months, 'space_quota_bytes', bytes::text)
-    FROM growth.addon_products WHERE id IN ${refs} AND status = 'enabled'`)
+    FROM growth.addon_products WHERE id IN ${refs} AND (${includeDisabled} OR status = 'enabled')`)
   for (const row of rows) products.set(row.id, plan.parse(row.product))
   return products
+}
+
+/** Operator view includes delisted versions, which cannot be requested by the order path. */
+export async function productSettings(db: Reader) {
+  const rows = await db.execute<{ id: string; version: string; value: { enabled: boolean } }>(sql`
+    SELECT DISTINCT ON (setting_key) substr(setting_key, 10) AS id, version::text, value
+    FROM ops.platform_settings WHERE starts_with(setting_key, 'products/')
+    ORDER BY setting_key, platform_settings.version DESC`)
+  const entries = rows.map(({ id, version, value }) => ({ id, version, enabled: value.enabled, ...setting.parse(value) }))
+  const refs = await loadReferences(db, entries.flatMap(entry => 'ref' in entry ? [entry.ref] : []), true)
+  return entries.map(entry => {
+    const { id, version, enabled } = entry
+    if ('product' in entry) return { id, version, value: { enabled, product: entry.product } }
+    const plan = refs.get(entry.ref)
+    if (!plan || plan.product_id !== id || plan.version !== version) throw new Error('Invalid product reference')
+    const { product_id: _, version: _version, ...product } = plan
+    return { id, version, value: { enabled, product } }
+  })
 }
 
 /** Read a page in stable product key order or resolve a single item within an order transaction. */

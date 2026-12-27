@@ -15,6 +15,13 @@
       "when": 1798117200000,
       "tag": "0002_media_inputs",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798329600000,
+      "tag": "0003_channel_credential_ref",
+      "breakpoints": true
     }
   ]
 }

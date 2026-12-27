@@ -174,8 +174,19 @@ export interface CreateFromTextInput {
   readonly episodes: readonly EpisodeSpec[]
 }
 
+/** 资料正文使用 DOC 版本。selected 仅表示当前焦点步骤的选择。 */
+export interface WorkMaterial extends BasisRef {
+  readonly title: string
+  readonly selected: boolean
+}
+
 /** 一次只提交一个动作。删除有采纳稿的集须明确确认。 */
 export type ScriptChange =
+  | { readonly kind: 'addMaterial'; readonly title: string; readonly text: string; readonly fileName?: string }
+  | { readonly kind: 'replaceMaterial'; readonly target: BasisRef; readonly text: string; readonly fileName?: string }
+  | { readonly kind: 'renameMaterial'; readonly documentId: BasisRef['documentId']; readonly title: string }
+  | { readonly kind: 'removeMaterial'; readonly documentId: BasisRef['documentId'] }
+  | { readonly kind: 'selectMaterials'; readonly position: Position; readonly documentIds: readonly BasisRef['documentId'][] }
   | { readonly kind: 'rename'; readonly title: string }
   | { readonly kind: 'archive' }
   | { readonly kind: 'unarchive' }
@@ -215,7 +226,7 @@ export interface PageOf<T> {
   readonly next?: Page
 }
 
-/** 原文无上游位置，其余材料指向使用时的确切检查点。 */
+/** 原文和作品资料无上游位置，其余材料指向使用时的确切检查点。 */
 export type Material = BasisRef & (
   | { readonly position: null }
   | { readonly position: Position; readonly checkpointId: CheckpointId }
@@ -300,6 +311,7 @@ export interface BasisChange extends BasisRef {
   readonly currentVersion: number | null
   /** 已删集的依据使旧稿过期，但不阻止按当前集目录重写。 */
   readonly deletedEpisode?: true
+  readonly removedMaterial?: true
 }
 
 /** 可从焦点位置发起的操作。 */
@@ -346,6 +358,7 @@ export interface FollowingStep {
 
 /** 作品及所选位置的独立快照，历史按检查点序号升序。 */
 export interface ScriptView extends ScriptSummary {
+  readonly supplements?: readonly WorkMaterial[]
   readonly method: MethodSnapshot
   readonly source: BasisRef
   readonly episodes: readonly EpisodeSpec[]

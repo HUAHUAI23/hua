@@ -4339,6 +4339,9 @@ importers:
       '@deepseek-ai/dsh-agent':
         specifier: workspace:~
         version: link:../../../../packages/core/agent
+      '@deepseek-ai/dsh-attachment':
+        specifier: workspace:~
+        version: link:../../../../packages/attachment/attachment
       '@deepseek-ai/dsh-brand':
         specifier: workspace:~
         version: link:../../../../packages/util/brand
