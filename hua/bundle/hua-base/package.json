@@ -82,6 +82,8 @@
     "@hua/flows": "workspace:~",
     "@hua/gen-tasks": "workspace:~",
     "@hua/agent-wake": "workspace:~",
+    "@hua/llm-cloud": "workspace:~",
+    "@hua/generation-cloud": "workspace:~",
     "@hua/generation": "workspace:~",
     "@hua/generation-google-genai": "workspace:~",
     "@hua/generation-openai-images": "workspace:~",

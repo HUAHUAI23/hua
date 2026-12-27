@@ -158,6 +158,26 @@ it('verifies the release sample that Cloud API publishes byte for byte', async (
   expect(entitlement.verifyCatalogArtifactText(sample.artifact + ' ', manifest, 1024)).toBeNull()
 })
 
+it('notifies watchers at the freshness deadline even when the next sync is unavailable', async () => {
+  const env = await setup({ pollIntervalMs: 1000 })
+  const controller = new AbortController()
+  vi.useFakeTimers()
+  try {
+    await env.cache.sync(controller.signal)
+    const stream = env.cache.watch(controller.signal)[Symbol.asyncIterator]()
+    expect((await stream.next()).value).toMatchObject({ current: true })
+    const expired = stream.next()
+    env.setTime(1_800_000_001_000)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect((await expired).value).toMatchObject({ current: false })
+    controller.abort()
+    await stream.return?.()
+  } finally {
+    env.cache.stop()
+    vi.useRealTimers()
+  }
+})
+
 it('syncs models and pricing incrementally, omits Bearer auth, persists in cloud_cache, and reloads offline', async () => {
   const artifacts = new Map<string, Uint8Array<ArrayBuffer>>()
   let nextItems: Record<string, unknown>[] = []
@@ -216,9 +236,13 @@ it('syncs models and pricing incrementally, omits Bearer auth, persists in cloud
   expect(second.entries.pricing?.data).toEqual({ rules: [{ id: 'r1' }] })
   expect(env.calls.find(c => c.url.includes('since=2'))).toBeDefined()
 
-  // Empty response keeps trusted cache intact.
+  // An unchanged cursor also renews freshness without rewriting the artifact.
+  env.setTime(1_800_000_005_000 + 6 * 60 * 60 * 1000)
+  expect(env.cache.getState().current).toBe(false)
   nextItems = []
   const unchanged = await env.cache.sync(new AbortController().signal)
+  expect(unchanged.current).toBe(true)
+  expect(unchanged.updatedAt).toBe(second.updatedAt)
   expect(unchanged.cursor).toBe('5')
   expect(unchanged.error).toBeNull()
 

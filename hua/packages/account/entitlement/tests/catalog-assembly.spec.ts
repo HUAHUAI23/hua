@@ -8,10 +8,17 @@ import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import { interpolate } from '@deepseek-ai/cordis-plugin-loader'
 import { composeEntries, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
+import LlmRuntime from '@deepseek-ai/dsh-llm'
+import * as connections from '@hua/connections'
+import { ModelKeySchema } from '@hua/contracts'
+import * as generation from '@hua/generation'
+import * as generationCloud from '@hua/generation-cloud'
+import * as routes from '@hua/generation-route'
+import * as llmCloud from '@hua/llm-cloud'
 import * as account from '@hua/account'
 import { createFakeCloudAccess, type AccountPlatform } from '@hua/account'
 import { HuaDatabase, openTestDatabase, type HuaDb } from '@hua/db'
-import { uuidv7 } from '@hua/ids'
+import { newGenTaskId, uuidv7 } from '@hua/ids'
 import { afterEach, expect, it, vi } from 'vitest'
 import { CLOUD_RESOURCE, CloudKeyReuseError, packagedCloudEnvironment } from '../../../../../apps/desktop/src/cloud-environment.ts'
 import * as entitlement from '../src/index.ts'
@@ -76,6 +83,16 @@ async function startCatalogServer(options: {
   const server: Server = createServer((req, res) => {
     const reqUrl = new URL(req.url ?? '/', origin)
     requests.push(`${req.method ?? 'GET'} ${reqUrl.pathname}${reqUrl.search}`)
+    if (reqUrl.pathname === '/v1/auth/refresh' || reqUrl.pathname === '/v1/me' || reqUrl.pathname === '/v1/auth/logout') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({
+        '/v1/auth/refresh': { token_type: 'Bearer', access_token: 'a'.repeat(48), expires_in: 3600,
+          refresh_token: 'r'.repeat(48), refresh_expires_in: 7_776_000 },
+        '/v1/me': { user: { id: 'user', display_name: 'Hua', avatar_url: null }, account: { id: 'account' }, membership: { tier: 'free' } },
+        '/v1/auth/logout': {},
+      }[reqUrl.pathname]))
+      return
+    }
     const releases = options.getReleases(origin)
     if (reqUrl.pathname === '/v1/catalog/latest') {
       const kinds = new Set((reqUrl.searchParams.get('kinds') ?? '').split(',').filter(Boolean))
@@ -143,14 +160,14 @@ function loadHuaBaseCloudConfigs(env: Record<string, string | undefined>): {
   }
 }
 
-async function mountHuaBaseCloud(database: HuaDb, env: Record<string, string | undefined>): Promise<{
+async function mountHuaBaseCloud(database: HuaDb, env: Record<string, string | undefined>, platform = fakePlatform()): Promise<{
   readonly ctx: Context
   readonly configs: ReturnType<typeof loadHuaBaseCloudConfigs>
 }> {
   const configs = loadHuaBaseCloudConfigs(env)
   const ctx = new Context()
   ctx.provide('huaDb', database)
-  ctx.provide('huaAccountPlatform', fakePlatform())
+  ctx.provide('huaAccountPlatform', platform)
   await ctx.plugin(account, configs.accountConfig)
   await ctx.plugin(entitlement, configs.entitlementConfig)
   await vi.waitFor(() => { expect(ctx.get('huaEntitlements')).toBeDefined() })
@@ -159,6 +176,83 @@ async function mountHuaBaseCloud(database: HuaDb, env: Record<string, string | u
 
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.unstubAllEnvs()
+})
+
+it('boots the real hua-base cloud entries with a signed catalog, then revokes new calls on sign-out', async () => {
+  const key = makeKeyPair('catalog')
+  const image = ModelKeySchema.parse('image/openai/gpt-image-1')
+  const video = ModelKeySchema.parse('video/google/veo-2')
+  const models = [
+    { id: 'chat', name: 'Chat', kind: 'llm' },
+    { id: image, name: 'Image', kind: 'image' },
+    { id: video, name: 'Video', kind: 'video' },
+  ]
+  const server = await startCatalogServer({ getReleases: origin => [makeRelease(origin, 'models', '1', { models }, key)] })
+  const { database, cleanup } = openTestDatabase()
+  const env = {
+    HUA_MODEL_MODE: 'real', HUA_CLOUD_ENVIRONMENT: 'development',
+    HUA_ACCOUNT_API_BASE_URL: server.origin, HUA_AI_GATEWAY_BASE_URL: server.origin,
+    HUA_CATALOG_PUBLIC_KEYS: JSON.stringify({ [server.origin]: [{ kid: key.kid, x: key.x }] }),
+    HUA_MEDIA_ORIGINS: '["http://127.0.0.1:9000"]',
+  }
+  vi.stubEnv('HUA_MODEL_MODE', 'real')
+  const { ctx } = await mountHuaBaseCloud(database, env, { ...fakePlatform(), readRefreshToken: async () => 'r'.repeat(48) })
+  try {
+    const entries = composeEntries([loadOverlayPatches('hua-cloud', HUA_BASE_PATCH)])
+    const config = (name: string): unknown => {
+      const entry = entries.find(item => item.name === name)
+      if (!entry) throw new Error('Missing product plugin ' + name)
+      expect(interpolate({ process: { env } }, entry.disabled ?? false)).toBe(false)
+      if (name === '@hua/llm-cloud' || name === '@hua/generation-cloud') {
+        expect(interpolate({ process: { env: { ...env, HUA_CLOUD_ENVIRONMENT: 'none' } } }, entry.disabled)).toBe(true)
+      }
+      return interpolate({ process: { env } }, entry.config ?? {})
+    }
+    ctx.provide('credentials', { resolve: async () => { throw new Error('Unexpected BYOK lookup') } })
+    await ctx.plugin(LlmRuntime)
+    config('@hua/generation')
+    await ctx.plugin(generation)
+    await ctx.plugin(connections, config('@hua/connections') as connections.Config)
+    await ctx.plugin(llmCloud, config('@hua/llm-cloud') as llmCloud.Config)
+    const registerQuote = vi.spyOn(ctx.generation, 'registerCloudQuoter')
+    config('@hua/generation-cloud')
+    await ctx.plugin(generationCloud)
+    await ctx.plugin(routes, config('@hua/generation-route') as routes.Config)
+    const registry = ctx.connections
+    await vi.waitFor(() => {
+      for (const kind of ['llm', 'image', 'video'] as const) {
+        expect(registry.list(kind)).toMatchObject([{ source: 'cloud', models: models.filter(m => m.kind === kind).map(m => m.id) }])
+      }
+    })
+    expect(await ctx.llm.listModels('hua-cloud')).toEqual([])
+    for (const kind of ['llm', 'image', 'video'] as const) registry.setSourceFor(kind, 'cloud')
+    expect(await ctx.llm.listModels('hua-cloud')).toMatchObject([{ id: 'chat' }])
+    await ctx.llm.prepareCall({ provider: 'hua-cloud', model: 'chat' })
+    for (const model of [image, video]) {
+      expect(ctx.generation.callers.resolve('hua-cloud', model)).toBeInstanceOf(generationCloud.CloudGatewayMediaCaller)
+    }
+    const pin = { accountId: 'account', environment: server.origin }
+    const quote = registerQuote.mock.calls[0]?.[0]
+    if (!quote) throw new Error('Missing cloud media quoter')
+    const signal = new AbortController().signal
+    await expect(quote({ kind: 'video', model: video, metrics: {}, direct: true }, signal))
+      .resolves.toMatchObject({ direct: true, cloud: pin })
+    const connection = registry.select({ kind: 'image', model: image, source: 'cloud' })
+    const route = await ctx.generationRouteResolver.resolve(connection, newGenTaskId(), uuidv7(), new AbortController().signal, pin)
+    expect(route.acceptsDownload?.('http://127.0.0.1:9000/output')).toBe(true)
+    expect(route.acceptsDownload?.('http://127.0.0.1:9001/output')).toBe(false)
+    await ctx.huaAccount.signOut()
+    await vi.waitFor(() => { expect(registry.list().flatMap(item => item.models)).toEqual([]) })
+    expect(await ctx.llm.listModels('hua-cloud')).toEqual([])
+    expect(registry.sourceFor('image')).toBe('cloud')
+    expect(() => registry.select({ kind: 'image', model: image, source: 'cloud' })).toThrow()
+    expect(server.requests.some(path => path.includes('/pricing/'))).toBe(false)
+  } finally {
+    await ctx.fiber.dispose()
+    await server.close()
+    cleanup()
+  }
 })
 
 it('syncs initial catalog, updates incrementally, surfaces offline error in huaEntitlements, and survives restart', async () => {

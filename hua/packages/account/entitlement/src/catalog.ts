@@ -71,6 +71,8 @@ export interface CatalogSnapshot {
   readonly cursor: string
   readonly syncing: boolean
   readonly updatedAt: number | null
+  /** Last successful check, including an unchanged catalog, is within the configured refresh interval. */
+  readonly current: boolean
   readonly entries: Readonly<Partial<Record<CatalogKind, VerifiedCatalogEntry>>>
   readonly error: CatalogErrorCode | null
 }
@@ -209,6 +211,8 @@ export class CatalogCache {
   private cursor = '0'
   private cursorMatchesKinds = false
   private updatedAt: number | null = null
+  private checkedAt: number | null = null
+  private expiry: ReturnType<typeof setTimeout> | undefined
   private entries: Partial<Record<CatalogKind, VerifiedCatalogEntry>> = {}
   private storedEntries: Partial<Record<CatalogKind, StoredCatalogEntry>> = {}
   private error: CatalogErrorCode | null = null
@@ -259,6 +263,7 @@ export class CatalogCache {
       cursor: this.cursor,
       syncing: this.pending !== null,
       updatedAt: this.updatedAt,
+      current: this.freshFor() > 0,
       entries: Object.freeze({ ...this.entries }),
       error: this.error,
     })
@@ -357,6 +362,7 @@ export class CatalogCache {
       clearInterval(this.timer)
       this.timer = null
     }
+    clearTimeout(this.expiry)
     this.lifecycle.abort()
     this.pending?.controller.abort()
   }
@@ -437,6 +443,7 @@ export class CatalogCache {
     this.cursor = kindsMatch ? parsed.cursor : '0'
     this.cursorMatchesKinds = kindsMatch
     this.updatedAt = typeof row.updated_at === 'number' ? row.updated_at : null
+    this.confirm(this.updatedAt)
     this.error = null
     this.notify()
     return this.getState()
@@ -489,6 +496,7 @@ export class CatalogCache {
       if (rawBody.items.length === 0) {
         if (!signal.aborted && this.pending?.controller === controller) {
           this.error = null
+          this.confirm(this.now())
         }
         return finish()
       }
@@ -582,6 +590,7 @@ export class CatalogCache {
       this.cursor = nextCursor
       this.cursorMatchesKinds = true
       this.updatedAt = now
+      this.confirm(now)
       this.error = null
       return finish()
     } catch (error) {
@@ -637,6 +646,19 @@ export class CatalogCache {
       signal.throwIfAborted()
       throw new CatalogFailure(UNAVAILABLE, 'Catalog request failed', { cause: timeout.aborted ? timeout.reason : error })
     }
+  }
+
+  private freshFor(): number {
+    if (this.checkedAt === null) return 0
+    const age = this.now() - this.checkedAt
+    return age < 0 ? 0 : Math.max(0, this.pollIntervalMs - age)
+  }
+
+  private confirm(time: number | null): void {
+    this.checkedAt = time
+    clearTimeout(this.expiry)
+    const remaining = this.freshFor()
+    if (remaining > 0) this.expiry = setTimeout(() => { this.notify() }, remaining).unref()
   }
 
   private notify(): void {

@@ -1,5 +1,7 @@
 # @hua/entitlement
 
+目录快照的 `current` 表示最近一次成功同步仍在配置的刷新周期内。没有新版本的成功检查也会续期。重启后首次检查前以缓存写入时间为准。过期保留已验签内容，暂停提供新云端调用。
+
 Host 通过 `ctx.entitlements` 读取权益、订阅变化、请求刷新、判断本地订阅功能，并处理会员与加购商品（`offers`）、订单创建与取消（`order`）、订单列表（`orders`）、内存态扫码收款复核（`checkout`）、服务端账务流水（`transactions`）、本会话订单的变化（`watchOrders`）和云端免费询价（`estimate`）。界面可从 `@hua/entitlement/types` 导入只读的 `EntitlementView`。快照使用 Unix 毫秒和十进制整数字符串，余额缺失与余额为零含义不同。余额只供展示，`OrderView` 省略二维码支付链接原文。基础能力始终可用，云端请求由服务端鉴权。Cordis 事件 `hua/entitlement/changed` 与 `hua/cloud/billing-changed` 分别广播快照变化和账务更新信号。
 
 测试用 `new FakeEntitlements({ localFeatures, now, refresh, plans, signedIn })` 注入白名单、时钟、刷新结果与商品表。默认空快照、空白名单，无网络与持久化；未登录也可调用 `offers` 浏览商品价格，建单、扫码复核、查单、流水与询价要求已登录且在线。用 `publish`、`setPlans`、`setMembership`、`seedTransactions`、`setPriceRule`、`expireOrderQr`、`confirmCancel`、`grantOrder` 控制状态与发放，用 `clear` 模拟退出并隔离旧账号的内存订单和幂等键。订阅先发当前值，后续合并连续更新，取消时结束。每次读取重新判断到期与宽限截止时间，模拟定时器唤醒时可调用 `publish` 通知订阅者。

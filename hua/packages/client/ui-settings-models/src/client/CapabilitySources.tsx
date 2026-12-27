@@ -24,19 +24,27 @@ export interface CapabilitySourcesProps {
   readonly t: Translate
 }
 
+const noBilling = () => undefined
+const noSubscription = () => noBilling
+
 /** One row per use with a two-way choice. Sources are never switched automatically. */
 export function CapabilitySources({ billing, kinds, sources, connections, cloud, savingKind, onSelect, t }: CapabilitySourcesProps) {
+  const status = useSyncExternalStore(billing?.subscribe ?? noSubscription, billing?.get ?? noBilling)?.cloud
   return (
     <section aria-labelledby="hua-sources-heading" className={styles.section}>
       <div className={styles.sectionHeader}>
         <h2 className={styles.sectionTitle} id="hua-sources-heading">{t('sectionSourcesTitle')}</h2>
         <p className={styles.listIntro}>{t('sectionSourcesSubtitle')}</p>
       </div>
-      {billing && <CloudSummary billing={billing} t={t} />}
+      {billing && status && <div className={styles.chatBilling}>
+        <span>{t('sourceCloud')} · {status.summary}</span>
+        <button type="button" onClick={billing.openAccount}>{t('accountSettings')}</button>
+      </div>}
       <ul className={styles.rows}>
         {kinds.map(kind => (
           <SourceRow
-            cloudAvailable={cloud.has(kind)}
+            cloudAvailable={cloud.has(kind) && !status?.blocked}
+            blocked={status?.blocked}
             key={kind}
             kind={kind}
             onSelect={onSelect}
@@ -51,15 +59,8 @@ export function CapabilitySources({ billing, kinds, sources, connections, cloud,
   )
 }
 
-function CloudSummary({ billing, t }: { billing: ModelBilling; t: Translate }) {
-  const { cloud } = useSyncExternalStore(billing.subscribe, billing.get)
-  return <div className={styles.chatBilling}>
-    <span>{t('sourceCloud')} · {cloud.summary}</span>
-    <button type="button" onClick={billing.openAccount}>{t('accountSettings')}</button>
-  </div>
-}
-
-function SourceRow({ kind, source, own, cloudAvailable, saving, t, onSelect }: {
+function SourceRow({ kind, source, own, cloudAvailable, blocked, saving, t, onSelect }: {
+  readonly blocked: string | undefined
   readonly kind: ConnectionKind
   readonly source: CapabilitySource
   readonly own: readonly ConnectionSettingsView[]
@@ -69,6 +70,7 @@ function SourceRow({ kind, source, own, cloudAvailable, saving, t, onSelect }: {
   readonly onSelect: CapabilitySourcesProps['onSelect']
 }) {
   const name = t(purposeLocaleKey(kind))
+  const reason = kind === 'audio' ? t('cloudNotSupported') : blocked ?? t('cloudCatalogUnavailable')
   // The explanation of a choice that cannot serve requests; the Host reports an error and keeps the choice.
   const failure: ModelsSettingsLocaleKey | undefined = source === 'byok'
     ? own.length === 0 && cloudAvailable ? 'sourceOwnEmpty' : undefined
@@ -79,13 +81,13 @@ function SourceRow({ kind, source, own, cloudAvailable, saving, t, onSelect }: {
       ? t('sourceOwnSingle').replace('{name}', () => first.upstream)
       : t('sourceOwnSeveral').replace('{count}', () => String(own.length))
     : undefined
-  const option = (value: CapabilitySource, label: ModelsSettingsLocaleKey, unavailable: ModelsSettingsLocaleKey | undefined) => (
+  const option = (value: CapabilitySource, label: ModelsSettingsLocaleKey, unavailable: string | undefined) => (
     <button
       aria-pressed={source === value}
       className={styles.sourceOption}
       disabled={saving || (source !== value && unavailable !== undefined)}
       onClick={() => { if (source !== value) onSelect(kind, value) }}
-      title={source !== value && unavailable ? t(unavailable) : undefined}
+      title={source !== value && unavailable ? unavailable : undefined}
       type="button"
     >
       {t(label)}
@@ -104,11 +106,11 @@ function SourceRow({ kind, source, own, cloudAvailable, saving, t, onSelect }: {
             : t(source === 'byok' ? 'billingOwn' : 'billingPlatform')}
         </span>
         <div aria-label={name} className={styles.sourceSegment} role="group">
-          {option('cloud', 'sourceCloud', cloudAvailable ? undefined : 'sourcePlatformUnavailable')}
-          {option('byok', 'sourceByok', own.length > 0 ? undefined : 'sourceOwnUnavailable')}
+          {option('cloud', 'sourceCloud', cloudAvailable ? undefined : reason)}
+          {option('byok', 'sourceByok', own.length > 0 ? undefined : t('sourceOwnUnavailable'))}
         </div>
       </div>
-      {!cloudAvailable && source === 'byok' && <p className={styles.rowDetail} data-tone="muted">{t('cloudNotSupported')}</p>}
+      {!cloudAvailable && <p className={styles.rowDetail} data-tone="muted">{reason}</p>}
       {used ? <p className={styles.rowDetail} data-tone="muted">{used}</p> : null}
       {failure ? <p className={styles.rowDetail} data-tone="error" role="alert">{t(failure)}</p> : null}
     </li>
