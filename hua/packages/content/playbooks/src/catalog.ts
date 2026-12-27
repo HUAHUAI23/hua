@@ -362,6 +362,7 @@ export function createPlaybookCatalogCore(
       if (change.kind === 'replaceMaterial') {
         const work = storage(() => database.read(db => editable(db, edit)))
         work.replaceMaterial(change, options.documents, author)
+        notify({ scope: work.method.scope, methodId: work.method.id, scriptId: work.id })
         return catalog.read(work.id)
       }
       let created: ReturnType<typeof insertDocument> | undefined

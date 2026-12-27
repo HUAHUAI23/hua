@@ -1313,7 +1313,7 @@ describe.each(['zh-Hans', 'en'] as const)('%s 默认方法的同阶段回看', l
 })
 
 it('只读取本步选中的设定资料，重启后按写作时的版本提示变化并保留原稿', async () => {
-  const { runner, work, chains, documents, makeRunner, execute } = setup()
+  const { runner, work, chains, documents, makeRunner, execute, ctx } = setup()
   const added = runner.update(stepOf(work), { kind: 'addMaterial', title: '渡口设定', text: '渡口只有一盏蓝灯。' })
   const material = added.supplements![0]!
   const ref = { documentId: material.documentId, version: 1 }
@@ -1337,13 +1337,18 @@ it('只读取本步选中的设定资料，重启后按写作时的版本提示�
   const draft = saved.checkpoints[0]!
   expect(documents.read(draft.documentId).basisRefs).toContainEqual(ref)
   const replace = { kind: 'replaceMaterial', target: ref, text: '渡口已拆除。' } as const
-  reopened.update(stepOf(saved), replace)
+  const changed = vi.fn()
+  ctx.on('hua/playbooks/changed', changed)
+  reopened.update(stepOf(saved), replace, 'agent')
+  expect(changed).toHaveBeenCalledExactlyOnceWith({ scope: work.scope, methodId: work.methodId, scriptId: work.id })
   const stale = reopened.read(work.id, work.focus)
+  expect(stale.revision).toBe(saved.revision)
   expect(stale.changes).toEqual([{ ...ref, position: null, currentVersion: 2 }])
   expect(stale.checkpoints).toEqual(saved.checkpoints)
   expect(documents.read(draft.documentId).version).toBe(1)
   expect(execute).toHaveBeenCalledTimes(1)
   expect(() => reopened.update(stepOf(stale), replace)).toThrow(plyError('HUA_PLY_STALE_INPUT'))
+  expect(changed).toHaveBeenCalledTimes(1)
   const removed = reopened.update(stepOf(stale), { kind: 'removeMaterial', documentId: ref.documentId })
   expect(removed.changes).toMatchObject([{ removedMaterial: true }])
   expect(reopened.estimate(stepOf(removed)).materials).toEqual([{ ...work.source, position: null }])

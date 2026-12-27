@@ -22,7 +22,7 @@ Host 提交变更后发送通知，消费方按载荷中的标识重新查询。
 
 | 事件 | 载荷 | 通知内容 |
 | --- | --- | --- |
-| `hua/playbooks/changed` | `PlaybookChanged` | 方法发布、作品创建或修订涉及的作用域和记录 |
+| `hua/playbooks/changed` | `PlaybookChanged` | 方法发布、作品创建或修订涉及的作用域和记录。替换资料正文后携带 `scriptId` 并省略 `revision`，工作台即使已持有当前作品修订也会重读依据 |
 | `hua/playbooks/run` | `PlaybookRunEvent` | 单步运行的位置、状态、链运行 ID 和错误码。首次找回链运行 ID 时即使仍为 `unknown` 也通知一次 |
 | `hua/playbooks/checkpoint` | `PlaybookCheckpointEvent` | 采纳、手改或切换历史结果后的作品修订、位置、检查点序号和文档版本 |
 

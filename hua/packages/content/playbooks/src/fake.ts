@@ -180,7 +180,10 @@ export function createFakePlaybooks(options: FakePlaybooksOptions): Playbooks {
       if (change.kind === 'replaceMaterial') work.replaceMaterial(change, options.documents, author)
       else work.update(change, (title, content) =>
         options.documents.create(work.method.scope, { title, content, author, kind: 'text' }).id)
-      notify(options.onChanged, { scope: work.method.scope, methodId: work.method.id, scriptId: work.id, revision: work.revision })
+      notify(options.onChanged, {
+        scope: work.method.scope, methodId: work.method.id, scriptId: work.id,
+        ...(change.kind !== 'replaceMaterial' && { revision: work.revision }),
+      })
       return work.view()
     },
     remove(edit) {
