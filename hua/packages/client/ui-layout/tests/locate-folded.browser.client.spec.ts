@@ -36,15 +36,15 @@ import React, { useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import * as Y from 'yjs'
 import { newCanvasId, newNodeId } from '@hua/ids'
-import { CanvasHome } from ${JSON.stringify(panelPath)}
+import { CanvasHome, CanvasPane } from ${JSON.stringify(panelPath)}
 import { Surface } from ${JSON.stringify(surfacePath)}
 import { useSearchableHidden } from ${JSON.stringify(searchableHiddenPath)}
 
 const canvasDict = {
   home: '你的画布', newCanvas: '新建画布', title: '画布', loading: '加载中…',
-  empty: '暂无画布', open: '打开', expand: '展开对话', collapse: '收起对话',
-  restore: '恢复分栏', conversation: '对话',
-  resize: '调整对话宽度', dock: '停靠', float: '浮动', fullscreen: '全屏',
+  empty: '暂无画布', open: '打开', expand: '展开对话', enlarge: '放大画布',
+  close: '关闭画布', conversation: '对话',
+  resize: '调整对话宽度',
   message: '输入消息', send: '发送', retry: '重试',
   error: '加载失败', createError: '创建失败', sessionError: '会话失败',
   sendError: '发送失败', saveError: '保存失败',
@@ -240,6 +240,7 @@ createRoot(document.getElementById('root')).render(
       t: key => canvasDict[key] ?? key,
       SessionProvider,
       renderSlot,
+      renderFactorySlot: (_, props) => React.createElement(CanvasPane, { ...props, t: key => canvasDict[key] ?? key, renderSlot }),
     }),
   ),
 )

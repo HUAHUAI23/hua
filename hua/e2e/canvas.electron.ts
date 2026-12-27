@@ -59,8 +59,8 @@ test('画布首条消息由本地模型回放', async () => {
     await expect(menu).toBeHidden()
     await expect(composer).toHaveText('你')
 
-    await workspace.getByRole('button', { name: /^(Full screen|全屏对话)$/ }).click()
-    await expect(workspace).toHaveAttribute('data-mode', 'conversation')
+    await workspace.getByRole('button', { name: /^(Enlarge canvas|放大画布)$/ }).click()
+    await expect(workspace).toHaveAttribute('data-mode', 'canvas')
     // fill('') sends Delete before Chromium reports the new selection to the editor, which then deletes nothing.
     await composer.press('ControlOrMeta+a')
     await composer.press('Delete')
@@ -70,7 +70,7 @@ test('画布首条消息由本地模型回放', async () => {
     await composer.press('Escape')
     await expect(menu).toBeHidden()
     await expect(composer).toHaveText('')
-    await expect(workspace).toHaveAttribute('data-mode', 'conversation')
+    await expect(workspace).toHaveAttribute('data-mode', 'canvas')
     await composer.press('Escape')
     await expect(workspace).toHaveAttribute('data-mode', 'docked')
   })
@@ -93,81 +93,200 @@ test('菜单新建生图节点可撤销，撤销后可继续新建', async () =>
   })
 })
 
-test('浮动对话与工具栏、缩放条和空画布提示互不遮挡', async () => {
-  await withApp(async ({ openCanvas, page, resizeWindow, chat }) => {
-    await page.emulateMedia({ colorScheme: 'light' })
+async function dragDividerToEdge(editor: Locator, side: 'left' | 'right') {
+  const box = (await editor.boundingBox())!
+  const { mouse } = editor.page()
+  await editor.getByRole('separator', { name: /Resize conversation|调整对话宽度/ }).hover()
+  await mouse.down()
+  await mouse.move(box.x + (side === 'left' ? 8 : box.width - 8), box.y + box.height / 2, { steps: 5 })
+}
+
+test('对话分隔线支持键盘和双击，拖到两端可放大和关闭画布，窄窗保留唯一草稿', async () => {
+  await withApp(async ({ openCanvas, page, resizeWindow }) => {
     await resizeWindow(1440, 900)
     await openCanvas()
-    await chat('我想画一张清晨的山谷。')
-    await expect(page.getByText('你希望画面中有哪些细节？')).toBeVisible()
     const editor = page.locator('main[data-mode]')
-    await editor.getByRole('button', { name: /^(Float|浮动)$/ }).click()
-    const conversation = editor.getByRole('complementary', { name: /^(Conversation|对话)$/ })
-    const toolbar = editor.locator('header').filter({ has: page.getByRole('heading', { name: /Untitled canvas|未命名画布/ }) })
-    const controls = editor.getByRole('button', { name: /Zoom out|缩小/ }).locator('..')
-    const hint = editor.getByText(/Add an image or text node|添加生图或文本节点/)
-    const rail = page.locator('[data-sidebar-rail]')
-    for (const width of [1440, 1024]) {
-      await resizeWindow(width, 900)
-      for (const sidebar of width === 1024 ? [0, 204, 320, 420] : [0, 204]) {
-        if (sidebar === 204) await page.keyboard.press('ControlOrMeta+b')
-        await expect(rail).toHaveCount(sidebar ? 0 : 1)
-        if (sidebar > 204) {
-          const handle = page.locator('[data-side="sidebar"]')
-          await handle.hover()
-          await page.mouse.down()
-          await page.mouse.move(sidebar, 450)
-          await page.mouse.up()
-        }
-        if (sidebar) await expect(editor).toHaveCSS('width', `${width - sidebar}px`)
-        await expect(conversation.locator('[data-composer-input]')).toBeVisible()
-        await expect(editor.locator('[data-draft-dock]')).toHaveCount(0)
-        await page.screenshot({ animations: 'disabled', path: test.info().outputPath(`floating-${width}-${sidebar || 'rail'}.png`) })
-        for (const button of [
-          toolbar.getByRole('button', { name: /Your canvases|你的画布/ }),
-          toolbar.getByRole('button', { name: /Hide conversation|收起对话/ }),
-          controls.getByRole('button', { name: /New node|新建节点/ }),
-          controls.getByRole('button', { name: /Keyboard shortcuts|快捷键说明/ }),
-        ]) await button.click({ trial: true })
-        for (const part of [conversation, toolbar, controls, hint]) await expect(part).toBeInViewport({ ratio: 1 })
-        const [panel, bar, zoom, notice] = await Promise.all([conversation, toolbar, controls, hint].map(part => part.boundingBox()))
-        if (!panel || !bar || !zoom || !notice) throw new Error('Missing floating canvas controls')
-        expect(bar.y + bar.height).toBeLessThanOrEqual(panel.y)
-        expect(panel.x + panel.width).toBeLessThan(Math.min(zoom.x, notice.x))
-        expect(bar.y + bar.height).toBeLessThan(notice.y)
-        expect(notice.y + notice.height).toBeLessThan(zoom.y)
-      }
-      await page.keyboard.press('ControlOrMeta+b')
-    }
-  }, {
-    llm: options => createScriptedLlmServer({ apiKey: options.apiKey ?? '' }, () => '你希望画面中有哪些细节？'),
+    const handle = editor.getByRole('separator', { name: /Resize conversation|调整对话宽度/ })
+    const draft = editor.getByPlaceholder(/Describe what you want to create|描述你想创作的内容/)
+    await draft.fill('穿过山谷的晨雾')
+    const original = await draft.elementHandle()
+    const width = () => handle.evaluate(element => element.getBoundingClientRect().left)
+    const start = await width()
+    await handle.press('ArrowRight')
+    await expect.poll(width).toBeCloseTo(start + 20, 0)
+    await handle.dblclick()
+    await expect.poll(width).toBeCloseTo(start, 0)
+    await dragDividerToEdge(editor, 'left')
+    await page.mouse.up()
+    await expect(editor).toHaveAttribute('data-mode', 'canvas')
+    await expect(editor.locator('[data-draft-dock]')).toHaveCount(0)
+    await expect(draft).toBeVisible()
+    await editor.getByRole('button', { name: /Show conversation|展开对话/ }).click()
+    await dragDividerToEdge(editor, 'right')
+    await page.mouse.up()
+    await expect(editor).toHaveAttribute('data-mode', 'closed')
+    await expect(editor.locator('.react-flow')).toBeHidden()
+    await editor.getByRole('button', { name: /Open canvas|打开画布/ }).click()
+    await expect.poll(width).toBeCloseTo(start, 0)
+    await resizeWindow(520, 800)
+    await expect(editor).toHaveAttribute('data-mode', 'canvas')
+    await expect(handle).toHaveCount(0)
+    await expect(draft).toBeVisible()
+    await page.screenshot({ animations: 'disabled', path: test.info().outputPath('narrow.png') })
+    await editor.getByRole('button', { name: /Show conversation|展开对话/ }).click()
+    await expect(editor).toHaveAttribute('data-mode', 'closed')
+    await expect(draft).toHaveValue('穿过山谷的晨雾')
+    expect(await original?.evaluate(input => input.isConnected)).toBe(true)
+    await editor.getByRole('button', { name: /Open canvas|打开画布/ }).click()
+    await resizeWindow(1024, 768)
+    await expect(handle).toBeVisible()
+    await expect(editor.getByRole('textbox')).toHaveCount(1)
   })
 })
 
-test('空选区输入栏保留草稿，提交后打开生图面板且不自动运行', async () => {
-  await withApp(async ({ openCanvas, page, requests }) => {
+test('普通会话打开画布、放大、关闭再展开，保留回答、草稿、滚动位置和画布视口', async () => {
+  const reply = Promise.withResolvers<string>()
+  let replying = false
+  await withApp(async ({ page, resizeWindow }) => {
+    await resizeWindow(1440, 900)
+    await page.getByRole('button', { name: /^(New session|新建会话)$/ }).last().click()
+    const input = page.locator('[data-composer-input][contenteditable="true"]')
+    await input.fill('我想画一张清晨的山谷。')
+    await input.press('Enter')
+    await expect(page.getByText(/山谷的光线渐渐明亮。$/)).toBeVisible()
+    await input.fill('保留这份草稿')
+    const original = await input.elementHandle()
+    const open = page.getByRole('button', { name: /^(Open canvas|打开画布)$/ })
+    await open.click()
+    const editor = page.locator('[data-ordinary=true][data-mode]')
+    await expect(editor).toHaveAttribute('data-mode', 'docked')
+    const scroll = editor.locator('[data-conversation-scroll]')
+    const flow = editor.locator('.react-flow__viewport')
+    await expect(flow).toBeVisible()
+    await page.screenshot({ animations: 'disabled', path: test.info().outputPath('ordinary.png') })
+    const previous = await flow.elementHandle()
+    const transform = await flow.evaluate(element => element.style.transform)
+    const overflow = () => scroll.evaluate(element => element.scrollHeight - element.clientHeight)
+    await expect.poll(overflow).toBeGreaterThan(200)
+    await scroll.evaluate(element => { element.scrollTop = 125 })
+    const position = () => scroll.evaluate(element => element.scrollTop)
+    await expect.poll(position).toBe(125)
+    await editor.getByRole('button', { name: /Enlarge canvas|放大画布/ }).click()
+    await expect(input).toBeVisible()
+    await expect(input).toHaveText('保留这份草稿')
+    await editor.getByRole('button', { name: /Show conversation|展开对话/ }).click()
+    await expect(editor).toHaveAttribute('data-mode', 'docked')
+    await expect.poll(position).toBe(125)
+    await editor.getByRole('button', { name: /Close canvas|关闭画布/ }).click()
+    await expect(flow).toBeHidden()
+    await expect.poll(overflow).toBe(0)
+    await open.click()
+    await expect(flow).toBeVisible()
+    await expect(input).toHaveCount(1)
+    expect(await original?.evaluate(element => element.isConnected)).toBe(true)
+    expect(await previous?.evaluate(element => element.isConnected)).toBe(true)
+    await expect(input).toHaveText('保留这份草稿')
+    await expect.poll(position).toBe(125)
+    expect(await flow.evaluate(element => element.style.transform)).toBe(transform)
+
+    await resizeWindow(1200, 800)
+    await expect.poll(overflow).toBeGreaterThan(400)
+    const readingTop = (await overflow()) - 100
+    await scroll.evaluate((element, top) => { element.scrollTop = top }, readingTop)
+    await expect.poll(position).toBe(readingTop)
+    await dragDividerToEdge(editor, 'right')
+    await expect.poll(overflow).toBeLessThan(readingTop)
+    await page.mouse.up()
+    await expect(editor).toHaveAttribute('data-mode', 'closed')
+    await open.click()
+    await expect(editor).toHaveAttribute('data-mode', 'docked')
+    await expect.poll(position).toBe(readingTop)
+
+    const width = () => scroll.evaluate(element => element.clientWidth)
+    const dockedWidth = await width()
+    const roundTrip = async () => {
+      await resizeWindow(710, 800)
+      await expect(editor).toHaveAttribute('data-mode', 'canvas')
+      await resizeWindow(1200, 800)
+      await expect(editor).toHaveAttribute('data-mode', 'docked')
+      await expect.poll(width).toBe(dockedWidth)
+    }
+    await roundTrip()
+    await expect.poll(position).toBe(readingTop)
+
+    await resizeWindow(1200, 640)
+    await editor.getByRole('button', { name: /Close canvas|关闭画布/ }).click()
+    await expect.poll(position).toBeGreaterThan(0)
+    await scroll.hover()
+    await page.mouse.wheel(0, -1000)
+    await expect.poll(position).toBe(0)
+    await open.click()
+    await expect(editor).toHaveAttribute('data-mode', 'docked')
+    await expect.poll(position).toBe(0)
+
+    await scroll.evaluate(element => { element.scrollTop = element.scrollHeight })
+    const atBottom = () => scroll.evaluate(element => element.scrollTop + element.clientHeight === element.scrollHeight)
+    await expect.poll(atBottom).toBe(true)
+    await roundTrip()
+    await expect.poll(atBottom).toBe(true)
+
+    try {
+      await input.press('Enter')
+      await expect.poll(() => replying).toBe(true)
+      await editor.getByRole('button', { name: /Enlarge canvas|放大画布/ }).click()
+      await input.fill('下一条草稿')
+      await editor.getByRole('button', { name: /Close canvas|关闭画布/ }).click()
+    } finally {
+      reply.resolve('远山的轮廓渐渐清晰。')
+    }
+    await expect(page.getByText('远山的轮廓渐渐清晰。', { exact: true })).toBeVisible()
+    await expect(input).toHaveText('下一条草稿')
+  }, {
+    llm: options => createScriptedLlmServer({ apiKey: options.apiKey ?? '' }, blocks => {
+      if (blocks.some(block => block.text?.includes('保留这份草稿'))) {
+        replying = true
+        return reply.promise
+      }
+      // Each line wraps in the split pane but fits at full width even without CJK fonts.
+      return 'The morning mist lifts as the first sunlight reaches the valley.  \n'.repeat(16) + '山谷的光线渐渐明亮。'
+    }),
+  })
+})
+
+test('普通会话关闭画布后，重新打开助手用 open_canvas 选中的画布', async () => {
+  const switchPrompt = '切换到已有的分集画布'
+  let targetId: string
+  await withApp(async ({ openCanvas, page, prepareSections, resizeWindow }) => {
+    await resizeWindow(1440, 900)
     await openCanvas()
-    const dock = page.locator('[data-draft-dock]')
-    await expect(dock).toHaveCount(0)
-    const hide = page.getByRole('button', { name: /^(Hide conversation|收起对话)$/ })
-    await hide.click()
-    const draft = dock.getByRole('textbox')
-    await draft.fill('穿过山谷的晨雾')
-    await page.getByRole('button', { name: /^(Show conversation|展开对话)$/ }).click()
-    await expect(dock).toHaveCount(0)
-    await page.getByRole('button', { name: /^(Float|浮动)$/ }).click()
-    await expect(dock).toHaveCount(0)
-    await hide.click()
-    await expect(draft).toHaveValue('穿过山谷的晨雾')
-    await dock.getByRole('button', { name: /^(New node|新建节点)$/ }).click()
-    await expect(page.locator('[data-canvas-add-menu]')).toBeVisible()
-    await page.keyboard.press('Escape')
-    await expect(draft).toHaveValue('穿过山谷的晨雾')
-    await draft.press('Enter')
-    await expect(page.getByTestId('generation-composer').getByRole('textbox')).toHaveValue('穿过山谷的晨雾')
-    await expect(dock).toHaveCount(0)
-    await expect(page.locator('.react-flow__node-image_generation.selected')).toHaveCount(1)
-    expect(requests).toHaveLength(0)
+    const target = await prepareSections()
+    targetId = target.canvasId
+    await page.getByRole('button', { name: /^(New session|新建会话)$/ }).last().click()
+    const editor = page.locator('[data-ordinary=true][data-mode]')
+    const input = editor.locator('[data-composer-input][contenteditable="true"]')
+    await input.fill('先构思山谷草图')
+    await input.press('Enter')
+    await expect(editor.getByText('先画清晨的山谷。', { exact: true })).toBeVisible()
+    const open = editor.getByRole('button', { name: /^(Open canvas|打开画布)$/ })
+    await open.click()
+    await expect(editor.locator('.react-flow')).toBeVisible()
+    const section = editor.locator(`.react-flow__node[data-id="${target.assetsSectionId}"]`)
+    await expect(section).toHaveCount(0)
+    await editor.getByRole('button', { name: /Close canvas|关闭画布/ }).click()
+    await input.fill(switchPrompt)
+    await input.press('Enter')
+    await expect(editor.getByText('已选中分集画布。', { exact: true })).toBeVisible()
+    await expect(editor).toHaveAttribute('data-mode', 'closed')
+    await open.click()
+    await expect(editor.getByRole('heading', { name: /Untitled canvas 1|未命名画布 1/ })).toBeVisible()
+    await expect(section).toBeVisible()
+  }, {
+    asyncProviders: {},
+    llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
+      if (!blocks.some(block => block.text?.includes(switchPrompt))) return '先画清晨的山谷。'
+      if (blocks.some(block => block.type === 'tool_result')) return '已选中分集画布。'
+      return { name: 'open_canvas', input: { canvasId: targetId } }
+    }),
   })
 })
 
@@ -217,15 +336,18 @@ test('右键、双击空白处与「新建节点」按钮打开同一新建菜�
     const box = await pane.boundingBox()
     if (!box) throw new Error('canvas pane is not visible')
     const point = (fx: number, fy: number) => ({ x: box.x + box.width * fx, y: box.y + box.height * fy })
+    // Selecting a new node can pan and zoom the viewport to clear its composer.
+    const viewport = page.locator('.react-flow__viewport')
     const expectCenteredAt = async (selector: string, at: { x: number; y: number }) => {
       const node = page.locator(selector)
-      await expect(node).toHaveCount(1)
-      const rect = await node.boundingBox()
-      expect(rect && Math.abs(rect.x + rect.width / 2 - at.x)).toBeLessThan(48)
-      expect(rect && Math.abs(rect.y + rect.height / 2 - at.y)).toBeLessThan(48)
+      await expect(node).toBeVisible()
+      const center = await canvasPoint(node)
+      expect(Math.abs(center.x - at.x)).toBeLessThan(3)
+      expect(Math.abs(center.y - at.y)).toBeLessThan(3)
     }
 
     const video = point(0.3, 0.35)
+    const videoCenter = await canvasPoint(viewport, video)
     await page.mouse.dblclick(video.x, video.y)
     await expect(items).toHaveCount(kinds.length)
     expect(await items.evaluateAll(elements => elements.map(element => element.getAttribute('data-node-kind')))).toEqual(kinds)
@@ -234,16 +356,17 @@ test('右键、双击空白处与「新建节点」按钮打开同一新建菜�
     await page.screenshot({ path: test.info().outputPath('add-menu-double-click.png') })
     await menu.getByRole('menuitem', { name: /Generate video|生成视频/ }).click()
     await expect(menu).toBeHidden()
-    await expectCenteredAt('.react-flow__node-video_generation', video)
+    await expectCenteredAt('.react-flow__node-video_generation', videoCenter)
     await expect(page.locator('.react-flow__node-video_generation.selected')).toHaveCount(1)
 
     await page.mouse.click(box.x + box.width * 0.04, box.y + box.height * 0.6)
     await expect(page.locator('.react-flow__node.selected')).toHaveCount(0)
     const text = point(0.7, 0.35)
+    const textCenter = await canvasPoint(viewport, text)
     await page.mouse.click(text.x, text.y, { button: 'right' })
     await expect(items).toHaveCount(kinds.length)
     await menu.getByRole('menuitem', { name: /^(Text|文本)/ }).click()
-    await expectCenteredAt('.react-flow__node-text', text)
+    await expectCenteredAt('.react-flow__node-text', textCenter)
 
     await page.getByRole('button', { name: /New node|新建节点/ }).click()
     const picker = page.waitForEvent('filechooser')
@@ -342,36 +465,25 @@ test('画布编辑页左侧对话、右侧画布：导航收成图标栏，宽�
     }
     await page.screenshot({ path: test.info().outputPath('agent-node-focused.png') })
 
-    // Collapse leaves an expand entry and gives the canvas the whole editor; float, dock and full screen keep working.
-    await editor.getByRole('button', { name: /^(Hide conversation|收起对话)$/ }).click()
-    await expect(conversation).toHaveCount(0)
+    const input = editor.locator('[data-composer-input]')
+    await input.fill('在街角加一盏灯')
+    await editor.getByRole('button', { name: /^(Enlarge canvas|放大画布)$/ }).click()
+    await expect(input).toHaveText('在街角加一盏灯')
+    await expect(input).toBeVisible()
     expect((await canvas.boundingBox())!.width).toBeGreaterThan(editorBox.width * 0.9)
-    await page.screenshot({ path: test.info().outputPath('layout-collapsed.png') })
+    await page.screenshot({ path: test.info().outputPath('layout-enlarged.png') })
     await editor.getByRole('button', { name: /^(Show conversation|展开对话)$/ }).click()
-    await expect(conversation).toBeVisible()
-    await editor.getByRole('button', { name: /^(Float|浮动)$/ }).click()
-    await expect(editor).toHaveAttribute('data-mode', 'floating')
-    await editor.getByRole('button', { name: /^(Dock|停靠)$/ }).click()
     await expect(editor).toHaveAttribute('data-mode', 'docked')
-    // The layout buttons move between pane headers; keyboard focus follows them so Escape still leaves full screen.
-    const fullScreen = editor.getByRole('button', { name: /^(Full screen|全屏对话)$/ })
-    await fullScreen.focus()
-    await page.keyboard.press('Enter')
-    await expect(editor.getByRole('button', { name: /^(Restore layout|退出全屏)$/ })).toBeFocused()
-    await page.keyboard.press('Escape')
-    await expect(editor).toHaveAttribute('data-mode', 'docked')
-    await expect(fullScreen).toBeFocused()
+    await expect(input).toHaveText('在街角加一盏灯')
 
-    // Dragging is clamped at 45 % of the editor, and the width survives a restart.
-    const handle = editor.getByRole('button', { name: /^(Resize conversation|调整对话宽度)$/ })
+    const handle = editor.getByRole('separator', { name: /^(Resize conversation|调整对话宽度)$/ })
     const handleBox = (await handle.boundingBox())!
     await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2)
     await page.mouse.down()
-    await page.mouse.move(handleBox.x + 900, handleBox.y + handleBox.height / 2, { steps: 6 })
+    await page.mouse.move(handleBox.x + 300, handleBox.y + handleBox.height / 2, { steps: 6 })
     await page.mouse.up()
     conversationBox = (await conversation.boundingBox())!
-    expect(conversationBox.width).toBeLessThanOrEqual(Math.ceil(editorBox.width * 0.45))
-    expect(conversationBox.width).toBeGreaterThan(editorBox.width * 0.44)
+    expect(conversationBox.width).toBe(640)
     const widened = (await handle.boundingBox())!
     await page.mouse.move(widened.x + widened.width / 2, widened.y + widened.height / 2)
     await page.mouse.down()
@@ -482,7 +594,7 @@ test('全选后删除两个节点，撤销恢复节点与连线，重做再次�
     await page.mouse.up()
     await expect.poll(y).toBeGreaterThan(original.y + 100)
     const movedY = await y()
-    await press('ControlOrMeta+z')
+    await page.locator('[data-layout-controls]').getByRole('button', { name: /^(Undo|撤销)$/ }).click()
     await expect.poll(y).toBeCloseTo(original.y, 0)
     await press('ControlOrMeta+Shift+z')
     await expect.poll(y).toBe(movedY)
@@ -510,7 +622,7 @@ test('全选后删除两个节点，撤销恢复节点与连线，重做再次�
     await expect(nodes).toHaveCount(1)
     await expect(edges).toHaveCount(0)
     await page.screenshot({ path: test.info().outputPath('delete-feedback.png') })
-    await page.getByRole('button', { name: /^(Undo|撤销)$/ }).click()
+    await page.locator('[data-canvas-surface]').getByRole('button', { name: /^(Undo|撤销)$/ }).click()
     await expect(edges).toHaveCount(1)
   })
 })
@@ -572,7 +684,8 @@ for (const kind of ['image_generation', 'video_generation']) {
       const inputs = page.locator('[data-side="target"]')
       await expect(inputs).toHaveCount(1)
       await expect(page.locator('[data-side="source"]')).toHaveCount(1)
-      await page.locator('[data-handle-id="output"]').hover()
+      // Aim at the visible plus. The 1px anchor can shrink below a pixel after auto-zoom.
+      await page.locator('[data-handle-id="output"]').hover({ position: { x: 18, y: 0 } })
       await page.mouse.down()
       for (const input of await inputs.all()) {
         const box = await input.boundingBox()
@@ -665,16 +778,16 @@ test('生视频停靠面板避开对话和视口控件，按钮下沿可命中',
     for (const [width, height, collapse] of [[1600, 900, false], [1050, 600, false], [810, 720, false], [810, 600, false], [1440, 900, true]] as const) {
       await resizeWindow(width, height)
       if (width === 810) {
-        const handle = page.getByRole('button', { name: /^(Resize conversation|调整对话宽度)$/ })
+        const handle = page.getByRole('separator', { name: /^(Resize conversation|调整对话宽度)$/ })
         await handle.hover()
         await page.mouse.down()
         const box = await handle.boundingBox()
         if (!box) throw new Error('Missing conversation divider')
-        await page.mouse.move(width - 10, box.y + box.height / 2, { steps: 6 })
+        await page.mouse.move(width - 120, box.y + box.height / 2, { steps: 6 })
         await page.mouse.up()
         await expect.poll(async () => (await dock.boundingBox())?.width).toBeLessThan(430)
       }
-      if (collapse) await page.getByRole('button', { name: /^(Hide conversation|收起对话)$/ }).click()
+      if (collapse) await page.getByRole('button', { name: /^(Enlarge canvas|放大画布)$/ }).click()
       await expect(dock).toBeVisible()
       const canvas = await page.locator('[data-canvas-surface]').boundingBox()
       const panel = await dock.boundingBox()
@@ -712,11 +825,11 @@ test('生图选中和取消选中时小地图与视口控件均可点击', async
     const dock = page.locator('[data-canvas-dock]')
     for (const selected of [true, false]) {
       if (!selected) {
-        await page.getByRole('button', { name: /^(Hide conversation|收起对话)$/ }).click()
+        await page.getByRole('button', { name: /^(Enlarge canvas|放大画布)$/ }).click()
         await page.locator('.react-flow__pane').click({ position: { x: 24, y: 100 } })
       }
       await expect(dock.getByTestId('generation-composer')).toHaveCount(selected ? 1 : 0)
-      await expect(page.locator('[data-draft-dock]')).toHaveCount(selected ? 0 : 1)
+      await expect(page.locator('[data-draft-dock]')).toHaveCount(0)
       for (const [width, height] of [[1440, 900], [1050, 720]] as const) {
         await resizeWindow(width, height)
         await toggle.click()
@@ -725,10 +838,15 @@ test('生图选中和取消选中时小地图与视口控件均可点击', async
         const controls = await toggle.locator('..').boundingBox()
         if (!bounds || !controls) throw new Error('Missing viewport controls')
         expect(bounds.y + bounds.height).toBeLessThan(controls.y)
-        const panel = await dock.boundingBox()
-        if (!panel) throw new Error('Missing dock')
-        expect(bounds.y + bounds.height).toBeLessThan(panel.y)
-        expect(panel.y + panel.height).toBeLessThan(controls.y)
+        if (selected) {
+          const panel = await dock.boundingBox()
+          if (!panel) throw new Error('Missing dock')
+          expect(bounds.y + bounds.height).toBeLessThan(panel.y)
+          expect(panel.y + panel.height).toBeLessThan(controls.y)
+        } else {
+          const composer = (await page.locator('[data-first-message]').boundingBox())!
+          expect(controls.y + controls.height).toBeLessThanOrEqual(composer.y)
+        }
         await map.click({ trial: true })
         await page.screenshot({ path: test.info().outputPath(`map-${width}-${selected}.png`) })
         await toggle.click()
@@ -1320,6 +1438,10 @@ test('先引用再切换组运行方式会提示重新引用，撤销恢复草�
     const mention = `@[${title}](node:${id})`
     const draft = page.getByPlaceholder(/Describe what you want to create|描述你想创作的内容/)
     await page.locator('[data-action="reference-agent"]').click()
+    await expect(draft).toHaveValue(mention + ' ')
+    await page.getByRole('button', { name: /Enlarge canvas|放大画布/ }).click()
+    await expect(draft).toHaveValue(mention + ' ')
+    await page.getByRole('button', { name: /Show conversation|展开对话/ }).click()
     await expect(draft).toHaveValue(mention + ' ')
     const toolbar = page.locator('[data-node-toolbar]')
     await toolbar.locator('[data-mode]').click()
