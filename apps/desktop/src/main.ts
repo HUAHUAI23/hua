@@ -515,6 +515,7 @@ async function main(): Promise<void> {
   // NSIS passes --updated when it launches the application after installation.
   let raiseAfterUpdate = process.platform === 'win32' && process.argv.includes('--updated')
   let shellInstallerOwnsQuit = false
+  let finishRepair: (() => void) | undefined
   let requireCleanStop = false
   let updateStoppedHost = false
   let updateStopFailure: DesktopHostUncleanExitError | undefined
@@ -779,9 +780,13 @@ async function main(): Promise<void> {
     if (isMandatory()) { mandatoryUI?.sync(); return Promise.resolve() }
     let shown = updateErrors.get(state)
     if (shown === undefined) {
+      const handoffFailed = state.failedOperation === 'install' && shellInstallerOwnsQuit
       shown = ordinaryMessageBox({ type: 'error', title: locale.messages.updateFailedTitle,
-        message: desktopUpdateErrorSummary(state, locale.messages),
-        technicalDetails: state.technicalDetails ?? state.message ?? '' }).then(() => {})
+        message: handoffFailed && !recovery.active ? locale.messages.updateIncomplete : desktopUpdateErrorSummary(state, locale.messages),
+        ...(handoffFailed ? { buttons: [locale.messages.updateAcknowledge, locale.messages.mandatoryViewDownload], cancelId: 0 } : {}),
+        technicalDetails: state.technicalDetails ?? state.message ?? '' }).then(async ({ response }) => {
+        if (handoffFailed && response === 1) await openDownloadPage()
+      })
       updateErrors.set(state, shown)
     }
     return shown
@@ -848,6 +853,7 @@ async function main(): Promise<void> {
         operationReportsStopping = shuttingDown
         operationReportStop = undefined
       }
+      const shown = showUpdateFailure(state)
       shellInstallerOwnsQuit = false
       updateStoppedHost = false
       if (restoreHost) {
@@ -867,7 +873,8 @@ async function main(): Promise<void> {
           if (workspaceRecovery === recovery) workspaceRecovery = undefined
         })
       }
-      void showUpdateFailure(state).catch((error: unknown) => { console.error(error) })
+      const resume = finishRepair
+      void shown.catch((error: unknown) => { console.error(error) }).finally(resume)
     }
     return state
   }
@@ -1798,6 +1805,7 @@ async function main(): Promise<void> {
   app.on('before-quit', (event) => {
     if (shellInstallerOwnsQuit) {
       shuttingDown = true
+      finishRepair?.()
       quitConfirmation.dispose()
       backgroundNotice?.dispose()
       updateJournal?.action('quit-requested')
@@ -1895,7 +1903,12 @@ async function main(): Promise<void> {
           case 'retry': return { ...result, response: 1 }
           case 'check':
             await checkForRepair()
-            if (shellInstallerOwnsQuit) return 'installing'
+            // The installer can reject asynchronously after quitAndInstall returned.
+            if (shellInstallerOwnsQuit && !shuttingDown) {
+              await new Promise<void>((resolve) => { finishRepair = resolve })
+              finishRepair = undefined
+            }
+            if (shuttingDown) return 'installing'
             break
           case 'page': await openDownloadPage(); break
           case 'restore':

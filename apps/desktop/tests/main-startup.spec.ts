@@ -13,6 +13,7 @@ import { WELCOME_IPC } from '../src/welcome-api.ts'
 import { MANDATORY_IPC } from '../src/mandatory-update-ipc.ts'
 import { DesktopHostFatalError, DesktopHostUncleanExitError } from '../src/host-process.ts'
 import { en, zh } from '../src/locale.ts'
+import { UpdateState } from '../src/update-state.ts'
 import { DesktopUpdatePreparationError } from '../src/update-error.ts'
 import { saveDiagnostic } from '../src/diagnostics/store.ts'
 import { writeCrashReport } from '../src/crash-report.ts'
@@ -2768,6 +2769,21 @@ describe('desktop main startup', () => {
     expect((harness.dialog.showMessageBox.mock.calls[0]![0] as MessageBoxOptions).detail).toContain('profile has no cordis.yml')
   })
 
+  it('clears the pending handoff only after the Host confirms a fully loaded minute', async () => {
+    const history = new UpdateState(harness.app.getPath('userData'))
+    await history.setInstallation({ from: '0.9.0', to: '1.0.0', sha256: 'a'.repeat(64), startedAt: '2026-12-01T00:00:00Z' })
+    const host = await readyForUpdate()
+    await Promise.resolve(invoke(DESKTOP_IPC.boot))
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(host.updateTasks).not.toHaveBeenCalled()
+    harness.windows[0]!.webContents.emit('did-finish-load')
+    await vi.advanceTimersByTimeAsync(59_999)
+    expect((await history.read()).installation?.launches).toBe(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(host.updateTasks).toHaveBeenCalledWith('confirm-startup')
+    await vi.waitFor(async () => { expect((await history.read()).installation).toBeUndefined() })
+  })
+
   it('checks, downloads and confirms a repair with the failed Host stopped', async () => {
     await import('../src/main.ts')
     await harness.preparing.promise
@@ -2796,6 +2812,14 @@ describe('desktop main startup', () => {
     expect(host.updateTasks).not.toHaveBeenCalled()
     expect(harness.hosts).toHaveLength(1)
     expect(harness.dialog.showMessageBox.mock.calls[0]![0]).toMatchObject({ detail: en.recoveryUpgrade })
+    harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 0 }).mockImplementation(() => new Promise(() => {}))
+    harness.publishUpdate({ phase: 'error', failedOperation: 'install', version, message: 'blocked' })
+    await vi.waitFor(() => {
+      expect(harness.dialog.showMessageBox.mock.calls.at(-2)?.[0]).toMatchObject({
+        message: en.updateInstallFailed, buttons: [en.updateAcknowledge, en.mandatoryViewDownload],
+      })
+      expect(harness.dialog.showMessageBox.mock.lastCall?.[0]).toMatchObject({ detail: en.recoveryUpgrade })
+    })
   })
 
   it('passes a confirmed local backup only to the replacement Host', async () => {
