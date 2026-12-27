@@ -1,4 +1,5 @@
 /** 工作区底部工具条：左侧说明此刻的情况，右侧是唯一的主操作。移植 mina StageActionBar 的布局与状态划分。 */
+import type { ReactNode } from 'react'
 import { IconChevronRightOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { Button } from '@hua/ui-kit/client'
 import type { Position, ScriptView } from '@hua/playbooks/types'
@@ -42,7 +43,8 @@ function actionCopy(action: PrimaryAction, view: ScriptView, t: TranslateFn): { 
  * @param props - 当前主操作、是否可执行，以及不与主操作竞争的次要操作。
  * @returns 固定在底部的工具条。
  */
-export function StageActionBar({ action, view, step, total, notice, busy, disabled, canRewrite, canHandoff, onPrimary, onRewrite, onHandoff, t }: {
+export function StageActionBar({ action, view, step, total, exportButton, notice, busy, disabled, canRewrite, canHandoff, onPrimary, onRewrite, onHandoff, t }: {
+  readonly exportButton: ReactNode
   readonly action: PrimaryAction
   readonly view: ScriptView
   readonly step: StepItem | undefined
@@ -66,6 +68,7 @@ export function StageActionBar({ action, view, step, total, notice, busy, disabl
       <p className={styles.actionHint}>
         {step ? <span className={styles.muted}>{formatMessage(t('stepOf'), { current: step.no, total })} · </span> : null}{notice ?? hint}
       </p>
+      {exportButton}
       {canRewrite ? <Button disabled={disabled || busy} onClick={onRewrite} variant="ghost">{t('rewrite')}</Button> : null}
       {canHandoff && action.kind !== 'handoff'
         ? <Button disabled={disabled || busy} onClick={onHandoff} variant="ghost">{t('barHandoff')}</Button> : null}

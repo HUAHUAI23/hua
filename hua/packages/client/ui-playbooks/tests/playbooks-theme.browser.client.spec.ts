@@ -10,6 +10,7 @@ interface BrowserPage {
   on?(event: 'pageerror' | 'console', listener: (arg: unknown) => void): void
   goto(url: string, options?: { waitUntil?: string }): Promise<unknown>
   waitForSelector(selector: string, options?: { timeout?: number }): Promise<unknown>
+  locator(selector: string): { screenshot(options: { path: string }): Promise<Buffer> }
   hover(selector: string): Promise<void>
   click(selector: string): Promise<void>
   screenshot(options: { path: string; animations?: 'disabled'; fullPage?: boolean }): Promise<Buffer>
@@ -138,15 +139,28 @@ const actions = {
     ],
     nextCursor: null,
   }),
-  readScript: unused,
+  ensureMainSession: async () => ({ sessionId: 'session' }),
+  retainSession: sessionId => ({ sessionId, ready: Promise.resolve(), release() {} }),
+  readScript: async () => {
+    const focus = { stageId: 'draft', stepId: 'write', episode: 1 }
+    const episodes = ['归客', '旧事', '启航'].map((title, i) => ({ episode: i + 1, title }))
+    const steps = [{ id: 'write', title: '分集正文', instruction: '完成本集正文', context: [], scope: 'episode' }]
+    return {
+      ...(await actions.listScripts()).items[0], episodeCount: 3, episodes, episodeKeys: [1, 2, 3], focus,
+      method: { name: '短剧创作', delivery: focus, stages: [{ id: 'draft', title: '分集正文', episodic: { batchSize: 1 }, steps }] },
+      stages: [{ stageId: 'draft', completed: 3, total: 3, resume: focus, steps: [{ position: focus, state: 'done' }] }],
+      source: { documentId: 'source', version: 1 }, following: null, activeRun: null, waiting: [], changes: [],
+      checkpoints: [{ position: focus, documentId: 'draft', version: 1, inputs: [] }], actions: ['handoff', 'estimate'],
+    }
+  },
   createScript: unused,
   readMethod: unused,
   publishMethod: unused,
   listSourceDocuments: async () => [],
   readChainOutcome: async () => null,
-  readDraft: unused,
+  readDraft: async () => ({ document: { kind: 'script', id: 'draft' }, version: 1, content: '大雨封港的那一晚，末班渡轮载来了一位故人。', basisRefs: [] }),
   draftStaleness: unused,
-  draftHistory: unused,
+  draftHistory: async () => [],
   restoreDraft: unused,
   estimate: unused,
   openModelPrice: () => undefined,
@@ -154,7 +168,7 @@ const actions = {
   cancel: unused,
   reconcile: unused,
   decide: unused,
-  exportWork: unused,
+  exportWork: async () => ({ content: '雨夜归客', warnings: [] }),
   handoff: unused,
   watchChain: unused,
   amend: unused,
@@ -271,6 +285,23 @@ describe('PlaybooksWorkspace real theme browser acceptance', () => {
             fullPage: false,
           })
         }
+        await page.click('[data-testid^="playbook-script-card-"] >> nth=0')
+        await page.waitForSelector('footer button:text-is("导出作品")', { timeout: 5000 })
+        for (const width of [1440, 1100]) {
+          await page.setViewportSize({ width, height: 900 })
+          if (process.env.CAPTURE_SCREENSHOTS === '1') {
+            await page.locator('footer[role="toolbar"]').screenshot({ path: resolve(screenshotDir, `hua-${width}-${theme}.png`) })
+          }
+          await page.click('footer button:text-is("导出作品")')
+          await page.waitForSelector('[data-testid="export-work"]')
+          if (process.env.CAPTURE_SCREENSHOTS === '1') {
+            await page.screenshot({ animations: 'disabled', path: resolve(screenshotDir, `export-${width}-${theme}.png`) })
+          }
+          await page.click('[data-testid="export-work"] button:text-is("取消")')
+        }
+        await page.click('[data-testid="script-detail-back"]')
+        await page.setViewportSize({ width: 1440, height: 900 })
+        await page.hover('article:first-child')
         await page.click('article:first-child button:has-text("删除")')
         await page.waitForSelector('[data-testid="confirm-delete"]')
         if (process.env.CAPTURE_SCREENSHOTS === '1') {
