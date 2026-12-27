@@ -53,8 +53,7 @@ describe('installer preparation preserves application dependencies', () => {
       const aboutIcon = config.extraResources.find(resource => resource.to === 'icon.png')
       expect(aboutIcon).toBeDefined()
       expect(readFileSync(aboutIcon!.from)).toEqual(readFileSync(new URL('../../../hua/brand/assets/hua-icon.png', import.meta.url)))
-      expect(config.extraResources.filter(resource => resource.to.startsWith('huaTemplate')).map(resource => resource.to))
-        .toEqual(platform === 'darwin' ? ['huaTemplate.png', 'huaTemplate@2x.png'] : [])
+      // Only the Windows package carries the tray bitmaps; macOS keeps the Dock.
       const trayIcon = config.extraResources.find(resource => resource.to === 'tray.ico')
       if (platform === 'win32') {
         expect(readFileSync(trayIcon!.from)).toEqual(readFileSync(new URL('../../../hua/brand/assets/tray.ico', import.meta.url)))

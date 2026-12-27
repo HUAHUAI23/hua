@@ -1,4 +1,4 @@
-/** Render the Windows tray and macOS menu bar from the monochrome Hua mark. */
+/** Render the Windows tray from the monochrome Hua mark. */
 import { readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { brand } from '../src/brand.ts'
@@ -104,10 +104,6 @@ function pngDimensions(png: Buffer): { width: number; height: number } {
 
 async function main(): Promise<void> {
   const source = await readFile(TRAY_ICON_PATHS.source)
-  for (const [scale, path] of [[1, brand.assets.menu], [2, brand.assets.menuRetina]] as const) {
-    await sharp(source).resize(16 * scale).withMetadata({ density: SOURCE_DENSITY * scale })
-      .png().toFile(resolve(import.meta.dirname, '../../..', path))
-  }
   const entries = await renderTrayIconEntries(source)
   await writeFile(TRAY_ICON_PATHS.output, packIco(entries))
   console.info(`tray icon: wrote ${TRAY_ICON_PATHS.output} with ${entries.map(entry => String(entry.size)).join(', ')} px bitmaps`)

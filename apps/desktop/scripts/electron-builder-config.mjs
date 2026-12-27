@@ -181,10 +181,6 @@ export function createElectronBuilderConfig(
       { from: buildPaths.cloud, to: 'cloud.json' },
       { from: brandAsset('icon'), to: 'icon.png' },
       { from: fileURLToPath(new URL('../../../LICENSE', import.meta.url)), to: 'licenses/harness-MIT.txt' },
-      ...(packagesMacOS ? [
-        { from: brandAsset('menu'), to: 'huaTemplate.png' },
-        { from: brandAsset('menuRetina'), to: 'huaTemplate@2x.png' },
-      ] : []),
       ...(packagesWindows ? [{ from: brandAsset('tray'), to: 'tray.ico' }] : []),
     ],
     mac: {

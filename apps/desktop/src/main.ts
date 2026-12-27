@@ -1526,11 +1526,8 @@ async function main(): Promise<void> {
     tray?.relabel()
   }
   refreshApplicationMenu()
-  const macMenu = process.platform === 'darwin'
-  if (macMenu || process.platform === 'win32') {
-    const asset = macMenu ? brand.assets.menu : brand.assets.tray
-    const file = macMenu ? 'huaTemplate.png' : 'tray.ico'
-    const trayIconPath = development ? join(app.getAppPath(), '../..', asset) : join(process.resourcesPath, file)
+  if (process.platform === 'win32') {
+    const trayIconPath = development ? join(app.getAppPath(), '../..', brand.assets.tray) : join(process.resourcesPath, 'tray.ico')
     // The tray is the way back to a hidden window; without it, relaunching the application still focuses it.
     try {
       tray = new DesktopTray({ iconPath: trayIconPath, locale: currentDesktopLocale,

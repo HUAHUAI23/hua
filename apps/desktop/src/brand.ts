@@ -13,7 +13,7 @@ export interface DesktopBrand {
   readonly byokOnly: boolean
   readonly updatesEnabled: boolean
   readonly updatePolicyPath: string
-  readonly assets: Readonly<Record<'icon' | 'iconSvg' | 'mark' | 'markDark' | 'mono' | 'menu' | 'menuRetina' | 'tray', string>>
+  readonly assets: Readonly<Record<'icon' | 'iconSvg' | 'mark' | 'markDark' | 'mono' | 'tray', string>>
   readonly licenseNotice: string
 }
 
