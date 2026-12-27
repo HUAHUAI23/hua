@@ -2,23 +2,16 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { HarnessError } from '@deepseek-ai/dsh-error'
-import type { ToolExecution } from '@deepseek-ai/dsh-tools'
+import type { ToolExecution, ToolExecutionInput } from '@deepseek-ai/dsh-tools'
 import { defineHuaTool, huaToolText } from '@hua/agent-kit'
 import { MediaObjectIdSchema } from '@hua/contracts'
 import { MediaError } from '@hua/media-store'
 import type { AssetId, AssetInput, AssetScope, ResolvedRef } from '@hua/story-assets'
 import { assetNames } from '@hua/story-assets/types'
-import { AssetError } from '@hua/story-assets'
+import { AssetActions, AssetError } from '@hua/story-assets'
 
-import type { AssetActionsRemote } from '@hua/ui-assets'
 import { registerGeneration } from './generate.ts'
 import { deletionPreview } from './references.ts'
-
-declare module '@deepseek-ai/cordis' {
-  interface Context {
-    assetActionsRemote: Pick<AssetActionsRemote, 'saveVariant' | 'openImageNode'>
-  }
-}
 
 export const name = 'hua-tool-assets'
 export const inject = ['huaTools', 'canvas', 'storyAssets', 'mediaStore', 'documents']
@@ -33,7 +26,7 @@ class AssetToolError extends HarnessError {
   }
 }
 
-function agentFor(exec: ToolExecution): Agent {
+function agentFor(exec: ToolExecutionInput): Agent {
   if (exec.agent) return exec.agent
   throw new AssetToolError('HUA_ASSET_AGENT_REQUIRED', 'Call this tool from an active Hua conversation.')
 }
@@ -220,10 +213,11 @@ export function apply(ctx: Context): void {
       type: { type: 'string', required: true }, summary: { type: 'string', required: true },
     },
   } as const
+  function agentOrigin(exec: ToolExecutionInput) {
+    return { author: 'agent', sessionId: agentFor(exec).session.id, callId: exec.rootCallId ?? exec.callId } as const
+  }
   function save(scope: AssetScope, input: AssetInput, exec: ToolExecution) {
-    const saved = ctx.storyAssets.upsert(scope, input, {
-      author: 'agent', sessionId: agentFor(exec).session.id, callId: exec.rootCallId,
-    })
+    const saved = ctx.storyAssets.upsert(scope, input, agentOrigin(exec))
     const label = assetNames(ctx.storyAssets.list(scope)).display(`@${saved.refKey}`)
     const kind = { character: '角色', scene: '场景', prop: '道具' }[saved.type]
     return { ref: saved.refKey, name: saved.name, type: saved.type, summary: `已保存${kind} ${label}。` }
@@ -361,74 +355,73 @@ export function apply(ctx: Context): void {
   }))
 
   const text = { type: 'string', required: true } as const
-  ctx.inject(['assetActionsRemote'], host => {
-    const variantOutput = {
-      schema: { type: 'object', additionalProperties: false, properties: { ref: text, stateKey: text, title: text } },
-      render: (_args: object, value: { ref: string; title: string }) => huaToolText(`已保存状态「${value.title}」 ${value.ref}。`),
-    } as const
-    function savedVariant(id: AssetId, stateKey: string) {
-      const saved = host.storyAssets.get(id).variants.find(item => item.stateKey === stateKey)
-      if (!saved) throw new AssetToolError('HUA_ASSET_CONFLICT', '请用 asset_read 核对保存结果。')
-      return { ref: saved.refKey, stateKey, title: saved.title }
-    }
-    host.huaTools.register(defineHuaTool({
-      name: 'create_variant',
-      description: '为资产新增状态。stateKey 是唯一且固定的状态键，title 是显示标题，如「少年」。',
-      hua: draft, parameters: { ref, stateKey: text, title: text }, output: variantOutput,
-      execute(args, exec) {
-        try {
-          const id = assetId(host, scopeFor(host, agentFor(exec)), args.ref)
-          const stateKey = args.stateKey.normalize('NFKC').trim()
-          host.assetActionsRemote.saveVariant({ assetId: id, mode: 'create', variant: { stateKey, title: args.title } })
-          return Promise.resolve(savedVariant(id, stateKey))
-        } catch (error) {
-          throw serviceFailure(error, 'create_variant')
-        }
-      },
-    }))
-    host.huaTools.register(defineHuaTool({
-      name: 'update_variant',
-      description: '按非默认状态引用修改标题，保留状态键与图片绑定。',
-      hua: draft, parameters: { ref: variantRef, title: text }, output: variantOutput,
-      execute(args, exec) {
-        try {
-          const { asset, variant } = variantFor(scopeFor(host, agentFor(exec)), args.ref)
-          host.assetActionsRemote.saveVariant({
-            assetId: asset.id, mode: 'edit', variantId: variant.id,
-            variant: { stateKey: variant.stateKey, title: args.title },
-          })
-          return Promise.resolve(savedVariant(asset.id, variant.stateKey))
-        } catch (error) {
-          throw serviceFailure(error, 'update_variant')
-        }
-      },
-    }))
-    host.huaTools.register(defineHuaTool({
-      name: 'prepare_asset_node',
-      description: '在当前画布定位或新建预填的图片生成节点。提供资产或状态引用。不会发起生成或收费。',
-      hua: { ...draft, produces: ['canvas'] },
-      parameters: { ref: { ...ref, description: '资产或状态引用。' } },
-      output: {
-        schema: { type: 'object', additionalProperties: false, properties: {
-          canvasId: text, nodeId: text, created: { type: 'boolean', required: true },
-        } },
-        render: (_args, value) => huaToolText(JSON.stringify(value)),
-      },
-      execute(args, exec) {
-        try {
-          const canvasId = boundCanvas(host, agentFor(exec))
-          const target = resolve(host, canvasScope(host, canvasId), args.ref)
-          if (target.kind === 'image') throw new AssetToolError('HUA_ASSET_REF_INVALID', '请传入资产或状态引用。')
-          return Promise.resolve(host.assetActionsRemote.openImageNode({
-            canvasId, assetId: target.assetId,
-            ...(target.kind === 'variant' && { variantId: target.variantId }),
-          }))
-        } catch (error) {
-          throw serviceFailure(error, 'prepare_asset_node')
-        }
-      },
-    }))
-  })
+  const actions = new AssetActions(ctx)
+  const variantOutput = {
+    schema: { type: 'object', additionalProperties: false, properties: { ref: text, stateKey: text, title: text } },
+    render: (_args: object, value: { ref: string; title: string }) => huaToolText(`已保存状态「${value.title}」 ${value.ref}。`),
+  } as const
+  function savedVariant(id: AssetId, stateKey: string) {
+    const saved = ctx.storyAssets.get(id).variants.find(item => item.stateKey === stateKey)
+    if (!saved) throw new AssetToolError('HUA_ASSET_CONFLICT', '请用 asset_read 核对保存结果。')
+    return { ref: saved.refKey, stateKey, title: saved.title }
+  }
+  register(defineHuaTool({
+    name: 'create_variant',
+    description: '为资产新增状态。stateKey 是唯一且固定的状态键，title 是显示标题，如「少年」。',
+    hua: draft, parameters: { ref, stateKey: text, title: text }, output: variantOutput,
+    execute(args, exec) {
+      try {
+        const id = assetId(ctx, scopeFor(ctx, agentFor(exec)), args.ref)
+        const stateKey = args.stateKey.normalize('NFKC').trim()
+        actions.saveVariant({ assetId: id, mode: 'create', variant: { stateKey, title: args.title } }, agentOrigin(exec))
+        return Promise.resolve(savedVariant(id, stateKey))
+      } catch (error) {
+        throw serviceFailure(error, 'create_variant')
+      }
+    },
+  }))
+  register(defineHuaTool({
+    name: 'update_variant',
+    description: '按非默认状态引用修改标题，保留状态键与图片绑定。',
+    hua: draft, parameters: { ref: variantRef, title: text }, output: variantOutput,
+    execute(args, exec) {
+      try {
+        const { asset, variant } = variantFor(scopeFor(ctx, agentFor(exec)), args.ref)
+        actions.saveVariant({
+          assetId: asset.id, mode: 'edit', variantId: variant.id,
+          variant: { stateKey: variant.stateKey, title: args.title },
+        }, agentOrigin(exec))
+        return Promise.resolve(savedVariant(asset.id, variant.stateKey))
+      } catch (error) {
+        throw serviceFailure(error, 'update_variant')
+      }
+    },
+  }))
+  register(defineHuaTool({
+    name: 'prepare_asset_node',
+    description: '在当前画布定位或新建预填的图片生成节点。提供资产或状态引用。不会发起生成或收费。',
+    hua: { ...draft, produces: ['canvas'] },
+    parameters: { ref: { ...ref, description: '资产或状态引用。' } },
+    output: {
+      schema: { type: 'object', additionalProperties: false, properties: {
+        canvasId: text, nodeId: text, created: { type: 'boolean', required: true },
+      } },
+      render: (_args, value) => huaToolText(JSON.stringify(value)),
+    },
+    execute(args, exec) {
+      try {
+        const canvasId = boundCanvas(ctx, agentFor(exec))
+        const target = resolve(ctx, canvasScope(ctx, canvasId), args.ref)
+        if (target.kind === 'image') throw new AssetToolError('HUA_ASSET_REF_INVALID', '请传入资产或状态引用。')
+        return Promise.resolve(actions.openImageNode({
+          canvasId, assetId: target.assetId,
+          ...(target.kind === 'variant' && { variantId: target.variantId }),
+        }, agentOrigin(exec)))
+      } catch (error) {
+        throw serviceFailure(error, 'prepare_asset_node')
+      }
+    },
+  }))
 
   const imageWrite = { ...draft, produces: ['story-asset-image'] } as const
   register(defineHuaTool({

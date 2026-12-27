@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { parseStoryboardDocument } from '@hua/chains'
+import { selectedPromptVariant } from '@hua/compiler'
 import type {} from '@hua/documents'
 import { effectiveOutput } from '@hua/flows'
 import type { AssetDetail, AssetVariant } from '@hua/story-assets'
@@ -24,13 +25,20 @@ export function deletionPreview(ctx: Context, asset: AssetDetail, variant?: Asse
     return [...encoded.matchAll(/(?<!@)@([\w-]+)/g)].some(match => keys.has(match[0].slice(1)))
   }
 
+  function selectsVariant(text: string) {
+    return variant && selectedPromptVariant(asset, names.encode(text).text) === variant.id
+  }
+
   const references: string[] = []
   const linkedDocs = new Set<string>()
   for (const doc of ctx.documents.list(scope, { kind: 'storyboard' })) {
     const { content } = ctx.documents.read(doc.id)
-    if (!mentions(content)) continue
+    const parsed = parseStoryboardDocument(content).shots
+    const shots = parsed.filter(shot => mentions(shot.raw) || selectsVariant(shot.body)
+      || (shot.firstFrame && selectsVariant(shot.firstFrame)))
+    const unstructured = parsed.length === 0 && selectsVariant(content)
+    if (!shots.length && !mentions(content) && !unstructured) continue
     linkedDocs.add(doc.id)
-    const shots = parseStoryboardDocument(content).shots.filter(shot => mentions(shot.raw))
     const labels = shots.map(shot => `第${shot.index}镜${shot.shotId ? ' ' + shot.shotId : ''}`)
     references.push(`分镜《${doc.title}》(${doc.id}) ${labels.join('、') || '正文'}`)
   }

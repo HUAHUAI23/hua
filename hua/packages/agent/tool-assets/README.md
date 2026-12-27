@@ -28,6 +28,6 @@ Host 工具通过 `@hua/agent-kit` 注册 `asset_list`、`asset_read`、`create_
 
 本机表 `asset_image_requests` 在派发前记录会话、调用、画布节点与状态。任务成功后按原状态 ID 关联输出。重新加载工具时只核对未关联的任务，已关联的回执不会恢复用户后来移除的图片。生成成功但关联失败时，先检查资产状态和任务输出，避免再次计费。
 
-`list_reserved_refs` 列出当前作用域占用及删除后保留的引用键。`delete_variant` 只接受非默认状态引用，先报告该状态及图片涉及的分镜、节点和图片绑定数。用户确认后传回 `confirmation`，影响变化时须重新确认。仍被继承的状态不能删除。`update_asset_image` 用图片引用和 `caption` 修改说明，空字符串清除说明，保留主图选择。
+`list_reserved_refs` 列出当前作用域占用及删除后保留的引用键。`delete_variant` 只接受非默认状态引用，先报告该状态及图片涉及的分镜、节点和图片绑定数。分镜正文与首帧分别沿用编译器按资产引用、状态标题或状态键选图的规则。用户确认后传回 `confirmation`，影响变化时须重新确认。仍被继承的状态不能删除。`update_asset_image` 用图片引用和 `caption` 修改说明，空字符串清除说明，保留主图选择。
 
-界面 Host 的 `assetActionsRemote` 可用时，`create_variant` 用资产引用、唯一的 `stateKey` 和 `title` 新增状态，`update_variant` 用非默认状态引用修改标题。`prepare_asset_node` 接受资产或状态引用，在绑定画布复用或创建预填图片节点，不提交生成。这些操作沿用界面服务的写入来源。
+`create_variant` 用资产引用、唯一的 `stateKey` 和 `title` 新增状态，`update_variant` 用非默认状态引用修改标题。`prepare_asset_node` 接受资产或状态引用，在绑定画布复用或创建预填图片节点，不提交生成。状态写入和新建节点均记录助手会话与根调用 ID，可按该次调用撤销新建节点。
