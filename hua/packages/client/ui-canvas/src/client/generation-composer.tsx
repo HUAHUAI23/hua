@@ -283,10 +283,18 @@ export function GenerationComposer(props: CanvasComposerProps) {
     stored: string
     shown: string
   }>()
-  if (edit && (edit.id !== id || edit.names !== names || (edit.before !== data?.prompt && edit.stored !== data?.prompt))) {
+  const [focused, setFocused] = useState(false)
+  const [conflict, setConflict] = useState(false)
+  const changed = edit && edit.before !== data?.prompt && edit.stored !== data?.prompt
+  if (edit && (edit.id !== id || (edit.names !== names && !focused && !conflict))) {
     setEdit(undefined)
-  } else if (edit && edit.before !== data?.prompt) {
+    setConflict(false)
+  } else if (changed && !conflict) {
+    if (focused) setConflict(true)
+    else setEdit(undefined)
+  } else if (edit && !changed && edit.before !== data?.prompt) {
     setEdit({ ...edit, before: edit.stored })
+    setConflict(false)
   }
   const billing = props.billing
   const view = useSyncExternalStore(billing?.subscribe ?? noSubscription, billing?.get ?? noSnapshot)
@@ -335,7 +343,7 @@ export function GenerationComposer(props: CanvasComposerProps) {
     !busy && unknownRunKey && !runtime?.unknownConfirmed && confirmedUnknownKey !== unknownRunKey,
   )
   const mediaError = media.error ?? (readiness?.mediaIssue && t(readiness.mediaIssue))
-  const canRun = !choices.length && !controlsDisabled && !blocked && (!cloud || Boolean(price.quote))
+  const canRun = !conflict && !choices.length && !controlsDisabled && !blocked && (!cloud || Boolean(price.quote))
     && runStateReady && !isUnknownUnconfirmed && Boolean(flows) && (readiness?.canRun ?? false)
 
   const runtimeErrorMessage = runtime?.status === 'failed' || runtime?.error || runtime?.errorCode
@@ -443,10 +451,32 @@ export function GenerationComposer(props: CanvasComposerProps) {
           void handleRun()
         }}
       >
+        {conflict && edit ? <div className={css.promptConflict} role="status">
+          <span>{t('newerPrompt')}</span>
+          <q title={names.display(data.prompt)}>{names.display(data.prompt)}</q>
+          <button type="button" disabled={busy || props.disabled || !onChangeNode} onClick={() => {
+            setConflict(false)
+            setEdit({ ...edit, before: data.prompt })
+            onChangeNode?.({ ...data, prompt: edit.stored })
+          }}>{t('keepPrompt')}</button>
+          <button type="button" onClick={() => {
+            setConflict(false)
+            setEdit(undefined)
+          }}>{t('viewPrompt')}</button>
+        </div> :
+        <div className={css.promptHeading}>
+          <strong>{t('prompt')}</strong>
+          <span title={data.title}>{data.title}</span>
+        </div>}
         <div className={css.composeBody} {...media.handlers}>
           {media.content}
           <textarea aria-label={t('prompt')} placeholder={t(isVideo ? 'composeVideo' : 'composeImage')}
             disabled={busy || props.disabled} value={prompt}
+            onFocus={() => {
+              setFocused(true)
+              setEdit(current => current ?? { id, names, before: data.prompt, stored: data.prompt, shown: prompt })
+            }}
+            onBlur={() => { setFocused(false) }}
             onKeyDown={event => {
               if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
                 event.preventDefault()
@@ -457,6 +487,10 @@ export function GenerationComposer(props: CanvasComposerProps) {
               setActionError(undefined)
               const shown = event.target.value
               const stored = names.encode(shown).text
+              if (conflict && edit) {
+                setEdit({ ...edit, stored, shown })
+                return
+              }
               setEdit({ id, names, before: data.prompt, stored, shown })
               onChangeNode?.({ ...data, prompt: stored })
             }} />
@@ -584,14 +618,11 @@ export function GenerationComposer(props: CanvasComposerProps) {
                 <button
                   type="submit"
                   className={css.run}
-                  aria-label={t('run')}
                   title={t('runNodeAction')}
                   data-testid="node-run-button"
                   disabled={!canRun}
                 >
-                  <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M12 19V5M5 12l7-7 7 7" />
-                  </svg>
+                  {t('generate')}
                 </button>
                 {hasDownstream && flows?.runDownstream && <>
                   <button type="button" aria-label={t('rerunDownstream')} className={css.runOptions}

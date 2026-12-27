@@ -168,7 +168,7 @@ function miniMapColor(node: { selected?: boolean }) {
   return node.selected ? '#3779eb' : '#8497b6'
 }
 
-type Props = Pick<PropsRuntime<'hua.canvas.surface'>, 'canvasId' | 'conversationVisible' | 'onUndoChange' | 'closeSettings' | 'focus' | 'sectionFocus'> & PropsLocale<'huaFlow'> & Partial<PropsRenderSlots<'hua.canvas.stage' | 'hua.canvas.prompts'>> & {
+type Props = Pick<PropsRuntime<'hua.canvas.surface'>, 'canvasId' | 'conversationVisible' | 'onUndoChange' | 'onTopicChange' | 'closeSettings' | 'focus' | 'sectionFocus'> & PropsLocale<'huaFlow'> & Partial<PropsRenderSlots<'hua.canvas.stage' | 'hua.canvas.prompts'>> & {
   actions: Actions
   images: Images
   registry?: NodeUiRegistry
@@ -386,6 +386,7 @@ export function Surface({
   conversationVisible,
   onUndoChange,
   closeSettings,
+  onTopicChange,
   focus,
   sectionFocus,
   actions,
@@ -1636,6 +1637,11 @@ export function Surface({
   const selectedNode = useSyncExternalStore(subscribeSelectedNode, getSelectedNode, getSelectedNode)
   const SelectedComposer = selectedNode ? registry.get(selectedNode.data.nodeType)?.composer : undefined
   const selectedNodeId = selectedNode?.id
+  const selectedTitle = selectedNode?.data.title
+  useLayoutEffect(() => {
+    onTopicChange?.(selectedNodeId && selectedTitle !== undefined
+      ? toCanvasNodeReferenceInsert({ nodeId: selectedNodeId, title: selectedTitle }) : undefined)
+  }, [onTopicChange, selectedNodeId, selectedTitle])
   const changeSelectedVideoInput = useCallback(async (change: VideoInputChange) => {
     if (selectedNodeId) await changeVideoInput(selectedNodeId, change)
   }, [changeVideoInput, selectedNodeId])
@@ -1926,6 +1932,7 @@ export function Surface({
     const strip = card.querySelector(`.${css.outputStrip}`)
     // Reframe on selection and layout changes only. Panning and zooming remain under user control.
     const observer = new ResizeObserver(() => {
+      if (dock.querySelector(`.${css.promptConflict}`)) return
       const bounds = surface.getBoundingClientRect()
       const panel = dock.getBoundingClientRect()
       const box = card.getBoundingClientRect()

@@ -8,7 +8,7 @@ import type { CanvasLocaleKey } from './locales.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
-import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { ReferenceInsert } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-permission-presets/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -18,6 +18,7 @@ import {
   CanvasHome,
   SessionCanvas,
   CanvasPane,
+  CanvasTopicDock,
   type PaneInput,
   type CanvasFocus,
   type CanvasNodeReferenceItem,
@@ -106,6 +107,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
         onUndoChange?: (undo: (() => void) | undefined) => void
         /** Present settings while the toolbar supplies a close action. */
         closeSettings?: () => void
+        /** Only a single selected node can be the implicit subject of a message. */
+        onTopicChange?: (topic: ReferenceInsert | undefined) => void
         focus?: CanvasFocus
         sectionFocus?: { readonly sectionNodeId: import('@hua/ids').NodeId; readonly pinned?: boolean | undefined }
       }
@@ -261,6 +264,9 @@ function registerCanvas(ctx: Context): void {
     if (ctx.layout.panelInfo.getSnapshot().activePanelId === null) ctx.layout.selectPanel(PANEL_ID)
     return release
   })
+  ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+    name: 'conversation.input.dock', id: 'hua-canvas-topic', order: 10, locale: NS,
+  }, CanvasTopicDock))
   ctx.slots.inject('hua.canvas.conversation', () => ctx.slots.register({
     name: 'hua.canvas.conversation',
   }, ({ renderFactorySlot }) => renderFactorySlot('conversation.content', {
