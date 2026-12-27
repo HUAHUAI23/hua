@@ -197,9 +197,10 @@ export function ScriptDetailShell({
     setFocus(position)
   }, [actions, scope, view])
 
+  const failed = syncError !== undefined
   const focused = pending ? undefined : view
   const writing = useWriting({ actions, sessionId, view: focused, reload, navigate })
-  const manuscript = useManuscript({ actions, place, view: focused, reload })
+  const manuscript = useManuscript({ actions, place, view: focused, reload, paused: pending || failed || writing.busy || !!focused?.activeRun })
 
   // 助手在会话中开始写另一步时跟随过去，未保存的修改留在原步骤。
   const activeRun = view?.activeRun ?? undefined
@@ -224,7 +225,6 @@ export function ScriptDetailShell({
   ])
   const request = requests[requestKey] ?? ''
   const setRequest = useHandler((text: string) => { setRequests(all => ({ ...all, [requestKey]: text })) })
-  const failed = syncError !== undefined
   const connected = sessionId !== undefined
   const hasManuscript = manuscript.saved !== undefined || writing.candidate !== undefined
   // 读取下一个位置期间保持分栏，避免会话宽度来回跳动。
@@ -372,6 +372,7 @@ export function ScriptDetailShell({
       <WorkspaceSplit
         aside={!split || panel.closed ? undefined : focused ? (
           <ManuscriptPanel
+            place={place}
             actions={actions}
             documentCopy={documentCopy}
             expanded={expanded}

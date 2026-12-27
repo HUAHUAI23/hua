@@ -452,6 +452,25 @@
   overflow: auto;
 }
 
+.fontControls {
+  display: inline-flex;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.fontControls button {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  border-radius: 6px;
+  min-width: 28px;
+  height: 28px;
+  cursor: pointer;
+}
+
+.fontControls button:disabled { opacity: 0.4; cursor: default; }
+.fontControls button:enabled:hover { background: var(--dsw-alias-bg-module-platform); }
+
 .manuscriptFooter {
   display: flex;
   flex-wrap: wrap;

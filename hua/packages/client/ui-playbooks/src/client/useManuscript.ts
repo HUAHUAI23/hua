@@ -1,10 +1,11 @@
 /** 当前步骤已采用的稿件：版本、未保存修改与写入。未保存的修改保存在本机。 */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { BasisStaleness, DocumentContent, DocumentId, DocumentVersionMeta } from '@hua/documents/types'
 import type { Checkpoint, ScriptView } from '@hua/playbooks/types'
 import { isDocumentVersionConflict, mapPlaybookErrorKey } from './domain.ts'
 import type { PlaybooksLocaleKey } from './locales.ts'
+import { useHandler } from './useHandler.ts'
 import type { PlaceStore } from './place.ts'
 import type { PlaybooksActions } from './queries.ts'
 
@@ -44,11 +45,12 @@ export interface ManuscriptState {
  * @param options - Host 操作、本机记录、焦点视图和写入后的刷新。
  * @returns 焦点步骤的稿件。尚未采用过时 `saved` 为空。
  */
-export function useManuscript({ actions, place, view, reload }: {
+export function useManuscript({ actions, place, view, reload, paused }: {
   readonly actions: PlaybooksActions
   readonly place: PlaceStore
   readonly view: ScriptView | undefined
   readonly reload: () => void
+  readonly paused: boolean
 }): ManuscriptState {
   const saved = view?.checkpoints.at(-1)
   const id = saved?.documentId
@@ -101,10 +103,25 @@ export function useManuscript({ actions, place, view, reload }: {
   async function store(expected: number): Promise<number> {
     if (!id) throw new Error('Missing checkpoint')
     const { version } = await actions.saveSource(id, text, expected)
-    remember(undefined)
+    const latest = place.read().drafts[id]
+    if (latest === unsaved) remember(undefined)
+    else if (latest?.base === expected) remember(latest.content, version)
     setConflict(undefined)
     return version
   }
+
+  const save = useHandler(async (force = false) => {
+    if (!data || !unsaved || !dirty) return true
+    return submit(async () => { await store(force ? data.current.version : unsaved.base) })
+  })
+  const blocked = paused || busy || query.isFetching || !data || query.isError
+    || (id !== undefined && (conflict === id || failure?.id === id))
+  useEffect(() => {
+    if (blocked || !dirty) return
+    // 本机草稿随输入更新。等短暂停顿结束后再向 DOC 追加不可变版本。
+    const timer = setTimeout(() => { void save() }, 4000)
+    return () => { clearTimeout(timer) }
+  }, [blocked, dirty, id, text, save])
 
   return {
     saved,
@@ -120,10 +137,7 @@ export function useManuscript({ actions, place, view, reload }: {
       if (content === data.current.content) remember(undefined)
       else remember(content, unsaved ? unsaved.base : data.current.version)
     },
-    save: async force => {
-      if (!data || !unsaved || !dirty) return true
-      return submit(async () => { await store(force ? data.current.version : unsaved.base) })
-    },
+    save,
     discard: () => {
       remember(undefined)
       setConflict(undefined)
@@ -144,6 +158,10 @@ export function useManuscript({ actions, place, view, reload }: {
       })
     },
     retry: () => {
+      if (dirty && failure?.id === id && data && !busy && !paused && !query.isError) {
+        void save()
+        return
+      }
       setFailure(undefined)
       reload()
       void query.refetch()

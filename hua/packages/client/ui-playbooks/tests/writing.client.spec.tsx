@@ -454,6 +454,25 @@ describe('步骤历史', () => {
 })
 
 describe('稿件', () => {
+  it('连续输入合并保存，失败保留正文并可重试', async () => {
+    const { actions, adopt, open, documents, playbooks, work } = setup()
+    await adopt(at.outline)
+    const id = playbooks.read(work.id, at.outline).checkpoints[0]!.documentId
+    const saveSource = vi.spyOn(actions, 'saveSource').mockRejectedValueOnce(new Error('offline'))
+    await open()
+    fireEvent.click(steps()[0]!)
+    await screen.findByTestId('editor')
+    fireEvent.change(editor(), { target: { value: '第一句' } })
+    fireEvent.change(editor(), { target: { value: '第一句。第二句。' } })
+    await screen.findByText(zh.draftSaveFailed, {}, { timeout: 6000 })
+    expect(editor().value).toBe('第一句。第二句。')
+    expect(documents.read(id).version).toBe(1)
+    fireEvent.click(within(screen.getByRole('alert')).getByText(zh.retry))
+    await screen.findByText(zh.draftSaved)
+    expect(documents.read(id)).toMatchObject({ content: '第一句。第二句。', version: 2 })
+    expect(saveSource).toHaveBeenCalledTimes(2)
+  }, 10000)
+
   it('直接修改并保存，采用后才用于后续步骤', async () => {
     const { open, adopt, work, playbooks, documents } = setup()
     await adopt(at.outline)
@@ -487,7 +506,7 @@ describe('稿件', () => {
     const id = playbooks.read(work.id, at.outline).checkpoints[0]!.documentId
     fireEvent.change(editor(), { target: { value: '我的修改' } })
     documents.save(id, '助手的修改', { expectedVersion: 1, author: 'agent' })
-    fireEvent.click(button(zh.draftSave))
+    fireEvent.keyDown(editor(), { key: 's', ctrlKey: true })
     await screen.findByText(zh.draftConflict)
     expect(documents.read(id).content).toBe('助手的修改')
     expect(editor().value).toBe('我的修改')
@@ -557,7 +576,7 @@ describe('稿件', () => {
     fireEvent.click(steps()[0]!)
     await screen.findByTestId('editor')
     fireEvent.change(editor(), { target: { value: after + '\n手动补记' } })
-    fireEvent.click(button(zh.draftSave))
+    fireEvent.keyDown(editor(), { key: 's', ctrlKey: true })
     await waitFor(() => { expect(documents.read(id).version).toBe(4) })
     fireEvent.click(screen.getByRole('tab', { name: zh.tabVersions }))
     fireEvent.click(await screen.findByRole('button', { name: /v3 · AI/ }))
@@ -704,11 +723,15 @@ describe('位置与资料', () => {
     const panel = await open(store())
     fireEvent.click(steps()[0]!)
     await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    fireEvent.click(button(zh.fontLarger))
     fireEvent.change(editor(), { target: { value: '没写完' } })
     panel.unmount()
 
     mount(store())
     await waitFor(() => { expect(editor().value).toBe('没写完') })
+    expect(button(zh.fontReset).textContent).toBe('14')
+    fireEvent.click(button(zh.fontReset))
+    expect(button(zh.fontReset).textContent).toBe('13')
     expect(screen.getByTestId('script-detail-title').textContent).toBe('雾港密信')
     expect(steps()[0]!.getAttribute('aria-current')).toBe('step')
     fireEvent.click(screen.getByTestId('script-detail-back'))
