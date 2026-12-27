@@ -12,6 +12,7 @@
     { "path": "../../foundation/contracts" },
     { "path": "../../foundation/ids" },
     { "path": "../../canvas/canvas" },
+    { "path": "../tool-media" },
     { "path": "../agent-kit" }
   ]
 }

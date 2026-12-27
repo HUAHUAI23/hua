@@ -9,6 +9,9 @@
     { "path": "../../../../packages/core/tools" },
     { "path": "../../../../packages/util/brand" },
     { "path": "../../../../packages/util/error" },
+    { "path": "../knowledge" },
+    { "path": "../prompt-presets" },
+    { "path": "../free-chat" },
     { "path": "../agent-kit" },
     { "path": "../../content/documents" },
     { "path": "../../foundation/ids" }

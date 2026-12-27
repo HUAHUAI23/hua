@@ -1,3 +1,6 @@
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { JobId } from '@deepseek-ai/dsh-jobs'
@@ -6,7 +9,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as agentKit from '@hua/agent-kit'
 import type { CanvasService } from '@hua/canvas'
-import { createFakeCompose, type EditList } from '@hua/compose'
+import { ComposeError, createFakeCompose, type EditList } from '@hua/compose'
 import { ComposePlannerError, type ComposePlanner } from '@hua/compose-planner'
 import { LocalTaskError, type LocalTask, type LocalTasks } from '@hua/gen-tasks'
 import { ProjectIdSchema, ShotIdSchema } from '@hua/contracts'
@@ -35,7 +38,7 @@ function localTask(taskId: LocalTask['taskId'], owner = sessionId): LocalTask {
   }
 }
 
-async function setup(options: { attachFails?: boolean } = {}) {
+async function setup(options: { attachFails?: boolean; cwd?: string } = {}) {
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose() })
   await mountAgentLoopTestDependencies(ctx)
@@ -80,7 +83,7 @@ async function setup(options: { attachFails?: boolean } = {}) {
   })
   await ctx.plugin(plugin)
   const harness = await mountAgentLoopTestHarness(ctx)
-  const agent = await harness.create(sessionId)
+  const agent = await harness.create(sessionId, {}, options.cwd ? { cwd: options.cwd } : {})
   const invoke = (name: string, args: unknown = {}) => executeModelToolFixture(ctx, {
     name, agent, callId, arguments: args, signal: new AbortController().signal,
   })
@@ -206,4 +209,61 @@ describe('compose tools', () => {
       expect(JSON.stringify(response.content)).toContain(outcome.status === 'succeeded' ? outcome.outputMediaId : '条目 0')
     }
   })
+})
+
+it('reads the selected shots and preflights a draft without submitting or attaching a job', async () => {
+  const { invoke, plan, compose, create, attachJob } = await setup()
+  expect(await invoke('read_cut')).toMatchObject({ value: {
+    kind: 'planned', draft: edl, shots: [{ shotId, shotIndex: 1, mediaId: clip.mediaId, selected: true }],
+  } })
+  const estimate = await compose.validate(projectId, edl)
+  expect(estimate.requiredBytes).toBeGreaterThan(0)
+  expect(await invoke('check_cut', { edl })).toMatchObject({ value: { kind: 'validated', ...estimate } })
+  expect(plan).toHaveBeenCalledOnce()
+  expect(await invoke('check_cut')).toMatchObject({ value: { kind: 'validated', ...estimate } })
+  plan.mockImplementationOnce(() => {
+    throw new ComposePlannerError('HUA_COMPOSE_PLANNER_AMBIGUOUS', { issues: [
+      { reason: 'multiple_nodes', itemIndex: 0, shotIndex: 3, shotId, message: '多个候选' },
+      { reason: 'missing_output', itemIndex: 1, shotIndex: 5, message: '缺少选版' },
+    ] })
+  })
+  expect(await invoke('read_cut')).toMatchObject({ value: { kind: 'invalid', issues: [
+    { index: 0, shotIndex: 3, shotId, code: 'multiple_nodes' }, { index: 1, shotIndex: 5, code: 'missing_output' },
+  ] } })
+  const validate = vi.spyOn(compose, 'validate')
+  validate.mockRejectedValueOnce(new ComposeError('HUA_COMPOSE_NO_SPACE'))
+  expect(await invoke('check_cut')).toMatchObject({ value: { kind: 'invalid', issues: [{ section: 'general', code: 'HUA_COMPOSE_NO_SPACE' }] } })
+  validate.mockRejectedValueOnce(new ComposeError('HUA_COMPOSE_MEDIA_UNAVAILABLE', { section: 'tracks', itemIndex: 2 }))
+  expect(await invoke('check_cut')).toMatchObject({ value: { issues: [{ section: 'tracks', index: 2, code: 'HUA_COMPOSE_MEDIA_UNAVAILABLE' }] } })
+  expect(await invoke('check_cut', { edl: { ...edl, clips: [{ ...clip, outMs: -1 }] } })).toMatchObject({
+    value: { kind: 'invalid', issues: { 0: { section: 'clips', index: 0 } } },
+  })
+  expect(create).not.toHaveBeenCalled()
+  expect(attachJob).not.toHaveBeenCalled()
+})
+
+it('exports only owned completed movies inside the workspace and keeps an existing file', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'hua-export-movie-'))
+  onTestFinished(() => rm(cwd, { recursive: true, force: true }))
+  const tools = await setup({ cwd })
+  const { ctx, invoke, compose, tasks } = tools
+  const source = join(cwd, 'source.mp4')
+  await writeFile(source, 'clip')
+  ctx.provide('mediaStore', { get: () => ({ bytes: 4 }), pathFor: () => source })
+  await invoke('compose_final_cut')
+  const taskId = tools.taskId()
+  const args = { taskId, directory: 'exports' }
+  expect(await invoke('export_movie', args)).toMatchObject({ isError: true })
+  await compose.start(projectId, taskId)
+  compose.settle(projectId, taskId, { status: 'succeeded', outputMediaId: newMediaObjectId() })
+  expect(await invoke('export_movie', { taskId, directory: '..' })).toMatchObject({ isError: true })
+  const path = join('exports', taskId + '.mp4')
+  expect(await invoke('export_movie', args)).toMatchObject({ isError: false, value: { path, taskId } })
+  expect(await readFile(join(cwd, path), 'utf8')).toBe('clip')
+  await writeFile(join(cwd, path), 'keep')
+  expect(await invoke('export_movie', args)).toMatchObject({ isError: true, error: { info: { code: 'HUA_MEDIA_EXPORT_EXISTS' } } })
+  expect(await readFile(join(cwd, path), 'utf8')).toBe('keep')
+  tasks.set(taskId, localTask(taskId, SessionId('foreign')))
+  expect(await invoke('export_movie', { taskId, directory: 'other' })).toMatchObject({ isError: true })
+  expect((await readdir(cwd)).sort()).toEqual(['exports', 'source.mp4'])
 })

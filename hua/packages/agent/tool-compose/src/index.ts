@@ -7,6 +7,7 @@ import { canvasProject } from '@hua/canvas'
 import { ComposeError, ComposeTaskIdSchema, EditListSchema, type ComposeView, type EditList } from '@hua/compose'
 import { ComposePlannerError } from '@hua/compose-planner'
 import { ShotIdSchema } from '@hua/contracts'
+import { exportMovieFile } from '@hua/tool-media'
 import { LocalTaskError } from '@hua/gen-tasks'
 
 export const name = 'hua-tool-compose'
@@ -113,7 +114,82 @@ export function apply(ctx: Context): void {
   ctx.inject(['composePlanner', 'compose', 'localTasks'], registerComposeTools)
 }
 
+const read = { sideEffect: 'read', kind: 'instant' } as const
+const render = (_: object, value: object) => huaToolText(JSON.stringify(value))
+const cutOutput = {
+  schema: { type: 'object', additionalProperties: false, properties: {
+    kind: requiredString, draft: edl, durationMs: { type: 'integer' }, requiredBytes: { type: 'integer' },
+    shots: { type: 'array', items: { type: 'json' } },
+    issues: { type: 'array', items: { type: 'json' } },
+  } }, render,
+} as const
+
+function planCut(ctx: Context, target: ReturnType<typeof binding>) {
+  const { canvasId, projectId } = target
+  try {
+    const { edl: draft, shots, durationMs } = ctx.composePlanner.plan({ scope: { kind: 'project', id: projectId }, canvasId })
+    return {
+      kind: 'planned' as const, durationMs,
+      draft: { ...draft, clips: [...draft.clips], tracks: [...draft.tracks], captions: [...draft.captions] },
+      shots: shots.map(({ itemIndex, shotIndex, shotId, nodeId, mediaId, selected }) =>
+        ({ itemIndex, shotIndex, shotId, nodeId, mediaId, selected })),
+    }
+  } catch (error) {
+    if (!(error instanceof ComposePlannerError)) throw error
+    const issues = error.issues.length ? error.issues.map(({ itemIndex, shotIndex, shotId, reason }) => ({
+      section: itemIndex === undefined ? 'general' : 'clips', code: reason,
+      ...(itemIndex !== undefined && { index: itemIndex }), ...(shotIndex !== undefined && { shotIndex }), ...(shotId && { shotId }),
+    })) : [{ section: error.itemIndex === undefined ? 'general' : 'clips', code: error.code,
+      ...(error.itemIndex !== undefined && { index: error.itemIndex }) }]
+    return { kind: 'invalid' as const, issues }
+  }
+}
+
 function registerComposeTools(ctx: Context): void {
+  ctx.huaTools.register(defineHuaTool({
+    name: 'read_cut', description: '读取当前项目镜头选版、镜号和剪辑清单 draft，或返回逐镜问题。', parameters: {},
+    hua: read, output: cutOutput,
+    execute(_, exec) { return Promise.resolve(planCut(ctx, binding(ctx, exec))) },
+  }))
+  ctx.huaTools.register(defineHuaTool({
+    name: 'check_cut', description: '预检当前选版或传入的 edl，返回时长、所需磁盘字节或错误行（index 从 0 开始）。不提交任务。',
+    parameters: { edl }, hua: read, output: cutOutput,
+    async execute(args, exec) {
+      const target = binding(ctx, exec)
+      const plan = args.edl ? undefined : planCut(ctx, target)
+      if (plan?.kind === 'invalid') return plan
+      const parsed = EditListSchema.safeParse(args.edl ?? plan?.draft)
+      if (!parsed.success) {
+        return { kind: 'invalid', issues: parsed.error.issues.map(({ path: [section, index, field] }) => ({
+          section: section === 'clips' || section === 'tracks' || section === 'captions' ? section : 'general',
+          ...(typeof index === 'number' && { index }), code: typeof field === 'string' ? field : 'HUA_COMPOSE_INVALID_EDL',
+        })) }
+      }
+      try {
+        return { kind: 'validated', ...await ctx.compose.validate(target.projectId, parsed.data) }
+      } catch (error) {
+        if (!(error instanceof ComposeError)) throw error
+        const { code, section, itemIndex } = error
+        return { kind: 'invalid', issues: [itemIndex === undefined ? { section: 'general', code }
+          : { section: section ?? 'clips', index: itemIndex, code }] }
+      }
+    },
+  }))
+  ctx.huaTools.register(defineHuaTool({
+    name: 'export_movie', description: '将成功的合成任务导出到会话允许的目录，返回相对路径。以任务 ID 命名 MP4，不覆盖已有文件。',
+    parameters: { taskId: requiredString, directory: requiredString },
+    hua: { sideEffect: 'draft', kind: 'instant' },
+    output: { schema: { type: 'object', additionalProperties: false, properties: { taskId: requiredString, path: requiredString } }, render },
+    async execute({ taskId, directory }, exec) {
+      const owned = taskForSession(ctx, taskId, exec)
+      if (!owned) throw new HarnessError('当前会话或项目中找不到该合成任务。', 'HUA_COMPOSE_NOT_FOUND')
+      const task = ctx.compose.get(owned.projectId, owned.taskId)
+      if (task.status !== 'succeeded' || !task.outputMediaId) {
+        throw new HarnessError('该任务没有可导出的成片，请用 check_task 查看进度。', 'HUA_COMPOSE_NOT_FOUND')
+      }
+      return { taskId, path: await exportMovieFile(ctx, exec, directory, task.outputMediaId, owned.taskId) }
+    },
+  }))
   ctx.huaTools.register(defineHuaTool({
     name: 'compose_final_cut',
     description: '仅在用户明确要求合成成片时调用。固定当前项目分镜的已选版本，提交本地免费任务。不能导出或覆盖外部文件。',

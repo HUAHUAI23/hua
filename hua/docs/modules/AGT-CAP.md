@@ -92,16 +92,16 @@
 | `storyAssets.watch` | 纯显示状态 | — | 资产目录变动通知 |
 | `assetActions.saveVariant` | 已有工具 | `create_variant`、`update_variant` | A2 · 独立新增状态、改状态标题，返回状态引用 |
 | `assetActions.openImageNode` | 已有工具 | `prepare_asset_node` | A3 · 取或建预填节点，返回节点 ID，不触发 #817 的付费生成 |
-| `knowledge.listCollections` | 缺工具 | `list_collections` | K1 · 返回库 ID 与名称 |
-| `knowledge.createCollection` | 缺工具 | `create_collection` | K1 · 返回新库 ID |
-| `knowledge.importEntry` | 缺工具 | `import_knowledge` | K2 · 返回所属库和条目 ID |
-| `freeChat.getBinding` | 缺工具 | `read_chat_binding` | K3 · 会话当前知识库与预设 |
-| `freeChat.setCollection` | 缺工具 | `select_collection` | K3 · 选择或清除会话知识库，返回绑定 |
-| `freeChat.setPreset` | 缺工具 | `select_preset` | K3 · 选择或清除对话预设，返回绑定 |
-| `promptPresets.list` | 缺工具 | `list_presets` | P1 · 对话预设目录与内容 |
-| `promptPresets.create` | 缺工具 | `create_preset` | P1 · 新预设 ID |
-| `promptPresets.update` | 缺工具 | `update_preset` | P2 · 更新后的预设 |
-| `promptPresets.delete` | 缺工具 | `delete_preset` | P2 · 删除结果 |
+| `knowledge.listCollections` | 已有工具 | `list_collections` | 返回库 ID 与名称 |
+| `knowledge.createCollection` | 已有工具 | `create_collection` | 返回新库 ID |
+| `knowledge.importEntry` | 已有工具 | `import_knowledge` | 返回所属库和条目 ID |
+| `freeChat.getBinding` | 已有工具 | `read_chat_binding` | 会话当前知识库与预设 |
+| `freeChat.setCollection` | 已有工具 | `select_collection` | 选择或清除会话知识库，返回绑定 |
+| `freeChat.setPreset` | 已有工具 | `select_preset` | 选择或清除对话预设，返回绑定 |
+| `promptPresets.list` | 已有工具 | `list_presets` | 对话预设目录与内容 |
+| `promptPresets.create` | 已有工具 | `create_preset` | 新预设 ID |
+| `promptPresets.update` | 已有工具 | `update_preset` | 更新后的预设 |
+| `promptPresets.delete` | 已有工具 | `delete_preset` | 删除结果 |
 | `promptPacks.catalog` | 已有工具 | `prompt_pack_list` | 包目录、当前选择和切换版本 |
 | `promptPacks.readPackage` | 已有工具 | `prompt_pack_read` | 按包、链和语言读取有序模块，含停用项 |
 | `promptPacks.preview` | 已有工具 | `prompt_pack_preview` | 系统协议、启用模块和输出要求 |
@@ -154,12 +154,12 @@
 | `reference.save` | 本人操作 | — | 按 #809 保留本人对原片分镜的校正，助手读取校正结果后另写新分镜 |
 | `reference.cancel` | 已有工具 | `cancel_task` | 按运行 ID 取消，也可按作业 ID 用 `job_kill` 取消 |
 | `reference.watch` | 纯显示状态 | — | 目录和进度变动通知 |
-| `compose.plan` | 缺工具 | `read_cut` | C5 · 可独立查看当前镜头选版清单或逐镜诊断 |
-| `compose.validate` | 缺工具 | `check_cut` | C5 · 不提交任务即返回时长、空间估算或错误行 |
+| `compose.plan` | 已有工具 | `read_cut` | 可独立查看当前镜头选版清单或逐镜诊断 |
+| `compose.validate` | 已有工具 | `check_cut` | 不提交任务即返回时长、空间估算或错误行 |
 | `compose.create` | 已有工具 | `compose_final_cut` | 提交固定选版清单，返回任务 ID |
 | `compose.cancel` | 已有工具 | `cancel_task` | 取消当前项目内手动或本会话发起的合成 |
 | `compose.watch` | 纯显示状态 | — | 项目合成状态推送，项目任务发现见 T1 |
-| `compose.save` | 缺工具 | `export_movie` | C6 · 复制合成结果到允许目录，返回相对路径，系统文件选择仍由本人完成 |
+| `compose.save` | 已有工具 | `export_movie` | 复制合成结果到允许目录，返回相对路径，系统文件选择仍由本人完成 |
 | `generation.models` | 已有工具 | `list_models` | M1 · 生成设置中的可用模型 |
 | `huaExtensions.listSkills` | 纯显示状态 | — | #859 · 技能安装位置与启停状态，可调用技能由底座目录提供 |
 | `huaExtensions.installSkill` | 本人操作 | — | #859 · 用户授权安装本机第三方技能 |
@@ -263,6 +263,16 @@
 | `generate_video` | 生成 | 是 | `generate_video` | 视频任务 ID |
 | `flow_run` | 流程 | 有重叠 | `run_flow` | 按组或指定成员返回一次运行 ID，兼容已有单节点调用 |
 | `run_downstream` | 流程 | 是 | `run_downstream` | 从起点到可选终点汇总审批，返回起点运行 ID |
+| `list_collections` | 知识库 | 是 | `list_collections` | 返回库 ID 与名称 |
+| `create_collection` | 知识库 | 是 | `create_collection` | 返回新库 ID |
+| `import_knowledge` | 知识库 | 是 | `import_knowledge` | 返回所属库和条目 ID |
+| `read_chat_binding` | 对话 | 是 | `read_chat_binding` | 会话当前知识库与预设 |
+| `select_collection` | 对话 | 是 | `select_collection` | 选择或清除会话知识库，返回绑定 |
+| `select_preset` | 对话 | 是 | `select_preset` | 选择或清除对话预设，返回绑定 |
+| `list_presets` | 对话预设 | 是 | `list_presets` | 对话预设目录与内容 |
+| `create_preset` | 对话预设 | 是 | `create_preset` | 新预设 ID |
+| `update_preset` | 对话预设 | 是 | `update_preset` | 更新后的预设 |
+| `delete_preset` | 对话预设 | 是 | `delete_preset` | 删除结果 |
 | `list_tasks` | 任务 | 是 | `list_tasks` | 当前画布或项目的分页任务、流程与节点状态 |
 | `list_node_attempts` | 任务 | 是 | `list_node_attempts` | 当前节点的生成尝试、时间、提示词与错误码 |
 | `retry_download` | 任务 | 是 | `retry_download` | 沿用任务恢复原产物下载 |
@@ -270,6 +280,9 @@
 | `retry_task` | 任务 | 是 | `retry_task` | 失败任务重新估价审批后返回原任务 ID 和状态版本 |
 | `check_task` | 任务 | 是 | `check_task` | 状态、进度、费用、结果 ID 和失败原因，查询工作台任务时核对回执（#816） |
 | `cancel_task` | 任务 | 是 | `cancel_task` | 取消结果与已发生费用（#816） |
+| `read_cut` | 成片 | 是 | `read_cut` | 当前镜号、选版和剪辑清单或逐镜问题 |
+| `check_cut` | 成片 | 是 | `check_cut` | 预检时长、所需字节或错误行，不创建任务 |
+| `export_movie` | 成片 | 是 | `export_movie` | 任务 ID 和允许目录下新建的 MP4 相对路径 |
 | `compose_final_cut` | 成片 | 是 | `compose_movie` | 成片任务 ID，选版检查内置 |
 | `write_script` | 剧本 | 是 | `write_script` | 新剧本文档、正文与版本 |
 | `revise_script` | 剧本 | 是 | `revise_script` | 原剧本的新版本与正文 |

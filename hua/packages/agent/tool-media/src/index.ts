@@ -20,6 +20,7 @@ import { createCanvasImportMediaTool, type CanvasImportMediaResult, type Importe
 import type { MediaTransferProgress } from './job.ts'
 import { CanvasMediaToolError } from './sandbox.ts'
 
+export { exportMovieFile } from './export.ts'
 export { createCanvasExportMediaTool, createCanvasImportMediaTool, CanvasMediaToolError }
 export type {
   CanvasExportMediaResult,

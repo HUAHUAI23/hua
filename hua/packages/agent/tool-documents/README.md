@@ -14,3 +14,9 @@
 创建、恢复和保存的模型结果只含动作、文档 ID 和版本号。`presentationMeta` 使用 `hua.document.changed.v1`，其中 `version` 为展示格式版本 1，`documentVersion` 为写入后的文档版本，另含 `action`、`documentId` 与 `basisRefs`。正文不进入写入结果。
 
 用 `list_doc_versions` 按 `offset` 和 `limit` 分页查看历史，用 `check_doc_sources` 核对当前版本的上游变化。`restore_doc_version` 需要 `documentId`、历史 `version` 和当前 `expectedVersion`，成功后追加一版并保留原依据。冲突时先重读当前版本并确认恢复意图。
+
+## 自由对话
+
+加载知识库、预设和会话绑定服务后，助手可用 `list_collections`、`create_collection` 和 `import_knowledge` 管理本地资料。导入传入名称、来源类型和已读取的正文，工具不读取文件路径。用 `list_presets`、`create_preset`、`update_preset` 和 `delete_preset` 管理对话模板。
+
+`read_chat_binding` 读取调用会话的选择。`select_collection` 的 collectionId 和 `select_preset` 的 id 分别传 null 清除。套用时按 values 渲染，之后修改或删除模板不会更改已选文本。
