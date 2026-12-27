@@ -98,14 +98,14 @@ async function createRealToolHost(sessionBudgetCny: number | 'unlimited' = 0.45)
   })
   await ctx.plugin(playbooks)
 
-  const openBoundAgent = async (name: string) => {
+  const openBoundAgent = async (name: string, bind = true) => {
     const { agent } = await ctx.agents.create({
       sessionId: SessionId(name),
       agentOptions: ROUTE,
       setup: async scoped => { await scoped.plugin(tools) },
     })
     const createdCanvas = ctx.canvas.create({ title: name })
-    ctx.canvas.bindSession(createdCanvas.id, agent.session.id)
+    if (bind) ctx.canvas.bindSession(createdCanvas.id, agent.session.id)
     const scope = { kind: 'canvas', id: createdCanvas.id } as const
     let seq = 0
     const invoke = (tool: string, args: object) => executeModelToolFixture(ctx, {
@@ -120,6 +120,14 @@ async function createRealToolHost(sessionBudgetCny: number | 'unlimited' = 0.45)
 
   return { ctx, stream, openBoundAgent }
 }
+
+it('普通对话列作品和检查未知任务不建图', async () => {
+  const { ctx, openBoundAgent } = await createRealToolHost('unlimited')
+  const chat = await openBoundAgent('no-target', false)
+  expect(await chat.invoke('read', { view: 'scripts' })).toMatchObject({ isError: false, value: { items: [] } })
+  expect((await chat.invoke('check_task', { taskId: 'unknown' })).isError).toBe(true)
+  expect(ctx.canvasSelection.current(ctx.canvas, chat.agent.session)).toBeUndefined()
+})
 
 it('真实 Host 装配下 Agent 工具完成发布、建剧、紧预算单次计费运行、采纳与交接，并阻断跨画布越权', async () => {
   // 预算 0.20 CNY：仅够容纳单次上限 (~0.116 CNY)，若 dispatching 与服务内复核重复计费 (>0.232 CNY) 则会被误拒。

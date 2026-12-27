@@ -531,6 +531,13 @@ it('照这个节奏做一条新的：只用会话拆解附件，按镜头时间�
   await verifyHandoff(ctx, canvasId, { documentId: doc.id, version: ctx.documents.read(doc.id).version, source: 'document', shots })
 })
 
+it('普通对话查参考片与未知任务不创建画布', async () => {
+  const { ctx, agent, invoke } = await setup('', true)
+  expect(await invoke('read', {})).toMatchObject({ isError: false, value: { bindings: [] } })
+  expect((await invoke('check_task', { taskId: 'unknown' })).isError).toBe(true)
+  expect(ctx.canvasSelection.current(ctx.canvas, agent.session)).toBeUndefined()
+})
+
 it('未绑定画布时从对话附件拆解、改稿、插入、独立运行与重编', async () => {
   const { ctx, agent, invoke, jobs, vision, mediaId, approval } = await setupChat()
   expect(ctx.canvas.canvasForSession(sessionId)).toBeUndefined()

@@ -11,7 +11,7 @@
 | `list_canvases` | `read` | — | 列出可用画布与当前项，不创建画布。 |
 | `create_canvas` | `draft` | — | 新建画布并选中。 |
 | `open_canvas` | `draft` | — | 仅切换当前会话的操作目标，不导航或改绑主会话。 |
-| `canvas_read` | `read` | —（`canvas.read`） | 分页读取当前画布节点与关联连线摘要，或按 `nodeIds` + `depth: "full"` 读取完整节点字段与关联连线。 |
+| `canvas_read` | `read` | —（`canvas.read`） | 没有操作画布时返回空节点和连线，省略画布 ID。分页读取当前画布节点与关联连线摘要，或按 `nodeIds` + `depth: "full"` 读取完整节点字段与关联连线。 |
 | `canvas_add_nodes` | `draft` | `add_node`（含可选 `ensure_section`、`insert_section_nodes`） | 批量新建 `text`、`image_generation`、`video_generation`、`local_upload`、`document_ref` 节点，可选指定初始 `frame` 或归入剧集托管分区 `section`。分区的 `scriptId` 和 `episode` 原样取自 `playbook_handoff` 的 `episodeId`。 |
 | `canvas_update_node` | `draft` | `update_node`（跨槽位移动上游连线时同事务组合 `disconnect` + `connect`） | 修改单个已有节点的可编辑内容字段（标题、正文、提示词、模型、参数、媒体输入槽位、本地媒体或文档引用）。 |
 | `canvas_move_nodes` | `draft` | `move`（移动分组时含全部后代；清空普通组最后成员并 `detach` 时同事务 `ungroup`） | 批量修改任意类型节点的位置 `position`、非分组节点的尺寸 `size`，或将分组内节点移出分组（`detach: true`）。 |

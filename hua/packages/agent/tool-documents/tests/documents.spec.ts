@@ -21,7 +21,7 @@ const scope = { kind: 'project', id: newProjectId() } as const
 const draft = { kind: 'script', title: '序幕', content: '开场🌙夜景' } as const
 const input = { ...draft, author: 'person' } as const
 
-async function fixture() {
+async function fixture(bound = true) {
   const { database, cleanup } = openTestDatabase()
   onTestFinished(cleanup)
   const ctx = new Context()
@@ -32,7 +32,7 @@ async function fixture() {
   await ctx.plugin(kit)
   ctx.provide('storyAssets', createFakeStoryAssets())
   const canvasId = newCanvasId()
-  ctx.provide('canvas', { get: () => ({ id: canvasId, projectId: scope.id }), canvasForSession: () => canvasId })
+  ctx.provide('canvas', { get: () => ({ id: canvasId, projectId: scope.id }), canvasForSession: () => bound ? canvasId : undefined })
   const harness = await mountAgentLoopTestHarness(ctx)
   const agent = await harness.create(sessionId)
   const registration = agent.ctx.plugin(plugin)
@@ -54,6 +54,14 @@ it('keeps read and draft metadata local and removes it with the plugin', async (
   }
   await registration.dispose()
   expect(ctx.huaTools.list(agent)).toEqual([])
+})
+
+it('lists no documents without a target and still respects an explicit scope', async () => {
+  const { ctx, agent, invoke, remote } = await fixture(false)
+  remote.create(scope, input)
+  expect(await invoke('doc_list', {})).toMatchObject({ isError: false, value: { documents: [] } })
+  expect(await invoke('doc_list', { scope })).toMatchObject({ value: { documents: [{ title: input.title }] } })
+  expect(ctx.canvasSelection.current(ctx.canvas, agent.session)).toBeUndefined()
 })
 
 it('lists the same filtered scope as Remote and creates an agent-authored first version', async () => {

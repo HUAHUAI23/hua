@@ -13,7 +13,7 @@ import type {} from './host.ts'
 import { analyze, integer, numberField, only, query, read, required, shot, strings, text, update } from './parameters.ts'
 
 export const name = 'hua-tool-reference'
-export const inject = ['huaTools', 'referenceTools', 'referenceVideo']
+export const inject = ['huaTools', 'referenceTools', 'referenceVideo', 'canvas', 'canvasSelection']
 
 const binding = { referenceId: required, documentId: required, mediaId: required, durationMs: numberField }
 const run = { runId: required, jobId: required, state: required, done: numberField, total: numberField, errorCode: text }
@@ -146,21 +146,26 @@ export function apply(ctx: Context): void {
       referenceId: text, mediaId: text, documentId: text, version: integer, nextCursor: text, brief: details,
       run: { type: 'object', additionalProperties: false, properties: { ...run, limitations: strings } }, shots: { type: 'array', items: pageShot },
     }),
-    execute: (args, exec) => invoke(exec, read, args, scope => {
-      if (args.referenceId === undefined) {
-        if (Object.keys(args).length) throw new ToolArgsError(['读取分镜请提供 referenceId。'])
-        return { bindings: service.list(scope).map(identify) }
+    execute(args, exec) {
+      if (args.referenceId === undefined && Object.keys(args).length) throw new ToolArgsError(['读取分镜请提供 referenceId。'])
+      if (exec.agent && !ctx.canvasSelection.current(ctx.canvas, exec.agent.session)) {
+        only(args, read)
+        return Promise.resolve({ bindings: [] })
       }
-      const id = brandString<ReferenceId>(args.referenceId)
-      const requested = query(args)
-      const runId = requested.runId ?? tools.readEditor(id).runId
-      const { reference, version, shots, nextCursor, run } = service.read(id, { ...requested, ...runId && { runId } })
-      return { referenceId: reference.referenceId, documentId: reference.documentId, mediaId: reference.mediaId, version, brief: tools.readBrief(id),
-        ...run && { run: { ...status(run), ...run.errorCode && { limitations: [...tools.getRun(run.runId).limitations] } } }, ...nextCursor && { nextCursor }, shots: shots.map(item => view(item, args.shotId !== undefined)) }
-    }),
+      return invoke(exec, read, args, scope => {
+        if (args.referenceId === undefined) return { bindings: service.list(scope).map(identify) }
+        const id = brandString<ReferenceId>(args.referenceId)
+        const requested = query(args)
+        const runId = requested.runId ?? tools.readEditor(id).runId
+        const { reference, version, shots, nextCursor, run } = service.read(id, { ...requested, ...runId && { runId } })
+        return { referenceId: reference.referenceId, documentId: reference.documentId, mediaId: reference.mediaId, version, brief: tools.readBrief(id),
+          ...run && { run: { ...status(run), ...run.errorCode && { limitations: [...tools.getRun(run.runId).limitations] } } }, ...nextCursor && { nextCursor }, shots: shots.map(item => view(item, args.shotId !== undefined)) }
+      })
+    },
   }))
 
   ctx.huaTools.registerTask('reference', async (id, exec, cancel) => {
+    if (!exec.agent || !ctx.canvasSelection.current(ctx.canvas, exec.agent.session)) return
     try {
       return await invoke(exec, {}, {}, () => {
         const runId = brandString<RefRunId>(id)

@@ -154,7 +154,7 @@ export function apply(ctx: Context): void {
 
   ctx.huaTools.register(defineHuaTool({
     name: 'doc_list',
-    description: '查找项目或独立画布中的文档。需要作用域 ID，返回标题、ID、类型和当前版本，不含正文。只读免费。',
+    description: '查找项目或独立画布中的文档。省略作用域时读取当前画布，无画布返回空列表。返回标题、ID、类型和当前版本，不含正文。只读免费。',
     parameters: listParameters,
     hua: { sideEffect: 'read', kind: 'instant' },
     output: {
@@ -178,6 +178,7 @@ export function apply(ctx: Context): void {
     },
     execute: (args, exec) => call(listParameters, args, () => {
       const { offset, limit } = page(args, maxList)
+      if (!args.scope && exec.agent && !ctx.canvasSelection.current(ctx.canvas, exec.agent.session)) return { documents: [] }
       const views = documents.list(parseScope(ctx, exec, args.scope), args.kind ? { kind: args.kind } : undefined)
       return {
         documents: views.slice(offset, offset + limit).map(({ id, title, kind, currentVersion }) => ({ id, title, kind, currentVersion })),

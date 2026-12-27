@@ -7,7 +7,7 @@ import { NodeIdSchema, NodeTypeSchema } from '@hua/contracts'
 import type { NodeId } from '@hua/ids'
 import { canvasToolMetadata } from './metadata.ts'
 import type { CanvasNodeDetail, CanvasReadNode, CanvasReadPresentation, CanvasReadResult } from './types.ts'
-import { CanvasToolError, canvasFailure, canvasForAgent, requireAgent } from './tool-utils.ts'
+import { CanvasToolError, canvasFailure, requireAgent } from './tool-utils.ts'
 import type { CanvasToolLogger, CanvasToolService } from './tool-utils.ts'
 
 const DEFAULT_PAGE_SIZE = 100
@@ -26,7 +26,7 @@ const output = {
   schema: {
     type: 'object',
     properties: {
-      canvasId: { type: 'string', required: true },
+      canvasId: { type: 'string' },
       seq: { type: 'integer', required: true },
       depth: { type: 'string', required: true, enum: ['summary', 'full'] },
       totalNodes: { type: 'integer', required: true },
@@ -47,7 +47,7 @@ const output = {
     type: 'text' as const,
     text: JSON.stringify(value),
   }],
-  presentationMeta: (args: ReadCanvasArgs, value: CanvasReadResult): JsonValue => ({
+  presentationMeta: (args: ReadCanvasArgs, value: CanvasReadResult): JsonValue => value.canvasId === undefined ? null : ({
     schema: 'hua.canvas.read.v1',
     version: 1,
     canvasId: value.canvasId,
@@ -69,7 +69,7 @@ interface ReadCanvasArgs {
   readonly limit?: number
 }
 
-/** Define a bounded, replayable read over the Agent's main-session canvas. */
+/** Read the selected canvas without creating one for an empty conversation. */
 export function createCanvasReadTool(canvas: CanvasToolService, logger?: CanvasToolLogger): HuaToolDefinition {
   return defineHuaTool({
     name: 'canvas_read',
@@ -105,10 +105,16 @@ export function createCanvasReadTool(canvas: CanvasToolService, logger?: CanvasT
       if (depth === 'full' && nodeIds === undefined) {
         throw new CanvasToolError('HUA_CANVAS_INVALID_ARGS', 'Specify one or more node IDs when requesting full node details.')
       }
-      const canvasId = canvasForAgent(canvas, agent, logger, 'canvas_read')
       let snapshot
       try {
-        snapshot = canvas.read(canvasId)
+        const selection = agent.ctx.get('canvasSelection')
+        const id = selection ? selection.current(canvas, agent.session) : canvas.canvasForSession(agent.session.id)
+        if (!id) {
+          return Promise.resolve({
+            seq: 0, depth, totalNodes: 0, returnedNodes: 0, edgeCount: 0, edges: [], typeCounts: countNodeTypes([]), nodes: [],
+          })
+        }
+        snapshot = canvas.read(id)
       } catch (error) {
         throw canvasFailure(error, logger, 'canvas_read')
       }
@@ -132,7 +138,7 @@ export function createCanvasReadTool(canvas: CanvasToolService, logger?: CanvasT
         .filter((edge: CanvasEdge) => pageIds.has(edge.source) || pageIds.has(edge.target))
         .map(edge => toJson(edge))
       return Promise.resolve({
-        canvasId,
+        canvasId: snapshot.id,
         seq: snapshot.seq,
         depth,
         totalNodes: snapshot.nodes.length,

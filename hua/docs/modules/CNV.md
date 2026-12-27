@@ -56,7 +56,7 @@ interface CanvasClientRemote {
 
 Host 的 `canvasForSession` 仅按当前执行会话查询未删除的绑定画布，未绑定时返回 `undefined`。绑定先于 Session 创建，读取 `canvases.session_id` 时须允许 Session 尚不存在。该查询与绑定均不对 Client 开放。
 
-助手的操作目标由 `ctx.canvasSelection` 解析。会话的 `hua/canvas-selected` 事件记录真实会话 ID、画布 ID 和来源（新建、打开或自动创建）。客户端读取 `huaCanvas` 投影。值为 null 时沿用主画布，没有主画布则在首次需要时按对话主题自动创建。显式选择的画布已删除时，工具提示助手列出或新建画布，禁止回写原主画布。多个会话对同一画布的操作按真实 sessionId 与 callId 区分撤销来源。
+助手的操作目标由 `ctx.canvasSelection` 解析。会话的 `hua/canvas-selected` 事件记录真实会话 ID、画布 ID 和来源（新建、打开或自动创建）。客户端读取 `huaCanvas` 投影。值为 null 时沿用主画布，没有主画布时，读取返回空结果，首次写入时按对话主题自动创建。显式选择的画布已删除时，工具提示助手列出或新建画布，禁止回写原主画布。多个会话对同一画布的操作按真实 sessionId 与 callId 区分撤销来源。
 
 `apply` 返回 `{ seq, created: Record<string, NodeId> }`。只有调用者给出的非空 `tempId` 会写入映射，同批重复则整批拒绝。节点省略 frame 时，空画布从原点开始，否则取已有节点包围盒右边界外 240 像素，为两侧连接点留出空间，纵坐标与包围盒顶部对齐。计算右边界时优先使用显式宽度，缺省时使用与客户端共用的各类型默认宽度，同批前序操作参与计算。
 

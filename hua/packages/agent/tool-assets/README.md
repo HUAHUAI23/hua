@@ -2,7 +2,7 @@
 
 Host 工具通过 `@hua/agent-kit` 注册 `asset_list`、`asset_read`、`create_asset`、`update_asset`、`delete_asset`、`asset_attach_image`、`adopt_asset_image` 和 `remove_asset_image`，并直接调用 `ctx.storyAssets`。工具从 Agent Session 解析操作画布，将项目画布映射到项目资产作用域，独立画布使用画布作用域。
 
-读取工具是 `read` / `instant`，资产编辑工具是 `draft` / `instant`。写入来源由 Host 根据 Session 与工具调用生成。参数、资产引用和图片引用错误返回稳定错误码及可执行的修正建议。新建、修改和挂图返回 `hua.asset.changed.v1` 元数据，结果正文只包含引用和简短摘要。
+会话没有操作画布时，`asset_list` 和 `list_reserved_refs` 返回空列表，`asset_read` 返回无匹配说明。读取工具是 `read` / `instant`，资产编辑工具是 `draft` / `instant`。写入来源由 Host 根据 Session 与工具调用生成。参数、资产引用和图片引用错误返回稳定错误码及可执行的修正建议。新建、修改和挂图返回 `hua.asset.changed.v1` 元数据，结果正文只包含引用和简短摘要。
 
 ## Model Experience
 

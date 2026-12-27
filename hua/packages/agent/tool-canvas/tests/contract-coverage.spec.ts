@@ -129,7 +129,7 @@ async function createCanvasToolHost(sessionName = 'canvas-contract-session', bin
     })
   }
 
-  return { ctx, agent, canvasId: canvasMeta.id, call }
+  return { ctx, harness, agent, canvasId: canvasMeta.id, call }
 }
 
 describe('contract derivation & full operation/field coverage gate', () => {
@@ -838,6 +838,16 @@ it('binds generation prompts before applying a batch or patch and rejects ambigu
 })
 
 describe('会话操作画布', () => {
+  it('无操作画布时读取返回空节点和连线，不建图也不记录选择', async () => {
+    const { ctx, agent, call } = await createCanvasToolHost('empty-read', false)
+    const before = ctx.canvas.list()
+    const result = await call('canvas_read', {})
+    expect(result).toMatchObject({ isError: false, value: { totalNodes: 0, returnedNodes: 0, edgeCount: 0, nodes: [], edges: [] } })
+    expect(result.value).not.toHaveProperty('canvasId')
+    expect(ctx.canvas.list()).toEqual(before)
+    expect(ctx.canvasSelection.current(ctx.canvas, agent.session)).toBeUndefined()
+  })
+
   it('列目录不建图，首次并发操作按对话主题建一张，重启后从日志恢复选择', async () => {
     const { ctx, agent, call, canvasId } = await createCanvasToolHost('unbound-chat', false)
     const { session } = agent
@@ -881,8 +891,8 @@ describe('会话操作画布', () => {
   })
 
   it('同名调用按卡片的写入序号撤销和重做，不借用主会话', async () => {
-    const { ctx, call, canvasId } = await createCanvasToolHost()
-    const other = await ctx.agentLoop.create(SessionId('other-chat'))
+    const { ctx, call, canvasId, harness } = await createCanvasToolHost()
+    const other = await harness.create(SessionId('other-chat'))
     await other.ctx.plugin(toolCanvas)
     ctx.canvasSelection.select(ctx.canvas, other.session, canvasId, 'open')
     const name = 'canvas_add_nodes'
@@ -906,8 +916,8 @@ describe('会话操作画布', () => {
   })
 
   it('两会话编辑同一张画布，保留主会话及各自的撤销来源，失效选择不能回写主画布', async () => {
-    const { ctx, agent, call, canvasId } = await createCanvasToolHost()
-    const other = await ctx.agentLoop.create(SessionId('second-chat'))
+    const { ctx, agent, call, canvasId, harness } = await createCanvasToolHost()
+    const other = await harness.create(SessionId('second-chat'))
     await other.ctx.plugin(toolCanvas)
     const invoke = (name: string, args: Record<string, unknown>) => executeModelToolFixture(ctx, {
       agent: other, name, arguments: args, signal: new AbortController().signal, callId: ToolCallId(name),

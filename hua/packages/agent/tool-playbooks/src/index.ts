@@ -121,6 +121,9 @@ function register(ctx: Context): void {
       async execute(args, exec) {
         try {
           checkKeys(args, parameters)
+          if (sideEffect === 'read' && exec.agent && !ctx.canvasSelection.current(ctx.canvas, exec.agent.session)) {
+            return { status: 'empty', items: [] }
+          }
           const access = binding(ctx, exec)
           const input = structuredClone(args)
           if (confirm) await authorize(ctx, exec, access, confirm(input))
@@ -356,11 +359,12 @@ function register(ctx: Context): void {
   ctx.huaTools.registerTask('playbook', (id, exec, cancel) => {
     // 只读预设未开放工作台运行控制。
     if (cancel && !ctx.huaTools.get('playbook_run', exec.agent)) return
+    if (!exec.agent || !ctx.canvasSelection.current(ctx.canvas, exec.agent.session)) return
     try {
       const access = binding(ctx, exec)
       const runId = brandString<RunId>(id)
       const run = withAccess(access, () => cancel ? ctx.playbooks.cancel(runId) : ctx.playbooks.reconcile(runId),
-        undefined, exec.agent ? { owner: exec.agent } : undefined)
+        undefined, { owner: exec.agent })
       const ready = ['awaiting_checkpoint', 'applying', 'adopted', 'rejected'].includes(run.state)
       return {
         ...running(run), taskId: run.id, kind: 'playbook', progress: { completed: ready ? 1 : 0, total: 1 },

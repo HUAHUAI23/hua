@@ -112,7 +112,7 @@ function register(ctx: Context, entry: Entry) {
 function registerTasks(ctx: Context): void {
   ctx.huaTools.registerTask('chain', (id, exec, cancel) => {
     const parsed = runIdSchema.safeParse(id)
-    if (!parsed.success) return
+    if (!parsed.success || !exec.agent || !ctx.canvasSelection.current(ctx.canvas, exec.agent.session)) return
     let run: ChainRun
     try {
       const bound = resolveBinding(ctx, exec)

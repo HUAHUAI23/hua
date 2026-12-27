@@ -123,8 +123,8 @@ export function apply(ctx: Context): void {
     },
     execute(args, exec) {
       try {
-        const scope = scopeFor(ctx, agentFor(exec))
-        const all = ctx.storyAssets.list(scope)
+        const agent = agentFor(exec)
+        const all = ctx.canvasSelection.current(ctx.canvas, agent.session) ? ctx.storyAssets.list(scopeFor(ctx, agent)) : []
         const names = assetNames(all)
         const assets = all.filter(item => !args.type || item.type === args.type).map(item => ({
           ref: names.display(`@${item.refKey}`), type: item.type, name: item.name,
@@ -169,7 +169,9 @@ export function apply(ctx: Context): void {
     },
     execute(args, exec) {
       try {
-        const scope = scopeFor(ctx, agentFor(exec))
+        const agent = agentFor(exec)
+        if (!ctx.canvasSelection.current(ctx.canvas, agent.session)) return Promise.resolve({ summary: '当前对话没有可读取的故事资产。' })
+        const scope = scopeFor(ctx, agent)
         const target = resolve(ctx, scope, args.ref)
         const asset = ctx.storyAssets.get(target.assetId)
         const variants = target.kind === 'asset' ? asset.variants
