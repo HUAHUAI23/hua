@@ -18,6 +18,7 @@
     { "path": "../chains" },
     { "path": "../../foundation/contracts" },
     { "path": "../../foundation/db" },
+    { "path": "../../foundation/restart-guard" },
     { "path": "../../foundation/ids" },
     { "path": "../documents" },
     { "path": "../../media/media-store" },

@@ -1,5 +1,7 @@
 # @hua/reference-video-local
 
+参考片分析与本地合成共用 `compose` 重启阻止原因。排队、运行中和正在取消的分析均计入，取消时等迟到响应的用量处理完毕、状态转为终态后放行。
+
 Host 插件在同一个 hua.db 上登记迁移 `reference_video`、备份实体 `reference_videos` 和 MED 的可备份 owner `reference_video`。数据库模块名只允许小写字母、数字与下划线。
 
 排队、运行中和正在取消的分析从 `reference_runs` 读取报价。每批发送前用原请求键复核，自己的预留只计一次。终态与实收同时提交，费用未知时继续保留尚未入账的差额。

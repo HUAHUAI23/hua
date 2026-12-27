@@ -3152,6 +3152,9 @@ importers:
       '@hua/ids':
         specifier: workspace:~
         version: link:../../foundation/ids
+      '@hua/restart-guard':
+        specifier: workspace:~
+        version: link:../../foundation/restart-guard
       zod:
         specifier: 4.6.6
         version: 4.6.6
@@ -4246,6 +4249,9 @@ importers:
       '@hua/prompt-packs':
         specifier: workspace:~
         version: link:../prompt-packs
+      '@hua/restart-guard':
+        specifier: workspace:~
+        version: link:../../foundation/restart-guard
       '@hua/story-assets':
         specifier: workspace:~
         version: link:../story-assets
@@ -4549,6 +4555,9 @@ importers:
       '@hua/reference-video':
         specifier: workspace:~
         version: link:../reference-video
+      '@hua/restart-guard':
+        specifier: workspace:~
+        version: link:../../foundation/restart-guard
       '@hua/story-assets':
         specifier: workspace:~
         version: link:../story-assets

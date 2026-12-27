@@ -21,6 +21,7 @@ import {
 } from '@hua/reference-video'
 import { referenceVideoContract } from '../../reference-video/tests/contract.ts'
 import * as local from '@hua/reference-video-local'
+import { createFakeRestartGuard } from '@hua/restart-guard'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { input as baseInput, route } from './vision-fixture.ts'
 
@@ -204,6 +205,7 @@ async function createHostFixture(options: {
   }
 
   ctx.provide('huaDb', database)
+  ctx.provide('restartGuard', createFakeRestartGuard())
   const probe = vi.fn(async (): Promise<unknown> => ({
     format: { duration: String(durationMs / 1000), format_name: 'mp4' },
     streams: [{ codec_type: 'video', width: 64, height: 32 }],
@@ -331,6 +333,7 @@ it('端到端分批派发、解析模型流、合并切点并持久化候选与�
 
   const run = host.analysis.analyze(input, key, approval)
   expect(run).toMatchObject({ state: 'queued', seq: 1, done: 0, total: 2 })
+  expect(host.ctx.restartGuard.inspect()).toEqual([{ kind: 'compose', count: 1 }])
   expect(host.stubJobs.start).toHaveBeenCalledWith(expect.objectContaining({
     kind: 'hua-reference', owner: host.currentSession().id,
   }))
@@ -338,6 +341,7 @@ it('端到端分批派发、解析模型流、合并切点并持久化候选与�
   expect(host.adapter.calls).toHaveLength(0)
 
   const outcome = await host.stubJobs.waitJob(run.jobId)
+  expect(host.ctx.restartGuard.inspect()).toEqual([])
   expect(outcome).toMatchObject({ status: 'completed' })
   expect(host.adapter.calls).toHaveLength(2)
 
@@ -395,6 +399,7 @@ it('单批非法输出或截断时保留成功批次预览缺口，标记 failed
 
   const run = host.analysis.analyze(input, key, approval)
   expect(await host.stubJobs.waitJob(run.jobId)).toMatchObject({ status: 'failed', detail: 'HUA_REF_INVALID_OUTPUT' })
+  expect(host.ctx.restartGuard.inspect()).toEqual([])
   expect(host.adapter.calls).toHaveLength(2)
 
   const page = host.storage.read(ref.referenceId, { runId: run.runId, limit: 10 })
@@ -479,9 +484,11 @@ it('取消阻止后续批次，迟到响应不得发布候选但仍核对用量�
 
   const run = host.analysis.analyze(input, key, approval)
   await batch0Started.promise
+  expect(host.ctx.restartGuard.inspect()).toEqual([{ kind: 'compose', count: 1 }])
 
   const cancelling = host.analysis.cancel(run.runId)
   expect(cancelling.state).toBe('cancelling')
+  expect(host.ctx.restartGuard.inspect()).toEqual([{ kind: 'compose', count: 1 }])
   // 幂等重复取消不递增 seq
   expect(host.analysis.cancel(run.runId)).toEqual(cancelling)
   // cancelling 期间仍禁止解除绑定
@@ -489,6 +496,7 @@ it('取消阻止后续批次，迟到响应不得发布候选但仍核对用量�
 
   releaseLate.resolve()
   expect(await host.stubJobs.waitJob(run.jobId)).toMatchObject({ status: 'killed' })
+  expect(host.ctx.restartGuard.inspect()).toEqual([])
   // 第 2 批绝不派发
   expect(host.adapter.calls).toHaveLength(1)
 
@@ -597,6 +605,7 @@ it.each(['before', 'after'] as const)('job 派发中断（%s）时不调用模�
     expect(run).toMatchObject({ state: 'interrupted' })
     expect(host.analysis.analyze(input, key, approval)).toEqual(run)
   }
+  expect(host.ctx.restartGuard.inspect()).toEqual([])
 
   await Promise.resolve()
   expect(host.adapter.calls).toHaveLength(0)

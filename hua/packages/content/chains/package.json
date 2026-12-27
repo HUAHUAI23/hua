@@ -50,6 +50,7 @@
     "@hua/media-store": "workspace:~",
     "@hua/policy": "workspace:~",
     "@hua/prompt-packs": "workspace:~",
+    "@hua/restart-guard": "workspace:~",
     "@hua/story-assets": "workspace:~",
     "@hua/style-profiles": "workspace:~",
     "@hua/usage": "workspace:~",
