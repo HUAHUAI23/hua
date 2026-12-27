@@ -1049,6 +1049,52 @@ describe('位置与资料', () => {
     expect(screen.queryByRole('button', { name: zh.storyBible })).toBeNull()
   })
 
+  it('备注窗口跟进助手更新，预览和下一次保存使用新修订', async () => {
+    const { actions, open, work, playbooks, announceChange } = setup()
+    const update = vi.spyOn(actions, 'updateScript')
+    await open()
+    fireEvent.click(button(zh.creativeNotes))
+    const dialog = await screen.findByRole('dialog', { name: zh.creativeNotes })
+    const input = within(dialog).getByRole<HTMLTextAreaElement>('textbox')
+    const next = playbooks.update({ scriptId: work.id, expectedRevision: work.revision },
+      { kind: 'setCreativeNotes', text: '助手新增要求' })
+    await announceChange({ ...next, scriptId: work.id })
+    await waitFor(() => { expect(input.value).toBe('助手新增要求') })
+    fireEvent.click(within(dialog).getByRole('button', { name: zh.stepPreview }))
+    expect(dialog.querySelector('details[open] pre')?.textContent).toContain('助手新增要求')
+    fireEvent.click(within(dialog).getByRole('button', { name: zh.creativeNotes }))
+    const edited = within(dialog).getByRole('textbox')
+    fireEvent.change(edited, { target: { value: '助手新增要求，避免旁白' } })
+    fireEvent.keyDown(edited, { key: 'Escape' })
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    expect(update.mock.calls[0]?.[0].expectedRevision).toBe(next.revision)
+  })
+
+  it.each([true, false])('助手与本地同时修改备注，保留输入直到明确选择是否采用最新版（%s）', async accept => {
+    const { actions, open, work, playbooks, announceChange } = setup()
+    const update = vi.spyOn(actions, 'updateScript')
+    await open()
+    fireEvent.click(button(zh.creativeNotes))
+    const dialog = await screen.findByRole('dialog', { name: zh.creativeNotes })
+    const input = within(dialog).getByRole<HTMLTextAreaElement>('textbox')
+    fireEvent.change(input, { target: { value: '避免旁白' } })
+    const next = playbooks.update({ scriptId: work.id, expectedRevision: work.revision },
+      { kind: 'setCreativeNotes', text: '节奏紧凑' })
+    await announceChange({ ...next, scriptId: work.id })
+    await within(dialog).findByDisplayValue('节奏紧凑')
+    expect(input.value).toBe('避免旁白')
+    expect(update).not.toHaveBeenCalled()
+    if (!accept) {
+      fireEvent.change(input, { target: { value: '' } })
+      expect(input.value).toBe('')
+      fireEvent.change(input, { target: { value: '节奏紧凑，避免旁白' } })
+    }
+    fireEvent.click(button(accept ? zh.draftUseLatest : zh.notesReplace))
+    await within(dialog).findByText(zh.draftSaved)
+    expect(update).toHaveBeenCalledTimes(accept ? 0 : 1)
+    expect(playbooks.read(work.id).creativeNotes).toBe(accept ? '节奏紧凑' : '节奏紧凑，避免旁白')
+  })
+
   it('关闭备注时立即保存，失败保留输入并允许重试，清空不改变已采用稿', async () => {
     const { actions, open, work, playbooks, adopt } = setup()
     await adopt(at.outline)

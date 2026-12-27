@@ -272,17 +272,27 @@ function CreativeNotesDialog({ view, actions, locked, reload, onClose, t }: Mate
   const [closing, setClosing] = useState(false)
   const [text, setText] = useState(view.creativeNotes ?? '')
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<ReturnType<typeof mapPlaybookErrorKey>>()
   const [preview, setPreview] = useState(false)
   const [composing, setComposing] = useState(false)
-  const dirty = text.trim() !== (saved.creativeNotes ?? '')
+  const [conflict, setConflict] = useState(false)
+  const latest = saved.creativeNotes ?? ''
+  const dirty = text.trim() !== latest
+  if (!busy && !composing && view.revision > saved.revision) {
+    const incoming = view.creativeNotes ?? ''
+    setSaved(view)
+    if (!dirty) setText(incoming)
+    setConflict(dirty && text.trim() !== incoming && (conflict || incoming !== latest))
+    setError(undefined)
+  }
   const stage = view.method.stages.find(item => item.id === view.focus.stageId)
   const step = stage?.steps.find(item => item.id === view.focus.stepId)
-  const save = useHandler(async (close: boolean) => {
-    if (busy || locked) return
+  const save = useHandler(async (close: boolean, replace = false) => {
+    if (busy || locked || composing || !dirty || conflict !== replace) return
+    setConflict(false)
     setClosing(close)
     setBusy(true)
-    setError('')
+    setError(undefined)
     try {
       const next = await actions.updateScript({ scriptId: view.id, expectedRevision: saved.revision },
         { kind: 'setCreativeNotes', text })
@@ -291,35 +301,59 @@ function CreativeNotesDialog({ view, actions, locked, reload, onClose, t }: Mate
       if (close) onClose()
     } catch (cause) {
       setClosing(false)
-      setError(t(mapPlaybookErrorKey(cause)))
+      const key = mapPlaybookErrorKey(cause)
+      setError(key)
+      if (key === 'errorRevisionConflict') reload()
     } finally {
       setBusy(false)
     }
   })
   useEffect(() => {
-    if (!dirty || busy || locked || composing || error) return
+    if (!dirty || busy || locked || composing || conflict || error) return
     const timer = window.setTimeout(() => { void save(false) }, 600)
     return () => { window.clearTimeout(timer) }
-  }, [dirty, text, busy, locked, composing, error, save])
+  }, [dirty, text, busy, locked, composing, conflict, error, save])
   const close = useHandler(() => {
-    if (dirty && !error && !locked) void save(true)
+    if (dirty && !error && !locked && !conflict) void save(true)
     else onClose()
   })
   const toggle = useHandler(() => { setPreview(value => !value) })
-  const retry = useHandler(() => { void save(false) })
+  const retry = useHandler(() => {
+    if (error === 'errorRevisionConflict') reload()
+    else void save(false)
+  })
+  const acceptLatest = useHandler(() => {
+    setConflict(false)
+    setText(latest)
+    setError(undefined)
+  })
+  const replaceLatest = useHandler(() => { void save(false, true) })
   const startComposition = useHandler(() => { setComposing(true) })
   const endComposition = useHandler(() => { setComposing(false) })
-  const changeNotes = useHandler((event: ChangeEvent<HTMLTextAreaElement>) => { setText(event.target.value) })
+  const changeNotes = useHandler((event: ChangeEvent<HTMLTextAreaElement>) => {
+    setText(event.target.value)
+    if (event.target.value.trim() === latest) setConflict(false)
+  })
   return <Dialog title={t('creativeNotes')} description={t('notesHint')} t={t} testId="creative-notes"
-    onClose={close} busy={busy} dirty={dirty && (!!error || locked)}
+    onClose={close} busy={busy} dirty={dirty && (!!error || locked || conflict)}
     footer={<>
       <span className={styles.muted} role="status">
         {busy ? t('draftUnsavedHint') : dirty ? t('draftUnsaved') : t('draftSaved')}
       </span>
-      {error && <Button onClick={retry} disabled={locked}>{t('retry')}</Button>}
+      {error && !conflict && <Button onClick={retry} disabled={locked}>{t(error === 'errorRevisionConflict' ? 'detailReload' : 'retry')}</Button>}
       {stage && step && <Button onClick={toggle}>{t(preview ? 'creativeNotes' : 'stepPreview')}</Button>}
     </>}>
-    {error && <Notice tone="error">{error}</Notice>}
+    {conflict && <>
+      <Notice tone="error">{t('notesConflict')}</Notice>
+      <Field label={t('notesLatest')}>
+        <TextArea aria-label={t('notesLatest')} rows={3} readOnly value={latest} />
+      </Field>
+      <div className={styles.cardActions}>
+        <Button onClick={acceptLatest}>{t('draftUseLatest')}</Button>
+        <Button onClick={replaceLatest} disabled={locked}>{t('notesReplace')}</Button>
+      </div>
+    </>}
+    {error && !conflict && <Notice tone="error">{t(error)}</Notice>}
     {locked && <Notice>{t('errorBusy')}</Notice>}
     {preview && stage && step
       ? <StepPreview method={view.method} stage={stage} step={step} creativeNotes={text.trim()} t={t} />
