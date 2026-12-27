@@ -26,7 +26,11 @@ Agent 任务在创建时保存草稿、完整校验结果、估价和计费来�
 
 BYOK 提交阶段按健康与权重顺序尝试连接。只有允许新提交且请求确定未被上游接收时才排除失败连接并切换，包含发送前路由失败和调用方以 `RetryableSubmissionRejection` 表示上游明确拒收。禁止新提交后，明确拒收的任务直接进入 cancelled，已受理的任务继续按回执处理。发送后超时或连接中断导致结果未知时不切换，任务进入 unknown 并要求显式确认重试。每次尝试前在事务中更新 `connection_id` 并记录 attempt。上游受理或结果未知后连接绑定不可变，后续轮询和取消重新解析该连接的路由。
 
-异步任务沿用原连接，每次轮询或远端取消重新解析路由。并发轮询上限由 `globalConcurrency`（默认 4）和 `perConnectionConcurrency`（每个连接默认 2）控制。等待退避和下载期间不占用轮询名额。轮询使用 `pollBackoffMs` 配置（默认 2、4、8、16、30 秒，随后保持 30 秒），厂商给出更长的 `retryAfterMs` 时以厂商要求为准。`defaultDeadlineMs` 默认 900000。已发送但尚无回执时超时记为 unknown，running 超时记为 failed 并保留远端任务 ID。请求取消 running 任务时，厂商确认后将任务改为 cancelled。厂商不提供取消接口或明确表示当前状态不支持取消时，任务在本地转为 cancelled，停止轮询并在 `errorDetail` 提示厂商可能仍会计费。远端取消结果不明时继续轮询。
+异步任务沿用原连接，每次轮询或远端取消重新解析路由。并发轮询上限由 `globalConcurrency`（默认 4）和 `perConnectionConcurrency`（每个连接默认 2）控制。等待退避和下载期间不占用轮询名额。轮询使用 `pollBackoffMs` 配置（默认 2、4、8、16、30 秒，随后保持 30 秒），厂商给出更长的 `retryAfterMs` 时以厂商要求为准。`defaultDeadlineMs` 默认 900000。已发送但尚无回执时超时记为 unknown，running 超时记为 failed 并保留远端任务 ID。请求取消 running 任务时，厂商确认后将任务改为 cancelled。BYOK 厂商不提供取消接口或明确表示当前状态不支持取消时，任务在本地转为 cancelled，停止轮询并在 `errorDetail` 提示厂商可能仍会计费。远端取消结果不明时继续轮询。
+
+云端任务发出后，Host 退出保留 submitting 与原提交键。重启按键查回原回执不受报价过期影响，已有网关 ID 的 running 任务按 ID 轮询。Host 只在原账号和环境下恢复。网关核账时仍为 running，`GenTask.reconciling` 反映本次运行最近一次在途回执，变化时发送 `hua/task/updated`。轮询的可重试错误也遵守网关的 `Retry-After`。
+
+已发送的云端任务先保存本次尝试的 `cancelRequestedAt`。还没有网关 ID 时，调用方收到 `HUA_TASK_CANCEL_UNCONFIRMED`，拿到 ID 后任务服务继续取消。重启先核对原回执，仍在途才恢复取消。取消请求暂时失败时，调用方收到 `HUA_TASK_CANCEL_UNCONFIRMED`，任务服务按轮询退避和网关的 `Retry-After` 等待，查到原任务仍在途后自动重发取消。重复请求共用一次在途取消，202 由 caller 继续查询，确认 cancelled 后才结算为取消。可用 `deriveCloudTaskDisplayPhase(task)` 区分取消待确认和核账中。交付抢先时保留实扣，继续导入产物，下载期间拒绝取消。短期下载地址只供本次导入使用，任务表保存网关 ID 和产物元数据。
 
 Host 启动时扫描 queued、submitting、running 和 downloading 任务。每条重新纳入调度的任务发出一次 `hua/task/recovered(id, status)`，参数为任务 ID 和对账前的状态。调用方可在取消事务中用 `ctx.genTasks.blockSubmission(db, idempotencyKey)` 禁止新提交，提交事务后仍需调用 `cancel` 处理活跃任务。恢复或首次调度时，已禁止提交的 queued 任务直接进入 cancelled，其余 queued 任务进入提交检查。running 沿用原轮询时间和期限，downloading 直接复用保存的结果。地址过期时记录 `HUA_TASK_RESULT_EXPIRED` 并停止下载。
 
