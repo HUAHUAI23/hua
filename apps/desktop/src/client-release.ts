@@ -31,9 +31,7 @@ interface Target {
   readonly currentVersion: string
 }
 
-type ConnectedCloud = Exclude<PackagedCloud, { environment: 'none' }> & {
-  readonly artifactOrigins?: readonly string[]
-}
+type ConnectedCloud = Exclude<PackagedCloud, { environment: 'none' }>
 
 const manifest = z.object({
   platform: z.string(), arch: z.string(), channel: z.string(),
@@ -119,7 +117,7 @@ export class ClientReleaseSource {
   #pending: Promise<ReleaseDecision> | undefined
 
   constructor(
-    private readonly cloud: ConnectedCloud | Extract<PackagedCloud, { environment: 'none' }>,
+    private readonly cloud: PackagedCloud,
     private readonly target: Target,
     private readonly state: UpdateState,
   ) {}

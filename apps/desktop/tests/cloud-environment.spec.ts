@@ -5,6 +5,8 @@ import { readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { load } from 'js-yaml'
+import { writeWindowsUpdateConfig } from '../scripts/electron-builder-config.mjs'
 import environments from '../packaging/cloud-environments.json' with { type: 'json' }
 import { selectPackagedCloud, writePackagedCloud } from '../scripts/prepare-cloud-environment.ts'
 import { CLOUD_RESOURCE, CloudKeyReuseError, packagedCloudEnvironment, readPackagedCloud, resolvePackagedCloud } from '../src/cloud-environment.ts'
@@ -12,6 +14,8 @@ import { CLOUD_RESOURCE, CloudKeyReuseError, packagedCloudEnvironment, readPacka
 const entitlementKey = { kid: 'e1', x: 'E'.repeat(43) }
 const catalogKey = { kid: 'c1', x: 'C'.repeat(43) }
 const complete = {
+  downloadPageUrl: 'https://www.example.test/download',
+  artifactOrigins: ['https://cdn.example.test'],
   apiBaseUrl: 'https://api.example.test/base', gatewayBaseUrl: 'https://gw.example.test',
   entitlementPublicKeys: [entitlementKey], catalogPublicKeys: [catalogKey],
 }
@@ -45,7 +49,7 @@ describe('cloud environment selection', () => {
     expect(selectPackagedCloud({ ...release, cloud: 'production' }, 'production', settings).environment).toBe('production')
   })
 
-  it.each(['apiBaseUrl', 'gatewayBaseUrl', 'entitlementPublicKeys', 'catalogPublicKeys'] as const)(
+  it.each(['apiBaseUrl', 'gatewayBaseUrl', 'entitlementPublicKeys', 'catalogPublicKeys', 'downloadPageUrl'] as const)(
     'names a missing %s', (field) => {
       const { [field]: _omitted, ...settings } = complete
       expect(() => selectPackagedCloud({ ...release, cloud: 'staging' }, 'test', { staging: settings }))
@@ -58,6 +62,10 @@ describe('cloud environment selection', () => {
   })
 
   it.each([
+    [{ downloadPageUrl: 'http://example.test' }, 'downloadPageUrl must be a public HTTPS address'],
+    [{ artifactOrigins: 'https://cdn.example.test' }, 'artifactOrigins must be an array'],
+    [{ artifactOrigins: ['https://cdn.example.test/path'] }, 'artifactOrigins must not include paths'],
+    [{ artifactOrigins: ['http://cdn.example.test'] }, 'artifactOrigins must be a public HTTPS address'],
     [{ apiBaseUrl: 'http://api.example.test' }, 'apiBaseUrl must be a public HTTPS address'],
     [{ gatewayBaseUrl: 'https://127.0.0.1:3120' }, 'gatewayBaseUrl must be a public HTTPS address'],
     [{ entitlementPublicKeys: [{ ...entitlementKey, d: 'private' }] }, 'with only kid and x'],
@@ -78,6 +86,26 @@ describe('cloud environment selection', () => {
 })
 
 describe('packaged cloud settings', () => {
+  it.each(['stable', 'nightly'] as const)('writes the unsigned Windows cache configuration for %s', async (channel) => {
+    const cloud = selectPackagedCloud({ ...unsigned, cloud: 'staging' }, undefined, { staging: complete })
+    writePackagedCloud(join(resources, CLOUD_RESOURCE), cloud)
+    const packaged = await readPackagedCloud(resources)
+    expect(packaged).toEqual(cloud)
+    await writeWindowsUpdateConfig(resources, packaged, true, channel, 'hua-updater')
+    expect(load(await readFile(join(resources, 'app-update.yml'), 'utf8'))).toEqual({
+      provider: 'generic', url: complete.apiBaseUrl, channel, updaterCacheDirName: 'hua-updater',
+    })
+  })
+
+  it('omits disabled and disconnected feeds and rejects unsupported connected channels', async () => {
+    const connected = resolvePackagedCloud('production', complete)
+    const offline = resolvePackagedCloud('none', complete)
+    await writeWindowsUpdateConfig(resources, connected, false, 'stable', 'hua-updater')
+    await writeWindowsUpdateConfig(resources, offline, true, 'stable', 'hua-updater')
+    await expect(writeWindowsUpdateConfig(resources, connected, true, 'develop', 'hua-updater')).rejects.toThrow('stable or nightly')
+    await expect(readFile(join(resources, 'app-update.yml'))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
   it('configures the Host from the selected environment', async () => {
     const path = join(resources, CLOUD_RESOURCE)
     writePackagedCloud(path, selectPackagedCloud({ ...release, cloud: 'staging' }, 'test', { staging: complete }))
@@ -113,8 +141,7 @@ describe('packaged cloud settings', () => {
     writeFileSync(join(resources, CLOUD_RESOURCE), JSON.stringify({
       schemaVersion: 1,
       environment: 'production',
-      apiBaseUrl: complete.apiBaseUrl,
-      gatewayBaseUrl: complete.gatewayBaseUrl,
+      ...complete,
       entitlementPublicKeys: [entitlementKey],
       catalogPublicKeys: [{ kid: 'c1', x: entitlementKey.x }],
     }))
