@@ -53,7 +53,9 @@ it('uses the signed-in Host gateway only for the pinned account, environment and
     vi.unstubAllEnvs()
     await ctx.fiber.dispose()
   })
-  await ctx.plugin(routes, { trustedUploadOrigins: ['https://objects.hua.test'] })
+  const local = 'http://127.0.0.1:9000'
+  expect(() => { routes.apply(ctx, { trustedUploadOrigins: [local] }) }).toThrow()
+  await ctx.plugin(routes, { trustedUploadOrigins: ['https://objects.hua.test', local], allowLoopback: true })
   const gatewayBaseUrl = 'https://gateway.hua.test'
   const model = 'image/test/demo'
   registry.registerCloudConnection({ kind: 'image', gatewayBaseUrl, models: [model] })
@@ -75,6 +77,8 @@ it('uses the signed-in Host gateway only for the pinned account, environment and
   await expect(resolve()).rejects.toMatchObject(missing)
   phase = 'signed-in'
   const route = await resolve()
+  expect(route.acceptsDownload?.(local + '/object')).toBe(true)
+  expect(route.acceptsDownload?.('http://127.0.0.1:9001/object')).toBe(false)
   const put = { method: 'PUT', headers: { Authorization: 'blocked', Cookie: 'blocked' }, body: 'bytes' }
   await expect(route.transport.request('https://other.hua.test/file', put)).rejects.toMatchObject(missing)
   await route.transport.request('https://objects.hua.test/file?signature=temporary', put)

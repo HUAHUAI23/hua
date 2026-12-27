@@ -102,6 +102,7 @@ Host 以随客户端发布的多把公钥按 `kid` 选钥，只接受 Ed25519 �
    - `models` 制品为 `{ "models": [{ "id", "name", "kind" }] }`，`kind` 取 `llm`、`image`、`video`、`audio`，其余字段由各能力读取。`kind` 缺失或客户端不认识时不提供该模型。
    - 能看图的 `llm` 模型须提供 `images: { maxImages, maxEdge, maxBytes }`，取值不得大于网关对该模型的限制（[CLD-GW §3.2](CLD-GW.md#32-与-cld-api-的内部约定)）。
    - `llm` 模型可另带 `description`、`contextWindow`、`defaultMaxTokens`，后两项为正整数。缺少 `defaultMaxTokens` 时单次输出上限按 4096 发送。任一 `llm` 模型的字段无效时，对话保留上一份模型列表。
+   - 产品 profile 在真实模式装配 `@hua/llm-cloud`、`@hua/generation-cloud`。登录在线且目录有效时才提供新调用。最近一次检查成功（包括无更新）后默认有效 6 小时 10 分钟，重启后先按缓存写入时间判断。登录、重连或目录到期时立即检查，失败后默认每分钟重试，休眠唤醒后在一分钟内补做错过的检查。未登录、目录过期或同步尚未取得模型时，可选模型为空，已选来源不变。
    - 每类能力一条连接，ID 由网关地址和能力推导，重启后不变。模型下架只禁止新建调用，连接保留给在途任务查询和取消。
 3. 对新请求按 `resolveSource(kind, model)` 校验，按 `select({kind, model, source})` 只选对应连接。BYOK 继续走原 LLM 路由和钥匙串解析器，cloud 走下述 adapter。旧会话保存的模型与当前来源冲突时报 `HUA_GEN_CONNECTION_MISSING`，要求重新选模型。模型缺失、密钥失效、额度不足、超时均直接报错。
 4. 本条的审批只用于权限为「生成前问我」的生成动作；权限为「直接生成」时不比较报价、不停下询问，用户在画布上点生成视为批准（#818）。发起前展示来源、模型、发送内容范围与计费单位。云端媒体用 `POST /pricing/estimate` 按模型、类型、预计用量和影响单价的参数 `spec`（如分辨率、质量）免费询价，返回总额、分项、规则版本、截止时间和决定单价的 `spec`。报价与审批把这组参数和价格一起展示。提示词不放入 `spec`。Agent 沿用 `ctx.huaPolicy` 的审批与预算，审批摘要绑定来源、账号、模型、参数、输入与报价。服务端报价只有 60 秒有效期，短于用户阅读审批和上游节点生成的时间，因此报价过期只触发免费重新询价，不单独要求重新确认。提交前重新询价，账号、环境、模型、参数、输入、`spec` 与价格版本都和获批时相同且金额不高于获批金额，就沿用原审批提交；任一项变化或金额上涨则停止，重新确认。询价失败时不提交。LLM 明示按实际 token 计费，沿用调用预算。两个收费 POST 都由网关冻结并按实结算，客户端不把估价当作实扣。
@@ -139,13 +140,13 @@ Host 以随客户端发布的多把公钥按 `kid` 选钥，只接受 Ed25519 �
 
 ### 3.6 发布环境
 
-各环境的账号 API 地址、AI 网关地址、权益验签公钥和目录验签公钥记录在 `apps/desktop/packaging/cloud-environments.json`。文件只含公开信息，密钥条目只接受 `kid` 与 `x`，两组公钥不得共用密钥。
+各环境的账号 API 地址、AI 网关地址、媒体对象存储来源 `mediaOrigins`、权益验签公钥和目录验签公钥记录在 `apps/desktop/packaging/cloud-environments.json`。文件只含公开信息，密钥条目只接受 `kid` 与 `x`，两组公钥不得共用密钥。
 
 - 打包用 `--cloud staging|production|none` 指定环境，未指定即失败，所选环境缺项时列出全部缺项并失败。正式发布的打包不接受 `none`，正式更新通道只接受 `production`。未签名打包脚本预设 `none`，可在命令末尾用 `--cloud staging` 改选。
-- 所选环境写入安装包的 `resources/cloud.json`。主进程据此设置 `HUA_CLOUD_ENVIRONMENT`、`HUA_ACCOUNT_API_BASE_URL`、`HUA_AI_GATEWAY_BASE_URL`、`HUA_ENTITLEMENT_PUBLIC_KEYS`、`HUA_CATALOG_PUBLIC_KEYS`，全部覆盖继承值。安装包不接受环境变量改写，避免登录被引到其他地址或信任外来公钥。
+- 所选环境写入安装包的 `resources/cloud.json`。主进程据此设置 `HUA_CLOUD_ENVIRONMENT`、`HUA_ACCOUNT_API_BASE_URL`、`HUA_AI_GATEWAY_BASE_URL`、`HUA_MEDIA_ORIGINS`、`HUA_ENTITLEMENT_PUBLIC_KEYS`、`HUA_CATALOG_PUBLIC_KEYS`，全部覆盖继承值。安装包不接受环境变量改写，避免登录被引到其他地址或信任外来公钥。
 - 环境为 `none`，或随包文件缺失、损坏时，账号快照为 `not-connected`：账号页说明当前版本未接入云端，不请求任何地址，不读取也不删除已保存的登录。本地创作与自备密钥不受影响。
 - 开发环境默认 `development`，连接 `127.0.0.1:3110` 与 `127.0.0.1:3120`，可用上述环境变量覆盖。
-- 云端部署后填入对应环境的四项。换密钥时先随客户端发布新公钥，再在服务端启用。
+- 云端部署后填入对应环境的五项。`mediaOrigins` 是非空的精确 HTTPS origin 数组，如 `["https://media.example.com"]`，不含路径、通配符或签名参数。开发环境可用 `HUA_MEDIA_ORIGINS` 传入 JSON 数组，允许 HTTP 回环来源。换密钥时先随客户端发布新公钥，再在服务端启用。
 
 ## 4. 数据
 

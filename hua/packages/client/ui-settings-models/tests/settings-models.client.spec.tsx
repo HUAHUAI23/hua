@@ -610,6 +610,27 @@ describe('ModelsSettingsSection', () => {
     expect(actions.setCapabilitySource).not.toHaveBeenCalled()
   })
 
+  it('updates cloud availability in the open settings page without switching the saved source', async () => {
+    const channel = createHealthChannel()
+    const connection = cloudConnection('image')
+    const view = { sources: {}, failed: false, cloud: { summary: 'Pro', blocked: undefined, revision: 1 } }
+    const billing = { DraftNotice: () => null, get: () => view, subscribe: () => () => {}, openModels: vi.fn(), openAccount: vi.fn() }
+    const actions = createActions({ followHealth: channel.followHealth, listConnections: async () => [connection] })
+    renderSection(actions, { billing })
+    const image = await screen.findByRole('group', { name: en.purposeImage })
+    const button = within(image).getByRole('button', { name: en.sourceCloud })
+    const update = (cloudModels: readonly string[]) => {
+      channel.emit({ connectionId: connection.id, state: 'healthy', cloudModels })
+    }
+    expect(button.hasAttribute('disabled')).toBe(false)
+    await act(async () => { update([]) })
+    expect(button.hasAttribute('disabled')).toBe(true)
+    expect(button.title).toBe(en.cloudCatalogUnavailable)
+    await act(async () => { update(connection.models) })
+    expect(button.hasAttribute('disabled')).toBe(false)
+    expect(actions.setCapabilitySource).not.toHaveBeenCalled()
+  })
+
   it('offers the platform AI only where it exists, and keeps the choice when saving it fails', async () => {
     const setCapabilitySource = vi.fn<ModelsSettingsActions['setCapabilitySource']>()
       .mockResolvedValueOnce(undefined)

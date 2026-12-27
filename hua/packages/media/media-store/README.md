@@ -16,6 +16,8 @@ Hua Host 通过 `ctx.mediaStore` 导入本地文件、Web 字节流或供应商 
 
 `ctx.mediaDerive.probe(id, signal)` 返回导入时保存的 `mime`、`width`、`height`、`durationMs`、`fps` 和 `hasAudio`，查询不再启动子进程。帧率优先使用首个非封面视频流的平均帧率，缺失或无效时使用标称帧率。图片、音频、无法确定帧率的视频和升级前的记录使用 null。重新导入可补齐旧记录的帧率。
 
+开发环境的云端生成产物仅在路由核准精确回环来源后传入 `cloudLoopbackOrigin`，下载禁用重定向且不带自定义请求头。其他 URL 导入仍拒绝回环地址。
+
 原件和临时文件位于 HUA_HOME 下的 media 与 tmp/media-imports，需同一支持硬链接的文件系统。启动时核对原件，隔离超过保留期的孤立文件。导入上限、下载上限、下载超时、重定向次数、探测超时和临时保留期分别由 maxImportBytes、remoteFetchMaxBytes、remoteFetchTimeoutMs、maxRedirects、deriveTimeoutMs、tempFileRetentionMs 控制。详见 [MED 规格](../../../docs/modules/MED.md)。
 
 `ctx.mediaDerive.derive(id, { kind: 'thumb' }, signal)` 提供最长边 512 像素、不放大的 WebP 缩略图。视频缩略图由 `poster` 封面缩小得到，与封面请求共用同一次解码。FFmpeg 不可用时返回 HUA_MEDIA_UNAVAILABLE，`reason` 为 FFMPEG_UNAVAILABLE。通过 `get(派生 ID)` 查看本地状态。生成完成或失败后发出 `hua/media/derived`，事件不含路径与字节。

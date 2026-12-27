@@ -44,6 +44,8 @@ BYOK 与 cloud 是互斥来源。一次选择只返回请求来源的候选，�
 
 ## 只读云端连接
 
+云端连接的可选模型变化时，`followHealth` 在原有状态旁返回 `cloudModels`。空数组表示该能力暂停接受新任务，不修改用户保存的来源。
+
 Host 调用 `provideCloudConnections(ctx, { catalog, gatewayBaseUrl })`，为 `llm`、`image`、`video` 各注册一条无 `secretRef` 的 `hua-cloud` 连接。`catalog` 传 `@hua/entitlement` 的 `CatalogCache`，`gatewayBaseUrl` 传 `ctx.huaAccount.gatewayBaseUrl`。`audio` 暂无云端连接。
 
 - **模型列表**：取自已验签 `models` 制品，按每个模型的 `kind` 归入对应连接。`kind` 缺失或不认识的模型不提供。`CloudCatalogModelsSchema` 是字段定义，内容不符时保留上一份列表并记录警告。

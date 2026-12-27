@@ -231,6 +231,17 @@
     - id: hua-connections
       name: '@hua/connections'
 
+    # 真实云端共用已验签目录、当前登录与网关。未接入和 mock 模式不注册云端能力。
+    - id: hua-llm-cloud
+      name: '@hua/llm-cloud'
+      disabled: !!js "process.env.HUA_MODEL_MODE !== 'real' || process.env.HUA_CLOUD_ENVIRONMENT === 'none' || process.env.HUA_ACCOUNT_API_BASE_URL === ''"
+      config:
+        useHostCatalog: true
+
+    - id: hua-generation-cloud
+      name: '@hua/generation-cloud'
+      disabled: !!js "process.env.HUA_MODEL_MODE !== 'real' || process.env.HUA_CLOUD_ENVIRONMENT === 'none' || process.env.HUA_ACCOUNT_API_BASE_URL === ''"
+
     - id: hua-generation-google-genai
       name: '@hua/generation-google-genai'
 
@@ -242,6 +253,9 @@
 
     - id: hua-generation-route
       name: '@hua/generation-route'
+      config:
+        trustedUploadOrigins: !!js "process.env.HUA_CLOUD_ENVIRONMENT === 'none' || process.env.HUA_ACCOUNT_API_BASE_URL === '' ? [] : JSON.parse(process.env.HUA_MEDIA_ORIGINS || '[]')"
+        allowLoopback: !!js "(process.env.HUA_CLOUD_ENVIRONMENT ?? 'development') === 'development'"
 
     - id: hua-gen-tasks
       name: '@hua/gen-tasks'

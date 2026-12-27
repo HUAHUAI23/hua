@@ -1547,6 +1547,9 @@ importers:
       '@hua/generation':
         specifier: workspace:~
         version: link:../../packages/generation/generation
+      '@hua/generation-cloud':
+        specifier: workspace:~
+        version: link:../../packages/generation/generation-cloud
       '@hua/generation-google-genai':
         specifier: workspace:~
         version: link:../../packages/generation/generation-google-genai
@@ -1568,6 +1571,9 @@ importers:
       '@hua/knowledge':
         specifier: workspace:~
         version: link:../../packages/agent/knowledge
+      '@hua/llm-cloud':
+        specifier: workspace:~
+        version: link:../../packages/llm/llm-cloud
       '@hua/media-store':
         specifier: workspace:^
         version: link:../../packages/media/media-store
