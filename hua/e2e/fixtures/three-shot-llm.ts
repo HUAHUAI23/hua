@@ -689,7 +689,7 @@ export function resolveThreeShotReply(
  */
 export async function createScriptedLlmServer(
   options: ScriptedLlmServerOptions,
-  responder: (blocks: readonly ScriptedMessageBlock[], tools: readonly string[]) => ScriptedLlmReply,
+  responder: (blocks: readonly ScriptedMessageBlock[], tools: readonly string[]) => ScriptedLlmReply | Promise<ScriptedLlmReply>,
 ): Promise<ScriptedLlmServer> {
   let sequence = 0
   const server = createServer((request, response) => {
@@ -710,7 +710,7 @@ export async function createScriptedLlmServer(
         readonly tools?: readonly { readonly name: string }[]
         readonly messages: readonly { readonly content: string | readonly ScriptedMessageBlock[] }[]
       }
-      const answer = responder(flattenBlocks(body.messages), body.tools?.map(tool => tool.name) ?? [])
+      const answer = await responder(flattenBlocks(body.messages), body.tools?.map(tool => tool.name) ?? [])
       const id = String(++sequence)
       response.writeHead(200, { 'content-type': 'text/event-stream' })
       const emit = (type: string, fields: Record<string, unknown> = {}) => {

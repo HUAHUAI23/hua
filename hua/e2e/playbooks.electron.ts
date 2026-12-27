@@ -154,9 +154,12 @@ function workbench(app: App, model: ReturnType<typeof scriptedModel>) {
     await expect.poll(() => model.tools.get('reset')?.failed).toBe(false)
 
     await open()
+    await addScript(title, episodes)
+  }
+  const addScript = async (name: string, episodes = 2) => {
     await app.page.getByTestId('playbooks-new-script-button').click()
     const form = app.page.getByTestId('create-script-modal')
-    await form.getByTestId('create-script-title').fill(title)
+    await form.getByTestId('create-script-title').fill(name)
     await form.getByRole('radio', { name: /^(Existing document|已有文档)$/ }).click()
     await expect(form.getByTestId('create-script-document')).toContainText('雨夜灯塔原文')
     const picker = form.getByTestId('playbook-method-picker-trigger')
@@ -167,9 +170,9 @@ function workbench(app: App, model: ReturnType<typeof scriptedModel>) {
     await expect(form.getByTestId('create-script-episode-count')).toHaveValue('2')
     if (episodes !== 2) await form.getByTestId('create-script-episode-count').fill(String(episodes))
     await form.getByRole('button', { name: /^(Create work|新建作品)$/ }).click()
-    await expect(app.page.getByTestId('script-detail-title')).toHaveText(title)
+    await expect(app.page.getByTestId('script-detail-title')).toHaveText(name)
   }
-  return { shot, open, button, primary, candidate, chooseEpisode, send, onlyComposer, requestStyle, createScript }
+  return { shot, open, button, primary, candidate, chooseEpisode, send, onlyComposer, requestStyle, createScript, addScript }
 }
 
 const story = '第一集林岚抵达雾港接下密信。第二集渡船失联。'
@@ -469,6 +472,19 @@ test('助手替换资料后，打开的已采纳稿件显示依据版本变化�
   })
 })
 
+/** 只根据本轮模型实际收到的位置调用工具，不从数据库或测试夹具补入参数。 */
+function revisionReply(context: Record<string, unknown>, authorRequest: string): ScriptedLlmReply {
+  const { scriptId, expectedRevision, position, candidateRunId, candidateText } = context
+  return { name: 'playbook_run', input: {
+    scriptId, expectedRevision, position, candidateRunId, candidateText, authorRequest, requestId: 'revise-opening',
+  } }
+}
+
+function writingContext(blocks: readonly ScriptedMessageBlock[]): Record<string, unknown> | undefined {
+  const data = blocks.flatMap(block => block.text?.split('\n') ?? []).find(line => line.startsWith('{"scriptId"'))
+  return data ? JSON.parse(data) as Record<string, unknown> : undefined
+}
+
 test('文字创作只用会话输入框，开始写作带入草稿，发送修改意见替换同一集的候选稿', async () => {
   const model = scriptedModel(() => ({ scriptId: '', revision: 0 }))
   const note = '保留雾港的场景'
@@ -519,12 +535,87 @@ test('文字创作只用会话输入框，开始写作带入草稿，发送修�
       const index = blocks.findLastIndex(block => block.text?.includes(revision))
       if (index === -1) return model.reply(blocks, options.defaultReply)
       if (blocks.slice(index + 1).some(block => block.type === 'tool_result')) return options.defaultReply
-      // 只根据本轮模型实际收到的位置调用工具，不从数据库或测试夹具补入参数。
-      const data = blocks.slice(index).flatMap(block => block.text?.split('\n') ?? []).find(line => line.startsWith('{"scriptId"'))
-      if (!data) return '没有收到当前步骤'
-      context = JSON.parse(data) as Record<string, unknown>
-      const { scriptId, expectedRevision, position, candidateRunId } = context
-      return { name: 'playbook_run', input: { scriptId, expectedRevision, position, candidateRunId, authorRequest: revision, requestId: 'revise-opening' } }
+      context = writingContext(blocks.slice(index))
+      return context ? revisionReply(context, revision) : '没有收到当前步骤'
+    }),
+  })
+})
+
+test('同一会话中排队的改稿意见在切换作品后仍修改发送时的候选稿', async () => {
+  const model = scriptedModel(() => ({ scriptId: '', revision: 0 }))
+  const busy = '先帮我想一个片名'
+  const revision = '把手改的开头写得更紧张'
+  const edited = '一艘快艇从雾中冲出。'
+  const other = '渡船失联'
+  const release = Promise.withResolvers<string>()
+  let context: Record<string, unknown> | undefined
+  await withApp(async app => {
+    const { createScript, addScript, primary, candidate, send } = workbench(app, model)
+    const { page } = app
+    const back = () => page.getByTestId('script-detail-back').click()
+    const open = async (name: string) => {
+      await back()
+      await page.getByTestId('playbooks-script-grid').getByText(name, { exact: true }).click()
+      await expect(page.getByTestId('script-detail-title')).toHaveText(name)
+    }
+    const write = async (text: string) => {
+      await primary(/^(Start writing: |开始写作：)剧本$/).click()
+      await expect(candidate()).toContainText(text)
+    }
+    const pending = (name: string) => {
+      const db = new DatabaseSync(join(app.home, 'hua.db'), { readOnly: true })
+      try {
+        return db.prepare(`SELECT s.id AS scriptId, s.revision AS expectedRevision, r.id AS candidateRunId
+          FROM scripts s JOIN script_runs r ON r.script_id = s.id WHERE s.title = ? AND r.state = 'awaiting_checkpoint'`).get(name)
+      } finally { db.close() }
+    }
+    await createScript()
+    await write('从船夫手里接过密信')
+    await back()
+    await addScript(other)
+    await write('林岚望着远处的船灯')
+    const original = pending(title)
+    const untouched = pending(other)
+    expect(original).toBeDefined()
+    expect(untouched).toBeDefined()
+    await open(title)
+    await candidate().locator('[contenteditable="true"]').getByText('从船夫手里接过密信').click()
+    await page.keyboard.press('End')
+    await page.keyboard.type(edited)
+    await expect(candidate()).toContainText(edited)
+    try {
+      await send(busy)
+      await expect(page.getByTestId('playbooks-conversation-pane').getByText(busy, { exact: true })).toBeVisible()
+      await send(revision)
+      await expect(page.locator('[data-queue-dock] li:not([data-submission-echo])')).toContainText(revision)
+      await open(other)
+      await expect(candidate()).toContainText('林岚望着远处的船灯')
+    } finally {
+      release.resolve('可以叫《雾港》。')
+    }
+    await expect.poll(() => context).toBeDefined()
+    expect(context).toMatchObject({
+      ...original, title, stage: '初稿', step: '剧本', position: { stageId: stage, stepId: step, episode: 1 },
+      candidateText: expect.stringContaining(edited),
+    })
+    await expect.poll(() => {
+      const next = pending(title)
+      return next && next.candidateRunId !== original?.candidateRunId
+    }).toBe(true)
+    expect(pending(other)).toEqual(untouched)
+    await expect(candidate()).toContainText('林岚望着远处的船灯')
+    await open(title)
+    await expect(candidate()).toContainText('汽笛骤响')
+  }, {
+    llm: options => createScriptedLlmServer({ apiKey: options.apiKey }, blocks => {
+      if (blocks.some(block => block.text?.includes(instruction))) {
+        return model.writes.length === 2 ? '第一场 雾港 夜\n汽笛骤响，快艇冲出浓雾。' : model.reply(blocks, options.defaultReply)
+      }
+      const index = blocks.findLastIndex(block => block.text?.includes(revision))
+      if (index < 0) return blocks.some(block => block.text?.includes(busy)) ? release.promise : model.reply(blocks, options.defaultReply)
+      if (blocks.slice(index + 1).some(block => block.type === 'tool_result')) return options.defaultReply
+      context = writingContext(blocks.slice(index))
+      return context ? revisionReply(context, revision) : '没有收到当前步骤'
     }),
   })
 })
