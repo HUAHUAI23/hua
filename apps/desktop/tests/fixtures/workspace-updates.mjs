@@ -271,16 +271,12 @@ async function qualify() {
 
     assert.equal((await control('queue')).queued, 1)
     await clickText(ready, messages.installAndRestart)
-    await waitFor(() => fixture.coordinator.state.phase === 'error', 'task-change protection')
-    assert.equal(fixture.coordinator.state.message, messages.updateTasksChanged)
+    await waitFor(() => fixture.coordinator.state.phase === 'ready', 'task-change protection')
     assert.equal(fixture.installations.length, 0)
     assert.equal((await control('status')).queued, 1)
-    const changed = await dialogWith(messages.updateTasksChanged)
-    await screenshot(changed, 'new-task-refusal.png')
-    await clickText(changed, messages.updateAcknowledge)
     cases.push('new-task-during-idle-confirmation-refuses-install-and-preserves-work')
 
-    await press(mainWindow, `document.querySelector('button[data-error="true"]')`)
+    checkMenu.click()
     const warning = await dialogWith(messages.updateActiveTasks)
     await screenshot(warning, 'active-task-warning.png')
     await clickText(warning, messages.updateLater)

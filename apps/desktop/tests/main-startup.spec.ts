@@ -2229,21 +2229,66 @@ describe('desktop main startup', () => {
     const host = await readyForUpdate()
     host.updateTasks.mockResolvedValueOnce([]).mockResolvedValueOnce([{ kind: 'flow', count: 1 }])
     harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 0 })
-    await expect(harness.prepareUpdate()).rejects.toMatchObject({ kind: 'tasks-changed' })
+    await expect(harness.prepareUpdate()).resolves.toBe(false)
     expect(host.updateTasks.mock.calls).toEqual([['inspect'], ['lock'], ['unlock']])
     expect(host.stop).not.toHaveBeenCalled()
   })
 
-  it('offers only deferral when tasks are active', async () => {
+  it('offers to wait or postpone when tasks are active', async () => {
     const host = await readyForUpdate()
     host.updateTasks.mockResolvedValue([{ kind: 'flow', count: 1 }])
     harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 0 })
     await expect(harness.prepareUpdate()).resolves.toBe(false)
     expect(harness.dialog.showMessageBox).toHaveBeenCalledWith(expect.objectContaining({
-      message: 'Tasks are still in progress', buttons: ['Update later'],
+      message: 'Tasks are still in progress', detail: `Workflows × 1\n\n${en.updateWaiting}`,
+      buttons: ['Update after tasks finish', 'Update later'],
     }))
     expect(host.updateTasks.mock.calls).toEqual([['inspect']])
     expect(host.stop).not.toHaveBeenCalled()
+  })
+
+  it('keeps the payment code accessible until a successful inspection reports only non-payment work', async () => {
+    const host = await readyWorkspace()
+    host.updateTasks.mockResolvedValueOnce([{ kind: 'payment', count: 1 }, { kind: 'flow', count: 2 }])
+      .mockRejectedValueOnce(new Error('inspection failed')).mockResolvedValue([{ kind: 'flow', count: 2 }])
+    harness.mandatory = true
+    harness.updateState = { phase: 'ready', version: '1.0.1' }
+    harness.publishUpdate(harness.updateState)
+    const modal = harness.windows[0]!
+    const event = { sender: modal.webContents, senderFrame: modal.webContents.mainFrame }
+    const status = () => harness.handlers.get(MANDATORY_IPC.status)!(event)
+    await vi.advanceTimersByTimeAsync(29_999)
+    expect(status()).toMatchObject({ policy: { blocking: false } })
+    expect(host.updateTasks).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(status()).toMatchObject({ policy: { blocking: true }, taskStatus: 'Workflows × 2' })
+    const preparing = harness.prepareUpdate()
+    await answerMandatory('wait')
+    expect(await preparing).toBe(false)
+    host.updateTasks.mockResolvedValue([])
+    await vi.advanceTimersByTimeAsync(75_000)
+    expect(status()).toHaveProperty('confirmation.deadline', Date.now() + 60_000)
+    await answerMandatory('later')
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(status()).toMatchObject({ policy: { blocking: true }, waiting: false })
+    expect(harness.updateInstall).not.toHaveBeenCalled()
+    expect(host.stop).not.toHaveBeenCalled()
+  })
+
+  it('returns to waiting after new work at lock time and offers immediate restart only after one idle minute', async () => {
+    const host = await readyWorkspace()
+    harness.updateState = { phase: 'ready', version: '1.0.1' }
+    host.updateTasks.mockResolvedValueOnce([]).mockResolvedValueOnce([{ kind: 'flow', count: 1 }])
+    harness.dialog.showMessageBox.mockResolvedValue({ response: 0 })
+    expect(await harness.prepareUpdate()).toBe(false)
+    expect(host.stop).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(74_999)
+    expect(harness.dialog.showMessageBox).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(harness.dialog.showMessageBox).toHaveBeenLastCalledWith(expect.objectContaining({
+      message: en.updateCountdown, buttons: [en.updateNow, en.updatePostpone],
+    }))
+    expect(harness.updateInstall).toHaveBeenCalledExactlyOnceWith('1.0.1', 0, true)
   })
 
   it('allows repair installation after a failed Host has exited', async () => {
@@ -2290,7 +2335,7 @@ describe('desktop main startup', () => {
     expect(harness.dialog.showMessageBox).not.toHaveBeenCalled()
     if (mandatory) expect(harness.handlers.get(MANDATORY_IPC.status)!({ sender: dialogOwner.webContents, senderFrame: dialogOwner.webContents.mainFrame })).not.toHaveProperty('confirmation')
     expect(host.stop).not.toHaveBeenCalled()
-    expect(host.updateTasks.mock.calls).toEqual([['inspect']])
+    expect(host.updateTasks.mock.calls).toEqual(mandatory ? [['inspect'], ['inspect']] : [['inspect']])
     window.fullscreen = false
     window.emit('leave-full-screen')
     if (mandatory) await answerMandatory('install', dialogOwner)
@@ -2388,7 +2433,7 @@ describe('desktop main startup', () => {
     expect(host.stop).not.toHaveBeenCalled()
   })
 
-  async function answerMandatory(action: 'install' | 'later', modal = harness.windows[0]!) {
+  async function answerMandatory(action: 'install' | 'wait' | 'later', modal = harness.windows[0]!) {
     const event = { sender: modal.webContents, senderFrame: modal.webContents.mainFrame }
     await vi.waitFor(() => {
       expect(harness.handlers.get(MANDATORY_IPC.status)!(event)).toHaveProperty('confirmation')
@@ -2484,7 +2529,7 @@ describe('desktop main startup', () => {
     await host.stopping.promise
     host.exited.reject(new DesktopHostUncleanExitError('Task teardown failed after child exit'))
     await rejected
-    expect(host.updateTasks.mock.calls).toEqual([['inspect'], ['lock']])
+    expect(host.updateTasks.mock.calls).toEqual(mandatory ? [['inspect'], ['inspect'], ['lock']] : [['inspect'], ['lock']])
     harness.dialog.showMessageBox.mockResolvedValue({ response: 1 })
     const restarted = harness.nextHostStart()
     harness.publishUpdate({ phase: 'error', version: '1.0.1-nightly.1', failedOperation: 'install', message: 'Task teardown failed' })

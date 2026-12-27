@@ -87,6 +87,16 @@ describe('desktop update coordinator', () => {
     expect(f.quitAndInstall).not.toHaveBeenCalled()
   })
 
+  it('still requires the Host admission check after a countdown and retains a refused package', async () => {
+    const f = fixture()
+    await f.coordinator.check()
+    await f.coordinator.download('1.1.0-rc.2')
+    f.beforeRestart.mockResolvedValueOnce(false)
+    expect(await f.coordinator.install('1.1.0-rc.2', f.coordinator.revision, true)).toEqual({ phase: 'ready', version: '1.1.0-rc.2' })
+    expect(f.beforeRestart).toHaveBeenCalledExactlyOnceWith(expect.any(Function), true)
+    expect(f.quitAndInstall).not.toHaveBeenCalled()
+  })
+
   it('retains an asynchronous installer failure after quitAndInstall returns', async () => {
     const f = fixture()
     await f.coordinator.check()

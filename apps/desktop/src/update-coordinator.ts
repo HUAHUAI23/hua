@@ -56,7 +56,7 @@ export class DesktopUpdateCoordinator {
 
   /**
    * @param publish - Receives observable states for every Desktop window.
-   * @param beforeRestart - Requests confirmation and calls the verifier before locking or stopping the Host.
+   * @param beforeRestart - Requests confirmation and calls the verifier under the admission lock before stopping the Host.
    * @param updater - Process-owned Electron updater, replaceable at the network/platform test boundary.
    * @param enabled - Whether this process has a packaged update source.
    * @param currentVersion - Actual installed application version.
@@ -67,7 +67,7 @@ export class DesktopUpdateCoordinator {
    */
   constructor(
     private readonly publish: (state: DesktopUpdateState) => DesktopUpdateState,
-    private readonly beforeRestart: (verify: () => Promise<void>) => Promise<boolean>,
+    private readonly beforeRestart: (verify: () => Promise<void>, afterCountdown: boolean) => Promise<boolean>,
     private readonly updater: AppUpdater = autoUpdater,
     private readonly enabled: () => boolean = () => false,
     private readonly currentVersion: () => string = () => app.getVersion(),
@@ -241,9 +241,10 @@ export class DesktopUpdateCoordinator {
    * Install a prepared target after a separate user confirmation.
    * @param version - Exact version displayed in the confirmation, never a renderer-selected URL.
    * @param revision - Revision captured when the confirmation began; omitted uses the current target.
+   * @param afterCountdown - A main-process countdown already confirmed this restart.
    * @returns Installation handoff or a recoverable preparation error.
    */
-  async install(version: string, revision = this.generation): Promise<DesktopUpdateState> {
+  async install(version: string, revision = this.generation, afterCountdown = false): Promise<DesktopUpdateState> {
     this.assertLive()
     if (this.checkOperation) {
       await this.checkOperation
@@ -257,7 +258,7 @@ export class DesktopUpdateCoordinator {
       try {
         let verification: Promise<void> | undefined
         const verify = () => verification ??= this.verifyArtifact()
-        if (!await this.beforeRestart(verify)) return this.setState({ phase: 'ready', version })
+        if (!await this.beforeRestart(verify, afterCountdown)) return this.setState({ phase: 'ready', version })
         await verify()
         this.assertLive()
         this.release = { kind: 'handed-off', version }

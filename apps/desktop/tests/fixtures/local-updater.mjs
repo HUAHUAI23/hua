@@ -376,7 +376,7 @@ async function main() {
         assert.equal(f.coordinator.state.phase, 'downloading')
         assert.equal(await contents.executeJavaScript("document.getElementById('page').hidden"), true)
         server.release()
-        await until("document.getElementById('update').hidden && !document.getElementById('later').hidden")
+        await until("document.getElementById('update').dataset.action === 'wait' && !document.getElementById('later').hidden")
         assert.equal(f.installations.length, 0)
         assert.equal(modal.confirmationWindow, window)
         assert.equal(window.isDestroyed(), false)

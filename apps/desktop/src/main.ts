@@ -43,6 +43,7 @@ import { readDeviceInfo } from './device-info.ts'
 import { desktopUpdateReadyConfirmation, formatDesktopMessage, resolveDesktopLocale, resolveDesktopStartupLocale } from './locale.ts'
 import type { DesktopMessages } from './locale.ts'
 import { claimDesktopSingleInstance } from './single-instance.ts'
+import { DesktopUpdateTiming, describeUpdateTasks } from './update-timing.ts'
 import { DesktopUpdateCoordinator } from './update-coordinator.ts'
 import { prepareDesktopUpdateWindow } from './update-window.ts'
 import { DesktopCommandManager } from './command-management.ts'
@@ -790,17 +791,54 @@ async function main(): Promise<void> {
     }
     return shown
   }
+  let taskStatus = ''
+  const timing = new DesktopUpdateTiming({
+    inspect: async () => {
+      await workspaceRecovery
+      await startup?.catch(() => undefined)
+      const host = backend.host
+      if (host === undefined && backend.stopped) return []
+      const tasks = await host?.updateTasks('inspect')
+      if (tasks === undefined || backend.host !== host) throw new Error('desktop update: Host unavailable')
+      return tasks
+    },
+    publish: (visible, tasks) => {
+      taskStatus = tasks === undefined ? locale.messages.updateTasksUnavailable : describeUpdateTasks(tasks, locale.messages)
+      if (blocking !== visible) {
+        blocking = visible
+        if (blocking) {
+          for (const controller of ordinaryDialogs) controller.abort()
+          updateDialog.cancel()
+        }
+        refreshApplicationMenu()
+      }
+      mandatoryUI?.sync()
+    },
+    canPrompt: () => {
+      const parent = currentDialogWindow()
+      return !quitting && !updateDialog.isOpen && parent !== undefined && !parent.isDestroyed()
+        && parent.isVisible() && !parent.isMinimized() && (!updates.mandatory || blocking)
+    },
+    prompt: async (deadline, signal) => {
+      const parent = currentDialogWindow()
+      if (parent === undefined || signal.aborted) return false
+      if (isMandatory()) return await mandatoryUI?.confirm(updates.state.version ?? '', false, { deadline, signal }) ?? false
+      const result = await updateDialog.show(parent, {
+        title: locale.messages.updateTitle, message: locale.messages.updateCountdown,
+        detail: desktopUpdateReadyConfirmation(locale.messages, updates.state.version ?? '', process.platform).detail,
+        buttons: [locale.messages.updateNow, locale.messages.updatePostpone], cancelId: 1, deadline, signal,
+      })
+      return result.response === 0
+    },
+    install: async () => {
+      const state = updates.state
+      if (state.phase === 'ready' && state.version !== undefined) await updates.install(state.version, updates.revision, true)
+    },
+  })
   const publishUpdate = (state: DesktopUpdateState): DesktopUpdateState => {
     updateJournal?.state(state)
     updateState = state
-    if (mandatoryUI !== undefined && blocking !== updates.mandatory) {
-      blocking = updates.mandatory
-      if (blocking) {
-        for (const controller of ordinaryDialogs) controller.abort()
-        updateDialog.cancel()
-      }
-      refreshApplicationMenu()
-    }
+    timing.sync(mandatoryUI !== undefined && updates.mandatory, state.phase === 'ready')
     mandatoryUI?.sync()
     for (const window of BrowserWindow.getAllWindows()) {
       window.webContents.send(DESKTOP_IPC.updatesPresentation, updatePresentation(state))
@@ -880,7 +918,7 @@ async function main(): Promise<void> {
   const updateChannel = initialChannel.kind === 'ready' ? initialChannel.channel : 'stable'
   const updates = new DesktopUpdateCoordinator(
     publishUpdate,
-    async (verify) => {
+    async (verify, afterCountdown) => {
       await commandManager.idle()
       await workspaceRecovery
       await startup?.catch(() => undefined)
@@ -890,39 +928,58 @@ async function main(): Promise<void> {
           throw new DesktopUpdatePreparationError('tasks-unavailable', locale.messages.updateTasksUnavailable)
         }
       }
-      const inspect = async (action: 'inspect' | 'lock'): Promise<boolean> => {
+      const inspect = async (action: 'inspect' | 'lock') => {
         checkHost()
-        if (host === undefined) return false
         try {
-          return (await host.updateTasks(action)).length > 0
+          const tasks = await host?.updateTasks(action) ?? []
+          checkHost()
+          return tasks
         } catch (error) {
           throw new DesktopUpdatePreparationError('tasks-unavailable', locale.messages.updateTasksUnavailable,
             error instanceof Error ? error.message : String(error))
         }
       }
-      const active = await inspect('inspect')
+      const tasks = await inspect('inspect')
+      const active = tasks.length > 0
+      timing.inspected(tasks)
+      if (afterCountdown && active) {
+        timing.wait()
+        return false
+      }
       const parent = currentDialogWindow()
       if (parent === undefined || !await prepareDesktopUpdateWindow(parent, locale.messages.updateFullscreenTimeout)) return false
-      const ready = desktopUpdateReadyConfirmation(locale.messages, updates.state.version ?? '', process.platform)
-      const confirmation: Electron.MessageBoxOptions = {
-        type: active ? 'warning' : 'info', title: locale.messages.updateTitle,
-        message: active ? locale.messages.updateActiveTasks : ready.message,
-        detail: active ? locale.messages.updateActiveTasksDetail : ready.detail,
-        buttons: active ? [locale.messages.updateLater] : [locale.messages.installAndRestart],
-        defaultId: 1, cancelId: 1,
+      if (!afterCountdown) {
+        if (updates.mandatory && !isMandatory()) return false
+        if (isMandatory()) {
+          if (!await mandatoryUI?.confirm(updates.state.version ?? '', active)) return false
+        } else {
+          const ready = desktopUpdateReadyConfirmation(locale.messages, updates.state.version ?? '', process.platform)
+          const result = await updateDialog.show(parent, {
+            type: active ? 'warning' : 'info', title: locale.messages.updateTitle,
+            message: active ? locale.messages.updateActiveTasks : ready.message,
+            detail: active ? `${describeUpdateTasks(tasks, locale.messages)}\n\n${locale.messages.updateWaiting}` : ready.detail,
+            buttons: active ? [locale.messages.updateAfterTasks, locale.messages.updateLater] : [locale.messages.installAndRestart],
+            defaultId: 1, cancelId: 1,
+          })
+          if (result.response !== 0 || isMandatory()) return false
+        }
+        if (active) {
+          timing.wait()
+          return false
+        }
       }
-      if (isMandatory()) {
-        if (!await mandatoryUI?.confirm(updates.state.version ?? '', active)) return false
-      } else {
-        const result = await updateDialog.show(parent, confirmation)
-        if (result.response !== 0 || isMandatory()) return false
-      }
-      if (active) return false
-      await verify()
       // The update lock rejects new HTTP requests, including analytics intake.
       await track('desktop_upgrade_install_restart_click', {})
       try {
-        if (await inspect('lock')) throw new DesktopUpdatePreparationError('tasks-changed', locale.messages.updateTasksChanged)
+        const remaining = await inspect('lock')
+        if (remaining.length > 0 || isQuitting()) {
+          await host?.updateTasks('unlock')
+          timing.inspected(remaining)
+          if (!isQuitting()) timing.wait()
+          return false
+        }
+        await verify()
+        checkHost()
         mandatoryUI?.preparingRestart()
         // The embedded Platform document holds credentials issued by the Host that is about to stop.
         await platformView.closeAndWait()
@@ -972,7 +1029,7 @@ async function main(): Promise<void> {
     void track('desktop_upgrade_click', {})
     updateJournal?.action('download-requested')
     const state = await updates.download(version, revision)
-    if (state.phase !== 'ready' || quitting) return state
+    if (state.phase !== 'ready' || quitting || (updates.mandatory && !isMandatory())) return state
     // Only a completed user-driven download opens this prompt; cancelling installation does not reopen it.
     // A confirmation on a hidden window would go unseen, so it waits for the next show; the mandatory
     // flow keeps its own taskbar and Dock attention instead.
@@ -1284,7 +1341,10 @@ async function main(): Promise<void> {
           state = await updateSchedule.check(true)
         }
         if (revision !== updates.revision) return
-        if (isMandatory()) { mandatoryUI?.focus(); return }
+        if (updates.mandatory) {
+          if (isMandatory()) mandatoryUI?.focus()
+          return
+        }
         if (state.phase === 'error' && state.failedOperation === 'check') { await showUpdateFailure(state); return }
         if (state.phase === 'idle') {
           await ordinaryMessageBox({ type: 'info', title: locale.messages.updateCheckTitle,
@@ -1329,6 +1389,7 @@ async function main(): Promise<void> {
   }
   powerMonitor.on('resume', automaticCheck)
   app.on('will-quit', () => {
+    timing.dispose()
     updateSchedule.dispose()
     powerMonitor.off('resume', automaticCheck)
     updates.dispose()
@@ -1704,6 +1765,7 @@ async function main(): Promise<void> {
     stopAccount?.()
     if (welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) welcomeWindow.hide()
     if (mainWindow !== undefined && !mainWindow.isDestroyed()) mainWindow.hide()
+    timing.dispose()
     updateSchedule.dispose()
     updateDialog.dispose()
     mandatoryUI?.dispose()
@@ -1747,6 +1809,7 @@ async function main(): Promise<void> {
       overlays: updateOverlays,
       preload: fileURLToPath(new URL('./preload-mandatory.cjs', import.meta.url)), locale,
       allowedPageOrigins: [], parent: () => mainWindow,
+      taskStatus: () => ({ taskStatus, waiting: timing.pending }),
       policy: () => ({ blocking, checking: updates.state.phase === 'checking' }), update: () => updates.state,
       refresh: async () => {
         if (channelState?.error !== undefined) await showConfigurationError()

@@ -2,6 +2,7 @@
 const api = window.dshUpdateDialog
 let view
 let responding = false
+let countdown
 function respond(index) {
   if (responding || view === undefined || view.busyButton !== undefined) return
   responding = true
@@ -21,6 +22,7 @@ document.addEventListener('keydown', event => {
 })
 function render(state) {
   if (state === null) {
+    clearInterval(countdown)
     responding = true
     document.body.classList.remove('visible')
     return
@@ -30,7 +32,17 @@ function render(state) {
   view = state
   document.documentElement.lang = state.locale
   document.title = state.title
-  document.getElementById('title').textContent = state.message
+  clearInterval(countdown)
+  const title = document.getElementById('title')
+  if (state.deadline === undefined) title.textContent = state.message
+  else {
+    const tick = () => {
+      const seconds = Math.max(0, Math.ceil((state.deadline - Date.now()) / 1000))
+      title.textContent = state.message.replace('{seconds}', String(seconds))
+    }
+    tick()
+    countdown = setInterval(tick, 1000)
+  }
   document.getElementById('detail').textContent = state.detail
   document.getElementById('detail').hidden = state.detail === ''
   document.getElementById('close').disabled = state.busyButton !== undefined
@@ -57,5 +69,5 @@ function render(state) {
 }
 let received = false
 const unsubscribe = api.subscribe(state => { received = true; render(state) })
-window.addEventListener('pagehide', unsubscribe, { once: true })
+window.addEventListener('pagehide', () => { clearInterval(countdown); unsubscribe() }, { once: true })
 void api.status().then(state => { if (!received) render(state) })

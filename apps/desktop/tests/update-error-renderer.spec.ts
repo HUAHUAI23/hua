@@ -3,6 +3,7 @@ import { runInContext } from 'node:vm'
 import { JSDOM } from 'jsdom'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { resolveDesktopLocale } from '../src/locale.ts'
+import { describeUpdateTasks } from '../src/update-timing.ts'
 import type { UpdateDialogApi, UpdateDialogView } from '../src/update-dialog.ts'
 import type { MandatoryUpdateApi, MandatoryUpdateView } from '../src/mandatory-update-window.ts'
 
@@ -225,8 +226,13 @@ it.each(['en', 'zh-CN'])('records mandatory update guidance and actions across i
   Object.defineProperty(p.dom.window, 'dshMandatoryUpdate', { value: api })
   p.run()
   await expect.poll(() => p.element('title').textContent).toBe(locale.messages.mandatoryTitle)
+  vi.spyOn(p.dom.window.Date, 'now').mockReturnValue(0)
+  const taskStatus = describeUpdateTasks([{ kind: 'generation', count: 2 }, { kind: 'flow', count: 1 }], locale.messages)
   const states: MandatoryUpdateView[] = [base,
     { ...base, update: { ...base.update, phase: 'ready' }, confirmation: { active: false, version: '0.1.7-alpha.2', revision: 1 } },
+    { ...base, taskStatus, waiting: true, update: { ...base.update, phase: 'ready' } },
+    { ...base, update: { ...base.update, phase: 'ready' }, confirmation: { active: false, deadline: 60_000,
+      version: '0.1.7-alpha.2', revision: 2 } },
     { ...base, update: { ...base.update, phase: 'ready' }, confirmation: { active: true, version: '0.1.7-alpha.2', revision: 1 } },
     { ...base, update: { ...base.update, phase: 'ready' }, deferred: true },
     { ...base, update: { ...base.update, phase: 'installing' }, restart: 'preparing' },
@@ -235,7 +241,8 @@ it.each(['en', 'zh-CN'])('records mandatory update guidance and actions across i
   ]
   const snapshots = states.map((state) => {
     publish(state)
-    return Object.fromEntries(['title', 'detail', 'version', 'error', 'update', 'later', 'page', 'browser-message', 'copy-message']
+    return Object.fromEntries(['title', 'detail', 'version', ...state.taskStatus ? ['status'] : [],
+      'error', 'update', 'later', 'page', 'browser-message', 'copy-message']
       .filter(id => !p.element(id).hidden && !p.element(id).closest('[hidden]'))
       .map(id => [id, p.element(id).textContent]))
   })
