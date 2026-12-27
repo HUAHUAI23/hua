@@ -1140,3 +1140,30 @@
   max-height: 40vh;
   object-fit: contain;
 }
+
+.editor .editorContent[hidden] { display: none; }
+.modulePanel { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+.modulePanel p { margin: 0; color: var(--dsw-alias-label-secondary); }
+.modulePanel article textarea { max-height: 240px; overflow-y: auto; }
+.moduleWarning {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-state-error-primary);
+  max-height: 120px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.stepPreview {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  line-height: 1.6;
+  padding: 12px;
+  margin: 8px 0;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: 8px;
+}

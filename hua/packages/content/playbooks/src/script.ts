@@ -6,6 +6,7 @@ import { uuidv7 } from '@hua/ids'
 import { type BasisCache, inspectHistory, sameBasis } from './history.ts'
 import { PlaybookError } from './errors.ts'
 import { expand, followingStep, locate, nextSlot, progression, type Slot } from './positions.ts'
+import { stepGuidance } from './guidance.ts'
 import { stableReferenceOrder } from './step-request.ts'
 import type {
   BasisChange, Checkpoint, CheckpointId, CreateScriptInput, Material, MethodSnapshot, PlaybookAction,
@@ -315,28 +316,16 @@ export class ScriptState {
     const stage = this.method.stages.find(item => item.id === slot.position.stageId)
     if (!stage) throw new PlaybookError('HUA_PLY_INVALID_METHOD')
     const { definition, position } = slot
-    const result = stage.steps.at(-1)?.id === definition.id ? stage.deliverable ?? definition.title : definition.title
-    const library = new Map(this.method.modules?.map(module => [module.key, module]))
-    const enabled = (keys: readonly string[] = []) => keys.flatMap(key => {
-      const module = library.get(key)
-      if (!module) throw new PlaybookError('HUA_PLY_INVALID_METHOD')
-      return module.isEnabled ? [module] : []
-    })
+    const guidance = stepGuidance(this.method, stage, definition)
     const intent: ChainRequest<'screenplay'>['intent'] = {
       instruction: definition.instruction,
       ...(authorRequest !== undefined && { authorRequest }),
       ...(this.method.formatVersion === 2 && {
-        step: {
-          title: definition.title, episode: position.episode, result,
-          ...(stage.instruction && { stageInstruction: stage.instruction }),
-          modules: enabled(definition.modules).map(({ key, name, body, version }) => ({ key, name, body, version })),
-          mayActivate: enabled(definition.mayActivate).map(({ key, name, body, version, activateWhen }) =>
-            ({ key, name, body, version, activateWhen })),
-        },
+        step: { ...guidance, episode: position.episode },
       }),
       target: saved
         ? { kind: 'save', documentId: saved.documentId, expectedVersion: saved.version }
-        : { kind: 'create', title: [this.input.title, position.episode, result].filter(Boolean).join(' ') },
+        : { kind: 'create', title: [this.input.title, position.episode, guidance.result].filter(Boolean).join(' ') },
       ...(source ? { source: basis(source) } : {}),
       ...(continuity.length ? { continuity } : {}),
     }

@@ -118,7 +118,7 @@
 | `playbooks.list` | 已有工具 | `playbook_read` | 作品列表 |
 | `playbooks.read` | 已有工具 | `playbook_read` | 焦点、阶段与检查点 |
 | `playbooks.listMethods` | 已有工具 | `playbook_read` | 方法列表 |
-| `playbooks.method` | 已有工具 | `playbook_read` | 方法步骤 |
+| `playbooks.method` | 已有工具 | `playbook_read` | 方法步骤与发送内容预览 |
 | `playbooks.publish` | 已有工具 | `playbook_publish` | 发布不可变方法 |
 | `playbooks.copyMethod` | 已有工具 | `playbook_copy` | 复制方法 |
 | `playbooks.renameMethod` | 已有工具 | `playbook_rename_method` | 重命名方法 |

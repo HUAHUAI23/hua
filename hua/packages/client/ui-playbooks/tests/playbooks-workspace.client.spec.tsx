@@ -952,7 +952,7 @@ describe('ui-playbooks Cordis client plugin registration', () => {
 })
 
 describe('method editor', () => {
-  async function openEditor(builtin = false) {
+  async function openEditor(builtin = false, shared = false) {
     const scroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
     HTMLElement.prototype.scrollIntoView = vi.fn()
     onTestFinished(() => {
@@ -965,12 +965,15 @@ describe('method editor', () => {
     const delivery = brandString<StepId>('final')
     const method = bench.playbooks.publish(scope, {
       ...SAMPLE_METHOD_DEF,
+      ...(shared && { formatVersion: 2, modules: [
+        { key: 'shared', name: 'Tone', body: 'Be specific', isEnabled: true, version: 3, activateWhen: ['Dialogue'] },
+      ] }),
       delivery: { stageId, stepId: delivery },
       stages: [{
         id: stageId, title: 'Writing',
         steps: [
-          { id: stepId, title: 'Draft', instruction: 'Write', context: [{ kind: 'source' }], scope: 'series' },
-          { id: delivery, title: 'Final', instruction: 'Polish', context: [{ kind: 'step', stageId, stepId }], scope: 'series' },
+          { id: stepId, title: 'Draft', ...(shared && { modules: ['shared'] }), instruction: 'Write', context: [{ kind: 'source' }], scope: 'series' },
+          { id: delivery, title: 'Final', ...(shared && { mayActivate: ['shared'] }), instruction: 'Polish', context: [{ kind: 'step', stageId, stepId }], scope: 'series' },
         ],
       }],
     })
@@ -1027,6 +1030,92 @@ describe('method editor', () => {
         count ? [{ kind: 'continuity', stageId: script.id, count }] : [],
       )
     }
+  })
+
+  it('edits shared guidance, blocks referenced deletion and previews only enabled modules before saving', async () => {
+    const { bench, editor, method } = await openEditor(false, true)
+    const original = method
+    const first = original.modules![0]!
+    const step = original.stages[0]!.steps[0]!
+    fireEvent.click(editor.getByText(en.moduleEditor))
+    fireEvent.click(editor.getAllByLabelText(en.kitDeleteModule)[0]!)
+    expect(editor.getByRole('alert').textContent).toContain(step.title)
+    expect(editor.getByRole('alert').textContent).toContain('Final')
+    fireEvent.change(editor.getAllByLabelText(en.kitModuleName)[0]!, { target: { value: 'Voice' } })
+    fireEvent.change(editor.getByLabelText(en.kitModuleContent + ' · Voice'), { target: { value: 'Use clear verbs' } })
+    fireEvent.click(editor.getByRole('button', { name: /1 · Writing/ }))
+    fireEvent.click(editor.getByText(step.title))
+    fireEvent.click(editor.getAllByText(en.stepPreview)[0]!)
+    expect(editor.getByText(/Use clear verbs/).textContent).toContain(step.instruction)
+    fireEvent.click(editor.getByText(en.moduleEditor))
+    fireEvent.click(editor.getAllByRole('switch')[0]!)
+    fireEvent.click(editor.getByRole('button', { name: /1 · Writing/ }))
+    expect(editor.getByText(new RegExp(step.instruction), { selector: 'pre' })).toBeTruthy()
+    expect(editor.queryByText(/Use clear verbs/)).toBeNull()
+    fireEvent.click(editor.getByText(en.publish))
+    await waitFor(() => { expect(bench.playbooks.listMethods(method.scope).items).toHaveLength(2) })
+    const saved = bench.playbooks.method(bench.playbooks.listMethods(method.scope).items.find(item => item.id !== method.id)!.id)
+    expect(saved.modules?.[0]).toMatchObject({ key: first.key, body: 'Use clear verbs', isEnabled: false, version: first.version + 1 })
+    expect(bench.playbooks.method(method.id).modules?.[0]).toEqual(first)
+  })
+
+  it('requires the last delivery step when modules upgrade an earlier delivery', async () => {
+    const { bench, editor, method } = await openEditor()
+    choose(editor.getByLabelText(en.methodDelivery), /Writing \/ Draft/)
+    fireEvent.click(editor.getByText(en.moduleEditor))
+    fireEvent.click(editor.getByText(en.kitAddModule))
+    fireEvent.click(editor.getByText(en.publish))
+    const delivery = editor.getByLabelText(en.methodDelivery)
+    await waitFor(() => { expect(document.activeElement).toBe(delivery) })
+    expect(editor.getByText(en.deliveryMustBeLast)).toBeTruthy()
+    expect(bench.publishMethod).not.toHaveBeenCalled()
+    choose(delivery, /Writing \/ Final/)
+    expect(editor.queryByText(en.deliveryMustBeLast)).toBeNull()
+    fireEvent.click(editor.getByText(en.publish))
+    await waitFor(() => { expect(bench.publishMethod).toHaveBeenCalledWith(method.scope, expect.objectContaining({
+      formatVersion: 2, delivery: method.delivery, modules: [expect.anything()],
+    })) })
+  })
+
+  it('keeps delivery on the new last step when appending with modules', async () => {
+    const { bench, editor, method } = await openEditor(false, true)
+    fireEvent.click(editor.getByText(en.addStep))
+    const guide = within(screen.getByRole('dialog', { name: en.choosePurpose }))
+    fireEvent.click(guide.getByText(en.combine))
+    fireEvent.click(guide.getByText(en.addStep))
+    fireEvent.click(editor.getByText(en.publish))
+    await waitFor(() => { expect(bench.publishMethod).toHaveBeenCalledTimes(1) })
+    const copy = bench.playbooks.listMethods(method.scope).items.find(item => item.id !== method.id)
+    const saved = bench.playbooks.method(copy!.id)
+    expect(saved.stages[0]!.steps).toHaveLength(3)
+    expect(saved.delivery).toEqual({ stageId, stepId: saved.stages[0]!.steps[2]!.id })
+  })
+
+  it('adds a fixed module, changes participation and deletes it only after detaching', async () => {
+    const { editor } = await openEditor(false)
+    fireEvent.click(editor.getByText(en.moduleEditor))
+    fireEvent.click(editor.getByText(en.kitAddModule))
+    expect(editor.queryByLabelText(en.moduleStep)).toBeNull()
+    fireEvent.click(editor.getByRole('button', { name: /1 · Writing/ }))
+    const row = within(editor.getByRole('group', { name: /1.1 ·/ }))
+    fireEvent.click(row.getByText('Draft'))
+    expect(row.getByText(en.emptyModules)).toBeTruthy()
+    fireEvent.click(row.getByText(en.moduleChoice))
+    fireEvent.click(row.getByText(en.newModule))
+    expect(row.getByText(en.fixedModule).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(row.getByText(en.optionalModule))
+    fireEvent.click(editor.getByText(en.moduleEditor))
+    fireEvent.click(editor.getByText(en.conditions))
+    fireEvent.change(editor.getByLabelText(en.newModule), { target: { value: 'Dialogue' } })
+    fireEvent.click(editor.getByLabelText(en.kitDeleteModule))
+    expect(editor.getByRole('alert').textContent).toContain(en.newModule)
+    fireEvent.click(editor.getByRole('button', { name: /1 · Writing/ }))
+    fireEvent.click(row.getByText(en.stepPreview))
+    expect(row.getByText(/Dialogue/)).toBeTruthy()
+    fireEvent.click(row.getByTitle(en.removeModule + ' · ' + en.newModule))
+    fireEvent.click(editor.getByText(en.moduleEditor))
+    fireEvent.click(editor.getByLabelText(en.kitDeleteModule))
+    expect(editor.queryByLabelText(en.kitModuleName)).toBeNull()
   })
 
   it('saves an edited built-in as a new default while keeping the old work and original instructions', async () => {

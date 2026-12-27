@@ -349,3 +349,25 @@ it('未指定方法时使用内置方法创建作品，回执不含模块正文'
   expect(work.method.stages.map(stage => stage.steps.length)).toEqual([5, 6, 6, 6])
   expect(JSON.stringify(result)).not.toContain('method_reference')
 })
+
+it('按位置预览个人版本的固定和按需指导，停用的模块不参与', async () => {
+  const { invoke, service, scope } = await host()
+  const stage = method.stages[0]!
+  const step = stage.steps[0]!
+  const modules = ['固定正文', '候选正文', '停用正文'].map((body, i) => ({
+    key: String(i), name: body, body, version: 1, activateWhen: ['有伏笔'], isEnabled: i !== 2,
+  }))
+  const draft = { ...method, purpose: 'activate', formatVersion: 2, modules,
+    stages: [{ ...stage, steps: [{ ...step, modules: ['0', '2'], mayActivate: ['1'] }] }] }
+  await invoke('publish', draft)
+  const id = service.listMethods(scope).defaultMethod?.id
+  const args = { view: 'prompt', id, position: { ...method.delivery, episode: 1 } }
+  const result = await invoke('read', args)
+  expect(JSON.stringify(result.value)).toContain('固定正文')
+  expect(JSON.stringify(result.value)).toContain('候选正文')
+  expect(JSON.stringify(result.value)).toContain('有伏笔')
+  expect(JSON.stringify(result.value)).not.toContain('停用正文')
+  expect(await invoke('read', { ...args, offset: 99999 })).toMatchObject({ isError: true })
+  expect(await invoke('publish', { ...draft, modules: modules.slice(1) })).toMatchObject({ isError: true })
+  expect(service.listMethods(scope).defaultMethod?.id).toBe(id)
+})
