@@ -473,6 +473,39 @@ describe('稿件', () => {
     expect(saveSource).toHaveBeenCalledTimes(2)
   }, 10000)
 
+  it('自动保存和刷新期间保持正文可编辑，继续输入按新版本保存', async () => {
+    const { actions, adopt, open, documents, playbooks, work } = setup()
+    await adopt(at.outline)
+    const id = playbooks.read(work.id, at.outline).checkpoints[0]!.documentId
+    await open()
+    fireEvent.click(steps()[0]!)
+    await waitFor(() => { expect(editor().value).toBe('稿件 1') })
+    const write = Promise.withResolvers<undefined>()
+    const refresh = Promise.withResolvers<undefined>()
+    const saveSource = actions.saveSource.bind(actions)
+    const readDraft = actions.readDraft.bind(actions)
+    const save = vi.spyOn(actions, 'saveSource').mockImplementationOnce(async (...args) => {
+      await write.promise
+      return saveSource(...args)
+    })
+    const read = vi.spyOn(actions, 'readDraft').mockImplementation(async (...args) => {
+      await refresh.promise
+      return readDraft(...args)
+    })
+    fireEvent.change(editor(), { target: { value: '第一句' } })
+    await waitFor(() => { expect(save).toHaveBeenCalledWith(id, '第一句', 1) }, { timeout: 6000 })
+    expect(editor()).toMatchObject({ value: '第一句', readOnly: false })
+    fireEvent.change(editor(), { target: { value: '第二句' } })
+    write.resolve(undefined)
+    await waitFor(() => { expect(read).toHaveBeenCalledWith(id) })
+    expect(editor()).toMatchObject({ value: '第二句', readOnly: false })
+    fireEvent.change(editor(), { target: { value: '第三句' } })
+    refresh.resolve(undefined)
+    await waitFor(() => { expect(documents.read(id)).toMatchObject({ content: '第三句', version: 3 }) }, { timeout: 6000 })
+    expect(save).toHaveBeenLastCalledWith(id, '第三句', 2)
+    expect(editor()).toMatchObject({ value: '第三句', readOnly: false })
+  }, 16000)
+
   it('直接修改并保存，采用后才用于后续步骤', async () => {
     const { open, adopt, work, playbooks, documents } = setup()
     await adopt(at.outline)

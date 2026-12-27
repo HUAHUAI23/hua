@@ -23,6 +23,7 @@ export interface ManuscriptState {
   readonly data: ManuscriptContent | undefined
   readonly loading: boolean
   readonly busy: boolean
+  readonly editorLocked: boolean
   readonly failure: PlaybooksLocaleKey | undefined
   /** 编辑器中的正文，含未保存的修改。 */
   readonly text: string
@@ -55,7 +56,8 @@ export function useManuscript({ actions, place, view, reload, paused }: {
   const saved = view?.checkpoints.at(-1)
   const id = saved?.documentId
   const [, setEdits] = useState(0)
-  const [busy, setBusy] = useState(false)
+  const [operation, setOperation] = useState<'save' | 'exclusive'>()
+  const busy = operation !== undefined
   const [conflict, setConflict] = useState<DocumentId>()
   const [failure, setFailure] = useState<{ readonly id: DocumentId, readonly key: PlaybooksLocaleKey }>()
   const query = useQuery({
@@ -82,21 +84,31 @@ export function useManuscript({ actions, place, view, reload, paused }: {
     setEdits(count => count + 1)
   }
 
-  async function submit(operation: () => Promise<void>): Promise<boolean> {
+  // 等查询读到写入的版本再移除本机副本，避免刷新期间编辑器收到旧正文。
+  useEffect(() => {
+    if (!id || !unsaved || dirty || busy || data?.current.version !== unsaved.base) return
+    const drafts = place.read().drafts
+    if (drafts[id] !== unsaved) return
+    const { [id]: _, ...others } = drafts
+    place.write({ drafts: others })
+    setEdits(count => count + 1)
+  }, [id, unsaved, dirty, busy, data, place])
+
+  async function submit(write: () => Promise<void>, mode: 'save' | 'exclusive' = 'exclusive'): Promise<boolean> {
     if (!id) return false
-    setBusy(true)
+    setOperation(mode)
     setFailure(undefined)
     try {
-      await operation()
+      await write()
       return true
     } catch (cause) {
       if (isDocumentVersionConflict(cause)) setConflict(id)
       else setFailure({ id, key: mapPlaybookErrorKey(cause) })
       return false
     } finally {
-      setBusy(false)
       reload()
       await query.refetch()
+      setOperation(undefined)
     }
   }
 
@@ -104,15 +116,14 @@ export function useManuscript({ actions, place, view, reload, paused }: {
     if (!id) throw new Error('Missing checkpoint')
     const { version } = await actions.saveSource(id, text, expected)
     const latest = place.read().drafts[id]
-    if (latest === unsaved) remember(undefined)
-    else if (latest?.base === expected) remember(latest.content, version)
+    if (latest && latest.base === unsaved?.base) remember(latest.content, version)
     setConflict(undefined)
     return version
   }
 
   const save = useHandler(async (force = false) => {
     if (!data || !unsaved || !dirty) return true
-    return submit(async () => { await store(force ? data.current.version : unsaved.base) })
+    return submit(async () => { await store(force ? data.current.version : unsaved.base) }, 'save')
   })
   const blocked = paused || busy || query.isFetching || !data || query.isError
     || (id !== undefined && (conflict === id || failure?.id === id))
@@ -128,13 +139,15 @@ export function useManuscript({ actions, place, view, reload, paused }: {
     data,
     loading: query.isLoading,
     busy: busy || query.isFetching,
+    editorLocked: paused || operation === 'exclusive',
     failure: failure && failure.id === id ? failure.key : query.isError ? 'draftError' : undefined,
     text,
     dirty,
     conflict: conflict !== undefined && conflict === id,
     edit: content => {
       if (!data) return
-      if (content === data.current.content) remember(undefined)
+      setFailure(undefined)
+      if (operation !== 'save' && content === data.current.content) remember(undefined)
       else remember(content, unsaved ? unsaved.base : data.current.version)
     },
     save,

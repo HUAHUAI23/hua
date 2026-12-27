@@ -202,7 +202,7 @@ export function ManuscriptPanel({
             key={data.current.documentId}
             labels={labels}
             onChange={manuscript.edit}
-            readOnly={locked}
+            readOnly={manuscript.editorLocked}
             readOnlyHint={t('manuscriptLocked')}
           />
         ) : <p className={styles.empty} role="status">{t(manuscript.loading ? 'detailLoading' : 'manuscriptEmpty')}</p>}
