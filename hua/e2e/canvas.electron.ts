@@ -1345,8 +1345,11 @@ test('模型工具条切换生图和视频模型时保留兼容字段并修正�
     await expect(prompt).toHaveValue('雨后的小镇，街角花店刚刚开门。')
     await add.click()
     await page.locator('[data-node-kind="video_generation"]').click()
-    await prompt.fill('镜头从花店窗前缓缓向街道移动。')
+    await expect(dock.locator('[data-video-mode="references"]')).toBeVisible()
+    const videoPrompt = '镜头从花店窗前缓缓向街道移动。'
+    await prompt.fill(videoPrompt)
     await choose('Seedance 2.0')
+    await expect(prompt).toHaveValue(videoPrompt)
     await duration.selectOption('6')
     await frame.click()
     await dock.getByRole('button', { name: '1080p' }).click()
