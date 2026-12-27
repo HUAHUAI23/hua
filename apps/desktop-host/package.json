@@ -35,6 +35,7 @@
     "@deepseek-ai/dsh-remote-config": "workspace:*"
   },
   "devDependencies": {
+    "@hua/restart-guard": "workspace:*",
     "ws": "^8.21.3",
     "@types/ws": "^8.18.1",
     "@deepseek-ai/dsh-api-gateway": "workspace:*",

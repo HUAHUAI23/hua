@@ -922,6 +922,9 @@ importers:
       '@electron/notarize':
         specifier: 2.5.0
         version: 2.5.0(supports-color@9.4.0)
+      '@hua/restart-guard':
+        specifier: workspace:*
+        version: link:../../hua/packages/foundation/restart-guard
       '@types/js-yaml':
         specifier: ^4.0.9
         version: 4.0.9
@@ -1073,6 +1076,9 @@ importers:
       '@deepseek-ai/dsh-util-workspace-path':
         specifier: workspace:*
         version: link:../../packages/util/workspace-path
+      '@hua/restart-guard':
+        specifier: workspace:*
+        version: link:../../hua/packages/foundation/restart-guard
       '@types/ws':
         specifier: ^8.18.1
         version: 8.18.1
@@ -1550,6 +1556,9 @@ importers:
       '@hua/generation-volcengine-ark':
         specifier: workspace:~
         version: link:../../packages/generation/generation-volcengine-ark
+      '@hua/restart-guard':
+        specifier: workspace:*
+        version: link:../../packages/foundation/restart-guard
       '@hua/hello':
         specifier: workspace:*
         version: link:../../packages/foundation/hello
@@ -4692,6 +4701,12 @@ importers:
       '@deepseek-ai/dsh-brand':
         specifier: workspace:*
         version: link:../../../../packages/util/brand
+
+  hua/packages/foundation/restart-guard:
+    dependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../../vendor/cordis
 
   hua/packages/generation/gen-tasks:
     dependencies:

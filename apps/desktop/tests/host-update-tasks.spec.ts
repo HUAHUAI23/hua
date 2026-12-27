@@ -1,3 +1,4 @@
+import { createFakeRestartGuard } from '@hua/restart-guard'
 import { Context } from '@deepseek-ai/cordis'
 import { type JobId, JobRegistry } from '@deepseek-ai/dsh-jobs'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -60,6 +61,32 @@ function request(next: () => Promise<void>) {
 }
 
 describe('Desktop Host update task protection', () => {
+  it('rechecks local work at lock time alongside agents and jobs', async () => {
+    const guard = createFakeRestartGuard()
+    ctx.provide('restartGuard', guard)
+    expect(await inspect('inspect')).toBe(false)
+    const remove = guard.register('generation', () => [{ kind: 'generation', count: 1 }])
+    expect(await inspect('lock')).toBe(true)
+    remove()
+    jobs.set(undefined, ['running'])
+    expect(await inspect('unlock')).toBe(true)
+    jobs.clear()
+    expect(await inspect('inspect')).toBe(false)
+  })
+
+  it('refuses inspection and lock on probe failure and releases admission on unlock', async () => {
+    const guard = createFakeRestartGuard()
+    ctx.provide('restartGuard', guard)
+    const remove = guard.register('transfer', () => { throw new Error('read failed') })
+    await expect(inspect('inspect')).rejects.toThrow('task status is unknown')
+    await expect(inspect('lock')).rejects.toThrow('task status is unknown')
+    remove()
+    expect(await inspect('unlock')).toBe(false)
+    const admitted = vi.fn(async () => {})
+    await request(admitted).done
+    expect(admitted).toHaveBeenCalledOnce()
+  })
+
   it.each(['running', 'nextTurn', 'nextStep'] as const)('counts %s agent work without stopping it', async (kind) => {
     const agent = idleAgent()
     if (kind === 'running') agent.status = 'running'
