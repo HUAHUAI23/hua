@@ -45,7 +45,11 @@ async function withHost(env: TestEnvironment, run: (ctx: Context, adapter: MockA
           }, { once: true })
         }),
     })
-    ctx.provide('generation', { validate, estimate: () => ({ currency: 'USD', amount: 1, metrics: {} }) })
+    ctx.provide('generation', {
+      validate,
+      listModels: () => [{ key: model, kind: binding.kind }],
+      estimate: () => ({ currency: 'USD', amount: 1, metrics: {} }),
+    })
     await ctx.plugin(tasks)
     await run(ctx, adapter)
   } finally {
