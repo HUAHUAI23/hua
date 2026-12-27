@@ -58,6 +58,7 @@ const useSessionStatus: SettingsRootComponentProps['useSessionStatus'] = selecto
 const Portal = createDocumentPortal(document)
 
 function mount({
+  pageSections,
   shortcuts = [],
   wide = true,
   dictionary = en,
@@ -82,6 +83,7 @@ function mount({
   desktopUpdate?: DesktopUpdateView
   onboardingActive?: boolean
   mainView?: boolean
+  pageSections?: SettingsRootComponentProps['pageSections']
   rows?: Row[]
   steps?: Step[]
 } = {}) {
@@ -128,6 +130,7 @@ function mount({
     useContextMenu: contextMenuHook(),
     ...responsiveHooks({ portal: Portal }), ...themeHooks(),
     wide,
+    pageSections,
     reconnect,
     openDesktopUpdate: () => {},
     useDesktopUpdate: select => select(desktopUpdate),
@@ -389,6 +392,21 @@ describe('SettingsPanel close paths', () => {
 })
 
 describe('SettingsPanel navigation', () => {
+  it('groups configured pages once and keeps late plugin sections accessible under Extensions', () => {
+    const { bump } = mount({ pageSections: {
+      basic: ['general'], models: ['missing', 'models'], extensions: ['models'],
+    } })
+    openPanel()
+    expect(screen.getAllByRole('heading').map(item => item.textContent)).toEqual(['Basics', 'Models', 'Extensions'])
+    fireEvent.click(screen.getByRole('button', { name: 'Models' }))
+    expect(screen.getByTestId('section-models')).toBeTruthy()
+    bump([{ id: 'plugin', order: 0, label: 'Plugin page' }])
+    expect(screen.getByTestId('section-plugin')).toBeTruthy()
+    expect(screen.getByRole('heading').textContent).toBe('Extensions')
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it('projects rows, marks the first active, and renders only that section', () => {
     mount()
     openPanel()

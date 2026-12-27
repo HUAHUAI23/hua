@@ -7,6 +7,13 @@
   config:
     compactSidebar: true
 
+- id: ui-settings-general
+  config:
+    pageSections:
+      basic: [general, assistant, account, hua-prompts]
+      models: [hua-models, hua-generation-models, hua-usage]
+      extensions: [plugins, hua-extensions, remote-connection]
+
 - id: ui-workspace
   config:
     recentSessionsFirst: true

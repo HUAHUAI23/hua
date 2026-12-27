@@ -31,14 +31,14 @@ declare module '@deepseek-ai/cordis' {
 }
 
 interface ChatProps {
-  billing: ModelBilling
+  billing: ModelBilling & { openAssistant: () => void }
   t: Translate
 }
 
 function SourceMenu({ billing, t, dismiss }: ChatProps & { dismiss: () => void }) {
   const { cloud, sources: { llm }, failed } = useSyncExternalStore(billing.subscribe, billing.get)
   return <button type="button" role="menuitem" className={styles.sourceMenu}
-    onClick={() => { dismiss(); billing.openModels() }}>
+    onClick={() => { dismiss(); billing.openAssistant() }}>
     <span>{t('changeSource')} · {t(llm === 'cloud' ? 'sourceCloud' : llm === 'byok' ? 'sourceByok' : failed ? 'loadError' : 'loading')}</span>
     {llm === 'cloud' && <span className={styles.listIntro}>{cloud.summary} · {t('tokenBilling')}</span>}
   </button>
@@ -55,14 +55,14 @@ function ChatBilling({ billing, t, block }: ChatProps & { block?: (reason: strin
   if (llm === 'byok') {
     return block ? null : <div className={styles.chatBilling}>
       <span>{t('sourceByok')}</span>
-      <button type="button" onClick={billing.openModels}>{t('changeSource')}</button>
+      <button type="button" onClick={billing.openAssistant}>{t('changeSource')}</button>
     </div>
   }
   return <div className={styles.chatBilling} data-dock={Boolean(block)}>
     <span>{[t('sourceCloud'), cloud.summary].join(' · ')}</span>
     {!reason && <span>{t('tokenBilling')}</span>}
     {cloud.blocked && <button type="button" onClick={billing.openAccount}>{t('accountSettings')}</button>}
-    <button type="button" onClick={billing.openModels}>{t('changeSource')}</button>
+    <button type="button" onClick={billing.openAssistant}>{t('changeSource')}</button>
   </div>
 }
 
@@ -78,11 +78,12 @@ export function registerBilling(ctx: Context): void {
     current = next
     for (const notify of listeners) notify()
   }
-  const billing: ModelBilling = {
+  const billing: ChatProps['billing'] = {
     get: () => current,
     DraftNotice: () => <ChatBilling billing={billing} t={t} />,
     subscribe: notify => { listeners.add(notify); return () => { listeners.delete(notify) } },
-    openModels: () => { ctx.emit('settings/open-section', 'hua-models') },
+    openAssistant: () => { ctx.emit('settings/open-section', 'hua-models') },
+    openModels: () => { ctx.emit('settings/open-section', 'hua-generation-models') },
     openAccount: () => { ctx.emit('settings/open-section', 'account') },
   }
   ctx.provide('huaModelBilling', billing)

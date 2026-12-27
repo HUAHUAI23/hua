@@ -238,7 +238,7 @@
 /* Sentences that explain the connection list and the source rows are read, so they are not caption grey. */
 .listIntro {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--dsw-alias-label-secondary);
 }
 
@@ -597,7 +597,7 @@
   background: transparent;
   color: var(--dsw-alias-label-secondary);
   font: inherit;
-  font-size: 12px;
+  font-size: 13px;
   cursor: pointer;
 }
 
@@ -934,13 +934,13 @@
   border-radius: 999px;
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 
 .rowMeta {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 18px;
   color: var(--dsw-alias-label-secondary);
   overflow-wrap: anywhere;
@@ -948,7 +948,7 @@
 
 .rowWarning {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 18px;
   color: var(--dsw-alias-state-warn-primary);
 }
@@ -964,7 +964,7 @@
 
 .rowStatus {
   margin-inline-end: 4px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--dsw-alias-label-secondary);
 }
 
@@ -979,7 +979,7 @@
 .rowDetail {
   flex-basis: 100%;
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 18px;
   color: var(--dsw-alias-label-secondary);
 }
@@ -1044,7 +1044,7 @@
 .foldHint {
   margin-inline-start: 8px;
   color: var(--dsw-alias-state-warn-primary);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .foldBody:not([hidden]) {
@@ -1122,4 +1122,8 @@
   font: inherit;
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+
+.root .chatBilling {
+  font-size: 13px;
 }

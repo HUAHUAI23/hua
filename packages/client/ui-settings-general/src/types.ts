@@ -1,4 +1,11 @@
-/** Type-only Electron update declarations shared by the settings UI and Desktop compatibility checks. */
+/** Settings layout and Electron update declarations shared by the Host and Client. */
+
+/** Ordered section ids for a full settings page. Unlisted plugins follow the extensions. */
+export interface SettingsPageSections {
+  readonly basic: readonly string[]
+  readonly models: readonly string[]
+  readonly extensions: readonly string[]
+}
 
 /** Classified failure copy selected by the Web locale without exposing raw updater diagnostics. */
 export type DesktopUpdateFailureKind =

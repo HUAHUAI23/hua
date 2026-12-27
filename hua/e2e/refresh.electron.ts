@@ -40,7 +40,7 @@ test('侧栏保留创作入口，亮暗主题下会话可收起并从图标栏�
       const dark = mode === 'dark'
       if (dark) {
         await button('设置').click()
-        await settings.getByRole('button', { name: '通用设置', exact: true }).click()
+        await settings.getByRole('button', { name: '通用', exact: true }).click()
         await settings.getByRole('button', { name: '深色', exact: true }).click()
         await page.keyboard.press('Escape')
         await expect(settings).toHaveCount(0)
