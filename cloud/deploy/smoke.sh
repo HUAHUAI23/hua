@@ -59,7 +59,7 @@ step() { echo "== $1（已用 ${SECONDS} 秒）"; }
 step '构建镜像'
 compose build 2>&1 | tee "$logs/build.log"
 
-step '启动、迁移并等待就绪'
+step '启动、迁移、用运营命令预检和应用配置并等待就绪'
 compose up --detach --wait --wait-timeout 180 2>&1 | tee "$logs/compose.log"
 
 step '主流程'

@@ -113,11 +113,17 @@ async function chat(prompt: string, onOpen = () => {}) {
   return key
 }
 
-/** Exercise the storage adapters that the services do not mount yet. */
+/** Verify the published model artifact and exercise the storage adapters. */
 async function storage() {
   const { endpoint, ...keys } = storageSettings()
   const bucket = (name: string) => new S3Client({ ...keys, endpoint, bucket: name })
   const catalog = new S3CatalogStorage({ staging: bucket('staging'), release: bucket('release'), timeoutMs: 5000 })
+  const { items } = await call(api + '/v1/catalog/latest?kinds=models&since=0')
+  const [manifest] = items
+  assert.equal(manifest.kind, 'models')
+  const bytes = await bucket('release').file(new URL(manifest.url).pathname.slice(1)).bytes()
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), manifest.sha256)
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(bytes)), { models: [{ id: 'chat', name: 'Local chat', kind: 'llm' }] })
   const content = new TextEncoder().encode('{"models":[]}')
   await bucket('staging').write('models/catalog.json', content)
   assert.deepEqual(await catalog.readStaged('models', 'catalog.json', 100), content)

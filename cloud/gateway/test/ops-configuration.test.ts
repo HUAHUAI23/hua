@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { uuidv7 } from '@hua/ids'
 import { sql } from 'drizzle-orm'
 import { latestCatalog } from '../../api/src/catalog/latest.ts'
+import { configuration } from '../../api/src/ops/configuration.ts'
 import { hasPostgres, upgrade, withDatabase } from '../../api/test/postgres.ts'
 import { migrateGateway } from '../src/db/migrate.ts'
 
@@ -15,6 +16,14 @@ const price = {
   model: 'chat', provider: 'local', tier: 'studio', task_kind: 'llm', metric: 'input_tokens',
   unit: '1000', unit_price: '5', starts_at: '2026-01-01T00:00:00Z', ends_at: null,
 }
+
+it('rejects the example until the product owner supplies both prices and rates', async () => {
+  const example = await Bun.file(new URL('../../deploy/ops.example.json', import.meta.url)).text()
+  expect(configuration.safeParse(JSON.parse(example)).success).toBe(false)
+  const priced = example.replaceAll('由产品负责人填写（分）', '1200')
+  expect(configuration.safeParse(JSON.parse(priced)).success).toBe(false)
+  expect(configuration.safeParse(JSON.parse(priced.replaceAll('由产品负责人填写（额度）', '2'))).success).toBe(true)
+})
 
 it.skipIf(!hasPostgres)('preflights, audits and repeats a server configuration without exposing credentials', () => withDatabase(async (db, url) => {
   await upgrade(db)
