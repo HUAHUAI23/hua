@@ -21,12 +21,9 @@ export function HuaBrandName() {
   const desktop = (globalThis as { dshDesktop?: { productVersion?: string } }).dshDesktop
   const version = desktop?.productVersion ?? process.env.DSH_CLIENT_VERSION
   return (
-    <span data-hua-brand="" style={{ display: 'flex', alignItems: 'baseline', minWidth: 0 }}>
+    <span data-hua-brand="">
       Hua{version && (
-        <small data-hua-version="" title={version} style={{
-          fontSize: 13, fontWeight: 400, letterSpacing: 0, marginLeft: 6,
-          overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-        }}>{version}</small>
+        <small data-hua-version="" title={version}>{version}</small>
       )}
     </span>
   )

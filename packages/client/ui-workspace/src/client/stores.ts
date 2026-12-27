@@ -84,12 +84,13 @@ function copySessionOrders(
 
 /**
  * Create the workspace browser viewing store handle.
+ * @param initialGroup - default grouping when there is no saved preference.
  * @returns the store handle (spec + type + identity + factory in one).
  */
-export function createWorkspaceViewStore(): EngineStoreHandle<WorkspaceViewState, WorkspaceViewActions> {
+export function createWorkspaceViewStore(initialGroup: SessionGroupBy = 'workspace'): EngineStoreHandle<WorkspaceViewState, WorkspaceViewActions> {
   return defineStore({
     init: (): WorkspaceViewState => ({
-      groupBy: 'workspace',
+      groupBy: initialGroup,
       orderBy: 'updated',
       groupExpansion: {},
       sessionOrderByAccount: {},

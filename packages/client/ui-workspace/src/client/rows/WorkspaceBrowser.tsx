@@ -1268,7 +1268,8 @@ export function WorkspaceBrowser({
       <div className={clsx(css.sectionHeader, wide && searchSpacingMotionEnabled && css.searchSpacingMotion)} data-sidebar-workspace-header="">
         {wide && (
           <span className={clsx(css.sectionLabel, css.wide, searchExpanded && css.sectionLabelHidden)}>
-            {groupBy === 'flat' ? t('section.sessions') : t('section.workspaces')}
+            {groupBy !== 'flat' ? t('section.workspaces')
+              : orderBy === 'updated' ? t('section.recent') : t('section.sessions')}
           </span>
         )}
         {wide && (

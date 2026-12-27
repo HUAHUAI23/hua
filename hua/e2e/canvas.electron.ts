@@ -109,10 +109,10 @@ test('浮动对话与工具栏、缩放条和空画布提示互不遮挡', async
     const rail = page.locator('[data-sidebar-rail]')
     for (const width of [1440, 1024]) {
       await resizeWindow(width, 900)
-      for (const sidebar of width === 1024 ? [0, 280, 320, 420] : [0, 280]) {
-        if (sidebar === 280) await page.keyboard.press('ControlOrMeta+b')
+      for (const sidebar of width === 1024 ? [0, 204, 320, 420] : [0, 204]) {
+        if (sidebar === 204) await page.keyboard.press('ControlOrMeta+b')
         await expect(rail).toHaveCount(sidebar ? 0 : 1)
-        if (sidebar > 280) {
+        if (sidebar > 204) {
           const handle = page.locator('[data-side="sidebar"]')
           await handle.hover()
           await page.mouse.down()

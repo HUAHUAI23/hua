@@ -94,6 +94,23 @@ describe('ui-layout client apply', () => {
     expect(slots.spec('shell.leading')).toEqual({ kind: 'single', scope: 'root' })
   })
 
+  it('keeps the compact navigation width across dragging and reopening', async () => {
+    const { ctx, slots } = await bench()
+    await ctx.plugin({ inject: [...inject], apply }, syncedConfig({ compactSidebar: true })).await()
+    const handle = slots.entries('root')[0]!.store as ReturnType<typeof createLayoutStore>
+    const instance = handle.create()
+    const width = () => instance.getSnapshot().layoutInfo.sidebar
+    expect(width()).toBe(204)
+    instance.actions.setSidebar(115)
+    expect(width()).toBe(204)
+    instance.actions.setSidebar(320)
+    expect(width()).toBe(320)
+    instance.actions.toggleSidebar()
+    expect(width()).toBe(0)
+    instance.actions.toggleSidebar()
+    expect(width()).toBe(204)
+  })
+
   it('keeps Desktop sidebar shortcuts behind a foreground modal', async () => {
     const { ctx, slots } = await bench()
     const shortcuts = ctx.get('shortcuts')

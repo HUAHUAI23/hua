@@ -8,6 +8,7 @@ import type { AccountSnapshot } from '@hua/account/types'
 import accountRemote from '@hua/account/remote'
 import { emptyEntitlements, type EntitlementView } from '@hua/entitlement/types'
 import entitlementRemote from '@hua/entitlement/remote'
+import { AccountAction } from './AccountAction.tsx'
 import { AccountSection, type AccountSectionInjected } from './section.tsx'
 import { cloudStatus, type CloudStatusStore } from './cloud-status.ts'
 import { OrderDesk } from './orders.ts'
@@ -121,6 +122,10 @@ function register(ctx: Context): void {
     retry: async () => { const result = await ctx.remote.huaAccount.retry(); if (result.ok) publish(result.value) },
     signOut: async () => { const result = await ctx.remote.huaAccount.signOut(); if (result.ok) publish(result.value) },
   }
+  ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
+    name: 'sidebar.footer.action', id: 'hua-account', locale: NS,
+    inject: () => ({ label: () => t('nav'), openAccount: () => { ctx.emit('settings/open-section', 'account') } }),
+  }, AccountAction))
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section', id: 'account', order: 5, label: () => t('nav'), inject: () => ({ actions, t, locale }),
   }, AccountSection))

@@ -51,7 +51,7 @@ html:root body {
   --dsw-alias-label-primary-inverted: var(--dsw-alias-label-primary-foreground);
   --dsw-alias-brand-primary: var(--dsw-alias-label-primary);
   --dsw-alias-border-l1: var(--dsw-alias-border-l2);
-  --dsw-alias-border-l4: var(--dsw-alias-label-secondary);
+  --dsw-alias-border-l4: color-mix(in srgb, var(--dsw-alias-label-primary) 35%, var(--dsw-alias-bg-layer-1));
   --dsw-alias-border-selected: var(--dsw-alias-label-primary);
   --dsw-alias-interactive-bg-hover-solid: var(--dsw-alias-interactive-bg-hover);
   --dsw-alias-card-fill: var(--dsw-alias-bg-layer-1);
@@ -69,6 +69,15 @@ html:root body {
   --dsw-specific-sidebar-wash-bottom: transparent;
   --dsw-specific-selector: var(--dsw-alias-interactive-bg-hover);
   --dsw-specific-input-major: var(--dsw-alias-bg-layer-1);
+  --dsw-font-markdown-h1-font-weight: 600;
+  --dsw-font-markdown-h2-font-weight: 600;
+  --dsw-font-markdown-h3-font-weight: 600;
+  --dsw-font-markdown-table-head-font-weight: 600;
+  --dsw-font-markdown-small-font-size: 13px;
+  --dsw-font-markdown-small-strong-font-size: 13px;
+  --dsw-font-markdown-small-italic-font-size: 13px;
+  --dsw-font-markdown-small-strong-italic-font-size: 13px;
+  --dsh-sidebar-time-size: 13px;
   --dsw-radius-md: 8px;
   --dsw-radius-lg: 12px;
   --dsw-radius-xl: 14px;
@@ -82,9 +91,47 @@ html body [data-composer-card] {
   --dsw-alias-label-on-color: var(--dsw-alias-label-primary-foreground);
 }
 
+html body [data-composer-stat],
+html body [data-clock='end'] span,
+html body [data-clock='end'] button[aria-haspopup='dialog'] {
+  font-size: max(13px, var(--dsh-content-font-size-secondary, 13px));
+}
+
+html body [data-composer-card] button[aria-haspopup] {
+  font-size: 13px;
+  font-weight: 400;
+}
+
+html body [data-chat-aside] * {
+  --dsw-elevation-panel: var(--dsw-elevation-stroke);
+}
+
 html body [data-composer-chip] {
   --dsw-alias-state-business-primary: var(--hua-reference-text);
   background: var(--hua-reference-bg);
   border-radius: var(--dsw-radius-xs);
   outline: 1px solid var(--hua-reference);
 }
+
+[data-hua-brand] {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  font-size: 16px;
+  letter-spacing: 0;
+  line-height: 20px;
+}
+
+[data-hua-version] {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 16px;
+  letter-spacing: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-sidebar-workspace-header] { font-size: 13px; }

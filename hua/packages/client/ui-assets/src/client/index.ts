@@ -213,7 +213,7 @@ function registerAssets(ctx: Context): void {
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
     name: 'sidebar.panellist',
     id: ASSETS_PANEL_ID,
-    order: 6,
+    order: -1,
     locale: NS,
     label: () => ctx.locale.bind(NS)('panel'),
   }, IconLayersOutlineRegular))

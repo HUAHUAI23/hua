@@ -575,6 +575,35 @@
 .newSessionContent { display: flex; width: 100cqw; align-items: center; justify-content: center; gap: 6px; }
 .newSessionContent > svg { flex: none; }
 
+:global([data-sidebar-compact]) .root:not(.collapsed) {
+  --dsh-sidebar-label-gap: 10px;
+}
+
+:global([data-sidebar-compact]) .root:not(.collapsed) .newSession {
+  height: 36px;
+  padding-inline: 8px;
+  border: none;
+  background: transparent;
+  font-weight: 400;
+}
+
+:global([data-sidebar-compact]) .root:not(.collapsed) .newSession:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+:global([data-sidebar-compact]) .root:not(.collapsed) .newSessionContent {
+  justify-content: flex-start;
+  gap: var(--dsh-sidebar-label-gap);
+}
+
+:global([data-sidebar-compact]) .root:not(.collapsed) .newSessionContent > svg {
+  width: 16px;
+  height: 16px;
+}
+
+:global([data-sidebar-compact]) .panelRow { min-height: 36px; }
+:global([data-sidebar-compact]) .footArea { flex-direction: column-reverse; }
+
 .newSessionShortcut {
   opacity: 0;
   display: inline-flex;

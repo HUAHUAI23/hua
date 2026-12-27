@@ -418,7 +418,7 @@ function registerPlaybooks(ctx: Context): void {
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
     name: 'sidebar.panellist',
     id: PLAYBOOKS_PANEL_ID,
-    order: 8,
+    order: -2,
     locale: NS,
     label: () => ctx.locale.bind(NS)('panel'),
   }, IconListPenOutlineRegular))

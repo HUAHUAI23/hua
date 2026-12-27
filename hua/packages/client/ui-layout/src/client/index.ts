@@ -237,7 +237,7 @@ function registerCanvas(ctx: Context): void {
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
     name: 'sidebar.panellist',
     id: PANEL_ID,
-    order: 5,
+    order: -3,
     locale: NS,
     label: () => ctx.locale.bind(NS)('panel'),
   }, IconHubOutlineRegular))
