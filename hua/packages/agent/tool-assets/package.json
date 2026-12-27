@@ -26,6 +26,7 @@
   "dependencies": {
     "@hua/agent-kit": "workspace:~",
     "@hua/chains": "workspace:~",
+    "@hua/compiler": "workspace:~",
     "@hua/connections": "workspace:~",
     "@hua/contracts": "workspace:~",
     "@hua/db": "workspace:~",
@@ -46,6 +47,7 @@
     "@deepseek-ai/dsh-tool-testkit": "workspace:~",
     "@deepseek-ai/dsh-tools": "workspace:~",
     "@hua/canvas": "workspace:~",
+    "@hua/canvas-yjs": "workspace:~",
     "@hua/contracts": "workspace:~",
     "@hua/generation-openai-images": "workspace:~",
     "@hua/ids": "workspace:~",

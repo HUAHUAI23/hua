@@ -18,6 +18,7 @@
     { "path": "../../generation/gen-tasks" },
     { "path": "../../canvas/flows" },
     { "path": "../../foundation/contracts" },
+    { "path": "../../content/compiler" },
     { "path": "../../content/story-assets" },
     { "path": "../../media/media-store" }
   ]

@@ -1,6 +1,6 @@
 # @hua/tool-documents
 
-这四个即时工具使用编辑器的 `ctx.documents` 服务。读取标记为 `read`，创建和保存标记为 `draft`，均不产生费用。写入作者固定为 `agent`。插件依赖 `huaTools`、`documents`、`canvas` 和 `storyAssets`，在 `hua-general` preset 的作用域注册，卸载时撤销。
+这些即时工具使用编辑器的 `ctx.documents` 服务。读取标记为 `read`，创建、恢复和保存标记为 `draft`，均不产生费用。写入作者固定为 `agent`。插件依赖 `huaTools`、`documents`、`canvas` 和 `storyAssets`，在 `hua-general` preset 的作用域注册，卸载时撤销。
 
 分镜正文中的 @名称 按文档所属项目或独立画布解析并保存为稳定键。重名时工具会列出带类型的名称供选择，选定前不写入。剧本和纯文本文档保留原文。
 
@@ -11,4 +11,6 @@
 3. 新建时向 `doc_create` 提供 `scope`、`kind`、`title` 和完整的 `content`。它返回文档 ID 和首版版本号。创建和保存都可用 `basisRefs` 记录实际采用的上游版本，每项含 `documentId` 和 `version`。
 4. 修改前读完当前版本。向 `doc_save` 提供 `documentId`、这个版本的 `expectedVersion` 和修改后的全文 `content`。省略 `basisRefs` 沿用当前依据，传空数组清除。遇到 `HUA_DOC_VERSION_CONFLICT` 时保留草稿，用 `doc_read` 重读并合并修改，再按新版本保存。只替换版本号重试会覆盖别人的修改。
 
-创建和保存的模型结果只含动作、文档 ID 和版本号。`presentationMeta` 使用 `hua.document.changed.v1`，其中 `version` 为展示格式版本 1，`documentVersion` 为写入后的文档版本，另含 `action`、`documentId` 与 `basisRefs`。正文不进入写入结果。
+创建、恢复和保存的模型结果只含动作、文档 ID 和版本号。`presentationMeta` 使用 `hua.document.changed.v1`，其中 `version` 为展示格式版本 1，`documentVersion` 为写入后的文档版本，另含 `action`、`documentId` 与 `basisRefs`。正文不进入写入结果。
+
+用 `list_doc_versions` 按 `offset` 和 `limit` 分页查看历史，用 `check_doc_sources` 核对当前版本的上游变化。`restore_doc_version` 需要 `documentId`、历史 `version` 和当前 `expectedVersion`，成功后追加一版并保留原依据。冲突时先重读当前版本并确认恢复意图。

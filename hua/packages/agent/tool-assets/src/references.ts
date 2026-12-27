@@ -2,31 +2,43 @@
 import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { parseStoryboardDocument } from '@hua/chains'
+import { selectedPromptVariant } from '@hua/compiler'
 import type {} from '@hua/documents'
 import { effectiveOutput } from '@hua/flows'
-import type { AssetDetail } from '@hua/story-assets'
+import type { AssetDetail, AssetVariant } from '@hua/story-assets'
 import { assetNames } from '@hua/story-assets/types'
 
 /** 引用或资产变化后，旧的删除确认失效。 */
-export function deletionPreview(ctx: Context, asset: AssetDetail) {
+export function deletionPreview(ctx: Context, asset: AssetDetail, variant?: AssetVariant) {
   const { scope } = asset
   const names = assetNames(ctx.storyAssets.list(scope))
-  const keys = new Set([asset.refKey, ...asset.variants.map(v => v.refKey), ...asset.images.map(i => i.refKey)])
-  const media = new Set(asset.images.map(image => image.mediaId))
-  for (const video of asset.videos) media.add(video.mediaId)
-  for (const voice of asset.voices) media.add(voice)
+  const images = variant ? asset.images.filter(image => image.variantId === variant.id) : asset.images
+  const keys = new Set(variant ? [variant.refKey] : [asset.refKey, ...asset.variants.map(v => v.refKey)])
+  for (const image of images) keys.add(image.refKey)
+  const media = new Set(images.map(image => image.mediaId))
+  if (!variant) {
+    for (const video of asset.videos) media.add(video.mediaId)
+    for (const voice of asset.voices) media.add(voice)
+  }
   function mentions(text: string) {
     const encoded = names.encode(text).text
     return [...encoded.matchAll(/(?<!@)@([\w-]+)/g)].some(match => keys.has(match[0].slice(1)))
+  }
+
+  function selectsVariant(text: string) {
+    return variant && selectedPromptVariant(asset, names.encode(text).text) === variant.id
   }
 
   const references: string[] = []
   const linkedDocs = new Set<string>()
   for (const doc of ctx.documents.list(scope, { kind: 'storyboard' })) {
     const { content } = ctx.documents.read(doc.id)
-    if (!mentions(content)) continue
+    const parsed = parseStoryboardDocument(content).shots
+    const shots = parsed.filter(shot => mentions(shot.raw) || selectsVariant(shot.body)
+      || (shot.firstFrame && selectsVariant(shot.firstFrame)))
+    const unstructured = parsed.length === 0 && selectsVariant(content)
+    if (!shots.length && !mentions(content) && !unstructured) continue
     linkedDocs.add(doc.id)
-    const shots = parseStoryboardDocument(content).shots.filter(shot => mentions(shot.raw))
     const labels = shots.map(shot => `第${shot.index}镜${shot.shotId ? ' ' + shot.shotId : ''}`)
     references.push(`分镜《${doc.title}》(${doc.id}) ${labels.join('、') || '正文'}`)
   }
@@ -48,6 +60,6 @@ export function deletionPreview(ctx: Context, asset: AssetDetail) {
       if (used) references.push(`画布《${canvas.title}》节点「${data.title}」(${id})`)
     }
   }
-  const token = createHash('sha256').update(JSON.stringify([asset, references])).digest('hex')
+  const token = createHash('sha256').update(JSON.stringify([asset, variant?.id, references])).digest('hex')
   return { token, references }
 }

@@ -2,7 +2,7 @@
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { AssetVideo, TaskInitiator } from '@hua/contracts'
-import { uuidv7, type CanvasId, type MediaObjectId, type ProjectId } from '@hua/ids'
+import { uuidv7, type CanvasId, type MediaObjectId, type NodeId, type ProjectId } from '@hua/ids'
 
 /** Stable asset identity across renames. */
 export type AssetId = Branded<'HuaStoryAssetId'>
@@ -283,4 +283,36 @@ declare module '@deepseek-ai/cordis' {
     /** Scoped story entities and their model-facing references. */
     storyAssets: StoryAssets
   }
+}
+
+/** Request to create or update one variant while preserving the asset's current Host metadata (such as name). */
+export interface SaveAssetVariantRequest {
+  /** Owning story asset ID. */
+  readonly assetId: AssetId
+  /** Explicit operation kind so Host never recreates a deleted variant during an edit. */
+  readonly mode: 'create' | 'edit'
+  /** Required when `mode === 'edit'`: original variant ID being edited for conflict detection. */
+  readonly variantId?: VariantId
+  /** Variant create or display-title update payload. */
+  readonly variant: VariantInput
+}
+
+/** Request to locate an existing image-generation node for an asset/variant or create one on the canvas. */
+export interface OpenAssetImageNodeRequest {
+  /** Target canvas where the image-generation node lives or should be created. */
+  readonly canvasId: CanvasId
+  /** Asset being generated or located. */
+  readonly assetId: AssetId
+  /** Optional variant ID; defaults to the asset's default variant when omitted. */
+  readonly variantId?: VariantId
+}
+
+/** Result returned after locating or creating an associated image-generation node. */
+export interface OpenAssetImageNodeResult {
+  /** Canvas containing the target node. */
+  readonly canvasId: CanvasId
+  /** Existing or newly created image-generation node ID. */
+  readonly nodeId: NodeId
+  /** `true` when a new image-generation node was created; `false` when an existing node was located. */
+  readonly created: boolean
 }

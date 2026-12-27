@@ -253,9 +253,11 @@ it('isolates tools and services across sessions and intersects Agent restriction
   expect(tools()).toEqual([
     'adopt_asset_image', 'asset_attach_image', 'asset_list', 'asset_read', 'asset_video', 'asset_voice', 'cancel_task', 'canvas_add_nodes',
     'canvas_connect', 'canvas_disconnect', 'canvas_export_media', 'canvas_group', 'canvas_import_media', 'canvas_move_nodes', 'canvas_read', 'canvas_remove_nodes',
-    'canvas_select_output', 'canvas_ungroup', 'canvas_update_node', 'check_task', 'create_asset', 'delete_asset', 'doc_create', 'doc_list', 'doc_read', 'doc_save', 'flow_run', 'generate_image', 'generate_video', 'media_view',
-    'reference_analyze', 'reference_read', 'reference_update', 'remove_asset_image',
-    'skill', 'todo_write', 'update_asset',
+    'canvas_select_output', 'canvas_ungroup', 'canvas_update_node', 'check_doc_sources', 'check_task',
+    'create_asset', 'create_variant', 'delete_asset', 'delete_variant', 'doc_create', 'doc_list', 'doc_read', 'doc_save', 'flow_run', 'generate_image', 'generate_video',
+    'list_doc_versions', 'list_reserved_refs', 'media_view', 'prepare_asset_node',
+    'reference_analyze', 'reference_read', 'reference_update', 'remove_asset_image', 'restore_doc_version',
+    'skill', 'todo_write', 'update_asset', 'update_asset_image', 'update_variant',
   ])
   expect(ctx.tools.getAll()).toEqual([])
   expect(ctx.get('huaTools')).toBeDefined()

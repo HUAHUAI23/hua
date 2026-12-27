@@ -132,6 +132,23 @@ function stateText(text: string, refs: readonly ExtractedReference[]): string {
   return normalize((result + text.slice(start)).replace(frameMarker, ' '))
 }
 
+function selectionHints(text: string, occurrences: readonly ExtractedReference[]) {
+  const explicit = occurrences.filter(ref => ref.kind === 'variant').map(ref => ref.refKey)
+  return { explicit, states: stateText(text, occurrences) }
+}
+
+/**
+ * @param asset Scoped asset with its current states and images.
+ * @param text One storyboard body or first-frame prompt with stable references.
+ * @returns The state supplying the asset reference's image, if any.
+ */
+export function selectedPromptVariant(asset: Asset, text: string): VariantId | undefined {
+  const occurrences = extractReferences(text)
+  if (!occurrences.some(ref => ref.refKey === asset.refKey)) return undefined
+  const { explicit, states } = selectionHints(text, occurrences)
+  return selectImage(asset, explicit, states)?.variantId
+}
+
 /**
  * @param input Parsed production prompts and their storyboard context.
  * @param snapshot Asset images and explicitly authorized media from the Host.
@@ -160,8 +177,7 @@ export function resolveShotReferences(input: ShotReferenceInput, snapshot: Refer
     const text = raw.replace(frameMarker, (token, key: string) =>
       bindings.some(binding => binding.refKey === key) ? token : '').trim()
     const occurrences = extractReferences(text)
-    const explicit = occurrences.filter(ref => ref.kind === 'variant').map(ref => ref.refKey)
-    const states = stateText(text, occurrences)
+    const { explicit, states } = selectionHints(text, occurrences)
     const seen = new Set<string>()
     for (const { refKey, kind } of occurrences) {
       if (seen.has(refKey)) continue
