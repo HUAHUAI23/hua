@@ -383,7 +383,7 @@ describe('PlaybooksWorkspace real theme browser acceptance', () => {
         await page.click('button[aria-label="查看短剧创作"]')
         await page.waitForSelector('[data-testid="method-snapshot-detail"]')
         await page.click('[data-testid="method-snapshot-detail"] button:text-is("完整预览")')
-        const previewText = () => page.evaluate(() => document.querySelector('[data-testid="method-snapshot-detail"] pre')?.textContent)
+        const previewText = () => page.evaluate(() => [...document.querySelectorAll('[data-testid="method-snapshot-detail"] pre')].map(el => el.textContent).join('\n'))
         const firstPreview = await previewText()
         expect(firstPreview).toBeTruthy()
         await page.click('[data-testid="method-snapshot-detail"] button[aria-haspopup="menu"]')
@@ -420,24 +420,38 @@ describe('PlaybooksWorkspace real theme browser acceptance', () => {
           await page.click(toggle)
         }
         await page.click('[role="dialog"] nav button:has-text("模块库")')
-        await page.waitForSelector('[role="dialog"] [aria-label="模块名称"]')
+        await page.waitForSelector('[role="dialog"] input[aria-label="搜索模块"]')
         for (const width of [1440, 1100]) {
           await page.setViewportSize({ width, height: 900 })
           expect(await page.evaluate(() => {
             const panel = document.querySelector('[role="dialog"] fieldset:not([hidden])')
-            return panel && panel.scrollWidth <= panel.clientWidth && panel.querySelectorAll('article').length === 41
+            return panel && panel.scrollWidth <= panel.clientWidth && panel.querySelectorAll('button[data-module]').length === 41
           })).toBe(true)
           if (process.env.MODULE_SCREENSHOTS) {
             await page.screenshot({ path: resolve(process.env.MODULE_SCREENSHOTS, `modules-${width}-${theme}.png`) })
           }
+          await page.click('[role="dialog"] button[data-module] >> nth=0')
+          await page.waitForSelector('[role="dialog"] [aria-label="模块名称"]')
+          if (process.env.MODULE_SCREENSHOTS) {
+            await page.screenshot({ path: resolve(process.env.MODULE_SCREENSHOTS, `detail-${width}-${theme}.png`) })
+          }
+          await page.click('button:text-is("返回模块库")')
           await page.click('[role="dialog"] nav button[draggable] >> nth=0')
           await page.click(row + ' >> nth=0 >> summary')
           await page.click(row + '[open] button:text-is("预览")')
-          await page.waitForSelector('[role="dialog"] pre:has-text("受众心理画像分类器")')
+          await page.waitForSelector('[data-step][open] summary:has-text("受众心理画像分类器")')
           await page.evaluate(() => { document.querySelector('[data-step][open]')?.scrollIntoView({ block: 'start' }) })
+          expect(await page.evaluate(() => {
+            const name = document.querySelector('[data-step][open] button[title="受众心理画像分类器"]')
+            return name && name.clientWidth > 0 && name.scrollWidth <= name.clientWidth
+          })).toBe(true)
           if (process.env.MODULE_SCREENSHOTS) {
             await page.screenshot({ path: resolve(process.env.MODULE_SCREENSHOTS, `preview-${width}-${theme}.png`) })
           }
+          const rules = '[data-step][open] details:has(> summary:has-text("系统规则"))'
+          await page.click(rules + ' > summary')
+          await page.waitForSelector(rules + '[open] pre')
+          await page.click(rules + ' > summary')
           await page.click(row + '[open] button:text-is("预览")')
           await page.click(row + ' >> nth=0 >> summary')
           await page.click('[role="dialog"] nav button:has-text("模块库")')

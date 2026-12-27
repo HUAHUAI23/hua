@@ -147,7 +147,10 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
   const media = isVideo || nodeType === 'image_generation'
   const refused = media && displayStatus === 'failed' ? rejection(runtime?.errorCode) : undefined
   const showDownstreamButton = isStale && hasDownstream && typeof flows?.runDownstream === 'function'
-  const needsQuote = flows && !isDownloadFailure && !isSaveFailure && (isStale || displayStatus === 'unknown'
+  const cloud = runtime?.cloudDisplay
+  const phase = cloud?.phase
+  const blocked = Boolean(cloud?.pause) || phase === 'expired'
+  const needsQuote = flows && !blocked && !isDownloadFailure && !isSaveFailure && (isStale || displayStatus === 'unknown'
     || displayStatus === 'skipped' || (displayStatus === 'failed' && !refused))
   const single = useMemo(() => needsQuote && nodes ? nodes.filter(node => node.id === nodeId) : [], [needsQuote, nodes, nodeId])
   const downstream = useMemo(() => showDownstreamButton && nodes && edges
@@ -157,7 +160,12 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
 
   if ((!displayStatus && !isStale) || !runtime) return null
 
-  const canRetry = Boolean(flows) && !runtime.uploadingMedia && runStateSync === 'ready' && !retrying
+  const hint = cloud?.pause ?? (phase === 'succeeded' || phase === 'cancelled' || phase === 'failed' || phase === 'unknown' ? undefined : phase)
+  const guidance = hint && t(`cloudHint_${hint}`)
+  const label = cloud
+    ? `${t('sourceCloud')} · ${t(`cloud_${cloud.phase}`)}`
+    : displayStatus && `${runtime.byok ? t('sourceOwn') + ' · ' : ''}${badgeLabel(displayStatus, t)}`
+  const canRetry = !blocked && Boolean(flows) && !runtime.uploadingMedia && runStateSync === 'ready' && !retrying
   const progressValue = active
     ? (runtime.progress !== undefined ? clampProgress(runtime.progress) : DEFAULT_STAGE_PROGRESS[displayStatus])
     : undefined
@@ -323,11 +331,11 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
         {(active || displayStatus === 'failed') && (
           <span className={css.runBadge} data-run-status={displayStatus}>
             <span
-              className={active ? css.runBadgeSpinner : css.runBadgeDot}
+              className={active && !cloud?.pause ? css.runBadgeSpinner : css.runBadgeDot}
               data-run-status={displayStatus}
               aria-hidden="true"
             />
-            <span>{badgeLabel(displayStatus, t)}</span>
+            <span>{label}</span>
           </span>
         )}
         {isStale && (
@@ -351,31 +359,34 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
             <div
               className={css.runStatusBar}
               role={displayStatus === 'failed' || displayStatus === 'unknown' ? 'alert' : 'status'}
+              data-cloud={cloud ? 'true' : undefined}
               data-refused={refused}
               data-node-run-bar="true"
               data-testid="node-run-bar"
               data-run-status={displayStatus}
               onClick={event => { event.stopPropagation() }}
             >
-              {media && active && <span aria-hidden="true" className={css.runBadgeSpinner} />}
+              {media && active && !cloud?.pause && <span aria-hidden="true" className={css.runBadgeSpinner} />}
+              {active && (cloud || runtime.byok) && <strong>{label}</strong>}
+              {active && guidance && <span>{guidance}</span>}
               {media && displayStatus === 'failed' && <>
                 {refused ? <IconShieldOutlineRegular size={18} aria-hidden="true" /> : <IconWarningOutlineRegular size={18} aria-hidden="true" />}
-                <strong>{t(refused ?? 'generationFailed')}</strong>
+                <strong>{cloud ? label : t(refused ?? 'generationFailed')}</strong>
               </>}
-              {active && progressValue !== undefined && (
+              {active && !cloud?.pause && progressValue !== undefined && (
                 <div className={css.runProgressRow}>
-                  <div className={css.runProgressMeta}>
-                    <span className={css.runBarText}>{badgeLabel(displayStatus, t)}</span>
+                  {(!(cloud || runtime.byok) || runtime.progress !== undefined) && <div className={css.runProgressMeta}>
+                    {!(cloud || runtime.byok) && <span className={css.runBarText}>{label}</span>}
                     {runtime.progress !== undefined && (
                       <span className={css.runProgressPercent} data-testid="node-run-progress-percent">
                         {progressValue}%
                       </span>
                     )}
-                  </div>
+                  </div>}
                   <div
                     className={css.runProgressTrack}
                     role="progressbar"
-                    aria-label={badgeLabel(displayStatus, t)}
+                    aria-label={label}
                     aria-valuemin={0}
                     aria-valuemax={100}
                     aria-valuenow={progressValue}
@@ -394,10 +405,10 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
               {!isStale && <RunEstimate price={price} t={t} />}
               {displayStatus === 'failed' && (
                 <div className={css.runBarRow}>
-                  <span className={css.runBarText} data-testid="node-run-error-summary" title={errorSummary}>
-                    {errorSummary}
+                  <span className={css.runBarText} data-testid="node-run-error-summary" title={retryError ?? guidance ?? errorSummary}>
+                    {retryError ?? guidance ?? errorSummary}
                   </span>
-                  {flows && !refused && (
+                  {flows && !blocked && !refused && (
                     <button
                       type="button"
                       className={css.runBarAction}
@@ -406,7 +417,7 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
                       disabled={!canRetry || !price.ready()}
                       onClick={handleRetryClick}
                     >
-                      {t('retryRun')}
+                      {t(isDownloadFailure ? 'retrieveAgain' : 'retryRun')}
                     </button>
                   )}
                 </div>
@@ -434,8 +445,8 @@ export const NodeRunOverlay = memo(function NodeRunOverlay({
 
               {displayStatus === 'unknown' && (
                 <div className={css.runBarRow}>
-                  <span className={css.runBarText} data-testid="node-run-unknown-summary" title={retryError ?? t('unknownConfirmBody')}>
-                    {retryError ?? t('unknownConfirmBody')}
+                  <span className={css.runBarText} data-testid="node-run-unknown-summary" title={retryError ?? guidance ?? t('unknownConfirmBody')}>
+                    {retryError ?? guidance ?? t('unknownConfirmBody')}
                   </span>
                   {flows && (
                     <button

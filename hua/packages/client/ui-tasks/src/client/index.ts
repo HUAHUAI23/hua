@@ -68,6 +68,7 @@ function registerTaskBar(ctx: Context): void {
     cancelTask: taskId => ctx.remote.taskQueue.cancel({ taskId }).then(unwrap),
     retryTask: (taskId, options) => ctx.remote.taskQueue.retry({
       taskId,
+      ...(options?.downloadOnly === true && { downloadOnly: true }),
       ...(options?.confirmUnknown === true ? { confirmUnknown: true } : {}),
     }).then(unwrap),
     watchTasks: onEvent => {

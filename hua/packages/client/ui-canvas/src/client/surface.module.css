@@ -1727,6 +1727,8 @@
   color: var(--node-caption);
 }
 
+.runOverlayStack[data-media-overlay] .runStatusBar[data-cloud] .runBarText { color: var(--muted-ink); }
+
 .contextMenu.nodeMenu { box-sizing: border-box; min-width: 0; width: min(256px, 100% - 16px); max-height: min(372px, 100% - 16px); overflow: auto; border-radius: 6px; }
 .nodeMenu > small { padding: 4px 8px 6px; font-size: 12px; line-height: 20px; color: var(--muted-ink); border-bottom: 1px solid var(--node-border); }
 .nodeMenu > * { flex-shrink: 0; }
