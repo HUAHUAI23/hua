@@ -250,6 +250,7 @@ test('粘贴一段故事新建作品，完成首阶段各步骤并确认，进�
     await expect(primary(/^(Start writing: |开始写作：)/)).toBeEnabled()
     await expect(panel()).toHaveCount(0)
     await onlyComposer()
+    await expect(page.getByTestId('writing-card')).toHaveCount(0)
     await expect(stage(1)).toBeDisabled()
     await shotBoth('workspace-ready')
     await primary(/^(Start writing: |开始写作：)/).click()
@@ -506,6 +507,11 @@ test('文字创作只用会话输入框，开始写作带入草稿，发送修�
     expect(requests[0]).toContain(note)
     await onlyComposer()
     await expect(composer).toHaveAccessibleName(/怎样修改|How should/)
+    for (const name of [/^(Episode structure|分集结构)$/, /^(Story materials|故事资料)$/, /^(Creative notes|创作备注)$/]) {
+      const entry = detail.getByRole('button', { name })
+      await expect(entry).toBeVisible()
+      await expect(entry.getByText(name)).toBeHidden()
+    }
     await shot('single-composer-1440')
     await send(revision)
     await expect(candidate()).toContainText('枪声划破浓雾')

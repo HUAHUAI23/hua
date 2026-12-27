@@ -9,7 +9,7 @@ import styles from './workspace.module.css'
 
 /**
  * @param props - 当前步骤、写作状态和稿件操作。
- * @returns 会话输入框上方的状态卡，已采用时收起。
+ * @returns 会话输入框上方的状态卡，未开始或已采用时收起。
  */
 export function WritingCard({ view, step, writing, disabled, manuscriptOpen, onOpenManuscript, onRewrite, t }: {
   readonly view: ScriptView
@@ -21,7 +21,7 @@ export function WritingCard({ view, step, writing, disabled, manuscriptOpen, onO
   readonly onRewrite: () => void
   readonly t: TranslateFn
 }) {
-  if (!step || step.status === 'done') return null
+  if (!step || step.status === 'ready' || step.status === 'done') return null
   const { candidate, progress } = writing
   const stage = view.method.stages.find(item => item.id === view.focus.stageId)
   const locked = disabled || writing.busy

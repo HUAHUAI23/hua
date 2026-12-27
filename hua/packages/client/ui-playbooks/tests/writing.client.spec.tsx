@@ -188,6 +188,7 @@ describe('写作', () => {
     expect(stages().map(item => item.textContent)).toEqual(['故事梳理', '分集写作'])
     expect(stages()[1]!.disabled).toBe(true)
     expect(steps().map(item => item.dataset.status)).toEqual(['ready', 'waiting'])
+    expect(screen.queryByTestId('writing-card')).toBeNull()
     expect(screen.queryByTestId('writing-episode')).toBeNull()
     expect(screen.queryByTestId('manuscript-panel')).toBeNull()
     expect(primary().textContent).toBe('开始写作：故事梗概')

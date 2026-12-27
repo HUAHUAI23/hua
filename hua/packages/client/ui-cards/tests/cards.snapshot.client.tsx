@@ -71,7 +71,13 @@ async function mountReplay(
     session: {},
     desktopFiles: {},
     chains: {},
-    ...(withWorkbench ? { compose: {} } : {}),
+    ...(withWorkbench ? {
+      compose: {},
+      writingContext: { follow: async function* (_session: SessionId, _focus: object, signal: AbortSignal) {
+        yield true
+        if (!signal.aborted) await new Promise<void>(resolve => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+      } },
+    } : {}),
     ...namespaces,
   })
   const locale = new LocaleRuntime(ctx)
