@@ -150,7 +150,7 @@ test('创作页、画布首页和账号在亮暗主题下保留主操作', async
       await expect(page.getByTestId('hua-assets-board')).toBeVisible()
       await expect(page.getByTestId('hua-assets-loading')).toHaveCount(0)
       await expect(page.getByTestId('hua-assets-no-scope')).toBeVisible()
-      await expect(page.getByTestId('hua-assets-board').getByRole('button')).toHaveCount(0)
+      await expect(page.getByTestId('hua-assets-no-scope').getByRole('button', { name: '新建画布' })).toBeEnabled()
       await shot('assets')
     }
   })

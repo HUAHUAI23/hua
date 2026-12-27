@@ -1,7 +1,7 @@
 import { assetNames } from '@hua/story-assets/types'
 /** Main Story Assets board panel: category filter, search, list, create/edit, soft-delete, and asset detail panel. */
 import { useCallback, useMemo, useState } from 'react'
-import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
+import { QueryClientProvider, useMutation, type QueryClient } from '@tanstack/react-query'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { CanvasMeta } from '@hua/canvas/types'
 import type { CanvasId } from '@hua/ids'
@@ -103,6 +103,13 @@ function StoryAssetsBoardContent({
   const [pendingDelete, setPendingDelete] = useState<AssetView | null>(null)
 
   const scopesQuery = useCanvasScopesQuery(actions, explicitScope === undefined)
+  const createCanvas = useMutation({
+    ...(actions.createCanvas && { mutationFn: actions.createCanvas }),
+    onSuccess: async canvas => {
+      setSelectedCanvasId(canvas.id)
+      await scopesQuery.refetch()
+    },
+  })
   const canvases = scopesQuery.data ?? []
 
   const selectedCanvas: CanvasMeta | null = useMemo(() => {
@@ -383,6 +390,17 @@ function StoryAssetsBoardContent({
             <div className={css.stateBox} data-testid="hua-assets-no-scope">
               <h2 className={css.stateTitle}>{t('noScopeTitle')}</h2>
               <p className={css.stateDescription}>{t('noScopeDescription')}</p>
+              {createCanvas.isError && <p className={css.errorText} role="alert">{t('createCanvasError')}</p>}
+              {actions.createCanvas && (
+                <button
+                  className={css.primaryButton}
+                  disabled={createCanvas.isPending}
+                  onClick={() => { createCanvas.mutate(t('firstCanvasTitle')) }}
+                  type="button"
+                >
+                  {t('newCanvas')}
+                </button>
+              )}
             </div>
           ) : assetsQuery.isPending ? (
             <div className={css.stateBox} data-testid="hua-assets-loading" role="status">
